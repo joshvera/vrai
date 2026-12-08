@@ -30,12 +30,14 @@ inductive NetOp : Type → Type where
 /-- The handler: `send` appends to the network, `recv` takes any message out of it. -/
 def handle : {β : Type} → NetOp β → Act St Unit β
   | _, .send d => Act.modify fun s => { s with net := s.net ++ [d] }
-  | _, .recv => .get fun s => .choose s.net fun d => .set { s with net := s.net.erase d } (.pure d)
+  | _, .recv =>
+      Act.bind Act.get fun s => Act.bind (Act.pick (.list s.net)) fun d =>
+        Act.bind (Act.set { s with net := s.net.erase d }) fun _ => Act.pure d
 
 /-- Node `i` gives up the token and sends it to the other node. -/
 def pass (i : Nat) : Act St Unit Unit :=
-  .get fun s => Act.bind (Act.assume (s.tok = some i)) fun _ =>
-    .set { s with tok := none } (handle (.send (1 - i)))
+  Act.bind Act.get fun s => Act.bind (Act.assume (s.tok = some i)) fun _ =>
+    Act.bind (Act.set { s with tok := none }) fun _ => handle (.send (1 - i))
 
 /-- A message is delivered and its destination holds the token. -/
 def deliver : Act St Unit Unit :=
@@ -55,7 +57,8 @@ theorem init_inv : ∀ s, spec.init s → Inv s := by
 
 theorem pass_inv (i : Nat) : Act.Triple Inv (pass i) (fun _ => Inv) (fun _ _ => False) := by
   intro s hs
-  simp only [pass, handle, Act.wp_get, Act.wp_bind, Act.wp_assume, Act.wp_set, Act.wp_modify]
+  simp only [pass, handle, Act.wlp_get, Act.wlp_bind, Act.wlp_assume, Act.wlp_set,
+    Act.wlp_modify]
   intro ht
   rcases hs with ⟨_, hn⟩ | ⟨hn, _⟩
   · exact Or.inr ⟨rfl, 1 - i, by simp [hn]⟩
@@ -63,8 +66,8 @@ theorem pass_inv (i : Nat) : Act.Triple Inv (pass i) (fun _ => Inv) (fun _ _ => 
 
 theorem deliver_inv : Act.Triple Inv deliver (fun _ => Inv) (fun _ _ => False) := by
   intro s hs
-  simp only [deliver, handle, Act.wp_bind, Act.wp_get, Act.wp_choose, Act.wp_set, Act.wp_pure,
-    Act.wp_modify]
+  simp only [deliver, handle, Act.wlp_bind, Act.wlp_get, Act.wlp_pick, Dom.mem_list,
+    Act.wlp_set, Act.wlp_pure, Act.wlp_modify]
   intro d hd
   rcases hs with ⟨_, hn⟩ | ⟨_, m, hn⟩
   · rw [hn] at hd; simp at hd
@@ -89,13 +92,13 @@ theorem safe {b : Behavior St} (hb : spec.IsBehavior b) :
 
 theorem pass_needs_tok {i : Nat} {s s' : St} (ht : (pass i).toTransition s s') :
     s.tok = some i := by
-  have h : (pass i).wp (fun _ _ => s.tok = some i) (fun _ _ => False) s := by
+  have h : (pass i).wlp (fun _ _ => s.tok = some i) (fun _ _ => False) s := by
     simp [pass, handle]
   obtain ⟨a, ha⟩ := ht
   exact h _ ha
 
 theorem deliver_post {s s' : St} (ht : deliver.toTransition s s') : s'.tok ≠ none := by
-  have h : deliver.wp (fun _ t => t.tok ≠ none) (fun _ _ => False) s := by
+  have h : deliver.wlp (fun _ t => t.tok ≠ none) (fun _ _ => False) s := by
     simp [deliver, handle]
   obtain ⟨a, ha⟩ := ht
   exact h _ ha

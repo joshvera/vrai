@@ -148,7 +148,8 @@ theorem StutterMap.last {f : Nat → Nat} (hf : StutterMap f) (n : Nat) :
 def StutterRefines {S : Type} (σ₁ σ₂ : Behavior S) : Prop :=
   ∃ f, StutterMap f ∧ ∀ i, σ₁ i = σ₂ (f i)
 
-/-- Symmetric-transitive stuttering equivalence: `σ₁` and `σ₂` share a common stuttering base. -/
+/-- Stuttering equivalence as a common stuttering base: `σ₁` and `σ₂` expand the same `τ`
+(symmetric; transitivity not proved). -/
 def StutterEquiv {S : Type} (σ₁ σ₂ : Behavior S) : Prop :=
   ∃ τ, StutterRefines σ₁ τ ∧ StutterRefines σ₂ τ
 
