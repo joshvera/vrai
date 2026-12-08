@@ -1243,7 +1243,9 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         let noted =
             line_step.then(|| self.bound_calls[&local].clone()).filter(|_| steps_from(then, local));
         // The key of a per-key instance an operation runs on (`self.net[k]`, F0014 rev 2.9).
+        // Only a trace reads it (`CompileOptions::ops`).
         let key = match (&a.op, args.first()) {
+            _ if !self.ops => None,
             (Some(_), Some(Expr { kind: ExprKind::Index(_, k), .. })) => Some(self.expr(k, scope)?),
             (Some(_), Some(e)) => self.op_key_of(e),
             _ => None,

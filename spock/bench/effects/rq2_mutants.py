@@ -4,7 +4,7 @@
 Mutants are cargo-mutants' (`cargo mutants -p spock_types -f 'crates/spock_types/src/effects/*.rs'`,
 test command `cargo test -p spock_types`). This script reads one or more `mutants.out`
 directories (one per CI shard), sorts each mutant into the check its source line belongs to
-(`CHECKS`, line ranges of the files at the commit the run is for), and writes a table:
+(by its function, found in the effects/ sources, `--src`), and writes a table:
 mutants, caught, missed, timeout, unviable per check, plus the list of missed mutants.
 
 Usage: rq2_mutants.py OUT_DIR [OUT_DIR ..] [--md FILE] [--json FILE]
@@ -19,59 +19,83 @@ if that run missed it too.
 
 import argparse
 import json
+import re
 from collections import Counter, defaultdict
 from pathlib import Path
 
 E = "crates/spock_types/src/effects/"
 
-# (file, first line, last line, check). First match wins; ranges follow the functions of
-# effects/ at 644a87d (F0014 rev 2.8). Re-check them when those files change.
-CHECKS = [
-    # walk.rs: the syntactic walk over each action
-    (E + "walk.rs", 94, 113, "opacity"),            # pure_block: functions and derived fields
-    (E + "walk.rs", 1, 113, "driver"),               # Walk::new, action
-    (E + "walk.rs", 114, 173, "linearity"),          # one name for the state: slot_of .. whole
-    (E + "walk.rs", 174, 186, "types"),              # a local's type
-    (E + "walk.rs", 187, 357, "opacity"),            # opaque, expr, binder_types
-    (E + "walk.rs", 358, 369, "linearity"),          # shadow
-    (E + "walk.rs", 370, 379, "commit"),             # commit_error
-    (E + "walk.rs", 380, 389, "driver"),             # step_block
-    (E + "walk.rs", 390, 404, "commit"),             # require, require let
-    (E + "walk.rs", 405, 412, "driver"),
-    (E + "walk.rs", 413, 440, "constructors"),       # let h = I::new(..)
-    (E + "walk.rs", 465, 470, "commit"),             # refutable rest of a state bind
-    (E + "walk.rs", 537, 542, "commit"),             # refutable rest of an operation's result
-    (E + "walk.rs", 441, 545, "linearity"),          # state binds, operation binds
-    (E + "walk.rs", 546, 564, "commit"),             # one_of, refutable let
-    (E + "walk.rs", 565, 662, "linearity"),          # step, all_in_fields
-    (E + "walk.rs", 663, 685, "commit"),             # binders of `any`
-    (E + "walk.rs", 686, 777, "linearity"),          # yields, put_back
-    (E + "walk.rs", 778, 791, "commit"),             # nonempty_literal, refutable
-    (E + "walk.rs", 792, 99999, "linearity"),        # pattern_names
-    # mod.rs: binding, conformance, declarations, types of carriers
-    (E + "mod.rs", 269, 408, "types"),               # check_types, check_carriers, signatures
-    (E + "mod.rs", 409, 478, "driver"),              # check_file
-    (E + "mod.rs", 479, 587, "binding"),             # conforms, op, check_decl
-    (E + "mod.rs", 588, 651, "types"),               # iface_of, mention, nested_ifaces, shape
-    (E + "mod.rs", 652, 99999, "opacity"),           # calls: what functions actions reach
-    (E + "mod.rs", 1, 268, "binding"),               # resolve, bindings, Effects::new
-    # visit.rs: visitors and the substitution of handlers for interfaces
-    (E + "visit.rs", 1, 127, "driver"),
-    (E + "visit.rs", 128, 99999, "binding"),
-    # typed.rs: the typed check on the IR (rev 2.7)
-    (E + "typed.rs", 1, 331, "typed opacity"),
-    (E + "typed.rs", 332, 99999, "typed linearity"),
-]
+# The check each function of effects/ belongs to, by file. A mutant's check is its function's,
+# found in the source (`--src`), so the map survives edits that move lines. Two refinements in
+# walk.rs: `let_stmt`'s sections (by their leading comments), and any line that reads
+# `committed` or calls `commit_error` is the commit rule's.
+FNS = {
+    "mod.rs": {
+        **dict.fromkeys(["skip_syntactic", "err", "resolve", "bindings", "new", "conforms", "op",
+                         "check_decl"], "binding"),
+        **dict.fromkeys(["check_types", "check_carriers", "yields_own", "carrier_message",
+                         "check_signature", "field_iface", "iface_of", "mention", "nested_ifaces",
+                         "shape"], "types"),
+        "check_file": "driver",
+        "calls": "opacity",
+    },
+    "walk.rs": {
+        **dict.fromkeys(["new", "action", "step_block", "stmt"], "driver"),
+        **dict.fromkeys(["pure_block", "opaque", "expr", "binder_types"], "opacity"),
+        **dict.fromkeys(["slot_of", "is_state", "is_current", "method_kind", "stale", "whole",
+                         "shadow", "let_stmt", "step", "all_in_fields", "yields", "put_back",
+                         "put_back_keyed", "pattern_names"], "linearity"),
+        "ty": "types",
+        **dict.fromkeys(["commit_error", "binders", "nonempty_literal", "refutable"], "commit"),
+    },
+    "visit.rs": {
+        **dict.fromkeys(["visit_expr", "visit_binders", "visit_block"], "driver"),
+        **dict.fromkeys(["file", "func", "ty", "path_head", "block", "expr", "binders"], "binding"),
+    },
+}
+LET_SECTIONS = [("`let h = ", "constructors"), ("`let s2 = ", "linearity"),
+                ("`let (h, r) = ", "linearity"), ("`let x = one_of", "commit")]
+SRC = {}  # file -> list of (line, check)
 
-ORDER = ["opacity", "linearity", "commit", "constructors", "types", "binding",
-         "typed opacity", "typed linearity", "driver"]
+
+def load(src_dir):
+    fn_re = re.compile(r"^\s*(?:pub(?:\(\w+\))?\s+)?fn\s+(\w+)")
+    for name in ("mod.rs", "walk.rs", "visit.rs", "typed.rs"):
+        lines = (Path(src_dir) / name).read_text().splitlines()
+        checks, cur, typed_half, in_let = [], "driver", "typed opacity", None
+        for i, text in enumerate(lines):
+            m = fn_re.match(text)
+            if text.startswith("#[cfg(test)]") and i + 1 < len(lines) and "mod tests" in lines[i + 1]:
+                cur = "test"
+            elif m and cur != "test":
+                fn = m.group(1)
+                in_let = fn == "let_stmt"
+                if name == "typed.rs":
+                    if fn == "linear":
+                        typed_half = "typed linearity"
+                    cur = typed_half
+                else:
+                    cur = FNS[name].get(fn, "other")
+            c = cur
+            if name == "walk.rs" and in_let:
+                for anchor, sec in LET_SECTIONS:
+                    if anchor in text:
+                        in_let = sec
+                if isinstance(in_let, str):
+                    c = in_let
+            if name == "walk.rs" and cur != "test" and ("committed" in text or "commit_error(" in text):
+                c = "commit"
+            checks.append(c)
+        SRC[E + name] = checks
 
 
 def check_of(file, line):
-    for f, a, b, c in CHECKS:
-        if file == f and a <= line <= b:
-            return c
-    return "other"
+    checks = SRC.get(file)
+    return checks[line - 1] if checks and 0 < line <= len(checks) else "other"
+
+
+ORDER = ["opacity", "linearity", "commit", "constructors", "types", "binding",
+         "typed opacity", "typed linearity", "driver"]
 
 
 def mutants(dirs):
@@ -123,9 +147,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("dirs", nargs="+")
     ap.add_argument("--alone", nargs="+")
+    ap.add_argument("--src", default=str(Path(__file__).resolve().parents[2] / E),
+                    help="the effects/ sources the mutants were made from")
     ap.add_argument("--md")
     ap.add_argument("--json")
     a = ap.parse_args()
+    load(a.src)
     if a.alone:
         return split(a.dirs, a.alone, a.md, a.json)
 

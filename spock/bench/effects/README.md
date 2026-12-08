@@ -43,10 +43,9 @@ $ python3 bench/effects/rq1.py --spock target/release/spock --repeats 7 --backen
 ## RQ2: `rq2_mutants.py`
 
 `cargo mutants -p spock_types -f 'crates/spock_types/src/effects/*.rs'`, killed by
-`cargo test -p spock_types` (sharded 8 ways in CI). The script sorts each mutant by its source
-line into a check (`CHECKS`: opacity, linearity, commit, constructors, types, binding, typed
-opacity, typed linearity, driver) and writes the kill table and the missed mutants. The line
-ranges are for the files at 644a87d.
+`cargo test -p spock_types` (sharded 8 ways in CI). The script sorts each mutant by the function it is in
+(found in the sources, so edits that move lines don't matter) into a check (`FNS`: opacity, linearity, commit, constructors, types, binding, typed
+opacity, typed linearity, driver) and writes the kill table and the missed mutants.
 
 CI also runs each half of the checks alone (`config: walk`, `config: typed`): the syntactic
 checks with the typed check off (`patch_walk_only.py`), mutating them, and the typed check
