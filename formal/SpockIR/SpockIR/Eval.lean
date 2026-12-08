@@ -499,6 +499,14 @@ def evalF : Nat → Ctx → Nat → Env → Expr → M Val
       | none => return [← evalF n c fuel env' v])
     let out := Val.normSet vals
     if out.length > maxElements then throw (.limit "a set past its size") else pure (.set out)
+  | .seqOf bs filter v => do
+    -- In the order the binders visit their domains, the first outermost; duplicates kept (F0012).
+    let vals ← combosF n c fuel env bs (fun env' => do
+      match filter with
+      | some f =>
+        if ← (← evalF n c fuel env' f).asBool then return [← evalF n c fuel env' v] else return []
+      | none => return [← evalF n c fuel env' v])
+    pure (.seq vals)
   | .sumOf bs v => do
     -- Every combination counts, equal values each (F0012).
     let vals ← combosF n c fuel env bs (fun env' => do return [← evalF n c fuel env' v])
@@ -531,6 +539,10 @@ def domainF : Nat → Ctx → Nat → Env → Domain → M (List Val)
     | .set xs => pure xs
     | _ => unsup "a domain that isn't a set"
   | n + 1, c, _, _, .type t => typeVals c (n + 1) t
+  | n + 1, c, fuel, env, .seq e => do
+    match ← evalF n c fuel env e with
+    | .seq xs => pure xs
+    | _ => unsup "a sequence domain that isn't a sequence"
 
 /-- `all` (`ex = false`) or `any` (`ex = true`), stopping at the first decisive element. -/
 def quantF : Nat → Ctx → Nat → Env → Bool → List (LocalId × Domain) → Expr → M Bool

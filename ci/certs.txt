@@ -17,3 +17,4 @@ specs/write_through_cache.spock live
 specs/scheduling_allocator.spock refinement
 specs/barriers.spock six
 examples/effects/token_ring.spock live
+specs/increment_seq.spock seq_threads

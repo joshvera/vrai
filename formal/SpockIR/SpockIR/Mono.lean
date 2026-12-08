@@ -338,6 +338,7 @@ theorem monoAt_succ {n : Nat} (ih : MonoAt n) : MonoAt (n + 1) := by
     cases d with
     | set e => rw [domainF, domainF]; repeat' le_step
     | type t => rw [domainF, domainF]; exact typeVals_le c _ t
+    | seq e => rw [domainF, domainF]; repeat' le_step
   · intro c fuel env ex bs body
     cases bs with
     | nil => rw [quantF, quantF]; repeat' le_step
