@@ -48,10 +48,19 @@ impl State {
         State { ..self, seen: self.seen.update(k, x), logs: self.logs.update(k, h) }
     }
 
+    // Two operations in a chain: the second runs on what the first returned, at the same key.
+    action bump(self, k: Node) -> State {
+        require self.round < 3;
+        let (h, x) = self.logs[k].last();
+        let g = h.append(x + 1);
+        State { ..self, round: self.round + 1, logs: self.logs.update(k, g) }
+    }
+
     action next(self) -> State {
         any k: Node {
             self.write(k),
-            self.read(k)
+            self.read(k),
+            self.bump(k)
         }
     }
 }

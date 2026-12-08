@@ -232,4 +232,17 @@ mod keyed {
         let read = RUN.replace(r#""on": 0, "res": 0"#, r#""on": 0, "res": 1"#);
         assert!(matches!(check(&read), TraceOutcome::Diverges { at: 3, .. }));
     }
+
+    /// `bump`'s `append` runs on the handler `last` returned: it keeps `last`'s key.
+    #[test]
+    fn a_chained_operation_keeps_its_key() {
+        let chain = r#"{"action": "State::init"}
+{"action": "State::bump", "args": [1], "ops": [{"op": "last", "on": 1, "res": 0}, {"op": "append", "on": 1, "args": [1]}]}
+{"action": "State::read", "args": [1], "ops": [{"op": "last", "on": 1, "res": 1}]}
+"#;
+        assert!(matches!(check(chain), TraceOutcome::Matches { .. }), "{:?}", check(chain));
+        let other = chain.replacen(r#""op": "append", "on": 1"#, r#""op": "append", "on": 0"#, 1);
+        let TraceOutcome::Diverges { at: 1, misses, .. } = check(&other) else { panic!() };
+        assert!(matches!(misses[0].why, Why::Ops(_)), "{:?}", misses[0].why);
+    }
 }
