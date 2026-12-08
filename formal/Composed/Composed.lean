@@ -23,6 +23,8 @@ them proved, and embeddings of Typed TLA's actions and Lentil's (Veil's) tempora
 #print axioms Composed.Act.wlp_iff_not_wpA
 #print axioms Composed.Act.eval_lists
 #print axioms Composed.Act.wp_iff_eval
+#print axioms Composed.Act.eval_mono
+#print axioms Composed.Act.eval_complete
 #print axioms Composed.Act.toTransition_iff_wpA
 #print axioms Composed.Act.triple_preserves
 #print axioms Composed.Act.triple_noErr
@@ -47,6 +49,7 @@ them proved, and embeddings of Typed TLA's actions and Lentil's (Veil's) tempora
 #print axioms Composed.toTransition_ofAction
 #print axioms Composed.errs_ofAction
 #print axioms Composed.toTransition_ofAction_sem
+#print axioms Composed.halts_ofAction
 #print axioms Composed.Velvet.wp_sound
 #print axioms Composed.Velvet.wp_iff
 #print axioms Composed.Velvet.wp_false_incomplete

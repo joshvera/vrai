@@ -291,12 +291,12 @@ theorem run_assume {c : Prop} [Decidable c] {s : σ} {o : Out σ ε Unit} :
     have hx' : x ∈ (if c then [()] else []) := hx
     by_cases hc : c
     · exact ⟨hc, ho⟩
-    · rw [if_neg hc] at hx'
+    · rw [ite_cond_eq_false _ _ (eq_false hc)] at hx'
       cases hx'
   · intro h
     obtain ⟨hc, ho⟩ := h
     have hx : () ∈ (if c then [()] else []) := by
-      rw [if_pos hc]
+      rw [ite_cond_eq_true _ _ (eq_true hc)]
       exact List.mem_singleton.2 rfl
     exact run_pick.2 ⟨(), hx, ho⟩
 
@@ -765,14 +765,15 @@ theorem lists_step {f : σ → Dom (Out σ ε α)} {s : σ} : Lists (Act.step f)
   ⟨fun _ ho => Run.step (Dom.mem_of_enum ho),
    fun hn => ⟨Halts.step, fun _ ho => Dom.enum_of_mem hn (run_step.1 ho)⟩⟩
 
-theorem lists_bind {x : Act σ ε α} {f : α → Act σ ε β} {s : σ}
-    {l : List (Option (Out σ ε α))} {k : α → σ → List (Option (Out σ ε β))}
-    (hx : Lists x s l) (hf : ∀ a s', Lists (f a) s' (k a s')) :
-    Lists (Act.bind x f) s (l.flatMap (evalK k)) := by
-  obtain ⟨hsound, hexact⟩ := hx
+/-- The outcomes found after a continued search. -/
+theorem mem_flatMap_evalK {l : List (Option (Out σ ε α))}
+    {k : α → σ → List (Option (Out σ ε β))} {o : Out σ ε β} :
+    some o ∈ l.flatMap (evalK k) ↔
+      (∃ a s', some (.ok a s') ∈ l ∧ some o ∈ k a s') ∨
+      (∃ e s', some (.err e s') ∈ l ∧ o = .err e s') := by
   constructor
-  · intro o ho
-    obtain ⟨y, hy, hoy⟩ := List.mem_flatMap.1 ho
+  · intro h
+    obtain ⟨y, hy, hoy⟩ := List.mem_flatMap.1 h
     cases y with
     | none =>
       have h1 : some o ∈ [(none : Option (Out σ ε β))] := hoy
@@ -780,14 +781,31 @@ theorem lists_bind {x : Act σ ε α} {f : α → Act σ ε β} {s : σ}
       cases h2
     | some o1 =>
       cases o1 with
-      | ok a s' =>
-        have h1 : some o ∈ k a s' := hoy
-        exact Run.bindOk (hsound _ hy) ((hf a s').1 o h1)
+      | ok a s' => exact Or.inl ⟨a, s', hy, hoy⟩
       | err e s' =>
         have h1 : some o ∈ [some (Out.err e s' : Out σ ε β)] := hoy
         have h2 := List.mem_singleton.1 h1
         cases h2
-        exact Run.bindErr (hsound _ hy)
+        exact Or.inr ⟨e, s', hy, rfl⟩
+  · intro h
+    rcases h with ⟨a, s', hy, ho⟩ | ⟨e, s', hy, ho⟩
+    · exact List.mem_flatMap.2 ⟨some (.ok a s'), hy, ho⟩
+    · subst ho
+      have h1 : some (Out.err e s' : Out σ ε β) ∈ [some (Out.err e s' : Out σ ε β)] :=
+        List.mem_singleton.2 rfl
+      exact List.mem_flatMap.2 ⟨some (.err e s'), hy, h1⟩
+
+theorem lists_bind {x : Act σ ε α} {f : α → Act σ ε β} {s : σ}
+    {l : List (Option (Out σ ε α))} {k : α → σ → List (Option (Out σ ε β))}
+    (hx : Lists x s l) (hf : ∀ a s', Lists (f a) s' (k a s')) :
+    Lists (Act.bind x f) s (l.flatMap (evalK k)) := by
+  obtain ⟨hsound, hexact⟩ := hx
+  constructor
+  · intro o ho
+    rcases mem_flatMap_evalK.1 ho with ⟨a, s', hy, h1⟩ | ⟨e, s', hy, h1⟩
+    · exact Run.bindOk (hsound _ hy) ((hf a s').1 o h1)
+    · subst h1
+      exact Run.bindErr (hsound _ hy)
   · intro hn
     have h0 : (none : Option (Out σ ε β)) ∈ [(none : Option (Out σ ε β))] :=
       List.mem_singleton.2 rfl
@@ -798,12 +816,9 @@ theorem lists_bind {x : Act σ ε α} {f : α → Act σ ε β} {s : σ}
     refine ⟨Halts.bind hh (fun a s' hr => ((hf a s').2 (hnk a s' hr)).1), ?_⟩
     intro o hr
     rcases run_bind.1 hr with ⟨a, s', hr1, hr2⟩ | ⟨e, s', hr1, ho⟩
-    · have h1 : some o ∈ k a s' := ((hf a s').2 (hnk a s' hr1)).2 o hr2
-      exact List.mem_flatMap.2 ⟨some (.ok a s'), hc _ hr1, h1⟩
-    · subst ho
-      have h1 : some (Out.err e s' : Out σ ε β) ∈ [some (Out.err e s' : Out σ ε β)] :=
-        List.mem_singleton.2 rfl
-      exact List.mem_flatMap.2 ⟨some (.err e s'), hc _ hr1, h1⟩
+    · exact mem_flatMap_evalK.2
+        (Or.inl ⟨a, s', hc _ hr1, ((hf a s').2 (hnk a s' hr1)).2 o hr2⟩)
+    · exact mem_flatMap_evalK.2 (Or.inr ⟨e, s', hc _ hr1, ho⟩)
 
 theorem lists_evalLoop {k : α → Act σ ε (α ⊕ β)}
     {body : α → σ → List (Option (Out σ ε (α ⊕ β)))}
@@ -875,6 +890,125 @@ theorem wp_iff_eval {n : Nat} {x : Act σ ε α} {s : σ} (h : none ∉ eval n x
     x.wp Q E s ↔ ∀ o, some o ∈ eval n x s → o.post Q E :=
   ⟨fun hw o ho => hw.2 o (eval_sound ho),
    fun hl => ⟨halts_of_eval h, fun o ho => hl o ((eval_exact h o).2 ho)⟩⟩
+
+/-! ### More fuel finds more
+
+The theorems above hold of an evaluator that always gives up. These two say that `eval` does
+not: more fuel never loses an outcome, and every outcome of a program whose atomic steps are
+all lists is found with some fuel. -/
+
+theorem evalLoop_mono {body body' : α → σ → List (Option (Out σ ε (α ⊕ β)))}
+    (hb : ∀ a s r, some r ∈ body a s → some r ∈ body' a s) :
+    ∀ (n m : Nat), n ≤ m → ∀ (a : α) (s : σ) (o : Out σ ε β),
+      some o ∈ evalLoop body n a s → some o ∈ evalLoop body' m a s := by
+  intro n
+  induction n with
+  | zero =>
+    intro m _ a s o h
+    have h1 : some o ∈ [(none : Option (Out σ ε β))] := h
+    have h2 := List.mem_singleton.1 h1
+    cases h2
+  | succ n ih =>
+    intro m hm a s o h
+    cases m with
+    | zero => exact absurd hm (Nat.not_succ_le_zero n)
+    | succ m =>
+      have h1 : some o ∈ (body a s).flatMap (evalK (evalAgain (evalLoop body n))) := h
+      show some o ∈ (body' a s).flatMap (evalK (evalAgain (evalLoop body' m)))
+      rcases mem_flatMap_evalK.1 h1 with ⟨r, s', hr, ho⟩ | ⟨e, s', hr, ho⟩
+      · refine mem_flatMap_evalK.2 (Or.inl ⟨r, s', hb a s _ hr, ?_⟩)
+        cases r with
+        | inl a' => exact ih m (Nat.le_of_succ_le_succ hm) a' s' o ho
+        | inr b => exact ho
+      · exact mem_flatMap_evalK.2 (Or.inr ⟨e, s', hb a s _ hr, ho⟩)
+
+/-- More fuel never loses an outcome. -/
+theorem eval_mono {n m : Nat} (hnm : n ≤ m) :
+    ∀ {α : Type} (x : Act σ ε α) (s : σ) (o : Out σ ε α),
+      some o ∈ eval n x s → some o ∈ eval m x s := by
+  intro α x
+  induction x with
+  | step f =>
+    intro s o h
+    exact h
+  | bind x f ihx ihf =>
+    intro s o h
+    have h1 : some o ∈ (eval n x s).flatMap (evalK fun a s' => eval n (f a) s') := h
+    show some o ∈ (eval m x s).flatMap (evalK fun a s' => eval m (f a) s')
+    rcases mem_flatMap_evalK.1 h1 with ⟨a, s', hr, ho⟩ | ⟨e, s', hr, ho⟩
+    · exact mem_flatMap_evalK.2 (Or.inl ⟨a, s', ihx s _ hr, ihf a s' o ho⟩)
+    · exact mem_flatMap_evalK.2 (Or.inr ⟨e, s', ihx s _ hr, ho⟩)
+  | loop k a ih =>
+    intro s o h
+    have h1 : some o ∈ evalLoop (fun a s => eval n (k a) s) n a s := h
+    show some o ∈ evalLoop (fun a s => eval m (k a) s) m a s
+    exact evalLoop_mono (fun a s r hr => ih a s r hr) n m hnm a s o h1
+
+/-- Every atomic step of `x` gives its outcomes as a list, so `eval` can enumerate them. -/
+def Listed {σ ε : Type} : {α : Type} → Act σ ε α → Prop
+  | _, .step f => ∀ s, ∃ xs, f s = .list xs
+  | _, .bind x f => Listed x ∧ ∀ a, Listed (f a)
+  | _, .loop k _ => ∀ a, Listed (k a)
+
+/-- **Execution is complete.** Every outcome of a listed program is found with some fuel.
+Without `Listed` this fails: a choice over a predicate is never enumerated. -/
+theorem eval_complete : ∀ {α : Type} {x : Act σ ε α} {s : σ} {o : Out σ ε α},
+    x.Run s o → x.Listed → ∃ n, some o ∈ eval n x s := by
+  intro α x s o h
+  induction h with
+  | @step _ f s o h =>
+    intro hfin
+    have hfin' : ∀ s, ∃ xs, f s = Dom.list xs := hfin
+    obtain ⟨xs, hxs⟩ := hfin' s
+    refine ⟨0, ?_⟩
+    show some o ∈ (f s).enum
+    rw [hxs] at h
+    rw [hxs]
+    have h1 : o ∈ xs := h
+    have h2 : some o ∈ xs.map some := List.mem_map.2 ⟨o, h1, rfl⟩
+    exact h2
+  | @bindOk _ _ x f s s' a o hx hf ihx ihf =>
+    intro hfin
+    have hfin' : x.Listed ∧ ∀ a, (f a).Listed := hfin
+    obtain ⟨n1, h1⟩ := ihx hfin'.1
+    obtain ⟨n2, h2⟩ := ihf (hfin'.2 a)
+    refine ⟨max n1 n2, ?_⟩
+    show some o ∈ (eval (max n1 n2) x s).flatMap
+      (evalK fun a s' => eval (max n1 n2) (f a) s')
+    exact mem_flatMap_evalK.2 (Or.inl ⟨a, s', eval_mono (Nat.le_max_left n1 n2) x s _ h1,
+      eval_mono (Nat.le_max_right n1 n2) (f a) s' o h2⟩)
+  | @bindErr _ _ x f s s' e hx ihx =>
+    intro hfin
+    have hfin' : x.Listed ∧ ∀ a, (f a).Listed := hfin
+    obtain ⟨n1, h1⟩ := ihx hfin'.1
+    refine ⟨n1, ?_⟩
+    show some (Out.err e s') ∈ (eval n1 x s).flatMap (evalK fun a s' => eval n1 (f a) s')
+    exact mem_flatMap_evalK.2 (Or.inr ⟨e, s', h1, rfl⟩)
+  | @loop _ _ k a s o h ih =>
+    intro hfin
+    have hfin' : ∀ a, (k a).Listed := hfin
+    have hb : (Act.bind (k a) (again k)).Listed := by
+      have hr : ∀ r, (again k r).Listed := by
+        intro r
+        cases r with
+        | inl a' => exact hfin
+        | inr b => exact fun s => ⟨[Out.ok b s], rfl⟩
+      exact ⟨hfin' a, hr⟩
+    obtain ⟨n, hn⟩ := ih hb
+    have h1 : some o ∈ (eval n (k a) s).flatMap (evalK fun r s' => eval n (again k r) s') := hn
+    refine ⟨n + 1, ?_⟩
+    show some o ∈ (eval (n + 1) (k a) s).flatMap
+      (evalK (evalAgain (evalLoop (fun a s => eval (n + 1) (k a) s) n)))
+    rcases mem_flatMap_evalK.1 h1 with ⟨r, s', hr, ho⟩ | ⟨e, s', hr, ho⟩
+    · refine mem_flatMap_evalK.2
+        (Or.inl ⟨r, s', eval_mono (Nat.le_succ n) (k a) s _ hr, ?_⟩)
+      cases r with
+      | inl a' =>
+        have ho' : some o ∈ evalLoop (fun a s => eval n (k a) s) n a' s' := ho
+        exact evalLoop_mono (fun a s r hr => eval_mono (Nat.le_succ n) (k a) s r hr) n n
+          (Nat.le_refl n) a' s' o ho'
+      | inr b => exact ho
+    · exact mem_flatMap_evalK.2 (Or.inr ⟨e, s', eval_mono (Nat.le_succ n) (k a) s _ hr, ho⟩)
 
 /-! ## The bridge to two-state relations -/
 
