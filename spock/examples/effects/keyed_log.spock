@@ -1,0 +1,69 @@
+// One log per node (F0014 rev 2.9, per-key instances): `logs: Map<Node, Log>` holds an
+// instance of the `Log` interface at each key. An operation runs on the instance at one key
+// (`self.logs[k].append(..)`), and the action puts what it returns back at that key
+// (`self.logs.update(k, h)`). A trace line names the key with `on`.
+
+type Node = 0..2;
+
+interface Log {
+    action new() -> Log;
+    action append(self, x: Int) -> Log;
+    action last(self) -> (Log, Int);
+}
+
+// Keeps every entry.
+struct Mem { entries: Seq<Int> }
+impl Mem {
+    action new() -> Mem { Mem { entries: [] } }
+    action append(self, x: Int) -> Mem { Mem { entries: self.entries ++ [x] } }
+    action last(self) -> (Mem, Int) {
+        if self.entries.len() == 0 { (self, 0) } else { (self, self.entries[self.entries.len() - 1]) }
+    }
+}
+
+// Keeps the last entry only.
+struct Tail { last: Int }
+impl Tail {
+    action new() -> Tail { Tail { last: 0 } }
+    action append(self, x: Int) -> Tail { Tail { last: x } }
+    action last(self) -> (Tail, Int) { (self, self.last) }
+}
+
+struct State { round: Int, seen: Map<Node, Int>, logs: Map<Node, Log> }
+
+impl State {
+    action init() -> State {
+        let h = Log::new();
+        State { round: 0, seen: { k -> 0 for k: Node }, logs: { k -> h for k: Node } }
+    }
+
+    action write(self, k: Node) -> State {
+        require self.round < 3;
+        let h = self.logs[k].append(self.round + 1);
+        State { ..self, round: self.round + 1, logs: self.logs.update(k, h) }
+    }
+
+    action read(self, k: Node) -> State {
+        let (h, x) = self.logs[k].last();
+        State { ..self, seen: self.seen.update(k, x), logs: self.logs.update(k, h) }
+    }
+
+    action next(self) -> State {
+        any k: Node {
+            self.write(k),
+            self.read(k)
+        }
+    }
+}
+
+model mem {
+    type Log = Mem;
+    init = State::init;
+    next = State::next;
+}
+
+model tail {
+    type Log = Tail;
+    init = State::init;
+    next = State::next;
+}

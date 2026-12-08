@@ -210,6 +210,89 @@ theorem SimulationRel.soundness {σ : Type u} {τ : Type v}
     safety_stutter_of_segments sim.abstract a ((hP 0).2 rfl) hQ
   exact ⟨ea, hsafe, f, hf, fun k => by rw [hfa]; exact (hP k).1⟩
 
+/-! ### König's lemma for backward chains -/
+
+/-- `d` steps of `T` matching positions `i .. i+d` of `R`, starting at `x`. -/
+def BExt {τ : Type v} (R : Nat → τ → Prop) (T : τ → τ → Prop) (i : Nat) (x : τ) (d : Nat) :
+    Prop :=
+  ∃ c : Nat → τ, c 0 = x ∧ (∀ j, j ≤ d → R (i + j) (c j)) ∧ (∀ j, j < d → T (c j) (c (j + 1)))
+
+theorem BExt.mono {τ : Type v} {R : Nat → τ → Prop} {T : τ → τ → Prop} {i : Nat} {x : τ}
+    {m n : Nat} (hmn : m ≤ n) (h : BExt R T i x n) : BExt R T i x m := by
+  obtain ⟨c, h0, hR, hS⟩ := h
+  exact ⟨c, h0, fun j hj => hR j (by omega), fun j hj => hS j (by omega)⟩
+
+/-- Every image of position `N` ends a `T`-chain matching positions `0 .. N` and starting
+    in `I` (Lynch-Vaandrager 1995, Thm 3.17(1); needs no finiteness). -/
+theorem back_prefix {τ : Type v} (R : Nat → τ → Prop) (I : τ → Prop) (T : τ → τ → Prop)
+    (init_back : ∀ a, R 0 a → I a)
+    (step_back : ∀ k a', R (k + 1) a' → ∃ a, T a a' ∧ R k a) :
+    ∀ N a', R N a' → ∃ c : Nat → τ, c N = a' ∧ I (c 0) ∧
+      (∀ j, j ≤ N → R j (c j)) ∧ (∀ j, j < N → T (c j) (c (j + 1)))
+  | 0, a', hr => ⟨fun _ => a', rfl, init_back _ hr,
+      fun j hj => by rw [Nat.le_zero.mp hj]; exact hr, fun j hj => absurd hj (Nat.not_lt_zero _)⟩
+  | N + 1, a', hr => by
+    obtain ⟨a, hs, ha⟩ := step_back N a' hr
+    obtain ⟨c, hcN, hc0, hcR, hcS⟩ := back_prefix R I T init_back step_back N a ha
+    refine ⟨fun j => if j = N + 1 then a' else c j, by simp, ?_, ?_, ?_⟩
+    · simpa using hc0
+    · intro j hj
+      by_cases h : j = N + 1
+      · subst h; simpa using hr
+      · simpa [h] using hcR j (by omega)
+    · intro j hj
+      by_cases h : j = N
+      · subst h; simpa [hcN] using hs
+      · have h1 : j ≠ N + 1 := by omega
+        simpa [h1, h] using hcS j (by omega)
+
+/-- **König's lemma for backward chains.** If every position has a nonempty, finite set of
+    images, images at position 0 satisfy `I`, and every image at `k+1` has a `T`-predecessor
+    among the images at `k`, then one infinite `T`-chain runs through images at every
+    position. -/
+theorem back_koenig {τ : Type v} (R : Nat → τ → Prop) (I : τ → Prop) (T : τ → τ → Prop)
+    (fin : ∀ k, ∃ l : List τ, ∀ a, R k a → a ∈ l)
+    (total : ∀ k, ∃ a, R k a)
+    (init_back : ∀ a, R 0 a → I a)
+    (step_back : ∀ k a', R (k + 1) a' → ∃ a, T a a' ∧ R k a) :
+    ∃ a : Nat → τ, I (a 0) ∧ (∀ k, R k (a k)) ∧ ∀ k, T (a k) (a (k + 1)) := by
+  have pre := back_prefix R I T init_back step_back
+  -- Root: an image of position 0 extendable to every depth.
+  have root : ∃ x, ∀ d, BExt R T 0 x d := by
+    obtain ⟨l, hl⟩ := fin 0
+    obtain ⟨x, _, hx⟩ := list_pigeon (P := fun x d => BExt R T 0 x d)
+      (fun x m n hmn h => h.mono hmn) l (fun d => by
+        obtain ⟨a, ha⟩ := total d
+        obtain ⟨c, _, _, hcR, hcS⟩ := pre d a ha
+        exact ⟨c 0, hl _ (hcR 0 (Nat.zero_le _)), c, rfl,
+          fun j hj => by simpa using hcR j hj, hcS⟩)
+    exact ⟨x, hx⟩
+  -- Step: an extendable image has an extendable `T`-successor (finite branching).
+  have step : ∀ i x, (∀ d, BExt R T i x d) → ∃ y, T x y ∧ ∀ d, BExt R T (i + 1) y d := by
+    intro i x hx
+    obtain ⟨l, hl⟩ := fin (i + 1)
+    obtain ⟨y, _, hy⟩ := list_pigeon (P := fun y d => T x y ∧ BExt R T (i + 1) y d)
+      (fun y m n hmn h => ⟨h.1, h.2.mono hmn⟩) l (fun d => by
+        obtain ⟨c, hc0, hcR, hcS⟩ := hx (d + 1)
+        refine ⟨c 1, hl _ (hcR 1 (by omega)), by rw [← hc0]; exact hcS 0 (by omega),
+          fun j => c (j + 1), rfl, fun j hj => ?_, fun j hj => hcS (j + 1) (by omega)⟩
+        have := hcR (j + 1) (by omega)
+        rwa [show i + (j + 1) = i + 1 + j by omega] at this)
+    exact ⟨y, (hy 0).1, fun d => (hy d).2⟩
+  obtain ⟨a, hP, hQ⟩ := dep_choice (P := fun i x => ∀ d, BExt R T i x d)
+    (Q := fun _ x y => T x y) root step
+  have hR : ∀ k, R k (a k) := fun k => by
+    obtain ⟨c, hc0, hcR, _⟩ := hP k 0
+    have := hcR 0 (Nat.le_refl 0)
+    simpa [hc0] using this
+  exact ⟨a, init_back _ (hR 0), hR, hQ⟩
+
+theorem Star.trans {α : Type u} {r : α → α → Prop} {a b c : α} (h1 : Star r a b)
+    (h2 : Star r b c) : Star r a c := by
+  induction h1 with
+  | refl => exact h2
+  | step hab _ ih => exact Star.step hab (ih h2)
+
 /-! ### Backward simulation -/
 
 /-- Leslie's `BackwardSimulationRel` (forward-style init, no totality). -/
@@ -301,23 +384,10 @@ theorem BackwardSim.prefix {σ : Type u} {τ : Type v} (sim : BackwardSim σ τ)
     (e : exec σ) (hinit : sim.concrete.init (e 0))
     (hn : ∀ k, sim.concrete.next (e k) (e (k + 1))) :
     ∀ N a', sim.R (e N) a' → ∃ c : Nat → τ, c N = a' ∧ sim.abstract.init (c 0) ∧
-      (∀ j, j ≤ N → sim.R (e j) (c j)) ∧ (∀ j, j < N → Star sim.abstract.next (c j) (c (j + 1)))
-  | 0, a', hr => ⟨fun _ => a', rfl, sim.init_back _ _ hinit hr,
-      fun j hj => by rw [Nat.le_zero.mp hj]; exact hr, fun j hj => absurd hj (Nat.not_lt_zero _)⟩
-  | N + 1, a', hr => by
-    obtain ⟨a, hs, ha⟩ := sim.step_back _ _ a' (sim.cinv_exec e hinit hn N) hr (hn N)
-    obtain ⟨c, hcN, hc0, hcR, hcS⟩ := BackwardSim.prefix sim e hinit hn N a ha
-    refine ⟨fun j => if j = N + 1 then a' else c j, by simp, ?_, ?_, ?_⟩
-    · simpa using hc0
-    · intro j hj
-      by_cases h : j = N + 1
-      · subst h; simpa using hr
-      · simpa [h] using hcR j (by omega)
-    · intro j hj
-      by_cases h : j = N
-      · subst h; simpa [hcN] using hs
-      · have h1 : j ≠ N + 1 := by omega
-        simpa [h1, h] using hcS j (by omega)
+      (∀ j, j ≤ N → sim.R (e j) (c j)) ∧ (∀ j, j < N → Star sim.abstract.next (c j) (c (j + 1))) :=
+  back_prefix (fun k x => sim.R (e k) x) sim.abstract.init (Star sim.abstract.next)
+    (fun _ h => sim.init_back _ _ hinit h)
+    (fun k a' h => sim.step_back _ _ a' (sim.cinv_exec e hinit hn k) h (hn k))
 
 /-- Corrected invariant transfer for backward simulations. -/
 theorem BackwardSim.preserves_invariant {σ : Type u} {τ : Type v} (sim : BackwardSim σ τ)
@@ -339,20 +409,10 @@ theorem BackwardSim.preserves_invariant {σ : Type u} {τ : Type v} (sim : Backw
   show P (e (k + 0))
   simpa [← hck] using hRP _ _ ha (by rw [← hck]; exact this k (Nat.le_refl k))
 
-/-- A chain of `d` abstract steps matching concrete positions `i .. i+d`, starting at `x`. -/
-def BackwardSim.Ext {σ : Type u} {τ : Type v} (sim : BackwardSim σ τ) (e : exec σ)
-    (i : Nat) (x : τ) (d : Nat) : Prop :=
-  ∃ c : Nat → τ, c 0 = x ∧ (∀ j, j ≤ d → sim.R (e (i + j)) (c j)) ∧
-    (∀ j, j < d → Star sim.abstract.next (c j) (c (j + 1)))
-
-theorem BackwardSim.Ext.mono {σ : Type u} {τ : Type v} {sim : BackwardSim σ τ} {e : exec σ}
-    {i : Nat} {x : τ} {m n : Nat} (hmn : m ≤ n) (h : sim.Ext e i x n) : sim.Ext e i x m := by
-  obtain ⟨c, h0, hR, hS⟩ := h
-  exact ⟨c, h0, fun j hj => hR j (by omega), fun j hj => hS j (by omega)⟩
-
 /-- **Textbook result** (Lynch-Vaandrager 1995, Thm 3.17(2), state-based with stuttering):
     an image-finite backward simulation gives every concrete behavior a matching abstract
-    behavior. Same conclusion as `SimulationRel.soundness`. Proof by König's lemma. -/
+    behavior. Same conclusion as `SimulationRel.soundness`. Proof by König's lemma
+    (`back_koenig`). -/
 theorem BackwardSim.soundness {σ : Type u} {τ : Type v} (sim : BackwardSim σ τ)
     (fin : ∀ s, sim.cinv s → ∃ l : List τ, ∀ a, sim.R s a → a ∈ l)
     : ∀ e, sim.concrete.safety e →
@@ -360,43 +420,12 @@ theorem BackwardSim.soundness {σ : Type u} {τ : Type v} (sim : BackwardSim σ 
           ∃ f : Nat → Nat, (∀ k, f k ≤ f (k + 1)) ∧ ∀ k, sim.R (e k) (ea (f k)) := by
   intro e ⟨hinit, hnext⟩
   have hn := always_action_iff.mp hnext
-  -- Root: an initial abstract state extendable to every depth.
-  have root : ∃ x, sim.abstract.init x ∧ ∀ d, sim.Ext e 0 x d := by
-    obtain ⟨l, hl⟩ := fin (e 0) (sim.cinv_exec e hinit hn 0)
-    have := list_pigeon (P := fun x d => sim.abstract.init x ∧ sim.Ext e 0 x d)
-      (fun x m n hmn h => ⟨h.1, h.2.mono hmn⟩) l (fun d => by
-        obtain ⟨a, ha⟩ := sim.total (e d) (sim.cinv_exec e hinit hn d)
-        obtain ⟨c, _, hc0, hcR, hcS⟩ := sim.prefix e hinit hn d a ha
-        exact ⟨c 0, hl _ (hcR 0 (Nat.zero_le _)), hc0, c, rfl,
-          fun j hj => by simpa using hcR j hj, hcS⟩)
-    obtain ⟨x, _, hx⟩ := this
-    exact ⟨x, (hx 0).1, fun d => (hx d).2⟩
-  -- Step: an extendable state has an extendable successor (finite branching).
-  have step : ∀ i x, (∀ d, sim.Ext e i x d) →
-      ∃ y, Star sim.abstract.next x y ∧ ∀ d, sim.Ext e (i + 1) y d := by
-    intro i x hx
-    obtain ⟨l, hl⟩ := fin (e (i + 1)) (sim.cinv_exec e hinit hn (i + 1))
-    have := list_pigeon (P := fun y d => Star sim.abstract.next x y ∧ sim.Ext e (i + 1) y d)
-      (fun y m n hmn h => ⟨h.1, h.2.mono hmn⟩) l (fun d => by
-        obtain ⟨c, hc0, hcR, hcS⟩ := hx (d + 1)
-        refine ⟨c 1, hl _ (hcR 1 (by omega)), by rw [← hc0]; exact hcS 0 (by omega),
-          fun j => c (j + 1), rfl, fun j hj => ?_, fun j hj => hcS (j + 1) (by omega)⟩
-        have := hcR (j + 1) (by omega)
-        rwa [show i + (j + 1) = i + 1 + j by omega] at this)
-    obtain ⟨y, _, hy⟩ := this
-    exact ⟨y, (hy 0).1, fun d => (hy d).2⟩
-  obtain ⟨x0, hx0i, hx0⟩ := root
-  obtain ⟨a, hP, hQ⟩ := dep_choice
-    (P := fun i x => ∀ d, sim.Ext e i x d)
-    (Q := fun _ x y => Star sim.abstract.next x y)
-    ⟨x0, hx0⟩ step
-  -- `a 0` need not be `x0`, but it is an image of `e 0`, so `init_back` makes it initial.
-  have hR : ∀ k, sim.R (e k) (a k) := fun k => by
-    obtain ⟨c, hc0, hcR, _⟩ := hP k 0
-    have := hcR 0 (Nat.le_refl 0)
-    simpa [hc0] using this
-  obtain ⟨ea, hsafe, f, hf, hfa⟩ := safety_stutter_of_segments sim.abstract a
-    (sim.init_back _ _ hinit (hR 0)) hQ
+  have hc := sim.cinv_exec e hinit hn
+  obtain ⟨a, hI, hR, hQ⟩ := back_koenig (fun k x => sim.R (e k) x) sim.abstract.init
+    (Star sim.abstract.next) (fun k => fin _ (hc k)) (fun k => sim.total _ (hc k))
+    (fun _ h => sim.init_back _ _ hinit h)
+    (fun k a' h => sim.step_back _ _ a' (hc k) h (hn k))
+  obtain ⟨ea, hsafe, f, hf, hfa⟩ := safety_stutter_of_segments sim.abstract a hI hQ
   exact ⟨ea, hsafe, f, hf, fun k => by rw [hfa]; exact hR k⟩
 
 /-- Image-finiteness cannot simply be dropped: an infinite-image backward simulation whose concrete

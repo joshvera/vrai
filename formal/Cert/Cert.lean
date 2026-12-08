@@ -13,6 +13,8 @@ import Cert.Kernel.TokenRing
 import Cert.Kernel.IncrementLocked
 import Cert.Kernel.LockHs
 import Cert.Kernel.Peterson
+import Cert.Backward
+import Cert.Complete
 
 /-! CI checks the axioms of these theorems: only `propext`, `Classical.choice`, `Quot.sound`. -/
 #print axioms LeslieSim.CertOracle.refines_live
@@ -42,3 +44,11 @@ import Cert.Kernel.Peterson
 #print axioms SpockIR.evalF_mono
 #print axioms SpockIR.enabled_actionProg
 #print axioms SpockIR.call_sem_error
+#print axioms LeslieSim.SafeOracle.refinesB
+#print axioms LeslieSim.refines_fwd_bwd
+#print axioms LeslieSim.fwd_bwd_complete
+#print axioms LeslieSim.refines_iff_fin_trace
+#print axioms LeslieSim.r_check
+#print axioms LeslieSim.BackwardSim.soundness
+#print axioms LeslieSim.fin_trace_refines
+#print axioms LeslieSim.prophecy_no_forward
