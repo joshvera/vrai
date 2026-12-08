@@ -634,7 +634,28 @@ pub struct Model {
     /// holds is a valid terminal state, not a deadlock (and stutters for liveness).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal: Option<FnId>,
+    /// The specs the model refines (RFD0005), in the order `refines` lists them, as they were
+    /// before lowering to step and temporal properties: a certificate (F0014) needs the
+    /// mapping and the spec's own init, next and fairness.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refinements: Vec<Refinement>,
     pub span: Span,
+}
+
+/// `refines = [s via f]` (RFD0005), kept for certificates (F0014).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct Refinement {
+    /// `refines s via f`, as the lowered properties name it.
+    pub name: String,
+    /// `f`: `fn(self: State) -> S`.
+    pub map: FnId,
+    /// `S`, the spec's state type.
+    pub state: Ty,
+    /// The spec's initial states and next-state relation, as actions over `S`.
+    pub init: ActionId,
+    pub next: ActionId,
+    /// The spec's fairness, over `S`.
+    pub fairness: Vec<Fairness>,
 }
 
 /// Who makes a step happen (F0011).

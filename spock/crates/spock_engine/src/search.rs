@@ -489,6 +489,19 @@ enum Mode<'r> {
     /// Explore nothing: replay a case's inputs from the initial states, checking whether the
     /// model takes each one as the case expects ([`crate::walk::Replay`]).
     Replay(&'r crate::walk::Replay<'r>),
+    /// [`Mode::Check`], then a certificate for one of the model's refinements (F0014),
+    /// left in the request.
+    Certify(&'r crate::cert::Request),
+}
+
+/// [`crate::certify`]: the check, and if it passes, the certificate in `request.found`.
+pub(crate) fn certify(
+    program: &Program,
+    options: &Options,
+    backend: Backend,
+    request: &crate::cert::Request,
+) -> Report {
+    checked(program, options, backend, Mode::Certify(request), None).0
 }
 
 /// Whether the model takes each of `replay`'s inputs as the case expects.
@@ -555,7 +568,13 @@ fn checked(
         let lowered = match program
             .probability_model()
             .map_err(|message| Error::new(message).at(program.model.span))
-            .and_then(|_| properties::lower(program))
+            .and_then(|_| {
+                let cert = match mode {
+                    Mode::Certify(request) => Some(request.refinement),
+                    _ => None,
+                };
+                properties::lower_for(program, cert)
+            })
         {
             Ok(lowered) => lowered,
             Err(err) => {
@@ -948,7 +967,10 @@ fn run(
             cv: Condvar::new(),
         },
         done: AtomicBool::new(false),
-        record: !live.properties.is_empty() || !branch.formulas.is_empty() || past.plan.is_some(),
+        record: !live.properties.is_empty()
+            || !branch.formulas.is_empty()
+            || past.plan.is_some()
+            || lowered.cert.is_some(),
         firsts: matches!(mode, Mode::Cover).then(|| Firsts::new(program.actions.len())),
     };
     let ran = std::thread::scope(|s| {
@@ -1063,7 +1085,11 @@ fn run(
                     return (outcome, depth, true, unchecked);
                 }
                 if shared.record {
-                    let (outcome, unchecked) = search.temporal(live, branch, past);
+                    let cert = match mode {
+                        Mode::Certify(request) => lowered.cert.as_ref().map(|plan| (plan, request)),
+                        _ => None,
+                    };
+                    let (outcome, unchecked) = search.temporal(live, branch, past, cert);
                     return (outcome, depth, true, unchecked);
                 }
             }
@@ -1458,6 +1484,7 @@ impl<'a> Search<'a, '_> {
         live: &Live,
         branch: &branch::Properties<'_>,
         past: &past::Properties,
+        cert: Option<(&properties::CertPlan, &crate::cert::Request)>,
     ) -> (Outcome, Vec<String>) {
         let ids: Arc<[StateId]> = self.frontiers.iter().flat_map(|f| f.iter().copied()).collect();
         if ids.is_empty() {
@@ -1496,7 +1523,141 @@ impl<'a> Search<'a, '_> {
                 return (outcome, unchecked);
             }
         }
-        self.past_safety(past, &ids, graph, &initial)
+        let (outcome, unchecked) = self.past_safety(past, &ids, graph.clone(), &initial);
+        if outcome == Outcome::Ok
+            && let Some((plan, request)) = cert
+        {
+            let made = self.certificate(plan, &ids, &graph, initial.len());
+            *request.found.lock().expect("the certificate") = Some(made);
+        }
+        (outcome, unchecked)
+    }
+
+    /// The certificate for `plan`'s refinement (F0014), from the graph the search found.
+    fn certificate(
+        &mut self,
+        plan: &properties::CertPlan,
+        ids: &[StateId],
+        graph: &live::Graph,
+        initial: usize,
+    ) -> Result<crate::cert::Certificate, String> {
+        let shared = self.shared;
+        let program = shared.program;
+        let model = &program.model;
+        if !model.symmetry.is_empty() || model.view.is_some() {
+            return Err("a certificate needs the full graph: the model has a symmetry or a view, \
+                        so the search's graph is a quotient (F0014)"
+                .to_owned());
+        }
+        if !model.constraints.is_empty() || !model.step_constraints.is_empty() {
+            return Err("certificates for models with constraints are not supported (F0014)"
+                .to_owned());
+        }
+        if self.budget_spent {
+            return Err("the search stopped early, so its graph is not the reachable graph".into());
+        }
+        let vars = shared.compiled.vars;
+        let words: Vec<Vec<Word>> = ids
+            .iter()
+            // SAFETY: every id here came from this set, and the workers wait.
+            .map(|id| as_words(&unsafe { shared.seen.state(*id) })[..vars].to_vec())
+            .collect();
+        let states: Vec<Value> = ids
+            .iter()
+            .map(|id| Value::Struct(program.state, self.values(*id).fields))
+            .collect();
+        let n = ids.len();
+        let succ: Vec<Vec<u32>> = (0..n).map(|s| graph.successors(s as u32).to_vec()).collect();
+        let params = &shared.compiled.params;
+        let error = |e: Error| e.message;
+        let mut reps = Vec::with_capacity(n);
+        {
+            let param = params.get(&plan.map).expect("the mapping is compiled");
+            for w in &words {
+                let v = self.walk.value_with(&mut self.heap, param, &[], w, None).map_err(error)?;
+                reps.push(decode(program, shared.store, v, plan.high));
+            }
+        }
+        let refinement = &model.refinements[plan.refinement];
+        let mut spec = Vec::new();
+        for (k, f) in plan.spec.iter().enumerate() {
+            spec.extend(self.instances(f, k, &refinement.fairness[k].locals, &words, &succ)?);
+        }
+        let mut helpers = Vec::new();
+        for (k, f) in plan.helpers.iter().enumerate() {
+            helpers.extend(self.instances(f, k, &model.fairness[k].locals, &words, &succ)?);
+        }
+        crate::cert::build(crate::cert::Raw {
+            refinement: plan.refinement,
+            states,
+            reps,
+            initial,
+            succ,
+            spec,
+            helpers,
+        })
+    }
+
+    /// Each instance of fairness `f` (one per combination of its binders), evaluated on every
+    /// state and step of the graph.
+    fn instances(
+        &mut self,
+        f: &properties::Fair,
+        index: usize,
+        locals: &[spock_ir::Local],
+        words: &[Vec<Word>],
+        succ: &[Vec<u32>],
+    ) -> Result<Vec<crate::cert::Instance>, String> {
+        let shared = self.shared;
+        let params = &shared.compiled.params;
+        let error = |e: Error| e.message;
+        let mut all = Vec::new();
+        {
+            let any = words.first().map_or(&[][..], |w| &w[..]);
+            let mut env = live::Env {
+                params,
+                store: shared.store,
+                heap: &mut self.heap,
+                vm: &mut self.walk,
+                any,
+            };
+            let mut args = vec![Word::FALSE; f.locals];
+            live::combinations(&f.binders, &mut args, &mut env, &mut all).map_err(error)?;
+        }
+        let enabled = params.get(&f.enabled).expect("fairness is compiled");
+        let taken = params.get(&f.taken).expect("fairness is compiled");
+        let mut out = Vec::new();
+        for args in all {
+            let binders = f
+                .binders
+                .iter()
+                .map(|(x, _)| decode(shared.program, shared.store, args[x.index()], locals[x.index()].ty))
+                .collect();
+            let mut en = Vec::with_capacity(words.len());
+            let mut tk = Vec::with_capacity(words.len());
+            for (s, w) in words.iter().enumerate() {
+                let v = self.walk.value_with(&mut self.heap, enabled, &args, w, None).map_err(error)?;
+                en.push(self.heap.as_bool(v));
+                let mut row = Vec::with_capacity(succ[s].len());
+                for &t in &succ[s] {
+                    let next = &words[t as usize][..];
+                    let v = self
+                        .walk
+                        .value_with(&mut self.heap, taken, &args, w, Some(next))
+                        .map_err(error)?;
+                    row.push(self.heap.as_bool(v));
+                }
+                tk.push(row);
+            }
+            out.push(crate::cert::Instance {
+                fairness: index,
+                strong: f.strong,
+                binders,
+                enabled: en,
+                taken: tk,
+            });
+        }
+        Ok(out)
     }
 
     fn graph(&mut self, ids: &[StateId]) -> Result<live::Graph, Error> {

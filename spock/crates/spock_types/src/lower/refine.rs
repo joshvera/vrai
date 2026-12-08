@@ -69,6 +69,14 @@ impl<'a> Lowerer<'a> {
             high,
             make: Make { bool_ty: self.bool_ty(), at: self.sp(r.span) },
         };
+        m.refinements.push(ir::Refinement {
+            name: refined.name.clone(),
+            map,
+            state: high,
+            init,
+            next,
+            fairness: fairness.clone(),
+        });
         let steps = self.refined_steps(&refined, next);
         m.step_properties.push(steps);
         let init = self.refined_init(&refined, init);

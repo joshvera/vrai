@@ -2,6 +2,7 @@
 //! register bytecode over machine words, and checks it breadth first on every core, with one
 //! lock-free set of the states seen so far.
 
+pub mod cert;
 pub mod cover;
 pub mod hash;
 pub mod probability;
@@ -89,6 +90,16 @@ pub fn check_on(program: &spock_ir::Program, options: &Options, backend: Backend
 /// with the atoms the search found it with, and an action is reached up to a renaming.
 pub fn cover_actions(program: &spock_ir::Program, options: &Options) -> (Report, Option<Coverage>) {
     search::cover_actions(program, options, Backend::default())
+}
+
+/// [`check`], and then, if nothing was violated, a certificate that the model refines its
+/// `request.refinement`th spec (F0014), or why there is none, in `request.found`.
+pub fn certify(
+    program: &spock_ir::Program,
+    options: &Options,
+    request: &cert::Request,
+) -> Report {
+    search::certify(program, options, Backend::default(), request)
 }
 
 /// A random walk through `program`'s model ([`walk`]): the initial states are checked as

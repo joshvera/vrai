@@ -24,6 +24,7 @@ fn model() -> Model {
         view: None,
         deadlock: false,
         terminal: None,
+        refinements: Vec::new(),
         span: Span { file: 0, lo: 10, hi: 20 },
     }
 }

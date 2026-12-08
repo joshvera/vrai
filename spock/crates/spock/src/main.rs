@@ -6,6 +6,7 @@
 
 mod arms;
 mod cases;
+mod certificate;
 mod cover_walks;
 mod fmt_cmd;
 mod generate;
@@ -133,6 +134,15 @@ enum Cover {
 struct CheckArgs {
     #[command(flatten)]
     suite: suite::SuiteArgs,
+    /// After a check that passes, write a certificate that the model refines one of its
+    /// `refines` specs to FILE (F0014): the reachable graph, each state's image, and a ranking
+    /// per fairness condition of the spec, with the model's IR, for the Lean checker
+    /// (`formal/Cert`, `spockcert`). One model of one file.
+    #[arg(long, value_name = "FILE", conflicts_with_all = ["symbolic", "gpu", "cover", "ir"])]
+    certificate: Option<std::path::PathBuf>,
+    /// With `--certificate`, which of the model's `refines` to certify, from 0.
+    #[arg(long, value_name = "N", default_value_t = 0, requires = "certificate")]
+    refinement: usize,
     /// Stop with an error once N distinct states are found.
     #[arg(long, value_name = "N")]
     max_distinct: Option<u64>,
@@ -359,7 +369,7 @@ fn load_with(
 }
 
 fn check(args: CheckArgs) -> ExitCode {
-    if !args.cover.is_empty() || args.arms {
+    if !args.cover.is_empty() || args.arms || args.certificate.is_some() {
         return check_one(args);
     }
     if args.ir {
@@ -420,6 +430,9 @@ fn check_one(args: CheckArgs) -> ExitCode {
             return ExitCode::from(SPEC_ERROR);
         }
     };
+    if let Some(path) = &args.certificate {
+        return certificate::run(spec, &source, &program, &options, args.refinement, path);
+    }
     if !args.cover.is_empty() {
         let cases = args.cases.as_deref();
         if args.walk_brief && args.walk_seed.is_some() {

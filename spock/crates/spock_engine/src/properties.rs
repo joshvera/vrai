@@ -45,6 +45,22 @@ pub(crate) struct Lowered<'p> {
     pub branch: branch::Properties<'p>,
     pub past: past::Properties,
     pub probability: Vec<(&'p str, spock_ir::ProbabilityOp, FnId)>,
+    /// What a certificate (F0014) evaluates on the graph, when one is asked for.
+    pub cert: Option<CertPlan>,
+}
+
+/// The predicates a certificate for one of the model's refinements needs (F0014), each
+/// compiled with the liveness functions.
+pub(crate) struct CertPlan {
+    /// The refinement's index in the model's `refinements`.
+    pub refinement: usize,
+    /// `f`, `fn(self: State) -> S`, and `S`.
+    pub map: FnId,
+    pub high: Ty,
+    /// The spec's fairness, read through `f`: `enabled` is `Q`, `taken` is `C` (F0014 §2).
+    pub spec: Vec<Fair>,
+    /// The model's own fairness: the helpful actions.
+    pub helpers: Vec<Fair>,
 }
 
 /// A property, or part of one, that only a check of the whole reachable graph decides, and
@@ -277,8 +293,13 @@ enum Level {
 }
 
 pub(crate) fn lower(program: &Program) -> Result<Lowered<'_>, Error> {
+    lower_for(program, None)
+}
+
+/// [`lower`], and the predicates of a certificate for refinement `cert` (F0014).
+pub(crate) fn lower_for(program: &Program, cert: Option<usize>) -> Result<Lowered<'_>, Error> {
     let properties = &program.model.properties;
-    if properties.is_empty() {
+    if properties.is_empty() && cert.is_none() {
         let program = Cow::Borrowed(program);
         return Ok(Lowered {
             program,
@@ -288,6 +309,7 @@ pub(crate) fn lower(program: &Program) -> Result<Lowered<'_>, Error> {
             branch: branch::Properties::default(),
             past: past::Properties::default(),
             probability: Vec::new(),
+            cert: None,
         });
     }
     let past = past::Properties::lower(program)?;
@@ -361,6 +383,21 @@ pub(crate) fn lower(program: &Program) -> Result<Lowered<'_>, Error> {
         }
     }
     refused_by_check(&mut unchecked, program);
+    let cert = match cert {
+        Some(k) => {
+            let r = program.model.refinements.get(k).ok_or_else(|| {
+                Error::new(format!("the model has no refinement {k} to certify"))
+            })?;
+            let via = Some((r.map, r.state));
+            let spec = r.fairness.iter().map(|f| fair_via(&mut lowered, f, via, &mut live.fns));
+            let spec = spec.collect();
+            let helpers = program.model.fairness.iter();
+            let helpers = helpers.map(|f| fair(&mut lowered, f, &mut live.fns)).collect();
+            live.fns.push((r.map, 1, 0));
+            Some(CertPlan { refinement: k, map: r.map, high: r.state, spec, helpers })
+        }
+        None => None,
+    };
     Ok(Lowered {
         program: Cow::Owned(lowered),
         initial,
@@ -369,6 +406,7 @@ pub(crate) fn lower(program: &Program) -> Result<Lowered<'_>, Error> {
         branch,
         past,
         probability,
+        cert,
     })
 }
 
@@ -469,8 +507,26 @@ pub(crate) fn fair(
     fairness: &Fairness,
     fns: &mut Vec<(FnId, usize, usize)>,
 ) -> Fair {
+    fair_via(program, fairness, None, fns)
+}
+
+/// [`fair`] of a spec's fairness read through a refinement mapping (F0014): `via` is
+/// `(f, S)`, `f: fn(self: State) -> S`, and `fairness` is over `S`. The predicates take the
+/// model's states: `enabled(x)` is whether `<a>` is enabled at `f(x)`, and `taken(x, y)`
+/// whether `f(x)` to `f(y)` is an `<a>` step. Without `via` it is [`fair`].
+pub(crate) fn fair_via(
+    program: &mut Program,
+    fairness: &Fairness,
+    via: Option<(FnId, Ty)>,
+    fns: &mut Vec<(FnId, usize, usize)>,
+) -> Fair {
     let span = fairness.span;
     let state = program.intern(Type::Def(program.state));
+    let high = via.map_or(state, |(_, high)| high);
+    let mapped = move |e: Expr| match via {
+        Some((f, high)) => Expr { kind: ExprKind::Call(f, vec![e]), ty: high, span },
+        None => e,
+    };
     let bool = program.intern(Type::Bool);
     let m = fairness.locals.len();
     let local = |i: usize, ty: Ty| Expr { kind: ExprKind::Local(LocalId(i as u32)), ty, span };
@@ -494,14 +550,14 @@ pub(crate) fn fair(
             .map(|name| Local { name: (*name).to_owned(), ty: state, span })
             .collect();
         locals.extend(fairness.locals.iter().cloned());
-        locals.push(Local { name: "step".to_owned(), ty: state, span });
+        locals.push(Local { name: "step".to_owned(), ty: high, span });
+        // The spec's state at local `i`: the step itself, or a model state mapped.
+        let at = |i: usize| if i == t { local(t, high) } else { mapped(local(i, state)) };
         let view = |program: &Program, i: usize| match fairness.changes {
-            Some(v) => Expr {
-                kind: ExprKind::Call(v, vec![local(i, state)]),
-                ty: program.fns[v.index()].ret,
-                span,
-            },
-            None => local(i, state),
+            Some(v) => {
+                Expr { kind: ExprKind::Call(v, vec![at(i)]), ty: program.fns[v.index()].ret, span }
+            }
+            None => at(i),
         };
         let binary = |op, a, b| Expr {
             kind: ExprKind::Binary(op, Box::new(a), Box::new(b)),
@@ -510,9 +566,9 @@ pub(crate) fn fair(
         };
         let mut cond = binary(BinOp::Ne, view(program, t), view(program, 0));
         if states == 2 {
-            cond = binary(BinOp::And, binary(BinOp::Eq, local(t, state), local(1, state)), cond);
+            cond = binary(BinOp::And, binary(BinOp::Eq, at(t), at(1)), cond);
         }
-        let mut args = vec![local(0, state)];
+        let mut args = vec![at(0)];
         args.extend(fairness.args.iter().map(|arg| {
             let mut arg = arg.clone();
             shift(&mut arg, states as u32);
@@ -520,7 +576,7 @@ pub(crate) fn fair(
         }));
         let then = Box::new(Step::If {
             cond,
-            then: Box::new(Step::Yield(local(t, state))),
+            then: Box::new(Step::Yield(local(t, high))),
             otherwise: Box::new(Step::Stop),
         });
         let body = Step::Bind { local: LocalId(t as u32), action: fairness.action, args, then };
