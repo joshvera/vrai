@@ -1,11 +1,13 @@
 # F0014 - Effects, certificates and effect traces in Spock
 
-- Status: Draft, rev 2.5. All three parts are built; this text describes what is built, and
+- Status: Draft, rev 2.6. All three parts are built; this text describes what is built, and
   "Not yet" lists what isn't. Fork RFD; not proposed upstream.
 - Reviews (Fable, `research/effects-certs/` in the project files): rev 1 3/5; rev 2 3.5/5;
   rev 2.4 3.5/5 (§1 2.5, §2 4.5, §3 3.5). Rev 2.5 applies rev 2.4's changes 1 to 5: opacity
   and linearity close over every name of the state, §3's rules are enforced, §2 is one text,
-  `certify_total`, CI negatives.
+  `certify_total`, CI negatives. Rev 2.5 re-review 4/5 (§1 3.5, §2 4.5, §3 4); rev 2.6
+  applies its changes 1 to 4 (below, marked rev 2.6) and re-vendors the leslie-sim checker
+  with `segFair` required of strong pairs only.
 - Author: Josh Vera
 - Date: 2026-12-08
 - Builds on: [F0013](F0013-composed-semantics.md) (Lean step layer), `docs/user-effects.md`
@@ -75,7 +77,9 @@ handler. A **carrier** is a struct with an interface field.
   used up, `..self` is refused, and `self` is read for its other fields only. A carrier value
   may only have a field read, a method called (an action only as a bind or as the step), or
   be `..base` of the state the action yields. So `let s = self`, `f(self)`, `self == x`,
-  `match self` and a state built in a value's place are refused.
+  `match self` and a state built in a value's place are refused. An action of a carrier
+  called by path (`State::init()`, `Self::act(..)`) is refused anywhere (rev 2.6): it would
+  make a second state with its own handler; the model's `init` setting is the only way in.
 - **Types.** No field, parameter, constant, alias, variant payload, function result, local
   annotation or binder domain names a carrier, except an action of the carrier that returns
   it (or it and a value). An interface type is only a struct field's type, one field per
@@ -83,7 +87,8 @@ handler. A **carrier** is a struct with an interface field.
   a handler literal (`Bag { .. }`) or `Bag::new()` in the model is refused.
 - **Opacity.** An interface value (the current state's field, or a local an operation bound)
   is only the receiver of an operation or the value put back into the state. The functions
-  actions call, and every derived field of a carrier, are checked the same way. Invariants,
+  actions call, every derived field of a carrier, and the functions derived fields call
+  (rev 2.6), are checked the same way. Invariants,
   properties and refinement mappings are checked after substitution and may read handler
   state: each is a property of one model.
 - **Linearity.** Along each path, the handler an operation returns is the receiver of the next
@@ -91,7 +96,8 @@ handler. A **carrier** is a struct with an interface field.
   the next step; no handler is used twice or dropped, and an action bind or a tail call needs
   every handler back in its field.
 - **Commit.** After the first operation on a path: no `require`, no refutable `let`, no
-  `one_of` or `any` over a set that may be empty. Failures after it are results.
+  `one_of` or `any` over a set or a range that may be empty. An `any` over a named type is
+  left to the run-time check. Failures after it are results.
 - **Constructors.** `I::new` only in the action the model's `init` names.
 
 The commit rule's run-time half (rev 9, "each covering what the other cannot"): the engine
@@ -136,6 +142,10 @@ Tests: `spock_types/tests/effects.rs` (13, including each rev 2.4 counterexample
   `f`, the spec's successors at the image, and every spec instance's and helper's steps; and
   for both initial sets. So the specs `certify_sound` is about are the evaluator's results,
   never the empty list or `default` that an error reads as.
+- Evaluator errors are errors: a function or action called with the wrong number of
+  arguments is an error, not a write past the end of its locals (rev 2.6), so a `changes`
+  view of the wrong arity fails `total`. `certify_total` covers every call `total` checks
+  except the `changes` views.
 - `LGraph.check_iff`: a ranking exists exactly when no fair path of the graph violates the
   instance, so the ranking rule is complete; a model the engine passes and Spock cannot rank
   is a disagreement between the two, reported as an error.
@@ -202,7 +212,7 @@ reported.
   theorem about a given file is produced. A kernel-checked run needs a non-`partial` evaluator.
 - Binding: with `--ir IR.json`, the embedded program must equal an IR made from the source on
   its own (`spock check --ir-json`), and the pass is about that program. Without `--ir` the
-  verdict says "unbound". CI makes the IR with the same binary, so this catches an edited
+  verdict says "unbound" and the exit code is non-zero. CI makes the IR with the same binary, so this catches an edited
   file, not an emitter fault. The printed IR fingerprint is Lean's 64-bit `hash`, not a digest.
 
 ### Results
@@ -213,7 +223,8 @@ reported.
   `allocator_implementation` (17,701 states, 7 spec instances, 43 helpers), loads in 11 s and
   checks in 20 s. `write_through_cache/live` (a strongly fair helper) and
   `scheduling_allocator/refinement` (strong spec fairness) pass.
-- 55 of 55 seeded wrong certificates fail on six models (`ci/cert_mutants.py`).
+- 55 of 55 seeded wrong certificates fail on six models (`ci/cert_mutants.py`); the
+  erroring-view mutant runs unbound, so it fails on `total`, not on the binding.
 - A liveness-failing refinement: `write_through_cache`'s `live` with its strong helper made
   weak. Spock refuses it and writes no certificate; `live`'s certificate with that program
   embedded fails `spockcert`, and so does `live`'s certificate checked against that IR.
@@ -227,8 +238,7 @@ reported.
 Scale: the file stores `rep`, `seg` and `wit`, which Spock's two-state segments make
 derivable (21 MB for 5,196 states); the check is single-threaded and evaluates each instance
 per node. The target is the corpus's largest refinement, `ewd998/four` (9.7 M states).
-`segFair` is required of weak pairs too (leslie-sim's open item); with two-state segments it
-holds trivially. Certificates for effect models work (handler state is ordinary state after
+Certificates for effect models work (handler state is ordinary state after
 substitution) but none is in CI yet.
 
 ## 3. Effect traces
@@ -247,6 +257,10 @@ A log line is `{action, args, ops, state}` (RFD0008 plus `ops`).
   handler action, its argument registers, the bound result) at the start of the continuation
   and `OpPop` at its end; every emitted state carries the records along its path
   (`Emitted::ops`). A run truncates the stack where it began. Both backends.
+- **Gates (rev 2.6).** `spock trace` skips the binds whose sites name no step the line can
+  be (RFD0008's gates). A bind whose continuation yields into an outer bind's continuation
+  reaches sites compiled elsewhere, so it is never gated; before, an action that binds an
+  operation-doing action and then changes the state matched no line naming it.
 - **Matching.** Equal length, and per record the action, arguments and result component
   match the line's patterns by word, as arguments do. A miss whose action and arguments match
   reports `Why::Ops` with a few of the lists the spec's step does.

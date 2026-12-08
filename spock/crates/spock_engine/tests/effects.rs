@@ -151,4 +151,23 @@ mod traces {
         };
         assert!(error.contains("does an interface operation"), "{error}");
     }
+
+    #[test]
+    fn a_line_names_an_action_that_binds_one_that_does_an_operation() {
+        // `two` binds `pass`, which sends, then changes the state it gets: the line names
+        // `two`, whose continuation's states are compiled in another gate (rev 2.5 review).
+        let source = RING.replace(
+            "    action deliver(self) -> State {",
+            "    action two(self) -> State {\n        let s2 = self.pass(0);\n        State { ..s2, has: s2.has.update(2, true) }\n    }\n\n    action deliver(self) -> State {",
+        )
+        .replace("            self.deliver()\n        }", "            self.deliver(),\n            self.two()\n        }");
+        assert_eq!(source.matches("self.two()").count(), 1);
+        let program = load(&source, "bag");
+        let log = r#"{"action": "State::init"}
+{"action": "State::two", "ops": [{"op": "send", "args": [1, "Token"], "res": "Delivered"}]}
+"#;
+        let trace = spock_types::trace(&program, "run.jsonl", log).unwrap();
+        let outcome = validate(&program, &trace, &Options::default()).outcome;
+        assert!(matches!(outcome, Outcome::Matches { .. }), "{outcome:?}");
+    }
 }

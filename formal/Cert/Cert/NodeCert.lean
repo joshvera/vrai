@@ -1,10 +1,10 @@
+import Cert.Live
 /-
 Certificates with fairness conditions on the certificate graph: `Q i` is a bit per node
 and the `C i` steps are the edges whose abstract segment shows an `A i` step. Liveness is
 checked by the graph rule of `Live.lean` (sound and complete there). One check yields
 refinement of fair specs with weak and strong fairness lists. Std only, Lean 4.36.
 -/
-import Cert.Live
 
 namespace LeslieSim
 
@@ -64,7 +64,9 @@ structure LiveOracle (σ : Type u) (τ : Type v) (O : Type w) (ι : Type x) (κ 
 
 /-- What the model checker emits. The fields of `Cert`, plus per fairness pair `i`: the
     bit `q i n` (the condition `Q` at node `n`), whether `i` needs strong fairness, and the
-    lexicographic ranking `lv i n` with a bound `depth` on its length. -/
+    lexicographic ranking `lv i n` with a bound `depth` on its length. `strong i` selects
+    both the strong graph rule and the in-segment clause `segFair`; mark a pair strong only
+    if its abstract action is in `sfair`, since a weak pair is checked against less. -/
 structure LCert (σ : Type u) (τ : Type v) (ι : Type x) (κ : Type y) where
   size : Nat
   st : Nat → σ
@@ -92,7 +94,8 @@ def flag (i : ι) (n j : Nat) : Bool :=
   decide (c.wit i n j < c.m n j) && o.AB i (c.g n j (c.wit i n j)) (c.g n j (c.wit i n j + 1))
 
 /-- Inside the segment, wherever `A i` is enabled, `Q i` holds at an end node or a later
-    `A i` step occurs. -/
+    `A i` step occurs. Required only for pairs marked `strong`: weak fairness needs `Q` only
+    at matched states (`checkNode`). -/
 def segFair (i : ι) (n j : Nat) : Bool :=
   (List.range (c.m n j)).all fun l =>
     !o.enB i (c.g n j l) || c.q i n || c.q i (c.tgt n j) ||
@@ -102,7 +105,7 @@ def checkEdge (n j : Nat) (s' : σ) : Bool :=
   decide (c.tgt n j < c.size) && decide (c.st (c.tgt n j) = s') &&
   segCheck o.nextB (fun a b => decide (a = b)) (fun a b => decide (o.obs_a a = o.obs_a b))
     (c.rep n) (c.rep (c.tgt n j)) (c.seg n j) &&
-  o.idx.all (fun i => o.segFair c i n j)
+  o.idx.all (fun i => !c.strong i || o.segFair c i n j)
 
 def checkNode (n : Nat) : Bool :=
   decide (o.obs_c (c.st n) = o.obs_a (c.rep n)) &&
@@ -152,6 +155,7 @@ def toSim (h : o.check c = true) : FairObsSim (LSt σ) τ O ι where
   C := fun i x y => (o.lspec c).next x y ∧ o.flag c i x.node y.edge = true
   A := o.A
   Q := fun i x => c.q i x.node = true
+  SF := fun i => c.strong i = true
   init_sim := fun x hx => ⟨c.rep x.node, o.initB_sound _ hx.2.2.2, hx.2.1, hx.2.2.1, rfl⟩
   R_obs := fun x a hr => by
     obtain ⟨hn, hs, rfl⟩ := hr
@@ -167,11 +171,12 @@ def toSim (h : o.check c = true) : FairObsSim (LSt σ) τ O ι where
     refine ⟨c.rep (c.tgt x.node y.edge), c.m x.node y.edge, c.g x.node y.edge,
       ⟨hy ▸ hlt, by rw [hy]; exact hst, by rw [hy]⟩,
       segCheck_sound o.nextB_sound (fun a b h => by simpa using h) (fun a b => by simp) hseg,
-      fun i hc => ?_, fun i l hl hen => ?_⟩
+      fun i hc => ?_, fun i l hl hen hst => ?_⟩
     · have hf := hc.2
       simp only [flag, Bool.and_eq_true, decide_eq_true_eq] at hf
       exact ⟨_, hf.1, o.AB_sound _ _ _ hf.2⟩
     · have hf := hfair i (o.idx_complete i)
+      simp only [hst, Bool.not_true, Bool.false_or] at hf
       simp only [segFair, List.all_eq_true, List.mem_range, Bool.or_eq_true, Bool.not_eq_true',
         List.any_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hf
       rcases hf l hl with ((hb | hq) | hq') | ⟨l', hl', hll, hab⟩
@@ -314,7 +319,7 @@ theorem refines (h : o.check c = true) (e : exec σ)
     · rfl
   have hchk := hlive i (o.idx_complete i)
   have hcl := o.graph_closed c h i
-  refine ⟨hw i fun N hq => Classical.byContradiction fun hno => ?_, fun hst => hsf i ?_⟩
+  refine ⟨hw i fun N hq => Classical.byContradiction fun hno => ?_, fun hst => hsf i hst ?_⟩
   · exact LGraph.sound hcl hchk P hfP N (hC N hno) (fun t => Or.inr (hq t))
       (fun m => ⟨0, hq (m + 0)⟩)
   · intro N hq
@@ -505,5 +510,177 @@ theorem sf_live_spec (e : exec (Bool × Bool)) (he : sfcF.behaviors e) :
     (fun a ha => ⟨(), by
       have : a = sfa.next := by simpa [sfLive, sfaF] using ha
       exact this.symm, rfl⟩) e he
+
+/-! ### Weak pairs need no in-segment clause, strong pairs do
+
+The concrete spec toggles a bit, which is the observation. The abstract spec cycles
+`0 → 1 → 2 → 0`, where `0` and `1` show the bit clear and `2` shows it set, and
+`A := 1 → 3` leaves the cycle for a state with a third observation. The concrete step
+`false → true` is matched by the segment `[0, 1, 2]`: `A` is enabled inside it and at no
+matched state.
+
+- `WF(A)` holds on the abstract side, since `A` is never continuously enabled. The
+  certificate with `Q` false at both nodes passes as a weak pair (`gapLive_check`,
+  `gap_live_spec`).
+- `SF(A)` does not: every abstract behavior that shows the toggling passes `1` infinitely
+  often and never takes `A` (`gap_no_sf`). So the conclusion of `FairObsSim.refines` for
+  strong fairness needs `SF i`, and a checker without the in-segment clause for strong
+  pairs would be unsound. The same certificate marked `strong` is rejected
+  (`gapLive_strong_rejected`), and by that clause alone: the graph check passes
+  (`gapLive_strong_graph`). -/
+
+def gapC : FairSpec Bool where
+  init := fun s => s = false
+  next := fun s s' => s' = !s
+  fair := [fun s s' => s' = !s]
+def gapBump : action Nat := fun a b => a = 1 ∧ b = 3
+def gapA : FairSpec Nat where
+  init := fun a => a = 0
+  next := fun a b => (a = 0 ∧ b = 1) ∨ (a = 1 ∧ b = 2) ∨ (a = 2 ∧ b = 0) ∨ gapBump a b
+  fair := [gapBump]
+def gapObsC (s : Bool) : Nat := if s then 1 else 0
+def gapObsA (a : Nat) : Nat := if a = 2 then 1 else if a ≤ 1 then 0 else 2
+
+def gapLive : LiveOracle Bool Nat Nat Unit Unit where
+  concrete := gapC
+  abstract := gapA
+  obs_c := gapObsC
+  obs_a := gapObsA
+  A := fun _ => gapBump
+  inits := [false]
+  inits_complete := fun s h => by simp [gapC] at h; simp [h]
+  succ := fun s => [!s]
+  succ_complete := fun s s' h => by simp [gapC] at h; simp [h]
+  initB := fun a => a == 0
+  initB_sound := fun a h => by simpa [gapA] using h
+  nextB := fun a b => (a == 0 && b == 1) || (a == 1 && b == 2) || (a == 2 && b == 0)
+  nextB_sound := fun a b h => by
+    simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at h
+    show (a = 0 ∧ b = 1) ∨ (a = 1 ∧ b = 2) ∨ (a = 2 ∧ b = 0) ∨ gapBump a b
+    rcases h with (h | h) | h
+    · exact Or.inl h
+    · exact Or.inr (Or.inl h)
+    · exact Or.inr (Or.inr (Or.inl h))
+  idx := [()]
+  idx_complete := fun i => by simp
+  AB := fun _ a b => a == 1 && b == 3
+  AB_sound := fun _ a b h => by simpa [gapBump] using h
+  enB := fun _ a => a == 1
+  enB_complete := fun _ a h => by obtain ⟨_, h1, _⟩ := h; simp [h1]
+  H := fun _ s s' => s' = !s
+  sf := fun _ => false
+  HB := fun _ s s' => s' == !s
+  HB_complete := fun _ s s' h => by simp [h]
+  HenB := fun _ _ => true
+  HenB_sound := fun _ s _ => ⟨!s, rfl⟩
+
+/-- Node `0` is `false` at abstract `0`; node `1` is `true` at abstract `2`. -/
+def gapCert : LCert Bool Nat Unit Unit where
+  size := 2
+  st := fun n => n == 1
+  rep := fun n => if n = 1 then 2 else 0
+  ini := fun _ => 0
+  tgt := fun n _ => if n = 0 then 1 else 0
+  seg := fun n _ => if n = 0 then [0, 1, 2] else [2, 0]
+  wit := fun _ _ _ => 0
+  q := fun _ _ => false
+  strong := fun _ => false
+  depth := 1
+  lv := fun _ _ => [(0, none)]
+
+theorem gapLive_check : gapLive.check gapCert = true := by decide
+
+theorem gapLive_strong_rejected :
+    gapLive.check { gapCert with strong := fun _ => true } = false := by decide
+
+/-- Marked strong, the certificate fails only the in-segment clause. -/
+theorem gapLive_strong_graph :
+    (gapLive.graph gapCert ()).check gapLive.sf true (gapCert.lv ()) gapCert.depth = true := by
+  decide
+
+theorem gap_live_spec (e : exec Bool) (he : gapC.behaviors e) :
+    ∃ ea, gapA.behaviors ea ∧
+      ∃ f, StutterExpands f (fun n => gapObsA (ea n)) (fun k => gapObsC (e k)) :=
+  gapLive.refines_spec gapCert gapLive_check
+    (fun _ => ⟨fun _ => Or.inl List.mem_cons_self, fun h => by cases h⟩)
+    (fun a ha => ⟨(), by
+      have : a = gapBump := by simpa [gapLive, gapA] using ha
+      exact this.symm⟩)
+    (fun a ha => by simp [gapLive, gapA] at ha) e he
+
+/-- On the way from a state other than `2` to `2`, the abstract spec passes `1`. -/
+theorem gap_pass {ea : exec Nat}
+    (hstep : ∀ n, gapA.next (ea n) (ea (n + 1)) ∨ ea n = ea (n + 1)) (a : Nat) :
+    ∀ d, ea a ≠ 2 → ea (a + d) = 2 → ∃ t, t < d ∧ ea (a + t) = 1
+  | 0, h0, h2 => absurd h2 h0
+  | d + 1, h0, h2 => by
+    by_cases hd : ea (a + d) = 2
+    · obtain ⟨t, ht, h1⟩ := gap_pass hstep a d h0 hd
+      exact ⟨t, by omega, h1⟩
+    · refine ⟨d, by omega, ?_⟩
+      have hs := hstep (a + d)
+      rw [show a + d + 1 = a + (d + 1) by omega, h2] at hs
+      rcases hs with (⟨_, h⟩ | ⟨h, _⟩ | ⟨_, h⟩ | ⟨_, h⟩) | h
+      · cases h
+      · exact h
+      · cases h
+      · cases h
+      · exact absurd h hd
+
+/-- **Strong fairness does not transfer here.** The toggling behavior is a fair behavior
+    of `gapC`, and no abstract behavior that shows it is strongly fair in `gapBump`. -/
+theorem gap_no_sf : ∃ e, gapC.behaviors e ∧ ∀ ea f, gapA.toSpec.safety_stutter ea →
+    StutterExpands f (fun n => gapObsA (ea n)) (fun k => gapObsC (e k)) →
+    ¬ strong_fairness gapBump ea := by
+  refine ⟨fun t => t % 2 == 1, ⟨⟨rfl, always_action_iff.mpr fun t => Or.inl ?_⟩,
+    fun a ha => ?_, fun a ha => by cases ha⟩, fun ea f ⟨_, hstep⟩ ⟨hf0, hf, hfx, hblk⟩ hsf => ?_⟩
+  · show ((t + 1) % 2 == 1) = !(t % 2 == 1)
+    rcases Nat.mod_two_eq_zero_or_one t with h | h <;> simp [Nat.add_mod, h]
+  · have : a = fun s s' => s' = !s := List.mem_singleton.mp ha
+    subst this
+    refine wf_iff.mpr fun n _ => ⟨0, ?_⟩
+    show ((n + 0 + 1) % 2 == 1) = !((n + 0) % 2 == 1)
+    rcases Nat.mod_two_eq_zero_or_one n with h | h <;> simp [Nat.add_mod, h]
+  · have hstep := always_action_iff.mp hstep
+    have hfx : ∀ k, gapObsA (ea (f k)) = gapObsC (k % 2 == 1) := hfx
+    have hblk : ∀ k n, f k ≤ n → n < f (k + 1) →
+        gapObsA (ea n) = gapObsC (k % 2 == 1) ∨ gapObsA (ea n) = gapObsC ((k + 1) % 2 == 1) :=
+      fun k n h1 h2 => (hblk k n h1 h2).1
+    -- Observations are `0` or `1`, so the abstract behavior stays in `{0, 1, 2}`.
+    have hle : ∀ n, ea n ≤ 2 := by
+      intro n
+      obtain ⟨k, h1, h2⟩ := block_of hf0 hf n
+      have hobs : gapObsA (ea n) ≤ 1 := by
+        rcases hblk k n h1 h2 with h | h <;> rw [h] <;> simp only [gapObsC] <;> split <;> omega
+      simp only [gapObsA] at hobs
+      split at hobs
+      · omega
+      · split at hobs <;> omega
+    have hge : ∀ k, k ≤ f k := by
+      intro k
+      induction k with
+      | zero => omega
+      | succ k ih => have := hf k; omega
+    obtain ⟨t, h1, h3⟩ := sf_iff.mp hsf 0 fun m => by
+      -- Between the matched points of steps `2m` and `2m + 1` the behavior passes `1`.
+      have ha : ea (f (2 * m)) ≠ 2 := fun h => by
+        have := hfx (2 * m)
+        simp [gapObsA, gapObsC, h] at this
+      have hb : ea (f (2 * m + 1)) = 2 := by
+        have := hfx (2 * m + 1)
+        simp only [gapObsA, gapObsC, show (2 * m + 1) % 2 = 1 by omega, beq_self_eq_true,
+          ↓reduceIte] at this
+        split at this
+        · assumption
+        · split at this <;> omega
+      have hlt := hf (2 * m)
+      obtain ⟨t, _, ht⟩ := gap_pass hstep (f (2 * m)) (f (2 * m + 1) - f (2 * m)) ha
+        (by rwa [show f (2 * m) + (f (2 * m + 1) - f (2 * m)) = f (2 * m + 1) by omega])
+      have := hge (2 * m)
+      refine ⟨f (2 * m) + t - m, ?_⟩
+      rw [show 0 + (m + (f (2 * m) + t - m)) = f (2 * m) + t by omega, ht]
+      exact ⟨3, rfl, rfl⟩
+    have := hle (0 + t + 1)
+    omega
 
 end LeslieSim

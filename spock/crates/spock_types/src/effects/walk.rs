@@ -235,6 +235,32 @@ impl<'e, 'f> Walk<'e, 'f> {
                         }
                     }
                 }
+                ExprKind::Call { callee, .. }
+                    if let ExprKind::Path(p) = &callee.kind
+                        && p.segments.len() == 2
+                        && let Some(owner) = Some(p.segments[0].text.as_str())
+                            .map(|o| if o == "Self" { self.owner.unwrap_or(o) } else { o })
+                        && self.e.carriers.contains(owner)
+                        && self
+                            .e
+                            .methods
+                            .get(owner)
+                            .and_then(|m| m.get(p.segments[1].text.as_str()))
+                            == Some(&FnKind::Action) =>
+                {
+                    // `State::init()`, or any action of a carrier called by path: a second
+                    // state with its own handler.
+                    found = Some(err(
+                        x.span,
+                        format!(
+                            "{} is an action of {owner}, which holds a handler: it runs only \
+                             as a step of `self` (`self.{}(..)`), or as the model's `init`",
+                            p.text(),
+                            p.segments[1].text
+                        ),
+                    ));
+                    return;
+                }
                 ExprKind::Struct { path, .. } if !in_handler => {
                     let last = path.last().text.as_str();
                     let name = if last == "Self" { self.owner.unwrap_or(last) } else { last };
@@ -641,7 +667,12 @@ impl<'e, 'f> Walk<'e, 'f> {
                     }
                     self.expr(set)?;
                 }
-                Domain::Type(t) => self.ty(Some(t))?,
+                Domain::Type(t) => {
+                    if self.committed.is_some() && matches!(t.kind, TypeExprKind::Range { .. }) {
+                        return self.commit_error(b.span, "`any` over a range that may be empty");
+                    }
+                    self.ty(Some(t))?
+                }
             }
             self.shadow(&b.pattern)?;
         }

@@ -298,6 +298,8 @@ partial def eval (c : Ctx) (fuel : Nat) (env : Env) (e : Expr) : M Val := do
         (if fuel == 0 then throw (.limit s!"a recursion deeper than {maxDepth} calls")
          else pure (fuel - 1))
       else pure fuel
+    if vals.length != fn.params || fn.params > fn.locals.length then
+      unsup s!"function {f} takes {fn.params} arguments, given {vals.length}"
     let env' := vals.zipIdx.foldl (fun en (v, i) => en.put i v) (Env.new fn.locals.length)
     eval c fuel' env' fn.body
   | .ite cnd t f => do
@@ -443,6 +445,8 @@ partial def steps (c : Ctx) (fuel : Nat) (env : Env) (first : Bool) : Step → M
 partial def runAction (c : Ctx) (fuel : Nat) (a : ActionId) (args : List Val) (first : Bool) :
     M (List Val) := do
   let some act := c.prog.actions[a]? | unsup s!"no action {a}"
+  if args.length != act.params || act.params > act.locals.length then
+    unsup s!"action {a} takes {act.params} arguments, given {args.length}"
   let env := args.zipIdx.foldl (fun en (v, i) => en.put i v) (Env.new act.locals.length)
   steps c fuel env first act.body
 

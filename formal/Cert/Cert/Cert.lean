@@ -1,9 +1,9 @@
+import Cert.Comp
 /-
 Whole-certificate checker: a model checker emits its reachability graph (numbered nodes,
 each with a concrete state and an abstract representative) and one abstract segment per
 edge; a Boolean check plus one soundness theorem yields the refinement. Std only, Lean 4.36.
 -/
-import Cert.Comp
 
 namespace LeslieSim
 
@@ -87,6 +87,10 @@ def Cert.R (c : Cert σ τ ι) (s : σ) (a : τ) : Prop :=
 def Cert.g (c : Cert σ τ ι) (n k j : Nat) : τ := (c.seg n k).getD j (c.rep n)
 def Cert.m (c : Cert σ τ ι) (n k : Nat) : Nat := (c.seg n k).length - 1
 
+/-- Per pair: a `C i` edge shows its `A i` step, and the in-segment clause of
+    `FairObsSim.step_seg` holds. This checker asks the clause of every pair (`SF := True`
+    in `toSim`), which only strong fairness needs; `LiveOracle.checkEdge` (NodeCert.lean)
+    asks it of the pairs marked `strong` only and accepts more certificates for weak pairs. -/
 def CertOracle.segFair (o : CertOracle σ τ O ι) (c : Cert σ τ ι) (n k : Nat) (s' : σ)
     (i : ι) : Bool :=
   (!o.CB i (c.st n) s' ||
@@ -186,7 +190,7 @@ def CertOracle.toSim (o : CertOracle σ τ O ι) (c : Cert σ τ ι) (h : o.chec
     obtain ⟨⟨⟨hlt, hst⟩, hseg⟩, hfair⟩ := ht
     refine ⟨c.rep (c.tgt n k), c.m n k, c.g n k, ⟨c.tgt n k, hlt, hst, rfl⟩,
       segCheck_sound o.nextB_sound (fun a b h => by simpa using h)
-        (fun a b => by simp) hseg, fun i hc => ?_, fun i j hj hen => ?_⟩
+        (fun a b => by simp) hseg, fun i hc => ?_, fun i j hj hen _ => ?_⟩
     · have hf := hfair i (o.idx_complete i)
       simp only [CertOracle.segFair, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true',
         decide_eq_true_eq] at hf
@@ -220,8 +224,9 @@ theorem CertOracle.refines (o : CertOracle σ τ O ι) (c : Cert σ τ ι) (h : 
       ∃ f, StutterExpands f (fun n => o.obs_a (ea n)) (fun k => o.obs_c (e k)) ∧
         (∀ k, c.R (e k) (ea (f k))) ∧
         (∀ i, Progress (o.Q i) (o.C i) e → weak_fairness (o.A i) ea) ∧
-        (∀ i, SProgress (o.Q i) (o.C i) e → strong_fairness (o.A i) ea) :=
-  (o.toSim c h).refines e he
+        (∀ i, SProgress (o.Q i) (o.C i) e → strong_fairness (o.A i) ea) := by
+  obtain ⟨ea, hs, f, hx, hR, hw, hsf⟩ := (o.toSim c h).refines e he
+  exact ⟨ea, hs, f, hx, hR, hw, fun i => hsf i trivial⟩
 
 /-- **Certificate soundness for TLA behaviors** (`Init ∧ □[Next]_vars`): the concrete
     behavior may stutter, so deadlocked and terminating models are covered. -/
@@ -232,14 +237,15 @@ theorem CertOracle.refines_stutter (o : CertOracle σ τ O ι) (c : Cert σ τ �
       ∃ f, StutterExpands f (fun n => o.obs_a (ea n)) (fun k => o.obs_c (e k)) ∧
         (∀ k, c.R (e k) (ea (f k))) ∧
         (∀ i, Progress (o.Q i) (o.C i) e → weak_fairness (o.A i) ea) ∧
-        (∀ i, SProgress (o.Q i) (o.C i) e → strong_fairness (o.A i) ea) :=
-  (o.toSim c h).refines_stutter_on (fun i s a hr hc => by
+        (∀ i, SProgress (o.Q i) (o.C i) e → strong_fairness (o.A i) ea) := by
+  obtain ⟨ea, hs, f, hx, hR, hw, hsf⟩ := (o.toSim c h).refines_stutter_on (fun i s a hr hc => by
     obtain ⟨n, hn, rfl, -⟩ := (hr : c.R s a)
     simp only [CertOracle.checkIrrefl, List.all_eq_true, List.mem_range,
       Bool.not_eq_true'] at hi
     have hb := hi n hn i (o.idx_complete i)
     rw [o.CB_complete i _ _ hc] at hb
     exact absurd hb (by decide)) e he
+  exact ⟨ea, hs, f, hx, hR, hw, fun i => hsf i trivial⟩
 
 /-- Fairness stated on the concrete spec itself: when each `Q i` implies `C i` enabled
     (e.g. `Q i := enabled (C i)`), concrete WF/SF of `C i` give abstract WF/SF of `A i`,

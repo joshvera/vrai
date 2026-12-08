@@ -233,3 +233,26 @@ fn one_field_per_interface() {
     let message = load("effects.spock", &source, None).unwrap_err().message;
     assert!(message.contains("one field per interface"), "{message}");
 }
+
+#[test]
+fn no_second_state_by_path_and_derived_fields_close_over_their_calls() {
+    for step in ["let s = State::init(); require s.n == 0; self", "State::init()"] {
+        let message = step_error(step);
+        assert!(message.contains("is an action of State"), "{step}\n{message}");
+    }
+    let source = spec(
+        INIT,
+        "require self.cnt > 0; self",
+        "fn peek(self) -> Int { self.net.flight.len() }",
+        "type Net = Bag;",
+    )
+    .replace(
+        "struct State { n: Int, net: Net }",
+        "struct State { n: Int, net: Net, cnt: Int = self.peek() }",
+    );
+    let message = load("effects.spock", &source, None).unwrap_err().message;
+    assert!(message.contains("interface"), "{message}");
+    let message =
+        step_error("let (a, s) = self.net.send(1); any k: 5..3 { State { ..self, net: a, n: k } }");
+    assert!(message.contains("range that may be empty"), "{message}");
+}

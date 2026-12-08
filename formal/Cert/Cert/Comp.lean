@@ -1,7 +1,7 @@
+import Cert.Compose
 /-
 Structural composition of two `FairObsSim`s into one. Std only, Lean 4.36.
 -/
-import Cert.Compose
 
 namespace LeslieSim
 
@@ -67,7 +67,10 @@ theorem Seg.concat {τ : Type v} {O : Type w} {next : action τ} {obs : τ → O
 /-- **Structural composition.** Two simulations sharing the observation on τ compose into one
     simulation σ → υ, with `R s c := ∃ b, R₁ s b ∧ R₂ b c`. Each `sim₁` segment step is
     replayed through `sim₂` (stutters as stutters) and the pieces concatenated.
-    Hypotheses are inclusions, as in `refines_trans`. -/
+    Hypotheses are inclusions, as in `refines_trans`. A pair is strong in the composition
+    iff it is strong in both layers: an enabled point of `sim₂.A i` inside a glued segment
+    is traced to `sim₂.Q i` by the clause of `sim₂`, and from there (`hQ`) to `sim₁.Q i`
+    by the clause of `sim₁`. -/
 def FairObsSim.comp {σ : Type u} {τ : Type v} {υ : Type y} {O : Type w} {ι : Type x}
     (sim₁ : FairObsSim σ τ O ι) (sim₂ : FairObsSim τ υ O ι)
     (hinit : ∀ a, sim₁.abstract.init a → sim₂.concrete.init a)
@@ -84,6 +87,7 @@ def FairObsSim.comp {σ : Type u} {τ : Type v} {υ : Type y} {O : Type w} {ι :
   C := sim₁.C
   A := sim₂.A
   Q := sim₁.Q
+  SF := fun i => sim₁.SF i ∧ sim₂.SF i
   init_sim := fun s hs => by
     obtain ⟨b, hb, hr₁⟩ := sim₁.init_sim s hs
     obtain ⟨c, hc, hr₂⟩ := sim₂.init_sim b (hinit b hb)
@@ -99,7 +103,7 @@ def FairObsSim.comp {σ : Type u} {τ : Type v} {υ : Type y} {O : Type w} {ι :
       Seg sim₂.abstract.next sim₂.obs_a x y p.1 p.2 ∧
       (j < m₁ → ∀ i, sim₂.C i (g₁ j) (g₁ (j + 1)) →
         ∃ t, t < p.1 ∧ sim₂.A i (p.2 t) (p.2 (t + 1))) ∧
-      (j < m₁ → ∀ i t, t < p.1 → enabled (sim₂.A i) (p.2 t) →
+      (j < m₁ → ∀ i t, t < p.1 → enabled (sim₂.A i) (p.2 t) → sim₂.SF i →
         sim₂.Q i (g₁ j) ∨ sim₂.Q i (g₁ (j + 1)) ∨
           ∃ t', t < t' ∧ t' < p.1 ∧ sim₂.A i (p.2 t') (p.2 (t' + 1)))
     obtain ⟨cs, hP, hS⟩ := dep_choice
@@ -117,7 +121,7 @@ def FairObsSim.comp {σ : Type u} {τ : Type v} {υ : Type y} {O : Type w} {ι :
               · exact absurd (hnext _ _ h) hN
               · exact h
             refine ⟨x, ⟨(1, fun t => if t = 0 then x else x), Seg.single (Or.inr rfl),
-              fun _ i hc => ?_, fun _ i t _ hen => ?_⟩,
+              fun _ i hc => ?_, fun _ i t _ hen _ => ?_⟩,
               fun h => absurd h (Nat.succ_ne_zero j), fun _ => heq ▸ hRx⟩
             · rw [heq] at hc; exact absurd hc (hns₂ i _)
             · exact Or.inl (sim₂.wf_reflect i _ x hRx (by simpa using hen))
@@ -131,7 +135,7 @@ def FairObsSim.comp {σ : Type u} {τ : Type v} {υ : Type y} {O : Type w} {ι :
       fun j => (hp j).1
     have hf₂ : ∀ j, j < m₁ → ∀ i, sim₂.C i (g₁ j) (g₁ (j + 1)) →
         ∃ t, t < m₂ j ∧ sim₂.A i (g₂ j t) (g₂ j (t + 1)) := fun j => (hp j).2.1
-    have hr₂ : ∀ j, j < m₁ → ∀ i t, t < m₂ j → enabled (sim₂.A i) (g₂ j t) →
+    have hr₂ : ∀ j, j < m₁ → ∀ i t, t < m₂ j → enabled (sim₂.A i) (g₂ j t) → sim₂.SF i →
         sim₂.Q i (g₁ j) ∨ sim₂.Q i (g₁ (j + 1)) ∨
           ∃ t', t < t' ∧ t' < m₂ j ∧ sim₂.A i (g₂ j t') (g₂ j (t' + 1)) := fun j => (hp j).2.2
     have hm₂ : ∀ j, 0 < m₂ j := fun j => (hseg₂ j).1
@@ -167,7 +171,7 @@ def FairObsSim.comp {σ : Type u} {τ : Type v} {υ : Type y} {O : Type w} {ι :
         hat j (t + 1) (by omega)]
       exact hA₂
     refine ⟨cs m₁, cum m₂ m₁, glue m₂ g₂, ⟨b', hR₁', ?_⟩, hsegc, fun i hc => ?_,
-      fun i n hn hen => ?_⟩
+      fun i n hn hen hSF => ?_⟩
     · rw [← hseg₁.2.2.1]; exact hRj m₁ (Nat.le_refl _)
     · obtain ⟨j, hj, hA⟩ := hf₁ i hc
       obtain ⟨t, _, ht, hA₂⟩ := lift i j hj hA
@@ -184,14 +188,14 @@ def FairObsSim.comp {σ : Type u} {τ : Type v} {υ : Type y} {O : Type w} {ι :
           sim₁.Q i s ∨ sim₁.Q i s' ∨ ∃ t', cum m₂ k + t < t' ∧ t' < cum m₂ m₁ ∧
             sim₂.A i (glue m₂ g₂ t') (glue m₂ g₂ (t' + 1)) := by
         intro j hkj hj hq
-        rcases hr₁ i j hj (hQ i _ hq) with h | h | ⟨j', hjj, hj', hA⟩
+        rcases hr₁ i j hj (hQ i _ hq) hSF.1 with h | h | ⟨j', hjj, hj', hA⟩
         · exact Or.inl h
         · exact Or.inr (Or.inl h)
         · obtain ⟨t', ht1, ht2, hA₂⟩ := lift i j' hj' hA
           have := cum_mono (m := m₂) (show k + 1 ≤ j' by omega)
           simp only [cum] at this
           exact Or.inr (Or.inr ⟨t', by omega, ht2, hA₂⟩)
-      rcases hr₂ k hk i t ht hen with hq | hq | ⟨t', htt, ht', hA⟩
+      rcases hr₂ k hk i t ht hen hSF.2 with hq | hq | ⟨t', htt, ht', hA⟩
       · exact fromQ₁ k (Nat.le_refl _) hk hq
       · by_cases hk' : k + 1 < m₁
         · exact fromQ₁ (k + 1) (by omega) hk' hq
@@ -237,6 +241,7 @@ def FairObsSim.reindex {σ : Type u} {τ : Type v} {O : Type w} {ι : Type x} {�
   C := fun k => sim.C (r k)
   A := fun k => sim.A (r k)
   Q := fun k => sim.Q (r k)
+  SF := fun k => sim.SF (r k)
   init_sim := sim.init_sim
   R_obs := sim.R_obs
   step_seg := fun s s' a hr hx => by

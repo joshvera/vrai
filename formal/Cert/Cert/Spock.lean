@@ -141,6 +141,8 @@ theorem memB_iff {x : Val} {l : List Val} : memB x l = true ↔ x ∈ l := by
 /-- `f(args)`, for a function of the program. -/
 def callFn (c : Ctx) (f : FnId) (args : List Val) : M Val := do
   let some fn := c.prog.fns[f]? | throw (.unsupported s!"no function {f}")
+  if args.length != fn.params || fn.params > fn.locals.length then
+    throw (.unsupported s!"function {f} takes {fn.params} arguments, given {args.length}")
   let env := args.zipIdx.foldl (fun en (v, i) => en.put i v) (Env.new fn.locals.length)
   eval c maxDepth env fn.body
 

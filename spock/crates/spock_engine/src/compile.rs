@@ -1128,7 +1128,12 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         scope: &mut Scope,
         y: Yield,
     ) -> R<()> {
-        let gated = self.gates.is_some_and(|base| action.index() >= base) && !self.folding;
+        // A gate opens on the step names of the sites its bind reaches. A continuation that
+        // yields to an outer bind's continuation (`Yield::Cont`) reaches sites compiled
+        // elsewhere, so its gate would name none and close wrongly: such a bind is ungated.
+        let gated = self.gates.is_some_and(|base| action.index() >= base)
+            && !self.folding
+            && !matches!(y, Yield::Cont { .. });
         if !gated {
             return self.bind_action_ungated(local, action, args, then, scope, y);
         }

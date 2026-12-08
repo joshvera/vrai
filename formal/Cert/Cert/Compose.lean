@@ -1,7 +1,7 @@
+import Cert.ObsFair
 /-
 Stuttering concrete side, composition, and list-checked segments. Std only, Lean 4.36.
 -/
-import Cert.ObsFair
 
 namespace LeslieSim
 
@@ -21,7 +21,7 @@ theorem FairObsSim.refines_stutter_on {σ : Type u} {τ : Type v} {O : Type w} {
       ∃ f, StutterExpands f (fun n => sim.obs_a (ea n)) (fun k => sim.obs_c (e k)) ∧
         (∀ k, sim.R (e k) (ea (f k))) ∧
         (∀ i, Progress (sim.Q i) (sim.C i) e → weak_fairness (sim.A i) ea) ∧
-        (∀ i, SProgress (sim.Q i) (sim.C i) e → strong_fairness (sim.A i) ea) := by
+        (∀ i, sim.SF i → SProgress (sim.Q i) (sim.C i) e → strong_fairness (sim.A i) ea) := by
   let sim' : FairObsSim σ τ O ι :=
     { sim with
       concrete := { init := sim.concrete.init
@@ -30,7 +30,7 @@ theorem FairObsSim.refines_stutter_on {σ : Type u} {τ : Type v} {O : Type w} {
         rcases hn with hn | rfl
         · exact sim.step_seg s s' a hr hn
         · refine ⟨a, 1, fun j => if j = 0 then a else a, hr, Seg.single (Or.inr rfl),
-            fun i hc => absurd hc (hC i s a hr), fun i j hj h => Or.inl ?_⟩
+            fun i hc => absurd hc (hC i s a hr), fun i j hj h _ => Or.inl ?_⟩
           exact sim.wf_reflect i s a hr (by simpa using h) }
   exact sim'.refines e he
 
@@ -42,7 +42,7 @@ theorem FairObsSim.refines_stutter {σ : Type u} {τ : Type v} {O : Type w} {ι 
       ∃ f, StutterExpands f (fun n => sim.obs_a (ea n)) (fun k => sim.obs_c (e k)) ∧
         (∀ k, sim.R (e k) (ea (f k))) ∧
         (∀ i, Progress (sim.Q i) (sim.C i) e → weak_fairness (sim.A i) ea) ∧
-        (∀ i, SProgress (sim.Q i) (sim.C i) e → strong_fairness (sim.A i) ea) :=
+        (∀ i, sim.SF i → SProgress (sim.Q i) (sim.C i) e → strong_fairness (sim.A i) ea) :=
   sim.refines_stutter_on (fun i s _ _ => hC i s) e he
 
 /-! ### Stuttering expansion composes -/
@@ -129,7 +129,8 @@ theorem FairObsSim.refines_trans {σ : Type u} {τ : Type v} {υ : Type y} {O : 
       ∃ f, StutterExpands f (fun n => sim₂.obs_a (eb n)) (fun k => sim₁.obs_c (e k)) ∧
         (∀ k, ∃ b, sim₁.R (e k) b ∧ sim₂.R b (eb (f k))) ∧
         (∀ i, Progress (sim₁.Q i) (sim₁.C i) e → weak_fairness (sim₂.A i) eb) ∧
-        (∀ i, SProgress (sim₁.Q i) (sim₁.C i) e → strong_fairness (sim₂.A i) eb) := by
+        (∀ i, sim₁.SF i → sim₂.SF i → SProgress (sim₁.Q i) (sim₁.C i) e →
+          strong_fairness (sim₂.A i) eb) := by
   obtain ⟨ea, ⟨hai, hastep⟩, f₁, hx₁, hR₁, hw₁, hs₁⟩ := sim₁.refines_stutter hns₁ e he
   have hsa : sim₂.concrete.safety_stutter ea := by
     refine ⟨hinit _ hai, always_action_iff.mpr fun k => ?_⟩
@@ -146,10 +147,10 @@ theorem FairObsSim.refines_trans {σ : Type u} {τ : Type v} {υ : Type y} {O : 
     intro n hq
     obtain ⟨t, ht⟩ := wf_iff.mp (hw₁ i hp) n (fun m => hQ i _ (hq m))
     exact ⟨t, hAC i _ _ ht⟩
-  · intro i hp
-    apply hs₂ i
+  · intro i h1 h2 hp
+    apply hs₂ i h2
     intro n hq
-    obtain ⟨t, ht⟩ := sf_iff.mp (hs₁ i hp) n (fun m => by
+    obtain ⟨t, ht⟩ := sf_iff.mp (hs₁ i h1 hp) n (fun m => by
       obtain ⟨t, h⟩ := hq m; exact ⟨t, hQ i _ h⟩)
     exact ⟨t, hAC i _ _ ht⟩
 
@@ -168,7 +169,7 @@ def twoPhaseAngle : FairObsSim (Nat × Bool) Nat Nat Unit where
   R_obs := twoPhaseSim.R_obs
   step_seg := fun s s' a hr hn => by
     obtain ⟨a', m, g, h1, h2, h3, _⟩ := twoPhaseSim.step_seg s s' a hr hn
-    refine ⟨a', m, g, h1, h2, fun i hc => ?_, fun _ _ _ _ => Or.inl trivial⟩
+    refine ⟨a', m, g, h1, h2, fun i hc => ?_, fun _ _ _ _ _ => Or.inl trivial⟩
     obtain ⟨j, hj, hA⟩ := h3 i hc
     have hA' : g (j + 1) = g j + 1 := hA
     exact ⟨j, hj, hA, by show g (j + 1) ≠ g j; omega⟩
@@ -236,6 +237,7 @@ structure FairObsSimInv (σ : Type u) (τ : Type v) (O : Type w) (ι : Type x) w
   C : ι → action σ
   A : ι → action τ
   Q : ι → σ → Prop
+  SF : ι → Prop := fun _ => True
   I : σ → Prop
   I_init : ∀ s, concrete.init s → I s
   I_next : ∀ s s', I s → concrete.next s s' → I s'
@@ -244,7 +246,7 @@ structure FairObsSimInv (σ : Type u) (τ : Type v) (O : Type w) (ι : Type x) w
   step_seg : ∀ s s' a, I s → R s a → concrete.next s s' →
     ∃ a' m g, R s' a' ∧ Seg abstract.next obs_a a a' m g ∧
       (∀ i, C i s s' → ∃ j, j < m ∧ A i (g j) (g (j + 1))) ∧
-      (∀ i j, j < m → enabled (A i) (g j) →
+      (∀ i j, j < m → enabled (A i) (g j) → SF i →
         Q i s ∨ Q i s' ∨ ∃ j', j < j' ∧ j' < m ∧ A i (g j') (g (j' + 1)))
   wf_reflect : ∀ i s a, I s → R s a → enabled (A i) a → Q i s
 
@@ -259,6 +261,7 @@ def FairObsSimInv.toFairObsSim {σ : Type u} {τ : Type v} {O : Type w} {ι : Ty
   C := sim.C
   A := sim.A
   Q := sim.Q
+  SF := sim.SF
   init_sim := fun s hs => by
     obtain ⟨a, ha, hr⟩ := sim.init_sim s hs
     exact ⟨a, ha, hr, sim.I_init s hs⟩

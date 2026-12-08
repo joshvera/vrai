@@ -128,7 +128,7 @@ def main (args : List String) : IO UInt32 := do
         else if l.w.refused then "fail (constraints, symmetry or a view)"
         else "fail"
       IO.println s!"{path}: {verdict}: {name}; ir fingerprint {hash pj.compress} (64-bit, not a digest); {l.F.st.size} nodes, {edges} edges, {l.w.spec.size} spec fairness instances, {l.w.helpers.size} helpers; load {t1 - t0} ms, check {t2 - t1} ms"
-      unless ok do failed := failed + 1
+      unless ok && ir.isSome do failed := failed + 1
     catch e =>
       IO.println s!"{path}: error: {e}"
       failed := failed + 1

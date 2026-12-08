@@ -1,8 +1,8 @@
+import Cert.Sim
 /-
 Refinement with an observation function and fairness transfer, on top of Sim.lean.
 Std only, Lean 4.36.
 -/
-import Cert.Sim
 
 namespace LeslieSim
 
@@ -231,25 +231,31 @@ structure FairObsSim (σ : Type u) (τ : Type v) (O : Type w) (ι : Type x) wher
   C : ι → action σ
   A : ι → action τ
   Q : ι → σ → Prop
+  /-- The pairs whose strong fairness is transferred; only these need the in-segment
+      clause of `step_seg`. The default is the strictest choice: an instance that omits
+      `SF` owes the clause for every pair. Set `SF i := False` for a pair that is only
+      weakly fair (`gap_no_sf` in NodeCert.lean shows the clause cannot be dropped for the
+      strong conclusion). -/
+  SF : ι → Prop := fun _ => True
   init_sim : ∀ s, concrete.init s → ∃ a, abstract.init a ∧ R s a
   R_obs : ∀ s a, R s a → obs_c s = obs_a a
   step_seg : ∀ s s' a, R s a → concrete.next s s' →
     ∃ a' m g, R s' a' ∧ Seg abstract.next obs_a a a' m g ∧
       (∀ i, C i s s' → ∃ j, j < m ∧ A i (g j) (g (j + 1))) ∧
-      (∀ i j, j < m → enabled (A i) (g j) →
+      (∀ i j, j < m → enabled (A i) (g j) → SF i →
         Q i s ∨ Q i s' ∨ ∃ j', j < j' ∧ j' < m ∧ A i (g j') (g (j' + 1)))
   wf_reflect : ∀ i s a, R s a → enabled (A i) a → Q i s
 
 /-- Main theorem: every concrete behavior has an abstract stuttering behavior with the same
     observations up to stuttering, related at the matched points, and inheriting weak and
-    strong fairness of each `A i` from the concrete `C i`. -/
+    strong fairness of each `A i` from the concrete `C i` (strong only for `SF i`). -/
 theorem FairObsSim.refines {σ : Type u} {τ : Type v} {O : Type w} {ι : Type x}
     (sim : FairObsSim σ τ O ι) (e : exec σ) (he : sim.concrete.safety e) :
     ∃ ea, sim.abstract.safety_stutter ea ∧
       ∃ f, StutterExpands f (fun n => sim.obs_a (ea n)) (fun k => sim.obs_c (e k)) ∧
         (∀ k, sim.R (e k) (ea (f k))) ∧
         (∀ i, Progress (sim.Q i) (sim.C i) e → weak_fairness (sim.A i) ea) ∧
-        (∀ i, SProgress (sim.Q i) (sim.C i) e → strong_fairness (sim.A i) ea) := by
+        (∀ i, sim.SF i → SProgress (sim.Q i) (sim.C i) e → strong_fairness (sim.A i) ea) := by
   obtain ⟨hinit, hnext⟩ := he
   have hn := always_action_iff.mp hnext
   -- Abstract matched states, with a chosen segment for each concrete step.
@@ -257,7 +263,7 @@ theorem FairObsSim.refines {σ : Type u} {τ : Type v} {O : Type w} {ι : Type x
     (P := fun k x => sim.R (e k) x ∧ (k = 0 → sim.abstract.init x))
     (Q := fun k x y => ∃ m g, Seg sim.abstract.next sim.obs_a x y m g ∧
       (∀ i, sim.C i (e k) (e (k + 1)) → ∃ j, j < m ∧ sim.A i (g j) (g (j + 1))) ∧
-      (∀ i j, j < m → enabled (sim.A i) (g j) →
+      (∀ i j, j < m → enabled (sim.A i) (g j) → sim.SF i →
         sim.Q i (e k) ∨ sim.Q i (e (k + 1)) ∨ ∃ j', j < j' ∧ j' < m ∧ sim.A i (g j') (g (j' + 1))))
     (by obtain ⟨x, hx, hr⟩ := sim.init_sim (e 0) hinit; exact ⟨x, hr, fun _ => hx⟩)
     (fun k x hx => by
@@ -271,7 +277,7 @@ theorem FairObsSim.refines {σ : Type u} {τ : Type v} {O : Type w} {ι : Type x
     fun k => (hQ'' k).1
   have hfairC : ∀ k i, sim.C i (e k) (e (k + 1)) →
       ∃ j, j < m k ∧ sim.A i (g k j) (g k (j + 1)) := fun k => (hQ'' k).2.1
-  have hen : ∀ k i j, j < m k → enabled (sim.A i) (g k j) →
+  have hen : ∀ k i j, j < m k → enabled (sim.A i) (g k j) → sim.SF i →
       sim.Q i (e k) ∨ sim.Q i (e (k + 1)) ∨
         ∃ j', j < j' ∧ j' < m k ∧ sim.A i (g k j') (g k (j' + 1)) :=
     fun k => (hQ'' k).2.2
@@ -327,7 +333,7 @@ theorem FairObsSim.refines {σ : Type u} {τ : Type v} {O : Type w} {ι : Type x
     exact hA
   -- Strong fairness: every enabled point of `A i` lies in some segment, whose concrete
   -- state has `C i` enabled.
-  · intro i hsf
+  · intro i hSF hsf
     apply sf_iff.mpr
     intro n hinf
     apply Classical.byContradiction
@@ -348,7 +354,7 @@ theorem FairObsSim.refines {σ : Type u} {τ : Type v} {O : Type w} {ι : Type x
         have h1 := hmono (k + 1) (n + mm) (by omega)
         simp only [cum] at h1
         omega
-      rcases hen k i j hj (by rw [hkj, hat k j (by omega)] at htA; exact htA) with
+      rcases hen k i j hj (by rw [hkj, hat k j (by omega)] at htA; exact htA) hSF with
         hq | hq | ⟨j', hjj, hj', hA⟩
       · exact ⟨k - (n + mm), by rwa [show n + (mm + (k - (n + mm))) = k by omega]⟩
       · exact ⟨k + 1 - (n + mm), by rwa [show n + (mm + (k + 1 - (n + mm))) = k + 1 by omega]⟩
@@ -439,12 +445,12 @@ def twoPhaseSim : FairObsSim (Nat × Bool) Nat Nat Unit where
     rcases hn with ⟨hpc, rfl⟩ | ⟨hpc, rfl⟩
     · obtain ⟨m, g, hs⟩ := Seg.of_internal (next := ticker.next) (obs := fun a : Nat => a)
         (Star.refl (a := a))
-      refine ⟨a, m, g, hr, hs, fun _ hc => ?_, fun _ _ _ _ => Or.inl trivial⟩
+      refine ⟨a, m, g, hr, hs, fun _ hc => ?_, fun _ _ _ _ _ => Or.inl trivial⟩
       simp [incr, hpc] at hc
     · obtain ⟨m, g, hs, j, hj, hgj, hgj'⟩ := Seg.of_visible (next := ticker.next)
         (obs := fun a : Nat => a) (Star.refl (a := a)) (show ticker.next a (a + 1) from rfl)
         Star.refl
-      refine ⟨a + 1, m, g, by simp [hr], hs, fun _ _ => ⟨j, hj, ?_⟩, fun _ _ _ _ => Or.inl trivial⟩
+      refine ⟨a + 1, m, g, by simp [hr], hs, fun _ _ => ⟨j, hj, ?_⟩, fun _ _ _ _ _ => Or.inl trivial⟩
       rw [hgj, hgj']; rfl
 
 theorem twoPhase_progress (e : exec (Nat × Bool)) (he : twoPhase.safety e) :
@@ -482,7 +488,7 @@ def tickerSelf : FairObsSim Nat Nat Nat Unit where
   step_seg := fun s s' a hr hn => by
     subst hr
     refine ⟨s', 1, _, rfl, Seg.single (Or.inl hn), fun _ hc => ⟨0, Nat.one_pos, by simpa using hc⟩,
-      fun _ j hj h => Or.inl ?_⟩
+      fun _ j hj h _ => Or.inl ?_⟩
     have : j = 0 := by omega
     subst this; simpa using h
 

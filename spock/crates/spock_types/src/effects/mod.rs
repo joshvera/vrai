@@ -426,6 +426,7 @@ impl<'f> Effects<'f> {
                 && self.carriers.contains(st.name.text.as_str())
             {
                 for f in &st.derived {
+                    calls(&f.body, &mut called);
                     Walk::new(self, Some(st.name.text.as_str()), false).pure_block(&f.body)?;
                 }
             }

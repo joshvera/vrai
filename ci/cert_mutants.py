@@ -118,9 +118,11 @@ escaped = []
 for name, d in mutants.items():
     out = os.path.join(work, f"{base}__{name}.json")
     json.dump(d, open(out, "w"))
-    cmd = [spockcert] + (["--ir", ir] if ir else []) + [out]
-    r = subprocess.run(cmd, capture_output=True, text=True)
-    caught = r.returncode != 0
+    # `erroring_view` must fail on `total`, not on the binding, so it runs unbound; an unbound
+    # pass exits non-zero, so "caught" is a verdict other than pass.
+    bind = ["--ir", ir] if ir and name != "erroring_view" else []
+    r = subprocess.run([spockcert] + bind + [out], capture_output=True, text=True)
+    caught = ": pass" not in r.stdout
     print(f"{base} {name}: {'caught' if caught else 'ESCAPED'}: {r.stdout.strip()}")
     if not caught:
         escaped.append(name)
