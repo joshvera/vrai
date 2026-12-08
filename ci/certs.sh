@@ -9,6 +9,7 @@ out=$(realpath -m "${1:-certs}")
 mkdir -p "$out"
 failed=0
 k=${CERT_CHUNKS:-$(nproc)}
+(( k >= 1 )) || { echo "CERT_CHUNKS must be at least 1"; exit 1; }
 while read -r spec model; do
   [[ -z "$spec" || "$spec" == \#* ]] && continue
   f="$out/$(basename "$spec" .spock)__$model.json"
