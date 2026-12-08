@@ -271,7 +271,11 @@ in the package fails the build through its warning.
 #print axioms Composed.Examples.TokenRing.bag_mutex
 #print axioms Composed.Examples.TokenRing.fifo_mutex
 #print axioms Composed.Examples.TokenRing.lossy_mutex
-#print axioms Composed.Examples.TokenRing.bag_passes
-#print axioms Composed.Examples.TokenRing.lossy_keeps
-#print axioms Composed.Examples.TokenRing.fifo_delivers
+#print axioms Composed.Examples.TokenRing.mutex_all
+#print axioms Composed.Examples.TokenRing.bag_nodup
+#print axioms Composed.Examples.TokenRing.lossy_nodup
+#print axioms Composed.Examples.TokenRing.bag_lap
+#print axioms Composed.Examples.TokenRing.fifo_lap
+#print axioms Composed.Examples.TokenRing.lossy_lap
 #print axioms Composed.Examples.TokenRing.dup_breaks_mutex
+#print axioms Composed.Examples.TokenRing.dup_not_refines

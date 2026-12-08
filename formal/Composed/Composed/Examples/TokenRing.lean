@@ -18,14 +18,21 @@ queue) and `lossy` (`Lossy`, a set that may lose a send and says so).
   `holders + tokens in flight = 1` (`Inv`); each action's triple is proved from the contract
   (`init_inv`, `pass_inv`, `deliver_inv`, `next_inv`), so `mutex` holds in every behaviour
   of the ring under every handler that refines the contract, and `at_most_one` (the figure's
-  invariant, `holders ≤ 1`) follows. `bag_mutex`, `fifo_mutex` and `lossy_mutex` are the three
-  models of the figure, for every `N > 0`.
-* The theorem is not vacuous, and the contract is what it needs: for `N = 3`, each model takes
-  the figure's steps (`bag_passes`, `lossy_keeps`, `fifo_delivers`, decided by evaluation), and
-  a network that delivers a send twice (`dup`, which refines no part of the contract's `send`)
-  reaches two holders in five steps (`dup_breaks_mutex`).
-* The source's sets are lists here. `bag` and `lossy` insert with `List.insert`, so their lists
-  have no duplicates and `List.erase` is set difference on them; `fifo` appends.
+  invariant, `holders ≤ 1`) follows. The contract and `mutex` are over handlers whose state is
+  the list of messages in flight; `NetEffect.lean` shows how `HSim` carries such results to
+  drivers over other state types. `bag_mutex`, `fifo_mutex` and `lossy_mutex` are the three
+  models of the figure, for every `N` (`mutex_all`; `N = 0` has no holder at all).
+* The theorem is not vacuous, and the contract is what it needs: for `N = 3`, each model has a
+  behaviour from its initial state in which the token goes round the ring (`bag_lap`,
+  `fifo_lap`, `lossy_lap`, the last with a lost send first), checked by evaluation; a network
+  that delivers each send twice (`dup`) reaches two holders in five steps (`dup_breaks_mutex`),
+  so it does not refine the contract (`dup_not_refines`).
+* Deviations from the source. Nodes are `Fin N` (Spock's `0..N` is half-open, as `(n + 1) % N`
+  needs). Sets are lists: `bag` and `lossy` insert with `List.insert`, keep their lists free of
+  duplicates (`bag_nodup`, `lossy_nodup`), and on such lists `List.erase` is the source's set
+  difference (`erase_eq_diff`); `fifo` appends. `fifo.recv` on an empty queue has no outcome,
+  the source's `require`. The `live` model (fairness and the refinement to `ring_spec`) is not
+  ported; its certificate is checked in the Rust branch.
 -/
 
 namespace Composed.Examples.TokenRing
@@ -59,11 +66,14 @@ was already there and nothing changes (a set). -/
 def Adds {α : Type} (x : α) (n n' : List α) : Prop := n'.Perm (x :: n) ∨ (x ∈ n ∧ n' = n)
 
 /-- **The network contract.** `new` empties the network; `send` adds its message or reports it
-lost and changes nothing; `recv` returns any message in flight and removes it. -/
+lost and changes nothing; `recv` returns any message in flight and removes one copy of it,
+leaving the rest in any order. `Adds` admits a set's send, which leaves a message already in
+flight alone; under the ring's invariant that case cannot arise (a sender holds the token, so
+nothing is in flight), and admitting it only weakens the contract. -/
 def contract : OpSpec (Net N) (Flight N) Unit
   | _, .new, Q, _, _ => Q () []
   | _, .send to m, Q, _, n => (∀ n', Adds (to, m) n n' → Q .delivered n') ∧ Q .lost n
-  | _, .recv, Q, _, n => ∀ p, p ∈ n → Q p (n.erase p)
+  | _, .recv, Q, _, n => ∀ p n', p ∈ n → n'.Perm (n.erase p) → Q p n'
 
 /-! ## The three networks of the figure -/
 
@@ -108,7 +118,7 @@ theorem bag_refines : Refines (bag (N := N)) contract := by
   | recv =>
     simp only [bag, Act.wlp_bind, Act.wlp_get, Act.wlp_pick, Dom.mem_list, Act.wlp_set,
       Act.wlp_pure]
-    exact h
+    exact fun p hp => h p _ hp (List.Perm.refl _)
 
 theorem fifo_refines : Refines (fifo (N := N)) contract := by
   intro β c Q Er n h
@@ -121,7 +131,7 @@ theorem fifo_refines : Refines (fifo (N := N)) contract := by
     | nil => simp [fifo]
     | cons p rest =>
       simp only [fifo, Act.wlp_bind, Act.wlp_get, Act.wlp_set, Act.wlp_pure]
-      simpa using h p (List.mem_cons_self ..)
+      simpa using h p rest (List.mem_cons_self ..) (by simp)
 
 theorem lossy_refines : Refines (lossy (N := N)) contract := by
   intro β c Q Er n h
@@ -280,10 +290,10 @@ theorem deliver_inv (w : World N) (hw : Inv w) :
   simp only [deliver, Prog.lift, Prog.wlp]
   refine ⟨_, _, ?_, fun _ _ h => h, fun _ _ h => h⟩
   simp only [spec, OpSpec.at, contract, Lens.snd]
-  rintro ⟨to, ⟨⟩⟩ hp
+  rintro ⟨to, ⟨⟩⟩ fl' hp hperm
   simp only [Act.wlp_zoom, Act.wlp_modify, Lens.fst, Inv]
   unfold Inv at hw
-  have hlen := List.length_erase_of_mem hp
+  have hlen := (List.length_erase_of_mem hp).symm.trans hperm.length_eq.symm
   have hfl : 0 < fl.length := List.length_pos_of_mem hp
   have h0 : holders s = 0 := by simp at hw; omega
   have := holders_upd s to true
@@ -300,7 +310,8 @@ theorem next_inv (w : World N) (hw : Inv w) :
 
 /-! ## The models -/
 
-/-- A model of the figure: the ring with its network bound to `h`. -/
+/-- A model of the figure: the ring with its network bound to `h`. `init` may start from any
+world: `Net::new` and the assignment to `has` overwrite all of it. -/
 def ring (h : Handler (Net N) (Flight N) Unit) : Spec (World N) Unit where
   init w := ∃ w₀, (handle (Handler.at net h) (inWorld (Flight N) init)).toTransition w₀ w
   actions := [handle (Handler.at net h) (inWorld (Flight N) next)]
@@ -325,22 +336,78 @@ theorem mutex (hN : 0 < N) {h : Handler (Net N) (Flight N) Unit} (hr : Refines h
   exact ⟨Spec.inv_rule _ hinit hstep hb,
     fun k => inv_at_most_one (Spec.reachable_inv _ hinit hstep hb k)⟩
 
+/-- With no nodes nobody holds the token, so the figure's invariant needs no `0 < N`. -/
+theorem at_most_one_zero (s : St 0) : at_most_one s := by
+  simp [at_most_one, holders]
+
+/-- **Mutual exclusion for every `N`, for every refining network.** -/
+theorem mutex_all {h : Handler (Net N) (Flight N) Unit} (hr : Refines h contract)
+    {b : TypedTLA.Behavior (World N)} (hb : (ring h).IsBehavior b) : ∀ k, at_most_one (b k).1 := by
+  cases N with
+  | zero => exact fun k => at_most_one_zero _
+  | succ n => exact (mutex (Nat.succ_pos n) hr hb).2
+
 /-- `model bag`. -/
-theorem bag_mutex (hN : 0 < N) {b : TypedTLA.Behavior (World N)} (hb : (ring bag).IsBehavior b) :
+theorem bag_mutex {b : TypedTLA.Behavior (World N)} (hb : (ring bag).IsBehavior b) :
     ∀ k, at_most_one (b k).1 :=
-  (mutex hN bag_refines hb).2
+  mutex_all bag_refines hb
 
 /-- `model fifo`. -/
-theorem fifo_mutex (hN : 0 < N) {b : TypedTLA.Behavior (World N)}
-    (hb : (ring fifo).IsBehavior b) : ∀ k, at_most_one (b k).1 :=
-  (mutex hN fifo_refines hb).2
+theorem fifo_mutex {b : TypedTLA.Behavior (World N)} (hb : (ring fifo).IsBehavior b) :
+    ∀ k, at_most_one (b k).1 :=
+  mutex_all fifo_refines hb
 
 /-- `model lossy`. -/
-theorem lossy_mutex (hN : 0 < N) {b : TypedTLA.Behavior (World N)}
-    (hb : (ring lossy).IsBehavior b) : ∀ k, at_most_one (b k).1 :=
-  (mutex hN lossy_refines hb).2
+theorem lossy_mutex {b : TypedTLA.Behavior (World N)} (hb : (ring lossy).IsBehavior b) :
+    ∀ k, at_most_one (b k).1 :=
+  mutex_all lossy_refines hb
 
-/-! ## Not vacuous: the models move, and a network outside the contract breaks the ring -/
+/-! ## `bag` and `lossy` are sets
+
+Their lists never hold a duplicate, so `List.erase` is the source's set difference on them. -/
+
+theorem insert_nodup {α : Type} [DecidableEq α] (x : α) {n : List α} (hn : n.Nodup) :
+    (n.insert x).Nodup := by
+  by_cases hx : x ∈ n
+  · rw [List.insert_of_mem hx]; exact hn
+  · rw [List.insert_of_not_mem hx]; exact List.nodup_cons.2 ⟨hx, hn⟩
+
+/-- Every operation of `bag` keeps its messages in flight free of duplicates. -/
+theorem bag_nodup (β : Type) (c : Net N β) :
+    Act.Triple List.Nodup (bag _ c) (fun _ => List.Nodup) (fun _ _ => False) := by
+  intro n hn
+  cases c with
+  | new => simp [bag]
+  | send to m =>
+    simp only [bag, Act.wlp_bind, Act.wlp_modify, Act.wlp_pure]
+    exact insert_nodup _ hn
+  | recv =>
+    simp only [bag, Act.wlp_bind, Act.wlp_get, Act.wlp_pick, Dom.mem_list, Act.wlp_set,
+      Act.wlp_pure]
+    exact fun p _ => hn.erase p
+
+theorem lossy_nodup (β : Type) (c : Net N β) :
+    Act.Triple List.Nodup (lossy _ c) (fun _ => List.Nodup) (fun _ _ => False) := by
+  intro n hn
+  cases c with
+  | new => exact bag_nodup _ .new n hn
+  | send to m =>
+    simp only [lossy, Act.wlp_bind, Act.wlp_pick, Dom.mem_list]
+    intro ok _
+    cases ok
+    · simpa only [Bool.false_eq_true, ↓reduceIte, Act.wlp_pure] using hn
+    · exact bag_nodup _ (.send to m) n hn
+  | recv => exact bag_nodup _ .recv n hn
+
+/-- On such a list, `erase` is set difference (`self.flight - {p}`). -/
+theorem erase_eq_diff {n : Flight N} (hn : n.Nodup) (p : Fin N × Msg) :
+    n.erase p = n.filter (· != p) :=
+  hn.erase_eq_filter p
+
+/-! ## Not vacuous: the models run, and a network outside the contract breaks the ring
+
+Each behaviour below is a path from an initial state, checked step by step by evaluation, then
+stuttering on its last state. -/
 
 /-- The evaluator lists a good outcome ending in `t`. (A `Bool` test, not membership: the
 derived `DecidableEq (Out ..)` gets stuck in the kernel on states that are equal but not
@@ -364,9 +431,42 @@ instance (s : St N) : Decidable (at_most_one s) := inferInstanceAs (Decidable (h
 def st (hs : List Nat) (fl : List (Nat × Msg)) : World 3 :=
   (⟨fun i => hs.contains i.val⟩, fl.map fun (d, m) => (Fin.ofNat 3 d, m))
 
-/-- The next-state action of a model, as an action of the step layer. -/
-abbrev nextA (h : Handler (Net 3) (Flight 3) Unit) : Act (World 3) Unit Unit :=
-  handle (Handler.at net h) (inWorld (Flight 3) next)
+/-- Each consecutive pair of the list is a step of the model's `next`. -/
+def pathOk (h : Handler (Net 3) (Flight 3) Unit) : List (World 3) → Bool
+  | a :: b :: rest =>
+      (Act.eval 0 (handle (Handler.at net h) (inWorld (Flight 3) next)) a).any (endsIn b) &&
+        pathOk h (b :: rest)
+  | _ => true
+
+theorem pathOk_next {h : Handler (Net 3) (Flight 3) Unit} (d : World 3) :
+    ∀ {l : List (World 3)}, pathOk h l = true → ∀ i, i + 1 < l.length →
+      (ring h).next (l.getD i d) (l.getD (i + 1) d)
+  | [], _, i, hi => by simp at hi
+  | [_], _, i, hi => by simp at hi
+  | a :: b :: rest, hp, i, hi => by
+    simp only [pathOk, Bool.and_eq_true] at hp
+    match i with
+    | 0 => exact ⟨_, List.mem_singleton_self _, step_of_eval 0 hp.1⟩
+    | i + 1 =>
+      have := pathOk_next d hp.2 i (by simp at hi ⊢; omega)
+      simpa using this
+
+theorem getD_append_last {α : Type} (p : List α) (d : α) {i : Nat} (hi : p.length ≤ i) :
+    (p ++ [d]).getD i d = d := by
+  rw [List.getD_eq_getElem?_getD, List.getElem?_append_right hi]
+  cases h : i - p.length <;> simp
+
+/-- A path `p ++ [d]` from an initial state, then `d` forever, is a behaviour of the model. -/
+theorem path_behavior {h : Handler (Net 3) (Flight 3) Unit} (p : List (World 3)) (d : World 3)
+    (hinit : (ring h).init ((p ++ [d]).getD 0 d)) (hp : pathOk h (p ++ [d]) = true) :
+    (ring h).IsBehavior fun k => (p ++ [d]).getD k d := by
+  refine ⟨hinit, fun i => ?_⟩
+  by_cases hi : i + 1 < (p ++ [d]).length
+  · exact .inl (pathOk_next d hp i hi)
+  · simp only [List.length_append, List.length_singleton] at hi
+    exact .inr (by
+      show (p ++ [d]).getD (i + 1) d = (p ++ [d]).getD i d
+      rw [getD_append_last p d (by omega), getD_append_last p d (by omega)])
 
 theorem ring_init (h : Handler (Net 3) (Flight 3) Unit)
     (he : (Act.eval 0 (handle (Handler.at net h) (inWorld (Flight 3) init)) (st [] [])).any
@@ -374,46 +474,46 @@ theorem ring_init (h : Handler (Net 3) (Flight 3) Unit)
     (ring h).init (st [0] []) :=
   ⟨_, step_of_eval 0 he⟩
 
-/-- Under `bag`, node 0 passes the token to node 1. -/
-theorem bag_passes : (ring bag).next (st [0] []) (st [] [(1, .token)]) :=
-  ⟨_, List.mem_singleton_self _, step_of_eval 0 (by decide +kernel)⟩
+/-- One lap of the token round the ring, back to node 0. -/
+def lap : List (World 3) :=
+  [st [0] [], st [] [(1, .token)], st [1] [], st [] [(2, .token)], st [2] [],
+   st [] [(0, .token)]]
 
-/-- Under `lossy`, node 0's send may be lost, and node 0 keeps the token. -/
-theorem lossy_keeps : (ring lossy).next (st [0] []) (st [0] []) :=
-  ⟨_, List.mem_singleton_self _, step_of_eval 0 (by decide +kernel)⟩
+/-- **`model bag` runs**: a behaviour in which the token goes once round the ring. -/
+theorem bag_lap : (ring bag).IsBehavior fun k => (lap ++ [st [0] []]).getD k (st [0] []) :=
+  path_behavior _ _ (ring_init bag (by decide +kernel)) (by decide +kernel)
 
-/-- Under `fifo`, the token in flight is delivered to node 1. -/
-theorem fifo_delivers : (ring fifo).next (st [] [(1, .token)]) (st [1] []) :=
-  ⟨_, List.mem_singleton_self _, step_of_eval 0 (by decide +kernel)⟩
+/-- **`model fifo` runs** the same lap. -/
+theorem fifo_lap : (ring fifo).IsBehavior fun k => (lap ++ [st [0] []]).getD k (st [0] []) :=
+  path_behavior _ _ (ring_init fifo (by decide +kernel)) (by decide +kernel)
 
-/-- A network that delivers every send twice. It does not refine `contract`: the result of a
-send is not `Adds`. -/
+/-- **`model lossy` runs**: node 0's first send is lost and it keeps the token, then the lap. -/
+theorem lossy_lap :
+    (ring lossy).IsBehavior fun k => (st [0] [] :: lap ++ [st [0] []]).getD k (st [0] []) :=
+  path_behavior (st [0] [] :: lap) _ (ring_init lossy (by decide +kernel)) (by decide +kernel)
+
+/-- A network that delivers every send twice: a send does not satisfy `Adds`. -/
 def dup : Handler (Net 3) (Flight 3) Unit
   | _, .new => Act.set []
   | _, .send to m =>
       Act.bind (Act.modify fun n => n ++ [(to, m), (to, m)]) fun _ => Act.pure .delivered
   | _, .recv => bag _ .recv
 
-/-- The five steps: node 0 passes (two copies in flight), node 1 receives one, node 1 passes,
-node 2 receives, node 1 receives the stale copy. -/
+/-- Node 0 passes (two copies in flight), node 1 receives one, node 1 passes, node 2 receives,
+node 1 receives the stale copy. -/
 def dupPath : List (World 3) :=
   [st [0] [], st [] [(1, .token), (1, .token)], st [1] [(1, .token)],
-   st [] [(1, .token), (2, .token), (2, .token)], st [2] [(1, .token), (2, .token)],
-   st [1, 2] [(2, .token)]]
-
-/-- The path, then stuttering. -/
-def dupB : TypedTLA.Behavior (World 3) := fun k => dupPath.getD k (st [1, 2] [(2, .token)])
+   st [] [(1, .token), (2, .token), (2, .token)], st [2] [(1, .token), (2, .token)]]
 
 /-- **Outside the contract, mutual exclusion fails**: a behaviour of the ring over `dup` in
 which nodes 1 and 2 both hold the token. -/
-theorem dup_breaks_mutex : ∃ b, (ring dup).IsBehavior b ∧ ¬ at_most_one (b 5).1 := by
-  refine ⟨dupB, ⟨ring_init dup (by decide +kernel), fun i => ?_⟩, by decide +kernel⟩
-  match i with
-  | 0 => exact .inl ⟨_, List.mem_singleton_self _, step_of_eval 0 (by decide +kernel)⟩
-  | 1 => exact .inl ⟨_, List.mem_singleton_self _, step_of_eval 0 (by decide +kernel)⟩
-  | 2 => exact .inl ⟨_, List.mem_singleton_self _, step_of_eval 0 (by decide +kernel)⟩
-  | 3 => exact .inl ⟨_, List.mem_singleton_self _, step_of_eval 0 (by decide +kernel)⟩
-  | 4 => exact .inl ⟨_, List.mem_singleton_self _, step_of_eval 0 (by decide +kernel)⟩
-  | k + 5 => exact .inr (by cases k <;> simp [dupB, dupPath])
+theorem dup_breaks_mutex : ∃ b, (ring dup).IsBehavior b ∧ ¬ at_most_one (b 5).1 :=
+  ⟨_, path_behavior dupPath (st [1, 2] [(2, .token)]) (ring_init dup (by decide +kernel))
+    (by decide +kernel), by decide +kernel⟩
+
+/-- So `dup` does not refine the contract: its `send` clause is necessary. -/
+theorem dup_not_refines : ¬ Refines dup (contract (N := 3)) := fun hr =>
+  let ⟨_, hb, hk⟩ := dup_breaks_mutex
+  hk (mutex_all hr hb 5)
 
 end Composed.Examples.TokenRing
