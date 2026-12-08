@@ -8,13 +8,15 @@
   "helpers": [
     {
       "op": "Fair_System",
-      "strong": false
+      "strong": false,
+      "instances": 1
     }
   ],
   "spec": [
     {
       "op": "Fair_Detect",
-      "strong": false
+      "strong": false,
+      "instances": 1
     }
   ],
   "reference_cfg": "TLC_EWD840_ref"

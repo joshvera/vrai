@@ -8,7 +8,9 @@ DOC.json is what emit.py wrote; WORLD.json the dump it was made from. Certificat
 dropped, an edge redirected, an initial state dropped, two nodes' states swapped, and (with
 fairness) levels dropped, `q` cleared where the instance is enabled, helpers out of range.
 World mutants (checked unbound, since the binding alone would catch them): the concrete
-fairness dropped, strong helpers made weak, one node's image moved. Exits 1 if any passes.
+fairness dropped, strong helpers made weak, one node's image moved, a concrete edge
+added whose image is no abstract step, every helper's label removed. A loader error counts
+as escaped. Exits 1 if any passes.
 """
 import copy, json, os, subprocess, sys
 
@@ -109,6 +111,26 @@ def weaken_helpers(d):
     return bool(hs) or False
 
 
+def add_edge(d):
+    # A concrete step the spec does not have: some image step is no abstract step.
+    w = d["world"]
+    n = len(w["concrete"]["succ"])
+    for s in range(n):
+        for t in range(n):
+            if w["map"][t] != w["map"][s] and not any(e[0] == w["map"][t] for e in w["abstract"]["succ"][w["map"][s]]):
+                w["concrete"]["succ"][s].append([t, 0])
+                return
+    return False
+
+
+def drop_helper_label(d):
+    # Every helper loses its label: no concrete fairness left to rank with.
+    if not d["world"]["helpers"] or not d["world"]["spec"]:
+        return False
+    for h in d["world"]["helpers"]:
+        h["labels"] = []
+
+
 def move_image(d):
     w = d["world"]
     na = len(w["abstract"]["succ"])
@@ -124,7 +146,8 @@ for name, f in [("other_rep", other_rep), ("drop_edge", drop_edge),
 for name, g in [("drop_levels", drop_levels), ("clear_q", clear_q), ("bad_helper", bad_helper)]:
     mutant(name, lambda d, g=g: each_level(d, g))
 for name, f in [("drop_helpers", drop_helpers), ("weaken_helpers", weaken_helpers),
-                ("move_image", move_image)]:
+                ("move_image", move_image), ("add_edge", add_edge),
+                ("drop_helper_label", drop_helper_label)]:
     mutant(name, f, bound=False)
 
 base = os.path.basename(path).removesuffix(".json")
@@ -138,6 +161,11 @@ for name, (d, bound) in mutants.items():
     json.dump(d, open(out, "w"))
     r = subprocess.run([tlccert] + (["--world", world] if bound else []) + [out],
                        capture_output=True, text=True)
+    # A loader error is not a rejection by the check.
+    if ": error:" in r.stdout:
+        print(f"{base} {name}: LOADER ERROR: {r.stdout.strip()[-160:]}")
+        escaped.append(name)
+        continue
     caught = ": pass" not in r.stdout
     print(f"{base} {name}: {'caught' if caught else 'ESCAPED'}: {r.stdout.strip()[-160:]}")
     if not caught:

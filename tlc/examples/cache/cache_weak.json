@@ -8,23 +8,27 @@
   "helpers": [
     {
       "op": "Fair_RspDoRd",
-      "strong": false
+      "strong": false,
+      "instances": 2
     },
     {
       "op": "Fair_RdMissDoWr",
-      "strong": false
+      "strong": false,
+      "instances": 2
     },
     {
       "op": "Fair_MemQ",
-      "strong": false
+      "strong": false,
+      "instances": 1
     }
   ],
   "spec": [
     {
       "op": "Fair_DoRsp",
-      "strong": false
+      "strong": false,
+      "instances": 2
     }
   ],
-  "expect": "no certificate",
+  "expect": "no ranking",
   "reference_cfg": "TLC_LiveWTC_weak_ref"
 }

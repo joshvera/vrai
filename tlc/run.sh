@@ -14,12 +14,29 @@ for ex in tlc/examples/*/*.json; do
   b=$(basename "$ex" .json)
   echo "== $b"
   python3 tlc/dump.py "$ex" "$examples" "$jar" "$out/$b.world.json" | tail -1 || { failed=1; continue; }
-  if [[ $(python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('expect',''))" "$ex") == "no certificate" ]]; then
-    if python3 tlc/emit.py "$out/$b.world.json" "$out/$b.json"; then
+  expect=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('expect',''))" "$ex")
+  verdict=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['stats']['reference']['verdict'])" "$out/$b.world.json")
+  if [[ -n "$expect" ]]; then
+    # A refinement that fails: TLC's own check must say so, and the emitter must refuse for
+    # the expected reason.
+    [[ "$verdict" == violated ]] || { echo "$b: TLC's own check says $verdict, expected violated"; failed=1; }
+    if why=$(python3 tlc/emit.py "$out/$b.world.json" "$out/$b.json" 2>&1); then
       echo "$b: a certificate was emitted for a refinement that fails"; failed=1
+    elif ! grep -qF "$expect" <<< "$why"; then
+      echo "$b: no certificate, but not because \"$expect\": $why"; failed=1
+    else
+      echo "$b: no certificate ($why); TLC: violated"
+    fi
+    # The certificate emitted anyway must fail the Lean check.
+    python3 tlc/emit.py --force "$out/$b.world.json" "$out/$b.forced.json" > /dev/null
+    if "$tlccert" --world "$out/$b.world.json" "$out/$b.forced.json" | grep -q ": pass"; then
+      echo "$b: a forced certificate passed tlccert"; failed=1
+    else
+      echo "$b: the forced certificate fails tlccert"
     fi
     continue
   fi
+  [[ "$verdict" == holds ]] || { echo "$b: TLC's own check says $verdict"; failed=1; continue; }
   t0=$(date +%s.%N)
   python3 tlc/emit.py "$out/$b.world.json" "$out/$b.json" || { failed=1; continue; }
   t1=$(date +%s.%N)

@@ -11,8 +11,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      # Pinned inputs. TLC's v1.8.0 release is rolling: the run prints the jar's digest and
-      # TLC's revision, which each world records.
+      # Pinned inputs. TLC's v1.8.0 release is rolling, so the jar's digest is checked: when the
+      # release moves, update TLC_SHA256 deliberately (and the numbers in F0016).
+      TLC_SHA256: 28db9aefb82351b746c3d87cfab58a9c82ae704ebcc9ee7544b79e68462d6f1b
       EXAMPLES_COMMIT: efba04f0a2b0bafea3959d7564c0a3d4019b1cea
       TLAPM_COMMIT: b16145321187c954de9e7415f414db333088fbcd
       COMMUNITY_COMMIT: debd73dfc00836b85ce6691ca6a1273c4308f68c
@@ -37,7 +38,7 @@ jobs:
         run: |
           mkdir -p deps && cd deps
           curl -fsSL -o tla2tools.jar https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
-          sha256sum tla2tools.jar
+          echo "$TLC_SHA256  tla2tools.jar" | sha256sum -c -
           for r in "Examples $EXAMPLES_COMMIT" "tlapm $TLAPM_COMMIT" "CommunityModules $COMMUNITY_COMMIT"; do
             set -- $r
             git init -q "$1" && git -C "$1" fetch -q --depth 1 "https://github.com/tlaplus/$1" "$2" && git -C "$1" checkout -q FETCH_HEAD

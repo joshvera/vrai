@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Emit a liveness certificate for a TLC World (F0016).
 
-usage: emit.py WORLD.json OUT.json
+usage: emit.py [--force] WORLD.json OUT.json
+
+--force writes a certificate even where it would refuse (a `none` level where no ranking
+exists, segments that are no abstract steps), for tests that the checker rejects it.
 
 Reads the World `dump.py` wrote and writes {"world", "certificate"}: the certificate in the
 version-2 layout of F0014 (`formal/Cert`, `LCert`), with graph nodes for states. Per node its
@@ -93,6 +96,10 @@ def rank(n, nxt, inst, helpers, nodes, out, name):
             continue
         pick = next((k for k, h in enumerate(helpers) if h["strong"]
                      and any(h["enabled"][m] for m in scc) and never_taken(h)), None)
+        if pick is None and FORCE:
+            for m in scc:
+                out[m].append([r, None])
+            continue
         if pick is None:
             sys.exit(f"no ranking for {name} at node {scc[0]}: a fair concrete path can "
                      f"avoid its step forever, so the refinement's liveness fails")
@@ -101,8 +108,16 @@ def rank(n, nxt, inst, helpers, nodes, out, name):
         rank(n, nxt, inst, helpers, [m for m in scc if not helpers[pick]["enabled"][m]], out, name)
 
 
+FORCE = "--force" in sys.argv
+
+
+def refuse(msg):
+    if not FORCE:
+        sys.exit(msg)
+
+
 def main():
-    wpath, out = sys.argv[1:3]
+    wpath, out = [a for a in sys.argv[1:] if a != "--force"]
     w = json.load(open(wpath))
     csucc, asucc, f = w["concrete"]["succ"], w["abstract"]["succ"], w["map"]
     n = len(csucc)
@@ -110,9 +125,9 @@ def main():
     for s in range(n):
         for t in nxt[s]:
             if f[t] != f[s] and not any(e[0] == f[t] for e in asucc[f[s]]):
-                sys.exit(f"edge {s} -> {t}: its image {f[s]} -> {f[t]} is not an abstract step")
+                refuse(f"edge {s} -> {t}: its image {f[s]} -> {f[t]} is not an abstract step")
     if any(f[s] not in w["abstract"]["init"] for s in w["concrete"]["init"]):
-        sys.exit("an initial state's image is not an abstract initial state")
+        refuse("an initial state's image is not an abstract initial state")
     helpers = [{"strong": h["strong"],
                 "enabled": [enabled(csucc, h["labels"], s) for s in range(n)],
                 "taken": [[angle(csucc, h["labels"], s, t) for t in nxt[s]] for s in range(n)]}

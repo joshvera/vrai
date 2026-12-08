@@ -1,7 +1,11 @@
 # F0016 - Checking TLC refinements with the Lean certificate checker
 
-- Status: Draft, rev 1. Built; this text describes what is built, and "Not yet" lists what
+- Status: Draft, rev 2. Built; this text describes what is built, and "Not yet" lists what
   isn't. Fork RFD; not proposed upstream.
+- Review (Fable, `research/tlc-certs/` in the project files): rev 1 3/5. It found no false
+  pass, verified the wrappers against upstream and TLC's labels against `ENABLED`, and found
+  that a fairness condition matching no label was dropped silently. Rev 2 applies its fixes
+  1 to 4 and 6.
 - Author: Josh Vera
 - Date: 2026-12-08
 - Builds on: [F0014](F0014-effects-and-certificates.md) §2 (the `LiveOracle` check, the
@@ -17,9 +21,16 @@ enumeration, abstract step tests, fairness predicates, each with a soundness or 
 obligation. F0014 instantiates it once, for Spock, through the Lean IR evaluator. This note
 instantiates it a second time, for TLC, through state graphs that TLC dumps, and runs the
 unchanged check (`LiveOracle.check`, `LGraph.check`) on refinements from tlaplus/Examples. The
-claim it supports is narrow: the certificate interface does not depend on the checker that
-produced the verdict. It does not make TLC's verdicts kernel-checked theorems about TLA+
-specs: the dump is trusted (below).
+claim it supports is narrow: any explicit-state checker that can dump its labelled state graphs
+and a state mapping gets certificates that the unchanged check accepts or rejects. TLC
+produces the graphs only; the ranking comes from a port of Spock's ranker, and TLC's own
+liveness verdict is not an input (it is compared, below). It does not make TLC's verdicts
+kernel-checked theorems about TLA+ specs: the dump is trusted.
+
+The instance uses a fragment of the interface: `O = τ`, `obs_a = id`, every segment has two
+states `[f(s), f(t)]`, every `wit` is 0, and every soundness or completeness obligation of the
+oracle holds by definition. Observation types other than the abstract state, longer segments
+and nontrivial oracle obligations are exercised by the Spock instance only.
 
 ## What a pass means
 
@@ -67,12 +78,19 @@ file naming them (`tlc/examples/*/`).
 - The abstract wrapper `EXTENDS` the abstract spec, labels its fairness instances the same
   way, and defines `AbsState` as the record of its variables, `ALIAS [a |-> AbsState]`.
 - `tlc/dump.py` runs TLC on both wrappers (one worker, no deadlock check), refuses configs
-  with constraints, symmetry or a view, checks that the dot file has exactly TLC's count of
-  distinct states, maps each concrete node to the abstract node whose label prints the same
-  (and fails if two abstract nodes print alike, or an image is not a reachable abstract
-  state), and writes the World. Instance labels become per-instance label lists.
-- It also runs TLC's own check of the refinement (`PROPERTY Refines`, `Refines == Abs!Spec`
-  with the spec's fairness) and records verdict and time, for comparison only.
+  with constraints, symmetry or a view, and checks the dot file against TLC's counts: as many
+  nodes as distinct states, as many edges as generated successors (generated minus initial
+  states), no unparsed edge line. It maps each concrete node to the abstract node whose label
+  prints the same; it fails if two abstract nodes print alike, and gives an image that is no
+  reachable abstract state a fresh abstract node with no steps, so the check rejects it.
+- Each fairness condition in the example JSON declares how many instances it has; the dump
+  fails unless its operator labels exactly that many on its side, and fails on a `Fair_*`
+  label no condition claims. A misspelled operator, or one left out of `NextL`, would
+  otherwise drop the condition from the World and with it the fairness the theorem states.
+- It runs TLC's own check of the refinement (`PROPERTY Refines`, `Refines == Abs!Spec` with
+  the spec's fairness), records verdict and time, and requires the spec's state count to equal
+  the labelled wrapper's. `tlc/run.sh` requires that verdict to be "holds" for every example
+  that gets a certificate and "violated" for every example expected to get none.
 
 `tlc/emit.py` writes the certificate in F0014's version-2 layout with node ids for states:
 `rep` = the node's image, one two-state segment `[f(x), f(y)]` per edge, `q` = the abstract
@@ -89,18 +107,28 @@ the World's enumeration order as `spockcert` does, and runs `certify`.
   identity, with TLC's collision estimate), that every edge is written with its action label,
   and that the ALIAS prints a value injectively. This is the status F0014's `partial`
   evaluator has: the specs `certify_sound` speaks of are defined by the dump.
-- The wrappers: that the labelled `Fair_*` operators are the spec's fairness conditions, that
-  the `INSTANCE ... WITH` substitution copies the example's refinement mapping, and that the
-  fairness subscript is the tuple of all variables, so `<A>_vars` is "edge to a different
-  node". All nine examples satisfy the last; none of it is checked mechanically.
+- TLC's label format: instance granularity comes from the printed parameter list
+  (`Fair_Return(c1)`); a TLC that printed bare operator names would merge instances (the
+  declared instance counts would catch it).
+- The wrappers, configs and example JSONs: that the labelled `Fair_*` operators and their
+  `strong` flags in the JSON are the spec's fairness conditions, that the `INSTANCE ... WITH`
+  substitution copies the example's refinement mapping, that constants and overrides
+  (`Ballot <-[Voting] MCBallot`, `NoVal = NoVal`) agree between the two runs and with the
+  example, and that the fairness subscript is the tuple of all variables, so `<A>_vars` is
+  "edge to a different node". All nine examples satisfy the last, and the review checked the
+  rest by hand against upstream; none of it is checked mechanically. TLC's own refinement check
+  uses the same wrappers, so it does not catch a wrapper that states a different refinement.
 - Fairness is proved of `A ∧ Next`, not of `A`. On the concrete side that is a weaker
   assumption (sound); on the abstract side a weaker conclusion where `A` has steps outside
   `Next`. In every example `A` is a disjunct, or a conjunct of one, of `Next`.
 - An abstract instance that never labels an edge is absent from the World. It is never
   enabled at a reachable abstract state, so its fairness holds vacuously; but the World does
   not list it.
-- `dump.py`'s parsing and `tlccert`'s JSON decoding and alignment; `tlccert` runs `certify` as
-  compiled code.
+- `dump.py`'s parsing, and `tlccert`'s decoding of the World (`decodeWorld`, and
+  `SpockIR.Json`). The certificate's decoding and alignment are not trusted: a wrong alignment
+  can only fail the check. `tlccert` runs `certify` as compiled code; no Lean theorem about a
+  given file is produced.
+- The TLC jar: CI checks its sha256, since the v1.8.0 release it comes from is rolling.
 - Binding: as with `spockcert --ir`, `--world` binds a pass to a dump; CI makes both with the
   same scripts, so this catches an edited file, not a dumper fault.
 
@@ -148,4 +176,12 @@ b161453, CommunityModules debd73d):
 - Scale: the certificate stores derivable `rep`, `seg` and `wit` (about 100-270 bytes per
   concrete state here); `dump.py` holds the dot file in memory.
 - `tlc/mutants.py` repeats the certificate-level mutants of `ci/cert_mutants.py`; once PR 1
-  lands both should import one module.
+  lands both should import one module. PR 1's head now has format v3 (states only, `rep`,
+  `seg`, `wit` derived); `tlccert` reads v2.
+- A Spock/TLC differential: Barriers and the live cache have Spock ports with equal state
+  counts. Showing the two Worlds isomorphic, or each checker's certificate passing against the
+  other's World (and `cache_weak` failing both), would be direct evidence of
+  checker-independence rather than a second instance.
+- A checked counterexample for a failing liveness refinement (TLC's fair lasso replayed
+  against the World), and a mechanical check of the labels against `ENABLED <<A>>_vars`
+  (the review did it by hand: 0 mismatches over the six fair wrappers).

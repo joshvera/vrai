@@ -8,25 +8,30 @@
   "helpers": [
     {
       "op": "Fair_Return",
-      "strong": false
+      "strong": false,
+      "instances": 3
     },
     {
       "op": "Fair_Allocate",
-      "strong": false
+      "strong": false,
+      "instances": 3
     },
     {
       "op": "Fair_Schedule",
-      "strong": false
+      "strong": false,
+      "instances": 1
     }
   ],
   "spec": [
     {
       "op": "Fair_Return",
-      "strong": false
+      "strong": false,
+      "instances": 3
     },
     {
       "op": "Fair_Allocate",
-      "strong": true
+      "strong": true,
+      "instances": 3
     }
   ],
   "reference_cfg": "TLC_Scheduling_ref"
