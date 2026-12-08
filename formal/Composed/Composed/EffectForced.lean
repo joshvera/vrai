@@ -18,18 +18,22 @@ The paper's three decisions, each backed by a counterexample to the alternative.
      `E = ⊥`); one has a reachable error and the other halts on no run (`fail_diverge_forced`).
    A semantics with one slot for "does not return" merges at least one pair.
    Separating them is forced, not just possible: a blocked branch is the unit of choice and a
-   divergent one is not (`block_unit_of_choice`). Handler substitution is silent on failures
+   divergent one is not (`block_unit_of_choice`), and no observation that reads total correctness
+   or reachable errors merges a pair (`no_merge_block_diverge`, `no_merge_fail_block`,
+   `no_merge_fail_diverge`). Handler substitution is silent on failures
    unless failures simulate too (`failing_driver_simulates`, `EModel.errFree_subst`).
 2. **Handlers are step-layer programs with every outcome.** Contracts choose from predicates
-   (`Dom.pred`): no finitely branching interpreter has every outcome (`list_misses`), and a
-   deterministic one misses even a coin (`det_misses`). A handler read as a relation on good
+   (`Dom.pred`): no finitely branching interpreter has every outcome (`list_misses`), nor any
+   stream of outcomes (`stream_misses`); a deterministic one misses even a coin (`det_misses`). A handler read as a relation on good
    outcomes cannot see errors: two handlers with the same good outcomes (`Covers` both ways)
    differ on `Errs` (`relation_loses_errors`).
 3. **The temporal layer stays over states.** Under commuting handlers, `a; b` and `b; a` have the
    same transitions but opposite event orders inside one atomic step (`order_inside_step`), so a
    temporal operator over operation events observes inside an action. And binding a handler and
    inlining it give the same step-layer program, so the same `Spec`
-   (`EModel.toSpec_inline`), with different logs (`events_not_invariant`).
+   (`EModel.toSpec_inline`), with different logs (`events_not_invariant`), so logs are not a
+   function of the bound program (`no_log_of_act`). Event properties stay expressible: a log
+   kept in handler state is ordinary state (`EffectReplay`'s `repH` reads one).
 -/
 
 namespace Composed.Forced
@@ -129,6 +133,28 @@ theorem block_unit_of_choice :
       (Act.run_pick.2 ⟨true, by simp [Dom.Mem], rfl⟩)
     exact Act.diverges_diverge this
 
+/-- **No sound observation merges block and diverge.** Any observation `O` from which total
+correctness of the guarded choice can be read must tell the two apart. -/
+theorem no_merge_block_diverge {X : Type} (O : Act Unit Unit Unit → X)
+    (hc : ∀ a b, O a = O b → ((guarded a).wp (fun _ _ => True) (fun _ _ => False) () ↔
+      (guarded b).wp (fun _ _ => True) (fun _ _ => False) ())) :
+    O (Act.pick (.list [])) ≠ O Act.diverge := fun h =>
+  block_unit_of_choice.2 ((hc _ _ h).1 block_unit_of_choice.1)
+
+
+/-- **No sound observation merges fail and block**: any `O` from which a model checker can read
+whether an error is reachable tells them apart. -/
+theorem no_merge_fail_block {X : Type} (O : Act Unit Unit Unit → X)
+    (hc : ∀ a b, O a = O b → (a.Errs () ↔ b.Errs ())) :
+    O (Prog.handle hFail x) ≠ O (Prog.handle hBlock x) := fun h =>
+  fail_block_forced.2.2 ((hc _ _ h).1 fail_block_forced.2.1)
+
+/-- **No sound observation merges fail and diverge**: the same, with errors. -/
+theorem no_merge_fail_diverge {X : Type} (O : Act Unit Unit Unit → X)
+    (hc : ∀ a b, O a = O b → (a.Errs () ↔ b.Errs ())) :
+    O (Prog.handle hFail x) ≠ O (Prog.handle hDiv x) := fun h =>
+  fail_diverge_forced.2.2.1 ((hc _ _ h).1 fail_diverge_forced.2.1)
+
 /-! ## 2. Handlers into the step layer, with every outcome -/
 
 /-- One operation: pick a bit. -/
@@ -201,6 +227,22 @@ theorem list_misses (g : Unit → List (Out Unit Unit Nat)) :
   obtain ⟨n, hn⟩ := this (g ())
   exact ⟨n, Act.run_pick.2 ⟨n, trivial, rfl⟩, fun h => hn (Act.run_step.1 h)⟩
 
+/-- The diagonal of an enumeration of `ℕ → Bool`. -/
+def diag (g : Nat → Out Unit Unit (Nat → Bool)) : Nat → Bool :=
+  fun n => match g n with | .ok h _ => !h n | .err _ _ => true
+
+/-- **Not even a lazy enumeration has every outcome.** A contract that picks any `ℕ → Bool`
+has an outcome that no stream `g` of outcomes lists (Cantor). So the step layer's `Run` is
+relational; `Act.eval` is sound always and complete exactly on `Listed` programs
+(`Act.eval_complete`, `Prog.checkLines_complete`). -/
+theorem stream_misses (g : Nat → Out Unit Unit (Nat → Bool)) :
+    ∃ f, (Act.pick (.pred fun _ : Nat → Bool => True) : Act Unit Unit (Nat → Bool)).Run () (.ok f ()) ∧
+      ∀ n, g n ≠ .ok f () := by
+  refine ⟨diag g, Act.run_pick.2 ⟨_, trivial, rfl⟩, fun n hn => ?_⟩
+  have h : diag g n = !(diag g n) := by
+    conv => lhs; unfold diag
+    simp only [hn]
+  cases hd : diag g n <;> rw [hd] at h <;> cases h
 /-- `ok` or fail. -/
 def hMayFail : Handler Ping Unit Unit := fun _ c => match c with
   | .ping => .bind (Act.pick (.list [true, false])) fun b => bif b then Act.pure () else Act.fail ()
@@ -288,5 +330,17 @@ theorem order_inside_step :
   refine ⟨fun () () => ⟨fun _ => ⟨(), ?_⟩, fun _ => ⟨(), ?_⟩⟩,
     fun tr o h => by rw [runL_two h]; rfl, fun tr o h => by rw [runL_two h]; rfl⟩ <;>
     exact Act.Run.bindOk (Act.run_pure.2 rfl) (Act.run_pure.2 rfl)
+
+/-- **Logs are not a function of the bound program.** No reading of the handled `Act` recovers
+the operations a run performed; an operator over events needs more than the `Spec`. -/
+theorem no_log_of_act :
+    ¬ ∃ L : Act Unit Unit Unit → List (Event Ping) → Prop,
+      ∀ (x : Prog Ping Unit Unit Unit) tr, L (Prog.handle hOk x) tr ↔ ∃ o, Prog.RunL hOk x () tr o := by
+  rintro ⟨L, hL⟩
+  obtain ⟨heq, hr, hnil⟩ := events_not_invariant
+  have h1 := (hL x _).2 ⟨_, hr⟩
+  rw [heq] at h1
+  obtain ⟨o, ho⟩ := (hL _ _).1 h1
+  cases hnil _ _ ho
 
 end Composed.Forced

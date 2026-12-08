@@ -219,7 +219,7 @@ in the package fails the build through its warning.
 #print axioms Composed.Prog.handle_inline
 #print axioms Composed.Prog.closed_handle
 #print axioms Composed.EModel.toSpec_inline
-#print axioms Composed.EModel.instance_not_monotone
+#print axioms Composed.EModel.negative_context_not_monotone
 #print axioms Composed.EModel.fair_obs_eq
 #print axioms Composed.EModel.fair_subst_needs_labels
 #print axioms Composed.fair_sched
@@ -239,5 +239,12 @@ in the package fails the build through its warning.
 #print axioms Composed.Forced.block_unit_of_choice
 #print axioms Composed.Forced.failing_driver_simulates
 #print axioms Composed.Forced.order_inside_step
+#print axioms Composed.Forced.no_merge_block_diverge
+#print axioms Composed.Forced.no_merge_fail_block
+#print axioms Composed.Forced.no_merge_fail_diverge
+#print axioms Composed.Forced.stream_misses
+#print axioms Composed.Forced.no_log_of_act
+#print axioms Composed.Prog.runL_sim_w
+#print axioms Composed.Prog.hsim_conv_of_det_total
 #print axioms Composed.Forced.relation_loses_errors
 #print axioms Composed.Forced.events_not_invariant

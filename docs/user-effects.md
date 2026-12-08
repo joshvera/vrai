@@ -366,14 +366,17 @@ states `I`; the result is an ordinary `Spec` over the world `ρ × τ`.
   among the model's labels: the matched behaviour follows a fair schedule over them
   (`fair_sched`), so one behaviour serves every label, and `fair_subst_needs_labels` shows the
   condition is needed. Second, `Reflects`: on an invariant of `M[h₁]`, wherever `M[h₂]` can take
-  `l`, `M[h₁]` can. `reflect_of_hsim` derives it from a simulation the other way (the driver
-  covers the model); `fair_subst_needs_reflect` shows it cannot be dropped (a blocked handler
-  simulates any handler). Rev 1 of this file assumed `R` right-unique; Fable's review replaced
-  that with the schedule, so model handlers whose state is not a function of the driver's
-  (lossy bags, history) qualify.
+  `l`, `M[h₁]` can (invariants of the model's side go in `R`). `reflect_of_hsim` derives it from
+  a simulation the other way, and `hsim_conv_of_det_total` gives that simulation when the
+  driver answers wherever the model can and the model handler is deterministic on good
+  outcomes. For a nondeterministic model handler (a lossy network) `Reflects` must be proved by
+  hand and can fail. `fair_subst_needs_reflect` shows it cannot be dropped (a blocked handler
+  simulates any handler). `R` need not be a function, so model handlers whose state is not a
+  function of the driver's (lossy bags, history) qualify.
 - **Errors** (`errFree_subst`). `HSim` matches good outcomes only, so a driver that always fails
-  simulates every handler (`Forced.failing_driver_simulates`). With `ESim` (failures simulate
-  too), freedom from errors of the model transfers to the driver. Divergence of a driver's
+  simulates every handler (`Forced.failing_driver_simulates`). With `ESimW` (the driver fails
+  only where the model can), freedom from errors of the model transfers to the driver
+  (`runL_sim_w`); `ESim` additionally keeps the error value and the log (`runL_sim_all`). Divergence of a driver's
   operation is out of scope: it ends no line.
 - **Scope.** A handler owns no actions, so the match is lockstep. A driver with background steps
   (retransmission, asynchronous `fsync`) is a model with a hidden action and needs Leslie's
@@ -388,10 +391,15 @@ states `I`; the result is an ordinary `Spec` over the world `ρ × τ`.
   handler, with the handler's state frozen. Binding lands in `Act`, not in Typed TLA's
   `Action`, which has no sequential composition.
 - **The INSTANCE objection.** `INSTANCE` with substitution also gives "a bound model is a
-  closed spec". What it does not give is monotonicity. A TLA+ operator parameter may occur under
-  `¬ ENABLED`, so a stronger operator can give a weaker spec (`instance_not_monotone`). A `Prog`
-  only runs its operations, so `behaviour_subst` holds for every model, with a per-operation
-  obligation (`HSim`) between handlers over different state types.
+  closed spec", and `WITH x <- f(y)` is a refinement mapping. Three things differ. First, a
+  constant operator parameter of a non-constant module can only be instantiated by
+  constant-level operators (Specifying Systems, Section 17.8, to verify), so `INSTANCE` cannot
+  abstract over an action that has hidden state. Second, a defined higher-order operator can
+  take an action, but with no polarity discipline: under `¬ ENABLED` a stronger action gives a
+  weaker spec (`negative_context_not_monotone`). A `Prog` only runs its operations, so safety
+  substitution is unconditional (`behaviour_subst`); `ENABLED` comes back negatively only
+  through fairness, which is exactly the `Reflects` obligation. Third, TLA+ has no distinction
+  between failing, blocking and diverging, and no logs.
 
 `EffectForced.lean` backs each of the paper's three decisions with a counterexample to the
 alternative:
@@ -402,15 +410,22 @@ alternative:
    runs and differ only on `Halts` (`block_diverge_forced`), and merging them is wrong, not just
    lossy: a blocked branch is the unit of choice and a divergent one is not
    (`block_unit_of_choice`). Fail and diverge agree under `wp Q ⊥` and differ on `Errs` and
-   `Halts` (`fail_diverge_forced`).
+   `Halts` (`fail_diverge_forced`). In congruence form: no observation from which total
+   correctness or reachable errors can be read merges a pair (`no_merge_block_diverge`,
+   `no_merge_fail_block`, `no_merge_fail_diverge`).
 2. Handlers are step-layer programs with every outcome. Contracts choose from predicates; no
-   finitely branching interpreter has every outcome (`list_misses`), and a deterministic one
-   misses even a coin (`det_misses`). A relation on good outcomes cannot see errors
+   finitely branching interpreter has every outcome (`list_misses`), nor any stream of outcomes
+   (`stream_misses`, by diagonalisation), and a deterministic one misses even a coin
+   (`det_misses`). The checker's `Act.eval` is sound always and complete exactly on listed
+   programs (`Act.eval_complete`). A relation on good outcomes cannot see errors
    (`relation_loses_errors`: `Covers` both ways, different `Errs`).
 3. The temporal layer stays over states. Under commuting handlers `a; b` and `b; a` have the
    same transitions but opposite event orders inside one atomic step (`order_inside_step`), so
    an operator over operation events would observe inside an action. Binding and inlining give
-   the same `Spec` with different logs (`events_not_invariant`).
+   the same `Spec` with different logs (`events_not_invariant`), so no reading of the bound
+   program recovers its log (`no_log_of_act`). Event properties remain expressible as state:
+   a log kept in handler state, as `EffectReplay`'s `repH` keeps one. (A theorem that a
+   logging handler's state equals the `RunL` log is not yet written.)
 
 ## Which effects
 

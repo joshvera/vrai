@@ -31,9 +31,9 @@ actions are the handled programs, with `I` the handler's initial states.
   (the model) holds of those of `M[h₁]` (the driver); `obs_subst_safety` without fairness needs
   no side condition. `obs_eq`, `fair_obs_eq`: with simulations both ways, the observed
   behaviours are equal.
-* `errFree_subst`: `HSim` matches good outcomes only, so it is silent on errors; when failures
-  simulate too (`Prog.ESim`, carried through runs by `Prog.runL_sim_all`), freedom from errors
-  of the model transfers to the driver. Divergence of a driver's operation is out of scope:
+* `errFree_subst`: `HSim` matches good outcomes only, so it is silent on errors; when the
+  driver fails only where the model can (`Prog.ESimW`, carried through runs by
+  `Prog.runL_sim_w`), freedom from errors of the model transfers to the driver. Divergence of a driver's operation is out of scope:
   it shows as no line, not as a behaviour.
 * `toSpec_isBehavior`, **conservativity**: the bound model is an effect-free `Spec`, and its
   behaviours are exactly those whose steps are logged lines (`RunL`) of the model's actions.
@@ -43,9 +43,9 @@ actions are the handled programs, with `I` the handler's initial states.
   TLA spec read as a model with no interfaces has Typed TLA's successor relation (`evalAction`)
   and behaviours under every handler, with the handler's state frozen. The target of binding is
   `Act` (loops, errors, predicate choice), not Typed TLA's `Action`, which has no sequential
-  composition. `instance_not_monotone`: a TLA+ operator parameter can occur under `¬ ENABLED`,
-  so a stronger operator can give a weaker spec; operations occur only positively in `Prog`,
-  which is why `behaviour_subst` needs no condition on the model.
+  composition. `negative_context_not_monotone`: a context that uses an action under
+  `¬ ENABLED` is not monotone; operations occur only positively in `Prog`, which is why
+  `behaviour_subst` needs no condition on the model.
 
 Scope: a handler owns no actions, so its internal work happens inside the step that performs
 the operation. The match is lockstep (index for index), not up to stuttering. A driver with
@@ -137,8 +137,9 @@ namespace Prog
 variable {E : Type → Type} {ε σ₁ σ₂ : Type}
 
 /-- `h₁`'s failures are `h₂`'s, through `R`. `HSim` is about good outcomes only, so a driver that
-always fails simulates every handler (`Forced.failing_driver_simulates`); `ESim` is the
-condition under which a model's freedom from errors says something about the driver's. -/
+always fails simulates every handler (`Forced.failing_driver_simulates`). `ESim` matches
+failures with the same error and related states, so logs and error values carry over
+(`runL_sim_all`); freedom from errors needs only `ESimW`. -/
 def ESim (R : σ₁ → σ₂ → Prop) (h₁ : Handler E σ₁ ε) (h₂ : Handler E σ₂ ε) : Prop :=
   ∀ (β : Type) (c : E β) s₁ s₂ (e : ε) s₁', R s₁ s₂ → (h₁ β c).Run s₁ (.err e s₁') →
     ∃ s₂', (h₂ β c).Run s₂ (.err e s₂') ∧ R s₁' s₂'
@@ -215,6 +216,105 @@ theorem esim_world {ρ τ₁ τ₂ : Type} {R : τ₁ → τ₂ → Prop} {h₁ 
     obtain ⟨t₂, ho₂, hR'⟩ := hE β c _ _ _ _ hR.2 ho'
     exact ⟨(Lens.snd ρ τ₂).set w₂ t₂, (Act.run_zoom _ _ _ _).2 ⟨.err e t₂, ho₂, rfl⟩, hR.1, hR'⟩
 
+/-- `h₁` fails only where `h₂` can fail too, with any error and state: a failed step has no
+successor, so nothing more is needed for freedom from errors. -/
+def ESimW (R : σ₁ → σ₂ → Prop) (h₁ : Handler E σ₁ ε) (h₂ : Handler E σ₂ ε) : Prop :=
+  ∀ (β : Type) (c : E β) s₁ s₂ (e : ε) s₁', R s₁ s₂ → (h₁ β c).Run s₁ (.err e s₁') →
+    ∃ e' s₂', (h₂ β c).Run s₂ (.err e' s₂')
+
+/-- **Simulation of every logged run, weakly on failures**: a run is matched with the same log,
+or it fails and `h₂` has a failing run too. -/
+theorem runL_sim_w {R : σ₁ → σ₂ → Prop} {h₁ : Handler E σ₁ ε} {h₂ : Handler E σ₂ ε}
+    (hh : HSim R h₁ h₂) (hE : ESimW R h₁ h₂) {α : Type} {x₁ : Prog E σ₁ ε α} {s₁ : σ₁}
+    {tr : List (Event E)} {o₁ : Out σ₁ ε α} (hr : RunL h₁ x₁ s₁ tr o₁) :
+    ∀ (x₂ : Prog E σ₂ ε α) (s₂ : σ₂), PSim R x₁ x₂ → R s₁ s₂ →
+      (∃ o₂, RunL h₂ x₂ s₂ tr o₂ ∧ ORel R o₁ o₂) ∨
+      ((∃ e s, o₁ = .err e s) ∧ ∃ tr' e' s', RunL h₂ x₂ s₂ tr' (.err e' s')) := by
+  induction hr with
+  | act hx =>
+    intro x₂ s₂ hs hR
+    cases hs with
+    | act h =>
+      obtain ⟨o₂, ho₂, hrel⟩ := h _ _ _ hR hx
+      exact .inl ⟨o₂, .act ho₂, hrel⟩
+  | @op _ c s o hc =>
+    intro x₂ s₂ hs hR
+    cases hs
+    cases o with
+    | err e s' =>
+      obtain ⟨e', s₂', ho₂⟩ := hE _ c _ _ _ _ hR hc
+      exact .inr ⟨⟨_, _, rfl⟩, _, e', s₂', .op ho₂⟩
+    | ok b s' =>
+      obtain ⟨s₂', ho₂, hR'⟩ := hh _ c _ _ _ _ hR hc
+      exact .inl ⟨.ok b s₂', .op ho₂, rfl, hR'⟩
+  | bindOk _ _ ih₁ ih₂ =>
+    intro x₂ s₂ hs hR
+    cases hs with
+    | bind hx hf =>
+      rcases ih₁ _ _ hx hR with ⟨o₂, ho₂, he, hR'⟩ | ⟨⟨_, _, h⟩, _⟩
+      · cases o₂ with
+        | err _ _ => cases he
+        | ok a₂ t₂ =>
+          cases he
+          rcases ih₂ _ _ (hf _) hR' with ⟨o₃, ho₃, hrel⟩ | ⟨he, tr', e', s', h⟩
+          · exact .inl ⟨o₃, .bindOk ho₂ ho₃, hrel⟩
+          · exact .inr ⟨he, _, e', s', .bindOk ho₂ h⟩
+      · cases h
+  | bindErr _ ih =>
+    intro x₂ s₂ hs hR
+    cases hs with
+    | bind hx hf =>
+      rcases ih _ _ hx hR with ⟨o₂, ho₂, he, hR'⟩ | ⟨_, tr', e', s', h⟩
+      · cases o₂ with
+        | ok _ _ => cases he
+        | err e₂ t₂ =>
+          cases he
+          exact .inl ⟨.err _ t₂, .bindErr ho₂, rfl, hR'⟩
+      · exact .inr ⟨⟨_, _, rfl⟩, tr', e', s', .bindErr h⟩
+  | @loop _ _ k₁ a s tr o _ ih =>
+    intro x₂ s₂ hs hR
+    cases hs with
+    | @loop _ _ _ k₂ hk _ =>
+      have hag : ∀ r, PSim R (again k₁ r) (again k₂ r) := by
+        intro r
+        cases r with
+        | inl a => exact PSim.loop hk a
+        | inr b =>
+          refine PSim.act fun s₁ s₂ o₁ hR ho => ?_
+          rw [Act.run_pure] at ho; subst ho
+          exact ⟨.ok b s₂, Act.run_pure.2 rfl, rfl, hR⟩
+      rcases ih _ _ (PSim.bind (hk _) hag) hR with ⟨o₂, ho₂, hrel⟩ | ⟨he, tr', e', s', h⟩
+      · exact .inl ⟨o₂, .loop ho₂, hrel⟩
+      · exact .inr ⟨he, tr', e', s', .loop h⟩
+/-- Weak failure simulation holds in any world. -/
+theorem esimW_world {ρ τ₁ τ₂ : Type} {R : τ₁ → τ₂ → Prop} {h₁ : Handler E τ₁ ε}
+    {h₂ : Handler E τ₂ ε} (hE : ESimW R h₁ h₂) :
+    ESimW (World (ρ := ρ) R) (Handler.at (Lens.snd ρ τ₁) h₁) (Handler.at (Lens.snd ρ τ₂) h₂) := by
+  intro β c w₁ w₂ e w₁' hR ho
+  obtain ⟨o, ho', he⟩ := (Act.run_zoom (Lens.snd ρ τ₁) (h₁ β c) w₁ _).1 ho
+  cases o with
+  | ok _ _ => cases he
+  | err e' t =>
+    obtain ⟨e₂, t₂, ho₂⟩ := hE β c _ _ _ _ hR.2 ho'
+    exact ⟨e₂, (Lens.snd ρ τ₂).set w₂ t₂, (Act.run_zoom _ _ _ _).2 ⟨.err e₂ t₂, ho₂, rfl⟩⟩
+
+/-- **A converse simulation from determinism.** If the driver answers wherever the model can
+(`htot`) and the model handler is deterministic on good outcomes (`hdet`), `HSim R h₁ h₂` turns
+around, and `EModel.reflect_of_hsim` gives `Reflects`. A nondeterministic model handler (a lossy
+network) is excluded, and there `Reflects` can fail: the model's `recv` returns a message where
+the driver returns none. -/
+theorem hsim_conv_of_det_total {R : σ₁ → σ₂ → Prop}
+    {h₁ : Handler E σ₁ ε} {h₂ : Handler E σ₂ ε} (hh : HSim R h₁ h₂)
+    (htot : ∀ β (c : E β) s₁ s₂, R s₁ s₂ → (∃ b s₂', (h₂ β c).Run s₂ (.ok b s₂')) →
+      ∃ b s₁', (h₁ β c).Run s₁ (.ok b s₁'))
+    (hdet : ∀ β (c : E β) s₂ b b' t t', (h₂ β c).Run s₂ (.ok b t) → (h₂ β c).Run s₂ (.ok b' t') →
+      b = b' ∧ t = t') :
+    HSim (fun t₂ t₁ => R t₁ t₂) h₂ h₁ := by
+  intro β c s₂ s₁ b s₂' hR ho
+  obtain ⟨b', s₁', h1⟩ := htot β c s₁ s₂ hR ⟨b, s₂', ho⟩
+  obtain ⟨s₂'', h2, hR'⟩ := hh β c s₁ s₂ b' s₁' hR h1
+  obtain ⟨rfl, rfl⟩ := hdet β c s₂ _ _ _ _ ho h2
+  exact ⟨s₁', h1, hR'⟩
 end Prog
 
 /-! ## Models with effects -/
@@ -309,7 +409,7 @@ theorem behaviour_subst {R : τ₁ → τ₂ → Prop} {h₁ : Handler E τ₁ �
   exact hb.1.1
 
 /-- `M[h₂]` can take `l` (changing `v₂`) only where `M[h₁]` can (changing `v₁`), at worlds of
-`M[h₁]` that satisfy `Inv` (an invariant, or `⊤`). -/
+`M[h₁]` that satisfy `Inv` (an invariant, or `⊤`). Invariants of the model's side belong in `R`. -/
 def Reflects {V : Type} (M : EModel E ρ ε Lab) (R : τ₁ → τ₂ → Prop) (h₁ : Handler E τ₁ ε)
     (h₂ : Handler E τ₂ ε) (v₁ : ρ × τ₁ → V) (v₂ : ρ × τ₂ → V) (Inv : ρ × τ₁ → Prop) (l : Lab) :
     Prop :=
@@ -327,8 +427,7 @@ theorem fair_subst {V : Type} {R : τ₁ → τ₂ → Prop} {h₁ : Handler E �
     (hh : Prog.HSim R h₁ h₂) (hl : ∀ l, wf l ∨ sf l → l ∈ M.labels)
     (hI : ∀ t₁, I₁ t₁ → ∃ t₂, I₂ t₂ ∧ R t₁ t₂)
     (hv : ∀ w₁ w₂, Prog.World R w₁ w₂ → v₁ w₁ = v₂ w₂)
-    (hrw : ∀ l, wf l → M.Reflects R h₁ h₂ v₁ v₂ Inv l)
-    (hrs : ∀ l, sf l → M.Reflects R h₁ h₂ v₁ v₂ Inv l)
+    (hr : ∀ l, wf l ∨ sf l → M.Reflects R h₁ h₂ v₁ v₂ Inv l)
     {b₁ : Behavior (ρ × τ₁)} (hb : M.Fair h₁ I₁ v₁ wf sf b₁) (hinv : ∀ k, Inv (b₁ k)) :
     ∃ b₂ : Behavior (ρ × τ₂), M.Fair h₂ I₂ v₂ wf sf b₂ ∧ ∀ k, Prog.World R (b₁ k) (b₂ k) := by
   obtain ⟨pick, hp, hfair⟩ := fair_sched M.labels
@@ -375,10 +474,10 @@ theorem fair_subst {V : Type} {R : τ₁ → τ₂ → Prop} {h₁ : Handler E �
   refine ⟨b₂, ⟨⟨⟨?_, (hP 0).2 rfl⟩, fun k => (hQ k).1⟩, fun l hwl => ?_, fun l hsl => ?_⟩, hR⟩
   · rw [← (hP 0).1.1]; exact hb.1.1.1
   · rcases hb.2.1 l hwl with h | h
-    · exact Or.inl fun k => (h k).imp fun m ⟨hm, hn⟩ => ⟨hm, hdis l (hrw l hwl) m hn⟩
+    · exact Or.inl fun k => (h k).imp fun m ⟨hm, hn⟩ => ⟨hm, hdis l (hr l (Or.inl hwl)) m hn⟩
     · exact Or.inr (hstep l (hl l (Or.inl hwl)) h)
   · rcases hb.2.2 l hsl with ⟨k, h⟩ | h
-    · exact Or.inl ⟨k, fun m hm => hdis l (hrs l hsl) m (h m hm)⟩
+    · exact Or.inl ⟨k, fun m hm => hdis l (hr l (Or.inr hsl)) m (h m hm)⟩
     · exact Or.inr (hstep l (hl l (Or.inr hsl)) h)
 
 /-- **Enabledness is reflected when the simulation also runs the other way** (the driver covers
@@ -403,12 +502,11 @@ theorem obs_subst {V : Type} {R : τ₁ → τ₂ → Prop} {h₁ : Handler E τ
     (hh : Prog.HSim R h₁ h₂) (hl : ∀ l, wf l ∨ sf l → l ∈ M.labels)
     (hI : ∀ t₁, I₁ t₁ → ∃ t₂, I₂ t₂ ∧ R t₁ t₂)
     (hv : ∀ w₁ w₂, Prog.World R w₁ w₂ → v₁ w₁ = v₂ w₂)
-    (hrw : ∀ l, wf l → M.Reflects R h₁ h₂ v₁ v₂ Inv l)
-    (hrs : ∀ l, sf l → M.Reflects R h₁ h₂ v₁ v₂ Inv l)
+    (hr : ∀ l, wf l ∨ sf l → M.Reflects R h₁ h₂ v₁ v₂ Inv l)
     (Φ : Behavior V → Prop) (hΦ : ∀ b₂, M.Fair h₂ I₂ v₂ wf sf b₂ → Φ (fun k => v₂ (b₂ k)))
     {b₁ : Behavior (ρ × τ₁)} (hb : M.Fair h₁ I₁ v₁ wf sf b₁) (hinv : ∀ k, Inv (b₁ k)) :
     Φ (fun k => v₁ (b₁ k)) := by
-  obtain ⟨b₂, hf, hR⟩ := fair_subst M hh hl hI hv hrw hrs hb hinv
+  obtain ⟨b₂, hf, hR⟩ := fair_subst M hh hl hI hv hr hb hinv
   have : (fun k => v₁ (b₁ k)) = fun k => v₂ (b₂ k) := funext fun k => hv _ _ (hR k)
   rw [this]
   exact hΦ b₂ hf
@@ -427,12 +525,10 @@ theorem fair_obs_eq {V : Type} {R : τ₁ → τ₂ → Prop} {h₁ : Handler E 
   constructor
   · rintro ⟨b₁, hb₁, rfl⟩
     obtain ⟨b₂, hb₂, hR⟩ := fair_subst M hh hl hI hv
-      (fun l _ => reflect_of_hsim M hb hv (fun _ => True) l)
       (fun l _ => reflect_of_hsim M hb hv (fun _ => True) l) hb₁ (fun _ => trivial)
     exact ⟨b₂, hb₂, funext fun k => hv _ _ (hR k)⟩
   · rintro ⟨b₂, hb₂, rfl⟩
     obtain ⟨b₁, hb₁, hR⟩ := fair_subst M hb hl hI' hv'
-      (fun l _ => reflect_of_hsim M hh hv' (fun _ => True) l)
       (fun l _ => reflect_of_hsim M hh hv' (fun _ => True) l) hb₂ (fun _ => trivial)
     exact ⟨b₁, hb₁, funext fun k => hv' _ _ (hR k)⟩
 
@@ -468,22 +564,24 @@ theorem obs_eq {R : τ₁ → τ₂ → Prop} {h₁ : Handler E τ₁ ε} {h₂ 
 
 /-- A failing step of `M[h₁]` is matched by a failing step of `M[h₂]`. -/
 theorem errs_sim {R : τ₁ → τ₂ → Prop} {h₁ : Handler E τ₁ ε} {h₂ : Handler E τ₂ ε}
-    (M : EModel E ρ ε Lab) (hh : Prog.HSim R h₁ h₂) (hE : Prog.ESim R h₁ h₂) (l : Lab)
+    (M : EModel E ρ ε Lab) (hh : Prog.HSim R h₁ h₂) (hE : Prog.ESimW R h₁ h₂) (l : Lab)
     {w₁ : ρ × τ₁} {w₂ : ρ × τ₂} (hR : Prog.World R w₁ w₂) (h : (M.bound h₁ l).Errs w₁) :
     (M.bound h₂ l).Errs w₂ := by
   obtain ⟨e, w₁', hr⟩ := h
   obtain ⟨tr, htr⟩ := (Prog.run_handle _ _ _ _).1 hr
-  obtain ⟨o₂, ho₂, he, -⟩ := Prog.runL_sim_all (Prog.hsim_world hh) (Prog.esim_world hE) htr _ _
-    (Prog.psim_world R _) hR
-  cases o₂ with
-  | ok _ _ => cases he
-  | err e₂ w₂' => exact ⟨e₂, w₂', (Prog.run_handle _ _ _ _).2 ⟨tr, ho₂⟩⟩
+  rcases Prog.runL_sim_w (Prog.hsim_world hh) (Prog.esimW_world hE) htr _ _
+    (Prog.psim_world R _) hR with ⟨o₂, ho₂, he, -⟩ | ⟨-, tr', e', w₂', h⟩
+  · cases o₂ with
+    | ok _ _ => cases he
+    | err e₂ w₂' => exact ⟨e₂, w₂', (Prog.run_handle _ _ _ _).2 ⟨tr, ho₂⟩⟩
+  · exact ⟨e', w₂', (Prog.run_handle _ _ _ _).2 ⟨tr', h⟩⟩
 
 /-- **Freedom from errors transfers** when failures simulate too: if no behaviour of the model
-`M[h₂]` reaches an error, no behaviour of the driver `M[h₁]` does. -/
+`M[h₂]` reaches an error, no behaviour of the driver `M[h₁]` does (`Prog.ESimW`: the driver fails
+only where the model can). -/
 theorem errFree_subst {R : τ₁ → τ₂ → Prop} {h₁ : Handler E τ₁ ε} {h₂ : Handler E τ₂ ε}
     {I₁ : τ₁ → Prop} {I₂ : τ₂ → Prop} (M : EModel E ρ ε Lab) (hh : Prog.HSim R h₁ h₂)
-    (hE : Prog.ESim R h₁ h₂) (hI : ∀ t₁, I₁ t₁ → ∃ t₂, I₂ t₂ ∧ R t₁ t₂)
+    (hE : Prog.ESimW R h₁ h₂) (hI : ∀ t₁, I₁ t₁ → ∃ t₂, I₂ t₂ ∧ R t₁ t₂)
     (hsafe : ∀ b₂, (M.toSpec h₂ I₂).IsBehavior b₂ → ∀ k, (M.toSpec h₂ I₂).ErrFree (b₂ k))
     {b₁ : Behavior (ρ × τ₁)} (hb : (M.toSpec h₁ I₁).IsBehavior b₁) :
     ∀ k, (M.toSpec h₁ I₁).ErrFree (b₁ k) := by
@@ -739,11 +837,13 @@ theorem toSpec_inline (M : EModel E ρ ε Lab) (h : Handler E τ ε) (I : τ →
   simp only [toSpec, Prog.handle_inline]
   rfl
 
-/-- **Why a TLA+ operator parameter is not a handler.** A TLA+ module may use an operator
-parameter under `¬` or `ENABLED`, so a stronger operator can give a weaker spec: with
-`C A s s' := ¬ ENABLED A ∧ s' = s + 1`, `⊥ ⊆ ⊤` but `C ⊥` has a step `C ⊤` lacks. A `Prog` uses
-an operation only by running it, so `behaviour_subst` holds for every model. -/
-theorem instance_not_monotone :
+/-- **A context that uses an action negatively is not monotone.** With
+`C A s s' := ¬ ENABLED A ∧ s' = s + 1`, `⊥ ⊆ ⊤` but `C ⊥` has a step `C ⊤` lacks. TLA+ lets a
+defined higher-order operator use an action parameter this way, with no polarity discipline. A
+`Prog` uses an operation only by running it, so safety substitution (`behaviour_subst`) holds for
+every model; `ENABLED` returns negatively only through fairness, where `Reflects` is the price
+(`fair_subst_needs_reflect`). -/
+theorem negative_context_not_monotone :
     let C : (Nat → Nat → Prop) → Nat → Nat → Prop := fun A s s' => (¬ ∃ t, A s t) ∧ s' = s + 1
     (∀ s s', (fun _ _ => False : Nat → Nat → Prop) s s' → (fun _ _ => True : Nat → Nat → Prop) s s') ∧
       C (fun _ _ => False) 0 1 ∧ ¬ C (fun _ _ => True) 0 1 :=
