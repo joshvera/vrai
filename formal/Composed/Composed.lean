@@ -118,6 +118,9 @@ in the package fails the build through its warning.
 #print axioms Composed.Prog.run_replay
 #print axioms Composed.Prog.checkLines_sound
 #print axioms Composed.Prog.checkLines_complete
+#print axioms Composed.Prog.checkLines_exact
+#print axioms Composed.Prog.verdict_exact
+#print axioms Composed.Prog.wStep_iff
 #print axioms Composed.Prog.countHeads_log
 #print axioms Composed.Prog.live_within_not_enough
 #print axioms Composed.Examples.NetEffect.drain_safe

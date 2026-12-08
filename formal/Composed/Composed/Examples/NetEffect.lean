@@ -9,7 +9,8 @@ and `fifo`, which delivers the oldest. Both refine the contract (`bag_refines`,
 `fifo_refines`), so the invariant is proved once, against the contract, and holds under either
 handler (`pass_safe`, `deliver_safe`, `drain_safe`; `drain` is a loop). A driver for a real
 network is a third handler of the same signature; it is checked against the model by its logged
-operations, not by proof: `wire_log` replays a three-line log under `bag`.
+operations, not by proof: `wire_log` replays a three-line log under `bag`, and a lossy
+network's failed send is accepted as a logged error.
 -/
 
 namespace Composed.Examples.NetEffect
@@ -145,21 +146,27 @@ example : Act.Triple Inv (handle fifo drain) (fun _ => Inv) (fun _ _ => False) :
 inductive Wire where
   | sent (d : Nat)
   | got (d : Nat)
-  | failed
+  | sendFailed (d : Nat)
+  | recvFailed
   deriving DecidableEq
 
 def wireM : Matcher Net Unit Wire where
   enc := fun
     | ⟨.send d, .ok ()⟩ => .sent d
     | ⟨.recv, .ok d⟩ => .got d
-    | ⟨_, .error ()⟩ => .failed
+    | ⟨.send d, .error ()⟩ => .sendFailed d
+    | ⟨.recv, .error ()⟩ => .recvFailed
   test := fun
     | _, .send d, w, .ok () => w == .sent d
     | _, .recv, w, .ok d => w == .got d
-    | _, _, w, .error () => w == .failed
+    | _, .send d, w, .error () => w == .sendFailed d
+    | _, .recv, w, .error () => w == .recvFailed
   test_iff := by
     intro β c w x
     cases c <;> cases x <;> simp [beq_iff_eq]
+  enc_inj := by
+    rintro ⟨c, x⟩ ⟨c', x'⟩ he
+    cases c <;> cases c' <;> cases x <;> cases x' <;> simp_all
 
 /-- The labelled actions: pass from node `i`, or deliver. -/
 inductive Lab where
@@ -172,26 +179,41 @@ def acts : Lab → Prog Net St Unit Unit
   | .deliver => deliver
 
 /-- Node 0 passes, node 1 is delivered the token, node 1 passes. Under `bag` the delivery could
-pick any message in flight; the log says which, and replay explores only that one. -/
+pick any message in flight; the log names it, so only that branch goes on to the next line. -/
 def log : List (Lab × List Wire) :=
   [(.pass 0, [.sent 1]), (.deliver, [.got 1]), (.pass 1, [.sent 0])]
 
-example : checkLines 0 bag wireM acts [⟨some 0, []⟩] log = [⟨none, [0]⟩] := by
+/-- **The log is a behaviour of the model under `bag`, and it ends only here.** -/
+theorem wire_log (s' : St) :
+    Steps (WStep bag wireM acts) ⟨some 0, []⟩ log s' ↔ s' = ⟨none, [0]⟩ := by
+  have hv : verdict 0 bag wireM acts [⟨some 0, []⟩] log = some [⟨none, [0]⟩] := by
+    decide +kernel
+  rw [← List.mem_singleton, verdict_exact hv]
+  simp
+
+/-- A log that claims node 0 was delivered is rejected, and the rejection is a verdict. -/
+example : verdict 0 bag wireM acts [⟨some 0, []⟩]
+    [(.pass 0, [.sent 1]), (.deliver, [.got 0])] = some [] := by
   decide +kernel
 
-/-- A log that claims node 0 was delivered rejects. -/
-example : checkLines 0 bag wireM acts [⟨some 0, []⟩]
-    [(.pass 0, [.sent 1]), (.deliver, [.got 0])] = [] := by
+/-- A network that may lose a send by failing it. -/
+def lossy : Handler Net St Unit
+  | _, .send d => Act.bind (Act.pick (.list [true, false])) fun ok =>
+      if ok then Act.modify fun s => { s with net := s.net ++ [d] } else Act.fail ()
+  | _, .recv => bag _ .recv
+
+/-- A failed send is a logged event: the line is accepted and ends where the error was raised
+(the token already given up, nothing in flight). -/
+example : verdict 0 lossy wireM acts [⟨some 0, []⟩] [(.pass 0, [.sendFailed 1])] =
+    some [⟨none, []⟩] := by
   decide +kernel
 
-/-- **The log is a behaviour of the model under `bag`, and it ends here.** -/
-theorem wire_log : Steps (WStep bag wireM acts) ⟨some 0, []⟩ log ⟨none, [0]⟩ := by
-  obtain ⟨s, hs, hst⟩ := checkLines_sound (n := 0) (h := bag) (M := wireM) (acts := acts) log
-    [⟨some 0, []⟩] ⟨none, [0]⟩ (by
-      have : checkLines 0 bag wireM acts [⟨some 0, []⟩] log = [⟨none, [0]⟩] := by decide +kernel
-      rw [this]; exact List.mem_singleton_self _)
-  rw [List.mem_singleton] at hs
-  subst hs
-  exact hst
+/-- `drain` is a loop: with too little fuel the verdict is "gave up", not a rejection. -/
+example : verdict 1 bag wireM (fun _ : Unit => drain) [⟨none, [1]⟩] [((), [.got 1])] = none := by
+  decide +kernel
+
+example : verdict 2 bag wireM (fun _ : Unit => drain) [⟨none, [1]⟩] [((), [.got 1])] =
+    some [⟨some 1, []⟩] := by
+  decide +kernel
 
 end Composed.Examples.NetEffect
