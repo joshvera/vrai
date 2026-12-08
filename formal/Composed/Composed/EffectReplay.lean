@@ -133,12 +133,14 @@ inductive Sim : {α : Type} → Prog E σ ε α → Prog E (σ × List W) ε α 
   | loop {α β : Type} {k : α → Prog E σ ε (α ⊕ β)} {k' : α → Prog E (σ × List W) ε (α ⊕ β)}
       (hk : ∀ a, Sim (k a) (k' a)) (a : α) : Sim (.loop k a) (.loop k' a)
 
+omit [DecidableEq W] in
 theorem sim_again {k : α → Prog E σ ε (α ⊕ β)} {k' : α → Prog E (σ × List W) ε (α ⊕ β)}
     (hk : ∀ a, Sim (k a) (k' a)) (r : α ⊕ β) : Sim (again k r) (again k' r) := by
   cases r with
   | inl a => exact Sim.loop hk a
   | inr b => exact Sim.pure b
 
+omit [DecidableEq W] in
 theorem sim_liftP : ∀ {α : Type} (x : Prog E σ ε α), Sim x (liftP (W := W) x)
   | _, .act x => Sim.act x
   | _, .op c => Sim.op c
@@ -250,6 +252,11 @@ theorem run_replay (h : Handler E σ ε) (M : Matcher E W) (x : Prog E σ ε α)
 
 theorem state_mapState {σ' : Type} (f : σ → σ') (o : Out σ ε α) :
     (o.mapState f).state = f o.state := by
+  cases o <;> rfl
+
+/-- Mapping the state of an outcome twice is mapping it once. -/
+theorem mapState_mapState {σ' σ'' : Type} (f : σ → σ') (g : σ' → σ'') (o : Out σ ε α) :
+    (o.mapState f).mapState g = o.mapState (g ∘ f) := by
   cases o <;> rfl
 
 /-- A whole line: the replay consumed the wire log. -/

@@ -38,6 +38,7 @@ import Composed.SemWP
 import Composed.Examples.LawfulCounterWP
 import Composed.EffectSubst
 import Composed.EffectForced
+import Composed.EffectLog
 
 /-!
 # Composed semantics for Spock (F0013)
@@ -513,6 +514,29 @@ in the package fails the build through its warning.
 #print axioms Composed.Forced.no_merge_fail_diverge
 #print axioms Composed.Forced.stream_misses
 #print axioms Composed.Forced.no_log_of_act
+#print axioms Composed.Prog.runL_logged
+#print axioms Composed.Prog.run_logged
+#print axioms Composed.Prog.run_logged_exact
+#print axioms Composed.Prog.toTransition_logged
+#print axioms Composed.Prog.run_logged_fst
+#print axioms Composed.Prog.toTransition_logged_fst
+#print axioms Composed.Prog.reach_logged_from
+#print axioms Composed.Prog.reach_logged
+#print axioms Composed.Prog.event_invariant_logged
+#print axioms Composed.Prog.reach_logged_fst
+#print axioms Composed.Prog.replay_logged
+#print axioms Composed.Prog.event_always_logged
+#print axioms Composed.Prog.event_always_logged_iff
+#print axioms Composed.Prog.runL_logH_world
+#print axioms Composed.EModel.step_logH
+#print axioms Composed.EModel.toSpec_logH_isBehavior
+#print axioms Composed.EModel.event_always_logged
+#print axioms Composed.EModel.event_always_logged_iff
+#print axioms Composed.Prog.hsim_log_fwd
+#print axioms Composed.Prog.hsim_log_bwd
+#print axioms Composed.EModel.logged_obs
+#print axioms Composed.EModel.logged_fair_obs
+#print axioms Composed.Forced.logged_fairness_needs_log_free_view
 #print axioms Composed.Prog.runL_sim_w
 #print axioms Composed.Prog.hsim_conv_of_det_total
 #print axioms Composed.Forced.relation_loses_errors
