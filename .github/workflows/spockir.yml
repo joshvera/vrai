@@ -1,7 +1,7 @@
 name: spockir
 on:
   push:
-    paths: ["formal/SpockIR/**", "tools/spock/**", "ci/**", ".github/workflows/spockir.yml"]
+    paths: ["formal/SpockIR/**", "formal/Composed/**", "tools/spock/**", "ci/**", ".github/workflows/spockir.yml"]
   workflow_dispatch:
 env:
   # The spock fork commit whose IR the Lean mirror follows.

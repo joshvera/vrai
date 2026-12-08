@@ -1,7 +1,7 @@
 name: certificates
 on:
   push:
-    paths: ["spock/**", "formal/Cert/**", "formal/SpockIR/**", "ci/cert*", ".github/workflows/certificates.yml"]
+    paths: ["spock/**", "formal/Cert/**", "formal/SpockIR/**", "formal/Composed/**", "ci/cert*", ".github/workflows/certificates.yml"]
   workflow_dispatch:
 jobs:
   # Spock emits certificates for corpus refinements; the Lean checker (formal/Cert) checks
