@@ -355,6 +355,7 @@ model m { type Proc = {a, b}; init = State::init; next = State::next; deadlock =
         line,
         stutter: false,
         derived: Seen::Unknown,
+        ops: None,
     };
     let start = Event {
         action: None,
@@ -362,6 +363,7 @@ model m { type Proc = {a, b}; init = State::init; next = State::next; deadlock =
         line: 1,
         stutter: false,
         derived: Seen::Unknown,
+        ops: None,
     };
     let trace = Trace { events: vec![start.clone(), event(&a, 2)], ..Default::default() };
     let report = validate(&program, &trace, &Options::default());
@@ -394,6 +396,7 @@ model m { init = State::init; next = State::next; deadlock = false; }
         line: 2,
         stutter: false,
         derived: Seen::Unknown,
+        ops: None,
     };
     let start = Event {
         action: None,
@@ -401,6 +404,7 @@ model m { init = State::init; next = State::next; deadlock = false; }
         line: 1,
         stutter: false,
         derived: Seen::Unknown,
+        ops: None,
     };
     let report = validate(
         &program,
@@ -440,6 +444,7 @@ model m { init = State::init; next = State::next; deadlock = false; }
         line: i + 1,
         stutter: false,
         derived: Seen::Unknown,
+        ops: None,
     });
     let trace = Trace { events: events.collect(), ..Default::default() };
     let report = validate(&program, &trace, &Options::default());
@@ -522,6 +527,7 @@ fn a_map_with_a_slot_per_key_matches_by_key_or_whole() {
         line: i + 1,
         stutter: false,
         derived: Seen::Unknown,
+        ops: None,
     };
     let is = Seen::Is;
     let trace = Trace {
@@ -627,6 +633,7 @@ model m { init = State::init; next = State::next; deadlock = false; }
         line: 1,
         stutter: false,
         derived: Seen::Unknown,
+        ops: None,
     };
     let report = validate(
         &program,
@@ -741,6 +748,7 @@ fn a_value_of_another_kind_than_its_place_is_refused_not_read() {
         line: 1,
         stutter: false,
         derived: Seen::Unknown,
+        ops: None,
     };
     let saw = |field: usize, seen: Seen| {
         let mut parts = vec![Seen::Unknown; fields];
@@ -751,6 +759,7 @@ fn a_value_of_another_kind_than_its_place_is_refused_not_read() {
             line: 2,
             stutter: false,
             derived: Seen::Unknown,
+            ops: None,
         }
     };
     let refusal =
@@ -777,6 +786,7 @@ fn a_value_of_another_kind_than_its_place_is_refused_not_read() {
         line: 2,
         stutter: false,
         derived: Seen::Unknown,
+        ops: None,
     };
     events.push((call, refusal("Proc", "0")));
 
@@ -819,6 +829,7 @@ fn a_value_of_another_kind_than_its_place_is_refused_not_read() {
         line: 2,
         stutter: false,
         derived: Seen::Unknown,
+        ops: None,
     };
     assert_eq!(session.push(&step), Ok(1));
     assert_eq!(session.matched(), 2);
@@ -1083,6 +1094,7 @@ fn random_trace(rng: &mut Rng) -> Vec<Event> {
         line: 1,
         stutter: false,
         derived: Seen::Unknown,
+        ops: None,
     }];
     for line in 2..2 + rng.below(6) as u32 {
         let steps = brute::steps(s);
@@ -1105,6 +1117,7 @@ fn random_trace(rng: &mut Rng) -> Vec<Event> {
             line,
             stutter: false,
             derived: Seen::Unknown,
+            ops: None,
         });
     }
     if rng.chance(50) {
@@ -1235,7 +1248,14 @@ fn answer(report: Report) -> (usize, usize, u64, Outcome) {
 
 /// An event that sees nothing: any initial state, or any step or a stutter.
 fn open(line: u32) -> Event {
-    Event { action: None, state: Seen::Unknown, line, stutter: false, derived: Seen::Unknown }
+    Event {
+        action: None,
+        state: Seen::Unknown,
+        line,
+        stutter: false,
+        derived: Seen::Unknown,
+        ops: None,
+    }
 }
 
 #[test]

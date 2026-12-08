@@ -99,6 +99,17 @@ pub(crate) struct Emitted<'o> {
     /// The steps before it that the model's `log` action set aside, in order: the states a
     /// chained line goes through (RFD0008 slice 2, phase B). Empty everywhere else.
     pub notes: &'o [Noted],
+    /// The interface operations the step did, in order (F0014 §3).
+    pub ops: &'o [OpRec],
+}
+
+/// An interface operation a step did (`Inst::OpPush`): where, and the words of its arguments
+/// after the handler and of its result.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct OpRec {
+    pub site: u32,
+    pub args: Box<[Word]>,
+    pub res: Word,
 }
 
 /// A state the model's `log` action set aside as one of a line's steps (`Inst::Note`).
@@ -275,6 +286,8 @@ pub(crate) struct Vm<'c, 's> {
     pub split: Option<Splitter<'c>>,
     /// The states the model's `log` action has set aside so far (`Inst::Note`).
     notes: Vec<Noted>,
+    /// The operations the step being built has done so far (`Inst::OpPush`).
+    ops: Vec<OpRec>,
     /// Loop iterations this machine may still start, counted when a loop starts: unbounded
     /// but for a run at compile time ([`Vm::budgeted`]).
     fuel: u64,
@@ -334,6 +347,7 @@ impl<'c, 's> Vm<'c, 's> {
             cur_overflow: Overflow::new(code.layout.fields.len()),
             split: None,
             notes: Vec::new(),
+            ops: Vec::new(),
             fuel: u64::MAX,
             tries: Vec::new(),
             try_base: 0,
@@ -377,6 +391,7 @@ impl<'c, 's> Vm<'c, 's> {
             cur_overflow,
             split: None,
             notes,
+            ops: Vec::new(),
             fuel: u64::MAX,
             tries,
             try_base: 0,
@@ -433,6 +448,7 @@ impl<'c, 's> Vm<'c, 's> {
         emit: Sink<'_, 's>,
     ) -> Result<bool> {
         let base = self.stack.len();
+        let ops = self.ops.len();
         let outer = std::mem::replace(&mut self.try_base, self.tries.len());
         let code = self.code;
         let pc = code.pos(entry.at);
@@ -443,6 +459,7 @@ impl<'c, 's> Vm<'c, 's> {
         self.tries.truncate(self.try_base);
         self.try_base = outer;
         self.stack.truncate(base);
+        self.ops.truncate(ops);
         for frame in self.frames.drain(..) {
             self.running[frame.func as usize] -= 1;
         }
@@ -558,8 +575,21 @@ impl<'c, 's> Vm<'c, 's> {
         emit(
             heap,
             &self.next,
-            Emitted { site, pos, overflow, regs: &self.regs, notes: &self.notes },
+            Emitted { site, pos, overflow, regs: &self.regs, notes: &self.notes, ops: &self.ops },
         )
+    }
+
+    /// `OpPush`: records the operation at `code.op_sites[site]`, as the registers hold it.
+    pub(crate) fn op_push(&mut self, site: u32) {
+        let op = &self.code.op_sites[site as usize];
+        let args = op.args.iter().map(|r| r.map_or(Word::ABSENT, |r| self.regs[r as usize]));
+        let rec = OpRec { site, args: args.collect(), res: self.regs[op.res as usize] };
+        self.ops.push(rec);
+    }
+
+    /// `OpPop`: the last operation's continuation is done.
+    pub(crate) fn op_pop(&mut self) {
+        self.ops.pop();
     }
 
     /// `Note`: sets the state being built aside, as made by `code.sites[site]`.
@@ -988,6 +1018,10 @@ impl<'c, 's> Vm<'c, 's> {
                     self.note(site);
                 }
                 Inst::Unnote => self.unnote(),
+                Inst::OpPush { site } => self.op_push(site),
+                Inst::OpPop => {
+                    self.ops.pop();
+                }
                 Inst::Split { it, nested, skip } => match self.split(it, nested) {
                     Enter::Run => {}
                     Enter::Skip => pc = skip.0 as usize,

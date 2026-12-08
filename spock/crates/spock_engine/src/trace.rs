@@ -17,7 +17,8 @@ use std::time::Duration;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
 use spock_ir::{
-    Action, ActionId, Event, Giver, Local, Program, Seen, Span, Trace, Ty, Type, TypeDefKind,
+    Action, ActionId, Event, Giver, Local, OpSeen, Program, Seen, Span, Trace, Ty, Type,
+    TypeDefKind,
 };
 
 mod logs;
@@ -40,7 +41,7 @@ use crate::{
     search::{failing, panic_message},
     store::Store,
     threads::{self, NoStack},
-    vm::{self, Emitted, Noted, Vm},
+    vm::{self, Emitted, Noted, OpRec, Vm},
     word::Word,
 };
 
@@ -272,6 +273,18 @@ pub enum Why {
     /// The line is mapped to several steps, and the `k`th of them (from 1), to `step`, is no
     /// step of `next` from the one before (RFD0008 slice 2, phase B).
     StepNotNext { k: u32, of: u32, step: State },
+    /// The step the line names, with its arguments, does other interface operations than the
+    /// line's `ops` (F0014 §3): a few of the lists it does.
+    Ops(Vec<Vec<Op>>),
+}
+
+/// An interface operation a step does, decoded: the handler's action, its arguments after the
+/// handler, and its result besides the handler, if it gives one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Op {
+    pub action: ActionId,
+    pub args: Vec<Value>,
+    pub res: Option<Value>,
 }
 
 /// A place where a state differs from what an event saw of it.
@@ -1502,6 +1515,17 @@ struct Line {
     derived: Option<Pat>,
     /// Matches only a stutter (F0004): no step of `next`, even one that changes nothing.
     stutter: bool,
+    /// The interface operations the step does, in order (F0014 §3); none if the event
+    /// doesn't say.
+    ops: Option<Vec<OpPat>>,
+}
+
+/// What an event saw of one interface operation: the handler's action, its arguments after
+/// the handler, and its result as bound, `(H, T)` or `H`.
+struct OpPat {
+    action: u32,
+    args: Vec<Pat>,
+    res: Pat,
 }
 
 /// Reads events into lines, interning the values they saw.
@@ -1533,7 +1557,8 @@ impl Reader<'_, '_, '_> {
                 return Err("a line of the system's log is one whole value".into());
             };
             let word = self.word(value, ty)?;
-            return Ok(Line { action: None, mapped: Some(word), state, derived, stutter: false });
+            let (mapped, stutter, ops) = (Some(word), false, None);
+            return Ok(Line { action: None, mapped, state, derived, stutter, ops });
         }
         let action = match &event.action {
             Some((id, args)) if !first => {
@@ -1552,7 +1577,32 @@ impl Reader<'_, '_, '_> {
             }
             _ => None,
         };
-        Ok(Line { action, mapped: None, state, derived, stutter: event.stutter })
+        let ops = match &event.ops {
+            None => None,
+            Some(ops) => Some(ops.iter().map(|op| self.op(op)).collect::<Result<_, _>>()?),
+        };
+        Ok(Line { action, mapped: None, state, derived, stutter: event.stutter, ops })
+    }
+
+    /// What an event saw of one operation, as a pattern of what `OpPush` records.
+    fn op(&mut self, op: &OpSeen) -> Result<OpPat, String> {
+        let program = self.program;
+        let action = program.actions.get(op.action.index()).ok_or("an action the spec lacks")?;
+        let Some(site) = &action.op else {
+            return Err(format!("{} is no interface operation", action.name));
+        };
+        let params = params(action);
+        if params.len() != op.args.len() {
+            return Err(format!("{}.{} takes {} arguments", site.interface, site.op, params.len()));
+        }
+        let args = op.args.iter().zip(params).map(|(seen, p)| self.pat(seen, p.ty));
+        let args = args.collect::<Result<_, _>>()?;
+        let res = match (site.res, &op.res) {
+            (_, Seen::Unknown) => Pat::Any,
+            (Some(ty), seen) => Pat::Fields(vec![Pat::Any, self.pat(seen, ty)?]),
+            (None, _) => return Err(format!("{}.{} gives no result", site.interface, site.op)),
+        };
+        Ok(OpPat { action: op.action.0, args, res })
     }
 
     /// What an event saw of the derived fields (F0012), as a pattern of the state's observed
@@ -1883,7 +1933,8 @@ fn hops<'s>(
                     if emitted.overflow.is_none() {
                         let mut args = Vec::new();
                         args_of(m.site(emitted.site), emitted.regs, &mut args);
-                        succs.push(Succ { site: emitted.site, args, slots: succ.to_vec() });
+                        let ops = emitted.ops.to_vec();
+                        succs.push(Succ { site: emitted.site, args, slots: succ.to_vec(), ops });
                     }
                     Ok(true)
                 })?;
@@ -2005,6 +2056,37 @@ impl Matcher<'_, '_> {
             Arg::Cur => state(pat, cur, None),
             Arg::Next => state(pat, next, overflow),
         })
+    }
+
+    /// Whether the operations a step did, `ops`, are those `line` says it did, if it says.
+    fn ops_match(&self, line: &Line, ops: &[OpRec]) -> bool {
+        let Some(pats) = &line.ops else { return true };
+        let code = &self.compiled.code;
+        pats.len() == ops.len()
+            && pats.iter().zip(ops).all(|(pat, rec)| {
+                code.op_sites[rec.site as usize].action == pat.action
+                    && rec.args.iter().zip(&pat.args).all(|(w, p)| word_matches(self.store, *w, p))
+                    && word_matches(self.store, rec.res, &pat.res)
+            })
+    }
+
+    /// The operations a step did, decoded.
+    fn ops(&self, ops: &[OpRec]) -> Vec<Op> {
+        let program = self.program;
+        ops.iter()
+            .map(|rec| {
+                let at = self.compiled.code.op_sites[rec.site as usize].action;
+                let action = &program.actions[at as usize];
+                let params = params(action);
+                let args = rec.args.iter().zip(params);
+                let args = args.map(|(w, p)| decode(program, self.store, *w, p.ty)).collect();
+                let res = action.op.as_ref().and_then(|s| s.res).map(|ty| {
+                    let w = self.store.words(rec.res)[1];
+                    decode(program, self.store, w, ty)
+                });
+                Op { action: ActionId(at), args, res }
+            })
+            .collect()
     }
 
     /// Whether the step at `site`, `args` as [`args_of`] gives them, is one a line naming
@@ -2253,6 +2335,8 @@ struct Succ {
     site: u32,
     args: Vec<Word>,
     slots: Vec<Word>,
+    /// The interface operations the step did (F0014 §3).
+    ops: Vec<OpRec>,
 }
 
 struct Check<'a, 's> {
@@ -2393,6 +2477,7 @@ impl<'s> Check<'_, 's> {
             args_of(site, emitted.regs, &mut args);
             let overflow = emitted.overflow;
             found = m.named_by(site, &args, &cur, succ, overflow, *action, pats)
+                && m.ops_match(line, emitted.ops)
                 && m.sees(heap, checks, succ, overflow, line)?;
             Ok(!found)
         });
@@ -2435,6 +2520,7 @@ impl<'s> Check<'_, 's> {
                 }
                 let overflow = emitted.overflow;
                 found[h] = m.named_by(site, &args, &cur, succ, overflow, *action, pats)
+                    && m.ops_match(line, emitted.ops)
                     && m.sees(heap, checks, succ, overflow, line)?;
             }
             Ok(!found.iter().all(|&f| f))
@@ -2585,6 +2671,7 @@ impl<'s> Check<'_, 's> {
                             m.named_by(site, &args, &cur, succ, overflow, *action, pats)
                         })
                         && mapped(h, succ)
+                        && m.ops_match(line, emitted.ops)
                         && m.sees(heap, checks, succ, overflow, line)?;
                     if matched[h] && first.is_none() {
                         first = Some(i as u32);
@@ -2817,7 +2904,8 @@ impl<'s> Check<'_, 's> {
             if emitted.overflow.is_none() {
                 let mut args = Vec::new();
                 args_of(m.site(emitted.site), emitted.regs, &mut args);
-                succs.push(Succ { site: emitted.site, args, slots: succ.to_vec() });
+                let ops = emitted.ops.to_vec();
+                succs.push(Succ { site: emitted.site, args, slots: succ.to_vec(), ops });
             }
             Ok(succs.len() < CANDIDATES)
         });
@@ -2869,6 +2957,22 @@ impl<'s> Check<'_, 's> {
             }
             return Ok(Why::Arguments(args));
         }
+        let with_ops: Vec<&Succ> =
+            with_args.iter().copied().filter(|s| m.ops_match(line, &s.ops)).collect();
+        if with_ops.is_empty() {
+            let mut did: Vec<Vec<Op>> = Vec::new();
+            for s in &with_args {
+                let these = m.ops(&s.ops);
+                if !did.contains(&these) {
+                    did.push(these);
+                }
+                if did.len() == ARGUMENTS {
+                    break;
+                }
+            }
+            return Ok(Why::Ops(did));
+        }
+        let with_args = with_ops;
         let (succ, differences) = with_args
             .into_iter()
             .map(|s| (s, m.differences(heap, vm, &s.slots, line)))
@@ -3100,6 +3204,7 @@ model m { init = State::init; next = State::tick; deadlock = false; }
             line: i + 1,
             stutter: false,
             derived: Seen::Unknown,
+            ops: None,
         }
     }
 
@@ -3202,6 +3307,7 @@ model m { init = State::init; next = State::tick; deadlock = false; }
             line: i + 1,
             stutter: false,
             derived: Seen::Unknown,
+            ops: None,
         };
         // 1024 slots, filled past half within a few hundred pushes.
         FIRST_LOG2.set(Some(10));

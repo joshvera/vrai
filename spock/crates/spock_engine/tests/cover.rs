@@ -199,6 +199,7 @@ fn concrete_witnesses_replay_under_symmetry() {
                     line: i as u32 + 1,
                     stutter: false,
                     derived: Seen::Unknown,
+                    ops: None,
                 })
                 .collect(),
             ..spock_ir::Trace::default()

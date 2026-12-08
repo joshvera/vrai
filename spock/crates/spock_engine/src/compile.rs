@@ -1213,6 +1213,9 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         // before the rest runs: the engine checks each one, and the witness shows it.
         let noted =
             line_step.then(|| self.bound_calls[&local].clone()).filter(|_| steps_from(then, local));
+        // An operation's arguments after the handler, for `OpPush` (F0014 §3).
+        let op_args: Vec<Option<Reg>> =
+            binds.iter().map(|b| if let Bind::Reg(r) = b { Some(*r) } else { None }).collect();
         let frame = Frame { action, args: binds, names };
         if tail {
             self.actions.push(frame);
@@ -1233,6 +1236,11 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
             (before, format!("{}.{}", op.interface, op.op))
         });
         scope.set(local, Bind::Reg(reg));
+        let recorded = a.op.is_some().then(|| {
+            let site = self.code.op_sites.len() as u32;
+            self.code.op_sites.push(OpCode { action: action.0, args: op_args, res: reg });
+            self.emit(Inst::OpPush { site });
+        });
         if let Some(frame) = &noted {
             let ty = p.actions[self.actions[0].action.index()].locals[0].ty;
             let state = Expr { kind: ExprKind::Local(local), ty, span: self.span };
@@ -1241,6 +1249,9 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         self.step(then, scope, y)?;
         if noted.is_some() {
             self.emit(Inst::Unnote);
+        }
+        if recorded.is_some() {
+            self.emit(Inst::OpPop);
         }
         if let Some((before, op)) = committed {
             let after = self.reg();

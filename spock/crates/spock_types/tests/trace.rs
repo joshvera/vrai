@@ -206,7 +206,7 @@ fn a_bad_trace_says_where_and_why() {
         ("// nothing\n\n", "the trace has no states"),
         ("{\"action\": \"read\", \"args\": [\"a\"]}\n", "the first state is an initial state"),
         ("{}\n{\"state\": {\"x\": true}}\n", "state.x: expected a value of Int, found true"),
-        ("{}\n{\"when\": 1}\n", "a line has `action`, `args` and `state`, not `when`"),
+        ("{}\n{\"when\": 1}\n", "a line has `action`, `args`, `ops` and `state`, not `when`"),
     ];
     for (text, expected) in cases {
         let message = error(&program, text);

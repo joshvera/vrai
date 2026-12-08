@@ -216,6 +216,13 @@ pub(crate) enum Inst {
     },
     /// Takes back the last state `Note` set aside: the rest of the line after it is done.
     Unnote,
+    /// Records that the step being built did the interface operation `op_sites[site]`, with
+    /// its arguments and result as the registers hold them now (F0014 §3).
+    OpPush {
+        site: u32,
+    },
+    /// Takes back the last operation `OpPush` recorded: its continuation is done.
+    OpPop,
     /// Starts an iteration of a choice in `init`, which may be split among workers: run it
     /// if it is this worker's, or jump to `skip`, which goes on to the next iteration.
     /// `nested` says whether the iteration holds another choice. `iters[it]` is the loop's.
@@ -402,6 +409,8 @@ impl Inst {
             | Inst::Emit { .. }
             | Inst::Note { .. }
             | Inst::Unnote
+            | Inst::OpPush { .. }
+            | Inst::OpPop
             | Inst::Split { .. }
             | Inst::Unsplit
             | Inst::Fail { .. }
@@ -508,6 +517,16 @@ pub(crate) enum Arg {
     Next,
 }
 
+/// A call of an interface operation: the handler's action, the registers of its arguments
+/// after the handler (none for one that isn't a value in a register), and the register its
+/// result, `(H, T)` or `H`, is bound to.
+#[derive(Clone, Debug)]
+pub(crate) struct OpCode {
+    pub action: u32,
+    pub args: Vec<Option<Reg>>,
+    pub res: Reg,
+}
+
 #[derive(Default)]
 pub(crate) struct Code {
     pub insts: Vec<Inst>,
@@ -537,6 +556,8 @@ pub(crate) struct Code {
     /// gates every bind of `next` and closes those whose steps no event can name.
     pub gate_sites: Vec<(u32, u32)>,
     pub args: Vec<Reg>,
+    /// Each call of an interface operation (F0014 §3), which `OpPush` records.
+    pub op_sites: Vec<OpCode>,
     pub functions: Vec<FnCode>,
     /// Where each field of the state lives.
     pub layout: Layout,

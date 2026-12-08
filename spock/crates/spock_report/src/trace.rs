@@ -400,6 +400,20 @@ impl Run<'_> {
                     lists.iter().map(|args| show::call(program, &action, args)).collect();
                 vec![format!("the spec takes {action} here only as {}", or_list(&calls))]
             }
+            Why::Ops(lists) => {
+                let action = event.action.as_ref().map_or_else(String::new, |(id, _)| name(*id));
+                let lists: Vec<String> = lists
+                    .iter()
+                    .map(|ops| {
+                        let ops: Vec<String> = ops.iter().map(|op| show::op(program, op)).collect();
+                        format!("[{}]", ops.join(", "))
+                    })
+                    .collect();
+                vec![format!(
+                    "the spec's {action} does other operations than the line's here: {}",
+                    or_list(&lists)
+                )]
+            }
             Why::NotNext { .. } => {
                 let log = event.action.as_ref().map_or_else(String::new, |(id, _)| name(*id));
                 vec![format!(

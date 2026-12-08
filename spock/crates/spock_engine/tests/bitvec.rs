@@ -154,6 +154,7 @@ fn text_json_and_public_events_preserve_exact_types() {
                 state: Seen::Fields(vec![Seen::Is(wrong), Seen::Unknown, Seen::Unknown]),
                 stutter: false,
                 derived: Seen::Unknown,
+                ops: None,
             };
             let error = session.push(&bad).unwrap_err();
             assert!(

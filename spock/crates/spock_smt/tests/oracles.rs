@@ -61,6 +61,7 @@ fn replay_and_assert_violation(
             line: (i + 1) as u32,
             stutter: false,
             derived: Seen::Unknown,
+            ops: None,
         })
         .collect();
     let report =

@@ -23,12 +23,8 @@ fn the_ring_checks_the_same_over_every_handler() {
 #[test]
 fn an_operation_then_no_step_is_an_error() {
     // Two receives in one step: with one token in flight, the second has nothing to receive.
-    let source = RING
-        .replace(
-            "any { any n: Node { self.pass(n) }, self.deliver() }",
-            "any { any n: Node { self.pass(n) }, self.deliver_two() }",
-        )
-        .replace(
+    let source =
+        RING.replace("            self.deliver()\n", "            self.deliver_two()\n").replace(
             "    action next(self) -> State {",
             "    action deliver_two(self) -> State {
         let (a, (to, m)) = self.net.recv();
@@ -38,6 +34,7 @@ fn an_operation_then_no_step_is_an_error() {
 
     action next(self) -> State {",
         );
+    assert_ne!(source, RING);
     for model in ["bag", "fifo"] {
         let report = check_both(&load(&source, model));
         let Outcome::Error { message, trace, .. } = &report.outcome else {
@@ -55,8 +52,73 @@ fn an_operation_then_no_step_is_an_error() {
 #[test]
 fn a_receive_with_nothing_in_flight_is_only_disabled() {
     // The first operation may block: that is the action not being enabled, not an error.
-    let source =
-        RING.replace("has: { n -> n == 0 for n: Node }", "has: { n -> false for n: Node }");
+    let source = RING.replace("n -> n == 0 for n: Node", "n -> false for n: Node");
+    assert_ne!(source, RING);
     let report = check_both(&load(&source, "bag"));
     assert!(matches!(report.outcome, Outcome::Deadlock { .. }), "{:?}", report.outcome);
+}
+
+mod traces {
+    //! Lines that say which operations their step did (F0014 §3).
+
+    use spock_engine::{
+        trace::{Options, Outcome, Why},
+        validate,
+    };
+
+    use super::{RING, load};
+
+    const OK: &str = r#"{"action": "State::init"}
+{"action": "State::pass", "args": [0], "ops": [{"op": "Net.send", "args": [1, "Token"], "res": "Delivered"}]}
+{"action": "State::deliver", "ops": [{"op": "recv", "res": [1, "Token"]}], "state": {"has": {"0": false, "1": true, "2": false}}}
+"#;
+
+    fn check(model: &str, text: &str) -> Outcome {
+        let program = load(RING, model);
+        let trace =
+            spock_types::trace(&program, "run.jsonl", text).unwrap_or_else(|d| panic!("{d:?}"));
+        validate(&program, &trace, &Options::default()).outcome
+    }
+
+    #[test]
+    fn a_line_matches_the_operations_its_step_did() {
+        for model in ["bag", "fifo", "lossy"] {
+            assert!(matches!(check(model, OK), Outcome::Matches { .. }), "{model}");
+        }
+    }
+
+    #[test]
+    fn a_result_the_handler_never_gives_diverges() {
+        let lost = OK.replace(r#""res": "Delivered""#, r#""res": "Lost""#);
+        let Outcome::Diverges { at: 1, misses, .. } = check("bag", &lost) else { panic!() };
+        let Why::Ops(did) = &misses[0].why else { panic!("{:?}", misses[0].why) };
+        assert_eq!(did.len(), 1);
+        // The lossy network can lose it; then the token stays, and nothing is in flight.
+        let Outcome::Diverges { at: 2, misses, .. } = check("lossy", &lost) else { panic!() };
+        assert!(matches!(misses[0].why, Why::NotEnabled), "{:?}", misses[0].why);
+    }
+
+    #[test]
+    fn other_arguments_or_other_operations_diverge() {
+        let to = OK.replace(r#""args": [1, "Token"]"#, r#""args": [2, "Token"]"#);
+        assert!(matches!(check("bag", &to), Outcome::Diverges { at: 1, .. }));
+        let none = OK.replace(r#""ops": [{"op": "recv", "res": [1, "Token"]}]"#, r#""ops": []"#);
+        assert!(matches!(check("bag", &none), Outcome::Diverges { at: 2, .. }));
+        // Without `ops` a line says nothing of them.
+        let unsaid = OK.replace(r#", "ops": [{"op": "recv", "res": [1, "Token"]}]"#, "");
+        assert!(matches!(check("bag", &unsaid), Outcome::Matches { .. }));
+    }
+
+    #[test]
+    fn an_unknown_operation_is_an_error_in_the_trace() {
+        let program = load(RING, "bag");
+        let bad = OK.replace("Net.send", "Net.shout");
+        let d = spock_types::trace(&program, "run.jsonl", &bad).unwrap_err();
+        assert!(
+            d[0].message.contains("no interface of the model has an operation Net.shout"),
+            "{d:?}"
+        );
+        let bad = OK.replace(r#""res": "Delivered""#, r#""res": "Maybe""#);
+        assert!(spock_types::trace(&program, "run.jsonl", &bad).is_err());
+    }
 }

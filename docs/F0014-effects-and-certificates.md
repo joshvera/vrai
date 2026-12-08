@@ -1,6 +1,6 @@
 # F0014 - Effects, certificates and effect traces in Spock
 
-- Status: Draft, rev 2.2: §1 is built (below, "As built"). Fork RFD; not proposed upstream. Rev 1 was reviewed by Fable at 3/5
+- Status: Draft, rev 2.3: §1 and §3 are built ("As built" in each). Fork RFD; not proposed upstream. Rev 1 was reviewed by Fable at 3/5
   (`research/effects-certs/F0014-rev1-review.md`); rev 2 applies its diff, and §2 is built.
   Rev 2 re-review: §2 as built 4/5, the whole 3.5/5 (`F0014-rev2-review.md`); rev 2.1 applies
   its items 1 to 3 (binding to the source IR, totality over views inside `certify`, a pure
@@ -278,6 +278,36 @@ then matches a line against the replay action with its existing frontier (RFD000
 Hidden actions may not perform ops in this RFD. A missing `ops` is `[]`. Lines end well by
 construction (errors are results); a driver's `DriverError::NotEnabled` on a first op writes no
 line, and any other `DriverError` ends the log (rev 9, "end of log").
+
+### As built (rev 2.3)
+
+The engine records operations instead of generating replay actions, so no `require` follows an
+operation and the commit rule needs no exemption (the rev 2 re-review's conflict).
+
+- **Line format.** `"ops": [{"op": "Net.send", "args": [1, "Token"], "res": "Delivered"}]`.
+  `op` is `Interface.op`, or `op` alone when one interface has it; `args` are the arguments
+  after the handler; `res` is `T` of `-> (I, T)`. `args` and `res` may be left out or `null`
+  (unknown), as everywhere in a trace. A line without `ops` says nothing of them; this
+  replaces rev 2's "a missing `ops` is `[]`", to keep RFD0008's rule that what a line leaves
+  out is unknown. `[]` says the step did none.
+- **Engine.** At each non-tail bind of an operation the compiler adds `OpPush` (the handler
+  action, the registers of its arguments, the bound result) at the start of the continuation
+  and `OpPop` at its end; the machine keeps a stack of records, and every emitted state carries
+  the records along its path (`Emitted::ops`), as `Note` does for chained log lines. A run
+  truncates the stack to where it began, so an error or `enabled`'s early exit leaves none.
+  Both backends run them (helpers in machine code).
+- **Matching.** A line's operations match when the lists have equal length and each record's
+  action, arguments and result component match the line's patterns, by word, as arguments do.
+  A miss whose action and arguments match but whose operations don't reports
+  `Why::Ops` with a few of the lists the spec's step does, as `Why::Arguments` does.
+- **Not yet.** `on` (which instance) is not read: one field per interface for now. A line's
+  `state` may still name an interface field; rev 9.1 says it should be compared on the other
+  fields only. Logs mapped by a `log` action (RFD0008 slice 2) and multi-log checks don't read
+  `ops` yet. `DriverError` handling (rev 9: `NotEnabled` on a first operation writes no line)
+  is the driver's and is unchanged.
+- **Tests.** `spock_engine/tests/effects.rs`, module `traces` (4): one log matches under
+  `Bag`, `Fifo` and `Lossy`; a result the handler never gives diverges with `Why::Ops` under
+  `Bag` and is explained by `Lossy`; other arguments, `[]`, and a missing `ops`; reader errors.
 
 ## Plan
 

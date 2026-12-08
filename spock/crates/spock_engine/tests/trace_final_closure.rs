@@ -65,6 +65,7 @@ fn trace(program: &Program, lines: &[Line]) -> Trace {
         line: 1,
         stutter: false,
         derived: Seen::Unknown,
+        ops: None,
     }];
     for (i, &(name, x, y)) in lines.iter().enumerate() {
         let action = name.map(|n| (action(program, &format!("State::{n}")), vec![]));
@@ -74,6 +75,7 @@ fn trace(program: &Program, lines: &[Line]) -> Trace {
             line: i as u32 + 2,
             stutter: false,
             derived: Seen::Unknown,
+            ops: None,
         });
     }
     Trace { events, ..Default::default() }

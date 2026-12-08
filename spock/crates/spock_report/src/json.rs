@@ -1542,6 +1542,14 @@ impl Serialize for WhyJson<'_> {
                     lists.iter().map(|args| each(program, args).collect()).collect();
                 map.serialize_entry("arguments", &lists)?;
             }
+            Why::Ops(lists) => {
+                map.serialize_entry("kind", "ops")?;
+                let lists: Vec<Vec<String>> = lists
+                    .iter()
+                    .map(|ops| ops.iter().map(|op| crate::show::op(program, op)).collect())
+                    .collect();
+                map.serialize_entry("ops", &lists)?;
+            }
             Why::NotNext { step } => {
                 map.serialize_entry("kind", "not_next")?;
                 map.serialize_entry("step", &Step { program, state: step })?;

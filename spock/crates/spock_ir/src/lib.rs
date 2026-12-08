@@ -35,7 +35,7 @@ mod value;
 pub use branching::{BranchFormula, BranchOp};
 pub use past::PastFormula;
 pub use probability::ProbabilityOp;
-pub use trace::{Edge, Event, Log, LogProbe, Logs, Order, Place, Seen, Trace};
+pub use trace::{Edge, Event, Log, LogProbe, Logs, OpSeen, Order, Place, Seen, Trace};
 pub use validate::Invalid;
 pub use value::{Value, abstract_atom, positional};
 
@@ -278,6 +278,10 @@ pub struct Action {
 pub struct OpSite {
     pub interface: String,
     pub op: String,
+    /// The type of the result it gives besides the handler, `T` of `-> (Net, T)`; none when
+    /// it gives only the handler.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub res: Option<Ty>,
 }
 
 impl OpSite {

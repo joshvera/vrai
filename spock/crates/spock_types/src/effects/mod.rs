@@ -98,7 +98,8 @@ pub(crate) fn resolve<'f>(file: &'f File, model: Option<&str>) -> R<Resolved<'f>
         .iter()
         .flat_map(|(iface, handler)| {
             ifaces[iface.text.as_str()].ops.iter().map(|op| {
-                let site = OpSite { interface: iface.text.clone(), op: op.name.text.clone() };
+                let site =
+                    OpSite { interface: iface.text.clone(), op: op.name.text.clone(), res: None };
                 (format!("{}::{}", handler.text, op.name.text), site)
             })
         })

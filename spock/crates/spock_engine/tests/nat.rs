@@ -220,6 +220,7 @@ fn traces_and_public_events_reject_negative_nats() {
             stutter: false,
             derived: Seen::Unknown,
             state: Seen::Fields(vec![Seen::Is(Value::Int(-1)), Seen::Unknown, Seen::Unknown]),
+            ops: None,
         };
         let error = session.push(&bad).unwrap_err();
         assert!(

@@ -72,6 +72,7 @@ fn log(program: &Program, p: usize, steps: &[(bool, Option<i64>)]) -> Log {
         line: 1,
         stutter: false,
         derived: Seen::Unknown,
+        ops: None,
     }];
     for (i, &(read, x)) in steps.iter().enumerate() {
         let name = format!("State::{}_{}", if read { "read" } else { "write" }, names[p]);
@@ -82,6 +83,7 @@ fn log(program: &Program, p: usize, steps: &[(bool, Option<i64>)]) -> Log {
             line: i as u32 + 2,
             stutter: false,
             derived: Seen::Unknown,
+            ops: None,
         });
     }
     Log { name: names[p].to_owned(), trace: Trace { events, ..Default::default() } }
@@ -362,6 +364,7 @@ fn the_answer_is_the_brute_force_one_on_random_logs() {
                 line: 1,
                 stutter: false,
                 derived: Seen::Unknown,
+                ops: None,
             }];
             let mut these = vec![Ev { p, read: None, x: x0 }];
             for (i, &(read, x)) in steps.iter().enumerate() {
@@ -376,6 +379,7 @@ fn the_answer_is_the_brute_force_one_on_random_logs() {
                     line: i as u32 + 2,
                     stutter: false,
                     derived: Seen::Unknown,
+                    ops: None,
                 });
                 these.push(Ev { p, read: named.then_some(read), x });
             }

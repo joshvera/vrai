@@ -943,6 +943,12 @@ impl Gen<'_, '_> {
                 }
                 self.call(H::Note, &[site.into()]);
             }
+            Inst::OpPush { site } => {
+                self.call(H::OpPush, &[site.into()]);
+            }
+            Inst::OpPop => {
+                self.call(H::OpPop, &[]);
+            }
             Inst::Unnote => {
                 self.call(H::Unnote, &[]);
             }
@@ -1570,6 +1576,8 @@ enum H {
     EndTry,
     Catch,
     Emitted,
+    OpPush,
+    OpPop,
 }
 
 type Helper = (&'static str, *const u8, usize);
@@ -1606,6 +1614,8 @@ const HELPERS: &[Helper] = &[
     ("spock_end_try", h_end_try as *const u8, 0),
     ("spock_catch", h_catch as *const u8, 0),
     ("spock_emitted", h_emitted as *const u8, 1),
+    ("spock_op_push", h_op_push as *const u8, 1),
+    ("spock_op_pop", h_op_pop as *const u8, 0),
 ];
 
 /// A run's state, as a helper sees it.
@@ -1946,6 +1956,20 @@ extern "C" fn h_stack_mark(ctx: *mut Ctx, dst: i64) -> i64 {
     })
 }
 
+extern "C" fn h_op_push(ctx: *mut Ctx, site: i64) -> i64 {
+    helper(ctx, |r| {
+        r.vm.op_push(site as u32);
+        0
+    })
+}
+
+extern "C" fn h_op_pop(ctx: *mut Ctx) -> i64 {
+    helper(ctx, |r| {
+        r.vm.op_pop();
+        0
+    })
+}
+
 extern "C" fn h_emitted(ctx: *mut Ctx, dst: i64) -> i64 {
     helper(ctx, |r| {
         let w = r.vm.emitted();
@@ -2008,6 +2032,9 @@ mod tests {
         assert_eq!(HELPERS[H::Try as usize], ("spock_try", h_try as *const u8, 2));
         assert_eq!(HELPERS[H::EndTry as usize], ("spock_end_try", h_end_try as *const u8, 0));
         assert_eq!(HELPERS[H::Catch as usize], ("spock_catch", h_catch as *const u8, 0));
-        assert_eq!(HELPERS.len(), H::Catch as usize + 1);
+        assert_eq!(HELPERS[H::Emitted as usize], ("spock_emitted", h_emitted as *const u8, 1));
+        assert_eq!(HELPERS[H::OpPush as usize], ("spock_op_push", h_op_push as *const u8, 1));
+        assert_eq!(HELPERS[H::OpPop as usize], ("spock_op_pop", h_op_pop as *const u8, 0));
+        assert_eq!(HELPERS.len(), H::OpPop as usize + 1);
     }
 }

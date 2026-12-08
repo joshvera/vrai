@@ -51,6 +51,7 @@ fn main() {
             line: 1,
             stutter: false,
             derived: Seen::Unknown,
+            ops: None,
         }];
         for (i, &(k, v)) in puts.iter().enumerate() {
             let at_key = Seen::Keys(vec![(Value::Atom(key, k), Seen::Is(Value::Int(v)))]);
@@ -63,6 +64,7 @@ fn main() {
                 line: i as u32 + 2,
                 stutter: false,
                 derived: Seen::Unknown,
+                ops: None,
             });
         }
         let trace = Trace { events, ..Default::default() };

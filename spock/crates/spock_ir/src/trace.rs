@@ -53,6 +53,20 @@ pub struct Event {
     /// and after is the same. Never with `action`.
     #[serde(default)]
     pub stutter: bool,
+    /// The interface operations the step did, in order (F0014 §3): none if the line doesn't
+    /// say, which matches any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ops: Option<Vec<OpSeen>>,
+}
+
+/// One interface operation a line says its step did: the handler action that implements it,
+/// what it saw of the arguments after the handler, and of the result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpSeen {
+    pub action: ActionId,
+    pub args: Vec<Seen>,
+    #[serde(default = "Seen::unknown", skip_serializing_if = "Seen::is_unknown")]
+    pub res: Seen,
 }
 
 /// A trace: the first event is the initial state, and each later one a step.

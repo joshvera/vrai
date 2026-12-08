@@ -183,12 +183,17 @@ fn lower_files(
         derived: Vec::new(),
     };
     lowerer.run()?;
-    let program = &mut lowerer.program;
-    for (name, site) in resolved.ops {
-        if let Some(a) = program.actions.iter_mut().find(|a| a.name == name) {
-            a.op = Some(site);
+    for (name, mut site) in resolved.ops {
+        if let Some(Callable::Action { id, ret, .. }) = lowerer.callables.get(&name) {
+            if let Type::Tuple(parts) = lowerer.program.ty(*ret)
+                && parts.len() == 2
+            {
+                site.res = Some(parts[1]);
+            }
+            lowerer.program.actions[id.index()].op = Some(site);
         }
     }
+    let program = &mut lowerer.program;
     if let Err(message) = program.probability_model() {
         let span = program.model.span;
         let mut diagnostic = Diagnostic::new(Span { lo: span.lo, hi: span.hi }, message);

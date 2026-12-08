@@ -33,7 +33,8 @@ use std::{cell::Cell, fmt::Write as _};
 mod derived;
 
 use spock_ir::{
-    ActionId, Event, Program, Seen, Trace, Ty, Type, TypeDefKind, TypeId, Value, bitvec::BitVec,
+    ActionId, Event, OpSeen, Program, Seen, Trace, Ty, Type, TypeDefKind, TypeId, Value,
+    bitvec::BitVec,
 };
 use spock_syntax::{
     Diagnostic, Span,
@@ -337,6 +338,7 @@ impl<'p> Reader<'p> {
             line,
             stutter: false,
             derived: Seen::Unknown,
+            ops: None,
         }
     }
 
@@ -851,13 +853,16 @@ impl<'p> Reader<'p> {
         let mapped = object.contains_key("line");
         for key in object.keys() {
             let order = self.ordered && ORDER_KEYS.contains(&key.as_str());
-            let allowed: &[&str] =
-                if mapped { &["line", "state"] } else { &["action", "args", "state", "stutter"] };
+            let allowed: &[&str] = if mapped {
+                &["line", "state"]
+            } else {
+                &["action", "args", "ops", "state", "stutter"]
+            };
             if !order && !allowed.contains(&key.as_str()) {
                 let message = if mapped {
                     format!("a line of the system's log has `line` and `state`, not `{key}`")
                 } else {
-                    format!("a line has `action`, `args` and `state`, not `{key}`")
+                    format!("a line has `action`, `args`, `ops` and `state`, not `{key}`")
                 };
                 return Err(fail(message));
             }
@@ -939,6 +944,17 @@ impl<'p> Reader<'p> {
             }
             Some(_) => return Err(fail("`action` is an action's name".to_owned())),
         }
+        match object.get("ops") {
+            None | Some(serde_json::Value::Null) => {}
+            Some(serde_json::Value::Array(ops)) => {
+                if event.stutter {
+                    return Err(fail("a stutter line does no operation".to_owned()));
+                }
+                let ops = ops.iter().enumerate().map(|(i, op)| self.json_op(op, i));
+                event.ops = Some(ops.collect::<Result<_, _>>().map_err(fail)?);
+            }
+            Some(_) => return Err(fail("`ops` is an array of operations".to_owned())),
+        }
         match object.get("state") {
             None | Some(serde_json::Value::Null) => {}
             Some(serde_json::Value::Object(fields)) => {
@@ -957,6 +973,63 @@ impl<'p> Reader<'p> {
         }
         event.derived = derived::prune(std::mem::take(&mut event.derived));
         Ok(event)
+    }
+
+    /// One operation of a line's `ops` (F0014 §3): `{"op": "Net.send", "args": [..], "res":
+    /// ..}`. The op is `Interface.op`, or `op` alone if one interface has it. Arguments and
+    /// result left out are unknown.
+    fn json_op(&self, j: &serde_json::Value, i: usize) -> Result<OpSeen, String> {
+        let at = format!("ops[{i}]");
+        let serde_json::Value::Object(object) = j else {
+            return Err(format!("{at}: an operation is an object with `op`, `args` and `res`"));
+        };
+        if let Some(key) = object.keys().find(|k| !["op", "args", "res"].contains(&k.as_str())) {
+            return Err(format!("{at}: an operation has `op`, `args` and `res`, not `{key}`"));
+        }
+        let Some(serde_json::Value::String(name)) = object.get("op") else {
+            return Err(format!("{at}: `op` names the operation, as \"Net.send\""));
+        };
+        let found: Vec<(ActionId, &spock_ir::OpSite)> = (self.program.actions.iter())
+            .enumerate()
+            .filter_map(|(k, a)| Some((ActionId(k as u32), a.op.as_ref()?)))
+            .filter(|(_, op)| format!("{}.{}", op.interface, op.op) == *name || op.op == *name)
+            .collect();
+        let (id, site) = match found[..] {
+            [one] => one,
+            [] => return Err(format!("{at}: no interface of the model has an operation {name}")),
+            _ => {
+                return Err(format!(
+                    "{at}: several interfaces have {name}: write `Interface.{name}`"
+                ));
+            }
+        };
+        let params = self.params(id);
+        let args = match object.get("args") {
+            None | Some(serde_json::Value::Null) => vec![Seen::Unknown; params.len()],
+            Some(serde_json::Value::Array(args)) if args.len() == params.len() => {
+                let each = args.iter().zip(&params).enumerate();
+                each.map(|(k, (arg, ty))| {
+                    self.seen_json(arg, *ty, &format!("{at}.args[{k}]"), true)
+                })
+                .collect::<Result<_, _>>()?
+            }
+            Some(_) => {
+                return Err(format!(
+                    "{at}: {}.{} takes {}",
+                    site.interface,
+                    site.op,
+                    count(params.len(), "argument")
+                ));
+            }
+        };
+        let res = match (object.get("res"), site.res) {
+            (None, _) => Seen::Unknown,
+            (Some(r), Some(ty)) => self.seen_json(r, ty, &format!("{at}.res"), true)?,
+            (Some(_), None) => {
+                return Err(format!("{at}: {}.{} gives no result", site.interface, site.op));
+            }
+        };
+        Ok(OpSeen { action: id, args, res })
     }
 
     /// The path a key of a JSON state names: a field, `x`, or a path, `pc[a]`.

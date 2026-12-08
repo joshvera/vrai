@@ -54,6 +54,7 @@ fn event(tick: ActionId, i: u32) -> Event {
         line: i + 1,
         stutter: false,
         derived: Seen::Unknown,
+        ops: None,
     }
 }
 
