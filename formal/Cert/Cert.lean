@@ -40,3 +40,5 @@ import Cert.Kernel.Peterson
 #print axioms SpockIR.firstOk_outs
 #print axioms SpockIR.run_stepD_bind_actionProg
 #print axioms SpockIR.evalF_mono
+#print axioms SpockIR.enabled_actionProg
+#print axioms SpockIR.call_sem_error

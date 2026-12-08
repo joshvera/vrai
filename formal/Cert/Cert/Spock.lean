@@ -689,8 +689,9 @@ theorem stutterExpands_mem {O : Type} {g : Nat → Nat} {y x : Nat → O}
 
 /-- **Soundness of `certify`, wholly over `Act.Run`.** As `certify_sound_run`, with the
 fairness of the model and of the spec also stated over runs of their actions' programs
-(`HRun`, `ARun`). What remains a function of the evaluator is `f` and the views, which are
-expressions: deterministic, and total by definition. -/
+(`HRun`, `ARun`). What remains a function of the evaluator is expressions: `f`, the views,
+and the fairness instances (their binders' domains and arguments, `instancesOf`), which are
+deterministic and total by definition. -/
 theorem certify_sound_act (w : World) (F : File) (h : certify w F = true)
     (e : exec Val) (he : w.RunBehavior e) (hfair : ∀ k, fairness (w.sf k) (w.HRun k) e) :
     ∃ ea, w.AbsBehavior ea ∧

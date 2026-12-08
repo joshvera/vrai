@@ -17,7 +17,8 @@ program off `Act.eval` (`collect`, `firstOk`). This file proves that reading exa
 * `runAction_ok`: when the evaluator returns successors, they are exactly the states in
   which a run of the action's program ends well, no run fails, and the program halts;
 * `runAction_error`: when it returns an error, a run of the program fails with it;
-* `firstOk_outs`: `enabled` holds iff some run ends well (when it returns a value);
+* `firstOk_outs`, `enabled_actionProg` (`SpockIR.Mono`): `enabled` holds iff some run of the
+  callee's program ends well (when it returns a value);
 * `run_stepD_*`: the denotation clause by clause, in terms of `Act.Run`.
 
 What this does and does not give. Actions (choice, failure, successors, `bind`, `enabled`)

@@ -45,6 +45,9 @@ abbrev M := Except Err
 at budget `0`). -/
 def budgetErr : Err := .limit "an evaluation nested past the evaluator's budget"
 
+/-- The error of `typeVals` at budget `0`. -/
+def typeBudgetErr : Err := .limit "a type nested past the evaluator's budget"
+
 def undef {α : Type} (m : String) : M α := throw (.undefined m)
 def unsup {α : Type} (m : String) : M α := throw (.unsupported m)
 
@@ -110,7 +113,7 @@ def rangeVals (lo hi : Int) : M (List Val) :=
 /-- Every value of a finite type, in spock's order. `n` bounds the nesting of types, so that
 a type that contains itself is `limit`, not a loop. -/
 def typeVals (c : Ctx) : Nat → TyId → M (List Val)
-  | 0, _ => throw (.limit "a type nested past the evaluator's budget")
+  | 0, _ => throw typeBudgetErr
   | n + 1, t => do
   match c.prog.tys[t]? with
   | none => unsup s!"no type {t}"

@@ -8,7 +8,7 @@ an outcome of step `st` in environment `env`: `.ok s`, a successor, or `.error e
 no program, no outcome list and no budget; `S` gives the meaning of the expressions in the
 step, as in `stepD`.
 
-`runs_stepD_iff`: the outcomes of the runs of `stepD S env st`, from any start state, are
+`run_stepD_iff`: the outcomes of the runs of `stepD S env st`, from any start state, are
 exactly the outcomes `Steps` derives. So `stepD` is a denotation of this relation in `Act`,
 the evaluator reads it off `Act.eval` (`SpockIR.Den`), and the start state is immaterial.
 -/

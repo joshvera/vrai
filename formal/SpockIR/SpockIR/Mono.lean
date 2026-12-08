@@ -8,7 +8,9 @@ ever answers with a budget error: a result that is not one is the result at ever
 budget (`evalF_mono`, `evalsF_mono`, `domainF_mono`, `quantF_mono`, `combosF_mono`,
 `collect_outsF_mono`, `firstOk_outsF_mono`).
 
-There are two budget errors, not one: `budgetErr` (`evalF` at budget `0`) and `typeBudgetErr`
+There are two budget errors, not one (both are `limit`, inconclusive; a type that contains
+itself gives `typeBudgetErr` at every budget, so a budget error is not always the budget's
+doing): `budgetErr` (`evalF` at budget `0`) and `typeBudgetErr`
 (`typeVals` at budget `0`, reached from a type domain with the evaluator's budget). With
 `budgetErr` alone the statement is false (`domainF_not_mono_budgetErr`).
 
@@ -29,8 +31,6 @@ namespace SpockIR
 
 open Composed
 
-/-- The error of `typeVals` at budget `0`. -/
-def typeBudgetErr : Err := .limit "a type nested past the evaluator's budget"
 
 /-- The errors that only say the budget ran out. -/
 def Err.isBudget (e : Err) : Prop := e = budgetErr ∨ e = typeBudgetErr
@@ -490,5 +490,39 @@ theorem run_stepD_bind_actionProg {c : Ctx} {fuel : Nat} {env : Env} {s : Val}
   rw [run_stepD_bind hv hc]
   exact ⟨fun ⟨s', hs, hr⟩ => ⟨s', (call_sem_ok hc s').1 hs, hr⟩,
     fun ⟨s', hs, hr⟩ => ⟨s', (call_sem_ok hc s').2 hs, hr⟩⟩
+
+/-- `enabled a args`, evaluated at the top level, says whether a run of the callee's own
+program ends well. -/
+theorem enabled_actionProg {c : Ctx} {fuel : Nat} {env : Env} {a : ActionId} {args : List Expr}
+    {info} {b : Bool} {vals : List Val}
+    (hv : (sem c fuel).evals env args = .ok vals)
+    (h : eval c fuel env (.mk (.enabled a args) info) = .ok (.bool b)) :
+    b = true ↔ ∃ s, (actionProg c fuel a vals).Run default (.ok () s) := by
+  have hb : budget = (budget - 1) + 1 := by decide
+  unfold eval at h
+  rw [hb, evalF] at h
+  have hv' : evalsF (budget - 1) c fuel env args = .ok vals := hv
+  simp only [hv', bind, Except.bind] at h
+  cases hf : firstOk (outsF (budget - 1) c fuel a vals) with
+  | error e => rw [hf] at h; cases h
+  | ok b' =>
+    rw [hf] at h
+    have : b' = b := by simpa [pure, Except.pure] using h
+    subst this
+    have h2 := firstOk_outsF_mono (Nat.le_succ (budget - 1)) c fuel hf not_budget_ok
+    rw [outsF_succ] at h2
+    exact firstOk_outs (img_actionD _ _ _ _) h2
+
+/-- An error a `bind` step's callee returns, other than a budget error, is the error of a
+failing run of the callee's own program. -/
+theorem call_sem_error {c : Ctx} {fuel : Nat} {a : ActionId} {vals : List Val} {e : Err}
+    (h : (sem c fuel).call a vals = .error e) (hb : ¬ e.isBudget) :
+    ∃ s, (actionProg c fuel a vals).Run default (.err e s) := by
+  have h1 : collect (outsF (budget - 1) c fuel a vals) = .error e := h
+  have h2 := collect_outsF_mono (Nat.le_succ (budget - 1)) c fuel h1
+    (fun ⟨e', he', heq⟩ => hb (by cases heq; exact he'))
+  rw [outsF_succ] at h2
+  exact collect_outs_error (img_actionD _ _ _ _) h2
+
 
 end SpockIR
