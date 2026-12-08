@@ -150,7 +150,7 @@ theorem wp_partial_complete : ∀ {α : Type} (x : Prog σ α) (E : Prop), E →
   induction x with
   | pure a =>
     intro E _ Q s h
-    exact Act.wp_pure.1 h
+    exact (Act.wp_pure (b := a) (Q := Q) (E := fun _ _ => True) (s := s)).1 h
   | vis c f ih =>
     intro E hE Q s h
     have h1 : (visStep (c s) (fun b => ofVelvet (f b))).wp Q (fun _ _ => True) s :=
@@ -238,7 +238,7 @@ theorem wp_complete_of_false_of_loopFree : ∀ {α : Type} (x : Prog σ α), Loo
   induction x with
   | pure a =>
     intro _ Q s h
-    exact Act.wpT_pure.1 h
+    exact (Act.wpT_pure (b := a) (Q := Q) (E := fun _ _ => False) (s := s)).1 h
   | vis c f ih =>
     intro hlf Q s h
     have hf : ∀ b, LoopFree (f b) := by
@@ -249,7 +249,9 @@ theorem wp_complete_of_false_of_loopFree : ∀ {α : Type} (x : Prog σ α), Loo
     show optPost False (fun b s' => wp False (f b) Q s') (c s)
     revert h1
     cases c s with
-    | none => intro h1; exact Act.wpT_fail.1 h1
+    | none =>
+      intro h1
+      exact (Act.wpT_fail (e := ()) (Q := Q) (E := fun _ _ => False) (s := s)).1 h1
     | some p =>
       intro h1
       exact ih p.1 (hf p.1) Q p.2 (Act.wpT_set.1 h1)
