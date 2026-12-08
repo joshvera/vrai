@@ -1,0 +1,14 @@
+name = "Cert"
+version = "0.1.0"
+defaultTargets = ["Cert", "spockcert"]
+
+[[require]]
+name = "SpockIR"
+path = "../SpockIR"
+
+[[lean_lib]]
+name = "Cert"
+
+[[lean_exe]]
+name = "spockcert"
+root = "Main"

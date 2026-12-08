@@ -1,0 +1,33 @@
+import { bindings, defineConfig } from 'cf/config';
+
+import * as entrypoint from './src/worker.ts' with { type: 'cf-worker' };
+
+/**
+ * The spock website, served only on spock.leostera.dev: the page, the playground at /try, the
+ * installation guide at /install.md, and the rest from static assets.
+ */
+export default defineConfig(({ mode }) => {
+  const local = mode === 'development';
+  return {
+    accountId: '0f436d2aabf1f872be90b8dd9d5715e6',
+    worker: {
+      name: 'spock-site',
+      compatibilityDate: '2026-11-01',
+      entrypoint,
+      assets: {
+        notFoundHandling: 'none',
+        runWorkerFirst: ['/', '/install.md', '/llms.txt', '/try', '/try/', '/book', '/book/*'],
+      },
+      domains: local ? [] : ['spock.leostera.dev'],
+      workersDev: false,
+      previewUrls: false,
+      env: {
+        ASSETS: bindings.assets(),
+      },
+      observability: {
+        enabled: true,
+        logs: { enabled: true, invocationLogs: true, persist: true },
+      },
+    },
+  };
+});

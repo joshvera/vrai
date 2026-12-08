@@ -110,6 +110,45 @@ instance [DecidableEq τ] [Enum τ] [Enum υ] : Enum (τ → υ) :=
 
 end Enum
 
+/-! ## Counting in lists -/
+
+/-- Pigeonhole: a list without duplicates is no longer than a list that holds its elements. -/
+theorem length_le_of_nodup {τ : Type} : ∀ (l m : List τ), l.Nodup → (∀ x, x ∈ l → x ∈ m) →
+    l.length ≤ m.length := by
+  classical
+  intro l
+  induction l with
+  | nil => exact fun _ _ _ => Nat.zero_le _
+  | cons x l ih =>
+    intro m hn hs
+    have hn' := List.nodup_cons.1 hn
+    have hx : x ∈ m := hs x (List.mem_cons_self ..)
+    have h1 := ih (m.erase x) hn'.2 fun y hy =>
+      (List.mem_erase_of_ne (fun (e : y = x) => hn'.1 (e ▸ hy))).2 (hs y (List.mem_cons_of_mem _ hy))
+    have h2 := List.length_erase_of_mem hx
+    have h3 : 0 < m.length := List.length_pos_of_mem hx
+    simp only [List.length_cons]
+    omega
+
+/-- A list of search results in which no search gave up. -/
+theorem all_isSome_iff {τ : Type} {l : List (Option τ)} :
+    l.all Option.isSome = true ↔ none ∉ l := by
+  rw [List.all_eq_true]
+  constructor
+  · intro h hm
+    exact Bool.false_ne_true (h none hm)
+  · intro h y hy
+    cases y with
+    | none => exact absurd hy h
+    | some _ => rfl
+
+/-- Whether a search gave up is decided by reading its list; no equality on outcomes. -/
+theorem none_mem_or {τ : Type} : ∀ l : List (Option τ), none ∈ l ∨ none ∉ l
+  | [] => Or.inr fun h => nomatch h
+  | none :: _ => Or.inl (List.mem_cons_self ..)
+  | some _ :: l => (none_mem_or l).elim (fun h => Or.inl (List.mem_cons_of_mem _ h)) fun h =>
+      Or.inr fun hm => (List.mem_cons.1 hm).elim (fun e => nomatch e) h
+
 /-- The witnesses of a decidable predicate over an enumerated type, as a list choice. -/
 def Dom.ofPred {τ : Type} (p : τ → Prop) [DecidablePred p] [Enum τ] : Dom τ :=
   .list (Enum.witnesses p)
@@ -269,6 +308,17 @@ theorem noLoop_ofVelvetL : ∀ {α : Type} {x : Prog σ α} (w : Listing x), Loo
     intro hl
     cases hl
 
+/-- One round of a loop whose body is loop-free: its runs are the list at fuel 0. This is how
+a bound on the configurations a loop reaches (`Act.Bound.closed`, `Decide.lean`) is checked. -/
+theorem run_body_iff_eval {x : Prog σ (ForInStep β)} (w : Listing x) (hx : LoopFree x) {s : σ}
+    {o : Out σ Unit (β ⊕ β)} :
+    (body (ofVelvetL w)).Run s o ↔ some o ∈ Act.eval 0 (body (ofVelvetL w)) s :=
+  Act.run_iff_eval_noLoop 0 (x := body (ofVelvetL w))
+    (show (ofVelvetL w).Listed ∧ ∀ r, (Act.pure (ofStep r) : Act σ Unit (β ⊕ β)).Listed from
+      ⟨listed_ofVelvetL w, fun _ => Act.listed_det⟩)
+    (show (ofVelvetL w).NoLoop ∧ ∀ r, (Act.pure (ofStep r) : Act σ Unit (β ⊕ β)).NoLoop from
+      ⟨noLoop_ofVelvetL w hx, fun _ => True.intro⟩)
+
 section eval
 variable {x : Prog σ α} (w : Listing x) {E : Prop} {Q : α → σ → Prop} {s : σ}
 
@@ -404,10 +454,11 @@ def tossBody : Nat → Prog Nat (ForInStep Nat)
 /-- Two tosses of a coin; the state counts the `true`s. A loop that halts. -/
 def tosses : Prog Nat Unit := Prog.repeatCont 2 tossBody fun _ => Prog.pure ()
 
-def tossesL : Listing tosses :=
-  .repeatCont (fun k => match k with
-    | 0 => .pure
-    | _ + 1 => Listing.pick fun _ => .vis fun _ => .pure) fun _ => .pure
+def tossBodyL : (k : Nat) → Listing (tossBody k)
+  | 0 => .pure
+  | _ + 1 => Listing.pick fun _ => .vis fun _ => .pure
+
+def tossesL : Listing tosses := .repeatCont tossBodyL fun _ => .pure
 
 /-- Fuel 2 is not enough for the three rounds; fuel 3 is, and then the search is exact. -/
 theorem eval_tosses : none ∈ Act.eval 2 (ofVelvetL tossesL) 0 ∧

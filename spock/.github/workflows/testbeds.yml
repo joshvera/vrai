@@ -1,0 +1,610 @@
+# CI for the fork's trunk, `test-generation` (MERGING.md says what runs where).
+#
+# Every push and PR (the quick part, about 15 min wall clock, jobs in parallel):
+#   gate             ci/gate.sh --no-testbed: clippy, tests without solvers or GPU, the
+#                    --cover parity check on small models
+#   workspace-tests  the whole workspace with z3 5.3.3 and cvc5; only ci/known-failures.txt
+#                    may fail (no CUDA here), and a listed test that passes fails too, so
+#                    the list only shrinks
+#   conformance      the conformance testbed's quick tests (its ci/gate.sh) and the
+#                    Paxos mutant table
+#   raft-vote        raft-vote-testbed's tests and mutant table
+#   shrink-goldens   the shrinker's golden pins on ring, inbox and one Paxos mutant: each
+#                    still fails under its mutant, `delete` shrinks its walk to the length
+#                    and signature golden/PROTOCOL/lengths.json records, none below the
+#                    shortest failure in golden/shortest.json
+#   testgen-fuzz     redteam/testgen/graph_fuzz.py seeds 0-299: --cover guards, case files,
+#                    cases check, budgets, rewrites, parity, walk and reach against a
+#                    Python BFS on known-answer graphs (~2 min)
+#   cache-fuzz       redteam/engine/cache_fuzz.py seeds 0-299: cached runs print what
+#                    --no-cache prints, across edits of specs and used files, flags,
+#                    worktrees and a corrupted cache (RFD0002) (~4 min)
+#   rewrite-fuzz     redteam/engine/rewrite_fuzz.py: two meaning-preserving rewrites of each
+#                    corpus model (seeds 0-457, fixed, so a push fails only on what it
+#                    changed; long-rewrite draws fresh ones nightly) keep verdicts, counts,
+#                    goals, cases and IR; its unit tests (~4 min)
+#   verdicts         same verdicts and state counts as b8f68b3 (before the perf work) on
+#                    the 14 bench models and the testbeds' models; every --cover mode with
+#                    packed seen sets off, each mode alone and all together
+#
+# Nightly (scheduled.yml on the default branch dispatches this with long=true) and on
+# manual dispatch with long=true, the long part:
+#   long             conformance testbed: every test, slow tiers included; the Multi-Paxos
+#                    mutant table (~1 h); the lossy refusals table (research output)
+#   long-verdicts    spock_oracle --baseline b8f68b3 on all pairs; --cover writes parity
+#                    on Multi-Paxos small
+#   long-testgen     graph_fuzz.py on 10,000 fresh seeds a night (run N takes seeds
+#                    N*10000 to N*10000+9999), so each night searches new graphs
+#   long-cache-fuzz  cache_fuzz.py on 4,000 fresh seeds a night (run N takes N*4000 on)
+#   long-rewrite     rewrite_fuzz.py, 30 fresh rewrites per corpus model, and the Rust and
+#                    TypeScript of every renamed spec compiled (~45 min)
+#
+# Room for later jobs: the parity matrix (workers 1 vs 4, packed vs plain, symmetry vs
+# plain, budget top-up) once goals have one model, and JSON golden files.
+#
+# Mutant tables: each `cargo xtask mutants` run's summary ("TIER: N of M mutants caught")
+# must equal .github/testbeds/<protocol>.expected. A change in what a tier catches fails
+# the job; update the file in the same commit when the change is intended.
+#
+# No QuePaxa anywhere until its storage and speed improve a lot (Josh, Dec 6).
+name: Testbeds
+
+on:
+  push:
+    branches: [test-generation]
+  pull_request:
+    branches: [test-generation]
+  workflow_dispatch:
+    inputs:
+      long:
+        description: Also run the long jobs (Multi-Paxos mutants, every slow tier)
+        type: boolean
+        default: false
+
+concurrency:
+  group: testbeds-${{ github.ref }}-${{ inputs.long && 'long' || 'quick' }}
+  # A pull request's new push replaces its old run; a push to the trunk runs to the end,
+  # so every trunk commit has a result.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Explicit bash runs every step with -eo pipefail, so a failure piped into tee fails it.
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: never
+  # The verdict baseline: b8f68b3, test-generation before the perf work. The fork's main
+  # already has compiled set folds and packed seen sets, so it can't catch what they change.
+  BASELINE_REF: b8f68b359413164983c49b827f05b132a0475509
+  # The testbeds' commits, pinned so a testbed push can't change this branch's result.
+  # Bump them in the commit that needs a newer testbed.
+  # 9ae3b42 is 34f1f12 with the specs moved to RFD0019's `exists`, and af0021e is 90bc423
+  # with the same move (testbed branches claude/project-thread-2mekg9).
+  TESTBED_REF: 9ae3b42a67733364eb4239e2bb0220d978b0c959
+  RAFT_TESTBED_REF: 0666b53bcb0805251c6e94928ff9968fc2b2b89b
+  # The testbed before that move, in the syntax b8f68b3 reads: the verdicts job runs the
+  # baseline on it and the candidate on TESTBED_REF.
+  TESTBED_BASELINE_REF: 34f1f12e829a02301b44576d90346bf07f320ec7
+  # The shrinker's golden lengths need the testbed's typed shrinker (testbed PR 14).
+  # Fold into TESTBED_REF once that is past it.
+  SHRINK_TESTBED_REF: 9ae3b42a67733364eb4239e2bb0220d978b0c959
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked -p spock-cli
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spock
+          path: target/release/spock
+          retention-days: 7
+
+  baseline:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BASELINE_REF }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: baseline
+      - run: cargo build --release --locked -p spock-cli
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spock-baseline
+          path: target/release/spock
+          retention-days: 7
+
+  gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      # Pinned: clippy -D warnings on whatever `stable` is that day fails on lints newer
+      # than the code (1.100 added chunks_exact_to_as_chunks). 1.97 is what the cloud
+      # containers and the Mac use; bump it with the fixes for the new lints.
+      - uses: dtolnay/rust-toolchain@1.97
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: gate
+      - run: ci/gate.sh --no-testbed
+
+  workspace-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: workspace-tests
+      # z3 5.3.3, the last release before 5.4's regression on array and quantifier queries
+      # (Z3Prover/z3#11154), so the solver tests check full answers; cvc5 for the oracles.
+      - name: Install z3 5.3.3 and cvc5 1.4.2
+        run: |
+          python3 -m venv "$RUNNER_TEMP/solvers"
+          "$RUNNER_TEMP/solvers/bin/pip" install --quiet z3-solver==5.3.3.0
+          curl -fsSL -o "$RUNNER_TEMP/cvc5.zip" \
+            https://github.com/cvc5/cvc5/releases/download/cvc5-1.4.2/cvc5-Linux-x86_64-static.zip
+          unzip -q -j "$RUNNER_TEMP/cvc5.zip" '*/bin/cvc5' -d "$RUNNER_TEMP/solvers/bin"
+          echo "$RUNNER_TEMP/solvers/bin" >> "$GITHUB_PATH"
+      - run: z3 --version && cvc5 --version | head -1
+      - run: ci/test-known.sh out | tee -a "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: workspace-tests
+          path: out/
+          retention-days: 7
+
+  conformance:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: spock
+          sparse-checkout: .github/testbeds
+      - uses: actions/checkout@v4
+        with:
+          repository: joshvera/conformance-testbed
+          ref: ${{ env.TESTBED_REF }}
+          path: testbed
+      - uses: actions/download-artifact@v4
+        with:
+          name: spock
+          path: bin
+      - run: chmod +x bin/spock && echo "SPOCK_BIN=$PWD/bin/spock" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: testbed
+          key: conformance
+      - name: Quick tests (the testbed's ci/gate.sh)
+        working-directory: testbed
+        run: ci/gate.sh 2>&1 | tee test.log
+      - name: Paxos mutant table
+        working-directory: testbed
+        run: |
+          cargo xtask mutants paxos | tee mutants.txt
+          diff -u ../spock/.github/testbeds/paxos.expected <(grep ' mutants caught$' mutants.txt)
+      - if: always() && hashFiles('testbed/mutants.txt') != ''
+        run: cat testbed/mutants.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Report the failure as an annotation
+        if: failure() && hashFiles('testbed/test.log') != ''
+        run: |
+          grep -E "panicked|FAILED|failed|error" -A6 testbed/test.log | tail -60 \
+            | python3 -c "import sys; print('::error title=testbed::' + sys.stdin.read().replace('%','%25').replace('\\r','%0D').replace('\\n','%0A'))"
+
+  raft-vote:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: spock
+          sparse-checkout: .github/testbeds
+      - uses: actions/checkout@v4
+        with:
+          repository: joshvera/raft-vote-testbed
+          ref: ${{ env.RAFT_TESTBED_REF }}
+          path: testbed
+      - uses: actions/download-artifact@v4
+        with:
+          name: spock
+          path: bin
+      - run: chmod +x bin/spock && echo "SPOCK_BIN=$PWD/bin/spock" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: testbed
+      - name: Test
+        working-directory: testbed
+        run: |
+          { cargo test --locked; cargo xtask mutants | tee mutants.txt; } 2>&1 | tee test.log
+      - name: Compare the mutant table
+        run: diff -u spock/.github/testbeds/raft.expected <(grep ' mutants caught$' testbed/mutants.txt)
+      - if: always() && hashFiles('testbed/mutants.txt') != ''
+        run: cat testbed/mutants.txt >> "$GITHUB_STEP_SUMMARY"
+      - if: failure() && hashFiles('testbed/test.log') != ''
+        name: Report the failure as an annotation
+        run: |
+          grep -E "panicked|FAILED|failed|error" -A6 testbed/test.log | tail -60 \
+            | python3 -c "import sys; print('::error title=testbed::' + sys.stdin.read().replace('%','%25').replace('\\r','%0D').replace('\\n','%0A'))"
+
+  shrink-goldens:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: joshvera/conformance-testbed
+          ref: ${{ env.SHRINK_TESTBED_REF }}
+          path: testbed
+      - uses: actions/download-artifact@v4
+        with:
+          name: spock
+          path: bin
+      - run: chmod +x bin/spock && echo "SPOCK_BIN=$PWD/bin/spock" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: testbed
+          key: shrink-goldens
+      - name: Golden shrink lengths and signatures
+        working-directory: testbed
+        run: |
+          {
+          cargo xtask golden check ring
+          cargo xtask golden check inbox
+          cargo xtask golden check paxos promise-on-equal
+          } 2>&1 | tee golden.txt
+      - if: always() && hashFiles('testbed/golden.txt') != ''
+        run: cat testbed/golden.txt >> "$GITHUB_STEP_SUMMARY"
+
+  testgen-fuzz:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: spock
+          path: bin
+      - run: chmod +x bin/spock
+      - name: Known-answer graphs (seeds 0-299)
+        run: |
+          python3 redteam/testgen/graph_fuzz.py 0 300 --jobs 4 --spock bin/spock \
+            --out fuzz --summary | tee fuzz.txt
+      - if: always() && hashFiles('fuzz.txt') != ''
+        run: |
+          { echo '### graph_fuzz.py 0-299'; echo '```'; cat fuzz.txt; echo '```'; } \
+            >> "$GITHUB_STEP_SUMMARY"
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: testgen-fuzz-findings
+          path: fuzz
+          retention-days: 14
+
+  cache-fuzz:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: spock
+          path: bin
+      - run: chmod +x bin/spock
+      - name: The cache never changes an answer (seeds 0-299)
+        run: |
+          python3 redteam/engine/cache_fuzz.py 0 300 --jobs 4 --spock bin/spock \
+            --out cache-fuzz --summary | tee cache-fuzz.txt
+      - if: always() && hashFiles('cache-fuzz.txt') != ''
+        run: |
+          { echo '### cache_fuzz.py 0-299'; echo '```'; tail -50 cache-fuzz.txt; echo '```'; } \
+            >> "$GITHUB_STEP_SUMMARY"
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cache-fuzz-findings
+          path: cache-fuzz
+          retention-days: 14
+
+  rewrite-fuzz:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: spock
+          path: bin
+      - run: chmod +x bin/spock
+      - name: Rewrite library and oracle tests
+        run: SPOCK=bin/spock python3 -m unittest redteam/engine/test_rewrite_fuzz.py
+      - name: Two rewrites of each corpus model
+        run: |
+          python3 redteam/engine/rewrite_fuzz.py 0 458 --offset 0 \
+            --jobs 4 --spock bin/spock --out rewrite | tee rewrite.txt
+      - if: always() && hashFiles('rewrite.txt') != ''
+        run: |
+          { echo '### rewrite_fuzz.py'; echo '```'; tail -30 rewrite.txt; echo '```'; } \
+            >> "$GITHUB_STEP_SUMMARY"
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rewrite-fuzz-findings
+          path: rewrite
+          retention-days: 14
+
+  verdicts:
+    needs: [build, baseline]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: spock
+      - uses: actions/checkout@v4
+        with:
+          repository: joshvera/conformance-testbed
+          ref: ${{ env.TESTBED_REF }}
+          path: testbed
+      # The specs as b8f68b3 reads them (before RFD0018/0019): the baseline checks these.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BASELINE_REF }}
+          path: baseline-src
+      - uses: actions/checkout@v4
+        with:
+          repository: joshvera/conformance-testbed
+          ref: ${{ env.TESTBED_BASELINE_REF }}
+          path: testbed-old
+      - uses: actions/download-artifact@v4
+        with:
+          name: spock
+          path: bin
+      - uses: actions/download-artifact@v4
+        with:
+          name: spock-baseline
+          path: baseline
+      - run: chmod +x bin/spock baseline/spock
+      - name: Same answers as b8f68b3
+        run: |
+          python3 spock/redteam/perf/verdict_diff.py baseline/spock bin/spock \
+            --root spock --workers 1,4 \
+            --newer-than-baseline spock/redteam/perf/newer-than-baseline.txt \
+            --baseline-sub spock/=baseline-src/ testbed/=testbed-old/ \
+            --extra testbed/specs/paxos/paxos.spock:three_acceptors \
+                    testbed/specs/multipaxos/multipaxos.spock:small \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Same answers with packed seen sets off, each --cover mode and all together
+        # This build against itself at SPOCK_PACK=0, so newer --cover modes are covered too.
+        # Multi-Paxos `small` skips writes here (over 5 min per run); the nightly
+        # long-verdicts job covers it.
+        run: |
+          paxos=testbed/specs/paxos/paxos.spock:three_acceptors
+          multipaxos=testbed/specs/multipaxos/multipaxos.spock:small
+          sensor=spock/examples/sensor_trace.spock:hidden_samples
+          for cover in actions guards writes actions,guards,writes; do
+            extra="$paxos $sensor"
+            case "$cover" in *writes*) ;; *) extra="$extra $multipaxos" ;; esac
+            echo "### --cover $cover" >> "$GITHUB_STEP_SUMMARY"
+            python3 spock/redteam/perf/verdict_diff.py bin/spock bin/spock \
+              --root spock --no-bench --workers 1,4 --baseline-env SPOCK_PACK=0 \
+              --cover "$cover" --extra $extra \
+              | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+
+  long:
+    # Nightly via scheduled.yml, or dispatch with long=true.
+    if: github.event_name == 'workflow_dispatch' && inputs.long
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: multipaxos
+            run: |
+              cargo test --locked -p multipaxos-driver
+              cargo xtask mutants multipaxos | tee mutants.txt
+          - name: all-tests
+            # Every testbed test, the slow tiers included.
+            run: cargo test --locked --workspace
+          - name: lossy
+            # Refusals under hidden actions (F0002 Q3): research output, not a table
+            # with an expected file.
+            run: cargo xtask refusals | tee refusals.txt
+    name: long (${{ matrix.name }})
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: spock
+          sparse-checkout: .github/testbeds
+      - uses: actions/checkout@v4
+        with:
+          repository: joshvera/conformance-testbed
+          ref: ${{ env.TESTBED_REF }}
+          path: testbed
+      - uses: actions/download-artifact@v4
+        with:
+          name: spock
+          path: bin
+      - run: chmod +x bin/spock && echo "SPOCK_BIN=$PWD/bin/spock" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: testbed
+          key: long-${{ matrix.name }}
+      - name: Run
+        working-directory: testbed
+        # The newlines matter: a one-line matrix.run inside `{ ... }` would lack its `;`.
+        run: |
+          {
+          ${{ matrix.run }}
+          } 2>&1 | tee test.log
+      - name: Compare the mutant table
+        if: hashFiles('testbed/mutants.txt') != ''
+        run: diff -u spock/.github/testbeds/${{ matrix.name }}.expected <(grep ' mutants caught$' testbed/mutants.txt)
+      - if: always() && hashFiles('testbed/mutants.txt') != ''
+        run: cat testbed/mutants.txt >> "$GITHUB_STEP_SUMMARY"
+      - if: always() && hashFiles('testbed/refusals.txt') != ''
+        run: cat testbed/refusals.txt >> "$GITHUB_STEP_SUMMARY"
+
+  long-verdicts:
+    # Nightly / long=true: every pair in specs/pairs.json against b8f68b3's answers
+    # (spock_oracle --baseline, no TLC needed, about 7 min of checking), and --cover writes
+    # parity on Multi-Paxos `small`.
+    if: github.event_name == 'workflow_dispatch' && inputs.long
+    needs: [build, baseline]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: oracle
+      - run: cargo build --release --locked -p spock_oracle
+      - uses: actions/download-artifact@v4
+        with:
+          name: spock
+          path: bin
+      - uses: actions/download-artifact@v4
+        with:
+          name: spock-baseline
+          path: baseline
+      # The specs as b8f68b3 reads them (before RFD0018/0019): the baseline checks these.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BASELINE_REF }}
+          path: baseline-src
+      - run: chmod +x bin/spock baseline/spock
+      - run: |
+          target/release/spock_oracle --spock bin/spock --baseline baseline/spock \
+            --baseline-root baseline-src | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@v4
+        with:
+          repository: joshvera/conformance-testbed
+          ref: ${{ env.TESTBED_REF }}
+          path: testbed
+      - name: Multi-Paxos --cover writes with packed seen sets off
+        run: |
+          python3 redteam/perf/verdict_diff.py bin/spock bin/spock --no-bench --workers 1,4 \
+            --baseline-env SPOCK_PACK=0 --cover writes \
+            --extra testbed/specs/multipaxos/multipaxos.spock:small | tee -a "$GITHUB_STEP_SUMMARY"
+
+  long-testgen:
+    # Nightly / long=true: 10,000 seeds no earlier night ran.
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.long
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: spock
+          path: bin
+      - run: chmod +x bin/spock
+      - name: Known-answer graphs, 10,000 fresh seeds
+        run: |
+          from=$(( ${{ github.run_number }} * 10000 ))
+          python3 redteam/testgen/graph_fuzz.py "$from" "$(( from + 10000 ))" --jobs 4 \
+            --spock bin/spock --out fuzz --summary | tee fuzz.txt
+      - if: always() && hashFiles('fuzz.txt') != ''
+        run: |
+          { echo '### graph_fuzz.py, 10,000 seeds'; echo '```'; tail -50 fuzz.txt; echo '```'; } \
+            >> "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: long-testgen
+          path: |
+            fuzz.txt
+            fuzz/log.jsonl
+            fuzz/seed-*
+          retention-days: 14
+
+  long-cache-fuzz:
+    # Nightly / long=true: 4,000 seeds no earlier night ran.
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.long
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: spock
+          path: bin
+      - run: chmod +x bin/spock
+      - name: The cache never changes an answer, 4,000 fresh seeds
+        run: |
+          from=$(( ${{ github.run_number }} * 4000 ))
+          python3 redteam/engine/cache_fuzz.py "$from" "$(( from + 4000 ))" --jobs 4 \
+            --spock bin/spock --out cache-fuzz --summary | tee cache-fuzz.txt
+      - if: always() && hashFiles('cache-fuzz.txt') != ''
+        run: |
+          { echo '### cache_fuzz.py, 4,000 seeds'; echo '```'; tail -50 cache-fuzz.txt; echo '```'; } \
+            >> "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: long-cache-fuzz
+          path: |
+            cache-fuzz.txt
+            cache-fuzz/log.jsonl
+            cache-fuzz/seed-*
+          retention-days: 14
+
+  long-rewrite:
+    # Nightly / long=true: 30 rewrites per corpus model no earlier night drew, and the
+    # generated Rust and TypeScript of every renamed spec compiled.
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.long
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: spock
+          path: bin
+      - run: chmod +x bin/spock
+      - run: npm install --global typescript@5
+      - name: 30 rewrites of each corpus model, codegen compiled
+        run: |
+          python3 redteam/engine/rewrite_fuzz.py 0 6870 --offset $(( ${{ github.run_number }} * 6870 )) \
+            --jobs 4 --spock bin/spock --out rewrite --codegen --tsc "$(command -v tsc)" | tee rewrite.txt
+      - if: always() && hashFiles('rewrite.txt') != ''
+        run: |
+          { echo '### rewrite_fuzz.py, 30 per model'; echo '```'; tail -50 rewrite.txt; echo '```'; } \
+            >> "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: long-rewrite
+          path: |
+            rewrite.txt
+            rewrite/log.jsonl
+            rewrite/seeds
+          retention-days: 14
