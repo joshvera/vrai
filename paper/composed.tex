@@ -86,7 +86,7 @@
 \newcommand{\idrel}{\mathrm{Id}}
 \newcommand{\leanid}[1]{\texttt{\small #1}}
 \newcommand{\ub}{\_\allowbreak}
-\newcommand{\placeholder}[1]{\fcolorbox{phred}{phred!6}{\parbox{0.95\linewidth}{\small\color{phred}\textbf{PLACEHOLDER.} #1}}}
+\newcommand{\placeholder}[1]{\par\smallskip\noindent\fcolorbox{phred}{phred!6}{\parbox{0.95\linewidth}{\small\color{phred}\textbf{PLACEHOLDER.} #1}}\par\smallskip}
 \newcommand{\ph}[1]{\fcolorbox{phred}{phred!6}{\small\color{phred}\textbf{[#1]}}}
 
 \begin{document}
@@ -269,7 +269,8 @@ $\Run\;x\;s\;o$ holds when some finite run of $x$ from $s$ ends in outcome $o$; 
 \frac{o \in f\,s}{\Run\;(\kw{step}\,f)\;s\;o}
 \quad
 \frac{\Run\;x\;s\;(\kw{ok}\,a\,s') \quad \Run\;(f\,a)\;s'\;o}{\Run\;(\kw{bind}\,x\,f)\;s\;o}
-\quad
+\]
+\[
 \frac{\Run\;x\;s\;(\kw{err}\,e\,s')}{\Run\;(\kw{bind}\,x\,f)\;s\;(\kw{err}\,e\,s')}
 \quad
 \frac{\Run\;(\kw{bind}\,(k\,a)\,(\kw{again}\,k))\;s\;o}{\Run\;(\kw{loop}\,k\,a)\;s\;o}
@@ -278,7 +279,8 @@ $\Run\;x\;s\;o$ holds when some finite run of $x$ from $s$ ends in outcome $o$; 
 \frac{}{\Halts\;(\kw{step}\,f)\;s}
 \quad
 \frac{\Halts\;x\;s \quad \forall a\,s'.\;\Run\;x\;s\;(\kw{ok}\,a\,s') \Rightarrow \Halts\;(f\,a)\;s'}{\Halts\;(\kw{bind}\,x\,f)\;s}
-\quad
+\]
+\[
 \frac{\Halts\;(\kw{bind}\,(k\,a)\,(\kw{again}\,k))\;s}{\Halts\;(\kw{loop}\,k\,a)\;s}
 \]
 and $\Diverges\;x\;s \triangleq \neg\Halts\;x\;s$.
