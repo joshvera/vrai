@@ -189,7 +189,7 @@ def main (args : List String) : IO UInt32 := do
           else if !bound then "fail (the embedded program is not the given IR)"
           else if w.refused then "fail (constraints or a view)"
           else "fail"
-        IO.println s!"{path}: {verdict}: {name}; symmetric: {F.st.size} representatives, {F.grp.size + 1} renamings, {(F.unfolded w).size} unfolded nodes; load {t1 - t0} ms, check {t2 - t1} ms"
+        IO.println s!"{path}: {verdict}: {name}; symmetric: {F.st.size} representatives, {F.grp.size + 1} renamings, {F.st.size * (F.grp.size + 1)} unfolded nodes; load {t1 - t0} ms, check {t2 - t1} ms"
         unless ok && ir.isSome do failed := failed + 1
         continue
       let l ← load path

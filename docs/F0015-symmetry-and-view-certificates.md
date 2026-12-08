@@ -50,7 +50,7 @@ leads to `(tgt, g π⁻¹)`; instance `I` at `(n, g)` is instance `g⁻¹ • I`
 
 | Mode | Check | Trusts | Cost |
 |---|---|---|---|
-| checked | `ucheck := LiveOracle.check (expand c)`, computed node by node | nothing new | `\|Q\|·\|G\|` unfolded nodes, at least the unreduced state count (stabilisers duplicate); quotient memory and file size |
+| checked | `ucheck := LiveOracle.check (expand c)`, computed node by node | nothing new | `\|Q\|·\|G\|` unfolded nodes, at least the unreduced state count (stabilisers duplicate); quotient file size; quotient memory in the generic check, unreduced in `certifyQ` today (it stores the unfolded states for totality) |
 | fast | `qcheck` | `LiveSym`: renamings are actions, oracle equivariant | quotient time and memory |
 
 The checked mode is not faster than checking an unreduced v2 certificate. Against the
@@ -103,7 +103,10 @@ for the `j`-th successor `u` of node `n`. No `rep`, `seg` or `wit`: `spockcert` 
   and re-canonicalises sets and maps. `World.ofProgramQ` stops refusing symmetry (constraints
   and views stay refused). `certifyQ := !refused && total (unfolded) && ucheck`, where
   `total` is checked at every `g • st n`, so an evaluator error off the representatives is
-  not read as "no successors". `certifyQ_sound` gives refinement of the spec from the
+  not read as "no successors". `Val.rename` is a `partial def`: the kernel sees an opaque
+  function, so `certifyQ_sound` holds for any renaming (`Ren` has no laws), and the
+  compiled code is trusted to be that function. It also rules out `decide` examples of
+  `certifyQ`. `certifyQ_sound` gives refinement of the spec from the
   unfolded graph with no equivariance hypothesis.
 - `spockcert` (`Main.lean` `loadQ`) matches each Lean initial state and successor against
   the file's `inits` and `pis`, then runs `certifyQ`.
@@ -117,10 +120,12 @@ for the `j`-th successor `u` of node `n`. No `rep`, `seg` or `wit`: `spockcert` 
   | german_data two_nodes | 852 | 4 | 3,408 | 1.3 s |
   | braf (not in CI) | 3,316 | 2 | 6,632 | 644 s |
 
-  `ci/cert_sym_mutants.py` checks four wrong voting certificates fail: identity renamings on
-  a node's edges, a dropped node, a dropped renaming, and the group removed (read as
-  version 3). Dropping an initial node's non-identity renamings is not a mutant there,
-  since voting's initial state is fixed by every renaming.
+  `ci/cert_sym_mutants.py` checks eight wrong voting certificates make `spockcert` say
+  `fail` (a crash does not count): identity renamings on a node's edges, a dropped node, a
+  dropped renaming, the group removed (read as version 3), a retargeted edge, a dropped
+  edge, no `inits`, and a renaming no edge uses dropped (the group is no longer closed, so
+  only the unfolding catches it). Dropping an initial node's non-identity renamings is not
+  a mutant there, since voting's initial state is fixed by every renaming.
 - Fairness: the engine refuses a certificate for a symmetric model with fairness ("needs
   the annotated ranking"). None of the five models has `fair` declarations.
 - Ranking (proposal): today's SCC ranker runs per instance. Under a symmetry it must run on the
@@ -167,8 +172,14 @@ Spock IR.
 
 1. Annotated ranking in the engine, and a fair symmetric target (RFD0007 names MCKVsnap).
 2. A negative where totality fails only off the representatives.
-3. Executable `ucheck` with indexed group elements; `--chunk` for version 4. braf's 644 s for
+3. Review rev 3 (Fable 4/5, no forged certificate found): `total` without storing the
+   unfolded states; structural `Val.rename`; refuse fairness before evaluating instances,
+   and only with spec fairness; drop `inits` (the loader can try each renaming); Rust unit
+   tests for `quotient`/`rename`; tests for the symmetry-with-fairness and view refusals;
+   named `Renaming` types; one copy of the `loadQ` header and verdict print; `ncheck` as
+   `qcheck` with identity index maps; examples out of `Sym.lean`.
+4. Executable `ucheck` with indexed group elements; `--chunk` for version 4. braf's 644 s for
    6,632 unfolded nodes shows the cost of the unindexed unfolding; ungated it stays out of CI.
-4. Completeness of the annotated rule.
-5. Relativized `LiveSym` on canonical values; evaluator theorem.
-6. Ghost fields (§5).
+5. Completeness of the annotated rule.
+6. Relativized `LiveSym` on canonical values; evaluator theorem.
+7. Ghost fields (§5).
