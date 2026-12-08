@@ -5,9 +5,10 @@ import Composed.Act
 
 A user effect is a signature `E : Type → Type`, one constructor per operation (`Net.send`,
 `Net.recv`). A program `Prog E σ ε α` has the shape of the step layer's `Act` (atomic steps,
-`bind`, `loop`) plus one constructor, `op`, that performs an operation of `E`. This is Velvet's
+`bind`, `loop`) plus one constructor, `op`, that performs an operation of `E`. It corresponds to Velvet's
 `FreerMonad (EffSum (BaseEff (Act σ ε)) E)` with its `iter` (`Velvet/Core/FreerMonad` at
-ce0dc5c), over the loop core's `Act`.
+ce0dc5c), over the loop core's `Act`; no translation between the two is proved, and `Prog` is
+a syntax tree with a `bind` node, so it is not a lawful monad up to equality as `FreerMonad` is.
 
 An effect has two independent meanings, as in Velvet:
 
@@ -21,21 +22,22 @@ The one obligation that ties them is `Refines h sp` (Velvet's `LawfulEffWP`), an
 proves:
 
 * `soundness`: a partial-correctness property proved against the specification holds under
-  every refining handler; loops use the invariant rule, as Velvet's `iter` does.
+  every refining handler; loops use the invariant rule, as Velvet's `iter` does. `wlp` reads an
+  operation up to consequence, so it is monotone (`wlp_mono`) with no condition on the
+  specification.
 * `wlp_specOf`: a handler-defined specification needs no proof and is exact.
 * `run_handle`: the runs of the handled program are exactly the runs of `RunL`, which logs every
   operation with its result (`Event`, an error result included). A log is what a driver performs
   and a trace records.
 * `refines_specOf_iff`, `runL_mono`: a contract can be another handler; outcome inclusion
   (`Within`) is refinement, and carries to logs.
-* `runL_monoOn`: inclusion checked only at **call sites** (`CallAt`), the mid-action states where
-  operations run, is enough.
-* `runL_ok_covers`: coverage (`Covers`) transfers good runs, so enabledness and deadlock freedom.
-  `Refines` alone is safety only (`stuck_refines`).
+* `runL_ok_covers`, `covers_iff_wpA`: coverage (`Covers`, the angelic obligation) transfers good
+  runs, so enabledness and deadlock freedom. `Refines` alone is safety only (`stuck_refines`).
+* `runL_sim`: a forward simulation `R` between two state types carries logged runs from one
+  handler to another with the same log. This is the driver theorem's core: a driver has its own
+  state, and `Within` compares handlers over one state.
 * `steps_iff`, `steps_mono`: logged behaviours of a labelled family of actions, one log line per
   step, are the reachability of the handled system.
-* `runL_frame`: a program whose own steps keep a quantity, under a handler whose operations keep
-  it, keeps it.
 
 The angelic reading of a handled program is `wpA_handle`, read through logs. The executable
 validator is in `EffectReplay.lean`; handlers over their own state are in `EffectLift.lean`.
@@ -124,10 +126,37 @@ theorem _root_.Composed.Act.wlp_loop_unfold {k : α → Act σ ε (α ⊕ β)} {
 needs an invariant (Velvet's partial `iter` rule). -/
 def wlp (sp : OpSpec E σ ε) : {α : Type} → Prog E σ ε α → (α → σ → Prop) → (ε → σ → Prop) → σ → Prop
   | _, .act x, Q, Er, s => x.wlp Q Er s
-  | _, .op c, Q, Er, s => sp _ c Q Er s
+  | _, .op c, Q, Er, s =>
+      ∃ Q' Er', sp _ c Q' Er' s ∧ (∀ b t, Q' b t → Q b t) ∧ ∀ e t, Er' e t → Er e t
   | _, .bind x f, Q, Er, s => wlp sp x (fun a s' => wlp sp (f a) Q Er s') Er s
   | _, .loop k a, Q, Er, s =>
       ∃ I : _ → σ → Prop, I a s ∧ ∀ a' s', I a' s' → wlp sp (k a') (Act.sumPost I Q) Er s'
+
+/-- The consequence rule, for any specification: `wlp` reads an operation up to consequence, so
+`OpSpec` needs no monotonicity field (Velvet's `wp_trans_monotone`). -/
+theorem wlp_mono (sp : OpSpec E σ ε) : ∀ {α : Type} (x : Prog E σ ε α) {Q Q' : α → σ → Prop}
+    {Er Er' : ε → σ → Prop} {s : σ}, (∀ a t, Q a t → Q' a t) → (∀ e t, Er e t → Er' e t) →
+    wlp sp x Q Er s → wlp sp x Q' Er' s := by
+  intro α x
+  induction x with
+  | act x => intro Q Q' Er Er' s hQ hE h; exact Act.wlp_mono hQ hE h
+  | op c =>
+    rintro Q Q' Er Er' s hQ hE ⟨Q₀, E₀, h, h1, h2⟩
+    exact ⟨Q₀, E₀, h, fun b t hb => hQ b t (h1 b t hb), fun e t he => hE e t (h2 e t he)⟩
+  | bind x f ihx ihf =>
+    intro Q Q' Er Er' s hQ hE h
+    exact ihx (fun a t ha => ihf a hQ hE ha) hE h
+  | loop k a ih =>
+    rintro Q Q' Er Er' s hQ hE ⟨I, hI, hstep⟩
+    refine ⟨I, hI, fun a' s' hI' => ih a' (fun r t hr => ?_) hE (hstep a' s' hI')⟩
+    cases r with
+    | inl a'' => exact hr
+    | inr b => exact hQ b t hr
+
+/-- An operation read by its specification, without weakening. -/
+theorem wlp_op {sp : OpSpec E σ ε} {c : E β} {Q : β → σ → Prop} {Er : ε → σ → Prop} {s : σ}
+    (h : sp β c Q Er s) : wlp sp (.op c) Q Er s :=
+  ⟨Q, Er, h, fun _ _ h => h, fun _ _ h => h⟩
 
 /-- The per-effect obligation (Velvet's `LawfulEffWP`). -/
 def Refines (h : Handler E σ ε) (sp : OpSpec E σ ε) : Prop :=
@@ -141,7 +170,9 @@ theorem soundness {h : Handler E σ ε} {sp : OpSpec E σ ε} (hr : Refines h sp
   intro α x
   induction x with
   | act x => intro Q Er s hw; exact hw
-  | op c => intro Q Er s hw; exact hr _ c Q Er s hw
+  | op c =>
+    rintro Q Er s ⟨Q', Er', hw, h1, h2⟩
+    exact Act.wlp_mono h1 h2 (hr _ c Q' Er' s hw)
   | bind x f ihx ihf =>
     intro Q Er s hw
     simp only [handle, Act.wlp_bind]
@@ -164,7 +195,9 @@ theorem wlp_specOf (h : Handler E σ ε) :
   intro α x
   induction x with
   | act x => intro Q Er s; exact Iff.rfl
-  | op c => intro Q Er s; exact Iff.rfl
+  | op c =>
+    intro Q Er s
+    exact ⟨fun ⟨_, _, hw, h1, h2⟩ => Act.wlp_mono h1 h2 hw, fun hw => wlp_op hw⟩
   | bind x f ihx ihf =>
     intro Q Er s
     simp only [wlp, handle, Act.wlp_bind]
@@ -315,36 +348,6 @@ theorem runL_mono {h₁ h₂ : Handler E σ ε} (hw : Within h₁ h₂) {x : Pro
   | bindErr _ ih => exact .bindErr ih
   | loop _ ih => exact .loop ih
 
-/-- `CallAt h x s t`: some run of `x` from `s` under `h` performs an operation in state `t`. -/
-inductive CallAt (h : Handler E σ ε) : {α : Type} → Prog E σ ε α → σ → σ → Prop where
-  | op {α : Type} {c : E α} {s : σ} : CallAt h (.op c) s s
-  | bindL {α β : Type} {x : Prog E σ ε α} {f : α → Prog E σ ε β} {s t : σ}
-      (hx : CallAt h x s t) : CallAt h (.bind x f) s t
-  | bindR {α β : Type} {x : Prog E σ ε α} {f : α → Prog E σ ε β} {s s' t : σ} {a : α}
-      {tr : List (Event E ε)} (hx : RunL h x s tr (.ok a s')) (hf : CallAt h (f a) s' t) :
-      CallAt h (.bind x f) s t
-  | loop {α β : Type} {k : α → Prog E σ ε (α ⊕ β)} {a : α} {s t : σ}
-      (hl : CallAt h (.bind (k a) (again k)) s t) : CallAt h (.loop k a) s t
-
-/-- Outcome inclusion in states that satisfy `I`. -/
-def WithinOn (I : σ → Prop) (h₁ h₂ : Handler E σ ε) : Prop :=
-  ∀ (β : Type) (c : E β) (s : σ) (o : Out σ ε β), I s → (h₁ β c).Run s o → (h₂ β c).Run s o
-
-/-- **Inclusion at the call sites reached under the specification handler is enough.** The first
-deviation of `h₁` would happen at a call site both reach. Reachable model states are not enough:
-an action can write a state and call an operation in it. -/
-theorem runL_monoOn {I : σ → Prop} {h₁ h₂ : Handler E σ ε} (hw : WithinOn I h₁ h₂)
-    {x : Prog E σ ε α} {s : σ} {tr : List (Event E ε)} {o : Out σ ε α}
-    (hr : RunL h₁ x s tr o) (hc : ∀ t, CallAt h₂ x s t → I t) : RunL h₂ x s tr o := by
-  induction hr with
-  | act hx => exact .act hx
-  | op hx => exact .op (hw _ _ _ _ (hc _ .op) hx)
-  | bindOk _ _ ih₁ ih₂ =>
-    have h₁' := ih₁ fun t ht => hc t (.bindL ht)
-    exact .bindOk h₁' (ih₂ fun t ht => hc t (.bindR h₁' ht))
-  | bindErr _ ih => exact .bindErr (ih fun t ht => hc t (.bindL ht))
-  | loop _ ih => exact .loop (ih fun t ht => hc t (.loop ht))
-
 /-- `h₁` keeps every good outcome of `h₂`. -/
 def Covers (h₁ h₂ : Handler E σ ε) : Prop :=
   ∀ (β : Type) (c : E β) (s : σ) (b : β) (s' : σ),
@@ -370,6 +373,129 @@ theorem toTransition_covers {h₁ h₂ : Handler E σ ε} (hc : Covers h₁ h₂
   rintro ⟨a, ha⟩
   obtain ⟨tr, htr⟩ := (run_handle h₂ x s _).1 ha
   exact ⟨a, (run_handle h₁ x s _).2 ⟨tr, runL_ok_covers hc htr trivial⟩⟩
+
+/-- **`Covers` is the angelic obligation**: what `h₂` can reach, `h₁` can. -/
+theorem covers_iff_wpA (h₁ h₂ : Handler E σ ε) :
+    Covers h₁ h₂ ↔ ∀ (β : Type) (c : E β) (Q : β → σ → Prop) (s : σ),
+      (h₂ β c).wpA Q (fun _ _ => False) s → (h₁ β c).wpA Q (fun _ _ => False) s := by
+  constructor
+  · rintro hc β c Q s ⟨o, ho, hp⟩
+    cases o with
+    | ok b s' => exact ⟨.ok b s', hc β c s b s' ho, hp⟩
+    | err e s' => exact hp.elim
+  · intro hw β c s b s' ho
+    obtain ⟨o, ho', hp⟩ := hw β c (fun b' t => b' = b ∧ t = s') s ⟨_, ho, rfl, rfl⟩
+    cases o with
+    | ok b' t => obtain ⟨rfl, rfl⟩ := hp; exact ho'
+    | err e t => exact hp.elim
+
+theorem wpA_covers {h₁ h₂ : Handler E σ ε} (hc : Covers h₁ h₂) (x : Prog E σ ε α)
+    (Q : α → σ → Prop) (s : σ) :
+    (handle h₂ x).wpA Q (fun _ _ => False) s → (handle h₁ x).wpA Q (fun _ _ => False) s := by
+  rintro ⟨o, ho, hp⟩
+  cases o with
+  | err e t => exact hp.elim
+  | ok a t =>
+    obtain ⟨tr, htr⟩ := (run_handle h₂ x s _).1 ho
+    exact ⟨_, (run_handle h₁ x s _).2 ⟨tr, runL_ok_covers hc htr trivial⟩, hp⟩
+
+/-! ## Simulation across state types -/
+
+section Sim
+
+variable {σ₁ σ₂ : Type}
+
+/-- Related outcomes: the same result, related states. -/
+def ORel (R : σ₁ → σ₂ → Prop) (o₁ : Out σ₁ ε α) (o₂ : Out σ₂ ε α) : Prop :=
+  o₁.toExcept = o₂.toExcept ∧ R o₁.state o₂.state
+
+/-- Forward simulation of step-layer programs. -/
+def ActSim (R : σ₁ → σ₂ → Prop) (x₁ : Act σ₁ ε α) (x₂ : Act σ₂ ε α) : Prop :=
+  ∀ s₁ s₂ o₁, R s₁ s₂ → x₁.Run s₁ o₁ → ∃ o₂, x₂.Run s₂ o₂ ∧ ORel R o₁ o₂
+
+/-- Two programs of the same shape, with the same operations, whose step-layer parts simulate. -/
+inductive PSim (R : σ₁ → σ₂ → Prop) : {α : Type} → Prog E σ₁ ε α → Prog E σ₂ ε α → Prop
+  | act {α : Type} {x₁ : Act σ₁ ε α} {x₂ : Act σ₂ ε α} (h : ActSim R x₁ x₂) :
+      PSim R (.act x₁) (.act x₂)
+  | op {α : Type} (c : E α) : PSim R (.op c) (.op c)
+  | bind {α β : Type} {x₁ : Prog E σ₁ ε α} {x₂ : Prog E σ₂ ε α} {f₁ : α → Prog E σ₁ ε β}
+      {f₂ : α → Prog E σ₂ ε β} (hx : PSim R x₁ x₂) (hf : ∀ a, PSim R (f₁ a) (f₂ a)) :
+      PSim R (.bind x₁ f₁) (.bind x₂ f₂)
+  | loop {α β : Type} {k₁ : α → Prog E σ₁ ε (α ⊕ β)} {k₂ : α → Prog E σ₂ ε (α ⊕ β)}
+      (hk : ∀ a, PSim R (k₁ a) (k₂ a)) (a : α) : PSim R (.loop k₁ a) (.loop k₂ a)
+
+/-- `h₁` (say, a driver's) simulates `h₂` (the model's) through `R`. -/
+def HSim (R : σ₁ → σ₂ → Prop) (h₁ : Handler E σ₁ ε) (h₂ : Handler E σ₂ ε) : Prop :=
+  ∀ (β : Type) (c : E β), ActSim R (h₁ β c) (h₂ β c)
+
+/-- **Simulation carries logged runs**, with the same log. -/
+theorem runL_sim {R : σ₁ → σ₂ → Prop} {h₁ : Handler E σ₁ ε} {h₂ : Handler E σ₂ ε}
+    (hh : HSim R h₁ h₂) {α : Type} {x₁ : Prog E σ₁ ε α} {s₁ : σ₁} {tr : List (Event E ε)}
+    {o₁ : Out σ₁ ε α} (hr : RunL h₁ x₁ s₁ tr o₁) :
+    ∀ (x₂ : Prog E σ₂ ε α) (s₂ : σ₂), PSim R x₁ x₂ → R s₁ s₂ →
+      ∃ o₂, RunL h₂ x₂ s₂ tr o₂ ∧ ORel R o₁ o₂ := by
+  induction hr with
+  | act hx =>
+    intro x₂ s₂ hs hR
+    cases hs with
+    | act h =>
+      obtain ⟨o₂, ho₂, hrel⟩ := h _ _ _ hR hx
+      exact ⟨o₂, .act ho₂, hrel⟩
+  | @op _ c s o hc =>
+    intro x₂ s₂ hs hR
+    cases hs
+    obtain ⟨o₂, ho₂, hrel⟩ := hh _ c _ _ _ hR hc
+    refine ⟨o₂, ?_, hrel⟩
+    rw [hrel.1]
+    exact .op ho₂
+  | bindOk _ _ ih₁ ih₂ =>
+    intro x₂ s₂ hs hR
+    cases hs with
+    | bind hx hf =>
+      obtain ⟨o₂, ho₂, he, hR'⟩ := ih₁ _ _ hx hR
+      cases o₂ with
+      | err _ _ => cases he
+      | ok a₂ t₂ =>
+        cases he
+        obtain ⟨o₃, ho₃, hrel⟩ := ih₂ _ _ (hf _) hR'
+        exact ⟨o₃, .bindOk ho₂ ho₃, hrel⟩
+  | bindErr _ ih =>
+    intro x₂ s₂ hs hR
+    cases hs with
+    | bind hx hf =>
+      obtain ⟨o₂, ho₂, he, hR'⟩ := ih _ _ hx hR
+      cases o₂ with
+      | ok _ _ => cases he
+      | err e₂ t₂ =>
+        cases he
+        exact ⟨.err _ t₂, .bindErr ho₂, rfl, hR'⟩
+  | @loop _ _ k₁ a s tr o _ ih =>
+    intro x₂ s₂ hs hR
+    cases hs with
+    | @loop _ _ _ k₂ hk _ =>
+      have hag : ∀ r, PSim R (again k₁ r) (again k₂ r) := by
+        intro r
+        cases r with
+        | inl a => exact PSim.loop hk a
+        | inr b =>
+          refine PSim.act fun s₁ s₂ o₁ hR ho => ?_
+          rw [Act.run_pure] at ho; subst ho
+          exact ⟨.ok b s₂, Act.run_pure.2 rfl, rfl, hR⟩
+      obtain ⟨o₂, ho₂, hrel⟩ := ih _ _ (PSim.bind (hk _) hag) hR
+      exact ⟨o₂, .loop ho₂, hrel⟩
+
+end Sim
+
+/-- Every program simulates itself through equality; with `HSim Eq`, `runL_sim` is
+`runL_mono`. -/
+theorem psim_refl : ∀ {α : Type} (x : Prog E σ ε α), PSim (E := E) (ε := ε) Eq x x
+  | _, .act _ => .act fun _ _ o₁ hR ho => ⟨o₁, hR ▸ ho, rfl, rfl⟩
+  | _, .op c => .op c
+  | _, .bind x f => .bind (psim_refl x) (fun a => psim_refl (f a))
+  | _, .loop k a => .loop (fun a => psim_refl (k a)) a
+
+theorem hsim_of_within {h₁ h₂ : Handler E σ ε} (hw : Within h₁ h₂) : HSim Eq h₁ h₂ :=
+  fun β c s₁ s₂ o₁ hR ho => by subst hR; exact ⟨o₁, hw β c s₁ o₁ ho, rfl, rfl⟩
 
 /-! ## Logged behaviours of a labelled system -/
 
@@ -418,36 +544,6 @@ theorem steps_mono {Lab : Type} {h₁ h₂ : Handler E σ ε} (hw : Within h₁ 
   | step h₁ _ ih =>
     obtain ⟨a, ha⟩ := h₁
     exact Steps.step ⟨a, runL_mono hw ha⟩ ih
-
-/-! ## Frames for whole programs -/
-
-/-- Every step-layer part of `x` keeps `f`. -/
-def Keeps {ρ : Type} (f : σ → ρ) : {α : Type} → Prog E σ ε α → Prop
-  | _, .act x => ∀ s o, x.Run s o → f o.state = f s
-  | _, .op _ => True
-  | _, .bind x g => Keeps f x ∧ ∀ a, Keeps f (g a)
-  | _, .loop k _ => ∀ a, Keeps f (k a)
-
-/-- **The frame rule for handled programs.** If the program's own steps keep `f` and every
-operation of the handler keeps it, every run keeps it. -/
-theorem runL_frame {ρ : Type} {h : Handler E σ ε} (f : σ → ρ)
-    (hh : ∀ β (c : E β) s o, (h β c).Run s o → f o.state = f s)
-    {x : Prog E σ ε α} {s : σ} {tr : List (Event E ε)} {o : Out σ ε α}
-    (hr : RunL h x s tr o) (hk : Keeps f x) : f o.state = f s := by
-  induction hr with
-  | act hx => exact hk _ _ hx
-  | op hc => exact hh _ _ _ _ hc
-  | bindOk _ _ ih₁ ih₂ =>
-    have h1 := ih₁ hk.1
-    rw [ih₂ (hk.2 _)]
-    exact h1
-  | bindErr _ ih => exact ih hk.1
-  | @loop _ _ k a _ _ _ _ ih =>
-    refine ih ⟨hk a, ?_⟩
-    intro r
-    cases r with
-    | inl a' => exact hk
-    | inr b => intro s o ho; rw [Act.run_pure] at ho; subst ho; rfl
 
 end Prog
 

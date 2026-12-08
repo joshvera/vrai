@@ -1,169 +1,241 @@
 import Composed.EffectReplay
 
 /-!
-# Example: one proof, two network handlers, one replayed log
+# Example: one proof, two networks, a driver theorem, replayed logs
 
-The token-passing system of `Examples/Net.lean`, with the network as a user effect `Net` that
-has a specification (`contract`) and two handlers: `bag`, which delivers any message in flight,
-and `fifo`, which delivers the oldest. Both refine the contract (`bag_refines`,
-`fifo_refines`), so the invariant is proved once, against the contract, and holds under either
-handler (`pass_safe`, `deliver_safe`, `drain_safe`; `drain` is a loop). A driver for a real
-network is a third handler of the same signature; it is checked against the model by its logged
-operations, not by proof: `wire_log` replays a three-line log under `bag`, and a lossy
-network's failed send is accepted as a logged error.
+The token-passing system of `Examples/Net.lean`, with the network as a user effect `Net`. The
+workload (`pass`, `deliver`, `drain`) runs over its own state `St`, which holds only the token;
+the network's messages in flight are the handler's state `List Nat`. The two meet in the world
+`St × List Nat` (`inWorld`, `Handler.at`), so the workload cannot read or write the network: it
+asks with `pending` instead.
+
+* The network has a specification (`contract`) and two handlers: `bag`, which delivers any
+  message in flight, and `fifo`, which delivers the oldest. Both refine the contract, so the
+  invariant is proved once (`pass_inv`, `deliver_inv`, `drain_inv`) and holds under either
+  handler (`pass_safe`, `deliver_safe`, `drain_safe`).
+* `Refines` is safety only. `bag_covers_fifo` and `fifo_not_covers_bag` say which handler keeps
+  the other's behaviours.
+* `fifo_driver`: a FIFO network used as the driver of a model with the bag network writes only
+  logs the bag model accepts (`verdict_accepts`).
+* `wire_log` replays a three-line log under `bag`; a lossy network's failed send is accepted as a
+  logged error, and an unlogged model failure is not a good end.
 -/
 
 namespace Composed.Examples.NetEffect
 
 open Composed.Prog
 
+/-- The workload's state: who holds the token. -/
 structure St where
   tok : Option Nat
-  net : List Nat
   deriving DecidableEq
 
 /-- The network's signature. -/
 inductive Net : Type → Type where
   | send (dst : Nat) : Net Unit
   | recv : Net Nat
+  | pending : Net Bool
 
-/-- The contract: `send` adds its message; `recv` may return any message in flight, and
-removes it. -/
-def contract : OpSpec Net St Unit
-  | _, .send d, Q, _, s => Q () { s with net := s.net ++ [d] }
-  | _, .recv, Q, _, s => ∀ d, d ∈ s.net → Q d { s with net := s.net.erase d }
+/-- The contract, over the messages in flight: `send` adds its message; `recv` may return any
+message in flight, and removes it; `pending` says whether any is in flight. -/
+def contract : OpSpec Net (List Nat) Unit
+  | _, .send d, Q, _, n => Q () (n ++ [d])
+  | _, .recv, Q, _, n => ∀ d, d ∈ n → Q d (n.erase d)
+  | _, .pending, Q, _, n => Q (!n.isEmpty) n
 
 /-- Any message in flight can be delivered. -/
-def bag : Handler Net St Unit
-  | _, .send d => Act.modify fun s => { s with net := s.net ++ [d] }
-  | _, .recv => Act.bind Act.get fun s =>
-      Act.bind (Act.pick (.list s.net)) fun d =>
-      Act.bind (Act.set { s with net := s.net.erase d }) fun _ => Act.pure d
+def bag : Handler Net (List Nat) Unit
+  | _, .send d => Act.modify fun n => n ++ [d]
+  | _, .recv => Act.bind Act.get fun n =>
+      Act.bind (Act.pick (.list n)) fun d =>
+      Act.bind (Act.set (n.erase d)) fun _ => Act.pure d
+  | _, .pending => Act.bind Act.get fun n => Act.pure (!n.isEmpty)
 
 /-- Only the oldest message in flight can be delivered. -/
-def fifo : Handler Net St Unit
-  | _, .send d => Act.modify fun s => { s with net := s.net ++ [d] }
-  | _, .recv => Act.bind Act.get fun s =>
-      match s.net with
+def fifo : Handler Net (List Nat) Unit
+  | _, .send d => Act.modify fun n => n ++ [d]
+  | _, .recv => Act.bind Act.get fun n =>
+      match n with
       | [] => Act.pick (.list [])
-      | d :: rest => Act.bind (Act.set { s with net := rest }) fun _ => Act.pure d
+      | d :: rest => Act.bind (Act.set rest) fun _ => Act.pure d
+  | _, .pending => Act.bind Act.get fun n => Act.pure (!n.isEmpty)
 
 theorem bag_refines : Refines bag contract := by
-  intro β c Q Er s h
+  intro β c Q Er n h
   cases c with
   | send d => simpa only [bag, contract, Act.wlp_modify] using h
   | recv =>
     simp only [bag, Act.wlp_bind, Act.wlp_get, Act.wlp_pick, Dom.mem_list, Act.wlp_set,
       Act.wlp_pure]
     exact h
+  | pending => simpa only [bag, contract, Act.wlp_bind, Act.wlp_get, Act.wlp_pure] using h
 
 theorem fifo_refines : Refines fifo contract := by
-  intro β c Q Er s h
+  intro β c Q Er n h
   cases c with
   | send d => simpa only [fifo, contract, Act.wlp_modify] using h
   | recv =>
-    obtain ⟨tok, net⟩ := s
-    cases net with
+    cases n with
     | nil => simp [fifo]
     | cons d rest =>
       simp only [fifo, Act.wlp_bind, Act.wlp_get, Act.wlp_set, Act.wlp_pure]
       have := h d (List.mem_cons_self ..)
       simpa using this
+  | pending => simpa only [fifo, contract, Act.wlp_bind, Act.wlp_get, Act.wlp_pure] using h
+
+/-! ## The workload -/
 
 /-- Node `i` gives up the token and sends it to the other node. -/
 def pass (i : Nat) : Prog Net St Unit Unit :=
   .bind (.act Act.get) fun s =>
   .bind (.act (Act.assume (s.tok = some i))) fun _ =>
-  .bind (.act (Act.modify fun s => { s with tok := none })) fun _ =>
+  .bind (.act (Act.set ⟨none⟩)) fun _ =>
   .op (.send (1 - i))
 
 /-- A message is delivered, and its destination holds the token. -/
 def deliver : Prog Net St Unit Unit :=
   .bind (.op .recv) fun d =>
-  .act (Act.modify fun s => { s with tok := some d })
+  .act (Act.set ⟨some d⟩)
 
-/-- Deliver until nothing is in flight: a loop. -/
+/-- Deliver until nothing is in flight: a loop that asks the network, not its state. -/
 def drain : Prog Net St Unit Unit :=
   .loop (fun _ =>
-    .bind (.act Act.get) fun s =>
-    if s.net = [] then .act (Act.pure (.inr ()))
-    else .bind deliver fun _ => .act (Act.pure (.inl ()))) ()
+    .bind (.op .pending) fun b =>
+    if b then .bind deliver fun _ => .act (Act.pure (.inl ()))
+    else .act (Act.pure (.inr ()))) ()
+
+/-! ## One proof, any refining network -/
+
+/-- The world: the workload's state and the network's. -/
+abbrev World := St × List Nat
+
+/-- The network, placed in the world. -/
+abbrev net : Lens World (List Nat) := Lens.snd St (List Nat)
 
 /-- Every node named, held or in flight, is node 0 or node 1. -/
-def Inv (s : St) : Prop := (∀ t, s.tok = some t → t < 2) ∧ ∀ d, d ∈ s.net → d < 2
+def Inv (w : World) : Prop := (∀ t, w.1.tok = some t → t < 2) ∧ ∀ d, d ∈ w.2 → d < 2
 
-theorem pass_inv (i : Nat) (s : St) (hs : Inv s) :
-    Prog.wlp contract (pass i) (fun _ => Inv) (fun _ _ => False) s := by
-  obtain ⟨tok, net⟩ := s
-  obtain ⟨_, hn⟩ := hs
-  simp only [pass, Prog.wlp, Act.wlp_get, Act.wlp_assume, Act.wlp_modify, contract, Inv]
+theorem liftAct_fst {α : Type} (x : Act St Unit α) :
+    Act.liftAct ((Lens.fst St (List Nat)).lift Unit) x = Act.zoom (Lens.fst St (List Nat)) x :=
+  rfl
+
+/-- The specification the workload is proved against. -/
+abbrev spec : OpSpec Net World Unit := OpSpec.at net contract
+
+theorem pass_inv (i : Nat) (w : World) (hw : Inv w) :
+    Prog.wlp spec (inWorld (List Nat) (pass i)) (fun _ => Inv) (fun _ _ => False) w := by
+  obtain ⟨⟨tok⟩, n⟩ := w
+  obtain ⟨_, hn⟩ := hw
+  simp only [pass, Prog.lift, liftAct_fst]
+  simp only [Prog.wlp, Act.wlp_zoom, Act.wlp_get, Act.wlp_assume, Act.wlp_set]
+  simp only [Lens.fst]
   intro _
+  refine ⟨_, _, ?_, fun _ _ h => h, fun _ _ h => h⟩
+  simp only [spec, OpSpec.at, contract, Lens.snd, Inv]
   refine ⟨fun t ht => (nomatch ht), fun d hd => ?_⟩
   rcases List.mem_append.1 hd with hd | hd
   · exact hn d hd
   · simp only [List.mem_singleton] at hd; omega
 
-theorem deliver_inv (s : St) (hs : Inv s) :
-    Prog.wlp contract deliver (fun _ => Inv) (fun _ _ => False) s := by
-  obtain ⟨tok, net⟩ := s
-  obtain ⟨_, hn⟩ := hs
-  simp only [deliver, Prog.wlp, contract, Act.wlp_modify, Inv]
+theorem deliver_inv (w : World) (hw : Inv w) :
+    Prog.wlp spec (inWorld (List Nat) deliver) (fun _ => Inv) (fun _ _ => False) w := by
+  obtain ⟨⟨tok⟩, n⟩ := w
+  obtain ⟨_, hn⟩ := hw
+  simp only [deliver, Prog.lift, Prog.wlp]
+  refine ⟨_, _, ?_, fun _ _ h => h, fun _ _ h => h⟩
+  simp only [spec, OpSpec.at, contract, Lens.snd]
   intro d hd
+  simp only [liftAct_fst]
+  simp only [Act.wlp_zoom, Act.wlp_set]
+  simp only [Lens.fst, Inv]
   refine ⟨fun t ht => ?_, fun d' hd' => hn d' (List.mem_of_mem_erase hd')⟩
   cases ht
   exact hn d hd
 
-theorem drain_inv (s : St) (hs : Inv s) :
-    Prog.wlp contract drain (fun _ => Inv) (fun _ _ => False) s := by
-  refine ⟨fun _ => Inv, hs, fun _ s' hI => ?_⟩
-  simp only [Prog.wlp, Act.wlp_get]
+theorem drain_inv (w : World) (hw : Inv w) :
+    Prog.wlp spec (inWorld (List Nat) drain) (fun _ => Inv) (fun _ _ => False) w := by
+  refine ⟨fun _ => Inv, hw, fun _ w' hI => ?_⟩
+  simp only [Prog.lift, Prog.wlp]
+  refine ⟨_, _, ?_, fun _ _ h => h, fun _ _ h => h⟩
+  simp only [spec, OpSpec.at, contract, Lens.snd]
   split
-  · simpa [Prog.wlp, Act.sumPost] using hI
-  · simp only [Prog.wlp, Act.wlp_pure, Act.sumPost]
-    exact deliver_inv s' hI
+  · simp only [Prog.lift, Prog.wlp, liftAct_fst, Act.wlp_zoom, Act.wlp_pure, Act.sumPost]
+    exact deliver_inv _ hI
+  · simp only [Prog.lift, liftAct_fst]
+    simp only [Prog.wlp, Act.wlp_zoom, Act.wlp_pure, Act.sumPost]
+    simpa [Lens.fst] using hI
 
-/-- **One proof, any refining handler.** -/
-theorem pass_safe {h : Handler Net St Unit} (hr : Refines h contract) (i : Nat) :
-    Act.Triple Inv (handle h (pass i)) (fun _ => Inv) (fun _ _ => False) :=
-  fun s hs => soundness hr _ _ _ s (pass_inv i s hs)
+/-- **One proof, any refining network.** -/
+theorem pass_safe {h : Handler Net (List Nat) Unit} (hr : Refines h contract) (i : Nat) :
+    Act.Triple Inv (handle (Handler.at net h) (inWorld (List Nat) (pass i))) (fun _ => Inv)
+      (fun _ _ => False) :=
+  fun w hw => soundness (Handler.refines_at net hr) _ _ _ w (pass_inv i w hw)
 
-theorem deliver_safe {h : Handler Net St Unit} (hr : Refines h contract) :
-    Act.Triple Inv (handle h deliver) (fun _ => Inv) (fun _ _ => False) :=
-  fun s hs => soundness hr _ _ _ s (deliver_inv s hs)
+theorem deliver_safe {h : Handler Net (List Nat) Unit} (hr : Refines h contract) :
+    Act.Triple Inv (handle (Handler.at net h) (inWorld (List Nat) deliver)) (fun _ => Inv)
+      (fun _ _ => False) :=
+  fun w hw => soundness (Handler.refines_at net hr) _ _ _ w (deliver_inv w hw)
 
-theorem drain_safe {h : Handler Net St Unit} (hr : Refines h contract) :
-    Act.Triple Inv (handle h drain) (fun _ => Inv) (fun _ _ => False) :=
-  fun s hs => soundness hr _ _ _ s (drain_inv s hs)
+theorem drain_safe {h : Handler Net (List Nat) Unit} (hr : Refines h contract) :
+    Act.Triple Inv (handle (Handler.at net h) (inWorld (List Nat) drain)) (fun _ => Inv)
+      (fun _ _ => False) :=
+  fun w hw => soundness (Handler.refines_at net hr) _ _ _ w (drain_inv w hw)
 
-example (i : Nat) : Act.Triple Inv (handle bag (pass i)) (fun _ => Inv) (fun _ _ => False) :=
-  pass_safe bag_refines i
-example : Act.Triple Inv (handle fifo drain) (fun _ => Inv) (fun _ _ => False) :=
-  drain_safe fifo_refines
+example (i : Nat) := pass_safe bag_refines i
+example := drain_safe fifo_refines
 
-/-! ## Replaying a wire log -/
+/-! ## Which network keeps which behaviours -/
+
+theorem fifo_within_bag : Within fifo bag := by
+  intro β c n o ho
+  cases c with
+  | send d => exact ho
+  | pending => exact ho
+  | recv =>
+    simp only [fifo, Act.run_get_bind] at ho
+    cases n with
+    | nil => simp [Act.run_pick, Dom.Mem] at ho
+    | cons d rest =>
+      have ho' : o = .ok d rest := by
+        simpa [Act.run_bind, Act.run_set, Act.run_pure] using ho
+      subst ho'
+      simp only [bag, Act.run_get_bind]
+      refine Act.run_pick_bind.2 ⟨d, List.mem_cons_self .., ?_⟩
+      simp [Act.run_bind, Act.run_set, Act.run_pure]
+
+theorem bag_covers_fifo : Covers bag fifo :=
+  fun β c n _ _ ho => fifo_within_bag β c n _ ho
+
+theorem fifo_not_covers_bag : ¬ Covers fifo bag := by
+  intro hc
+  have hb : (bag _ .recv).Run [0, 1] (.ok 1 [0]) := by
+    simp only [bag, Act.run_get_bind]
+    refine Act.run_pick_bind.2 ⟨1, by simp [Dom.Mem], ?_⟩
+    simp [Act.run_bind, Act.run_set, Act.run_pure]
+  have := hc _ .recv _ _ _ hb
+  simp only [fifo, Act.run_get_bind] at this
+  simp [Act.run_bind, Act.run_set, Act.run_pure] at this
+
+/-! ## The driver theorem, instantiated -/
 
 /-- What a network driver writes per operation. -/
 inductive Wire where
   | sent (d : Nat)
   | got (d : Nat)
+  | pending (b : Bool)
   | sendFailed (d : Nat)
   | recvFailed
+  | pendingFailed
   deriving DecidableEq
 
 def wireM : Matcher Net Unit Wire where
   enc := fun
     | ⟨.send d, .ok ()⟩ => .sent d
     | ⟨.recv, .ok d⟩ => .got d
+    | ⟨.pending, .ok b⟩ => .pending b
     | ⟨.send d, .error ()⟩ => .sendFailed d
     | ⟨.recv, .error ()⟩ => .recvFailed
-  test := fun
-    | _, .send d, w, .ok () => w == .sent d
-    | _, .recv, w, .ok d => w == .got d
-    | _, .send d, w, .error () => w == .sendFailed d
-    | _, .recv, w, .error () => w == .recvFailed
-  test_iff := by
-    intro β c w x
-    cases c <;> cases x <;> simp [beq_iff_eq]
+    | ⟨.pending, .error ()⟩ => .pendingFailed
   enc_inj := by
     rintro ⟨c, x⟩ ⟨c', x'⟩ he
     cases c <;> cases c' <;> cases x <;> cases x' <;> simp_all
@@ -178,42 +250,87 @@ def acts : Lab → Prog Net St Unit Unit
   | .pass i => pass i
   | .deliver => deliver
 
+/-- The actions in the world. -/
+abbrev wacts (l : Lab) : Prog Net World Unit Unit := inWorld (List Nat) (acts l)
+
+/-- What a log line may observe: the workload's state (who holds the token). -/
+abbrev view (w : World) : St := w.1
+
+/-- **A FIFO network, used as the driver of the bag model, writes only logs the model accepts.**
+`fifo_within_bag` is the whole obligation; the frame comes from the world. -/
+theorem fifo_driver {w w' : World} {lines : List (Line Lab Wire Unit St)}
+    (hs : Steps (WStep (Handler.at net fifo) wireM wacts view) w lines w') {n : Nat}
+    {ends : List World}
+    (hv : verdict n (Handler.at net bag) wireM wacts view [w] lines = some ends) :
+    w' ∈ ends := by
+  obtain ⟨w₂, hw₂, hR⟩ := verdict_accepts (hsim_world (hsim_of_within fifo_within_bag)) wireM
+    (fun l => psim_world Eq (acts l)) (fun _ _ hR => hR.1) ⟨rfl, rfl⟩ hs hv
+  have : w' = w₂ := Prod.ext hR.1 hR.2
+  subst this
+  exact hw₂
+
+/-! ## Replaying wire logs -/
+
 /-- Node 0 passes, node 1 is delivered the token, node 1 passes. Under `bag` the delivery could
-pick any message in flight; the log names it, so only that branch goes on to the next line. -/
-def log : List (Lab × List Wire) :=
-  [(.pass 0, [.sent 1]), (.deliver, [.got 1]), (.pass 1, [.sent 0])]
+pick any message in flight; the log names it, so only that branch goes on. -/
+def log : List (Line Lab Wire Unit St) :=
+  [⟨.pass 0, [.sent 1], none, none⟩, ⟨.deliver, [.got 1], none, some ⟨some 1⟩⟩,
+   ⟨.pass 1, [.sent 0], none, none⟩]
 
 /-- **The log is a behaviour of the model under `bag`, and it ends only here.** -/
-theorem wire_log (s' : St) :
-    Steps (WStep bag wireM acts) ⟨some 0, []⟩ log s' ↔ s' = ⟨none, [0]⟩ := by
-  have hv : verdict 0 bag wireM acts [⟨some 0, []⟩] log = some [⟨none, [0]⟩] := by
+theorem wire_log (w' : World) :
+    Steps (WStep (Handler.at net bag) wireM wacts view) (⟨some 0⟩, []) log w' ↔
+      w' = (⟨none⟩, [0]) := by
+  have hv : verdict 0 (Handler.at net bag) wireM wacts view [(⟨some 0⟩, [])] log =
+      some [(⟨none⟩, [0])] := by
     decide +kernel
   rw [← List.mem_singleton, verdict_exact hv]
   simp
 
 /-- A log that claims node 0 was delivered is rejected, and the rejection is a verdict. -/
-example : verdict 0 bag wireM acts [⟨some 0, []⟩]
-    [(.pass 0, [.sent 1]), (.deliver, [.got 0])] = some [] := by
+example : verdict 0 (Handler.at net bag) wireM wacts view [(⟨some 0⟩, [])]
+    [⟨.pass 0, [.sent 1], none, none⟩, ⟨.deliver, [.got 0], none, none⟩] = some [] := by
+  decide +kernel
+
+/-- So is a line whose observed state disagrees with the model's. -/
+example : verdict 0 (Handler.at net bag) wireM wacts view [(⟨some 0⟩, [])]
+    [⟨.pass 0, [.sent 1], none, some ⟨some 0⟩⟩] = some [] := by
   decide +kernel
 
 /-- A network that may lose a send by failing it. -/
-def lossy : Handler Net St Unit
+def lossy : Handler Net (List Nat) Unit
   | _, .send d => Act.bind (Act.pick (.list [true, false])) fun ok =>
-      if ok then Act.modify fun s => { s with net := s.net ++ [d] } else Act.fail ()
+      if ok then Act.modify fun n => n ++ [d] else Act.fail ()
   | _, .recv => bag _ .recv
+  | _, .pending => bag _ .pending
 
-/-- A failed send is a logged event: the line is accepted and ends where the error was raised
-(the token already given up, nothing in flight). -/
-example : verdict 0 lossy wireM acts [⟨some 0, []⟩] [(.pass 0, [.sendFailed 1])] =
-    some [⟨none, []⟩] := by
+/-- A failed send is a logged event, and the line says the action failed: accepted, ending where
+the error was raised (the token already given up, nothing in flight). -/
+example : verdict 0 (Handler.at net lossy) wireM wacts view [(⟨some 0⟩, [])]
+    [⟨.pass 0, [.sendFailed 1], some (), none⟩] = some [(⟨none⟩, [])] := by
+  decide +kernel
+
+/-- The same line claiming a good end is rejected. -/
+example : verdict 0 (Handler.at net lossy) wireM wacts view [(⟨some 0⟩, [])]
+    [⟨.pass 0, [.sendFailed 1], none, none⟩] = some [] := by
+  decide +kernel
+
+/-- A model failure that no operation logs is not a good end. -/
+def boom : Prog Net St Unit Unit :=
+  .bind (.act (Act.set ⟨none⟩)) fun _ => .act (Act.fail ())
+
+example : verdict 0 (Handler.at net bag) wireM (fun _ : Unit => inWorld (List Nat) boom) view
+    [(⟨some 0⟩, [])] [⟨(), [], none, none⟩] = some [] := by
   decide +kernel
 
 /-- `drain` is a loop: with too little fuel the verdict is "gave up", not a rejection. -/
-example : verdict 1 bag wireM (fun _ : Unit => drain) [⟨none, [1]⟩] [((), [.got 1])] = none := by
+example : verdict 1 (Handler.at net bag) wireM (fun _ : Unit => inWorld (List Nat) drain) view
+    [(⟨none⟩, [1])] [⟨(), [.pending true, .got 1, .pending false], none, none⟩] = none := by
   decide +kernel
 
-example : verdict 2 bag wireM (fun _ : Unit => drain) [⟨none, [1]⟩] [((), [.got 1])] =
-    some [⟨some 1, []⟩] := by
+example : verdict 2 (Handler.at net bag) wireM (fun _ : Unit => inWorld (List Nat) drain) view
+    [(⟨none⟩, [1])] [⟨(), [.pending true, .got 1, .pending false], none, none⟩] =
+      some [(⟨some 1⟩, [])] := by
   decide +kernel
 
 end Composed.Examples.NetEffect

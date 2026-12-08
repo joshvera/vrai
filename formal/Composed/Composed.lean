@@ -106,10 +106,8 @@ in the package fails the build through its warning.
 #print axioms Composed.Prog.wlp_specOf
 #print axioms Composed.Prog.run_handle
 #print axioms Composed.Prog.refines_specOf_iff
-#print axioms Composed.Prog.runL_monoOn
 #print axioms Composed.Prog.runL_ok_covers
 #print axioms Composed.Prog.steps_iff
-#print axioms Composed.Prog.runL_frame
 #print axioms Composed.Act.run_liftAct
 #print axioms Composed.Act.listed_liftAct
 #print axioms Composed.Act.run_zoom
@@ -125,3 +123,13 @@ in the package fails the build through its warning.
 #print axioms Composed.Prog.live_within_not_enough
 #print axioms Composed.Examples.NetEffect.drain_safe
 #print axioms Composed.Examples.NetEffect.wire_log
+#print axioms Composed.Prog.wlp_mono
+#print axioms Composed.Prog.covers_iff_wpA
+#print axioms Composed.Prog.runL_sim
+#print axioms Composed.Prog.psim_world
+#print axioms Composed.Prog.hsim_world
+#print axioms Composed.Handler.refines_at
+#print axioms Composed.Prog.steps_sim
+#print axioms Composed.Prog.verdict_accepts
+#print axioms Composed.Examples.NetEffect.fifo_driver
+#print axioms Composed.Examples.NetEffect.fifo_not_covers_bag

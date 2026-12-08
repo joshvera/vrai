@@ -11,8 +11,12 @@ its outcome put back.
 Two instances use it:
 
 * a lawful **lens** (`Lens`, `zoom`): a handler written over its own state `τ` runs inside the
-  model's state (`Handler.at`), cannot change anything outside its part (`at_keeps`, with
-  `Prog.runL_frame` for whole programs), and contracts move with it (`within_at`, `covers_at`);
+  model's state (`Handler.at`), and its contracts move with it (`refines_at`, `within_at`,
+  `covers_at`);
+* the **world** `ρ × τ` of a workload over its own state `ρ` and a handler over `τ`
+  (`Prog.lift` with `Lens.fst`, `Handler.at` with `Lens.snd`). The workload cannot read or write
+  the handler's state, by construction, and that is the frame: `psim_world` and `hsim_world`
+  give the simulation the driver theorem needs (`Prog.verdict_accepts`);
 * the **log replay** of `EffectReplay.lean`, whose state carries the log still to be matched.
 -/
 
@@ -285,11 +289,19 @@ theorem run_zoom (L : Lens σ τ) (x : Act τ ε α) (s : σ) (o : Out σ ε α)
     refine ⟨o', ho, ?_⟩
     cases o' <;> simp [Lift.out, Lens.lift, Out.mapState]
 
-/-- A zoomed program changes nothing the lens cannot reach. -/
-theorem zoom_keeps {ρ : Type} (L : Lens σ τ) (f : σ → ρ) (hf : ∀ s t, f (L.set s t) = f s)
-    (x : Act τ ε α) (s : σ) (o : Out σ ε α) (ho : (zoom L x).Run s o) : f o.state = f s := by
-  obtain ⟨o', _, rfl⟩ := (run_zoom L x s o).1 ho
-  cases o' <;> simp [Out.mapState, Out.state, hf]
+/-- The precondition of a zoomed program is the part's, with the rest of the state fixed. -/
+theorem wlp_zoom (L : Lens σ τ) (x : Act τ ε α) (Q : α → σ → Prop) (Er : ε → σ → Prop)
+    (s : σ) :
+    (zoom L x).wlp Q Er s ↔
+      x.wlp (fun a t => Q a (L.set s t)) (fun e t => Er e (L.set s t)) (L.get s) := by
+  constructor
+  · intro h o ho
+    have := h (o.mapState (L.set s)) ((run_zoom L x s _).2 ⟨o, ho, rfl⟩)
+    cases o <;> exact this
+  · intro h o ho
+    obtain ⟨o', ho', rfl⟩ := (run_zoom L x s o).1 ho
+    have := h o' ho'
+    cases o' <;> exact this
 
 end Act
 
@@ -301,12 +313,17 @@ namespace Handler
 
 variable {E : Type → Type} {σ τ ε : Type}
 
-/-- The operations of a handler over its own state keep everything outside its part, so by
-`Prog.runL_frame` so does every program whose own steps do. -/
-theorem at_keeps {ρ : Type} (L : Lens σ τ) (h : Handler E τ ε) (f : σ → ρ)
-    (hf : ∀ s t, f (L.set s t) = f s) :
-    ∀ β (c : E β) s o, ((Handler.at L h) β c).Run s o → f o.state = f s :=
-  fun _ c s o ho => Act.zoom_keeps L f hf (h _ c) s o ho
+/-- A specification over the handler's own state, read in the model's state. -/
+def _root_.Composed.OpSpec.at (L : Lens σ τ) (sp : OpSpec E τ ε) : OpSpec E σ ε :=
+  fun β c Q Er s => sp β c (fun b t => Q b (L.set s t)) (fun e t => Er e (L.set s t)) (L.get s)
+
+/-- Refinement moves from the handler's state to the model's. -/
+theorem refines_at (L : Lens σ τ) {h : Handler E τ ε} {sp : OpSpec E τ ε}
+    (hr : Prog.Refines h sp) : Prog.Refines (Handler.at L h) (OpSpec.at L sp) := by
+  intro β c Q Er s hs
+  show (Act.zoom L (h β c)).wlp Q Er s
+  rw [Act.wlp_zoom]
+  exact hr β c _ _ _ hs
 
 /-- Outcome inclusion moves from the handler's state to the model's. -/
 theorem within_at (L : Lens σ τ) {h₁ h₂ : Handler E τ ε} (hw : Prog.Within h₁ h₂) :
@@ -329,5 +346,70 @@ theorem covers_at (L : Lens σ τ) {h₁ h₂ : Handler E τ ε} (hc : Prog.Cove
   | err e t => simp [Out.mapState] at he
 
 end Handler
+
+/-! ## Worlds: a workload and a handler, each over its own state -/
+
+/-- The first component of a pair. -/
+def Lens.fst (ρ τ : Type) : Lens (ρ × τ) ρ where
+  get := Prod.fst
+  set r s := (s, r.2)
+  get_set _ _ := rfl
+  set_get _ := rfl
+  set_set _ _ _ := rfl
+
+/-- The second component of a pair. -/
+def Lens.snd (ρ τ : Type) : Lens (ρ × τ) τ where
+  get := Prod.snd
+  set r t := (r.1, t)
+  get_set _ _ := rfl
+  set_get _ := rfl
+  set_set _ _ _ := rfl
+
+namespace Prog
+
+variable {E : Type → Type} {ε : Type}
+
+/-- Run every step-layer part of a program through `F`; operations are unchanged. -/
+def lift {ρ' ρ : Type} (F : Lift ρ' ρ ε) : {α : Type} → Prog E ρ ε α → Prog E ρ' ε α
+  | _, .act x => .act (Act.liftAct F x)
+  | _, .op c => .op c
+  | _, .bind x f => .bind (lift F x) (fun a => lift F (f a))
+  | _, .loop k a => .loop (fun a => lift F (k a)) a
+
+/-- A workload over `ρ`, placed in the world `ρ × τ`: it sees only its own part. -/
+abbrev inWorld (τ : Type) {ρ α : Type} (x : Prog E ρ ε α) : Prog E (ρ × τ) ε α :=
+  lift ((Lens.fst ρ τ).lift ε) x
+
+variable {ρ τ₁ τ₂ : Type}
+
+/-- Related worlds: the same workload state, related handler states. -/
+def World (R : τ₁ → τ₂ → Prop) (w₁ : ρ × τ₁) (w₂ : ρ × τ₂) : Prop := w₁.1 = w₂.1 ∧ R w₁.2 w₂.2
+
+/-- **The frame, by construction**: a workload simulates itself across worlds whose handler
+parts are related by any `R`. -/
+theorem psim_world (R : τ₁ → τ₂ → Prop) : ∀ {α : Type} (x : Prog E ρ ε α),
+    PSim (World R) (inWorld τ₁ x) (inWorld τ₂ x)
+  | _, .act x => .act fun w₁ w₂ o₁ hR ho => by
+      obtain ⟨o, ho', rfl⟩ := (Act.run_zoom (Lens.fst ρ τ₁) x w₁ o₁).1 ho
+      refine ⟨o.mapState ((Lens.fst ρ τ₂).set w₂),
+        (Act.run_zoom (Lens.fst ρ τ₂) x w₂ _).2 ⟨o, ?_, rfl⟩, ?_⟩
+      · have : (Lens.fst ρ τ₂).get w₂ = (Lens.fst ρ τ₁).get w₁ := hR.1.symm
+        rw [this]; exact ho'
+      · cases o <;> exact ⟨rfl, rfl, hR.2⟩
+  | _, .op c => .op c
+  | _, .bind x f => .bind (psim_world R x) (fun a => psim_world R (f a))
+  | _, .loop k a => .loop (fun a => psim_world R (k a)) a
+
+/-- Handlers over their own states that simulate each other do so in any world. -/
+theorem hsim_world {R : τ₁ → τ₂ → Prop} {h₁ : Handler E τ₁ ε} {h₂ : Handler E τ₂ ε}
+    (hh : HSim R h₁ h₂) :
+    HSim (World (ρ := ρ) R) (Handler.at (Lens.snd ρ τ₁) h₁) (Handler.at (Lens.snd ρ τ₂) h₂) := by
+  intro β c w₁ w₂ o₁ hR ho
+  obtain ⟨o, ho', rfl⟩ := (Act.run_zoom (Lens.snd ρ τ₁) (h₁ β c) w₁ o₁).1 ho
+  obtain ⟨o₂, ho₂, he, hR'⟩ := hh β c _ _ _ hR.2 ho'
+  refine ⟨o₂.mapState ((Lens.snd ρ τ₂).set w₂), (Act.run_zoom _ _ _ _).2 ⟨o₂, ho₂, rfl⟩, ?_⟩
+  cases o <;> cases o₂ <;> cases he <;> exact ⟨rfl, hR.1, hR'⟩
+
+end Prog
 
 end Composed

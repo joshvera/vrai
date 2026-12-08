@@ -3,26 +3,31 @@ import Composed.EffectLift
 /-!
 # Log-directed replay
 
-Trace validation checks a logged line against the model. Enumerating every logged run of an
-action and filtering by the log explores operation outcomes the log has already ruled out.
-`replay h M x` instead runs `x` on a state that carries the log still to be matched: each
-operation runs its handler, keeps only the outcomes whose result is the next logged event, and
-consumes that event.
+Trace validation checks a logged line against the model. `replay h M x` runs `x` on a state that
+carries the wire log still to be matched: each operation runs its handler, keeps only the
+outcomes whose result is the next logged entry, and consumes it. An operation's own outcomes are
+all computed; the log prunes what continues after it.
 
-* `run_replay`: a replayed run from `(s, L)` is exactly a logged run of `x` whose log is a
+* `run_replay`: a replayed run from `(s, L)` is exactly a logged run of `x` whose encoded log is a
   prefix of `L`, with the rest of `L` left over.
-* `lineEnds` evaluates one line with `Act.eval`; `mem_lineEnds` (sound) and
-  `lineEnds_complete` (complete, for listed handlers and programs) relate it to `LStep`.
-* `checkLines` folds a frontier of states over a multi-line log of labelled lines;
-  `checkLines_sound` and `checkLines_complete` relate it to `Steps (LStep h acts)`.
+* A `Line` names the action, its encoded operations, how it ended (`err`: `none` for a good
+  end, `some e` for an error), and optionally an observation of the state after (RFD0008's
+  `state?`, read through a `view`). `WStep` is what a line means.
+* `verdict` folds a frontier of states over a log of lines with `Act.eval`. It answers `none` if
+  a search gave up (more fuel may help) and is otherwise exact (`verdict_exact`), so an empty
+  answer is a rejection. `checkLines_complete`: with enough fuel and listed handlers every
+  behaviour is found.
+* `verdict_accepts`, **the driver theorem**: a driver whose handler simulates the model's
+  (`HSim`) writes only logs the verdict accepts, from a related state.
 * `countHeads_log` runs the validator on a two-line log in the kernel.
 
-A log is wire data: a list of entries of a type `W : Type` (events themselves live in `Type 1`,
-since an event carries its result type, so they cannot be part of a step-layer state). The
-effect supplies a `Matcher`: how an event is written to the wire (`enc`), and a test that decides
-whether an entry is a given call with a given result. `enc` need not be injective; the theorems
-speak of logs whose encoding is the wire log.
+A log is wire data: a list of entries of a type `W : Type` with decidable equality. Events live
+in `Type 1`, since an event carries its result type, so they cannot be part of a step-layer
+state. The effect supplies an injective encoding `enc : Event E ε → W` (`Matcher`), so a wire
+line determines the events behind it (`wStep_iff`).
 -/
+
+set_option linter.unusedSectionVars false
 
 namespace Composed
 
@@ -30,29 +35,20 @@ namespace Prog
 
 variable {E : Type → Type} {σ ε α β : Type}
 
-/-- How events are written to the wire, and how a wire entry is matched against a call. -/
+/-- How events are written to the wire. -/
 structure Matcher (E : Type → Type) (ε W : Type) where
   enc : Event E ε → W
-  test : (β : Type) → E β → W → Except ε β → Bool
-  test_iff : ∀ β (c : E β) w x, test β c w x = true ↔ w = enc ⟨c, x⟩
   /-- The wire keeps every event apart, so a wire log determines the events behind it. -/
   enc_inj : ∀ ev ev', enc ev = enc ev' → ev = ev'
 
-variable {W : Type}
+variable {W : Type} [DecidableEq W]
 
-/-- Step-layer programs leave the log alone. -/
-def keepL : Lift (σ × List W) σ ε where
-  get := Prod.fst
-  ok r s := (s, r.2)
-  err r _ s := some (s, r.2)
-  get_ok _ _ := rfl
-  ok_ok _ _ _ := rfl
-  ok_get _ := rfl
-  err_ok _ _ := rfl
+/-- Step-layer programs leave the log alone: the first-projection lens. -/
+abbrev keepL : Lift (σ × List W) σ ε := (Lens.fst σ (List W)).lift ε
 
 /-- The head of the log, if it is the call `c` with result `x`; then the rest of the log. -/
 def popIf (M : Matcher E ε W) (c : E β) (x : Except ε β) : List W → Option (List W)
-  | ev :: rest => if M.test β c ev x then some rest else none
+  | w :: rest => if w = M.enc ⟨c, x⟩ then some rest else none
   | [] => none
 
 theorem popIf_eq (M : Matcher E ε W) (c : E β) (x : Except ε β) (L rest : List W) :
@@ -61,12 +57,9 @@ theorem popIf_eq (M : Matcher E ε W) (c : E β) (x : Except ε β) (L rest : Li
   | nil => simp [popIf]
   | cons ev L =>
     simp only [popIf, List.cons.injEq]
-    by_cases ht : M.test β c ev x = true
-    · have he := (M.test_iff β c ev x).1 ht
-      rw [ite_eq_left_iff.mpr (fun h => absurd ht h), Option.some.injEq]
-      exact ⟨fun h => ⟨he, h⟩, fun h => h.2⟩
-    · simp only [ht, Bool.false_eq_true, ite_false, reduceCtorEq, false_iff, not_and]
-      intro he; exact absurd ((M.test_iff β c ev x).2 he) ht
+    by_cases ht : ev = M.enc ⟨c, x⟩
+    · simp [ht]
+    · simp [ht]
 
 /-- During the call `c`, an error ends the call: keep it only if it is the logged result. -/
 def errL (M : Matcher E ε W) (c : E β) : Lift (σ × List W) σ ε where
@@ -136,11 +129,7 @@ theorem toExcept_mapState {σ' : Type} (f : σ → σ') (o : Out σ ε α) :
   cases o <;> rfl
 
 /-- Step-layer parts run on the model's part of the state. -/
-def liftP : {α : Type} → Prog E σ ε α → Prog E (σ × List W) ε α
-  | _, .act x => .act (Act.liftAct keepL x)
-  | _, .op c => .op c
-  | _, .bind x f => .bind (liftP x) (fun a => liftP (f a))
-  | _, .loop k a => .loop (fun a => liftP (k a)) a
+abbrev liftP {α : Type} (x : Prog E σ ε α) : Prog E (σ × List W) ε α := inWorld (List W) x
 
 /-- **Log-directed replay** of `x` under `h`. -/
 def replay (h : Handler E σ ε) (M : Matcher E ε W) (x : Prog E σ ε α) :
@@ -177,10 +166,11 @@ theorem run_keepL (x : Act σ ε α) (r : σ × List W) (o' : Out (σ × List W)
   constructor
   · rintro ⟨o, ho, he⟩
     refine ⟨o, ho, ?_⟩
-    cases o <;> simp [Lift.out, keepL, Out.mapState] at he ⊢ <;> exact he.symm
+    cases o <;> simp [Lift.out, keepL, Lens.lift, Lens.fst, Out.mapState] at he ⊢ <;>
+      exact he.symm
   · rintro ⟨o, ho, rfl⟩
     refine ⟨o, ho, ?_⟩
-    cases o <;> simp [Lift.out, keepL, Out.mapState]
+    cases o <;> simp [Lift.out, keepL, Lens.lift, Lens.fst, Out.mapState]
 
 /-- A replayed run is a logged run. -/
 theorem runL_of_replay {h : Handler E σ ε} {M : Matcher E ε W} {α : Type}
@@ -305,14 +295,41 @@ theorem replay_end (h : Handler E σ ε) (M : Matcher E ε W) (x : Prog E σ ε 
   · rintro ⟨tr, o, rfl, hr, rfl⟩
     exact ⟨tr, [], o, (List.append_nil _).symm, hr, rfl⟩
 
-/-! ## The validator -/
+/-! ## Lines -/
 
-/-- One line of a wire log: action `l` ran from `s`, performed operations whose encoding is `w`,
-and ended in `s'`, well or in a logged error (an error keeps the state it was raised in). The
-line names the action and its operations; the state after is what the model computes. -/
-def WStep {Lab : Type} (h : Handler E σ ε) (M : Matcher E ε W) (acts : Lab → Prog E σ ε α)
-    (s : σ) (line : Lab × List W) (s' : σ) : Prop :=
-  ∃ tr o, line.2 = tr.map M.enc ∧ RunL h (acts line.1) s tr o ∧ o.state = s'
+/-- One line of a wire log: the action, its operations as written to the wire, how it ended
+(`none`: well; `some e`: with error `e`), and optionally what was observed of the state after. -/
+structure Line (Lab W ε Ob : Type) where
+  lab : Lab
+  ops : List W
+  err : Option ε := none
+  obs : Option Ob := none
+
+/-- How an outcome ended. -/
+def _root_.Composed.Out.errOf {σ ε α : Type} (o : Out σ ε α) : Option ε :=
+  match o.toExcept with
+  | .error e => some e
+  | .ok _ => none
+
+theorem errOf_mapState {σ' : Type} (f : σ → σ') (o : Out σ ε α) :
+    (o.mapState f).errOf = o.errOf := by
+  cases o <;> rfl
+
+variable {Lab Ob : Type} [DecidableEq ε] [DecidableEq Ob]
+
+/-- The line's ending and observation agree with an end `e` in state `s'`. -/
+def Line.accepts (view : σ → Ob) (ln : Line Lab W ε Ob) (e : Option ε) (s' : σ) : Bool :=
+  decide (e = ln.err) && match ln.obs with
+    | none => true
+    | some b => decide (view s' = b)
+
+/-- What a line means: action `ln.lab` ran from `s`, performed operations whose encoding is
+`ln.ops`, ended as `ln.err` says in `s'` (an error keeps the state it was raised in), and `s'`
+looks as `ln.obs` says. -/
+def WStep (h : Handler E σ ε) (M : Matcher E ε W) (acts : Lab → Prog E σ ε α) (view : σ → Ob)
+    (s : σ) (ln : Line Lab W ε Ob) (s' : σ) : Prop :=
+  ∃ tr o, ln.ops = tr.map M.enc ∧ RunL h (acts ln.lab) s tr o ∧ o.state = s' ∧
+    ln.accepts view o.errOf s' = true
 
 theorem map_inj.{u, v} {τ : Type u} {τ' : Type v} {f : τ → τ'} (hf : ∀ a b, f a = f b → a = b) :
     ∀ l l' : List τ, l.map f = l'.map f → l = l'
@@ -324,45 +341,62 @@ theorem map_inj.{u, v} {τ : Type u} {τ' : Type v} {f : τ → τ'} (hf : ∀ a
     rw [hf a b h.1, map_inj hf l l' h.2]
 
 /-- Because the encoding is injective, a wire line is exactly its logged run. -/
-theorem wStep_iff {Lab : Type} (h : Handler E σ ε) (M : Matcher E ε W)
-    (acts : Lab → Prog E σ ε α) (s s' : σ) (l : Lab) (tr : List (Event E ε)) :
-    WStep h M acts s (l, tr.map M.enc) s' ↔ ∃ o, RunL h (acts l) s tr o ∧ o.state = s' := by
+theorem wStep_iff (h : Handler E σ ε) (M : Matcher E ε W) (acts : Lab → Prog E σ ε α)
+    (view : σ → Ob) (s s' : σ) (l : Lab) (tr : List (Event E ε)) (e : Option ε)
+    (ob : Option Ob) :
+    WStep h M acts view s ⟨l, tr.map M.enc, e, ob⟩ s' ↔
+      ∃ o, RunL h (acts l) s tr o ∧ o.state = s' ∧ o.errOf = e ∧
+        ∀ b, ob = some b → view s' = b := by
+  have key : ∀ (o : Out σ ε α), (Line.accepts view ⟨l, tr.map M.enc, e, ob⟩ o.errOf s' = true ↔
+      o.errOf = e ∧ ∀ b, ob = some b → view s' = b) := by
+    intro o
+    cases ob <;> simp [Line.accepts]
   constructor
-  · rintro ⟨tr', o, hw, hr, hs⟩
+  · rintro ⟨tr', o, hw, hr, hs, ha⟩
     have : tr = tr' := map_inj M.enc_inj tr tr' hw
     subst this
-    exact ⟨o, hr, hs⟩
-  · rintro ⟨o, hr, hs⟩
-    exact ⟨tr, o, rfl, hr, hs⟩
+    exact ⟨o, hr, hs, (key o).1 ha⟩
+  · rintro ⟨o, hr, hs, ha⟩
+    exact ⟨tr, o, rfl, hr, hs, (key o).2 ha⟩
 
-/-- A line ending well is a step of the handled system (`steps_iff`). -/
-theorem wStep_of_lStep {Lab : Type} (h : Handler E σ ε) (M : Matcher E ε W)
-    (acts : Lab → Prog E σ ε α) {s s' : σ} {l : Lab} {tr : List (Event E ε)}
-    (hl : LStep h acts s (l, tr) s') : WStep h M acts s (l, tr.map M.enc) s' :=
+/-- A step of the handled system is a line that ended well, with no observation. -/
+theorem wStep_of_lStep (h : Handler E σ ε) (M : Matcher E ε W) (acts : Lab → Prog E σ ε α)
+    (view : σ → Ob) {s s' : σ} {l : Lab} {tr : List (Event E ε)}
+    (hl : LStep h acts s (l, tr) s') : WStep h M acts view s ⟨l, tr.map M.enc, none, none⟩ s' :=
   let ⟨_, hr⟩ := hl
-  ⟨tr, _, rfl, hr, rfl⟩
+  ⟨tr, _, rfl, hr, rfl, by simp [Line.accepts, Out.errOf, Out.toExcept]⟩
 
-/-- The model state of a found outcome that consumed the whole log. -/
-def endState : Option (Out (σ × List W) ε α) → Option σ
+/-! ## Checking one line -/
+
+/-- The model state of a found outcome that consumed the whole log and that `acc` accepts. -/
+def endState (acc : Option ε → σ → Bool) : Option (Out (σ × List W) ε α) → Option σ
   | some o => match o.state with
-    | (s', []) => some s'
+    | (s', []) => if acc o.errOf s' then some s' else none
     | _ => none
   | none => none
 
-theorem endState_eq {r : Option (Out (σ × List W) ε α)} {s' : σ} :
-    endState r = some s' ↔ ∃ o, r = some o ∧ o.state = (s', []) := by
+theorem endState_eq {acc : Option ε → σ → Bool} {r : Option (Out (σ × List W) ε α)} {s' : σ} :
+    endState acc r = some s' ↔ ∃ o, r = some o ∧ o.state = (s', []) ∧ acc o.errOf s' = true := by
   match r with
   | none => simp [endState]
   | some o =>
     simp only [endState, Option.some.injEq, exists_eq_left']
     match h : o.state with
-    | (s₁, []) => simp
+    | (s₁, []) =>
+      by_cases ha : acc o.errOf s₁ = true
+      · simp only [ha, ite_true, Option.some.injEq, Prod.mk.injEq, and_true]
+        constructor
+        · rintro rfl; exact ⟨rfl, ha⟩
+        · rintro ⟨rfl, -⟩; rfl
+      · simp only [ha, Bool.false_eq_true, ite_false, reduceCtorEq, Prod.mk.injEq, and_true,
+          false_iff, not_and]
+        rintro rfl; exact ha
     | (s₁, _ :: _) => simp
 
 /-- The states one line can end in, found by `Act.eval` with loop fuel `n`. -/
-def lineEnds (n : Nat) (h : Handler E σ ε) (M : Matcher E ε W) (x : Prog E σ ε α) (s : σ)
-    (w : List W) : List σ :=
-  (Act.eval n (replay h M x) (s, w)).filterMap endState
+def lineEnds (n : Nat) (h : Handler E σ ε) (M : Matcher E ε W) (x : Prog E σ ε α)
+    (acc : Option ε → σ → Bool) (s : σ) (w : List W) : List σ :=
+  (Act.eval n (replay h M x) (s, w)).filterMap (endState acc)
 
 /-- The search for this line gave up somewhere (a loop ran out of fuel, or a choice was over a
 predicate); then an empty `lineEnds` is not a rejection. -/
@@ -370,10 +404,15 @@ def gaveUp (n : Nat) (h : Handler E σ ε) (M : Matcher E ε W) (x : Prog E σ �
     (w : List W) : Bool :=
   (Act.eval n (replay h M x) (s, w)).any Option.isNone
 
-theorem mem_lineEnds {n : Nat} {h : Handler E σ ε} {M : Matcher E ε W} {x : Prog E σ ε α}
-    {s s' : σ} {w : List W} :
-    s' ∈ lineEnds n h M x s w ↔
-      ∃ o', some o' ∈ Act.eval n (replay h M x) (s, w) ∧ o'.state = (s', []) := by
+section OneLine
+
+variable {n : Nat} {h : Handler E σ ε} {M : Matcher E ε W} {x : Prog E σ ε α}
+  {acc : Option ε → σ → Bool} {s s' : σ} {w : List W}
+
+theorem mem_lineEnds :
+    s' ∈ lineEnds n h M x acc s w ↔
+      ∃ o', some o' ∈ Act.eval n (replay h M x) (s, w) ∧ o'.state = (s', []) ∧
+        acc o'.errOf s' = true := by
   simp only [lineEnds, List.mem_filterMap, endState_eq]
   constructor
   · rintro ⟨r, hr, o', rfl, hs⟩
@@ -381,39 +420,41 @@ theorem mem_lineEnds {n : Nat} {h : Handler E σ ε} {M : Matcher E ε W} {x : P
   · rintro ⟨o', ho, hs⟩
     exact ⟨_, ho, o', rfl, hs⟩
 
-theorem lineEnd_of_run {h : Handler E σ ε} {M : Matcher E ε W} {x : Prog E σ ε α} {s s' : σ}
-    {w : List W} {o' : Out (σ × List W) ε α} (hr : (replay h M x).Run (s, w) o')
-    (hs : o'.state = (s', [])) : ∃ tr o, w = tr.map M.enc ∧ RunL h x s tr o ∧ o.state = s' := by
+theorem lineEnd_of_run {o' : Out (σ × List W) ε α} (hr : (replay h M x).Run (s, w) o')
+    (hs : o'.state = (s', [])) (ha : acc o'.errOf s' = true) :
+    ∃ tr o, w = tr.map M.enc ∧ RunL h x s tr o ∧ o.state = s' ∧ acc o.errOf s' = true := by
   obtain ⟨tr, o, hw, hrl, rfl⟩ := (replay_end h M x s w o' (by rw [hs])).1 hr
   rw [state_mapState] at hs
+  rw [errOf_mapState] at ha
   simp only [Prod.mk.injEq] at hs
-  exact ⟨tr, o, hw, hrl, hs.1⟩
+  exact ⟨tr, o, hw, hrl, hs.1, ha⟩
 
 /-- **The line check is sound**: every state it lists ends a logged run of the line. -/
-theorem lineEnds_sound {n : Nat} {h : Handler E σ ε} {M : Matcher E ε W} {x : Prog E σ ε α}
-    {s s' : σ} {w : List W} (hm : s' ∈ lineEnds n h M x s w) :
-    ∃ tr o, w = tr.map M.enc ∧ RunL h x s tr o ∧ o.state = s' := by
-  obtain ⟨o', ho, hs⟩ := mem_lineEnds.1 hm
-  exact lineEnd_of_run (Act.eval_sound ho) hs
+theorem lineEnds_sound (hm : s' ∈ lineEnds n h M x acc s w) :
+    ∃ tr o, w = tr.map M.enc ∧ RunL h x s tr o ∧ o.state = s' ∧ acc o.errOf s' = true := by
+  obtain ⟨o', ho, hs, ha⟩ := mem_lineEnds.1 hm
+  exact lineEnd_of_run (Act.eval_sound ho) hs ha
 
 /-- **The line check is exact** when the search did not give up. -/
-theorem lineEnds_exact {n : Nat} {h : Handler E σ ε} {M : Matcher E ε W} {x : Prog E σ ε α}
-    {s s' : σ} {w : List W} (hg : gaveUp n h M x s w = false) :
-    s' ∈ lineEnds n h M x s w ↔ ∃ tr o, w = tr.map M.enc ∧ RunL h x s tr o ∧ o.state = s' := by
+theorem lineEnds_exact (hg : gaveUp n h M x s w = false) :
+    s' ∈ lineEnds n h M x acc s w ↔
+      ∃ tr o, w = tr.map M.enc ∧ RunL h x s tr o ∧ o.state = s' ∧ acc o.errOf s' = true := by
   refine ⟨lineEnds_sound, ?_⟩
-  rintro ⟨tr, o, rfl, hr, rfl⟩
+  rintro ⟨tr, o, rfl, hr, rfl, ha⟩
   have hn : none ∉ Act.eval n (replay h M x) (s, tr.map M.enc) := by
     intro hn
     have := List.any_eq_false.1 hg none hn
     simp at this
-  refine mem_lineEnds.2 ⟨o.mapState (·, []), (Act.eval_exact hn _).2 ?_, state_mapState _ _⟩
+  refine mem_lineEnds.2 ⟨o.mapState (·, []), (Act.eval_exact hn _).2 ?_, state_mapState _ _,
+    by rw [errOf_mapState]; exact ha⟩
   exact (replay_end h M x s _ _ (by rw [state_mapState])).2 ⟨tr, o, rfl, hr, rfl⟩
 
-theorem lineEnds_mono {n m : Nat} (hnm : n ≤ m) {h : Handler E σ ε} {M : Matcher E ε W}
-    {x : Prog E σ ε α} {s s' : σ} {w : List W} (hm : s' ∈ lineEnds n h M x s w) :
-    s' ∈ lineEnds m h M x s w := by
+theorem lineEnds_mono {m : Nat} (hnm : n ≤ m) (hm : s' ∈ lineEnds n h M x acc s w) :
+    s' ∈ lineEnds m h M x acc s w := by
   obtain ⟨o', ho, hs⟩ := mem_lineEnds.1 hm
   exact mem_lineEnds.2 ⟨o', Act.eval_mono hnm _ _ _ ho, hs⟩
+
+end OneLine
 
 /-- Every step-layer part of the program lists its outcomes. -/
 def Listed : {α : Type} → Prog E σ ε α → Prop
@@ -447,39 +488,54 @@ theorem listed_replay {h : Handler E σ ε} (M : Matcher E ε W)
 /-- **The line check is complete** for listed handlers and programs: every logged run of the
 line is found with enough fuel. -/
 theorem lineEnds_complete {h : Handler E σ ε} (M : Matcher E ε W)
-    (hh : ∀ β (c : E β), (h β c).Listed) {x : Prog E σ ε α} (hx : Listed x) {s : σ}
-    {tr : List (Event E ε)} {o : Out σ ε α} (hr : RunL h x s tr o) :
-    ∃ n, o.state ∈ lineEnds n h M x s (tr.map M.enc) := by
+    (hh : ∀ β (c : E β), (h β c).Listed) {x : Prog E σ ε α} (hx : Listed x)
+    {acc : Option ε → σ → Bool} {s : σ} {tr : List (Event E ε)} {o : Out σ ε α}
+    (hr : RunL h x s tr o) (ha : acc o.errOf o.state = true) :
+    ∃ n, o.state ∈ lineEnds n h M x acc s (tr.map M.enc) := by
   obtain ⟨n, hn⟩ := Act.eval_complete
     ((replay_end h M x s _ (o.mapState (·, [])) (by rw [state_mapState])).2 ⟨tr, o, rfl, hr, rfl⟩)
     (listed_replay M hh hx)
-  exact ⟨n, mem_lineEnds.2 ⟨_, hn, state_mapState _ _⟩⟩
+  exact ⟨n, mem_lineEnds.2 ⟨_, hn, state_mapState _ _, by rw [errOf_mapState]; exact ha⟩⟩
 
-/-- **The trace validator.** The states a wire log of labelled lines can end in, from any state
-of `front`; line `(l, w)` runs action `acts l` and performs operations encoded as `w`. -/
-def checkLines {Lab : Type} (n : Nat) (h : Handler E σ ε) (M : Matcher E ε W)
-    (acts : Lab → Prog E σ ε α) : List σ → List (Lab × List W) → List σ
+/-! ## Checking a log -/
+
+section Log
+
+variable {n : Nat} {h : Handler E σ ε} {M : Matcher E ε W} {acts : Lab → Prog E σ ε α}
+  {view : σ → Ob}
+
+/-- The states a wire log of lines can end in, from any state of `front`. -/
+def checkLines (n : Nat) (h : Handler E σ ε) (M : Matcher E ε W) (acts : Lab → Prog E σ ε α)
+    (view : σ → Ob) : List σ → List (Line Lab W ε Ob) → List σ
   | front, [] => front
-  | front, (l, w) :: lines =>
-    checkLines n h M acts (front.flatMap fun s => lineEnds n h M (acts l) s w) lines
+  | front, ln :: lines =>
+    checkLines n h M acts view
+      (front.flatMap fun s => lineEnds n h M (acts ln.lab) (ln.accepts view) s ln.ops) lines
+
+theorem step_of_lineEnds {ln : Line Lab W ε Ob} {s s' : σ}
+    (hm : s' ∈ lineEnds n h M (acts ln.lab) (ln.accepts view) s ln.ops) :
+    WStep h M acts view s ln s' := by
+  obtain ⟨tr, o, hw, hr, hs, ha⟩ := lineEnds_sound hm
+  subst hs
+  exact ⟨tr, o, hw, hr, rfl, ha⟩
 
 /-- Sound: every state the validator lists ends a logged behaviour from the frontier. -/
-theorem checkLines_sound {Lab : Type} {n : Nat} {h : Handler E σ ε} {M : Matcher E ε W}
-    {acts : Lab → Prog E σ ε α} :
-    ∀ (lines : List (Lab × List W)) (front : List σ) (s' : σ),
-      s' ∈ checkLines n h M acts front lines → ∃ s ∈ front, Steps (WStep h M acts) s lines s'
+theorem checkLines_sound :
+    ∀ (lines : List (Line Lab W ε Ob)) (front : List σ) (s' : σ),
+      s' ∈ checkLines n h M acts view front lines →
+        ∃ s ∈ front, Steps (WStep h M acts view) s lines s'
   | [], front, s', hm => ⟨s', hm, Steps.refl _⟩
-  | (l, w) :: lines, front, s', hm => by
+  | ln :: lines, front, s', hm => by
     obtain ⟨s₁, hs₁, hst⟩ := checkLines_sound lines _ s' hm
     obtain ⟨s, hs, hm₁⟩ := List.mem_flatMap.1 hs₁
-    exact ⟨s, hs, Steps.step (lineEnds_sound hm₁) hst⟩
+    exact ⟨s, hs, Steps.step (step_of_lineEnds hm₁) hst⟩
 
-theorem checkLines_mono {Lab : Type} {n m : Nat} (hnm : n ≤ m) {h : Handler E σ ε}
-    {M : Matcher E ε W} {acts : Lab → Prog E σ ε α} :
-    ∀ (lines : List (Lab × List W)) (front front' : List σ), (∀ s ∈ front, s ∈ front') →
-      ∀ s', s' ∈ checkLines n h M acts front lines → s' ∈ checkLines m h M acts front' lines
+theorem checkLines_mono {m : Nat} (hnm : n ≤ m) :
+    ∀ (lines : List (Line Lab W ε Ob)) (front front' : List σ), (∀ s ∈ front, s ∈ front') →
+      ∀ s', s' ∈ checkLines n h M acts view front lines →
+        s' ∈ checkLines m h M acts view front' lines
   | [], _, _, hf, s', hm => hf s' hm
-  | (l, w) :: lines, front, front', hf, s', hm => by
+  | ln :: lines, front, front', hf, s', hm => by
     refine checkLines_mono hnm lines _ _ ?_ s' hm
     intro s₁ hs₁
     obtain ⟨s, hs, hm₁⟩ := List.mem_flatMap.1 hs₁
@@ -487,71 +543,119 @@ theorem checkLines_mono {Lab : Type} {n m : Nat} (hnm : n ≤ m) {h : Handler E 
 
 /-- Complete, for listed handlers and actions: every logged behaviour is found with enough
 fuel. -/
-theorem checkLines_complete {Lab : Type} {h : Handler E σ ε} (M : Matcher E ε W)
-    (hh : ∀ β (c : E β), (h β c).Listed) {acts : Lab → Prog E σ ε α}
-    (ha : ∀ l, Listed (acts l)) {s s' : σ} {lines : List (Lab × List W)}
-    (hs : Steps (WStep h M acts) s lines s') :
-    ∃ n, ∀ front, s ∈ front → s' ∈ checkLines n h M acts front lines := by
+theorem checkLines_complete (M : Matcher E ε W) (hh : ∀ β (c : E β), (h β c).Listed)
+    (ha : ∀ l, Listed (acts l)) {s s' : σ} {lines : List (Line Lab W ε Ob)}
+    (hs : Steps (WStep h M acts view) s lines s') :
+    ∃ n, ∀ front, s ∈ front → s' ∈ checkLines n h M acts view front lines := by
   induction hs with
   | refl s => exact ⟨0, fun front hf => hf⟩
-  | @step s s₁ s' l ls h₁ _ ih =>
-    obtain ⟨tr, o, hw, ha₁, hs₁⟩ := h₁
-    obtain ⟨n₁, hn₁⟩ := lineEnds_complete M hh (ha l.1) ha₁
-    rw [← hw, hs₁] at hn₁
+  | @step s s₁ s' ln ls h₁ _ ih =>
+    obtain ⟨tr, o, hw, ha₁, hs₁, hacc⟩ := h₁
+    subst hs₁
+    obtain ⟨n₁, hn₁⟩ := lineEnds_complete M hh (ha ln.lab) ha₁ hacc
+    rw [← hw] at hn₁
     obtain ⟨n₂, hn₂⟩ := ih
     refine ⟨max n₁ n₂, fun front hf => ?_⟩
-    have h₂ := hn₂ [s₁] (List.mem_singleton_self _)
-    refine checkLines_mono (Nat.le_max_right n₁ n₂) ls [s₁] _ ?_ s' h₂
+    have h₂ := hn₂ [o.state] (List.mem_singleton_self _)
+    refine checkLines_mono (Nat.le_max_right n₁ n₂) ls [o.state] _ ?_ s' h₂
     intro t ht
     rw [List.mem_singleton] at ht
     subst ht
     exact List.mem_flatMap.2 ⟨s, hf, lineEnds_mono (Nat.le_max_left n₁ n₂) hn₁⟩
 
 /-- No line search gave up, from any state of any frontier. -/
-def exhaustive {Lab : Type} (n : Nat) (h : Handler E σ ε) (M : Matcher E ε W)
-    (acts : Lab → Prog E σ ε α) : List σ → List (Lab × List W) → Bool
+def exhaustive (n : Nat) (h : Handler E σ ε) (M : Matcher E ε W) (acts : Lab → Prog E σ ε α)
+    (view : σ → Ob) : List σ → List (Line Lab W ε Ob) → Bool
   | _, [] => true
-  | front, (l, w) :: lines =>
-    front.all (fun s => !gaveUp n h M (acts l) s w) &&
-      exhaustive n h M acts (front.flatMap fun s => lineEnds n h M (acts l) s w) lines
+  | front, ln :: lines =>
+    front.all (fun s => !gaveUp n h M (acts ln.lab) s ln.ops) &&
+      exhaustive n h M acts view
+        (front.flatMap fun s => lineEnds n h M (acts ln.lab) (ln.accepts view) s ln.ops) lines
 
 /-- **The verdict is exact.** When no search gave up, the validator lists exactly the states
 the logged behaviour can end in: an empty list is a rejection. -/
-theorem checkLines_exact {Lab : Type} {n : Nat} {h : Handler E σ ε} {M : Matcher E ε W}
-    {acts : Lab → Prog E σ ε α} :
-    ∀ (lines : List (Lab × List W)) (front : List σ), exhaustive n h M acts front lines = true →
-      ∀ s', s' ∈ checkLines n h M acts front lines ↔ ∃ s ∈ front, Steps (WStep h M acts) s lines s'
+theorem checkLines_exact :
+    ∀ (lines : List (Line Lab W ε Ob)) (front : List σ),
+      exhaustive n h M acts view front lines = true → ∀ s',
+        s' ∈ checkLines n h M acts view front lines ↔
+          ∃ s ∈ front, Steps (WStep h M acts view) s lines s'
   | [], front, _, s' => by
     constructor
     · intro hm; exact ⟨s', hm, Steps.refl _⟩
     · rintro ⟨s, hs, hst⟩
       cases hst
       exact hs
-  | (l, w) :: lines, front, hx, s' => by
+  | ln :: lines, front, hx, s' => by
     simp only [exhaustive, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true'] at hx
     refine ⟨checkLines_sound _ front s', ?_⟩
     rintro ⟨s, hs, hst⟩
     cases hst with
     | step h₁ h₂ =>
       refine (checkLines_exact lines _ hx.2 s').2 ⟨_, ?_, h₂⟩
-      exact List.mem_flatMap.2 ⟨s, hs, (lineEnds_exact (hx.1 s hs)).2 h₁⟩
+      obtain ⟨tr, o, hw, hr, hs₁, hacc⟩ := h₁
+      subst hs₁
+      exact List.mem_flatMap.2 ⟨s, hs, (lineEnds_exact (hx.1 s hs)).2 ⟨tr, o, hw, hr, rfl, hacc⟩⟩
 
 /-- The validator's answer: `none` if a search gave up (more fuel may help), else the end
-states, exactly (`checkLines_exact`). -/
-def verdict {Lab : Type} (n : Nat) (h : Handler E σ ε) (M : Matcher E ε W)
-    (acts : Lab → Prog E σ ε α) (front : List σ) (lines : List (Lab × List W)) :
-    Option (List σ) :=
-  if exhaustive n h M acts front lines then some (checkLines n h M acts front lines) else none
+states, exactly (`verdict_exact`). -/
+def verdict (n : Nat) (h : Handler E σ ε) (M : Matcher E ε W) (acts : Lab → Prog E σ ε α)
+    (view : σ → Ob) (front : List σ) (lines : List (Line Lab W ε Ob)) : Option (List σ) :=
+  if exhaustive n h M acts view front lines then some (checkLines n h M acts view front lines)
+  else none
 
-theorem verdict_exact {Lab : Type} {n : Nat} {h : Handler E σ ε} {M : Matcher E ε W}
-    {acts : Lab → Prog E σ ε α} {front : List σ} {lines : List (Lab × List W)} {ends : List σ}
-    (hv : verdict n h M acts front lines = some ends) (s' : σ) :
-    s' ∈ ends ↔ ∃ s ∈ front, Steps (WStep h M acts) s lines s' := by
+theorem verdict_exact {front : List σ} {lines : List (Line Lab W ε Ob)} {ends : List σ}
+    (hv : verdict n h M acts view front lines = some ends) (s' : σ) :
+    s' ∈ ends ↔ ∃ s ∈ front, Steps (WStep h M acts view) s lines s' := by
   unfold verdict at hv
   split at hv
   · cases hv
     exact checkLines_exact lines front (by assumption) s'
   · cases hv
+
+end Log
+
+/-! ## The driver theorem -/
+
+section Driver
+
+variable {σ₁ σ₂ : Type}
+
+/-- A driver whose handler simulates the model's, on actions that simulate the model's, with
+views that agree on related states, writes only logs the model explains. -/
+theorem steps_sim {R : σ₁ → σ₂ → Prop} {h₁ : Handler E σ₁ ε} {h₂ : Handler E σ₂ ε}
+    (hh : HSim R h₁ h₂) (M : Matcher E ε W) {acts₁ : Lab → Prog E σ₁ ε α}
+    {acts₂ : Lab → Prog E σ₂ ε α} (ha : ∀ l, PSim R (acts₁ l) (acts₂ l))
+    {view₁ : σ₁ → Ob} {view₂ : σ₂ → Ob} (hv : ∀ s₁ s₂, R s₁ s₂ → view₁ s₁ = view₂ s₂)
+    {s₁ s₁' : σ₁} {lines : List (Line Lab W ε Ob)}
+    (hs : Steps (WStep h₁ M acts₁ view₁) s₁ lines s₁') :
+    ∀ s₂, R s₁ s₂ → ∃ s₂', Steps (WStep h₂ M acts₂ view₂) s₂ lines s₂' ∧ R s₁' s₂' := by
+  induction hs with
+  | refl s => intro s₂ hR; exact ⟨s₂, Steps.refl _, hR⟩
+  | step h₁ _ ih =>
+    intro s₂ hR
+    obtain ⟨tr, o, hw, hr, rfl, hacc⟩ := h₁
+    obtain ⟨o₂, ho₂, he, hR'⟩ := runL_sim hh hr _ _ (ha _) hR
+    obtain ⟨s₂', hst, hR''⟩ := ih _ hR'
+    refine ⟨s₂', Steps.step ⟨tr, o₂, hw, ho₂, rfl, ?_⟩ hst, hR''⟩
+    have he' : o₂.errOf = o.errOf := by unfold Out.errOf; rw [he]
+    have hvw := hv _ _ hR'
+    unfold Line.accepts at hacc ⊢
+    rw [he', ← hvw]
+    exact hacc
+
+/-- **The driver theorem.** When the validator answers, it does not reject a simulating
+driver's log: some end state it lists is related to the driver's. -/
+theorem verdict_accepts {R : σ₁ → σ₂ → Prop} {h₁ : Handler E σ₁ ε} {h₂ : Handler E σ₂ ε}
+    (hh : HSim R h₁ h₂) (M : Matcher E ε W) {acts₁ : Lab → Prog E σ₁ ε α}
+    {acts₂ : Lab → Prog E σ₂ ε α} (ha : ∀ l, PSim R (acts₁ l) (acts₂ l))
+    {view₁ : σ₁ → Ob} {view₂ : σ₂ → Ob} (hv : ∀ s₁ s₂, R s₁ s₂ → view₁ s₁ = view₂ s₂)
+    {s₁ s₁' : σ₁} {s₂ : σ₂} {lines : List (Line Lab W ε Ob)} (hR : R s₁ s₂)
+    (hs : Steps (WStep h₁ M acts₁ view₁) s₁ lines s₁') {n : Nat} {ends : List σ₂}
+    (hver : verdict n h₂ M acts₂ view₂ [s₂] lines = some ends) : ∃ s₂' ∈ ends, R s₁' s₂' := by
+  obtain ⟨s₂', hst, hR'⟩ := steps_sim hh M ha hv hs s₂ hR
+  exact ⟨s₂', (verdict_exact hver s₂').2 ⟨s₂, List.mem_singleton_self _, hst⟩, hR'⟩
+
+end Driver
 
 /-! ## A validator run, end to end -/
 
@@ -564,15 +668,6 @@ def coinM : Matcher Coin Empty Bool where
   enc := fun
     | ⟨.flip, .ok b⟩ => b
     | ⟨.flip, .error e⟩ => e.elim
-  test := fun
-    | _, .flip, w, .ok b => w == b
-    | _, .flip, _, .error e => e.elim
-  test_iff := by
-    intro β c w x
-    cases c
-    cases x with
-    | ok b => simp only [beq_iff_eq]
-    | error e => exact e.elim
   enc_inj := by
     rintro ⟨c, x⟩ ⟨c', x'⟩ he
     cases c; cases c'
@@ -593,21 +688,33 @@ def fairCoin : Handler Coin Nat Empty := fun
 /-- The action of every line is `countHeads`. -/
 def countActs : Unit → Prog Coin Nat Empty Unit := fun _ => countHeads
 
+/-- A line that flipped `b` and ended well, with no observation. -/
+abbrev flipped (b : Bool) : Line Unit Bool Empty Unit := ⟨(), [b], none, none⟩
+
 /-- The validator accepts a two-line log and computes its end state... -/
-example : checkLines 0 fairCoin coinM countActs [0] [((), [true]), ((), [false])] = [1] := by
+example : verdict 0 fairCoin coinM countActs (fun _ => ()) [0] [flipped true, flipped false] =
+    some [1] := by
   decide +kernel
 
 /-- ...and rejects a line that performs no flip, or two. -/
-example : checkLines 0 fairCoin coinM countActs [0] [((), [])] = [] := by
+example : verdict 0 fairCoin coinM countActs (fun _ => ()) [0] [⟨(), [], none, none⟩] =
+    some [] := by
   decide +kernel
 
-example : checkLines 0 fairCoin coinM countActs [0] [((), [true, true])] = [] := by
+example : verdict 0 fairCoin coinM countActs (fun _ => ()) [0] [⟨(), [true, true], none, none⟩] =
+    some [] := by
+  decide +kernel
+
+/-- An observation prunes: counting the state as `0` after heads is rejected. -/
+example : verdict 0 fairCoin coinM countActs id [0] [⟨(), [true], none, some 0⟩] = some [] := by
   decide +kernel
 
 /-- The verdict is exact, so `1` is the only state the logged behaviour reaches. -/
 theorem countHeads_log (s' : Nat) :
-    Steps (WStep fairCoin coinM countActs) 0 [((), [true]), ((), [false])] s' ↔ s' = 1 := by
-  have hv : verdict 0 fairCoin coinM countActs [0] [((), [true]), ((), [false])] = some [1] := by
+    Steps (WStep fairCoin coinM countActs (fun _ => ())) 0 [flipped true, flipped false] s' ↔
+      s' = 1 := by
+  have hv : verdict 0 fairCoin coinM countActs (fun _ => ()) [0] [flipped true, flipped false] =
+      some [1] := by
     decide +kernel
   rw [← List.mem_singleton, verdict_exact hv]
   simp
