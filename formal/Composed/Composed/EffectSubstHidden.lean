@@ -11,7 +11,8 @@ asynchronous `fsync`) whose steps fall between the workload's actions and leave 
 state `ρ` unchanged. `M.hspec h I H` is the bound model with those steps, a Leslie `Spec` over the
 world `ρ × τ`; its behaviours (`HBehavior`) are Leslie's `safety_stutter`, so a driver may also
 idle. With no hidden steps they are the behaviours of `M.toSpec h I` (`hbehavior_none`,
-`hfair_none`): the lockstep case is the case `H := fun _ _ => False`.
+`hfair_none`), so the lockstep case is covered with `H := fun _ _ => False`, with a weaker
+conclusion: the match here is up to stuttering, in `EffectSubst.lean` index by index.
 
 * `hidden_subst`, **safety up to stuttering**. If `h₁` simulates `h₂` on operations (`HSim`) and
   every hidden step of `h₁` is matched by zero or more hidden steps of `h₂` (`HiddenSim` of
@@ -26,60 +27,55 @@ idle. With no hidden steps they are the behaviours of `M.toSpec h I` (`hbehavior
   the view follows; hidden steps and other labels may come between. `SServed` is the strong
   form. With `Q` the enabledness of `⟨l⟩_v` they are `WF_v(l)` and `SF_v(l)` of the driver-bound
   behaviour (`served_enabled_iff`, `sserved_enabled_iff`).
-* `hidden_served_subst`, **fair substitution**. With `HSim`, hidden steps matched by at most one
-  hidden step of the model (`HiddenSim1`), fair labels among the model's, views that agree on
-  related worlds, and `ReflectsInto` (where the model can take `l`, `Q l` holds of the related
-  driver worlds), a behaviour of `M[h₁]` that serves its fair labels has a behaviour of `M[h₂]`
-  with the same workload states up to stuttering that satisfies `WF_v(l)` and `SF_v(l)` (by
-  `FairObsSim.refines`, over a fair schedule as in `fair_subst`). `hidden_fair_subst` is the
-  instance with `Q` enabledness: the driver's own `WF`/`SF` of its labels plus `Reflects`, the
-  hypotheses of `fair_subst`. The weakest instance is `Q := ModelCan` (the model can take `l`
-  from a related world), which needs no reflection and follows from every other
-  (`Served.modelCan`). `hidden_fair_subst_model` is the instance for a model without
-  hidden steps, which lands in `M.Fair` of `M.toSpec`. `hidden_obs_subst` transfers
+* `hidden_served_substH`, **fair substitution**. With `HSim`, `HiddenSim` (a hidden step of the
+  driver matched by zero or more of the model's), fair labels among the model's, views that
+  agree on related worlds, and `ReflectsIntoH` (where the model can take `l` after hidden steps
+  of its own from a related world, `Q l` holds of the driver's world), a behaviour of `M[h₁]`
+  that serves its fair labels has a behaviour of `M[h₂]` with the same workload states up to
+  stuttering that satisfies `WF_v(l)` and `SF_v(l)` (by `FairObsSim.refines`, over a fair
+  schedule as in `fair_subst`). The weakest `Q` is `ModelCanH`, which needs no reflection
+  (`hidden_modelCanH_subst`, `Served.modelCanH`). `hidden_obs_served_subst` transfers
   stutter-invariant properties of the fair behaviours.
+* `hidden_served_subst`, the same for `HiddenSim1` (matched by at most one hidden step of the
+  model), where reflection is asked at related worlds only (`ReflectsInto`, implied by
+  `ReflectsIntoH`). Its weakest `Q` is `ModelCan` (`hidden_modelCan_subst`, `Served.modelCan`).
+  `hidden_fair_subst` is the instance with `Q` enabledness: the driver's own `WF`/`SF` of its
+  labels plus `Reflects`, the hypotheses of `fair_subst`. `hidden_fair_subst_model` is that
+  instance for a model without hidden steps, which lands in `M.Fair` of `M.toSpec`;
+  `hidden_obs_subst` its transfer of stutter-invariant properties. Both theorems are instances
+  of `hidden_served_subst_seg`.
 * Nothing is asked of the hidden steps themselves. They need not terminate
   (`hidden_fair_not_needs_terminates`), and no fairness of `H₁` is assumed. Termination of hidden
-  steps (`HiddenTerminates`) is neither needed nor enough: for a behaviour that does not idle it
-  gives infinitely many workload steps (`workload_of_terminates`), not a step of each fair label,
-  and an idling driver starves the workload with no hidden step at all
-  (`hidden_terminates_not_enough`).
+  steps (`HiddenTerminates`) is neither needed nor enough. For a behaviour that does not idle it
+  gives infinitely many workload steps (`workload_of_terminates`), not a step of each fair label:
+  `hidden_terminates_not_enough` is a two-label model without hidden steps and a behaviour in
+  which every step is a workload step, one label is enabled throughout and never taken, and no
+  fair behaviour matches. An idling driver starves the workload with no hidden step at all
+  (`idle_starves`).
 * `hidden_fair_needs_served`: `Served` cannot be dropped. A driver that retransmits forever
-  satisfies every other hypothesis, in a behaviour that never idles, and no fair behaviour of the
-  model shows its workload states. `hidden_fair_needs_reflect`: fairness of the driver's labels
-  does not give `Served` when a hidden step enables the label. A driver whose `go` waits for a
-  hidden flush idles before the flush; its `WF(go)` holds because `go` is never enabled,
-  `Reflects` fails, and no fair behaviour of the model matches.
+  satisfies every other hypothesis, in a behaviour that never idles and is not `WF(go)`, and no
+  fair behaviour of the model shows its workload states.
+* The driver's own `WF` is not `Served` when a hidden step enables the label. For a driver whose
+  `go` waits for a hidden flush, `Reflects` fails. `hidden_fair_needs_reflect`: the behaviour
+  that idles before the flush has `WF(go)`, because `go` is never enabled, is not `Served`
+  relative to `ModelCan`, and no fair behaviour of the model matches (the flush is not taken, so
+  this is `fair_subst_needs_reflect` for a handler blocked until a hidden step). `flushGo_fair`:
+  the behaviour that flushes and then takes `go` is `Served` relative to `ModelCan`, and a fair
+  behaviour of the model matches it by `hidden_modelCan_subst`, without `Reflects`.
 
-Scope. Fairness is proved for `HiddenSim1` only: `FairObsSim` asks for enabledness at every model
-state inside a matched segment, and a segment of several hidden steps of the model has states
-related to no driver state. Hidden steps do not change `ρ`; a background step the workload
-observes is an action of the model, not a hidden step. The match of fair behaviours is one way
-(driver to model); the converse, and a lockstep match under hidden steps, are not claimed.
-Failures and divergence are as in `EffectSubst.lean`: `HSim` matches good outcomes only.
+Scope. Fairness with several model steps per hidden step asks for `ReflectsIntoH`, not
+`ReflectsInto`: `FairObsSim` asks for enabledness at every model state inside a matched segment,
+and those states are related to no driver state, only reached by hidden steps from one that is.
+`hidden_fair_subst` (the driver's own `WF`/`SF` with `Reflects`) is stated for `HiddenSim1`
+only. Hidden steps do not change `ρ`; a background step the workload observes is an action of
+the model, not a hidden step. The match of fair behaviours is one way (driver to model); the
+converse, and a lockstep match under hidden steps, are not claimed. Failures and divergence are
+as in `EffectSubst.lean`: `HSim` matches good outcomes only.
 -/
 
 namespace Composed
 
 open TypedTLA
-
-namespace Leslie
-
-/-- A one-step segment with the fairness obligations of `FairObsSim.step_seg`: the step is an
-`A i` step for the indices in `P`, and enabledness at its start gives `Q i`. -/
-theorem Seg.single_fair {τ O ι : Type} {next : action τ} {obs : τ → O} {A : ι → action τ}
-    {P Q : ι → Prop} {a a' : τ} (hstep : next a a' ∨ a = a') (hA : ∀ i, P i → A i a a')
-    (hQ : ∀ i, enabled (A i) a → Q i) :
-    ∃ m g, Seg next obs a a' m g ∧ (∀ i, P i → ∃ j, j < m ∧ A i (g j) (g (j + 1))) ∧
-      ∀ i j, j < m → enabled (A i) (g j) →
-        Q i ∨ ∃ j', j ≤ j' ∧ j' < m ∧ A i (g j') (g (j' + 1)) := by
-  refine ⟨1, _, Seg.single hstep, fun i hp => ⟨0, Nat.one_pos, by simpa using hA i hp⟩,
-    fun i j hj hen => Or.inl (hQ i ?_)⟩
-  have : j = 0 := by omega
-  subst this
-  simpa using hen
-
-end Leslie
 
 namespace EModel
 
@@ -213,10 +209,6 @@ theorem hidden_obs_subst_safety {R : τ₁ → τ₂ → Prop} {h₁ : Handler E
 
 /-! ## Fairness -/
 
-theorem enabled_angle {X V : Type} (v : X → V) (A : X → X → Prop) (s : X) :
-    Enabled (Lentil.angle v A) s ↔ Leslie.enabled (Lentil.angle v A) s :=
-  ⟨fun ⟨s', h, _⟩ => ⟨s', h⟩, fun ⟨s', h⟩ => ⟨s', h, fun e => h.2 (congrArg v e)⟩⟩
-
 /-- **Non-starvation of label `l`**, relative to a predicate `Q` of the driver's worlds: if `Q`
 holds from some point on, a step of `l` that changes `v` follows. Hidden steps and steps of other
 labels may come between. With `Q` the enabledness of `⟨l⟩_v` it is `WF_v(l)`
@@ -297,21 +289,64 @@ theorem SServed.modelCan {V : Type} {M : EModel E ρ ε Lab} {R : τ₁ → τ�
     (hs : M.SServed h₁ v₁ Q l b) : M.SServed h₁ v₁ (M.ModelCan R h₂ v₂ l) l b :=
   hs.mono fun _ ⟨w₂, hR, hen⟩ => hr _ w₂ hR hen
 
-/-- **Fair substitution with hidden steps, from non-starvation.** Let `h₁` simulate `h₂` on
-operations and each hidden step of `h₁` be matched by at most one of `h₂` (`HiddenSim1`). If a
-behaviour of `M[h₁]` serves the labels in `wf` (`Served`) and `sf` (`SServed`) relative to
-predicates `Q l` that the model's enabledness reflects into (`ReflectsInto`), some behaviour of
-`M[h₂]` with the same workload states up to stuttering is weakly fair for `wf` and strongly
-fair for `sf`. Nothing is asked of the hidden steps of `h₁`: they may be enabled forever, run
-forever, and enable or disable labels. -/
-theorem hidden_served_subst {V : Type} {R : τ₁ → τ₂ → Prop} {h₁ : Handler E τ₁ ε}
+/-- Reflection through the model's hidden steps: wherever `M[h₂]` can take `l` after some hidden
+steps `H₂` from a world related to `w₁`, `Q` holds of `w₁`. It is what a driver whose hidden step
+stands for several of the model's owes: the model states inside the matched run are related to
+no driver world. With no hidden steps taken it is `ReflectsInto`. -/
+def ReflectsIntoH {V : Type} (M : EModel E ρ ε Lab) (R : τ₁ → τ₂ → Prop) (h₂ : Handler E τ₂ ε)
+    (H₂ : τ₂ → τ₂ → Prop) (v₂ : ρ × τ₂ → V) (Q : ρ × τ₁ → Prop) (l : Lab) : Prop :=
+  ∀ w₁ w₂ t, Prog.World R w₁ w₂ → Prog.Reach H₂ w₂.2 t →
+    Enabled (Lentil.angle v₂ (M.step h₂ l)) (w₂.1, t) → Q w₁
+
+theorem ReflectsIntoH.reflectsInto {V : Type} {M : EModel E ρ ε Lab} {R : τ₁ → τ₂ → Prop}
+    {h₂ : Handler E τ₂ ε} {H₂ : τ₂ → τ₂ → Prop} {v₂ : ρ × τ₂ → V} {Q : ρ × τ₁ → Prop} {l : Lab}
+    (hr : M.ReflectsIntoH R h₂ H₂ v₂ Q l) : M.ReflectsInto R h₂ v₂ Q l :=
+  fun w₁ w₂ hR hen => hr w₁ w₂ w₂.2 hR (.refl _) hen
+
+/-- The model can take `l` after some hidden steps from some world related to `w₁`: the weakest
+predicate that the model's enabledness reflects into through hidden steps. -/
+def ModelCanH {V : Type} (M : EModel E ρ ε Lab) (R : τ₁ → τ₂ → Prop) (h₂ : Handler E τ₂ ε)
+    (H₂ : τ₂ → τ₂ → Prop) (v₂ : ρ × τ₂ → V) (l : Lab) (w₁ : ρ × τ₁) : Prop :=
+  ∃ w₂ t, Prog.World R w₁ w₂ ∧ Prog.Reach H₂ w₂.2 t ∧
+    Enabled (Lentil.angle v₂ (M.step h₂ l)) (w₂.1, t)
+
+theorem reflectsIntoH_modelCanH {V : Type} (M : EModel E ρ ε Lab) (R : τ₁ → τ₂ → Prop)
+    (h₂ : Handler E τ₂ ε) (H₂ : τ₂ → τ₂ → Prop) (v₂ : ρ × τ₂ → V) (l : Lab) :
+    M.ReflectsIntoH R h₂ H₂ v₂ (M.ModelCanH R h₂ H₂ v₂ l) l :=
+  fun _ w₂ t hR hreach hen => ⟨w₂, t, hR, hreach, hen⟩
+
+/-- `Served` relative to any `Q` reflected through hidden steps gives `Served` relative to
+`ModelCanH`. -/
+theorem Served.modelCanH {V : Type} {M : EModel E ρ ε Lab} {R : τ₁ → τ₂ → Prop}
+    {h₁ : Handler E τ₁ ε} {h₂ : Handler E τ₂ ε} {H₂ : τ₂ → τ₂ → Prop} {v₁ : ρ × τ₁ → V}
+    {v₂ : ρ × τ₂ → V} {Q : ρ × τ₁ → Prop} {l : Lab} {b : Behavior (ρ × τ₁)}
+    (hr : M.ReflectsIntoH R h₂ H₂ v₂ Q l) (hs : M.Served h₁ v₁ Q l b) :
+    M.Served h₁ v₁ (M.ModelCanH R h₂ H₂ v₂ l) l b :=
+  hs.mono fun _ ⟨w₂, t, hR, hreach, hen⟩ => hr _ w₂ t hR hreach hen
+
+theorem SServed.modelCanH {V : Type} {M : EModel E ρ ε Lab} {R : τ₁ → τ₂ → Prop}
+    {h₁ : Handler E τ₁ ε} {h₂ : Handler E τ₂ ε} {H₂ : τ₂ → τ₂ → Prop} {v₁ : ρ × τ₁ → V}
+    {v₂ : ρ × τ₂ → V} {Q : ρ × τ₁ → Prop} {l : Lab} {b : Behavior (ρ × τ₁)}
+    (hr : M.ReflectsIntoH R h₂ H₂ v₂ Q l) (hs : M.SServed h₁ v₁ Q l b) :
+    M.SServed h₁ v₁ (M.ModelCanH R h₂ H₂ v₂ l) l b :=
+  hs.mono fun _ ⟨w₂, t, hR, hreach, hen⟩ => hr _ w₂ t hR hreach hen
+
+/-- **Fair substitution, for any match of the hidden steps.** The common proof of
+`hidden_served_subst` and `hidden_served_substH`. `hseg` matches a hidden step of `h₁` by a
+segment of steps of `M[h₂]` that keep the workload state, and gives `Q l` of the driver's world
+wherever the model can take `l` at a state of the segment before its last. -/
+theorem hidden_served_subst_seg {V : Type} {R : τ₁ → τ₂ → Prop} {h₁ : Handler E τ₁ ε}
     {h₂ : Handler E τ₂ ε} {I₁ : τ₁ → Prop} {I₂ : τ₂ → Prop} {H₁ : τ₁ → τ₁ → Prop}
     {H₂ : τ₂ → τ₂ → Prop} {v₁ : ρ × τ₁ → V} {v₂ : ρ × τ₂ → V} {wf sf : Lab → Prop}
     {Q : Lab → ρ × τ₁ → Prop} (M : EModel E ρ ε Lab) (hh : Prog.HSim R h₁ h₂)
-    (hH : Prog.HiddenSim1 R H₁ H₂) (hl : ∀ l, wf l ∨ sf l → l ∈ M.labels)
-    (hI : ∀ t₁, I₁ t₁ → ∃ t₂, I₂ t₂ ∧ R t₁ t₂)
+    (hl : ∀ l, wf l ∨ sf l → l ∈ M.labels) (hI : ∀ t₁, I₁ t₁ → ∃ t₂, I₂ t₂ ∧ R t₁ t₂)
     (hv : ∀ w₁ w₂, Prog.World R w₁ w₂ → v₁ w₁ = v₂ w₂)
     (hr : ∀ l, wf l ∨ sf l → M.ReflectsInto R h₂ v₂ (Q l) l)
+    (hseg : ∀ w₁ w₁' w₂, Prog.World R w₁ w₂ → hiddenStep H₁ w₁ w₁' →
+      ∃ w₂' m g, Prog.World R w₁' w₂' ∧
+        Leslie.Seg (M.hspec h₂ I₂ H₂).next Prod.fst w₂ w₂' m g ∧
+        ∀ l, wf l ∨ sf l → ∀ j, j < m →
+          Enabled (Lentil.angle v₂ (M.step h₂ l)) (g j) → Q l w₁)
     {b₁ : Behavior (ρ × τ₁)} (hb : M.HBehavior h₁ I₁ H₁ b₁)
     (hwf : ∀ l, wf l → M.Served h₁ v₁ (Q l) l b₁)
     (hsf : ∀ l, sf l → M.SServed h₁ v₁ (Q l) l b₁) :
@@ -365,14 +400,9 @@ theorem hidden_served_subst {V : Type} {R : τ₁ → τ₂ → Prop} {h₁ : Ha
               (next := (M.hspec h₂ I₂ H₂).next) (a' := a')
               (Or.inl (Or.inl ⟨l, hlm, hs₂⟩)) noC hQ
             exact ⟨a', m, g, hR', hseg, h1, h2⟩
-          · obtain ⟨t₂', hs₂, hR'⟩ := hH _ _ _ hR.2 hhid.2
-            have hstep : (M.hspec h₂ I₂ H₂).next a (a.1, t₂') ∨ a = (a.1, t₂') := by
-              rcases hs₂ with hs₂ | rfl
-              · exact Or.inl (Or.inr ⟨rfl, hs₂⟩)
-              · exact Or.inr rfl
-            obtain ⟨m, g, hseg, h1, h2⟩ := Leslie.Seg.single_fair (obs := Prod.fst)
-              hstep noC hQ
-            exact ⟨(a.1, t₂'), m, g, ⟨hhid.1.trans hR.1, hR'⟩, hseg, h1, h2⟩
+          · obtain ⟨a', m, g, hR', hsg, hq⟩ := hseg _ _ _ hR hhid
+            exact ⟨a', m, g, hR', hsg, (fun i hi => nomatch hi), fun i j hj hen =>
+              Or.inl (hq i.1 i.2 j hj ((enabled_angle _ _ _).2 hen))⟩
           · obtain ⟨m, g, hseg, h1, h2⟩ := Leslie.Seg.single_fair (obs := Prod.fst)
               (next := (M.hspec h₂ I₂ H₂).next) (Or.inr rfl) noC hQ
             exact ⟨a, m, g, heq ▸ hR, hseg, h1, h2⟩ }
@@ -397,6 +427,114 @@ theorem hidden_served_subst {V : Type} {R : τ₁ → τ₂ → Prop} {h₁ : Ha
       obtain ⟨t, ht⟩ := hq (k + m)
       exact ⟨t, by rw [show n + k + (m + t) = n + (k + m + t) by omega]; exact ht⟩
     exact ⟨n + k + t, by omega, ht⟩
+
+/-- **Fair substitution with hidden steps, from non-starvation.** Let `h₁` simulate `h₂` on
+operations and each hidden step of `h₁` be matched by zero or more of `h₂` (`HiddenSim`). If a
+behaviour of `M[h₁]` serves the labels in `wf` (`Served`) and `sf` (`SServed`) relative to
+predicates `Q l` that the model's enabledness reflects into through its hidden steps
+(`ReflectsIntoH`), some behaviour of `M[h₂]` with the same workload states up to stuttering is
+weakly fair for `wf` and strongly fair for `sf`. Nothing is asked of the hidden steps of `h₁`:
+they may be enabled forever, run forever, and enable or disable labels. -/
+theorem hidden_served_substH {V : Type} {R : τ₁ → τ₂ → Prop} {h₁ : Handler E τ₁ ε}
+    {h₂ : Handler E τ₂ ε} {I₁ : τ₁ → Prop} {I₂ : τ₂ → Prop} {H₁ : τ₁ → τ₁ → Prop}
+    {H₂ : τ₂ → τ₂ → Prop} {v₁ : ρ × τ₁ → V} {v₂ : ρ × τ₂ → V} {wf sf : Lab → Prop}
+    {Q : Lab → ρ × τ₁ → Prop} (M : EModel E ρ ε Lab) (hh : Prog.HSim R h₁ h₂)
+    (hH : Prog.HiddenSim R H₁ H₂) (hl : ∀ l, wf l ∨ sf l → l ∈ M.labels)
+    (hI : ∀ t₁, I₁ t₁ → ∃ t₂, I₂ t₂ ∧ R t₁ t₂)
+    (hv : ∀ w₁ w₂, Prog.World R w₁ w₂ → v₁ w₁ = v₂ w₂)
+    (hr : ∀ l, wf l ∨ sf l → M.ReflectsIntoH R h₂ H₂ v₂ (Q l) l)
+    {b₁ : Behavior (ρ × τ₁)} (hb : M.HBehavior h₁ I₁ H₁ b₁)
+    (hwf : ∀ l, wf l → M.Served h₁ v₁ (Q l) l b₁)
+    (hsf : ∀ l, sf l → M.SServed h₁ v₁ (Q l) l b₁) :
+    ∃ b₂ : Behavior (ρ × τ₂), M.HFair h₂ I₂ H₂ v₂ wf sf b₂ ∧
+      ∃ f, Leslie.StutterExpands f (fun n => (b₂ n).1) (fun k => (b₁ k).1) ∧
+        ∀ k, Prog.World R (b₁ k) (b₂ (f k)) := by
+  refine hidden_served_subst_seg M hh hl hI hv (fun l h => (hr l h).reflectsInto)
+    (fun w₁ w₁' w₂ hR hhid => ?_) hb hwf hsf
+  obtain ⟨t₂', hs₂, hR'⟩ := hH _ _ _ hR.2 hhid.2
+  obtain ⟨n, c, h0, hcn, hc⟩ := Prog.reach_chain hs₂
+  cases n with
+  | zero =>
+    have : t₂' = w₂.2 := by rw [← hcn, h0]
+    subst this
+    refine ⟨w₂, 1, _, ⟨hhid.1.trans hR.1, hR'⟩, Leslie.Seg.single (Or.inr rfl),
+      fun l hl j hj hen => ?_⟩
+    have : j = 0 := by omega
+    subst this
+    exact (hr l hl).reflectsInto _ _ hR (by simpa using hen)
+  | succ n =>
+    refine ⟨(w₂.1, t₂'), n + 1, fun j => (w₂.1, c j), ⟨hhid.1.trans hR.1, hR'⟩,
+      ⟨Nat.succ_pos _, by simp [h0], by simp [hcn],
+        fun j hj => Or.inl (Or.inr ⟨rfl, hc j hj⟩), fun j _ => Or.inl rfl, fun j _ _ => rfl⟩,
+      fun l hl j hj hen => ?_⟩
+    have hrj := Prog.chain_reach c hc j (by omega)
+    rw [h0] at hrj
+    exact hr l hl _ w₂ (c j) hR hrj hen
+
+/-- **The same for hidden steps matched one for one at most** (`HiddenSim1`). The matched
+segment is then one step, whose start is related to the driver's world, so reflection is asked
+at related worlds only (`ReflectsInto`), not through the model's hidden steps. -/
+theorem hidden_served_subst {V : Type} {R : τ₁ → τ₂ → Prop} {h₁ : Handler E τ₁ ε}
+    {h₂ : Handler E τ₂ ε} {I₁ : τ₁ → Prop} {I₂ : τ₂ → Prop} {H₁ : τ₁ → τ₁ → Prop}
+    {H₂ : τ₂ → τ₂ → Prop} {v₁ : ρ × τ₁ → V} {v₂ : ρ × τ₂ → V} {wf sf : Lab → Prop}
+    {Q : Lab → ρ × τ₁ → Prop} (M : EModel E ρ ε Lab) (hh : Prog.HSim R h₁ h₂)
+    (hH : Prog.HiddenSim1 R H₁ H₂) (hl : ∀ l, wf l ∨ sf l → l ∈ M.labels)
+    (hI : ∀ t₁, I₁ t₁ → ∃ t₂, I₂ t₂ ∧ R t₁ t₂)
+    (hv : ∀ w₁ w₂, Prog.World R w₁ w₂ → v₁ w₁ = v₂ w₂)
+    (hr : ∀ l, wf l ∨ sf l → M.ReflectsInto R h₂ v₂ (Q l) l)
+    {b₁ : Behavior (ρ × τ₁)} (hb : M.HBehavior h₁ I₁ H₁ b₁)
+    (hwf : ∀ l, wf l → M.Served h₁ v₁ (Q l) l b₁)
+    (hsf : ∀ l, sf l → M.SServed h₁ v₁ (Q l) l b₁) :
+    ∃ b₂ : Behavior (ρ × τ₂), M.HFair h₂ I₂ H₂ v₂ wf sf b₂ ∧
+      ∃ f, Leslie.StutterExpands f (fun n => (b₂ n).1) (fun k => (b₁ k).1) ∧
+        ∀ k, Prog.World R (b₁ k) (b₂ (f k)) := by
+  refine hidden_served_subst_seg M hh hl hI hv hr (fun w₁ w₁' w₂ hR hhid => ?_) hb hwf hsf
+  obtain ⟨t₂', hs₂, hR'⟩ := hH _ _ _ hR.2 hhid.2
+  have hstep : (M.hspec h₂ I₂ H₂).next w₂ (w₂.1, t₂') ∨ w₂ = (w₂.1, t₂') := by
+    rcases hs₂ with hs₂ | rfl
+    · exact Or.inl (Or.inr ⟨rfl, hs₂⟩)
+    · exact Or.inr rfl
+  refine ⟨(w₂.1, t₂'), 1, _, ⟨hhid.1.trans hR.1, hR'⟩, Leslie.Seg.single hstep,
+    fun l hl j hj hen => ?_⟩
+  have : j = 0 := by omega
+  subst this
+  exact hr l hl _ _ hR (by simpa using hen)
+
+/-- **Fair substitution from the weakest condition, no reflection.** The instance
+`Q := ModelCanH`: a label the model could take from now on, after hidden steps of its own, is
+taken by the driver. -/
+theorem hidden_modelCanH_subst {V : Type} {R : τ₁ → τ₂ → Prop} {h₁ : Handler E τ₁ ε}
+    {h₂ : Handler E τ₂ ε} {I₁ : τ₁ → Prop} {I₂ : τ₂ → Prop} {H₁ : τ₁ → τ₁ → Prop}
+    {H₂ : τ₂ → τ₂ → Prop} {v₁ : ρ × τ₁ → V} {v₂ : ρ × τ₂ → V} {wf sf : Lab → Prop}
+    (M : EModel E ρ ε Lab) (hh : Prog.HSim R h₁ h₂)
+    (hH : Prog.HiddenSim R H₁ H₂) (hl : ∀ l, wf l ∨ sf l → l ∈ M.labels)
+    (hI : ∀ t₁, I₁ t₁ → ∃ t₂, I₂ t₂ ∧ R t₁ t₂)
+    (hv : ∀ w₁ w₂, Prog.World R w₁ w₂ → v₁ w₁ = v₂ w₂)
+    {b₁ : Behavior (ρ × τ₁)} (hb : M.HBehavior h₁ I₁ H₁ b₁)
+    (hwf : ∀ l, wf l → M.Served h₁ v₁ (M.ModelCanH R h₂ H₂ v₂ l) l b₁)
+    (hsf : ∀ l, sf l → M.SServed h₁ v₁ (M.ModelCanH R h₂ H₂ v₂ l) l b₁) :
+    ∃ b₂ : Behavior (ρ × τ₂), M.HFair h₂ I₂ H₂ v₂ wf sf b₂ ∧
+      ∃ f, Leslie.StutterExpands f (fun n => (b₂ n).1) (fun k => (b₁ k).1) ∧
+        ∀ k, Prog.World R (b₁ k) (b₂ (f k)) :=
+  hidden_served_substH M hh hH hl hI hv (fun l _ => reflectsIntoH_modelCanH M R h₂ H₂ v₂ l)
+    hb hwf hsf
+
+/-- The instance `Q := ModelCan` for hidden steps matched one for one at most: the model can
+take the label from a related world, with no hidden step first. -/
+theorem hidden_modelCan_subst {V : Type} {R : τ₁ → τ₂ → Prop} {h₁ : Handler E τ₁ ε}
+    {h₂ : Handler E τ₂ ε} {I₁ : τ₁ → Prop} {I₂ : τ₂ → Prop} {H₁ : τ₁ → τ₁ → Prop}
+    {H₂ : τ₂ → τ₂ → Prop} {v₁ : ρ × τ₁ → V} {v₂ : ρ × τ₂ → V} {wf sf : Lab → Prop}
+    (M : EModel E ρ ε Lab) (hh : Prog.HSim R h₁ h₂)
+    (hH : Prog.HiddenSim1 R H₁ H₂) (hl : ∀ l, wf l ∨ sf l → l ∈ M.labels)
+    (hI : ∀ t₁, I₁ t₁ → ∃ t₂, I₂ t₂ ∧ R t₁ t₂)
+    (hv : ∀ w₁ w₂, Prog.World R w₁ w₂ → v₁ w₁ = v₂ w₂)
+    {b₁ : Behavior (ρ × τ₁)} (hb : M.HBehavior h₁ I₁ H₁ b₁)
+    (hwf : ∀ l, wf l → M.Served h₁ v₁ (M.ModelCan R h₂ v₂ l) l b₁)
+    (hsf : ∀ l, sf l → M.SServed h₁ v₁ (M.ModelCan R h₂ v₂ l) l b₁) :
+    ∃ b₂ : Behavior (ρ × τ₂), M.HFair h₂ I₂ H₂ v₂ wf sf b₂ ∧
+      ∃ f, Leslie.StutterExpands f (fun n => (b₂ n).1) (fun k => (b₁ k).1) ∧
+        ∀ k, Prog.World R (b₁ k) (b₂ (f k)) :=
+  hidden_served_subst M hh hH hl hI hv (fun l _ => reflectsInto_modelCan M R h₂ v₂ l) hb hwf hsf
 
 /-- **Fair substitution with hidden steps.** The hypotheses of `fair_subst`, with hidden steps on
 both sides: the driver-bound behaviour is weakly (strongly) fair for its labels, and enabledness
@@ -442,8 +580,27 @@ theorem hidden_fair_subst_model {V : Type} {R : τ₁ → τ₂ → Prop} {h₁ 
   obtain ⟨b₂, hb₂, h⟩ := hidden_fair_subst M hh (hiddenSim1_none hH) hl hI hv hr hb hinv
   exact ⟨b₂, (hfair_none M h₂ I₂ v₂ wf sf b₂).1 hb₂, h⟩
 
-/-- **Stutter-invariant properties of the fair behaviours transfer**: what holds of the workload
-states of every fair behaviour of the model holds of the driver's. -/
+/-- **Stutter-invariant properties of the fair behaviours transfer, from non-starvation**: what
+holds of the workload states of every fair behaviour of the model holds of those of a behaviour
+of the driver that serves its fair labels. -/
+theorem hidden_obs_served_subst {V : Type} {R : τ₁ → τ₂ → Prop} {h₁ : Handler E τ₁ ε}
+    {h₂ : Handler E τ₂ ε} {I₁ : τ₁ → Prop} {I₂ : τ₂ → Prop} {H₁ : τ₁ → τ₁ → Prop}
+    {H₂ : τ₂ → τ₂ → Prop} {v₁ : ρ × τ₁ → V} {v₂ : ρ × τ₂ → V} {wf sf : Lab → Prop}
+    {Q : Lab → ρ × τ₁ → Prop} (M : EModel E ρ ε Lab) (hh : Prog.HSim R h₁ h₂)
+    (hH : Prog.HiddenSim R H₁ H₂) (hl : ∀ l, wf l ∨ sf l → l ∈ M.labels)
+    (hI : ∀ t₁, I₁ t₁ → ∃ t₂, I₂ t₂ ∧ R t₁ t₂)
+    (hv : ∀ w₁ w₂, Prog.World R w₁ w₂ → v₁ w₁ = v₂ w₂)
+    (hr : ∀ l, wf l ∨ sf l → M.ReflectsIntoH R h₂ H₂ v₂ (Q l) l) (φ : TemporalFormula ρ)
+    (hφ : ∀ b₂, M.HFair h₂ I₂ H₂ v₂ wf sf b₂ → φ.toLentil (fun k => (b₂ k).1) 0)
+    {b₁ : Behavior (ρ × τ₁)} (hb : M.HBehavior h₁ I₁ H₁ b₁)
+    (hwf : ∀ l, wf l → M.Served h₁ v₁ (Q l) l b₁)
+    (hsf : ∀ l, sf l → M.SServed h₁ v₁ (Q l) l b₁) :
+    φ.toLentil (fun k => (b₁ k).1) 0 := by
+  obtain ⟨b₂, hb₂, f, hx, -⟩ := hidden_served_substH M hh hH hl hI hv hr hb hwf hsf
+  exact (stutterExpands_formula hx φ).1 (hφ b₂ hb₂)
+
+/-- The same from the driver's own `WF`/`SF` and `Reflects`, for hidden steps matched one for one
+at most. -/
 theorem hidden_obs_subst {V : Type} {R : τ₁ → τ₂ → Prop} {h₁ : Handler E τ₁ ε}
     {h₂ : Handler E τ₂ ε} {I₁ : τ₁ → Prop} {I₂ : τ₂ → Prop} {H₁ : τ₁ → τ₁ → Prop}
     {H₂ : τ₂ → τ₂ → Prop} {v₁ : ρ × τ₁ → V} {v₂ : ρ × τ₂ → V} {wf sf : Lab → Prop}
@@ -464,8 +621,9 @@ theorem hidden_obs_subst {V : Type} {R : τ₁ → τ₂ → Prop} {h₁ : Handl
 def HiddenTerminates (H : τ → τ → Prop) : Prop := ¬ ∃ c : Nat → τ, ∀ n, H (c n) (c (n + 1))
 
 /-- If hidden steps terminate, a behaviour that never idles takes workload steps infinitely
-often. Which label is not said: this is fairness of the workload's `Next` as a whole, and it is
-`Served` for one label only when the model has one label. -/
+often. This is progress of the workload's `Next` as a whole and is `Served` for no label: with
+several labels the step may always be another label's (`hidden_terminates_not_enough`), and even
+with one label it may leave the view `v` unchanged, which `Served` does not count. -/
 theorem workload_of_terminates {M : EModel E ρ ε Lab} {h : Handler E τ ε} {I : τ → Prop}
     {H : τ → τ → Prop} {b : Behavior (ρ × τ)} (hT : HiddenTerminates H)
     (hb : (M.hspec h I H).safety b) :
@@ -479,19 +637,6 @@ theorem workload_of_terminates {M : EModel E ρ ε Lab} {h : Handler E τ ε} {I
   · exact hh.2
 
 /-! ## The conditions are needed -/
-
-/-- `goModel`'s step under a handler whose `go` always succeeds and keeps its state. -/
-theorem goModel_step_pure {τ : Type} {h : Handler Go τ Empty} (hgo : h Unit .go = Act.pure ())
-    (w w' : Bool × τ) : goModel.step h () w w' ↔ w' = (true, w.2) := by
-  simp only [step, bound, goModel, Prog.inWorld, Prog.lift, Prog.handle, Handler.at, hgo,
-    Act.toTransition, Act.run_bind, Act.run_zoom, Act.run_pure, Act.run_set]
-  constructor
-  · rintro ⟨_, ⟨_, _, ⟨o, rfl, he⟩, ⟨o', rfl, he'⟩⟩ | ⟨_, _, ⟨o, rfl, he⟩, _⟩⟩
-    · simp only [Out.mapState, Out.ok.injEq, Lens.snd, Lens.fst] at he he'
-      rw [he'.2, he.2]
-    · simp [Out.mapState] at he
-  · rintro rfl
-    exact ⟨(), Or.inl ⟨(), w, ⟨.ok () w.2, rfl, by cases w; rfl⟩, ⟨.ok () true, rfl, rfl⟩⟩⟩
 
 /-- Every handler simulates `goOk` through the full relation: `go` has one result. -/
 theorem hsim_goOk {τ : Type} (h : Handler Go τ Empty) : Prog.HSim (fun _ _ => True) h goOk := by
@@ -521,14 +666,15 @@ def retx (n n' : Nat) : Prop := n' = n + 1
 /-- **`hidden_fair_subst` needs the driver's fairness (`Served`).** The driver retransmits
 forever: every step of its behaviour is a hidden step, so it never idles. It simulates the model
 on operations, its hidden steps are matched by none, and enabledness is reflected. `go` is
-enabled throughout and never taken, and no fair behaviour of the model shows the driver's
-workload states, even up to stuttering. -/
+enabled throughout and never taken, so the behaviour is not `WF(go)`, and no fair behaviour of
+the model shows the driver's workload states, even up to stuttering. -/
 theorem hidden_fair_needs_served :
     Prog.HSim (fun _ _ => True) goRetx goOk ∧
     Prog.HiddenSim1 (fun _ _ => True) retx (fun _ _ : Unit => False) ∧
     goModel.Reflects (fun _ _ => True) goRetx goOk Prod.fst Prod.fst (fun _ => True) () ∧
     (goModel.hspec goRetx (fun _ => True) retx).safety (fun k => (false, k)) ∧
     (∀ k, Enabled (Lentil.angle Prod.fst (goModel.step goRetx ())) (false, k)) ∧
+    ¬ goModel.WF goRetx Prod.fst () (fun k => ((false, k) : Bool × Nat)) ∧
     ¬ ∃ b₂ f, goModel.HFair goOk (fun _ => True) (fun _ _ => False) Prod.fst (fun _ => True)
         (fun _ => False) b₂ ∧
       Leslie.StutterExpands f (fun n => (b₂ n).1) (fun k => ((false, k) : Bool × Nat).1) := by
@@ -538,26 +684,86 @@ theorem hidden_fair_needs_served :
       fun h => by have := congrArg Prod.fst h; simp [hw] at this⟩
   refine ⟨hsim_goOk _, hiddenSim1_none fun _ _ _ _ _ => trivial, ?_,
     ⟨⟨rfl, trivial⟩, Leslie.always_action_iff.2 fun k => Or.inr ⟨rfl, rfl⟩⟩,
-    fun k => hen _ rfl, go_no_fair_match fun _ => rfl⟩
-  rintro w₁ w₂ - hR ⟨w₂', ⟨hs, hne⟩, -⟩
-  refine hen w₁ ?_
-  rw [(goModel_step_ok _ _).1 hs] at hne
-  rw [hR.1]
-  cases h : w₂.1
-  · rfl
-  · exact absurd h.symm hne
+    fun k => hen _ rfl, fun hwf => ?_, go_no_fair_match fun _ => rfl⟩
+  · rintro w₁ w₂ - hR ⟨w₂', ⟨hs, hne⟩, -⟩
+    refine hen w₁ ?_
+    rw [(goModel_step_ok _ _).1 hs] at hne
+    rw [hR.1]
+    cases h : w₂.1
+    · rfl
+    · exact absurd h.symm hne
+  · obtain ⟨t, -, hne⟩ := (served_enabled_iff goModel goRetx Prod.fst () _).2 hwf 0
+      fun m => hen _ rfl
+    exact hne rfl
 
-/-- **Termination of hidden steps is not enough.** With no hidden step at all, a driver that
-idles is a behaviour, and the workload is starved in it. -/
-theorem hidden_terminates_not_enough :
-    HiddenTerminates (fun _ _ : Nat => False) ∧
+/-- **An idling driver starves the workload**, with no hidden step at all: the behaviour that
+never moves is a behaviour (`HBehavior` allows stuttering), and no fair behaviour of the model
+matches it. -/
+theorem idle_starves :
     Prog.HSim (fun _ _ => True) goRetx goOk ∧
     goModel.HBehavior goRetx (fun _ => True) (fun _ _ => False) (fun _ => (false, 0)) ∧
     ¬ ∃ b₂ f, goModel.HFair goOk (fun _ => True) (fun _ _ => False) Prod.fst (fun _ => True)
         (fun _ => False) b₂ ∧
       Leslie.StutterExpands f (fun n => (b₂ n).1) (fun _ => ((false, 0) : Bool × Nat).1) :=
-  ⟨fun ⟨_, h⟩ => h 0, hsim_goOk _,
-    ⟨⟨rfl, trivial⟩, Leslie.always_action_iff.2 fun _ => Or.inr rfl⟩, go_no_fair_match fun _ => rfl⟩
+  ⟨hsim_goOk _, ⟨⟨rfl, trivial⟩, Leslie.always_action_iff.2 fun _ => Or.inr rfl⟩,
+    go_no_fair_match fun _ => rfl⟩
+
+/-- Two labels, each always enabled: `true` counts in the first component, `false` in the
+second. -/
+def twoModel : EModel Go (Nat × Nat) Empty Bool where
+  init s := s = (0, 0)
+  labels := [true, false]
+  acts l := .act (Act.modify fun s => if l then (s.1 + 1, s.2) else (s.1, s.2 + 1))
+
+theorem twoModel_step {τ : Type} (h : Handler Go τ Empty) (l : Bool) (w w' : (Nat × Nat) × τ) :
+    twoModel.step h l w w' ↔
+      w' = (if l then (w.1.1 + 1, w.1.2) else (w.1.1, w.1.2 + 1), w.2) := by
+  simp only [step, bound, twoModel, Prog.inWorld, Prog.lift, Prog.handle, Act.toTransition,
+    Act.run_zoom, Act.modify, Act.run_det]
+  constructor
+  · rintro ⟨_, _, rfl, he⟩
+    simp only [Out.mapState, Out.ok.injEq, Lens.fst] at he
+    exact he.2
+  · rintro rfl
+    exact ⟨(), _, rfl, rfl⟩
+
+/-- **Termination of hidden steps is not enough**, also for a driver that never idles. The model
+has two labels, both always enabled, and no hidden step (so hidden steps terminate). In the
+behaviour that takes label `true` at every step, every step is a workload step, label `false`
+is enabled throughout and never taken: the behaviour is not `WF(false)`, and no behaviour of the
+same bound model that is weakly fair for both labels shows its workload states, even up to
+stuttering. Driver and model are the same handler here, so every simulation hypothesis holds
+through `Eq`. -/
+theorem hidden_terminates_not_enough :
+    HiddenTerminates (fun _ _ : Unit => False) ∧
+    (twoModel.hspec goOk (fun _ => True) (fun _ _ => False)).safety (fun k => ((k, 0), ())) ∧
+    (∀ k, twoModel.step goOk true ((k, 0), ()) ((k + 1, 0), ())) ∧
+    (∀ k, Enabled (Lentil.angle Prod.fst (twoModel.step goOk false)) ((k, 0), ())) ∧
+    ¬ twoModel.WF goOk Prod.fst false (fun k => ((k, 0), ())) ∧
+    ¬ ∃ b₂ f, twoModel.HFair goOk (fun _ => True) (fun _ _ => False) Prod.fst (fun _ => True)
+        (fun _ => False) b₂ ∧
+      Leslie.StutterExpands f (fun n => (b₂ n).1) (fun k => (k, 0)) := by
+  have hen : ∀ w : (Nat × Nat) × Unit,
+      Enabled (Lentil.angle Prod.fst (twoModel.step goOk false)) w := fun w =>
+    ⟨((w.1.1, w.1.2 + 1), w.2), ⟨(twoModel_step _ _ _ _).2 rfl, fun h => by
+      have := congrArg Prod.snd h; simp at this⟩,
+      fun h => by have := congrArg (fun x => x.1.2) h; simp at this⟩
+  have hstep : ∀ k, twoModel.step goOk true ((k, 0), ()) ((k + 1, 0), ()) :=
+    fun k => (twoModel_step _ _ _ _).2 rfl
+  refine ⟨fun ⟨_, h⟩ => h 0, ⟨⟨rfl, trivial⟩, Leslie.always_action_iff.2 fun k =>
+    Or.inl ⟨true, by simp [twoModel], hstep k⟩⟩, hstep, fun k => hen _, fun hwf => ?_, ?_⟩
+  · obtain ⟨t, hs, -⟩ := (served_enabled_iff twoModel goOk Prod.fst false _).2 hwf 0
+      fun m => hen _
+    have := congrArg (fun x => x.1.2) ((twoModel_step _ _ _ _).1 hs)
+    simp at this
+  · rintro ⟨b₂, f, hb₂, hx⟩
+    obtain ⟨t, hs, -⟩ := (served_enabled_iff twoModel goOk Prod.fst false b₂).2
+      (hb₂.2.1 false trivial) 0 fun m => hen _
+    obtain ⟨g, -, hg⟩ := hx.stutterRefines
+    have h1 := congrArg (fun x => x.1.2) ((twoModel_step _ _ _ _).1 hs)
+    have h2 := congrArg Prod.snd (hg (0 + t + 1))
+    simp only [Bool.false_eq_true, if_false] at h1 h2
+    omega
 
 /-- `go` once, then retransmissions forever. -/
 def goThenRetx : Behavior (Bool × Nat)
@@ -593,28 +799,90 @@ theorem goModel_step_flush (r : Bool) (w' : Bool × Bool) :
   simp [step, bound, goModel, Prog.inWorld, Prog.lift, Prog.handle, Handler.at, goFlush,
     Act.toTransition, Act.run_bind, Act.run_zoom, Act.run_assume, Act.run_get, Lens.snd]
 
-/-- **Fairness of the driver's labels is not `Served` when a hidden step enables the label.**
-The driver idles before its flush. Its `WF(go)` holds, because `go` is never enabled; the model
-can take `go` throughout, so `Reflects` fails, and no fair behaviour of the model matches. What
-is missing is progress of the flush: `Served` relative to the model's enabledness. -/
+/-- After the flush, `go` goes through. -/
+theorem goFlush_step : goModel.step goFlush () (false, true) (true, true) := by
+  simp [step, bound, goModel, Prog.inWorld, Prog.lift, Prog.handle, Handler.at, goFlush,
+    Act.toTransition, Act.run_bind, Act.run_zoom, Act.run_assume, Act.run_get, Act.run_set,
+    Lens.snd, Lens.fst, Out.mapState]
+
+/-- **The driver's own `WF` is not `Served` when a hidden step enables the label: the negative
+half.** The behaviour here idles before the flush and takes no hidden step. Its `WF(go)` holds,
+because `go` is never enabled in the driver; the model can take `go` throughout, so `Reflects`
+fails, the behaviour is not `Served` relative to `ModelCan`, and no fair behaviour of the model
+matches. Since the flush is never taken this is `fair_subst_needs_reflect` again, for a handler
+that is blocked until a hidden step instead of forever; what the hidden step changes is in
+`flushGo_fair`. -/
 theorem hidden_fair_needs_reflect :
     Prog.HSim (fun _ _ => True) goFlush goOk ∧
     Prog.HiddenSim1 (fun _ _ => True) flush (fun _ _ : Unit => False) ∧
     goModel.HFair goFlush (fun _ => True) flush Prod.fst (fun _ => True) (fun _ => False)
       (fun _ => (false, false)) ∧
     ¬ goModel.Reflects (fun _ _ => True) goFlush goOk Prod.fst Prod.fst (fun _ => True) () ∧
+    ¬ goModel.Served goFlush Prod.fst (goModel.ModelCan (fun _ _ => True) goOk Prod.fst ()) ()
+      (fun _ => (false, false)) ∧
     ¬ ∃ b₂ f, goModel.HFair goOk (fun _ => True) (fun _ _ => False) Prod.fst (fun _ => True)
         (fun _ => False) b₂ ∧
       Leslie.StutterExpands f (fun n => (b₂ n).1) (fun _ => ((false, false) : Bool × Bool).1) := by
   have hdis : ¬ Enabled (Lentil.angle Prod.fst (goModel.step goFlush ())) (false, false) :=
     fun ⟨_, ⟨hs, _⟩, _⟩ => goModel_step_flush _ _ hs
+  have hcan : Enabled (Lentil.angle Prod.fst (goModel.step goOk ())) (false, ()) :=
+    ⟨(true, ()), ⟨(goModel_step_ok _ _).2 rfl, by simp⟩,
+      fun h => by have := congrArg Prod.fst h; simp at this⟩
   refine ⟨hsim_goOk _, hiddenSim1_none fun _ _ _ _ _ => trivial,
     ⟨⟨⟨rfl, trivial⟩, Leslie.always_action_iff.2 fun _ => Or.inr rfl⟩,
       fun _ _ => Or.inl fun k => ⟨k, Nat.le_refl _, hdis⟩, fun _ h => h.elim⟩,
-    fun hr => hdis (hr (false, false) (false, ()) trivial ⟨rfl, trivial⟩ ?_),
-    go_no_fair_match fun _ => rfl⟩
-  exact ⟨(true, ()), ⟨(goModel_step_ok _ _).2 rfl, by simp⟩,
-    fun h => by have := congrArg Prod.fst h; simp at this⟩
+    fun hr => hdis (hr (false, false) (false, ()) trivial ⟨rfl, trivial⟩ hcan),
+    fun hs => ?_, go_no_fair_match fun _ => rfl⟩
+  obtain ⟨t, hstep, -⟩ := hs 0 fun _ => ⟨(false, ()), ⟨rfl, trivial⟩, hcan⟩
+  exact goModel_step_flush _ _ hstep
+
+/-- The flush, then `go`, then nothing. -/
+def flushGo : Behavior (Bool × Bool)
+  | 0 => (false, false)
+  | 1 => (false, true)
+  | _ + 2 => (true, true)
+
+/-- The behaviour that flushes and then takes `go` is `Served` relative to `ModelCan`: `go` is
+taken, and afterwards the model cannot take it. -/
+theorem flushGo_served :
+    goModel.Served goFlush Prod.fst (goModel.ModelCan (fun _ _ => True) goOk Prod.fst ()) ()
+      flushGo := by
+  intro n hq
+  cases n with
+  | zero => exact ⟨1, goFlush_step, by simp [flushGo]⟩
+  | succ n =>
+    cases n with
+    | zero => exact ⟨0, goFlush_step, by simp [flushGo]⟩
+    | succ n =>
+      obtain ⟨w₂, hR, w', ⟨hs, hne⟩, -⟩ := hq 0
+      rw [(goModel_step_ok _ _).1 hs] at hne
+      have : w₂.1 = true := hR.1.symm
+      exact absurd this.symm hne
+
+/-- **The positive half: `Served` relative to `ModelCan` is enough where `Reflects` fails.**
+For the same driver, model and relation as in `hidden_fair_needs_reflect` (where `Reflects` is
+refuted), the behaviour that takes the hidden flush and then `go` is a behaviour of the driver,
+is `Served` relative to `ModelCan`, and by `hidden_modelCan_subst` some fair behaviour of the
+model shows its workload states up to stuttering. -/
+theorem flushGo_fair :
+    goModel.HBehavior goFlush (fun _ => True) flush flushGo ∧
+    goModel.Served goFlush Prod.fst (goModel.ModelCan (fun _ _ => True) goOk Prod.fst ()) ()
+      flushGo ∧
+    ∃ b₂ f, goModel.HFair goOk (fun _ => True) (fun _ _ => False) Prod.fst (fun _ => True)
+        (fun _ => False) b₂ ∧
+      Leslie.StutterExpands f (fun n => (b₂ n).1) (fun k => (flushGo k).1) := by
+  have hb : goModel.HBehavior goFlush (fun _ => True) flush flushGo := by
+    refine ⟨⟨rfl, trivial⟩, Leslie.always_action_iff.2 fun k => ?_⟩
+    match k with
+    | 0 => exact Or.inl (Or.inr ⟨rfl, rfl, rfl⟩)
+    | 1 => exact Or.inl (Or.inl ⟨(), List.mem_singleton.2 rfl, goFlush_step⟩)
+    | _ + 2 => exact Or.inr rfl
+  obtain ⟨b₂, hb₂, f, hx, -⟩ := hidden_modelCan_subst (v₁ := Prod.fst) (v₂ := Prod.fst)
+    (wf := fun _ => True) (sf := fun _ => False) (I₂ := fun _ => True) goModel (hsim_goOk goFlush)
+    (hiddenSim1_none fun _ _ _ _ _ => trivial) (fun _ _ => List.mem_singleton.2 rfl)
+    (fun _ _ => ⟨(), trivial, trivial⟩) (fun _ _ hR => hR.1) hb (fun _ _ => flushGo_served)
+    (fun _ h => h.elim)
+  exact ⟨hb, flushGo_served, b₂, f, hb₂, hx⟩
 
 end EModel
 
