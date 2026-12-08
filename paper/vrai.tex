@@ -602,11 +602,12 @@ We ask three questions. Every number below that is not in a red box was measured
 
 \paragraph{RQ1: Do effects cost the engine anything?}
 By conservativity, a bound model is an effect-free model, so the expected overhead is the commit check and, for traces, an operation record per bind.
-\placeholder{State counts and check times of \texttt{token\_ring} (bag, FIFO, lossy) and of one corpus model rewritten with an effect, against the same model written without one; JIT and VM. Target: identical state counts and a small constant time overhead.}
+We compare 14 benchmarks in three variants each. The benchmarks are \texttt{token\_ring} with bag, FIFO and lossy networks at a small and a large size, and an effect version of each of \texttt{two\_phase} (3 and 8 resource managers), \texttt{chang\_roberts} (3 and 7 nodes), \texttt{echo}, \texttt{huang}, \texttt{lamport\_mutex} and \texttt{voucher\_transaction}. The variants are \emph{effect}, \emph{wrapped} (the same handler code with the interface removed), and \emph{inline} (a hand-inlined model or the existing corpus port). All 42 runs agree on verdict, distinct states and depth, on both the JIT and the VM, at sizes up to 2,446,655 states (the large FIFO ring). The effect IR equals the wrapped IR up to operation marks in all 14, as conservativity predicts, so the effect/wrapped ratio measures only the run-time commit check. For the seven models whose search takes more than a second, that ratio is 1.012 to 1.108 on the JIT (largest: \texttt{two\_phase} with 8 resource managers, 1,745,408 states) and 1.004 to 1.093 on the VM; it is within 5\% for 3 of the 7 on the JIT and 4 of the 7 on the VM. The effect/inline ratio compares modelling styles rather than the mechanism: 0.80 to 2.01 on the JIT and 0.89 to 1.54 on the VM. It is highest for \texttt{lamport\_mutex} (2.34~s against 1.17~s on the JIT) and the FIFO ring (1.42), and lowest for the bag ring and \texttt{chang\_roberts} with 7 nodes (0.80), where the hand-inlined model does more work per step. Times are search seconds, medians of 7 after a warm-up, one worker on a 2-vCPU GitHub runner (CI run 48102445531, branch of pull request~8 at \texttt{60ccce8}, on pull request~1's \texttt{644a87d}).
 
 \paragraph{RQ2: Do the front-end checks implement the discipline?}
 Opacity, linearity and commit are checked on the file before substitution; the commit rule is checked again at run time. 13 front-end tests (each counterexample from design review among them) and 9 engine tests on both backends pass at \texttt{0e3dfa9}.
-\placeholder{Typed carrier check (fail closed) results; count of corpus models that pass the checks after rewriting with effects; any check that refused a correct model; mutants of each check.}
+All six corpus models rewritten with effects pass the checks with state counts equal to their originals. Two rewrites needed a change of style that the discipline forces. \texttt{voucher\_transaction} needed a \texttt{recv} that returns a set, because two blocking \texttt{recv}s in one action break the commit rule. \texttt{echo} needed a state that had been used in place of a value to be written out. Of 476 mutants of the effects front end (\texttt{cargo-mutants} over \texttt{spock\_types/src/effects}), 131 do not compile and the tests kill 234 of the remaining 345 (68\%). Killed over viable, per check: opacity 16/30, linearity 50/86, commit 8/17, constructors 5/5, syntactic types 21/38, binding 45/51, typed opacity 31/42, typed linearity 53/62, driver 5/14.
+\placeholder{Separate the surviving mutants into those that a later check makes redundant (some walk-level survivors are caught by the typed check) and genuine test gaps, and close the gaps, starting with commit and driver.}
 
 \paragraph{RQ3: Does validation at the effect boundary find faults, and does it reject correct implementations?}
 Table~\ref{tab:eval} summarizes; this question is answered by the case study.
@@ -621,8 +622,8 @@ Table~\ref{tab:eval} summarizes; this question is answered by the case study.
 \toprule
 \textbf{Question} & \textbf{Measure} & \textbf{Result} \\
 \midrule
-RQ1 effects overhead & time, states vs.\ effect-free model & \ph{TBD} \\
-RQ2 front-end checks & tests; corpus models rewritten & 13 + 9 tests pass; \ph{TBD} \\
+RQ1 effects overhead & states equal; effect/wrapped time, $>$1~s & 14/14 equal; 1.01--1.11 (JIT) \\
+RQ2 front-end checks & corpus rewrites pass; mutants killed & 6/6; 234/345 (68\%) \\
 RQ3 boundary validation & lines validated; false rejections & \ph{TBD} \\
 RQ3 seeded handler faults & caught / seeded & \ph{TBD} \\
 \bottomrule
