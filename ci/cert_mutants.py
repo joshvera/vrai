@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""Seeded wrong certificates (F0014): each must fail `spockcert`.
+
+usage: cert_mutants.py SPOCKCERT CERT.json WORKDIR
+
+Writes one mutant per kind that applies to the certificate and checks that `spockcert`
+rejects each; exits 1 if any mutant passes. Kinds: a node's representative replaced by
+another's, an edge dropped, an edge redirected, an initial state dropped, a node's state
+replaced, and (with fairness) every rank flattened to 0 and every helper out of range.
+"""
+import copy, json, os, subprocess, sys
+
+spockcert, path, work = sys.argv[1:4]
+os.makedirs(work, exist_ok=True)
+doc = json.load(open(path))
+cert = doc["certificate"]
+nodes, edges = cert["nodes"], cert["edges"]
+mutants = {}
+
+def mutant(name, f):
+    d = copy.deepcopy(doc)
+    if f(d["certificate"]) is not False:
+        mutants[name] = d
+
+def other_rep(c):
+    reps = [json.dumps(n["rep"], sort_keys=True) for n in c["nodes"]]
+    for i in range(len(reps)):
+        for j in range(len(reps)):
+            if reps[i] != reps[j]:
+                c["nodes"][i]["rep"] = c["nodes"][j]["rep"]
+                return
+    return False
+
+def drop_edge(c):
+    for es in c["edges"]:
+        if es:
+            es.pop(0)
+            return
+    return False
+
+def redirect_edge(c):
+    for n, es in enumerate(c["edges"]):
+        for e in es:
+            for t in range(len(c["nodes"])):
+                if t != e["to"] and c["nodes"][t]["state"] != c["nodes"][e["to"]]["state"]:
+                    e["to"] = t
+                    return
+    return False
+
+def drop_init(c):
+    if not c["init"]:
+        return False
+    c["init"].pop()
+
+def swap_state(c):
+    if len(c["nodes"]) < 2:
+        return False
+    c["nodes"][0]["state"], c["nodes"][-1]["state"] = c["nodes"][-1]["state"], c["nodes"][0]["state"]
+
+def flat_ranks(c):
+    changed = False
+    for f in c["fairness"]:
+        for lv in f["levels"]:
+            for l in lv:
+                if l[0] != 0:
+                    l[0] = 0
+                    changed = True
+    return changed or False
+
+def bad_helper(c):
+    changed = False
+    for f in c["fairness"]:
+        for lv in f["levels"]:
+            for l in lv:
+                l[1] = 10**6
+                changed = True
+    return changed or False
+
+for name, f in [("other_rep", other_rep), ("drop_edge", drop_edge),
+                ("redirect_edge", redirect_edge), ("drop_init", drop_init),
+                ("swap_state", swap_state), ("flat_ranks", flat_ranks),
+                ("bad_helper", bad_helper)]:
+    mutant(name, f)
+
+base = os.path.basename(path).removesuffix(".json")
+escaped = []
+for name, d in mutants.items():
+    out = os.path.join(work, f"{base}__{name}.json")
+    json.dump(d, open(out, "w"))
+    r = subprocess.run([spockcert, out], capture_output=True, text=True)
+    caught = r.returncode != 0
+    print(f"{base} {name}: {'caught' if caught else 'ESCAPED'}: {r.stdout.strip()}")
+    if not caught:
+        escaped.append(name)
+sys.exit(1 if escaped else 0)
