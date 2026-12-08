@@ -525,6 +525,8 @@ pub(crate) struct OpCode {
     pub action: u32,
     pub args: Vec<Option<Reg>>,
     pub res: Reg,
+    /// The key of a per-key instance (`self.net[k]`), none for a field's one instance.
+    pub key: Option<Reg>,
 }
 
 #[derive(Default)]

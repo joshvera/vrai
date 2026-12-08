@@ -525,6 +525,9 @@ struct Compiler<'p, 'h, 's> {
     /// in: the iterator of each. A local the loop at level `n` binds has depth `n`.
     loops: Vec<u32>,
     hoist: Hoist<'p>,
+    /// The key of the per-key instance each handler local holds (F0014 rev 2.9), by the
+    /// depth of the action frame it is a local of: an operation on it ran at that key.
+    op_keys: HashMap<(usize, LocalId), Reg>,
     /// Each action's body with what can leave its loops moved out of them.
     bodies: Bodies,
     /// Where an error in the code emitted now is reported.
@@ -602,6 +605,7 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
             reads: None,
             loops: Vec::new(),
             hoist: Hoist::new(p),
+            op_keys: HashMap::new(),
             bodies: Bodies::default(),
             span: p.model.span,
             actions: Vec::new(),
@@ -971,6 +975,10 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
                         None => self.bind_value(value, scope)?,
                     };
                     scope.set_at(*local, bind, depth);
+                    // `let (h, r) = self.f[k].op(..)`: h holds the instance at k too.
+                    if let Some(key) = self.op_key_of(value) {
+                        self.op_keys.insert((self.actions.len(), *local), key);
+                    }
                     s = then;
                 }
                 Step::If { cond, then, otherwise } => {
@@ -1234,6 +1242,15 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         // before the rest runs: the engine checks each one, and the witness shows it.
         let noted =
             line_step.then(|| self.bound_calls[&local].clone()).filter(|_| steps_from(then, local));
+        // The key of a per-key instance an operation runs on (`self.net[k]`, F0014 rev 2.9).
+        let key = match (&a.op, args.first()) {
+            (Some(_), Some(Expr { kind: ExprKind::Index(_, k), .. })) => Some(self.expr(k, scope)?),
+            (Some(_), Some(e)) => self.op_key_of(e),
+            _ => None,
+        };
+        if let Some(k) = key {
+            self.op_keys.insert((self.actions.len(), local), k);
+        }
         // An operation's arguments after the handler, for `OpPush` (F0014 §3).
         let op_args: Vec<Option<Reg>> =
             binds.iter().map(|b| if let Bind::Reg(r) = b { Some(*r) } else { None }).collect();
@@ -1267,7 +1284,7 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
             && self.actions.last().is_none_or(|f| p.actions[f.action.index()].op.is_none());
         let recorded = a.op.as_ref().is_some_and(|op| !op.constructs() && at_boundary).then(|| {
             let site = self.code.op_sites.len() as u32;
-            self.code.op_sites.push(OpCode { action: action.0, args: op_args, res: reg });
+            self.code.op_sites.push(OpCode { action: action.0, args: op_args, res: reg, key });
             self.emit(Inst::OpPush { site });
         });
         if let Some(frame) = &noted {
@@ -1538,6 +1555,15 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
     // Expressions.
 
     /// What a `let` or an argument binds: a state stays unbuilt if it is one.
+    /// The key of the per-key instance `e`, a handler local or a part of one, holds.
+    fn op_key_of(&self, e: &Expr) -> Option<Reg> {
+        match &e.kind {
+            ExprKind::Local(l) => self.op_keys.get(&(self.actions.len(), *l)).copied(),
+            ExprKind::Component(b, _) => self.op_key_of(b),
+            _ => None,
+        }
+    }
+
     fn bind_value(&mut self, e: &Expr, scope: &mut Scope) -> R<Bind> {
         match self.state_of(e, scope) {
             Some(src) => Ok(Bind::State(src)),

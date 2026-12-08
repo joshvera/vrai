@@ -285,6 +285,9 @@ pub struct Op {
     pub action: ActionId,
     pub args: Vec<Value>,
     pub res: Option<Value>,
+    /// The key of the per-key instance it ran on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<Value>,
 }
 
 /// A place where a state differs from what an event saw of it.
@@ -1542,6 +1545,7 @@ struct OpPat {
     action: u32,
     args: Vec<Pat>,
     res: Pat,
+    on: Pat,
 }
 
 /// Reads events into lines, interning the values they saw.
@@ -1618,7 +1622,12 @@ impl Reader<'_, '_, '_> {
             (Some(ty), seen) => Pat::Fields(vec![Pat::Any, self.pat(seen, ty)?]),
             (None, _) => return Err(format!("{}.{} gives no result", site.interface, site.op)),
         };
-        Ok(OpPat { action: op.action.0, args, res })
+        let on = match (program.op_key_ty(op.action), &op.on) {
+            (_, Seen::Unknown) => Pat::Any,
+            (Some(ty), seen) => self.pat(seen, ty)?,
+            (None, _) => return Err(format!("{}.{} has no `on`", site.interface, site.op)),
+        };
+        Ok(OpPat { action: op.action.0, args, res, on })
     }
 
     /// What an event saw of the derived fields (F0012), as a pattern of the state's observed
@@ -2083,6 +2092,8 @@ impl Matcher<'_, '_> {
                 code.op_sites[rec.site as usize].action == pat.action
                     && rec.args.iter().zip(&pat.args).all(|(w, p)| word_matches(self.store, *w, p))
                     && word_matches(self.store, rec.res, &pat.res)
+                    && (matches!(pat.on, Pat::Any)
+                        || rec.key != Word::ABSENT && word_matches(self.store, rec.key, &pat.on))
             })
     }
 
@@ -2100,7 +2111,11 @@ impl Matcher<'_, '_> {
                     let w = self.store.words(rec.res)[1];
                     decode(program, self.store, w, ty)
                 });
-                Op { action: ActionId(at), args, res }
+                let on = (rec.key != Word::ABSENT)
+                    .then(|| program.op_key_ty(ActionId(at)))
+                    .flatten()
+                    .map(|ty| decode(program, self.store, rec.key, ty));
+                Op { action: ActionId(at), args, res, on }
             })
             .collect()
     }
