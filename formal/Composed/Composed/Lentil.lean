@@ -35,6 +35,12 @@ variable {σ : Type u}
 def state_pred (f : σ → Prop) : pred σ := fun e i => f (e i)
 def action_pred (a : action σ) : pred σ := fun e i => a (e i) (e (i + 1))
 def tl_implies (p q : pred σ) : pred σ := fun e i => p e i → q e i
+/-- Transcribed: `◯ p` (`Lentil/Basic.lean:69`). -/
+def later (p : pred σ) : pred σ := fun e i => p e (i + 1)
+/-- Transcribed: `tlfml` `¬`, `∧`, `∨` (`Lentil/Basic.lean` 40-44). -/
+def tl_not (p : pred σ) : pred σ := fun e i => ¬ p e i
+def tl_and (p q : pred σ) : pred σ := fun e i => p e i ∧ q e i
+def tl_or (p q : pred σ) : pred σ := fun e i => p e i ∨ q e i
 def always (p : pred σ) : pred σ := fun e i => ∀ k, p e (i + k)
 def eventually (p : pred σ) : pred σ := fun e i => ∃ k, p e (i + k)
 def enabled (a : action σ) (s : σ) : Prop := ∃ s', a s s'

@@ -1,14 +1,17 @@
 # User-defined effects for Spock, on Velvet's effect core
 
-- Status: Draft design note (rev 3: rev 1 reviewed 2.5/5; the follow-up theorems reviewed 3/5
-  and revised), with a Lean prototype. Not proposed upstream.
+- Status: Draft design note (rev 4: rev 1 reviewed 2.5/5; the follow-up theorems reviewed 3/5
+  and revised; rev 4 moves the prototype onto loop-core's `Act` with loops, adds error results
+  to events, labelled lines, log-directed replay and a program-level frame rule). Lean
+  prototype; not proposed upstream.
 - Author: Josh Vera
 - Date: 2026-12-08
 - Builds on: [F0013](F0013-composed-semantics.md) (step layer `Act`), Spock RFD0001 (language
   and IR), RFD0005 (refinement), RFD0008 (trace validation)
-- Code: `formal/Composed/Composed/Effects.lean`, `formal/Composed/Composed/Examples/NetEffect.lean`
-  (branch `claude/project-thread-f65t4m` of joshvera/spock-composed-semantics, off `main`
-  a8af587; Lean 4.36; no `sorry`; only `propext` and `Quot.sound`)
+- Code: `formal/Composed/Composed/{Effects,EffectLift,EffectReplay}.lean`,
+  `formal/Composed/Composed/Examples/NetEffect.lean` (branch `claude/project-thread-f65t4m` of
+  joshvera/spock-composed-semantics, merged with `main` bba57cf, the loop core; Lean 4.36; no
+  `sorry`; only Lean's three standard axioms)
 - References pinned: Velvet ce0dc5c (Lean 4.35), leostera/spock 03be43c
 
 ## Summary
@@ -25,20 +28,29 @@ The surface needs almost nothing new, because Spock already has actions on any s
 action calls, and per-model type bindings. The one addition is an `interface` declaration, so
 that a model can name an effect without naming a handler, and drivers get a generated type.
 
-What is proved (all in `Effects.lean`):
+Programs are `Prog E σ ε α`: step-layer programs (`act`, any `Act` of the loop core), operations
+(`op`), `bind`, and `loop` (Velvet's `iter`). `handle h` maps `op c` to `h β c` and is otherwise
+the identity on structure, so a handled program is an ordinary loop-core `Act`. What is proved:
 
-| Theorem | Says |
-|---|---|
-| `soundness`, `triple_handle` | a triple proved against a specification holds under every handler that `Refines` it |
-| `refines_specOf_iff` | refining the specification another handler defines is outcome inclusion (`Within`), so a contract can be a handler |
-| `run_handle`, `toTransition_handle` | the handled program's runs are exactly the runs that perform some list of operations (`RunL`) |
-| `runL_mono` | a handler within another only produces logs the other explains |
-| `handle_bind` | handling is a monad morphism |
-| `wp_mono` | the consequence rule, for monotone specifications |
-| `stuck_refines` | the limit: `Refines` is safety only; a handler with no outcomes refines everything |
+| Theorem | File | Says |
+|---|---|---|
+| `soundness` | Effects | a precondition proved against a specification (`Prog.wlp`, loops by invariant) holds under every handler that `Refines` it |
+| `wlp_specOf` | Effects | for a handler-defined specification, `Prog.wlp` is exactly the handled program's `wlp` |
+| `refines_specOf_iff` | Effects | refining the specification another handler defines is outcome inclusion (`Within`), so a contract can be a handler |
+| `run_handle`, `toTransition_handle`, `wpA_handle` | Effects | the handled program's runs are exactly the logged runs (`RunL`); every event carries the operation's result, an error included |
+| `runL_mono`, `runL_monoOn` | Effects | a handler within another, everywhere or at the call sites reached (`CallAt`), only produces logs the other explains |
+| `runL_ok_covers`, `toTransition_covers` | Effects | `Covers` (keeps every good outcome) transfers enabledness; `live_within_not_enough` shows `Within` plus liveness does not |
+| `steps_iff` | Effects | logged behaviours of a labelled family of actions (`acts : Lab → Prog`) are the handled system's reachability |
+| `runL_frame` | Effects | the program-level frame rule: if the program's own steps and every operation keep `f`, every run keeps `f` |
+| `run_liftAct`, `run_zoom`, `at_keeps`, `within_at`, `covers_at` | EffectLift | a handler written over its own state runs inside the model's through a lawful lens, cannot touch the rest, and its contracts move with it |
+| `run_replay` | EffectReplay | log-directed replay: a replayed run from `(s, L)` is a logged run whose encoded log is a prefix of `L` |
+| `checkLines_sound`, `checkLines_complete` | EffectReplay | the executable validator over a wire log of labelled lines lists exactly the reachable end states (complete with enough loop fuel, for listed handlers) |
+| `stuck_refines` | Effects | the limit: `Refines` is safety only; a handler with no outcomes refines everything |
 
-`NetEffect.lean` proves a token-ring invariant once against a network contract, and gets it for
-a bag network and a FIFO network.
+`NetEffect.lean` proves a token-ring invariant once against a network contract, including for a
+`drain` loop, and gets it for a bag network and a FIFO network. `wire_log` replays a three-line
+driver log under the bag handler by kernel evaluation; the delivery line names the message, so
+replay follows only that branch.
 
 ## Velvet's core, and where this departs from it
 
@@ -221,15 +233,18 @@ step (RFD0008's rule), so an action's ops are contiguous even when nodes interle
 implementation initiates on its own (a node that decides to `recv`) is an observed action, and
 steps the log cannot see go in `hidden`, as today.
 
-The Lean side (`Effects.lean`, `EffectTheorems.lean`): `run_handle` says the handled program's
-runs are the runs that perform some op list; `stepL` and `checkSteps` are a validator for a
-multi-line log, one line per step, proved to accept exactly the logged behaviours
-(`mem_stepL`, `mem_checkSteps`) and to reject a log cut short by a failing operation;
-`countHeads_log` runs it by kernel evaluation. `runL_mono` and `steps_mono` say a handler within
-the model's produces only logs the model explains. Still open: lines carry no action label
-(`Steps` runs one program, the model's `next`; RFD0008 needs a family `acts : Label → Prog`),
-events carry no error results, and `checkSteps` enumerates then filters rather than replaying
-the log (a log-directed `replayL` is the production shape; `enumL` is the reference).
+The Lean side. `RunL` logs each operation with its result, `Except ε β`, so a driver error is
+a logged event, not a silent end of the run. A line is `(label, ops)`, and `LStep h acts`
+checks it against the labelled action `acts label`. `replay h M x` runs `x` on the state paired
+with the wire log still to be matched: each operation runs its handler, keeps only outcomes
+whose result is the next entry, and consumes it (errors are matched where they arise, since an
+error ends the action). The wire format is a `Type` `W` with an encoding `enc : Event → W` and a
+decidable test, both supplied per effect (`Matcher`); events themselves live in `Type 1`, since
+an event carries its result type, so the log on the state has to be wire data. `checkLines`
+folds a frontier of states over a multi-line log with `Act.eval`, and is sound at any fuel and
+complete with enough fuel for handlers whose choices are lists. `countHeads_log` and `wire_log`
+run it in the kernel. Replay is the production shape; it never enumerates an operation outcome
+the log has ruled out.
 
 ## Which effects
 
@@ -260,11 +275,11 @@ until `TypedTLA/Probability.lean` moves onto the step layer.
 
 ## Next steps
 
-1. Lean (done in `EffectTheorems.lean`: angelic `wpA` exact for handler specs, log
-   enumeration and the multi-line validator, `runL_bind`, `RefinesOn` with call sites, `Covers`
-   for enabledness, lens and frame). Still: labelled lines (`acts : Label → Prog`), events with
-   error results, a log-directed `replayL` equal to `checkSteps`, a program-level frame rule,
-   then merge `op` into loop-core's `Act` (with `iter`).
+1. Lean (done: the effect layer runs on the loop core, with error results, labelled lines,
+   log-directed replay and frames). Still: an angelic specification form for programs
+   (`wpA` against a spec, dropped in the port; `wpA_handle` covers handler specs), a validator
+   that reports which line failed, and a well-founded variant rule for `Prog` loops (the
+   loop core's open item for Velvet's total `iter`).
 2. Velvet: relate `Prog.wp` to `FreerMonad.wp` through a semantic monad, pinned to Velvet's Lean
    version (the analogue of `NonDetT.wp_toFreer`).
 3. Front end: `interface` and model binding; audit the `Step::Bind` passes; rewrite the token
@@ -277,5 +292,5 @@ until `TypedTLA/Probability.lean` moves onto the step layer.
 
 - Does Spock want generic interfaces (`Net<M>`)? RFD0001's grammar has no generic structs, so
   rev 2 drops them; one interface per message type works meanwhile.
-- A handler error (`ε`) ends a run unlogged in `RunL`. A driver error should be logged as an
-  event with an error result, which needs `Event` to carry an outcome.
+- Should a wire entry carry the state after the operation, so replay can prune on it? The
+  current `Matcher` matches results only; state checks stay on the line (RFD0008's `state?`).
