@@ -106,21 +106,34 @@ if ir and refs and refs[doc["certificate"]["refinement"]]["fairness"]:
     d["program"]["model"]["refinements"][d["certificate"]["refinement"]]["fairness"] = []
     d["certificate"]["fairness"] = []
     mutants["strip_spec_fairness"] = d
-if refs and refs[doc["certificate"]["refinement"]]["fairness"]:
+wrong = [i for i, f in enumerate(doc["program"]["fns"]) if f["params"] != 1]
+if refs and refs[doc["certificate"]["refinement"]]["fairness"] and wrong:
     d = copy.deepcopy(doc)
     # A `changes` view that names a function of the wrong arity: every view call errors.
     for f in d["program"]["model"]["refinements"][d["certificate"]["refinement"]]["fairness"]:
-        f["changes"] = 0
+        f["changes"] = wrong[0]
     mutants["erroring_view"] = d
 
+# The model's own fairness dropped from the embedded program (run unbound): where the spec has
+# fairness, the ranking leans on the helpers, so the check must fail without them.
+if refs and refs[doc["certificate"]["refinement"]]["fairness"] and doc["program"]["model"]["fairness"]:
+    d = copy.deepcopy(doc)
+    d["program"]["model"]["fairness"] = []
+    d["certificate"]["helpers"] = []
+    mutants["drop_model_fairness"] = d
+
 base = os.path.basename(path).removesuffix(".json")
+# The certificate itself must pass, or every mutant is "caught" for nothing.
+r = subprocess.run([spockcert] + (["--ir", ir] if ir else []) + [path], capture_output=True, text=True)
+if ": pass" not in r.stdout:
+    print(f"{base}: the certificate itself does not pass: {r.stdout.strip()}"); sys.exit(1)
 escaped = []
 for name, d in mutants.items():
     out = os.path.join(work, f"{base}__{name}.json")
     json.dump(d, open(out, "w"))
     # `erroring_view` must fail on `total`, not on the binding, so it runs unbound; an unbound
     # pass exits non-zero, so "caught" is a verdict other than pass.
-    bind = ["--ir", ir] if ir and name != "erroring_view" else []
+    bind = ["--ir", ir] if ir and name not in ("erroring_view", "drop_model_fairness") else []
     r = subprocess.run([spockcert] + bind + [out], capture_output=True, text=True)
     caught = ": pass" not in r.stdout
     print(f"{base} {name}: {'caught' if caught else 'ESCAPED'}: {r.stdout.strip()}")

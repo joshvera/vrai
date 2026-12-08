@@ -30,6 +30,7 @@ use spock_syntax::{
     },
 };
 
+pub(crate) mod typed;
 mod visit;
 mod walk;
 
@@ -37,6 +38,19 @@ use visit::{Subst, visit_block};
 use walk::Walk;
 
 type R<T> = Result<T, Diagnostic>;
+
+#[cfg(test)]
+thread_local! {
+    /// Tests of [`typed`] turn the syntactic checks off, to show the typed ones hold alone.
+    pub(crate) static SKIP_SYNTACTIC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn skip_syntactic() -> bool {
+    #[cfg(test)]
+    return SKIP_SYNTACTIC.with(|s| s.get());
+    #[cfg(not(test))]
+    false
+}
 
 fn err<T>(span: Span, message: impl Into<String>) -> R<T> {
     Err(Diagnostic::new(span, message))
@@ -68,7 +82,9 @@ pub(crate) fn resolve<'f>(file: &'f File, model: Option<&str>) -> R<Resolved<'f>
         return Ok(Resolved { file: Cow::Borrowed(file), ops: Vec::new() });
     }
     let effects = Effects::new(file, &ifaces)?;
-    effects.check_file()?;
+    if !skip_syntactic() {
+        effects.check_file()?;
+    }
     let mut map: HashMap<String, String> = HashMap::new();
     for (iface, handler) in &handlers {
         let Some(decl) = ifaces.get(iface.text.as_str()) else {
@@ -572,10 +588,10 @@ fn iface_of<'i>(t: &TypeExpr, ifaces: &HashMap<&'i str, &InterfaceItem>) -> Opti
 /// The first place `t` names one of `names`, and the name.
 fn mention<'n>(t: &TypeExpr, names: &HashSet<&'n str>) -> Option<(Span, &'n str)> {
     match &t.kind {
-        TypeExprKind::Path(p, args) => p
-            .segments
-            .iter()
-            .find_map(|s| names.get(s.text.as_str()).map(|n| (s.span, *n)))
+        // A name of this file is one segment; `ring_spec::State` is another module's.
+        TypeExprKind::Path(p, args) => (p.segments.len() == 1)
+            .then(|| names.get(p.segments[0].text.as_str()).map(|n| (p.segments[0].span, *n)))
+            .flatten()
             .or_else(|| args.iter().find_map(|a| mention(a, names))),
         TypeExprKind::Tuple(ts) => ts.iter().find_map(|a| mention(a, names)),
         TypeExprKind::Range { .. } => None,

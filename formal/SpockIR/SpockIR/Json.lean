@@ -208,6 +208,7 @@ mutual
       return .update (← decodeExpr (← field v "base")) ups
     | "Quant" => return .quant (← bool (← field v "exists")) (← decodeBinders (← field v "binders")) (← decodeExpr (← field v "body"))
     | "Choose" => return .choose (← nat (← field v "local")) (← decodeDomain (← field v "domain")) (← decodeExpr (← field v "body"))
+    | "SumOf" => return .sumOf (← decodeBinders (← field v "binders")) (← decodeExpr (← field v "value"))
     | "SetOf" => do
       let filter ← match fieldOpt v "filter" with
         | some f => some <$> decodeExpr f
@@ -387,6 +388,7 @@ mutual
     | .setOf bs f v => tag "SetOf" (Json.mkObj [("binders", encodeBinders bs),
         ("filter", match f with | some f => encodeExpr f | none => Json.null),
         ("value", encodeExpr v)])
+    | .sumOf bs v => tag "SumOf" (Json.mkObj [("binders", encodeBinders bs), ("value", encodeExpr v)])
     | .mapOf l d v => tag "MapOf" (Json.mkObj
         [("local", jnat l), ("domain", encodeDomain d), ("value", encodeExpr v)])
     | .enabled a args => tag "Enabled" (jarr [jnat a, jarr (args.map encodeExpr)])

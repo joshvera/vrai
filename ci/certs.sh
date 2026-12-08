@@ -18,7 +18,7 @@ while read -r spec model; do
 done < ci/certs.txt
 [[ $failed == 0 ]]
 for b in ewd840__ring_of_3 pcr_product__five par_reach__mc peterson__two_procs \
-    write_through_cache__live scheduling_allocator__refinement; do
+    write_through_cache__live scheduling_allocator__refinement token_ring__live; do
   python3 ci/cert_mutants.py "$spockcert" "$out/$b.json" "$out/mutants" "$out/$b.ir.json"
 done
 # Each refused corpus refinement gets no certificate, for the reason listed.

@@ -345,6 +345,14 @@ partial def eval (c : Ctx) (fuel : Nat) (env : Env) (e : Expr) : M Val := do
       | none => return [← eval c fuel env' v])
     let out := Val.normSet vals
     if out.length > maxElements then throw (.limit "a set past its size") else pure (.set out)
+  | .sumOf bs v => do
+    -- Every combination counts, equal values each (F0012).
+    let vals ← combos c fuel env bs (fun env' => do return [← eval c fuel env' v])
+    let mut total : Int := 0
+    for x in vals do
+      total := total + (← x.asInt)
+      let _ ← chk total
+    return .int total
   | .mapOf l d v => do
     let xs ← domain c fuel env d
     let mut out : List (Val × Val) := []

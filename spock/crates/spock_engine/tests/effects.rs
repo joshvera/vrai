@@ -6,7 +6,15 @@ mod common;
 
 use spock_engine::Outcome;
 
-use common::{check_both, load};
+use common::check_both;
+use spock_ir::Program;
+
+/// Loads `source` as if it were the example's file, so that its `use ring_spec` resolves.
+fn load(source: &str, model: &str) -> Program {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/effects/token_ring.spock");
+    spock_types::load(path, source, Some(model))
+        .unwrap_or_else(|d| panic!("{}", d.render(path, source)))
+}
 
 const RING: &str = include_str!("../../../examples/effects/token_ring.spock");
 

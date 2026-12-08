@@ -866,7 +866,7 @@ impl Expr {
     }
 
     /// Calls `f` on each expression directly inside this one, in order.
-    fn children<'a>(&'a self, f: &mut dyn FnMut(&'a Expr)) {
+    pub fn children<'a>(&'a self, f: &mut dyn FnMut(&'a Expr)) {
         fn domain<'a>(d: &'a Domain, f: &mut dyn FnMut(&'a Expr)) {
             if let Some(e) = d.expr() {
                 f(e);

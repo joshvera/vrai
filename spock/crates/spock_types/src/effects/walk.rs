@@ -261,7 +261,7 @@ impl<'e, 'f> Walk<'e, 'f> {
                     ));
                     return;
                 }
-                ExprKind::Struct { path, .. } if !in_handler => {
+                ExprKind::Struct { path, .. } if !in_handler && path.segments.len() == 1 => {
                     let last = path.last().text.as_str();
                     let name = if last == "Self" { self.owner.unwrap_or(last) } else { last };
                     if self.e.carriers.contains(name) {
@@ -283,9 +283,11 @@ impl<'e, 'f> Walk<'e, 'f> {
             }
             if !in_handler
                 && let Some(seg) = match &x.kind {
-                    ExprKind::Struct { path, .. } | ExprKind::Path(path) => {
-                        path.segments.iter().find(|s| self.e.handlers.contains(s.text.as_str()))
-                    }
+                    ExprKind::Struct { path, .. } | ExprKind::Path(path) => path
+                        .segments
+                        .first()
+                        .filter(|s| self.e.handlers.contains(s.text.as_str()))
+                        .filter(|_| path.segments.len() <= 2),
                     _ => None,
                 }
             {

@@ -193,6 +193,9 @@ fn lower_files(
             lowerer.program.actions[id.index()].op = Some(site);
         }
     }
+    // Opacity again, on the typed program, failing closed (F0014 rev 2.7).
+    crate::effects::typed::check(&lowerer.program).map_err(one)?;
+    crate::effects::typed::linear(&lowerer.program).map_err(one)?;
     let program = &mut lowerer.program;
     if let Err(message) = program.probability_model() {
         let span = program.model.span;

@@ -120,6 +120,7 @@ mutual
     | choose (l : LocalId) (d : Domain) (body : Expr)
     | setOf (binders : List (LocalId × Domain)) (filter : Option Expr) (value : Expr)
     | mapOf (l : LocalId) (d : Domain) (value : Expr)
+    | sumOf (binders : List (LocalId × Domain)) (value : Expr)
     | enabled (a : ActionId) (args : List Expr)
     | bitvec (raw : Json)
 end

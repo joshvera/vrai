@@ -16,3 +16,4 @@ specs/allocator_implementation.spock three_clients
 specs/write_through_cache.spock live
 specs/scheduling_allocator.spock refinement
 specs/barriers.spock six
+examples/effects/token_ring.spock live

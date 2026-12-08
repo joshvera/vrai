@@ -1,6 +1,8 @@
 // A token ring over a network that is an effect (F0014): the ring's actions use only the
 // interface `Net`, and each model binds it to a handler. The same ring is checked over an
 // unordered network, a FIFO network, and a network that may lose the token.
+use ring_spec { const N = N; }
+
 const N: Int;
 
 type Node = 0..N;
@@ -125,6 +127,11 @@ impl State {
         }
     }
 
+    // The abstract ring: who holds the token. The network stays on this side.
+    fn as_spec(self) -> ring_spec::State {
+        ring_spec::State { has: {n -> self.has[n] for n: Node} }
+    }
+
     fn at_most_one(self) -> Bool {
         self.holders() <= 1
     }
@@ -146,4 +153,12 @@ model fifo {
 model lossy {
     ..bag;
     type Net = Lossy;
+}
+
+// The lossy ring with its deliveries weakly fair refines the abstract ring, liveness
+// included: a token in flight arrives. Its certificate is checked in CI (F0014 §2).
+model live {
+    ..lossy;
+    fairness = [weakly_fair(State::deliver)];
+    refines = [ring_spec::main via State::as_spec];
 }
