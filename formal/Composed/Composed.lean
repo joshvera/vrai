@@ -31,6 +31,7 @@ import Composed.Examples.NetSource
 import Composed.EffectSourcePrefix
 import Composed.EffectSourceCommit
 import Composed.Examples.NetTerms
+import Composed.Examples.TokenRing
 import Composed.Examples.LeslieSim
 import Composed.Lawful
 import Composed.Examples.LawfulCounter
@@ -583,3 +584,19 @@ in the package fails the build through its warning.
 #print axioms Composed.Velvet.diverges_round199
 #print axioms Composed.Velvet.halts_tosses_decided
 #print axioms Composed.Velvet.wp_tosses_decided
+#print axioms Composed.Examples.TokenRing.bag_refines
+#print axioms Composed.Examples.TokenRing.fifo_refines
+#print axioms Composed.Examples.TokenRing.lossy_refines
+#print axioms Composed.Examples.TokenRing.mutex
+#print axioms Composed.Examples.TokenRing.bag_mutex
+#print axioms Composed.Examples.TokenRing.fifo_mutex
+#print axioms Composed.Examples.TokenRing.lossy_mutex
+#print axioms Composed.Examples.TokenRing.mutex_all
+#print axioms Composed.Examples.TokenRing.bag_nodup
+#print axioms Composed.Examples.TokenRing.lossy_nodup
+#print axioms Composed.Examples.TokenRing.bag_lap
+#print axioms Composed.Examples.TokenRing.fifo_lap
+#print axioms Composed.Examples.TokenRing.lossy_lap
+#print axioms Composed.Examples.TokenRing.lossy_loses
+#print axioms Composed.Examples.TokenRing.dup_breaks_mutex
+#print axioms Composed.Examples.TokenRing.dup_not_refines
