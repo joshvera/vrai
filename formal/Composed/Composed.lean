@@ -17,6 +17,8 @@ import Composed.Lawful
 import Composed.Examples.LawfulCounter
 import Composed.SemWP
 import Composed.Examples.LawfulCounterWP
+import Composed.EffectSubst
+import Composed.EffectForced
 
 /-!
 # Composed semantics for Spock (F0013)
@@ -203,3 +205,27 @@ in the package fails the build through its warning.
 #print axioms Composed.Sem.wp_not_injective
 #print axioms Composed.Partial.instWPMonad
 #print axioms Composed.Partial.wp_apply
+#print axioms Composed.EModel.step_sim
+#print axioms Composed.EModel.behaviour_subst
+#print axioms Composed.EModel.fair_subst
+#print axioms Composed.EModel.reflect_of_hsim
+#print axioms Composed.EModel.obs_subst
+#print axioms Composed.EModel.obs_subst_safety
+#print axioms Composed.EModel.obs_eq
+#print axioms Composed.EModel.fair_subst_needs_reflect
+#print axioms Composed.EModel.step_iff
+#print axioms Composed.EModel.toSpec_isBehavior
+#print axioms Composed.EModel.toSpec_errFree
+#print axioms Composed.Prog.handle_inline
+#print axioms Composed.Prog.closed_handle
+#print axioms Composed.EModel.bound_inlineAt
+#print axioms Composed.EModel.ttla_step
+#print axioms Composed.EModel.ttla_errs
+#print axioms Composed.EModel.ttla_isBehavior
+#print axioms Composed.Forced.three_same_transitions
+#print axioms Composed.Forced.fail_block_forced
+#print axioms Composed.Forced.block_diverge_forced
+#print axioms Composed.Forced.fail_diverge_forced
+#print axioms Composed.Forced.exec_misses
+#print axioms Composed.Forced.relation_loses_errors
+#print axioms Composed.Forced.events_not_invariant

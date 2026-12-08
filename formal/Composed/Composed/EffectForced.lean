@@ -1,0 +1,178 @@
+import Composed.EffectSubst
+
+/-!
+# Each semantic decision for effects is forced
+
+The paper's three decisions, each backed by a counterexample to the alternative.
+
+1. **Failure, blocking and divergence stay apart.** Each arises from a one-operation handler
+   (`hFail`, `hBlock`, `hDiv`). All three bound models have no transition, so their TLA
+   behaviours are the same (stuttering only, `three_same_transitions`). Each pair is identified
+   by a reading a tool uses and separated by a verdict a checker must give:
+   * fail and block: equal under partial correctness read with errors allowed (`wlp Q ⊤`,
+     Velvet's `E = ⊤`); one has a reachable error and the other none (`fail_block_forced`);
+   * block and diverge: equal on every run, so on `wlp`, `wpA`, `Errs` and transitions; only
+     `Halts`, so total correctness, separates them (`block_diverge_forced`);
+   * fail and diverge: equal under total correctness with errors forbidden (`wp Q ⊥`, Velvet's
+     `E = ⊥`); one has a reachable error and the other halts on no run (`fail_diverge_forced`).
+   A semantics with one slot for "does not return" merges at least one pair.
+2. **Handlers are step-layer programs with every outcome.** An executable handler, one outcome
+   per state (`Act.det g`, the shape of an interpreter into a deterministic monad), misses a
+   transition of a model whose contract chooses, whatever `g` is (`exec_misses`). A handler read
+   as a relation on good outcomes cannot see errors: two handlers with the same good outcomes
+   (`Covers` both ways) differ on `Errs` (`relation_loses_errors`).
+3. **The temporal layer stays over states.** Binding a handler and inlining it give the same
+   step-layer program, so the same `Spec` (`EModel.bound_inlineAt`), yet the operations logged
+   differ (`events_not_invariant`). A temporal operator over operation events would tell apart
+   two models that conservativity identifies.
+-/
+
+namespace Composed.Forced
+
+/-! ## 1. Failure, blocking and divergence -/
+
+/-- One operation with no result. -/
+inductive Ping : Type → Type where
+  | ping : Ping Unit
+
+/-- `ping` fails. -/
+def hFail : Handler Ping Unit Unit := fun _ c => match c with | .ping => Act.fail ()
+
+/-- `ping` is blocked: an empty choice. -/
+def hBlock : Handler Ping Unit Unit := fun _ c => match c with | .ping => Act.pick (.list [])
+
+/-- `ping` diverges. -/
+def hDiv : Handler Ping Unit Unit := fun _ c => match c with | .ping => Act.diverge
+
+/-- The model: perform `ping`. -/
+abbrev x : Prog Ping Unit Unit Unit := .op .ping
+
+theorem run_fail' {o : Out Unit Unit Unit} : (Prog.handle hFail x).Run () o ↔ o = .err () () :=
+  Act.run_fail
+
+theorem not_run_block {o : Out Unit Unit Unit} : ¬ (Prog.handle hBlock x).Run () o := by
+  intro h
+  change (Act.pick (.list ([] : List Unit)) : Act Unit Unit Unit).Run () o at h
+  obtain ⟨_, hx, _⟩ := Act.run_pick.1 h
+  exact absurd hx (by simp [Dom.Mem])
+
+theorem not_run_div {o : Out Unit Unit Unit} : ¬ (Prog.handle hDiv x).Run () o :=
+  Act.not_run_diverge
+
+/-- **The TLA reading cannot tell them apart**: none of the three has a transition. -/
+theorem three_same_transitions :
+    (∀ s s', ¬ (Prog.handle hFail x).toTransition s s') ∧
+    (∀ s s', ¬ (Prog.handle hBlock x).toTransition s s') ∧
+    (∀ s s', ¬ (Prog.handle hDiv x).toTransition s s') := by
+  refine ⟨fun () () ⟨_, h⟩ => ?_, fun () () ⟨_, h⟩ => not_run_block h,
+    fun () () ⟨_, h⟩ => not_run_div h⟩
+  cases run_fail'.1 h
+
+/-- **Fail and block**: equal under partial correctness with errors allowed, apart on errors. -/
+theorem fail_block_forced :
+    (∀ Q : Unit → Unit → Prop, (Prog.handle hFail x).wlp Q (fun _ _ => True) () ↔
+      (Prog.handle hBlock x).wlp Q (fun _ _ => True) ()) ∧
+    (Prog.handle hFail x).Errs () ∧ ¬ (Prog.handle hBlock x).Errs () := by
+  refine ⟨fun Q => ⟨fun _ o ho => absurd ho not_run_block, fun _ o ho => ?_⟩,
+    ⟨(), (), run_fail'.2 rfl⟩, fun ⟨_, _, h⟩ => not_run_block h⟩
+  rw [run_fail'.1 ho]
+  trivial
+
+/-- **Block and diverge**: the same runs, so the same `wlp`, `wpA`, `Errs` and transitions at
+every postcondition; only `Halts` (total correctness) separates them. -/
+theorem block_diverge_forced :
+    (∀ o, (Prog.handle hBlock x).Run () o ↔ (Prog.handle hDiv x).Run () o) ∧
+    (Prog.handle hBlock x).Halts () ∧ (Prog.handle hDiv x).Diverges () :=
+  ⟨fun _ => ⟨fun h => absurd h not_run_block, fun h => absurd h not_run_div⟩, Act.Halts.step,
+    Act.diverges_diverge⟩
+
+/-- **Fail and diverge**: equal under total correctness with errors forbidden, apart on errors
+and on halting. -/
+theorem fail_diverge_forced :
+    (∀ Q : Unit → Unit → Prop, (Prog.handle hFail x).wp Q (fun _ _ => False) () ↔
+      (Prog.handle hDiv x).wp Q (fun _ _ => False) ()) ∧
+    (Prog.handle hFail x).Errs () ∧ ¬ (Prog.handle hDiv x).Errs () ∧
+    (Prog.handle hFail x).Halts () ∧ (Prog.handle hDiv x).Diverges () := by
+  refine ⟨fun Q => ⟨fun h => ?_, fun h => absurd (Act.wp_halts h) Act.diverges_diverge⟩,
+    ⟨(), (), run_fail'.2 rfl⟩, fun ⟨_, _, h⟩ => not_run_div h, Act.Halts.step,
+    Act.diverges_diverge⟩
+  exact absurd ((Act.wp_iff.1 h).2 _ (run_fail'.2 rfl)) id
+
+/-! ## 2. Handlers into the step layer, with every outcome -/
+
+/-- One operation: pick a bit. -/
+inductive Coin : Type → Type where
+  | flip : Coin Bool
+
+/-- The contract: either bit. -/
+def hCoin : Handler Coin Bool Unit := fun _ c => match c with | .flip => Act.pick (.list [true, false])
+
+/-- Flip, and store the bit. -/
+abbrev y : Prog Coin Bool Unit Unit := .bind (.op .flip) fun b => .act (Act.set b)
+
+theorem coin_step (s s' : Bool) : (Prog.handle hCoin y).toTransition s s' := by
+  refine ⟨(), Act.Run.bindOk (s' := s) (a := s') ?_ (Act.run_set.2 rfl)⟩
+  show (Act.pick (.list [true, false]) : Act Bool Unit Bool).Run s (.ok s' s)
+  exact Act.run_pick.2 ⟨s', by cases s' <;> simp [Dom.Mem], rfl⟩
+
+/-- **An executable handler misses a transition.** Whatever `g` returns, the handler with that
+one outcome per state leaves out a successor the contract allows. -/
+theorem exec_misses (g : Bool → Out Bool Unit Bool) :
+    ∃ s s', (Prog.handle hCoin y).toTransition s s' ∧
+      ¬ (Prog.handle (fun _ c => match c with | .flip => Act.det g) y).toTransition s s' := by
+  have key : ∀ s', (Prog.handle (fun _ c => match c with | .flip => Act.det g) y).toTransition
+      false s' → g false = .ok s' (match g false with | .ok _ t => t | .err _ t => t) := by
+    rintro s' ⟨_, h⟩
+    rcases Act.run_bind.1 h with ⟨a, t, ha, hs⟩ | ⟨_, _, _, he⟩
+    · have := Act.run_det.1 ha
+      rw [← this]
+      cases Act.run_set.1 hs
+      rfl
+    · cases he
+  refine ⟨false, ?_⟩
+  cases hg : g false with
+  | err e t => exact ⟨true, coin_step _ _, fun h => by have := key _ h; rw [hg] at this; cases this⟩
+  | ok b t =>
+    refine ⟨!b, coin_step _ _, fun h => ?_⟩
+    have := key _ h
+    rw [hg] at this
+    cases b <;> simp at this
+
+/-- `ok` or fail. -/
+def hMayFail : Handler Ping Unit Unit := fun _ c => match c with
+  | .ping => .bind (Act.pick (.list [true, false])) fun b => bif b then Act.pure () else Act.fail ()
+
+/-- Always `ok`. -/
+def hOk : Handler Ping Unit Unit := fun _ c => match c with | .ping => Act.pure ()
+
+/-- **A relation on good outcomes cannot see errors.** `hOk` and `hMayFail` have the same good
+outcomes, yet only one can fail. -/
+theorem relation_loses_errors :
+    Prog.Covers hOk hMayFail ∧ Prog.Covers hMayFail hOk ∧
+      (Prog.handle hMayFail x).Errs () ∧ ¬ (Prog.handle hOk x).Errs () := by
+  refine ⟨fun β c s b s' _ => ?_, fun β c s b s' h => ?_, ⟨(), (), ?_⟩, fun ⟨_, _, h⟩ => ?_⟩
+  · cases c; exact Act.run_pure.2 rfl
+  · cases c
+    cases Act.run_pure.1 h
+    exact Act.Run.bindOk (a := true) (Act.run_pick.2 ⟨true, by simp [Dom.Mem], rfl⟩)
+      (Act.run_pure.2 rfl)
+  · exact Act.Run.bindOk (a := false) (Act.run_pick.2 ⟨false, by simp [Dom.Mem], rfl⟩)
+      (Act.run_fail.2 rfl)
+  · cases Act.run_pure.1 h
+
+/-! ## 3. The temporal layer stays over states -/
+
+/-- **Operation events are not a function of the bound model.** Performing `ping` under `hOk`
+and running `hOk`'s program inline are the same step-layer program, so the same `Spec`; one logs
+`ping` and the other logs nothing. -/
+theorem events_not_invariant :
+    Prog.handle hOk x = Prog.handle hOk (Prog.inline (F := Ping) hOk x) ∧
+      Prog.RunL hOk x () [⟨Ping.ping, ()⟩] (.ok () ()) ∧
+      ∀ tr o, Prog.RunL hOk (Prog.inline (F := Ping) hOk x) () tr o → tr = [] := by
+  have hr : Prog.RunL hOk x () ((Out.ok () () : Out Unit Unit Unit).log Ping.ping) (.ok () ()) :=
+    .op (show (Act.pure () : Act Unit Unit Unit).Run () _ from Act.run_pure.2 rfl)
+  refine ⟨(Prog.handle_inline hOk hOk x).symm, hr, fun tr o h => ?_⟩
+  cases h
+  rfl
+
+end Composed.Forced

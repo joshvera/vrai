@@ -348,6 +348,54 @@ The Lean `Net` has one unaddressed network (`recv` and `pending` take no node), 
 surface example addresses nodes; an address is one more argument of the op and changes nothing
 above.
 
+## Behaviours: substitution and conservativity
+
+`EffectSubst.lean` lifts the step-level comparisons to behaviours under Typed TLA's temporal
+layer. A model with effects, `EModel`, is a workload over `ρ` (initial states, labelled
+actions). `M.toSpec h I` binds its interface to a handler `h` over `τ` with initial handler
+states `I`; the result is an ordinary `Spec` over the world `ρ × τ`.
+
+- **Substitution** (`behaviour_subst`). If `HSim R h₁ h₂` and `R` relates initial handler
+  states, every behaviour of `M[h₁]` has a behaviour of `M[h₂]` related to it at every index.
+  The workload states are equal index by index, so the observed behaviours are equal, not just
+  equal up to stuttering: an operation runs inside one atomic action, so a driver's internal
+  work adds no behaviour step. `obs_subst_safety`: any property of the workload's behaviours
+  proved of the model holds of the driver, with no further condition. `obs_eq`: with a
+  simulation each way, the two observed behaviour sets are equal.
+- **Fairness** (`fair_subst`, `obs_subst`). `WF_v(l)` and `SF_v(l)` transfer for views that
+  agree on related worlds under two side conditions. `R` is right-unique (a refinement mapping),
+  so one matched behaviour serves every label; and `M[h₁]` can take `l` wherever `M[h₂]` can
+  (`Reflects`). `reflect_of_hsim` derives `Reflects` from a simulation the other way, that is,
+  from the driver covering the model on good outcomes. `fair_subst_needs_reflect` shows it cannot
+  be dropped: a blocked handler simulates any handler, its fair behaviour never moves, and every
+  fair behaviour of the model does.
+- **Conservativity** (`toSpec_isBehavior`, `toSpec_errFree`). The bound model's behaviours are
+  exactly those whose steps are logged lines (`LStep`) of the model's actions, and its errors
+  are the logged runs that fail. `handle_inline`: binding is syntactic substitution
+  `op c ↦ h c`, into a program with no operations, and `closed_handle` says such a program
+  means the same under every handler; `bound_inlineAt` restates this per action of a model.
+  `ttla_step`, `ttla_errs`, `ttla_isBehavior`: a Typed TLA spec read as a model with no
+  interface has Typed TLA's successors (`evalAction`), error flag and behaviours under every
+  handler, with the handler's state frozen. So effects add no closed models: a bound model is a
+  Typed-TLA-style spec. TLA+'s `INSTANCE` gives that much. What it lacks is `fair_subst` with a
+  per-operation obligation (`HSim`) between handlers over different state types, and the
+  readings of one handler as a contract and as a driver boundary.
+
+`EffectForced.lean` backs each of the paper's three decisions with a counterexample to the
+alternative:
+
+1. Failure, blocking and divergence stay apart. Three one-operation handlers give models with
+   no transition (`three_same_transitions`), so the same TLA behaviours. Fail and block agree
+   under `wlp Q ⊤` and differ on `Errs` (`fail_block_forced`); block and diverge have the same
+   runs and differ only on `Halts` (`block_diverge_forced`); fail and diverge agree under
+   `wp Q ⊥` and differ on `Errs` and `Halts` (`fail_diverge_forced`).
+2. Handlers are step-layer programs with every outcome. Any one-outcome handler `Act.det g` misses
+   a transition of a coin contract (`exec_misses`); a relation on good outcomes cannot see
+   errors (`relation_loses_errors`: `Covers` both ways, different `Errs`).
+3. The temporal layer stays over states. A bound and an inlined `ping` are the same program, so
+   the same `Spec`, yet log different operations (`events_not_invariant`); a temporal operator
+   over operation events would separate models that conservativity identifies.
+
 ## Which effects
 
 | Effect | Ops | Model handler | Effect-boundary driver |
