@@ -53,15 +53,36 @@ pub(crate) struct Raw {
     pub succ: Vec<Vec<u32>>,
     pub spec: Vec<Instance>,
     pub helpers: Vec<Instance>,
+    /// Under a symmetry (F0015), the quotient's renamings; `succ` is then unused.
+    pub sym: Option<SymRaw>,
 }
 
-/// A certificate file (version 2, F0014 §2: the `LCert` of `formal/Cert/Cert/NodeCert.lean`).
+/// A quotient graph (F0015): its nodes are representatives, one per orbit.
+pub(crate) struct SymRaw {
+    /// The renamings besides the identity; renaming `g` of the file is `group[g - 1]`, and
+    /// `0` is the identity.
+    pub group: Vec<Vec<(u32, Vec<u32>)>>,
+    /// Each initial node with each renaming of it: `(node, g)`.
+    pub init: Vec<(u32, u32)>,
+    /// Per node, each successor `u` that isn't the node: the node `m` holding `u`'s orbit,
+    /// the renaming `g` with `g • u = st m`, and `u`'s image under the mapping.
+    pub edges: Vec<Vec<(u32, u32, Value)>>,
+}
+
+/// A certificate file (version 2, F0014 §2: the `LCert` of `formal/Cert/Cert/NodeCert.lean`;
+/// version 3 under a symmetry, F0015 §4: the `QFile` of `formal/Cert/Cert/SpockSym.lean`).
 #[derive(Debug, Clone, Serialize)]
 pub struct Certificate {
     pub version: u32,
     pub refinement: usize,
     pub nodes: Vec<Node>,
     pub init: Vec<u32>,
+    /// Version 3: the renamings besides the identity, each as `[type id, images]` pairs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<Vec<Vec<(u32, Vec<u32>)>>>,
+    /// Version 3: `[node, g]`, renaming `g` of the node is an initial state.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inits: Option<Vec<(u32, u32)>>,
     pub edges: Vec<Vec<Edge>>,
     pub fairness: Vec<Fairness>,
     pub helpers: Vec<Helper>,
@@ -83,6 +104,9 @@ pub struct Edge {
     pub seg: Vec<Value>,
     /// Per spec fairness instance, the position of its step in `seg`.
     pub wit: Vec<u32>,
+    /// Version 3: the renaming that maps the successor to the target's state.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pi: Option<u32>,
 }
 
 /// A spec fairness instance: per node, the condition `Q` (here: the instance's action is
@@ -110,6 +134,11 @@ pub struct Helper {
 
 /// Builds the certificate, or says why there is none.
 pub(crate) fn build(raw: Raw) -> Result<Certificate, String> {
+    if raw.sym.is_some() && (!raw.spec.is_empty() || !raw.helpers.is_empty()) {
+        return Err("fairness under a symmetry needs the annotated ranking (F0015 §4), which \
+                    isn't built yet"
+            .to_owned());
+    }
     let mut fairness = Vec::new();
     for inst in &raw.spec {
         let levels = Ranker::new(&raw, inst).levels()?;
@@ -128,30 +157,54 @@ pub(crate) fn build(raw: Raw) -> Result<Certificate, String> {
         .zip(&raw.reps)
         .map(|(s, r)| Node { state: s.clone(), rep: r.clone() })
         .collect();
-    let edges = raw
-        .succ
-        .iter()
-        .enumerate()
-        .map(|(n, succ)| {
-            succ.iter()
-                .map(|&t| Edge {
-                    to: t,
-                    seg: vec![raw.reps[n].clone(), raw.reps[t as usize].clone()],
-                    wit: vec![0; raw.spec.len()],
-                })
-                .collect()
-        })
-        .collect();
+    let edges = match &raw.sym {
+        None => raw
+            .succ
+            .iter()
+            .enumerate()
+            .map(|(n, succ)| {
+                succ.iter()
+                    .map(|&t| Edge {
+                        to: t,
+                        seg: vec![raw.reps[n].clone(), raw.reps[t as usize].clone()],
+                        wit: vec![0; raw.spec.len()],
+                        pi: None,
+                    })
+                    .collect()
+            })
+            .collect(),
+        Some(sym) => sym
+            .edges
+            .iter()
+            .enumerate()
+            .map(|(n, es)| {
+                es.iter()
+                    .map(|(to, g, image)| Edge {
+                        to: *to,
+                        seg: vec![raw.reps[n].clone(), image.clone()],
+                        wit: Vec::new(),
+                        pi: Some(*g),
+                    })
+                    .collect()
+            })
+            .collect(),
+    };
     let helpers = raw
         .helpers
         .iter()
         .map(|h| Helper { fairness: h.fairness, binders: h.binders.clone(), strong: h.strong })
         .collect();
+    let (group, inits) = match raw.sym {
+        Some(sym) => (Some(sym.group), Some(sym.init)),
+        None => (None, None),
+    };
     Ok(Certificate {
-        version: 2,
+        version: if group.is_some() { 3 } else { 2 },
         refinement: raw.refinement,
         nodes,
         init: (0..raw.initial as u32).collect(),
+        group,
+        inits,
         edges,
         fairness,
         helpers,

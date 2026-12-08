@@ -1,4 +1,5 @@
 import Cert.Spock
+import Cert.SpockSym
 
 /-!
 `spockcert FILE...`: checks certificates that `spock check --certificate` wrote (F0014).
@@ -94,6 +95,57 @@ def load (path : String) : IO Loaded := do
   let total := w.total F
   return { w, F, total }
 
+
+/-- A symmetric certificate (F0015 §4): nodes are representatives; `group` lists the
+    renamings besides the identity, `inits` pairs `[node, g]`, and each edge carries `pi`.
+    Aligned with the World by renaming: an initial state `s` matches `[n, g]` when
+    `g • st n = s`, and a successor `s'` of node `n` matches an edge when `pi • s' = st to`. -/
+def loadQ (path : String) : IO (World × QFile) := do
+  let doc ← readJson path
+  let pj ← liftD "program" (field doc "program")
+  let cj ← liftD "certificate" (field doc "certificate")
+  let k ← liftD "refinement" (do nat (← field cj "refinement"))
+  let w ← liftD "world" (World.ofProgramQ pj k)
+  let nodes ← liftD "nodes" (do arr (← field cj "nodes"))
+  let st ← nodes.toArray.mapM fun n => liftD "state" (do decodeVal (← field n "state"))
+  let rep ← nodes.toArray.mapM fun n => liftD "rep" (do decodeVal (← field n "rep"))
+  let size := st.size
+  let grp : Array Renaming ← liftD "group" (do
+    (← arr (← field cj "group")).toArray.mapM fun g => do
+      (← arr g).mapM fun p => do
+        let xs ← arr p
+        return (← nat (← at_ xs 0), ← nats (← at_ xs 1)))
+  let renOf (g : Nat) : Renaming := if g = 0 then [] else grp.getD (g - 1) []
+  let pairs ← liftD "inits" (do (← arr (← field cj "inits")).mapM fun p => do
+    let xs ← arr p
+    return (← nat (← at_ xs 0), ← nat (← at_ xs 1)))
+  let iniPick := w.initsL.toArray.map fun s =>
+    pairs.find? fun (n, g) => decide (Val.rename (renOf g) (st.getD n default) = s)
+  let ini := iniPick.map fun p => (p.map (·.1)).getD size
+  let ig := iniPick.map fun p => (p.map (·.2)).getD 0
+  let ejs ← liftD "edges" (do arr (← field cj "edges"))
+  let mut tgt := #[]
+  let mut seg := #[]
+  let mut pi := #[]
+  for n in [0:size] do
+    let es ← liftD "edges" (do arr (ejs.getD n Json.null))
+    let mut edges : Array (Nat × List Val × Nat) := #[]
+    for e in es do
+      let to ← liftD "to" (do nat (← field e "to"))
+      let sg ← liftD "seg" (do (← arr (← field e "seg")).mapM decodeVal)
+      let g ← liftD "pi" (do nat (← field e "pi"))
+      edges := edges.push (to, sg, g)
+    let succs := w.succL (st.getD n default)
+    let row := succs.toArray.map fun s' =>
+      edges.find? fun (to, _, g) => decide (Val.rename (renOf g) s' = st.getD to default)
+    tgt := tgt.push (row.map fun r => (r.map (·.1)).getD size)
+    seg := seg.push (row.map fun r => (r.map (·.2.1)).getD [])
+    pi := pi.push (row.map fun r => (r.map (·.2.2)).getD 0)
+  let depth ← liftD "depth" (do nat (← field cj "depth"))
+  let base : File := { st, rep, ini, tgt, seg, wit := #[], q := #[], levels := #[], depth }
+  let F : QFile := { toFile := base, grp := grp, ig := ig, pi := pi }
+  return (w, F)
+
 /-- `spockcert [--ir IR.json] FILE...`. With `--ir`, each file's embedded program must equal
     the given IR (as JSON), which binds a pass to an IR made from the source independently
     (`spock check --ir-json`). -/
@@ -116,6 +168,21 @@ def main (args : List String) : IO UInt32 := do
           str (← field r "name")) with
         | .ok n => n
         | .error _ => "?"
+      let symmetric := match field (← liftD "certificate" (field doc "certificate")) "group" with
+        | .ok _ => true
+        | .error _ => false
+      if symmetric then
+        let (w, F) ← loadQ path
+        let t1 ← IO.monoMsNow
+        let ok := certifyQ w F && bound
+        let t2 ← IO.monoMsNow
+        let verdict := if ok then (if ir.isSome then "pass" else "pass (unbound; give --ir)")
+          else if !bound then "fail (the embedded program is not the given IR)"
+          else if w.refused then "fail (constraints or a view)"
+          else "fail"
+        IO.println s!"{path}: {verdict}: {name}; symmetric: {F.st.size} representatives, {F.grp.size + 1} renamings, {(F.unfolded w).size} unfolded nodes; load {t1 - t0} ms, check {t2 - t1} ms"
+        unless ok && ir.isSome do failed := failed + 1
+        continue
       let l ← load path
       let t1 ← IO.monoMsNow
       let ok := certify l.w l.F && bound
