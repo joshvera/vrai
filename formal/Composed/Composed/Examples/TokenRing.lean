@@ -22,17 +22,18 @@ queue) and `lossy` (`Lossy`, a set that may lose a send and says so).
   the list of messages in flight; `NetEffect.lean` shows how `HSim` carries such results to
   drivers over other state types. `bag_mutex`, `fifo_mutex` and `lossy_mutex` are the three
   models of the figure, for every `N` (`mutex_all`; `N = 0` has no holder at all).
-* The theorem is not vacuous, and the contract is what it needs: for `N = 3`, each model has a
+* The theorem is not vacuous, and the contract's `send` clause cannot be dropped: for `N = 3`, each model has a
   behaviour from its initial state in which the token goes round the ring (`bag_lap`,
-  `fifo_lap`, `lossy_lap`, the last with a lost send first), checked by evaluation; a network
+  `fifo_lap`, `lossy_lap`, the last with a lost send first, `lossy_loses`), checked by
+  evaluation; a network
   that delivers each send twice (`dup`) reaches two holders in five steps (`dup_breaks_mutex`),
   so it does not refine the contract (`dup_not_refines`).
 * Deviations from the source. Nodes are `Fin N` (Spock's `0..N` is half-open, as `(n + 1) % N`
   needs). Sets are lists: `bag` and `lossy` insert with `List.insert`, keep their lists free of
-  duplicates (`bag_nodup`, `lossy_nodup`), and on such lists `List.erase` is the source's set
+  duplicates (`bag_nodup`, `lossy_nodup`, per operation; `new` starts empty), and on such lists `List.erase` is the source's set
   difference (`erase_eq_diff`); `fifo` appends. `fifo.recv` on an empty queue has no outcome,
   the source's `require`. The `live` model (fairness and the refinement to `ring_spec`) is not
-  ported; its certificate is checked in the Rust branch.
+  ported (the source says its certificate is checked in CI).
 -/
 
 namespace Composed.Examples.TokenRing
@@ -492,6 +493,11 @@ theorem lossy_lap :
     (ring lossy).IsBehavior fun k => (st [0] [] :: lap ++ [st [0] []]).getD k (st [0] []) :=
   path_behavior (st [0] [] :: lap) _ (ring_init lossy (by decide +kernel)) (by decide +kernel)
 
+/-- Under `lossy` a send may be lost: node 0 keeps the token and nothing is in flight. (`bag`
+has no such step.) -/
+theorem lossy_loses : (ring lossy).next (st [0] []) (st [0] []) :=
+  pathOk_next (l := [st [0] [], st [0] []]) (st [0] []) (by decide +kernel) 0 (by decide)
+
 /-- A network that delivers every send twice: a send does not satisfy `Adds`. -/
 def dup : Handler (Net 3) (Flight 3) Unit
   | _, .new => Act.set []
@@ -511,7 +517,7 @@ theorem dup_breaks_mutex : ∃ b, (ring dup).IsBehavior b ∧ ¬ at_most_one (b 
   ⟨_, path_behavior dupPath (st [1, 2] [(2, .token)]) (ring_init dup (by decide +kernel))
     (by decide +kernel), by decide +kernel⟩
 
-/-- So `dup` does not refine the contract: its `send` clause is necessary. -/
+/-- So `dup` does not refine the contract: its `send` clause cannot be dropped. -/
 theorem dup_not_refines : ¬ Refines dup (contract (N := 3)) := fun hr =>
   let ⟨_, hb, hk⟩ := dup_breaks_mutex
   hk (mutex_all hr hb 5)

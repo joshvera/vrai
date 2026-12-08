@@ -277,5 +277,6 @@ in the package fails the build through its warning.
 #print axioms Composed.Examples.TokenRing.bag_lap
 #print axioms Composed.Examples.TokenRing.fifo_lap
 #print axioms Composed.Examples.TokenRing.lossy_lap
+#print axioms Composed.Examples.TokenRing.lossy_loses
 #print axioms Composed.Examples.TokenRing.dup_breaks_mutex
 #print axioms Composed.Examples.TokenRing.dup_not_refines
