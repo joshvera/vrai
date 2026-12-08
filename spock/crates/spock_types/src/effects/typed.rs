@@ -260,6 +260,16 @@ impl Check<'_> {
                 let tuple = matches!(self.p.ty(base.ty), Type::Tuple(_));
                 self.expr(base, tuple)
             }
+            // `self.net[k]` as an operation's receiver.
+            ExprKind::Index(base, key) if self.tainted(base.ty) => {
+                self.expr(base, true)?;
+                self.expr(key, false)
+            }
+            // `{ k -> h for k: K }`, a per-key field's first value.
+            ExprKind::MapOf { domain, value, .. } if self.tainted(e.ty) => {
+                self.domain(domain)?;
+                self.expr(value, true)
+            }
             ExprKind::Struct(id, fields) => {
                 if self.handlers.contains(id) {
                     return self.refuse(e.span, "this builds a handler");
@@ -357,6 +367,11 @@ struct Use {
     path: Vec<u32>,
     n: u32,
     iface: Option<String>,
+    /// A per-key field (`Map<K, H>`): the instances, one per key. `n` counts the map's uses.
+    keyed: bool,
+    /// The key an instance was taken at (`self.net[k]`, `k` a local) and not yet put back.
+    /// One key per path: two keys may be equal at run time.
+    taken: Option<LocalId>,
 }
 
 /// The handlers a body holds.
@@ -374,11 +389,11 @@ impl Held {
         span: spock_ir::Span,
         from: &[Tagged],
     ) -> Result<(), Diagnostic> {
-        for (path, iface) in c.paths(ty, span)? {
+        for (path, iface, keyed) in c.paths(ty, span)? {
             // A handler keeps the interface it had under its old name.
             let old = from.iter().find(|(p, i)| *p == path && i.is_some());
             let iface = old.map_or(iface, |(_, i)| i.clone());
-            self.uses.push(Use { local: l, path, n: 0, iface });
+            self.uses.push(Use { local: l, path, n: 0, iface, keyed, taken: None });
         }
         Ok(())
     }
@@ -391,9 +406,15 @@ impl Check<'_> {
         &self,
         ty: Ty,
         span: spock_ir::Span,
-    ) -> Result<Vec<(Vec<u32>, Option<String>)>, Diagnostic> {
+    ) -> Result<Vec<(Vec<u32>, Option<String>, bool)>, Diagnostic> {
         if self.is_handler(ty) {
-            return Ok(vec![(Vec::new(), None)]);
+            return Ok(vec![(Vec::new(), None, false)]);
+        }
+        if let Type::Map(k, v) = self.p.ty(ty)
+            && self.is_handler(*v)
+            && !self.tainted(*k)
+        {
+            return Ok(vec![(Vec::new(), None, true)]);
         }
         if !self.tainted(ty) {
             return Ok(Vec::new());
@@ -409,10 +430,10 @@ impl Check<'_> {
         let mut out = Vec::new();
         for (i, t) in parts.into_iter().enumerate() {
             let tag = owner.and_then(|o| self.tags.get(&(o, i as u32)).cloned());
-            for (mut p, iface) in self.paths(t, span)? {
+            for (mut p, iface, keyed) in self.paths(t, span)? {
                 let iface = if p.is_empty() { tag.clone() } else { iface };
                 p.insert(0, i as u32);
-                out.push((p, iface));
+                out.push((p, iface, keyed));
             }
         }
         Ok(out)
@@ -472,6 +493,41 @@ impl Check<'_> {
             return self.use_prefix(l, &prefix, &[], e.span, dest, held);
         }
         match &e.kind {
+            // `self.net[k]`: the instance at `k` of a per-key field, taken out.
+            ExprKind::Index(base, key) => {
+                let Some((l, prefix)) = Self::place(base) else {
+                    return self.refuse(e.span, "an instance of a map that isn't named");
+                };
+                let ExprKind::Local(k) = key.kind else {
+                    return self.refuse(key.span, "a per-key instance is taken at a local's key");
+                };
+                let Some(u) = held.uses.iter_mut().find(|u| u.local == l && u.path == prefix && u.keyed)
+                else {
+                    return self.refuse(e.span, "this is no per-key field the body holds");
+                };
+                if u.taken.is_some() || u.n > 0 {
+                    return self.refuse(e.span, "a second instance of a per-key field on this path");
+                }
+                u.taken = Some(k);
+                if let (Some(d), Some(i)) = (dest, &u.iface)
+                    && d != i
+                {
+                    return self.refuse(e.span, &format!("a handler of {i} goes where {d}'s is"));
+                }
+                Ok(vec![(Vec::new(), u.iface.clone())])
+            }
+            // `{ k -> h for k: K }`: a constructor's handler as every key's instance.
+            ExprKind::MapOf { domain, value, .. } => {
+                let whole = match (self.p.ty(e.ty), &**domain) {
+                    (Type::Map(k, _), Domain::Type(t)) => k == t,
+                    _ => false,
+                };
+                if !whole || Self::place(value).is_none_or(|(_, p)| !p.is_empty()) {
+                    return self.refuse(e.span, "a per-key field is made as `{ k -> h for k: K }`");
+                }
+                self.consume(value, dest, held)?;
+                Ok(Vec::new())
+            }
             ExprKind::Struct(id, parts) => {
                 for (i, x) in parts.iter().enumerate() {
                     let tag = self.tags.get(&(*id, i as u32)).map(String::as_str);
@@ -499,13 +555,21 @@ impl Check<'_> {
                             .collect()
                     })
                     .collect();
-                match Self::place(base) {
-                    Some((l, prefix)) => {
-                        self.use_prefix(l, &prefix, &skip, base.span, None, held)?;
-                    }
-                    None => return self.refuse(base.span, "an update of a state that isn't named"),
-                }
+                let Some((l, prefix)) = Self::place(base) else {
+                    return self.refuse(base.span, "an update of a state that isn't named");
+                };
+                // `f: self.f.update(k, h)` puts the instance taken at `k` back, first.
+                let mut rest = Vec::new();
                 for (path, v) in updates {
+                    match self.put_back(l, &prefix, path, held)? {
+                        Some(tag) => {
+                            self.consume(v, tag.as_deref(), held)?;
+                        }
+                        None => rest.push((path, v)),
+                    }
+                }
+                self.use_prefix(l, &prefix, &skip, base.span, None, held)?;
+                for (path, v) in rest {
                     let tag = self.tag_at(base.ty, path);
                     self.consume(v, tag.as_deref(), held)?;
                 }
@@ -539,6 +603,9 @@ impl Check<'_> {
             if u.n > 1 {
                 return self.refuse(span, "this handler was already used on this path");
             }
+            if u.taken.is_some() {
+                return self.refuse(span, "an instance taken from this per-key field isn't put back");
+            }
             if rest.is_empty() {
                 if let (Some(d), Some(i)) = (dest, &u.iface)
                     && d != i
@@ -554,6 +621,38 @@ impl Check<'_> {
         Ok(named)
     }
 
+    /// If `path` (an update's, of the value at `l.prefix`) ends at one key of a per-key field
+    /// the body took an instance from, at that key: marks it put back and gives the field's
+    /// interface. A path to a per-key field at any other key is refused.
+    fn put_back(
+        &self,
+        l: LocalId,
+        prefix: &[u32],
+        path: &[spock_ir::PathStep],
+        held: &mut Held,
+    ) -> Result<Option<Option<String>>, Diagnostic> {
+        let Some((spock_ir::PathStep::Index(key), fields)) = path.split_last() else {
+            return Ok(None);
+        };
+        let mut at = prefix.to_vec();
+        for s in fields {
+            match s {
+                spock_ir::PathStep::Field(i) | spock_ir::PathStep::Component(i) => at.push(*i),
+                spock_ir::PathStep::Index(_) => return Ok(None),
+            }
+        }
+        let Some(u) = held.uses.iter_mut().find(|u| u.local == l && u.path == at && u.keyed) else {
+            return Ok(None);
+        };
+        match (u.taken, &key.kind) {
+            (Some(t), ExprKind::Local(k)) if t == *k => {
+                u.taken = None;
+                Ok(Some(u.iface.clone()))
+            }
+            _ => self.refuse(key.span, "this key is not the one the instance was taken at"),
+        }
+    }
+
     fn linear_step(
         &self,
         a: &spock_ir::Action,
@@ -564,7 +663,7 @@ impl Check<'_> {
             Step::Stop => Ok(()),
             Step::Yield(e) => {
                 self.consume(e, None, &mut held)?;
-                match held.uses.iter().find(|u| u.n != 1) {
+                match held.uses.iter().find(|u| u.n != 1 || u.taken.is_some()) {
                     Some(_) => self.refuse(
                         e.span,
                         "a handler is dropped on this path: put it back into the state",

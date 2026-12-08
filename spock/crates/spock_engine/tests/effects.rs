@@ -179,3 +179,57 @@ mod traces {
         assert!(matches!(outcome, Outcome::Matches { .. }), "{outcome:?}");
     }
 }
+
+mod keyed {
+    //! One instance per key (F0014 rev 2.9): `logs: Map<Node, Log>`.
+
+    use spock_engine::{
+        Outcome,
+        trace::{Options, Outcome as TraceOutcome, Why},
+        validate,
+    };
+
+    use super::{check_both, load};
+
+    const LOGS: &str = include_str!("../../../examples/effects/keyed_log.spock");
+
+    #[test]
+    fn each_handler_checks_on_both_backends() {
+        for model in ["mem", "tail"] {
+            let program = load(LOGS, model);
+            assert!(program.has_ops());
+            assert_eq!(check_both(&program).outcome, Outcome::Ok, "{model}");
+        }
+    }
+
+    const RUN: &str = r#"{"action": "State::init"}
+{"action": "State::write", "args": [1], "ops": [{"op": "append", "on": 1, "args": [1]}]}
+{"action": "State::read", "args": [1], "ops": [{"op": "last", "on": 1, "res": 1}], "state": {"seen": {"0": 0, "1": 1}}}
+{"action": "State::read", "args": [0], "ops": [{"op": "last", "on": 0, "res": 0}]}
+"#;
+
+    fn check(text: &str) -> TraceOutcome {
+        let program = load(LOGS, "mem");
+        let trace =
+            spock_types::trace(&program, "run.jsonl", text).unwrap_or_else(|d| panic!("{d:?}"));
+        validate(&program, &trace, &Options::default()).outcome
+    }
+
+    #[test]
+    fn a_line_names_the_key_its_operation_ran_on() {
+        assert!(matches!(check(RUN), TraceOutcome::Matches { .. }), "{:?}", check(RUN));
+        // Without `on` a line says nothing of the key.
+        let unsaid = RUN.replace(r#""on": 1, "#, "");
+        assert!(matches!(check(&unsaid), TraceOutcome::Matches { .. }));
+    }
+
+    #[test]
+    fn another_key_diverges() {
+        let other = RUN.replacen(r#""on": 1"#, r#""on": 0"#, 1);
+        let TraceOutcome::Diverges { at: 1, misses, .. } = check(&other) else { panic!() };
+        assert!(matches!(misses[0].why, Why::Ops(_)), "{:?}", misses[0].why);
+        // The entry went to node 1, so node 0's log is still empty.
+        let read = RUN.replace(r#""on": 0, "res": 0"#, r#""on": 0, "res": 1"#);
+        assert!(matches!(check(&read), TraceOutcome::Diverges { at: 3, .. }));
+    }
+}

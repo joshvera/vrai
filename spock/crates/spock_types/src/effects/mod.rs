@@ -173,6 +173,8 @@ struct Effects<'f> {
     ifaces: &'f HashMap<&'f str, &'f InterfaceItem>,
     /// Each struct's interface-typed fields: field name to interface name.
     fields: HashMap<&'f str, HashMap<&'f str, &'f str>>,
+    /// The fields of `fields` that hold one instance per key (`net: Map<Node, Net>`).
+    keyed: HashSet<(&'f str, &'f str)>,
     /// The interfaces some struct has a field of.
     used: HashSet<&'f str>,
     /// `Owner::name` of every action an `init` setting names: only these call constructors.
@@ -191,13 +193,17 @@ impl<'f> Effects<'f> {
             check_decl(decl)?;
         }
         let mut fields: HashMap<&str, HashMap<&str, &str>> = HashMap::new();
+        let mut keyed: HashSet<(&str, &str)> = HashSet::new();
         let mut used: HashMap<&str, Span> = HashMap::new();
         for item in &file.items {
             if let Item::Struct(s) = item {
                 let mut own = HashMap::new();
                 for f in &s.fields {
-                    if let Some(i) = iface_of(&f.ty, ifaces) {
+                    if let Some((i, k)) = field_iface(&f.ty, ifaces) {
                         own.insert(f.name.text.as_str(), i);
+                        if k {
+                            keyed.insert((s.name.text.as_str(), f.name.text.as_str()));
+                        }
                         // A trace line's op names its interface, and `on`, which would name
                         // the field, is not read yet (F0014 §3).
                         if used.insert(i, f.span).is_some() {
@@ -258,21 +264,22 @@ impl<'f> Effects<'f> {
                 }
             }
         }
-        let effects = Effects { file, ifaces, fields, used, inits, carriers, handlers, methods };
+        let effects =
+            Effects { file, ifaces, fields, keyed, used, inits, carriers, handlers, methods };
         effects.check_types()?;
         effects.check_carriers()?;
         Ok(effects)
     }
 
-    /// An interface type is a struct field's type, an op's receiver or result, or a parameter
-    /// of nothing else: per-key instances (`Map<K, Net>`) are F0014's next step.
+    /// An interface type is a struct field's type (`I`, or `Map<K, I>` for one instance per
+    /// key), an op's receiver or result, and nothing else.
     fn check_types(&self) -> R<()> {
         let mut found = Vec::new();
         for item in &self.file.items {
             match item {
                 Item::Struct(s) => {
                     for f in &s.fields {
-                        if iface_of(&f.ty, self.ifaces).is_none() {
+                        if field_iface(&f.ty, self.ifaces).is_none() {
                             nested_ifaces(&f.ty, self.ifaces, &mut found);
                         }
                     }
@@ -313,7 +320,7 @@ impl<'f> Effects<'f> {
             match item {
                 Item::Struct(s) => {
                     for f in &s.fields {
-                        if iface_of(&f.ty, self.ifaces).is_none() {
+                        if field_iface(&f.ty, self.ifaces).is_none() {
                             refuse(&f.ty, "a field's type")?;
                         }
                     }
@@ -582,6 +589,27 @@ fn check_decl(decl: &InterfaceItem) -> R<()> {
         }
     }
     Ok(())
+}
+
+/// The interface a struct field of type `t` holds, and whether it holds one instance per key:
+/// `I`, or `Map<K, I>` with `K` naming no interface (F0014 rev 2.9, per-key instances).
+fn field_iface<'i>(
+    t: &TypeExpr,
+    ifaces: &HashMap<&'i str, &InterfaceItem>,
+) -> Option<(&'i str, bool)> {
+    if let Some(i) = iface_of(t, ifaces) {
+        return Some((i, false));
+    }
+    match &t.kind {
+        TypeExprKind::Path(p, args) if p.text() == "Map" && args.len() == 2 => {
+            let mut inner = Vec::new();
+            nested_ifaces(&args[0], ifaces, &mut inner);
+            (iface_of(&args[0], ifaces).is_none() && inner.is_empty())
+                .then(|| iface_of(&args[1], ifaces).map(|i| (i, true)))
+                .flatten()
+        }
+        _ => None,
+    }
 }
 
 /// The interface `t` is, if it is one.

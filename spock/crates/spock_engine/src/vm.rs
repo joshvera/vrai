@@ -110,6 +110,8 @@ pub(crate) struct OpRec {
     pub site: u32,
     pub args: Box<[Word]>,
     pub res: Word,
+    /// The key of the per-key instance it ran on, `Word::ABSENT` for none.
+    pub key: Word,
 }
 
 /// A state the model's `log` action set aside as one of a line's steps (`Inst::Note`).
@@ -583,7 +585,8 @@ impl<'c, 's> Vm<'c, 's> {
     pub(crate) fn op_push(&mut self, site: u32) {
         let op = &self.code.op_sites[site as usize];
         let args = op.args.iter().map(|r| r.map_or(Word::ABSENT, |r| self.regs[r as usize]));
-        let rec = OpRec { site, args: args.collect(), res: self.regs[op.res as usize] };
+        let key = op.key.map_or(Word::ABSENT, |r| self.regs[r as usize]);
+        let rec = OpRec { site, args: args.collect(), res: self.regs[op.res as usize], key };
         self.ops.push(rec);
     }
 

@@ -1,6 +1,6 @@
 # F0014 - Effects, certificates and effect traces in Spock
 
-- Status: Draft, rev 2.8. All three parts are built; this text describes what is built, and
+- Status: Draft, rev 2.9. All three parts are built; this text describes what is built, and
   "Not yet" lists what isn't. Fork RFD; not proposed upstream.
 - Reviews (Fable, `research/effects-certs/` in the project files): rev 1 3/5; rev 2 3.5/5;
   rev 2.4 3.5/5 (§1 2.5, §2 4.5, §3 3.5). Rev 2.5 applies rev 2.4's changes 1 to 5: opacity
@@ -141,13 +141,29 @@ implements, so every `Step::Bind` of it is a call of that operation; `Step::Bind
 consumers are unchanged. GPU and SMT checking refuse a program with operations; guard and
 write coverage goals skip actions that do operations.
 
+### Per-key instances (rev 2.9)
+
+A field `logs: Map<K, Log>` holds one instance of `Log` per key (`examples/effects/
+keyed_log.spock`; Lean: `EffectKeyed.lean`, one handler per key with a lens). The model
+makes every key's instance from one constructor call, `{ k -> h for k: K }` with
+`h = Log::new()`, which is "a fresh instance per key" when `new` is deterministic. An
+operation runs on one key's instance, `let h = self.logs[k].append(x)` with `k` a local, and
+the action puts the instance back at that key, `logs: self.logs.update(k, h)`. Both checks
+allow one key per path: two key locals may be equal at run time, so taking two instances
+could duplicate one. The typed check tracks a per-key field as one held value with the key
+it is taken at (a `LocalId`); the map may not be passed on, read or updated at another key
+while an instance is out, and the update must name the same local. Anything else that
+reads the map (`len`, `keys`, an index outside an operation's receiver) is refused. The
+engine records the key with each operation (`OpRec::key`) and a trace line may name it with
+`on` (§3).
+
 ### Not yet
 
-Per-key instances (`Map<K, Net>`), interfaces in a used module, a built-in `Result`, a
+Several keys on one path, interfaces in a used module, a built-in `Result`, a
 carrier nested in another struct, and functions that return a carrier.
 
 Tests: `spock_types/tests/effects.rs` (14, including each rev 2.4 counterexample),
-`spock_engine/tests/effects.rs` (10, both backends), and `typed.rs`'s unit tests, which run
+`spock_engine/tests/effects.rs` (13, both backends, 3 for per-key instances), and `typed.rs`'s unit tests, which run
 each counterexample with the syntactic walk off. Example:
 `spock/examples/effects/token_ring.spock`, one ring over `Bag`, `Fifo` and `Lossy`.
 
@@ -314,7 +330,9 @@ A log line is `{action, args, ops, state}` (RFD0008 plus `ops`).
   `DriverError::NotEnabled` on a first operation writes no line; any other `DriverError`
   ends the log (rev 9). That is the driver's and is unchanged here.
 
-Not yet: `on` and per-key instances; a line's `state` may still name an interface field
+An operation on a per-key instance may say its key, `{"op": "append", "on": 1, "args":
+[1]}`; a line without `on` says nothing of it, and `on` on an operation of a field with
+one instance is an error. Not yet: a line's `state` may still name an interface field
 (rev 9.1 says it should be compared on the other fields only); logs mapped by a `log` action
 (RFD0008 slice 2) and multi-log checks don't read `ops`.
 
@@ -329,5 +347,5 @@ Tests: `spock_engine/tests/effects.rs`, module `traces` (6).
    handler), with the Raft logic driven through `RawNode` at the action boundary; per-node
    `Net` instances need per-key handlers. A certificate for an effect model.
 3. Scale beyond 10^5 states (above); version 3 and chunks are done.
-4. `on`, per-key instances, `state` compared without interface fields, `ops` in `log`-action
+4. (per-key instances and `on` done in rev 2.9) `state` compared without interface fields, `ops` in `log`-action
    and multi-log modes.

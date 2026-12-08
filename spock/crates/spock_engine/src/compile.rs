@@ -1218,6 +1218,11 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         // before the rest runs: the engine checks each one, and the witness shows it.
         let noted =
             line_step.then(|| self.bound_calls[&local].clone()).filter(|_| steps_from(then, local));
+        // The key of a per-key instance an operation runs on (`self.net[k]`, F0014 rev 2.9).
+        let key = match (&a.op, args.first().map(|e| &e.kind)) {
+            (Some(_), Some(ExprKind::Index(_, k))) => Some(self.expr(k, scope)?),
+            _ => None,
+        };
         // An operation's arguments after the handler, for `OpPush` (F0014 §3).
         let op_args: Vec<Option<Reg>> =
             binds.iter().map(|b| if let Bind::Reg(r) = b { Some(*r) } else { None }).collect();
@@ -1247,7 +1252,7 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
             self.actions.last().is_none_or(|f| p.actions[f.action.index()].op.is_none());
         let recorded = a.op.as_ref().is_some_and(|op| !op.constructs() && at_boundary).then(|| {
             let site = self.code.op_sites.len() as u32;
-            self.code.op_sites.push(OpCode { action: action.0, args: op_args, res: reg });
+            self.code.op_sites.push(OpCode { action: action.0, args: op_args, res: reg, key });
             self.emit(Inst::OpPush { site });
         });
         if let Some(frame) = &noted {
