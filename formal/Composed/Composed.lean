@@ -15,6 +15,7 @@ import Composed.Effects
 import Composed.EffectLift
 import Composed.EffectReplay
 import Composed.Examples.NetEffect
+import Composed.Examples.TokenRing
 import Composed.Examples.LeslieSim
 import Composed.Lawful
 import Composed.Examples.LawfulCounter
@@ -263,3 +264,14 @@ in the package fails the build through its warning.
 #print axioms Composed.Sem.wp_not_injective
 #print axioms Composed.Partial.instWPMonad
 #print axioms Composed.Partial.wp_apply
+#print axioms Composed.Examples.TokenRing.bag_refines
+#print axioms Composed.Examples.TokenRing.fifo_refines
+#print axioms Composed.Examples.TokenRing.lossy_refines
+#print axioms Composed.Examples.TokenRing.mutex
+#print axioms Composed.Examples.TokenRing.bag_mutex
+#print axioms Composed.Examples.TokenRing.fifo_mutex
+#print axioms Composed.Examples.TokenRing.lossy_mutex
+#print axioms Composed.Examples.TokenRing.bag_passes
+#print axioms Composed.Examples.TokenRing.lossy_keeps
+#print axioms Composed.Examples.TokenRing.fifo_delivers
+#print axioms Composed.Examples.TokenRing.dup_breaks_mutex
