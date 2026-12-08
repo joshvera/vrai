@@ -1,9 +1,11 @@
 # F0015 - Certificates for symmetry and view reductions
 
-- Status: Draft rev 2 (Dec 8 2026). Generic Lean part built: `formal/Cert/Cert/Sym.lean`.
-  Not built: the Spock instance (`certifyQ`), the emitter, views.
-- Reviews (Fable): rev 1 3/5, rev 2 4/5; rev 2's findings applied here.
-- Depends on: F0014 (certificate format v2, `LiveOracle`/`LCert`, `spockcert`).
+- Status: Draft rev 3 (Dec 8 2026). Built: the generic Lean part (`formal/Cert/Cert/Sym.lean`),
+  the Spock instance `certifyQ` (`formal/Cert/Cert/SpockSym.lean`), the engine's version 4
+  emitter and `spockcert` loading, for symmetric models without fairness. Not built: the
+  annotated ranking (fairness under a symmetry), views.
+- Reviews (Fable): rev 1 3/5, rev 2 4/5; rev 2's findings applied in rev 3.
+- Depends on: F0014 (certificate format v3, `LiveOracle`/`LCert`, `spockcert`).
 - Thread: "Certify symmetry and view reductions".
 
 ## Purpose and scope
@@ -11,8 +13,8 @@
 F0014 refuses a certificate for a model with `symmetry` or `view` (`ci/certs_refused.txt`:
 `braf`, `german_data`, `german_control`, `paxos/one_acceptor`, `voting`). This note says how
 a certificate over a reduced graph still proves fair refinement, including WF/SF, and what
-Spock must emit. The generic symmetry theorems are built in Lean; the Spock instance, the
-emitter and views are proposals (§4, §5).
+Spock emits. Sections 2 to 4 are built, except the annotated ranking in §4; views (§5) are
+a proposal.
 
 ## 1. What the literature says
 
@@ -75,44 +77,57 @@ and is not started. Checking equivariance at generators only is not enough point
 `succ (g h • s)` relates to `succ s` only through `succ (h • s)`, a non-representative.
 A per-model equivariance VC is the other route; it would need SMT trust or proof replay.
 
-## 4. What Spock must emit (proposal; format owned by F0014)
+## 4. What Spock emits (built, without fairness)
 
-Format v3, additive:
+Version 4 is version 3 plus three fields; `nodes` are orbit representatives and `edges[n]`
+names the node holding each successor's orbit:
 
 ```json
-"symmetry": { "types": ["Acceptor", "Value"] },
-"init": [ { "node": n, "g": R } ],
-"edges": [ [ { "to": n, "pi": R, "seg": [V, V], "wit": [w] } ] ]
+"group": [ [ [t, [i0, i1, ...]], ... ], ... ],
+"inits": [ [n, g], ... ],
+"pis":   [ [g, ...], ... ]
 ```
 
-`R` is a renaming: per permuted type, the image of each atom in declaration order.
+A renaming lists, per permuted type id `t`, the image of each atom in declaration order.
+Renaming `g` of the file is `group[g - 1]`; `0` is the identity. `inits` lists each initial
+node with each renaming of it, and `pis[n][j]` is the `g` with `g • u = st (edges[n][j])`
+for the `j`-th successor `u` of node `n`. No `rep`, `seg` or `wit`: `spockcert` computes
+`rep n = f (st n)` and each segment `[rep n, f u]` from its own IR evaluator.
 
-- Engine: RFD0007 keeps the first state found per key, with key = least renaming. For a
-  successor `u` of node `n` and target `m`, `π = canon(st m)⁻¹ ∘ canon(u)`, where `canon(x)`
-  is a permutation taking `x` to its least renaming (any minimiser works). The kept state
-  for a key can change within a level, so compute `π` after the level settles. The seen set
-  stores state, key and mark, not the permutation: store it or recompute it.
-- Convention, pinned in the format with a round-trip test: `R` lists each atom's image;
-  `(g h) • x = g • (h • x)`; `pi` maps the successor to the target's state.
-- Coverage: `init` and `edges` cover every element of the Lean `inits` and successor lists,
-  in Lean's order, including successors the engine merged.
-- Ranking: today's SCC ranker runs per instance. Under a symmetry it must run on the
+- Engine (`search.rs` `quotient`): after the search, for each representative it takes the
+  successors, finds the target by key and tries each renaming until one maps the successor
+  to the target's stored state. That costs `|G|` renamings per edge; it avoids tracking
+  the permutation during the search, where the kept state for a key can change within a
+  level. Self-loops are skipped (stuttering).
+- Lean (`SpockSym.lean`): `QFile` = `File` + `grp`, `ig`, `pi`; `Val.rename` renames atoms
+  and re-canonicalises sets and maps. `World.ofProgramQ` stops refusing symmetry (constraints
+  and views stay refused). `certifyQ := !refused && total (unfolded) && ucheck`, where
+  `total` is checked at every `g • st n`, so an evaluator error off the representatives is
+  not read as "no successors". `certifyQ_sound` gives refinement of the spec from the
+  unfolded graph with no equivariance hypothesis.
+- `spockcert` (`Main.lean` `loadQ`) matches each Lean initial state and successor against
+  the file's `inits` and `pis`, then runs `certifyQ`.
+- Results (`ci/certs_sym.txt`, run by `ci/certs.sh`):
+
+  | model | representatives | renamings | unfolded nodes | check |
+  |---|---|---|---|---|
+  | voting three_acceptors | 77 | 12 | 924 | 1.0 s |
+  | paxos one_acceptor | 25 | 1 | 25 | 3 ms |
+  | german_control two_nodes | 735 | 2 | 1,470 | 0.4 s |
+  | german_data two_nodes | 852 | 4 | 3,408 | 1.3 s |
+  | braf (not in CI) | 3,316 | 2 | 6,632 | 644 s |
+
+  `ci/cert_sym_mutants.py` checks four wrong voting certificates fail: identity renamings on
+  a node's edges, a dropped node, a dropped renaming, and the group removed (read as
+  version 3). Dropping an initial node's non-identity renamings is not a mutant there,
+  since voting's initial state is fixed by every renaming.
+- Fairness: the engine refuses a certificate for a symmetric model with fairness ("needs
+  the annotated ranking"). None of the five models has `fair` declarations.
+- Ranking (proposal): today's SCC ranker runs per instance. Under a symmetry it must run on the
   annotated graph, nodes `(n, i)` and edges `(n, i) → (m, π • i)`. We expect a component
   that cannot be ranked to be a fair cycle up to renaming, which unrolled by the order of the
   composite renaming along the cycle gives a concrete lasso; that is completeness of the
   annotated rule, not proved (`LiveComplete` covers the unreduced rule only).
-- Lean (`certifyQ`, needs no evaluator theorem since `Ren` has no laws): `QFile` = `File`
-  + `ig`, `pi`; `World.grp`, the product of permutations of the symmetry types; `World.ren`,
-  rename atoms then re-canonicalise, and for instances and helpers rename binders and look up
-  the index; `totalU`, which at every `x = g • st n` for `n < size`, `g ∈ G` covers
-  `successors x`, `f x`, the spec's successors at `f x`, every spec instance at `f x` and
-  helper at `x` with their `changes` views, plus both init calls (otherwise an evaluator error
-  read as "no successors" hides steps); `certifyQ := !refusedOther && totalU && ucheck`, with
-  `certifyQ_sound` and `certifyQ_total`. `refused` splits: constraints, any view, and
-  symmetry without a `QFile` stay refused.
-- Corpus targets: the five refused models above have no `fair` declarations, so they test
-  only the safety half; on them `qcheck` equals the naive rule. A fair symmetric target is
-  needed (RFD0007 names MCKVsnap; a symmetric mutex or token ring port would do).
 
 ## 5. Views (proposal, not built)
 
@@ -150,10 +165,10 @@ Spock IR.
 
 ## Open items
 
-1. Lean Spock instance `certifyQ` (§4), with a negative where totality fails only off the
-   representatives.
-2. Spock emission and `spockcert` loading; five corpus models plus a fair symmetric target.
-3. Executable `ucheck` with indexed group elements.
+1. Annotated ranking in the engine, and a fair symmetric target (RFD0007 names MCKVsnap).
+2. A negative where totality fails only off the representatives.
+3. Executable `ucheck` with indexed group elements; `--chunk` for version 4. braf's 644 s for
+   6,632 unfolded nodes shows the cost of the unindexed unfolding; ungated it stays out of CI.
 4. Completeness of the annotated rule.
 5. Relativized `LiveSym` on canonical values; evaluator theorem.
 6. Ghost fields (§5).
