@@ -30,3 +30,5 @@ import Cert.Explicit
 #print axioms LeslieSim.fin_trace_refines
 #print axioms LeslieSim.prophecy_no_forward
 #print axioms TlcCert.certify_sound
+#print axioms TlcCert.World.exact
+#print axioms TlcCert.live_iff

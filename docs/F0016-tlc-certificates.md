@@ -136,6 +136,28 @@ the World's enumeration order as `spockcert` does, and runs `certify`.
 - Binding: as with `spockcert --ir`, `--world` binds a pass to a dump; CI makes both with the
   same scripts, so this catches an edited file, not a dumper fault.
 
+## The two instances side by side
+
+| | Spock (F0014, `Spock.lean`) | TLC (this note, `Explicit.lean`) |
+|---|---|---|
+| States `σ`, `τ`; observations `O` | IR values; `O = τ` | graph nodes (`Nat`); `O = τ` |
+| Mapping `obs_c` | the `via` function, evaluated | the dumped node map |
+| Segments | two states `[f(s), f(t)]` | two states `[f(s), f(t)]` |
+| Oracle obligations (`inits_complete`, `nextB_sound`, `enB_complete`, ...) | by the evaluator's definitions, `partial` | by definition (table lookups) |
+| `Exact` (completeness's hypotheses) | holds as far as the evaluator renders the IR | `World.exact`, proved |
+| Extra side condition | `total` (no evaluator error), `certify_total` | none; `decodeWorld` unchecked |
+| Fairness | `<a>` with a `changes` view | `<A>_vars` with `vars` all variables, of `A ∧ Next` |
+| Ranking | `cert.rs` | `emit.py`, a port of `cert.rs` |
+| Trusted | front end, IR evaluator, decoders | TLC's dump, wrappers, configs, example JSONs, `dump.py` |
+| Refused | constraints, symmetry, views | the same |
+
+Both instances use the same fragment of the interface; neither exercises longer segments or an
+observation type smaller than the abstract state. `World.exact` gives the TLC instance the
+completeness corollary `TlcCert.live_iff` (`LiveOracle.live_iff`): on a certificate whose
+safety part passes and whose nodes are reachable, a ranking for an instance exists exactly
+when every lifted fair concrete behavior has that instance's progress property. So a TLC
+refinement whose liveness holds on the dumped graphs always gets a certificate.
+
 ## Results
 
 `tlc/run.sh` (`.github/workflows/tlc-certificates.yml`, table from run 48093683448 at e444e1f; the negatives and mutants below

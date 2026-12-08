@@ -14,6 +14,7 @@ says, not what is proved: the dump is trusted, the status the `partial` evaluato
 Lean 4.36.
 -/
 import Cert.NodeCert
+import Cert.LiveComplete
 
 namespace TlcCert
 
@@ -161,5 +162,31 @@ theorem certify_sound (w : World) (F : File) (h : certify w F = true)
       (∃ g, StutterExpands g (fun n => ea n) (fun k => w.f (e k))) ∧
       ∀ i, weak_fairness (w.A i) ea ∧ (w.spec[i].strong = true → strong_fairness (w.A i) ea) :=
   w.oracle.refines (F.lcert w) h e he hfair
+
+/-- The dump's tests are exact (`LiveOracle.Exact`): every enumerated initial state and step
+    is one, and helper steps and enabledness are decided, not approximated. The Spock instance
+    gets this only as far as the `partial` evaluator renders the IR. -/
+theorem World.exact (w : World) : w.oracle.Exact where
+  inits_sound := fun _ h => h
+  succ_sound := fun _ _ h => h
+  HB_sound := fun _ _ _ h => h
+  HenB_complete := fun _ _ ⟨b, hb⟩ => (w.c.enabledB_iff _ _).2 ⟨b, hb⟩
+
+/-- **Completeness of the ranking rule on a dump.** Given a certificate whose safety part
+    passes and whose nodes are all reachable, a ranking for abstract fairness instance `i`
+    passes the graph check exactly when every fair concrete behavior, lifted to certificate
+    nodes, has the lifted progress property of `i` (`LiveOracle.live_iff` at `World.exact`).
+    So a TLC refinement whose liveness holds on the dumped graphs always gets a certificate:
+    `emit.py` failing to rank is a property of the graphs, not of the rule. -/
+theorem live_iff (w : World) (F : File) (hs : w.oracle.safeOK (F.lcert w) = true)
+    (i : w.I) (strong : Bool)
+    (hreach : ∀ n, n < (F.lcert w).size →
+      (w.oracle.graph (F.lcert w) i).Reach
+        (fun n => ∃ k, k < w.oracle.inits.length ∧ n = (F.lcert w).ini k) n) :
+    (∃ lv depth, (w.oracle.graph (F.lcert w) i).check w.oracle.sf strong lv depth = true) ↔
+      ∀ e' : exec (LiveOracle.LSt Nat), (w.oracle.lspec (F.lcert w)).safety_stutter e' →
+        (∀ k, fairness (w.oracle.sf k) (w.oracle.H k) (fun t => (e' t).s)) →
+          w.oracle.LProp (F.lcert w) strong i e' :=
+  LiveOracle.live_iff hs w.exact i strong hreach
 
 end TlcCert
