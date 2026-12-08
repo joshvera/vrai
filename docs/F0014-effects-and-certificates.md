@@ -1,6 +1,6 @@
 # F0014 - Effects, certificates and effect traces in Spock
 
-- Status: Draft, rev 2.7. All three parts are built; this text describes what is built, and
+- Status: Draft, rev 2.8. All three parts are built; this text describes what is built, and
   "Not yet" lists what isn't. Fork RFD; not proposed upstream.
 - Reviews (Fable, `research/effects-certs/` in the project files): rev 1 3/5; rev 2 3.5/5;
   rev 2.4 3.5/5 (§1 2.5, §2 4.5, §3 3.5). Rev 2.5 applies rev 2.4's changes 1 to 5: opacity
@@ -10,7 +10,7 @@
   with `segFair` required of strong pairs only. Rev 2.7 closes the three items rev 2.6 left
   open: a typed opacity and linearity check on the IR that fails closed, an effect model's
   certificate in CI, and scale (format version 3, chunked checking with
-  `certifyChunk_all`).
+  `certifyChunk_all`). Rev 2.7 review 4.5/5 (§1 4.5, §2 4, §3 4.5); rev 2.8 applies its fixes 1 to 6 (typed check closed over actions, `enabled` and interfaces; mutants ported to v3).
 - Author: Josh Vera
 - Date: 2026-12-08
 - Builds on: [F0013](F0013-composed-semantics.md) (Lean step layer), `docs/user-effects.md`
@@ -108,12 +108,22 @@ walk only refuses the forms it knows. Lowering then runs a second check on the I
 that accepts only listed forms and refuses everything else. A *tainted* type is a handler or
 a carrier (or contains one). A tainted value may appear only as a local, a field of a
 non-handler base, a tuple component, a struct literal (not a handler) or update in a held
-position, argument 0 of a `Call` or `Enabled`, or the value of a `Let`; a `Step::Let` may only
-alias a bind local or its component. Every function an action reaches is checked, and one
-that takes or returns a handler is refused. Linearity is checked on the same IR: each held
-handler path (`(local, field path)`) is used exactly once at each `Yield`, where an update
-that rewrites the path counts as its use. With the syntactic walk switched off (a test-only
-flag), the typed check alone refuses all ten of Fable's rev 2.4 and 2.5 counterexamples.
+position, argument 0 of a `Call`, or the value of a `Let`; a `Step::Let` may only alias a
+bind local or its component. `enabled(..)` of a value that holds a handler is refused (it
+reads handler state into a `Bool`); fairness, invariants and properties no action calls may
+still ask it. Every function an action reaches is checked; its result and its parameters
+after the first may not hold a handler. A handler's own actions are the operations, the
+actions whose receiver is a handler, and every action those bind; a model action may bind
+only an operation among them (so a handler action outside the interface, such as a `peek`
+or a `dup`, is refused at the call). Linearity is checked on the same IR: each held handler,
+a `(local, field path)` tagged with the interface of the carrier field it came from, is used
+exactly once on each path to a `Yield`. An update that rewrites a handler's field does not
+use the old handler, so that handler must have been used before; a handler may go only
+into a field of its own interface, which matters when two interfaces are bound to one
+handler type. With the syntactic walk switched off (a test-only flag), the typed check
+alone refuses Fable's rev 2.4 and 2.5 counterexamples and the 54 violating rev 2.7 cases
+(`spock_types/tests/typed_cases`), and accepts that set's 23 allowed programs. The commit
+rule stays the walk's and the engine's.
 
 The commit rule's run-time half (rev 9, "each covering what the other cannot"): the engine
 counts the states an operation's continuation yields, per result the operation gives, and
@@ -248,16 +258,17 @@ reported.
 
 - 17 corpus refinements and one effect model pass with `--ir`, from 9 to 29,279 states. The
   largest with fairness, `allocator_implementation` (17,701 states, 7 spec instances, 43
-  helpers): 13.6 MB (56 MB in version 2), loads in 2.6 s (7.4 s), checks in 20 s in one
-  process and in 7.9 s wall in four chunks on four cores. `barriers/six` (29,279 states):
+  helpers): 13.6 MB (56 MB in version 2), loads in 2.6 s (7.4 s), checks in 19 to 20 s in
+  one process and in 8 to 9.4 s wall in four chunks on four cores (each chunk loads the
+  whole file; CPU time goes up by about half). `barriers/six` (29,279 states):
   8 MB (60 MB), 3.6 s to 2.5 s.
 - The effect model: `examples/effects/token_ring.spock`'s `live` (the lossy ring with a fair
   `deliver`) refines `ring_spec::main`, an abstract ring with weakly fair `arrive`, through
   `as_spec`. Handler state is ordinary state after substitution, so no checker change. `write_through_cache/live` (a strongly fair helper) and
   `scheduling_allocator/refinement` (strong spec fairness) pass.
-- Seeded wrong certificates fail on seven models, including the token ring's 11
-  (`ci/cert_mutants.py`); a mutant runs only if its base certificate passes, and mutants of
-  `rep` or `seg` no longer apply in version 3. The
+- Seeded wrong certificates fail on seven models, 10 kinds each where they apply, the token
+  ring's 10 included (`ci/cert_mutants.py`); a mutant runs only if its base certificate
+  passes. Version 3 has no representative to mutate. The
   erroring-view mutant runs unbound, so it fails on `total`, not on the binding.
 - A liveness-failing refinement: `write_through_cache`'s `live` with its strong helper made
   weak. Spock refuses it and writes no certificate; `live`'s certificate with that program
