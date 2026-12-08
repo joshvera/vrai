@@ -40,7 +40,7 @@ proof-theoretic readings that are proved to agree, not three definitions kept eq
 
 ## Scope
 
-`formal/Composed` has zero Mathlib, zero custom axioms, a path dependency on `formal/TypedTLA`,
+`formal/Composed` has zero Mathlib, declares no axiom, has a path dependency on `formal/TypedTLA`,
 and Lean 4.36. CI builds it and fails on a `sorry` anywhere in the package. It checks axioms
 only for the theorems listed under `#print axioms` in `Composed.lean`, and fails if one of
 those depends on an axiom beyond `propext`, `Classical.choice` and `Quot.sound`. Every theorem
@@ -141,7 +141,7 @@ Proved (`Act.lean`); none of the proof rules mentions fuel:
 - `eval_mono`: more fuel never loses an outcome. `eval_complete`: every outcome of a program
   whose atomic steps are all lists (`Listed`) is found with some fuel.
   `eval_incomplete_pred`: `Listed` is needed; a choice over a predicate has an outcome that
-  `eval` finds with no fuel.
+  no amount of fuel finds.
 
 Where `eval` applies. `wp_iff_eval` needs a list without `none`, and `eval_complete` needs
 `Listed`. A choice over a predicate fails both. The image of a Typed TLA action is `Listed`
