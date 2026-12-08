@@ -34,6 +34,9 @@ def AgV (cf : Nat) : Shape → Val → Val → Prop
       ∀ i, i ≠ cf → fs[i]? = gs[i]?
   | .pair _, v, w => ∃ a b r, v = .tuple [a, r] ∧ w = .tuple [b, r]
   | .hnd _, _, _ => True
+  | .key _, v, w => v = w
+  | .inst .., _, _ => True
+  | .pairAt .., v, w => ∃ a b r, v = .tuple [a, r] ∧ w = .tuple [b, r]
 
 /-- Two environments that agree up to handlers: the same size, and each local agrees by its
 shape. -/
@@ -624,8 +627,7 @@ theorem cleanAt_succ {c : Ctx} {cf : Nat} {S : List FnReq} (hS : FnsOK c.prog cf
           · exact hloc.elim
           · obtain ⟨t, fs, gs, rfl, rfl, _, hfg⟩ := hloc
             simp only [bind, Except.bind, hfg i hi]
-        | hnd x => rw [hs] at h; cases h
-        | pair x => rw [hs] at h; cases h
+        | _ => rw [hs] at h; cases h
       · rw [cleanE] at h
         · simp only [evalF, ihE fuel ⟨m, rs, h, hrs⟩ hag]
         · intro l ty he; exact hl ⟨l, ty, he⟩
@@ -651,8 +653,7 @@ theorem cleanAt_succ {c : Ctx} {cf : Nat} {S : List FnReq} (hS : FnsOK c.prog cf
           · obtain ⟨a, b, r, rfl, rfl⟩ := hloc
             subst hi
             rfl
-        | hnd x => rw [hs] at h; cases h
-        | st x => rw [hs] at h; cases h
+        | _ => rw [hs] at h; cases h
       · rw [cleanE] at h
         · simp only [evalF, ihE fuel ⟨m, rs, h, hrs⟩ hag]
         · intro l ty he; exact hl ⟨l, ty, he⟩
@@ -808,8 +809,7 @@ theorem cleanAt_succ {c : Ctx} {cf : Nat} {S : List FnReq} (hS : FnsOK c.prog cf
       cases hsh : sh.get l with
       | st x => rw [hsh] at this; exact this
       | data => rw [hsh] at hs; cases hs
-      | hnd x => rw [hsh] at hs; cases hs
-      | pair x => rw [hsh] at hs; cases hs
+      | _ => rw [hsh] at hs; cases hs
   · intro fuel sh real ph d hc hag
     obtain ⟨m, rs, h, hrs⟩ := hc
     cases d with

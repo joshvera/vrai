@@ -3,8 +3,9 @@
 
 The Rust front end refuses these programs before any IR exists, so each mutant is made on the
 exported IR of a model that passes: `State::pass` of the token ring (an operation with a
-result, then a match that yields) and `State::tm_commit` of two-phase commit (an operation
-without a result). Each mutant breaks one rule; the checker must refuse the mutated action (and
+result, then a match that yields), `State::tm_commit` of two-phase commit (an operation
+without a result), and `State::write` / `State::init` of the keyed log (an operation at a key
+of a `Map<K, H>` carrier, and the carrier filled from the constructor's handler). Each mutant breaks one rule; the checker must refuse the mutated action (and
 `next`, which inlines it) and nothing else. The unmutated program is the control and must be accepted.
 
 usage: discipline_mutants.py DISCIPLINE_BIN IR_DIR WORK_DIR
@@ -179,6 +180,54 @@ def mutants_two_phase(p):
     return out
 
 
+def mutants_keyed(p):
+    """Keyed log, carrier `Map<K, Log>`: `write` binds `append(self.logs[k], ..)` and yields
+    `{..self, logs[k]: h}`; `init` yields `logs: {x -> h for x: K}`."""
+    i, a = find_action(p, "State::write")
+    b0 = first(a["body"], "Bind")["Bind"]
+    cf = b0["args"][0]["kind"]["Index"][0]["kind"]["Field"][1]
+    out = {}
+
+    # Linearity: a second operation at the key, on the map the first consumed.
+    m = copy.deepcopy(p)
+    b = first(m["actions"][i]["body"], "Bind")["Bind"]
+    again = copy.deepcopy(b)
+    again["then"] = b["then"]
+    b["then"] = {"Bind": dict(again, local=b["local"])}
+    out["keyed-op-twice"] = (m, "State::write")
+
+    # Linearity: yield without putting the instance back at the key.
+    m = copy.deepcopy(p)
+    y = first(m["actions"][i]["body"], "Yield")["Yield"]
+    ups = y["kind"]["Update"]["updates"]
+    y["kind"]["Update"]["updates"] = [u for u in ups if u[0][0] != {"Field": cf}]
+    out["keyed-stale-yield"] = (m, "State::write")
+
+    # The instance put back at a key other than the operation's (an expression, not its key).
+    m = copy.deepcopy(p)
+    y = first(m["actions"][i]["body"], "Yield")["Yield"]
+    for u in y["kind"]["Update"]["updates"]:
+        if u[0][0] == {"Field": cf}:
+            u[0][1] = {"Index": expr({"Int": 0}, u[0][1]["Index"]["ty"])}
+    out["keyed-other-key"] = (m, "State::write")
+
+    # Opacity: the key read from the handler map (`self.logs[self.logs[k]]` is not a key local).
+    m = copy.deepcopy(p)
+    b = first(m["actions"][i]["body"], "Bind")["Bind"]
+    idx = b["args"][0]["kind"]["Index"]
+    idx[1] = copy.deepcopy(b["args"][0])
+    out["keyed-key-reads-handler"] = (m, "State::write")
+
+    # The carrier filled from data, not from the constructor's handler.
+    m = copy.deepcopy(p)
+    j, a = find_action(m, "State::init")
+    y = first(a["body"], "Yield")["Yield"]
+    mo = y["kind"]["Struct"][1][cf]["kind"]["MapOf"]
+    mo["value"] = expr({"Int": 0}, 1)
+    out["fill-from-data"] = (m, "State::init")
+    return out
+
+
 def run(binary, path):
     r = subprocess.run([binary, path], capture_output=True, text=True)
     if r.returncode not in (0, 1):
@@ -197,6 +246,9 @@ def main():
     layouts = mutants_layout(ring)
     cases.append(("control-two-phase", tp, None))
     cases += [(k, m, a) for k, (m, a) in mutants_two_phase(tp).items()]
+    kl = json.load(open(os.path.join(ir_dir, "examples_effects_keyed_log__mem.json")))
+    cases.append(("control-keyed", kl, None))
+    cases += [(k, m, a) for k, (m, a) in mutants_keyed(kl).items()]
     bad = 0
     for name, (prog, why) in layouts.items():
         path = os.path.join(work, f"{name}.json")

@@ -76,25 +76,25 @@ variable {L : Layout} {F : Fr}
 /-- A successful `needClean`: the expression is clean, its requirements are recorded. -/
 theorem needClean_ok {e : Expr} {w : String} {st : List FnReq} {k : Nat}
     {r : (Unit × List FnReq) × Nat} (h : Ok (needClean L F e w) st k r) :
-    ∃ rs, cleanE L.cf F.sh efuel e = some rs ∧ r = (((), rs ++ st), k) := by
+    ∃ rs, cleanE L.cf F.sh.view efuel e = some rs ∧ r = (((), rs ++ st), k) := by
   unfold needClean at h
-  cases hc : cleanE L.cf F.sh efuel e with
+  cases hc : cleanE L.cf F.sh.view efuel e with
   | none => simp [hc] at h
   | some rs => exact ⟨rs, rfl, by simpa [hc] using h⟩
 
 /-- A successful `needCleanD`. -/
 theorem needCleanD_ok {d : Domain} {w : String} {st : List FnReq} {k : Nat}
     {r : (Unit × List FnReq) × Nat} (h : Ok (needCleanD L F d w) st k r) :
-    ∃ rs, cleanD L.cf F.sh efuel d = some rs ∧ r = (((), rs ++ st), k) := by
+    ∃ rs, cleanD L.cf F.sh.view efuel d = some rs ∧ r = (((), rs ++ st), k) := by
   unfold needCleanD at h
-  cases hc : cleanD L.cf F.sh efuel d with
+  cases hc : cleanD L.cf F.sh.view efuel d with
   | none => simp [hc] at h
   | some rs => exact ⟨rs, rfl, by simpa [hc] using h⟩
 
 /-- A recorded clean expression is `Clean` in every list that holds the record. -/
 theorem needClean_spec {e : Expr} {w : String} {st : List FnReq} {k : Nat}
     {r : (Unit × List FnReq) × Nat} (h : Ok (needClean L F e w) st k r) :
-    ∃ st', r = (((), st'), k) ∧ st ⊆ st' ∧ ∀ S, st' ⊆ S → Clean L.cf S F.sh e := by
+    ∃ st', r = (((), st'), k) ∧ st ⊆ st' ∧ ∀ S, st' ⊆ S → Clean L.cf S F.sh.view e := by
   obtain ⟨rs, hrs, rfl⟩ := needClean_ok h
   exact ⟨_, rfl, List.subset_append_right _ _, fun S hS =>
     ⟨efuel, rs, hrs, fun x hx => hS (List.mem_append_left _ hx)⟩⟩
@@ -102,7 +102,7 @@ theorem needClean_spec {e : Expr} {w : String} {st : List FnReq} {k : Nat}
 /-- A recorded clean domain is `CleanD` in every list that holds the record. -/
 theorem needCleanD_spec {d : Domain} {w : String} {st : List FnReq} {k : Nat}
     {r : (Unit × List FnReq) × Nat} (h : Ok (needCleanD L F d w) st k r) :
-    ∃ st', r = (((), st'), k) ∧ st ⊆ st' ∧ ∀ S, st' ⊆ S → CleanD L.cf S F.sh d := by
+    ∃ st', r = (((), st'), k) ∧ st ⊆ st' ∧ ∀ S, st' ⊆ S → CleanD L.cf S F.sh.view d := by
   obtain ⟨rs, hrs, rfl⟩ := needCleanD_ok h
   exact ⟨_, rfl, List.subset_append_right _ _, fun S hS =>
     ⟨efuel, rs, hrs, fun x hx => hS (List.mem_append_left _ hx)⟩⟩
@@ -148,17 +148,20 @@ theorem Fold.unit {α : Type} {R : α → Prop} :
 /-! ## The forms that pass a handler on -/
 
 /-- `let l = v`: `v` is clean and `l` is data, or `v` is a local and `l` takes its shape, or `v`
-is the handler half of an operation's result. -/
+is the handler half of an operation's result (at a key: the instance). -/
 def LetOK (cf : Nat) (S : List FnReq) (sh : Shapes) (v : Expr) (shp : Shape) : Prop :=
-  (Clean cf S sh v ∧ shp = .data) ∨ (∃ b, exprKind v = .local_ b ∧ shp = sh.get b) ∨
-    ∃ b ty h, exprKind v = .component (.mk (.local_ b) ty) 0 ∧ sh.get b = .pair h ∧ shp = .hnd h
+  (Clean cf S sh.view v ∧ shp = .data) ∨ (∃ b, exprKind v = .local_ b ∧ shp = sh.get b) ∨
+    (∃ b ty h, exprKind v = .component (.mk (.local_ b) ty) 0 ∧ sh.get b = .pair h ∧
+      shp = .hnd h) ∨
+    ∃ b ty h hb av, exprKind v = .component (.mk (.local_ b) ty) 0 ∧
+      sh.get b = .pairAt h hb av ∧ shp = .inst h hb av
 
 /-- What a successful `letShape` gives: the bound expression is as `LetOK` says. -/
 theorem letShape_spec {v : Expr} {st : List FnReq} {k : Nat} {r : (Shape × List FnReq) × Nat}
     (h : Ok (letShape L F v) st k r) :
     ∃ shp st', r = ((shp, st'), k) ∧ st ⊆ st' ∧ ∀ S, st' ⊆ S → LetOK L.cf S F.sh v shp := by
   unfold letShape at h
-  cases hc : cleanE L.cf F.sh efuel v with
+  cases hc : cleanE L.cf F.sh.view efuel v with
   | some rs =>
     simp only [hc, X.bind_ok, X.modify_ok, X.pure_ok] at h
     obtain ⟨_, _, _, h1, rfl⟩ := h
@@ -175,7 +178,12 @@ theorem letShape_spec {v : Expr} {st : List FnReq} {k : Nat} {r : (Shape × List
       split at h
       · next hh hp =>
         rw [X.pure_ok] at h
-        exact ⟨_, _, h, List.Subset.refl _, fun S _ => Or.inr (Or.inr ⟨b, ty, hh, hb, hp, rfl⟩)⟩
+        exact ⟨_, _, h, List.Subset.refl _, fun S _ =>
+          Or.inr (Or.inr (Or.inl ⟨b, ty, hh, hb, hp, rfl⟩))⟩
+      · next hh hb' av hp =>
+        rw [X.pure_ok] at h
+        exact ⟨_, _, h, List.Subset.refl _, fun S _ =>
+          Or.inr (Or.inr (Or.inr ⟨b, ty, hh, hb', av, hb, hp, rfl⟩))⟩
       · xs at h
     · xs at h
 
@@ -184,38 +192,64 @@ def Recv (cf : Nat) (sh : Shapes) (e : Expr) (h : Var) : Prop :=
   (∃ s ty, exprKind e = .field (.mk (.local_ s) ty) cf ∧ sh.get s = .st h) ∨
     ∃ l, exprKind e = .local_ l ∧ sh.get l = .hnd h
 
+/-- The receiver of an operation at a key: `s.cf[k]` for a state `s` and a local `k` that holds
+data (or the key of an earlier operation). -/
+def RecvK (cf : Nat) (sh : Shapes) (e : Expr) (h : Var) (kl : LocalId) (ke : Expr) : Prop :=
+  ∃ s ty ty', exprKind e = .index (.mk (.field (.mk (.local_ s) ty) cf) ty') ke ∧
+    exprKind ke = .local_ kl ∧ sh.get s = .st h ∧ (sh.get kl).view = .data
+
 /-- What a successful `receiver` gives: the expression is a receiver with the handle variable
-returned. -/
-theorem receiver_spec {e : Expr} {st : List FnReq} {k : Nat} {r : (Var × List FnReq) × Nat}
-    (h : Ok (receiver L F e) st k r) : ∃ hv, r = ((hv, st), k) ∧ Recv L.cf F.sh e hv := by
+returned, at the key it returns if any. -/
+theorem receiver_spec {e : Expr} {st : List FnReq} {k : Nat}
+    {r : ((Var × Option (LocalId × Expr)) × List FnReq) × Nat}
+    (h : Ok (receiver L F e) st k r) : ∃ hv key, r = (((hv, key), st), k) ∧
+      (key = none → Recv L.cf F.sh e hv) ∧
+      ∀ kl ke, key = some (kl, ke) → RecvK L.cf F.sh e hv kl ke := by
   unfold receiver at h
+  dsimp only at h
   split at h
   · next s ty i he =>
     split at h
-    · next hv hs =>
-      split at h
-      · next hi =>
-        simp only [X.bind_ok, X.pure_ok] at h
-        obtain ⟨_, _, _, h1, h⟩ := h
-        cases h1
+    · xs at h
+    · split at h
+      · next hv hs =>
+        split at h
+        · next hi =>
+          split at h
+          · xs at h
+          · rw [X.pure_ok] at h
+            have hi' : i = L.cf := by simpa using hi
+            subst hi'
+            exact ⟨hv, none, h, fun _ => Or.inl ⟨s, ty, he, hs⟩, fun _ _ hk => by cases hk⟩
+        · xs at h
+      · xs at h
+  · next s ty i ty' ke he =>
+    split at h
+    · xs at h
+    · split at h
+      · next hv kl hs hk =>
         split at h
         · xs at h
-        · rw [X.pure_ok] at h
-          have hi' : i = L.cf := by simpa using hi
-          subst hi'
-          exact ⟨hv, h, Or.inl ⟨s, ty, he, hs⟩⟩
+        · next hi =>
+          split at h
+          · xs at h
+          · next hd =>
+            split at h
+            · xs at h
+            · rw [X.pure_ok] at h
+              have hi' : i = L.cf := by simpa using hi
+              subst hi'
+              refine ⟨hv, some (kl, ke), h, fun hn => absurd hn (by simp), fun kl' ke' hk' => ?_⟩
+              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hk')
+              exact ⟨s, ty, ty', he, hk, hs, by simpa using hd⟩
       · xs at h
-    · xs at h
   · next l he =>
     split at h
     · next hv hs =>
-      simp only [X.bind_ok, X.pure_ok] at h
-      obtain ⟨_, _, _, h1, h⟩ := h
-      cases h1
       split at h
       · xs at h
       · rw [X.pure_ok] at h
-        exact ⟨hv, h, Or.inr ⟨l, he, hs⟩⟩
+        exact ⟨hv, none, h, fun _ => Or.inr ⟨l, he, hs⟩, fun _ _ hk => by cases hk⟩
     · xs at h
   · xs at h
 
@@ -230,8 +264,8 @@ the handle, or it is clean and off the carrier field. -/
 def UpStep (cf : Nat) (S : List FnReq) (sh : Shapes) (u : List PathStep × Expr) (h h1 : Var) :
     Prop :=
   (u.1 = [.field cf] ∧ ∃ hl, exprKind u.2 = .local_ hl ∧ sh.get hl = .hnd h1) ∨
-    ∃ i rest, u.1 = .field i :: rest ∧ i ≠ cf ∧ h1 = h ∧ Clean cf S sh u.2 ∧
-      ∀ ix, PathStep.index ix ∈ rest → Clean cf S sh ix
+    ∃ i rest, u.1 = .field i :: rest ∧ i ≠ cf ∧ h1 = h ∧ Clean cf S sh.view u.2 ∧
+      ∀ ix, PathStep.index ix ∈ rest → Clean cf S sh.view ix
 
 /-- The forms of a yielded value, with the handle each carries. -/
 inductive YForm (cf : Nat) (S : List FnReq) (sh : Shapes) : Expr → Var → Prop
@@ -243,7 +277,7 @@ inductive YForm (cf : Nat) (S : List FnReq) (sh : Shapes) : Expr → Var → Pro
       YForm cf S sh e b.1
   | struct {e : Expr} {t : TypeId} {fs : List Expr} {c : Expr} {hl : LocalId} {h : Var} :
       exprKind e = .struct t fs → fs[cf]? = some c → exprKind c = .local_ hl →
-      sh.get hl = .hnd h → (∀ f i, (f, i) ∈ fs.zipIdx → i ≠ cf → Clean cf S sh f) →
+      sh.get hl = .hnd h → (∀ f i, (f, i) ∈ fs.zipIdx → i ≠ cf → Clean cf S sh.view f) →
       YForm cf S sh e h
 
 /-- What a successful `yieldHandle` gives: the yielded expression has one of the forms of
@@ -327,7 +361,7 @@ theorem yieldHandle_spec {e : Expr} {st : List FnReq} {k : Nat} {r : (Var × Lis
             obtain ⟨_, st1, k1, h1, h2⟩ := h
             refine (X.forIn_spec
               (R := fun S (p : PathStep) (_ _ : PUnit) =>
-                ∀ ix, p = PathStep.index ix → Clean L.cf S F.sh ix)
+                ∀ ix, p = PathStep.index ix → Clean L.cf S F.sh.view ix)
               (fun S S' p _ _ hS hp ix hix => (hp ix hix).mono hS) ?_ _ _ _ _ _ h1).elim ?_
             rotate_left
             · rintro _ ⟨st1', hr1, hs1, hq1⟩
@@ -338,7 +372,7 @@ theorem yieldHandle_spec {e : Expr} {st : List FnReq} {k : Nat} {r : (Var × Lis
               cases hr
               refine ⟨_, _, rfl, hs1.trans hs, fun S hS =>
                 Or.inr ⟨i, rest, rfl, hi', rfl, hq S hS, fun ix hix => ?_⟩⟩
-              exact Fold.unit (R := fun p => ∀ ix, p = PathStep.index ix → Clean L.cf S F.sh ix)
+              exact Fold.unit (R := fun p => ∀ ix, p = PathStep.index ix → Clean L.cf S F.sh.view ix)
                 (hq1 S (hs.trans hS)) _ hix ix rfl
             · intro p _ st k r h
               split at h
@@ -368,13 +402,13 @@ theorem yieldHandle_spec {e : Expr} {st : List FnReq} {k : Nat} {r : (Var × Lis
             obtain ⟨_, st1, k1, h1, h2⟩ := h
             rw [X.pure_ok] at h2
             refine (X.forIn_spec
-              (R := fun S (x : Expr × Nat) (_ _ : PUnit) => x.2 ≠ L.cf → Clean L.cf S F.sh x.1)
+              (R := fun S (x : Expr × Nat) (_ _ : PUnit) => x.2 ≠ L.cf → Clean L.cf S F.sh.view x.1)
               (fun S S' p _ _ hS hp hne => (hp hne).mono hS) ?_ _ _ _ _ _ h1).elim ?_
             rotate_left
             · rintro _ ⟨st1', hr1, hs1, hq1⟩
               cases hr1
               exact ⟨_, _, h2, hs1, fun S hS => .struct he hc hcl hh fun f i hfi hi =>
-                Fold.unit (R := fun (x : Expr × Nat) => x.2 ≠ L.cf → Clean L.cf S F.sh x.1)
+                Fold.unit (R := fun (x : Expr × Nat) => x.2 ≠ L.cf → Clean L.cf S F.sh.view x.1)
                   (hq1 S hS) _ hfi hi⟩
             · intro x _ st k r h
               obtain ⟨f, i⟩ := x
@@ -392,6 +426,130 @@ theorem yieldHandle_spec {e : Expr} {st : List FnReq} {k : Nat} {r : (Var × Lis
         · xs at h
   · xs at h
 
+/-- The shape of an operation's result at a key. -/
+def instShape (res : Bool) (h h₀ av : Var) : Shape := if res then .pairAt h h₀ av else .inst h h₀ av
+
+/-- The shapes after an operation at the key in `kl` binds `l`. -/
+def keyShapes (sh : Shapes) (kl : LocalId) (av : Var) (l : LocalId) (shp : Shape) : Shapes :=
+  (sh.set kl (.key av)).set l shp
+
+/-- The yields on a per-key carrier (`keyedYield`), with their terms, whose new variables are
+`k` or later. -/
+inductive KY (L : Layout) (S : List FnReq) (F : Fr) (k : Nat) : Expr → ITm → Prop
+  /-- `{..s, …, cf[k]: h}`: the updates before the last carry `h₀`, and `h` is the instance an
+  operation at `k` returned from `h₀`. -/
+  | upd {e b ke v : Expr} {ups : List (List PathStep × Expr)} {kl hl : LocalId} {h1 h0 av x : Var} :
+      exprKind e = .update b (ups ++ [([.field L.cf, .index ke], v)]) → exprKind ke = .local_ kl →
+      exprKind v = .local_ hl → F.sh.get hl = .inst h1 h0 av → F.sh.get kl = .key av →
+      YForm L.cf S F.sh (.mk (.update b ups) (exprTy e)) h0 → k ≤ x →
+      KY L S F k e (.act x (.val (.mk (.update b ups) (exprTy e))) [F.fr] (.ret x h1))
+  /-- `State { …, cf: { x -> h for x: D } }`: with `h` in the carrier field, a yield of
+  `yieldHandle`. -/
+  | fill {e c body : Expr} {t : TypeId} {fs : List Expr} {ml hl : LocalId} {d : Domain}
+      {h m : Var} :
+      exprKind e = .struct t fs → fs[L.cf]? = some c → exprKind c = .mapOf ml d body →
+      exprKind body = .local_ hl → ml ≠ hl → CleanD L.cf S F.sh.view d →
+      YForm L.cf S F.sh (.mk (.struct t (fs.set L.cf body)) (exprTy e)) h → k ≤ m →
+      KY L S F k e (.act m (.val c) [F.fr]
+        (.fill (m + 1) (m + 2) h [m] (.act (m + 3) (.val e) [F.fr] (.ret (m + 3) (m + 1)))))
+
+/-- A keyed yield's term has its variables past any earlier bound. -/
+theorem KY.mono {S : List FnReq} {F : Fr} {k : Nat} {e : Expr} {t : ITm} (h : KY L S F k e t) :
+    ∀ {k0 : Nat}, k0 ≤ k → KY L S F k0 e t := by
+  intro k0 hk
+  cases h with
+  | upd h1 h2 h3 h4 h5 h6 h7 => exact .upd h1 h2 h3 h4 h5 h6 (Nat.le_trans hk h7)
+  | fill h1 h2 h3 h4 h5 h6 h7 h8 => exact .fill h1 h2 h3 h4 h5 h6 h7 (Nat.le_trans hk h8)
+
+/-- What a successful `keyedYield` gives: nothing, or a term of a yield of `KY`. -/
+theorem keyedYield_spec {e : Expr} {st : List FnReq} {k : Nat}
+    {r : (Option ITm × List FnReq) × Nat} (h : Ok (keyedYield L F e) st k r) :
+    ∃ ot st' k', r = ((ot, st'), k') ∧ st ⊆ st' ∧ (ot = none → st' = st ∧ k' = k) ∧
+      ∀ t, ot = some t → k ≤ k' ∧ ∀ S, st' ⊆ S → KY L S F k e t := by
+  unfold keyedYield at h
+  split at h
+  · rw [X.pure_ok] at h
+    exact ⟨_, _, _, h, List.Subset.refl _, fun _ => ⟨rfl, rfl⟩, fun _ ht => by cases ht⟩
+  · split at h
+    · next b ups he =>
+      split at h
+      · next i ke v hlast =>
+        split at h
+        · rw [X.pure_ok] at h
+          exact ⟨_, _, _, h, List.Subset.refl _, fun _ => ⟨rfl, rfl⟩, fun _ ht => by cases ht⟩
+        · next hi =>
+          have hi' : i = L.cf := by simpa using hi
+          subst hi'
+          obtain ⟨ys, rfl⟩ := List.getLast?_eq_some_iff.mp hlast
+          rw [List.dropLast_concat] at h
+          split at h
+          · next kl hl hke hv =>
+            split at h
+            · next h1 hb av av' hsh hsk =>
+              split at h
+              · xs at h
+              · next hav =>
+                have hav' : av = av' := by simpa using hav
+                subst hav'
+                rw [X.bind_ok] at h
+                obtain ⟨h0, st1, k1, h1', h⟩ := h
+                obtain ⟨_, st2, hr1, hs1, hq1⟩ := yieldHandle_spec h1'
+                cases hr1
+                split at h
+                · xs at h
+                · next hh0 =>
+                  have hh0' : h0 = hb := by simpa using hh0
+                  subst hh0'
+                  xs at h
+                  obtain ⟨x, _, _, hf, hr⟩ := h
+                  cases hf
+                  cases hr
+                  refine ⟨_, _, _, rfl, hs1, fun hn => absurd hn (by simp), fun t ht => ?_⟩
+                  cases ht
+                  exact ⟨Nat.le_succ _, fun S hS =>
+                    .upd he hke hv hsh hsk (hq1 S hS) (Nat.le_refl _)⟩
+            · xs at h
+          · xs at h
+      · rw [X.pure_ok] at h
+        exact ⟨_, _, _, h, List.Subset.refl _, fun _ => ⟨rfl, rfl⟩, fun _ ht => by cases ht⟩
+    · next t fs he =>
+      split at h
+      · next c hc =>
+        split at h
+        · next ml d body hcm =>
+          split at h
+          · next hl hb =>
+            split at h
+            · xs at h
+            · next hml =>
+              have hml' : ml ≠ hl := by simpa using hml
+              rw [X.bind_ok] at h
+              obtain ⟨_, st1, k1, h1, h⟩ := h
+              obtain ⟨_, hr1, hs1, hq1⟩ := needCleanD_spec h1
+              cases hr1
+              rw [X.bind_ok] at h
+              obtain ⟨hv, st2, k2, h2, h⟩ := h
+              obtain ⟨_, _, hr2, hs2, hq2⟩ := yieldHandle_spec h2
+              cases hr2
+              xs at h
+              obtain ⟨m, _, _, hf1, _, _, _, hf2, _, _, _, hf3, _, _, _, hf4, hr⟩ := h
+              cases hf1
+              cases hf2
+              cases hf3
+              cases hf4
+              cases hr
+              refine ⟨_, _, _, rfl, hs1.trans hs2, fun hn => absurd hn (by simp), fun t ht => ?_⟩
+              cases ht
+              exact ⟨by omega, fun S hS =>
+                .fill he hc hcm hb hml' (hq1 S (hs2.trans hS)) (hq2 S hS) (Nat.le_refl _)⟩
+          · xs at h
+        · rw [X.pure_ok] at h
+          exact ⟨_, _, _, h, List.Subset.refl _, fun _ => ⟨rfl, rfl⟩, fun _ ht => by cases ht⟩
+      · rw [X.pure_ok] at h
+        exact ⟨_, _, _, h, List.Subset.refl _, fun _ => ⟨rfl, rfl⟩, fun _ ht => by cases ht⟩
+    · rw [X.pure_ok] at h
+      exact ⟨_, _, _, h, List.Subset.refl _, fun _ => ⟨rfl, rfl⟩, fun _ ht => by cases ht⟩
+
 /-! ## The relation -/
 
 /-- `Tr L S F k s t`: in the frame `F`, the step `s` translates to the term `t`, whose new
@@ -399,6 +557,8 @@ variables are `k` or later, with every expression that must be clean `Clean` in 
 inductive Tr (L : Layout) (S : List FnReq) : Fr → Nat → Step → ITm → Prop
   | yield {F : Fr} {k : Nat} {e : Expr} {h x : Var} : YForm L.cf S F.sh e h → k ≤ x →
       Tr L S F k (.yield e) (.act x (.val e) [F.fr] (.ret x h))
+  /-- A yield on a per-key carrier (`keyedYield`). -/
+  | keyed {F : Fr} {k : Nat} {e : Expr} {t : ITm} : KY L S F k e t → Tr L S F k (.yield e) t
   | stop {F : Fr} {k : Nat} {x : Var} : Tr L S F k .stop (.act x (.choice 0) [] (.ret x F.live))
   | anyNil {F : Fr} {k : Nat} {x : Var} :
       Tr L S F k (.any []) (.act x (.choice 0) [] (.ret x F.live))
@@ -406,17 +566,17 @@ inductive Tr (L : Layout) (S : List FnReq) : Fr → Nat → Step → ITm → Pro
       LetOK L.cf S F.sh v shp → Tr L S { F with sh := F.sh.set l shp } k ks t →
       Tr L S F k (.let_ l v ks) (.act F.fr (.letE l v) [F.fr] t)
   | oneOf {F : Fr} {k : Nat} {l : LocalId} {d : Domain} {ks : Step} {t : ITm} :
-      CleanD L.cf S F.sh d → Tr L S { F with sh := F.sh.set l .data } k ks t →
+      CleanD L.cf S F.sh.view d → Tr L S { F with sh := F.sh.set l .data } k ks t →
       Tr L S F k (.oneOf l d ks) (.act F.fr (.oneOf l d) [F.fr] t)
   | any {F : Fr} {k : Nat} {c : Var} {bs : List Step} {ts : List ITm} : bs ≠ [] → k ≤ c →
       ts.length = bs.length →
       (∀ (i : Nat) (b : Step) (t : ITm), bs[i]? = some b → ts[i]? = some t → Tr L S F (c + 1) b t) →
       Tr L S F k (.any bs) (.act c (.choice bs.length) [] (chain c 0 ts))
   | ite {F : Fr} {k : Nat} {c : Expr} {b : Var} {st se : Step} {t e : ITm} :
-      Clean L.cf S F.sh c → k ≤ b → Tr L S F (b + 1) st t → Tr L S F (b + 1) se e →
+      Clean L.cf S F.sh.view c → k ≤ b → Tr L S F (b + 1) st t → Tr L S F (b + 1) se e →
       Tr L S F k (.ite c st se) (.act b (.cond c) [F.fr] (.ite .isTrue b t e))
   | match_ {F : Fr} {k : Nat} {sc : Expr} {arms : List (Pattern × Step)} {m : Var}
-      {ts : List ITm} : Clean L.cf S F.sh sc → k ≤ m → ts.length = arms.length →
+      {ts : List ITm} : Clean L.cf S F.sh.view sc → k ≤ m → ts.length = arms.length →
       (∀ (p : Pattern) (b : Step), (p, b) ∈ arms → ∀ l ∈ patBinds p, F.sh.get l = .data) →
       (∀ (i : Nat) (p : Pattern) (b : Step) (t : ITm), arms[i]? = some (p, b) → ts[i]? = some t →
         Tr L S F (m + 1) b t) →
@@ -425,18 +585,30 @@ inductive Tr (L : Layout) (S : List FnReq) : Fr → Nat → Step → ITm → Pro
           (chain m 0 (ts.map fun t => .act F.fr .second [m] t)))
   | op {F : Fr} {k : Nat} {l : LocalId} {a : ActionId} {recv : Expr} {rest : List Expr}
       {ks : Step} {mk : OpMark} {h av h' x : Var} {kk : Nat} {t : ITm} : L.mark a = some mk →
-      Recv L.cf F.sh recv h → (∀ e ∈ rest, Clean L.cf S F.sh e) → k ≤ av → k ≤ h' → k ≤ x →
+      L.impl (mk.iface, mk.op) = some a →
+      Recv L.cf F.sh recv h → (∀ e ∈ rest, Clean L.cf S F.sh.view e) → k ≤ av → k ≤ h' → k ≤ x →
       h' ≠ x → h' < kk → x < kk →
       Tr L S { F with sh := F.sh.set l (if mk.res then .pair h' else .hnd h'), live := h' } kk ks
         t →
       Tr L S F k (.bind l a (recv :: rest) ks)
         (.act av (.args rest) [F.fr]
-          (.op h' x a h [av]
+          (.op h' x (mk.iface, mk.op) false h [av]
+            (.act F.fr (.put l (if mk.res then .pair else .hnd)) [F.fr, x] t)))
+  /-- An operation at a key of a per-key carrier. -/
+  | opK {F : Fr} {k : Nat} {l : LocalId} {a : ActionId} {recv : Expr} {rest : List Expr}
+      {ks : Step} {mk : OpMark} {h av h' x : Var} {kl : LocalId} {ke : Expr} {kk : Nat} {t : ITm} :
+      L.mark a = some mk → L.impl (mk.iface, mk.op) = some a →
+      RecvK L.cf F.sh recv h kl ke → (∀ e ∈ rest, Clean L.cf S F.sh.view e) →
+      k ≤ av → av < h' → h' < x → x < kk →
+      Tr L S { F with sh := keyShapes F.sh kl av l (instShape mk.res h' h av), live := h' } kk ks t →
+      Tr L S F k (.bind l a (recv :: rest) ks)
+        (.act av (.args (ke :: rest)) [F.fr]
+          (.op h' x (mk.iface, mk.op) true h [av]
             (.act F.fr (.put l (if mk.res then .pair else .hnd)) [F.fr, x] t)))
   | call {F : Fr} {k : Nat} {l : LocalId} {a : ActionId} {args : List Expr} {s : LocalId}
       {ks : Step} {callee : Action} {h av fr' h' x : Var} {kb kk : Nat} {body t : ITm} :
       (∃ ty rest, args = .mk (.local_ s) ty :: rest) → F.sh.get s = .st h →
-      (∀ e ∈ args.drop 1, Clean L.cf S F.sh e) → L.prog.actions[a]? = some callee → F.ctor = none →
+      (∀ e ∈ args.drop 1, Clean L.cf S F.sh.view e) → L.prog.actions[a]? = some callee → F.ctor = none →
       k ≤ av → av < fr' → fr' < kb →
       Tr L S { fr := fr', sh := [(0, .st h)], live := h } kb callee.body body →
       k ≤ h' → k ≤ x → h' ≠ x → h' < kk → x < kk →
@@ -454,6 +626,7 @@ theorem Tr.mono {S : List FnReq} {F : Fr} {k : Nat} {s : Step} {t : ITm} (h : Tr
     ∀ {k0 : Nat}, k0 ≤ k → Tr L S F k0 s t := by
   induction h with
   | yield hy hx => intro k0 hk; exact .yield hy (Nat.le_trans hk hx)
+  | keyed hy => intro k0 hk; exact .keyed (hy.mono hk)
   | stop => intro k0 _; exact .stop
   | anyNil => intro k0 _; exact .anyNil
   | let_ hl _ ih => intro k0 hk; exact .let_ hl (ih hk)
@@ -461,9 +634,13 @@ theorem Tr.mono {S : List FnReq} {F : Fr} {k : Nat} {s : Step} {t : ITm} (h : Tr
   | any hne hc hlen hts _ => intro k0 hk; exact .any hne (Nat.le_trans hk hc) hlen hts
   | ite hc hb h1 h2 _ _ => intro k0 hk; exact .ite hc (Nat.le_trans hk hb) h1 h2
   | match_ hc hm hlen hb hts _ => intro k0 hk; exact .match_ hc (Nat.le_trans hk hm) hlen hb hts
-  | op hm hr hc h1 h2 h3 h4 h5 h6 hk' _ =>
+  | op hm hi hr hc h1 h2 h3 h4 h5 h6 hk' _ =>
     intro k0 hk
-    exact .op hm hr hc (Nat.le_trans hk h1) (Nat.le_trans hk h2) (Nat.le_trans hk h3) h4 h5 h6 hk'
+    exact .op hm hi hr hc (Nat.le_trans hk h1) (Nat.le_trans hk h2) (Nat.le_trans hk h3) h4 h5 h6
+      hk'
+  | opK hm hi hr hc h1 h2 h3 h4 hk' _ =>
+    intro k0 hk
+    exact .opK hm hi hr hc (Nat.le_trans hk h1) h2 h3 h4 hk'
   | call ha hs hc hcal hct h1 h2 h3 hb h4 h5 h6 h7 h8 hk' _ _ =>
     intro k0 hk
     exact .call ha hs hc hcal hct (Nat.le_trans hk h1) h2 h3 hb (Nat.le_trans hk h4)
@@ -551,14 +728,26 @@ theorem trStep_ok : ∀ n, TrOK L n
     have ih : TrOK L n := trStep_ok n
     cases s with
     | yield e =>
-      rw [trStep] at h
-      xs at h
-      obtain ⟨hv, st1, k1, h1, x, st2, k2, hf, hr⟩ := h
-      obtain ⟨_, _, hr1, hs, hq⟩ := yieldHandle_spec h1
-      cases hr1
-      cases hf
-      cases hr
-      exact ⟨hs, Nat.le_succ _, fun S hS => .yield (hq S hS) (Nat.le_refl _)⟩
+      rw [trStep, X.bind_ok] at h
+      obtain ⟨ot, st1, k1, h1, h⟩ := h
+      obtain ⟨_, _, _, hr0, hs0, hnone, hsome⟩ := keyedYield_spec h1
+      cases hr0
+      cases ot with
+      | some t0 =>
+        simp only [X.pure_ok] at h
+        cases h
+        obtain ⟨hk, hq⟩ := hsome _ rfl
+        exact ⟨hs0, hk, fun S hS => .keyed (hq S hS)⟩
+      | none =>
+        obtain ⟨rfl, rfl⟩ := hnone rfl
+        simp only at h
+        xs at h
+        obtain ⟨hv, st1, k1, h1, x, st2, k2, hf, hr⟩ := h
+        obtain ⟨_, _, hr1, hs, hq⟩ := yieldHandle_spec h1
+        cases hr1
+        cases hf
+        cases hr
+        exact ⟨hs, Nat.le_succ _, fun S hS => .yield (hq S hS) (Nat.le_refl _)⟩
     | stop =>
       rw [trStep] at h
       xs at h
@@ -657,6 +846,11 @@ theorem trStep_ok : ∀ n, TrOK L n
                 obtain ⟨hs1, hk1, hq1⟩ := ih _ _ _ _ _ _ _ h1
                 exact ⟨hs1, hk1, fun S hS => .ctor hct (by simpa using hac) (hq1 S hS)⟩
         · simp only [ite_eq_right hnew] at h
+          by_cases himpl : (L.impl (mk.iface, mk.op) != some a) = true
+          · simp only [himpl, ite_true] at h
+            xs at h
+          simp only [ite_eq_right himpl] at h
+          have himpl' : L.impl (mk.iface, mk.op) = some a := by simpa using himpl
           cases args with
           | nil => xs at h
           | cons recv rest =>
@@ -666,29 +860,56 @@ theorem trStep_ok : ∀ n, TrOK L n
             rw [X.pure_ok] at h0
             cases h0
             rw [X.bind_ok] at h
-            obtain ⟨hv, st1, k1, h1, h⟩ := h
-            obtain ⟨_, hr1, hrecv⟩ := receiver_spec h1
+            obtain ⟨⟨hv, key⟩, st1, k1, h1, h⟩ := h
+            obtain ⟨_, _, hr1, hrecv, hrecvK⟩ := receiver_spec h1
             cases hr1
             rw [X.bind_ok] at h
             obtain ⟨_, st2, k2, h2, h⟩ := h
             refine (X.forIn_spec
-              (R := fun S (e : Expr) (_ _ : PUnit) => Clean L.cf S F.sh e)
+              (R := fun S (e : Expr) (_ _ : PUnit) => Clean L.cf S F.sh.view e)
               (fun S S' p _ _ hS hp => hp.mono hS) ?_ _ _ _ _ _ h2).elim ?_
             rotate_left
             · rintro _ ⟨st2', hr2, hs2, hq2⟩
               cases hr2
-              xs at h
-              obtain ⟨av, _, _, hf1, h', _, _, hf2, x, _, _, hf3, t1, st3, k3, h3, hr⟩ := h
+              rw [X.bind_ok] at h
+              obtain ⟨av, _, _, hf1, h⟩ := h
+              rw [X.fresh_ok] at hf1
               cases hf1
+              rw [X.bind_ok] at h
+              obtain ⟨h', _, _, hf2, h⟩ := h
+              rw [X.fresh_ok] at hf2
               cases hf2
+              rw [X.bind_ok] at h
+              obtain ⟨x, _, _, hf3, h⟩ := h
+              rw [X.fresh_ok] at hf3
               cases hf3
-              cases hr
-              obtain ⟨hs3, hk3, hq3⟩ := ih _ _ _ _ _ _ _ h3
-              refine ⟨hs2.trans hs3, by omega, fun S hS =>
-                .op (kk := k + 1 + 1 + 1) hmk hrecv (Fold.unit (R := fun e => Clean L.cf S F.sh e) (hq2 S (hs3.trans hS)))
-                  (Nat.le_refl _) (by omega) (by omega) (Nat.ne_of_lt (Nat.lt_succ_self _))
-                  (Nat.lt_succ_of_lt (Nat.lt_succ_self _)) (Nat.lt_succ_self _)
-                  (hq3 S hS)⟩
+              cases key with
+              | none =>
+                simp only at h
+                xs at h
+                obtain ⟨t1, st3, k3, h3, hr⟩ := h
+                cases hr
+                obtain ⟨hs3, hk3, hq3⟩ := ih _ _ _ _ _ _ _ h3
+                refine ⟨hs2.trans hs3, by omega, fun S hS =>
+                  .op (kk := k + 1 + 1 + 1) hmk himpl' (hrecv rfl)
+                    (Fold.unit (R := fun e => Clean L.cf S F.sh.view e) (hq2 S (hs3.trans hS)))
+                    (Nat.le_refl _) (by omega) (by omega) (Nat.ne_of_lt (Nat.lt_succ_self _))
+                    (Nat.lt_succ_of_lt (Nat.lt_succ_self _)) (Nat.lt_succ_self _)
+                    (hq3 S hS)⟩
+              | some kk =>
+                obtain ⟨kl, ke⟩ := kk
+                simp only at h
+                xs at h
+                obtain ⟨t1, st3, k3, h3, hr⟩ := h
+                cases hr
+                obtain ⟨hs3, hk3, hq3⟩ := ih _ _ _ _ _ _ _ h3
+                refine ⟨hs2.trans hs3, by omega, fun S hS =>
+                  .opK (kk := k + 1 + 1 + 1) hmk himpl' (hrecvK kl ke rfl)
+                    (Fold.unit (R := fun e => Clean L.cf S F.sh.view e) (hq2 S (hs3.trans hS)))
+                    (Nat.le_refl _) (Nat.lt_succ_self _) (Nat.lt_succ_self _)
+                    (Nat.lt_succ_self _) ?_⟩
+                have := hq3 S hS
+                cases hres : mk.res <;> simp only [hres] at this ⊢ <;> exact this
             · intro e _ st k r h
               xs at h
               obtain ⟨_, st1, _, h1, rfl⟩ := h
@@ -713,8 +934,7 @@ theorem trStep_ok : ∀ n, TrOK L n
           cases h0
           cases hsh : F.sh.get s with
           | data => simp only [hsh] at h; xs at h
-          | hnd _ => simp only [hsh] at h; xs at h
-          | pair _ => simp only [hsh] at h; xs at h
+          | hnd _ | pair _ | key _ | inst _ _ _ | pairAt _ _ _ => simp only [hsh] at h; xs at h
           | st hv =>
             simp only [hsh] at h
             rw [X.bind_ok] at h
@@ -728,7 +948,7 @@ theorem trStep_ok : ∀ n, TrOK L n
             rw [X.bind_ok] at h
             obtain ⟨_, st2, k2, h2, h⟩ := h
             refine (X.forIn_spec
-              (R := fun S (e : Expr) (_ _ : PUnit) => Clean L.cf S F.sh e)
+              (R := fun S (e : Expr) (_ _ : PUnit) => Clean L.cf S F.sh.view e)
               (fun S S' p _ _ hS hp => hp.mono hS) ?_ _ _ _ _ _ h2).elim ?_
             rotate_left
             · rintro _ ⟨st2', hr2, hs2, hq2⟩
@@ -758,7 +978,7 @@ theorem trStep_ok : ∀ n, TrOK L n
                   obtain ⟨hs4, hk4, hq4⟩ := ih _ _ _ _ _ _ _ h4
                   refine ⟨hs2.trans (hs3.trans hs4), by omega, fun S hS =>
                     .call (kb := k + 1 + 1) (kk := k3 + 1 + 1) ⟨ty, tail, rfl⟩ hsh
-                      (Fold.unit (R := fun e => Clean L.cf S F.sh e)
+                      (Fold.unit (R := fun e => Clean L.cf S F.sh.view e)
                         (hq2 S (hs3.trans (hs4.trans hS))))
                       hcal hct (Nat.le_refl _) (Nat.lt_succ_self _) (Nat.lt_succ_self _)
                       (hq3 S (hs4.trans hS)) (by omega) (by omega)
