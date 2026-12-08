@@ -5,21 +5,26 @@ Completeness of forward + backward simulation for finite abstract specs. Std onl
 Setting: a concrete spec `C` with observation `oc`, an abstract spec `A` with observation
 `oa`. `FinTraceIncl` says every finite concrete execution has an abstract chain with the
 same observations, each concrete step matched by a `VPath` (internal abstract steps around
-at most one visible step), the step shape every simulation in this library uses.
+at most one visible step), the step shape of every simulation in this library.
 
-`fwd_bwd_complete`: under `FinTraceIncl`, a forward `ObsSim` from `C` to an intermediate
-spec `subsetSpec` and a backward `BackObsSim` from `subsetSpec` to `A` exist. The
-intermediate state is `(o, S)`: the current observation and the set of abstract states
-that some abstract chain matching the concrete history so far can be in (the subset
-construction). If `A` has finitely many reachable states the backward half is
-image-finite, so `refines_fwd_bwd` applies, and `fin_trace_refines` follows: for finite
-abstract specs, finite trace inclusion implies refinement of infinite behaviors.
-`prophecy_no_forward` (Backward.lean) shows the forward half alone is not complete.
+- `fwd_bwd_complete`: under `FinTraceIncl`, a forward `ObsSim` from `C` into an
+  intermediate spec and a backward `BackObsSim` from it into `A` exist. The intermediate
+  state is `(o, S)`: the current observation and the set of abstract states that some
+  abstract chain matching the concrete history can be in (`A` determinized along `C`'s
+  histories). The backward half is image-finite when `A` has finitely many reachable
+  states, so `refines_fwd_bwd` applies.
+- `fin_trace_refines`: for such `A`, finite trace inclusion implies refinement of TLA
+  behaviors; `fin_trace_of_refines` is the converse (any `A`); `refines_iff_fin_trace`
+  combines them.
 
-This is the forward-backward completeness result of Lynch and Vaandrager (1995), restated
-over states with observations and stuttering instead of action labels. What is not here: emitting the
-intermediate spec as a checkable certificate (its states are sets; a checker would need
-them as canonical lists).
+This follows the forward-backward completeness result of Lynch and Vaandrager (1995), over
+states with observations and stuttering instead of action labels, and under a stronger
+finiteness hypothesis (finitely many reachable abstract states, where they need finite
+invisible nondeterminism). `prophecy_no_forward` (Backward.lean) shows the forward half
+alone is incomplete; `rCert`'s example, that one node per state (backward alone) is too.
+When `C` also has finitely many reachable states, the reachable part of the intermediate
+is finite, and pairs (concrete state, set) can serve as the nodes of a `BCert`; generating
+that certificate is not implemented.
 -/
 
 namespace LeslieSim
@@ -38,12 +43,6 @@ def FinTraceIncl (C : Spec σ) (A : Spec τ) (oc : σ → O) (oa : τ → O) : P
 /-- Reachable abstract states. -/
 def Spec.Reach (A : Spec τ) (a : τ) : Prop := ∃ a0, A.init a0 ∧ Star A.next a0 a
 
-theorem Star.trans' {α : Type u} {r : α → α → Prop} {a b c : α} (h1 : Star r a b)
-    (h2 : Star r b c) : Star r a c := by
-  induction h1 with
-  | refl => exact h2
-  | step hab _ ih => exact Star.step hab (ih h2)
-
 theorem Star.of_istar {next : action τ} {obs : τ → O} {a c : τ}
     (h : Star (IStep next obs) a c) : Star next a c := by
   induction h with
@@ -54,7 +53,7 @@ theorem VPath.star {next : action τ} {obs : τ → O} {a c : τ} (h : VPath nex
     Star next a c := by
   rcases h with h | ⟨b, b', h1, hv, h2⟩
   · exact Star.of_istar h
-  · exact Star.trans' (Star.of_istar h1) (Star.step hv (Star.of_istar h2))
+  · exact Star.trans (Star.of_istar h1) (Star.step hv (Star.of_istar h2))
 
 /-! ### The subset construction -/
 
@@ -176,7 +175,7 @@ def bwdSim : BackObsSim (O × (τ → Prop)) τ O where
     rw [hS] at ha'
     obtain ⟨a, ha, hv, ho⟩ := ha'
     obtain ⟨a0, hi, hs⟩ := (hinv a ha).2
-    exact ⟨ho, a0, hi, Star.trans' hs hv.star⟩⟩
+    exact ⟨ho, a0, hi, Star.trans hs hv.star⟩⟩
   init_back := fun x a ⟨hS, _⟩ hr => by
     have := hr.1; rw [hS] at this; exact this.1
   R_obs := fun x a hr => hr.2.symm
@@ -210,13 +209,94 @@ theorem fwd_bwd_complete (hincl : FinTraceIncl C A oc oa) :
 /-- For a finite abstract spec, finite trace inclusion is refinement: every concrete
     behavior's observations are, up to stuttering, those of an abstract behavior. -/
 theorem fin_trace_refines (hincl : FinTraceIncl C A oc oa)
-    (hfin : ∃ all : List τ, ∀ a, A.Reach a → a ∈ all) (e : exec σ) (he : C.safety e) :
+    (hfin : ∃ all : List τ, ∀ a, A.Reach a → a ∈ all) (e : exec σ) (he : C.safety_stutter e) :
     ∃ ea, A.safety_stutter ea ∧
       ∃ f, StutterExpands f (fun n => oa (ea n)) (fun k => oc (e k)) := by
   obtain ⟨ea, hs, f, hx, _⟩ :=
     refines_fwd_bwd (fwdSim hincl) bwdSim (fun _ h => h) (fun _ _ h => h) (fun _ => rfl)
       (bwdSim_fin hfin) e he
   exact ⟨ea, hs, f, hx⟩
+
+
+/-! ### The converse -/
+
+/-- Refinement of TLA behaviors with observations, up to stuttering. -/
+def Refines (C : Spec σ) (A : Spec τ) (oc : σ → O) (oa : τ → O) : Prop :=
+  ∀ e, C.safety_stutter e → ∃ ea, A.safety_stutter ea ∧
+    ∃ f, StutterExpands f (fun n => oa (ea n)) (fun k => oc (e k))
+
+theorem Star.snoc {α : Type u} {r : α → α → Prop} {a b c : α} (h : Star r a b) (hbc : r b c) :
+    Star r a c := Star.trans h (Star.step hbc Star.refl)
+
+/-- A stretch `lo … hi` of a stuttering behavior whose observations read `xa … xa xb … xb`
+    is a `VPath`. -/
+theorem vpath_of_block {next : action τ} {obs : τ → O} (ea : Nat → τ)
+    (hs : ∀ n, next (ea n) (ea (n + 1)) ∨ ea n = ea (n + 1)) {lo hi : Nat} {xa xb : O}
+    (hlo : obs (ea lo) = xa) (hhi : obs (ea hi) = xb)
+    (hb : ∀ n, lo ≤ n → n < hi →
+      (obs (ea n) = xa ∨ obs (ea n) = xb) ∧ (obs (ea n) = xb → obs (ea (n + 1)) = xb)) :
+    lo ≤ hi → VPath next obs (ea lo) (ea hi) := by
+  intro hle
+  have key : ∀ d, lo + d ≤ hi →
+      (obs (ea (lo + d)) = xa ∧ Star (IStep next obs) (ea lo) (ea (lo + d))) ∨
+      (obs (ea (lo + d)) = xb ∧ ∃ b b', Star (IStep next obs) (ea lo) b ∧ next b b' ∧
+        Star (IStep next obs) b' (ea (lo + d))) := by
+    intro d
+    induction d with
+    | zero => intro _; exact Or.inl ⟨hlo, Star.refl⟩
+    | succ d ih =>
+      intro hd
+      have hn : lo + d < hi := by omega
+      have e1 : lo + (d + 1) = lo + d + 1 := by omega
+      rw [e1]
+      have hnext_obs : obs (ea (lo + d + 1)) = xa ∨ obs (ea (lo + d + 1)) = xb := by
+        by_cases h : lo + d + 1 < hi
+        · exact (hb _ (by omega) h).1
+        · rw [show lo + d + 1 = hi by omega]; exact Or.inr hhi
+      rcases hs (lo + d) with hx | heq
+      · rcases ih (by omega) with ⟨ho, hst⟩ | ⟨ho, b, b', h1, hv, h2⟩
+        · by_cases hsame : obs (ea (lo + d)) = obs (ea (lo + d + 1))
+          · exact Or.inl ⟨by rw [← hsame, ho], Star.snoc hst ⟨hx, hsame⟩⟩
+          · have : obs (ea (lo + d + 1)) = xb := by
+              rcases hnext_obs with h | h
+              · exact absurd (by rw [ho, h]) hsame
+              · exact h
+            exact Or.inr ⟨this, _, _, hst, hx, Star.refl⟩
+        · have ho' := (hb _ (by omega) hn).2 ho
+          exact Or.inr ⟨ho', b, b', h1, hv, Star.snoc h2 ⟨hx, by rw [ho, ho']⟩⟩
+      · rw [← heq]; exact ih (by omega)
+  have := key (hi - lo) (by omega)
+  rw [show lo + (hi - lo) = hi by omega] at this
+  rcases this with ⟨_, h⟩ | ⟨_, b, b', h1, hv, h2⟩
+  · exact Or.inl h
+  · exact Or.inr ⟨b, b', h1, hv, h2⟩
+
+/-- Refinement implies finite trace inclusion: pad a finite execution by stuttering, cut
+    the abstract behavior at the matched points. -/
+theorem fin_trace_of_refines (h : Refines C A oc oa) : FinTraceIncl C A oc oa := by
+  intro N p h0 hst
+  let e : exec σ := fun k => p (min k N)
+  have he : C.safety_stutter e := by
+    refine ⟨show C.init (p (min 0 N)) by simpa using h0, always_action_iff.mpr fun k => ?_⟩
+    by_cases hk : k < N
+    · left
+      simpa [e, Nat.min_eq_left (Nat.le_of_lt hk), Nat.min_eq_left (Nat.succ_le_of_lt hk)]
+        using hst k hk
+    · right; simp [e, Nat.min_eq_right (Nat.le_of_not_lt hk),
+        Nat.min_eq_right (show N ≤ k + 1 by omega)]
+  obtain ⟨ea, ⟨hi, hs⟩, f, f0, fs, fx, fb⟩ := h e he
+  have hs' := always_action_iff.mp hs
+  refine ⟨fun j => ea (f j), by have hi' : A.init (ea 0) := hi; simpa [f0] using hi', fun j hj => ?_, fun j hj => ?_⟩
+  · have := fx j; simp only at this; rw [this]; simp [e, Nat.min_eq_left hj]
+  · exact vpath_of_block ea hs' (fx j) (fx (j + 1)) (fun n h1 h2 => fb j n h1 h2)
+      (Nat.le_of_lt (fs j))
+
+/-- **Refinement is finite trace inclusion** for an abstract spec with finitely many
+    reachable states; with `fwd_bwd_complete`, it holds iff a forward-backward pair
+    exists. -/
+theorem refines_iff_fin_trace (hfin : ∃ all : List τ, ∀ a, A.Reach a → a ∈ all) :
+    Refines C A oc oa ↔ FinTraceIncl C A oc oa :=
+  ⟨fin_trace_of_refines, fun hincl e he => fin_trace_refines hincl hfin e he⟩
 
 end
 

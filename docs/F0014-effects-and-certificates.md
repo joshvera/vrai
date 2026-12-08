@@ -241,44 +241,52 @@ per node. The target is the corpus's largest refinement, `ewd998/four` (9.7 M st
 Certificates for effect models work (handler state is ordinary state after
 substitution) but none is in CI yet.
 
-### Backward certificates (Lean side only)
+### Forward-backward certificates (Lean side only)
 
-`Cert` relates each node to one abstract representative chosen when the concrete step
-happens: a forward simulation. Forward simulations are incomplete: when the abstract spec
-fixes a choice earlier than the concrete one, none exists (`prophecy_no_forward`,
-`formal/Cert/Cert/Backward.lean`). Backward certificates close the gap for finite models.
+`Cert` gives each node one abstract representative, chosen when the concrete step happens:
+a forward simulation with history. It is incomplete when the abstract spec makes a choice
+earlier than the concrete one (prophecy): `prophecy_no_forward`
+(`formal/Cert/Cert/Backward.lean`) shows no `FairObsSim` exists for a two-state example.
 
-- Format `BCert`: per node, its concrete state and the *list* of all its abstract images;
-  per edge `(n, k)` and image `a'` of the target, a segment `[a, …, a']` from an image `a`
-  of `n` (`back n k j`); an untrusted lookup `node : σ → Nat`. Nodes and edges are
-  addressed as in `Cert`.
-- Checker `SafeOracle.checkB`: initial nodes' images are all initial; `node (st n) = n`
-  (so each state has one node, and its images are that node's list: image-finite by
-  construction); every image list is nonempty and agrees with the node's observation;
-  every successor's every image has its segment (`segCheck`). `SafeOracle` is
-  `CertOracle` without fairness; `CertOracle.toSafe` converts.
-- `SafeOracle.refinesB`: a pass gives, for every behavior `Init ∧ □[Next]`, an abstract
-  stuttering behavior with the same observations up to stuttering, related at the matched
-  points. Proof: `BackObsSim.refines`, König's lemma over the finite image lists
-  (`back_koenig`, the argument of leslie-sim's `BackwardSim.soundness` generalized to
-  observed segments), then the gluing of `FairObsSim.refines`.
-- Safety only: no fairness transfer through backward steps.
-- Example checked by `decide`: the prophecy pair (`proph_check`), and two seeded wrong
-  certificates rejected (`proph_reject_*`).
+- Format `BCert`: a graph whose nodes carry a concrete state and a nonempty *list* of
+  abstract images. Several nodes may carry the same state (history), a node may carry
+  several images (prophecy). Per edge `(n, k)` and image `a'` of the target, `back n k j`
+  is a segment `[a, …, a']` from an image `a` of `n`. Nodes and edges are addressed as in
+  `Cert`; a `Cert` is the case of one image per node.
+- Checker `SafeOracle.checkB` (`SafeOracle` is `CertOracle`'s non-fairness fields): an
+  initial node's images are all initial; each image agrees with its node's observation;
+  each successor's every image has its segment (`segCheck`). `checkBRange` splits it.
+- Meaning `SafeOracle.refinesB`: a pass gives, for every behavior `Init ∧ □[Next]`, an
+  abstract stuttering behavior with the same observations up to stuttering, related by the
+  certificate at the matched points. The graph is the intermediate spec: concrete state to
+  node is a forward `ObsSim`, node to image a backward `BackObsSim`, image-finite because
+  images are lists; `refines_fwd_bwd` composes them. Backward soundness is König's lemma
+  over the image lists (`back_koenig`, Sim.lean, now also the proof of leslie-sim's
+  `BackwardSim.soundness`).
+- Examples by `decide`: prophecy alone (`proph_check`), history and prophecy together
+  (`r_check`: the abstract spec's first undecided state differs from later ones, so
+  `none` needs two nodes), and three seeded wrong certificates rejected, among them the
+  one-node-per-state version of `r_check`.
 
-Completeness (`formal/Cert/Cert/Complete.lean`). `FinTraceIncl C A`: every finite
-concrete execution has an abstract chain with the same observations, one `VPath` per step.
-`fwd_bwd_complete`: it yields a forward `ObsSim` from `C` to the subset construction
-(states: the observation and the set of abstract states some matching chain can be in)
-and a backward `BackObsSim` from there to `A`, image-finite when `A` has finitely many
-reachable states. `refines_fwd_bwd` composes the two, so `fin_trace_refines`: for an
-abstract spec with finitely many reachable states, finite trace inclusion implies
-refinement of infinite behaviors. This is the forward-backward completeness result of
-Lynch and Vaandrager (1995) restated over observed states with stuttering.
+Completeness (`formal/Cert/Cert/Complete.lean`). `FinTraceIncl C A`: every finite concrete
+execution has an abstract chain with the same observations, one `VPath` per step.
+`fwd_bwd_complete`: it yields a forward `ObsSim` from `C` into `A` determinized along `C`'s
+histories (states: the observation and the set of abstract states a matching chain can
+be in) and a backward `BackObsSim` from there to `A`, image-finite when `A` has finitely
+many reachable states. `refines_iff_fin_trace`: for such `A`, refinement of TLA behaviors
+(observations up to stuttering) holds iff `FinTraceIncl` does. This follows Lynch and
+Vaandrager's (1995) forward-backward completeness, over observed states with stuttering,
+under a stronger finiteness hypothesis than their finite invisible nondeterminism.
 
-Not yet: Spock emits no backward certificates (its refinements are mappings, always
-forward); the subset construction is not emitted as a certificate (its states are sets,
-which a checker needs as canonical lists); fairness through backward simulations.
+Not yet:
+- Spock emits no `BCert`. Its refinements are mappings, so forward certificates suffice;
+  a `BCert` matters once a refinement needs prophecy.
+- Completeness at the level of certificates: when `C` is finite too, pairs (concrete
+  state, set) are finitely many and could be a `BCert`'s nodes, but nothing generates them.
+- Fairness. Plausible route: ask every backward segment of a `C i` edge to contain an
+  `A i` step and `wf_reflect` of every image, then reuse `FairObsSim.refines` as
+  `BackObsSim.refines` does. Not done. Completeness cannot extend to liveness as stated,
+  since fair behaviors are not determined by their finite prefixes.
 
 ## 3. Effect traces
 
