@@ -102,7 +102,7 @@ def load (path : String) : IO Loaded := do
   let levels := pick.map fun p => (p.map (·.2.2.2)).getD #[]
   let depth ← liftD "depth" (do nat (← field cj "depth"))
   -- Edges: for each node, the oracle's successors in its order, matched by target state.
-  let ejs ← liftD "edges" (do arr (← field cj "edges"))
+  let ejs := (← liftD "edges" (do arr (← field cj "edges"))).toArray
   let mut tgt := #[]
   let mut seg := #[]
   let mut wit := #[]
