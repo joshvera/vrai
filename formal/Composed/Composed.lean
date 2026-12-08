@@ -143,3 +143,6 @@ in the package fails the build through its warning.
 #print axioms Composed.Prog.hsim_fst
 #print axioms Composed.Handler.hsim_pair
 #print axioms Composed.Examples.NetEffect.flakyFifo_driver
+#print axioms Composed.Prog.covers_iff_hsim
+#print axioms Composed.Examples.NetEffect.bag_driver_accepted
+#print axioms Composed.Examples.NetEffect.stranded

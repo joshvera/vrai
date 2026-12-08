@@ -1,12 +1,13 @@
 # User-defined effects for Spock, on Velvet's effect core
 
-- Status: Draft design note, rev 7. Rev 1 reviewed 2.5/5, the follow-up theorems 3/5, rev 4's
-  port 3/5, and adversarially against Velvet rev 4 3.5/5, rev 5 4/5, rev 6 4.5/5; each review's
+- Status: Draft design note, rev 8. Rev 1 reviewed 2.5/5, the follow-up theorems 3/5, rev 4's
+  port 3/5, and adversarially against Velvet rev 4 3.5/5, rev 5 4/5, rev 6 4.5/5, rev 7 4.75/5; each review's
   fixes are applied. Rev 5 separated the workload's state from the handler's (a world `ρ × τ`)
   and proved the driver theorem by simulation. Rev 6 made errors results the model handles
   (`(Self, Result<T, E>)`; lines end well). Rev 7 carries that through: failures are not events,
   simulation is on good outcomes (so drivers that can fail qualify), an action commits at its
-  first op, and the driver theorem has a positive form. Lean prototype; not proposed upstream.
+  first op, and the driver theorem has a positive form. Rev 8 states where a log ends and makes
+the commit rule a checker error. Lean prototype; not proposed upstream.
 - Author: Josh Vera
 - Date: 2026-12-08
 - Builds on: [F0013](F0013-composed-semantics.md) (step layer `Act`), Spock RFD0001 (language
@@ -46,7 +47,7 @@ the handler's state, which is what makes a driver a handler. What is proved:
 | `run_handle`, `toTransition_handle`, `wpA_handle` | Effects | the handled program's runs are exactly the logged runs (`RunL`); an event is an operation and the result it returned; a failure ends the run and is not an event |
 | `runL_sim`, `psim_refl`, `runL_mono` | Effects | a forward simulation on good outcomes (`HSim`) between two state types carries good logged runs, with the same log; `runL_mono` (`Within` carries runs) is derived from it |
 | `hsim_inv` | Effects | inclusion on an invariant of the handler's own state, kept by its operations, is a simulation |
-| `runL_ok_covers`, `covers_iff_wpA` | Effects | `Covers` (keeps every good outcome) is the angelic obligation and transfers enabledness; `live_within_not_enough` (EffectReplay) shows `Within` plus liveness does not |
+| `runL_ok_covers`, `covers_iff_wpA`, `covers_iff_hsim` | Effects | `Covers` (keeps every good outcome) is the angelic obligation, is `HSim Eq` read the other way, and transfers enabledness; `live_within_not_enough` (EffectReplay) shows `Within` plus liveness does not |
 | `steps_iff` | Effects | logged behaviours of a labelled family of actions (`acts : Lab → Prog`) are the handled system's reachability |
 | `run_zoom`, `refines_at`, `within_at`, `covers_at` | EffectLift | a handler written over its own state runs inside the world through a lawful lens, and its contracts move with it |
 | `psim_world`, `hsim_fst`, `hsim_snd`, `hsim_world` | EffectLift | the frame, by construction: a workload simulates itself across worlds whose handler parts are related, and simulating handlers simulate in any world |
@@ -61,7 +62,7 @@ the handler's state, which is what makes a driver a handler. What is proved:
 `drain` loop that asks the network with a `pending` operation, and gets it for a bag network and
 a FIFO network. `bag_driver` instantiates the driver theorem for any network that simulates
 the bag: `fifo_driver` from `fifo_within_bag` alone, and `flakyFifo_driver` for a FIFO network
-whose harness may also fail a `recv`. `send` returns `Except NetErr
+whose harness may also fail a `recv`; `bag_driver_accepted` is the positive form. `send` returns `Except NetErr
 Unit`, and `pass` keeps the token when a send is dropped; a lossy network refines the same
 contract (`lossy_refines`), so the same invariant proofs cover it. `wire_log` replays a
 three-line log under the bag handler by kernel evaluation; the examples accept a dropped send
@@ -120,6 +121,7 @@ result need one change there: a tuple return `(Self, T)`, below.
 
 ```rust
 // The effect: an interface of action signatures. New: the `interface` declaration.
+enum Msg { Token }
 enum NetErr { Dropped }
 
 interface Net {
@@ -193,8 +195,11 @@ Rules. The first and the last five are new:
   `one_of` over a possibly empty set after an op. At the effect boundary the implementation has
   already performed the op, so a branch with no successor would leave the implementation moved
   and no line to describe it. A result the model cannot continue from is matched and handled, or
-  is a model failure. Guards go before the first op; a handler's own guards (`Bag.recv`'s
-  `require t == at`) are part of the op and stay.
+  is a model failure. A handler's guards on the action's first op stay (`Bag.recv`'s
+  `require t == at`): they disable the action before anything happened. On a later op they are
+  a block like any other. So the checker reports a branch that performed an op and then has no
+  successor as a model error, as it reports a deadlock; the syntactic rule is its fast path.
+  `recv2_rejected` in `NetEffect.lean` is such a run: no line describes it.
 - **Errors are results (new).** A fallible op says so in its signature, `(Self, Result<T, E>)`,
   and the model handles the error as a value (`pass` keeps the token on `Dropped`). There is no
   `raise` and no error ending: an action ends well or has no successor. In Lean the error is
@@ -231,8 +236,12 @@ What `Refines` transfers is safety only (`stuck_refines`): a handler that never 
 every specification. The condition that transfers enabledness and deadlock freedom is coverage,
 `Covers h₁ h₂`: every good outcome of `h₂` is one of `h₁` (`runL_ok_covers`,
 `toTransition_covers`). Per-operation liveness is not enough, even with `Within`
-(`live_within_not_enough`: a biased coin is within a fair one and never stuck, but `flip; assume
-heads` is disabled under it). `covers_iff_wpA` says `Covers` is exactly the angelic obligation.
+(`live_within_not_enough`: a biased coin is within a fair one and never stuck, but the program
+`flip; assume heads` is disabled under it. The witness is a `Prog`, not a legal action under
+the commit rule; its point is that liveness per operation says nothing about which results an
+action needs). `covers_iff_wpA` says `Covers` is exactly the
+angelic obligation, and `covers_iff_hsim` that `Within` and `Covers` are the two directions of
+one good-outcome inclusion (`HSim Eq`).
 In `NetEffect.lean`, `bag_covers_fifo` holds and `fifo_not_covers_bag` fails, so "FIFO refines
 bag" keeps invariants, and FIFO's deadlocks are checked on the FIFO model itself.
 
@@ -318,8 +327,14 @@ model handlers and enough fuel, the validator does list one (`driver_accepted`);
 can still be `none` when another branch of a line never stops. In a world, `hsim_world` and
 `psim_world` supply the hypotheses from `HSim R` on the handlers alone, so a driver's whole
 obligation is to simulate the model handler (`bag_driver`). Not modelled yet: hidden steps,
-lines whose action the implementation initiated, and actions aborted after an op (the commit
-rule keeps a model from needing them).
+lines whose action the implementation initiated, and actions aborted after an op (the log ends
+there; resuming would need an abort line).
+
+Where a log ends. An op that returns no result ends the log: the harness failed, or the op is
+not enabled in the implementation (a `recv` with nothing to deliver, reported as a
+`DriverError`). Its line is not written and no line follows, since the implementation has moved
+in a way no line describes (`stranded` in `NetEffect.lean`: a logged send, then a failed
+receive). The driver theorem covers the lines before it, which is what `Steps` states.
 
 ## Which effects
 

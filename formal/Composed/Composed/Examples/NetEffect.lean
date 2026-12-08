@@ -15,9 +15,12 @@ asks with `pending` instead.
   handler (`pass_safe`, `deliver_safe`, `drain_safe`).
 * `Refines` is safety only. `bag_covers_fifo` and `fifo_not_covers_bag` say which handler keeps
   the other's behaviours.
-* `bag_driver`: a network driver that simulates the bag network writes only logs the bag model
-  accepts (`verdict_accepts`). `fifo_driver` is a FIFO network; `flakyFifo_driver` is one whose
-  harness may also fail, which ends no line and so needs no counterpart in the model.
+* `bag_driver`: a log written by a network driver that simulates the bag network is never
+  rejected by the bag model (`verdict_accepts`); `bag_driver_accepted`: it is accepted with
+  enough fuel (`driver_accepted`). `fifo_driver` is a FIFO network; `flakyFifo_driver` is one
+  whose harness may also fail, which ends no line and so needs no counterpart in the model.
+* The limits of the line format: `recv2_rejected` (an op followed by a blocked op) and
+  `stranded` (a harness failure after a logged op) leave runs no line describes.
 * `wire_log` replays a three-line log under `bag`.
 * Errors are results: `send` returns `Except NetErr Unit`, and the workload handles a dropped
   send by keeping the token. A lossy network (`lossy`) refines the same contract, so the same
@@ -286,7 +289,7 @@ abbrev wacts (l : Lab) : Prog Net World Unit Unit := inWorld (List Nat) (acts l)
 /-- What a log line may observe: the workload's state (who holds the token). -/
 abbrev view (w : World) : St := w.1
 
-/-- **A network driver that simulates the bag model writes only logs the model accepts.** The
+/-- **A log written by a network driver that simulates the bag model is never rejected.** The
 simulation is the whole obligation; the frame comes from the world. -/
 theorem bag_driver {h : Handler Net (List Nat) Unit} (hh : HSim Eq h bag) {w w' : World}
     {lines : List (Line Lab Wire St)}
@@ -335,6 +338,36 @@ theorem flakyFifo_driver {w w' : World} {lines : List (Line Lab Wire St)}
     (hv : verdict n (Handler.at net bag) wireM wacts view [w] lines = some ends) :
     w' ∈ ends :=
   bag_driver flakyFifo_hsim hs hv
+
+theorem bag_listed : ∀ β (c : Net β), (Handler.at net bag β c).Listed := by
+  intro β c
+  refine Act.listed_zoom _ _ ?_
+  cases c <;> simp [bag, Act.Listed, Act.modify, Act.pure, Act.get, Act.set, Act.pick, Act.det]
+
+theorem wacts_listed : ∀ l, Listed (wacts l) := by
+  intro l
+  refine listed_lift _ _ ?_
+  cases l <;> simp [acts, pass, deliver, Prog.Listed, Act.Listed, Act.get, Act.set, Act.pure,
+    Act.assume, Act.pick, Act.det]
+  intro _ r
+  rcases r with _ | ⟨⟨⟩⟩ <;> simp [Prog.Listed, Act.Listed]
+
+/-- **A log written by a network driver that simulates the bag model is accepted**: with enough
+fuel the validator lists the driver's end state. -/
+theorem bag_driver_accepted {h : Handler Net (List Nat) Unit} (hh : HSim Eq h bag)
+    {w w' : World} {lines : List (Line Lab Wire St)}
+    (hs : Steps (WStep (Handler.at net h) wireM wacts view) w lines w') :
+    ∃ n, w' ∈ checkLines n (Handler.at net bag) wireM wacts view [w] lines := by
+  obtain ⟨n, w₂, hw₂, hR⟩ := driver_accepted (hsim_world hh) wireM
+    (fun l => psim_world Eq (acts l)) (fun _ _ hR => hR.1) bag_listed wacts_listed
+    (show Prog.World Eq w w from ⟨rfl, rfl⟩) hs
+  have : w' = w₂ := Prod.ext hR.1 hR.2
+  exact ⟨n, this ▸ hw₂⟩
+
+example {w w' : World} {lines : List (Line Lab Wire St)}
+    (hs : Steps (WStep (Handler.at net flakyFifo) wireM wacts view) w lines w') :
+    ∃ n, w' ∈ checkLines n (Handler.at net bag) wireM wacts view [w] lines :=
+  bag_driver_accepted flakyFifo_hsim hs
 
 /-! ## Replaying wire logs -/
 
@@ -387,6 +420,41 @@ def boom : Prog Net St Unit Unit :=
 example : verdict 0 (Handler.at net bag) wireM (fun _ : Unit => inWorld (List Nat) boom) view
     [(⟨some 0⟩, [])] [⟨(), [], none⟩] = some [] := by
   decide +kernel
+
+/-! The limits of the line format. A line is an action that ran to a good end. Two runs fit no
+line: an action whose later op blocks after an earlier op ran (the surface's commit rule makes
+the checker report it), and a harness failure after a logged op (the log ends there). -/
+
+/-- Two receives: the first moves the network, the second may have nothing to deliver. -/
+def recv2 : Prog Net St Unit Unit :=
+  .bind (.op .recv) fun _ => .bind (.op .recv) fun d => .act (Act.set ⟨some d⟩)
+
+/-- From one message in flight, the first receive happens and no line describes it. -/
+theorem recv2_rejected : verdict 0 (Handler.at net bag) wireM
+    (fun _ : Unit => inWorld (List Nat) recv2) view [(⟨none⟩, [1])] [⟨(), [.got 1], none⟩] =
+      some [] := by
+  decide +kernel
+
+/-- Send, then a receive the flaky harness fails: the send was logged, the network holds the
+message, and the run ends in `ε`, so it is no line. -/
+def sendRecv : Prog Net St Unit Unit :=
+  .bind (.op (.send 1)) fun _ => .bind (.op .recv) fun d => .act (Act.set ⟨some d⟩)
+
+theorem stranded (tok : St) : ∃ tr, tr ≠ [] ∧
+    RunL (Handler.at net flakyFifo) (inWorld (List Nat) sendRecv) (tok, []) tr
+      (.err () (tok, [1])) := by
+  refine ⟨[⟨Net.send 1, Except.ok ()⟩], by simp, ?_⟩
+  have h1 : RunL (Handler.at net flakyFifo) (.op (Net.send 1)) (tok, [])
+      [⟨Net.send 1, Except.ok ()⟩] (Out.ok (Except.ok ()) (tok, [1])) := by
+    refine RunL.op (o := Out.ok (Except.ok ()) (tok, [1])) ?_
+    refine (Act.run_zoom _ _ _ _).2 ⟨Out.ok (Except.ok ()) [1], ?_, rfl⟩
+    simp [flakyFifo, fifo, Act.run_bind, Act.modify, Act.run_det, Act.run_pure, Lens.snd]
+  have h2 : RunL (Handler.at net flakyFifo) (.op Net.recv) (tok, [1]) [] (.err () (tok, [1])) := by
+    refine RunL.op (o := .err () (tok, [1])) ?_
+    refine (Act.run_zoom _ _ _ _).2 ⟨.err () [1], ?_, rfl⟩
+    show (flakyFifo _ Net.recv).Run [1] _
+    exact Act.run_pick_bind.2 ⟨false, by simp [Dom.Mem], by simp [Act.run_fail]⟩
+  exact RunL.bindOk h1 (RunL.bindErr h2)
 
 /-- `drain` is a loop: with too little fuel the verdict is "gave up", not a rejection. -/
 example : verdict 1 (Handler.at net bag) wireM (fun _ : Unit => inWorld (List Nat) drain) view

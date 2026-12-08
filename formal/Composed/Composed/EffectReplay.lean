@@ -17,8 +17,9 @@ all computed; the log prunes what continues after it.
   a search gave up (more fuel may help) and is otherwise exact (`verdict_exact`), so an empty
   answer is a rejection. `checkLines_complete`: with enough fuel and listed handlers every
   behaviour is found.
-* `verdict_accepts`, **the driver theorem**: a driver whose handler simulates the model's
-  (`HSim`) writes only logs the verdict accepts, from a related state.
+* `verdict_accepts` and `driver_accepted`, **the driver theorem**: a log written by a driver whose
+  handler simulates the model's (`HSim`) is never rejected, and with listed handlers and enough
+  fuel it is accepted, ending in a state related to the driver's.
 * `countHeads_log` runs the validator on a two-line log in the kernel.
 
 A log is wire data: a list of entries of a type `W : Type` with decidable equality. Events live
@@ -450,12 +451,13 @@ theorem listed_handle {h : Handler E σ ε} (hh : ∀ β (c : E β), (h β c).Li
   | _, .bind x f, hl => ⟨listed_handle hh x hl.1, fun a => listed_handle hh (f a) (hl.2 a)⟩
   | _, .loop k _, hl => fun a => listed_handle hh (k a) (hl a)
 
-theorem listed_liftP : ∀ {α : Type} (x : Prog E σ ε α), Listed x →
-    Listed (liftP (W := W) x)
-  | _, .act x, hl => Act.listed_zoom _ x hl
+/-- Running through a lens keeps a program listed. -/
+theorem listed_lift {ρ : Type} (L : Lens ρ σ) : ∀ {α : Type} (x : Prog E σ ε α), Listed x →
+    Listed (lift L x)
+  | _, .act x, hl => Act.listed_zoom L x hl
   | _, .op _, _ => trivial
-  | _, .bind x f, hl => ⟨listed_liftP x hl.1, fun a => listed_liftP (f a) (hl.2 a)⟩
-  | _, .loop k _, hl => fun a => listed_liftP (k a) (hl a)
+  | _, .bind x f, hl => ⟨listed_lift L x hl.1, fun a => listed_lift L (f a) (hl.2 a)⟩
+  | _, .loop k _, hl => fun a => listed_lift L (k a) (hl a)
 
 theorem listed_replay {h : Handler E σ ε} (M : Matcher E W)
     (hh : ∀ β (c : E β), (h β c).Listed) {x : Prog E σ ε α} (hx : Listed x) :
@@ -463,7 +465,7 @@ theorem listed_replay {h : Handler E σ ε} (M : Matcher E W)
   listed_handle (fun β c => by
       show Act.Listed (Act.bind _ _)
       exact ⟨Act.listed_zoom _ _ (hh β c), fun _ _ => ⟨_, rfl⟩⟩) _
-    (listed_liftP x hx)
+    (listed_lift (Lens.fst σ (List W)) x hx)
 
 /-- **The line check is complete** for listed handlers and programs: every logged run of the
 line is found with enough fuel. -/

@@ -344,57 +344,6 @@ theorem refines_specOf_iff (h₁ h₂ : Handler E σ ε) : Refines h₁ (specOf 
   · intro hw β c Q Er s hs o ho
     exact hs o (hw β c s o ho)
 
-/-- `h₁` keeps every good outcome of `h₂`. -/
-def Covers (h₁ h₂ : Handler E σ ε) : Prop :=
-  ∀ (β : Type) (c : E β) (s : σ) (b : β) (s' : σ),
-    (h₂ β c).Run s (.ok b s') → (h₁ β c).Run s (.ok b s')
-
-/-- **Coverage transfers good runs**, so the handled transition relation, enabledness and
-deadlock freedom. -/
-theorem runL_ok_covers {h₁ h₂ : Handler E σ ε} (hc : Covers h₁ h₂) {x : Prog E σ ε α} {s : σ}
-    {tr : List (Event E)} {o : Out σ ε α} (hr : RunL h₂ x s tr o) (hok : o.IsOk) :
-    RunL h₁ x s tr o := by
-  induction hr with
-  | act hx => exact .act hx
-  | @op _ c s o hx =>
-    cases o with
-    | ok b s' => exact .op (hc _ c s b s' hx)
-    | err e s' => exact hok.elim
-  | bindOk _ _ ih₁ ih₂ => exact .bindOk (ih₁ trivial) (ih₂ hok)
-  | bindErr _ _ => exact hok.elim
-  | loop _ ih => exact .loop (ih hok)
-
-theorem toTransition_covers {h₁ h₂ : Handler E σ ε} (hc : Covers h₁ h₂) (x : Prog E σ ε α)
-    {s s' : σ} : (handle h₂ x).toTransition s s' → (handle h₁ x).toTransition s s' := by
-  rintro ⟨a, ha⟩
-  obtain ⟨tr, htr⟩ := (run_handle h₂ x s _).1 ha
-  exact ⟨a, (run_handle h₁ x s _).2 ⟨tr, runL_ok_covers hc htr trivial⟩⟩
-
-/-- **`Covers` is the angelic obligation**: what `h₂` can reach, `h₁` can. -/
-theorem covers_iff_wpA (h₁ h₂ : Handler E σ ε) :
-    Covers h₁ h₂ ↔ ∀ (β : Type) (c : E β) (Q : β → σ → Prop) (s : σ),
-      (h₂ β c).wpA Q (fun _ _ => False) s → (h₁ β c).wpA Q (fun _ _ => False) s := by
-  constructor
-  · rintro hc β c Q s ⟨o, ho, hp⟩
-    cases o with
-    | ok b s' => exact ⟨.ok b s', hc β c s b s' ho, hp⟩
-    | err e s' => exact hp.elim
-  · intro hw β c s b s' ho
-    obtain ⟨o, ho', hp⟩ := hw β c (fun b' t => b' = b ∧ t = s') s ⟨_, ho, rfl, rfl⟩
-    cases o with
-    | ok b' t => obtain ⟨rfl, rfl⟩ := hp; exact ho'
-    | err e t => exact hp.elim
-
-theorem wpA_covers {h₁ h₂ : Handler E σ ε} (hc : Covers h₁ h₂) (x : Prog E σ ε α)
-    (Q : α → σ → Prop) (s : σ) :
-    (handle h₂ x).wpA Q (fun _ _ => False) s → (handle h₁ x).wpA Q (fun _ _ => False) s := by
-  rintro ⟨o, ho, hp⟩
-  cases o with
-  | err e t => exact hp.elim
-  | ok a t =>
-    obtain ⟨tr, htr⟩ := (run_handle h₂ x s _).1 ho
-    exact ⟨_, (run_handle h₁ x s _).2 ⟨tr, runL_ok_covers hc htr trivial⟩, hp⟩
-
 /-! ## Simulation across state types -/
 
 section Sim
@@ -504,6 +453,61 @@ theorem hsim_inv {h₁ h₂ : Handler E σ ε} {I : σ → Prop}
     HSim (fun a b => a = b ∧ I a) h₁ h₂ := by
   rintro β c s₁ s₂ b s₁' ⟨rfl, hI⟩ ho
   exact ⟨s₁', (hw β c _ _ _ hI ho).1, rfl, (hw β c _ _ _ hI ho).2⟩
+
+/-! ## Coverage: the angelic obligation -/
+
+/-- `h₁` keeps every good outcome of `h₂`. -/
+def Covers (h₁ h₂ : Handler E σ ε) : Prop :=
+  ∀ (β : Type) (c : E β) (s : σ) (b : β) (s' : σ),
+    (h₂ β c).Run s (.ok b s') → (h₁ β c).Run s (.ok b s')
+
+/-- Coverage is simulation through equality, read the other way: `Within h₁ h₂` gives
+`HSim Eq h₁ h₂`, and `Covers h₁ h₂` is `HSim Eq h₂ h₁`. -/
+theorem covers_iff_hsim (h₁ h₂ : Handler E σ ε) : Covers h₁ h₂ ↔ HSim Eq h₂ h₁ :=
+  ⟨fun hc β c s₁ _ b s₁' hR ho => hR ▸ ⟨s₁', hc β c s₁ b s₁' ho, rfl⟩,
+   fun hh β c s b s' ho => by
+     obtain ⟨s₂', ho', rfl⟩ := hh β c s s b s' rfl ho
+     exact ho'⟩
+
+/-- **Coverage transfers good runs**, so the handled transition relation, enabledness and
+deadlock freedom. -/
+theorem runL_ok_covers {h₁ h₂ : Handler E σ ε} (hc : Covers h₁ h₂) {x : Prog E σ ε α} {s : σ}
+    {tr : List (Event E)} {o : Out σ ε α} (hr : RunL h₂ x s tr o) (hok : o.IsOk) :
+    RunL h₁ x s tr o := by
+  obtain ⟨o₂, ho₂, he, hs⟩ := runL_sim ((covers_iff_hsim h₁ h₂).1 hc) hr hok x s (psim_refl x) rfl
+  have : o = o₂ := by cases o <;> cases o₂ <;> cases he <;> cases hs <;> rfl
+  exact this ▸ ho₂
+
+theorem toTransition_covers {h₁ h₂ : Handler E σ ε} (hc : Covers h₁ h₂) (x : Prog E σ ε α)
+    {s s' : σ} : (handle h₂ x).toTransition s s' → (handle h₁ x).toTransition s s' := by
+  rintro ⟨a, ha⟩
+  obtain ⟨tr, htr⟩ := (run_handle h₂ x s _).1 ha
+  exact ⟨a, (run_handle h₁ x s _).2 ⟨tr, runL_ok_covers hc htr trivial⟩⟩
+
+/-- **`Covers` is the angelic obligation**: what `h₂` can reach, `h₁` can. -/
+theorem covers_iff_wpA (h₁ h₂ : Handler E σ ε) :
+    Covers h₁ h₂ ↔ ∀ (β : Type) (c : E β) (Q : β → σ → Prop) (s : σ),
+      (h₂ β c).wpA Q (fun _ _ => False) s → (h₁ β c).wpA Q (fun _ _ => False) s := by
+  constructor
+  · rintro hc β c Q s ⟨o, ho, hp⟩
+    cases o with
+    | ok b s' => exact ⟨.ok b s', hc β c s b s' ho, hp⟩
+    | err e s' => exact hp.elim
+  · intro hw β c s b s' ho
+    obtain ⟨o, ho', hp⟩ := hw β c (fun b' t => b' = b ∧ t = s') s ⟨_, ho, rfl, rfl⟩
+    cases o with
+    | ok b' t => obtain ⟨rfl, rfl⟩ := hp; exact ho'
+    | err e t => exact hp.elim
+
+theorem wpA_covers {h₁ h₂ : Handler E σ ε} (hc : Covers h₁ h₂) (x : Prog E σ ε α)
+    (Q : α → σ → Prop) (s : σ) :
+    (handle h₂ x).wpA Q (fun _ _ => False) s → (handle h₁ x).wpA Q (fun _ _ => False) s := by
+  rintro ⟨o, ho, hp⟩
+  cases o with
+  | err e t => exact hp.elim
+  | ok a t =>
+    obtain ⟨tr, htr⟩ := (run_handle h₂ x s _).1 ho
+    exact ⟨_, (run_handle h₁ x s _).2 ⟨tr, runL_ok_covers hc htr trivial⟩, hp⟩
 
 /-! ## Logged behaviours of a labelled system -/
 
