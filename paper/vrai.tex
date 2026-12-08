@@ -192,7 +192,7 @@ Three semantic decisions underlie the readings: failing, blocking and diverging 
   \item \textbf{Substitution and conservativity (Section~\ref{sec:subst}).} Simulation between handlers carries finite logged runs (\leanid{steps\ub sim}). The behaviour-level theorem with fairness, and conservativity over \ttla{}, are stated and are being proved.
   \item \textbf{The bridge (Section~\ref{sec:temporal}).} Programs become relations by a proved bridge into \ttla{}'s behaviours, $\Box$, $\WF$ and $\SF$, which are imported and not copied.
   \item \textbf{Relating \ttla{}, Veil and Velvet (Section~\ref{sec:embed}).} \ttla{}'s actions embed exactly; Veil's \texttt{VeilM} embeds exactly under its four readings; Velvet's demonic programs embed soundly, and exactly for partial correctness or loop-free programs. Table~\ref{tab:boundary} states each boundary with its theorem.
-  \item \textbf{A lawful monad (Section~\ref{sec:lawful}).} Equivalence of programs is a congruence and is exactly what the divergence-parametric preconditions observe; the quotient is a \texttt{LawfulMonad} with the loop equation and instances for both of Lean's weakest-precondition frameworks (Theorem~\ref{thm:lawful}).
+  \item \textbf{A lawful monad (Section~\ref{sec:lawful}).} Equivalence of programs is a congruence and is exactly what the divergence-parametric preconditions observe; the quotient is a \texttt{LawfulMonad} with the loop equation and instances for both of Lean's weakest-precondition frameworks.
 \end{itemize}
 
 \paragraph{Certifiable verdicts.}
@@ -565,75 +565,21 @@ Lentil $\WF$, $\SF$ & \ttla{}'s on non-stuttering steps (\leanid{weak\ub fairnes
 \end{tabularx}
 \end{table}
 
-\subsection{\ttla{}: exact}
-
-$\kw{ofAction}\;\mathit{envOf}\;a : \Act\;\mathit{Val}\;\mathit{Unit}\;\mathit{Unit}$ reads the state, builds the environment, and maps \ttla{}'s \texttt{ret}, \texttt{let}, \texttt{require}, \texttt{any} and \texttt{one\_of} to a write of the next state, a let, a guard, a binary choice per branch, and a list choice over the canonically sorted domain. Every evaluation error is \texttt{fail ()}.
-
-\begin{theorem}[\ttla{} embeds exactly]
+\paragraph{\ttla{}: exact.}
 \label{thm:ttla}
-For every action $a$ and state $s$:
-\begin{enumerate}[leftmargin=1.5em,itemsep=1pt,topsep=2pt]
-  \item $\toT\;(\kw{ofAction}\;\mathit{envOf}\;a)\;s\;s' \iff s' \in (\kw{evalAction}\;(\mathit{envOf}\;s)\;a).1$ (\leanid{toTransition\ub ofAction});
-  \item $\kw{Errs}\;(\kw{ofAction}\;\mathit{envOf}\;a)\;s \iff (\kw{evalAction}\;(\mathit{envOf}\;s)\;a).2 = \mathsf{true}$ (\leanid{errs\ub ofAction});
-  \item the image halts and chooses only from lists (\leanid{halts\ub ofAction}, \leanid{listed\ub ofAction}), so Theorem~\ref{thm:eval}(3) applies;
-  \item under \ttla{}'s action typing, environment typing and $\mathsf{wd}_{\mathrm{act}}$, the relation is \ttla{}'s denotation $\kw{semAction}$ and no error is reachable (\leanid{toTransition\ub ofAction\ub sem}).
-\end{enumerate}
-\end{theorem}
+$\kw{ofAction}\;\mathit{envOf}\;a$ maps \ttla{}'s \texttt{ret}, \texttt{let}, \texttt{require}, \texttt{any} and \texttt{one\_of} to a write of the next state, a let, a guard, a binary choice and a list choice over the canonically sorted domain, and every evaluation error to \texttt{fail ()}. Its transitions are $\kw{evalAction}$'s successors and its errors are $\kw{evalAction}$'s error flag (\leanid{toTransition\ub ofAction}, \leanid{errs\ub ofAction}); the image halts and is listed (\leanid{halts\ub ofAction}, \leanid{listed\ub ofAction}); and under \ttla{}'s typing and $\mathsf{wd}_{\mathrm{act}}$ the relation is \ttla{}'s denotation with no reachable error (\leanid{toTransition\ub ofAction\ub sem}). The containment is strict: $\Act$ also has divergent programs and predicate choices.
 
-The containment is strict: $\Act$ also has programs that diverge and programs that choose from a predicate, neither of which is the image of a \ttla{} action.
-
-\subsection{Velvet: sound, and exact under a condition}
-
-Velvet's programs are $\kw{NonDetT}\;\kw{demonic}\;(\kw{StateT}\;\sigma\;\kw{Option})\;\alpha$ and its $\wpop$ takes an exception postcondition $E : \mathsf{Prop}$. The image $\kw{ofVelvet}$ maps a base \texttt{none} and an empty pick to \texttt{fail ()} and a loop to a loop. Velvet's $\wpop$ of a loop is a rule, not a fixpoint: an invariant, and either $E$ or an $\mathbb{N}$-valued measure on the loop variable alone.
-
-\begin{theorem}[Velvet]
+\paragraph{Velvet: sound, exact for partial correctness or loop-free programs.}
 \label{thm:velvet}
-\begin{enumerate}[leftmargin=1.5em,itemsep=1pt,topsep=2pt]
-  \item Soundness, for every $E$: $\kw{Velvet.wp}\;E\;x\;Q\;s \Rightarrow \kw{wp}^{E}\;(\kw{ofVelvet}\;x)\;Q\;(\lambda\_\,\_.\;E)\;s$ (\leanid{wp\ub sound}).
-  \item Exactness when $E$ holds or $x$ is loop-free: the two sides are equal (\leanid{wp\ub iff}).
-  \item At $E = \bot$ with loops the converse fails, for two independent reasons. The measure cannot read the state: \texttt{while state != 0 do state := state - 1} with loop variable \texttt{Unit} halts from every state and Velvet's rule fails from state~1 (\leanid{wp\ub false\ub incomplete\ub state}). The measure is in $\mathbb{N}$: a loop whose first round picks any $n$ and then counts down halts on every run, and Velvet's rule needs $n \le \mu(\kw{some}\,n) < \mu(\kw{none})$ for all $n$ (\leanid{wp\ub false\ub incomplete}).
-  \item Both naive alternatives are wrong: leaving an empty pick as a miracle makes $\wpop$ hold of \texttt{assume False} where Velvet's does not (\leanid{naive\ub false\ub assume}), and dropping the termination conjunct makes $\wpop$ hold of \texttt{while true do skip} (\leanid{naive\ub false\ub spin}).
-\end{enumerate}
-\end{theorem}
+Velvet's demonic $\wpop$ with exception postcondition $E$ implies $\kw{wp}^{E}$ of the image at every $E$ (\leanid{wp\ub sound}), with equality when $E$ holds or the program is loop-free (\leanid{wp\ub iff}). At $E = \bot$ with loops the converse fails for two independent reasons, both in Velvet's loop rule rather than its semantics: its measure cannot read the state (\leanid{wp\ub false\ub incomplete\ub state}) and is $\mathbb{N}$-valued (\leanid{wp\ub false\ub incomplete}). This is textbook incompleteness of a state-blind natural-number variant rule; we state it because it locates exactly where the two semantics part.
 
-So Velvet's demonic $\wpop$ is the step layer's for partial correctness and for loop-free programs, and only implies it for total correctness of loops. The gap is Velvet's loop rule, not its semantics.
-
-\subsection{Veil: exact}
-
-Veil's actions are \texttt{VeilM}: $\kw{NonDetT}\;(\kw{ReaderT}\;\rho\;(\kw{ExceptT}\;\kw{Int}\;(\kw{StateT}\;\sigma\;\kw{DivM})))\;\alpha$, with Loom's demonic and angelic $\wpop$ parameterized by an exception handler $hd$ and a divergence postcondition $D$. The image maps an exception to \texttt{err e s'} in the state the computation left, \texttt{DivM.div} to divergence, and leaves an empty choice a miracle.
-
-\begin{theorem}[Veil embeds exactly]
+\paragraph{Veil: exact.}
 \label{thm:veil}
-For every $hd$ and $D$: $\kw{Veil.wpD}\;hd\;D\;x\;Q\;r\;s \iff \wpD\;(\kw{ofVeil}\;r\;x)\;Q\;hd\;s$ (\leanid{Veil.wpD\ub iff}); Veil's angelic total reading \texttt{AngelFail} is $\wpA$ (\leanid{wpAng\ub iff}); \texttt{VeilM.toTransition}, \texttt{VeilM.enabled} and Veil's derived transition are $\toT$ and enabledness of the image (\leanid{toTransition\ub iff}, \leanid{enabled\ub iff}, \leanid{toTransitionDerived\ub iff}); and \texttt{VeilExecM.operational} is $\Run$ on the image (\leanid{operational\ub iff}).
-\end{theorem}
+For every exception handler $hd$ and divergence postcondition $D$, Loom's demonic precondition on \texttt{VeilM} is $\wpD$ of the image (\leanid{Veil.wpD\ub iff}); \texttt{AngelFail} is $\wpA$ (\leanid{wpAng\ub iff}); and Veil's transition, enabledness and operational readings are the image's (\leanid{toTransition\ub iff}, \leanid{enabled\ub iff}, \leanid{operational\ub iff}). No rollback condition is needed, because no reading observes the state of an exception. Veil's specifications admit no stutter; they are strictly included in TLA's (\leanid{veil\ub spec\ub le}, \leanid{spec\ub not\ub le\ub veil\ub closure}), and adding a \texttt{skip} action, whose relation in the step layer is $[a]_{\mathrm{id}}$ (\leanid{Act.toTransition\ub orSkip}), gives a Veil specification TLA's semantics. Lentil's fairness of $\langle a\rangle_v$ is \ttla{}'s $\WF_v(a)$ (\leanid{wf\ub iff}).
 
-So Veil's \texttt{DemonSucc}, \texttt{DemonFail} and \texttt{IgnoreEx} are $\wlp$, its demonic total reading is $\wpop$, and no rollback condition is needed, because no reading observes the state of an exception.
-
-\paragraph{Temporal readings.}
-With $\langle a\rangle_v \triangleq a \wedge v' \neq v$, Lentil's own \texttt{weak\_fairness} of $\langle a\rangle_v$ is \ttla{}'s $\WF_v(a)$ (\leanid{wf\ub iff}, \leanid{sf\ub iff}). A Veil specification, which admits no stutter, is strictly included in the stutter-invariant $\ulcorner\mathit{init}\urcorner \wedge \Box[\mathit{next}]_{\mathrm{id}}$ (\leanid{veil\ub spec\ub le}, \leanid{spec\ub stutter}); in the step layer ``$a$ or \texttt{pure ()}'' has relation $[a]_{\mathrm{id}}$ (\leanid{Act.toTransition\ub orSkip}), so a Veil specification gets TLA's semantics by adding a \texttt{skip} action. Veil's executions are behaviours, so safety transfers (\leanid{Spec.inv\ub rule\ub exec}).
-
-% ============================================================================
-\section{A Lawful Monad}
-\label{sec:lawful}
-
-$\Act$ is syntax: $\kw{bind}\;(\kw{pure}\;a)\;f$ and $f\,a$ are different terms, so no monad law holds as an equation, and Lean's verification-condition generators, which assume a lawful monad, do not apply. The fix is the expected one, and its content is which equivalence to take.
-
-\begin{definition}[Equivalence]
-$x \approx y$ ($\kw{Act.Equiv}$) when $x$ and $y$ have the same $\Run$ from every state and the same $\Halts$.
-\end{definition}
-
-\begin{theorem}[Lawful quotient]
-\label{thm:lawful}
-\begin{enumerate}[leftmargin=1.5em,itemsep=1pt,topsep=2pt]
-  \item $\approx$ is a congruence for bind and loop (\leanid{Equiv.bind}, \leanid{Equiv.loop}).
-  \item $\approx$ is exactly extensionality of the divergence-parametric preconditions: $x \approx y$ iff $\wpD\;x\;Q\;E\;s \iff \wpD\;y\;Q\;E\;s$ for all $D$, $Q$, $E$, $s$ (\leanid{Act.equiv\ub iff\ub wpD}).
-  \item Total correctness alone does not determine it: there are $p \neq q$ in the quotient with $\wpop\;p\;Q\;E\;s \iff \wpop\;q\;Q\;E\;s$ for all $Q$, $E$, $s$ (\leanid{Sem.wp\ub not\ub injective}). The witnesses are a choice between diverging and returning $0$, and divergence.
-  \item The quotient $\kw{Sem} = \Act/{\approx}$ is a \texttt{LawfulMonad}, and the loop's unfolding $\kw{loop}\;k\;a = k\,a \mathbin{>\!\!>\!\!=} \kw{again}\;k$ holds as an equation (\leanid{Sem.loop\ub unfold}); equality in $\kw{Sem}$ is $\wpD$-extensionality (\leanid{Sem.ext\ub wpD}).
-  \item $\kw{Sem}$ has a \texttt{Std.Do.WPMonad} instance reading $\wpop$, in which a Hoare triple is $P\,s \Rightarrow \wpop\;x\;Q\;E\;s$ (\leanid{Sem.triple\ub iff}); a synonym $\kw{Partial}$ with the instance reading $\wlp$; and a \texttt{Std.WP} instance with the same reading (\leanid{stdWP\ub wp\ub iff}).
-\end{enumerate}
-\end{theorem}
-
-Items~2 and~3 say the equivalence is neither too fine nor recoverable from the reading a standard framework exposes: the \texttt{Std.Do} and \texttt{Std.WP} instances read $\wpop$ and so see less than equality in $\kw{Sem}$. Three caveats bound the result. Bind and loop on the quotient take functions into $\kw{Sem}$ and choose representatives, so they are noncomputable; \leanid{mk\ub bind} and \leanid{mk\ub loop} show the choice is invisible. The evaluator does not descend to the quotient, because a choice over a predicate and over a list with the same members are equivalent and $\kw{eval}$ tells them apart; evaluation, and hence trace validation and translation validation, stay on $\Act$. And the standard library's verification-condition generators stop at loops, which are discharged with the invariant and variant rules lifted to the quotient (\leanid{Sem.wlp\ub loop\ub inv}, \leanid{Sem.wpD\ub loop\ub var}).
+\paragraph{Lawful quotient.}
+\label{sec:lawful}\label{thm:lawful}
+$\Act$ is syntax, so no monad law holds as an equation. Same-$\Run$-same-$\Halts$ equivalence is a congruence for bind and loop (\leanid{Equiv.bind}, \leanid{Equiv.loop}) and is exactly $\wpD$-extensionality over all $D$ (\leanid{Act.equiv\ub iff\ub wpD}), while total $\wpop$ alone does not determine it (\leanid{Sem.wp\ub not\ub injective}). The quotient $\kw{Sem}$ is a lawful monad with the loop's unfolding as an equation (\leanid{Sem.loop\ub unfold}) and carries \texttt{Std.Do} and \texttt{Std.WP} instances reading $\wpop$ (\leanid{Sem.triple\ub iff}, \leanid{stdWP\ub wp\ub iff}), so Lean's verification-condition generators apply to \vrai{} actions up to loops, which use the lifted invariant and variant rules (\leanid{Sem.wlp\ub loop\ub inv}). Quotient bind and loop are noncomputable, and the evaluator stays on $\Act$, since it tells apart a predicate choice from a list choice with the same members.
 
 % ============================================================================
 \section{Implementation in Spock}
@@ -734,10 +680,10 @@ Thm.~\ref{thm:succ} & \leanid{Effects} & \leanid{run\ub handle}, \leanid{toTrans
 Thm.~\ref{thm:effects} & \leanid{Effects}, \leanid{EffectLift} & \leanid{soundness}, \leanid{refines\ub specOf\ub iff}, \leanid{stuck\ub refines}, \leanid{covers\ub iff\ub wpA}; frame: \leanid{psim\ub world}, \leanid{hsim\ub sum} \\
 Thm.~\ref{thm:validator} & \leanid{EffectReplay} & \leanid{verdict\ub exact}, \leanid{checkLines\ub sound}, \leanid{checkLines\ub complete}, \leanid{steps\ub reach} \\
 Thm.~\ref{thm:driver} & \leanid{EffectReplay}, \leanid{Examples/NetEffect} & \leanid{steps\ub sim}, \leanid{verdict\ub accepts}, \leanid{driver\ub accepted}, \leanid{bag\ub driver}, \leanid{bag\ub driver\ub accepted} \\
-Thm.~\ref{thm:ttla} & \leanid{Composed/TypedTLA} & \leanid{toTransition\ub ofAction}, \leanid{errs\ub ofAction}, \leanid{halts\ub ofAction}, \leanid{listed\ub ofAction}, \leanid{toTransition\ub ofAction\ub sem} \\
-Thm.~\ref{thm:velvet} & \leanid{Composed/Velvet} & \leanid{wp\ub sound}, \leanid{wp\ub iff}, \leanid{wp\ub false\ub incomplete\ub state}, \leanid{wp\ub false\ub incomplete}, \leanid{loop\ub var\ub incomplete} \\
-Thm.~\ref{thm:veil} & \leanid{Composed/Veil} & \leanid{wpD\ub iff}, \leanid{wpAng\ub iff}, \leanid{toTransition\ub iff}, \leanid{operational\ub iff} \\
-Thm.~\ref{thm:lawful} & \leanid{Lawful}, \leanid{SemWP} & \leanid{Equiv.bind}, \leanid{Equiv.loop}, \leanid{Act.equiv\ub iff\ub wpD}, \leanid{Sem.wp\ub not\ub injective}, \leanid{Sem.loop\ub unfold}, \leanid{Sem.triple\ub iff}, \leanid{stdWP\ub wp\ub iff} \\
+\S\ref{sec:embed} (Typed TLA) & \leanid{Composed/TypedTLA} & \leanid{toTransition\ub ofAction}, \leanid{errs\ub ofAction}, \leanid{halts\ub ofAction}, \leanid{listed\ub ofAction}, \leanid{toTransition\ub ofAction\ub sem} \\
+\S\ref{sec:embed} (Velvet) & \leanid{Composed/Velvet} & \leanid{wp\ub sound}, \leanid{wp\ub iff}, \leanid{wp\ub false\ub incomplete\ub state}, \leanid{wp\ub false\ub incomplete}, \leanid{loop\ub var\ub incomplete} \\
+\S\ref{sec:embed} (Veil) & \leanid{Composed/Veil} & \leanid{wpD\ub iff}, \leanid{wpAng\ub iff}, \leanid{toTransition\ub iff}, \leanid{operational\ub iff} \\
+\S\ref{sec:embed} (lawful quotient) & \leanid{Lawful}, \leanid{SemWP} & \leanid{Equiv.bind}, \leanid{Equiv.loop}, \leanid{Act.equiv\ub iff\ub wpD}, \leanid{Sem.wp\ub not\ub injective}, \leanid{Sem.loop\ub unfold}, \leanid{Sem.triple\ub iff}, \leanid{stdWP\ub wp\ub iff} \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -753,13 +699,16 @@ We take TLA~\cite{lamport1994tla,lamport2002specifying} through \ttla{}~\cite{os
 Handlers~\cite{plotkin2009handlers} and row-typed effects~\cite{leijen2017koka} motivate the surface. We adopt no \texttt{resume}, deep or shallow handlers, or effect polymorphism, since each adds something the checker must enumerate. Operations are generic effects~\cite{plotkin2003generic} in a calculus that already has choice, so no continuation is captured.
 
 \paragraph{Contracts as predicate transformers (folklore we use).}
-That a program is the strongest specification it satisfies, and that refinement of such specifications is inclusion of outcomes, is the refinement calculus~\cite{dijkstra1976discipline,morgan1988specification,back1998refinement}. \leanid{wlp\ub specOf} and \leanid{refines\ub specOf\ub iff} are that fact for handlers; the contribution is that the same object is also what the checker enumerates and the validator replays. Velvet~\cite{velvet} has per-operation specifications with one soundness obligation, in the demonic direction; we add the angelic one.
+That a program is the strongest specification it satisfies, and that refinement of such specifications is inclusion of outcomes, is the refinement calculus~\cite{dijkstra1976discipline,morgan1988specification,back1998refinement}. \leanid{wlp\ub specOf} and \leanid{refines\ub specOf\ub iff} are that fact for handlers; the contribution is that the same object is also what the checker enumerates and the validator replays. Velvet~\cite{velvet} has per-operation specifications with one soundness obligation, in the demonic direction; we add the angelic one. \citet{swierstra2019predicate} give free-monad effects a predicate-transformer semantics with handler refinement, and Dijkstra monads for all~\cite{maillard2019dijkstra} derive specification monads from effect observations; our handlers are interpreted into a step language whose outcomes a model checker enumerates, which neither targets.
 
 \paragraph{Coverage as may and must (folklore we use).}
 $\kw{Within}$ bounds what a handler may do and $\kw{Covers}$ says what it must be able to do: the may/must pair of modal transition systems~\cite{larsen1988modal}. \leanid{live\ub within\ub not\ub enough} is the usual observation that may-inclusion does not preserve liveness.
 
 \paragraph{The driver theorem as forward simulation (folklore we use).}
-Forward simulation implies trace inclusion~\cite{lynch1995forward}; Theorem~\ref{thm:driver} is that theorem with logs of operation results as traces and an exact validator. Trace validation against \tla{} specifications~\cite{cirstea2024trace} checks a log of states or actions against the model; \ttla{} proves its frontier calculus sound and complete. We move the boundary to the effect, which puts the obligation on the component under test, and state which implementations can never produce a rejected log. Conformance testing in the \emph{ioco} tradition~\cite{tretmans2008ioco} relates implementation and specification by traces; ours is a simulation on handler outcomes whose consequence for the validator is proved.
+Forward simulation implies trace inclusion~\cite{lynch1995forward}; Theorem~\ref{thm:driver} is that theorem with logs of operation results as traces and an exact validator. Trace validation against \tla{} specifications~\cite{cirstea2024trace}, used at scale on CCF~\cite{howard2025ccf}, checks a log of states or actions against the model; \ttla{} proves its frontier calculus sound and complete. We move the boundary to the effect, which puts the obligation on the component under test, and state which implementations can never produce a rejected log. Conformance testing in the \emph{ioco} tradition~\cite{tretmans2008ioco} relates implementation and specification by traces; ours is a simulation on handler outcomes whose consequence for the validator is proved.
+
+\paragraph{Swappable environments and layers.}
+Verdi~\cite{wilcox2015verdi} verifies a system once against an idealized network semantics and transfers it to weaker ones by verified system transformers; certified abstraction layers~\cite{gu2015deep} make a layer's specification the interface its clients are proved against, with contextual refinement as the substitution theorem. Theorem~\ref{thm:subst} plays that role for handlers, at the level of TLA behaviours and with fairness, and the driver theorem replaces a proof about the implementation by a simulation tested through its logs.
 
 \paragraph{Monadic verification in Lean.}
 Loom~\cite{loom2026} derives multi-modal verifiers from monad-transformer algebras; Velvet~\cite{velvet} is a program verifier with a free-monad effect core; Veil~\cite{pirlea2025veil} verifies transition systems with Loom actions and Lentil's LTL~\cite{lentil}. Our step layer is one inductive meaning from which their readings are derived and to which their programs embed, with each boundary proved against a transcription.
@@ -767,7 +716,7 @@ Loom~\cite{loom2026} derives multi-modal verifiers from monad-transformer algebr
 \paragraph{Divergence and iteration.}
 Interaction trees~\cite{xia2020itrees} give \texttt{iter} coinductively; Dijkstra monads forever~\cite{silver2021dmf} give termination-sensitive specifications for them. We use inductive $\Run$ and $\Halts$ instead, because a model checker needs finite runs and a termination predicate, and because fuel-based termination is wrong under infinite choice.
 
-\placeholder{Related work to verify and extend: Quint, TLAPS, Ivy (already in the bibliography); Verus and Aeneas for Rust; Iris-Lean; VCVio's oracle-handler free monad; P and PObserve-style runtime checking; Jepsen-style history checking. Check every citation in \texttt{references.bib} marked ``verify''.}
+\placeholder{Still to add: Quint, TLAPS, Ivy (in the bibliography); VCVio's oracle-handler free monad; P and PObserve-style runtime checking; Jepsen-style history checking. Every citation marked ``verify'' in \texttt{references.bib} is checked against Crossref by \texttt{tools/check\_bib.py} in CI; resolve its report before release.}
 
 % ============================================================================
 \section{Conclusion}

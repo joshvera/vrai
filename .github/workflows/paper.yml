@@ -11,6 +11,9 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
+      - name: check "verify" citations against Crossref (report only)
+        continue-on-error: true
+        run: python3 -I paper/tools/check_bib.py paper/references.bib
       - uses: xu-cheng/latex-action@v3
         with:
           working_directory: paper
