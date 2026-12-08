@@ -4,10 +4,10 @@ import Composed.EffectKeyed
 /-!
 # Abort lines
 
-A `Line` is an action that ran to a good end. An action that performed an operation and did not
-complete fits no line. An **abort line** records it: the action, the operations that returned
-before it stopped, a reason, and the operation that was attempted and did not return, if there
-was one. It is the last entry of a log.
+A `Line` is an action that ran to a good end. An action that did not complete fits no line. An
+**abort line** records it: the action, the operations that returned before it stopped, a
+reason, and the operation that was attempted and did not return, if there was one. It is the
+last entry of a log.
 
 * Reasons (`Reason`). Only `harness` can be accepted. `notEnabled` and `workload` are reports of
   an error: the validator never accepts them, and says whether the error is the model's.
@@ -15,31 +15,45 @@ was one. It is the last entry of a log.
   `stop` allows and return `none`, or run to its end and return `some a`. `stopP stop x` keeps
   only the runs that were stopped.
 * `ErrL` is a failed logged run with the place it failed: at an operation, named (`Site.op`),
-  or in a step-layer part (`Site.part`). `errL_sim`: under a simulating driver, a run that
-  failed at an operation is, in the model, a run with the same log stopped at that operation;
-  a run that failed in a step-layer part is a failure of the model with the same log and error.
-  No hypothesis says that the driver's operations do not fail.
-* `Aborts`: when an abort line is accepted. Reason `harness`, at least one operation, and
-  either the model can perform the logged operations and arrive at the attempted operation
-  (`StopsAt`), or, with no attempted operation, it can perform them and end well.
+  or in a step-layer part (`Site.part`); there is no third place (`errL_iff`). `errL_sim`,
+  `errL_sim_at`: under a simulating driver, a run that failed at an operation is, in the model,
+  a run with the same log stopped at that operation; a run that failed in a step-layer part is
+  a failure of the model with the same log and error. No hypothesis says that the driver's
+  operations do not fail.
+* `Aborts`: when an abort line is accepted. Reason `harness`, and either the model can perform
+  the logged operations and arrive at the attempted operation (`StopsAt`), or, with no
+  attempted operation and at least one logged, it can perform them and end well. With an
+  attempted operation and none logged it is the entry for a first operation that failed and
+  may have changed the implementation; with neither it says nothing and is not accepted.
 * `Fault`: when an entry reports an error of the model. `workload`: the model has a failing run
   with the logged operations (`ModelErr`); a legal model has none, so this is the checker's to
   report, like a violation of the commit rule. `notEnabled`: the model blocks at the attempted
-  operation after an operation (`Blocks`), which is the commit rule. `harness`: the model fails
-  with the logged operations, at least one.
+  operation after an operation (`Blocks`), which is the commit rule. `harness`: after an
+  operation, the model fails with the logged operations or blocks at the attempted one; the
+  line may be accepted all the same (`AEnd.reportsFault`).
 * `AStep` reads a log of lines and abort lines over `AState`: a state, or one of the two ways a
   log ends (`aborted`, `fault`). `abort_ends`: no entry is accepted after an abort line.
 * `acheck` is the validator, with a `Closer` for hidden steps between entries. Its answer is
   exact (`acheck_exact`, `acheck_exact_gap`; `acheck_exact_in` with hidden steps inside
-  actions). `acheck_only_harness`: an accepted abort line has reason `harness`, at least one
-  operation, and nothing after it.
-* The driver theorem for aborted logs, from the driver's failed run: `acheck_harness` (failed
-  at an operation: accepted), `acheck_at_end` (ran to its end: accepted), `acheck_fault` (failed
-  in a step-layer part: reported as an error of the model), and with enough fuel
-  `adriver_accepted`, `adriver_fault_found`.
+  actions). `acheck_only_harness`: an accepted abort line has reason `harness`, an attempted
+  operation or at least one logged, and nothing after it.
+* **The driver's obligation for `NotEnabled`** (`NESim`): an operation of the driver returns an
+  error that `ne` marks as `NotEnabled` only where the model's operation has no outcome from
+  every related state. Under it a `NotEnabled` after an operation is an error of the model
+  (`blocks_ne_sim`, `acheck_notEnabled`). Without it the verdict depends on the word the harness
+  writes (`label_dependence` in `NetEffect.lean`).
+* The driver theorem for aborted logs, from the driver's run: `acheck_harness` (failed at an
+  operation: accepted), `acheck_cancel` (stopped before an operation: accepted), `acheck_at_end`
+  (ran to its end: accepted), `acheck_fault` (failed in a step-layer part: an error of the
+  model), `acheck_notEnabled`, and `acheck_conforming`: whatever failed, the entry a conforming
+  driver writes is never rejected. Each has a form `_in` with hidden steps inside the driver's
+  actions, the aborted one included. With enough fuel: `adriver_accepted`,
+  `adriver_fault_found`, and `adriverIn_accepted`, `adriverIn_fault_found` with hidden steps.
 * `rollback_related`: a run that failed with an empty log, at an operation that kept the
   driver's state related to the model's, leaves the driver related to the model's state before
   the action once the workload's own state is restored. No line is written and the log goes on.
+  With hidden steps before operations the relation holds after a gap of the model
+  (`rollback_related_gap`, `rollback_related_hid`).
 * `abort_related`: the condition under which a log could resume after an abort; the format does
   not resume, because the model's state is then one in the middle of an action.
 -/
@@ -290,23 +304,28 @@ theorem psim_cut {R : σ₁ → σ₂ → Prop} (stop : (β : Type) → E β →
 variable {A : Type} [DecidableEq A]
 
 /-- What a failed run of the driver is in the model, by where it failed. At an operation named
-`a`: a run with the same log that stops at an operation named `a`, in a state `F` relates the
-driver's to. In a step-layer part: a failure with the same log and error, in a related state. -/
-def FailsLike (N : OpName E A) (R F : σ₁ → σ₂ → Prop) (h₂ : Handler E σ₂ ε)
-    (x₂ : Prog E σ₂ ε α) (s₂ : σ₂) (tr : List (Event E)) (e : ε) (s₁' : σ₁) : Site A → Prop
-  | .op a => ∃ t₂, RunL h₂ (cutP (N.is a) x₂) s₂ tr (.ok none t₂) ∧ F s₁' t₂
+`a`, with error `e`: a run with the same log that stops at an operation named `a`, in a state
+`F a e` relates the driver's to. In a step-layer part: a failure with the same log and error, in
+a related state. -/
+def FailsLike (N : OpName E A) (R : σ₁ → σ₂ → Prop) (F : A → ε → σ₁ → σ₂ → Prop)
+    (h₂ : Handler E σ₂ ε) (x₂ : Prog E σ₂ ε α) (s₂ : σ₂) (tr : List (Event E)) (e : ε)
+    (s₁' : σ₁) : Site A → Prop
+  | .op a => ∃ t₂, RunL h₂ (cutP (N.is a) x₂) s₂ tr (.ok none t₂) ∧ F a e s₁' t₂
   | .part => ∃ t₂, RunL h₂ x₂ s₂ tr (.err e t₂) ∧ R s₁' t₂
 
 /-- **A failed run of a simulating driver, in the model, from where it failed.** If the run
 failed at an operation, the model has a run with the same log that stops at that operation; if
 it failed in a step-layer part, the model's run fails there with the same error. The driver's
 failed operation needs no counterpart in the model, and nothing is assumed about which of the
-driver's operations can fail. `F` says what a failed operation of the driver keeps of the
-relation to the model's state before the operation (`hf`; nothing, in general). -/
-theorem errL_sim {R F : σ₁ → σ₂ → Prop} {h₁ : Handler E σ₁ ε} {h₂ : Handler E σ₂ ε}
-    (hh : HSim R h₁ h₂)
-    (hf : ∀ β (c : E β) s₁ s₂ e s₁', R s₁ s₂ → (h₁ β c).Run s₁ (.err e s₁') → F s₁' s₂)
-    (N : OpName E A) {α : Type} {x₁ : Prog E σ₁ ε α} {s₁ s₁' : σ₁} {tr : List (Event E)}
+driver's operations can fail. `F` says what a failed operation of the driver tells about the
+model's state before the operation, given the operation's name and the error (`hf`): nothing in
+general (`errL_sim`), that the state is still related (`abort_related`), or that the model's
+operation has no outcome there (`NESim`, `blocks_ne_sim`). -/
+theorem errL_sim_at {R : σ₁ → σ₂ → Prop} {F : A → ε → σ₁ → σ₂ → Prop} {h₁ : Handler E σ₁ ε}
+    {h₂ : Handler E σ₂ ε} (hh : HSim R h₁ h₂) (N : OpName E A)
+    (hf : ∀ β (c : E β) s₁ s₂ e s₁', R s₁ s₂ → (h₁ β c).Run s₁ (.err e s₁') →
+      F (N.nm c) e s₁' s₂)
+    {α : Type} {x₁ : Prog E σ₁ ε α} {s₁ s₁' : σ₁} {tr : List (Event E)}
     {st : Site A} {e : ε} (hr : ErrL N h₁ x₁ s₁ tr st e s₁') :
     ∀ (x₂ : Prog E σ₂ ε α) (s₂ : σ₂), PSim R x₁ x₂ → R s₁ s₂ →
       FailsLike N R F h₂ x₂ s₂ tr e s₁' st := by
@@ -366,6 +385,16 @@ theorem errL_sim {R F : σ₁ → σ₂ → Prop} {h₁ : Handler E σ₁ ε} {h
       | part =>
         obtain ⟨t, hc, hR''⟩ := this
         exact ⟨t, .loop hc, hR''⟩
+
+/-- `errL_sim_at` with a condition `F` that does not look at the operation or the error. -/
+theorem errL_sim {R F : σ₁ → σ₂ → Prop} {h₁ : Handler E σ₁ ε} {h₂ : Handler E σ₂ ε}
+    (hh : HSim R h₁ h₂)
+    (hf : ∀ β (c : E β) s₁ s₂ e s₁', R s₁ s₂ → (h₁ β c).Run s₁ (.err e s₁') → F s₁' s₂)
+    (N : OpName E A) {α : Type} {x₁ : Prog E σ₁ ε α} {s₁ s₁' : σ₁} {tr : List (Event E)}
+    {st : Site A} {e : ε} (hr : ErrL N h₁ x₁ s₁ tr st e s₁') :
+    ∀ (x₂ : Prog E σ₂ ε α) (s₂ : σ₂), PSim R x₁ x₂ → R s₁ s₂ →
+      FailsLike N R (fun _ _ => F) h₂ x₂ s₂ tr e s₁' st :=
+  errL_sim_at (F := fun _ _ => F) hh N hf hr
 
 /-- **Resumption, and its condition.** If a failed operation of the driver leaves its state
 related to the model's state before the operation (the failure is atomic up to `R`), the
@@ -440,27 +469,65 @@ theorem partsKeep_inWorld {ρ τ : Type} (P : τ → Prop) :
   | _, .bind x f => ⟨partsKeep_inWorld P x, fun a => partsKeep_inWorld P (f a)⟩
   | _, .loop k _ => fun a => partsKeep_inWorld P (k a)
 
-/-- **A failed first operation that changed nothing: the log goes on.** A run of an action in a
-world ended, well or not, with an empty log: no operation returned. If an operation of the
-driver that fails keeps its state related to the model's state (`hf`: `NotEnabled`, or a harness
-failure that changed nothing), then once the workload's own state is put back, the driver's
-world is related to the model's world before the action. So no line is written, and every
-driver theorem applies to the log that follows. The workload's state must be put back: the
-step-layer parts before the first operation may have written it. -/
+/-- **A failed first operation, up to a gap of the model.** A run of an action in a world
+ended, well or not, with an empty log: no operation returned. If an operation of the driver that
+fails leaves its state related to a state the model's gap `G₂` reaches (`hf`), then once the
+workload's own state is put back, the driver's world is related to the model's world before the
+action, after a gap. `G₂` is reflexive and transitive. The workload's state must be put back:
+the step-layer parts before the first operation may have written it. A run with no operation at
+all, which ended well before the harness wrote its line, is the case where `hf` is not used. -/
+theorem rollback_related_gap {ρ τ₁ τ₂ : Type} {R : τ₁ → τ₂ → Prop} {h₁ : Handler E τ₁ ε}
+    {G₂ : τ₂ → τ₂ → Prop} (hG : Pre G₂)
+    (hf : ∀ β (c : E β) t₁ t₂ e t₁', R t₁ t₂ → (h₁ β c).Run t₁ (.err e t₁') →
+      ∃ t₂', G₂ t₂ t₂' ∧ R t₁' t₂')
+    {x : Prog E ρ ε α} {w : ρ × τ₁} {v : ρ × τ₂} (hR : World R w v) {o : Out (ρ × τ₁) ε α}
+    (hr : RunL (Handler.at (Lens.snd ρ τ₁) h₁) (inWorld τ₁ x) w [] o) :
+    ∃ t₂, G₂ v.2 t₂ ∧ World R (w.1, o.state.2) (v.1, t₂) := by
+  have hI := runL_nil_keeps (I := fun w' : ρ × τ₁ => ∃ t₂, G₂ v.2 t₂ ∧ R w'.2 t₂) ?_ hr rfl
+    (partsKeep_inWorld (fun t => ∃ t₂, G₂ v.2 t₂ ∧ R t t₂) x) ⟨v.2, hG.refl _, hR.2⟩
+  · obtain ⟨t₂, hg, hR'⟩ := hI
+    exact ⟨t₂, hg, hR.1, hR'⟩
+  · rintro β c s e s' ⟨t₂, hg, hI⟩ ho
+    obtain ⟨o', ho', he⟩ := (Act.run_zoom (Lens.snd ρ τ₁) (h₁ β c) s _).1 ho
+    cases o' with
+    | ok _ _ => cases he
+    | err e' t' =>
+      cases he
+      obtain ⟨t₂', hg', hR'⟩ := hf β c _ _ _ _ hI ho'
+      exact ⟨t₂', hG.trans hg hg', hR'⟩
+
+/-- **A failed first operation that changed nothing: the log goes on.** With no hidden steps:
+if an operation of the driver that fails keeps its state related to the model's state (`hf`:
+`NotEnabled`, or a harness failure that changed nothing), then once the workload's own state is
+put back, the driver's world is related to the model's world before the action. So no line is
+written, and every driver theorem applies to the log that follows. -/
 theorem rollback_related {ρ τ₁ τ₂ : Type} {R : τ₁ → τ₂ → Prop} {h₁ : Handler E τ₁ ε}
     (hf : ∀ β (c : E β) t₁ t₂ e t₁', R t₁ t₂ → (h₁ β c).Run t₁ (.err e t₁') → R t₁' t₂)
     {x : Prog E ρ ε α} {w : ρ × τ₁} {v : ρ × τ₂} (hR : World R w v) {o : Out (ρ × τ₁) ε α}
     (hr : RunL (Handler.at (Lens.snd ρ τ₁) h₁) (inWorld τ₁ x) w [] o) :
     World R (w.1, o.state.2) v := by
-  refine ⟨hR.1, runL_nil_keeps (I := fun w' : ρ × τ₁ => R w'.2 v.2) ?_ hr rfl
-    (partsKeep_inWorld (fun t => R t v.2) x) hR.2⟩
-  intro β c s e s' hI ho
-  obtain ⟨o', ho', he⟩ := (Act.run_zoom (Lens.snd ρ τ₁) (h₁ β c) s _).1 ho
-  cases o' with
-  | ok _ _ => cases he
-  | err e' t' =>
-    cases he
-    exact hf β c _ _ _ _ hI ho'
+  obtain ⟨t₂, hg, h⟩ := rollback_related_gap Pre.eq
+    (fun β c t₁ t₂ e t₁' hR ho => ⟨t₂, rfl, hf β c t₁ t₂ e t₁' hR ho⟩) hR hr
+  subst hg
+  exact ⟨h.1, h.2⟩
+
+/-- **A failed first operation with hidden steps before it.** The driver's handler has the gap
+`G₁` before every operation, on the handler's state. A failed operation that itself changes
+nothing (`hf`) still leaves the driver one gap away (`rollback_needs_gap` in `NetEffect.lean`),
+so the driver's world is related to the model's world after a gap of the model. The log goes on
+because the model's gap is transitive: the gap before the next line absorbs this one
+(`HSteps.gap_trans`). For at most `k` hidden steps per gap it is not, and the failed attempt's
+hidden steps count against the gap before the next line. -/
+theorem rollback_related_hid {ρ τ₁ τ₂ : Type} {R : τ₁ → τ₂ → Prop} {h₁ : Handler E τ₁ ε}
+    {G₁ : τ₁ → τ₁ → Prop} {G₂ : τ₂ → τ₂ → Prop} (hP : Pre G₂) (hG : GapSim R G₁ G₂)
+    (hf : ∀ β (c : E β) t₁ t₂ e t₁', R t₁ t₂ → (h₁ β c).Run t₁ (.err e t₁') → R t₁' t₂)
+    {x : Prog E ρ ε α} {w : ρ × τ₁} {v : ρ × τ₂} (hR : World R w v) {o : Out (ρ × τ₁) ε α}
+    (hr : RunL (Handler.at (Lens.snd ρ τ₁) (Handler.hid G₁ h₁)) (inWorld τ₁ x) w [] o) :
+    ∃ t₂, G₂ v.2 t₂ ∧ World R (w.1, o.state.2) (v.1, t₂) :=
+  rollback_related_gap hP (fun β c t₁ t₂ e t₁' hR ho => by
+    obtain ⟨u, hg, ho⟩ := run_hid.1 ho
+    obtain ⟨u₂, hg₂, hR'⟩ := hG _ _ _ hR hg
+    exact ⟨u₂, hg₂, hf β c _ _ _ _ hR' ho⟩) hR hr
 
 /-! ## What an abort line means -/
 
@@ -468,11 +535,13 @@ variable {W : Type} [DecidableEq W] {Lab Ob : Type} [DecidableEq Ob] {A : Type} 
 
 /-- What an entry that is not a line reports. -/
 inductive Reason where
-  /-- The harness failed at an operation, or after the last one and before the line was
-  written. The only reason of an accepted abort line. -/
+  /-- The harness failed at an operation (any error of the driver that is not `NotEnabled`), was
+  stopped before one, or failed after the last one and before the line was written. The only
+  reason of an accepted abort line. -/
   | harness
-  /-- An operation after the first could not happen. Never accepted: an error of the model
-  (the commit rule) or of the driver. -/
+  /-- An operation after the first returned `NotEnabled`. Never accepted: an error of the model
+  (the commit rule), which is what it is from a driver that meets `NESim`, or else of the
+  driver. -/
   | notEnabled
   /-- The action failed in a step-layer part. Never accepted: an error of the model, or a
   failure the model does not have. -/
@@ -498,26 +567,32 @@ def Blocks (h : Handler E σ ε) (M : Matcher E W) (N : OpName E A) (acts : Lab 
   ∃ β c, N.dec a = some ⟨β, c⟩ ∧ ∃ tr t, ops = tr.map M.enc ∧
     RunL h (cutP (N.is a) (acts lab)) s tr (.ok none t) ∧ ∀ o, ¬ (h β c).Run t o
 
-/-- **When an abort line is accepted.** The reason is `harness`, at least one operation
-returned, and the model can perform the logged operations and then: arrive at the operation the
-harness failed at (`tried = some a`), or end well (`tried = none`: the harness failed after the
-last operation). With no operation the action did not happen, as far as the log says, and no
-line is written. -/
+/-- **When an abort line is accepted.** The reason is `harness`, and the model can perform the
+logged operations and then: arrive at the operation the harness failed at (`tried = some a`),
+or, after at least one operation, end well (`tried = none`: the harness failed after the last
+operation). With `tried = some a` and no operation the line says that the action's first
+operation failed and may have changed the implementation: the model must still arrive at `a`
+with no operation, so the action's own guards before it held. With no operation and no
+attempted operation the line says nothing, and is not accepted. -/
 def Aborts (h : Handler E σ ε) (M : Matcher E W) (N : OpName E A) (acts : Lab → Prog E σ ε α)
     (s : σ) (lab : Lab) : Reason → List W → Option A → Prop
-  | .harness, ops, some a => ops ≠ [] ∧ StopsAt h M N acts s lab a ops
+  | .harness, ops, some a => StopsAt h M N acts s lab a ops
   | .harness, ops, none =>
     ops ≠ [] ∧ ∃ tr r s', ops = tr.map M.enc ∧ RunL h (acts lab) s tr (.ok r s')
   | _, _, _ => False
 
 /-- **When an entry reports an error of the model.** `workload`: the model has a failing run
 with the logged operations. `notEnabled`: after at least one operation the model blocks at the
-attempted operation, against the commit rule. `harness`: the model fails with the logged
-operations, at least one. -/
+attempted operation, against the commit rule. `harness`: after at least one operation, the
+model fails with the logged operations, or blocks at the attempted operation. The last can hold
+of an accepted line: the harness failed at an operation at which the model, on some branch,
+could not have gone on. -/
 def Fault (h : Handler E σ ε) (M : Matcher E W) (N : OpName E A) (acts : Lab → Prog E σ ε α)
     (s : σ) (lab : Lab) : Reason → List W → Option A → Prop
   | .workload, ops, _ => ModelErr h M acts s lab ops
-  | .harness, ops, _ => ops ≠ [] ∧ ModelErr h M acts s lab ops
+  | .harness, ops, some a =>
+    ops ≠ [] ∧ (ModelErr h M acts s lab ops ∨ Blocks h M N acts s lab a ops)
+  | .harness, ops, none => ops ≠ [] ∧ ModelErr h M acts s lab ops
   | .notEnabled, ops, some a => ops ≠ [] ∧ Blocks h M N acts s lab a ops
   | .notEnabled, _, none => False
 
@@ -752,12 +827,16 @@ theorem hsteps_abort_iff {s : σ} {lines : List (Line Lab W Ob)} {lab : Lab} {r 
 
 end Ends
 
-/-- **Only a harness failure after an operation is an accepted abort line.** -/
+/-- **Only a harness failure is an accepted abort line**, and it names the operation it failed
+at or has at least one operation. -/
 theorem aborts_only_harness {h : Handler E σ ε} {M : Matcher E W} {N : OpName E A}
     {acts : Lab → Prog E σ ε α} {s : σ} {lab : Lab} {r : Reason} {ops : List W} {a : Option A}
-    (hab : Aborts h M N acts s lab r ops a) : r = .harness ∧ ops ≠ [] := by
+    (hab : Aborts h M N acts s lab r ops a) : r = .harness ∧ (a = none → ops ≠ []) := by
   cases r with
-  | harness => cases a <;> exact ⟨rfl, hab.1⟩
+  | harness =>
+    cases a with
+    | some a => exact ⟨rfl, fun h => by cases h⟩
+    | none => exact ⟨rfl, fun _ => hab.1⟩
   | notEnabled => exact hab.elim
   | workload => exact hab.elim
 
@@ -861,6 +940,33 @@ theorem listed_cut (stop : (β : Type) → E β → Bool) :
 theorem listed_stopP (stop : (β : Type) → E β → Bool) {x : Prog E σ ε α} (hl : Listed x) :
     Listed (stopP stop x) :=
   ⟨listed_cut stop x hl, fun _ => Act.listed_pick⟩
+
+/-- The interruptible action of a program that lists more lists more. -/
+theorem psub_cut (stop : (β : Type) → E β → Bool) {α : Type} {x x' : Prog E σ ε α}
+    (hs : PSub x x') : PSub (cutP stop x) (cutP stop x') := by
+  induction hs with
+  | act h => exact .bind (.act h) fun _ => PSub.refl _
+  | op c => exact PSub.refl _
+  | bind _ _ ihx ihf =>
+    refine .bind ihx fun r => ?_
+    cases r with
+    | none => exact PSub.refl _
+    | some a => exact ihf a
+  | loop _ a ih => exact .loop (fun a => .bind (ih a) fun _ => PSub.refl _) a
+
+theorem psub_stopP (stop : (β : Type) → E β → Bool) {x x' : Prog E σ ε α} (hs : PSub x x') :
+    PSub (stopP stop x) (stopP stop x') :=
+  .bind (psub_cut stop hs) fun _ => PSub.refl _
+
+/-- The failure check finds at least as much with more fuel, under handlers and a program that
+list more. -/
+theorem errFound_sub {h h' : Handler E σ ε} {M : Matcher E W}
+    (hh : ∀ β (c : E β), Act.Sub (h β c) (h' β c)) {x x' : Prog E σ ε α} (hx : PSub x x')
+    {n n' : Nat} (hn : n ≤ n') {s : σ} {w : List W} (hm : errFound n h M x s w = true) :
+    errFound n' h' M x' s w = true := by
+  obtain ⟨e, s', ho⟩ := errFound_iff.1 hm
+  exact errFound_iff.2
+    ⟨e, s', Act.eval_sub (replay_sub M hh hx) _ _ (Act.eval_mono hn _ _ _ ho)⟩
 
 /-! ## Checking a log of lines and abort lines -/
 
@@ -991,9 +1097,7 @@ else the answer, exactly (`abortOk_exact`). -/
 def abortOk (n : Nat) (h : Handler E σ ε) (M : Matcher E W) (N : OpName E A)
     (acts : Lab → Prog E σ ε α) (front : List σ) (lab : Lab) :
     Reason → List W → Option A → Option Bool
-  | .harness, ops, some a =>
-    if ops.isEmpty then some false
-    else runsOk n h M (stopP (N.is a) (acts lab)) front ops
+  | .harness, ops, some a => runsOk n h M (stopP (N.is a) (acts lab)) front ops
   | .harness, ops, none =>
     if ops.isEmpty then some false else runsOk n h M (acts lab) front ops
   | _, _, _ => some false
@@ -1013,14 +1117,10 @@ theorem abortOk_exact {front : List σ} {lab : Lab} {r : Reason} {ops : List W} 
     cases a with
     | some a =>
       simp only [abortOk] at hv
-      split at hv
-      · rename_i he; cases hv; exact hemp he
-      · rename_i he
-        rw [runsOk_exact hv]
-        refine Iff.trans ?_ (hne he)
-        constructor
-        · rintro ⟨s, hs, tr, u, t, hw, hr⟩; exact ⟨s, hs, tr, t, hw, runL_stopP.1 hr⟩
-        · rintro ⟨s, hs, tr, t, hw, hr⟩; exact ⟨s, hs, tr, (), t, hw, runL_stopP.2 hr⟩
+      rw [runsOk_exact hv]
+      constructor
+      · rintro ⟨s, hs, tr, u, t, hw, hr⟩; exact ⟨s, hs, tr, t, hw, runL_stopP.1 hr⟩
+      · rintro ⟨s, hs, tr, t, hw, hr⟩; exact ⟨s, hs, tr, (), t, hw, runL_stopP.2 hr⟩
     | none =>
       simp only [abortOk] at hv
       split at hv
@@ -1036,7 +1136,12 @@ def faultOk (n : Nat) (h : Handler E σ ε) (M : Matcher E W) (N : OpName E A)
     (acts : Lab → Prog E σ ε α) (front : List σ) (lab : Lab) :
     Reason → List W → Option A → Option Bool
   | .workload, ops, _ => errOk n h M (acts lab) front ops
-  | .harness, ops, _ => if ops.isEmpty then some false else errOk n h M (acts lab) front ops
+  | .harness, ops, some a =>
+    if ops.isEmpty then some false
+    else (errOk n h M (acts lab) front ops).bind fun e =>
+      (blocksOk n h M N acts front lab a ops).map fun b => e || b
+  | .harness, ops, none =>
+    if ops.isEmpty then some false else errOk n h M (acts lab) front ops
   | .notEnabled, ops, some a =>
     if ops.isEmpty then some false else blocksOk n h M N acts front lab a ops
   | .notEnabled, _, none => some false
@@ -1054,12 +1159,30 @@ theorem faultOk_exact {front : List σ} {lab : Lab} {r : Reason} {ops : List W} 
   cases r with
   | workload => exact errOk_exact hv
   | harness =>
-    simp only [faultOk] at hv
-    split at hv
-    · rename_i he; cases hv; exact hemp he
-    · rename_i he
-      rw [errOk_exact hv]
-      exact hne he
+    cases a with
+    | none =>
+      simp only [faultOk] at hv
+      split at hv
+      · rename_i he; cases hv; exact hemp he
+      · rename_i he
+        rw [errOk_exact hv]
+        exact hne he
+    | some a =>
+      simp only [faultOk] at hv
+      split at hv
+      · rename_i he; cases hv; exact hemp he
+      · rename_i he
+        obtain ⟨e, he', hv⟩ := Option.bind_eq_some_iff.1 hv
+        obtain ⟨b', hb', rfl⟩ := Option.map_eq_some_iff.1 hv
+        rw [Bool.or_eq_true, errOk_exact he', blocksOk_exact hb']
+        refine Iff.trans ?_ (hne he)
+        constructor
+        · rintro (⟨s, hs, hm⟩ | ⟨s, hs, hb⟩)
+          · exact ⟨s, hs, Or.inl hm⟩
+          · exact ⟨s, hs, Or.inr hb⟩
+        · rintro ⟨s, hs, hm | hb⟩
+          · exact Or.inl ⟨s, hs, hm⟩
+          · exact Or.inr ⟨s, hs, hb⟩
   | notEnabled =>
     cases a with
     | none => cases hv; simp [Fault]
@@ -1088,6 +1211,13 @@ def AEnd.isFault : AEnd σ → Bool
   | .ended b f => !b && f
   | .states _ => false
 
+/-- The log ended in an entry that reports an error of the model, accepted or not. An accepted
+abort line reports one when the model fails with its operations, or blocks at the operation the
+harness failed at. -/
+def AEnd.reportsFault : AEnd σ → Bool
+  | .ended _ f => f
+  | .states _ => false
+
 /-- The log was rejected. -/
 def AEnd.isRejected : AEnd σ → Bool
   | .states [] => true
@@ -1103,6 +1233,15 @@ def AEnd.Has : AEnd σ → AState σ → Prop
 
 theorem AEnd.isAborted_iff {res : AEnd σ} : res.isAborted = true ↔ res.Has .aborted := by
   cases res <;> simp [AEnd.isAborted, AEnd.Has]
+
+theorem AEnd.reportsFault_iff {res : AEnd σ} : res.reportsFault = true ↔ res.Has .fault := by
+  cases res <;> simp [AEnd.reportsFault, AEnd.Has]
+
+theorem AEnd.isFault_iff {res : AEnd σ} :
+    res.isFault = true ↔ res.Has .fault ∧ ¬ res.Has .aborted := by
+  cases res with
+  | states _ => simp [AEnd.isFault, AEnd.Has]
+  | ended b f => cases b <;> cases f <;> simp [AEnd.isFault, AEnd.Has]
 
 theorem AEnd.isRejected_iff {res : AEnd σ} : res.isRejected = true ↔ ∀ o, ¬ res.Has o := by
   cases res with
@@ -1252,14 +1391,14 @@ theorem acheck_after_abort {front : List σ} {pre rest : List (ALine Lab W Ob A)
   obtain ⟨s, -, hst⟩ := (acheck_exact_gap _ front res hv o).1 hh
   cases (abort_ends_gap hst).1
 
-/-- **Only a harness failure after an operation is accepted**, as a verdict: a log is accepted
-as aborted only if its abort line has reason `harness` and at least one operation, and is the
-last entry. So a line with reason `notEnabled` or `workload`, and a line with no operation, is
-never accepted. -/
+/-- **Only a harness failure is accepted**, as a verdict: a log is accepted as aborted only if
+its abort line has reason `harness`, names the operation the harness failed at or has at least
+one operation, and is the last entry. So a line with reason `notEnabled` or `workload`, and a
+line with no operation and no attempted operation, is never accepted. -/
 theorem acheck_only_harness {front : List σ} {pre rest : List (ALine Lab W Ob A)} {lab : Lab}
     {r : Reason} {ops : List W} {a : Option A} {res : AEnd σ}
     (hv : acheck C n h M N acts view front (pre ++ .abort lab r ops a :: rest) = some res)
-    (hab : res.isAborted = true) : r = .harness ∧ ops ≠ [] ∧ rest = [] := by
+    (hab : res.isAborted = true) : r = .harness ∧ (a = none → ops ≠ []) ∧ rest = [] := by
   obtain ⟨s, -, hst⟩ := (acheck_exact_gap _ front res hv _).1 (AEnd.isAborted_iff.1 hab)
   obtain ⟨hrest, -⟩ := abort_ends_gap hst
   refine ⟨?_, ?_, hrest⟩ <;>
@@ -1277,6 +1416,22 @@ theorem acheck_only_harness {front : List σ} {pre rest : List (ALine Lab W Ob A
     | cons _ pre ih =>
       cases hst with
       | step _ _ h₂ => exact ih _ h₂
+
+/-- A verdict that allows some end is not a rejection. -/
+theorem AEnd.not_rejected {res : AEnd σ} {o : AState σ} (ho : res.Has o) :
+    res.isRejected = false := by
+  cases hr : res.isRejected with
+  | false => rfl
+  | true => exact absurd ho (AEnd.isRejected_iff.1 hr o)
+
+/-- **A report is a model error, not an acceptance**: when the last entry has a reason other
+than `harness` and the model has the error it reports, the verdict is "model error". -/
+theorem acheck_reports {front : List σ} {pre : List (ALine Lab W Ob A)} {lab : Lab} {r : Reason}
+    {ops : List W} {a : Option A} {res : AEnd σ}
+    (hv : acheck C n h M N acts view front (pre ++ [.abort lab r ops a]) = some res)
+    (hr : r ≠ .harness) (hf : res.Has .fault) : res.isFault = true :=
+  AEnd.isFault_iff.2 ⟨hf, fun hab =>
+    hr (acheck_only_harness (rest := []) hv (AEnd.isAborted_iff.2 hab)).1⟩
 
 end Log
 
@@ -1354,7 +1509,7 @@ theorem aborts_closer_iff (hG : ∀ s, G s s) {s : σ} {lab : Lab} {r : Reason} 
   cases r with
   | harness =>
     cases a with
-    | some a => exact and_congr Iff.rfl (stopsAt_closer_iff C)
+    | some a => exact stopsAt_closer_iff C
     | none =>
       refine and_congr Iff.rfl ?_
       simp only [Closer.acts, runL_trail_ok (C.isGap (ε := ε)),
@@ -1365,19 +1520,26 @@ theorem aborts_closer_iff (hG : ∀ s, G s s) {s : σ} {lab : Lab} {r : Reason} 
   | notEnabled => exact Iff.rfl
   | workload => exact Iff.rfl
 
+theorem blocks_closer_iff {s : σ} {lab : Lab} {a : A} {ops : List W} :
+    Blocks (C.handler h) M N (C.acts acts) s lab a ops ↔
+      Blocks (Handler.hid G h) M N acts s lab a ops := by
+  simp only [Blocks, Closer.acts, runL_cut_trail, C.run_handler,
+    runL_iff_of_run (h₁ := C.handler h) (h₂ := Handler.hid G h) fun _ _ _ _ => C.run_handler]
+
 theorem fault_closer_iff {s : σ} {lab : Lab} {r : Reason} {ops : List W} {a : Option A} :
     Fault (C.handler h) M N (C.acts acts) s lab r ops a ↔
       Fault (Handler.hid G h) M N acts s lab r ops a := by
   cases r with
   | workload => exact modelErr_closer_iff C
-  | harness => exact and_congr Iff.rfl (modelErr_closer_iff C)
+  | harness =>
+    cases a with
+    | none => exact and_congr Iff.rfl (modelErr_closer_iff C)
+    | some a =>
+      exact and_congr Iff.rfl (or_congr (modelErr_closer_iff C) (blocks_closer_iff C))
   | notEnabled =>
     cases a with
     | none => exact Iff.rfl
-    | some a =>
-      refine and_congr Iff.rfl ?_
-      simp only [Blocks, Closer.acts, runL_cut_trail, C.run_handler,
-        runL_iff_of_run (h₁ := C.handler h) (h₂ := Handler.hid G h) fun _ _ _ _ => C.run_handler]
+    | some a => exact and_congr Iff.rfl (blocks_closer_iff C)
 
 /-- **The verdict on a log with abort lines is exact, with hidden steps inside actions.** The
 validator runs the model with the closure before every operation and before the end of each
@@ -1408,17 +1570,36 @@ section Driver
 
 variable {σ₁ σ₂ : Type}
 
-/-- **A run of a simulating driver that failed at an operation, after one that returned, is an
-abort line the model accepts**, with reason `harness` and the name of that operation. -/
+/-! ### One entry, from the driver's run -/
+
+/-- **A run of a simulating driver that failed at an operation is an abort line the model
+accepts**, with reason `harness` and the name of that operation. With no operation returned it
+is the line for a first operation that failed and may have changed the implementation. -/
 theorem aborts_harness_sim {R : σ₁ → σ₂ → Prop} {h₁ : Handler E σ₁ ε} {h₂ : Handler E σ₂ ε}
     (hh : HSim R h₁ h₂) (M : Matcher E W) (N : OpName E A) {acts₁ : Lab → Prog E σ₁ ε α}
     {acts₂ : Lab → Prog E σ₂ ε α} (ha : ∀ l, PSim R (acts₁ l) (acts₂ l)) {s₁ s₁' : σ₁}
     {s₂ : σ₂} (hR : R s₁ s₂) {lab : Lab} {tr : List (Event E)} {a : A} {e : ε}
-    (hr : ErrL N h₁ (acts₁ lab) s₁ tr (.op a) e s₁') (htr : tr ≠ []) :
+    (hr : ErrL N h₁ (acts₁ lab) s₁ tr (.op a) e s₁') :
     Aborts h₂ M N acts₂ s₂ lab .harness (tr.map M.enc) (some a) := by
   obtain ⟨t, hc, -⟩ := errL_sim (F := fun _ _ => True) hh (fun _ _ _ _ _ _ _ _ => trivial) N hr
     _ s₂ (ha lab) hR
-  exact ⟨fun h0 => htr (List.map_eq_nil_iff.1 h0), tr, t, rfl, hc⟩
+  exact ⟨tr, t, rfl, hc⟩
+
+/-- **A run of a simulating driver that was stopped before an operation is an abort line the
+model accepts.** This is a cancellation the runner honours when it is about to perform an
+operation: the operation is known, and is not attempted. -/
+theorem aborts_cut_sim {R : σ₁ → σ₂ → Prop} {h₁ : Handler E σ₁ ε} {h₂ : Handler E σ₂ ε}
+    (hh : HSim R h₁ h₂) (M : Matcher E W) (N : OpName E A) {acts₁ : Lab → Prog E σ₁ ε α}
+    {acts₂ : Lab → Prog E σ₂ ε α} (ha : ∀ l, PSim R (acts₁ l) (acts₂ l)) {s₁ s₁' : σ₁}
+    {s₂ : σ₂} (hR : R s₁ s₂) {lab : Lab} {tr : List (Event E)} {a : A}
+    (hr : RunL h₁ (cutP (N.is a) (acts₁ lab)) s₁ tr (.ok none s₁')) :
+    Aborts h₂ M N acts₂ s₂ lab .harness (tr.map M.enc) (some a) := by
+  obtain ⟨o₂, ho₂, he, -⟩ := runL_sim hh hr trivial _ s₂ (psim_cut (N.is a) (ha lab)) hR
+  cases o₂ with
+  | err _ _ => cases he
+  | ok r₂ t₂ =>
+    cases he
+    exact ⟨tr, t₂, rfl, ho₂⟩
 
 /-- **A run of a simulating driver that ended well, after an operation, is an abort line the
 model accepts** if the harness then failed before it wrote the line. -/
@@ -1446,43 +1627,152 @@ theorem fault_workload_sim {R : σ₁ → σ₂ → Prop} {h₁ : Handler E σ�
     _ s₂ (ha lab) hR
   exact ⟨tr, e, t, rfl, hc⟩
 
+/-! ### `NotEnabled`: the driver's obligation
+
+`ε` is the driver's error type (`DriverError`), and `ne : ε → Bool` says which errors are
+`NotEnabled`; every other error is a harness failure. `HSim` says nothing about errors, so
+without a further obligation the word the harness writes is not determined by its run
+(`label_dependence` in `NetEffect.lean`). The obligation is `NESim`. -/
+
+/-- **The driver obligation for `NotEnabled`.** An operation of the driver returns `NotEnabled`
+only where the model's operation has no outcome, from every related state. With hidden steps
+inside actions the two handlers are `Handler.hid G₁ h₁` and `Handler.hid G₂ h₂`, and the
+obligation reads: the driver returns `NotEnabled` only where no hidden steps of the model make
+the operation enabled. So a driver waits for its background work before it answers
+`NotEnabled`, and a wait that times out is a harness failure. -/
+def NESim (ne : ε → Bool) (R : σ₁ → σ₂ → Prop) (h₁ : Handler E σ₁ ε) (h₂ : Handler E σ₂ ε) :
+    Prop :=
+  ∀ β (c : E β) s₁ s₂ e s₁', R s₁ s₂ → (h₁ β c).Run s₁ (.err e s₁') → ne e = true →
+    ∀ o, ¬ (h₂ β c).Run s₂ o
+
+/-- **`NotEnabled` from a conforming driver is the model blocking.** The driver's run failed at
+the operation named `a` with a `NotEnabled` error. Then the model has a run with the same log
+that stops at `a` in a state where `a` has no outcome. After an operation that is a violation
+of the commit rule by the model (`fault_ne_sim`); with an empty log it is the action's first
+operation, the action did not happen, and no line is written. -/
+theorem blocks_ne_sim {R : σ₁ → σ₂ → Prop} {h₁ : Handler E σ₁ ε} {h₂ : Handler E σ₂ ε}
+    (hh : HSim R h₁ h₂) {ne : ε → Bool} (hne : NESim ne R h₁ h₂) (M : Matcher E W)
+    (N : OpName E A) {acts₁ : Lab → Prog E σ₁ ε α} {acts₂ : Lab → Prog E σ₂ ε α}
+    (ha : ∀ l, PSim R (acts₁ l) (acts₂ l)) {s₁ s₁' : σ₁} {s₂ : σ₂} (hR : R s₁ s₂) {lab : Lab}
+    {tr : List (Event E)} {a : A} {e : ε} (hr : ErrL N h₁ (acts₁ lab) s₁ tr (.op a) e s₁')
+    (he : ne e = true) : Blocks h₂ M N acts₂ s₂ lab a (tr.map M.enc) := by
+  obtain ⟨t, hc, hF⟩ := errL_sim_at
+    (F := fun a e _ t₂ => ne e = true →
+      ∃ β, ∃ c : E β, N.dec a = some ⟨β, c⟩ ∧ ∀ o, ¬ (h₂ β c).Run t₂ o)
+    hh N (fun β c s₁ s₂ e s₁' hR ho he => ⟨β, c, N.dec_nm c, hne β c s₁ s₂ e s₁' hR ho he⟩)
+    hr _ s₂ (ha lab) hR
+  obtain ⟨β, c, hd, hno⟩ := hF he
+  exact ⟨β, c, hd, tr, t, rfl, hc, hno⟩
+
+/-- **`NotEnabled` after an operation, from a conforming driver, is an error of the model.** -/
+theorem fault_ne_sim {R : σ₁ → σ₂ → Prop} {h₁ : Handler E σ₁ ε} {h₂ : Handler E σ₂ ε}
+    (hh : HSim R h₁ h₂) {ne : ε → Bool} (hne : NESim ne R h₁ h₂) (M : Matcher E W)
+    (N : OpName E A) {acts₁ : Lab → Prog E σ₁ ε α} {acts₂ : Lab → Prog E σ₂ ε α}
+    (ha : ∀ l, PSim R (acts₁ l) (acts₂ l)) {s₁ s₁' : σ₁} {s₂ : σ₂} (hR : R s₁ s₂) {lab : Lab}
+    {tr : List (Event E)} {a : A} {e : ε} (hr : ErrL N h₁ (acts₁ lab) s₁ tr (.op a) e s₁')
+    (he : ne e = true) (htr : tr ≠ []) :
+    Fault h₂ M N acts₂ s₂ lab .notEnabled (tr.map M.enc) (some a) :=
+  ⟨fun h0 => htr (List.map_eq_nil_iff.1 h0), blocks_ne_sim hh hne M N ha hR hr he⟩
+
+/-- The obligation moves to worlds: a driver that meets it on its own state meets it in any
+world. -/
+theorem nesim_world {ρ τ₁ τ₂ : Type} {ne : ε → Bool} {R : τ₁ → τ₂ → Prop}
+    {h₁ : Handler E τ₁ ε} {h₂ : Handler E τ₂ ε} (hne : NESim ne R h₁ h₂) :
+    NESim ne (World (ρ := ρ) R) (Handler.at (Lens.snd ρ τ₁) h₁)
+      (Handler.at (Lens.snd ρ τ₂) h₂) := by
+  intro β c w v e w' hR ho he o ho₂
+  obtain ⟨o₁, ho₁, heq⟩ := (Act.run_zoom (Lens.snd ρ τ₁) (h₁ β c) w _).1 ho
+  obtain ⟨o₂, ho₂', -⟩ := (Act.run_zoom (Lens.snd ρ τ₂) (h₂ β c) v _).1 ho₂
+  cases o₁ with
+  | ok _ _ => cases heq
+  | err e' t' =>
+    cases heq
+    exact hne β c _ _ _ _ hR.2 ho₁ he o₂ ho₂'
+
+/-- The reason a conforming harness writes for a failed run: from where it failed and, at an
+operation, from the error. -/
+def failReason (ne : ε → Bool) (e : ε) : Site A → Reason
+  | .op _ => bif ne e then .notEnabled else .harness
+  | .part => .workload
+
+/-- The attempted operation a harness writes for a failed run. -/
+def Site.tried : Site A → Option A
+  | .op a => some a
+  | .part => none
+
+/-- How a log ends at an entry a conforming driver wrote: accepted for `harness`, an error of
+the model for the two reports. -/
+def Reason.ending : Reason → AState σ
+  | .harness => .aborted
+  | _ => .fault
+
+/-- **Every failed run of a conforming driver has an entry the model explains.** The driver
+simulates the model (`HSim`) and returns `NotEnabled` only where the model blocks (`NESim`).
+Its run failed, and not with `NotEnabled` at the first operation, which writes no line. Then the
+entry with the reason `failReason` gives is accepted (`harness`) or reports an error of the
+model (`not_enabled`, `workload`); it is never rejected. -/
+theorem astep_fail_sim {R : σ₁ → σ₂ → Prop} {h₁ : Handler E σ₁ ε} {h₂ : Handler E σ₂ ε}
+    (hh : HSim R h₁ h₂) {ne : ε → Bool} (hne : NESim ne R h₁ h₂) (M : Matcher E W)
+    (N : OpName E A) {acts₁ : Lab → Prog E σ₁ ε α} {acts₂ : Lab → Prog E σ₂ ε α}
+    (ha : ∀ l, PSim R (acts₁ l) (acts₂ l)) {s₁ s₁' : σ₁} {s₂ : σ₂} (hR : R s₁ s₂) {lab : Lab}
+    {tr : List (Event E)} {st : Site A} {e : ε} (hr : ErrL N h₁ (acts₁ lab) s₁ tr st e s₁')
+    (h0 : ∀ a, st = .op a → ne e = true → tr ≠ [])
+    (line : σ₂ → Line Lab W Ob → σ₂ → Prop) :
+    AStepOf line (Aborts h₂ M N acts₂) (Fault h₂ M N acts₂) (.live s₂)
+      (.abort lab (failReason ne e st) (tr.map M.enc) st.tried) (failReason ne e st).ending := by
+  cases st with
+  | part => exact astep_of_fault (fault_workload_sim hh M N ha hR hr none)
+  | op a =>
+    cases hb : ne e with
+    | false =>
+      simp only [failReason, hb, Bool.cond_false]
+      exact astep_of_abort (aborts_harness_sim hh M N ha hR hr)
+    | true =>
+      simp only [failReason, hb, Bool.cond_true]
+      exact astep_of_fault (fault_ne_sim hh hne M N ha hR hr hb (h0 a rfl hb))
+
 theorem gapSim_eq (R : σ₁ → σ₂ → Prop) : GapSim R Eq Eq :=
   fun _ _ s₂ hR he => ⟨s₂, rfl, he ▸ hR⟩
 
-/-- **The driver theorem for aborted logs.** The driver wrote `lines`, with gaps `G₁` between
-them, and then an abort line whose end `o` (accepted, or an error of the model) the model has
-from every state related to the driver's (`aborts_harness_sim`, `aborts_end_sim`,
-`fault_workload_sim`). When the validator answers, its answer has that end. The obligations are
-`HSim`, on good outcomes, and `GapSim`, as for logs that do not abort; with no hidden steps,
-`G₁` and `G₂` are `Eq`, the closer is `Closer.id`, and `GapSim` is `gapSim_eq`. -/
-theorem acheck_end {R : σ₁ → σ₂ → Prop} {h₁ : Handler E σ₁ ε} {h₂ : Handler E σ₂ ε}
-    (hh : HSim R h₁ h₂) (M : Matcher E W) (N : OpName E A) {acts₁ : Lab → Prog E σ₁ ε α}
-    {acts₂ : Lab → Prog E σ₂ ε α} (ha : ∀ l, PSim R (acts₁ l) (acts₂ l))
-    {view₁ : σ₁ → Ob} {view₂ : σ₂ → Ob} (hv : ∀ s₁ s₂, R s₁ s₂ → view₁ s₁ = view₂ s₂)
-    {G₁ : σ₁ → σ₁ → Prop} {G₂ : σ₂ → σ₂ → Prop} (hG : GapSim R G₁ G₂) (C : Closer σ₂ G₂)
-    {s₁ t₁ : σ₁} {s₂ : σ₂} {lines : List (Line Lab W Ob)} (hR : R s₁ s₂)
-    (hs : HSteps G₁ (WStep h₁ M acts₁ view₁) s₁ lines t₁) {lab : Lab} {r : Reason}
-    {ops : List W} {a : Option A} {o : AState σ₂}
-    (hab : ∀ t₂, R t₁ t₂ → AStep h₂ M N acts₂ view₂ (.live t₂) (.abort lab r ops a) o) {n : Nat}
-    {res : AEnd σ₂}
+/-! ### Whole logs
+
+The driver wrote `lines`, with gaps `G₁` between them, and then the entry for a run of `lab`
+that did not complete. The obligations are `HSim` on good outcomes and `GapSim`, as for logs
+that do not abort, and `NESim` where `NotEnabled` is involved. With no hidden steps `G₁` and
+`G₂` are `Eq`, the closer is `Closer.id`, and `GapSim` is `gapSim_eq`. Each theorem has a form
+`_in` with hidden steps inside the driver's actions, the aborted one included: the driver's
+handler is `Handler.hid G₁ h₁`, and the validator runs the model with the closure before every
+operation and before the end of each action. -/
+
+section Named
+
+variable {R : σ₁ → σ₂ → Prop} {h₁ : Handler E σ₁ ε} {h₂ : Handler E σ₂ ε}
+  (hh : HSim R h₁ h₂) (M : Matcher E W) (N : OpName E A) {acts₁ : Lab → Prog E σ₁ ε α}
+  {acts₂ : Lab → Prog E σ₂ ε α} (ha : ∀ l, PSim R (acts₁ l) (acts₂ l))
+  {view₁ : σ₁ → Ob} {view₂ : σ₂ → Ob} (hv : ∀ s₁ s₂, R s₁ s₂ → view₁ s₁ = view₂ s₂)
+  {G₁ : σ₁ → σ₁ → Prop} {G₂ : σ₂ → σ₂ → Prop} (hG : GapSim R G₁ G₂) (C : Closer σ₂ G₂)
+  {s₁ t₁ t₁' : σ₁} {s₂ : σ₂} {lines : List (Line Lab W Ob)} {lab : Lab}
+  {tr : List (Event E)} {n : Nat} {res : AEnd σ₂}
+
+include hh ha hv hG
+
+/-- **The driver theorem for aborted logs.** The entry after the driver's lines has an end `o`
+(accepted, or an error of the model) that the model has from every state related to the
+driver's. When the validator answers, its answer has that end. -/
+theorem acheck_end (hR : R s₁ s₂) (hs : HSteps G₁ (WStep h₁ M acts₁ view₁) s₁ lines t₁)
+    {r : Reason} {ops : List W} {a : Option A} {o : AState σ₂}
+    (hab : ∀ t₂, R t₁ t₂ → AStep h₂ M N acts₂ view₂ (.live t₂) (.abort lab r ops a) o)
     (hver : acheck C n h₂ M N acts₂ view₂ [s₂] (lines.map .line ++ [.abort lab r ops a]) =
       some res) : res.Has o := by
   obtain ⟨t₂, hst, hR'⟩ := hsteps_sim hh M ha hv hG hs s₂ hR
   exact (acheck_exact_gap _ _ res hver o).2
     ⟨s₂, List.mem_singleton_self _, hsteps_abort hst (hab t₂ hR')⟩
 
-/-- The same with hidden steps inside the driver's actions: the validator runs the model with
-the closure before every operation and before the end of each action. -/
-theorem acheck_end_in {R : σ₁ → σ₂ → Prop} {h₁ : Handler E σ₁ ε} {h₂ : Handler E σ₂ ε}
-    (hh : HSim R h₁ h₂) (M : Matcher E W) (N : OpName E A) {acts₁ : Lab → Prog E σ₁ ε α}
-    {acts₂ : Lab → Prog E σ₂ ε α} (ha : ∀ l, PSim R (acts₁ l) (acts₂ l))
-    {view₁ : σ₁ → Ob} {view₂ : σ₂ → Ob} (hv : ∀ s₁ s₂, R s₁ s₂ → view₁ s₁ = view₂ s₂)
-    {G₁ : σ₁ → σ₁ → Prop} {G₂ : σ₂ → σ₂ → Prop} (hG : GapSim R G₁ G₂) (C : Closer σ₂ G₂)
-    (hrefl : ∀ s, G₂ s s) {s₁ t₁ : σ₁} {s₂ : σ₂} {lines : List (Line Lab W Ob)} (hR : R s₁ s₂)
-    (hs : HSteps G₁ (WStepIn G₁ h₁ M acts₁ view₁) s₁ lines t₁) {lab : Lab} {r : Reason}
-    {ops : List W} {a : Option A} {o : AState σ₂}
+/-- The same with hidden steps inside the driver's actions. -/
+theorem acheck_end_in (hrefl : ∀ s, G₂ s s) (hR : R s₁ s₂)
+    (hs : HSteps G₁ (WStepIn G₁ h₁ M acts₁ view₁) s₁ lines t₁) {r : Reason} {ops : List W}
+    {a : Option A} {o : AState σ₂}
     (hab : ∀ t₂, R t₁ t₂ → AStepIn G₂ h₂ M N acts₂ view₂ (.live t₂) (.abort lab r ops a) o)
-    {n : Nat} {res : AEnd σ₂}
     (hver : acheck C n (C.handler h₂) M N (C.acts acts₂) view₂ [s₂]
       (lines.map .line ++ [.abort lab r ops a]) = some res) : res.Has o := by
   obtain ⟨t₂, hst, hR'⟩ := hstepsIn_sim hh M ha hv hG hs s₂ hR
@@ -1490,64 +1780,138 @@ theorem acheck_end_in {R : σ₁ → σ₂ → Prop} {h₁ : Handler E σ₁ ε}
     ⟨s₂, List.mem_singleton_self _, hsteps_abort hst (hab t₂ hR')⟩
 
 /-- **A harness failure at an operation is accepted.** The driver wrote `lines` and then its
-run of `lab` failed at the operation named `a`, after an operation that returned. When the
-validator answers, it accepts the log as aborted. -/
-theorem acheck_harness {R : σ₁ → σ₂ → Prop} {h₁ : Handler E σ₁ ε} {h₂ : Handler E σ₂ ε}
-    (hh : HSim R h₁ h₂) (M : Matcher E W) (N : OpName E A) {acts₁ : Lab → Prog E σ₁ ε α}
-    {acts₂ : Lab → Prog E σ₂ ε α} (ha : ∀ l, PSim R (acts₁ l) (acts₂ l))
-    {view₁ : σ₁ → Ob} {view₂ : σ₂ → Ob} (hv : ∀ s₁ s₂, R s₁ s₂ → view₁ s₁ = view₂ s₂)
-    {G₁ : σ₁ → σ₁ → Prop} {G₂ : σ₂ → σ₂ → Prop} (hG : GapSim R G₁ G₂) (C : Closer σ₂ G₂)
-    {s₁ t₁ t₁' : σ₁} {s₂ : σ₂} {lines : List (Line Lab W Ob)} (hR : R s₁ s₂)
-    (hs : HSteps G₁ (WStep h₁ M acts₁ view₁) s₁ lines t₁) {lab : Lab} {tr : List (Event E)}
-    {a : A} {e : ε} (hr : ErrL N h₁ (acts₁ lab) t₁ tr (.op a) e t₁') (htr : tr ≠ []) {n : Nat}
-    {res : AEnd σ₂}
+run of `lab` failed at the operation named `a`. When the validator answers, it accepts the log
+as aborted. -/
+theorem acheck_harness (hR : R s₁ s₂) (hs : HSteps G₁ (WStep h₁ M acts₁ view₁) s₁ lines t₁)
+    {a : A} {e : ε} (hr : ErrL N h₁ (acts₁ lab) t₁ tr (.op a) e t₁')
     (hver : acheck C n h₂ M N acts₂ view₂ [s₂]
       (lines.map .line ++ [.abort lab .harness (tr.map M.enc) (some a)]) = some res) :
     res.isAborted = true :=
   AEnd.isAborted_iff.2 (acheck_end hh M N ha hv hG C hR hs (o := .aborted)
-    (fun _ hR' => astep_of_abort (aborts_harness_sim hh M N ha hR' hr htr)) hver)
+    (fun _ hR' => astep_of_abort (aborts_harness_sim hh M N ha hR' hr)) hver)
+
+theorem acheck_harness_in (hrefl : ∀ s, G₂ s s) (hR : R s₁ s₂)
+    (hs : HSteps G₁ (WStepIn G₁ h₁ M acts₁ view₁) s₁ lines t₁) {a : A} {e : ε}
+    (hr : ErrL N (Handler.hid G₁ h₁) (acts₁ lab) t₁ tr (.op a) e t₁')
+    (hver : acheck C n (C.handler h₂) M N (C.acts acts₂) view₂ [s₂]
+      (lines.map .line ++ [.abort lab .harness (tr.map M.enc) (some a)]) = some res) :
+    res.isAborted = true :=
+  AEnd.isAborted_iff.2 (acheck_end_in hh M N ha hv hG C hrefl hR hs (o := .aborted)
+    (fun _ hR' => astep_of_abort (aborts_harness_sim (hsim_hid hh hG) M N ha hR' hr)) hver)
+
+/-- **A cancellation honoured before an operation is accepted**: the runner was stopped when it
+was about to perform the operation named `a`. -/
+theorem acheck_cancel (hR : R s₁ s₂) (hs : HSteps G₁ (WStep h₁ M acts₁ view₁) s₁ lines t₁)
+    {a : A} (hr : RunL h₁ (cutP (N.is a) (acts₁ lab)) t₁ tr (.ok none t₁'))
+    (hver : acheck C n h₂ M N acts₂ view₂ [s₂]
+      (lines.map .line ++ [.abort lab .harness (tr.map M.enc) (some a)]) = some res) :
+    res.isAborted = true :=
+  AEnd.isAborted_iff.2 (acheck_end hh M N ha hv hG C hR hs (o := .aborted)
+    (fun _ hR' => astep_of_abort (aborts_cut_sim hh M N ha hR' hr)) hver)
+
+theorem acheck_cancel_in (hrefl : ∀ s, G₂ s s) (hR : R s₁ s₂)
+    (hs : HSteps G₁ (WStepIn G₁ h₁ M acts₁ view₁) s₁ lines t₁) {a : A}
+    (hr : RunL (Handler.hid G₁ h₁) (cutP (N.is a) (acts₁ lab)) t₁ tr (.ok none t₁'))
+    (hver : acheck C n (C.handler h₂) M N (C.acts acts₂) view₂ [s₂]
+      (lines.map .line ++ [.abort lab .harness (tr.map M.enc) (some a)]) = some res) :
+    res.isAborted = true :=
+  AEnd.isAborted_iff.2 (acheck_end_in hh M N ha hv hG C hrefl hR hs (o := .aborted)
+    (fun _ hR' => astep_of_abort (aborts_cut_sim (hsim_hid hh hG) M N ha hR' hr)) hver)
 
 /-- **A harness failure after the last operation is accepted.** -/
-theorem acheck_at_end {R : σ₁ → σ₂ → Prop} {h₁ : Handler E σ₁ ε} {h₂ : Handler E σ₂ ε}
-    (hh : HSim R h₁ h₂) (M : Matcher E W) (N : OpName E A) {acts₁ : Lab → Prog E σ₁ ε α}
-    {acts₂ : Lab → Prog E σ₂ ε α} (ha : ∀ l, PSim R (acts₁ l) (acts₂ l))
-    {view₁ : σ₁ → Ob} {view₂ : σ₂ → Ob} (hv : ∀ s₁ s₂, R s₁ s₂ → view₁ s₁ = view₂ s₂)
-    {G₁ : σ₁ → σ₁ → Prop} {G₂ : σ₂ → σ₂ → Prop} (hG : GapSim R G₁ G₂) (C : Closer σ₂ G₂)
-    {s₁ t₁ t₁' : σ₁} {s₂ : σ₂} {lines : List (Line Lab W Ob)} (hR : R s₁ s₂)
-    (hs : HSteps G₁ (WStep h₁ M acts₁ view₁) s₁ lines t₁) {lab : Lab} {tr : List (Event E)}
-    {r : α} (hr : RunL h₁ (acts₁ lab) t₁ tr (.ok r t₁')) (htr : tr ≠ []) {n : Nat}
-    {res : AEnd σ₂}
+theorem acheck_at_end (hR : R s₁ s₂) (hs : HSteps G₁ (WStep h₁ M acts₁ view₁) s₁ lines t₁)
+    {r : α} (hr : RunL h₁ (acts₁ lab) t₁ tr (.ok r t₁')) (htr : tr ≠ [])
     (hver : acheck C n h₂ M N acts₂ view₂ [s₂]
       (lines.map .line ++ [.abort lab .harness (tr.map M.enc) none]) = some res) :
     res.isAborted = true :=
   AEnd.isAborted_iff.2 (acheck_end hh M N ha hv hG C hR hs (o := .aborted)
     (fun _ hR' => astep_of_abort (aborts_end_sim hh M N ha hR' hr htr)) hver)
 
+theorem acheck_at_end_in (hrefl : ∀ s, G₂ s s) (hR : R s₁ s₂)
+    (hs : HSteps G₁ (WStepIn G₁ h₁ M acts₁ view₁) s₁ lines t₁) {r : α}
+    (hr : RunL (Handler.hid G₁ h₁) (acts₁ lab) t₁ tr (.ok r t₁')) (htr : tr ≠ [])
+    (hver : acheck C n (C.handler h₂) M N (C.acts acts₂) view₂ [s₂]
+      (lines.map .line ++ [.abort lab .harness (tr.map M.enc) none]) = some res) :
+    res.isAborted = true :=
+  AEnd.isAborted_iff.2 (acheck_end_in hh M N ha hv hG C hrefl hR hs (o := .aborted)
+    (fun _ hR' => astep_of_abort (aborts_end_sim (hsim_hid hh hG) M N ha hR' hr htr)) hver)
+
 /-- **A failure in a step-layer part is reported as an error of the model**, and never
 accepted: the driver's run of `lab` failed in a step-layer part, and the log says so with
 reason `workload`. -/
-theorem acheck_fault {R : σ₁ → σ₂ → Prop} {h₁ : Handler E σ₁ ε} {h₂ : Handler E σ₂ ε}
-    (hh : HSim R h₁ h₂) (M : Matcher E W) (N : OpName E A) {acts₁ : Lab → Prog E σ₁ ε α}
-    {acts₂ : Lab → Prog E σ₂ ε α} (ha : ∀ l, PSim R (acts₁ l) (acts₂ l))
-    {view₁ : σ₁ → Ob} {view₂ : σ₂ → Ob} (hv : ∀ s₁ s₂, R s₁ s₂ → view₁ s₁ = view₂ s₂)
-    {G₁ : σ₁ → σ₁ → Prop} {G₂ : σ₂ → σ₂ → Prop} (hG : GapSim R G₁ G₂) (C : Closer σ₂ G₂)
-    {s₁ t₁ t₁' : σ₁} {s₂ : σ₂} {lines : List (Line Lab W Ob)} (hR : R s₁ s₂)
-    (hs : HSteps G₁ (WStep h₁ M acts₁ view₁) s₁ lines t₁) {lab : Lab} {tr : List (Event E)}
-    {e : ε} (hr : ErrL N h₁ (acts₁ lab) t₁ tr .part e t₁') {n : Nat} {res : AEnd σ₂}
+theorem acheck_fault (hR : R s₁ s₂) (hs : HSteps G₁ (WStep h₁ M acts₁ view₁) s₁ lines t₁)
+    {e : ε} (hr : ErrL N h₁ (acts₁ lab) t₁ tr .part e t₁')
     (hver : acheck C n h₂ M N acts₂ view₂ [s₂]
       (lines.map .line ++ [.abort lab .workload (tr.map M.enc) none]) = some res) :
-    res.isFault = true := by
-  have hf : res.Has .fault := acheck_end hh M N ha hv hG C hR hs (o := .fault)
-    (fun _ hR' => astep_of_fault (fault_workload_sim hh M N ha hR' hr none)) hver
-  have hna : ¬ res.Has .aborted := fun hab =>
-    absurd (acheck_only_harness (pre := lines.map .line) hver (AEnd.isAborted_iff.2 hab)).1
-      (by decide)
-  cases res with
-  | states _ => exact hf.elim
-  | ended b f =>
-    cases b with
-    | true => exact (hna rfl).elim
-    | false => exact hf
+    res.isFault = true :=
+  acheck_reports hver (by decide) (acheck_end hh M N ha hv hG C hR hs (o := .fault)
+    (fun _ hR' => astep_of_fault (fault_workload_sim hh M N ha hR' hr none)) hver)
+
+theorem acheck_fault_in (hrefl : ∀ s, G₂ s s) (hR : R s₁ s₂)
+    (hs : HSteps G₁ (WStepIn G₁ h₁ M acts₁ view₁) s₁ lines t₁) {e : ε}
+    (hr : ErrL N (Handler.hid G₁ h₁) (acts₁ lab) t₁ tr .part e t₁')
+    (hver : acheck C n (C.handler h₂) M N (C.acts acts₂) view₂ [s₂]
+      (lines.map .line ++ [.abort lab .workload (tr.map M.enc) none]) = some res) :
+    res.isFault = true :=
+  acheck_reports hver (by decide) (acheck_end_in hh M N ha hv hG C hrefl hR hs (o := .fault)
+    (fun _ hR' => astep_of_fault (fault_workload_sim (hsim_hid hh hG) M N ha hR' hr none))
+    hver)
+
+/-- **`NotEnabled` after an operation, written by a conforming driver, is reported as an error
+of the model** (the commit rule), and is not a rejection. The extra obligation is `NESim`. -/
+theorem acheck_notEnabled {ne : ε → Bool} (hne : NESim ne R h₁ h₂) (hR : R s₁ s₂)
+    (hs : HSteps G₁ (WStep h₁ M acts₁ view₁) s₁ lines t₁) {a : A} {e : ε}
+    (hr : ErrL N h₁ (acts₁ lab) t₁ tr (.op a) e t₁') (he : ne e = true) (htr : tr ≠ [])
+    (hver : acheck C n h₂ M N acts₂ view₂ [s₂]
+      (lines.map .line ++ [.abort lab .notEnabled (tr.map M.enc) (some a)]) = some res) :
+    res.isFault = true :=
+  acheck_reports hver (by decide) (acheck_end hh M N ha hv hG C hR hs (o := .fault)
+    (fun _ hR' => astep_of_fault (fault_ne_sim hh hne M N ha hR' hr he htr)) hver)
+
+/-- The same with hidden steps inside actions. `NESim` is then between the handlers with their
+gaps: the driver answers `NotEnabled` only where no hidden steps of the model enable the
+operation. -/
+theorem acheck_notEnabled_in {ne : ε → Bool}
+    (hne : NESim ne R (Handler.hid G₁ h₁) (Handler.hid G₂ h₂)) (hrefl : ∀ s, G₂ s s)
+    (hR : R s₁ s₂) (hs : HSteps G₁ (WStepIn G₁ h₁ M acts₁ view₁) s₁ lines t₁) {a : A} {e : ε}
+    (hr : ErrL N (Handler.hid G₁ h₁) (acts₁ lab) t₁ tr (.op a) e t₁') (he : ne e = true)
+    (htr : tr ≠ [])
+    (hver : acheck C n (C.handler h₂) M N (C.acts acts₂) view₂ [s₂]
+      (lines.map .line ++ [.abort lab .notEnabled (tr.map M.enc) (some a)]) = some res) :
+    res.isFault = true :=
+  acheck_reports hver (by decide) (acheck_end_in hh M N ha hv hG C hrefl hR hs (o := .fault)
+    (fun _ hR' => astep_of_fault (fault_ne_sim (hsim_hid hh hG) hne M N ha hR' hr he htr))
+    hver)
+
+/-- **A conforming driver is never rejected at an entry for a failed run.** Whatever failed
+(an operation with a harness error, an operation after the first with `NotEnabled`, a
+step-layer part), the entry with the reason `failReason` gives is accepted or reports an error
+of the model. A rejection is therefore a finding about the driver or the implementation:
+`HSim` or `NESim` does not hold of it. -/
+theorem acheck_conforming {ne : ε → Bool} (hne : NESim ne R h₁ h₂) (hR : R s₁ s₂)
+    (hs : HSteps G₁ (WStep h₁ M acts₁ view₁) s₁ lines t₁) {st : Site A} {e : ε}
+    (hr : ErrL N h₁ (acts₁ lab) t₁ tr st e t₁')
+    (h0 : ∀ a, st = .op a → ne e = true → tr ≠ [])
+    (hver : acheck C n h₂ M N acts₂ view₂ [s₂]
+      (lines.map .line ++ [.abort lab (failReason ne e st) (tr.map M.enc) st.tried]) =
+        some res) : res.isRejected = false :=
+  AEnd.not_rejected (acheck_end hh M N ha hv hG C hR hs
+    (fun _ hR' => astep_fail_sim hh hne M N ha hR' hr h0 _) hver)
+
+theorem acheck_conforming_in {ne : ε → Bool}
+    (hne : NESim ne R (Handler.hid G₁ h₁) (Handler.hid G₂ h₂)) (hrefl : ∀ s, G₂ s s)
+    (hR : R s₁ s₂) (hs : HSteps G₁ (WStepIn G₁ h₁ M acts₁ view₁) s₁ lines t₁) {st : Site A}
+    {e : ε} (hr : ErrL N (Handler.hid G₁ h₁) (acts₁ lab) t₁ tr st e t₁')
+    (h0 : ∀ a, st = .op a → ne e = true → tr ≠ [])
+    (hver : acheck C n (C.handler h₂) M N (C.acts acts₂) view₂ [s₂]
+      (lines.map .line ++ [.abort lab (failReason ne e st) (tr.map M.enc) st.tried]) =
+        some res) : res.isRejected = false :=
+  AEnd.not_rejected (acheck_end_in hh M N ha hv hG C hrefl hR hs
+    (fun _ hR' => astep_fail_sim (hsim_hid hh hG) hne M N ha hR' hr h0 _) hver)
+
+end Named
+
+/-! ### With enough fuel -/
 
 /-- **The aborted log is accepted with enough fuel**, for listed model handlers and actions: the
 validator lists an end state of the lines from which it finds the run stopped at the operation
@@ -1596,6 +1960,113 @@ theorem adriver_fault_found {R : σ₁ → σ₂ → Prop} {h₁ : Handler E σ�
     checkLines_mono (Nat.le_max_left n₁ n₂) lines _ _ (fun _ h => h) _
       (hn₁ [s₂] (List.mem_singleton_self _)),
     hR', errFound_mono (Nat.le_max_right n₁ n₂) hn₂⟩
+
+section FuelIn
+
+variable {h : Handler E σ ε} {M : Matcher E W} {Hd : Hidden σ}
+
+theorem listed_hidden_listAct (hh : ∀ β (c : E β), (h β c).Listed) (n k : Nat) :
+    ∀ β (c : E β), (Handler.hidden (Hd.listAct n k) h β c).Listed :=
+  fun β c => show Act.Listed (Act.bind _ _) from ⟨Hidden.listed_listAct _ _, fun _ => hh β c⟩
+
+theorem listed_trail_listAct {x : Prog E σ ε α} (hx : Listed x) (n k : Nat) :
+    Listed (trail (Hd.listAct (ε := ε) n k) x) :=
+  ⟨hx, fun _ => ⟨Hidden.listed_listAct _ _, fun _ => Act.listed_det⟩⟩
+
+theorem listAct_sub_closer {n n' k k' : Nat} (hn : n ≤ n') (hk : k ≤ k') :
+    Act.Sub (ε := ε) (Hd.listAct n k) (Hd.closer n' k').act :=
+  gapAct_sub fun _ _ hm => Hidden.close_mono hn hk (fun _ h => h) hm
+
+/-- **A stopped run with hidden steps before its operations is found**, by the validator's
+check of an abort line, with enough fuel and closure bound, and with any more. -/
+theorem stopIn_found (M : Matcher E W) (hh : ∀ β (c : E β), (h β c).Listed)
+    (stop : (β : Type) → E β → Bool) {x : Prog E σ ε α} (hx : Listed x) (hc : Hd.Complete)
+    {s s' : σ} {tr : List (Event E)}
+    (hr : RunL (Handler.hid (Reach Hd.rel) h) (cutP stop x) s tr (.ok none s')) :
+    ∃ n k, ∀ n' k', n ≤ n' → k ≤ k' →
+      s' ∈ lineEnds n' ((Hd.closer n' k').handler h) M
+        (stopP stop (trail (Hd.closer n' k').act x)) (fun _ => true) s (tr.map M.enc) := by
+  obtain ⟨k, hk⟩ := runL_hidK_of_hid hr
+  obtain ⟨n₁, h₁⟩ := runL_listed_of_hid hc hk
+  obtain ⟨m, hm⟩ := lineEnds_complete M (listed_hidden_listAct hh n₁ k)
+    (listed_stopP stop (listed_trail_listAct hx n₁ k)) (acc := fun _ => true)
+    (runL_stopP (u := ()).2 (runL_cut_trail.2 h₁)) rfl
+  refine ⟨max n₁ m, k, fun n' k' hn hk' => ?_⟩
+  have hsub := listAct_sub_closer (ε := ε) (Hd := Hd)
+    (Nat.le_trans (Nat.le_max_left n₁ m) hn) hk'
+  exact lineEnds_sub (hidden_sub hsub h) (psub_stopP stop (psub_trail hsub x))
+    (Nat.le_trans (Nat.le_max_right n₁ m) hn) hm
+
+/-- **A failing run with hidden steps before its operations is found**, by the validator's
+failure check, with enough fuel and closure bound, and with any more. -/
+theorem errIn_found (M : Matcher E W) (hh : ∀ β (c : E β), (h β c).Listed)
+    {x : Prog E σ ε α} (hx : Listed x) (hc : Hd.Complete) {s s' : σ} {tr : List (Event E)}
+    {e : ε} (hr : RunL (Handler.hid (Reach Hd.rel) h) x s tr (.err e s')) :
+    ∃ n k, ∀ n' k', n ≤ n' → k ≤ k' →
+      errFound n' ((Hd.closer n' k').handler h) M (trail (Hd.closer n' k').act x) s
+        (tr.map M.enc) = true := by
+  obtain ⟨k, hk⟩ := runL_hidK_of_hid hr
+  obtain ⟨n₁, h₁⟩ := runL_listed_of_hid hc hk
+  obtain ⟨m, hm⟩ := errFound_complete M (listed_hidden_listAct hh n₁ k)
+    (listed_trail_listAct hx n₁ k) (RunL.bindErr h₁)
+  refine ⟨max n₁ m, k, fun n' k' hn hk' => ?_⟩
+  have hsub := listAct_sub_closer (ε := ε) (Hd := Hd)
+    (Nat.le_trans (Nat.le_max_left n₁ m) hn) hk'
+  exact errFound_sub (hidden_sub hsub h) (psub_trail hsub x)
+    (Nat.le_trans (Nat.le_max_right n₁ m) hn) hm
+
+end FuelIn
+
+/-- **The aborted log is accepted with enough fuel, with hidden steps inside actions**, the
+aborted one included: the validator of `acheck_exact_in` lists an end state of the lines from
+which it finds the run stopped at the operation the harness failed at. -/
+theorem adriverIn_accepted {R : σ₁ → σ₂ → Prop} {h₁ : Handler E σ₁ ε} {h₂ : Handler E σ₂ ε}
+    (hh : HSim R h₁ h₂) (M : Matcher E W) (N : OpName E A) {acts₁ : Lab → Prog E σ₁ ε α}
+    {acts₂ : Lab → Prog E σ₂ ε α} (ha : ∀ l, PSim R (acts₁ l) (acts₂ l))
+    {view₁ : σ₁ → Ob} {view₂ : σ₂ → Ob} (hv : ∀ s₁ s₂, R s₁ s₂ → view₁ s₁ = view₂ s₂)
+    {H₁ : σ₁ → σ₁ → Prop} {Hd : Hidden σ₂} (hH : HiddenSim R H₁ Hd.rel)
+    (hl : ∀ β (c : E β), (h₂ β c).Listed) (hla : ∀ l, Listed (acts₂ l)) (hc : Hd.Complete)
+    {s₁ t₁ t₁' : σ₁} {s₂ : σ₂} {lines : List (Line Lab W Ob)} (hR : R s₁ s₂)
+    (hs : HSteps (Reach H₁) (WStepIn (Reach H₁) h₁ M acts₁ view₁) s₁ lines t₁) {lab : Lab}
+    {tr : List (Event E)} {a : A} {e : ε}
+    (hr : ErrL N (Handler.hid (Reach H₁) h₁) (acts₁ lab) t₁ tr (.op a) e t₁') :
+    ∃ n k, ∃ t₂ ∈ gcheckLines (Hd.closer n k) n ((Hd.closer n k).handler h₂) M
+        ((Hd.closer n k).acts acts₂) view₂ [s₂] lines, R t₁ t₂ ∧
+      ∃ t₂', t₂' ∈ lineEnds n ((Hd.closer n k).handler h₂) M
+        (stopP (N.is a) ((Hd.closer n k).acts acts₂ lab)) (fun _ => true) t₂ (tr.map M.enc) := by
+  obtain ⟨t₂, hst, hR'⟩ := hstepsIn_sim hh M ha hv (reach_sim hH) hs s₂ hR
+  obtain ⟨n₁, k₁, hn₁⟩ := hcheckLinesIn_complete_mono M hl hla hc hst
+  obtain ⟨t₂', hcut, -⟩ := errL_sim (F := fun _ _ => True) (hsim_hid hh (reach_sim hH))
+    (fun _ _ _ _ _ _ _ _ => trivial) N hr _ t₂ (ha lab) hR'
+  obtain ⟨n₂, k₂, hn₂⟩ := stopIn_found M hl (N.is a) (hla lab) hc hcut
+  exact ⟨max n₁ n₂, max k₁ k₂, t₂,
+    hn₁ _ _ (Nat.le_max_left ..) (Nat.le_max_left ..) [s₂] (List.mem_singleton_self _), hR',
+    t₂', hn₂ _ _ (Nat.le_max_right ..) (Nat.le_max_right ..)⟩
+
+/-- **The model's failure is found with enough fuel, with hidden steps inside actions.** -/
+theorem adriverIn_fault_found {R : σ₁ → σ₂ → Prop} {h₁ : Handler E σ₁ ε}
+    {h₂ : Handler E σ₂ ε} (hh : HSim R h₁ h₂) (M : Matcher E W) (N : OpName E A)
+    {acts₁ : Lab → Prog E σ₁ ε α} {acts₂ : Lab → Prog E σ₂ ε α}
+    (ha : ∀ l, PSim R (acts₁ l) (acts₂ l)) {view₁ : σ₁ → Ob} {view₂ : σ₂ → Ob}
+    (hv : ∀ s₁ s₂, R s₁ s₂ → view₁ s₁ = view₂ s₂) {H₁ : σ₁ → σ₁ → Prop} {Hd : Hidden σ₂}
+    (hH : HiddenSim R H₁ Hd.rel) (hl : ∀ β (c : E β), (h₂ β c).Listed)
+    (hla : ∀ l, Listed (acts₂ l)) (hc : Hd.Complete) {s₁ t₁ t₁' : σ₁} {s₂ : σ₂}
+    {lines : List (Line Lab W Ob)} (hR : R s₁ s₂)
+    (hs : HSteps (Reach H₁) (WStepIn (Reach H₁) h₁ M acts₁ view₁) s₁ lines t₁) {lab : Lab}
+    {tr : List (Event E)} {e : ε}
+    (hr : ErrL N (Handler.hid (Reach H₁) h₁) (acts₁ lab) t₁ tr .part e t₁') :
+    ∃ n k, ∃ t₂ ∈ gcheckLines (Hd.closer n k) n ((Hd.closer n k).handler h₂) M
+        ((Hd.closer n k).acts acts₂) view₂ [s₂] lines, R t₁ t₂ ∧
+      errFound n ((Hd.closer n k).handler h₂) M ((Hd.closer n k).acts acts₂ lab) t₂
+        (tr.map M.enc) = true := by
+  obtain ⟨t₂, hst, hR'⟩ := hstepsIn_sim hh M ha hv (reach_sim hH) hs s₂ hR
+  obtain ⟨n₁, k₁, hn₁⟩ := hcheckLinesIn_complete_mono M hl hla hc hst
+  obtain ⟨t₂', herr, -⟩ := errL_sim (F := fun _ _ => True) (hsim_hid hh (reach_sim hH))
+    (fun _ _ _ _ _ _ _ _ => trivial) N hr _ t₂ (ha lab) hR'
+  obtain ⟨n₂, k₂, hn₂⟩ := errIn_found M hl (hla lab) hc herr
+  exact ⟨max n₁ n₂, max k₁ k₂, t₂,
+    hn₁ _ _ (Nat.le_max_left ..) (Nat.le_max_left ..) [s₂] (List.mem_singleton_self _), hR',
+    hn₂ _ _ (Nat.le_max_right ..) (Nat.le_max_right ..)⟩
 
 end Driver
 

@@ -28,7 +28,8 @@ work. The validator's frontier must be closed under them, or it rejects a correc
   reachable states (`close_sound`) and, when saturated, a state that stands for each reachable
   one (`close_complete_up`). For `eqv := Eq` it is exact for `ReachK` when no search gave up
   (`closeK_exact`) and for `Reach` when it is also saturated (`close_exact`), and for a test that
-  finds every member it lists each state once (`close_nodup`).
+  finds every member it lists each state once (`close_nodup`). For a symmetric `eqv` and
+  `Member.ofRel` no two listed states are equivalent (`close_pairwise`).
 * A `Closer` is a gap with a closure the validator can run, exact up to `eqv`. `gverdict` closes
   the frontier before every line and after the last; with `Closer.handler` as the model's handler
   and `Closer.acts` as its actions it also closes before every operation and before every
@@ -919,6 +920,58 @@ theorem hidden_sub {g g' : Act σ ε Unit} (hg : Act.Sub g g') (h : Handler E σ
     ∀ β (c : E β), Act.Sub (Handler.hidden g h β c) (Handler.hidden g' h β c) :=
   fun _ _ => .bind hg fun _ => Act.Sub.refl _
 
+/-- `x'` has the shape of `x`, with the same operations, and each of its step-layer parts lists
+at least what the part of `x` lists. -/
+inductive PSub : {α : Type} → Prog E σ ε α → Prog E σ ε α → Prop
+  | act {α : Type} {x x' : Act σ ε α} (h : Act.Sub x x') : PSub (.act x) (.act x')
+  | op {α : Type} (c : E α) : PSub (.op c) (.op c)
+  | bind {α β : Type} {x x' : Prog E σ ε α} {f f' : α → Prog E σ ε β} (hx : PSub x x')
+      (hf : ∀ a, PSub (f a) (f' a)) : PSub (.bind x f) (.bind x' f')
+  | loop {α β : Type} {k k' : α → Prog E σ ε (α ⊕ β)} (hk : ∀ a, PSub (k a) (k' a)) (a : α) :
+      PSub (.loop k a) (.loop k' a)
+
+theorem PSub.refl : ∀ {α : Type} (x : Prog E σ ε α), PSub x x
+  | _, .act x => .act (Act.Sub.refl x)
+  | _, .op c => .op c
+  | _, .bind x f => .bind (PSub.refl x) fun a => PSub.refl (f a)
+  | _, .loop k a => .loop (fun a => PSub.refl (k a)) a
+
+/-- A trailing gap that lists more. -/
+theorem psub_trail {g g' : Act σ ε Unit} (hg : Act.Sub g g') (x : Prog E σ ε α) :
+    PSub (trail g x) (trail g' x) :=
+  .bind (PSub.refl x) fun _ => .bind (.act hg) fun _ => PSub.refl _
+
+theorem psub_lift {ρ : Type} (L : Lens ρ σ) {α : Type} {x x' : Prog E σ ε α} (hs : PSub x x') :
+    PSub (lift L x) (lift L x') := by
+  induction hs with
+  | act h => exact .act (Act.Sub.zoom L h)
+  | op c => exact .op c
+  | bind _ _ ihx ihf => exact .bind ihx ihf
+  | loop _ a ih => exact .loop ih a
+
+theorem handle_psub {h h' : Handler E σ ε} (hh : ∀ β (c : E β), Act.Sub (h β c) (h' β c))
+    {α : Type} {x x' : Prog E σ ε α} (hs : PSub x x') : Act.Sub (handle h x) (handle h' x') := by
+  induction hs with
+  | act h => exact h
+  | op c => exact hh _ c
+  | bind _ _ ihx ihf => exact .bind ihx ihf
+  | loop _ a ih => exact .loop ih a
+
+/-- **The replay finds at least as much** under handlers that list more, of a program that
+lists more. -/
+theorem replay_sub {h h' : Handler E σ ε} (M : Matcher E W)
+    (hh : ∀ β (c : E β), Act.Sub (h β c) (h' β c)) {x x' : Prog E σ ε α} (hx : PSub x x') :
+    Act.Sub (replay h M x) (replay h' M x') :=
+  handle_psub (fun β c => .bind (Act.Sub.zoom _ (hh β c)) fun _ => Act.Sub.refl _)
+    (psub_lift _ hx)
+
+theorem lineEnds_sub {h h' : Handler E σ ε} {M : Matcher E W}
+    (hh : ∀ β (c : E β), Act.Sub (h β c) (h' β c)) {x x' : Prog E σ ε α} (hx : PSub x x')
+    {n n' : Nat} (hn : n ≤ n') {acc : σ → Bool} {s s' : σ} {w : List W}
+    (hm : s' ∈ lineEnds n h M x acc s w) : s' ∈ lineEnds n' h' M x' acc s w := by
+  obtain ⟨a, ho, ha⟩ := mem_lineEnds.1 hm
+  exact mem_lineEnds.2 ⟨a, Act.eval_sub (replay_sub M hh hx) _ _ (Act.eval_mono hn _ _ _ ho), ha⟩
+
 /-! ## Membership tests and the breadth-first closure -/
 
 /-- A reflexive, transitive relation: `le s t` reads "`t` stands for `s`". -/
@@ -1024,6 +1077,32 @@ theorem fresh_nodup (m : Member σ) (hc : m.Complete) (seen : List σ) :
       rcases List.mem_cons.1 htm with rfl | htm
       · exact fun hs => ht (hc (List.mem_append_left _ hs))
       · exact hd t htm
+
+/-- The test finds every state that a member stands for. -/
+def CompleteUp (m : Member σ eqv) : Prop :=
+  ∀ {t u : σ} {l : List σ}, u ∈ l → eqv t u → m.test t l = true
+
+theorem ofRel_completeUp [DecidableRel eqv] (pre : Pre eqv) : (ofRel eqv pre).CompleteUp :=
+  fun hu he => List.any_eq_true.2 ⟨_, hu, decide_eq_true he⟩
+
+/-- With a test that finds every state a member stands for, no kept state stands for, or is
+stood for by, another kept state or a seen one, when `eqv` is symmetric. -/
+theorem fresh_pairwise (m : Member σ eqv) (hc : m.CompleteUp) (seen : List σ) :
+    ∀ (l : List σ), (m.fresh seen l).Pairwise (fun t u => ¬ eqv t u) ∧
+      ∀ t ∈ m.fresh seen l, ∀ u ∈ seen, ¬ eqv t u
+  | [] => ⟨List.Pairwise.nil, fun _ h => absurd h List.not_mem_nil⟩
+  | u :: l => by
+    obtain ⟨hn, hd⟩ := fresh_pairwise m hc seen l
+    simp only [fresh]
+    split
+    · exact ⟨hn, hd⟩
+    · rename_i ht
+      refine ⟨List.pairwise_cons.2 ⟨fun v hv he => ht (hc (List.mem_append_right _ hv) he), hn⟩,
+        ?_⟩
+      intro t htm v hv
+      rcases List.mem_cons.1 htm with rfl | htm
+      · exact fun he => ht (hc (List.mem_append_left _ hv) he)
+      · exact hd t htm v hv
 
 end Member
 
@@ -1154,6 +1233,23 @@ theorem bfs_nodup (m : Member σ) (hc : m.Complete) : ∀ (k : Nat) (seen front 
 theorem closeB_nodup (m : Member σ) (hc : m.Complete) (k : Nat) (front : List σ) :
     (closeB m next k front).Nodup :=
   bfs_nodup next m hc k [] _ (by simpa using (m.fresh_nodup hc [] front).1)
+
+theorem bfs_pairwise (hc : m.CompleteUp) (hsym : ∀ s t, eqv s t → eqv t s) :
+    ∀ (k : Nat) (seen front : List σ), (seen ++ front).Pairwise (fun t u => ¬ eqv t u) →
+      ((bfs m next k seen front).1 ++ (bfs m next k seen front).2).Pairwise
+        (fun t u => ¬ eqv t u)
+  | 0, _, _, h => h
+  | k + 1, seen, front, h => by
+    obtain ⟨hn, hd⟩ := m.fresh_pairwise hc (seen ++ front) (front.flatMap next)
+    refine bfs_pairwise hc hsym k _ _ (List.pairwise_append.2 ⟨h, hn, ?_⟩)
+    intro a ha b hb he
+    exact hd b hb a ha (hsym _ _ he)
+
+/-- **The closure keeps one state per class**: with a test that finds every state a member
+stands for (`Member.ofRel`), and a symmetric `eqv`, no two listed states are equivalent. -/
+theorem closeB_pairwise (hc : m.CompleteUp) (hsym : ∀ s t, eqv s t → eqv t s) (k : Nat)
+    (front : List σ) : (closeB m next k front).Pairwise (fun t u => ¬ eqv t u) :=
+  bfs_pairwise m next hc hsym k [] _ (by simpa using (m.fresh_pairwise hc [] front).1)
 
 end Bfs
 
@@ -1365,6 +1461,14 @@ theorem close_complete_up {n k : Nat} {front : List σ} (hc : Hd.closed n k fron
 theorem close_nodup (Hd : Hidden σ) (hc : Hd.mem.Complete) (n k : Nat) (front : List σ) :
     (Hd.close n k front).Nodup :=
   closeB_nodup _ _ hc k front
+
+/-- **The closure up to an equivalence keeps one state per class**: no two listed states are
+equivalent, for a symmetric `eqv` and a test that finds every state a member stands for
+(`Member.ofRel`, by `Member.ofRel_completeUp`). -/
+theorem close_pairwise {eqv : σ → σ → Prop} (Hd : Hidden σ eqv) (hc : Hd.mem.CompleteUp)
+    (hsym : ∀ s t, eqv s t → eqv t s) (n k : Nat) (front : List σ) :
+    (Hd.close n k front).Pairwise (fun t u => ¬ eqv t u) :=
+  closeB_pairwise _ _ hc hsym k front
 
 end Hidden
 
@@ -2061,6 +2165,19 @@ theorem hcheckLinesIn_complete (M : Matcher E W) (hh : ∀ β (c : E β), (h β 
   exact ⟨n, k, fun front hf => gcheckLinesIn_sub (C := Hd.closerK n k) (C' := Hd.closer n k)
     (Nat.le_refl n) (fun _ _ hf s hs => Hidden.close_mono (Nat.le_refl n) (Nat.le_refl k) hf hs)
     lines front front (fun _ h => h) s' (hn front hf)⟩
+
+/-- The same, for every larger fuel and closure bound. -/
+theorem hcheckLinesIn_complete_mono (M : Matcher E W) (hh : ∀ β (c : E β), (h β c).Listed)
+    (ha : ∀ l, Listed (acts l)) (hc : Hd.Complete) {s s' : σ} {lines : List (Line Lab W Ob)}
+    (hs : HSteps (Reach Hd.rel) (WStepIn (Reach Hd.rel) h M acts view) s lines s') :
+    ∃ n k, ∀ n' k', n ≤ n' → k ≤ k' → ∀ front, s ∈ front →
+      s' ∈ gcheckLines (Hd.closer n' k') n' ((Hd.closer n' k').handler h) M
+        ((Hd.closer n' k').acts acts) view front lines := by
+  obtain ⟨n, k, hn⟩ := hcheckLinesIn_complete M hh ha hc hs
+  exact ⟨n, k, fun n' k' hn' hk' front hf =>
+    gcheckLinesIn_sub (C := Hd.closer n k) (C' := Hd.closer n' k') hn'
+      (fun _ _ hf s hs => Hidden.close_mono hn' hk' hf hs) lines front front (fun _ h => h) s'
+      (hn front hf)⟩
 
 end Fuel
 
