@@ -32,7 +32,7 @@ use crate::{
     Backend,
     clock::Instant,
     code::{Arg, Compiled, Fields, Param, Site},
-    compile::compile,
+    compile::{CompileOptions, compile},
     layout::Domain,
     order::cmp,
     properties,
@@ -821,7 +821,14 @@ impl Session {
         // value, which `observe` computes; `owes` adds the system's fairness (F0010).
         let mut fns: Vec<_> = program.derived.iter().map(|d| (d.observe, 1, 0)).collect();
         let owed = owes::lower(&mut program, &mut fns);
-        let compiled = match compile(&program, &initial, &fns, &mut heap, backend, false, gated()) {
+        let compiled = match compile(
+            &program,
+            &initial,
+            &fns,
+            &mut heap,
+            backend,
+            CompileOptions { arms: false, gates: gated(), ops: true },
+        ) {
             Ok(compiled) => compiled,
             Err(err) => return Err(error(err.message, err.span)),
         };

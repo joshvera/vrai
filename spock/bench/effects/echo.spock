@@ -1,0 +1,250 @@
+// RQ2 (F0014): specs/echo.spock with each node's inbox as an effect, `Net`.
+// The echo algorithm (Chang): the initiator sends a message to its neighbours, each node
+// takes the first sender as its parent and passes the message on, and once a node has heard
+// from all its neighbours it echoes to its parent, which builds a spanning tree. A port of
+// tlaplus/Examples specifications/echo/Echo.tla with MCEcho's model, three nodes fully
+// meshed. TypeOK is the declared types and `type_ok`. PlusCal's two asserts are invariants
+// on the states where the asserts are evaluated.
+
+type Node;
+
+// The neighbour relation, irreflexive, symmetric and connected.
+const R: Map<(Node, Node), Bool>;
+
+const INITIATOR: Node = choose n: Node { true };
+
+type Kind =
+    | M
+    | C;
+
+struct Msg {
+    kind: Kind,
+    sndr: Node,
+}
+
+type Pc =
+    | N0
+    | N1
+    | N2
+    | Done;
+
+// Echo's assumption: R is irreflexive, symmetric and connected. That the initiator is a node
+// and R a relation over nodes are their types.
+fn irreflexive() -> Bool {
+    all n: Node { !R[(n, n)] }
+}
+
+fn symmetric() -> Bool {
+    all m: Node, n: Node { R[(m, n)] == R[(n, m)] }
+}
+
+fn connected() -> Bool {
+    let edges: Set<(Node, Node)> = { (m, n) for m: Node, n: Node if R[(m, n)] };
+    let reach: Set<(Node, Node)> = closure(edges, { n for n: Node }.len());
+    all m: Node, n: Node { m == n || (m, n) in reach }
+}
+
+// The network (F0014): each node's inbox, as an effect.
+interface Net {
+    action new() -> Net;
+    action send(self, p: Node, q: Node, kind: Kind) -> Net;
+    action multicast(self, p: Node, dest: Set<Node>, kind: Kind) -> Net;
+    action recv(self, at: Node) -> (Net, Msg);
+}
+
+struct Inboxes {
+    boxes: Map<Node, Set<Msg>>,
+}
+
+impl Inboxes {
+    action new() -> Inboxes {
+        Inboxes { boxes: { n -> {} for n: Node } }
+    }
+
+    action send(self, p: Node, q: Node, kind: Kind) -> Inboxes {
+        Inboxes { boxes: send(self.boxes, p, q, kind) }
+    }
+
+    action multicast(self, p: Node, dest: Set<Node>, kind: Kind) -> Inboxes {
+        Inboxes { boxes: multicast(self.boxes, p, dest, kind) }
+    }
+
+    action recv(self, at: Node) -> (Inboxes, Msg) {
+        let msg = one_of(self.boxes[at]);
+        (Inboxes { boxes: self.boxes.update(at, self.boxes[at] - {msg}) }, msg)
+    }
+}
+
+struct State {
+    inbox: Net,
+    pc: Map<Node, Pc>,
+    parent: Map<Node, Option<Node>>,
+    children: Map<Node, Set<Node>>,
+    rcvd: Map<Node, Int>,
+    nbrs: Map<Node, Set<Node>>,
+}
+
+fn neighbors(n: Node) -> Set<Node> {
+    { m for m: Node if R[(m, n)] }
+}
+
+// The network once p sends a message of this kind to q.
+fn send(net: Map<Node, Set<Msg>>, p: Node, q: Node, kind: Kind) -> Map<Node, Set<Msg>> {
+    net.update(q, net[q] | {Msg { kind, sndr: p }})
+}
+
+// The network once p sends a message of this kind to every node in dest.
+fn multicast(
+    net: Map<Node, Set<Msg>>,
+    p: Node,
+    dest: Set<Node>,
+    kind: Kind,
+) -> Map<Node, Set<Msg>> {
+    { m -> if m in dest { net[m] | {Msg { kind, sndr: p }} } else { net[m] } for m: Node }
+}
+
+// TLA+'s TransitiveClosure, as Relation.tla computes it: the pairs joined by at most 2^k
+// steps of r.
+fn closure(r: Set<(Node, Node)>, k: Int) -> Set<(Node, Node)> {
+    if k == 0 {
+        r
+    } else {
+        let c = closure(r, k - 1);
+        c | { (x, y) for x: Node, y: Node if exists z: Node { (x, z) in c && (z, y) in c } }
+    }
+}
+
+impl State {
+    action init() -> State {
+        let inbox = Net::new();
+        State {
+            inbox,
+            pc: { n -> N0 for n: Node },
+            parent: { n -> None for n: Node },
+            children: { n -> {} for n: Node },
+            rcvd: { n -> 0 for n: Node },
+            nbrs: { n -> neighbors(n) for n: Node },
+        }
+    }
+
+    action n0(self, n: Node) -> State {
+        require self.pc[n] == N0;
+        if n == INITIATOR {
+            let inbox = self.inbox.multicast(n, self.nbrs[n], M);
+            Self { ..self, inbox, pc: self.pc.update(n, N1) }
+        } else {
+            Self { ..self, pc: self.pc.update(n, N1) }
+        }
+    }
+
+    action n1(self, n: Node) -> State {
+        require self.pc[n] == N1;
+        if self.rcvd[n] < self.nbrs[n].len() {
+            let (net, msg) = self.inbox.recv(n);
+            let rcvd = self.rcvd[n] + 1;
+            let children = if msg.kind == C { self.children[n] | {msg.sndr} } else { self.children[n] };
+            if n != INITIATOR && rcvd == 1 {
+                let inbox = net.multicast(n, self.nbrs[n] - {msg.sndr}, M);
+                Self {
+                    ..self,
+                    parent: self.parent.update(n, Some(msg.sndr)),
+                    inbox,
+                    rcvd: self.rcvd.update(n, rcvd),
+                    children: self.children.update(n, children),
+                }
+            } else {
+                Self {
+                    ..self,
+                    inbox: net,
+                    rcvd: self.rcvd.update(n, rcvd),
+                    children: self.children.update(n, children),
+                }
+            }
+        } else {
+            Self { ..self, pc: self.pc.update(n, N2) }
+        }
+    }
+
+    action n2(self, n: Node) -> State {
+        require self.pc[n] == N2;
+        match self.parent[n] {
+            Some(p) => if n != INITIATOR {
+                let inbox = self.inbox.send(n, p, C);
+                Self { ..self, inbox, pc: self.pc.update(n, Done) }
+            } else {
+                Self { ..self, pc: self.pc.update(n, Done) }
+            },
+            None => Self { ..self, pc: self.pc.update(n, Done) },
+        }
+    }
+
+    action terminating(self) -> State {
+        require all n: Node { self.pc[n] == Done };
+        self
+    }
+
+    action next(self) -> State {
+        any {
+            any n: Node {
+                any { self.n0(n), self.n1(n), self.n2(n) }
+            },
+            self.terminating(),
+        }
+    }
+
+    fn type_ok(self) -> Bool {
+        all n: Node {
+            self.nbrs[n] == neighbors(n)
+                && 0 <= self.rcvd[n]
+                && self.rcvd[n] <= self.nbrs[n].len()
+                && all msg in self.inbox.boxes[n] { msg.sndr in self.nbrs[n] }
+        }
+    }
+
+    // The assert in n1: the first message a node other than the initiator receives is an m.
+    fn first_message_is_m(self) -> Bool {
+        all n: Node {
+            n != INITIATOR && self.pc[n] == N1 && self.rcvd[n] == 0 && 0 < self.nbrs[n].len()
+                ==> all msg in self.inbox.boxes[n] { msg.kind == M }
+        }
+    }
+
+    // The assert in n2: a node other than the initiator echoes to a neighbour.
+    fn parent_is_neighbor(self) -> Bool {
+        all n: Node {
+            n != INITIATOR && self.pc[n] == N2
+                ==> match self.parent[n] {
+                    Some(p) => p in self.nbrs[n],
+                    None => false,
+                }
+        }
+    }
+
+    // Once every node is done, every other node descends from the initiator, and no node
+    // from itself.
+    fn ancestor_properties(self) -> Bool {
+        if all n: Node { self.pc[n] == Done } {
+            let is_parent = { (m, p) for m: Node, p: Node if self.parent[m] == Some(p) };
+            let anc = closure(is_parent, { n for n: Node }.len());
+            all n: Node { n != INITIATOR ==> (n, INITIATOR) in anc }
+                && all n: Node { !((n, n) in anc) }
+        } else {
+            true
+        }
+    }
+}
+
+model three_nodes {
+    type Net = Inboxes;
+    type Node = {a, b, c};
+    const R = { e -> e.0 != e.1 for e in { (m, n) for m: Node, n: Node } };
+    init = State::init;
+    next = State::next;
+    assumptions = [irreflexive, symmetric, connected];
+    invariants = [
+        State::type_ok,
+        State::first_message_is_m,
+        State::parent_is_neighbor,
+        State::ancestor_properties,
+    ];
+}

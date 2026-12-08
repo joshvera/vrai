@@ -194,7 +194,9 @@ fn lower_files(
         }
     }
     // Opacity again, on the typed program, failing closed (F0014 rev 2.7).
-    crate::effects::typed::check(&lowerer.program).map_err(one)?;
+    if !crate::effects::skip_typed() {
+        crate::effects::typed::check(&lowerer.program).map_err(one)?;
+    }
     let mut tags = crate::effects::typed::Tags::new();
     for (st, field, iface) in &resolved.fields {
         for (id, def) in lowerer.program.types.iter().enumerate() {
@@ -206,7 +208,9 @@ fn lower_files(
             }
         }
     }
-    crate::effects::typed::linear(&lowerer.program, tags).map_err(one)?;
+    if !crate::effects::skip_typed() {
+        crate::effects::typed::linear(&lowerer.program, tags).map_err(one)?;
+    }
     let program = &mut lowerer.program;
     if let Err(message) = program.probability_model() {
         let span = program.model.span;

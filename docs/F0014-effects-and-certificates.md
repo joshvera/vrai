@@ -133,6 +133,12 @@ operation. Its unit is the operation's result, not every later choice: after
 `let (n, r) = self.net.send(..)`, `any b: Bool { .. }` with one branch blocked is accepted,
 because the driver resolves the choice from the next log line. A continuation inside
 `enabled` stops at its first state, so the check fires only where `next` would fail too.
+The count is compiled only where it could fire: a continuation that yields to the search or
+to `enabled` and yields a state on every path (no `Stop`, no `one_of` or `random`, every arm
+and branch of an `if` or `match`, some branch of an `any`, binds only of actions that do the
+same) needs none. The operation record a trace line's `ops` is matched against
+(`Inst::OpPush`) is compiled only for `spock trace`. Both cut what an effect costs a search
+(paper A, RQ1; `spock/bench/effects/`).
 
 ### IR
 
