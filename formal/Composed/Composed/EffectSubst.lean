@@ -837,6 +837,23 @@ theorem toSpec_inline (M : EModel E ρ ε Lab) (h : Handler E τ ε) (I : τ →
   simp only [toSpec, Prog.handle_inline]
   rfl
 
+/-- **TLA+ `INSTANCE` does not distribute over `ENABLED`** (Specifying Systems, Section 17.8,
+p. 336, the module with `C ≜ B(A)`). Module `N` has variables `u, v`, `A ≜ u' = u ∧ v' ≠ v`,
+`B(d) ≜ ENABLED d`, `C ≜ B(A)`; `I ≜ INSTANCE N WITH u ← x, v ← x`. Instantiation renames the
+primes bound by `ENABLED` before substituting, so `I!C` is `ENABLED` of `A` at `(x, x)`, which
+holds; `I!B(I!A)` is `ENABLED` of `A` substituted, `x' = x ∧ x' ≠ x`, which does not. So
+inlining a definition and instantiating do not commute in TLA+, and neither do `WF` and `SF`,
+which are defined from `ENABLED`. In Vrai the workload cannot alias the handler's state (the
+world is a product), binding is inlining on the nose (`toSpec_inline`), and `ENABLED` is
+computed on the bound spec. -/
+theorem instance_enabled_not_distributive (x : Nat) :
+    let A : Nat × Nat → Nat × Nat → Prop := fun s t => t.1 = s.1 ∧ t.2 ≠ s.2
+    -- `I!C`: `ENABLED A` in `N`, then `u, v ← x`.
+    (∃ t, A (x, x) t) ∧
+    -- `I!B(I!A)`: `u, v ← x` in `A`, then `ENABLED`.
+    ¬ ∃ x', A (x, x) (x', x') :=
+  ⟨⟨(x, x + 1), rfl, by simp⟩, fun ⟨_, h1, h2⟩ => h2 h1⟩
+
 /-- **A context that uses an action negatively is not monotone.** With
 `C A s s' := ¬ ENABLED A ∧ s' = s + 1`, `⊥ ⊆ ⊤` but `C ⊥` has a step `C ⊤` lacks. TLA+ lets a
 defined higher-order operator use an action parameter this way, with no polarity discipline. A

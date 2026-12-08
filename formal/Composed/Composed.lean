@@ -280,6 +280,7 @@ in the package fails the build through its warning.
 #print axioms Composed.Prog.closed_handle
 #print axioms Composed.EModel.toSpec_inline
 #print axioms Composed.EModel.negative_context_not_monotone
+#print axioms Composed.EModel.instance_enabled_not_distributive
 #print axioms Composed.EModel.fair_obs_eq
 #print axioms Composed.EModel.fair_subst_needs_labels
 #print axioms Composed.fair_sched

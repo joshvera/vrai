@@ -391,14 +391,20 @@ states `I`; the result is an ordinary `Spec` over the world `ρ × τ`.
   handler, with the handler's state frozen. Binding lands in `Act`, not in Typed TLA's
   `Action`, which has no sequential composition.
 - **The INSTANCE objection.** `INSTANCE` with substitution also gives "a bound model is a
-  closed spec", and `WITH x <- f(y)` is a refinement mapping. Three things differ. First, a
-  constant operator parameter of a non-constant module can only be instantiated by
-  constant-level operators (Specifying Systems, Section 17.8, to verify), so `INSTANCE` cannot
-  abstract over an action that has hidden state. Second, a defined higher-order operator can
-  take an action, but with no polarity discipline: under `¬ ENABLED` a stronger action gives a
-  weaker spec (`negative_context_not_monotone`). A `Prog` only runs its operations, so safety
-  substitution is unconditional (`behaviour_subst`); `ENABLED` comes back negatively only
-  through fairness, which is exactly the `Reflects` obligation. Third, TLA+ has no distinction
+  closed spec", and `WITH x <- f(y)` is a refinement mapping. Three things differ, checked
+  against Specifying Systems (18 June 2002 printing). First, in a nonconstant module a declared
+  constant operator may only be instantiated by a constant-level expression, and a variable by
+  one of level 0 or 1 (Section 17.5.5, p. 330), so no parameter of `INSTANCE` can be an action,
+  let alone one with hidden state. Second, instantiation does not distribute over `ENABLED`,
+  nor over `WF` and `SF`, which are defined from it (Section 17.8, pp. 335-337). Lamport's own
+  example, `instance_enabled_not_distributive`: with `u, v ← x`, `I!C ≡ TRUE` but
+  `I!B(I!A) ≡ FALSE`, so inlining and instantiating do not commute. In Vrai the workload cannot
+  alias the handler's state (the world is a product), binding is inlining on the nose
+  (`toSpec_inline`), and `ENABLED` is computed on the bound spec. A defined higher-order
+  operator can take an action, but with no polarity discipline: under `¬ ENABLED` a stronger
+  action gives a weaker spec (`negative_context_not_monotone`). A `Prog` only runs its
+  operations, so safety substitution is unconditional (`behaviour_subst`); `ENABLED` comes back
+  only through fairness, which is the `Reflects` obligation. Third, TLA+ has no distinction
   between failing, blocking and diverging, and no logs.
 
 `EffectForced.lean` backs each of the paper's three decisions with a counterexample to the
