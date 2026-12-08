@@ -19,5 +19,18 @@
       "instances": 1
     }
   ],
-  "reference_cfg": "TLC_EWD840_ref"
+  "reference_cfg": "TLC_EWD840_ref",
+  "mutate": {
+    "module": "EWD840",
+    "from": "Init ==",
+    "to": "vars =="
+  },
+  "fairness_formulas": {
+    "safety": "Init /\\ [][Next]_vars",
+    "helpers": {
+      "Fair_System": {
+        "weak": "WF_vars(System)"
+      }
+    }
+  }
 }

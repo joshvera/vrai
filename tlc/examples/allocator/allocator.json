@@ -34,5 +34,24 @@
       "instances": 3
     }
   ],
-  "reference_cfg": "TLC_Scheduling_ref"
+  "reference_cfg": "TLC_Scheduling_ref",
+  "mutate": {
+    "module": "SchedulingAllocator",
+    "from": "Init ==",
+    "to": "Next =="
+  },
+  "fairness_formulas": {
+    "safety": "Init /\\ [][Next]_vars",
+    "helpers": {
+      "Fair_Return": {
+        "weak": "(\\A c \\in Clients : WF_vars(unsat[c] = {} /\\ Return(c, alloc[c])))"
+      },
+      "Fair_Allocate": {
+        "weak": "(\\A c \\in Clients : WF_vars(\\E S \\in SUBSET Resources : Allocate(c, S)))"
+      },
+      "Fair_Schedule": {
+        "weak": "WF_vars(Schedule)"
+      }
+    }
+  }
 }

@@ -7,5 +7,10 @@
   "abstract": "TLC_Voting",
   "helpers": [],
   "spec": [],
-  "reference_cfg": "TLC_Paxos_ref"
+  "reference_cfg": "TLC_Paxos_ref",
+  "mutate": {
+    "module": "Paxos",
+    "from": "Init ==",
+    "to": "Next =="
+  }
 }

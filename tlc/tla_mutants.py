@@ -1,0 +1,183 @@
+#!/usr/bin/env python3
+"""TLA+-level mutants of the refinements in tlc/examples (F0016): does the certificate
+pipeline agree with TLC's own refinement check on specs it was not written against?
+
+usage: [TLA_LIBRARY=DIR] tla_mutants.py TLCCERT EXAMPLES_CHECKOUT TLA2TOOLS_JAR OUT [EXAMPLE.json...]
+
+Code mutants change one operator occurrence in the implementation module (the example's
+`mutate` region, from the `from` line up to the `to` line, comments skipped): = and #,
+\\in and \\notin, > and >=, < and <=, TRUE and FALSE, \\cup and \\cap. Fairness mutants (for
+examples with `fairness_formulas`) drop one concrete fairness condition, or weaken a strong
+one to weak: the condition's wrapper operator is renamed so it labels nothing TLC checks,
+and the reference check uses `SpecV`, the spec with the changed fairness.
+
+Each mutant is dumped (dump.py); one TLC rejects (a parse or evaluation error, or a dump
+over the time limit) is invalid and skipped. For each valid mutant: if TLC's check holds,
+the pipeline must emit a certificate that tlccert passes; if it is violated, emit.py must
+refuse and the certificate it writes with --force must fail tlccert. Anything else is a
+disagreement; the script exits 1 on any.
+"""
+import json, os, random, re, shutil, subprocess, sys, tempfile
+
+OPS = [
+    ("eq", re.compile(r"(?<=\s)=(?=\s)"), "#"),
+    ("neq", re.compile(r"(?<=\s)#(?=\s)"), "="),
+    ("in", re.compile(r"\\in\b"), r"\\notin"),
+    ("notin", re.compile(r"\\notin\b"), r"\\in"),
+    ("gt", re.compile(r"(?<=\s)>(?=\s)"), ">="),
+    ("lt", re.compile(r"(?<=\s)<(?=\s)"), "<="),
+    ("true", re.compile(r"\bTRUE\b"), "FALSE"),
+    ("false", re.compile(r"\bFALSE\b"), "TRUE"),
+    ("cup", re.compile(r"\\(cup|union)\b"), r"\\cap"),
+]
+PER_EXAMPLE = int(os.environ.get("TLA_MUTANTS_PER_EXAMPLE", "7"))
+TIMEOUT = int(os.environ.get("TLA_MUTANT_TIMEOUT", "300"))
+
+
+def sites(text, frm, to):
+    """(line, start, end, op, replacement) for each operator occurrence in the region."""
+    lines = text.split("\n")
+    a = next(i for i, l in enumerate(lines) if l.startswith(frm))
+    b = next(i for i, l in enumerate(lines) if i > a and l.startswith(to))
+    # Skip the initial predicate's own definition: x = v or x \in S there becomes an
+    # unbounded set of initial states, which TLC cannot enumerate.
+    a += 1
+    while a < b and (lines[a][:1].isspace() or not lines[a].strip()):
+        a += 1
+    out, block = [], False
+    for i in range(a, b):
+        code = lines[i]
+        if block or "(*" in code:
+            block = "*)" not in code
+            continue
+        code = code.split("\\*")[0]
+        for name, rx, rep in OPS:
+            for m in rx.finditer(code):
+                if not unbounding(code[:m.start()], name):
+                    out.append((i, m.start(), m.end(), name, rep))
+    return lines, out
+
+
+def unbounding(before, op):
+    """True where the mutant would leave a variable or a bound unbounded, so TLC can only
+    reject it: x' = e and ![k] = e (an EXCEPT) under = / #, and quantifier, set-former and
+    function bounds under \\in / \\notin."""
+    b = before.rstrip()
+    if op in ("eq", "neq"):
+        return b.endswith("'") or re.search(r"!(\[[^\]]*\]|\.\w+)+$", b) is not None
+    if op in ("in", "notin"):
+        return b.endswith("'") or re.search(r"(\\[AE]|CHOOSE|[\[{,])\s*[\w\s,<>]*$", b) is not None
+    return False
+
+
+def code_mutants(ex, examples):
+    m = ex["mutate"]
+    src = next(os.path.join(examples, s, m["module"] + ".tla") for s in ex["sources"]
+               if os.path.exists(os.path.join(examples, s, m["module"] + ".tla")))
+    lines, ss = sites(open(src).read(), m["from"], m["to"])
+    rnd = random.Random(m["module"])  # fixed per module: the same mutants on every run
+    for (i, s, e, name, rep) in sorted(rnd.sample(ss, min(PER_EXAMPLE, len(ss)))):
+        new = list(lines)
+        new[i] = lines[i][:s] + rep.replace("\\\\", "\\") + lines[i][e:]
+        yield f"{name}@{i + 1}.{s + 1}", {m["module"] + ".tla": "\n".join(new)}, {}, lines[i].strip()
+
+
+def fairness_mutants(ex, ex_dir):
+    f = ex.get("fairness_formulas")
+    if not f:
+        return
+    conc = open(os.path.join(ex_dir, ex["concrete"] + ".tla")).read()
+    ref = open(os.path.join(ex_dir, ex["reference_cfg"] + ".cfg")).read()
+    hs = f["helpers"]
+    variants = [("drop_" + op, op, None) for op in hs]
+    variants += [("weaken_" + op, op, "weak") for op, d in hs.items() if "strong" in d]
+    for tag, op, keep in variants:
+        def formula(o):
+            d = hs[o]
+            if o == op:
+                return d[keep] if keep else None
+            strong = next(h["strong"] for h in ex["helpers"] if h["op"] == o)
+            return d["strong" if strong else "weak"]
+        fair = [x for x in (formula(o) for o in hs) if x] or ["TRUE"]
+        w = conc.replace("====", f"SpecV == {f['safety']} /\\ " + " /\\ ".join(fair) + "\n====")
+        helpers = [dict(h) for h in ex["helpers"]]
+        if keep:
+            for h in helpers:
+                if h["op"] == op:
+                    h["strong"] = False
+        else:
+            w = re.sub(rf"\b{op}\b", "Dropped" + op[len("Fair"):], w)
+            helpers = [h for h in helpers if h["op"] != op]
+        files = {ex["concrete"] + ".tla": w,
+                 ex["reference_cfg"] + ".cfg": re.sub(r"SPECIFICATION \w+", "SPECIFICATION SpecV", ref)}
+        yield tag, files, {"helpers": helpers}, f"{tag}: SpecV fairness " + " /\\ ".join(fair)
+
+
+def run(cmd, **kw):
+    return subprocess.run(cmd, capture_output=True, text=True, **kw)
+
+
+def check(tlccert, ex_path, examples, jar, d, name, files, patch):
+    ex_dir = os.path.dirname(os.path.abspath(ex_path))
+    ex = json.load(open(ex_path))
+    mdir = os.path.join(d, name)
+    shutil.rmtree(mdir, ignore_errors=True)
+    shutil.copytree(ex_dir, mdir, ignore=shutil.ignore_patterns("*.json"))
+    for f, text in files.items():
+        open(os.path.join(mdir, f), "w").write(text)
+    ex.update(patch, instances_at_most=True, name=f"{ex['name']} [{name}]")
+    ex.pop("expect", None)
+    mex = os.path.join(mdir, "example.json")
+    json.dump(ex, open(mex, "w"))
+    world, cert = os.path.join(d, name + ".world.json"), os.path.join(d, name + ".json")
+    here = os.path.dirname(os.path.abspath(__file__))
+    try:
+        r = run([sys.executable, os.path.join(here, "dump.py"), mex, examples, jar, world], timeout=TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return "invalid", "dump over the time limit"
+    if r.returncode != 0:
+        # TLC rejecting the mutant is not a verdict; any other dump refusal is reported.
+        msg = (r.stdout + r.stderr).strip()
+        if "TLC on" in msg or "reference check" in msg:
+            return "invalid", msg.splitlines()[0][:120]
+        return "dump refused", msg[-300:]
+    verdict = json.load(open(world))["stats"]["reference"]["verdict"]
+    e = run([sys.executable, os.path.join(here, "emit.py"), world, cert])
+    if e.returncode == 0:
+        ok = ": pass" in run([tlccert, "--world", world, cert]).stdout
+        outcome = "certified" if ok else "emitted, tlccert fails"
+    else:
+        run([sys.executable, os.path.join(here, "emit.py"), "--force", world, cert])
+        forced = ": pass" in run([tlccert, "--world", world, cert]).stdout
+        outcome = "forced certificate passes" if forced else "refused"
+    agree = (verdict, outcome) in {("holds", "certified"), ("violated", "refused")}
+    return ("agree" if agree else "DISAGREE"), f"TLC {verdict}; pipeline {outcome}"
+
+
+def main():
+    tlccert, examples, jar, out = sys.argv[1:5]
+    paths = sys.argv[5:] or sorted(
+        os.path.join(r, f) for r, _, fs in os.walk("tlc/examples") for f in fs
+        if f.endswith(".json") and "mutate" in json.load(open(os.path.join(r, f))))
+    os.makedirs(out, exist_ok=True)
+    rows, tally = [], {}
+    for p in paths:
+        ex = json.load(open(p))
+        b = os.path.basename(p)[:-5]
+        d = tempfile.mkdtemp(prefix=b + "-", dir=out)
+        muts = list(code_mutants(ex, examples)) + list(fairness_mutants(ex, os.path.dirname(p)))
+        for name, files, patch, what in muts:
+            kind, why = check(tlccert, p, examples, jar, d, name, files, patch)
+            tally[kind] = tally.get(kind, 0) + 1
+            rows.append((b, name, what, kind, why))
+            print(f"{b} {name}: {kind} ({why}) | {what}", flush=True)
+    with open(os.path.join(out, "tla_mutants.md"), "w") as f:
+        f.write("| example | mutant | changed | result | detail |\n|---|---|---|---|---|\n")
+        for r in rows:
+            f.write("| " + " | ".join(x.replace("|", "\\|") for x in r) + " |\n")
+    print("TLA+ mutants: " + ", ".join(f"{k} {v}" for k, v in sorted(tally.items())))
+    sys.exit(1 if tally.get("DISAGREE") or tally.get("dump refused") else 0)
+
+
+if __name__ == "__main__":
+    main()

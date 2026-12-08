@@ -7,5 +7,10 @@
   "abstract": "TLC_Lock",
   "helpers": [],
   "spec": [],
-  "reference_cfg": "TLC_Peterson_ref"
+  "reference_cfg": "TLC_Peterson_ref",
+  "mutate": {
+    "module": "Peterson",
+    "from": "Init ==",
+    "to": "Spec =="
+  }
 }

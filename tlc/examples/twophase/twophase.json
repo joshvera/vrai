@@ -7,5 +7,10 @@
   "abstract": "TLC_TCommit",
   "helpers": [],
   "spec": [],
-  "reference_cfg": "TLC_TwoPhase_ref"
+  "reference_cfg": "TLC_TwoPhase_ref",
+  "mutate": {
+    "module": "TwoPhase",
+    "from": "TPInit ==",
+    "to": "TPNext =="
+  }
 }

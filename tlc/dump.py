@@ -175,7 +175,9 @@ def main():
         out, claimed = [], set()
         for c in conds:
             mine = sorted(l for l in side_labels if l == c["op"] or l.startswith(c["op"] + "("))
-            if len(mine) != c["instances"]:
+            # A mutant (tla_mutants.py) may disable an instance everywhere: its condition is
+            # then vacuous, so fewer labelled instances are allowed there, never more.
+            if len(mine) != c["instances"] and not (ex.get("instances_at_most") and len(mine) < c["instances"]):
                 sys.exit(f"{side} fairness {c['op']}: {len(mine)} labelled instances, "
                          f"the example declares {c['instances']}: {mine[:6]}")
             claimed.update(mine)

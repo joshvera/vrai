@@ -193,6 +193,17 @@ b161453, CommunityModules debd73d):
 the loader and the check's bookkeeping: the review found that 84 of 525 single-point rank,
 helper and `q` mutants still pass, as valid certificates should. The world and TLA+-level
 negatives are the stronger evidence.
+- TLA+-level mutants (`tlc/tla_mutants.py`, its own CI step): the pipeline's verdict equals
+  TLC's on every valid mutant of the specs themselves, 51 of 51 locally: 17 where TLC's check
+  holds (each certified, `tlccert` passes) and 34 where it is violated (each refused, and the
+  forced certificate fails). Code mutants flip one operator in the implementation module of
+  seven examples (`=` and `#`, `\in` and `\notin`, `<` and `<=`, `>` and `>=`, `TRUE` and `FALSE`,
+  `\cup` and `\cap`; seven sites each, sampled with a fixed seed; mutants that only unbound a variable
+  are not generated). Fairness mutants drop each concrete condition of EWD840, the allocator
+  and the live cache, and weaken the cache's strong one; all eight are violated and refused.
+  TLC rejects 4 further mutants (evaluation errors); they are skipped, not counted. A mutant
+  that disables a fairness instance everywhere may label fewer instances than declared: the
+  condition is then vacuous.
 - Barriers' concrete state count (29,279) equals its Spock port's in F0014's corpus. The live
   cache's 5,196 matches the state count F0014 rev 2.6 quoted for a 21 MB certificate, which
   it did not attribute to a model; unverified.

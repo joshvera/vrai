@@ -49,3 +49,9 @@ jobs:
         run: |
           tlc/run.sh certs deps/Examples deps/tla2tools.jar
           cat certs/results.md >> "$GITHUB_STEP_SUMMARY"
+      - name: TLA+-level mutants (pipeline verdict = TLC's verdict)
+        env:
+          TLA_LIBRARY: ${{ github.workspace }}/deps/tlapm/library:${{ github.workspace }}/deps/CommunityModules/modules
+        run: |
+          python3 tlc/tla_mutants.py formal/Cert/.lake/build/bin/tlccert deps/Examples deps/tla2tools.jar tla-mutants
+          { echo; echo "### TLA+-level mutants"; cat tla-mutants/tla_mutants.md; } >> "$GITHUB_STEP_SUMMARY"

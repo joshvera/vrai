@@ -29,5 +29,25 @@
       "instances": 2
     }
   ],
-  "reference_cfg": "TLC_LiveWTC_ref"
+  "reference_cfg": "TLC_LiveWTC_ref",
+  "mutate": {
+    "module": "WriteThroughCacheInstanced",
+    "from": "Coherence ==",
+    "to": "Next =="
+  },
+  "fairness_formulas": {
+    "safety": "Spec",
+    "helpers": {
+      "Fair_RspDoRd": {
+        "weak": "(\\A p \\in Proc : WF_vars(Rsp(p) \\/ DoRd(p)))"
+      },
+      "Fair_RdMissDoWr": {
+        "weak": "(\\A p \\in Proc : WF_vars(RdMiss(p) \\/ DoWr(p)))",
+        "strong": "(\\A p \\in Proc : SF_vars(RdMiss(p) \\/ DoWr(p)))"
+      },
+      "Fair_MemQ": {
+        "weak": "WF_vars((QCond /\\ MemQWr) \\/ MemQRd)"
+      }
+    }
+  }
 }

@@ -8,5 +8,10 @@
   "abstract": "TLC_Consensus",
   "helpers": [],
   "spec": [],
-  "reference_cfg": "TLC_Voting_ref"
+  "reference_cfg": "TLC_Voting_ref",
+  "mutate": {
+    "module": "Voting",
+    "from": "Init ==",
+    "to": "Next  =="
+  }
 }
