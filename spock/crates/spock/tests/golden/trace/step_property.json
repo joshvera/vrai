@@ -1,0 +1,67 @@
+{
+  "behavior": [
+    {
+      "action": null,
+      "args": [],
+      "line": 1,
+      "state": {
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "action": "State::jump",
+      "args": [],
+      "line": 2,
+      "state": {
+        "x": 0,
+        "y": 2
+      }
+    }
+  ],
+  "coverage": {
+    "actions": [
+      "State::jump"
+    ],
+    "leaf_actions": [
+      "State::incr",
+      "State::jump",
+      "State::drift"
+    ],
+    "missing_actions": [
+      "State::incr",
+      "State::drift"
+    ],
+    "missing_fields": [],
+    "observed_fields": [
+      "x",
+      "y"
+    ],
+    "spec_fields": [
+      "x",
+      "y"
+    ],
+    "stutters": 0
+  },
+  "generated": 2,
+  "matched": 1,
+  "mode": "trace",
+  "model": "checked",
+  "most": 1,
+  "outcome": {
+    "kind": "step_property",
+    "line": 2,
+    "name": "State::steady",
+    "outside_bounds": {
+      "constraint": null,
+      "state": null
+    }
+  },
+  "search": "breadth_first",
+  "seconds": 0.0,
+  "spec": "golden.spock",
+  "states": 2,
+  "trace": "step_property.jsonl",
+  "unchecked": [],
+  "version": 3
+}

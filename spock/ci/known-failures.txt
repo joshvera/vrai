@@ -1,0 +1,31 @@
+# Workspace tests that fail where no CUDA GPU is installed, as `binary::test`. CI and
+# ci/nightly.sh run the whole workspace through ci/test-known.sh, which reports only failures
+# not listed here, so these never need a baseline rerun. The quick gate (ci/gate.sh) leaves
+# spock_gpu out, so it never meets them.
+#
+# Tests that need z3 are in ci/known-failures-no-z3.txt, which applies only where z3 isn't
+# on PATH. CI installs z3 5.3.3 and cvc5, so there every solver test must pass.
+#
+# Regenerate from a full run without a GPU: ci/nightly.sh prints the list it saw.
+parity::p1ac_nested_tuple_pattern_lowers_in_linear_memory
+parity::p1w_runtime_loop_span_falls_back_to_cpu
+parity::p1y_deep_nesting_falls_back_to_cpu
+parity::p2av_seq_capacity_adds_no_early_returns
+parity::p2ax_counting_a_range_too_big_to_build_is_an_error
+parity::parity_audit_r21_raw
+parity::parity_big2_partitioned_burst
+parity::parity_bounded_seq
+parity::parity_coverage_set_elems_and_dyn_nested_map
+parity::parity_inline_violations_and_features
+parity::parity_p0u_p2am_p2an_raw
+parity::parity_p0v_canonical_constant_sets
+parity::parity_p0w_burst_and_p3_fixes
+parity::parity_p1s_large_constant_ranges
+parity::parity_p1u_slab_frontier_growth
+parity::parity_p1v_wide_quantifiers
+parity::parity_p2ah_p2ak_raw
+parity::parity_p2ai_p2aj_and_paxos
+parity::parity_p2au_dropped_parts_keep_errors
+parity::parity_p2au_residual_dupkey_enabled_let
+parity::parity_real_specs
+parity::parity_wide_bitset

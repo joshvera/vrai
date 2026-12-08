@@ -344,6 +344,11 @@ theorem eval_noLoop (n : Nat) : ∀ {α : Type} (x : Act σ ε α), x.Listed →
     intro _ hnl
     exact False.elim hnl
 
+/-- The outcomes of a listed program without loops are the list at any fuel. -/
+theorem run_iff_eval_noLoop (n : Nat) {x : Act σ ε α} (hl : x.Listed) (hn : x.NoLoop) {s : σ}
+    {o : Out σ ε α} : x.Run s o ↔ some o ∈ eval n x s :=
+  (eval_exact (eval_noLoop n x hl hn s) o).symm
+
 /-- The search through the loop that never ends gives up, with any fuel. -/
 theorem eval_diverge (n : Nat) (s : σ) :
     eval n (Act.diverge : Act σ ε α) s = [none] := by

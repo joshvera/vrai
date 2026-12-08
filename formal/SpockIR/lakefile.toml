@@ -1,0 +1,10 @@
+name = "SpockIR"
+version = "0.1.0"
+defaultTargets = ["SpockIR", "spockir"]
+
+[[lean_lib]]
+name = "SpockIR"
+
+[[lean_exe]]
+name = "spockir"
+root = "Main"

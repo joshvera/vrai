@@ -181,6 +181,54 @@ Velvet and Veil programs are not: `pickCont` becomes `pickOrFail p` or `pick (.p
 - A pick with infinitely many witnesses has no listing (`no_listing_pickThenCount`), and
   `eval` gives up on its image at every fuel (`eval_pickThenCount`).
 
+- `DecideGraph.lean`, `DecideSearch.lean`, `Decide.lean`, `DecideVelvet.lean`,
+  `DecideScale.lean`: when every loop reaches finitely many configurations
+  `(loop variable, state)`, no fuel is needed. Implemented and proved:
+  - The hypothesis is finite reach, not a finite type. A witness `Act.Finitary x` (data over
+    the program, like `Listing`) holds `Listed` at each step and, at each loop, `DecidableEq` on
+    its variable type and an `Act.Bound`: a list of the configurations reachable from each
+    start state, with a proof. `Bound.enum` gives it for `Enum` types with no proof owed;
+    `Bound.closed` takes a list closed under one round, over types of any size. The state type
+    needs only `DecidableEq`.
+  - Evaluator-free: `run_loop_iff_reach` (the outcomes of a loop are the exits of its
+    reachable configurations) and `diverges_loop_iff_lasso` (given a list of the reachable
+    configurations, `(loop k a).Diverges s ↔ ∃ c` reachable from `(a, s)` with
+    `(k c.1).Diverges c.2 ∨ Plus k c c`: the body diverges there, or `c` is on a cycle).
+  - The search `evalGraph` of a loop is a graph search with a visited set: a worklist
+    exploration that evaluates the body once at each reachable configuration, then Kahn-style
+    peeling of the configurations whose successors all halt, to a fixpoint. The loop halts iff
+    no body evaluation gives up and the start is peeled. For `N` reachable configurations with
+    at most `d` listed results: `N` body evaluations, `O(N² · d)` comparisons to explore and
+    for each peeling pass, at most `N + 1` passes. It replaces an unfolding to depth `|α × σ|`
+    that was exponential (`2 ^ 16` leaves for 17 loop values with two branches a round).
+  - `evalF` is `eval` with `evalGraph` at each loop, and `evalF_exact` proves it against `Run`
+    and `Halts`: `x.Run s o ↔ some o ∈ evalF w s` (also when `x` diverges) and
+    `x.Halts s ↔ none ∉ evalF w s`. `evalFin` returns `none` iff `x` diverges and otherwise a
+    list of exactly the outcomes; `wp_iff_evalFin` is
+    `x.wp Q E s ↔ ∃ l, evalFin w s = some l ∧ ∀ o ∈ l, o.post Q E`. `Halts`, `Diverges`, `wlp`,
+    `wpD D`, `wpA` and `toTransition` are decidable from any exact list (`Act.Exact.decHalts`
+    and the like), and an exact list transfers along `Act.Equiv` (`Exact.congr`), so the same
+    holds for the image `ofVelvet x` of a Velvet program with a `Listing` and its
+    `Listing.FinLoops` (`FinLoops.exact`, `wp_ofVelvet_iff_evalFin`).
+  - Reading the results: `Diverges` is may-divergence (`¬ Halts`: some run is infinite), so a
+    diverging program can still have outcomes, and `evalF` lists them. The outcome list is
+    exact as a set and may repeat an outcome.
+  - Velvet's own `wp E` is decided at `E = True` and for loop-free programs
+    (`FinLoops.decWp`); its `wp False` with loops is not, and is still incomplete for the image
+    over a finite state (`wp_false_incomplete_fin`).
+  - Examples by `decide`: `halts_tossesF`, `diverges_coinF`, `halts_nested`; `halts_walk16`
+    (two branches a round, 17 loop values, `2 ^ 16` runs) and `diverges_round17` (a cycle of
+    18); `halts_walk49` and `diverges_round199` (99 and 200 configurations, about 9 s each in
+    the kernel); `halts_tosses_decided` for `tosses` over `Nat`, with a hand-proved `Bound`.
+  - Limits. A loop variable in `Nat` or `Int` has no `Enum`: the bound and its closure proof
+    are written by hand for each such loop, and the search does not find them. A loop that
+    reaches infinitely many configurations (`coin` over `Nat`) has no bound and is not decided.
+    Sets are lists and the checks run in the kernel, so this serves small models only.
+  - Prior art: verified graph search exists, with linear-time algorithms: Lasso (verse-lab,
+    Lean 4; SCC and nested-DFS emptiness for finite-reach systems) and CAVA (Isabelle/HOL).
+    Neither is used; the contribution here is the proof of a search against `Run` and `Halts`.
+  - Veil images have no loop and were already decided at any fuel.
+
 Not proved: that `eval` on a Typed TLA image returns a list without `none` (it is `Listed`,
 so this holds with some fuel when the image halts).
 

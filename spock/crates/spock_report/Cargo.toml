@@ -1,0 +1,22 @@
+[package]
+name = "spock_report"
+description = "What spock prints: a check's report, a trace's, and the values and errors in them, for people and as JSON"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords = ["model-checking", "tla", "formal-methods", "verification"]
+categories = ["development-tools"]
+
+[dependencies]
+anstyle = "1.0.14"
+serde = { workspace = true }
+serde_json = { workspace = true }
+spock_engine = { workspace = true }
+spock_ir = { workspace = true }
+spock_smt = { workspace = true }
+spock_syntax = { workspace = true }
+spock_types = { workspace = true }
+
+[dev-dependencies]

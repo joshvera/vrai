@@ -1,0 +1,16 @@
+[package]
+name = "spock_types"
+description = "Names, types and lowering of .spock files to spock_ir"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+spock_ir = { workspace = true }
+spock_syntax = { workspace = true }
+serde_json = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+stacker = { workspace = true }
