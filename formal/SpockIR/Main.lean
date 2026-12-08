@@ -1,21 +1,58 @@
 import SpockIR
 
-open Lean (Json)
+open Lean (Json toJson)
 open SpockIR
 
-/-- `spockir encode IN OUT`: decode a `spock_ir` JSON program and write it back as JSON, for
-the round-trip check. Exit 1 when the input does not decode. -/
+def readJson (path : String) : IO Json := do
+  match Json.parse (← IO.FS.readFile path) with
+  | .ok j => pure j
+  | .error e => throw (IO.userError s!"{path}: {e}")
+
+def orThrow {α : Type} (what : String) : Except String α → IO α
+  | .ok a => pure a
+  | .error e => throw (IO.userError s!"{what}: {e}")
+
+def errJson (e : Err) : Json := Json.mkObj [("kind", Json.str e.kind), ("msg", Json.str e.msg)]
+
+/-- Lean's answer at one state: its successors, or the error. -/
+def answer (r : M (List Val)) : Json :=
+  match r with
+  | .ok succs => Json.mkObj [("succs", jarr (succs.map encodeVal))]
+  | .error e => Json.mkObj [("error", errJson e)]
+
+/-- `spockir walks IR WALKS OUT`: for every state of every walk the engine took, Lean's
+successors (or error) from it, and Lean's initial states; `ci/walkdiff.py` compares. -/
+def walks (irPath walksPath outPath : String) : IO UInt32 := do
+  let prog ← orThrow irPath (decodeProgram (← readJson irPath))
+  let doc ← readJson walksPath
+  let out ← IO.FS.Handle.mk outPath .write
+  match Ctx.load prog with
+  | .error e =>
+    out.putStrLn (Json.mkObj [("load", errJson e)]).compress
+    return 0
+  | .ok c =>
+    out.putStrLn (Json.mkObj [("init", answer c.initStates)]).compress
+    let ws ← orThrow "walks" (do arr (← field doc "walks"))
+    for (w, wi) in ws.zipIdx do
+      let states ← orThrow "states" (do arr (← field w "states"))
+      for (st, si) in states.zipIdx do
+        let fields ← orThrow "fields" (do (← arr (← field st "fields")).mapM decodeVal)
+        let s := Val.struct prog.state fields
+        out.putStrLn (Json.mkObj [("walk", jnat wi), ("i", jnat si),
+          ("answer", answer (c.successors s))]).compress
+    return 0
+
 def main (args : List String) : IO UInt32 := do
   match args with
   | ["encode", input, output] =>
-    let text ← IO.FS.readFile input
-    match Json.parse text >>= decodeProgram with
+    match Json.parse (← IO.FS.readFile input) >>= decodeProgram with
     | .ok p =>
       IO.FS.writeFile output (encodeProgram p).compress
       return 0
     | .error e =>
       IO.eprintln s!"{input}: {e}"
       return 1
+  | ["walks", ir, ws, out] => walks ir ws out
   | _ =>
-    IO.eprintln "usage: spockir encode IN OUT"
+    IO.eprintln "usage: spockir encode IN OUT | spockir walks IR WALKS OUT"
     return 2

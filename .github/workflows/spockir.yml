@@ -29,6 +29,17 @@ jobs:
           find specs examples -name '*.spock' | sort > ../specs.txt
           ./target/release/examples/ir_dump ../ir $(cat ../specs.txt) > ../census.jsonl
           echo "models: $(ls ../ir | wc -l); load errors: $(grep -c '"error"' ../census.jsonl || true)"
+      - name: random walks of every model with the pinned engine
+        shell: bash
+        run: |
+          cp tools/spock/walk_dump.rs spock/crates/spock_engine/bench/walk_dump.rs
+          cd spock
+          printf '\n[[example]]\nname = "walk_dump"\npath = "bench/walk_dump.rs"\n' >> crates/spock_engine/Cargo.toml
+          sed -i 's/^spock_types = { workspace = true }$/spock_types = { workspace = true }\nspock_syntax = { workspace = true }/' crates/spock_engine/Cargo.toml
+          cargo +1.97 build -q --release -p spock_engine --example walk_dump
+          mkdir -p ../walks
+          timeout 1200 ./target/release/examples/walk_dump ../walks 20 40 $(cat ../specs.txt) > ../walks.log || echo "walk_dump exit $?"
+          echo "walk files: $(ls ../walks | wc -l)"
       - run: curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none && echo "$HOME/.elan/bin" >> $GITHUB_PATH
       - name: build the Lean mirror
         working-directory: formal/SpockIR
@@ -36,3 +47,6 @@ jobs:
         run: lake build 2>&1 | tee build.log
       - name: round trip every model through Lean
         run: python3 ci/roundtrip.py formal/SpockIR/.lake/build/bin/spockir ir work
+      - name: diff the engine's walks against Lean
+        if: always()
+        run: python3 ci/walkdiff.py formal/SpockIR/.lake/build/bin/spockir ir walks work-walks --timeout 60

@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""Phase 0 diff: the engine's random walks against the Lean evaluator (formal/SpockIR).
+
+usage: walkdiff.py SPOCKIR_EXE IR_DIR WALK_DIR WORK_DIR [--timeout S] [--only SUBSTR]
+
+For every model with both an IR file (tools/spock/ir_dump.rs) and a walk file
+(tools/spock/walk_dump.rs), runs `spockir walks` and compares, state by state:
+  init     the walk's first state is one of Lean's initial states;
+  step     each next state of the walk is one of Lean's successors of the state before;
+  error    Lean errs (undefined) exactly where the engine's walk ended in an error;
+  moves    Lean's number of successors that change the state equals the engine's offered
+           moves (reported, not gating: the engine's count is per action).
+Lean `limit` and `unsupported` answers are inconclusive. Writes WORK_DIR/summary.json and
+prints one line per model and the totals."""
+import argparse, collections, json, os, subprocess, sys, time
+
+def canon(v):
+    """A value with sets and maps in a fixed order, so equal values compare equal even if the
+    two sides order them differently."""
+    if isinstance(v, dict):
+        (k, x), = v.items()
+        if k == "Set":
+            return {k: sorted((canon(e) for e in x), key=lambda e: json.dumps(e, sort_keys=True))}
+        if k == "Map":
+            return {k: sorted(([canon(a), canon(b)] for a, b in x), key=lambda e: json.dumps(e[0], sort_keys=True))}
+        return {k: canon(x)}
+    if isinstance(v, list):
+        return [canon(x) for x in v]
+    return v
+
+def key(v):
+    return json.dumps(canon(v), sort_keys=True)
+
+def diff_model(exe, ir, walk_file, work, timeout):
+    name = os.path.basename(walk_file)[:-5]
+    doc = json.load(open(walk_file))
+    prog = json.load(open(ir))
+    state_ty = prog["state"]
+    out = os.path.join(work, name + ".lean.jsonl")
+    t0 = time.time()
+    try:
+        r = subprocess.run([exe, "walks", ir, walk_file, out], capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return {"model": name, "class": "timeout", "secs": timeout}
+    secs = round(time.time() - t0, 2)
+    if r.returncode != 0:
+        return {"model": name, "class": "lean_crash", "stderr": r.stderr[-500:], "secs": secs}
+    lines = [json.loads(l) for l in open(out)]
+    c = collections.Counter()
+    examples = []
+    def note(kind, detail):
+        c[kind] += 1
+        if len(examples) < 5:
+            examples.append({"kind": kind, **detail})
+    if "load" in lines[0]:
+        return {"model": name, "class": "inconclusive_load", "error": lines[0]["load"], "secs": secs}
+    init = lines[0]["init"]
+    answers = {(l["walk"], l["i"]): l["answer"] for l in lines[1:]}
+    walks = doc["walks"]
+    if not walks or all(w.get("refused") for w in walks):
+        return {"model": name, "class": "refused", "refused": walks[0].get("refused") if walks else None, "secs": secs}
+    init_keys = None if "error" in init else {key(s) for s in init["succs"]}
+    for wi, w in enumerate(walks):
+        states = w["states"]
+        if not states:
+            continue
+        sv = [{"Struct": [state_ty, s["fields"]]} for s in states]
+        if init_keys is None:
+            note("inconclusive", {"walk": wi, "i": 0, "lean": init["error"]})
+        elif key(sv[0]) in init_keys:
+            c["init_agree"] += 1
+        else:
+            note("init_missing", {"walk": wi, "state": sv[0]})
+        engine_error = isinstance(w.get("outcome"), dict) and "Error" in json.dumps(w["outcome"])
+        for i, s in enumerate(sv):
+            a = answers.get((wi, i))
+            if a is None:
+                note("no_answer", {"walk": wi, "i": i}); continue
+            last = i == len(sv) - 1
+            if "error" in a:
+                kind = a["error"]["kind"]
+                if kind != "undefined":
+                    c["inconclusive_" + kind] += 1
+                elif last and engine_error:
+                    c["error_agree"] += 1
+                else:
+                    note("lean_errs_engine_not", {"walk": wi, "i": i, "lean": a["error"], "state": s})
+                continue
+            succ = [key(x) for x in a["succs"]]
+            sk = key(s)
+            if last and engine_error:
+                note("engine_errs_lean_not", {"walk": wi, "i": i, "outcome": w["outcome"], "state": s})
+                continue
+            if not last:
+                if key(sv[i + 1]) in set(succ):
+                    c["step_agree"] += 1
+                else:
+                    note("step_missing", {"walk": wi, "i": i, "state": s, "next": sv[i + 1], "lean_n": len(succ)})
+            changing = [x for x in succ if x != sk]
+            if i < len(w["offered"]):
+                moves = sum(n for _, n in w["offered"][i])
+                if moves == len(changing):
+                    c["moves_agree"] += 1
+                elif moves == len(set(changing)):
+                    c["moves_agree_distinct"] += 1
+                else:
+                    c["moves_differ"] += 1
+                    if c["moves_differ"] <= 2 and len(examples) < 5:
+                        examples.append({"kind": "moves_differ", "walk": wi, "i": i, "engine": w["offered"][i],
+                                         "lean": len(changing), "lean_distinct": len(set(changing))})
+            elif last and w.get("stopped") == "no_moves" and changing:
+                note("lean_moves_at_engine_deadend", {"walk": wi, "i": i, "lean_n": len(changing)})
+    gating = [k for k in ("init_missing", "step_missing", "lean_errs_engine_not", "engine_errs_lean_not", "no_answer") if c[k]]
+    agreeing = c["step_agree"] + c["error_agree"] + c["init_agree"]
+    cls = "disagree" if gating else ("agree" if agreeing else "inconclusive")
+    return {"model": name, "class": cls, "counts": dict(c), "examples": examples, "secs": secs}
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("exe"); ap.add_argument("ir_dir"); ap.add_argument("walk_dir"); ap.add_argument("work")
+    ap.add_argument("--timeout", type=float, default=60); ap.add_argument("--only", default="")
+    a = ap.parse_args()
+    os.makedirs(a.work, exist_ok=True)
+    results = []
+    for f in sorted(os.listdir(a.walk_dir)):
+        if not f.endswith(".json") or a.only not in f:
+            continue
+        ir = os.path.join(a.ir_dir, f)
+        if not os.path.exists(ir):
+            continue
+        r = diff_model(a.exe, ir, os.path.join(a.walk_dir, f), a.work, a.timeout)
+        results.append(r)
+        print(f"{r['class']:18s} {r.get('secs', 0):7.2f}s {r['model']} {json.dumps(r.get('counts', r.get('error', r.get('refused', ''))))[:300]}", flush=True)
+    json.dump(results, open(os.path.join(a.work, "summary.json"), "w"), indent=1)
+    tot = collections.Counter(r["class"] for r in results)
+    print("TOTAL", dict(tot))
+    for r in results:
+        if r["class"] in ("disagree", "lean_crash"):
+            print("DETAIL", r["model"], json.dumps(r.get("examples", r.get("stderr")))[:1500])
+
+if __name__ == "__main__":
+    main()
