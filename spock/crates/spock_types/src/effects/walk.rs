@@ -757,7 +757,9 @@ impl<'e, 'f> Walk<'e, 'f> {
                 let one = binders.len() == 1
                     && matches!((&binders[0].pattern.kind, &key.kind), (PatternKind::Path(b), ExprKind::Path(k)) if b.text() == k.text());
                 let local = match &h.kind {
-                    ExprKind::Path(p) if p.segments.len() == 1 => self.locals.get(&p.text()).copied(),
+                    ExprKind::Path(p) if p.segments.len() == 1 => {
+                        self.locals.get(&p.text()).copied()
+                    }
                     _ => None,
                 };
                 match local {
@@ -869,7 +871,9 @@ impl<'e, 'f> Walk<'e, 'f> {
         if s.holder == Holder::Field {
             // Untouched: `f: self.f`.
             return match &v.kind {
-                ExprKind::Field { base, field } if self.is_current(base) && field.text == name.text => {
+                ExprKind::Field { base, field }
+                    if self.is_current(base) && field.text == name.text =>
+                {
                     slots[i].holder = Holder::Placed;
                     Ok(())
                 }

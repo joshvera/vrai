@@ -1,0 +1,360 @@
+a_peek	both	Net has no operation peek
+a_peek	walk	Net has no operation peek
+a_peek	typed	Bag::peek is a handler's action but no operation: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+b_dup	both	Net has no operation dup
+b_dup	walk	Net has no operation dup
+b_dup	typed	Bag::dup is a handler's action but no operation: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+c2_enabled_fn	both	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
+c2_enabled_fn	walk	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
+c2_enabled_fn	typed	this asks whether a step that holds a handler is enabled: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+c_any_range	both	`any` over a range that may be empty after an operation: an action that has done an operation must finish, so failures after the first operation are results, matched with `match`
+c_any_range	walk	`any` over a range that may be empty after an operation: an action that has done an operation must finish, so failures after the first operation are results, matched with `match`
+c_any_range	typed	ok
+c_any_set	both	`any` over a set that may be empty after an operation: an action that has done an operation must finish, so failures after the first operation are results, matched with `match`
+c_any_set	walk	`any` over a set that may be empty after an operation: an action that has done an operation must finish, so failures after the first operation are results, matched with `match`
+c_any_set	typed	ok
+c_enabled_op	both	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
+c_enabled_op	walk	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
+c_enabled_op	typed	this asks whether a step that holds a handler is enabled: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+c_one_of_set	both	`one_of` over a set that may be empty after an operation: an action that has done an operation must finish, so failures after the first operation are results, matched with `match`
+c_one_of_set	walk	`one_of` over a set that may be empty after an operation: an action that has done an operation must finish, so failures after the first operation are results, matched with `match`
+c_one_of_set	typed	ok
+c_refutable_nested	both	a refutable `let` after an operation: an action that has done an operation must finish, so failures after the first operation are results, matched with `match`
+c_refutable_nested	walk	a refutable `let` after an operation: an action that has done an operation must finish, so failures after the first operation are results, matched with `match`
+c_refutable_nested	typed	a `let` binds a name or a tuple of names; use `match` for the rest
+c_refutable_result	both	a `let` binds a name or a tuple of names; use `match` for the rest
+c_refutable_result	walk	a `let` binds a name or a tuple of names; use `match` for the rest
+c_refutable_result	typed	a `let` binds a name or a tuple of names; use `match` for the rest
+c_require_let	both	`require let` after an operation: an action that has done an operation must finish, so failures after the first operation are results, matched with `match`
+c_require_let	walk	`require let` after an operation: an action that has done an operation must finish, so failures after the first operation are results, matched with `match`
+c_require_let	typed	ok
+d_spy	both	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
+d_spy	walk	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
+d_spy	typed	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
+e_reset	both	only the model's `init` makes a Net
+e_reset	walk	only the model's `init` makes a Net
+e_reset	typed	a handler is dropped on this path: put it back into the state: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+f2_cross	both	net must get the Net the last operation on it returned
+f2_cross	walk	net must get the Net the last operation on it returned
+f2_cross	typed	a handler of Net2 goes where Net's is: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+f_swap	both	net must get the Net the last operation on it returned
+f_swap	walk	net must get the Net the last operation on it returned
+f_swap	typed	a handler of Net2 goes where Net's is: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+g_derived	both	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
+g_derived	walk	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
+g_derived	typed	this reads a handler's field: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+k_alias	both	this is a Log, an interface: it can only receive one of Log's operations or be put back into the state
+k_alias	walk	this is a Log, an interface: it can only receive one of Log's operations or be put back into the state
+k_alias	typed	this value holds a handler here: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+k_bindcarrier	both	the Log an operation returned is dropped here: put it back with `Self { logs: h, ..self }` before taking another step
+k_bindcarrier	walk	the Log an operation returned is dropped here: put it back with `Self { logs: h, ..self }` before taking another step
+k_bindcarrier	typed	action State::write reaches itself, through the actions it takes steps of or asks `enabled` about; an action can't be recursive
+k_dup	both	logs holds a Log per key: put the instance back with `logs: self.logs.update(k, h)`, k the key it was taken at and h what the last operation returned
+k_dup	walk	logs holds a Log per key: put the instance back with `logs: self.logs.update(k, h)`, k the key it was taken at and h what the last operation returned
+k_dup	typed	this key is not the one the instance was taken at: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+k_keys	both	this is a Log, an interface: it can only receive one of Log's operations or be put back into the state
+k_keys	walk	this is a Log, an interface: it can only receive one of Log's operations or be put back into the state
+k_keys	typed	this value holds a handler here: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+k_nobk	both	the Log in h is dropped: put it back with `logs: h`
+k_nobk	walk	the Log in h is dropped: put it back with `logs: h`
+k_nobk	typed	an instance taken from this per-key field isn't put back: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+k_oldput	both	logs holds a Log per key: put the instance back with `logs: self.logs.update(k, h)`, k the key it was taken at and h what the last operation returned
+k_oldput	walk	logs holds a Log per key: put the instance back with `logs: self.logs.update(k, h)`, k the key it was taken at and h what the last operation returned
+k_oldput	typed	an instance taken from this per-key field isn't put back: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+k_peek	both	this is a Log, an interface: it can only receive one of Log's operations or be put back into the state
+k_peek	walk	this is a Log, an interface: it can only receive one of Log's operations or be put back into the state
+k_peek	typed	this reads a handler's field: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+k_spread	both	logs holds a Log per key: put the instance back with `logs: self.logs.update(k, h)`, k the key it was taken at and h what the last operation returned
+k_spread	walk	logs holds a Log per key: put the instance back with `logs: self.logs.update(k, h)`, k the key it was taken at and h what the last operation returned
+k_spread	typed	a handler is dropped on this path: put it back into the state: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+k_twok	both	logs[..] is a Log that an operation already used: the next operation takes the Log the last one returned
+k_twok	walk	logs[..] is a Log that an operation already used: the next operation takes the Log the last one returned
+k_twok	typed	a second instance of a per-key field on this path: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+k_wrongk	both	logs holds a Log per key: put the instance back with `logs: self.logs.update(k, h)`, k the key it was taken at and h what the last operation returned
+k_wrongk	walk	logs holds a Log per key: put the instance back with `logs: self.logs.update(k, h)`, k the key it was taken at and h what the last operation returned
+k_wrongk	typed	this key is not the one the instance was taken at: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+o_binder_over_handler	both	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
+o_binder_over_handler	walk	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
+o_binder_over_handler	typed	this value holds a handler here: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+o_bt_any_expr	both	State holds a Net in net, so it can't be a local's type: a State is only the state its own actions take as `self` and yield
+o_bt_any_expr	walk	State holds a Net in net, so it can't be a local's type: a State is only the state its own actions take as `self` and yield
+o_bt_any_expr	typed	`State` has infinitely many values; bind `x in s` instead
+o_bt_block	both	State holds a Net in net, so it can't be a local's type: a State is only the state its own actions take as `self` and yield
+o_bt_block	walk	State holds a Net in net, so it can't be a local's type: a State is only the state its own actions take as `self` and yield
+o_bt_block	typed	`State` has infinitely many values; bind `x in s` instead
+o_bt_if	both	State holds a Net in net, so it can't be a local's type: a State is only the state its own actions take as `self` and yield
+o_bt_if	walk	State holds a Net in net, so it can't be a local's type: a State is only the state its own actions take as `self` and yield
+o_bt_if	typed	`State` has infinitely many values; bind `x in s` instead
+o_bt_setof	both	State holds a Net in net, so it can't be a local's type: a State is only the state its own actions take as `self` and yield
+o_bt_setof	walk	State holds a Net in net, so it can't be a local's type: a State is only the state its own actions take as `self` and yield
+o_bt_setof	typed	`State` has infinitely many values; bind `x in s` instead
+o_fn_chain	both	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
+o_fn_chain	walk	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
+o_fn_chain	typed	this reads a handler's field: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+o_quant_body	both	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
+o_quant_body	walk	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
+o_quant_body	typed	this value holds a handler here: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+o_set_of_state	both	this State holds a Net in net: use it only to read a field, call a method, or as `..base` of the state the action yields
+o_set_of_state	walk	this State holds a Net in net: use it only to read a field, call a method, or as `..base` of the state the action yields
+o_set_of_state	typed	this value holds a handler here: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+ok_alias_bind	both	this State holds a Net in net: use it only to read a field, call a method, or as `..base` of the state the action yields
+ok_alias_bind	walk	this State holds a Net in net: use it only to read a field, call a method, or as `..base` of the state the action yields
+ok_alias_bind	typed	ok
+ok_any_branch	both	ok
+ok_any_branch	walk	ok
+ok_any_branch	typed	ok
+ok_basic	both	ok
+ok_basic	walk	ok
+ok_basic	typed	ok
+ok_bind_then_op	both	ok
+ok_bind_then_op	walk	ok
+ok_bind_then_op	typed	ok
+ok_block	both	ok
+ok_block	walk	ok
+ok_block	typed	ok
+ok_c_any_literal	both	ok
+ok_c_any_literal	walk	ok
+ok_c_any_literal	typed	ok
+ok_c_any_type	both	ok
+ok_c_any_type	walk	ok
+ok_c_any_type	typed	ok
+ok_c_one_of_literal	both	ok
+ok_c_one_of_literal	walk	ok
+ok_c_one_of_literal	typed	ok
+ok_c_require_before	both	ok
+ok_c_require_before	walk	ok
+ok_c_require_before	typed	ok
+ok_c_tuple_let	both	ok
+ok_c_tuple_let	walk	ok
+ok_c_tuple_let	typed	ok
+ok_c_wild_result	both	ok
+ok_c_wild_result	walk	ok
+ok_c_wild_result	typed	ok
+ok_enabled_fair	both	ok
+ok_enabled_fair	walk	ok
+ok_enabled_fair	typed	ok
+ok_expr_if_state	both	ok
+ok_expr_if_state	walk	ok
+ok_expr_if_state	typed	ok
+ok_full_literal	both	ok
+ok_full_literal	walk	ok
+ok_full_literal	typed	ok
+ok_full_literal_noop	both	ok
+ok_full_literal_noop	walk	ok
+ok_full_literal_noop	typed	ok
+ok_handler_helper_action	both	ok
+ok_handler_helper_action	walk	ok
+ok_handler_helper_action	typed	ok
+ok_helper_ctor	both	ok
+ok_helper_ctor	walk	ok
+ok_helper_ctor	typed	ok
+ok_helper_fn_ctor	both	ok
+ok_helper_fn_ctor	walk	ok
+ok_helper_fn_ctor	typed	ok
+ok_ifexpr_yield	both	ok
+ok_ifexpr_yield	walk	ok
+ok_ifexpr_yield	typed	ok
+ok_inv_reads	both	ok
+ok_inv_reads	walk	ok
+ok_inv_reads	typed	ok
+ok_keyed_ok1	both	ok
+ok_keyed_ok1	walk	ok
+ok_keyed_ok1	typed	ok
+ok_keyed_ok2	both	ok
+ok_keyed_ok2	walk	ok
+ok_keyed_ok2	typed	ok
+ok_keyed_whole	both	ok
+ok_keyed_whole	walk	ok
+ok_keyed_whole	typed	ok
+ok_match	both	ok
+ok_match	walk	ok
+ok_match	typed	ok
+ok_o_invariant_reads	both	ok
+ok_o_invariant_reads	walk	ok
+ok_o_invariant_reads	typed	ok
+ok_oneof	both	ok
+ok_oneof	walk	ok
+ok_oneof	typed	ok
+ok_param_action	both	ok
+ok_param_action	walk	ok
+ok_param_action	typed	ok
+ok_t_action_pair	both	ok
+ok_t_action_pair	walk	ok
+ok_t_action_pair	typed	ok
+ok_two_ifaces	both	ok
+ok_two_ifaces	walk	ok
+ok_two_ifaces	typed	ok
+ok_two_ret	both	ok
+ok_two_ret	walk	ok
+ok_two_ret	typed	ok
+p2_wrap_forge	both	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
+p2_wrap_forge	walk	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
+p2_wrap_forge	typed	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
+p3_spy_keep	both	a second field of the interface Net: one field per interface for now, so that a trace line's op names it
+p3_spy_keep	walk	a second field of the interface Net: one field per interface for now, so that a trace line's op names it
+p3_spy_keep	typed	a second field of the interface Net: one field per interface for now, so that a trace line's op names it
+p_wrap	both	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
+p_wrap	walk	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
+p_wrap	typed	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
+q10_let_expr	both	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
+q10_let_expr	walk	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
+q10_let_expr	typed	this value holds a handler here: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+q11_any_dup	both	ok
+q11_any_dup	walk	ok
+q11_any_dup	typed	ok
+q2_eqstate	both	this State holds a Net in net: use it only to read a field, call a method, or as `..base` of the state the action yields
+q2_eqstate	walk	this State holds a Net in net: use it only to read a field, call a method, or as `..base` of the state the action yields
+q2_eqstate	typed	this value holds a handler here: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+q3_drop_bind	both	this is a state whose handler moved to s2: read only its other fields
+q3_drop_bind	walk	this is a state whose handler moved to s2: read only its other fields
+q3_drop_bind	typed	this handler was already used on this path: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+q4_twice	both	this is a state whose handler moved to s2: read only its other fields
+q4_twice	walk	this is a state whose handler moved to s2: read only its other fields
+q4_twice	typed	this handler was already used on this path: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+q5_fn_handler	both	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
+q5_fn_handler	walk	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
+q5_fn_handler	typed	this reads a handler's field: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+q6_enabled_state	both	other is an action: bind its state with `let s = ..;` or take it as the step
+q6_enabled_state	walk	other is an action: bind its state with `let s = ..;` or take it as the step
+q6_enabled_state	typed	this asks whether a step that holds a handler is enabled: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+q7_matchtuple	both	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
+q7_matchtuple	walk	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
+q7_matchtuple	typed	a match takes a handler apart: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+q8_ifexpr	both	net is a Net that an operation already used: the next operation takes the Net the last one returned
+q8_ifexpr	walk	net is a Net that an operation already used: the next operation takes the Net the last one returned
+q8_ifexpr	typed	this value holds a handler here: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+q9_setof	both	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
+q9_setof	walk	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
+q9_setof	typed	this value holds a handler here: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+q_tuple	both	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
+q_tuple	walk	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
+q_tuple	typed	this value holds a handler here: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+r_any_handler_drop	both	the Net an operation returned is dropped here: put it back with `Self { net: h, ..self }` before taking another step
+r_any_handler_drop	walk	the Net an operation returned is dropped here: put it back with `Self { net: h, ..self }` before taking another step
+r_any_handler_drop	typed	this handler was already used on this path: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+r_choose	both	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
+r_choose	walk	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
+r_choose	typed	this value holds a handler here: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+r_cross_recv	both	net must get the Net the last operation on it returned
+r_cross_recv	walk	net must get the Net the last operation on it returned
+r_cross_recv	typed	a handler of Net2 goes where Net's is: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+r_dup2	both	Net has no operation dup
+r_dup2	walk	Net has no operation dup
+r_dup2	typed	Bag::dup is a handler's action but no operation: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+r_enabled_inv_called	both	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
+r_enabled_inv_called	walk	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
+r_enabled_inv_called	typed	this reads a handler's field: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+r_enabled_op_inv	both	ok
+r_enabled_op_inv	walk	ok
+r_enabled_op_inv	typed	ok
+r_fn_eq	both	this State holds a Net in net: use it only to read a field, call a method, or as `..base` of the state the action yields
+r_fn_eq	walk	this State holds a Net in net: use it only to read a field, call a method, or as `..base` of the state the action yields
+r_fn_eq	typed	this value holds a handler here: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+r_impl_net_action	both	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
+r_impl_net_action	walk	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
+r_impl_net_action	typed	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
+r_impl_net_fn	both	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
+r_impl_net_fn	walk	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
+r_impl_net_fn	typed	there's no type Net
+r_init_drop	both	net must get the Net the last operation on it returned
+r_init_drop	walk	net must get the Net the last operation on it returned
+r_init_drop	typed	this handler was already used on this path: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+r_let_alias_handler	both	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
+r_let_alias_handler	walk	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
+r_let_alias_handler	typed	this value holds a handler here: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+r_let_comp	both	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
+r_let_comp	walk	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
+r_let_comp	typed	this value holds a handler here: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+r_other_init	both	State::init2 is an action of State, which holds a handler: it runs only as a step of `self` (`self.init2(..)`), or as the model's `init`
+r_other_init	walk	State::init2 is an action of State, which holds a handler: it runs only as a step of `self` (`self.init2(..)`), or as the model's `init`
+r_other_init	typed	State::init2 makes a second state, with its own handler: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+r_path_peek	both	Net's operations other than `new` take `self`
+r_path_peek	walk	Net's operations other than `new` take `self`
+r_path_peek	typed	Bag::peek is a handler's action but no operation: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+r_qual	both	net is a Net: give it the Net the last operation returned
+r_qual	walk	net is a Net: give it the Net the last operation returned
+r_qual	typed	there's no struct or constructor r_qual::Bag
+r_recv_twice_any	both	net is a Net that an operation already used: the next operation takes the Net the last one returned
+r_recv_twice_any	walk	net is a Net that an operation already used: the next operation takes the Net the last one returned
+r_recv_twice_any	typed	this handler was already used on this path: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+r_reset	both	Net has no operation reset
+r_reset	walk	Net has no operation reset
+r_reset	typed	Bag::reset is a handler's action but no operation: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+r_selfnew	both	the Net in net is dropped: put it back
+r_selfnew	walk	the Net in net is dropped: put it back
+r_selfnew	typed	a handler is dropped on this path: put it back into the state: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+r_sink	both	Net has no operation eat
+r_sink	walk	Net has no operation eat
+r_sink	typed	action eat must return a state, a struct, or a state and a result: `-> (S, T)`
+r_swap_bind	both	net must get the Net the last operation on it returned
+r_swap_bind	walk	net must get the Net the last operation on it returned
+r_swap_bind	typed	a handler of Net2 goes where Net's is: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+r_swap_lit	both	net must get the Net the last operation on it returned
+r_swap_lit	walk	net must get the Net the last operation on it returned
+r_swap_lit	typed	a handler of Net2 goes where Net's is: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+r_swap_lit_ops	both	net must get the Net the last operation on it returned
+r_swap_lit_ops	walk	net must get the Net the last operation on it returned
+r_swap_lit_ops	typed	a handler of Net2 goes where Net's is: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+r_swap_ops	both	net must get the Net the last operation on it returned
+r_swap_ops	walk	net must get the Net the last operation on it returned
+r_swap_ops	typed	a handler of Net2 goes where Net's is: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+r_swap_recv	both	net2 must get the Net2 the last operation on it returned
+r_swap_recv	walk	net2 must get the Net2 the last operation on it returned
+r_swap_recv	typed	a handler of Net2 goes where Net's is: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+s_alias	both	this State holds a Net in net: use it only to read a field, call a method, or as `..base` of the state the action yields
+s_alias	walk	this State holds a Net in net: use it only to read a field, call a method, or as `..base` of the state the action yields
+s_alias	typed	this value holds a handler here: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+s_commit	both	`require` after an operation: an action that has done an operation must finish, so failures after the first operation are results, matched with `match`
+s_commit	walk	`require` after an operation: an action that has done an operation must finish, so failures after the first operation are results, matched with `match`
+s_commit	typed	ok
+s_enabled	both	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
+s_enabled	walk	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
+s_enabled	typed	this asks whether a step that holds a handler is enabled: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+s_new	both	only the model's `init` makes a Net
+s_new	walk	only the model's `init` makes a Net
+s_new	typed	a handler is dropped on this path: put it back into the state: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+s_ok	both	only the model's `init` makes a Net
+s_ok	walk	only the model's `init` makes a Net
+s_ok	typed	ok
+s_peek	both	Net has no operation peek
+s_peek	walk	Net has no operation peek
+s_peek	typed	Bag::peek is a handler's action but no operation: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+s_read	both	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
+s_read	walk	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
+s_read	typed	this reads a handler's field: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+s_reset	both	Net has no operation reset
+s_reset	walk	Net has no operation reset
+s_reset	typed	Bag::reset is a handler's action but no operation: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+s_swap	both	expected `type`, `const`, a setting such as `init`, or `}`, found `2`
+s_swap	walk	expected `type`, `const`, a setting such as `init`, or `}`, found `2`
+s_swap	typed	expected `type`, `const`, a setting such as `init`, or `}`, found `2`
+s_twice	both	net is a Net that an operation already used: the next operation takes the Net the last one returned
+s_twice	walk	net is a Net that an operation already used: the next operation takes the Net the last one returned
+s_twice	typed	this handler was already used on this path: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+t_action_triple	both	State holds a Net in net, so it can't be a result type: a State is only the state its own actions take as `self` and yield
+t_action_triple	walk	State holds a Net in net, so it can't be a result type: a State is only the state its own actions take as `self` and yield
+t_action_triple	typed	State holds a Net in net, so it can't be a result type: a State is only the state its own actions take as `self` and yield
+t_const_set_iface	both	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
+t_const_set_iface	walk	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
+t_const_set_iface	typed	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
+t_dup	both	Net has no operation dup
+t_dup	walk	Net has no operation dup
+t_dup	typed	Bag::dup is a handler's action but no operation: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+t_field_map_key_iface	both	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
+t_field_map_key_iface	walk	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
+t_field_map_key_iface	typed	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
+t_field_tuple_iface	both	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
+t_field_tuple_iface	walk	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
+t_field_tuple_iface	typed	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
+t_fn_param_iface	both	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
+t_fn_param_iface	walk	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
+t_fn_param_iface	typed	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
+t_fn_ret_carrier	both	State holds a Net in net, so it can't be a result type: a State is only the state its own actions take as `self` and yield
+t_fn_ret_carrier	walk	State holds a Net in net, so it can't be a result type: a State is only the state its own actions take as `self` and yield
+t_fn_ret_carrier	typed	State holds a Net in net, so it can't be a result type: a State is only the state its own actions take as `self` and yield
+t_other_action_returns_carrier	both	State holds a Net in net, so it can't be a result type: a State is only the state its own actions take as `self` and yield
+t_other_action_returns_carrier	walk	State holds a Net in net, so it can't be a result type: a State is only the state its own actions take as `self` and yield
+t_other_action_returns_carrier	typed	State holds a Net in net, so it can't be a result type: a State is only the state its own actions take as `self` and yield
+t_variant_payload_carrier	both	State holds a Net in net, so it can't be a payload's type: a State is only the state its own actions take as `self` and yield
+t_variant_payload_carrier	walk	State holds a Net in net, so it can't be a payload's type: a State is only the state its own actions take as `self` and yield
+t_variant_payload_carrier	typed	State holds a Net in net, so it can't be a payload's type: a State is only the state its own actions take as `self` and yield
