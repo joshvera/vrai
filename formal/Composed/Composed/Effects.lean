@@ -339,15 +339,6 @@ theorem refines_specOf_iff (h₁ h₂ : Handler E σ ε) : Refines h₁ (specOf 
   · intro hw β c Q Er s hs o ho
     exact hs o (hw β c s o ho)
 
-theorem runL_mono {h₁ h₂ : Handler E σ ε} (hw : Within h₁ h₂) {x : Prog E σ ε α} {s : σ}
-    {tr : List (Event E ε)} {o : Out σ ε α} (hr : RunL h₁ x s tr o) : RunL h₂ x s tr o := by
-  induction hr with
-  | act hx => exact .act hx
-  | op hc => exact .op (hw _ _ _ _ hc)
-  | bindOk _ _ ih₁ ih₂ => exact .bindOk ih₁ ih₂
-  | bindErr _ ih => exact .bindErr ih
-  | loop _ ih => exact .loop ih
-
 /-- `h₁` keeps every good outcome of `h₂`. -/
 def Covers (h₁ h₂ : Handler E σ ε) : Prop :=
   ∀ (β : Type) (c : E β) (s : σ) (b : β) (s' : σ),
@@ -496,6 +487,22 @@ theorem psim_refl : ∀ {α : Type} (x : Prog E σ ε α), PSim (E := E) (ε := 
 
 theorem hsim_of_within {h₁ h₂ : Handler E σ ε} (hw : Within h₁ h₂) : HSim Eq h₁ h₂ :=
   fun β c s₁ s₂ o₁ hR ho => by subst hR; exact ⟨o₁, hw β c s₁ o₁ ho, rfl, rfl⟩
+
+/-- A handler within another only produces logs the other explains: `runL_sim` at `Eq`. -/
+theorem runL_mono {h₁ h₂ : Handler E σ ε} (hw : Within h₁ h₂) {x : Prog E σ ε α} {s : σ}
+    {tr : List (Event E ε)} {o : Out σ ε α} (hr : RunL h₁ x s tr o) : RunL h₂ x s tr o := by
+  obtain ⟨o₂, ho₂, he, hs⟩ := runL_sim (hsim_of_within hw) hr x s (psim_refl x) rfl
+  have : o = o₂ := by cases o <;> cases o₂ <;> cases he <;> cases hs <;> rfl
+  exact this ▸ ho₂
+
+/-- **Inclusion on an invariant of the handler's own state.** If `I` holds, is kept by every
+operation of `h₁` (good ends and errors alike), and `h₁` stays within `h₂` where `I` holds, then
+`h₁` simulates `h₂` through `R a b := a = b ∧ I a`. -/
+theorem hsim_inv {h₁ h₂ : Handler E σ ε} {I : σ → Prop}
+    (hw : ∀ β (c : E β) s o, I s → (h₁ β c).Run s o → (h₂ β c).Run s o ∧ I o.state) :
+    HSim (fun a b => a = b ∧ I a) h₁ h₂ := by
+  rintro β c s₁ s₂ o₁ ⟨rfl, hI⟩ ho
+  exact ⟨o₁, (hw β c _ _ hI ho).1, rfl, rfl, (hw β c _ _ hI ho).2⟩
 
 /-! ## Logged behaviours of a labelled system -/
 

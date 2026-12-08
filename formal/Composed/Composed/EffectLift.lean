@@ -276,6 +276,10 @@ variable {σ τ ε α : Type}
 /-- Run a program over the part `τ` inside the whole state `σ`. -/
 def zoom (L : Lens σ τ) (x : Act τ ε α) : Act σ ε α := liftAct (L.lift ε) x
 
+/-- Lifting through a lens is zooming. -/
+@[simp] theorem liftAct_lens (L : Lens σ τ) (x : Act τ ε α) : liftAct (L.lift ε) x = zoom L x :=
+  rfl
+
 /-- **A zoomed run is a run on the part, with the rest of the state untouched.** -/
 theorem run_zoom (L : Lens σ τ) (x : Act τ ε α) (s : σ) (o : Out σ ε α) :
     (zoom L x).Run s o ↔ ∃ o', x.Run (L.get s) o' ∧ o = o'.mapState (L.set s) := by
@@ -400,16 +404,63 @@ theorem psim_world (R : τ₁ → τ₂ → Prop) : ∀ {α : Type} (x : Prog E 
   | _, .bind x f => .bind (psim_world R x) (fun a => psim_world R (f a))
   | _, .loop k a => .loop (fun a => psim_world R (k a)) a
 
+/-- **The frame for a handler in a product state**: handlers over their own states that
+simulate each other do so in any product, whatever relates the other components. -/
+theorem hsim_snd {ρ₁ ρ₂ : Type} {S : ρ₁ → ρ₂ → Prop} {R : τ₁ → τ₂ → Prop}
+    {h₁ : Handler E τ₁ ε} {h₂ : Handler E τ₂ ε} (hh : HSim R h₁ h₂) :
+    HSim (fun (w₁ : ρ₁ × τ₁) (w₂ : ρ₂ × τ₂) => S w₁.1 w₂.1 ∧ R w₁.2 w₂.2)
+      (Handler.at (Lens.snd ρ₁ τ₁) h₁) (Handler.at (Lens.snd ρ₂ τ₂) h₂) := by
+  intro β c w₁ w₂ o₁ hR ho
+  obtain ⟨o, ho', rfl⟩ := (Act.run_zoom (Lens.snd ρ₁ τ₁) (h₁ β c) w₁ o₁).1 ho
+  obtain ⟨o₂, ho₂, he, hR'⟩ := hh β c _ _ _ hR.2 ho'
+  refine ⟨o₂.mapState ((Lens.snd ρ₂ τ₂).set w₂), (Act.run_zoom _ _ _ _).2 ⟨o₂, ho₂, rfl⟩, ?_⟩
+  cases o <;> cases o₂ <;> cases he <;> exact ⟨rfl, hR.1, hR'⟩
+
 /-- Handlers over their own states that simulate each other do so in any world. -/
 theorem hsim_world {R : τ₁ → τ₂ → Prop} {h₁ : Handler E τ₁ ε} {h₂ : Handler E τ₂ ε}
     (hh : HSim R h₁ h₂) :
-    HSim (World (ρ := ρ) R) (Handler.at (Lens.snd ρ τ₁) h₁) (Handler.at (Lens.snd ρ τ₂) h₂) := by
-  intro β c w₁ w₂ o₁ hR ho
-  obtain ⟨o, ho', rfl⟩ := (Act.run_zoom (Lens.snd ρ τ₁) (h₁ β c) w₁ o₁).1 ho
-  obtain ⟨o₂, ho₂, he, hR'⟩ := hh β c _ _ _ hR.2 ho'
-  refine ⟨o₂.mapState ((Lens.snd ρ τ₂).set w₂), (Act.run_zoom _ _ _ _).2 ⟨o₂, ho₂, rfl⟩, ?_⟩
-  cases o <;> cases o₂ <;> cases he <;> exact ⟨rfl, hR.1, hR'⟩
+    HSim (World (ρ := ρ) R) (Handler.at (Lens.snd ρ τ₁) h₁) (Handler.at (Lens.snd ρ τ₂) h₂) :=
+  hsim_snd (S := Eq) hh
 
 end Prog
+
+/-! ## Several effects at once (Velvet's `EffSum`) -/
+
+/-- The sum of two signatures. -/
+def ESum (E F : Type → Type) : Type → Type := fun α => E α ⊕ F α
+
+/-- Two specifications over one state, one per signature. -/
+def OpSpec.sum {E F : Type → Type} {σ ε : Type} (p : OpSpec E σ ε) (q : OpSpec F σ ε) :
+    OpSpec (ESum E F) σ ε
+  | _, .inl c => p _ c
+  | _, .inr c => q _ c
+
+namespace Handler
+
+variable {E F : Type → Type} {σ ε : Type}
+
+/-- Two handlers over one state, one per signature. Handlers over their own states combine in a
+product state: `sum (h.at L₁) (k.at L₂)`. -/
+def sum (h : Handler E σ ε) (k : Handler F σ ε) : Handler (ESum E F) σ ε
+  | _, .inl c => h _ c
+  | _, .inr c => k _ c
+
+theorem refines_sum {h : Handler E σ ε} {k : Handler F σ ε} {p : OpSpec E σ ε}
+    {q : OpSpec F σ ε} (hp : Prog.Refines h p) (hq : Prog.Refines k q) :
+    Prog.Refines (sum h k) (OpSpec.sum p q) := by
+  intro β c
+  cases c with
+  | inl c => exact hp β c
+  | inr c => exact hq β c
+
+theorem hsim_sum {σ₁ σ₂ : Type} {R : σ₁ → σ₂ → Prop} {h₁ : Handler E σ₁ ε}
+    {h₂ : Handler E σ₂ ε} {k₁ : Handler F σ₁ ε} {k₂ : Handler F σ₂ ε}
+    (hh : Prog.HSim R h₁ h₂) (hk : Prog.HSim R k₁ k₂) : Prog.HSim R (sum h₁ k₁) (sum h₂ k₂) := by
+  intro β c
+  cases c with
+  | inl c => exact hh β c
+  | inr c => exact hk β c
+
+end Handler
 
 end Composed

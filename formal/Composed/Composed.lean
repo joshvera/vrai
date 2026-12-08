@@ -133,3 +133,10 @@ in the package fails the build through its warning.
 #print axioms Composed.Prog.verdict_accepts
 #print axioms Composed.Examples.NetEffect.fifo_driver
 #print axioms Composed.Examples.NetEffect.fifo_not_covers_bag
+#print axioms Composed.Prog.hsim_inv
+#print axioms Composed.Prog.hsim_snd
+#print axioms Composed.Handler.refines_sum
+#print axioms Composed.Handler.hsim_sum
+#print axioms Composed.Prog.wStep_lStep
+#print axioms Composed.Prog.steps_reach
+#print axioms Composed.Examples.NetEffect.lossy_refines

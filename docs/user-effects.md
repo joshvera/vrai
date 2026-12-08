@@ -1,10 +1,11 @@
 # User-defined effects for Spock, on Velvet's effect core
 
-- Status: Draft design note, rev 5. Rev 1 reviewed 2.5/5, the follow-up theorems 3/5, rev 4's
-  port 3/5, and rev 4 adversarially against Velvet 3.5/5; each review's fixes are applied. Rev 5
-  separates the workload's state from the handler's (a world `ρ × τ`), proves the driver theorem
-  by simulation, and gives log lines an ending and an observation. Lean prototype; not proposed
-  upstream.
+- Status: Draft design note, rev 6. Rev 1 reviewed 2.5/5, the follow-up theorems 3/5, rev 4's
+  port 3/5, rev 4 adversarially against Velvet 3.5/5, and rev 5 the same way 4/5; each review's
+  fixes are applied. Rev 5 separated the workload's state from the handler's (a world `ρ × τ`)
+  and proved the driver theorem by simulation. Rev 6 makes errors results the model handles
+  (`(Self, Result<T, E>)`; lines must end well), adds handler sums and an invariant-relative
+  simulation, and settles instances inside containers. Lean prototype; not proposed upstream.
 - Author: Josh Vera
 - Date: 2026-12-08
 - Builds on: [F0013](F0013-composed-semantics.md) (step layer `Act`), Spock RFD0001 (language
@@ -42,22 +43,28 @@ the handler's state, which is what makes a driver a handler. What is proved:
 | `wlp_specOf` | Effects | for a handler-defined specification, `Prog.wlp` is exactly the handled program's `wlp` |
 | `refines_specOf_iff` | Effects | refining the specification another handler defines is outcome inclusion (`Within`), so a contract can be a handler |
 | `run_handle`, `toTransition_handle`, `wpA_handle` | Effects | the handled program's runs are exactly the logged runs (`RunL`); every event carries the operation's result, an error included |
-| `runL_sim`, `psim_refl`, `runL_mono` | Effects | a forward simulation between two state types carries logged runs, with the same log; `runL_mono` is the case of one state type |
-| `runL_ok_covers`, `covers_iff_wpA` | Effects | `Covers` (keeps every good outcome) is the angelic obligation and transfers enabledness; `live_within_not_enough` shows `Within` plus liveness does not |
+| `runL_sim`, `psim_refl`, `runL_mono` | Effects | a forward simulation between two state types carries logged runs, with the same log; `runL_mono` (`Within` carries runs) is derived from it |
+| `hsim_inv` | Effects | inclusion on an invariant of the handler's own state, kept by its operations, is a simulation |
+| `runL_ok_covers`, `covers_iff_wpA` | Effects | `Covers` (keeps every good outcome) is the angelic obligation and transfers enabledness; `live_within_not_enough` (EffectReplay) shows `Within` plus liveness does not |
 | `steps_iff` | Effects | logged behaviours of a labelled family of actions (`acts : Lab → Prog`) are the handled system's reachability |
 | `run_liftAct`, `run_zoom`, `refines_at`, `within_at`, `covers_at` | EffectLift | a handler written over its own state runs inside the world through a lawful lens, and its contracts move with it |
-| `psim_world`, `hsim_world` | EffectLift | the frame, by construction: a workload simulates itself across worlds whose handler parts are related, and simulating handlers simulate in any world |
+| `psim_world`, `hsim_snd`, `hsim_world` | EffectLift | the frame, by construction: a workload simulates itself across worlds whose handler parts are related, and simulating handlers simulate in any world |
+| `refines_sum`, `hsim_sum` | EffectLift | handlers of two signatures combine (`Handler.sum`, Velvet's `EffSum`); refinement and simulation hold componentwise |
 | `run_replay` | EffectReplay | log-directed replay: a replayed run from `(s, L)` is a logged run whose encoded log is a prefix of `L` |
-| `checkLines_sound`, `verdict_exact`, `checkLines_complete` | EffectReplay | the executable validator over a wire log of lines (action, ops, ending, observation) is sound; when no search gave up its answer is exact, so an empty answer is a rejection; with enough loop fuel, for listed handlers, it finds every behaviour |
+| `checkLines_sound`, `verdict_exact`, `checkLines_complete` | EffectReplay | the executable validator over a wire log of lines (action, ops, observation) is sound; when no search gave up its answer is exact, so an empty answer is a rejection; with enough loop fuel, for listed handlers, it finds every behaviour |
+| `wStep_lStep`, `steps_reach` | EffectReplay | every accepted line is a step of the model, so accepted logs end in states the model checker explores |
 | `steps_sim`, `verdict_accepts` | EffectReplay | **the driver theorem**: a driver whose handler simulates the model's writes only logs the verdict accepts, ending in a related state |
 | `stuck_refines` | Effects | the limit: `Refines` is safety only; a handler with no outcomes refines everything |
 
 `NetEffect.lean` proves a token-ring invariant once against a network contract, including for a
 `drain` loop that asks the network with a `pending` operation, and gets it for a bag network and
 a FIFO network. `fifo_driver` instantiates the driver theorem: a FIFO network driving the bag
-model writes only accepted logs, from `fifo_within_bag` alone. `wire_log` replays a three-line
-log under the bag handler by kernel evaluation, and the examples reject a wrong delivery, a
-wrong observation, a failed send claimed as a good end, and a model failure no operation logged.
+model writes only accepted logs, from `fifo_within_bag` alone. `send` returns `Except NetErr
+Unit`, and `pass` keeps the token when a send is dropped; a lossy network refines the same
+contract (`lossy_refines`), so the same invariant proofs cover it. `wire_log` replays a
+three-line log under the bag handler by kernel evaluation; the examples accept a dropped send
+under the lossy network as an ordinary line, and reject a wrong delivery, a wrong observation, a
+dropped send under the bag, a logged harness failure, and a model failure.
 
 ## Velvet's core, and where this departs from it
 
@@ -66,7 +73,8 @@ Velvet's `FreerMonad e` (`ret`, `vis`, `iter`; `Defs.lean`) is a free monad over
 (`wp_trans_monotone`), an interpretation `HasInterpreter e m`, and one obligation,
 `LawfulEffWP.ewp_le_wp_interp`: the specification's precondition implies the interpretation's
 (`Effects.lean:14-20`). `FreerMonad.soundness` (`WP.lean`) lifts it to every program, loops
-included. Signatures add with `EffSum`, and `BaseEff m` makes the base monad a signature.
+included. Signatures add with `EffSum` (here `ESum`, with `Handler.sum` and `OpSpec.sum`), and
+`BaseEff m` makes the base monad a signature.
 Velvet re-derives its nondeterminism this way (`NonDet.lean`: `NonDetF = FreerMonad (EffSum
 (BaseEff m) (PickEff mode m))`, demonic soundness as `instLawfulEffWPPickDemonic`, the old WP
 equal to the new by `NonDetT.wp_toFreer`).
@@ -104,14 +112,16 @@ Velvet's `EffSum` literally.
 
 Spock already has what handlers need: actions on any struct, called as `self.net.recv(n)`
 (lowered in `spock_types/src/lower.rs` `action_call`); `let x = self.other(..)` branching once
-per successor (RFD0001, Actions); and per-model type bindings (`type Proc = {a, b}`). An
-action must return a struct (`lower.rs`, "action ... must return a state, a struct"), so an op
-with a result returns a small struct.
+per successor (RFD0001, Actions); and per-model type bindings (`type Proc = {a, b}`). Today an
+action must return a struct (`lower.rs`, "action ... must return a state, a struct"). Ops with a
+result need one change there: a tuple return `(Self, T)`, below.
 
 ```rust
 // The effect: an interface of action signatures. New: the `interface` declaration.
+enum NetErr { Dropped }
+
 interface Net {
-    action send(self, to: Node, m: Msg) -> Net;
+    action send(self, to: Node, m: Msg) -> (Net, Result<(), NetErr>);
     action recv(self, at: Node) -> (Net, Msg);
     action pending(self, at: Node) -> (Net, Bool);
 }
@@ -120,8 +130,8 @@ interface Net {
 struct Bag { flight: Seq<(Node, Msg)> }
 
 impl Bag {
-    action send(self, to: Node, m: Msg) -> Bag {
-        Bag { flight: self.flight.push((to, m)) }
+    action send(self, to: Node, m: Msg) -> (Bag, Result<(), NetErr>) {
+        (Bag { flight: self.flight.push((to, m)) }, Ok(()))
     }
     action recv(self, at: Node) -> (Bag, Msg) {
         let i = one_of(0..self.flight.len());           // a branch for each message
@@ -139,8 +149,11 @@ struct State { tok: Map<Node, Bool>, net: Net }
 impl State {
     action pass(self, i: Node) -> State {
         require self.tok[i];
-        let net = self.net.send(other(i), Token);
-        Self { ..self, net, tok: self.tok.update(i, false) }
+        let (net, r) = self.net.send(other(i), Token);
+        match r {
+            Ok(()) => Self { ..self, net, tok: self.tok.update(i, false) },
+            Err(Dropped) => Self { ..self, net },   // node i keeps the token
+        }
     }
     action deliver(self, n: Node) -> State {
         let (net, m) = self.net.recv(n);
@@ -150,11 +163,11 @@ impl State {
 }
 
 model ring {
-    type Net = Bag;            // or Fifo; the front end checks Bag implements Net
+    type Net = Bag;            // or Fifo, or Lossy; the front end checks Bag implements Net
 }
 ```
 
-Rules. The first and the last three are new:
+Rules. The first and the last four are new:
 
 - `interface` declares action signatures; `type I = H;` in a model binds it, and the front end
   checks `H` has each action with that signature. After binding, `I` is `H` (monomorphised):
@@ -162,7 +175,7 @@ Rules. The first and the last three are new:
 - State passing stays explicit: an op returns the new handler value, alone (`-> Self`) or with a
   result (`-> (Self, T)`), and the action puts it back with `Self { ..self, net, .. }`. No
   implicit rebinding of `self`; a state is a value. Tuple returns are therefore required, and
-  they make the driver trait derivable: `-> (Self, T)` becomes `-> Result<T, E>`.
+  they make the driver trait derivable: `-> (Self, T)` becomes `-> Result<T, DriverError>`.
 - Op calls go in `let` position only, where action calls already go. That settles guards,
   `fn` bodies and quantifiers: none of them can perform an op.
 - Handler actions see only their own struct, so a handler cannot touch the rest of the model.
@@ -173,11 +186,16 @@ Rules. The first and the last three are new:
   returned handler value is the one the next op on that field receives, and the last one is
   put back. An action cannot drop, duplicate or restore an old handler value (without this rule
   a model could send and then put the old network back, and no driver could follow).
-- **Errors (new, proposal).** An interface declares an error type (`interface Net raises
-  NetErr`), and a handler action ends an op in error with `raise e`. In Lean this is the
-  handler's `ε`; the driver trait's `Err` is `NetErr`, and `DriverError` stays for harness
-  failures.
-- Instances are fields: one network per node is `nets: Map<Node, Net>`.
+- **Errors are results (new).** A fallible op says so in its signature, `(Self, Result<T, E>)`,
+  and the model handles the error as a value (`pass` keeps the token on `Dropped`). There is no
+  `raise` and no error ending: an action ends well or has no successor. In Lean the error is
+  part of the op's result type (`send : Net (Except NetErr Unit)`); the handler's `ε` is left
+  for model failures, which a log line never accepts.
+- **Instances (new).** An instance is a field. For one per node, a container is allowed under
+  one rule: an op runs on `self.nets[k]` only, and its returned value goes back at the same key
+  (`nets.update(k, net)`) before the next op on `nets[k]`; no element is read, copied or moved
+  otherwise. Opacity and linearity are then per key. In Lean this is a handler state `K → τ`
+  with a lens per key; it is not built.
 
 Opacity and linearity are what the Lean world `ρ × τ` models: the workload is a program over
 `ρ` (`inWorld`) and cannot name `τ`, so the frame holds by construction (`psim_world`), not as a
@@ -239,12 +257,15 @@ So there are two boundaries, and effects add the second without replacing the fi
 
    ```rust
    pub trait Net {
-       fn send(&mut self, to: Node, m: Msg) -> Result<(), DriverError>;
+       fn send(&mut self, to: Node, m: Msg) -> Result<Result<(), NetErr>, DriverError>;
        fn recv(&mut self, at: Node) -> Result<Msg, DriverError>;
+       fn pending(&mut self, at: Node) -> Result<bool, DriverError>;
    }
    ```
 
-   and in TypeScript or Ruby the same signatures. The model chooses the op and its arguments; the
+   and in TypeScript or Ruby the same signatures. The inner `Result` is the model's: a dropped
+   send is a result the model allows. The outer `DriverError` is the harness failing, which no
+   line accepts. The model chooses the op and its arguments; the
    implementation's result is observed, and must be one the model handler allows from a related
    handler state. That is `HSim R driver model`, with `R` relating the implementation's state to
    the model handler's, and `verdict_accepts` turns it into acceptance of every log.
@@ -256,13 +277,13 @@ step (RFD0008's rule), so an action's ops are contiguous even when nodes interle
 implementation initiates on its own (a node that decides to `recv`) is an observed action, and
 steps the log cannot see go in `hidden`, as today.
 
-The Lean side. `RunL` logs each operation with its result, `Except ε β`, so a driver error is
-a logged event, not a silent end of the run. A `Line` is `{lab, ops, err, obs}`: the action, its
-operations as written to the wire, how it ended (`none`, or `some e` for an error, which keeps
-the state it was raised in), and optionally an observation of the state after, read through a
-`view` (RFD0008's `state?`; in `NetEffect.lean` it is the workload's state, which catches
-base-layer writes such as `tok`). `WStep` is what a line means. An error the line does not
-claim is a rejection, so a model failure is never confused with acceptance.
+The Lean side. `RunL` logs each operation with its result, `Except ε β`, so a harness failure
+is a logged event the wire can name. A `Line` is `{lab, ops, obs}`: the action, its operations
+as written to the wire, and optionally an observation of the state after, read through a `view`
+(RFD0008's `state?`; in `NetEffect.lean` it is the workload's state, which catches base-layer
+writes such as `tok`). `WStep` is what a line means: a run of the action, performing those
+operations, that ends well. Errors the model names are results, so they replay as ordinary
+entries (`dropped d`); a run that ends in `ε`, logged or not, is a rejection.
 
 `replay h M x` runs `x` on the state paired with the wire log still to be matched: each
 operation runs its handler, keeps only outcomes whose result is the next entry, and consumes it.
@@ -312,7 +333,8 @@ until `TypedTLA/Probability.lean` moves onto the step layer.
 ## Next steps
 
 1. Lean (done: the effect layer on the loop core, separated workload and handler states, the
-   driver theorem, lines with endings and observations, an exact verdict). Next: frontier
+   driver theorem, sums, errors as results, lines with observations, an exact verdict). Next:
+   per-key handler instances (`K → τ`), frontier
    deduplication (the validator's frontier can repeat states), a verdict that names the first
    failing line, and hidden steps.
 2. Velvet: relate `Prog.wlp` to `FreerMonad.wp` through a semantic monad, pinned to Velvet's Lean
