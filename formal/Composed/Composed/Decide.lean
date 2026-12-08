@@ -1,46 +1,55 @@
-import Composed.Finite
+import Composed.DecideSearch
 
 /-!
-# Finite state and finite loop variables: the readings are decidable
+# Finite reach: the readings are decidable
 
 `Act.eval n` (`Act.lean`, `EvalFuel.lean`) only semi-decides `Halts` and `wp`: on a program
-that diverges it gives up at every fuel. This file removes the fuel for a listed program whose
-state type and loop variable types are finite. A loop `loop k a` then has finitely many
-configurations `(a, s)`, and
-
-* it halts from a configuration iff every body run reachable from it halts and no cycle of
-  configurations is reachable (`Act.diverges_of_cycle`, `Act.evalLoop_halts`);
-* each of its outcomes is reached along a path without a repeated configuration
-  (`Act.Finds.simple`).
-
-So a search of depth `|α × σ|` through that loop is exact: it gives up iff the loop diverges,
-and it finds every outcome whether or not the loop diverges. `Act.evalF` is `Act.eval` with
-that depth at each loop in place of the fuel. The evaluator terminates by structural
-recursion (on the witness, and on the depth in `Act.evalLoop`); the pigeonhole argument is in
-the proofs, not in the definition. All statements below are proved.
+that diverges it gives up at every fuel. This file removes the fuel for a listed program in
+which every loop reaches finitely many configurations `(a, s)`. `Act.evalF` is `Act.eval`
+with, at each loop, the search of the loop's configuration graph (`Act.evalGraph`,
+`DecideSearch.lean`) in place of the bounded unfolding. All statements are proved.
 
 | | |
 |---|---|
-| `Act.Finitary x` | the witness: every step is a list, every loop variable type has an `Enum` |
+| `Act.Bound k a` | for each start state, a list that holds the configurations the loop reaches |
+| `Act.Finitary x` | the witness: every step is a list, every loop has a `Bound` and `DecidableEq` on its variable type |
 | `Act.evalF w s` | the search, with no fuel; `none` marks a divergence |
-| `Act.run_iff_evalF` | `x.Run s o ↔ some o ∈ evalF w s`, also when `x` diverges |
-| `Act.halts_iff_evalF`, `Act.diverges_iff_evalF` | `x.Halts s ↔ none ∉ evalF w s` |
-| `Act.evalFin`, `Act.evalFin_eq_none`, `Act.evalFin_eq_some` | `none` iff `x` diverges; else the list of exactly the outcomes |
-| `Act.Finitary.decHalts`, `decDiverges`, `decWlp`, `decWpD`, `decWpA`, `decToTransition` | `Decidable` instances from a witness |
+| `Act.evalF_exact` | `Exact x s (evalF w s)`: exactly the outcomes, and `none` iff `x` diverges |
+| `Act.run_iff_evalF`, `Act.halts_iff_evalF`, `Act.diverges_iff_evalF` | its parts |
+| `Act.evalFin`, `Act.evalFin_eq_none`, `Act.evalFin_eq_some` | `none` iff `x` diverges; else a list of exactly the outcomes |
+| `Act.wp_iff_evalFin` | total correctness: `evalFin` returns a list and every outcome in it satisfies the postcondition |
+| `Act.Exact.decHalts`, `decDiverges`, `decWlp`, `decWpD`, `decWpA`, `decToTransition` | `Decidable` from any exact list |
+| `Act.Exact.congr` | an exact list of `x` is one of any `Act.Equiv` program: the one transport of all the readings |
 
-The witness. `Finitary x` is data over the program tree, like `Velvet.Listing`: a loop's
-variable type is an index of `Act.loop`, differs from loop to loop, and carries no instance,
-so each `loop` node of the witness holds the `Enum` of its own type. The state type is one
-type for the whole program and is a class argument, `[Enum σ]`. Result and error types are
-not restricted, and no `DecidableEq` is needed to search (`decToTransition` compares states).
+What the statements mean.
 
-Cost. The search is a tree search without a visited set: its size is bounded by the
-branching to the power `|α × σ|` at each loop. It is a decision procedure for small models,
-not a model checker.
+* Divergence is may-divergence: `x.Diverges s` is `¬ x.Halts s`, some run of `x` from `s` is
+  infinite. A diverging program can have outcomes, and `evalF` lists them next to the `none`;
+  `evalFin` drops them and returns `none`.
+* The outcome list is exact as a set. It may repeat an outcome (two configurations of a loop
+  that exit alike, two branches of a choice that agree), and it does not count runs.
 
-Prior art for the graph algorithm (not used here): verse-lab/Lasso verifies SCC and nested
-DFS emptiness checks for finite-reach systems in Lean 4, and CAVA does so in Isabelle/HOL.
-What this file adds is the proved link from such a search to `Run` and `Halts`.
+The hypothesis. `Finitary x` is data over the program tree, like `Velvet.Listing`: a loop's
+variable type is an index of `Act.loop`, differs from loop to loop, and carries no instance.
+Each `loop` node holds decidable equality on its variable type and a `Bound`: a list, for
+each start state, of the configurations the loop reaches from there, with a proof. The state
+type needs `DecidableEq` and nothing else. Two ways to a `Bound`:
+
+* `Bound.enum`: the state type and the loop variable type are finite (`Enum`). No proof is
+  owed. The search still visits only the reachable configurations.
+* `Bound.closed`: a list that holds the start and is closed under one round, for types of any
+  size. The proof is owed for every start state. `DecideScale.lean` does this for
+  `Velvet.tosses`, whose state and loop variable are in `Nat`.
+
+The limits. A loop variable in `Nat` or `Int` has no `Enum`, so each such loop needs a list
+and a closure proof by hand; the search does not find the bound. A loop that reaches infinitely
+many configurations has no `Bound` (`Velvet.coin` over `Nat`), and nothing here applies to
+it. The search itself needs only the length of the list. If a witness could be built with a
+list too short, `explore` would run out of fuel and `evalGraph` would answer `[none]`; the
+proof in `Bound` excludes that.
+
+Prior art for verified graph search (Lasso in Lean 4, CAVA in Isabelle/HOL) is named in
+`DecideSearch.lean`; neither is used. The contribution is the proof against `Run` and `Halts`.
 -/
 
 namespace Composed
@@ -49,227 +58,199 @@ namespace Act
 
 variable {σ ε α β : Type}
 
-/-! ## Counting -/
+/-! ## Results without the marks -/
 
-open Classical in
-/-- Pigeonhole: a list without duplicates is no longer than a list that holds its elements. -/
-theorem length_le_of_nodup {τ : Type} : ∀ (l m : List τ), l.Nodup → (∀ x, x ∈ l → x ∈ m) →
-    l.length ≤ m.length := by
+/-- The results of a search in which no branch gave up; `none` if one did. One pass. -/
+def collect {τ : Type} : List (Option τ) → Option (List τ)
+  | [] => some []
+  | none :: _ => none
+  | some x :: l => (collect l).map (x :: ·)
+
+theorem collect_eq_none {τ : Type} {l : List (Option τ)} : collect l = none ↔ none ∈ l := by
+  induction l with
+  | nil => simp [collect]
+  | cons y l ih =>
+    cases y with
+    | none => simp [collect]
+    | some x => simp [collect, ih]
+
+theorem mem_collect {τ : Type} : ∀ {l : List (Option τ)} {m : List τ}, collect l = some m →
+    ∀ {x : τ}, x ∈ m ↔ some x ∈ l := by
   intro l
   induction l with
-  | nil => exact fun _ _ _ => Nat.zero_le _
-  | cons x l ih =>
-    intro m hn hs
-    have hn' := List.nodup_cons.1 hn
-    have hx : x ∈ m := hs x (List.mem_cons_self ..)
-    have h1 := ih (m.erase x) hn'.2 fun y hy =>
-      (List.mem_erase_of_ne (fun (e : y = x) => hn'.1 (e ▸ hy))).2 (hs y (List.mem_cons_of_mem _ hy))
-    have h2 := List.length_erase_of_mem hx
-    have h3 : 0 < m.length := List.length_pos_of_mem hx
-    simp only [List.length_cons]
-    omega
-
-theorem all_isSome_iff {τ : Type} {l : List (Option τ)} :
-    l.all Option.isSome = true ↔ none ∉ l := by
-  rw [List.all_eq_true]
-  constructor
-  · intro h hm
-    exact Bool.false_ne_true (h none hm)
-  · intro h y hy
+  | nil =>
+    intro m h x
+    cases h
+    simp
+  | cons y l ih =>
+    intro m h x
     cases y with
-    | none => exact absurd hy h
-    | some _ => rfl
+    | none => cases h
+    | some y =>
+      cases hc : collect l with
+      | none => simp [collect, hc] at h
+      | some m' =>
+        simp only [collect, hc, Option.map_some, Option.some.injEq] at h
+        subst h
+        simp [ih hc]
 
-/-! ## The configuration graph of a loop -/
+/-! ## What an exact list decides -/
 
-section graph
-variable {k : α → Act σ ε (α ⊕ β)}
+namespace Exact
 
-/-- One round of the loop `k`: from configuration `c` the body can go round again to `c'`. -/
-def Next (k : α → Act σ ε (α ⊕ β)) (c c' : α × σ) : Prop :=
-  (k c.1).Run c.2 (.ok (.inl c'.1) c'.2)
+theorem step {f : σ → Dom (Out σ ε α)} (h : (Act.step f).Listed) (s : σ) :
+    Exact (Act.step f) s (f s).enum :=
+  ⟨⟨fun ho => Run.step (Dom.mem_of_enum ho),
+      fun hr => Dom.enum_of_mem (eval_step_listed h 0 s) (run_step.1 hr)⟩,
+    ⟨fun _ => Halts.step, fun _ => eval_step_listed h 0 s⟩⟩
 
-/-- One round or more. -/
-inductive Plus (k : α → Act σ ε (α ⊕ β)) : α × σ → α × σ → Prop where
-  | one {c c' : α × σ} (h : Next k c c') : Plus k c c'
-  | head {c c' c'' : α × σ} (h : Next k c c') (hp : Plus k c' c'') : Plus k c c''
+theorem bind {x : Act σ ε α} {f : α → Act σ ε β} {s : σ} {l : List (Option (Out σ ε α))}
+    {kk : α → σ → List (Option (Out σ ε β))} (hx : Exact x s l)
+    (hf : ∀ a s', Exact (f a) s' (kk a s')) :
+    Exact (Act.bind x f) s (l.flatMap (evalK kk)) := by
+  constructor
+  · intro o
+    rw [mem_flatMap_evalK, run_bind]
+    constructor
+    · intro h
+      rcases h with ⟨a, s', h1, h2⟩ | ⟨e, s', h1, h2⟩
+      · exact Or.inl ⟨a, s', hx.run.1 h1, (hf a s').run.1 h2⟩
+      · exact Or.inr ⟨e, s', hx.run.1 h1, h2⟩
+    · intro h
+      rcases h with ⟨a, s', h1, h2⟩ | ⟨e, s', h1, h2⟩
+      · exact Or.inl ⟨a, s', hx.run.2 h1, (hf a s').run.2 h2⟩
+      · exact Or.inr ⟨e, s', hx.run.2 h1, h2⟩
+  · rw [none_mem_flatMap_evalK, halts_bind]
+    constructor
+    · intro h
+      exact ⟨hx.halts.1 fun hn => h (Or.inl hn), fun a s' hr =>
+        (hf a s').halts.1 fun hn => h (Or.inr ⟨a, s', hx.run.2 hr, hn⟩)⟩
+    · intro h hn
+      rcases hn with hn | ⟨a, s', h1, h2⟩
+      · exact hx.halts.2 h.1 hn
+      · exact (hf a s').halts.2 (h.2 a s' (hx.run.1 h1)) h2
 
-theorem Plus.tail {c c' c'' : α × σ} (h : Plus k c c') (hn : Next k c' c'') :
-    Plus k c c'' := by
-  induction h with
-  | one h => exact .head h (.one hn)
-  | head h _ ih => exact .head h (ih hn)
+variable {x y : Act σ ε α} {s : σ} {l : List (Option (Out σ ε α))}
 
-/-- A loop that halts from `c` halts from the next configuration. -/
-theorem halts_next {c c' : α × σ} (h : (Act.loop k c.1).Halts c.2) (hn : Next k c c') :
-    (Act.loop k c'.1).Halts c'.2 :=
-  (halts_bind.1 (halts_loop.1 h)).2 (.inl c'.1) c'.2 hn
+/-- **The one transport**: an exact list of `x` is an exact list of any equivalent program, so
+whatever an exact list decides is decided for both. -/
+theorem congr (h : Equiv x y) (hx : Exact x s l) : Exact y s l :=
+  ⟨hx.run.trans h.run, hx.halts.trans h.halts⟩
 
-/-- **A cycle of configurations is a divergence**: the configurations that reach `c` are a
-recurrent set (`diverges_loop`). -/
-theorem diverges_of_cycle {c : α × σ} (h : Plus k c c) : (Act.loop k c.1).Diverges c.2 := by
-  refine diverges_loop (R := fun a s => Plus k (a, s) c) ?_ h
-  intro a s hr
-  cases hr with
-  | one hn => exact ⟨c.1, c.2, hn, h⟩
-  | head hn hp => exact ⟨_, _, hn, hp⟩
+variable (h : Exact x s l)
+include h
 
-/-- **Depth `|α × σ|` finds the end of every halting loop.** `body` is a search of the loop
-body that is sound and gives up only where the body diverges, and `cs` lists every
-configuration. `path` holds the configurations passed so far: they reach `c`, so a repeat is
-a cycle; without repeats there are at most `cs.length` of them. -/
-theorem evalLoop_halts {body : α → σ → List (Option (Out σ ε (α ⊕ β)))} (cs : List (α × σ))
-    (hcs : ∀ c, c ∈ cs) (hs : ∀ a s r, some r ∈ body a s → (k a).Run s r)
-    (hh : ∀ a s, (k a).Halts s → none ∉ body a s) :
-    ∀ (n : Nat) (c : α × σ) (path : List (α × σ)), (Act.loop k c.1).Halts c.2 →
-      path.Nodup → (∀ c', c' ∈ path → Plus k c' c) → cs.length ≤ path.length + n →
-      none ∉ evalLoop body n c.1 c.2 := by
-  intro n
-  induction n with
-  | zero =>
-    intro c path hc hnd hp hlen _
-    have hnot : c ∉ path := fun hm => diverges_of_cycle (hp c hm) hc
-    have h1 := length_le_of_nodup (c :: path) cs (List.nodup_cons.2 ⟨hnot, hnd⟩)
-      (fun x _ => hcs x)
-    simp only [List.length_cons] at h1
-    omega
-  | succ n ih =>
-    intro c path hc hnd hp hlen hmem
-    have hnot : c ∉ path := fun hm => diverges_of_cycle (hp c hm) hc
-    have hmem' : none ∈ (body c.1 c.2).flatMap (evalK (evalAgain (evalLoop body n))) := hmem
-    rcases none_mem_flatMap_evalK.1 hmem' with h1 | ⟨r, s', hr, h1⟩
-    · exact hh _ _ (halts_bind.1 (halts_loop.1 hc)).1 h1
-    · cases r with
-      | inl a' =>
-        have hn : Next k c (a', s') := hs _ _ _ hr
-        refine ih (a', s') (c :: path) (halts_next hc hn) (List.nodup_cons.2 ⟨hnot, hnd⟩)
-          ?_ ?_ h1
-        · intro c' hc'
-          rcases List.mem_cons.1 hc' with e | e
-          · subst e
-            exact .one hn
-          · exact (hp c' e).tail hn
-        · simp only [List.length_cons]
-          omega
-      | inr b => exact none_not_mem_singleton_some h1
+/-- The search gives up iff the program diverges. -/
+theorem diverges : none ∈ l ↔ x.Diverges s :=
+  ⟨fun hm hh => h.halts.2 hh hm, fun hd => (none_mem_or l).elim id fun hn => absurd (h.halts.1 hn) hd⟩
 
-/-- `Finds k p c o`: the loop `k` from `c` ends in `o` after passing the configurations `p`,
-the first of which is `c`. -/
-inductive Finds (k : α → Act σ ε (α ⊕ β)) : List (α × σ) → α × σ → Out σ ε β → Prop where
-  | ret {c : α × σ} {b : β} {t : σ} (h : (k c.1).Run c.2 (.ok (.inr b) t)) :
-      Finds k [c] c (.ok b t)
-  | err {c : α × σ} {e : ε} {t : σ} (h : (k c.1).Run c.2 (.err e t)) :
-      Finds k [c] c (.err e t)
-  | next {c c' : α × σ} {p : List (α × σ)} {o : Out σ ε β} (h : Next k c c')
-      (hp : Finds k p c' o) : Finds k (c :: p) c o
+theorem wlp_iff {Q : α → σ → Prop} {E : ε → σ → Prop} :
+    x.wlp Q E s ↔ ∀ o, some o ∈ l → o.post Q E :=
+  ⟨fun hw o ho => hw o (h.run.1 ho), fun hw o ho => hw o (h.run.2 ho)⟩
 
-/-- Every outcome of a loop is reached along some path of configurations. -/
-theorem finds_of_run {a : α} {s : σ} {o : Out σ ε β} (h : (Act.loop k a).Run s o) :
-    ∃ p, Finds k p (a, s) o := by
-  have hw : (Act.loop k a).wlp (fun b t => ∃ p, Finds k p (a, s) (.ok b t))
-      (fun e t => ∃ p, Finds k p (a, s) (.err e t)) s := by
-    refine wlp_loop_inv
-      (I := fun a' s' => ∀ o, (∃ p, Finds k p (a', s') o) → ∃ p, Finds k p (a, s) o) ?_
-      (fun _ h => h)
-    intro a' s' hI r hr
-    cases r with
-    | ok r t =>
-      cases r with
-      | inl a'' =>
-        intro o hp
-        obtain ⟨p, hp⟩ := hp
-        exact hI o ⟨_, Finds.next (c := (a', s')) (c' := (a'', t)) hr hp⟩
-      | inr b => exact hI _ ⟨_, Finds.ret (c := (a', s')) hr⟩
-    | err e t => exact hI _ ⟨_, Finds.err (c := (a', s')) hr⟩
-  have hp := hw o h
-  cases o with
-  | ok b t => exact hp
-  | err e t => exact hp
+theorem wpA_iff {Q : α → σ → Prop} {E : ε → σ → Prop} :
+    x.wpA Q E s ↔ ∃ o, some o ∈ l ∧ o.post Q E :=
+  ⟨fun ⟨o, ho, hp⟩ => ⟨o, h.run.2 ho, hp⟩, fun ⟨o, ho, hp⟩ => ⟨o, h.run.1 ho, hp⟩⟩
 
-/-- From any configuration on a path without repeats, the rest of the path. -/
-theorem Finds.suffix {p : List (α × σ)} {c : α × σ} {o : Out σ ε β} (h : Finds k p c o) :
-    p.Nodup → ∀ c', c' ∈ p → ∃ p', Finds k p' c' o ∧ p'.Nodup := by
-  induction h with
-  | ret h =>
-    intro hnd c' hc'
-    cases List.mem_singleton.1 hc'
-    exact ⟨_, .ret h, hnd⟩
-  | err h =>
-    intro hnd c' hc'
-    cases List.mem_singleton.1 hc'
-    exact ⟨_, .err h, hnd⟩
-  | next hn hp ih =>
-    intro hnd c' hc'
-    rcases List.mem_cons.1 hc' with e | e
-    · subst e
-      exact ⟨_, .next hn hp, hnd⟩
-    · exact ih (List.nodup_cons.1 hnd).2 c' e
+/-- `collect` returns `none` exactly on a divergence. -/
+theorem collect_eq_none : collect l = none ↔ x.Diverges s :=
+  Act.collect_eq_none.trans h.diverges
 
-/-- **Loops in a path can be cut out**: every outcome is reached along a path without a
-repeated configuration. -/
-theorem Finds.simple {p : List (α × σ)} {c : α × σ} {o : Out σ ε β} (h : Finds k p c o) :
-    ∃ p', Finds k p' c o ∧ p'.Nodup := by
-  induction h with
-  | ret h => exact ⟨_, .ret h, List.nodup_cons.2 ⟨List.not_mem_nil, List.nodup_nil⟩⟩
-  | err h => exact ⟨_, .err h, List.nodup_cons.2 ⟨List.not_mem_nil, List.nodup_nil⟩⟩
-  | @next c c' p o hn hp ih =>
-    obtain ⟨p', hp', hnd⟩ := ih
-    by_cases hm : c ∈ p'
-    · exact hp'.suffix hnd c hm
-    · exact ⟨_, .next hn hp', List.nodup_cons.2 ⟨hm, hnd⟩⟩
+/-- A list returned by `collect` holds exactly the outcomes, and the program halts. -/
+theorem collect_eq_some {m : List (Out σ ε α)} (hc : collect l = some m) :
+    x.Halts s ∧ ∀ o, o ∈ m ↔ x.Run s o :=
+  ⟨h.halts.1 fun hn => (nomatch (Act.collect_eq_none.2 hn).symm.trans hc),
+    fun _ => (mem_collect hc).trans h.run⟩
 
-/-- A search as deep as the path is long finds the outcome; `body` finds every body run. -/
-theorem evalLoop_of_finds {body : α → σ → List (Option (Out σ ε (α ⊕ β)))}
-    (hc : ∀ a s r, (k a).Run s r → some r ∈ body a s) {p : List (α × σ)} {c : α × σ}
-    {o : Out σ ε β} (h : Finds k p c o) :
-    ∀ n, p.length ≤ n → some o ∈ evalLoop body n c.1 c.2 := by
-  induction h with
-  | @ret c b t h =>
-    intro n hn
-    cases n with
-    | zero => exact absurd hn (Nat.not_succ_le_zero _)
-    | succ n =>
-      show some (Out.ok b t) ∈ (body c.1 c.2).flatMap (evalK (evalAgain (evalLoop body n)))
-      exact mem_flatMap_evalK.2 (Or.inl ⟨.inr b, t, hc _ _ _ h, List.mem_singleton.2 rfl⟩)
-  | @err c e t h =>
-    intro n hn
-    cases n with
-    | zero => exact absurd hn (Nat.not_succ_le_zero _)
-    | succ n =>
-      show some (Out.err e t) ∈ (body c.1 c.2).flatMap (evalK (evalAgain (evalLoop body n)))
-      exact mem_flatMap_evalK.2 (Or.inr ⟨e, t, hc _ _ _ h, rfl⟩)
-  | @next c c' p o hn hp ih =>
-    intro n hlen
-    cases n with
-    | zero => exact absurd hlen (Nat.not_succ_le_zero _)
-    | succ n =>
-      show some o ∈ (body c.1 c.2).flatMap (evalK (evalAgain (evalLoop body n)))
-      exact mem_flatMap_evalK.2 (Or.inl ⟨.inl c'.1, c'.2, hc _ _ _ hn,
-        ih n (Nat.le_of_succ_le_succ hlen)⟩)
+/-- `collect` returns a list exactly when the program halts. -/
+theorem isSome_collect : (collect l).isSome = true ↔ x.Halts s := by
+  cases hc : collect l with
+  | none => exact ⟨fun e => (nomatch e), fun hh => absurd hh (h.collect_eq_none.1 hc)⟩
+  | some m => exact ⟨fun _ => (h.collect_eq_some hc).1, fun _ => rfl⟩
 
-/-- **Depth `|α × σ|` finds every outcome of a loop**, whether or not the loop halts. -/
-theorem evalLoop_complete {body : α → σ → List (Option (Out σ ε (α ⊕ β)))}
-    (cs : List (α × σ)) (hcs : ∀ c, c ∈ cs) (hc : ∀ a s r, (k a).Run s r → some r ∈ body a s)
-    {a : α} {s : σ} {o : Out σ ε β} (h : (Act.loop k a).Run s o) :
-    some o ∈ evalLoop body cs.length a s := by
-  obtain ⟨p, hp⟩ := finds_of_run h
-  obtain ⟨p', hp', hnd⟩ := hp.simple
-  exact evalLoop_of_finds hc hp' _ (length_le_of_nodup p' cs hnd fun x _ => hcs x)
+/-- Total correctness: the search returns a list, and every outcome in it satisfies the
+postcondition. -/
+theorem wp_iff {Q : α → σ → Prop} {E : ε → σ → Prop} :
+    x.wp Q E s ↔ ∃ m, collect l = some m ∧ ∀ o, o ∈ m → o.post Q E := by
+  rw [Act.wp_iff]
+  constructor
+  · intro hw
+    cases hc : collect l with
+    | none => exact absurd hw.1 (h.collect_eq_none.1 hc)
+    | some m => exact ⟨m, rfl, fun o ho => hw.2 o (((h.collect_eq_some hc).2 o).1 ho)⟩
+  · intro hw
+    obtain ⟨m, hc, hm⟩ := hw
+    exact ⟨(h.collect_eq_some hc).1, fun o ho => hm o (((h.collect_eq_some hc).2 o).2 ho)⟩
 
-end graph
+/-- Halting is decided by an exact list. -/
+def decHalts : Decidable (x.Halts s) :=
+  decidable_of_iff (l.all Option.isSome = true) (all_isSome_iff.trans h.halts)
+
+/-- Divergence is decided by an exact list. -/
+def decDiverges : Decidable (x.Diverges s) :=
+  haveI := h.decHalts
+  inferInstanceAs (Decidable (¬ x.Halts s))
+
+variable {Q : α → σ → Prop} {E : ε → σ → Prop} [∀ a t, Decidable (Q a t)]
+  [∀ e t, Decidable (E e t)]
+
+/-- Partial correctness is decided by a check of the listed outcomes, which are all the
+outcomes even when the program diverges. -/
+def decWlp : Decidable (x.wlp Q E s) :=
+  decidable_of_iff _ h.wlp_iff.symm
+
+/-- The demonic precondition is decided at any decidable divergence postcondition `D`;
+total correctness `wp` is `D = False`. -/
+def decWpD {D : Prop} [Decidable D] : Decidable (x.wpD D Q E s) :=
+  haveI : Decidable (x.Halts s) := h.decHalts
+  haveI : Decidable (x.wlp Q E s) := h.decWlp
+  inferInstanceAs (Decidable ((D ∨ x.Halts s) ∧ x.wlp Q E s))
+
+/-- The angelic precondition is decided. -/
+def decWpA : Decidable (x.wpA Q E s) :=
+  decidable_of_iff _ h.wpA_iff.symm
+
+omit [∀ a t, Decidable (Q a t)] [∀ e t, Decidable (E e t)] in
+/-- The transition relation is decided, for a state type with decidable equality. -/
+def decToTransition [DecidableEq σ] {s' : σ} : Decidable (x.toTransition s s') :=
+  haveI : Decidable (x.wpA (fun _ t => t = s') (fun _ _ => False) s) := h.decWpA
+  decidable_of_iff _ toTransition_iff_wpA.symm
+
+end Exact
 
 /-! ## The witness and the search -/
 
+/-- A list, for each start state, that holds the configurations the loop `k` reaches from
+`a`. This is the finiteness that the search of a loop needs. -/
+structure Bound (k : α → Act σ ε (α ⊕ β)) (a : α) : Type where
+  /-- The list for the start state `s`; only its length is used by the search. -/
+  cs : σ → List (α × σ)
+  /-- Every configuration reachable from `(a, s)` is listed. -/
+  reach : ∀ s c, Reach k (a, s) c → c ∈ cs s
+
+/-- Finite types: every configuration is listed. -/
+def Bound.enum [Enum α] [Enum σ] {k : α → Act σ ε (α ⊕ β)} {a : α} : Bound k a :=
+  ⟨fun _ => Enum.elems, fun _ c _ => Enum.complete c⟩
+
+/-- Finite reach: lists that hold the start and are closed under one round. The types may be
+infinite. -/
+def Bound.closed {k : α → Act σ ε (α ⊕ β)} {a : α} (cs : σ → List (α × σ))
+    (h0 : ∀ s, (a, s) ∈ cs s) (hcl : ∀ s c c', c ∈ cs s → Next k c c' → c' ∈ cs s) :
+    Bound k a :=
+  ⟨cs, fun s c hr => by
+    induction hr with
+    | refl => exact h0 s
+    | tail _ hn ih => exact hcl s _ _ ih hn⟩
+
 /-- A witness that `x` is finitary: every atomic step gives its outcomes as a list (`Listed`),
-and every loop variable type is enumerated. With an enumerated state type, each loop then has
-finitely many configurations. -/
+and every loop has a `Bound` and decidable equality on its variable type. -/
 inductive Finitary {σ ε : Type} : {α : Type} → Act σ ε α → Type 1 where
   | step {α : Type} {f : σ → Dom (Out σ ε α)} (h : (Act.step f).Listed) :
       Finitary (Act.step f)
   | bind {α β : Type} {x : Act σ ε α} {f : α → Act σ ε β} (hx : Finitary x)
       (hf : ∀ a, Finitary (f a)) : Finitary (Act.bind x f)
-  | loop {α β : Type} [e : Enum α] {k : α → Act σ ε (α ⊕ β)} {a : α}
-      (hk : ∀ a, Finitary (k a)) : Finitary (Act.loop k a)
+  | loop {α β : Type} [d : DecidableEq α] {k : α → Act σ ε (α ⊕ β)} {a : α}
+      (hk : ∀ a, Finitary (k a)) (b : Bound k a) : Finitary (Act.loop k a)
 
 namespace Finitary
 
@@ -279,178 +260,81 @@ def det {g : σ → Out σ ε α} : Finitary (Act.det g) := .step listed_det
 /-- A choice from a list, hence `assume`. -/
 def pick {xs : List α} : Finitary (Act.pick (.list xs) : Act σ ε α) := .step listed_pick
 
+/-- A loop over a finite state type and a finite loop variable type. -/
+def loopEnum [Enum σ] [Enum α] [DecidableEq α] {k : α → Act σ ε (α ⊕ β)} {a : α}
+    (hk : ∀ a, Finitary (k a)) : Finitary (Act.loop k a) := .loop hk .enum
+
 /-- A finitary program is listed. -/
 theorem listed : ∀ {α : Type} {x : Act σ ε α}, Finitary x → x.Listed := by
   intro α x w
   induction w with
   | step h => exact h
   | bind hx hf ihx ihf => exact ⟨ihx, ihf⟩
-  | loop hk ih => exact ih
+  | loop hk b ih => exact ih
 
 end Finitary
 
-/-- The outcomes of a finitary program over an enumerated state type: `eval` with, at each
-loop, depth `|α × σ|` in place of the fuel. `none` marks a divergence (`halts_iff_evalF`), and
-the `some`s are exactly the outcomes (`run_iff_evalF`). -/
-def evalF [Enum σ] : {α : Type} → {x : Act σ ε α} → Finitary x → σ →
+/-- The search of a finitary program, with no fuel: `eval` with, at each loop, the search of
+its configuration graph (`evalGraph`). `none` marks a divergence and the `some`s are the
+outcomes (`evalF_exact`). -/
+def evalF [DecidableEq σ] : {α : Type} → {x : Act σ ε α} → Finitary x → σ →
     List (Option (Out σ ε α))
   | _, _, .step (f := f) _, s => (f s).enum
   | _, _, .bind hx hf, s => (evalF hx s).flatMap (evalK fun a s' => evalF (hf a) s')
-  | _, _, .loop (α := α) (e := _) (a := a) hk, s =>
-      evalLoop (fun a s => evalF (hk a) s) (Enum.elems : List (α × σ)).length a s
+  | _, _, .loop (d := _) (a := a) hk b, s =>
+      evalGraph (fun a s => evalF (hk a) s) (b.cs s).length a s
+
+/-- The exact evaluator: `none` when `x` diverges from `s`, and otherwise the list of the
+outcomes of `x` from `s`. -/
+def evalFin [DecidableEq σ] {x : Act σ ε α} (w : Finitary x) (s : σ) :
+    Option (List (Out σ ε α)) :=
+  collect (evalF w s)
 
 section spec
-variable [Enum σ]
+variable [DecidableEq σ]
 
-/-- The search is sound, as `eval` is at any fuel (`eval_lists`). -/
-theorem evalF_lists : ∀ {α : Type} {x : Act σ ε α} (w : Finitary x) (s : σ),
-    Lists x s (evalF w s) := by
+/-- **The search is exact**: it lists exactly the outcomes, of a program that halts or not,
+and gives up iff the program diverges. No fuel is quantified. -/
+theorem evalF_exact : ∀ {α : Type} {x : Act σ ε α} (w : Finitary x) (s : σ),
+    Exact x s (evalF w s) := by
   intro α x w
   induction w with
-  | step h => exact fun s => lists_step
-  | bind hx hf ihx ihf => exact fun s => lists_bind (ihx s) (fun a s' => ihf a s')
-  | loop hk ih => exact fun s => lists_evalLoop (fun a s => ih a s) _ _ s
-
-/-- The search gives up only on a divergence. -/
-theorem evalF_halts : ∀ {α : Type} {x : Act σ ε α} (w : Finitary x) (s : σ),
-    x.Halts s → none ∉ evalF w s := by
-  intro α x w
-  induction w with
-  | step h => exact fun s _ => eval_step_listed h 0 s
-  | @bind _ _ x f hx hf ihx ihf =>
-    intro s hh hmem
-    have hmem' : none ∈ (evalF hx s).flatMap (evalK fun a s' => evalF (hf a) s') := hmem
-    rcases none_mem_flatMap_evalK.1 hmem' with h1 | ⟨a, s', hr, h1⟩
-    · exact ihx s (halts_bind.1 hh).1 h1
-    · exact ihf a s' ((halts_bind.1 hh).2 a s' ((evalF_lists hx s).1 _ hr)) h1
-  | @loop α _ e k a hk ih =>
-    intro s hh
-    exact evalLoop_halts (Enum.elems : List (α × σ)) Enum.complete
-      (fun a s r hr => (evalF_lists (hk a) s).1 r hr) (fun a s h => ih a s h) _ (a, s) [] hh
-      List.nodup_nil (fun _ h => nomatch h) (Nat.le_add_left _ _)
-
-/-- The search finds every outcome, whether or not the program halts. -/
-theorem evalF_complete : ∀ {α : Type} {x : Act σ ε α} (w : Finitary x) (s : σ)
-    (o : Out σ ε α), x.Run s o → some o ∈ evalF w s := by
-  intro α x w
-  induction w with
-  | step h =>
-    exact fun s o hr => Dom.enum_of_mem (eval_step_listed h 0 s) (run_step.1 hr)
-  | @bind _ _ x f hx hf ihx ihf =>
-    intro s o hr
-    show some o ∈ (evalF hx s).flatMap (evalK fun a s' => evalF (hf a) s')
-    rcases run_bind.1 hr with ⟨a, s', h1, h2⟩ | ⟨e, s', h1, ho⟩
-    · exact mem_flatMap_evalK.2 (Or.inl ⟨a, s', ihx s _ h1, ihf a s' _ h2⟩)
-    · exact mem_flatMap_evalK.2 (Or.inr ⟨e, s', ihx s _ h1, ho⟩)
-  | @loop α _ e k a hk ih =>
-    intro s o hr
-    exact evalLoop_complete (Enum.elems : List (α × σ)) Enum.complete
-      (fun a s r hr => ih a s r hr) hr
+  | step h => exact fun s => Exact.step h s
+  | bind hx hf ihx ihf => exact fun s => (ihx s).bind fun a s' => ihf a s'
+  | loop hk b ih => exact fun s => evalGraph_exact (fun a s => ih a s) (b.cs s) (b.reach s)
 
 variable {x : Act σ ε α} (w : Finitary x) {s : σ}
 
 /-- **The search lists exactly the outcomes**, of a program that halts or not. -/
 theorem run_iff_evalF {o : Out σ ε α} : x.Run s o ↔ some o ∈ evalF w s :=
-  ⟨evalF_complete w s o, (evalF_lists w s).1 o⟩
+  (evalF_exact w s).run.symm
 
-/-- **A finitary program halts iff the search never gives up.** No fuel is quantified. -/
-theorem halts_iff_evalF : x.Halts s ↔ none ∉ evalF w s :=
-  ⟨evalF_halts w s, fun h => ((evalF_lists w s).2 h).1⟩
+/-- **A finitary program halts iff the search never gives up.** -/
+theorem halts_iff_evalF : x.Halts s ↔ none ∉ evalF w s := (evalF_exact w s).halts.symm
 
 /-- **A finitary program diverges iff the search gives up.** -/
-theorem diverges_iff_evalF : x.Diverges s ↔ none ∈ evalF w s :=
-  ⟨fun h => Classical.byContradiction fun hn => h ((halts_iff_evalF w).2 hn),
-   fun h hh => (halts_iff_evalF w).1 hh h⟩
-
-theorem wlp_iff_evalF {Q : α → σ → Prop} {E : ε → σ → Prop} :
-    x.wlp Q E s ↔ ∀ o, some o ∈ evalF w s → o.post Q E :=
-  ⟨fun h o ho => h o ((run_iff_evalF w).2 ho), fun h o ho => h o ((run_iff_evalF w).1 ho)⟩
-
-theorem wpA_iff_evalF {Q : α → σ → Prop} {E : ε → σ → Prop} :
-    x.wpA Q E s ↔ ∃ o, some o ∈ evalF w s ∧ o.post Q E :=
-  ⟨fun ⟨o, ho, hp⟩ => ⟨o, (run_iff_evalF w).1 ho, hp⟩,
-   fun ⟨o, ho, hp⟩ => ⟨o, (run_iff_evalF w).2 ho, hp⟩⟩
-
-/-- The exact evaluator: `none` when `x` diverges from `s`, and otherwise the list of the
-outcomes of `x` from `s`. -/
-def evalFin (s : σ) : Option (List (Out σ ε α)) :=
-  if (evalF w s).all Option.isSome then some ((evalF w s).filterMap id) else none
+theorem diverges_iff_evalF : x.Diverges s ↔ none ∈ evalF w s := (evalF_exact w s).diverges.symm
 
 /-- **`evalFin` returns `none` exactly on a divergence.** -/
-theorem evalFin_eq_none : evalFin w s = none ↔ x.Diverges s := by
-  unfold evalFin
-  by_cases h : (evalF w s).all Option.isSome = true
-  · simp only [h, ↓reduceIte]
-    exact ⟨fun e => (nomatch e), fun hd => absurd ((halts_iff_evalF w).2 (all_isSome_iff.1 h)) hd⟩
-  · simp only [h]
-    exact ⟨fun _ hh => h (all_isSome_iff.2 ((halts_iff_evalF w).1 hh)), fun _ => rfl⟩
+theorem evalFin_eq_none : evalFin w s = none ↔ x.Diverges s :=
+  (evalF_exact w s).collect_eq_none
 
 /-- **A list returned by `evalFin` holds exactly the outcomes**, and the program halts. -/
 theorem evalFin_eq_some {l : List (Out σ ε α)} (h : evalFin w s = some l) :
-    x.Halts s ∧ ∀ o, o ∈ l ↔ x.Run s o := by
-  unfold evalFin at h
-  by_cases hs : (evalF w s).all Option.isSome = true
-  · simp only [hs, ↓reduceIte] at h
-    cases h
-    refine ⟨(halts_iff_evalF w).2 (all_isSome_iff.1 hs), fun o => ?_⟩
-    rw [run_iff_evalF w]
-    simp
-  · simp only [hs] at h
-    cases h
+    x.Halts s ∧ ∀ o, o ∈ l ↔ x.Run s o :=
+  (evalF_exact w s).collect_eq_some h
 
 /-- **`evalFin` returns a list exactly when the program halts.** -/
-theorem isSome_evalFin : (evalFin w s).isSome = true ↔ x.Halts s := by
-  cases h : evalFin w s with
-  | none => exact ⟨fun e => (nomatch e), fun hh => absurd hh ((evalFin_eq_none w).1 h)⟩
-  | some l => exact ⟨fun _ => (evalFin_eq_some w h).1, fun _ => rfl⟩
+theorem isSome_evalFin : (evalFin w s).isSome = true ↔ x.Halts s :=
+  (evalF_exact w s).isSome_collect
+
+/-- **Total correctness by the exact evaluator**: it returns a list, and every outcome in the
+list satisfies the postcondition. -/
+theorem wp_iff_evalFin {Q : α → σ → Prop} {E : ε → σ → Prop} :
+    x.wp Q E s ↔ ∃ l, evalFin w s = some l ∧ ∀ o, o ∈ l → o.post Q E :=
+  (evalF_exact w s).wp_iff
 
 end spec
-
-/-! ## Decidable readings
-
-A witness is data, so these are definitions and not global instances: a program declares its
-instances from its witness, as the examples do. -/
-
-namespace Finitary
-
-variable [Enum σ] {x : Act σ ε α} (w : Finitary x) {s : σ}
-
-/-- **Halting of a finitary program over a finite state is decidable.** -/
-def decHalts : Decidable (x.Halts s) :=
-  decidable_of_iff ((evalF w s).all Option.isSome = true)
-    (all_isSome_iff.trans (halts_iff_evalF w).symm)
-
-/-- **Divergence is decidable.** -/
-def decDiverges : Decidable (x.Diverges s) :=
-  decidable_of_iff ((evalF w s).all Option.isSome = false) <| by
-    rw [Bool.eq_false_iff]
-    exact not_congr (all_isSome_iff.trans (halts_iff_evalF w).symm)
-
-variable {Q : α → σ → Prop} {E : ε → σ → Prop} [∀ a t, Decidable (Q a t)]
-  [∀ e t, Decidable (E e t)]
-
-/-- **Partial correctness is decidable**: a check of the listed outcomes, which are all the
-outcomes even when the program diverges. -/
-def decWlp : Decidable (x.wlp Q E s) :=
-  decidable_of_iff _ (wlp_iff_evalF w).symm
-
-/-- **The demonic precondition is decidable** at any decidable divergence postcondition `D`;
-total correctness `wp` is `D = False`. -/
-def decWpD {D : Prop} [Decidable D] : Decidable (x.wpD D Q E s) :=
-  haveI : Decidable (x.Halts s) := w.decHalts
-  haveI : Decidable (x.wlp Q E s) := w.decWlp
-  inferInstanceAs (Decidable ((D ∨ x.Halts s) ∧ x.wlp Q E s))
-
-/-- **The angelic precondition is decidable.** -/
-def decWpA : Decidable (x.wpA Q E s) :=
-  decidable_of_iff _ (wpA_iff_evalF w).symm
-
-/-- **The transition relation is decidable**, for a state type with decidable equality. -/
-def decToTransition [DecidableEq σ] {s' : σ} : Decidable (x.toTransition s s') :=
-  haveI : Decidable (x.wpA (fun _ t => t = s') (fun _ _ => False) s) := w.decWpA
-  decidable_of_iff _ toTransition_iff_wpA.symm
-
-end Finitary
 
 end Act
 

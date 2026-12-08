@@ -1,37 +1,47 @@
 import Composed.Decide
 
 /-!
-# Velvet programs over finite state and finite loop variables, decided
+# Velvet programs with finite reach, decided
 
-`Decide.lean` decides the readings of a finitary step program over an enumerated state type.
-This file transfers that to the image of a Velvet program. All statements are proved.
+`Decide.lean` decides the readings of a finitary step program. This file transfers that to the
+image of a Velvet program. All statements are proved.
 
 | | |
 |---|---|
-| `Velvet.Listing.FinLoops w` | the witness over a `Listing`: an `Enum` of each loop's variable type |
+| `Velvet.Listing.FinLoops w` | what a `Listing` lacks: for each loop, `DecidableEq` on its variable type and an `Act.Bound`; a type computed from `w` |
+| `FinLoops.loopEnum`, `FinLoops.loop` | its value at a loop: from `Enum` instances, or from a bound with its proof |
 | `FinLoops.finitary` | the listed image `ofVelvetL w` is `Act.Finitary` |
-| `halts_ofVelvet_iff_evalF`, `run_ofVelvet_iff_evalF` | the original image `ofVelvet x`, by the search without fuel |
-| `FinLoops.decHalts`, `decDiverges`, `decWlp`, `decWpD`, `decWpA`, `decToTransition` | every reading of the original image is decidable |
+| `FinLoops.exact` | the search of the listed image is an `Act.Exact` list of the original image `ofVelvet x`; every reading of it is decided by `Act.Exact.decHalts` and the like |
+| `halts_ofVelvet_iff_evalF`, `run_ofVelvet_iff_evalF`, `diverges_ofVelvet_iff_evalFin` | its parts |
+| `wp_ofVelvet_iff_evalFin` | total correctness of the image, by the exact evaluator |
 | `FinLoops.decWp` | Velvet's own `wp E x Q s`, where `E` holds or `x` is loop-free |
 | `wp_false_incomplete_fin` | Velvet's own `wp False` is not the image's total correctness, also over a finite state |
 
-What is decided, and what is not. With a `Listing`, `FinLoops` and `[Enum σ]`, total
-correctness, partial correctness, divergence and the angelic readings of the image
-`ofVelvet x` are decided, loops included. Velvet's own `wp E` is decided where it equals the
-image's `wpD E` (`Velvet.wp_iff`): at `E = True`, and for loop-free programs at any `E`.
-Velvet's own `wp False` of a program with loops is not decided here: it implies the image's
-total correctness (`Velvet.wp_sound`), which refutes it when the decision is negative, but
-the converse fails (`wp_false_incomplete_fin`), because Velvet's measure cannot read the
+What is decided, and what is not. With a `Listing`, its `FinLoops` and `[DecidableEq σ]`,
+total correctness, partial correctness, divergence and the angelic readings of the image
+`ofVelvet x` are decided, loops included. Divergence is may-divergence (some run is infinite),
+and the outcome list is exact as a set (`Decide.lean`). Velvet's own `wp E` is decided where it
+equals the image's `wpD E` (`Velvet.wp_iff`): at `E = True`, and for loop-free programs at any
+`E`. Velvet's own `wp False` of a program with loops is not decided here: it implies the
+image's total correctness (`Velvet.wp_sound`), which refutes it when the decision is negative,
+but the converse fails (`wp_false_incomplete_fin`), because Velvet's measure cannot read the
 state.
+
+The hypothesis and its limits. Each loop needs a bound on the configurations
+`(loop variable, state)` it reaches. Over a finite state type and a finite loop variable type
+`FinLoops.loopEnum` supplies it. Velvet programs usually count in `Nat` or `Int`: then there is
+no `Enum`, and `FinLoops.loop` takes a list for each start state with a proof that it is
+closed under one round of the body (`Act.Bound.closed`); `DecideScale.lean` does this for
+`Velvet.tosses`. The proof is by hand and per program. A loop that reaches infinitely many
+configurations (`Velvet.coin` over `Nat`: it diverges with no cycle) has no bound and is not
+decided.
 
 Veil actions have no loop, and `Finite.lean` already decides their readings at any fuel
 (`Veil.decWpD`, `Veil.decWpAng`, `Veil.decToTransition`) with no finiteness hypothesis on the
 state; nothing is added for Veil.
 
-The examples `Velvet.tosses` and `Velvet.coin` of `Finite.lean` have state `Nat` (and
-`tosses` a loop variable in `Nat`), so they are outside the hypotheses; `coin` diverges
-through infinitely many configurations, with no cycle. The examples here are their
-counterparts over `Fin`.
+The examples here are the counterparts over `Fin` of `Velvet.tosses` and `Velvet.coin`, a
+nested loop, and `drain` for Velvet's own `wp False`.
 -/
 
 namespace Composed
@@ -40,98 +50,90 @@ namespace Velvet
 
 variable {σ α β τ : Type}
 
-/-- A witness over a listing that every loop variable type is enumerated. It refines
-`Listing` and repeats none of its data. -/
-inductive Listing.FinLoops {σ : Type} : {α : Type} → {x : Prog σ α} → Listing x → Type 1 where
-  | pure {α : Type} {a : α} : FinLoops (Listing.pure : Listing (Prog.pure a : Prog σ α))
-  | vis {α β : Type} {c : σ → Option (β × σ)} {f : β → Prog σ α} {h : ∀ b, Listing (f b)}
-      (hl : ∀ b, FinLoops (h b)) : FinLoops (Listing.vis (c := c) h)
-  | pickCont {α τ : Type} {p : τ → Prop} {f : τ → Prog σ α} {xs : List τ}
-      {hxs : ∀ a, p a ↔ a ∈ xs} {h : ∀ a, Listing (f a)} (hl : ∀ a, FinLoops (h a)) :
-      FinLoops (Listing.pickCont xs hxs h)
-  | repeatCont {α β : Type} [e : Enum β] {init : β} {f : β → Prog σ (ForInStep β)}
-      {cont : β → Prog σ α} {hf : ∀ b, Listing (f b)} {hc : ∀ b, Listing (cont b)}
-      (hlf : ∀ b, FinLoops (hf b)) (hlc : ∀ b, FinLoops (hc b)) :
-      FinLoops (Listing.repeatCont (init := init) hf hc)
+/-- What a `Listing` lacks for the search without fuel: for each loop, decidable equality on
+its variable type and a `Bound` on the configurations it reaches. It is a type computed from
+the listing and repeats none of its data; at a leaf it is `Unit`, and under `vis` and
+`pickCont` it is a function. `FinLoops.loop` and `FinLoops.loopEnum` build the value at a
+loop. -/
+def Listing.FinLoops {σ : Type} : {α : Type} → {x : Prog σ α} → Listing x → Type
+  | _, _, .pure => Unit
+  | _, _, .vis h => ∀ b, FinLoops (h b)
+  | _, _, .pickCont _ _ h => ∀ a, FinLoops (h a)
+  | _, _, .repeatCont (β := β) (init := init) hf hc =>
+      (DecidableEq β × Act.Bound (fun b => body (ofVelvetL (hf b))) init) ×
+        (∀ b, FinLoops (hf b)) × (∀ b, FinLoops (hc b))
 
 namespace Listing.FinLoops
 
-/-- The listed image of a program with enumerated loop variables is finitary. -/
+variable {init : β} {f : β → Prog σ (ForInStep β)} {cont : β → Prog σ α}
+  {hf : ∀ b, Listing (f b)} {hc : ∀ b, Listing (cont b)}
+
+/-- A loop with a bound on the configurations it reaches; the types may be infinite. -/
+def loop [d : DecidableEq β] (bd : Act.Bound (fun b => body (ofVelvetL (hf b))) init)
+    (hlf : ∀ b, (hf b).FinLoops) (hlc : ∀ b, (hc b).FinLoops) :
+    (Listing.repeatCont (init := init) hf hc).FinLoops :=
+  ((d, bd), hlf, hlc)
+
+/-- A loop over a finite state type and a finite loop variable type. -/
+def loopEnum [Enum σ] [Enum β] [DecidableEq β] (hlf : ∀ b, (hf b).FinLoops)
+    (hlc : ∀ b, (hc b).FinLoops) : (Listing.repeatCont (init := init) hf hc).FinLoops :=
+  loop .enum hlf hlc
+
+/-- The listed image of a program with bounded loops is finitary. -/
 def finitary {σ : Type} : {α : Type} → {x : Prog σ α} → {w : Listing x} → w.FinLoops →
     Act.Finitary (ofVelvetL w)
-  | _, _, _, .pure => Act.Finitary.det
-  | _, _, _, .vis hl => .bind Act.Finitary.det fun b => (hl b).finitary
-  | _, _, _, .pickCont hl => .bind (.step fun _ => ⟨_, rfl⟩) fun a => (hl a).finitary
-  | _, _, _, .repeatCont (e := e) hlf hlc =>
-      .bind (.loop (e := e) fun b => .bind (hlf b).finitary fun _ => Act.Finitary.det) fun b =>
-        (hlc b).finitary
+  | _, _, .pure, _ => Act.Finitary.det
+  | _, _, .vis h, fl => .bind Act.Finitary.det fun b => finitary (w := h b) (fl b)
+  | _, _, .pickCont _ _ h, fl =>
+      .bind (.step fun _ => ⟨_, rfl⟩) fun a => finitary (w := h a) (fl a)
+  | _, _, .repeatCont hf hc, fl =>
+      .bind (.loop (d := fl.1.1)
+        (fun b => .bind (finitary (w := hf b) (fl.2.1 b)) fun _ => Act.Finitary.det) fl.1.2)
+        fun b => finitary (w := hc b) (fl.2.2 b)
 
-end Listing.FinLoops
+variable [DecidableEq σ] {x : Prog σ α} {w : Listing x} (fw : w.FinLoops) {s : σ}
 
-section image
-variable [Enum σ] {x : Prog σ α} {w : Listing x} (fw : w.FinLoops) {s : σ}
-
-/-- **The image halts iff the search of the listed image never gives up.** No fuel. -/
-theorem halts_ofVelvet_iff_evalF : (ofVelvet x).Halts s ↔ none ∉ Act.evalF fw.finitary s :=
-  (same_ofVelvetL w).halts.symm.trans (Act.halts_iff_evalF fw.finitary)
-
-/-- **The outcomes of the image are those the search of the listed image lists.** -/
-theorem run_ofVelvet_iff_evalF {o : Out σ Unit α} :
-    (ofVelvet x).Run s o ↔ some o ∈ Act.evalF fw.finitary s :=
-  (same_ofVelvetL w).run.symm.trans (Act.run_iff_evalF fw.finitary)
-
-end image
-
-namespace Listing.FinLoops
-
-variable [Enum σ] {x : Prog σ α} {w : Listing x} (fw : w.FinLoops) {s : σ}
-
-/-- **Halting of the image is decidable.** -/
-def decHalts : Decidable ((ofVelvet x).Halts s) :=
-  haveI : Decidable ((ofVelvetL w).Halts s) := fw.finitary.decHalts
-  decidable_of_iff _ (same_ofVelvetL w).halts
-
-/-- **Divergence of the image is decidable.** -/
-def decDiverges : Decidable ((ofVelvet x).Diverges s) :=
-  haveI : Decidable ((ofVelvetL w).Diverges s) := fw.finitary.decDiverges
-  decidable_of_iff _ (same_ofVelvetL w).diverges_iff
-
-variable {Q : α → σ → Prop} [∀ a t, Decidable (Q a t)]
-
-section
-variable {F : Unit → σ → Prop} [∀ e t, Decidable (F e t)]
-
-/-- **Partial correctness of the image is decidable.** -/
-def decWlp : Decidable ((ofVelvet x).wlp Q F s) :=
-  haveI : Decidable ((ofVelvetL w).wlp Q F s) := fw.finitary.decWlp
-  decidable_of_iff _ (same_ofVelvetL w).wlp_iff
-
-/-- **The demonic precondition of the image is decidable**, loops included; total
-correctness `(ofVelvet x).wp` is `D = False`. -/
-def decWpD {D : Prop} [Decidable D] : Decidable ((ofVelvet x).wpD D Q F s) :=
-  haveI : Decidable ((ofVelvetL w).wpD D Q F s) := fw.finitary.decWpD
-  decidable_of_iff _ (same_ofVelvetL w).wpD_iff
-
-/-- **The angelic precondition of the image is decidable.** -/
-def decWpA : Decidable ((ofVelvet x).wpA Q F s) :=
-  haveI : Decidable ((ofVelvetL w).wpA Q F s) := fw.finitary.decWpA
-  decidable_of_iff _ (same_ofVelvetL w).wpA_iff
-
-end
-
-/-- **The transition relation of the image is decidable.** -/
-def decToTransition [DecidableEq σ] {s' : σ} : Decidable ((ofVelvet x).toTransition s s') :=
-  haveI : Decidable ((ofVelvetL w).toTransition s s') := fw.finitary.decToTransition
-  decidable_of_iff _ (same_ofVelvetL w).toTransition_iff
+/-- **The search of the listed image is an exact list of the original image** `ofVelvet x`.
+Every reading is then decided by `Act.Exact`: `fw.exact.decHalts`, `decDiverges`, `decWlp`,
+`decWpD`, `decWpA`, `decToTransition`. -/
+theorem exact : Act.Exact (ofVelvet x) s (Act.evalF fw.finitary s) :=
+  (Act.evalF_exact fw.finitary s).congr (same_ofVelvetL w)
 
 /-- **Velvet's own `wp` is decidable where it is the image's `wpD`** (`Velvet.wp_iff`): at
 `E = True` with loops, and at any decidable `E` for a loop-free program. Velvet's `wp False`
 of a program with loops is not covered (`wp_false_incomplete_fin`). -/
-def decWp {E : Prop} [Decidable E] (hx : E ∨ LoopFree x) : Decidable (wp E x Q s) :=
-  haveI : Decidable ((ofVelvet x).wpD E Q (fun _ _ => E) s) := fw.decWpD
+def decWp {E : Prop} [Decidable E] {Q : α → σ → Prop} [∀ a t, Decidable (Q a t)]
+    (hx : E ∨ LoopFree x) : Decidable (wp E x Q s) :=
+  haveI : Decidable ((ofVelvet x).wpD E Q (fun _ _ => E) s) := fw.exact.decWpD
   decidable_of_iff _ (wp_iff x E hx Q s).symm
 
 end Listing.FinLoops
+
+section image
+variable [DecidableEq σ] {x : Prog σ α} {w : Listing x} (fw : w.FinLoops) {s : σ}
+
+/-- **The image halts iff the search of the listed image never gives up.** No fuel. -/
+theorem halts_ofVelvet_iff_evalF : (ofVelvet x).Halts s ↔ none ∉ Act.evalF fw.finitary s :=
+  fw.exact.halts.symm
+
+/-- **The outcomes of the image are those the search of the listed image lists.** -/
+theorem run_ofVelvet_iff_evalF {o : Out σ Unit α} :
+    (ofVelvet x).Run s o ↔ some o ∈ Act.evalF fw.finitary s :=
+  fw.exact.run.symm
+
+/-- **The image diverges iff the exact evaluator returns `none`.** -/
+theorem diverges_ofVelvet_iff_evalFin :
+    (ofVelvet x).Diverges s ↔ Act.evalFin fw.finitary s = none :=
+  fw.exact.collect_eq_none.symm
+
+/-- **Total correctness of the image by the exact evaluator**: it returns a list, and every
+outcome in the list satisfies the postcondition. -/
+theorem wp_ofVelvet_iff_evalFin {Q : α → σ → Prop} {F : Unit → σ → Prop} :
+    (ofVelvet x).wp Q F s ↔
+      ∃ l, Act.evalFin fw.finitary s = some l ∧ ∀ o, o ∈ l → o.post Q F :=
+  fw.exact.wp_iff
+
+end image
 
 /-! ## Examples -/
 
@@ -152,19 +154,20 @@ def tossesFL : Listing tossesF :=
     | ⟨_ + 1, _⟩ => Listing.pick fun _ => .vis fun _ => .pure) fun _ => .pure
 
 def tossesFin : tossesFL.FinLoops :=
-  .repeatCont (fun k => match k with
-    | ⟨0, _⟩ => .pure
-    | ⟨_ + 1, _⟩ => .pickCont fun _ => .vis fun _ => .pure) fun _ => .pure
+  .loopEnum (fun k => match k with
+    | ⟨0, _⟩ => ()
+    | ⟨_ + 1, _⟩ => fun _ _ => ()) fun _ => ()
 
-instance {s : Fin 3} : Decidable ((ofVelvet tossesF).Halts s) := tossesFin.decHalts
+instance {s : Fin 3} : Decidable ((ofVelvet tossesF).Halts s) := tossesFin.exact.decHalts
 
 instance {D : Prop} [Decidable D] {Q : Unit → Fin 3 → Prop} [∀ a t, Decidable (Q a t)]
     {F : Unit → Fin 3 → Prop} [∀ e t, Decidable (F e t)] {s : Fin 3} :
-    Decidable ((ofVelvet tossesF).wpD D Q F s) := tossesFin.decWpD
+    Decidable ((ofVelvet tossesF).wpD D Q F s) := tossesFin.exact.decWpD
 
-/-- The search, with no fuel: the four runs. -/
+/-- The search, with no fuel. The four runs end in three configurations, and the list has one
+outcome for each. -/
 theorem evalFin_tossesF : Act.evalFin tossesFin.finitary 0 =
-    some [.ok () 0, .ok () 1, .ok () 1, .ok () 2] := by decide
+    some [.ok () 2, .ok () 1, .ok () 0] := by decide
 
 /-- `tossesF` halts from every state: decided. `Velvet.halts_tosses` names fuel 3. -/
 theorem halts_tossesF : ∀ s, (ofVelvet tossesF).Halts s := by decide
@@ -191,15 +194,15 @@ def coinFL : Listing coinF :=
     | false => .vis fun _ => .pure) fun _ => .pure
 
 def coinFin : coinFL.FinLoops :=
-  .repeatCont (fun _ => .pickCont fun b => match b with
-    | true => .pure
-    | false => .vis fun _ => .pure) fun _ => .pure
+  .loopEnum (fun _ b => match b with
+    | true => ()
+    | false => fun _ => ()) fun _ => ()
 
-instance {s : Fin 2} : Decidable ((ofVelvet coinF).Diverges s) := coinFin.decDiverges
+instance {s : Fin 2} : Decidable ((ofVelvet coinF).Diverges s) := coinFin.exact.decDiverges
 
 instance {E : Prop} [Decidable E] {Q : Unit → Fin 2 → Prop} [∀ a t, Decidable (Q a t)]
     {F : Unit → Fin 2 → Prop} [∀ e t, Decidable (F e t)] {s : Fin 2} :
-    Decidable ((ofVelvet coinF).wpD E Q F s) := coinFin.decWpD
+    Decidable ((ofVelvet coinF).wpD E Q F s) := coinFin.exact.decWpD
 
 instance {Q : Unit → Fin 2 → Prop} [∀ a t, Decidable (Q a t)] {s : Fin 2} :
     Decidable (wp True coinF Q s) := coinFin.decWp (Or.inl True.intro)
@@ -248,17 +251,17 @@ def nestedL (i : Fin 3) : Listing (nested i) :=
     | ⟨_ + 2, _⟩ => .repeatCont (fun _ => .vis fun _ => .pure) fun _ => .pure) fun _ => .pure
 
 def nestedFin (i : Fin 3) : (nestedL i).FinLoops :=
-  .repeatCont (fun k => match k with
-    | ⟨0, _⟩ => .pure
-    | ⟨1, _⟩ => .vis fun _ => .pure
-    | ⟨_ + 2, _⟩ => .repeatCont (fun _ => .vis fun _ => .pure) fun _ => .pure) fun _ => .pure
+  .loopEnum (fun k => match k with
+    | ⟨0, _⟩ => ()
+    | ⟨1, _⟩ => fun _ => ()
+    | ⟨_ + 2, _⟩ => .loopEnum (fun _ _ => ()) fun _ => ()) fun _ => ()
 
 instance {i : Fin 3} {s : Bool} : Decidable ((ofVelvet (nested i)).Halts s) :=
-  (nestedFin i).decHalts
+  (nestedFin i).exact.decHalts
 
 instance {i : Fin 3} {D : Prop} [Decidable D] {Q : Unit → Bool → Prop}
     [∀ a t, Decidable (Q a t)] {F : Unit → Bool → Prop} [∀ e t, Decidable (F e t)] {s : Bool} :
-    Decidable ((ofVelvet (nested i)).wpD D Q F s) := (nestedFin i).decWpD
+    Decidable ((ofVelvet (nested i)).wpD D Q F s) := (nestedFin i).exact.decWpD
 
 /-- **Halting of a nested loop, decided at every start**: it diverges exactly from loop
 variable `1` in state `true`. -/
@@ -285,11 +288,11 @@ def drain : Prog Bool Unit :=
 
 def drainL : Listing drain := .repeatCont (fun _ => .vis fun _ => .pure) fun _ => .pure
 
-def drainFin : drainL.FinLoops := .repeatCont (fun _ => .vis fun _ => .pure) fun _ => .pure
+def drainFin : drainL.FinLoops := .loopEnum (fun _ _ => ()) fun _ => ()
 
 instance {D : Prop} [Decidable D] {Q : Unit → Bool → Prop} [∀ a t, Decidable (Q a t)]
     {F : Unit → Bool → Prop} [∀ e t, Decidable (F e t)] {s : Bool} :
-    Decidable ((ofVelvet drain).wpD D Q F s) := drainFin.decWpD
+    Decidable ((ofVelvet drain).wpD D Q F s) := drainFin.exact.decWpD
 
 /-- **Deciding the image does not decide Velvet's `wp False`**, also over a finite state.
 The image of `drain` is totally correct from every state (decided). Velvet's `wp False` fails
