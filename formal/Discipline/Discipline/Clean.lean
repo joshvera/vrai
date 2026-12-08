@@ -130,7 +130,8 @@ theorem all_clean {m : Nat} : ∀ {es : List Expr} {rs : List FnReq},
     cleanE.all cf sh m es = some rs → (∀ r ∈ rs, r ∈ S) → ∀ e ∈ es, Clean cf S sh e
   | [], _, _, _, _, he => by cases he
   | e :: es, rs, h, hrs, e', he => by
-    simp only [cleanE.all, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
+    rw [cleanE.all_cons] at h
+    simp only [bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
     obtain ⟨r1, h1, r2, h2, rfl⟩ := h
     rcases List.mem_cons.1 he with rfl | he
     · exact ⟨m, r1, h1, fun r hr => hrs r (List.mem_append_left _ hr)⟩

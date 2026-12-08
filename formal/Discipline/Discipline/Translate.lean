@@ -332,15 +332,18 @@ where
     | [] => []
     | p :: ps => patBinds p ++ patsBinds ps
 
+/-- `f` on every expression, the requirements concatenated. -/
+def cleanAll (f : Expr → Option (List FnReq)) : List Expr → Option (List FnReq)
+  | [] => some []
+  | e :: es => do return (← f e) ++ (← cleanAll f es)
+
 /-- Whether `e` is clean in the frame `sh` (with carrier field `cf`): `some reqs` with the
 functions it passes a state to, or `none`. Binders inside may not rebind a local that is not
 data. -/
 def cleanE (cf : Nat) (sh : Shapes) : Nat → Expr → Option (List FnReq)
   | 0, _ => none
   | n + 1, .mk k _ =>
-    let rec all : List Expr → Option (List FnReq)
-      | [] => some []
-      | e :: es => do return (← cleanE cf sh n e) ++ (← all es)
+    let all := cleanAll (cleanE cf sh n)
     let dom : Domain → Option (List FnReq)
       | .type _ => some []
       | .set e => cleanE cf sh n e
@@ -391,6 +394,16 @@ def cleanE (cf : Nat) (sh : Shapes) : Nat → Expr → Option (List FnReq)
       if fresh [l] then do return (← dom d) ++ (← cleanE cf sh n body) else none
     | .enabled _ args => all args
     | .bitvec _ => some []
+
+/-- `cleanE` on every expression (structural through `cleanAll`, so that the kernel runs it). -/
+def cleanE.all (cf : Nat) (sh : Shapes) (n : Nat) (es : List Expr) : Option (List FnReq) :=
+  cleanAll (cleanE cf sh n) es
+
+theorem cleanE.all_nil (cf : Nat) (sh : Shapes) (n : Nat) : cleanE.all cf sh n [] = some [] := rfl
+
+theorem cleanE.all_cons (cf : Nat) (sh : Shapes) (n : Nat) (e : Expr) (es : List Expr) :
+    cleanE.all cf sh n (e :: es) = do return (← cleanE cf sh n e) ++ (← cleanE.all cf sh n es) :=
+  rfl
 
 def cleanD (cf : Nat) (sh : Shapes) (n : Nat) : Domain → Option (List FnReq)
   | .type _ => some []
@@ -590,8 +603,25 @@ def isModelAction (L : Layout) (a : ActionId) : Bool :=
       (act.locals[0]?.map fun l => tyDef L.prog l.ty == some L.prog.state).getD false
   | none => false
 
-mutual
-/-- Translate a step in a frame. `n` is fuel. -/
+/-- `f` on every branch, in order. -/
+def trAnyWith (f : Step → StateT (List FnReq) TM ITm) :
+    List Step → StateT (List FnReq) TM (List ITm)
+  | [] => pure []
+  | b :: bs => do return (← f b) :: (← trAnyWith f bs)
+
+/-- `f` on every arm's step, in order, each after the step that reads the arm's environment. -/
+def trArmsWith (F : Fr) (f : Step → StateT (List FnReq) TM ITm) (m : Var) :
+    List (Pattern × Step) → StateT (List FnReq) TM (List ITm)
+  | [] => pure []
+  | (p, b) :: arms => do
+    -- An alternative of an or-pattern that does not match binds nothing, so a local a pattern
+    -- binds keeps the shape it has only if that shape is data (`Discipline.Faithful`).
+    if !(patBinds p).all (fun l => F.sh.get l == .data) then
+      throw "a pattern that binds a local that holds a handler"
+    let t ← f b
+    return (.act F.fr .second [m] t) :: (← trArmsWith F f m arms)
+
+/-- Translate a step in a frame. `n` is fuel (structural, so that the kernel runs it). -/
 def trStep (L : Layout) : Nat → Fr → Step → StateT (List FnReq) TM ITm
   | 0, _, _ => throw "out of translation fuel"
   | n + 1, F, s => match s with
@@ -618,7 +648,7 @@ def trStep (L : Layout) : Nat → Fr → Step → StateT (List FnReq) TM ITm
         let x ← fresh
         return .act x (.choice 0) [] (.ret x F.live)
       let c ← fresh
-      let ts ← trAny L n F bs
+      let ts ← trAnyWith (trStep L n F) bs
       return .act c (.choice bs.length) [] (chain c 0 ts)
     | .ite c t e => do
       needClean L F c "a condition"
@@ -629,7 +659,7 @@ def trStep (L : Layout) : Nat → Fr → Step → StateT (List FnReq) TM ITm
     | .match_ sc arms => do
       needClean L F sc "a match scrutinee"
       let m ← fresh
-      let ts ← trArms L n F m arms
+      let ts ← trArmsWith F (trStep L n F) m arms
       return .act m (.arms sc (arms.map (·.1))) [F.fr] (chain m 0 ts)
     | .bind l a args k => do
       match L.mark a with
@@ -689,21 +719,12 @@ def trStep (L : Layout) : Nat → Fr → Step → StateT (List FnReq) TM ITm
           (.bnd h' x (.act fr' (.frame a) [av] body) (.act F.fr (.put l .data) [F.fr, x] k'))
     | .random .. => throw "a random step"
 
-def trAny (L : Layout) : Nat → Fr → List Step → StateT (List FnReq) TM (List ITm)
-  | _, _, [] => pure []
-  | n, F, b :: bs => do return (← trStep L n F b) :: (← trAny L n F bs)
+def trAny (L : Layout) (n : Nat) (F : Fr) (bs : List Step) : StateT (List FnReq) TM (List ITm) :=
+  trAnyWith (trStep L n F) bs
 
-def trArms (L : Layout) : Nat → Fr → Var → List (Pattern × Step) →
-    StateT (List FnReq) TM (List ITm)
-  | _, _, _, [] => pure []
-  | n, F, m, (p, b) :: arms => do
-    -- An alternative of an or-pattern that does not match binds nothing, so a local a pattern
-    -- binds keeps the shape it has only if that shape is data (`Discipline.Faithful`).
-    if !(patBinds p).all (fun l => F.sh.get l == .data) then
-      throw "a pattern that binds a local that holds a handler"
-    let t ← trStep L n F b
-    return (.act F.fr .second [m] t) :: (← trArms L n F m arms)
-end
+def trArms (L : Layout) (n : Nat) (F : Fr) (m : Var) (arms : List (Pattern × Step)) :
+    StateT (List FnReq) TM (List ITm) :=
+  trArmsWith F (trStep L n F) m arms
 
 /-- A translated action: the term, the data it starts from and its first handle. -/
 structure Translated where

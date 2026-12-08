@@ -661,11 +661,11 @@ theorem trAny_spec {n : Nat} (ih : TrOK L n) (F : Fr) :
         ∀ S, st' ⊆ S → ∀ (i : Nat) (b : Step) (t : ITm), bs[i]? = some b → ts[i]? = some t →
           Tr L S F k b t
   | [], st, k, ts, st', k', h => by
-    rw [trAny, X.pure_ok] at h
+    rw [trAny, trAnyWith, X.pure_ok] at h
     cases h
     exact ⟨List.Subset.refl _, Nat.le_refl _, rfl, fun S _ i b t hb => by simp at hb⟩
   | b :: bs, st, k, ts, st', k', h => by
-    rw [trAny] at h
+    rw [trAny, trAnyWith] at h
     xs at h
     obtain ⟨t, st1, k1, h1, ts', st2, k2, h2, hr⟩ := h
     cases hr
@@ -691,11 +691,11 @@ theorem trArms_spec {n : Nat} (ih : TrOK L n) (F : Fr) (m : Var) :
         ∀ S, st' ⊆ S → ∀ (i : Nat) (p : Pattern) (b : Step) (t : ITm), arms[i]? = some (p, b) →
           ts'[i]? = some t → (∀ l ∈ patBinds p, F.sh.get l = .data) ∧ Tr L S F k b t
   | [], st, k, ts, st', k', h => by
-    rw [trArms, X.pure_ok] at h
+    rw [trArms, trArmsWith, X.pure_ok] at h
     cases h
     exact ⟨List.Subset.refl _, Nat.le_refl _, [], rfl, rfl, fun S _ i p b t hb => by simp at hb⟩
   | (p, b) :: arms, st, k, ts, st', k', h => by
-    rw [trArms] at h
+    rw [trArms, trArmsWith] at h
     by_cases hp : (!(patBinds p).all fun l => F.sh.get l == Shape.data) = true
     · simp only [hp, ite_true] at h
       xs at h

@@ -23,8 +23,27 @@ that nothing relies on.
 | `faithful_err` | Faithful.lean | a failing term run implies a failing IR run (the converse fails on budget errors and on receivers the term does not evaluate) |
 | `accepted_discipline` | Faithful.lean | `Source.discipline` stated on the IR action: a total driver simulating the model's handler, on an accepted action, goes on from every prefix, and each good end is an IR successor with a related handle |
 | `accepted_discipline_init` | Faithful.lean | the same for `init` |
+| `accepted_discipline_checked` | Instance.lean | `accepted_discipline` with the driver "the model's handler, or give up" (`orGiveUp`) and with `OpsPair`, `WellCalled` and the absence of IR failures discharged by boolean checks |
+| `TokenRingBag.pass_discipline` | TokenRing.lean | the conclusion on a real model: `pass(s₀, 0)` of the token ring over a bag, from its initial state |
 
-No `sorry`; the axioms are Lean's three (CI checks both).
+No `sorry`; the axioms are Lean's three (CI checks both, the token-ring instance included).
+
+## The hypotheses can be met
+
+`accepted_discipline` assumes a driver that simulates the handler, whose operations return and
+whose runs halt, and typing facts about the IR. Instance.lean meets each of them once for every
+model: `orGiveUp h` runs the handler and turns a handler failure into a harness failure, so it
+simulates `h` (`HSim Eq`), is total and loop-free; `opsPairB` checks that every handler action
+with a result yields a pair literal; `WellCalled` and the absence of IR failures follow from a
+run of the evaluator that returns `ok` (`hIR_of_runAction`).
+
+TokenRing.lean instantiates the result on `State::pass` of the token ring over a bag
+(`examples/effects/token_ring.spock`, model `bag`). The program is a Lean term written from the
+exported IR; the layout, the translation, the checker's verdict, `opsPairB`, the initial state
+(the first successor of `init`) and the run of `pass` are each decided by the kernel
+(`decide +kernel`, no `Lean.ofReduceBool`). The translator's `trStep` and `cleanE` are
+structural recursions so that the kernel reduces them. The term is a snapshot: CI does not
+regenerate it from the model.
 
 ## Operations and per-key carriers
 
@@ -64,7 +83,9 @@ holds a handle, whether or not the local is in range of the environments.
 
 The JSON decoder (`SpockIR.Json`) and the `op` marks read beside it; that the Lean evaluator
 (`evalF`, `stepD`) is Spock's semantics (tested by the walk diff); that the exported IR is what
-the engine runs; the hypotheses above (`OpsPair`, `WellCalled`) are typing facts not re-checked.
+the engine runs. In the general theorems the hypotheses `OpsPair` and `WellCalled` are typing
+facts not re-checked; `accepted_discipline_checked` replaces them with checks, as on the token
+ring.
 
 ## Results (CI)
 
