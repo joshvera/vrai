@@ -8,6 +8,11 @@ import Composed.Veil
 import Composed.Same
 import Composed.EvalFuel
 import Composed.Finite
+import Composed.DecideGraph
+import Composed.DecideSearch
+import Composed.Decide
+import Composed.DecideVelvet
+import Composed.DecideScale
 import Composed.LentilTLA
 import Composed.LeslieBridge
 import Composed.Examples.Net
@@ -362,3 +367,40 @@ in the package fails the build through its warning.
 #print axioms Composed.Examples.NetSource.deliverLogS_driver
 #print axioms Composed.Prog.total_sum
 #print axioms Composed.Examples.NetSource.deliverLogS_discipline
+#print axioms Composed.Act.diverges_of_cycle
+#print axioms Composed.Act.run_loop_iff_reach
+#print axioms Composed.Act.diverges_loop_iff_lasso
+#print axioms Composed.Act.evalGraph_exact
+#print axioms Composed.Act.evalF_exact
+#print axioms Composed.Act.run_iff_evalF
+#print axioms Composed.Act.halts_iff_evalF
+#print axioms Composed.Act.diverges_iff_evalF
+#print axioms Composed.Act.evalFin_eq_none
+#print axioms Composed.Act.evalFin_eq_some
+#print axioms Composed.Act.isSome_evalFin
+#print axioms Composed.Act.wp_iff_evalFin
+#print axioms Composed.Act.Exact.congr
+#print axioms Composed.Act.Exact.decHalts
+#print axioms Composed.Act.Exact.decDiverges
+#print axioms Composed.Act.Exact.decWlp
+#print axioms Composed.Act.Exact.decWpD
+#print axioms Composed.Act.Exact.decWpA
+#print axioms Composed.Act.Exact.decToTransition
+#print axioms Composed.Act.Bound.closed
+#print axioms Composed.Velvet.Listing.FinLoops.exact
+#print axioms Composed.Velvet.Listing.FinLoops.decWp
+#print axioms Composed.Velvet.halts_ofVelvet_iff_evalF
+#print axioms Composed.Velvet.run_ofVelvet_iff_evalF
+#print axioms Composed.Velvet.diverges_ofVelvet_iff_evalFin
+#print axioms Composed.Velvet.wp_ofVelvet_iff_evalFin
+#print axioms Composed.Velvet.halts_tossesF
+#print axioms Composed.Velvet.diverges_coinF
+#print axioms Composed.Velvet.halts_nested
+#print axioms Composed.Velvet.wp_nested
+#print axioms Composed.Velvet.wp_false_incomplete_fin
+#print axioms Composed.Velvet.halts_walk16
+#print axioms Composed.Velvet.halts_walk49
+#print axioms Composed.Velvet.diverges_round17
+#print axioms Composed.Velvet.diverges_round199
+#print axioms Composed.Velvet.halts_tosses_decided
+#print axioms Composed.Velvet.wp_tosses_decided
