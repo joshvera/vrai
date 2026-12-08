@@ -30,6 +30,34 @@ def liftE {α : Type} (what : String) : M α → IO α
 def findIdx {α : Type} (xs : Array α) (p : α → Bool) : Option Nat :=
   (xs.zipIdx.find? fun (x, _) => p x).map (·.2)
 
+/-- A Lean module stating that the kernel checks `F` against refinement `k` of `prog`, in
+`parts` declarations (`certifyIR_of_parts`), each a share of the work the kernel holds. -/
+def writeLean (out : System.FilePath) (prog : Program) (k : Nat) (F : File) (parts : Nat) :
+    IO Unit := do
+  let ns := (out.fileStem.getD "Cert").capitalize
+  let w := Std.Format.defWidth
+  let partThms := (List.range parts).map fun j =>
+    s!"theorem part_{j} : certifyPartIR prog k file {parts} {j} = true := by decide +kernel"
+  let cases := (List.range parts).map fun j => s!"    if h{j} : j = {j} then h{j} ▸ part_{j} else"
+  let check := if parts ≤ 1 then
+      ["theorem check : certifyIR prog k file = true := by decide +kernel"]
+    else partThms ++ [
+      "theorem check : certifyIR prog k file = true :=",
+      s!"  certifyIR_of_parts (n := {parts}) (by decide) fun j hj =>"] ++ cases ++
+      ["    absurd hj (by omega)"]
+  IO.FS.writeFile out <| String.intercalate "\n" ([
+    "import Cert.Spock",
+    "/-! Written by `spockcert --lean`: a certificate and its program as Lean terms, checked by",
+    "the kernel (`decide +kernel`). -/",
+    "open SpockIR SpockCert",
+    s!"namespace {ns}",
+    s!"def prog : Program :=\n    {(Std.Format.nest 4 (repr prog)).pretty w}",
+    s!"def k : Nat := {k}",
+    s!"def file : File :=\n    {(Std.Format.nest 4 (repr F)).pretty w}"] ++ check ++ [
+    "/-- The refinement, over `Act.Run`, as a kernel-checked theorem. -/",
+    "theorem refines : type_of% (certifyIR_sound check) := certifyIR_sound check",
+    s!"end {ns}", ""])
+
 structure Loaded where
   w : World
   F : File
@@ -106,9 +134,17 @@ def main (args : List String) : IO UInt32 := do
         else throw (IO.userError s!"--chunk {jk}: need j < k")
       | _ => throw (IO.userError s!"--chunk {jk}: expected j/k")
     | rest => pure (none, rest)
-  let (ir, files) ← match args with
+  let (ir, args) ← match args with
     | "--ir" :: p :: rest => pure (some (← readJson p), rest)
     | rest => pure (none, rest)
+  -- `--lean OUT.lean`: also write the program and the certificate as Lean terms, with a
+  -- theorem that the kernel checks (`certifyIR_sound`), in parts of 8 nodes: one
+  -- certificate file only.
+  let (leanOut, files) ← match args with
+    | "--lean" :: p :: rest => pure (some p, rest)
+    | rest => pure (none, rest)
+  -- Nodes per kernel declaration in `--lean` output.
+  let perPart := 8
   let mut failed := 0
   for path in files do
     let t0 ← IO.monoMsNow
@@ -125,6 +161,10 @@ def main (args : List String) : IO UInt32 := do
         | .ok n => n
         | .error _ => "?"
       let l ← load path
+      if let some out := leanOut then
+        let prog ← liftD "program" (decodeProgram pj)
+        let k ← liftD "refinement" (do nat (← field (← field doc "certificate") "refinement"))
+        writeLean out prog k l.F ((l.F.st.size + perPart - 1) / perPart)
       let t1 ← IO.monoMsNow
       -- One chunk of `k` (`certifyChunk_all`: all `k` chunks pass exactly when `certify` does).
       let ok := (match chunk with
