@@ -8,7 +8,8 @@
   simulation is on good outcomes (so drivers that can fail qualify), an action commits at its
   first op, and the driver theorem has a positive form. Rev 8 states where a log ends and makes
   the commit rule a checker error; rev 9 makes both precise and instantiates the driver theorem
-  for a driver with its own state. Lean prototype; not proposed upstream.
+  for a driver with its own state; rev 9.1 adds constructors for initial handler values and
+  pins opacity and line state. Lean prototype; not proposed upstream.
 - Author: Josh Vera
 - Date: 2026-12-08
 - Builds on: [F0013](F0013-composed-semantics.md) (step layer `Act`), Spock RFD0001 (language
@@ -174,7 +175,7 @@ model ring {
 }
 ```
 
-Rules. The first and the last five are new:
+Rules. The first and the last six are new:
 
 - `interface` declares action signatures; `type I = H;` in a model binds it, and the front end
   checks `H` has each action with that signature. After binding, `I` is `H` (monomorphised):
@@ -186,9 +187,17 @@ Rules. The first and the last five are new:
 - Op calls go in `let` position only, where action calls already go. That settles guards,
   `fn` bodies and quantifiers: none of them can perform an op.
 - Handler actions see only their own struct, so a handler cannot touch the rest of the model.
-- **Opacity (new).** Actions reach an interface-typed field only through its ops: no field
-  access, no construction, no comparison. Invariants and properties may read it, since the
-  model checker must and most protocols need it (messages in flight).
+- **Opacity (new).** Actions reach an interface-typed value only through its ops: no field
+  access, no construction, no comparison, no passing to a `fn`. This covers fields and the
+  handler values bound by `let (net, r) = ..`, and a `fn` that takes the model's state may not
+  read its interface-typed fields. Invariants and properties may read them, since the model
+  checker must and most protocols need it (messages in flight).
+- **Initial values (new).** An interface may declare a constructor, an op without `self`
+  (`action new(..) -> Net;`), which every handler implements. Only `init` may call it, and it is
+  the only way to make an interface value, so `type Net = Fifo` changes `init` with nothing
+  else. In Lean the initial handler state is the `τ` part of the initial world; a driver's `new`
+  builds the implementation, and the driver theorem's `hR` asks that its state be related to
+  the model handler's.
 - **Linearity (new).** An interface-typed field is used linearly in an action: each op's
   returned handler value is the one the next op on that field receives, and the last one is
   put back. An action cannot drop, duplicate or restore an old handler value (without this rule
@@ -299,8 +308,10 @@ So there are two boundaries, and effects add the second without replacing the fi
 
 For trace validation, ops refine RFD0008 lines rather than replace them: a line becomes
 `{action, args, ops: [{on, op, args, res}], state?}`, where `on` names the instance (the field,
-or the field and key: `net`, `nets[k]`); in Lean it is part of the op, as an `ESum` tag or a key. The action and state keep checking base-layer
-writes (`tok`), which op events alone never see. Each line is still written atomically with its
+or the field and key: `net`, `nets[k]`); in Lean it is part of the op, as an `ESum` tag or a
+key. The action and state keep checking base-layer writes (`tok`), which op events alone never
+see. A line's `state` is compared on the non-interface fields only: an effect-boundary driver
+cannot observe handler state (in Lean, `view` reads the workload part of the world). Each line is still written atomically with its
 step (RFD0008's rule), so an action's ops are contiguous even when nodes interleave. An op the
 implementation initiates on its own (a node that decides to `recv`) is an observed action, and
 steps the log cannot see go in `hidden`, as today.
