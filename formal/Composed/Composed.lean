@@ -6,11 +6,13 @@ import Composed.TypedTLA
 import Composed.Velvet
 import Composed.Veil
 import Composed.LentilTLA
+import Composed.LeslieBridge
 import Composed.Examples.Net
 import Composed.Effects
 import Composed.EffectLift
 import Composed.EffectReplay
 import Composed.Examples.NetEffect
+import Composed.Examples.LeslieSim
 
 /-!
 # Composed semantics for Spock (F0013)
@@ -149,3 +151,18 @@ in the package fails the build through its warning.
 #print axioms Composed.Examples.NetEffect.countFifo_hsim
 #print axioms Composed.Examples.NetEffect.no_line
 #print axioms Composed.Examples.NetEffect.log_continues
+#print axioms Composed.spec_iff_safety_stutter
+#print axioms Composed.spec_iff_safety
+#print axioms Composed.wf_iff_leslie
+#print axioms Composed.sf_iff_leslie
+#print axioms Composed.spec_simulation
+#print axioms Composed.spec_fair_simulation
+#print axioms Composed.Leslie.SimulationRel.soundness
+#print axioms Composed.Leslie.FairObsSim.refines
+#print axioms Composed.Leslie.BackwardSim.soundness
+#print axioms Composed.Leslie.BackwardSim.preserves_invariant
+#print axioms Composed.Leslie.ObsSim.refines
+#print axioms Composed.Leslie.StutterExpands.stutterEquiv
+#print axioms Composed.stutterExpands_formula
+#print axioms Composed.spec_wf_simulation
+#print axioms Composed.tickerSelf_spec_wf
