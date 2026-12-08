@@ -51,9 +51,25 @@ pub(crate) struct Raw {
     pub succ: Vec<Vec<u32>>,
     pub spec: Vec<Instance>,
     pub helpers: Vec<Instance>,
+    /// Under a symmetry (F0015), the quotient's renamings; `succ` is then unused.
+    pub sym: Option<SymRaw>,
 }
 
-/// A certificate file (version 3, F0014 §2: the `LCert` of `formal/Cert/Cert/NodeCert.lean`).
+/// A quotient graph (F0015 §4): its nodes are representatives, one per orbit.
+pub(crate) struct SymRaw {
+    /// The renamings besides the identity; renaming `g` of the file is `group[g - 1]`, and
+    /// `0` is the identity.
+    pub group: Vec<Vec<(u32, Vec<u32>)>>,
+    /// Each initial node with each renaming of it: `(node, g)`.
+    pub init: Vec<(u32, u32)>,
+    /// Per node, each successor `u` that isn't the node: the node `m` holding `u`'s orbit,
+    /// and the renaming `g` with `g • u = st m`.
+    pub edges: Vec<Vec<(u32, u32)>>,
+}
+
+/// A certificate file (version 3, F0014 §2: the `LCert` of `formal/Cert/Cert/NodeCert.lean`;
+/// version 4 under a symmetry, F0015 §4: the `QFile` of `formal/Cert/Cert/SpockSym.lean`,
+/// whose nodes are orbit representatives).
 #[derive(Debug, Clone, Serialize)]
 pub struct Certificate {
     pub version: u32,
@@ -62,8 +78,18 @@ pub struct Certificate {
     /// are the checker's to compute (version 3): the file carries no `rep`, `seg` or `wit`.
     pub nodes: Vec<Value>,
     pub init: Vec<u32>,
-    /// Each node's successors, by node.
+    /// Each node's successors, by node (version 4: the node holding each successor's orbit).
     pub edges: Vec<Vec<u32>>,
+    /// Version 4: per edge, the renaming `g` with `g • successor = the target's state`;
+    /// `0` is the identity, `g` is `group[g - 1]`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pis: Option<Vec<Vec<u32>>>,
+    /// Version 4: the renamings besides the identity, each as `[type id, images]` pairs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<Vec<Vec<(u32, Vec<u32>)>>>,
+    /// Version 4: `[node, g]` pairs; renaming `g` of the node is an initial state.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inits: Option<Vec<(u32, u32)>>,
     pub fairness: Vec<Fairness>,
     pub helpers: Vec<Helper>,
     /// The most levels any node's ranking has.
@@ -93,6 +119,11 @@ pub struct Helper {
 
 /// Builds the certificate, or says why there is none.
 pub(crate) fn build(raw: Raw) -> Result<Certificate, String> {
+    if raw.sym.is_some() && (!raw.spec.is_empty() || !raw.helpers.is_empty()) {
+        return Err("fairness under a symmetry needs the annotated ranking (F0015 §4), which \
+                    isn't built yet"
+            .to_owned());
+    }
     let mut fairness = Vec::new();
     for inst in &raw.spec {
         let levels = Ranker::new(&raw, inst).levels()?;
@@ -106,18 +137,28 @@ pub(crate) fn build(raw: Raw) -> Result<Certificate, String> {
     }
     let depth = fairness.iter().flat_map(|f| &f.levels).map(|l| l.len() as u32).max();
     let nodes = raw.states.clone();
-    let edges = raw.succ.clone();
+    let (edges, pis, group, inits) = match raw.sym {
+        None => (raw.succ.clone(), None, None, None),
+        Some(sym) => {
+            let edges = sym.edges.iter().map(|es| es.iter().map(|e| e.0).collect()).collect();
+            let pis = sym.edges.iter().map(|es| es.iter().map(|e| e.1).collect()).collect();
+            (edges, Some(pis), Some(sym.group), Some(sym.init))
+        }
+    };
     let helpers = raw
         .helpers
         .iter()
         .map(|h| Helper { fairness: h.fairness, binders: h.binders.clone(), strong: h.strong })
         .collect();
     Ok(Certificate {
-        version: 3,
+        version: if group.is_some() { 4 } else { 3 },
         refinement: raw.refinement,
         nodes,
         init: (0..raw.initial as u32).collect(),
         edges,
+        pis,
+        group,
+        inits,
         fairness,
         helpers,
         depth: depth.unwrap_or(0),
@@ -283,6 +324,7 @@ mod tests {
             succ: vec![vec![1], vec![2], vec![0]],
             spec: Vec::new(),
             helpers: vec![inst(vec![true; 3], vec![vec![true]; 3])],
+            sym: None,
         };
         let spec = inst(vec![true; 3], vec![vec![false], vec![false], vec![true]]);
         let levels = Ranker::new(&raw, &spec).levels().unwrap();
@@ -299,6 +341,7 @@ mod tests {
             succ: vec![vec![1], vec![0]],
             spec: Vec::new(),
             helpers: vec![inst(vec![true; 2], vec![vec![true]; 2])],
+            sym: None,
         };
         let spec = inst(vec![true; 2], vec![vec![false], vec![false]]);
         assert!(Ranker::new(&raw, &spec).levels().is_err());
@@ -317,6 +360,7 @@ mod tests {
             succ: vec![vec![1], vec![0]],
             spec: Vec::new(),
             helpers: vec![sf, inst(vec![true, false], vec![vec![false]; 2])],
+            sym: None,
         };
         let spec = inst(vec![true; 2], vec![vec![false], vec![false]]);
         let levels = Ranker::new(&raw, &spec).levels().unwrap();
@@ -334,6 +378,7 @@ mod tests {
             succ: vec![vec![1], vec![]],
             spec: Vec::new(),
             helpers: vec![inst(vec![true, false], vec![vec![true], vec![]])],
+            sym: None,
         };
         let mut spec = inst(vec![true, false], vec![vec![false], vec![]]);
         spec.strong = true;
