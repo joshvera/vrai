@@ -10,9 +10,9 @@ postcondition `epost : Unit → Prop` is a single proposition, written `E` here.
 
 * `Prog σ α` is `NonDetT .demonic (StateT σ Option) α` (`Velvet/Core/NonDet/Defs.lean:36-40`)
   without the `Findable` instance of `pickCont`, which only `NonDetT.run` uses.
-* `wp E x Q` is `NonDetT.wp x Q E` (`Velvet/Core/NonDet/WP.lean:76-99`), with the lattice
+* `wp E x Q` is `NonDetT.wp x Q E` (`Velvet/Core/NonDet/WP.lean:76-100`), with the lattice
   operations of `σ → Prop` unfolded: `⨆` is `∃`, `⊓` is `∧`, `⊑` is `∀ s, _ → _`, `⌜p⌝` is `p`.
-  The demonic `choice` is `NondetMode.choice` (`WP.lean:22-25`), and `div_pre epost` is `E`
+  The demonic `choice` is `NondetMode.choice` (`WP.lean:21-26`), and `div_pre epost` is `E`
   (`Velvet/Core/Partial/Instances.lean:111-112` for `Option`, `143-145` for `StateT`). The `wp`
   of a base computation `c : StateT σ Option β` is `Std.WP`'s: `Q b s'` when `c s = some (b, s')`
   and `E` when `c s = none` (Lean core, not vendored; `Option.wp_bot`, `Instances.lean:53-66`,
@@ -54,9 +54,10 @@ def stepPost {σ β : Type} (Y D : β → σ → Prop) : ForInStep β → σ →
   | .yield b, s => Y b s
   | .done b, s => D b s
 
-/-- Transcribed: `NonDetT.wp` at `mode := .demonic`, `Velvet/Core/NonDet/WP.lean:76-99`. A
+/-- Transcribed: `NonDetT.wp` at `mode := .demonic`, `Velvet/Core/NonDet/WP.lean:76-100`. A
 loop is justified by an invariant whose states permit divergence (`inv b ⊑ div_pre epost`,
-line 86), or by an invariant and a measure that decreases (lines 88-96). -/
+line 91), or by an invariant and a measure on the loop variable that decreases (lines
+92-99). -/
 def wp {σ : Type} (E : Prop) : {α : Type} → Prog σ α → (α → σ → Prop) → σ → Prop
   | _, .pure a, post, s => post a s
   | _, .vis c f, post, s => optPost E (fun b s' => wp E (f b) post s') (c s)
