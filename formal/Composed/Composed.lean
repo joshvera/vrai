@@ -5,6 +5,8 @@ import Composed.Stutter
 import Composed.TypedTLA
 import Composed.Velvet
 import Composed.Veil
+import Composed.Same
+import Composed.EvalFuel
 import Composed.Finite
 import Composed.LentilTLA
 import Composed.LeslieBridge
@@ -167,32 +169,63 @@ in the package fails the build through its warning.
 #print axioms Composed.stutterExpands_formula
 #print axioms Composed.spec_wf_simulation
 #print axioms Composed.tickerSelf_spec_wf
-#print axioms Composed.Dom.mem_ofPred
 #print axioms Composed.Act.Same.wpD
 #print axioms Composed.Act.Same.bind
 #print axioms Composed.Act.Same.loop
-#print axioms Composed.Act.same_pick_ofPred
+#print axioms Composed.Act.Same.pick
 #print axioms Composed.Act.eval_stable
+#print axioms Composed.Act.eval_halts
 #print axioms Composed.Act.halts_iff_eval
+#print axioms Composed.Act.run_iff_exists_eval
 #print axioms Composed.Act.diverges_iff_eval
+#print axioms Composed.Act.wpD_iff_eval
 #print axioms Composed.Act.wp_iff_exists_eval
 #print axioms Composed.Act.wlp_iff_forall_eval
 #print axioms Composed.Act.wpA_iff_eval
 #print axioms Composed.Act.toTransition_iff_eval
 #print axioms Composed.Act.eval_noLoop
+#print axioms Composed.Enum.mem_witnesses
+#print axioms Composed.Enum.mem_pis
+#print axioms Composed.Dom.mem_ofPred
+#print axioms Composed.Act.same_pick_ofPred
+#print axioms Composed.Act.decWpD
 #print axioms Composed.Velvet.same_ofVelvetL
 #print axioms Composed.Velvet.listed_ofVelvetL
+#print axioms Composed.Velvet.run_ofVelvet_iff_eval
+#print axioms Composed.Velvet.halts_ofVelvet_iff_eval
+#print axioms Composed.Velvet.wp_ofVelvet_iff_eval
+#print axioms Composed.Velvet.wp_eval_sound
 #print axioms Composed.Velvet.wp_false_eval
 #print axioms Composed.Velvet.wp_iff_eval
 #print axioms Composed.Velvet.wp_iff_eval_loopFree
 #print axioms Composed.Velvet.wp_true_iff_eval
+#print axioms Composed.Velvet.decWp
 #print axioms Composed.Velvet.wp_pickNotOne
 #print axioms Composed.Velvet.not_wp_pickNotOne
+#print axioms Composed.Velvet.wp_pickBelow
+#print axioms Composed.Velvet.eval_tosses
+#print axioms Composed.Velvet.halts_tosses
+#print axioms Composed.Velvet.wp_tosses
+#print axioms Composed.Velvet.eval_coin_gives_up
+#print axioms Composed.Velvet.diverges_coin
+#print axioms Composed.Velvet.not_wp_false_coin
+#print axioms Composed.Velvet.not_wp_true_coin
 #print axioms Composed.Velvet.no_listing_pickThenCount
+#print axioms Composed.Velvet.eval_pickThenCount
 #print axioms Composed.Veil.same_ofVeilL
 #print axioms Composed.Veil.listed_ofVeilL
 #print axioms Composed.Veil.eval_fuel
+#print axioms Composed.Veil.halts_iff_eval
+#print axioms Composed.Veil.run_iff_eval
+#print axioms Composed.Veil.run_ofVeil_iff_eval
+#print axioms Composed.Veil.halts_ofVeil_iff_eval
+#print axioms Composed.Veil.wpD_ofVeil_iff_eval
 #print axioms Composed.Veil.wpD_iff_eval
 #print axioms Composed.Veil.wpAng_iff_eval
 #print axioms Composed.Veil.toTransition_iff_eval
+#print axioms Composed.Veil.decWpD
+#print axioms Composed.Veil.decWpAng
+#print axioms Composed.Veil.decToTransition
 #print axioms Composed.Veil.toTransition_flip
+#print axioms Composed.Veil.toTransition_pickFun
+#print axioms Composed.Veil.wpD_pickFun
