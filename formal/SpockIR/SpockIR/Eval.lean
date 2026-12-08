@@ -569,11 +569,16 @@ def combos (c : Ctx) (fuel : Nat) (env : Env) (bs : List (LocalId × Domain))
     (f : Env → M (List Val)) : M (List Val) :=
   combosF budget c fuel env bs f
 
-/-- The meaning of expressions that step programs are built with. -/
-def sem (c : Ctx) (fuel : Nat) : Sem :=
-  { eval := evalF (budget - 1) c fuel, evals := evalsF (budget - 1) c fuel,
-    domain := domainF (budget - 1) c fuel,
-    call := fun a vals => collect (outsF (budget - 1) c fuel a vals) }
+/-- The meaning of expressions that step programs are built with, at budget `n`. -/
+def semAt (n : Nat) (c : Ctx) (fuel : Nat) : Sem :=
+  { eval := evalF n c fuel, evals := evalsF n c fuel, domain := domainF n c fuel,
+    call := fun a vals => collect (outsF n c fuel a vals) }
+
+theorem outsF_succ (n : Nat) (c : Ctx) (fuel : Nat) (a : ActionId) (args : List Val) :
+    outsF (n + 1) c fuel a args = outs (actionD (semAt n c fuel) c a args) := by
+  rw [outsF]; rfl
+
+def sem (c : Ctx) (fuel : Nat) : Sem := semAt (budget - 1) c fuel
 
 /-- The program of `action(args)`: its denotation in `Act`. -/
 def actionProg (c : Ctx) (fuel : Nat) (a : ActionId) (args : List Val) : Prog :=
