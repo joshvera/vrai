@@ -1,0 +1,93 @@
+# Paper A (Vrai) RQ1 and RQ2 for F0014's effects: spock/bench/effects/README.md.
+# RQ1: state counts and check times of models with an effect against the same handler without
+# an interface and against hand-inlined effect-free models, on the JIT and the VM.
+# RQ2: cargo-mutants over the effects front end (spock_types/src/effects), killed by
+# spock_types' tests, sorted into a per-check table.
+name: effects-eval
+on:
+  push:
+    paths: ["spock/bench/effects/**", ".github/workflows/effects-eval.yml"]
+  workflow_dispatch:
+    inputs:
+      repeats:
+        description: measured runs per variant (RQ1)
+        default: "7"
+jobs:
+  rq1:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [jit, vm]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: spock
+      - name: build spock
+        working-directory: spock
+        run: |
+          rustup toolchain install 1.97 --profile minimal
+          cargo +1.97 build -q --release --locked --bin spock
+      - name: machine
+        run: nproc; lscpu | grep -E "Model name|^CPU\(s\)"; free -g | head -2
+      - name: RQ1
+        working-directory: spock
+        run: |
+          python3 bench/effects/rq1.py --spock target/release/spock --backends ${{ matrix.backend }} \
+            --repeats ${{ inputs.repeats || '7' }} --workers 1 --out rq1-${{ matrix.backend }}
+          cat rq1-${{ matrix.backend }}/rq1.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rq1-${{ matrix.backend }}
+          path: spock/rq1-${{ matrix.backend }}
+  rq2-mutants:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: spock
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-mutants
+      - name: mutants of the effects front end
+        working-directory: spock
+        run: |
+          rustup toolchain install 1.97 --profile minimal
+          rustup default 1.97
+          # Exit 2 means some mutants were missed: that is a result, not a failure.
+          rc=0
+          cargo mutants -p spock_types -f 'crates/spock_types/src/effects/*.rs' \
+            --shard ${{ matrix.shard }}/8 -o mutants-${{ matrix.shard }} || rc=$?
+          [ $rc -eq 0 ] || [ $rc -eq 2 ] || [ $rc -eq 3 ]
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mutants-${{ matrix.shard }}
+          path: spock/mutants-${{ matrix.shard }}/mutants.out
+  rq2-table:
+    needs: rq2-mutants
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mutants-*
+          path: shards
+      - name: per-check kill table
+        run: |
+          python3 spock/bench/effects/rq2_mutants.py shards/* --md rq2.md --json rq2.json
+          cat rq2.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rq2
+          path: rq2.*

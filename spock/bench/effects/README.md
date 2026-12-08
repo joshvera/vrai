@@ -1,0 +1,53 @@
+# Effects evaluation (paper A, RQ1 and RQ2)
+
+Benchmarks and scripts for the evaluation of F0014's user-defined effects in the Vrai paper.
+CI runs both in `.github/workflows/effects-eval.yml` (on a push that changes this directory,
+or by hand); nothing here is gated on time.
+
+## Models
+
+| file | effect | effect-free twin |
+|---|---|---|
+| `token_ring.spock` | `Net` bound to `Bag`, `Fifo`, `Lossy` | `token_ring_inline.spock` |
+| `two_phase.spock` | `Msgs` (broadcast, never consumed) | `two_phase_inline.spock` (`specs/two_phase.spock` + `eight_rms`) |
+| `chang_roberts.spock` | `Chan` (a mailbox per node) | `chang_roberts_inline.spock` (`specs/chang_roberts.spock` + `seven`) |
+| `echo.spock` | `Net` (an inbox per node) | `specs/echo.spock` |
+| `huang.spock` | `Net` (a queue per process) | `specs/huang.spock` |
+| `lamport_mutex.spock` | `Net` (FIFO channels) | `specs/lamport_mutex.spock` |
+| `voucher_transaction.spock` | `Msgs` (`recv` of a set of messages) | `specs/voucher_transaction.spock` |
+
+`token_ring.spock` is `examples/effects/token_ring.spock` with `H` initial holders: the
+example's three models (`H = 1`, `N = 3`) and `*_big` models where every node starts with a
+token. `voucher_life_cycle.spock` is a copy of the spec `voucher_transaction.spock` uses.
+
+The six corpus rewrites follow one rule: the network becomes an interface whose handler holds
+the corpus model's own network field, unchanged, and each action does the same sends and
+receives as operations. Two rewrites needed more than renaming: `voucher_transaction`'s
+`vtp_rcv_prepared` waits for two messages, and a second blocking `recv` after the first would
+break the commit rule, so `recv` takes a set; `echo`'s `n1` built a state in a value's place
+(`let s = Self { .. }`), which the one-name rule refuses, so its two cases are written out.
+
+## RQ1: `rq1.py`
+
+Per benchmark, three programs: **effect** (as written), **wrapped** (the interface deleted
+and renamed to the handler, so the handler is an ordinary struct with actions) and **inline**
+(effect-free twin). The script checks that the effect program's IR equals the wrapped one's
+up to operation marks and source names, that all three give the same verdict, distinct states
+and depth, and reports the median search time (`seconds` in `--json`) of `--repeats` runs on
+one worker, the variants taking turns, for the JIT and the VM.
+
+```console
+$ python3 bench/effects/rq1.py --spock target/release/spock --repeats 7 --backends jit,vm
+```
+
+## RQ2: `rq2_mutants.py`
+
+`cargo mutants -p spock_types -f 'crates/spock_types/src/effects/*.rs'`, killed by
+`cargo test -p spock_types` (sharded 8 ways in CI). The script sorts each mutant by its source
+line into a check (`CHECKS`: opacity, linearity, commit, constructors, types, binding, typed
+opacity, typed linearity, driver) and writes the kill table and the missed mutants. The line
+ranges are for the files at 644a87d.
+
+```console
+$ python3 bench/effects/rq2_mutants.py mutants.out --md rq2.md
+```
