@@ -1,0 +1,25 @@
+name: paper
+on:
+  push:
+    paths: ['paper/**', '.github/workflows/paper.yml']
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: xu-cheng/latex-action@v3
+        with:
+          working_directory: paper
+          root_file: composed.tex
+          latexmk_use_lualatex: false
+      - name: report warnings, undefined references and placeholders
+        working-directory: paper
+        run: |
+          grep -nE "undefined|Citation .* undefined|Overfull" composed.log | head -40 || true
+          echo "placeholders: $(grep -c '\\placeholder{\|\\ph{' composed.tex)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: composed-paper
+          path: paper/composed.pdf
