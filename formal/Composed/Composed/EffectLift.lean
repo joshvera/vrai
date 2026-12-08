@@ -3,16 +3,15 @@ import Composed.Effects
 /-!
 # Running a step program inside a bigger state
 
-`liftAct F x` runs `x : Act σ ε α` inside a state `ρ`: each step reads its part of the state with
-`F.get`, puts a good result back with `F.ok`, and puts an error back with `F.err`, which may also
-drop it. One theorem, `run_liftAct`, says what a lifted run is: a run of `x` on the part, with
-its outcome put back.
+`zoom L x` runs `x : Act τ ε α` on the part of a state `σ` that a lawful lens `L` picks out:
+each step reads its part with `L.get` and puts its outcome back with `L.set`. One theorem,
+`run_zoom`, says what a zoomed run is: a run of `x` on the part, with the rest of the state
+untouched.
 
-Two instances use it:
+Three uses:
 
-* a lawful **lens** (`Lens`, `zoom`): a handler written over its own state `τ` runs inside the
-  model's state (`Handler.at`), and its contracts move with it (`refines_at`, `within_at`,
-  `covers_at`);
+* a handler written over its own state `τ` runs inside the model's state (`Handler.at`), and its
+  contracts move with it (`refines_at`, `within_at`, `covers_at`);
 * the **world** `ρ × τ` of a workload over its own state `ρ` and a handler over `τ`
   (`Prog.lift` with `Lens.fst`, `Handler.at` with `Lens.snd`). The workload cannot read or write
   the handler's state, by construction, and that is the frame: `psim_world` and `hsim_world`
@@ -22,57 +21,42 @@ Two instances use it:
 
 namespace Composed
 
-/-- Keep the elements `g` maps to `some`. -/
-def Dom.filterMap {τ τ' : Type} (g : τ → Option τ') : Dom τ → Dom τ'
-  | .list xs => .list (xs.filterMap g)
-  | .pred p => .pred fun y => ∃ x, p x ∧ g x = some y
+/-- Map every candidate. -/
+def Dom.map {τ τ' : Type} (g : τ → τ') : Dom τ → Dom τ'
+  | .list xs => .list (xs.map g)
+  | .pred p => .pred fun y => ∃ x, p x ∧ g x = y
 
-theorem Dom.mem_filterMap {τ τ' : Type} {g : τ → Option τ'} {d : Dom τ} {y : τ'} :
-    (d.filterMap g).Mem y ↔ ∃ x, d.Mem x ∧ g x = some y := by
+theorem Dom.mem_map {τ τ' : Type} {g : τ → τ'} {d : Dom τ} {y : τ'} :
+    (d.map g).Mem y ↔ ∃ x, d.Mem x ∧ g x = y := by
   cases d with
   | list xs =>
-    show y ∈ xs.filterMap g ↔ _
-    rw [List.mem_filterMap]
+    show y ∈ xs.map g ↔ _
+    rw [List.mem_map]
     rfl
   | pred p => exact Iff.rfl
 
-/-- How a part `σ` sits in a whole `ρ`. -/
-structure Lift (ρ σ ε : Type) where
-  get : ρ → σ
-  ok : ρ → σ → ρ
-  err : ρ → ε → σ → Option ρ
-  get_ok : ∀ r s, get (ok r s) = s
-  ok_ok : ∀ r s s', ok (ok r s) s' = ok r s'
-  ok_get : ∀ r, ok r (get r) = r
-  err_ok : ∀ r s, err (ok r s) = err r
+/-- A lawful lens from a whole state `σ` to a part `τ`. -/
+structure Lens (σ τ : Type) where
+  get : σ → τ
+  set : σ → τ → σ
+  get_set : ∀ s t, get (set s t) = t
+  set_get : ∀ s, set s (get s) = s
+  set_set : ∀ s t t', set (set s t) t' = set s t'
 
-namespace Lift
-
-variable {ρ σ ε α : Type}
-
-/-- Put an outcome of the part back into the whole, from `r`. -/
-def out (F : Lift ρ σ ε) (r : ρ) : Out σ ε α → Option (Out ρ ε α)
-  | .ok a s => some (.ok a (F.ok r s))
-  | .err e s => (F.err r e s).map (Out.err e)
-
-theorem out_ok (F : Lift ρ σ ε) (r : ρ) (s : σ) :
-    (F.out (F.ok r s) : Out σ ε α → Option (Out ρ ε α)) = F.out r := by
-  funext o
-  cases o with
-  | ok a s' => simp only [out, F.ok_ok]
-  | err e s' => simp only [out, F.err_ok]
-
-end Lift
+/-- Map the state of an outcome. -/
+def Out.mapState {σ σ' ε α : Type} (f : σ → σ') : Out σ ε α → Out σ' ε α
+  | .ok a s => .ok a (f s)
+  | .err e s => .err e (f s)
 
 namespace Act
 
-variable {ρ σ ε α β : Type}
+variable {σ τ ε α β : Type}
 
-/-- Run `x` on the part of the state that `F` picks out. -/
-def liftAct (F : Lift ρ σ ε) : {α : Type} → Act σ ε α → Act ρ ε α
-  | _, .step f => .step fun r => (f (F.get r)).filterMap (F.out r)
-  | _, .bind x g => .bind (liftAct F x) (fun a => liftAct F (g a))
-  | _, .loop k a => .loop (fun a => liftAct F (k a)) a
+/-- Run `x` on the part of the state that `L` picks out. -/
+def zoom (L : Lens σ τ) : {α : Type} → Act τ ε α → Act σ ε α
+  | _, .step f => .step fun r => (f (L.get r)).map (Out.mapState (L.set r))
+  | _, .bind x g => .bind (zoom L x) (fun a => zoom L (g a))
+  | _, .loop k a => .loop (fun a => zoom L (k a)) a
 
 theorem run_bind_congr {x : Act σ ε α} {f g : α → Act σ ε β}
     (hfg : ∀ a s o, (f a).Run s o ↔ (g a).Run s o) {s : σ} {o : Out σ ε β} :
@@ -86,212 +70,165 @@ theorem run_bind_congr {x : Act σ ε α} {f g : α → Act σ ε β}
     · exact Or.inl ⟨a, s', hx, (hfg a s' o).2 hf⟩
     · exact Or.inr h
 
-/-- Lifted runs, from the part to the whole. -/
-theorem liftAct_of_run (F : Lift ρ σ ε) {α : Type} {x : Act σ ε α} {s : σ} {o : Out σ ε α}
-    (hr : x.Run s o) : ∀ (r : ρ) (o' : Out ρ ε α), F.get r = s → F.out r o = some o' →
-      (liftAct F x).Run r o' := by
+/-- A zoomed `pure` is `pure`. -/
+theorem run_zoom_pure (L : Lens σ τ) (b : α) (t : σ) (o : Out σ ε α) :
+    (zoom L (Act.pure b)).Run t o ↔ (Act.pure b : Act σ ε α).Run t o := by
+  unfold Act.pure
+  rw [run_det]
+  simp only [det, zoom, run_step]
+  rw [Dom.mem_map]
+  constructor
+  · rintro ⟨o₀, hm, he⟩
+    have : o₀ = Out.ok b (L.get t) := List.mem_singleton.1 hm
+    subst this
+    simp only [Out.mapState, L.set_get] at he
+    exact he.symm
+  · intro he
+    exact ⟨_, List.mem_singleton.2 rfl, by simp only [Out.mapState, L.set_get, he]⟩
+
+theorem set_set_fun (L : Lens σ τ) (r : σ) (t : τ) : L.set (L.set r t) = L.set r :=
+  funext (L.set_set r t)
+
+/-- Zoomed runs, from the part to the whole. -/
+theorem zoom_of_run (L : Lens σ τ) {α : Type} {x : Act τ ε α} {s : τ} {o : Out τ ε α}
+    (hr : x.Run s o) : ∀ r : σ, L.get r = s → (zoom L x).Run r (o.mapState (L.set r)) := by
   induction hr with
   | step hm =>
-    intro r o' hs ho
+    intro r hs
     subst hs
-    exact Run.step (Dom.mem_filterMap.2 ⟨_, hm, ho⟩)
+    exact Run.step (Dom.mem_map.2 ⟨_, hm, rfl⟩)
   | @bindOk _ _ x f s s₁ a o hx hf ihx ihf =>
-    intro r o' hs ho
-    refine Run.bindOk (ihx r (.ok a (F.ok r s₁)) hs rfl) ?_
-    exact ihf (F.ok r s₁) o' (F.get_ok r s₁) (by rw [F.out_ok]; exact ho)
-  | @bindErr _ _ x f s s₁ e hx ihx =>
-    intro r o' hs ho
-    cases hev : F.err r e s₁ with
-    | none => simp [Lift.out, hev] at ho
-    | some r' =>
-      simp only [Lift.out, hev, Option.map_some, Option.some.injEq] at ho
-      subst ho
-      exact Run.bindErr (ihx r (.err e r') hs (by simp [Lift.out, hev]))
+    intro r hs
+    have h₂ := ihf (L.set r s₁) (L.get_set r s₁)
+    rw [set_set_fun] at h₂
+    exact Run.bindOk (ihx r hs) h₂
+  | bindErr _ ihx =>
+    intro r hs
+    exact Run.bindErr (ihx r hs)
   | @loop _ _ k a s o hl ih =>
-    intro r o' hs ho
+    intro r hs
     refine Run.loop ?_
-    have h₁ := ih r o' hs ho
-    simp only [liftAct] at h₁
+    have h₁ := ih r hs
+    simp only [zoom] at h₁
     refine (run_bind_congr (fun r' t o'' => ?_)).1 h₁
     cases r' with
     | inl a' => exact Iff.rfl
-    | inr b =>
-      show (liftAct F (Act.pure b)).Run t o'' ↔ (Act.pure b : Act ρ ε _).Run t o''
-      unfold Act.pure
-      rw [run_det]
-      simp only [det, liftAct, run_step]
-      rw [Dom.mem_filterMap]
-      constructor
-      · rintro ⟨o₀, hm, he⟩
-        have : o₀ = Out.ok b (F.get t) := List.mem_singleton.1 hm
-        subst this
-        simp only [Lift.out, F.ok_get, Option.some.injEq] at he
-        exact he.symm
-      · intro he
-        exact ⟨_, List.mem_singleton.2 rfl, by simp only [Lift.out, F.ok_get, he]⟩
+    | inr b => exact run_zoom_pure L b t o''
 
-/-- Lifted runs, from the whole to the part. -/
-theorem run_of_liftAct (F : Lift ρ σ ε) {α : Type} {y : Act ρ ε α} {r : ρ} {o' : Out ρ ε α}
-    (hr : y.Run r o') : ∀ (x : Act σ ε α),
-      (liftAct F x = y ∨
-        ∃ (γ : Type) (k : γ → Act σ ε (γ ⊕ α)) (a : γ),
+/-- Zoomed runs, from the whole to the part. -/
+theorem run_of_zoom (L : Lens σ τ) {α : Type} {y : Act σ ε α} {r : σ} {o' : Out σ ε α}
+    (hr : y.Run r o') : ∀ (x : Act τ ε α),
+      (zoom L x = y ∨
+        ∃ (γ : Type) (k : γ → Act τ ε (γ ⊕ α)) (a : γ),
           x = Act.bind (k a) (Act.again k) ∧
-          y = Act.bind (liftAct F (k a)) (Act.again fun a => liftAct F (k a))) →
-      ∃ o, x.Run (F.get r) o ∧ F.out r o = some o' := by
+          y = Act.bind (zoom L (k a)) (Act.again fun a => zoom L (k a))) →
+      ∃ o, x.Run (L.get r) o ∧ o' = o.mapState (L.set r) := by
   induction hr with
   | @step _ f r o' hm =>
     intro x hx
     rcases hx with hx | ⟨γ, k, a, rfl, hy⟩
     · cases x with
       | step g =>
-        simp only [liftAct] at hx
+        simp only [zoom] at hx
         cases hx
-        obtain ⟨o, ho, he⟩ := Dom.mem_filterMap.1 hm
-        exact ⟨o, Run.step ho, he⟩
-      | bind => simp only [liftAct] at hx; cases hx
-      | loop => simp only [liftAct] at hx; cases hx
+        obtain ⟨o, ho, he⟩ := Dom.mem_map.1 hm
+        exact ⟨o, Run.step ho, he.symm⟩
+      | bind => simp only [zoom] at hx; cases hx
+      | loop => simp only [zoom] at hx; cases hx
     · cases hy
   | @bindOk _ _ y g r r₁ b o' hy hg ihy ihg =>
     intro x hx
     rcases hx with hx | ⟨γ, k, a, rfl, hy'⟩
     · cases x with
-      | step => simp only [liftAct] at hx; cases hx
-      | loop => simp only [liftAct] at hx; cases hx
+      | step => simp only [zoom] at hx; cases hx
+      | loop => simp only [zoom] at hx; cases hx
       | bind x₁ g₁ =>
-        simp only [liftAct] at hx
+        simp only [zoom] at hx
         cases hx
         obtain ⟨o₁, h₁, he₁⟩ := ihy x₁ (Or.inl rfl)
         cases o₁ with
-        | err e s => cases hev : F.err r e s <;> simp [Lift.out, hev] at he₁
+        | err e s => simp [Out.mapState] at he₁
         | ok a₁ s₁ =>
-          simp only [Lift.out, Option.some.injEq, Out.ok.injEq] at he₁
-          obtain ⟨rfl, rfl⟩ := he₁
+          simp only [Out.mapState, Out.ok.injEq] at he₁
+          obtain ⟨hb, rfl⟩ := he₁
+          subst b
           obtain ⟨o₂, h₂, he₂⟩ := ihg (g₁ a₁) (Or.inl rfl)
-          rw [F.get_ok, F.out_ok] at *
+          rw [L.get_set] at h₂
+          rw [set_set_fun] at he₂
           exact ⟨o₂, Run.bindOk h₁ h₂, he₂⟩
     · cases hy'
       obtain ⟨o₁, h₁, he₁⟩ := ihy (k a) (Or.inl rfl)
       cases o₁ with
-      | err e s => cases hev : F.err r e s <;> simp [Lift.out, hev] at he₁
+      | err e s => simp [Out.mapState] at he₁
       | ok a₁ s₁ =>
-        simp only [Lift.out, Option.some.injEq, Out.ok.injEq] at he₁
-        obtain ⟨rfl, rfl⟩ := he₁
+        simp only [Out.mapState, Out.ok.injEq] at he₁
+        obtain ⟨hb, rfl⟩ := he₁
+        subst b
         cases a₁ with
         | inl a' =>
           obtain ⟨o₂, h₂, he₂⟩ := ihg (Act.loop k a') (Or.inl rfl)
-          rw [F.get_ok, F.out_ok] at *
+          rw [L.get_set] at h₂
+          rw [set_set_fun] at he₂
           exact ⟨o₂, Run.bindOk h₁ h₂, he₂⟩
         | inr b' =>
-          have hg' : (Act.pure b' : Act ρ ε _).Run (F.ok r s₁) o' := hg
+          have hg' : (Act.pure b' : Act σ ε _).Run (L.set r s₁) o' := hg
           rw [run_pure] at hg'
           subst hg'
-          refine ⟨.ok b' s₁, Run.bindOk h₁ ((run_pure).2 rfl), ?_⟩
-          simp only [Lift.out]
+          exact ⟨.ok b' s₁, Run.bindOk h₁ ((run_pure).2 rfl), rfl⟩
   | @bindErr _ _ y g r r₁ e hy ihy =>
     intro x hx
     rcases hx with hx | ⟨γ, k, a, rfl, hy'⟩
     · cases x with
-      | step => simp only [liftAct] at hx; cases hx
-      | loop => simp only [liftAct] at hx; cases hx
+      | step => simp only [zoom] at hx; cases hx
+      | loop => simp only [zoom] at hx; cases hx
       | bind x₁ g₁ =>
-        simp only [liftAct] at hx
+        simp only [zoom] at hx
         cases hx
         obtain ⟨o₁, h₁, he₁⟩ := ihy x₁ (Or.inl rfl)
         cases o₁ with
-        | ok a₁ s₁ => simp [Lift.out] at he₁
+        | ok a₁ s₁ => simp [Out.mapState] at he₁
         | err e' s₁ =>
-          refine ⟨.err e' s₁, Run.bindErr h₁, ?_⟩
-          cases hev : F.err r e' s₁ <;> simp [Lift.out, hev] at he₁ ⊢
-          exact he₁
+          simp only [Out.mapState, Out.err.injEq] at he₁
+          obtain ⟨rfl, rfl⟩ := he₁
+          exact ⟨.err _ s₁, Run.bindErr h₁, rfl⟩
     · cases hy'
       obtain ⟨o₁, h₁, he₁⟩ := ihy (k a) (Or.inl rfl)
       cases o₁ with
-      | ok a₁ s₁ => simp [Lift.out] at he₁
+      | ok a₁ s₁ => simp [Out.mapState] at he₁
       | err e' s₁ =>
-        refine ⟨.err e' s₁, Run.bindErr h₁, ?_⟩
-        cases hev : F.err r e' s₁ <;> simp [Lift.out, hev] at he₁ ⊢
-        exact he₁
+        simp only [Out.mapState, Out.err.injEq] at he₁
+        obtain ⟨rfl, rfl⟩ := he₁
+        exact ⟨.err _ s₁, Run.bindErr h₁, rfl⟩
   | @loop _ _ k a r o' hl ih =>
     intro x hx
     rcases hx with hx | ⟨γ, k', a', rfl, hy'⟩
     · cases x with
-      | step => simp only [liftAct] at hx; cases hx
-      | bind => simp only [liftAct] at hx; cases hx
+      | step => simp only [zoom] at hx; cases hx
+      | bind => simp only [zoom] at hx; cases hx
       | loop k₁ a₁ =>
-        simp only [liftAct] at hx
+        simp only [zoom] at hx
         cases hx
         obtain ⟨o, ho, he⟩ := ih (Act.bind (k₁ _) (Act.again k₁)) (Or.inr ⟨_, k₁, _, rfl, rfl⟩)
         exact ⟨o, Run.loop ho, he⟩
     · cases hy'
 
-/-- **What a lifted run is**: a run on the part, with its outcome put back. -/
-theorem run_liftAct (F : Lift ρ σ ε) (x : Act σ ε α) (r : ρ) (o' : Out ρ ε α) :
-    (liftAct F x).Run r o' ↔ ∃ o, x.Run (F.get r) o ∧ F.out r o = some o' :=
-  ⟨fun h => run_of_liftAct F h x (Or.inl rfl),
-   fun ⟨_, ho, he⟩ => liftAct_of_run F ho r o' rfl he⟩
+/-- **A zoomed run is a run on the part, with the rest of the state untouched.** -/
+theorem run_zoom (L : Lens σ τ) (x : Act τ ε α) (s : σ) (o : Out σ ε α) :
+    (zoom L x).Run s o ↔ ∃ o', x.Run (L.get s) o' ∧ o = o'.mapState (L.set s) :=
+  ⟨fun h => run_of_zoom L h x (Or.inl rfl),
+   fun ⟨_, ho, he⟩ => he ▸ zoom_of_run L ho s rfl⟩
 
-/-- Lifting keeps a program listed, so the evaluator stays complete. -/
-theorem listed_liftAct (F : Lift ρ σ ε) : ∀ {α : Type} (x : Act σ ε α), x.Listed →
-    (liftAct F x).Listed := by
+/-- Zooming keeps a program listed, so the evaluator stays complete. -/
+theorem listed_zoom (L : Lens σ τ) : ∀ {α : Type} (x : Act τ ε α), x.Listed →
+    (zoom L x).Listed := by
   intro α x
   induction x with
   | step f =>
     intro hl r
-    obtain ⟨xs, hxs⟩ := hl (F.get r)
-    exact ⟨xs.filterMap (F.out r), by simp only [hxs, Dom.filterMap]⟩
+    obtain ⟨xs, hxs⟩ := hl (L.get r)
+    exact ⟨xs.map (Out.mapState (L.set r)), by simp only [hxs, Dom.map]⟩
   | bind x g ihx ihg => intro hl; exact ⟨ihx hl.1, fun a => ihg a (hl.2 a)⟩
   | loop k a ih => intro hl a'; exact ih a' (hl a')
-
-end Act
-
-/-! ## Lenses -/
-
-/-- A lawful lens from a whole state `σ` to a part `τ`. -/
-structure Lens (σ τ : Type) where
-  get : σ → τ
-  set : σ → τ → σ
-  get_set : ∀ s t, get (set s t) = t
-  set_get : ∀ s, set s (get s) = s
-  set_set : ∀ s t t', set (set s t) t' = set s t'
-
-/-- A lens as a lift that keeps every outcome. -/
-def Lens.lift {σ τ : Type} (ε : Type) (L : Lens σ τ) : Lift σ τ ε where
-  get := L.get
-  ok := L.set
-  err r _ t := some (L.set r t)
-  get_ok := L.get_set
-  ok_ok := L.set_set
-  ok_get := L.set_get
-  err_ok r s := by funext e t; simp only [L.set_set]
-
-/-- Map the state of an outcome. -/
-def Out.mapState {σ σ' ε α : Type} (f : σ → σ') : Out σ ε α → Out σ' ε α
-  | .ok a s => .ok a (f s)
-  | .err e s => .err e (f s)
-
-namespace Act
-
-variable {σ τ ε α : Type}
-
-/-- Run a program over the part `τ` inside the whole state `σ`. -/
-def zoom (L : Lens σ τ) (x : Act τ ε α) : Act σ ε α := liftAct (L.lift ε) x
-
-/-- Lifting through a lens is zooming. -/
-@[simp] theorem liftAct_lens (L : Lens σ τ) (x : Act τ ε α) : liftAct (L.lift ε) x = zoom L x :=
-  rfl
-
-/-- **A zoomed run is a run on the part, with the rest of the state untouched.** -/
-theorem run_zoom (L : Lens σ τ) (x : Act τ ε α) (s : σ) (o : Out σ ε α) :
-    (zoom L x).Run s o ↔ ∃ o', x.Run (L.get s) o' ∧ o = o'.mapState (L.set s) := by
-  unfold zoom
-  rw [run_liftAct]
-  constructor
-  · rintro ⟨o', ho, he⟩
-    refine ⟨o', ho, ?_⟩
-    cases o' <;> simp [Lift.out, Lens.lift, Out.mapState] at he ⊢ <;> exact he.symm
-  · rintro ⟨o', ho, rfl⟩
-    refine ⟨o', ho, ?_⟩
-    cases o' <;> simp [Lift.out, Lens.lift, Out.mapState]
 
 /-- The precondition of a zoomed program is the part's, with the rest of the state fixed. -/
 theorem wlp_zoom (L : Lens σ τ) (x : Act τ ε α) (Q : α → σ → Prop) (Er : ε → σ → Prop)
@@ -373,16 +310,16 @@ namespace Prog
 
 variable {E : Type → Type} {ε : Type}
 
-/-- Run every step-layer part of a program through `F`; operations are unchanged. -/
-def lift {ρ' ρ : Type} (F : Lift ρ' ρ ε) : {α : Type} → Prog E ρ ε α → Prog E ρ' ε α
-  | _, .act x => .act (Act.liftAct F x)
+/-- Run every step-layer part of a program through the lens `F`; operations are unchanged. -/
+def lift {ρ' ρ : Type} (F : Lens ρ' ρ) : {α : Type} → Prog E ρ ε α → Prog E ρ' ε α
+  | _, .act x => .act (Act.zoom F x)
   | _, .op c => .op c
   | _, .bind x f => .bind (lift F x) (fun a => lift F (f a))
   | _, .loop k a => .loop (fun a => lift F (k a)) a
 
 /-- A workload over `ρ`, placed in the world `ρ × τ`: it sees only its own part. -/
 abbrev inWorld (τ : Type) {ρ α : Type} (x : Prog E ρ ε α) : Prog E (ρ × τ) ε α :=
-  lift ((Lens.fst ρ τ).lift ε) x
+  lift (Lens.fst ρ τ) x
 
 variable {ρ τ₁ τ₂ : Type}
 

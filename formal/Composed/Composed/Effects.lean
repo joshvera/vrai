@@ -27,8 +27,7 @@ proves:
   specification.
 * `wlp_specOf`: a handler-defined specification needs no proof and is exact.
 * `run_handle`: the runs of the handled program are exactly the runs of `RunL`, which logs every
-  operation with its result (`Event`, an error result included). A log is what a driver performs
-  and a trace records.
+  operation with its result (`Event`). A log is what a driver performs and a trace records.
 * `refines_specOf_iff`, `runL_mono`: a contract can be another handler; outcome inclusion
   (`Within`) is refinement, and carries to logs.
 * `runL_ok_covers`, `covers_iff_wpA`: coverage (`Covers`, the angelic obligation) transfers good
@@ -64,11 +63,17 @@ precondition for `c`, run from `s`, to end in `Q` or fail in `Er` (partial corre
 abbrev OpSpec (E : Type → Type) (σ ε : Type) : Type 1 :=
   (β : Type) → E β → (β → σ → Prop) → (ε → σ → Prop) → σ → Prop
 
-/-- One performed operation and its result, an error included. -/
-structure Event (E : Type → Type) (ε : Type) : Type 1 where
+/-- One performed operation and the result it returned. A failure is not an event: it ends the
+run (errors the model handles are results, in `β`). -/
+structure Event (E : Type → Type) : Type 1 where
   {β : Type}
   op : E β
-  res : Except ε β
+  res : β
+
+/-- What an outcome of the operation `c` logs: its result, or nothing if it failed. -/
+def Out.log {E : Type → Type} {σ ε α : Type} (c : E α) : Out σ ε α → List (Event E)
+  | .ok b _ => [⟨c, b⟩]
+  | .err _ _ => []
 
 /-- The result of an outcome, without its state. -/
 def Out.toExcept {σ ε α : Type} : Out σ ε α → Except ε α
@@ -223,26 +228,26 @@ theorem stuck_refines (sp : OpSpec E σ ε) (h : Handler E σ ε)
 /-! ## Logged runs -/
 
 /-- `RunL h x s tr o`: a run of `x` from `s` under `h` performs the operations `tr`, with their
-results, in order, and ends in `o`. A failing operation is logged with its error. -/
-inductive RunL (h : Handler E σ ε) : {α : Type} → Prog E σ ε α → σ → List (Event E ε) →
+results, in order, and ends in `o`. A failing operation ends the run and logs nothing. -/
+inductive RunL (h : Handler E σ ε) : {α : Type} → Prog E σ ε α → σ → List (Event E) →
     Out σ ε α → Prop where
   | act {α : Type} {x : Act σ ε α} {s : σ} {o : Out σ ε α} (hx : x.Run s o) :
       RunL h (.act x) s [] o
   | op {α : Type} {c : E α} {s : σ} {o : Out σ ε α} (hc : (h α c).Run s o) :
-      RunL h (.op c) s [⟨c, o.toExcept⟩] o
+      RunL h (.op c) s (o.log c) o
   | bindOk {α β : Type} {x : Prog E σ ε α} {f : α → Prog E σ ε β} {s s' : σ} {a : α}
-      {tr₁ tr₂ : List (Event E ε)} {o : Out σ ε β}
+      {tr₁ tr₂ : List (Event E)} {o : Out σ ε β}
       (hx : RunL h x s tr₁ (.ok a s')) (hf : RunL h (f a) s' tr₂ o) :
       RunL h (.bind x f) s (tr₁ ++ tr₂) o
   | bindErr {α β : Type} {x : Prog E σ ε α} {f : α → Prog E σ ε β} {s s' : σ} {e : ε}
-      {tr : List (Event E ε)} (hx : RunL h x s tr (.err e s')) :
+      {tr : List (Event E)} (hx : RunL h x s tr (.err e s')) :
       RunL h (.bind x f) s tr (.err e s')
-  | loop {α β : Type} {k : α → Prog E σ ε (α ⊕ β)} {a : α} {s : σ} {tr : List (Event E ε)}
+  | loop {α β : Type} {k : α → Prog E σ ε (α ⊕ β)} {a : α} {s : σ} {tr : List (Event E)}
       {o : Out σ ε β} (hl : RunL h (.bind (k a) (again k)) s tr o) :
       RunL h (.loop k a) s tr o
 
 theorem run_of_runL {h : Handler E σ ε} {α : Type} {x : Prog E σ ε α} {s : σ}
-    {tr : List (Event E ε)} {o : Out σ ε α} (hr : RunL h x s tr o) : (handle h x).Run s o := by
+    {tr : List (Event E)} {o : Out σ ε α} (hr : RunL h x s tr o) : (handle h x).Run s o := by
   induction hr with
   | act hx => exact hx
   | op hc => exact hc
@@ -347,7 +352,7 @@ def Covers (h₁ h₂ : Handler E σ ε) : Prop :=
 /-- **Coverage transfers good runs**, so the handled transition relation, enabledness and
 deadlock freedom. -/
 theorem runL_ok_covers {h₁ h₂ : Handler E σ ε} (hc : Covers h₁ h₂) {x : Prog E σ ε α} {s : σ}
-    {tr : List (Event E ε)} {o : Out σ ε α} (hr : RunL h₂ x s tr o) (hok : o.IsOk) :
+    {tr : List (Event E)} {o : Out σ ε α} (hr : RunL h₂ x s tr o) (hok : o.IsOk) :
     RunL h₁ x s tr o := by
   induction hr with
   | act hx => exact .act hx
@@ -423,7 +428,7 @@ def HSim (R : σ₁ → σ₂ → Prop) (h₁ : Handler E σ₁ ε) (h₂ : Hand
 
 /-- **Simulation carries good logged runs**, with the same log. -/
 theorem runL_sim {R : σ₁ → σ₂ → Prop} {h₁ : Handler E σ₁ ε} {h₂ : Handler E σ₂ ε}
-    (hh : HSim R h₁ h₂) {α : Type} {x₁ : Prog E σ₁ ε α} {s₁ : σ₁} {tr : List (Event E ε)}
+    (hh : HSim R h₁ h₂) {α : Type} {x₁ : Prog E σ₁ ε α} {s₁ : σ₁} {tr : List (Event E)}
     {o₁ : Out σ₁ ε α} (hr : RunL h₁ x₁ s₁ tr o₁) :
     o₁.IsOk → ∀ (x₂ : Prog E σ₂ ε α) (s₂ : σ₂), PSim R x₁ x₂ → R s₁ s₂ →
       ∃ o₂, RunL h₂ x₂ s₂ tr o₂ ∧ ORel R o₁ o₂ := by
@@ -484,7 +489,7 @@ theorem hsim_of_within {h₁ h₂ : Handler E σ ε} (hw : Within h₁ h₂) : H
 
 /-- A handler within another only produces good logs the other explains: `runL_sim` at `Eq`. -/
 theorem runL_mono {h₁ h₂ : Handler E σ ε} (hw : Within h₁ h₂) {x : Prog E σ ε α} {s : σ}
-    {tr : List (Event E ε)} {o : Out σ ε α} (hr : RunL h₁ x s tr o) (hok : o.IsOk) :
+    {tr : List (Event E)} {o : Out σ ε α} (hr : RunL h₁ x s tr o) (hok : o.IsOk) :
     RunL h₂ x s tr o := by
   obtain ⟨o₂, ho₂, he, hs⟩ := runL_sim (hsim_of_within hw) hr hok x s (psim_refl x) rfl
   have : o = o₂ := by cases o <;> cases o₂ <;> cases he <;> cases hs <;> rfl
@@ -505,7 +510,7 @@ theorem hsim_inv {h₁ h₂ : Handler E σ ε} {I : σ → Prop}
 /-- One logged line: action `l` of the family `acts` ran from `s`, performed `tr`, and ended well
 in `s'` (an RFD0008 line: the action, its operations, the state after). -/
 def LStep {Lab : Type} (h : Handler E σ ε) (acts : Lab → Prog E σ ε α) (s : σ)
-    (line : Lab × List (Event E ε)) (s' : σ) : Prop :=
+    (line : Lab × List (Event E)) (s' : σ) : Prop :=
   ∃ a, RunL h (acts line.1) s line.2 (.ok a s')
 
 /-- A behaviour of steps of `r`, one line per step. -/
@@ -540,7 +545,7 @@ theorem steps_iff {Lab : Type} (h : Handler E σ ε) (acts : Lab → Prog E σ �
       exact ⟨(l, tr) :: lines, Steps.step ⟨a, htr⟩ hs⟩
 
 theorem steps_mono {Lab : Type} {h₁ h₂ : Handler E σ ε} (hw : Within h₁ h₂)
-    (acts : Lab → Prog E σ ε α) {s s' : σ} {lines : List (Lab × List (Event E ε))}
+    (acts : Lab → Prog E σ ε α) {s s' : σ} {lines : List (Lab × List (Event E))}
     (hs : Steps (LStep h₁ acts) s lines s') : Steps (LStep h₂ acts) s lines s' := by
   induction hs with
   | refl s => exact Steps.refl s

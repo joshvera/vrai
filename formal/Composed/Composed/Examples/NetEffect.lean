@@ -153,19 +153,19 @@ theorem pass_inv (i : Nat) (w : World) (hw : Inv w) :
     Prog.wlp spec (inWorld (List Nat) (pass i)) (fun _ => Inv) (fun _ _ => False) w := by
   obtain ⟨⟨tok⟩, n⟩ := w
   obtain ⟨ht, hn⟩ := hw
-  simp only [pass, Prog.lift, Act.liftAct_lens]
+  simp only [pass, Prog.lift]
   simp only [Prog.wlp, Act.wlp_zoom, Act.wlp_get, Act.wlp_assume, Act.wlp_set]
   simp only [Lens.fst]
   intro htok
   refine ⟨_, _, ?_, fun _ _ h => h, fun _ _ h => h⟩
   simp only [spec, OpSpec.at, contract, Lens.snd]
   refine ⟨?_, fun _ => ?_⟩
-  · simp only [Prog.lift, Prog.wlp, Act.liftAct_lens, Act.wlp_zoom, Act.wlp_pure, Inv]
+  · simp only [Prog.lift, Prog.wlp, Act.wlp_zoom, Act.wlp_pure, Inv]
     refine ⟨fun t ht => (nomatch ht), fun d hd => ?_⟩
     rcases List.mem_append.1 hd with hd | hd
     · exact hn d hd
     · simp only [List.mem_singleton] at hd; omega
-  · simp only [Prog.lift, Prog.wlp, Act.liftAct_lens, Act.wlp_zoom, Act.wlp_set]
+  · simp only [Prog.lift, Prog.wlp, Act.wlp_zoom, Act.wlp_set]
     simp only [Inv]
     refine ⟨fun t h' => ?_, hn⟩
     cases h'
@@ -179,7 +179,6 @@ theorem deliver_inv (w : World) (hw : Inv w) :
   refine ⟨_, _, ?_, fun _ _ h => h, fun _ _ h => h⟩
   simp only [spec, OpSpec.at, contract, Lens.snd]
   intro d hd
-  simp only [Act.liftAct_lens]
   simp only [Act.wlp_zoom, Act.wlp_set]
   simp only [Lens.fst, Inv]
   refine ⟨fun t ht => ?_, fun d' hd' => hn d' (List.mem_of_mem_erase hd')⟩
@@ -193,9 +192,9 @@ theorem drain_inv (w : World) (hw : Inv w) :
   refine ⟨_, _, ?_, fun _ _ h => h, fun _ _ h => h⟩
   simp only [spec, OpSpec.at, contract, Lens.snd]
   split
-  · simp only [Prog.lift, Prog.wlp, Act.liftAct_lens, Act.wlp_zoom, Act.wlp_pure, Act.sumPost]
+  · simp only [Prog.lift, Prog.wlp, Act.wlp_zoom, Act.wlp_pure, Act.sumPost]
     exact deliver_inv _ hI
-  · simp only [Prog.lift, Act.liftAct_lens]
+  · simp only [Prog.lift]
     simp only [Prog.wlp, Act.wlp_zoom, Act.wlp_pure, Act.sumPost]
     simpa [Lens.fst] using hI
 
@@ -258,23 +257,17 @@ inductive Wire where
   | got (d : Nat)
   | pending (b : Bool)
   | dropped (d : Nat)
-  | sendFailed (d : Nat)
-  | recvFailed
-  | pendingFailed
   deriving DecidableEq
 
-def wireM : Matcher Net Unit Wire where
+def wireM : Matcher Net Wire where
   enc := fun
-    | ⟨.send d, .ok (.ok ())⟩ => .sent d
-    | ⟨.send d, .ok (.error .dropped)⟩ => .dropped d
-    | ⟨.recv, .ok d⟩ => .got d
-    | ⟨.pending, .ok b⟩ => .pending b
-    | ⟨.send d, .error ()⟩ => .sendFailed d
-    | ⟨.recv, .error ()⟩ => .recvFailed
-    | ⟨.pending, .error ()⟩ => .pendingFailed
+    | ⟨.send d, .ok ()⟩ => .sent d
+    | ⟨.send d, .error .dropped⟩ => .dropped d
+    | ⟨.recv, d⟩ => .got d
+    | ⟨.pending, b⟩ => .pending b
   enc_inj := by
     rintro ⟨c, x⟩ ⟨c', x'⟩ he
-    cases c <;> cases c' <;> rcases x with _ | (⟨⟩ | ⟨⟩) <;> rcases x' with _ | (⟨⟩ | ⟨⟩) <;>
+    cases c <;> cases c' <;> rcases x with ⟨⟨⟩⟩ | ⟨⟨⟩⟩ <;> rcases x' with ⟨⟨⟩⟩ | ⟨⟨⟩⟩ <;>
       simp_all
 
 /-- The labelled actions: pass from node `i`, or deliver. -/
@@ -387,13 +380,7 @@ example : verdict 0 (Handler.at net bag) wireM wacts view [(⟨some 0⟩, [])]
     [⟨.pass 0, [.dropped 1], none⟩] = some [] := by
   decide +kernel
 
-/-- A failure, logged or not, is not a good end: a line must end in the model's ordinary
-results. -/
-example : verdict 0 (Handler.at net bag) wireM wacts view [(⟨some 0⟩, [])]
-    [⟨.pass 0, [.sendFailed 1], none⟩] = some [] := by
-  decide +kernel
-
-/-- A model failure that no operation logs is not a good end. -/
+/-- A model failure is never a line: a line must end in the model's ordinary results. -/
 def boom : Prog Net St Unit Unit :=
   .bind (.act (Act.set ⟨none⟩)) fun _ => .act (Act.fail ())
 

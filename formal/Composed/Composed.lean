@@ -108,8 +108,7 @@ in the package fails the build through its warning.
 #print axioms Composed.Prog.refines_specOf_iff
 #print axioms Composed.Prog.runL_ok_covers
 #print axioms Composed.Prog.steps_iff
-#print axioms Composed.Act.run_liftAct
-#print axioms Composed.Act.listed_liftAct
+#print axioms Composed.Act.listed_zoom
 #print axioms Composed.Act.run_zoom
 #print axioms Composed.Handler.within_at
 #print axioms Composed.Handler.covers_at
@@ -140,3 +139,7 @@ in the package fails the build through its warning.
 #print axioms Composed.Prog.wStep_lStep
 #print axioms Composed.Prog.steps_reach
 #print axioms Composed.Examples.NetEffect.lossy_refines
+#print axioms Composed.Prog.driver_accepted
+#print axioms Composed.Prog.hsim_fst
+#print axioms Composed.Handler.hsim_pair
+#print axioms Composed.Examples.NetEffect.flakyFifo_driver
