@@ -2,6 +2,7 @@ import Composed.Act
 import Composed.System
 import Composed.Lentil
 import Composed.TypedTLA
+import Composed.Velvet
 import Composed.Examples.Net
 
 /-!

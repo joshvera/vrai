@@ -665,8 +665,7 @@ theorem enum_complete : ∀ {α : Type} (x : Act σ ε α) (n : Nat) (s : σ),
     intro n s _ o hr
     have ho := run_fail.1 hr
     subst ho
-    have h : Out.err e s ∈ [(Out.err e s : Out σ ε _)] := List.mem_singleton.2 rfl
-    exact h
+    exact List.mem_singleton.2 rfl
   | pick d k ih =>
     intro n s hfl o hr
     cases d with
