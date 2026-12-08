@@ -141,7 +141,7 @@ theorem runL_cut_loop {α β : Type} {k : α → Prog E σ ε (α ⊕ β)} {a : 
     (hr : RunL h (cutP stop (.bind (k a) (again k))) s tr o) :
     RunL h (cutP stop (.loop k a)) s tr o := by
   refine RunL.loop ?_
-  rcases runL_bind_iff.1 hr with ⟨r, s', tr₁, tr₂, rfl, hx, hf⟩ | ⟨e, s', rfl, hx⟩
+  rcases runL_bind_iff.1 hr with ⟨r, s', tr₁, tr₂, hx, hf, rfl⟩ | ⟨e, s', hx, rfl⟩
   · cases r with
     | none =>
       obtain ⟨rfl, rfl⟩ := runL_ret_iff.1 hf
@@ -150,7 +150,7 @@ theorem runL_cut_loop {α β : Type} {k : α → Prog E σ ε (α ⊕ β)} {a : 
       cases r with
       | inl a' => exact .bindOk (runL_then_ret hx rfl) hf
       | inr b =>
-        rcases runL_bind_iff.1 hf with ⟨b', s'', tr₃, tr₄, rfl, h₃, h₄⟩ | ⟨e, s'', rfl, h₃⟩
+        rcases runL_bind_iff.1 hf with ⟨b', s'', tr₃, tr₄, h₃, h₄, rfl⟩ | ⟨e, s'', h₃, rfl⟩
         · obtain ⟨rfl, he⟩ := runL_ret_iff.1 h₃
           cases he
           obtain ⟨rfl, rfl⟩ := runL_ret_iff.1 h₄
@@ -183,7 +183,7 @@ theorem runL_stopP {x : Prog E σ ε α} {s s' : σ} {tr : List (Event E)} {u : 
   unfold stopP
   rw [runL_bind_iff]
   constructor
-  · rintro (⟨r, s₁, tr₁, tr₂, rfl, hx, hf⟩ | ⟨e, s₁, he, -⟩)
+  · rintro (⟨r, s₁, tr₁, tr₂, hx, hf, rfl⟩ | ⟨e, s₁, -, he⟩)
     · obtain ⟨rfl, hrun⟩ := runL_act_iff.1 hf
       obtain ⟨hn, he⟩ := Act.run_assume.1 hrun
       cases he
@@ -192,8 +192,7 @@ theorem runL_stopP {x : Prog E σ ε α} {s s' : σ} {tr : List (Event E)} {u : 
       | none => rw [List.append_nil]; exact hx
     · cases he
   · intro hx
-    exact Or.inl ⟨none, s', tr, [], (List.append_nil _).symm, hx,
-      .act (Act.run_assume.2 ⟨rfl, rfl⟩)⟩
+    exact Or.inl ⟨none, s', tr, [], hx, .act (Act.run_assume.2 ⟨rfl, rfl⟩), (List.append_nil _).symm⟩
 
 end Cut
 
@@ -1456,7 +1455,7 @@ theorem runL_cut_trail {stop : (β : Type) → E β → Bool} {g : Act σ ε Uni
       RunL h (cutP stop x) s tr (.ok none t) := by
   constructor
   · intro hr
-    rcases runL_bind_iff.1 hr with ⟨r, s₁, tr₁, tr₂, rfl, hx, hf⟩ | ⟨e, s₁, he, -⟩
+    rcases runL_bind_iff.1 hr with ⟨r, s₁, tr₁, tr₂, hx, hf, rfl⟩ | ⟨e, s₁, -, he⟩
     · cases r with
       | none =>
         obtain ⟨rfl, he⟩ := runL_ret_iff.1 hf
@@ -1465,11 +1464,11 @@ theorem runL_cut_trail {stop : (β : Type) → E β → Bool} {g : Act σ ε Uni
         exact hx
       | some a =>
         exfalso
-        rcases runL_bind_iff.1 hf with ⟨r₂, s₂, tr₃, tr₄, -, h₃, h₄⟩ | ⟨e, s₂, he, -⟩
-        · rcases runL_bind_iff.1 h₃ with ⟨u, s₃, tr₅, tr₆, -, -, h₆⟩ | ⟨e, s₃, he, -⟩
+        rcases runL_bind_iff.1 hf with ⟨r₂, s₂, tr₃, tr₄, h₃, h₄, -⟩ | ⟨e, s₂, -, he⟩
+        · rcases runL_bind_iff.1 h₃ with ⟨u, s₃, tr₅, tr₆, -, h₆, -⟩ | ⟨e, s₃, -, he⟩
           · obtain ⟨-, he⟩ := runL_ret_iff.1 h₆
             cases he
-            rcases runL_bind_iff.1 h₄ with ⟨r₃, s₄, tr₇, tr₈, -, -, h₈⟩ | ⟨e, s₄, he, -⟩
+            rcases runL_bind_iff.1 h₄ with ⟨r₃, s₄, tr₇, tr₈, -, h₈, -⟩ | ⟨e, s₄, -, he⟩
             · obtain ⟨-, he⟩ := runL_ret_iff.1 h₈
               cases he
             · cases he

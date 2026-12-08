@@ -72,6 +72,8 @@ asks with `pending` instead.
   (`keyed_dedup`, `keyed_closure_pairwise`) and the unbounded verdict answers where hidden steps
   do not terminate
   (`keyed_ring_saturates`, `keyed_ring_driver`).
+* The commit rule excludes `no_line` and names `stranded` as the only other ending:
+  `EffectCommit.lean` (`committed_extends`, `driver_commit`) and `Examples/NetCommit.lean`.
 * `wire_log` replays a three-line log under `bag`.
 * Errors are results: `send` returns `Except NetErr Unit`, and the workload handles a dropped
   send by keeping the token. A lossy network (`lossy`) refines the same contract, so the same

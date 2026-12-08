@@ -5,6 +5,14 @@ import Composed.Stutter
 import Composed.TypedTLA
 import Composed.Velvet
 import Composed.Veil
+import Composed.Same
+import Composed.EvalFuel
+import Composed.Finite
+import Composed.DecideGraph
+import Composed.DecideSearch
+import Composed.Decide
+import Composed.DecideVelvet
+import Composed.DecideScale
 import Composed.LentilTLA
 import Composed.LeslieBridge
 import Composed.Examples.Net
@@ -15,7 +23,19 @@ import Composed.EffectKeyed
 import Composed.EffectHidden
 import Composed.EffectAbort
 import Composed.Examples.NetEffect
+import Composed.EffectCommit
+import Composed.Examples.NetCommit
+import Composed.EffectFrame
+import Composed.EffectSource
+import Composed.Examples.NetSource
+import Composed.EffectSourcePrefix
+import Composed.EffectSourceCommit
+import Composed.Examples.NetTerms
 import Composed.Examples.LeslieSim
+import Composed.Lawful
+import Composed.Examples.LawfulCounter
+import Composed.SemWP
+import Composed.Examples.LawfulCounterWP
 
 /-!
 # Composed semantics for Spock (F0013)
@@ -330,6 +350,22 @@ in the package fails the build through its warning.
 #print axioms Composed.Examples.NetEffect.keyed_dedup
 #print axioms Composed.Examples.NetEffect.keyed_ring_saturates
 #print axioms Composed.Examples.NetEffect.keyed_ring_driver
+#print axioms Composed.Act.NoGuard.run
+#print axioms Composed.Prog.prefix_of_runL
+#print axioms Composed.Prog.opsLive_of_oneOp
+#print axioms Composed.Prog.pending_loop
+#print axioms Composed.Prog.committed_completes
+#print axioms Composed.Prog.committed_extends
+#print axioms Composed.Prog.committed_line
+#print axioms Composed.Prog.committed_wline
+#print axioms Composed.Examples.NetEffect.wacts_extend
+#print axioms Composed.Examples.NetEffect.drain_extends
+#print axioms Composed.Examples.NetEffect.recv2_not_opsLive
+#print axioms Composed.Examples.NetEffect.recv2_no_extension
+#print axioms Composed.Examples.NetEffect.sendGuard_not_committed
+#print axioms Composed.Examples.NetEffect.sendGuard_no_run
+#print axioms Composed.Examples.NetEffect.sendSpin_not_halts
+#print axioms Composed.Examples.NetEffect.sendFail_not_safe
 #print axioms Composed.spec_iff_safety_stutter
 #print axioms Composed.spec_iff_safety
 #print axioms Composed.wf_iff_leslie
@@ -345,3 +381,205 @@ in the package fails the build through its warning.
 #print axioms Composed.stutterExpands_formula
 #print axioms Composed.spec_wf_simulation
 #print axioms Composed.tickerSelf_spec_wf
+#print axioms Composed.Act.Equiv.pick
+#print axioms Composed.Act.eval_stable
+#print axioms Composed.Act.eval_halts
+#print axioms Composed.Act.halts_iff_eval
+#print axioms Composed.Act.run_iff_exists_eval
+#print axioms Composed.Act.diverges_iff_eval
+#print axioms Composed.Act.wpD_iff_eval
+#print axioms Composed.Act.wp_iff_exists_eval
+#print axioms Composed.Act.wlp_iff_forall_eval
+#print axioms Composed.Act.wpA_iff_eval
+#print axioms Composed.Act.toTransition_iff_eval
+#print axioms Composed.Act.eval_noLoop
+#print axioms Composed.Enum.mem_witnesses
+#print axioms Composed.Enum.mem_pis
+#print axioms Composed.Dom.mem_ofPred
+#print axioms Composed.Act.same_pick_ofPred
+#print axioms Composed.Act.decWpD
+#print axioms Composed.Velvet.same_ofVelvetL
+#print axioms Composed.Velvet.listed_ofVelvetL
+#print axioms Composed.Velvet.run_ofVelvet_iff_eval
+#print axioms Composed.Velvet.halts_ofVelvet_iff_eval
+#print axioms Composed.Velvet.wp_ofVelvet_iff_eval
+#print axioms Composed.Velvet.wp_eval_sound
+#print axioms Composed.Velvet.wp_false_eval
+#print axioms Composed.Velvet.wp_iff_eval
+#print axioms Composed.Velvet.wp_iff_eval_loopFree
+#print axioms Composed.Velvet.wp_true_iff_eval
+#print axioms Composed.Velvet.decWp
+#print axioms Composed.Velvet.wp_pickNotOne
+#print axioms Composed.Velvet.not_wp_pickNotOne
+#print axioms Composed.Velvet.wp_pickBelow
+#print axioms Composed.Velvet.eval_tosses
+#print axioms Composed.Velvet.halts_tosses
+#print axioms Composed.Velvet.wp_tosses
+#print axioms Composed.Velvet.eval_coin_gives_up
+#print axioms Composed.Velvet.diverges_coin
+#print axioms Composed.Velvet.not_wp_false_coin
+#print axioms Composed.Velvet.not_wp_true_coin
+#print axioms Composed.Velvet.no_listing_pickThenCount
+#print axioms Composed.Velvet.eval_pickThenCount
+#print axioms Composed.Veil.same_ofVeilL
+#print axioms Composed.Veil.listed_ofVeilL
+#print axioms Composed.Veil.eval_fuel
+#print axioms Composed.Veil.halts_iff_eval
+#print axioms Composed.Veil.run_iff_eval
+#print axioms Composed.Veil.run_ofVeil_iff_eval
+#print axioms Composed.Veil.halts_ofVeil_iff_eval
+#print axioms Composed.Veil.wpD_ofVeil_iff_eval
+#print axioms Composed.Veil.wpD_iff_eval
+#print axioms Composed.Veil.wpAng_iff_eval
+#print axioms Composed.Veil.toTransition_iff_eval
+#print axioms Composed.Veil.decWpD
+#print axioms Composed.Veil.decWpAng
+#print axioms Composed.Veil.decToTransition
+#print axioms Composed.Veil.toTransition_flip
+#print axioms Composed.Veil.toTransition_pickFun
+#print axioms Composed.Veil.wpD_pickFun
+#print axioms Composed.Act.Equiv.bind
+#print axioms Composed.Act.Equiv.loop
+#print axioms Composed.Act.Equiv.pure_bind
+#print axioms Composed.Act.Equiv.bind_pure
+#print axioms Composed.Act.Equiv.bind_assoc
+#print axioms Composed.Act.Equiv.loop_unfold
+#print axioms Composed.Act.Equiv.of_readings
+#print axioms Composed.Act.Equiv.wpD_iff
+#print axioms Composed.Sem.mk_bind
+#print axioms Composed.Sem.mk_loop
+#print axioms Composed.Sem.instLawfulMonad
+#print axioms Composed.Sem.loop_unfold
+#print axioms Composed.Sem.ext_readings
+#print axioms Composed.Sem.wpD_bind
+#print axioms Composed.Sem.wpD_and
+#print axioms Composed.Sem.wlp_loop_inv
+#print axioms Composed.Sem.wpD_loop_var
+#print axioms Composed.Sem.diverge_ne_pure
+#print axioms Composed.Sem.instWPMonad
+#print axioms Composed.Sem.wp_apply_mk
+#print axioms Composed.Sem.triple_iff
+#print axioms Composed.Examples.LawfulCounter.tick_spec
+#print axioms Composed.Examples.LawfulCounter.tick_wp
+#print axioms Composed.Sem.instStdWPMonad
+#print axioms Composed.Sem.stdWP_wp_iff
+#print axioms Composed.Sem.stdWP_wp_bind_eq
+#print axioms Composed.Examples.LawfulCounter.tick_spec_stdWP
+#print axioms Composed.Examples.LawfulCounter.tick_wp_stdWP
+#print axioms Composed.Act.equiv_iff_wpD
+#print axioms Composed.Sem.ext_wpD
+#print axioms Composed.Sem.wp_not_injective
+#print axioms Composed.Partial.instWPMonad
+#print axioms Composed.Partial.wp_apply
+#print axioms Composed.Prog.loopRun_of_runL
+#print axioms Composed.Prog.framed_inWorld
+#print axioms Composed.Prog.frame_runL
+#print axioms Composed.Source.world_of_seval
+#print axioms Composed.Source.seval_of_world
+#print axioms Composed.Source.adequacy
+#print axioms Composed.Source.adequacy_ok
+#print axioms Composed.Source.adequacy_err
+#print axioms Composed.Source.frame
+#print axioms Composed.Source.frame_nil
+#print axioms Composed.Source.representation_independence
+#print axioms Composed.Source.obs_irrelevant
+#print axioms Composed.Source.source_sound
+#print axioms Composed.Examples.NetSource.drainS_wt
+#print axioms Composed.Examples.NetSource.drainS_driver
+#print axioms Composed.Examples.NetSource.peek_ill_typed
+#print axioms Composed.Examples.NetSource.peek_breaks
+#print axioms Composed.Examples.NetSource.restore_ill_typed
+#print axioms Composed.Examples.NetSource.restore_run
+#print axioms Composed.Examples.NetSource.send_replay
+#print axioms Composed.Examples.NetSource.restore_no_world_run
+#print axioms Composed.Examples.NetSource.restore_not_adequate
+#print axioms Composed.Examples.NetSource.restore_not_framed
+#print axioms Composed.Examples.NetSource.forge_ill_typed
+#print axioms Composed.Examples.NetSource.forge_run
+#print axioms Composed.Examples.NetSource.forge_breaks
+#print axioms Composed.Prog.PrefixL.resume
+#print axioms Composed.Prog.loopPrefix_of_prefixL
+#print axioms Composed.Prog.oneOp_extends
+#print axioms Composed.Prog.opsLive_of_total
+#print axioms Composed.Prog.total_at
+#print axioms Composed.Prog.driver_commit
+#print axioms Composed.Prog.driver_commit_line
+#print axioms Composed.Prog.driver_commit_verdict
+#print axioms Composed.Prog.ab_prefix
+#print axioms Composed.Prog.ab_stranded
+#print axioms Composed.Prog.ab_conclusion
+#print axioms Composed.Prog.ab_not_opsLive
+#print axioms Composed.Examples.NetEffect.totalFifo_total
+#print axioms Composed.Examples.NetEffect.totalFifo_hsim
+#print axioms Composed.Examples.NetEffect.wacts_driver_commit
+#print axioms Composed.Examples.NetEffect.sendGuard_driver
+#print axioms Composed.Act.halts_zoom
+#print axioms Composed.Source.SVia.seval
+#print axioms Composed.Source.SVia.sprefix
+#print axioms Composed.Source.world_of_sprefix
+#print axioms Composed.Source.sprefix_of_world
+#print axioms Composed.Source.sprefix_iff
+#print axioms Composed.Source.halts_of_shalts
+#print axioms Composed.Source.shalts_of_noLoop
+#print axioms Composed.Source.committed_trans
+#print axioms Composed.Source.oneOp_trans
+#print axioms Composed.Source.source_completes
+#print axioms Composed.Source.source_commit
+#print axioms Composed.Source.source_commit_oneOp
+#print axioms Composed.Source.discipline
+#print axioms Composed.Examples.NetSource.passS_wt
+#print axioms Composed.Examples.NetSource.passS_committed
+#print axioms Composed.Examples.NetSource.deliverS_wt
+#print axioms Composed.Examples.NetSource.deliverS_committed
+#print axioms Composed.Examples.NetSource.deliverS_deliver
+#print axioms Composed.Examples.NetSource.deliverS_extends
+#print axioms Composed.Examples.NetSource.deliverS_discipline
+#print axioms Composed.Examples.NetSource.deliverGuardS_wt
+#print axioms Composed.Examples.NetSource.deliverGuardS_not_committed
+#print axioms Composed.Examples.NetSource.deliverGuard_not_committed
+#print axioms Composed.Examples.NetSource.deliverGuardS_stranded
+#print axioms Composed.Examples.NetSource.deliverTotalS_wt
+#print axioms Composed.Examples.NetSource.deliverTotalS_committed
+#print axioms Composed.Examples.NetSource.deliverTotalS_covers
+#print axioms Composed.Examples.NetSource.journal_hsim
+#print axioms Composed.Examples.NetSource.deliverLogS_wt
+#print axioms Composed.Examples.NetSource.deliverLogS_driver
+#print axioms Composed.Prog.total_sum
+#print axioms Composed.Examples.NetSource.deliverLogS_discipline
+#print axioms Composed.Act.diverges_of_cycle
+#print axioms Composed.Act.run_loop_iff_reach
+#print axioms Composed.Act.diverges_loop_iff_lasso
+#print axioms Composed.Act.evalGraph_exact
+#print axioms Composed.Act.evalF_exact
+#print axioms Composed.Act.run_iff_evalF
+#print axioms Composed.Act.halts_iff_evalF
+#print axioms Composed.Act.diverges_iff_evalF
+#print axioms Composed.Act.evalFin_eq_none
+#print axioms Composed.Act.evalFin_eq_some
+#print axioms Composed.Act.isSome_evalFin
+#print axioms Composed.Act.wp_iff_evalFin
+#print axioms Composed.Act.Exact.congr
+#print axioms Composed.Act.Exact.decHalts
+#print axioms Composed.Act.Exact.decDiverges
+#print axioms Composed.Act.Exact.decWlp
+#print axioms Composed.Act.Exact.decWpD
+#print axioms Composed.Act.Exact.decWpA
+#print axioms Composed.Act.Exact.decToTransition
+#print axioms Composed.Act.Bound.closed
+#print axioms Composed.Velvet.Listing.FinLoops.exact
+#print axioms Composed.Velvet.Listing.FinLoops.decWp
+#print axioms Composed.Velvet.halts_ofVelvet_iff_evalF
+#print axioms Composed.Velvet.run_ofVelvet_iff_evalF
+#print axioms Composed.Velvet.diverges_ofVelvet_iff_evalFin
+#print axioms Composed.Velvet.wp_ofVelvet_iff_evalFin
+#print axioms Composed.Velvet.halts_tossesF
+#print axioms Composed.Velvet.diverges_coinF
+#print axioms Composed.Velvet.halts_nested
+#print axioms Composed.Velvet.wp_nested
+#print axioms Composed.Velvet.wp_false_incomplete_fin
+#print axioms Composed.Velvet.halts_walk16
+#print axioms Composed.Velvet.halts_walk49
+#print axioms Composed.Velvet.diverges_round17
+#print axioms Composed.Velvet.diverges_round199
+#print axioms Composed.Velvet.halts_tosses_decided
+#print axioms Composed.Velvet.wp_tosses_decided

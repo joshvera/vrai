@@ -1,4 +1,5 @@
 import Composed.EffectReplay
+import Composed.EffectFrame
 import TypedTLA.Trace
 
 /-!
@@ -444,14 +445,7 @@ section RunLemmas
 
 variable {h : Handler E σ ε}
 
-theorem runL_act_iff {α : Type} {x : Act σ ε α} {s : σ} {tr : List (Event E)} {o : Out σ ε α} :
-    RunL h (.act x) s tr o ↔ tr = [] ∧ x.Run s o := by
-  constructor
-  · intro hr
-    cases hr with
-    | act hx => exact ⟨rfl, hx⟩
-  · rintro ⟨rfl, hx⟩
-    exact .act hx
+-- `runL_act_iff` lives in `EffectFrame`.
 
 theorem runL_ret {α : Type} {a : α} {s : σ} : RunL h (.act (Act.pure a)) s [] (.ok a s) :=
   .act (Act.run_pure.2 rfl)
@@ -459,20 +453,6 @@ theorem runL_ret {α : Type} {a : α} {s : σ} : RunL h (.act (Act.pure a)) s []
 theorem runL_ret_iff {α : Type} {a : α} {s : σ} {tr : List (Event E)} {o : Out σ ε α} :
     RunL h (.act (Act.pure a)) s tr o ↔ tr = [] ∧ o = .ok a s := by
   rw [runL_act_iff, Act.run_pure]
-
-theorem runL_bind_iff {α β : Type} {x : Prog E σ ε α} {f : α → Prog E σ ε β} {s : σ}
-    {tr : List (Event E)} {o : Out σ ε β} :
-    RunL h (.bind x f) s tr o ↔
-      (∃ a s' tr₁ tr₂, tr = tr₁ ++ tr₂ ∧ RunL h x s tr₁ (.ok a s') ∧ RunL h (f a) s' tr₂ o) ∨
-      (∃ e s', o = .err e s' ∧ RunL h x s tr (.err e s')) := by
-  constructor
-  · intro hr
-    cases hr with
-    | bindOk hx hf => exact Or.inl ⟨_, _, _, _, rfl, hx, hf⟩
-    | bindErr hx => exact Or.inr ⟨_, _, rfl, hx⟩
-  · rintro (⟨a, s', tr₁, tr₂, rfl, hx, hf⟩ | ⟨e, s', rfl, hx⟩)
-    · exact .bindOk hx hf
-    · exact .bindErr hx
 
 /-- A run that ends well, then a return. -/
 theorem runL_then_ret {α β : Type} {x : Prog E σ ε α} {f : α → Prog E σ ε β} {s s' : σ}
@@ -488,14 +468,14 @@ theorem runL_then_ret_iff {α β : Type} {x : Prog E σ ε α} {g : α → β} {
       ∃ a, g a = b ∧ RunL h x s tr (.ok a s') := by
   rw [runL_bind_iff]
   constructor
-  · rintro (⟨a, s₁, tr₁, tr₂, rfl, hx, hf⟩ | ⟨e, s₁, he, -⟩)
+  · rintro (⟨a, s₁, tr₁, tr₂, hx, hf, rfl⟩ | ⟨e, s₁, -, he⟩)
     · obtain ⟨rfl, he⟩ := runL_ret_iff.1 hf
       cases he
       rw [List.append_nil]
       exact ⟨a, rfl, hx⟩
     · cases he
   · rintro ⟨a, rfl, hx⟩
-    exact Or.inl ⟨a, s', tr, [], (List.append_nil _).symm, hx, runL_ret⟩
+    exact Or.inl ⟨a, s', tr, [], hx, runL_ret, (List.append_nil _).symm⟩
 
 end RunLemmas
 
@@ -693,8 +673,8 @@ theorem runL_trail_of {a : α} {t : σ} (hx : RunL h x s tr (.ok a t))
 
 theorem runL_trail_sound (hg : GapSound g G) {a : α}
     (hr : RunL h (trail g x) s tr (.ok a s')) : ∃ t, RunL h x s tr (.ok a t) ∧ G t s' := by
-  rcases runL_bind_iff.1 hr with ⟨a₀, s₁, tr₁, tr₂, rfl, hx, hf⟩ | ⟨e, s₁, he, -⟩
-  · rcases runL_bind_iff.1 hf with ⟨u, s₂, tr₃, tr₄, rfl, h₃, h₄⟩ | ⟨e, s₂, he, -⟩
+  rcases runL_bind_iff.1 hr with ⟨a₀, s₁, tr₁, tr₂, hx, hf, rfl⟩ | ⟨e, s₁, -, he⟩
+  · rcases runL_bind_iff.1 hf with ⟨u, s₂, tr₃, tr₄, h₃, h₄, rfl⟩ | ⟨e, s₂, -, he⟩
     · obtain ⟨rfl, hrun⟩ := runL_act_iff.1 h₃
       obtain ⟨rfl, hret⟩ := runL_ret_iff.1 h₄
       cases hret
@@ -715,8 +695,8 @@ theorem runL_trail_err (hg : GapSound g G) {e : ε} :
     RunL h (trail g x) s tr (.err e s') ↔ RunL h x s tr (.err e s') := by
   constructor
   · intro hr
-    rcases runL_bind_iff.1 hr with ⟨a₀, s₁, tr₁, tr₂, rfl, hx, hf⟩ | ⟨e', s₁, he, hx⟩
-    · rcases runL_bind_iff.1 hf with ⟨u, s₂, tr₃, tr₄, rfl, h₃, h₄⟩ | ⟨e', s₂, he, h₃⟩
+    rcases runL_bind_iff.1 hr with ⟨a₀, s₁, tr₁, tr₂, hx, hf, rfl⟩ | ⟨e', s₁, hx, he⟩
+    · rcases runL_bind_iff.1 hf with ⟨u, s₂, tr₃, tr₄, h₃, h₄, rfl⟩ | ⟨e', s₂, h₃, he⟩
       · obtain ⟨-, hret⟩ := runL_ret_iff.1 h₄
         cases hret
       · obtain ⟨-, hrun⟩ := runL_act_iff.1 h₃
