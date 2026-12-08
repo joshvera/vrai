@@ -1,4 +1,5 @@
 import Composed.EffectSubst
+import Composed.EffectReplay
 
 /-!
 # Each semantic decision for effects is forced
@@ -16,15 +17,19 @@ The paper's three decisions, each backed by a counterexample to the alternative.
    * fail and diverge: equal under total correctness with errors forbidden (`wp Q ⊥`, Velvet's
      `E = ⊥`); one has a reachable error and the other halts on no run (`fail_diverge_forced`).
    A semantics with one slot for "does not return" merges at least one pair.
-2. **Handlers are step-layer programs with every outcome.** An executable handler, one outcome
-   per state (`Act.det g`, the shape of an interpreter into a deterministic monad), misses a
-   transition of a model whose contract chooses, whatever `g` is (`exec_misses`). A handler read
-   as a relation on good outcomes cannot see errors: two handlers with the same good outcomes
-   (`Covers` both ways) differ on `Errs` (`relation_loses_errors`).
-3. **The temporal layer stays over states.** Binding a handler and inlining it give the same
-   step-layer program, so the same `Spec` (`EModel.bound_inlineAt`), yet the operations logged
-   differ (`events_not_invariant`). A temporal operator over operation events would tell apart
-   two models that conservativity identifies.
+   Separating them is forced, not just possible: a blocked branch is the unit of choice and a
+   divergent one is not (`block_unit_of_choice`). Handler substitution is silent on failures
+   unless failures simulate too (`failing_driver_simulates`, `EModel.errFree_subst`).
+2. **Handlers are step-layer programs with every outcome.** Contracts choose from predicates
+   (`Dom.pred`): no finitely branching interpreter has every outcome (`list_misses`), and a
+   deterministic one misses even a coin (`det_misses`). A handler read as a relation on good
+   outcomes cannot see errors: two handlers with the same good outcomes (`Covers` both ways)
+   differ on `Errs` (`relation_loses_errors`).
+3. **The temporal layer stays over states.** Under commuting handlers, `a; b` and `b; a` have the
+   same transitions but opposite event orders inside one atomic step (`order_inside_step`), so a
+   temporal operator over operation events observes inside an action. And binding a handler and
+   inlining it give the same step-layer program, so the same `Spec`
+   (`EModel.toSpec_inline`), with different logs (`events_not_invariant`).
 -/
 
 namespace Composed.Forced
@@ -98,6 +103,32 @@ theorem fail_diverge_forced :
     Act.diverges_diverge⟩
   exact absurd ((Act.wp_iff.1 h).2 _ (run_fail'.2 rfl)) id
 
+/-- A guarded choice: one branch is `dead`, the other returns. -/
+def guarded (dead : Act Unit Unit Unit) : Act Unit Unit Unit :=
+  .bind (Act.pick (.list [true, false])) fun b => bif b then dead else Act.pure ()
+
+/-- **Why block and diverge cannot share a slot.** A blocked branch is the unit of choice: the
+guarded choice terminates. A divergent branch is not: it does not. A semantics with one slot
+for both makes every guarded choice possibly non-terminating, or every loop terminating. -/
+theorem block_unit_of_choice :
+    (guarded (Act.pick (.list []))).wp (fun _ _ => True) (fun _ _ => False) () ∧
+    ¬ (guarded Act.diverge).wp (fun _ _ => True) (fun _ _ => False) () := by
+  constructor
+  · refine Act.wp_iff.2 ⟨Act.halts_bind.2 ⟨Act.Halts.step, fun a s' _ => ?_⟩, fun o ho => ?_⟩
+    · cases a
+      · exact Act.Halts.step
+      · exact Act.Halts.step
+    · obtain ⟨b, -, hb⟩ := Act.run_pick_bind.1 ho
+      cases b
+      · cases Act.run_pure.1 hb; trivial
+      · change (Act.pick (.list ([] : List Unit)) : Act Unit Unit Unit).Run () o at hb
+        obtain ⟨_, hx, _⟩ := Act.run_pick.1 hb
+        exact absurd hx (by simp [Dom.Mem])
+  · intro h
+    have := (Act.halts_bind.1 (Act.wp_halts h)).2 true ()
+      (Act.run_pick.2 ⟨true, by simp [Dom.Mem], rfl⟩)
+    exact Act.diverges_diverge this
+
 /-! ## 2. Handlers into the step layer, with every outcome -/
 
 /-- One operation: pick a bit. -/
@@ -115,9 +146,10 @@ theorem coin_step (s s' : Bool) : (Prog.handle hCoin y).toTransition s s' := by
   show (Act.pick (.list [true, false]) : Act Bool Unit Bool).Run s (.ok s' s)
   exact Act.run_pick.2 ⟨s', by cases s' <;> simp [Dom.Mem], rfl⟩
 
-/-- **An executable handler misses a transition.** Whatever `g` returns, the handler with that
-one outcome per state leaves out a successor the contract allows. -/
-theorem exec_misses (g : Bool → Out Bool Unit Bool) :
+/-- **A deterministic interpreter misses a transition.** Whatever `g` returns, the handler with
+one outcome per state leaves out a successor the coin contract allows. A list interpreter is
+exact on the coin (it is a two-element `pick`); `list_misses` is the general case. -/
+theorem det_misses (g : Bool → Out Bool Unit Bool) :
     ∃ s s', (Prog.handle hCoin y).toTransition s s' ∧
       ¬ (Prog.handle (fun _ c => match c with | .flip => Act.det g) y).toTransition s s' := by
   have key : ∀ s', (Prog.handle (fun _ c => match c with | .flip => Act.det g) y).toTransition
@@ -138,12 +170,53 @@ theorem exec_misses (g : Bool → Out Bool Unit Bool) :
     rw [hg] at this
     cases b <;> simp at this
 
+/-- **A finitely branching interpreter misses an outcome of predicate choice.** Contracts use
+`Dom.pred` (any `n : ℕ`, any message in a set); no handler that lists its outcomes, whatever
+`g` lists, has them all. So the handler's codomain is the step layer, whose `Run` gives every
+outcome, not an executable monad. -/
+theorem list_misses (g : Unit → List (Out Unit Unit Nat)) :
+    ∃ n, (Act.pick (.pred fun _ : Nat => True) : Act Unit Unit Nat).Run () (.ok n ()) ∧
+      ¬ (Act.step (fun s => .list (g s)) : Act Unit Unit Nat).Run () (.ok n ()) := by
+  have : ∀ xs : List (Out Unit Unit Nat), ∃ n, Out.ok n () ∉ xs := by
+    intro xs
+    induction xs with
+    | nil => exact ⟨0, by simp⟩
+    | cons o xs ih =>
+      obtain ⟨n, hn⟩ := ih
+      have key : ∀ ys : List (Out Unit Unit Nat), ∃ N, ∀ m, m ≥ N → Out.ok m () ∉ ys := by
+        intro ys
+        induction ys with
+        | nil => exact ⟨0, by simp⟩
+        | cons o ys ih =>
+          obtain ⟨N, hN⟩ := ih
+          cases o with
+          | err _ _ => exact ⟨N, fun m hm => by simp [hN m hm]⟩
+          | ok a _ => exact ⟨max N (a + 1), fun m hm => by
+              have h1 : m ≥ N := Nat.le_trans (Nat.le_max_left _ _) hm
+              have h2 : m ≥ a + 1 := Nat.le_trans (Nat.le_max_right _ _) hm
+              simp only [List.mem_cons, Out.ok.injEq, not_or]
+              exact ⟨fun h => by omega, hN m h1⟩⟩
+      obtain ⟨N, hN⟩ := key (o :: xs)
+      exact ⟨N, hN N (Nat.le_refl _)⟩
+  obtain ⟨n, hn⟩ := this (g ())
+  exact ⟨n, Act.run_pick.2 ⟨n, trivial, rfl⟩, fun h => hn (Act.run_step.1 h)⟩
+
 /-- `ok` or fail. -/
 def hMayFail : Handler Ping Unit Unit := fun _ c => match c with
   | .ping => .bind (Act.pick (.list [true, false])) fun b => bif b then Act.pure () else Act.fail ()
 
 /-- Always `ok`. -/
 def hOk : Handler Ping Unit Unit := fun _ c => match c with | .ping => Act.pure ()
+
+/-- **A failing driver simulates every handler.** `HSim` matches good outcomes only (drivers have
+harness failures), so freedom from errors needs `Prog.ESim` (`EModel.errFree_subst`). -/
+theorem failing_driver_simulates :
+    Prog.HSim Eq hFail hOk ∧ (Prog.handle hFail x).Errs () ∧ ¬ (Prog.handle hOk x).Errs () := by
+  refine ⟨?_, ⟨(), (), run_fail'.2 rfl⟩, fun ⟨_, _, h⟩ => ?_⟩
+  · intro β c s₁ s₂ b s₁' _ ho
+    cases c
+    cases Act.run_fail.1 ho
+  · cases Act.run_pure.1 h
 
 /-- **A relation on good outcomes cannot see errors.** `hOk` and `hMayFail` have the same good
 outcomes, yet only one can fail. -/
@@ -174,5 +247,46 @@ theorem events_not_invariant :
   refine ⟨(Prog.handle_inline hOk hOk x).symm, hr, fun tr o h => ?_⟩
   cases h
   rfl
+
+/-- Two operations with no result. -/
+inductive AB : Type → Type where
+  | a : AB Unit
+  | b : AB Unit
+
+/-- Both succeed and change nothing: they commute. -/
+def hAB : Handler AB Unit Unit := fun _ c => match c with | .a => Act.pure () | .b => Act.pure ()
+
+/-- Which operation an event performed. -/
+def isA : Event AB → Bool
+  | ⟨.a, _⟩ => true
+  | ⟨.b, _⟩ => false
+
+theorem runL_two {c d : AB Unit} {tr : List (Event AB)} {o : Out Unit Unit Unit}
+    (h : Prog.RunL hAB (.bind (.op c) fun _ => .op d) () tr o) :
+    tr = [⟨c, ()⟩, ⟨d, ()⟩] := by
+  have hpure : ∀ (e : AB Unit) (o : Out Unit Unit Unit), (hAB Unit e).Run () o → o = .ok () () := by
+    intro e o ho; cases e <;> exact Act.run_pure.1 ho
+  cases h with
+  | bindOk h₁ h₂ =>
+    cases h₁ with
+    | op hc =>
+      cases h₂ with
+      | op hd => rw [hpure _ _ hc, hpure _ _ hd]; rfl
+  | bindErr h₁ =>
+    cases h₁ with
+    | op hc => cases hpure _ _ hc
+
+/-- **Event order inside a step is not a property of behaviours.** `a; b` and `b; a` under
+commuting handlers have the same transitions, so the same `Spec` behaviours, yet perform their
+operations in opposite orders inside one atomic step. A temporal operator over operation events
+would observe inside an action, which TLA's step semantics (and `inv_rule`) treats as atomic. -/
+theorem order_inside_step :
+    (∀ s s', (Prog.handle hAB (.bind (.op .a) fun _ => .op .b)).toTransition s s' ↔
+      (Prog.handle hAB (.bind (.op .b) fun _ => .op .a)).toTransition s s') ∧
+    (∀ tr o, Prog.RunL hAB (.bind (.op .a) fun _ => .op .b) () tr o → tr.map isA = [true, false]) ∧
+    (∀ tr o, Prog.RunL hAB (.bind (.op .b) fun _ => .op .a) () tr o → tr.map isA = [false, true]) := by
+  refine ⟨fun () () => ⟨fun _ => ⟨(), ?_⟩, fun _ => ⟨(), ?_⟩⟩,
+    fun tr o h => by rw [runL_two h]; rfl, fun tr o h => by rw [runL_two h]; rfl⟩ <;>
+    exact Act.Run.bindOk (Act.run_pure.2 rfl) (Act.run_pure.2 rfl)
 
 end Composed.Forced
