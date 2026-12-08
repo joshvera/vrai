@@ -1,6 +1,7 @@
 # F0014 - Effects, certificates and effect traces in Spock
 
-- Status: Draft, rev 2.3: §1 and §3 are built ("As built" in each). Fork RFD; not proposed upstream. Rev 1 was reviewed by Fable at 3/5
+- Status: Draft, rev 2.4: §1, §2 and §3 are built ("As built" in each); §2 now checks the
+  `LCert` format (strong fairness on both sides, a ranking rule proved complete). Fork RFD; not proposed upstream. Rev 1 was reviewed by Fable at 3/5
   (`research/effects-certs/F0014-rev1-review.md`); rev 2 applies its diff, and §2 is built.
   Rev 2 re-review: §2 as built 4/5, the whole 3.5/5 (`F0014-rev2-review.md`); rev 2.1 applies
   its items 1 to 3 (binding to the source IR, totality over views inside `certify`, a pure
@@ -262,6 +263,42 @@ get no certificate: constraints (3), symmetry or views (5), strong spec fairness
 fair helper (1), over a 60 s limit (2: `ewd998/four`, 9.7 M states; `paxos/three_ballots`,
 185 k states, where the single-threaded predicate evaluation is the cost), and the failing
 `increment_racy` (1).
+
+### As built (rev 2.4): the `LCert` format
+
+The checker is now `LiveOracle.check` of the leslie-sim Part 6 files (`Cert/Live.lean`,
+`Cert/NodeCert.lean`, `Cert/LiveComplete.lean`, copied with only imports changed), which
+replaces the `CertOracle` + `ProgressOracle` pair of rev 2.
+
+- **Format version 2.** Each `fairness` entry adds `"q": [bool per node]` (the condition `Q`:
+  the instance's action enabled at the node's image), and each level is `[rank, helper]` with
+  `helper` null for a level without a helper; the file adds `"depth"`, the longest ranking.
+  Rankings are lists, outermost level first.
+- **What a pass means.** `certify_sound`: every behavior of the model in which each helper is
+  weakly or strongly fair, as the model says (`fairness (sf k) (H k)`), maps by `f`, up to
+  stuttering, to a behavior of the spec in which each spec instance is weakly fair, and
+  strongly fair where the spec says so. Axioms: Lean's three. `C` steps are now the edges
+  whose segment shows an `A i` step, and the lifted state's clock makes them irreflexive, so
+  `checkIrrefl` is gone.
+- **Ranking.** Spock builds the ranking the completeness proof builds (`LGraph.lvD`): per
+  strongly connected component of the nodes to rank (over edges that aren't `C` steps), a
+  helper enabled throughout and never taken inside; or, for a strong instance, `none` on a
+  component without `Q`; or a strongly fair helper enabled somewhere and never taken inside,
+  with the component ranked again where it is disabled. Ranks are positions in a reverse
+  topological order of the components (Tarjan, iterative), which fall along every edge
+  between components. `LGraph.check_iff` says a ranking exists exactly when no fair path
+  violates the property, so a refusal here means the engine and the certificate disagree.
+- **Results.** All 16 corpus refinements in `ci/certs.txt` pass, adding the two rev 2
+  refused: `write_through_cache/live` (a strongly fair helper) and
+  `scheduling_allocator/refinement` (strong spec fairness, 1,690 states, 6 spec instances,
+  7 helpers). `allocator_implementation` loads in 11 s and checks in 21 s.
+  Seeded wrong certificates: 55 of 55 caught on six models. "Flattened ranks" is no longer a mutant (with
+  no helper step between two components, equal ranks are a correct ranking), replaced by
+  "no levels at a ranked node" and "`Q` cleared where the action is enabled".
+- **Still open.** Scale: the compiled check is single-threaded and re-evaluates instances per
+  node; the kernel-checked path (`decide +kernel`) tops out near 10^4 to 10^5 nodes with
+  binary tries, which this checker does not need. `segFair` is required of weak pairs too
+  (leslie-sim's open item 1); segments are two states, so it holds trivially here.
 
 ## 3. Effect traces
 

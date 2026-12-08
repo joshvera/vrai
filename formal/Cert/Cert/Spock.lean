@@ -1,7 +1,8 @@
 /-
-Certificates for Spock refinements (F0014 §2): the `CertOracle` and `ProgressOracle` of a
-Spock model and the spec it refines, defined by the Lean IR evaluator (`SpockIR.Eval`), and
-`certify`, one Boolean check of a certificate file, with its soundness theorem
+Certificates for Spock refinements (F0014 §2): the `LiveOracle` of a Spock model and the spec
+it refines, defined by the Lean IR evaluator (`SpockIR.Eval`), and `certify`, one Boolean
+check of a certificate file (an `LCert`: per fairness instance a `Q` bit per node and a
+lexicographic ranking, weak and strong fairness on both sides), with its soundness theorem
 `certify_sound`.
 
 Trust. The specs here are *defined* by the evaluator, whose functions are `partial`, so they
@@ -12,7 +13,7 @@ and of the file into a `World` and a `File` is glue outside the theorem: a wrong
 yields a true theorem about a different pair of specs.
 -/
 import SpockIR
-import Cert.ProgressLex
+import Cert.NodeCert
 
 namespace SpockIR
 
@@ -197,28 +198,27 @@ abbrev I := Fin w.spec.size
 abbrev K := Fin w.helpers.size
 
 def A (i : w.I) : action Val := fun a b => w.angleB w.spec[i] a b = true
-def C (i : w.I) : action Val := fun s s' => w.A i (w.f s) (w.f s')
-def Q (i : w.I) : Val → Prop := fun s => w.enabledB w.spec[i] (w.f s) = true
 def H (k : w.K) : action Val := fun s s' => w.angleB w.helpers[k] s s' = true
+/-- Which helpers are strongly fair. -/
+def sf (k : w.K) : Bool := w.helpers[k].strong
 
-/-- The model: its initial states, and its steps. -/
-def concrete : Spec Val where
+/-- The model: its initial states, and its steps. Its fairness is stated in `certify_sound`
+    (`H` and `sf`), not as lists here. -/
+def concrete : FairSpec Val where
   init := fun s => s ∈ w.initsL
   next := fun s s' => s' ∈ w.succL s
 
 /-- The spec it refines, over the spec's states. -/
-def abstract : Spec Val where
+def abstract : FairSpec Val where
   init := fun a => a ∈ w.absInits
   next := fun a b => b ∈ w.absSucc a
 
-def oracle : CertOracle Val Val Val w.I where
+def oracle : LiveOracle Val Val Val w.I w.K where
   concrete := w.concrete
   abstract := w.abstract
   obs_c := w.f
   obs_a := id
-  C := w.C
   A := w.A
-  Q := w.Q
   inits := w.initsL
   inits_complete := fun _ h => h
   succ := w.succL
@@ -229,21 +229,12 @@ def oracle : CertOracle Val Val Val w.I where
   nextB_sound := fun _ _ h => memB_iff.1 h
   idx := List.finRange _
   idx_complete := List.mem_finRange
-  CB := fun i s s' => w.angleB w.spec[i] (w.f s) (w.f s')
-  CB_complete := fun _ _ _ h => h
   AB := fun i a b => w.angleB w.spec[i] a b
   AB_sound := fun _ _ _ h => h
   enB := fun i a => w.enabledB w.spec[i] a
   enB_complete := fun _ _ ⟨b, hb⟩ => (w.enabledB_iff _ _).2 ⟨b, hb⟩
-  QB := fun i s => w.enabledB w.spec[i] (w.f s)
-  QB_sound := fun _ _ h => h
-
-def progress (i : w.I) : ProgressOracle w.K (w.Q i) (w.C i) where
   H := w.H
-  QB := fun s => w.enabledB w.spec[i] (w.f s)
-  QB_complete := fun _ h => h
-  CB := fun s s' => w.angleB w.spec[i] (w.f s) (w.f s')
-  CB_sound := fun _ _ h => h
+  sf := w.sf
   HB := fun k s s' => w.angleB w.helpers[k] s s'
   HB_complete := fun _ _ _ h => h
   HenB := fun k s => w.enabledB w.helpers[k] s
@@ -252,8 +243,8 @@ def progress (i : w.I) : ProgressOracle w.K (w.Q i) (w.C i) where
 end World
 
 /-- A certificate, aligned with a `World` by the loader: edges and initial states by their
-    position in the oracle's `succ` and `inits`, rankings by the World's spec instances. An
-    out-of-range index fails the check. -/
+    position in the oracle's `succ` and `inits`, fairness data by the World's spec instances.
+    An out-of-range index fails the check. -/
 structure File where
   st : Array Val
   rep : Array Val
@@ -262,14 +253,16 @@ structure File where
   seg : Array (Array (List Val))
   /-- Per node, per edge, per spec instance. -/
   wit : Array (Array (Array Nat))
-  /-- Per spec instance, per node: `[(rank, helper)]`, or `[]` outside `Q`. -/
-  levels : Array (Array (List (Nat × Nat)))
+  /-- Per spec instance, per node: the condition `Q`. -/
+  q : Array (Array Bool)
+  /-- Per spec instance, per node: `[(rank, helper)]`, outermost first; `none` is a level
+      with no helper, at a component without `Q`. -/
+  levels : Array (Array (List (Nat × Option Nat)))
+  depth : Nat
 
 namespace File
 
-variable {w : World} (F : File)
-
-def cert (w : World) (F : File) : Cert Val Val w.I where
+def lcert (w : World) (F : File) : LCert Val Val w.I w.K where
   size := F.st.size
   st := fun n => F.st.getD n default
   rep := fun n => F.rep.getD n default
@@ -277,11 +270,13 @@ def cert (w : World) (F : File) : Cert Val Val w.I where
   tgt := fun n k => (F.tgt.getD n #[]).getD k F.st.size
   seg := fun n k => (F.seg.getD n #[]).getD k []
   wit := fun i n k => ((F.wit.getD n #[]).getD k #[]).getD i.val 0
-
-def rank (w : World) (F : File) (i : w.I) : LexRanking w.K where
-  depth := 1
-  lv := fun n => ((F.levels.getD i.val #[]).getD n []).map fun (r, h) =>
-    (r, if hh : h < w.helpers.size then some ⟨h, hh⟩ else none)
+  q := fun i n => (F.q.getD i.val #[]).getD n false
+  strong := fun i => w.spec[i].strong
+  depth := F.depth
+  -- A helper index out of range reads as a helper level with no helper, `none`, which the
+  -- node rule accepts only at a component without `Q`; the check decides.
+  lv := fun i n => ((F.levels.getD i.val #[]).getD n []).map fun (r, h) =>
+    (r, h.bind fun h => if hh : h < w.helpers.size then some ⟨h, hh⟩ else none)
 
 end File
 
@@ -305,34 +300,25 @@ def World.total (w : World) (F : File) : Bool :=
     okB (runAction c maxDepth w.next [w.f s] false) &&
     w.spec.all (fun i => instOK i (w.f s)) && w.helpers.all (fun i => instOK i s)
 
-/-- The whole check: the certificate graph (`check`, `checkIrrefl`) and, per spec fairness
-    instance, the weak lexicographic ranking with every helper weakly fair; evaluation total
-    on the certificate's nodes; the model not refused. Strong spec fairness is refused
-    (F0014 rev 2). -/
+/-- The whole check: the `LiveOracle` check of the certificate (graph, segments, `Q` bits,
+    and per spec fairness instance the ranking, strong where the instance is strong);
+    evaluation total on the certificate's nodes; the model not refused. -/
 def certify (w : World) (F : File) : Bool :=
-  !w.refused && w.total F &&
-  w.spec.all (fun i => !i.strong) &&
-  w.oracle.check (F.cert w) && w.oracle.checkIrrefl (F.cert w) &&
-  (List.finRange w.spec.size).all fun i =>
-    (w.progress i).lexCheck w.oracle (F.cert w) (fun _ => false) false (F.rank w i)
+  !w.refused && w.total F && w.oracle.check (F.lcert w)
 
 /-- **Soundness of `certify`.** Every behavior of the model (`Init ∧ □[Next]`) in which each
-    of the model's fairness conditions holds weakly has a behavior of the refined spec, with
-    the model's states mapped by `f` equal to the spec's up to stuttering, in which each of
-    the spec's fairness conditions holds weakly. -/
+    of the model's fairness conditions holds, weakly or strongly as the model says, has a
+    behavior of the refined spec, with the model's states mapped by `f` equal to the spec's up
+    to stuttering, in which each of the spec's fairness conditions holds weakly, and strongly
+    where the spec says so. -/
 theorem certify_sound (w : World) (F : File) (h : certify w F = true)
-    (e : exec Val) (he : w.concrete.safety_stutter e)
-    (hfair : ∀ k, weak_fairness (w.H k) e) :
-    ∃ ea, w.abstract.safety_stutter ea ∧
+    (e : exec Val) (he : w.concrete.toSpec.safety_stutter e)
+    (hfair : ∀ k, fairness (w.sf k) (w.H k) e) :
+    ∃ ea, w.abstract.toSpec.safety_stutter ea ∧
       (∃ g, StutterExpands g (fun n => ea n) (fun k => w.f (e k))) ∧
-      ∀ i, weak_fairness (w.A i) ea := by
-  simp only [certify, Bool.and_eq_true, List.all_eq_true] at h
-  obtain ⟨⟨⟨_, hc⟩, hi⟩, hl⟩ := h
-  obtain ⟨ea, hs, g, hx, -, hw, -⟩ :=
-    CertOracle.refines_live (κ := w.K) w.oracle (F.cert w) hc hi (fun _ => false)
-      (fun i => w.progress i) (fun _ => True) (fun _ => False) (F.rank w) (F.rank w)
-      (fun i _ => hl i (List.mem_finRange i)) (fun _ hf => hf.elim) e he (fun _ k => hfair k)
-  exact ⟨ea, hs, ⟨g, hx⟩, fun i => hw i trivial⟩
+      ∀ i, weak_fairness (w.A i) ea ∧ (w.spec[i].strong = true → strong_fairness (w.A i) ea) := by
+  simp only [certify, Bool.and_eq_true] at h
+  exact w.oracle.refines (F.lcert w) h.2 e he hfair
 
 /-! ### The World of a program
 

@@ -13,3 +13,5 @@ specs/vote_proof.spock three_acceptors
 specs/voucher_transaction.spock issue
 specs/write_through_cache.spock two_procs
 specs/allocator_implementation.spock three_clients
+specs/write_through_cache.spock live
+specs/scheduling_allocator.spock refinement

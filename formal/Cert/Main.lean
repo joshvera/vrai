@@ -51,18 +51,24 @@ def load (path : String) : IO Loaded := do
     ((initN.find? fun n => st.getD n default == s)).getD size
   -- Spec instances: the World's, matched to the file's by condition and binders.
   let fjs ← liftD "fairness" (do arr (← field cj "fairness"))
-  let mut fileInst : Array (Nat × List Val × Array (List (Nat × Nat))) := #[]
+  let mut fileInst : Array (Nat × List Val × Array Bool × Array (List (Nat × Option Nat))) := #[]
   for fj in fjs do
     let idx ← liftD "fairness index" (do nat (← field fj "fairness"))
     let bs ← liftD "binders" (do (← arr (← field fj "binders")).mapM decodeVal)
+    let q ← liftD "q" (do (← arr (← field fj "q")).mapM bool)
     let lv ← liftD "levels" (do (← arr (← field fj "levels")).mapM fun l => do
-      (← arr l).mapM fun p => do let xs ← arr p; return (← nat (← at_ xs 0), ← nat (← at_ xs 1)))
-    fileInst := fileInst.push (idx, bs, lv.toArray)
+      (← arr l).mapM fun p => do
+        let xs ← arr p
+        let h ← at_ xs 1
+        let helper ← if h.isNull then pure none else some <$> nat h
+        return (← nat (← at_ xs 0), helper))
+    fileInst := fileInst.push (idx, bs, q.toArray, lv.toArray)
   let match_ := w.spec.map fun i =>
     findIdx fileInst fun (idx, bs, _) => idx == i.fairness && decide (bs = i.binders)
-  let levels := match_.map fun m => match m with
-    | some j => (fileInst.getD j (0, [], #[])).2.2
-    | none => #[]
+  let pick := match_.map fun m => m.bind (fileInst[·]?)
+  let q := pick.map fun p => (p.map (·.2.2.1)).getD #[]
+  let levels := pick.map fun p => (p.map (·.2.2.2)).getD #[]
+  let depth ← liftD "depth" (do nat (← field cj "depth"))
   -- Edges: for each node, the oracle's successors in its order, matched by target state.
   let ejs ← liftD "edges" (do arr (← field cj "edges"))
   let mut tgt := #[]
@@ -84,7 +90,7 @@ def load (path : String) : IO Loaded := do
     tgt := tgt.push (row.map fun r => (r.map (·.1)).getD size)
     seg := seg.push (row.map fun r => (r.map (·.2.1)).getD [])
     wit := wit.push (row.map fun r => (r.map (·.2.2)).getD #[])
-  let F : File := { st, rep, ini, tgt, seg, wit, levels }
+  let F : File := { st, rep, ini, tgt, seg, wit, q, levels, depth }
   let total := w.total F
   return { w, F, total }
 

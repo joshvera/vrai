@@ -17,7 +17,8 @@ while read -r spec model; do
   "$spockcert" --ir "${f%.json}.ir.json" "$f" || failed=1
 done < ci/certs.txt
 [[ $failed == 0 ]]
-for b in ewd840__ring_of_3 pcr_product__five par_reach__mc peterson__two_procs; do
+for b in ewd840__ring_of_3 pcr_product__five par_reach__mc peterson__two_procs \
+    write_through_cache__live scheduling_allocator__refinement; do
   python3 ci/cert_mutants.py "$spockcert" "$out/$b.json" "$out/mutants" "$out/$b.ir.json"
 done
 # increment_racy doesn't refine its spec: the check fails and writes nothing.

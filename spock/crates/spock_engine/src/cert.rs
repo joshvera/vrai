@@ -55,7 +55,7 @@ pub(crate) struct Raw {
     pub helpers: Vec<Instance>,
 }
 
-/// A certificate file (version 1, F0014 §2).
+/// A certificate file (version 2, F0014 §2: the `LCert` of `formal/Cert/Cert/NodeCert.lean`).
 #[derive(Debug, Clone, Serialize)]
 pub struct Certificate {
     pub version: u32,
@@ -65,6 +65,8 @@ pub struct Certificate {
     pub edges: Vec<Vec<Edge>>,
     pub fairness: Vec<Fairness>,
     pub helpers: Vec<Helper>,
+    /// The most levels any node's ranking has.
+    pub depth: u32,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -83,15 +85,21 @@ pub struct Edge {
     pub wit: Vec<u32>,
 }
 
-/// A spec fairness instance and its ranking: per node, `[]` outside `Q`, else one level
-/// `[rank, helper]` (`helper` indexes `helpers`).
+/// A spec fairness instance: per node, the condition `Q` (here: the instance's action is
+/// enabled at the node's image) and the lexicographic ranking, outermost level first, each
+/// `[rank, helper]` (`helper` indexes `helpers`, or is null at a component without `Q`).
+/// Nodes the check doesn't rank (outside `Q`, for a weak instance) have `[]`.
 #[derive(Debug, Clone, Serialize)]
 pub struct Fairness {
     pub fairness: usize,
     pub binders: Vec<Value>,
     pub strong: bool,
-    pub levels: Vec<Vec<(u32, u32)>>,
+    pub q: Vec<bool>,
+    pub levels: Vec<Vec<Level>>,
 }
+
+/// One level of a ranking: a rank and the helpful action that holds at it.
+pub type Level = (u32, Option<u32>);
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Helper {
@@ -102,23 +110,18 @@ pub struct Helper {
 
 /// Builds the certificate, or says why there is none.
 pub(crate) fn build(raw: Raw) -> Result<Certificate, String> {
-    if let Some(i) = raw.spec.iter().find(|i| i.strong) {
-        return Err(format!(
-            "the spec's fairness condition {} is strong; certificates cover weak fairness only \
-             (F0014 rev 1)",
-            i.fairness + 1
-        ));
-    }
     let mut fairness = Vec::new();
     for inst in &raw.spec {
-        let levels = rank(&raw, inst)?;
+        let levels = Ranker::new(&raw, inst).levels()?;
         fairness.push(Fairness {
             fairness: inst.fairness,
             binders: inst.binders.clone(),
             strong: inst.strong,
+            q: inst.enabled.clone(),
             levels,
         });
     }
+    let depth = fairness.iter().flat_map(|f| &f.levels).map(|l| l.len() as u32).max();
     let nodes = raw
         .states
         .iter()
@@ -145,92 +148,155 @@ pub(crate) fn build(raw: Raw) -> Result<Certificate, String> {
         .map(|h| Helper { fairness: h.fairness, binders: h.binders.clone(), strong: h.strong })
         .collect();
     Ok(Certificate {
-        version: 1,
+        version: 2,
         refinement: raw.refinement,
         nodes,
         init: (0..raw.initial as u32).collect(),
         edges,
         fairness,
         helpers,
+        depth: depth.unwrap_or(0),
     })
 }
 
-/// The ranking of spec instance `inst` for `ProgressOracle.lexCheck` with `strong = false`
-/// and one level per node (F0014 §2): layers of the attractor of the `C` steps inside the
-/// `Q` region, each with one helpful action.
-///
-/// Layer `r` is the largest set `X` of unranked `Q` nodes, for some helper `k`, such that at
-/// each node of `X` helper `k` is enabled, and every step from `X` to a `Q` node that is not a
-/// `C` step lands in `X` or a lower layer, and lands in a lower layer when it is a `k` step.
-/// `<k>` steps are never self-loops (the graph has none), so the node rule's stutter clause
-/// holds.
-fn rank(raw: &Raw, inst: &Instance) -> Result<Vec<Vec<(u32, u32)>>, String> {
+/// The ranking of one spec fairness instance for `LGraph.check` (`formal/Cert`), built as the
+/// completeness proof builds it (`LGraph.lvD`): the nodes to rank are `Q`'s, or all for a
+/// strong instance; in each strongly connected component of them, over edges that aren't `C`
+/// steps, one level names a helper enabled throughout and never taken inside, or none when the
+/// component has no `Q` node and the instance is strong, or a strongly fair helper enabled
+/// somewhere and never taken inside, with the component's nodes where it is disabled ranked
+/// again below it. Ranks are the components' positions in a reverse topological order, so
+/// they fall along every edge between components. When no level fits, a fair path of the
+/// model avoids the spec's step forever, and there is no certificate.
+struct Ranker<'r> {
+    raw: &'r Raw,
+    inst: &'r Instance,
+    out: Vec<Vec<Level>>,
+}
+
+impl<'r> Ranker<'r> {
+    fn new(raw: &'r Raw, inst: &'r Instance) -> Self {
+        Ranker { raw, inst, out: vec![Vec::new(); raw.states.len()] }
+    }
+
+    fn levels(mut self) -> Result<Vec<Vec<Level>>, String> {
+        let nodes: Vec<usize> = (0..self.raw.states.len())
+            .filter(|&n| self.inst.strong || self.inst.enabled[n])
+            .collect();
+        self.rank(&nodes)?;
+        Ok(self.out)
+    }
+
+    /// Ranks `nodes`, appending a level to each.
+    fn rank(&mut self, nodes: &[usize]) -> Result<(), String> {
+        let (raw, inst) = (self.raw, self.inst);
+        for (r, scc) in components(raw, inst, nodes).into_iter().enumerate() {
+            let r = r as u32;
+            let mut inside = vec![false; raw.states.len()];
+            for &m in &scc {
+                inside[m] = true;
+            }
+            // No unflagged step inside the component is a step of `h`.
+            let never_taken = |h: &Instance| {
+                scc.iter().all(|&m| {
+                    raw.succ[m]
+                        .iter()
+                        .enumerate()
+                        .all(|(e, &t)| inst.taken[m][e] || !inside[t as usize] || !h.taken[m][e])
+                })
+            };
+            let helpers = || raw.helpers.iter().enumerate();
+            if let Some((k, _)) =
+                helpers().find(|(_, h)| scc.iter().all(|&m| h.enabled[m]) && never_taken(h))
+            {
+                scc.iter().for_each(|&m| self.out[m].push((r, Some(k as u32))));
+            } else if inst.strong && scc.iter().all(|&m| !inst.enabled[m]) {
+                scc.iter().for_each(|&m| self.out[m].push((r, None)));
+            } else if let Some((k, h)) = helpers()
+                .find(|(_, h)| h.strong && scc.iter().any(|&m| h.enabled[m]) && never_taken(h))
+            {
+                scc.iter().for_each(|&m| self.out[m].push((r, Some(k as u32))));
+                let off: Vec<usize> = scc.iter().copied().filter(|&m| !h.enabled[m]).collect();
+                self.rank(&off)?;
+            } else {
+                return Err(format!(
+                    "no ranking for the spec's fairness condition {} at state {}: a fair path \
+                     of the model can avoid its step forever. The check passed, so the engine \
+                     and the certificate's fairness disagree",
+                    inst.fairness + 1,
+                    scc[0]
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The strongly connected components of `nodes`, over the steps between them that aren't
+/// `inst`'s `C` steps, sinks first (Tarjan's algorithm, without recursion).
+fn components(raw: &Raw, inst: &Instance, nodes: &[usize]) -> Vec<Vec<usize>> {
+    const NONE: u32 = u32::MAX;
     let n = raw.states.len();
-    let q = &inst.enabled;
-    let c = &inst.taken;
-    const UNRANKED: u32 = u32::MAX;
-    let mut layer = vec![UNRANKED; n];
-    let mut help = vec![0u32; n];
-    let mut next = 0u32;
-    loop {
-        let open: Vec<usize> = (0..n).filter(|&s| q[s] && layer[s] == UNRANKED).collect();
-        if open.is_empty() {
-            break;
+    let mut member = vec![false; n];
+    for &m in nodes {
+        member[m] = true;
+    }
+    let member = &member;
+    let edges = |m: usize| {
+        raw.succ[m]
+            .iter()
+            .enumerate()
+            .filter(move |&(e, &t)| member[t as usize] && !inst.taken[m][e])
+            .map(|(_, &t)| t as usize)
+    };
+    let (mut index, mut low, mut on) = (vec![NONE; n], vec![0u32; n], vec![false; n]);
+    let (mut stack, mut out, mut next) = (Vec::new(), Vec::new(), 0u32);
+    for &root in nodes {
+        if index[root] != NONE {
+            continue;
         }
-        let mut grew = false;
-        for (k, h) in raw.helpers.iter().enumerate() {
-            // The greatest fixed point: start from every open node where `k` is enabled, and
-            // drop nodes with a step the rule forbids until none is left to drop.
-            let mut inx = vec![false; n];
-            for &s in &open {
-                inx[s] = h.enabled[s];
+        // Each frame: a node and how many of its edges are done.
+        let mut frames: Vec<(usize, usize)> = vec![(root, 0)];
+        index[root] = next;
+        low[root] = next;
+        next += 1;
+        stack.push(root);
+        on[root] = true;
+        while let Some(&mut (v, ref mut done)) = frames.last_mut() {
+            if let Some(w) = edges(v).nth(*done) {
+                *done += 1;
+                if index[w] == NONE {
+                    index[w] = next;
+                    low[w] = next;
+                    next += 1;
+                    stack.push(w);
+                    on[w] = true;
+                    frames.push((w, 0));
+                } else if on[w] {
+                    low[v] = low[v].min(index[w]);
+                }
+                continue;
             }
-            loop {
-                let mut changed = false;
-                for &s in &open {
-                    if !inx[s] {
-                        continue;
+            frames.pop();
+            if let Some(&(u, _)) = frames.last() {
+                low[u] = low[u].min(low[v]);
+            }
+            if low[v] == index[v] {
+                let mut scc = Vec::new();
+                loop {
+                    let w = stack.pop().expect("v is on the stack");
+                    on[w] = false;
+                    scc.push(w);
+                    if w == v {
+                        break;
                     }
-                    let bad = raw.succ[s].iter().enumerate().any(|(e, &t)| {
-                        let t = t as usize;
-                        if !q[t] || c[s][e] || layer[t] != UNRANKED {
-                            return false;
-                        }
-                        // To an unranked `Q` node: only into `X`, and never by a `k` step.
-                        !inx[t] || h.taken[s][e]
-                    });
-                    if bad {
-                        inx[s] = false;
-                        changed = true;
-                    }
                 }
-                if !changed {
-                    break;
-                }
+                scc.sort_unstable();
+                out.push(scc);
             }
-            let members: Vec<usize> = open.iter().copied().filter(|&s| inx[s]).collect();
-            if !members.is_empty() {
-                for s in members {
-                    layer[s] = next;
-                    help[s] = k as u32;
-                }
-                next += 1;
-                grew = true;
-                break;
-            }
-        }
-        if !grew {
-            let s = open[0];
-            return Err(format!(
-                "no ranking for the spec's fairness condition {} at state {s}: no fair helpful \
-                 action leads out of the region where it is enabled. The check passed, so the \
-                 engine and the ranking disagree, or a strongly fair helper is needed (F0014 \
-                 rev 1 ranks with weak helpers only)",
-                inst.fairness + 1
-            ));
         }
     }
-    Ok((0..n).map(|s| if q[s] { vec![(layer[s], help[s])] } else { Vec::new() }).collect())
+    out
 }
 
 #[cfg(test)]
@@ -255,8 +321,8 @@ mod tests {
             helpers: vec![inst(vec![true; 3], vec![vec![true]; 3])],
         };
         let spec = inst(vec![true; 3], vec![vec![false], vec![false], vec![true]]);
-        let levels = rank(&raw, &spec).unwrap();
-        assert_eq!(levels, vec![vec![(2, 0)], vec![(1, 0)], vec![(0, 0)]]);
+        let levels = Ranker::new(&raw, &spec).levels().unwrap();
+        assert_eq!(levels, vec![vec![(2, Some(0))], vec![(1, Some(0))], vec![(0, Some(0))]]);
     }
 
     /// A cycle with no `C` step and a helper always enabled: no ranking.
@@ -272,6 +338,45 @@ mod tests {
             helpers: vec![inst(vec![true; 2], vec![vec![true]; 2])],
         };
         let spec = inst(vec![true; 2], vec![vec![false], vec![false]]);
-        assert!(rank(&raw, &spec).is_err());
+        assert!(Ranker::new(&raw, &spec).levels().is_err());
+    }
+
+    /// The same cycle with a strongly fair helper enabled only at 1 that the cycle never
+    /// takes, and another weakly fair one enabled at 0: two levels at 0, one at 1.
+    #[test]
+    fn a_strongly_fair_helper_ranks_where_it_is_disabled_below_it() {
+        let mut sf = inst(vec![false, true], vec![vec![false]; 2]);
+        sf.strong = true;
+        let raw = Raw {
+            refinement: 0,
+            states: vec![Value::Int(0), Value::Int(1)],
+            reps: vec![Value::Int(0), Value::Int(0)],
+            initial: 1,
+            succ: vec![vec![1], vec![0]],
+            spec: Vec::new(),
+            helpers: vec![sf, inst(vec![true, false], vec![vec![false]; 2])],
+        };
+        let spec = inst(vec![true; 2], vec![vec![false], vec![false]]);
+        let levels = Ranker::new(&raw, &spec).levels().unwrap();
+        assert_eq!(levels, vec![vec![(0, Some(0)), (0, Some(1))], vec![(0, Some(0))]]);
+    }
+
+    /// A strong instance ranks every node; a component without `Q` gets a level with no
+    /// helper.
+    #[test]
+    fn a_strong_instance_ranks_every_node() {
+        let raw = Raw {
+            refinement: 0,
+            states: vec![Value::Int(0), Value::Int(1)],
+            reps: vec![Value::Int(0), Value::Int(1)],
+            initial: 1,
+            succ: vec![vec![1], vec![]],
+            spec: Vec::new(),
+            helpers: vec![inst(vec![true, false], vec![vec![true], vec![]])],
+        };
+        let mut spec = inst(vec![true, false], vec![vec![false], vec![]]);
+        spec.strong = true;
+        let levels = Ranker::new(&raw, &spec).levels().unwrap();
+        assert_eq!(levels, vec![vec![(1, Some(0))], vec![(0, None)]]);
     }
 }
