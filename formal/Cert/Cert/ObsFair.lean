@@ -380,6 +380,15 @@ def VPath {τ : Type v} {O : Type w} (next : action τ) (obs : τ → O) (a c : 
   Star (IStep next obs) a c ∨
     ∃ b b', Star (IStep next obs) a b ∧ next b b' ∧ Star (IStep next obs) b' c
 
+/-- A `Star` of internal steps or one visible step between internal steps (`VPath`) is an
+    observed segment. Lets semantic proofs state `step_back` with `VPath`. -/
+theorem VPath.toSeg {τ : Type v} {O : Type w} {next : action τ} {obs : τ → O} {a c : τ}
+    (h : VPath next obs a c) : ∃ m g, Seg next obs a c m g := by
+  rcases h with hi | ⟨b, b', h1, hv, h2⟩
+  · exact Seg.of_internal hi
+  · obtain ⟨m, g, hs, _⟩ := Seg.of_visible h1 hv h2
+    exact ⟨m, g, hs⟩
+
 structure ObsSim (σ : Type u) (τ : Type v) (O : Type w) where
   concrete : Spec σ
   abstract : Spec τ
@@ -404,11 +413,8 @@ theorem ObsSim.refines {σ : Type u} {τ : Type v} {O : Type w} (sim : ObsSim σ
       init_sim := sim.init_sim, R_obs := sim.R_obs, wf_reflect := fun i => i.elim
       step_seg := fun s s' a hr hn => by
         obtain ⟨a', hp, hr'⟩ := sim.step_sim s s' a hr hn
-        rcases hp with hi | ⟨b, b', h1, hv, h2⟩
-        · obtain ⟨m, g, hs⟩ := Seg.of_internal hi
-          exact ⟨a', m, g, hr', hs, fun i => i.elim, fun i => i.elim⟩
-        · obtain ⟨m, g, hs, _⟩ := Seg.of_visible h1 hv h2
-          exact ⟨a', m, g, hr', hs, fun i => i.elim, fun i => i.elim⟩ }
+        obtain ⟨m, g, hs⟩ := hp.toSeg
+        exact ⟨a', m, g, hr', hs, fun i => i.elim, fun i => i.elim⟩ }
   obtain ⟨ea, hs, f, hx, hR, _⟩ := fs.refines e he
   exact ⟨ea, hs, f, hx, hR⟩
 
