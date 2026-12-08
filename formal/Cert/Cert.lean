@@ -9,6 +9,10 @@ import Cert.Live
 import Cert.NodeCert
 import Cert.LiveComplete
 import Cert.Spock
+import Cert.Kernel.TokenRing
+import Cert.Kernel.IncrementLocked
+import Cert.Kernel.LockHs
+import Cert.Kernel.Peterson
 
 /-! CI checks the axioms of these theorems: only `propext`, `Classical.choice`, `Quot.sound`. -/
 #print axioms LeslieSim.CertOracle.refines_live
@@ -18,3 +22,17 @@ import Cert.Spock
 #print axioms SpockCert.certify_total
 #print axioms SpockCert.certifyChunk_all
 #print axioms SpockIR.Val.eqB_sound
+#print axioms SpockCert.certify_sound_run
+#print axioms SpockCert.certifyIR_sound
+#print axioms SpockCert.certifyIR_of_parts
+#print axioms SpockCert.H_iff_run
+#print axioms SpockCert.A_iff_run
+#print axioms SpockIR.runAction_ok
+#print axioms SpockIR.runAction_error
+#print axioms SpockIR.runAction_first
+#print axioms SpockIR.run_stepD_bind
+/-! Kernel-checked certificates (`decide +kernel`; no `Lean.ofReduceBool`). -/
+#print axioms TokenRing.refines
+#print axioms IncrementLocked.refines
+#print axioms LockHs.refines
+#print axioms Peterson.refines

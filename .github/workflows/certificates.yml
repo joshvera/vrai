@@ -33,6 +33,8 @@ jobs:
           cargo +1.97 build -q --release --bin spock
       - name: emit and check certificates
         run: ci/certs.sh certs
+      - name: the kernel-checked certificates are what spockcert --lean writes
+        run: ci/kernel_certs.sh kernel-certs
   rust-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 90

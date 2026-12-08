@@ -23,7 +23,7 @@ inductive Val where
   | set (elems : List Val)
   | seq (elems : List Val)
   | map (entries : List (Val × Val))
-  deriving Inhabited
+  deriving Inhabited, Repr
 
 namespace Val
 
