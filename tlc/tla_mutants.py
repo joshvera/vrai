@@ -165,7 +165,8 @@ def check(tlccert, ex_path, examples, jar, d, name, files, patch):
 
 
 def main():
-    tlccert, examples, jar, out = sys.argv[1:5]
+    # dump.py runs TLC in a scratch directory: relative paths would not resolve there.
+    tlccert, examples, jar, out = (os.path.abspath(a) for a in sys.argv[1:5])
     paths = sys.argv[5:] or sorted(
         os.path.join(r, f) for r, _, fs in os.walk("tlc/examples") for f in fs
         if f.endswith(".json") and "mutate" in json.load(open(os.path.join(r, f))))
