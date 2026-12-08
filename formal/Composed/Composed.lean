@@ -20,6 +20,9 @@ import Composed.Examples.NetCommit
 import Composed.EffectFrame
 import Composed.EffectSource
 import Composed.Examples.NetSource
+import Composed.EffectSourcePrefix
+import Composed.EffectSourceCommit
+import Composed.Examples.NetTerms
 import Composed.Examples.LeslieSim
 import Composed.Lawful
 import Composed.Examples.LawfulCounter
@@ -307,3 +310,53 @@ in the package fails the build through its warning.
 #print axioms Composed.Examples.NetSource.restore_no_world_run
 #print axioms Composed.Examples.NetSource.restore_not_adequate
 #print axioms Composed.Examples.NetSource.restore_not_framed
+#print axioms Composed.Examples.NetSource.forge_ill_typed
+#print axioms Composed.Examples.NetSource.forge_run
+#print axioms Composed.Examples.NetSource.forge_breaks
+#print axioms Composed.Prog.PrefixL.resume
+#print axioms Composed.Prog.loopPrefix_of_prefixL
+#print axioms Composed.Prog.oneOp_extends
+#print axioms Composed.Prog.opsLive_of_total
+#print axioms Composed.Prog.total_at
+#print axioms Composed.Prog.driver_commit
+#print axioms Composed.Prog.driver_commit_line
+#print axioms Composed.Prog.driver_commit_verdict
+#print axioms Composed.Prog.ab_prefix
+#print axioms Composed.Prog.ab_stranded
+#print axioms Composed.Prog.ab_conclusion
+#print axioms Composed.Prog.ab_not_opsLive
+#print axioms Composed.Examples.NetEffect.totalFifo_total
+#print axioms Composed.Examples.NetEffect.totalFifo_hsim
+#print axioms Composed.Examples.NetEffect.wacts_driver_commit
+#print axioms Composed.Examples.NetEffect.sendGuard_driver
+#print axioms Composed.Act.halts_zoom
+#print axioms Composed.Source.SVia.seval
+#print axioms Composed.Source.SVia.sprefix
+#print axioms Composed.Source.world_of_sprefix
+#print axioms Composed.Source.sprefix_of_world
+#print axioms Composed.Source.sprefix_iff
+#print axioms Composed.Source.halts_of_shalts
+#print axioms Composed.Source.shalts_of_noLoop
+#print axioms Composed.Source.committed_trans
+#print axioms Composed.Source.oneOp_trans
+#print axioms Composed.Source.source_completes
+#print axioms Composed.Source.source_commit
+#print axioms Composed.Source.source_commit_oneOp
+#print axioms Composed.Source.discipline
+#print axioms Composed.Examples.NetSource.passS_wt
+#print axioms Composed.Examples.NetSource.passS_committed
+#print axioms Composed.Examples.NetSource.deliverS_wt
+#print axioms Composed.Examples.NetSource.deliverS_committed
+#print axioms Composed.Examples.NetSource.deliverS_deliver
+#print axioms Composed.Examples.NetSource.deliverS_extends
+#print axioms Composed.Examples.NetSource.deliverS_discipline
+#print axioms Composed.Examples.NetSource.deliverGuardS_wt
+#print axioms Composed.Examples.NetSource.deliverGuardS_not_committed
+#print axioms Composed.Examples.NetSource.deliverGuard_not_committed
+#print axioms Composed.Examples.NetSource.deliverGuardS_stranded
+#print axioms Composed.Examples.NetSource.deliverTotalS_wt
+#print axioms Composed.Examples.NetSource.deliverTotalS_committed
+#print axioms Composed.Examples.NetSource.deliverTotalS_covers
+#print axioms Composed.Examples.NetSource.journal_hsim
+#print axioms Composed.Examples.NetSource.deliverLogS_wt
+#print axioms Composed.Examples.NetSource.deliverLogS_driver

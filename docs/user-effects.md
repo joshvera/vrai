@@ -189,10 +189,20 @@ Rules. The first and the last five are new:
 - **Opacity (new).** Actions reach an interface-typed field only through its ops: no field
   access, no construction, no comparison. Invariants and properties may read it, since the
   model checker must and most protocols need it (messages in flight).
+  Implemented in Lean, for a calculus with one explicitly passed handle per action
+  (`EffectSource.lean`): a well-typed term cannot see a handle's representation
+  (`representation_independence`, `obs_irrelevant`), and the rule is needed for inspection
+  (`peek_breaks`) and for construction (`forge_breaks`). That the front end's check implies the
+  typing is not proved: the surface language is not formalised.
 - **Linearity (new).** An interface-typed field is used linearly in an action: each op's
   returned handler value is the one the next op on that field receives, and the last one is
   put back. An action cannot drop, duplicate or restore an old handler value (without this rule
   a model could send and then put the old network back, and no driver could follow).
+  Implemented in Lean as the same type system: a well-typed term has exactly the logged runs of
+  its reading as a workload in a world (`adequacy`), and the handle it returns is the initial
+  one after the logged operations (`frame`); `restore_not_adequate` is the model that sends and
+  puts the old network back. Proved for one handle per action; two interfaces go through the
+  sum signature (`deliverLogS_driver`), and per-field or per-key linearity is not proved.
 - **Commit (new).** After its first op an action cannot block. At the effect boundary the
   implementation has already performed the op, so a branch with no successor would leave the
   implementation moved and no line to describe it. Two checks enforce it, each covering what
@@ -203,6 +213,17 @@ Rules. The first and the last five are new:
   guards on the action's first op stay (`Bag.recv`'s `require t == at`): they disable the action
   before anything happened. `no_line` in `NetEffect.lean` is the run the checker reports: the
   first receive happens and no line describes it.
+  Implemented in Lean (`EffectCommit.lean`). For a driver whose calls always return, running a
+  committed action that halts, the run that performed an op always goes on: to a failure, or to
+  a good end whose line the model has (`driver_commit`, `driver_commit_verdict`); this needs
+  only the front end's half, and fails without it (`sendGuard_driver`). On the model's side, a
+  committed action whose later ops do not block where reached, that halts and cannot fail,
+  goes on from every logged prefix to a line (`committed_extends`, `committed_wline`), and each
+  of the four hypotheses is needed (`NetCommit.lean`). `discipline` in `EffectSourceCommit.lean`
+  joins the three rules on source terms. Not implemented: an executable form of the checker's
+  half, and the link from the front end's syntactic check to `Committed`. The rule has a cost:
+  a guard on a received message is rejected, so a model must say what it does with a message it
+  does not want (`deliverGuardS`, `deliverTotalS` in `NetTerms.lean`).
 - **Errors are results (new).** A fallible op says so in its signature, `(Self, Result<T, E>)`,
   and the model handles the error as a value (`pass` keeps the token on `Dropped`). There is no
   `raise` and no error ending. An action has three endings: it ends well (a line), it is

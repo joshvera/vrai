@@ -9,7 +9,8 @@ the handler's state. The surface language is different: an interface value is an
 that an action binds, passes and puts back (`let (net, r) = self.net.send(..)`), and two rules of
 the front end, **opacity** and **linearity**, are what make the reading as a `Prog` in a world
 correct. This file states those rules on a small calculus in which interface values are
-first-class, and proves that they are sufficient and that each is necessary.
+values that a term binds and passes explicitly (not stored, not made from data), and proves
+that the rules are sufficient and that each is necessary.
 
 ## The calculus
 
@@ -27,10 +28,12 @@ world.
 | `ite p x e₁ e₂` | branch on `x` |
 | `bnd h' x e₁ e₂` | `let (h', x) = { e₁ }; e₂`: a block, or the body of a first-order procedure |
 | `iter dec x h body` | loop: `body` returns `(d, h)`; `dec d` goes round with a new `x`, or ends |
+| `forge τ' h mk ys k` | `let h = mk(ys); k`: construct a handle of the representation `τ'` |
 
 The syntax is untyped, and it can misuse a handle. `cp` duplicates one; an old variable still
 holds the old handler state after an `op`, so a term can use or return it again; a term can
-return a handle other than the newest, dropping that one. Every place that reads data (`ys`, the
+return a handle other than the newest, dropping that one; `forge` makes a handle out of data.
+Every place that reads data (`ys`, the
 `x` of `ite` and `ret`) is a generic data primitive, and applied to a handle it sees the
 representation through `ob : τ → D` (a serialiser, a hash, a structural comparison): `SEval` is
 parametrised by `ob`, so inspection is expressible and its result depends on `τ`.
@@ -41,11 +44,13 @@ datum, the returned handle and the workload state, or a failure and the workload
 
 `WT Γ ℓ e` is the type system: `Γ` lists the data variables and `ℓ` is the one live handle.
 An `op` or a handle `cp` consumes `ℓ` and binds the next live handle; `ret` and `iter` take `ℓ`;
-every data position takes a variable of `Γ`. So a handle is used exactly once on each path and
-only by an `op`, a move or the final `ret`.
+every data position takes a variable of `Γ`; `forge` has no rule. So a handle is used exactly
+once on each path and only by an `op`, a move or the final `ret`, and the only handles are the
+one the term was given and those its operations returned.
 
 `trans e δ : Prog E ρ ε D` erases handles: `δ` is the data environment, an `op` is `Prog.op`,
-a move is nothing.
+a move is nothing. (`forge` is erased as well; no theorem is about the translation of an
+ill-typed term.)
 
 ## What is proved
 
@@ -67,14 +72,25 @@ For `WT Γ ℓ e` and `Rel Γ ℓ env δ t` (the environment holds `t` at `ℓ` 
 * `source_sound`: a `Prog.wlp` proved against a specification holds of every source run under
   every refining handler (`adequacy`, `Prog.soundness`).
 
-`Examples/NetSource.lean` has the necessity of both rules: an ill-typed term that inspects a
-handle and breaks representation independence, and an ill-typed term that restores an old
-handle, whose run no workload in the world has.
+`Examples/NetSource.lean` has the necessity of the rules: an ill-typed term that inspects a
+handle and breaks representation independence (`peek`), one that constructs a handle
+(`forgeEmpty`) and one that restores an old handle (`restore`); the last two have runs no
+workload in the world has.
+
+The commit rule on terms, source prefixes and the statement that joins the three rules
+(`discipline`) are in `EffectSourcePrefix.lean` and `EffectSourceCommit.lean`.
+`Examples/NetTerms.lean` has `pass` and `deliver` as terms and a term over two interfaces.
 
 ## Limits
 
 * **One instance.** A typing context has one live handle, as the surface has one field per
-  interface. Several instances need a context of handles and a world with one component each.
+  interface. Two interfaces are one handle over the sum signature and the product state
+  (`Handler.sum`, `Handler.hsim_pair`; `Examples/NetTerms.lean`, `deliverLogS`). Two fields,
+  each linear on its own, need a context of handles and a world with one component each; that
+  and per-key instances are not proved.
+* **Explicit handle passing, not first-class handles.** A handle can be bound, aliased, passed
+  through a block and returned. It cannot be stored in `ρ` or inside a datum; `forge` is the
+  only form that makes one, and it is ill typed.
 * **First-order.** `bnd` is a block; a first-order procedure is a block whose handle parameter is
   renamed by `cp`. There are no handle-valued closures, containers or pairs.
 * **No shadowing of data by a handle.** A variable that binds a handle (`h'`, the `y` of a handle
@@ -83,7 +99,12 @@ handle, whose run no workload in the world has.
 * A loop carries one datum and the handle. Other variables of the body are local to a round.
 * `WT` is sufficient, not necessary: an ill-typed term can still be adequate.
 * The target is `Prog`. The reading of the surface language as terms of this calculus is not
-  formalised, and neither is the commit rule.
+  formalised.
+* Adequacy of linear state passing against a state-monad reading is a known result (linear
+  types and monads; uniqueness typing), and `representation_independence` is the first-order,
+  one-directional instance of representation independence for an abstract type. What is
+  specific here: the handle is a model-checker state, the relation is a forward simulation on
+  good outcomes, and the log is preserved.
 -/
 
 namespace Composed
@@ -153,6 +174,10 @@ inductive Tm (E : Type → Type) (ρ ε D : Type) : Type 1 where
   /-- Run `body`, which returns `(d, handle)`; on `dec d = .inl a` rebind `h` and `x := a` and go
   round again, on `.inr b` return `b` and the handle. -/
   | iter (dec : D → D ⊕ D) (x h : Var) (body : Tm E ρ ε D) : Tm E ρ ε D
+  /-- `let h = mk(ys); k`: construct a handle from data. `mk` builds a handler state of the
+  representation `τ'`, so the term names a representation; it has a run only under a handler
+  whose state type is `τ'`. No typing rule admits it. -/
+  | forge (τ' : Type) (h : Var) (mk : List D → τ') (ys : List Var) (k : Tm E ρ ε D) : Tm E ρ ε D
 
 variable {E : Type → Type} {ρ ε D τ : Type}
 
@@ -223,6 +248,10 @@ inductive SEval (hd : Handler E τ ε) (ob : τ → D) :
   | iterErr {dec : D → D ⊕ D} {x h : Var} {body : Tm E ρ ε D} {env : Env D τ} {s s' : ρ}
       {e : ε} {tr : List (Event E)} (hb : SEval hd ob body env s tr (.err e s')) :
       SEval hd ob (.iter dec x h body) env s tr (.err e s')
+  | forge {h : Var} {mk : List D → τ} {ys : List Var} {k : Tm E ρ ε D} {env : Env D τ} {s : ρ}
+      {tr : List (Event E)} {o : Out ρ ε (D × τ)}
+      (hk : SEval hd ob k (upd env h (.hnd (mk (obsArgs ob env ys)))) s tr o) :
+      SEval hd ob (.forge τ h mk ys k) env s tr o
 
 /-! ## The type system -/
 
@@ -262,6 +291,7 @@ def trans : Tm E ρ ε D → (Var → D) → Prog E ρ ε D
   | .ite p x e₁ e₂, δ => if p (δ x) then trans e₁ δ else trans e₂ δ
   | .bnd _ x e₁ e₂, δ => .bind (trans e₁ δ) fun d => trans e₂ (upd δ x d)
   | .iter dec x _ body, δ => .loop (iterK dec fun a => trans body (upd δ x a)) (δ x)
+  | .forge _ _ _ _ k, δ => trans k δ
 
 /-- The handler in the world: it runs on the second component. -/
 abbrev worldH (ρ : Type) (hd : Handler E τ ε) : Handler E (ρ × τ) ε :=
@@ -532,6 +562,9 @@ theorem world_of_seval {hd : Handler E τ ε} {ob : τ → D} {e : Tm E ρ ε D}
       obtain ⟨t', rfl⟩ := src_err he₁
       rw [← upd_self δ x] at hO₁
       exact ⟨_, RunL.loop (RunL.bindErr (RunL.bindErr hO₁)), rfl⟩
+  | forge _ _ =>
+    intro Γ ℓ δ t hwt hrel
+    cases hwt
 
 /-- The rounds of a translated loop are the rounds of the source loop. -/
 theorem seval_of_loopRun {hd : Handler E τ ε} (ob : τ → D) {Γ : List Var} {ℓ x : Var}
@@ -662,6 +695,9 @@ theorem seval_of_world {hd : Handler E τ ε} (ob : τ → D) : ∀ (e : Tm E ρ
       refine seval_of_loopRun ob hxl (fun hrel' hr' => ih hb hrel' hr') hl (w := (s, t)) ?_
       rw [upd_self]
       exact hrel
+  | forge τ' h mk ys k _ =>
+    intro Γ ℓ δ env t s tr O hwt hrel hr
+    cases hwt
 
 /-- **Adequacy.** For a well-typed term whose live handle holds `t`, the source runs are exactly
 the logged runs of its translation in the world, from `(s, t)`, with the same log. -/

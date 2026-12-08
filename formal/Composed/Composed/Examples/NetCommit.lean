@@ -4,9 +4,9 @@ import Composed.Examples.NetEffect
 /-!
 # Example: the commit rule on the token-passing workload
 
-`EffectCommit.lean` proves that a logged prefix of an action extends to a line under four
-hypotheses. Here they are discharged for the workload of `NetEffect.lean` under the bag network,
-and each is shown to be needed.
+`EffectCommit.lean` proves that the run that performed a logged prefix of an action goes on to
+a line under four hypotheses. Here they are discharged for the workload of `NetEffect.lean`
+under the bag network, and each is shown to be needed.
 
 * `wacts_extend`: every logged prefix of `pass` and `deliver` extends to a wire line. Both are
   committed (`wacts_committed`), perform one operation per run, so the checker's half holds from
@@ -29,6 +29,12 @@ and each is shown to be needed.
 
 `sendFail` is a failure of the model. A failure of a driver's harness (`stranded`) is not in the
 model, and none of this excludes it.
+
+The driver form: `wacts_driver_commit` is `driver_commit_line` for any network driver whose
+operations always return and that simulates the bag, on `pass` and `deliver`; the bag model is
+asked for nothing. `totalFifo` is such a driver (`totalFifo_total`, `totalFifo_hsim`). The
+front end's half is needed there too: `sendGuard_driver` is a prefix of `sendGuard` under
+`totalFifo` with no continuation, while every other hypothesis of `driver_commit` holds.
 -/
 
 namespace Composed.Examples.NetEffect
@@ -95,10 +101,20 @@ theorem wacts_safe (l : Lab) {w : World} (hw : Inv w) :
   | deliver =>
     exact Act.wlp_mono (fun _ _ _ => trivial) (fun _ _ h => h) (deliver_safe bag_refines w hw)
 
-/-- **Every logged prefix of `pass` and `deliver` under the bag network extends to a line.** -/
-theorem wacts_extend {l : Lab} {w t : World} {tr : List (Event Net)} (hw : Inv w)
-    (hp : PrefixL wbag (wacts l) w tr t) :
-    ∃ ws w', WStep wbag wireM wacts view w ⟨l, tr.map wireM.enc ++ ws, none⟩ w' :=
+/-- The workload is committed in any world. -/
+theorem wacts_committed_at (τ : Type) (l : Lab) : (dacts τ l).Committed := by
+  refine committed_lift _ _ ?_
+  cases l
+  · exact pass_committed _
+  · exact deliver_committed
+
+/-- **Every logged prefix of `pass` and `deliver` under the bag network extends to a line**: the
+rest `y` of the action runs on from the state `t` the prefix stands in, and the line carries the
+workload state it ends in. -/
+theorem wacts_extend {l : Lab} {w t : World} {y : Prog Net World Unit Unit}
+    {tr : List (Event Net)} (hw : Inv w) (hp : PrefixL wbag (wacts l) w tr t y) :
+    ∃ tr' a w', RunL wbag y t tr' (.ok a w') ∧
+      WStep wbag wireM wacts view w ⟨l, tr.map wireM.enc ++ tr'.map wireM.enc, some w'.1⟩ w' :=
   committed_wline wireM view (wacts_committed l) (wacts_opsLive l w) (wacts_halts l w)
     (wacts_safe l hw) hp
 
@@ -176,9 +192,10 @@ theorem drain_halts (w : World) : (handle wbag (inWorld (List Nat) drain)).Halts
 /-- **Every logged prefix of `drain` under the bag network extends to a good run.** The loop
 performs operations in every round; `pending_loop` discharges the checker's half round by
 round, and the number of messages in flight is the variant. -/
-theorem drain_extends {w t : World} {tr : List (Event Net)} (hw : Inv w)
-    (hp : PrefixL wbag (inWorld (List Nat) drain) w tr t) :
-    ∃ tr' a w', RunL wbag (inWorld (List Nat) drain) w (tr ++ tr') (.ok a w') :=
+theorem drain_extends {w t : World} {y : Prog Net World Unit Unit} {tr : List (Event Net)}
+    (hw : Inv w) (hp : PrefixL wbag (inWorld (List Nat) drain) w tr t y) :
+    ∃ tr' a w', RunL wbag y t tr' (.ok a w') ∧
+      RunL wbag (inWorld (List Nat) drain) w (tr ++ tr') (.ok a w') :=
   committed_extends (committed_lift _ _ drain_committed) (drain_opsLive w []) (drain_halts w)
     (Act.wlp_mono (fun _ _ _ => trivial) (fun _ _ h => h) (drain_safe bag_refines w hw)) hp
 
@@ -191,8 +208,8 @@ theorem recv2_committed : (inWorld (List Nat) recv2).Committed :=
 
 /-- After the first receive, with one message in flight... -/
 theorem recv2_prefix (tok : St) :
-    PrefixL wbag (inWorld (List Nat) recv2) (tok, [1]) [⟨Net.recv, 1⟩] (tok, []) :=
-  .bindL (.op ((Act.run_zoom _ _ _ _).2 ⟨.ok 1 [], first_op_runs, rfl⟩))
+    ∃ y, PrefixL wbag (inWorld (List Nat) recv2) (tok, [1]) [⟨Net.recv, 1⟩] (tok, []) y :=
+  ⟨_, .bindL (.op ((Act.run_zoom _ _ _ _).2 ⟨.ok 1 [], first_op_runs, rfl⟩))⟩
 
 /-- ...the second receive is reached and has no outcome: **the checker's half fails**... -/
 theorem recv2_not_opsLive (tok : St) : ¬ OpsLive wbag (inWorld (List Nat) recv2) (tok, [1]) [] := by
@@ -235,11 +252,12 @@ theorem sendGuard_opsLive (w : World) : OpsLive wbag (inWorld (List Nat) sendGua
 
 /-- The send is performed... -/
 theorem sendGuard_prefix (tok : St) (n : List Nat) :
-    PrefixL wbag (inWorld (List Nat) sendGuard) (tok, n) [⟨Net.send 1, Except.ok ()⟩]
-      (tok, n ++ [1]) :=
-  .bindL (.op (send_runs tok n))
+    ∃ y, PrefixL wbag (inWorld (List Nat) sendGuard) (tok, n) [⟨Net.send 1, Except.ok ()⟩]
+      (tok, n ++ [1]) y :=
+  ⟨_, .bindL (.op (send_runs tok n))⟩
 
-/-- ...and no run of `sendGuard` ends, well or not: the prefix has no extension. -/
+/-- ...and no run of `sendGuard` ends, well or not: the prefix has no extension, and the run
+that reached it has no continuation (`PrefixL.resume`). -/
 theorem sendGuard_no_run (w : World) (tr : List (Event Net)) (o : Out World Unit Unit) :
     ¬ RunL wbag (inWorld (List Nat) sendGuard) w tr o := by
   intro hr
@@ -268,8 +286,8 @@ theorem sendSpin_opsLive (w : World) : OpsLive wbag sendSpin w [] :=
   opsLive_of_oneOp _ (show sendSpin.OneOp from Or.inr ⟨trivial, fun _ => trivial⟩) w
 
 theorem sendSpin_prefix (tok : St) (n : List Nat) :
-    PrefixL wbag sendSpin (tok, n) [⟨Net.send 1, Except.ok ()⟩] (tok, n ++ [1]) :=
-  .bindL (.op (send_runs tok n))
+    ∃ y, PrefixL wbag sendSpin (tok, n) [⟨Net.send 1, Except.ok ()⟩] (tok, n ++ [1]) y :=
+  ⟨_, .bindL (.op (send_runs tok n))⟩
 
 /-- ...and has no run at all, so its prefix has no extension... -/
 theorem sendSpin_no_run (w : World) (tr : List (Event Net)) (o : Out World Unit Unit) :
@@ -282,9 +300,9 @@ theorem sendSpin_no_run (w : World) (tr : List (Event Net)) (o : Out World Unit 
 /-- ...because **it does not halt**: the third hypothesis is needed. -/
 theorem sendSpin_not_halts (tok : St) (n : List Nat) : ¬ (handle wbag sendSpin).Halts (tok, n) :=
   fun hh =>
-    let ⟨_, o, hr⟩ := committed_completes (sendSpin_prefix tok n) sendSpin_committed
-      (sendSpin_opsLive _) hh
-    sendSpin_no_run _ _ o hr
+    let ⟨_, hp⟩ := sendSpin_prefix tok n
+    let ⟨_, o, hr⟩ := committed_completes hp sendSpin_committed (sendSpin_opsLive _) hh
+    sendSpin_no_run _ _ o (hp.resume hr)
 
 theorem sendSpin_safe (w : World) :
     (handle wbag sendSpin).wlp (fun _ _ => True) (fun _ _ => False) w :=
@@ -307,8 +325,8 @@ theorem sendFail_halts (w : World) : (handle wbag sendFail).Halts w :=
     ⟨Act.noLoop_zoom _ _ (bag_noLoop _ _), fun _ => trivial⟩ w
 
 theorem sendFail_prefix (tok : St) (n : List Nat) :
-    PrefixL wbag sendFail (tok, n) [⟨Net.send 1, Except.ok ()⟩] (tok, n ++ [1]) :=
-  .bindL (.op (send_runs tok n))
+    ∃ y, PrefixL wbag sendFail (tok, n) [⟨Net.send 1, Except.ok ()⟩] (tok, n ++ [1]) y :=
+  ⟨_, .bindL (.op (send_runs tok n))⟩
 
 /-- ...but to no good one... -/
 theorem sendFail_no_line (w : World) (tr : List (Event Net)) (a : Unit) (w' : World) :
@@ -322,8 +340,9 @@ theorem sendFail_no_line (w : World) (tr : List (Event Net)) (a : Unit) (w' : Wo
 theorem sendFail_not_safe (tok : St) (n : List Nat) :
     ¬ (handle wbag sendFail).wlp (fun _ _ => True) (fun _ _ => False) (tok, n) :=
   fun hs =>
-    let ⟨_, a, w', hr⟩ := committed_extends sendFail_committed (sendFail_opsLive _)
-      (sendFail_halts _) hs (sendFail_prefix tok n)
+    let ⟨_, hp⟩ := sendFail_prefix tok n
+    let ⟨_, a, w', _, hr⟩ := committed_extends sendFail_committed (sendFail_opsLive _)
+      (sendFail_halts _) hs hp
     sendFail_no_line _ _ a w' hr
 
 /-- `recv2` halts and cannot fail, so the checker's half is all it lacks. -/
@@ -335,5 +354,109 @@ theorem recv2_halts (w : World) : (handle wbag (inWorld (List Nat) recv2)).Halts
 theorem recv2_safe (w : World) :
     (handle wbag (inWorld (List Nat) recv2)).wlp (fun _ _ => True) (fun _ _ => False) w := by
   simp [recv2, Prog.lift, handle, Handler.at, bag, Act.wlp_zoom]
+
+/-! ## The driver form, and why it needs the front end's half -/
+
+/-- A FIFO driver whose `recv` fails when nothing is in flight (the harness times out): every
+operation returns. -/
+def totalFifo : Handler Net (List Nat) Unit
+  | _, .send d => fifo _ (.send d)
+  | _, .recv => Act.bind Act.get fun n =>
+      match n with
+      | [] => Act.fail ()
+      | d :: rest => Act.bind (Act.set rest) fun _ => Act.pure d
+  | _, .pending => fifo _ .pending
+
+theorem totalFifo_total : Total totalFifo := by
+  intro β c n
+  cases c with
+  | send d =>
+    exact ⟨.ok (.ok ()) (n ++ [d]),
+      by simp [totalFifo, fifo, Act.run_bind, Act.modify, Act.run_det, Act.run_pure]⟩
+  | recv =>
+    cases n with
+    | nil => exact ⟨.err () [], by simp [totalFifo, Act.run_get_bind, Act.run_fail]⟩
+    | cons d rest =>
+      refine ⟨.ok d rest, ?_⟩
+      simp only [totalFifo, Act.run_get_bind]
+      simp [Act.run_bind, Act.run_set, Act.run_pure]
+  | pending =>
+    exact ⟨.ok (!n.isEmpty) n, by simp [totalFifo, fifo, Act.run_get_bind, Act.run_pure]⟩
+
+/-- Its good outcomes are the FIFO network's, so it simulates the bag. -/
+theorem totalFifo_hsim : HSim Eq totalFifo bag := by
+  intro β c n _ b n' hR ho
+  subst hR
+  refine ⟨n', ?_, rfl⟩
+  cases c with
+  | send d => exact fifo_within_bag _ _ _ _ ho
+  | pending => exact fifo_within_bag _ _ _ _ ho
+  | recv =>
+    refine fifo_within_bag _ Net.recv _ _ ?_
+    simp only [totalFifo, Act.run_get_bind] at ho
+    simp only [fifo, Act.run_get_bind]
+    cases n with
+    | nil => simp [Act.run_fail] at ho
+    | cons d rest => exact ho
+
+/-- **Commit for a network driver.** A driver whose operations always return and that simulates
+the bag network, running `pass` or `deliver`: the run that performed a prefix goes on to a
+finished run, and if that run is good, the prefix as written, completed by the rest, is a line
+of the bag model with the driver's token. The bag model is asked for nothing: no `OpsLive`, no
+invariant. -/
+theorem wacts_driver_commit {τ : Type} {R : τ → List Nat → Prop} {h : Handler Net τ Unit}
+    (hh : HSim R h bag) (ht : Total h) {l : Lab} {w t : St × τ} {v : World}
+    (hR : Prog.World R w v)
+    (hhalt : (handle (Handler.at (Lens.snd St τ) h) (dacts τ l)).Halts w)
+    {y : Prog Net (St × τ) Unit Unit} {tr : List (Event Net)}
+    (hp : PrefixL (Handler.at (Lens.snd St τ) h) (dacts τ l) w tr t y) :
+    ∃ tr' o, RunL (Handler.at (Lens.snd St τ) h) y t tr' o ∧ (o.IsOk → ∃ v',
+      WStep wbag wireM wacts view v
+        ⟨l, tr.map wireM.enc ++ tr'.map wireM.enc, some o.state.1⟩ v' ∧
+      Prog.World R o.state v') :=
+  driver_commit_line (hsim_world hh) (total_at _ ht) wireM (fun l => psim_world R (acts l))
+    (fun _ _ hR => hR.1) (wacts_committed_at τ l) hR hhalt hp
+
+/-- The total FIFO driver in the world. -/
+abbrev wtotal : Handler Net World Unit := Handler.at net totalFifo
+
+theorem send_runs_total (tok : St) (n : List Nat) :
+    (wtotal _ (Net.send 1)).Run (tok, n) (.ok (Except.ok ()) (tok, n ++ [1])) :=
+  send_runs tok n
+
+theorem totalFifo_noLoop : ∀ β (c : Net β), (totalFifo β c).NoLoop := by
+  intro β c
+  cases c with
+  | send d => exact bag_noLoop _ (.send d)
+  | pending => exact bag_noLoop _ .pending
+  | recv =>
+    refine ⟨trivial, fun n => ?_⟩
+    cases n <;> simp [Act.NoLoop, Act.fail, Act.set, Act.pure, Act.det]
+
+/-- `sendGuard` under the total driver: every hypothesis of `driver_commit` but `Committed`
+holds. The driver is total (`totalFifo_total`) and simulates the bag (`totalFifo_hsim`), the
+action is the model's own (`psim_world`), and it halts. -/
+theorem sendGuard_driver_halts (w : World) :
+    (handle wtotal (inWorld (List Nat) sendGuard)).Halts w :=
+  Act.NoLoop.halts (x := handle wtotal (inWorld (List Nat) sendGuard))
+    ⟨Act.noLoop_zoom _ _ (totalFifo_noLoop _ _), fun _ => Act.noLoop_zoom _ _ trivial⟩ w
+
+theorem sendGuard_driver_no_run (w : World) (tr : List (Event Net)) (o : Out World Unit Unit) :
+    ¬ RunL wtotal (inWorld (List Nat) sendGuard) w tr o := by
+  intro hr
+  have h := run_of_runL hr
+  simp [sendGuard, Prog.lift, handle, Handler.at, Act.run_bind, Act.run_zoom, totalFifo, fifo,
+    Act.run_assume, Act.modify, Act.run_det, Act.run_pure, Out.mapState] at h
+
+/-- **Without the front end's half the driver form fails**: the total driver performs the send
+of `sendGuard`, and the run that performed it has no continuation, good or failing. The
+operation is left with no line and no failure to report: a silent block. -/
+theorem sendGuard_driver (tok : St) (n : List Nat) :
+    ∃ y, PrefixL wtotal (inWorld (List Nat) sendGuard) (tok, n) [⟨Net.send 1, Except.ok ()⟩]
+        (tok, n ++ [1]) y ∧
+      ∀ tr' o, ¬ RunL wtotal y (tok, n ++ [1]) tr' o := by
+  have hp : PrefixL wtotal (inWorld (List Nat) sendGuard) (tok, n) [⟨Net.send 1, Except.ok ()⟩]
+      (tok, n ++ [1]) _ := .bindL (.op (send_runs_total tok n))
+  exact ⟨_, hp, fun tr' o hr => sendGuard_driver_no_run _ _ o (hp.resume hr)⟩
 
 end Composed.Examples.NetEffect

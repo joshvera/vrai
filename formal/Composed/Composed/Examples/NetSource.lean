@@ -7,13 +7,18 @@ import Composed.Examples.NetEffect
 Terms of `EffectSource.lean` over the network signature `Net` of `NetEffect.lean`, with data
 `Nat`. The network handle is variable `0`.
 
-* `drainS` is `NetEffect.drain` written with a first-class network: a loop that asks `pending`,
-  receives, and threads the handle. It is well typed (`drainS_wt`), so a counting FIFO driver's
-  good runs of it are the bag model's (`drainS_driver`, by `representation_independence`).
+* `drainS` corresponds to `NetEffect.drain`, written with the network as a value: a loop that
+  asks `pending`, receives, and threads the handle. It is well typed (`drainS_wt`), so a
+  counting FIFO driver's good runs of it are the bag model's (`drainS_driver`, by
+  `representation_independence`).
 * **Opacity is needed.** `peek` passes the handle to a data primitive. It is ill typed
   (`peek_ill_typed`), and `peek_breaks`: with the counting FIFO observed through its private
   count, no observation function on the model's messages in flight makes the conclusion of
   `representation_independence` hold of it.
+* **The ban on construction is needed.** `forgeEmpty` sends and then returns a network it made
+  from no data. It is ill typed in every context (`forge_ill_typed`), and `forge_breaks`: it has
+  a run that logs the send and returns an empty network from an empty one, which no workload in
+  the world has, and which the frame excludes.
 * **Linearity is needed.** `restore` aliases the handle, sends on it, drops the handle the send
   returned and returns the old one. It is ill typed (`restore_ill_typed`) and it has a run under
   `bag` that logs the send and returns the network unchanged (`restore_run`). No workload in the
@@ -44,8 +49,9 @@ def drainBody : Tm Net St Unit Nat :=
           (.ret 4 0)))
       (.act 4 (fun _ => Act.pure 1) [] (.ret 4 0)))
 
-/-- `NetEffect.drain` with the network as a value: variable `0` is the network, `1` the loop's
-datum. -/
+/-- The counterpart of `NetEffect.drain` with the network as a value: variable `0` is the
+network, `1` the loop's datum. No theorem relates the two programs; `deliverS_deliver` in
+`NetTerms.lean` does for `deliver`. -/
 def drainS : Tm Net St Unit Nat :=
   .iter (fun d => if d = 0 then .inl 0 else .inr 0) 1 0 drainBody
 
@@ -190,6 +196,43 @@ theorem restore_not_framed (d : Nat) (ob : List Nat → Nat) (δ : Var → Nat) 
     ∃ t', SEval bag ob (restore d) (initEnv δ 0 t) () (sent d) (.ok (1, t') ()) ∧
       ¬ Replay bag (sent d) t t' := by
   refine ⟨t, restore_run d ob (upd_same _ _ _), fun hr => ?_⟩
+  have hl := congrArg List.length (send_replay bag_refines hr)
+  simp at hl
+
+/-! ## Opacity is needed: construction -/
+
+/-- Send on the network, then construct an empty network out of no data and return that one. No
+handle is read and none is used twice; the term makes one. -/
+def forgeEmpty (d : Nat) : Tm Net Unit Unit Nat :=
+  .op 1 2 (fun _ => Net.send d) encSend 0 [] (.forge (List Nat) 3 (fun _ => []) [] (.ret 2 3))
+
+theorem forge_ill_typed (d : Nat) (Γ : List Var) (ℓ : Var) : ¬ WT Γ ℓ (forgeEmpty d) := by
+  intro h
+  unfold forgeEmpty at h
+  cases h with
+  | op _ _ _ hk => cases hk
+
+/-- From an empty network, `forgeEmpty` logs its send and returns an empty network. -/
+theorem forge_run (d : Nat) (ob : List Nat → Nat) {env : Env Nat (List Nat)}
+    (h : env 0 = .hnd []) : SEval bag ob (forgeEmpty d) env () (sent d) (.ok (1, []) ()) := by
+  have hr := SEval.ret (hd := bag) (ob := ob) (x := 2) (s := ()) (h := 3) (t := [])
+    (env := upd (upd (upd env 1 (.hnd ([] ++ [d]))) 2 (.data (encSend (.ok ())))) 3 (.hnd []))
+    (upd_same _ _ _)
+  rw [upd_other _ _ (by decide), upd_same] at hr
+  refine SEval.opOk (t := []) (t' := [] ++ [d]) (r := Except.ok ()) h ?_ (SEval.forge hr)
+  simp [bag, Act.run_bind, Act.modify, Act.run_det, Act.run_pure]
+
+/-- **Without the ban on construction, adequacy and the frame fail.** `forgeEmpty` has a run
+that logs a successful send and returns the network it started from. No workload in the world
+has such a run under any network that refines the contract (`restore_no_world_run`), its own
+translation included, and the returned handle is not the initial one after the logged send. -/
+theorem forge_breaks (d : Nat) (ob : List Nat → Nat) (δ : Var → Nat) :
+    SEval bag ob (forgeEmpty d) (initEnv δ 0 []) () (sent d) (.ok (1, []) ()) ∧
+    ¬ RunL (Handler.at (Lens.snd Unit (List Nat)) bag)
+      (inWorld (List Nat) (trans (forgeEmpty d) δ)) ((), []) (sent d) (.ok 1 ((), [])) ∧
+    ¬ Replay bag (sent d) [] [] := by
+  refine ⟨forge_run d ob (upd_same _ _ _), restore_no_world_run bag_refines d _ _ _ _ _,
+    fun hr => ?_⟩
   have hl := congrArg List.length (send_replay bag_refines hr)
   simp at hl
 

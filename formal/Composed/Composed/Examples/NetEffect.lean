@@ -21,7 +21,9 @@ asks with `pending` instead.
   whose harness may also fail, which ends no line and so needs no counterpart in the model.
 * The limits of the line format: `no_line` (an op followed by a blocked op) and `stranded` (a
   harness failure after a logged op) leave runs no line describes; after a failed first op the
-  log goes on (`log_continues`). `countFifo` is a driver with its own state.
+  log goes on (`log_continues`). `countFifo` is a driver with its own state. The commit rule
+  excludes the first and names the second as the only other ending: `EffectCommit.lean`
+  (`committed_extends`, `driver_commit`) and `Examples/NetCommit.lean`.
 * `wire_log` replays a three-line log under `bag`.
 * Errors are results: `send` returns `Except NetErr Unit`, and the workload handles a dropped
   send by keeping the token. A lossy network (`lossy`) refines the same contract, so the same
