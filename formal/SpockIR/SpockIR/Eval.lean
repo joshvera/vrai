@@ -95,7 +95,7 @@ def subsetsOf (xs : List Val) : M (List Val) :=
 def rangeVals (lo hi : Int) : M (List Val) :=
   if hi < lo then pure []
   else if hi - lo + 1 > maxElements then throw (.limit s!"the set {lo}..={hi}")
-  else pure ((List.range (hi - lo + 1).toNat).map (fun i => Val.int (lo + i)))
+  else pure ((List.range (hi - lo + 1).toNat).map (fun (i : Nat) => Val.int (lo + (i : Int))))
 
 /-- Every value of a finite type, in spock's order. -/
 partial def typeVals (c : Ctx) (t : TyId) : M (List Val) := do
@@ -354,8 +354,7 @@ partial def eval (c : Ctx) (fuel : Nat) (env : Env) (e : Expr) : M Val := do
     return .bool !(← runAction c fuel a vals true).isEmpty
   | .bitvec _ => unsup "BitVec"
 
-partial def evalBool (c : Ctx) (fuel : Nat) (env : Env) (e : Expr) : M Bool := do
-  (← eval c fuel env e).asBool
+partial def evalBool (c : Ctx) (fuel : Nat) (env : Env) (e : Expr) : M Bool := do (← eval c fuel env e).asBool
 
 partial def binary (c : Ctx) (fuel : Nat) (env : Env) (op : BinOp) (a b : Expr) : M Val := do
   match op with

@@ -153,8 +153,7 @@ mutual
     | "Type" => return .type (← nat v)
     | _ => throw s!"unknown Domain {k}"
 
-  partial def decodeBinders (j : Json) : D (List (LocalId × Domain)) := do
-    (← arr j).mapM fun b => do
+  partial def decodeBinders (j : Json) : D (List (LocalId × Domain)) := do (← arr j).mapM fun b => do
       let xs ← arr b
       return (← nat (← at_ xs 0), ← decodeDomain (← at_ xs 1))
 
@@ -187,14 +186,12 @@ mutual
     | "Builtin" => do
       let xs ← arr v; return .builtin (← decodeBuiltin (← at_ xs 0)) (← decodeExprs (← at_ xs 1))
     | "Call" => do let xs ← arr v; return .call (← nat (← at_ xs 0)) (← decodeExprs (← at_ xs 1))
-    | "If" => return .ite (← decodeExpr (← field v "cond")) (← decodeExpr (← field v "then"))
-        (← decodeExpr (← field v "otherwise"))
+    | "If" => return .ite (← decodeExpr (← field v "cond")) (← decodeExpr (← field v "then")) (← decodeExpr (← field v "otherwise"))
     | "Match" => do
       let arms ← (← arr (← field v "arms")).mapM fun a => do
         let xs ← arr a; return (← decodePattern (← at_ xs 0), ← decodeExpr (← at_ xs 1))
       return .match_ (← decodeExpr (← field v "scrutinee")) arms
-    | "Let" => return .let_ (← nat (← field v "local")) (← decodeExpr (← field v "value"))
-        (← decodeExpr (← field v "body"))
+    | "Let" => return .let_ (← nat (← field v "local")) (← decodeExpr (← field v "value")) (← decodeExpr (← field v "body"))
     | "Struct" => do let xs ← arr v; return .struct (← nat (← at_ xs 0)) (← decodeExprs (← at_ xs 1))
     | "Ctor" => do
       let xs ← arr v
@@ -209,17 +206,14 @@ mutual
         let xs ← arr u
         return (← (← arr (← at_ xs 0)).mapM decodePathStep, ← decodeExpr (← at_ xs 1))
       return .update (← decodeExpr (← field v "base")) ups
-    | "Quant" => return .quant (← bool (← field v "exists")) (← decodeBinders (← field v "binders"))
-        (← decodeExpr (← field v "body"))
-    | "Choose" => return .choose (← nat (← field v "local")) (← decodeDomain (← field v "domain"))
-        (← decodeExpr (← field v "body"))
+    | "Quant" => return .quant (← bool (← field v "exists")) (← decodeBinders (← field v "binders")) (← decodeExpr (← field v "body"))
+    | "Choose" => return .choose (← nat (← field v "local")) (← decodeDomain (← field v "domain")) (← decodeExpr (← field v "body"))
     | "SetOf" => do
       let filter ← match fieldOpt v "filter" with
         | some f => some <$> decodeExpr f
         | none => pure none
       return .setOf (← decodeBinders (← field v "binders")) filter (← decodeExpr (← field v "value"))
-    | "MapOf" => return .mapOf (← nat (← field v "local")) (← decodeDomain (← field v "domain"))
-        (← decodeExpr (← field v "value"))
+    | "MapOf" => return .mapOf (← nat (← field v "local")) (← decodeDomain (← field v "domain")) (← decodeExpr (← field v "value"))
     | "Enabled" => do
       let xs ← arr v; return .enabled (← nat (← at_ xs 0)) (← decodeExprs (← at_ xs 1))
     | "BitVec" => pure (.bitvec v)
@@ -231,21 +225,16 @@ partial def decodeStep (j : Json) : D Step := do
   match k with
   | "Yield" => return .yield (← decodeExpr v)
   | "Stop" => pure .stop
-  | "Let" => return .let_ (← nat (← field v "local")) (← decodeExpr (← field v "value"))
-      (← decodeStep (← field v "then"))
-  | "OneOf" => return .oneOf (← nat (← field v "local")) (← decodeDomain (← field v "domain"))
-      (← decodeStep (← field v "then"))
+  | "Let" => return .let_ (← nat (← field v "local")) (← decodeExpr (← field v "value")) (← decodeStep (← field v "then"))
+  | "OneOf" => return .oneOf (← nat (← field v "local")) (← decodeDomain (← field v "domain")) (← decodeStep (← field v "then"))
   | "Any" => return .any (← (← arr v).mapM decodeStep)
-  | "If" => return .ite (← decodeExpr (← field v "cond")) (← decodeStep (← field v "then"))
-      (← decodeStep (← field v "otherwise"))
+  | "If" => return .ite (← decodeExpr (← field v "cond")) (← decodeStep (← field v "then")) (← decodeStep (← field v "otherwise"))
   | "Match" => do
     let arms ← (← arr (← field v "arms")).mapM fun a => do
       let xs ← arr a; return (← decodePattern (← at_ xs 0), ← decodeStep (← at_ xs 1))
     return .match_ (← decodeExpr (← field v "scrutinee")) arms
-  | "Bind" => return .bind (← nat (← field v "local")) (← nat (← field v "action"))
-      (← decodeExprs (← field v "args")) (← decodeStep (← field v "then"))
-  | "Random" => return .random (← nat (← field v "local")) (← decodeDomain (← field v "domain"))
-      (← decodeExpr (← field v "outcome"))
+  | "Bind" => return .bind (← nat (← field v "local")) (← nat (← field v "action")) (← decodeExprs (← field v "args")) (← decodeStep (← field v "then"))
+  | "Random" => return .random (← nat (← field v "local")) (← decodeDomain (← field v "domain")) (← decodeExpr (← field v "outcome"))
   | _ => throw s!"unknown Step {k}"
 
 def decodeLocals (j : Json) : D (List Local) := do (← arr j).mapM decodeLocal

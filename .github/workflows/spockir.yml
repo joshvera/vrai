@@ -17,6 +17,11 @@ jobs:
           repository: joshvera/spock
           ref: ${{ env.SPOCK_REV }}
           path: spock
+      - run: curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none && echo "$HOME/.elan/bin" >> $GITHUB_PATH
+      - name: build the Lean mirror
+        working-directory: formal/SpockIR
+        shell: bash
+        run: lake build 2>&1 | tee build.log
       - name: dump the corpus IR with the pinned spock
         shell: bash
         run: |
@@ -40,11 +45,6 @@ jobs:
           mkdir -p ../walks
           timeout 1200 ./target/release/examples/walk_dump ../walks 20 40 $(cat ../specs.txt) > ../walks.log || echo "walk_dump exit $?"
           echo "walk files: $(ls ../walks | wc -l)"
-      - run: curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none && echo "$HOME/.elan/bin" >> $GITHUB_PATH
-      - name: build the Lean mirror
-        working-directory: formal/SpockIR
-        shell: bash
-        run: lake build 2>&1 | tee build.log
       - name: round trip every model through Lean
         run: python3 ci/roundtrip.py formal/SpockIR/.lake/build/bin/spockir ir work
       - name: diff the engine's walks against Lean
