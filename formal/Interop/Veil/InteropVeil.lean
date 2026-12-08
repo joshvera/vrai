@@ -1,5 +1,9 @@
+import Lean
 import Veil.Frontend.DSL.Action.Semantics.Definitions
+import Lentil.Basic
 import Composed.Veil
+import Composed.Finite
+import Composed.Lentil
 
 /-!
 # The Veil transcription is Veil
@@ -21,15 +25,31 @@ type, and Loom's `wp` is a monad algebra folded through three transformers. What
 * **Base `wp`.** `base_wp`: Loom's `wp` of a `VeilExecM` computation, under any algebra `inst`
   of `DivM` over `Prop` and any handler `hd`, is `basePost hd (inst.μ .div)`.
 * **`wp`.** `demonic_wp_eq` and `angelic_wp_eq`: `DemonicChoice.NonDetT.wp` is `wpD` and
-  `AngelicChoice.NonDetT.wp` is `wpAng` of the translation, at `D = inst.μ .div`. That is
-  `True` under `PartialCorrectness` and `False` under `TotalCorrectness` (`DivM.total`), by
-  `rfl`: `wpD_partial_eq`, `wpD_total_eq`, `wpAng_partial_eq`, `wpAng_total_eq`.
+  `AngelicChoice.NonDetT.wp` is `wpAng` of the translation, at `D = inst.μ .div`, by
+  induction on the program. The value `inst.μ .div` is `True` at the instance of
+  `PartialCorrectness` and `False` at that of `TotalCorrectness` (`DivM.total`), and only
+  that unfolding is definitional. `wpD_partial_eq`, `wpD_total_eq` and `wpAng_total_eq` are
+  `demonic_wp_eq` and `angelic_wp_eq` at these instances.
 * **Readings.** `demonSucc_eq`, `demonFail_eq`, `ignoreEx_eq`, `angelFail_eq`, on Loom's
   generic `wp` as Veil writes it, and `*_triple` for the triples.
 * **Derived notions.** `toTransition_eq`, `enabled_eq`, `toTransitionDerived_eq`,
   `operational_eq`.
 * **Headline theorems on the originals.** `wpD_iff`, `wpD_total_iff`, `wpAng_iff`,
-  `toTransition_iff`, `enabled_iff`, `toTransitionDerived_iff`, `operational_iff`.
+  `toTransition_iff`, `enabled_iff`, `toTransitionDerived_iff`, `operational_iff`, and the
+  two reading aids `demonFail_partial` and `exception_keeps_state`.
+* **`Composed/Finite.lean`.** This package compiles it. Its key theorems about the
+  transcription are restated on Veil's definitions: `wpD_iff_eval` and
+  `toTransition_iff_eval`. The others transfer by `ignoreEx_eq`, `demonTotal_eq`,
+  `angelFail_eq` and `toTransition_eq`.
+* **Lentil at Veil's pin.** Veil pins Lentil 61e533f, while `formal/Interop/Lentil` proves
+  `Composed/Lentil.lean` equal to Lentil 8626b0e. The section "Lentil at Veil's pin" proves
+  the same seventeen equations, by `rfl`, against the Lentil that Veil imports.
+
+**Scope.** What is related to the transcription is Veil's `wp` in its readings, the notions
+derived from it, and `VeilExecM.operational`. The image `ofVeil` in the step layer is defined
+in `Composed/Veil.lean`; nothing here relates it to an executable semantics of `VeilM`
+(Loom's `NonDetT.extractList` and its soundness theorems, Veil's extraction). The headline theorems
+relate Veil's definitions to that image.
 
 Universes are fixed at `Type`, as in Veil: `VeilExecM` and `VeilM` take `ρ σ α : Type`.
 -/
@@ -178,6 +198,19 @@ theorem angelic_wp_eq [inst : MAlgOrdered _root_.DivM Prop] (hd : Int → Prop) 
     show ((⌜p a⌝ : ρ → σ → Prop) r s ∧ AngelicChoice.NonDetT.wp (f a) post r s) = _
     rw [embed_apply, embed_apply, embed_prop, ih]
 
+/-- `demonic_wp_eq` as an equation of predicate transformers, with the algebra and the handler
+instance explicit, for use at a named instance. -/
+theorem demonic_wp_eq_fun [inst : MAlgOrdered _root_.DivM Prop] (hd : Int → Prop)
+    (h : IsHandler hd) (x : VeilM m ρ σ α) (post : α → ρ → σ → Prop) :
+    DemonicChoice.NonDetT.wp x post = wpD hd (inst.μ .div) (toTrans x) post :=
+  funext fun r => funext fun s => demonic_wp_eq hd x post r s
+
+/-- `angelic_wp_eq` as an equation of predicate transformers; see `demonic_wp_eq_fun`. -/
+theorem angelic_wp_eq_fun [inst : MAlgOrdered _root_.DivM Prop] (hd : Int → Prop)
+    (h : IsHandler hd) (x : VeilM m ρ σ α) (post : α → ρ → σ → Prop) :
+    AngelicChoice.NonDetT.wp x post = wpAng hd (inst.μ .div) (toTrans x) post :=
+  funext fun r => funext fun s => angelic_wp_eq hd x post r s
+
 /-- Loom's generic `wp` on `VeilM` under `DemonicChoice`, which is how Veil writes it, is
 `wpD` of the translation (`DemonicChoice.NonDetT.wp_eq_wp`). -/
 theorem wp_demonic_eq [inst : MAlgOrdered _root_.DivM Prop] (hd : Int → Prop) [IsHandler hd]
@@ -205,31 +238,18 @@ variable (hd : Int → Prop) (x : VeilM m ρ σ α) (post : α → ρ → σ →
 
 theorem wpD_partial_eq :
     (open PartialCorrectness in let _ : IsHandler hd := ⟨⟩; DemonicChoice.NonDetT.wp x post) =
-      wpD hd True (toTrans x) post := by
-  letI : IsHandler hd := ⟨⟩
-  funext r s
-  exact demonic_wp_eq (inst := PartialCorrectness.instMAlgOrderedDivMProp) hd x post r s
+      wpD hd True (toTrans x) post :=
+  demonic_wp_eq_fun (inst := PartialCorrectness.instMAlgOrderedDivMProp) hd ⟨⟩ x post
 
 theorem wpD_total_eq :
     (open TotalCorrectness in let _ : IsHandler hd := ⟨⟩; DemonicChoice.NonDetT.wp x post) =
-      wpD hd False (toTrans x) post := by
-  letI : IsHandler hd := ⟨⟩
-  funext r s
-  exact demonic_wp_eq (inst := DivM.total Prop) hd x post r s
-
-theorem wpAng_partial_eq :
-    (open PartialCorrectness in let _ : IsHandler hd := ⟨⟩; AngelicChoice.NonDetT.wp x post) =
-      wpAng hd True (toTrans x) post := by
-  letI : IsHandler hd := ⟨⟩
-  funext r s
-  exact angelic_wp_eq (inst := PartialCorrectness.instMAlgOrderedDivMProp) hd x post r s
+      wpD hd False (toTrans x) post :=
+  demonic_wp_eq_fun (inst := DivM.total Prop) hd ⟨⟩ x post
 
 theorem wpAng_total_eq :
     (open TotalCorrectness in let _ : IsHandler hd := ⟨⟩; AngelicChoice.NonDetT.wp x post) =
-      wpAng hd False (toTrans x) post := by
-  letI : IsHandler hd := ⟨⟩
-  funext r s
-  exact angelic_wp_eq (inst := DivM.total Prop) hd x post r s
+      wpAng hd False (toTrans x) post :=
+  angelic_wp_eq_fun (inst := DivM.total Prop) hd ⟨⟩ x post
 
 /-! ## Veil's four readings -/
 
@@ -369,28 +389,119 @@ theorem operational_iff (c : VeilExecM m ρ σ α) (res : Except Int α) :
 
 end headline
 
+/-! ## The reading aids of `Composed/Veil.lean`, on Veil's definitions -/
+
+/-- A divergent action, as a Veil action. -/
+def divAct : VeilM m Unit Unit Unit := .vis (fun _ _ => _root_.DivM.div) .pure
+
+theorem toTrans_divAct : toTrans (m := m) divAct = Composed.Veil.divAct := rfl
+
+/-- **`DemonFail` is partial correctness** (`Composed.Veil.demonFail_partial`). A divergent
+Veil action satisfies Veil's `DemonFail` `wp` with postcondition `False`; its image diverges
+and is not totally correct. -/
+theorem demonFail_partial :
+    [DemonFail| wp (divAct (m := m)) (fun _ _ _ => False)] () () ∧
+      (ofVeil () (toTrans (m := m) divAct)).Diverges () ∧
+      ¬ (ofVeil () (toTrans (m := m) divAct)).wp (fun _ _ => False) (fun _ _ => False) () := by
+  rw [demonFail_eq, toTrans_divAct]
+  exact Composed.Veil.demonFail_partial
+
+/-- A base computation that writes `1` and then throws, as a `VeilExecM`. -/
+def setThenThrow : VeilExecM m Unit Nat Unit := fun _ _ => _root_.DivM.res (Except.error 0, 1)
+
+theorem toExec_setThenThrow : toExec (m := m) setThenThrow = Composed.Veil.setThenThrow := rfl
+
+/-- **`VeilExecM.operational` keeps the state of a computation that throws**
+(`Composed.Veil.exception_keeps_state`): it relates the pre-state `0` to `1` with the
+exception, not to `0`, and the action has no transition. -/
+theorem exception_keeps_state :
+    (setThenThrow (m := m)).operational () 0 1 (Except.error 0) ∧
+      ¬ (setThenThrow (m := m)).operational () 0 0 (Except.error 0) ∧
+      ∀ s', ¬ VeilM.toTransition (m := m) (.vis setThenThrow .pure) () 0 s' := by
+  rw [operational_eq, toTransition_eq, toExec_setThenThrow]
+  exact Composed.Veil.exception_keeps_state
+
+/-! ## `Composed/Finite.lean`, on Veil's definitions -/
+
+section finite
+variable (x : VeilM m ρ σ α) (w : Composed.Veil.Listing (toTrans x)) (r : ρ) (n : Nat) {s : σ}
+
+/-- **Veil's `IgnoreEx hd` of a listed action, by `eval`** at any fuel
+(`Composed.Veil.wpD_iff_eval` at `D = True`): every listed outcome satisfies the
+postcondition, with `hd` for an exception. -/
+theorem wpD_iff_eval (hd : Int → Prop) (Q : α → ρ → σ → Prop) :
+    [IgnoreEx hd| wp x Q] r s ↔
+      ∀ o, some o ∈ Composed.Act.eval n (Composed.Veil.ofVeilL r w) s →
+        o.post (fun a t => Q a r t) (fun e _ => hd e) := by
+  rw [ignoreEx_eq]
+  exact (Composed.Veil.wpD_iff_eval w r n hd True Q).trans
+    ⟨fun h => h.2, fun h => ⟨fun _ => True.intro, h⟩⟩
+
+/-- **Veil's transitions of a listed action are the results `eval` lists**, at any fuel
+(`Composed.Veil.toTransition_iff_eval`), on `VeilM.toTransition`. -/
+theorem toTransition_iff_eval {s' : σ} :
+    x.toTransition r s s' ↔
+      ∃ a, some (Composed.Out.ok a s') ∈ Composed.Act.eval n (Composed.Veil.ofVeilL r w) s := by
+  rw [toTransition_eq]
+  exact Composed.Veil.toTransition_iff_eval w r n
+
+end finite
+
+/-! ## Lentil at Veil's pin
+
+Veil pins Lentil 61e533f; `formal/Interop/Lentil` builds against 8626b0e. The transcription
+`Composed/Lentil.lean` equals the Lentil that Veil imports as well, by `rfl`. -/
+
+section lentil
+universe u
+variable {τ : Type u}
+
+theorem lentil_exec_eq : Composed.Lentil.exec τ = Lentil.exec τ := rfl
+theorem lentil_pred_eq : Composed.Lentil.pred τ = Lentil.pred τ := rfl
+theorem lentil_action_eq : Composed.Lentil.action τ = Lentil.action τ := rfl
+theorem lentil_state_pred_eq : @Composed.Lentil.state_pred τ = @Lentil.state_pred τ := rfl
+theorem lentil_action_pred_eq : @Composed.Lentil.action_pred τ = @Lentil.action_pred τ := rfl
+theorem lentil_tl_implies_eq : @Composed.Lentil.tl_implies τ = @Lentil.tl_implies τ := rfl
+theorem lentil_later_eq : @Composed.Lentil.later τ = @Lentil.later τ := rfl
+theorem lentil_tl_not_eq : @Composed.Lentil.tl_not τ = @Lentil.tl_not τ := rfl
+theorem lentil_tl_and_eq : @Composed.Lentil.tl_and τ = @Lentil.tl_and τ := rfl
+theorem lentil_tl_or_eq : @Composed.Lentil.tl_or τ = @Lentil.tl_or τ := rfl
+theorem lentil_always_eq : @Composed.Lentil.always τ = @Lentil.always τ := rfl
+theorem lentil_eventually_eq : @Composed.Lentil.eventually τ = @Lentil.eventually τ := rfl
+theorem lentil_enabled_eq : @Composed.Lentil.enabled τ = @Lentil.enabled τ := rfl
+theorem lentil_tl_enabled_eq : @Composed.Lentil.tl_enabled τ = @Lentil.tl_enabled τ := rfl
+theorem lentil_leads_to_eq : @Composed.Lentil.leads_to τ = @Lentil.leads_to τ := rfl
+theorem lentil_weak_fairness_eq :
+    @Composed.Lentil.weak_fairness τ = @Lentil.weak_fairness τ := rfl
+theorem lentil_strong_fairness_eq :
+    @Composed.Lentil.strong_fairness τ = @Lentil.strong_fairness τ := rfl
+
+end lentil
+
 end InteropVeil
 
-#print axioms InteropVeil.toTrans_ofTrans
-#print axioms InteropVeil.ofTrans_toTrans
-#print axioms InteropVeil.base_wp
-#print axioms InteropVeil.demonic_wp_eq
-#print axioms InteropVeil.angelic_wp_eq
-#print axioms InteropVeil.wpD_partial_eq
-#print axioms InteropVeil.wpD_total_eq
-#print axioms InteropVeil.wpAng_total_eq
-#print axioms InteropVeil.ignoreEx_eq
-#print axioms InteropVeil.demonSucc_eq
-#print axioms InteropVeil.demonFail_eq
-#print axioms InteropVeil.angelFail_eq
-#print axioms InteropVeil.toTransition_eq
-#print axioms InteropVeil.enabled_eq
-#print axioms InteropVeil.toTransitionDerived_eq
-#print axioms InteropVeil.operational_eq
-#print axioms InteropVeil.wpD_iff
-#print axioms InteropVeil.wpD_total_iff
-#print axioms InteropVeil.wpAng_iff
-#print axioms InteropVeil.toTransition_iff
-#print axioms InteropVeil.enabled_iff
-#print axioms InteropVeil.toTransitionDerived_iff
-#print axioms InteropVeil.operational_iff
+/-! ## Axioms
+
+Every constant in this package's namespace is checked, not a hand-kept list: the build fails
+if one depends on an axiom other than `propext`, `Classical.choice` and `Quot.sound`
+(`sorryAx` included). One line is logged per theorem, in the format of `#print axioms`. -/
+
+open Lean Elab Command in
+run_cmd
+  let ns := `InteropVeil
+  let allowed := [``propext, ``Classical.choice, ``Quot.sound]
+  let names := (← getEnv).constants.fold (init := #[]) fun acc n _ =>
+    if ns.isPrefixOf n then acc.push n else acc
+  let mut bad : Array MessageData := #[]
+  let mut theorems := 0
+  for n in names.qsort Name.lt do
+    let axioms := (← collectAxioms n).qsort Name.lt
+    unless axioms.all allowed.contains do
+      bad := bad.push m!"'{n}' depends on axioms: {axioms.toList}"
+    if ((← getEnv).find? n matches some (.thmInfo _)) && !n.isInternalDetail then
+      theorems := theorems + 1
+      if axioms.isEmpty then logInfo m!"'{n}' does not depend on any axioms"
+      else logInfo m!"'{n}' depends on axioms: {axioms.toList}"
+  if theorems == 0 then throwError "no theorem in namespace {ns}"
+  unless bad.isEmpty do
+    throwError "axioms other than {allowed}:{indentD (MessageData.joinSep bad.toList "\n")}"

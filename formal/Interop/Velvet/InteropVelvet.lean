@@ -1,6 +1,8 @@
+import Lean
 import Velvet.Core.NonDet.WP
 import Velvet.Core.Partial.Instances
 import Composed.Velvet
+import Composed.Finite
 
 /-!
 # The Velvet transcription is Velvet
@@ -28,13 +30,26 @@ translation and theorems, not `rfl`:
   Velvet's own `Findable` instance. `wp_false_incomplete_state` and `wp_false_incomplete` say
   that Velvet's `wp` at `epost = fun _ => False` fails for them, while their images in the
   step layer are totally correct.
+* `naive_false_assume`, `naive_false_spin`: the two remaining counterexamples of
+  `Composed/Velvet.lean`, on Velvet's `assume' False` and on `spin`.
+* `wp_iff_eval`: the key theorem of `Composed/Finite.lean` (Velvet's `wp` of a listed program
+  is a check of the outcomes `Act.eval` lists) with Velvet's own `wp` on the left. This
+  package compiles `Composed/Finite.lean`; its other theorems about `Composed.Velvet.wp` are
+  not restated and transfer by `wp_eq`.
+
+**Scope.** Only Velvet's `wp` is related to the transcription. The image `ofVelvet` in the
+step layer is defined in `Composed/Velvet.lean`; nothing here relates it to Velvet's
+executable semantics `NonDetT.run` or to Velvet's soundness theorems. So `wp_sound` and
+`wp_iff` relate Velvet's `wp` to that image, and the incompleteness results
+(`wp_false_incomplete_state`, `wp_false_incomplete`, `naive_false_spin`) say that Velvet's
+`wp` is incomplete for total correctness of the image. They are statements about Velvet's
+programs as far as the image is their intended semantics, which is not proved here.
 -/
 
 open Std.WP Lean.Order
 
 namespace InteropVelvet
 
-open Composed (Act)
 open Composed.Velvet (Prog LoopFree ofVelvet)
 
 /-- Velvet's demonic programs over `StateT σ Option`, at universe `Type`. -/
@@ -213,14 +228,74 @@ theorem wp_false_incomplete :
   rw [wp_eq, toTrans_pickThenCount]
   exact Composed.Velvet.wp_false_incomplete
 
+/-- Velvet's `assume' False` is the transcription's `assumeFalse`. -/
+theorem toTrans_assumeFalse :
+    toTrans (NonDetT.assume' False : VProg Unit Unit) = Composed.Velvet.assumeFalse := rfl
+
+/-- **The naive image is wrong**, on Velvet's `assume' False`
+(`Composed.Velvet.naive_false_assume`). If an empty choice stays an empty choice (`Act.pick`)
+instead of becoming `fail`, total correctness holds of it in the step layer, and Velvet's `wp`
+at `epost = fun _ => False` does not. -/
+theorem naive_false_assume :
+    (Composed.Act.pick (.pred fun _ : Unit => False) : Composed.Act Unit Unit Unit).wp
+        (fun _ _ => True) (fun _ _ => False) () ∧
+      ¬ NonDetT.wp (NonDetT.assume' False : VProg Unit Unit) (fun _ _ => True)
+        (fun _ => False) () := by
+  rw [wp_eq, toTrans_assumeFalse]
+  exact Composed.Velvet.naive_false_assume
+
+/-- `while true do skip`, as a Velvet program. -/
+def spin : VProg Unit Unit := .repeatCont () (fun _ => .pure (.yield ())) fun b => .pure b
+
+theorem toTrans_spin : toTrans spin = Composed.Velvet.spin := rfl
+
+/-- **The divergence conjunct is needed**, on a Velvet program
+(`Composed.Velvet.naive_false_spin`). `spin` satisfies the `wlp` of its image with any
+postcondition, its image diverges, and Velvet's `wp` at `epost = fun _ => False` fails. -/
+theorem naive_false_spin :
+    (ofVelvet (toTrans spin)).wlp (fun _ _ => False) (fun _ _ => False) () ∧
+      (ofVelvet (toTrans spin)).Diverges () ∧
+      ¬ NonDetT.wp spin (fun _ _ => True) (fun _ => False) () := by
+  rw [wp_eq, toTrans_spin]
+  exact Composed.Velvet.naive_false_spin
+
+/-! ## `Composed/Finite.lean`, about Velvet's `wp` -/
+
+/-- **Velvet's `wp` of a listed program, by `eval`** (`Composed.Velvet.wp_iff_eval`). Where
+`wp_iff` holds and the search through the listed image never gave up, Velvet's own `wp` is a
+check of the listed outcomes. -/
+theorem wp_iff_eval (x : VProg σ α) (w : Composed.Velvet.Listing (toTrans x))
+    (post : α → σ → Prop) (epost : Unit → Prop) (hx : epost () ∨ LoopFree (toTrans x))
+    {s : σ} {n : Nat} (h : none ∉ Composed.Act.eval n (Composed.Velvet.ofVelvetL w) s) :
+    NonDetT.wp x post epost s ↔
+      ∀ o, some o ∈ Composed.Act.eval n (Composed.Velvet.ofVelvetL w) s →
+        o.post post (fun _ _ => epost ()) :=
+  (wp_iff_trans x post epost s).trans (Composed.Velvet.wp_iff_eval w hx h)
+
 end InteropVelvet
 
-#print axioms InteropVelvet.wp_iff_trans
-#print axioms InteropVelvet.wp_eq
-#print axioms InteropVelvet.toTrans_ofTrans
-#print axioms InteropVelvet.toTrans_surjective
-#print axioms InteropVelvet.wp_ofTrans
-#print axioms InteropVelvet.wp_sound
-#print axioms InteropVelvet.wp_iff
-#print axioms InteropVelvet.wp_false_incomplete_state
-#print axioms InteropVelvet.wp_false_incomplete
+/-! ## Axioms
+
+Every constant in this package's namespace is checked, not a hand-kept list: the build fails
+if one depends on an axiom other than `propext`, `Classical.choice` and `Quot.sound`
+(`sorryAx` included). One line is logged per theorem, in the format of `#print axioms`. -/
+
+open Lean Elab Command in
+run_cmd
+  let ns := `InteropVelvet
+  let allowed := [``propext, ``Classical.choice, ``Quot.sound]
+  let names := (← getEnv).constants.fold (init := #[]) fun acc n _ =>
+    if ns.isPrefixOf n then acc.push n else acc
+  let mut bad : Array MessageData := #[]
+  let mut theorems := 0
+  for n in names.qsort Name.lt do
+    let axioms := (← collectAxioms n).qsort Name.lt
+    unless axioms.all allowed.contains do
+      bad := bad.push m!"'{n}' depends on axioms: {axioms.toList}"
+    if ((← getEnv).find? n matches some (.thmInfo _)) && !n.isInternalDetail then
+      theorems := theorems + 1
+      if axioms.isEmpty then logInfo m!"'{n}' does not depend on any axioms"
+      else logInfo m!"'{n}' depends on axioms: {axioms.toList}"
+  if theorems == 0 then throwError "no theorem in namespace {ns}"
+  unless bad.isEmpty do
+    throwError "axioms other than {allowed}:{indentD (MessageData.joinSep bad.toList "\n")}"
