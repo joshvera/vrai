@@ -1,6 +1,6 @@
 # F0014 - Effects, certificates and effect traces in Spock
 
-- Status: Draft, rev 2.9. All three parts are built; this text describes what is built, and
+- Status: Draft, rev 2.10 (§4, the raft-rs case study). All three parts are built; this text describes what is built, and
   "Not yet" lists what isn't. Fork RFD; not proposed upstream.
 - Reviews (Fable, `research/effects-certs/` in the project files): rev 1 3/5; rev 2 3.5/5;
   rev 2.4 3.5/5 (§1 2.5, §2 4.5, §3 3.5). Rev 2.5 applies rev 2.4's changes 1 to 5: opacity
@@ -385,12 +385,50 @@ one instance is an error. Not yet: a line's `state` may still name an interface 
 
 Tests: `spock_engine/tests/effects.rs`, module `traces` (6).
 
+## 4. Case study: raft-rs `Storage` (rev 2.10)
+
+Code: conformance-testbed branch `claude/project-thread-b12j1d` (5b9d494, 21f8d8c), off
+`claude/project-thread-5m59dz` 712f134; spock at this branch (b057ef9). raft-rs is the
+version the testbed's driver pins.
+
+- **Spec.** `specs/raftrs/raftrs.spock` declares `interface Storage { new; save(term, vote,
+  commit, log); load -> Saved }` with handler `Disk`, and `State.disk: Map<Node, Storage>`.
+  Every input action saves at the node it writes; `restart` loads and rebuilds the node from
+  what it loaded. A helper action would rename the step, so the save is inlined at each of
+  the 39 sites. All 24 models load; state counts are unchanged (the disk is a function of the
+  node fields it saves), and on `bounded` (6.75M states at the budget) and `wide_bounded`
+  (5.83M) the check time differs by +0.5% and -6.5%, one run each.
+- **Driver.** Each line's `ops` lists `load` (restart, read from `MemStorage` before the
+  input) and `save` (read from `MemStorage` after the input's Readys), with `on` the node.
+- **Clean.** 15 configurations x 35 walks x 200 steps, uniform: 525 walks, 105,000 operation
+  lines, 0 rejected. Weighted (`--weight deliver=12 --weight propose=3 --weight tick=3`):
+  519 walks, 103,800 lines, 0 rejected; 1 `wide_snap` walk ended in a driver error
+  (`MemStorage` refused a Ready's snapshot as out of date), not a verdict.
+- **Seeded faults.** 22 storage faults in the driver (`RAFTRS_FAULT`), 20 walks each:
+  uniform 7 caught, weighted 11, together 12 of 22. Uniform walks never elect a leader (logs
+  stay empty), so log and commit faults go unreached. Every catch is a state divergence or a
+  refused input on the line after the fault, never an `ops` mismatch alone; the 10 misses
+  (`append_drop_last`, `append_twice_stale`, `hs_old_commit`, `commit_*`, `compact_plus`,
+  `restart_truncate`, `restart_commit_zero`, `snapshot_then_old`) are not yet triaged into
+  unreached and masked by a later write in the same Ready loop.
+- **Certificate.** `raftrs_commit.spock` is the committed log's terms (a step commits one or
+  two entries). `cert3`: three nodes, restarts, terms <= 1 and logs <= 1 before a step, at
+  most two messages in flight, no pre-vote, reads, transfers or conf changes, guarded in the
+  step since certificates refuse constraints. spock checks `cert3` refines it: 770,206
+  states, 9 s (4,034,040 with pre-vote). `cert3_small` (logs empty before a step): 16,002
+  states, a 64 MB certificate, which `spockcert` passes in 24 s (load 13 s), or 17 s on 4
+  chunks; the 4 seeded mutants fail. That needs `SeqOf` in the Lean evaluator (4b99ba5, PR 7's
+  branch).
+- **Scale gap.** Emitting `cert3`'s certificate runs out of 15 GB: `certificate()` holds every
+  state as a decoded `Value`, and a raft-rs state is about 4 KB of JSON. Both sides need
+  streamed or per-chunk loading before a 10^6-state raft-rs certificate.
+
 ## Plan
 
 1. (done) Effects, effect traces, `LCert` certificates with strong fairness, `certify_total`,
    CI on 17 corpus models with negatives. Rev 2.7: typed check, effect certificate, v3 and
    chunks.
-2. raft-rs case study. The handler boundary is raft-rs's `Storage` (the implementation is the
+2. (§4: clean, faults, a 16K-state Lean-checked certificate) raft-rs case study. The handler boundary is raft-rs's `Storage` (the implementation is the
    handler), with the Raft logic driven through `RawNode` at the action boundary; per-node
    `Net` instances need per-key handlers. A certificate for an effect model.
 3. Scale beyond 10^5 states (above); version 3 and chunks are done.
