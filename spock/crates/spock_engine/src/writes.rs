@@ -769,6 +769,7 @@ pub(crate) fn augment(
                         locals,
                         body,
                         span: original.span,
+                        op: None,
                     });
                     // The goal: the mutant writes something else, where it is defined. In
                     // `Builtin::Defined`, a mutant undefined in a state (a `choose` with no
@@ -794,6 +795,7 @@ pub(crate) fn augment(
                             otherwise: Box::new(Step::Stop),
                         },
                         span: original.span,
+                        op: None,
                     });
                     goal
                 };
@@ -967,6 +969,7 @@ impl Shared {
                 otherwise: Box::new(Step::Stop),
             },
             span: action.span,
+            op: None,
         }
     }
 
@@ -1004,6 +1007,7 @@ impl Shared {
             locals,
             body: replace_yield(&action.body, &at_yield),
             span: action.span,
+            op: None,
         }
     }
 }

@@ -574,8 +574,7 @@ fn checked(
                     _ => None,
                 };
                 properties::lower_for(program, cert)
-            })
-        {
+            }) {
             Ok(lowered) => lowered,
             Err(err) => {
                 let report = Report {
@@ -1550,8 +1549,9 @@ impl<'a> Search<'a, '_> {
                 .to_owned());
         }
         if !model.constraints.is_empty() || !model.step_constraints.is_empty() {
-            return Err("certificates for models with constraints are not supported (F0014)"
-                .to_owned());
+            return Err(
+                "certificates for models with constraints are not supported (F0014)".to_owned()
+            );
         }
         if self.budget_spent {
             return Err("the search stopped early, so its graph is not the reachable graph".into());
@@ -1562,10 +1562,8 @@ impl<'a> Search<'a, '_> {
             // SAFETY: every id here came from this set, and the workers wait.
             .map(|id| as_words(&unsafe { shared.seen.state(*id) })[..vars].to_vec())
             .collect();
-        let states: Vec<Value> = ids
-            .iter()
-            .map(|id| Value::Struct(program.state, self.values(*id).fields))
-            .collect();
+        let states: Vec<Value> =
+            ids.iter().map(|id| Value::Struct(program.state, self.values(*id).fields)).collect();
         let n = ids.len();
         let succ: Vec<Vec<u32>> = (0..n).map(|s| graph.successors(s as u32).to_vec()).collect();
         let params = &shared.compiled.params;
@@ -1631,12 +1629,15 @@ impl<'a> Search<'a, '_> {
             let binders = f
                 .binders
                 .iter()
-                .map(|(x, _)| decode(shared.program, shared.store, args[x.index()], locals[x.index()].ty))
+                .map(|(x, _)| {
+                    decode(shared.program, shared.store, args[x.index()], locals[x.index()].ty)
+                })
                 .collect();
             let mut en = Vec::with_capacity(words.len());
             let mut tk = Vec::with_capacity(words.len());
             for (s, w) in words.iter().enumerate() {
-                let v = self.walk.value_with(&mut self.heap, enabled, &args, w, None).map_err(error)?;
+                let v =
+                    self.walk.value_with(&mut self.heap, enabled, &args, w, None).map_err(error)?;
                 en.push(self.heap.as_bool(v));
                 let mut row = Vec::with_capacity(succ[s].len());
                 for &t in &succ[s] {

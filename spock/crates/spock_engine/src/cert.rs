@@ -230,9 +230,7 @@ fn rank(raw: &Raw, inst: &Instance) -> Result<Vec<Vec<(u32, u32)>>, String> {
             ));
         }
     }
-    Ok((0..n)
-        .map(|s| if q[s] { vec![(layer[s], help[s])] } else { Vec::new() })
-        .collect())
+    Ok((0..n).map(|s| if q[s] { vec![(layer[s], help[s])] } else { Vec::new() }).collect())
 }
 
 #[cfg(test)]

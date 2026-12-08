@@ -237,7 +237,9 @@ impl<'a> Annotator<'a> {
                 ModelEntry::Const { value, .. } | ModelEntry::Set { value, .. } => {
                     self.work.push(Visit::Expr(value))
                 }
-                ModelEntry::Spec { .. } | ModelEntry::Refines { .. } => {}
+                ModelEntry::Spec { .. }
+                | ModelEntry::Refines { .. }
+                | ModelEntry::Handler { .. } => {}
             }
         }
         Ok(())
@@ -294,6 +296,13 @@ impl<'a> Annotator<'a> {
             Item::Model(m) => {
                 self.brace(m.span, Group::Block)?;
                 self.model_entries(&m.entries)?;
+            }
+            Item::Interface(i) => {
+                self.brace(i.span, Group::Block)?;
+                for op in &i.ops {
+                    self.work.extend(op.params.iter().map(|p| Visit::Type(&p.ty)));
+                    self.work.push(Visit::Type(&op.ret));
+                }
             }
         }
         Ok(())

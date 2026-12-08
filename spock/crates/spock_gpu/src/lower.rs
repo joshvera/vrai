@@ -564,6 +564,9 @@ pub fn lower(
     skip_liveness: bool,
 ) -> Result<PackedProgram, Ineligible> {
     bitvec_eligibility(program)?;
+    if program.has_ops() {
+        return Err(Ineligible::new("interface operations (F0014) are checked on CPU"));
+    }
     nat_eligibility(program)?;
     fold_eligibility(program)?;
     probability_eligibility(program)?;

@@ -139,6 +139,8 @@ fn lower_files(
     allow_abstract: bool,
 ) -> Result<crate::Loaded, Vec<Diagnostic>> {
     let one = |d: Diagnostic| vec![d];
+    let resolved = crate::effects::resolve(file, model).map_err(one)?;
+    let file: &ast::File = &resolved.file;
     let model = resolve_model(file, model).map_err(one)?;
     let symmetry_site = SymmetrySite::of(file, &model);
     let graph =
@@ -182,6 +184,11 @@ fn lower_files(
     };
     lowerer.run()?;
     let program = &mut lowerer.program;
+    for (name, site) in resolved.ops {
+        if let Some(a) = program.actions.iter_mut().find(|a| a.name == name) {
+            a.op = Some(site);
+        }
+    }
     if let Err(message) = program.probability_model() {
         let span = program.model.span;
         let mut diagnostic = Diagnostic::new(Span { lo: span.lo, hi: span.hi }, message);
@@ -465,6 +472,8 @@ impl<'a> ModelKey<'a> {
     fn of(entry: &'a ast::ModelEntry) -> Self {
         match entry {
             ast::ModelEntry::Atoms { ty, .. } => Self::Atoms(&ty.text),
+            // A type gets atoms or a handler, not both.
+            ast::ModelEntry::Handler { iface, .. } => Self::Atoms(&iface.text),
             ast::ModelEntry::Const { name, .. } => Self::Const(&name.text),
             ast::ModelEntry::Set { key, .. } => Self::Set(&key.text),
             ast::ModelEntry::Spec { .. } => Self::Spec,
@@ -477,6 +486,9 @@ fn duplicate_model_entry(entry: &ast::ModelEntry) -> Diagnostic {
     match entry {
         ast::ModelEntry::Atoms { ty, .. } => {
             Diagnostic::new(ty.span, format!("the model gives {} atoms twice", ty.text))
+        }
+        ast::ModelEntry::Handler { iface, .. } => {
+            Diagnostic::new(iface.span, format!("the model gives {} twice", iface.text))
         }
         ast::ModelEntry::Const { name, .. } => {
             Diagnostic::new(name.span, format!("the model gives {} twice", name.text))
@@ -1918,10 +1930,19 @@ impl<'a> Lowerer<'a> {
                     Callable::Fn { id, params, ret }
                 }
                 FnKind::Action => {
-                    if self.struct_fields(ret).is_none() {
+                    // A state, or a state and a result (F0014): `-> (Bag, Sent)`.
+                    let state = match self.program.ty(ret) {
+                        Type::Tuple(parts) if parts.len() == 2 => parts[0],
+                        _ => ret,
+                    };
+                    if self.struct_fields(state).is_none() {
                         return err(
                             f.ret.span,
-                            format!("action {} must return a state, a struct", f.name.text),
+                            format!(
+                                "action {} must return a state, a struct, or a state and a \
+                                 result: `-> (S, T)`",
+                                f.name.text
+                            ),
                         );
                     }
                     let id = ActionId(self.program.actions.len() as u32);
@@ -1931,6 +1952,7 @@ impl<'a> Lowerer<'a> {
                         locals: Vec::new(),
                         body: ir::Step::Stop,
                         span: self.sp(f.span),
+                        op: None,
                     });
                     Callable::Action { id, params, ret }
                 }
@@ -4122,11 +4144,22 @@ impl<'a> Lowerer<'a> {
                     return Ok(());
                 }
                 if let Some(call) = self.action_call(b, value)? {
-                    let PatternKind::Path(name) = &pattern.kind else {
+                    if let PatternKind::Path(name) = &pattern.kind {
+                        let local = b.bind(&name.text(), call.state, pattern.span);
+                        out.push(StepPrefix::Bind(local, call.action, call.args));
+                        return Ok(());
+                    }
+                    // `let (net, r) = self.net.send(..)`: an action that returns a tuple
+                    // (F0014), bound whole and then taken apart.
+                    if !matches!(*self.program.ty(call.state), Type::Tuple(_)) {
                         return err(pattern.span, "a step binds a name");
-                    };
-                    let local = b.bind(&name.text(), call.state, pattern.span);
+                    }
+                    let local = b.bind("(step)", call.state, pattern.span);
                     out.push(StepPrefix::Bind(local, call.action, call.args));
+                    let whole = self.mk(ir::ExprKind::Local(local), call.state, value.span);
+                    for (local, value) in self.let_pattern(b, pattern, whole, *span)? {
+                        out.push(StepPrefix::Let(local, value));
+                    }
                     return Ok(());
                 }
                 let value = self.expr(b, value, want)?;
@@ -4577,6 +4610,7 @@ impl<'a> Lowerer<'a> {
                 locals,
                 body: ir::Step::Stop,
                 span,
+                op: None,
             });
             id
         };
@@ -4634,7 +4668,9 @@ impl<'a> Lowerer<'a> {
                     }
                     refinements = these;
                 }
-                ast::ModelEntry::Atoms { .. } | ast::ModelEntry::Const { .. } => {}
+                ast::ModelEntry::Atoms { .. }
+                | ast::ModelEntry::Const { .. }
+                | ast::ModelEntry::Handler { .. } => {}
             }
         }
         let mut m = ir::Model {
@@ -5513,6 +5549,7 @@ impl<'a> Lowerer<'a> {
             locals: inner.locals,
             body: step,
             span: self.sp(body.span),
+            op: None,
         });
         let args = captures
             .iter()

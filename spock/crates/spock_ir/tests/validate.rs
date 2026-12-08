@@ -135,6 +135,7 @@ fn lost_update() -> Program {
         locals: vec![p_local.clone()],
         body: Step::Yield(init_state),
         span: Span::default(),
+        op: None,
     };
 
     // read and write
@@ -161,6 +162,7 @@ fn lost_update() -> Program {
         locals: vec![self_local.clone(), p_local.clone()],
         body: guarded(cond, read_state),
         span: Span::default(),
+        op: None,
     };
     let cur = pc_of_p(&mut b);
     let cond = is(&mut b, cur, WRITE);
@@ -188,6 +190,7 @@ fn lost_update() -> Program {
         locals: vec![self_local.clone(), p_local.clone()],
         body: guarded(cond, write_state),
         span: Span::default(),
+        op: None,
     };
 
     // next
@@ -214,6 +217,7 @@ fn lost_update() -> Program {
             then: Box::new(Step::Any(branches)),
         },
         span: Span::default(),
+        op: None,
     };
 
     // no_lost_update

@@ -146,6 +146,10 @@ pub(crate) fn probeable(program: &Program, action: ActionId, base: usize) -> boo
     action != program.model.init
         && !program.model.role(action).hidden()
         && action.index() < base
+        // An action that does an operation must finish once it has (F0014): a goal that
+        // stutters after it, or a mutated write, would break what its result means.
+        && !program.does_op(action)
+        && a.op.is_none()
         && a.params > 0
         && a.locals.first().is_some_and(|l| {
             l.name == "self" && *program.ty(l.ty) == spock_ir::Type::Def(program.state)
@@ -240,6 +244,7 @@ pub(crate) fn augment(program: &Program, base: usize) -> (Program, Vec<Goal>) {
                     locals: original.locals.clone(),
                     body,
                     span: original.span,
+                    op: None,
                 });
                 let goal = ActionId(out.actions.len() as u32);
                 let expr = |kind| Expr { kind, ty: bool_ty, span };
@@ -267,6 +272,7 @@ pub(crate) fn augment(program: &Program, base: usize) -> (Program, Vec<Goal>) {
                         otherwise: Box::new(Step::Stop),
                     },
                     span: original.span,
+                    op: None,
                 });
                 goals.push(Goal { action, index, part, span, form, goal, state_ty: params[0].ty });
             }
@@ -330,6 +336,7 @@ impl Wraps<'_> {
             locals: original.locals.clone(),
             body: Step::Stop,
             span: original.span,
+            op: None,
         });
         let mut body = original.body.clone();
         self.retarget(&mut body, goal, out);

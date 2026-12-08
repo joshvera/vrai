@@ -42,6 +42,7 @@ pub enum Item {
     Fn(FnItem),
     Spec(SpecItem),
     Model(ModelItem),
+    Interface(InterfaceItem),
 }
 
 impl Item {
@@ -55,8 +56,30 @@ impl Item {
             Item::Fn(i) => i.span,
             Item::Spec(i) => i.span,
             Item::Model(i) => i.span,
+            Item::Interface(i) => i.span,
         }
     }
+}
+
+/// `interface Net { action new() -> Net; action send(self, m: Msg) -> (Net, Sent); }`: an
+/// effect's operations (F0014). A model binds it to a handler struct with `type Net = Bag;`,
+/// and the front end replaces `Net` by `Bag` before lowering.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InterfaceItem {
+    pub name: Ident,
+    pub ops: Vec<OpDecl>,
+    pub span: Span,
+}
+
+/// `action send(self, m: Msg) -> (Net, Sent);`: an operation's signature. Without `self` it is
+/// the interface's constructor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpDecl {
+    pub name: Ident,
+    pub self_param: Option<Span>,
+    pub params: Vec<Param>,
+    pub ret: TypeExpr,
+    pub span: Span,
 }
 
 /// `use consensus { type Value = Value; }` or `use lib/paxos as small { const N = 1; }`: the
@@ -236,6 +259,8 @@ pub enum ModelEntry {
     Spec { spec: Path, span: Span },
     /// `refines = [consensus::main via State::as_consensus];`.
     Refines { refinements: Vec<Refinement>, span: Span },
+    /// `type Net = Bag;`: the handler struct of an interface (F0014).
+    Handler { iface: Ident, handler: Ident, span: Span },
 }
 
 /// `consensus::main via State::as_consensus`: the model's behaviors, mapped by the function,

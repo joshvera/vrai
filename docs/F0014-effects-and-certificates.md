@@ -1,6 +1,6 @@
 # F0014 - Effects, certificates and effect traces in Spock
 
-- Status: Draft, rev 2.1. Fork RFD; not proposed upstream. Rev 1 was reviewed by Fable at 3/5
+- Status: Draft, rev 2.2: §1 is built (below, "As built"). Fork RFD; not proposed upstream. Rev 1 was reviewed by Fable at 3/5
   (`research/effects-certs/F0014-rev1-review.md`); rev 2 applies its diff, and §2 is built.
   Rev 2 re-review: §2 as built 4/5, the whole 3.5/5 (`F0014-rev2-review.md`); rev 2.1 applies
   its items 1 to 3 (binding to the source IR, totality over views inside `certify`, a pure
@@ -114,6 +114,39 @@ yields per op-`Bind` continuation and reports a zero.
   aliases the bound local to the receiver (`spock_engine/src/writes.rs`), goal wrapping yields
   it at the state type (`requires.rs`, `writes.rs`), chain detection keys on the first
   argument (`compile.rs`).
+
+### As built (rev 2.2)
+
+Code: `spock_syntax` (`interface` items, `type I = H;` model entries), `spock_types/src/effects/`
+(checks and substitution), `spock_types/src/lower.rs` (tuple-returning actions), `spock_ir`
+(`Action::op`), `spock_engine/src/compile.rs` (the commit check). Example:
+`spock/examples/effects/token_ring.spock`, one ring checked over `Bag`, `Fifo` and `Lossy`.
+Tests: `spock_types/tests/effects.rs` (9), `spock_engine/tests/effects.rs` (3, both backends).
+
+Where this differs from the design above:
+
+- **Op sites live on the action, not the bind.** `Action::op: Option<OpSite>` marks a
+  handler's action as the operation it implements, so every `Step::Bind` of it is a call of
+  that operation. `Step::Bind` is unchanged, and so are its 17 consumers. A handler action
+  that another handler action calls directly also counts as an operation; that is the
+  conservative side for the commit check.
+- **No `Action::ret`.** The bound local of a tuple-returning action has the tuple type, and
+  `validate` checks it as before. Only `let` with a tuple pattern takes it apart.
+- **The commit check.** A non-tail bind of an operation (not `new`) reads a count of emitted
+  states before and after its continuation (`Inst::Emitted`, both backends), and fails with
+  "A did I.op and then took no step" when they are equal. A state another worker's split
+  makes counts. Under `enabled` the continuation stops at its first state, so the check fires
+  only where the action would fail in `next` too.
+- **`Result`.** Spock has no generic variants, so a result is a variant type the spec
+  declares (`type Sent = | Delivered | Lost;`), matched with `match`.
+- **Opacity in functions** covers the functions an action calls, by name, transitively; a
+  function never called from an action (an invariant, a property, a refinement map) may read
+  handler state. Whole-state equality is refused where one side is `self` of a struct with an
+  interface field.
+- **Refused for now.** Interfaces in a used module; interface types anywhere but a struct
+  field (no `Map<K, Net>`: per-key instances are next); GPU and SMT checking of a program with
+  operations; guard and write coverage goals for actions that do operations (skipped, so no
+  goal stutters after an operation).
 
 ## 2. Certificates
 

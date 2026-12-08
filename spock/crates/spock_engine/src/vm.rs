@@ -259,6 +259,8 @@ pub(crate) struct Vm<'c, 's> {
     epochs: Vec<u64>,
     builders: Vec<Builder>,
     stack: Vec<u32>,
+    /// How many states `emit` has been given, kept or not: [`Inst::Emitted`].
+    emitted: u64,
     frames: Vec<Frame<'s>>,
     /// How many of the frames are calls to each function.
     running: Vec<u32>,
@@ -323,6 +325,7 @@ impl<'c, 's> Vm<'c, 's> {
             epochs: vec![0; code.iters as usize],
             builders: (0..code.builders).map(|_| Builder::default()).collect(),
             stack: Vec::with_capacity(64),
+            emitted: 0,
             frames: Vec::new(),
             running: vec![0; code.functions.len()],
             args: Vec::new(),
@@ -377,6 +380,7 @@ impl<'c, 's> Vm<'c, 's> {
             fuel: u64::MAX,
             tries,
             try_base: 0,
+            emitted: 0,
         }
     }
 
@@ -540,6 +544,8 @@ impl<'c, 's> Vm<'c, 's> {
     /// `Emit`, once the slots of its mask are copied: hands the next state to `emit`.
     /// Returns `false` if the sink or the split stopped the run.
     fn emit(&mut self, heap: &mut Heap<'s>, site: u32, emit: Sink<'_, 's>) -> Result<bool> {
+        // A state another worker's split makes counts too: it is a successor all the same.
+        self.emitted += 1;
         let mut pos = 0;
         if let Some(split) = &mut self.split {
             match split.emit() {
@@ -661,6 +667,12 @@ impl<'c, 's> Vm<'c, 's> {
     fn stack_mark(&self) -> Word {
         debug_assert!(self.stack.len() < 1 << 28 && self.tries.len() < 1 << 27);
         Word::small((self.tries.len() << 28 | self.stack.len()) as i64).expect("a small mark")
+    }
+
+    /// `Emitted`: how many states the run has emitted, modulo 2^28, which tells two counts
+    /// apart around one operation's continuation.
+    pub(crate) fn emitted(&self) -> Word {
+        Word::small((self.emitted & ((1 << 28) - 1)) as i64).expect("a small count")
     }
 
     /// `StackReset`: the subroutine stack back at the depth `StackMark` gave, and the `Try`
@@ -1059,6 +1071,7 @@ impl<'c, 's> Vm<'c, 's> {
                 }
                 Inst::RetFn { src } => pc = self.leave(src),
                 Inst::StackMark { dst } => self.regs[dst as usize] = self.stack_mark(),
+                Inst::Emitted { dst } => self.regs[dst as usize] = self.emitted(),
                 Inst::StackReset { src } => self.stack_reset(self.regs[src as usize]),
             }
         }

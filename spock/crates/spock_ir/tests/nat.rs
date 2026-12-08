@@ -32,6 +32,7 @@ fn program() -> Program {
             locals: vec![],
             body: Step::Yield(Expr { ty: state, kind: ExprKind::Struct(state_id, vec![]), span }),
             span,
+            op: None,
         },
         Action {
             name: "next".into(),
@@ -39,6 +40,7 @@ fn program() -> Program {
             locals: vec![Local { name: "self".into(), ty: state, span }],
             body: Step::Yield(Expr { ty: state, kind: ExprKind::Local(LocalId(0)), span }),
             span,
+            op: None,
         },
     ];
     p.model = Model { init: ActionId(0), next: ActionId(1), ..Model::default() };

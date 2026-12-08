@@ -94,11 +94,7 @@ pub fn cover_actions(program: &spock_ir::Program, options: &Options) -> (Report,
 
 /// [`check`], and then, if nothing was violated, a certificate that the model refines its
 /// `request.refinement`th spec (F0014), or why there is none, in `request.found`.
-pub fn certify(
-    program: &spock_ir::Program,
-    options: &Options,
-    request: &cert::Request,
-) -> Report {
+pub fn certify(program: &spock_ir::Program, options: &Options, request: &cert::Request) -> Report {
     search::certify(program, options, Backend::default(), request)
 }
 

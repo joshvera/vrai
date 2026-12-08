@@ -267,6 +267,25 @@ pub struct Action {
     pub locals: Vec<Local>,
     pub body: Step,
     pub span: Span,
+    /// The interface operation this action implements, when it is a handler's (F0014): every
+    /// [`Step::Bind`] of it is a call of that operation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub op: Option<OpSite>,
+}
+
+/// An interface operation, by the names the source gives it: `Net` and `send`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct OpSite {
+    pub interface: String,
+    pub op: String,
+}
+
+impl OpSite {
+    /// Whether the operation is the interface's constructor, which only `init` calls and
+    /// which commits nothing.
+    pub fn constructs(&self) -> bool {
+        self.op == "new"
+    }
 }
 
 /// The body of an action: a tree of choices whose leaves yield states or stop.
@@ -932,6 +951,32 @@ impl Expr {
 }
 
 impl Program {
+    /// Whether `action`, or an action it binds, transitively, calls an interface operation
+    /// other than a constructor (F0014).
+    pub fn does_op(&self, action: ActionId) -> bool {
+        let mut seen = vec![false; self.actions.len()];
+        let mut todo = vec![action];
+        while let Some(a) = todo.pop() {
+            if std::mem::replace(&mut seen[a.index()], true) {
+                continue;
+            }
+            for step in self.actions[a.index()].body.nodes() {
+                if let Step::Bind { action: b, .. } = step {
+                    if self.actions[b.index()].op.as_ref().is_some_and(|op| !op.constructs()) {
+                        return true;
+                    }
+                    todo.push(*b);
+                }
+            }
+        }
+        false
+    }
+
+    /// Whether some action implements an interface operation (F0014).
+    pub fn has_ops(&self) -> bool {
+        self.actions.iter().any(|a| a.op.is_some())
+    }
+
     /// Whether some expression is a sequence comprehension or a `sum` (F0012), which the
     /// SMT and GPU backends decline.
     pub fn uses_folds(&self) -> bool {

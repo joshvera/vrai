@@ -1170,6 +1170,9 @@ impl Gen<'_, '_> {
             Inst::StackMark { dst } => {
                 self.call(H::StackMark, &[r(dst)]);
             }
+            Inst::Emitted { dst } => {
+                self.call(H::Emitted, &[r(dst)]);
+            }
             Inst::StackReset { src } => {
                 self.call(H::StackReset, &[r(src)]);
             }
@@ -1566,6 +1569,7 @@ enum H {
     Try,
     EndTry,
     Catch,
+    Emitted,
 }
 
 type Helper = (&'static str, *const u8, usize);
@@ -1601,6 +1605,7 @@ const HELPERS: &[Helper] = &[
     ("spock_try", h_try as *const u8, 2),
     ("spock_end_try", h_end_try as *const u8, 0),
     ("spock_catch", h_catch as *const u8, 0),
+    ("spock_emitted", h_emitted as *const u8, 1),
 ];
 
 /// A run's state, as a helper sees it.
@@ -1936,6 +1941,14 @@ extern "C" fn h_ret_fn(ctx: *mut Ctx, src: i64) -> i64 {
 extern "C" fn h_stack_mark(ctx: *mut Ctx, dst: i64) -> i64 {
     helper(ctx, |r| {
         let w = r.vm.stack_mark();
+        r.set(dst, w);
+        0
+    })
+}
+
+extern "C" fn h_emitted(ctx: *mut Ctx, dst: i64) -> i64 {
+    helper(ctx, |r| {
+        let w = r.vm.emitted();
         r.set(dst, w);
         0
     })

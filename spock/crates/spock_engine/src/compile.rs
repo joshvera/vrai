@@ -1225,6 +1225,13 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         let (rest, over) = (self.label(), self.label());
         self.emit(Inst::Jump { to: over });
         self.place(rest);
+        // After an interface operation the action must finish (F0014's commit rule): each
+        // result the operation gives leads to at least one state.
+        let committed = a.op.as_ref().filter(|op| !op.constructs()).map(|op| {
+            let before = self.reg();
+            self.emit(Inst::Emitted { dst: before });
+            (before, format!("{}.{}", op.interface, op.op))
+        });
         scope.set(local, Bind::Reg(reg));
         if let Some(frame) = &noted {
             let ty = p.actions[self.actions[0].action.index()].locals[0].ty;
@@ -1234,6 +1241,25 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         self.step(then, scope, y)?;
         if noted.is_some() {
             self.emit(Inst::Unnote);
+        }
+        if let Some((before, op)) = committed {
+            let after = self.reg();
+            self.emit(Inst::Emitted { dst: after });
+            let same = self.op2(Op2::Eq, before, after);
+            let fine = self.label();
+            self.emit(Inst::Test { cond: same, when: false, to: fine });
+            let caller = &p.actions[self.actions.last().map_or(action, |f| f.action).index()];
+            let saved = std::mem::replace(&mut self.span, caller.span);
+            self.fail(
+                &format!(
+                    "{} did {op} and then took no step: an action that has done an operation \
+                     must finish (F0014's commit rule)",
+                    caller.name
+                ),
+                ErrorKind::Undefined,
+            );
+            self.span = saved;
+            self.place(fine);
         }
         self.emit(Inst::Ret);
         self.place(over);

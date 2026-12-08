@@ -385,9 +385,10 @@ pub(crate) fn lower_for(program: &Program, cert: Option<usize>) -> Result<Lowere
     refused_by_check(&mut unchecked, program);
     let cert = match cert {
         Some(k) => {
-            let r = program.model.refinements.get(k).ok_or_else(|| {
-                Error::new(format!("the model has no refinement {k} to certify"))
-            })?;
+            let r =
+                program.model.refinements.get(k).ok_or_else(|| {
+                    Error::new(format!("the model has no refinement {k} to certify"))
+                })?;
             let via = Some((r.map, r.state));
             let spec = r.fairness.iter().map(|f| fair_via(&mut lowered, f, via, &mut live.fns));
             let spec = spec.collect();
@@ -582,7 +583,7 @@ pub(crate) fn fair_via(
         let body = Step::Bind { local: LocalId(t as u32), action: fairness.action, args, then };
         let params = (states + m) as u32;
         let name = format!("{name} ({what})");
-        program.actions.push(Action { name, params, locals, body, span });
+        program.actions.push(Action { name, params, locals, body, span, op: None });
         ActionId(u32::try_from(program.actions.len() - 1).expect("fewer than 2^32 actions"))
     };
     let changing = action(program, 1, "a fair step");

@@ -229,6 +229,11 @@ pub(crate) enum Inst {
     Fail {
         message: u32,
     },
+    /// How many states the run has emitted so far, as an integer: an operation's
+    /// continuation compares two of them to find that it emitted none (F0014).
+    Emitted {
+        dst: Reg,
+    },
     /// Iterates over the elements of a set or a sequence, in order.
     IterStart {
         it: u32,
@@ -383,7 +388,8 @@ impl Inst {
             | Inst::SetField { dst, .. }
             | Inst::Payload { dst, .. }
             | Inst::CallFn { dst, .. }
-            | Inst::StackMark { dst } => Some(dst),
+            | Inst::StackMark { dst }
+            | Inst::Emitted { dst } => Some(dst),
             Inst::StoreNext { .. }
             | Inst::Fresh
             | Inst::PutSlot { .. }

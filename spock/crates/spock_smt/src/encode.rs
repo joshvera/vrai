@@ -275,6 +275,12 @@ impl Encoded<'_> {
 /// emitting standard SMT-LIB2 Skolem arrays with pointwise `forall` axioms.
 pub fn encode_for(program: &Program, solver: crate::Solver) -> Result<Encoded<'_>, EncodeError> {
     bitvec_eligibility(program)?;
+    if program.has_ops() {
+        return Err(EncodeError::new(
+            "SMT does not support interface operations (F0014) yet",
+            None,
+        ));
+    }
     probability_eligibility(program)?;
     fold_eligibility(program)?;
     let enc = Encoder::new(program, matches!(solver, crate::Solver::Cvc5));

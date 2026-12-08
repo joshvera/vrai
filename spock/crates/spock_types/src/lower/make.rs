@@ -182,7 +182,14 @@ impl Lowerer<'_> {
     fn add_action(&mut self, name: String, params: u32, frame: Frame, body: Step) -> ActionId {
         let id = ActionId(self.program.actions.len() as u32);
         let span = frame.at;
-        self.program.actions.push(ir::Action { name, params, locals: frame.locals, body, span });
+        self.program.actions.push(ir::Action {
+            name,
+            params,
+            locals: frame.locals,
+            body,
+            span,
+            op: None,
+        });
         id
     }
 }
