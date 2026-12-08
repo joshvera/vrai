@@ -241,6 +241,45 @@ per node. The target is the corpus's largest refinement, `ewd998/four` (9.7 M st
 Certificates for effect models work (handler state is ordinary state after
 substitution) but none is in CI yet.
 
+### Backward certificates (Lean side only)
+
+`Cert` relates each node to one abstract representative chosen when the concrete step
+happens: a forward simulation. Forward simulations are incomplete: when the abstract spec
+fixes a choice earlier than the concrete one, none exists (`prophecy_no_forward`,
+`formal/Cert/Cert/Backward.lean`). Backward certificates close the gap for finite models.
+
+- Format `BCert`: per node, its concrete state and the *list* of all its abstract images;
+  per edge `(n, k)` and image `a'` of the target, a segment `[a, …, a']` from an image `a`
+  of `n` (`back n k j`); an untrusted lookup `node : σ → Nat`. Nodes and edges are
+  addressed as in `Cert`.
+- Checker `SafeOracle.checkB`: initial nodes' images are all initial; `node (st n) = n`
+  (so each state has one node, and its images are that node's list: image-finite by
+  construction); every image list is nonempty and agrees with the node's observation;
+  every successor's every image has its segment (`segCheck`). `SafeOracle` is
+  `CertOracle` without fairness; `CertOracle.toSafe` converts.
+- `SafeOracle.refinesB`: a pass gives, for every behavior `Init ∧ □[Next]`, an abstract
+  stuttering behavior with the same observations up to stuttering, related at the matched
+  points. Proof: `BackObsSim.refines`, König's lemma over the finite image lists
+  (`back_koenig`, the argument of leslie-sim's `BackwardSim.soundness` generalized to
+  observed segments), then the gluing of `FairObsSim.refines`.
+- Safety only: no fairness transfer through backward steps.
+- Example checked by `decide`: the prophecy pair (`proph_check`), and two seeded wrong
+  certificates rejected (`proph_reject_*`).
+
+Completeness (`formal/Cert/Cert/Complete.lean`). `FinTraceIncl C A`: every finite
+concrete execution has an abstract chain with the same observations, one `VPath` per step.
+`fwd_bwd_complete`: it yields a forward `ObsSim` from `C` to the subset construction
+(states: the observation and the set of abstract states some matching chain can be in)
+and a backward `BackObsSim` from there to `A`, image-finite when `A` has finitely many
+reachable states. `refines_fwd_bwd` composes the two, so `fin_trace_refines`: for an
+abstract spec with finitely many reachable states, finite trace inclusion implies
+refinement of infinite behaviors. This is the forward-backward completeness result of
+Lynch and Vaandrager (1995) restated over observed states with stuttering.
+
+Not yet: Spock emits no backward certificates (its refinements are mappings, always
+forward); the subset construction is not emitted as a certificate (its states are sets,
+which a checker needs as canonical lists); fairness through backward simulations.
+
 ## 3. Effect traces
 
 A log line is `{action, args, ops, state}` (RFD0008 plus `ops`).
