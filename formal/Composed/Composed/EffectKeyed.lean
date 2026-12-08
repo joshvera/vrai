@@ -17,7 +17,9 @@ op runs on `self.nets[k]` only, and its value goes back at the same key") as a c
   name keys in `P`, for every key outside `P`). `runL_keeps` is the general statement behind it.
 * `keyed_verdict_accepts`, `keyed_driver_accepted`: **the driver theorem per key.** A driver
   whose one instance simulates the model's one instance (`HSim R h₁ h₂`, the obligation of an
-  unkeyed driver) writes, with one instance per key, only logs the keyed model accepts.
+  unkeyed driver) writes, with one instance per key, only logs the keyed model accepts. This is
+  the case of independent instances; a driver that shares state between keys needs its own
+  `HSim` against `Handler.keyed h₂`.
 -/
 
 namespace Composed
@@ -201,7 +203,9 @@ variable {W Lab Ob : Type} [DecidableEq W] [DecidableEq Ob]
 
 /-- **The driver theorem, per key.** The obligation is the unkeyed driver's: one instance
 simulates one model instance. Then a log written with one driver instance per key is never
-rejected by the model with one instance per key. -/
+rejected by the model with one instance per key. This is the case of independent instances: the
+driver is `Handler.keyed h₁`. A driver with one shared medium behind all keys is not of that
+form; it is covered by `verdict_accepts` with its own `HSim` against `Handler.keyed h₂`. -/
 theorem keyed_verdict_accepts {R : τ₁ → τ₂ → Prop} {h₁ : Handler E τ₁ ε} {h₂ : Handler E τ₂ ε}
     (hh : HSim R h₁ h₂) (M : Matcher (Keyed K E) W) (acts : Lab → Prog (Keyed K E) ρ ε α)
     (view : ρ → Ob) {w w' : ρ × (K → τ₁)} {v : ρ × (K → τ₂)} (hR : KWorld R w v)
