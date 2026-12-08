@@ -792,6 +792,22 @@ theorem cleanAt_succ {c : Ctx} {cf : Nat} {S : List FnReq} (hS : FnsOK c.prog cf
         simp only [evalF]
         refine bind_congr_left _ (ihC fuel hB (fun r p hrp => ?_) hag)
         simp only [sub hb hrs' f (by simp) hrp, sub hb hrs' body (by simp) hrp]
+    | seqOf bs filter body =>
+      cases filter with
+      | none =>
+        simp only [cleanE] at h
+        obtain ⟨hB, rs', hb, hrs'⟩ :=
+          binders_inv _ (fun b => by obtain ⟨_, d⟩ := b; cases d <;> rfl) h hrs
+        simp only [evalF]
+        refine bind_congr_left _ (ihC fuel hB (fun r p hrp => ?_) hag)
+        simp only [ihE fuel ⟨m, rs', hb, hrs'⟩ hrp]
+      | some f =>
+        simp only [cleanE] at h
+        obtain ⟨hB, rs', hb, hrs'⟩ :=
+          binders_inv _ (fun b => by obtain ⟨_, d⟩ := b; cases d <;> rfl) h hrs
+        simp only [evalF]
+        refine bind_congr_left _ (ihC fuel hB (fun r p hrp => ?_) hag)
+        simp only [sub hb hrs' f (by simp) hrp, sub hb hrs' body (by simp) hrp]
   · intro fuel sh real ph es hc hag
     rw [evalsF, evalsF]
     exact mapM_congr_mem _ fun e he => ihE fuel (hc e he) hag
@@ -816,6 +832,7 @@ theorem cleanAt_succ {c : Ctx} {cf : Nat} {S : List FnReq} (hS : FnsOK c.prog cf
     cases d with
     | type t => rw [domainF, domainF]
     | set e => rw [domainF, domainF, ihE fuel ⟨m, rs, h, hrs⟩ hag]
+    | seq e => rw [domainF, domainF, ihE fuel ⟨m, rs, h, hrs⟩ hag]
   · intro fuel sh real ph ex bs body hB hc hag
     cases bs with
     | nil => rw [quantF, quantF, ihE fuel hc hag]

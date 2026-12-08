@@ -151,6 +151,7 @@ mutual
     match k with
     | "Set" => return .set (← decodeExpr v)
     | "Type" => return .type (← nat v)
+    | "Seq" => return .seq (← decodeExpr v)
     | _ => throw s!"unknown Domain {k}"
 
   partial def decodeBinders (j : Json) : D (List (LocalId × Domain)) := do (← arr j).mapM fun b => do
@@ -209,11 +210,13 @@ mutual
     | "Quant" => return .quant (← bool (← field v "exists")) (← decodeBinders (← field v "binders")) (← decodeExpr (← field v "body"))
     | "Choose" => return .choose (← nat (← field v "local")) (← decodeDomain (← field v "domain")) (← decodeExpr (← field v "body"))
     | "SumOf" => return .sumOf (← decodeBinders (← field v "binders")) (← decodeExpr (← field v "value"))
-    | "SetOf" => do
+    | "SetOf" | "SeqOf" => do
       let filter ← match fieldOpt v "filter" with
         | some f => some <$> decodeExpr f
         | none => pure none
-      return .setOf (← decodeBinders (← field v "binders")) filter (← decodeExpr (← field v "value"))
+      let bs ← decodeBinders (← field v "binders")
+      let val ← decodeExpr (← field v "value")
+      return if k == "SetOf" then .setOf bs filter val else .seqOf bs filter val
     | "MapOf" => return .mapOf (← nat (← field v "local")) (← decodeDomain (← field v "domain")) (← decodeExpr (← field v "value"))
     | "Enabled" => do
       let xs ← arr v; return .enabled (← nat (← at_ xs 0)) (← decodeExprs (← at_ xs 1))
@@ -365,6 +368,7 @@ mutual
   partial def encodeDomain : Domain → Json
     | .set e => tag "Set" (encodeExpr e)
     | .type t => tag "Type" (jnat t)
+    | .seq e => tag "Seq" (encodeExpr e)
 
   partial def encodeBinders (bs : List (LocalId × Domain)) : Json :=
     jarr (bs.map fun (l, d) => jarr [jnat l, encodeDomain d])
@@ -406,6 +410,9 @@ mutual
     | .choose l d body => tag "Choose" (Json.mkObj
         [("local", jnat l), ("domain", encodeDomain d), ("body", encodeExpr body)])
     | .setOf bs f v => tag "SetOf" (Json.mkObj [("binders", encodeBinders bs),
+        ("filter", match f with | some f => encodeExpr f | none => Json.null),
+        ("value", encodeExpr v)])
+    | .seqOf bs f v => tag "SeqOf" (Json.mkObj [("binders", encodeBinders bs),
         ("filter", match f with | some f => encodeExpr f | none => Json.null),
         ("value", encodeExpr v)])
     | .sumOf bs v => tag "SumOf" (Json.mkObj [("binders", encodeBinders bs), ("value", encodeExpr v)])
