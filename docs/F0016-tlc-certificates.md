@@ -158,6 +158,52 @@ safety part passes and whose nodes are reachable, a ranking for an instance exis
 when every lifted fair concrete behavior has that instance's progress property. So a TLC
 refinement whose liveness holds on the dumped graphs always gets a certificate.
 
+## Spock/TLC differential
+
+Two checkers, one refinement problem. For seven refinements with a Spock port in
+`spock/specs`, `tlc/differential.sh` (its own CI step) builds a second World from Spock's
+certificate and compares it with TLC's:
+
+- `spockworld` (`formal/Cert/SpockWorld.lean`) reads a `spock check --certificate` file
+  with `spockcert`'s loader (`Cert/SpockLoad.lean`) and writes the explicit World of this
+  note: Spock's graph (`World.succL`, aligned as `spockcert` aligns it), each image `World.f`
+  evaluated by the Lean IR evaluator, the abstract graph reachable from `absInits` under
+  `absSucc`, and one label per fairness instance on the edges where `angleB` holds. It refuses
+  if an instance is enabled (`enabledB`) at a state without a labelled step there.
+- `tlc/differential.py` decides whether two Worlds are isomorphic: bijections of concrete
+  states, abstract states and fairness instances (spec with spec, helper with helper, same
+  strength) preserving initial states, `EGraph.next`, the map, and each instance's `<A>`
+  steps. Colour refinement on the disjoint union, then individualisation with backtracking;
+  the bijection found is checked edge by edge. Node ids, label names and edge multiplicity
+  are not compared: `certify` does not read them.
+
+| Spock model | TLC example | concrete / abstract states | spec / helper instances | result |
+|---|---|---|---|---|
+| `peterson` `two_procs` | Peterson => Lock | 42 / 12 | 0 / 0 | isomorphic |
+| `ewd840` `ring_of_3` | EWD840 => SyncTD | 302 / 9 | 1 / 1 | isomorphic |
+| `barriers` `six` | Barriers => Barrier | 29,279 / 64 | 0 / 0 | isomorphic (39 s) |
+| `write_through_cache` `live` | LiveWTC => LiveIM | 5,196 / 288 | 2 / 5 | isomorphic |
+| `scheduling_allocator` `refinement` | Scheduling => Simple | 1,690 / 400 | 6 / 7 | isomorphic |
+| `paxos` `three_acceptors` | Paxos => Voting (ballots 0..1) | 3,921 / 599 | 0 / 0 | isomorphic |
+| `voting` `three_ballots` | Voting => Consensus (ballots 0..2) | 6,752 / 3 | 0 / 0 | isomorphic |
+| `write_through_cache` `live_weak` | `cache_weak` | 5,196 / 288 | 2 / 5 | isomorphic; no certificate from either |
+
+Each Spock World also gets a certificate from `emit.py` that `tlccert` passes. The weakened
+cache's World is the `live` certificate carried with the `live_weak` program (as
+`ci/certs.sh` forges it, since `spock` writes no certificate for it); `emit.py` refuses it,
+as it refuses TLC's. Sensitivity: 16 of 16 seeded changes to Spock Worlds (an edge dropped,
+an image moved, an initial state added, an abstract edge added; on the cache and the
+allocator also a helper's strength flipped and its label removed) make the comparison fail.
+`voting` `three_acceptors` (ballots 0..1) uses symmetry, so Spock refuses its certificate;
+the ballots 0..2 model has none and is compared instead (`voting_consensus_b2`, a TLC example
+added for it). TwoPhase's port has no `refines`.
+
+What this shows: two independent explorers (TLC from the TLA+ source, Spock from a
+hand port in another language) and two independent image computations (TLC's ALIAS over the
+TLA+ `INSTANCE`, Lean's IR evaluator over the port's `via` function) give the same
+certificate obligations up to renaming, so one Lean checker decides one problem for both.
+It does not show that the ports are faithful beyond these models and constants.
+
 ## Results
 
 `tlc/run.sh` (`.github/workflows/tlc-certificates.yml`, table from run 48093683448 at e444e1f; the negatives and mutants below
@@ -226,10 +272,6 @@ negatives are the stronger evidence.
 - `tlc/mutants.py` repeats the certificate-level mutants of `ci/cert_mutants.py`; once PR 1
   lands both should import one module. PR 1's head now has format v3 (states only, `rep`,
   `seg`, `wit` derived); `tlccert` reads v2.
-- A Spock/TLC differential: Barriers and the live cache have Spock ports with equal state
-  counts. Showing the two Worlds isomorphic, or each checker's certificate passing against the
-  other's World (and `cache_weak` failing both), would be direct evidence of
-  checker-independence rather than a second instance.
 - A checked counterexample for a failing liveness refinement (TLC's fair lasso replayed
   against the World), and a mechanical check of the labels against `ENABLED <<A>>_vars`
   (the review did it by hand: 0 mismatches over the six fair wrappers).

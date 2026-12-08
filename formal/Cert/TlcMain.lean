@@ -1,5 +1,5 @@
 import Cert.Explicit
-import SpockIR.Json
+import Cert.Cli
 
 /-!
 `tlccert [--world WORLD.json] FILE...`: checks certificates for refinements that TLC found
@@ -14,15 +14,6 @@ the certificate.
 
 open Lean (Json)
 open SpockIR TlcCert
-
-def readJson (path : String) : IO Json := do
-  match Json.parse (← IO.FS.readFile path) with
-  | .ok j => pure j
-  | .error e => throw (IO.userError s!"{path}: {e}")
-
-def liftD {α : Type} (what : String) : D α → IO α
-  | .ok a => pure a
-  | .error e => throw (IO.userError s!"{what}: {e}")
 
 def decodeGraph (j : Json) : D EGraph := do
   let init ← nats (← field j "init")
@@ -45,10 +36,6 @@ def decodeWorld (j : Json) : D World := do
     map := (← nats (← field j "map")).toArray
     spec := ← decodeInsts (← field j "spec")
     helpers := ← decodeInsts (← field j "helpers") }
-
-/-- The position of the first element of `xs` satisfying `p`, or `none`. -/
-def findIdx {α : Type} (xs : Array α) (p : α → Bool) : Option Nat :=
-  (xs.zipIdx.find? fun (x, _) => p x).map (·.2)
 
 def load (w : World) (cj : Json) : IO File := do
   let nodes ← liftD "nodes" (do arr (← field cj "nodes"))

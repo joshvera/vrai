@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# Spock/TLC differential (F0016): for each refinement with a port in spock/specs, Spock's
+# certificate is translated to an explicit World (`spockworld`: Spock's graph, images by the
+# Lean IR evaluator) and compared with the World TLC dumped (`tlc/differential.py`: an
+# isomorphism, checked edge by edge). Spock's World must also get a certificate from
+# tlc/emit.py that tlccert passes. The liveness-failing cache (helper weakened) is compared
+# the same way and must get no certificate from either side; seeded changes to a Spock
+# World must make the comparison fail. Run from the repository root after tlc/run.sh OUT.
+#   tlc/differential.sh OUT
+set -euo pipefail
+out=$(realpath "$1"); d="$out/differential"; mkdir -p "$d"
+spock=spock/target/release/spock
+bin=formal/Cert/.lake/build/bin
+failed=0
+pairs=(
+  "peterson two_procs peterson"
+  "ewd840 ring_of_3 ewd840"
+  "barriers six barriers"
+  "write_through_cache live cache"
+  "scheduling_allocator refinement allocator"
+  "paxos three_acceptors paxos_voting"
+  "voting three_ballots voting_consensus_b2"
+)
+rows=()
+for p in "${pairs[@]}"; do
+  read -r spec model tlc <<< "$p"
+  b="${spec}__$model"
+  (cd spock && ./target/release/spock check "specs/$spec.spock" --model "$model" --certificate "$d/$b.cert.json" | tail -1)
+  "$bin/spockworld" "$d/$b.cert.json" "$d/$b.world.json"
+  if line=$(python3 tlc/differential.py "$out/$tlc.world.json" "$d/$b.world.json"); then
+    echo "$tlc: $line"
+  else
+    echo "$tlc: $line"; failed=1
+  fi
+  rows+=("| $spec.spock \`$model\` | $tlc | ${line%%;*} |")
+  python3 tlc/emit.py "$d/$b.world.json" "$d/$b.tlc.json" > /dev/null
+  "$bin/tlccert" --world "$d/$b.world.json" "$d/$b.tlc.json" | grep -q ": pass:" \
+    || { echo "$b: Spock's World gets no certificate tlccert passes"; failed=1; }
+done
+# The cache with its strong helper weakened: spock refuses it, so its World is the live
+# certificate carried with the weakened program (as ci/certs.sh forges it).
+neg=spock/specs/zz_live_weak.spock
+cat spock/specs/write_through_cache.spock ci/live_weak.spock.tail > "$neg"
+trap 'rm -f "$neg"' EXIT
+(cd spock && ./target/release/spock check specs/zz_live_weak.spock --model live_weak --ir-json "$d/weak.ir.json")
+python3 - "$d/write_through_cache__live.cert.json" "$d/weak.ir.json" "$d/weak.cert.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1])); d["program"] = json.load(open(sys.argv[2]))
+json.dump(d, open(sys.argv[3], "w"))
+PY
+"$bin/spockworld" "$d/weak.cert.json" "$d/weak.world.json"
+line=$(python3 tlc/differential.py "$out/cache_weak.world.json" "$d/weak.world.json") || failed=1
+echo "cache_weak: $line"
+rows+=("| write_through_cache.spock \`live_weak\` | cache_weak | ${line%%;*} |")
+if python3 tlc/emit.py "$d/weak.world.json" "$d/weak.tlc.json" > /dev/null 2>&1; then
+  echo "cache_weak: Spock's World got a certificate"; failed=1
+fi
+# Sensitivity: each seeded change to a Spock World must make it differ from TLC's.
+python3 - "$d" <<'PY' || failed=1
+import json, subprocess, sys
+d = sys.argv[1]
+out = d.rsplit("/", 1)[0]
+def differs(tlc, w, what):
+    p = f"{d}/seeded.world.json"
+    json.dump(w, open(p, "w"))
+    r = subprocess.run([sys.executable, "tlc/differential.py", f"{out}/{tlc}.world.json", p],
+                       capture_output=True, text=True)
+    print(f"seeded {tlc} {what}: {'caught' if r.returncode else 'MISSED'}")
+    return r.returncode != 0
+ok = True
+for tlc, b in [("cache", "write_through_cache__live"), ("allocator", "scheduling_allocator__refinement"),
+               ("peterson", "peterson__two_procs")]:
+    base = json.load(open(f"{d}/{b}.world.json"))
+    def seeded(f):
+        w = json.loads(json.dumps(base)); f(w); return w
+    s = next(i for i, r in enumerate(base["concrete"]["succ"]) if any(t != i for t, _ in r))
+    t = next(t for t, _ in base["concrete"]["succ"][s] if t != s)
+    cases = {
+        "edge dropped": lambda w: w["concrete"]["succ"][s].__setitem__(
+            slice(None), [e for e in w["concrete"]["succ"][s] if e[0] != t]),
+        "image moved": lambda w: w["map"].__setitem__(0, (w["map"][0] + 1) % len(w["abstract"]["succ"])),
+        "initial state added": lambda w: w["concrete"]["init"].append(
+            next(i for i in range(len(w["concrete"]["succ"])) if i not in w["concrete"]["init"])),
+        "abstract edge added": lambda w: w["abstract"]["succ"][0].append(
+            [next(i for i in range(len(w["abstract"]["succ"]))
+                  if i not in [x for x, _ in w["abstract"]["succ"][0]] and i != 0), 0]),
+    }
+    if base["helpers"]:
+        cases["helper strength flipped"] = lambda w: w["helpers"][0].__setitem__("strong", not w["helpers"][0]["strong"])
+        cases["helper label dropped"] = lambda w: w["helpers"][0].__setitem__("labels", [])
+    for what, f in cases.items():
+        ok &= differs(tlc, seeded(f), what)
+sys.exit(0 if ok else 1)
+PY
+{
+  echo "| Spock model | TLC example | verdict |"
+  echo "|---|---|---|"
+  printf '%s\n' "${rows[@]}"
+} > "$out/differential.md"
+cat "$out/differential.md"
+[[ $failed == 0 ]]

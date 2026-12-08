@@ -1,7 +1,7 @@
 name: tlc-certificates
 on:
   push:
-    paths: ["tlc/**", "formal/Cert/**", "formal/SpockIR/**", ".github/workflows/tlc-certificates.yml"]
+    paths: ["tlc/**", "formal/Cert/**", "formal/SpockIR/**", "spock/**", "ci/live_weak.spock.tail", ".github/workflows/tlc-certificates.yml"]
   workflow_dispatch:
 jobs:
   # TLC dumps the state graphs of refinements from tlaplus/Examples; tlc/emit.py writes their
@@ -23,6 +23,14 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: spock
+      - name: build spock (for the Spock/TLC differential)
+        working-directory: spock
+        run: |
+          rustup toolchain install 1.97 --profile minimal
+          cargo +1.97 build -q --release --bin spock
       - run: curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none && echo "$HOME/.elan/bin" >> $GITHUB_PATH
       - name: build the Lean checker
         working-directory: formal/Cert
@@ -55,3 +63,7 @@ jobs:
         run: |
           python3 tlc/tla_mutants.py formal/Cert/.lake/build/bin/tlccert deps/Examples deps/tla2tools.jar tla-mutants
           { echo; echo "### TLA+-level mutants"; cat tla-mutants/tla_mutants.md; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Spock/TLC differential (isomorphic Worlds)
+        run: |
+          tlc/differential.sh certs
+          { echo; echo "### Spock/TLC differential"; cat certs/differential.md; } >> "$GITHUB_STEP_SUMMARY"
