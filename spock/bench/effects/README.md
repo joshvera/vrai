@@ -48,6 +48,15 @@ line into a check (`CHECKS`: opacity, linearity, commit, constructors, types, bi
 opacity, typed linearity, driver) and writes the kill table and the missed mutants. The line
 ranges are for the files at 644a87d.
 
+CI also runs each half of the checks alone (`config: walk`, `config: typed`): the syntactic
+checks with the typed check off (`patch_walk_only.py`), mutating them, and the typed check
+with the syntactic checks off (`patch_typed_only.py`), mutating it, skipping the tests of the
+half that is off. `--alone` then sorts each mutant the full run missed into "covered by the
+other half" (caught alone) or "missed alone" (a test gap or an equivalent mutant).
+
+RQ1 runs twice in CI: with this branch's engine and with PR 1's (644a87d), whose run-time
+commit check and operation records were not yet cut (F0014 §1).
+
 ```console
 $ python3 bench/effects/rq2_mutants.py mutants.out --md rq2.md
 ```

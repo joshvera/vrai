@@ -8,6 +8,13 @@ directories (one per CI shard), sorts each mutant into the check its source line
 mutants, caught, missed, timeout, unviable per check, plus the list of missed mutants.
 
 Usage: rq2_mutants.py OUT_DIR [OUT_DIR ..] [--md FILE] [--json FILE]
+       rq2_mutants.py OUT_DIR [..] --alone ALONE_DIR [..] [--md FILE] [--json FILE]
+
+With `--alone`, ALONE_DIRs are runs where one half of the checks is switched off (the
+syntactic walk without the typed check, or the typed check without the walk; see
+effects-eval.yml). Each mutant the full run missed is then "covered by the other half" if the
+run with the other half off caught it, and "missed alone" (a test gap or an equivalent mutant)
+if that run missed it too.
 """
 
 import argparse
@@ -67,12 +74,60 @@ def check_of(file, line):
     return "other"
 
 
+def mutants(dirs):
+    """(key, mutant, summary) of every mutant in the runs in `dirs`, once each."""
+    seen = {}
+    for d in dirs:
+        outcomes = json.loads((Path(d) / "outcomes.json").read_text())
+        for o in outcomes["outcomes"]:
+            scen = o["scenario"]
+            if scen == "Baseline" or not isinstance(scen, dict):
+                continue
+            m = scen["Mutant"]
+            key = (m["file"], m["span"]["start"]["line"], m["span"]["start"].get("column"),
+                   m.get("replacement"), m.get("genre"))
+            seen.setdefault(key, (m, o["summary"]))
+    return seen
+
+
+def split(full_dirs, alone_dirs, md_path, json_path):
+    full, alone = mutants(full_dirs), mutants(alone_dirs)
+    table = defaultdict(Counter)
+    rows = []
+    for key, (m, summary) in full.items():
+        if summary != "MissedMutant" or key not in alone:
+            continue
+        c = check_of(m["file"], key[1])
+        verdict = "missed alone" if alone[key][1] == "MissedMutant" else (
+            "covered by the other half" if alone[key][1] in ("CaughtMutant", "Timeout") else alone[key][1])
+        table[c][verdict] += 1
+        rows.append({"check": c, "file": m["file"], "line": key[1],
+                     "function": (m.get("function") or {}).get("function_name", "?"),
+                     "replacement": m.get("replacement"), "verdict": verdict})
+    lines = ["| check | missed in the full run | covered by the other half | missed alone |", "|---|---|---|---|"]
+    for c in ORDER + sorted(set(table) - set(ORDER)):
+        if c in table:
+            t = table[c]
+            lines.append(f"| {c} | {sum(t.values())} | {t['covered by the other half']} | {t['missed alone']} |")
+    md = "\n".join(lines) + "\n\nMissed alone:\n\n" + "\n".join(
+        f"- {r['check']}: {r['file'].split('/')[-1]}:{r['line']} `{r['function']}`: {r['replacement']}"
+        for r in sorted(rows, key=lambda r: (r['check'], r['file'], r['line'])) if r["verdict"] == "missed alone")
+    print(md)
+    if md_path:
+        Path(md_path).write_text(md + "\n")
+    if json_path:
+        Path(json_path).write_text(json.dumps(rows, indent=1))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("dirs", nargs="+")
+    ap.add_argument("--alone", nargs="+")
     ap.add_argument("--md")
     ap.add_argument("--json")
     a = ap.parse_args()
+    if a.alone:
+        return split(a.dirs, a.alone, a.md, a.json)
 
     table = defaultdict(Counter)
     missed = []
