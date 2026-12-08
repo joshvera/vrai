@@ -25,45 +25,49 @@ open TypedTLA
 def denote (ρ : ValEnv) : Action → Act Val Unit Unit
   | .ret e =>
       match eval ρ e with
-      | .ok v => .set v (.pure ())
-      | .err => .fail ()
+      | .ok v => Act.set v
+      | .err => Act.fail ()
   | .letAct x e a =>
       match eval ρ e with
       | .ok v => denote (ρ.extend x v) a
-      | .err => .fail ()
+      | .err => Act.fail ()
   | .req cond a =>
       match eval ρ cond with
       | .ok (.bool true) => denote ρ a
-      | .ok (.bool false) => .choose ([] : List Unit) (fun _ => .pure ())
-      | _ => .fail ()
-  | .any [] => .choose ([] : List Unit) (fun _ => .pure ())
-  | .any (a :: rest) => .choose [true, false] (fun b => bif b then denote ρ a else denote ρ (.any rest))
+      | .ok (.bool false) => Act.assume False
+      | _ => Act.fail ()
+  | .any [] => Act.assume False
+  | .any (a :: rest) =>
+      Act.bind (Act.pick (.list [true, false])) fun b =>
+        bif b then denote ρ a else denote ρ (.any rest)
   | .oneOf x dom a =>
       match eval ρ dom with
-      | .ok (.set xs) => .choose (sortVals xs) (fun v => denote (ρ.extend x v) a)
-      | _ => .fail ()
+      | .ok (.set xs) =>
+          Act.bind (Act.pick (.list (sortVals xs))) fun v => denote (ρ.extend x v) a
+      | _ => Act.fail ()
 
 /-- Run `a` from the current state, in the environment `envOf` builds from it. -/
 def ofAction (envOf : Val → ValEnv) (a : Action) : Act Val Unit Unit :=
-  .get (fun s => denote (envOf s) a)
+  Act.bind Act.get fun s => denote (envOf s) a
 
 private theorem run_choose_bool {f : Bool → Act Val Unit Unit} {s : Val} {o : Out Val Unit Unit} :
-    (Act.choose [true, false] f).Run s o ↔ (f true).Run s o ∨ (f false).Run s o := by
-  rw [Act.run_choose]
+    (Act.bind (Act.pick (.list [true, false])) f).Run s o ↔
+      (f true).Run s o ∨ (f false).Run s o := by
+  rw [Act.run_pick_bind]
   constructor
   · rintro ⟨b, _, h⟩
     cases b with
     | false => exact Or.inr h
     | true => exact Or.inl h
   · rintro (h | h)
-    · exact ⟨true, by simp, h⟩
-    · exact ⟨false, by simp, h⟩
+    · have hm : true ∈ [true, false] := by simp
+      exact ⟨true, hm, h⟩
+    · have hm : false ∈ [true, false] := by simp
+      exact ⟨false, hm, h⟩
 
-private theorem run_choose_nil {f : Unit → Act Val Unit Unit} {s : Val} {o : Out Val Unit Unit} :
-    ¬ (Act.choose ([] : List Unit) f).Run s o := by
-  rw [Act.run_choose]
-  rintro ⟨_, h, _⟩
-  simp at h
+private theorem run_choose_nil {s : Val} {o : Out Val Unit Unit} :
+    ¬ (Act.assume False : Act Val Unit Unit).Run s o :=
+  fun h => (Act.run_assume.1 h).1
 
 private theorem mem_oneOfList {f : Val → List Val × Bool} {xs : List Val} {w : Val} :
     w ∈ (evalAction.evalOneOfList f xs).1 ↔ ∃ v, v ∈ xs ∧ w ∈ (f v).1 := by
@@ -92,7 +96,7 @@ theorem denote_ok : ∀ (ρ : ValEnv) (a : Action) (s v : Val),
     (denote ρ a).Run s (.ok () v) ↔ v ∈ (evalAction ρ a).1
   | ρ, .ret e, s, v => by
     cases h : eval ρ e with
-    | ok w => simp [denote, evalAction, h, Act.run_set, Act.run_pure]
+    | ok w => simp [denote, evalAction, h, Act.run_set]
     | err => simp [denote, evalAction, h, Act.run_fail]
   | ρ, .letAct x e a, s, v => by
     cases h : eval ρ e with
@@ -131,7 +135,7 @@ theorem denote_ok : ∀ (ρ : ValEnv) (a : Action) (s v : Val),
       cases vd with
       | set xs =>
         simp only [denote, evalAction, h]
-        rw [Act.run_choose, mem_oneOfList]
+        rw [Act.run_pick_bind, mem_oneOfList]
         constructor
         · rintro ⟨u, hu, hr⟩; exact ⟨u, hu, (denote_ok _ a s v).1 hr⟩
         · rintro ⟨u, hu, hm⟩; exact ⟨u, hu, (denote_ok _ a s v).2 hm⟩
@@ -142,7 +146,7 @@ theorem denote_err : ∀ (ρ : ValEnv) (a : Action) (s : Val),
     (∃ s', (denote ρ a).Run s (.err () s')) ↔ (evalAction ρ a).2 = true
   | ρ, .ret e, s => by
     cases h : eval ρ e with
-    | ok w => simp [denote, evalAction, h, Act.run_set, Act.run_pure]
+    | ok w => simp [denote, evalAction, h, Act.run_set]
     | err => simp [denote, evalAction, h, Act.run_fail]
   | ρ, .letAct x e a, s => by
     cases h : eval ρ e with
@@ -192,18 +196,18 @@ theorem denote_err : ∀ (ρ : ValEnv) (a : Action) (s : Val),
         rw [err_oneOfList]
         constructor
         · rintro ⟨s', hr⟩
-          obtain ⟨u, hu, hr⟩ := Act.run_choose.1 hr
+          obtain ⟨u, hu, hr⟩ := Act.run_pick_bind.1 hr
           exact ⟨u, hu, (denote_err _ a s).1 ⟨s', hr⟩⟩
         · rintro ⟨u, hu, he⟩
           obtain ⟨s', hr⟩ := (denote_err _ a s).2 he
-          exact ⟨s', Act.run_choose.2 ⟨u, hu, hr⟩⟩
+          exact ⟨s', Act.run_pick_bind.2 ⟨u, hu, hr⟩⟩
       | _ => simp [denote, evalAction, h, Act.run_fail]
 
 /-- **Typed TLA embedding.** The transition relation of `ofAction envOf a` is `evalAction`'s
 successor set. -/
 theorem toTransition_ofAction (envOf : Val → ValEnv) (a : Action) (s s' : Val) :
     (ofAction envOf a).toTransition s s' ↔ s' ∈ (evalAction (envOf s) a).1 := by
-  simp only [Act.toTransition, ofAction, Act.run_get]
+  simp only [Act.toTransition, ofAction, Act.run_get_bind]
   constructor
   · rintro ⟨⟨⟩, h⟩; exact (denote_ok _ a s s').1 h
   · intro h; exact ⟨(), (denote_ok _ a s s').2 h⟩
@@ -211,7 +215,7 @@ theorem toTransition_ofAction (envOf : Val → ValEnv) (a : Action) (s s' : Val)
 /-- An error is reachable in one step iff `evalAction` reports one. -/
 theorem errs_ofAction (envOf : Val → ValEnv) (a : Action) (s : Val) :
     (ofAction envOf a).Errs s ↔ (evalAction (envOf s) a).2 = true := by
-  simp only [Act.Errs, ofAction, Act.run_get]
+  simp only [Act.Errs, ofAction, Act.run_get_bind]
   rw [← denote_err]
   constructor
   · rintro ⟨⟨⟩, s', h⟩; exact ⟨s', h⟩

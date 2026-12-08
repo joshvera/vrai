@@ -19,20 +19,18 @@ postcondition `epost : Unit → Prop` is a single proposition, written `E` here.
   is the `none` case).
 
 Velvet has one slot, `E`, for three things: a base computation that returns `none`, a choice
-with no witness, and a loop that may not terminate. The step layer keeps them apart (`fail`,
-`Blocks`, `Diverges`), and the image `ofVelvet` maps `none` to `fail ()`. The relation is:
+with no witness, and a loop that may not terminate. The step layer keeps them apart. The image
+`ofVelvet` maps `none` and a choice with no witness to `fail ()`; divergence stays divergence.
+Velvet's `wp` of a loop is not a fixpoint but a rule: an invariant, and either `E` or a measure
+in `Nat` on the loop variable. So the relation is:
 
-* `wp_iff_of_true`: at `E = True`, Velvet's `wp` is the step layer's partial `wp` with every
-  error accepted. This holds for all programs.
-* `wp_sound_of_false`: at `E = False`, Velvet's `wp` implies the step layer's total `wpT`.
-  `wp_iff_of_false_of_loopFree`: for loop-free programs the two are equal.
-* `wp_false_incomplete`: with loops the converse fails. Velvet's total loop rule asks for a
-  measure in `Nat`; a loop that first picks any `n : Nat` and then counts down terminates on
-  every run and has none.
-* `wp_sound`, `wp_iff_of_loopFree`: both cases as one statement about `wpG`, with `E` in the
-  error, empty-choice and divergence slots.
-* `naive_false_assume`, `naive_false_spin`: "Velvet's `wp` is the step layer's `wp`" is false
-  at `E = False`, on `assume False` and on `while true do skip`.
+* `wp_sound`: Velvet's `wp` implies `(Diverges → E) ∧ wlp` of the image, with `E` as the error
+  postcondition. At `E = False` this is total correctness `wp`; at `E = True` it is `wlp`.
+* `wp_iff`: the two are equal when `E` holds or the program is loop-free.
+* `wp_false_incomplete`: with loops and `E = False` the converse fails. A loop that first picks
+  any `n : Nat` and then counts down halts on every run and has no measure in `Nat`.
+* `naive_false_assume`, `naive_false_spin`: without the map of an empty choice to `fail`, or
+  without the divergence conjunct, the statement is false at `E = False`.
 -/
 
 namespace Composed.Velvet
@@ -51,6 +49,11 @@ def optPost {σ β : Type} (E : Prop) (P : β → σ → Prop) : Option (β × �
   | none => E
   | some p => P p.1 p.2
 
+/-- The postcondition of a loop body: `Y` after `.yield`, `D` after `.done`. -/
+def stepPost {σ β : Type} (Y D : β → σ → Prop) : ForInStep β → σ → Prop
+  | .yield b, s => Y b s
+  | .done b, s => D b s
+
 /-- Transcribed: `NonDetT.wp` at `mode := .demonic`, `Velvet/Core/NonDet/WP.lean:76-99`. A
 loop is justified by an invariant whose states permit divergence (`inv b ⊑ div_pre epost`,
 line 86), or by an invariant and a measure that decreases (lines 88-96). -/
@@ -59,33 +62,52 @@ def wp {σ : Type} (E : Prop) : {α : Type} → Prog σ α → (α → σ → Pr
   | _, .vis c f, post, s => optPost E (fun b s' => wp E (f b) post s') (c s)
   | _, .pickCont _ p f, post, s => (¬ (∃ a, p a) → E) ∧ ∀ a, p a → wp E (f a) post s
   | _, .repeatCont (β := β) init f cont, post, s =>
-      (∃ (inv : β → σ → Prop) (stepPost : β → ForInStep β → σ → Prop),
-        (∀ b s, inv b s → wp E (f b) (stepPost b) s) ∧
+      (∃ (inv : β → σ → Prop) (sp : β → ForInStep β → σ → Prop),
+        (∀ b s, inv b s → wp E (f b) (sp b) s) ∧
         inv init s ∧
-        (∀ b b' s, stepPost b (.yield b') s → inv b' s) ∧
-        (∀ b b' s, stepPost b (.done b') s → wp E (cont b') post s) ∧
+        (∀ b b' s, sp b (.yield b') s → inv b' s) ∧
+        (∀ b b' s, sp b (.done b') s → wp E (cont b') post s) ∧
         (∀ b s, inv b s → E)) ∨
       (∃ (inv : ForInStep β → σ → Prop) (measure : β → Nat),
         (∀ b s, inv (.yield b) s →
-          wp E (f b) (Act.stepPost (fun b' s => inv (.yield b') s ∧ measure b' < measure b)
+          wp E (f b) (stepPost (fun b' s => inv (.yield b') s ∧ measure b' < measure b)
             (fun b' s => inv (.done b') s)) s) ∧
         inv (.yield init) s ∧
         (∀ b s, inv (.done b) s → wp E (cont b) post s))
 
-/-- The image of a base computation's result: `none` is a failure. -/
-def visStep {σ α β : Type} (r : Option (β × σ)) (k : β → Act σ Unit α) : Act σ Unit α :=
-  match r with
-  | none => Act.fail ()
-  | some p => Act.set p.2 (k p.1)
+variable {σ α β τ : Type}
 
-/-- The image of a Velvet program in the step layer. `vis` takes any `StateT σ Option β`
-computation, so its image reads the state and runs the computation on it. -/
+/-! ## The image -/
+
+/-- The outcome of a base computation: `none` is a failure in the current state. -/
+def baseOut (r : Option (β × σ)) (s : σ) : Out σ Unit β :=
+  match r with
+  | none => .err () s
+  | some p => .ok p.1 p.2
+
+/-- The image of a base computation. -/
+def base (c : σ → Option (β × σ)) : Act σ Unit β := Act.det fun s => baseOut (c s) s
+
+/-- Choose a witness of `p`, or fail when there is none. -/
+def pickOrFail (p : τ → Prop) : Act σ Unit τ := .step fun s => .pred fun o =>
+  (∃ x, p x ∧ o = .ok x s) ∨ ((¬ ∃ x, p x) ∧ o = .err () s)
+
+/-- `ForInStep` as the step layer's loop result: `.yield` goes round again. -/
+def ofStep : ForInStep β → β ⊕ β
+  | .yield b => .inl b
+  | .done b => .inr b
+
+/-- A loop body that returns `ForInStep`, as one that returns a sum. -/
+def body (x : Act σ Unit (ForInStep β)) : Act σ Unit (β ⊕ β) :=
+  Act.bind x fun r => Act.pure (ofStep r)
+
+/-- The image of a Velvet program in the step layer. -/
 def ofVelvet {σ : Type} : {α : Type} → Prog σ α → Act σ Unit α
   | _, .pure a => Act.pure a
-  | _, .vis c f => Act.get (fun s => visStep (c s) (fun b => ofVelvet (f b)))
-  | _, .pickCont _ p f => Act.pick (Dom.pred p) (fun a => ofVelvet (f a))
+  | _, .vis c f => Act.bind (base c) fun b => ofVelvet (f b)
+  | _, .pickCont _ p f => Act.bind (pickOrFail p) fun a => ofVelvet (f a)
   | _, .repeatCont init f cont =>
-      Act.iter init (fun b => ofVelvet (f b)) (fun b => ofVelvet (cont b))
+      Act.bind (Act.loop (fun b => body (ofVelvet (f b))) init) fun b => ofVelvet (cont b)
 
 /-- Programs without `repeatCont`. -/
 inductive LoopFree {σ : Type} : {α : Type} → Prog σ α → Prop where
@@ -95,217 +117,268 @@ inductive LoopFree {σ : Type} : {α : Type} → Prog σ α → Prop where
   | pickCont {α τ : Type} {p : τ → Prop} {f : τ → Prog σ α} (h : ∀ a, LoopFree (f a)) :
       LoopFree (Prog.pickCont τ p f)
 
-variable {σ : Type}
+section pieces
+variable {E : Prop} {s : σ}
 
-/-! ## `E = True`: partial correctness -/
+theorem optPost_mono {P P' : β → σ → Prop} {r : Option (β × σ)}
+    (h : ∀ b t, P b t → P' b t) : optPost E P r → optPost E P' r := by
+  cases r with
+  | none => exact fun he => he
+  | some p => exact h p.1 p.2
 
-/-- Velvet's `wp`, at any `E`, implies the step layer's partial `wp` with errors accepted. -/
-theorem wp_partial : ∀ {α : Type} (x : Prog σ α) (E : Prop) (Q : α → σ → Prop) (s : σ),
-    wp E x Q s → (ofVelvet x).wp Q (fun _ _ => True) s := by
+theorem post_baseOut {P : β → σ → Prop} {r : Option (β × σ)} :
+    (baseOut r s).post P (fun _ _ => E) ↔ optPost E P r := by
+  cases r with
+  | none => exact Iff.rfl
+  | some p => exact Iff.rfl
+
+theorem wlp_base {c : σ → Option (β × σ)} {P : β → σ → Prop} :
+    (base c).wlp P (fun _ _ => E) s ↔ optPost E P (c s) :=
+  Act.wlp_det.trans post_baseOut
+
+theorem wp_base {c : σ → Option (β × σ)} {P : β → σ → Prop} :
+    (base c).wp P (fun _ _ => E) s ↔ optPost E P (c s) :=
+  Act.wp_det.trans post_baseOut
+
+theorem run_pickOrFail {p : τ → Prop} {o : Out σ Unit τ} :
+    (pickOrFail p).Run s o ↔ (∃ x, p x ∧ o = .ok x s) ∨ ((¬ ∃ x, p x) ∧ o = .err () s) :=
+  Act.run_step
+
+theorem wlp_pickOrFail {p : τ → Prop} {P : τ → σ → Prop} :
+    (pickOrFail p).wlp P (fun _ _ => E) s ↔ (¬ (∃ a, p a) → E) ∧ ∀ a, p a → P a s := by
+  constructor
+  · intro h
+    exact ⟨fun hne => h (.err () s) (run_pickOrFail.2 (Or.inr ⟨hne, rfl⟩)),
+      fun a ha => h (.ok a s) (run_pickOrFail.2 (Or.inl ⟨a, ha, rfl⟩))⟩
+  · intro h o ho
+    obtain ⟨h1, h2⟩ := h
+    rcases run_pickOrFail.1 ho with ⟨x, hx, hxo⟩ | ⟨hne, hxo⟩
+    · subst hxo
+      exact h2 x hx
+    · subst hxo
+      exact h1 hne
+
+theorem wp_pickOrFail {p : τ → Prop} {P : τ → σ → Prop} :
+    (pickOrFail p).wp P (fun _ _ => E) s ↔ (¬ (∃ a, p a) → E) ∧ ∀ a, p a → P a s :=
+  ⟨fun h => wlp_pickOrFail.1 h.2, fun h => ⟨Act.Halts.step, wlp_pickOrFail.2 h⟩⟩
+
+theorem sumPost_ofStep {Y D : β → σ → Prop} (r : ForInStep β) (t : σ) :
+    Act.sumPost Y D (ofStep r) t ↔ stepPost Y D r t := by
+  cases r with
+  | yield b => exact Iff.rfl
+  | done b => exact Iff.rfl
+
+theorem wlp_body {x : Act σ Unit (ForInStep β)} {Y D : β → σ → Prop}
+    {F : Unit → σ → Prop} : (body x).wlp (Act.sumPost Y D) F s ↔ x.wlp (stepPost Y D) F s := by
+  constructor
+  · intro h
+    have h1 : (Act.bind x fun r => Act.pure (ofStep r)).wlp (Act.sumPost Y D) F s := h
+    refine Act.wlp_mono ?_ (fun _ _ he => he) (Act.wlp_bind.1 h1)
+    intro r t hr
+    exact (sumPost_ofStep r t).1 (Act.wlp_pure.1 hr)
+  · intro h
+    have h1 : (Act.bind x fun r => Act.pure (ofStep r)).wlp (Act.sumPost Y D) F s := by
+      refine Act.wlp_bind.2 (Act.wlp_mono ?_ (fun _ _ he => he) h)
+      intro r t hr
+      exact Act.wlp_pure.2 ((sumPost_ofStep r t).2 hr)
+    exact h1
+
+theorem wp_body {x : Act σ Unit (ForInStep β)} {Y D : β → σ → Prop}
+    {F : Unit → σ → Prop} : (body x).wp (Act.sumPost Y D) F s ↔ x.wp (stepPost Y D) F s := by
+  constructor
+  · intro h
+    have h1 : (Act.bind x fun r => Act.pure (ofStep r)).wp (Act.sumPost Y D) F s := h
+    refine Act.wp_mono ?_ (fun _ _ he => he) (Act.wp_bind.1 h1)
+    intro r t hr
+    exact (sumPost_ofStep r t).1 (Act.wp_pure.1 hr)
+  · intro h
+    have h1 : (Act.bind x fun r => Act.pure (ofStep r)).wp (Act.sumPost Y D) F s := by
+      refine Act.wp_bind.2 (Act.wp_mono ?_ (fun _ _ he => he) h)
+      intro r t hr
+      exact Act.wp_pure.2 ((sumPost_ofStep r t).2 hr)
+    exact h1
+
+end pieces
+
+/-! ## Soundness -/
+
+/-- Velvet's `wp`, at any `E`, implies the `wlp` of the image with error postcondition `E`. -/
+theorem wp_wlp : ∀ {α : Type} (x : Prog σ α) (E : Prop) (Q : α → σ → Prop) (s : σ),
+    wp E x Q s → (ofVelvet x).wlp Q (fun _ _ => E) s := by
   intro α x
   induction x with
   | pure a =>
     intro E Q s h
-    exact Act.wp_pure.2 h
+    exact Act.wlp_pure.2 h
   | vis c f ih =>
     intro E Q s h
     have h' : optPost E (fun b s' => wp E (f b) Q s') (c s) := h
-    show (Act.get (fun s => visStep (c s) (fun b => ofVelvet (f b)))).wp Q (fun _ _ => True) s
-    refine Act.wp_get.2 ?_
-    revert h'
-    cases c s with
-    | none =>
-      intro _ o ho
-      have ho' := Act.run_fail.1 ho
-      subst ho'
-      exact True.intro
-    | some p =>
-      intro h'
-      exact Act.wp_set.2 (ih p.1 E Q p.2 h')
+    show (Act.bind (base c) fun b => ofVelvet (f b)).wlp Q (fun _ _ => E) s
+    exact Act.wlp_bind.2 (wlp_base.2 (optPost_mono (fun b t hb => ih b E Q t hb) h'))
   | pickCont τ p f ih =>
     intro E Q s h
     have h' : (¬ (∃ a, p a) → E) ∧ ∀ a, p a → wp E (f a) Q s := h
-    exact Act.wp_pick.2 (fun a ha => ih a E Q s (h'.2 a ha))
+    show (Act.bind (pickOrFail p) fun a => ofVelvet (f a)).wlp Q (fun _ _ => E) s
+    exact Act.wlp_bind.2 (wlp_pickOrFail.2 ⟨h'.1, fun a ha => ih a E Q s (h'.2 a ha)⟩)
   | repeatCont init f cont ihf ihc =>
     intro E Q s h
+    show (Act.bind (Act.loop (fun b => body (ofVelvet (f b))) init)
+      fun b => ofVelvet (cont b)).wlp Q (fun _ _ => E) s
+    refine Act.wlp_bind.2 ?_
     rcases h with ⟨inv, sp, h1, h2, h3, h4, _⟩ | ⟨inv, m, h1, h2, h3⟩
-    · refine Act.wp_iter_inv (I := inv) (fun b s hI =>
-        Act.wp_mono (fun r t hr => ?_) (fun _ _ h => h) (ihf b E (sp b) s (h1 b s hI))) h2
+    · refine Act.wlp_loop_inv (I := inv) ?_ h2
+      intro b t hI
+      refine wlp_body.2 (Act.wlp_mono ?_ (fun _ _ he => he) (ihf b E (sp b) t (h1 b t hI)))
+      intro r u hr
       cases r with
-      | done b' => exact ihc b' E Q t (h4 b b' t hr)
-      | yield b' => exact h3 b b' t hr
-    · refine Act.wp_iter_inv (I := fun b s => inv (.yield b) s) (fun b s hI =>
-        Act.wp_mono (fun r t hr => ?_) (fun _ _ h => h) (ihf b E _ s (h1 b s hI))) h2
+      | yield b' => exact h3 b b' u hr
+      | done b' => exact ihc b' E Q u (h4 b b' u hr)
+    · refine Act.wlp_loop_inv (I := fun b t => inv (.yield b) t) ?_ h2
+      intro b t hI
+      refine wlp_body.2 (Act.wlp_mono ?_ (fun _ _ he => he) (ihf b E _ t (h1 b t hI)))
+      intro r u hr
       cases r with
-      | done b' => exact ihc b' E Q t (h3 b' t hr)
       | yield b' =>
-        have hr' : inv (.yield b') t ∧ m b' < m b := hr
+        have hr' : inv (.yield b') u ∧ m b' < m b := hr
         exact hr'.1
+      | done b' => exact ihc b' E Q u (h3 b' u hr)
 
-/-- At `E = True` the converse holds: the step layer's `wp` of a loop is itself an invariant
-for Velvet's partial loop rule. -/
-theorem wp_partial_complete : ∀ {α : Type} (x : Prog σ α) (E : Prop), E →
-    ∀ (Q : α → σ → Prop) (s : σ), (ofVelvet x).wp Q (fun _ _ => True) s → wp E x Q s := by
+/-- Velvet's `wp` at `E = False` implies total correctness of the image: no error, no empty
+choice, no divergence, and the postcondition on every result. -/
+theorem wp_total : ∀ {α : Type} (x : Prog σ α) (Q : α → σ → Prop) (s : σ),
+    wp False x Q s → (ofVelvet x).wp Q (fun _ _ => False) s := by
+  intro α x
+  induction x with
+  | pure a =>
+    intro Q s h
+    exact Act.wp_pure.2 h
+  | vis c f ih =>
+    intro Q s h
+    have h' : optPost False (fun b s' => wp False (f b) Q s') (c s) := h
+    show (Act.bind (base c) fun b => ofVelvet (f b)).wp Q (fun _ _ => False) s
+    exact Act.wp_bind.2 (wp_base.2 (optPost_mono (fun b t hb => ih b Q t hb) h'))
+  | pickCont τ p f ih =>
+    intro Q s h
+    have h' : (¬ (∃ a, p a) → False) ∧ ∀ a, p a → wp False (f a) Q s := h
+    show (Act.bind (pickOrFail p) fun a => ofVelvet (f a)).wp Q (fun _ _ => False) s
+    exact Act.wp_bind.2 (wp_pickOrFail.2 ⟨h'.1, fun a ha => ih a Q s (h'.2 a ha)⟩)
+  | repeatCont init f cont ihf ihc =>
+    intro Q s h
+    show (Act.bind (Act.loop (fun b => body (ofVelvet (f b))) init)
+      fun b => ofVelvet (cont b)).wp Q (fun _ _ => False) s
+    refine Act.wp_bind.2 ?_
+    rcases h with ⟨inv, sp, h1, h2, h3, h4, h5⟩ | ⟨inv, m, h1, h2, h3⟩
+    · exact False.elim (h5 init s h2)
+    · refine Act.wp_loop_var (I := fun b t => inv (.yield b) t) (m := fun b _ => m b) ?_ h2
+      intro b t hI
+      refine wp_body.2 (Act.wp_mono ?_ (fun _ _ he => he) (ihf b _ t (h1 b t hI)))
+      intro r u hr
+      cases r with
+      | yield b' => exact hr
+      | done b' => exact ihc b' Q u (h3 b' u hr)
+
+/-- **Velvet's `wp` is sound for the step layer**, at any `E`: `E` is the postcondition of an
+error and of divergence. At `E = False` the right-hand side is total correctness. -/
+theorem wp_sound {α : Type} (x : Prog σ α) (E : Prop) (Q : α → σ → Prop) (s : σ)
+    (h : wp E x Q s) :
+    ((ofVelvet x).Diverges s → E) ∧ (ofVelvet x).wlp Q (fun _ _ => E) s := by
+  refine ⟨fun hd => ?_, wp_wlp x E Q s h⟩
+  refine Classical.byContradiction fun hE => ?_
+  have hEF : E = False := propext ⟨hE, False.elim⟩
+  subst hEF
+  exact hd (wp_total x Q s h).1
+
+/-! ## Completeness, where it holds -/
+
+/-- When `E` holds, the `wlp` of the image gives Velvet's `wp`: the `wlp` of a loop is itself
+an invariant for Velvet's partial loop rule. -/
+theorem wlp_wp : ∀ {α : Type} (x : Prog σ α) (E : Prop), E →
+    ∀ (Q : α → σ → Prop) (s : σ), (ofVelvet x).wlp Q (fun _ _ => E) s → wp E x Q s := by
   intro α x
   induction x with
   | pure a =>
     intro E _ Q s h
-    exact (Act.wp_pure (b := a) (Q := Q) (E := fun _ _ => True) (s := s)).1 h
+    exact (Act.wlp_pure (b := a) (Q := Q) (E := fun _ _ => E) (s := s)).1 h
   | vis c f ih =>
     intro E hE Q s h
-    have h1 : (visStep (c s) (fun b => ofVelvet (f b))).wp Q (fun _ _ => True) s :=
-      Act.wp_get.1 h
+    have h1 : (Act.bind (base c) fun b => ofVelvet (f b)).wlp Q (fun _ _ => E) s := h
     show optPost E (fun b s' => wp E (f b) Q s') (c s)
-    revert h1
-    cases c s with
-    | none => intro _; exact hE
-    | some p =>
-      intro h1
-      exact ih p.1 E hE Q p.2 (Act.wp_set.1 h1)
+    exact optPost_mono (fun b t hb => ih b E hE Q t hb) (wlp_base.1 (Act.wlp_bind.1 h1))
   | pickCont τ p f ih =>
     intro E hE Q s h
-    exact And.intro (fun _ => hE) (fun a ha => ih a E hE Q s (Act.wp_pick.1 h a ha))
+    have h1 : (Act.bind (pickOrFail p) fun a => ofVelvet (f a)).wlp Q (fun _ _ => E) s := h
+    have h2 := wlp_pickOrFail.1 (Act.wlp_bind.1 h1)
+    show (¬ (∃ a, p a) → E) ∧ ∀ a, p a → wp E (f a) Q s
+    exact ⟨fun _ => hE, fun a ha => ih a E hE Q s (h2.2 a ha)⟩
   | repeatCont init f cont ihf ihc =>
     intro E hE Q s h
+    have h1 : (Act.bind (Act.loop (fun b => body (ofVelvet (f b))) init)
+        fun b => ofVelvet (cont b)).wlp Q (fun _ _ => E) s := h
+    have h2 := Act.wlp_bind.1 h1
     have hgoal : ∃ (inv : _ → σ → Prop) (sp : _ → ForInStep _ → σ → Prop),
         (∀ b s, inv b s → wp E (f b) (sp b) s) ∧
         inv init s ∧
         (∀ b b' s, sp b (.yield b') s → inv b' s) ∧
         (∀ b b' s, sp b (.done b') s → wp E (cont b') Q s) ∧
         (∀ b s, inv b s → E) := by
-      refine ⟨fun b s => (Act.iter b (fun b => ofVelvet (f b))
-          (fun b => ofVelvet (cont b))).wp Q (fun _ _ => True) s,
-        fun _ => Act.stepPost
-          (fun b' s => (Act.iter b' (fun b => ofVelvet (f b))
-            (fun b => ofVelvet (cont b))).wp Q (fun _ _ => True) s)
-          (fun b' s => (ofVelvet (cont b')).wp Q (fun _ _ => True) s),
-        ?_, h, ?_, ?_, fun _ _ _ => hE⟩
-      · intro b s hI
-        exact ihf b E hE _ s (Act.wp_iter.1 hI)
-      · intro b b' s h'
+      refine ⟨fun b t => (Act.loop (fun b => body (ofVelvet (f b))) b).wlp
+          (fun b' s' => (ofVelvet (cont b')).wlp Q (fun _ _ => E) s') (fun _ _ => E) t,
+        fun _ => stepPost
+          (fun b t => (Act.loop (fun b => body (ofVelvet (f b))) b).wlp
+            (fun b' s' => (ofVelvet (cont b')).wlp Q (fun _ _ => E) s') (fun _ _ => E) t)
+          (fun b' s' => (ofVelvet (cont b')).wlp Q (fun _ _ => E) s'),
+        ?_, h2, ?_, ?_, fun _ _ _ => hE⟩
+      · intro b t hI
+        exact ihf b E hE _ t (wlp_body.1 (Act.wlp_loop.1 hI))
+      · intro b b' t h'
         exact h'
-      · intro b b' s h'
-        exact ihc b' E hE Q s h'
+      · intro b b' t h'
+        exact ihc b' E hE Q t h'
     exact Or.inl hgoal
 
-/-- **Velvet at `E = True`.** Velvet's `wp` is the step layer's partial `wp` in which every
-error is accepted: `none`, an empty choice and divergence all satisfy it, on both sides. -/
-theorem wp_iff_of_true {α : Type} (x : Prog σ α) {E : Prop} (hE : E) (Q : α → σ → Prop)
-    (s : σ) : wp E x Q s ↔ (ofVelvet x).wp Q (fun _ _ => True) s :=
-  ⟨wp_partial x E Q s, wp_partial_complete x E hE Q s⟩
-
-/-! ## `E = False`: total correctness -/
-
-/-- **Velvet at `E = False`, soundness.** Velvet's `wp` implies the step layer's total `wpT`:
-no `none`, no empty choice, no divergence, and the postcondition on every result. -/
-theorem wp_sound_of_false : ∀ {α : Type} (x : Prog σ α) (Q : α → σ → Prop) (s : σ),
-    wp False x Q s → (ofVelvet x).wpT Q (fun _ _ => False) s := by
-  intro α x
-  induction x with
-  | pure a =>
-    intro Q s h
-    exact Act.wpT_pure.2 h
-  | vis c f ih =>
-    intro Q s h
-    have h' : optPost False (fun b s' => wp False (f b) Q s') (c s) := h
-    show (Act.get (fun s => visStep (c s) (fun b => ofVelvet (f b)))).wpT Q
-      (fun _ _ => False) s
-    refine Act.wpT_get.2 ?_
-    revert h'
-    cases c s with
-    | none => intro h'; exact False.elim h'
-    | some p =>
-      intro h'
-      exact Act.wpT_set.2 (ih p.1 Q p.2 h')
-  | pickCont τ p f ih =>
-    intro Q s h
-    have h' : (¬ (∃ a, p a) → False) ∧ ∀ a, p a → wp False (f a) Q s := h
-    exact Act.wpT_pick.2 ⟨Classical.byContradiction h'.1, fun a ha => ih a Q s (h'.2 a ha)⟩
-  | repeatCont init f cont ihf ihc =>
-    intro Q s h
-    rcases h with ⟨inv, sp, h1, h2, h3, h4, h5⟩ | ⟨inv, m, h1, h2, h3⟩
-    · exact False.elim (h5 init s h2)
-    · refine Act.wpT_iter_measure (I := fun b s => inv (.yield b) s) (m := m) (fun b s hI =>
-        Act.wpT_mono (fun r t hr => ?_) (fun _ _ h => h) (ihf b _ s (h1 b s hI))) h2
-      cases r with
-      | done b' => exact ihc b' Q t (h3 b' t hr)
-      | yield b' => exact hr
-
-/-- For loop-free programs the converse holds. -/
-theorem wp_complete_of_false_of_loopFree : ∀ {α : Type} (x : Prog σ α), LoopFree x →
-    ∀ (Q : α → σ → Prop) (s : σ), (ofVelvet x).wpT Q (fun _ _ => False) s → wp False x Q s := by
+/-- For loop-free programs, total correctness of the image gives Velvet's `wp` at
+`E = False`. -/
+theorem total_wp_of_loopFree : ∀ {α : Type} (x : Prog σ α), LoopFree x →
+    ∀ (Q : α → σ → Prop) (s : σ), (ofVelvet x).wp Q (fun _ _ => False) s → wp False x Q s := by
   intro α x
   induction x with
   | pure a =>
     intro _ Q s h
-    exact (Act.wpT_pure (b := a) (Q := Q) (E := fun _ _ => False) (s := s)).1 h
+    exact (Act.wp_pure (b := a) (Q := Q) (E := fun _ _ => False) (s := s)).1 h
   | vis c f ih =>
     intro hlf Q s h
     have hf : ∀ b, LoopFree (f b) := by
       cases hlf with
       | vis hf => exact hf
-    have h1 : (visStep (c s) (fun b => ofVelvet (f b))).wpT Q (fun _ _ => False) s :=
-      Act.wpT_get.1 h
+    have h1 : (Act.bind (base c) fun b => ofVelvet (f b)).wp Q (fun _ _ => False) s := h
     show optPost False (fun b s' => wp False (f b) Q s') (c s)
-    revert h1
-    cases c s with
-    | none =>
-      intro h1
-      exact (Act.wpT_fail (e := ()) (Q := Q) (E := fun _ _ => False) (s := s)).1 h1
-    | some p =>
-      intro h1
-      exact ih p.1 (hf p.1) Q p.2 (Act.wpT_set.1 h1)
+    exact optPost_mono (fun b t hb => ih b (hf b) Q t hb) (wp_base.1 (Act.wp_bind.1 h1))
   | pickCont τ p f ih =>
     intro hlf Q s h
     have hf : ∀ a, LoopFree (f a) := by
       cases hlf with
       | pickCont hf => exact hf
-    have h1 := Act.wpT_pick.1 h
-    exact And.intro (fun hne => hne h1.1) (fun a ha => ih a (hf a) Q s (h1.2 a ha))
+    have h1 : (Act.bind (pickOrFail p) fun a => ofVelvet (f a)).wp Q (fun _ _ => False) s := h
+    have h2 := wp_pickOrFail.1 (Act.wp_bind.1 h1)
+    show (¬ (∃ a, p a) → False) ∧ ∀ a, p a → wp False (f a) Q s
+    exact ⟨h2.1, fun a ha => ih a (hf a) Q s (h2.2 a ha)⟩
   | repeatCont init f cont ihf ihc =>
     intro hlf
     cases hlf
 
-/-- **Velvet at `E = False`, loop-free.** Velvet's `wp` is the step layer's total `wpT`. -/
-theorem wp_iff_of_false_of_loopFree {α : Type} (x : Prog σ α) (hx : LoopFree x)
-    (Q : α → σ → Prop) (s : σ) :
-    wp False x Q s ↔ (ofVelvet x).wpT Q (fun _ _ => False) s :=
-  ⟨wp_sound_of_false x Q s, wp_complete_of_false_of_loopFree x hx Q s⟩
-
-/-! ## Both cases as one statement -/
-
-theorem wp_congr_E : ∀ {α : Type} (x : Prog σ α) (E E' : Prop), (E ↔ E') →
-    ∀ (Q : α → σ → Prop) (s : σ), wp E x Q s ↔ wp E' x Q s := by
-  intro α x E E' h
-  have h' : E = E' := propext h
-  subst h'
-  intro Q s
-  exact Iff.rfl
-
-/-- **Velvet's `wp` is sound for the step layer**, at any `E`: it implies the four-outcome
-`wpG` with `E` as the postcondition of an error, of an empty choice and of divergence. -/
-theorem wp_sound {α : Type} (x : Prog σ α) (E : Prop) (Q : α → σ → Prop) (s : σ)
-    (h : wp E x Q s) : (ofVelvet x).wpG Q (fun _ _ => E) E E s := by
-  by_cases hE : E
-  · exact ⟨Act.wp_mono (fun _ _ h => h) (fun _ _ _ => hE) (wp_partial x E Q s h),
-      fun _ => hE, fun _ => hE⟩
-  · have h1 : wp False x Q s := (wp_congr_E x E False ⟨hE, False.elim⟩ Q s).1 h
-    have h2 := Act.wpT_iff_wpG.1 (wp_sound_of_false x Q s h1)
-    exact ⟨Act.wp_mono (fun _ _ h => h) (fun _ _ hf => False.elim hf) h2.1,
-      fun hb => False.elim (h2.2.1 hb), fun hd => False.elim (h2.2.2 hd)⟩
-
-/-- **Velvet's `wp` is the step layer's `wpG` on loop-free programs**, at any `E`. -/
-theorem wp_iff_of_loopFree {α : Type} (x : Prog σ α) (hx : LoopFree x) (E : Prop)
-    (Q : α → σ → Prop) (s : σ) :
-    wp E x Q s ↔ (ofVelvet x).wpG Q (fun _ _ => E) E E s := by
+/-- **Velvet's `wp` in the step layer.** When `E` holds (partial correctness) or the program
+is loop-free, Velvet's `wp` is: divergence of the image implies `E`, and every outcome of the
+image satisfies the postcondition, with `E` for an error. -/
+theorem wp_iff {α : Type} (x : Prog σ α) (E : Prop) (hx : E ∨ LoopFree x) (Q : α → σ → Prop)
+    (s : σ) :
+    wp E x Q s ↔ ((ofVelvet x).Diverges s → E) ∧ (ofVelvet x).wlp Q (fun _ _ => E) s := by
   refine ⟨wp_sound x E Q s, fun h => ?_⟩
   by_cases hE : E
-  · exact wp_partial_complete x E hE Q s (Act.wp_mono (fun _ _ h => h) (fun _ _ _ => True.intro) h.1)
-  · have h1 : (ofVelvet x).wpT Q (fun _ _ => False) s :=
-      Act.wpT_iff_wpG.2 ⟨Act.wp_mono (fun _ _ h => h) (fun _ _ he => hE he) h.1,
-        fun hb => hE (h.2.1 hb), fun hd => hE (h.2.2 hd)⟩
-    exact (wp_congr_E x E False ⟨hE, False.elim⟩ Q s).2
-      (wp_complete_of_false_of_loopFree x hx Q s h1)
+  · exact wlp_wp x E hE Q s h.2
+  · have hlf : LoopFree x := hx.resolve_left hE
+    have hEF : E = False := propext ⟨hE, False.elim⟩
+    subst hEF
+    exact total_wp_of_loopFree x hlf Q s ⟨Classical.byContradiction h.1, h.2⟩
 
 /-! ## Counterexamples -/
 
@@ -316,11 +389,13 @@ def assumeFalse : Prog Unit Unit := Prog.pickCont Unit (fun _ => False) (fun _ =
 def spin : Prog Unit Unit :=
   Prog.repeatCont () (fun _ => Prog.pure (ForInStep.yield ())) (fun b => Prog.pure b)
 
-/-- **The naive embedding is false at `E = False`, on an empty choice.** The step layer's
-partial `wp` holds of `assume False`, which has no outcome; Velvet's `wp` does not, because it
-asks for `E` when a choice has no witness. -/
+/-- **The naive image is wrong.** If an empty choice stays an empty choice (`Act.pick`, the
+miracle) instead of becoming `fail`, total correctness holds of `assume False` in the step
+layer and Velvet's `wp` at `E = False` does not: it asks for `E` when a choice has no
+witness. -/
 theorem naive_false_assume :
-    (ofVelvet assumeFalse).wp (fun _ _ => True) (fun _ _ => False) () ∧
+    (Act.pick (.pred fun _ : Unit => False) : Act Unit Unit Unit).wp
+        (fun _ _ => True) (fun _ _ => False) () ∧
       ¬ wp False assumeFalse (fun _ _ => True) () := by
   constructor
   · exact Act.wp_pick.2 (fun _ ha => False.elim ha)
@@ -329,22 +404,40 @@ theorem naive_false_assume :
         ∀ a : Unit, False → wp False (Prog.pure ()) (fun _ _ => True) () := h
     exact h'.1 (fun hex => hex.elim (fun _ hf => hf))
 
-/-- **The naive embedding is false at `E = False`, on divergence.** The step layer's partial
-`wp` holds of `while true do skip`, with any postcondition; Velvet's `wp` does not: the partial
-loop rule needs `E`, and no measure decreases. -/
+/-- **The divergence conjunct is needed.** `while true do skip` satisfies the `wlp` of its
+image with any postcondition, and Velvet's `wp` at `E = False` with none: the partial loop
+rule needs `E`, and no measure decreases. -/
 theorem naive_false_spin :
-    (ofVelvet spin).wp (fun _ _ => False) (fun _ _ => False) () ∧
+    (ofVelvet spin).wlp (fun _ _ => False) (fun _ _ => False) () ∧
       (ofVelvet spin).Diverges () ∧
       ¬ wp False spin (fun _ _ => True) () := by
-  refine ⟨?_, ?_, ?_⟩
-  · intro o ho
-    exact absurd ho Act.not_run_spin
-  · exact Act.diverges_spin
-  · intro h
+  have hnot : ¬ wp False spin (fun _ _ => True) () := by
+    intro h
     rcases h with ⟨inv, sp, h1, h2, h3, h4, h5⟩ | ⟨inv, m, h1, h2, h3⟩
     · exact h5 () () h2
     · have h' : inv (.yield ()) () ∧ m () < m () := h1 () () h2
       exact Nat.lt_irrefl _ h'.2
+  have hdiv : (ofVelvet spin).Diverges () := by
+    intro hh
+    have hh' : (Act.bind (Act.loop (fun b => body (ofVelvet
+        (Prog.pure (ForInStep.yield ()) : Prog Unit (ForInStep Unit)))) ())
+        fun b => ofVelvet (Prog.pure b)).Halts () := hh
+    refine Act.diverges_loop (R := fun _ _ => True) ?_ True.intro (Act.halts_bind.1 hh').1
+    intro a t _
+    refine ⟨(), t, ?_, True.intro⟩
+    have h1 : (Act.pure (ForInStep.yield ()) : Act Unit Unit (ForInStep Unit)).Run t
+        (.ok (ForInStep.yield ()) t) := Act.run_pure.2 rfl
+    have h2 : (Act.pure (ofStep (ForInStep.yield ())) : Act Unit Unit (Unit ⊕ Unit)).Run t
+        (.ok (Sum.inl ()) t) := Act.run_pure.2 rfl
+    exact Act.Run.bindOk h1 h2
+  refine ⟨?_, hdiv, hnot⟩
+  show (Act.bind (Act.loop (fun b => body (ofVelvet
+      (Prog.pure (ForInStep.yield ()) : Prog Unit (ForInStep Unit)))) ())
+      fun b => ofVelvet (Prog.pure b)).wlp (fun _ _ => False) (fun _ _ => False) ()
+  refine Act.wlp_bind.2 (Act.wlp_loop_inv (I := fun _ _ => True) ?_ True.intro)
+  intro a t _
+  refine wlp_body.2 ?_
+  exact Act.wlp_pure.2 True.intro
 
 /-- A loop over `Option Nat`: from `none`, pick any `n` and go to `some n`; from `some (n+1)`
 go to `some n`; stop at `some 0`. -/
@@ -357,49 +450,65 @@ def countBody : Option Nat → Prog Unit (ForInStep (Option Nat))
 def pickThenCount : Prog Unit (Option Nat) :=
   Prog.repeatCont none countBody (fun b => Prog.pure b)
 
-private def countB : Option Nat → Act Unit Unit (ForInStep (Option Nat)) :=
-  fun b => ofVelvet (countBody b)
-
-private def countK : Option Nat → Act Unit Unit (Option Nat) :=
-  fun b => ofVelvet (Prog.pure b)
+private def countL : Option Nat → Act Unit Unit (Option Nat ⊕ Option Nat) :=
+  fun b => body (ofVelvet (countBody b))
 
 private def countPost : ForInStep (Option Nat) → Unit → Prop :=
-  Act.stepPost
-    (fun b' s' => (Act.iter b' countB countK).wpT (fun _ _ => True) (fun _ _ => False) s')
-    (fun b' s' => (countK b').wpT (fun _ _ => True) (fun _ _ => False) s')
+  stepPost
+    (fun b' s' => (Act.loop countL b').wp (fun _ _ => True) (fun _ _ => False) s')
+    (fun _ _ => True)
+
+private theorem count_step {b : Option Nat}
+    (h : (ofVelvet (countBody b)).wp countPost (fun _ _ => False) ()) :
+    (Act.loop countL b).wp (fun _ _ => True) (fun _ _ => False) () := by
+  refine Act.wp_loop.2 ?_
+  have h1 : (body (ofVelvet (countBody b))).wp
+      (Act.sumPost
+        (fun b' s' => (Act.loop countL b').wp (fun _ _ => True) (fun _ _ => False) s')
+        (fun _ _ => True)) (fun _ _ => False) () := wp_body.2 h
+  exact h1
 
 private theorem count_down (n : Nat) :
-    (Act.iter (some n) countB countK).wpT (fun _ _ => True) (fun _ _ => False) () := by
+    (Act.loop countL (some n)).wp (fun _ _ => True) (fun _ _ => False) () := by
   induction n with
   | zero =>
-    have h0 : (countK (some 0)).wpT (fun _ _ => True) (fun _ _ => False) () :=
-      Act.wpT_pure.2 True.intro
-    have h1 : (countB (some 0)).wpT countPost (fun _ _ => False) () := Act.wpT_pure.2 h0
-    exact Act.wpT_iter.2 h1
+    refine count_step ?_
+    have h1 : (Act.pure (ForInStep.done (some 0)) : Act Unit Unit (ForInStep (Option Nat))).wp
+        countPost (fun _ _ => False) () := Act.wp_pure.2 True.intro
+    exact h1
   | succ n ih =>
-    have h1 : (countB (some (n + 1))).wpT countPost (fun _ _ => False) () :=
-      Act.wpT_pure.2 ih
-    exact Act.wpT_iter.2 h1
+    refine count_step ?_
+    have h1 : (Act.pure (ForInStep.yield (some n)) : Act Unit Unit (ForInStep (Option Nat))).wp
+        countPost (fun _ _ => False) () := Act.wp_pure.2 ih
+    exact h1
 
 /-- **Velvet's `wp` at `E = False` is not complete for total correctness.** Every run of
-`pickThenCount` terminates without error or empty choice, so the step layer's `wpT` holds; but
-Velvet's `wp` does not. Its total loop rule needs `measure : Option Nat → Nat` with
+`pickThenCount` halts without error, so total correctness holds of its image; Velvet's `wp`
+does not hold. Its total loop rule needs `measure : Option Nat → Nat` with
 `measure (some n) < measure none` for every `n` and `measure (some n) < measure (some (n+1))`,
 so `n ≤ measure (some n) < measure none` for all `n`. -/
 theorem wp_false_incomplete :
-    (ofVelvet pickThenCount).wpT (fun _ _ => True) (fun _ _ => False) () ∧
+    (ofVelvet pickThenCount).wp (fun _ _ => True) (fun _ _ => False) () ∧
       ¬ wp False pickThenCount (fun _ _ => True) () := by
   constructor
-  · have hex : ∃ x : Nat, (Dom.pred (fun _ : Nat => True)).Mem x := ⟨0, True.intro⟩
-    have hall : ∀ n : Nat, (Dom.pred (fun _ : Nat => True)).Mem n →
-        (ofVelvet (Prog.pure (ForInStep.yield (some n)) :
-          Prog Unit (ForInStep (Option Nat)))).wpT countPost (fun _ _ => False) () :=
-      fun n _ => Act.wpT_pure.2 (count_down n)
-    have h1 : (countB none).wpT countPost (fun _ _ => False) () :=
-      Act.wpT_pick.2 ⟨hex, hall⟩
-    have h2 : (Act.iter none countB countK).wpT (fun _ _ => True) (fun _ _ => False) () :=
-      Act.wpT_iter.2 h1
-    exact h2
+  · have h0 : (Act.bind (pickOrFail (fun _ : Nat => True)) fun n =>
+        ofVelvet (Prog.pure (ForInStep.yield (some n)) :
+          Prog Unit (ForInStep (Option Nat)))).wp countPost (fun _ _ => False) () := by
+      refine Act.wp_bind.2 (wp_pickOrFail.2 ⟨fun hne => hne ⟨0, True.intro⟩, fun n _ => ?_⟩)
+      have h1 : (Act.pure (ForInStep.yield (some n)) :
+          Act Unit Unit (ForInStep (Option Nat))).wp countPost (fun _ _ => False) () :=
+        Act.wp_pure.2 (count_down n)
+      exact h1
+    have h2 : (Act.loop countL none).wp (fun _ _ => True) (fun _ _ => False) () :=
+      count_step h0
+    have h3 : (Act.bind (Act.loop countL none) fun b => ofVelvet (Prog.pure b)).wp
+        (fun _ _ => True) (fun _ _ => False) () := by
+      refine Act.wp_bind.2 (Act.wp_mono ?_ (fun _ _ he => he) h2)
+      intro b t _
+      have h4 : (Act.pure b : Act Unit Unit (Option Nat)).wp (fun _ _ => True)
+          (fun _ _ => False) t := Act.wp_pure.2 True.intro
+      exact h4
+    exact h3
   · intro h
     rcases h with ⟨inv, sp, h1, h2, h3, h4, h5⟩ | ⟨inv, m, h1, h2, h3⟩
     · exact h5 none () h2

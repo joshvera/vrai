@@ -24,25 +24,28 @@ transcription. Loom is cited at 78928ab, the vendored commit; Veil pins Loom dc2
   `wpD (fun _ => True) True`, `DemonFail` is `wpD (fun _ => False) True`, `IgnoreEx hd` is
   `wpD hd True`, and `AngelFail` is `wpAng (fun _ => False) False`.
 
-The image `ofVeil r x` fixes the read-only theory `r`, maps an exception to `fail` in the state
-it was raised in, and maps `DivM.div` to the loop that never ends. With that image every one of
-Veil's readings is the step layer's, with no side condition:
+The image `ofVeil r x` fixes the read-only theory `r`, maps an exception to an error outcome
+in the state the computation left, and maps `DivM.div` to the loop that never ends. With that
+image every one of Veil's readings is the step layer's, with no side condition:
 
-* `wpD_iff`: Veil's demonic `wp` (`DemonSucc`, `DemonFail`, `IgnoreEx hd`) is the partial `wp`
-  with error postcondition `hd`.
+* `wpD_iff`: Veil's demonic `wp` with divergence postcondition `D` is `(Diverges → D) ∧ wlp`
+  with error postcondition `hd`. So `DemonSucc`, `DemonFail` and `IgnoreEx hd` (`D = True`) are
+  `wlp` (`wpD_true_iff`), and the demonic total reading (`D = False`) is `wp`
+  (`wpD_false_iff`).
 * `wpAng_iff`: `AngelFail` is the angelic `wpA` in which errors fail.
 * `toTransition_iff`, `enabled_iff`: `VeilM.toTransition` and `VeilM.enabled` are the step
   layer's `toTransition` and enabledness.
 * `toTransitionDerived_iff`: Veil's derived form, the complement of a demonic `wp`, is the same
-  relation; in the step layer this is `wp_iff_not_wpA`.
+  relation; in the step layer this is `wlp_iff_not_wpA`.
 * `operational_iff`: `VeilExecM.operational` is `Run` on base computations.
 
 No rollback or no-exception condition is needed: no reading observes the state of an
-exception, because `hd` takes only the exception. What does not hold is stronger than Veil
-claims:
+exception, because `hd` takes only the exception. A choice with no witness is a miracle on
+both sides (Loom's demonic `wp` has no fallback, unlike Velvet's), so the image needs no map
+to `fail`. What does not hold is stronger than Veil claims:
 
 * `demonFail_not_total`: a `DemonFail` triple does not give total correctness. Divergence
-  satisfies it, as in the step layer's `wp` and unlike `wpT`.
+  satisfies it, as it satisfies `wlp` and not `wp`.
 * `exception_keeps_state`: an exception does not roll the state back in
   `VeilExecM.operational`, whatever the comment at `Definitions.lean:142-151` says. Atomicity
   holds for transitions only because an exception is no transition.
@@ -114,30 +117,130 @@ def operational (c : ExecM ρ σ α) (r₀ : ρ) (s₀ s₁ : σ) (res : Except 
   | .div => False
   | .res p => res = p.1 ∧ p.2 = s₁
 
-/-- The image of an exceptional or normal result. -/
-def exceptStep (x : Except Int β) (k : β → Act σ Int α) : Act σ Int α :=
-  match x with
-  | .ok b => k b
-  | .error e => Act.fail e
+/-- The outcome of a base computation that returns. -/
+def resOut : Except Int β × σ → Out σ Int β
+  | (.ok b, s) => .ok b s
+  | (.error e, s) => .err e s
 
 /-- The image of a base computation's result: divergence is the loop that never ends, and an
-exception fails in the state the computation left. -/
-def baseStep (x : DivM (Except Int β × σ)) (k : β → Act σ Int α) : Act σ Int α :=
-  match x with
+exception is an error in the state the computation left. -/
+def baseOf : DivM (Except Int β × σ) → Act σ Int β
   | .div => Act.diverge
-  | .res p => Act.set p.2 (exceptStep p.1 k)
+  | .res p => Act.det fun _ => resOut p
+
+/-- The image of a base computation, with the theory already applied. -/
+def base (c : σ → DivM (Except Int β × σ)) : Act σ Int β :=
+  Act.bind Act.get fun s => baseOf (c s)
 
 /-- The image of a Veil action in the step layer, at theory `r`. -/
 def ofVeil (r : ρ) : Prog ρ σ α → Act σ Int α
   | .pure a => Act.pure a
-  | .vis c f => Act.get (fun s => baseStep (c r s) (fun b => ofVeil r (f b)))
-  | .pickCont _ p f => Act.pick (Dom.pred p) (fun a => ofVeil r (f a))
+  | .vis c f => Act.bind (base (c r)) fun b => ofVeil r (f b)
+  | .pickCont _ p f => Act.bind (Act.pick (.pred p)) fun a => ofVeil r (f a)
 
-/-- **Veil's demonic readings.** `DemonSucc` (`hd = fun _ => True`), `DemonFail`
-(`hd = fun _ => False`) and `IgnoreEx hd` are the step layer's partial `wp` with error
+section pieces
+variable {hd : Int → Prop} {s : σ}
+
+theorem basePost_congr {D : Prop} {P P' : β → σ → Prop} {y : DivM (Except Int β × σ)}
+    (h : ∀ b t, P b t ↔ P' b t) : basePost hd D P y ↔ basePost hd D P' y := by
+  cases y with
+  | div => exact Iff.rfl
+  | res p =>
+    cases p with
+    | mk x t =>
+      cases x with
+      | ok b => exact h b t
+      | error e => exact Iff.rfl
+
+theorem wlp_baseOf {y : DivM (Except Int β × σ)} {P : β → σ → Prop} :
+    (baseOf y).wlp P (fun e _ => hd e) s ↔ basePost hd True P y := by
+  cases y with
+  | div => exact ⟨fun _ => True.intro, fun _ o ho => absurd ho Act.not_run_diverge⟩
+  | res p =>
+    cases p with
+    | mk x t =>
+      cases x with
+      | ok b => exact Act.wlp_det
+      | error e => exact Act.wlp_det
+
+theorem wp_baseOf {y : DivM (Except Int β × σ)} {P : β → σ → Prop} :
+    (baseOf y).wp P (fun e _ => hd e) s ↔ basePost hd False P y := by
+  cases y with
+  | div =>
+    constructor
+    · intro h
+      exact Act.diverges_diverge h.1
+    · intro h
+      exact False.elim h
+  | res p =>
+    cases p with
+    | mk x t =>
+      cases x with
+      | ok b => exact Act.wp_det
+      | error e => exact Act.wp_det
+
+theorem wpA_baseOf {y : DivM (Except Int β × σ)} {P : β → σ → Prop} :
+    (baseOf y).wpA P (fun e _ => hd e) s ↔ basePost hd False P y := by
+  cases y with
+  | div =>
+    constructor
+    · intro h
+      obtain ⟨o, ho, _⟩ := h
+      exact absurd ho Act.not_run_diverge
+    · intro h
+      exact False.elim h
+  | res p =>
+    cases p with
+    | mk x t =>
+      cases x with
+      | ok b => exact Act.wpA_det
+      | error e => exact Act.wpA_det
+
+theorem wlp_base {c : σ → DivM (Except Int β × σ)} {P : β → σ → Prop} :
+    (base c).wlp P (fun e _ => hd e) s ↔ basePost hd True P (c s) :=
+  (Act.wlp_bind.trans Act.wlp_get).trans wlp_baseOf
+
+theorem wp_base {c : σ → DivM (Except Int β × σ)} {P : β → σ → Prop} :
+    (base c).wp P (fun e _ => hd e) s ↔ basePost hd False P (c s) :=
+  (Act.wp_bind.trans Act.wp_get).trans wp_baseOf
+
+theorem wpA_base {c : σ → DivM (Except Int β × σ)} {P : β → σ → Prop} :
+    (base c).wpA P (fun e _ => hd e) s ↔ basePost hd False P (c s) :=
+  (Act.wpA_bind.trans Act.wpA_get).trans wpA_baseOf
+
+end pieces
+
+/-- **Veil's demonic readings with divergence allowed.** `DemonSucc` (`hd = fun _ => True`),
+`DemonFail` (`hd = fun _ => False`) and `IgnoreEx hd` are the step layer's `wlp` with error
 postcondition `hd`. -/
-theorem wpD_iff (hd : Int → Prop) : ∀ (x : Prog ρ σ α) (Q : α → ρ → σ → Prop) (r : ρ) (s : σ),
-    wpD hd True x Q r s ↔ (ofVeil r x).wp (fun a t => Q a r t) (fun e _ => hd e) s := by
+theorem wpD_true_iff (hd : Int → Prop) :
+    ∀ (x : Prog ρ σ α) (Q : α → ρ → σ → Prop) (r : ρ) (s : σ),
+      wpD hd True x Q r s ↔ (ofVeil r x).wlp (fun a t => Q a r t) (fun e _ => hd e) s := by
+  intro x
+  induction x with
+  | pure a =>
+    intro Q r s
+    exact ⟨fun h => Act.wlp_pure.2 h,
+      fun h => (Act.wlp_pure (b := a) (Q := fun a t => Q a r t) (E := fun e _ => hd e)
+        (s := s)).1 h⟩
+  | vis c f ih =>
+    intro Q r s
+    show basePost hd True (fun b s' => wpD hd True (f b) Q r s') (c r s) ↔
+      (Act.bind (base (c r)) fun b => ofVeil r (f b)).wlp
+        (fun a t => Q a r t) (fun e _ => hd e) s
+    exact (basePost_congr (fun b t => ih b Q r t)).trans (Act.wlp_bind.trans wlp_base).symm
+  | pickCont τ p f ih =>
+    intro Q r s
+    show (∀ a, p a → wpD hd True (f a) Q r s) ↔
+      (Act.bind (Act.pick (.pred p)) fun a => ofVeil r (f a)).wlp
+        (fun a t => Q a r t) (fun e _ => hd e) s
+    exact ⟨fun h => Act.wlp_bind.2 (Act.wlp_pick.2 (fun a ha => (ih a Q r s).1 (h a ha))),
+      fun h a ha => (ih a Q r s).2 (Act.wlp_pick.1 (Act.wlp_bind.1 h) a ha)⟩
+
+/-- **Veil's demonic reading with divergence forbidden** is the step layer's total `wp`. -/
+theorem wpD_false_iff (hd : Int → Prop) :
+    ∀ (x : Prog ρ σ α) (Q : α → ρ → σ → Prop) (r : ρ) (s : σ),
+      wpD hd False x Q r s ↔ (ofVeil r x).wp (fun a t => Q a r t) (fun e _ => hd e) s := by
   intro x
   induction x with
   | pure a =>
@@ -147,28 +250,34 @@ theorem wpD_iff (hd : Int → Prop) : ∀ (x : Prog ρ σ α) (Q : α → ρ →
         (s := s)).1 h⟩
   | vis c f ih =>
     intro Q r s
-    show basePost hd True (fun b s' => wpD hd True (f b) Q r s') (c r s) ↔
-      (Act.get (fun s => baseStep (c r s) (fun b => ofVeil r (f b)))).wp
+    show basePost hd False (fun b s' => wpD hd False (f b) Q r s') (c r s) ↔
+      (Act.bind (base (c r)) fun b => ofVeil r (f b)).wp
         (fun a t => Q a r t) (fun e _ => hd e) s
-    rw [Act.wp_get]
-    cases c r s with
-    | div =>
-      exact ⟨fun _ o ho => absurd ho Act.not_run_diverge, fun _ => True.intro⟩
-    | res p =>
-      cases p with
-      | mk x s' =>
-        cases x with
-        | ok b =>
-          exact ⟨fun h => Act.wp_set.2 ((ih b Q r s').1 h),
-            fun h => (ih b Q r s').2 (Act.wp_set.1 h)⟩
-        | error e =>
-          exact ⟨fun h => Act.wp_set.2 (Act.wp_fail.2 h),
-            fun h => (Act.wp_fail (e := e) (Q := fun a t => Q a r t) (E := fun e _ => hd e)
-              (s := s')).1 (Act.wp_set.1 h)⟩
+    exact (basePost_congr (fun b t => ih b Q r t)).trans (Act.wp_bind.trans wp_base).symm
   | pickCont τ p f ih =>
     intro Q r s
-    exact ⟨fun h => Act.wp_pick.2 (fun a ha => (ih a Q r s).1 (h a ha)),
-      fun h a ha => (ih a Q r s).2 (Act.wp_pick.1 h a ha)⟩
+    show (∀ a, p a → wpD hd False (f a) Q r s) ↔
+      (Act.bind (Act.pick (.pred p)) fun a => ofVeil r (f a)).wp
+        (fun a t => Q a r t) (fun e _ => hd e) s
+    exact ⟨fun h => Act.wp_bind.2 (Act.wp_pick.2 (fun a ha => (ih a Q r s).1 (h a ha))),
+      fun h a ha => (ih a Q r s).2 (Act.wp_pick.1 (Act.wp_bind.1 h) a ha)⟩
+
+/-- **Veil's demonic `wp` in the step layer**, at any divergence postcondition `D`: divergence
+of the image implies `D`, and every outcome of the image satisfies the postcondition, with
+`hd` for an error. -/
+theorem wpD_iff (hd : Int → Prop) (D : Prop) (x : Prog ρ σ α) (Q : α → ρ → σ → Prop) (r : ρ)
+    (s : σ) :
+    wpD hd D x Q r s ↔
+      ((ofVeil r x).Diverges s → D) ∧
+        (ofVeil r x).wlp (fun a t => Q a r t) (fun e _ => hd e) s := by
+  by_cases hD : D
+  · have hDT : D = True := propext ⟨fun _ => True.intro, fun _ => hD⟩
+    subst hDT
+    exact (wpD_true_iff hd x Q r s).trans ⟨fun h => ⟨fun _ => True.intro, h⟩, fun h => h.2⟩
+  · have hDF : D = False := propext ⟨hD, False.elim⟩
+    subst hDF
+    exact (wpD_false_iff hd x Q r s).trans
+      ⟨fun h => ⟨fun hd' => hd' h.1, h.2⟩, fun h => ⟨Classical.byContradiction h.1, h.2⟩⟩
 
 /-- **Veil's angelic reading.** `AngelFail` (`hd = fun _ => False`) is the step layer's
 angelic `wpA` in which errors fail; divergence fails on both sides. -/
@@ -185,36 +294,21 @@ theorem wpAng_iff (hd : Int → Prop) :
   | vis c f ih =>
     intro Q r s
     show basePost hd False (fun b s' => wpAng hd False (f b) Q r s') (c r s) ↔
-      (Act.get (fun s => baseStep (c r s) (fun b => ofVeil r (f b)))).wpA
+      (Act.bind (base (c r)) fun b => ofVeil r (f b)).wpA
         (fun a t => Q a r t) (fun e _ => hd e) s
-    rw [Act.wpA_get]
-    cases c r s with
-    | div =>
-      refine ⟨fun h => False.elim h, ?_⟩
-      rintro ⟨o, ho, _⟩
-      exact absurd ho Act.not_run_diverge
-    | res p =>
-      cases p with
-      | mk x s' =>
-        cases x with
-        | ok b =>
-          exact ⟨fun h => Act.wpA_set.2 ((ih b Q r s').1 h),
-            fun h => (ih b Q r s').2 (Act.wpA_set.1 h)⟩
-        | error e =>
-          exact ⟨fun h => Act.wpA_set.2 (Act.wpA_fail.2 h),
-            fun h => (Act.wpA_fail (e := e) (Q := fun a t => Q a r t) (E := fun e _ => hd e)
-              (s := s')).1 (Act.wpA_set.1 h)⟩
+    exact (basePost_congr (fun b t => ih b Q r t)).trans (Act.wpA_bind.trans wpA_base).symm
   | pickCont τ p f ih =>
     intro Q r s
+    show (∃ a, p a ∧ wpAng hd False (f a) Q r s) ↔
+      (Act.bind (Act.pick (.pred p)) fun a => ofVeil r (f a)).wpA
+        (fun a t => Q a r t) (fun e _ => hd e) s
     constructor
     · intro h
-      have h' : ∃ a, p a ∧ wpAng hd False (f a) Q r s := h
-      obtain ⟨a, ha, h1⟩ := h'
-      exact Act.wpA_pick.2 ⟨a, ha, (ih a Q r s).1 h1⟩
+      obtain ⟨a, ha, h1⟩ := h
+      exact Act.wpA_bind.2 (Act.wpA_pick.2 ⟨a, ha, (ih a Q r s).1 h1⟩)
     · intro h
-      obtain ⟨a, ha, h1⟩ := Act.wpA_pick.1 h
-      have hgoal : ∃ a, p a ∧ wpAng hd False (f a) Q r s := ⟨a, ha, (ih a Q r s).2 h1⟩
-      exact hgoal
+      obtain ⟨a, ha, h1⟩ := Act.wpA_pick.1 (Act.wpA_bind.1 h)
+      exact ⟨a, ha, (ih a Q r s).2 h1⟩
 
 /-- **Veil's transition relation is the step layer's.** `VeilM.toTransition x r` is
 `toTransition` of the image at theory `r`. -/
@@ -244,8 +338,8 @@ is the same relation (`VeilM.toTransitionDerived_sound`, `Semantics/Theorems.lea
 theorem toTransitionDerived_iff (x : Prog ρ σ α) (r : ρ) (s s' : σ) :
     toTransitionDerived x r s s' ↔ (ofVeil r x).toTransition s s' := by
   rw [Act.toTransition_iff_wpA]
-  have h1 := wpD_iff (fun _ => True) x (fun _ r' t => ¬ (r' = r ∧ t = s')) r s
-  have h2 := Act.wp_iff_not_wpA (x := ofVeil r x)
+  have h1 := wpD_true_iff (fun _ => True) x (fun _ r' t => ¬ (r' = r ∧ t = s')) r s
+  have h2 := Act.wlp_iff_not_wpA (x := ofVeil r x)
     (Q := fun _ t => ¬ (r = r ∧ t = s')) (E := fun _ _ => True) (s := s)
   constructor
   · intro h
@@ -261,49 +355,44 @@ theorem toTransitionDerived_iff (x : Prog ρ σ α) (r : ρ) (s s' : σ) :
 /-- `VeilExecM.operational` is `Run` on the image of a base computation: both keep the state
 an exception was raised in. -/
 theorem operational_iff (c : ExecM ρ σ α) (r : ρ) (s s' : σ) (res : Except Int α) :
-    operational c r s s' res ↔
-      (ofVeil r (Prog.vis c Prog.pure)).Run s
-        (match res with
-          | .ok a => Out.ok a s'
-          | .error e => Out.err e s') := by
+    operational c r s s' res ↔ (base (c r)).Run s (resOut (res, s')) := by
   show (match c r s with
       | .div => False
-      | .res p => res = p.1 ∧ p.2 = s') ↔
-    (Act.get (fun s => baseStep (c r s) (fun b => ofVeil r (Prog.pure b)))).Run s _
-  rw [Act.run_get]
+      | .res p => res = p.1 ∧ p.2 = s') ↔ (Act.bind Act.get fun s => baseOf (c r s)).Run s _
+  rw [Act.run_get_bind]
   cases c r s with
-  | div =>
-    exact ⟨fun h => False.elim h, fun h => absurd h Act.not_run_diverge⟩
+  | div => exact ⟨fun h => False.elim h, fun h => absurd h Act.not_run_diverge⟩
   | res p =>
     cases p with
     | mk x t =>
-      cases x with
-      | ok b =>
-        constructor
-        · rintro ⟨h1, h2⟩
-          subst h1
-          have h2' : t = s' := h2
-          subst h2'
-          exact Act.Run.set Act.Run.pure
-        · intro h
-          have h1 : (Act.pure b : Act σ Int α).Run t _ := Act.run_set.1 h
-          have h2 := Act.run_pure.1 h1
-          cases res with
-          | ok a => cases h2; exact ⟨rfl, rfl⟩
-          | error e => cases h2
-      | error e =>
-        constructor
-        · rintro ⟨h1, h2⟩
-          subst h1
-          have h2' : t = s' := h2
-          subst h2'
-          exact Act.Run.set Act.Run.fail
-        · intro h
-          have h1 : (Act.fail e : Act σ Int α).Run t _ := Act.run_set.1 h
-          have h2 := Act.run_fail.1 h1
-          cases res with
-          | ok a => cases h2
-          | error e' => cases h2; exact ⟨rfl, rfl⟩
+      constructor
+      · intro h
+        have h' : res = x ∧ t = s' := h
+        obtain ⟨h1, h2⟩ := h'
+        subst h1
+        subst h2
+        exact Act.run_det.2 rfl
+      · intro h
+        have h1 : resOut (res, s') = resOut (x, t) := Act.run_det.1 h
+        cases res with
+        | ok a =>
+          cases x with
+          | ok b =>
+            have h2 : (Out.ok a s' : Out σ Int α) = Out.ok b t := h1
+            cases h2
+            exact ⟨rfl, rfl⟩
+          | error e =>
+            have h2 : (Out.ok a s' : Out σ Int α) = Out.err e t := h1
+            cases h2
+        | error e =>
+          cases x with
+          | ok b =>
+            have h2 : (Out.err e s' : Out σ Int α) = Out.ok b t := h1
+            cases h2
+          | error e' =>
+            have h2 : (Out.err e s' : Out σ Int α) = Out.err e' t := h1
+            cases h2
+            exact ⟨rfl, rfl⟩
 
 /-! ## What does not hold -/
 
@@ -316,10 +405,12 @@ says nothing about termination. -/
 theorem demonFail_not_total :
     wpD (fun _ => False) True divAct (fun _ _ _ => False) () () ∧
       (ofVeil () divAct).Diverges () ∧
-      ¬ (ofVeil () divAct).wpT (fun _ _ => False) (fun _ _ => False) () := by
+      ¬ (ofVeil () divAct).wp (fun _ _ => False) (fun _ _ => False) () := by
   have hd : (ofVeil () divAct).Diverges () := by
     intro ht
-    have h1 : (Act.diverge : Act Unit Int Unit).Term () := Act.term_get.1 ht
+    have h0 : (Act.bind (Act.bind Act.get fun _ : Unit => (Act.diverge : Act Unit Int Unit))
+        fun b => ofVeil () (Prog.pure b)).Halts () := ht
+    have h1 := (Act.halts_bind.1 (Act.halts_bind.1 h0).1).2 () () (Act.run_get.2 rfl)
     exact Act.diverges_diverge h1
   exact ⟨True.intro, hd, fun h => hd h.1⟩
 

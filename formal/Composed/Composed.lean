@@ -1,6 +1,7 @@
 import Composed.Act
 import Composed.System
 import Composed.Lentil
+import Composed.Stutter
 import Composed.TypedTLA
 import Composed.Velvet
 import Composed.Veil
@@ -13,11 +14,15 @@ A monadic step layer (`Composed.Act`) under Typed TLA's temporal layer, with the
 them proved, and embeddings of Typed TLA's actions and Lentil's (Veil's) temporal operators.
 -/
 
-#print axioms Composed.Act.run_bind
-#print axioms Composed.Act.mem_enum
+#print axioms Composed.Act.wlp_bind
 #print axioms Composed.Act.wp_bind
 #print axioms Composed.Act.wpA_bind
-#print axioms Composed.Act.wp_iff_not_wpA
+#print axioms Composed.Act.wlp_loop_inv
+#print axioms Composed.Act.wp_loop_var
+#print axioms Composed.Act.diverges_loop
+#print axioms Composed.Act.wlp_iff_not_wpA
+#print axioms Composed.Act.eval_lists
+#print axioms Composed.Act.wp_iff_eval
 #print axioms Composed.Act.toTransition_iff_wpA
 #print axioms Composed.Act.triple_preserves
 #print axioms Composed.Act.triple_noErr
@@ -27,10 +32,33 @@ them proved, and embeddings of Typed TLA's actions and Lentil's (Veil's) tempora
 #print axioms Composed.strong_fairness_iff
 #print axioms Composed.lentil_leads_to_iff
 #print axioms Composed.weak_fairness_stutter_counterexample
+#print axioms Composed.weakFair_stutterAt
+#print axioms Composed.strongFair_stutterAt
+#print axioms Composed.weak_fairness_iff_of_irrefl
+#print axioms Composed.strong_fairness_iff_of_irrefl
+#print axioms Composed.weak_fairness_divStutter_counterexample
+#print axioms Composed.Spec.inv_rule_total
+#print axioms Composed.Spec.inv_rule_exec
+#print axioms Composed.Spec.isExec_iff_of_refl
+#print axioms Composed.Spec.isExec_blocked_counterexample
+#print axioms Composed.Spec.isExec_divergent_counterexample
 #print axioms Composed.denote_ok
 #print axioms Composed.denote_err
 #print axioms Composed.toTransition_ofAction
 #print axioms Composed.errs_ofAction
 #print axioms Composed.toTransition_ofAction_sem
+#print axioms Composed.Velvet.wp_sound
+#print axioms Composed.Velvet.wp_iff
+#print axioms Composed.Velvet.wp_false_incomplete
+#print axioms Composed.Velvet.naive_false_assume
+#print axioms Composed.Velvet.naive_false_spin
+#print axioms Composed.Veil.wpD_iff
+#print axioms Composed.Veil.wpAng_iff
+#print axioms Composed.Veil.toTransition_iff
+#print axioms Composed.Veil.enabled_iff
+#print axioms Composed.Veil.toTransitionDerived_iff
+#print axioms Composed.Veil.operational_iff
+#print axioms Composed.Veil.demonFail_not_total
+#print axioms Composed.Veil.exception_keeps_state
 #print axioms Composed.Examples.Net.safe
 #print axioms Composed.Examples.Net.delivered
