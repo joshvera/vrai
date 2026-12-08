@@ -220,6 +220,10 @@ theorem pre_fwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
     intro hc real hC hD s' hst
     obtain ⟨l0, hl0⟩ := hrecv.hvar
     rw [hD l0] at hl0; cases hl0
+  | opI _ _ hrecv =>
+    intro hc real hC hD s' hst
+    obtain ⟨l0, hl0, -⟩ := hrecv.hvar
+    rw [hD l0] at hl0; cases hl0
   | keyed hky =>
     intro hc real hC hD s' hst
     cases hky with
@@ -400,6 +404,10 @@ theorem pre_bwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
   | opK _ _ hrecv =>
     intro hc real env t₀ hC hD hT hE log o hs
     obtain ⟨l0, hl0⟩ := hrecv.hvar
+    rw [hD l0] at hl0; cases hl0
+  | opI _ _ hrecv =>
+    intro hc real env t₀ hC hD hT hE log o hs
+    obtain ⟨l0, hl0, -⟩ := hrecv.hvar
     rw [hD l0] at hl0; cases hl0
   | keyed hky =>
     intro hc real env t₀ hC hD hT hE log o hs

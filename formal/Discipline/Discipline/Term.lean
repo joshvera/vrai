@@ -184,6 +184,9 @@ inductive ADesc where
   | val (e : Expr)
   /-- `[env] ↦ [es]`, a sequence. -/
   | args (es : List Expr)
+  /-- `[env, k :: _] ↦ [k, es]`: the key of an earlier operation's arguments, then `es` (an
+  operation on the instance that operation returned). -/
+  | argsK (es : List Expr)
   /-- `[[vals]] ↦` the callee `a`'s fresh frame. -/
   | frame (a : ActionId)
   /-- `[env, v] ↦ env[l := w v]`. -/
@@ -207,12 +210,20 @@ abbrev Den.sem (K : Den) : Sem := SpockIR.sem K.c K.fuel
 def arg0 (ds : List Val) : Val := ds.headD default
 def arg1 (ds : List Val) : Val := (ds.drop 1).headD default
 
+/-- An operation's arguments, from the sequence the term computed. -/
+def opArgs (ds : List Val) : List Val :=
+  match arg0 ds with
+  | .seq vs => vs
+  | _ => []
+
 def ADesc.run (K : Den) : ADesc → List Val → A
   | .letE l e, ds => liftM do
       let env := decEnv (arg0 ds)
       return encEnv (env.put l (← K.sem.eval env e))
   | .val e, ds => liftM (K.sem.eval (decEnv (arg0 ds)) e)
   | .args es, ds => liftM do return .seq (← K.sem.evals (decEnv (arg0 ds)) es)
+  | .argsK es, ds => liftM do
+      return .seq ((opArgs [arg1 ds]).headD default :: (← K.sem.evals (decEnv (arg0 ds)) es))
   | .frame a, ds => liftM (match arg0 ds with
       | .seq vals => frameOf K.c a vals
       | _ => throw (.unsupported "a frame from no argument list"))
@@ -270,12 +281,6 @@ inductive ITm where
   /-- `let (h', x) = h.fill(m)`, `ys = [m]`: a per-key carrier filled with the instance `h`. -/
   | fill (h' x : Var) (h : Var) (ys : List Var) (k : ITm)
   deriving Repr
-
-/-- An operation's arguments, from the sequence the term computed. -/
-def opArgs (ds : List Val) : List Val :=
-  match arg0 ds with
-  | .seq vs => vs
-  | _ => []
 
 /-- The operation a term performs, from the data it read. -/
 def opCmd (n : OpName) (keyed : Bool) (ds : List Val) : OpE Val :=

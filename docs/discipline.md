@@ -62,6 +62,12 @@ unchanged; two operations are added to `OpE`:
   (the key the operation read) and `x` the shape `inst`/`pairAt` (the instance it returned).
 * A yield `{..self, .., f[k]: x}` with `x` such an instance and `k` its key puts the instance
   back: the term returns the handle the operation returned.
+* An operation on such an instance (`bind g = op(h, ..)` with `h` the instance an operation
+  at `k` returned, keyed_log's `bump`) is one more `call n (some k) args` on the map; the key is
+  read from the first operation's arguments (`ADesc.argsK`). Its result is related to the same
+  map and key as the first, since two updates at one key are the last (`updK_updK`), so the
+  yield puts it back as above. The first instance's handle is consumed: an operation on it or
+  a yield of it is refused.
 * `fill m`, from `init`'s `f: {x -> h for x: D}` with `h` the constructor's handle, sets the
   handle to `m` with every value the handle's state (`fillMap`).
 
@@ -89,7 +95,8 @@ ring.
 
 ## Results (CI)
 
-All 23 effect models accept every action, keyed_log included; none is outside. IR mutants: 20
-cases (single-rule violations refused, scope mutants outside, controls accepted), 6 of them on
+All 23 effect models accept every action, keyed_log included; none is outside. IR mutants: 22
+cases (single-rule violations refused, scope mutants outside, controls accepted), 8 of them on
 keyed_log (a second operation at the key, the instance not put back, put back at another key,
-a key that reads the handler, the carrier filled from data, and the control).
+a key that reads the handler, the carrier filled from data, an operation on an instance a
+chained operation consumed, that instance put back, and the control).

@@ -198,6 +198,23 @@ def RecvK (cf : Nat) (sh : Shapes) (e : Expr) (h : Var) (kl : LocalId) (ke : Exp
   ∃ s ty ty', exprKind e = .index (.mk (.field (.mk (.local_ s) ty) cf) ty') ke ∧
     exprKind ke = .local_ kl ∧ sh.get s = .st h ∧ (sh.get kl).view = .data
 
+/-- The receiver of an operation on an instance: a local holding the instance an operation at
+a key returned. -/
+def RecvI (sh : Shapes) (e : Expr) (h h₀ av : Var) : Prop :=
+  ∃ l, exprKind e = .local_ l ∧ sh.get l = .inst h h₀ av
+
+theorem instRecv_spec {F : Fr} {e : Expr} {h h₀ av : Var} (hr : instRecv F e = some (h, h₀, av)) :
+    RecvI F.sh e h h₀ av := by
+  unfold instRecv at hr
+  split at hr
+  · next l he =>
+    split at hr
+    · next h1 h01 av1 hs =>
+      cases hr
+      exact ⟨l, he, hs⟩
+    · cases hr
+  · cases hr
+
 /-- What a successful `receiver` gives: the expression is a receiver with the handle variable
 returned, at the key it returns if any. -/
 theorem receiver_spec {e : Expr} {st : List FnReq} {k : Nat}
@@ -605,6 +622,18 @@ inductive Tr (L : Layout) (S : List FnReq) : Fr → Nat → Step → ITm → Pro
         (.act av (.args (ke :: rest)) [F.fr]
           (.op h' x (mk.iface, mk.op) true h [av]
             (.act F.fr (.put l (if mk.res then .pair else .hnd)) [F.fr, x] t)))
+  /-- An operation on the instance an operation at a key returned: one more operation at that
+  key, whose result is related to the same handle and key. -/
+  | opI {F : Fr} {k : Nat} {l : LocalId} {a : ActionId} {recv : Expr} {rest : List Expr}
+      {ks : Step} {mk : OpMark} {h h₀ av₀ av h' x : Var} {kk : Nat} {t : ITm} :
+      L.mark a = some mk → L.impl (mk.iface, mk.op) = some a →
+      RecvI F.sh recv h h₀ av₀ → (∀ e ∈ rest, Clean L.cf S F.sh.view e) →
+      k ≤ av → av < h' → h' < x → x < kk →
+      Tr L S { F with sh := F.sh.set l (instShape mk.res h' h₀ av₀), live := h' } kk ks t →
+      Tr L S F k (.bind l a (recv :: rest) ks)
+        (.act av (.argsK rest) [F.fr, av₀]
+          (.op h' x (mk.iface, mk.op) true h [av]
+            (.act F.fr (.put l (if mk.res then .pair else .hnd)) [F.fr, x] t)))
   | call {F : Fr} {k : Nat} {l : LocalId} {a : ActionId} {args : List Expr} {s : LocalId}
       {ks : Step} {callee : Action} {h av fr' h' x : Var} {kb kk : Nat} {body t : ITm} :
       (∃ ty rest, args = .mk (.local_ s) ty :: rest) → F.sh.get s = .st h →
@@ -641,6 +670,9 @@ theorem Tr.mono {S : List FnReq} {F : Fr} {k : Nat} {s : Step} {t : ITm} (h : Tr
   | opK hm hi hr hc h1 h2 h3 h4 hk' _ =>
     intro k0 hk
     exact .opK hm hi hr hc (Nat.le_trans hk h1) h2 h3 h4 hk'
+  | opI hm hi hr hc h1 h2 h3 h4 hk' _ =>
+    intro k0 hk
+    exact .opI hm hi hr hc (Nat.le_trans hk h1) h2 h3 h4 hk'
   | call ha hs hc hcal hct h1 h2 h3 hb h4 h5 h6 h7 h8 hk' _ _ =>
     intro k0 hk
     exact .call ha hs hc hcal hct (Nat.le_trans hk h1) h2 h3 hb (Nat.le_trans hk h4)
@@ -859,6 +891,54 @@ theorem trStep_ok : ∀ n, TrOK L n
             obtain ⟨x0, st0, k0, h0, h⟩ := h
             rw [X.pure_ok] at h0
             cases h0
+            cases hir : instRecv F recv with
+            | some r =>
+              obtain ⟨hv, h₀, av₀⟩ := r
+              simp only [hir] at h
+              by_cases hlive : (hv != F.live) = true
+              · simp only [hlive, ite_true] at h
+                xs at h
+              simp only [ite_eq_right hlive] at h
+              rw [X.bind_ok] at h
+              obtain ⟨_, st2, k2, h2, h⟩ := h
+              refine (X.forIn_spec
+                (R := fun S (e : Expr) (_ _ : PUnit) => Clean L.cf S F.sh.view e)
+                (fun S S' p _ _ hS hp => hp.mono hS) ?_ _ _ _ _ _ h2).elim ?_
+              rotate_left
+              · rintro _ ⟨st2', hr2, hs2, hq2⟩
+                cases hr2
+                rw [X.bind_ok] at h
+                obtain ⟨av, _, _, hf1, h⟩ := h
+                rw [X.fresh_ok] at hf1
+                cases hf1
+                rw [X.bind_ok] at h
+                obtain ⟨h', _, _, hf2, h⟩ := h
+                rw [X.fresh_ok] at hf2
+                cases hf2
+                rw [X.bind_ok] at h
+                obtain ⟨x, _, _, hf3, h⟩ := h
+                rw [X.fresh_ok] at hf3
+                cases hf3
+                try simp only at h
+                xs at h
+                obtain ⟨t1, st3, k3, h3, hr⟩ := h
+                cases hr
+                obtain ⟨hs3, hk3, hq3⟩ := ih _ _ _ _ _ _ _ h3
+                refine ⟨hs2.trans hs3, by omega, fun S hS =>
+                  .opI (kk := k + 1 + 1 + 1) hmk himpl' (instRecv_spec hir)
+                    (Fold.unit (R := fun e => Clean L.cf S F.sh.view e) (hq2 S (hs3.trans hS)))
+                    (Nat.le_refl _) (Nat.lt_succ_self _) (Nat.lt_succ_self _)
+                    (Nat.lt_succ_self _) ?_⟩
+                have := hq3 S hS
+                cases hres : mk.res <;> simp only [hres, instShape] at this ⊢ <;> exact this
+              · intro e _ st k r h
+                xs at h
+                obtain ⟨_, st1, _, h1, rfl⟩ := h
+                obtain ⟨st', hr, hs, hq⟩ := needClean_spec h1
+                cases hr
+                exact ⟨_, _, rfl, hs, fun S hS => hq S hS⟩
+            | none =>
+            simp only [hir] at h
             rw [X.bind_ok] at h
             obtain ⟨⟨hv, key⟩, st1, k1, h1, h⟩ := h
             obtain ⟨_, _, hr1, hrecv, hrecvK⟩ := receiver_spec h1

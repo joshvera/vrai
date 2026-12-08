@@ -225,6 +225,29 @@ def mutants_keyed(p):
     mo = y["kind"]["Struct"][1][cf]["kind"]["MapOf"]
     mo["value"] = expr({"Int": 0}, 1)
     out["fill-from-data"] = (m, "State::init")
+
+    # `bump` chains two operations at the key: the second runs on the instance the first
+    # returned (a local), and the yield puts its result back.
+    i, a = find_action(p, "State::bump")
+    b1 = first(a["body"], "Bind")["Bind"]
+    b2 = first(b1["then"], "Bind")["Bind"]
+    inst = b2["args"][0]["kind"]["Local"]
+
+    # Linearity: a third operation on the first instance, which the second consumed.
+    m = copy.deepcopy(p)
+    b = first(first(m["actions"][i]["body"], "Bind")["Bind"]["then"], "Bind")["Bind"]
+    again = copy.deepcopy(b)
+    again["then"] = b["then"]
+    b["then"] = {"Bind": dict(again, local=b["local"])}
+    out["keyed-chain-twice"] = (m, "State::bump")
+
+    # Linearity: the first instance put back, not the second's result.
+    m = copy.deepcopy(p)
+    y = first(m["actions"][i]["body"], "Yield")["Yield"]
+    for u in y["kind"]["Update"]["updates"]:
+        if u[0][0] == {"Field": cf}:
+            u[1]["kind"] = {"Local": inst}
+    out["keyed-chain-stale"] = (m, "State::bump")
     return out
 
 

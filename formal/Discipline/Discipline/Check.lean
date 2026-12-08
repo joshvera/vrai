@@ -83,6 +83,7 @@ theorem ADesc.noGuardB_sound (K : Den) : ∀ (d : ADesc), d.noGuardB = true →
   | letE l e => exact noGuard_liftM _
   | val e => exact noGuard_liftM _
   | args es => exact noGuard_liftM _
+  | argsK es => exact noGuard_liftM _
   | frame a => exact noGuard_liftM _
   | put l w => exact Act.noGuard_det
   | cond e => exact noGuard_liftM _

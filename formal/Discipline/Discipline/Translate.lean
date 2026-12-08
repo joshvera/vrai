@@ -42,6 +42,10 @@ On a per-key carrier:
   the handle `h₀` with this instance put back at the key;
 * `pairAt h h₀ av`: such an operation's result `(instance, r)`.
 
+An operation on an `inst` local is one more operation at its key (`ADesc.argsK` reads the key
+from `av`); its result is related to the same `h₀` and `av`, since two updates at one key are
+the last.
+
 The frame datum is the placeholder environment: what the IR computes when every handler value
 is `P`. A local of shape `st h` holds a state whose carrier field holds `P` (or whatever the
 placeholder computation put there, which nothing reads); `hnd` and `pair` locals hold `P` and
@@ -513,6 +517,16 @@ def letShape (L : Layout) (F : Fr) (v : Expr) : StateT (List FnReq) TM Shape := 
       | _ => throw "a let that takes a handler apart"
     | _ => throw "a let that reads a handler"
 
+/-- A receiver that is the instance an operation at a key returned (a local of shape `inst`):
+its handle, the handle it was put back into, and the arguments that hold its key. Such an
+operation is one more operation at that key. -/
+def instRecv (F : Fr) (e : Expr) : Option (Var × Var × Var) :=
+  match exprKind e with
+  | .local_ l => match F.sh.get l with
+    | .inst h h₀ av => some (h, h₀, av)
+    | _ => none
+  | _ => none
+
 /-- The receiver of an operation: the live handle, and on a per-key carrier the local that
 holds the key (its expression in the receiver, `s.cf[k]`). -/
 def receiver (L : Layout) (F : Fr) (e : Expr) :
@@ -677,6 +691,17 @@ def trStep (L : Layout) : Nat → Fr → Step → StateT (List FnReq) TM ITm
         let (recv, rest) ← match args with
           | r :: rest => pure (r, rest)
           | [] => throw "an operation without a receiver"
+        if let some (h, h₀, av₀) := instRecv F recv then
+          if h != F.live then throw "an operation on an instance that an earlier operation consumed"
+          for e in rest do needClean L F e "an operation argument"
+          let av ← fresh
+          let h' ← fresh
+          let x ← fresh
+          let shp := if mk.res then Shape.pairAt h' h₀ av₀ else .inst h' h₀ av₀
+          let k' ← trStep L n { F with sh := F.sh.set l shp, live := h' } k
+          return .act av (.argsK rest) [F.fr, av₀]
+            (.op h' x (mk.iface, mk.op) true h [av]
+              (.act F.fr (.put l (if mk.res then .pair else .hnd)) [F.fr, x] k'))
         let (h, key) ← receiver L F recv
         for e in rest do needClean L F e "an operation argument"
         let av ← fresh
