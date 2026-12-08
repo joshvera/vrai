@@ -1,6 +1,11 @@
 # F0014 - Effects, certificates and effect traces in Spock
 
-- Status: Draft, rev 1. Fork RFD; not proposed upstream.
+- Status: Draft, rev 2.1. Fork RFD; not proposed upstream. Rev 1 was reviewed by Fable at 3/5
+  (`research/effects-certs/F0014-rev1-review.md`); rev 2 applies its diff, and §2 is built.
+  Rev 2 re-review: §2 as built 4/5, the whole 3.5/5 (`F0014-rev2-review.md`); rev 2.1 applies
+  its items 1 to 3 (binding to the source IR, totality over views inside `certify`, a pure
+  World builder with refusals). Its items 4 and 5 (scale, the successor `LCert` format, §1 and
+  §3 gaps) are the plan below.
 - Author: Josh Vera
 - Date: 2026-12-08
 - Builds on: [F0013](F0013-composed-semantics.md) (Lean step layer), `docs/user-effects.md`
@@ -18,15 +23,15 @@ Three additions to Spock, each matched by a Lean artifact that is already proved
 1. **User-defined effects.** `interface` declarations, handler structs with ordinary actions,
    and a per-model binding `type Net = Bag;`. Ops return `(Self, T)`; fallible ops return
    `(Self, Result<T, E>)`. The front end checks opacity, linearity and the commit rule, then
-   monomorphises: nothing after the front end sees an interface, so the IR, the JIT and the
-   seen set do not change.
+   monomorphises. The IR gains a return type per action (`Action::ret`) and an op-site
+   marker on `Step::Bind`; the seen set does not change.
 2. **Certificates.** For a model with `refines = [s via f]`, `spock check --certificate FILE`
    writes the reachability graph the search found, with a concrete state and an abstract
    representative per node, an abstract segment and fairness witnesses per edge, and per
-   abstract fairness condition a lexicographic ranking of helpful actions. `spockcert`, a
-   compiled Lean program, checks the file against the model's IR with
-   `CertOracle.check`, `checkIrrefl` and `ProgressOracle.lexCheck`; a pass instantiates
-   `CertOracle.refines_live`.
+   abstract fairness condition a ranking of helpful actions, together with the model's IR.
+   `spockcert`, a compiled Lean program, runs `certify` on it: `CertOracle.check`,
+   `checkIrrefl` and a `ProgressOracle.lexCheck` per fairness instance. `certify_sound`
+   (kernel-checked) says what a pass means.
 3. **Effect traces.** Log lines gain `ops: [{on, op, args, res}]`, and an action has three
    endings (well, disabled before its first op, failed). `spock trace` matches ops against
    the handler's outcomes, as `EffectReplay.checkLines` does.
@@ -53,6 +58,8 @@ model ring { type Net = Bag; }
 ```
 
 - `interface I { action op(self, ..) -> R; .. }` is a new item. `R` is `I`, or `(I, T)`.
+- A constructor op has no `self`: `action new(..) -> I;` (rev 9.1). Every handler implements
+  it; only `init` may call it, and it is the only way to make a value of an interface type.
 - `type I = H;` in a model binds `I` when `I` is an interface. The front end checks that `H`
   is a struct with an action of each op's name whose signature is the op's with `I` replaced
   by `H`, and then lowers the file with `I` replaced by `H` everywhere. A model that leaves
@@ -69,14 +76,19 @@ names must still return the state struct.
 
 ### Checks (front end)
 
-On the action bodies of structs that have an interface-typed field `x`:
+Opacity and linearity are typing, done before substitution: each interface is an abstract
+linear type with no fields, no equality and no constructor but its `new` op.
 
-- **Opacity.** `self.x` appears only as the receiver of an op call or as the value put back
-  (`Self { .., x: v }`, `Self { .., x }`); `fn`s, guards, and expressions in actions never read
-  it. Invariants and properties may.
+- **Opacity.** A value of interface type (a field `self.x`, or a local bound by
+  `let (net, r) = ..`) is only the receiver of an op call or the value put back
+  (`Self { .., x: v }`); no field read, comparison, or argument to a `fn`. A `fn` that takes the
+  model's state may not read its interface-typed fields; whole-state equality in actions is
+  rejected when the state has one. Invariants and properties are checked after substitution
+  and may read handler state.
 - **Linearity.** Along each path through the action, the handler value from an op on `x` is
   the receiver of the next op on `x`, and the last one is put back; no handler value is used
-  twice or dropped, and none from before an op is put back after it.
+  twice or dropped, and none from before an op is put back after it. `..self` counts as a use
+  of each interface field it copies.
 - **Commit.** After the first op on a path: no `require`, no refutable `let`, no `one_of`
   over a set that may be empty (any `one_of` whose domain is not a non-empty literal or a
   type domain). Errors are results, matched by `match`.
@@ -84,9 +96,24 @@ On the action bodies of structs that have an interface-typed field `x`:
   and the result goes back with `xs.update(k, v)` before the next op on `xs[k]`. Rev 1 of
   this RFD implements fields only; per-key instances are next.
 
-The model-checker half of the commit rule: a branch of an action that has performed an op
-(a `Step::Bind` of a handler action) and then yields nothing is a model error, reported like a
-deadlock with the action and the op. Rev 1 implements the syntactic check only.
+The model-checker half of the commit rule (rev 9: "each covering what the other cannot"): a
+branch of an action that has performed an op and then yields nothing is a model error,
+reported like a deadlock with the action and the op site. It also covers a `Bind` of an
+ordinary guarded action after an op, which the syntactic list does not. The engine counts
+yields per op-`Bind` continuation and reports a zero.
+
+### IR changes
+
+- `Action::ret: Ty`, validated at each `Yield` and each `Bind` local. Today the return type is
+  implicit (`spock_ir/src/lib.rs`, "yields values of its `self`'s type").
+- `Step::Bind { op: Option<OpSite> }`, `OpSite { interface, op, on }`, so that the dynamic
+  commit check and trace `ops` know which binds are op calls after monomorphisation.
+- Every consumer of `Step::Bind` (17 files besides the IR) either handles non-state binds,
+  rejects programs with op sites with a message (GPU, SMT and probability to start), or is
+  fixed here; one test each. Known type confusions with a tuple-yielding bind: write coverage
+  aliases the bound local to the receiver (`spock_engine/src/writes.rs`), goal wrapping yields
+  it at the state type (`requires.rs`, `writes.rs`), chain detection keys on the first
+  argument (`compile.rs`).
 
 ## 2. Certificates
 
@@ -100,18 +127,19 @@ which each abstract fairness condition holds. Instantiated for Spock:
 | Cert field | Spock |
 |---|---|
 | `σ`, `τ`, `O` | `Val` (`formal/SpockIR`): states of the model, of the refined spec, and the spec's states as observations |
-| `concrete` | the model: `init s := s ∈ initStates`, `next s s' := s' ∈ successors s ∧ s' ≠ s` by the Lean IR evaluator |
+| `concrete` | the model: `init s := s ∈ initStates`, `next s s' := s' ∈ successors s ∧ s' ≠ s` by the Lean IR evaluator; models with constraints, symmetry or a view are refused |
 | `abstract` | the refined spec `s`: its `init` and `next` actions, run by the same evaluator |
 | `obs_c`, `obs_a` | `f` (the `via` function) and the identity |
 | `ι` | the instances of `s`'s fairness conditions (action, binder values) |
-| `A i` | `<a_i>`: a step of the condition's action that changes what its `changes` names, from `f(x)` |
+| `A i` | `<a_i>`: `b ∈ run(a_i, a, args) ∧ view b ≠ view a`, by full enumeration |
 | `C i` | `A i (f x) (f y)`: a concrete step whose image is an `A i` step |
-| `Q i` | `enabled <a_i> (f x)` |
-| `κ`, `H k` | the model's own fairness instances, as `<b_k>` steps |
+| `Q i` | `enabled <a_i> (f x)`, by full enumeration (`enabledB`), not the evaluator's short-circuiting `enabled` |
+| `κ`, `H k` | the model's own fairness instances, as `<b_k>` steps; `sf k := false` (a strongly fair model condition is used as weak, which is sound by `wf_of_sf`) |
+| `W`, `S` | all of `ι`, none: a spec with a `strongly_fair` condition is refused |
 | node `n` | a state of the search's graph; `rep n = f(st n)` |
-| `seg n k` | `[f(x), f(y)]`, or `[f(x)]` when `f(x) = f(y)` (a stutter) |
+| `seg n k` | `[f(x), f(y)]`, a stutter when equal (`segCheck` needs two entries) |
 | `wit i n k` | `0` |
-| ranking `i` | per node, `[(rank, some k)]` (weak helpers); see below |
+| ranking `i` | `depth = 1`; per node, `[(rank, k)]` in `Q i`, `[]` outside |
 
 With these, `checkNode`'s fairness clause (`!enB i (rep n) || QB i (st n)`) holds by
 definition, `segFair` holds with `wit = 0`, and `checkIrrefl` holds because `<a_i>` is never a
@@ -125,57 +153,112 @@ node of `X` and is not a self-loop there, every non-`C i` edge from `X` to a `Q 
 `X` or a lower layer, and every non-`C i` `H k` edge from `X` to a `Q i` node lands in a lower
 layer. Nodes in layer `r` get level `[(r, some k)]`. If some `Q i` node is left unranked, there
 is a fair behavior along which `Q i` holds forever and no `C i` step happens, which is exactly
-a violation of the refinement's fairness, and Spock reports it before writing a certificate.
-Strongly fair helpers (two-level rankings) and strong abstract fairness (`lexCheck` with
-`strong = true`) are rev 2.
+a violation of the refinement's fairness. That holds when every model fairness is weak (a
+bottom component of the unranked region is a fair cycle or a fair stutter); the engine has
+already checked the refinement's fairness as liveness, so after a passing check a ranking
+failure is an internal disagreement or needs a strongly fair helper, and Spock writes no
+certificate and says which. With strongly fair model conditions the rule is incomplete
+(`sf_needs_strong`): `write_through_cache`'s `live` model is such a case. Two-level rankings
+and strong spec fairness are the next step.
 
 ### File format (version 1)
 
 ```json
-{ "version": 1, "spec": "...", "model": "...", "refines": 0,
-  "nodes": [ { "state": V, "rep": V } ],
-  "init": [ n ],
-  "edges": [ [ { "to": n, "seg": [V], "wit": [w_i] } ] ],
-  "fairness": [ { "action": a, "args": [V], "strong": false,
-                  "levels": [ [ [rank, helper] ] ] } ],
-  "helpers": [ { "action": b, "args": [V], "strong": false } ] }
+{ "spec": "specs/ewd840.spock", "model": "ring_of_3",
+  "program": <spock_ir::Program>,
+  "certificate": {
+    "version": 1, "refinement": 0,
+    "nodes": [ { "state": V, "rep": V } ],
+    "init": [ n ],
+    "edges": [ [ { "to": n, "seg": [V, V], "wit": [w_i] } ] ],
+    "fairness": [ { "fairness": j, "binders": [V], "strong": false,
+                    "levels": [ [ [rank, helper] ] ] } ],
+    "helpers": [ { "fairness": j, "binders": [V], "strong": false } ] } }
 ```
 
-`V` is a `spock_ir::Value` in serde form (`formal/SpockIR/SpockIR/ValueJson.lean`). Edges of a
-node are listed in the engine's order; the checker addresses edges by position in its own
-`succ` list, so its loader matches each successor it computes to the edge whose target state
-equals it (an untrusted step: `check` tests `st (tgt n k) = s'`). A successor with no
-matching edge, or an edge the evaluator does not produce, fails the check.
+`V` is a `spock_ir::Value` in serde form; the decoder puts sets and maps in canonical order, so
+structural equality (`DecidableEq Val`, proved in `Cert/Spock.lean`) is value equality. The
+file carries the IR it was made from, so the certificate is bound to that IR. The model gains
+`Model::refinements` (`spock_ir`): the mapping, the spec's `init`, `next`, state type and
+fairness, as they were before RFD0005's lowering.
+
+The `World` (specs, `ι`, `κ`) is built from the IR, never from the certificate: the fairness
+instances are every combination of each condition's binders, evaluated in Lean, and the file's
+rankings are matched to them by condition and binder values (a missing one fails at any `Q`
+node). Edges of a node are sorted by target (the engine's graph); the loader matches each
+successor the evaluator computes to the edge whose target state equals it, an untrusted step
+that `check` re-tests (`st (tgt n k) = s'`). Extra edges are never looked at.
+
+### What a pass means
+
+`certify_sound` (`formal/Cert/Cert/Spock.lean`): if `certify w F = true`, every behavior of
+`w.concrete` (`Init ∧ □[Next]`) in which each helper is weakly fair has a behavior of
+`w.abstract` whose states equal the model's mapped by `f` up to stuttering, and in which each
+spec fairness instance is weakly fair. Axioms: Lean's three.
 
 ### What is trusted
 
 - The Lean IR evaluator renders Spock's semantics (`formal/SpockIR`, tested by the walk diff
   in `spockir.yml`, not proved). `Eval` is `partial`, so the Lean specs are defined by it.
-- `check` runs as compiled code (`lake exe spockcert`), so the Lean compiler is trusted, as by
-  `native_decide`. The soundness theorems are kernel-checked; their application to a given
-  file is not. A kernel-checked run (`decide +kernel` on an embedded certificate) needs a
-  non-`partial` evaluator.
-- Evaluation errors (`undefined`, `limit`, `unsupported`) fail the check rather than reading
-  as "no successors".
-- Models with `symmetry` or `view` are out of scope: the engine's graph is a quotient there.
+- The Spock front end (source to IR, including RFD0005's lowering and, later,
+  monomorphisation), the Lean IR and value decoders, and the definitions of `A`, `C`, `Q`, `H`
+  as the reading of RFD0005's fairness.
+- `World.ofProgram` (pure, in `Cert/Spock.lean`) builds the specs and fairness instances from
+  the IR; `certify` refuses models with constraints, symmetry or a view, and requires `total`.
+  A pass is about the program embedded in the file: `spockcert --ir IR.json` requires it to
+  equal an IR made from the source on its own (`spock check --ir-json`), and prints the
+  refinement's name and the IR's hash.
+- `spockcert` aligns the certificate with the World (`File`, glue) and runs `certify` as
+  compiled code. No
+  Lean theorem about a given file is produced; the run is a compiled evaluation of `certify`,
+  whose meaning `certify_sound` states. A kernel-checked run needs a non-`partial` evaluator.
+- Evaluation errors read as "no successors" (or `default`) inside the specs, so `certify`
+  includes `World.total`: every evaluator call the check depends on, at every node, returned a
+  value, `changes` views included.
+
+### Results (rev 2, built)
+
+`ci/certs.sh` (`.github/workflows/certificates.yml`): 14 corpus refinements emit and pass,
+from 9 to 29,279 states; the largest with fairness is `allocator_implementation` (17,701
+states, 7 spec fairness instances, 43 helpers: load 9 s, check 28 s). Seeded wrong
+certificates (another node's representative, a dropped or redirected edge, a dropped initial
+state, swapped states, flattened ranks, an out-of-range helper, the spec's fairness stripped
+from the embedded IR, an erroring `changes` view) all fail: 31 of 31 on four models. `increment_racy`,
+whose refinement fails, gets no certificate. Of the corpus's 27 refinement models, 14 pass and the rest
+get no certificate: constraints (3), symmetry or views (5), strong spec fairness (1), a strongly
+fair helper (1), over a 60 s limit (2: `ewd998/four`, 9.7 M states; `paxos/three_ballots`,
+185 k states, where the single-threaded predicate evaluation is the cost), and the failing
+`increment_racy` (1).
 
 ## 3. Effect traces
 
 A log line becomes `{action, args, ops: [{on, op, args, res}], state?}` (RFD0008 plus `ops`).
-`on` names the instance (`net`, or `nets[k]`). `spock trace` matches a line by running the
-action with each op replaced by: run the handler's action, keep the outcomes whose result
-equals `res` (and whose arguments equal the logged ones), and consume the entry. A line whose
-action ends with ops left over, or with an op whose entry is missing, does not match. Lines
-end well by construction (errors are results); a driver's `DriverError::NotEnabled` on a first
-op writes no line, and any other `DriverError` ends the log (rev 9 "end of log").
+`on` names the instance (`net`, or `nets[k]`). `state` is compared on non-interface fields
+only (rev 9.1): an effect-boundary driver cannot observe handler state.
+
+Mechanism: the front end generates an enum `OpEvent` (one constructor per interface op:
+instance, arguments, result) and, per action with ops, a replay action with an extra
+`ops: Seq<OpEvent>` parameter. Each op site at path position `k` is followed by
+`require ops.len() > k && ops[k] == Ev(on, args, res)`, and each yield by
+`require ops.len() == n`. Actions do not recurse, so `k` is static per path. `spock trace`
+then matches a line against the replay action with its existing frontier (RFD0008).
+Hidden actions may not perform ops in this RFD. A missing `ops` is `[]`. Lines end well by
+construction (errors are results); a driver's `DriverError::NotEnabled` on a first op writes no
+line, and any other `DriverError` ends the log (rev 9, "end of log").
 
 ## Plan
 
-1. (this PR) Spock imported; `formal/Cert`; certificate emission for refinement models with
-   weak fairness; `spockcert`; CI on a few corpus models.
-2. Effects front end: `interface`, binding, tuple returns, the four checks; the token ring
-   with `Bag`, `Fifo` and `Lossy` networks as examples.
-3. Effect traces: `ops` in lines, matching in `spock trace`, a driver trait per interface.
-4. Two-level rankings and strong fairness; certificates for effect models (handler state is
-   ordinary state, so nothing new).
-5. raft-rs case study.
+1. (done) Spock imported; `formal/Cert`; certificate emission for refinements with weak
+   fairness; `spockcert`; CI on 14 corpus models.
+2. Effects front end: `interface`, constructors, binding, `Action::ret` and op sites, the
+   typing checks and the dynamic commit check, the `Bind` consumer audit; the token ring with
+   `Bag`, `Fifo` and `Lossy` networks.
+3. Effect traces: `OpEvent` and replay actions, `ops` in lines, a driver trait per interface.
+4. Two-level rankings (strongly fair helpers), strong spec fairness, an SCC-based ranking and
+   chunked checking for scale; certificates for effect models (handler state is ordinary
+   state); measure on the largest corpus refinement.
+5. raft-rs case study. The handler boundary is raft-rs's `Storage` (the implementation is the
+   handler: a storage engine, rev 9's cleanest first target), with the Raft logic as the
+   workload driven through `RawNode` at the action boundary; per-node `Net` instances need
+   per-key handlers. The first certificate covers safety plus whatever weak fairness the
+   abstract spec has (possibly none, `ι = ∅`).

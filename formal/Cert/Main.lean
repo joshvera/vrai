@@ -26,32 +26,6 @@ def liftE {α : Type} (what : String) : M α → IO α
   | .ok a => pure a
   | .error e => throw (IO.userError s!"{what}: {e.kind}: {e.msg}")
 
-/-- The instances of one fairness condition (`spock_ir::Fairness` JSON): every combination
-    of its binders, in the evaluator's domain order, with the action's arguments. -/
-def instances (c : Ctx) (index : Nat) (j : Json) : IO (List Inst) := do
-  let action ← liftD "fairness action" (do nat (← field j "action"))
-  let args ← liftD "fairness args" (do decodeExprs (← field j "args"))
-  let binders ← liftD "fairness binders" (do decodeBinders (← field j "binders"))
-  let locals ← liftD "fairness locals" (do arr (← field j "locals"))
-  let strong ← liftD "fairness strong" (do bool (← field j "strong"))
-  let changes ← liftD "fairness changes" (natOpt j "changes")
-  let combos ← liftE "fairness domains" <| combos c maxDepth (Env.new locals.length) binders
-    fun env => do
-      let vs ← args.mapM (eval c maxDepth env)
-      let bs := binders.map fun (l, _) => env.getD l default
-      return [Val.tuple [Val.tuple bs, Val.tuple vs]]
-  combos.mapM fun
-    | .tuple [.tuple bs, .tuple vs] =>
-      pure { fairness := index, binders := bs, action, args := vs, changes, strong }
-    | _ => throw (IO.userError "fairness instance")
-
-def allInstances (c : Ctx) (j : Json) : IO (Array Inst) := do
-  let fs ← liftD "fairness" (arr j)
-  let mut out := #[]
-  for (fj, k) in fs.zipIdx do
-    out := out ++ (← instances c k fj).toArray
-  return out
-
 /-- The position of the first element of `xs` satisfying `p`, or `none`. -/
 def findIdx {α : Type} (xs : Array α) (p : α → Bool) : Option Nat :=
   (xs.zipIdx.find? fun (x, _) => p x).map (·.2)
@@ -64,18 +38,9 @@ structure Loaded where
 def load (path : String) : IO Loaded := do
   let doc ← readJson path
   let pj ← liftD "program" (field doc "program")
-  let prog ← liftD "program" (decodeProgram pj)
-  let c ← liftE "constants" (Ctx.load prog)
   let cj ← liftD "certificate" (field doc "certificate")
   let k ← liftD "refinement" (do nat (← field cj "refinement"))
-  let rj ← liftD "refinements" (do at_ (← arr (← field (← field pj "model") "refinements")) k)
-  let w : World := {
-    c
-    map := ← liftD "map" (do nat (← field rj "map"))
-    init := ← liftD "init" (do nat (← field rj "init"))
-    next := ← liftD "next" (do nat (← field rj "next"))
-    spec := ← allInstances c (← liftD "spec fairness" (field rj "fairness"))
-    helpers := ← allInstances c prog.model.fairness }
+  let w ← liftD "world" (World.ofProgram pj k)
   -- The certificate's nodes.
   let nodes ← liftD "nodes" (do arr (← field cj "nodes"))
   let st ← nodes.toArray.mapM fun n => liftD "state" (do decodeVal (← field n "state"))
@@ -120,28 +85,44 @@ def load (path : String) : IO Loaded := do
     seg := seg.push (row.map fun r => (r.map (·.2.1)).getD [])
     wit := wit.push (row.map fun r => (r.map (·.2.2)).getD #[])
   let F : File := { st, rep, ini, tgt, seg, wit, levels }
-  -- Totality: the calls `certify` depends on, at every node, returned values.
-  let total := okB c.initStates && okB (runAction c maxDepth w.init [] false) &&
-    st.all fun s =>
-      okB (c.successors s) && okB (callFn c w.map [s]) &&
-      okB (runAction c maxDepth w.next [w.f s] false) &&
-      w.spec.all (fun i => okB (runAction c maxDepth i.action (w.f s :: i.args) false)) &&
-      w.helpers.all (fun i => okB (runAction c maxDepth i.action (s :: i.args) false))
+  let total := w.total F
   return { w, F, total }
 
+/-- `spockcert [--ir IR.json] FILE...`. With `--ir`, each file's embedded program must equal
+    the given IR (as JSON), which binds a pass to an IR made from the source independently
+    (`spock check --ir-json`). -/
 def main (args : List String) : IO UInt32 := do
+  let (ir, files) ← match args with
+    | "--ir" :: p :: rest => pure (some (← readJson p), rest)
+    | rest => pure (none, rest)
   let mut failed := 0
-  for path in args do
+  for path in files do
     let t0 ← IO.monoMsNow
     try
+      let doc ← readJson path
+      let pj ← liftD "program" (field doc "program")
+      let bound := match ir with
+        | some j => j == pj
+        | none => true
+      let name := match (do
+          let r ← at_ (← arr (← field (← field pj "model") "refinements"))
+            (← nat (← field (← field doc "certificate") "refinement"))
+          str (← field r "name")) with
+        | .ok n => n
+        | .error _ => "?"
       let l ← load path
       let t1 ← IO.monoMsNow
-      let ok := certify l.w l.F
+      let ok := certify l.w l.F && bound
       let t2 ← IO.monoMsNow
       let edges := l.F.tgt.foldl (fun n r => n + r.size) 0
-      let verdict := if ok && l.total then "pass" else if ok then "fail (evaluator error)" else "fail"
-      IO.println s!"{path}: {verdict}: {l.F.st.size} nodes, {edges} edges, {l.w.spec.size} spec fairness instances, {l.w.helpers.size} helpers; load {t1 - t0} ms, check {t2 - t1} ms"
-      unless ok && l.total do failed := failed + 1
+      let verdict :=
+        if ok then "pass"
+        else if !bound then "fail (the embedded program is not the given IR)"
+        else if !l.total then "fail (evaluator error)"
+        else if l.w.refused then "fail (constraints, symmetry or a view)"
+        else "fail"
+      IO.println s!"{path}: {verdict}: {name}; ir hash {hash pj.compress}; {l.F.st.size} nodes, {edges} edges, {l.w.spec.size} spec fairness instances, {l.w.helpers.size} helpers; load {t1 - t0} ms, check {t2 - t1} ms"
+      unless ok do failed := failed + 1
     catch e =>
       IO.println s!"{path}: error: {e}"
       failed := failed + 1

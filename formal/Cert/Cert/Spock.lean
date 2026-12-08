@@ -114,11 +114,6 @@ instance : DecidableEq Val := fun a b =>
   if h : Val.eqB a b = true then isTrue (Val.eqB_sound a b h)
   else isFalse (fun e => h (e ▸ Val.eqB_refl a))
 
-
-instance : DecidableEq Val := fun a b =>
-  if h : Val.eqB a b = true then isTrue (Val.eqB_sound a b h)
-  else isFalse (fun e => h (e ▸ Val.eqB_refl a))
-
 end SpockIR
 
 namespace SpockCert
@@ -167,6 +162,9 @@ structure World where
   next : ActionId
   spec : Array Inst
   helpers : Array Inst
+  /-- The model has constraints, a symmetry or a view: the engine's graph is not the graph of
+      `Ctx.successors`, so `certify` refuses it (F0014 §2). -/
+  refused : Bool
 
 namespace World
 
@@ -287,10 +285,32 @@ def rank (w : World) (F : File) (i : w.I) : LexRanking w.K where
 
 end File
 
+/-- Whether every evaluator call the check depends on returned a value, at every node: an
+    error reads as "no successors" (or `default`) inside the specs, so `certify` requires
+    this. The calls: initial states (model and spec), each node's successors, `f`, the spec's
+    successors at `f`, each fairness instance's steps at the node (helpers) or its image (spec
+    instances), and the `changes` view of the node or image and of every such step. -/
+def World.total (w : World) (F : File) : Bool :=
+  let c := w.c
+  let instOK (i : Inst) (x : Val) : Bool :=
+    match runAction c maxDepth i.action (x :: i.args) false with
+    | .error _ => false
+    | .ok ys =>
+      match i.changes with
+      | none => true
+      | some ch => (x :: ys).all fun y => okB (callFn c ch [y])
+  okB c.initStates && okB (runAction c maxDepth w.init [] false) &&
+  F.st.all fun s =>
+    okB (c.successors s) && okB (callFn c w.map [s]) &&
+    okB (runAction c maxDepth w.next [w.f s] false) &&
+    w.spec.all (fun i => instOK i (w.f s)) && w.helpers.all (fun i => instOK i s)
+
 /-- The whole check: the certificate graph (`check`, `checkIrrefl`) and, per spec fairness
-    instance, the weak lexicographic ranking with every helper weakly fair. Strong spec
-    fairness is refused (F0014 rev 1). -/
+    instance, the weak lexicographic ranking with every helper weakly fair; evaluation total
+    on the certificate's nodes; the model not refused. Strong spec fairness is refused
+    (F0014 rev 2). -/
 def certify (w : World) (F : File) : Bool :=
+  !w.refused && w.total F &&
   w.spec.all (fun i => !i.strong) &&
   w.oracle.check (F.cert w) && w.oracle.checkIrrefl (F.cert w) &&
   (List.finRange w.spec.size).all fun i =>
@@ -313,5 +333,51 @@ theorem certify_sound (w : World) (F : File) (h : certify w F = true)
       (fun i => w.progress i) (fun _ => True) (fun _ => False) (F.rank w) (F.rank w)
       (fun i _ => hl i (List.mem_finRange i)) (fun _ hf => hf.elim) e he (fun _ k => hfair k)
   exact ⟨ea, hs, ⟨g, hx⟩, fun i => hw i trivial⟩
+
+/-! ### The World of a program
+
+Pure, so that what `certify_sound` is about is a function of the IR: the refinement's mapping
+and spec actions, and the fairness instances of the spec and of the model, each condition's
+binders enumerated by the evaluator in its domain order. -/
+
+/-- The instances of one fairness condition (`spock_ir::Fairness` JSON). -/
+def instancesOf (c : Ctx) (index : Nat) (j : Lean.Json) : Except String (List Inst) := do
+  let action ← nat (← field j "action")
+  let args ← decodeExprs (← field j "args")
+  let binders ← decodeBinders (← field j "binders")
+  let locals ← arr (← field j "locals")
+  let strong ← bool (← field j "strong")
+  let changes ← natOpt j "changes"
+  let rows ← (combos c maxDepth (Env.new locals.length) binders fun env => do
+      let vs ← args.mapM (eval c maxDepth env)
+      let bs := binders.map fun (l, _) => env.getD l default
+      return [Val.tuple [Val.tuple bs, Val.tuple vs]]).mapError (fun e => e.msg)
+  rows.mapM fun
+    | .tuple [.tuple bs, .tuple vs] =>
+      pure { fairness := index, binders := bs, action, args := vs, changes, strong }
+    | _ => throw "a fairness instance"
+
+def instancesAll (c : Ctx) (j : Lean.Json) : Except String (Array Inst) := do
+  let mut out := #[]
+  for (fj, k) in (← arr j).zipIdx do
+    out := out ++ (← instancesOf c k fj).toArray
+  return out
+
+/-- The World of refinement `k` of a program, from the program's JSON. -/
+def World.ofProgram (pj : Lean.Json) (k : Nat) : Except String World := do
+  let prog ← decodeProgram pj
+  let c ← (Ctx.load prog).mapError (fun e => e.msg)
+  let mj ← field pj "model"
+  let rj ← at_ (← arr (← field mj "refinements")) k
+  let m := prog.model
+  return {
+    c
+    map := ← nat (← field rj "map")
+    init := ← nat (← field rj "init")
+    next := ← nat (← field rj "next")
+    spec := ← instancesAll c (← field rj "fairness")
+    helpers := ← instancesAll c m.fairness
+    refused := !m.constraints.isEmpty || !m.stepConstraints.isEmpty || !m.symmetry.isEmpty ||
+      m.view.isSome }
 
 end SpockCert

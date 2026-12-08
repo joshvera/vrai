@@ -70,3 +70,14 @@ pub(crate) fn run(
     );
     ExitCode::SUCCESS
 }
+
+/// `spock check --ir-json FILE`: the model's IR as JSON, the program a certificate embeds.
+pub(crate) fn ir_json(program: &Program, path: &Path) -> ExitCode {
+    match std::fs::write(path, serde_json::to_string(program).expect("a program is JSON")) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("spock check: can't write {}: {err}", path.display());
+            ExitCode::from(SPEC_ERROR)
+        }
+    }
+}

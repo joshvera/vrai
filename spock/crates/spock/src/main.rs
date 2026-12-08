@@ -140,6 +140,10 @@ struct CheckArgs {
     /// (`formal/Cert`, `spockcert`). One model of one file.
     #[arg(long, value_name = "FILE", conflicts_with_all = ["symbolic", "gpu", "cover", "ir"])]
     certificate: Option<std::path::PathBuf>,
+    /// Write the model's IR to FILE as JSON (`spock_ir::Program`'s serde form) and check
+    /// nothing: what `spockcert --ir` compares a certificate's embedded program to (F0014).
+    #[arg(long, value_name = "FILE", conflicts_with_all = ["symbolic", "gpu", "cover", "ir", "certificate"])]
+    ir_json: Option<std::path::PathBuf>,
     /// With `--certificate`, which of the model's `refines` to certify, from 0.
     #[arg(long, value_name = "N", default_value_t = 0, requires = "certificate")]
     refinement: usize,
@@ -369,7 +373,7 @@ fn load_with(
 }
 
 fn check(args: CheckArgs) -> ExitCode {
-    if !args.cover.is_empty() || args.arms || args.certificate.is_some() {
+    if !args.cover.is_empty() || args.arms || args.certificate.is_some() || args.ir_json.is_some() {
         return check_one(args);
     }
     if args.ir {
@@ -430,6 +434,9 @@ fn check_one(args: CheckArgs) -> ExitCode {
             return ExitCode::from(SPEC_ERROR);
         }
     };
+    if let Some(path) = &args.ir_json {
+        return certificate::ir_json(&program, path);
+    }
     if let Some(path) = &args.certificate {
         return certificate::run(spec, &source, &program, &options, args.refinement, path);
     }

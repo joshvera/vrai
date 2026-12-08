@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """Seeded wrong certificates (F0014): each must fail `spockcert`.
 
-usage: cert_mutants.py SPOCKCERT CERT.json WORKDIR
+usage: cert_mutants.py SPOCKCERT CERT.json WORKDIR [IR.json]
 
 Writes one mutant per kind that applies to the certificate and checks that `spockcert`
-rejects each; exits 1 if any mutant passes. Kinds: a node's representative replaced by
+rejects each (with `--ir IR.json` when given, which binds a pass to the source's IR); exits 1
+if any mutant passes. Kinds: a node's representative replaced by
 another's, an edge dropped, an edge redirected, an initial state dropped, a node's state
 replaced, and (with fairness) every rank flattened to 0 and every helper out of range.
 """
 import copy, json, os, subprocess, sys
 
 spockcert, path, work = sys.argv[1:4]
+ir = sys.argv[4] if len(sys.argv) > 4 else None
 os.makedirs(work, exist_ok=True)
 doc = json.load(open(path))
 cert = doc["certificate"]
@@ -76,18 +78,35 @@ def bad_helper(c):
                 changed = True
     return changed or False
 
+
 for name, f in [("other_rep", other_rep), ("drop_edge", drop_edge),
                 ("redirect_edge", redirect_edge), ("drop_init", drop_init),
                 ("swap_state", swap_state), ("flat_ranks", flat_ranks),
                 ("bad_helper", bad_helper)]:
     mutant(name, f)
 
+# Program-level mutants: the embedded IR edited to make a weaker claim (only `--ir` catches
+# the first), or to make an evaluation fail where the check depends on it.
+refs = doc["program"]["model"].get("refinements", [])
+if ir and refs and refs[doc["certificate"]["refinement"]]["fairness"]:
+    d = copy.deepcopy(doc)
+    d["program"]["model"]["refinements"][d["certificate"]["refinement"]]["fairness"] = []
+    d["certificate"]["fairness"] = []
+    mutants["strip_spec_fairness"] = d
+if refs and refs[doc["certificate"]["refinement"]]["fairness"]:
+    d = copy.deepcopy(doc)
+    # A `changes` view that names a function of the wrong arity: every view call errors.
+    for f in d["program"]["model"]["refinements"][d["certificate"]["refinement"]]["fairness"]:
+        f["changes"] = 0
+    mutants["erroring_view"] = d
+
 base = os.path.basename(path).removesuffix(".json")
 escaped = []
 for name, d in mutants.items():
     out = os.path.join(work, f"{base}__{name}.json")
     json.dump(d, open(out, "w"))
-    r = subprocess.run([spockcert, out], capture_output=True, text=True)
+    cmd = [spockcert] + (["--ir", ir] if ir else []) + [out]
+    r = subprocess.run(cmd, capture_output=True, text=True)
     caught = r.returncode != 0
     print(f"{base} {name}: {'caught' if caught else 'ESCAPED'}: {r.stdout.strip()}")
     if not caught:

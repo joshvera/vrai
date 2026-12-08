@@ -44,5 +44,6 @@ jobs:
       - name: tests of the crates F0014 changes
         working-directory: spock
         run: |
+          sudo apt-get install -y -q z3
           rustup toolchain install 1.97 --profile minimal
-          cargo +1.97 test -q -p spock_ir -p spock_types -p spock_engine -p spock-cli
+          cargo +1.97 test -q --no-fail-fast -p spock_ir -p spock_types -p spock_engine -p spock-cli
