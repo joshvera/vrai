@@ -419,13 +419,32 @@ states `I`; the result is an ordinary `Spec` over the world `ρ × τ`.
   among the model's labels: the matched behaviour follows a fair schedule over them
   (`fair_sched`), so one behaviour serves every label, and `fair_subst_needs_labels` shows the
   condition is needed. Second, `Reflects`: on an invariant of `M[h₁]`, wherever `M[h₂]` can take
-  `l`, `M[h₁]` can (invariants of the model's side go in `R`). `reflect_of_hsim` derives it from
+  `l`, `M[h₁]` can (invariants of the model's side over handler states go in `R`; see the
+  next item for those that mention the workload). `reflect_of_hsim` derives it from
   a simulation the other way, and `hsim_conv_of_det_total` gives that simulation when the
   driver answers wherever the model can and the model handler is deterministic on good
   outcomes. For a nondeterministic model handler (a lossy network) `Reflects` must be proved by
   hand and can fail. `fair_subst_needs_reflect` shows it cannot be dropped (a blocked handler
   simulates any handler). `R` need not be a function, so model handlers whose state is not a
   function of the driver's (lossy bags, history) qualify.
+- **Two-sided invariants** (`EffectReflect2.lean`: `fair_subst₂`, `behaviour_subst₂`,
+  `obs_subst₂`). `R` relates handler states and `Inv` sees `M[h₁]` only, so neither can state a
+  fact that ties the model handler's state to the workload ("every message in the model's
+  network was sent by the workload"). `fair_subst₂` takes a relation
+  `J : ρ × τ₁ → ρ × τ₂ → Prop` instead. It must hold initially, be kept by a step simulation
+  (`StepSim₂`: a step of `M[h₁]` is matched from every `World R`- and `J`-related world by a
+  step that restores both), and may then be assumed in the reflection obligation (`Reflects₂`).
+  The conclusion is that of `fair_subst` plus `J (b₁ k) (b₂ k)` at every index.
+  `stepSim₂_of_hsim` derives `StepSim₂` from `HSim` when `J` is closed under matched steps;
+  `StepSim₂` itself does not need `HSim`, and is a per-model obligation. `fair_subst_of₂`
+  proves the statement of `fair_subst` from `fair_subst₂` with `J := ⊤`, so the one-sided
+  theorem is a special case. Proved separation: for the model `syncM` (driver `syncDrv`, model
+  handler `syncMod`), `sync_fair_subst_inapplicable` shows `Reflects` fails for the fair label
+  under every `R` with `HSim` that relates the initial states and every `Inv` that holds along
+  a behaviour of the driver, while `sync_fair_subst₂` applies `fair_subst₂`. So `J` adds
+  expressive power to the rule at fixed handlers; it is not sugar for a larger `R`. Not proved:
+  that the conclusion is unreachable by other means, such as a different model handler whose
+  state records what the workload passed it.
 - **Errors** (`errFree_subst`). `HSim` matches good outcomes only, so a driver that always fails
   simulates every handler (`Forced.failing_driver_simulates`). With `ESimW` (the driver fails
   only where the model can), freedom from errors of the model transfers to the driver
