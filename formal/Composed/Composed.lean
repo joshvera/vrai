@@ -15,6 +15,11 @@ import Composed.Effects
 import Composed.EffectLift
 import Composed.EffectReplay
 import Composed.Examples.NetEffect
+import Composed.EffectCommit
+import Composed.Examples.NetCommit
+import Composed.EffectFrame
+import Composed.EffectSource
+import Composed.Examples.NetSource
 import Composed.Examples.LeslieSim
 import Composed.Lawful
 import Composed.Examples.LawfulCounter
@@ -158,6 +163,22 @@ in the package fails the build through its warning.
 #print axioms Composed.Examples.NetEffect.countFifo_hsim
 #print axioms Composed.Examples.NetEffect.no_line
 #print axioms Composed.Examples.NetEffect.log_continues
+#print axioms Composed.Act.NoGuard.run
+#print axioms Composed.Prog.prefix_of_runL
+#print axioms Composed.Prog.opsLive_of_oneOp
+#print axioms Composed.Prog.pending_loop
+#print axioms Composed.Prog.committed_completes
+#print axioms Composed.Prog.committed_extends
+#print axioms Composed.Prog.committed_line
+#print axioms Composed.Prog.committed_wline
+#print axioms Composed.Examples.NetEffect.wacts_extend
+#print axioms Composed.Examples.NetEffect.drain_extends
+#print axioms Composed.Examples.NetEffect.recv2_not_opsLive
+#print axioms Composed.Examples.NetEffect.recv2_no_extension
+#print axioms Composed.Examples.NetEffect.sendGuard_not_committed
+#print axioms Composed.Examples.NetEffect.sendGuard_no_run
+#print axioms Composed.Examples.NetEffect.sendSpin_not_halts
+#print axioms Composed.Examples.NetEffect.sendFail_not_safe
 #print axioms Composed.spec_iff_safety_stutter
 #print axioms Composed.spec_iff_safety
 #print axioms Composed.wf_iff_leslie
@@ -263,3 +284,26 @@ in the package fails the build through its warning.
 #print axioms Composed.Sem.wp_not_injective
 #print axioms Composed.Partial.instWPMonad
 #print axioms Composed.Partial.wp_apply
+#print axioms Composed.Prog.loopRun_of_runL
+#print axioms Composed.Prog.framed_inWorld
+#print axioms Composed.Prog.frame_runL
+#print axioms Composed.Source.world_of_seval
+#print axioms Composed.Source.seval_of_world
+#print axioms Composed.Source.adequacy
+#print axioms Composed.Source.adequacy_ok
+#print axioms Composed.Source.adequacy_err
+#print axioms Composed.Source.frame
+#print axioms Composed.Source.frame_nil
+#print axioms Composed.Source.representation_independence
+#print axioms Composed.Source.obs_irrelevant
+#print axioms Composed.Source.source_sound
+#print axioms Composed.Examples.NetSource.drainS_wt
+#print axioms Composed.Examples.NetSource.drainS_driver
+#print axioms Composed.Examples.NetSource.peek_ill_typed
+#print axioms Composed.Examples.NetSource.peek_breaks
+#print axioms Composed.Examples.NetSource.restore_ill_typed
+#print axioms Composed.Examples.NetSource.restore_run
+#print axioms Composed.Examples.NetSource.send_replay
+#print axioms Composed.Examples.NetSource.restore_no_world_run
+#print axioms Composed.Examples.NetSource.restore_not_adequate
+#print axioms Composed.Examples.NetSource.restore_not_framed
