@@ -1,5 +1,6 @@
 import Composed.EffectSubst
 import Composed.EffectReplay
+import Composed.EffectLog
 
 /-!
 # Each semantic decision for effects is forced
@@ -33,7 +34,10 @@ The paper's three decisions, each backed by a counterexample to the alternative.
    inlining it give the same step-layer program, so the same `Spec`
    (`EModel.toSpec_inline`), with different logs (`events_not_invariant`), so logs are not a
    function of the bound program (`no_log_of_act`). Event properties stay expressible: a log
-   kept in handler state is ordinary state (`EffectReplay`'s `repH` reads one).
+   kept in handler state is ordinary state (`EffectLog`'s `logH` writes one, `run_logged`;
+   `EffectReplay`'s `repH` reads one). Keeping the log preserves the fair behaviours only under
+   views that ignore it: with the log in the view, weak fairness is strictly stronger
+   (`logged_fairness_needs_log_free_view`).
 -/
 
 namespace Composed.Forced
@@ -342,5 +346,57 @@ theorem no_log_of_act :
   rw [heq] at h1
   obtain ⟨o, ho⟩ := (hL _ _).1 h1
   cases hnil _ _ ho
+
+/-! ### A log in the view strengthens fairness -/
+
+/-- One label that performs `ping`, over a workload with no state. -/
+def pingM : EModel Ping Unit Unit Unit where
+  init _ := True
+  labels := [()]
+  acts _ := x
+
+/-- `Ping` has one event, so any wire entry encodes it. -/
+def pingEnc : Prog.Matcher Ping Unit where
+  enc _ := ()
+  enc_inj := by rintro ⟨op, r⟩ ⟨op', r'⟩ _; cases op; cases op'; rfl
+
+/-- Under the logging handler, `ping` is always a step that appends one entry. -/
+theorem ping_logged_step (w : Unit × (Unit × List Unit)) :
+    pingM.step (Prog.logH hOk pingEnc) () w (w.1, (w.2.1, w.2.2 ++ [()])) := by
+  have hr : Prog.RunL (Handler.at (Lens.snd Unit Unit) hOk) (Prog.inWorld Unit x) (w.1, w.2.1)
+      ((Out.ok () (w.1, w.2.1) : Out (Unit × Unit) Unit Unit).log Ping.ping)
+      (.ok () (w.1, w.2.1)) :=
+    .op ((Act.run_zoom _ _ _ _).2 ⟨.ok () (),
+      show (Act.pure () : Act Unit Unit Unit).Run _ _ from Act.run_pure.2 rfl, rfl⟩)
+  exact (EModel.step_logH pingM hOk pingEnc () w _).2 ⟨_, ⟨(), hr⟩, rfl⟩
+
+/-- The behaviour of the handled system that never moves. -/
+def stay : TypedTLA.Behavior (Unit × Unit) := fun _ => ((), ())
+
+/-- The same behaviour with the empty log beside it. -/
+def stayLogged : TypedTLA.Behavior (Unit × (Unit × List Unit)) := fun _ => ((), ((), []))
+
+/-- **With the log in the view, weak fairness is strictly stronger.** `ping` changes no state
+of the handled system, so under the identity view it is never enabled as a visible step and the
+constant behaviour is `WF`-fair. Its lift with the empty log is a behaviour of the logged
+system, but not `WF`-fair under the identity view there: the logged `ping` changes the log, so
+it is always enabled and never taken. `EModel.logged_fair_obs` is therefore restricted to
+views that ignore the log. -/
+theorem logged_fairness_needs_log_free_view :
+    pingM.Fair hOk (fun _ => True) id (fun _ => True) (fun _ => False) stay ∧
+      (pingM.toSpec (Prog.logH hOk pingEnc) (Prog.fromEmpty fun _ => True)).IsBehavior
+        stayLogged ∧
+      (∀ k, ((stayLogged k).1, (stayLogged k).2.1) = stay k) ∧
+      ¬ pingM.WF (Prog.logH hOk pingEnc) id () stayLogged := by
+  refine ⟨⟨⟨⟨trivial, trivial⟩, fun i => Or.inr rfl⟩,
+    fun l _ => Or.inl fun k => ⟨k, Nat.le_refl _, ?_⟩, fun _ h => h.elim⟩,
+    ⟨⟨trivial, trivial, rfl⟩, fun i => Or.inr rfl⟩, fun _ => rfl, ?_⟩
+  · rintro ⟨s', ⟨-, hne⟩, -⟩
+    exact hne rfl
+  · rintro (h | h)
+    · obtain ⟨m, -, hn⟩ := h 0
+      refine hn ⟨_, ⟨ping_logged_step _, ?_⟩, ?_⟩ <;> simp [stayLogged]
+    · obtain ⟨m, -, -, hne⟩ := h 0
+      exact hne rfl
 
 end Composed.Forced

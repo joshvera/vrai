@@ -483,8 +483,38 @@ alternative:
    an operator over operation events would observe inside an action. Binding and inlining give
    the same `Spec` with different logs (`events_not_invariant`), so no reading of the bound
    program recovers its log (`no_log_of_act`). Event properties remain expressible as state:
-   a log kept in handler state, as `EffectReplay`'s `repH` keeps one. (A theorem that a
-   logging handler's state equals the `RunL` log is not yet written.)
+   a log kept in handler state. `EffectLog.lean` proves it for the logging handler `logH h M`,
+   which runs `h` and appends the encoded event: a run of `logged h M x` from `(s, L)` is
+   exactly a `RunL` run of `x` from `s`, with the same outcome on the model's part, ending
+   with the log `L ++ tr.map M.enc` (`run_logged`, per event list `runL_logged`), and that log
+   determines `tr` (`run_logged_exact`). The same holds for transitions
+   (`toTransition_logged`) and for a labelled system: the logged system reaches `(s', L)` from
+   `(s, [])` exactly when lines of the handled system lead to `s'` and their events encode to
+   `L` (`reach_logged`). So a property of the event history of every logged behaviour is an
+   invariant of the logged system (`event_invariant_logged`), and the unchanged temporal layer
+   states it: for the logged system as a `Spec` from `init` with the empty log (`loggedSpec`),
+   the property holds of every event history exactly when every behaviour satisfies
+   `□ (state predicate over the log)` in Typed TLA's `Satisfies` (`event_always_logged`; the
+   converse, `event_always_logged_iff`, when the `Spec`'s labels are all the labels). The same
+   holds with the log in handler state proper, for a model with effects bound to `logH h M`
+   over the world `ρ × (τ × List W)` (`EModel.event_always_logged`,
+   `EModel.event_always_logged_iff`; `runL_logH_world` relates the runs that end well).
+   Forgetting the log gives back the handled program's runs, transitions and reachability
+   (`run_logged_fst`, `toTransition_logged_fst`, `reach_logged_fst`), and the log written is
+   one `replay` accepts (`replay_logged`). The log is the wire log `List W`, not
+   `List (Event E)`: an event carries its result type and lives in `Type 1`, a state is a
+   `Type`. The encoding is injective, so the wire log determines the events and no property of
+   finite event histories is lost, for effects with a `Matcher` (an injection of events into a
+   `Type`). A failed operation is not an event and appends nothing; a line that fails takes no
+   transition, so the log of a failed line is visible to `Run` only, not to the `Spec`.
+   Keeping the log is conservative at the level of `Spec`s: the model bound to `logH h M` and
+   the model bound to `h` have the same behaviours on the workload part (`EModel.logged_obs`)
+   and the same `WF`/`SF`-fair observed behaviours (`EModel.logged_fair_obs`), for views that
+   ignore the log. The restriction is needed: with the log in the view, weak fairness is
+   strictly stronger, since an operation that changes no state becomes a visible step
+   (`Forced.logged_fairness_needs_log_free_view`). Two limits. The log only grows, so the
+   logged system is infinite-state whenever a cycle performs an operation. And the theorems
+   cover properties of finite event histories; liveness over events is not covered.
 
 ## Extensions: instances, hidden steps, abort lines
 

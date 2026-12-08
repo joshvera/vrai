@@ -531,6 +531,20 @@ inductive Reach {S : Type} (r : S → S → Prop) : S → S → Prop
   | refl (s : S) : Reach r s s
   | step {s t u : S} (h₁ : r s t) (h₂ : Reach r t u) : Reach r s u
 
+/-- Reachability composes. -/
+theorem Reach.trans {S : Type} {r : S → S → Prop} {s t u : S} (h₁ : Reach r s t)
+    (h₂ : Reach r t u) : Reach r s u := by
+  induction h₁ with
+  | refl _ => exact h₂
+  | step h _ ih => exact Reach.step h (ih h₂)
+
+/-- Reachability is monotone in the relation. -/
+theorem Reach.mono {S : Type} {r r' : S → S → Prop} (hrr : ∀ s t, r s t → r' s t) {s t : S}
+    (h : Reach r s t) : Reach r' s t := by
+  induction h with
+  | refl _ => exact Reach.refl _
+  | step h _ ih => exact Reach.step (hrr _ _ h) ih
+
 /-- **Logged behaviours are the handled system's reachability.** -/
 theorem steps_iff {Lab : Type} (h : Handler E σ ε) (acts : Lab → Prog E σ ε α) (s s' : σ) :
     (∃ lines, Steps (LStep h acts) s lines s') ↔

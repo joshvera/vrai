@@ -62,18 +62,6 @@ namespace Prog
 
 /-! ## Gaps -/
 
-theorem Reach.trans {S : Type} {r : S → S → Prop} {s t u : S} (h₁ : Reach r s t)
-    (h₂ : Reach r t u) : Reach r s u := by
-  induction h₁ with
-  | refl _ => exact h₂
-  | step h _ ih => exact Reach.step h (ih h₂)
-
-theorem Reach.mono {S : Type} {r r' : S → S → Prop} (hrr : ∀ s t, r s t → r' s t) {s t : S}
-    (h : Reach r s t) : Reach r' s t := by
-  induction h with
-  | refl _ => exact Reach.refl _
-  | step h _ ih => exact Reach.step (hrr _ _ h) ih
-
 /-- At most `k` steps of `r`. -/
 inductive ReachK {S : Type} (r : S → S → Prop) : Nat → S → S → Prop
   | refl (k : Nat) (s : S) : ReachK r k s s
