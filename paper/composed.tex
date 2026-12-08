@@ -69,6 +69,7 @@
 \newcommand{\ttla}{\textsc{Typed TLA}}
 \newcommand{\tla}{\textsc{TLA+}}
 \newcommand{\spock}{Spock}
+\newcommand{\vrai}{\textsc{Vrai}}
 \newcommand{\sem}[1]{\llbracket #1 \rrbracket}
 \newcommand{\kw}[1]{\ensuremath{\mathsf{#1}}}
 \newcommand{\Act}{\kw{Act}}
@@ -91,7 +92,8 @@
 
 \begin{document}
 
-\title{One Semantics for Spock: Composing Typed TLA, Monadic Steps, User Effects and Checkable Refinement in Lean}
+\title{\textsc{Vrai}: Typed TLA with Effects}
+\subtitle{One Lean semantics for model checking, proof, trace validation and certified refinement}
 
 \author{Josh Vera}
 \affiliation{%
@@ -104,14 +106,14 @@
 \authorsaddresses{}
 
 \begin{abstract}
-\ttla{} gives one transition system to the explicit-state checker, the inductive prover and the trace validator of a specification language. It does so for a small action calculus: guards, binary and set-indexed choice, and the next state as a value. Real models outgrow that calculus. They loop, they pick from predicates, they call actions on other structs, they name a network or a disk whose behaviour differs between models, and they are refined into specifications with hidden state and fairness. Each of these has a semantics in some Lean framework, but the frameworks disagree on exactly the points a model checker cares about: whether a disabled guard, a failure and a divergent loop are the same outcome, and whether a specification admits stuttering.
+\ttla{} gives one transition system to the explicit-state checker, the inductive prover and the trace validator of a specification language, for a small action calculus: guards, choice, and the next state as a value. Real models outgrow it. They call operations on a network or a disk whose behaviour differs from model to model and whose real implementation is the thing under test; handlers of those operations loop and choose from predicates; and models are refined into specifications with hidden state and fairness. Lean has a semantics for each piece, but the frameworks disagree exactly where a model checker cannot: whether a disabled guard, a failure and a divergent loop are one outcome, and whether a specification admits stuttering.
 
-We present a composed Lean semantics for the \spock{} specification language with three parts and a proved bridge between them. (1)~A \emph{step layer}: a three-constructor program type (atomic step, bind, loop) whose meaning is two inductive predicates, $\Run$ and $\Halts$, from which the demonic, angelic and divergence-parametric weakest preconditions are defined, and an executable evaluator that is sound for every fuel and exact whenever its search did not give up. Failure, blocking and divergence stay three different things. (2)~\emph{User-defined effects}: signatures whose handlers are step-layer programs, so a contract is itself a handler; a forward simulation on good outcomes turns ``this driver implements the model's handler'' into acceptance of every log the driver writes. (3)~A \emph{temporal layer} that is \ttla{}'s own, unchanged, plus refinement with hidden state and transfer of weak and strong fairness in the shape of Lamport's WF2/SF2 rules.
+We present \vrai{}, \ttla{} with effects, and its Lean semantics. An effect is a signature of operations; a handler gives it meaning as a program in a \emph{step layer} with an atomic step, bind and loop, whose meaning is two inductive predicates, $\Run$ and $\Halts$, so failure, blocking and divergence stay three things. Demonic, angelic and divergence-parametric weakest preconditions are defined from them, and an executable evaluator is sound at every fuel and exact whenever it did not give up. A contract is itself a handler, and a forward simulation on good outcomes between a driver and the model's handler yields the \emph{driver theorem}: every log the driver writes is accepted. The temporal layer is \ttla{}'s, unchanged, reached through a proved bridge, with refinement under hidden state and transfer of weak and strong fairness in the shape of Lamport's WF2/SF2.
 
-The step layer embeds \ttla{}'s actions exactly, so it strictly contains \ttla{}; it embeds Veil's \texttt{VeilM} exactly and Velvet's demonic programs soundly, exactly for partial correctness and for loop-free programs, and we prove where Velvet's total-correctness loop rule is incomplete. On the implementation side, \spock{} emits refinement certificates (a reachable graph, a segment per edge and a lexicographic ranking per fairness instance) that a Lean checker, whose soundness and completeness are proved in the kernel, validates; and a Lean reference evaluator of \spock{}'s IR agrees with the Rust engine on every compared step of 188 corpus models. The temporal layer matches \ttla{}'s; it does not extend it. The development has no \texttt{sorry} and uses only Lean's three standard axioms.
+\ttla{}'s actions embed exactly, so \vrai{} strictly contains \ttla{}; Veil's \texttt{VeilM} embeds exactly and Velvet's demonic programs soundly, exactly for partial correctness and loop-free programs, and we prove where Velvet's total-correctness loop rule is incomplete. Spock, \vrai{}'s checker, emits refinement certificates (a reachable graph, a segment per edge and a lexicographic ranking per fairness instance) that a Lean checker, proved sound and complete for the ranking rule, validates; a Lean evaluator of Spock's IR agrees with the Rust engine on every compared step of 188 corpus models. The development has no \texttt{sorry} and uses only Lean's three standard axioms.
 \end{abstract}
 
-\keywords{TLA+, Lean 4, weakest preconditions, algebraic effects, refinement mappings, fairness, proof certificates, translation validation, trace validation}
+\keywords{TLA+, Typed TLA, algebraic effects, Lean 4, weakest preconditions, algebraic effects, refinement mappings, fairness, proof certificates, translation validation, trace validation}
 
 \maketitle
 \raggedbottom
@@ -175,8 +177,11 @@ Four engines read this file, and each needs a semantics for something \ttla{}'s 
 
 Lean already has a semantics for each piece. Velvet~\cite{velvet} and Loom~\cite{loom2026} give demonic and angelic weakest preconditions to nondeterministic monadic programs with loops; Velvet's free monad gives user effects with per-operation specifications. Veil~\cite{pirlea2025veil} turns monadic actions into transition relations and checks temporal properties through Lentil~\cite{lentil}. Leslie~\cite{leslie} states TLA-style refinement mappings with stuttering. \ttla{}~\cite{ostera2026typedtla} gives \spock{}'s action calculus, temporal logic and trace calculus. But these semantics disagree where a model checker cannot afford disagreement. Velvet sends a failed base computation, an empty choice and a possibly divergent loop to one postcondition slot. Veil's specifications admit no stutter. Lentil's weak fairness counts stuttering steps, so it differs from TLA's on reflexive actions. And the composition of the step semantics with the temporal one is, in each, a definition rather than a theorem.
 
+\paragraph{\vrai{}: \ttla{} with effects.}
+We call the language \vrai{}. It is \ttla{} with one addition at the surface, the \texttt{interface} declaration and its handlers, and one addition in the semantics, the step layer those handlers need. Everything else is \ttla{}'s: values, types, the canonical order, the temporal logic, stuttering, fairness and the trace calculus. Spock is \vrai{}'s checker; the surface syntax in this paper is the syntax Spock implements.
+
 \paragraph{The central claim.}
-One Lean semantics can serve all four engines, contain \ttla{}, and relate to Velvet and Veil by theorems, if it keeps failure, blocking and divergence apart, interprets effects into the step language rather than into an executable monad, and reuses \ttla{}'s temporal layer unchanged. The implementation then needs to be trusted only where it is cheap to check: a reference evaluator diffed against the engine, and certificates checked by a kernel-verified checker.
+Adding effects to \ttla{} forces exactly three semantic decisions, and once they are made one Lean semantics serves all four engines, contains \ttla{}, and relates to Velvet and Veil by theorems. The decisions: keep failure, blocking and divergence apart (handlers loop and choose, so all three occur); interpret effects into the step language rather than an executable monad (a checker needs every outcome); and leave \ttla{}'s temporal layer unchanged (so its theorems apply as they stand). The implementation then needs to be trusted only where it is cheap to check: a reference evaluator diffed against the engine, and certificates checked by a checker whose soundness is kernel-proved.
 
 \paragraph{Contributions.}
 \begin{itemize}[leftmargin=1.5em,itemsep=3pt,topsep=4pt]
@@ -737,24 +742,37 @@ Proof-carrying code~\cite{necula1997pcc} and certifying model checkers~\cite{nam
 \placeholder{Related work to verify and extend: Apalache, Quint, TLAPS, Ivy (already in the bibliography); Verus and Aeneas for Rust; CSLib; Iris-Lean; VCVio's oracle-handler free monad; LTL-in-Lean efforts; certified LTL-to-automata translations. Check every citation added to \texttt{references.bib} marked ``verify''.}
 
 % ============================================================================
-\section{Limitations}
+\section{Limitations and How They Close}
 \label{sec:limits}
 
+We separate limitations that are open theory, which this paper's method can close in Lean, from those that are engineering or inherent.
+
+\paragraph{Open theory, closable in Lean.}
 \begin{itemize}[leftmargin=1.5em,itemsep=2pt,topsep=3pt]
-  \item \textbf{Transcriptions.} The Velvet and Veil theorems are about copies on Lean~4.36; equality with the 4.35 originals is unproved.
-  \item \textbf{No lawful monad.} $\Act$'s monad instance is syntax; the laws hold up to $\Run$ and $\Halts$, which is not proved, so core's \texttt{Std.WP} verification-condition generation does not yet run on \spock{} actions.
-  \item \textbf{Evaluator and predicate choice.} The evaluator never enumerates a predicate choice, so translation validation through it covers the \ttla{} image and list programs, not the Velvet and Veil images.
-  \item \textbf{Trusted IR evaluator.} Certificates are about the Lean IR evaluator's reading of a model, which is tested against the engine on 188 models and not proved to be \spock{}'s semantics.
-  \item \textbf{Forward simulation only.} Certificates need no prophecy; a specification that does is out of scope. Segments longer than one visible step make the $Q/C$ reduction incomplete, as refinement mappings are.
-  \item \textbf{Effects.} Per-key handler instances, hidden steps at the effect boundary, and actions aborted after an operation are not modelled; \texttt{Random}'s specification is a distribution and stays built in.
-  \item \textbf{Temporal layer.} It is \ttla{}'s. We add no operator and prove only how Lentil's and Veil's readings relate to it.
+  \item \textbf{No lawful monad.} $\Act$'s monad instance is syntax. The laws hold up to the equivalence $x \approx y \triangleq \forall s\,o.\;(\Run\;x\;s\;o \leftrightarrow \Run\;y\;s\;o) \wedge (\Halts\;x\;s \leftrightarrow \Halts\;y\;s)$, which is a congruence for bind and loop; the quotient, or the semantic carrier $\sigma \to \mathcal{P}(\kw{Out}) \times \mathsf{Prop}$, is a lawful monad and carries a \texttt{Std.WP} instance whose $\wpop$ is ours. \placeholder{Not yet proved.}
+  \item \textbf{Trusted IR evaluator.} The certificate checker reads models through a \texttt{partial} Lean evaluator of Spock's IR. Giving that IR a denotation into $\Act$, defining the evaluator as $\kw{eval}$ on the image, and proving the two agree removes the evaluator from the trusted base and makes a certificate a kernel-checkable theorem about the model, up to the front end. The engine stays tested, not proved: verifying a Cranelift JIT is out of scope. \placeholder{Not yet proved.}
+  \item \textbf{Forward simulation only.} Finite models are image-finite, so the image-finite backward-simulation theorem we already prove applies to every certificate; what is missing is the certificate format and checker for it (a relation instead of a mapping), and a completeness statement: for finite-state specifications, forward plus backward simulation is complete~\cite{lynch1995forward}. Segments longer than one visible step make the $Q/C$ fairness reduction incomplete in the usual way; history and prophecy variables close it for finite internal nondeterminism~\cite{abadi1991existence}. \placeholder{Not yet proved.}
+  \item \textbf{Effects.} Per-key instances are a handler state $K \to \tau$ with a lawful lens per key, for which \leanid{run\ub zoom} and \leanid{psim\ub world} already give the frame; hidden steps at the effect boundary are a closure of the frontier under unlogged actions, as in \ttla{}'s trace calculus; an action aborted after an operation needs an abort line and a theorem that the log ends there. All three are extensions of existing proofs. \placeholder{Not yet proved.}
+  \item \textbf{Predicate choice in the evaluator.} A choice over a decidable predicate on a finite type is a list choice, so the Velvet and Veil images of finite models become evaluable (a \texttt{Fintype} instance and a lemma). Over an infinite type no evaluator can be exact; that part is inherent.
+\end{itemize}
+
+\paragraph{Engineering, not theory.}
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt,topsep=3pt]
+  \item \textbf{Transcriptions.} The Velvet and Veil theorems are about copies on Lean~4.36; equality with the 4.35 originals needs an interop package or the frameworks moving to 4.36.
+  \item \textbf{Kernel scale.} Kernel checking of certificates tops out around $10^4$--$10^5$ nodes (Table~\ref{tab:kernel}); past that a check is compiled code or \texttt{native\_decide}, a different trust base.
+\end{itemize}
+
+\paragraph{Larger questions.}
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt,topsep=3pt]
+  \item \textbf{Probability.} \texttt{Random}'s specification is a distribution, not a predicate transformer. Moving \ttla{}'s qualitative MDP results onto the step layer needs an expectation-transformer reading of $\Act$; it is research, not an extension.
+  \item \textbf{Temporal layer.} It is \ttla{}'s by design. Properties over operation events (``every \texttt{send} is eventually \texttt{recv}ed'') would add a temporal layer over logged runs; we do not claim one.
 \end{itemize}
 
 % ============================================================================
 \section{Conclusion}
 \label{sec:conclusion}
 
-A specification language with several engines needs its meaning written once. \ttla{} did that for a small action calculus. We have shown that the same can be done for the language \spock{} models are actually written in: loops, predicate choice, action calls and user-defined effects, refined into specifications with hidden state and fairness. The price was keeping three ways not to return apart and interpreting effects into the step language rather than into an executable monad; the return is that \ttla{}, Veil and, for partial correctness, Velvet embed by theorem, that a contract is a handler, that a driver's obligation is a simulation, and that the engine's answers can be checked by a diff and by certificates instead of being trusted.
+A specification language with several engines needs its meaning written once. \ttla{} did that for a small action calculus. \vrai{} is \ttla{} with effects, and we have shown that its meaning, too, can be written once: effects whose handlers loop and choose, refined into specifications with hidden state and fairness. The price was keeping three ways not to return apart and interpreting effects into the step language rather than into an executable monad; the return is that \ttla{}, Veil and, for partial correctness, Velvet embed by theorem, that a contract is a handler, that a driver's obligation is a simulation, and that the engine's answers can be checked by a diff and by certificates instead of being trusted.
 
 \placeholder{Final sentence on the raft-rs case study once it is done.}
 
