@@ -1,8 +1,13 @@
-/-
-Refinement with an observation function and fairness transfer, on top of Sim.lean.
-Std only, Lean 4.36.
--/
 import Composed.Leslie.Sim
+
+/-!
+# Refinement with an observation function, and fairness transfer
+
+Ported from the thread "Prove Leslie simulation soundness theorems"
+(`research/leslie-sim/ObsFair.lean`), on the mirror of Leslie's definitions (rupakm/leslie
+58e58b2) in `Composed.Leslie.Sim`. Std only. Examples are in `Composed.Examples.LeslieSim`;
+the bridge to LentilTLA's `spec` and `wf`/`sf` is `Composed.LeslieBridge`.
+-/
 
 namespace Composed.Leslie
 
@@ -403,91 +408,5 @@ theorem ObsSim.refines {σ : Type u} {τ : Type v} {O : Type w} (sim : ObsSim σ
           exact ⟨a', m, g, hr', hs, fun i => i.elim, fun i => i.elim⟩ }
   obtain ⟨ea, hs, f, hx, hR, _⟩ := fs.refines e he
   exact ⟨ea, hs, f, hx, hR⟩
-
-/-! ### Worked example: fairness through an internal step
-
-Concrete: `(x, pc)` first sets `pc` (invisible), then increments `x` and clears `pc`.
-Abstract: `x` ticks under weak fairness. The concrete increment is never continuously
-enabled, so `WF(increment) ⇒ WF(tick)` does not apply; the transfer goes through
-`Progress True increment`, which concrete safety alone implies. -/
-
-def twoPhase : Spec (Nat × Bool) where
-  init := fun s => s = (0, false)
-  next := fun s s' => (s.2 = false ∧ s' = (s.1, true)) ∨ (s.2 = true ∧ s' = (s.1 + 1, false))
-
-def incr : action (Nat × Bool) := fun s s' => s.2 = true ∧ s' = (s.1 + 1, false)
-
-def ticker : Spec Nat where
-  init := fun a => a = 0
-  next := fun a a' => a' = a + 1
-
-def twoPhaseSim : FairObsSim (Nat × Bool) Nat Nat Unit where
-  concrete := twoPhase
-  abstract := ticker
-  R := fun s a => a = s.1
-  obs_c := fun s => s.1
-  obs_a := fun a => a
-  C := fun _ => incr
-  A := fun _ => ticker.next
-  Q := fun _ _ => True
-  wf_reflect := fun _ _ _ _ _ => trivial
-  init_sim := fun s hs => ⟨0, rfl, by subst hs; rfl⟩
-  R_obs := fun s a h => h.symm
-  step_seg := fun s s' a hr hn => by
-    rcases hn with ⟨hpc, rfl⟩ | ⟨hpc, rfl⟩
-    · obtain ⟨m, g, hs⟩ := Seg.of_internal (next := ticker.next) (obs := fun a : Nat => a)
-        (Star.refl (a := a))
-      refine ⟨a, m, g, hr, hs, fun _ hc => ?_, fun _ _ _ _ => Or.inl trivial⟩
-      simp [incr, hpc] at hc
-    · obtain ⟨m, g, hs, j, hj, hgj, hgj'⟩ := Seg.of_visible (next := ticker.next)
-        (obs := fun a : Nat => a) (Star.refl (a := a)) (show ticker.next a (a + 1) from rfl)
-        Star.refl
-      refine ⟨a + 1, m, g, by simp [hr], hs, fun _ _ => ⟨j, hj, ?_⟩, fun _ _ _ _ => Or.inl trivial⟩
-      rw [hgj, hgj']; rfl
-
-theorem twoPhase_progress (e : exec (Nat × Bool)) (he : twoPhase.safety e) :
-    Progress (fun _ => True) incr e := by
-  intro n _
-  have hn := always_action_iff.mp he.2
-  rcases hn n with ⟨_, h⟩ | ⟨hpc, h⟩
-  · refine ⟨1, ?_⟩
-    rcases hn (n + 1) with ⟨hpc', _⟩ | h2
-    · rw [h] at hpc'; simp at hpc'
-    · exact h2
-  · exact ⟨0, hpc, h⟩
-
-theorem twoPhase_refines (e : exec (Nat × Bool)) (he : twoPhase.safety e) :
-    ∃ ea, ticker.safety_stutter ea ∧
-      (∃ f, StutterExpands f (fun n => ea n) (fun k => (e k).1)) ∧
-      weak_fairness ticker.next ea := by
-  obtain ⟨ea, hs, f, hx, _, hwf, _⟩ := twoPhaseSim.refines e he
-  exact ⟨ea, hs, ⟨f, hx⟩, hwf () (twoPhase_progress e he)⟩
-
-/-- Standard-rule instance: identity refinement of `ticker` with `Q := enabled C` and
-    `WF_v` via `angle`, discharged through `Seg.single`. -/
-def tickerSelf : FairObsSim Nat Nat Nat Unit where
-  concrete := ticker
-  abstract := ticker
-  R := fun s a => a = s
-  obs_c := fun s => s
-  obs_a := fun a => a
-  C := fun _ => angle ticker.next id
-  A := fun _ => angle ticker.next id
-  Q := fun _ => enabled (angle ticker.next id)
-  wf_reflect := fun _ s a hr h => by subst hr; exact h
-  init_sim := fun s hs => ⟨s, hs, rfl⟩
-  R_obs := fun s a h => h.symm
-  step_seg := fun s s' a hr hn => by
-    subst hr
-    refine ⟨s', 1, _, rfl, Seg.single (Or.inl hn), fun _ hc => ⟨0, Nat.one_pos, by simpa using hc⟩,
-      fun _ j hj h => Or.inl ?_⟩
-    have : j = 0 := by omega
-    subst this; simpa using h
-
-theorem tickerSelf_wf (e : exec Nat) (he : ticker.safety e)
-    (hwf : weak_fairness (angle ticker.next id) e) :
-    ∃ ea, ticker.safety_stutter ea ∧ weak_fairness (angle ticker.next id) ea := by
-  obtain ⟨ea, hs, _, _, _, hw, _⟩ := tickerSelf.refines e he
-  exact ⟨ea, hs, hw () (progress_of_wf hwf)⟩
 
 end Composed.Leslie
