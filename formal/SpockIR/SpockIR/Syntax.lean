@@ -100,6 +100,8 @@ mutual
   inductive Domain where
     | set (e : Expr)
     | type (t : TyId)
+    /-- A sequence's elements in order, duplicates kept (F0012). -/
+    | seq (e : Expr)
 
   inductive PathStep where
     | field (i : Nat)
@@ -133,6 +135,7 @@ mutual
     | choose (l : LocalId) (d : Domain) (body : Expr)
     | setOf (binders : List (LocalId × Domain)) (filter : Option Expr) (value : Expr)
     | mapOf (l : LocalId) (d : Domain) (value : Expr)
+    | seqOf (binders : List (LocalId × Domain)) (filter : Option Expr) (value : Expr)
     | sumOf (binders : List (LocalId × Domain)) (value : Expr)
     | enabled (a : ActionId) (args : List Expr)
     | bitvec (raw : Json)
