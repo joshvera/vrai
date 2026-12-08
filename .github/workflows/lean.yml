@@ -19,3 +19,29 @@ jobs:
           if grep -nE "declaration uses .sorry.|sorryAx" build.log; then exit 1; fi
           grep -o "depends on axioms: \[.*\]" build.log | sort | uniq -c
           if grep -o "depends on axioms: \[.*\]" build.log | grep -vE "^depends on axioms: \[(propext|Classical.choice|Quot.sound)(, (propext|Classical.choice|Quot.sound))*\]$"; then exit 1; fi
+  interop:
+    # Lean 4.35 packages that import the originals (Velvet, Veil/Loom, Lentil) at their pinned
+    # commits and prove the transcriptions in formal/Composed equal to them.
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [Velvet, Veil, Lentil]
+    steps:
+      - uses: actions/checkout@v5
+      - run: curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none && echo "$HOME/.elan/bin" >> $GITHUB_PATH
+      - name: check the toolchain is 4.35
+        working-directory: formal/Interop/${{ matrix.package }}
+        run: grep -qx 'leanprover/lean4:v4.35.0' lean-toolchain && lean --version | grep -q 'version 4.35.0'
+      - name: build the interop package and its pinned originals
+        working-directory: formal/Interop/${{ matrix.package }}
+        shell: bash
+        run: lake build 2>&1 | tee build.log
+      - name: no sorry, no axioms beyond Lean's three
+        working-directory: formal/Interop/${{ matrix.package }}
+        run: |
+          if grep -nE "declaration uses .sorry.|sorryAx" build.log; then exit 1; fi
+          grep -o "depends on axioms: \[.*\]" build.log | sort | uniq -c
+          if grep -o "depends on axioms: \[.*\]" build.log | grep -vE "^depends on axioms: \[(propext|Classical.choice|Quot.sound)(, (propext|Classical.choice|Quot.sound))*\]$"; then exit 1; fi
+          grep -q "depends on axioms" build.log
