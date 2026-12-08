@@ -35,7 +35,8 @@ and neither is claimed complete; `Velvet.loop_var_incomplete` is a terminating l
 `wpD_loop_var` cannot prove, because its measure is in `Nat`.
 
 The `Monad` instance is syntax: `pure a >>= f` and `f a` are different programs with the
-same runs. No monad law is stated or proved here.
+same runs. The monad laws hold up to runs and halting: `Composed.Lawful` quotients `Act` by
+that equivalence into `Sem`, a `LawfulMonad` with a `Std.Do.WPMonad` instance.
 
 | | `wlp` | `wp` | `wpA` |
 |---|---|---|---|

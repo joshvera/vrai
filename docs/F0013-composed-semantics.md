@@ -60,10 +60,16 @@ It contains:
 
 Next, in order:
 
-1. A `Std.WP` instance for `Act` over the semantic `wp`, so core's VC generation runs on Spock
-   actions. Not a thin layer as it stands: `WPMonad` needs `LawfulMonad`, and `Act`'s `Monad`
-   instance is syntax (`pure a >>= f` is not `f a`). The instance needs a quotient of `Act` by
-   equality of `Run` and `Halts`, or a carrier other than the syntax. Neither is built.
+1. Done: `Lawful.lean` and `SemWP.lean`. `Act.Equiv` (same `Run`, same `Halts`) is a
+   congruence for `bind` and `loop`; the monad laws and `loop k a ≈ k a >>= again k` hold up
+   to it; `Sem σ ε α` is the quotient, a `LawfulMonad` on which `loop_unfold` is an equation.
+   Every reading lifts (`wpD_mk`, …), and `Equiv.of_readings` shows `Equiv` is exactly what
+   `wpA` and termination observe. Instances: `Std.Do.WPMonad` at the post shape of
+   `EStateM ε σ`, and `Std.WP.WPMonad (Sem σ ε) (σ → Prop) (ε → σ → Prop)`, both reading
+   `wp = wpD False`, with adequacy as `Iff.rfl` (`wp_apply`, `stdWP_wp_iff`, `triple_iff`).
+   `Examples/LawfulCounter*.lean` run `mvcgen` and `vcgen` on a program with state, failure
+   and choice. Loops are not `ForIn`, so the VC generators stop at `Sem.loop`; use
+   `Sem.wlp_loop_inv` and `Sem.wpD_loop_var` there.
 2. An interop package on Lean 4.35 that imports Velvet, Lentil and Loom at pinned commits and
    proves the transcriptions equal the originals.
 3. Translation validation of the Rust engine: diff `eval` on a model against `spock check`'s
@@ -404,7 +410,7 @@ and "TLA's step operators on Lentil" for what transfers.
   The interop package gets the same assurance without pinning the core to research code.
 - **Instantiate `Std.WP` first.** Lean 4.36 ships two frameworks, `Std.Do` (`PostShape`) and
   `Std.WP` (`Pred`/`EPred`, which Velvet uses). The semantic `wp` comes first because it is
-  the definition; the instance needs a lawful monad, which `Act` is not (see Next, item 1).
+  the definition; the instances sit on the quotient `Sem` (Next, item 1), not on `Act`.
 - **Define `wp` structurally and prove it complete.** For loops this needs a canonical
   invariant; it is true (predicates are in `Prop`), costly, and buys nothing over defining
   `wp` from `Run` and deriving the rules.
@@ -414,7 +420,8 @@ and "TLA's step operators on Lentil" for what transfers.
   an infinite type. Two inductive predicates need neither.
 - **A free monad with continuations in every constructor.** `bind` as a constructor makes
   `run_bind` an inversion instead of an induction. The price is that `Act`'s `Monad` instance
-  is not lawful: the laws can hold only up to `Run` and `Halts`, and that is not proved.
+  is not lawful: the laws hold only up to `Run` and `Halts` (`Lawful.lean`), and the lawful
+  monad is the quotient `Sem`, whose `bind` picks representatives with `Classical.choice`.
 - **Extend `TypedTLA/Actions.lean`.** It has no state threading, loops or effects, and its
   evaluator and denotation are separate definitions kept equal by `wd_action_adequacy`.
 
