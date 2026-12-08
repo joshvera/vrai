@@ -87,9 +87,14 @@ in the package fails the build through its warning.
 #print axioms Composed.spec_stutter
 #print axioms Composed.refines
 #print axioms Composed.refines_formula
-#print axioms Composed.veil_spec_not_closed
+#print axioms Composed.spec_not_le_veil_closure
 #print axioms Composed.Lentil.wf_id_of_irrefl
 #print axioms Composed.Lentil.wf_eq_wf_id
 #print axioms Composed.wf_refine
 #print axioms Composed.sf_refine
 #print axioms Composed.Act.toTransition_orSkip
+#print axioms Composed.spec_refines_inv
+#print axioms Composed.wf_id_iff_of_irrefl_on
+#print axioms Composed.RefinesVia.trans
+#print axioms Composed.Act.enabled_iff_not_wp
+#print axioms Composed.Act.tlaEnabled_iff_not_wp
