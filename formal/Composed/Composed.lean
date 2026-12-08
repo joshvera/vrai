@@ -3,6 +3,8 @@ import Composed.System
 import Composed.Lentil
 import Composed.TypedTLA
 import Composed.Examples.Net
+import Composed.Effects
+import Composed.Examples.NetEffect
 
 /-!
 # Composed semantics for Spock (F0013)
@@ -32,3 +34,9 @@ them proved, and embeddings of Typed TLA's actions and Lentil's (Veil's) tempora
 #print axioms Composed.toTransition_ofAction_sem
 #print axioms Composed.Examples.Net.safe
 #print axioms Composed.Examples.Net.delivered
+#print axioms Composed.Prog.handle_bind
+#print axioms Composed.Prog.soundness
+#print axioms Composed.Prog.wp_specOf
+#print axioms Composed.Prog.run_handle
+#print axioms Composed.Examples.NetEffect.pass_safe
+#print axioms Composed.Examples.NetEffect.deliver_safe
