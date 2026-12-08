@@ -134,7 +134,7 @@ the World's enumeration order as `spockcert` does, and runs `certify`.
 
 ## Results
 
-`tlc/run.sh` (`.github/workflows/tlc-certificates.yml`, run 48093683448 at e444e1f; TLC 2026.12.06 rev ee917f6, jar sha256 28db9aef…; tlaplus/Examples efba04f, tlapm
+`tlc/run.sh` (`.github/workflows/tlc-certificates.yml`, run 48098023350 at 675246a (numbers from run 48093683448 at e444e1f); TLC 2026.12.06 rev ee917f6, jar sha256 28db9aef…; tlaplus/Examples efba04f, tlapm
 b161453, CommunityModules debd73d):
 
 | refinement | concrete states / dumped edges | abstract states | fairness instances (spec / model) | TLC dump (s) | TLC's own check (s) | emit (s) | `tlccert` load / check (ms) | certificate (B/state) |
@@ -152,13 +152,17 @@ b161453, CommunityModules debd73d):
 - All nine pass with `--world`; TLC's own check of each refinement (with fairness) holds.
   "Dumped edges" counts TLC's labelled edges, self-loops included; certificate edges are the
   distinct non-self targets (491,535 for the large Paxos).
-- A liveness-failing refinement: the cache with its strong helpers `SF_vars(RdMiss(p) \/
-  DoWr(p))` made weak. TLC's own check reports the temporal property violated;
-  `emit.py` finds no ranking and writes no certificate; the passing cache certificate, with
-  the weakened world embedded, fails `tlccert`.
-- 43 of 43 seeded wrong certificates and worlds fail (`tlc/mutants.py` on five examples:
+- Two refinements that fail, each with TLC's own check reporting the violation:
+  - liveness: the cache with its strong helpers `SF_vars(RdMiss(p) \/ DoWr(p))` made weak.
+    `emit.py` finds no ranking; the certificate it writes anyway (`--force`, a `none` level)
+    fails `tlccert`, and so does the passing cache certificate with the weakened world.
+  - safety: a buggy TwoPhase whose TM commits after two of three resource managers prepared
+    (`TLC_TwoPhaseBug`). An image is no reachable TCommit state; `emit.py` reports the edge
+    whose image is no abstract step, and the forced certificate fails `tlccert`.
+- 51 of 51 seeded wrong certificates and worlds fail (`tlc/mutants.py` on five examples:
   representative, edge, initial state, node state, levels, `q`, helper index; concrete
-  fairness dropped, strong helpers weakened, one image moved).
+  fairness dropped, strong helpers weakened, one image moved, a concrete edge added, every
+  helper label removed). A loader error would count as escaped; none occurs.
 - The concrete state counts of Barriers (29,279) and the live write-through cache (5,196)
   equal those of their Spock ports in F0014's corpus.
 - Cost: for the 185k-state Paxos, dump + emit + check take 26 s against 70 s for TLC's own
