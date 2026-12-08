@@ -221,11 +221,7 @@ variable {Q : β → σ → Prop} {E : ε → σ → Prop} {s : σ}
 
 @[simp] theorem wp_assume {c : Prop} [Decidable c] {Q : Unit → σ → Prop} :
     (assume c : Act σ ε Unit).wp Q E s ↔ (c → Q () s) := by
-  by_cases h : c
-  · simp only [assume, h, ↓reduceIte, wp_choose, List.mem_singleton, wp_pure]
-    exact ⟨fun hq _ => hq () rfl, fun hq x hx => hx ▸ hq trivial⟩
-  · simp only [assume, h, ↓reduceIte, wp_choose, List.not_mem_nil, false_implies,
-      implies_true, iff_self]
+  by_cases h : c <;> simp [assume, h]
 
 theorem wp_mono {x : Act σ ε β} {Q Q' : β → σ → Prop} {E E' : ε → σ → Prop}
     (hQ : ∀ b t, Q b t → Q' b t) (hE : ∀ e t, E e t → E' e t) :
@@ -243,7 +239,7 @@ variable {Q : β → σ → Prop} {E : ε → σ → Prop} {s : σ}
 
 @[simp] theorem wpA_pure {b : β} : (Act.pure b : Act σ ε β).wpA Q E s ↔ Q b s := by
   simp only [wpA, run_pure]
-  exact ⟨fun ⟨_, ho, hp⟩ => ho ▸ hp, fun h => ⟨_, rfl, h⟩⟩
+  exact ⟨fun ⟨_, ho, hp⟩ => by subst ho; exact hp, fun h => ⟨_, rfl, h⟩⟩
 
 @[simp] theorem wpA_get {k : σ → Act σ ε β} : (Act.get k).wpA Q E s ↔ (k s).wpA Q E s := by
   simp only [wpA, run_get]
@@ -254,7 +250,7 @@ variable {Q : β → σ → Prop} {E : ε → σ → Prop} {s : σ}
 
 @[simp] theorem wpA_fail {e : ε} : (Act.fail e : Act σ ε β).wpA Q E s ↔ E e s := by
   simp only [wpA, run_fail]
-  exact ⟨fun ⟨_, ho, hp⟩ => ho ▸ hp, fun h => ⟨_, rfl, h⟩⟩
+  exact ⟨fun ⟨_, ho, hp⟩ => by subst ho; exact hp, fun h => ⟨_, rfl, h⟩⟩
 
 @[simp] theorem wpA_choose {xs : List τ} {k : τ → Act σ ε β} :
     (Act.choose xs k).wpA Q E s ↔ ∃ x, x ∈ xs ∧ (k x).wpA Q E s := by
@@ -284,11 +280,7 @@ variable {Q : β → σ → Prop} {E : ε → σ → Prop} {s : σ}
 
 @[simp] theorem wpA_assume {c : Prop} [Decidable c] {Q : Unit → σ → Prop} :
     (assume c : Act σ ε Unit).wpA Q E s ↔ (c ∧ Q () s) := by
-  by_cases h : c
-  · simp only [assume, h, ↓reduceIte, wpA_choose, List.mem_singleton, wpA_pure, true_and]
-    exact ⟨fun ⟨_, _, hq⟩ => hq, fun hq => ⟨(), rfl, hq⟩⟩
-  · simp only [assume, h, ↓reduceIte, wpA_choose, List.not_mem_nil, false_and, exists_false,
-      iff_self]
+  by_cases h : c <;> simp [assume, h]
 
 /-- Demonic and angelic preconditions are dual. -/
 theorem wp_iff_not_wpA {x : Act σ ε β} :

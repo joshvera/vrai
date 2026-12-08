@@ -11,6 +11,7 @@ jobs:
       - run: curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none && echo "$HOME/.elan/bin" >> $GITHUB_PATH
       - name: build Composed and its TypedTLA dependency
         working-directory: formal/Composed
+        shell: bash
         run: lake build 2>&1 | tee build.log
       - name: no sorry, no axioms beyond Lean's three
         working-directory: formal/Composed
