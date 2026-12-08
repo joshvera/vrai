@@ -5,8 +5,9 @@ usage: cert_mutants.py SPOCKCERT CERT.json WORKDIR [IR.json]
 
 Writes one mutant per kind that applies to the certificate and checks that `spockcert`
 rejects each (with `--ir IR.json` when given, which binds a pass to the source's IR); exits 1
-if any mutant passes. Kinds: a node's representative replaced by
-another's, an edge dropped, an edge redirected, an initial state dropped, a node's state
+if any mutant passes. Format version 3: a node is its state, an edge list is target indices;
+representatives and segments are derived by the checker, so there is no representative mutant.
+Kinds: an edge dropped, an edge redirected, an initial state dropped, a node's state
 replaced, and (with fairness) every helper out of range or null, levels dropped at a ranked
 node, and `q` cleared where the instance's action is enabled.
 """
@@ -25,15 +26,6 @@ def mutant(name, f):
     if f(d["certificate"]) is not False:
         mutants[name] = d
 
-def other_rep(c):
-    reps = [json.dumps(n["rep"], sort_keys=True) for n in c["nodes"]]
-    for i in range(len(reps)):
-        for j in range(len(reps)):
-            if reps[i] != reps[j]:
-                c["nodes"][i]["rep"] = c["nodes"][j]["rep"]
-                return
-    return False
-
 def drop_edge(c):
     for es in c["edges"]:
         if es:
@@ -43,10 +35,10 @@ def drop_edge(c):
 
 def redirect_edge(c):
     for n, es in enumerate(c["edges"]):
-        for e in es:
+        for k, e in enumerate(es):
             for t in range(len(c["nodes"])):
-                if t != e["to"] and c["nodes"][t]["state"] != c["nodes"][e["to"]]["state"]:
-                    e["to"] = t
+                if t != e and c["nodes"][t] != c["nodes"][e]:
+                    es[k] = t
                     return
     return False
 
@@ -58,7 +50,7 @@ def drop_init(c):
 def swap_state(c):
     if len(c["nodes"]) < 2:
         return False
-    c["nodes"][0]["state"], c["nodes"][-1]["state"] = c["nodes"][-1]["state"], c["nodes"][0]["state"]
+    c["nodes"][0], c["nodes"][-1] = c["nodes"][-1], c["nodes"][0]
 
 def drop_levels(c):
     # A node the check ranks with no level: the node rule fails. (Making every rank equal is
@@ -92,7 +84,7 @@ def bad_helper(c):
     return changed or False
 
 
-for name, f in [("other_rep", other_rep), ("drop_edge", drop_edge),
+for name, f in [("drop_edge", drop_edge),
                 ("redirect_edge", redirect_edge), ("drop_init", drop_init),
                 ("swap_state", swap_state), ("drop_levels", drop_levels),
                 ("clear_q", clear_q), ("bad_helper", bad_helper)]:

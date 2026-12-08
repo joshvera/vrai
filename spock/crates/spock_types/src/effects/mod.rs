@@ -61,6 +61,8 @@ pub(crate) struct Resolved<'f> {
     pub file: Cow<'f, File>,
     /// `Bag::send` for each operation of each bound interface, with the operation it is.
     pub ops: Vec<(String, OpSite)>,
+    /// `(struct, field, interface)` for each carrier field.
+    pub fields: Vec<(String, String, String)>,
 }
 
 /// The file with each interface replaced by the handler `model` binds it to, or the file
@@ -79,7 +81,7 @@ pub(crate) fn resolve<'f>(file: &'f File, model: Option<&str>) -> R<Resolved<'f>
         if let Some((iface, _)) = handlers.first() {
             return err(iface.span, format!("{} is not an interface", iface.text));
         }
-        return Ok(Resolved { file: Cow::Borrowed(file), ops: Vec::new() });
+        return Ok(Resolved { file: Cow::Borrowed(file), ops: Vec::new(), fields: Vec::new() });
     }
     let effects = Effects::new(file, &ifaces)?;
     if !skip_syntactic() {
@@ -120,7 +122,14 @@ pub(crate) fn resolve<'f>(file: &'f File, model: Option<&str>) -> R<Resolved<'f>
             })
         })
         .collect();
-    Ok(Resolved { file: Cow::Owned(out), ops })
+    let fields = effects
+        .fields
+        .iter()
+        .flat_map(|(st, own)| {
+            own.iter().map(|(f, i)| (st.to_string(), f.to_string(), i.to_string()))
+        })
+        .collect();
+    Ok(Resolved { file: Cow::Owned(out), ops, fields })
 }
 
 /// The `type I = H;` entries of `model` (or the file's only model) and the models it starts
