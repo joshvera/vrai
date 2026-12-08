@@ -1,0 +1,22 @@
+// an action of the carrier returning it and a value
+type Node = 0..3;
+type Sent = | Delivered | Lost;
+
+interface Net {
+    action new() -> Net;
+    action send(self, to: Node) -> (Net, Sent);
+}
+struct Bag { flight: Set<Node> }
+impl Bag {
+    action new() -> Bag { Bag { flight: {} } }
+    action send(self, to: Node) -> (Bag, Sent) { (Bag { flight: self.flight | {to} }, Sent::Delivered) }
+}
+struct State { n: Int, net: Net }
+impl State {
+    action init() -> State { let net = Net::new(); State { n: 0, net } }
+    action other(self) -> State { let (h, r) = self.net.send(2); State { ..self, net: h } }
+    action step(self) -> State { let (s2, r) = self.pair(); s2 }
+    action pair(self) -> (State, Sent) { let (h, r) = self.net.send(2); (State { ..self, net: h }, r) }
+}
+
+model m { type Net = Bag; init = State::init; next = State::step; }

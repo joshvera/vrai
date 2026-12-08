@@ -1,0 +1,22 @@
+type Node = 0..2;
+interface Log {
+    action new() -> Log;
+    action append(self, x: Int) -> Log;
+    action read(self) -> (Log, Int);
+}
+struct Mem { last: Int }
+impl Mem {
+    action new() -> Mem { Mem { last: 0 } }
+    action append(self, x: Int) -> Mem { Mem { last: x } }
+    action read(self) -> (Mem, Int) { (self, self.last) }
+}
+struct State { n: Int, logs: Map<Node, Log> }
+impl State {
+    action init() -> State { let h = Log::new(); State { n: 0, logs: { k -> h for k: Node } } }
+    action write(self, k: Node) -> State {
+        require self.n < 3;
+        let j = k; let h = self.logs[k].append(1); State { ..self, n: self.n + 1, logs: self.logs.update(j, h) }
+    }
+    action step(self) -> State { any k: Node { self.write(k) } }
+}
+model m { type Log = Mem; init = State::init; next = State::step; }

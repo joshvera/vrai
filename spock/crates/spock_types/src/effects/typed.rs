@@ -10,7 +10,7 @@
 //! Invariants, properties and refinement mappings that no action calls may read handler
 //! state: each is a property of one model.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use spock_ir::{
     ActionId, Domain, Expr, ExprKind, FnId, LocalId, Program, Step, Ty, Type, TypeDefKind, TypeId,
@@ -19,14 +19,12 @@ use spock_syntax::{Diagnostic, Span};
 
 /// Checks `program`, whose operations [`spock_ir::Action::op`] marks.
 pub(crate) fn check(program: &Program) -> Result<(), Diagnostic> {
-    let handlers = handler_types(program);
-    if handlers.is_empty() {
+    let Some(c) = Check::new(program, Tags::new()) else {
         return Ok(());
-    }
-    let c = Check { p: program, handlers };
+    };
     let mut fns: Vec<FnId> = Vec::new();
-    for a in &program.actions {
-        if a.op.is_some() || (a.params > 0 && c.is_handler(a.locals[0].ty)) {
+    for (i, a) in program.actions.iter().enumerate() {
+        if c.inner.contains(&i) {
             continue; // A handler's own action reads its state.
         }
         let bound: HashSet<LocalId> = a
@@ -77,9 +75,43 @@ fn yielded_def(p: &Program, body: &Step) -> Option<TypeId> {
     })
 }
 
+/// The interface each carrier field holds, by (struct, field index): after substitution two
+/// interfaces bound to one handler have one type, so linearity keys handlers by this.
+pub(crate) type Tags = HashMap<(TypeId, u32), String>;
+
 struct Check<'p> {
     p: &'p Program,
     handlers: HashSet<TypeId>,
+    /// The handlers' own actions: the operations, the actions whose receiver is a handler, and
+    /// every action those bind. A model action may bind only an operation among them.
+    inner: HashSet<usize>,
+    tags: Tags,
+}
+
+impl<'p> Check<'p> {
+    fn new(p: &'p Program, tags: Tags) -> Option<Self> {
+        let handlers = handler_types(p);
+        if handlers.is_empty() {
+            return None;
+        }
+        let mut c = Check { p, handlers, inner: HashSet::new(), tags };
+        let mut todo: Vec<usize> = (0..p.actions.len())
+            .filter(|&i| {
+                let a = &p.actions[i];
+                a.op.is_some() || (a.params > 0 && c.is_handler(a.locals[0].ty))
+            })
+            .collect();
+        while let Some(i) = todo.pop() {
+            if c.inner.insert(i) {
+                p.actions[i].body.nodes().for_each(|s| {
+                    if let Step::Bind { action, .. } = s {
+                        todo.push(action.index());
+                    }
+                });
+            }
+        }
+        Some(c)
+    }
 }
 
 impl Check<'_> {
@@ -190,6 +222,10 @@ impl Check<'_> {
     /// operation takes), no other argument may.
     fn bind_args(&self, action: ActionId, args: &[Expr]) -> Result<(), Diagnostic> {
         let a = &self.p.actions[action.index()];
+        if self.inner.contains(&action.index()) && a.op.is_none() {
+            return self
+                .refuse(a.span, &format!("{} is a handler's action but no operation", a.name));
+        }
         if a.params == 0
             && a.op.is_none()
             && yielded_def(self.p, &a.body).is_some_and(|d| {
@@ -225,6 +261,16 @@ impl Check<'_> {
                 let tuple = matches!(self.p.ty(base.ty), Type::Tuple(_));
                 self.expr(base, tuple)
             }
+            // `self.net[k]` as an operation's receiver.
+            ExprKind::Index(base, key) if self.tainted(base.ty) => {
+                self.expr(base, true)?;
+                self.expr(key, false)
+            }
+            // `{ k -> h for k: K }`, a per-key field's first value.
+            ExprKind::MapOf { domain, value, .. } if self.tainted(e.ty) => {
+                self.domain(domain)?;
+                self.expr(value, true)
+            }
             ExprKind::Struct(id, fields) => {
                 if self.handlers.contains(id) {
                     return self.refuse(e.span, "this builds a handler");
@@ -248,9 +294,20 @@ impl Check<'_> {
                 self.expr(value, false)?;
                 self.expr(body, held)
             }
-            // A method of the state: `self.holders()`, `self.enabled_x()`.
-            ExprKind::Call(_, args) | ExprKind::Enabled(_, args) => {
+            // A method of the state: `self.holders()`.
+            ExprKind::Call(_, args) => {
                 args.iter().enumerate().try_for_each(|(i, a)| self.expr(a, i == 0))
+            }
+            // Whether a step of the state or an operation is enabled reads the handler's state.
+            // Fairness may ask it; an action, or a function an action calls, may not.
+            ExprKind::Enabled(_, args) => {
+                if args.first().is_some_and(|a| self.tainted(a.ty)) {
+                    return self.refuse(
+                        e.span,
+                        "this asks whether a step that holds a handler is enabled",
+                    );
+                }
+                self.children(e)
             }
             ExprKind::Quant { binders, .. }
             | ExprKind::SetOf { binders, .. }
@@ -286,29 +343,45 @@ impl Check<'_> {
 /// bound) is used exactly once by the time the path yields: as an operation's receiver, as a
 /// bound action's state, or put into the yielded state. Opacity has already refused every
 /// other place a handler may be, so these uses are all of them.
-pub(crate) fn linear(program: &Program) -> Result<(), Diagnostic> {
-    let handlers = handler_types(program);
-    if handlers.is_empty() {
+pub(crate) fn linear(program: &Program, tags: Tags) -> Result<(), Diagnostic> {
+    let Some(c) = Check::new(program, tags) else {
         return Ok(());
-    }
-    let c = Check { p: program, handlers };
-    for a in &program.actions {
-        if a.op.is_some() || (a.params > 0 && c.is_handler(a.locals[0].ty)) {
+    };
+    for (i, a) in program.actions.iter().enumerate() {
+        if c.inner.contains(&i) {
             continue;
         }
         let mut held = Held::default();
         if a.params > 0 {
-            held.fresh(&c, LocalId(0), a.locals[0].ty, a.span)?;
+            held.fresh(&c, LocalId(0), a.locals[0].ty, a.span, &[])?;
         }
         c.linear_step(a, &a.body, held)?;
     }
     Ok(())
 }
 
-/// The handlers a body holds: (local, path into its value), and how often each was used.
+/// A path to a handler inside a value, with the interface it implements when known.
+type Tagged = (Vec<u32>, Option<String>);
+
+/// One handler a body holds: where it is, how often it was used, and the interface it
+/// implements (the carrier field it came from, or the operation that gave it).
+#[derive(Clone)]
+struct Use {
+    local: LocalId,
+    path: Vec<u32>,
+    n: u32,
+    iface: Option<String>,
+    /// A per-key field (`Map<K, H>`): the instances, one per key. `n` counts the map's uses.
+    keyed: bool,
+    /// The key an instance was taken at (`self.net[k]`, `k` a local) and not yet put back.
+    /// One key per path: two keys may be equal at run time.
+    taken: Option<LocalId>,
+}
+
+/// The handlers a body holds.
 #[derive(Clone, Default)]
 struct Held {
-    uses: Vec<(LocalId, Vec<u32>, u32)>,
+    uses: Vec<Use>,
 }
 
 impl Held {
@@ -318,39 +391,80 @@ impl Held {
         l: LocalId,
         ty: Ty,
         span: spock_ir::Span,
+        from: &[Tagged],
     ) -> Result<(), Diagnostic> {
-        for path in c.paths(ty, span)? {
-            self.uses.push((l, path, 0));
+        for (path, iface, keyed) in c.paths(ty, span)? {
+            // A handler keeps the interface it had under its old name.
+            let old = from.iter().find(|(p, i)| *p == path && i.is_some());
+            let iface = old.map_or(iface, |(_, i)| i.clone());
+            self.uses.push(Use { local: l, path, n: 0, iface, keyed, taken: None });
         }
         Ok(())
     }
 }
 
 impl Check<'_> {
-    /// The paths to the handlers inside a value of `ty`.
-    fn paths(&self, ty: Ty, span: spock_ir::Span) -> Result<Vec<Vec<u32>>, Diagnostic> {
+    /// The paths to the handlers inside a value of `ty`, each with the interface of the carrier
+    /// field that holds it.
+    fn paths(
+        &self,
+        ty: Ty,
+        span: spock_ir::Span,
+    ) -> Result<Vec<(Vec<u32>, Option<String>, bool)>, Diagnostic> {
         if self.is_handler(ty) {
-            return Ok(vec![Vec::new()]);
+            return Ok(vec![(Vec::new(), None, false)]);
+        }
+        if let Type::Map(k, v) = self.p.ty(ty)
+            && self.is_handler(*v)
+            && !self.tainted(*k)
+        {
+            return Ok(vec![(Vec::new(), None, true)]);
         }
         if !self.tainted(ty) {
             return Ok(Vec::new());
         }
-        let parts: Vec<Ty> = match self.p.ty(ty) {
+        let (parts, owner): (Vec<Ty>, Option<TypeId>) = match self.p.ty(ty) {
             Type::Def(id) => match &self.p.types[id.index()].kind {
-                TypeDefKind::Struct(fields) => fields.iter().map(|f| f.ty).collect(),
+                TypeDefKind::Struct(fields) => (fields.iter().map(|f| f.ty).collect(), Some(*id)),
                 _ => return self.refuse(span, "a variant that holds a handler"),
             },
-            Type::Tuple(ts) => ts.clone(),
+            Type::Tuple(ts) => (ts.clone(), None),
             _ => return self.refuse(span, "a collection that holds a handler"),
         };
         let mut out = Vec::new();
         for (i, t) in parts.into_iter().enumerate() {
-            for mut p in self.paths(t, span)? {
+            let tag = owner.and_then(|o| self.tags.get(&(o, i as u32)).cloned());
+            for (mut p, iface, keyed) in self.paths(t, span)? {
+                let iface = if p.is_empty() { tag.clone() } else { iface };
                 p.insert(0, i as u32);
-                out.push(p);
+                out.push((p, iface, keyed));
             }
         }
         Ok(out)
+    }
+
+    /// The interface of the field `path` names inside a value of `ty`, if a carrier's.
+    fn tag_at(&self, ty: Ty, path: &[spock_ir::PathStep]) -> Option<String> {
+        let (last, init) = path.split_last()?;
+        let mut ty = ty;
+        for s in init {
+            ty = self.part(ty, s)?;
+        }
+        match (self.p.ty(ty), last) {
+            (Type::Def(id), spock_ir::PathStep::Field(i)) => self.tags.get(&(*id, *i)).cloned(),
+            _ => None,
+        }
+    }
+
+    fn part(&self, ty: Ty, s: &spock_ir::PathStep) -> Option<Ty> {
+        match (self.p.ty(ty), s) {
+            (Type::Def(id), spock_ir::PathStep::Field(i)) => match &self.p.types[id.index()].kind {
+                TypeDefKind::Struct(fields) => fields.get(*i as usize).map(|f| f.ty),
+                _ => None,
+            },
+            (Type::Tuple(ts), spock_ir::PathStep::Component(i)) => ts.get(*i as usize).copied(),
+            _ => None,
+        }
     }
 
     /// `e` as a local and a path into it, for `x`, `x.f`, `x.0.f`.
@@ -367,16 +481,71 @@ impl Check<'_> {
     }
 
     /// Uses every handler `e` passes on, except those under `skip` paths of an update's base.
-    fn consume(&self, e: &Expr, held: &mut Held) -> Result<(), Diagnostic> {
+    /// `dest` is the interface of the field `e` goes into, when it is a carrier's; a handler
+    /// of another interface may not go there. Returns the handlers `e` names, by path inside
+    /// `e`, when `e` is a place.
+    fn consume(
+        &self,
+        e: &Expr,
+        dest: Option<&str>,
+        held: &mut Held,
+    ) -> Result<Vec<Tagged>, Diagnostic> {
         if !self.tainted(e.ty) {
-            return Ok(());
+            return Ok(Vec::new());
         }
         if let Some((l, prefix)) = Self::place(e) {
-            return self.use_prefix(l, &prefix, &[], e.span, held);
+            return self.use_prefix(l, &prefix, &[], e.span, dest, held);
         }
         match &e.kind {
-            ExprKind::Struct(_, parts) | ExprKind::Tuple(parts) => {
-                parts.iter().try_for_each(|x| self.consume(x, held))
+            // `self.net[k]`: the instance at `k` of a per-key field, taken out.
+            ExprKind::Index(base, key) => {
+                let Some((l, prefix)) = Self::place(base) else {
+                    return self.refuse(e.span, "an instance of a map that isn't named");
+                };
+                let ExprKind::Local(k) = key.kind else {
+                    return self.refuse(key.span, "a per-key instance is taken at a local's key");
+                };
+                let Some(u) =
+                    held.uses.iter_mut().find(|u| u.local == l && u.path == prefix && u.keyed)
+                else {
+                    return self.refuse(e.span, "this is no per-key field the body holds");
+                };
+                if u.taken.is_some() || u.n > 0 {
+                    return self
+                        .refuse(e.span, "a second instance of a per-key field on this path");
+                }
+                u.taken = Some(k);
+                if let (Some(d), Some(i)) = (dest, &u.iface)
+                    && d != i
+                {
+                    return self.refuse(e.span, &format!("a handler of {i} goes where {d}'s is"));
+                }
+                Ok(vec![(Vec::new(), u.iface.clone())])
+            }
+            // `{ k -> h for k: K }`: a constructor's handler as every key's instance.
+            ExprKind::MapOf { domain, value, .. } => {
+                let whole = match (self.p.ty(e.ty), &**domain) {
+                    (Type::Map(k, _), Domain::Type(t)) => k == t,
+                    _ => false,
+                };
+                if !whole || Self::place(value).is_none_or(|(_, p)| !p.is_empty()) {
+                    return self.refuse(e.span, "a per-key field is made as `{ k -> h for k: K }`");
+                }
+                self.consume(value, dest, held)?;
+                Ok(Vec::new())
+            }
+            ExprKind::Struct(id, parts) => {
+                for (i, x) in parts.iter().enumerate() {
+                    let tag = self.tags.get(&(*id, i as u32)).map(String::as_str);
+                    self.consume(x, tag, held)?;
+                }
+                Ok(Vec::new())
+            }
+            ExprKind::Tuple(parts) => {
+                for x in parts {
+                    self.consume(x, None, held)?;
+                }
+                Ok(Vec::new())
             }
             ExprKind::Update { base, updates } => {
                 let skip: Vec<Vec<u32>> = updates
@@ -392,11 +561,25 @@ impl Check<'_> {
                             .collect()
                     })
                     .collect();
-                match Self::place(base) {
-                    Some((l, prefix)) => self.use_prefix(l, &prefix, &skip, base.span, held)?,
-                    None => return self.refuse(base.span, "an update of a state that isn't named"),
+                let Some((l, prefix)) = Self::place(base) else {
+                    return self.refuse(base.span, "an update of a state that isn't named");
+                };
+                // `f: self.f.update(k, h)` puts the instance taken at `k` back, first.
+                let mut rest = Vec::new();
+                for (path, v) in updates {
+                    match self.put_back(l, &prefix, path, held)? {
+                        Some(tag) => {
+                            self.consume(v, tag.as_deref(), held)?;
+                        }
+                        None => rest.push((path, v)),
+                    }
                 }
-                updates.iter().try_for_each(|(_, v)| self.consume(v, held))
+                self.use_prefix(l, &prefix, &skip, base.span, None, held)?;
+                for (path, v) in rest {
+                    let tag = self.tag_at(base.ty, path);
+                    self.consume(v, tag.as_deref(), held)?;
+                }
+                Ok(Vec::new())
             }
             _ => self.refuse(e.span, "a handler passed on in a form linearity doesn't know"),
         }
@@ -408,27 +591,73 @@ impl Check<'_> {
         prefix: &[u32],
         skip: &[Vec<u32>],
         span: spock_ir::Span,
+        dest: Option<&str>,
         held: &mut Held,
-    ) -> Result<(), Diagnostic> {
+    ) -> Result<Vec<Tagged>, Diagnostic> {
         let mut any = false;
-        for (hl, path, n) in &mut held.uses {
-            if *hl != l || !path.starts_with(prefix) {
+        let mut named = Vec::new();
+        for u in &mut held.uses {
+            if u.local != l || !u.path.starts_with(prefix) {
                 continue;
             }
             any = true;
-            let rest = &path[prefix.len()..];
+            let rest = &u.path[prefix.len()..];
             if skip.iter().any(|s| rest.starts_with(s)) {
                 continue;
             }
-            *n += 1;
-            if *n > 1 {
+            u.n += 1;
+            if u.n > 1 {
                 return self.refuse(span, "this handler was already used on this path");
             }
+            if u.taken.is_some() {
+                return self
+                    .refuse(span, "an instance taken from this per-key field isn't put back");
+            }
+            if rest.is_empty() {
+                if let (Some(d), Some(i)) = (dest, &u.iface)
+                    && d != i
+                {
+                    return self.refuse(span, &format!("a handler of {i} goes where {d}'s is"));
+                }
+            }
+            named.push((rest.to_vec(), u.iface.clone()));
         }
         if !any {
             return self.refuse(span, "this is no handler the body holds");
         }
-        Ok(())
+        Ok(named)
+    }
+
+    /// If `path` (an update's, of the value at `l.prefix`) ends at one key of a per-key field
+    /// the body took an instance from, at that key: marks it put back and gives the field's
+    /// interface. A path to a per-key field at any other key is refused.
+    fn put_back(
+        &self,
+        l: LocalId,
+        prefix: &[u32],
+        path: &[spock_ir::PathStep],
+        held: &mut Held,
+    ) -> Result<Option<Option<String>>, Diagnostic> {
+        let Some((spock_ir::PathStep::Index(key), fields)) = path.split_last() else {
+            return Ok(None);
+        };
+        let mut at = prefix.to_vec();
+        for s in fields {
+            match s {
+                spock_ir::PathStep::Field(i) | spock_ir::PathStep::Component(i) => at.push(*i),
+                spock_ir::PathStep::Index(_) => return Ok(None),
+            }
+        }
+        let Some(u) = held.uses.iter_mut().find(|u| u.local == l && u.path == at && u.keyed) else {
+            return Ok(None);
+        };
+        match (u.taken, &key.kind) {
+            (Some(t), ExprKind::Local(k)) if t == *k => {
+                u.taken = None;
+                Ok(Some(u.iface.clone()))
+            }
+            _ => self.refuse(key.span, "this key is not the one the instance was taken at"),
+        }
     }
 
     fn linear_step(
@@ -440,8 +669,8 @@ impl Check<'_> {
         match s {
             Step::Stop => Ok(()),
             Step::Yield(e) => {
-                self.consume(e, &mut held)?;
-                match held.uses.iter().find(|(_, _, n)| *n != 1) {
+                self.consume(e, None, &mut held)?;
+                match held.uses.iter().find(|u| u.n != 1 || u.taken.is_some()) {
                     Some(_) => self.refuse(
                         e.span,
                         "a handler is dropped on this path: put it back into the state",
@@ -451,8 +680,8 @@ impl Check<'_> {
             }
             Step::Let { local, value, then } => {
                 if self.tainted(value.ty) {
-                    self.consume(value, &mut held)?;
-                    held.fresh(self, *local, value.ty, value.span)?;
+                    let named = self.consume(value, None, &mut held)?;
+                    held.fresh(self, *local, value.ty, value.span, &named)?;
                 }
                 self.linear_step(a, then, held)
             }
@@ -472,11 +701,21 @@ impl Check<'_> {
                 }
                 arms.iter().try_for_each(|(_, x)| self.linear_step(a, x, held.clone()))
             }
-            Step::Bind { local, args, then, .. } => {
-                if let Some(first) = args.first() {
-                    self.consume(first, &mut held)?;
-                }
-                held.fresh(self, *local, a.locals[local.index()].ty, a.span)?;
+            Step::Bind { local, action, args, then } => {
+                // The handler an operation gives back implements the interface its receiver
+                // did (one handler may implement two interfaces, so not the op's own).
+                let named = match args.first() {
+                    Some(first) => self.consume(first, None, &mut held)?,
+                    None => Vec::new(),
+                };
+                let iface = match &self.p.actions[action.index()].op {
+                    Some(_) => named.into_iter().find(|(p, _)| p.is_empty()).and_then(|(_, i)| i),
+                    None => None,
+                };
+                let ty = a.locals[local.index()].ty;
+                // `-> Net` or `-> (Net, T)`: the handler is the result or its component 0.
+                let given = [(Vec::new(), iface.clone()), (vec![0], iface)];
+                held.fresh(self, *local, ty, a.span, &given)?;
                 self.linear_step(a, then, held)
             }
         }
@@ -573,5 +812,31 @@ model m { type Net = Bag; init = State::init; next = State::step; }
         ] {
             load(step, "self.n").unwrap_or_else(|m| panic!("{step}\n{m}"));
         }
+    }
+
+    /// Fable's rev 2.7 cases (`tests/typed_cases`): with the syntactic walk off, the typed
+    /// checks refuse each violation and accept each `ok_` file and the four named below.
+    #[test]
+    fn the_typed_checks_alone_decide_the_rev_2_7_cases() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/typed_cases");
+        let mut wrong = Vec::new();
+        let mut entries: Vec<_> =
+            std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
+        entries.sort();
+        for path in entries {
+            let name = path.file_stem().unwrap().to_str().unwrap().to_string();
+            let source = std::fs::read_to_string(&path).unwrap();
+            SKIP_SYNTACTIC.with(|s| s.set(true));
+            let r = crate::load("t.spock", &source, Some("m")).map(|_| ()).map_err(|d| d.message);
+            SKIP_SYNTACTIC.with(|s| s.set(false));
+            // `r_enabled_op_inv`: an invariant no action calls may read handler state;
+            // `s_commit`: the commit rule is the walk's and the engine's, not a typing rule.
+            let ok = name.starts_with("ok_")
+                || ["q11_any_dup", "s_ok", "r_enabled_op_inv", "s_commit"].contains(&name.as_str());
+            if r.is_ok() != ok {
+                wrong.push(format!("{name}: {r:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 }

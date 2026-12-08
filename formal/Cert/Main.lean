@@ -39,12 +39,16 @@ def load (path : String) : IO Loaded := do
   let doc ← readJson path
   let pj ← liftD "program" (field doc "program")
   let cj ← liftD "certificate" (field doc "certificate")
+  let version ← liftD "version" (do nat (← field cj "version"))
+  unless version == 3 do throw (IO.userError s!"certificate version {version}; this checker reads version 3")
   let k ← liftD "refinement" (do nat (← field cj "refinement"))
   let w ← liftD "world" (World.ofProgram pj k)
   -- The certificate's nodes.
   let nodes ← liftD "nodes" (do arr (← field cj "nodes"))
-  let st ← nodes.toArray.mapM fun n => liftD "state" (do decodeVal (← field n "state"))
-  let rep ← nodes.toArray.mapM fun n => liftD "rep" (do decodeVal (← field n "rep"))
+  let st ← nodes.toArray.mapM fun n => liftD "state" (decodeVal n)
+  -- Version 3: each node's representative is its image under `f`, and each edge's segment
+  -- the two images; the checker computes them, and `check` tests them like any other.
+  let rep := st.map w.f
   let size := st.size
   let initN ← liftD "init" (do nats (← field cj "init"))
   let ini := w.initsL.toArray.map fun s =>
@@ -70,34 +74,38 @@ def load (path : String) : IO Loaded := do
   let levels := pick.map fun p => (p.map (·.2.2.2)).getD #[]
   let depth ← liftD "depth" (do nat (← field cj "depth"))
   -- Edges: for each node, the oracle's successors in its order, matched by target state.
-  let ejs ← liftD "edges" (do arr (← field cj "edges"))
+  let ejs := (← liftD "edges" (do arr (← field cj "edges"))).toArray
   let mut tgt := #[]
   let mut seg := #[]
   let mut wit := #[]
   for n in [0:size] do
     let es ← liftD "edges" (do arr (ejs.getD n Json.null))
-    let mut edges : Array (Nat × List Val × Array Nat) := #[]
+    let mut edges : Array Nat := #[]
     for e in es do
-      let to ← liftD "to" (do nat (← field e "to"))
-      let sg ← liftD "seg" (do (← arr (← field e "seg")).mapM decodeVal)
-      let wt ← liftD "wit" (do nats (← field e "wit"))
-      -- `wit` is indexed by the file's instances; reorder to the World's.
-      let wt := match_.map fun m => m.bind (wt[·]?) |>.getD 0
-      edges := edges.push (to, sg, wt)
+      edges := edges.push (← liftD "to" (nat e))
     let succs := w.succL (st.getD n default)
-    let row := succs.toArray.map fun s' =>
-      (edges.find? fun (to, _, _) => st.getD to default == s')
-    tgt := tgt.push (row.map fun r => (r.map (·.1)).getD size)
-    seg := seg.push (row.map fun r => (r.map (·.2.1)).getD [])
-    wit := wit.push (row.map fun r => (r.map (·.2.2)).getD #[])
+    let row := succs.toArray.map fun s' => edges.find? fun to => st.getD to default == s'
+    let targets := row.map fun r => r.getD size
+    tgt := tgt.push targets
+    seg := seg.push (targets.map fun t => [rep.getD n default, rep.getD t default])
+    wit := wit.push (targets.map fun _ => w.spec.map fun _ => 0)
   let F : File := { st, rep, ini, tgt, seg, wit, q, levels, depth }
-  let total := w.total F
-  return { w, F, total }
+  return { w, F, total := true }
 
-/-- `spockcert [--ir IR.json] FILE...`. With `--ir`, each file's embedded program must equal
+/-- `spockcert [--chunk j/k] [--ir IR.json] FILE...`. A certificate passes when `spockcert` passes
+    it without `--chunk`, or with each of `--chunk 0/k` … `--chunk (k-1)/k` (`certifyChunk_all`). With `--ir`, each file's embedded program must equal
     the given IR (as JSON), which binds a pass to an IR made from the source independently
     (`spock check --ir-json`). -/
 def main (args : List String) : IO UInt32 := do
+  -- `--chunk j/k` checks chunk `j` of `k` (0 ≤ j < k); a malformed or out-of-range chunk is
+  -- an error, never an empty (vacuously passing) check.
+  let (chunk, args) ← match args with
+    | "--chunk" :: jk :: rest => match (jk.splitOn "/").map String.toNat? with
+      | [some j, some k] =>
+        if j < k then pure (some (j, k), rest)
+        else throw (IO.userError s!"--chunk {jk}: need j < k")
+      | _ => throw (IO.userError s!"--chunk {jk}: expected j/k")
+    | rest => pure (none, rest)
   let (ir, files) ← match args with
     | "--ir" :: p :: rest => pure (some (← readJson p), rest)
     | rest => pure (none, rest)
@@ -118,11 +126,18 @@ def main (args : List String) : IO UInt32 := do
         | .error _ => "?"
       let l ← load path
       let t1 ← IO.monoMsNow
-      let ok := certify l.w l.F && bound
+      -- One chunk of `k` (`certifyChunk_all`: all `k` chunks pass exactly when `certify` does).
+      let ok := (match chunk with
+        | some (j, k) => certifyChunk l.w l.F k j
+        | none => certify l.w l.F) && bound
       let t2 ← IO.monoMsNow
+      let l := if ok then l else { l with total := l.w.total l.F }
       let edges := l.F.tgt.foldl (fun n r => n + r.size) 0
       let verdict :=
-        if ok then (if ir.isSome then "pass" else "pass (unbound: the embedded program, not checked against an IR made from the source; give --ir)")
+        let ofChunk := match chunk with
+          | some (j, k) => s!" (chunk {j} of {k}; the certificate passes when all {k} do)"
+          | none => ""
+        if ok then (if ir.isSome then s!"pass{ofChunk}" else "pass (unbound: the embedded program, not checked against an IR made from the source; give --ir)")
         else if !bound then "fail (the embedded program is not the given IR)"
         else if !l.total then "fail (evaluator error)"
         else if l.w.refused then "fail (constraints, symmetry or a view)"

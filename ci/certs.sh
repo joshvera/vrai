@@ -8,13 +8,21 @@ spockcert=formal/Cert/.lake/build/bin/spockcert
 out=$(realpath -m "${1:-certs}")
 mkdir -p "$out"
 failed=0
+k=${CERT_CHUNKS:-$(nproc)}
+(( k >= 1 )) || { echo "CERT_CHUNKS must be at least 1"; exit 1; }
 while read -r spec model; do
   [[ -z "$spec" || "$spec" == \#* ]] && continue
   f="$out/$(basename "$spec" .spock)__$model.json"
   (cd spock && ./target/release/spock check "$spec" --model "$model" --certificate "$f" | tail -1)
   # The IR made from the source on its own: a pass is about this program.
   (cd spock && ./target/release/spock check "$spec" --model "$model" --ir-json "${f%.json}.ir.json")
-  "$spockcert" --ir "${f%.json}.ir.json" "$f" || failed=1
+  # Chunks 0..k-1 of k in separate processes; all k pass exactly when the whole check
+  # does (certifyChunk_all).
+  pids=()
+  for ((j = 0; j < k; j++)); do
+    "$spockcert" --chunk "$j/$k" --ir "${f%.json}.ir.json" "$f" & pids+=($!)
+  done
+  for p in "${pids[@]}"; do wait "$p" || failed=1; done
 done < ci/certs.txt
 [[ $failed == 0 ]]
 for b in ewd840__ring_of_3 pcr_product__five par_reach__mc peterson__two_procs \
