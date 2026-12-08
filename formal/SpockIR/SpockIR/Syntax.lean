@@ -157,8 +157,28 @@ structure Action where
   locals : List Local
   body : Step
 
-/-- `spock_ir::Model`. Temporal properties and fairness are kept as raw JSON: the diff does
-not evaluate them yet. -/
+/-- `spock_ir::Fairness`: weak or strong fairness of `action(self, args)` for every combination
+of the binders (locals of a frame of `locals` slots); a step counts when it changes the
+function `changes` of the state, or the state. -/
+structure Fairness where
+  action : ActionId
+  args : List Expr
+  binders : List (LocalId × Domain)
+  locals : Nat
+  strong : Bool
+  changes : Option FnId
+
+/-- `spock_ir::Refinement`: the model refines the spec with actions `init` and `next` under
+the mapping `map`, with the spec's fairness. -/
+structure Refinement where
+  map : FnId
+  init : ActionId
+  next : ActionId
+  fairness : List Fairness
+
+/-- `spock_ir::Model`. Temporal properties are kept as raw JSON: nothing here evaluates them.
+Fairness is kept both raw (for the round trip) and decoded (`fair`), and so are the
+refinements (`refinements`, absent from IR older than F0014). -/
 structure Model where
   name : String
   init : ActionId
@@ -177,6 +197,8 @@ structure Model where
   view : Option FnId
   deadlock : Bool
   terminal : Option FnId
+  fair : List Fairness
+  refinements : List Refinement
 
 structure Program where
   tys : Array Ty

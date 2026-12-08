@@ -256,7 +256,26 @@ def decodeAction (j : Json) : D Action :=
   return { name := ← str (← field j "name"), params := ← nat (← field j "params"),
            locals := ← decodeLocals (← field j "locals"), body := ← decodeStep (← field j "body") }
 
-def decodeModel (j : Json) : D Model :=
+def decodeFairness (j : Json) : D Fairness :=
+  return { action := ← nat (← field j "action"), args := ← decodeExprs (← field j "args"),
+           binders := ← decodeBinders (← field j "binders"),
+           locals := (← arr (← field j "locals")).length, strong := ← bool (← field j "strong"),
+           changes := ← natOpt j "changes" }
+
+def decodeRefinement (j : Json) : D Refinement :=
+  return { map := ← nat (← field j "map"), init := ← nat (← field j "init"),
+           next := ← nat (← field j "next"),
+           fairness := ← (← arr (← field j "fairness")).mapM decodeFairness }
+
+def decodeModel (j : Json) : D Model := do
+  -- IR older than F0014 may write fairness in another shape; the round trip and the walk
+  -- diff don't read it, and the certificate loader checks that every condition decoded.
+  let fair := match (← field j "fairness") with
+    | .arr xs => (xs.toList.mapM decodeFairness).toOption.getD []
+    | _ => []
+  let refinements ← match fieldOpt j "refinements" with
+    | some v => (← arr v).mapM decodeRefinement
+    | none => pure []
   return {
     name := ← str (← field j "name"), init := ← nat (← field j "init"),
     next := ← nat (← field j "next"), hidden := ← natsOpt j "hidden", log := ← natOpt j "log",
@@ -266,7 +285,8 @@ def decodeModel (j : Json) : D Model :=
     stepConstraints := ← nats (← field j "step_constraints"),
     properties := ← field j "properties", fairness := ← field j "fairness",
     symmetry := ← nats (← field j "symmetry"), view := ← natOpt j "view",
-    deadlock := ← bool (← field j "deadlock"), terminal := ← natOpt j "terminal" }
+    deadlock := ← bool (← field j "deadlock"), terminal := ← natOpt j "terminal",
+    fair, refinements }
 
 def arrOf {α : Type} (j : Json) (k : String) (f : Json → D α) : D (Array α) := do
   return (← (← arr (← field j k)).mapM f).toArray
