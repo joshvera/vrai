@@ -438,13 +438,30 @@ states `I`; the result is an ordinary `Spec` over the world `ρ × τ`.
   `stepSim₂_of_hsim` derives `StepSim₂` from `HSim` when `J` is closed under matched steps;
   `StepSim₂` itself does not need `HSim`, and is a per-model obligation. `fair_subst_of₂`
   proves the statement of `fair_subst` from `fair_subst₂` with `J := ⊤`, so the one-sided
-  theorem is a special case. Proved separation: for the model `syncM` (driver `syncDrv`, model
-  handler `syncMod`), `sync_fair_subst_inapplicable` shows `Reflects` fails for the fair label
-  under every `R` with `HSim` that relates the initial states and every `Inv` that holds along
-  a behaviour of the driver, while `sync_fair_subst₂` applies `fair_subst₂`. So `J` adds
-  expressive power to the rule at fixed handlers; it is not sugar for a larger `R`. Not proved:
-  that the conclusion is unreachable by other means, such as a different model handler whose
-  state records what the workload passed it.
+  theorem is a special case. `fair_subst_minv` is the weaker rule in between: `fair_subst`
+  plus an inductive invariant `Inv₂` of `M[h₂]` (it holds at the initial worlds and is kept by
+  the steps of the model's labels), with reflection asked at `Inv w₁ ∧ Inv₂ w₂`; it keeps
+  `HSim`. Two separations are proved, each for the proof rule at a fixed model and handlers.
+  - *Driver side* (`syncM`). `sync_fair_subst_inapplicable`: `Reflects` fails for the fair
+    label under every `R` with `HSim` that relates the initial states and every `Inv` that
+    holds along a behaviour of the driver; `sync_fair_subst₂` applies `fair_subst₂`. Here `J`
+    is an inductive invariant of the model's side, so `fair_subst_minv` applies too, and the
+    fair label is disabled on both sides throughout: only disabledness transfers.
+  - *Both sides* (`xorM`). `xor_fair_subst_minv_inapplicable`: for every `R` with `HSim` that
+    relates the initial states, every `Inv` that holds along a behaviour of the driver, and
+    every inductive invariant `Inv₂` of the model's side, `Reflects₂` fails for the fair label
+    at `Inv w₁ ∧ Inv₂ w₂`. So neither `fair_subst` nor `fair_subst_minv` applies, for any
+    choice. `xor_fair_subst₂` applies `fair_subst₂` with
+    `J := "the model's bit is the flag xor the driver's bit"`, which mentions the workload and
+    both handler states. The fair label is taken visibly infinitely often by a fair behaviour
+    of the driver and by its match (`xorRun_fires`, `xor_fair_subst₂_run`).
+    `xor_reflects₂_fails_along` gives the same failure when `Inv₂` is only asked to hold along
+    that match, without inductiveness.
+
+  So a relation over the workload and both handler states is needed by some model: `J` is not
+  sugar for `R`, a driver-side invariant and a model-side invariant. Not proved: which models
+  `fair_subst_minv` suffices for, or that the conclusion for `xorM` is unreachable by other
+  means, such as a model handler or a workload whose state records more.
 - **Errors** (`errFree_subst`). `HSim` matches good outcomes only, so a driver that always fails
   simulates every handler (`Forced.failing_driver_simulates`). With `ESimW` (the driver fails
   only where the model can), freedom from errors of the model transfers to the driver

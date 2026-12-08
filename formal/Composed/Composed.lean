@@ -637,6 +637,17 @@ in the package fails the build through its warning.
 #print axioms Composed.EModel.behaviour_subst₂
 #print axioms Composed.EModel.obs_subst₂
 #print axioms Composed.EModel.fair_subst_of₂
+#print axioms Composed.EModel.fair_subst_minv
+#print axioms Composed.EModel.step_op_modify
 #print axioms Composed.EModel.sync_reflects_fails
 #print axioms Composed.EModel.sync_fair_subst_inapplicable
 #print axioms Composed.EModel.sync_fair_subst₂
+#print axioms Composed.EModel.xor_hsim
+#print axioms Composed.EModel.xor_R_forced
+#print axioms Composed.EModel.xor_reflects₂_fails
+#print axioms Composed.EModel.xor_fair_subst_minv_inapplicable
+#print axioms Composed.EModel.xor_reflects₂_fails_along
+#print axioms Composed.EModel.xor_fair_subst₂
+#print axioms Composed.EModel.xorRun_fires
+#print axioms Composed.EModel.xorRun_fair
+#print axioms Composed.EModel.xor_fair_subst₂_run
