@@ -23,16 +23,20 @@ import Cert.Kernel.Peterson
 #print axioms SpockCert.certifyChunk_all
 #print axioms SpockIR.Val.eqB_sound
 #print axioms SpockCert.certify_sound_run
+#print axioms SpockCert.certify_sound_act
+#print axioms SpockIR.run_stepD_iff
 #print axioms SpockCert.certifyIR_sound
 #print axioms SpockCert.certifyIR_of_parts
 #print axioms SpockCert.H_iff_run
 #print axioms SpockCert.A_iff_run
 #print axioms SpockIR.runAction_ok
 #print axioms SpockIR.runAction_error
-#print axioms SpockIR.runAction_first
 #print axioms SpockIR.run_stepD_bind
 /-! Kernel-checked certificates (`decide +kernel`; no `Lean.ofReduceBool`). -/
 #print axioms TokenRing.refines
 #print axioms IncrementLocked.refines
 #print axioms LockHs.refines
 #print axioms Peterson.refines
+#print axioms SpockIR.firstOk_outs
+#print axioms SpockIR.run_stepD_bind_actionProg
+#print axioms SpockIR.evalF_mono

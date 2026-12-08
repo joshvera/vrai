@@ -5,7 +5,9 @@ import Composed.Act
 /-!
 # A reference evaluator for `spock_ir`
 
-Executable, not yet proved: the oracle the engine is diffed against. It follows RFD0001 and
+Total and structural, so the kernel can run it; the oracle the engine is diffed against.
+Actions denote programs in `Act` (`stepD`), and their successors are read off `Act.eval`
+(`SpockIR.Den` proves the reading exact). It follows RFD0001 and
 the engine's evaluation contract where the two meet:
 
 * `Int` is checked 64-bit: overflow, division by zero and `i64::MIN / -1` are `undefined`.
@@ -38,6 +40,10 @@ def Err.msg : Err → String
   | .undefined m | .limit m | .unsupported m => m
 
 abbrev M := Except Err
+
+/-- The error of an evaluation nested past the evaluator's budget (`evalF` and its companions
+at budget `0`). -/
+def budgetErr : Err := .limit "an evaluation nested past the evaluator's budget"
 
 def undef {α : Type} (m : String) : M α := throw (.undefined m)
 def unsup {α : Type} (m : String) : M α := throw (.unsupported m)
@@ -384,7 +390,7 @@ mutual
 function is total and the kernel can run it; past it the answer is `limit`. `fuel` is
 spock's recursion depth, spent by calls of recursive functions only. -/
 def evalF : Nat → Ctx → Nat → Env → Expr → M Val
-  | 0, _, _, _, _ => throw (.limit "an evaluation nested past the evaluator's budget")
+  | 0, _, _, _, _ => throw budgetErr
   | n + 1, c, fuel, env, .mk kind _ =>
   match kind with
   | .bool b => pure (.bool b)
@@ -511,12 +517,12 @@ def evalF : Nat → Ctx → Nat → Env → Expr → M Val
 
 /-- Evaluate a list of expressions, left to right. -/
 def evalsF : Nat → Ctx → Nat → Env → List Expr → M (List Val)
-  | 0, _, _, _, _ => throw (.limit "an evaluation nested past the evaluator's budget")
+  | 0, _, _, _, _ => throw budgetErr
   | n + 1, c, fuel, env, es => es.mapM (evalF n c fuel env)
 
 /-- The values a binder ranges over, in spock's order. -/
 def domainF : Nat → Ctx → Nat → Env → Domain → M (List Val)
-  | 0, _, _, _, _ => throw (.limit "an evaluation nested past the evaluator's budget")
+  | 0, _, _, _, _ => throw budgetErr
   | n + 1, c, fuel, env, .set e => do
     match ← evalF n c fuel env e with
     | .set xs => pure xs
@@ -525,7 +531,7 @@ def domainF : Nat → Ctx → Nat → Env → Domain → M (List Val)
 
 /-- `all` (`ex = false`) or `any` (`ex = true`), stopping at the first decisive element. -/
 def quantF : Nat → Ctx → Nat → Env → Bool → List (LocalId × Domain) → Expr → M Bool
-  | 0, _, _, _, _, _, _ => throw (.limit "an evaluation nested past the evaluator's budget")
+  | 0, _, _, _, _, _, _ => throw budgetErr
   | n + 1, c, fuel, env, _, [], body => do (← evalF n c fuel env body).asBool
   | n + 1, c, fuel, env, ex, (l, d) :: rest, body => do
     for x in (← domainF n c fuel env d) do
@@ -536,7 +542,7 @@ def quantF : Nat → Ctx → Nat → Env → Bool → List (LocalId × Domain) �
 /-- Every combination of the binders, each with `f`'s values, in order. -/
 def combosF : Nat → Ctx → Nat → Env → List (LocalId × Domain) → (Env → M (List Val)) →
     M (List Val)
-  | 0, _, _, _, _, _ => throw (.limit "an evaluation nested past the evaluator's budget")
+  | 0, _, _, _, _, _ => throw budgetErr
   | _ + 1, _, _, env, [], f => f env
   | n + 1, c, fuel, env, (l, d) :: rest, f => do
     let mut out := []
@@ -546,15 +552,16 @@ def combosF : Nat → Ctx → Nat → Env → List (LocalId × Domain) → (Env 
 
 /-- The outcomes of `action(args)`'s program, in order. -/
 def outsF : Nat → Ctx → Nat → ActionId → List Val → Outs
-  | 0, _, _, _, _ => [some (.err (.limit "an evaluation nested past the evaluator's budget") default)]
+  | 0, _, _, _, _ => [some (.err budgetErr default)]
   | n + 1, c, fuel, a, args =>
     outs (actionD { eval := evalF n c fuel, evals := evalsF n c fuel, domain := domainF n c fuel,
                     call := fun a vals => collect (outsF n c fuel a vals) } c a args)
 
 end
 
-/-- The evaluator's budget of nesting: far past any evaluation a machine stack holds, so that
-it is never the limit that answers. -/
+/-- The evaluator's budget of nesting: far past any evaluation a machine stack holds. An answer
+that is not a budget error does not depend on it (`SpockIR.Mono`), and a certificate check
+fails on a budget error (`World.total`). -/
 def budget : Nat := 2 ^ 32
 
 def eval (c : Ctx) (fuel : Nat) (env : Env) (e : Expr) : M Val := evalF budget c fuel env e
@@ -584,13 +591,10 @@ def sem (c : Ctx) (fuel : Nat) : Sem := semAt (budget - 1) c fuel
 def actionProg (c : Ctx) (fuel : Nat) (a : ActionId) (args : List Val) : Prog :=
   actionD (sem c fuel) c a args
 
-/-- The successors of `action(args)`, in the order the engine emits them; with `first`,
-whether there is one (`enabled`). Read off `Act.eval` of the action's program. -/
-def runAction (c : Ctx) (fuel : Nat) (a : ActionId) (args : List Val) (first : Bool) :
-    M (List Val) :=
-  if first then do
-    return if ← firstOk (outs (actionProg c fuel a args)) then [default] else []
-  else collect (outs (actionProg c fuel a args))
+/-- The successors of `action(args)`, in the order the engine emits them, read off `Act.eval`
+of the action's program. (`enabled` reads the same outcomes with `firstOk`, inside `evalF`.) -/
+def runAction (c : Ctx) (fuel : Nat) (a : ActionId) (args : List Val) : M (List Val) :=
+  collect (outs (actionProg c fuel a args))
 
 /-- Evaluate the constants in order: each uses only earlier ones (`spock_types::order`). -/
 def Ctx.load (p : Program) : M Ctx := do
@@ -601,10 +605,10 @@ def Ctx.load (p : Program) : M Ctx := do
     | none => unsup s!"constant {k.name} has no value"
   return c
 
-def Ctx.initStates (c : Ctx) : M (List Val) := runAction c maxDepth c.prog.model.init [] false
+def Ctx.initStates (c : Ctx) : M (List Val) := runAction c maxDepth c.prog.model.init []
 
 def Ctx.successors (c : Ctx) (s : Val) : M (List Val) :=
-  runAction c maxDepth c.prog.model.next [s] false
+  runAction c maxDepth c.prog.model.next [s]
 
 /-- The value of the model's function `f` of one state, `fn(self: State) -> Bool`. -/
 def Ctx.predicate (c : Ctx) (f : FnId) (s : Val) : M Bool := do

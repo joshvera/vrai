@@ -17,12 +17,20 @@ program off `Act.eval` (`collect`, `firstOk`). This file proves that reading exa
 * `runAction_ok`: when the evaluator returns successors, they are exactly the states in
   which a run of the action's program ends well, no run fails, and the program halts;
 * `runAction_error`: when it returns an error, a run of the program fails with it;
-* `runAction_first`: `enabled` holds iff some run ends well (when it returns a value);
+* `firstOk_outs`: `enabled` holds iff some run ends well (when it returns a value);
 * `run_stepD_*`: the denotation clause by clause, in terms of `Act.Run`.
 
-So the specs a certificate speaks of are the `Act.Run` semantics of the IR, and the
-evaluator is a computation on them whose agreement is a theorem, not a test. What stays
-trusted is the front end: that the Rust IR decodes to this `Program` (round trip, walk diff).
+What this does and does not give. Actions (choice, failure, successors, `bind`, `enabled`)
+have a meaning in `Act`, independent of the evaluator: `SpockIR.BigStep` gives the same
+meaning as an inductive big-step relation, and `SpockIR.Mono` shows the budget never changes
+an answer it does not itself cause (so `bind` runs the callee's own program,
+`run_stepD_bind_actionProg`). `runAction_ok` itself holds of every program in `Img`; its
+content is that the evaluator is `Act.eval` on the image. Expressions, domains, patterns and
+constants have no second semantics: `evalF` is their definition, now total and structural, so
+theorems about it are about a known function rather than an opaque constant. Still trusted:
+that `evalF` and the step rules are Spock's semantics (tested by the walk diff), the front
+end (JSON to `Program`), and, for kernel-checked certificates, that the `--lean` emitter
+writes the program it read.
 -/
 
 namespace SpockIR
@@ -204,13 +212,13 @@ theorem collect_outs_error {p : Prog} (hp : Img p) {e : Err} (h : collect (outs 
   · exact ⟨s, (mem_outs_iff hp _).1 h⟩
 
 theorem runAction_eq (c : Ctx) (fuel : Nat) (a : ActionId) (args : List Val) :
-    runAction c fuel a args false = collect (outs (actionProg c fuel a args)) := rfl
+    runAction c fuel a args = collect (outs (actionProg c fuel a args)) := rfl
 
 /-- **The evaluator agrees with the denotation.** When `runAction` returns successors, they
 are exactly the states in which a run of the action's `Act` program ends well; no run of it
 fails, and it halts. -/
 theorem runAction_ok {c : Ctx} {fuel : Nat} {a : ActionId} {args : List Val} {l : List Val}
-    (h : runAction c fuel a args false = .ok l) :
+    (h : runAction c fuel a args = .ok l) :
     (actionProg c fuel a args).Halts default ∧
       (∀ e s, ¬ (actionProg c fuel a args).Run default (.err e s)) ∧
       ∀ s, s ∈ l ↔ (actionProg c fuel a args).Run default (.ok () s) :=
@@ -218,32 +226,25 @@ theorem runAction_ok {c : Ctx} {fuel : Nat} {a : ActionId} {args : List Val} {l 
 
 /-- An error of `runAction` is the error of a failing run of the action's program. -/
 theorem runAction_error {c : Ctx} {fuel : Nat} {a : ActionId} {args : List Val} {e : Err}
-    (h : runAction c fuel a args false = .error e) :
+    (h : runAction c fuel a args = .error e) :
     ∃ s, (actionProg c fuel a args).Run default (.err e s) :=
   collect_outs_error (img_actionD _ _ _ _) h
 
-/-- `enabled`: when it returns a value, it says whether some run ends well. -/
-theorem runAction_first {c : Ctx} {fuel : Nat} {a : ActionId} {args : List Val} {l : List Val}
-    (h : runAction c fuel a args true = .ok l) :
-    l ≠ [] ↔ ∃ s, (actionProg c fuel a args).Run default (.ok () s) := by
-  have hp := img_actionD (sem c fuel) c a args
-  simp only [runAction, ite_true] at h
-  cases hf : firstOk (outs (actionProg c fuel a args)) with
-  | error e => simp [hf, bind, Except.bind] at h
-  | ok b =>
-    simp only [hf, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at h
-    subst h
-    cases b with
-    | true =>
-      obtain ⟨s, hs⟩ := firstOk_true hf
-      exact ⟨fun _ => ⟨s, (mem_outs_iff hp _).1 hs⟩, fun _ => by simp⟩
-    | false =>
-      have he := firstOk_false hf
-      refine ⟨fun h => absurd rfl h, fun ⟨s, hr⟩ => ?_⟩
-      have := (mem_outs_iff hp _).2 hr
-      simp only [actionProg] at he
-      rw [he] at this
-      simp at this
+/-- `enabled`: `firstOk` of a program's outcomes, when it returns a value, says whether some
+run ends well. (`evalF` reads `.enabled a args` as `firstOk (outsF n …)`, and `outsF (n + 1)`
+is `outs` of the callee's program, `outsF_succ`.) -/
+theorem firstOk_outs {p : Prog} (hp : Img p) {b : Bool} (h : firstOk (outs p) = .ok b) :
+    b = true ↔ ∃ s, p.Run default (.ok () s) := by
+  cases b with
+  | true =>
+    obtain ⟨s, hs⟩ := firstOk_true h
+    exact ⟨fun _ => ⟨s, (mem_outs_iff hp _).1 hs⟩, fun _ => rfl⟩
+  | false =>
+    have he := firstOk_false h
+    refine ⟨fun h => absurd h (by simp), fun ⟨s, hr⟩ => ?_⟩
+    have := (mem_outs_iff hp _).2 hr
+    rw [he] at this
+    simp at this
 
 /-- A callee's successors, as a `bind` step sees them, are the good runs of the callee's
 program one budget down. -/

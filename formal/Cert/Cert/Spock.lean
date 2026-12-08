@@ -8,14 +8,16 @@ lexicographic ranking, weak and strong fairness on both sides), with its soundne
 Trust. The specs here are defined by the IR evaluator (`SpockIR.Eval`), which is total and
 structural: the kernel can run it, so `certify w F = true` for a concrete program and
 certificate is a theorem by `decide +kernel` (`Cert.Kernel`), not only a run of `spockcert`.
-An action's successors are the outcomes of its program in Vrai's `Act` (`SpockIR.Den`), and
-`certify_sound_run` states the result over `Act.Run`: the model's behaviors are those of its
-`init` and `next` programs, the spec's those of the refinement's. What is not proved is the
-front end: that the Rust IR decodes to this `Program` (the round trip and the walk diff test
-that), and that the engine's own semantics is the IR's (tested, `spockir.yml`). `spockcert`
-runs `certify` as compiled code; a file the kernel checks is the stronger claim. The decoding
-of the certificate file into a `File` is outside the theorem: a wrong decoding yields a true
-theorem about a different certificate, which a pass still makes sound.
+Actions are programs in Vrai's `Act` (`SpockIR.Den`; equivalently the big-step relation of
+`SpockIR.BigStep`), and `certify_sound_act` states the result over `Act.Run`: the model's
+behaviors and fairness are those of its actions' programs, the spec's those of the
+refinement's. Expressions (the mapping `f`, the views, guards) are evaluated by `evalF`,
+which is their definition: deterministic and total, but with no second semantics. Not
+proved: that `evalF` and the step rules are Spock's semantics (the walk diff tests it,
+`spockir.yml`), and the front end, JSON to `Program`. `spockcert` runs `certify` as compiled
+code; a file the kernel checks is the stronger claim, about the `Program` term in that file.
+The decoding of the certificate file into a `File` is outside the theorem: a wrong decoding
+yields a true theorem about a different certificate, which a pass still makes sound.
 -/
 import SpockIR
 import Cert.NodeCert
@@ -182,14 +184,14 @@ def initsL : List Val := orElse w.c.initStates []
 /-- The model's steps, without self-loops: a self-loop is a stutter. -/
 def succL (s : Val) : List Val := (orElse (w.c.successors s) []).filter (· ≠ s)
 def f (s : Val) : Val := orElse (callFn w.c w.map [s]) default
-def absInits : List Val := orElse (runAction w.c maxDepth w.init [] false) []
-def absSucc (a : Val) : List Val := orElse (runAction w.c maxDepth w.next [a] false) []
+def absInits : List Val := orElse (runAction w.c maxDepth w.init []) []
+def absSucc (a : Val) : List Val := orElse (runAction w.c maxDepth w.next [a]) []
 def view (i : Inst) (x : Val) : Val :=
   match i.changes with
   | none => x
   | some ch => orElse (callFn w.c ch [x]) default
 def stepsOf (i : Inst) (x : Val) : List Val :=
-  orElse (runAction w.c maxDepth i.action (x :: i.args) false) []
+  orElse (runAction w.c maxDepth i.action (x :: i.args)) []
 /-- `<a>`: a step of the instance's action that changes its view. -/
 def angleB (i : Inst) (x y : Val) : Bool :=
   memB y (w.stepsOf i x) && decide (w.view i y ≠ w.view i x)
@@ -296,16 +298,16 @@ end File
 def World.total (w : World) (F : File) : Bool :=
   let c := w.c
   let instOK (i : Inst) (x : Val) : Bool :=
-    match runAction c maxDepth i.action (x :: i.args) false with
+    match runAction c maxDepth i.action (x :: i.args) with
     | .error _ => false
     | .ok ys =>
       match i.changes with
       | none => true
       | some ch => (x :: ys).all fun y => okB (callFn c ch [y])
-  okB c.initStates && okB (runAction c maxDepth w.init [] false) &&
+  okB c.initStates && okB (runAction c maxDepth w.init []) &&
   F.st.all fun s =>
     okB (c.successors s) && okB (callFn c w.map [s]) &&
-    okB (runAction c maxDepth w.next [w.f s] false) &&
+    okB (runAction c maxDepth w.next [w.f s]) &&
     w.spec.all (fun i => instOK i (w.f s)) && w.helpers.all (fun i => instOK i s)
 
 /-- The whole check: the `LiveOracle` check of the certificate (graph, segments, `Q` bits,
@@ -359,12 +361,12 @@ theorem reach_node (w : World) (F : File) (h : w.oracle.check (F.lcert w) = true
     model's and the spec's initial states. So the specs `certify_sound` speaks of are the
     evaluator's results, never the empty list or `default` that stands for an error. -/
 theorem certify_total (w : World) (F : File) (h : certify w F = true) :
-    okB w.c.initStates = true ∧ okB (runAction w.c maxDepth w.init [] false) = true ∧
+    okB w.c.initStates = true ∧ okB (runAction w.c maxDepth w.init []) = true ∧
     ∀ s, w.Reach s →
       okB (w.c.successors s) = true ∧ okB (callFn w.c w.map [s]) = true ∧
-      okB (runAction w.c maxDepth w.next [w.f s] false) = true ∧
-      (∀ i ∈ w.spec.toList, okB (runAction w.c maxDepth i.action (w.f s :: i.args) false) = true) ∧
-      (∀ i ∈ w.helpers.toList, okB (runAction w.c maxDepth i.action (s :: i.args) false) = true) := by
+      okB (runAction w.c maxDepth w.next [w.f s]) = true ∧
+      (∀ i ∈ w.spec.toList, okB (runAction w.c maxDepth i.action (w.f s :: i.args)) = true) ∧
+      (∀ i ∈ w.helpers.toList, okB (runAction w.c maxDepth i.action (s :: i.args)) = true) := by
   simp only [certify, Bool.and_eq_true] at h
   obtain ⟨⟨-, ht⟩, hc⟩ := h
   simp only [World.total, Bool.and_eq_true, Array.all_eq_true] at ht
@@ -374,14 +376,14 @@ theorem certify_total (w : World) (F : File) (h : certify w F = true) :
   have := hst n hn
   rw [show F.st.getD n default = F.st[n] from by simp [Array.getD, hn]]
   obtain ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩ := this
-  have inst : ∀ (i : Inst) x, (match runAction w.c maxDepth i.action (x :: i.args) false with
+  have inst : ∀ (i : Inst) x, (match runAction w.c maxDepth i.action (x :: i.args) with
       | .error _ => false
       | .ok ys => match i.changes with
         | none => true
         | some ch => (x :: ys).all fun y => okB (callFn w.c ch [y])) = true →
-      okB (runAction w.c maxDepth i.action (x :: i.args) false) = true := by
+      okB (runAction w.c maxDepth i.action (x :: i.args)) = true := by
     intro i x hx
-    revert hx; cases runAction w.c maxDepth i.action (x :: i.args) false <;> simp [okB]
+    revert hx; cases runAction w.c maxDepth i.action (x :: i.args) <;> simp [okB]
   refine ⟨h1, h2, h3, fun i hi => ?_, fun i hi => ?_⟩
   · obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hi
     exact inst _ _ (h4 k (by simpa using hk))
@@ -439,18 +441,18 @@ def World.ofProgram (pj : Lean.Json) (k : Nat) : Except String World := do
 def World.totalAt (w : World) (s : Val) : Bool :=
   let c := w.c
   let instOK (i : Inst) (x : Val) : Bool :=
-    match runAction c maxDepth i.action (x :: i.args) false with
+    match runAction c maxDepth i.action (x :: i.args) with
     | .error _ => false
     | .ok ys =>
       match i.changes with
       | none => true
       | some ch => (x :: ys).all fun y => okB (callFn c ch [y])
   okB (c.successors s) && okB (callFn c w.map [s]) &&
-    okB (runAction c maxDepth w.next [w.f s] false) &&
+    okB (runAction c maxDepth w.next [w.f s]) &&
     w.spec.all (fun i => instOK i (w.f s)) && w.helpers.all (fun i => instOK i s)
 
 theorem total_eq (w : World) (F : File) : w.total F =
-    (okB w.c.initStates && okB (runAction w.c maxDepth w.init [] false) &&
+    (okB w.c.initStates && okB (runAction w.c maxDepth w.init []) &&
       (List.range F.st.size).all fun n => w.totalAt (F.st.getD n default)) := by
   simp only [World.total, World.totalAt]
   congr 1
@@ -463,7 +465,7 @@ theorem total_eq (w : World) (F : File) : w.total F =
 def certifyChunk (w : World) (F : File) (k j : Nat) : Bool :=
   let o := w.oracle
   let c := F.lcert w
-  !w.refused && okB w.c.initStates && okB (runAction w.c maxDepth w.init [] false) &&
+  !w.refused && okB w.c.initStates && okB (runAction w.c maxDepth w.init []) &&
   (List.range F.st.size).all (fun n => decide (n % k ≠ j) || w.totalAt (F.st.getD n default)) &&
   allIdx (o.checkInit c) o.inits 0 &&
   (List.range c.size).all (fun n => decide (n % k ≠ j) || o.checkNode c n) &&
@@ -537,17 +539,17 @@ theorem ok_of_okB {α : Type} {m : M α} (h : okB m = true) : ∃ a, m = .ok a :
 
 /-- What the evaluator lists, the action's program runs to, whether or not it is total. -/
 theorem run_of_mem_orElse {c : Ctx} {fuel : Nat} {a : ActionId} {args : List Val} {s : Val}
-    (h : s ∈ orElse (runAction c fuel a args false) []) :
+    (h : s ∈ orElse (runAction c fuel a args) []) :
     (actionProg c fuel a args).Run default (.ok () s) := by
-  cases hr : runAction c fuel a args false with
+  cases hr : runAction c fuel a args with
   | ok l => rw [hr] at h; exact ((runAction_ok hr).2.2 s).1 h
   | error _ => rw [hr] at h; simp [orElse] at h
 
 /-- Where the evaluator returned a value, it lists every good run of the action's program. -/
 theorem mem_orElse_of_run {c : Ctx} {fuel : Nat} {a : ActionId} {args : List Val} {s : Val}
-    (hok : okB (runAction c fuel a args false) = true)
+    (hok : okB (runAction c fuel a args) = true)
     (h : (actionProg c fuel a args).Run default (.ok () s)) :
-    s ∈ orElse (runAction c fuel a args false) [] := by
+    s ∈ orElse (runAction c fuel a args) [] := by
   obtain ⟨l, hl⟩ := ok_of_okB hok
   rw [hl]; exact ((runAction_ok hl).2.2 s).2 h
 
@@ -620,6 +622,93 @@ theorem A_iff_run (w : World) (F : File) (h : certify w F = true) (i : w.I) {s :
   exact ⟨fun ⟨h1, h2⟩ => ⟨run_of_mem_orElse h1, h2⟩,
     fun ⟨h1, h2⟩ => ⟨mem_orElse_of_run hok h1, h2⟩⟩
 
+/-! ### Fairness over `Act.Run` too -/
+
+namespace World
+
+variable (w : World)
+
+/-- A step of helper `k` over `Act.Run`: a run of its action's program that changes the
+helper's view. -/
+def HRun (k : w.K) : action Val := fun s s' =>
+  (actionProg w.c maxDepth w.helpers[k].action (s :: w.helpers[k].args)).Run default (.ok () s') ∧
+    w.view w.helpers[k] s' ≠ w.view w.helpers[k] s
+
+/-- A step of spec instance `i` over `Act.Run`. -/
+def ARun (i : w.I) : action Val := fun a b =>
+  (actionProg w.c maxDepth w.spec[i].action (a :: w.spec[i].args)).Run default (.ok () b) ∧
+    w.view w.spec[i] b ≠ w.view w.spec[i] a
+
+end World
+
+theorem wf_congr {a b : action Val} {e : exec Val} (h : ∀ t s', a (e t) s' ↔ b (e t) s') :
+    weak_fairness a e ↔ weak_fairness b e := by
+  simp only [weak_fairness, always, tla_implies, tla_enabled, state_pred, enabled, eventually,
+    action_pred, exec.drop, h]
+
+theorem sf_congr {a b : action Val} {e : exec Val} (h : ∀ t s', a (e t) s' ↔ b (e t) s') :
+    strong_fairness a e ↔ strong_fairness b e := by
+  simp only [strong_fairness, always, tla_implies, tla_enabled, state_pred, enabled, eventually,
+    action_pred, exec.drop, h]
+
+theorem fairness_congr {a b : action Val} {e : exec Val} (st : Bool)
+    (h : ∀ t s', a (e t) s' ↔ b (e t) s') : fairness st a e ↔ fairness st b e := by
+  cases st
+  · exact wf_congr h
+  · exact sf_congr h
+
+/-- On a passing check, every state of an `Act` behavior of the model is reachable. -/
+theorem reach_of_run (w : World) (F : File) (h : certify w F = true) {e : exec Val}
+    (he : w.RunBehavior e) (t : Nat) : w.Reach (e t) := by
+  obtain ⟨hi, -, hreach⟩ := certify_total w F h
+  induction t with
+  | zero => exact .init (mem_orElse_of_run hi he.1)
+  | succ t ih =>
+    rcases he.2 t with ⟨hne, hrun⟩ | heq
+    · refine .step ih ?_
+      simp only [World.succL, List.mem_filter, decide_eq_true_eq]
+      exact ⟨mem_orElse_of_run (hreach _ ih).1 hrun, hne⟩
+    · rw [← heq]; exact ih
+
+/-- Every position of a stutter expansion of `x` holds a value of `x`. -/
+theorem stutterExpands_mem {O : Type} {g : Nat → Nat} {y x : Nat → O}
+    (h : StutterExpands g y x) (n : Nat) : ∃ k, y n = x k := by
+  obtain ⟨h0, hinc, -, hmid⟩ := h
+  have : ∃ k, g k ≤ n ∧ n < g (k + 1) := by
+    induction n with
+    | zero => exact ⟨0, by rw [h0]; exact Nat.le_refl 0, by have := hinc 0; omega⟩
+    | succ n ih =>
+      obtain ⟨k, h1, h2⟩ := ih
+      by_cases h3 : n + 1 < g (k + 1)
+      · exact ⟨k, by omega, h3⟩
+      · exact ⟨k + 1, by omega, by have := hinc (k + 1); omega⟩
+  obtain ⟨k, h1, h2⟩ := this
+  rcases (hmid k n h1 h2).1 with h | h
+  · exact ⟨k, h⟩
+  · exact ⟨k + 1, h⟩
+
+/-- **Soundness of `certify`, wholly over `Act.Run`.** As `certify_sound_run`, with the
+fairness of the model and of the spec also stated over runs of their actions' programs
+(`HRun`, `ARun`). What remains a function of the evaluator is `f` and the views, which are
+expressions: deterministic, and total by definition. -/
+theorem certify_sound_act (w : World) (F : File) (h : certify w F = true)
+    (e : exec Val) (he : w.RunBehavior e) (hfair : ∀ k, fairness (w.sf k) (w.HRun k) e) :
+    ∃ ea, w.AbsBehavior ea ∧
+      (∃ g, StutterExpands g (fun n => ea n) (fun k => w.f (e k))) ∧
+      ∀ i, weak_fairness (w.ARun i) ea ∧
+        (w.spec[i].strong = true → strong_fairness (w.ARun i) ea) := by
+  have hr := reach_of_run w F h he
+  have hH : ∀ k, fairness (w.sf k) (w.H k) e := fun k =>
+    (fairness_congr _ fun t s' => H_iff_run w F h k (hr t) s').2 (hfair k)
+  obtain ⟨ea, hs, ⟨g, hx⟩, hf⟩ := certify_sound_run w F h e he hH
+  have hA : ∀ i t b, w.A i (ea t) b ↔ w.ARun i (ea t) b := fun i t b => by
+    obtain ⟨k, hk⟩ := stutterExpands_mem hx t
+    have hk' : ea t = w.f (e k) := hk
+    rw [hk']
+    exact A_iff_run w F h i (hr k) b
+  exact ⟨ea, hs, ⟨g, hx⟩, fun i => ⟨(wf_congr (hA i)).1 (hf i).1,
+    fun hst => (sf_congr (hA i)).1 ((hf i).2 hst)⟩⟩
+
 /-! ### A check of a program, for the kernel -/
 
 /-- Build refinement `k`'s World from a program and check a certificate against it. -/
@@ -628,18 +717,18 @@ def certifyIR (prog : Program) (k : Nat) (F : File) : Bool :=
   | .ok w => certify w F
   | .error _ => false
 
-/-- What a pass of `certifyIR` proves: `certify_sound_run` for the program's World. A file
+/-- What a pass of `certifyIR` proves: `certify_sound_act` for the program's World. A file
 that proves `certifyIR prog k F = true` by `decide +kernel` makes this a kernel-checked
 theorem about `prog`. -/
 theorem certifyIR_sound {prog : Program} {k : Nat} {F : File} (h : certifyIR prog k F = true) :
-    ∃ w, World.ofIR prog k = .ok w ∧ ∀ e, w.RunBehavior e → (∀ k, fairness (w.sf k) (w.H k) e) →
+    ∃ w, World.ofIR prog k = .ok w ∧ ∀ e, w.RunBehavior e → (∀ k, fairness (w.sf k) (w.HRun k) e) →
       ∃ ea, w.AbsBehavior ea ∧
         (∃ g, StutterExpands g (fun n => ea n) (fun k => w.f (e k))) ∧
-        ∀ i, weak_fairness (w.A i) ea ∧
-          (w.spec[i].strong = true → strong_fairness (w.A i) ea) := by
+        ∀ i, weak_fairness (w.ARun i) ea ∧
+          (w.spec[i].strong = true → strong_fairness (w.ARun i) ea) := by
   unfold certifyIR at h
   split at h
-  · next w hw => exact ⟨w, hw, fun e he hf => certify_sound_run w F h e he hf⟩
+  · next w hw => exact ⟨w, hw, fun e he hf => certify_sound_act w F h e he hf⟩
   · simp at h
 
 /-- Part `j` of `n` of `certify`: every check that is per node, at the nodes `≡ j (mod n)`,
@@ -648,7 +737,7 @@ For the kernel: `n` parts are `n` declarations, each with work and memory a shar
 def certifyPart (w : World) (F : File) (n j : Nat) : Bool :=
   let o := w.oracle
   let c := F.lcert w
-  !w.refused && okB w.c.initStates && okB (runAction w.c maxDepth w.init [] false) &&
+  !w.refused && okB w.c.initStates && okB (runAction w.c maxDepth w.init []) &&
   allIdx (o.checkInit c) o.inits 0 &&
   (List.range F.st.size).all (fun m => decide (m % n ≠ j) || w.totalAt (F.st.getD m default)) &&
   (List.range c.size).all (fun m => decide (m % n ≠ j) || o.checkNode c m) &&
