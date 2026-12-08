@@ -37,6 +37,7 @@ import Composed.Examples.LawfulCounter
 import Composed.SemWP
 import Composed.Examples.LawfulCounterWP
 import Composed.EffectSubst
+import Composed.EffectSubstHidden
 import Composed.EffectForced
 
 /-!
@@ -629,3 +630,20 @@ in the package fails the build through its warning.
 #print axioms Composed.Velvet.diverges_round199
 #print axioms Composed.Velvet.halts_tosses_decided
 #print axioms Composed.Velvet.wp_tosses_decided
+#print axioms Composed.EModel.hbehavior_none
+#print axioms Composed.EModel.hfair_none
+#print axioms Composed.EModel.hidden_subst
+#print axioms Composed.EModel.hidden_subst_inside
+#print axioms Composed.EModel.hidden_obs_subst_safety
+#print axioms Composed.EModel.served_enabled_iff
+#print axioms Composed.EModel.sserved_enabled_iff
+#print axioms Composed.EModel.Served.modelCan
+#print axioms Composed.EModel.hidden_served_subst
+#print axioms Composed.EModel.hidden_fair_subst
+#print axioms Composed.EModel.hidden_fair_subst_model
+#print axioms Composed.EModel.hidden_obs_subst
+#print axioms Composed.EModel.workload_of_terminates
+#print axioms Composed.EModel.hidden_fair_needs_served
+#print axioms Composed.EModel.hidden_terminates_not_enough
+#print axioms Composed.EModel.hidden_fair_not_needs_terminates
+#print axioms Composed.EModel.hidden_fair_needs_reflect

@@ -50,7 +50,8 @@ actions are the handled programs, with `I` the handler's initial states.
 Scope: a handler owns no actions, so its internal work happens inside the step that performs
 the operation. The match is lockstep (index for index), not up to stuttering. A driver with
 background steps of its own (retransmission, asynchronous `fsync`) is a model with a hidden
-action, which needs Leslie's `FairObsSim` (`Leslie/ObsFair.lean`) rather than this file.
+action; `EffectSubstHidden.lean` proves substitution for it up to stuttering, with Leslie's
+`FairObsSim` (`Leslie/ObsFair.lean`).
 -/
 
 namespace Composed
