@@ -13,8 +13,9 @@
 - Date: 2026-12-08
 - Builds on: [F0013](F0013-composed-semantics.md) (step layer `Act`), Spock RFD0001 (language
   and IR), RFD0005 (refinement), RFD0008 (trace validation)
-- Code: `formal/Composed/Composed/{Effects,EffectLift,EffectReplay}.lean`,
-  `formal/Composed/Composed/Examples/NetEffect.lean` (branch `claude/project-thread-f65t4m` of
+- Code: `formal/Composed/Composed/{Effects,EffectLift,EffectReplay}.lean`, the extensions
+  `{EffectKeyed,EffectHidden,EffectAbort}.lean` (per-key instances, hidden steps, abort lines;
+  see "Extensions"), `formal/Composed/Composed/Examples/NetEffect.lean` (branch `claude/project-thread-f65t4m` of
   joshvera/spock-composed-semantics, merged with `main` bba57cf, the loop core; Lean 4.36; no
   `sorry`; only Lean's three standard axioms)
 - References pinned: Velvet ce0dc5c (Lean 4.35), leostera/spock 03be43c
@@ -57,6 +58,9 @@ the handler's state, which is what makes a driver a handler. What is proved:
 | `checkLines_sound`, `verdict_exact`, `checkLines_complete` | EffectReplay | the executable validator over a wire log of lines (action, ops, observation) is sound; when no search gave up its answer is exact, so an empty answer is a rejection; with enough loop fuel, for listed handlers, it finds every behaviour |
 | `wStep_lStep`, `steps_reach` | EffectReplay | every accepted line is a step of the model, so accepted logs end in states the model checker explores |
 | `steps_sim`, `verdict_accepts`, `driver_accepted` | EffectReplay | **the driver theorem**: a log written by a driver whose handler simulates the model's is never rejected, and with listed handlers and enough fuel it is accepted, ending in a related state |
+| `refines_keyed`, `within_keyed`, `covers_keyed`, `hsim_keyed`, `keyed_frame`, `keyed_frame_prog`, `keyed_verdict_accepts`, `keyed_driver_accepted` | EffectKeyed | one handler instance per key (`K → τ`): contracts and simulation lift pointwise, an op or program at one key leaves the others unchanged, and the driver theorem holds per key from the unkeyed obligation |
+| `hverdict_exact`, `hcheckLines_complete`, `hsteps_reach`, `hsteps_sim`, `hverdict_accepts`, `hdriver_accepted`, `reach_iff_unlabelled` | EffectHidden | the validator with its frontier closed under hidden steps is exact when it answers and complete with enough fuel; the driver theorem holds when the model's hidden steps simulate the driver's, stutters allowed |
+| `abort_ends`, `asteps_iff`, `averdict_exact`, `runL_err_sim`, `averdict_accepts`, `adriver_accepted`, `abort_related` | EffectAbort | an abort line (an action that performed ops, then failed) is accepted from a simulating driver, and the log ends there |
 | `stuck_refines` | Effects | the limit: `Refines` is safety only; a handler with no outcomes refines everything |
 
 `NetEffect.lean` proves a token-ring invariant once against a network contract, including for a
@@ -214,7 +218,7 @@ Rules. The first and the last five are new:
   one rule: an op runs on `self.nets[k]` only, and its returned value goes back at the same key
   (`nets.update(k, net)`) before the next op on `nets[k]`; no element is read, copied or moved
   otherwise. Opacity and linearity are then per key. In Lean this is a handler state `K → τ`
-  with a lens per key; it is not built.
+  with a lens per key (`Handler.keyed`, `keyed_frame`; see "Extensions").
 
 Opacity and linearity are what the Lean world `ρ × τ` models: the workload is a program over
 `ρ` (`inWorld`) and cannot name `τ`, so the frame holds by construction (`psim_world`), not as a
@@ -332,9 +336,9 @@ driver's log is a behaviour of `h₁`, then the log is never rejected: whenever 
 model handlers and enough fuel, the validator does list one (`driver_accepted`); `verdict` itself
 can still be `none` when another branch of a line never stops. In a world, `hsim_world` and
 `psim_world` supply the hypotheses from `HSim R` on the handlers alone, so a driver's whole
-obligation is to simulate the model handler (`bag_driver`). Not modelled yet: hidden steps,
-lines whose action the implementation initiated, and actions aborted after an op (the log ends
-there; resuming would need an abort line).
+obligation is to simulate the model handler (`bag_driver`). Hidden steps and actions aborted
+after an op are modelled in "Extensions" below. Not modelled yet: lines whose action the
+implementation initiated.
 
 Where a log ends. Between lines the implementation's state must not change. An action whose
 first op is not enabled, or fails before changing anything, writes no line and leaves the
@@ -342,11 +346,105 @@ implementation as it was: the action did not happen, and the log goes on (`faile
 and `log_continues` in `NetEffect.lean`). The log ends when an action that has already performed
 an op does not complete, or when an op fails and may have changed the implementation: its line
 is not written and no line follows (`stranded`: a logged send, then a failed receive). The
-driver theorem covers the lines before that, which is what `Steps` states.
+driver theorem covers the lines before that, which is what `Steps` states. With the proposed
+abort line ("Extensions") the failed action is written too, and the theorem covers it
+(`averdict_accepts`); the log still ends there (`abort_ends`).
 
 The Lean `Net` has one unaddressed network (`recv` and `pending` take no node), where the
 surface example addresses nodes; an address is one more argument of the op and changes nothing
 above.
+
+## Extensions: instances, hidden steps, abort lines
+
+Three extensions of the proofs above. Each is proved in Lean (no `sorry`, the three standard
+axioms) and instantiated in `NetEffect.lean`. None changes a definition of the base layer; the
+only surface change is the abort line, which is a proposal.
+
+**Per-key instances** (`EffectKeyed.lean`). `Lens.key τ k` is the lawful lens from `K → τ` to
+the instance at `k` (`K` with decidable equality). `Keyed K E β := K × E β` puts a key on every
+op, and `Handler.keyed h` runs `(k, c)` as `h c` zoomed to `k`. This is the instance rule as a
+construction: the op runs on the instance at `k` and its value goes back at the same key.
+
+- Contracts lift pointwise: `refines_keyed` (with `OpSpec.keyed`), `within_keyed`,
+  `covers_keyed`. Simulation lifts through "related at every key": `hsim_keyed`.
+- Frame: `keyed_frame` (an op at `k`, however it ends, leaves every `j ≠ k` unchanged) and
+  `keyed_frame_prog` (a workload whose ops all name keys in `P` leaves every key outside `P`
+  unchanged on every logged run, good or failed). `runL_keeps` is the general lemma: a predicate
+  kept by every step-layer part and every op is kept by every logged run.
+- Driver theorem: `keyed_verdict_accepts`, `keyed_driver_accepted`. The obligation is the
+  unkeyed driver's, `HSim R h₁ h₂` on one instance; `hsim_keyed` and `hsim_world` do the rest.
+  `Matcher.keyed` writes the key with each wire entry (the `on` of the line format).
+- `NetEffect.lean`: one `Net` per node (`Keyed Nat Net`), `keyed_bag_driver` and
+  `keyed_bag_driver_accepted` from `bag_driver`'s obligation, `kdeliver_frame`, and a replayed
+  keyed log.
+
+Not proved: that a program on one key runs exactly as the unkeyed program on that instance (a
+projection theorem), and instances with different handlers or relations per key.
+
+**Hidden steps** (`EffectHidden.lean`). `HSteps H r` is a behaviour of lines with any number of
+steps of a hidden relation `H` before each line and after the last; a line never stutters. This
+is Typed TLA's trace calculus (`TypedTLA.stepAllowed` in `formal/TypedTLA/TypedTLA/Trace.lean`:
+an unlabelled observation allows a step or a stutter, a labelled one a real step), and
+`reach_iff_unlabelled` proves the hidden closure of a frontier is Typed TLA's frontier after some
+number of unlabelled, unconstrained observations.
+
+- A `Hidden σ` packages the relation with a fuelled successor function and a gave-up flag;
+  `Hidden.ofActs h hacts labs` builds one from a list of hidden actions with `Act.eval` (their
+  ops are not logged). `Hidden.close n k` lists the states within `k` hidden steps
+  (`close_sound`); `Hidden.closed` checks that the list is saturated and no search gave up, and
+  then the closure is exact (`close_exact`). The check needs decidable equality on states.
+- `hverdict` closes the frontier before each line and after the last, and reuses `checkLines`
+  per line. It answers `none` when a closure is not closed or a line search gave up, and is
+  otherwise exact (`hverdict_exact`); `hcheckLines_sound` and `hcheckLines_complete` are the two
+  halves with any fuel and with enough fuel. `hsteps_reach`: accepted logs end in states
+  reachable by actions and hidden steps.
+- Driver theorem: `hsteps_sim`, `hverdict_accepts`, `hdriver_accepted`. The extra condition is
+  `HiddenSim R H₁ H₂`: each hidden step of the driver is matched by zero or more hidden steps of
+  the model from related states (zero is a stutter: the step keeps `R`). The driver's `H₁` is
+  any relation. `hiddenSim_ofActs` discharges the condition for hidden actions that simulate
+  (`PSim`) under `HSim`.
+- `NetEffect.lean`: with `deliver` hidden, a log of two passes is accepted through the closure
+  and rejected without it (`hidden_log`); `bag_driver_hidden`.
+
+Not proved: frontier deduplication (the closure can repeat states), and hidden steps combined
+with abort lines.
+
+**Abort lines** (`EffectAbort.lean`). Proposed wire form, a surface change to the line format:
+
+```json
+{"action": "deliver", "args": [...], "ops": [{"on": "net", "op": "recv", "args": [...], "res": ...}], "abort": true}
+```
+
+`ops` holds the ops that returned before the failure, in order; there is no `state`, and the
+failing op is not an entry (a failure is not an event). The driver writes it when an action that
+has started ends in `DriverError` (either case) or in a failure of the workload; it is the last
+line of the log.
+
+- Meaning: `Aborts e₀ h M acts s lab ops`. Some run of the action under `Handler.orFail e₀ h`
+  (the model's handler, each op of which may also fail in the harness before doing anything)
+  performs exactly `ops` and ends in a failure. So the failure is the model's, or a harness
+  failure at the next op; `NotEnabled` after an op is the same case (`recv2_abort`: the run
+  `no_line` has no line for). Nothing is claimed about the state after.
+- The log ends: `AStep` reads lines and abort lines over `Option σ` (`none`: state unknown), and
+  `abort_ends` proves no entry is accepted after an abort line. `asteps_iff`: a log ending in
+  one is its lines, then `Aborts`.
+- Validator: `abortFound` replays the action under `orFail` and looks for a failed outcome that
+  consumed the ops; `averdict` is `verdict` on the lines, then that check, and is exact when it
+  answers (`averdict_exact`).
+- Driver theorem: `runL_err_sim`, `aborts_sim`, `averdict_accepts`, `adriver_accepted`. The
+  obligation is unchanged, `HSim` on good outcomes: the driver's failed op needs no counterpart,
+  because the model's run is cut at that op.
+- Resumption is not in the format. `abort_related` states the condition under which it would
+  keep the driver theorem: every failed op of the driver leaves its state related to the model's
+  state before the op. The model's state is then one in the middle of an action, which the model
+  checker does not explore, so `steps_reach` would fail for the lines after.
+- `NetEffect.lean`: `stranded` (the run) now has `stranded_abort` (its abort line is accepted)
+  and `bag_driver_aborted` (any simulating network driver).
+
+An abort line with no ops is accepted wherever the action's first op is reachable, since the
+harness may fail any op; a driver that changed nothing may instead write no line and go on
+(`log_continues`). `orFail` needs a failure value `e₀ : ε`, so the construction does not apply
+to `ε = Empty`.
 
 ## Which effects
 
@@ -378,10 +476,10 @@ until `TypedTLA/Probability.lean` moves onto the step layer.
 ## Next steps
 
 1. Lean (done: the effect layer on the loop core, separated workload and handler states, the
-   driver theorem, sums, errors as results, lines with observations, an exact verdict). Next:
-   per-key handler instances (`K → τ`), frontier
-   deduplication (the validator's frontier can repeat states), a verdict that names the first
-   failing line, and hidden steps.
+   driver theorem, sums, errors as results, lines with observations, an exact verdict, per-key
+   instances, hidden steps, abort lines). Next: frontier deduplication (the validator's frontier
+   and hidden closure can repeat states), a verdict that names the first failing line, a
+   projection theorem for keyed programs, and hidden steps before an abort line.
 2. Velvet: relate `Prog.wlp` to `FreerMonad.wp` through a semantic monad, pinned to Velvet's Lean
    version (the analogue of `NonDetT.wp_toFreer`).
 3. Front end: `interface` and model binding; audit the `Step::Bind` passes; rewrite the token

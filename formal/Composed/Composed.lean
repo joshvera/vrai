@@ -11,6 +11,9 @@ import Composed.Examples.Net
 import Composed.Effects
 import Composed.EffectLift
 import Composed.EffectReplay
+import Composed.EffectKeyed
+import Composed.EffectHidden
+import Composed.EffectAbort
 import Composed.Examples.NetEffect
 import Composed.Examples.LeslieSim
 
@@ -151,6 +154,48 @@ in the package fails the build through its warning.
 #print axioms Composed.Examples.NetEffect.countFifo_hsim
 #print axioms Composed.Examples.NetEffect.no_line
 #print axioms Composed.Examples.NetEffect.log_continues
+#print axioms Composed.Handler.refines_keyed
+#print axioms Composed.Handler.within_keyed
+#print axioms Composed.Handler.covers_keyed
+#print axioms Composed.Handler.keyed_frame
+#print axioms Composed.Prog.hsim_keyed
+#print axioms Composed.Prog.runL_keeps
+#print axioms Composed.Prog.keyed_frame_prog
+#print axioms Composed.Prog.keyed_verdict_accepts
+#print axioms Composed.Prog.keyed_driver_accepted
+#print axioms Composed.Prog.hsteps_none
+#print axioms Composed.Prog.reach_iff_unlabelled
+#print axioms Composed.Prog.hsteps_reach
+#print axioms Composed.Prog.hiddenSim_ofActs
+#print axioms Composed.Prog.Hidden.complete_ofActs
+#print axioms Composed.Prog.Hidden.close_sound
+#print axioms Composed.Prog.Hidden.close_exact
+#print axioms Composed.Prog.hcheckLines_sound
+#print axioms Composed.Prog.hcheckLines_complete
+#print axioms Composed.Prog.hcheckLines_exact
+#print axioms Composed.Prog.hverdict_exact
+#print axioms Composed.Prog.hsteps_sim
+#print axioms Composed.Prog.hverdict_accepts
+#print axioms Composed.Prog.hdriver_accepted
+#print axioms Composed.Prog.runL_err_sim
+#print axioms Composed.Prog.abort_related
+#print axioms Composed.Prog.abort_ends
+#print axioms Composed.Prog.asteps_lines
+#print axioms Composed.Prog.asteps_iff
+#print axioms Composed.Prog.abortFound_exact
+#print axioms Composed.Prog.abortFound_complete
+#print axioms Composed.Prog.averdict_exact
+#print axioms Composed.Prog.aborts_sim
+#print axioms Composed.Prog.averdict_accepts
+#print axioms Composed.Prog.adriver_accepted
+#print axioms Composed.Examples.NetEffect.stranded_abort
+#print axioms Composed.Examples.NetEffect.recv2_abort
+#print axioms Composed.Examples.NetEffect.bag_driver_aborted
+#print axioms Composed.Examples.NetEffect.hidden_log
+#print axioms Composed.Examples.NetEffect.bag_driver_hidden
+#print axioms Composed.Examples.NetEffect.keyed_bag_driver
+#print axioms Composed.Examples.NetEffect.keyed_bag_driver_accepted
+#print axioms Composed.Examples.NetEffect.kdeliver_frame
 #print axioms Composed.spec_iff_safety_stutter
 #print axioms Composed.spec_iff_safety
 #print axioms Composed.wf_iff_leslie
