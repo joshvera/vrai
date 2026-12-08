@@ -473,8 +473,11 @@ def trArms (L : Layout) : Nat → Fr → Var → List (Pattern × Step) →
     StateT (List FnReq) TM (List ITm)
   | _, _, _, [] => pure []
   | n, F, m, (p, b) :: arms => do
-    let sh := (patBinds p).foldl (fun sh l => sh.set l .data) F.sh
-    let t ← trStep L n { F with sh } b
+    -- An alternative of an or-pattern that does not match binds nothing, so a local a pattern
+    -- binds keeps the shape it has only if that shape is data (`Discipline.Faithful`).
+    if !(patBinds p).all (fun l => F.sh.get l == .data) then
+      throw "a pattern that binds a local that holds a handler"
+    let t ← trStep L n F b
     return (.act F.fr .second [m] t) :: (← trArms L n F m arms)
 end
 
