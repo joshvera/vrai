@@ -29,7 +29,7 @@
   `{EffectKeyed,EffectHidden,EffectAbort}.lean` (per-key instances, hidden steps, abort lines;
   see "Extensions"), `formal/Composed/Composed/Examples/NetEffect.lean` (branch
   `claude/project-thread-r5bcni` of joshvera/spock-composed-semantics, on `main` d5f4622; rev 11
-  is commit 730c4fd, rev 12 is commit 489511b, and rev 13 is this change on top of 489511b;
+  is commit 730c4fd, rev 12 is commit 489511b, and rev 13 is commit c10efb8, and rev 13.1 (doc fixes from the rev 13 review) is this change on top of c10efb8;
   Lean 4.36; no `sorry`; only Lean's three standard axioms)
 - References pinned: Velvet ce0dc5c (Lean 4.35), leostera/spock 03be43c
 
@@ -544,7 +544,7 @@ error.
 
 | `abort` | The harness writes it when | `ops`, `at` | Verdict |
 |---|---|---|---|
-| `harness` | an op failed with a `DriverError` that is not `NotEnabled`, or the runner was cancelled when about to perform it: after an op that returned, or at the first op if the implementation may have changed | any `ops`; `at` is the op | accepted if the model can perform `ops` and arrive at `at`. With at least one op it also reports a model error if the model fails with `ops` or blocks at `at`. Else rejected |
+| `harness` | an op failed with a `DriverError` that is not `NotEnabled`, or the runner was cancelled when about to perform it: after an op that returned, or at the first op if the implementation may have changed | any `ops`; `at` is the op | accepted if the model can perform `ops` and arrive at `at`. With at least one op it also reports a model error if the model fails with `ops` or blocks at `at`. Otherwise a model error if the model fails with `ops` or blocks at `at` (`harness_at_not_accepted_is_fault`); else rejected |
 | `harness` | the harness failed after the last op and before the line was written | at least one op; no `at` | accepted if the model can perform `ops` and end well; else a model error if the model fails with `ops`; else rejected |
 | `not_enabled` | an op after the first returned `NotEnabled` | at least one op; `at` is the op | never accepted; a model error if the model blocks at `at` after `ops` (the commit rule), which is the case for every driver that meets `NESim` below; else rejected, an error of the driver |
 | `workload` | the generated runner's step-layer code failed | any `ops`; no `at` | never accepted; a model error if the model fails with `ops`; else rejected |
@@ -576,6 +576,7 @@ have no line, that gives:
 | first op returned `NotEnabled` (implementation unchanged) | none | the runner puts the workload's state back; the log goes on |
 | first op failed in the harness and changed nothing | none | the same |
 | first op failed in the harness and may have changed the implementation | `harness`, empty `ops`, `at` | the log ends |
+| the runner was cancelled when about to perform the first op | `harness`, empty `ops`, `at` (`acheck_cancel`) | the log ends |
 | a later op failed in the harness, or the runner was cancelled when about to perform it | `harness`, `ops`, `at` | the log ends |
 | a later op returned `NotEnabled` | `not_enabled`, `ops`, `at` | the log ends |
 | the action ran to its end after at least one op; the harness failed before writing the line | `harness`, `ops`, no `at` | the log ends |
@@ -666,7 +667,10 @@ What is proved:
     says the model's action is blocked at its first op: nothing happened and no line is
     written.
   - `acheck_conforming`, under `HSim` and `NESim`: whatever failed, the entry with the reason
-    `failReason` derives from the site and the error is **never rejected**. So a rejection at
+    `failReason` derives from the site and the error is **never rejected**, except for a
+    `NotEnabled` on the first op (hypothesis `h0`), which by the rev 9 rule writes no entry; a
+    driver that writes `not_enabled` with no ops there is rejected, while `harness` with empty
+    `ops` and `at` would be accepted. So a rejection at
     an abort line is a finding that the driver does not meet `HSim` or `NESim`.
   - Each has a form `_in` with hidden steps inside the driver's actions, the aborted one
     included (`acheck_harness_in`, `acheck_cancel_in`, `acheck_at_end_in`, `acheck_fault_in`,
@@ -714,7 +718,19 @@ failed first op "changed nothing". Not proved:
 - a condition on the driver alone from which `NESim` with hidden steps follows (it is stated
   between the handlers with their gaps, and must be proved for each driver);
 - `rollback_related_hid` for hidden steps that write the workload's state, and for a gap on
-  the whole world instead of the handler's state.
+  the whole world instead of the handler's state; rollback with at most `k` hidden steps per
+  gap (`ReachK`; `rollback_related_hid` needs a reflexive, transitive gap);
+- fuel forms of `acheck_at_end` and `acheck_cancel(_in)`;
+- `NESim` instances with hidden steps: only the negative example (`wiPoll_not_nesim_hid`) is in
+  `NetEffect.lean`, the `_in` forms of the abort theorems are not instantiated, no example
+  driver mixes `NotEnabled` and harness errors (all have `ε := Unit`), and `NESim` has no keyed
+  or world lift (`nesim_keyed`, a lift under `Handler.hid`).
+
+With at most `k` hidden steps per gap (`Hidden.closerK`), a model error is relative to `k`:
+the same `harness` line can report a model that blocks at `at` for one `k` and not for a
+larger one, and a `not_enabled` line can move from model error to driver error. A model error
+reported under `closerK` is a finding about the bounded model, to be confirmed with a larger
+`k` or the unbounded closure.
 
 ## Which effects
 
