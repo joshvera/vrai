@@ -1,4 +1,5 @@
 import Cert.Spock
+import Cert.Bin
 
 /-!
 `spockcert FILE...`: checks certificates that `spock check --certificate` wrote (F0014).
@@ -34,18 +35,38 @@ structure Loaded where
   w : World
   F : File
   total : Bool
+  /-- The embedded program, and the certificate's fields but nodes and edges. -/
+  pj : Json
+  cj : Json
 
-def load (path : String) : IO Loaded := do
-  let doc ← readJson path
+/-- A certificate file in either format: the program, the certificate's other fields, the
+    nodes and the edges. A binary file (`Cert.Bin`) starts with `SPOCKCRT`; any other is JSON. -/
+def readDoc (path : String) : IO (Json × Json × Array Val × Array (Array Nat)) := do
+  let bytes ← IO.FS.readBinFile path
+  if Bin.isBinary bytes then
+    let d ← match Bin.read bytes with
+      | .ok d => pure d
+      | .error e => throw (IO.userError s!"{path}: {e}")
+    return (← liftD "program" (field d.head "program"), d.head, d.nodes, d.edges)
+  let doc ← match String.fromUTF8? bytes with
+    | some t => match Json.parse t with
+      | .ok j => pure j
+      | .error e => throw (IO.userError s!"{path}: {e}")
+    | none => throw (IO.userError s!"{path}: neither a binary certificate nor UTF-8 JSON")
   let pj ← liftD "program" (field doc "program")
   let cj ← liftD "certificate" (field doc "certificate")
+  let nodes ← liftD "nodes" (do arr (← field cj "nodes"))
+  let st ← nodes.toArray.mapM fun n => liftD "state" (decodeVal n)
+  let ejs ← liftD "edges" (do arr (← field cj "edges"))
+  let edges ← ejs.toArray.mapM fun e => liftD "edges" (do (← nats e).toArray |> pure)
+  return (pj, cj, st, edges)
+
+def load (path : String) : IO Loaded := do
+  let (pj, cj, st, ejs) ← readDoc path
   let version ← liftD "version" (do nat (← field cj "version"))
   unless version == 3 do throw (IO.userError s!"certificate version {version}; this checker reads version 3")
   let k ← liftD "refinement" (do nat (← field cj "refinement"))
   let w ← liftD "world" (World.ofProgram pj k)
-  -- The certificate's nodes.
-  let nodes ← liftD "nodes" (do arr (← field cj "nodes"))
-  let st ← nodes.toArray.mapM fun n => liftD "state" (decodeVal n)
   -- Version 3: each node's representative is its image under `f`, and each edge's segment
   -- the two images; the checker computes them, and `check` tests them like any other.
   let rep := st.map w.f
@@ -74,15 +95,11 @@ def load (path : String) : IO Loaded := do
   let levels := pick.map fun p => (p.map (·.2.2.2)).getD #[]
   let depth ← liftD "depth" (do nat (← field cj "depth"))
   -- Edges: for each node, the oracle's successors in its order, matched by target state.
-  let ejs := (← liftD "edges" (do arr (← field cj "edges"))).toArray
   let mut tgt := #[]
   let mut seg := #[]
   let mut wit := #[]
   for n in [0:size] do
-    let es ← liftD "edges" (do arr (ejs.getD n Json.null))
-    let mut edges : Array Nat := #[]
-    for e in es do
-      edges := edges.push (← liftD "to" (nat e))
+    let edges := ejs.getD n #[]
     let succs := w.succL (st.getD n default)
     let row := succs.toArray.map fun s' => edges.find? fun to => st.getD to default == s'
     let targets := row.map fun r => r.getD size
@@ -90,7 +107,7 @@ def load (path : String) : IO Loaded := do
     seg := seg.push (targets.map fun t => [rep.getD n default, rep.getD t default])
     wit := wit.push (targets.map fun _ => w.spec.map fun _ => 0)
   let F : File := { st, rep, ini, tgt, seg, wit, q, levels, depth }
-  return { w, F, total := true }
+  return { w, F, total := true, pj, cj }
 
 /-- `spockcert [--chunk j/k] [--ir IR.json] FILE...`. A certificate passes when `spockcert` passes
     it without `--chunk`, or with each of `--chunk 0/k` … `--chunk (k-1)/k` (`certifyChunk_all`). With `--ir`, each file's embedded program must equal
@@ -113,18 +130,17 @@ def main (args : List String) : IO UInt32 := do
   for path in files do
     let t0 ← IO.monoMsNow
     try
-      let doc ← readJson path
-      let pj ← liftD "program" (field doc "program")
+      let l ← load path
+      let pj := l.pj
       let bound := match ir with
         | some j => j == pj
         | none => true
       let name := match (do
           let r ← at_ (← arr (← field (← field pj "model") "refinements"))
-            (← nat (← field (← field doc "certificate") "refinement"))
+            (← nat (← field l.cj "refinement"))
           str (← field r "name")) with
         | .ok n => n
         | .error _ => "?"
-      let l ← load path
       let t1 ← IO.monoMsNow
       -- One chunk of `k` (`certifyChunk_all`: all `k` chunks pass exactly when `certify` does).
       let ok := (match chunk with

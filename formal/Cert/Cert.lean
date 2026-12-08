@@ -11,6 +11,7 @@ import Cert.LiveComplete
 import Cert.Spock
 import Cert.Backward
 import Cert.Complete
+import Cert.Bin
 
 /-! CI checks the axioms of these theorems: only `propext`, `Classical.choice`, `Quot.sound`. -/
 #print axioms LeslieSim.CertOracle.refines_live
