@@ -11,7 +11,7 @@
 use std::{io::Write, sync::Mutex};
 
 use serde::{Serialize, Serializer, ser::SerializeSeq};
-use spock_ir::{Value, value_bytes};
+use spock_ir::{Value, value_bytes::Table};
 
 /// What [`crate::certify`] is asked for, and where it leaves the result.
 pub struct Request {
@@ -119,44 +119,43 @@ pub(crate) fn build(raw: Raw) -> Result<Certificate, String> {
         fairness,
         helpers,
         depth: depth.unwrap_or(0),
-        nodes: raw.states,
+        nodes: {
+            let mut nodes = raw.states;
+            nodes.table.freeze();
+            nodes
+        },
     })
 }
 
-/// The states, each [`value_bytes`]-encoded, one after another: a few hundred bytes a state
-/// where a decoded [`Value`] tree takes kilobytes. Serialized as the list of values.
+/// The states, as entries of one [`Table`]: a sub-value many states share (a node's whole
+/// record, a message) is stored once. Serialized as the list of values.
 #[derive(Debug, Clone, Default)]
 pub struct Nodes {
-    /// Node `i` is `bytes[offsets[i]..offsets[i + 1]]`.
-    offsets: Vec<u64>,
-    bytes: Vec<u8>,
+    table: Table,
+    /// Node `i` is entry `ids[i]`.
+    ids: Vec<u32>,
 }
 
 impl Nodes {
     pub fn new() -> Self {
-        Nodes { offsets: vec![0], bytes: Vec::new() }
+        Self::default()
     }
 
+    /// Adds a state; a state is a struct, so a table entry.
     pub fn push(&mut self, v: &Value) {
-        value_bytes::encode(v, &mut self.bytes);
-        self.offsets.push(self.bytes.len() as u64);
+        self.ids.push(self.table.intern(v));
     }
 
     pub fn len(&self) -> usize {
-        self.offsets.len().saturating_sub(1)
+        self.ids.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
-    /// Node `i`'s encoding.
-    pub fn bytes(&self, i: usize) -> &[u8] {
-        &self.bytes[self.offsets[i] as usize..self.offsets[i + 1] as usize]
+        self.ids.is_empty()
     }
 
     pub fn get(&self, i: usize) -> Value {
-        value_bytes::decode(self.bytes(i)).expect("nodes this module encoded").0
+        self.table.get(self.ids[i])
     }
 }
 
@@ -244,8 +243,9 @@ impl Certificate {
     /// ```text
     /// "SPOCKCRT"  u32 version  u32 0
     /// u64 h  header: h bytes of JSON (`extra`'s fields, then everything but nodes and edges)
-    /// u64 n  u64 node_end[n]  node bytes   node i = bytes[node_end[i-1]..node_end[i]], value_bytes
-    /// u64 edge_end[n]  u64 m  u32 target[m]   node i's successors = target[edge_end[i-1]..edge_end[i]]
+    /// u64 t  u64 entry_end[t]  entry bytes   a value_bytes::Table: entry i = bytes[end[i-1]..end[i]]
+    /// u64 n  u32 node[n]                     node i is entry node[i]
+    /// u64 edge_end[n]  u64 m  u32 target[m]  node i's successors = target[edge_end[i-1]..edge_end[i]]
     /// ```
     pub fn write_binary(&self, extra: &impl Serialize, w: &mut impl Write) -> std::io::Result<()> {
         let header = Header {
@@ -269,9 +269,14 @@ impl Certificate {
         w.write_all(&0u32.to_le_bytes())?;
         u64s(w, &[header.len() as u64])?;
         w.write_all(&header)?;
+        let table = &self.nodes.table;
+        u64s(w, &[table.len() as u64])?;
+        u64s(w, table.ends())?;
+        w.write_all(table.bytes())?;
         u64s(w, &[self.nodes.len() as u64])?;
-        u64s(w, &self.nodes.offsets[1..])?;
-        w.write_all(&self.nodes.bytes)?;
+        for id in &self.nodes.ids {
+            w.write_all(&id.to_le_bytes())?;
+        }
         u64s(w, &self.edges.offsets[1..])?;
         u64s(w, &[self.edges.targets.len() as u64])?;
         for t in &self.edges.targets {
@@ -502,7 +507,8 @@ mod tests {
     /// arithmetic; `formal/Cert` reads the same layout).
     #[test]
     fn the_binary_layout_reads_back() {
-        let values = [Value::Int(-3), Value::Seq(vec![Value::Bool(true)]), Value::Int(9)];
+        let s = |x: i64| Value::Struct(spock_ir::TypeId(0), vec![Value::Int(x), Value::Seq(vec![Value::Bool(true)])]);
+        let values = [s(-3), s(4), s(-3)];
         let raw = Raw {
             refinement: 1,
             states: values.iter().cloned().collect(),
@@ -522,16 +528,19 @@ mod tests {
         assert_eq!((header["spec"].as_str(), header["refinement"].as_u64()), (Some("s"), Some(1)));
         assert_eq!(header["init"], serde_json::json!([0]));
         let mut p = 24 + h;
+        let t = u64_at(p);
+        p += 8;
+        let ends: Vec<usize> = (0..t).map(|i| u64_at(p + 8 * i)).collect();
+        p += 8 * t + ends.last().copied().unwrap_or(0);
         let n = u64_at(p);
         p += 8;
-        let ends: Vec<usize> = (0..n).map(|i| u64_at(p + 8 * i)).collect();
-        p += 8 * n;
-        let mut start = 0;
-        for (i, &end) in ends.iter().enumerate() {
-            assert_eq!(value_bytes::decode(&out[p + start..p + end]).unwrap().0, values[i]);
-            start = end;
+        let u32_at = |p: usize| u32::from_le_bytes(out[p..p + 4].try_into().unwrap());
+        let ids: Vec<u32> = (0..n).map(|i| u32_at(p + 4 * i)).collect();
+        p += 4 * n;
+        for (i, id) in ids.iter().enumerate() {
+            assert_eq!(cert.nodes.table.get(*id), values[i]);
         }
-        p += start;
+        assert_eq!(t, cert.nodes.table.len());
         let edge_ends: Vec<usize> = (0..n).map(|i| u64_at(p + 8 * i)).collect();
         p += 8 * n;
         let m = u64_at(p);

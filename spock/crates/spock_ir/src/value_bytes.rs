@@ -12,8 +12,11 @@
 //! | 6, 7, 8 | `Tuple`, `Set`, `Seq` | count, elements |
 //! | 9 | `Map` | count, then key and value of each entry |
 //! | 10 | `BitVec` | byte length, the value as JSON |
+//! | 11 | a [`Table`] entry | its index |
 //!
 //! The tags are a stored format: `tags_are_stable` pins them.
+
+use std::collections::HashMap;
 
 use crate::{TypeId, Value};
 
@@ -28,6 +31,7 @@ const SET: u8 = 7;
 const SEQ: u8 = 8;
 const MAP: u8 = 9;
 const BITVEC: u8 = 10;
+const REF: u8 = 11;
 
 /// Appends `v`'s encoding to `out`.
 pub fn encode(v: &Value, out: &mut Vec<u8>) {
@@ -100,7 +104,7 @@ pub fn uvarint(mut n: u64, out: &mut Vec<u8>) {
 
 /// Decodes one value from the front of `bytes`, and how many bytes it took.
 pub fn decode(bytes: &[u8]) -> Result<(Value, usize), String> {
-    let mut r = Reader { bytes, at: 0 };
+    let mut r = Reader { bytes, at: 0, table: None };
     let v = r.value()?;
     Ok((v, r.at))
 }
@@ -108,6 +112,8 @@ pub fn decode(bytes: &[u8]) -> Result<(Value, usize), String> {
 struct Reader<'b> {
     bytes: &'b [u8],
     at: usize,
+    /// Where tag 11 looks its entries up; without one, tag 11 is an error.
+    table: Option<&'b Table>,
 }
 
 impl Reader<'_> {
@@ -176,9 +182,137 @@ impl Reader<'_> {
                 self.at = end;
                 Value::BitVec(b)
             }
+            REF => {
+                let id = self.u32()?;
+                let table = self.table.ok_or("a table entry outside a table")?;
+                if id as usize >= table.len() {
+                    return Err(format!("table entry {id} is not there"));
+                }
+                table.get(id)
+            }
             tag => return Err(format!("unknown value tag {tag}")),
         })
     }
+}
+
+/// Values stored once each, so states that share a sub-value share its bytes (hash-consing).
+/// An entry is a value's encoding in which every compound child (a struct, constructor,
+/// tuple, set, sequence or map) is tag 11 and the index of an earlier entry; `Bool`, `Int`,
+/// `Atom` and `BitVec` children stay inline. A reader decodes the entries in order, each
+/// child already decoded.
+#[derive(Debug, Clone, Default)]
+pub struct Table {
+    /// Entry `i` is `bytes[ends[i - 1]..ends[i]]` (`0` before the first).
+    ends: Vec<u64>,
+    bytes: Vec<u8>,
+    index: HashMap<Box<[u8]>, u32>,
+}
+
+impl Table {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn len(&self) -> usize {
+        self.ends.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.ends.is_empty()
+    }
+
+    /// Each entry's end, in bytes.
+    pub fn ends(&self) -> &[u64] {
+        &self.ends
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    fn entry(&self, id: u32) -> &[u8] {
+        let i = id as usize;
+        let start = if i == 0 { 0 } else { self.ends[i - 1] as usize };
+        &self.bytes[start..self.ends[i] as usize]
+    }
+
+    /// `v`'s entry, added with its compound parts if it is new.
+    pub fn intern(&mut self, v: &Value) -> u32 {
+        let mut entry = Vec::new();
+        let child = |t: &mut Self, x: &Value, out: &mut Vec<u8>| {
+            if compound(x) {
+                out.push(REF);
+                uvarint(u64::from(t.intern(x)), out);
+            } else {
+                encode(x, out);
+            }
+        };
+        let children = |t: &mut Self, xs: &[Value], out: &mut Vec<u8>| {
+            uvarint(xs.len() as u64, out);
+            for x in xs {
+                child(t, x, out);
+            }
+        };
+        match v {
+            Value::Struct(ty, xs) => {
+                entry.push(STRUCT);
+                uvarint(u64::from(ty.0), &mut entry);
+                children(self, xs, &mut entry);
+            }
+            Value::Ctor(ty, i, xs) => {
+                entry.push(CTOR);
+                uvarint(u64::from(ty.0), &mut entry);
+                uvarint(u64::from(*i), &mut entry);
+                children(self, xs, &mut entry);
+            }
+            Value::Tuple(xs) => {
+                entry.push(TUPLE);
+                children(self, xs, &mut entry);
+            }
+            Value::Set(xs) => {
+                entry.push(SET);
+                children(self, xs, &mut entry);
+            }
+            Value::Seq(xs) => {
+                entry.push(SEQ);
+                children(self, xs, &mut entry);
+            }
+            Value::Map(kvs) => {
+                entry.push(MAP);
+                uvarint(kvs.len() as u64, &mut entry);
+                for (k, x) in kvs {
+                    child(self, k, &mut entry);
+                    child(self, x, &mut entry);
+                }
+            }
+            // A scalar on its own (a state that is one): stored as it is.
+            _ => encode(v, &mut entry),
+        }
+        if let Some(&id) = self.index.get(entry.as_slice()) {
+            return id;
+        }
+        let id = self.ends.len() as u32;
+        self.bytes.extend_from_slice(&entry);
+        self.ends.push(self.bytes.len() as u64);
+        self.index.insert(entry.into_boxed_slice(), id);
+        id
+    }
+
+    /// Entry `id`, decoded.
+    pub fn get(&self, id: u32) -> Value {
+        let mut r = Reader { bytes: self.entry(id), at: 0, table: Some(self) };
+        r.value().expect("entries this table encoded")
+    }
+
+    /// Drops the lookup index: no more entries are added.
+    pub fn freeze(&mut self) {
+        self.index = HashMap::new();
+    }
+}
+
+/// Whether `v` is stored as a [`Table`] entry rather than inline.
+pub fn compound(v: &Value) -> bool {
+    !matches!(v, Value::Bool(_) | Value::Int(_) | Value::Atom(..) | Value::BitVec(_))
 }
 
 #[cfg(test)]
@@ -235,5 +369,22 @@ mod tests {
             assert!(decode(&out[..n]).is_err(), "{n}");
         }
         assert!(decode(&[4, 0, 200, 1]).is_err());
+    }
+
+    #[test]
+    fn a_table_stores_shared_parts_once() {
+        let mut t = Table::new();
+        let a = t.intern(&sample());
+        let size = t.bytes().len();
+        let entries = t.len();
+        assert_eq!(t.intern(&sample()), a);
+        assert_eq!((t.bytes().len(), t.len()), (size, entries));
+        assert_eq!(t.get(a), sample());
+        let pair = Value::Tuple(vec![sample(), sample()]);
+        let b = t.intern(&pair);
+        assert_eq!(t.len(), entries + 1);
+        assert_eq!(t.get(b), pair);
+        // Entry b: a tuple of two references to entry a.
+        assert_eq!(&t.bytes()[size..], [6, 2, 11, a as u8, 11, a as u8]);
     }
 }
