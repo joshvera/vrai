@@ -181,6 +181,24 @@ Velvet and Veil programs are not: `pickCont` becomes `pickOrFail p` or `pick (.p
 - A pick with infinitely many witnesses has no listing (`no_listing_pickThenCount`), and
   `eval` gives up on its image at every fuel (`eval_pickThenCount`).
 
+- `Decide.lean`, `DecideVelvet.lean`: with a finite state type (`[Enum σ]`) and finite loop
+  variable types, no fuel is needed. A witness `Act.Finitary x` (data over the program, like
+  `Listing`) holds `Listed` at each step and an `Enum` of each loop's variable type. `evalF`
+  is `eval` with depth `|α × σ|` at each loop in place of the fuel, and is exact:
+  `run_iff_evalF` (`x.Run s o ↔ some o ∈ evalF w s`, also when `x` diverges) and
+  `halts_iff_evalF` (`x.Halts s ↔ none ∉ evalF w s`). The proofs are a pigeonhole on loop
+  configurations: a repeated configuration on a path is a cycle, hence a divergence
+  (`diverges_of_cycle`, by `diverges_loop`), and every outcome is reached along a path without
+  repeats (`Finds.simple`). So `Halts`, `Diverges`, `wlp`, `wpD D`, `wpA` and `toTransition`
+  are decidable (`Finitary.decHalts` and the like), and likewise for the image `ofVelvet x` of
+  a Velvet program with a `Listing` and `Listing.FinLoops` (`FinLoops.decWpD`). Velvet's own
+  `wp E` is decided at `E = True` and for loop-free programs (`FinLoops.decWp`); its
+  `wp False` with loops is not, and is still incomplete for the image over a finite state
+  (`wp_false_incomplete_fin`). Examples by `decide`: `halts_tossesF`, `diverges_coinF`,
+  `halts_nested`. The search has no visited set and is exponential in `|α × σ|`; the examples
+  of `Finite.lean` over `Nat` are outside the hypotheses. Veil images have no loop and were
+  already decided at any fuel.
+
 Not proved: that `eval` on a Typed TLA image returns a list without `none` (it is `Listed`,
 so this holds with some fuel when the image halts).
 

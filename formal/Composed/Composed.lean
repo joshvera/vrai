@@ -8,6 +8,8 @@ import Composed.Veil
 import Composed.Same
 import Composed.EvalFuel
 import Composed.Finite
+import Composed.Decide
+import Composed.DecideVelvet
 import Composed.LentilTLA
 import Composed.LeslieBridge
 import Composed.Examples.Net
@@ -263,3 +265,26 @@ in the package fails the build through its warning.
 #print axioms Composed.Sem.wp_not_injective
 #print axioms Composed.Partial.instWPMonad
 #print axioms Composed.Partial.wp_apply
+#print axioms Composed.Act.diverges_of_cycle
+#print axioms Composed.Act.evalLoop_halts
+#print axioms Composed.Act.evalLoop_complete
+#print axioms Composed.Act.run_iff_evalF
+#print axioms Composed.Act.halts_iff_evalF
+#print axioms Composed.Act.diverges_iff_evalF
+#print axioms Composed.Act.evalFin_eq_none
+#print axioms Composed.Act.evalFin_eq_some
+#print axioms Composed.Act.Finitary.decHalts
+#print axioms Composed.Act.Finitary.decWlp
+#print axioms Composed.Act.Finitary.decWpD
+#print axioms Composed.Act.Finitary.decWpA
+#print axioms Composed.Act.Finitary.decToTransition
+#print axioms Composed.Velvet.halts_ofVelvet_iff_evalF
+#print axioms Composed.Velvet.run_ofVelvet_iff_evalF
+#print axioms Composed.Velvet.Listing.FinLoops.decHalts
+#print axioms Composed.Velvet.Listing.FinLoops.decWpD
+#print axioms Composed.Velvet.Listing.FinLoops.decWp
+#print axioms Composed.Velvet.halts_tossesF
+#print axioms Composed.Velvet.diverges_coinF
+#print axioms Composed.Velvet.halts_nested
+#print axioms Composed.Velvet.wp_nested
+#print axioms Composed.Velvet.wp_false_incomplete_fin
