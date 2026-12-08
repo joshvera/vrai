@@ -122,7 +122,7 @@ theorem denote_ok : ∀ (ρ : ValEnv) (a : Action) (s v : Val),
     have ih2 := denote_ok ρ (.any rest) s v
     simp only [denote]
     rw [run_choose_bool]
-    simp only [cond_true, cond_false, evalAction, List.mem_append]
+    simp only [Bool.cond_true, Bool.cond_false, evalAction, List.mem_append]
     rw [ih1, ih2]
   | ρ, .oneOf x dom a, s, v => by
     cases h : eval ρ dom with
