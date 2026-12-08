@@ -21,8 +21,10 @@ enumeration, abstract step tests, fairness predicates, each with a soundness or 
 obligation. F0014 instantiates it once, for Spock, through the Lean IR evaluator. This note
 instantiates it a second time, for TLC, through state graphs that TLC dumps, and runs the
 unchanged check (`LiveOracle.check`, `LGraph.check`) on refinements from tlaplus/Examples. The
-claim it supports is narrow: any explicit-state checker that can dump its labelled state graphs
-and a state mapping gets certificates that the unchanged check accepts or rejects. TLC
+claim it supports is narrow: `Explicit.lean` has nothing TLC-specific, so labelled state graphs
+plus a state mapping, from TLC here, suffice for certificates that the unchanged check accepts
+or rejects, within the restrictions below (fairness subscripts over all variables, no
+constraints, symmetry or views). TLC
 produces the graphs only; the ranking comes from a port of Spock's ranker, and TLC's own
 liveness verdict is not an input (it is compared, below). It does not make TLC's verdicts
 kernel-checked theorems about TLA+ specs: the dump is trusted.
@@ -44,7 +46,9 @@ each abstract fairness instance is weakly fair, and strongly fair where declared
 `LiveOracle.refines` applied to the oracle below, and depends on `propext`,
 `Classical.choice` and `Quot.sound` only (printed in CI).
 
-There is no `total` side condition: every oracle function is a total table lookup.
+There is no `total` side condition: every oracle function is a total table lookup. But
+`decodeWorld` checks no ranges: an out-of-range map entry reads as abstract node 0 and a
+missing row as no steps, so a malformed World has a meaning. That is part of the trusted dump.
 
 ## The World (from the dump)
 
@@ -134,7 +138,8 @@ the World's enumeration order as `spockcert` does, and runs `certify`.
 
 ## Results
 
-`tlc/run.sh` (`.github/workflows/tlc-certificates.yml`, run 48098023350 at 675246a (numbers from run 48093683448 at e444e1f); TLC 2026.12.06 rev ee917f6, jar sha256 28db9aef…; tlaplus/Examples efba04f, tlapm
+`tlc/run.sh` (`.github/workflows/tlc-certificates.yml`, table from run 48093683448 at e444e1f; the negatives and mutants below
+from run 48098023350 at 675246a, with the same pipeline; TLC 2026.12.06 rev ee917f6, jar sha256 28db9aef…; tlaplus/Examples efba04f, tlapm
 b161453, CommunityModules debd73d):
 
 | refinement | concrete states / dumped edges | abstract states | fairness instances (spec / model) | TLC dump (s) | TLC's own check (s) | emit (s) | `tlccert` load / check (ms) | certificate (B/state) |
@@ -162,11 +167,17 @@ b161453, CommunityModules debd73d):
 - 51 of 51 seeded wrong certificates and worlds fail (`tlc/mutants.py` on five examples:
   representative, edge, initial state, node state, levels, `q`, helper index; concrete
   fairness dropped, strong helpers weakened, one image moved, a concrete edge added, every
-  helper label removed). A loader error would count as escaped; none occurs.
-- The concrete state counts of Barriers (29,279) and the live write-through cache (5,196)
-  equal those of their Spock ports in F0014's corpus.
-- Cost: for the 185k-state Paxos, dump + emit + check take 26 s against 70 s for TLC's own
-  refinement check; the Lean check itself is about 1.3 s. A quadratic list lookup in the
+  helper label removed). A loader error would count as escaped; none occurs. These mostly test
+the loader and the check's bookkeeping: the review found that 84 of 525 single-point rank,
+helper and `q` mutants still pass, as valid certificates should. The world and TLA+-level
+negatives are the stronger evidence.
+- Barriers' concrete state count (29,279) equals its Spock port's in F0014's corpus. The live
+  cache's 5,196 matches the state count F0014 rev 2.6 quoted for a 21 MB certificate, which
+  it did not attribute to a model; unverified.
+- Cost, for the 185k-state Paxos (no fairness): dump + emit + load + check take about 27 s in
+  CI (32 s locally) against 70 s (95 s) for TLC's own refinement check; `tlccert` loads in
+  1.0 s and checks in 0.3 s. This is no replacement for TLC's check, which the pipeline
+  also runs. A quadratic list lookup in the
   loader cost 113 s before it was fixed (F0014's `spockcert` loader has the same lookup).
 
 ## Not yet
