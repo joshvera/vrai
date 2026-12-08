@@ -5,6 +5,7 @@ import Composed.Stutter
 import Composed.TypedTLA
 import Composed.Velvet
 import Composed.Veil
+import Composed.LentilTLA
 import Composed.Examples.Net
 
 /-!
@@ -65,3 +66,19 @@ them proved, and embeddings of Typed TLA's actions and Lentil's (Veil's) tempora
 #print axioms Composed.Veil.exception_keeps_state
 #print axioms Composed.Examples.Net.safe
 #print axioms Composed.Examples.Net.delivered
+#print axioms Composed.toLentil_iff
+#print axioms Composed.toLentil_stutter
+#print axioms Composed.wf_iff
+#print axioms Composed.sf_iff
+#print axioms Composed.wf_stutter
+#print axioms Composed.sf_stutter
+#print axioms Composed.spec_iff
+#print axioms Composed.spec_stutter
+#print axioms Composed.refines
+#print axioms Composed.refines_formula
+#print axioms Composed.veil_spec_not_closed
+#print axioms Composed.Lentil.wf_id_of_irrefl
+#print axioms Composed.Lentil.wf_eq_wf_id
+#print axioms Composed.wf_refine
+#print axioms Composed.sf_refine
+#print axioms Composed.Act.toTransition_orSkip
