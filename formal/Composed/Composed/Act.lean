@@ -147,8 +147,10 @@ def enum : Act σ ε α → σ → List (Out σ ε α)
   | .fail e, s => [.err e s]
   | .choose xs k, s => xs.flatMap (fun x => enum (k x) s)
 
-/-- **Execution is the relation.** The enumerator lists exactly the outcomes of `Run`; this
-is the link Veil leaves unproved (`Semantics/Theorems.lean:221-253` at b1128cc). -/
+/-- **Execution is the relation.** The enumerator lists exactly the outcomes of `Run`. For this
+loop-free core it is an induction on the tree; with loops and `pick` it becomes the
+execution-to-relation link that Veil leaves unproved (`Semantics/Theorems.lean:221-244` at
+b1128cc). -/
 theorem mem_enum (x : Act σ ε α) (s : σ) (o : Out σ ε α) : o ∈ x.enum s ↔ x.Run s o := by
   induction x generalizing s with
   | pure a => simp only [enum, run_pure, List.mem_singleton]
@@ -306,8 +308,9 @@ def toTransition (x : Act σ ε α) (s s' : σ) : Prop := ∃ a, x.Run s (.ok a 
 /-- Some run from `s` fails. -/
 def Errs (x : Act σ ε α) (s : σ) : Prop := ∃ e s', x.Run s (.err e s')
 
-/-- `toTransition` is Veil's definition: an angelic triple from `s` to `s'` in which errors
-count as failure (`[AngelFail| triple (· = s₀) act (fun _ s => s = s₁)]`). -/
+/-- `toTransition` has the same shape as Veil's definition: an angelic triple from `s` to `s'`
+in which errors count as failure (`[AngelFail| triple (· = s₀) act (fun _ s => s = s₁)]`).
+Veil's is over Loom's monads with a read-only theory; equality is for the interop package. -/
 theorem toTransition_iff_wpA {x : Act σ ε α} {s s' : σ} :
     x.toTransition s s' ↔ x.wpA (fun _ t => t = s') (fun _ _ => False) s := by
   constructor

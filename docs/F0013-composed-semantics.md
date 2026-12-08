@@ -18,7 +18,8 @@ proved interface between them:
    `Disk`, `Clock`) are handlers that desugar to those primitives.
 2. **Bridge.** Every action has a big-step relation `Run`, an executable enumerator `enum`, a
    demonic weakest precondition `wp` and an angelic one `wpA`. Theorems tie all four together,
-   so a Hoare triple proved with `wp` is a fact about the relation the model checker explores.
+   so a Hoare triple proved with `wp` is a fact about the relation `enum` enumerates. Nothing yet
+   connects that relation to the Rust engine; translation validation (next steps) is to.
 3. **Temporal layer.** `Next` is the union of the actions' relations. Behaviours, `□`, `◇`,
    `~>`, `WF` and `SF` are Typed TLA's (`formal/TypedTLA/Temporal.lean`), and Lentil's
    operators (Veil's temporal layer) are shown equal to them.
@@ -88,8 +89,10 @@ Veil.
 `wp` and `wpA` are defined from `Run`, so they agree with it by definition. The theorems say
 they can be computed from the syntax:
 
-- `mem_enum`: `o ∈ enum x s ↔ Run x s o`. This is the execution-to-relation link that Veil
-  leaves commented out (`Semantics/Theorems.lean:221-253` at b1128cc).
+- `mem_enum`: `o ∈ enum x s ↔ Run x s o`. In the loop-free core this is an induction on the
+  tree, and `wp`, `wpA` and `toTransition` agree with `Run` by definition. It becomes the
+  execution-to-relation link that Veil leaves commented out (`Semantics/Theorems.lean:221-244`
+  at b1128cc) once loops and `pick` exist.
 - `run_bind`, `wp_bind`, `wp_choose`, `wp_assume`, `wp_modify`, and the angelic `wpA_*`.
 - `wp_iff_not_wpA`: demonic and angelic preconditions are dual.
 
@@ -142,7 +145,8 @@ not. So:
 - `lentil_always_iff`, `lentil_eventually_iff`, `lentil_leads_to_iff` on state predicates.
 - Lentil's `later` and bare action predicates have no Typed TLA counterpart; they are not
   stutter-invariant. Veil's spec is `⌜Init⌝ ∧ □⟨Next⟩` with no stutter, a strict subset of
-  `□[Next]_v`: safety results transfer from ours to Veil's, liveness and deadlock do not.
+  `□[Next]_v`: safety results should transfer from ours to Veil's (not yet proved: it needs the
+  lemma that a `□⟨Next⟩` execution is an `IsBehavior`); liveness and deadlock do not.
 
 ## Embeddings
 
