@@ -96,5 +96,5 @@ in the package fails the build through its warning.
 #print axioms Composed.spec_refines_inv
 #print axioms Composed.wf_id_iff_of_irrefl_on
 #print axioms Composed.RefinesVia.trans
-#print axioms Composed.Act.enabled_iff_not_wp
-#print axioms Composed.Act.tlaEnabled_iff_not_wp
+#print axioms Composed.Act.enabled_iff_not_wlp
+#print axioms Composed.Act.tlaEnabled_iff_not_wlp

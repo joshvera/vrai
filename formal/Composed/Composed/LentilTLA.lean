@@ -366,12 +366,12 @@ theorem toTransition_orSkip (a : Act σ ε Unit) (s s' : σ) :
       rw [show s' = s from h]
       exact run_pure.2 rfl
 
-/-- Enabledness through the demonic `wp`: Lentil's `enabled` is `¬ wp x ⊥ ⊤`. The error
+/-- Enabledness through the demonic `wlp`: Lentil's `enabled` is `¬ wlp x ⊥ ⊤` (`wlp`, not `wp`: a diverging action is not thereby enabled). The error
 postcondition must be `True`; with `False` (as `Triple` uses), a failing action would count as
 enabled. The angelic form is `enabled_iff_wpA`. -/
-theorem enabled_iff_not_wp {α : Type} {x : Act σ ε α} {s : σ} :
-    Lentil.enabled x.toTransition s ↔ ¬ x.wp (fun _ _ => False) (fun _ _ => True) s := by
-  rw [wp_iff_not_wpA, Classical.not_not]
+theorem enabled_iff_not_wlp {α : Type} {x : Act σ ε α} {s : σ} :
+    Lentil.enabled x.toTransition s ↔ ¬ x.wlp (fun _ _ => False) (fun _ _ => True) s := by
+  rw [wlp_iff_not_wpA, Classical.not_not]
   constructor
   · rintro ⟨s', a, h⟩; exact ⟨.ok a s', h, not_false⟩
   · rintro ⟨o, h, hp⟩
@@ -379,10 +379,10 @@ theorem enabled_iff_not_wp {α : Type} {x : Act σ ε α} {s : σ} :
     | ok a t => exact ⟨t, a, h⟩
     | err e t => exact (hp trivial).elim
 
-/-- TLA's `ENABLED ⟨x⟩_id` through the demonic `wp`. -/
-theorem tlaEnabled_iff_not_wp {α : Type} {x : Act σ ε α} {s : σ} :
-    TypedTLA.Enabled x.toTransition s ↔ ¬ x.wp (fun _ t => t = s) (fun _ _ => True) s := by
-  rw [wp_iff_not_wpA, Classical.not_not]
+/-- TLA's `ENABLED ⟨x⟩_id` through the demonic `wlp`. -/
+theorem tlaEnabled_iff_not_wlp {α : Type} {x : Act σ ε α} {s : σ} :
+    TypedTLA.Enabled x.toTransition s ↔ ¬ x.wlp (fun _ t => t = s) (fun _ _ => True) s := by
+  rw [wlp_iff_not_wpA, Classical.not_not]
   constructor
   · rintro ⟨s', ⟨a, h⟩, hne⟩; exact ⟨.ok a s', h, hne⟩
   · rintro ⟨o, h, hp⟩
