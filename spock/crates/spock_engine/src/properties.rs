@@ -1,0 +1,867 @@
+//! The safety parts of temporal properties, which the search checks as TLC does (RFD0004,
+//! Temporal properties).
+//!
+//! A property is split into parts at `&&` and at `all`, whose domains are constant, as TLC's
+//! `SpecProcessor.processConfigProps` splits a `PROPERTY`. Then:
+//! - a part about the first state alone, with no `always`, `eventually` or `leads_to` and no
+//!   step, is checked on every initial state after the invariants: TLC's implied inits;
+//! - `always(p)` of a state formula `p` is an invariant;
+//! - `always(p)` of a step formula `p` is a step property, checked on every step that changes
+//!   the state: TLA+'s `[][p]_state`;
+//! - any other part is liveness, checked after the search under the model's fairness
+//!   (RFD0006). Its maximal parts without temporal operators become predicates that take the
+//!   property's binders as arguments, and each binder's domain a function of the binders
+//!   before it.
+//!
+//! Each safety part becomes a function of the program, `fn(self: State) -> Bool` or
+//! `fn(self: State, next: State) -> Bool`, named after its property, so the compiler and the
+//! search treat it as they treat the model's own predicates.
+//!
+//! Each fairness becomes two predicates, of a generated action that binds the fair action and
+//! requires a step that changes the state, or its `changes` view: whether it is enabled, and
+//! whether a step is one of its steps, as RFD0005 builds a refinement's steps.
+
+use std::borrow::Cow;
+
+use serde::Serialize;
+
+use spock_ir::{
+    Action, ActionId, BinOp, Builtin, Domain, Expr, ExprKind, Fairness, FnId, Function, Local,
+    LocalId, Model, PathStep, Pattern, Program, Property, Span, Step, Temporal, Ty, Type, UnOp,
+};
+
+use crate::{branch, past, rt::Error};
+
+/// A program whose model checks the safety parts of its properties.
+pub(crate) struct Lowered<'p> {
+    /// The program, its model's invariants and step properties extended with the parts.
+    pub program: Cow<'p, Program>,
+    /// The parts about the first state, checked on every initial state.
+    pub initial: Vec<FnId>,
+    /// The properties that require a complete reachable graph, each with why: in order, and
+    /// once each.
+    pub unchecked: Vec<Unchecked>,
+    pub live: Live,
+    pub branch: branch::Properties<'p>,
+    pub past: past::Properties,
+    pub probability: Vec<(&'p str, spock_ir::ProbabilityOp, FnId)>,
+    /// What a certificate (F0014) evaluates on the graph, when one is asked for.
+    pub cert: Option<CertPlan>,
+}
+
+/// The predicates a certificate for one of the model's refinements needs (F0014), each
+/// compiled with the liveness functions.
+pub(crate) struct CertPlan {
+    /// The refinement's index in the model's `refinements`.
+    pub refinement: usize,
+    /// The spec's fairness, read through `f`: `enabled` is `Q`, `taken` is `C` (F0014 §2).
+    pub spec: Vec<Fair>,
+    /// The model's own fairness: the helpful actions.
+    pub helpers: Vec<Fair>,
+}
+
+/// A property, or part of one, that only a check of the whole reachable graph decides, and
+/// so a trace doesn't (RFD0008, what a trace checks).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Unchecked {
+    pub name: String,
+    pub needs: Needs,
+    /// Why `spock check` doesn't decide it on this model either, if it doesn't: then
+    /// nothing decides it here.
+    pub check_refuses: Option<CheckRefuses>,
+}
+
+/// Why `spock check` decides no property on a model: it refuses the model for one of them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CheckRefuses {
+    /// The model setting it refuses the property with.
+    pub setting: Setting,
+    /// The property it refuses, which stops it before every other.
+    pub property: String,
+}
+
+/// A model setting `spock check` refuses some kinds of property with (RFD0012, RFD0007).
+/// Its code in reports is [`Setting::code`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Setting {
+    Symmetry,
+    View,
+    Constraints,
+    Fairness,
+}
+
+impl Setting {
+    /// Its code in reports, JSON's too: a stable name, not prose.
+    pub fn code(self) -> &'static str {
+        match self {
+            Setting::Symmetry => "symmetry",
+            Setting::View => "view",
+            Setting::Constraints => "constraints",
+            Setting::Fairness => "fairness",
+        }
+    }
+}
+
+impl Serialize for Setting {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.code())
+    }
+}
+
+/// What kind of property an [`Unchecked`] is. Its name in reports is [`Needs::name`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Needs {
+    /// A part with `eventually` or `leads_to`, or any other part that isn't about the first
+    /// state or `always` of a state or step formula: no finite run refutes it in general.
+    /// The property's safety parts are checked.
+    Liveness,
+    /// A branching property (RFD0012): about the behaviors from a state, not one behavior.
+    /// Its safety-looking conjuncts aren't checked either.
+    Branching,
+    /// A past property (RFD0012).
+    Past,
+    /// A qualitative probability question about a random model.
+    Probability,
+}
+
+impl Needs {
+    /// Its name in reports, JSON's too.
+    pub fn name(self) -> &'static str {
+        match self {
+            Needs::Liveness => "liveness",
+            Needs::Branching => "branching",
+            Needs::Past => "past",
+            Needs::Probability => "probability",
+        }
+    }
+
+    /// The setting of `program`'s model `spock check` refuses a property of this kind with,
+    /// if any: [`Needs::refused_by`], where symmetry renames something when the state has
+    /// fields. (The search asks its compiled symmetry, which a state of no slots lacks: one of
+    /// maps over empty domains alone differs, and nothing checks such a state's liveness.)
+    pub fn check_refuses(self, program: &Program) -> Option<Setting> {
+        self.refused_by(&program.model, !program.state_fields().is_empty())
+    }
+
+    /// The setting of `model` `spock check` refuses a property of this kind with, if any:
+    /// the one rule these refusals follow, which the search reports in its errors (a random
+    /// model with any of them is an error of the spec, for trace too). `renames`: whether
+    /// the model's symmetry renames anything, which liveness needs to be refused.
+    pub(crate) fn refused_by(self, model: &Model, renames: bool) -> Option<Setting> {
+        let symmetry = !model.symmetry.is_empty();
+        let constraints = !model.constraints.is_empty() || !model.step_constraints.is_empty();
+        let fairness = !model.fairness.is_empty();
+        match self {
+            Needs::Liveness if symmetry && renames => Some(Setting::Symmetry),
+            Needs::Liveness | Needs::Probability => None,
+            Needs::Branching if symmetry => Some(Setting::Symmetry),
+            Needs::Branching if fairness => Some(Setting::Fairness),
+            Needs::Branching if constraints => Some(Setting::Constraints),
+            Needs::Branching => None,
+            Needs::Past if symmetry => Some(Setting::Symmetry),
+            Needs::Past if model.view.is_some() => Some(Setting::View),
+            Needs::Past if constraints => Some(Setting::Constraints),
+            Needs::Past if fairness => Some(Setting::Fairness),
+            Needs::Past => None,
+        }
+    }
+}
+
+/// `unchecked`'s [`CheckRefuses`]: `spock check` refuses the whole model for the first
+/// refusal it meets, so every property of the list is undecided then, not only the one named.
+/// It meets them in this order: past properties (`past::product::check_model`), any view
+/// (`compile`), then liveness and branching properties (the search). It names the first
+/// property of the refused kind, or for a view the first one listed.
+fn refused_by_check(unchecked: &mut [Unchecked], program: &Program) {
+    let kind = |needs: Needs| {
+        let setting = needs.check_refuses(program)?;
+        let u = unchecked.iter().find(|u| u.needs == needs)?;
+        Some(CheckRefuses { setting, property: u.name.clone() })
+    };
+    let view = || {
+        program.model.view.as_ref()?;
+        let u = unchecked.first()?;
+        Some(CheckRefuses { setting: Setting::View, property: u.name.clone() })
+    };
+    let first = kind(Needs::Past)
+        .or_else(view)
+        .or_else(|| kind(Needs::Liveness))
+        .or_else(|| kind(Needs::Branching));
+    for u in unchecked {
+        u.check_refuses = first.clone();
+    }
+}
+
+impl Serialize for Needs {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.name())
+    }
+}
+
+impl Unchecked {
+    fn new(property: &Property, needs: Needs) -> Unchecked {
+        Unchecked { name: property.name.clone(), needs, check_refuses: None }
+    }
+}
+
+impl Lowered<'_> {
+    /// The names of [`Lowered::unchecked`].
+    pub fn unchecked_names(&self) -> Vec<String> {
+        self.unchecked.iter().map(|u| u.name.clone()).collect()
+    }
+}
+
+/// What the liveness check runs (RFD0006).
+#[derive(Default)]
+pub(crate) struct Live {
+    pub properties: Vec<Liveness>,
+    pub fairness: Vec<Fair>,
+    /// The functions it runs with arguments: each with how many states it takes, and how many
+    /// arguments after them.
+    pub fns: Vec<(FnId, usize, usize)>,
+}
+
+/// The liveness parts of a property.
+#[derive(Debug)]
+pub(crate) struct Liveness {
+    pub name: String,
+    /// How many arguments its predicates and domains take after their states: its binders.
+    pub locals: usize,
+    /// Its parts, each a formula that must hold.
+    pub parts: Vec<Formula>,
+}
+
+/// A liveness formula over predicates that take the property's binders as arguments.
+#[derive(Debug)]
+pub(crate) enum Formula {
+    /// `fn(self[, next], binders..) -> Bool`: of a step if `step`.
+    Atom {
+        f: FnId,
+        step: bool,
+    },
+    Not(Box<Formula>),
+    And(Vec<Formula>),
+    Or(Vec<Formula>),
+    Implies(Box<Formula>, Box<Formula>),
+    Always(Box<Formula>),
+    Eventually(Box<Formula>),
+    LeadsTo(Box<Formula>, Box<Formula>),
+    /// For every element of the set `domain` gives, `fn(binders..) -> Set<T>`, with `local`
+    /// bound to it; `exists` for some element.
+    Quant {
+        exists: bool,
+        local: LocalId,
+        domain: FnId,
+        body: Box<Formula>,
+    },
+}
+
+/// A `weakly_fair` or `strongly_fair`, for every combination of its binders.
+#[derive(Debug)]
+pub(crate) struct Fair {
+    pub strong: bool,
+    /// How many arguments its predicates and domains take after their states.
+    pub locals: usize,
+    /// Each binder and its domain, `fn(binders..) -> Set<T>`.
+    pub binders: Vec<(LocalId, FnId)>,
+    /// `fn(self, binders..) -> Bool`: whether the action has a step that changes the state.
+    pub enabled: FnId,
+    /// `fn(self, next, binders..) -> Bool`: whether the step to `next` is such a step.
+    pub taken: FnId,
+}
+
+/// Where a part of a property is checked.
+enum Part<'t> {
+    /// On every initial state.
+    Initial(&'t Temporal),
+    /// On every state.
+    Invariant(&'t Temporal),
+    /// On every step that changes the state.
+    Step(&'t Temporal),
+    Liveness,
+}
+
+/// What a formula reads, the most of its parts.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Level {
+    State,
+    Step,
+    Temporal,
+}
+
+pub(crate) fn lower(program: &Program) -> Result<Lowered<'_>, Error> {
+    lower_for(program, None)
+}
+
+/// [`lower`], and the predicates of a certificate for refinement `cert` (F0014).
+pub(crate) fn lower_for(program: &Program, cert: Option<usize>) -> Result<Lowered<'_>, Error> {
+    let properties = &program.model.properties;
+    if properties.is_empty() && cert.is_none() {
+        let program = Cow::Borrowed(program);
+        return Ok(Lowered {
+            program,
+            initial: Vec::new(),
+            unchecked: vec![],
+            live: Live::default(),
+            branch: branch::Properties::default(),
+            past: past::Properties::default(),
+            probability: Vec::new(),
+            cert: None,
+        });
+    }
+    let past = past::Properties::lower(program)?;
+    let mut branch = branch::Properties::default();
+    for property in properties {
+        branch.add(program, property)?;
+    }
+    let mut lowered = program.clone();
+    let mut initial = Vec::new();
+    let mut unchecked = Vec::new();
+    let mut live = Live::default();
+    let mut probability = Vec::new();
+    for property in properties {
+        if let Temporal::Probability(op, f) = property.formula {
+            probability.push((property.name.as_str(), op, f));
+            unchecked.push(Unchecked::new(property, Needs::Probability));
+            continue;
+        }
+        let needs = if matches!(property.formula, Temporal::Branch(_)) {
+            Some(Needs::Branching)
+        } else if property.formula.past_safety().is_some() {
+            Some(Needs::Past)
+        } else {
+            None
+        };
+        if let Some(needs) = needs {
+            unchecked.push(Unchecked::new(property, needs));
+            continue;
+        }
+        let mut parts = Vec::new();
+        conjuncts(&property.formula, &mut Vec::new(), &mut parts);
+        let mut liveness = Vec::new();
+        for (binders, formula) in parts {
+            match part(formula) {
+                Part::Initial(p) => initial.push(function(&mut lowered, property, &binders, p, 1)),
+                Part::Invariant(p) => {
+                    let f = function(&mut lowered, property, &binders, p, 1);
+                    lowered.model.invariants.push(f);
+                }
+                Part::Step(p) => {
+                    let f = function(&mut lowered, property, &binders, p, 2);
+                    lowered.model.step_properties.push(f);
+                }
+                Part::Liveness => {
+                    let mut t = Template {
+                        program: &mut lowered,
+                        property,
+                        fns: &mut live.fns,
+                        atoms: Vec::new(),
+                    };
+                    let mut formula = t.formula(formula);
+                    for (local, domain) in binders.iter().rev() {
+                        let domain = t.domain(domain);
+                        let body = Box::new(formula);
+                        formula = Formula::Quant { exists: false, local: *local, domain, body };
+                    }
+                    liveness.push(formula);
+                }
+            }
+        }
+        if !liveness.is_empty() {
+            unchecked.push(Unchecked::new(property, Needs::Liveness));
+            let (name, locals) = (property.name.clone(), property.locals.len());
+            live.properties.push(Liveness { name, locals, parts: liveness });
+        }
+    }
+    if !live.properties.is_empty() {
+        for fairness in &program.model.fairness {
+            let fair = fair(&mut lowered, fairness, &mut live.fns);
+            live.fairness.push(fair);
+        }
+    }
+    refused_by_check(&mut unchecked, program);
+    let cert = match cert {
+        Some(k) => {
+            let r =
+                program.model.refinements.get(k).ok_or_else(|| {
+                    Error::new(format!("the model has no refinement {k} to certify"))
+                })?;
+            let via = Some((r.map, r.state));
+            let spec = r.fairness.iter().map(|f| fair_via(&mut lowered, f, via, &mut live.fns));
+            let spec = spec.collect();
+            let helpers = program.model.fairness.iter();
+            let helpers = helpers.map(|f| fair(&mut lowered, f, &mut live.fns)).collect();
+            live.fns.push((r.map, 1, 0));
+            Some(CertPlan { refinement: k, spec, helpers })
+        }
+        None => None,
+    };
+    Ok(Lowered {
+        program: Cow::Owned(lowered),
+        initial,
+        unchecked,
+        live,
+        branch,
+        past,
+        probability,
+        cert,
+    })
+}
+
+/// Builds a liveness part's formula, adding its predicates and domains to the program.
+struct Template<'a> {
+    program: &'a mut Program,
+    property: &'a Property,
+    fns: &'a mut Vec<(FnId, usize, usize)>,
+    /// The predicates made so far, each of the part it was made of: the same part twice is
+    /// the same atom, which the liveness check evaluates once and sees as one.
+    atoms: Vec<(&'a Temporal, FnId)>,
+}
+
+impl<'a> Template<'a> {
+    fn formula(&mut self, formula: &'a Temporal) -> Formula {
+        let level = level(formula);
+        if level != Level::Temporal {
+            let step = level == Level::Step;
+            if let Some((_, f)) = self.atoms.iter().find(|(made, _)| *made == formula) {
+                return Formula::Atom { f: *f, step };
+            }
+            let states = if step { 2 } else { 1 };
+            let f = function(self.program, self.property, &[], formula, states);
+            self.program.fns[f.index()].params += self.property.locals.len() as u32;
+            self.fns.push((f, states as usize, self.property.locals.len()));
+            self.atoms.push((formula, f));
+            return Formula::Atom { f, step };
+        }
+        let mut boxed = |formula: &'a Temporal| Box::new(self.formula(formula));
+        match formula {
+            Temporal::Not(p) => Formula::Not(boxed(p)),
+            Temporal::Implies(p, q) => Formula::Implies(boxed(p), boxed(q)),
+            Temporal::Always(p) => Formula::Always(boxed(p)),
+            Temporal::Eventually(p) => Formula::Eventually(boxed(p)),
+            Temporal::LeadsTo(p, q) => Formula::LeadsTo(boxed(p), boxed(q)),
+            Temporal::And(ps) => Formula::And(ps.iter().map(|p| self.formula(p)).collect()),
+            Temporal::Or(ps) => Formula::Or(ps.iter().map(|p| self.formula(p)).collect()),
+            Temporal::All(local, domain, body) | Temporal::Any(local, domain, body) => {
+                let exists = matches!(formula, Temporal::Any(..));
+                let domain = self.domain(domain);
+                let body = Box::new(self.formula(body));
+                Formula::Quant { exists, local: *local, domain, body }
+            }
+            Temporal::State(..) | Temporal::Step(..) => unreachable!("a predicate has no level"),
+            Temporal::Branch(_) | Temporal::Past(_) | Temporal::Probability(..) => {
+                unreachable!("graph properties are checked separately")
+            }
+        }
+    }
+
+    fn domain(&mut self, domain: &Domain) -> FnId {
+        let name = format!("{} (a domain)", self.property.name);
+        let f =
+            domain_function(self.program, name, &self.property.locals, domain, self.property.span);
+        self.fns.push((f, 0, self.property.locals.len()));
+        f
+    }
+}
+
+/// Adds `fn(locals..) -> Set<T>`, the set `domain` ranges over, and returns it.
+fn domain_function(
+    program: &mut Program,
+    name: String,
+    locals: &[Local],
+    domain: &Domain,
+    span: Span,
+) -> FnId {
+    let mut locals = locals.to_vec();
+    let params = locals.len() as u32;
+    let body = match domain {
+        Domain::Set(set) => set.clone(),
+        // A temporal binder over a sequence ranges over its elements.
+        Domain::Seq(seq) => {
+            let ty = match program.ty(seq.ty) {
+                Type::Seq(elem) => *elem,
+                _ => seq.ty,
+            };
+            let ty = program.intern(Type::Set(ty));
+            Expr { kind: ExprKind::Builtin(Builtin::Elements, vec![seq.clone()]), ty, span }
+        }
+        Domain::Type(ty) => {
+            let x = LocalId(locals.len() as u32);
+            locals.push(Local { name: "x".to_owned(), ty: *ty, span });
+            let value = Box::new(Expr { kind: ExprKind::Local(x), ty: *ty, span });
+            let binders = vec![(x, Domain::Type(*ty))];
+            let ty = program.intern(Type::Set(*ty));
+            Expr { kind: ExprKind::SetOf { binders, filter: None, value }, ty, span }
+        }
+    };
+    let ret = body.ty;
+    program.fns.push(Function { name, params, locals, ret, body, recursive: false, span });
+    FnId(u32::try_from(program.fns.len() - 1).expect("fewer than 2^32 functions"))
+}
+
+/// Adds the predicates and domains of `fairness`.
+pub(crate) fn fair(
+    program: &mut Program,
+    fairness: &Fairness,
+    fns: &mut Vec<(FnId, usize, usize)>,
+) -> Fair {
+    fair_via(program, fairness, None, fns)
+}
+
+/// [`fair`] of a spec's fairness read through a refinement mapping (F0014): `via` is
+/// `(f, S)`, `f: fn(self: State) -> S`, and `fairness` is over `S`. The predicates take the
+/// model's states: `enabled(x)` is whether `<a>` is enabled at `f(x)`, and `taken(x, y)`
+/// whether `f(x)` to `f(y)` is an `<a>` step. Without `via` it is [`fair`].
+pub(crate) fn fair_via(
+    program: &mut Program,
+    fairness: &Fairness,
+    via: Option<(FnId, Ty)>,
+    fns: &mut Vec<(FnId, usize, usize)>,
+) -> Fair {
+    let span = fairness.span;
+    let state = program.intern(Type::Def(program.state));
+    let high = via.map_or(state, |(_, high)| high);
+    let mapped = move |e: Expr| match via {
+        Some((f, high)) => Expr { kind: ExprKind::Call(f, vec![e]), ty: high, span },
+        None => e,
+    };
+    let bool = program.intern(Type::Bool);
+    let m = fairness.locals.len();
+    let local = |i: usize, ty: Ty| Expr { kind: ExprKind::Local(LocalId(i as u32)), ty, span };
+    let name = program.actions[fairness.action.index()].name.clone();
+    let binders: Vec<(LocalId, FnId)> = fairness
+        .binders
+        .iter()
+        .map(|(x, domain)| {
+            let name = format!("{name} (a fair domain)");
+            let f = domain_function(program, name, &fairness.locals, domain, span);
+            fns.push((f, 0, m));
+            (*x, f)
+        })
+        .collect();
+    // An action of the fair action's steps that change the state, or the view: from `self`,
+    // or from `self` to `next`, with the binders after the states, and its successor last.
+    let action = |program: &mut Program, states: usize, what: &str| -> ActionId {
+        let t = states + m;
+        let mut locals: Vec<Local> = ["self", "next"][..states]
+            .iter()
+            .map(|name| Local { name: (*name).to_owned(), ty: state, span })
+            .collect();
+        locals.extend(fairness.locals.iter().cloned());
+        locals.push(Local { name: "step".to_owned(), ty: high, span });
+        // The spec's state at local `i`: the step itself, or a model state mapped.
+        let at = |i: usize| if i == t { local(t, high) } else { mapped(local(i, state)) };
+        let view = |program: &Program, i: usize| match fairness.changes {
+            Some(v) => {
+                Expr { kind: ExprKind::Call(v, vec![at(i)]), ty: program.fns[v.index()].ret, span }
+            }
+            None => at(i),
+        };
+        let binary = |op, a, b| Expr {
+            kind: ExprKind::Binary(op, Box::new(a), Box::new(b)),
+            ty: bool,
+            span,
+        };
+        let mut cond = binary(BinOp::Ne, view(program, t), view(program, 0));
+        if states == 2 {
+            cond = binary(BinOp::And, binary(BinOp::Eq, at(t), at(1)), cond);
+        }
+        let mut args = vec![at(0)];
+        args.extend(fairness.args.iter().map(|arg| {
+            let mut arg = arg.clone();
+            shift(&mut arg, states as u32);
+            arg
+        }));
+        let then = Box::new(Step::If {
+            cond,
+            then: Box::new(Step::Yield(local(t, high))),
+            otherwise: Box::new(Step::Stop),
+        });
+        let body = Step::Bind { local: LocalId(t as u32), action: fairness.action, args, then };
+        let params = (states + m) as u32;
+        let name = format!("{name} ({what})");
+        program.actions.push(Action { name, params, locals, body, span, op: None });
+        ActionId(u32::try_from(program.actions.len() - 1).expect("fewer than 2^32 actions"))
+    };
+    let changing = action(program, 1, "a fair step");
+    let taking = action(program, 2, "a fair step to next");
+    // `enabled` of each, as a predicate with the binders after the states.
+    let mut predicate = |program: &mut Program, states: usize, action: ActionId| -> FnId {
+        let mut locals: Vec<Local> = ["self", "next"][..states]
+            .iter()
+            .map(|name| Local { name: (*name).to_owned(), ty: state, span })
+            .collect();
+        locals.extend(fairness.locals.iter().cloned());
+        let args = (0..states + m).map(|i| local(i, locals[i].ty)).collect();
+        let body = Expr { kind: ExprKind::Enabled(action, args), ty: bool, span };
+        let params = (states + m) as u32;
+        let name = format!("{name} (fair)");
+        program.fns.push(Function {
+            name,
+            params,
+            locals,
+            ret: bool,
+            body,
+            recursive: false,
+            span,
+        });
+        let f = FnId(u32::try_from(program.fns.len() - 1).expect("fewer than 2^32 functions"));
+        fns.push((f, states, m));
+        f
+    };
+    let enabled = predicate(program, 1, changing);
+    let taken = predicate(program, 2, taking);
+    Fair { strong: fairness.strong, locals: m, binders, enabled, taken }
+}
+
+/// The parts of `formula` that must all hold, each under the `all` binders around it.
+fn conjuncts<'t>(
+    formula: &'t Temporal,
+    binders: &mut Vec<(LocalId, &'t Domain)>,
+    parts: &mut Vec<(Vec<(LocalId, &'t Domain)>, &'t Temporal)>,
+) {
+    match formula {
+        Temporal::And(formulas) => {
+            formulas.iter().for_each(|formula| conjuncts(formula, binders, parts));
+        }
+        Temporal::All(local, domain, body) => {
+            binders.push((*local, domain));
+            conjuncts(body, binders, parts);
+            binders.pop();
+        }
+        _ => parts.push((binders.clone(), formula)),
+    }
+}
+
+fn part(formula: &Temporal) -> Part<'_> {
+    match formula {
+        Temporal::Always(p) if level(p) == Level::State => Part::Invariant(p),
+        Temporal::Always(p) if level(p) == Level::Step => Part::Step(p),
+        p if level(p) == Level::State => Part::Initial(p),
+        _ => Part::Liveness,
+    }
+}
+
+fn level(formula: &Temporal) -> Level {
+    match formula {
+        Temporal::State(..) => Level::State,
+        Temporal::Step(..) => Level::Step,
+        Temporal::Branch(_) | Temporal::Past(_) | Temporal::Probability(..) => {
+            unreachable!("graph properties are checked separately")
+        }
+        Temporal::Always(_) | Temporal::Eventually(_) | Temporal::LeadsTo(..) => Level::Temporal,
+        Temporal::Not(p) | Temporal::All(_, _, p) | Temporal::Any(_, _, p) => level(p),
+        Temporal::Implies(p, q) => level(p).max(level(q)),
+        Temporal::And(ps) | Temporal::Or(ps) => ps.iter().map(level).max().unwrap_or(Level::State),
+    }
+}
+
+/// Adds the predicate `fn(self: State[, next: State]) -> Bool` that `formula` is under
+/// `binders`, and returns it. Its first `params` locals are the states, and the property's
+/// locals follow.
+fn function(
+    program: &mut Program,
+    property: &Property,
+    binders: &[(LocalId, &Domain)],
+    formula: &Temporal,
+    params: u32,
+) -> FnId {
+    let span = property.span;
+    let state = program.intern(Type::Def(program.state));
+    let b = Build { by: params, bool: program.intern(Type::Bool), state, span };
+    let names = ["self", "next"].into_iter().take(params as usize);
+    let mut locals: Vec<Local> =
+        names.map(|name| Local { name: name.to_owned(), ty: state, span }).collect();
+    locals.extend(property.locals.iter().cloned());
+    let mut body = b.formula(formula);
+    if !binders.is_empty() {
+        let binders = binders.iter().map(|(local, domain)| (b.local(*local), b.domain(domain)));
+        let binders = binders.collect();
+        body = b.bool(ExprKind::Quant { exists: false, binders, body: Box::new(body) });
+    }
+    let name = property.name.clone();
+    let ret = b.bool;
+    program.fns.push(Function { name, params, locals, ret, body, recursive: false, span });
+    FnId(u32::try_from(program.fns.len() - 1).expect("fewer than 2^32 functions"))
+}
+
+/// Builds a predicate's body from a formula without temporal operators.
+struct Build {
+    /// How far the property's locals move: past the states.
+    by: u32,
+    bool: Ty,
+    state: Ty,
+    span: Span,
+}
+
+impl Build {
+    fn bool(&self, kind: ExprKind) -> Expr {
+        Expr { kind, ty: self.bool, span: self.span }
+    }
+
+    fn formula(&self, formula: &Temporal) -> Expr {
+        let call = |f: FnId, states: u32, args: &[Expr]| {
+            let states = (0..states).map(|i| Expr {
+                kind: ExprKind::Local(LocalId(i)),
+                ty: self.state,
+                span: self.span,
+            });
+            let args = states.chain(args.iter().map(|arg| self.expr(arg))).collect();
+            self.bool(ExprKind::Call(f, args))
+        };
+        let quant = |exists: bool, local: LocalId, domain: &Domain, body: &Temporal| {
+            let binders = vec![(self.local(local), self.domain(domain))];
+            self.bool(ExprKind::Quant { exists, binders, body: Box::new(self.formula(body)) })
+        };
+        let binary = |op, p, q| self.bool(ExprKind::Binary(op, Box::new(p), Box::new(q)));
+        let fold = |op, formulas: &[Temporal], empty| {
+            let mut parts = formulas.iter().map(|formula| self.formula(formula));
+            let first = parts.next().unwrap_or_else(|| self.bool(ExprKind::Bool(empty)));
+            parts.fold(first, |p, q| binary(op, p, q))
+        };
+        match formula {
+            Temporal::State(f, args) => call(*f, 1, args),
+            Temporal::Step(f, args) => call(*f, 2, args),
+            Temporal::Not(p) => self.bool(ExprKind::Unary(UnOp::Not, Box::new(self.formula(p)))),
+            Temporal::And(ps) => fold(BinOp::And, ps, true),
+            Temporal::Or(ps) => fold(BinOp::Or, ps, false),
+            Temporal::Implies(p, q) => binary(BinOp::Implies, self.formula(p), self.formula(q)),
+            Temporal::All(local, domain, body) => quant(false, *local, domain, body),
+            Temporal::Any(local, domain, body) => quant(true, *local, domain, body),
+            Temporal::Always(_)
+            | Temporal::Eventually(_)
+            | Temporal::LeadsTo(..)
+            | Temporal::Branch(_)
+            | Temporal::Past(_)
+            | Temporal::Probability(..) => {
+                unreachable!("a part checked as safety has no temporal operator inside")
+            }
+        }
+    }
+
+    fn local(&self, local: LocalId) -> LocalId {
+        LocalId(local.0 + self.by)
+    }
+
+    fn expr(&self, expr: &Expr) -> Expr {
+        let mut expr = expr.clone();
+        shift(&mut expr, self.by);
+        expr
+    }
+
+    fn domain(&self, domain: &Domain) -> Domain {
+        let mut domain = domain.clone();
+        shift_domain(&mut domain, self.by);
+        domain
+    }
+}
+
+/// Moves every local `expr` names, bound or used, `by` places.
+fn shift(expr: &mut Expr, by: u32) {
+    let local = |local: &mut LocalId| local.0 += by;
+    let binders = |binders: &mut Vec<(LocalId, Domain)>| {
+        for (l, domain) in binders {
+            local(l);
+            shift_domain(domain, by);
+        }
+    };
+    match &mut expr.kind {
+        ExprKind::Bool(_)
+        | ExprKind::Int(_)
+        | ExprKind::BitVec(_)
+        | ExprKind::Atom(..)
+        | ExprKind::Const(_) => {}
+        ExprKind::Local(l) => local(l),
+        ExprKind::Field(a, _) | ExprKind::Component(a, _) | ExprKind::Unary(_, a) => shift(a, by),
+        ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) => {
+            shift(a, by);
+            shift(b, by);
+        }
+        ExprKind::Builtin(_, args)
+        | ExprKind::Call(_, args)
+        | ExprKind::Struct(_, args)
+        | ExprKind::Ctor(_, _, args)
+        | ExprKind::Tuple(args)
+        | ExprKind::Set(args)
+        | ExprKind::Seq(args)
+        | ExprKind::Enabled(_, args) => args.iter_mut().for_each(|arg| shift(arg, by)),
+        ExprKind::If { cond, then, otherwise } => {
+            shift(cond, by);
+            shift(then, by);
+            shift(otherwise, by);
+        }
+        ExprKind::Match { scrutinee, arms } => {
+            shift(scrutinee, by);
+            for (pattern, arm) in arms {
+                shift_pattern(pattern, by);
+                shift(arm, by);
+            }
+        }
+        ExprKind::Let { local: l, value, body } => {
+            local(l);
+            shift(value, by);
+            shift(body, by);
+        }
+        ExprKind::Map(pairs) => pairs.iter_mut().for_each(|(key, value)| {
+            shift(key, by);
+            shift(value, by);
+        }),
+        ExprKind::Update { base, updates } => {
+            shift(base, by);
+            for (path, value) in updates {
+                for step in path {
+                    if let PathStep::Index(key) = step {
+                        shift(key, by);
+                    }
+                }
+                shift(value, by);
+            }
+        }
+        ExprKind::Quant { binders: bs, body, .. } => {
+            binders(bs);
+            shift(body, by);
+        }
+        ExprKind::SetOf { binders: bs, filter, value }
+        | ExprKind::SeqOf { binders: bs, filter, value } => {
+            binders(bs);
+            if let Some(filter) = filter {
+                shift(filter, by);
+            }
+            shift(value, by);
+        }
+        ExprKind::SumOf { binders: bs, value } => {
+            binders(bs);
+            shift(value, by);
+        }
+        ExprKind::Choose { local: l, domain, body } => {
+            local(l);
+            shift_domain(domain, by);
+            shift(body, by);
+        }
+        ExprKind::MapOf { local: l, domain, value } => {
+            local(l);
+            shift_domain(domain, by);
+            shift(value, by);
+        }
+    }
+}
+
+fn shift_domain(domain: &mut Domain, by: u32) {
+    if let Some(set) = domain.expr_mut() {
+        shift(set, by);
+    }
+}
+
+fn shift_pattern(pattern: &mut Pattern, by: u32) {
+    match pattern {
+        Pattern::Bind(local) => local.0 += by,
+        Pattern::Ctor(_, _, patterns) | Pattern::Tuple(patterns) | Pattern::Or(patterns) => {
+            patterns.iter_mut().for_each(|pattern| shift_pattern(pattern, by));
+        }
+        Pattern::Wild
+        | Pattern::Bool(_)
+        | Pattern::Int(_)
+        | Pattern::BitVec(_)
+        | Pattern::Atom(..) => {}
+    }
+}

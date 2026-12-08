@@ -1,0 +1,344 @@
+/* The Little Checker — bare, quiet e-reader typography on warm paper. */
+:root {
+  --paper: #fbf8f4;
+  --ink: #1d2122;
+  --ink-2: #586062;
+  --ink-3: #8c9394;
+  --rule: #d9d5cd;
+  --rule-strong: #1d2122;
+  --accent: #167282;
+  --warn: #8f4a17;
+  --serif: 'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua', Palatino, Georgia, serif;
+  --mono: 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace;
+  color-scheme: light;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--serif);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #141719;
+    --ink: #e5e8e8;
+    --ink-2: #9ea8aa;
+    --ink-3: #6c7678;
+    --rule: #2a3134;
+    --rule-strong: #c8d0d2;
+    --accent: #4ec0d1;
+    --warn: #e6a952;
+    color-scheme: dark;
+  }
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 400 18px/1.68 var(--serif);
+}
+
+a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--rule);
+  text-underline-offset: 4px;
+}
+a:hover { text-decoration-color: var(--ink); }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+::selection { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+
+code {
+  font-family: var(--mono);
+  font-size: 0.83em;
+}
+
+/* The entire book, including the feature labs, is a draft edition. */
+.draft-ribbon {
+  position: fixed;
+  top: 0;
+  right: 0;
+  width: 120px;
+  height: 120px;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 10;
+}
+
+.draft-ribbon span {
+  position: absolute;
+  top: 24px;
+  right: -34px;
+  width: 140px;
+  padding: 5px 0;
+  transform: rotate(45deg);
+  text-align: center;
+  font: 700 11px/1 var(--mono);
+  letter-spacing: 0.18em;
+  background: var(--warn);
+  color: var(--paper);
+}
+
+/* Centered e-reader page */
+.book {
+  margin: 0 auto;
+  padding: 40px 28px 88px;
+}
+
+.page-cover .book { max-width: 660px; }
+.page-chapter .book { max-width: 860px; }
+
+/* Quiet running header (non-sticky, like a printed page) */
+.running-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 12px;
+  margin-bottom: 44px;
+  border-bottom: 1px solid var(--rule);
+  font-size: 14px;
+  color: var(--ink-3);
+}
+.running-head a { text-decoration: none; font-style: italic; }
+.running-head a:hover { color: var(--ink); }
+.running-ch { font-size: 13px; }
+
+/* Cover & Preface */
+.title-page {
+  padding: 28px 0 32px;
+  text-align: center;
+}
+
+.title-page h1 {
+  margin: 0 0 8px;
+  font: 700 44px/1.1 var(--serif);
+  letter-spacing: -0.02em;
+}
+
+.byline {
+  margin: 0;
+  font-style: italic;
+  color: var(--ink-2);
+  font-size: 17px;
+}
+
+.preface {
+  padding: 12px 0 32px;
+  border-top: 1px solid var(--rule);
+}
+
+.preface p { margin: 0 0 16px; }
+.preface p:last-child { margin-bottom: 0; }
+
+.preface blockquote {
+  margin: 18px 0 24px;
+  padding: 2px 0 2px 18px;
+  border-left: 2px solid var(--rule-strong);
+  font-style: italic;
+  color: var(--ink-2);
+}
+.preface blockquote p { margin: 0; }
+.preface .ack { color: var(--ink-2); font-style: italic; font-size: 16px; }
+
+.contents {
+  padding: 28px 0 12px;
+  border-top: 1px solid var(--rule);
+}
+
+.contents h2 {
+  margin: 0 0 18px;
+  font: 700 22px/1.2 var(--serif);
+}
+
+.toc {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 14px;
+}
+
+.toc li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.toc a {
+  text-decoration: none;
+  font-size: 19px;
+  line-height: 1.35;
+}
+.toc a:hover b { text-decoration: underline; text-underline-offset: 4px; }
+.toc a b { font-weight: 600; }
+
+.toc-comment {
+  font: 400 13px/1.45 var(--mono);
+  color: var(--ink-3);
+}
+
+/* Chapter title */
+.chapter-title {
+  margin: 0 0 40px;
+  text-align: center;
+  font: 700 36px/1.15 var(--serif);
+  letter-spacing: -0.015em;
+}
+
+/* Two-column Socratic Q&A dialogue */
+.frames { display: flex; flex-direction: column; }
+
+.qa {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 44px;
+  padding: 22px 0 24px;
+  border-top: 1px solid var(--rule);
+}
+
+.qa:last-of-type { border-bottom: 1px solid var(--rule); }
+
+.q, .a { min-width: 0; }
+.q p, .a p { margin: 0 0 12px; }
+.q p:last-child, .a p:last-child { margin-bottom: 0; }
+
+/* Bare book code blocks */
+.code-box {
+  margin: 12px 0 0;
+  padding: 11px 14px;
+  border-left: 2px solid var(--rule);
+  background: color-mix(in srgb, var(--ink) 3%, transparent);
+  overflow-x: auto;
+}
+
+.code-box pre {
+  margin: 0;
+  font: 400 12.5px/1.55 var(--mono);
+  white-space: pre;
+}
+
+.code-box pre code {
+  font-size: inherit;
+  background: transparent;
+  padding: 0;
+}
+
+.code-box.editor .c { color: var(--ink-3); font-style: italic; }
+.code-box.editor .k { color: var(--accent); font-weight: 600; }
+
+.code-box.terminal { border-left-color: var(--ink-3); }
+.code-box.terminal .e { color: #b53a2a; font-weight: 600; }
+.code-box.terminal .w { color: var(--warn); font-weight: 600; }
+.code-box.terminal .ok { color: #1b7857; font-weight: 600; }
+.code-box.terminal .d { color: var(--ink-3); }
+.code-box.terminal .p { color: var(--accent); font-weight: 600; }
+
+@media (prefers-color-scheme: dark) {
+  .code-box.terminal .e { color: #ff7a68; }
+  .code-box.terminal .ok { color: #67d6aa; }
+}
+
+/* Framed Law box (heavy, foundational — at most 2 per chapter) */
+.law {
+  margin: 34px 0;
+  padding: 24px 28px;
+  border: 2px solid var(--rule-strong);
+}
+
+.law h2 {
+  margin: 0 0 12px;
+  font: 700 24px/1.2 var(--serif);
+}
+
+.law p { margin: 0 0 10px; }
+.law p:last-child { margin-bottom: 0; }
+
+/* Rule box (lighter, nimble craft rule) */
+.rule {
+  margin: 26px 0;
+  padding: 18px 24px;
+  border: 1px solid var(--rule);
+  border-left: 3px solid var(--rule-strong);
+}
+
+.rule h3 {
+  margin: 0 0 8px;
+  font: 600 19px/1.25 var(--serif);
+}
+
+.rule p { margin: 0 0 8px; }
+.rule p:last-child { margin-bottom: 0; }
+
+/* Breather interlude */
+.interlude {
+  margin: 44px 0;
+  text-align: center;
+}
+
+.interlude h2 {
+  margin: 0 0 10px;
+  font: 700 22px/1.25 var(--serif);
+}
+
+.interlude > p {
+  max-width: 520px;
+  margin: 0 auto;
+  color: var(--ink-2);
+  font-style: italic;
+}
+
+.interlude .reserve {
+  max-width: 440px;
+  margin: 24px auto 0;
+  padding: 52px 24px;
+  border: 1px solid var(--rule-strong);
+  color: var(--ink-2);
+  font-size: 16px;
+}
+.interlude .reserve p { margin: 0; }
+
+/* Book colophon */
+.colophon {
+  margin-top: 48px;
+  padding-top: 22px;
+  border-top: 1px solid var(--rule);
+  text-align: center;
+  font-size: 16px;
+}
+
+.colophon p { margin: 0 0 10px; }
+.colophon p:last-child { margin-bottom: 0; }
+
+.sep {
+  margin: 0 10px;
+  color: var(--ink-3);
+}
+
+.quiet-controls {
+  font-size: 13.5px;
+  color: var(--ink-3);
+}
+
+/* Mobile */
+@media (max-width: 740px) {
+  body { font-size: 17px; }
+  .book { padding: 26px 20px 64px; }
+  .running-head { margin-bottom: 30px; }
+  .title-page h1 { font-size: 36px; }
+  .chapter-title { font-size: 30px; margin-bottom: 28px; }
+  .qa {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+  .a {
+    padding-top: 14px;
+    border-top: 1px dotted var(--rule);
+  }
+  .law { padding: 18px 20px; }
+  .interlude .reserve { padding: 36px 18px; }
+}

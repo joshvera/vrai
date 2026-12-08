@@ -1,0 +1,145 @@
+// Misra's reachability algorithm, run by several processes at once: each takes a node from
+// vroot, marks it if no process has, and moves its successors to vroot, until vroot is
+// empty and the marked nodes are those reachable from the root. A port of tlaplus/Examples
+// specifications/MisraReachability/ParReach.tla, in PlusCal, with MCParReach's model, which
+// checks that it refines Reachable (Refines). Each PlusCal label is an action of the same
+// name.
+
+type Node;
+
+type Proc;
+
+const ROOT: Node;
+
+const SUCC: Map<Node, Set<Node>>;
+
+use reachable { type Node = Node; const ROOT = ROOT; const SUCC = SUCC; }
+
+type Pc = | A | B | C | Done
+
+// ProcsAssump: a process at least. RootAssump is ROOT's type.
+fn procs_assump() -> Bool {
+    !{ p for p: Proc }.is_empty()
+}
+
+struct State {
+    marked: Set<Node>,
+    // The nodes still to visit.
+    vroot: Set<Node>,
+    pc: Map<Proc, Pc>,
+    u: Map<Proc, Node>,
+    // The successors a process has yet to move to vroot.
+    to_vroot: Map<Proc, Set<Node>>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            marked: {},
+            vroot: {ROOT},
+            pc: { p -> A for p: Proc },
+            u: { p -> ROOT for p: Proc },
+            to_vroot: { p -> {} for p: Proc },
+        }
+    }
+
+    action a(self, p: Proc) -> State {
+        require self.pc[p] == A;
+        if !self.vroot.is_empty() {
+            any v in self.vroot { Self {
+                ..self,
+                u: self.u.update(p, v),
+                pc: self.pc.update(p, B),
+            } }
+        } else {
+            Self { ..self, pc: self.pc.update(p, Done) }
+        }
+    }
+
+    action b(self, p: Proc) -> State {
+        require self.pc[p] == B;
+        let v = self.u[p];
+        if !(v in self.marked) {
+            Self {
+                ..self,
+                marked: self.marked | {v},
+                to_vroot: self.to_vroot.update(p, SUCC[v]),
+                pc: self.pc.update(p, C),
+            }
+        } else {
+            Self { ..self, vroot: self.vroot - {v}, pc: self.pc.update(p, A) }
+        }
+    }
+
+    action c(self, p: Proc) -> State {
+        require self.pc[p] == C;
+        if !self.to_vroot[p].is_empty() {
+            any w in self.to_vroot[p] {
+                Self {
+                    ..self,
+                    vroot: self.vroot | {w},
+                    to_vroot: self.to_vroot.update(p, self.to_vroot[p] - {w}),
+                }
+            }
+        } else {
+            Self { ..self, pc: self.pc.update(p, A) }
+        }
+    }
+
+    action process(self, p: Proc) -> State {
+        any {
+            self.a(p),
+            self.b(p),
+            self.c(p),
+        }
+    }
+
+    // Every process is done: PlusCal's stuttering step, so that the end isn't a deadlock.
+    action terminating(self) -> State {
+        require all p: Proc { self.pc[p] == Done };
+        self
+    }
+
+    action next(self) -> State {
+        any {
+            any p: Proc { self.process(p) },
+            self.terminating(),
+        }
+    }
+
+    // R: Misra's vroot has the successors a process has yet to move to vroot, and Misra's
+    // algorithm is done when every process is.
+    fn as_reachable(self) -> reachable::State {
+        reachable::State {
+            marked: self.marked,
+            vroot: self.vroot | { self.to_vroot[p] for p: Proc }.flatten(),
+            pc: if all q: Proc { self.pc[q] == Done } {
+                reachable::Pc::Done
+            } else {
+                reachable::Pc::A
+            },
+        }
+    }
+
+    fn inv(self) -> Bool {
+        all q: Proc {
+            (self.pc[q] in {A, B, Done} ==> self.to_vroot[q].is_empty())
+                && (self.pc[q] == B ==> self.u[q] in self.vroot | self.marked)
+        }
+    }
+}
+
+model mc {
+    type Node = {n1, n2, n3, n4};
+    type Proc = {p1, p2};
+    const ROOT = n1;
+    // ConnectedToSomeButNotAll: the first function with two successors each that TLC's
+    // CHOOSE finds.
+    const SUCC = { n1 -> {n1, n2}, n2 -> {n1, n2}, n3 -> {n1, n2}, n4 -> {n1, n2} };
+    init = State::init;
+    next = State::next;
+    assumptions = [procs_assump];
+    invariants = [State::inv];
+    fairness = [all p: Proc { weakly_fair(|s: State| s.process(p)) }];
+    refines = [reachable::main via State::as_reachable];
+}

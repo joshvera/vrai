@@ -1,0 +1,49 @@
+// `spock trace` on properties it decides in part or not at all (tests/trace_unchecked.rs).
+type K = | One | Two
+type A;
+struct State { x: 0..9, y: 0..9 }
+impl State {
+    action init() -> State { State { x: 0, y: 0 } }
+    action incr(self) -> State { require self.x < 9; State { ..self, x: self.x + 1 } }
+    action bump(self) -> State { require self.y < 9; State { ..self, y: self.y + 1 } }
+    action next(self) -> State { any { self.incr(), self.bump() } }
+    fn small(self) -> Bool { self.x < 3 }
+    fn done(self) -> Bool { self.x == 4 }
+    fn moved(self) -> Bool { self.y > 0 }
+    fn started(self) -> Bool { self.x == 0 && self.y == 0 }
+    // A safety part, checked, and a liveness part, listed.
+    fn mixed_live() -> Temporal { always(State::small) && eventually(State::done) }
+    // The same under a binder: x != 2 for One.
+    fn binder() -> Temporal {
+        all k: K {
+            always(|s: State| s.x != (if k == One { 2 } else { 5 }))
+                && eventually(|s: State| s.x == 1)
+        }
+    }
+    fn past_only() -> Temporal { always(State::moved ==> once(State::started)) }
+    fn starts_at_one() -> Temporal { |s: State| s.x == 1 }
+    fn low(self) -> Bool { self.x < 2 }
+    fn slowly(self, next: State) -> Bool { next.x < 2 }
+    fn live() -> Temporal { eventually(State::done) }
+    fn live_moved() -> Temporal { eventually(State::moved) }
+    fn can_finish() -> Temporal { possibly(State::done) }
+}
+model base { type A = {a1, a2}; init = State::init; next = State::next; deadlock = false; }
+model mixed { ..base; properties = [State::mixed_live]; }
+model binder { ..base; properties = [State::binder]; }
+// A liveness property alone: the trace lists it and passes.
+model live { ..base; properties = [State::live]; }
+// A past property: a run can refute it and the trace check doesn't monitor it, so it refuses.
+model past { ..base; properties = [State::past_only]; }
+// `spock check` refuses liveness under a symmetry that renames state: nothing decides live here.
+model live_sym { ..base; properties = [State::live]; symmetry = [A]; }
+// The initial state violates the property: no bound explains that.
+model initial { ..base; invariants = [State::small]; properties = [State::starts_at_one]; }
+// `spock check` explores up to x = 1 and checks x = 2, which passes: the run left the bound.
+model cut { ..base; invariants = [State::small]; constraints = [State::low]; }
+model step_cut { ..base; invariants = [State::small]; step_constraints = [State::slowly]; }
+// The violating state is the first outside the bound: `spock check` checks it, so the bound
+// didn't hide it.
+model same { ..base; invariants = [State::small]; constraints = [State::small]; }
+// `spock check` refuses the model for its symmetry: both liveness properties are undecided.
+model refused { ..base; properties = [State::live, State::live_moved]; symmetry = [A]; }
