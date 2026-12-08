@@ -1,6 +1,6 @@
 # F0014 - Effects, certificates and effect traces in Spock
 
-- Status: Draft, rev 2.10 (§4, the raft-rs case study). All three parts are built; this text describes what is built, and
+- Status: Draft, rev 2.11 (binary certificates, chunk-local loading; rev 2.10 added §4, the raft-rs case study). All three parts are built; this text describes what is built, and
   "Not yet" lists what isn't. Fork RFD; not proposed upstream.
 - Reviews (Fable, `research/effects-certs/` in the project files): rev 1 3/5; rev 2 3.5/5;
   rev 2.4 3.5/5 (§1 2.5, §2 4.5, §3 3.5). Rev 2.5 applies rev 2.4's changes 1 to 5: opacity
@@ -300,11 +300,62 @@ reported.
   run in CI: `ewd998` (two models) and `paxos/three_ballots` take longer than a minute, and
   `scheduling_allocator/three_clients`.
 
+### Binary certificates (rev 2.11)
+
+A certificate path ending `.bin` gets a binary file with the same content as version 3's
+JSON (`Certificate::write_binary`, read by `formal/Cert/Cert/Bin.lean`). Little-endian:
+
+```text
+"SPOCKCRT"  u32 version  u32 0
+u64 h  header: h bytes of JSON (spec, model, program, version, refinement, init, fairness, helpers, depth)
+u64 t  u64 entry_end[t]  entry bytes   value table
+u64 n  u32 node[n]                     node i is table entry node[i]
+u64 edge_end[n]  u64 m  u32 target[m]  node i's successors = target[edge_end[i-1]..edge_end[i]]
+```
+
+- **Values** (`spock_ir::value_bytes`): a tag byte, then LEB128 varints (zigzag for `Int`),
+  no field names. The tags are pinned by a test.
+- **Sharing.** The table hash-conses compound values: an entry's compound child is tag 11
+  and the index of an earlier entry. A node is one entry. States that share a node record,
+  a message or a log share its bytes.
+- **Writing.** `certificate()` interns each state as it decodes it, and the file is
+  serialized straight to disk, as is JSON now. Neither holds a decoded tree per state.
+- **Trust.** The reader is outside the trusted base, like the JSON one. A wrong decoding
+  only makes `certify` fail, since the checker recomputes successors and compares values.
+  `ci/bin_mutants.py` damages a `.bin` (a node naming another entry, an edge to another
+  node, a node past the table, a table byte, a cut-off file); each fails or is refused.
+- **Chunk-local loading.** `spockcert --chunk j/k` now computes the successor rows (`tgt`,
+  `seg`) only for its nodes `n % k = j`, and leaves the other rows empty. The exception is a
+  chunk that holds a spec fairness instance `i % k = j`, whose graph check reads every row.
+  `LiveOracle.checkNode_congr` (`Cert/ChunkLocal.lean`, no `sorry`, axioms `propext` and
+  `Quot.sound`) proves that `checkNode` at `n` reads only `n`'s row and the node-indexed
+  fields. Not yet proved: the file-level statement that `certifyChunk` on the emptied file
+  equals `certifyChunk` on the full one. It waits for PR 7's changes to `Cert/Spock.lean`.
+  Every seeded mutant of `peterson` and `scheduling_allocator` fails in some chunk.
+
+Results (4 cores, Lean 4.36, spockcert with PR 7's evaluator for `SeqOf`):
+
+| certificate | states | file | peak to write | Lean, 1 process | Lean, 4 chunks |
+|---|---|---|---|---|---|
+| raft-rs `cert3` (§4) | 770,206 | 40 MB (JSON: out of memory past 13.8 GB) | 0.29 GB | 8.1 min, 0.57 GB | 2.2 min, 0.35 GB each |
+| raft-rs `cert3`, pre-vote on | 4,034,040 | 212 MB (52 B a state) | 1.6 GB | not run | 9.4 min, 1.5 GB each |
+| raft-rs `cert3_small` | 16,002 | 1.6 MB (JSON 64 MB) | | 14 s (load 4.5 s) | |
+
+The state table takes about 24 B a state; the rest of the file is edges (4 B a target, 8 B a
+node offset). spock checks the 4.0M model in 22 s (72 s with the certificate's graph). The
+Lean check is about 26 times that on 4 chunks. Each node's successors are evaluated twice,
+once to align the file's edges with the oracle's order (untrusted) and once in `checkNode`.
+
 ### Not yet
 
-Scale past about 10^5 states: the check still evaluates each fairness instance per node,
-and a chunk loads the whole file. The target is the corpus's largest refinement,
-`ewd998/four` (9.7 M states); it needs per-chunk loading or a streamed node table.
+- The file-level chunk-local theorem (above).
+- Evaluating each node's successors once instead of twice. That changes `checkEdge` to
+  find a successor among the node's edges rather than at an aligned index, a change to the
+  checked algorithm.
+- Fairness instances still make every chunk compute every row.
+- `ewd998/four` has a state constraint, which certificates refuse. A guarded step, as in
+  raft-rs `cert3`, changes the state count, and its 219M states (the spec's notes) are past
+  this machine.
 
 ### Forward-backward certificates (Lean side only)
 
@@ -425,9 +476,9 @@ version the testbed's driver pins.
   states, a 64 MB certificate, which `spockcert` passes in 24 s (load 13 s), or 17 s on 4
   chunks; the 4 seeded mutants fail. That needs `SeqOf` in the Lean evaluator (4b99ba5, PR 7's
   branch).
-- **Scale gap.** Emitting `cert3`'s certificate runs out of 15 GB: `certificate()` holds every
-  state as a decoded `Value`, and a raft-rs state is about 4 KB of JSON. Both sides need
-  streamed or per-chunk loading before a 10^6-state raft-rs certificate.
+- **Scale (rev 2.11).** As JSON, `cert3`'s certificate ran out of 15 GB. As `.bin` it is 40 MB
+  and passes Lean in 2.2 min on 4 chunks. With pre-vote on (4,034,040 states) it is 212 MB
+  and passes in 9.4 min (§2, Binary certificates).
 
 ## Plan
 
