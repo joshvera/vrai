@@ -10,6 +10,7 @@ import Cert.NodeCert
 import Cert.LiveComplete
 import Cert.Spock
 import Cert.Sym
+import Cert.SpockSym
 
 /-! CI checks the axioms of these theorems: only `propext`, `Classical.choice`, `Quot.sound`. -/
 #print axioms LeslieSim.CertOracle.refines_live
@@ -24,3 +25,5 @@ import Cert.Sym
 #print axioms LeslieSim.ring_live
 #print axioms LeslieSim.Ren.refines_spec_unfolded
 #print axioms LeslieSim.r3_live
+#print axioms SpockCert.certifyQ_sound
+#print axioms SpockCert.certifyQ_total
