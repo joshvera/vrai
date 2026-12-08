@@ -1569,8 +1569,11 @@ impl<'a> Search<'a, '_> {
             // SAFETY: every id here came from this set, and the workers wait.
             .map(|id| as_words(&unsafe { shared.seen.state(*id) })[..vars].to_vec())
             .collect();
-        let states: Vec<Value> =
-            ids.iter().map(|id| Value::Struct(program.state, self.values(*id).fields)).collect();
+        // Encoded one at a time: a decoded tree per state would not fit for big states.
+        let mut states = crate::cert::Nodes::new();
+        for id in ids {
+            states.push(&Value::Struct(program.state, self.values(*id).fields));
+        }
         let n = ids.len();
         let succ: Vec<Vec<u32>> = (0..n).map(|s| graph.successors(s as u32).to_vec()).collect();
         let refinement = &model.refinements[plan.refinement];

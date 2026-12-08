@@ -2,9 +2,18 @@
 //! certificate that it refines one of its `refines` specs, with the model's IR, for the Lean
 //! checker `spockcert` (`formal/Cert`).
 
-use std::{path::Path, process::ExitCode};
+use std::{
+    fs::File,
+    io::{BufWriter, Write},
+    path::Path,
+    process::ExitCode,
+};
 
-use spock_engine::{Options, Outcome, cert::Request};
+use serde::Serialize;
+use spock_engine::{
+    Options, Outcome,
+    cert::{Certificate, Request},
+};
 use spock_ir::Program;
 use spock_report::{Disk, Sources};
 
@@ -50,17 +59,12 @@ pub(crate) fn run(
             return ExitCode::from(NO_CERTIFICATE);
         }
     };
-    let file = serde_json::json!({
-        "spec": spec,
-        "model": program.model.name,
-        "program": program,
-        "certificate": certificate,
-    });
-    if let Err(err) = std::fs::write(path, file.to_string()) {
+    let extra = Extra { spec, model: &program.model.name, program };
+    if let Err(err) = write(&certificate, &extra, path) {
         eprintln!("spock check: can't write {}: {err}", path.display());
         return ExitCode::from(SPEC_ERROR);
     }
-    let edges: usize = certificate.edges.iter().map(Vec::len).sum();
+    let edges = certificate.edges.count();
     println!(
         "certificate: {} states, {edges} steps, {} fairness instances, {} helpers -> {}",
         certificate.nodes.len(),
@@ -69,6 +73,32 @@ pub(crate) fn run(
         path.display()
     );
     ExitCode::SUCCESS
+}
+
+/// What a certificate file carries besides the certificate.
+#[derive(Serialize)]
+struct Extra<'p> {
+    spec: &'p str,
+    model: &'p str,
+    program: &'p Program,
+}
+
+/// A path ending `.bin` gets the binary layout ([`Certificate::write_binary`]); any other gets
+/// JSON. Both are written as they are serialized, never held whole.
+fn write(certificate: &Certificate, extra: &Extra, path: &Path) -> std::io::Result<()> {
+    let mut w = BufWriter::new(File::create(path)?);
+    if path.extension().is_some_and(|e| e == "bin") {
+        certificate.write_binary(extra, &mut w)?;
+    } else {
+        #[derive(Serialize)]
+        struct Whole<'c> {
+            #[serde(flatten)]
+            extra: &'c Extra<'c>,
+            certificate: &'c Certificate,
+        }
+        serde_json::to_writer(&mut w, &Whole { extra, certificate })?;
+    }
+    w.flush()
 }
 
 /// `spock check --ir-json FILE`: the model's IR as JSON, the program a certificate embeds.

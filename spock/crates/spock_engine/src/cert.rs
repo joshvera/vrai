@@ -8,10 +8,10 @@
 //! module ranks each spec instance's region and writes the file. Nothing here is trusted: the
 //! Lean checker recomputes every state's successors and every predicate.
 
-use std::sync::Mutex;
+use std::{io::Write, sync::Mutex};
 
-use serde::Serialize;
-use spock_ir::Value;
+use serde::{Serialize, Serializer, ser::SerializeSeq};
+use spock_ir::{Value, value_bytes};
 
 /// What [`crate::certify`] is asked for, and where it leaves the result.
 pub struct Request {
@@ -44,7 +44,7 @@ pub(crate) struct Instance {
 pub(crate) struct Raw {
     pub refinement: usize,
     /// Each state, as a struct value.
-    pub states: Vec<Value>,
+    pub states: Nodes,
     /// States `0..initial` are the initial states.
     pub initial: usize,
     /// Each state's successors, without itself.
@@ -60,10 +60,10 @@ pub struct Certificate {
     pub refinement: usize,
     /// Each node's state. Its image under the mapping, and each edge's two-state segment,
     /// are the checker's to compute (version 3): the file carries no `rep`, `seg` or `wit`.
-    pub nodes: Vec<Value>,
+    pub nodes: Nodes,
     pub init: Vec<u32>,
     /// Each node's successors, by node.
-    pub edges: Vec<Vec<u32>>,
+    pub edges: Edges,
     pub fairness: Vec<Fairness>,
     pub helpers: Vec<Helper>,
     /// The most levels any node's ranking has.
@@ -105,8 +105,7 @@ pub(crate) fn build(raw: Raw) -> Result<Certificate, String> {
         });
     }
     let depth = fairness.iter().flat_map(|f| &f.levels).map(|l| l.len() as u32).max();
-    let nodes = raw.states.clone();
-    let edges = raw.succ.clone();
+    let edges = Edges::new(&raw.succ);
     let helpers = raw
         .helpers
         .iter()
@@ -115,13 +114,171 @@ pub(crate) fn build(raw: Raw) -> Result<Certificate, String> {
     Ok(Certificate {
         version: 3,
         refinement: raw.refinement,
-        nodes,
         init: (0..raw.initial as u32).collect(),
         edges,
         fairness,
         helpers,
         depth: depth.unwrap_or(0),
+        nodes: raw.states,
     })
+}
+
+/// The states, each [`value_bytes`]-encoded, one after another: a few hundred bytes a state
+/// where a decoded [`Value`] tree takes kilobytes. Serialized as the list of values.
+#[derive(Debug, Clone, Default)]
+pub struct Nodes {
+    /// Node `i` is `bytes[offsets[i]..offsets[i + 1]]`.
+    offsets: Vec<u64>,
+    bytes: Vec<u8>,
+}
+
+impl Nodes {
+    pub fn new() -> Self {
+        Nodes { offsets: vec![0], bytes: Vec::new() }
+    }
+
+    pub fn push(&mut self, v: &Value) {
+        value_bytes::encode(v, &mut self.bytes);
+        self.offsets.push(self.bytes.len() as u64);
+    }
+
+    pub fn len(&self) -> usize {
+        self.offsets.len().saturating_sub(1)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Node `i`'s encoding.
+    pub fn bytes(&self, i: usize) -> &[u8] {
+        &self.bytes[self.offsets[i] as usize..self.offsets[i + 1] as usize]
+    }
+
+    pub fn get(&self, i: usize) -> Value {
+        value_bytes::decode(self.bytes(i)).expect("nodes this module encoded").0
+    }
+}
+
+impl FromIterator<Value> for Nodes {
+    fn from_iter<I: IntoIterator<Item = Value>>(values: I) -> Self {
+        let mut nodes = Nodes::new();
+        for v in values {
+            nodes.push(&v);
+        }
+        nodes
+    }
+}
+
+impl Serialize for Nodes {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let mut seq = s.serialize_seq(Some(self.len()))?;
+        for i in 0..self.len() {
+            seq.serialize_element(&self.get(i))?;
+        }
+        seq.end()
+    }
+}
+
+/// Each node's successors, flat: node `i`'s are `targets[offsets[i]..offsets[i + 1]]`.
+/// Serialized as a list of lists.
+#[derive(Debug, Clone)]
+pub struct Edges {
+    offsets: Vec<u64>,
+    targets: Vec<u32>,
+}
+
+impl Edges {
+    pub fn new(succ: &[Vec<u32>]) -> Self {
+        let mut offsets = Vec::with_capacity(succ.len() + 1);
+        offsets.push(0);
+        let mut targets = Vec::with_capacity(succ.iter().map(Vec::len).sum());
+        for out in succ {
+            targets.extend_from_slice(out);
+            offsets.push(targets.len() as u64);
+        }
+        Edges { offsets, targets }
+    }
+
+    pub fn of(&self, i: usize) -> &[u32] {
+        &self.targets[self.offsets[i] as usize..self.offsets[i + 1] as usize]
+    }
+
+    /// How many edges in all.
+    pub fn count(&self) -> usize {
+        self.targets.len()
+    }
+}
+
+impl Serialize for Edges {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let n = self.offsets.len() - 1;
+        let mut seq = s.serialize_seq(Some(n))?;
+        for i in 0..n {
+            seq.serialize_element(self.of(i))?;
+        }
+        seq.end()
+    }
+}
+
+/// The start of a binary certificate file.
+pub const MAGIC: &[u8; 8] = b"SPOCKCRT";
+
+/// What a binary certificate's JSON header holds: everything but the nodes and edges.
+#[derive(Serialize)]
+struct Header<'c, E: Serialize> {
+    #[serde(flatten)]
+    extra: &'c E,
+    version: u32,
+    refinement: usize,
+    init: &'c [u32],
+    fairness: &'c [Fairness],
+    helpers: &'c [Helper],
+    depth: u32,
+}
+
+impl Certificate {
+    /// Writes the certificate in the binary layout (F0014 §2, binary certificates), all
+    /// integers little-endian:
+    ///
+    /// ```text
+    /// "SPOCKCRT"  u32 version  u32 0
+    /// u64 h  header: h bytes of JSON (`extra`'s fields, then everything but nodes and edges)
+    /// u64 n  u64 node_end[n]  node bytes   node i = bytes[node_end[i-1]..node_end[i]], value_bytes
+    /// u64 edge_end[n]  u64 m  u32 target[m]   node i's successors = target[edge_end[i-1]..edge_end[i]]
+    /// ```
+    pub fn write_binary(&self, extra: &impl Serialize, w: &mut impl Write) -> std::io::Result<()> {
+        let header = Header {
+            extra,
+            version: self.version,
+            refinement: self.refinement,
+            init: &self.init,
+            fairness: &self.fairness,
+            helpers: &self.helpers,
+            depth: self.depth,
+        };
+        let header = serde_json::to_vec(&header).map_err(std::io::Error::other)?;
+        let u64s = |w: &mut dyn Write, xs: &[u64]| -> std::io::Result<()> {
+            for x in xs {
+                w.write_all(&x.to_le_bytes())?;
+            }
+            Ok(())
+        };
+        w.write_all(MAGIC)?;
+        w.write_all(&self.version.to_le_bytes())?;
+        w.write_all(&0u32.to_le_bytes())?;
+        u64s(w, &[header.len() as u64])?;
+        w.write_all(&header)?;
+        u64s(w, &[self.nodes.len() as u64])?;
+        u64s(w, &self.nodes.offsets[1..])?;
+        w.write_all(&self.nodes.bytes)?;
+        u64s(w, &self.edges.offsets[1..])?;
+        u64s(w, &[self.edges.targets.len() as u64])?;
+        for t in &self.edges.targets {
+            w.write_all(&t.to_le_bytes())?;
+        }
+        Ok(())
+    }
 }
 
 /// The ranking of one spec fairness instance for `LGraph.check` (`formal/Cert`), built as the
@@ -278,7 +435,7 @@ mod tests {
     fn ranks_fall_towards_the_c_step() {
         let raw = Raw {
             refinement: 0,
-            states: vec![Value::Int(0), Value::Int(1), Value::Int(2)],
+            states: [Value::Int(0), Value::Int(1), Value::Int(2)].into_iter().collect(),
             initial: 1,
             succ: vec![vec![1], vec![2], vec![0]],
             spec: Vec::new(),
@@ -294,7 +451,7 @@ mod tests {
     fn a_fair_cycle_without_c_has_no_ranking() {
         let raw = Raw {
             refinement: 0,
-            states: vec![Value::Int(0), Value::Int(1)],
+            states: [Value::Int(0), Value::Int(1)].into_iter().collect(),
             initial: 1,
             succ: vec![vec![1], vec![0]],
             spec: Vec::new(),
@@ -312,7 +469,7 @@ mod tests {
         sf.strong = true;
         let raw = Raw {
             refinement: 0,
-            states: vec![Value::Int(0), Value::Int(1)],
+            states: [Value::Int(0), Value::Int(1)].into_iter().collect(),
             initial: 1,
             succ: vec![vec![1], vec![0]],
             spec: Vec::new(),
@@ -329,7 +486,7 @@ mod tests {
     fn a_strong_instance_ranks_every_node() {
         let raw = Raw {
             refinement: 0,
-            states: vec![Value::Int(0), Value::Int(1)],
+            states: [Value::Int(0), Value::Int(1)].into_iter().collect(),
             initial: 1,
             succ: vec![vec![1], vec![]],
             spec: Vec::new(),
@@ -339,5 +496,49 @@ mod tests {
         spec.strong = true;
         let levels = Ranker::new(&raw, &spec).levels().unwrap();
         assert_eq!(levels, vec![vec![(1, Some(0))], vec![(0, None)]]);
+    }
+
+    /// The binary layout reads back to the same nodes and edges (pins `write_binary`'s
+    /// arithmetic; `formal/Cert` reads the same layout).
+    #[test]
+    fn the_binary_layout_reads_back() {
+        let values = [Value::Int(-3), Value::Seq(vec![Value::Bool(true)]), Value::Int(9)];
+        let raw = Raw {
+            refinement: 1,
+            states: values.iter().cloned().collect(),
+            initial: 1,
+            succ: vec![vec![1, 2], vec![], vec![0]],
+            spec: Vec::new(),
+            helpers: Vec::new(),
+        };
+        let cert = build(raw).unwrap();
+        let mut out = Vec::new();
+        cert.write_binary(&serde_json::json!({"spec": "s"}), &mut out).unwrap();
+        let u64_at = |p: usize| u64::from_le_bytes(out[p..p + 8].try_into().unwrap()) as usize;
+        assert_eq!(&out[..8], MAGIC);
+        assert_eq!(u32::from_le_bytes(out[8..12].try_into().unwrap()), 3);
+        let h = u64_at(16);
+        let header: serde_json::Value = serde_json::from_slice(&out[24..24 + h]).unwrap();
+        assert_eq!((header["spec"].as_str(), header["refinement"].as_u64()), (Some("s"), Some(1)));
+        assert_eq!(header["init"], serde_json::json!([0]));
+        let mut p = 24 + h;
+        let n = u64_at(p);
+        p += 8;
+        let ends: Vec<usize> = (0..n).map(|i| u64_at(p + 8 * i)).collect();
+        p += 8 * n;
+        let mut start = 0;
+        for (i, &end) in ends.iter().enumerate() {
+            assert_eq!(value_bytes::decode(&out[p + start..p + end]).unwrap().0, values[i]);
+            start = end;
+        }
+        p += start;
+        let edge_ends: Vec<usize> = (0..n).map(|i| u64_at(p + 8 * i)).collect();
+        p += 8 * n;
+        let m = u64_at(p);
+        p += 8;
+        let targets: Vec<u32> =
+            (0..m).map(|i| u32::from_le_bytes(out[p + 4 * i..p + 4 * i + 4].try_into().unwrap())).collect();
+        assert_eq!((edge_ends, targets), (vec![2, 2, 3], vec![1, 2, 0]));
+        assert_eq!(p + 4 * m, out.len());
     }
 }

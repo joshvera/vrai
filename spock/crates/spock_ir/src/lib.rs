@@ -31,6 +31,7 @@ mod probability;
 mod trace;
 mod validate;
 mod value;
+pub mod value_bytes;
 
 pub use branching::{BranchFormula, BranchOp};
 pub use past::PastFormula;
