@@ -122,6 +122,38 @@ def mutants_ring(p):
         if u[0] == [{"Field": cf}]:
             u[1] = expr({"Field": [expr({"Local": 0}, sty), cf]}, netty)
     out["carrier-from-expression"] = (m, "State::pass")
+    # Coverage: `next` reads the handler, and an unreachable action on the handler binds `next`
+    # (which once made `next` a handler action and skipped it).
+    m = copy.deepcopy(p)
+    ni, nxt = find_action(m, "State::next")
+    viol = expr({"Binary": ["Eq", rd, copy.deepcopy(rd)]})
+    nxt["body"] = {"If": {"cond": viol, "then": nxt["body"], "otherwise": copy.deepcopy(nxt["body"])}}
+    span = {"file": 0, "lo": 0, "hi": 0}
+    m["actions"].append({"name": "Lossy::dead", "params": 1, "span": span,
+        "locals": [{"name": "h", "ty": netty, "span": span}, {"name": "s", "ty": sty, "span": span}],
+        "body": {"Bind": {"local": 1, "action": ni, "args": [expr({"Local": 1}, sty)], "then": "Stop"}}})
+    out["next-bound-by-handler"] = (m, "State::next")
+
+    # Coverage: `next`'s self retyped (the evaluator is untyped): refused, not skipped.
+    m = copy.deepcopy(p)
+    ni, nxt = find_action(m, "State::next")
+    nxt["locals"][0]["ty"] = 1
+    out["next-retyped"] = (m, "State::next")
+    return out
+
+
+def mutants_layout(p):
+    """Models that must fall outside the calculus, with the reason's prefix."""
+    out = {}
+    m = copy.deepcopy(p)
+    for a in m["actions"]:
+        a.pop("op", None)
+    out["no-op-marks"] = (m, "no interface operations")
+    m = copy.deepcopy(p)
+    i, a = find_action(m, "State::pass")
+    bind = first(a["body"], "Bind")["Bind"]
+    m["actions"][bind["action"]]["op"]["res"] = p["actions"][bind["action"]]["locals"][0]["ty"]
+    out["result-holds-handler"] = (m, "an operation whose result can hold a handler")
     return out
 
 
@@ -162,9 +194,17 @@ def main():
     cases.append(("control-ring", ring, None))
     cases += [(k, m, a) for k, (m, a) in mutants_ring(ring).items()]
     tp = json.load(open(os.path.join(ir_dir, "bench_effects_two_phase__three_rms.json")))
+    layouts = mutants_layout(ring)
     cases.append(("control-two-phase", tp, None))
     cases += [(k, m, a) for k, (m, a) in mutants_two_phase(tp).items()]
     bad = 0
+    for name, (prog, why) in layouts.items():
+        path = os.path.join(work, f"{name}.json")
+        json.dump(prog, open(path, "w"))
+        got = run(binary, path).get("layout", "")
+        ok = got.startswith(why)
+        print(f"{'ok  ' if ok else 'FAIL'} {name}: outside: {got}")
+        bad += not ok
     for name, prog, action in cases:
         path = os.path.join(work, f"{name}.json")
         json.dump(prog, open(path, "w"))
@@ -180,7 +220,8 @@ def main():
             print(f"{'ok  ' if ok else 'FAIL'} {name}: refused {action}: {refused.get(action)}"
                   if ok else f"FAIL {name}: expected {action} (and next) refused, got {refused}")
         bad += not ok
-    print(f"{len(cases) - bad}/{len(cases)} as expected")
+    total = len(cases) + len(layouts)
+    print(f"{total - bad}/{total} as expected")
     sys.exit(1 if bad else 0)
 
 

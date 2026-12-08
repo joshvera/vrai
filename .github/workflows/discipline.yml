@@ -30,6 +30,7 @@ jobs:
           #print axioms Discipline.faithful_err
           #print axioms Discipline.faithful_init
           #print axioms Discipline.accepted_discipline
+          #print axioms Discipline.accepted_discipline_init
           LEAN
           lake env lean Axioms.lean | tee axioms.log
           if grep -o "depends on axioms: \[.*\]" axioms.log | grep -vE "^depends on axioms: \[(propext|Classical.choice|Quot.sound)(, (propext|Classical.choice|Quot.sound))*\]$"; then exit 1; fi

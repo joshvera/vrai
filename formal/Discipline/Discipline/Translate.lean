@@ -25,9 +25,18 @@ Each IR local of a frame has a **shape**, what it holds besides data:
 * `hnd h`: the handle `h` itself;
 * `pair h`: an operation's result `(h, r)`.
 
-The frame datum is the placeholder environment: a local of shape `st h` holds the state with `P`
-in the carrier field... except that the IR wrote it there, so the placeholder environment holds
-the state as the IR built it from placeholders; `hnd` and `pair` locals hold `P` and `(P, r)`.
+The frame datum is the placeholder environment: what the IR computes when every handler value
+is `P`. A local of shape `st h` holds a state whose carrier field holds `P` (or whatever the
+placeholder computation put there, which nothing reads); `hnd` and `pair` locals hold `P` and
+`(P, r)`.
+
+## Types
+
+`Layout.of` also refuses a model in which a handler's representation could reach data other
+than through the carrier: a state field other than the carrier, or an operation's result type,
+whose type can hold a handler, and a handler struct literal in a model action or a function.
+Without these checks the theorems still hold (the driver must then return the model's
+representation, through `HSim`), but surface opacity would not.
 
 ## Expressions
 
@@ -56,6 +65,8 @@ structure OpMark where
   iface : String
   op : String
   res : Bool
+  /-- The result type, `T` of `-> (H, T)`. -/
+  resTy : Option TyId := none
   deriving Repr
 
 /-- The `op` marks of a program's actions, read from its JSON (the mirror `SpockIR.Action`
@@ -67,7 +78,10 @@ def decodeOpMarks (j : Lean.Json) : Except String (Array (Option OpMark)) := do
     | some m => do
       let i ← str (← field m "interface")
       let o ← str (← field m "op")
-      pure (some { iface := i, op := o, res := (fieldOpt m "res").isSome })
+      let r ← match fieldOpt m "res" with
+        | some t => some <$> nat t
+        | none => pure none
+      pure (some { iface := i, op := o, res := r.isSome, resTy := r })
   return marks.toArray
 
 /-! ## The model's handler layout -/
@@ -119,6 +133,74 @@ def closeInner (p : Program) : Nat → List ActionId → List ActionId → List 
         | none => []
       closeInner p n (more ++ todo) (a :: acc)
 
+/-- Whether values of type `t` can hold a handler of `hs`. A type met again on the way (a
+recursive type) holds one only through another path. -/
+def tyHolds (p : Program) (hs : List TypeId) : Nat → List TypeId → TyId → Bool
+  | 0, _, _ => true
+  | n + 1, seen, t => match p.tys[t]? with
+    | some (.defn d) =>
+      if hs.contains d then true
+      else if seen.contains d then false
+      else match p.types[d]? with
+        | some { kind := .struct fs, .. } => fs.any fun f => tyHolds p hs n (d :: seen) f.ty
+        | some { kind := .variant cs, .. } =>
+          cs.any fun c => c.fields.any fun f => tyHolds p hs n (d :: seen) f.ty
+        | _ => false
+    | some (.set e) | some (.seq e) => tyHolds p hs n seen e
+    | some (.map k v) => tyHolds p hs n seen k || tyHolds p hs n seen v
+    | some (.tuple ts) => ts.any (tyHolds p hs n seen)
+    | _ => false
+
+/-- The direct subexpressions of an expression. -/
+def Expr.kids : Expr → List Expr
+  | .mk k _ =>
+    let dom : Domain → List Expr
+      | .set e => [e]
+      | .type _ => []
+    match k with
+    | .bool _ | .int _ | .atom .. | .const _ | .local_ _ | .bitvec _ => []
+    | .field e _ | .component e _ | .unary _ e => [e]
+    | .index a b | .binary _ a b => [a, b]
+    | .builtin _ es | .call _ es | .struct _ es | .ctor _ _ es | .tuple es | .set es | .seq es
+    | .enabled _ es => es
+    | .ite a b c => [a, b, c]
+    | .match_ s arms => s :: arms.map (·.2)
+    | .let_ _ v b => [v, b]
+    | .map es => es.flatMap fun (a, b) => [a, b]
+    | .update b ups => b :: ups.flatMap fun (path, v) =>
+        (path.filterMap fun | .index e => some e | _ => none) ++ [v]
+    | .quant _ bs body | .sumOf bs body => bs.flatMap (dom ·.2) ++ [body]
+    | .setOf bs f body => bs.flatMap (dom ·.2) ++ f.toList ++ [body]
+    | .choose _ d body | .mapOf _ d body => dom d ++ [body]
+
+/-- Some subexpression of `e` satisfies `q`. -/
+def Expr.any (q : Expr → Bool) : Nat → Expr → Bool
+  | 0, _ => true
+  | n + 1, e => q e || (Expr.kids e).any (Expr.any q n)
+
+/-- The expressions of a step, not those of the steps under it. -/
+def Step.exprs : Step → List Expr
+  | .yield e => [e]
+  | .stop => []
+  | .let_ _ v _ => [v]
+  | .oneOf _ d _ | .random _ d _ => match d with
+    | .set e => [e]
+    | .type _ => []
+  | .any _ => []
+  | .ite c _ _ => [c]
+  | .match_ s _ => [s]
+  | .bind _ _ args _ => args
+
+/-- Some expression of a step body satisfies `q` (fuel-bounded, `true` past it). -/
+def Step.anyExpr (q : Expr → Bool) : Nat → Step → Bool
+  | 0, _ => true
+  | n + 1, s => (Step.exprs s).any (Expr.any q n) || match s with
+    | .let_ _ _ k | .oneOf _ _ k | .bind _ _ _ k => Step.anyExpr q n k
+    | .any bs => bs.any (Step.anyExpr q n)
+    | .ite _ t e => Step.anyExpr q n t || Step.anyExpr q n e
+    | .match_ _ arms => arms.any fun (_, b) => Step.anyExpr q n b
+    | _ => false
+
 /-- The layout of a model, or why it is outside the calculus. -/
 def Layout.of (p : Program) (marks : Array (Option OpMark)) : Except String Layout := do
   let ops := (List.range p.actions.size).filter fun a => ((marks[a]?).getD none).isSome
@@ -148,6 +230,30 @@ def Layout.of (p : Program) (marks : Array (Option OpMark)) : Except String Layo
     | some act => act.params > 0 && (act.locals[0]?.map (isH ·.ty)).getD false
     | none => false
   let inner := closeInner p (p.actions.size * p.actions.size + 1) (ops ++ onHandler) []
+  -- Opacity on types: a handler's representation reaches the model only in the carrier field.
+  let nT := p.types.size + 1
+  for (f, i) in fields.zipIdx do
+    if i != cf && tyHolds p handlers nT [] f.ty then
+      throw s!"the state field {f.name} can hold a handler outside the carrier field"
+  for a in ops do
+    match ((marks[a]?).getD none).bind (·.resTy) with
+    | some r => if tyHolds p handlers nT [] r then
+        throw "an operation whose result can hold a handler"
+    | none => pure ()
+  let builds (e : Expr) : Bool := match e with
+    | .mk (.struct d _) _ => handlers.contains d
+    | _ => false
+  -- The model's own actions (init, next, actions of the state); handler structs the model does
+  -- not bind are dead code here.
+  for a in List.range p.actions.size do
+    if let some act := p.actions[a]? then
+      let ofState := act.params > 0 &&
+        (act.locals[0]?.map fun l => tyDef p l.ty == some p.state).getD false
+      if a == p.model.init || a == p.model.next || ofState then
+        if Step.anyExpr builds 100000 act.body then
+          throw s!"{act.name} builds a handler value"
+  for fn in p.fns do
+    if Expr.any builds 100000 fn.body then throw s!"{fn.name} builds a handler value"
   let ctor ← match ops.filter fun a => (((marks[a]?).getD none).map (·.op == "new")).getD false with
     | [a] => pure a
     | cs => throw s!"{cs.length} interface constructors"
@@ -512,9 +618,11 @@ def translate (L : Layout) (a : ActionId) : Except String Translated := do
     let fns ← fnsClean L efuel tfuel rs []
     return { fr := 0, ℓ := 1, init := false, term := t, fns }
 
-/-- The actions the check covers: `init` and every action of the state that is not a handler's. -/
+/-- The actions the check covers: `init`, `next`, and every action whose first parameter is the
+state, whatever binds it. `next` is covered even if it is not such an action, so that it is
+refused rather than skipped; everything `next` binds is translated inside it. -/
 def modelActions (L : Layout) : List ActionId :=
-  (List.range L.prog.actions.size).filter fun a =>
-    a == L.prog.model.init || (isModelAction L a && !L.inner.contains a)
+  ((List.range L.prog.actions.size).filter fun a =>
+    a == L.prog.model.init || a == L.prog.model.next || isModelAction L a)
 
 end Discipline

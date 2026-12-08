@@ -8,7 +8,9 @@ open SpockIR Discipline
 into the source calculus and decide `WT` and `SCommitted` of each term (`disciplineB`). Prints
 one JSON line per model: its verdict, and per action `ok` with the term's size and operations,
 or the reason it was refused. Exit status 1 if any model with interface operations has a refused
-action; a model outside the calculus (`layout`) is reported, not failed, unless `--strict`.
+action; a model outside the calculus (`layout`) is reported, not failed, unless `--strict`
+(`ci/discipline.sh` pins which models may be outside). Each line also lists the model's
+invariants, constraints and view that read the handler's state: properties are not checked.
 -/
 
 def readJson (path : String) : IO Json := do
@@ -52,7 +54,16 @@ def checkModel (path : String) (strict : Bool) : IO (Json × Bool) := do
     let bad := acts.filter fun (_, v) => match v with
       | .refused _ => true
       | .ok .. => false
-    let line := Json.mkObj (base ++ [
+    -- Properties are outside the check: list those that read the handler's state.
+    let m := prog.model
+    let props := m.invariants ++ m.stepProperties ++ m.constraints ++ m.stepConstraints ++
+      m.view.toList
+    let reads := props.eraseDups.filterMap fun f => do
+      let fn ← prog.fns[f]?
+      match cleanE L.cf [(0, .st 0)] efuel fn.body with
+      | some _ => none
+      | none => some (Json.str fn.name)
+    let line := Json.mkObj (base ++ [("properties_reading_handler", Json.arr reads.toArray),
       ("accepted", toJson (acts.length - bad.length)), ("actions", toJson acts.length),
       ("verdicts", Json.mkObj (acts.map fun (n, v) => (n, v.json)))])
     return (line, !bad.isEmpty)

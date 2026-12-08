@@ -14,12 +14,21 @@ So the discipline theorems of the source calculus (`Composed.Source.discipline`)
 action the checker accepts, stated on the IR action itself in `accepted_discipline`: a driver
 that simulates the model's handler, run on an accepted action, never strands an operation, and
 each good run it finishes is a successor the model checker computed, with a related handle.
+`accepted_discipline_init` is the same for `init`, from a handle the constructor makes.
 
-Hypotheses, each a fact the front end or Spock's typing gives:
+Hypotheses. Facts the front end or Spock's typing gives:
 
 * `OpsPair`: an operation with a result yields a `(handler, result)` pair;
 * the action is called with its number of parameters (`WellCalled`);
 * the state is a struct whose carrier field holds `t₀` (`carrier`).
+
+Hypotheses of the statement itself: the IR action has no failing run from this state (`hIR`;
+`faithful` is about good runs); and, for the driver theorems, those of
+`Composed.Source.discipline`: the driver simulates the model's handler (`HSim`), its operations
+return (`Total`), and its run halts (`SHalts`).
+
+Scope: per action. Invariants, temporal properties, fairness and refinement maps are not
+translated and may read the handler's state (the CI report lists those that do).
 -/
 
 namespace Discipline
@@ -298,5 +307,36 @@ theorem accepted_discipline (hc : c.prog = L.prog) {a : ActionId} {t : Translate
   refine ⟨log', o, hv, fun d t₁' ho => ?_⟩
   obtain ⟨hrep, t₂', hse, hr⟩ := hgood d t₁' () ho
   exact ⟨hrep, t₂', (faithful hc ht hi hp hs ha (fun v => v) hIR _).2 ⟨_, d, t₂', hse, rfl⟩, hr⟩
+
+/-- **The discipline, on `init`.** As `accepted_discipline`, for the initial states: a driver run
+of `init` from a handle related to one the model's constructor makes goes on from every prefix,
+and each good end is an initial state of the model, the model's related handle in the carrier
+field. -/
+theorem accepted_discipline_init (hc : c.prog = L.prog) {t : Translated}
+    (ht : translate L L.prog.model.init = .ok t)
+    (hok : disciplineB [t.fr] t.ℓ t.term = true) (hp : OpsPair (L.den c fuel))
+    (hIR : ∀ e s', ¬ (actionProg c fuel L.prog.model.init []).Run default (.err e s'))
+    {t₀ : Val} (hct : (actionProg c fuel L.ctor []).Run default (.ok () t₀))
+    {τ₁ : Type} {R : τ₁ → Val → Prop} {h₁ : Handler OpE τ₁ Err}
+    (hh : Prog.HSim R h₁ (hd (L.den c fuel))) (htot : Prog.Total h₁) (ob₁ : τ₁ → Val) {t₁ : τ₁}
+    (hR : R t₁ t₀)
+    (hhalt : SHalts h₁ ob₁ (t.term.toTm (L.den c fuel)) (env0 t (frameInit L) t₁) ())
+    {log : List (Event OpE)} {w : Unit × τ₁}
+    (hpre : SPrefix h₁ ob₁ (t.term.toTm (L.den c fuel)) (env0 t (frameInit L) t₁) () log w) :
+    ∃ log' o, SVia h₁ ob₁ (t.term.toTm (L.den c fuel)) (env0 t (frameInit L) t₁) ()
+        log w log' o ∧
+      ∀ d t₁', o = .ok (d, t₁') () → Prog.Replay h₁ (log ++ log') t₁ t₁' ∧
+        ∃ t₂', (actionProg c fuel L.prog.model.init []).Run default (.ok () (plug L.cf d t₂')) ∧
+          R t₁' t₂' := by
+  obtain ⟨_, _, _, hfr, hl, _, _⟩ := translate_spec_init ht
+  have hnot : t.ℓ ∉ [t.fr] := by rw [hfr, hl]; decide
+  have hwt := disciplineB_sound (L.den c fuel) hok
+  obtain ⟨log', o, hv, hgood⟩ := Source.discipline hh htot ob₁ (fun v => v) hwt.1 hwt.2
+    (Source.rel_initEnv (fun _ => frameInit L) t₁ hnot)
+    (Source.rel_initEnv (fun _ => frameInit L) t₀ hnot) hR hhalt hpre
+  refine ⟨log', o, hv, fun d t₁' ho => ?_⟩
+  obtain ⟨hrep, t₂', hse, hr⟩ := hgood d t₁' () ho
+  exact ⟨hrep, t₂', (faithful_init hc ht hp (fun v => v) hIR _).2
+    ⟨t₀, _, d, t₂', hct, hse, rfl⟩, hr⟩
 
 end Discipline

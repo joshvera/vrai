@@ -22,6 +22,9 @@ status=0
 python3 - "$work/verdicts.jsonl" <<'PY'
 import json, sys
 rows = [json.loads(l) for l in open(sys.argv[1])]
+# Pinned scope: only these models may be outside the calculus, and all others must be checked.
+OUTSIDE = {"examples_effects_keyed_log__mem.json", "examples_effects_keyed_log__tail.json"}
+EXPECTED_MODELS = 23
 print("| model | IR file | actions accepted | refused |")
 print("|---|---|---|---|")
 for d in rows:
@@ -30,7 +33,13 @@ for d in rows:
         print(f"| {d['model']} | {f} | outside the calculus | {d['layout']} |")
     else:
         bad = "; ".join(f"{n}: {v['why']}" for n, v in d["verdicts"].items() if not v["ok"])
-        print(f"| {d['model']} | {f} | {d['accepted']}/{d['actions']} | {bad} |")
+        props = ", ".join(d.get("properties_reading_handler", []))
+        print(f"| {d['model']} | {f} | {d['accepted']}/{d['actions']} | {bad} |"
+              + (f" properties reading the handler (not checked): {props}" if props else ""))
+outside = {d["file"].split("/")[-1] for d in rows if "layout" in d}
+if len(rows) != EXPECTED_MODELS or outside != OUTSIDE:
+    print(f"scope changed: {len(rows)} models (expected {EXPECTED_MODELS}), outside {sorted(outside)}")
+    sys.exit(1)
 PY
 if [ "$status" -ne 0 ]; then echo "a model has a refused action"; exit 1; fi
 python3 ci/discipline_mutants.py "$bin" "$work/ir" "$work/mutants"
