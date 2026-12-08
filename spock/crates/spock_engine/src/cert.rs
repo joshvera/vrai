@@ -45,8 +45,6 @@ pub(crate) struct Raw {
     pub refinement: usize,
     /// Each state, as a struct value.
     pub states: Vec<Value>,
-    /// Each state's image under the mapping.
-    pub reps: Vec<Value>,
     /// States `0..initial` are the initial states.
     pub initial: usize,
     /// Each state's successors, without itself.
@@ -55,38 +53,23 @@ pub(crate) struct Raw {
     pub helpers: Vec<Instance>,
 }
 
-/// A certificate file (version 2, F0014 §2: the `LCert` of `formal/Cert/Cert/NodeCert.lean`).
+/// A certificate file (version 3, F0014 §2: the `LCert` of `formal/Cert/Cert/NodeCert.lean`).
 #[derive(Debug, Clone, Serialize)]
 pub struct Certificate {
     pub version: u32,
     pub refinement: usize,
-    pub nodes: Vec<Node>,
+    /// Each node's state. Its image under the mapping, and each edge's two-state segment,
+    /// are the checker's to compute (version 3): the file carries no `rep`, `seg` or `wit`.
+    pub nodes: Vec<Value>,
     pub init: Vec<u32>,
-    pub edges: Vec<Vec<Edge>>,
+    /// Each node's successors, by node.
+    pub edges: Vec<Vec<u32>>,
     pub fairness: Vec<Fairness>,
     pub helpers: Vec<Helper>,
     /// The most levels any node's ranking has.
     pub depth: u32,
 }
 
-#[derive(Debug, Clone, Serialize)]
-pub struct Node {
-    pub state: Value,
-    pub rep: Value,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct Edge {
-    pub to: u32,
-    /// The abstract segment, `[f(x), f(y)]`: always two states, a stutter when they are
-    /// equal.
-    pub seg: Vec<Value>,
-    /// Per spec fairness instance, the position of its step in `seg`.
-    pub wit: Vec<u32>,
-}
-
-/// A spec fairness instance: per node, the condition `Q` (here: the instance's action is
-/// enabled at the node's image) and the lexicographic ranking, outermost level first, each
 /// `[rank, helper]` (`helper` indexes `helpers`, or is null at a component without `Q`).
 /// Nodes the check doesn't rank (outside `Q`, for a weak instance) have `[]`.
 #[derive(Debug, Clone, Serialize)]
@@ -122,33 +105,15 @@ pub(crate) fn build(raw: Raw) -> Result<Certificate, String> {
         });
     }
     let depth = fairness.iter().flat_map(|f| &f.levels).map(|l| l.len() as u32).max();
-    let nodes = raw
-        .states
-        .iter()
-        .zip(&raw.reps)
-        .map(|(s, r)| Node { state: s.clone(), rep: r.clone() })
-        .collect();
-    let edges = raw
-        .succ
-        .iter()
-        .enumerate()
-        .map(|(n, succ)| {
-            succ.iter()
-                .map(|&t| Edge {
-                    to: t,
-                    seg: vec![raw.reps[n].clone(), raw.reps[t as usize].clone()],
-                    wit: vec![0; raw.spec.len()],
-                })
-                .collect()
-        })
-        .collect();
+    let nodes = raw.states.clone();
+    let edges = raw.succ.clone();
     let helpers = raw
         .helpers
         .iter()
         .map(|h| Helper { fairness: h.fairness, binders: h.binders.clone(), strong: h.strong })
         .collect();
     Ok(Certificate {
-        version: 2,
+        version: 3,
         refinement: raw.refinement,
         nodes,
         init: (0..raw.initial as u32).collect(),
@@ -314,7 +279,6 @@ mod tests {
         let raw = Raw {
             refinement: 0,
             states: vec![Value::Int(0), Value::Int(1), Value::Int(2)],
-            reps: vec![Value::Int(0), Value::Int(0), Value::Int(0)],
             initial: 1,
             succ: vec![vec![1], vec![2], vec![0]],
             spec: Vec::new(),
@@ -331,7 +295,6 @@ mod tests {
         let raw = Raw {
             refinement: 0,
             states: vec![Value::Int(0), Value::Int(1)],
-            reps: vec![Value::Int(0), Value::Int(0)],
             initial: 1,
             succ: vec![vec![1], vec![0]],
             spec: Vec::new(),
@@ -350,7 +313,6 @@ mod tests {
         let raw = Raw {
             refinement: 0,
             states: vec![Value::Int(0), Value::Int(1)],
-            reps: vec![Value::Int(0), Value::Int(0)],
             initial: 1,
             succ: vec![vec![1], vec![0]],
             spec: Vec::new(),
@@ -368,7 +330,6 @@ mod tests {
         let raw = Raw {
             refinement: 0,
             states: vec![Value::Int(0), Value::Int(1)],
-            reps: vec![Value::Int(0), Value::Int(1)],
             initial: 1,
             succ: vec![vec![1], vec![]],
             spec: Vec::new(),

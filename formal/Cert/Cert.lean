@@ -18,6 +18,7 @@ import Cert.Complete
 #print axioms LeslieSim.LGraph.check_iff
 #print axioms SpockCert.certify_sound
 #print axioms SpockCert.certify_total
+#print axioms SpockCert.certifyChunk_all
 #print axioms SpockIR.Val.eqB_sound
 #print axioms LeslieSim.SafeOracle.refinesB
 #print axioms LeslieSim.refines_fwd_bwd
