@@ -12,8 +12,9 @@ rule, which reads each instance as itself, is unsound (`nl_naive_accepts`).
 Two checks, one meaning. `Ren.expand` is the orbit unfolding: node `(n, g)` has state
 `g • st n`. It is a function of the quotient, never stored.
 - `Ren.ucheck` runs `LiveOracle.check` on the unfolding, node by node: quotient memory,
-  unreduced time. Sound with no hypothesis on the renamings (`refines_unfolded`), so it is
-  the mode a checker can use today.
+  at least unreduced time (`|Q|·|G|` nodes). Sound with no hypothesis on the renamings
+  (`refines_unfolded`). A Spock checker needs an instance of it (renamings on `Val`,
+  totality at every unfolded node), not built here.
 - `qcheck` checks only the representatives. It implies `ucheck` when the oracle is
   equivariant (`LiveSym`, `expand_check`). Those hypotheses quantify over all states; for
   Spock's values (sets and maps are sorted lists) they can hold only on canonical values,
@@ -600,7 +601,8 @@ theorem expand_check (h : sy.qcheck c = true) : o.check (sy.expand c) = true := 
   exact ⟨⟨expand_init h, fun N hN => expand_node h hN⟩, fun I _ => expand_graph h I⟩
 
 /-- **Soundness of quotient certificates.** As `LiveOracle.refines`, for the model whose
-    graph was reduced by the symmetry. -/
+    graph was reduced by the symmetry. The `LiveSym` hypotheses are not instantiated for
+    Spock's values (see the header). -/
 theorem refines (h : sy.qcheck c = true) (e : exec σ)
     (he : o.concrete.toSpec.safety_stutter e) (hfair : ∀ k, fairness (o.sf k) (o.H k) e) :
     ∃ ea, o.abstract.toSpec.safety_stutter ea ∧
