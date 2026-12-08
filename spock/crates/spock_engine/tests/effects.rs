@@ -121,4 +121,34 @@ mod traces {
         let bad = OK.replace(r#""res": "Delivered""#, r#""res": "Maybe""#);
         assert!(spock_types::trace(&program, "run.jsonl", &bad).is_err());
     }
+
+    #[test]
+    fn the_first_line_is_matched_on_its_operations_too() {
+        // `init` makes the network with `Net::new`, a constructor, which no line lists.
+        let none =
+            OK.replace(r#"{"action": "State::init"}"#, r#"{"action": "State::init", "ops": []}"#);
+        assert_ne!(none, OK);
+        assert!(matches!(check("bag", &none), Outcome::Matches { .. }));
+        let claimed = OK.replace(
+            r#"{"action": "State::init"}"#,
+            r#"{"action": "State::init", "ops": [{"op": "recv", "res": [1, "Token"]}]}"#,
+        );
+        assert!(matches!(check("bag", &claimed), Outcome::Diverges { at: 0, .. }));
+    }
+
+    #[test]
+    fn a_hidden_action_does_no_operation() {
+        let source = RING.replace(
+            "    init = State::init;",
+            "    init = State::init;\n    hidden = [State::deliver];",
+        );
+        assert_ne!(source, RING);
+        let program = load(&source, "bag");
+        let trace = spock_types::trace(&program, "run.jsonl", OK).unwrap();
+        let error = match validate(&program, &trace, &Options::default()).outcome {
+            Outcome::Error { message, .. } => message,
+            other => panic!("{other:?}"),
+        };
+        assert!(error.contains("does an interface operation"), "{error}");
+    }
 }

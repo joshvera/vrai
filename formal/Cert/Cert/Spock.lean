@@ -320,6 +320,66 @@ theorem certify_sound (w : World) (F : File) (h : certify w F = true)
   simp only [certify, Bool.and_eq_true] at h
   exact w.oracle.refines (F.lcert w) h.2 e he hfair
 
+/-- The model's reachable states, by its own `init` and steps. -/
+inductive World.Reach (w : World) : Val → Prop
+  | init {s : Val} : s ∈ w.initsL → w.Reach s
+  | step {s s' : Val} : w.Reach s → s' ∈ w.succL s → w.Reach s'
+
+/-- On a passing check every reachable state of the model is a node of the certificate. -/
+theorem reach_node (w : World) (F : File) (h : w.oracle.check (F.lcert w) = true) {s : Val}
+    (hs : w.Reach s) : ∃ n, n < F.st.size ∧ F.st.getD n default = s := by
+  simp only [LiveOracle.check, Bool.and_eq_true, List.all_eq_true, List.mem_range] at h
+  obtain ⟨⟨hini, hnodes⟩, -⟩ := h
+  induction hs with
+  | @init s hs =>
+    obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hs
+    have := allIdx_get hini k hk
+    simp only [LiveOracle.checkInit, Bool.and_eq_true, decide_eq_true_eq] at this
+    exact ⟨_, this.1.1, this.1.2⟩
+  | @step s s' _ hs' ih =>
+    obtain ⟨n, hn, rfl⟩ := ih
+    have := hnodes n hn
+    simp only [LiveOracle.checkNode, Bool.and_eq_true] at this
+    obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hs'
+    have := allIdx_get this.2 j hj
+    simp only [LiveOracle.checkEdge, Bool.and_eq_true, decide_eq_true_eq] at this
+    exact ⟨_, this.1.1.1, this.1.1.2⟩
+
+/-- **What `total` adds.** On a pass, at every reachable state `s` of the model, the evaluator
+    returned a value, not an error, for: `s`'s successors, `f s`, the spec's successors at
+    `f s`, and the steps of every spec instance at `f s` and every helper at `s`; and the
+    model's and the spec's initial states. So the specs `certify_sound` speaks of are the
+    evaluator's results, never the empty list or `default` that stands for an error. -/
+theorem certify_total (w : World) (F : File) (h : certify w F = true) :
+    okB w.c.initStates = true ∧ okB (runAction w.c maxDepth w.init [] false) = true ∧
+    ∀ s, w.Reach s →
+      okB (w.c.successors s) = true ∧ okB (callFn w.c w.map [s]) = true ∧
+      okB (runAction w.c maxDepth w.next [w.f s] false) = true ∧
+      (∀ i ∈ w.spec.toList, okB (runAction w.c maxDepth i.action (w.f s :: i.args) false) = true) ∧
+      (∀ i ∈ w.helpers.toList, okB (runAction w.c maxDepth i.action (s :: i.args) false) = true) := by
+  simp only [certify, Bool.and_eq_true] at h
+  obtain ⟨⟨-, ht⟩, hc⟩ := h
+  simp only [World.total, Bool.and_eq_true, Array.all_eq_true] at ht
+  obtain ⟨⟨hi, hi'⟩, hst⟩ := ht
+  refine ⟨hi, hi', fun s hs => ?_⟩
+  obtain ⟨n, hn, rfl⟩ := reach_node w F hc hs
+  have := hst n hn
+  rw [show F.st.getD n default = F.st[n] from by simp [Array.getD, hn]]
+  obtain ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩ := this
+  have inst : ∀ (i : Inst) x, (match runAction w.c maxDepth i.action (x :: i.args) false with
+      | .error _ => false
+      | .ok ys => match i.changes with
+        | none => true
+        | some ch => (x :: ys).all fun y => okB (callFn w.c ch [y])) = true →
+      okB (runAction w.c maxDepth i.action (x :: i.args) false) = true := by
+    intro i x hx
+    revert hx; cases runAction w.c maxDepth i.action (x :: i.args) false <;> simp [okB]
+  refine ⟨h1, h2, h3, fun i hi => ?_, fun i hi => ?_⟩
+  · obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hi
+    exact inst _ _ (h4 k (by simpa using hk))
+  · obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hi
+    exact inst _ _ (h5 k (by simpa using hk))
+
 /-! ### The World of a program
 
 Pure, so that what `certify_sound` is about is a function of the IR: the refinement's mapping

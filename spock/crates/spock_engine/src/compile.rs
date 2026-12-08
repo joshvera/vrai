@@ -1236,7 +1236,11 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
             (before, format!("{}.{}", op.interface, op.op))
         });
         scope.set(local, Bind::Reg(reg));
-        let recorded = a.op.is_some().then(|| {
+        // The operations a trace line lists are those the model's own actions do at the
+        // effect boundary: not a constructor, and not an operation a handler's action does.
+        let at_boundary =
+            self.actions.last().is_none_or(|f| p.actions[f.action.index()].op.is_none());
+        let recorded = a.op.as_ref().is_some_and(|op| !op.constructs() && at_boundary).then(|| {
             let site = self.code.op_sites.len() as u32;
             self.code.op_sites.push(OpCode { action: action.0, args: op_args, res: reg });
             self.emit(Inst::OpPush { site });

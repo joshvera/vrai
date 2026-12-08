@@ -7,7 +7,8 @@ Writes one mutant per kind that applies to the certificate and checks that `spoc
 rejects each (with `--ir IR.json` when given, which binds a pass to the source's IR); exits 1
 if any mutant passes. Kinds: a node's representative replaced by
 another's, an edge dropped, an edge redirected, an initial state dropped, a node's state
-replaced, and (with fairness) every rank flattened to 0 and every helper out of range.
+replaced, and (with fairness) every helper out of range or null, levels dropped at a ranked
+node, and `q` cleared where the instance's action is enabled.
 """
 import copy, json, os, subprocess, sys
 

@@ -158,3 +158,78 @@ fn the_token_ring_example_loads_under_every_handler() {
         load(path, &source, Some(model)).unwrap_or_else(|d| panic!("{model}: {}", d.message));
     }
 }
+
+/// Fable's rev 2.4 counterexamples: every other name for the state, or for its handler, is
+/// refused, so the checks above can't be gone round.
+#[test]
+fn the_state_has_no_second_name() {
+    let other = "action other(self) -> State { self }";
+    for (step, fns, says) in [
+        // An alias of `self`.
+        ("let s = self; require s.net.flight.len() > 0; self", "", "use it only to read a field"),
+        // `self` compared, or passed to a function.
+        ("require self == self; self", "", "use it only to read a field"),
+        ("require peek(self); self", "fn peek(s: State) -> Bool { true }", "parameter's type"),
+        // A bound action's state, read through, then the used-up `self`.
+        ("let s2 = self.other(); require s2.net.flight == {}; s2", other, "interface"),
+        (
+            "let s2 = self.other(); let (net, r) = self.net.send(1); State { ..self, net }",
+            other,
+            "moved to s2",
+        ),
+        ("let s2 = self.other(); self", other, "moved to s2"),
+        ("let s2 = self.other(); State { ..self, n: 1 }", other, "moved to s2"),
+        // An action in a value's place.
+        ("require self.other().n == 0; self", other, "is an action"),
+        // A state built outside the step, or a handler named.
+        ("let t = State { ..self, n: 1 }; t", "", "built only as the state"),
+        ("require Bag { flight: {} }.flight == {}; self", "", "is a handler"),
+        // A carrier or a handler in a written type.
+        ("let t: Bag = Bag::new(); self", "", "is a handler"),
+        ("require all s: State { s.n == 0 }; self", "", "local's type"),
+    ] {
+        let message = error(INIT, step, fns);
+        assert!(message.contains(says), "{step}\n{message}");
+    }
+    let message = error("let net = Net::new(); let t = State { n: 0, net }; t", STEP, "");
+    assert!(message.contains("built only as the state"), "{message}");
+}
+
+#[test]
+fn a_bound_state_carries_the_handler_on() {
+    let other =
+        "action other(self) -> State { let (h, r) = self.net.send(2); State { ..self, net: h } }";
+    for step in [
+        "let s2 = self.other(); s2",
+        "let s2 = self.other(); let (net, r) = s2.net.send(1); State { ..s2, net, n: self.n }",
+        "let s2 = self.other(); s2.other()",
+    ] {
+        let ok = spec(INIT, step, other, "type Net = Bag;");
+        load("effects.spock", &ok, None).unwrap_or_else(|d| panic!("{step}\n{}", d.message));
+    }
+}
+
+#[test]
+fn no_type_holds_the_state() {
+    let source = spec(INIT, STEP, "", "type Net = Bag;")
+        .replace("struct State {", "struct Pair { s: State }\nstruct State {");
+    let message = load("effects.spock", &source, None).unwrap_err().message;
+    assert!(message.contains("field's type"), "{message}");
+    let source = spec(INIT, STEP, "", "type Net = Bag;")
+        .replace("type Node", "type Old = State;\ntype Node");
+    let message = load("effects.spock", &source, None).unwrap_err().message;
+    assert!(message.contains("an alias"), "{message}");
+}
+
+#[test]
+fn one_field_per_interface() {
+    let source = spec(
+        "let a = Net::new(); let b = Net::new(); State { n: 0, net: a, two: b }",
+        STEP,
+        "",
+        "type Net = Bag;",
+    )
+    .replace("struct State { n: Int, net: Net }", "struct State { n: Int, net: Net, two: Net }");
+    let message = load("effects.spock", &source, None).unwrap_err().message;
+    assert!(message.contains("one field per interface"), "{message}");
+}

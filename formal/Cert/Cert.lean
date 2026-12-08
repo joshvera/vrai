@@ -15,4 +15,5 @@ import Cert.Spock
 #print axioms LeslieSim.LiveOracle.refines
 #print axioms LeslieSim.LGraph.check_iff
 #print axioms SpockCert.certify_sound
+#print axioms SpockCert.certify_total
 #print axioms SpockIR.Val.eqB_sound

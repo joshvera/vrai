@@ -1,12 +1,12 @@
 //! The check of one action's or function's body: opacity, linearity and commit.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use spock_syntax::{
     Span,
     ast::{
-        AnyBody, Binder, Block, Domain, Expr, ExprKind, FnItem, Ident, Path, Pattern, PatternKind,
-        Stmt, TypeExprKind,
+        AnyBody, Binder, Block, Domain, Expr, ExprKind, FnItem, FnKind, Ident, Path, Pattern,
+        PatternKind, Stmt, TypeExpr, TypeExprKind,
     },
 };
 
@@ -50,6 +50,12 @@ pub(super) struct Walk<'e, 'f> {
     locals: HashMap<String, usize>,
     /// The first op on this path, once there is one.
     committed: Option<Span>,
+    /// The local that holds the state the handler is now in, after `let s2 = self.act(..)`;
+    /// none while it is `self`.
+    cur: Option<String>,
+    /// Every local that has held the state: reading their data fields is fine, their handler
+    /// is used up unless it is `cur`'s.
+    states: HashSet<String>,
 }
 
 impl<'e, 'f> Walk<'e, 'f> {
@@ -64,7 +70,17 @@ impl<'e, 'f> Walk<'e, 'f> {
                 span: Span::default(),
             })
             .collect();
-        Walk { e, own, owner, init, slots, locals: HashMap::new(), committed: None }
+        Walk {
+            e,
+            own,
+            owner,
+            init,
+            slots,
+            locals: HashMap::new(),
+            committed: None,
+            cur: None,
+            states: HashSet::new(),
+        }
     }
 
     pub(super) fn action(&mut self, f: &'f FnItem) -> R<()> {
@@ -79,9 +95,14 @@ impl<'e, 'f> Walk<'e, 'f> {
         let mut w = self.clone();
         for s in &b.stmts {
             match s {
-                Stmt::Let { pattern, value, .. } | Stmt::RequireLet { pattern, value, .. } => {
+                Stmt::Let { pattern, value, ty, .. } => {
+                    w.ty(ty.as_ref())?;
                     w.expr(value)?;
-                    w.shadow(pattern);
+                    w.shadow(pattern)?;
+                }
+                Stmt::RequireLet { pattern, value, .. } => {
+                    w.expr(value)?;
+                    w.shadow(pattern)?;
                 }
                 Stmt::Require { cond, .. } => w.expr(cond)?,
             }
@@ -92,13 +113,74 @@ impl<'e, 'f> Walk<'e, 'f> {
     /// The slot `e` is the interface value of, if it is one.
     fn slot_of(&self, e: &Expr) -> Option<usize> {
         match &e.kind {
-            ExprKind::Field { base, field } if matches!(base.kind, ExprKind::SelfValue) => {
+            ExprKind::Field { base, field } if self.is_current(base) => {
                 self.slots.iter().position(|s| s.field == Some(field.text.as_str()))
             }
             ExprKind::Path(p) if p.segments.len() == 1 => {
                 self.locals.get(&p.segments[0].text).copied()
             }
             _ => None,
+        }
+    }
+
+    /// Whether `e` is a value of the body's carrier: `self`, or a local that held the state.
+    fn is_state(&self, e: &Expr) -> bool {
+        let carrier = self.owner.is_some_and(|o| self.e.carriers.contains(o));
+        carrier
+            && match &e.kind {
+                ExprKind::SelfValue => true,
+                ExprKind::Path(p) => p.segments.len() == 1 && self.states.contains(&p.text()),
+                _ => false,
+            }
+    }
+
+    /// Whether `e` is the state the handler is in now.
+    fn is_current(&self, e: &Expr) -> bool {
+        match (&self.cur, &e.kind) {
+            (None, ExprKind::SelfValue) => true,
+            (Some(c), ExprKind::Path(p)) => p.segments.len() == 1 && p.segments[0].text == *c,
+            _ => false,
+        }
+    }
+
+    /// The kind of the body's struct's method `name`.
+    fn method_kind(&self, name: &str) -> Option<FnKind> {
+        self.e.methods.get(self.owner?)?.get(name).copied()
+    }
+
+    fn stale<T>(&self, span: Span, what: &str) -> R<T> {
+        err(
+            span,
+            format!(
+                "{what} is a state whose handler moved to {}: read only its other fields",
+                self.cur.as_deref().unwrap_or("self")
+            ),
+        )
+    }
+
+    fn whole<T>(&self, span: Span) -> R<T> {
+        let owner = self.owner.unwrap_or("Self");
+        let (field, iface) = self.own.iter().next().expect("a carrier");
+        err(
+            span,
+            format!(
+                "this {owner} holds a {iface} in {field}: use it only to read a field, call a \
+                 method, or as `..base` of the state the action yields"
+            ),
+        )
+    }
+
+    /// Checks a written type: it names no carrier and no handler.
+    fn ty(&self, t: Option<&TypeExpr>) -> R<()> {
+        let Some(t) = t else { return Ok(()) };
+        if self.owner.is_some_and(|o| self.e.handlers.contains(o)) {
+            return Ok(());
+        }
+        let names: HashSet<&str> =
+            self.e.carriers.iter().chain(&self.e.handlers).copied().collect();
+        match super::mention(t, &names) {
+            Some((span, name)) => err(span, self.e.carrier_message(name, "a local's type")),
+            None => Ok(()),
         }
     }
 
@@ -115,6 +197,9 @@ impl<'e, 'f> Walk<'e, 'f> {
     /// Checks that `e`, a value and not a step, reads no interface value.
     fn expr(&self, e: &'f Expr) -> R<()> {
         let mut found: Option<R<()>> = None;
+        // The state values seen in a place that may hold one, by address.
+        let mut allowed: HashSet<*const Expr> = HashSet::new();
+        let in_handler = self.owner.is_some_and(|o| self.e.handlers.contains(o));
         let mut v = |x: &'f Expr| {
             if found.is_some() {
                 return;
@@ -123,15 +208,66 @@ impl<'e, 'f> Walk<'e, 'f> {
                 found = Some(self.opaque(x.span, self.slots[i].iface));
                 return;
             }
-            if let ExprKind::Binary { op, lhs, rhs } = &x.kind
-                && matches!(op, spock_syntax::ast::BinaryOp::Eq | spock_syntax::ast::BinaryOp::Ne)
-                && !self.own.is_empty()
-                && [lhs, rhs].iter().any(|s| matches!(s.kind, ExprKind::SelfValue))
+            match &x.kind {
+                ExprKind::Field { base, field } if self.is_state(base) => {
+                    if self.own.contains_key(field.text.as_str()) {
+                        // `slot_of` took the current state's; this is a used-up one.
+                        found = Some(self.stale(base.span, "this"));
+                        return;
+                    }
+                    allowed.insert(&**base as *const Expr);
+                }
+                ExprKind::Method { receiver, method, .. } if self.is_state(receiver) => {
+                    match self.method_kind(&method.text) {
+                        Some(FnKind::Fn) => {
+                            allowed.insert(&**receiver as *const Expr);
+                        }
+                        _ => {
+                            found = Some(err(
+                                x.span,
+                                format!(
+                                    "{} is an action: bind its state with `let s = ..;` or take \
+                                     it as the step",
+                                    method.text
+                                ),
+                            ));
+                            return;
+                        }
+                    }
+                }
+                ExprKind::Struct { path, .. } if !in_handler => {
+                    let last = path.last().text.as_str();
+                    let name = if last == "Self" { self.owner.unwrap_or(last) } else { last };
+                    if self.e.carriers.contains(name) {
+                        found = Some(err(
+                            x.span,
+                            format!(
+                                "a {name} is built only as the state an action yields: it \
+                                 holds a handler"
+                            ),
+                        ));
+                        return;
+                    }
+                }
+                _ => {}
+            }
+            if self.is_state(x) && !allowed.contains(&(x as *const Expr)) {
+                found = Some(self.whole(x.span));
+                return;
+            }
+            if !in_handler
+                && let Some(seg) = match &x.kind {
+                    ExprKind::Struct { path, .. } | ExprKind::Path(path) => {
+                        path.segments.iter().find(|s| self.e.handlers.contains(s.text.as_str()))
+                    }
+                    _ => None,
+                }
             {
-                found = Some(err(
-                    x.span,
-                    "a state with an interface field can't be compared: compare its other fields",
-                ));
+                found = Some(err(seg.span, self.e.carrier_message(&seg.text, "named")));
+                return;
+            }
+            if let Some(r) = self.binder_types(x) {
+                found = Some(r);
                 return;
             }
             if let ExprKind::Call { callee, .. } = &x.kind
@@ -149,13 +285,58 @@ impl<'e, 'f> Walk<'e, 'f> {
         found.unwrap_or(Ok(()))
     }
 
-    /// Forgets interface locals that `p` rebinds.
-    fn shadow(&mut self, p: &Pattern) {
+    /// The error, if any, of a type written in `x`'s binders, closure parameters, or the
+    /// `let`s of a block it holds.
+    fn binder_types(&self, x: &'f Expr) -> Option<R<()>> {
+        let mut types: Vec<&TypeExpr> = Vec::new();
+        let binders = |bs: &'f [Binder], out: &mut Vec<&'f TypeExpr>| {
+            for b in bs {
+                if let Domain::Type(t) = &b.domain {
+                    out.push(t);
+                }
+            }
+        };
+        let lets = |b: &'f Block, out: &mut Vec<&'f TypeExpr>| {
+            for s in &b.stmts {
+                if let Stmt::Let { ty: Some(t), .. } = s {
+                    out.push(t);
+                }
+            }
+        };
+        match &x.kind {
+            ExprKind::SetOf { binders: bs, .. }
+            | ExprKind::SeqOf { binders: bs, .. }
+            | ExprKind::MapOf { binders: bs, .. } => binders(bs, &mut types),
+            ExprKind::Quant { binders: bs, body, .. } => {
+                binders(bs, &mut types);
+                lets(body, &mut types);
+            }
+            ExprKind::Any { binders: bs, body } => {
+                binders(bs, &mut types);
+                if let AnyBody::Block(b) = body {
+                    lets(b, &mut types);
+                }
+            }
+            ExprKind::Closure { params, .. } => types.extend(params.iter().map(|p| &p.ty)),
+            ExprKind::Block(b) | ExprKind::Within { body: b, .. } => lets(b, &mut types),
+            ExprKind::If { then, .. } => lets(then, &mut types),
+            ExprKind::Random { outcome, .. } => lets(outcome, &mut types),
+            _ => {}
+        }
+        types.into_iter().map(|t| self.ty(Some(t))).find(|r| r.is_err())
+    }
+
+    /// Forgets interface locals that `p` rebinds; a state may not be rebound.
+    fn shadow(&mut self, p: &Pattern) -> R<()> {
         let mut names = Vec::new();
         pattern_names(p, &mut names);
         for n in names {
+            if self.states.contains(&n) {
+                return err(p.span, format!("{n} holds the state: rebinding it drops its handler"));
+            }
             self.locals.remove(&n);
         }
+        Ok(())
     }
 
     fn commit_error<T>(&self, span: Span, what: &str) -> R<T> {
@@ -191,10 +372,12 @@ impl<'e, 'f> Walk<'e, 'f> {
                     return self.commit_error(*span, "`require let`");
                 }
                 self.expr(value)?;
-                self.shadow(pattern);
-                Ok(())
+                self.shadow(pattern)
             }
-            Stmt::Let { pattern, value, span, .. } => self.let_stmt(pattern, value, *span),
+            Stmt::Let { pattern, value, span, ty } => {
+                self.ty(ty.as_ref())?;
+                self.let_stmt(pattern, value, *span)
+            }
         }
     }
 
@@ -225,6 +408,47 @@ impl<'e, 'f> Walk<'e, 'f> {
                 span: value.span,
             });
             self.locals.insert(name.text(), self.slots.len() - 1);
+            return Ok(());
+        }
+        // `let s2 = self.act(..);` or `let (s2, r) = ..`: the handler moves to s2.
+        if let ExprKind::Method { receiver, method, args } = &value.kind
+            && self.is_state(receiver)
+            && self.method_kind(&method.text) == Some(FnKind::Action)
+        {
+            if !self.is_current(receiver) {
+                return self.stale(receiver.span, "this");
+            }
+            self.all_in_fields(value.span)?;
+            for a in args {
+                self.expr(&a.value)?;
+            }
+            let (name, rest) = match &pattern.kind {
+                PatternKind::Path(p) if p.segments.len() == 1 => (p.text(), None),
+                PatternKind::Tuple(ps)
+                    if ps.len() == 2
+                        && matches!(&ps[0].kind, PatternKind::Path(p) if p.segments.len() == 1) =>
+                {
+                    let PatternKind::Path(p) = &ps[0].kind else { unreachable!() };
+                    (p.text(), Some(&ps[1]))
+                }
+                _ => {
+                    return err(
+                        pattern.span,
+                        "bind an action's state to a name: `let s = ..;` or `let (s, r) = ..;`",
+                    );
+                }
+            };
+            if let Some(rest) = rest {
+                if self.committed.is_some() && refutable(rest) {
+                    return self.commit_error(rest.span, "a refutable `let`");
+                }
+                self.shadow(rest)?;
+            }
+            if self.states.contains(&name) || self.locals.contains_key(&name) {
+                return err(pattern.span, format!("{name} already names a state or a handler"));
+            }
+            self.states.insert(name.clone());
+            self.cur = Some(name);
             return Ok(());
         }
         // `let (h, r) = recv.op(..);`
@@ -285,7 +509,7 @@ impl<'e, 'f> Walk<'e, 'f> {
                 if self.committed.is_some() && refutable(rest) {
                     return self.commit_error(rest.span, "a refutable `let`");
                 }
-                self.shadow(rest);
+                self.shadow(rest)?;
             }
             // Earlier locals of the slot stay interface values, used up.
             self.slots[slot].holder = Holder::Local(name.clone());
@@ -306,8 +530,7 @@ impl<'e, 'f> Walk<'e, 'f> {
             return self.commit_error(pattern.span, "a refutable `let`");
         }
         self.expr(value)?;
-        self.shadow(pattern);
-        Ok(())
+        self.shadow(pattern)
     }
 
     /// Checks the step `e`: a state the action yields, an action it tail-calls, or a choice.
@@ -326,7 +549,7 @@ impl<'e, 'f> Walk<'e, 'f> {
                 self.expr(scrutinee)?;
                 for arm in arms {
                     let mut w = self.clone();
-                    w.shadow(&arm.pattern);
+                    w.shadow(&arm.pattern)?;
                     w.step(&arm.body)?;
                 }
                 Ok(())
@@ -365,29 +588,47 @@ impl<'e, 'f> Walk<'e, 'f> {
                     ),
                 )
             }
-            ExprKind::Method { .. }
-            | ExprKind::Call { .. }
-            | ExprKind::SelfValue
-            | ExprKind::Path(_) => {
-                // A tail call, or `self`: every interface value must still be in its field.
-                if let Some(s) = self
-                    .slots
-                    .iter()
-                    .find(|s| s.holder != Holder::Field && s.holder != Holder::Placed)
-                {
-                    return err(
-                        e.span,
-                        format!(
-                            "the {} an operation returned is dropped here: put it back with \
-                             `Self {{ {}: h, ..self }}` before taking another step",
-                            s.iface,
-                            s.field.unwrap_or("..")
-                        ),
-                    );
+            _ if self.is_state(e) => {
+                // The state itself is the step.
+                if !self.is_current(e) {
+                    return self.stale(e.span, "this");
                 }
+                self.all_in_fields(e.span)
+            }
+            ExprKind::Method { receiver, method, args }
+                if self.is_state(receiver)
+                    && self.method_kind(&method.text) == Some(FnKind::Action) =>
+            {
+                // A tail call of the state's own action.
+                if !self.is_current(receiver) {
+                    return self.stale(receiver.span, "this");
+                }
+                self.all_in_fields(e.span)?;
+                args.iter().try_for_each(|a| self.expr(&a.value))
+            }
+            ExprKind::Method { .. } | ExprKind::Call { .. } | ExprKind::Path(_) => {
+                // A tail call: every interface value must still be in its field.
+                self.all_in_fields(e.span)?;
                 self.expr(e)
             }
             _ => self.expr(e),
+        }
+    }
+
+    /// Checks that every interface value is in its field of the current state, where the next
+    /// step takes it from.
+    fn all_in_fields(&self, span: Span) -> R<()> {
+        match self.slots.iter().find(|s| s.holder != Holder::Field && s.holder != Holder::Placed) {
+            Some(s) => err(
+                span,
+                format!(
+                    "the {} an operation returned is dropped here: put it back with \
+                     `Self {{ {}: h, ..self }}` before taking another step",
+                    s.iface,
+                    s.field.unwrap_or("..")
+                ),
+            ),
+            None => Ok(()),
         }
     }
 
@@ -400,9 +641,9 @@ impl<'e, 'f> Walk<'e, 'f> {
                     }
                     self.expr(set)?;
                 }
-                Domain::Type(_) => {}
+                Domain::Type(t) => self.ty(Some(t))?,
             }
-            self.shadow(&b.pattern);
+            self.shadow(&b.pattern)?;
         }
         Ok(())
     }
@@ -466,12 +707,19 @@ impl<'e, 'f> Walk<'e, 'f> {
             }
             s.holder = Holder::Placed;
         }
-        let from_self = base.is_some_and(|b| matches!(b.kind, ExprKind::SelfValue));
-        if let Some(b) = base
-            && !from_self
-        {
-            self.expr(b)?;
-        }
+        let from_self = match base {
+            Some(b) if self.is_state(b) => {
+                if !self.is_current(b) {
+                    return self.stale(b.span, "this `..base`");
+                }
+                true
+            }
+            Some(b) => {
+                self.expr(b)?;
+                false
+            }
+            None => false,
+        };
         for s in &mut slots {
             match &s.holder {
                 Holder::Placed => {}

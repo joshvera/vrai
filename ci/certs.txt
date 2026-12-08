@@ -15,3 +15,4 @@ specs/write_through_cache.spock two_procs
 specs/allocator_implementation.spock three_clients
 specs/write_through_cache.spock live
 specs/scheduling_allocator.spock refinement
+specs/barriers.spock six

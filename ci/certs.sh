@@ -21,10 +21,37 @@ for b in ewd840__ring_of_3 pcr_product__five par_reach__mc peterson__two_procs \
     write_through_cache__live scheduling_allocator__refinement; do
   python3 ci/cert_mutants.py "$spockcert" "$out/$b.json" "$out/mutants" "$out/$b.ir.json"
 done
-# increment_racy doesn't refine its spec: the check fails and writes nothing.
-if (cd spock && ./target/release/spock check specs/increment_racy.spock --model two_threads \
-      --certificate "$out"/racy.json > /dev/null); then
-  echo "increment_racy: the check passed"; exit 1
+# Each refused corpus refinement gets no certificate, for the reason listed.
+while IFS='|' read -r sm why; do
+  [[ -z "$sm" || "$sm" == \#* ]] && continue
+  read -r spec model <<< "$sm"; why="${why# }"
+  rm -f "$out/refused.json"
+  said=$(cd spock && ./target/release/spock check "$spec" --model "$model" \
+           --certificate "$out/refused.json" 2>&1 || true)
+  if [[ -e "$out/refused.json" ]] || ! grep -qF "$why" <<< "$said"; then
+    echo "$spec $model: expected no certificate because \"$why\""; echo "$said" | tail -3; exit 1
+  fi
+  echo "$spec $model: refused ($why)"
+done < ci/certs_refused.txt
+# A liveness-failing refinement: write_through_cache's `live` with its strong helper made
+# weak. spock refuses it; `live`'s certificate carrying its program fails spockcert.
+neg=spock/specs/zz_live_weak.spock
+cat spock/specs/write_through_cache.spock ci/live_weak.spock.tail > "$neg"
+trap 'rm -f "$neg"' EXIT
+if (cd spock && ./target/release/spock check specs/zz_live_weak.spock --model live_weak \
+      --certificate "$out/weak.json" > /dev/null 2>&1); then
+  echo "live_weak: the check passed"; exit 1
 fi
-test ! -e "$out/racy.json"
-echo "increment_racy: refused, no certificate"
+test ! -e "$out/weak.json"
+(cd spock && ./target/release/spock check specs/zz_live_weak.spock --model live_weak \
+   --ir-json "$out/weak.ir.json")
+python3 - "$out/write_through_cache__live.json" "$out/weak.ir.json" "$out/forged.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1])); d["program"] = json.load(open(sys.argv[2]))
+json.dump(d, open(sys.argv[3], "w"))
+PY
+if "$spockcert" "$out/forged.json"; then echo "live_weak: a forged certificate passed"; exit 1; fi
+if "$spockcert" --ir "$out/weak.ir.json" "$out/write_through_cache__live.json"; then
+  echo "live_weak: live's certificate passed against live_weak's IR"; exit 1
+fi
+echo "live_weak: refused, and live's certificate fails with its program"

@@ -841,6 +841,15 @@ impl Session {
                 let message = format!("hidden lists {name}, which {NAMES_NO_STEP}");
                 return Err(error(message, Some(program.model.span)));
             }
+            if program.does_op(action) {
+                let name = &program.actions[action.index()].name;
+                let message = format!(
+                    "hidden lists {name}, which does an interface operation: a log line \
+                     says which operations its step did, so a step that does one is logged \
+                     (F0014 §3)"
+                );
+                return Err(error(message, Some(program.model.span)));
+            }
             hidden[action.index()] = true;
         }
         let mut vm = Vm::new(&compiled.code, compiled.vars);
@@ -2373,7 +2382,9 @@ impl<'s> Check<'_, 's> {
         let run = vm.run(heap, &m.compiled.init, &[], &mut |heap, state, emitted| {
             *generated += 1;
             for &i in firsts {
-                if !m.sees(heap, checks, state, emitted.overflow, &m.lines[i])? {
+                if !m.sees(heap, checks, state, emitted.overflow, &m.lines[i])?
+                    || !m.ops_match(&m.lines[i], emitted.ops)
+                {
                     return Ok(true);
                 }
             }

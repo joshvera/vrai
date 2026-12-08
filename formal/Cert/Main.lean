@@ -122,12 +122,12 @@ def main (args : List String) : IO UInt32 := do
       let t2 ← IO.monoMsNow
       let edges := l.F.tgt.foldl (fun n r => n + r.size) 0
       let verdict :=
-        if ok then "pass"
+        if ok then (if ir.isSome then "pass" else "pass (unbound: the embedded program, not checked against an IR made from the source; give --ir)")
         else if !bound then "fail (the embedded program is not the given IR)"
         else if !l.total then "fail (evaluator error)"
         else if l.w.refused then "fail (constraints, symmetry or a view)"
         else "fail"
-      IO.println s!"{path}: {verdict}: {name}; ir hash {hash pj.compress}; {l.F.st.size} nodes, {edges} edges, {l.w.spec.size} spec fairness instances, {l.w.helpers.size} helpers; load {t1 - t0} ms, check {t2 - t1} ms"
+      IO.println s!"{path}: {verdict}: {name}; ir fingerprint {hash pj.compress} (64-bit, not a digest); {l.F.st.size} nodes, {edges} edges, {l.w.spec.size} spec fairness instances, {l.w.helpers.size} helpers; load {t1 - t0} ms, check {t2 - t1} ms"
       unless ok do failed := failed + 1
     catch e =>
       IO.println s!"{path}: error: {e}"

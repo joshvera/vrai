@@ -26,7 +26,7 @@ use spock_syntax::{
     Diagnostic, Span,
     ast::{
         Block, Expr, ExprKind, File, FnItem, FnKind, Ident, InterfaceItem, Item, ModelEntry,
-        OpDecl, TypeExpr, TypeExprKind,
+        OpDecl, Payload, TypeDef, TypeExpr, TypeExprKind,
     },
 };
 
@@ -152,6 +152,12 @@ struct Effects<'f> {
     used: HashSet<&'f str>,
     /// `Owner::name` of every action an `init` setting names: only these call constructors.
     inits: HashSet<String>,
+    /// The structs with an interface field: their values carry a handler.
+    carriers: HashSet<&'f str>,
+    /// Every struct some model binds an interface to: only its own actions name it.
+    handlers: HashSet<&'f str>,
+    /// Each struct's methods, by name, with whether each is an action or a function.
+    methods: HashMap<&'f str, HashMap<&'f str, FnKind>>,
 }
 
 impl<'f> Effects<'f> {
@@ -160,17 +166,55 @@ impl<'f> Effects<'f> {
             check_decl(decl)?;
         }
         let mut fields: HashMap<&str, HashMap<&str, &str>> = HashMap::new();
-        let mut used = HashSet::new();
+        let mut used: HashMap<&str, Span> = HashMap::new();
         for item in &file.items {
             if let Item::Struct(s) = item {
                 let mut own = HashMap::new();
                 for f in &s.fields {
                     if let Some(i) = iface_of(&f.ty, ifaces) {
                         own.insert(f.name.text.as_str(), i);
-                        used.insert(i);
+                        // A trace line's op names its interface, and `on`, which would name
+                        // the field, is not read yet (F0014 §3).
+                        if used.insert(i, f.span).is_some() {
+                            return err(
+                                f.ty.span,
+                                format!(
+                                    "a second field of the interface {i}: one field per \
+                                     interface for now, so that a trace line's op names it"
+                                ),
+                            );
+                        }
                     }
                 }
                 fields.insert(s.name.text.as_str(), own);
+            }
+        }
+        let used: HashSet<&str> = used.into_keys().collect();
+        let carriers = fields.iter().filter(|(_, f)| !f.is_empty()).map(|(s, _)| *s).collect();
+        let mut handlers = HashSet::new();
+        let mut methods: HashMap<&str, HashMap<&str, FnKind>> = HashMap::new();
+        for item in &file.items {
+            match item {
+                Item::Model(m) => {
+                    for e in &m.entries {
+                        if let ModelEntry::Handler { handler, .. } = e {
+                            handlers.insert(handler.text.as_str());
+                        }
+                    }
+                }
+                Item::Impl(i) => {
+                    let m = methods.entry(i.ty.text.as_str()).or_default();
+                    for f in &i.items {
+                        m.insert(f.name.text.as_str(), f.kind);
+                    }
+                }
+                Item::Struct(s) => {
+                    let m = methods.entry(s.name.text.as_str()).or_default();
+                    for f in &s.derived {
+                        m.insert(f.name.text.as_str(), FnKind::Fn);
+                    }
+                }
+                _ => {}
             }
         }
         let mut inits = HashSet::new();
@@ -189,8 +233,9 @@ impl<'f> Effects<'f> {
                 }
             }
         }
-        let effects = Effects { file, ifaces, fields, used, inits };
+        let effects = Effects { file, ifaces, fields, used, inits, carriers, handlers, methods };
         effects.check_types()?;
+        effects.check_carriers()?;
         Ok(effects)
     }
 
@@ -224,6 +269,101 @@ impl<'f> Effects<'f> {
                  maps, sequences, parameters and results aren't supported (F0014 rev 1)",
             ),
             None => Ok(()),
+        }
+    }
+
+    /// A struct with an interface field is a type that carries a handler. Its values are `self`
+    /// of its own methods, and the state its actions bind and yield, and nothing else: no field,
+    /// parameter, constant, alias, variant or function result has a type that names it, so the
+    /// handler can't be copied out, compared or read through a second name.
+    fn check_carriers(&self) -> R<()> {
+        let names: HashSet<&str> = self.carriers.iter().chain(&self.handlers).copied().collect();
+        let refuse = |t: &TypeExpr, what: &str| -> R<()> {
+            match mention(t, &names) {
+                Some((span, name)) => err(span, self.carrier_message(name, what)),
+                None => Ok(()),
+            }
+        };
+        for item in &self.file.items {
+            match item {
+                Item::Struct(s) => {
+                    for f in &s.fields {
+                        if iface_of(&f.ty, self.ifaces).is_none() {
+                            refuse(&f.ty, "a field's type")?;
+                        }
+                    }
+                    for f in &s.derived {
+                        refuse(&f.ret, "a derived field's type")?;
+                    }
+                }
+                Item::Type(t) => match &t.def {
+                    TypeDef::Atoms => {}
+                    TypeDef::Alias(ty) => refuse(ty, "an alias")?,
+                    TypeDef::Variant(ctors) => {
+                        for c in ctors {
+                            match &c.payload {
+                                Payload::None => {}
+                                Payload::Positional(ts) => {
+                                    ts.iter().try_for_each(|t| refuse(t, "a payload's type"))?
+                                }
+                                Payload::Named(fs) => {
+                                    fs.iter().try_for_each(|f| refuse(&f.ty, "a payload's type"))?
+                                }
+                            }
+                        }
+                    }
+                },
+                Item::Const(c) => refuse(&c.ty, "a constant's type")?,
+                Item::Impl(i) => {
+                    let handler = self.handlers.contains(i.ty.text.as_str());
+                    for f in &i.items {
+                        if handler {
+                            continue; // A handler's actions take and return their own type.
+                        }
+                        for p in &f.params {
+                            refuse(&p.ty, "a parameter's type")?;
+                        }
+                        if !self.yields_own(i.ty.text.as_str(), f) {
+                            refuse(&f.ret, "a result type")?;
+                        }
+                    }
+                }
+                Item::Fn(f) => {
+                    for p in &f.params {
+                        refuse(&p.ty, "a parameter's type")?;
+                    }
+                    refuse(&f.ret, "a result type")?;
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether `f`, a method of `owner`, is an action that returns `owner`, or `owner` and a
+    /// value that names no carrier: the state it steps to.
+    fn yields_own(&self, owner: &str, f: &FnItem) -> bool {
+        let own = |t: &TypeExpr| matches!(&t.kind, TypeExprKind::Path(p, a) if a.is_empty() && p.segments.len() == 1 && (p.segments[0].text == owner || p.segments[0].text == "Self"));
+        f.kind == FnKind::Action
+            && match &f.ret.kind {
+                TypeExprKind::Tuple(ts) if ts.len() == 2 => own(&ts[0]),
+                _ => own(&f.ret),
+            }
+    }
+
+    /// Why `name`, a carrier or a handler, may not appear as `what`.
+    fn carrier_message(&self, name: &str, what: &str) -> String {
+        if self.handlers.contains(name) {
+            format!(
+                "{name} is a handler: only the model's `type I = {name};` and {name}'s own \
+                 actions name it, so that the model means the same whichever handler it binds"
+            )
+        } else {
+            let (field, iface) = self.fields[name].iter().next().expect("a carrier");
+            format!(
+                "{name} holds a {iface} in {field}, so it can't be {what}: a {name} is only the \
+                 state its own actions take as `self` and yield"
+            )
         }
     }
 
@@ -277,6 +417,17 @@ impl<'f> Effects<'f> {
                 ),
                 Item::Fn(f) if f.kind == FnKind::Fn => fns.push((None, f)),
                 _ => {}
+            }
+        }
+        // A derived field reads like a stored one, in actions and on trace lines: check it
+        // whoever reads it.
+        for item in &self.file.items {
+            if let Item::Struct(st) = item
+                && self.carriers.contains(st.name.text.as_str())
+            {
+                for f in &st.derived {
+                    Walk::new(self, Some(st.name.text.as_str()), false).pure_block(&f.body)?;
+                }
             }
         }
         let mut done: HashSet<*const FnItem> = HashSet::new();
@@ -414,6 +565,19 @@ fn iface_of<'i>(t: &TypeExpr, ifaces: &HashMap<&'i str, &InterfaceItem>) -> Opti
             ifaces.get_key_value(p.segments[0].text.as_str()).map(|(k, _)| *k)
         }
         _ => None,
+    }
+}
+
+/// The first place `t` names one of `names`, and the name.
+fn mention<'n>(t: &TypeExpr, names: &HashSet<&'n str>) -> Option<(Span, &'n str)> {
+    match &t.kind {
+        TypeExprKind::Path(p, args) => p
+            .segments
+            .iter()
+            .find_map(|s| names.get(s.text.as_str()).map(|n| (s.span, *n)))
+            .or_else(|| args.iter().find_map(|a| mention(a, names))),
+        TypeExprKind::Tuple(ts) => ts.iter().find_map(|a| mention(a, names)),
+        TypeExprKind::Range { .. } => None,
     }
 }
 
