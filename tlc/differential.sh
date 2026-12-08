@@ -42,6 +42,9 @@ done
 neg=spock/specs/zz_live_weak.spock
 cat spock/specs/write_through_cache.spock ci/live_weak.spock.tail > "$neg"
 trap 'rm -f "$neg"' EXIT
+if (cd spock && ./target/release/spock check specs/zz_live_weak.spock --model live_weak > /dev/null 2>&1); then
+  echo "live_weak: spock's check passed"; failed=1
+fi
 (cd spock && ./target/release/spock check specs/zz_live_weak.spock --model live_weak --ir-json "$d/weak.ir.json")
 python3 - "$d/write_through_cache__live.cert.json" "$d/weak.ir.json" "$d/weak.cert.json" <<'PY'
 import json, sys
@@ -52,8 +55,17 @@ PY
 line=$(python3 tlc/differential.py "$out/cache_weak.world.json" "$d/weak.world.json") || failed=1
 echo "cache_weak: $line"
 rows+=("| write_through_cache.spock \`live_weak\` | cache_weak | ${line%%;*} |")
-if python3 tlc/emit.py "$d/weak.world.json" "$d/weak.tlc.json" > /dev/null 2>&1; then
+# No certificate from Spock's World either, for the reason TLC's gets none; the one emitted
+# anyway fails tlccert.
+expect=$(python3 -c "import json; print(json.load(open('tlc/examples/cache/cache_weak.json'))['expect'])")
+if why=$(python3 tlc/emit.py "$d/weak.world.json" "$d/weak.tlc.json" 2>&1); then
   echo "cache_weak: Spock's World got a certificate"; failed=1
+elif ! grep -qF "$expect" <<< "$why"; then
+  echo "cache_weak: no certificate from Spock's World, but not because \"$expect\": $why"; failed=1
+fi
+python3 tlc/emit.py --force "$d/weak.world.json" "$d/weak.forced.json" > /dev/null
+if "$bin/tlccert" --world "$d/weak.world.json" "$d/weak.forced.json" | grep -q ": pass:"; then
+  echo "cache_weak: the forced certificate of Spock's World passed tlccert"; failed=1
 fi
 # Sensitivity: each seeded change to a Spock World must make it differ from TLC's.
 python3 - "$d" <<'PY' || failed=1

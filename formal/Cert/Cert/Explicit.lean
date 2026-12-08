@@ -176,8 +176,7 @@ theorem World.exact (w : World) : w.oracle.Exact where
     passes and whose nodes are all reachable, a ranking for abstract fairness instance `i`
     passes the graph check exactly when every fair concrete behavior, lifted to certificate
     nodes, has the lifted progress property of `i` (`LiveOracle.live_iff` at `World.exact`).
-    So a TLC refinement whose liveness holds on the dumped graphs always gets a certificate:
-    `emit.py` failing to rank is a property of the graphs, not of the rule. -/
+    Per instance and given `F`: not yet "the World refines ⇒ some certificate passes". -/
 theorem live_iff (w : World) (F : File) (hs : w.oracle.safeOK (F.lcert w) = true)
     (i : w.I) (strong : Bool)
     (hreach : ∀ n, n < (F.lcert w).size →

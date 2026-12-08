@@ -39,7 +39,8 @@ def run_tlc(jar, work, module, cfgname):
         cwd=work, capture_output=True, text=True)
     secs = time.time() - t0
     if out.returncode != 0 or "Model checking completed. No error has been found." not in out.stdout:
-        sys.exit(f"TLC on {module} failed:\n{out.stdout[-3000:]}\n{out.stderr[-2000:]}")
+        why = [l for l in out.stdout.splitlines() if l.startswith("Error") or "Attempted to" in l]
+        sys.exit(f"TLC on {module} failed: {' | '.join(why[:4])}\n{out.stdout[-3000:]}\n{out.stderr[-2000:]}")
     text = out.stdout.replace(",", "")
     m = re.search(r"(\d+) states generated (\d+) distinct states found 0 states left on queue", text)
     i = re.search(r"Finished computing initial states: (\d+) (?:distinct )?states? generated", text)

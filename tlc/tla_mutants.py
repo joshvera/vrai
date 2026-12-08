@@ -6,13 +6,13 @@ usage: [TLA_LIBRARY=DIR] tla_mutants.py TLCCERT EXAMPLES_CHECKOUT TLA2TOOLS_JAR 
 
 Code mutants change one operator occurrence in the implementation module (the example's
 `mutate` region, from the `from` line up to the `to` line, comments skipped): = and #,
-\\in and \\notin, > and >=, < and <=, TRUE and FALSE, \\cup and \\cap. Fairness mutants (for
+\\in and \\notin, > and >=, < and <=, TRUE and FALSE, \\cup and \\cap, each both ways. Fairness mutants (for
 examples with `fairness_formulas`) drop one concrete fairness condition, or weaken a strong
 one to weak: the condition's wrapper operator is renamed so it labels nothing TLC checks,
 and the reference check uses `SpecV`, the spec with the changed fairness.
 
-Each mutant is dumped (dump.py); one TLC rejects (a parse or evaluation error, or a dump
-over the time limit) is invalid and skipped. For each valid mutant: if TLC's check holds,
+Each mutant is dumped (dump.py); one TLC rejects with an evaluation error is invalid and
+skipped. Any other dump failure, a timeout, or fewer than MIN_VALID valid mutants fails the run. For each valid mutant: if TLC's check holds,
 the pipeline must emit a certificate that tlccert passes; if it is violated, emit.py must
 refuse and the certificate it writes with --force must fail tlccert. Anything else is a
 disagreement; the script exits 1 on any.
@@ -28,10 +28,18 @@ OPS = [
     ("lt", re.compile(r"(?<=\s)<(?=\s)"), "<="),
     ("true", re.compile(r"\bTRUE\b"), "FALSE"),
     ("false", re.compile(r"\bFALSE\b"), "TRUE"),
+    ("ge", re.compile(r"(?<=\s)>=(?=\s)"), ">"),
+    ("le", re.compile(r"(?<=\s)(<=|=<)(?=\s)"), "<"),
     ("cup", re.compile(r"\\(cup|union)\b"), r"\\cap"),
+    ("cap", re.compile(r"\\(cap|intersect)\b"), r"\\cup"),
 ]
 PER_EXAMPLE = int(os.environ.get("TLA_MUTANTS_PER_EXAMPLE", "7"))
 TIMEOUT = int(os.environ.get("TLA_MUTANT_TIMEOUT", "300"))
+# At least this many valid mutants, so that a broken setup (every mutant "invalid") fails.
+MIN_VALID = int(os.environ.get("TLA_MUTANTS_MIN_VALID", "45"))
+# The TLC errors that mean the mutated spec cannot be evaluated.
+TLC_REJECTS = re.compile(r"^TLC on \S+ failed: .*(Attempted to|The error occurred when TLC was "
+                         r"evaluating|TLC was unable to fingerprint|not enumerable)")
 
 
 def sites(text, frm, to):
@@ -134,12 +142,14 @@ def check(tlccert, ex_path, examples, jar, d, name, files, patch):
     try:
         r = run([sys.executable, os.path.join(here, "dump.py"), mex, examples, jar, world], timeout=TIMEOUT)
     except subprocess.TimeoutExpired:
-        return "invalid", "dump over the time limit"
+        return "timeout", "dump over the time limit"
     if r.returncode != 0:
-        # TLC rejecting the mutant is not a verdict; any other dump refusal is reported.
+        # TLC rejecting the mutant (an evaluation error in the mutated spec) is not a
+        # verdict. Any other failure (a missing module, Java, a changed jar, a dump.py
+        # check) is reported and fails the run.
         msg = (r.stdout + r.stderr).strip()
-        if "TLC on" in msg or "reference check" in msg:
-            return "invalid", msg.splitlines()[0][:120]
+        if TLC_REJECTS.search(msg.splitlines()[0]):
+            return "invalid", msg.splitlines()[0][:160]
         return "dump refused", msg[-300:]
     verdict = json.load(open(world))["stats"]["reference"]["verdict"]
     e = run([sys.executable, os.path.join(here, "emit.py"), world, cert])
@@ -176,7 +186,10 @@ def main():
         for r in rows:
             f.write("| " + " | ".join(x.replace("|", "\\|") for x in r) + " |\n")
     print("TLA+ mutants: " + ", ".join(f"{k} {v}" for k, v in sorted(tally.items())))
-    sys.exit(1 if tally.get("DISAGREE") or tally.get("dump refused") else 0)
+    valid = tally.get("agree", 0) + tally.get("DISAGREE", 0)
+    if valid < MIN_VALID:
+        print(f"only {valid} valid mutants, fewer than {MIN_VALID}")
+    sys.exit(1 if valid < MIN_VALID or set(tally) - {"agree", "invalid"} else 0)
 
 
 if __name__ == "__main__":
