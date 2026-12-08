@@ -437,12 +437,17 @@ theorem hsim_of_within {h₁ h₂ : Handler E σ ε} (hw : Within h₁ h₂) : H
   fun β c s₁ _ _ s₁' hR ho => by subst hR; exact ⟨s₁', hw β c s₁ _ ho, rfl⟩
 
 /-- A handler within another only produces good logs the other explains: `runL_sim` at `Eq`. -/
-theorem runL_mono {h₁ h₂ : Handler E σ ε} (hw : Within h₁ h₂) {x : Prog E σ ε α} {s : σ}
+theorem runL_hsim_eq {h₁ h₂ : Handler E σ ε} (hh : HSim Eq h₁ h₂) {x : Prog E σ ε α} {s : σ}
     {tr : List (Event E)} {o : Out σ ε α} (hr : RunL h₁ x s tr o) (hok : o.IsOk) :
     RunL h₂ x s tr o := by
-  obtain ⟨o₂, ho₂, he, hs⟩ := runL_sim (hsim_of_within hw) hr hok x s (psim_refl x) rfl
+  obtain ⟨o₂, ho₂, he, hs⟩ := runL_sim hh hr hok x s (psim_refl x) rfl
   have : o = o₂ := by cases o <;> cases o₂ <;> cases he <;> cases hs <;> rfl
   exact this ▸ ho₂
+
+theorem runL_mono {h₁ h₂ : Handler E σ ε} (hw : Within h₁ h₂) {x : Prog E σ ε α} {s : σ}
+    {tr : List (Event E)} {o : Out σ ε α} (hr : RunL h₁ x s tr o) (hok : o.IsOk) :
+    RunL h₂ x s tr o :=
+  runL_hsim_eq (hsim_of_within hw) hr hok
 
 /-- **Inclusion on an invariant of the handler's own state.** If `I` holds, is kept by every
 good outcome of `h₁`, and those outcomes are `h₂`'s where `I` holds, then `h₁` simulates `h₂`
@@ -461,8 +466,8 @@ def Covers (h₁ h₂ : Handler E σ ε) : Prop :=
   ∀ (β : Type) (c : E β) (s : σ) (b : β) (s' : σ),
     (h₂ β c).Run s (.ok b s') → (h₁ β c).Run s (.ok b s')
 
-/-- Coverage is simulation through equality, read the other way: `Within h₁ h₂` gives
-`HSim Eq h₁ h₂`, and `Covers h₁ h₂` is `HSim Eq h₂ h₁`. -/
+/-- Coverage is good-outcome inclusion: `Covers h₁ h₂` is `HSim Eq h₂ h₁`. `Within h₁ h₂`
+implies `HSim Eq h₁ h₂` (`hsim_of_within`) and also includes failures. -/
 theorem covers_iff_hsim (h₁ h₂ : Handler E σ ε) : Covers h₁ h₂ ↔ HSim Eq h₂ h₁ :=
   ⟨fun hc β c s₁ _ b s₁' hR ho => hR ▸ ⟨s₁', hc β c s₁ b s₁' ho, rfl⟩,
    fun hh β c s b s' ho => by
@@ -473,10 +478,8 @@ theorem covers_iff_hsim (h₁ h₂ : Handler E σ ε) : Covers h₁ h₂ ↔ HSi
 deadlock freedom. -/
 theorem runL_ok_covers {h₁ h₂ : Handler E σ ε} (hc : Covers h₁ h₂) {x : Prog E σ ε α} {s : σ}
     {tr : List (Event E)} {o : Out σ ε α} (hr : RunL h₂ x s tr o) (hok : o.IsOk) :
-    RunL h₁ x s tr o := by
-  obtain ⟨o₂, ho₂, he, hs⟩ := runL_sim ((covers_iff_hsim h₁ h₂).1 hc) hr hok x s (psim_refl x) rfl
-  have : o = o₂ := by cases o <;> cases o₂ <;> cases he <;> cases hs <;> rfl
-  exact this ▸ ho₂
+    RunL h₁ x s tr o :=
+  runL_hsim_eq ((covers_iff_hsim h₁ h₂).1 hc) hr hok
 
 theorem toTransition_covers {h₁ h₂ : Handler E σ ε} (hc : Covers h₁ h₂) (x : Prog E σ ε α)
     {s s' : σ} : (handle h₂ x).toTransition s s' → (handle h₁ x).toTransition s s' := by

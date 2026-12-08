@@ -19,8 +19,9 @@ asks with `pending` instead.
   rejected by the bag model (`verdict_accepts`); `bag_driver_accepted`: it is accepted with
   enough fuel (`driver_accepted`). `fifo_driver` is a FIFO network; `flakyFifo_driver` is one
   whose harness may also fail, which ends no line and so needs no counterpart in the model.
-* The limits of the line format: `recv2_rejected` (an op followed by a blocked op) and
-  `stranded` (a harness failure after a logged op) leave runs no line describes.
+* The limits of the line format: `no_line` (an op followed by a blocked op) and `stranded` (a
+  harness failure after a logged op) leave runs no line describes; after a failed first op the
+  log goes on (`log_continues`). `countFifo` is a driver with its own state.
 * `wire_log` replays a three-line log under `bag`.
 * Errors are results: `send` returns `Except NetErr Unit`, and the workload handles a dropped
   send by keeping the token. A lossy network (`lossy`) refines the same contract, so the same
@@ -289,19 +290,31 @@ abbrev wacts (l : Lab) : Prog Net World Unit Unit := inWorld (List Nat) (acts l)
 /-- What a log line may observe: the workload's state (who holds the token). -/
 abbrev view (w : World) : St := w.1
 
+/-- The actions and view of a driver whose network has its own state `τ`. -/
+abbrev dacts (τ : Type) (l : Lab) : Prog Net (St × τ) Unit Unit := inWorld τ (acts l)
+
 /-- **A log written by a network driver that simulates the bag model is never rejected.** The
-simulation is the whole obligation; the frame comes from the world. -/
-theorem bag_driver {h : Handler Net (List Nat) Unit} (hh : HSim Eq h bag) {w w' : World}
+driver has its own state `τ`, related to the messages in flight by any `R`; the simulation is
+the whole obligation, and the frame comes from the world. -/
+theorem bag_driver {τ : Type} {R : τ → List Nat → Prop} {h : Handler Net τ Unit}
+    (hh : HSim R h bag) {w w' : St × τ} {v : World} (hR : Prog.World R w v)
+    {lines : List (Line Lab Wire St)}
+    (hs : Steps (WStep (Handler.at (Lens.snd St τ) h) wireM (dacts τ) (·.1)) w lines w')
+    {n : Nat} {ends : List World}
+    (hv : verdict n (Handler.at net bag) wireM wacts view [v] lines = some ends) :
+    ∃ v' ∈ ends, Prog.World R w' v' :=
+  verdict_accepts (hsim_world hh) wireM (fun l => psim_world R (acts l)) (fun _ _ hR => hR.1)
+    hR hs hv
+
+/-- The case of a driver over the model's own state, related by equality. -/
+theorem bag_driver_eq {h : Handler Net (List Nat) Unit} (hh : HSim Eq h bag) {w w' : World}
     {lines : List (Line Lab Wire St)}
     (hs : Steps (WStep (Handler.at net h) wireM wacts view) w lines w') {n : Nat}
     {ends : List World}
     (hv : verdict n (Handler.at net bag) wireM wacts view [w] lines = some ends) :
     w' ∈ ends := by
-  obtain ⟨w₂, hw₂, hR⟩ := verdict_accepts (hsim_world hh) wireM
-    (fun l => psim_world Eq (acts l)) (fun _ _ hR => hR.1) ⟨rfl, rfl⟩ hs hv
-  have : w' = w₂ := Prod.ext hR.1 hR.2
-  subst this
-  exact hw₂
+  obtain ⟨w₂, hw₂, hR⟩ := bag_driver hh ⟨rfl, rfl⟩ hs hv
+  exact (Prod.ext hR.1 hR.2 : w' = w₂) ▸ hw₂
 
 /-- A FIFO network as the driver: `fifo_within_bag` is the obligation. -/
 theorem fifo_driver {w w' : World} {lines : List (Line Lab Wire St)}
@@ -309,7 +322,7 @@ theorem fifo_driver {w w' : World} {lines : List (Line Lab Wire St)}
     {ends : List World}
     (hv : verdict n (Handler.at net bag) wireM wacts view [w] lines = some ends) :
     w' ∈ ends :=
-  bag_driver (hsim_of_within fifo_within_bag) hs hv
+  bag_driver_eq (hsim_of_within fifo_within_bag) hs hv
 
 /-- A FIFO driver whose harness may fail a `recv`. The model has no such outcome, and it need
 not: a failure ends no line, so the simulation is on good outcomes only. -/
@@ -337,7 +350,41 @@ theorem flakyFifo_driver {w w' : World} {lines : List (Line Lab Wire St)}
     {ends : List World}
     (hv : verdict n (Handler.at net bag) wireM wacts view [w] lines = some ends) :
     w' ∈ ends :=
-  bag_driver flakyFifo_hsim hs hv
+  bag_driver_eq flakyFifo_hsim hs hv
+
+/-- A driver with its own state: a FIFO queue and a private count of deliveries. -/
+def countFifo : Handler Net (Nat × List Nat) Unit
+  | _, .send d => Act.zoom (Lens.snd Nat (List Nat)) (fifo _ (.send d))
+  | _, .recv => Act.bind (Act.zoom (Lens.snd Nat (List Nat)) (fifo _ .recv)) fun d =>
+      Act.bind (Act.modify fun s => (s.1 + 1, s.2)) fun _ => Act.pure d
+  | _, .pending => Act.zoom (Lens.snd Nat (List Nat)) (fifo _ .pending)
+
+/-- It simulates the bag through "my queue is the model's messages in flight". -/
+theorem countFifo_hsim :
+    HSim (fun (s : Nat × List Nat) (n : List Nat) => s.2 = n) countFifo bag := by
+  have key : ∀ {β : Type} (c : Net β) (k : Nat) (q : List Nat) (b : β) (s' : Nat × List Nat),
+      (Act.zoom (Lens.snd Nat (List Nat)) (fifo _ c)).Run (k, q) (.ok b s') →
+        (bag _ c).Run q (.ok b s'.2) ∧ s'.1 = k := by
+    intro β c k q b s' ho
+    obtain ⟨o, ho', he⟩ := (Act.run_zoom _ _ _ _).1 ho
+    cases o with
+    | err _ _ => cases he
+    | ok b' t =>
+      simp only [Out.mapState, Out.ok.injEq, Lens.snd] at he
+      obtain ⟨rfl, rfl⟩ := he
+      exact ⟨fifo_within_bag _ _ _ _ ho', rfl⟩
+  rintro β c ⟨k, q⟩ n b s' rfl ho
+  cases c with
+  | send d => exact ⟨s'.2, (key _ k q b s' ho).1, rfl⟩
+  | pending => exact ⟨s'.2, (key _ k q b s' ho).1, rfl⟩
+  | recv =>
+    rcases Act.run_bind.1 ho with ⟨d, s₁, h₁, h₂⟩ | ⟨e, s₁, h₁, he⟩
+    · have hb := (key _ k q d s₁ h₁).1
+      have : (Out.ok b s' : Out (Nat × List Nat) Unit Nat) = .ok d (s₁.1 + 1, s₁.2) := by
+        simpa [Act.run_bind, Act.modify, Act.run_det, Act.run_pure] using h₂
+      cases this
+      exact ⟨s₁.2, hb, rfl⟩
+    · cases he
 
 theorem bag_listed : ∀ β (c : Net β), (Handler.at net bag β c).Listed := by
   intro β c
@@ -353,21 +400,30 @@ theorem wacts_listed : ∀ l, Listed (wacts l) := by
   rcases r with _ | ⟨⟨⟩⟩ <;> simp [Prog.Listed, Act.Listed]
 
 /-- **A log written by a network driver that simulates the bag model is accepted**: with enough
-fuel the validator lists the driver's end state. -/
-theorem bag_driver_accepted {h : Handler Net (List Nat) Unit} (hh : HSim Eq h bag)
-    {w w' : World} {lines : List (Line Lab Wire St)}
-    (hs : Steps (WStep (Handler.at net h) wireM wacts view) w lines w') :
-    ∃ n, w' ∈ checkLines n (Handler.at net bag) wireM wacts view [w] lines := by
-  obtain ⟨n, w₂, hw₂, hR⟩ := driver_accepted (hsim_world hh) wireM
-    (fun l => psim_world Eq (acts l)) (fun _ _ hR => hR.1) bag_listed wacts_listed
-    (show Prog.World Eq w w from ⟨rfl, rfl⟩) hs
-  have : w' = w₂ := Prod.ext hR.1 hR.2
-  exact ⟨n, this ▸ hw₂⟩
+fuel the validator lists an end state related to the driver's. -/
+theorem bag_driver_accepted {τ : Type} {R : τ → List Nat → Prop} {h : Handler Net τ Unit}
+    (hh : HSim R h bag) {w w' : St × τ} {v : World} (hR : Prog.World R w v)
+    {lines : List (Line Lab Wire St)}
+    (hs : Steps (WStep (Handler.at (Lens.snd St τ) h) wireM (dacts τ) (·.1)) w lines w') :
+    ∃ n, ∃ v' ∈ checkLines n (Handler.at net bag) wireM wacts view [v] lines,
+      Prog.World R w' v' :=
+  driver_accepted (hsim_world hh) wireM (fun l => psim_world R (acts l)) (fun _ _ hR => hR.1)
+    bag_listed wacts_listed hR hs
 
+/-- The counting FIFO's logs are accepted, from related worlds. -/
+example {w w' : St × (Nat × List Nat)} {v : World}
+    (hR : Prog.World (fun s n => s.2 = n) w v) {lines : List (Line Lab Wire St)}
+    (hs : Steps (WStep (Handler.at (Lens.snd St _) countFifo) wireM (dacts _) (·.1)) w lines w') :
+    ∃ n, ∃ v' ∈ checkLines n (Handler.at net bag) wireM wacts view [v] lines,
+      Prog.World (fun s n => s.2 = n) w' v' :=
+  bag_driver_accepted countFifo_hsim hR hs
+
+/-- So are the flaky FIFO's, which shares the model's state. -/
 example {w w' : World} {lines : List (Line Lab Wire St)}
     (hs : Steps (WStep (Handler.at net flakyFifo) wireM wacts view) w lines w') :
-    ∃ n, w' ∈ checkLines n (Handler.at net bag) wireM wacts view [w] lines :=
-  bag_driver_accepted flakyFifo_hsim hs
+    ∃ n, w' ∈ checkLines n (Handler.at net bag) wireM wacts view [w] lines := by
+  obtain ⟨n, v', hv', hR⟩ := bag_driver_accepted flakyFifo_hsim ⟨rfl, rfl⟩ hs
+  exact ⟨n, (Prod.ext hR.1 hR.2 : w' = v') ▸ hv'⟩
 
 /-! ## Replaying wire logs -/
 
@@ -429,7 +485,32 @@ the checker report it), and a harness failure after a logged op (the log ends th
 def recv2 : Prog Net St Unit Unit :=
   .bind (.op .recv) fun _ => .bind (.op .recv) fun d => .act (Act.set ⟨some d⟩)
 
-/-- From one message in flight, the first receive happens and no line describes it. -/
+/-- The first receive runs under `bag` and moves the network... -/
+theorem first_op_runs : (bag _ .recv).Run [1] (.ok 1 []) := by
+  simp only [bag, Act.run_get_bind]
+  refine Act.run_pick_bind.2 ⟨1, by simp [Dom.Mem], ?_⟩
+  simp [Act.run_bind, Act.run_set, Act.run_pure]
+
+/-- ...and no line describes `recv2` from one message in flight: any ops, any observation, any
+end state. -/
+theorem no_line (tok : St) (ln : Line Unit Wire St) (w' : World) :
+    ¬ WStep (Handler.at net bag) wireM (fun _ : Unit => inWorld (List Nat) recv2) view
+      (tok, [1]) ln w' := by
+  intro hw
+  obtain ⟨tr, a, hr⟩ := wStep_lStep hw
+  have h := run_of_runL hr
+  simp [recv2, Prog.lift, handle, Handler.at, Act.run_bind, Act.run_zoom, bag,
+    Act.run_pick, Act.run_set, Act.run_pure, Act.run_get, Dom.Mem,
+    Out.mapState, Lens.snd, Lens.fst] at h
+  obtain ⟨_, _, b, ⟨o', ⟨n, _, ⟨rfl, rfl⟩, d, ⟨_, _, hd, rfl, rfl⟩, rfl⟩, he⟩,
+    _, _, _, ⟨_, ⟨n', _, ⟨rfl, rfl⟩, _, ⟨_, _, hd', _⟩, _⟩, _⟩, _⟩ := h
+  simp only [List.mem_singleton] at hd
+  subst hd
+  simp at he
+  obtain ⟨_, _, rfl⟩ := he
+  simp at hd'
+
+/-- The validator's view of it: the one-receive line is rejected. -/
 theorem recv2_rejected : verdict 0 (Handler.at net bag) wireM
     (fun _ : Unit => inWorld (List Nat) recv2) view [(⟨none⟩, [1])] [⟨(), [.got 1], none⟩] =
       some [] := by
@@ -455,6 +536,45 @@ theorem stranded (tok : St) : ∃ tr, tr ≠ [] ∧
     show (flakyFifo _ Net.recv).Run [1] _
     exact Act.run_pick_bind.2 ⟨false, by simp [Dom.Mem], by simp [Act.run_fail]⟩
   exact RunL.bindOk h1 (RunL.bindErr h2)
+
+/-- A failed **first** op is different: nothing was logged and the world is unchanged... -/
+theorem failed_first_op (tok : St) :
+    RunL (Handler.at net flakyFifo) (wacts .deliver) (tok, [1]) [] (.err () (tok, [1])) := by
+  have h2 : RunL (Handler.at net flakyFifo) (.op Net.recv) (tok, [1]) [] (.err () (tok, [1])) := by
+    refine RunL.op (o := .err () (tok, [1])) ?_
+    refine (Act.run_zoom _ _ _ _).2 ⟨.err () [1], ?_, rfl⟩
+    show (flakyFifo _ Net.recv).Run [1] _
+    exact Act.run_pick_bind.2 ⟨false, by simp [Dom.Mem], by simp [Act.run_fail]⟩
+  exact RunL.bindErr h2
+
+/-- ...so the driver retries from the same state and writes a line... -/
+theorem retry_line (tok : St) :
+    WStep (Handler.at net flakyFifo) wireM wacts view (tok, [1]) ⟨.deliver, [.got 1], none⟩
+      (⟨some 1⟩, []) := by
+  have h1 : RunL (Handler.at net flakyFifo) (.op Net.recv) (tok, [1]) [⟨Net.recv, 1⟩]
+      (.ok 1 (tok, [])) := by
+    refine RunL.op (o := .ok 1 (tok, [])) ?_
+    refine (Act.run_zoom _ _ _ _).2 ⟨.ok 1 [], ?_, rfl⟩
+    show (flakyFifo _ Net.recv).Run [1] _
+    refine Act.run_pick_bind.2 ⟨true, by simp [Dom.Mem], ?_⟩
+    simp only [fifo, Act.run_get_bind, ite_true]
+    simp [Act.run_bind, Act.run_set, Act.run_pure]
+  have h2 : RunL (Handler.at net flakyFifo)
+      (.act (Act.zoom (Lens.fst St (List Nat)) (Act.set ⟨some 1⟩))) (tok, []) []
+      (.ok () (⟨some 1⟩, [])) := by
+    refine RunL.act ((Act.run_zoom _ _ _ _).2 ⟨.ok () ⟨some 1⟩, ?_, rfl⟩)
+    simp [Act.run_set]
+  exact ⟨[⟨Net.recv, 1⟩], (), rfl, RunL.bindOk h1 h2, rfl⟩
+
+/-- ...and **the log goes on**: the failed attempt is invisible to `Steps`, and the bag model
+accepts the line. -/
+theorem log_continues (tok : St) :
+    ∃ n, ((⟨some 1⟩, []) : World) ∈
+      checkLines n (Handler.at net bag) wireM wacts view [(tok, [1])]
+        [⟨.deliver, [.got 1], none⟩] := by
+  obtain ⟨n, v', hv', hR⟩ := bag_driver_accepted flakyFifo_hsim ⟨rfl, rfl⟩
+    (Steps.step (retry_line tok) (Steps.refl _))
+  exact ⟨n, (Prod.ext hR.1 hR.2 : ((⟨some 1⟩, []) : World) = v') ▸ hv'⟩
 
 /-- `drain` is a loop: with too little fuel the verdict is "gave up", not a rejection. -/
 example : verdict 1 (Handler.at net bag) wireM (fun _ : Unit => inWorld (List Nat) drain) view

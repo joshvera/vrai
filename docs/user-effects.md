@@ -1,13 +1,14 @@
 # User-defined effects for Spock, on Velvet's effect core
 
-- Status: Draft design note, rev 8. Rev 1 reviewed 2.5/5, the follow-up theorems 3/5, rev 4's
-  port 3/5, and adversarially against Velvet rev 4 3.5/5, rev 5 4/5, rev 6 4.5/5, rev 7 4.75/5; each review's
-  fixes are applied. Rev 5 separated the workload's state from the handler's (a world `ρ × τ`)
+- Status: Draft design note, rev 9. Rev 1 reviewed 2.5/5, the follow-up theorems 3/5, rev 4's
+  port 3/5, and adversarially against Velvet rev 4 3.5/5, rev 5 4/5, rev 6 4.5/5, rev 7 4.75/5,
+  rev 8 4.9/5; each review's fixes are applied. Rev 5 separated the workload's state from the handler's (a world `ρ × τ`)
   and proved the driver theorem by simulation. Rev 6 made errors results the model handles
   (`(Self, Result<T, E>)`; lines end well). Rev 7 carries that through: failures are not events,
   simulation is on good outcomes (so drivers that can fail qualify), an action commits at its
   first op, and the driver theorem has a positive form. Rev 8 states where a log ends and makes
-the commit rule a checker error. Lean prototype; not proposed upstream.
+  the commit rule a checker error; rev 9 makes both precise and instantiates the driver theorem
+  for a driver with its own state. Lean prototype; not proposed upstream.
 - Author: Josh Vera
 - Date: 2026-12-08
 - Builds on: [F0013](F0013-composed-semantics.md) (step layer `Act`), Spock RFD0001 (language
@@ -60,9 +61,10 @@ the handler's state, which is what makes a driver a handler. What is proved:
 
 `NetEffect.lean` proves a token-ring invariant once against a network contract, including for a
 `drain` loop that asks the network with a `pending` operation, and gets it for a bag network and
-a FIFO network. `bag_driver` instantiates the driver theorem for any network that simulates
-the bag: `fifo_driver` from `fifo_within_bag` alone, and `flakyFifo_driver` for a FIFO network
-whose harness may also fail a `recv`; `bag_driver_accepted` is the positive form. `send` returns `Except NetErr
+a FIFO network. `bag_driver` (never rejected) and `bag_driver_accepted` (accepted) instantiate
+the driver theorem for any network driver, over any state, that simulates the bag: `fifo_driver`
+from `fifo_within_bag` alone, `flakyFifo_driver` for a FIFO whose harness may also fail a
+`recv`, and `countFifo`, which keeps its own count of deliveries. `send` returns `Except NetErr
 Unit`, and `pass` keeps the token when a send is dropped; a lossy network refines the same
 contract (`lossy_refines`), so the same invariant proofs cover it. `wire_log` replays a
 three-line log under the bag handler by kernel evaluation; the examples accept a dropped send
@@ -191,21 +193,23 @@ Rules. The first and the last five are new:
   returned handler value is the one the next op on that field receives, and the last one is
   put back. An action cannot drop, duplicate or restore an old handler value (without this rule
   a model could send and then put the old network back, and no driver could follow).
-- **Commit (new).** After its first op an action cannot block: no `require`, refutable `let` or
-  `one_of` over a possibly empty set after an op. At the effect boundary the implementation has
-  already performed the op, so a branch with no successor would leave the implementation moved
-  and no line to describe it. A result the model cannot continue from is matched and handled, or
-  is a model failure. A handler's guards on the action's first op stay (`Bag.recv`'s
-  `require t == at`): they disable the action before anything happened. On a later op they are
-  a block like any other. So the checker reports a branch that performed an op and then has no
-  successor as a model error, as it reports a deadlock; the syntactic rule is its fast path.
-  `recv2_rejected` in `NetEffect.lean` is such a run: no line describes it.
+- **Commit (new).** After its first op an action cannot block. At the effect boundary the
+  implementation has already performed the op, so a branch with no successor would leave the
+  implementation moved and no line to describe it. Two checks enforce it, each covering what
+  the other cannot. The front end rejects the action's own guards after an op: no `require`,
+  refutable `let` or `one_of` over a possibly empty set. The model checker reports a branch that
+  performed an op and then has no successor as a model error, as it reports a deadlock; this
+  catches a handler's guards on a later op (two `recv`s with one message in flight). A handler's
+  guards on the action's first op stay (`Bag.recv`'s `require t == at`): they disable the action
+  before anything happened. `no_line` in `NetEffect.lean` is the run the checker reports: the
+  first receive happens and no line describes it.
 - **Errors are results (new).** A fallible op says so in its signature, `(Self, Result<T, E>)`,
   and the model handles the error as a value (`pass` keeps the token on `Dropped`). There is no
-  `raise` and no error ending: an action ends well or has no successor. In Lean the error is
-  part of the op's result type (`send : Net (Except NetErr Unit)`). `ε` is left for failures,
-  of the model or of a driver's harness (`DriverError`); a failure is not an event and ends no
-  line.
+  `raise` and no error ending. An action has three endings: it ends well (a line), it is
+  disabled before its first op (no successor, nothing happened), or it fails. In Lean the error
+  is part of the op's result type (`send : Net (Except NetErr Unit)`). `ε` is left for
+  failures, of the model or of a driver's harness (`DriverError`); a failure is not an event and
+  ends no line.
 - **Instances (new).** An instance is a field. For one per node, a container is allowed under
   one rule: an op runs on `self.nets[k]` only, and its returned value goes back at the same key
   (`nets.update(k, net)`) before the next op on `nets[k]`; no element is read, copied or moved
@@ -240,8 +244,9 @@ every specification. The condition that transfers enabledness and deadlock freed
 `flip; assume heads` is disabled under it. The witness is a `Prog`, not a legal action under
 the commit rule; its point is that liveness per operation says nothing about which results an
 action needs). `covers_iff_wpA` says `Covers` is exactly the
-angelic obligation, and `covers_iff_hsim` that `Within` and `Covers` are the two directions of
-one good-outcome inclusion (`HSim Eq`).
+angelic obligation. `covers_iff_hsim` says `Covers h₁ h₂` is `HSim Eq h₂ h₁`: good-outcome
+inclusion is one relation read two ways. `Within` implies it (`hsim_of_within`) and also
+includes failures.
 In `NetEffect.lean`, `bag_covers_fifo` holds and `fifo_not_covers_bag` fails, so "FIFO refines
 bag" keeps invariants, and FIFO's deadlocks are checked on the FIFO model itself.
 
@@ -284,8 +289,9 @@ So there are two boundaries, and effects add the second without replacing the fi
    ```
 
    and in TypeScript or Ruby the same signatures. The inner `Result` is the model's: a dropped
-   send is a result the model allows. The outer `DriverError` is the harness failing, which no
-   line accepts. The model chooses the op and its arguments; the
+   send is a result the model allows. The outer `DriverError` has two cases: `NotEnabled`, the
+   op cannot happen now (a `recv` with nothing to deliver; allowed on an action's first op only,
+   with the implementation unchanged), and a harness failure. No line accepts either. The model chooses the op and its arguments; the
    implementation's result is observed, and must be one the model handler allows from a related
    handler state. That is `HSim R driver model`, with `R` relating the implementation's state to
    the model handler's, and the driver theorem turns it into acceptance of every log the driver
@@ -330,11 +336,17 @@ obligation is to simulate the model handler (`bag_driver`). Not modelled yet: hi
 lines whose action the implementation initiated, and actions aborted after an op (the log ends
 there; resuming would need an abort line).
 
-Where a log ends. An op that returns no result ends the log: the harness failed, or the op is
-not enabled in the implementation (a `recv` with nothing to deliver, reported as a
-`DriverError`). Its line is not written and no line follows, since the implementation has moved
-in a way no line describes (`stranded` in `NetEffect.lean`: a logged send, then a failed
-receive). The driver theorem covers the lines before it, which is what `Steps` states.
+Where a log ends. Between lines the implementation's state must not change. An action whose
+first op is not enabled, or fails before changing anything, writes no line and leaves the
+implementation as it was: the action did not happen, and the log goes on (`failed_first_op`
+and `log_continues` in `NetEffect.lean`). The log ends when an action that has already performed
+an op does not complete, or when an op fails and may have changed the implementation: its line
+is not written and no line follows (`stranded`: a logged send, then a failed receive). The
+driver theorem covers the lines before that, which is what `Steps` states.
+
+The Lean `Net` has one unaddressed network (`recv` and `pending` take no node), where the
+surface example addresses nodes; an address is one more argument of the op and changes nothing
+above.
 
 ## Which effects
 
