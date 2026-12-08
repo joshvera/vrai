@@ -35,11 +35,9 @@ def next (M : Spec σ ε) (s s' : σ) : Prop := ∃ a, a ∈ M.actions ∧ a.toT
 /-- No action can fail from `s`. -/
 def ErrFree (M : Spec σ ε) (s : σ) : Prop := ∀ a, a ∈ M.actions → ¬ a.Errs s
 
-/-- No action can step from `s`. -/
+/-- No action can step from `s`. A self-loop is a step: `Deadlocked` is a predicate of `Next`
+and is not stutter-insensitive (`Spec.deadlocked_divergent_counterexample`). -/
 def Deadlocked (M : Spec σ ε) (s : σ) : Prop := ¬ ∃ s', M.next s s'
-
-/-- The spec as a Typed TLA transition system. -/
-def toTS (M : Spec σ ε) : TransitionSystem σ := { init := M.init, next := M.next }
 
 /-- Behaviours of `Init ∧ □[Next]_v`. -/
 def IsBehavior (M : Spec σ ε) (b : Behavior σ) : Prop :=

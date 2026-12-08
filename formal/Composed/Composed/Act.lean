@@ -11,7 +11,8 @@ A run of an action ends in one of two outcomes, `ok a s'` or `err e s'`, and the
 predicates below are the whole semantics:
 
 * `Run x s o`: some finite run of `x` from `s` ends in `o`;
-* `Halts x s`: every run of `x` from `s` is finite. `Diverges` is its negation.
+* `Halts x s`: the inductive termination predicate, read as "every run of `x` from `s` is
+  finite". `Diverges` is its negation; infinite runs are not defined.
 
 A choice with no candidate (a disabled guard, the miracle) has no outcome and needs no rule.
 So the three ways not to return are kept apart: an error is an outcome, an empty choice has
@@ -21,10 +22,20 @@ The readings are defined from the two predicates, so they agree by definition, a
 theorems say that they can be computed from the syntax:
 
 * `wlp x Q E s`: every outcome satisfies the postcondition (partial correctness);
-* `wp x Q E s := Halts x s ∧ wlp x Q E s` (total correctness, Nelson's pairing);
-* `wpA x Q E s`: some outcome satisfies the postcondition (enabledness, transitions);
-* `eval n x s`: the outcomes found with loop fuel `n`, as a list in which `none` marks a search
-  that gave up. Fuel occurs nowhere else: `wlp_loop_inv` and `wp_loop_var` are the loop rules.
+* `wpD D x Q E s := (D ∨ Halts x s) ∧ wlp x Q E s`: the same, and a run that diverges needs
+  `D`. `wpD True` is `wlp`, and `wp := wpD False` is total correctness (Nelson's pairing,
+  `wp_iff`), so the rules of both are proved once, for any `D`;
+* `wpA x Q E s`: some outcome satisfies the postcondition (enabledness, transitions).
+
+`eval n x s` is not read from the two predicates. It is defined on the syntax: the outcomes
+found with loop fuel `n`, as a list in which `none` marks a search that gave up (a loop out
+of fuel, or a choice over a predicate). `eval_lists` relates it to `Run` and `Halts`. Fuel
+occurs nowhere else: `wlp_loop_inv` and `wpD_loop_var` are the loop rules. Both are sound
+and neither is claimed complete; `Velvet.loop_var_incomplete` is a terminating loop that
+`wpD_loop_var` cannot prove, because its measure is in `Nat`.
+
+The `Monad` instance is syntax: `pure a >>= f` and `f a` are different programs with the
+same runs. No monad law is stated or proved here.
 
 | | `wlp` | `wp` | `wpA` |
 |---|---|---|---|
@@ -171,7 +182,8 @@ inductive Halts {σ ε : Type} : {α : Type} → Act σ ε α → σ → Prop wh
   | loop {α β : Type} {k : α → Act σ ε (α ⊕ β)} {a : α} {s : σ}
       (h : Halts (Act.bind (k a) (again k)) s) : Halts (Act.loop k a) s
 
-/-- Some run of `x` from `s` is infinite. -/
+/-- `x` does not halt from `s`. This is the definition of divergence: "some run is infinite"
+is its reading, and no infinite run is defined to state it against. -/
 def Diverges (x : Act σ ε α) (s : σ) : Prop := ¬ x.Halts s
 
 /-- Demonic weakest liberal precondition: every outcome satisfies the postcondition. An empty
@@ -179,10 +191,17 @@ choice and divergence impose nothing. -/
 def wlp (x : Act σ ε α) (Q : α → σ → Prop) (E : ε → σ → Prop) (s : σ) : Prop :=
   ∀ o, x.Run s o → o.post Q E
 
-/-- Demonic weakest precondition, total correctness: no run diverges, and every outcome
-satisfies the postcondition. -/
-def wp (x : Act σ ε α) (Q : α → σ → Prop) (E : ε → σ → Prop) (s : σ) : Prop :=
-  x.Halts s ∧ x.wlp Q E s
+/-- Demonic weakest precondition with a postcondition `D` for divergence: `D` holds or `x`
+halts, and every outcome satisfies the postcondition. Classically the first conjunct is
+`Diverges x s → D` (`wpD_iff`). Loom's partial and total algebras of `DivM` and Velvet's
+`div_pre` are this parameter. -/
+def wpD (D : Prop) (x : Act σ ε α) (Q : α → σ → Prop) (E : ε → σ → Prop) (s : σ) : Prop :=
+  (D ∨ x.Halts s) ∧ x.wlp Q E s
+
+/-- Demonic weakest precondition, total correctness: `x` halts and every outcome satisfies
+the postcondition (`wp_iff`). -/
+abbrev wp (x : Act σ ε α) (Q : α → σ → Prop) (E : ε → σ → Prop) (s : σ) : Prop :=
+  x.wpD False Q E s
 
 /-- Angelic weakest precondition: some outcome satisfies the postcondition. -/
 def wpA (x : Act σ ε α) (Q : α → σ → Prop) (E : ε → σ → Prop) (s : σ) : Prop :=
@@ -250,9 +269,6 @@ theorem run_get {s : σ} {o : Out σ ε σ} : (Act.get : Act σ ε σ).Run s o �
 
 theorem run_set {s s' : σ} {o : Out σ ε Unit} :
     (Act.set s' : Act σ ε Unit).Run s o ↔ o = .ok () s' := run_det
-
-theorem run_modify {f : σ → σ} {s : σ} {o : Out σ ε Unit} :
-    (Act.modify f : Act σ ε Unit).Run s o ↔ o = .ok () (f s) := run_det
 
 theorem run_fail {e : ε} {s : σ} {o : Out σ ε α} :
     (Act.fail e : Act σ ε α).Run s o ↔ o = .err e s := run_det
@@ -456,25 +472,6 @@ theorem wlp_det {g : σ → Out σ ε β} : (det g).wlp Q E s ↔ (g s).post Q E
     · subst ho
       exact h _ hx
 
-/-- The fixpoint equation of a loop. -/
-theorem wlp_loop {k : α → Act σ ε (α ⊕ β)} {a : α} :
-    (Act.loop k a).wlp Q E s ↔
-      (k a).wlp (sumPost (fun a' s' => (Act.loop k a').wlp Q E s') Q) E s := by
-  have hpt : ∀ r t, (again k r).wlp Q E t ↔
-      sumPost (fun a' s' => (Act.loop k a').wlp Q E s') Q r t := by
-    intro r t
-    cases r with
-    | inl a' => exact Iff.rfl
-    | inr b => exact wlp_pure
-  constructor
-  · intro h
-    have h1 : (Act.bind (k a) (again k)).wlp Q E s := fun o ho => h o (Run.loop ho)
-    exact wlp_mono (fun r t => (hpt r t).1) (fun _ _ he => he) (wlp_bind.1 h1)
-  · intro h
-    have h1 : (Act.bind (k a) (again k)).wlp Q E s :=
-      wlp_bind.2 (wlp_mono (fun r t => (hpt r t).2) (fun _ _ he => he) h)
-    exact fun o ho => h1 o (run_loop.1 ho)
-
 end wlp
 
 private theorem loop_inv_aux : ∀ {α : Type} {x : Act σ ε α} {s : σ} {o : Out σ ε α},
@@ -535,71 +532,103 @@ theorem not_run_diverge {s : σ} {o : Out σ ε α} : ¬ (Act.diverge : Act σ �
   | ok a t => exact hp
   | err e t => exact hp
 
-section wp
-variable {Q : β → σ → Prop} {E : ε → σ → Prop} {s : σ}
+section wpD
+variable {D : Prop} {Q : β → σ → Prop} {E : ε → σ → Prop} {s : σ}
 
-theorem wp_mono {x : Act σ ε β} {Q Q' : β → σ → Prop} {E E' : ε → σ → Prop}
-    (hQ : ∀ b t, Q b t → Q' b t) (hE : ∀ e t, E e t → E' e t) (h : x.wp Q E s) :
-    x.wp Q' E' s :=
+theorem wpD_true {x : Act σ ε β} : x.wpD True Q E s ↔ x.wlp Q E s :=
+  ⟨fun h => h.2, fun h => ⟨Or.inl True.intro, h⟩⟩
+
+/-- Total correctness is termination paired with `wlp`. -/
+theorem wp_iff {x : Act σ ε β} : x.wp Q E s ↔ x.Halts s ∧ x.wlp Q E s :=
+  ⟨fun h => ⟨h.1.elim (fun hf => False.elim hf) (fun hh => hh), h.2⟩,
+   fun h => ⟨Or.inr h.1, h.2⟩⟩
+
+theorem wp_halts {x : Act σ ε β} (h : x.wp Q E s) : x.Halts s := (wp_iff.1 h).1
+
+/-- The first conjunct, classically: a run that diverges needs `D`. -/
+theorem wpD_iff {x : Act σ ε β} :
+    x.wpD D Q E s ↔ (x.Diverges s → D) ∧ x.wlp Q E s := by
+  constructor
+  · intro h
+    refine ⟨fun hd => ?_, h.2⟩
+    rcases h.1 with hD | hh
+    · exact hD
+    · exact False.elim (hd hh)
+  · intro h
+    refine ⟨?_, h.2⟩
+    by_cases hh : x.Halts s
+    · exact Or.inr hh
+    · exact Or.inl (h.1 hh)
+
+theorem wpD_mono {x : Act σ ε β} {Q Q' : β → σ → Prop} {E E' : ε → σ → Prop}
+    (hQ : ∀ b t, Q b t → Q' b t) (hE : ∀ e t, E e t → E' e t) (h : x.wpD D Q E s) :
+    x.wpD D Q' E' s :=
   ⟨h.1, wlp_mono hQ hE h.2⟩
 
-theorem wp_det {g : σ → Out σ ε β} : (det g).wp Q E s ↔ (g s).post Q E :=
-  ⟨fun h => wlp_det.1 h.2, fun h => ⟨Halts.step, wlp_det.2 h⟩⟩
+/-- A deterministic step halts, so `D` plays no part; likewise `wpD_pure` and `wpD_pick`. -/
+theorem wpD_det {g : σ → Out σ ε β} : (det g).wpD D Q E s ↔ (g s).post Q E :=
+  ⟨fun h => wlp_det.1 h.2, fun h => ⟨Or.inr Halts.step, wlp_det.2 h⟩⟩
 
-theorem wp_pure {b : β} : (Act.pure b : Act σ ε β).wp Q E s ↔ Q b s := wp_det
+theorem wpD_pure {b : β} : (Act.pure b : Act σ ε β).wpD D Q E s ↔ Q b s := wpD_det
 
-theorem wp_get {Q : σ → σ → Prop} : (Act.get : Act σ ε σ).wp Q E s ↔ Q s s := wp_det
+theorem wpD_pick {d : Dom β} :
+    (Act.pick d : Act σ ε β).wpD D Q E s ↔ ∀ x, d.Mem x → Q x s :=
+  ⟨fun h => wlp_pick.1 h.2, fun h => ⟨Or.inr Halts.step, wlp_pick.2 h⟩⟩
 
-theorem wp_pick {d : Dom β} : (Act.pick d : Act σ ε β).wp Q E s ↔ ∀ x, d.Mem x → Q x s :=
-  ⟨fun h => wlp_pick.1 h.2, fun h => ⟨Halts.step, wlp_pick.2 h⟩⟩
-
-theorem wp_bind {x : Act σ ε α} {f : α → Act σ ε β} :
-    (Act.bind x f).wp Q E s ↔ x.wp (fun a s' => (f a).wp Q E s') E s := by
+theorem wpD_bind {x : Act σ ε α} {f : α → Act σ ε β} :
+    (Act.bind x f).wpD D Q E s ↔ x.wpD D (fun a s' => (f a).wpD D Q E s') E s := by
   constructor
   · intro h
     obtain ⟨hh, hw⟩ := h
-    obtain ⟨hx, hf⟩ := halts_bind.1 hh
-    refine ⟨hx, fun o ho => ?_⟩
+    refine ⟨hh.imp_right fun hb => (halts_bind.1 hb).1, fun o ho => ?_⟩
     cases o with
     | ok a s' =>
-      have h1 : (f a).wp Q E s' := ⟨hf a s' ho, fun o' ho' => hw o' (Run.bindOk ho ho')⟩
+      have h1 : (f a).wpD D Q E s' :=
+        ⟨hh.imp_right fun hb => (halts_bind.1 hb).2 a s' ho,
+          fun o' ho' => hw o' (Run.bindOk ho ho')⟩
       exact h1
     | err e s' => exact hw _ (Run.bindErr ho)
   · intro h
     obtain ⟨hx, hw⟩ := h
-    have hf : ∀ a s', x.Run s (.ok a s') → (f a).wp Q E s' := fun a s' ho => hw _ ho
-    refine ⟨Halts.bind hx (fun a s' ho => (hf a s' ho).1), fun o hr => ?_⟩
-    rcases run_bind.1 hr with ⟨a, s', ho, hfo⟩ | ⟨e, s', ho, heq⟩
-    · exact (hf a s' ho).2 o hfo
-    · subst heq
-      exact hw _ ho
+    have hf : ∀ a s', x.Run s (.ok a s') → (f a).wpD D Q E s' := fun a s' ho => hw _ ho
+    refine ⟨?_, fun o hr => ?_⟩
+    · by_cases hD : D
+      · exact Or.inl hD
+      · exact Or.inr (Halts.bind (hx.resolve_left hD)
+          (fun a s' ho => (hf a s' ho).1.resolve_left hD))
+    · rcases run_bind.1 hr with ⟨a, s', ho, hfo⟩ | ⟨e, s', ho, heq⟩
+      · exact (hf a s' ho).2 o hfo
+      · subst heq
+        exact hw _ ho
 
-/-- The fixpoint equation of a loop, total. -/
-theorem wp_loop {k : α → Act σ ε (α ⊕ β)} {a : α} :
-    (Act.loop k a).wp Q E s ↔
-      (k a).wp (sumPost (fun a' s' => (Act.loop k a').wp Q E s') Q) E s := by
-  have hpt : ∀ r t, (again k r).wp Q E t ↔
-      sumPost (fun a' s' => (Act.loop k a').wp Q E s') Q r t := by
+/-- The fixpoint equation of a loop. -/
+theorem wpD_loop {k : α → Act σ ε (α ⊕ β)} {a : α} :
+    (Act.loop k a).wpD D Q E s ↔
+      (k a).wpD D (sumPost (fun a' s' => (Act.loop k a').wpD D Q E s') Q) E s := by
+  have hpt : ∀ r t, (again k r).wpD D Q E t ↔
+      sumPost (fun a' s' => (Act.loop k a').wpD D Q E s') Q r t := by
     intro r t
     cases r with
     | inl a' => exact Iff.rfl
-    | inr b => exact wp_pure
+    | inr b => exact wpD_pure
   constructor
   · intro h
-    have h1 : (Act.bind (k a) (again k)).wp Q E s :=
-      ⟨halts_loop.1 h.1, fun o ho => h.2 o (Run.loop ho)⟩
-    exact wp_mono (fun r t => (hpt r t).1) (fun _ _ he => he) (wp_bind.1 h1)
+    have h1 : (Act.bind (k a) (again k)).wpD D Q E s :=
+      ⟨h.1.imp_right fun hh => halts_loop.1 hh, fun o ho => h.2 o (Run.loop ho)⟩
+    exact wpD_mono (fun r t => (hpt r t).1) (fun _ _ he => he) (wpD_bind.1 h1)
   · intro h
-    have h1 : (Act.bind (k a) (again k)).wp Q E s :=
-      wp_bind.2 (wp_mono (fun r t => (hpt r t).2) (fun _ _ he => he) h)
-    exact ⟨Halts.loop h1.1, fun o ho => h1.2 o (run_loop.1 ho)⟩
+    have h1 : (Act.bind (k a) (again k)).wpD D Q E s :=
+      wpD_bind.2 (wpD_mono (fun r t => (hpt r t).2) (fun _ _ he => he) h)
+    exact ⟨h1.1.imp_right fun hh => Halts.loop hh, fun o ho => h1.2 o (run_loop.1 ho)⟩
 
-/-- **Loop variant rule** (total correctness): the invariant rule, and a measure in `Nat` that
-decreases each time the body goes round again. -/
-theorem wp_loop_var {k : α → Act σ ε (α ⊕ β)} {I : α → σ → Prop} {m : α → σ → Nat}
+/-- **Loop variant rule**: the invariant rule, and a measure in `Nat` on the loop variable
+and the state that decreases each time the body goes round again. At `D = False` this is
+total correctness. The rule is sound; with a measure in `Nat` it does not prove every
+terminating loop (`Velvet.loop_var_incomplete`). -/
+theorem wpD_loop_var {k : α → Act σ ε (α ⊕ β)} {I : α → σ → Prop} {m : α → σ → Nat}
     (hI : ∀ a s, I a s →
-      (k a).wp (sumPost (fun a' s' => I a' s' ∧ m a' s' < m a s) Q) E s)
-    {a : α} (ha : I a s) : (Act.loop k a).wp Q E s := by
+      (k a).wpD D (sumPost (fun a' s' => I a' s' ∧ m a' s' < m a s) Q) E s)
+    {a : α} (ha : I a s) : (Act.loop k a).wpD D Q E s := by
   have hstep : ∀ a s, I a s → (k a).wlp (sumPost I Q) E s := by
     intro a s ha
     have h1 := hI a s ha
@@ -610,27 +639,30 @@ theorem wp_loop_var {k : α → Act σ ε (α ⊕ β)} {I : α → σ → Prop} 
       have hr' : I a' t ∧ m a' t < m a s := hr
       exact hr'.1
     | inr b => exact hr
-  have key : ∀ n a s, m a s < n → I a s → (Act.loop k a).Halts s := by
-    intro n
-    induction n with
-    | zero =>
-      intro a s hlt _
-      exact absurd hlt (Nat.not_lt_zero _)
-    | succ n ih =>
-      intro a s hlt ha
-      have h1 := hI a s ha
-      refine Halts.loop (Halts.bind h1.1 ?_)
-      intro r s' hr
-      have hp : sumPost (fun a' s' => I a' s' ∧ m a' s' < m a s) Q r s' := h1.2 _ hr
-      cases r with
-      | inl a' =>
-        have hp' : I a' s' ∧ m a' s' < m a s := hp
-        have hlt' : m a' s' < n := Nat.lt_of_lt_of_le hp'.2 (Nat.le_of_lt_succ hlt)
-        exact ih a' s' hlt' hp'.1
-      | inr b => exact Halts.step
-  exact ⟨key (m a s + 1) a s (Nat.lt_succ_self _) ha, wlp_loop_inv hstep ha⟩
+  refine ⟨?_, wlp_loop_inv hstep ha⟩
+  by_cases hD : D
+  · exact Or.inl hD
+  · have key : ∀ n a s, m a s < n → I a s → (Act.loop k a).Halts s := by
+      intro n
+      induction n with
+      | zero =>
+        intro a s hlt _
+        exact absurd hlt (Nat.not_lt_zero _)
+      | succ n ih =>
+        intro a s hlt ha
+        have h1 := hI a s ha
+        refine Halts.loop (Halts.bind (h1.1.resolve_left hD) ?_)
+        intro r s' hr
+        have hp : sumPost (fun a' s' => I a' s' ∧ m a' s' < m a s) Q r s' := h1.2 _ hr
+        cases r with
+        | inl a' =>
+          have hp' : I a' s' ∧ m a' s' < m a s := hp
+          have hlt' : m a' s' < n := Nat.lt_of_lt_of_le hp'.2 (Nat.le_of_lt_succ hlt)
+          exact ih a' s' hlt' hp'.1
+        | inr b => exact Halts.step
+    exact Or.inr (key (m a s + 1) a s (Nat.lt_succ_self _) ha)
 
-end wp
+end wpD
 
 section wpA
 variable {Q : β → σ → Prop} {E : ε → σ → Prop} {s : σ}
@@ -884,12 +916,13 @@ theorem eval_exact {n : Nat} {x : Act σ ε α} {s : σ} (h : none ∉ eval n x 
   ⟨eval_sound, ((eval_lists n x s).2 h).2 o⟩
 
 /-- **Translation validation.** After a search that never gave up, total correctness is a
-check of the listed outcomes. -/
+check of the listed outcomes. The hypothesis fails of any program that runs a choice over a
+predicate, so this says nothing about the images of Velvet and Veil programs with `pick`. -/
 theorem wp_iff_eval {n : Nat} {x : Act σ ε α} {s : σ} (h : none ∉ eval n x s)
     {Q : α → σ → Prop} {E : ε → σ → Prop} :
     x.wp Q E s ↔ ∀ o, some o ∈ eval n x s → o.post Q E :=
   ⟨fun hw o ho => hw.2 o (eval_sound ho),
-   fun hl => ⟨halts_of_eval h, fun o ho => hl o ((eval_exact h o).2 ho)⟩⟩
+   fun hl => ⟨Or.inr (halts_of_eval h), fun o ho => hl o ((eval_exact h o).2 ho)⟩⟩
 
 /-! ### More fuel finds more
 
@@ -950,8 +983,13 @@ def Listed {σ ε : Type} : {α : Type} → Act σ ε α → Prop
   | _, .bind x f => Listed x ∧ ∀ a, Listed (f a)
   | _, .loop k _ => ∀ a, Listed (k a)
 
+theorem listed_det {g : σ → Out σ ε α} : (det g).Listed := fun s => ⟨[g s], rfl⟩
+
+theorem listed_pick {xs : List α} : (Act.pick (.list xs) : Act σ ε α).Listed :=
+  fun s => ⟨xs.map fun x => .ok x s, rfl⟩
+
 /-- **Execution is complete.** Every outcome of a listed program is found with some fuel.
-Without `Listed` this fails: a choice over a predicate is never enumerated. -/
+`eval_incomplete_pred` shows that `Listed` is needed. -/
 theorem eval_complete : ∀ {α : Type} {x : Act σ ε α} {s : σ} {o : Out σ ε α},
     x.Run s o → x.Listed → ∃ n, some o ∈ eval n x s := by
   intro α x s o h
@@ -1009,6 +1047,18 @@ theorem eval_complete : ∀ {α : Type} {x : Act σ ε α} {s : σ} {o : Out σ 
           (Nat.le_refl n) a' s' o ho'
       | inr b => exact ho
     · exact mem_flatMap_evalK.2 (Or.inr ⟨e, s', eval_mono (Nat.le_succ n) (k a) s _ hr, ho⟩)
+
+/-- **`Listed` is needed.** A choice over a predicate has an outcome and `eval` finds none,
+with any fuel. -/
+theorem eval_incomplete_pred :
+    (Act.pick (.pred fun _ : Unit => True) : Act Unit Unit Unit).Run () (.ok () ()) ∧
+      ∀ n, some (Out.ok () () : Out Unit Unit Unit) ∉
+        eval n (Act.pick (.pred fun _ : Unit => True) : Act Unit Unit Unit) () := by
+  refine ⟨run_pick.2 ⟨(), True.intro, rfl⟩, fun n h => ?_⟩
+  have h1 : some (Out.ok () () : Out Unit Unit Unit) ∈
+      [(none : Option (Out Unit Unit Unit))] := h
+  have h2 := List.mem_singleton.1 h1
+  cases h2
 
 /-! ## The bridge to two-state relations -/
 

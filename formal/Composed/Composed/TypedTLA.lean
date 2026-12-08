@@ -16,6 +16,9 @@ environment with `envOf`, and runs `denote`.
   is `evalAction`'s successor set, and an error is reachable iff `evalAction` reports one.
 * `toTransition_ofAction_sem`: under typing and `wdAction`, it is also `semAction`.
 * `halts_ofAction`: the image has no loop and never diverges, so `wp` and `wlp` agree on it.
+* `listed_ofAction`: the image chooses only from lists, so `Act.eval_complete` applies: `eval`
+  finds every outcome of it. Of the three embeddings this is the only one `eval` says
+  anything about.
 -/
 
 namespace Composed
@@ -204,70 +207,85 @@ theorem denote_err : ∀ (ρ : ValEnv) (a : Action) (s : Val),
           exact ⟨s', Act.run_pick_bind.2 ⟨u, hu, hr⟩⟩
       | _ => simp [denote, evalAction, h, Act.run_fail]
 
-/-- `denote ρ a` has no loop: every run is finite. -/
-theorem halts_denote : ∀ (ρ : ValEnv) (a : Action) (s : Val), (denote ρ a).Halts s
-  | ρ, .ret e, s => by
+/-- `denote ρ a` has no loop and chooses only from lists: every run is finite, and every
+atomic step is listed. -/
+theorem denote_halts_listed : ∀ (ρ : ValEnv) (a : Action),
+    (∀ s : Val, (denote ρ a).Halts s) ∧ (denote ρ a).Listed
+  | ρ, .ret e => by
     cases h : eval ρ e with
     | ok w =>
       simp only [denote, h]
-      exact Act.Halts.step
+      exact ⟨fun _ => Act.Halts.step, Act.listed_det⟩
     | err =>
       simp only [denote, h]
-      exact Act.Halts.step
-  | ρ, .letAct x e a, s => by
+      exact ⟨fun _ => Act.Halts.step, Act.listed_det⟩
+  | ρ, .letAct x e a => by
     cases h : eval ρ e with
     | ok w =>
       simp only [denote, h]
-      exact halts_denote (ρ.extend x w) a s
+      exact denote_halts_listed (ρ.extend x w) a
     | err =>
       simp only [denote, h]
-      exact Act.Halts.step
-  | ρ, .req cond a, s => by
+      exact ⟨fun _ => Act.Halts.step, Act.listed_det⟩
+  | ρ, .req cond a => by
     cases h : eval ρ cond with
     | err =>
       simp only [denote, h]
-      exact Act.Halts.step
+      exact ⟨fun _ => Act.Halts.step, Act.listed_det⟩
     | ok vc =>
       cases vc with
       | bool b =>
         cases b with
         | false =>
           simp only [denote, h]
-          exact Act.Halts.step
+          exact ⟨fun _ => Act.Halts.step, Act.listed_pick⟩
         | true =>
           simp only [denote, h]
-          exact halts_denote ρ a s
+          exact denote_halts_listed ρ a
       | _ =>
         simp only [denote, h]
-        exact Act.Halts.step
-  | ρ, .any [], s => by
+        exact ⟨fun _ => Act.Halts.step, Act.listed_det⟩
+  | ρ, .any [] => by
     simp only [denote]
-    exact Act.Halts.step
-  | ρ, .any (a :: rest), s => by
+    exact ⟨fun _ => Act.Halts.step, Act.listed_pick⟩
+  | ρ, .any (a :: rest) => by
+    have ih1 := denote_halts_listed ρ a
+    have ih2 := denote_halts_listed ρ (.any rest)
     simp only [denote]
-    refine Act.Halts.bind Act.Halts.step ?_
-    intro b s' _
-    cases b with
-    | false => exact halts_denote ρ (.any rest) s'
-    | true => exact halts_denote ρ a s'
-  | ρ, .oneOf x dom a, s => by
+    refine ⟨fun s => Act.Halts.bind Act.Halts.step ?_, Act.listed_pick, ?_⟩
+    · intro b s' _
+      cases b with
+      | false => exact ih2.1 s'
+      | true => exact ih1.1 s'
+    · intro b
+      cases b with
+      | false => exact ih2.2
+      | true => exact ih1.2
+  | ρ, .oneOf x dom a => by
     cases h : eval ρ dom with
     | err =>
       simp only [denote, h]
-      exact Act.Halts.step
+      exact ⟨fun _ => Act.Halts.step, Act.listed_det⟩
     | ok vd =>
       cases vd with
       | set xs =>
         simp only [denote, h]
-        exact Act.Halts.bind Act.Halts.step (fun v s' _ => halts_denote _ a s')
+        exact ⟨fun s => Act.Halts.bind Act.Halts.step
+            (fun v s' _ => (denote_halts_listed _ a).1 s'),
+          Act.listed_pick, fun v => (denote_halts_listed _ a).2⟩
       | _ =>
         simp only [denote, h]
-        exact Act.Halts.step
+        exact ⟨fun _ => Act.Halts.step, Act.listed_det⟩
 
 /-- The image of a Typed TLA action never diverges, so `wp` and `wlp` agree on it. -/
 theorem halts_ofAction (envOf : Val → ValEnv) (a : Action) (s : Val) :
     (ofAction envOf a).Halts s :=
-  Act.Halts.bind Act.Halts.step (fun s' _ _ => halts_denote (envOf s') a _)
+  Act.Halts.bind Act.Halts.step (fun s' _ _ => (denote_halts_listed (envOf s') a).1 _)
+
+/-- The image of a Typed TLA action chooses only from lists, so `eval` finds every outcome
+of it (`Act.eval_complete`). -/
+theorem listed_ofAction (envOf : Val → ValEnv) (a : Action) : (ofAction envOf a).Listed :=
+  ⟨Act.listed_det, fun s => (denote_halts_listed (envOf s) a).2⟩
 
 /-- **Typed TLA embedding.** The transition relation of `ofAction envOf a` is `evalAction`'s
 successor set. -/

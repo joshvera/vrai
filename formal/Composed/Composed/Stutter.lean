@@ -8,21 +8,24 @@ A step of an action can diverge, or stop at an empty choice (blocked: the miracl
 `Act.toTransition` gives such a run no transition. The other reading gives it a stutter step.
 This file states when the two readings agree, in Typed TLA's logic and in Lentil's.
 
-* In Typed TLA they always agree. `□[Next]_v` admits a stutter anyway
+* In Typed TLA they agree on behaviours and on fairness. `□[Next]_v` admits a stutter anyway
   (`nextOrStutter_stutterAt`, `Spec.isBehavior_nextDiv`), and `WF`, `SF` and `Enabled` count
   only non-stuttering steps (`weakFair_stutterAt`, `strongFair_stutterAt`). So invariance needs
   no side condition (`Spec.inv_rule`), and total triples add that no action diverges in a
-  reachable state (`Spec.inv_rule_total`).
+  reachable state (`Spec.inv_rule_total`). They differ on `Spec.Deadlocked`, which counts
+  self-loops: a state where an action diverges and none steps is deadlocked over `Next` and
+  not over `nextDiv` (`Spec.deadlocked_divergent_counterexample`).
 * In Lentil they do not: `⟨A⟩` and `Enabled A` count stutters. Lentil's fairness of `A` is Typed
   TLA's when `A` has no stutter step, that is `∀ s, ¬ A s s` (`weak_fairness_iff_of_irrefl`,
   `strong_fairness_iff_of_irrefl`). Reading a divergent step as a stutter breaks the condition,
   and the correspondence with it (`weak_fairness_divStutter_counterexample`).
-* Veil's spec `⌜Init⌝ ∧ □⟨Next⟩` has no stutter. Its executions are behaviours
+* Veil's spec `⌜Init⌝ ∧ □⟨Next⟩` (without its `□⌜Inv⌝` conjunct, see `Spec.IsExec`) has no
+  stutter. Its executions are behaviours
   (`Spec.isExec_isBehavior`), so safety transfers (`Spec.inv_rule_exec`); the converse needs
-  `Next` to be stutter-closed, `∀ s, Next s s` (`Spec.isExec_iff_of_refl`). Without it, a state
-  where every action is blocked or divergent ends every execution
+  `Next` to be stutter-closed, `∀ s, Next s s` (`Spec.isExec_iff_of_refl`). Without it, a spec
+  whose only action is blocked or divergent has no execution
   (`Spec.isExec_blocked_counterexample`, `Spec.isExec_divergent_counterexample`); reading
-  divergence as a stutter restores the executions of a divergent spec, not of a blocked one.
+  divergence as a stutter gives the divergent spec an execution, and not the blocked one.
 -/
 
 namespace Composed
@@ -118,20 +121,6 @@ theorem always_action_iff (R : S → S → Prop) (b : Behavior S) :
     always (action_pred R) b 0 ↔ ∀ i, R (b i) (b (i + 1)) := by
   simp only [always, action_pred, Nat.zero_add]
 
-/-- Lentil's `□⟨R ∨ stutter⟩` is Typed TLA's `□[R]_v`. -/
-theorem always_stutterAt_iff (R : S → S → Prop) (b : Behavior S) :
-    always (action_pred (stutterAt R (fun _ => True))) b 0 ↔ NextOrStutter R b := by
-  rw [always_action_iff]
-  constructor
-  · intro h i
-    rcases h i with h1 | ⟨_, h2⟩
-    · exact Or.inl h1
-    · exact Or.inr h2
-  · intro h i
-    rcases h i with h1 | h2
-    · exact Or.inl h1
-    · exact Or.inr ⟨True.intro, h2⟩
-
 /-! ## A divergent step read as a stutter, in Lentil -/
 
 /-- Set the state to `true`, or loop forever. -/
@@ -200,8 +189,11 @@ def Divergent (M : Spec σ ε) (s : σ) : Prop := ∃ a, a ∈ M.actions ∧ a.D
 /-- `Next`, with a stutter step where some action can diverge. -/
 def nextDiv (M : Spec σ ε) : σ → σ → Prop := stutterAt M.next M.Divergent
 
-/-- Veil's spec `⌜Init⌝ ∧ □⟨Next⟩` (`Veil/Frontend/DSL/Module/Syntax.lean:386` at b1128cc5),
-in Lentil's operators: no stutter step. -/
+/-- Veil's spec in Lentil's operators, without a stutter step. Veil's behaviours are
+`⌜Init⌝ ∧ □⟨NextStep⟩ ∧ □⌜Invariants⌝` (`Veil/Frontend/DSL/Module/Elaborators/Temporal.lean:75`
+at b1128cc5). The third conjunct is dropped here. It only removes executions, so what is
+proved below from `IsExec` as a hypothesis, and each "no execution" counterexample, holds
+with it too; the converse direction of `isExec_iff_of_refl` is about the two conjuncts. -/
 def IsExec (M : Spec σ ε) (b : Behavior σ) : Prop :=
   M.init (b 0) ∧ always (action_pred M.next) b 0
 
@@ -210,15 +202,6 @@ theorem isBehavior_nextDiv (M : Spec σ ε) (b : Behavior σ) :
     (M.init (b 0) ∧ NextOrStutter M.nextDiv b) ↔ M.IsBehavior b :=
   ⟨fun h => ⟨h.1, (nextOrStutter_stutterAt M.next M.Divergent b).1 h.2⟩,
    fun h => ⟨h.1, (nextOrStutter_stutterAt M.next M.Divergent b).2 h.2⟩⟩
-
-/-- **The two readings of divergence give the same fairness in Typed TLA.** -/
-theorem weakFair_nextDiv (M : Spec σ ε) (b : Behavior σ) :
-    WeakFair M.nextDiv b ↔ WeakFair M.next b :=
-  weakFair_stutterAt M.next M.Divergent b
-
-theorem strongFair_nextDiv (M : Spec σ ε) (b : Behavior σ) :
-    StrongFair M.nextDiv b ↔ StrongFair M.next b :=
-  strongFair_stutterAt M.next M.Divergent b
 
 /-- **Inductive invariant rule, total.** With total triples (`wp`), every behaviour also
 satisfies `□` no action fails or diverges. -/
@@ -235,7 +218,7 @@ theorem inv_rule_total (M : Spec σ ε) {Inv : σ → Prop}
   refine ⟨h, fun a ha => Act.triple_noErr (hpart a ha) h, ?_⟩
   intro hdiv
   obtain ⟨a, ha, hd⟩ := hdiv
-  exact hd (hstep a ha _ h).1
+  exact hd (Act.wp_halts (hstep a ha _ h))
 
 /-- An execution of Veil's stutter-free spec is a behaviour of `Init ∧ □[Next]_v`. -/
 theorem isExec_isBehavior (M : Spec σ ε) {b : Behavior σ} (h : M.IsExec b) : M.IsBehavior b :=
@@ -265,23 +248,34 @@ def blockedSpec : Spec Unit Unit where
   actions := [Act.assume False]
 
 /-- **A blocked step is no stutter.** `blockedSpec` has a behaviour (it stutters) and no
-execution in Veil's stutter-free spec. Its action does not diverge, so reading divergence as a
-stutter does not help. -/
+execution in Veil's stutter-free spec, over `Next` or over `Next` with divergence as a
+stutter: its action does not diverge. -/
 theorem isExec_blocked_counterexample :
     blockedSpec.IsBehavior (fun _ => ()) ∧ (∀ b, ¬ blockedSpec.IsExec b) ∧
-      ¬ blockedSpec.Divergent () := by
-  refine ⟨⟨True.intro, fun _ => Or.inr rfl⟩, ?_, ?_⟩
-  · intro b hb
-    obtain ⟨a, ha, ht⟩ := (always_action_iff blockedSpec.next b).1 hb.2 0
+      ∀ b, ¬ always (action_pred blockedSpec.nextDiv) b 0 := by
+  have hnext : ∀ s s', ¬ blockedSpec.next s s' := by
+    intro s s' h
+    obtain ⟨a, ha, ht⟩ := h
     have ha' : a = Act.assume False := List.mem_singleton.1 ha
     subst ha'
     obtain ⟨u, hr⟩ := ht
     exact (Act.run_assume.1 hr).1
-  · intro hdiv
-    obtain ⟨a, ha, hd⟩ := hdiv
+  have hdiv : ∀ s, ¬ blockedSpec.Divergent s := by
+    intro s h
+    obtain ⟨a, ha, hd⟩ := h
     have ha' : a = Act.assume False := List.mem_singleton.1 ha
     subst ha'
     exact hd Act.Halts.step
+  refine ⟨⟨True.intro, fun _ => Or.inr rfl⟩, ?_, ?_⟩
+  · intro b hb
+    exact hnext _ _ ((always_action_iff blockedSpec.next b).1 hb.2 0)
+  · intro b hb
+    have h0 : blockedSpec.next (b 0) (b (0 + 1)) ∨
+        (blockedSpec.Divergent (b 0) ∧ b (0 + 1) = b 0) :=
+      (always_action_iff blockedSpec.nextDiv b).1 hb 0
+    rcases h0 with h1 | h2
+    · exact hnext _ _ h1
+    · exact hdiv _ h2.1
 
 /-- A spec whose one action is `while true do skip`. -/
 def divergentSpec : Spec Unit Unit where
@@ -303,6 +297,19 @@ theorem isExec_divergent_counterexample :
     exact Act.not_run_diverge hr
   · refine (always_action_iff divergentSpec.nextDiv (fun _ => ())).2 (fun _ => ?_)
     exact Or.inr ⟨⟨Act.diverge, List.mem_singleton.2 rfl, Act.diverges_diverge⟩, rfl⟩
+
+/-- **Deadlock tells the two readings apart.** `Deadlocked` counts self-loops, so the state
+of `divergentSpec` is deadlocked over `Next` and has a step over `nextDiv`. -/
+theorem deadlocked_divergent_counterexample :
+    divergentSpec.Deadlocked () ∧ ∃ s', divergentSpec.nextDiv () s' := by
+  constructor
+  · intro h
+    obtain ⟨s', a, ha, ht⟩ := h
+    have ha' : a = Act.diverge := List.mem_singleton.1 ha
+    subst ha'
+    obtain ⟨u, hr⟩ := ht
+    exact Act.not_run_diverge hr
+  · exact ⟨(), Or.inr ⟨⟨Act.diverge, List.mem_singleton.2 rfl, Act.diverges_diverge⟩, rfl⟩⟩
 
 end Spec
 
