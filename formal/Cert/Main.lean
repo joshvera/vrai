@@ -61,7 +61,12 @@ def readDoc (path : String) : IO (Json × Json × Array Val × Array (Array Nat)
   let edges ← ejs.toArray.mapM fun e => liftD "edges" (do (← nats e).toArray |> pure)
   return (pj, cj, st, edges)
 
-def load (path : String) : IO Loaded := do
+/-- With `chunk = some (j, k)`, the rows of `tgt`, `seg` and `wit` are computed only for the
+    nodes `n % k = j`, unless a spec fairness instance `i % k = j` is in the chunk, whose graph
+    check reads every row. The other rows are left empty: `checkNode` at a chunk node reads only
+    its own row (`LiveOracle.checkNode_congr`), so the chunk's verdict is the one it would
+    reach with every row, and each process computes only its share of successors. -/
+def load (path : String) (chunk : Option (Nat × Nat) := none) : IO Loaded := do
   let (pj, cj, st, ejs) ← readDoc path
   let version ← liftD "version" (do nat (← field cj "version"))
   unless version == 3 do throw (IO.userError s!"certificate version {version}; this checker reads version 3")
@@ -98,7 +103,16 @@ def load (path : String) : IO Loaded := do
   let mut tgt := #[]
   let mut seg := #[]
   let mut wit := #[]
+  let mine : Nat → Bool := match chunk with
+    | some (j, k) =>
+      if (List.range w.spec.size).any (· % k == j) then fun _ => true else fun n => n % k == j
+    | none => fun _ => true
   for n in [0:size] do
+    unless mine n do
+      tgt := tgt.push #[]
+      seg := seg.push #[]
+      wit := wit.push #[]
+      continue
     let edges := ejs.getD n #[]
     let succs := w.succL (st.getD n default)
     let row := succs.toArray.map fun s' => edges.find? fun to => st.getD to default == s'
@@ -130,7 +144,7 @@ def main (args : List String) : IO UInt32 := do
   for path in files do
     let t0 ← IO.monoMsNow
     try
-      let l ← load path
+      let l ← load path chunk
       let pj := l.pj
       let bound := match ir with
         | some j => j == pj
