@@ -29,7 +29,17 @@ weakest precondition is weaker than the specification's. Then:
   of operations with their results (`Event`s), and conversely. That list is what a driver
   performs and what a log records, so it is the unit of trace validation.
 
+* `refines_specOf_iff`: refining the specification another handler defines is outcome
+  inclusion (`Within`), so a contract can be a handler; `runL_mono`: a handler within another
+  produces only logs the other explains.
+
 `handle` is a monad morphism (`handle_bind`), so programs compose before or after handling.
+
+Limits, stated as theorems or left open: `Refines` is safety only (`stuck_refines`: a handler
+with no outcomes refines everything); `OpSpec` carries no monotonicity, so the consequence rule
+`wp_mono` takes `SpecMono` as a hypothesis; guards are miracles here (`Act`'s empty `choose`)
+where Velvet prices an empty pick as divergence (`div_pre`); handlers act on the whole state,
+with no frame for handler-local state yet.
 -/
 
 namespace Composed
@@ -216,6 +226,70 @@ theorem run_handle (h : Handler E σ ε) (x : Prog E σ ε α) (s : σ) (o : Out
 theorem toTransition_handle (h : Handler E σ ε) (x : Prog E σ ε α) (s s' : σ) :
     (handle h x).toTransition s s' ↔ ∃ a tr, RunL h x s tr (.ok a s') := by
   simp only [Act.toTransition, run_handle]
+
+
+/-! ## Handlers compared by their outcomes -/
+
+/-- `h₁` only does what `h₂` allows: every outcome of an operation under `h₁` is one under
+`h₂`, from every state. -/
+def Within (h₁ h₂ : Handler E σ ε) : Prop :=
+  ∀ {β : Type} (c : E β) (s : σ) (o : Out σ ε β), (h₁ c).Run s o → (h₂ c).Run s o
+
+/-- **Contracts are handlers.** Refining the specification a handler defines is outcome
+inclusion. -/
+theorem refines_specOf_iff (h₁ h₂ : Handler E σ ε) : Refines h₁ (specOf h₂) ↔ Within h₁ h₂ := by
+  constructor
+  · intro hr β c s o ho
+    have := hr c (fun b s' => (h₂ c).Run s (.ok b s')) (fun e s' => (h₂ c).Run s (.err e s')) s
+      (fun o' ho' => by cases o' <;> exact ho') o ho
+    cases o <;> exact this
+  · intro hw β c Q Er s hs o ho
+    exact hs o (hw c s o ho)
+
+/-- Op-labelled runs are monotone in the handler: a handler within another produces only logs
+the other can explain. -/
+theorem runL_mono {h₁ h₂ : Handler E σ ε} (hw : Within h₁ h₂) (x : Prog E σ ε α) (s : σ)
+    (tr : List (Event E)) (o : Out σ ε α) : RunL h₁ x s tr o → RunL h₂ x s tr o := by
+  induction x generalizing s tr with
+  | ret a => exact id
+  | base x k ih =>
+    simp only [RunL]
+    rintro (⟨b, s', hx, hk⟩ | h)
+    · exact Or.inl ⟨b, s', hx, ih b s' tr hk⟩
+    · exact Or.inr h
+  | op c k ih =>
+    simp only [RunL]
+    rintro (⟨b, s', tr', hx, htr, hk⟩ | ⟨e, s', hx, htr, ho⟩)
+    · exact Or.inl ⟨b, s', tr', hw c s _ hx, htr, ih b s' tr' hk⟩
+    · exact Or.inr ⟨e, s', hw c s _ hx, htr, ho⟩
+
+/-- `Refines` is about safety only: a handler with no outcomes refines every specification, so
+enabledness, deadlock freedom and liveness do not transfer through it. -/
+theorem stuck_refines (sp : OpSpec E σ ε) (h : Handler E σ ε)
+    (hstuck : ∀ {β : Type} (c : E β) (s : σ) (o : Out σ ε β), ¬ (h c).Run s o) : Refines h sp :=
+  fun c _ _ s _ o ho => absurd ho (hstuck c s o)
+
+/-- A specification is monotone in its postconditions (Velvet's `wp_trans_monotone`). -/
+def SpecMono (sp : OpSpec E σ ε) : Prop :=
+  ∀ {β : Type} (c : E β) (Q Q' : β → σ → Prop) (Er Er' : ε → σ → Prop) (s : σ),
+    (∀ b t, Q b t → Q' b t) → (∀ e t, Er e t → Er' e t) → sp c Q Er s → sp c Q' Er' s
+
+/-- The consequence rule, for monotone specifications. -/
+theorem wp_mono {sp : OpSpec E σ ε} (hm : SpecMono sp) (x : Prog E σ ε α)
+    {Q Q' : α → σ → Prop} {Er Er' : ε → σ → Prop}
+    (hQ : ∀ a t, Q a t → Q' a t) (hE : ∀ e t, Er e t → Er' e t) (s : σ) :
+    wp sp x Q Er s → wp sp x Q' Er' s := by
+  induction x generalizing s with
+  | ret a => exact hQ a s
+  | base x k ih =>
+    simp only [wp]
+    exact Act.wp_mono (fun b t => ih b t) hE
+  | op c k ih =>
+    simp only [wp]
+    exact hm c _ _ _ _ s (fun b t => ih b t) hE
+
+theorem specOf_mono (h : Handler E σ ε) : SpecMono (specOf h) :=
+  fun _ _ _ _ _ s hQ hE hs => Act.wp_mono (s := s) hQ hE hs
 
 end Prog
 

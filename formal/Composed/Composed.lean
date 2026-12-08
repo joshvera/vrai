@@ -40,3 +40,6 @@ them proved, and embeddings of Typed TLA's actions and Lentil's (Veil's) tempora
 #print axioms Composed.Prog.run_handle
 #print axioms Composed.Examples.NetEffect.pass_safe
 #print axioms Composed.Examples.NetEffect.deliver_safe
+#print axioms Composed.Prog.refines_specOf_iff
+#print axioms Composed.Prog.runL_mono
+#print axioms Composed.Prog.wp_mono

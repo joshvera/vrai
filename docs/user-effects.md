@@ -1,0 +1,266 @@
+# User-defined effects for Spock, on Velvet's effect core
+
+- Status: Draft design note (rev 2, after an adversarial Fable review of rev 1, 2.5/5), with a
+  Lean prototype. Not proposed upstream.
+- Author: Josh Vera
+- Date: 2026-12-08
+- Builds on: [F0013](F0013-composed-semantics.md) (step layer `Act`), Spock RFD0001 (language
+  and IR), RFD0005 (refinement), RFD0008 (trace validation)
+- Code: `formal/Composed/Composed/Effects.lean`, `formal/Composed/Composed/Examples/NetEffect.lean`
+  (branch `claude/project-thread-f65t4m` of joshvera/spock-composed-semantics, off `main`
+  a8af587; Lean 4.36; no `sorry`; only `propext` and `Quot.sound`)
+- References pinned: Velvet ce0dc5c (Lean 4.35), leostera/spock 03be43c
+
+## Summary
+
+An **effect** is a set of operations (`send`, `recv`) with no fixed meaning. A **handler**
+gives it one. In a Spock model a handler is an ordinary struct with actions, and its state is
+part of the model's state; the model picks a handler per model, as it picks constants. Outside
+Lean, a driver for a component such as a network layer or a storage engine is another handler of
+the same effect.
+
+The semantic core is Velvet's (`Velvet/Core/FreerMonad`): a free monad over a signature, a
+specification per operation, an interpretation per operation, and one obligation between them.
+The surface needs almost nothing new, because Spock already has actions on any struct, branching
+action calls, and per-model type bindings. The one addition is an `interface` declaration, so
+that a model can name an effect without naming a handler, and drivers get a generated type.
+
+What is proved (all in `Effects.lean`):
+
+| Theorem | Says |
+|---|---|
+| `soundness`, `triple_handle` | a triple proved against a specification holds under every handler that `Refines` it |
+| `refines_specOf_iff` | refining the specification another handler defines is outcome inclusion (`Within`), so a contract can be a handler |
+| `run_handle`, `toTransition_handle` | the handled program's runs are exactly the runs that perform some list of operations (`RunL`) |
+| `runL_mono` | a handler within another only produces logs the other explains |
+| `handle_bind` | handling is a monad morphism |
+| `wp_mono` | the consequence rule, for monotone specifications |
+| `stuck_refines` | the limit: `Refines` is safety only; a handler with no outcomes refines everything |
+
+`NetEffect.lean` proves a token-ring invariant once against a network contract, and gets it for
+a bag network and a FIFO network.
+
+## Velvet's core, and where this departs from it
+
+Velvet's `FreerMonad e` (`ret`, `vis`, `iter`; `Defs.lean`) is a free monad over a signature
+`e`. Each effect has a specification `WP (e α) α Pred EPred` with a monotonicity field
+(`wp_trans_monotone`), an interpretation `HasInterpreter e m`, and one obligation,
+`LawfulEffWP.ewp_le_wp_interp`: the specification's precondition implies the interpretation's
+(`Effects.lean:14-20`). `FreerMonad.soundness` (`WP.lean`) lifts it to every program, loops
+included. Signatures add with `EffSum`, and `BaseEff m` makes the base monad a signature.
+Velvet re-derives its nondeterminism this way (`NonDet.lean`: `NonDetF = FreerMonad (EffSum
+(BaseEff m) (PickEff mode m))`, demonic soundness as `instLawfulEffWPPickDemonic`, the old WP
+equal to the new by `NonDetT.wp_toFreer`).
+
+Here: `Prog E σ ε = FreerMonad (EffSum (BaseEff (Act σ ε)) E)` without `iter`; `Handler` is
+`HasInterpreter E (Act σ ε)`; `OpSpec` is the specification; `Refines` is `LawfulEffWP` with
+`Pred = σ → Prop`, `EPred = ε → σ → Prop`, in the same direction. Four departures:
+
+1. **Interpretation target.** Velvet interprets into an executable monad that picks one
+   witness of a choice, so its soundness is demonic only. A model checker needs every outcome,
+   and trace validation the angelic reading. So handlers target `Act`, whose enumerator is exact
+   (`Act.mem_enum`). Velvet's `interp` and `soundness` need `CCPO`, `MonoBind` and `WPPartial`
+   on the target, which a syntax tree like `Act` has no instance of; relating the two formally
+   goes through a semantic monad (`σ → Set (Out σ ε α)`), not through `Act` directly.
+2. **Guards.** Velvet's empty pick is divergence, priced by `div_pre` (`NonDet.lean`). `Act`'s
+   empty `choose` has no outcome at all, so a guard is a miracle for `wp`. Both are standard;
+   they differ on what a disabled guard proves.
+3. **Monotonicity.** `OpSpec` has no monotonicity field. `wp_mono` takes it as a hypothesis
+   (`SpecMono`), and `specOf_mono` gives it for handler-defined specifications. Making it a
+   field of a structure, as Velvet does, is the cleaner fix once specifications are more than
+   handlers.
+4. **No `iter`.** Spock actions are loop-free step trees and loops live in the base layer
+   (loop-core's `Act`). Adding `iter` to `Prog` is Velvet's `iter` case of `soundness` on
+   `Act`'s loop rules.
+
+`Prog` is a second free monad over `Act`, which is already free over get/set/fail/choose. That
+keeps this change out of `Act.lean` (owned by the loop-core work). The merged design is one tree:
+an `op` constructor in `Act`, or a single Freer over a sum signature as Velvet does.
+
+## Spock surface
+
+Spock already has what handlers need: actions on any struct, called as `self.net.recv(n)`
+(lowered in `spock_types/src/lower.rs` `action_call`); `let x = self.other(..)` branching once
+per successor (RFD0001, Actions); and per-model type bindings (`type Proc = {a, b}`). An
+action must return a struct (`lower.rs`, "action ... must return a state, a struct"), so an op
+with a result returns a small struct.
+
+```rust
+// The effect: an interface of action signatures. New: the `interface` declaration.
+interface Net {
+    action send(self, to: Node, m: Msg) -> Net;
+    action recv(self, at: Node) -> Recv;
+}
+struct Recv { net: Net, m: Msg }
+
+// A handler: an ordinary struct, with ordinary actions. Nothing new.
+struct Bag { flight: Seq<(Node, Msg)> }
+
+impl Bag {
+    action send(self, to: Node, m: Msg) -> Bag {
+        Bag { flight: self.flight.push((to, m)) }
+    }
+    action recv(self, at: Node) -> Recv {
+        let i = one_of(0..self.flight.len());           // a branch for each message
+        let (t, m) = self.flight[i];
+        require t == at;
+        Recv { net: Bag { flight: self.flight.slice(0, i) ++ self.flight.slice(i + 1, self.flight.len()) }, m }
+    }
+}
+
+struct State { tok: Map<Node, Bool>, net: Net }
+
+impl State {
+    action pass(self, i: Node) -> State {
+        require self.tok[i];
+        let net = self.net.send(other(i), Token);
+        Self { ..self, net, tok: self.tok.update(i, false) }
+    }
+    action deliver(self, n: Node) -> State {
+        let r = self.net.recv(n);
+        require let Token = r.m;
+        Self { ..self, net: r.net, tok: self.tok.update(n, true) }
+    }
+}
+
+model ring {
+    type Net = Bag;            // or Fifo; the front end checks Bag implements Net
+}
+```
+
+Rules, all existing except the first:
+
+- `interface` declares action signatures; `type I = H;` in a model binds it, and the front end
+  checks `H` has each action with that signature. After binding, `I` is `H` (monomorphised):
+  nothing downstream of the front end sees interfaces.
+- State passing stays explicit: an op returns the new handler value, and the action puts it
+  back with `Self { ..self, net, .. }`. No implicit rebinding of `self`; a state is a value.
+- Op calls go in `let` position only, where action calls already go. That settles guards,
+  `fn` bodies and quantifiers: none of them can perform an op.
+- Handler actions see only their own struct, so a handler cannot touch the rest of the model,
+  and the model touches the handler only through its fields. That is the frame property, for
+  free from Spock's typing. (The Lean `Handler` acts on the whole state; a lens and frame lemma
+  are next steps.)
+- Instances are fields: one network per node is `nets: Map<Node, Net>`.
+
+Invariants may read handler state (`self.net.flight`), because the model checker must and most
+protocols need it (messages in flight). A model that should hold for every handler states its
+properties over its own fields.
+
+Optional sugar, later: tuple returns (`-> (Net, Msg)` and `let (net, m) = ..`) instead of the
+`Recv` struct. That is the one front-end change in rev 1; it is not needed.
+
+## Contracts are handlers
+
+A specification several handlers satisfy needs no contract language: it is another handler.
+`refines_specOf_iff` proves `Refines h₁ (specOf h₂) ↔ Within h₁ h₂`: every outcome of every
+operation under `h₁` is one under `h₂`. With the same handler struct, Spock checks that as
+successor inclusion op by op; with different structs it is a refinement mapping, which RFD0005
+checks. `Within` quantifies over all states; checking it only on reachable handler states needs
+an invariant-relative version (`RefinesOn I`) and its soundness theorem, which is not written.
+
+What transfers is safety only (`stuck_refines`): a handler that never returns refines every
+specification. FIFO refines bag for invariants, but enabledness, deadlock freedom and liveness
+need their own obligation (an angelic `wpA` one: where the specification is enabled, so is the
+handler).
+
+## How the engine runs it
+
+Nothing new reaches the engine. After `type Net = Bag`, an op call is an action call on a
+struct field, which the IR already has: a `Step::Bind` whose bound action yields its own struct
+type (`spock_ir/src/lib.rs`, "An action of another struct ... yields values of its `self`'s
+type"). The JIT moves any yielded value (`Yield::Cont` in `spock_engine/src/compile.rs`).
+Handler state is part of the state vector like any field, so the packed seen set and symmetry
+need nothing.
+
+Two cautions. First, `Step::Bind` is walked by more than the JIT: the SMT, GPU, write-coverage,
+requires, trace and probability passes. Models already bind actions of other structs
+(refinement's `enabled`), but these passes have not been audited for that case on the step path.
+Second, rev 1 compared this to Koka's tail-resumptive operations; that was wrong. `Bag.recv`
+returns once per message, which is multi-shot. The right statement: operations are generic
+effects in a monad that already has choice, so no continuation is ever captured, and the engine
+enumerates the branches as it does for `one_of`.
+
+## Drivers and traces
+
+Rev 1 said a driver is a handler of `Net`. That is only true when the implementation **is** the
+handler. In a token ring the system under test is `pass` and `deliver`, the nodes' logic, so a
+driver that handled `Net` ops would run the model's logic over real sockets and test the network.
+So there are two boundaries, and effects add the second without replacing the first:
+
+1. **Action boundary (today, RFD0008).** The implementation is the model's actions. The driver
+   binds to actions; log lines carry `action`, `args` and `state`.
+2. **Effect boundary (new).** The implementation is a handler: a storage engine, a network
+   layer, a lock service, a KV client. The Spock program is the workload. The driver implements
+   the generated interface, for example in Rust
+
+   ```rust
+   pub trait Net {
+       fn send(&mut self, to: Node, m: Msg) -> Result<(), DriverError>;
+       fn recv(&mut self, at: Node) -> Result<Msg, DriverError>;
+   }
+   ```
+
+   and in TypeScript or Ruby the same signatures. The model chooses the op and its arguments; the
+   implementation's result is observed, and must be one the model handler allows from the current
+   handler state (`Within` / `runL_mono`, read angelically).
+
+For trace validation, ops refine RFD0008 lines rather than replace them: a line becomes
+`{action, args, ops: [{op, args, res}], state?}`. The action and state keep checking base-layer
+writes (`tok`), which op events alone never see. Each line is still written atomically with its
+step (RFD0008's rule), so an action's ops are contiguous even when nodes interleave. An op the
+implementation initiates on its own (a node that decides to `recv`) is an observed action, and
+steps the log cannot see go in `hidden`, as today.
+
+`run_handle` and `runL_mono` are the Lean side of this: the handled program's runs are the runs
+that perform some op list, and logs produced by a handler within the model's are explained by
+it. What is still missing for the validator: an angelic `Prog.wpA`, an enumerator over logs
+(`enumL` with `mem_enumL`), and `RunL` over `bind` and over a sequence of steps.
+
+## Which effects
+
+| Effect | Ops | Model handler | Effect-boundary driver |
+|---|---|---|---|
+| `Net` | `send`, `recv` | bag, FIFO, lossy, duplicating | a network layer or in-process bus |
+| `Disk` | `write`, `fsync`, `read`, `crash` | buffer + durable map; `crash` drops unsynced writes | a storage engine or file system |
+| `Clock` | `now`, `sleep_until` | ghost time with a skew bound | real or fake clock |
+| `Crash` | `crash`, `restart` | resets volatile fields | kill and restart a process |
+| `Fail` | `refuse` | the `Unmodelled` result | maps `DriverError` |
+| `Random` | `sample(d)` | today's `Step::Random` | seeded RNG |
+
+`Random`'s specification is a distribution, not a predicate transformer, so it stays built in
+until `TypedTLA/Probability.lean` moves onto the step layer.
+
+## What the handler languages teach
+
+- **Unison** (abilities; handlers swapped between tests and production). The lesson applies to
+  the effect boundary only: Unison's handled program is the production code, so a swapped handler
+  tests the program. In Spock the handled program is the model, so swapping in a driver tests the
+  handler. Unison's `Request` pattern match over operations is the `Event` list.
+- **Eff** (first-class effect instances). Per-node effects matter; fields give instances without
+  `new`.
+- **Koka** (row-typed effects). An effect row on actions is the set of interface-typed fields an
+  action touches, which the front end can infer; it is documentation, not machinery.
+- Not adopted: `resume`, deep or shallow handlers, handlers of handlers, effect polymorphism.
+  Each would add something the checker must enumerate or the driver generator must explain.
+
+## Next steps
+
+1. Lean: `Prog.wpA` and its exactness for handler-defined specifications; `enumL`; `RunL` over
+   bind and step sequences; `RefinesOn I`; an enabledness obligation; handlers over `Act τ` with
+   a lens `zoom : Act τ → Act σ` and a frame lemma. Then merge `op` into loop-core's `Act` (with
+   `iter`).
+2. Velvet: relate `Prog.wp` to `FreerMonad.wp` through a semantic monad, pinned to Velvet's Lean
+   version (the analogue of `NonDetT.wp_toFreer`).
+3. Front end: `interface` and model binding; audit the `Step::Bind` passes; rewrite the token
+   ring and one corpus model with `Net`.
+4. Driver generator: one trait per interface; testbed: one effect-boundary driver (a storage
+   engine is the cleanest first target) and RFD0008 lines with `ops`.
+5. Translation validation: engine successors of the bound model vs `Act.enum` of `Prog.handle`.
+
+## Open questions
+
+- Does Spock want generic interfaces (`Net<M>`)? RFD0001's grammar has no generic structs, so
+  rev 2 drops them; one interface per message type works meanwhile.
+- A handler error (`ε`) ends a run unlogged in `RunL`. A driver error should be logged as an
+  event with an error result, which needs `Event` to carry an outcome.
