@@ -6,8 +6,8 @@ import TypedTLA.Temporal
 Lentil is the LTL library under Veil 2.0. Its semantic definitions are transcribed here from
 verse-lab/Lentil 8626b0e, `Lentil/Basic.lean` (lines 24-67, 101-102, 234-237), with the
 `[tlfml| ...]` notation expanded; the proof mode is not needed. Veil itself pins Lentil
-61e533f. These are statements about a transcription, not about the imported library; an
-interop package on Lean 4.35 is to prove the two equal.
+61e533f. The Lean 4.35 package `formal/Interop/Lentil` imports Lentil at 8626b0e and proves each
+definition here equal to the original by `rfl`.
 
 Two differences matter, and the theorems below are stated around them:
 

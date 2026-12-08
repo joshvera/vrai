@@ -1,0 +1,15 @@
+name = "InteropLentil"
+version = "0.1.0"
+defaultTargets = ["InteropLentil"]
+
+[[require]]
+name = "lentil"
+git = "https://github.com/verse-lab/Lentil"
+rev = "8626b0e698f278710d6fdccb42282284381a78d9"
+
+[[require]]
+name = "Composed"
+path = "../../Composed"
+
+[[lean_lib]]
+name = "InteropLentil"
