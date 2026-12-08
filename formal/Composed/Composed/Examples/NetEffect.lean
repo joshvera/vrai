@@ -23,14 +23,18 @@ asks with `pending` instead.
   enough fuel (`driver_accepted`). `fifo_driver` is a FIFO network; `flakyFifo_driver` is one
   whose harness may also fail, which ends no line and so needs no counterpart in the model.
 * The limits of the line format: `no_line` (an op followed by a blocked op) and `stranded` (a
-  harness failure after a logged op) are runs no line describes. `stranded` has an **abort
-  line** with reason `harness` (`stranded_cut`, `stranded_abort`), accepted from any simulating
-  driver (`bag_driver_aborted`), also when the harness fails after the last op
-  (`abort_at_end`); the log ends there, as a verdict (`entry_after_abort`). `workload_abort` is
-  the reason `workload`. `no_line`'s model blocks after an op (`recv2_blocks`), which breaks
-  the commit rule, and `NotEnabled` is never an abort line (`recv2_notEnabled`,
-  `first_op_notEnabled`): after a failed first op the log goes on (`log_continues`).
-  `countFifo` is a driver with its own state.
+  harness failure after a logged op) are runs no line describes. `stranded` failed at the
+  receive (`stranded_site`), and has an **abort line** with reason `harness` and that operation
+  (`stranded_abort`), accepted from any simulating driver (`bag_driver_aborted`), also when the
+  harness fails after the last op (`abort_at_end`); the log ends there, as a verdict
+  (`entry_after_abort`). Nothing else is accepted: an abort line with no operation
+  (`zero_op_harness_rejected`), and the reasons `workload` and `notEnabled`, which are reports.
+  The validator says whether a report is an error of the model: `workload_fault`,
+  `sendBoom_fault` (the model fails, under a driver whose operations can fail),
+  `sendBoom_harness_at_end`, `recv2_notEnabled` (the model blocks after an op, against the
+  commit rule), and `sendRecv_notEnabled` (the model is enabled: an error of the driver). After
+  a failed first op that changed nothing the workload's state is put back and the log goes on
+  (`flaky_rollback`, `log_continues`). `countFifo` is a driver with its own state.
 * Hidden steps: with `deliver` hidden, a log of two passes is accepted only through the closure
   (`hidden_log`), `bag_driver_hidden` is the driver theorem, and `hidden_abort` closes the
   frontier before an abort line. A hidden retransmission has unbounded reach: the unbounded
@@ -38,12 +42,20 @@ asks with `pending` instead.
 * Hidden steps inside an action: a network with a wire and an inbox, and a hidden move between
   them. A send, a move and a receive in one line are rejected when the frontier is closed
   between lines only (`wi_rejected_between`) and accepted when it is closed before every op
-  (`wi_accepted`); `wi_driver_hidden` is the driver theorem, and `flush_sim` a driver whose one
-  background step is several of the model's.
+  (`wi_accepted`). A move between an action's last op and the line's observation is rejected
+  unless the frontier is also closed before the observation (`obs_after_hidden_rejected`,
+  `obs_after_hidden_accepted`). `wi_driver_hidden` is the driver theorem and
+  `wi_driver_hidden_accepted` its form with fuel; `flush_sim` is a driver whose one background
+  step is any number of the model's, `move2_sim` one whose step is at most two, which the
+  bounded verdict covers. `wi_abort`, `wi_notEnabled`: abort lines with hidden steps inside
+  actions.
 * One network per node (`Keyed Nat Net`): `keyed_bag_driver`, with the unkeyed obligation
   `HSim R h bag`, and the per-node frame `kdeliver_frame`. Keyed worlds have no decidable
   equality; the hidden-step verdict runs on them with `Member.never` (`keyed_hidden_log`,
-  `keyed_bag_driver_hidden`), and so does the abort check (`keyed_bag_driver_aborted`).
+  `keyed_bag_driver_hidden`), and so does the abort check (`keyed_bag_driver_aborted`). With a
+  test up to the nodes in use (`KEq`, `khid`) the closure keeps one world per class
+  (`keyed_dedup`) and the unbounded verdict answers where hidden steps do not terminate
+  (`keyed_ring_saturates`, `keyed_ring_driver`).
 * `wire_log` replays a three-line log under `bag`.
 * Errors are results: `send` returns `Except NetErr Unit`, and the workload handles a dropped
   send by keeping the token. A lossy network (`lossy`) refines the same contract, so the same
@@ -565,132 +577,237 @@ theorem stranded (tok : St) :
 
 /-! ### Abort lines -/
 
-/-- The same run, as the harness sees it: `sendRecv` sent 1 and was stopped at the receive. -/
-theorem stranded_cut (tok : St) :
-    RunL (Handler.at net flakyFifo) (cutP (inWorld (List Nat) sendRecv)) (tok, [])
-      [⟨Net.send 1, Except.ok ()⟩] (.ok none (tok, [1])) :=
-  RunL.bindOk (runL_cut_some (flaky_send tok)) (runL_then_ret (runL_cut_op _ _) rfl)
+/-- The names of the network's operations, as an abort line writes the attempted one. -/
+inductive NetOp where
+  | send (d : Nat)
+  | recv
+  | pending
+  deriving DecidableEq
+
+def netN : OpName Net NetOp where
+  nm := fun
+    | .send d => .send d
+    | .recv => .recv
+    | .pending => .pending
+  dec := fun
+    | .send d => some ⟨_, Net.send d⟩
+    | .recv => some ⟨_, Net.recv⟩
+    | .pending => some ⟨_, Net.pending⟩
+  dec_nm := by intro β c; cases c <;> rfl
+
+/-- The same run, with the place it failed: at the receive. -/
+theorem stranded_site (tok : St) :
+    ErrL netN (Handler.at net flakyFifo) (inWorld (List Nat) sendRecv) (tok, [])
+      [⟨Net.send 1, Except.ok ()⟩] (.op .recv) () (tok, [1]) := by
+  have h2 : ErrL netN (Handler.at net flakyFifo) (.op Net.recv) (tok, [1]) [] (.op .recv) ()
+      (tok, [1]) := by
+    refine ErrL.op ?_
+    refine (Act.run_zoom _ _ _ _).2 ⟨.err () [1], ?_, rfl⟩
+    show (flakyFifo _ Net.recv).Run [1] _
+    exact Act.run_pick_bind.2 ⟨false, by simp [Dom.Mem], by simp [Act.run_fail]⟩
+  exact ErrL.bindOk (flaky_send tok) (ErrL.bindErr h2)
 
 /-- `sendRecv`, as a family of one action in the model's world. -/
 abbrev srActs : Unit → Prog Net World Unit Unit := fun _ => inWorld (List Nat) sendRecv
 
 /-- **The abort line for it.** The bag model accepts "`sendRecv` sent 1, then the harness
-failed": the driver theorem for aborted logs, from `flakyFifo_hsim` alone. -/
+failed at the receive": from the failed run and `flakyFifo_hsim` alone. Nothing is assumed about
+which of the driver's operations can fail. -/
 theorem stranded_abort (tok : St) :
-    Aborts (Handler.at net bag) wireM srActs (tok, []) () .harness [.sent 1] :=
-  aborts_harness_sim (hsim_world flakyFifo_hsim) wireM (fun _ => psim_world Eq sendRecv)
-    (s₂ := (tok, [])) ⟨rfl, rfl⟩ (stranded_cut tok)
+    Aborts (Handler.at net bag) wireM netN srActs (tok, []) () .harness [.sent 1]
+      (some .recv) :=
+  aborts_harness_sim (hsim_world flakyFifo_hsim) wireM netN (fun _ => psim_world Eq sendRecv)
+    (s₂ := (tok, [])) ⟨rfl, rfl⟩ (stranded_site tok) (by simp)
 
-/-- The failed run itself gives the same line, or a failure of the model: `aborts_sim` does not
-need to know where the driver failed. -/
-example (tok : St) :
-    Aborts (Handler.at net bag) wireM srActs (tok, []) () .harness [.sent 1] ∨
-      ∃ t₂, RunL (Handler.at net bag) (srActs ()) (tok, []) [⟨Net.send 1, Except.ok ()⟩]
-        (.err () t₂) :=
-  aborts_sim (hsim_world flakyFifo_hsim) wireM (fun _ => psim_world Eq sendRecv)
-    (s₂ := (tok, [])) ⟨rfl, rfl⟩ (stranded tok)
-
-/-- The validator's view of it: the abort line is accepted, and an abort line that claims a
-different send is rejected. -/
-example : acheck Closer.id 0 (Handler.at net bag) wireM srActs view [(⟨none⟩, [])]
-    [.abort () .harness [.sent 1]] = some .aborted := by
+/-- The validator's view of it: the abort line is accepted; an abort line that claims a
+different send, or a different attempted operation, is rejected. -/
+example : acheck Closer.id 0 (Handler.at net bag) wireM netN srActs view [(⟨none⟩, [])]
+    [.abort () .harness [.sent 1] (some .recv)] = some (.ended true false) := by
   decide +kernel
 
-example : acheck Closer.id 0 (Handler.at net bag) wireM srActs view [(⟨none⟩, [])]
-    [.abort () .harness [.sent 0]] = some (.states []) := by
+example : acheck Closer.id 0 (Handler.at net bag) wireM netN srActs view [(⟨none⟩, [])]
+    [.abort () .harness [.sent 0] (some .recv)] = some (.ended false false) := by
   decide +kernel
 
-/-- **A harness failure after the last operation is an abort line**: both operations returned,
-and the harness failed before the line was written. -/
-theorem abort_at_end : acheck Closer.id 0 (Handler.at net bag) wireM srActs view
-    [(⟨none⟩, [])] [.abort () .harness [.sent 1, .got 1]] = some .aborted := by
+example : acheck Closer.id 0 (Handler.at net bag) wireM netN srActs view [(⟨none⟩, [])]
+    [.abort () .harness [.sent 1] (some (.send 1))] = some (.ended false false) := by
+  decide +kernel
+
+/-- **A harness failure after the last operation is an abort line** with no attempted
+operation: both operations returned, and the harness failed before the line was written. -/
+theorem abort_at_end : acheck Closer.id 0 (Handler.at net bag) wireM netN srActs view
+    [(⟨none⟩, [])] [.abort () .harness [.sent 1, .got 1] none] = some (.ended true false) := by
   decide +kernel
 
 /-- **Nothing is accepted after an abort line**, and that is a verdict: the same line, with an
 entry after it, is rejected. -/
-theorem entry_after_abort : acheck Closer.id 0 (Handler.at net bag) wireM srActs view
-    [(⟨none⟩, [])] [.abort () .harness [.sent 1], .line ⟨(), [.sent 1, .got 1], none⟩] =
+theorem entry_after_abort : acheck Closer.id 0 (Handler.at net bag) wireM netN srActs view
+    [(⟨none⟩, [])]
+    [.abort () .harness [.sent 1] (some .recv), .line ⟨(), [.sent 1, .got 1], none⟩] =
       some (.states []) := by
   decide +kernel
 
-/-- The bag model has no failure of its own, so the reason `workload` is rejected here. -/
-example : acheck Closer.id 0 (Handler.at net bag) wireM srActs view [(⟨none⟩, [])]
-    [.abort () .workload [.sent 1]] = some (.states []) := by
+/-- **An abort line with no operation is rejected**, whatever the action could have done: a
+harness failure at an action's first operation writes no line. If the operation changed
+nothing, the workload's state is put back and the log goes on (`flaky_rollback`,
+`log_continues`); if it may have changed the implementation, the log ends without a line. -/
+theorem zero_op_harness_rejected : acheck Closer.id 0 (Handler.at net bag) wireM netN wacts view
+    [(⟨some 0⟩, [])]
+    [.line ⟨.pass 0, [.sent 1], none⟩, .abort .deliver .harness [] (some .recv)] =
+      some (.ended false false) := by
   decide +kernel
 
-/-- A workload that fails after a send. -/
+/-- `sendRecv` has no failure of its own under the bag, so a report of one is rejected: the
+driver failed where the model cannot. -/
+example : acheck Closer.id 0 (Handler.at net bag) wireM netN srActs view [(⟨none⟩, [])]
+    [.abort () .workload [.sent 1] none] = some (.ended false false) := by
+  decide +kernel
+
+/-- A workload that fails after a send. It is not a legal model: errors are results. -/
 def sendBoom : Prog Net St Unit Unit :=
   .bind (.op (.send 1)) fun _ => .act (Act.fail ())
 
-/-- **Reason `workload`**: the model itself fails after the send, so the line is accepted;
-with no operation it is not an abort line. -/
-theorem workload_abort : acheck Closer.id 0 (Handler.at net bag) wireM
-    (fun _ : Unit => inWorld (List Nat) sendBoom) view [(⟨none⟩, [])]
-    [.abort () .workload [.sent 1]] = some .aborted := by
+abbrev sbActs : Unit → Prog Net World Unit Unit := fun _ => inWorld (List Nat) sendBoom
+
+/-- **Reason `workload` is never accepted.** Here the model itself fails after the send, and the
+validator reports that: an error of the model, not an abort. -/
+theorem workload_fault : acheck Closer.id 0 (Handler.at net bag) wireM netN sbActs view
+    [(⟨none⟩, [])] [.abort () .workload [.sent 1] none] = some (.ended false true) := by
   decide +kernel
 
-example : acheck Closer.id 0 (Handler.at net bag) wireM
+/-- A failure of the model before any operation is reported in the same way. -/
+example : acheck Closer.id 0 (Handler.at net bag) wireM netN
     (fun _ : Unit => inWorld (List Nat) boom) view [(⟨none⟩, [])]
-    [.abort () .workload []] = some (.states []) := by
+    [.abort () .workload [] none] = some (.ended false true) := by
   decide +kernel
+
+/-- **A harness that fails after the last operation of an action whose model then fails.** The
+harness wrote "`sendBoom` sent 1, and the harness failed after it". The model cannot end well
+after the send, so the line is not accepted; the model fails there, and that is what the
+validator reports. -/
+theorem sendBoom_harness_at_end : acheck Closer.id 0 (Handler.at net bag) wireM netN sbActs view
+    [(⟨none⟩, [])] [.abort () .harness [.sent 1] none] = some (.ended false true) := by
+  decide +kernel
+
+/-- `sendBoom` under the flaky driver, whose operations can fail: the run fails in the
+step-layer part after the send. -/
+theorem sendBoom_site (tok : St) :
+    ErrL netN (Handler.at net flakyFifo) (inWorld (List Nat) sendBoom) (tok, [])
+      [⟨Net.send 1, Except.ok ()⟩] .part () (tok, [1]) := by
+  refine ErrL.bindOk (flaky_send tok) (ErrL.act ?_)
+  exact (Act.run_zoom _ _ _ _).2 ⟨.err () tok, by simp [Act.run_fail, Lens.fst], rfl⟩
+
+/-- **A failure of the workload under a driver whose operations can fail is a failure of the
+model**: no hypothesis that the driver's operations never fail. -/
+theorem sendBoom_fault (tok : St) :
+    Fault (Handler.at net bag) wireM netN sbActs (tok, []) () .workload [.sent 1] none :=
+  fault_workload_sim (hsim_world flakyFifo_hsim) wireM netN (fun _ => psim_world Eq sendBoom)
+    (s₂ := (tok, [])) ⟨rfl, rfl⟩ (sendBoom_site tok) none
+
+/-- ...and the validator finds the model's failing run, with enough fuel. -/
+example (tok : St) : ∃ n, ∃ t₂ ∈ checkLines n (Handler.at net bag) wireM sbActs view
+    [((tok, []) : World)] [], Prog.World Eq ((tok, []) : World) t₂ ∧
+      errFound n (Handler.at net bag) wireM (sbActs ()) t₂ [.sent 1] = true :=
+  adriver_fault_found (hsim_world flakyFifo_hsim) wireM netN
+    (fun _ => psim_world Eq sendBoom) (fun _ _ hR => hR.1) bag_listed
+    (fun _ => listed_lift _ _ (by simp [sendBoom, Prog.Listed, Act.Listed, Act.fail, Act.det]))
+    (s₂ := (tok, [])) (lab := ()) ⟨rfl, rfl⟩ (Steps.refl _) (sendBoom_site tok)
 
 /-- `recv2` from one message in flight has no line (`no_line`), because the model blocks after
 an operation: the first receive runs (`first_op_runs`) and the second has no outcome. That is a
-violation of the commit rule by the model, which the checker reports; `recv2` is not a legal
-model. -/
+violation of the commit rule by the model; `recv2` is not a legal model. -/
 theorem recv2_blocks (o : Out (List Nat) Unit Nat) : ¬ (bag _ .recv).Run [] o := by
   simp [bag, Act.run_get_bind, Act.run_pick_bind, Dom.Mem]
 
-/-- **`NotEnabled` after an operation is not an abort line.** A driver that reports the second
-receive as not enabled writes a line the validator rejects. -/
-theorem recv2_notEnabled : acheck Closer.id 0 (Handler.at net bag) wireM
+/-- **`NotEnabled` after an operation, where the model blocks, is reported as an error of the
+model.** The line names the attempted operation, and the validator finds that the model has no
+outcome for it there. -/
+theorem recv2_notEnabled : acheck Closer.id 0 (Handler.at net bag) wireM netN
     (fun _ : Unit => inWorld (List Nat) recv2) view [(⟨none⟩, [1])]
-    [.abort () .notEnabled [.got 1]] = some (.states []) := by
+    [.abort () .notEnabled [.got 1] (some .recv)] = some (.ended false true) := by
   decide +kernel
 
-/-- **`NotEnabled` on the first operation is not an abort line either**: the action did not
-happen, no line is written, and the log goes on (`log_continues`). A delivery from an empty
-network, written as an abort, is rejected. -/
-theorem first_op_notEnabled : acheck Closer.id 0 (Handler.at net bag) wireM wacts view
-    [(⟨some 0⟩, [])] [.abort .deliver .notEnabled []] = some (.states []) := by
+/-- **`NotEnabled` after an operation, where the model is enabled, is rejected**: an error of
+the driver. After the send, the bag can deliver. The attempted operation on the line is what
+tells the two apart. -/
+theorem sendRecv_notEnabled : acheck Closer.id 0 (Handler.at net bag) wireM netN srActs view
+    [(⟨none⟩, [])] [.abort () .notEnabled [.sent 1] (some .recv)] =
+      some (.ended false false) := by
   decide +kernel
 
-/-- A harness failure at an action's first operation may have changed the implementation, so it
-is an abort line, with no operations, and it ends the log. -/
-example : acheck Closer.id 0 (Handler.at net bag) wireM wacts view [(⟨some 0⟩, [])]
-    [.line ⟨.pass 0, [.sent 1], none⟩, .abort .deliver .harness []] = some .aborted := by
+/-- **`NotEnabled` on the first operation is no abort line and no report**: the action did not
+happen, no line is written, and the log goes on (`log_continues`). -/
+theorem first_op_notEnabled : acheck Closer.id 0 (Handler.at net bag) wireM netN wacts view
+    [(⟨some 0⟩, [])] [.abort .deliver .notEnabled [] (some .recv)] =
+      some (.ended false false) := by
   decide +kernel
 
-/-- An abort line with no operations is not a free truncation: the action must be able to start.
-Node 1 does not hold the token, so `pass 1` cannot have reached its send. -/
-example : acheck Closer.id 0 (Handler.at net bag) wireM wacts view [(⟨some 0⟩, [])]
-    [.abort (.pass 1) .harness []] = some (.states []) := by
+/-- An abort line is not a free truncation: the model must be able to perform the logged
+operations and arrive at the attempted one. Node 1 does not hold the token, so `pass 1` cannot
+have sent. -/
+example : acheck Closer.id 0 (Handler.at net bag) wireM netN wacts view [(⟨some 0⟩, [])]
+    [.abort (.pass 1) .harness [.sent 0] none] = some (.ended false false) := by
   decide +kernel
 
 /-- **The log ends at the abort line**: after it no entry is accepted, whatever it is. -/
-example {o o' : Option World} {pre rest : List (ALine Lab Wire St)} {l : Lab} {r : Reason}
-    {ops : List Wire}
-    (hs : Steps (AStep (Handler.at net bag) wireM wacts view) o (pre ++ .abort l r ops :: rest)
-      o') : rest = [] ∧ o' = none :=
+example {o o' : AState World} {pre rest : List (ALine Lab Wire St NetOp)} {l : Lab} {r : Reason}
+    {ops : List Wire} {a : Option NetOp}
+    (hs : Steps (AStep (Handler.at net bag) wireM netN wacts view) o
+      (pre ++ .abort l r ops a :: rest) o') : rest = [] ∧ o'.ended :=
   abort_ends hs
 
+/-- **Only a harness failure after an operation is accepted**: as a verdict of the validator,
+for any log. -/
+example {front : List World} {pre rest : List (ALine Lab Wire St NetOp)} {l : Lab} {r : Reason}
+    {ops : List Wire} {a : Option NetOp} {n : Nat} {res : AEnd World}
+    (hv : acheck Closer.id n (Handler.at net bag) wireM netN wacts view front
+      (pre ++ .abort l r ops a :: rest) = some res) (hab : res.isAborted = true) :
+    r = .harness ∧ ops ≠ [] ∧ rest = [] :=
+  acheck_only_harness hv hab
+
 /-- **A network driver that simulates the bag writes only aborted logs the bag model accepts**:
-its lines, then an abort line with reason `harness` for a run of an action its harness stopped,
-at an operation or after the last one. The obligation is `bag_driver`'s. -/
+its lines, then an abort line with reason `harness` for a run that failed at an operation after
+one that returned. The obligation is `bag_driver`'s; the hypothesis is the driver's failed
+run. -/
 theorem bag_driver_aborted {τ : Type} {R : τ → List Nat → Prop} {h : Handler Net τ Unit}
     (hh : HSim R h bag) {w t t' : St × τ} {v : World} (hR : Prog.World R w v)
     {lines : List (Line Lab Wire St)}
     (hs : Steps (WStep (Handler.at (Lens.snd St τ) h) wireM (dacts τ) (·.1)) w lines t)
-    {l : Lab} {tr : List (Event Net)} {r : Option Unit}
-    (hr : RunL (Handler.at (Lens.snd St τ) h) (cutP (dacts τ l)) t tr (.ok r t'))
-    {n : Nat} {res : AEnd World}
-    (hv : acheck Closer.id n (Handler.at net bag) wireM wacts view [v]
-      (lines.map .line ++ [.abort l .harness (tr.map wireM.enc)]) = some res) :
-    res = .aborted :=
-  acheck_accepts (hsim_world hh) wireM (fun l => psim_world R (acts l)) (fun _ _ hR => hR.1)
-    (gapSim_eq _) Closer.id hR (hsteps_eq.2 hs)
-    (fun _ hR' => aborts_harness_sim (hsim_world hh) wireM (fun l => psim_world R (acts l))
-      hR' hr) hv
+    {l : Lab} {tr : List (Event Net)} {a : NetOp} {e : Unit}
+    (hr : ErrL netN (Handler.at (Lens.snd St τ) h) (dacts τ l) t tr (.op a) e t')
+    (htr : tr ≠ []) {n : Nat} {res : AEnd World}
+    (hv : acheck Closer.id n (Handler.at net bag) wireM netN wacts view [v]
+      (lines.map .line ++ [.abort l .harness (tr.map wireM.enc) (some a)]) = some res) :
+    res.isAborted = true :=
+  acheck_harness (hsim_world hh) wireM netN (fun l => psim_world R (acts l)) (fun _ _ hR => hR.1)
+    (gapSim_eq _) Closer.id hR (hsteps_eq.2 hs) hr htr hv
+
+/-- A failed operation of the flaky driver changes nothing. -/
+theorem flakyFifo_fail_keeps : ∀ β (c : Net β) (t₁ t₂ : List Nat) (e : Unit) (t₁' : List Nat),
+    t₁ = t₂ → (flakyFifo β c).Run t₁ (.err e t₁') → t₁' = t₂ := by
+  rintro β c t₁ _ e t₁' rfl ho
+  cases c with
+  | send d =>
+    simp [flakyFifo, fifo, Act.run_bind, Act.modify, Act.run_det, Act.run_pure] at ho
+  | pending =>
+    simp [flakyFifo, fifo, Act.run_bind, Act.run_get, Act.run_pure] at ho
+  | recv =>
+    obtain ⟨ok, -, ho⟩ := Act.run_pick_bind.1 ho
+    cases ok
+    · simp [Act.run_fail] at ho
+      exact ho
+    · simp only [fifo, Act.run_get_bind, ite_true] at ho
+      split at ho
+      · simp [Act.run_pick, Dom.Mem] at ho
+      · simp [Act.run_bind, Act.run_set, Act.run_pure] at ho
+
+/-- **A failed first operation that changed nothing.** Whatever the action wrote to the
+workload's state before its first operation, once that state is put back the driver's world is
+the model's world before the action: no line is written and the log goes on. -/
+theorem flaky_rollback {w : World} {l : Lab} {o : Out World Unit Unit}
+    (hr : RunL (Handler.at net flakyFifo) (wacts l) w [] o) :
+    Prog.World Eq (w.1, o.state.2) w :=
+  rollback_related flakyFifo_fail_keeps ⟨rfl, rfl⟩ hr
 
 /-- A failed **first** op is different: nothing was logged and the world is unchanged... -/
 theorem failed_first_op (tok : St) :
@@ -781,17 +898,24 @@ theorem bag_driver_hidden {τ : Type} {R : τ → List Nat → Prop} {h : Handle
   hverdict_accepts (hsim_world hh) wireM (fun l => psim_world R (acts l)) (fun _ _ hR => hR.1)
     (hiddenSim_ofActs (hsim_world hh) (fun l => psim_world R (acts l)) _ _ labs) hR hs hv
 
-/-- Hidden steps before an abort line: node 0 passes, the delivery is hidden, and `pass 1` is
-stopped by the harness at its send. Without the closure the abort line is rejected. -/
-theorem hidden_abort : acheck (hiddenDeliver.closer 0 1) 0 (Handler.at net bag) wireM wacts view
-    [(⟨some 0⟩, [])] [.line ⟨.pass 0, [.sent 1], none⟩, .abort (.pass 1) .harness []] =
-      some .aborted := by
+/-- Hidden steps before an abort line: node 0 passes, the delivery is hidden, `pass 1` sends,
+and the harness fails before it writes the line. Without the closure the abort line is
+rejected. -/
+theorem hidden_abort : acheck (hiddenDeliver.closer 0 1) 0 (Handler.at net bag) wireM netN wacts
+    view [(⟨some 0⟩, [])]
+    [.line ⟨.pass 0, [.sent 1], none⟩, .abort (.pass 1) .harness [.sent 0] none] =
+      some (.ended true false) := by
   decide +kernel
 
-example : acheck Closer.id 0 (Handler.at net bag) wireM wacts view
-    [(⟨some 0⟩, [])] [.line ⟨.pass 0, [.sent 1], none⟩, .abort (.pass 1) .harness []] =
-      some (.states []) := by
+example : acheck Closer.id 0 (Handler.at net bag) wireM netN wacts view
+    [(⟨some 0⟩, [])]
+    [.line ⟨.pass 0, [.sent 1], none⟩, .abort (.pass 1) .harness [.sent 0] none] =
+      some (.ended false false) := by
   decide +kernel
+
+/-- The closure keeps each state once (`close_nodup`, for `Member.dec`). -/
+example (n k : Nat) (front : List World) : (hiddenDeliver.close n k front).Nodup :=
+  Hidden.close_nodup _ Member.dec_complete n k front
 
 /-! ### Unbounded hidden reach: the bounded verdict -/
 
@@ -873,6 +997,67 @@ theorem wi_accepted : hverdictIn hmove 0 2 wiH wireM srW (·.1) [(⟨none⟩, ([
     [⟨(), [.sent 1, .got 1], none⟩] = some [(⟨some 1⟩, ([], []))] := by
   decide +kernel
 
+/-- One send, as an action. -/
+def send1 : Prog Net St Unit Unit := .bind (.op (.send 1)) fun _ => .act (Act.pure ())
+
+abbrev s1W : Unit → Prog Net WIW Unit Unit := fun _ => inWorld WI send1
+
+/-- An observation of the inbox. -/
+abbrev inboxView (w : WIW) : List Nat := w.2.2
+
+/-- **A hidden step between an action's last operation and its line's observation.** The
+implementation sends 1, the move happens, and the line records the inbox as `[1]`. A validator
+that closes the frontier before every operation and between lines, and takes the observation
+at the action's end, rejects this conforming log... -/
+theorem obs_after_hidden_rejected :
+    gverdict (hmove.closer 0 2) 0 ((hmove.closer 0 2).handler wiH) wireM s1W inboxView
+      [(⟨none⟩, ([], []))] [⟨(), [.sent 1], some [1]⟩] = some [] := by
+  decide +kernel
+
+/-- **...and `hverdictIn`, which also closes before the observation, accepts it**, as it does
+the line that observed the inbox before the move. -/
+theorem obs_after_hidden_accepted : hverdictIn hmove 0 2 wiH wireM s1W inboxView
+    [(⟨none⟩, ([], []))] [⟨(), [.sent 1], some [1]⟩] = some [(⟨none⟩, ([], [1]))] := by
+  decide +kernel
+
+example : hverdictIn hmove 0 2 wiH wireM s1W inboxView
+    [(⟨none⟩, ([], []))] [⟨(), [.sent 1], some []⟩] =
+      some [(⟨none⟩, ([1], [])), (⟨none⟩, ([], [1]))] := by
+  decide +kernel
+
+/-- What the acceptance means (`hverdictIn_exact`): a behaviour with a gap before the
+observation. -/
+example : ∃ s ∈ [((⟨none⟩, ([], [])) : WIW)],
+    HSteps (Reach hmove.rel) (WStepIn (Reach hmove.rel) wiH wireM s1W inboxView) s
+      [⟨(), [.sent 1], some [1]⟩] (⟨none⟩, ([], [1])) :=
+  (hverdictIn_exact obs_after_hidden_accepted _).1 (List.mem_singleton_self _)
+
+/-- **Abort lines with hidden steps inside actions** (`acheck_exact_in`). `sendRecv` sent 1 and
+the harness failed at the receive: accepted. -/
+theorem wi_abort : acheck (hmove.closer 0 2) 0 ((hmove.closer 0 2).handler wiH) wireM netN
+    ((hmove.closer 0 2).acts srW) (·.1) [(⟨none⟩, ([], []))]
+    [.abort () .harness [.sent 1] (some .recv)] = some (.ended true false) := by
+  decide +kernel
+
+/-- A report that the receive was not enabled after the send: with the hidden move the model can
+receive, so the report is rejected, an error of the driver. Without hidden steps the model
+blocks there, and the same report is an error of the model. -/
+theorem wi_notEnabled : acheck (hmove.closer 0 2) 0 ((hmove.closer 0 2).handler wiH) wireM netN
+    ((hmove.closer 0 2).acts srW) (·.1) [(⟨none⟩, ([], []))]
+    [.abort () .notEnabled [.sent 1] (some .recv)] = some (.ended false false) := by
+  decide +kernel
+
+example : acheck Closer.id 0 wiH wireM netN srW (·.1) [(⟨none⟩, ([], []))]
+    [.abort () .notEnabled [.sent 1] (some .recv)] = some (.ended false true) := by
+  decide +kernel
+
+/-- What `wi_abort` means: the abort line is accepted against the behaviours with hidden moves
+before every operation. -/
+example : ∃ s ∈ [((⟨none⟩, ([], [])) : WIW)],
+    HSteps (aGap (Reach hmove.rel)) (AStepIn (Reach hmove.rel) wiH wireM netN srW (·.1))
+      (.live s) [.abort () .harness [.sent 1] (some .recv)] .aborted :=
+  (acheck_exact_in _ (fun _ => Reach.refl _) wi_abort _).1 rfl
+
 /-- **The driver theorem with hidden steps inside actions, for the wire and inbox.** A driver
 whose network simulates `wi`, and whose background steps `H₁` are each matched by zero or more
 moves of the model, writes only logs the model accepts, wherever its background steps fall:
@@ -882,7 +1067,7 @@ theorem wi_driver_hidden {τ : Type} {R : τ → WI → Prop} {h : Handler Net �
     (hH : HiddenSim (Prog.World R) H₁ hmove.rel) {w w' : St × τ} {v : WIW}
     (hR : Prog.World R w v) {lines : List (Line Unit Wire St)}
     (hs : HSteps (Reach H₁)
-      (WStep (Handler.hid (Reach H₁) (Handler.at (Lens.snd St τ) h)) wireM
+      (WStepIn (Reach H₁) (Handler.at (Lens.snd St τ) h) wireM
         (fun _ => inWorld τ sendRecv) (·.1)) w lines w')
     {n k : Nat} {ends : List WIW}
     (hv : hverdictIn hmove n k wiH wireM srW (·.1) [v] lines = some ends) :
@@ -915,12 +1100,73 @@ theorem flush_sim : HiddenSim (Prog.World Eq) flush hmove.rel := by
 
 /-- So the flushing driver's logs are never rejected. -/
 example {w w' : WIW} {lines : List (Line Unit Wire St)}
-    (hs : HSteps (Reach flush) (WStep (Handler.hid (Reach flush) wiH) wireM srW (·.1)) w lines
-      w') {n k : Nat} {ends : List WIW}
+    (hs : HSteps (Reach flush) (WStepIn (Reach flush) wiH wireM srW (·.1)) w lines w')
+    {n k : Nat} {ends : List WIW}
     (hv : hverdictIn hmove n k wiH wireM srW (·.1) [w] lines = some ends) : w' ∈ ends := by
   obtain ⟨v', hv', hR⟩ := wi_driver_hidden (hsim_of_within fun _ _ _ _ h => h) flush_sim
     ⟨rfl, rfl⟩ hs hv
   exact (Prod.ext hR.1 hR.2 : w' = v') ▸ hv'
+
+theorem wi_listed : ∀ β (c : Net β), (wiH β c).Listed := by
+  intro β c
+  refine Act.listed_zoom _ _ ?_
+  cases c with
+  | send d => simp [wi, Act.Listed, Act.modify, Act.pure, Act.det]
+  | pending => simp [wi, Act.Listed, Act.get, Act.pure, Act.det]
+  | recv =>
+    refine ⟨Act.listed_det, fun s => ?_⟩
+    rcases s with ⟨wire, _ | ⟨d, rest⟩⟩ <;>
+      simp [Act.Listed, Act.set, Act.pure, Act.pick, Act.det]
+
+theorem srW_listed : ∀ l, Listed (srW l) := by
+  intro _
+  refine listed_lift _ _ ?_
+  simp [sendRecv, Prog.Listed, Act.Listed, Act.set, Act.det]
+
+theorem hmove_complete : hmove.Complete := by
+  refine Hidden.complete_ofActs wi_listed fun _ => Act.listed_zoom _ _ ⟨Act.listed_det, fun s => ?_⟩
+  rcases s with ⟨_ | ⟨d, rest⟩, inbox⟩ <;> simp [Act.Listed, Act.set, Act.pick, Act.det]
+
+/-- **The log is accepted with enough fuel, with hidden steps inside actions**
+(`hdriverIn_accepted`): for some loop fuel and closure bound the validator lists an end state
+related to the driver's. -/
+theorem wi_driver_hidden_accepted {τ : Type} {R : τ → WI → Prop} {h : Handler Net τ Unit}
+    (hh : HSim R h wi) {H₁ : St × τ → St × τ → Prop}
+    (hH : HiddenSim (Prog.World R) H₁ hmove.rel) {w w' : St × τ} {v : WIW}
+    (hR : Prog.World R w v) {lines : List (Line Unit Wire St)}
+    (hs : HSteps (Reach H₁)
+      (WStepIn (Reach H₁) (Handler.at (Lens.snd St τ) h) wireM
+        (fun _ => inWorld τ sendRecv) (·.1)) w lines w') :
+    ∃ n k, ∃ v' ∈ gcheckLines (hmove.closer n k) n ((hmove.closer n k).handler wiH) wireM
+      ((hmove.closer n k).acts srW) (·.1) [v] lines, Prog.World R w' v' :=
+  hdriverIn_accepted (hsim_world hh) wireM (fun _ => psim_world R sendRecv)
+    (fun _ _ hR => hR.1) hH wi_listed srW_listed hmove_complete hR hs
+
+/-- A driver whose background step moves one message or two. -/
+def move2 (w w' : WIW) : Prop := hmove.rel w w' ∨ ∃ u, hmove.rel w u ∧ hmove.rel u w'
+
+/-- One step of it is at most two moves of the model: a simulation with a multiplier. -/
+theorem move2_sim : GapSim (Prog.World Eq) move2 (ReachK hmove.rel 2) := by
+  rintro ⟨tok, s⟩ w' ⟨tok₂, s₂⟩ ⟨rfl, rfl⟩ hm
+  refine ⟨w', ?_, rfl, rfl⟩
+  rcases hm with hm | ⟨u, h₁, h₂⟩
+  · exact ReachK.step hm (ReachK.refl _ _)
+  · exact ReachK.step h₁ (ReachK.step h₂ (ReachK.refl _ _))
+
+/-- **The bounded verdict covers it**: a log with at most `k` background steps per gap is
+checked with at most `2 * k` moves of the model per gap (`hverdictKIn_accepts_mul`). `flush`
+moves any number of messages in one step, so no multiplier bounds it: it is covered by the
+unbounded verdict only. -/
+example {w w' : WIW} {lines : List (Line Unit Wire St)} {k : Nat}
+    (hs : HSteps (ReachK move2 k) (WStepIn (ReachK move2 k) wiH wireM srW (·.1)) w lines w')
+    {n : Nat} {ends : List WIW}
+    (hv : hverdictKIn hmove n (2 * k) wiH wireM srW (·.1) [w] lines = some ends) : w' ∈ ends := by
+  obtain ⟨v', hv', hR⟩ := hverdictKIn_accepts_mul (hsim_self wiH) wireM (fun l => psim_refl (srW l))
+    (fun _ _ hR => congrArg Prod.fst hR)
+    (fun s₁ s₁' s₂ (hR : s₁ = s₂) hm => by
+      obtain ⟨t, ht, he⟩ := move2_sim s₁ s₁' s₂ ⟨congrArg Prod.fst hR, congrArg Prod.snd hR⟩ hm
+      exact ⟨t, ht, Prod.ext he.1 he.2⟩) rfl hs hv
+  exact hR ▸ hv'
 
 /-! ## One network per node -/
 
@@ -1025,11 +1271,14 @@ abbrev khiddenDeliver : Hidden (KW (List Nat)) :=
   Hidden.ofActs Member.never (keyedWorld St bag) (kwacts (List Nat)) [.deliver 1]
 
 /-- **The hidden-step verdict on a keyed world.** Node 0 passes on node 1's network, node 1 is
-delivered the token by a hidden step and passes on node 0's network. -/
+delivered the token by a hidden step and passes on node 0's network. `Member.never` finds no
+repeat, so the one end state is listed twice: once by the closure before the end of the action
+and once by the closure after the line. `keyed_ring_saturates` is the same world with a test up
+to the nodes in use. -/
 theorem keyed_hidden_log : (hverdictIn khiddenDeliver 0 2 (keyedWorld St bag) kwireM
     (kwacts (List Nat)) (·.1) [(⟨some 0⟩, fun _ => [])]
     [⟨.pass 0, [(1, .sent 1)], none⟩, ⟨.pass 1, [(0, .sent 0)], none⟩]).map
-      (·.map fun w => (w.1, w.2 0, w.2 1)) = some [(⟨none⟩, [0], [])] := by
+      (·.map fun w => (w.1, w.2 0, w.2 1)) = some [(⟨none⟩, [0], []), (⟨none⟩, [0], [])] := by
   decide +kernel
 
 /-- Without the hidden delivery the log is rejected. -/
@@ -1045,9 +1294,8 @@ theorem keyed_bag_driver_hidden {τ : Type} {R : τ → List Nat → Prop} {h : 
     (hh : HSim R h bag) (labs : List KLab) {w w' : KW τ} {v : KW (List Nat)}
     (hR : KWorld R w v) {lines : List (Line KLab (Nat × Wire) St)}
     (hs : HSteps (Reach (Hidden.ofActs Member.never (keyedWorld St h) (kwacts τ) labs).rel)
-      (WStep (Handler.hid
-        (Reach (Hidden.ofActs Member.never (keyedWorld St h) (kwacts τ) labs).rel)
-        (keyedWorld St h)) kwireM (kwacts τ) (·.1)) w lines w')
+      (WStepIn (Reach (Hidden.ofActs Member.never (keyedWorld St h) (kwacts τ) labs).rel)
+        (keyedWorld St h) kwireM (kwacts τ) (·.1)) w lines w')
     {n k : Nat} {ends : List (KW (List Nat))}
     (hv : hverdictIn (Hidden.ofActs Member.never (keyedWorld St bag) (kwacts (List Nat)) labs)
       n k (keyedWorld St bag) kwireM (kwacts (List Nat)) (·.1) [v] lines = some ends) :
@@ -1057,35 +1305,129 @@ theorem keyed_bag_driver_hidden {τ : Type} {R : τ → List Nat → Prop} {h : 
     (hiddenSim_ofActs (hsim_keyed_world hh) (fun l => psim_world _ (kacts l)) _ _ labs)
     hR hs hv
 
+/-- The names of keyed operations: the node, and the operation. -/
+abbrev knetN : OpName KNet (Nat × NetOp) := netN.keyed
+
 /-- **The driver theorem, keyed, for aborted logs.** -/
 theorem keyed_bag_driver_aborted {τ : Type} {R : τ → List Nat → Prop} {h : Handler Net τ Unit}
     (hh : HSim R h bag) {w t t' : KW τ} {v : KW (List Nat)} (hR : KWorld R w v)
     {lines : List (Line KLab (Nat × Wire) St)}
     (hs : Steps (WStep (keyedWorld St h) kwireM (kwacts τ) (·.1)) w lines t)
-    {l : KLab} {tr : List (Event KNet)} {r : Option Unit}
-    (hr : RunL (keyedWorld St h) (cutP (kwacts τ l)) t tr (.ok r t'))
+    {l : KLab} {tr : List (Event KNet)} {a : Nat × NetOp} {e : Unit}
+    (hr : ErrL knetN (keyedWorld St h) (kwacts τ l) t tr (.op a) e t') (htr : tr ≠ [])
     {n : Nat} {res : AEnd (KW (List Nat))}
-    (hv : acheck Closer.id n (keyedWorld St bag) kwireM (kwacts (List Nat)) (·.1) [v]
-      (lines.map .line ++ [.abort l .harness (tr.map kwireM.enc)]) = some res) :
-    res = .aborted :=
-  acheck_accepts (hsim_keyed_world hh) kwireM (fun l => psim_world _ (kacts l))
-    (fun _ _ hR => hR.1) (gapSim_eq _) Closer.id hR (hsteps_eq.2 hs)
-    (fun _ hR' => aborts_harness_sim (hsim_keyed_world hh) kwireM
-      (fun l => psim_world _ (kacts l)) hR' hr) hv
+    (hv : acheck Closer.id n (keyedWorld St bag) kwireM knetN (kwacts (List Nat)) (·.1) [v]
+      (lines.map .line ++ [.abort l .harness (tr.map kwireM.enc) (some a)]) = some res) :
+    res.isAborted = true :=
+  acheck_harness (hsim_keyed_world hh) kwireM knetN (fun l => psim_world _ (kacts l))
+    (fun _ _ hR => hR.1) (gapSim_eq _) Closer.id hR (hsteps_eq.2 hs) hr htr hv
 
-/-- A keyed aborted log, checked: node 0 passes on node 1's network, and the delivery at node 1
-is stopped by the harness. The same abort at node 0, whose network is empty, is `notEnabled`
-at most, and that is rejected. -/
-example : (acheck Closer.id 0 (keyedWorld St bag) kwireM (kwacts (List Nat)) (·.1)
+/-- A keyed aborted log, checked: node 0 passes on node 1's network, node 1 is delivered the
+token, and the harness fails before it writes the line. A report that the delivery at node 0,
+whose network is empty, was not enabled is the action not happening: it is no abort line. -/
+example : (acheck Closer.id 0 (keyedWorld St bag) kwireM knetN (kwacts (List Nat)) (·.1)
     [(⟨some 0⟩, fun _ => [])]
-    [.line ⟨.pass 0, [(1, .sent 1)], none⟩, .abort (.deliver 1) .harness []]).map
-      (·.isAborted) = some true := by
+    [.line ⟨.pass 0, [(1, .sent 1)], none⟩,
+     .abort (.deliver 1) .harness [(1, .got 1)] none]).map (·.isAborted) = some true := by
   decide +kernel
 
-example : (acheck Closer.id 0 (keyedWorld St bag) kwireM (kwacts (List Nat)) (·.1)
+example : (acheck Closer.id 0 (keyedWorld St bag) kwireM knetN (kwacts (List Nat)) (·.1)
     [(⟨some 0⟩, fun _ => [])]
-    [.line ⟨.pass 0, [(1, .sent 1)], none⟩, .abort (.deliver 0) .notEnabled []]).map
-      (·.isRejected) = some true := by
+    [.line ⟨.pass 0, [(1, .sent 1)], none⟩,
+     .abort (.deliver 0) .notEnabled [] (some (0, .recv))]).map (·.isRejected) = some true := by
   decide +kernel
+
+/-! ### Keyed worlds, with one state kept per class -/
+
+/-- The nodes in use. -/
+abbrev nodes : List Nat := [0, 1]
+
+/-- Two keyed worlds stand for each other: the same workload state, and the same network at
+each node in use. It is decidable, where equality of keyed worlds is not. -/
+abbrev KEq : KW (List Nat) → KW (List Nat) → Prop :=
+  Prog.World fun f g => ∀ k ∈ nodes, f k = g k
+
+instance : DecidableRel KEq := fun w v =>
+  inferInstanceAs (Decidable (w.1 = v.1 ∧ ∀ k ∈ nodes, w.2 k = v.2 k))
+
+theorem kEq_pre : Pre KEq :=
+  ⟨fun _ => ⟨rfl, fun _ _ => rfl⟩,
+   fun h₁ h₂ => ⟨h₁.1.trans h₂.1, fun k hk => (h₁.2 k hk).trans (h₂.2 k hk)⟩⟩
+
+/-- One bag per node in use; an operation at another node has no outcome. -/
+abbrev konBag : Handler KNet (KW (List Nat)) Unit :=
+  Handler.at (Lens.snd St (Nat → List Nat)) (Handler.keyedOn nodes bag)
+
+/-- The model respects `KEq`. -/
+theorem konBag_hsim : HSim KEq konBag konBag := hsim_world (hsim_keyedOn (hsim_self bag) nodes)
+
+/-- Hidden keyed actions, with the membership test up to `KEq`. -/
+abbrev khid (labs : List KLab) : Hidden (KW (List Nat)) KEq :=
+  Hidden.ofActsUp (Member.ofRel KEq kEq_pre) konBag (kwacts (List Nat)) labs
+    fun he hr => hiddenSim1_actsRel konBag_hsim (fun l => psim_world _ (kacts l)) _ he hr
+
+/-- The same hidden actions with the test that finds nothing. -/
+abbrev khidN (labs : List KLab) : Hidden (KW (List Nat)) :=
+  Hidden.ofActs Member.never konBag (kwacts (List Nat)) labs
+
+/-- **Keyed worlds deduplicate.** Hidden deliveries at two nodes with three messages each, six
+rounds: 1957 entries with `Member.never`, 145 with the test up to `KEq`. -/
+theorem keyed_dedup :
+    ((khidN [.deliver 0, .deliver 1]).close 0 6 [(⟨none⟩, fun _ => [0, 1, 2])]).length = 1957 ∧
+    ((khid [.deliver 0, .deliver 1]).close 0 6 [(⟨none⟩, fun _ => [0, 1, 2])]).length = 145 := by
+  decide +kernel
+
+/-- The whole token ring, hidden: pass and delivery at both nodes. Its hidden steps do not
+terminate, and its reach has four classes. -/
+abbrev ring : List KLab := [.pass 0, .deliver 1, .pass 1, .deliver 0]
+
+/-- With `Member.never` the closure never saturates, so the unbounded verdict does not
+answer... -/
+example : hverdict (khidN ring) 0 8 konBag kwireM (kwacts (List Nat)) (·.1)
+    [(⟨some 0⟩, fun _ => [])] [] = none := by
+  decide +kernel
+
+/-- **...and with the test up to `KEq` it saturates**: the unbounded verdict answers on a keyed
+world whose hidden steps do not terminate. -/
+theorem keyed_ring_saturates : (hverdict (khid ring) 0 4 konBag kwireM (kwacts (List Nat)) (·.1)
+    [(⟨some 0⟩, fun _ => [])] []).map (·.map fun w => (w.1, w.2 0, w.2 1)) =
+      some [(⟨some 0⟩, [], []), (⟨none⟩, [], [1]), (⟨some 1⟩, [], []), (⟨none⟩, [0], [])] := by
+  decide +kernel
+
+/-- A logged pass by node 1, with the ring hidden around it and inside it. -/
+example : (hverdictIn (khid ring) 0 4 konBag kwireM (kwacts (List Nat)) (·.1)
+    [(⟨some 0⟩, fun _ => [])] [⟨.pass 1, [(0, .sent 0)], none⟩]).map
+      (·.map fun w => (w.1, w.2 0, w.2 1)) =
+      some [(⟨none⟩, [0], []), (⟨some 0⟩, [], []), (⟨none⟩, [], [1]), (⟨some 1⟩, [], [])] := by
+  decide +kernel
+
+/-- **The driver theorem for it** (`hverdictIn_accepts_up`): a driver with one network per node
+in use that simulates the bag, and hides the same actions, writes only logs the validator does
+not reject; its end state is related to a world that a listed end state stands for. The
+obligation is still `HSim R h bag` for one network. -/
+theorem keyed_ring_driver {τ : Type} {R : τ → List Nat → Prop} {h : Handler Net τ Unit}
+    (hh : HSim R h bag) (labs : List KLab) {w w' : KW τ} {v : KW (List Nat)}
+    (hR : Prog.World (fun (f : Nat → τ) (g : Nat → List Nat) => ∀ k ∈ nodes, R (f k) (g k)) w v)
+    {lines : List (Line KLab (Nat × Wire) St)}
+    (hs : HSteps
+      (Reach (actsRel (Handler.at (Lens.snd St (Nat → τ)) (Handler.keyedOn nodes h)) (kwacts τ)
+        labs))
+      (WStepIn
+        (Reach (actsRel (Handler.at (Lens.snd St (Nat → τ)) (Handler.keyedOn nodes h))
+          (kwacts τ) labs))
+        (Handler.at (Lens.snd St (Nat → τ)) (Handler.keyedOn nodes h)) kwireM (kwacts τ) (·.1))
+      w lines w')
+    {n k : Nat} {ends : List (KW (List Nat))}
+    (hv : hverdictIn (khid labs) n k konBag kwireM (kwacts (List Nat)) (·.1) [v] lines =
+      some ends) :
+    ∃ u ∈ ends, ∃ v', Prog.World (fun (f : Nat → τ) (g : Nat → List Nat) =>
+      ∀ k ∈ nodes, R (f k) (g k)) w' v' ∧ KEq v' u :=
+  hverdictIn_accepts_up (hsim_world (hsim_keyedOn hh nodes)) kwireM
+    (fun l => psim_world _ (kacts l)) (fun _ _ hR => hR.1)
+    (fun _ _ _ hR hr => by
+      obtain ⟨t, ht, hR'⟩ := hiddenSim1_actsRel (hsim_world (hsim_keyedOn hh nodes))
+        (fun l => psim_world _ (kacts l)) labs hR hr
+      exact ⟨t, Reach.step ht (Reach.refl _), hR'⟩)
+    konBag_hsim (fun l => psim_world _ (kacts l)) (fun _ _ he => he.1) hR hs hv
 
 end Composed.Examples.NetEffect

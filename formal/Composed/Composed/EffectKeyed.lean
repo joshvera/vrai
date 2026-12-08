@@ -20,6 +20,12 @@ op runs on `self.nets[k]` only, and its value goes back at the same key") as a c
   unkeyed driver) writes, with one instance per key, only logs the keyed model accepts. This is
   the case of independent instances; a driver that shares state between keys needs its own
   `HSim` against `Handler.keyed h₂`.
+* `Handler.keyedOn ks h` has instances at the keys of the list `ks` only: an operation at any
+  other key cannot happen. `hsim_keyedOn`: simulation lifts through "related at every key of
+  `ks`". With `R := Eq` this is the equivalence "the same instances at the keys in use", which
+  the model respects, and which is decidable when `ks` is a list: the membership test that lets
+  the hidden-step closure keep one state per class on a keyed world (`EffectHidden.lean`,
+  `Member.ofRel`).
 -/
 
 namespace Composed
@@ -103,6 +109,49 @@ theorem hsim_keyed {τ₁ τ₂ : Type} {R : τ₁ → τ₂ → Prop} {h₁ : H
     by_cases hj : j = k
     · simpa [Lens.key, hj] using hR'
     · simpa [Lens.key, hj] using hR j
+
+/-- One instance of `h` per key of `ks`, and no other: an operation at a key outside `ks` has no
+outcome. -/
+def _root_.Composed.Handler.keyedOn (ks : List K) (h : Handler E τ ε) :
+    Handler (Keyed K E) (K → τ) ε :=
+  fun β c => if c.1 ∈ ks then Handler.keyed h β c else Act.pick (.list [])
+
+/-- On its keys, `keyedOn` is `keyed`. -/
+theorem within_keyedOn (ks : List K) (h : Handler E τ ε) :
+    Within (Handler.keyedOn ks h) (Handler.keyed h) := by
+  rintro β ⟨k, c⟩ f o ho
+  unfold Handler.keyedOn at ho
+  by_cases hk : k ∈ ks
+  · simpa only [hk, ite_true] using ho
+  · simp only [hk, ite_false] at ho
+    obtain ⟨x, hx, -⟩ := Act.run_pick.1 ho
+    cases hx
+
+/-- **Simulation lifts to the keys in use**: instances that simulate each other through `R` do
+so, one per key of `ks`, through "related at every key of `ks`". The other instances are not
+compared: no operation reaches them. -/
+theorem hsim_keyedOn {τ₁ τ₂ : Type} {R : τ₁ → τ₂ → Prop} {h₁ : Handler E τ₁ ε}
+    {h₂ : Handler E τ₂ ε} (hh : HSim R h₁ h₂) (ks : List K) :
+    HSim (fun (f : K → τ₁) (g : K → τ₂) => ∀ k ∈ ks, R (f k) (g k)) (Handler.keyedOn ks h₁)
+      (Handler.keyedOn ks h₂) := by
+  rintro β ⟨k, c⟩ f g b f' hR ho
+  unfold Handler.keyedOn at ho ⊢
+  by_cases hk : k ∈ ks
+  · simp only [hk, ite_true] at ho ⊢
+    obtain ⟨o, ho', he⟩ := (Handler.run_keyed h₁ k c f _).1 ho
+    cases o with
+    | err _ _ => cases he
+    | ok b' t =>
+      cases he
+      obtain ⟨t₂, ho₂, hR'⟩ := hh β c _ _ _ _ (hR k hk) ho'
+      refine ⟨(Lens.key τ₂ k).set g t₂, (Handler.run_keyed h₂ k c g _).2 ⟨.ok b t₂, ho₂, rfl⟩,
+        fun j hj => ?_⟩
+      by_cases hjk : j = k
+      · simpa [Lens.key, hjk] using hR'
+      · simpa [Lens.key, hjk] using hR j hj
+  · simp only [hk, ite_false] at ho
+    obtain ⟨x, hx, -⟩ := Act.run_pick.1 ho
+    cases hx
 
 /-! ## The frame for whole programs -/
 
