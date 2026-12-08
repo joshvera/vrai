@@ -5,10 +5,12 @@ import Std.Tactic.Do
 # `mvcgen` on the semantic monad
 
 A small program over `Sem Nat String`: read a counter, fail if it has reached the bound,
-otherwise increment it; then pick an amount from a list and add it. `mvcgen` proves a total
-correctness triple with the `Std.Do` instance of `Composed.Lawful`, and `triple_iff` turns it
-into the semantic statement `Sem.wp`, which holds of the underlying `Act` program
-(`Sem.wp_apply_mk`).
+otherwise increment it; then pick an amount from a list and add it. `mvcgen` generates the
+verification conditions of a total-correctness triple with the `Std.Do` instance of
+`Composed.Lawful`; it stops inside the choice, and the last step is closed by hand with
+`Sem.wpD_modify`. `triple_iff` turns the triple into the semantic statement `Sem.wp`.
+`mvcgen` is deprecated in Lean 4.36 in favour of `vcgen`, which runs on the `Std.WP` instance
+(`LawfulCounterWP.lean`).
 -/
 
 namespace Composed.Examples.LawfulCounter

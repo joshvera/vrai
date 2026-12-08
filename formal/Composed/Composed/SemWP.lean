@@ -5,9 +5,11 @@ import Std.WP
 # `Std.WP` for the semantic monad
 
 Lean 4.36 ships two weakest-precondition frameworks. `Composed.Lawful` instantiates `Std.Do`
-(post shapes, `mvcgen`). This file instantiates `Std.WP` (assertion lattices, `vcgen`; the
-framework Velvet builds on) at the assertion lattice of `EStateM ε σ`: states predicates
-`σ → Prop` for results and `ε → σ → Prop` for errors.
+(post shapes, `mvcgen`). This file instantiates `Std.WP` (assertion lattices, `vcgen`) at the
+assertion lattice of core's `EStateM ε σ` instance: state predicates `σ → Prop` for results
+and `ε → σ → Prop` for errors. This is not Velvet's lattice: Velvet's error postcondition is
+`Unit → Prop` and its `wp E` is our `wpD E` (divergence allowed when `E` holds), so this
+instance matches Velvet only in its `E = False` mode.
 
 The interpretation is the semantic total-correctness `wp` (`Sem.wp = wpD False`), and
 `Std.WP`'s two soundness inequalities for `pure` and `bind` hold as equalities
@@ -74,6 +76,11 @@ namespace StdWPSpec
 @[spec] theorem pick (d : Dom α) (post : α → σ → Prop) (eposts : ε → σ → Prop) :
     Std.WP.Triple (Sem.pick d : Sem σ ε α) (fun s => ∀ x, d.Mem x → post x s) post eposts :=
   ⟨fun _ h => wpD_pick.2 h⟩
+
+@[spec] theorem assume (c : Prop) [Decidable c] (post : Unit → σ → Prop)
+    (eposts : ε → σ → Prop) :
+    Std.WP.Triple (Sem.assume c : Sem σ ε Unit) (fun s => c → post () s) post eposts :=
+  ⟨fun _ h => wpD_assume.2 h⟩
 
 end StdWPSpec
 

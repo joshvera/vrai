@@ -198,3 +198,8 @@ in the package fails the build through its warning.
 #print axioms Composed.Sem.stdWP_wp_bind_eq
 #print axioms Composed.Examples.LawfulCounter.tick_spec_stdWP
 #print axioms Composed.Examples.LawfulCounter.tick_wp_stdWP
+#print axioms Composed.Act.equiv_iff_wpD
+#print axioms Composed.Sem.ext_wpD
+#print axioms Composed.Sem.wp_not_injective
+#print axioms Composed.Partial.instWPMonad
+#print axioms Composed.Partial.wp_apply

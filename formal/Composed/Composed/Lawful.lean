@@ -17,7 +17,9 @@ takes the quotient `Sem σ ε α`. On `Sem`:
 * `pure`, `bind` and `loop` are defined through the congruences, so the syntax maps onto
   them (`mk_bind`, `mk_loop`, `mk_pure`);
 * the monad laws are equations, and `Sem σ ε` is a `LawfulMonad`;
-* `loop k a = k a >>= again k` is an equation (`loop_unfold`): Kleisli iteration;
+* `loop k a = k a >>= again k` is an equation (`loop_unfold`): the fixpoint equation of
+  Kleisli iteration (leastness is not stated on `Sem`; it is `Run` and `Halts` being
+  inductive, used through `wlp_loop_inv` and `wpD_loop_var`);
 * each reading of `Act` is lifted (`Sem.wpD`, `Sem.wlp`, `Sem.wpA`, `Sem.Halts`, `Sem.Run`),
   with `wpD_mk` and its siblings stating that the lift computes the reading of any
   representative;
@@ -25,7 +27,14 @@ takes the quotient `Sem σ ε α`. On `Sem`:
   `.except ε (.arg σ .pure)` (that of `EStateM ε σ`), and it is a `WPMonad`: Lean's
   `mvcgen` and Hoare triples `⦃P⦄ x ⦃Q⦄` apply to `Sem`, and `triple_iff` says the
   triple is `P s → wp x Q E s`. `Composed.SemWP` gives the same reading to the other
-  framework, `Std.WP` (`vcgen`).
+  framework, `Std.WP` (`vcgen`). `Partial σ ε` is `Sem σ ε` with the partial-correctness
+  reading `wlp = wpD True` as its `Std.Do` interpretation.
+
+`Equiv` is exactly what the `wpD` readings observe (`equiv_iff_wpD`), but finer than what
+total correctness alone observes: `wp_not_injective` gives two classes with the same `wp`
+for every postcondition. `eval` does not descend to `Sem` (a choice over a predicate and a
+list with the same members are equivalent, and `eval` tells them apart), so translation
+validation stays on `Act`.
 
 Bind and loop on the quotient take functions into `Sem`, so they pick representatives with
 `Quotient.out` (`Classical.choice`); `mk_bind` and `mk_loop` show the choice is invisible.
@@ -78,9 +87,11 @@ theorem toTransition_iff {x y : Act σ ε α} (h : Equiv x y) {s s' : σ} :
 theorem errs_iff {x y : Act σ ε α} (h : Equiv x y) {s : σ} : x.Errs s ↔ y.Errs s :=
   ⟨fun ⟨e, s', he⟩ => ⟨e, s', h.run.1 he⟩, fun ⟨e, s', he⟩ => ⟨e, s', h.run.2 he⟩⟩
 
-/-- The equivalence is the coarsest one that keeps every `wpD` and `wpA`: two programs with
-the same `wlp` and `wpA` for every postcondition and the same `wp` for one postcondition are
-equivalent. So nothing finer than `Equiv` is observable through the readings. -/
+theorem diverges_iff {x y : Act σ ε α} (h : Equiv x y) {s : σ} :
+    x.Diverges s ↔ y.Diverges s := not_congr h.halts
+
+/-- A constructive converse of the `_iff` lemmas: the same `wpA` for every postcondition and
+the same `wp` for the trivial one give `Equiv`. -/
 theorem of_readings {x y : Act σ ε α}
     (hA : ∀ Q E s, x.wpA Q E s ↔ y.wpA Q E s)
     (hT : ∀ s, x.wp (fun _ _ => True) (fun _ _ => True) s ↔
@@ -112,6 +123,38 @@ theorem of_readings {x y : Act σ ε α}
       exact wp_halts (hT'.1 ⟨Or.inr hx, fun o _ => by cases o <;> exact True.intro⟩)
     · intro hy
       exact wp_halts (hT'.2 ⟨Or.inr hy, fun o _ => by cases o <;> exact True.intro⟩)
+
+/-- **`Equiv` is `wpD`-extensionality.** Two programs are equivalent iff they have the same
+`wpD D` for every `D` and postcondition. `D = True` (`wlp`) sees the runs and `D = False`
+(`wp`) sees halting. (`wp_not_injective` shows `D = False` alone is not enough.) -/
+theorem _root_.Composed.Act.equiv_iff_wpD {x y : Act σ ε α} :
+    Equiv x y ↔ ∀ D Q E s, x.wpD D Q E s ↔ y.wpD D Q E s := by
+  constructor
+  · intro h D Q E s
+    exact h.wpD_iff
+  · intro h
+    have runs : ∀ {x y : Act σ ε α}, (∀ D Q E s, x.wpD D Q E s ↔ y.wpD D Q E s) →
+        ∀ s o, x.Run s o → y.Run s o := by
+      intro x y h s o hx
+      apply Classical.byContradiction
+      intro hy
+      have hwy : y.wpD True (fun a t => Out.ok a t ≠ o) (fun e t => Out.err e t ≠ o) s := by
+        refine ⟨Or.inl True.intro, fun o' ho' => ?_⟩
+        cases o' with
+        | ok a t => exact fun heq => hy (heq ▸ ho')
+        | err e t => exact fun heq => hy (heq ▸ ho')
+      have hwx := ((h True _ _ s).2 hwy).2 o hx
+      cases o with
+      | ok a t => exact hwx rfl
+      | err e t => exact hwx rfl
+    have halts : ∀ {x y : Act σ ε α}, (∀ D Q E s, x.wpD D Q E s ↔ y.wpD D Q E s) →
+        ∀ s, x.Halts s → y.Halts s := by
+      intro x y h s hx
+      have hw : x.wpD False (fun _ _ => True) (fun _ _ => True) s :=
+        ⟨Or.inr hx, fun o _ => by cases o <;> exact True.intro⟩
+      exact wp_halts ((h False _ _ s).1 hw)
+    have h' : ∀ D Q E s, y.wpD D Q E s ↔ x.wpD D Q E s := fun D Q E s => (h D Q E s).symm
+    exact ⟨fun s o => ⟨runs h s o, runs h' s o⟩, fun s => ⟨halts h s, halts h' s⟩⟩
 
 /-! ### Congruences -/
 
@@ -322,7 +365,7 @@ noncomputable def bind (q : Sem σ ε α) (f : α → Sem σ ε β) : Sem σ ε 
   Quotient.liftOn q (fun x => mk (Act.bind x fun a => (f a).out))
     (fun _ _ h => mk_eq_mk.2 (Equiv.bind h fun _ => Equiv.refl _))
 
-/-- Kleisli iteration on classes. -/
+/-- The loop on classes: the loop of representatives of the body. -/
 noncomputable def loop (k : α → Sem σ ε (α ⊕ β)) (a : α) : Sem σ ε β :=
   mk (Act.loop (fun a => (k a).out) a)
 
@@ -375,7 +418,7 @@ noncomputable def again (k : α → Sem σ ε (α ⊕ β)) : α ⊕ β → Sem �
   | .inl a => loop k a
   | .inr b => Pure.pure b
 
-/-- **Kleisli iteration**: a loop is its unfolding, as an equation. -/
+/-- **The fixpoint equation of Kleisli iteration**: a loop is its unfolding, as an equation. -/
 theorem loop_unfold (k : α → Sem σ ε (α ⊕ β)) (a : α) :
     loop k a = k a >>= again k := by
   conv => rhs; rw [← mk_out (k a)]
@@ -384,11 +427,6 @@ theorem loop_unfold (k : α → Sem σ ε (α ⊕ β)) (a : α) :
   cases r with
   | inl a' => exact (out_mk _).symm
   | inr b => exact (out_mk _).symm
-
-/-- Loops are congruent in their body on classes for free; stated for use with `funext`. -/
-theorem loop_congr {k k' : α → Sem σ ε (α ⊕ β)} (h : ∀ a, k a = k' a) (a : α) :
-    loop k a = loop k' a := by
-  rw [show k = k' from funext h]
 
 /-! ## Readings on classes -/
 
@@ -423,8 +461,14 @@ def wpA (q : Sem σ ε α) (Q : α → σ → Prop) (E : ε → σ → Prop) (s 
 @[simp] theorem wpA_mk {x : Act σ ε α} {Q : α → σ → Prop} {E : ε → σ → Prop} {s : σ} :
     (mk x).wpA Q E s ↔ x.wpA Q E s := Iff.rfl
 
-/-- The readings determine the class: two classes with the same `wpA` everywhere and the same
-termination are equal. -/
+/-- Classes are equal iff they have the same `wpD` for every `D` (`equiv_iff_wpD`). -/
+theorem ext_wpD {p q : Sem σ ε α} : p = q ↔ ∀ D Q E s, p.wpD D Q E s ↔ q.wpD D Q E s := by
+  induction p using ind with
+  | h x =>
+    induction q using ind with
+    | h y => exact mk_eq_mk.trans Act.equiv_iff_wpD
+
+/-- A constructive variant: the same `wpA` everywhere and the same termination. -/
 theorem ext_readings {p q : Sem σ ε α}
     (hA : ∀ Q E s, p.wpA Q E s ↔ q.wpA Q E s)
     (hT : ∀ s, p.wp (fun _ _ => True) (fun _ _ => True) s ↔
@@ -617,7 +661,7 @@ theorem wpD_loop_var {D : Prop} {k : α → Sem σ ε (α ⊕ β)} {I : α → �
   Act.wpD_loop_var (k := fun a => (k a).out)
     (fun a s h => by have := hI a s h; rw [← mk_out (k a)] at this; exact this) ha
 
-/-- The loop that never ends: its class differs from every halting class. -/
+/-- The loop that never ends is not the class of `pure a`. -/
 theorem diverge_ne_pure (s : σ) (a : α) :
     (mk Act.diverge : Sem σ ε α) ≠ Pure.pure a := by
   intro h
@@ -661,5 +705,67 @@ variable {σ ε α : Type}
   rw [triple_iff]; intro s hp; exact wpD_assume.2 hp
 
 end Sem
+
+/-! ## Total correctness alone does not determine the class -/
+
+namespace Sem
+
+/-- `wp` (`wpD False`) is not injective on `Sem`: `pick` between diverging and returning `0`
+has the same total-correctness `wp` as diverging, for every postcondition (none holds, since
+both may diverge), but a different class (the first can return `0`). So the `Std.Do` and
+`Std.WP` instances, which read `wp`, see less than equality in `Sem`; `Partial` adds `wlp`. -/
+theorem wp_not_injective :
+    ∃ p q : Sem Unit Empty Nat, p ≠ q ∧ ∀ Q E s, p.wp Q E s ↔ q.wp Q E s := by
+  let y0 : Act Unit Empty Nat :=
+    Act.bind (Act.pick (.list [true, false])) fun b => if b then Act.diverge else Act.pure 0
+  refine ⟨mk y0, mk Act.diverge, fun h => ?_, fun Q E s => ?_⟩
+  · have hr : y0.Run () (.ok 0 ()) :=
+      Act.Run.bindOk (Act.run_pick.2 ⟨false, by simp [Dom.Mem], rfl⟩) (Act.run_pure.2 rfl)
+    have := (mk_eq_mk.1 h).run.1 hr
+    exact Act.not_run_diverge this
+  · have hy : ¬ y0.Halts s := by
+      intro hh
+      have h2 := (Act.halts_bind.1 hh).2 true s (Act.run_pick.2 ⟨true, by simp [Dom.Mem], rfl⟩)
+      exact Act.diverges_diverge h2
+    show y0.wpD False Q E s ↔ Act.diverge.wpD False Q E s
+    constructor
+    · rintro ⟨hh, _⟩; exact absurd (hh.resolve_left id) hy
+    · rintro ⟨hh, _⟩; exact absurd (hh.resolve_left id) Act.diverges_diverge
+
+end Sem
+
+/-! ## Partial correctness for `Std.Do` -/
+
+/-- `Sem` with the partial-correctness reading: the same monad, whose `Std.Do` `wp` is
+`wlp = wpD True` (divergence satisfies every postcondition). -/
+def Partial (σ ε : Type) : Type → Type 1 := Sem σ ε
+
+namespace Partial
+
+open Std.Do
+
+variable {σ ε α : Type}
+
+/-- View a class as a partial-correctness program. -/
+def ofSem (q : Sem σ ε α) : Partial σ ε α := q
+
+noncomputable instance : Monad (Partial σ ε) := inferInstanceAs (Monad (Sem σ ε))
+instance : LawfulMonad (Partial σ ε) := inferInstanceAs (LawfulMonad (Sem σ ε))
+
+instance instWP : WP (Partial σ ε) (.except ε (.arg σ .pure)) where
+  wp q := Sem.predTransD True (show Sem σ ε _ from q)
+
+instance instWPMonad : WPMonad (Partial σ ε) (.except ε (.arg σ .pure)) where
+  wp_pure a := Sem.predTransD_pure (σ := σ) (ε := ε) a
+  wp_bind q f := Sem.predTransD_bind (σ := σ) (ε := ε) q f
+
+/-- **Adequacy.** On `Partial`, `Std.Do`'s `wp` is `wlp`. -/
+theorem wp_apply {q : Sem σ ε α} {Q : PostCond α (.except ε (.arg σ .pure))} {s : σ} :
+    ((WP.wp (ofSem q)).apply Q s).down ↔
+      q.wlp (fun a t => (Q.1 a t).down) (fun e t => (Q.2.1 e t).down) s := by
+  induction q using Sem.ind with
+  | h x => exact Act.wpD_true
+
+end Partial
 
 end Composed

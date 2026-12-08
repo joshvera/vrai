@@ -62,14 +62,21 @@ Next, in order:
 
 1. Done: `Lawful.lean` and `SemWP.lean`. `Act.Equiv` (same `Run`, same `Halts`) is a
    congruence for `bind` and `loop`; the monad laws and `loop k a ≈ k a >>= again k` hold up
-   to it; `Sem σ ε α` is the quotient, a `LawfulMonad` on which `loop_unfold` is an equation.
-   Every reading lifts (`wpD_mk`, …), and `Equiv.of_readings` shows `Equiv` is exactly what
-   `wpA` and termination observe. Instances: `Std.Do.WPMonad` at the post shape of
-   `EStateM ε σ`, and `Std.WP.WPMonad (Sem σ ε) (σ → Prop) (ε → σ → Prop)`, both reading
-   `wp = wpD False`, with adequacy as `Iff.rfl` (`wp_apply`, `stdWP_wp_iff`, `triple_iff`).
-   `Examples/LawfulCounter*.lean` run `mvcgen` and `vcgen` on a program with state, failure
-   and choice. Loops are not `ForIn`, so the VC generators stop at `Sem.loop`; use
-   `Sem.wlp_loop_inv` and `Sem.wpD_loop_var` there.
+   to it; `Sem σ ε α` is the quotient, a `LawfulMonad` on which the loop's fixpoint equation
+   (`loop_unfold`) is an equation. Every `wpD` reading lifts (`wpD_mk`, …), and `Equiv` is
+   exactly `wpD`-extensionality for all `D` (`equiv_iff_wpD`); total correctness alone is not
+   injective (`wp_not_injective`). Instances: `Std.Do.WPMonad` at the post shape of
+   `EStateM ε σ` reading `wp = wpD False` (`wp_apply_mk`, `triple_iff`), the same on the
+   synonym `Partial σ ε` reading `wlp` (`Partial.wp_apply`), and
+   `Std.WP.WPMonad (Sem σ ε) (σ → Prop) (ε → σ → Prop)` reading `wp` (`stdWP_wp_iff`). The
+   `Std.WP` lattice is core's `EStateM` one, not Velvet's (`Unit → Prop` errors, `wp E` =
+   `wpD E`); it matches Velvet's `E = False` mode only. `Examples/LawfulCounter*.lean` run
+   `mvcgen` and `vcgen` on a program with state, failure and choice. Loops are not `ForIn`,
+   so the VC generators stop at `Sem.loop`; use `Sem.wlp_loop_inv` and `Sem.wpD_loop_var`.
+   `eval` does not descend to `Sem` (a choice over a predicate is equivalent to a list with
+   the same members), so translation validation stays on `Act`. Open: leastness of the loop
+   on `Sem`, a refinement preorder with `Equiv` as its kernel, `Conjunctive`/`Frame`
+   instances for `Std.WP`.
 2. An interop package on Lean 4.35 that imports Velvet, Lentil and Loom at pinned commits and
    proves the transcriptions equal the originals.
 3. Translation validation of the Rust engine: diff `eval` on a model against `spock check`'s
@@ -411,6 +418,12 @@ and "TLA's step operators on Lentil" for what transfers.
 - **Instantiate `Std.WP` first.** Lean 4.36 ships two frameworks, `Std.Do` (`PostShape`) and
   `Std.WP` (`Pred`/`EPred`, which Velvet uses). The semantic `wp` comes first because it is
   the definition; the instances sit on the quotient `Sem` (Next, item 1), not on `Act`.
+- **A denotational carrier instead of the quotient.** `Den σ ε α := (σ → Out → Prop) × (σ →
+  Prop)` with `bind` given by `run_bind`/`halts_bind` lives in `Type`, needs no
+  `Classical.choice`, and `den x = den y ↔ Equiv x y` (checked for `bind` and `pure_bind` in a
+  scratch file). `loop` on it needs its own pair of inductive predicates. The quotient was
+  chosen because `mk` maps the syntax onto it with no second semantics to keep equal to
+  `Run`/`Halts`; its `bind` and `loop` choose representatives (`Sem.out`).
 - **Define `wp` structurally and prove it complete.** For loops this needs a canonical
   invariant; it is true (predicates are in `Prop`), costly, and buys nothing over defining
   `wp` from `Run` and deriving the rules.
