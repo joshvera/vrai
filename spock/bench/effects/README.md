@@ -43,11 +43,29 @@ $ python3 bench/effects/rq1.py --spock target/release/spock --repeats 7 --backen
 ## RQ2: `rq2_mutants.py`
 
 `cargo mutants -p spock_types -f 'crates/spock_types/src/effects/*.rs'`, killed by
-`cargo test -p spock_types` (sharded 8 ways in CI). The script sorts each mutant by its source
-line into a check (`CHECKS`: opacity, linearity, commit, constructors, types, binding, typed
-opacity, typed linearity, driver) and writes the kill table and the missed mutants. The line
-ranges are for the files at 644a87d.
+`cargo test -p spock_types` (sharded 8 ways in CI). The script sorts each mutant by the function it is in
+(found in the sources, so edits that move lines don't matter) into a check (`FNS`: opacity, linearity, commit, constructors, types, binding, typed
+opacity, typed linearity, driver) and writes the kill table and the missed mutants.
+
+CI also runs each half of the checks alone (`config: walk`, `config: typed`): the syntactic
+checks with the typed check off (`patch_walk_only.py`), mutating them, and the typed check
+with the syntactic checks off (`patch_typed_only.py`), mutating it, skipping the tests of the
+half that is off. `--alone` then sorts each mutant the full run missed into "covered by the
+other half" (caught alone) or "missed alone" (a test gap or an equivalent mutant).
+
+RQ1 runs twice in CI: with this branch's engine and with PR 1's (644a87d), whose run-time
+commit check and operation records were not yet cut (F0014 §1).
 
 ```console
 $ python3 bench/effects/rq2_mutants.py mutants.out --md rq2.md
 ```
+
+### Pinned verdicts
+
+`spock_types`' unit test `effects::cases` loads every program in `tests/typed_cases` (Fable's
+rev 2.7 set) and `tests/effect_cases` (cases for the gaps the first mutant run showed) three
+times: both halves on, the walk alone, the typed check alone (`SKIP_SYNTACTIC`,
+`SKIP_TYPED`), and compares the three results, `ok` or the refusal's first line, with
+`tests/effect_cases/VERDICTS` (`SPOCK_BLESS=1` rewrites it). Pinning both halves found two
+programs the design allows that the walk refuses (`ok_alias_bind`, `s_ok`), and that the walk's
+refutable-`let` rule is behind the language's own (a `let` binds only names or tuples).

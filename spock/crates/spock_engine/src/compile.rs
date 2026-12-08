@@ -336,6 +336,18 @@ enum Yield {
     Flag { reg: Reg, mark: Reg, done: Label },
 }
 
+/// What a compile adds to the code beyond the steps themselves.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct CompileOptions {
+    /// Each arm of a decision marks itself taken (`Inst::Hit`, `Code::arms`).
+    pub(crate) arms: bool,
+    /// With goals gated (a cover's walks): the first goal action (`Code::gates`).
+    pub(crate) gates: Option<usize>,
+    /// Each interface operation a step does is recorded (`Inst::OpPush`), for trace
+    /// validation's `ops` (F0014 §3). Only a trace reads them, so a search compiles without.
+    pub(crate) ops: bool,
+}
+
 /// Machine code for `code`, run from the instructions `entries` (RFD0004, slice 5), or none
 /// when `backend` is the VM's loop, which runs it then (RFD0011).
 fn machine_code(
@@ -371,9 +383,9 @@ pub(crate) fn compile(
     live: &[(FnId, usize, usize)],
     heap: &mut Heap,
     backend: Backend,
-    arms: bool,
-    gates: Option<usize>,
+    opts: CompileOptions,
 ) -> R<Compiled> {
+    let CompileOptions { arms, gates, ops } = opts;
     let model = &program.model;
     let unsupported = |what: &str| -> R<Compiled> {
         Err(Error::new(format!("the engine doesn't check {what} yet")).at(model.span))
@@ -410,6 +422,7 @@ pub(crate) fn compile(
         int_of(c.heap.store, c.consts[bound.index()])
     });
     types.constants(program, c.heap.store, &c.consts)?;
+    c.ops = ops;
     c.splits = true;
     let init = c.action_entry(model.init, false)?;
     c.splits = false;
@@ -512,6 +525,9 @@ struct Compiler<'p, 'h, 's> {
     /// in: the iterator of each. A local the loop at level `n` binds has depth `n`.
     loops: Vec<u32>,
     hoist: Hoist<'p>,
+    /// The key of the per-key instance each handler local holds (F0014 rev 2.9), by the
+    /// depth of the action frame it is a local of: an operation on it ran at that key.
+    op_keys: HashMap<(usize, LocalId), Reg>,
     /// Each action's body with what can leave its loops moved out of them.
     bodies: Bodies,
     /// Where an error in the code emitted now is reported.
@@ -549,6 +565,8 @@ struct Compiler<'p, 'h, 's> {
     /// With goals gated (a cover's walks): the first goal action. Each bind of a goal action
     /// in `next` is behind a `Gate` (`Code::gates`).
     gates: Option<usize>,
+    /// Whether operations are recorded for a trace (`CompileOptions::ops`).
+    ops: bool,
 }
 
 /// The bodies of the actions compiled, each with what can leave its loops moved out of it.
@@ -587,6 +605,7 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
             reads: None,
             loops: Vec::new(),
             hoist: Hoist::new(p),
+            op_keys: HashMap::new(),
             bodies: Bodies::default(),
             span: p.model.span,
             actions: Vec::new(),
@@ -598,6 +617,7 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
             owner: None,
             permuted: crate::symmetry::Mentions::of_model(p),
             arms: None,
+            ops: false,
             gates: None,
         }
     }
@@ -955,6 +975,10 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
                         None => self.bind_value(value, scope)?,
                     };
                     scope.set_at(*local, bind, depth);
+                    // `let (h, r) = self.f[k].op(..)`: h holds the instance at k too.
+                    if let Some(key) = self.op_key_of(value) {
+                        self.op_keys.insert((self.actions.len(), *local), key);
+                    }
                     s = then;
                 }
                 Step::If { cond, then, otherwise } => {
@@ -1219,10 +1243,16 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         let noted =
             line_step.then(|| self.bound_calls[&local].clone()).filter(|_| steps_from(then, local));
         // The key of a per-key instance an operation runs on (`self.net[k]`, F0014 rev 2.9).
-        let key = match (&a.op, args.first().map(|e| &e.kind)) {
-            (Some(_), Some(ExprKind::Index(_, k))) => Some(self.expr(k, scope)?),
+        // Only a trace reads it (`CompileOptions::ops`).
+        let key = match (&a.op, args.first()) {
+            _ if !self.ops => None,
+            (Some(_), Some(Expr { kind: ExprKind::Index(_, k), .. })) => Some(self.expr(k, scope)?),
+            (Some(_), Some(e)) => self.op_key_of(e),
             _ => None,
         };
+        if let Some(k) = key {
+            self.op_keys.insert((self.actions.len(), local), k);
+        }
         // An operation's arguments after the handler, for `OpPush` (F0014 §3).
         let op_args: Vec<Option<Reg>> =
             binds.iter().map(|b| if let Bind::Reg(r) = b { Some(*r) } else { None }).collect();
@@ -1240,7 +1270,10 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         self.place(rest);
         // After an interface operation the action must finish (F0014's commit rule): each
         // result the operation gives leads to at least one state.
-        let committed = a.op.as_ref().filter(|op| !op.constructs()).map(|op| {
+        // A continuation that yields at least one state on every path, straight to the search
+        // or to `enabled`, needs no count: the check could not fire.
+        let checked = matches!(y, Yield::Cont { .. }) || !self.yields_always(then);
+        let committed = a.op.as_ref().filter(|op| !op.constructs() && checked).map(|op| {
             let before = self.reg();
             self.emit(Inst::Emitted { dst: before });
             (before, format!("{}.{}", op.interface, op.op))
@@ -1248,8 +1281,9 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         scope.set(local, Bind::Reg(reg));
         // The operations a trace line lists are those the model's own actions do at the
         // effect boundary: not a constructor, and not an operation a handler's action does.
-        let at_boundary =
-            self.actions.last().is_none_or(|f| p.actions[f.action.index()].op.is_none());
+        // Only a trace reads them (`CompileOptions::ops`).
+        let at_boundary = self.ops
+            && self.actions.last().is_none_or(|f| p.actions[f.action.index()].op.is_none());
         let recorded = a.op.as_ref().is_some_and(|op| !op.constructs() && at_boundary).then(|| {
             let site = self.code.op_sites.len() as u32;
             self.code.op_sites.push(OpCode { action: action.0, args: op_args, res: reg, key });
@@ -1293,6 +1327,28 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         self.step(&body, &mut inner, Yield::Cont { reg, at: rest })?;
         self.actions.pop();
         Ok(())
+    }
+
+    /// Whether every path through `step` yields at least one state or ends in an error, never
+    /// in no step: no `Stop`, no choice over a domain that may be empty, and a bind only of an
+    /// action whose body does the same, into a continuation that does. Conservative: `false`
+    /// leaves F0014's run-time commit check in place.
+    fn yields_always(&self, step: &Step) -> bool {
+        match step {
+            Step::Yield(_) => true,
+            Step::Stop | Step::OneOf { .. } | Step::Random { .. } => false,
+            Step::Let { then, .. } => self.yields_always(then),
+            Step::Any(branches) => branches.iter().any(|b| self.yields_always(b)),
+            Step::If { then, otherwise, .. } => {
+                self.yields_always(then) && self.yields_always(otherwise)
+            }
+            // No arm matching is an error, not a stop.
+            Step::Match { arms, .. } => arms.iter().all(|(_, arm)| self.yields_always(arm)),
+            // Actions don't recurse (spock_ir validates it), so this ends.
+            Step::Bind { action, then, .. } => {
+                self.yields_always(&self.p.actions[action.index()].body) && self.yields_always(then)
+            }
+        }
     }
 
     fn yield_state(&mut self, e: &Expr, scope: &mut Scope, y: Yield) -> R<()> {
@@ -1501,6 +1557,15 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
     // Expressions.
 
     /// What a `let` or an argument binds: a state stays unbuilt if it is one.
+    /// The key of the per-key instance `e`, a handler local or a part of one, holds.
+    fn op_key_of(&self, e: &Expr) -> Option<Reg> {
+        match &e.kind {
+            ExprKind::Local(l) => self.op_keys.get(&(self.actions.len(), *l)).copied(),
+            ExprKind::Component(b, _) => self.op_key_of(b),
+            _ => None,
+        }
+    }
+
     fn bind_value(&mut self, e: &Expr, scope: &mut Scope) -> R<Bind> {
         match self.state_of(e, scope) {
             Some(src) => Ok(Bind::State(src)),
@@ -2822,8 +2887,9 @@ mod tests {
         let program = spock_types::load("test.spock", &source, Some("m")).expect("the spec loads");
         let store = Store::new(12, 1);
         let mut heap = Heap::new(store.writer(0));
-        let compiled = compile(&program, &[], &[], &mut heap, Backend::default(), false, None)
-            .expect("the spec compiles");
+        let compiled =
+            compile(&program, &[], &[], &mut heap, Backend::default(), CompileOptions::default())
+                .expect("the spec compiles");
         compiled.code.insts.iter().any(|inst| {
             matches!(
                 inst,
@@ -2901,7 +2967,8 @@ mod tests {
         let compiles = || {
             let store = Store::new(12, 1);
             let mut heap = Heap::new(store.writer(0));
-            compile(&program, &[], &[], &mut heap, Backend::default(), false, None).is_ok()
+            compile(&program, &[], &[], &mut heap, Backend::default(), CompileOptions::default())
+                .is_ok()
         };
         let small = std::thread::Builder::new().stack_size(256 * 1024);
         let compiled = std::thread::scope(|s| small.spawn_scoped(s, compiles).map(|t| t.join()));
@@ -2947,7 +3014,9 @@ mod tests {
             let store = Store::new(12, 1);
             let mut heap = Heap::new(store.writer(0));
             // The VM's loop, as in wasm: machine code would take seconds in cranelift.
-            let compiled = compile(&program, &[], &[], &mut heap, Backend::Vm, false, None).is_ok();
+            let compiled =
+                compile(&program, &[], &[], &mut heap, Backend::Vm, CompileOptions::default())
+                    .is_ok();
             compiled && crate::trace::step_actions(&program) == ["State::flip", "State::pick"]
         };
         let small = std::thread::Builder::new().stack_size(256 * 1024);

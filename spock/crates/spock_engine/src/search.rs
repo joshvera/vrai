@@ -33,7 +33,7 @@ use crate::{
     Backend, branch,
     clock::Instant,
     code::{Arg, Compiled, Fields, Predicate, Src},
-    compile::compile,
+    compile::{CompileOptions, compile},
     live,
     pack::Codec,
     past,
@@ -698,18 +698,19 @@ fn seed_here(program: &Program, options: &Options, backend: Backend) -> Seed {
         unchecked: unchecked.clone(),
         search: None,
     };
-    let compiled = match compile(program, initial, &[], &mut heap, backend, false, None) {
-        Ok(compiled) => compiled,
-        Err(err) => {
-            let outcome = Outcome::Error {
-                message: err.message,
-                span: err.span,
-                trace: Vec::new(),
-                kind: err.kind,
-            };
-            return Seed::Done(report(0, 0, 0, outcome));
-        }
-    };
+    let compiled =
+        match compile(program, initial, &[], &mut heap, backend, CompileOptions::default()) {
+            Ok(compiled) => compiled,
+            Err(err) => {
+                let outcome = Outcome::Error {
+                    message: err.message,
+                    span: err.span,
+                    trace: Vec::new(),
+                    kind: err.kind,
+                };
+                return Seed::Done(report(0, 0, 0, outcome));
+            }
+        };
     if let Some(outcome) = assumptions(&compiled, &mut heap) {
         return Seed::Done(report(0, 0, 0, outcome));
     }
@@ -884,19 +885,25 @@ fn run(
         }
         _ => None,
     };
-    let mut compiled =
-        match compile(program, initial, &fns, &mut heap, backend, arms.is_some(), gates) {
-            Ok(compiled) => compiled,
-            Err(err) => {
-                let outcome = Outcome::Error {
-                    message: err.message,
-                    span: err.span,
-                    trace: Vec::new(),
-                    kind: err.kind,
-                };
-                return (report(0, 0, 0, outcome), false, None);
-            }
-        };
+    let mut compiled = match compile(
+        program,
+        initial,
+        &fns,
+        &mut heap,
+        backend,
+        CompileOptions { arms: arms.is_some(), gates, ops: false },
+    ) {
+        Ok(compiled) => compiled,
+        Err(err) => {
+            let outcome = Outcome::Error {
+                message: err.message,
+                span: err.span,
+                trace: Vec::new(),
+                kind: err.kind,
+            };
+            return (report(0, 0, 0, outcome), false, None);
+        }
+    };
     if let Some(outcome) = assumptions(&compiled, &mut heap) {
         return (report(0, 0, 0, outcome), false, None);
     }
