@@ -720,6 +720,14 @@ theorem total_at {ρ : Type} (L : Lens ρ σ) {h : Handler E σ ε} (ht : Total 
   let ⟨o, ho⟩ := ht β c (L.get s)
   ⟨_, (Act.run_zoom L (h β c) s _).2 ⟨o, ho, rfl⟩⟩
 
+/-- `Total` is closed under the sum of signatures: two total drivers make one. -/
+theorem total_sum {F : Type → Type} {h : Handler E σ ε} {k : Handler F σ ε}
+    (ht : Total h) (kt : Total k) : Total (Handler.sum h k) := by
+  intro β c s
+  cases c with
+  | inl c => exact ht β c s
+  | inr c => exact kt β c s
+
 variable {σ₁ σ₂ : Type}
 
 /-- **Commit, for a driver (blame).** A driver whose operations always return (`Total`) runs a

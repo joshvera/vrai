@@ -340,4 +340,42 @@ theorem deliverLogS_driver (ob₁ : (Nat × List Nat) × List Nat → Nat) (ob�
   representation_independence (Handler.hsim_pair countFifo_hsim journal_hsim) ob₁ ob₂
     deliverLogS_wt h₁ h₂ hR hs
 
+/-! A total driver pair over both interfaces: `discipline` at two operations. -/
+
+theorem journal_total : Total journal := by
+  intro β c s
+  cases c with
+  | put n => exact ⟨.ok () (n :: s), by simp [journal, Act.modify, Act.run_det]⟩
+  | get => exact ⟨.ok (s.headD 0) s, by simp [journal, Act.run_get_bind, Act.run_pure]⟩
+
+theorem both_total : Total (both totalFifo journal) :=
+  total_sum (total_at _ totalFifo_total) (total_at _ journal_total)
+
+theorem journal_noLoop : ∀ β (c : Disk β), (journal β c).NoLoop := by
+  intro β c
+  cases c <;> simp [journal, Act.NoLoop, Act.modify, Act.get, Act.pure, Act.det]
+
+theorem both_noLoop : ∀ β (c : NetDisk β), (both totalFifo journal β c).NoLoop := by
+  intro β c
+  cases c with
+  | inl c => exact Act.noLoop_zoom _ _ (totalFifo_noLoop _ c)
+  | inr c => exact Act.noLoop_zoom _ _ (journal_noLoop _ c)
+
+/-- `discipline` at a two-operation term over two interfaces, with a total driver pair. -/
+theorem deliverLogS_discipline (ob₁ : List Nat × List Nat → Nat) (ob₂ : List Nat × Nat → Nat)
+    {δ : Var → Nat} {env₁ : Env Nat (List Nat × List Nat)} {env₂ : Env Nat (List Nat × Nat)}
+    {t₁ : List Nat × List Nat} {t₂ : List Nat × Nat} {s : St}
+    (h₁ : Rel [] 0 env₁ δ t₁) (h₂ : Rel [] 0 env₂ δ t₂)
+    (hR : t₁.1 = t₂.1 ∧ t₁.2.headD 0 = t₂.2) {tr : List (Event NetDisk)}
+    {w : St × (List Nat × List Nat)}
+    (hp : SPrefix (both totalFifo journal) ob₁ deliverLogS env₁ s tr w) :
+    ∃ tr' o, SVia (both totalFifo journal) ob₁ deliverLogS env₁ s tr w tr' o ∧
+      ∀ d t₁' s', o = .ok (d, t₁') s' →
+        Replay (both totalFifo journal) (tr ++ tr') t₁ t₁' ∧
+        ∃ t₂', SEval (both bag cell) ob₂ deliverLogS env₂ s (tr ++ tr') (.ok (d, t₂') s') ∧
+          (t₁'.1 = t₂'.1 ∧ t₁'.2.headD 0 = t₂'.2) :=
+  discipline (Handler.hsim_pair totalFifo_hsim journal_hsim) both_total ob₁ ob₂ deliverLogS_wt
+    deliverLogS_committed h₁ h₂ hR
+    (shalts_of_noLoop ob₁ both_noLoop deliverLogS_wt
+      ⟨fun _ => ⟨trivial, fun _ => trivial⟩, trivial⟩ s h₁) hp
 end Composed.Examples.NetSource

@@ -360,3 +360,5 @@ in the package fails the build through its warning.
 #print axioms Composed.Examples.NetSource.journal_hsim
 #print axioms Composed.Examples.NetSource.deliverLogS_wt
 #print axioms Composed.Examples.NetSource.deliverLogS_driver
+#print axioms Composed.Prog.total_sum
+#print axioms Composed.Examples.NetSource.deliverLogS_discipline
