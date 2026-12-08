@@ -1,7 +1,7 @@
 # User-defined effects for Spock, on Velvet's effect core
 
-- Status: Draft design note (rev 2, after an adversarial Fable review of rev 1, 2.5/5), with a
-  Lean prototype. Not proposed upstream.
+- Status: Draft design note (rev 3: rev 1 reviewed 2.5/5; the follow-up theorems reviewed 3/5
+  and revised), with a Lean prototype. Not proposed upstream.
 - Author: Josh Vera
 - Date: 2026-12-08
 - Builds on: [F0013](F0013-composed-semantics.md) (step layer `Act`), Spock RFD0001 (language
@@ -139,8 +139,9 @@ Rules, all existing except the first:
   `fn` bodies and quantifiers: none of them can perform an op.
 - Handler actions see only their own struct, so a handler cannot touch the rest of the model,
   and the model touches the handler only through its fields. That is the frame property, for
-  free from Spock's typing. (The Lean `Handler` acts on the whole state; a lens and frame lemma
-  are next steps.)
+  free from Spock's typing. In Lean, a handler over its own state runs through a lawful lens
+  (`Handler.at`, `run_zoom`, `zoom_frame`), and `within_at`/`covers_at` move contracts from the
+  handler's state to the model's.
 - Instances are fields: one network per node is `nets: Map<Node, Net>`.
 
 Invariants may read handler state (`self.net.flight`), because the model checker must and most
@@ -156,13 +157,21 @@ A specification several handlers satisfy needs no contract language: it is anoth
 `refines_specOf_iff` proves `Refines h₁ (specOf h₂) ↔ Within h₁ h₂`: every outcome of every
 operation under `h₁` is one under `h₂`. With the same handler struct, Spock checks that as
 successor inclusion op by op; with different structs it is a refinement mapping, which RFD0005
-checks. `Within` quantifies over all states; checking it only on reachable handler states needs
-an invariant-relative version (`RefinesOn I`) and its soundness theorem, which is not written.
+checks. `Within` quantifies over all states. The invariant-relative version is `WithinOn I`
+(`refinesOn_specOf_iff`), and the catch is what `I` must cover: the **call sites**, the
+mid-action states where operations run, reached under the specification handler (`CallsIn`),
+not just the reachable model states. A counterexample from the review: a handler that misbehaves
+only in a state an action writes and then immediately calls an op from passes a check on model
+states. With call sites covered, `runL_monoOn` and `steps_monoOn` carry it to logs. So Spock's
+check enumerates op calls at call sites during the search, which it visits anyway.
 
-What transfers is safety only (`stuck_refines`): a handler that never returns refines every
-specification. FIFO refines bag for invariants, but enabledness, deadlock freedom and liveness
-need their own obligation (an angelic `wpA` one: where the specification is enabled, so is the
-handler).
+What `Refines` transfers is safety only (`stuck_refines`): a handler that never returns refines
+every specification. The condition that transfers enabledness and deadlock freedom is coverage,
+`Covers h₁ h₂`: every good outcome of `h₂` is one of `h₁` (`runL_ok_covers`,
+`toTransition_covers`). Per-operation liveness is not enough, even with `Within`
+(`live_within_not_enough`: a biased coin is within a fair one and never stuck, but `flip; assume
+heads` is disabled under it). So "FIFO refines bag" keeps invariants, and FIFO's deadlocks are
+checked on the FIFO model itself.
 
 ## How the engine runs it
 
@@ -212,10 +221,15 @@ step (RFD0008's rule), so an action's ops are contiguous even when nodes interle
 implementation initiates on its own (a node that decides to `recv`) is an observed action, and
 steps the log cannot see go in `hidden`, as today.
 
-`run_handle` and `runL_mono` are the Lean side of this: the handled program's runs are the runs
-that perform some op list, and logs produced by a handler within the model's are explained by
-it. What is still missing for the validator: an angelic `Prog.wpA`, an enumerator over logs
-(`enumL` with `mem_enumL`), and `RunL` over `bind` and over a sequence of steps.
+The Lean side (`Effects.lean`, `EffectTheorems.lean`): `run_handle` says the handled program's
+runs are the runs that perform some op list; `stepL` and `checkSteps` are a validator for a
+multi-line log, one line per step, proved to accept exactly the logged behaviours
+(`mem_stepL`, `mem_checkSteps`) and to reject a log cut short by a failing operation;
+`countHeads_log` runs it by kernel evaluation. `runL_mono` and `steps_mono` say a handler within
+the model's produces only logs the model explains. Still open: lines carry no action label
+(`Steps` runs one program, the model's `next`; RFD0008 needs a family `acts : Label → Prog`),
+events carry no error results, and `checkSteps` enumerates then filters rather than replaying
+the log (a log-directed `replayL` is the production shape; `enumL` is the reference).
 
 ## Which effects
 
@@ -246,10 +260,11 @@ until `TypedTLA/Probability.lean` moves onto the step layer.
 
 ## Next steps
 
-1. Lean: `Prog.wpA` and its exactness for handler-defined specifications; `enumL`; `RunL` over
-   bind and step sequences; `RefinesOn I`; an enabledness obligation; handlers over `Act τ` with
-   a lens `zoom : Act τ → Act σ` and a frame lemma. Then merge `op` into loop-core's `Act` (with
-   `iter`).
+1. Lean (done in `EffectTheorems.lean`: angelic `wpA` exact for handler specs, log
+   enumeration and the multi-line validator, `runL_bind`, `RefinesOn` with call sites, `Covers`
+   for enabledness, lens and frame). Still: labelled lines (`acts : Label → Prog`), events with
+   error results, a log-directed `replayL` equal to `checkSteps`, a program-level frame rule,
+   then merge `op` into loop-core's `Act` (with `iter`).
 2. Velvet: relate `Prog.wp` to `FreerMonad.wp` through a semantic monad, pinned to Velvet's Lean
    version (the analogue of `NonDetT.wp_toFreer`).
 3. Front end: `interface` and model binding; audit the `Step::Bind` passes; rewrite the token
