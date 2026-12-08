@@ -30,6 +30,8 @@ use spock_syntax::{
     },
 };
 
+#[cfg(test)]
+mod cases;
 pub(crate) mod typed;
 mod visit;
 mod walk;
@@ -45,9 +47,23 @@ thread_local! {
     pub(crate) static SKIP_SYNTACTIC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Tests of the syntactic checks turn the typed ones off, to pin what each half decides.
+    pub(crate) static SKIP_TYPED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 fn skip_syntactic() -> bool {
     #[cfg(test)]
     return SKIP_SYNTACTIC.with(|s| s.get());
+    #[cfg(not(test))]
+    false
+}
+
+/// Whether the typed checks are off (tests only).
+pub(crate) fn skip_typed() -> bool {
+    #[cfg(test)]
+    return SKIP_TYPED.with(|s| s.get());
     #[cfg(not(test))]
     false
 }

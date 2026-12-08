@@ -223,7 +223,8 @@ impl Check<'_> {
     fn bind_args(&self, action: ActionId, args: &[Expr]) -> Result<(), Diagnostic> {
         let a = &self.p.actions[action.index()];
         if self.inner.contains(&action.index()) && a.op.is_none() {
-            return self.refuse(a.span, &format!("{} is a handler's action but no operation", a.name));
+            return self
+                .refuse(a.span, &format!("{} is a handler's action but no operation", a.name));
         }
         if a.params == 0
             && a.op.is_none()
@@ -301,7 +302,10 @@ impl Check<'_> {
             // Fairness may ask it; an action, or a function an action calls, may not.
             ExprKind::Enabled(_, args) => {
                 if args.first().is_some_and(|a| self.tainted(a.ty)) {
-                    return self.refuse(e.span, "this asks whether a step that holds a handler is enabled");
+                    return self.refuse(
+                        e.span,
+                        "this asks whether a step that holds a handler is enabled",
+                    );
                 }
                 self.children(e)
             }
@@ -501,12 +505,14 @@ impl Check<'_> {
                 let ExprKind::Local(k) = key.kind else {
                     return self.refuse(key.span, "a per-key instance is taken at a local's key");
                 };
-                let Some(u) = held.uses.iter_mut().find(|u| u.local == l && u.path == prefix && u.keyed)
+                let Some(u) =
+                    held.uses.iter_mut().find(|u| u.local == l && u.path == prefix && u.keyed)
                 else {
                     return self.refuse(e.span, "this is no per-key field the body holds");
                 };
                 if u.taken.is_some() || u.n > 0 {
-                    return self.refuse(e.span, "a second instance of a per-key field on this path");
+                    return self
+                        .refuse(e.span, "a second instance of a per-key field on this path");
                 }
                 u.taken = Some(k);
                 if let (Some(d), Some(i)) = (dest, &u.iface)
@@ -604,7 +610,8 @@ impl Check<'_> {
                 return self.refuse(span, "this handler was already used on this path");
             }
             if u.taken.is_some() {
-                return self.refuse(span, "an instance taken from this per-key field isn't put back");
+                return self
+                    .refuse(span, "an instance taken from this per-key field isn't put back");
             }
             if rest.is_empty() {
                 if let (Some(d), Some(i)) = (dest, &u.iface)
@@ -813,7 +820,8 @@ model m { type Net = Bag; init = State::init; next = State::step; }
     fn the_typed_checks_alone_decide_the_rev_2_7_cases() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/typed_cases");
         let mut wrong = Vec::new();
-        let mut entries: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
+        let mut entries: Vec<_> =
+            std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
         entries.sort();
         for path in entries {
             let name = path.file_stem().unwrap().to_str().unwrap().to_string();
