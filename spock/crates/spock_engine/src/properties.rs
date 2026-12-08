@@ -54,9 +54,6 @@ pub(crate) struct Lowered<'p> {
 pub(crate) struct CertPlan {
     /// The refinement's index in the model's `refinements`.
     pub refinement: usize,
-    /// `f`, `fn(self: State) -> S`, and `S`.
-    pub map: FnId,
-    pub high: Ty,
     /// The spec's fairness, read through `f`: `enabled` is `Q`, `taken` is `C` (F0014 §2).
     pub spec: Vec<Fair>,
     /// The model's own fairness: the helpful actions.
@@ -395,7 +392,7 @@ pub(crate) fn lower_for(program: &Program, cert: Option<usize>) -> Result<Lowere
             let helpers = program.model.fairness.iter();
             let helpers = helpers.map(|f| fair(&mut lowered, f, &mut live.fns)).collect();
             live.fns.push((r.map, 1, 0));
-            Some(CertPlan { refinement: k, map: r.map, high: r.state, spec, helpers })
+            Some(CertPlan { refinement: k, spec, helpers })
         }
         None => None,
     };

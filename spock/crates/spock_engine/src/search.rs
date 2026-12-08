@@ -1566,16 +1566,6 @@ impl<'a> Search<'a, '_> {
             ids.iter().map(|id| Value::Struct(program.state, self.values(*id).fields)).collect();
         let n = ids.len();
         let succ: Vec<Vec<u32>> = (0..n).map(|s| graph.successors(s as u32).to_vec()).collect();
-        let params = &shared.compiled.params;
-        let error = |e: Error| e.message;
-        let mut reps = Vec::with_capacity(n);
-        {
-            let param = params.get(&plan.map).expect("the mapping is compiled");
-            for w in &words {
-                let v = self.walk.value_with(&mut self.heap, param, &[], w, None).map_err(error)?;
-                reps.push(decode(program, shared.store, v, plan.high));
-            }
-        }
         let refinement = &model.refinements[plan.refinement];
         let mut spec = Vec::new();
         for (k, f) in plan.spec.iter().enumerate() {
@@ -1588,7 +1578,6 @@ impl<'a> Search<'a, '_> {
         crate::cert::build(crate::cert::Raw {
             refinement: plan.refinement,
             states,
-            reps,
             initial,
             succ,
             spec,

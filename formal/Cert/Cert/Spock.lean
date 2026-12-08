@@ -429,3 +429,82 @@ def World.ofProgram (pj : Lean.Json) (k : Nat) : Except String World := do
       m.view.isSome }
 
 end SpockCert
+
+/-! ### The same check, in chunks
+
+`certifyChunk w F k j` is the part of `certify` for the nodes `n` with `n % k = j` and the
+spec instances `i` with `i % k = j`, plus the initial states. `certifyChunk_all`: the `k`
+chunks all pass exactly when `certify` passes, so `k` processes (`spockcert --chunk j/k`)
+check one certificate, and `certify_sound` holds when every chunk passes. Lean's own tasks
+gave no speedup here: sharing the program across threads makes every reference count atomic. -/
+
+namespace SpockCert
+
+open SpockIR LeslieSim
+
+/-- What `total` asks at one node. -/
+def World.totalAt (w : World) (s : Val) : Bool :=
+  let c := w.c
+  let instOK (i : Inst) (x : Val) : Bool :=
+    match runAction c maxDepth i.action (x :: i.args) false with
+    | .error _ => false
+    | .ok ys =>
+      match i.changes with
+      | none => true
+      | some ch => (x :: ys).all fun y => okB (callFn c ch [y])
+  okB (c.successors s) && okB (callFn c w.map [s]) &&
+    okB (runAction c maxDepth w.next [w.f s] false) &&
+    w.spec.all (fun i => instOK i (w.f s)) && w.helpers.all (fun i => instOK i s)
+
+theorem total_eq (w : World) (F : File) : w.total F =
+    (okB w.c.initStates && okB (runAction w.c maxDepth w.init [] false) &&
+      (List.range F.st.size).all fun n => w.totalAt (F.st.getD n default)) := by
+  simp only [World.total, World.totalAt]
+  congr 1
+  apply Bool.eq_iff_iff.2
+  simp only [Array.all_eq_true, List.all_eq_true, List.mem_range]
+  constructor
+  · intro h n hn; simpa [Array.getD, hn] using h n hn
+  · intro h n hn; simpa [Array.getD, hn] using h n hn
+
+def certifyChunk (w : World) (F : File) (k j : Nat) : Bool :=
+  let o := w.oracle
+  let c := F.lcert w
+  !w.refused && okB w.c.initStates && okB (runAction w.c maxDepth w.init [] false) &&
+  (List.range F.st.size).all (fun n => decide (n % k ≠ j) || w.totalAt (F.st.getD n default)) &&
+  allIdx (o.checkInit c) o.inits 0 &&
+  (List.range c.size).all (fun n => decide (n % k ≠ j) || o.checkNode c n) &&
+  o.idx.all (fun i => decide (i.val % k ≠ j) ||
+    (o.graph c i).check o.sf (c.strong i) (c.lv i) c.depth)
+
+/-- `p` at every `n` exactly when, for every `j < k`, at every `n` with `n % k = j`. -/
+theorem all_chunks {α : Type} (l : List α) (key : α → Nat) (p : α → Bool) {k : Nat}
+    (hk : 0 < k) :
+    (∀ j, j < k → l.all (fun a => decide (key a % k ≠ j) || p a) = true) ↔ l.all p = true := by
+  simp only [List.all_eq_true, Bool.or_eq_true, decide_eq_true_eq]
+  constructor
+  · intro h a ha
+    rcases h (key a % k) (Nat.mod_lt _ hk) a ha with h1 | h1
+    · exact absurd rfl h1
+    · exact h1
+  · intro h j _ a ha
+    exact Or.inr (h a ha)
+
+theorem certifyChunk_all (w : World) (F : File) {k : Nat} (hk : 0 < k) :
+    (∀ j, j < k → certifyChunk w F k j = true) ↔ certify w F = true := by
+  have e1 := all_chunks (List.range F.st.size) id (fun n => w.totalAt (F.st.getD n default)) hk
+  have e2 := all_chunks (List.range (F.lcert w).size) id (w.oracle.checkNode (F.lcert w)) hk
+  have e3 := all_chunks w.oracle.idx (fun i => i.val)
+    (fun i => (w.oracle.graph (F.lcert w) i).check w.oracle.sf ((F.lcert w).strong i)
+      ((F.lcert w).lv i) (F.lcert w).depth) hk
+  simp only [id] at e1 e2
+  simp only [certifyChunk, certify, total_eq, LiveOracle.check, Bool.and_eq_true]
+  constructor
+  · intro h
+    obtain ⟨⟨⟨⟨⟨⟨hA, hI1⟩, hI2⟩, -⟩, hCI⟩, -⟩, -⟩ := h 0 hk
+    exact ⟨⟨hA, ⟨hI1, hI2⟩, e1.1 fun j hj => (h j hj).1.1.1.2⟩,
+      ⟨hCI, e2.1 fun j hj => (h j hj).1.2⟩, e3.1 fun j hj => (h j hj).2⟩
+  · rintro ⟨⟨hA, ⟨hI1, hI2⟩, hT⟩, ⟨hCI, hN⟩, hG⟩ j hj
+    exact ⟨⟨⟨⟨⟨⟨hA, hI1⟩, hI2⟩, e1.2 hT j hj⟩, hCI⟩, e2.2 hN j hj⟩, e3.2 hG j hj⟩
+
+end SpockCert

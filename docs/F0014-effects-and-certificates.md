@@ -1,13 +1,16 @@
 # F0014 - Effects, certificates and effect traces in Spock
 
-- Status: Draft, rev 2.6. All three parts are built; this text describes what is built, and
+- Status: Draft, rev 2.7. All three parts are built; this text describes what is built, and
   "Not yet" lists what isn't. Fork RFD; not proposed upstream.
 - Reviews (Fable, `research/effects-certs/` in the project files): rev 1 3/5; rev 2 3.5/5;
   rev 2.4 3.5/5 (§1 2.5, §2 4.5, §3 3.5). Rev 2.5 applies rev 2.4's changes 1 to 5: opacity
   and linearity close over every name of the state, §3's rules are enforced, §2 is one text,
   `certify_total`, CI negatives. Rev 2.5 re-review 4/5 (§1 3.5, §2 4.5, §3 4); rev 2.6
   applies its changes 1 to 4 (below, marked rev 2.6) and re-vendors the leslie-sim checker
-  with `segFair` required of strong pairs only.
+  with `segFair` required of strong pairs only. Rev 2.7 closes the three items rev 2.6 left
+  open: a typed opacity and linearity check on the IR that fails closed, an effect model's
+  certificate in CI, and scale (format version 3, chunked checking with
+  `certifyChunk_all`).
 - Author: Josh Vera
 - Date: 2026-12-08
 - Builds on: [F0013](F0013-composed-semantics.md) (Lean step layer), `docs/user-effects.md`
@@ -100,6 +103,18 @@ handler. A **carrier** is a struct with an interface field.
   left to the run-time check. Failures after it are results.
 - **Constructors.** `I::new` only in the action the model's `init` names.
 
+**Typed check (rev 2.7, `effects/typed.rs`).** The rules above are a walk over syntax, and a
+walk only refuses the forms it knows. Lowering then runs a second check on the IR, by type,
+that accepts only listed forms and refuses everything else. A *tainted* type is a handler or
+a carrier (or contains one). A tainted value may appear only as a local, a field of a
+non-handler base, a tuple component, a struct literal (not a handler) or update in a held
+position, argument 0 of a `Call` or `Enabled`, or the value of a `Let`; a `Step::Let` may only
+alias a bind local or its component. Every function an action reaches is checked, and one
+that takes or returns a handler is refused. Linearity is checked on the same IR: each held
+handler path (`(local, field path)`) is used exactly once at each `Yield`, where an update
+that rewrites the path counts as its use. With the syntactic walk switched off (a test-only
+flag), the typed check alone refuses all ten of Fable's rev 2.4 and 2.5 counterexamples.
+
 The commit rule's run-time half (rev 9, "each covering what the other cannot"): the engine
 counts the states an operation's continuation yields, per result the operation gives, and
 reports "A did I.op and then took no step" for a zero (`Inst::Emitted`, both backends). It
@@ -121,8 +136,9 @@ write coverage goals skip actions that do operations.
 Per-key instances (`Map<K, Net>`), interfaces in a used module, a built-in `Result`, a
 carrier nested in another struct, and functions that return a carrier.
 
-Tests: `spock_types/tests/effects.rs` (13, including each rev 2.4 counterexample),
-`spock_engine/tests/effects.rs` (9, both backends). Example:
+Tests: `spock_types/tests/effects.rs` (14, including each rev 2.4 counterexample),
+`spock_engine/tests/effects.rs` (10, both backends), and `typed.rs`'s unit tests, which run
+each counterexample with the syntactic walk off. Example:
 `spock/examples/effects/token_ring.spock`, one ring over `Bag`, `Fifo` and `Lossy`.
 
 ## 2. Certificates
@@ -168,20 +184,27 @@ them in CI).
 `World.ofProgram` is pure. A model with constraints, a symmetry or a view is refused
 (`refused`): its graph is a quotient or a subgraph of `successors`.
 
-### File format (version 2)
+### File format (version 3)
 
 ```json
 { "spec": "specs/ewd840.spock", "model": "ring_of_3",
   "program": <spock_ir::Program>,
   "certificate": {
-    "version": 2, "refinement": 0, "depth": 2,
-    "nodes": [ { "state": V, "rep": V } ],
+    "version": 3, "refinement": 0, "depth": 2,
+    "nodes": [ V ],
     "init": [ n ],
-    "edges": [ [ { "to": n, "seg": [V, V], "wit": [w_i] } ] ],
+    "edges": [ [ n ] ],
     "fairness": [ { "fairness": j, "binders": [V], "strong": false,
                     "q": [bool], "levels": [ [ [rank, helper-or-null] ] ] } ],
     "helpers": [ { "fairness": j, "binders": [V], "strong": false } ] } }
 ```
+
+Version 3 (rev 2.7) stores states and successor lists only. The checker derives the rest:
+`rep n` is the refinement mapping applied to node `n`'s state by the Lean evaluator, the
+segment of an edge `n -> t` is `[rep n, rep t]` (Spock's segments are two states, a step or a
+stutter), and witnesses are zero. Nothing derived is trusted from the file, so an emitter
+fault in `rep` can no longer pass; a wrong mapping shows up as a failed `check`. `spockcert`
+reads only version 3.
 
 `V` is a `spock_ir::Value` in serde form, decoded with sets and maps in canonical order, so
 `DecidableEq Val` is value equality. `q` is the instance's action enabled at the node's image.
@@ -208,7 +231,11 @@ reported.
   `spockir.yml`, not proved). `Eval` is `partial`, so the specs are defined by it.
 - The Spock front end (source to IR, RFD0005's lowering, handler substitution), the JSON
   decoders, and the reading of RFD0005's fairness as `A`, `Q`, `H`, `sf`.
-- `spockcert` aligns the file with the World and runs `certify` as compiled code; no Lean
+- `spockcert` aligns the file with the World and runs `certify` as compiled code, or one
+  chunk of it: `--chunk j/k` runs `certifyChunk w F k j`, and `certifyChunk_all` proves that
+  all `k` chunks pass exactly when `certify` does (CI runs the chunks as separate processes
+  and requires each to pass). Lean threads (`Task.spawn`) gave no speedup, because objects
+  shared across tasks use atomic reference counts; no Lean
   theorem about a given file is produced. A kernel-checked run needs a non-`partial` evaluator.
 - Binding: with `--ir IR.json`, the embedded program must equal an IR made from the source on
   its own (`spock check --ir-json`), and the pass is about that program. Without `--ir` the
@@ -219,11 +246,18 @@ reported.
 
 `ci/certs.sh` (`.github/workflows/certificates.yml`):
 
-- 17 corpus refinements pass with `--ir`, from 9 to 29,279 states. The largest with fairness,
-  `allocator_implementation` (17,701 states, 7 spec instances, 43 helpers), loads in 11 s and
-  checks in 20 s. `write_through_cache/live` (a strongly fair helper) and
+- 17 corpus refinements and one effect model pass with `--ir`, from 9 to 29,279 states. The
+  largest with fairness, `allocator_implementation` (17,701 states, 7 spec instances, 43
+  helpers): 13.6 MB (56 MB in version 2), loads in 2.6 s (7.4 s), checks in 20 s in one
+  process and in 7.9 s wall in four chunks on four cores. `barriers/six` (29,279 states):
+  8 MB (60 MB), 3.6 s to 2.5 s.
+- The effect model: `examples/effects/token_ring.spock`'s `live` (the lossy ring with a fair
+  `deliver`) refines `ring_spec::main`, an abstract ring with weakly fair `arrive`, through
+  `as_spec`. Handler state is ordinary state after substitution, so no checker change. `write_through_cache/live` (a strongly fair helper) and
   `scheduling_allocator/refinement` (strong spec fairness) pass.
-- 55 of 55 seeded wrong certificates fail on six models (`ci/cert_mutants.py`); the
+- Seeded wrong certificates fail on seven models, including the token ring's 11
+  (`ci/cert_mutants.py`); a mutant runs only if its base certificate passes, and mutants of
+  `rep` or `seg` no longer apply in version 3. The
   erroring-view mutant runs unbound, so it fails on `total`, not on the binding.
 - A liveness-failing refinement: `write_through_cache`'s `live` with its strong helper made
   weak. Spock refuses it and writes no certificate; `live`'s certificate with that program
@@ -235,11 +269,9 @@ reported.
 
 ### Not yet
 
-Scale: the file stores `rep`, `seg` and `wit`, which Spock's two-state segments make
-derivable (21 MB for 5,196 states); the check is single-threaded and evaluates each instance
-per node. The target is the corpus's largest refinement, `ewd998/four` (9.7 M states).
-Certificates for effect models work (handler state is ordinary state after
-substitution) but none is in CI yet.
+Scale past about 10^5 states: the check still evaluates each fairness instance per node,
+and a chunk loads the whole file. The target is the corpus's largest refinement,
+`ewd998/four` (9.7 M states); it needs per-chunk loading or a streamed node table.
 
 ## 3. Effect traces
 
@@ -280,10 +312,11 @@ Tests: `spock_engine/tests/effects.rs`, module `traces` (6).
 ## Plan
 
 1. (done) Effects, effect traces, `LCert` certificates with strong fairness, `certify_total`,
-   CI on 17 corpus models with negatives.
+   CI on 17 corpus models with negatives. Rev 2.7: typed check, effect certificate, v3 and
+   chunks.
 2. raft-rs case study. The handler boundary is raft-rs's `Storage` (the implementation is the
    handler), with the Raft logic driven through `RawNode` at the action boundary; per-node
    `Net` instances need per-key handlers. A certificate for an effect model.
-3. Scale: drop `rep`, `seg` and `wit` from the file, parallel checking, a measured target.
+3. Scale beyond 10^5 states (above); version 3 and chunks are done.
 4. `on`, per-key instances, `state` compared without interface fields, `ops` in `log`-action
    and multi-log modes.
