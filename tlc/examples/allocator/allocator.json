@@ -1,0 +1,33 @@
+{
+  "name": "SchedulingAllocator => SimpleAllocator (3 clients, 2 resources)",
+  "sources": [
+    "specifications/allocator"
+  ],
+  "concrete": "TLC_Scheduling",
+  "abstract": "TLC_Simple",
+  "helpers": [
+    {
+      "op": "Fair_Return",
+      "strong": false
+    },
+    {
+      "op": "Fair_Allocate",
+      "strong": false
+    },
+    {
+      "op": "Fair_Schedule",
+      "strong": false
+    }
+  ],
+  "spec": [
+    {
+      "op": "Fair_Return",
+      "strong": false
+    },
+    {
+      "op": "Fair_Allocate",
+      "strong": true
+    }
+  ],
+  "reference_cfg": "TLC_Scheduling_ref"
+}

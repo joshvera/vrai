@@ -1,0 +1,30 @@
+{
+  "name": "LiveWriteThroughCache => LiveInternalMemory, SF of RdMiss/DoWr weakened to WF (must fail) (2 processors, 1 address, 2 values, QLen 1)",
+  "sources": [
+    "specifications/SpecifyingSystems/Liveness"
+  ],
+  "concrete": "TLC_LiveWTC",
+  "abstract": "TLC_LiveIM",
+  "helpers": [
+    {
+      "op": "Fair_RspDoRd",
+      "strong": false
+    },
+    {
+      "op": "Fair_RdMissDoWr",
+      "strong": false
+    },
+    {
+      "op": "Fair_MemQ",
+      "strong": false
+    }
+  ],
+  "spec": [
+    {
+      "op": "Fair_DoRsp",
+      "strong": false
+    }
+  ],
+  "expect": "no certificate",
+  "reference_cfg": "TLC_LiveWTC_weak_ref"
+}

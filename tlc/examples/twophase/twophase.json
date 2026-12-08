@@ -1,0 +1,11 @@
+{
+  "name": "TwoPhase => TCommit (3 resource managers)",
+  "sources": [
+    "specifications/transaction_commit"
+  ],
+  "concrete": "TLC_TwoPhase",
+  "abstract": "TLC_TCommit",
+  "helpers": [],
+  "spec": [],
+  "reference_cfg": "TLC_TwoPhase_ref"
+}

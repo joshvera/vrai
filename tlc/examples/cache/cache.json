@@ -1,0 +1,29 @@
+{
+  "name": "LiveWriteThroughCache => LiveInternalMemory (2 processors, 1 address, 2 values, QLen 1)",
+  "sources": [
+    "specifications/SpecifyingSystems/Liveness"
+  ],
+  "concrete": "TLC_LiveWTC",
+  "abstract": "TLC_LiveIM",
+  "helpers": [
+    {
+      "op": "Fair_RspDoRd",
+      "strong": false
+    },
+    {
+      "op": "Fair_RdMissDoWr",
+      "strong": true
+    },
+    {
+      "op": "Fair_MemQ",
+      "strong": false
+    }
+  ],
+  "spec": [
+    {
+      "op": "Fair_DoRsp",
+      "strong": false
+    }
+  ],
+  "reference_cfg": "TLC_LiveWTC_ref"
+}

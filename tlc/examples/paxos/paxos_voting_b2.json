@@ -1,0 +1,13 @@
+{
+  "name": "Paxos => Voting (3 acceptors, 2 values, ballots 0..2)",
+  "sources": [
+    "specifications/Paxos"
+  ],
+  "concrete": "TLC_Paxos",
+  "abstract": "TLC_Voting",
+  "helpers": [],
+  "spec": [],
+  "reference_cfg": "TLC_Paxos_b2_ref",
+  "concrete_cfg": "TLC_Paxos_b2",
+  "abstract_cfg": "TLC_Voting_b2"
+}

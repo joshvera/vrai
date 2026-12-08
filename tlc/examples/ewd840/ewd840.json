@@ -1,0 +1,21 @@
+{
+  "name": "EWD840 => SyncTerminationDetection (N = 3)",
+  "sources": [
+    "specifications/ewd840"
+  ],
+  "concrete": "TLC_EWD840",
+  "abstract": "TLC_SyncTD",
+  "helpers": [
+    {
+      "op": "Fair_System",
+      "strong": false
+    }
+  ],
+  "spec": [
+    {
+      "op": "Fair_Detect",
+      "strong": false
+    }
+  ],
+  "reference_cfg": "TLC_EWD840_ref"
+}

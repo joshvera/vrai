@@ -1,0 +1,11 @@
+{
+  "name": "Barriers => Barrier (N = 6)",
+  "sources": [
+    "specifications/barriers"
+  ],
+  "concrete": "TLC_Barriers",
+  "abstract": "TLC_Barrier",
+  "helpers": [],
+  "spec": [],
+  "reference_cfg": "TLC_Barriers_ref"
+}
