@@ -155,7 +155,7 @@ def tyHolds (p : Program) (hs : List TypeId) : Nat → List TypeId → TyId → 
 def Expr.kids : Expr → List Expr
   | .mk k _ =>
     let dom : Domain → List Expr
-      | .set e => [e]
+      | .set e | .seq e => [e]
       | .type _ => []
     match k with
     | .bool _ | .int _ | .atom .. | .const _ | .local_ _ | .bitvec _ => []
@@ -170,7 +170,7 @@ def Expr.kids : Expr → List Expr
     | .update b ups => b :: ups.flatMap fun (path, v) =>
         (path.filterMap fun | .index e => some e | _ => none) ++ [v]
     | .quant _ bs body | .sumOf bs body => bs.flatMap (dom ·.2) ++ [body]
-    | .setOf bs f body => bs.flatMap (dom ·.2) ++ f.toList ++ [body]
+    | .setOf bs f body | .seqOf bs f body => bs.flatMap (dom ·.2) ++ f.toList ++ [body]
     | .choose _ d body | .mapOf _ d body => dom d ++ [body]
 
 /-- Some subexpression of `e` satisfies `q`. -/
@@ -184,7 +184,7 @@ def Step.exprs : Step → List Expr
   | .stop => []
   | .let_ _ v _ => [v]
   | .oneOf _ d _ | .random _ d _ => match d with
-    | .set e => [e]
+    | .set e | .seq e => [e]
     | .type _ => []
   | .any _ => []
   | .ite c _ _ => [c]
@@ -305,7 +305,7 @@ def cleanE (cf : Nat) (sh : Shapes) : Nat → Expr → Option (List FnReq)
       | e :: es => do return (← cleanE cf sh n e) ++ (← all es)
     let dom : Domain → Option (List FnReq)
       | .type _ => some []
-      | .set e => cleanE cf sh n e
+      | .set e | .seq e => cleanE cf sh n e
     let fresh (ls : List LocalId) : Bool := ls.all fun l => sh.get l == .data
     match k with
     | .bool _ | .int _ | .atom .. | .const _ => some []
@@ -339,12 +339,12 @@ def cleanE (cf : Nat) (sh : Shapes) : Nat → Expr → Option (List FnReq)
         | .index e => some e
         | _ => none
       all (b :: idx ++ ups.map (·.2))
-    | .quant _ bs body | .setOf bs none body | .sumOf bs body =>
+    | .quant _ bs body | .setOf bs none body | .seqOf bs none body | .sumOf bs body =>
       if fresh (bs.map (·.1)) then do
         let ds ← bs.mapM fun (_, d) => dom d
         return ds.flatten ++ (← cleanE cf sh n body)
       else none
-    | .setOf bs (some f) body =>
+    | .setOf bs (some f) body | .seqOf bs (some f) body =>
       if fresh (bs.map (·.1)) then do
         let ds ← bs.mapM fun (_, d) => dom d
         return ds.flatten ++ (← all [f, body])
@@ -356,7 +356,7 @@ def cleanE (cf : Nat) (sh : Shapes) : Nat → Expr → Option (List FnReq)
 
 def cleanD (cf : Nat) (sh : Shapes) (n : Nat) : Domain → Option (List FnReq)
   | .type _ => some []
-  | .set e => cleanE cf sh n e
+  | .set e | .seq e => cleanE cf sh n e
 
 /-- Every function call that needs it has a clean body with its states: the requirements close
 (a fixed point over `(function, mask)` pairs). -/
