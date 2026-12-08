@@ -59,3 +59,13 @@ commit check and operation records were not yet cut (F0014 §1).
 ```console
 $ python3 bench/effects/rq2_mutants.py mutants.out --md rq2.md
 ```
+
+### Pinned verdicts
+
+`spock_types`' unit test `effects::cases` loads every program in `tests/typed_cases` (Fable's
+rev 2.7 set) and `tests/effect_cases` (cases for the gaps the first mutant run showed) three
+times: both halves on, the walk alone, the typed check alone (`SKIP_SYNTACTIC`,
+`SKIP_TYPED`), and compares the three results, `ok` or the refusal's first line, with
+`tests/effect_cases/VERDICTS` (`SPOCK_BLESS=1` rewrites it). Pinning both halves found two
+programs the design allows that the walk refuses (`ok_alias_bind`, `s_ok`), and that the walk's
+refutable-`let` rule is behind the language's own (a `let` binds only names or tuples).

@@ -986,7 +986,9 @@ impl<'p> Reader<'p> {
         if let Some(key) =
             object.keys().find(|k| !["op", "args", "res", "on"].contains(&k.as_str()))
         {
-            return Err(format!("{at}: an operation has `op`, `args`, `res` and `on`, not `{key}`"));
+            return Err(format!(
+                "{at}: an operation has `op`, `args`, `res` and `on`, not `{key}`"
+            ));
         }
         let Some(serde_json::Value::String(name)) = object.get("op") else {
             return Err(format!("{at}: `op` names the operation, as \"Net.send\""));

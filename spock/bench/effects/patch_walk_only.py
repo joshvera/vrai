@@ -1,8 +1,12 @@
 # Turn the typed check off: the syntactic checks alone (RQ2 split).
 import sys
-p = sys.argv[1] + '/crates/spock_types/src/lower.rs'; s = open(p).read()
-a = "    crate::effects::typed::check(&lowerer.program).map_err(one)?;\n"
-b = "    crate::effects::typed::linear(&lowerer.program, tags).map_err(one)?;\n"
-assert a in s and b in s
-s = s.replace(a, "").replace(b, "    drop(tags);\n")
+p = sys.argv[1] + '/crates/spock_types/src/effects/mod.rs'; s = open(p).read()
+a = """pub(crate) fn skip_typed() -> bool {
+    #[cfg(test)]
+    return SKIP_TYPED.with(|s| s.get());
+    #[cfg(not(test))]
+    false
+}"""
+assert a in s
+s = s.replace(a, "pub(crate) fn skip_typed() -> bool {\n    true\n}")
 open(p, 'w').write(s)
