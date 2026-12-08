@@ -47,7 +47,8 @@ measure `β → Nat` on the loop variable alone. So the relation is:
   without the divergence conjunct, the statement is false at `E = False`.
 
 `Act.eval` says nothing about these images: `pickOrFail` is a choice over a predicate, so
-`eval` returns `none` at every `pickCont`.
+`eval` returns `none` at every `pickCont`. `Finite.lean` gives the image `ofVelvetL`, with the
+same runs, that `eval` covers when every `pickCont` has a list of its witnesses.
 -/
 
 namespace Composed.Velvet

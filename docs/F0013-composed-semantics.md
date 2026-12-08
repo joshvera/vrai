@@ -157,15 +157,32 @@ Proved (`Act.lean`); none of the proof rules mentions fuel:
   no amount of fuel finds.
 
 Where `eval` applies. `wp_iff_eval` needs a list without `none`, and `eval_complete` needs
-`Listed`. A choice over a predicate fails both. The image of a Typed TLA action is `Listed`
-(`listed_ofAction`). The images of Velvet and Veil programs are not: `pickCont` becomes
-`pickOrFail p` or `pick (.pred p)`, where `eval` returns `none`. So translation validation
-through `eval` covers the Typed TLA image and programs written with list choices, and says
-nothing about the Velvet and Veil images.
+`Listed`. The image of a Typed TLA action is `Listed` (`listed_ofAction`). The images of
+Velvet and Veil programs are not: `pickCont` becomes `pickOrFail p` or `pick (.pred p)`, where
+`eval` returns `none`. `Finite.lean` closes this for picks with finitely many witnesses:
 
-Not proved: `Halts x s → ∃ n, none ∉ eval n x s` for `Listed` programs (König's lemma). It is
-the converse of `halts_of_eval` and nothing here needs it. In particular it is not proved that
-`eval` on a Typed TLA image returns a list without `none`.
+- `EvalFuel.lean`: `eval_stable` (once no search gives up, more fuel gives the same list) and
+  `halts_iff_eval`: for `Listed` programs, `Halts x s ↔ ∃ n, none ∉ eval n x s` (induction on
+  `Halts`; finite branching). Hence `run_iff_exists_eval`, `wp_iff_exists_eval`,
+  `wpA_iff_eval`, `toTransition_iff_eval`; `eval_noLoop`: a loop-free listed program never
+  gives up, at any fuel.
+- `Act.Equiv x y` (`Lawful.lean`: same `Run` and same `Halts` from every state) transfers every
+  reading and is a congruence for `bind` and `loop`; `Same.lean` adds `Equiv.step` and
+  `Equiv.pick` (same candidates, equivalent step); `same_pick_ofPred`: a decidable predicate
+  choice over an `Enum` type is the same program as the list choice of its witnesses.
+- `Finite.lean`: `Enum` (Unit, Bool, Fin, Option, products, sums, Empty, subtypes, functions);
+  a `Listing x` witness lists each `pickCont`'s witnesses; `ofVelvetL`/`ofVeilL` use list
+  choice and are `Equiv` to `ofVelvet`/`ofVeil`, and `Listed`. So `eval` characterises the
+  original images (`run_ofVelvet_iff_eval`, `wp_ofVelvet_iff_eval`, `run_ofVeil_iff_eval`,
+  `wpD_ofVeil_iff_eval`), and `Decidable` instances decide Veil's readings and loop-free
+  Velvet `wp` (examples by `decide`, including a pick over `Fin 2 → Bool`). Velvet with loops
+  is semi-decided: `wp False` implies a finished search (`wp_false_eval`), not conversely,
+  because Velvet's loop rule is incomplete at `E = False`.
+- A pick with infinitely many witnesses has no listing (`no_listing_pickThenCount`), and
+  `eval` gives up on its image at every fuel (`eval_pickThenCount`).
+
+Not proved: that `eval` on a Typed TLA image returns a list without `none` (it is `Listed`,
+so this holds with some fuel when the image halts).
 
 ### User effects
 

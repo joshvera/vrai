@@ -49,6 +49,8 @@ to `fail`.
 
 `Act.eval` says nothing about these images: `ofVeil` maps `pickCont` to a choice over a
 predicate, so `eval` returns `none` there, and `wp_iff_eval` and `eval_complete` do not apply.
+`Finite.lean` gives the image `ofVeilL`, with the same runs, that `eval` covers when every
+`pickCont` has a list of its witnesses.
 
 Two reading aids, which refute nothing Veil states:
 
