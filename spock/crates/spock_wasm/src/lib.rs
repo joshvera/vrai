@@ -1,0 +1,349 @@
+//! spock in wasm (RFD0011): [`check`] and [`trace`] for JavaScript, in Cloudflare Workers,
+//! Durable Objects and browsers. Each takes a spec's source and options as JSON, and gives the
+//! report `spock check --json` or `spock trace --json` gives, as JSON text, by the same code,
+//! and if asked, what `spock check` or `spock trace` prints for it, as the report's `text`.
+//! There is no file system, so a spec that uses another can't be checked yet.
+//!
+//! The engine runs the compiled code with the VM's loop here, on one worker. It has no clock
+//! here, so a report's time is the host's: what JavaScript's `performance.now()` measured
+//! around the engine's work ([`clock`]), which stands still while code runs in Workers.
+//!
+//! A call that stops without returning, at a trap or when V8 runs out of its own stack, leaves
+//! the instance's memory as it was in the middle of the call, and the instance can't be
+//! trusted with another: `js/spock.js` replaces it after one. Without it, a call into an
+//! instance that wasn't replaced is refused ([`Call`]), and so is one whose first allocation
+//! finds the last one unfinished ([`allocator`]). The call after either gets a new instance.
+
+mod allocator;
+mod clock;
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use serde::Deserialize;
+use spock_engine::{Options, Outcome, trace as engine_trace};
+use spock_report::{Sources, TraceFile, json, json::TraceCoverage};
+use spock_syntax::{Diagnostic, Span};
+use wasm_bindgen::prelude::*;
+
+/// The path a report gives a spec its options don't name.
+const SPEC: &str = "spec.spock";
+/// The path a report gives a trace its options don't name.
+const TRACE: &str = "trace.jsonl";
+
+/// How to check a spec: the options [`check`] takes, as a JSON object.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+pub struct CheckOptions {
+    /// The spec's path, as the report names it and its errors' locations do: `spec.spock`
+    /// unless given.
+    pub path: Option<String>,
+    /// The model to check, which a spec with one model needn't name.
+    pub model: Option<String>,
+    /// Stop with an error once this many distinct states are found, after the level that
+    /// finds them, as `--max-distinct` does.
+    pub max_distinct: Option<u64>,
+    /// Whether to add `text` to the report: what `spock check` prints for it, without color.
+    pub text: bool,
+}
+
+/// How to check a trace: the options [`trace`] takes, as a JSON object.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+pub struct TraceOptions {
+    /// The spec's path, as the report names it: `spec.spock` unless given.
+    pub path: Option<String>,
+    /// The trace's path, as the report names it: `trace.jsonl` unless given.
+    pub trace_path: Option<String>,
+    /// The model to check the trace against, which a spec with one model needn't name.
+    pub model: Option<String>,
+    /// Stop with an error when the run could be in more than this many states at one of the
+    /// trace's events, as `--max-states` does: 1,000,000 unless given.
+    pub max_states: Option<usize>,
+    /// Whether to add `text` to the report: what `spock trace` prints for it, without color.
+    pub text: bool,
+}
+
+/// Checks a model of `source`, a `.spock` file's text, and returns the report
+/// `spock check --json` prints. `options` is a JSON object of [`CheckOptions`], camel-cased:
+/// `{"model": "small", "maxDistinct": 100000, "text": true}`. Throws a `SpockError` if
+/// `options` isn't one, or either isn't a string.
+#[wasm_bindgen]
+pub fn check(
+    #[wasm_bindgen(unchecked_param_type = "string")] source: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "string")] options: JsValue,
+) -> Result<String, JsValue> {
+    let _call = Call::enter().ok_or_else(refused)?;
+    let source = string(&source, "the source")?;
+    let options = options_of(&string(&options, "the options")?).map_err(|m| spock_error(&m))?;
+    Ok(check_report(&source, &options))
+}
+
+/// Checks `trace`, a trace of a system's run as `spock trace` reads one (JSON lines, or a
+/// behavior as `--json` prints one), against a model of `source` (RFD0008), and returns the
+/// report `spock trace --json` prints. `options` is a JSON object of [`TraceOptions`],
+/// camel-cased. Throws a `SpockError` if `options` isn't one, or any of the three isn't a
+/// string.
+#[wasm_bindgen]
+pub fn trace(
+    #[wasm_bindgen(unchecked_param_type = "string")] source: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "string")] trace: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "string")] options: JsValue,
+) -> Result<String, JsValue> {
+    let _call = Call::enter().ok_or_else(refused)?;
+    let source = string(&source, "the source")?;
+    let trace = string(&trace, "the trace")?;
+    let options = options_of(&string(&options, "the options")?).map_err(|m| spock_error(&m))?;
+    Ok(trace_report(&source, &trace, &options))
+}
+
+/// The string `value` is, or a `SpockError` that says `what` must be one. The module takes
+/// its arguments as JavaScript values and copies them in itself, inside the call: wasm-bindgen's
+/// glue copies a string argument in before the call, and given anything else, a number or an
+/// object, it asks the allocator to grow a block it never allocated, and the call traps, as
+/// the audit found.
+fn string(value: &JsValue, what: &str) -> Result<String, JsValue> {
+    let not = || spock_error(&format!("{what} must be a string, not {}", kind(value)));
+    value.as_string().ok_or_else(not)
+}
+
+/// What `value` is, as JavaScript's `typeof` names it, for an error: "a number", "an object".
+fn kind(value: &JsValue) -> String {
+    if value.is_null() {
+        return "null".to_owned();
+    }
+    match value.js_typeof().as_string().as_deref() {
+        Some("undefined") => "undefined".to_owned(),
+        Some("object") => "an object".to_owned(),
+        Some(kind) => format!("a {kind}"),
+        None => "something else".to_owned(),
+    }
+}
+
+/// Whether a call into the module is under way: set as one starts and cleared as it returns,
+/// so a call that stopped without returning leaves it set. A trap, or V8 running out of its
+/// own stack, unwinds the module's frames without their epilogues: the stack pointer, the
+/// allocator and whatever else the call was changing stay as they were (RFD0011), and a later
+/// call could fail or answer wrong.
+static CALLING: AtomicBool = AtomicBool::new(false);
+
+/// A call into the module, from [`Call::enter`] until it returns.
+struct Call;
+
+impl Call {
+    /// The call, or none if the last one stopped without returning. The flag stays set then,
+    /// for every call until the instance is replaced: the request for a new one can be lost
+    /// where V8's stack runs out as it is made.
+    fn enter() -> Option<Call> {
+        if CALLING.swap(true, Ordering::Relaxed) {
+            // Not `then_some(Call)`, which makes the guard first and drops it here, clearing
+            // the flag (the audit's P2-AW).
+            None
+        } else {
+            Some(Call)
+        }
+    }
+}
+
+impl Drop for Call {
+    fn drop(&mut self) {
+        CALLING.store(false, Ordering::Relaxed);
+    }
+}
+
+/// The error for a call into an instance whose last call stopped without returning. The glue
+/// makes a fresh instance as it throws it, for the next call.
+fn refused() -> JsValue {
+    // Only where the call returns an error: the glue makes the new instance before it frees
+    // what the call returned, and would free memory of the old instance in the new one
+    // (wasm-bindgen 0.2.130).
+    wasm_bindgen::handler::schedule_reinit();
+    JsError::new(
+        "the last call into this instance of spock stopped without returning, at a trap or \
+         when JavaScript's stack ran out, so its memory can't be trusted: this call is \
+         refused, and the next one gets a new instance (RFD0011)",
+    )
+    .into()
+}
+
+/// The error the module throws for a call it refuses having run as it should, so its
+/// instance is as sound as before: for arguments it can't read. Its name is `SpockError`;
+/// `js/spock.js` keeps the instance after one, and replaces it after any other exception.
+fn spock_error(message: &str) -> JsValue {
+    let error = js::Error::new(message);
+    error.set_name("SpockError");
+    error.into()
+}
+
+mod js {
+    use wasm_bindgen::prelude::*;
+
+    #[wasm_bindgen]
+    extern "C" {
+        /// JavaScript's `Error`.
+        pub type Error;
+
+        #[wasm_bindgen(constructor)]
+        pub fn new(message: &str) -> Error;
+
+        #[wasm_bindgen(method, setter)]
+        pub fn set_name(this: &Error, name: &str);
+    }
+}
+
+/// The options in `json`, an object of camel-cased fields, or why they aren't.
+pub fn options_of<T: for<'de> Deserialize<'de>>(json: &str) -> Result<T, String> {
+    serde_json::from_str(json).map_err(|err| format!("the options: {err}"))
+}
+
+/// What [`check`] returns.
+pub fn check_report(source: &str, options: &CheckOptions) -> String {
+    let path = options.path.as_deref().unwrap_or(SPEC);
+    let model = options.model.as_deref();
+    let program = match spock_types::load_all(path, source, model) {
+        Ok(program) => program,
+        Err(diagnostics) => {
+            let (message, location) = first_error(path, source, &diagnostics);
+            let printed = options.text.then(|| diagnostics_text(&diagnostics, path, source));
+            return with_text(json::spec_error(path, model, message, location), printed);
+        }
+    };
+    let engine = Options {
+        workers: 1,
+        progress: false,
+        max_distinct: options.max_distinct,
+        expected_distinct: None,
+    };
+    let started = clock::Started::now();
+    let mut report = spock_engine::check(&program, &engine);
+    report.elapsed = started.elapsed_or(report.elapsed);
+    let sources =
+        Sources { spec: path, source, program: &program, files: &spock_report::Disk, color: false };
+    let location = match &report.outcome {
+        Outcome::Error { span: Some(span), .. } => span_location(&sources, *span),
+        _ => None,
+    };
+    let printed = options.text.then(|| spock_report::check(&sources, &report));
+    with_text(json::report(path, &program, &report, location), printed)
+}
+
+/// What [`trace`] returns.
+pub fn trace_report(source: &str, text: &str, options: &TraceOptions) -> String {
+    let path = options.path.as_deref().unwrap_or(SPEC);
+    let trace_path = options.trace_path.as_deref().unwrap_or(TRACE);
+    let model = options.model.as_deref();
+    let cannot = |message: &str, location: Option<json::Location>, printed: Option<String>| {
+        with_text(
+            json::trace_error(path, model, Some(trace_path), false, message, location),
+            printed,
+        )
+    };
+    let program = match spock_types::load_all(path, source, model) {
+        Ok(program) => program,
+        Err(diagnostics) => {
+            let (message, location) = first_error(path, source, &diagnostics);
+            let printed = options.text.then(|| diagnostics_text(&diagnostics, path, source));
+            return cannot(message, location, printed);
+        }
+    };
+    let trace = match spock_types::trace(&program, trace_path, text) {
+        Ok(trace) => trace,
+        Err(diagnostics) => {
+            let first = &diagnostics[0];
+            let location = Some(location(trace_path, text, first.span));
+            let printed = options.text.then(|| diagnostics_text(&diagnostics, trace_path, text));
+            return cannot(&first.message, location, printed);
+        }
+    };
+    let defaults = engine_trace::Options::default();
+    let engine =
+        engine_trace::Options { max_states: options.max_states.unwrap_or(defaults.max_states) };
+    let started = clock::Started::now();
+    let mut report = spock_engine::validate(&program, &trace, &engine);
+    report.elapsed = started.elapsed_or(report.elapsed);
+    let coverage = TraceCoverage::of(&program, &trace, report.outcome.behavior());
+    let sources =
+        Sources { spec: path, source, program: &program, files: &spock_report::Disk, color: false };
+    let file = TraceFile { path: trace_path, text, trace: &trace };
+    let location = match &report.outcome {
+        engine_trace::Outcome::Error { span: Some(span), .. } => span_location(&sources, *span),
+        engine_trace::Outcome::Error { span: None, at: Some(at), .. } => {
+            Some(location(trace_path, text, file.line_span(*at)))
+        }
+        _ => None,
+    };
+    let lines: Vec<u32> = trace.events.iter().map(|e| e.line).collect();
+    let unchecked = engine_trace::unchecked(&program);
+    let json = json::trace_report(
+        path,
+        &json::Checked::Trace { path: trace_path },
+        false,
+        &program,
+        &lines,
+        trace.mapped,
+        &report,
+        location,
+        Some(&coverage),
+        &[],
+        None,
+        &unchecked,
+    );
+    let text = || spock_report::trace(&sources, &file, &report, &unchecked);
+    with_text(json, options.text.then(text))
+}
+
+/// What `spock` prints for `diagnostics`, the errors of the file at `path`, without color.
+fn diagnostics_text(diagnostics: &[Diagnostic], path: &str, source: &str) -> String {
+    spock_report::diagnostics(diagnostics, path, source, false)
+}
+
+/// `report`, a JSON object, with `text`, if there is one, as its last field: what the
+/// `spock` command prints for the report.
+fn with_text(report: String, text: Option<String>) -> String {
+    let Some(text) = text else {
+        return report;
+    };
+    let fields = report.trim_end().strip_suffix('}').expect("a report is a JSON object");
+    let text = serde_json::to_string(&text).expect("a string is JSON");
+    format!("{fields},\"text\":{text}}}")
+}
+
+/// A report's error, from the first of `diagnostics`: its message, and where it is.
+fn first_error<'d>(
+    path: &str,
+    source: &str,
+    diagnostics: &'d [Diagnostic],
+) -> (&'d str, Option<json::Location>) {
+    let first = &diagnostics[0];
+    let location = match &first.file {
+        // In a file the spec uses, which there is no file system to read.
+        Some(file) if file != path => None,
+        _ => Some(location(path, source, first.span)),
+    };
+    (&first.message, location)
+}
+
+/// Where `span` is in the spec, for a report.
+fn span_location(sources: &Sources, span: spock_ir::Span) -> Option<json::Location> {
+    let (path, source) = sources.source(span)?;
+    Some(location(&path, &source, Span { lo: span.lo, hi: span.hi }))
+}
+
+fn location(path: &str, source: &str, span: Span) -> json::Location {
+    json::Location::at(path, source, span.lo)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_call_that_never_returned_turns_away_every_call_after_it() {
+        drop(Call::enter().expect("no call under way"));
+        let call = Call::enter().expect("the last call returned");
+        // As a trap leaves it: the call's frames are gone, and its guard never dropped.
+        std::mem::forget(call);
+        assert!(Call::enter().is_none(), "a call after one that never returned");
+        assert!(Call::enter().is_none(), "a call after one that was turned away");
+        CALLING.store(false, Ordering::Relaxed);
+    }
+}

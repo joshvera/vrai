@@ -1,0 +1,442 @@
+# F0014 - Effects, certificates and effect traces in Spock
+
+- Status: Draft, rev 2.10 (§4, the raft-rs case study). All three parts are built; this text describes what is built, and
+  "Not yet" lists what isn't. Fork RFD; not proposed upstream.
+- Reviews (Fable, `research/effects-certs/` in the project files): rev 1 3/5; rev 2 3.5/5;
+  rev 2.4 3.5/5 (§1 2.5, §2 4.5, §3 3.5). Rev 2.5 applies rev 2.4's changes 1 to 5: opacity
+  and linearity close over every name of the state, §3's rules are enforced, §2 is one text,
+  `certify_total`, CI negatives. Rev 2.5 re-review 4/5 (§1 3.5, §2 4.5, §3 4); rev 2.6
+  applies its changes 1 to 4 (below, marked rev 2.6) and re-vendors the leslie-sim checker
+  with `segFair` required of strong pairs only. Rev 2.7 closes the three items rev 2.6 left
+  open: a typed opacity and linearity check on the IR that fails closed, an effect model's
+  certificate in CI, and scale (format version 3, chunked checking with
+  `certifyChunk_all`). Rev 2.7 review 4.5/5 (§1 4.5, §2 4, §3 4.5); rev 2.8 applies its fixes 1 to 6 (typed check closed over actions, `enabled` and interfaces; mutants ported to v3).
+- Author: Josh Vera
+- Date: 2026-12-08
+- Builds on: [F0013](F0013-composed-semantics.md) (Lean step layer), `docs/user-effects.md`
+  rev 9/9.1 (branch `claude/project-thread-f65t4m`, 0208a03 and 362fdee; the effects design
+  this RFD implements), the leslie-sim Part 6 checker (`LCert`, `LiveOracle`), the Lean IR
+  evaluator (`formal/SpockIR`), Spock RFD0005 (refinement), RFD0006 (liveness), RFD0008
+  (trace validation).
+- Code: `spock/` (Spock at joshvera/spock `test-generation` ced3c59, plus the changes below),
+  `formal/Cert` (Lean 4.36, std only).
+
+## Summary
+
+1. **User-defined effects.** `interface` declarations, handler structs with ordinary actions,
+   and a per-model binding `type Net = Bag;`. Operations return `(Self, T)`; a failure is a
+   result. The front end checks opacity, linearity and the commit rule on the file as
+   written, then substitutes the model's handler. The engine checks the commit rule again at
+   run time.
+2. **Certificates.** For a model with `refines = [s via f]`, `spock check --certificate FILE`
+   writes the reachable graph, each node's image under `f`, a segment per edge, and per spec
+   fairness instance the condition `Q` per node and a lexicographic ranking of helpful
+   actions, with the model's IR. `spockcert` runs `certify`, whose meaning is
+   `certify_sound` and `certify_total` (kernel-checked, Lean's three axioms).
+3. **Effect traces.** A log line may list the operations its step did:
+   `ops: [{op, args, res}]`. `spock trace` matches them against the operations the model's
+   step does.
+
+The goal after this RFD is a raft-rs case study: a `Storage` effect, a driver at the effect
+boundary, a validated trace, and a Lean-checked certificate.
+
+## 1. Effects
+
+The surface, rules and Lean semantics are `docs/user-effects.md` rev 9/9.1; this section says
+how Spock implements them.
+
+### Syntax
+
+```rust
+interface Net {
+    action new() -> Net;
+    action send(self, to: Node, m: Msg) -> (Net, Sent);
+    action recv(self) -> (Net, (Node, Msg));
+}
+struct Bag { flight: Set<(Node, Msg)> }
+impl Bag { action new() -> Bag { .. } action send(self, ..) -> (Bag, Sent) { .. } .. }
+struct State { has: Map<Node, Bool>, net: Net }
+model bag { type Net = Bag; .. }
+```
+
+- `interface I { action op(self, ..) -> R; .. }` is an item. `R` is `I` or `(I, T)`. The
+  constructor has no `self`: `action new(..) -> I;`.
+- `type I = H;` in a model binds `I`. The front end checks that `H` is a struct with an
+  action per operation whose signature is the operation's with `I` read as `H`, then lowers
+  the file with `I` replaced by `H`. A model that leaves a used interface unbound is an error.
+- An action may return `(S, T)`, `S` its own struct; `let (net, r) = self.net.send(..)` takes
+  it apart. `next`, `init` and every action a model setting names still return the state.
+- Spock has no generic variants, so a result type is a variant the spec declares
+  (`type Sent = | Delivered | Lost;`), matched with `match`.
+
+### Checks (front end, `spock_types/src/effects/`)
+
+The checks run on the file before substitution, so they are about the interface, not a
+handler. A **carrier** is a struct with an interface field.
+
+- **The state has one name at a time.** A carrier's value is `self` of its own methods, or a
+  local bound to the state an action of it steps to (`let s2 = self.act(..)`, or
+  `let (s2, r) = ..`). After such a bind the handler is in `s2`: `self`'s interface field is
+  used up, `..self` is refused, and `self` is read for its other fields only. A carrier value
+  may only have a field read, a method called (an action only as a bind or as the step), or
+  be `..base` of the state the action yields. So `let s = self`, `f(self)`, `self == x`,
+  `match self` and a state built in a value's place are refused. An action of a carrier
+  called by path (`State::init()`, `Self::act(..)`) is refused anywhere (rev 2.6): it would
+  make a second state with its own handler; the model's `init` setting is the only way in.
+- **Types.** No field, parameter, constant, alias, variant payload, function result, local
+  annotation or binder domain names a carrier, except an action of the carrier that returns
+  it (or it and a value). An interface type is only a struct field's type, one field per
+  interface (§3). Nothing but the binding and the handler's own actions names a handler, so
+  a handler literal (`Bag { .. }`) or `Bag::new()` in the model is refused.
+- **Opacity.** An interface value (the current state's field, or a local an operation bound)
+  is only the receiver of an operation or the value put back into the state. The functions
+  actions call, every derived field of a carrier, and the functions derived fields call
+  (rev 2.6), are checked the same way. Invariants,
+  properties and refinement mappings are checked after substitution and may read handler
+  state: each is a property of one model.
+- **Linearity.** Along each path, the handler an operation returns is the receiver of the next
+  operation on that field, and the last one is put back into the state yielded or kept for
+  the next step; no handler is used twice or dropped, and an action bind or a tail call needs
+  every handler back in its field.
+- **Commit.** After the first operation on a path: no `require`, no refutable `let`, no
+  `one_of` or `any` over a set or a range that may be empty. An `any` over a named type is
+  left to the run-time check. Failures after it are results.
+- **Constructors.** `I::new` only in the action the model's `init` names.
+
+**Typed check (rev 2.7, `effects/typed.rs`).** The rules above are a walk over syntax, and a
+walk only refuses the forms it knows. Lowering then runs a second check on the IR, by type,
+that accepts only listed forms and refuses everything else. A *tainted* type is a handler or
+a carrier (or contains one). A tainted value may appear only as a local, a field of a
+non-handler base, a tuple component, a struct literal (not a handler) or update in a held
+position, argument 0 of a `Call`, or the value of a `Let`; a `Step::Let` may only alias a
+bind local or its component. `enabled(..)` of a value that holds a handler is refused (it
+reads handler state into a `Bool`); fairness, invariants and properties no action calls may
+still ask it. Every function an action reaches is checked; its result and its parameters
+after the first may not hold a handler. A handler's own actions are the operations, the
+actions whose receiver is a handler, and every action those bind; a model action may bind
+only an operation among them (so a handler action outside the interface, such as a `peek`
+or a `dup`, is refused at the call). Linearity is checked on the same IR: each held handler,
+a `(local, field path)` tagged with the interface of the carrier field it came from, is used
+exactly once on each path to a `Yield`. An update that rewrites a handler's field does not
+use the old handler, so that handler must have been used before; a handler may go only
+into a field of its own interface, which matters when two interfaces are bound to one
+handler type. With the syntactic walk switched off (a test-only flag), the typed check
+alone refuses Fable's rev 2.4 and 2.5 counterexamples and the 54 violating rev 2.7 cases
+(`spock_types/tests/typed_cases`), and accepts that set's 23 allowed programs. The commit
+rule stays the walk's and the engine's.
+
+The commit rule's run-time half (rev 9, "each covering what the other cannot"): the engine
+counts the states an operation's continuation yields, per result the operation gives, and
+reports "A did I.op and then took no step" for a zero (`Inst::Emitted`, both backends). It
+covers what the syntactic rule cannot see, such as a guarded action called after the
+operation. Its unit is the operation's result, not every later choice: after
+`let (n, r) = self.net.send(..)`, `any b: Bool { .. }` with one branch blocked is accepted,
+because the driver resolves the choice from the next log line. A continuation inside
+`enabled` stops at its first state, so the check fires only where `next` would fail too.
+The count is compiled only where it could fire: a continuation that yields to the search or
+to `enabled` and yields a state on every path (no `Stop`, no `one_of` or `random`, every arm
+and branch of an `if` or `match`, some branch of an `any`, binds only of actions that do the
+same) needs none. The operation record a trace line's `ops` is matched against
+(`Inst::OpPush`) is compiled only for `spock trace`. Both cut what an effect costs a search
+(paper A, RQ1; `spock/bench/effects/`).
+
+### IR
+
+`Action::op: Option<OpSite{interface, op, res}>` marks a handler's action as the operation it
+implements, so every `Step::Bind` of it is a call of that operation; `Step::Bind` and its
+consumers are unchanged. GPU and SMT checking refuse a program with operations; guard and
+write coverage goals skip actions that do operations.
+
+### Per-key instances (rev 2.9)
+
+A field `logs: Map<K, Log>` holds one instance of `Log` per key (`examples/effects/
+keyed_log.spock`; Lean: `EffectKeyed.lean`, one handler per key with a lens). The model
+makes every key's instance from one constructor call, `{ k -> h for k: K }` with
+`h = Log::new()`, which is "a fresh instance per key" when `new` is deterministic. An
+operation runs on one key's instance, `let h = self.logs[k].append(x)` with `k` a local, and
+the action puts the instance back at that key, `logs: self.logs.update(k, h)`. Both checks
+allow one key per path: two key locals may be equal at run time, so taking two instances
+could duplicate one. The typed check tracks a per-key field as one held value with the key
+it is taken at (a `LocalId`); the map may not be passed on, read or updated at another key
+while an instance is out, and the update must name the same local. Anything else that
+reads the map (`len`, `keys`, an index outside an operation's receiver) is refused. The
+engine records the key with each operation (`OpRec::key`) and a trace line may name it with
+`on` (§3).
+
+### Not yet
+
+Several keys on one path, interfaces in a used module, a built-in `Result`, a
+carrier nested in another struct, and functions that return a carrier.
+
+Tests: `spock_types/tests/effects.rs` (14, including each rev 2.4 counterexample),
+`spock_engine/tests/effects.rs` (13, both backends, 3 for per-key instances), and `typed.rs`'s unit tests, which run
+each counterexample with the syntactic walk off. Example:
+`spock/examples/effects/token_ring.spock`, one ring over `Bag`, `Fifo` and `Lossy`.
+
+## 2. Certificates
+
+### What a pass means
+
+`certify w F := !w.refused && w.total F && w.oracle.check (F.lcert w)`
+(`formal/Cert/Cert/Spock.lean`), where `w` is built from the IR alone and `F` is the file.
+
+- `certify_sound`: every behavior of the model (`Init ∧ □[Next]`) in which each of the model's
+  fairness conditions holds, weakly or strongly as the model says, maps by `f`, up to
+  stuttering, to a behavior of the refined spec in which each spec fairness instance is weakly
+  fair, and strongly fair where the spec says `strongly_fair`. Via
+  `LiveOracle.refines` (leslie-sim Part 6, copied as `Cert/{Live,NodeCert,LiveComplete}.lean`).
+- `certify_total`: every reachable state of the model is a node of the certificate
+  (`reach_node`), and at each one the evaluator returned a value for the state's successors,
+  `f`, the spec's successors at the image, and every spec instance's and helper's steps; and
+  for both initial sets. So the specs `certify_sound` is about are the evaluator's results,
+  never the empty list or `default` that an error reads as.
+- Evaluator errors are errors: a function or action called with the wrong number of
+  arguments is an error, not a write past the end of its locals (rev 2.6), so a `changes`
+  view of the wrong arity fails `total`. `certify_total` covers every call `total` checks
+  except the `changes` views.
+- `LGraph.check_iff`: a ranking exists exactly when no fair path of the graph violates the
+  instance, so the ranking rule is complete; a model the engine passes and Spock cannot rank
+  is a disagreement between the two, reported as an error.
+
+All three depend on `propext`, `Classical.choice` and `Quot.sound` only (`Cert.lean` prints
+them in CI).
+
+### The World (from the IR)
+
+| `LiveOracle` field | Spock |
+|---|---|
+| `concrete` | the model: `initStates`, and `successors s` without self-loops, by the Lean IR evaluator |
+| `abstract` | the refined spec's `init` and `next` actions, same evaluator |
+| `obs_c`, `obs_a` | `f` (the `via` function), the identity |
+| `ι`, `A i` | each spec fairness condition per binder combination; `<a_i>`: a step of the action that changes its view |
+| `enB i` | enabledness of `<a_i>` by full enumeration, not the evaluator's short-circuit |
+| `κ`, `H k`, `sf k` | the model's fairness instances as `<b_k>` steps; `sf` from `strongly_fair` |
+| `strong i` | the spec condition's `strongly_fair`, from the IR, never from the file |
+
+`World.ofProgram` is pure. A model with constraints, a symmetry or a view is refused
+(`refused`): its graph is a quotient or a subgraph of `successors`.
+
+### File format (version 3)
+
+```json
+{ "spec": "specs/ewd840.spock", "model": "ring_of_3",
+  "program": <spock_ir::Program>,
+  "certificate": {
+    "version": 3, "refinement": 0, "depth": 2,
+    "nodes": [ V ],
+    "init": [ n ],
+    "edges": [ [ n ] ],
+    "fairness": [ { "fairness": j, "binders": [V], "strong": false,
+                    "q": [bool], "levels": [ [ [rank, helper-or-null] ] ] } ],
+    "helpers": [ { "fairness": j, "binders": [V], "strong": false } ] } }
+```
+
+Version 3 (rev 2.7) stores states and successor lists only. The checker derives the rest:
+`rep n` is the refinement mapping applied to node `n`'s state by the Lean evaluator, the
+segment of an edge `n -> t` is `[rep n, rep t]` (Spock's segments are two states, a step or a
+stutter), and witnesses are zero. Nothing derived is trusted from the file, so an emitter
+fault in `rep` can no longer pass; a wrong mapping shows up as a failed `check`. `spockcert`
+reads only version 3.
+
+`V` is a `spock_ir::Value` in serde form, decoded with sets and maps in canonical order, so
+`DecidableEq Val` is value equality. `q` is the instance's action enabled at the node's image.
+`levels` are per node, outermost first; a null helper is a level for a component without `Q`,
+allowed only for a strong instance. The loader matches the file's instances and helpers to the
+World's by condition and binder values, and each successor the evaluator computes to the edge
+whose target equals it; `check` re-tests every match.
+
+### The ranking Spock emits
+
+Spock builds the ranking the completeness proof builds (`LGraph.lvD`). Per strongly connected
+component of the nodes still to rank, over edges that aren't `C` steps (edges whose segment
+shows an `A i` step): a helper enabled throughout and never taken inside gives a weak level;
+for a strong instance, a component without `Q` gets a `none` level; otherwise a strongly fair
+helper enabled somewhere and never taken inside gives a strong level, and the component is
+ranked again where the helper is disabled. Ranks are positions in a reverse topological order
+of the components (iterative Tarjan). A state with no `C` step reachable inside `Q` and no
+such helper is a fairness violation, which the engine's own liveness check has already
+reported.
+
+### What is trusted
+
+- The Lean IR evaluator renders Spock's semantics (`formal/SpockIR`; tested by the walk diff in
+  `spockir.yml`, not proved). `Eval` is `partial`, so the specs are defined by it.
+- The Spock front end (source to IR, RFD0005's lowering, handler substitution), the JSON
+  decoders, and the reading of RFD0005's fairness as `A`, `Q`, `H`, `sf`.
+- `spockcert` aligns the file with the World and runs `certify` as compiled code, or one
+  chunk of it: `--chunk j/k` runs `certifyChunk w F k j`, and `certifyChunk_all` proves that
+  all `k` chunks pass exactly when `certify` does (CI runs the chunks as separate processes
+  and requires each to pass). Lean threads (`Task.spawn`) gave no speedup, because objects
+  shared across tasks use atomic reference counts; no Lean
+  theorem about a given file is produced. A kernel-checked run needs a non-`partial` evaluator.
+- Binding: with `--ir IR.json`, the embedded program must equal an IR made from the source on
+  its own (`spock check --ir-json`), and the pass is about that program. Without `--ir` the
+  verdict says "unbound" and the exit code is non-zero. CI makes the IR with the same binary, so this catches an edited
+  file, not an emitter fault. The printed IR fingerprint is Lean's 64-bit `hash`, not a digest.
+
+### Results
+
+`ci/certs.sh` (`.github/workflows/certificates.yml`):
+
+- 17 corpus refinements and one effect model pass with `--ir`, from 9 to 29,279 states. The
+  largest with fairness, `allocator_implementation` (17,701 states, 7 spec instances, 43
+  helpers): 13.6 MB (56 MB in version 2), loads in 2.6 s (7.4 s), checks in 19 to 20 s in
+  one process and in 8 to 9.4 s wall in four chunks on four cores (each chunk loads the
+  whole file; CPU time goes up by about half). `barriers/six` (29,279 states):
+  8 MB (60 MB), 3.6 s to 2.5 s.
+- The effect model: `examples/effects/token_ring.spock`'s `live` (the lossy ring with a fair
+  `deliver`) refines `ring_spec::main`, an abstract ring with weakly fair `arrive`, through
+  `as_spec`. Handler state is ordinary state after substitution, so no checker change. `write_through_cache/live` (a strongly fair helper) and
+  `scheduling_allocator/refinement` (strong spec fairness) pass.
+- Seeded wrong certificates fail on seven models, 10 kinds each where they apply, the token
+  ring's 10 included (`ci/cert_mutants.py`); a mutant runs only if its base certificate
+  passes. Version 3 has no representative to mutate. The
+  erroring-view mutant runs unbound, so it fails on `total`, not on the binding.
+- A liveness-failing refinement: `write_through_cache`'s `live` with its strong helper made
+  weak. Spock refuses it and writes no certificate; `live`'s certificate with that program
+  embedded fails `spockcert`, and so does `live`'s certificate checked against that IR.
+- Nine refused corpus refinements are asserted with their reasons (`ci/certs_refused.txt`):
+  constraints (3), symmetry or a view (5), and `increment_racy`, which doesn't refine. Not
+  run in CI: `ewd998` (two models) and `paxos/three_ballots` take longer than a minute, and
+  `scheduling_allocator/three_clients`.
+
+### Not yet
+
+Scale past about 10^5 states: the check still evaluates each fairness instance per node,
+and a chunk loads the whole file. The target is the corpus's largest refinement,
+`ewd998/four` (9.7 M states); it needs per-chunk loading or a streamed node table.
+
+### Forward-backward certificates (Lean side only)
+
+`Cert` gives each node one abstract representative, chosen when the concrete step happens:
+a forward simulation with history. It is incomplete when the abstract spec makes a choice
+earlier than the concrete one (prophecy): `prophecy_no_forward`
+(`formal/Cert/Cert/Backward.lean`) shows no `FairObsSim` exists for a two-state example.
+
+- Format `BCert`: a graph whose nodes carry a concrete state and a nonempty *list* of
+  abstract images. Several nodes may carry the same state (history), a node may carry
+  several images (prophecy). Per edge `(n, k)` and image `a'` of the target, `back n k j`
+  is a segment `[a, …, a']` from an image `a` of `n`. Nodes and edges are addressed as in
+  `Cert`; a `Cert` is the case of one image per node.
+- Checker `SafeOracle.checkB` (`SafeOracle` is `CertOracle`'s non-fairness fields): an
+  initial node's images are all initial; each image agrees with its node's observation;
+  each successor's every image has its segment (`segCheck`). `checkBRange` splits it.
+- Meaning `SafeOracle.refinesB`: a pass gives, for every behavior `Init ∧ □[Next]`, an
+  abstract stuttering behavior with the same observations up to stuttering, related by the
+  certificate at the matched points. The graph is the intermediate spec: concrete state to
+  node is a forward `ObsSim`, node to image a backward `BackObsSim`, image-finite because
+  images are lists; `refines_fwd_bwd` composes them. Backward soundness is König's lemma
+  over the image lists (`back_koenig`, Sim.lean, now also the proof of leslie-sim's
+  `BackwardSim.soundness`).
+- Examples by `decide`: prophecy alone (`proph_check`), history and prophecy together
+  (`r_check`: the abstract spec's first undecided state differs from later ones, so
+  `none` needs two nodes), and three seeded wrong certificates rejected, among them the
+  one-node-per-state version of `r_check`.
+
+Completeness (`formal/Cert/Cert/Complete.lean`). `FinTraceIncl C A`: every finite concrete
+execution has an abstract chain with the same observations, one `VPath` per step.
+`fwd_bwd_complete`: it yields a forward `ObsSim` from `C` into `A` determinized along `C`'s
+histories (states: the observation and the set of abstract states a matching chain can
+be in) and a backward `BackObsSim` from there to `A`, image-finite when `A` has finitely
+many reachable states. `refines_iff_fin_trace`: for such `A`, refinement of TLA behaviors
+(observations up to stuttering) holds iff `FinTraceIncl` does. This follows Lynch and
+Vaandrager's (1995) forward-backward completeness, over observed states with stuttering,
+under a stronger finiteness hypothesis than their finite invisible nondeterminism.
+
+Not yet:
+- Spock emits no `BCert`. Its refinements are mappings, so forward certificates suffice;
+  a `BCert` matters once a refinement needs prophecy.
+- Completeness at the level of certificates: when `C` is finite too, pairs (concrete
+  state, set) are finitely many and could be a `BCert`'s nodes, but nothing generates them.
+- Fairness. Plausible route: ask every backward segment of a `C i` edge to contain an
+  `A i` step and `wf_reflect` of every image, then reuse `FairObsSim.refines` as
+  `BackObsSim.refines` does. Not done. Completeness cannot extend to liveness as stated,
+  since fair behaviors are not determined by their finite prefixes.
+
+## 3. Effect traces
+
+A log line is `{action, args, ops, state}` (RFD0008 plus `ops`).
+
+- **Format.** `"ops": [{"op": "Net.send", "args": [1, "Token"], "res": "Delivered"}]`. `op`
+  is `Interface.op`, or `op` alone when one interface has it; `args` are the arguments after
+  the handler; `res` is `T` of `-> (I, T)`. `args` and `res` may be left out or `null`. A line
+  without `ops` says nothing of them, as RFD0008 reads any field a line leaves out; `[]` says
+  the step did none.
+- **What is listed.** The operations the model's own actions do at the effect boundary: not a
+  constructor, and not an operation a handler's action does inside another. The first line is
+  matched on its `ops` like every other (`init`'s `I::new` is not listed).
+- **Engine.** At each non-tail bind of a listed operation the compiler adds `OpPush` (the
+  handler action, its argument registers, the bound result) at the start of the continuation
+  and `OpPop` at its end; every emitted state carries the records along its path
+  (`Emitted::ops`). A run truncates the stack where it began. Both backends.
+- **Gates (rev 2.6).** `spock trace` skips the binds whose sites name no step the line can
+  be (RFD0008's gates). A bind whose continuation yields into an outer bind's continuation
+  reaches sites compiled elsewhere, so it is never gated; before, an action that binds an
+  operation-doing action and then changes the state matched no line naming it.
+- **Matching.** Equal length, and per record the action, arguments and result component
+  match the line's patterns by word, as arguments do. A miss whose action and arguments match
+  reports `Why::Ops` with a few of the lists the spec's step does.
+- **Rules enforced.** `hidden` may not list an action that does an operation (the log would
+  not show it). One field per interface, so an operation names its instance; `on` is not
+  read.
+- **Ends of a log.** Lines end well by construction (failures are results). A driver's
+  `DriverError::NotEnabled` on a first operation writes no line; any other `DriverError`
+  ends the log (rev 9). That is the driver's and is unchanged here.
+
+An operation on a per-key instance may say its key, `{"op": "append", "on": 1, "args":
+[1]}`; a line without `on` says nothing of it, and `on` on an operation of a field with
+one instance is an error. Not yet: a line's `state` may still name an interface field
+(rev 9.1 says it should be compared on the other fields only); logs mapped by a `log` action
+(RFD0008 slice 2) and multi-log checks don't read `ops`.
+
+Tests: `spock_engine/tests/effects.rs`, module `traces` (6).
+
+## 4. Case study: raft-rs `Storage` (rev 2.10)
+
+Code: conformance-testbed branch `claude/project-thread-b12j1d` (5b9d494, 21f8d8c), off
+`claude/project-thread-5m59dz` 712f134; spock at this branch (b057ef9). raft-rs is the
+version the testbed's driver pins.
+
+- **Spec.** `specs/raftrs/raftrs.spock` declares `interface Storage { new; save(term, vote,
+  commit, log); load -> Saved }` with handler `Disk`, and `State.disk: Map<Node, Storage>`.
+  Every input action saves at the node it writes; `restart` loads and rebuilds the node from
+  what it loaded. A helper action would rename the step, so the save is inlined at each of
+  the 39 sites. All 24 models load; state counts are unchanged (the disk is a function of the
+  node fields it saves), and on `bounded` (6.75M states at the budget) and `wide_bounded`
+  (5.83M) the check time differs by +0.5% and -6.5%, one run each.
+- **Driver.** Each line's `ops` lists `load` (restart, read from `MemStorage` before the
+  input) and `save` (read from `MemStorage` after the input's Readys), with `on` the node.
+- **Clean.** 15 configurations x 35 walks x 200 steps, uniform: 525 walks, 105,000 operation
+  lines, 0 rejected. Weighted (`--weight deliver=12 --weight propose=3 --weight tick=3`):
+  519 walks, 103,800 lines, 0 rejected; 1 `wide_snap` walk ended in a driver error
+  (`MemStorage` refused a Ready's snapshot as out of date), not a verdict.
+- **Seeded faults.** 22 storage faults in the driver (`RAFTRS_FAULT`), 20 walks each:
+  uniform 7 caught, weighted 11, together 12 of 22. Uniform walks never elect a leader (logs
+  stay empty), so log and commit faults go unreached. Every catch is a state divergence or a
+  refused input on the line after the fault, never an `ops` mismatch alone; the 10 misses
+  (`append_drop_last`, `append_twice_stale`, `hs_old_commit`, `commit_*`, `compact_plus`,
+  `restart_truncate`, `restart_commit_zero`, `snapshot_then_old`) are not yet triaged into
+  unreached and masked by a later write in the same Ready loop.
+- **Certificate.** `raftrs_commit.spock` is the committed log's terms (a step commits one or
+  two entries). `cert3`: three nodes, restarts, terms <= 1 and logs <= 1 before a step, at
+  most two messages in flight, no pre-vote, reads, transfers or conf changes, guarded in the
+  step since certificates refuse constraints. spock checks `cert3` refines it: 770,206
+  states, 9 s (4,034,040 with pre-vote). `cert3_small` (logs empty before a step): 16,002
+  states, a 64 MB certificate, which `spockcert` passes in 24 s (load 13 s), or 17 s on 4
+  chunks; the 4 seeded mutants fail. That needs `SeqOf` in the Lean evaluator (4b99ba5, PR 7's
+  branch).
+- **Scale gap.** Emitting `cert3`'s certificate runs out of 15 GB: `certificate()` holds every
+  state as a decoded `Value`, and a raft-rs state is about 4 KB of JSON. Both sides need
+  streamed or per-chunk loading before a 10^6-state raft-rs certificate.
+
+## Plan
+
+1. (done) Effects, effect traces, `LCert` certificates with strong fairness, `certify_total`,
+   CI on 17 corpus models with negatives. Rev 2.7: typed check, effect certificate, v3 and
+   chunks.
+2. (§4: clean, faults, a 16K-state Lean-checked certificate) raft-rs case study. The handler boundary is raft-rs's `Storage` (the implementation is the
+   handler), with the Raft logic driven through `RawNode` at the action boundary; per-node
+   `Net` instances need per-key handlers. A certificate for an effect model.
+3. Scale beyond 10^5 states (above); version 3 and chunks are done.
+4. (per-key instances and `on` done in rev 2.9) `state` compared without interface fields, `ops` in `log`-action
+   and multi-log modes.

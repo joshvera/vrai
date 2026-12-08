@@ -1,0 +1,742 @@
+//! `spock trace` as people and CI run it (RFD0008): its text, its JSON report (RFD0003) and
+//! its exit codes, on RFD0008's counter and lossy channel, and on behaviors `spock check`
+//! printed, which read back as traces.
+
+use std::{path::Path, process::Command};
+
+use serde_json::Value;
+
+struct Run {
+    code: i32,
+    stdout: String,
+    stderr: String,
+}
+
+fn spock(dir: &Path, args: &[&str]) -> Run {
+    let output = Command::new(env!("CARGO_BIN_EXE_spock"))
+        .current_dir(dir)
+        .env("SPOCK_CACHE_DIR", dir.join("cache"))
+        .env("NO_COLOR", "1")
+        .args(args)
+        .output()
+        .expect("spock runs");
+    Run {
+        code: output.status.code().unwrap_or(-1),
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    }
+}
+
+fn json(dir: &Path, args: &[&str]) -> (i32, Value) {
+    let run = spock(dir, &[args, &["--json"]].concat());
+    let report =
+        serde_json::from_str(&run.stdout).unwrap_or_else(|e| panic!("{e}: {}", run.stdout));
+    (run.code, report)
+}
+
+/// RFD0008's counter, and its lossy channel, whose system doesn't log lost messages.
+const SPECS: &str = r#"
+type Proc;
+
+struct State {
+    x: Int,
+    done: Set<Proc>,
+}
+
+impl State {
+    action init() -> State {
+        State { x: 0, done: {} }
+    }
+
+    action incr(self, p: Proc) -> State {
+        require !(p in self.done);
+        Self { ..self, x: self.x + 1, done: self.done | {p} }
+    }
+
+    action next(self) -> State {
+        any p: Proc { self.incr(p) }
+    }
+}
+
+model two {
+    type Proc = {a, b};
+    init = State::init;
+    next = State::next;
+    deadlock = false;
+}
+"#;
+
+const CHANNEL: &str = r#"
+struct State {
+    inbox: Set<Int>,
+    got: Set<Int>,
+}
+
+impl State {
+    action init() -> State {
+        State { inbox: {}, got: {} }
+    }
+
+    action send(self, m: Int) -> State {
+        require !(m in self.inbox) && !(m in self.got);
+        Self { ..self, inbox: self.inbox | {m} }
+    }
+
+    action recv(self, m: Int) -> State {
+        require m in self.inbox;
+        Self { ..self, inbox: self.inbox - {m}, got: self.got | {m} }
+    }
+
+    action lose(self, m: Int) -> State {
+        require m in self.inbox;
+        Self { ..self, inbox: self.inbox - {m} }
+    }
+
+    action next(self) -> State {
+        any m in 0..3 { any { self.send(m), self.recv(m), self.lose(m) } }
+    }
+}
+
+model lossy {
+    init = State::init;
+    next = State::next;
+    deadlock = false;
+}
+
+model unlogged_losses {
+    init = State::init;
+    next = State::next;
+    deadlock = false;
+    hidden = [State::lose];
+}
+"#;
+
+/// A directory with the specs, and `files` in it.
+fn dir(files: &[(&str, &str)]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    std::fs::write(dir.path().join("counter.spock"), SPECS).unwrap();
+    std::fs::write(dir.path().join("channel.spock"), CHANNEL).unwrap();
+    for (name, text) in files {
+        std::fs::write(dir.path().join(name), text).unwrap();
+    }
+    dir
+}
+
+const LOST_UPDATE: &str = r#"{"state":{"x":0,"done":[]}}
+{"action":"incr","args":["a"],"state":{"x":1}}
+{"action":"incr","args":["b"],"state":{"x":1}}
+"#;
+
+#[test]
+fn a_run_the_spec_allows_matches() {
+    let good = r#"{"state":{"x":0,"done":[]}}
+{"action":"incr","args":["a"],"state":{"x":1}}
+{"action":"incr","args":["b"],"state":{"x":2}}
+"#;
+    let dir = dir(&[("run.jsonl", good)]);
+    let run = spock(dir.path(), &["trace", "counter.spock", "run.jsonl"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stdout.starts_with(
+            "two: ok, a behavior matches all 3 states of run.jsonl (at most 1 candidate state, "
+        ),
+        "{}",
+        run.stdout
+    );
+}
+
+#[test]
+fn a_run_no_behavior_explains_diverges_at_its_line() {
+    let dir = dir(&[("run.jsonl", LOST_UPDATE)]);
+    let run = spock(dir.path(), &["trace", "counter.spock", "run.jsonl"]);
+    assert_eq!(run.code, 14, "{}", run.stderr);
+    let expected = r#"error: no behavior of two matches line 3 of run.jsonl
+ --> run.jsonl:3:1
+  |
+3 | {"action":"incr","args":["b"],"state":{"x":1}}
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+the spec's State::incr(b) gives x = 2, and the line says x = 1
+a behavior that matches lines 1 to 2, 2 states:
+  1  State::init  // line 1
+       x = 0
+       done = {}
+  2  State::incr(a)  // line 2
+       x = 1
+       done = {a}
+two: a behavior matches 2 of 3 states of run.jsonl (at most 1 candidate state, "#;
+    assert!(run.stdout.starts_with(expected), "{}", run.stdout);
+
+    let (code, report) = json(dir.path(), &["trace", "counter.spock", "run.jsonl"]);
+    assert_eq!(code, 14);
+    assert_eq!(report["version"], 3);
+    assert_eq!(report["model"], "two");
+    assert_eq!(report["trace"], "run.jsonl");
+    assert_eq!((report["states"].as_u64(), report["matched"].as_u64()), (Some(3), Some(2)));
+    let outcome = &report["outcome"];
+    assert_eq!(outcome["kind"], "diverges");
+    assert_eq!(outcome["line"], 3);
+    let miss = &outcome["misses"][0];
+    assert_eq!(miss["from"]["state"], serde_json::json!({"x": 1, "done": ["a"]}));
+    assert_eq!(miss["why"]["kind"], "differs");
+    assert_eq!(miss["why"]["step"]["args"], serde_json::json!(["b"]));
+    assert_eq!(
+        miss["why"]["differences"],
+        serde_json::json!([{"path": "x", "seen": 1, "spec": 2}])
+    );
+    let lines: Vec<&Value> =
+        report["behavior"].as_array().unwrap().iter().map(|s| &s["line"]).collect();
+    assert_eq!(lines, [1, 2]);
+    // What the lines that match cover, though the run doesn't match.
+    let coverage = &report["coverage"];
+    assert_eq!(coverage["actions"], serde_json::json!(["State::incr"]));
+    assert_eq!(coverage["observed_fields"], serde_json::json!(["done", "x"]));
+    assert_eq!(coverage["stutters"], 0);
+    // The gates judge a match only: a prefix says nothing of what the rest covers.
+    let args = ["trace", "counter.spock", "run.jsonl", "--require-actions", "nope"];
+    let (code, report) = json(dir.path(), &args);
+    assert_eq!((code, &report["outcome"]["kind"]), (14, &Value::from("diverges")));
+}
+
+#[test]
+fn a_step_the_spec_takes_only_with_other_arguments_says_which() {
+    let trace = "{\"state\":{\"x\":0}}\n{\"action\":\"incr\",\"args\":[\"a\"]}\n\
+                 {\"action\":\"incr\",\"args\":[\"a\"]}\n";
+    let dir = dir(&[("run.jsonl", trace)]);
+    let run = spock(dir.path(), &["trace", "counter.spock", "run.jsonl"]);
+    assert_eq!(run.code, 14);
+    assert!(
+        run.stdout.contains("\nthe spec takes State::incr here only as State::incr(b)\n"),
+        "{}",
+        run.stdout
+    );
+    let (_, report) = json(dir.path(), &["trace", "counter.spock", "run.jsonl"]);
+    let why = &report["outcome"]["misses"][0]["why"];
+    assert_eq!(why, &serde_json::json!({"kind": "arguments", "arguments": [["b"]]}));
+}
+
+#[test]
+fn hidden_steps_come_between_the_lines_of_a_trace() {
+    let trace = "State::init\nState::send(1)\nState::send(2)\nState::recv(2)\n  inbox = {}\n";
+    let dir = dir(&[("run.trace", trace)]);
+    // Without hidden steps, message 1 is still in the inbox.
+    let run = spock(dir.path(), &["trace", "channel.spock", "run.trace", "--model", "lossy"]);
+    assert_eq!(run.code, 14);
+    assert!(
+        run.stdout.contains(
+            "\nthe spec's State::recv(2) gives inbox = {1}, and the line says inbox = {}\n"
+        ),
+        "{}",
+        run.stdout
+    );
+    let args = ["trace", "channel.spock", "run.trace", "--model", "unlogged_losses"];
+    let run = spock(dir.path(), &args);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    let (code, report) = json(dir.path(), &args);
+    assert_eq!(code, 0);
+    assert_eq!(report["outcome"]["kind"], "matches");
+    let steps: Vec<(Value, Value)> = report["behavior"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| (s["line"].clone(), s["action"].clone()))
+        .collect();
+    assert_eq!(
+        steps,
+        [
+            (1.into(), Value::Null),
+            (2.into(), "State::send".into()),
+            (Value::Null, "State::lose".into()),
+            (3.into(), "State::send".into()),
+            (4.into(), "State::recv".into()),
+        ]
+    );
+}
+
+#[test]
+fn a_bad_trace_is_an_error_in_it() {
+    let dir = dir(&[("run.trace", "State::init\nState::send(1)\n  got = {x}\n")]);
+    let args = ["trace", "channel.spock", "run.trace", "--model", "lossy"];
+    let run = spock(dir.path(), &args);
+    assert_eq!(run.code, 150);
+    assert_eq!(run.stdout, "");
+    let expected = "\
+error: expected a value of Int, found `x`
+ --> run.trace:3:10
+  |
+3 |   got = {x}
+  |          ^
+";
+    assert!(run.stderr.starts_with(expected), "{}", run.stderr);
+    let (code, report) = json(dir.path(), &args);
+    assert_eq!(code, 150);
+    assert_eq!(report["outcome"]["kind"], "error");
+    assert_eq!(
+        report["outcome"]["location"],
+        serde_json::json!({"file": "run.trace", "line": 3, "column": 10})
+    );
+    let run = spock(dir.path(), &["trace", "channel.spock", "missing.trace", "--model", "lossy"]);
+    assert_eq!(run.code, 150);
+    assert!(run.stderr.starts_with("missing.trace: "), "{}", run.stderr);
+}
+
+/// The lines of a behavior `spock check` printed, without the report around it.
+fn behavior(printed: &str) -> String {
+    let lines = printed.lines().skip_while(|l| !l.starts_with("a shortest behavior"));
+    let lines = lines.skip(1).take_while(|l| l.starts_with("  "));
+    lines.map(|l| format!("{l}\n")).collect()
+}
+
+#[test]
+fn a_behavior_spock_check_printed_reads_back_as_a_trace() {
+    let specs = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs");
+    let dir = dir(&[]);
+    for (spec, model) in [
+        ("lost_update.spock", "two_procs"),
+        ("die_hard.spock", "die_hard"),
+        ("hanoi.spock", "three_disks"),
+        ("missionaries_and_cannibals.spock", "three_each"),
+    ] {
+        let path = format!("{specs}/{spec}");
+        let checked = spock(dir.path(), &["check", &path, "--model", model, "--ignore-expect"]);
+        assert!([11, 12, 13].contains(&checked.code), "{spec}: {}", checked.stdout);
+        let printed = behavior(&checked.stdout);
+        assert!(!printed.is_empty(), "{spec}: {}", checked.stdout);
+        std::fs::write(dir.path().join("run.trace"), &printed).unwrap();
+        let run = spock(dir.path(), &["trace", &path, "run.trace", "--model", model]);
+        assert_eq!(run.code, checked.code, "{spec}: {}{}\n{printed}", run.stdout, run.stderr);
+
+        // And its JSON steps, each a line.
+        let (_, report) = json(dir.path(), &["check", &path, "--model", model]);
+        let steps: Vec<String> =
+            report["trace"].as_array().unwrap().iter().map(|step| format!("{step}\n")).collect();
+        std::fs::write(dir.path().join("run.jsonl"), steps.concat()).unwrap();
+        let run = spock(dir.path(), &["trace", &path, "run.jsonl", "--model", model]);
+        assert_eq!(run.code, checked.code, "{spec}: {}{}", run.stdout, run.stderr);
+    }
+}
+
+#[test]
+fn a_trace_that_violates_an_invariant_or_step_property_exits_12_or_13() {
+    let spec = r#"
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action step(self, d: Int) -> State { Self { ..self, x: self.x + d } }
+    action next(self) -> State { any d in {-1, 1} { self.step(d) } }
+    fn small(self) -> Bool { self.x < 2 }
+    fn non_decreasing(self, next: State) -> Bool { next.x >= self.x }
+}
+model m {
+    init = State::init;
+    next = State::next;
+    invariants = [State::small];
+    step_properties = [State::non_decreasing];
+}
+"#;
+    let inv_trace = "{\"state\":{\"x\":0}}\n{\"state\":{\"x\":1}}\n{\"state\":{\"x\":2}}\n";
+    let step_trace = "{\"state\":{\"x\":0}}\n{\"state\":{\"x\":-1}}\n";
+    let d = dir(&[("s.spock", spec), ("inv.jsonl", inv_trace), ("step.jsonl", step_trace)]);
+
+    let run = spock(d.path(), &["trace", "s.spock", "inv.jsonl"]);
+    assert_eq!(run.code, 12, "{}", run.stdout);
+    assert!(
+        run.stdout.contains("invariant State::small is violated at line 3 of inv.jsonl"),
+        "{}",
+        run.stdout
+    );
+    assert!(run.stdout.contains("a behavior to the violating state, 3 states:"), "{}", run.stdout);
+    assert!(run.stdout.contains("— Spock"), "{}", run.stdout);
+    let (code, report) = json(d.path(), &["trace", "s.spock", "inv.jsonl"]);
+    assert_eq!(code, 12);
+    assert_eq!(
+        report["outcome"],
+        serde_json::json!({
+            "kind": "invariant",
+            "name": "State::small",
+            "line": 3,
+            "outside_bounds": { "constraint": null, "state": null },
+        })
+    );
+
+    let run = spock(d.path(), &["trace", "s.spock", "step.jsonl"]);
+    assert_eq!(run.code, 13, "{}", run.stdout);
+    assert!(
+        run.stdout
+            .contains("step property State::non_decreasing is violated at line 2 of step.jsonl"),
+        "{}",
+        run.stdout
+    );
+    assert!(run.stdout.contains("— Spock"), "{}", run.stdout);
+    let (code, report) = json(d.path(), &["trace", "s.spock", "step.jsonl"]);
+    assert_eq!(code, 13);
+    assert_eq!(
+        report["outcome"],
+        serde_json::json!({
+            "kind": "step_property",
+            "name": "State::non_decreasing",
+            "line": 2,
+            "outside_bounds": { "constraint": null, "state": null },
+        })
+    );
+}
+
+#[test]
+fn trace_error_summary_reports_error_line_not_first_state() {
+    let d = dir(&[(
+        "bad_action.jsonl",
+        "{\"action\":\"State::init\",\"state\":{\"inbox\":[],\"got\":[]}}\n{\"action\":\"State::next\"}\n",
+    )]);
+    let run = spock(d.path(), &["trace", "channel.spock", "bad_action.jsonl", "--model", "lossy"]);
+    assert_eq!(run.code, 150, "stdout:\n{}\nstderr:\n{}", run.stdout, run.stderr);
+    assert!(!run.stdout.contains("no behavior matches the first of"), "stdout:\n{}", run.stdout);
+}
+
+#[test]
+fn trace_reads_from_stdin_with_dash() {
+    use std::io::Write as _;
+    use std::process::Stdio;
+
+    let d = dir(&[]);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_spock"))
+        .current_dir(d.path())
+        .env("NO_COLOR", "1")
+        .args(["trace", "channel.spock", "-", "--model", "lossy", "--json"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spock spawns");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(
+            b"{\"action\":\"State::init\",\"state\":{\"inbox\":[],\"got\":[]}}\n\
+              {\"action\":\"State::send\",\"args\":[1],\"state\":{\"inbox\":[1]}}\n",
+        )
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["outcome"]["kind"], "matches");
+    assert_eq!(v["trace"], "<stdin>");
+}
+
+#[test]
+fn trace_coverage_gates_and_json_report() {
+    let d = dir(&[
+        (
+            "partial.jsonl",
+            "{\"action\":\"State::init\",\"state\":{\"got\":[]}}\n\
+             {\"action\":\"State::send\",\"args\":[1],\"state\":{\"got\":[]}}\n\
+             {\"action\":\"State::recv\",\"args\":[1],\"state\":{\"got\":[1]}}\n",
+        ),
+        (
+            "stutter.jsonl",
+            "{\"action\":\"State::init\",\"state\":{\"inbox\":[],\"got\":[]}}\n\
+             {\"state\":{\"inbox\":[],\"got\":[]}}\n",
+        ),
+    ]);
+
+    // Plain JSON trace reports coverage summary while still exiting 0.
+    let (code, v) =
+        json(d.path(), &["trace", "channel.spock", "partial.jsonl", "--model", "lossy"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["outcome"]["kind"], "matches");
+    assert_eq!(v["coverage"]["missing_actions"], serde_json::json!(["State::lose"]));
+    assert_eq!(v["coverage"]["missing_fields"], serde_json::json!(["inbox"]));
+    assert_eq!(v["coverage"]["stutters"], 0);
+
+    // `--require-all-actions` fails with exit 16 when `State::lose` was never exercised.
+    let run = spock(
+        d.path(),
+        &["trace", "channel.spock", "partial.jsonl", "--model", "lossy", "--require-all-actions"],
+    );
+    assert_eq!(run.code, 16, "stdout:\n{}\nstderr:\n{}", run.stdout, run.stderr);
+    assert!(run.stdout.contains("trace gates failed"), "{}", run.stdout);
+    assert!(run.stdout.contains("State::lose"), "{}", run.stdout);
+
+    let (code, v) = json(
+        d.path(),
+        &["trace", "channel.spock", "partial.jsonl", "--model", "lossy", "--require-all-actions"],
+    );
+    assert_eq!(code, 16, "{v}");
+    assert_eq!(v["outcome"]["kind"], "gate_failed");
+
+    // `--require-actions send,recv` and `--require-fields got` pass cleanly.
+    let run = spock(
+        d.path(),
+        &[
+            "trace",
+            "channel.spock",
+            "partial.jsonl",
+            "--model",
+            "lossy",
+            "--require-actions",
+            "send,recv",
+            "--require-fields",
+            "got",
+        ],
+    );
+    assert_eq!(run.code, 0, "stdout:\n{}\nstderr:\n{}", run.stdout, run.stderr);
+
+    // `--require-all-fields` fails with exit 16 when `inbox` was never observed.
+    let run = spock(
+        d.path(),
+        &["trace", "channel.spock", "partial.jsonl", "--model", "lossy", "--require-all-fields"],
+    );
+    assert_eq!(run.code, 16, "stdout:\n{}\nstderr:\n{}", run.stdout, run.stderr);
+    assert!(run.stdout.contains("never observed inbox"), "{}", run.stdout);
+
+    // `--max-stutters` catches pure-stutter observations.
+    let run = spock(
+        d.path(),
+        &["trace", "channel.spock", "stutter.jsonl", "--model", "lossy", "--max-stutters", "0"],
+    );
+    assert_eq!(run.code, 16, "stdout:\n{}\nstderr:\n{}", run.stdout, run.stderr);
+    assert!(run.stdout.contains("stutters 1 exceeded --max-stutters 0"), "{}", run.stdout);
+
+    let run = spock(
+        d.path(),
+        &["trace", "channel.spock", "stutter.jsonl", "--model", "lossy", "--max-stutters", "1"],
+    );
+    assert_eq!(run.code, 0, "stdout:\n{}\nstderr:\n{}", run.stdout, run.stderr);
+}
+
+#[test]
+fn trace_coverage_uses_engine_step_actions_for_nontail_and_inline_next() {
+    let spec = r#"
+struct State { x: 0..=3, y: 0..=3 }
+impl State {
+    action init() -> State { State { x: 0, y: 0 } }
+    action incr(self) -> State { require self.x < 3; State { ..self, x: self.x + 1 } }
+    action bump(self) -> State { require self.y < 3; State { ..self, y: self.y + 1 } }
+    action mid(self) -> State { any { self.incr(), self.bump() } }
+    action direct(self) -> State { require self.x == 0; State { ..self, x: 3 } }
+    action next_inline(self) -> State { any { self.mid(), self.direct(), State { ..self, y: 0 } } }
+    action wrap(self) -> State {
+        let s = self.incr();
+        State { ..s, y: 1 }
+    }
+    action next_nontail(self) -> State { any { self.wrap(), State { ..self, y: 0 } } }
+}
+model inline { init = State::init; next = State::next_inline; deadlock = false; }
+model nontail { init = State::init; next = State::next_nontail; deadlock = false; }
+"#;
+    let d = dir(&[
+        ("p2z.spock", spec),
+        (
+            "nontail.jsonl",
+            "{\"action\":\"State::init\",\"state\":{\"x\":0,\"y\":0}}\n\
+             {\"action\":\"State::wrap\",\"state\":{\"x\":1,\"y\":1}}\n\
+             {\"action\":\"State::next_nontail\",\"state\":{\"x\":1,\"y\":0}}\n",
+        ),
+        (
+            "inline_partial.jsonl",
+            "{\"action\":\"State::init\",\"state\":{\"x\":0,\"y\":0}}\n\
+             {\"action\":\"State::incr\",\"state\":{\"x\":1,\"y\":0}}\n\
+             {\"action\":\"State::bump\",\"state\":{\"x\":1,\"y\":1}}\n",
+        ),
+    ]);
+
+    // `nontail`: step actions are `[State::wrap, State::next_nontail]`, NOT `State::incr`.
+    let (code, v) = json(
+        d.path(),
+        &["trace", "p2z.spock", "nontail.jsonl", "--model", "nontail", "--require-all-actions"],
+    );
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["outcome"]["kind"], "matches");
+    assert_eq!(
+        v["coverage"]["leaf_actions"],
+        serde_json::json!(["State::wrap", "State::next_nontail"])
+    );
+    assert_eq!(v["coverage"]["missing_actions"], serde_json::json!([]));
+
+    // `inline`: `State::next_inline` yields directly on one branch so it is a step action too.
+    let (code, v) = json(
+        d.path(),
+        &[
+            "trace",
+            "p2z.spock",
+            "inline_partial.jsonl",
+            "--model",
+            "inline",
+            "--require-all-actions",
+        ],
+    );
+    assert_eq!(code, 16, "{v}");
+    assert_eq!(v["outcome"]["kind"], "gate_failed");
+    assert_eq!(
+        v["coverage"]["leaf_actions"],
+        serde_json::json!(["State::incr", "State::bump", "State::direct", "State::next_inline"])
+    );
+    assert_eq!(
+        v["coverage"]["missing_actions"],
+        serde_json::json!(["State::direct", "State::next_inline"])
+    );
+}
+
+#[test]
+fn trace_coverage_tracks_nested_struct_fields_and_rejects_empty_struct() {
+    let spec = r#"
+struct P { a: 0..=3, b: 0..=3 }
+struct State { x: 0..=3, p: P }
+impl State {
+    action init() -> State { State { x: 0, p: P { a: 0, b: 0 } } }
+    action set(self, v: 0..=3) -> State { State { x: v, p: P { a: v, b: v } } }
+    action next(self) -> State { any v in 0..=3 { self.set(v) } }
+}
+model m { init = State::init; next = State::next; deadlock = false; }
+"#;
+    let d = dir(&[
+        ("p2ac.spock", spec),
+        ("empty_struct.jsonl", "{\"state\":{\"x\":0,\"p\":{}}}\n"),
+        (
+            "partial_struct.jsonl",
+            "{\"state\":{\"x\":0,\"p\":{\"a\":0}}}\n\
+             {\"action\":\"State::set\",\"args\":[2],\"state\":{\"x\":2,\"p\":{\"a\":2}}}\n",
+        ),
+        (
+            "full_struct.jsonl",
+            "{\"state\":{\"x\":0,\"p\":{\"a\":0}}}\n\
+             {\"action\":\"State::set\",\"args\":[2],\"state\":{\"x\":2,\"p\":{\"b\":2}}}\n",
+        ),
+    ]);
+
+    // Empty `{}` for non-empty struct `P` is rejected with exit 150.
+    let run =
+        spock(d.path(), &["trace", "p2ac.spock", "empty_struct.jsonl", "--require-all-fields"]);
+    assert_eq!(run.code, 150, "stdout:\n{}\nstderr:\n{}", run.stdout, run.stderr);
+    assert!(run.stderr.contains("empty object `{}` gives no fields of P"), "{}", run.stderr);
+
+    // Partial struct observing only `p.a` leaves `p.b` missing under `--require-all-fields`
+    // and fails `--require-fields p`.
+    let (code, v) =
+        json(d.path(), &["trace", "p2ac.spock", "partial_struct.jsonl", "--require-all-fields"]);
+    assert_eq!(code, 16, "{v}");
+    assert_eq!(v["outcome"]["kind"], "gate_failed");
+    assert_eq!(v["coverage"]["spec_fields"], serde_json::json!(["x", "p.a", "p.b"]));
+    assert_eq!(v["coverage"]["observed_fields"], serde_json::json!(["p.a", "x"]));
+    assert_eq!(v["coverage"]["missing_fields"], serde_json::json!(["p.b"]));
+
+    let run =
+        spock(d.path(), &["trace", "p2ac.spock", "partial_struct.jsonl", "--require-fields", "p"]);
+    assert_eq!(run.code, 16, "stdout:\n{}\nstderr:\n{}", run.stdout, run.stderr);
+
+    // Observing `p.a` on one line and `p.b` on another satisfies both `--require-all-fields`
+    // and `--require-fields p`.
+    let (code, v) = json(
+        d.path(),
+        &[
+            "trace",
+            "p2ac.spock",
+            "full_struct.jsonl",
+            "--require-all-fields",
+            "--require-fields",
+            "p",
+        ],
+    );
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["outcome"]["kind"], "matches");
+    assert_eq!(v["coverage"]["missing_fields"], serde_json::json!([]));
+}
+
+/// A store whose `add` and `remove` each step by calling `write`: a step `next` takes is named
+/// `write`, as TLC names it, and a driver calls `add`.
+const WRAPPED: &str = r#"
+type Key;
+
+struct State {
+    keys: Set<Key>,
+}
+
+impl State {
+    action init() -> State {
+        State { keys: {} }
+    }
+
+    action write(self, k: Key, present: Bool) -> State {
+        Self { keys: if present { self.keys | {k} } else { self.keys - {k} } }
+    }
+
+    action add(self, k: Key) -> State {
+        require !(k in self.keys);
+        self.write(k, true)
+    }
+
+    action remove(self, k: Key) -> State {
+        require k in self.keys;
+        self.write(k, false)
+    }
+
+    action next(self) -> State {
+        any k: Key { any { self.add(k), self.remove(k) } }
+    }
+}
+
+model m {
+    type Key = {a, b};
+    init = State::init;
+    next = State::next;
+    deadlock = false;
+}
+"#;
+
+#[test]
+fn a_line_may_name_a_step_by_an_action_that_reached_it_through_tail_calls() {
+    // The witness names the step write; a line may name it add, with add's arguments, as a
+    // driver that called add logs it, or write, with write's.
+    let lines = r#"{"state":{"keys":[]}}
+{"action":"State::add","args":["a"]}
+{"action":"State::write","args":["b",true]}
+{"action":"State::remove","args":["a"],"state":{"keys":["b"]}}
+"#;
+    let d = dir(&[("store.spock", WRAPPED), ("t.jsonl", lines)]);
+    let run = spock(d.path(), &["trace", "store.spock", "t.jsonl"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    // add's arguments are add's: a line that gives write's to add names no step.
+    let wrong = r#"{"state":{"keys":[]}}
+{"action":"State::add","args":["a",true]}
+"#;
+    std::fs::write(d.path().join("t.jsonl"), wrong).unwrap();
+    let run = spock(d.path(), &["trace", "store.spock", "t.jsonl"]);
+    assert_eq!(run.code, 150, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stderr.contains("State::add takes 1 argument after `self`, but the line gives 2"),
+        "{}",
+        run.stderr
+    );
+    // remove's guard is add's opposite: removing a key not there diverges.
+    let refused = r#"{"state":{"keys":[]}}
+{"action":"State::remove","args":["a"]}
+"#;
+    std::fs::write(d.path().join("t.jsonl"), refused).unwrap();
+    let run = spock(d.path(), &["trace", "store.spock", "t.jsonl"]);
+    assert_eq!(run.code, 14, "{}{}", run.stdout, run.stderr);
+}
+
+#[test]
+fn strict_judges_a_refusal_named_by_an_outer_action() {
+    // The harness's probe names add, which a driver calls, not write, which has no guard.
+    let d = dir(&[("store.spock", WRAPPED)]);
+    let check = |lines: &str| {
+        std::fs::write(d.path().join("t.jsonl"), lines).unwrap();
+        spock(d.path(), &["trace", "store.spock", "t.jsonl", "--strict"])
+    };
+    // add(a) after add(a): every state the run could be in refuses it.
+    let run = check(
+        r#"{"state":{"keys":[]}}
+{"action":"State::add","args":["a"]}
+{"refused":true,"action":"State::add","args":["a"]}
+"#,
+    );
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    // add(b) is enabled in every state: the refusal fails.
+    let run = check(
+        r#"{"state":{"keys":[]}}
+{"action":"State::add","args":["a"]}
+{"refused":true,"action":"State::add","args":["b"]}
+"#,
+    );
+    assert_eq!(run.code, 14, "{}{}", run.stdout, run.stderr);
+}

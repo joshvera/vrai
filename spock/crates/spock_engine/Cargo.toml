@@ -1,0 +1,59 @@
+[package]
+name = "spock_engine"
+description = "spock's model-checking engine: a multicore search of every state, in machine code made with Cranelift"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+# A fast hash for the symmetry's cache of renamed values, whose keys are words.
+rustc-hash = { workspace = true }
+# Reports serialize, so a cache can keep them (RFD0002).
+serde = { workspace = true }
+spock_ir = { workspace = true }
+
+# Machine code for the compiled bytecode, at run time (RFD0004, slice 5), where code may be made
+# at run time: not in wasm, where the VM's loop runs it (RFD0011).
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+cranelift-codegen = { workspace = true }
+cranelift-frontend = { workspace = true }
+cranelift-jit = { workspace = true }
+cranelift-module = { workspace = true }
+cranelift-native = { workspace = true }
+# The big stack a trace session's calls run on, made once and switched to for each event pushed,
+# where a thread for each push took 25 µs (P3). In wasm they run on the caller's stack.
+corosensei = { workspace = true }
+
+[dev-dependencies]
+# The tests check the ports in specs/, lowered by the front end.
+spock_types = { workspace = true }
+# Property tests of the pack codec.
+quickcheck = { workspace = true }
+# The multilog_stats bench prints JSON.
+serde_json = { workspace = true }
+
+# Ceilings: how fast the seen set and hand-compiled code are (RFD0004). The data is next to them.
+[[example]]
+name = "ceilings"
+path = "bench/ceilings.rs"
+
+[[example]]
+name = "lamport_native"
+path = "bench/lamport_native.rs"
+
+# How fast a trace is checked (RFD0008).
+[[example]]
+name = "trace_speed"
+path = "bench/trace_speed.rs"
+
+# How long a trace session takes to push an event (RFD0008, RFD0011). The data is next to it.
+[[example]]
+name = "session_push"
+path = "bench/session_push.rs"
+
+# How big a search of several logs is, and what a partial-order reduction could save (RFD0008).
+[[example]]
+name = "multilog_stats"
+path = "bench/multilog_stats.rs"

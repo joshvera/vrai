@@ -1,0 +1,150 @@
+// A linearizable memory, from Lamport's Specifying Systems: each processor sends a read or a
+// write over the memory interface, the memory performs it at once, and replies. A port of
+// tlaplus/Examples specifications/SpecifyingSystems/CachingMemory/InternalMemory.tla with
+// MCInternalMemory's model, whose Send and Reply put the processor and the value on the
+// interface, and of Liveness/LiveInternalMemory.tla with MCLiveInternalMemory's.
+// TypeInvariant is the declared types.
+
+type Proc;
+
+type Adr;
+
+type Val;
+
+type Request =
+    | Rd { adr: Adr }
+    | Wr { adr: Adr, val: Val };
+
+// What a processor's buffer holds: its request, the value it read, or nothing.
+type Buf =
+    | Req(Request)
+    | Value(Val)
+    | NoVal;
+
+type Ctl =
+    | Rdy
+    | Busy
+    | Done;
+
+struct State {
+    mem_int: (Proc, Buf),
+    mem: Map<Adr, Val>,
+    ctl: Map<Proc, Ctl>,
+    buf: Map<Proc, Buf>,
+}
+
+fn requests() -> Set<Request> {
+    { Rd { adr } for adr: Adr } | { Wr { adr, val } for adr: Adr, val: Val }
+}
+
+impl State {
+    // MCInitMemInt is the interface holding a processor and NoVal.
+    action init() -> State {
+        let mem = one_of(maps({ a for a: Adr }, { v for v: Val }));
+        let p = choose p: Proc { true };
+        State {
+            mem_int: (p, NoVal),
+            mem,
+            ctl: { p -> Rdy for p: Proc },
+            buf: { p -> NoVal for p: Proc },
+        }
+    }
+
+    action req(self, p: Proc) -> State {
+        require self.ctl[p] == Rdy;
+        any req in requests() {
+            Self {
+                ..self,
+                mem_int: (p, Req(req)),
+                buf: self.buf.update(p, Req(req)),
+                ctl: self.ctl.update(p, Busy),
+            }
+        }
+    }
+
+    // A busy processor's buffer holds its request.
+    action do(self, p: Proc) -> State {
+        require self.ctl[p] == Busy;
+        require let Req(req) = self.buf[p];
+        match req {
+            Wr { adr, val } => Self {
+                ..self,
+                mem: self.mem.update(adr, val),
+                buf: self.buf.update(p, NoVal),
+                ctl: self.ctl.update(p, Done),
+            },
+            Rd { adr } => Self {
+                ..self,
+                buf: self.buf.update(p, Value(self.mem[adr])),
+                ctl: self.ctl.update(p, Done),
+            },
+        }
+    }
+
+    action rsp(self, p: Proc) -> State {
+        require self.ctl[p] == Done;
+        Self { ..self, mem_int: (p, self.buf[p]), ctl: self.ctl.update(p, Rdy) }
+    }
+
+    action next(self) -> State {
+        any p: Proc {
+            any { self.req(p), self.do(p), self.rsp(p) }
+        }
+    }
+
+    action do_or_rsp(self, p: Proc) -> State {
+        any { self.do(p), self.rsp(p) }
+    }
+
+    fn liveness_property() -> Temporal {
+        all p: Proc { leads_to(|s: State| s.ctl[p] == Busy, |s: State| s.ctl[p] == Rdy) }
+    }
+
+    // Liveness: each processor's Do and Rsp are weakly fair, where LISpec's Liveness2 is the
+    // weak fairness of the two together.
+    fn liveness() -> Fairness {
+        [
+            all p: Proc { weakly_fair(|s: State| s.do(p)) },
+            all p: Proc { weakly_fair(|s: State| s.rsp(p)) },
+        ]
+    }
+}
+
+// ISpec, which write_through_cache.spock's two_procs refines.
+spec main {
+    init = State::init;
+    next = State::next;
+}
+
+// LiveInternalMemory's LISpec, with Liveness2 as its fairness, which write_through_cache.spock's
+// live refines.
+spec live {
+    init = State::init;
+    next = State::next;
+    fairness = [all p: Proc { weakly_fair(|s: State| s.do_or_rsp(p)) }];
+}
+
+// ISpec with Liveness as its fairness. write_through_cache.spock's live refines it too, to
+// check MCLiveWriteThroughCache's LM_Inner_Liveness, which is Liveness read through the
+// refinement mapping.
+spec live_each {
+    init = State::init;
+    next = State::next;
+    fairness = State::liveness;
+}
+
+model two_procs {
+    type Proc = {p1, p2};
+    type Adr = {a1, a2, a3};
+    type Val = {v1, v2};
+    spec = main;
+}
+
+// LiveInternalMemory's LISpec, with its properties LivenessProperty and Liveness.
+model live {
+    type Proc = {p1, p2};
+    type Adr = {a1, a2, a3};
+    type Val = {v1, v2};
+    spec = live;
+    properties = [State::liveness_property, State::liveness];
+}

@@ -1,0 +1,820 @@
+//! Type-only declarations for the JSON-lines form of `spock trace`.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+    process::ExitCode,
+};
+
+use spock_ir::{Action, ActionId, Program, Ty, Type, TypeDefKind, TypeId, positional};
+
+use std::fmt::Write as _;
+
+use crate::{SPEC_ERROR, load_with_root, source::Source};
+
+/// The names of the system's own steps (F0011): logged step actions of the system's.
+pub(crate) fn own(program: &Program) -> Vec<String> {
+    spock_report::json::roles(program)
+        .into_iter()
+        .filter(|(_, role)| role.own())
+        .map(|(name, _)| name)
+        .collect()
+}
+
+/// Clap's exit code for a misused flag.
+const USAGE: u8 = 2;
+
+#[derive(clap::Args)]
+pub struct TypesArgs {
+    /// The `.spock` file.
+    spec: String,
+    /// The model to describe, which a file with one model needn't name. Its hidden actions
+    /// are left out: a log never names them and a test can't make the system take them. To
+    /// drive a step, describe a model that doesn't hide it.
+    #[arg(long, value_name = "NAME")]
+    model: Option<String>,
+    /// The language to emit: TypeScript trace types, or Rust types with a `Driver` trait for
+    /// driving an implementation from the model's behaviors (RFD0008, slice 4).
+    #[arg(long, value_enum, default_value = "ts")]
+    lang: Lang,
+    /// With `--lang ts`, also emit an `Action` union, an async `Driver` interface, `dispatch`
+    /// and `Action.all()`, as `--lang rust` always does. The output is then a module with
+    /// code, not declarations only.
+    #[arg(long)]
+    driver: bool,
+    /// Also emit a `Lanes` trait (`--lang rust`) or interface (`--lang ts --driver`), with
+    /// `Stepped` and `dispatch_lanes`, for giving inputs from many lanes at once (F0004).
+    #[arg(long)]
+    lanes: bool,
+    /// Resolve every `use` from DIR instead of the entry's inferred source root.
+    #[arg(long, value_name = "DIR")]
+    root: Option<PathBuf>,
+}
+
+#[derive(clap::ValueEnum, Clone, Copy)]
+enum Lang {
+    Ts,
+    Rust,
+}
+
+pub fn run(args: TypesArgs) -> ExitCode {
+    if args.driver && matches!(args.lang, Lang::Rust) {
+        eprintln!("--driver is for --lang ts: --lang rust always emits the driver");
+        return ExitCode::from(USAGE);
+    }
+    if args.lanes && matches!(args.lang, Lang::Ts) && !args.driver {
+        eprintln!(
+            "--lanes with --lang ts needs --driver: the lanes use its Action and DriverError"
+        );
+        return ExitCode::from(USAGE);
+    }
+    let (_, program) = match load_with_root(&args.spec, args.model.as_deref(), args.root.as_deref())
+    {
+        Ok(loaded) => loaded,
+        Err(not) => {
+            eprint!("{}", not.text);
+            return ExitCode::from(SPEC_ERROR);
+        }
+    };
+    let generated = match args.lang {
+        Lang::Ts => generate(&program, args.driver, args.lanes),
+        Lang::Rust => crate::types_rust::generate(&program, args.lanes),
+    };
+    match generated {
+        Ok(source) => {
+            print!("{source}");
+            ExitCode::SUCCESS
+        }
+        Err(why) => {
+            eprintln!("{}: model {}: {why}", args.spec, program.model.name);
+            ExitCode::from(SPEC_ERROR)
+        }
+    }
+}
+
+/// Refuses a model no generated driver or trace type can serve: one with no `init` and
+/// `next`, or a random model, whose draws no driver chooses. A model's branching, past,
+/// liveness and probability properties don't matter here: `spock trace` lists them as
+/// unchecked and checks the rest.
+pub fn traceable(program: &Program) -> Result<(), String> {
+    let init = &program.actions[program.model.init.index()];
+    if init.name == "init (no states)" {
+        return Err("a trace needs a model with `init` and `next`".into());
+    }
+    if program.probability_model()? {
+        return Err("drivers and trace types don't support random models".into());
+    }
+    Ok(())
+}
+
+fn generate(program: &Program, driver: bool, lanes: bool) -> Result<String, String> {
+    traceable(program)?;
+    let init = &program.actions[program.model.init.index()];
+    let step_names = spock_engine::trace::step_actions(program);
+    let state_actions: Vec<_> = program
+        .actions
+        .iter()
+        .filter(|action| {
+            std::ptr::eq(*action, init)
+                || action.locals.first().is_some_and(|local| {
+                    local.name == "self" && program.ty(local.ty) == &Type::Def(program.state)
+                })
+        })
+        .collect();
+    let mut g = Generator {
+        program,
+        names: type_names(program),
+        uses_disjoint_tags: false,
+        pending: BTreeSet::new(),
+        emitted: BTreeSet::new(),
+        map_paths: driver,
+    };
+    let state = g.reference(program.state, Shape::Whole);
+    let observation = g.reference(program.state, Shape::Observed);
+    let mut out = Source::from(String::from(if driver {
+        "// Generated by `spock types --driver`. JSON trace declarations and a test driver.\n"
+    } else {
+        "// Generated by spock types. Type-only JSON trace declarations.\n"
+    }));
+    out.push_str(
+        "\
+         // Uses a subset of the trace reader's syntax: nested objects and pair arrays,\n\
+         // not flattened paths, map objects, or bare Some payloads.\n\
+         // Int and range values are numbers; only safe integers round-trip exactly in JS.\n\
+         // Fixed-width values are tagged decimal strings, not JS numbers or bigint values.\n\
+         // TypeScript cannot check integer bounds, decimal spelling, or model behavior.\n\n",
+    );
+    writeln!(out, "export type State = {state};\nexport type StateObservation = {observation};\n");
+    let mut steps = Vec::new();
+    let mut inputs = Vec::new();
+    out.push_str("export interface ActionArgs {\n");
+    for action in state_actions.iter().copied() {
+        let is_init = std::ptr::eq(action, init);
+        let id = program.actions.iter().position(|a| std::ptr::eq(action, a));
+        let input = id.is_some_and(|i| program.model.role(ActionId(i as u32)).input());
+        if !is_init && (!input || !step_names.contains(&action.name)) {
+            continue;
+        }
+        let args = g.arguments(action)?;
+        if !is_init {
+            inputs.push(action);
+        }
+        for label in labels(action, &state_actions) {
+            writeln!(out, "  readonly {label}: {args};");
+            if !is_init {
+                steps.push(label);
+            }
+        }
+    }
+    out.push_str("}\n\n");
+    writeln!(out, "export type InitAction = {};", labels(init, &state_actions).join(" | "));
+    writeln!(out, "export type StepAction = {};", union(&steps));
+    // Only a model with `inputs` has own steps (F0011); a driver for any other is unchanged.
+    let own: Vec<String> =
+        own(program).iter().map(|name| serde_json::to_string(name).expect("JSON")).collect();
+    if !own.is_empty() {
+        writeln!(
+            out,
+            "/** The system's own steps (F0011): no input gives one, a test waits for it. */\n\
+             export const OWN: readonly string[] = [{}];",
+            own.join(", ")
+        );
+    }
+    out.push_str(
+        "export type ActionName = InitAction | StepAction;\n\n\
+         type Unnamed = { readonly action?: null; readonly args?: readonly [] | null };\n\
+         type Named<A extends ActionName> = {\n\
+         \x20 readonly [K in A]: { readonly action: K; readonly args?: ActionArgs[K] | null };\n\
+         }[A];\n\
+         type NonEmptyObservation<T> = { [K in keyof T]-?: T & Required<Pick<T, K>> }[keyof T];\n\n\
+         type Observation = { readonly state?: StateObservation | null };\n\
+         export type InitEvent = Observation & (Unnamed | Named<InitAction>);\n\
+         export type StepEvent = Observation & (Unnamed | Named<StepAction>);\n\
+         /** A single JSON line. The first event must be an InitEvent. */\n\
+         export type TraceEvent = InitEvent | StepEvent;\n\n",
+    );
+    if driver {
+        g.driver(&mut out, &inputs, &state_actions, lanes)?;
+    }
+    while let Some((id, shape)) = g.pending.pop_first() {
+        if g.emitted.insert((id, shape)) {
+            g.definition(&mut out, id, shape)?;
+        }
+    }
+    if g.uses_disjoint_tags {
+        out.push_str("type NoOtherTag<Tags extends string, Tag extends Tags> = { readonly [K in Exclude<Tags, Tag>]?: never };\n");
+    }
+    Ok(out.into_string())
+}
+
+// Match the trace reader: an exact name takes precedence over a unique suffix.
+fn labels(action: &Action, actions: &[&Action]) -> Vec<String> {
+    let mut labels = vec![quote(&action.name)];
+    if let Some((_, short)) = action.name.rsplit_once("::")
+        && !actions.iter().any(|other| other.name == short)
+        && actions.iter().filter(|other| other.name.rsplit("::").next() == Some(short)).count() == 1
+    {
+        labels.push(quote(short));
+    }
+    labels
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Shape {
+    Whole,
+    Observed,
+}
+
+struct Generator<'p> {
+    program: &'p Program,
+    names: Vec<String>,
+    uses_disjoint_tags: bool,
+    pending: BTreeSet<(TypeId, Shape)>,
+    emitted: BTreeSet<(TypeId, Shape)>,
+    /// Let an observation of the state say one key of a map field with a path, `"pc[a]"`.
+    map_paths: bool,
+}
+
+impl Generator<'_> {
+    fn arguments(&mut self, action: &Action) -> Result<String, String> {
+        let skip = usize::from(action.locals.first().is_some_and(|l| l.name == "self"));
+        let items = action.locals[skip..action.params as usize]
+            .iter()
+            .map(|p| {
+                // Only positional argument slots accept null as a wildcard. For
+                // Option it means None, just as in a state field.
+                Ok(format!("{} | null", self.ty(p.ty, Shape::Observed)?))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        Ok(tuple(&items))
+    }
+
+    fn reference(&mut self, id: TypeId, shape: Shape) -> String {
+        if shape == Shape::Observed {
+            self.pending.insert((id, Shape::Whole));
+        }
+        self.pending.insert((id, shape));
+        self.name(id, shape)
+    }
+
+    fn name(&self, id: TypeId, shape: Shape) -> String {
+        let prefix = match shape {
+            Shape::Whole => "Spock",
+            Shape::Observed => "Observed",
+        };
+        format!("{prefix}_{}", self.names[id.index()])
+    }
+
+    fn ty(&mut self, ty: Ty, shape: Shape) -> Result<String, String> {
+        let program = self.program;
+        Ok(match program.ty(ty) {
+            Type::Bool => "boolean".into(),
+            Type::Int | Type::Nat | Type::Range { .. } => "number".into(),
+            Type::BitVec(ty) => format!(
+                "{{ readonly \"type\": {}; readonly \"value\": `${{bigint}}` }}",
+                quote(&ty.to_string())
+            ),
+            Type::Def(id) => match &program.def(*id).kind {
+                TypeDefKind::Struct(fields) if shape == Shape::Observed && !fields.is_empty() => {
+                    format!("NonEmptyObservation<{}>", self.reference(*id, Shape::Observed))
+                }
+                _ => self.reference(*id, Shape::Whole),
+            },
+            Type::Set(item) | Type::Seq(item) => {
+                format!("readonly ({})[]", self.ty(*item, Shape::Whole)?)
+            }
+            Type::Map(key, value) => format!(
+                "readonly (readonly [{}, {}])[]",
+                self.ty(*key, Shape::Whole)?,
+                self.ty(*value, Shape::Whole)?
+            ),
+            Type::Tuple(items) => {
+                tuple(&items.iter().map(|t| self.ty(*t, shape)).collect::<Result<Vec<_>, _>>()?)
+            }
+        })
+    }
+
+    fn definition(&mut self, out: &mut Source, id: TypeId, shape: Shape) -> Result<(), String> {
+        let program = self.program;
+        let def = program.def(id);
+        let name = self.name(id, shape);
+        match &def.kind {
+            TypeDefKind::Struct(fields) if !fields.is_empty() => {
+                writeln!(out, "export interface {name} {{");
+                for field in fields {
+                    let mark = if shape == Shape::Observed { "?" } else { "" };
+                    let ty = self.ty(field.ty, shape)?;
+                    writeln!(out, "  readonly {}{mark}: {ty};", quote(&field.name));
+                }
+                // A derived field (F0012) is never stored, so an observation may give it or not.
+                for field in program.derived.iter().flat_map(|d| d.of(id)) {
+                    let ty = self.ty(field.ty, Shape::Whole)?;
+                    writeln!(out, "  readonly {}?: {ty};", quote(&field.name));
+                }
+                if self.map_paths && shape == Shape::Observed && id == program.state {
+                    self.map_paths(out, fields)?;
+                }
+                out.push_str("}\n\n");
+            }
+            TypeDefKind::Struct(_) => {
+                writeln!(out, "export type {name} = Record<string, never>;\n")
+            }
+            TypeDefKind::Atoms(atoms) => {
+                let items: Vec<_> = atoms.iter().map(|a| quote(a)).collect();
+                writeln!(out, "export type {name} = {};\n", union(&items));
+            }
+            TypeDefKind::Variant(ctors) => {
+                // The helper only sees tag names, never the payload types; a
+                // recursive payload stays behind its ordinary object property.
+                let tags_name = format!("Tags${}", id.0);
+                let disjoint = ctors.len() > 1 && ctors.iter().any(|ctor| !ctor.fields.is_empty());
+                if disjoint {
+                    self.uses_disjoint_tags = true;
+                    let tags: Vec<_> = ctors.iter().map(|ctor| quote(&ctor.name)).collect();
+                    writeln!(out, "type {tags_name} = {};", union(&tags));
+                }
+                let option = def.name.starts_with("Option<")
+                    && ctors.len() == 2
+                    && ctors.iter().any(|c| c.name == "None")
+                    && ctors.iter().any(|c| c.name == "Some");
+                let mut arms = Vec::new();
+                if option {
+                    arms.push("null".into());
+                }
+                for ctor in ctors {
+                    let key = quote(&ctor.name);
+                    let fields = &ctor.fields;
+                    if fields.is_empty() {
+                        arms.push(key);
+                        continue;
+                    }
+                    let payload = if positional(fields) {
+                        let fields = fields
+                            .iter()
+                            .map(|f| self.ty(f.ty, Shape::Whole))
+                            .collect::<Result<Vec<_>, _>>()?;
+                        if let [one] = fields.as_slice() { one.clone() } else { tuple(&fields) }
+                    } else {
+                        let mut record = Source::from(String::from("{"));
+                        for field in fields {
+                            write!(
+                                record,
+                                " readonly {}: {};",
+                                quote(&field.name),
+                                self.ty(field.ty, Shape::Whole)?
+                            );
+                        }
+                        record.push_str(" }");
+                        record.into_string()
+                    };
+                    let arm = format!("{{ readonly {key}: {payload} }}");
+                    if disjoint {
+                        arms.push(format!("({arm} & NoOtherTag<{tags_name}, {key}>)"));
+                    } else {
+                        arms.push(arm);
+                    }
+                }
+                writeln!(out, "export type {name} = {};\n", union(&arms));
+            }
+            TypeDefKind::Abstract => {
+                return Err(format!("trace type {} has no concrete atoms", quote(&def.name)));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Generator<'_> {
+    /// Index signatures for a map field's keys said one at a time, as the trace reader takes
+    /// them: `"pc[a]"` for an atom key, `"log[2]"` for an integer one. Other keys are left to
+    /// the whole field.
+    fn map_paths(&mut self, out: &mut String, fields: &[spock_ir::Field]) -> Result<(), String> {
+        let program = self.program;
+        for field in fields {
+            let Type::Map(key, value) = program.ty(field.ty) else { continue };
+            let pattern = match program.ty(*key) {
+                Type::Int | Type::Range { .. } => "${number}",
+                Type::Def(id) if matches!(program.def(*id).kind, TypeDefKind::Atoms(_)) => {
+                    "${string}"
+                }
+                _ => continue,
+            };
+            let name = serde_json::to_string(&field.name).expect("a name is JSON");
+            let name = &name[1..name.len() - 1];
+            let value = self.ty(*value, Shape::Observed)?;
+            writeln!(out, "  readonly [key: `{name}[{pattern}]`]: {value};").unwrap();
+        }
+        Ok(())
+    }
+
+    /// The driver section of `--lang ts --driver`: what `--lang rust` emits, for a test that
+    /// drives an implementation from TypeScript (RFD0016, Drivers).
+    fn driver(
+        &mut self,
+        out: &mut String,
+        steps: &[&Action],
+        state_actions: &[&Action],
+        lanes: bool,
+    ) -> Result<(), String> {
+        let program = self.program;
+        struct Step {
+            name: String,
+            labels: Vec<String>,
+            method: String,
+            params: Vec<(String, String)>,
+            inputs: crate::inputs::Domains,
+        }
+        let consts = crate::inputs::constants(program);
+        let bound = crate::inputs::bound(program, consts.as_deref());
+        let mut methods: Vec<Step> = Vec::new();
+        for action in steps {
+            let skip = usize::from(action.locals.first().is_some_and(|l| l.name == "self"));
+            let locals = &action.locals[skip..action.params as usize];
+            let params = locals
+                .iter()
+                .map(|p| Ok((ts_ident(&p.name), self.ty(p.ty, Shape::Whole)?)))
+                .collect::<Result<Vec<_>, String>>()?;
+            distinct(
+                &format!("parameters of {}", action.name),
+                locals.iter().zip(&params).map(|(l, (p, _))| (l.name.as_str(), p.clone())),
+            )?;
+            let short = action.name.rsplit("::").next().unwrap_or(&action.name);
+            let unique =
+                steps.iter().filter(|a| a.name.rsplit("::").next() == Some(short)).count() == 1;
+            // `new()` in an interface is a construct signature, not a method: quote it.
+            let method = if !unique || !is_ts_ident(short) || short == "new" {
+                quote(&action.name)
+            } else if ["init", "observe", "close"].contains(&short) {
+                format!("{short}_action")
+            } else {
+                short.to_string()
+            };
+            let tys: Vec<Ty> = locals.iter().map(|l| l.ty).collect();
+            methods.push(Step {
+                name: action.name.clone(),
+                labels: labels(action, state_actions),
+                method,
+                params,
+                inputs: crate::inputs::domains(
+                    program,
+                    consts.as_deref(),
+                    &tys,
+                    bound.get(&action.name),
+                ),
+            });
+        }
+
+        distinct(
+            "driver methods",
+            methods.iter().map(|m| (m.name.as_str(), m.method.trim_matches('"').to_string())),
+        )?;
+        out.push_str(
+            "// Driver (`--driver`): what a test implements to drive the system under test from\n\
+             // the model's behaviors. Arguments are written as the trace writes them.\n\n\
+             /** A step of `next`, as a test drives it: the action and its arguments after `self`. */\n\
+             export type Action =\n",
+        );
+        if methods.is_empty() {
+            out.push_str("  never;\n\n");
+        }
+        for (i, m) in methods.iter().enumerate() {
+            let tys: Vec<String> = m.params.iter().map(|(_, t)| t.clone()).collect();
+            let end = if i + 1 == methods.len() { ";\n" } else { "\n" };
+            write!(
+                out,
+                "  | {{ readonly action: {}; readonly args: {} }}{end}",
+                quote(&m.name),
+                tuple(&tys)
+            )
+            .unwrap();
+            if i + 1 == methods.len() {
+                out.push('\n');
+            }
+        }
+
+        out.push_str(
+            "/** What a driver did with a step. */\n\
+             export type Applied =\n\
+             \x20 /** The system took the step, and its effects show in `observe()` now. */\n\
+             \x20 | { readonly kind: \"took\" }\n\
+             \x20 /** The system refused the step and changed nothing. The reason is for people only. */\n\
+             \x20 | { readonly kind: \"refused\"; readonly reason: string }\n\
+             \x20 /** The driver can't give this step to the system: the run is skipped and counted. */\n\
+             \x20 | { readonly kind: \"unsupported\"; readonly reason: string };\n\n\
+             export const Applied = {\n\
+             \x20 took: { kind: \"took\" } as Applied,\n\
+             \x20 refused: (reason: string): Applied => ({ kind: \"refused\", reason }),\n\
+             \x20 unsupported: (reason: string): Applied => ({ kind: \"unsupported\", reason }),\n\
+             } as const;\n\n\
+             /**\n * The driver itself failed: a bug in the test or its setup, never a verdict on the system.\n\
+             \x20* Any rejection of a driver's promise but `Unmodelled` aborts the run; this class names the\n\
+             \x20* usual one.\n */\n\
+             export class DriverError extends Error {\n\
+             \x20 override name = \"DriverError\";\n\
+             }\n\n\
+             /**\n * The system produced an output that the model's types exclude, so the driver can't observe\n\
+             \x20* it as model values: a message kind the model has no case for, an id outside its set. The\n\
+             \x20* run fails at the step that produced it, as a state outside its types fails `TypeOK`. Use\n\
+             \x20* it only for an output the model rules out; one it merely leaves out is a `DriverError`.\n */\n\
+             export class Unmodelled extends Error {\n\
+             \x20 override name = \"Unmodelled\";\n\
+             }\n\n\
+             /**\n * Build a fresh system in an initial state, take each step of `next`, and read the\n\
+             \x20* state back through the implementation's own API, never from the model. A step resolves\n\
+             \x20* once it is done: `took` means its effects show in `observe()` already, so a driver for an\n\
+             \x20* asynchronous system waits before resolving. A refusal by the system resolves\n\
+             \x20* `Applied.refused(reason)`; a rejection is the driver's failure and aborts the run, except an\n\
+             \x20* `Unmodelled` rejection, which fails it.\n\
+             \x20* Adding an action to the model breaks the build until it's here.\n */\n\
+             export interface Driver {\n\
+             \x20 /**\n\
+             \x20  * A fresh system in `state`, an initial state of the model. A system with one fixed\n\
+             \x20  * initial state may ignore `state` and implement `init()` with no parameter.\n\
+             \x20  */\n\
+             \x20 init(state: State): Promise<void>;\n",
+        );
+        for m in &methods {
+            let params: Vec<String> = m.params.iter().map(|(p, t)| format!("{p}: {t}")).collect();
+            writeln!(
+                out,
+                "  /** Take a step of `{}`. */\n  {}({}): Promise<Applied>;",
+                m.name.replace("*/", "* /"),
+                m.method,
+                params.join(", ")
+            )
+            .unwrap();
+        }
+        out.push_str(
+            "  /** The implementation's state now. A field left out is unknown to the trace checker. */\n\
+             \x20 observe(): Promise<StateObservation>;\n\
+             \x20 /** Tear the system down after a run (servers, timers), if it holds any. */\n\
+             \x20 close?(): Promise<void>;\n}\n\n\
+             /** Take `step`'s step on `driver`. */\n\
+             export function dispatch(driver: Driver, step: Action): Promise<Applied> {\n\
+             \x20 switch (step.action) {\n",
+        );
+        for m in &methods {
+            let call = if m.method.starts_with('"') {
+                format!("driver[{}]", m.method)
+            } else {
+                format!("driver.{}", m.method)
+            };
+            writeln!(out, "    case {}:\n      return {call}(...step.args);", quote(&m.name))
+                .unwrap();
+        }
+        out.push_str(
+            "    default:\n\
+             \x20     // Only a value cast to Action gets here: the generator emits a case per action.\n\
+             \x20     return Promise.reject(\n\
+             \x20       new DriverError(`no step action is named ${(step as { action: string }).action}`),\n\
+             \x20     );\n  }\n}\n\n",
+        );
+
+        if lanes {
+            out.push_str(
+                "/** What a lane's step did, with what the step's own result shows (F0004). */\n\
+                 export type Stepped =\n\
+                 \x20 /** Took, with only what the step's own result shows: a field left out is unknown. */\n\
+                 \x20 | { readonly kind: \"took\"; readonly observation: StateObservation }\n\
+                 \x20 | { readonly kind: \"refused\"; readonly reason: string }\n\
+                 \x20 | { readonly kind: \"unsupported\"; readonly reason: string };\n\n\
+                 /**\n * What a rig implements to give inputs from many lanes at once. A step resolves once its\n\
+                 \x20* effect is visible to any step issued after it resolves, and says only what the step\n\
+                 \x20* itself produced, never a later read. The rig's `Driver` serves init, the barrier's\n\
+                 \x20* observe, close and the last inputs.\n */\n\
+                 export interface Lanes {\n",
+            );
+            for m in &methods {
+                let params: Vec<String> =
+                    m.params.iter().map(|(p, t)| format!("{p}: {t}")).collect();
+                writeln!(
+                    out,
+                    "  /** Take a step of `{}` from one lane. */\n  {}({}): Promise<Stepped>;",
+                    m.name.replace("*/", "* /"),
+                    m.method,
+                    params.join(", ")
+                )
+                .unwrap();
+            }
+            out.push_str(
+                "}\n\n/** Take `step`'s step on `lanes`, from the calling lane. */\n\
+                 export function dispatchLanes(lanes: Lanes, step: Action): Promise<Stepped> {\n\
+                 \x20 switch (step.action) {\n",
+            );
+            for m in &methods {
+                let call = if m.method.starts_with('"') {
+                    format!("lanes[{}]", m.method)
+                } else {
+                    format!("lanes.{}", m.method)
+                };
+                writeln!(out, "    case {}:\n      return {call}(...step.args);", quote(&m.name))
+                    .unwrap();
+            }
+            out.push_str(
+                "    default:\n\
+                 \x20     return Promise.reject(\n\
+                 \x20       new DriverError(`no step action is named ${(step as { action: string }).action}`),\n\
+                 \x20     );\n  }\n}\n\n",
+            );
+        }
+
+        // Inputs: each action's argument domains, multiplied out by `Action.all()`.
+        out.push_str(
+            "/** Each action's arguments over their finite domains, the first varying slowest. */\n\
+             const INPUTS: readonly (readonly [Action[\"action\"], readonly (readonly unknown[])[]])[] = [\n",
+        );
+        let mut omitted = Vec::new();
+        for m in &methods {
+            match &m.inputs {
+                Ok(domains) => {
+                    let json = serde_json::to_string(domains).expect("domains are JSON");
+                    writeln!(out, "  [{}, {json}],", quote(&m.name)).unwrap();
+                }
+                Err(why) => omitted.push((m.name.clone(), why.clone())),
+            }
+        }
+        out.push_str("];\n\n");
+        out.push_str(
+            "/** Each step action's name, by its full or unique short name, with its arity. */\n\
+             const STEPS: { readonly [name: string]: readonly [Action[\"action\"], number] } = {\n",
+        );
+        for m in &methods {
+            for label in &m.labels {
+                writeln!(out, "  {label}: [{}, {}],", quote(&m.name), m.params.len()).unwrap();
+            }
+        }
+        out.push_str("};\n\n");
+        out.push_str("export const Action = {\n");
+        out.push_str(
+            "  /**\n   * Every input of every step action, for probing each state a run reaches. An action\n\
+             \x20  * whose arguments have no finite list is left out, and named in `omitted`.\n   */\n\
+             \x20 all(): Action[] {\n\
+             \x20   const out: Action[] = [];\n\
+             \x20   for (const [action, domains] of INPUTS) {\n\
+             \x20     let tuples: unknown[][] = [[]];\n\
+             \x20     for (const values of domains) {\n\
+             \x20       tuples = tuples.flatMap((t) => values.map((v) => [...t, v]));\n\
+             \x20     }\n\
+             \x20     for (const args of tuples) out.push({ action, args } as unknown as Action);\n\
+             \x20   }\n\
+             \x20   return out;\n\
+             \x20 },\n\
+             \x20 /** The action a trace line or a pinned step names, by its full or short name. */\n\
+             \x20 fromStep(action: string, args: readonly unknown[] | null = []): Action {\n\
+             \x20   const step = Object.prototype.hasOwnProperty.call(STEPS, action) ? STEPS[action] : undefined;\n\
+             \x20   if (step === undefined) throw new DriverError(`no step action is named ${action}`);\n\
+             \x20   const given = args ?? [];\n\
+             \x20   if (given.length !== step[1]) {\n\
+             \x20     throw new DriverError(`${action} takes ${step[1]} arguments, not ${given.length}`);\n\
+             \x20   }\n\
+             \x20   return { action: step[0], args: given } as unknown as Action;\n\
+             \x20 },\n",
+        );
+        out.push_str("  /** Step actions `all()` leaves out, and why. */\n  omitted: {");
+        for (i, (name, why)) in omitted.iter().enumerate() {
+            let sep = if i == 0 { " " } else { ", " };
+            write!(out, "{sep}{}: {}", quote(name), quote(why)).unwrap();
+        }
+        out.push_str(if omitted.is_empty() {
+            "} as { readonly [name: string]: string },\n"
+        } else {
+            " } as { readonly [name: string]: string },\n"
+        });
+        out.push_str("} as const;\n\n");
+        Ok(())
+    }
+}
+
+const TS_RESERVED: &[&str] = &[
+    "break",
+    "case",
+    "catch",
+    "class",
+    "const",
+    "continue",
+    "debugger",
+    "default",
+    "delete",
+    "do",
+    "else",
+    "enum",
+    "export",
+    "extends",
+    "false",
+    "finally",
+    "for",
+    "function",
+    "if",
+    "import",
+    "in",
+    "instanceof",
+    "new",
+    "null",
+    "return",
+    "super",
+    "switch",
+    "this",
+    "throw",
+    "true",
+    "try",
+    "typeof",
+    "var",
+    "void",
+    "while",
+    "with",
+    "as",
+    "implements",
+    "interface",
+    "let",
+    "package",
+    "private",
+    "protected",
+    "public",
+    "static",
+    "yield",
+    "await",
+    "arguments",
+    "eval",
+];
+
+fn is_ts_ident(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_' || c == '$')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
+}
+
+/// A parameter's name as a TypeScript identifier.
+fn ts_ident(name: &str) -> String {
+    let mut out: String =
+        name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '$' { c } else { '_' }).collect();
+    if out.is_empty() || out.starts_with(|c: char| c.is_ascii_digit()) {
+        out.insert(0, '_');
+    }
+    if TS_RESERVED.contains(&out.as_str()) {
+        out.push('_');
+    }
+    out
+}
+
+/// Keep reusable named exports stable across unrelated type additions. Only names
+/// that collide after sanitizing need disambiguation. `$` can't occur in a base name.
+fn type_names(program: &Program) -> Vec<String> {
+    let bases: Vec<String> = program
+        .types
+        .iter()
+        .map(|def| {
+            def.name
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' })
+                .collect()
+        })
+        .collect();
+    let mut counts = BTreeMap::new();
+    for base in &bases {
+        *counts.entry(base.as_str()).or_insert(0) += 1;
+    }
+    bases
+        .iter()
+        .enumerate()
+        .map(
+            |(i, base)| {
+                if counts[base.as_str()] == 1 { base.clone() } else { format!("{base}${i}") }
+            },
+        )
+        .collect()
+}
+
+/// Refuses two of the model's names that become one TypeScript name.
+fn distinct<'a>(
+    what: &str,
+    names: impl IntoIterator<Item = (&'a str, String)>,
+) -> Result<(), String> {
+    let mut seen: BTreeMap<String, &str> = BTreeMap::new();
+    for (model, ts) in names {
+        if let Some(other) = seen.insert(ts.clone(), model) {
+            return Err(format!(
+                "{what}: {} and {} are both `{ts}` in TypeScript; rename one",
+                quote(other),
+                quote(model)
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn tuple(items: &[String]) -> String {
+    format!("readonly [{}]", items.join(", "))
+}
+
+fn union(items: &[String]) -> String {
+    if items.is_empty() { "never".into() } else { items.join(" | ") }
+}
+
+fn quote(s: &str) -> String {
+    // Use string-literal syntax even for seemingly simple identifiers, including
+    // reserved words. No source text enters comments or executable declarations.
+    serde_json::to_string(s)
+        .expect("a string serializes")
+        .replace('\u{2028}', "\\u2028")
+        .replace('\u{2029}', "\\u2029")
+}

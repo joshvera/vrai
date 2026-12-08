@@ -1,0 +1,567 @@
+{
+  "exit": 0,
+  "report": {
+    "coverage": {
+      "actions": [
+        {
+          "action": "State::read",
+          "id": "538d827eee36",
+          "trace": [
+            {
+              "action": null,
+              "args": [],
+              "state": {
+                "pc": [
+                  [
+                    "a",
+                    "Read"
+                  ]
+                ],
+                "reg": [
+                  [
+                    "a",
+                    0
+                  ]
+                ],
+                "x": 0
+              }
+            },
+            {
+              "action": "State::read",
+              "args": [
+                "a"
+              ],
+              "state": {
+                "pc": [
+                  [
+                    "a",
+                    "Write"
+                  ]
+                ],
+                "reg": [
+                  [
+                    "a",
+                    0
+                  ]
+                ],
+                "x": 0
+              }
+            }
+          ]
+        },
+        {
+          "action": "State::write",
+          "id": "ee43a5ae521b",
+          "trace": [
+            {
+              "action": null,
+              "args": [],
+              "state": {
+                "pc": [
+                  [
+                    "a",
+                    "Read"
+                  ]
+                ],
+                "reg": [
+                  [
+                    "a",
+                    0
+                  ]
+                ],
+                "x": 0
+              }
+            },
+            {
+              "action": "State::read",
+              "args": [
+                "a"
+              ],
+              "state": {
+                "pc": [
+                  [
+                    "a",
+                    "Write"
+                  ]
+                ],
+                "reg": [
+                  [
+                    "a",
+                    0
+                  ]
+                ],
+                "x": 0
+              }
+            },
+            {
+              "action": "State::write",
+              "args": [
+                "a"
+              ],
+              "state": {
+                "pc": [
+                  [
+                    "a",
+                    "Done"
+                  ]
+                ],
+                "reg": [
+                  [
+                    "a",
+                    0
+                  ]
+                ],
+                "x": 1
+              }
+            }
+          ]
+        }
+      ],
+      "budget_exhausted": [],
+      "complete": true,
+      "constrained": false,
+      "guards": [
+        {
+          "action": "State::read",
+          "at": {
+            "column": 17,
+            "file": "specs/lost_update.spock",
+            "line": 24
+          },
+          "condition": "self.pc[p] == Read",
+          "form": "unique_cause",
+          "id": "1308ee8af0a3",
+          "part": null,
+          "probe": {
+            "action": "State::read",
+            "args": [
+              "a"
+            ]
+          },
+          "require": 1,
+          "status": "reached",
+          "trace": [
+            {
+              "action": null,
+              "args": [],
+              "state": {
+                "pc": [
+                  [
+                    "a",
+                    "Read"
+                  ]
+                ],
+                "reg": [
+                  [
+                    "a",
+                    0
+                  ]
+                ],
+                "x": 0
+              }
+            },
+            {
+              "action": "State::read",
+              "args": [
+                "a"
+              ],
+              "state": {
+                "pc": [
+                  [
+                    "a",
+                    "Write"
+                  ]
+                ],
+                "reg": [
+                  [
+                    "a",
+                    0
+                  ]
+                ],
+                "x": 0
+              }
+            }
+          ]
+        },
+        {
+          "action": "State::write",
+          "at": {
+            "column": 17,
+            "file": "specs/lost_update.spock",
+            "line": 29
+          },
+          "condition": "self.pc[p] == Write",
+          "form": "unique_cause",
+          "id": "a898aec25c91",
+          "part": null,
+          "probe": {
+            "action": "State::write",
+            "args": [
+              "a"
+            ]
+          },
+          "require": 1,
+          "status": "reached",
+          "trace": [
+            {
+              "action": null,
+              "args": [],
+              "state": {
+                "pc": [
+                  [
+                    "a",
+                    "Read"
+                  ]
+                ],
+                "reg": [
+                  [
+                    "a",
+                    0
+                  ]
+                ],
+                "x": 0
+              }
+            }
+          ]
+        }
+      ],
+      "hidden": [],
+      "roles": {
+        "State::read": {
+          "giver": "test",
+          "seen": "logged"
+        },
+        "State::write": {
+          "giver": "test",
+          "seen": "logged"
+        }
+      },
+      "searches": 2,
+      "truncated": [],
+      "unreachable": [],
+      "unreachable_within_constraints": [],
+      "unsupported": [],
+      "writes": [
+        {
+          "action": "State::read",
+          "at": {
+            "column": 48,
+            "file": "specs/lost_update.spock",
+            "line": 25
+          },
+          "expression": "self.x",
+          "id": "e237845db8df",
+          "mutant": 1,
+          "op": "keep-old",
+          "status": "unreachable",
+          "unreachable": true,
+          "with": "old value kept"
+        },
+        {
+          "action": "State::read",
+          "at": {
+            "column": 48,
+            "file": "specs/lost_update.spock",
+            "line": 25
+          },
+          "expression": "self.x",
+          "id": "23d7a82d79dc",
+          "mutant": 2,
+          "op": "keep-old-when-set",
+          "status": "unreachable",
+          "unreachable": true,
+          "with": "old value kept once set"
+        },
+        {
+          "action": "State::read",
+          "at": {
+            "column": 79,
+            "file": "specs/lost_update.spock",
+            "line": 25
+          },
+          "expression": "Write",
+          "id": "e82aec208472",
+          "input": {
+            "action": "State::read",
+            "args": [
+              "a"
+            ]
+          },
+          "mutant": 3,
+          "op": "keep-old",
+          "status": "reached",
+          "trace": [
+            {
+              "action": null,
+              "args": [],
+              "state": {
+                "pc": [
+                  [
+                    "a",
+                    "Read"
+                  ]
+                ],
+                "reg": [
+                  [
+                    "a",
+                    0
+                  ]
+                ],
+                "x": 0
+              }
+            }
+          ],
+          "with": "old value kept"
+        },
+        {
+          "action": "State::read",
+          "at": {
+            "column": 48,
+            "file": "specs/lost_update.spock",
+            "line": 25
+          },
+          "expression": "self.x",
+          "id": "20e81e7e12fd",
+          "mutant": 4,
+          "op": "read-init",
+          "status": "unreachable",
+          "unreachable": true,
+          "with": "its initial value"
+        },
+        {
+          "action": "State::write",
+          "at": {
+            "column": 27,
+            "file": "specs/lost_update.spock",
+            "line": 30
+          },
+          "expression": "self.reg[p] + 1",
+          "id": "95d7d4f33042",
+          "input": {
+            "action": "State::write",
+            "args": [
+              "a"
+            ]
+          },
+          "mutant": 1,
+          "op": "keep-old",
+          "status": "reached",
+          "trace": [
+            {
+              "action": null,
+              "args": [],
+              "state": {
+                "pc": [
+                  [
+                    "a",
+                    "Read"
+                  ]
+                ],
+                "reg": [
+                  [
+                    "a",
+                    0
+                  ]
+                ],
+                "x": 0
+              }
+            },
+            {
+              "action": "State::read",
+              "args": [
+                "a"
+              ],
+              "state": {
+                "pc": [
+                  [
+                    "a",
+                    "Write"
+                  ]
+                ],
+                "reg": [
+                  [
+                    "a",
+                    0
+                  ]
+                ],
+                "x": 0
+              }
+            }
+          ],
+          "with": "old value kept"
+        },
+        {
+          "action": "State::write",
+          "at": {
+            "column": 27,
+            "file": "specs/lost_update.spock",
+            "line": 30
+          },
+          "expression": "self.reg[p] + 1",
+          "id": "a818e06f457e",
+          "mutant": 2,
+          "op": "keep-old-when-set",
+          "status": "unreachable",
+          "unreachable": true,
+          "with": "old value kept once set"
+        },
+        {
+          "action": "State::write",
+          "at": {
+            "column": 66,
+            "file": "specs/lost_update.spock",
+            "line": 30
+          },
+          "expression": "Done",
+          "id": "66a83941e6ed",
+          "input": {
+            "action": "State::write",
+            "args": [
+              "a"
+            ]
+          },
+          "mutant": 3,
+          "op": "keep-old",
+          "status": "reached",
+          "trace": [
+            {
+              "action": null,
+              "args": [],
+              "state": {
+                "pc": [
+                  [
+                    "a",
+                    "Read"
+                  ]
+                ],
+                "reg": [
+                  [
+                    "a",
+                    0
+                  ]
+                ],
+                "x": 0
+              }
+            },
+            {
+              "action": "State::read",
+              "args": [
+                "a"
+              ],
+              "state": {
+                "pc": [
+                  [
+                    "a",
+                    "Write"
+                  ]
+                ],
+                "reg": [
+                  [
+                    "a",
+                    0
+                  ]
+                ],
+                "x": 0
+              }
+            }
+          ],
+          "with": "old value kept"
+        },
+        {
+          "action": "State::write",
+          "at": {
+            "column": 66,
+            "file": "specs/lost_update.spock",
+            "line": 30
+          },
+          "expression": "Done",
+          "id": "0c4d09ba671b",
+          "input": {
+            "action": "State::write",
+            "args": [
+              "a"
+            ]
+          },
+          "mutant": 4,
+          "op": "keep-old-when-set",
+          "status": "reached",
+          "trace": [
+            {
+              "action": null,
+              "args": [],
+              "state": {
+                "pc": [
+                  [
+                    "a",
+                    "Read"
+                  ]
+                ],
+                "reg": [
+                  [
+                    "a",
+                    0
+                  ]
+                ],
+                "x": 0
+              }
+            },
+            {
+              "action": "State::read",
+              "args": [
+                "a"
+              ],
+              "state": {
+                "pc": [
+                  [
+                    "a",
+                    "Write"
+                  ]
+                ],
+                "reg": [
+                  [
+                    "a",
+                    0
+                  ]
+                ],
+                "x": 0
+              }
+            }
+          ],
+          "with": "old value kept once set"
+        },
+        {
+          "action": "State::write",
+          "at": {
+            "column": 27,
+            "file": "specs/lost_update.spock",
+            "line": 30
+          },
+          "expression": "self.reg[p]",
+          "id": "2524889c4946",
+          "mutant": 5,
+          "op": "read-init",
+          "status": "unreachable",
+          "unreachable": true,
+          "with": "its initial value"
+        }
+      ]
+    },
+    "depth": 3,
+    "distinct": 3,
+    "distinct_by_depth": [
+      1,
+      2,
+      3
+    ],
+    "generated": 3,
+    "model": "one_proc",
+    "outcome": {
+      "kind": "ok"
+    },
+    "seen_set": "plain",
+    "spec": "specs/lost_update.spock",
+    "trace": [],
+    "unchecked": [],
+    "version": 1
+  }
+}
