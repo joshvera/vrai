@@ -1,0 +1,55 @@
+{
+  "behavior": [
+    {
+      "action": null,
+      "args": [],
+      "line": 1,
+      "state": {
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "action": "State::incr",
+      "args": [],
+      "line": 2,
+      "state": {
+        "x": 1,
+        "y": 0
+      }
+    },
+    {
+      "action": "State::incr",
+      "args": [],
+      "line": 3,
+      "state": {
+        "x": 2,
+        "y": 0
+      }
+    }
+  ],
+  "generated": 3,
+  "matched": 3,
+  "mode": "trace",
+  "model": "props",
+  "most": 3,
+  "outcome": {
+    "errors": [
+      "properties not decided by a trace: State::finishes (liveness)"
+    ],
+    "kind": "gate_failed"
+  },
+  "search": "depth_first",
+  "seconds": 0.0,
+  "spec": "golden.spock",
+  "states": 3,
+  "trace": "matches.jsonl",
+  "unchecked": [
+    {
+      "check_refuses": null,
+      "name": "State::finishes",
+      "needs": "liveness"
+    }
+  ],
+  "version": 3
+}

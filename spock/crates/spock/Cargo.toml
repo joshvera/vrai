@@ -1,0 +1,31 @@
+[package]
+name = "spock-cli"
+description = "A modern, statically typed, natively compiled model checking and proof language"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+readme = "../../README.md"
+keywords = ["model-checking", "tla", "formal-methods", "verification", "specification"]
+categories = ["development-tools", "command-line-utilities"]
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "spock"
+path = "src/main.rs"
+
+[dependencies]
+clap = { workspace = true }
+indicatif = { workspace = true }
+spock_cache = { workspace = true }
+spock_check = { workspace = true }
+spock_engine = { workspace = true }
+spock_gpu = { workspace = true }
+spock_ir = { workspace = true }
+spock_report = { workspace = true }
+spock_smt = { workspace = true }
+spock_syntax = { workspace = true }
+spock_types = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tempfile = { workspace = true }
