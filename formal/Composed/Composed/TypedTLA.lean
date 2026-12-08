@@ -1,0 +1,232 @@
+import Composed.Act
+import TypedTLA.Actions
+
+/-!
+# Typed TLA's actions in the step layer
+
+`denote ρ a` is Typed TLA's nondeterministic action `a` (`formal/TypedTLA/Actions.lean`) as a
+step program over the state `Val`: `ret e` writes the value of `e` as the next state, `req`
+is a guard, `any` and `oneOf` are choices (`oneOf` over `sortVals`, as `evalAction` does), and
+every evaluation error is `fail ()`. `ofAction envOf a` reads the current state, builds the
+environment with `envOf`, and runs `denote`.
+
+* `denote_ok`, `denote_err`: the outcomes of `denote` are exactly `evalAction`'s candidates and
+  its error flag.
+* `toTransition_ofAction`, `errs_ofAction`: so the transition relation the temporal layer sees
+  is `evalAction`'s successor set, and an error is reachable iff `evalAction` reports one.
+* `toTransition_ofAction_sem`: under typing and `wdAction`, it is also `semAction`.
+-/
+
+namespace Composed
+
+open TypedTLA
+
+/-- Typed TLA's action `a` in environment `ρ`, as a step program writing the next state. -/
+def denote (ρ : ValEnv) : Action → Act Val Unit Unit
+  | .ret e =>
+      match eval ρ e with
+      | .ok v => .set v (.pure ())
+      | .err => .fail ()
+  | .letAct x e a =>
+      match eval ρ e with
+      | .ok v => denote (ρ.extend x v) a
+      | .err => .fail ()
+  | .req cond a =>
+      match eval ρ cond with
+      | .ok (.bool true) => denote ρ a
+      | .ok (.bool false) => .choose ([] : List Unit) (fun _ => .pure ())
+      | _ => .fail ()
+  | .any [] => .choose ([] : List Unit) (fun _ => .pure ())
+  | .any (a :: rest) => .choose [true, false] (fun b => bif b then denote ρ a else denote ρ (.any rest))
+  | .oneOf x dom a =>
+      match eval ρ dom with
+      | .ok (.set xs) => .choose (sortVals xs) (fun v => denote (ρ.extend x v) a)
+      | _ => .fail ()
+
+/-- Run `a` from the current state, in the environment `envOf` builds from it. -/
+def ofAction (envOf : Val → ValEnv) (a : Action) : Act Val Unit Unit :=
+  .get (fun s => denote (envOf s) a)
+
+private theorem run_choose_bool {f : Bool → Act Val Unit Unit} {s : Val} {o : Out Val Unit Unit} :
+    (Act.choose [true, false] f).Run s o ↔ (f true).Run s o ∨ (f false).Run s o := by
+  rw [Act.run_choose]
+  constructor
+  · rintro ⟨b, _, h⟩
+    cases b with
+    | false => exact Or.inr h
+    | true => exact Or.inl h
+  · rintro (h | h)
+    · exact ⟨true, by simp, h⟩
+    · exact ⟨false, by simp, h⟩
+
+private theorem run_choose_nil {f : Unit → Act Val Unit Unit} {s : Val} {o : Out Val Unit Unit} :
+    ¬ (Act.choose ([] : List Unit) f).Run s o := by
+  rw [Act.run_choose]
+  rintro ⟨_, h, _⟩
+  simp at h
+
+private theorem mem_oneOfList {f : Val → List Val × Bool} {xs : List Val} {w : Val} :
+    w ∈ (evalAction.evalOneOfList f xs).1 ↔ ∃ v, v ∈ xs ∧ w ∈ (f v).1 := by
+  induction xs with
+  | nil => simp [evalAction.evalOneOfList]
+  | cons v vs ih =>
+    simp only [evalAction.evalOneOfList, List.mem_append, List.mem_cons, ih]
+    exact ⟨fun h => h.elim (fun h1 => ⟨v, Or.inl rfl, h1⟩)
+                           (fun ⟨u, hu, hw⟩ => ⟨u, Or.inr hu, hw⟩),
+           fun ⟨u, hu, hw⟩ => hu.elim (fun h1 => by subst h1; exact Or.inl hw)
+                                      (fun h2 => Or.inr ⟨u, h2, hw⟩)⟩
+
+private theorem err_oneOfList {f : Val → List Val × Bool} {xs : List Val} :
+    (evalAction.evalOneOfList f xs).2 = true ↔ ∃ v, v ∈ xs ∧ (f v).2 = true := by
+  induction xs with
+  | nil => simp [evalAction.evalOneOfList]
+  | cons v vs ih =>
+    simp only [evalAction.evalOneOfList, Bool.or_eq_true, List.mem_cons, ih]
+    exact ⟨fun h => h.elim (fun h1 => ⟨v, Or.inl rfl, h1⟩)
+                           (fun ⟨u, hu, hw⟩ => ⟨u, Or.inr hu, hw⟩),
+           fun ⟨u, hu, hw⟩ => hu.elim (fun h1 => by subst h1; exact Or.inl hw)
+                                      (fun h2 => Or.inr ⟨u, h2, hw⟩)⟩
+
+/-- The successful outcomes of `denote ρ a` are `evalAction ρ a`'s candidates. -/
+theorem denote_ok : ∀ (ρ : ValEnv) (a : Action) (s v : Val),
+    (denote ρ a).Run s (.ok () v) ↔ v ∈ (evalAction ρ a).1
+  | ρ, .ret e, s, v => by
+    cases h : eval ρ e with
+    | ok w => simp [denote, evalAction, h, Act.run_set, Act.run_pure]
+    | err => simp [denote, evalAction, h, Act.run_fail]
+  | ρ, .letAct x e a, s, v => by
+    cases h : eval ρ e with
+    | ok w =>
+      simp only [denote, evalAction, h]
+      exact denote_ok (ρ.extend x w) a s v
+    | err => simp [denote, evalAction, h, Act.run_fail]
+  | ρ, .req cond a, s, v => by
+    cases h : eval ρ cond with
+    | err => simp [denote, evalAction, h, Act.run_fail]
+    | ok vc =>
+      cases vc with
+      | bool b =>
+        cases b with
+        | false =>
+          simp only [denote, evalAction, h, List.not_mem_nil, iff_false]
+          exact run_choose_nil
+        | true =>
+          simp only [denote, evalAction, h]
+          exact denote_ok ρ a s v
+      | _ => simp [denote, evalAction, h, Act.run_fail]
+  | ρ, .any [], s, v => by
+    simp only [denote, evalAction, List.not_mem_nil, iff_false]
+    exact run_choose_nil
+  | ρ, .any (a :: rest), s, v => by
+    have ih1 := denote_ok ρ a s v
+    have ih2 := denote_ok ρ (.any rest) s v
+    simp only [denote]
+    rw [run_choose_bool]
+    simp only [cond_true, cond_false, evalAction, List.mem_append]
+    rw [ih1, ih2]
+  | ρ, .oneOf x dom a, s, v => by
+    cases h : eval ρ dom with
+    | err => simp [denote, evalAction, h, Act.run_fail]
+    | ok vd =>
+      cases vd with
+      | set xs =>
+        simp only [denote, evalAction, h]
+        rw [Act.run_choose, mem_oneOfList]
+        constructor
+        · rintro ⟨u, hu, hr⟩; exact ⟨u, hu, (denote_ok _ a s v).1 hr⟩
+        · rintro ⟨u, hu, hm⟩; exact ⟨u, hu, (denote_ok _ a s v).2 hm⟩
+      | _ => simp [denote, evalAction, h, Act.run_fail]
+
+/-- `denote ρ a` can fail iff `evalAction ρ a` reports an error. -/
+theorem denote_err : ∀ (ρ : ValEnv) (a : Action) (s : Val),
+    (∃ s', (denote ρ a).Run s (.err () s')) ↔ (evalAction ρ a).2 = true
+  | ρ, .ret e, s => by
+    cases h : eval ρ e with
+    | ok w => simp [denote, evalAction, h, Act.run_set, Act.run_pure]
+    | err => simp [denote, evalAction, h, Act.run_fail]
+  | ρ, .letAct x e a, s => by
+    cases h : eval ρ e with
+    | ok w =>
+      simp only [denote, evalAction, h]
+      exact denote_err (ρ.extend x w) a s
+    | err => simp [denote, evalAction, h, Act.run_fail]
+  | ρ, .req cond a, s => by
+    cases h : eval ρ cond with
+    | err => simp [denote, evalAction, h, Act.run_fail]
+    | ok vc =>
+      cases vc with
+      | bool b =>
+        cases b with
+        | false =>
+          simp only [denote, evalAction, h, Bool.false_eq_true, iff_false]
+          rintro ⟨s', hr⟩
+          exact run_choose_nil hr
+        | true =>
+          simp only [denote, evalAction, h]
+          exact denote_err ρ a s
+      | _ => simp [denote, evalAction, h, Act.run_fail]
+  | ρ, .any [], s => by
+    simp only [denote, evalAction, Bool.false_eq_true, iff_false]
+    rintro ⟨s', hr⟩
+    exact run_choose_nil hr
+  | ρ, .any (a :: rest), s => by
+    have ih1 := denote_err ρ a s
+    have ih2 := denote_err ρ (.any rest) s
+    simp only [denote, evalAction, Bool.or_eq_true]
+    rw [← ih1, ← ih2]
+    constructor
+    · rintro ⟨s', hr⟩
+      rcases run_choose_bool.1 hr with h | h
+      · exact Or.inl ⟨s', h⟩
+      · exact Or.inr ⟨s', h⟩
+    · rintro (⟨s', h⟩ | ⟨s', h⟩)
+      · exact ⟨s', run_choose_bool.2 (Or.inl h)⟩
+      · exact ⟨s', run_choose_bool.2 (Or.inr h)⟩
+  | ρ, .oneOf x dom a, s => by
+    cases h : eval ρ dom with
+    | err => simp [denote, evalAction, h, Act.run_fail]
+    | ok vd =>
+      cases vd with
+      | set xs =>
+        simp only [denote, evalAction, h]
+        rw [err_oneOfList]
+        constructor
+        · rintro ⟨s', hr⟩
+          obtain ⟨u, hu, hr⟩ := Act.run_choose.1 hr
+          exact ⟨u, hu, (denote_err _ a s).1 ⟨s', hr⟩⟩
+        · rintro ⟨u, hu, he⟩
+          obtain ⟨s', hr⟩ := (denote_err _ a s).2 he
+          exact ⟨s', Act.run_choose.2 ⟨u, hu, hr⟩⟩
+      | _ => simp [denote, evalAction, h, Act.run_fail]
+
+/-- **Typed TLA embedding.** The transition relation of `ofAction envOf a` is `evalAction`'s
+successor set. -/
+theorem toTransition_ofAction (envOf : Val → ValEnv) (a : Action) (s s' : Val) :
+    (ofAction envOf a).toTransition s s' ↔ s' ∈ (evalAction (envOf s) a).1 := by
+  simp only [Act.toTransition, ofAction, Act.run_get]
+  constructor
+  · rintro ⟨⟨⟩, h⟩; exact (denote_ok _ a s s').1 h
+  · intro h; exact ⟨(), (denote_ok _ a s s').2 h⟩
+
+/-- An error is reachable in one step iff `evalAction` reports one. -/
+theorem errs_ofAction (envOf : Val → ValEnv) (a : Action) (s : Val) :
+    (ofAction envOf a).Errs s ↔ (evalAction (envOf s) a).2 = true := by
+  simp only [Act.Errs, ofAction, Act.run_get]
+  rw [← denote_err]
+  constructor
+  · rintro ⟨⟨⟩, s', h⟩; exact ⟨s', h⟩
+  · rintro ⟨s', h⟩; exact ⟨(), s', h⟩
+
+/-- Under typing and `wdAction`, the transition relation is also the classical denotation
+`semAction`, and no error is reachable. -/
+theorem toTransition_ofAction_sem {Γ : TyEnv} {τ : Ty} (envOf : Val → ValEnv) (a : Action)
+    (s : Val) (ht : HasActionType Γ a τ) (hEnv : EnvOk Γ (envOf s))
+    (hwd : wdAction (envOf s) a) :
+    (∀ s', (ofAction envOf a).toTransition s s' ↔ semAction (envOf s) a s') ∧
+      ¬ (ofAction envOf a).Errs s := by
+  obtain ⟨herr, hmem⟩ := wd_action_adequacy ht hEnv hwd
+  refine ⟨fun s' => (toTransition_ofAction envOf a s s').trans (hmem s'), ?_⟩
+  rw [errs_ofAction, herr]
+  exact Bool.false_ne_true
+
+end Composed

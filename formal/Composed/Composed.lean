@@ -1,0 +1,34 @@
+import Composed.Act
+import Composed.System
+import Composed.Lentil
+import Composed.TypedTLA
+import Composed.Examples.Net
+
+/-!
+# Composed semantics for Spock (F0013)
+
+A monadic step layer (`Composed.Act`) under Typed TLA's temporal layer, with the bridge between
+them proved, and embeddings of Typed TLA's actions and Lentil's (Veil's) temporal operators.
+-/
+
+#print axioms Composed.Act.run_bind
+#print axioms Composed.Act.mem_enum
+#print axioms Composed.Act.wp_bind
+#print axioms Composed.Act.wpA_bind
+#print axioms Composed.Act.wp_iff_not_wpA
+#print axioms Composed.Act.toTransition_iff_wpA
+#print axioms Composed.Act.triple_preserves
+#print axioms Composed.Act.triple_noErr
+#print axioms Composed.Spec.inv_rule
+#print axioms Composed.Spec.isBehavior_stutter
+#print axioms Composed.weak_fairness_iff
+#print axioms Composed.strong_fairness_iff
+#print axioms Composed.lentil_leads_to_iff
+#print axioms Composed.weak_fairness_stutter_counterexample
+#print axioms Composed.denote_ok
+#print axioms Composed.denote_err
+#print axioms Composed.toTransition_ofAction
+#print axioms Composed.errs_ofAction
+#print axioms Composed.toTransition_ofAction_sem
+#print axioms Composed.Examples.Net.safe
+#print axioms Composed.Examples.Net.delivered

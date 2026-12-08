@@ -1,0 +1,10 @@
+name = "Composed"
+version = "0.1.0"
+defaultTargets = ["Composed"]
+
+[[require]]
+name = "TypedTLA"
+path = "../TypedTLA"
+
+[[lean_lib]]
+name = "Composed"
