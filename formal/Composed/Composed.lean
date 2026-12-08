@@ -16,6 +16,10 @@ import Composed.EffectLift
 import Composed.EffectReplay
 import Composed.Examples.NetEffect
 import Composed.Examples.LeslieSim
+import Composed.Lawful
+import Composed.Examples.LawfulCounter
+import Composed.SemWP
+import Composed.Examples.LawfulCounterWP
 
 /-!
 # Composed semantics for Spock (F0013)
@@ -169,10 +173,7 @@ in the package fails the build through its warning.
 #print axioms Composed.stutterExpands_formula
 #print axioms Composed.spec_wf_simulation
 #print axioms Composed.tickerSelf_spec_wf
-#print axioms Composed.Act.Same.wpD
-#print axioms Composed.Act.Same.bind
-#print axioms Composed.Act.Same.loop
-#print axioms Composed.Act.Same.pick
+#print axioms Composed.Act.Equiv.pick
 #print axioms Composed.Act.eval_stable
 #print axioms Composed.Act.eval_halts
 #print axioms Composed.Act.halts_iff_eval
@@ -229,3 +230,36 @@ in the package fails the build through its warning.
 #print axioms Composed.Veil.toTransition_flip
 #print axioms Composed.Veil.toTransition_pickFun
 #print axioms Composed.Veil.wpD_pickFun
+#print axioms Composed.Act.Equiv.bind
+#print axioms Composed.Act.Equiv.loop
+#print axioms Composed.Act.Equiv.pure_bind
+#print axioms Composed.Act.Equiv.bind_pure
+#print axioms Composed.Act.Equiv.bind_assoc
+#print axioms Composed.Act.Equiv.loop_unfold
+#print axioms Composed.Act.Equiv.of_readings
+#print axioms Composed.Act.Equiv.wpD_iff
+#print axioms Composed.Sem.mk_bind
+#print axioms Composed.Sem.mk_loop
+#print axioms Composed.Sem.instLawfulMonad
+#print axioms Composed.Sem.loop_unfold
+#print axioms Composed.Sem.ext_readings
+#print axioms Composed.Sem.wpD_bind
+#print axioms Composed.Sem.wpD_and
+#print axioms Composed.Sem.wlp_loop_inv
+#print axioms Composed.Sem.wpD_loop_var
+#print axioms Composed.Sem.diverge_ne_pure
+#print axioms Composed.Sem.instWPMonad
+#print axioms Composed.Sem.wp_apply_mk
+#print axioms Composed.Sem.triple_iff
+#print axioms Composed.Examples.LawfulCounter.tick_spec
+#print axioms Composed.Examples.LawfulCounter.tick_wp
+#print axioms Composed.Sem.instStdWPMonad
+#print axioms Composed.Sem.stdWP_wp_iff
+#print axioms Composed.Sem.stdWP_wp_bind_eq
+#print axioms Composed.Examples.LawfulCounter.tick_spec_stdWP
+#print axioms Composed.Examples.LawfulCounter.tick_wp_stdWP
+#print axioms Composed.Act.equiv_iff_wpD
+#print axioms Composed.Sem.ext_wpD
+#print axioms Composed.Sem.wp_not_injective
+#print axioms Composed.Partial.instWPMonad
+#print axioms Composed.Partial.wp_apply

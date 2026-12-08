@@ -60,10 +60,23 @@ It contains:
 
 Next, in order:
 
-1. A `Std.WP` instance for `Act` over the semantic `wp`, so core's VC generation runs on Spock
-   actions. Not a thin layer as it stands: `WPMonad` needs `LawfulMonad`, and `Act`'s `Monad`
-   instance is syntax (`pure a >>= f` is not `f a`). The instance needs a quotient of `Act` by
-   equality of `Run` and `Halts`, or a carrier other than the syntax. Neither is built.
+1. Done: `Lawful.lean` and `SemWP.lean`. `Act.Equiv` (same `Run`, same `Halts`) is a
+   congruence for `bind` and `loop`; the monad laws and `loop k a ≈ k a >>= again k` hold up
+   to it; `Sem σ ε α` is the quotient, a `LawfulMonad` on which the loop's fixpoint equation
+   (`loop_unfold`) is an equation. Every `wpD` reading lifts (`wpD_mk`, …), and `Equiv` is
+   exactly `wpD`-extensionality for all `D` (`equiv_iff_wpD`); total correctness alone is not
+   injective (`wp_not_injective`). Instances: `Std.Do.WPMonad` at the post shape of
+   `EStateM ε σ` reading `wp = wpD False` (`wp_apply_mk`, `triple_iff`), the same on the
+   synonym `Partial σ ε` reading `wlp` (`Partial.wp_apply`), and
+   `Std.WP.WPMonad (Sem σ ε) (σ → Prop) (ε → σ → Prop)` reading `wp` (`stdWP_wp_iff`). The
+   `Std.WP` lattice is core's `EStateM` one, not Velvet's (`Unit → Prop` errors, `wp E` =
+   `wpD E`); it matches Velvet's `E = False` mode only. `Examples/LawfulCounter*.lean` run
+   `mvcgen` and `vcgen` on a program with state, failure and choice. Loops are not `ForIn`,
+   so the VC generators stop at `Sem.loop`; use `Sem.wlp_loop_inv` and `Sem.wpD_loop_var`.
+   `eval` does not descend to `Sem` (a choice over a predicate is equivalent to a list with
+   the same members), so translation validation stays on `Act`. Open: leastness of the loop
+   on `Sem`, a refinement preorder with `Equiv` as its kernel, `Conjunctive`/`Frame`
+   instances for `Std.WP`.
 2. An interop package on Lean 4.35 that imports Velvet, Lentil and Loom at pinned commits and
    proves the transcriptions equal the originals.
 3. Translation validation of the Rust engine: diff `eval` on a model against `spock check`'s
@@ -153,12 +166,13 @@ Velvet and Veil programs are not: `pickCont` becomes `pickOrFail p` or `pick (.p
   `Halts`; finite branching). Hence `run_iff_exists_eval`, `wp_iff_exists_eval`,
   `wpA_iff_eval`, `toTransition_iff_eval`; `eval_noLoop`: a loop-free listed program never
   gives up, at any fuel.
-- `Same.lean`: `Act.Same x y` (same `Run` and same `Halts` from every state) transfers every
-  reading and is a congruence for `bind` and `loop`; `same_pick_ofPred`: a decidable predicate
+- `Act.Equiv x y` (`Lawful.lean`: same `Run` and same `Halts` from every state) transfers every
+  reading and is a congruence for `bind` and `loop`; `Same.lean` adds `Equiv.step` and
+  `Equiv.pick` (same candidates, equivalent step); `same_pick_ofPred`: a decidable predicate
   choice over an `Enum` type is the same program as the list choice of its witnesses.
 - `Finite.lean`: `Enum` (Unit, Bool, Fin, Option, products, sums, Empty, subtypes, functions);
   a `Listing x` witness lists each `pickCont`'s witnesses; `ofVelvetL`/`ofVeilL` use list
-  choice and are `Same` as `ofVelvet`/`ofVeil`, and `Listed`. So `eval` characterises the
+  choice and are `Equiv` to `ofVelvet`/`ofVeil`, and `Listed`. So `eval` characterises the
   original images (`run_ofVelvet_iff_eval`, `wp_ofVelvet_iff_eval`, `run_ofVeil_iff_eval`,
   `wpD_ofVeil_iff_eval`), and `Decidable` instances decide Veil's readings and loop-free
   Velvet `wp` (examples by `decide`, including a pick over `Fin 2 → Bool`). Velvet with loops
@@ -420,7 +434,13 @@ and "TLA's step operators on Lentil" for what transfers.
   The interop package gets the same assurance without pinning the core to research code.
 - **Instantiate `Std.WP` first.** Lean 4.36 ships two frameworks, `Std.Do` (`PostShape`) and
   `Std.WP` (`Pred`/`EPred`, which Velvet uses). The semantic `wp` comes first because it is
-  the definition; the instance needs a lawful monad, which `Act` is not (see Next, item 1).
+  the definition; the instances sit on the quotient `Sem` (Next, item 1), not on `Act`.
+- **A denotational carrier instead of the quotient.** `Den σ ε α := (σ → Out → Prop) × (σ →
+  Prop)` with `bind` given by `run_bind`/`halts_bind` lives in `Type`, needs no
+  `Classical.choice`, and `den x = den y ↔ Equiv x y` (checked for `bind` and `pure_bind` in a
+  scratch file). `loop` on it needs its own pair of inductive predicates. The quotient was
+  chosen because `mk` maps the syntax onto it with no second semantics to keep equal to
+  `Run`/`Halts`; its `bind` and `loop` choose representatives (`Sem.out`).
 - **Define `wp` structurally and prove it complete.** For loops this needs a canonical
   invariant; it is true (predicates are in `Prop`), costly, and buys nothing over defining
   `wp` from `Run` and deriving the rules.
@@ -430,7 +450,8 @@ and "TLA's step operators on Lentil" for what transfers.
   an infinite type. Two inductive predicates need neither.
 - **A free monad with continuations in every constructor.** `bind` as a constructor makes
   `run_bind` an inversion instead of an induction. The price is that `Act`'s `Monad` instance
-  is not lawful: the laws can hold only up to `Run` and `Halts`, and that is not proved.
+  is not lawful: the laws hold only up to `Run` and `Halts` (`Lawful.lean`), and the lawful
+  monad is the quotient `Sem`, whose `bind` picks representatives with `Classical.choice`.
 - **Extend `TypedTLA/Actions.lean`.** It has no state threading, loops or effects, and its
   evaluator and denotation are separate definitions kept equal by `wd_action_adequacy`.
 

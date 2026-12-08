@@ -11,7 +11,7 @@ Veil programs choose that way at every `pickCont`. A pick whose predicate has fi
 witnesses, given as a list, has the same candidates as a choice over that list. The type
 picked from may be infinite (`Velvet.Listing.range`: `n < k` over `Nat`); a decidable
 predicate over an enumerated type (`Enum`) is one source of such lists (`Enum.witnesses`).
-A step with the same candidates has the same runs (`Act.Same`, `Same.lean`), and every
+A step with the same candidates has the same runs (`Act.Equiv`, `Lawful.lean`; `Same.lean`), and every
 reading is a function of `Run` and `Halts`. So a program with a list at every pick (a
 `Listing`) has a `Listed` image with the same readings, on which `eval` is complete
 (`EvalFuel.lean`). All statements below are proved.
@@ -19,7 +19,7 @@ reading is a function of `Run` and `Halts`. So a program with a list at every pi
 | | |
 |---|---|
 | `Enum.mem_witnesses`, `Dom.mem_ofPred` | the list of witnesses of a decidable predicate over an `Enum` type |
-| `Act.same_pick_ofPred` | the pick over the predicate and the pick over that list are `Same` |
+| `Act.same_pick_ofPred` | the pick over the predicate and the pick over that list are `Act.Equiv` |
 | `Velvet.same_ofVelvetL`, `Velvet.listed_ofVelvetL` | the listed image of a Velvet program with a `Listing` |
 | `Velvet.run_ofVelvet_iff_eval`, `Velvet.halts_ofVelvet_iff_eval`, `Velvet.wp_ofVelvet_iff_eval` | readings of the original image `ofVelvet x`, by `eval` with some fuel |
 | `Velvet.wp_iff_eval`, `Velvet.wp_iff_eval_loopFree`, `Velvet.wp_true_iff_eval`, `Velvet.wp_false_eval` | Velvet's own `wp`, by `eval` |
@@ -126,8 +126,8 @@ variable {σ ε α β : Type}
 
 /-- **A decidable pick over an enumerated type is a list pick.** -/
 theorem same_pick_ofPred {p : α → Prop} [DecidablePred p] [Enum α] :
-    Same (Act.pick (.pred p) : Act σ ε α) (Act.pick (Dom.ofPred p)) :=
-  Same.pick (d := .pred p) (d' := Dom.ofPred p) fun _ => (Dom.mem_ofPred (p := p)).symm
+    Act.Equiv (Act.pick (.pred p) : Act σ ε α) (Act.pick (Dom.ofPred p)) :=
+  Act.Equiv.pick (d := .pred p) (d' := Dom.ofPred p) fun _ => (Dom.mem_ofPred (p := p)).symm
 
 theorem listed_pick_ofPred {p : α → Prop} [DecidablePred p] [Enum α] :
     (Act.pick (Dom.ofPred p) : Act σ ε α).Listed := listed_pick
@@ -194,8 +194,8 @@ def pickOrFailL (xs : List τ) : Act σ Unit τ := .step fun s => .list
    | x :: xs => (x :: xs).map fun a => .ok a s)
 
 theorem same_pickOrFailL {p : τ → Prop} {xs : List τ} (hxs : ∀ a, p a ↔ a ∈ xs) :
-    Act.Same (pickOrFailL xs : Act σ Unit τ) (pickOrFail p) := by
-  refine Act.Same.step ?_
+    Act.Equiv (pickOrFailL xs : Act σ Unit τ) (pickOrFail p) := by
+  refine Act.Equiv.step ?_
   intro s o
   cases xs with
   | nil =>
@@ -229,17 +229,17 @@ def ofVelvetL {σ : Type} : {α : Type} → {x : Prog σ α} → Listing x → A
       Act.bind (Act.loop (fun b => body (ofVelvetL (hf b))) init) fun b => ofVelvetL (hc b)
 
 /-- **The listed image has the runs of the image**, so every reading of `ofVelvet x` is a
-reading of `ofVelvetL w` (`Act.Same.wpD` and the like). -/
+reading of `ofVelvetL w` (`Act.Equiv.wpD_iff` and the like). -/
 theorem same_ofVelvetL : ∀ {α : Type} {x : Prog σ α} (w : Listing x),
-    Act.Same (ofVelvetL w) (ofVelvet x) := by
+    Act.Equiv (ofVelvetL w) (ofVelvet x) := by
   intro α x w
   induction w with
-  | pure => exact Act.Same.refl _
-  | vis h ih => exact Act.Same.bind (Act.Same.refl _) ih
-  | pickCont xs hxs h ih => exact Act.Same.bind (same_pickOrFailL hxs) ih
+  | pure => exact Act.Equiv.refl _
+  | vis h ih => exact Act.Equiv.bind (Act.Equiv.refl _) ih
+  | pickCont xs hxs h ih => exact Act.Equiv.bind (same_pickOrFailL hxs) ih
   | repeatCont hf hc ihf ihc =>
-    exact Act.Same.bind
-      (Act.Same.loop (fun b => Act.Same.bind (ihf b) (fun _ => Act.Same.refl _)) _) ihc
+    exact Act.Equiv.bind
+      (Act.Equiv.loop (fun b => Act.Equiv.bind (ihf b) (fun _ => Act.Equiv.refl _)) _) ihc
 
 /-- The listed image is `Listed`: `eval` enumerates every choice. -/
 theorem listed_ofVelvetL : ∀ {α : Type} {x : Prog σ α} (w : Listing x),
@@ -289,7 +289,7 @@ fuel the search never gives up and all its outcomes satisfy the postcondition. -
 theorem wp_ofVelvet_iff_eval {F : Unit → σ → Prop} :
     (ofVelvet x).wp Q F s ↔ ∃ n, none ∉ Act.eval n (ofVelvetL w) s ∧
       ∀ o, some o ∈ Act.eval n (ofVelvetL w) s → o.post Q F :=
-  (same_ofVelvetL w).wp.symm.trans (Act.wp_iff_exists_eval (listed_ofVelvetL w))
+  (same_ofVelvetL w).wpD_iff.symm.trans (Act.wp_iff_exists_eval (listed_ofVelvetL w))
 
 /-! Velvet's own `wp`. -/
 
@@ -297,7 +297,7 @@ theorem wp_ofVelvet_iff_eval {F : Unit → σ → Prop} :
 postcondition, with `E` for an error. -/
 theorem wp_eval_sound (h : wp E x Q s) {n : Nat} {o : Out σ Unit α}
     (ho : some o ∈ Act.eval n (ofVelvetL w) s) : o.post Q (fun _ _ => E) :=
-  ((same_ofVelvetL w).wpD.2 (wp_sound x E Q s h)).2 o (Act.eval_sound ho)
+  ((same_ofVelvetL w).wpD_iff.2 (wp_sound x E Q s h)).2 o (Act.eval_sound ho)
 
 /-- **Velvet's total `wp` of a listed program is confirmed by `eval`**: some search never
 gives up, and all its outcomes are results that satisfy the postcondition. The converse fails
@@ -307,14 +307,14 @@ theorem wp_false_eval (h : wp False x Q s) :
     ∃ n, none ∉ Act.eval n (ofVelvetL w) s ∧
       ∀ o, some o ∈ Act.eval n (ofVelvetL w) s → o.post Q (fun _ _ => False) :=
   (Act.wp_iff_exists_eval (listed_ofVelvetL w)).1
-    ((same_ofVelvetL w).wpD.2 (wp_sound x False Q s h))
+    ((same_ofVelvetL w).wpD_iff.2 (wp_sound x False Q s h))
 
 /-- **Velvet's `wp` of a listed program, by `eval`.** Where `Velvet.wp_iff` holds (`E`, or
 loop-free) and the search never gave up, Velvet's `wp` is a check of the listed outcomes. -/
 theorem wp_iff_eval (hx : E ∨ LoopFree x) {n : Nat}
     (h : none ∉ Act.eval n (ofVelvetL w) s) :
     wp E x Q s ↔ ∀ o, some o ∈ Act.eval n (ofVelvetL w) s → o.post Q (fun _ _ => E) :=
-  (wp_iff x E hx Q s).trans ((same_ofVelvetL w).wpD.symm.trans (Act.wpD_iff_eval h))
+  (wp_iff x E hx Q s).trans ((same_ofVelvetL w).wpD_iff.symm.trans (Act.wpD_iff_eval h))
 
 /-- The search through the listed image of a loop-free program never gives up. -/
 theorem eval_loopFree (hx : LoopFree x) (n : Nat) (s : σ) :
@@ -333,7 +333,7 @@ refutes, none proves. -/
 theorem wp_true_iff_eval :
     wp True x Q s ↔
       ∀ n o, some o ∈ Act.eval n (ofVelvetL w) s → o.post Q (fun _ _ => True) :=
-  (wp_iff x True (Or.inl True.intro) Q s).trans ((same_ofVelvetL w).wpD.symm.trans
+  (wp_iff x True (Or.inl True.intro) Q s).trans ((same_ofVelvetL w).wpD_iff.symm.trans
     (Act.wpD_true.trans (Act.wlp_iff_forall_eval (listed_ofVelvetL w))))
 
 /-- **Velvet's `wp` of a loop-free listed program is decidable**, for decidable `E` and
@@ -457,7 +457,7 @@ theorem eval_coin_gives_up (n s : Nat) : none ∈ Act.eval n (ofVelvetL coinL) s
 
 /-- So the image of `coin` diverges (`Act.diverges_iff_eval`, all fuel). -/
 theorem diverges_coin (s : Nat) : (ofVelvet coin).Diverges s :=
-  (same_ofVelvetL coinL).diverges.1
+  (same_ofVelvetL coinL).diverges_iff.1
     ((Act.diverges_iff_eval (listed_ofVelvetL coinL)).2 fun n => eval_coin_gives_up n s)
 
 /-- And Velvet's total `wp` holds of no postcondition (`wp_false_eval`). -/
@@ -540,14 +540,14 @@ def ofVeilL (r : ρ) : {x : Prog ρ σ α} → Listing x → Act σ Int α
 
 /-- **The listed image has the runs of the image.** -/
 theorem same_ofVeilL (r : ρ) : ∀ {x : Prog ρ σ α} (w : Listing x),
-    Act.Same (ofVeilL r w) (ofVeil r x) := by
+    Act.Equiv (ofVeilL r w) (ofVeil r x) := by
   intro x w
   induction w with
-  | pure => exact Act.Same.refl _
-  | vis h ih => exact Act.Same.bind (Act.Same.refl _) ih
+  | pure => exact Act.Equiv.refl _
+  | vis h ih => exact Act.Equiv.bind (Act.Equiv.refl _) ih
   | @pickCont τ p f xs hxs h ih =>
-    exact Act.Same.bind
-      (Act.Same.pick (d := .list xs) (d' := .pred p) (fun a => (hxs a).symm)) ih
+    exact Act.Equiv.bind
+      (Act.Equiv.pick (d := .list xs) (d' := .pred p) (fun a => (hxs a).symm)) ih
 
 theorem listed_baseOf (y : DivM (Except Int β × σ)) : (baseOf y).Listed := by
   cases y with
