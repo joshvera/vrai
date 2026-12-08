@@ -1,4 +1,4 @@
-import Cert.NodeCert
+import Cert.Spock
 
 /-!
 Chunk-local loading (F0014, binary certificates). `checkNode c n` reads node `n`'s own row
@@ -34,3 +34,47 @@ theorem checkNode_congr (c c' : LCert σ τ ι κ) (n : Nat)
 end LiveOracle
 
 end LeslieSim
+
+namespace SpockCert
+open SpockIR LeslieSim
+
+/-- What a `--chunk j/k` process may leave out of the file: every row of `tgt` and `seg` at a
+    node `n % k ≠ j`, as long as no spec fairness instance `i % k = j` is in the chunk (whose
+    graph check reads every row). Two files that agree elsewhere get the same `certifyChunk`,
+    so the chunk's verdict on the emptied file is its verdict on the whole one, and
+    `certifyChunk_all` applies to the whole file. -/
+theorem certifyChunk_local (w : World) (F F' : File) (k j : Nat)
+    (hst : F.st = F'.st) (hrep : F.rep = F'.rep) (hini : F.ini = F'.ini) (hq : F.q = F'.q)
+    (hlv : F.levels = F'.levels) (hd : F.depth = F'.depth)
+    (hrow : ∀ n, n % k = j →
+      F.tgt.getD n #[] = F'.tgt.getD n #[] ∧ F.seg.getD n #[] = F'.seg.getD n #[])
+    (hall : (∃ i : w.I, i.val % k = j) → F.tgt = F'.tgt ∧ F.seg = F'.seg ∧ F.wit = F'.wit) :
+    certifyChunk w F k j = certifyChunk w F' k j := by
+  by_cases hi : ∃ i : w.I, i.val % k = j
+  · obtain ⟨h1, h2, h3⟩ := hall hi
+    cases F; cases F'; simp_all
+  · have hnot : ∀ i : w.I, i.val % k ≠ j := fun i h => hi ⟨i, h⟩
+    have hsize : F.st.size = F'.st.size := by rw [hst]
+    have hinit : w.oracle.checkInit (F.lcert w) = w.oracle.checkInit (F'.lcert w) := by
+      funext a s
+      cases F; cases F'
+      simp only at hst hrep hini
+      subst hst hrep hini
+      rfl
+    have hnode : ∀ n, (decide (n % k ≠ j) || w.oracle.checkNode (F.lcert w) n) =
+        (decide (n % k ≠ j) || w.oracle.checkNode (F'.lcert w) n) := by
+      intro n
+      by_cases hn : n % k = j
+      · obtain ⟨ht, hs⟩ := hrow n hn
+        rw [LiveOracle.checkNode_congr w.oracle (F.lcert w) (F'.lcert w) n]
+        · simp only [File.lcert, hsize]
+        · simp only [File.lcert, hst]
+        · simp only [File.lcert, hrep]
+        · simp only [File.lcert, hq]
+        · rfl
+        · funext a; simp only [File.lcert, ht, hsize]
+        · funext a; simp only [File.lcert, hs]
+      · simp [hn]
+    have hsz : (F.lcert w).size = (F'.lcert w).size := hsize
+    simp only [certifyChunk, hinit, hst, hsz, hnode]
+    simp [hnot]

@@ -329,8 +329,10 @@ u64 edge_end[n]  u64 m  u32 target[m]  node i's successors = target[edge_end[i-1
   chunk that holds a spec fairness instance `i % k = j`, whose graph check reads every row.
   `LiveOracle.checkNode_congr` (`Cert/ChunkLocal.lean`, no `sorry`, axioms `propext` and
   `Quot.sound`) proves that `checkNode` at `n` reads only `n`'s row and the node-indexed
-  fields. Not yet proved: the file-level statement that `certifyChunk` on the emptied file
-  equals `certifyChunk` on the full one. It waits for PR 7's changes to `Cert/Spock.lean`.
+  fields. `SpockCert.certifyChunk_local` lifts it to the file: two files that agree but for
+  the rows of other chunks' nodes (and, when an instance is in the chunk, on every row) get
+  the same `certifyChunk`, so `certifyChunk_all` covers the emptied files (axioms `propext`,
+  `Classical.choice`, `Quot.sound`).
   Every seeded mutant of `peterson` and `scheduling_allocator` fails in some chunk.
 
 Results (4 cores, Lean 4.36, spockcert with PR 7's evaluator for `SeqOf`):
@@ -348,7 +350,6 @@ once to align the file's edges with the oracle's order (untrusted) and once in `
 
 ### Not yet
 
-- The file-level chunk-local theorem (above).
 - Evaluating each node's successors once instead of twice. That changes `checkEdge` to
   find a successor among the node's edges rather than at an aligned index, a change to the
   checked algorithm.

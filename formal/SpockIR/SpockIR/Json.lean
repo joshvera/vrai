@@ -151,6 +151,7 @@ mutual
     match k with
     | "Set" => return .set (← decodeExpr v)
     | "Type" => return .type (← nat v)
+    | "Seq" => return .seq (← decodeExpr v)
     | _ => throw s!"unknown Domain {k}"
 
   partial def decodeBinders (j : Json) : D (List (LocalId × Domain)) := do (← arr j).mapM fun b => do
@@ -209,11 +210,13 @@ mutual
     | "Quant" => return .quant (← bool (← field v "exists")) (← decodeBinders (← field v "binders")) (← decodeExpr (← field v "body"))
     | "Choose" => return .choose (← nat (← field v "local")) (← decodeDomain (← field v "domain")) (← decodeExpr (← field v "body"))
     | "SumOf" => return .sumOf (← decodeBinders (← field v "binders")) (← decodeExpr (← field v "value"))
-    | "SetOf" => do
+    | "SetOf" | "SeqOf" => do
       let filter ← match fieldOpt v "filter" with
         | some f => some <$> decodeExpr f
         | none => pure none
-      return .setOf (← decodeBinders (← field v "binders")) filter (← decodeExpr (← field v "value"))
+      let bs ← decodeBinders (← field v "binders")
+      let val ← decodeExpr (← field v "value")
+      return if k == "SetOf" then .setOf bs filter val else .seqOf bs filter val
     | "MapOf" => return .mapOf (← nat (← field v "local")) (← decodeDomain (← field v "domain")) (← decodeExpr (← field v "value"))
     | "Enabled" => do
       let xs ← arr v; return .enabled (← nat (← at_ xs 0)) (← decodeExprs (← at_ xs 1))
@@ -256,7 +259,26 @@ def decodeAction (j : Json) : D Action :=
   return { name := ← str (← field j "name"), params := ← nat (← field j "params"),
            locals := ← decodeLocals (← field j "locals"), body := ← decodeStep (← field j "body") }
 
-def decodeModel (j : Json) : D Model :=
+def decodeFairness (j : Json) : D Fairness :=
+  return { action := ← nat (← field j "action"), args := ← decodeExprs (← field j "args"),
+           binders := ← decodeBinders (← field j "binders"),
+           locals := (← arr (← field j "locals")).length, strong := ← bool (← field j "strong"),
+           changes := ← natOpt j "changes" }
+
+def decodeRefinement (j : Json) : D Refinement :=
+  return { map := ← nat (← field j "map"), init := ← nat (← field j "init"),
+           next := ← nat (← field j "next"),
+           fairness := ← (← arr (← field j "fairness")).mapM decodeFairness }
+
+def decodeModel (j : Json) : D Model := do
+  -- IR older than F0014 may write fairness in another shape; the round trip and the walk
+  -- diff don't read it, and the certificate loader checks that every condition decoded.
+  let fair := match (← field j "fairness") with
+    | .arr xs => (xs.toList.mapM decodeFairness).toOption.getD []
+    | _ => []
+  let refinements ← match fieldOpt j "refinements" with
+    | some v => (← arr v).mapM decodeRefinement
+    | none => pure []
   return {
     name := ← str (← field j "name"), init := ← nat (← field j "init"),
     next := ← nat (← field j "next"), hidden := ← natsOpt j "hidden", log := ← natOpt j "log",
@@ -266,7 +288,8 @@ def decodeModel (j : Json) : D Model :=
     stepConstraints := ← nats (← field j "step_constraints"),
     properties := ← field j "properties", fairness := ← field j "fairness",
     symmetry := ← nats (← field j "symmetry"), view := ← natOpt j "view",
-    deadlock := ← bool (← field j "deadlock"), terminal := ← natOpt j "terminal" }
+    deadlock := ← bool (← field j "deadlock"), terminal := ← natOpt j "terminal",
+    fair, refinements }
 
 def arrOf {α : Type} (j : Json) (k : String) (f : Json → D α) : D (Array α) := do
   return (← (← arr (← field j k)).mapM f).toArray
@@ -345,6 +368,7 @@ mutual
   partial def encodeDomain : Domain → Json
     | .set e => tag "Set" (encodeExpr e)
     | .type t => tag "Type" (jnat t)
+    | .seq e => tag "Seq" (encodeExpr e)
 
   partial def encodeBinders (bs : List (LocalId × Domain)) : Json :=
     jarr (bs.map fun (l, d) => jarr [jnat l, encodeDomain d])
@@ -386,6 +410,9 @@ mutual
     | .choose l d body => tag "Choose" (Json.mkObj
         [("local", jnat l), ("domain", encodeDomain d), ("body", encodeExpr body)])
     | .setOf bs f v => tag "SetOf" (Json.mkObj [("binders", encodeBinders bs),
+        ("filter", match f with | some f => encodeExpr f | none => Json.null),
+        ("value", encodeExpr v)])
+    | .seqOf bs f v => tag "SeqOf" (Json.mkObj [("binders", encodeBinders bs),
         ("filter", match f with | some f => encodeExpr f | none => Json.null),
         ("value", encodeExpr v)])
     | .sumOf bs v => tag "SumOf" (Json.mkObj [("binders", encodeBinders bs), ("value", encodeExpr v)])
