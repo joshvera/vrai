@@ -21,6 +21,7 @@ jobs:
         shell: bash
         run: |
           rustup toolchain install 1.97 --profile minimal
+          mkdir -p spock/crates/spock_types/examples
           cp tools/spock/ir_dump.rs spock/crates/spock_types/examples/ir_dump.rs
           cd spock
           cargo +1.97 build -q --release -p spock_types --example ir_dump
