@@ -337,7 +337,7 @@ So there are two boundaries, and effects add the second without replacing the fi
    and in TypeScript or Ruby the same signatures. The inner `Result` is the model's: a dropped
    send is a result the model allows. The outer `DriverError` has two cases: `NotEnabled`, the
    op cannot happen now (a `recv` with nothing to deliver; allowed on an action's first op only,
-   with the implementation unchanged), and a harness failure. No line accepts either. A
+   with the implementation unchanged), and a harness failure. No complete line accepts either. A
    driver returns `NotEnabled` only where the model's op has no outcome from every related
    state (`NESim`, "Extensions"; with hidden steps it must first wait for its background
    work). The model chooses the op and its arguments; the
@@ -597,6 +597,18 @@ A partial line is accepted when (`Aborts`):
 - without `at`: `ops` is not empty and some good run of the action performs exactly `ops`.
 - with neither ops nor `at` the entry says nothing and is rejected (`zero_op_no_at_rejected`).
 
+An accepted partial line does not show that the model is sound after `ops`. If the model blocks
+at `at` (a commit-rule violation) or may fail after `ops`, the line is still accepted: a model
+`recv2` that blocks on its second receive, from one message in flight, accepts
+`partial [got 1] at recv`. Rev 13 flagged that on the verdict; rev 14 leaves it to the model
+checker's commit check (op then no successor) and to the driver's classification of its own
+error. "Never accepted" above is about entries, not events.
+
+A cancellation before the first op, with the implementation unchanged, writes nothing. If the
+harness cannot tell whether it changed anything, it writes the zero-op partial line with `at`,
+which `acheck` accepts wherever the first op is reachable. Readers reject `"partial": false`
+and a `state` on a partial line.
+
 So a partial line is not a free truncation: every guard of the model up to `at` held on the
 logged ops, and the next op of the model is the one the harness attempted.
 
@@ -687,6 +699,11 @@ failed first op "changed nothing"; how the driver and the checker report the two
 are not entries (Lean states what each is in the model, not a report format or a checker for
 it). Not proved:
 
+- that `Blocks` after at least one op contradicts `Committed` (`EffectCommit.lean`): "against
+  the commit rule" is prose, not a lemma;
+- that `acheck` rejects an entry after a partial line when the partial line's own search gives
+  up (it answers `none` there: it checks `abortOk` before the rest of the log); `none` also
+  covers a closure that is not exact;
 - that the model's own guards never block in a step-layer part after an op (a run that blocks
   there has no entry; the front end's commit rule is meant to exclude it);
 - `acheck` for a closure up to an equivalence other than `Eq`;
