@@ -410,11 +410,28 @@ theorem hsim_snd {ρ₁ ρ₂ : Type} {S : ρ₁ → ρ₂ → Prop} {R : τ₁ 
     {h₁ : Handler E τ₁ ε} {h₂ : Handler E τ₂ ε} (hh : HSim R h₁ h₂) :
     HSim (fun (w₁ : ρ₁ × τ₁) (w₂ : ρ₂ × τ₂) => S w₁.1 w₂.1 ∧ R w₁.2 w₂.2)
       (Handler.at (Lens.snd ρ₁ τ₁) h₁) (Handler.at (Lens.snd ρ₂ τ₂) h₂) := by
-  intro β c w₁ w₂ o₁ hR ho
-  obtain ⟨o, ho', rfl⟩ := (Act.run_zoom (Lens.snd ρ₁ τ₁) (h₁ β c) w₁ o₁).1 ho
-  obtain ⟨o₂, ho₂, he, hR'⟩ := hh β c _ _ _ hR.2 ho'
-  refine ⟨o₂.mapState ((Lens.snd ρ₂ τ₂).set w₂), (Act.run_zoom _ _ _ _).2 ⟨o₂, ho₂, rfl⟩, ?_⟩
-  cases o <;> cases o₂ <;> cases he <;> exact ⟨rfl, hR.1, hR'⟩
+  intro β c w₁ w₂ b w₁' hR ho
+  obtain ⟨o, ho', he⟩ := (Act.run_zoom (Lens.snd ρ₁ τ₁) (h₁ β c) w₁ _).1 ho
+  cases o with
+  | err _ _ => cases he
+  | ok b' t =>
+    cases he
+    obtain ⟨t₂, ho₂, hR'⟩ := hh β c _ _ _ _ hR.2 ho'
+    exact ⟨(Lens.snd ρ₂ τ₂).set w₂ t₂, (Act.run_zoom _ _ _ _).2 ⟨.ok b t₂, ho₂, rfl⟩, hR.1, hR'⟩
+
+/-- The mirror of `hsim_snd`, for a handler in the first component. -/
+theorem hsim_fst {ρ₁ ρ₂ : Type} {S : ρ₁ → ρ₂ → Prop} {R : τ₁ → τ₂ → Prop}
+    {h₁ : Handler E τ₁ ε} {h₂ : Handler E τ₂ ε} (hh : HSim R h₁ h₂) :
+    HSim (fun (w₁ : τ₁ × ρ₁) (w₂ : τ₂ × ρ₂) => R w₁.1 w₂.1 ∧ S w₁.2 w₂.2)
+      (Handler.at (Lens.fst τ₁ ρ₁) h₁) (Handler.at (Lens.fst τ₂ ρ₂) h₂) := by
+  intro β c w₁ w₂ b w₁' hR ho
+  obtain ⟨o, ho', he⟩ := (Act.run_zoom (Lens.fst τ₁ ρ₁) (h₁ β c) w₁ _).1 ho
+  cases o with
+  | err _ _ => cases he
+  | ok b' t =>
+    cases he
+    obtain ⟨t₂, ho₂, hR'⟩ := hh β c _ _ _ _ hR.1 ho'
+    exact ⟨(Lens.fst τ₂ ρ₂).set w₂ t₂, (Act.run_zoom _ _ _ _).2 ⟨.ok b t₂, ho₂, rfl⟩, hR', hR.2⟩
 
 /-- Handlers over their own states that simulate each other do so in any world. -/
 theorem hsim_world {R : τ₁ → τ₂ → Prop} {h₁ : Handler E τ₁ ε} {h₂ : Handler E τ₂ ε}
@@ -460,6 +477,16 @@ theorem hsim_sum {σ₁ σ₂ : Type} {R : σ₁ → σ₂ → Prop} {h₁ : Han
   cases c with
   | inl c => exact hh β c
   | inr c => exact hk β c
+
+/-- **Two drivers, two relations, one sum**: each driver simulates its model handler over its own
+state, and together they simulate the sum over the product. -/
+theorem hsim_pair {τ₁ τ₂ σ₁ σ₂ : Type} {R : τ₁ → τ₂ → Prop} {S : σ₁ → σ₂ → Prop}
+    {h₁ : Handler E τ₁ ε} {h₂ : Handler E τ₂ ε} {k₁ : Handler F σ₁ ε} {k₂ : Handler F σ₂ ε}
+    (hh : Prog.HSim R h₁ h₂) (hk : Prog.HSim S k₁ k₂) :
+    Prog.HSim (fun (w₁ : τ₁ × σ₁) (w₂ : τ₂ × σ₂) => R w₁.1 w₂.1 ∧ S w₁.2 w₂.2)
+      (sum (Handler.at (Lens.fst τ₁ σ₁) h₁) (Handler.at (Lens.snd τ₁ σ₁) k₁))
+      (sum (Handler.at (Lens.fst τ₂ σ₂) h₂) (Handler.at (Lens.snd τ₂ σ₂) k₂)) :=
+  hsim_sum (Prog.hsim_fst hh) (Prog.hsim_snd hk)
 
 end Handler
 

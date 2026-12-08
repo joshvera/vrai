@@ -15,8 +15,9 @@ asks with `pending` instead.
   handler (`pass_safe`, `deliver_safe`, `drain_safe`).
 * `Refines` is safety only. `bag_covers_fifo` and `fifo_not_covers_bag` say which handler keeps
   the other's behaviours.
-* `fifo_driver`: a FIFO network used as the driver of a model with the bag network writes only
-  logs the bag model accepts (`verdict_accepts`).
+* `bag_driver`: a network driver that simulates the bag network writes only logs the bag model
+  accepts (`verdict_accepts`). `fifo_driver` is a FIFO network; `flakyFifo_driver` is one whose
+  harness may also fail, which ends no line and so needs no counterpart in the model.
 * `wire_log` replays a three-line log under `bag`.
 * Errors are results: `send` returns `Except NetErr Unit`, and the workload handles a dropped
   send by keeping the token. A lossy network (`lossy`) refines the same contract, so the same
@@ -292,18 +293,55 @@ abbrev wacts (l : Lab) : Prog Net World Unit Unit := inWorld (List Nat) (acts l)
 /-- What a log line may observe: the workload's state (who holds the token). -/
 abbrev view (w : World) : St := w.1
 
-/-- **A FIFO network, used as the driver of the bag model, writes only logs the model accepts.**
-`fifo_within_bag` is the whole obligation; the frame comes from the world. -/
-theorem fifo_driver {w w' : World} {lines : List (Line Lab Wire St)}
-    (hs : Steps (WStep (Handler.at net fifo) wireM wacts view) w lines w') {n : Nat}
+/-- **A network driver that simulates the bag model writes only logs the model accepts.** The
+simulation is the whole obligation; the frame comes from the world. -/
+theorem bag_driver {h : Handler Net (List Nat) Unit} (hh : HSim Eq h bag) {w w' : World}
+    {lines : List (Line Lab Wire St)}
+    (hs : Steps (WStep (Handler.at net h) wireM wacts view) w lines w') {n : Nat}
     {ends : List World}
     (hv : verdict n (Handler.at net bag) wireM wacts view [w] lines = some ends) :
     w' ∈ ends := by
-  obtain ⟨w₂, hw₂, hR⟩ := verdict_accepts (hsim_world (hsim_of_within fifo_within_bag)) wireM
+  obtain ⟨w₂, hw₂, hR⟩ := verdict_accepts (hsim_world hh) wireM
     (fun l => psim_world Eq (acts l)) (fun _ _ hR => hR.1) ⟨rfl, rfl⟩ hs hv
   have : w' = w₂ := Prod.ext hR.1 hR.2
   subst this
   exact hw₂
+
+/-- A FIFO network as the driver: `fifo_within_bag` is the obligation. -/
+theorem fifo_driver {w w' : World} {lines : List (Line Lab Wire St)}
+    (hs : Steps (WStep (Handler.at net fifo) wireM wacts view) w lines w') {n : Nat}
+    {ends : List World}
+    (hv : verdict n (Handler.at net bag) wireM wacts view [w] lines = some ends) :
+    w' ∈ ends :=
+  bag_driver (hsim_of_within fifo_within_bag) hs hv
+
+/-- A FIFO driver whose harness may fail a `recv`. The model has no such outcome, and it need
+not: a failure ends no line, so the simulation is on good outcomes only. -/
+def flakyFifo : Handler Net (List Nat) Unit
+  | _, .send d => fifo _ (.send d)
+  | _, .recv => Act.bind (Act.pick (.list [true, false])) fun ok =>
+      if ok then fifo _ .recv else Act.fail ()
+  | _, .pending => fifo _ .pending
+
+theorem flakyFifo_hsim : HSim Eq flakyFifo bag := by
+  intro β c n _ b n' hR ho
+  subst hR
+  refine ⟨n', ?_, rfl⟩
+  cases c with
+  | send d => exact fifo_within_bag _ _ _ _ ho
+  | pending => exact fifo_within_bag _ _ _ _ ho
+  | recv =>
+    obtain ⟨ok, -, ho⟩ := Act.run_pick_bind.1 ho
+    cases ok
+    · simp [Act.run_fail] at ho
+    · exact fifo_within_bag _ _ _ _ ho
+
+theorem flakyFifo_driver {w w' : World} {lines : List (Line Lab Wire St)}
+    (hs : Steps (WStep (Handler.at net flakyFifo) wireM wacts view) w lines w') {n : Nat}
+    {ends : List World}
+    (hv : verdict n (Handler.at net bag) wireM wacts view [w] lines = some ends) :
+    w' ∈ ends :=
+  bag_driver flakyFifo_hsim hs hv
 
 /-! ## Replaying wire logs -/
 

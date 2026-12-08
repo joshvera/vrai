@@ -160,10 +160,6 @@ theorem sim_liftP : ∀ {α : Type} (x : Prog E σ ε α), Sim x (liftP (W := W)
   | _, .bind x f => Sim.bind (sim_liftP x) (fun a => sim_liftP (f a))
   | _, .loop k a => Sim.loop (fun a => sim_liftP (k a)) a
 
-theorem run_keepL (x : Act σ ε α) (r : σ × List W) (o' : Out (σ × List W) ε α) :
-    (Act.liftAct keepL x).Run r o' ↔ ∃ o, x.Run r.1 o ∧ o' = o.mapState (·, r.2) :=
-  Act.run_zoom (Lens.fst σ (List W)) x r o'
-
 /-- A replayed run is a logged run. -/
 theorem runL_of_replay {h : Handler E σ ε} {M : Matcher E ε W} {α : Type}
     {y : Prog E (σ × List W) ε α} {r : σ × List W} {tr' : List (Event E ε)}
@@ -175,7 +171,7 @@ theorem runL_of_replay {h : Handler E σ ε} {M : Matcher E ε W} {α : Type}
     intro x hs
     cases hs with
     | act x =>
-      obtain ⟨o, ho, rfl⟩ := (run_keepL x r o').1 hy
+      obtain ⟨o, ho, rfl⟩ := (Act.run_zoom (Lens.fst σ (List W)) x r o').1 hy
       exact ⟨[], r.2, o, rfl, RunL.act ho, rfl⟩
     | pure a =>
       rw [Act.run_pure] at hy
@@ -226,7 +222,7 @@ theorem replay_of_runL {h : Handler E σ ε} (M : Matcher E ε W) {α : Type} {x
   | @act α x s o hx =>
     intro rest y hs
     cases hs with
-    | act x => exact RunL.act ((run_keepL x _ _).2 ⟨o, hx, rfl⟩)
+    | act x => exact RunL.act ((Act.run_zoom (Lens.fst σ (List W)) x _ _).2 ⟨o, hx, rfl⟩)
     | pure a =>
       rw [Act.run_pure] at hx
       subst hx
@@ -271,7 +267,7 @@ theorem state_mapState {σ' : Type} (f : σ → σ') (o : Out σ ε α) :
     (o.mapState f).state = f o.state := by
   cases o <;> rfl
 
-/-- A whole line: the replay consumed the wire log. It may end well or in a logged error. -/
+/-- A whole line: the replay consumed the wire log. -/
 theorem replay_end (h : Handler E σ ε) (M : Matcher E ε W) (x : Prog E σ ε α) (s : σ)
     (w : List W) (o' : Out (σ × List W) ε α) (ho : o'.state.2 = []) :
     (replay h M x).Run (s, w) o' ↔
@@ -627,7 +623,7 @@ theorem steps_sim {R : σ₁ → σ₂ → Prop} {h₁ : Handler E σ₁ ε} {h�
   | @step u u₁ u' l ls h₁ _ ih =>
     intro s₂ hR
     obtain ⟨tr, a, hw, hr, hacc⟩ := h₁
-    obtain ⟨o₂, ho₂, he, hR'⟩ := runL_sim hh hr _ _ (ha _) hR
+    obtain ⟨o₂, ho₂, he, hR'⟩ := runL_sim hh hr trivial _ _ (ha _) hR
     cases o₂ with
     | err _ _ => cases he
     | ok a₂ t₂ =>
@@ -649,6 +645,21 @@ theorem verdict_accepts {R : σ₁ → σ₂ → Prop} {h₁ : Handler E σ₁ �
     (hver : verdict n h₂ M acts₂ view₂ [s₂] lines = some ends) : ∃ s₂' ∈ ends, R s₁' s₂' := by
   obtain ⟨s₂', hst, hR'⟩ := steps_sim hh M ha hv hs s₂ hR
   exact ⟨s₂', (verdict_exact hver s₂').2 ⟨s₂, List.mem_singleton_self _, hst⟩, hR'⟩
+
+/-- **The driver's log is accepted.** For listed model handlers and actions, some loop fuel makes
+the validator list an end state related to the driver's. A verdict can still be `none` (another
+branch of a line may never stop), but this end state is found. -/
+theorem driver_accepted {R : σ₁ → σ₂ → Prop} {h₁ : Handler E σ₁ ε} {h₂ : Handler E σ₂ ε}
+    (hh : HSim R h₁ h₂) (M : Matcher E ε W) {acts₁ : Lab → Prog E σ₁ ε α}
+    {acts₂ : Lab → Prog E σ₂ ε α} (ha : ∀ l, PSim R (acts₁ l) (acts₂ l))
+    {view₁ : σ₁ → Ob} {view₂ : σ₂ → Ob} (hv : ∀ s₁ s₂, R s₁ s₂ → view₁ s₁ = view₂ s₂)
+    (hl : ∀ β (c : E β), (h₂ β c).Listed) (hla : ∀ l, Listed (acts₂ l))
+    {s₁ s₁' : σ₁} {s₂ : σ₂} {lines : List (Line Lab W Ob)} (hR : R s₁ s₂)
+    (hs : Steps (WStep h₁ M acts₁ view₁) s₁ lines s₁') :
+    ∃ n, ∃ s₂' ∈ checkLines n h₂ M acts₂ view₂ [s₂] lines, R s₁' s₂' := by
+  obtain ⟨s₂', hst, hR'⟩ := steps_sim hh M ha hv hs s₂ hR
+  obtain ⟨n, hn⟩ := checkLines_complete M hl hla hst
+  exact ⟨n, s₂', hn [s₂] (List.mem_singleton_self _), hR'⟩
 
 end Driver
 

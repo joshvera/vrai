@@ -33,7 +33,7 @@ proves:
   (`Within`) is refinement, and carries to logs.
 * `runL_ok_covers`, `covers_iff_wpA`: coverage (`Covers`, the angelic obligation) transfers good
   runs, so enabledness and deadlock freedom. `Refines` alone is safety only (`stuck_refines`).
-* `runL_sim`: a forward simulation `R` between two state types carries logged runs from one
+* `runL_sim`: a forward simulation `R` between two state types carries good logged runs from one
   handler to another with the same log. This is the driver theorem's core: a driver has its own
   state, and `Within` compares handlers over one state.
 * `steps_iff`, `steps_mono`: logged behaviours of a labelled family of actions, one log line per
@@ -415,53 +415,47 @@ inductive PSim (R : σ₁ → σ₂ → Prop) : {α : Type} → Prog E σ₁ ε 
   | loop {α β : Type} {k₁ : α → Prog E σ₁ ε (α ⊕ β)} {k₂ : α → Prog E σ₂ ε (α ⊕ β)}
       (hk : ∀ a, PSim R (k₁ a) (k₂ a)) (a : α) : PSim R (.loop k₁ a) (.loop k₂ a)
 
-/-- `h₁` (say, a driver's) simulates `h₂` (the model's) through `R`. -/
+/-- `h₁` (say, a driver's) simulates `h₂` (the model's) through `R`, on good outcomes. Lines end
+well, so a driver's failures (harness errors) are not matched: they end no line. -/
 def HSim (R : σ₁ → σ₂ → Prop) (h₁ : Handler E σ₁ ε) (h₂ : Handler E σ₂ ε) : Prop :=
-  ∀ (β : Type) (c : E β), ActSim R (h₁ β c) (h₂ β c)
+  ∀ (β : Type) (c : E β) s₁ s₂ (b : β) s₁', R s₁ s₂ → (h₁ β c).Run s₁ (.ok b s₁') →
+    ∃ s₂', (h₂ β c).Run s₂ (.ok b s₂') ∧ R s₁' s₂'
 
-/-- **Simulation carries logged runs**, with the same log. -/
+/-- **Simulation carries good logged runs**, with the same log. -/
 theorem runL_sim {R : σ₁ → σ₂ → Prop} {h₁ : Handler E σ₁ ε} {h₂ : Handler E σ₂ ε}
     (hh : HSim R h₁ h₂) {α : Type} {x₁ : Prog E σ₁ ε α} {s₁ : σ₁} {tr : List (Event E ε)}
     {o₁ : Out σ₁ ε α} (hr : RunL h₁ x₁ s₁ tr o₁) :
-    ∀ (x₂ : Prog E σ₂ ε α) (s₂ : σ₂), PSim R x₁ x₂ → R s₁ s₂ →
+    o₁.IsOk → ∀ (x₂ : Prog E σ₂ ε α) (s₂ : σ₂), PSim R x₁ x₂ → R s₁ s₂ →
       ∃ o₂, RunL h₂ x₂ s₂ tr o₂ ∧ ORel R o₁ o₂ := by
   induction hr with
   | act hx =>
-    intro x₂ s₂ hs hR
+    intro _ x₂ s₂ hs hR
     cases hs with
     | act h =>
       obtain ⟨o₂, ho₂, hrel⟩ := h _ _ _ hR hx
       exact ⟨o₂, .act ho₂, hrel⟩
   | @op _ c s o hc =>
-    intro x₂ s₂ hs hR
+    intro hok x₂ s₂ hs hR
     cases hs
-    obtain ⟨o₂, ho₂, hrel⟩ := hh _ c _ _ _ hR hc
-    refine ⟨o₂, ?_, hrel⟩
-    rw [hrel.1]
-    exact .op ho₂
+    cases o with
+    | err _ _ => exact hok.elim
+    | ok b s' =>
+      obtain ⟨s₂', ho₂, hR'⟩ := hh _ c _ _ _ _ hR hc
+      exact ⟨.ok b s₂', .op ho₂, rfl, hR'⟩
   | bindOk _ _ ih₁ ih₂ =>
-    intro x₂ s₂ hs hR
+    intro hok x₂ s₂ hs hR
     cases hs with
     | bind hx hf =>
-      obtain ⟨o₂, ho₂, he, hR'⟩ := ih₁ _ _ hx hR
+      obtain ⟨o₂, ho₂, he, hR'⟩ := ih₁ trivial _ _ hx hR
       cases o₂ with
       | err _ _ => cases he
       | ok a₂ t₂ =>
         cases he
-        obtain ⟨o₃, ho₃, hrel⟩ := ih₂ _ _ (hf _) hR'
+        obtain ⟨o₃, ho₃, hrel⟩ := ih₂ hok _ _ (hf _) hR'
         exact ⟨o₃, .bindOk ho₂ ho₃, hrel⟩
-  | bindErr _ ih =>
-    intro x₂ s₂ hs hR
-    cases hs with
-    | bind hx hf =>
-      obtain ⟨o₂, ho₂, he, hR'⟩ := ih _ _ hx hR
-      cases o₂ with
-      | ok _ _ => cases he
-      | err e₂ t₂ =>
-        cases he
-        exact ⟨.err _ t₂, .bindErr ho₂, rfl, hR'⟩
+  | bindErr _ _ => intro hok; exact hok.elim
   | @loop _ _ k₁ a s tr o _ ih =>
-    intro x₂ s₂ hs hR
+    intro hok x₂ s₂ hs hR
     cases hs with
     | @loop _ _ _ k₂ hk _ =>
       have hag : ∀ r, PSim R (again k₁ r) (again k₂ r) := by
@@ -472,7 +466,7 @@ theorem runL_sim {R : σ₁ → σ₂ → Prop} {h₁ : Handler E σ₁ ε} {h�
           refine PSim.act fun s₁ s₂ o₁ hR ho => ?_
           rw [Act.run_pure] at ho; subst ho
           exact ⟨.ok b s₂, Act.run_pure.2 rfl, rfl, hR⟩
-      obtain ⟨o₂, ho₂, hrel⟩ := ih _ _ (PSim.bind (hk _) hag) hR
+      obtain ⟨o₂, ho₂, hrel⟩ := ih hok _ _ (PSim.bind (hk _) hag) hR
       exact ⟨o₂, .loop ho₂, hrel⟩
 
 end Sim
@@ -486,23 +480,25 @@ theorem psim_refl : ∀ {α : Type} (x : Prog E σ ε α), PSim (E := E) (ε := 
   | _, .loop k a => .loop (fun a => psim_refl (k a)) a
 
 theorem hsim_of_within {h₁ h₂ : Handler E σ ε} (hw : Within h₁ h₂) : HSim Eq h₁ h₂ :=
-  fun β c s₁ s₂ o₁ hR ho => by subst hR; exact ⟨o₁, hw β c s₁ o₁ ho, rfl, rfl⟩
+  fun β c s₁ _ _ s₁' hR ho => by subst hR; exact ⟨s₁', hw β c s₁ _ ho, rfl⟩
 
-/-- A handler within another only produces logs the other explains: `runL_sim` at `Eq`. -/
+/-- A handler within another only produces good logs the other explains: `runL_sim` at `Eq`. -/
 theorem runL_mono {h₁ h₂ : Handler E σ ε} (hw : Within h₁ h₂) {x : Prog E σ ε α} {s : σ}
-    {tr : List (Event E ε)} {o : Out σ ε α} (hr : RunL h₁ x s tr o) : RunL h₂ x s tr o := by
-  obtain ⟨o₂, ho₂, he, hs⟩ := runL_sim (hsim_of_within hw) hr x s (psim_refl x) rfl
+    {tr : List (Event E ε)} {o : Out σ ε α} (hr : RunL h₁ x s tr o) (hok : o.IsOk) :
+    RunL h₂ x s tr o := by
+  obtain ⟨o₂, ho₂, he, hs⟩ := runL_sim (hsim_of_within hw) hr hok x s (psim_refl x) rfl
   have : o = o₂ := by cases o <;> cases o₂ <;> cases he <;> cases hs <;> rfl
   exact this ▸ ho₂
 
 /-- **Inclusion on an invariant of the handler's own state.** If `I` holds, is kept by every
-operation of `h₁` (good ends and errors alike), and `h₁` stays within `h₂` where `I` holds, then
-`h₁` simulates `h₂` through `R a b := a = b ∧ I a`. -/
+good outcome of `h₁`, and those outcomes are `h₂`'s where `I` holds, then `h₁` simulates `h₂`
+through `R a b := a = b ∧ I a`. This carries logs (`runL_sim`); it is not a `Refines`. -/
 theorem hsim_inv {h₁ h₂ : Handler E σ ε} {I : σ → Prop}
-    (hw : ∀ β (c : E β) s o, I s → (h₁ β c).Run s o → (h₂ β c).Run s o ∧ I o.state) :
+    (hw : ∀ β (c : E β) s b s', I s → (h₁ β c).Run s (.ok b s') →
+      (h₂ β c).Run s (.ok b s') ∧ I s') :
     HSim (fun a b => a = b ∧ I a) h₁ h₂ := by
-  rintro β c s₁ s₂ o₁ ⟨rfl, hI⟩ ho
-  exact ⟨o₁, (hw β c _ _ hI ho).1, rfl, rfl, (hw β c _ _ hI ho).2⟩
+  rintro β c s₁ s₂ b s₁' ⟨rfl, hI⟩ ho
+  exact ⟨s₁', (hw β c _ _ _ hI ho).1, rfl, (hw β c _ _ _ hI ho).2⟩
 
 /-! ## Logged behaviours of a labelled system -/
 
@@ -550,7 +546,7 @@ theorem steps_mono {Lab : Type} {h₁ h₂ : Handler E σ ε} (hw : Within h₁ 
   | refl s => exact Steps.refl s
   | step h₁ _ ih =>
     obtain ⟨a, ha⟩ := h₁
-    exact Steps.step ⟨a, runL_mono hw ha⟩ ih
+    exact Steps.step ⟨a, runL_mono hw ha trivial⟩ ih
 
 end Prog
 
