@@ -22,3 +22,5 @@ import Cert.Sym
 #print axioms LeslieSim.LiveSym.expand_check
 #print axioms LeslieSim.LiveSym.refines_spec
 #print axioms LeslieSim.ring_live
+#print axioms LeslieSim.Ren.refines_spec_unfolded
+#print axioms LeslieSim.r3_live
