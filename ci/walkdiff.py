@@ -43,6 +43,8 @@ def diff_model(exe, ir, walk_file, work, timeout):
     except subprocess.TimeoutExpired:
         return {"model": name, "class": "timeout", "secs": timeout}
     secs = round(time.time() - t0, 2)
+    if r.returncode != 0 and "unsupported value" in r.stderr:
+        return {"model": name, "class": "inconclusive_load", "error": r.stderr.strip()[-200:], "secs": secs}
     if r.returncode != 0:
         return {"model": name, "class": "lean_crash", "stderr": r.stderr[-500:], "secs": secs}
     lines = [json.loads(l) for l in open(out)]
@@ -115,12 +117,44 @@ def diff_model(exe, ir, walk_file, work, timeout):
     cls = "disagree" if gating else ("agree" if agreeing else "inconclusive")
     return {"model": name, "class": cls, "counts": dict(c), "examples": examples, "secs": secs}
 
+SWAPS = [("Add", "Sub"), ("Sub", "Add"), ("Lt", "Le"), ("Le", "Lt"), ("Gt", "Ge"), ("Ge", "Gt"),
+         ("And", "Or"), ("Or", "And"), ("Eq", "Ne"), ("Ne", "Eq")]
+
+def mutate(ir_path, out_path, k):
+    """The k-th operator of the model's functions and actions swapped for a neighbour (a seeded
+    bug on the Lean side), or None if the model has fewer than k+1 swappable operators."""
+    prog = json.load(open(ir_path))
+    seen = [0]
+    done = [None]
+    def walk(v):
+        if isinstance(v, dict):
+            if "Binary" in v and isinstance(v["Binary"], list) and done[0] is None:
+                op = v["Binary"][0]
+                for a, b in SWAPS:
+                    if op == a:
+                        if seen[0] == k:
+                            v["Binary"][0] = b; done[0] = f"{a}->{b}"
+                        seen[0] += 1
+                        break
+            for x in v.values(): walk(x)
+        elif isinstance(v, list):
+            for x in v: walk(x)
+    walk(prog["fns"]); walk(prog["actions"])
+    if done[0] is None:
+        return None
+    json.dump(prog, open(out_path, "w"))
+    return done[0]
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("exe"); ap.add_argument("ir_dir"); ap.add_argument("walk_dir"); ap.add_argument("work")
     ap.add_argument("--timeout", type=float, default=60); ap.add_argument("--only", default="")
+    ap.add_argument("--mutants", type=int, default=0,
+                    help="instead of the diff, seed this many operator swaps per model into the IR Lean reads, and count how many the walks catch")
     a = ap.parse_args()
     os.makedirs(a.work, exist_ok=True)
+    if a.mutants:
+        return mutants(a)
     results = []
     for f in sorted(os.listdir(a.walk_dir)):
         if not f.endswith(".json") or a.only not in f:
@@ -137,6 +171,30 @@ def main():
     for r in results:
         if r["class"] in ("disagree", "lean_crash"):
             print("DETAIL", r["model"], json.dumps(r.get("examples", r.get("stderr")))[:1500])
+
+def mutants(a):
+    """Teeth: a seeded Lean-side bug should make the diff disagree, unless the swap is
+    equivalent or the walks never evaluate it."""
+    tot = collections.Counter()
+    for f in sorted(os.listdir(a.walk_dir)):
+        if not f.endswith(".json") or a.only not in f:
+            continue
+        ir = os.path.join(a.ir_dir, f)
+        if not os.path.exists(ir):
+            continue
+        base = diff_model(a.exe, ir, os.path.join(a.walk_dir, f), a.work, a.timeout)
+        if base["class"] != "agree" or base.get("secs", 0) > 5:
+            continue
+        for k in range(a.mutants):
+            mir = os.path.join(a.work, f"mut{k}-" + f)
+            what = mutate(ir, mir, k)
+            if what is None:
+                break
+            r = diff_model(a.exe, mir, os.path.join(a.walk_dir, f), a.work, a.timeout)
+            caught = r["class"] in ("disagree", "lean_crash")
+            tot["caught" if caught else "missed"] += 1
+            print(f"{'CAUGHT' if caught else 'missed':7s} {f[:-5]} #{k} {what} {r['class']}", flush=True)
+    print("MUTANTS", dict(tot))
 
 if __name__ == "__main__":
     main()

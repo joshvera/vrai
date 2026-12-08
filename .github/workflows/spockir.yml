@@ -50,3 +50,6 @@ jobs:
       - name: diff the engine's walks against Lean
         if: always()
         run: python3 ci/walkdiff.py formal/SpockIR/.lake/build/bin/spockir ir walks work-walks --timeout 60
+      - name: seeded Lean-side bugs the walk diff catches
+        if: always()
+        run: python3 ci/walkdiff.py formal/SpockIR/.lake/build/bin/spockir ir walks work-mutants --timeout 20 --mutants 3
