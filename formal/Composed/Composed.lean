@@ -6,6 +6,7 @@ import Composed.TypedTLA
 import Composed.Velvet
 import Composed.Veil
 import Composed.LentilTLA
+import Composed.LeslieBridge
 import Composed.Examples.Net
 
 /-!
@@ -98,3 +99,11 @@ in the package fails the build through its warning.
 #print axioms Composed.RefinesVia.trans
 #print axioms Composed.Act.enabled_iff_not_wlp
 #print axioms Composed.Act.tlaEnabled_iff_not_wlp
+#print axioms Composed.spec_iff_safety_stutter
+#print axioms Composed.spec_iff_safety
+#print axioms Composed.wf_iff_leslie
+#print axioms Composed.sf_iff_leslie
+#print axioms Composed.spec_simulation
+#print axioms Composed.spec_fair_simulation
+#print axioms Composed.Leslie.SimulationRel.soundness
+#print axioms Composed.Leslie.FairObsSim.refines
