@@ -58,6 +58,7 @@ def diff_model(exe, ir, walk_file, work, timeout):
         return {"model": name, "class": "inconclusive_load", "error": lines[0]["load"], "secs": secs}
     init = lines[0]["init"]
     answers = {(l["walk"], l["i"]): l["answer"] for l in lines[1:]}
+    invariants = {(l["walk"], l["i"]): l.get("invariants", []) for l in lines[1:]}
     walks = doc["walks"]
     if not walks or all(w.get("refused") for w in walks):
         return {"model": name, "class": "refused", "refused": walks[0].get("refused") if walks else None, "secs": secs}
@@ -79,6 +80,20 @@ def diff_model(exe, ir, walk_file, work, timeout):
             if a is None:
                 note("no_answer", {"walk": wi, "i": i}); continue
             last = i == len(sv) - 1
+            invs = invariants.get((wi, i), [])
+            if any(isinstance(x, dict) and x.get("kind") == "undefined" for x in invs):
+                c["invariant_error"] += 1
+            elif any(isinstance(x, dict) for x in invs):
+                c["inconclusive_invariant"] += 1
+            elif last and w.get("stopped") == "violated":
+                if False in invs:
+                    c["violation_agree"] += 1
+                else:
+                    c["violation_not_invariant"] += 1  # a range type or step property: not compared yet
+            elif False in invs:
+                note("invariant_false_engine_continued", {"walk": wi, "i": i, "state": s})
+            else:
+                c["invariants_agree"] += 1
             if "error" in a:
                 kind = a["error"]["kind"]
                 if kind != "undefined":
@@ -106,13 +121,13 @@ def diff_model(exe, ir, walk_file, work, timeout):
                 elif moves == len(set(changing)):
                     c["moves_agree_distinct"] += 1
                 else:
-                    c["moves_differ"] += 1
-                    if c["moves_differ"] <= 2 and len(examples) < 5:
-                        examples.append({"kind": "moves_differ", "walk": wi, "i": i, "engine": w["offered"][i],
-                                         "lean": len(changing), "lean_distinct": len(set(changing))})
+                    note("moves_differ", {"walk": wi, "i": i, "engine": w["offered"][i],
+                                          "lean": len(changing), "lean_distinct": len(set(changing))})
             elif last and w.get("stopped") == "no_moves" and changing:
                 note("lean_moves_at_engine_deadend", {"walk": wi, "i": i, "lean_n": len(changing)})
-    gating = [k for k in ("init_missing", "step_missing", "lean_errs_engine_not", "engine_errs_lean_not", "no_answer") if c[k]]
+    gating = [k for k in ("init_missing", "step_missing", "lean_errs_engine_not", "engine_errs_lean_not",
+                          "no_answer", "moves_differ", "invariant_false_engine_continued",
+                          "lean_moves_at_engine_deadend", "invariant_error") if c[k]]
     agreeing = c["step_agree"] + c["error_agree"] + c["init_agree"]
     cls = "disagree" if gating else ("agree" if agreeing else "inconclusive")
     return {"model": name, "class": cls, "counts": dict(c), "examples": examples, "secs": secs}
@@ -139,7 +154,7 @@ def mutate(ir_path, out_path, k):
             for x in v.values(): walk(x)
         elif isinstance(v, list):
             for x in v: walk(x)
-    walk(prog["fns"]); walk(prog["actions"])
+    walk(prog["actions"]); walk(prog["fns"])
     if done[0] is None:
         return None
     json.dump(prog, open(out_path, "w"))

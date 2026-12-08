@@ -38,8 +38,11 @@ def walks (irPath walksPath outPath : String) : IO UInt32 := do
       for (st, si) in states.zipIdx do
         let fields ← orThrow "fields" (do (← arr (← field st "fields")).mapM decodeVal)
         let s := Val.struct prog.state fields
+        let invs := c.prog.model.invariants.map fun f => match c.predicate f s with
+          | .ok b => toJson b
+          | .error e => errJson e
         out.putStrLn (Json.mkObj [("walk", jnat wi), ("i", jnat si),
-          ("answer", answer (c.successors s))]).compress
+          ("answer", answer (c.successors s)), ("invariants", jarr invs)]).compress
     return 0
 
 def main (args : List String) : IO UInt32 := do

@@ -462,4 +462,9 @@ def Ctx.initStates (c : Ctx) : M (List Val) := runAction c maxDepth c.prog.model
 def Ctx.successors (c : Ctx) (s : Val) : M (List Val) :=
   runAction c maxDepth c.prog.model.next [s] false
 
+/-- The value of the model's function `f` of one state, `fn(self: State) -> Bool`. -/
+def Ctx.predicate (c : Ctx) (f : FnId) (s : Val) : M Bool := do
+  let some fn := c.prog.fns[f]? | unsup s!"no function {f}"
+  (← eval c maxDepth ((Env.new fn.locals.length).put 0 s) fn.body).asBool
+
 end SpockIR
