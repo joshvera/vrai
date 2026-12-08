@@ -5,6 +5,7 @@ import Composed.TypedTLA
 import Composed.Examples.Net
 import Composed.Effects
 import Composed.Examples.NetEffect
+import Composed.EffectTheorems
 
 /-!
 # Composed semantics for Spock (F0013)
@@ -43,3 +44,20 @@ them proved, and embeddings of Typed TLA's actions and Lentil's (Veil's) tempora
 #print axioms Composed.Prog.refines_specOf_iff
 #print axioms Composed.Prog.runL_mono
 #print axioms Composed.Prog.wp_mono
+#print axioms Composed.Prog.wpA_specAOf
+#print axioms Composed.Prog.wpA_handle
+#print axioms Composed.Prog.mem_enumL
+#print axioms Composed.Prog.checkLog_iff
+#print axioms Composed.Prog.runL_bind
+#print axioms Composed.Prog.steps_iff
+#print axioms Composed.Prog.steps_mono
+#print axioms Composed.Prog.refinesOn_iff
+#print axioms Composed.Prog.soundnessOn
+#print axioms Composed.Prog.refinesOn_specOf_iff
+#print axioms Composed.Prog.enabled_perform
+#print axioms Composed.Prog.runL_congr
+#print axioms Composed.Prog.live_within_not_enough
+#print axioms Composed.Act.run_zoom
+#print axioms Composed.Act.wp_zoom
+#print axioms Composed.Act.zoom_frame
+#print axioms Composed.Handler.at_frame
