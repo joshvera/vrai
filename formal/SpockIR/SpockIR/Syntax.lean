@@ -1,0 +1,189 @@
+import Lean.Data.Json
+
+/-!
+# `spock_ir`, mirrored
+
+The IR the Spock engine runs (`crates/spock_ir/src/lib.rs`), constructor for constructor, so
+that a Lean evaluator can be diffed against the engine. Ids are indices (`Nat`); spans are
+dropped. Machine integers (`BitVec`) are kept as raw JSON for now: four corpus models use them.
+-/
+
+namespace SpockIR
+
+open Lean (Json)
+
+abbrev TyId := Nat
+abbrev TypeId := Nat
+abbrev ConstId := Nat
+abbrev FnId := Nat
+abbrev ActionId := Nat
+abbrev LocalId := Nat
+
+/-- `spock_ir::Type`. -/
+inductive Ty where
+  | bool
+  | int
+  | range (lo hi : ConstId)
+  | nat
+  | defn (t : TypeId)
+  | set (elem : TyId)
+  | map (key val : TyId)
+  | seq (elem : TyId)
+  | tuple (elems : List TyId)
+  | bitvec (raw : Json)
+
+structure Field where
+  name : String
+  ty : TyId
+
+structure Ctor where
+  name : String
+  fields : List Field
+
+inductive TypeDefKind where
+  | struct (fields : List Field)
+  | variant (ctors : List Ctor)
+  | atoms (names : List String)
+  | abstract
+
+structure TypeDef where
+  name : String
+  kind : TypeDefKind
+
+structure Local where
+  name : String
+  ty : TyId
+
+inductive UnOp where
+  | not | neg
+  deriving DecidableEq, Repr
+
+inductive BinOp where
+  | and | or | implies | eq | ne | lt | le | gt | ge | add | sub | mul | div | rem
+  | union | intersect | diff | mem | subset | concat
+  deriving DecidableEq, Repr
+
+inductive Builtin where
+  | len | keys | hasKey | remove | rangeSet | rangeSetExcl | unionAll | subsets | maps | push
+  | head | tail | slice | elements | min | max | toNat | defined
+  | bitvec (raw : Json)
+
+inductive Pattern where
+  | wild
+  | bind (l : LocalId)
+  | bool (b : Bool)
+  | int (n : Int)
+  | atom (t : TypeId) (i : Nat)
+  | ctor (t : TypeId) (i : Nat) (args : List Pattern)
+  | tuple (elems : List Pattern)
+  | or (alts : List Pattern)
+  | bitvec (raw : Json)
+
+mutual
+  /-- `spock_ir::Expr`: a kind and its type. -/
+  inductive Expr where
+    | mk (kind : ExprKind) (ty : TyId)
+
+  inductive Domain where
+    | set (e : Expr)
+    | type (t : TyId)
+
+  inductive PathStep where
+    | field (i : Nat)
+    | component (i : Nat)
+    | index (e : Expr)
+
+  inductive ExprKind where
+    | bool (b : Bool)
+    | int (n : Int)
+    | atom (t : TypeId) (i : Nat)
+    | const (c : ConstId)
+    | local_ (l : LocalId)
+    | field (e : Expr) (i : Nat)
+    | component (e : Expr) (i : Nat)
+    | index (e k : Expr)
+    | unary (op : UnOp) (e : Expr)
+    | binary (op : BinOp) (a b : Expr)
+    | builtin (b : Builtin) (args : List Expr)
+    | call (f : FnId) (args : List Expr)
+    | ite (c t e : Expr)
+    | match_ (scrut : Expr) (arms : List (Pattern × Expr))
+    | let_ (l : LocalId) (value body : Expr)
+    | struct (t : TypeId) (fields : List Expr)
+    | ctor (t : TypeId) (i : Nat) (args : List Expr)
+    | tuple (elems : List Expr)
+    | set (elems : List Expr)
+    | seq (elems : List Expr)
+    | map (entries : List (Expr × Expr))
+    | update (base : Expr) (updates : List (List PathStep × Expr))
+    | quant (exists_ : Bool) (binders : List (LocalId × Domain)) (body : Expr)
+    | choose (l : LocalId) (d : Domain) (body : Expr)
+    | setOf (binders : List (LocalId × Domain)) (filter : Option Expr) (value : Expr)
+    | mapOf (l : LocalId) (d : Domain) (value : Expr)
+    | enabled (a : ActionId) (args : List Expr)
+    | bitvec (raw : Json)
+end
+
+/-- `spock_ir::Step`: the body of an action. -/
+inductive Step where
+  | yield (e : Expr)
+  | stop
+  | let_ (l : LocalId) (value : Expr) (k : Step)
+  | oneOf (l : LocalId) (d : Domain) (k : Step)
+  | any (branches : List Step)
+  | ite (c : Expr) (t e : Step)
+  | match_ (scrut : Expr) (arms : List (Pattern × Step))
+  | bind (l : LocalId) (a : ActionId) (args : List Expr) (k : Step)
+  | random (l : LocalId) (d : Domain) (outcome : Expr)
+
+structure Const where
+  name : String
+  ty : TyId
+  locals : List Local
+  value : Option Expr
+
+structure Function where
+  name : String
+  params : Nat
+  locals : List Local
+  ret : TyId
+  body : Expr
+  recursive : Bool
+
+structure Action where
+  name : String
+  params : Nat
+  locals : List Local
+  body : Step
+
+/-- `spock_ir::Model`. Temporal properties and fairness are kept as raw JSON: the diff does
+not evaluate them yet. -/
+structure Model where
+  name : String
+  init : ActionId
+  next : ActionId
+  hidden : List ActionId
+  log : Option ActionId
+  assumptions : List FnId
+  invariants : List FnId
+  inductive_ : List FnId
+  stepProperties : List FnId
+  constraints : List FnId
+  stepConstraints : List FnId
+  properties : Json
+  fairness : Json
+  symmetry : List TypeId
+  view : Option FnId
+  deadlock : Bool
+  terminal : Option FnId
+
+structure Program where
+  tys : Array Ty
+  types : Array TypeDef
+  consts : Array Const
+  fns : Array Function
+  actions : Array Action
+  state : TypeId
+  model : Model
+
+end SpockIR

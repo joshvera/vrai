@@ -1,0 +1,37 @@
+name: spockir
+on:
+  push:
+    paths: ["formal/SpockIR/**", "tools/spock/**", "ci/**", ".github/workflows/spockir.yml"]
+  workflow_dispatch:
+env:
+  # The spock fork commit whose IR the Lean mirror follows.
+  SPOCK_REV: 90e1827285b5dd1e612ea98caf74d287038f09a4
+jobs:
+  roundtrip:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          repository: joshvera/spock
+          ref: ${{ env.SPOCK_REV }}
+          path: spock
+      - name: dump the corpus IR with the pinned spock
+        shell: bash
+        run: |
+          rustup toolchain install 1.97 --profile minimal
+          cp tools/spock/ir_dump.rs spock/crates/spock_types/examples/ir_dump.rs
+          cd spock
+          cargo +1.97 build -q --release -p spock_types --example ir_dump
+          mkdir -p ../ir
+          find specs examples -name '*.spock' | sort > ../specs.txt
+          ./target/release/examples/ir_dump ../ir $(cat ../specs.txt) > ../census.jsonl
+          echo "models: $(ls ../ir | wc -l); load errors: $(grep -c '"error"' ../census.jsonl || true)"
+      - run: curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none && echo "$HOME/.elan/bin" >> $GITHUB_PATH
+      - name: build the Lean mirror
+        working-directory: formal/SpockIR
+        shell: bash
+        run: lake build 2>&1 | tee build.log
+      - name: round trip every model through Lean
+        run: python3 ci/roundtrip.py formal/SpockIR/.lake/build/bin/spockir ir work
