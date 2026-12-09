@@ -1,0 +1,251 @@
+# Verified verdicts for Spock models: plan, rev 5
+
+Dec 9, 2026. Repo `joshvera/spock-composed-semantics`, branch `claude/project-thread-yjr7wr` (package `formal/Pipeline`, CI `pipeline.yml`), off main 59dfb84 (rebased onto current main in M1; PR 25 has since merged), Lean 4.36. Earlier revisions and their reviews are beside this file: rev 1 3/5, rev 2 4/5, rev 3 4/5, rev 4 4/5.
+
+Rev 5 makes the rev 4 review's three required edits and its polish:
+- **R1.** One evaluation mode parameter (short-circuit or exhaustive), shared by Typed TLA and the IR. The simulation is proved over the mode, so symmetric verdicts also go through the IR.
+- **R2.** Symmetric violations are un-renamed with the search's own hints. Errors that only exhaustive evaluation raises are inconclusive.
+- **R3.** `Rep` carries the global facts. Three generic theorems (safety, `◇□`, `~>`) replace the per-checker proofs.
+
+## Goal and scope
+
+Every `ok` verdict, every invariant or deadlock violation, and every evaluation-error verdict found under short-circuit evaluation becomes a Lean theorem about the model's Typed TLA semantics (`TypedTLA.eval`, `evalAction`, `Reachable`, `TypedTLA.Temporal`). Liveness `ok` verdicts become theorems too. Liveness violations (fair lassos) come only in M6. An error that only exhaustive (symmetric) evaluation raises is reported inconclusive, with a fallback to the run without symmetry.
+
+Josh's three directions are met as follows:
+
+- **Proved once, for all models:**
+  - the checker;
+  - the lowering Typed TLA → spock_ir (calculus-to-IR adequacy);
+  - symmetry reduction.
+
+  The per-model objects that remain are the model term and the closed proposition `verify M = true`. Small models discharge it with `decide +kernel`. Large ones use `native_decide`, which adds one per-theorem axiom (`<thm>._native.native_decide.ax_1_1` in 4.36) and trusts the compiler.
+- **No certificates.** The search runs inside `verify`, unproved, and the check that follows it makes its correctness irrelevant. Lean consumes no Rust artifact. A violation's trace is found in the term (`findViolation M`), not supplied.
+- **Agreement tests outside the theorems.** The pointwise diff against Spock's own IR (M3 exit, M5) tests the trusted translation from `.spock` text. No theorem depends on it.
+
+## Three generic soundness theorems
+
+Every checker is an instance of three theorems over a representation relation: one for safety, one for `◇□`, one for `~>`. `Safe` and the liveness statements therefore change in one place each. The rev 4 review proved `rep_sound` and `stab_rep` in this form (`plan-rev4-evidence.lean`, standard axioms).
+
+```lean
+structure Rep (M : Model) (X : Type) where
+  R      : Val → X → Prop          -- identity; enc; block permutation; enc after a block permutation
+  T      : X → Prop                -- the checked set (membership in the state tree)
+  checks : X → Prop                -- what the checker evaluated at x
+  global : (∀ φ ∈ M.assumes, eval (fun _ => none) φ = .ok (.bool true)) ∧
+           (evalAction (fun _ => none) M.init).2 = false ∧ ∃ s, M.Init s
+  init   : ∀ s, M.Init s → ∃ x, R s x ∧ T x
+  local_ : ∀ s x, R s x → T x → checks x →
+             (evalAction (Model.env s) M.next).2 = false ∧ M.Holds s ∧ M.NotDead s
+  step   : ∀ s x s', R s x → T x → checks x → M.Next s s' → ∃ x', R s' x' ∧ T x'
+theorem rep_sound (r : Rep M X) (hc : ∀ x, r.T x → r.checks x) : Safe M
+
+-- generic over S, N, P : S → Prop; instantiated with S := Val, N := M.Next,
+-- P s := eval (Model.env s) φ = .ok (.bool true)
+theorem stab_rep (R : S → X → Prop) (T : X → Prop) (rk : X → Nat)
+    (hI : ∀ s, I s → ∃ x, R s x ∧ T x)
+    (hS : ∀ s x s', R s x → T x → N s s' → s' ≠ s →
+            ∃ x', R s' x' ∧ T x' ∧ rk x' ≤ rk x ∧ (¬ P s → rk x' < rk x))
+    (hE : ∀ s x, R s x → T x → ¬ P s → Enabled N s)
+    (σ : Behavior S) (h0 : I (σ 0)) (hN : NextOrStutter N σ) (hF : WeakFair N σ) :
+    ∃ k, ∀ m, k ≤ m → P (σ m)
+theorem leadsTo_rep (R : S → X → Prop) (T : X → Prop) (rk : X → Nat)
+    (hP : ∀ s, P s → ¬ Q s → ∃ x, R s x ∧ T x)
+    (hS : ∀ s x s', R s x → T x → ¬ Q s → N s s' → s' ≠ s →
+            Q s' ∨ ∃ x', R s' x' ∧ T x' ∧ rk x' < rk x)
+    (hE : ∀ s x, R s x → T x → ¬ Q s → Enabled N s)
+    (σ : Behavior S) (hN : NextOrStutter N σ) (hF : WeakFair N σ) :
+    ∀ k, P (σ k) → ∃ m, m ≥ k ∧ Q (σ m)
+```
+
+All three are compiled with standard axioms in `plan-rev5-evidence.lean` (`rep_sound'` is the form above, with `checks x` available to `step`).
+
+`R` need not be functional, so the symmetric instance needs no canonical representatives. On the IR side, `enc_inj` discharges `s' ≠ s`.
+
+`Safe` is the source-level statement, with deadlock and assumptions (rev 2 review finding 4):
+
+```lean
+def Safe (M : Model) : Prop :=
+  (∀ φ ∈ M.assumes, eval (fun _ => none) φ = .ok (.bool true)) ∧
+  (evalAction (fun _ => none) M.init).2 = false ∧ (∃ s, M.Init s) ∧
+  ∀ s, Reachable M.Init M.Next s →
+    (evalAction (Model.env s) M.next).2 = false ∧ M.Holds s ∧
+    (M.deadlock → (evalAction (Model.env s) M.next).1 ≠ [])
+```
+
+Instances:
+
+| Checker | `X` | `R` | Milestone |
+|---|---|---|---|
+| `verify` (Typed TLA) | `TT.Val` | `=` | M1 (today's `checkTree_sound`, re-derived) |
+| `verifySym` (Typed TLA, representatives) | `TT.Val` | `∃ π ∈ Perm M.symmetry, s = π • x` | M4 |
+| `verifyIR` (lowered) | `IR.Val` | `Canon s ∧ enc s = x` | M3 |
+| `verifyIRSym` | `IR.Val` | `∃ π, s = π • x' ∧ Canon x' ∧ enc x' = x`, with the IR in exhaustive mode | M3 + M4, +2–4 days (below) |
+
+## Verdicts and their statements
+
+| Verdict | Theorem | Route |
+|---|---|---|
+| holds | `verify_sound : verify M = true → Safe M` (and the IR and symmetric variants) | all |
+| exact state count (also through the IR, via `enc_inj`) | `verifyCount M = some n → ∃ S, S.Nodup ∧ S.length = n ∧ ∀ s, s ∈ S ↔ Reachable M.Init M.Next s`: predecessor index per state, strict order checked on the tree's in-order list | Typed TLA; under symmetry the count is of orbits only with least-of-orbit representatives (`|G|` renamings per state), otherwise an upper bound |
+| invariant violated | `replay_violation`, with `IsTrace` (newest first) and `isTrace_reachable` | Typed TLA (`findViolation M`, or `findViolationSym M` under symmetry, in the term) |
+| evaluation error | `replay_error`, `init` error included | Typed TLA only: the IR errs where Typed TLA does not (i64, limits) |
+| deadlock | `replay_deadlock (h : replayDead M tr = true) : IsTrace M tr ∧ ∃ s, tr.head? = some s ∧ evalAction (Model.env s) M.next = ([], false)` | Typed TLA |
+| any of the three above | `replay_refutes : … → ¬ Safe M` (the non-vacuity check) | Typed TLA |
+| `◇□P` under `WF(next)` | `stab_sound : checkStab M P = true → Safe M ∧ Stab M P`, an instance of `stab_rep` | all instances |
+| `P ~> Q` under `WF(next)` | `leadsTo_sound : checkLeads M P Q = true → Safe M ∧ ∀ σ, M.Init (σ 0) → NextOrStutter M.Next σ → WeakFair M.Next σ → ∀ k, P (σ k) → ∃ m ≥ k, Q (σ m)`, an instance of `leadsTo_rep`. `checkLeads` checks, on the states reachable from a `P`-state before `Q`: every `P ∧ ¬Q` state is represented; every state-changing step from a `¬Q` state enters `Q` or strictly lowers the rank; every such state has a state-changing successor | all instances |
+| liveness violated | fair lasso via `TypedTLA/FairCycle.lean` | M6 |
+
+`Stab` is stated on `TypedTLA.Temporal`, whose `Enabled` and `WeakFair` use non-stuttering steps (`Temporal.lean:37-42, 86-89`):
+
+```lean
+def Stab (M : Model) (P : Expr) : Prop :=
+  ∀ σ : Behavior Val, M.Init (σ 0) → NextOrStutter M.Next σ → WeakFair M.Next σ →
+    ∃ k, ∀ m, k ≤ m → eval (Model.env (σ m)) P = .ok (.bool true)
+```
+
+`checkStab` uses the criterion the rev 2 review gave as complete for finite graphs. The rank comes from the SCC condensation, computed in the term and untrusted:
+- the rank never increases on a state-changing step;
+- it strictly decreases on every state-changing step out of a `¬P` state;
+- every reachable `¬P` state has a state-changing successor.
+
+The core is `stab_rep`. Completeness is claimed only after it is proved; until then the check is called sound and its rejections mean nothing.
+
+## Symmetry (M4, and M3's exhaustive mode)
+
+`plan-rev3-evidence.lean` compiles a counterexample to plain equivariance. Quantifiers, `choose` and `min`/`max` stop at the first decisive element in atom-index order, so a renaming turns an `ok` into an error. The fix is Spock's own rule (`SpockIR/Eval.lean:13-17`: under symmetry the engine evaluates exhaustively). It is one mode parameter `x : Mode` (`short | exhaustive`), on both evaluators:
+
+```lean
+def evalM : Mode → ValEnv → Expr → EvalRes            -- exhaustive: forallIn/existsIn visit every element
+theorem evalM_short : evalM .short = eval              -- proved once; existing theorems untouched
+theorem evalM_ok    : evalM .exhaustive ρ e = .ok v → eval ρ e = .ok v
+def symOK (B : Blocks) : Expr → Bool                   -- no choose; no atom literal of a block
+theorem evalX_equi  : symOK B e = true → π ∈ Perm B → Canon⋆ ρ →
+                      evalM .exhaustive (π • ρ) e = (evalM .exhaustive ρ e).map (π • ·)
+```
+
+`π • ·` re-sorts sets and maps. The action analogue `evAM_equi` states equal error flags and equal membership up to `π`, not list equality: `oneOf` iterates in value order, and `π` changes that order. Membership is all `Rep.local_` and `Rep.step` need. Every set case uses one missing lemma, budgeted in M4: two sorted, duplicate-free lists with the same members are equal.
+
+On the IR, `evalF` gains the same mode, used by `quantF` and `enabled`; `Mono.lean` and `Den.lean` take the parameter. `sim_e` is stated over the mode:
+
+```lean
+theorem sim_e (hR : EnvRel σ ρ env) (h : evalF x n c fuel env (lowerE σ e) = .ok w) :
+  ∃ v, evalM x ρ e = .ok v ∧ Canon v ∧ enc v = w
+```
+
+Only the quantifier cases differ between modes. `verifyIRSym` runs the IR in exhaustive mode, so its `Rep` instance goes through: at a representative, the IR check gives `evalM .exhaustive ok`, `evalX_equi` carries it to every orbit member, and `evalM_ok` carries that to `eval`. Cost: +2–4 days over M3 + M4. Once M4's IR part adds the mode, the walk diff runs the reference evaluator in exhaustive mode on the symmetric corpus models to confirm it matches the engine there. `sim_a` is stated over the mode too, with `evAM`, the action form of `evalM`.
+
+- **Carrier.** `Model` gains `symmetry : Blocks`, a list of disjoint atom-index blocks, one per symmetry type. `elab` and the hand terms give every atom type its own block (Paxos's acceptors and values share indices today, `Paxos.lean:92-93`; that is fixed in M4).
+- **Constants.** Domain sets and constants (`QUORUMS`, type domains) are `Model.consts`, evaluated once and bound in the environment, never `letIn` inside expressions that `symOK` scans. `verifySym` checks that every generator fixes each one: Spock's rule, checked rather than trusted.
+- **Group.** A renaming permutes each block and fixes everything else, so no `SymGroup` hypothesis is needed. `Perm B` is words of adjacent transpositions within blocks. With no Mathlib, "fixed by every generator implies fixed by every `π`" and closure under composition are then list inductions. A hint is such a word: untrusted, and checked by construction.
+- **Reuse.** `TypedTLA/Symmetry.lean` (`:23-131`): `SymmetryAction` and the shape of `SymmetricSpec`. `reachable_orbit_quotient` needs a canonical `rep` and is used only for the exact orbit count. The `Rep` instance needs equivariance only at checked representatives, which `evalX_equi` gives. It does not need `SymmetricSpec` for `M` globally, which can fail where exhaustive evaluation errs and short-circuit evaluation does not.
+- **`choose`.** 3 of the corpus's 12 symmetric specs use `choose`. M5/M6 widening: exhaustive `choose` errs unless its witness is unique or its domain value has no block atom. Both cases are equivariant. This is stricter than the engine, which is sound.
+- **Deadlock** transfers: an empty successor list is equivariant.
+- **Violations under symmetry.** The search keeps, per representative, its parent and the hint `π`. `findViolationSym M` composes the hints along the representative path into a concrete trace: untrusted, and linear in the path. It hands that trace to the existing `replay_*`, so there is no new theorem, and no unreduced re-search (which could cost up to `|G|` times the quotient search).
+- **Exhaustive only where order is observable.** The engine evaluates exhaustively only over domains whose type can hold a permuted atom (`atom_ordered`, `spock_engine/src/compile.rs:2562-2570`, `symmetry.rs:181-189`). `evalM .exhaustive` follows the same per-domain rule: the domain's static type decides, and `evalX_equi` still holds because `π` fixes atom-free domains. So Lean and the engine agree on atom-free short-circuits.
+- **Errors only exhaustive evaluation raises** (over atom-holding domains). Lean proves an error verdict when the un-renamed trace errs under `eval`. Otherwise the verdict is inconclusive and the model is rerun with `verify`, without symmetry.
+- **Liveness under symmetry.** A step `s → π s` with `π s ≠ s` changes the state in `M` but is a self-loop in the quotient. `checkStabSym` classifies steps before renaming, and its rank must be orbit-invariant, so models with such cycles outside `P` are rejected, not mis-proved.
+- **Coordination.** The "Fold symmetry into the end-to-end proof" thread has been told plain `evalF` equivariance is false. If it proves IR equivariance for an exhaustive `evalF`, `verifyIRSym` can use it in place of the composite instance; nothing here waits for it.
+
+## Lowering Typed TLA → spock_ir, proved once (M3)
+
+- **Values.** `enc` (pair → tuple, inl/inr → ctor 0/1, atom block `b` → atom `T_b`). `Canon` means sorted, duplicate-free and bitvector-free. `cmp_enc : Canon a → Canon b → IR.Val.cmp (enc a) (enc b) = TT.Val.cmp a b`, after renumbering Typed TLA's `tagRank` to the IR's (compiled with no proof edits). `enc_inj : Canon a → Canon b → enc a = enc b → a = b`, which liveness needs ("state-changing" must agree).
+- **Environments.** `Scope` and `EnvRel`, with `EnvRel.put_fresh` proved once; `lower` rejects unbound variables.
+- **Simulation.** `sim_e` for each constructor, and `sim_a` with three clauses: no error; every Typed TLA successor is canonical and its `enc` is listed; every listed IR successor is some Typed TLA successor's `enc`.
+- **Strict lowerings.** `mem` → `subset (set [x]) c`; a `keys` guard on map index and update; guards on `len` and `seqIdx`.
+- **IR state tree.** Ordered by `SpockIR.Val.cmp`, with membership sound by `Val.eqB_sound` (`Cert/Spock.lean:34-56`).
+- **Which verdicts come through the IR.** `holds`, exact count, `Stab` and leads-to. Error verdicts never do: an IR error is inconclusive.
+
+## Certificate retirement
+
+| Item | Fate | When |
+|---|---|---|
+| `Pipeline/Emit.lean`, `scripts/gen.lean`, `Proofs/TokenRingStates33.lean`, `Proofs/TokenRingTree44.lean`, `Proofs/PaxosTreeOne.lean`, CI step "the emitted state trees are what the search finds" | deleted; proofs become `verify M = true` | M1 |
+| `pipeline.yml` axiom gate | allow-list by theorem name for `native_decide` axioms | M1 |
+| Symmetry certificates on main (PR 25, merged): `Cert/Sym.lean` (995 lines), `Cert/SpockSym.lean` (198), `ci/certs_sym.txt`, `ci/cert_sym_mutants.py`, the symmetry emission in `spock/.../cert.rs`, F0015 | superseded by `verifySym`/`verifyIRSym`; `Sym.lean`'s abstract lemmas kept if reused | M4 |
+| `formal/Cert` safety parts, `certificates.yml` safety jobs | superseded by `verify`/`verifyIR` | M3 |
+| `formal/Cert` refinement and strong fairness (`certifyIR_sound`, `Cert/Spock.lean:724`; `ProgressLex`, `ObsFair`) | kept until M6a re-proves refinement with weak and strong fairness on the `Rep` pattern; then `spockcert` and `certificates.yml` are removed | M6a, 8–12 days; or earlier if Josh accepts a gap in refinement coverage |
+
+## What exists (measured)
+
+| Model | Distinct (Lean = spock) | Generated (Lean = spock) | Lean verdict |
+|---|---|---|---|
+| Token ring 3×3 | 27 | 72 | kernel, literal tree 2 s; in-term structural search 3 s |
+| Token ring 4×4 | 256 | 896 | kernel, 17 s (literal), 29 s (in-term, rebalanced) |
+| Token ring 5×5 | 3,125 | 13,750 | `native_decide` 4.7 s (with 3×3, 4×4); kernel out of 13.7 GB |
+| Paxos `one_acceptor` | 25 | 82 | kernel 5 s |
+| Paxos `three_acceptors` | 3,921 | 23,467 | `native_decide` 16 s |
+| Paxos `three_ballots` | 185,369 | 1,350,916 (spock) | `native_decide` 22.6 min (interpreted; `precompileModules` next) |
+
+Kernel/compiler rule: the kernel is used up to 256 states measured, and every verdict reports its route. Count matching validates the actions only, partly: 9 of 13 invariant mutants and 1 of 3 action mutants survive it. The pointwise diff (M3 exit) replaces it for the hand terms.
+
+Measured change cost: `mapOf` took 96 added lines and 0 edits in 4 minutes. It lives in `/tmp/exp` today; M1 commits it to the branch.
+
+## Trust
+
+| Stage | Trusted besides kernel (and compiler for `native_decide`) |
+|---|---|
+| M1–M4 | hand Typed TLA terms, which count matching does not cover for invariants; Typed TLA's unbounded integers stand for i64 |
+| after M3 | hand terms validated by the pointwise diff against Spock's IR (successor sets per state; invariant truth on reachable and sampled typed states) |
+| M5 | the parser, resolver, resolved-AST export, Lean decoder; `elab` as the definition of Spock's meaning, tested by the pointwise diff |
+
+| spock setting | Lean statement |
+|---|---|
+| invariants | `Holds` (a superset is reported as such) |
+| errors | `Safe`'s error conjuncts; `replay_error` |
+| deadlock (default on) | `Safe`'s deadlock conjunct; `replay_deadlock` |
+| assumptions | `Safe`'s first conjunct |
+| declared types | an explicit `type_ok` invariant from `elab` (M5) |
+| `weakly_fair(next)` with `◇□` or `~>` | `Stab`, leads-to (19 of the corpus's 78 `fairness =` lines are exactly `[weakly_fair(State::next)]`) |
+| other fairness, refinement | M6; `formal/Cert` until then |
+| symmetry | `verifySym`, `verifyIRSym` |
+| evaluation error under symmetry | a theorem when the un-renamed trace errs under `eval`; otherwise inconclusive, rerun without symmetry |
+| `terminal` | not covered; `elab` rejects it (no corpus spec sets it) |
+| i64, `limit`, `unsupported` | not modelled; IR errors are inconclusive |
+
+## Cost of later changes
+
+| Change | Proof diff |
+|---|---|
+| Rust lowering, engine, JIT, search | none |
+| IR op added | none, unless it short-circuits: then an exhaustive-mode case in `evalF` and `sim_e` |
+| IR op's meaning changed | 1–3 `sim_*` lemmas, 20–80 lines |
+| Surface sugar in `elab` | none; one trusted clause, covered by the pointwise diff |
+| Typed TLA expression with an analogue | ~100 lines (measured) + a `sim_*` case + an `evalX`/`evalX_equi` case + a `symOK` clause: ~200 lines |
+| Typed TLA expression without an analogue | 250–400 lines |
+| Order-observing construct (`choose`, `min`) | as above, and excluded from symmetric models by `symOK` |
+| Typed TLA action constructor | `evA`, `evAM`, `sim_a`, `Composed.denote`: ~200 lines |
+| Recursion (fuel in `eval`) | 600–1,000 lines: every `eval` theorem, `evalX` and its two theorems; one-time |
+| Value order or representation | non-local: `Order.lean`, `cmp_enc`, `Canon`, `evalX_equi` |
+| `Safe` or a new model setting | `Safe`, `rep_sound`, one instance obligation each: ~50–100 lines |
+| `Scope`/`EnvRel`/`Sem` shape | non-local within M3's proof |
+| Resolver output, `elab` layout | churn in trusted code and the diff's state map |
+| Toolchain upgrade | proof repair, usually small |
+
+## Milestones
+
+| | Work | Days | Accept (and negative test) | Kill or redirect if |
+|---|---|---|---|---|
+| M0 | checker, soundness, two models, kernel theorems | done | — | — |
+| M1 | `Rep`/`rep_sound`; `Safe` with deadlock and assumptions; `verify` with in-term search; replay verdicts with `findViolation`; exact count; retire the emitted trees; axiom allow-list; `mapOf` committed | 2–4 | `three_ballots` by `native_decide`; `increment_racy` (hand term) gives `replay_refutes`; empty init and a duplicated state are rejected | `native_decide` on `three_ballots` over 30 min after `precompileModules`: profile `eval` (not a fallback to the IR, whose speed is unmeasured) |
+| M2 | `checkStab`, `checkLeads`, their soundness; token ring `Stab` | 2–3 | token ring 3×3 `Stab` in the kernel; a `create_token` mutant that never stabilizes is rejected | the SCC rank does not reduce in the kernel: compute it in the term, check only |
+| M3 | lowering proved once; `verifyIR` instance; pointwise diff of both hand terms against Spock's IR at exit | 8–14 | `sim_e` for every lowered constructor; `verifyIR` agrees with `verify` on all models; a lowering of `mem` to `memOf` breaks a proof; a model whose Typed TLA run errs is rejected by `verifyIR` | quantifier and comprehension lemmas open after 7 days: ship the proved subset, keep Typed TLA as the verdict route; M4 is unaffected |
+| M4 | `evalM` mode, `evalX_equi`, `symOK`, atom blocks, `Model.consts`, `Perm B` as words, sorted-list extensionality, `verifySym` instance; IR exhaustive mode and `verifyIRSym` (after M3) | 4–7, +2–4 for the IR part | a symmetric Paxos model on representatives; the review's two-atom counterexample is rejected; a non-block hint is rejected | `evalX_equi` over 7 days: restrict `symOK` to the corpus's symmetric models' constructs |
+| M5 | resolved-AST exporter, decoder, `elab`, census, pointwise diff on the corpus | 7–12 | token ring and Paxos `elab` pass the diff; the 9 surviving invariant mutants are killed | over 12 days for these two models |
+| M6a | refinement with weak and strong fairness on `Rep`; retire `formal/Cert` | 8–12 | the 18 corpus refinement certificates re-proved | — |
+| M6 | census-ordered extensions; per-action fairness; fair-lasso violations; `choose` under symmetry | by census | — | under 50% of models elaborate after the top 5 extensions |
+
+Dependencies: M2 and M4's Typed TLA part need only M1. M4's IR part (exhaustive `evalF`, `verifyIRSym`) needs M3. M6a needs M3 (it reuses the IR route).
+
+Totals:
+- To proved safety, `◇□` and leads-to verdicts with symmetry on hand terms, with the IR adequacy proof and symmetry through the IR: M1–M4, 18–32 days.
+- Real `.spock` files: add M5, 7–12 days.
+- Retiring `formal/Cert` entirely (refinement, strong fairness): add M6a, 8–12 days.
+- Corpus coverage waits for M5's census.
+
+## Risks
+
+- **M3 is the long pole.** Prior art in this repo: `Mono.lean`, 529 lines; `Discipline/Sound.lean`, 3,078. Its kill criterion leaves verdicts intact.
+- **`evalX` differs from `eval` on symmetric models only.** It errs where `eval` short-circuits, so it is stricter, as Spock's engine is.
+- **`elab` is a definition, not a theorem.** It is tested pointwise, on finite samples.
+- **Integers.** A Typed TLA verdict without an IR run is labelled "mathematical integers".
+- **Kernel scale.** Measured to 256 states. Above that the compiler is trusted.
