@@ -25,6 +25,8 @@ import Composed.EffectAbort
 import Composed.Examples.NetEffect
 import Composed.EffectCommit
 import Composed.Examples.NetCommit
+import Composed.EffectAttempt
+import Composed.Examples.NetAttempt
 import Composed.EffectFrame
 import Composed.EffectSource
 import Composed.Examples.NetSource
@@ -575,3 +577,58 @@ in the package fails the build through its warning.
 #print axioms Composed.Examples.TokenRing.lossy_loses
 #print axioms Composed.Examples.TokenRing.dup_breaks_mutex
 #print axioms Composed.Examples.TokenRing.dup_not_refines
+#print axioms Composed.Prog.runL_nil_keeps_on
+#print axioms Composed.Prog.rollback_related_gap_on
+#print axioms Composed.Prog.abort_found
+#print axioms Composed.Prog.attempts_cases
+#print axioms Composed.Prog.gapSim_reach
+#print axioms Composed.Prog.fsim_none
+#print axioms Composed.Prog.fsim_atomic
+#print axioms Composed.Prog.fsim_hid
+#print axioms Composed.Prog.skip_world
+#print axioms Composed.Prog.skip_world_eq
+#print axioms Composed.Prog.verdict_skips
+#print axioms Composed.Prog.verdict_accepts_of_skips
+#print axioms Composed.Prog.verdict_attempts
+#print axioms Composed.Prog.hverdict_attempts
+#print axioms Composed.Prog.attempts_accepted
+#print axioms Composed.Prog.hattempts_accepted
+#print axioms Composed.Prog.attempts_sim
+#print axioms Composed.Prog.sim_safe
+#print axioms Composed.Prog.acheck_attempts
+#print axioms Composed.Prog.attempts_not_rejected
+#print axioms Composed.Prog.attempts_abort_accepted
+#print axioms Composed.Prog.verdict_attempts_world
+#print axioms Composed.Prog.acheck_attempts_world
+#print axioms Composed.Prog.acheck_attempts_world_eq
+#print axioms Composed.Prog.acheck_rejects
+#print axioms Composed.Prog.safe_failed
+#print axioms Composed.Prog.safe_skip
+#print axioms Composed.Prog.unexplained_skip_rejected
+#print axioms Composed.Prog.null_hsim
+#print axioms Composed.Prog.null_fsim
+#print axioms Composed.Prog.covering_attempts
+#print axioms Composed.Prog.line_logs_agree
+#print axioms Composed.Prog.null_not_covering
+#print axioms Composed.Prog.null_not_covers
+#print axioms Composed.Examples.NetEffect.bag_attempts
+#print axioms Composed.Examples.NetEffect.fifo_fsim
+#print axioms Composed.Examples.NetEffect.flakyFifo_fsim
+#print axioms Composed.Examples.NetEffect.totalFifo_fsim
+#print axioms Composed.Examples.NetEffect.countFifo_fsim
+#print axioms Composed.Examples.NetEffect.flaky_execution
+#print axioms Composed.Examples.NetEffect.flaky_execution_accepted
+#print axioms Composed.Examples.NetEffect.leaky_hsim
+#print axioms Composed.Examples.NetEffect.leaky_not_fsim
+#print axioms Composed.Examples.NetEffect.leaky_pass_site
+#print axioms Composed.Examples.NetEffect.leaky_execution
+#print axioms Composed.Examples.NetEffect.leaky_log_rejected
+#print axioms Composed.Examples.NetEffect.leaky_lines_rejected
+#print axioms Composed.Examples.NetEffect.leaky_unsafe
+#print axioms Composed.Examples.NetEffect.leaky_no_sim
+#print axioms Composed.Examples.NetEffect.leaky_halt_execution
+#print axioms Composed.Examples.NetEffect.leaky_halt_accepted
+#print axioms Composed.Examples.NetEffect.leaky_halt
+#print axioms Composed.Examples.NetEffect.null_not_covers_bag
+#print axioms Composed.Examples.NetEffect.totalFifo_covers_fifo
+#print axioms Composed.Examples.NetEffect.totalFifo_logs
