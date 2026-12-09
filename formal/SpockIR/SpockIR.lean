@@ -6,3 +6,15 @@ import SpockIR.Eval
 import SpockIR.Den
 import SpockIR.Mono
 import SpockIR.BigStep
+import SpockIR.Order
+import SpockIR.Sorted
+import SpockIR.Rename
+import SpockIR.SymEval
+import SpockIR.SymAgree
+import SpockIR.RenameOps
+import SpockIR.OpsEquiv
+import SpockIR.LoopEquiv
+import SpockIR.Equivariant
+import SpockIR.Group
+import SpockIR.SymExample
+import SpockIR.SymDiag

@@ -16,10 +16,12 @@ Two checks, one meaning. `Ren.expand` is the orbit unfolding: node `(n, g)` has 
   on the renamings (`refines_unfolded`). The Spock instance is `SpockSym.certifyQ`, whose
   totality check stores the unfolded states (unreduced memory in the checker).
 - `qcheck` checks only the representatives. It implies `ucheck` when the oracle is
-  equivariant (`LiveSym`, `expand_check`). Those hypotheses quantify over all states; for
-  Spock's values (sets and maps are sorted lists) they can hold only on canonical values,
-  and would come from a theorem about the IR evaluator, which today is `partial`. That
-  theorem is not proved; `choose` with ties is a known exception.
+  equivariant on a domain that holds the certificate (`LiveSymOn`, `LiveSymOn.expand_check`).
+  `LiveSym` is the case of the whole type (`LiveSym.toOn`): its hypotheses quantify over all
+  states. For Spock's values (sets and maps are sorted lists) renaming is a group action on
+  well-formed values only, and the oracle is equivariant where the evaluator under a symmetry
+  answers; that instance of `LiveSymOn` is `QFile.symS` (`Cert/SpockSymFair.lean`), and its
+  check `certifyQS`.
 Std only, Lean 4.36.
 -/
 
@@ -149,11 +151,20 @@ theorem getD_map {α : Type u} {β : Type v} (F : α → β) (L : List α) (j : 
     (L.map F).getD j (F d) = F (L.getD j d) := by
   simp [List.getD_eq_getElem?_getD, List.getElem?_map]
 
-theorem segCheck_map {τ : Type v} (F : τ → τ) {nextB eqB obsEqB : τ → τ → Bool}
-    (hn : ∀ a b, nextB (F a) (F b) = nextB a b) (he : ∀ a b, eqB (F a) (F b) = eqB a b)
-    (ho : ∀ a b, obsEqB (F a) (F b) = obsEqB a b) (a c : τ) (L : List τ) :
+/-- A segment renamed by `F` passes as the segment does, when the tests commute with `F` on
+    a set `Q` that holds the segment and its ends. -/
+theorem segCheck_map {τ : Type v} (F : τ → τ) (Q : τ → Prop) {nextB eqB obsEqB : τ → τ → Bool}
+    (hn : ∀ a b, Q a → Q b → nextB (F a) (F b) = nextB a b)
+    (he : ∀ a b, Q a → Q b → eqB (F a) (F b) = eqB a b)
+    (ho : ∀ a b, Q a → Q b → obsEqB (F a) (F b) = obsEqB a b) {a c : τ} {L : List τ}
+    (ha : Q a) (hc : Q c) (hL : ∀ x ∈ L, Q x) :
     segCheck nextB eqB obsEqB (F a) (F c) (L.map F) = segCheck nextB eqB obsEqB a c L := by
-  simp only [segCheck, List.length_map, getD_map, hn, he, ho]
+  have hg : ∀ j, Q (L.getD j a) := fun j => by
+    by_cases h : j < L.length
+    · rw [getD_eq_get _ h]; exact hL _ (List.getElem_mem h)
+    · rw [List.getD_eq_getElem?_getD, List.getElem?_eq_none (Nat.le_of_not_gt h)]; exact ha
+  simp (disch := first | exact hg _ | exact ha | exact hc) only [segCheck, List.length_map,
+    getD_map, hn, he, ho]
 
 /-! ### Quotient certificates -/
 
@@ -183,8 +194,8 @@ structure Ren (o : LiveOracle σ τ O ι κ) (Γ : Grp.{z}) where
     renaming, and the successors of a renamed state are renamings of the successors.
     Fairness instances (`I`) and helpers (`K`) are renamed too, so `WF` for every process
     stays one family. These hypotheses quantify over all states; for Spock's values they
-    hold at best on canonical values (sets and maps are sorted lists), so instantiating
-    them needs a relativized form and an evaluator theorem. Until then use `Ren.ucheck`. -/
+    hold on a domain only: `LiveSymOn`, of which this is the case of the whole type
+    (`LiveSym.toOn`). -/
 structure LiveSym (o : LiveOracle σ τ O ι κ) (Γ : Grp.{z}) extends Ren o Γ where
   hS : GLaws Γ S
   hA : GLaws Γ A
@@ -200,6 +211,38 @@ structure LiveSym (o : LiveOracle σ τ O ι κ) (Γ : Grp.{z}) extends Ren o Γ
   enB : ∀ g i a, o.enB (I g i) (A g a) = o.enB i a
   HB : ∀ g k s s', o.HB (K g k) (S g s) (S g s') = o.HB k s s'
   HenB : ∀ g k s, o.HenB (K g k) (S g s) = o.HenB k s
+  sf : ∀ g k, o.sf (K g k) = o.sf k
+
+/-- `LiveSym` relative to a domain. The renamings of states are a group action on `Wc` (for
+    Spock: the well-formed values), and the oracle is equivariant on `Pc` and `Pa` (for
+    Spock: well-formed states on which the evaluator under a symmetry answers). `Pc` and `Pa`
+    are closed under the renamings, the successors of a `Pc` state are in `Wc`, and the
+    observations of renamed states are compared without a renaming of observations. The
+    renamings of instances and helpers are group actions outright: these are finite index
+    sets, so a checker decides the laws. -/
+structure LiveSymOn (o : LiveOracle σ τ O ι κ) (Γ : Grp.{z}) extends Ren o Γ where
+  Wc : σ → Prop
+  Pc : σ → Prop
+  Pa : τ → Prop
+  hI : GLaws Γ I
+  hK : GLaws Γ K
+  Pc_W : ∀ s, Pc s → Wc s
+  Pc_S : ∀ g s, Pc s → Pc (S g s)
+  Pa_A : ∀ g a, Pa a → Pa (A g a)
+  S_mul : ∀ g h s, Wc s → S (Γ.mul g h) s = S g (S h s)
+  S_inv_l : ∀ g s, Wc s → S (Γ.inv g) (S g s) = s
+  S_inv_r : ∀ g s, Wc s → S g (S (Γ.inv g) s) = s
+  A_mul : ∀ g h a, Pa a → A (Γ.mul g h) a = A g (A h a)
+  A_inj : ∀ g a b, Pa a → Pa b → A g a = A g b → a = b
+  succ_W : ∀ s s', Pc s → s' ∈ o.succ s → Wc s'
+  succ_mem : ∀ g s s', Pc s → s' ∈ o.succ (S g s) → S (Γ.inv g) s' ∈ o.succ s
+  nextB : ∀ g a b, Pa a → Pa b → o.nextB (A g a) (A g b) = o.nextB a b
+  obs : ∀ g s a, Pc s → Pa a → o.obs_c s = o.obs_a a → o.obs_c (S g s) = o.obs_a (A g a)
+  obs_a : ∀ g a b, Pa a → Pa b → (o.obs_a (A g a) = o.obs_a (A g b) ↔ o.obs_a a = o.obs_a b)
+  AB : ∀ g i a b, Pa a → Pa b → o.AB (I g i) (A g a) (A g b) = o.AB i a b
+  enB : ∀ g i a, Pa a → o.enB (I g i) (A g a) = o.enB i a
+  HB : ∀ g k s s', Pc s → Wc s' → o.HB (K g k) (S g s) (S g s') = o.HB k s s'
+  HenB : ∀ g k s, Pc s → o.HenB (K g k) (S g s) = o.HenB k s
   sf : ∀ g k, o.sf (K g k) = o.sf k
 
 namespace Ren
@@ -347,10 +390,24 @@ theorem refines_spec_unfolded (h : sy.ucheck c = true)
 
 end Ren
 
-namespace LiveSym
+namespace LiveSymOn
 open Ren
-variable {o : LiveOracle σ τ O ι κ} {Γ : Grp.{z}} {sy : LiveSym o Γ}
+variable {o : LiveOracle σ τ O ι κ} {Γ : Grp.{z}} {sy : LiveSymOn o Γ}
   {c : QCert σ τ ι κ Γ.G}
+
+/-- The certificate lies in the domain of the symmetry: its states are in `Pc`, its
+    representatives and the states of its segments in `Pa`. -/
+structure On (sy : LiveSymOn o Γ) (c : QCert σ τ ι κ Γ.G) : Prop where
+  st : ∀ n, n < c.size → sy.Pc (c.st n)
+  rep : ∀ n, n < c.size → sy.Pa (c.rep n)
+  seg : ∀ n j, n < c.size → ∀ a ∈ c.seg n j, sy.Pa a
+
+theorem On.g (hc : sy.On c) {n : Nat} (hn : n < c.size) (j l : Nat) : sy.Pa (c.g n j l) := by
+  unfold LCert.g
+  by_cases h : l < (c.seg n j).length
+  · rw [getD_eq_get _ h]; exact hc.seg n j hn _ (List.getElem_mem h)
+  · rw [List.getD_eq_getElem?_getD, List.getElem?_eq_none (Nat.le_of_not_gt h)]
+    exact hc.rep n hn
 
 theorem qcheck_init (h : sy.qcheck c = true) : allIdx (sy.checkInitQ c) o.inits 0 = true := by
   simp only [qcheck, Bool.and_eq_true] at h; exact h.1.1.1
@@ -376,6 +433,10 @@ theorem qnode_edge (h : sy.checkNodeQ c n = true) {k : Nat} (hk : k < (o.succ (c
 
 /-! ### Edges of the unfolding -/
 
+/-- The states of the unfolding are in `Pc`. -/
+theorem On.expand_st (hc : sy.On c) {N : Nat} (hN : N < (sy.expand c).size) :
+    sy.Pc ((sy.expand c).st N) := sy.Pc_S _ _ (hc.st _ (dn_lt hN))
+
 theorem j0_eq {N j : Nat} (hj : j < (o.succ ((sy.expand c).st N)).length) :
     sy.j0 c N j = (o.succ (c.st (dn (Γ := Γ) N))).idxOf
       (sy.S (Γ.inv (dg (Γ := Γ) N)) (o.succ ((sy.expand c).st N))[j]) := by
@@ -383,16 +444,24 @@ theorem j0_eq {N j : Nat} (hj : j < (o.succ ((sy.expand c).st N)).length) :
   simp only [expand] at hj ⊢
   rw [getD_eq_get _ hj]
 
+/-- The successor behind edge `j` of node `N`, renamed back, is a successor of the
+    representative. -/
+theorem back_mem (hc : sy.On c) {N j : Nat} (hN : N < (sy.expand c).size)
+    (hj : j < (o.succ ((sy.expand c).st N)).length) :
+    sy.S (Γ.inv (dg (Γ := Γ) N)) (o.succ ((sy.expand c).st N))[j] ∈
+      o.succ (c.st (dn (Γ := Γ) N)) :=
+  sy.succ_mem (dg N) _ _ (hc.st _ (dn_lt hN)) (List.getElem_mem hj)
+
 /-- Edge `j` of node `N` is the representative's edge `j0`, renamed by `dg N`. -/
-theorem j0_lt {N j : Nat} (hj : j < (o.succ ((sy.expand c).st N)).length) :
+theorem j0_lt (hc : sy.On c) {N j : Nat} (hN : N < (sy.expand c).size)
+    (hj : j < (o.succ ((sy.expand c).st N)).length) :
     sy.j0 c N j < (o.succ (c.st (dn (Γ := Γ) N))).length := by
   rw [j0_eq hj]
-  apply List.idxOf_lt_length_of_mem
-  have := sy.succ_mem (dg N) _ _ (List.getElem_mem hj)
-  exact this
+  exact List.idxOf_lt_length_of_mem (back_mem hc hN hj)
 
-theorem j0_get {N j : Nat} (hj : j < (o.succ ((sy.expand c).st N)).length) :
-    (o.succ (c.st (dn (Γ := Γ) N)))[sy.j0 c N j]'(j0_lt hj) =
+theorem j0_get (hc : sy.On c) {N j : Nat} (hN : N < (sy.expand c).size)
+    (hj : j < (o.succ ((sy.expand c).st N)).length) :
+    (o.succ (c.st (dn (Γ := Γ) N)))[sy.j0 c N j]'(j0_lt hc hN hj) =
       sy.S (Γ.inv (dg (Γ := Γ) N)) (o.succ ((sy.expand c).st N))[j] := by
   simp only [j0_eq hj]
   exact List.getElem_idxOf _
@@ -405,7 +474,7 @@ theorem expand_tgt_dg (N j : Nat) :
       Γ.mul (dg (Γ := Γ) N) (Γ.inv (c.pi (dn (Γ := Γ) N) (sy.j0 c N j))) := dg_enc _ _
 
 /-- Instance `I` at node `N` is instance `dg N⁻¹ • I` at the representative. -/
-abbrev ii (sy : LiveSym o Γ) (N : Nat) (I : ι) : ι := sy.I (Γ.inv (dg (Γ := Γ) N)) I
+abbrev ii (sy : LiveSymOn o Γ) (N : Nat) (I : ι) : ι := sy.I (Γ.inv (dg (Γ := Γ) N)) I
 
 theorem expand_m (N j : Nat) :
     (sy.expand c).m N j = c.m (dn (Γ := Γ) N) (sy.j0 c N j) := by
@@ -423,24 +492,28 @@ theorem expand_q_tgt (N j : Nat) (I : ι) :
   show c.q (sy.I (Γ.inv (dg ((sy.expand c).tgt N j))) I) (dn ((sy.expand c).tgt N j)) = _
   rw [expand_tgt_dn, expand_tgt_dg, sy.hI.inv_mul_inv]
 
-theorem enB_ii (N : Nat) (I : ι) (a : τ) :
+theorem enB_ii (N : Nat) (I : ι) {a : τ} (ha : sy.Pa a) :
     o.enB I (sy.A (dg (Γ := Γ) N) a) = o.enB (sy.ii N I) a := by
   conv => lhs; rw [← sy.hI.inv_r (dg N) I]
-  exact sy.enB _ _ _
+  exact sy.enB _ _ _ ha
 
-theorem AB_ii (N : Nat) (I : ι) (a b : τ) :
+theorem AB_ii (N : Nat) (I : ι) {a b : τ} (ha : sy.Pa a) (hb : sy.Pa b) :
     o.AB I (sy.A (dg (Γ := Γ) N) a) (sy.A (dg (Γ := Γ) N) b) = o.AB (sy.ii N I) a b := by
   conv => lhs; rw [← sy.hI.inv_r (dg N) I]
-  exact sy.AB _ _ _ _
+  exact sy.AB _ _ _ _ ha hb
 
-theorem expand_flag (N j : Nat) (I : ι) :
+theorem expand_flag (hc : sy.On c) {N : Nat} (hN : N < (sy.expand c).size) (j : Nat) (I : ι) :
     o.flag (sy.expand c) I N j = o.flag c.toLCert (sy.ii N I) (dn (Γ := Γ) N) (sy.j0 c N j) := by
-  simp only [LiveOracle.flag, expand_m, expand_g, AB_ii]
+  simp only [LiveOracle.flag, expand_m, expand_g]
+  rw [AB_ii N I (hc.g (dn_lt hN) _ _) (hc.g (dn_lt hN) _ _)]
   rfl
 
-theorem expand_segFair (N j : Nat) (I : ι) :
+theorem expand_segFair (hc : sy.On c) {N : Nat} (hN : N < (sy.expand c).size) (j : Nat)
+    (I : ι) :
     o.segFair (sy.expand c) I N j = sy.segFairQ c (sy.ii N I) (dn (Γ := Γ) N) (sy.j0 c N j) := by
-  simp only [LiveOracle.segFair, segFairQ, expand_m, expand_g, enB_ii, AB_ii, expand_q_tgt]
+  have hg := fun j l => hc.g (dn_lt hN) j l
+  simp (disch := exact hg _ _) only [LiveOracle.segFair, segFairQ, expand_m, expand_g, enB_ii,
+    AB_ii, expand_q_tgt]
   rfl
 
 theorem lv_tgt (N j : Nat) (I : ι) :
@@ -479,57 +552,69 @@ theorem strong_ii (h : sy.qcheck c = true) (N : Nat) (I : ι) :
     c.strong (sy.ii N I) = c.strong I := qcheck_strong h _ _
 
 /-- The representative's edge behind edge `j` of node `N`. -/
-theorem qedge (h : sy.qcheck c = true) {N j : Nat} (hN : N < (sy.expand c).size)
+theorem qedge (hc : sy.On c) (h : sy.qcheck c = true) {N j : Nat} (hN : N < (sy.expand c).size)
     (hj : j < (o.succ ((sy.expand c).st N)).length) :
     sy.checkEdgeQ c (dn (Γ := Γ) N) (sy.j0 c N j)
       (sy.S (Γ.inv (dg (Γ := Γ) N)) (o.succ ((sy.expand c).st N))[j]) = true := by
-  have := qnode_edge (qcheck_node h (dn_lt hN)) (j0_lt hj)
-  rwa [j0_get hj] at this
+  have := qnode_edge (qcheck_node h (dn_lt hN)) (j0_lt hc hN hj)
+  rwa [j0_get hc hN hj] at this
 
-theorem expand_st_tgt (h : sy.qcheck c = true) {N j : Nat} (hN : N < (sy.expand c).size)
-    (hj : j < (o.succ ((sy.expand c).st N)).length) :
+theorem expand_st_tgt (hc : sy.On c) (h : sy.qcheck c = true) {N j : Nat}
+    (hN : N < (sy.expand c).size) (hj : j < (o.succ ((sy.expand c).st N)).length) :
     (sy.expand c).st ((sy.expand c).tgt N j) = (o.succ ((sy.expand c).st N))[j] := by
-  have he := qedge h hN hj
+  have he := qedge hc h hN hj
   simp only [checkEdgeQ, Bool.and_eq_true, decide_eq_true_eq] at he
   have hst := he.1.1.2
+  have hx : sy.Wc (o.succ ((sy.expand c).st N))[j] :=
+    sy.succ_W _ _ (hc.expand_st hN) (List.getElem_mem hj)
+  have hy := sy.succ_W _ _ (hc.st _ (dn_lt hN)) (back_mem hc hN hj)
+  have hw := sy.Pc_W _ (hc.st _ he.1.1.1)
   show sy.S (dg ((sy.expand c).tgt N j)) (c.st (dn ((sy.expand c).tgt N j))) = _
-  rw [expand_tgt_dn, expand_tgt_dg, hst, sy.hS.mul, sy.hS.inv_l, sy.hS.inv_r]
+  rw [expand_tgt_dn, expand_tgt_dg, sy.S_mul _ _ _ hw, hst, sy.S_inv_l _ _ hy,
+    sy.S_inv_r _ _ hx]
 
-theorem expand_edge (h : sy.qcheck c = true) {N j : Nat} (hN : N < (sy.expand c).size)
-    (hj : j < (o.succ ((sy.expand c).st N)).length) :
+theorem expand_edge (hc : sy.On c) (h : sy.qcheck c = true) {N j : Nat}
+    (hN : N < (sy.expand c).size) (hj : j < (o.succ ((sy.expand c).st N)).length) :
     o.checkEdge (sy.expand c) N j (o.succ ((sy.expand c).st N))[j] = true := by
-  have he := qedge h hN hj
+  have he := qedge hc h hN hj
   simp only [checkEdgeQ, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at he
   obtain ⟨⟨⟨hlt, -⟩, hseg⟩, hfair⟩ := he
   simp only [LiveOracle.checkEdge, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true]
-  refine ⟨⟨⟨?_, expand_st_tgt h hN hj⟩, ?_⟩, fun I hI => ?_⟩
+  refine ⟨⟨⟨?_, expand_st_tgt hc h hN hj⟩, ?_⟩, fun I hI => ?_⟩
   · show enc _ _ < _
     exact enc_lt hlt _
   · have hr : (sy.expand c).rep ((sy.expand c).tgt N j) =
         sy.A (dg (Γ := Γ) N) (sy.qend c (dn (Γ := Γ) N) (sy.j0 c N j)) := by
       show sy.A (dg ((sy.expand c).tgt N j)) (c.rep (dn ((sy.expand c).tgt N j))) = _
-      rw [expand_tgt_dn, expand_tgt_dg, sy.hA.mul]
+      rw [expand_tgt_dn, expand_tgt_dg, sy.A_mul _ _ _ (hc.rep _ hlt)]
       rfl
     rw [hr]
     show segCheck _ _ _ (sy.A (dg N) _) _ ((c.seg _ _).map (sy.A (dg N))) = true
-    rw [segCheck_map (sy.A (dg N)) (sy.nextB _) (fun a b => by simp [sy.hA.act_eq_iff])
-      (fun a b => by simp [sy.obs_a, sy.hOb.act_eq_iff])]
+    have hq : sy.Pa (sy.qend c (dn (Γ := Γ) N) (sy.j0 c N j)) := sy.Pa_A _ _ (hc.rep _ hlt)
+    rw [segCheck_map (sy.A (dg N)) sy.Pa (eqB := fun a b => decide (a = b))
+      (obsEqB := fun a b => decide (o.obs_a a = o.obs_a b)) (sy.nextB _)
+      (fun a b ha hb => by
+        simp only [decide_eq_decide]
+        exact ⟨sy.A_inj _ _ _ ha hb, fun e => e ▸ rfl⟩)
+      (fun a b ha hb => by simp only [decide_eq_decide]; exact sy.obs_a _ _ _ ha hb)
+      (hc.rep _ (dn_lt hN)) hq (hc.seg _ _ (dn_lt hN))]
     exact hseg
-  · rw [expand_segFair]
+  · rw [expand_segFair hc hN]
     have := hfair (sy.ii N I) (o.idx_complete _)
     show !c.strong I || _ = true
     rwa [strong_ii h] at this
 
-theorem expand_node (h : sy.qcheck c = true) {N : Nat} (hN : N < (sy.expand c).size) :
-    o.checkNode (sy.expand c) N = true := by
+theorem expand_node (hc : sy.On c) (h : sy.qcheck c = true) {N : Nat}
+    (hN : N < (sy.expand c).size) : o.checkNode (sy.expand c) N = true := by
   have hq := qcheck_node h (dn_lt hN)
   simp only [checkNodeQ, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at hq
   simp only [LiveOracle.checkNode, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true]
-  refine ⟨⟨?_, fun I _ => ?_⟩, allIdx_of_get fun j hj => by simpa using expand_edge h hN hj⟩
+  refine ⟨⟨?_, fun I _ => ?_⟩,
+    allIdx_of_get fun j hj => by simpa using expand_edge hc h hN hj⟩
   · show o.obs_c (sy.S (dg N) _) = o.obs_a (sy.A (dg N) _)
-    rw [sy.obs_c, sy.obs_a, hq.1.1]
+    exact sy.obs _ _ _ (hc.st _ (dn_lt hN)) (hc.rep _ (dn_lt hN)) hq.1.1
   · show (!o.enB I (sy.A (dg N) _) || c.q (sy.ii N I) _) = true
-    rw [enB_ii]
+    rw [enB_ii N I (hc.rep _ (dn_lt hN))]
     exact hq.1.2 _ (o.idx_complete _)
 
 theorem expand_init (h : sy.qcheck c = true) :
@@ -544,7 +629,7 @@ theorem expand_init (h : sy.qcheck c = true) :
   · show o.initB (sy.A (dg (enc _ _)) (c.rep (dn (enc _ _)))) = true
     rw [dn_enc, dg_enc]; exact hi
 
-theorem expand_graph (h : sy.qcheck c = true) (I : ι) :
+theorem expand_graph (hc : sy.On c) (h : sy.qcheck c = true) (I : ι) :
     (o.graph (sy.expand c) I).check o.sf ((sy.expand c).strong I) ((sy.expand c).lv I)
       (sy.expand c).depth = true := by
   simp only [LGraph.check, List.all_eq_true, List.mem_range, Bool.and_eq_true]
@@ -554,6 +639,8 @@ theorem expand_graph (h : sy.qcheck c = true) (I : ι) :
   obtain ⟨hnode, hedges⟩ := hg _ (dn_lt hN)
   have hinj : ∀ a b, sy.K (dg (Γ := Γ) N) a = sy.K (dg (Γ := Γ) N) b → a = b :=
     fun _ _ => sy.hK.inj
+  have hP := hc.st _ (dn_lt hN)
+  have hW := sy.Pc_W _ hP
   refine ⟨?_, fun j hj => ?_⟩
   · -- Node rule.
     simp only [LGraph.nodeOK]
@@ -566,12 +653,12 @@ theorem expand_graph (h : sy.qcheck c = true) (I : ι) :
        edgeLex (fun k => o.HB k (sy.S (dg N) (c.st (dn N))) (sy.S (dg N) (c.st (dn N))))
         (mapLv _ (c.lv (sy.ii N I) (dn N))) (mapLv _ (c.lv (sy.ii N I) (dn N))))) = true
     rw [lvOKl_map, edgeLex_map hinj]
-    simp only [sy.sf, sy.HenB, sy.HB]
+    simp (disch := first | exact hP | exact hW) only [sy.sf, sy.HenB, sy.HB]
     simpa [mapLv, nodeOKQ] using hnode
   · -- Edge rule.
     have hj' : j < (o.succ ((sy.expand c).st N)).length := hj
-    have he := allIdx_get hedges _ (j0_lt hj')
-    rw [Nat.zero_add, j0_get hj'] at he
+    have he := allIdx_get hedges _ (j0_lt hc hN hj')
+    rw [Nat.zero_add, j0_get hc hN hj'] at he
     simp only [LGraph.edgeOK]
     show (o.flag (sy.expand c) I N j ||
       (!(sy.expand c).strong I && !((sy.expand c).q I N &&
@@ -579,7 +666,7 @@ theorem expand_graph (h : sy.qcheck c = true) (I : ι) :
       edgeLex (fun k => o.HB k ((sy.expand c).st N) ((sy.expand c).st ((sy.expand c).tgt N j)))
         ((sy.expand c).lv I N) ((sy.expand c).lv I ((sy.expand c).tgt N j))) = true
     have hs : (sy.expand c).strong I = c.strong (sy.ii N I) := (strong_ii h N I).symm
-    rw [expand_flag, expand_q_tgt, lv_tgt, expand_st_tgt h hN hj', hs]
+    rw [expand_flag hc hN, expand_q_tgt, lv_tgt, expand_st_tgt hc h hN hj', hs]
     show (o.flag c.toLCert (sy.ii N I) (dn N) (sy.j0 c N j) ||
       (!c.strong (sy.ii N I) && !(c.q (sy.ii N I) (dn N) &&
         c.q (sy.I (c.pi (dn N) (sy.j0 c N j)) (sy.ii N I)) (c.tgt (dn N) (sy.j0 c N j)))) ||
@@ -587,22 +674,89 @@ theorem expand_graph (h : sy.qcheck c = true) (I : ι) :
           (o.succ ((sy.expand c).st N))[j])
         (mapLv (sy.K (dg N)) (c.lv (sy.ii N I) (dn N))) _) = true
     rw [edgeLex_map hinj]
+    have hx : sy.Wc (o.succ ((sy.expand c).st N))[j] :=
+      sy.succ_W _ _ (hc.expand_st hN) (List.getElem_mem hj')
+    have hy := sy.succ_W _ _ hP (back_mem hc hN hj')
     have hu : (o.succ ((sy.expand c).st N))[j] =
         sy.S (dg N) (sy.S (Γ.inv (dg N)) (o.succ ((sy.expand c).st N))[j]) :=
-      (sy.hS.inv_r _ _).symm
+      (sy.S_inv_r _ _ hx).symm
     rw [hu]
-    simp only [sy.HB]
+    simp (disch := first | exact hP | exact hy) only [sy.HB]
     simpa [edgeOKQ] using he
+
+/-- **The orbit unfolding passes.** If the quotient check passes, the certificate lies in the
+    domain of the symmetry and the oracle is equivariant there, the full certificate the
+    quotient stands for passes `LiveOracle.check`: `qcheck` implies `ucheck`. -/
+theorem expand_check (hc : sy.On c) (h : sy.qcheck c = true) :
+    o.check (sy.expand c) = true := by
+  simp only [LiveOracle.check, Bool.and_eq_true, List.all_eq_true, List.mem_range]
+  exact ⟨⟨expand_init h, fun N hN => expand_node hc h hN⟩, fun I _ => expand_graph hc h I⟩
+
+/-- **Soundness of quotient certificates**, relative to a domain. As `LiveOracle.refines`,
+    for the model whose graph was reduced by the symmetry. -/
+theorem refines (hc : sy.On c) (h : sy.qcheck c = true) (e : exec σ)
+    (he : o.concrete.toSpec.safety_stutter e) (hfair : ∀ k, fairness (o.sf k) (o.H k) e) :
+    ∃ ea, o.abstract.toSpec.safety_stutter ea ∧
+      (∃ f, StutterExpands f (fun n => o.obs_a (ea n)) (fun k => o.obs_c (e k))) ∧
+      ∀ i, weak_fairness (o.A i) ea ∧ (c.strong i = true → strong_fairness (o.A i) ea) :=
+  o.refines (sy.expand c) (expand_check hc h) e he hfair
+
+/-- **Refinement of fair specs from a quotient certificate**, relative to a domain. -/
+theorem refines_spec (hc : sy.On c) (h : sy.qcheck c = true)
+    (hH : ∀ k, (o.sf k = false → o.H k ∈ o.concrete.fair ∨ o.H k ∈ o.concrete.sfair) ∧
+      (o.sf k = true → o.H k ∈ o.concrete.sfair))
+    (hA : ∀ a, a ∈ o.abstract.fair → ∃ i, o.A i = a)
+    (hAs : ∀ a, a ∈ o.abstract.sfair → ∃ i, o.A i = a ∧ c.strong i = true)
+    (e : exec σ) (he : o.concrete.behaviors e) :
+    ∃ ea, o.abstract.behaviors ea ∧
+      ∃ f, StutterExpands f (fun n => o.obs_a (ea n)) (fun k => o.obs_c (e k)) :=
+  o.refines_spec (sy.expand c) (expand_check hc h) hH hA hAs e he
+
+end LiveSymOn
+
+namespace LiveSym
+open Ren
+variable {o : LiveOracle σ τ O ι κ} {Γ : Grp.{z}} {sy : LiveSym o Γ}
+  {c : QCert σ τ ι κ Γ.G}
+
+/-- Equivariance on all states is equivariance on a domain: the whole type. -/
+def toOn (sy : LiveSym o Γ) : LiveSymOn o Γ where
+  toRen := sy.toRen
+  Wc := fun _ => True
+  Pc := fun _ => True
+  Pa := fun _ => True
+  hI := sy.hI
+  hK := sy.hK
+  Pc_W := fun _ _ => trivial
+  Pc_S := fun _ _ _ => trivial
+  Pa_A := fun _ _ _ => trivial
+  S_mul := fun g h s _ => sy.hS.mul g h s
+  S_inv_l := fun g s _ => sy.hS.inv_l g s
+  S_inv_r := fun g s _ => sy.hS.inv_r g s
+  A_mul := fun g h a _ => sy.hA.mul g h a
+  A_inj := fun _ _ _ _ _ e => sy.hA.inj e
+  succ_W := fun _ _ _ _ => trivial
+  succ_mem := fun g s s' _ => sy.succ_mem g s s'
+  nextB := fun g a b _ _ => sy.nextB g a b
+  obs := fun g s a _ _ e => by rw [sy.obs_c, sy.obs_a, e]
+  obs_a := fun g a b _ _ => by rw [sy.obs_a, sy.obs_a, sy.hOb.act_eq_iff]
+  AB := fun g i a b _ _ => sy.AB g i a b
+  enB := fun g i a _ => sy.enB g i a
+  HB := fun g k s s' _ _ => sy.HB g k s s'
+  HenB := fun g k s _ => sy.HenB g k s
+  sf := sy.sf
+
+theorem toOn_on (sy : LiveSym o Γ) (c : QCert σ τ ι κ Γ.G) : sy.toOn.On c :=
+  ⟨fun _ _ => trivial, fun _ _ => trivial, fun _ _ _ _ _ => trivial⟩
 
 /-- **The orbit unfolding passes.** If the quotient check passes and the oracle is
     equivariant, the full certificate the quotient stands for passes `LiveOracle.check`. -/
-theorem expand_check (h : sy.qcheck c = true) : o.check (sy.expand c) = true := by
-  simp only [LiveOracle.check, Bool.and_eq_true, List.all_eq_true, List.mem_range]
-  exact ⟨⟨expand_init h, fun N hN => expand_node h hN⟩, fun I _ => expand_graph h I⟩
+theorem expand_check (h : sy.qcheck c = true) : o.check (sy.expand c) = true :=
+  LiveSymOn.expand_check (sy.toOn_on c) h
 
 /-- **Soundness of quotient certificates.** As `LiveOracle.refines`, for the model whose
-    graph was reduced by the symmetry. The `LiveSym` hypotheses are not instantiated for
-    Spock's values (see the header). -/
+    graph was reduced by the symmetry. For Spock's values the hypotheses hold on a domain
+    only: `LiveSymOn`, instantiated in `Cert/SpockSymFair.lean`. -/
 theorem refines (h : sy.qcheck c = true) (e : exec σ)
     (he : o.concrete.toSpec.safety_stutter e) (hfair : ∀ k, fairness (o.sf k) (o.H k) e) :
     ∃ ea, o.abstract.toSpec.safety_stutter ea ∧

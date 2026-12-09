@@ -1,9 +1,12 @@
 # F0015 - Certificates for symmetry and view reductions
 
-- Status: Draft rev 3 (Dec 8 2026). Built: the generic Lean part (`formal/Cert/Cert/Sym.lean`),
+- Status: Draft rev 4 (Dec 9 2026). Built: the generic Lean part (`formal/Cert/Cert/Sym.lean`),
   the Spock instance `certifyQ` (`formal/Cert/Cert/SpockSym.lean`), the engine's version 4
-  emitter and `spockcert` loading, for symmetric models without fairness. Not built: the
-  annotated ranking (fairness under a symmetry), views.
+  emitter and `spockcert` loading, for symmetric models without fairness; and in Lean the
+  fast mode with fairness, `certifyQS` (`formal/Cert/Cert/SpockSymFair.lean`): a check of the
+  orbit representatives alone that yields fair refinement, WF and SF included. Not built:
+  the engine's annotated ranking and `spockcert`'s loading of it (so no engine-emitted fair
+  symmetric certificate yet), views.
 - Reviews (Fable): rev 1 3/5, rev 2 4/5; rev 2's findings applied in rev 3.
 - Depends on: F0014 (certificate format v3, `LiveOracle`/`LCert`, `spockcert`).
 - Thread: "Certify symmetry and view reductions".
@@ -13,8 +16,8 @@
 F0014 refuses a certificate for a model with `symmetry` or `view` (`ci/certs_refused.txt`:
 `braf`, `german_data`, `german_control`, `paxos/one_acceptor`, `voting`). This note says how
 a certificate over a reduced graph still proves fair refinement, including WF/SF, and what
-Spock emits. Sections 2 to 4 are built, except the annotated ranking in §4; views (§5) are
-a proposal.
+Spock emits. Sections 2 to 4 are built, except the engine's side of the annotated ranking in
+§4; views (§5) are a proposal.
 
 ## 1. What the literature says
 
@@ -51,7 +54,7 @@ leads to `(tgt, g π⁻¹)`; instance `I` at `(n, g)` is instance `g⁻¹ • I`
 | Mode | Check | Trusts | Cost |
 |---|---|---|---|
 | checked | `ucheck := LiveOracle.check (expand c)`, computed node by node | nothing new | `\|Q\|·\|G\|` unfolded nodes, at least the unreduced state count (stabilisers duplicate); quotient file size; quotient memory in the generic check, unreduced in `certifyQ` today (it stores the unfolded states for totality) |
-| fast | `qcheck` | `LiveSym`: renamings are actions, oracle equivariant | quotient time and memory |
+| fast | `qcheck` | nothing new for Spock: `LiveSymOn` is proved for the `World` from checks (`certifyQS`); for another oracle, its `LiveSymOn` or `LiveSym` | quotient time and memory |
 
 The checked mode is not faster than checking an unreduced v2 certificate. Against the
 zero-change baseline (engine unfolds the quotient and emits v2), it gains: the engine
@@ -63,21 +66,128 @@ elements, proved equal to this one, is owed before large groups.
 
 - `Ren.refines_unfolded`, `Ren.refines_spec_unfolded`: `ucheck` ⇒ fair refinement. No
   hypothesis on the renamings; they need not even be a group action.
-- `LiveSym.expand_check`: `qcheck` ∧ `LiveSym` ⇒ `ucheck`. Then `LiveSym.refines_spec`.
+- `LiveSymOn.expand_check`: `qcheck` ∧ `LiveSymOn` ∧ the certificate in its domain
+  (`LiveSymOn.On`) ⇒ `ucheck`. Then `LiveSymOn.refines`, `LiveSymOn.refines_spec`.
+  `LiveSym` (equivariance on all states) is the case of the whole type: `LiveSym.toOn`, and
+  `LiveSym.expand_check`, `LiveSym.refines_spec` follow from the relative theorems. One proof.
 - Examples by `decide`: two-process ring (one node, self-loop through the swap),
   three-process ring under `Z/3` with renamed helpers and a strongly fair variant, negative
   certificates (wrong π, missing or flat ranking), the naive-rule counterexample.
 - Axioms: `propext`, `Classical.choice`, `Quot.sound`.
 
 `LiveSym` quantifies over all states. Spock's `Val` keeps sets and maps as sorted lists, so
-a renaming that re-sorts is a group action only on canonical values; the fast mode needs a
-relativized `LiveSym` and a theorem that the IR evaluator commutes with atom renaming on
-canonical values for programs without `choose` ties. That needs a non-`partial` evaluator
-and is not started. Checking equivariance at generators only is not enough pointwise:
-`succ (g h • s)` relates to `succ s` only through `succ (h • s)`, a non-representative.
+a renaming that re-sorts is a group action only on well-formed values, and the evaluator
+commutes with it only where the evaluator under a symmetry answers. `LiveSymOn` is `LiveSym`
+relative to a domain:
+
+- `Wc`: states on which the renamings are a group action (`S_mul`, `S_inv_l`, `S_inv_r`).
+- `Pc ⊆ Wc`, `Pa`: model and spec states on which the oracle is equivariant (`succ_mem`,
+  `nextB`, `AB`, `enB`, `HB`, `HenB`); both closed under the renamings; the successors of a
+  `Pc` state are in `Wc`.
+- Observations are compared without a renaming of observations: `obs`
+  (`obs_c s = obs_a a → obs_c (g • s) = obs_a (g • a)`) and `obs_a` (equality of observations
+  of two spec states is kept by `g`).
+- The renamings of instances and helpers are group actions outright (`hI`, `hK`): finite
+  index sets, so a checker decides the laws.
+- `LiveSymOn.On c`: the certificate's states are in `Pc`, its representatives and segment
+  states in `Pa`. The states of the unfolding are then in `Pc` (`On.expand_st`).
+
+#### The fast mode for Spock (built, Lean only)
+
+`formal/Cert/Cert/SpockSymFair.lean`. Renaming is the structural `Val.rename` of the
+table's `Renaming.ofTable`; the group is the certificate's list of tables (element `0` the
+identity), with product and inverse found among the elements by comparing images of atoms.
+
+`certifyQS w F := !refused && grpOK && instsOK spec && instsOK helpers && totalS && qcheck && nonvacuousU`.
+Every conjunct is a Boolean the checker computes on the representatives:
+
+| Check | What it decides |
+|---|---|
+| `QFile.grpOK` | each table passes `Ctx.renamingOk` (so `Renaming.Ok`); the list is closed under inverse and composition, as functions on atoms |
+| `QFile.instsOK` (spec instances, helpers) | the instance found for instance `i` renamed by `g` (same condition, renamed binders) has `i`'s action, `changes`, strength and `i`'s arguments renamed by `g`; arguments well-formed; renaming instances is a group action (`mul`, `inv_l`, `inv_r` by enumeration) |
+| `World.totalS` | at each node: the representative is well-formed and `evalS` answers for its successors, `f` and each helper's steps and `changes` views (`PcB`); its image and each segment state likewise for the spec's `next` and instances (`PaB`); and for the initial states of both |
+| `Ren.qcheck` | the annotated rule of §2 |
+
+- `QFile.symS`: the `LiveSymOn` instance of a `World`, with `Wc := Val.WF`, `Pc := PcB`,
+  `Pa := PaB`. Enabledness and `<a>` of a renamed instance at renamed states are those of the
+  instance (`InstRen.enabled`, `InstRen.angle`, from `runActionS_rename` and agreement);
+  `changes` views commute with the renaming (`view_rename`).
+- The mapping: `f (g • s) = g • f s` on `PcB` (`f_ren`). No check of its own: `f` is an
+  expression of the model, so it commutes where `evalS` answers for it. The spec's states are
+  renamed by the same group; an `f` that forgets the permuted atoms is the special case
+  where `g • f s = f s`.
+- `certifyQS_ucheck`: a pass is a pass of `ucheck` on the unfolding, which is never computed.
+- `certifyQS_fair_extension`, `certifyQS_nonvacuous` (and `certifyQ_*`): as `certify`, a pass
+  is not vacuous: the model's fairness is machine closed. The test (`QFile.nonvacuousU`) runs
+  on the orbit unfolding, so it costs `|Q|·|G|` nodes; without it a model whose fairness no
+  behavior satisfies passed (`Kernel/SymRing.lean` `nlV_other_checks`, `nlV_vacuous_rejects`,
+  found by the review of PR 30).
+- `certifyQS_sound`: the statement of `certify_sound` and `certifyQ_sound`: every fair
+  behavior of the model has a behavior of the spec, equal under `f` up to stuttering, with
+  each of the spec's conditions weakly fair, and strongly where the spec says so.
+- `certifyQS_total`: the statement of `certifyQ_total`, at every reachable state, though
+  only the representatives are evaluated: the evaluator commutes with the renamings, errors
+  included.
+- Kernel-checked (`Cert/Kernel/SymRing.lean`, `decide +kernel`): `ring_check` and
+  `ring_refines`, two interchangeable processes passing a token with `WF(get p)` for both,
+  one node and one edge through the exchange; `nl_side_checks`, `nl_naive_accepts`,
+  `nl_rejects`, `nl_ucheck_rejects`, the Spock form of `nlQ`: every side check passes, the
+  naive rule accepts and the annotated rule rejects (that the refinement is false there is by
+  inspection, not a theorem); `ring_wrong_pi`, `ring_no_rank`, `ring_bad_group`.
+- Limits. The conclusion is over the `World`'s lists, as `certify_sound`; the `Act.Run` forms
+  (`certify_sound_act`) are not restated for `certifyQS`. `evalS` refuses more than the
+  engine (below), and such a model fails `totalS`: inconclusive, not unsound. Product and
+  inverse are searched per use, cubic in the group; indexed tables are owed before large
+  groups. No corpus model has both a symmetry and fairness, so the two examples are the only
+  runs.
+
+The evaluator theorem under it (`formal/SpockIR/SpockIR/`):
+
+- `SymEval.lean`: `evalS`, a restriction of the evaluator the engine runs under a symmetry:
+  it refuses (`unsupported`, inconclusive) where the engine may answer. Loops run to
+  their end, `choose` refuses several matches over a domain whose order depends on atom
+  names, and every read of the order checks that its operands have one type (`Val.compat`).
+  `Val.cmp` ignores type ids, so on ill-typed operands `==` is not equivariant (the `example`
+  at the end of `Equivariant.lean`); the checks are dynamic, no typing theorem is assumed.
+- `SymAgree.lean`: a value of `evalS` is the plain evaluator's value (`evalS_ok`,
+  `successorsS_ok`, `initStatesS_ok`, `predicateS_ok`).
+- `Rename.lean`: a structural `Val.rename` over `Renaming` (index functions with inverses),
+  with `rename_inv` on well-formed values (`Val.WF`: canonical and homogeneous).
+- `SymDiag.lean`: a loop under a symmetry fails with one error whatever its element's
+  (`symErr`); `Ctx.whySuccessorsS`, `whyPredicateS`, `whyInitStatesS` report the first inner
+  error and the path to it. Diagnostics only, no theorem reads them.
+- `Equivariant.lean`: for `Renaming.Ok g c` (`g` moves atoms of the `symmetry` types only,
+  within each atoms type, and fixes the constants),
+  `evalS n c fuel (env.map (rename g)) e = (evalS n c fuel env e).map (rename g)`
+  (`evalS_rename`), and for the plain evaluator, where `successorsS s` answers `l`:
+  `successors (g • s)` is a permutation of `g • l` (`successors_rename`), and
+  `t ∈ successors (g • s) → g⁻¹ • t ∈ successors s` (`successors_rename_inv`, the relativized
+  `succ_mem`). Predicates and initial states likewise.
+- `Group.lean`: the group laws on well-formed values, `rename_id` and `rename_comp`
+  (`(v.rename h).rename g = v.rename (g.comp h)`); `Renaming.Ok` is closed under `id`, `comp`
+  and `inv`. `Renaming.ofTable` is the renaming of a table in the certificate's format (per
+  type, the images of its atoms) and `Ctx.renamingOk c tbl` a check with
+  `Renaming.Ok.of_table`: the constants may hold permuted atoms (quorums) if the renaming
+  fixes them. `Ctx.Reps.reach`: if the initial states and the `successorsS` of every
+  representative are renamings of representatives, every state the plain evaluator reaches is
+  a renaming of a representative; `Ctx.Reps.invariant` carries a predicate over.
+- `SymExample.lean`: a three-process model on which `evalS` answers, by kernel evaluation,
+  and one with a quorum constant whose generators pass `Ctx.renamingOk` by `decide`.
+
+On 300 states by BFS of each of `voting`, `paxos`, `simplified_paxos`, `fast_paxos`,
+`multi_paxos`, `german_control`, `german_data`, `german_cmp_with_mutex`, `braf`,
+`flash_with_mutex`, `key_value_store` and `checkpoint_coordination`, `successorsS` and
+`predicateS` answer on every state with the plain evaluator's answer, and the transposition
+and the rotation of each permuted type pass `Ctx.renamingOk`. Type domains over a type whose
+values hold permuted atoms (a variant with a process field) are still refused.
+
+Checking equivariance at generators only is not enough pointwise:
+`succ (g h • s)` relates to `succ s` only through `succ (h • s)`, a non-representative; the
+theorem above holds at every well-formed state on which `successorsS` answers, and
+`LiveSymOn` carries that such states are closed under the renamings (`Pc_S`, `Pa_A`).
 A per-model equivariance VC is the other route; it would need SMT trust or proof replay.
 
-## 4. What Spock emits (built, without fairness)
+## 4. What Spock emits (built, without fairness; the Lean check with fairness is built)
 
 Version 4 is version 3 plus three fields; `nodes` are orbit representatives and `edges[n]`
 names the node holding each successor's orbit:
@@ -126,6 +236,10 @@ for the `j`-th successor `u` of node `n`. No `rep`, `seg` or `wit`: `spockcert` 
   edge, no `inits`, and a renaming no edge uses dropped (the group is no longer closed, so
   only the unfolding catches it). Dropping an initial node's non-identity renamings is not
   a mutant there, since voting's initial state is fixed by every renaming.
+- Lean, fast mode (`SpockSymFair.lean`, §3): `certifyQS` reads the same `QFile`, with the
+  fairness fields of `File` (`rep`, `seg`, `wit`, `q`, `levels`) per representative, and
+  `certifyQSIR` checks a program given as a term. `spockcert` does not call it yet: `loadQ`
+  builds no fairness fields for version 4.
 - Fairness: the engine refuses a certificate for a symmetric model with fairness ("needs
   the annotated ranking"). None of the five models has `fair` declarations.
 - Ranking (proposal): today's SCC ranker runs per instance. Under a symmetry it must run on the
@@ -171,6 +285,9 @@ Spock IR.
 ## Open items
 
 1. Annotated ranking in the engine, and a fair symmetric target (RFD0007 names MCKVsnap).
+   The Lean check that would accept it is built (`certifyQS`); owed: version 4 with `q`,
+   `levels`, `wit` per representative, `loadQ` for them and a `spockcert` mode that runs
+   `certifyQS`.
 2. A negative where totality fails only off the representatives.
 3. Review rev 3 (Fable 4/5, no forged certificate found): `total` without storing the
    unfolded states; structural `Val.rename`; refuse fairness before evaluating instances,
@@ -181,5 +298,12 @@ Spock IR.
 4. Executable `ucheck` with indexed group elements; `--chunk` for version 4. braf's 644 s for
    6,632 unfolded nodes shows the cost of the unindexed unfolding; ungated it stays out of CI.
 5. Completeness of the annotated rule.
-6. Relativized `LiveSym` on canonical values; evaluator theorem.
+6. Done: the relativized `LiveSym` (`LiveSymOn`) and its Spock instance (`QFile.symS`,
+   `certifyQS`, §3), with `Renaming.Ok` and closure checked for the certificate's group.
+   Left: `SpockSym.lean`'s `partial def Val.rename` replaced by the structural one in the
+   checked mode too (then `certifyQ` and `certifyQS` share `Ren` and `certifyQS ⇒ certifyQ`
+   is `certifyQS_ucheck`); a typing theorem that well-typed IR passes `evalS`'s checks; the
+   `Act.Run` statements for `certifyQS`; product and inverse of group elements by table
+   instead of by search; a proof that `nl`'s refinement is false; the machine-closure test
+   on the quotient (helpers read through the instance renaming) instead of the unfolding.
 7. Ghost fields (§5).
