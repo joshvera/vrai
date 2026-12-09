@@ -43,7 +43,8 @@ In Lean it is `ALine.abort`.
   driver's state related to the model's, leaves the driver related to the model's state before
   the action once the workload's own state is restored. No line is written and the log goes on.
   With hidden steps before operations the relation holds after a gap of the model
-  (`rollback_related_gap`, `rollback_related_hid`).
+  (`rollback_related_gap`, `rollback_related_hid`). `rollback_related_gap_on` asks this only of
+  the errors in a set, for a harness that goes on after those (`EffectAttempt.lean`).
 * `abort_related`: the condition under which a log could resume after a partial line; the
   format does not resume, because the model's state is then one in the middle of an action.
 -/
@@ -487,34 +488,85 @@ def PartsKeep (I : σ → Prop) : {α : Type} → Prog E σ ε α → Prop
   | _, .bind x f => PartsKeep I x ∧ ∀ a, PartsKeep I (f a)
   | _, .loop k _ => ∀ a, PartsKeep I (k a)
 
-/-- A run with an empty log performed no operation that returned. If its step-layer parts keep
-`I`, and so does an operation that fails, the run keeps `I`. -/
-theorem runL_nil_keeps {h : Handler E σ ε} {I : σ → Prop}
-    (hop : ∀ β (c : E β) s e s', I s → (h β c).Run s (.err e s') → I s') {x : Prog E σ ε α}
-    {s : σ} {tr : List (Event E)} {o : Out σ ε α} (hr : RunL h x s tr o) :
-    tr = [] → PartsKeep I x → I s → I o.state := by
+/-- Every operation of the program is in `P`. -/
+def OpsSat (P : (β : Type) → E β → Prop) : {α : Type} → Prog E σ ε α → Prop
+  | _, .act _ => True
+  | β, .op c => P β c
+  | _, .bind x f => OpsSat P x ∧ ∀ a, OpsSat P (f a)
+  | _, .loop k _ => ∀ a, OpsSat P (k a)
+
+theorem opsSat_true : ∀ {α : Type} (x : Prog E σ ε α), OpsSat (fun _ _ => True) x
+  | _, .act _ => trivial
+  | _, .op _ => trivial
+  | _, .bind x f => ⟨opsSat_true x, fun a => opsSat_true (f a)⟩
+  | _, .loop k _ => fun a => opsSat_true (k a)
+
+theorem opsSat_lift {ρ : Type} (F : Lens ρ σ) {P : (β : Type) → E β → Prop} :
+    ∀ {α : Type} (x : Prog E σ ε α), OpsSat P x → OpsSat P (lift F x)
+  | _, .act _, _ => trivial
+  | _, .op _, h => h
+  | _, .bind x f, h => ⟨opsSat_lift F x h.1, fun a => opsSat_lift F (f a) (h.2 a)⟩
+  | _, .loop k _, h => fun a => opsSat_lift F (k a) (h a)
+
+/-- **A run with an empty log performed no operation that returned.** If its step-layer parts
+keep `I`, the run ends in a state of `I`, or it failed at an operation of the program, run from
+a state of `I`: the first operation it reached. -/
+theorem runL_nil_site {h : Handler E σ ε} {I : σ → Prop} {P : (β : Type) → E β → Prop}
+    {x : Prog E σ ε α} {s : σ} {tr : List (Event E)} {o : Out σ ε α} (hr : RunL h x s tr o) :
+    tr = [] → OpsSat P x → PartsKeep I x → I s →
+      I o.state ∨ ∃ e s' s₀ β, ∃ c : E β, o = .err e s' ∧ P β c ∧ I s₀ ∧
+        (h β c).Run s₀ (.err e s') := by
   induction hr with
-  | act hx => intro _ hk hI; exact hk _ _ hI hx
+  | act hx => intro _ _ hk hI; exact Or.inl (hk _ _ hI hx)
   | @op _ c s o hc =>
-    intro htr _ hI
+    intro htr hp _ hI
     cases o with
     | ok b s' => cases htr
-    | err e s' => exact hop _ c _ _ _ hI hc
+    | err e s' => exact Or.inr ⟨e, s', s, _, c, rfl, hp, hI, hc⟩
   | bindOk _ _ ih₁ ih₂ =>
-    intro htr hk hI
+    intro htr hp hk hI
     obtain ⟨h₁, h₂⟩ := List.append_eq_nil_iff.1 htr
-    exact ih₂ h₂ (hk.2 _) (ih₁ h₁ hk.1 hI)
-  | bindErr _ ih => intro htr hk hI; exact ih htr hk.1 hI
+    rcases ih₁ h₁ hp.1 hk.1 hI with hI' | ⟨_, _, _, _, _, he, _⟩
+    · exact ih₂ h₂ (hp.2 _) (hk.2 _) hI'
+    · cases he
+  | bindErr _ ih =>
+    intro htr hp hk hI
+    rcases ih htr hp.1 hk.1 hI with hI' | ⟨e, s', s₀, β, c, he, hpc, hI₀, hc⟩
+    · exact Or.inl hI'
+    · cases he
+      exact Or.inr ⟨_, _, s₀, β, c, rfl, hpc, hI₀, hc⟩
   | loop _ ih =>
-    intro htr hk hI
-    refine ih htr ⟨hk _, fun r => ?_⟩ hI
-    cases r with
-    | inl a => exact hk
-    | inr b =>
-      intro s o hI' ho
-      rw [Act.run_pure] at ho
-      subst ho
-      exact hI'
+    intro htr hp hk hI
+    refine ih htr ⟨hp _, fun r => ?_⟩ ⟨hk _, fun r => ?_⟩ hI
+    · cases r with
+      | inl a => exact hp
+      | inr b => exact trivial
+    · cases r with
+      | inl a => exact hk
+      | inr b =>
+        intro s o hI' ho
+        rw [Act.run_pure] at ho
+        subst ho
+        exact hI'
+
+/-- If the step-layer parts of a run with an empty log keep `I`, and so does an operation that
+fails with an error in `K`, a run that ends well, or fails with an error in `K`, keeps `I`. -/
+theorem runL_nil_keeps_on {h : Handler E σ ε} {I : σ → Prop} {K : ε → Prop}
+    (hop : ∀ β (c : E β) s e s', I s → K e → (h β c).Run s (.err e s') → I s')
+    {x : Prog E σ ε α} {s : σ} {tr : List (Event E)} {o : Out σ ε α} (hr : RunL h x s tr o)
+    (htr : tr = []) (hk : PartsKeep I x) (hI : I s) (hK : ∀ e s', o = .err e s' → K e) :
+    I o.state := by
+  rcases runL_nil_site hr htr (opsSat_true x) hk hI with hI' | ⟨e, s', s₀, β, c, rfl, -, hI₀, hc⟩
+  · exact hI'
+  · exact hop β c s₀ e s' hI₀ (hK e s' rfl) hc
+
+/-- `runL_nil_keeps_on` for a handler whose every failed operation keeps `I`. -/
+theorem runL_nil_keeps {h : Handler E σ ε} {I : σ → Prop}
+    (hop : ∀ β (c : E β) s e s', I s → (h β c).Run s (.err e s') → I s') {x : Prog E σ ε α}
+    {s : σ} {tr : List (Event E)} {o : Out σ ε α} (hr : RunL h x s tr o) (htr : tr = [])
+    (hk : PartsKeep I x) (hI : I s) : I o.state :=
+  runL_nil_keeps_on (K := fun _ => True) (fun β c s e s' hI _ ho => hop β c s e s' hI ho) hr htr
+    hk hI fun _ _ _ => trivial
 
 theorem partsKeep_inWorld {ρ τ : Type} (P : τ → Prop) :
     ∀ {α : Type} (x : Prog E ρ ε α), PartsKeep (fun w : ρ × τ => P w.2) (inWorld τ x)
@@ -533,26 +585,39 @@ fails leaves its state related to a state the model's gap `G₂` reaches (`hf`),
 workload's own state is put back, the driver's world is related to the model's world before the
 action, after a gap. `G₂` is reflexive and transitive. The workload's state must be put back:
 the step-layer parts before the first operation may have written it. A run with no operation at
-all, which ended well before the harness wrote its line, is the case where `hf` is not used. -/
+all, which ended well before the harness wrote its line, is the case where `hf` is not used.
+`hf` is asked only of the errors in `K`, and the run, if it failed, failed with one (`hK`). -/
+theorem rollback_related_gap_on {ρ τ₁ τ₂ : Type} {R : τ₁ → τ₂ → Prop} {h₁ : Handler E τ₁ ε}
+    {G₂ : τ₂ → τ₂ → Prop} {K : ε → Prop} (hG : Pre G₂)
+    (hf : ∀ β (c : E β) t₁ t₂ e t₁', R t₁ t₂ → K e → (h₁ β c).Run t₁ (.err e t₁') →
+      ∃ t₂', G₂ t₂ t₂' ∧ R t₁' t₂')
+    {x : Prog E ρ ε α} {w : ρ × τ₁} {v : ρ × τ₂} (hR : World R w v) {o : Out (ρ × τ₁) ε α}
+    (hr : RunL (Handler.at (Lens.snd ρ τ₁) h₁) (inWorld τ₁ x) w [] o)
+    (hK : ∀ e w', o = .err e w' → K e) :
+    ∃ t₂, G₂ v.2 t₂ ∧ World R (w.1, o.state.2) (v.1, t₂) := by
+  have hI := runL_nil_keeps_on (I := fun w' : ρ × τ₁ => ∃ t₂, G₂ v.2 t₂ ∧ R w'.2 t₂) (K := K) ?_
+    hr rfl (partsKeep_inWorld (fun t => ∃ t₂, G₂ v.2 t₂ ∧ R t t₂) x) ⟨v.2, hG.refl _, hR.2⟩ hK
+  · obtain ⟨t₂, hg, hR'⟩ := hI
+    exact ⟨t₂, hg, hR.1, hR'⟩
+  · rintro β c s e s' ⟨t₂, hg, hI⟩ hKe ho
+    obtain ⟨o', ho', he⟩ := (Act.run_zoom (Lens.snd ρ τ₁) (h₁ β c) s _).1 ho
+    cases o' with
+    | ok _ _ => cases he
+    | err e' t' =>
+      cases he
+      obtain ⟨t₂', hg', hR'⟩ := hf β c _ _ _ _ hI hKe ho'
+      exact ⟨t₂', hG.trans hg hg', hR'⟩
+
+/-- `rollback_related_gap_on` for a driver whose every failed operation is matched by a gap. -/
 theorem rollback_related_gap {ρ τ₁ τ₂ : Type} {R : τ₁ → τ₂ → Prop} {h₁ : Handler E τ₁ ε}
     {G₂ : τ₂ → τ₂ → Prop} (hG : Pre G₂)
     (hf : ∀ β (c : E β) t₁ t₂ e t₁', R t₁ t₂ → (h₁ β c).Run t₁ (.err e t₁') →
       ∃ t₂', G₂ t₂ t₂' ∧ R t₁' t₂')
     {x : Prog E ρ ε α} {w : ρ × τ₁} {v : ρ × τ₂} (hR : World R w v) {o : Out (ρ × τ₁) ε α}
     (hr : RunL (Handler.at (Lens.snd ρ τ₁) h₁) (inWorld τ₁ x) w [] o) :
-    ∃ t₂, G₂ v.2 t₂ ∧ World R (w.1, o.state.2) (v.1, t₂) := by
-  have hI := runL_nil_keeps (I := fun w' : ρ × τ₁ => ∃ t₂, G₂ v.2 t₂ ∧ R w'.2 t₂) ?_ hr rfl
-    (partsKeep_inWorld (fun t => ∃ t₂, G₂ v.2 t₂ ∧ R t t₂) x) ⟨v.2, hG.refl _, hR.2⟩
-  · obtain ⟨t₂, hg, hR'⟩ := hI
-    exact ⟨t₂, hg, hR.1, hR'⟩
-  · rintro β c s e s' ⟨t₂, hg, hI⟩ ho
-    obtain ⟨o', ho', he⟩ := (Act.run_zoom (Lens.snd ρ τ₁) (h₁ β c) s _).1 ho
-    cases o' with
-    | ok _ _ => cases he
-    | err e' t' =>
-      cases he
-      obtain ⟨t₂', hg', hR'⟩ := hf β c _ _ _ _ hI ho'
-      exact ⟨t₂', hG.trans hg hg', hR'⟩
+    ∃ t₂, G₂ v.2 t₂ ∧ World R (w.1, o.state.2) (v.1, t₂) :=
+  rollback_related_gap_on (K := fun _ => True) hG
+    (fun β c t₁ t₂ e t₁' hR _ ho => hf β c t₁ t₂ e t₁' hR ho) hR hr fun _ _ _ => trivial
 
 /-- **A failed first operation that changed nothing: the log goes on.** With no hidden steps:
 if an operation of the driver that fails keeps its state related to the model's state (`hf`:
@@ -642,8 +707,10 @@ def AStepIn (G : σ → σ → Prop) (h : Handler E σ ε) (M : Matcher E W) (N 
     AState σ → ALine Lab W Ob A → AState σ → Prop :=
   AStepOf (WStepIn G h M acts view) (Aborts (Handler.hid G h) M N acts)
 
-/-- A gap between entries: between states it is `G`, and the end stays where it is. -/
-def aGap (G : σ → σ → Prop) : AState σ → AState σ → Prop
+/-- A relation on states, on the two ways a log stands: between states it is `G`, and the end
+is related to the end only. For a gap `G` this is a gap between entries; for a simulation
+relation it relates the ends of two logs. -/
+def aGap {σ₁ σ₂ : Type} (G : σ₁ → σ₂ → Prop) : AState σ₁ → AState σ₂ → Prop
   | .live s, .live t => G s t
   | .aborted, .aborted => True
   | _, _ => False
@@ -938,33 +1005,110 @@ theorem AEnd.isRejected_iff {res : AEnd σ} : res.isRejected = true ↔ ∀ o, �
     | cons s _ =>
       exact ⟨fun h => (by cases h), fun hn => (hn (.live s) (List.mem_cons_self ..)).elim⟩
 
-/-- **The validator for a log of lines and partial lines**, with the frontier closed under the
-gap of `C` before every entry and after the last line. `none` if a closure is not exact or a
-search gave up; else how the log ends, exactly (`acheck_exact_gap`). A partial line that the
-model does not accept, or that is not the last entry, is a rejection. -/
-def acheck (C : Closer σ G) (n : Nat) (h : Handler E σ ε) (M : Matcher E W) (N : OpName E A)
-    (acts : Lab → Prog E σ ε α) (view : σ → Ob) :
+/-- **The two searches a validator makes from a frontier**: the frontier after a line, and
+whether a partial line is accepted from some state. `none` where a search gave up. `acheck`
+makes them with `Act.eval` and loop fuel (`Search.fuel`); `acheckF` (`EffectAnswerLoop.lean`)
+with the search of a finite configuration graph and no fuel. -/
+structure Search (σ Lab W Ob A : Type) where
+  line : List σ → Line Lab W Ob → Option (List σ)
+  abort : List σ → Lab → List W → Option A → Option Bool
+
+/-- **The searches are exact for the model**: where one answers, the answer is the model's. -/
+structure Search.Exact (S : Search σ Lab W Ob A) (h : Handler E σ ε) (M : Matcher E W)
+    (N : OpName E A) (acts : Lab → Prog E σ ε α) (view : σ → Ob) : Prop where
+  line : ∀ {front : List σ} {ln : Line Lab W Ob} {front' : List σ},
+    S.line front ln = some front' →
+      ∀ s', s' ∈ front' ↔ ∃ t ∈ front, WStep h M acts view t ln s'
+  abort : ∀ {front : List σ} {lab : Lab} {ops : List W} {a : Option A} {b : Bool},
+    S.abort front lab ops a = some b → (b = true ↔ ∃ s ∈ front, Aborts h M N acts s lab ops a)
+
+/-- **The searches are exact from the frontiers in `P`**: where one answers from a frontier of
+states in `P`, the answer is the model's. Nothing is asked from other frontiers. `Search.Exact`
+is the case `P = True` (`Search.Exact.on`, `Search.ExactOn.exact`). -/
+structure Search.ExactOn (P : σ → Prop) (S : Search σ Lab W Ob A) (h : Handler E σ ε)
+    (M : Matcher E W) (N : OpName E A) (acts : Lab → Prog E σ ε α) (view : σ → Ob) : Prop where
+  line : ∀ {front : List σ} {ln : Line Lab W Ob} {front' : List σ}, (∀ s ∈ front, P s) →
+    S.line front ln = some front' →
+      ∀ s', s' ∈ front' ↔ ∃ t ∈ front, WStep h M acts view t ln s'
+  abort : ∀ {front : List σ} {lab : Lab} {ops : List W} {a : Option A} {b : Bool},
+    (∀ s ∈ front, P s) → S.abort front lab ops a = some b →
+      (b = true ↔ ∃ s ∈ front, Aborts h M N acts s lab ops a)
+
+theorem Search.Exact.on {S : Search σ Lab W Ob A} (hS : S.Exact h M N acts view)
+    (P : σ → Prop) : S.ExactOn P h M N acts view :=
+  ⟨fun _ => hS.line, fun _ => hS.abort⟩
+
+theorem Search.ExactOn.exact {S : Search σ Lab W Ob A}
+    (hS : S.ExactOn (fun _ => True) h M N acts view) : S.Exact h M N acts view :=
+  ⟨hS.line fun _ _ => trivial, hS.abort fun _ _ => trivial⟩
+
+/-- **The searches answer from the frontiers in `P`.** -/
+structure Search.AnswersOn (P : σ → Prop) (S : Search σ Lab W Ob A) : Prop where
+  line : ∀ (front : List σ) (ln : Line Lab W Ob), (∀ s ∈ front, P s) →
+    ∃ front', S.line front ln = some front'
+  abort : ∀ (front : List σ) (lab : Lab) (ops : List W) (a : Option A), (∀ s ∈ front, P s) →
+    ∃ b, S.abort front lab ops a = some b
+
+/-- **`P` is an invariant of the validator's frontier**: the gap keeps it, and so does every
+line of the model. A frontier of states in `P` stays one through `acheckBy`
+(`FrontInv.close`, `FrontInv.after`), so searches and closers that are exact, or answer, on
+such frontiers only are enough (`acheckBy_exactOn`, `acheckBy_answersOn`). -/
+structure FrontInv (P : σ → Prop) (G : σ → σ → Prop) (h : Handler E σ ε) (M : Matcher E W)
+    (acts : Lab → Prog E σ ε α) (view : σ → Ob) : Prop where
+  gap : ∀ {s s' : σ}, P s → G s s' → P s'
+  line : ∀ {t : σ} {ln : Line Lab W Ob} {s' : σ}, P t → WStep h M acts view t ln s' → P s'
+
+/-- Every state: the invariant of the statements about all frontiers. -/
+theorem FrontInv.top : FrontInv (fun _ => True) G h M acts view :=
+  ⟨fun _ _ => trivial, fun _ _ => trivial⟩
+
+/-- The invariant from the gap and the good runs of the actions. -/
+theorem FrontInv.ofRunL {P : σ → Prop} (hg : ∀ s s', P s → G s s' → P s')
+    (hl : ∀ l s tr a s', P s → RunL h (acts l) s tr (.ok a s') → P s') :
+    FrontInv P G h M acts view :=
+  ⟨fun hp hgap => hg _ _ hp hgap, fun hp ⟨tr, a, _, hr, _⟩ => hl _ _ tr a _ hp hr⟩
+
+theorem FrontInv.close {P : σ → Prop} (hI : FrontInv P G h M acts view) (C : Closer σ G)
+    {front : List σ} (hf : ∀ s ∈ front, P s) : ∀ s ∈ C.list front, P s := fun _ hs =>
+  let ⟨_, ht, hg⟩ := C.sound hs
+  hI.gap (hf _ ht) hg
+
+theorem FrontInv.after {P : σ → Prop} (hI : FrontInv P G h M acts view)
+    {S : Search σ Lab W Ob A} (hS : S.ExactOn P h M N acts view) {front front' : List σ}
+    {ln : Line Lab W Ob} (hf : ∀ s ∈ front, P s) (hl : S.line front ln = some front') :
+    ∀ s ∈ front', P s := fun s hs =>
+  let ⟨_, ht, hw⟩ := (hS.line hf hl s).1 hs
+  hI.line (hf _ ht) hw
+
+/-- **The validator, over any searches**: the frontier is closed under the gap of `C` before
+every entry and after the last line. `none` if a closure is not exact or a search gave up; else
+how the log ends, exactly when the searches are exact (`acheckBy_exact`). A partial line that
+the model does not accept, or that is not the last entry, is a rejection. -/
+def acheckBy (C : Closer σ G) (S : Search σ Lab W Ob A) :
     List σ → List (ALine Lab W Ob A) → Option (AEnd σ)
   | front, [] => if C.ok front then some (.states (C.list front)) else none
   | front, .line ln :: rest =>
-    if C.ok front && exhaustive n h M acts view (C.list front) [ln] then
-      acheck C n h M N acts view (checkLines n h M acts view (C.list front) [ln]) rest
+    if C.ok front then
+      match S.line (C.list front) ln with
+      | some front' => acheckBy C S front' rest
+      | none => none
     else none
   | front, .abort lab ops a :: rest =>
     if C.ok front then
-      (abortOk n h M N acts (C.list front) lab ops a).map fun b =>
+      (S.abort (C.list front) lab ops a).map fun b =>
         if b && rest.isEmpty then .aborted else .states []
     else none
 
-/-- **The verdict on a log with a partial line is exact**, with hidden steps between
-entries. -/
-theorem acheck_exact_gap :
+/-- **The verdict is exact from a frontier in an invariant `P`**, with hidden steps between
+entries, for searches that are exact on the frontiers in `P`. -/
+theorem acheckBy_exactOn {P : σ → Prop} {S : Search σ Lab W Ob A}
+    (hS : S.ExactOn P h M N acts view) (hI : FrontInv P G h M acts view) :
     ∀ (entries : List (ALine Lab W Ob A)) (front : List σ) (res : AEnd σ),
-      acheck C n h M N acts view front entries = some res → ∀ o',
+      (∀ s ∈ front, P s) → acheckBy C S front entries = some res → ∀ o',
         res.Has o' ↔
           ∃ s ∈ front, HSteps (aGap G) (AStep h M N acts view) (.live s) entries o'
-  | [], front, res, hv, o' => by
-    simp only [acheck] at hv
+  | [], front, res, _, hv, o' => by
+    simp only [acheckBy] at hv
     split at hv
     · rename_i hok
       cases hv
@@ -981,35 +1125,36 @@ theorem acheck_exact_gap :
           obtain ⟨t, rfl, hg⟩ := aGap_live hg
           exact C.exact' hok hs hg
     · cases hv
-  | .line ln :: rest, front, res, hv, o' => by
-    simp only [acheck] at hv
+  | .line ln :: rest, front, res, hf, hv, o' => by
+    simp only [acheckBy] at hv
     split at hv
     · rename_i hok
-      simp only [Bool.and_eq_true] at hok
-      rw [acheck_exact_gap rest _ res hv o']
-      constructor
-      · rintro ⟨s₁, hs₁, hst⟩
-        obtain ⟨t, ht, hl⟩ := checkLines_sound [ln] _ s₁ hs₁
-        obtain ⟨s, hs, hg⟩ := C.sound ht
-        have hw : WStep h M acts view t ln s₁ := steps_single.1 hl
-        exact ⟨s, hs, .step (t := .live _) (s₁ := .live _)
-          (show aGap G (.live _) (.live _) from hg)
-          (show AStep h M N acts view (.live _) (.line _) (.live _) from hw) hst⟩
-      · rintro ⟨s, hs, hst⟩
-        cases hst with
-        | step hg h₁ h₂ =>
-          obtain ⟨t, rfl, hg⟩ := aGap_live hg
-          obtain ⟨t', s₁, ht, rfl, hw⟩ := astep_line h₁
-          cases ht
-          exact ⟨s₁, (checkLines_exact [ln] _ hok.2 _).2
-            ⟨_, C.exact' hok.1 hs hg, steps_single.2 hw⟩, h₂⟩
+      split at hv
+      · rename_i front' hl
+        have hc := hI.close C hf
+        rw [acheckBy_exactOn hS hI rest _ res (hI.after hS hc hl) hv o']
+        constructor
+        · rintro ⟨s₁, hs₁, hst⟩
+          obtain ⟨t, ht, hw⟩ := (hS.line hc hl s₁).1 hs₁
+          obtain ⟨s, hs, hg⟩ := C.sound ht
+          exact ⟨s, hs, .step (t := .live _) (s₁ := .live _)
+            (show aGap G (.live _) (.live _) from hg)
+            (show AStep h M N acts view (.live _) (.line _) (.live _) from hw) hst⟩
+        · rintro ⟨s, hs, hst⟩
+          cases hst with
+          | step hg h₁ h₂ =>
+            obtain ⟨t, rfl, hg⟩ := aGap_live hg
+            obtain ⟨t', s₁, ht, rfl, hw⟩ := astep_line h₁
+            cases ht
+            exact ⟨s₁, (hS.line hc hl _).2 ⟨_, C.exact' hok hs hg, hw⟩, h₂⟩
+      · cases hv
     · cases hv
-  | .abort lab ops a :: rest, front, res, hv, o' => by
-    simp only [acheck] at hv
+  | .abort lab ops a :: rest, front, res, hf, hv, o' => by
+    simp only [acheckBy] at hv
     split at hv
     · rename_i hok
       obtain ⟨b, hb, rfl⟩ := Option.map_eq_some_iff.1 hv
-      have hex := abortOk_exact hb
+      have hex := hS.abort (hI.close C hf) hb
       constructor
       · intro hh
         split at hh
@@ -1033,6 +1178,70 @@ theorem acheck_exact_gap :
           cases hex.2 ⟨t, C.exact' hok hs hg, ha⟩
           trivial
     · cases hv
+
+/-- **The verdict is exact**, with hidden steps between entries, for exact searches: the case
+`P = True` of `acheckBy_exactOn`. -/
+theorem acheckBy_exact {S : Search σ Lab W Ob A} (hS : S.Exact h M N acts view)
+    (entries : List (ALine Lab W Ob A)) (front : List σ) (res : AEnd σ)
+    (hv : acheckBy C S front entries = some res) (o' : AState σ) :
+    res.Has o' ↔ ∃ s ∈ front, HSteps (aGap G) (AStep h M N acts view) (.live s) entries o' :=
+  acheckBy_exactOn (hS.on _) FrontInv.top entries front res (fun _ _ => trivial) hv o'
+
+/-- **The validator answers from a frontier in an invariant `P`**, on every log, when its
+searches answer and its closer says ok on the frontiers in `P`. The one statement behind
+`acheck_answers` (searches with fuel, a model without loops) and `acheckF_answers` (searches
+with no fuel). -/
+theorem acheckBy_answersOn {P : σ → Prop} {S : Search σ Lab W Ob A}
+    (hS : S.ExactOn P h M N acts view) (hI : FrontInv P G h M acts view) (hA : S.AnswersOn P)
+    (hok : ∀ front, (∀ s ∈ front, P s) → C.ok front = true) :
+    ∀ (entries : List (ALine Lab W Ob A)) (front : List σ), (∀ s ∈ front, P s) →
+      ∃ res, acheckBy C S front entries = some res
+  | [], front, hf => ⟨_, by rw [acheckBy, ite_eq_left (hok front hf)]⟩
+  | .line ln :: rest, front, hf => by
+    have hc := hI.close C hf
+    obtain ⟨front', hl⟩ := hA.line (C.list front) ln hc
+    obtain ⟨res, hres⟩ := acheckBy_answersOn hS hI hA hok rest front' (hI.after hS hc hl)
+    exact ⟨res, by rw [acheckBy, ite_eq_left (hok front hf), hl]; exact hres⟩
+  | .abort lab ops a :: rest, front, hf => by
+    obtain ⟨b, hb⟩ := hA.abort (C.list front) lab ops a (hI.close C hf)
+    exact ⟨_, by rw [acheckBy, ite_eq_left (hok front hf), hb]; rfl⟩
+
+/-- The searches of `acheck`: `Act.eval` with loop fuel `n`. -/
+def Search.fuel (n : Nat) (h : Handler E σ ε) (M : Matcher E W) (N : OpName E A)
+    (acts : Lab → Prog E σ ε α) (view : σ → Ob) : Search σ Lab W Ob A where
+  line front ln :=
+    if exhaustive n h M acts view front [ln] then some (checkLines n h M acts view front [ln])
+    else none
+  abort := abortOk n h M N acts
+
+theorem Search.fuel_exact : (Search.fuel n h M N acts view).Exact h M N acts view where
+  line := fun {front ln front'} hl s' => by
+    simp only [Search.fuel] at hl
+    split at hl
+    · rename_i hx
+      cases hl
+      rw [checkLines_exact [ln] front hx s']
+      exact ⟨fun ⟨t, ht, hst⟩ => ⟨t, ht, steps_single.1 hst⟩,
+        fun ⟨t, ht, hw⟩ => ⟨t, ht, steps_single.2 hw⟩⟩
+    · cases hl
+  abort := abortOk_exact
+
+/-- **The validator for a log of lines and partial lines**, with the frontier closed under the
+gap of `C` before every entry and after the last line: `acheckBy` over the searches with loop
+fuel `n`. `none` if a closure is not exact or a search gave up; else how the log ends, exactly
+(`acheck_exact_gap`). A partial line that the model does not accept, or that is not the last
+entry, is a rejection. -/
+def acheck (C : Closer σ G) (n : Nat) (h : Handler E σ ε) (M : Matcher E W) (N : OpName E A)
+    (acts : Lab → Prog E σ ε α) (view : σ → Ob) :
+    List σ → List (ALine Lab W Ob A) → Option (AEnd σ) :=
+  acheckBy C (Search.fuel n h M N acts view)
+
+/-- **The verdict on a log with a partial line is exact**, with hidden steps between
+entries. -/
+theorem acheck_exact_gap (entries : List (ALine Lab W Ob A)) (front : List σ) (res : AEnd σ)
+    (hv : acheck C n h M N acts view front entries = some res) (o' : AState σ) :
+    res.Has o' ↔ ∃ s ∈ front, HSteps (aGap G) (AStep h M N acts view) (.live s) entries o' :=
+  acheckBy_exact Search.fuel_exact entries front res hv o'
 
 /-- **The verdict on a log with a partial line is exact against `Steps (AStep ...)`.** -/
 theorem acheck_exact {front : List σ} {entries : List (ALine Lab W Ob A)} {res : AEnd σ}
@@ -1303,6 +1512,23 @@ end Named
 
 /-! ### With enough fuel -/
 
+/-- **A partial line of the model is found with enough fuel**, for listed handlers and actions:
+after a behaviour of lines, a run stopped at the operation named `a`. -/
+theorem abort_found {h : Handler E σ ε} (M : Matcher E W) (N : OpName E A)
+    {acts : Lab → Prog E σ ε α} {view : σ → Ob} (hl : ∀ β (c : E β), (h β c).Listed)
+    (hla : ∀ l, Listed (acts l)) {s t t' : σ} {lines : List (Line Lab W Ob)}
+    (hst : Steps (WStep h M acts view) s lines t) {lab : Lab} {tr : List (Event E)} {a : A}
+    (hc : RunL h (cutP (N.is a) (acts lab)) t tr (.ok none t')) :
+    ∃ n, t ∈ checkLines n h M acts view [s] lines ∧
+      t' ∈ lineEnds n h M (stopP (N.is a) (acts lab)) (fun _ => true) t (tr.map M.enc) := by
+  obtain ⟨n₁, hn₁⟩ := checkLines_complete M hl hla hst
+  obtain ⟨n₂, hn₂⟩ := lineEnds_complete M hl (listed_stopP (N.is a) (hla lab))
+    (acc := fun _ => true) (runL_stopP (u := ()).2 hc) rfl
+  exact ⟨max n₁ n₂,
+    checkLines_mono (Nat.le_max_left n₁ n₂) lines _ _ (fun _ h => h) _
+      (hn₁ [s] (List.mem_singleton_self _)),
+    lineEnds_mono (Nat.le_max_right n₁ n₂) hn₂⟩
+
 /-- **The aborted log is accepted with enough fuel**, for listed model handlers and actions: the
 validator lists an end state of the lines from which it finds the run stopped at the operation
 the harness failed at. -/
@@ -1318,15 +1544,10 @@ theorem adriver_accepted {R : σ₁ → σ₂ → Prop} {h₁ : Handler E σ₁ 
       ∃ t₂', t₂' ∈ lineEnds n h₂ M (stopP (N.is a) (acts₂ lab)) (fun _ => true) t₂
         (tr.map M.enc) := by
   obtain ⟨t₂, hst, hR'⟩ := steps_sim hh M ha hv hs s₂ hR
-  obtain ⟨n₁, hn₁⟩ := checkLines_complete M hl hla hst
   obtain ⟨t₂', hc, -⟩ := errL_sim (F := fun _ _ => True) hh (fun _ _ _ _ _ _ _ _ => trivial) N
     hr _ t₂ (ha lab) hR'
-  obtain ⟨n₂, hn₂⟩ := lineEnds_complete M hl (listed_stopP (N.is a) (hla lab))
-    (acc := fun _ => true) (runL_stopP (u := ()).2 hc) rfl
-  exact ⟨max n₁ n₂, t₂,
-    checkLines_mono (Nat.le_max_left n₁ n₂) lines _ _ (fun _ h => h) _
-      (hn₁ [s₂] (List.mem_singleton_self _)),
-    hR', t₂', lineEnds_mono (Nat.le_max_right n₁ n₂) hn₂⟩
+  obtain ⟨n, hn, hn'⟩ := abort_found M N hl hla hst hc
+  exact ⟨n, t₂, hn, hR', t₂', hn'⟩
 
 section FuelIn
 

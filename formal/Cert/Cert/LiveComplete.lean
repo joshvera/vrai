@@ -39,6 +39,48 @@ theorem FairT.shift {strong : Bool} {ena took ena' took' : Nat → Prop} (d : Na
       have := (ht (N + t)).mpr h1
       rwa [show d + (N + t) = N + (d + t) by omega] at this⟩
 
+/-- Fairness transfers along implications of the enabledness and step predicates. -/
+theorem FairT.mono {strong : Bool} {ena took ena' took' : Nat → Prop}
+    (he : ∀ t, ena' t → ena t) (ht : ∀ t, took t → took' t) (h : FairT strong ena took) :
+    FairT strong ena' took' := by
+  cases strong with
+  | false =>
+    intro N hen
+    obtain ⟨t, h1⟩ := h N fun m => he _ (hen m)
+    exact ⟨t, ht _ h1⟩
+  | true =>
+    intro N hen
+    obtain ⟨t, h1⟩ := h N fun m => by
+      obtain ⟨t, h2⟩ := hen m
+      exact ⟨t, he _ h2⟩
+    exact ⟨t, ht _ h1⟩
+
+/-- A fair sequence is fair from any time on. -/
+theorem FairT.drop {strong : Bool} {ena took : Nat → Prop} (d : Nat)
+    (h : FairT strong ena took) :
+    FairT strong (fun t => ena (d + t)) (fun t => took (d + t)) := by
+  cases strong with
+  | false =>
+    intro N hen
+    obtain ⟨t, h1⟩ := h (d + N) fun m => by
+      have : ena (d + (N + m)) := hen m
+      rwa [← Nat.add_assoc] at this
+    exact ⟨t, show took (d + (N + t)) by rwa [← Nat.add_assoc]⟩
+  | true =>
+    intro N hen
+    obtain ⟨t, h1⟩ := h (d + N) fun m => by
+      obtain ⟨t, h2⟩ := hen m
+      exact ⟨t, by have h2 : ena (d + (N + (m + t))) := h2; rwa [← Nat.add_assoc] at h2⟩
+    exact ⟨t, show took (d + (N + t)) by rwa [← Nat.add_assoc]⟩
+
+/-- `fairness` on a behavior is `FairT` of its enabledness and steps. -/
+theorem fairness_iff_fairT {σ : Type u} {strong : Bool} {a : action σ} {e : exec σ} :
+    fairness strong a e ↔
+      FairT strong (fun t => enabled a (e t)) (fun t => a (e t) (e (t + 1))) := by
+  cases strong with
+  | false => exact wf_iff
+  | true => exact sf_iff
+
 section Graph
 variable {κ : Type y} {G : LGraph κ}
 
@@ -143,8 +185,56 @@ theorem safe_edge (hs : o.safeOK c = true) {n : Nat} (hn : n < c.size) {j : Nat}
   simp only [checkEdge, Bool.and_eq_true, decide_eq_true_eq] at he'
   exact ⟨he, he'.1.1.1, he'.1.1.2⟩
 
+/-- Initial state `k` is the state of the certificate's node `ini k`, whose image is an
+    initial state of the abstract spec. -/
+theorem safe_init (hs : o.safeOK c = true) {k : Nat} (hk : k < o.inits.length) :
+    c.ini k < c.size ∧ c.st (c.ini k) = o.inits[k] ∧ o.initB (c.rep (c.ini k)) = true := by
+  simp only [safeOK, Bool.and_eq_true] at hs
+  have := allIdx_get hs.1 k hk
+  simp only [checkInit, Bool.and_eq_true, decide_eq_true_eq, Nat.zero_add] at this
+  exact ⟨this.1.1, this.1.2, this.2⟩
+
 theorem safe_closed (hs : o.safeOK c = true) (i : ι) : (o.graph c i).Closed :=
   fun _ hn _ hj => (safe_edge hs hn hj).2.1
+
+theorem fgraph_closed (hs : o.safeOK c = true) : (o.fgraph c).Closed :=
+  fun _ hn _ hj => (safe_edge hs hn hj).2.1
+
+/-- The states along a path of the certificate graph take steps of the concrete spec. -/
+theorem path_step (hs : o.safeOK c = true) (hx : o.Exact) (P : (o.fgraph c).Path) (t : Nat) :
+    o.concrete.next (c.st (P.ν t)) (c.st (P.ν (t + 1))) ∨ c.st (P.ν t) = c.st (P.ν (t + 1)) := by
+  have hst := P.step t
+  revert hst
+  cases P.ε t with
+  | none => intro hst; right; rw [show P.ν (t + 1) = P.ν t from hst]
+  | some j =>
+    intro hst
+    obtain ⟨hj, hν⟩ : j < (o.succ (c.st (P.ν t))).length ∧ P.ν (t + 1) = c.tgt (P.ν t) j := hst
+    obtain ⟨-, -, h3⟩ := safe_edge hs (P.lt (fgraph_closed hs) t) hj
+    left
+    rw [hν, h3]
+    exact hx.succ_sound _ _ (List.getElem_mem _)
+
+/-- A step of the path that the graph labels a step of `k` is a step of `H k`. -/
+theorem path_took (hx : o.Exact) (P : (o.fgraph c).Path) (k : κ) (t : Nat)
+    (ht : (o.fgraph c).isH k (P.ν t) (P.ε t) = true) :
+    o.H k (c.st (P.ν t)) (c.st (P.ν (t + 1))) := by
+  have hst := P.step t
+  revert ht hst
+  cases P.ε t with
+  | none =>
+    intro ht hst
+    rw [show P.ν (t + 1) = P.ν t from hst]; exact hx.HB_sound _ _ _ ht
+  | some j =>
+    intro ht hst
+    have hst : _ ∧ P.ν (t + 1) = c.tgt (P.ν t) j := hst
+    rw [hst.2]; exact hx.HB_sound _ _ _ ht
+
+/-- A fair path of the certificate graph is fair as a sequence of concrete states. -/
+theorem path_fair (hx : o.Exact) (P : (o.fgraph c).Path) (hf : P.Fair o.sf) (k : κ) :
+    fairness (o.sf k) (o.H k) (fun t => c.st (P.ν t)) :=
+  fairness_iff_fairT.mpr
+    (FairT.mono (fun _ h => hx.HenB_complete _ _ h) (path_took hx P k) (hf k))
 
 /-- Lifted behaviors stay on certificate nodes. -/
 theorem lspec_inv {e' : exec (LSt σ)} (he : (o.lspec c).safety_stutter e') :
@@ -325,51 +415,20 @@ theorem lift_safety (hs : o.safeOK c = true) (hx : o.Exact)
     (o.lspec c).safety_stutter (lift o c i P) := by
   refine ⟨?_, always_action_iff.mpr fun t => ?_⟩
   · obtain ⟨k, hk, h0⟩ := h0
-    have hi := hs
-    simp only [safeOK, Bool.and_eq_true] at hi
-    have := allIdx_get hi.1 k hk
-    simp only [checkInit, Bool.and_eq_true, decide_eq_true_eq, Nat.zero_add] at this
+    obtain ⟨hlt, hst, hB⟩ := safe_init hs hk
     show o.concrete.init (c.st (P.ν 0)) ∧ P.ν 0 < c.size ∧ c.st (P.ν 0) = c.st (P.ν 0) ∧
       o.initB (c.rep (P.ν 0)) = true
     rw [h0]
-    exact ⟨by rw [this.1.2]; exact hx.inits_sound _ (List.getElem_mem _), this.1.1, rfl, this.2⟩
+    exact ⟨by rw [hst]; exact hx.inits_sound _ (List.getElem_mem _), hlt, rfl, hB⟩
   · cases h : P.ε t with
     | none => right; exact (lift_none P h).symm
     | some j => left; exact (lift_some P hs h).1
 
-/-- A fair graph path lifts to a behavior whose helpful actions are fair. -/
+/-- A fair graph path lifts to a behavior whose helpful actions are fair: `path_fair`, the
+    graph of pair `i` and `fgraph` having the same paths and helper labels. -/
 theorem lift_fair (hx : o.Exact) (hf : P.Fair o.sf) (k : κ) :
-    fairness (o.sf k) (o.H k) (fun t => (lift o c i P t).s) := by
-  have took : ∀ t, (o.graph c i).isH k (P.ν t) (P.ε t) = true →
-      o.H k (c.st (P.ν t)) (c.st (P.ν (t + 1))) := by
-    intro t ht
-    have hst := P.step t
-    revert ht hst
-    cases P.ε t with
-    | none =>
-      intro ht hst
-      have hst : P.ν (t + 1) = P.ν t := hst
-      rw [hst]; exact hx.HB_sound _ _ _ ht
-    | some j =>
-      intro ht hst
-      have hst : _ ∧ P.ν (t + 1) = c.tgt (P.ν t) j := hst
-      rw [hst.2]; exact hx.HB_sound _ _ _ ht
-  have hk := hf k
-  cases hsf : o.sf k with
-  | false =>
-    rw [hsf] at hk
-    show weak_fairness _ _
-    refine wf_iff.mpr fun N hen => ?_
-    obtain ⟨t, ht⟩ := hk N fun m => hx.HenB_complete _ _ (hen m)
-    exact ⟨t, took _ ht⟩
-  | true =>
-    rw [hsf] at hk
-    show strong_fairness _ _
-    refine sf_iff.mpr fun N hen => ?_
-    obtain ⟨t, ht⟩ := hk N fun m => by
-      obtain ⟨t, ht⟩ := hen m
-      exact ⟨t, hx.HenB_complete _ _ ht⟩
-    exact ⟨t, took _ ht⟩
+    fairness (o.sf k) (o.H k) (fun t => (lift o c i P t).s) :=
+  path_fair hx (c := c) ⟨P.ν, P.ε, P.start, P.step⟩ hf k
 
 /-- A lifted `C i` step along the path is a flagged edge of the path. -/
 theorem lift_C (hs : o.safeOK c = true) {t : Nat}

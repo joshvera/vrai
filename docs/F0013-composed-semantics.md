@@ -190,6 +190,12 @@ Velvet and Veil programs are not: `pickCont` becomes `pickOrFail p` or `pick (.p
     start state, with a proof. `Bound.enum` gives it for `Enum` types with no proof owed;
     `Bound.closed` takes a list closed under one round, over types of any size. The state type
     needs only `DecidableEq`.
+  - `Finitary` owes its bounds from every start state. `Act.FinitaryOn P x` (`FinitaryAt x s`
+    for one start) owes them only for what a run from a state in `P` meets; the search is
+    defined once on it (`evalFOn`), `evalFOn_exact` and the `evalFinOn` theorems are proved for
+    it, and the `evalF` theorems are the case `Finitary.on`. `Examples/DecideFrom.lean`:
+    `while s ≠ 0 do s := s + 1` has no `Finitary`, is decided from `0`, and has no witness
+    covering a start `n + 1`, from which it diverges with infinite reach.
   - Evaluator-free: `run_loop_iff_reach` (the outcomes of a loop are the exits of its
     reachable configurations) and `diverges_loop_iff_lasso` (given a list of the reachable
     configurations, `(loop k a).Diverges s ↔ ∃ c` reachable from `(a, s)` with

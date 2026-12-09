@@ -2,9 +2,4 @@
 specs/alternating_bit.spock two_data | models with constraints are not supported
 specs/ewd998_pcal.spock three | models with constraints are not supported
 specs/ewd998_chan.spock three | models with constraints are not supported
-specs/braf.spock braf | the model has a symmetry or a view
-specs/german_data.spock two_nodes | the model has a symmetry or a view
-specs/german_control.spock two_nodes | the model has a symmetry or a view
-specs/paxos.spock one_acceptor | the model has a symmetry or a view
-specs/voting.spock three_acceptors | the model has a symmetry or a view
 specs/increment_racy.spock two_threads | is violated

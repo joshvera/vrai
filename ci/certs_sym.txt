@@ -1,0 +1,6 @@
+# spec model: corpus refinements under a symmetry, certified as quotients (F0015, version 4).
+# Not run in CI: specs/braf.spock braf (3,316 representatives, 123k edges; spockcert passes in 644 s).
+specs/voting.spock three_acceptors
+specs/paxos.spock one_acceptor
+specs/german_control.spock two_nodes
+specs/german_data.spock two_nodes

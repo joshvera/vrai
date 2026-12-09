@@ -206,6 +206,22 @@ def updatePath : List PathV → Val → Val → M Val
     return .seq (← setAt xs i (updatePath rest · new))
   | _ :: _, _, _ => unsup "an update path that doesn't fit its value"
 
+/-- Field `i` of a struct. -/
+def fieldVals (v : Val) (i : Nat) : M Val :=
+  match v with
+  | .struct _ fs => match fs[i]? with
+    | some v => pure v
+    | none => unsup s!"no field {i}"
+  | _ => unsup "a field of a value that isn't a struct"
+
+/-- Component `i` of a tuple. -/
+def componentVals (v : Val) (i : Nat) : M Val :=
+  match v with
+  | .tuple fs => match fs[i]? with
+    | some v => pure v
+    | none => unsup s!"no component {i}"
+  | _ => unsup "a component of a value that isn't a tuple"
+
 /-- Is `x` an element of `c` (a set, a sequence, or a map's keys)? -/
 def memOf (x c : Val) : M Bool :=
   match c with

@@ -113,6 +113,20 @@ theorem reach_iff_reachK {S : Type} {r : S → S → Prop} {s t : S} :
   · rintro ⟨k, hk⟩
     exact hk.reach
 
+/-- At most `k` hidden steps of the handler's state are as many hidden steps of the world. -/
+theorem reachK_world {ρ τ : Type} {H : τ → τ → Prop} {k : Nat} {t t' : τ}
+    (hr : ReachK H k t t') (r : ρ) : ReachK (World (ρ := ρ) H) k (r, t) (r, t') := by
+  induction hr with
+  | refl k t => exact ReachK.refl _ _
+  | @step _ _ t _ h _ ih => exact ReachK.step (t := (r, t)) ⟨rfl, h⟩ ih
+
+/-- Hidden steps of the handler's state are hidden steps of the world: `reachK_world` at some
+bound. -/
+theorem reach_world {ρ τ : Type} {H : τ → τ → Prop} {t t' : τ} (hr : Reach H t t') (r : ρ) :
+    Reach (World (ρ := ρ) H) (r, t) (r, t') :=
+  let ⟨_, hk⟩ := reach_iff_reachK.1 hr
+  (reachK_world hk r).reach
+
 /-- A behaviour of lines of `r`, with a gap (`G`) before each line and after the last. -/
 inductive HSteps.{v} {S : Type} {L : Type v} (G : S → S → Prop) (r : S → L → S → Prop) :
     S → List L → S → Prop
@@ -189,15 +203,22 @@ theorem HiddenSim1.sim {R : S₁ → S₂ → Prop} {H₁ : S₁ → S₁ → Pr
   · exact ⟨s₂', Reach.step hs (Reach.refl _), hR'⟩
   · exact ⟨s₂', Reach.refl _, hR'⟩
 
-theorem reach_sim {R : S₁ → S₂ → Prop} {H₁ : S₁ → S₁ → Prop} {H₂ : S₂ → S₂ → Prop}
-    (hH : HiddenSim R H₁ H₂) : GapSim R (Reach H₁) (Reach H₂) := by
+/-- A reflexive, transitive gap that matches every step matches every path. -/
+theorem gapSim_reach {R : S₁ → S₂ → Prop} {H₁ : S₁ → S₁ → Prop} {G₂ : S₂ → S₂ → Prop}
+    (hrefl : ∀ s, G₂ s s) (htrans : ∀ s t u, G₂ s t → G₂ t u → G₂ s u) (hG : GapSim R H₁ G₂) :
+    GapSim R (Reach H₁) G₂ := by
   intro s₁ s₁' s₂ hR h
   induction h generalizing s₂ with
-  | refl s => exact ⟨s₂, Reach.refl _, hR⟩
+  | refl s => exact ⟨s₂, hrefl _, hR⟩
   | step h _ ih =>
-    obtain ⟨t₂, ht, hR'⟩ := hH _ _ _ hR h
+    obtain ⟨t₂, ht, hR'⟩ := hG _ _ _ hR h
     obtain ⟨s₂', hs, hR''⟩ := ih t₂ hR'
-    exact ⟨s₂', ht.trans hs, hR''⟩
+    exact ⟨s₂', htrans _ _ _ ht hs, hR''⟩
+
+/-- `gapSim_reach` for hidden steps of the model: the gap is `Reach H₂`. -/
+theorem reach_sim {R : S₁ → S₂ → Prop} {H₁ : S₁ → S₁ → Prop} {H₂ : S₂ → S₂ → Prop}
+    (hH : HiddenSim R H₁ H₂) : GapSim R (Reach H₁) (Reach H₂) :=
+  gapSim_reach Reach.refl (fun _ _ _ => Reach.trans) hH
 
 /-- Bounded gaps simulate when each hidden step is matched by at most one. -/
 theorem reachK_sim {R : S₁ → S₂ → Prop} {H₁ : S₁ → S₁ → Prop} {H₂ : S₂ → S₂ → Prop}
