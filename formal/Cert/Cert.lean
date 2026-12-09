@@ -111,12 +111,16 @@ ClosureTest, Closure). -/
 #print axioms TlcCert.certify_closure_iff_reachable
 #print axioms TlcCert.certify_not_closed
 #print axioms TlcCert.certify_init
+#print axioms TlcCert.mcB_of_check
+#print axioms TlcCert.certify_iff
 #print axioms TlcCert.World.H_next
 #print axioms TlcCert.ExplicitExamples.toggle_nonvacuous
 #print axioms TlcCert.ExplicitExamples.noInit_check
 #print axioms TlcCert.ExplicitExamples.noInit_vacuous
 #print axioms TlcCert.ExplicitExamples.noInit_never_passes
 #print axioms TlcCert.ExplicitExamples.phantom_never_passes
+#print axioms TlcCert.ExplicitExamples.toggle_closed
+#print axioms TlcCert.ExplicitExamples.noInit_reason
 #print axioms LeslieSim.LiveSym.expand_check
 #print axioms LeslieSim.LiveSym.refines_spec
 #print axioms LeslieSim.ring_live

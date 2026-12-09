@@ -19,16 +19,6 @@ namespace TlcCert
 
 open LeslieSim
 
-/-- A step of a concrete fairness instance is a step of the concrete graph. -/
-theorem World.H_next (w : World) (k : w.K) {s s' : Nat} (h : w.H k s s') :
-    w.concrete.next s s' := by
-  simp only [World.H, EGraph.angleB, Bool.and_eq_true, decide_eq_true_eq, List.any_eq_true,
-    beq_iff_eq] at h
-  obtain ⟨hne, e, he, rfl, -⟩ := h
-  show e.1 ∈ w.c.next s
-  simp only [EGraph.next, List.mem_filter, List.mem_eraseDups, List.mem_map, decide_eq_true_eq]
-  exact ⟨⟨e, he, rfl⟩, hne⟩
-
 namespace ExplicitExamples
 
 /-- Two nodes, an edge each way, both labelled `0`. -/
@@ -111,6 +101,18 @@ def phantomFile : File where
 theorem phantom_closed :
     phantom.oracle.nonvacuous (phantomFile.lcert phantom) (List.finRange _) = true := by
   decide +kernel
+
+/-- `mcB_of_check` on the toggle: the machine-closure test passes because the `LiveOracle`
+    check does, with no run of the test. -/
+theorem toggle_closed :
+    (toggle.oracle.fgraph (toggleFile.lcert toggle)).mcB toggle.sf (List.finRange _) = true :=
+  mcB_of_check toggle toggleFile (certify_check toggle_pass)
+
+/-- `certify_iff` on the dump with no initial node: the empty certificate passes the
+    `LiveOracle` check, so the missing initial node is the whole reason it is rejected. -/
+theorem noInit_reason : noInit.oracle.check (emptyFile.lcert noInit) = true ∧
+    noInit.c.init.size = 0 ∧ certify noInit emptyFile = false :=
+  ⟨noInit_check, rfl, Bool.eq_false_iff.2 fun h => ((certify_iff _ _).1 h).2 rfl⟩
 
 /-- So a pass on `phantom` would not be vacuous, and there is none: the stuttering path is
     fair and has no weakly fair abstract match, so a pass would contradict `certify_sound`. -/

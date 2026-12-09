@@ -64,9 +64,18 @@ alone passed the empty certificate for a dump with no initial node
 no step of `next`) has no counterpart in a dump: a fairness instance is a set of labelled edges
 of the concrete graph, so its steps are graph steps (`World.H_next`). The nearest dump, a graph
 that never steps with a label no edge carries, has a fair path and no certificate
-(`ExplicitExamples.phantom_never_passes`). Not proved: that the machine-closure conjunct
-never fails on a dump with an initial node (fairness on subactions of `next` is machine
-closed in TLA); if so, only the initial-node conjunct can reject a dump.
+(`ExplicitExamples.phantom_never_passes`). On a dump the machine-closure conjunct
+never fails: `mcB_of_check` proves the test passes for every `World` and every certificate
+that passes the `LiveOracle` check, with or without an initial node, because a fairness
+instance is labelled edges and so a subaction of `next` (`LGraph.machineClosed_of_subaction`).
+So `certify w F` holds iff the `LiveOracle` check passes and the concrete graph has an initial
+node (`certify_iff`): on a dump the non-vacuity check is "init is non-empty" plus a closure
+conjunct that provably holds. The conjunct is kept because `certify` runs the same
+`LiveOracle.nonvacuous` as `SpockCert.certify`, where it can fail. Consequently
+`certify_not_closed` has contradictory hypotheses on a dump and `certify_closure_iff_reachable`
+relates two statements that both hold; `tlccert` prints no "not machine closed" verdict. This
+is a statement about the dump as read: the fairness instances in the dump's JSON are trusted
+to be the ones TLC checked, which nothing here verifies.
 
 There is no `total` side condition: every oracle function is a total table lookup. But
 `decodeWorld` checks no ranges: an out-of-range map entry reads as abstract node 0 and a

@@ -104,20 +104,16 @@ def main (args : List String) : IO UInt32 := do
       let t1 ← IO.monoMsNow
       let ok := certify w F && bound
       let t2 ← IO.monoMsNow
-      -- Why a failed check failed, as in `spockcert`: on a certificate whose `LiveOracle`
-      -- check passes, a failed machine-closure test with a passing reachability test is a
-      -- finite path of the concrete graph with no fair extension (`certify_not_closed`).
-      let noFairPath := !ok && w.oracle.check (F.lcert w) &&
-        !(w.oracle.fgraph (F.lcert w)).mcB w.oracle.sf (List.finRange _)
-      let notClosed := noFairPath && w.oracle.reachable (F.lcert w)
+      -- Why a failed check failed. Unlike `spockcert` there is no "not machine closed"
+      -- verdict: on a dump the machine-closure test passes whenever the `LiveOracle` check
+      -- does (`mcB_of_check`), so a failed `certify` is a failed `LiveOracle` check or a
+      -- concrete graph with no initial node (`certify_iff`).
       let edges := F.tgt.foldl (fun n r => n + r.size) 0
       let verdict :=
         if ok then (if given.isSome then "pass" else "pass (unbound: give --world)")
         else if !bound then "fail (the file's world is not the given one)"
         else if w.c.init.isEmpty then "fail (the concrete graph has no initial node)"
-        else if notClosed then "fail (the concrete fairness is not machine closed: a finite path of the concrete graph has no fair continuation)"
-        else if noFairPath then "fail (a certificate node has no fair continuation; the reachability test did not reach every node from the initial nodes, so the node is not shown to be a node of the concrete graph)"
-        else "fail"
+        else "fail (the certificate does not pass the check)"
       IO.println s!"{path}: {verdict}: {name}; {F.st.size} nodes, {edges} edges, {w.a.succ.size} abstract nodes, {w.spec.size} spec fairness instances, {w.helpers.size} helpers; load {t1 - t0} ms, check {t2 - t1} ms"
       unless ok && given.isSome do failed := failed + 1
     catch e =>

@@ -222,7 +222,9 @@ theorem certify_nonvacuous (w : World) (F : File) (h : certify w F = true) :
     reachability test** (`LiveOracle.reachable`). On a certificate whose `LiveOracle` check
     passes, the test passes iff every finite prefix of every path of the concrete graph
     extends to a path in which each concrete fairness instance holds. The dump's tests are
-    exact (`World.exact`), so no hypothesis about an evaluator is left. -/
+    exact (`World.exact`), so no hypothesis about an evaluator is left. On a dump both sides
+    hold (`mcB_of_check`): the content is the right-hand side, `certify_fair_extension`
+    without the initial node. -/
 theorem certify_closure_iff_reachable (w : World) (F : File)
     (hc : w.oracle.check (F.lcert w) = true) (hr : w.oracle.reachable (F.lcert w) = true) :
     (w.oracle.fgraph (F.lcert w)).mcB w.sf (List.finRange _) = true ↔
@@ -232,9 +234,12 @@ theorem certify_closure_iff_reachable (w : World) (F : File)
   LiveOracle.fair_extension_iff_reachable (LiveOracle.safeOK_of_check _ _ hc) w.exact
     List.mem_finRange hr
 
-/-- **What `tlccert`'s "not machine closed" means.** The `LiveOracle` check and the
-    reachability test pass and the machine-closure test fails: then some finite path of the
-    concrete graph has no extension in which each concrete fairness instance holds. -/
+/-- **Never applies on a dump.** The `LiveOracle` check and the reachability test pass and the
+    machine-closure test fails: then some finite path of the concrete graph has no extension
+    in which each concrete fairness instance holds. The hypotheses `hc` and `hmc` contradict
+    each other (`mcB_of_check`), so this says nothing about any dump; it is the instance of
+    `LiveOracle.fair_extension_iff_reachable` that `SpockCert.certify_not_closed` also is,
+    kept for the parallel. `tlccert` prints no such verdict. -/
 theorem certify_not_closed (w : World) (F : File) (hc : w.oracle.check (F.lcert w) = true)
     (hr : w.oracle.reachable (F.lcert w) = true)
     (hmc : (w.oracle.fgraph (F.lcert w)).mcB w.sf (List.finRange _) = false) :
@@ -243,6 +248,55 @@ theorem certify_not_closed (w : World) (F : File) (hc : w.oracle.check (F.lcert 
         ∀ k, fairness (w.sf k) (w.H k) e := fun h => by
   rw [(certify_closure_iff_reachable w F hc hr).mpr h] at hmc
   cases hmc
+
+/-- A step of a concrete fairness instance is a step of the concrete graph. -/
+theorem World.H_next (w : World) (k : w.K) {s s' : Nat} (h : w.H k s s') :
+    w.concrete.next s s' := by
+  simp only [World.H, EGraph.angleB, Bool.and_eq_true, decide_eq_true_eq, List.any_eq_true,
+    beq_iff_eq] at h
+  obtain ⟨hne, e, he, rfl, -⟩ := h
+  show e.1 ∈ w.c.next s
+  simp only [EGraph.next, List.mem_filter, List.mem_eraseDups, List.mem_map, decide_eq_true_eq]
+  exact ⟨⟨e, he, rfl⟩, hne⟩
+
+/-- **On a dump, the machine-closure test never fails.** A concrete fairness instance is a set
+    of labelled edges of the concrete graph, so wherever it is enabled some edge of the graph
+    is a step of it (`World.H_next`); that is the usual sufficient condition
+    (`LGraph.machineClosed_of_subaction`), and the test is exact (`LGraph.mcB_iff`). The only
+    hypothesis is the `LiveOracle` check, which aligns the certificate's edges with the
+    graph's. No reachability hypothesis and no initial node are needed. -/
+theorem mcB_of_check (w : World) (F : File) (hc : w.oracle.check (F.lcert w) = true) :
+    (w.oracle.fgraph (F.lcert w)).mcB w.sf (List.finRange _) = true := by
+  have hs := LiveOracle.safeOK_of_check _ _ hc
+  refine (LGraph.mcB_iff (LiveOracle.fgraph_closed hs) List.mem_finRange).mpr
+    (LGraph.machineClosed_of_subaction (LiveOracle.fgraph_closed hs) List.mem_finRange
+      fun k n hn he => ?_)
+  obtain ⟨t, ht⟩ := (w.c.enabledB_iff _ _).1 he
+  have hmem : t ∈ w.oracle.succ ((F.lcert w).st n) := World.H_next w k ht
+  obtain ⟨j, hj, hjt⟩ := List.getElem_of_mem hmem
+  have hst := (LiveOracle.safe_edge hs hn hj).2.2
+  simp only [LGraph.takes, Bool.or_eq_true, List.any_eq_true, List.mem_range]
+  refine Or.inr ⟨j, hj, ?_⟩
+  show w.c.angleB _ _ ((F.lcert w).st ((F.lcert w).tgt n j)) = true
+  rw [hst, hjt]
+  exact ht
+
+/-- **What the non-vacuity conjunct of `certify` is, on a dump: "the concrete graph has an
+    initial node".** The machine-closure half holds of every certificate that passes the
+    `LiveOracle` check (`mcB_of_check`), so it rejects nothing; it is kept because `certify`
+    runs the same `LiveOracle.nonvacuous` as `SpockCert.certify`, where it can fail. -/
+theorem certify_iff (w : World) (F : File) :
+    certify w F = true ↔ w.oracle.check (F.lcert w) = true ∧ w.c.init.size ≠ 0 := by
+  have hinit : w.oracle.inits.isEmpty = false ↔ w.c.init.size ≠ 0 := by
+    show w.c.init.toList.isEmpty = false ↔ _
+    rw [List.isEmpty_eq_false_iff, Ne, Ne, Array.toList_eq_nil_iff]
+    exact not_congr ⟨fun h => by rw [h]; rfl, Array.eq_empty_of_size_eq_zero⟩
+  simp only [certify, LiveOracle.nonvacuous, Bool.and_eq_true, Bool.not_eq_true']
+  constructor
+  · rintro ⟨hc, hi, _⟩
+    exact ⟨hc, hinit.1 hi⟩
+  · rintro ⟨hc, hi⟩
+    exact ⟨hc, hinit.2 hi, mcB_of_check w F hc⟩
 
 /-- **A dump with no initial node has no certificate.** Before the non-vacuity check, the
     empty certificate passed for it (`ExplicitExamples.noInit_check`), and `certify_sound`
