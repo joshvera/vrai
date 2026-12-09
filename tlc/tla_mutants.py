@@ -7,9 +7,11 @@ usage: [TLA_LIBRARY=DIR] tla_mutants.py TLCCERT EXAMPLES_CHECKOUT TLA2TOOLS_JAR 
 Code mutants change one operator occurrence in the implementation module (the example's
 `mutate` region, from the `from` line up to the `to` line, comments skipped): = and #,
 \\in and \\notin, > and >=, < and <=, TRUE and FALSE, \\cup and \\cap, each both ways. Fairness mutants (for
-examples with `fairness_formulas`) drop one concrete fairness condition, or weaken a strong
-one to weak: the condition's wrapper operator is renamed so it labels nothing TLC checks,
-and the reference check uses `SpecV`, the spec with the changed fairness.
+examples with `fairness_formulas`) drop one fairness condition, concrete or abstract, or
+flip its strength (WF and SF): a dropped condition's wrapper operator is renamed so it labels
+nothing TLC checks, and the reference check uses `SpecV`, the spec with the changed fairness
+(on the abstract side, `Refines` is against the abstract wrapper's `SpecV`). Constant
+mutants change the constants in every config of the example.
 
 Each mutant is dumped (dump.py); one TLC rejects with an evaluation error is invalid and
 skipped. Any other dump failure, a timeout, or fewer than MIN_VALID valid mutants fails the run. For each valid mutant: if TLC's check holds,

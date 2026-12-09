@@ -1,18 +1,21 @@
 # F0016 - Checking TLC refinements with the Lean certificate checker
 
-- Status: Draft, rev 2. Built; this text describes what is built, and "Not yet" lists what
+- Status: Draft, rev 3. Built; this text describes what is built, and "Not yet" lists what
   isn't. Fork RFD; not proposed upstream.
 - Review (Fable, `research/tlc-certs/` in the project files): rev 1 3/5. It found no false
   pass, verified the wrappers against upstream and TLC's labels against `ENABLED`, and found
   that a fairness condition matching no label was dropped silently. Rev 2 applies its fixes
-  1 to 4 and 6.
+  1 to 4 and 6. Rev 2 3.5/5, then 4/5 with the differential, TLA+ mutants and `live_iff`;
+  rev 3 (World-level completeness, fair mutants, Spock's ranking transported) 4.5/5.
 - Author: Josh Vera
 - Date: 2026-12-08
 - Builds on: [F0014](F0014-effects-and-certificates.md) §2 (the `LiveOracle` check, the
   version-2 certificate layout, Spock's ranking), leslie-sim Part 6 (`LCert`, `LiveOracle`,
   `LGraph.check_iff`).
-- Code: `formal/Cert/Cert/Explicit.lean`, `formal/Cert/TlcMain.lean` (exe `tlccert`), `tlc/`
-  (dump, emitter, examples, CI driver), `.github/workflows/tlc-certificates.yml`.
+- Code: `formal/Cert/Cert/Explicit.lean`, `formal/Cert/Cert/ExplicitComplete.lean`,
+  `formal/Cert/TlcMain.lean` (exe `tlccert`), `formal/Cert/SpockWorld.lean` (exe
+  `spockworld`), `tlc/` (dump, emitter, mutants, differential, transport, examples, CI
+  drivers), `.github/workflows/tlc-certificates.yml`.
 
 ## Purpose and scope
 
@@ -150,7 +153,7 @@ the World's enumeration order as `spockcert` does, and runs `certify`.
   substitution copies the example's refinement mapping, that constants and overrides
   (`Ballot <-[Voting] MCBallot`, `NoVal = NoVal`) agree between the two runs and with the
   example, and that the fairness subscript is the tuple of all variables, so `<A>_vars` is
-  "edge to a different node". All nine examples satisfy the last, and the review checked the
+  "edge to a different node". All ten examples satisfy the last, and the review checked the
   rest by hand against upstream; none of it is checked mechanically. TLC's own refinement check
   uses the same wrappers, so it does not catch a wrapper that states a different refinement.
 - Fairness is proved of `A ∧ Next`, not of `A`. On the concrete side that is a weaker
@@ -247,8 +250,14 @@ graph from the hand port; `spockworld` refuses unless the steps it computes are 
 certificate's edges, every initial state is a certificate node, and no evaluator call failed
 (`World.total`). Spock's own ranking is checked too: `differential.py --bijection` writes the
 isomorphism, `tlc/transport.py` replaces `q` and `levels` of `emit.py`'s certificate on TLC's
-World with Spock's (`cert.rs`) carried through it, and `tlccert` passes all seven; on the
-cache and the allocator Spock's levels differ from `emit.py`'s at 3,813 and 4,622 nodes. The
+World with Spock's (`cert.rs`) carried through it, and `tlccert` passes all seven (four of them have no spec fairness, so their certificates
+carry no ranking); on the
+cache and the allocator Spock's levels differ from `emit.py`'s at 3,813 and 4,622
+(instance, node) pairs (3,153 and 1,662 nodes). Three of the seven pairs have spec fairness,
+so only those carry a ranking; on EWD840 the two rankings coincide, and on the cache and the
+allocator they differ only in rank numbers (the helper chosen at each node is the same):
+`cert.rs` and `emit.py` are one algorithm, so this checks Spock's output and the transport, not
+an independent ranker. The
 same ranking with every rank set to 0 fails. It does not show that the ports are faithful
 beyond these models and constants.
 
@@ -301,8 +310,9 @@ negatives are the stronger evidence.
   two sets of constants each (N = 2, 4; Resources = {r1}, {r1, r2, r3}; Val = {v1}, QLen = 2,
   up to 31,052 states). The 8 that drop or weaken a needed concrete condition are violated
   and refused; the other 20 hold and are certified, 18 with spec instances (abstract SF
-  strengthening holds on all three, as TLC confirms). TLC rejects 4 further mutants with evaluation errors ("Attempted to
-  ..."); only those are skipped. Any other dump failure, a timeout, or fewer than 65 valid
+  strengthening holds on all three, as TLC confirms). TLC rejects 4 further mutants with evaluation errors; only TLC's evaluation errors
+  ("Attempted to ...", "The error occurred when TLC was evaluating", "unable to fingerprint",
+  "not enumerable") are skipped. Any other dump failure, a timeout, or fewer than 65 valid
   mutants fails the step, so a broken setup cannot pass vacuously. A mutant that disables a
   fairness instance everywhere may label fewer instances than declared: the condition is then
   vacuous. No mutant changes the refinement mapping.

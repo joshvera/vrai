@@ -312,7 +312,8 @@ theorem certify_init (w : World) (F : File) (h : certify w F = true) : w.c.init.
     passes and whose nodes are all reachable, a ranking for abstract fairness instance `i`
     passes the graph check exactly when every fair concrete behavior, lifted to certificate
     nodes, has the lifted progress property of `i` (`LiveOracle.live_iff` at `World.exact`).
-    Per instance and given `F`: not yet "the World refines ⇒ some certificate passes". -/
+    Per instance and given `F`; the World-level statement is `certify_iff_refines`
+    (`ExplicitComplete.lean`). -/
 theorem live_iff (w : World) (F : File) (hs : w.oracle.safeOK (F.lcert w) = true)
     (i : w.I) (strong : Bool)
     (hreach : ∀ n, n < (F.lcert w).size →

@@ -44,19 +44,34 @@ for p in "${pairs[@]}"; do
     echo "$tlc: Spock's ranking fails on TLC's World"; failed=1
   fi
 done
-# A transported ranking with every rank set to 0 must fail (the cache has rankings of depth 2).
-python3 - "$d/write_through_cache__live.transported.json" "$d/flat.json" <<'PY'
+# The pairs with spec fairness carry a ranking: three of them, two with Spock's levels
+# differing from emit.py's somewhere. Each with every rank set to 0 must fail.
+python3 - "$d" "$out" <<'PY' || failed=1
 import json, sys
-d = json.load(open(sys.argv[1]))
-for f in d["certificate"]["fairness"]:
-    f["levels"] = [[[0, h] for _, h in l] for l in f["levels"]]
-json.dump(d, open(sys.argv[2], "w"))
+d, out = sys.argv[1:3]
+pairs = [("ewd840", "ewd840__ring_of_3"), ("cache", "write_through_cache__live"),
+         ("allocator", "scheduling_allocator__refinement")]
+ranked = differ = 0
+for tlc, b in pairs:
+    t = json.load(open(f"{d}/{b}.transported.json"))
+    e = json.load(open(f"{out}/{tlc}.json"))
+    fa = t["certificate"]["fairness"]
+    ranked += bool(fa) and any(any(l) for f in fa for l in f["levels"])
+    differ += any(f["levels"] != g["levels"] for f, g in zip(fa, e["certificate"]["fairness"]))
+    for f in fa:
+        f["levels"] = [[[0, h] for _, h in l] for l in f["levels"]]
+    json.dump(t, open(f"{d}/{b}.flat.json", "w"))
+print(f"transported rankings: {ranked} of {len(pairs)} fair pairs ranked, {differ} differ from emit.py's")
+sys.exit(0 if ranked == len(pairs) and differ >= 2 else 1)
 PY
-if "$bin/tlccert" --world "$out/cache.world.json" "$d/flat.json" | grep -q ": pass:"; then
-  echo "cache: a flattened transported ranking passed"; failed=1
-else
-  echo "cache: a flattened transported ranking fails"
-fi
+for p in "ewd840 ewd840__ring_of_3" "cache write_through_cache__live" "allocator scheduling_allocator__refinement"; do
+  read -r tlc b <<< "$p"
+  if "$bin/tlccert" --world "$out/$tlc.world.json" "$d/$b.flat.json" | grep -q ": pass:"; then
+    echo "$tlc: a flattened transported ranking passed"; failed=1
+  else
+    echo "$tlc: a flattened transported ranking fails"
+  fi
+done
 # The cache with its strong helper weakened: spock refuses it, so its World is the live
 # certificate carried with the weakened program (as ci/certs.sh forges it).
 neg=spock/specs/zz_live_weak.spock
