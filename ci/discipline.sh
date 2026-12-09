@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The Lean discipline check (formal/Discipline) on every effect model: dump each model's IR with
 # the in-repo spock, translate every action into the source calculus, decide WT and SCommitted,
-# then check the IR mutants are refused. Usage: ci/discipline.sh WORK (from the repo root, after
+# then check the IR mutants are refused. Each model also gets the hypotheses of the IR bridge
+# (docs/ir-bridge.md: emittedB and invariantB for `next`), reported pass / fail / too-big. Usage: ci/discipline.sh WORK (from the repo root, after
 # `lake build` in formal/Discipline).
 set -euo pipefail
 work=$(realpath -m "${1:-discipline}")
@@ -25,20 +26,52 @@ rows = [json.loads(l) for l in open(sys.argv[1])]
 # Pinned scope: every model is inside the calculus (per-key carriers included) and checked.
 OUTSIDE = set()
 EXPECTED_MODELS = 23
-print("| model | IR file | actions accepted | refused |")
-print("|---|---|---|---|")
+# The IR bridge's hypotheses for `next` (Discipline.BridgeCorpus). Pinned: a model listed here
+# is known not to pass, and every other model must. Too big: more reachable states than the cap,
+# so Safe is not decided. Fails: `next` has a failing run at a state it reaches (huang: an
+# integer overflow; the closure does not apply the model's state constraints).
+BRIDGE_TOO_BIG = {
+    "bench_effects_chang_roberts__seven.json", "bench_effects_lamport_mutex__three_procs.json",
+    "bench_effects_token_ring__bag_big.json", "bench_effects_token_ring__fifo_big.json",
+    "bench_effects_token_ring__lossy_big.json", "bench_effects_two_phase__eight_rms.json",
+    "bench_effects_voucher_transaction__cancel.json",
+    "bench_effects_voucher_transaction__issue.json",
+    "bench_effects_voucher_transaction__redeem.json",
+    "bench_effects_voucher_transaction__transfer.json"}
+BRIDGE_FAIL = {"bench_effects_huang__five.json"}
+
+
+def bridge(d):
+    b = d.get("bridge", {})
+    v = b.get("verdict", "not run")
+    if v == "pass":
+        return f"pass ({b['states']} states)"
+    if v == "too-big":
+        return f"too big (> {b['cap']} states)"
+    return f"{v}: {b.get('why', '')}"
+
+
+print("| model | IR file | actions accepted | bridge (`next`) | refused |")
+print("|---|---|---|---|---|")
 for d in rows:
     f = d["file"].split("/")[-1]
     if "layout" in d:
-        print(f"| {d['model']} | {f} | outside the calculus | {d['layout']} |")
+        print(f"| {d['model']} | {f} | outside the calculus | not run | {d['layout']} |")
     else:
         bad = "; ".join(f"{n}: {v['why']}" for n, v in d["verdicts"].items() if not v["ok"])
         props = ", ".join(d.get("properties_reading_handler", []))
-        print(f"| {d['model']} | {f} | {d['accepted']}/{d['actions']} | {bad} |"
+        print(f"| {d['model']} | {f} | {d['accepted']}/{d['actions']} | {bridge(d)} | {bad} |"
               + (f" properties reading the handler (not checked): {props}" if props else ""))
 outside = {d["file"].split("/")[-1] for d in rows if "layout" in d}
 if len(rows) != EXPECTED_MODELS or outside != OUTSIDE:
     print(f"scope changed: {len(rows)} models (expected {EXPECTED_MODELS}), outside {sorted(outside)}")
+    sys.exit(1)
+verdicts = {d["file"].split("/")[-1]: d.get("bridge", {}).get("verdict") for d in rows}
+by = {v: sorted(f for f, x in verdicts.items() if x == v) for v in ("pass", "too-big", "fail")}
+print(f"\nbridge: {len(by['pass'])} pass, {len(by['too-big'])} too big, {len(by['fail'])} fail")
+if set(by["too-big"]) != BRIDGE_TOO_BIG or set(by["fail"]) != BRIDGE_FAIL \
+        or len(by["pass"]) != len(rows) - len(BRIDGE_TOO_BIG) - len(BRIDGE_FAIL):
+    print(f"bridge verdicts changed: too big {by['too-big']}, fail {by['fail']}")
     sys.exit(1)
 PY
 if [ "$status" -ne 0 ]; then echo "a model has a refused action"; exit 1; fi

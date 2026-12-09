@@ -87,8 +87,9 @@ holds a handle, whether or not the local is in range of the environments.
 ## From actions to models
 
 [`ir-bridge.md`](ir-bridge.md) composes the per-action theorems into a model with effects
-built from the IR (`EModel.ofIR`) and restates the driver, substitution, commit and contract
-theorems of `formal/Composed` on it.
+built from the IR (`EModel.ofIR`) and restates the driver, validator, substitution, commit and
+contract theorems of `formal/Composed` on it. The `discipline` executable also reports, per
+corpus model, whether the bridge's two hypotheses hold for `next` (pass, fail, or too big).
 
 ## Scope
 

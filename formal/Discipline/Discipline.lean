@@ -14,6 +14,7 @@ import Discipline.BridgeUnit
 import Discipline.Bridge
 import Discipline.BridgeStep
 import Discipline.BridgeCheck
+import Discipline.BridgeCorpus
 import Discipline.BridgeShape
 import Discipline.BridgeConservative
 import Discipline.BridgeMutants
