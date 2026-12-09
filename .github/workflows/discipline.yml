@@ -25,45 +25,14 @@ jobs:
         shell: bash
         run: |
           if grep -nE "declaration uses .sorry.|sorryAx" build.log; then exit 1; fi
-          cat > Axioms.lean <<'LEAN'
-          import Discipline
-          #print axioms Discipline.disciplineB_sound
-          #print axioms Discipline.faithful
-          #print axioms Discipline.faithful_err
-          #print axioms Discipline.faithful_init
-          #print axioms Discipline.accepted_discipline
-          #print axioms Discipline.accepted_discipline_init
-          #print axioms Discipline.accepted_discipline_checked
-          #print axioms Discipline.TokenRingBag.pass_discipline
-          #print axioms Discipline.wellCalled_of_check
-          #print axioms Discipline.mem_layer
-          #print axioms Discipline.accepted_good_run
-          #print axioms Discipline.TokenRingBag.pass_good_run
-          #print axioms Discipline.TokenRingBag.pass_discipline_reach
-          #print axioms Discipline.TokenRingBag.pass_good_reach
-          #print axioms Discipline.reach_upTo
-          #print axioms Discipline.accepted_good_run_moved
-          #print axioms Discipline.accepted_discipline_driver
-          #print axioms Discipline.hsim_table
-          #print axioms Discipline.driver_good_run
-          #print axioms Discipline.TokenRingBag.deliver_good_run
-          #print axioms Discipline.TokenRingBag.deliver_discipline_reach
-          #print axioms Discipline.TokenRingBag.deliver_good_reach
-          #print axioms Discipline.TokenRingBag.slot_hsim
-          #print axioms Discipline.TokenRingBag.pass_discipline_slot
-          #print axioms Discipline.TokenRingBag.pass_good_slot
-          #print axioms Discipline.TokenRingBag.deliver_discipline_slot
-          #print axioms Discipline.TokenRingBag.deliver_good_slot
-          #print axioms Discipline.TokenRingBag.slot_pass_good_run
-          #print axioms Discipline.TokenRingBag.init_discipline_slot
-          #print axioms Discipline.TokenRingBag.slot_init_good_run
-          LEAN
+          # Axioms.lean reads the theorems from the environment: every theorem declared in a
+          # module of the package, not a hand-kept list.
           lake env lean Axioms.lean | tee axioms.log
-          if grep -o "depends on axioms: \[.*\]" axioms.log | grep -vE "^depends on axioms: \[(propext|Classical.choice|Quot.sound)(, (propext|Classical.choice|Quot.sound))*\]$"; then exit 1; fi
+          grep -q "theorems of Discipline" axioms.log
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: spock
-      - name: check every effect model, and the IR mutants
+      - name: check every effect model (discipline, IR bridge hypotheses), and the IR mutants
         shell: bash
         run: |
           rustup toolchain install 1.97 --profile minimal

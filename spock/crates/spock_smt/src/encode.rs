@@ -293,15 +293,26 @@ fn bitvec_error(span: Option<Span>) -> EncodeError {
     EncodeError::new(BITVEC_UNSUPPORTED, span)
 }
 
-const FOLD_UNSUPPORTED: &str =
-    "SMT does not support sequence comprehensions or `sum` (F0012); use `spock check`";
+const FOLD_UNSUPPORTED: &str = "SMT supports `sum` (F0012) only over finite types, and no \
+     sequence comprehensions; use `spock check`";
+
+/// Most combinations of binder values a `sum` may expand to.
+const SUM_EXPANSION_LIMIT: usize = 4096;
 
 fn fold_error(span: Option<Span>) -> EncodeError {
     EncodeError::new(FOLD_UNSUPPORTED, span)
 }
 
 pub(crate) fn fold_eligibility(program: &Program) -> Result<(), EncodeError> {
-    if program.uses_folds() {
+    // A `sum` over types expands to a finite sum (`Ctx::sum_of`); anything else is declined.
+    let unsupported = |e: &Expr| match &e.kind {
+        ExprKind::SeqOf { .. } => true,
+        ExprKind::SumOf { binders, .. } => {
+            binders.iter().any(|(_, d)| !matches!(d, Domain::Type(_)))
+        }
+        _ => false,
+    };
+    if program.any_expr(&unsupported) {
         return Err(fold_error(Some(program.model.span)));
     }
     Ok(())
@@ -2953,6 +2964,87 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         )
     }
 
+    /// `sum binders { value }` over finite types, expanded to `(+ v_1 .. v_k)` over every
+    /// combination of binder values, the first binder outermost, as the engine's add loop
+    /// visits them. Each partial sum carries the same overflow check as `+`. Declined (as by
+    /// `fold_eligibility`) when a binder ranges over a set or sequence, or the type is not
+    /// finite with known bounds, or there are more than [`SUM_EXPANSION_LIMIT`] combinations.
+    fn sum_of(
+        &mut self,
+        e: &Expr,
+        binders: &[(LocalId, Domain)],
+        value: &Expr,
+    ) -> Result<String, EncodeError> {
+        let mut combos: Vec<Vec<String>> = vec![Vec::new()];
+        for (_, dom) in binders {
+            let Domain::Type(ty) = dom else { return Err(fold_error(Some(e.span))) };
+            let elems = self
+                .enc
+                .domain_type_elements(*ty, SUM_EXPANSION_LIMIT)
+                .ok_or_else(|| fold_error(Some(e.span)))?;
+            if combos.len().saturating_mul(elems.len()) > SUM_EXPANSION_LIMIT {
+                return Err(fold_error(Some(e.span)));
+            }
+            combos = combos
+                .iter()
+                .flat_map(|row| {
+                    elems.iter().map(move |x| {
+                        let mut row = row.clone();
+                        row.push(x.clone());
+                        row
+                    })
+                })
+                .collect();
+        }
+        let mut acc = "0".to_owned();
+        for row in combos {
+            let term = self.with_bound(binders, &row, |cx| cx.expr(value))?;
+            acc = if acc == "0" { term } else { format!("(+ {acc} {term})") };
+            self.emit_int_overflow_check(format!(
+                "(and (<= (- 9223372036854775808) {acc}) (<= {acc} 9223372036854775807))"
+            ));
+        }
+        Ok(acc)
+    }
+
+    /// Runs `f` with each binder's local bound to the SMT term at the same position of `terms`,
+    /// then restores the previous bindings, origins and typeok marks.
+    fn with_bound<T>(
+        &mut self,
+        binders: &[(LocalId, Domain)],
+        terms: &[String],
+        f: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let mut saved = Vec::with_capacity(binders.len());
+        for ((local, dom), term) in binders.iter().zip(terms) {
+            let dom_tok = self.domain_binds_typeok(*local, dom);
+            let prev = self.env.insert(*local, term.clone());
+            let origin = self.origins.remove(local);
+            let had_tok = if dom_tok {
+                !self.typeok_locals.insert(*local)
+            } else {
+                self.typeok_locals.remove(local)
+            };
+            saved.push((*local, prev, origin, had_tok));
+        }
+        let out = f(self);
+        for (local, prev, origin, had_tok) in saved.into_iter().rev() {
+            if had_tok {
+                self.typeok_locals.insert(local);
+            } else {
+                self.typeok_locals.remove(&local);
+            }
+            if let Some(o) = origin {
+                self.origins.insert(local, o);
+            }
+            match prev {
+                Some(old) => self.env.insert(local, old),
+                None => self.env.remove(&local),
+            };
+        }
+        out
+    }
+
     /// Encodes a `Step::Yield(expr)` as both a full `State` term (for `written_fields` /
     /// `enabled(...)`) and, whenever `expr` is a `State { ... }` struct literal, top-level field
     /// update `Self { ..base, ... }`, or `State`-typed local, direct per-field SMT expressions so
@@ -3898,7 +3990,8 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 self.emit_axiom(format!("(=> {exists_witness} {conclusion})"));
                 Ok(cterm)
             }
-            ExprKind::SeqOf { .. } | ExprKind::SumOf { .. } => Err(fold_error(Some(e.span))),
+            ExprKind::SumOf { binders, value } => self.sum_of(e, binders, value),
+            ExprKind::SeqOf { .. } => Err(fold_error(Some(e.span))),
             ExprKind::SetOf { binders, filter, value } => {
                 let Type::Set(et) = self.enc.p.tys[e.ty.index()] else { unreachable!() };
                 // Identity comprehension `{ x for x in s }` is just `s` (η-reduction).
