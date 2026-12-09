@@ -370,7 +370,9 @@ inductive PSim (R : σ₁ → σ₂ → Prop) : {α : Type} → Prog E σ₁ ε 
       (hk : ∀ a, PSim R (k₁ a) (k₂ a)) (a : α) : PSim R (.loop k₁ a) (.loop k₂ a)
 
 /-- `h₁` (say, a driver's) simulates `h₂` (the model's) through `R`, on good outcomes. Lines end
-well, so a driver's failures (harness errors) are not matched: they end no line. -/
+well, so a driver's failures (harness errors) are not matched here: they end no line. A failed
+operation may still change the driver's state; what a harness that goes on after it owes is
+`FSim` in `EffectAttempt.lean`. -/
 def HSim (R : σ₁ → σ₂ → Prop) (h₁ : Handler E σ₁ ε) (h₂ : Handler E σ₂ ε) : Prop :=
   ∀ (β : Type) (c : E β) s₁ s₂ (b : β) s₁', R s₁ s₂ → (h₁ β c).Run s₁ (.ok b s₁') →
     ∃ s₂', (h₂ β c).Run s₂ (.ok b s₂') ∧ R s₁' s₂'

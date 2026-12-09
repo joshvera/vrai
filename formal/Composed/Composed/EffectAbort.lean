@@ -43,7 +43,8 @@ In Lean it is `ALine.abort`.
   driver's state related to the model's, leaves the driver related to the model's state before
   the action once the workload's own state is restored. No line is written and the log goes on.
   With hidden steps before operations the relation holds after a gap of the model
-  (`rollback_related_gap`, `rollback_related_hid`).
+  (`rollback_related_gap`, `rollback_related_hid`). `rollback_related_gap_on` asks this only of
+  the errors in a set, for a harness that goes on after those (`EffectAttempt.lean`).
 * `abort_related`: the condition under which a log could resume after a partial line; the
   format does not resume, because the model's state is then one in the middle of an action.
 -/
@@ -488,26 +489,29 @@ def PartsKeep (I : σ → Prop) : {α : Type} → Prog E σ ε α → Prop
   | _, .loop k _ => ∀ a, PartsKeep I (k a)
 
 /-- A run with an empty log performed no operation that returned. If its step-layer parts keep
-`I`, and so does an operation that fails, the run keeps `I`. -/
-theorem runL_nil_keeps {h : Handler E σ ε} {I : σ → Prop}
-    (hop : ∀ β (c : E β) s e s', I s → (h β c).Run s (.err e s') → I s') {x : Prog E σ ε α}
-    {s : σ} {tr : List (Event E)} {o : Out σ ε α} (hr : RunL h x s tr o) :
-    tr = [] → PartsKeep I x → I s → I o.state := by
+`I`, and so does an operation that fails with an error in `K`, a run that ends well, or fails
+with an error in `K`, keeps `I`. -/
+theorem runL_nil_keeps_on {h : Handler E σ ε} {I : σ → Prop} {K : ε → Prop}
+    (hop : ∀ β (c : E β) s e s', I s → K e → (h β c).Run s (.err e s') → I s')
+    {x : Prog E σ ε α} {s : σ} {tr : List (Event E)} {o : Out σ ε α} (hr : RunL h x s tr o) :
+    tr = [] → PartsKeep I x → I s → (∀ e s', o = .err e s' → K e) → I o.state := by
   induction hr with
-  | act hx => intro _ hk hI; exact hk _ _ hI hx
+  | act hx => intro _ hk hI _; exact hk _ _ hI hx
   | @op _ c s o hc =>
-    intro htr _ hI
+    intro htr _ hI hK
     cases o with
     | ok b s' => cases htr
-    | err e s' => exact hop _ c _ _ _ hI hc
+    | err e s' => exact hop _ c _ _ _ hI (hK e s' rfl) hc
   | bindOk _ _ ih₁ ih₂ =>
-    intro htr hk hI
+    intro htr hk hI hK
     obtain ⟨h₁, h₂⟩ := List.append_eq_nil_iff.1 htr
-    exact ih₂ h₂ (hk.2 _) (ih₁ h₁ hk.1 hI)
-  | bindErr _ ih => intro htr hk hI; exact ih htr hk.1 hI
+    exact ih₂ h₂ (hk.2 _) (ih₁ h₁ hk.1 hI (fun _ _ he => nomatch he)) hK
+  | bindErr _ ih =>
+    intro htr hk hI hK
+    exact ih htr hk.1 hI fun e s' he => hK e s' (by cases he; rfl)
   | loop _ ih =>
-    intro htr hk hI
-    refine ih htr ⟨hk _, fun r => ?_⟩ hI
+    intro htr hk hI hK
+    refine ih htr ⟨hk _, fun r => ?_⟩ hI hK
     cases r with
     | inl a => exact hk
     | inr b =>
@@ -515,6 +519,14 @@ theorem runL_nil_keeps {h : Handler E σ ε} {I : σ → Prop}
       rw [Act.run_pure] at ho
       subst ho
       exact hI'
+
+/-- `runL_nil_keeps_on` for a handler whose every failed operation keeps `I`. -/
+theorem runL_nil_keeps {h : Handler E σ ε} {I : σ → Prop}
+    (hop : ∀ β (c : E β) s e s', I s → (h β c).Run s (.err e s') → I s') {x : Prog E σ ε α}
+    {s : σ} {tr : List (Event E)} {o : Out σ ε α} (hr : RunL h x s tr o) (htr : tr = [])
+    (hk : PartsKeep I x) (hI : I s) : I o.state :=
+  runL_nil_keeps_on (K := fun _ => True) (fun β c s e s' hI _ ho => hop β c s e s' hI ho) hr htr
+    hk hI fun _ _ _ => trivial
 
 theorem partsKeep_inWorld {ρ τ : Type} (P : τ → Prop) :
     ∀ {α : Type} (x : Prog E ρ ε α), PartsKeep (fun w : ρ × τ => P w.2) (inWorld τ x)
@@ -533,26 +545,39 @@ fails leaves its state related to a state the model's gap `G₂` reaches (`hf`),
 workload's own state is put back, the driver's world is related to the model's world before the
 action, after a gap. `G₂` is reflexive and transitive. The workload's state must be put back:
 the step-layer parts before the first operation may have written it. A run with no operation at
-all, which ended well before the harness wrote its line, is the case where `hf` is not used. -/
+all, which ended well before the harness wrote its line, is the case where `hf` is not used.
+`hf` is asked only of the errors in `K`, and the run, if it failed, failed with one (`hK`). -/
+theorem rollback_related_gap_on {ρ τ₁ τ₂ : Type} {R : τ₁ → τ₂ → Prop} {h₁ : Handler E τ₁ ε}
+    {G₂ : τ₂ → τ₂ → Prop} {K : ε → Prop} (hG : Pre G₂)
+    (hf : ∀ β (c : E β) t₁ t₂ e t₁', R t₁ t₂ → K e → (h₁ β c).Run t₁ (.err e t₁') →
+      ∃ t₂', G₂ t₂ t₂' ∧ R t₁' t₂')
+    {x : Prog E ρ ε α} {w : ρ × τ₁} {v : ρ × τ₂} (hR : World R w v) {o : Out (ρ × τ₁) ε α}
+    (hr : RunL (Handler.at (Lens.snd ρ τ₁) h₁) (inWorld τ₁ x) w [] o)
+    (hK : ∀ e w', o = .err e w' → K e) :
+    ∃ t₂, G₂ v.2 t₂ ∧ World R (w.1, o.state.2) (v.1, t₂) := by
+  have hI := runL_nil_keeps_on (I := fun w' : ρ × τ₁ => ∃ t₂, G₂ v.2 t₂ ∧ R w'.2 t₂) (K := K) ?_
+    hr rfl (partsKeep_inWorld (fun t => ∃ t₂, G₂ v.2 t₂ ∧ R t t₂) x) ⟨v.2, hG.refl _, hR.2⟩ hK
+  · obtain ⟨t₂, hg, hR'⟩ := hI
+    exact ⟨t₂, hg, hR.1, hR'⟩
+  · rintro β c s e s' ⟨t₂, hg, hI⟩ hKe ho
+    obtain ⟨o', ho', he⟩ := (Act.run_zoom (Lens.snd ρ τ₁) (h₁ β c) s _).1 ho
+    cases o' with
+    | ok _ _ => cases he
+    | err e' t' =>
+      cases he
+      obtain ⟨t₂', hg', hR'⟩ := hf β c _ _ _ _ hI hKe ho'
+      exact ⟨t₂', hG.trans hg hg', hR'⟩
+
+/-- `rollback_related_gap_on` for a driver whose every failed operation is matched by a gap. -/
 theorem rollback_related_gap {ρ τ₁ τ₂ : Type} {R : τ₁ → τ₂ → Prop} {h₁ : Handler E τ₁ ε}
     {G₂ : τ₂ → τ₂ → Prop} (hG : Pre G₂)
     (hf : ∀ β (c : E β) t₁ t₂ e t₁', R t₁ t₂ → (h₁ β c).Run t₁ (.err e t₁') →
       ∃ t₂', G₂ t₂ t₂' ∧ R t₁' t₂')
     {x : Prog E ρ ε α} {w : ρ × τ₁} {v : ρ × τ₂} (hR : World R w v) {o : Out (ρ × τ₁) ε α}
     (hr : RunL (Handler.at (Lens.snd ρ τ₁) h₁) (inWorld τ₁ x) w [] o) :
-    ∃ t₂, G₂ v.2 t₂ ∧ World R (w.1, o.state.2) (v.1, t₂) := by
-  have hI := runL_nil_keeps (I := fun w' : ρ × τ₁ => ∃ t₂, G₂ v.2 t₂ ∧ R w'.2 t₂) ?_ hr rfl
-    (partsKeep_inWorld (fun t => ∃ t₂, G₂ v.2 t₂ ∧ R t t₂) x) ⟨v.2, hG.refl _, hR.2⟩
-  · obtain ⟨t₂, hg, hR'⟩ := hI
-    exact ⟨t₂, hg, hR.1, hR'⟩
-  · rintro β c s e s' ⟨t₂, hg, hI⟩ ho
-    obtain ⟨o', ho', he⟩ := (Act.run_zoom (Lens.snd ρ τ₁) (h₁ β c) s _).1 ho
-    cases o' with
-    | ok _ _ => cases he
-    | err e' t' =>
-      cases he
-      obtain ⟨t₂', hg', hR'⟩ := hf β c _ _ _ _ hI ho'
-      exact ⟨t₂', hG.trans hg hg', hR'⟩
+    ∃ t₂, G₂ v.2 t₂ ∧ World R (w.1, o.state.2) (v.1, t₂) :=
+  rollback_related_gap_on (K := fun _ => True) hG
+    (fun β c t₁ t₂ e t₁' hR _ ho => hf β c t₁ t₂ e t₁' hR ho) hR hr fun _ _ _ => trivial
 
 /-- **A failed first operation that changed nothing: the log goes on.** With no hidden steps:
 if an operation of the driver that fails keeps its state related to the model's state (`hf`:
@@ -642,8 +667,10 @@ def AStepIn (G : σ → σ → Prop) (h : Handler E σ ε) (M : Matcher E W) (N 
     AState σ → ALine Lab W Ob A → AState σ → Prop :=
   AStepOf (WStepIn G h M acts view) (Aborts (Handler.hid G h) M N acts)
 
-/-- A gap between entries: between states it is `G`, and the end stays where it is. -/
-def aGap (G : σ → σ → Prop) : AState σ → AState σ → Prop
+/-- A relation on states, on the two ways a log stands: between states it is `G`, and the end
+is related to the end only. For a gap `G` this is a gap between entries; for a simulation
+relation it relates the ends of two logs. -/
+def aGap {σ₁ σ₂ : Type} (G : σ₁ → σ₂ → Prop) : AState σ₁ → AState σ₂ → Prop
   | .live s, .live t => G s t
   | .aborted, .aborted => True
   | _, _ => False
@@ -1303,6 +1330,23 @@ end Named
 
 /-! ### With enough fuel -/
 
+/-- **A partial line of the model is found with enough fuel**, for listed handlers and actions:
+after a behaviour of lines, a run stopped at the operation named `a`. -/
+theorem abort_found {h : Handler E σ ε} (M : Matcher E W) (N : OpName E A)
+    {acts : Lab → Prog E σ ε α} {view : σ → Ob} (hl : ∀ β (c : E β), (h β c).Listed)
+    (hla : ∀ l, Listed (acts l)) {s t t' : σ} {lines : List (Line Lab W Ob)}
+    (hst : Steps (WStep h M acts view) s lines t) {lab : Lab} {tr : List (Event E)} {a : A}
+    (hc : RunL h (cutP (N.is a) (acts lab)) t tr (.ok none t')) :
+    ∃ n, t ∈ checkLines n h M acts view [s] lines ∧
+      t' ∈ lineEnds n h M (stopP (N.is a) (acts lab)) (fun _ => true) t (tr.map M.enc) := by
+  obtain ⟨n₁, hn₁⟩ := checkLines_complete M hl hla hst
+  obtain ⟨n₂, hn₂⟩ := lineEnds_complete M hl (listed_stopP (N.is a) (hla lab))
+    (acc := fun _ => true) (runL_stopP (u := ()).2 hc) rfl
+  exact ⟨max n₁ n₂,
+    checkLines_mono (Nat.le_max_left n₁ n₂) lines _ _ (fun _ h => h) _
+      (hn₁ [s] (List.mem_singleton_self _)),
+    lineEnds_mono (Nat.le_max_right n₁ n₂) hn₂⟩
+
 /-- **The aborted log is accepted with enough fuel**, for listed model handlers and actions: the
 validator lists an end state of the lines from which it finds the run stopped at the operation
 the harness failed at. -/
@@ -1318,15 +1362,10 @@ theorem adriver_accepted {R : σ₁ → σ₂ → Prop} {h₁ : Handler E σ₁ 
       ∃ t₂', t₂' ∈ lineEnds n h₂ M (stopP (N.is a) (acts₂ lab)) (fun _ => true) t₂
         (tr.map M.enc) := by
   obtain ⟨t₂, hst, hR'⟩ := steps_sim hh M ha hv hs s₂ hR
-  obtain ⟨n₁, hn₁⟩ := checkLines_complete M hl hla hst
   obtain ⟨t₂', hc, -⟩ := errL_sim (F := fun _ _ => True) hh (fun _ _ _ _ _ _ _ _ => trivial) N
     hr _ t₂ (ha lab) hR'
-  obtain ⟨n₂, hn₂⟩ := lineEnds_complete M hl (listed_stopP (N.is a) (hla lab))
-    (acc := fun _ => true) (runL_stopP (u := ()).2 hc) rfl
-  exact ⟨max n₁ n₂, t₂,
-    checkLines_mono (Nat.le_max_left n₁ n₂) lines _ _ (fun _ h => h) _
-      (hn₁ [s₂] (List.mem_singleton_self _)),
-    hR', t₂', lineEnds_mono (Nat.le_max_right n₁ n₂) hn₂⟩
+  obtain ⟨n, hn, hn'⟩ := abort_found M N hl hla hst hc
+  exact ⟨n, t₂, hn, hR', t₂', hn'⟩
 
 section FuelIn
 
