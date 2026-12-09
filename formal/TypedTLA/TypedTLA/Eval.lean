@@ -266,6 +266,15 @@ theorem mem_sortEntries {q : Val × Val} {ps : List (Val × Val)} :
   | nil => simp [sortEntries]
   | cons p ps ih => simp [sortEntries, mem_insertSortedEntry, ih]
 
+/-- Eager map-comprehension evaluation over all keys of a domain list: evaluates the body
+on every `x ∈ xs`, propagating `err` on any element, and pairs each key with its value. -/
+def evalMapOfList (fBody : Val → EvalRes) : List Val → Option (List (Val × Val))
+  | [] => some []
+  | x :: xs =>
+      match fBody x, evalMapOfList fBody xs with
+      | .ok v, some rest => some ((x, v) :: rest)
+      | _, _ => none
+
 theorem mem_updateMapEntries {q : Val × Val} {es : List (Val × Val)} {k v : Val} :
     q ∈ updateMapEntries es k v ↔ q = (k, v) ∨ (q ∈ es ∧ q.1 ≠ k) := by
   simp [updateMapEntries, mem_sortEntries, List.mem_filter]
@@ -525,6 +534,13 @@ def eval (ρ : ValEnv) : Expr → EvalRes
           | some ys => .ok (.set (canonSet ys))
           | none => .err
       | _ => .err
+  | .mapOf x dom body =>
+      match eval ρ dom with
+      | .ok (.set xs) =>
+          match evalMapOfList (fun v => eval (ρ.extend x v) body) (canonSet xs) with
+          | some es => .ok (.map (sortEntries es))
+          | none => .err
+      | _ => .err
   | .choose x dom pred =>
       match eval ρ dom with
       | .ok (.set xs) =>
@@ -598,6 +614,27 @@ private theorem evalCompList_mem {fPred fBody : Val → EvalRes} {xs ys : List V
               · rcases ih hr y hy' with ⟨x', hx', hfb⟩
                 exact ⟨x', List.mem_cons_of_mem x hx', hfb⟩
       | _ => cases h
+
+private theorem evalMapOfList_mem {fBody : Val → EvalRes} {xs : List Val}
+    {es : List (Val × Val)} (h : evalMapOfList fBody xs = some es) :
+    ∀ p ∈ es, p.1 ∈ xs ∧ fBody p.1 = .ok p.2 := by
+  induction xs generalizing es with
+  | nil => simp [evalMapOfList] at h; subst h; simp
+  | cons x xs ih =>
+    simp only [evalMapOfList] at h
+    cases hb : fBody x with
+    | err => rw [hb] at h; cases h
+    | ok bv =>
+      rw [hb] at h
+      cases hr : evalMapOfList fBody xs with
+      | none => rw [hr] at h; cases h
+      | some rest =>
+        rw [hr] at h
+        cases h
+        intro p hp
+        rcases List.mem_cons.1 hp with rfl | hp'
+        · exact ⟨List.mem_cons_self, hb⟩
+        · exact ⟨List.mem_cons_of_mem x (ih hr p hp').1, (ih hr p hp').2⟩
 
 private theorem evalChooseSorted_mem {fPred : Val → EvalRes} {xs : List Val} {w : Val}
     (h : evalChooseSorted fPred xs = .ok w) : w ∈ xs := by
@@ -1182,6 +1219,26 @@ theorem type_soundness {Γ : TyEnv} {e : Expr} {τ : Ty} {ρ : ValEnv} {v : Val}
           intro y hy
           rcases evalCompList_mem hc y (mem_canonSet.1 hy) with ⟨x, hx, hbx⟩
           exact ihb (hEnv.extend (hxs x hx)) hbx
+      | _ => cases hev
+  | mapOf _ _ ihd ihb =>
+    simp only [eval] at hev
+    cases hd : eval ρ _ with
+    | err => rw [hd] at hev; cases hev
+    | ok r =>
+      rw [hd] at hev
+      cases r with
+      | set xs =>
+        simp only at hev
+        cases hc : evalMapOfList _ (canonSet xs) with
+        | none => rw [hc] at hev; cases hev
+        | some es =>
+          rw [hc] at hev
+          cases hev
+          have hxs := ihd hEnv hd
+          intro p hp
+          rcases evalMapOfList_mem hc p (mem_sortEntries.1 hp) with ⟨hk, hbk⟩
+          have hkt := hxs p.1 (mem_canonSet.1 hk)
+          exact ⟨hkt, ihb (hEnv.extend hkt) hbk⟩
       | _ => cases hev
   | choose _ _ ihd _ =>
     simp only [eval] at hev

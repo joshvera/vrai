@@ -1,0 +1,28 @@
+name: pipeline
+on:
+  push:
+    paths: ["formal/Pipeline/**", "formal/TypedTLA/**", "formal/Composed/**", ".github/workflows/pipeline.yml"]
+  workflow_dispatch:
+jobs:
+  build:
+    # Verified verdicts on Typed TLA models (formal/Pipeline): the checker, its soundness, and
+    # kernel-checked verdicts (token ring, Paxos one_acceptor, lost update refuted) and
+    # compiled ones (native_decide: token ring 6x6, Paxos three_acceptors and three_ballots).
+    runs-on: jog
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - run: curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none && echo "$HOME/.elan/bin" >> $GITHUB_PATH
+      - name: build
+        working-directory: formal/Pipeline
+        shell: bash
+        run: lake build 2>&1 | tee build.log
+      - name: no sorry; Lean's three axioms, plus one native_decide axiom per listed compiled verdict
+        working-directory: formal/Pipeline
+        run: |
+          if grep -nE "declaration uses .sorry.|sorryAx" build.log; then exit 1; fi
+          lake build Pipeline.Proofs.Big
+          lake env lean scripts/axioms.lean
+      - name: hand translations reach spock check's state and transition counts
+        working-directory: formal/Pipeline
+        run: lake env lean --run scripts/counts.lean

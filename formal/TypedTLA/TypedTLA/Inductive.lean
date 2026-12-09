@@ -197,6 +197,11 @@ noncomputable def sem (ρ : ValEnv) : Expr → Val
           .set (canonSet ((xs.filter (fun v => valAsBool (sem (ρ.extend x v) pred))).map
                   (fun v => sem (ρ.extend x v) body)))
       | _ => .set []
+  | .mapOf x dom body =>
+      match sem ρ dom with
+      | .set xs =>
+          .map (sortEntries ((canonSet xs).map (fun v => (v, sem (ρ.extend x v) body))))
+      | _ => .map []
   | .choose x dom pred =>
       match sem ρ dom with
       | .set xs =>
@@ -297,6 +302,11 @@ def wd (ρ : ValEnv) : Expr → Prop
           ∀ v ∈ xs, wd (ρ.extend x v) pred ∧
             (valAsBool (sem (ρ.extend x v) pred) = true → wd (ρ.extend x v) body)
       | _ => False
+  | .mapOf x dom body =>
+      wd ρ dom ∧
+      match sem ρ dom with
+      | .set xs => ∀ v ∈ xs, wd (ρ.extend x v) body
+      | _ => False
   | .choose x dom pred =>
       wd ρ dom ∧
       match sem ρ dom with
@@ -361,6 +371,16 @@ private theorem evalCompList_eq_filter_map {fPred fBody : Val → EvalRes}
     · simp only [Bool.false_eq_true, ↓reduceIte]; exact ih'
     · have hbx := hb x List.mem_cons_self hg
       simp only [hbx, ih', ↓reduceIte, List.map_cons]
+
+private theorem evalMapOfList_eq_map {fBody : Val → EvalRes} {gBody : Val → Val}
+    {xs : List Val} (hb : ∀ v ∈ xs, fBody v = .ok (gBody v)) :
+    evalMapOfList fBody xs = some (xs.map (fun v => (v, gBody v))) := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih =>
+    have hbx := hb x List.mem_cons_self
+    have ih' := ih (fun v hv => hb v (List.mem_cons_of_mem x hv))
+    simp only [evalMapOfList, hbx, ih', List.map_cons]
 
 private theorem chooseMin_of_sorted {w : Val} {rest : List Val}
     (hs : IsSorted (w :: rest)) :
@@ -744,6 +764,20 @@ theorem wd_adequacy {Γ : TyEnv} {e : Expr} {τ : Ty} {ρ : ValEnv}
       intro v hv hpt
       exact ihb (hEnv.extend (htd v hv)) ((hdom v hv).2 hpt)
     have hlist := evalCompList_eq_filter_map hpred hbody
+    simp only [eval, sem, hed, hxs]
+    rw [hlist]
+  | @mapOf _ x _ body _ _ hd hb ihd ihb =>
+    rcases hwd with ⟨hwdd, hdom⟩
+    have hed := ihd hEnv hwdd
+    have htd := type_soundness hd hEnv hed
+    rcases val_of_set htd with ⟨xs, hxs⟩
+    simp only [hxs] at hdom htd
+    have hbody : ∀ v ∈ canonSet xs,
+        eval (ρ.extend x v) body = .ok (sem (ρ.extend x v) body) := by
+      intro v hv
+      have hv' : v ∈ xs := mem_canonSet.1 hv
+      exact ihb (hEnv.extend (htd v hv')) (hdom v hv')
+    have hlist := evalMapOfList_eq_map hbody
     simp only [eval, sem, hed, hxs]
     rw [hlist]
   | @choose _ x _ pred _ hd hp ihd ihp =>
