@@ -18,6 +18,9 @@ models=(examples/effects/token_ring.spock examples/effects/keyed_log.spock
   bench/effects/token_ring.spock bench/effects/two_phase.spock bench/effects/chang_roberts.spock
   bench/effects/echo.spock bench/effects/huang.spock bench/effects/lamport_mutex.spock
   bench/effects/voucher_transaction.spock)
+# The ambient twins (docs/ambient-effects.md): the same models with `effect` fields, desugared by
+# the front end. Each must be accepted as its hand-threaded twin is.
+models+=("${models[@]/%.spock/_ambient.spock}")
 (cd spock && ./target/release/examples/ir_dump "$work/ir" "${models[@]}" > "$work/census.jsonl")
 (cd formal/Discipline/examples &&
   "$root/spock/target/release/examples/ir_dump" "$work/ir" bounded.spock >> "$work/census.jsonl")
@@ -29,7 +32,7 @@ import json, sys
 rows = [json.loads(l) for l in open(sys.argv[1])]
 # Pinned scope: every model is inside the calculus (per-key carriers included) and checked.
 OUTSIDE = set()
-EXPECTED_MODELS = 24
+EXPECTED_MODELS = 24 + 23  # the corpus, the fixture, and the ambient twins
 # The IR bridge's hypotheses for `next`, within the model's constraints (Discipline.BridgeCorpus).
 # Pinned: a model listed here is known not to pass, and every other model must. Too big: the
 # engine expands more states than the cap, so SafeC is not decided (huang: its state constraint
@@ -44,6 +47,7 @@ BRIDGE_TOO_BIG = {
     "bench_effects_voucher_transaction__issue.json",
     "bench_effects_voucher_transaction__redeem.json",
     "bench_effects_voucher_transaction__transfer.json"}
+BRIDGE_TOO_BIG |= {f.replace("__", "_ambient__") for f in BRIDGE_TOO_BIG}
 BRIDGE_FAIL = set()
 
 

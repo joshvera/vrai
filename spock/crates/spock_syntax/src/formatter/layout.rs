@@ -224,6 +224,7 @@ impl<'a> Annotator<'a> {
                     self.work.push(Visit::Pattern(pattern));
                     self.work.push(Visit::Expr(value));
                 }
+                Stmt::Expr { expr, .. } => self.work.push(Visit::Expr(expr)),
             }
         }
         self.work.push(Visit::Expr(&block.tail));

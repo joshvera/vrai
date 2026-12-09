@@ -114,7 +114,7 @@ pub(super) fn visit_block<'f>(b: &'f Block, f: &mut impl FnMut(&'f Expr)) {
     for s in &b.stmts {
         match s {
             Stmt::Let { value, .. } | Stmt::RequireLet { value, .. } => visit_expr(value, f),
-            Stmt::Require { cond, .. } => visit_expr(cond, f),
+            Stmt::Require { cond, .. } | Stmt::Expr { expr: cond, .. } => visit_expr(cond, f),
         }
     }
     visit_expr(&b.tail, f);
@@ -186,7 +186,7 @@ impl Subst<'_> {
                     self.expr(value);
                 }
                 Stmt::RequireLet { value, .. } => self.expr(value),
-                Stmt::Require { cond, .. } => self.expr(cond),
+                Stmt::Require { cond, .. } | Stmt::Expr { expr: cond, .. } => self.expr(cond),
             }
         }
         self.expr(&mut b.tail);

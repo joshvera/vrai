@@ -1,0 +1,127 @@
+// The ambient twin of two_phase.spock (docs/ambient-effects.md), checked to lower to the same IR
+// (tests/ambient.rs).
+// RQ1/RQ2 (F0014): specs/two_phase.spock with its message set as an effect. Messages are
+// broadcast and never consumed, so the interface is `send` and a `recv` that blocks until the
+// named message has been sent. The effect-free twin is two_phase_inline.spock (the corpus
+// port plus the same benchmark models).
+type RM;
+
+type RMState = | Working | Prepared | Committed | Aborted
+
+type TMState = | Init | Done { committed: Bool }
+
+type Message = | PreparedMsg { rm: RM } | Commit | Abort
+
+interface Msgs {
+    action new() -> Msgs;
+    action send(self, m: Message) -> Msgs;
+    action recv(self, m: Message) -> Msgs;
+}
+
+struct Broadcast {
+    sent: Set<Message>,
+}
+
+impl Broadcast {
+    action new() -> Broadcast {
+        Broadcast { sent: {} }
+    }
+
+    action send(self, m: Message) -> Broadcast {
+        Broadcast { sent: self.sent | {m} }
+    }
+
+    action recv(self, m: Message) -> Broadcast {
+        require m in self.sent;
+        self
+    }
+}
+
+struct State {
+    rm_state: Map<RM, RMState>,
+    tm_state: TMState,
+    tm_prepared: Set<RM>,
+    effect msgs: Msgs,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            rm_state: { rm -> Working for rm: RM },
+            tm_state: Init,
+            tm_prepared: {},
+        }
+    }
+
+    action tm_rcv_prepared(self, rm: RM) -> State {
+        require self.tm_state == Init;
+        msgs.recv(PreparedMsg { rm });
+        Self { ..self, tm_prepared: self.tm_prepared | {rm} }
+    }
+
+    action tm_commit(self) -> State {
+        require self.tm_state == Init && all rm: RM { rm in self.tm_prepared };
+        msgs.send(Commit);
+        Self { ..self, tm_state: Done { committed: true } }
+    }
+
+    action tm_abort(self) -> State {
+        require self.tm_state == Init;
+        msgs.send(Abort);
+        Self { ..self, tm_state: Done { committed: false } }
+    }
+
+    action rm_prepare(self, rm: RM) -> State {
+        require self.rm_state[rm] == Working;
+        msgs.send(PreparedMsg { rm });
+        Self { ..self, rm_state: self.rm_state.update(rm, Prepared) }
+    }
+
+    action rm_choose_to_abort(self, rm: RM) -> State {
+        require self.rm_state[rm] == Working;
+        Self { ..self, rm_state: self.rm_state.update(rm, Aborted) }
+    }
+
+    action rm_rcv_commit(self, rm: RM) -> State {
+        msgs.recv(Commit);
+        Self { ..self, rm_state: self.rm_state.update(rm, Committed) }
+    }
+
+    action rm_rcv_abort(self, rm: RM) -> State {
+        msgs.recv(Abort);
+        Self { ..self, rm_state: self.rm_state.update(rm, Aborted) }
+    }
+
+    action next(self) -> State {
+        any {
+            self.tm_commit(),
+            self.tm_abort(),
+            any rm: RM {
+                any {
+                    self.tm_rcv_prepared(rm),
+                    self.rm_prepare(rm),
+                    self.rm_choose_to_abort(rm),
+                    self.rm_rcv_commit(rm),
+                    self.rm_rcv_abort(rm),
+                }
+            },
+        }
+    }
+
+    fn consistent(self) -> Bool {
+        all rm1: RM, rm2: RM { !(self.rm_state[rm1] == Aborted && self.rm_state[rm2] == Committed) }
+    }
+}
+
+model three_rms {
+    type Msgs = Broadcast;
+    type RM = {r1, r2, r3};
+    init = State::init;
+    next = State::next;
+    invariants = [State::consistent];
+}
+
+model eight_rms {
+    ..three_rms;
+    type RM = {r1, r2, r3, r4, r5, r6, r7, r8};
+}

@@ -303,7 +303,7 @@ fn exists_is_a_boolean_quantifier_and_any_is_not_one() {
     assert_eq!(error("action a(self) -> S { any p: P { } }"), "a block ends with its value");
     assert_eq!(
         error("action a(self) -> S { any p: P { self.a(p); } }"),
-        "only `let` and `require` end with `;`: a block ends with its value"
+        "only `let`, `require` and an effect operation end with `;`: a block ends with its value"
     );
     assert_eq!(
         error("action a(self) -> S { any p: P { self.a(p) self.b(p) } }"),
@@ -364,7 +364,7 @@ fn errors_say_what_to_write() {
     assert_eq!(error("fn f() { 1 }"), "f needs a result type: `-> Bool`");
     assert_eq!(
         error("fn f() -> Int { 1; }"),
-        "only `let` and `require` end with `;`: a block ends with its value"
+        "only `let`, `require` and an effect operation end with `;`: a block ends with its value"
     );
     assert_eq!(error("fn f() -> Bool { a < b < c }"), "comparisons don't chain: add parentheses");
     assert_eq!(error("struct S { x: Int y: Int }"), "expected `,` or `}`, found `y`");
@@ -384,7 +384,7 @@ fn errors_say_what_to_write() {
     // A block that doesn't parse otherwise keeps its own error.
     assert_eq!(
         error("fn f(o: Option<Int>) -> Int { match o { Some(v) => { v; }, None => 0 } }"),
-        "only `let` and `require` end with `;`: a block ends with its value"
+        "only `let`, `require` and an effect operation end with `;`: a block ends with its value"
     );
     assert_eq!(
         error("model bug extends fixed { const X = 1; }"),

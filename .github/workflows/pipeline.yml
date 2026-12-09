@@ -46,7 +46,9 @@ jobs:
           cd spock
           cargo +1.97 build -q --release -p spock_types --example ast_dump --example ir_dump
           mkdir -p ../ast ../ir
-          find specs examples -name '*.spock' | sort > ../specs.txt
+          # The ambient twins (docs/ambient-effects.md) use surface the Lean elaborator doesn't
+          # read yet; tests/ambient.rs pins their IR to the hand-threaded files'.
+          find specs examples -name '*.spock' ! -name '*_ambient.spock' | sort > ../specs.txt
           ./target/release/examples/ast_dump ../ast $(cat ../specs.txt) > ../ast.log
           ./target/release/examples/ir_dump ../ir $(cat ../specs.txt) > ../ir.log
           echo "syntax trees: $(ls ../ast | wc -l); IR models: $(ls ../ir | wc -l)"

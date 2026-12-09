@@ -545,6 +545,11 @@ impl Parser {
     }
 
     fn field_decl(&mut self) -> Result<FieldDecl> {
+        // `effect` is a modifier only before a field's name, so it stays a name elsewhere.
+        let effect = match (self.peek(), self.peek_at(1)) {
+            (Tok::Ident(word), Tok::Ident(_)) if word == "effect" => Some(self.bump().span),
+            _ => None,
+        };
         let name = self.ident("a field")?;
         self.expect(Punct::Colon).map_err(|_| {
             Diagnostic::new(
@@ -553,8 +558,8 @@ impl Parser {
             )
         })?;
         let ty = self.type_expr()?;
-        let span = name.span.to(ty.span);
-        Ok(FieldDecl { name, ty, span })
+        let span = effect.unwrap_or(name.span).to(ty.span);
+        Ok(FieldDecl { name, ty, effect, span })
     }
 
     fn struct_item(&mut self) -> Result<StructItem> {
@@ -886,9 +891,28 @@ impl Parser {
     }
 
     fn block_body(&mut self, start: Span) -> Result<Block> {
+        self.block_from(start, Vec::new())
+    }
+
+    /// `e;` at the `;`: an operation statement on an ambient effect field (`net.send(..);`).
+    /// The parser takes any expression; the front end refuses one that is not an operation. A
+    /// statement must be followed by more of the block, which ends with its value.
+    fn expr_stmt(&mut self, expr: Expr) -> Result<Stmt> {
+        let semi = self.expect(Punct::Semi)?;
+        if self.at(Punct::RBrace) {
+            return Err(Diagnostic::new(
+                semi,
+                "only `let`, `require` and an effect operation end with `;`: a block ends with \
+                 its value",
+            ));
+        }
+        Ok(Stmt::Expr { span: expr.span.to(semi), expr })
+    }
+
+    /// A block's statements after `stmts`, which the caller has read, and its value.
+    fn block_from(&mut self, start: Span, mut stmts: Vec<Stmt>) -> Result<Block> {
         let saved_depth = self.depth;
         let res = (|| {
-            let mut stmts = Vec::new();
             loop {
                 if self.at_kw(Keyword::Let) {
                     if self.depth + COST_PATTERN > MAX_EXPR_DEPTH {
@@ -925,10 +949,9 @@ impl Parser {
                 } else {
                     let tail = self.expr()?;
                     if self.at(Punct::Semi) {
-                        return Err(Diagnostic::new(
-                            self.span(),
-                            "only `let` and `require` end with `;`: a block ends with its value",
-                        ));
+                        stmts.push(self.expr_stmt(tail)?);
+                        self.depth += COST_STMT;
+                        continue;
                     }
                     let end = self.expect(Punct::RBrace).map_err(|_| self.unexpected("`}`"))?;
                     return Ok(Block { stmts, tail: Box::new(tail), span: start.to(end) });
@@ -1320,6 +1343,12 @@ impl Parser {
     fn braces_body(&mut self, start: Span) -> Result<Expr> {
         let expr = |kind, end: Span| Expr { kind, span: start.to(end) };
         let first = self.expr()?;
+        if self.at(Punct::Semi) {
+            // `{ net.send(..); rest }`: a block that starts with an operation statement.
+            let first = self.expr_stmt(first)?;
+            let block = self.block_from(start, vec![first])?;
+            return Ok(Expr { span: block.span, kind: ExprKind::Block(block) });
+        }
         if self.eat(Punct::Arrow) {
             let value = self.expr()?;
             if self.eat_kw(Keyword::For) {
@@ -1504,10 +1533,8 @@ impl Parser {
             return Ok(AnyBody::Block(Block { stmts: Vec::new(), tail: Box::new(first), span }));
         }
         if self.at(Punct::Semi) {
-            return Err(Diagnostic::new(
-                self.span(),
-                "only `let` and `require` end with `;`: a block ends with its value",
-            ));
+            let first = self.expr_stmt(first)?;
+            return Ok(AnyBody::Block(self.block_from(open, vec![first])?));
         }
         self.expect(Punct::Comma).map_err(|_| self.unexpected("`,` or `}`"))?;
         let mut arms = vec![first];

@@ -111,6 +111,7 @@ impl<'e, 'f> Walk<'e, 'f> {
                     w.shadow(pattern)?;
                 }
                 Stmt::Require { cond, .. } => w.expr(cond)?,
+                Stmt::Expr { span, .. } => return Err(super::stray_statement(*span)),
             }
         }
         w.expr(&b.tail)
@@ -402,6 +403,7 @@ impl<'e, 'f> Walk<'e, 'f> {
 
     fn stmt(&mut self, s: &'f Stmt) -> R<()> {
         match s {
+            Stmt::Expr { span, .. } => Err(super::stray_statement(*span)),
             Stmt::Require { cond, span } => {
                 if self.committed.is_some() {
                     return self.commit_error(*span, "`require`");
