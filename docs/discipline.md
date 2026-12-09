@@ -98,7 +98,7 @@ holds a handle, whether or not the local is in range of the environments.
 ## Trusted
 
 The JSON decoder (`SpockIR.Json`) and the `op` marks read beside it; that the Lean evaluator
-(`evalF`, `stepD`) is Spock's semantics (tested by the walk diff); that the exported IR is what
+(`evalF`, `stepD`) is Spock's semantics (tested by the walk diff, F0014 §2 "The walk diff"); that the exported IR is what
 the engine runs. In the general theorems the hypotheses `OpsPair` and `WellCalled` are typing
 facts not re-checked; `accepted_discipline_checked` replaces them with checks, as on the token
 ring.

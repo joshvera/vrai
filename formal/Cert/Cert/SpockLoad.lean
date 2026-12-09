@@ -131,7 +131,7 @@ def loadQ (path : String) : IO (Json × Json × World × QFile) := do
     pairs.find? fun (n, g) => decide (rn (renOf g) (st.getD n default) = s)
   let ini := iniPick.map fun p => (p.map (·.1)).getD size
   let ig := iniPick.map fun p => (p.map (·.2)).getD 0
-  let pjs ← liftD "pis" (do arr (← field cj "pis"))
+  let pjs := (← liftD "pis" (do arr (← field cj "pis"))).toArray
   let mut tgt := #[]
   let mut seg := #[]
   let mut pi := #[]

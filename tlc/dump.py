@@ -1,24 +1,35 @@
 #!/usr/bin/env python3
 """Dump the state graphs of a TLA+ refinement with TLC (F0016).
 
-usage: [TLA_LIBRARY=DIR] dump.py EXAMPLE.json EXAMPLES_CHECKOUT TLA2TOOLS_JAR OUT_WORLD.json
+usage: [TLA_LIBRARY=DIR] dump.py [--mutant] EXAMPLE.json EXAMPLES_CHECKOUT TLA2TOOLS_JAR OUT_WORLD.json
 
 TLA_LIBRARY: extra modules, such as tlapm's library/ for specs that EXTEND TLAPS.
 
 EXAMPLE.json names two wrapper modules in its directory over a tlaplus/Examples spec: the
 concrete one (`concrete`) and the abstract one (`abstract`), each checked with the config of
-its own name unless `concrete_cfg`/`abstract_cfg` names another. Each wrapper EXTENDS its spec,
-defines one operator per fairness condition, `Op(p) == Next /\\ A(p)`, adds them as
-disjuncts of `Next` (so the graph is unchanged and TLC labels the steps of each fairness
-instance with the operator's name and arguments), and an ALIAS `[a |-> ...]`: in the abstract
-wrapper the abstract state, in the concrete one its image under the refinement mapping. TLC
-explores each wrapper (`-dump dot,actionlabels`); this script reads both graphs, maps each
-concrete node to the abstract node whose ALIAS prints the same (a fresh abstract node with
-no steps when none does), and writes the World that
-`tlccert` checks. The dump is trusted: nothing here is checked by Lean.
-"""
-import json, os, re, shutil, subprocess, sys, tempfile, time
+its own name unless `concrete_cfg`/`abstract_cfg` names another, and the config under which
+TLC itself checks the refinement (`reference_cfg`: SPECIFICATION S, PROPERTY I!T). A wrapper
+EXTENDS its spec and gives an ALIAS `[a |-> ...]`: in the abstract wrapper the abstract
+state, in the concrete one its image under the refinement mapping. The fairness is not
+written here: fairness.py derives the conditions of S and T from SANY's semantic tree and
+writes the modules TLC explores (`-dump dot,actionlabels`), in which each condition's action
+is a labelled disjunct of `Next` (the graph is unchanged, and TLC labels the steps of each
+fairness instance with the operator's name and arguments). This script reads both graphs,
+maps each concrete node to the abstract node whose ALIAS prints the same (a fresh abstract
+node with no steps when none does), and writes the World that `tlccert` checks.
 
+EXAMPLE.json also declares the conditions it expects, `helpers` (concrete) and `spec`
+(abstract), each `{"fairness": formula, "instances": n}`: the derived lists must equal them,
+so a change of the spec's fairness is a change of the example. --mutant (tla_mutants.py)
+skips that comparison and allows a condition instances that label no step.
+
+The dump is trusted: nothing here is checked by Lean.
+"""
+import json, os, re, shutil, sys, tempfile, time
+
+import fairness
+
+DECLARED = {"helpers": "concrete", "spec": "abstract"}  # EXAMPLE.json key -> side
 REFUSED = re.compile(r"^\s*(CONSTRAINTS?|ACTION_CONSTRAINTS?|SYMMETRY|VIEW)\b", re.M)
 NODE = re.compile(r'^(-?\d+) \[label="((?:[^"\\]|\\.)*)"(.*)\];?\s*$')
 EDGE = re.compile(r'^(-?\d+) -> (-?\d+) \[label="((?:[^"\\]|\\.)*)"')
@@ -30,14 +41,13 @@ def run_tlc(jar, work, module, cfgname):
         sys.exit(f"{module}.cfg: constraints, symmetry or a view: the graph would not be the spec's")
     dot = os.path.join(work, cfgname + ".dot")
     t0 = time.time()
-    out = subprocess.run(
-        ["java", "-XX:+UseParallelGC", "-Xss16m"]
-        + ([f"-DTLA-Library={os.environ['TLA_LIBRARY']}"] if os.environ.get("TLA_LIBRARY") else [])
-        + ["-cp", jar, "tlc2.TLC", "-deadlock",
-         "-noGenerateSpecTE", "-workers", "1", "-metadir", os.path.join(work, "states", module),
-         "-config", cfgname + ".cfg", "-dump", "dot,actionlabels", dot, module],
-        cwd=work, capture_output=True, text=True)
+    out = fairness.java(jar, "tlc2.TLC", [
+        "-deadlock", "-noGenerateSpecTE", "-workers", "1", "-metadir", os.path.join(work, "states", module),
+        "-config", cfgname + ".cfg", "-dump", "dot,actionlabels", dot, module], work)
     secs = time.time() - t0
+    if "Invariant FairSubL is violated" in out.stdout:
+        sys.exit(f"{module}: a fairness action is enabled where its conjunction with Next is not "
+                 f"(FairSubL): the theorem's fairness of Next /\\ A is weaker than the spec's")
     if out.returncode != 0 or "Model checking completed. No error has been found." not in out.stdout:
         why = [l for l in out.stdout.splitlines() if l.startswith("Error") or "Attempted to" in l]
         sys.exit(f"TLC on {module} failed: {' | '.join(why[:4])}\n{out.stdout[-3000:]}\n{out.stderr[-2000:]}")
@@ -46,18 +56,15 @@ def run_tlc(jar, work, module, cfgname):
     i = re.search(r"Finished computing initial states: (\d+) (?:distinct )?states? generated", text)
     rev = re.search(r"TLC2 Version (.*)", out.stdout)
     counts = {"distinct": int(m.group(2)), "generated": int(m.group(1)), "initial": int(i.group(1))}
-    return dot, counts, secs, rev.group(1).strip() if rev else "?"
+    return dot, counts, secs, rev.group(1).strip() if rev else "?", out.stdout
 
 
 def reference(jar, work, module, cfgname):
     """TLC's own check of the refinement (PROPERTY), for comparison: verdict and time."""
     t0 = time.time()
-    out = subprocess.run(
-        ["java", "-XX:+UseParallelGC", "-Xss16m"]
-        + ([f"-DTLA-Library={os.environ['TLA_LIBRARY']}"] if os.environ.get("TLA_LIBRARY") else [])
-        + ["-cp", jar, "tlc2.TLC", "-deadlock", "-noGenerateSpecTE", "-workers", "1",
-           "-metadir", os.path.join(work, "states", cfgname), "-config", cfgname + ".cfg", module],
-        cwd=work, capture_output=True, text=True)
+    out = fairness.java(jar, "tlc2.TLC", [
+        "-deadlock", "-noGenerateSpecTE", "-workers", "1",
+        "-metadir", os.path.join(work, "states", cfgname), "-config", cfgname + ".cfg", module], work)
     secs = round(time.time() - t0, 2)
     m = re.search(r"(\d+) distinct states found 0 states left on queue", out.stdout.replace(",", ""))
     states = int(m.group(1)) if m else None
@@ -110,33 +117,40 @@ def alias_value(label, path):
 
 
 def main():
-    ex_path, examples, jar, out = sys.argv[1:5]
+    args = sys.argv[1:]
+    mutant = args[:1] == ["--mutant"]
+    ex_path, examples, jar, out = args[mutant:mutant + 4]
     ex_dir = os.path.dirname(os.path.abspath(ex_path))
     ex = json.load(open(ex_path))
     work = tempfile.mkdtemp(prefix="tlcdump-")
     try:
-        for src in ex["sources"]:
-            sd = os.path.join(examples, src)
-            for f in os.listdir(sd):
-                if f.endswith(".tla"):
-                    shutil.copy(os.path.join(sd, f), work)
-        for f in os.listdir(ex_dir):
-            if f.endswith((".tla", ".cfg")):
-                shutil.copy(os.path.join(ex_dir, f), work)
-        graphs, stats = {}, {}
-        for side in ("concrete", "abstract"):
-            dot, counts, secs, rev = run_tlc(jar, work, ex[side], ex.get(side + "_cfg", ex[side]))
+        fairness.stage(ex, ex_dir, examples, work)
+        sides = fairness.prepare(jar, work, ex)
+        graphs, stats, conds = {}, {}, {}
+        for side, s in sides.items():
+            dot, counts, secs, rev, printed = run_tlc(jar, work, s.module, s.cfg)
             graphs[side] = read_dot(dot, counts)
             stats[side] = {"states": counts["distinct"], "edges": len(graphs[side][3]), "tlc_seconds": round(secs, 2)}
             stats["tlc"] = rev
-        if "reference_cfg" in ex:
-            ref = stats["reference"] = reference(jar, work, ex["concrete"], ex["reference_cfg"])
-            # The labelled spec's graph is the spec's: same states (when TLC explored them all).
-            if ref["verdict"] == "holds" and ref["states"] != stats["concrete"]["states"]:
-                sys.exit(f"the labelled spec has {stats['concrete']['states']} states, "
-                         f"the spec {ref['states']}")
+            sizes = fairness.instance_counts(printed, len(s.conditions))
+            conds[side] = [dict(c, instances=n) for c, n in zip(s.conditions, sizes)]
+        ref = stats["reference"] = reference(jar, work, ex["concrete"], ex["reference_cfg"])
+        # The labelled spec's graph is the spec's: same states (when TLC explored them all).
+        if ref["verdict"] == "holds" and ref["states"] != stats["concrete"]["states"]:
+            sys.exit(f"the labelled spec has {stats['concrete']['states']} states, "
+                     f"the spec {ref['states']}")
+    except fairness.Refused as e:
+        sys.exit(f"fairness refused: {e}")
     finally:
         shutil.rmtree(work, ignore_errors=True)
+    stats["fairness"] = {}
+    for key, side in DECLARED.items():
+        derived = [{"fairness": c["fairness"], "instances": c["instances"]} for c in conds[side]]
+        stats["fairness"][key] = derived
+        if not mutant and ex.get(key) != derived:
+            sys.exit(f"fairness refused: {os.path.basename(ex_path)} declares \"{key}\": "
+                     f"{json.dumps(ex.get(key))}, but the {side} spec's fairness is "
+                     f"{json.dumps(derived)}")
     labels = sorted({l for g in graphs.values() for (_, _, l) in g[3]})
     lid = {l: i for i, l in enumerate(labels)}
 
@@ -168,24 +182,24 @@ def main():
         mapping.append(by_value[v])
     stats["unreachable_images"] = extra
 
-    def insts(side, conds):
-        # Each declared condition must label exactly the instances the example says it has:
-        # a misspelled operator, or one missing from NextL, would otherwise drop the
-        # condition from the World, and with it the fairness the theorem states.
+    def insts(side):
+        # Each condition must label exactly as many instances as its domains have elements:
+        # an instance that labels no step would otherwise drop out of the World, and with
+        # it the fairness the theorem states.
         side_labels = {l for (_, _, l) in graphs[side][3]}
         out, claimed = [], set()
-        for c in conds:
+        for c in conds[side]:
             mine = sorted(l for l in side_labels if l == c["op"] or l.startswith(c["op"] + "("))
             # A mutant (tla_mutants.py) may disable an instance everywhere: its condition is
             # then vacuous, so fewer labelled instances are allowed there, never more.
-            if len(mine) != c["instances"] and not (ex.get("instances_at_most") and len(mine) < c["instances"]):
+            if len(mine) != c["instances"] and not (mutant and len(mine) < c["instances"]):
                 sys.exit(f"{side} fairness {c['op']}: {len(mine)} labelled instances, "
-                         f"the example declares {c['instances']}: {mine[:6]}")
+                         f"its domains have {c['instances']}: {mine[:6]} ({c['fairness']})")
             claimed.update(mine)
-            out += [{"name": l, "labels": [lid[l]], "strong": c["strong"]} for l in mine]
+            out += [{"name": f"{l}: {c['fairness']}", "labels": [lid[l]], "strong": c["strong"]} for l in mine]
         stray = sorted(l for l in side_labels if l.startswith("Fair_") and l not in claimed)
         if stray:
-            sys.exit(f"{side}: Fair_ labels no declared condition claims: {stray[:6]}")
+            sys.exit(f"{side}: Fair_ labels no condition claims: {stray[:6]}")
         return out
 
     world = {
@@ -196,15 +210,14 @@ def main():
         "concrete": graph("concrete"),
         "abstract": graph("abstract"),
         "map": mapping,
-        "spec": insts("abstract", ex["spec"]),
-        "helpers": insts("concrete", ex["helpers"]),
+        "spec": insts("abstract"),
+        "helpers": insts("concrete"),
     }
     json.dump(world, open(out, "w"), separators=(",", ":"))
     print(f"{ex['name']}: concrete {cn} states, abstract {an} states, "
           f"{len(world['spec'])} spec fairness instances, {len(world['helpers'])} helpers; "
           f"TLC {stats['concrete']['tlc_seconds']} s + {stats['abstract']['tlc_seconds']} s; "
-          f"TLC's own check: {stats.get('reference', {}).get('verdict', '-')} "
-          f"in {stats.get('reference', {}).get('tlc_seconds', '-')} s")
+          f"TLC's own check: {stats['reference']['verdict']} in {stats['reference']['tlc_seconds']} s")
 
 
 if __name__ == "__main__":

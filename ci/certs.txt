@@ -18,3 +18,6 @@ specs/scheduling_allocator.spock refinement
 specs/barriers.spock six
 examples/effects/token_ring.spock live
 specs/increment_seq.spock seq_threads
+# Not corpus: a 12-node model with weak and strong fairness on both sides (ci/fair/gate.spock),
+# small enough for the kernel (formal/Cert/Cert/Kernel/Gate.lean).
+../ci/fair/gate.spock fair
