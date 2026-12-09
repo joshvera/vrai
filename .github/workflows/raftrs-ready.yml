@@ -3,7 +3,7 @@
 # repository's Spock (effects). The testbed is public and checked out at dispatch.json's
 # "testbed_ref"; this repository builds Spock and runs on Jog.
 #
-# Started by a push that changes ci/raftrs-ready/dispatch.json:
+# Started by a push that changes .github/raftrs-ready/dispatch.json:
 #   testbed_ref, protocol (an `xtask eval` protocol), label (names the results), seeds (the
 #   clean measure's: one per instance of env.RAFTRS_MODELS), walk_args (SPOCK_WALK_ARGS), env,
 #   mutants (only these ids; [] for all), jobs (run jobs, default 20).
@@ -13,7 +13,7 @@ name: raft-rs Ready boundary
 
 on:
   push:
-    paths: [ci/raftrs-ready/dispatch.json]
+    paths: [.github/raftrs-ready/dispatch.json]
   workflow_dispatch:
 
 env:
@@ -31,9 +31,9 @@ jobs:
       - uses: actions/checkout@v5
       - id: c
         run: |
-          echo "testbed_ref=$(jq -r .testbed_ref ci/raftrs-ready/dispatch.json)" >> "$GITHUB_OUTPUT"
-          echo "protocol=$(jq -r .protocol ci/raftrs-ready/dispatch.json)" >> "$GITHUB_OUTPUT"
-          n=$(jq -r '.jobs // 20' ci/raftrs-ready/dispatch.json)
+          echo "testbed_ref=$(jq -r .testbed_ref .github/raftrs-ready/dispatch.json)" >> "$GITHUB_OUTPUT"
+          echo "protocol=$(jq -r .protocol .github/raftrs-ready/dispatch.json)" >> "$GITHUB_OUTPUT"
+          n=$(jq -r '.jobs // 20' .github/raftrs-ready/dispatch.json)
           echo "jobs=$(jq -nc --argjson n $n '[range(1; $n + 1)]')" >> "$GITHUB_OUTPUT"
           echo "shards=$((n * 4))" >> "$GITHUB_OUTPUT"
       - uses: Swatinem/rust-cache@v2
@@ -71,7 +71,7 @@ jobs:
         run: |
           rustup toolchain install 1.97 --profile minimal && rustup default 1.97
           chmod +x ../bin/spock && export SPOCK_BIN=$PWD/../bin/spock PATH=$PWD/../bin:$PATH
-          d=../self/ci/raftrs-ready/dispatch.json
+          d=../self/.github/raftrs-ready/dispatch.json
           export SPOCK_WALK_ARGS="$(jq -r '.walk_args // ""' $d)"
           eval "$(jq -r '(.env // {}) | to_entries[] | "export \(.key)=\(.value | @sh)"' $d)"
           cargo xtask eval measure ${{ needs.spock.outputs.protocol }} --seeds $(jq -r .seeds $d) --threads 8
@@ -117,7 +117,7 @@ jobs:
         run: |
           rustup toolchain install 1.97 --profile minimal && rustup default 1.97
           chmod +x ../bin/spock && export SPOCK_BIN=$PWD/../bin/spock PATH=$PWD/../bin:$PATH
-          d=../self/ci/raftrs-ready/dispatch.json
+          d=../self/.github/raftrs-ready/dispatch.json
           export SPOCK_WALK_ARGS="$(jq -r '.walk_args // ""' $d)"
           eval "$(jq -r '(.env // {}) | to_entries[] | "export \(.key)=\(.value | @sh)"' $d)"
           only=$(jq -r '(.mutants // []) | map("--mutant " + .) | join(" ")' $d)

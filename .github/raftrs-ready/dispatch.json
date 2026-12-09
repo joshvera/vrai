@@ -1,5 +1,5 @@
 {
-  "testbed_ref": "4ba61043a1d8c9d746f990e9415f66fac8a60a0e",
+  "testbed_ref": "ebfb6e7abfc137158ee61cd423baa57a1245173d",
   "protocol": "raft-rs",
   "label": "raftrs-targets-after",
   "seeds": 16,
