@@ -395,7 +395,8 @@ Every number below that is not in a red box was measured at the commits in the a
 
 \paragraph{RQ1: Do real refinements pass, and how far does checking scale?}
 At \texttt{0e3dfa9}, 17 refinements of Spock's corpus pass, from 9 to 29,279 states. The largest with fairness, \texttt{allocator\_implementation} (17,701 states, 7 specification instances, 43 helpers), loads in 11~s and checks in 20~s. \texttt{write\_through\_cache/\allowbreak live} (a strongly fair helper) and \texttt{scheduling\_allocator/\allowbreak refinement} (strong specification fairness) pass. Nine corpus refinements are refused with asserted reasons: constraints (3), symmetry or a view (5), and one model that does not refine. A certificate file currently stores data the checker could derive (21~MB for 5,196 states), and the check is single-threaded.
-\placeholder{Certificate sizes and check times after dropping derivable fields (representatives, segments and witness positions, which Spock's two-state segments make derivable) and with parallel checking; ratio of check time to model-checking time; bytes per state. The target is the corpus's largest refinement, \texttt{ewd998/four} (9.7M states). A certificate for an effect model and for a raft configuration~\cite{vera2026vrai}.}
+With the derivable fields dropped from the format, the largest certificate checked so far is the redb storage model's refinement of an atomic store~\cite{vera2026vrai}: 3,786,132 states and 49,301,319 edges, explored by \spock{} in 112~s, a 221~MB certificate (58 bytes per state), checked by the Lean checker in 16 chunks of 25 to 32 minutes each after a 7.5 to 9.3 minute load, about 10 CPU-hours in all, with 5.7~GB peak per chunk. The check is about 300 times slower than model checking; two seeded wrong mappings fail.
+\placeholder{Corpus-wide sizes and times in the slimmed format; the corpus's largest refinement, \texttt{ewd998/four} (9.7M states).}
 
 \paragraph{RQ2: Does the checker reject wrong certificates?}
 55 of 55 seeded wrong certificates fail, on six models. A liveness-failing variant of \texttt{write\_through\_cache} (its strong helper made weak) is refused by \spock{}, which writes no certificate; its sibling's certificate checked against the weakened IR fails.
@@ -418,7 +419,7 @@ Table~\ref{tab:tv}: 188 models agree on 67,645 steps, with no disagreement found
 \textbf{Question} & \textbf{Measure} & \textbf{Result} \\
 \midrule
 RQ1 certificates pass & corpus refinements passing & 17 (9 refused with reasons) \\
-RQ1 scale & largest passing model & 29,279 states; \ph{target 9.7M} \\
+RQ1 scale & largest passing model & 3,786,132 states (redb); \ph{9.7M} \\
 RQ2 checker teeth & seeded wrong certificates & 55/55 rejected; \ph{TBD} \\
 RQ3 second checker & TLC refinements certified & 9 pass; 51/51 wrong rejected \\
 RQ4 engine vs.\ Lean & steps agreeing & 67,645 / 67,645 \\
