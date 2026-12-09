@@ -162,6 +162,15 @@ theorem Emitted.carrier_reach (E : Emitted L c fuel labels t₀) {s : Val}
     obtain ⟨t, ht⟩ := ih
     exact (ofIR_step_of_ir E.prog E.pair labels (E.labels _ hl) ht hst).2
 
+/-- A world related to the world of a reachable state: the same data state, and a handler state
+related to the state's carrier. -/
+theorem Emitted.world_reach (E : Emitted L c fuel labels t₀) {τ₁ : Type} {R : τ₁ → Val → Prop}
+    {s : Val} (hr : IRReach c fuel labels s) {w : Val × τ₁}
+    (hW : Prog.World R w (split L.cf s)) :
+    w.1 = plug L.cf s P ∧ ∃ t, carrier L.cf s = some t ∧ R w.2 t := by
+  obtain ⟨t, ht⟩ := E.carrier_reach hr
+  exact ⟨hW.1, t, ht, by simpa [split, ht] using hW.2⟩
+
 theorem IRBehavior.reach {e : Nat → Val} (he : IRBehavior c fuel labels e) (k : Nat) :
     IRReach c fuel labels (e k) := by
   induction k with
@@ -250,5 +259,28 @@ theorem ofIR_errFree (E : Emitted L c fuel labels t₀) (S : Safe c fuel labels)
   intro a ha herr
   obtain ⟨l, hl, rfl⟩ := List.mem_map.1 ha
   exact S s hr l hl (ir_errs_of_ofIR E.prog E.pair ht herr)
+
+/-! ## The shape the certificates use -/
+
+/-- **`IRBehavior` for the single action `next` is `Init ∧ □[Next]` with steps that change the
+state.** The right side is, with `fuel := maxDepth`, the body of `formal/Cert`'s
+`World.RunBehavior` (`World.RunInit`, `World.RunNext`) for a world whose context is `c`:
+`Discipline` does not import `Cert`, so the identification is by reading the two definitions,
+not a theorem. A step that leaves the state is a stutter. -/
+theorem irBehavior_next_iff (e : Nat → Val) :
+    IRBehavior c fuel [(c.prog.model.next, [])] e ↔
+      (actionProg c fuel c.prog.model.init []).Run default (.ok () (e 0)) ∧
+        ∀ t, (e (t + 1) ≠ e t ∧
+            (actionProg c fuel c.prog.model.next [e t]).Run default (.ok () (e (t + 1)))) ∨
+          e t = e (t + 1) := by
+  refine and_congr Iff.rfl (forall_congr' fun t => ?_)
+  constructor
+  · rintro (⟨l, hl, hst⟩ | heq)
+    · cases List.mem_singleton.1 hl
+      exact (Classical.em (e (t + 1) = e t)).elim (fun h => Or.inr h.symm) fun h => Or.inl ⟨h, hst⟩
+    · exact Or.inr heq.symm
+  · rintro (⟨-, hst⟩ | heq)
+    · exact Or.inl ⟨_, List.mem_singleton.2 rfl, hst⟩
+    · exact Or.inr heq.symm
 
 end Discipline

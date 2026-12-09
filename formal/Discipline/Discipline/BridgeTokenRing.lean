@@ -1,40 +1,40 @@
-import Discipline.BridgeConservative
+import Discipline.BridgeMutants
 import Discipline.BridgeCheck
-import Discipline.BridgeDriver
 import Discipline.BridgeSubst
 import Discipline.TokenRingSlot
 
 /-!
 # The bridge, on the token ring
 
-The hypotheses of `Discipline.BridgeStep`, `BridgeDriver` and `BridgeSubst`, decided on the IR
-the emitter prints for the token ring (`Discipline.TokenRing`, the snapshot of
-`examples/token-ring-bag`), and the corollaries at that instance. Every check is by kernel
-evaluation of the Boolean checkers of `Discipline.BridgeCheck`.
+The hypotheses of `Discipline.BridgeStep`, decided on the IR the emitter prints for the token
+ring (`Discipline.TokenRing`, the snapshot of `examples/token-ring-bag`), with the behaviours and
+the mutants of `handle` at that instance. Every check is by kernel evaluation of the Boolean
+checkers of `Discipline.BridgeCheck`, at the engine's depth bound (`fuel = maxDepth`). The
+driver theorems on the ring are in `Discipline.BridgeTokenRingSlot`.
 
-The model is the IR's, with the labels `pass(0)`, `pass(1)`, `pass(2)` and `deliver`
-(`ringLabels`). The driver is the one-slot network of `Discipline.TokenRingSlot`, which is not
-the model's handler: it refuses a second send, where the model's `Bag` accepts it
-(`slot_refuses`).
+Two label sets. `nextLabels` is the single action `next`, the model as the engine and the
+certificates read it: prefer the statements over it. `ringLabels` is `pass(0)`, `pass(1)`,
+`pass(2)` and `deliver`, the actions a harness logs; the argument domain of `pass` is listed
+by hand, and nothing here proves that these labels' steps are the steps of `next`.
 
-* `ring_emitted`, `ring_safe`: the two hypotheses on the IR model.
-* `ring_behaviours`: the behaviours of the model with effects are the IR's.
+* `ring_emitted`, `ring_safe`; `next_emitted`, `next_safe`: the two hypotheses.
+* `ring_behaviours`, `next_behaviours`: the behaviours of the model with effects are the IR's.
+  `next_behaviours_cert`: the same in the shape of `formal/Cert`'s `World.RunBehavior`.
 * `ring_behaviour`: there is one, and it takes two steps that change the state.
-* `next_behaviours`: the same for the single action `next`.
-* `slot_behaviour_subst`, `slot_step`: each behaviour of the workload over the one-slot network
-  is a behaviour of the IR model; the network has a step.
-* `slot_attempts_path`, `slot_attempts_answered`, `slot_commit`: the driver theorems.
-* `handle2_refuted`: the mutant binding `handle2` is not conservative on `deliver`.
+* `next_fair_subst_self`: `ir_fair_subst` with the IR's own handler as the driver, where
+  `Reflects` holds (`reflects_self`); `next_fair_behaviour`: a fair behaviour that steps at
+  every index exists. No instance has `Reflects` for a driver other than the IR's handler.
+* `handle2_refuted`, `handleSpurious_refuted`: the two clauses of `IRConservative` each refute
+  a wrong binding on `deliver`. `ring_unrefuted`: the three they do not.
 -/
 
 namespace Discipline.TokenRingBag
 
 open SpockIR Discipline Composed
-open Composed.Prog (inWorld handle Steps AttStep Recover Attempt linesOf logOf acheck Closer
-  aGap World PrefixL RunL Matcher FSim fsim_atomic)
-open Composed.Source (trans worldH SEval)
-open Composed.Examples.ConservativeMutants (handle2)
-open TypedTLA (Behavior)
+open Composed.Prog (inWorld handle)
+open Composed.Source (trans worldH)
+open Composed.Examples.ConservativeMutants (handle2 handleJunk handleShape)
+open TypedTLA (Behavior WeakFair StrongFair)
 
 /-! ## The hypotheses on the IR model -/
 
@@ -104,6 +104,12 @@ theorem next_emitted_check : emittedB L c fuel nextLabels t₀ = true := by deci
 theorem next_invariant_check : invariantB c fuel nextLabels (upTo c fuel K) = true := by
   decide +kernel
 
+/-- `next` is a label the bridge covers. -/
+theorem next_emitted : Emitted L c fuel nextLabels t₀ := emitted_of_check rfl next_emitted_check
+
+/-- `next` has no failing run from a state the model reaches. -/
+theorem next_safe : Safe c fuel nextLabels := safe_of_check next_invariant_check
+
 /-- **The same equation for `next`**: the translator accepts the whole `next` action, and the
 behaviours of its model with effects are the IR's `Init ∧ □[Next]`. -/
 theorem next_behaviours (b : Behavior (Val × Val)) :
@@ -111,97 +117,90 @@ theorem next_behaviours (b : Behavior (Val × Val)) :
       ∃ e, IRBehavior c fuel nextLabels e ∧ b = fun k => split L.cf (e k) :=
   ofIR_behaviour_checked rfl next_emitted_check next_invariant_check b
 
-/-! ## The one-slot network -/
+/-- **The behaviours of `next` in the shape the certificates use** (`irBehavior_next_iff`), at
+the engine's depth bound `maxDepth`: `Init ∧ □[Next]` over runs of `actionProg`, a step
+changing the state. -/
+theorem next_behaviours_cert (b : Behavior (Val × Val)) :
+    (irSpec L c maxDepth nextLabels t₀).IsBehavior b ↔
+      ∃ e : Nat → Val, ((actionProg c maxDepth c.prog.model.init []).Run default (.ok () (e 0)) ∧
+          ∀ t, (e (t + 1) ≠ e t ∧
+              (actionProg c maxDepth c.prog.model.next [e t]).Run default (.ok () (e (t + 1)))) ∨
+            e t = e (t + 1)) ∧ b = fun k => split L.cf (e k) :=
+  (next_behaviours b).trans (exists_congr fun e => and_congr_left fun _ => irBehavior_next_iff e)
 
-/-- **Substitution**: every behaviour of the ring's workload over the one-slot network, from
-the empty slot, is index by index a behaviour of the IR model, with the same data state and a
-carrier that encodes the slot. -/
-theorem slot_behaviour_subst {b₁ : Behavior (Val × Option Nat)}
-    (hb : ((EModel.ofIR L c fuel ringLabels).toSpec slot (· = none)).IsBehavior b₁) :
-    ∃ e, IRBehavior c fuel ringLabels e ∧
-      ∀ k, (b₁ k).1 = plug L.cf (e k) P ∧ carrier L.cf (e k) = some (encS (b₁ k).2) := by
-  obtain ⟨e, he, hk⟩ := ir_behaviour_subst ring_emitted ring_safe slot_hsim
-    (I₁ := (· = none)) (fun _ h => h ▸ t₀_slot) hb
-  exact ⟨e, he, fun k => let ⟨h₁, t, ht, hR⟩ := hk k; ⟨h₁, hR ▸ ht⟩⟩
+/-! ## Fairness -/
 
-theorem pass_label : labelB L (pass, [.int 0]) = true := by decide +kernel
+/-- **Fairness, with `Reflects` met**: `ir_fair_subst` at `next`, with the IR's own handler as
+the driver and `Eq` as the relation. Every fair behaviour of the model with effects is matched
+by a behaviour of the IR model with the same fairness on `next`'s own steps. -/
+theorem next_fair_subst_self {V : Type} {v : Val × Val → V} {wf sf : Label → Prop}
+    (hl : ∀ l, wf l ∨ sf l → l ∈ nextLabels) {b₁ : Behavior (Val × Val)}
+    (hb : (EModel.ofIR L c fuel nextLabels).Fair (hd (L.den c fuel)) (· = t₀) v wf sf b₁) :
+    ∃ e, IRBehavior c fuel nextLabels e ∧
+      (∀ l, wf l → WeakFair (Lentil.angle (fun s => v (split L.cf s)) (IRStep c fuel l)) e) ∧
+      (∀ l, sf l → StrongFair (Lentil.angle (fun s => v (split L.cf s)) (IRStep c fuel l)) e) ∧
+      ∀ k, (b₁ k).1 = plug L.cf (e k) P ∧ ∃ t, carrier L.cf (e k) = some t ∧ (b₁ k).2 = t :=
+  ir_fair_subst next_emitted next_safe (R := Eq)
+    (fun _ _ _ _ _ s₁' hR ho => ⟨s₁', hR ▸ ho, rfl⟩) (fun _ h => h) hl
+    (fun _ _ hW => congrArg v (Prod.ext hW.1 hW.2)) (fun l _ => reflects_self v l) hb
+    (Inv := fun _ => True) fun _ => trivial
 
-/-- **The network takes a step**: `pass(0)` over the one-slot network, from the initial data
-state and the empty slot, has a step to the data state of `s₁`. The substitution is not about
-a model that cannot move. -/
-theorem slot_step : ∃ x', (EModel.ofIR L c fuel ringLabels).step slot (pass, [.int 0])
-    (plug L.cf s₀ P, none) (plug L.cf s₁ P, x') := by
-  obtain ⟨log, d, x', hrun, hs₁, -, -⟩ := slot_pass_good_run
-  refine ⟨x', (step_seval slot encS _ _ _ _).2 ⟨T, translate_ok, pass_label, log, d, x', ?_, ?_⟩⟩
-  · rw [frame0_plug]
-    exact hrun
-  · rw [hs₁, plug_plug]
+/-- The first successor of `next`. -/
+def after (s : Val) : Val := (succs c fuel L.prog.model.next [s]).headD s
 
-/-- A failed operation of the one-slot network leaves the slot as it was. -/
-theorem slot_fsim (keep : Err → Bool) : FSim keep (fun s t => t = encS s) Eq slot :=
-  fsim_atomic (fun β cmd s₁ s₂ e s₁' hR hr => by
-    have ho := Act.run_det.1 hr
-    cases cmd with
-    | call n k args =>
-      cases k with
-      | none =>
-        simp only [tableOut] at ho
-        split at ho <;> cases ho
-        exact hR
-      | some _ => cases ho; exact hR
-    | fill _ => cases ho; exact hR) keep
+/-- The run that takes the first successor of `next` at every step. -/
+def run : Nat → Val
+  | 0 => s₀
+  | k + 1 => after (run k)
 
-section Attempts
+theorem moves_check : ((upTo c fuel K).all fun s =>
+    match succs c fuel L.prog.model.next [s] with
+    | y :: _ => !valEq y s
+    | [] => false) = true := by decide +kernel
 
-variable {W : Type} [DecidableEq W] {Ob : Type} [DecidableEq Ob] {A : Type} [DecidableEq A]
-  (keep : Err → Bool) (M : Matcher OpE W) (N : Prog.OpName OpE A) (view : Val → Ob)
-  {atts : List (Attempt Label W Ob A)}
+/-- From a state the model reaches, `after` is a step of the IR's `next` that changes the
+state. -/
+theorem after_step {s : Val} (hr : IRReach c fuel nextLabels s) :
+    IRStep c fuel (L.prog.model.next, []) s (after s) ∧ after s ≠ s := by
+  have hm := List.all_eq_true.1 moves_check _ (reach_of_check next_invariant_check hr)
+  have ha : after s = (succs c fuel L.prog.model.next [s]).headD s := rfl
+  split at hm
+  · next y ys heq =>
+    rw [heq] at ha
+    have hy : after s = y := ha
+    rw [hy]
+    exact ⟨run_of_mem_succs (by rw [heq]; exact List.mem_cons_self),
+      ne_of_valEq (by simpa using hm)⟩
+  · cases hm
 
-/-- **The driver theorem on the ring.** A harness that runs the ring's actions over the
-one-slot network, goes on after failed attempts and puts the workload's state back: the lines
-of every execution from the initial state that ends in a state are a path of the IR model
-from `s₀`, and the network's slot encodes the carrier of the path's end. -/
-theorem slot_attempts_path {w' : Val × Option Nat}
-    (hs : Steps (AttStep (Recover.world keep) (worldH Val slot) M N (irActs L c fuel (Option Nat))
-      (fun w => view w.1)) (.live (plug L.cf s₀ P, none)) atts (.live w'))
-    (hlab : ∀ ln ∈ linesOf atts, ln.lab ∈ ringLabels) :
-    ∃ s', Steps (IRLine L c fuel view) s₀ (linesOf atts) s' ∧
-      carrier L.cf s' = some (encS w'.2) ∧ w'.1 = plug L.cf s' P := by
-  obtain ⟨s', t', hp, hc, hd, hR⟩ := ir_attempts_path slot_hsim (slot_fsim keep) M N view
-    ring_emitted ring_safe (.init ring_init) carrier_s₀ t₀_slot hs hlab
-  exact ⟨s', hp, hR ▸ hc, hd⟩
+/-- Every step of `run` is a step of the IR's `next` that changes the state. -/
+theorem run_step (k : Nat) : IRReach c fuel nextLabels (run k) ∧
+    IRStep c fuel (L.prog.model.next, []) (run k) (run (k + 1)) ∧ run (k + 1) ≠ run k := by
+  have hr : IRReach c fuel nextLabels (run k) := by
+    induction k with
+    | zero => exact .init ring_init
+    | succ k ih => exact .step ih List.mem_cons_self (after_step ih).1
+  exact ⟨hr, after_step hr⟩
 
-/-- **The validator answers on every log of the one-slot network and does not reject it.** -/
-theorem slot_attempts_answered {o₁ : Prog.AState (Val × Option Nat)}
-    (hs : Steps (AttStep (Recover.world keep) (worldH Val slot) M N (irActs L c fuel (Option Nat))
-      (fun w => view w.1)) (.live (plug L.cf s₀ P, none)) atts o₁) (n : Nat) :
-    ∃ res, acheck Closer.id n (irH L c fuel) M N (irActs L c fuel Val) (fun v => view v.1)
-        [split L.cf s₀] (logOf atts) = some res ∧ res.isRejected = false :=
-  let ⟨res, h, hr, _⟩ := ir_attempts_answered slot_hsim (slot_fsim keep) M N view
-    (show World (fun s t => t = encS s) (plug L.cf s₀ P, none) (split L.cf s₀) from
-      ⟨rfl, by simpa [split, carrier_s₀] using t₀_slot⟩) hs n
-  ⟨res, h, hr⟩
-
-end Attempts
-
-/-- **Commit on the ring**: `pass(0)` over the one-slot network from the initial state. From
-every prefix the run goes on to an end, and a good end is a successor of the IR's `pass(0)`
-whose carrier encodes the slot. -/
-theorem slot_commit {tr : List (Event OpE)} {w₁ : Val × Option Nat}
-    {y₁ : Prog OpE (Val × Option Nat) Err Unit}
-    (hpre : PrefixL (worldH Val slot) (irActs L c fuel (Option Nat) (pass, [.int 0]))
-      (plug L.cf s₀ P, none) tr w₁ y₁) :
-    ∃ tr' o₁, RunL (worldH Val slot) y₁ w₁ tr' o₁ ∧
-      RunL (worldH Val slot) (irActs L c fuel (Option Nat) (pass, [.int 0]))
-        (plug L.cf s₀ P, none) (tr ++ tr') o₁ ∧
-      ∀ w₁', o₁ = .ok () w₁' → ∃ s', IRStep c fuel (pass, [.int 0]) s₀ s' ∧
-        carrier L.cf s' = some (encS w₁'.2) ∧ w₁'.1 = plug L.cf s' P := by
-  obtain ⟨tr', o₁, hy, hx, hgood⟩ := ir_driver_commit (l := (pass, [.int 0])) rfl
-    ring_emitted.pair carrier_s₀
-    (ring_safe s₀ (.init ring_init) _ List.mem_cons_self) slot_hsim (total_table _) (noLoop_table _)
-    t₀_slot hpre
-  exact ⟨tr', o₁, hy, hx, fun w₁' ho =>
-    let ⟨s', t', hst, hc, hd, hR⟩ := hgood w₁' ho; ⟨s', hst, hR ▸ hc, hd⟩⟩
+/-- **A fair behaviour exists**: the hypothesis of `next_fair_subst_self` is met by a behaviour
+of the model with effects that is weakly fair for `next` on the whole world and takes a step
+that changes the state at every index. -/
+theorem next_fair_behaviour : ∃ b : Behavior (Val × Val),
+    (EModel.ofIR L c fuel nextLabels).Fair (hd (L.den c fuel)) (· = t₀) id (· ∈ nextLabels)
+      (fun _ => False) b ∧ ∀ k, b (k + 1) ≠ b k := by
+  have he : IRBehavior c fuel nextLabels run :=
+    ⟨ring_init, fun k => Or.inl ⟨_, List.mem_cons_self, (run_step k).2.1⟩⟩
+  have hne : ∀ k, split L.cf (run (k + 1)) ≠ split L.cf (run k) := fun k h => by
+    obtain ⟨t, ht⟩ := next_emitted.carrier_reach (run_step k).1
+    obtain ⟨t', ht'⟩ := next_emitted.carrier_reach (run_step (k + 1)).1
+    exact (run_step k).2.2 (split_inj ht' ht h)
+  refine ⟨fun k => split L.cf (run k), ⟨(next_behaviours _).2 ⟨run, he, rfl⟩, fun l hl => ?_,
+    fun _ h => h.elim⟩, hne⟩
+  cases List.mem_singleton.1 hl
+  refine Or.inr fun k => ⟨k, Nat.le_refl _, ⟨?_, hne k⟩, hne k⟩
+  obtain ⟨t, ht⟩ := next_emitted.carrier_reach (run_step k).1
+  exact (ofIR_step_of_ir rfl next_emitted.pair nextLabels (next_emitted.labels _ List.mem_cons_self)
+    ht (run_step k).2.1).1
 
 /-! ## The mutant -/
 
@@ -209,6 +208,10 @@ theorem slot_commit {tr : List (Event OpE)} {w₁ : Val × Option Nat}
 def deliverLabel : Label := (deliver, [])
 
 theorem deliver_label : labelB L deliverLabel = true := by decide +kernel
+
+/-- The IR's `deliver` has no failing run from `s₁`. -/
+theorem deliver_safe : ¬ IRErrs c fuel deliverLabel s₁ :=
+  fun ⟨e, s', he⟩ => hIR_of_runAction deliver_runs e s' he
 
 /-- `deliver` from `s₁`, bound by the mutant `handle2`, which answers an operation with the
 handler's result but keeps the state of a second run of it. -/
@@ -234,12 +237,30 @@ the same message leaves it as it was. -/
 theorem handle2_refuted :
     ¬ IRConservative L c fuel (handle2 (worldH Unit (hd (L.den c fuel)))) := by
   intro h
-  obtain ⟨d, t', hr, -⟩ := (h deliverLabel Td s₁ t₁ translateD_ok deliver_label carrier_s₁
-    (fun ⟨e, s', he⟩ => hIR_of_runAction deliver_runs e s' he) s₂).1 ring_deliver
+  obtain ⟨d, t', hr, -⟩ := ((h deliverLabel Td s₁ t₁ translateD_ok deliver_label
+    carrier_s₁).1 deliver_safe s₂).1 ring_deliver
   have hall := mutant_no_good
   simp only [onlyErrs, List.all_eq_true] at hall
   have hnone : none ∉ Act.eval 0 mutant ((), t₁) := fun hm => by simpa using hall _ hm
   have hm := (Act.eval_exact hnone _).2 hr
   simpa using hall _ hm
+
+/-- **`handleSpurious` is refuted on an action the emitter prints**, by the failures clause:
+it has a failing run of `deliver` from `s₁`, where the IR's `deliver` has none. The outcomes
+clause alone does not refute it (`handleSpurious_outcomes`). -/
+theorem handleSpurious_refuted (e₀ : Err) :
+    ¬ IRConservative L c fuel (handleSpurious e₀ (worldH Unit (hd (L.den c fuel)))) :=
+  handleSpurious_refuted_at e₀ translateD_ok deliver_label carrier_s₁ deliver_safe
+
+/-- **The mutants the statement does not refute, on the ring**: `handleA2` (a workload step
+run twice), `handleJunk` (the handler's state overwritten on failure) and `handleShape` (wrong
+on a loop) all meet `IRConservative` on the token ring, as on every IR model. The reasons are
+in `Discipline.BridgeConservative`. -/
+theorem ring_unrefuted (g : Unit × Val → Unit × Val) :
+    IRConservative L c fuel (handleA2 (worldH Unit (hd (L.den c fuel)))) ∧
+      IRConservative L c fuel (handleJunk g (worldH Unit (hd (L.den c fuel)))) ∧
+      IRConservative L c fuel (handleShape (worldH Unit (hd (L.den c fuel)))) :=
+  ⟨handleA2_irConservative rfl ring_emitted.pair, handleJunk_irConservative rfl ring_emitted.pair g,
+    handleShape_irConservative rfl ring_emitted.pair⟩
 
 end Discipline.TokenRingBag

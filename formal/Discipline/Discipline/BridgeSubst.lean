@@ -13,10 +13,15 @@ behaviours and successors (`IRBehavior`, `IRStep`), through `Discipline.BridgeSt
   same data state and a related handle.
 * `ir_obs_subst`: so every property of the sequence of data states that holds of all the IR
   model's behaviours holds of the driver's.
+* `ir_errFree_subst` (`EModel.errFree_subst`): a driver that also fails only where the IR's
+  handler can (`Prog.ESimW`) has no failing action on any of its behaviours.
+* `ofIR_fair`: a fair behaviour of the model with effects is the world of a behaviour of the
+  IR model with the same fairness, read on the IR action's own steps (`IRStep`).
 * `ir_fair_subst`: with fairness. A fair behaviour under the driver is matched by a behaviour
   of the IR model that is weakly (strongly) fair for the same labels, fairness read on the IR
   action's own steps (`IRStep`). The side conditions are those of `fair_subst`; `Reflects` is
-  an obligation on the driver, not on the IR model.
+  an obligation on the driver, not on the IR model; `reflects_self` discharges it for the IR's
+  own handler.
 * `ir_soundness`: a postcondition proved of an action against a contract `sp` that the IR's
   handler refines holds of every successor of the IR action.
 
@@ -46,10 +51,7 @@ theorem ir_behaviour_subst (E : Emitted L c fuel labels t₀) (S : Safe c fuel l
   obtain ⟨b₂, hb₂, hW⟩ := EModel.behaviour_subst (I₂ := (· = t₀)) _ hh
     (fun t₁ h => ⟨t₀, rfl, hI t₁ h⟩) hb
   obtain ⟨e, he, rfl⟩ := ir_of_ofIR_behaviour E S hb₂
-  refine ⟨e, he, fun k => ?_⟩
-  obtain ⟨t, ht⟩ := E.carrier_reach (he.reach k)
-  have hk : World R (b₁ k) (split L.cf (e k)) := hW k
-  exact ⟨hk.1, t, ht, by simpa [split, ht] using hk.2⟩
+  exact ⟨e, he, fun k => E.world_reach (he.reach k) (hW k)⟩
 
 /-- **Properties of the data states transfer** from the IR model to a simulating driver. -/
 theorem ir_obs_subst (E : Emitted L c fuel labels t₀) (S : Safe c fuel labels)
@@ -62,6 +64,20 @@ theorem ir_obs_subst (E : Emitted L c fuel labels t₀) (S : Safe c fuel labels)
   have : (fun k => (b₁ k).1) = fun k => plug L.cf (e k) P := funext fun k => (hk k).1
   rw [this]
   exact hP e he
+
+/-- **Freedom from errors transfers to a driver whose failures simulate too**
+(`EModel.errFree_subst`): the IR model has no failing run at a state it reaches (`Safe`), so
+the workload over a handler that simulates the IR's on good outcomes (`HSim`) and fails only
+where the IR's can (`Prog.ESimW`) has no failing action at any state of any behaviour. -/
+theorem ir_errFree_subst (E : Emitted L c fuel labels t₀) (S : Safe c fuel labels)
+    (hh : HSim R h₁ (hd (L.den c fuel))) (hE : Prog.ESimW R h₁ (hd (L.den c fuel)))
+    {I₁ : τ₁ → Prop} (hI : ∀ t₁, I₁ t₁ → R t₁ t₀) {b₁ : Behavior (Val × τ₁)}
+    (hb : ((EModel.ofIR L c fuel labels).toSpec h₁ I₁).IsBehavior b₁) (k : Nat) :
+    ((EModel.ofIR L c fuel labels).toSpec h₁ I₁).ErrFree (b₁ k) :=
+  EModel.errFree_subst (I₂ := (· = t₀)) _ hh hE (fun t₁ h => ⟨t₀, rfl, hI t₁ h⟩)
+    (fun b₂ hb₂ k => by
+      obtain ⟨e, he, rfl⟩ := ir_of_ofIR_behaviour E S hb₂
+      exact ofIR_errFree E S (he.reach k)) hb k
 
 /-! ## Fairness -/
 
@@ -124,6 +140,21 @@ theorem fair_of_ofIR {V : Type} (E : Emitted L c fuel labels t₀) (S : Safe c f
     · exact Or.inl ⟨k, fun m hm hx' => h m hm (hen m hx')⟩
     · exact Or.inr fun k => let ⟨m, hm, hx⟩ := h k; ⟨m, hm, hst m hx⟩
 
+/-- **Fairness of the model with effects is fairness of the IR's actions.** A behaviour of the
+bound model that is weakly fair for the labels in `wf` and strongly fair for those in `sf` is
+the world of a behaviour of the IR model with the same fairness, read on `IRStep`. -/
+theorem ofIR_fair {V : Type} (E : Emitted L c fuel labels t₀) (S : Safe c fuel labels)
+    {v : Val × Val → V} {wf sf : Label → Prop} (hl : ∀ l, wf l ∨ sf l → l ∈ labels)
+    {b : Behavior (Val × Val)}
+    (hb : (EModel.ofIR L c fuel labels).Fair (hd (L.den c fuel)) (· = t₀) v wf sf b) :
+    ∃ e, IRBehavior c fuel labels e ∧ b = (fun k => split L.cf (e k)) ∧
+      (∀ l, wf l → WeakFair (Lentil.angle (fun s => v (split L.cf s)) (IRStep c fuel l)) e) ∧
+      ∀ l, sf l → StrongFair (Lentil.angle (fun s => v (split L.cf s)) (IRStep c fuel l)) e := by
+  obtain ⟨hb₁, hwf, hsf⟩ := hb
+  obtain ⟨e, he, rfl⟩ := ir_of_ofIR_behaviour E S hb₁
+  exact ⟨e, he, rfl, fun l h => (fair_of_ofIR E S v (hl l (Or.inl h)) he).1 (hwf l h),
+    fun l h => (fair_of_ofIR E S v (hl l (Or.inr h)) he).2 (hsf l h)⟩
+
 /-- **Handler substitution with fairness, for an IR model.** A fair behaviour under a driver
 that simulates the IR's handler is matched, index by index, by a behaviour of the IR model that
 is weakly fair for the labels in `wf` and strongly fair for those in `sf`, the fairness read on
@@ -140,14 +171,19 @@ theorem ir_fair_subst {V : Type} (E : Emitted L c fuel labels t₀) (S : Safe c 
       (∀ l, wf l → WeakFair (Lentil.angle (fun s => v₂ (split L.cf s)) (IRStep c fuel l)) e) ∧
       (∀ l, sf l → StrongFair (Lentil.angle (fun s => v₂ (split L.cf s)) (IRStep c fuel l)) e) ∧
       ∀ k, (b₁ k).1 = plug L.cf (e k) P ∧ ∃ t, carrier L.cf (e k) = some t ∧ R (b₁ k).2 t := by
-  obtain ⟨b₂, ⟨hb₂, hwf, hsf⟩, hW⟩ := EModel.fair_subst (I₂ := (· = t₀)) _ hh hl
+  obtain ⟨b₂, hfair, hW⟩ := EModel.fair_subst (I₂ := (· = t₀)) _ hh hl
     (fun t₁ h => ⟨t₀, rfl, hI t₁ h⟩) hv hr hb hinv
-  obtain ⟨e, he, rfl⟩ := ir_of_ofIR_behaviour E S hb₂
-  refine ⟨e, he, fun l h => (fair_of_ofIR E S v₂ (hl l (Or.inl h)) he).1 (hwf l h),
-    fun l h => (fair_of_ofIR E S v₂ (hl l (Or.inr h)) he).2 (hsf l h), fun k => ?_⟩
-  obtain ⟨t, ht⟩ := E.carrier_reach (he.reach k)
-  have hk : World R (b₁ k) (split L.cf (e k)) := hW k
-  exact ⟨hk.1, t, ht, by simpa [split, ht] using hk.2⟩
+  obtain ⟨e, he, rfl, hwf, hsf⟩ := ofIR_fair E S hl hfair
+  exact ⟨e, he, hwf, hsf, fun k => E.world_reach (he.reach k) (hW k)⟩
+
+/-- A model bound to its own handler reflects enabledness through `Eq`: the hypothesis
+`Reflects` of `ir_fair_subst` holds when the driver is the IR's handler. -/
+theorem reflects_self {V : Type} (v : Val × Val → V) (l : Label) :
+    (EModel.ofIR L c fuel labels).Reflects Eq (hd (L.den c fuel)) (hd (L.den c fuel)) v v
+      (fun _ => True) l := by
+  intro w₁ w₂ _ hW h
+  cases (Prod.ext hW.1 hW.2 : w₁ = w₂)
+  exact h
 
 /-! ## Contracts -/
 

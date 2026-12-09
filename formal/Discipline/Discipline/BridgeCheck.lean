@@ -15,6 +15,7 @@ file decides them with functions the kernel can run:
   confirms. It lists the initial states among `states`, and from each of `states` it lists the
   successors of every label without error and among `states`. `reach_of_check`: every state
   the IR reaches is one of `states`; `safe_of_check`: no label has a failing run there.
+* `valEq_refl`, `ne_of_valEq`: `valEq` is exact, so a check can show two states different.
 * `ofIR_behaviour_checked`: `ofIR_behaviour_iff` from the two checks.
 
 `states` is any list; `Discipline.upTo` computes one for a model with finitely many states.
@@ -62,6 +63,29 @@ theorem emitted_of_check (hc : c.prog = L.prog) (h : emittedB L c fuel labels t�
     Emitted L c fuel labels t₀ := by
   simp only [emittedB, Bool.and_eq_true, List.all_eq_true] at h
   exact ⟨hc, opsPair_of_check hc h.1.1, h.1.2, fun _ hs => inits_of_check h.2 hs⟩
+
+/-! ## Distinct values -/
+
+mutual
+theorem valEq_refl : ∀ a : Val, valEq a a = true
+  | .bool _ | .int _ => by simp [valEq]
+  | .atom _ _ => by simp [valEq]
+  | .struct _ xs | .tuple xs | .set xs | .seq xs => by simp [valEq, valEqL_refl xs]
+  | .ctor _ _ xs => by simp [valEq, valEqL_refl xs]
+  | .map xs => by simp [valEq, valEqP_refl xs]
+
+theorem valEqL_refl : ∀ as : List Val, valEqL as as = true
+  | [] => rfl
+  | a :: as => by simp [valEqL, valEq_refl a, valEqL_refl as]
+
+theorem valEqP_refl : ∀ as : List (Val × Val), valEqP as as = true
+  | [] => rfl
+  | (a, x) :: as => by simp [valEqP, valEq_refl a, valEq_refl x, valEqP_refl as]
+end
+
+/-- Values the check tells apart are different. -/
+theorem ne_of_valEq {a b : Val} (h : valEq a b = false) : a ≠ b :=
+  fun he => Bool.false_ne_true (h.symm.trans (he ▸ valEq_refl a))
 
 /-! ## `Safe` -/
 

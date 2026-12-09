@@ -32,6 +32,10 @@ theorems over attempts its failed operations leave it related (`FSim`).
   on every log and rejects none. No hypothesis on the model: every IR model is searchable
   (`searchable_ofIR`).
 
+The last two do not name a run of the IR: they are about the model the translator builds, for
+any `c`. `Discipline.BridgeValidator` reads the validator's answers on the IR
+(`ir_acheck_sound`, `ir_never_rejected_path`).
+
 `IRLine` drops a line's operations: the IR denotation has no log, since the operations are
 already lowered to `bind`s. The operations are compared on the term (`Source.SEval`'s log,
 `step_seval`).
@@ -147,8 +151,8 @@ theorem ir_attempts_path (E : Emitted L c fuel labels t₀) (S : Safe c fuel lab
     (show World R (plug L.cf s₀ P, t₁) (split L.cf s₀) from
       ⟨rfl, by simpa [split, hcar] using hR⟩)
   obtain ⟨s', hpath, rfl, hr'⟩ := ir_lines E S M view (hsteps_eq.1 hst) s₀ hr₀ rfl hlab
-  obtain ⟨t', ht'⟩ := E.carrier_reach hr'
-  exact ⟨s', t', hpath, ht', hW.1, by simpa [split, ht'] using hW.2⟩
+  obtain ⟨hd', t', ht', hR'⟩ := E.world_reach hr' hW
+  exact ⟨s', t', hpath, ht', hd', hR'⟩
 
 /-- **The validator answers on the log of every execution and does not reject it**, for the
 model of an IR model, with any fuel; its answer allows an end that stands where the driver
