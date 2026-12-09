@@ -31,7 +31,7 @@ def main (args : List String) : IO UInt32 := do
       IO.println (Lean.Json.mkObj [("rejected", e)]).compress
       return 2
   | ["count", ast, model] =>
-    match elabModel (← load ast) model >>= counts with
+    match elabModel (← load ast) model >>= Pipeline.counts with
     | .ok (d, g) => IO.println s!"{d} distinct, {g} generated"; return 0
     | .error e => IO.eprintln e; return 1
   | ["lean", ast, name, source] =>

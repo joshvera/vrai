@@ -1,4 +1,0 @@
-specs/token_ring.spock:15 >= -> >
-specs/token_ring.spock:19 >= -> >
-specs/token_ring.spock:23 <= -> <
-specs/token_ring.spock:23 + 1 -> + 2
