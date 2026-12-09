@@ -1,9 +1,9 @@
 # F0019: A semantics for the `.spock` surface language
 
-Design note, rev 3. Dec 9, 2026. Pins: spock trunk `test-generation` 4ebea0c (corpus, census,
+Design note, rev 4. Dec 9, 2026. Pins: spock trunk `test-generation` 4ebea0c (corpus, census,
 code references unless stated), spock-composed-semantics main efdf93b, F0018 M3 branch
-`claude/project-thread-yjr7wr-m3` cb3f743. Status: proposal; nothing is built. Revs 1–2 and their
-reviews (3/5, 4/5) are in `research/surface-semantics/`.
+`claude/project-thread-yjr7wr-m3` cb3f743. Status: proposal; nothing is built. Revs 1–3 and their
+reviews (3/5, 4/5, 4/5) are in `research/surface-semantics/`.
 
 ## Problem
 
@@ -26,8 +26,8 @@ implicit: a lowering bug is not a disagreement with anything; it becomes the lan
 The claim this work supports: Spock's verdicts can be relied on up to the documented semantics of
 its front-end and back-end languages. F0018 and the SpockIR mirror give the back end a Lean
 semantics and a proved checker; this note gives the front end one, so "documented" points at a
-definition, and every model's lowering, its refinement and fairness declarations included, is
-checked against it per model.
+definition that `lower.rs` is checked against. What exactly may be relied on after each phase, link
+by link, is the table in "What may be relied on"; the rest of the note supports that table.
 
 Define the meaning of a `.spock` model in Lean as `check` (typing) and `elab` (elaboration into
 Typed TLA extended with the constructs the corpus needs, "TT+"), with TT+'s evaluator as the
@@ -69,9 +69,9 @@ in `check`.
 
 ### Typing: the algorithm is the definition
 
-`check` is a deterministic checker written from RFD0001 and `lower.rs`'s rules (expected-type
+`check` is a checker written from RFD0001 and `lower.rs`'s rules (expected-type
 propagation, `want: Option<Ty>`, with the operand-order rules of `in` at `lower.rs:3286-3300`).
-Rev 2 decides that this algorithm *is* the definition of well-typedness; no declarative judgment
+This note decides that the algorithm *is* the definition of well-typedness; no declarative judgment
 is written. Two theorems keep it honest:
 
 - `elab_hasType`: if `check` accepts, every elaborated term is well-typed in TT+, so
@@ -112,12 +112,23 @@ a per-model budget on elaborated TT+ size and re-checks it at each pin.
 Actions are not inlined. TT+ gets an action table, referenced by id from `bind` and `enabled`,
 because the IR has one (`Step::Bind` and `Expr::Enabled` take an `ActionId`): with closed action
 terms, M3 would have to allocate actions while lowering, making `lowerA`/`lowerE` stateful and
-`sim_a`/`sim_e` carry a context invariant. With a table, M3 maps ids to ids. Recursion (tier 6)
-extends the same table to functions.
+`sim_a`/`sim_e` carry a context invariant. With a table, M3 maps ids to ids.
 
-Planned changes to every `eval` statement, done together in S3: the action table, the mode record
-(below), and the `Expr L` leaf parameter for `enabled`. S9 adds functions to the table without a
-further statement change.
+The table is a list in topological order: entry *i* mentions (through `bind` or `enabled`) only
+ids below *i*. Spock already rejects an action that "reaches itself, through the actions it takes
+steps of or asks `enabled` about" (`lower.rs:884-891`), so every accepted model has such an order;
+`check` computes it and rejects cycles, and D0 covers the rejection. `eval` and `evalAction` are
+defined by recursion on the table prefix, which is the stratification of `enabled` (level = prefix
+length) at any nesting depth, with no leaf parameter on `Expr` and no mutual induction. `steps_to`
+and refinement's `next_to`/`init_to` become synthesized entries, as `action_to` does in
+`lower.rs:2838-2858`.
+
+Recursive functions (tier 6) do not fit a ranked table, so `eval` carries fuel from S3 on, with a
+monotonicity lemma (more fuel never changes a defined result) and meaning "the result at any
+sufficient fuel" (decision 7). Planned changes to every `eval` statement, done once in S3: the
+ranked table, fuel, and the mode record (below). S9 then adds functions to the table without a
+further statement change. Constants may call functions, recursive ones included; they are
+evaluated by the same evaluator, all of them, referenced or not, as the engine does.
 
 ### Evaluation mode
 
@@ -143,7 +154,7 @@ TLA definitions, `type_soundness`/`wd_adequacy` cases, an M3 case, and, for an a
 | Construct | Treatment | Models |
 |---|---|---|
 | structs, tuples, enums with payloads (incl. `Option`), field/component access, field update paths, `match`, patterns | **native `record`/`variant`**: `record`, `field i`, `setField i`, `ctor i`, `isCtor i`, `payload` | 249 |
-| action call in a step (`Step::Bind`) | **native** `Action.bind x a k` (closed `a`) | 207 |
+| action call in a step (`Step::Bind`) | **native** `Action.bind x i args k` (`i` an entry of the action table) | 207 |
 | map literal with a repeated key, `Nat` boundary, `ToNat` of a negative | **native** `Expr.assert c e` | 10 |
 | `len` of a set or map | **native** `card` | 102 |
 | non-empty sequence literal, `push` | **native** `seqLit` | 61 |
@@ -181,16 +192,14 @@ permuted atoms (`compile.rs:2441-2446`), `enabled` is exhaustive whenever the mo
 symmetry. `evalAction`'s error flag is OR-ed over all branches (`Actions.lean:69-72`), so TT+'s
 `enabled` is a mode-indexed evaluator: first-success in short-circuit mode, all branches in
 exhaustive mode, with a lemma relating each to `evalAction` (all agree when nothing errs).
-`steps_to(a, t)` is `enabled` of `bind x a (req (x = t) (ret x))`, as `lower.rs:2838-2858`
+`steps_to(a, t)` is `enabled` of a synthesized entry `bind x a (req (x = t) (ret x))`, as `lower.rs:2838-2858`
 synthesizes it. Neither is `TypedTLA.Temporal.Enabled` ("some distinct successor exists",
 `Temporal.lean:40`); the names stay separate.
 
-Because `enabled` puts actions inside expressions, `Expr` would become mutual with `Action`. TT+
-avoids that by stratification: `Expr` gains a leaf parameter, `Expr L` with `ext : L → Expr L`;
-level 0 is `Expr Empty`, and level n+1 has leaves `enabled (a : Action (level n))`. Existing
-theorems generalize once over `L` with a leaf evaluator (non-local but mechanical); no induction
-becomes mutual. The corpus never nests `enabled` (depth 1 in 48 models), so two strata suffice
-today.
+`enabled` takes a table id, so `Expr` does not become mutual with `Action`; evaluation is
+well-founded by the table order (above). First-success depends on branch order, so `elab`
+preserves the engine's: `any` arms as written, `oneOf` and quantifiers in value order, `match`
+arms as written, and `bind` successors in the callee's order. The `enabled` lemmas rely on it.
 
 ### Model entries and refinement
 
@@ -206,8 +215,9 @@ mapped initial states are initial states of `s`; for every reachable step `u →
 step condition is `f u = f v ∨ enabled(next_to(f u, f v))` with TT+'s mode-indexed `enabled`, as
 `lower/refine.rs:98-113` builds it, so TT+ and the engine agree in both modes: without symmetry,
 an abstract action that errs after a matching successor passes. Whether it should be reported
-instead is question 5, a change to spock as well as to TT+. Because the definition is TT+'s own,
-D1 checks `lower.rs`'s refinement and fairness lowering per model against it. `Refinement.lean` states a mapping
+instead is question 5, a change to spock as well as to TT+. D1 checks `lower.rs`'s lowering of the
+step condition pointwise; the init and fairness parts are temporal properties, checked only by D1b.
+`Refinement.lean` states a mapping
 over all states (`:27-30`); the reachable-step version implies behaviour inclusion by restricting
 to the reachable set. That lemma is proved in S7, not assumed.
 
@@ -220,14 +230,18 @@ effect-free TT+ action that M3, the checker and the differential consume. The Co
 kept as a theorem rather than a pipeline stage: with `elabP m` the `Prog` whose `op` nodes are the
 interface operations, `ofAction (elab_h m) ≈ handle h (elabP m)` up to `Act` equivalence
 (`handle : Handler E σ ε → Prog E σ ε α → Act σ ε α`, `Composed/Effects.lean:110`). That is the
-bridge to the effect theorems (`handle_bind`, `Refines`, `soundness`). TT+ actions reach Composed
+bridge to the effect theorems (`handle_bind`, `Refines`, `soundness`). Both sides must agree on
+how a sub-action's result is passed: `ofAction` has type `Act Val Unit Unit` and `ret` is
+`Act.set` (`Composed/TypedTLA.lean:29-55`), so `denote` of `bind` saves the caller's state, reads
+the callee's result from the state, and restores it. `elabP` is uncosted while no model uses
+effects. TT+ actions reach Composed
 by `ofAction`; each native action constructor (`bind`) needs its `denote` case and
 `toTransition_ofAction` step. Effects are designed here and built after they land on spock trunk
 (0 corpus models use them today).
 
 ## Semantic decisions made explicit
 
-Rev 2 follows RFD0001, and the engine where RFD0001 is silent; each is a recorded choice.
+The note follows RFD0001, and the engine where RFD0001 is silent; each is a recorded choice.
 
 1. `Int` is checked i64 (RFD0001 "Types"); `math` mode is available for F0018 runs and labelled.
 2. `&&`, `||`, `==>` short-circuit left to right (RFD0001 "Meaning"); quantifiers short-circuit in
@@ -251,17 +265,21 @@ Rev 2 follows RFD0001, and the engine where RFD0001 is silent; each is a recorde
 
 Phase A (no M3 dependency):
 
-- **D0, acceptance (one-sided).** On the corpus, Rust accepts ⇒ `check` accepts. Rust's other
+- **D0, acceptance (one-sided).** On the corpus, Rust accepts ⇒ `check` accepts the model, marking
+  out-of-scope properties (CTL, past-time, probabilistic, `within`) unsupported rather than
+  rejecting the model. Rust's other
   rejections (about 257 sites) are classified as typing, static semantics, or lint (an irrefutable
   `require let`, `lower.rs:4136-4141`; the temporal level check; symmetry validity); only the
   first two are gates, checked on the 102 tests in `crates/spock_types/tests` plus type-directed
   mutants of corpus models (swapped operand types, a dropped field, a wrong constructor).
-- **D0.5, types per surface node.** A span does not determine a type in Rust's IR: 591 spans in 124
-  models carry two or more types, because synthesized nodes reuse the source span. So `ast_dump`
-  exports, per surface expression, the key (span, surface node kind), and D0.5 compares the type
-  `check` assigns with the type of the outermost IR node lowered from it, which the dump tool tags
-  with the same key (no spock change). Range types compare by their evaluated bounds; `Nat`
-  compares as `Nat`. This checks overload and constructor resolution directly.
+- **D0.5, types per surface expression (diagnostic, not a gate).** A span does not determine a type
+  in Rust's IR: synthesized nodes reuse source spans, and a module instantiated twice lowers one
+  expression twice. Even the outermost node per span leaves 249 ambiguous spans in 74 models (rev 3
+  review, `d05.py`). D0.5 keys on (instance path, enclosing user definition, span), skips
+  synthesized functions and model fields, compares types structurally after resolving ids (range
+  types by evaluated bounds, `Nat` as `Nat`), and reports the count of expressions without a
+  unique IR image, with a ceiling in CI. It localizes overload and constructor-resolution bugs;
+  D1 catches those that change a value.
 - **D1, pointwise meaning.** On the states the engine's walks reach (`walk_dump`) plus sampled
   well-typed states: initial sets, successor sets, error flags, invariants (including synthesized
   range invariants), step properties, and refinement's step condition, compared between TT+
@@ -291,7 +309,8 @@ other model entries and the emitter's types.
   counts, and reachable-state fingerprints must agree. This covers whole reachable graphs,
   temporal properties and symmetric models at engine speed, and runs the proved lowering on real
   models. It is "lower that and compare the IR", compared by behaviour rather than text.
-  (The 248/248 SpockIR JSON round trip is the `spockir.yml` job's result at a83e130.)
+  (The 248/248 SpockIR JSON round trip and the 190-model walk agreement are `spockir.yml` results
+  recorded in project notes at a83e130 and 59dfb84; S1 links the runs.)
 - **D2, translation validation.** For models within F0018 `verify`'s reach, a theorem that Rust's
   IR and M3's lowering of `elab(model)` have the same reachable graph under `enc`. For a passing
   model the existing simulation direction suffices. For an erroring one it does not: engine limits
@@ -303,9 +322,36 @@ A syntactic IR diff is not a gate: M3 already emits guards `lower.rs` never does
 structural diff may help localize a D1 disagreement.
 
 Unchecked, by design or for now: CTL, past-time and probabilistic properties; `random`; bit-vector
-models (until `SpockIR.eval` and M3 cover them); temporal verdicts and symmetric models until D1b;
-models where `SpockIR.eval` is not validated by the walk diff (D1 then compares two Lean
-evaluators); which error a failing evaluation raises (D1 compares the flag).
+models (until `SpockIR.eval` and M3 cover them); temporal verdicts (fairness and refinement's init
+and fairness parts included) and symmetric models until D1b; models where `SpockIR.eval` is not
+validated by the walk diff (D1 then compares two Lean evaluators; S4 reports how many of the 184
+tier-4 models are inside the walk diff's 190); which error a failing evaluation raises (D1 compares
+the flag).
+
+The differential is a command as well as a CI job: `spockir surface <file.spock> <model>` runs D0,
+D1 and (in phase B) D1b on a user's own model, against the pinned spock, and reports agreement, a
+disagreement with the first differing state, or the constructs and properties that are out of
+scope.
+
+## What may be relied on
+
+The claim is per link. "Proved" means a Lean theorem; "tested per model" means the differential
+runs on the model being checked; "corpus" means tested on the 252 corpus models only; "trusted"
+means neither.
+
+| Link | Today | After phase A | After phase B |
+|---|---|---|---|
+| `.spock` text → AST (parser, module discovery, `ast_dump`) | trusted | trusted; round trip on the corpus | same |
+| AST → meaning (`check`, `elab`, TT+ `eval`) | does not exist | the definition; `elab_hasType` proved | same |
+| `lower.rs` (AST → IR) | trusted | tested per model on safety behaviour at walk and sampled states (D1), types as a diagnostic (D0.5) | tested per model on the whole reachable graph and temporal verdicts (D1b); a theorem for passing models within `verify`'s reach (D2) |
+| IR meaning (`SpockIR.eval`) vs the engine | corpus: 190 models agree on walks | same | engine runs on both IRs (D1b) |
+| TT+ → IR (M3) | proved for Typed TLA's fragment, in progress | same | proved for TT+ expressions, actions, invariants, assumptions, deadlock; tested for the other model entries |
+| verdict (`verify`) | proved, hand-written terms | same | proved for `.spock` models within `verify`'s reach |
+
+After phase A, a user may rely on: `lower.rs` agreeing with the documented meaning on safety
+behaviour at the tested states of their model, against an IR mirror tested against the engine.
+After phase B: whole-graph and temporal agreement for any model in scope, and per-model theorems
+for passing models small enough for `verify`.
 
 ## Corpus fit
 
@@ -345,21 +391,22 @@ census-ordered part of M6. Estimates are judgement, not measurement.
 |---|---|---|
 | S1 | `ast_dump` + file set, Lean `Surface` AST and decoder, round trip on 252 models | 2–3 |
 | S2 | `check`: modules and givens, names, typing, `Nat` coercions, exhaustiveness; D0, D0.5 | 8–12 |
-| S3 | TT+ eval mode (`checked64`), records/variants (with `cmp_enc` order cases), `bind`, `assert`, `card`, `seqLit`, `seqUpdate`, with metatheory | 7–10 |
+| S3 | the one `eval` statement change (ranked action table, fuel, mode record with `checked64`), records/variants (with `cmp_enc` order cases), `bind`, `assert`, `card`, `seqLit`, `seqUpdate`, with metatheory | 10–15 |
 | S4 | constants first; `elab` to tier 3 with all model entries (constraints, step properties, `terminal`, `type_ok`); `elab_hasType`; D1 in CI on the walk-diff harness | 7–10 |
 | S5 | collections (tier 4) | 3–5 |
-| **Phase A to tier 4** (184 models with D0, D0.5, D1; refinement's condition excepted) | | **27–40** |
+| **Phase A to tier 4** (184 models with D0, D0.5, D1; refinement's condition excepted) | | **30–45** |
 | S6 | M3 for D1b: cases for about 12 natives, typed emitter, model-entry lowering, action table, R1; D1b loader and job | 20–30 |
-| S7 | refinement on the mode-indexed `enabled`, its inclusion lemma | 3–5 |
-| S8 | `enabled` evaluators and strata (the statement change is in S3); its M3 case | 5–8 |
-| S9 | recursion: functions in the table, fuel (tier 6; F0018 table: 600–1,000 lines) | 6–10 |
-| **Total** | | **61–93** |
+| S7 | temporal properties, weak/strong fairness (`changes:` views, the `[P]`/`<<P>>` rule) and symmetry declarations elaborated into `TypedTLA.Temporal`; refinement on the mode-indexed `enabled` and its inclusion lemma | 7–11 |
+| S8 | `enabled` evaluators (first-success, exhaustive) and their lemmas; its M3 case | 4–6 |
+| S9 | recursion: functions in the table (fuel is in from S3); tier 6 | 4–8 |
+| S10 | `bvCast` and bit-vector support in `SpockIR.eval` and M3; tier 7 | 3–5 |
+| **Total** | | **68–105** |
 
 S6 is on F0018's critical path too (M3 is its long pole); it is budgeted here so it is not
 orphaned, and is done with that thread. Phase A delivers the check on `lower.rs` on its own; phase
 B can be cut back to D1b on tier 2 if the total is too high.
 
-Stop rule: after S4, if triaging D1 disagreements on the 62 tier-2 models takes more than 5 days,
+Stop rule: after S4, if triaging D1 disagreements on the 60 tier-2 models takes more than 5 days,
 or more than 20 `elab` clauses change after first green, stop and revise the design before S5.
 
 ## Maintenance
@@ -378,8 +425,8 @@ or more than 20 `elab` clauses change after first green, stop and revise the des
 
 - `check` is the largest unknown: `lower.rs` interleaves inference with lowering, so its rules are
   read out, not ported.
-- S3 changes every `eval` statement once (action table, mode record, `Expr L`); the leaf parameter
-  is the riskiest part.
+- S3 changes every `eval` statement once (ranked action table, fuel, mode record); fuel's
+  monotonicity lemma is the riskiest part. S3 should not start before this shape is accepted.
 - Records/variants change the value representation, which F0018 lists as non-local (`Order.lean`,
   `cmp_enc`, `Canon`, `evalX_equi`).
 - Kernel-sized terms: `checked64` adds a check per arithmetic node, and inlining grows terms up to
