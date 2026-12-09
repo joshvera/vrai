@@ -144,6 +144,8 @@ revisited first.
 - Operations in constructors; a type annotation on an operation's result.
 - Ambient fields of a struct other than the `impl`'s own (nested carriers), as in the explicit
   form.
+- The F0019 surface elaborator (`formal/Pipeline`) does not read `effect` fields or operation
+  statements; the `pipeline` workflow leaves the `*_ambient.spock` twins out of its corpus.
 - Lean: `WT (desugar p)` and `trans (desugar p) = p` for the surface semantics (F0019) are not
   stated. The IR claim needs neither: the desugared program goes through `typed.rs` and, in
   CI, Discipline.
