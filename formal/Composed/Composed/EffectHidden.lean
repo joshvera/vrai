@@ -62,6 +62,24 @@ namespace Prog
 
 /-! ## Gaps -/
 
+/-- A run of `r` steps as a finite chain of states. -/
+theorem reach_chain {S : Type} {r : S → S → Prop} {s t : S} (h : Reach r s t) :
+    ∃ (n : Nat) (c : Nat → S), c 0 = s ∧ c n = t ∧ ∀ j, j < n → r (c j) (c (j + 1)) := by
+  induction h with
+  | refl s => exact ⟨0, fun _ => s, rfl, rfl, fun _ h => absurd h (Nat.not_lt_zero _)⟩
+  | @step s t u h₁ _ ih =>
+    obtain ⟨n, c, h0, hn, hc⟩ := ih
+    refine ⟨n + 1, fun j => match j with | 0 => s | j + 1 => c j, rfl, hn, fun j hj => ?_⟩
+    cases j with
+    | zero => simpa [h0] using h₁
+    | succ j => exact hc j (by omega)
+
+/-- Every state of a chain of `r` steps is reached from its first. -/
+theorem chain_reach {S : Type} {r : S → S → Prop} {n : Nat} (c : Nat → S)
+    (hc : ∀ j, j < n → r (c j) (c (j + 1))) : ∀ j, j ≤ n → Reach r (c 0) (c j)
+  | 0, _ => .refl _
+  | j + 1, hj => (chain_reach c hc j (by omega)).trans (.step (hc j (by omega)) (.refl _))
+
 /-- At most `k` steps of `r`. -/
 inductive ReachK {S : Type} (r : S → S → Prop) : Nat → S → S → Prop
   | refl (k : Nat) (s : S) : ReachK r k s s

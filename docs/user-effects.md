@@ -468,8 +468,8 @@ states `I`; the result is an ordinary `Spec` over the world `ρ × τ`.
   (`runL_sim_w`); `ESim` additionally keeps the error value and the log (`runL_sim_all`). Divergence of a driver's
   operation is out of scope: it ends no line.
 - **Scope.** A handler owns no actions, so the match is lockstep. A driver with background steps
-  (retransmission, asynchronous `fsync`) is a model with a hidden action and needs Leslie's
-  `FairObsSim`.
+  (retransmission, asynchronous `fsync`) is a model with a hidden action; see "Handlers that
+  take steps of their own" below.
 - **Conservativity** (`toSpec_isBehavior`, `toSpec_errFree`, `toSpec_inline`). The bound
   model's behaviours are exactly those whose steps are logged lines (`LStep`) of the model's
   actions, and its errors are the logged runs that fail. `handle_inline`: binding is syntactic
@@ -551,6 +551,77 @@ alternative:
    (`Forced.logged_fairness_needs_log_free_view`). Two limits. The log only grows, so the
    logged system is infinite-state whenever a cycle performs an operation. And the theorems
    cover properties of finite event histories; liveness over events is not covered.
+
+### Handlers that take steps of their own
+
+`EffectSubstHidden.lean` gives the handler a hidden relation `H` on its state `τ`: steps that
+fall between the workload's actions and leave `ρ` unchanged. `M.hspec h I H` is the bound model
+with those steps, a Leslie `Spec` over `ρ × τ`; its behaviours (`HBehavior`) may also idle.
+With `H` empty they are the behaviours of `M.toSpec h I` (`hbehavior_none`, `hfair_none`), so
+the lockstep results are the case of no hidden steps, with a weaker conclusion (up to
+stuttering instead of index by index). Implemented in Lean:
+
+- **Safety** (`hidden_subst`, `hidden_obs_subst_safety`). With `HSim R h₁ h₂` and `HiddenSim R
+  H₁ H₂` (each hidden step of the driver is matched by zero or more of the model's), every
+  behaviour of the driver-bound model has a behaviour of the model-bound one with the same
+  workload states up to stuttering (`StutterExpands`, by Leslie's `ObsSim.refines`), so
+  stutter-invariant properties of the workload transfer. No condition on fairness,
+  termination or enabledness. `hidden_subst_inside` adds hidden steps before every operation
+  inside an action (`Handler.hid`).
+- **Fairness** (`hidden_served_substH`, `hidden_served_subst`, `hidden_fair_subst`,
+  `hidden_fair_subst_model`, `hidden_obs_served_subst`, `hidden_obs_subst`). The condition is
+  `Served`: in the driver's behaviour, if a predicate `Q` holds from some point on, a step of
+  label `l` that changes the view follows (`SServed`: `Q` infinitely often).
+  `hidden_served_substH` asks for `HSim`, `HiddenSim` (a hidden step of the driver matched by
+  zero or more of the model's), fair labels among the model's, views that agree, and
+  `ReflectsIntoH`: where the model can take `l` after hidden steps of its own from a related
+  world, `Q` holds of the driver's world. The weakest `Q` is `ModelCanH`, exactly that
+  predicate; it needs no reflection (`hidden_modelCanH_subst`) and follows from every other
+  form (`Served.modelCanH`). `flush_fair_subst` in `NetEffect.lean` is the instance for the
+  driver that flushes the whole wire in one hidden step (`flush_sim`, several moves of the model
+  per flush). When hidden steps are matched one for one at most (`HiddenSim1`),
+  `hidden_served_subst` asks for reflection at related worlds only (`ReflectsInto`, weakest `Q`
+  `ModelCan`, `hidden_modelCan_subst`). With `Q` the enabledness of `l` in the driver, `Served`
+  is the driver-bound behaviour's own `WF_v(l)` (`served_enabled_iff`), and `hidden_fair_subst`
+  is `fair_subst` with hidden steps: `Reflects`, now at every world the driver passes through
+  between hidden steps. That instance is stated for `HiddenSim1`.
+- **What is not needed.** No fairness and no termination of the hidden steps. They may run
+  forever beside a fair workload (`hidden_fair_not_needs_terminates`). Termination
+  (`HiddenTerminates`) is a different condition. Without idling it gives infinitely many
+  workload steps, of no particular label and not necessarily changing the view
+  (`workload_of_terminates`), and that is not enough: in `hidden_terminates_not_enough` a
+  two-label model has no hidden step, every step of the behaviour is a workload step, one label
+  is enabled throughout and never taken, and no fair behaviour matches. With idling it gives
+  nothing (`idle_starves`).
+- **What is needed.** `hidden_fair_needs_served`: a driver that retransmits forever meets every
+  other hypothesis in a behaviour that never idles, `go` is enabled throughout and never taken
+  (the behaviour is not `WF(go)`), and no fair behaviour of the model shows its workload states.
+  The driver's own `WF` is not the right condition when a hidden step enables a label. For a
+  driver whose `go` waits for a hidden flush, `Reflects` fails. `hidden_fair_needs_reflect`: the
+  behaviour that idles before the flush satisfies `WF(go)` vacuously, is not `Served` relative
+  to `ModelCan`, and no fair behaviour of the model matches; the flush is never taken, so this
+  is `fair_subst_needs_reflect` for a handler blocked until a hidden step. `flushGo_fair`: the
+  behaviour that flushes and then takes `go` is `Served` relative to `ModelCan`, and a fair
+  behaviour of the model matches it without `Reflects`. So when a hidden step enables a label,
+  the driver owes progress of that step, which is `Served` relative to `ModelCan` and not
+  fairness of the label.
+
+Not proved: the converse direction (every fair behaviour of the model is shown by the driver);
+`hidden_fair_subst` (the driver's own `WF`/`SF` with `Reflects`) for `HiddenSim`, where the
+`Served` forms apply instead; hidden steps that change `ρ`, which are actions of the model.
+
+What the conditions cost. The safety half asks only for simulations, the driver obligations
+already in place (`HSim`, `HiddenSim`), so trace validation with hidden steps (`gverdict`) is
+unchanged, and drivers stay opaque. `Served` is a liveness property of an infinite behaviour:
+no finite log refutes it, so it is an assumption on the harness and the implementation, of the
+same standing as the fairness the model checker assumes of the model. It is the scheduler's
+half when the label is enabled (the harness picks the action), and the implementation's half
+when a hidden step must enable it (the flush happens). That second half is analogous to the
+wait asked of a driver before it returns `NotEnabled` (`NESim`), and `NESim` does not imply it:
+`NESim` is a safety obligation, and a driver that blocks forever meets it and is not `Served`.
+`Served` does not touch the commit rule (a label waits only before its first op) or errors as
+results (`HSim` is on good outcomes). Informally, with no Lean statement behind it: a driver
+that fails is not served, and its log ends.
 
 ## Extensions: instances, hidden steps, abort lines
 

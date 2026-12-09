@@ -38,6 +38,7 @@ import Composed.SemWP
 import Composed.Examples.LawfulCounterWP
 import Composed.EffectSubst
 import Composed.EffectReflect2
+import Composed.EffectSubstHidden
 import Composed.EffectForced
 import Composed.EffectLog
 
@@ -675,3 +676,42 @@ in the package fails the build through its warning.
 #print axioms Composed.EModel.xorRun_fires
 #print axioms Composed.EModel.xorRun_fair
 #print axioms Composed.EModel.xor_fair_subst₂_run
+#print axioms Composed.EModel.hbehavior_none
+#print axioms Composed.EModel.hfair_none
+#print axioms Composed.EModel.hidden_subst
+#print axioms Composed.EModel.hidden_subst_inside
+#print axioms Composed.EModel.hidden_obs_subst_safety
+#print axioms Composed.EModel.served_enabled_iff
+#print axioms Composed.EModel.sserved_enabled_iff
+#print axioms Composed.EModel.Served.modelCan
+#print axioms Composed.EModel.SServed.modelCan
+#print axioms Composed.EModel.ReflectsIntoH.reflectsInto
+#print axioms Composed.EModel.reflectsIntoH_modelCanH
+#print axioms Composed.EModel.Served.modelCanH
+#print axioms Composed.EModel.SServed.modelCanH
+#print axioms Composed.EModel.hidden_served_subst_seg
+#print axioms Composed.EModel.hidden_served_substH
+#print axioms Composed.EModel.hidden_served_subst
+#print axioms Composed.EModel.hidden_modelCanH_subst
+#print axioms Composed.EModel.hidden_modelCan_subst
+#print axioms Composed.EModel.hidden_fair_subst
+#print axioms Composed.EModel.hiddenSim1_none
+#print axioms Composed.EModel.hidden_fair_subst_model
+#print axioms Composed.EModel.hidden_obs_served_subst
+#print axioms Composed.EModel.hidden_obs_subst
+#print axioms Composed.EModel.workload_of_terminates
+#print axioms Composed.EModel.hidden_fair_needs_served
+#print axioms Composed.EModel.idle_starves
+#print axioms Composed.EModel.twoModel_step
+#print axioms Composed.EModel.hidden_terminates_not_enough
+#print axioms Composed.EModel.hidden_fair_not_needs_terminates
+#print axioms Composed.EModel.hidden_fair_needs_reflect
+#print axioms Composed.EModel.goFlush_step
+#print axioms Composed.EModel.flushGo_served
+#print axioms Composed.EModel.flushGo_fair
+#print axioms Composed.EModel.goModel_step_pure
+#print axioms Composed.Prog.reach_chain
+#print axioms Composed.Prog.chain_reach
+#print axioms Composed.Leslie.Seg.single_fair
+#print axioms Composed.enabled_angle
+#print axioms Composed.Examples.NetEffect.flush_fair_subst

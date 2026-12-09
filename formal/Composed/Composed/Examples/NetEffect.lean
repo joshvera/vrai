@@ -2,6 +2,7 @@ import Composed.EffectReplay
 import Composed.EffectKeyed
 import Composed.EffectHidden
 import Composed.EffectAbort
+import Composed.EffectSubstHidden
 
 /-!
 # Example: one proof, two networks, a driver theorem, replayed logs
@@ -1319,6 +1320,29 @@ example {w w' : WIW} {lines : List (Line Unit Wire St)}
   obtain ⟨v', hv', hR⟩ := wi_driver_hidden (hsim_of_within fun _ _ _ _ h => h) flush_sim
     ⟨rfl, rfl⟩ hs hv
   exact (Prod.ext hR.1 hR.2 : w' = v') ▸ hv'
+
+/-- **The flushing driver, fairly** (`EffectSubstHidden.lean`). For any workload `M` over the
+network: a behaviour of `M` on the wire and inbox with the flush as hidden step, in which every
+fair label is served whenever the model could take it after moves of its own (`ModelCanH`), has
+a fair behaviour of `M` with single moves as hidden steps that shows the same workload states up
+to stuttering. `flush_sim` matches one flush by several moves, so this is
+`hidden_modelCanH_subst`, the fair substitution for `HiddenSim`; the one for `HiddenSim1` does
+not apply. -/
+theorem flush_fair_subst {ρ Lab V : Type} (M : EModel Net ρ Unit Lab) {I : WIW → Prop}
+    {v : ρ × WIW → V} {wf sf : Lab → Prop} (hl : ∀ l, wf l ∨ sf l → l ∈ M.labels)
+    {b₁ : TypedTLA.Behavior (ρ × WIW)} (hb : M.HBehavior wiH I flush b₁)
+    (hwf : ∀ l, wf l →
+      M.Served wiH v (M.ModelCanH (Prog.World Eq) wiH hmove.rel v l) l b₁)
+    (hsf : ∀ l, sf l →
+      M.SServed wiH v (M.ModelCanH (Prog.World Eq) wiH hmove.rel v l) l b₁) :
+    ∃ b₂ : TypedTLA.Behavior (ρ × WIW), M.HFair wiH I hmove.rel v wf sf b₂ ∧
+      ∃ f, Leslie.StutterExpands f (fun n => (b₂ n).1) (fun k => (b₁ k).1) ∧
+        ∀ k, b₁ k = b₂ (f k) := by
+  obtain ⟨b₂, hb₂, f, hx, hR⟩ := EModel.hidden_modelCanH_subst M
+    (hsim_world (hsim_of_within fun _ _ _ _ h => h)) flush_sim hl
+    (fun t h => ⟨t, h, rfl, rfl⟩)
+    (fun w₁ w₂ hR => congrArg v (Prod.ext hR.1 (Prod.ext hR.2.1 hR.2.2))) hb hwf hsf
+  exact ⟨b₂, hb₂, f, hx, fun k => Prod.ext (hR k).1 (Prod.ext (hR k).2.1 (hR k).2.2)⟩
 
 theorem wi_listed : ∀ β (c : Net β), (wiH β c).Listed := by
   intro β c

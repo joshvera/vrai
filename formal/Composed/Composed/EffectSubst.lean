@@ -53,7 +53,8 @@ actions are the handled programs, with `I` the handler's initial states.
 Scope: a handler owns no actions, so its internal work happens inside the step that performs
 the operation. The match is lockstep (index for index), not up to stuttering. A driver with
 background steps of its own (retransmission, asynchronous `fsync`) is a model with a hidden
-action, which needs Leslie's `FairObsSim` (`Leslie/ObsFair.lean`) rather than this file.
+action; `EffectSubstHidden.lean` proves substitution for it up to stuttering, with Leslie's
+`FairObsSim` (`Leslie/ObsFair.lean`).
 -/
 
 namespace Composed
@@ -613,16 +614,21 @@ def goOk : Handler Go Unit Empty := fun _ c => match c with | .go => Act.pure ()
 /-- A handler that never answers `go`: it is blocked. -/
 def goStuck : Handler Go Unit Empty := fun _ c => match c with | .go => Act.pick (.list [])
 
-theorem goModel_step_ok (w w' : Bool × Unit) : goModel.step goOk () w w' ↔ w' = (true, ()) := by
-  simp only [step, bound, goModel, Prog.inWorld, Prog.lift, Prog.handle, Handler.at, goOk,
+/-- `goModel`'s step under a handler whose `go` always succeeds and keeps its state. -/
+theorem goModel_step_pure {τ : Type} {h : Handler Go τ Empty} (hgo : h Unit .go = Act.pure ())
+    (w w' : Bool × τ) : goModel.step h () w w' ↔ w' = (true, w.2) := by
+  simp only [step, bound, goModel, Prog.inWorld, Prog.lift, Prog.handle, Handler.at, hgo,
     Act.toTransition, Act.run_bind, Act.run_zoom, Act.run_pure, Act.run_set]
   constructor
   · rintro ⟨_, ⟨_, _, ⟨o, rfl, he⟩, ⟨o', rfl, he'⟩⟩ | ⟨_, _, ⟨o, rfl, he⟩, _⟩⟩
     · simp only [Out.mapState, Out.ok.injEq, Lens.snd, Lens.fst] at he he'
-      rw [he'.2]
+      rw [he'.2, he.2]
     · simp [Out.mapState] at he
   · rintro rfl
-    exact ⟨(), Or.inl ⟨(), w, ⟨.ok () (), rfl, by cases w; rfl⟩, ⟨.ok () true, rfl, rfl⟩⟩⟩
+    exact ⟨(), Or.inl ⟨(), w, ⟨.ok () w.2, rfl, by cases w; rfl⟩, ⟨.ok () true, rfl, rfl⟩⟩⟩
+
+theorem goModel_step_ok (w w' : Bool × Unit) : goModel.step goOk () w w' ↔ w' = (true, ()) :=
+  goModel_step_pure rfl w w'
 
 theorem goModel_step_stuck (w w' : Bool × Unit) : ¬ goModel.step goStuck () w w' := by
   simp only [step, bound, goModel, Prog.inWorld, Prog.lift, Prog.handle, Handler.at, goStuck,
