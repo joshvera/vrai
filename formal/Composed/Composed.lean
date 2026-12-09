@@ -13,6 +13,7 @@ import Composed.DecideSearch
 import Composed.Decide
 import Composed.DecideVelvet
 import Composed.DecideScale
+import Composed.Examples.DecideFrom
 import Composed.LentilTLA
 import Composed.LeslieBridge
 import Composed.Examples.Net
@@ -46,6 +47,7 @@ import Composed.EffectSourcePrefix
 import Composed.EffectSourceCommit
 import Composed.Examples.NetTerms
 import Composed.Examples.TokenRing
+import Composed.Examples.TokenRingDrivers
 import Composed.Examples.LeslieSim
 import Composed.Lawful
 import Composed.Examples.LawfulCounter
@@ -624,6 +626,28 @@ in the package fails the build through its warning.
 #print axioms Composed.Act.evalFin_eq_some
 #print axioms Composed.Act.isSome_evalFin
 #print axioms Composed.Act.wp_iff_evalFin
+#print axioms Composed.Act.Exact.bindOn
+#print axioms Composed.Act.evalFOn_exact
+#print axioms Composed.Act.run_iff_evalFOn
+#print axioms Composed.Act.halts_iff_evalFOn
+#print axioms Composed.Act.diverges_iff_evalFOn
+#print axioms Composed.Act.evalFinOn_eq_none
+#print axioms Composed.Act.evalFinOn_eq_some
+#print axioms Composed.Act.isSome_evalFinOn
+#print axioms Composed.Act.wp_iff_evalFinOn
+#print axioms Composed.Act.Finitary.on
+#print axioms Composed.Act.FinitaryOn.mono
+#print axioms Composed.Act.FinitaryOn.loopClosed
+#print axioms Composed.Examples.DecideFrom.no_bound_up
+#print axioms Composed.Examples.DecideFrom.no_finitary_up
+#print axioms Composed.Examples.DecideFrom.no_finitaryOn_up_succ
+#print axioms Composed.Examples.DecideFrom.no_finitaryAt_up_one
+#print axioms Composed.Examples.DecideFrom.up_diverges_succ
+#print axioms Composed.Examples.DecideFrom.upAt0
+#print axioms Composed.Examples.DecideFrom.evalFinOn_up
+#print axioms Composed.Examples.DecideFrom.up_exact_zero
+#print axioms Composed.Examples.DecideFrom.up_wp_zero
+#print axioms Composed.Examples.DecideFrom.up_halts_zero_not_one
 #print axioms Composed.Act.Exact.congr
 #print axioms Composed.Act.Exact.decHalts
 #print axioms Composed.Act.Exact.decDiverges
@@ -725,6 +749,36 @@ in the package fails the build through its warning.
 #print axioms Composed.Examples.TokenRing.lossy_loses
 #print axioms Composed.Examples.TokenRing.dup_breaks_mutex
 #print axioms Composed.Examples.TokenRing.dup_not_refines
+#print axioms Composed.Prog.toTransition_world_sim
+#print axioms Composed.Examples.TokenRing.ring_init_iff
+#print axioms Composed.Examples.TokenRing.ring_sim
+#print axioms Composed.Examples.TokenRing.mutex_driver
+#print axioms Composed.Examples.TokenRing.mutex_driver_all
+#print axioms Composed.Examples.TokenRing.newSim_of_total
+#print axioms Composed.Examples.TokenRing.ring_moves
+#print axioms Composed.Examples.TokenRing.bag_moves
+#print axioms Composed.Examples.TokenRing.fifo_moves
+#print axioms Composed.Examples.TokenRing.lossy_moves
+#print axioms Composed.Examples.TokenRing.bag_behavior_zero
+#print axioms Composed.Examples.TokenRing.succ_zero_ne
+#print axioms Composed.Examples.TokenRing.dead_refines
+#print axioms Composed.Examples.TokenRing.dead_no_behavior
+#print axioms Composed.Examples.TokenRing.refines_never_errs
+#print axioms Composed.Examples.TokenRing.bits_hsim
+#print axioms Composed.Examples.TokenRing.bits_newSim
+#print axioms Composed.Examples.TokenRing.bits_mutex
+#print axioms Composed.Examples.TokenRing.bits_moves
+#print axioms Composed.Examples.TokenRing.lossyBits_hsim
+#print axioms Composed.Examples.TokenRing.lossyBits_mutex
+#print axioms Composed.Examples.TokenRing.lossyBits_moves
+#print axioms Composed.Examples.TokenRing.twoStack_hsim
+#print axioms Composed.Examples.TokenRing.twoStack_newSim
+#print axioms Composed.Examples.TokenRing.twoStack_mutex
+#print axioms Composed.Examples.TokenRing.twoStack_moves_reversal
+#print axioms Composed.Examples.TokenRing.twoStack_moves
+#print axioms Composed.Examples.TokenRing.stale_hsim
+#print axioms Composed.Examples.TokenRing.stale_breaks
+#print axioms Composed.Examples.TokenRing.stale_no_newSim
 #print axioms Composed.Prog.runL_nil_site
 #print axioms Composed.Prog.runL_nil_keeps_on
 #print axioms Composed.Prog.rollback_related_gap_on

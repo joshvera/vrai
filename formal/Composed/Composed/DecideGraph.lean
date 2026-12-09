@@ -309,15 +309,15 @@ theorem none_not_mem_exits {l : List (Option (Out σ ε (α ⊕ β)))} :
 section rows
 variable {k : α → Act σ ε (α ⊕ β)} {body : α → σ → List (Option (Out σ ε (α ⊕ β)))}
 
-theorem mem_succs_body (hb : ∀ a s, Exact (k a) s (body a s)) {c c' : α × σ} :
+theorem mem_succs_body {c c' : α × σ} (hb : Exact (k c.1) c.2 (body c.1 c.2)) :
     c' ∈ succs (body c.1 c.2) ↔ Next k c c' :=
-  mem_succs.trans (hb c.1 c.2).run
+  mem_succs.trans hb.run
 
-theorem mem_exits_body (hb : ∀ a s, Exact (k a) s (body a s)) {c : α × σ} {o : Out σ ε β} :
+theorem mem_exits_body {c : α × σ} {o : Out σ ε β} (hb : Exact (k c.1) c.2 (body c.1 c.2)) :
     some o ∈ exits (body c.1 c.2) ↔ Exit k c o := by
   cases o with
-  | ok b t => exact mem_exits_ok.trans (hb c.1 c.2).run
-  | err e t => exact mem_exits_err.trans (hb c.1 c.2).run
+  | ok b t => exact mem_exits_ok.trans hb.run
+  | err e t => exact mem_exits_err.trans hb.run
 
 end rows
 
