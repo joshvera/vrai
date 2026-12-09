@@ -1,6 +1,7 @@
 import Pipeline.Search
 import Pipeline.Surface.Decode
 import Pipeline.Surface.Diff
+import Pipeline.Surface.RefineDiff
 import Pipeline.RefineVerify
 
 /-!

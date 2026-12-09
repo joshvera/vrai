@@ -2,7 +2,7 @@ name: pipeline
 on:
   push:
     paths: ["formal/Pipeline/**", "formal/TypedTLA/**", "formal/Composed/**", "formal/SpockIR/**", "formal/Cert/**", ".github/workflows/pipeline.yml",
-            "tools/spock/ast_dump.rs", "tools/spock/ir_dump.rs", "ci/elabdiff.py", "ci/elab_mutants_expected.txt",
+            "tools/spock/ast_dump.rs", "tools/spock/ir_dump.rs", "ci/elabdiff.py", "ci/elab_mutants_expected.txt", "ci/refines_expected.txt",
             "spock/specs/**", "spock/examples/**", "spock/crates/spock_syntax/**", "spock/crates/spock_types/**"]
   workflow_dispatch:
 jobs:
@@ -14,8 +14,11 @@ jobs:
     # formal/Cert), its adequacy, and the same verdicts through the IR.
     # M5: verdicts about .spock files' syntax trees through elabModel (Pipeline/Surface), and
     # the pointwise diff of elabModel against the IR the in-tree spock lowers the same files to.
-    # formal/Cert), its adequacy, and the same verdicts through the IR. Also symmetry reduction
-    # (Pipeline/IR/CheckSym): verdicts on orbit representatives and their negative tests.
+    # Also symmetry reduction (Pipeline/IR/CheckSym): verdicts on orbit representatives and
+    # their negative tests.
+    # M6a: refinement under per-action weak and strong fairness (Pipeline/Refine), the corpus
+    # refinements of ci/certs.txt that elabRefine accepts, and the diff of elabRefine against
+    # the IR's refinement entries.
     runs-on: jog
     timeout-minutes: 60
     steps:
@@ -60,3 +63,5 @@ jobs:
           python3 ci/elabdiff.py mutants formal/Pipeline/.lake/build/bin/pipeline
           spock/target/release/examples/ast_dump spock/target/release/examples/ir_dump
           spock/specs ir work-mutants --samples 2000 --expected ci/elab_mutants_expected.txt
+      - name: the corpus refinements elabRefine accepts, and their diff against spock's IR
+        run: python3 ci/elabdiff.py refines formal/Pipeline/.lake/build/bin/pipeline ast ir spock ci/refines_expected.txt --max-states 300

@@ -7,6 +7,7 @@ usage: elabdiff.py gen     PIPELINE AST_DIR GEN_DIR [--check]
        elabdiff.py diff    PIPELINE AST_DIR IR_DIR WORK [--max-states N] [--samples K]
                            [--timeout S] [--only SUBSTR] [--allow FILE]
        elabdiff.py mutants PIPELINE AST_DUMP IR_DUMP SPECS_DIR IR_DIR WORK [--samples K]
+       elabdiff.py refines PIPELINE AST_DIR IR_DIR SPOCK_DIR EXPECTED [--max-states N]
 
 AST_DIR and IR_DIR are what tools/spock/ast_dump.rs and ir_dump.rs wrote for the same spock
 tree. PIPELINE is formal/Pipeline's executable.
@@ -15,6 +16,10 @@ gen      the syntax trees the Lean theorems mention (GEN below), as Lean modules
          --check, fails unless the committed modules are what the exporter gives now.
 census   which models `elabModel` accepts, and the reasons it rejects the rest.
 diff     the pointwise diff (`pipeline diff`) of every accepted model; fails on a mismatch.
+refines  every corpus refinement of EXPECTED (`spec model k | outcome`): `pipeline refine`
+         must print the listed outcome (`refines`, or the reason `elabRefine` rejects the
+         model), and where it refines, `pipeline refdiff` (the mapping, the spec's steps and
+         both sides' fairness against spock's IR) must find no mismatch.
 mutants  one-token mutants of the functions and actions of MUTATED specs: the mutant's tree
          against the original's IR. Reports those the diff kills, and of those, how many
          leave the state and transition counts unchanged (count matching misses them).
@@ -113,6 +118,49 @@ def census(a, quiet=False):
         for r, n in reasons.most_common(15):
             print(f"  {n:4} {r}")
     return lines
+
+def uses(spock_dir, spec):
+    """The files a spec uses, transitively, as `module=AST` arguments' (module, spec) pairs."""
+    here, seen, todo = os.path.dirname(spec), [], [spec]
+    while todo:
+        src = open(os.path.join(spock_dir, todo.pop())).read()
+        for m in re.findall(r"^use (\w+)", src, re.M):
+            dep = os.path.join(here, m + ".spock")
+            if (m, dep) not in seen:
+                seen.append((m, dep)); todo.append(dep)
+    return seen
+
+def refines(a):
+    bad = 0
+    for line in open(a.expected):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        sm, want = (x.strip() for x in line.split("|", 1))
+        spec, model, k = sm.split()
+        ast = os.path.join(a.ast, stem(spec) + ".json")
+        deps = [f"{m}={os.path.join(a.ast, stem(d) + '.json')}" for m, d in uses(a.spock, spec)]
+        t0 = time.time()
+        got = run([a.pipeline, "refine", ast, model, k] + deps).stdout.strip()
+        outcome = got.split(":", 1)[0] if got.startswith("refines") else got
+        note = ""
+        if outcome == "refines":
+            ir = os.path.join(a.ir, f"{stem(spec)}__{model}.json")
+            r = run([a.pipeline, "refdiff", ast, model, k, ir, str(a.max_states)] + deps)
+            try:
+                d = json.loads(r.stdout.splitlines()[-1])
+            except (IndexError, ValueError):
+                d = {"rejected": r.stderr[-300:]}
+            if d.get("rejected") or d.get("mismatched"):
+                bad += 1
+                note = f"; diff against spock's IR: {d.get('rejected') or d['mismatches']}"
+            else:
+                note = f"; diff agrees at {d['states']} states ({d['agree']} comparisons, {d['inconclusive']} inconclusive)"
+        if outcome != want:
+            bad += 1
+            note += f"; EXPECTED {want}"
+        print(f"{spec} {model} #{k}: {got}{note} [{time.time() - t0:.1f} s]", flush=True)
+    sys.exit(1 if bad else 0)
 
 def diff_one(pipeline, ast, model, ir, max_states, samples, timeout, seed=1):
     try:
@@ -285,6 +333,9 @@ def main():
     m.add_argument("ir_dump"); m.add_argument("specs"); m.add_argument("ir"); m.add_argument("work")
     m.add_argument("--samples", type=int, default=2000); m.add_argument("--expected")
     m.set_defaults(f=mutants)
+    r = sub.add_parser("refines"); r.add_argument("pipeline"); r.add_argument("ast"); r.add_argument("ir")
+    r.add_argument("spock"); r.add_argument("expected")
+    r.add_argument("--max-states", type=int, default=300); r.set_defaults(f=refines)
     a = p.parse_args()
     a.f(a)
 

@@ -1,0 +1,29 @@
+# spec model k | outcome: the corpus refinements of ci/certs.txt and ci/certs_sym.txt through
+# elabRefine (M6a). `refines`: formal/Pipeline proves it (Proofs/ElabRefine*.lean) and CI diffs
+# its mapping, spec and fairness against spock's IR. Otherwise the reason elabRefine rejects
+# the model; its certificate stays in ci/certs.txt.
+specs/increment_locked.spock two_threads 0 | refines
+specs/increment_locked.spock two_threads 1 | refines
+specs/peterson.spock two_procs 0 | refines
+specs/lock_hs.spock two_procs 0 | rejected: unsupported method lock_inv on an unknown type
+specs/ewd840.spock ring_of_3 0 | refines
+specs/par_reach.spock mc 0 | rejected: unsupported method flatten on a Set
+specs/pcr_product.spock five 0 | refines
+specs/pcr_stages.spock five 0 | refines
+specs/tlcmc.spock graph_7 0 | rejected: a sequence
+specs/paxos.spock three_acceptors 0 | refines
+specs/voting.spock three_ballots 0 | refines
+specs/vote_proof.spock three_acceptors 0 | rejected: safe_at is recursive
+specs/voucher_transaction.spock issue 0 | refines
+specs/write_through_cache.spock two_procs 0 | rejected: a sequence
+specs/allocator_implementation.spock three_clients 0 | rejected: a sequence
+specs/write_through_cache.spock live 0 | rejected: a sequence
+specs/scheduling_allocator.spock refinement 0 | rejected: a sequence
+specs/barriers.spock six 0 | refines
+examples/effects/token_ring.spock live 0 | rejected: an effect handler
+specs/increment_seq.spock seq_threads 0 | rejected: a sequence
+# ci/certs_sym.txt: checked without the model's symmetry.
+specs/voting.spock three_acceptors 0 | refines
+specs/paxos.spock one_acceptor 0 | refines
+specs/german_control.spock two_nodes 0 | refines
+specs/german_data.spock two_nodes 0 | refines
