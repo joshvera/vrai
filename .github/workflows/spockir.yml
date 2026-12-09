@@ -1,14 +1,14 @@
 name: spockir
 on:
   push:
-    paths: ["formal/SpockIR/**", "tools/spock/**", "ci/**", ".github/workflows/spockir.yml"]
+    paths: ["formal/SpockIR/**", "formal/Composed/**", "tools/spock/**", "ci/**", ".github/workflows/spockir.yml"]
   workflow_dispatch:
 env:
   # The spock fork commit whose IR the Lean mirror follows.
   SPOCK_REV: 90e1827285b5dd1e612ea98caf74d287038f09a4
 jobs:
   roundtrip:
-    runs-on: ubuntu-latest
+    runs-on: jog
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5

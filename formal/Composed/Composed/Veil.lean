@@ -7,6 +7,9 @@ Veil (verse-lab/veil b1128cc5, Lean 4.35) and Loom cannot be imported on Lean 4.
 file transcribes their definitions at Veil's instance and proves theorems about the
 transcription. Loom is cited at dc269f2, the commit Veil b1128cc5 pins. Universes are fixed
 at `Type`, and the phantom `Mode` index of `VeilExecM` and `VeilM` is dropped.
+The Lean 4.35 package `formal/Interop/Veil` imports Veil at b1128cc5 and proves the
+transcription equal to it (`InteropVeil.demonic_wp_eq`, `angelic_wp_eq`, `toTransition_eq`,
+...), so the theorems here hold of Veil's own definitions.
 
 * `ExecM ρ σ α` is `VeilExecM m ρ σ α = ReaderT ρ (ExceptT Int (StateT σ DivM)) α`
   (`Veil/Frontend/DSL/Action/Semantics/Definitions.lean:56`), unfolded to a function. `DivM` is
@@ -49,6 +52,8 @@ to `fail`.
 
 `Act.eval` says nothing about these images: `ofVeil` maps `pickCont` to a choice over a
 predicate, so `eval` returns `none` there, and `wp_iff_eval` and `eval_complete` do not apply.
+`Finite.lean` gives the image `ofVeilL`, with the same runs, that `eval` covers when every
+`pickCont` has a list of its witnesses.
 
 Two reading aids, which refute nothing Veil states:
 

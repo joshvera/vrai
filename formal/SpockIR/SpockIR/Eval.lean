@@ -1,10 +1,13 @@
 import SpockIR.Syntax
 import SpockIR.Value
+import Composed.Act
 
 /-!
 # A reference evaluator for `spock_ir`
 
-Executable, not yet proved: the oracle the engine is diffed against. It follows RFD0001 and
+Total and structural, so the kernel can run it; the oracle the engine is diffed against.
+Actions denote programs in `Act` (`stepD`), and their successors are read off `Act.eval`
+(`SpockIR.Den` proves the reading exact). It follows RFD0001 and
 the engine's evaluation contract where the two meet:
 
 * `Int` is checked 64-bit: overflow, division by zero and `i64::MIN / -1` are `undefined`.
@@ -37,6 +40,13 @@ def Err.msg : Err → String
   | .undefined m | .limit m | .unsupported m => m
 
 abbrev M := Except Err
+
+/-- The error of an evaluation nested past the evaluator's budget (`evalF` and its companions
+at budget `0`). -/
+def budgetErr : Err := .limit "an evaluation nested past the evaluator's budget"
+
+/-- The error of `typeVals` at budget `0`. -/
+def typeBudgetErr : Err := .limit "a type nested past the evaluator's budget"
 
 def undef {α : Type} (m : String) : M α := throw (.undefined m)
 def unsup {α : Type} (m : String) : M α := throw (.unsupported m)
@@ -83,22 +93,28 @@ def product : List (List Val) → List (List Val)
   | [] => [[]]
   | xs :: rest => let tails := product rest; xs.flatMap (fun x => tails.map (x :: ·))
 
-def sortVals (xs : List Val) : List Val := xs.mergeSort (fun a b => Val.cmp a b != .gt)
+/-- The `k`-element sublists of `xs`, in the lexicographic order of `xs`'s positions. -/
+def sublistsLen : Nat → List Val → List (List Val)
+  | 0, _ => [[]]
+  | _ + 1, [] => []
+  | k + 1, x :: xs => (sublistsLen k xs).map (x :: ·) ++ sublistsLen (k + 1) xs
 
-/-- Every subset of a sorted list, each sorted, in spock's order. -/
+/-- Every subset of a sorted list, each sorted, in spock's order: shorter first, then
+element by element, which for a sorted list is `sublistsLen` size by size. -/
 def subsetsOf (xs : List Val) : M (List Val) :=
   if xs.length > maxSubsetsOf then throw (.limit s!"the subsets of a set of {xs.length} elements")
-  else
-    let all := xs.foldr (fun x acc => acc ++ acc.map (x :: ·)) [[]]
-    pure (sortVals (all.map Val.set))
+  else pure (((List.range (xs.length + 1)).flatMap (sublistsLen · xs)).map Val.set)
 
 def rangeVals (lo hi : Int) : M (List Val) :=
   if hi < lo then pure []
   else if hi - lo + 1 > maxElements then throw (.limit s!"the set {lo}..={hi}")
   else pure ((List.range (hi - lo + 1).toNat).map (fun (i : Nat) => Val.int (lo + (i : Int))))
 
-/-- Every value of a finite type, in spock's order. -/
-partial def typeVals (c : Ctx) (t : TyId) : M (List Val) := do
+/-- Every value of a finite type, in spock's order. `n` bounds the nesting of types, so that
+a type that contains itself is `limit`, not a loop. -/
+def typeVals (c : Ctx) : Nat → TyId → M (List Val)
+  | 0, _ => throw typeBudgetErr
+  | n + 1, t => do
   match c.prog.tys[t]? with
   | none => unsup s!"no type {t}"
   | some .bool => pure [.bool false, .bool true]
@@ -111,39 +127,52 @@ partial def typeVals (c : Ctx) (t : TyId) : M (List Val) := do
     | some { kind := .variant ctors, .. } => do
       let mut out := []
       for (ctor, i) in ctors.zipIdx do
-        let doms ← ctor.fields.mapM (fun f => typeVals c f.ty)
+        let doms ← ctor.fields.mapM (fun f => typeVals c n f.ty)
         out := out ++ (product doms).map (Val.ctor d i)
       pure out
     | some { kind := .struct fields, .. } => do
-      let doms ← fields.mapM (fun f => typeVals c f.ty)
+      let doms ← fields.mapM (fun f => typeVals c n f.ty)
       pure ((product doms).map (Val.struct d))
     | _ => unsup "a type domain over an abstract type"
   | some (.tuple ts) => do
-    let doms ← ts.mapM (typeVals c)
+    let doms ← ts.mapM (typeVals c n)
     pure ((product doms).map Val.tuple)
-  | some (.set e) => do subsetsOf (← typeVals c e)
+  | some (.set e) => do subsetsOf (← typeVals c n e)
   | some _ => unsup "a type domain over an infinite or unsupported type"
 
 mutual
 /-- Match a pattern, binding its locals. -/
-partial def matchPat (p : Pattern) (v : Val) (env : Env) : Option Env :=
-  match p, v with
-  | .wild, _ => some env
-  | .bind l, v => some (env.put l v)
-  | .bool b, .bool b' => if b == b' then some env else none
-  | .int n, .int n' => if n == n' then some env else none
-  | .atom _ i, .atom _ j => if i == j then some env else none
-  | .ctor _ i ps, .ctor _ j vs =>
+def matchPat : Pattern → Val → Env → Option Env
+  | .wild, _, env => some env
+  | .bind l, v, env => some (env.put l v)
+  | .bool b, .bool b', env => if b == b' then some env else none
+  | .int n, .int n', env => if n == n' then some env else none
+  | .atom _ i, .atom _ j, env => if i == j then some env else none
+  | .ctor _ i ps, .ctor _ j vs, env =>
     if i == j && ps.length == vs.length then matchAll ps vs env else none
-  | .tuple ps, .tuple vs => if ps.length == vs.length then matchAll ps vs env else none
-  | .or alts, v => alts.findSome? (fun a => matchPat a v env)
-  | _, _ => none
+  | .tuple ps, .tuple vs, env => if ps.length == vs.length then matchAll ps vs env else none
+  | .or alts, v, env => matchAny alts v env
+  | _, _, _ => none
 
-partial def matchAll : List Pattern → List Val → Env → Option Env
+def matchAll : List Pattern → List Val → Env → Option Env
   | [], [], env => some env
   | p :: ps, v :: vs, env => (matchPat p v env).bind (matchAll ps vs)
   | _, _, _ => none
+
+/-- The first alternative that matches. -/
+def matchAny : List Pattern → Val → Env → Option Env
+  | [], _, _ => none
+  | p :: ps, v, env => match matchPat p v env with
+    | some env' => some env'
+    | none => matchAny ps v env
 end
+
+/-- The first arm whose pattern matches, with its bindings. -/
+def findArm {β : Type} (v : Val) (env : Env) : List (Pattern × β) → Option (Env × β)
+  | [] => none
+  | (p, b) :: arms => match matchPat p v env with
+    | some env' => some (env', b)
+    | none => findArm v env arms
 
 /-- A path step with its index evaluated. -/
 inductive PathV where
@@ -163,20 +192,19 @@ def seqPos (xs : List Val) (i : Val) : M Nat := do
 
 /-- `base` with the value at `path` replaced by `new`. A map key that isn't there is added
 when it is the last step, and is an error inside a longer path. -/
-partial def updatePath (base : Val) (path : List PathV) (new : Val) : M Val :=
-  match path, base with
-  | [], _ => pure new
-  | .field i :: rest, .struct t fs => do return .struct t (← setAt fs i (updatePath · rest new))
-  | .component i :: rest, .tuple fs => do return .tuple (← setAt fs i (updatePath · rest new))
-  | .index k :: rest, .map es => do
+def updatePath : List PathV → Val → Val → M Val
+  | [], _, new => pure new
+  | .field i :: rest, .struct t fs, new => do return .struct t (← setAt fs i (updatePath rest · new))
+  | .component i :: rest, .tuple fs, new => do return .tuple (← setAt fs i (updatePath rest · new))
+  | .index k :: rest, .map es, new => do
     match rest, Val.lookup k es with
     | [], _ => return .map (Val.put k new es)
-    | _, some old => return .map (Val.put k (← updatePath old rest new) es)
+    | _, some old => return .map (Val.put k (← updatePath rest old new) es)
     | _, none => undef "the key isn't in the map"
-  | .index k :: rest, .seq xs => do
+  | .index k :: rest, .seq xs, new => do
     let i ← seqPos xs k
-    return .seq (← setAt xs i (updatePath · rest new))
-  | _, _ => unsup "an update path that doesn't fit its value"
+    return .seq (← setAt xs i (updatePath rest · new))
+  | _ :: _, _, _ => unsup "an update path that doesn't fit its value"
 
 /-- Is `x` an element of `c` (a set, a sequence, or a map's keys)? -/
 def memOf (x c : Val) : M Bool :=
@@ -254,13 +282,122 @@ def builtinVals (b : Builtin) (vs : List Val) : M Val := do
   | .toNat, [.int n] => if n < 0 then undef s!"{n} is not a Nat" else pure (.int n)
   | _, _ => unsup "a built-in applied to values it doesn't take"
 
+/-! ## Actions as `Act` programs
+
+An action's body denotes a program in Vrai's `Act` over the state `Val`, with errors `Err`
+and no result: a run that ends in `ok () s` yields the successor `s`. `oneOf` and `any` are
+list choices (`Act.pick`), `stop` is the empty choice, an error is `Act.fail`, `yield` sets
+the state. Expressions are deterministic and are evaluated while the program is built. The
+evaluator does not walk the body: it reads the outcomes of the program off `Act.eval`, in
+order (`collect`, `firstOk`). -/
+
+/-- An outcome of an action's program. -/
+abbrev Prog := Composed.Act Val Err Unit
+abbrev Outs := List (Option (Composed.Out Val Err Unit))
+
+/-- The empty choice: no outcome. -/
+def Prog.none : Prog := Composed.Act.pick (.list [])
+
+/-- Go on with `k` on a value, or fail with the error. -/
+def Prog.lift {α : Type} (m : M α) (k : α → Prog) : Prog :=
+  match m with
+  | .ok a => k a
+  | .error e => Composed.Act.fail e
+
+/-- Choose one of `xs`, then `k`. -/
+def Prog.oneOf {α : Type} (xs : List α) (k : α → Prog) : Prog :=
+  Composed.Act.bind (Composed.Act.pick (.list xs)) k
+
+/-- The successors an action's outcomes list, in order: the first error is the answer
+(`search.rs:1832-1876`); a search that gave up (never, on these programs) is `limit`. -/
+def collect : Outs → M (List Val)
+  | [] => pure []
+  | none :: _ => throw (.limit "an action whose outcomes cannot be listed")
+  | some (.err e _) :: _ => throw e
+  | some (.ok () s) :: rest => do return s :: (← collect rest)
+
+/-- Is there a successor, reading the outcomes in order up to the first: an error before it
+is the answer, one after it is not raised. -/
+def firstOk : Outs → M Bool
+  | [] => pure false
+  | none :: _ => throw (.limit "an action whose outcomes cannot be listed")
+  | some (.err e _) :: _ => throw e
+  | some (.ok () _) :: _ => pure true
+
+/-- The arguments of a call in a fresh frame of `n` locals. -/
+def Env.ofArgs (vals : List Val) (n : Nat) : Env :=
+  vals.zipIdx.foldl (fun en (v, i) => en.put i v) (Env.new n)
+
+/-- Where the outcomes of programs are read from: `Act.eval` with no loop fuel (the programs
+have no loops), from any state. -/
+def outs (p : Prog) : Outs := Composed.Act.eval 0 p default
+
+/-- What a step's program needs from the expression layer: the meaning of expressions,
+domains and called actions (the callee's successors, in full) in an environment. -/
+structure Sem where
+  eval : Env → Expr → M Val
+  evals : Env → List Expr → M (List Val)
+  domain : Env → Domain → M (List Val)
+  call : ActionId → List Val → M (List Val)
+
+/-- Either program: the outcomes of `p`, then those of `q`. -/
+def Prog.or (p q : Prog) : Prog := Prog.oneOf [true, false] fun b => if b then p else q
+
+mutual
+/-- **The denotation of a step**: its program in `Act`, by structural recursion on the step,
+given the meaning of the expressions in it. -/
+def stepD (S : Sem) (env : Env) : Step → Prog
+  | .yield e => Prog.lift (S.eval env e) Composed.Act.set
+  | .stop => Prog.none
+  | .let_ l v k => Prog.lift (S.eval env v) fun x => stepD S (env.put l x) k
+  | .oneOf l d k => Prog.lift (S.domain env d) fun xs =>
+      Prog.oneOf xs fun x => stepD S (env.put l x) k
+  | .any bs => anyD S env bs
+  | .ite cnd t f => Prog.lift (do (← S.eval env cnd).asBool) fun b =>
+      if b then stepD S env t else stepD S env f
+  | .match_ s arms => Prog.lift (S.eval env s) fun v => armsD S env v arms
+  | .bind l a args k => Prog.lift (S.evals env args) fun vals =>
+      -- The callee's successors are found in full first, as the engine does: its errors
+      -- come before any of the continuation's.
+      Prog.lift (S.call a vals) fun succs =>
+        Prog.oneOf succs fun s => stepD S (env.put l s) k
+  | .random l d o => Prog.lift (S.domain env d) fun xs =>
+      Prog.lift (xs.mapM fun x => S.eval (env.put l x) o) fun vs =>
+        Prog.oneOf vs Composed.Act.set
+
+/-- `any`: each branch's outcomes, in order. -/
+def anyD (S : Sem) (env : Env) : List Step → Prog
+  | [] => Prog.none
+  | b :: bs => Prog.or (stepD S env b) (anyD S env bs)
+
+/-- `match`: the first arm whose pattern matches. -/
+def armsD (S : Sem) (env : Env) (v : Val) : List (Pattern × Step) → Prog
+  | [] => Composed.Act.fail (.undefined "no arm of the match matches")
+  | (p, k) :: arms => match matchPat p v env with
+    | some env' => stepD S env' k
+    | none => armsD S env v arms
+end
+
+/-- The program of `action(args)`; `args` fill its parameters, `self` first. -/
+def actionD (S : Sem) (c : Ctx) (a : ActionId) (args : List Val) : Prog :=
+  match c.prog.actions[a]? with
+  | none => Composed.Act.fail (.unsupported s!"no action {a}")
+  | some act =>
+    if args.length != act.params || act.params > act.locals.length then
+      Composed.Act.fail (.unsupported s!"action {a} takes {act.params} arguments, given {args.length}")
+    else stepD S (Env.ofArgs args act.locals.length) act.body
+
 mutual
 
-partial def eval (c : Ctx) (fuel : Nat) (env : Env) (e : Expr) : M Val := do
-  let .mk kind _ := e
+/-- Evaluate an expression. `n` is the evaluator's budget of nesting, structural so that the
+function is total and the kernel can run it; past it the answer is `limit`. `fuel` is
+spock's recursion depth, spent by calls of recursive functions only. -/
+def evalF : Nat → Ctx → Nat → Env → Expr → M Val
+  | 0, _, _, _, _ => throw budgetErr
+  | n + 1, c, fuel, env, .mk kind _ =>
   match kind with
   | .bool b => pure (.bool b)
-  | .int n => chk n
+  | .int k => chk k
   | .atom t i => pure (.atom t i)
   | .const k => match c.consts[k]? with
     | some v => pure v
@@ -268,197 +405,211 @@ partial def eval (c : Ctx) (fuel : Nat) (env : Env) (e : Expr) : M Val := do
   | .local_ l => match env[l]? with
     | some v => pure v
     | none => unsup s!"no local {l}"
-  | .field e i => match ← eval c fuel env e with
+  | .field e i => do
+    match ← evalF n c fuel env e with
     | .struct _ fs => match fs[i]? with
       | some v => pure v
       | none => unsup s!"no field {i}"
     | _ => unsup "a field of a value that isn't a struct"
-  | .component e i => match ← eval c fuel env e with
+  | .component e i => do
+    match ← evalF n c fuel env e with
     | .tuple fs => match fs[i]? with
       | some v => pure v
       | none => unsup s!"no component {i}"
     | _ => unsup "a component of a value that isn't a tuple"
   | .index b k => do
-    let bv ← eval c fuel env b
-    let kv ← eval c fuel env k
+    let bv ← evalF n c fuel env b
+    let kv ← evalF n c fuel env k
     match bv with
     | .map es => match Val.lookup kv es with
       | some v => pure v
       | none => undef "the key isn't in the map"
     | .seq xs => do let i ← seqPos xs kv; pure (xs[i]?.getD default)
     | _ => unsup "an index into a value that isn't a map or a sequence"
-  | .unary .not a => do return .bool (!(← (← eval c fuel env a).asBool))
-  | .unary .neg a => do chk (-(← (← eval c fuel env a).asInt))
-  | .binary op a b => binary c fuel env op a b
-  | .builtin b args => builtin c fuel env b args
+  | .unary .not a => do return .bool (!(← (← evalF n c fuel env a).asBool))
+  | .unary .neg a => do chk (-(← (← evalF n c fuel env a).asInt))
+  | .binary .and a b => do
+    if ← (← evalF n c fuel env a).asBool then return .bool (← (← evalF n c fuel env b).asBool)
+    else return .bool false
+  | .binary .or a b => do
+    if ← (← evalF n c fuel env a).asBool then return .bool true
+    else return .bool (← (← evalF n c fuel env b).asBool)
+  | .binary .implies a b => do
+    if ← (← evalF n c fuel env a).asBool then return .bool (← (← evalF n c fuel env b).asBool)
+    else return .bool true
+  | .binary op a b => do binaryVals op (← evalF n c fuel env a) (← evalF n c fuel env b)
+  | .builtin .defined [a] => match evalF n c fuel env a with
+    | .ok v => pure v
+    | .error (.undefined _) => pure (.bool false)
+    | .error e => throw e
+  | .builtin .defined _ => unsup "Defined takes one argument"
+  | .builtin (.bitvec _) _ => unsup "BitVec"
+  | .builtin b args => do builtinVals b (← evalsF n c fuel env args)
   | .call f args => do
     let some fn := c.prog.fns[f]? | unsup s!"no function {f}"
-    let vals ← args.mapM (eval c fuel env)
+    let vals ← evalsF n c fuel env args
     let fuel' ← if fn.recursive then
         (if fuel == 0 then throw (.limit s!"a recursion deeper than {maxDepth} calls")
          else pure (fuel - 1))
       else pure fuel
     if vals.length != fn.params || fn.params > fn.locals.length then
       unsup s!"function {f} takes {fn.params} arguments, given {vals.length}"
-    let env' := vals.zipIdx.foldl (fun en (v, i) => en.put i v) (Env.new fn.locals.length)
-    eval c fuel' env' fn.body
+    evalF n c fuel' (Env.ofArgs vals fn.locals.length) fn.body
   | .ite cnd t f => do
-    if ← (← eval c fuel env cnd).asBool then eval c fuel env t else eval c fuel env f
+    if ← (← evalF n c fuel env cnd).asBool then evalF n c fuel env t else evalF n c fuel env f
   | .match_ s arms => do
-    let v ← eval c fuel env s
-    match arms.findSome? (fun (p, body) => (matchPat p v env).map (·, body)) with
-    | some (env', body) => eval c fuel env' body
+    let v ← evalF n c fuel env s
+    match findArm v env arms with
+    | some (env', body) => evalF n c fuel env' body
     | none => undef "no arm of the match matches"
-  | .let_ l v body => do eval c fuel (env.put l (← eval c fuel env v)) body
-  | .struct t fs => do return .struct t (← fs.mapM (eval c fuel env))
-  | .ctor t i fs => do return .ctor t i (← fs.mapM (eval c fuel env))
-  | .tuple es => do return .tuple (← es.mapM (eval c fuel env))
-  | .set es => do return Val.mkSet (← es.mapM (eval c fuel env))
-  | .seq es => do return .seq (← es.mapM (eval c fuel env))
+  | .let_ l v body => do evalF n c fuel (env.put l (← evalF n c fuel env v)) body
+  | .struct t fs => do return .struct t (← evalsF n c fuel env fs)
+  | .ctor t i fs => do return .ctor t i (← evalsF n c fuel env fs)
+  | .tuple es => do return .tuple (← evalsF n c fuel env es)
+  | .set es => do return Val.mkSet (← evalsF n c fuel env es)
+  | .seq es => do return .seq (← evalsF n c fuel env es)
   | .map es => do
     let mut out : List (Val × Val) := []
     for (k, v) in es do
-      let kv ← eval c fuel env k
+      let kv ← evalF n c fuel env k
       if (Val.lookup kv out).isSome then undef "a map literal with a key twice"
-      out := Val.put kv (← eval c fuel env v) out
+      out := Val.put kv (← evalF n c fuel env v) out
     return .map out
   | .update b ups => do
-    let mut cur ← eval c fuel env b
+    let mut cur ← evalF n c fuel env b
     for (path, v) in ups do
       let pv ← path.mapM fun
         | .field i => pure (PathV.field i)
         | .component i => pure (PathV.component i)
-        | .index k => do return PathV.index (← eval c fuel env k)
-      cur ← updatePath cur pv (← eval c fuel env v)
+        | .index k => do return PathV.index (← evalF n c fuel env k)
+      cur ← updatePath pv cur (← evalF n c fuel env v)
     return cur
-  | .quant ex bs body => do return .bool (← quant c fuel env ex bs body)
+  | .quant ex bs body => do return .bool (← quantF n c fuel env ex bs body)
   | .choose l d body => do
-    let xs ← domain c fuel env d
-    let found ← xs.findM? (fun x => do (← eval c fuel (env.put l x) body).asBool)
+    let xs ← domainF n c fuel env d
+    let found ← xs.findM? (fun x => do (← evalF n c fuel (env.put l x) body).asBool)
     match found with
     | some x => pure x
     | none => undef "`choose` found no element"
   | .setOf bs filter v => do
-    let vals ← combos c fuel env bs (fun env' => do
+    let vals ← combosF n c fuel env bs (fun env' => do
       match filter with
-      | some f => if ← (← eval c fuel env' f).asBool then return [← eval c fuel env' v] else return []
-      | none => return [← eval c fuel env' v])
+      | some f =>
+        if ← (← evalF n c fuel env' f).asBool then return [← evalF n c fuel env' v] else return []
+      | none => return [← evalF n c fuel env' v])
     let out := Val.normSet vals
     if out.length > maxElements then throw (.limit "a set past its size") else pure (.set out)
+  | .seqOf bs filter v => do
+    -- In the order the binders visit their domains, the first outermost; duplicates kept (F0012).
+    let vals ← combosF n c fuel env bs (fun env' => do
+      match filter with
+      | some f =>
+        if ← (← evalF n c fuel env' f).asBool then return [← evalF n c fuel env' v] else return []
+      | none => return [← evalF n c fuel env' v])
+    pure (.seq vals)
   | .sumOf bs v => do
     -- Every combination counts, equal values each (F0012).
-    let vals ← combos c fuel env bs (fun env' => do return [← eval c fuel env' v])
+    let vals ← combosF n c fuel env bs (fun env' => do return [← evalF n c fuel env' v])
     let mut total : Int := 0
     for x in vals do
       total := total + (← x.asInt)
       let _ ← chk total
     return .int total
   | .mapOf l d v => do
-    let xs ← domain c fuel env d
+    let xs ← domainF n c fuel env d
     let mut out : List (Val × Val) := []
     for x in xs do
-      out := Val.put x (← eval c fuel (env.put l x) v) out
+      out := Val.put x (← evalF n c fuel (env.put l x) v) out
     return .map out
   | .enabled a args => do
-    let vals ← args.mapM (eval c fuel env)
-    return .bool !(← runAction c fuel a vals true).isEmpty
+    let vals ← evalsF n c fuel env args
+    return .bool (← firstOk (outsF n c fuel a vals))
   | .bitvec _ => unsup "BitVec"
 
-partial def evalBool (c : Ctx) (fuel : Nat) (env : Env) (e : Expr) : M Bool := do (← eval c fuel env e).asBool
-
-partial def binary (c : Ctx) (fuel : Nat) (env : Env) (op : BinOp) (a b : Expr) : M Val := do
-  match op with
-  | .and => if ← evalBool c fuel env a then return .bool (← evalBool c fuel env b) else return .bool false
-  | .or => if ← evalBool c fuel env a then return .bool true else return .bool (← evalBool c fuel env b)
-  | .implies => if ← evalBool c fuel env a then return .bool (← evalBool c fuel env b) else return .bool true
-  | _ => binaryVals op (← eval c fuel env a) (← eval c fuel env b)
-
-partial def builtin (c : Ctx) (fuel : Nat) (env : Env) (b : Builtin) (args : List Expr) : M Val := do
-  match b, args with
-  | .defined, [a] => match eval c fuel env a with
-    | .ok v => pure v
-    | .error (.undefined _) => pure (.bool false)
-    | .error e => throw e
-  | .defined, _ => unsup "Defined takes one argument"
-  | .bitvec _, _ => unsup "BitVec"
-  | _, _ => builtinVals b (← args.mapM (eval c fuel env))
+/-- Evaluate a list of expressions, left to right. -/
+def evalsF : Nat → Ctx → Nat → Env → List Expr → M (List Val)
+  | 0, _, _, _, _ => throw budgetErr
+  | n + 1, c, fuel, env, es => es.mapM (evalF n c fuel env)
 
 /-- The values a binder ranges over, in spock's order. -/
-partial def domain (c : Ctx) (fuel : Nat) (env : Env) : Domain → M (List Val)
-  | .set e => do
-    match ← eval c fuel env e with
+def domainF : Nat → Ctx → Nat → Env → Domain → M (List Val)
+  | 0, _, _, _, _ => throw budgetErr
+  | n + 1, c, fuel, env, .set e => do
+    match ← evalF n c fuel env e with
     | .set xs => pure xs
     | _ => unsup "a domain that isn't a set"
-  | .type t => typeVals c t
+  | n + 1, c, _, _, .type t => typeVals c (n + 1) t
+  | n + 1, c, fuel, env, .seq e => do
+    match ← evalF n c fuel env e with
+    | .seq xs => pure xs
+    | _ => unsup "a sequence domain that isn't a sequence"
 
 /-- `all` (`ex = false`) or `any` (`ex = true`), stopping at the first decisive element. -/
-partial def quant (c : Ctx) (fuel : Nat) (env : Env) (ex : Bool) :
-    List (LocalId × Domain) → Expr → M Bool
-  | [], body => evalBool c fuel env body
-  | (l, d) :: rest, body => do
-    for x in (← domain c fuel env d) do
-      let r ← quant c fuel (env.put l x) ex rest body
+def quantF : Nat → Ctx → Nat → Env → Bool → List (LocalId × Domain) → Expr → M Bool
+  | 0, _, _, _, _, _, _ => throw budgetErr
+  | n + 1, c, fuel, env, _, [], body => do (← evalF n c fuel env body).asBool
+  | n + 1, c, fuel, env, ex, (l, d) :: rest, body => do
+    for x in (← domainF n c fuel env d) do
+      let r ← quantF n c fuel (env.put l x) ex rest body
       if r == ex then return ex
     return !ex
 
 /-- Every combination of the binders, each with `f`'s values, in order. -/
-partial def combos (c : Ctx) (fuel : Nat) (env : Env) :
-    List (LocalId × Domain) → (Env → M (List Val)) → M (List Val)
-  | [], f => f env
-  | (l, d) :: rest, f => do
+def combosF : Nat → Ctx → Nat → Env → List (LocalId × Domain) → (Env → M (List Val)) →
+    M (List Val)
+  | 0, _, _, _, _, _ => throw budgetErr
+  | _ + 1, _, _, env, [], f => f env
+  | n + 1, c, fuel, env, (l, d) :: rest, f => do
     let mut out := []
-    for x in (← domain c fuel env d) do
-      out := out ++ (← combos c fuel (env.put l x) rest f)
+    for x in (← domainF n c fuel env d) do
+      out := out ++ (← combosF n c fuel (env.put l x) rest f)
     return out
 
-/-- The successors of a step, in the order the engine emits them. With `first`, stop at the
-first one (`enabled`). -/
-partial def steps (c : Ctx) (fuel : Nat) (env : Env) (first : Bool) : Step → M (List Val)
-  | .yield e => do return [← eval c fuel env e]
-  | .stop => pure []
-  | .let_ l v k => do steps c fuel (env.put l (← eval c fuel env v)) first k
-  | .oneOf l d k => do
-    let mut out := []
-    for x in (← domain c fuel env d) do
-      if first && !out.isEmpty then break
-      out := out ++ (← steps c fuel (env.put l x) first k)
-    return out
-  | .any bs => do
-    let mut out := []
-    for b in bs do
-      if first && !out.isEmpty then break
-      out := out ++ (← steps c fuel env first b)
-    return out
-  | .ite cnd t f => do
-    if ← evalBool c fuel env cnd then steps c fuel env first t else steps c fuel env first f
-  | .match_ s arms => do
-    let v ← eval c fuel env s
-    match arms.findSome? (fun (p, k) => (matchPat p v env).map (·, k)) with
-    | some (env', k) => steps c fuel env' first k
-    | none => undef "no arm of the match matches"
-  | .bind l a args k => do
-    let vals ← args.mapM (eval c fuel env)
-    let mut out := []
-    for s in (← runAction c fuel a vals false) do
-      if first && !out.isEmpty then break
-      out := out ++ (← steps c fuel (env.put l s) first k)
-    return out
-  | .random l d o => do
-    let mut out := []
-    for x in (← domain c fuel env d) do
-      out := out ++ [← eval c fuel (env.put l x) o]
-    return out
-
-/-- The successors of `action(args)`; `args` fill its parameters, `self` first. -/
-partial def runAction (c : Ctx) (fuel : Nat) (a : ActionId) (args : List Val) (first : Bool) :
-    M (List Val) := do
-  let some act := c.prog.actions[a]? | unsup s!"no action {a}"
-  if args.length != act.params || act.params > act.locals.length then
-    unsup s!"action {a} takes {act.params} arguments, given {args.length}"
-  let env := args.zipIdx.foldl (fun en (v, i) => en.put i v) (Env.new act.locals.length)
-  steps c fuel env first act.body
+/-- The outcomes of `action(args)`'s program, in order. -/
+def outsF : Nat → Ctx → Nat → ActionId → List Val → Outs
+  | 0, _, _, _, _ => [some (.err budgetErr default)]
+  | n + 1, c, fuel, a, args =>
+    outs (actionD { eval := evalF n c fuel, evals := evalsF n c fuel, domain := domainF n c fuel,
+                    call := fun a vals => collect (outsF n c fuel a vals) } c a args)
 
 end
+
+/-- The evaluator's budget of nesting: far past any evaluation a machine stack holds. An answer
+that is not a budget error does not depend on it (`SpockIR.Mono`), and a certificate check
+fails on a budget error (`World.total`). -/
+def budget : Nat := 2 ^ 32
+
+def eval (c : Ctx) (fuel : Nat) (env : Env) (e : Expr) : M Val := evalF budget c fuel env e
+
+def evalBool (c : Ctx) (fuel : Nat) (env : Env) (e : Expr) : M Bool := do
+  (← eval c fuel env e).asBool
+
+def domain (c : Ctx) (fuel : Nat) (env : Env) (d : Domain) : M (List Val) :=
+  domainF budget c fuel env d
+
+def combos (c : Ctx) (fuel : Nat) (env : Env) (bs : List (LocalId × Domain))
+    (f : Env → M (List Val)) : M (List Val) :=
+  combosF budget c fuel env bs f
+
+/-- The meaning of expressions that step programs are built with, at budget `n`. -/
+def semAt (n : Nat) (c : Ctx) (fuel : Nat) : Sem :=
+  { eval := evalF n c fuel, evals := evalsF n c fuel, domain := domainF n c fuel,
+    call := fun a vals => collect (outsF n c fuel a vals) }
+
+theorem outsF_succ (n : Nat) (c : Ctx) (fuel : Nat) (a : ActionId) (args : List Val) :
+    outsF (n + 1) c fuel a args = outs (actionD (semAt n c fuel) c a args) := by
+  rw [outsF]; rfl
+
+def sem (c : Ctx) (fuel : Nat) : Sem := semAt (budget - 1) c fuel
+
+/-- The program of `action(args)`: its denotation in `Act`. -/
+def actionProg (c : Ctx) (fuel : Nat) (a : ActionId) (args : List Val) : Prog :=
+  actionD (sem c fuel) c a args
+
+/-- The successors of `action(args)`, in the order the engine emits them, read off `Act.eval`
+of the action's program. (`enabled` reads the same outcomes with `firstOk`, inside `evalF`.) -/
+def runAction (c : Ctx) (fuel : Nat) (a : ActionId) (args : List Val) : M (List Val) :=
+  collect (outs (actionProg c fuel a args))
 
 /-- Evaluate the constants in order: each uses only earlier ones (`spock_types::order`). -/
 def Ctx.load (p : Program) : M Ctx := do
@@ -469,10 +620,10 @@ def Ctx.load (p : Program) : M Ctx := do
     | none => unsup s!"constant {k.name} has no value"
   return c
 
-def Ctx.initStates (c : Ctx) : M (List Val) := runAction c maxDepth c.prog.model.init [] false
+def Ctx.initStates (c : Ctx) : M (List Val) := runAction c maxDepth c.prog.model.init []
 
 def Ctx.successors (c : Ctx) (s : Val) : M (List Val) :=
-  runAction c maxDepth c.prog.model.next [s] false
+  runAction c maxDepth c.prog.model.next [s]
 
 /-- The value of the model's function `f` of one state, `fn(self: State) -> Bool`. -/
 def Ctx.predicate (c : Ctx) (f : FnId) (s : Val) : M Bool := do

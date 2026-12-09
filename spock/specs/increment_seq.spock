@@ -1,0 +1,104 @@
+// increment_locked.spock with a sequence field built by comprehensions (F0012), so that the
+// certificate checks cover `[v for x in d if p]` and sequence domains.
+//
+// Two threads each increment a counter once, reading it and writing it back in two steps
+// under a lock. A port of tlaplus/Examples specifications/SpecificationRefinement/good.tla
+// with good.cfg, which checks that it refines abstract.tla (Refinement) and bad.tla
+// (RefinesBad).
+
+use increment_abstract;
+
+use increment_racy;
+
+type Thread = 1..=2;
+
+type Pc = | Start | Inc | Done
+
+struct State {
+    pc: Map<Thread, Pc>,
+    counter: Int,
+    // What each thread read.
+    tmp: Map<Thread, Int>,
+    // The thread that holds the lock.
+    lock: Option<Thread>,
+    // Sequence comprehensions (F0012), to exercise the certificate checker's evaluator.
+    hist: Seq<Int>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            pc: { t -> Start for t: Thread },
+            counter: 0,
+            tmp: { t -> 0 for t: Thread },
+            lock: None,
+            hist: [0 for t in 1..=2],
+        }
+    }
+
+    // Take the lock and read the counter.
+    action get_counter(self, t: Thread) -> State {
+        require self.pc[t] == Start && self.lock == None;
+        Self {
+            ..self,
+            pc: self.pc.update(t, Inc),
+            tmp: self.tmp.update(t, self.counter),
+            lock: Some(t),
+        }
+    }
+
+    // Write back what was read, plus one, and release the lock.
+    action inc_counter(self, t: Thread) -> State {
+        require self.pc[t] == Inc && self.lock == Some(t);
+        Self { ..self, pc: self.pc.update(t, Done), counter: self.tmp[t] + 1, lock: None,
+               hist: [self.tmp[u] * 10 + v for u in 1..=2, v in [t, 0] if u != v] }
+    }
+
+    action next(self) -> State {
+        any t: Thread {
+            any { self.get_counter(t), self.inc_counter(t) }
+        }
+    }
+
+    // good.tla's Mapping: a thread that read the counter hasn't incremented it yet.
+    fn as_abstract(self) -> increment_abstract::State {
+        increment_abstract::State {
+            pc: { t -> as_abstract_pc(self.pc[t]) for t: Thread },
+            counter: self.counter,
+        }
+    }
+
+    // good.tla's BadMapping: bad.tla's state is good.tla's, without the lock.
+    fn as_racy(self) -> increment_racy::State {
+        increment_racy::State {
+            pc: { t -> as_racy_pc(self.pc[t]) for t: Thread },
+            counter: self.counter,
+            tmp: self.tmp,
+        }
+    }
+}
+
+fn as_abstract_pc(pc: Pc) -> increment_abstract::Pc {
+    match pc {
+        Start | Inc => increment_abstract::Pc::Start,
+        Done => increment_abstract::Pc::Done,
+    }
+}
+
+fn as_racy_pc(pc: Pc) -> increment_racy::Pc {
+    match pc {
+        Start => increment_racy::Pc::Start,
+        Inc => increment_racy::Pc::Inc,
+        Done => increment_racy::Pc::Done,
+    }
+}
+
+model seq_threads {
+    init = State::init;
+    next = State::next;
+    refines = [
+        increment_abstract::main via State::as_abstract,
+        increment_racy::main via State::as_racy,
+    ];
+    deadlock = false;
+}

@@ -159,12 +159,12 @@ theorem reach_node_any (w : World) {c : LCert Val Val w.I w.K}
 /-- **What `totalU` adds**, as `certify_total`: at every reachable state, every evaluator call
     the specs depend on returned a value. -/
 theorem certifyQ_total (w : World) (F : QFile) (h : certifyQ w F = true) :
-    okB w.c.initStates = true ∧ okB (runAction w.c maxDepth w.init [] false) = true ∧
+    okB w.c.initStates = true ∧ okB (runAction w.c maxDepth w.init []) = true ∧
     ∀ s, w.Reach s →
       okB (w.c.successors s) = true ∧ okB (callFn w.c w.map [s]) = true ∧
-      okB (runAction w.c maxDepth w.next [w.f s] false) = true ∧
-      (∀ i ∈ w.spec.toList, okB (runAction w.c maxDepth i.action (w.f s :: i.args) false) = true) ∧
-      (∀ i ∈ w.helpers.toList, okB (runAction w.c maxDepth i.action (s :: i.args) false) = true) := by
+      okB (runAction w.c maxDepth w.next [w.f s]) = true ∧
+      (∀ i ∈ w.spec.toList, okB (runAction w.c maxDepth i.action (w.f s :: i.args)) = true) ∧
+      (∀ i ∈ w.helpers.toList, okB (runAction w.c maxDepth i.action (s :: i.args)) = true) := by
   simp only [certifyQ, Bool.and_eq_true] at h
   obtain ⟨⟨-, ht⟩, hc⟩ := h
   simp only [World.total, Bool.and_eq_true, Array.all_eq_true] at ht
@@ -181,14 +181,14 @@ theorem certifyQ_total (w : World) (F : QFile) (h : certifyQ w F = true) :
   simp only [Array.getElem_toList] at hx
   rw [hx] at this
   obtain ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩ := this
-  have inst : ∀ (i : Inst) x, (match runAction w.c maxDepth i.action (x :: i.args) false with
+  have inst : ∀ (i : Inst) x, (match runAction w.c maxDepth i.action (x :: i.args) with
       | .error _ => false
       | .ok ys => match i.changes with
         | none => true
         | some ch => (x :: ys).all fun y => okB (callFn w.c ch [y])) = true →
-      okB (runAction w.c maxDepth i.action (x :: i.args) false) = true := by
+      okB (runAction w.c maxDepth i.action (x :: i.args)) = true := by
     intro i x hx
-    revert hx; cases runAction w.c maxDepth i.action (x :: i.args) false <;> simp [okB]
+    revert hx; cases runAction w.c maxDepth i.action (x :: i.args) <;> simp [okB]
   refine ⟨h1, h2, h3, fun i hi => ?_, fun i hi => ?_⟩
   · obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hi
     exact inst _ _ (h4 k (by simpa using hk))

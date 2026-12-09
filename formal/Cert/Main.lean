@@ -1,4 +1,5 @@
 import Cert.Spock
+import Cert.Bin
 import Cert.SpockSym
 
 /-!
@@ -31,22 +32,75 @@ def liftE {α : Type} (what : String) : M α → IO α
 def findIdx {α : Type} (xs : Array α) (p : α → Bool) : Option Nat :=
   (xs.zipIdx.find? fun (x, _) => p x).map (·.2)
 
+/-- A Lean module stating that the kernel checks `F` against refinement `k` of `prog`, in
+`parts` declarations (`certifyIR_of_parts`), each a share of the work the kernel holds. -/
+def writeLean (out : System.FilePath) (prog : Program) (k : Nat) (F : File) (parts : Nat) :
+    IO Unit := do
+  let ns := (out.fileStem.getD "Cert").capitalize
+  let w := Std.Format.defWidth
+  let partThms := (List.range parts).map fun j =>
+    s!"theorem part_{j} : certifyPartIR prog k file {parts} {j} = true := by decide +kernel"
+  let cases := (List.range parts).map fun j => s!"    if h{j} : j = {j} then h{j} ▸ part_{j} else"
+  let check := if parts ≤ 1 then
+      ["theorem check : certifyIR prog k file = true := by decide +kernel"]
+    else partThms ++ [
+      "theorem check : certifyIR prog k file = true :=",
+      s!"  certifyIR_of_parts (n := {parts}) (by decide) fun j hj =>"] ++ cases ++
+      ["    absurd hj (by omega)"]
+  IO.FS.writeFile out <| String.intercalate "\n" ([
+    "import Cert.Spock",
+    "/-! Written by `spockcert --lean`: a certificate and its program as Lean terms, checked by",
+    "the kernel (`decide +kernel`). -/",
+    "open SpockIR SpockCert",
+    s!"namespace {ns}",
+    s!"def prog : Program :=\n    {(Std.Format.nest 4 (repr prog)).pretty w}",
+    s!"def k : Nat := {k}",
+    s!"def file : File :=\n    {(Std.Format.nest 4 (repr F)).pretty w}"] ++ check ++ [
+    "/-- The refinement, over `Act.Run`, as a kernel-checked theorem. -/",
+    "theorem refines : type_of% (certifyIR_sound check) := certifyIR_sound check",
+    s!"end {ns}", ""])
+
 structure Loaded where
   w : World
   F : File
   total : Bool
+  /-- The embedded program, and the certificate's fields but nodes and edges. -/
+  pj : Json
+  cj : Json
 
-def load (path : String) : IO Loaded := do
-  let doc ← readJson path
+/-- A certificate file in either format: the program, the certificate's other fields, the
+    nodes and the edges. A binary file (`Cert.Bin`) starts with `SPOCKCRT`; any other is JSON. -/
+def readDoc (path : String) : IO (Json × Json × Array Val × Array (Array Nat)) := do
+  let bytes ← IO.FS.readBinFile path
+  if Bin.isBinary bytes then
+    let d ← match Bin.read bytes with
+      | .ok d => pure d
+      | .error e => throw (IO.userError s!"{path}: {e}")
+    return (← liftD "program" (field d.head "program"), d.head, d.nodes, d.edges)
+  let doc ← match String.fromUTF8? bytes with
+    | some t => match Json.parse t with
+      | .ok j => pure j
+      | .error e => throw (IO.userError s!"{path}: {e}")
+    | none => throw (IO.userError s!"{path}: neither a binary certificate nor UTF-8 JSON")
   let pj ← liftD "program" (field doc "program")
   let cj ← liftD "certificate" (field doc "certificate")
+  let nodes ← liftD "nodes" (do arr (← field cj "nodes"))
+  let st ← nodes.toArray.mapM fun n => liftD "state" (decodeVal n)
+  let ejs ← liftD "edges" (do arr (← field cj "edges"))
+  let edges ← ejs.toArray.mapM fun e => liftD "edges" (do (← nats e).toArray |> pure)
+  return (pj, cj, st, edges)
+
+/-- With `chunk = some (j, k)`, the rows of `tgt`, `seg` and `wit` are computed only for the
+    nodes `n % k = j`, unless a spec fairness instance `i % k = j` is in the chunk, whose graph
+    check reads every row. The other rows are left empty: `checkNode` at a chunk node reads only
+    its own row (`LiveOracle.checkNode_congr`, lifted to files by `certifyChunk_local`), so the chunk's verdict is the one it would
+    reach with every row, and each process computes only its share of successors. -/
+def load (path : String) (chunk : Option (Nat × Nat) := none) : IO Loaded := do
+  let (pj, cj, st, ejs) ← readDoc path
   let version ← liftD "version" (do nat (← field cj "version"))
   unless version == 3 do throw (IO.userError s!"certificate version {version}; this checker reads version 3")
   let k ← liftD "refinement" (do nat (← field cj "refinement"))
   let w ← liftD "world" (World.ofProgram pj k)
-  -- The certificate's nodes.
-  let nodes ← liftD "nodes" (do arr (← field cj "nodes"))
-  let st ← nodes.toArray.mapM fun n => liftD "state" (decodeVal n)
   -- Version 3: each node's representative is its image under `f`, and each edge's segment
   -- the two images; the checker computes them, and `check` tests them like any other.
   let rep := st.map w.f
@@ -75,15 +129,20 @@ def load (path : String) : IO Loaded := do
   let levels := pick.map fun p => (p.map (·.2.2.2)).getD #[]
   let depth ← liftD "depth" (do nat (← field cj "depth"))
   -- Edges: for each node, the oracle's successors in its order, matched by target state.
-  let ejs := (← liftD "edges" (do arr (← field cj "edges"))).toArray
   let mut tgt := #[]
   let mut seg := #[]
   let mut wit := #[]
+  let mine : Nat → Bool := match chunk with
+    | some (j, k) =>
+      if (List.range w.spec.size).any (· % k == j) then fun _ => true else fun n => n % k == j
+    | none => fun _ => true
   for n in [0:size] do
-    let es ← liftD "edges" (do arr (ejs.getD n Json.null))
-    let mut edges : Array Nat := #[]
-    for e in es do
-      edges := edges.push (← liftD "to" (nat e))
+    unless mine n do
+      tgt := tgt.push #[]
+      seg := seg.push #[]
+      wit := wit.push #[]
+      continue
+    let edges := ejs.getD n #[]
     let succs := w.succL (st.getD n default)
     let row := succs.toArray.map fun s' => edges.find? fun to => st.getD to default == s'
     let targets := row.map fun r => r.getD size
@@ -91,7 +150,7 @@ def load (path : String) : IO Loaded := do
     seg := seg.push (targets.map fun t => [rep.getD n default, rep.getD t default])
     wit := wit.push (targets.map fun _ => w.spec.map fun _ => 0)
   let F : File := { st, rep, ini, tgt, seg, wit, q, levels, depth }
-  return { w, F, total := true }
+  return { w, F, total := true, pj, cj }
 
 
 /-- A symmetric certificate (version 4, F0015 §4): nodes are orbit representatives; `group`
@@ -99,16 +158,12 @@ def load (path : String) : IO Loaded := do
     edge's renaming. Aligned with the World by renaming: an initial state `s` matches
     `[n, g]` when `g • st n = s`, and a successor `s'` of node `n` matches an edge when
     `pi • s' = st to`. As in version 3, `rep` and the segments are the images under `f`. -/
-def loadQ (path : String) : IO (World × QFile) := do
-  let doc ← readJson path
-  let pj ← liftD "program" (field doc "program")
-  let cj ← liftD "certificate" (field doc "certificate")
+def loadQ (path : String) : IO (Json × Json × World × QFile) := do
+  let (pj, cj, st, ejs) ← readDoc path
   let version ← liftD "version" (do nat (← field cj "version"))
   unless version == 4 do throw (IO.userError s!"symmetric certificate version {version}; this checker reads version 4")
   let k ← liftD "refinement" (do nat (← field cj "refinement"))
   let w ← liftD "world" (World.ofProgramQ pj k)
-  let nodes ← liftD "nodes" (do arr (← field cj "nodes"))
-  let st ← nodes.toArray.mapM fun n => liftD "state" (decodeVal n)
   let rep := st.map w.f
   let size := st.size
   let grp : Array Renaming ← liftD "group" (do
@@ -124,13 +179,12 @@ def loadQ (path : String) : IO (World × QFile) := do
     pairs.find? fun (n, g) => decide (Val.rename (renOf g) (st.getD n default) = s)
   let ini := iniPick.map fun p => (p.map (·.1)).getD size
   let ig := iniPick.map fun p => (p.map (·.2)).getD 0
-  let ejs ← liftD "edges" (do arr (← field cj "edges"))
   let pjs ← liftD "pis" (do arr (← field cj "pis"))
   let mut tgt := #[]
   let mut seg := #[]
   let mut pi := #[]
   for n in [0:size] do
-    let tos ← liftD "edges" (nats (ejs.getD n Json.null))
+    let tos := (ejs.getD n #[]).toList
     let gs ← liftD "pis" (nats (pjs.getD n Json.null))
     let edges := tos.zip gs
     let succs := w.succL (st.getD n default)
@@ -142,7 +196,12 @@ def loadQ (path : String) : IO (World × QFile) := do
     pi := pi.push (row.map fun r => (r.map (·.2.1)).getD 0)
   let depth ← liftD "depth" (do nat (← field cj "depth"))
   let base : File := { st, rep, ini, tgt, seg, wit := #[], q := #[], levels := #[], depth }
-  return (w, { toFile := base, grp := grp, ig := ig, pi := pi })
+  return (pj, cj, w, { toFile := base, grp := grp, ig := ig, pi := pi })
+
+/-- Whether a certificate is symmetric (version 4). Binary certificates are version 3. -/
+def isSymmetric (path : String) : IO Bool := do
+  let (_, cj, _, _) ← readDoc path
+  return (field cj "group").toOption.isSome
 
 /-- `spockcert [--chunk j/k] [--ir IR.json] FILE...`. A certificate passes when `spockcert` passes
     it without `--chunk`, or with each of `--chunk 0/k` … `--chunk (k-1)/k` (`certifyChunk_all`). With `--ir`, each file's embedded program must equal
@@ -158,30 +217,34 @@ def main (args : List String) : IO UInt32 := do
         else throw (IO.userError s!"--chunk {jk}: need j < k")
       | _ => throw (IO.userError s!"--chunk {jk}: expected j/k")
     | rest => pure (none, rest)
-  let (ir, files) ← match args with
+  let (ir, args) ← match args with
     | "--ir" :: p :: rest => pure (some (← readJson p), rest)
     | rest => pure (none, rest)
+  -- `--lean OUT.lean`: also write the program and the certificate as Lean terms, with a
+  -- theorem that the kernel checks (`certifyIR_sound`), in parts of 8 nodes: one
+  -- certificate file only.
+  let (leanOut, files) ← match args with
+    | "--lean" :: p :: rest => pure (some p, rest)
+    | rest => pure (none, rest)
+  -- Nodes per kernel declaration in `--lean` output.
+  let perPart := 8
   let mut failed := 0
   for path in files do
     let t0 ← IO.monoMsNow
     try
-      let doc ← readJson path
-      let pj ← liftD "program" (field doc "program")
-      let bound := match ir with
-        | some j => j == pj
-        | none => true
-      let name := match (do
-          let r ← at_ (← arr (← field (← field pj "model") "refinements"))
-            (← nat (← field (← field doc "certificate") "refinement"))
-          str (← field r "name")) with
-        | .ok n => n
-        | .error _ => "?"
-      let symmetric := match field (← liftD "certificate" (field doc "certificate")) "group" with
-        | .ok _ => true
-        | .error _ => false
-      if symmetric then
-        if chunk.isSome then throw (IO.userError "--chunk isn't supported for symmetric certificates yet")
-        let (w, F) ← loadQ path
+      if ← isSymmetric path then
+        if chunk.isSome || leanOut.isSome then
+          throw (IO.userError "--chunk and --lean aren't supported for symmetric certificates yet")
+        let (pj, cj, w, F) ← loadQ path
+        let bound := match ir with
+          | some j => j == pj
+          | none => true
+        let name := match (do
+            let r ← at_ (← arr (← field (← field pj "model") "refinements"))
+              (← nat (← field cj "refinement"))
+            str (← field r "name")) with
+          | .ok n => n
+          | .error _ => "?"
         let t1 ← IO.monoMsNow
         let ok := certifyQ w F && bound
         let t2 ← IO.monoMsNow
@@ -192,7 +255,23 @@ def main (args : List String) : IO UInt32 := do
         IO.println s!"{path}: {verdict}: {name}; symmetric: {F.st.size} representatives, {F.grp.size + 1} renamings, {F.st.size * (F.grp.size + 1)} unfolded nodes; load {t1 - t0} ms, check {t2 - t1} ms"
         unless ok && ir.isSome do failed := failed + 1
         continue
-      let l ← load path
+      let l ← load path chunk
+      let pj := l.pj
+      let bound := match ir with
+        | some j => j == pj
+        | none => true
+      let name := match (do
+          let r ← at_ (← arr (← field (← field pj "model") "refinements"))
+            (← nat (← field l.cj "refinement"))
+          str (← field r "name")) with
+        | .ok n => n
+        | .error _ => "?"
+      -- The kernel-checked form needs every row: written only without `--chunk`.
+      if let some out := leanOut then
+        if chunk.isSome then throw (IO.userError "--lean needs the whole certificate: drop --chunk")
+        let prog ← liftD "program" (decodeProgram pj)
+        let k ← liftD "refinement" (do nat (← field l.cj "refinement"))
+        writeLean out prog k l.F ((l.F.st.size + perPart - 1) / perPart)
       let t1 ← IO.monoMsNow
       -- One chunk of `k` (`certifyChunk_all`: all `k` chunks pass exactly when `certify` does).
       let ok := (match chunk with

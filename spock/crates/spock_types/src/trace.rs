@@ -983,8 +983,12 @@ impl<'p> Reader<'p> {
         let serde_json::Value::Object(object) = j else {
             return Err(format!("{at}: an operation is an object with `op`, `args` and `res`"));
         };
-        if let Some(key) = object.keys().find(|k| !["op", "args", "res"].contains(&k.as_str())) {
-            return Err(format!("{at}: an operation has `op`, `args` and `res`, not `{key}`"));
+        if let Some(key) =
+            object.keys().find(|k| !["op", "args", "res", "on"].contains(&k.as_str()))
+        {
+            return Err(format!(
+                "{at}: an operation has `op`, `args`, `res` and `on`, not `{key}`"
+            ));
         }
         let Some(serde_json::Value::String(name)) = object.get("op") else {
             return Err(format!("{at}: `op` names the operation, as \"Net.send\""));
@@ -1029,7 +1033,18 @@ impl<'p> Reader<'p> {
                 return Err(format!("{at}: {}.{} gives no result", site.interface, site.op));
             }
         };
-        Ok(OpSeen { action: id, args, res })
+        // `on`: the key of a per-key instance (`self.net[k]`).
+        let on = match (object.get("on"), self.program.op_key_ty(id)) {
+            (None, _) => Seen::Unknown,
+            (Some(k), Some(ty)) => self.seen_json(k, ty, &format!("{at}.on"), true)?,
+            (Some(_), None) => {
+                return Err(format!(
+                    "{at}: {}.{} runs on no per-key field, so it has no `on`",
+                    site.interface, site.op
+                ));
+            }
+        };
+        Ok(OpSeen { action: id, args, res, on })
     }
 
     /// The path a key of a JSON state names: a field, `x`, or a path, `pc[a]`.

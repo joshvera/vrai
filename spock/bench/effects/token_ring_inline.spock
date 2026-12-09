@@ -1,0 +1,178 @@
+// RQ1 benchmark (F0014): token_ring.spock with each network handler written into the ring by
+// hand, no interface and no effect. One state struct per network, since the network's state
+// is now a field of the ring. Same constants and models as token_ring.spock.
+const N: Int;
+const H: Int;
+
+type Node = 0..N;
+
+type Msg = | Token;
+
+fn holders(has: Map<Node, Bool>) -> Int {
+    sum n: Node {
+        if has[n] {
+            1
+        } else {
+            0
+        }
+    }
+}
+
+struct BagRing {
+    has: Map<Node, Bool>,
+    flight: Set<(Node, Msg)>
+}
+
+impl BagRing {
+    action init() -> BagRing {
+        BagRing { has: {n -> n < H for n: Node}, flight: {} }
+    }
+
+    action pass(self, n: Node) -> BagRing {
+        require self.has[n];
+        BagRing { has: self.has.update(n, false), flight: self.flight | {((n + 1) % N, Msg::Token)} }
+    }
+
+    action deliver(self) -> BagRing {
+        any p in self.flight {
+            let (to, m) = p;
+            match m {
+                Msg::Token => BagRing { has: self.has.update(to, true), flight: self.flight - {p} },
+            }
+        }
+    }
+
+    action next(self) -> BagRing {
+        any {
+            any n: Node {
+                self.pass(n)
+            },
+            self.deliver()
+        }
+    }
+
+    fn at_most_h(self) -> Bool {
+        holders(self.has) <= H
+    }
+}
+
+struct FifoRing {
+    has: Map<Node, Bool>,
+    queue: Seq<(Node, Msg)>
+}
+
+impl FifoRing {
+    action init() -> FifoRing {
+        FifoRing { has: {n -> n < H for n: Node}, queue: [] }
+    }
+
+    action pass(self, n: Node) -> FifoRing {
+        require self.has[n];
+        FifoRing { has: self.has.update(n, false), queue: self.queue.push(((n + 1) % N, Msg::Token)) }
+    }
+
+    action deliver(self) -> FifoRing {
+        require self.queue.len() > 0;
+        let (to, m) = self.queue.head();
+        match m {
+            Msg::Token => FifoRing { has: self.has.update(to, true), queue: self.queue.tail() },
+        }
+    }
+
+    action next(self) -> FifoRing {
+        any {
+            any n: Node {
+                self.pass(n)
+            },
+            self.deliver()
+        }
+    }
+
+    fn at_most_h(self) -> Bool {
+        holders(self.has) <= H
+    }
+}
+
+struct LossyRing {
+    has: Map<Node, Bool>,
+    flight: Set<(Node, Msg)>
+}
+
+impl LossyRing {
+    action init() -> LossyRing {
+        LossyRing { has: {n -> n < H for n: Node}, flight: {} }
+    }
+
+    // A lost send leaves the state as it was: the holder keeps the token.
+    action pass(self, n: Node) -> LossyRing {
+        require self.has[n];
+        any {
+            LossyRing { has: self.has.update(n, false), flight: self.flight | {((n + 1) % N, Msg::Token)} },
+            self,
+        }
+    }
+
+    action deliver(self) -> LossyRing {
+        any p in self.flight {
+            let (to, m) = p;
+            match m {
+                Msg::Token => LossyRing { has: self.has.update(to, true), flight: self.flight - {p} },
+            }
+        }
+    }
+
+    action next(self) -> LossyRing {
+        any {
+            any n: Node {
+                self.pass(n)
+            },
+            self.deliver()
+        }
+    }
+
+    fn at_most_h(self) -> Bool {
+        holders(self.has) <= H
+    }
+}
+
+model bag {
+    const N = 3;
+    const H = 1;
+    init = BagRing::init;
+    next = BagRing::next;
+    invariants = [BagRing::at_most_h];
+}
+
+model fifo {
+    const N = 3;
+    const H = 1;
+    init = FifoRing::init;
+    next = FifoRing::next;
+    invariants = [FifoRing::at_most_h];
+}
+
+model lossy {
+    const N = 3;
+    const H = 1;
+    init = LossyRing::init;
+    next = LossyRing::next;
+    invariants = [LossyRing::at_most_h];
+}
+
+model bag_big {
+    ..bag;
+    const N = 10;
+    const H = 10;
+}
+
+model fifo_big {
+    ..fifo;
+    const N = 7;
+    const H = 7;
+}
+
+model lossy_big {
+    ..lossy;
+    const N = 10;
+    const H = 10;
+}

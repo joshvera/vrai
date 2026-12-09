@@ -23,8 +23,19 @@ while read -r spec model; do
     "$spockcert" --chunk "$j/$k" --ir "${f%.json}.ir.json" "$f" & pids+=($!)
   done
   for p in "${pids[@]}"; do wait "$p" || failed=1; done
+  # The same certificate in the binary layout, checked on chunks too.
+  b="${f%.json}.bin"
+  (cd spock && ./target/release/spock check "$spec" --model "$model" --certificate "$b" | tail -1)
+  pids=()
+  for ((j = 0; j < k; j++)); do
+    "$spockcert" --chunk "$j/$k" --ir "${f%.json}.ir.json" "$b" & pids+=($!)
+  done
+  for p in "${pids[@]}"; do wait "$p" || failed=1; done
 done < ci/certs.txt
 [[ $failed == 0 ]]
+# Damaged binary certificates fail or are refused, never pass.
+python3 ci/bin_mutants.py "$spockcert" "$out/peterson__two_procs.bin" "$out/bin_mutants" \
+  "$out/peterson__two_procs.ir.json"
 for b in ewd840__ring_of_3 pcr_product__five par_reach__mc peterson__two_procs \
     write_through_cache__live scheduling_allocator__refinement token_ring__live; do
   python3 ci/cert_mutants.py "$spockcert" "$out/$b.json" "$out/mutants" "$out/$b.ir.json"

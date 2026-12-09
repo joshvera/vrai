@@ -33,7 +33,7 @@ use crate::{
     Backend, branch,
     clock::Instant,
     code::{Arg, Compiled, Fields, Predicate, Src},
-    compile::compile,
+    compile::{CompileOptions, compile},
     live,
     pack::Codec,
     past,
@@ -698,18 +698,19 @@ fn seed_here(program: &Program, options: &Options, backend: Backend) -> Seed {
         unchecked: unchecked.clone(),
         search: None,
     };
-    let compiled = match compile(program, initial, &[], &mut heap, backend, false, None) {
-        Ok(compiled) => compiled,
-        Err(err) => {
-            let outcome = Outcome::Error {
-                message: err.message,
-                span: err.span,
-                trace: Vec::new(),
-                kind: err.kind,
-            };
-            return Seed::Done(report(0, 0, 0, outcome));
-        }
-    };
+    let compiled =
+        match compile(program, initial, &[], &mut heap, backend, CompileOptions::default()) {
+            Ok(compiled) => compiled,
+            Err(err) => {
+                let outcome = Outcome::Error {
+                    message: err.message,
+                    span: err.span,
+                    trace: Vec::new(),
+                    kind: err.kind,
+                };
+                return Seed::Done(report(0, 0, 0, outcome));
+            }
+        };
     if let Some(outcome) = assumptions(&compiled, &mut heap) {
         return Seed::Done(report(0, 0, 0, outcome));
     }
@@ -884,19 +885,25 @@ fn run(
         }
         _ => None,
     };
-    let mut compiled =
-        match compile(program, initial, &fns, &mut heap, backend, arms.is_some(), gates) {
-            Ok(compiled) => compiled,
-            Err(err) => {
-                let outcome = Outcome::Error {
-                    message: err.message,
-                    span: err.span,
-                    trace: Vec::new(),
-                    kind: err.kind,
-                };
-                return (report(0, 0, 0, outcome), false, None);
-            }
-        };
+    let mut compiled = match compile(
+        program,
+        initial,
+        &fns,
+        &mut heap,
+        backend,
+        CompileOptions { arms: arms.is_some(), gates, ops: false },
+    ) {
+        Ok(compiled) => compiled,
+        Err(err) => {
+            let outcome = Outcome::Error {
+                message: err.message,
+                span: err.span,
+                trace: Vec::new(),
+                kind: err.kind,
+            };
+            return (report(0, 0, 0, outcome), false, None);
+        }
+    };
     if let Some(outcome) = assumptions(&compiled, &mut heap) {
         return (report(0, 0, 0, outcome), false, None);
     }
@@ -1562,8 +1569,11 @@ impl<'a> Search<'a, '_> {
             // SAFETY: every id here came from this set, and the workers wait.
             .map(|id| as_words(&unsafe { shared.seen.state(*id) })[..vars].to_vec())
             .collect();
-        let states: Vec<Value> =
-            ids.iter().map(|id| Value::Struct(program.state, self.values(*id).fields)).collect();
+        // Encoded one at a time: a decoded tree per state would not fit for big states.
+        let mut states = crate::cert::Nodes::new();
+        for id in ids {
+            states.push(&Value::Struct(program.state, self.values(*id).fields));
+        }
         let n = ids.len();
         let succ: Vec<Vec<u32>> = (0..n).map(|s| graph.successors(s as u32).to_vec()).collect();
         let refinement = &model.refinements[plan.refinement];

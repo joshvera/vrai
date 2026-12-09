@@ -1,6 +1,6 @@
 # F0014 - Effects, certificates and effect traces in Spock
 
-- Status: Draft, rev 2.8. All three parts are built; this text describes what is built, and
+- Status: Draft, rev 2.11 (binary certificates, chunk-local loading; rev 2.10 added §4, the raft-rs case study). All three parts are built; this text describes what is built, and
   "Not yet" lists what isn't. Fork RFD; not proposed upstream.
 - Reviews (Fable, `research/effects-certs/` in the project files): rev 1 3/5; rev 2 3.5/5;
   rev 2.4 3.5/5 (§1 2.5, §2 4.5, §3 3.5). Rev 2.5 applies rev 2.4's changes 1 to 5: opacity
@@ -133,6 +133,12 @@ operation. Its unit is the operation's result, not every later choice: after
 `let (n, r) = self.net.send(..)`, `any b: Bool { .. }` with one branch blocked is accepted,
 because the driver resolves the choice from the next log line. A continuation inside
 `enabled` stops at its first state, so the check fires only where `next` would fail too.
+The count is compiled only where it could fire: a continuation that yields to the search or
+to `enabled` and yields a state on every path (no `Stop`, no `one_of` or `random`, every arm
+and branch of an `if` or `match`, some branch of an `any`, binds only of actions that do the
+same) needs none. The operation record a trace line's `ops` is matched against
+(`Inst::OpPush`) is compiled only for `spock trace`. Both cut what an effect costs a search
+(paper A, RQ1; `spock/bench/effects/`).
 
 ### IR
 
@@ -141,13 +147,29 @@ implements, so every `Step::Bind` of it is a call of that operation; `Step::Bind
 consumers are unchanged. GPU and SMT checking refuse a program with operations; guard and
 write coverage goals skip actions that do operations.
 
+### Per-key instances (rev 2.9)
+
+A field `logs: Map<K, Log>` holds one instance of `Log` per key (`examples/effects/
+keyed_log.spock`; Lean: `EffectKeyed.lean`, one handler per key with a lens). The model
+makes every key's instance from one constructor call, `{ k -> h for k: K }` with
+`h = Log::new()`, which is "a fresh instance per key" when `new` is deterministic. An
+operation runs on one key's instance, `let h = self.logs[k].append(x)` with `k` a local, and
+the action puts the instance back at that key, `logs: self.logs.update(k, h)`. Both checks
+allow one key per path: two key locals may be equal at run time, so taking two instances
+could duplicate one. The typed check tracks a per-key field as one held value with the key
+it is taken at (a `LocalId`); the map may not be passed on, read or updated at another key
+while an instance is out, and the update must name the same local. Anything else that
+reads the map (`len`, `keys`, an index outside an operation's receiver) is refused. The
+engine records the key with each operation (`OpRec::key`) and a trace line may name it with
+`on` (§3).
+
 ### Not yet
 
-Per-key instances (`Map<K, Net>`), interfaces in a used module, a built-in `Result`, a
+Several keys on one path, interfaces in a used module, a built-in `Result`, a
 carrier nested in another struct, and functions that return a carrier.
 
 Tests: `spock_types/tests/effects.rs` (14, including each rev 2.4 counterexample),
-`spock_engine/tests/effects.rs` (10, both backends), and `typed.rs`'s unit tests, which run
+`spock_engine/tests/effects.rs` (13, both backends, 3 for per-key instances), and `typed.rs`'s unit tests, which run
 each counterexample with the syntactic walk off. Example:
 `spock/examples/effects/token_ring.spock`, one ring over `Bag`, `Fifo` and `Lossy`.
 
@@ -278,11 +300,110 @@ reported.
   run in CI: `ewd998` (two models) and `paxos/three_ballots` take longer than a minute, and
   `scheduling_allocator/three_clients`.
 
+### Binary certificates (rev 2.11)
+
+A certificate path ending `.bin` gets a binary file with the same content as version 3's
+JSON (`Certificate::write_binary`, read by `formal/Cert/Cert/Bin.lean`). Little-endian:
+
+```text
+"SPOCKCRT"  u32 version  u32 0
+u64 h  header: h bytes of JSON (spec, model, program, version, refinement, init, fairness, helpers, depth)
+u64 t  u64 entry_end[t]  entry bytes   value table
+u64 n  u32 node[n]                     node i is table entry node[i]
+u64 edge_end[n]  u64 m  u32 target[m]  node i's successors = target[edge_end[i-1]..edge_end[i]]
+```
+
+- **Values** (`spock_ir::value_bytes`): a tag byte, then LEB128 varints (zigzag for `Int`),
+  no field names. The tags are pinned by a test.
+- **Sharing.** The table hash-conses compound values: an entry's compound child is tag 11
+  and the index of an earlier entry. A node is one entry. States that share a node record,
+  a message or a log share its bytes.
+- **Writing.** `certificate()` interns each state as it decodes it, and the file is
+  serialized straight to disk, as is JSON now. Neither holds a decoded tree per state.
+- **Trust.** The reader is outside the trusted base, like the JSON one. A wrong decoding
+  only makes `certify` fail, since the checker recomputes successors and compares values.
+  `ci/bin_mutants.py` damages a `.bin` (a node naming another entry, an edge to another
+  node, a node past the table, a table byte, a cut-off file); each fails or is refused.
+- **Chunk-local loading.** `spockcert --chunk j/k` now computes the successor rows (`tgt`,
+  `seg`) only for its nodes `n % k = j`, and leaves the other rows empty. The exception is a
+  chunk that holds a spec fairness instance `i % k = j`, whose graph check reads every row.
+  `LiveOracle.checkNode_congr` (`Cert/ChunkLocal.lean`, no `sorry`, axioms `propext` and
+  `Quot.sound`) proves that `checkNode` at `n` reads only `n`'s row and the node-indexed
+  fields. `SpockCert.certifyChunk_local` lifts it to the file: two files that agree but for
+  the rows of other chunks' nodes (and, when an instance is in the chunk, on every row) get
+  the same `certifyChunk`, so `certifyChunk_all` covers the emptied files (axioms `propext`,
+  `Classical.choice`, `Quot.sound`).
+  Every seeded mutant of `peterson` and `scheduling_allocator` fails in some chunk.
+
+Results (4 cores, Lean 4.36, spockcert with PR 7's evaluator for `SeqOf`):
+
+| certificate | states | file | peak to write | Lean, 1 process | Lean, 4 chunks |
+|---|---|---|---|---|---|
+| raft-rs `cert3` (§4) | 770,206 | 40 MB (JSON: out of memory past 13.8 GB) | 0.29 GB | 8.1 min, 0.57 GB | 2.2 min, 0.35 GB each |
+| raft-rs `cert3`, pre-vote on | 4,034,040 | 212 MB (52 B a state) | 1.6 GB | not run | 9.4 min, 1.5 GB each |
+| raft-rs `cert3_small` | 16,002 | 1.6 MB (JSON 64 MB) | | 14 s (load 4.5 s) | |
+
+The state table takes about 24 B a state; the rest of the file is edges (4 B a target, 8 B a
+node offset). spock checks the 4.0M model in 22 s (72 s with the certificate's graph). The
+Lean check is about 26 times that on 4 chunks. Each node's successors are evaluated twice,
+once to align the file's edges with the oracle's order (untrusted) and once in `checkNode`.
+
 ### Not yet
 
-Scale past about 10^5 states: the check still evaluates each fairness instance per node,
-and a chunk loads the whole file. The target is the corpus's largest refinement,
-`ewd998/four` (9.7 M states); it needs per-chunk loading or a streamed node table.
+- Evaluating each node's successors once instead of twice. That changes `checkEdge` to
+  find a successor among the node's edges rather than at an aligned index, a change to the
+  checked algorithm.
+- Fairness instances still make every chunk compute every row.
+- `ewd998/four` has a state constraint, which certificates refuse. A guarded step, as in
+  raft-rs `cert3`, changes the state count, and its 219M states (the spec's notes) are past
+  this machine.
+
+### Forward-backward certificates (Lean side only)
+
+`Cert` gives each node one abstract representative, chosen when the concrete step happens:
+a forward simulation with history. It is incomplete when the abstract spec makes a choice
+earlier than the concrete one (prophecy): `prophecy_no_forward`
+(`formal/Cert/Cert/Backward.lean`) shows no `FairObsSim` exists for a two-state example.
+
+- Format `BCert`: a graph whose nodes carry a concrete state and a nonempty *list* of
+  abstract images. Several nodes may carry the same state (history), a node may carry
+  several images (prophecy). Per edge `(n, k)` and image `a'` of the target, `back n k j`
+  is a segment `[a, …, a']` from an image `a` of `n`. Nodes and edges are addressed as in
+  `Cert`; a `Cert` is the case of one image per node.
+- Checker `SafeOracle.checkB` (`SafeOracle` is `CertOracle`'s non-fairness fields): an
+  initial node's images are all initial; each image agrees with its node's observation;
+  each successor's every image has its segment (`segCheck`). `checkBRange` splits it.
+- Meaning `SafeOracle.refinesB`: a pass gives, for every behavior `Init ∧ □[Next]`, an
+  abstract stuttering behavior with the same observations up to stuttering, related by the
+  certificate at the matched points. The graph is the intermediate spec: concrete state to
+  node is a forward `ObsSim`, node to image a backward `BackObsSim`, image-finite because
+  images are lists; `refines_fwd_bwd` composes them. Backward soundness is König's lemma
+  over the image lists (`back_koenig`, Sim.lean, now also the proof of leslie-sim's
+  `BackwardSim.soundness`).
+- Examples by `decide`: prophecy alone (`proph_check`), history and prophecy together
+  (`r_check`: the abstract spec's first undecided state differs from later ones, so
+  `none` needs two nodes), and three seeded wrong certificates rejected, among them the
+  one-node-per-state version of `r_check`.
+
+Completeness (`formal/Cert/Cert/Complete.lean`). `FinTraceIncl C A`: every finite concrete
+execution has an abstract chain with the same observations, one `VPath` per step.
+`fwd_bwd_complete`: it yields a forward `ObsSim` from `C` into `A` determinized along `C`'s
+histories (states: the observation and the set of abstract states a matching chain can
+be in) and a backward `BackObsSim` from there to `A`, image-finite when `A` has finitely
+many reachable states. `refines_iff_fin_trace`: for such `A`, refinement of TLA behaviors
+(observations up to stuttering) holds iff `FinTraceIncl` does. This follows Lynch and
+Vaandrager's (1995) forward-backward completeness, over observed states with stuttering,
+under a stronger finiteness hypothesis than their finite invisible nondeterminism.
+
+Not yet:
+- Spock emits no `BCert`. Its refinements are mappings, so forward certificates suffice;
+  a `BCert` matters once a refinement needs prophecy.
+- Completeness at the level of certificates: when `C` is finite too, pairs (concrete
+  state, set) are finitely many and could be a `BCert`'s nodes, but nothing generates them.
+- Fairness. Plausible route: ask every backward segment of a `C i` edge to contain an
+  `A i` step and `wf_reflect` of every image, then reuse `FairObsSim.refines` as
+  `BackObsSim.refines` does. Not done. Completeness cannot extend to liveness as stated,
+  since fair behaviors are not determined by their finite prefixes.
 
 ## 3. Effect traces
 
@@ -314,20 +435,60 @@ A log line is `{action, args, ops, state}` (RFD0008 plus `ops`).
   `DriverError::NotEnabled` on a first operation writes no line; any other `DriverError`
   ends the log (rev 9). That is the driver's and is unchanged here.
 
-Not yet: `on` and per-key instances; a line's `state` may still name an interface field
+An operation on a per-key instance may say its key, `{"op": "append", "on": 1, "args":
+[1]}`; a line without `on` says nothing of it, and `on` on an operation of a field with
+one instance is an error. Not yet: a line's `state` may still name an interface field
 (rev 9.1 says it should be compared on the other fields only); logs mapped by a `log` action
 (RFD0008 slice 2) and multi-log checks don't read `ops`.
 
 Tests: `spock_engine/tests/effects.rs`, module `traces` (6).
+
+## 4. Case study: raft-rs `Storage` (rev 2.10)
+
+Code: conformance-testbed branch `claude/project-thread-b12j1d` (5b9d494, 21f8d8c), off
+`claude/project-thread-5m59dz` 712f134; spock at this branch (b057ef9). raft-rs is the
+version the testbed's driver pins.
+
+- **Spec.** `specs/raftrs/raftrs.spock` declares `interface Storage { new; save(term, vote,
+  commit, log); load -> Saved }` with handler `Disk`, and `State.disk: Map<Node, Storage>`.
+  Every input action saves at the node it writes; `restart` loads and rebuilds the node from
+  what it loaded. A helper action would rename the step, so the save is inlined at each of
+  the 39 sites. All 24 models load; state counts are unchanged (the disk is a function of the
+  node fields it saves), and on `bounded` (6.75M states at the budget) and `wide_bounded`
+  (5.83M) the check time differs by +0.5% and -6.5%, one run each.
+- **Driver.** Each line's `ops` lists `load` (restart, read from `MemStorage` before the
+  input) and `save` (read from `MemStorage` after the input's Readys), with `on` the node.
+- **Clean.** 15 configurations x 35 walks x 200 steps, uniform: 525 walks, 105,000 operation
+  lines, 0 rejected. Weighted (`--weight deliver=12 --weight propose=3 --weight tick=3`):
+  519 walks, 103,800 lines, 0 rejected; 1 `wide_snap` walk ended in a driver error
+  (`MemStorage` refused a Ready's snapshot as out of date), not a verdict.
+- **Seeded faults.** 22 storage faults in the driver (`RAFTRS_FAULT`), 20 walks each:
+  uniform 7 caught, weighted 11, together 12 of 22. Uniform walks never elect a leader (logs
+  stay empty), so log and commit faults go unreached. Every catch is a state divergence or a
+  refused input on the line after the fault, never an `ops` mismatch alone; the 10 misses
+  (`append_drop_last`, `append_twice_stale`, `hs_old_commit`, `commit_*`, `compact_plus`,
+  `restart_truncate`, `restart_commit_zero`, `snapshot_then_old`) are not yet triaged into
+  unreached and masked by a later write in the same Ready loop.
+- **Certificate.** `raftrs_commit.spock` is the committed log's terms (a step commits one or
+  two entries). `cert3`: three nodes, restarts, terms <= 1 and logs <= 1 before a step, at
+  most two messages in flight, no pre-vote, reads, transfers or conf changes, guarded in the
+  step since certificates refuse constraints. spock checks `cert3` refines it: 770,206
+  states, 9 s (4,034,040 with pre-vote). `cert3_small` (logs empty before a step): 16,002
+  states, a 64 MB certificate, which `spockcert` passes in 24 s (load 13 s), or 17 s on 4
+  chunks; the 4 seeded mutants fail. That needs `SeqOf` in the Lean evaluator (4b99ba5, PR 7's
+  branch).
+- **Scale (rev 2.11).** As JSON, `cert3`'s certificate ran out of 15 GB. As `.bin` it is 40 MB
+  and passes Lean in 2.2 min on 4 chunks. With pre-vote on (4,034,040 states) it is 212 MB
+  and passes in 9.4 min (§2, Binary certificates).
 
 ## Plan
 
 1. (done) Effects, effect traces, `LCert` certificates with strong fairness, `certify_total`,
    CI on 17 corpus models with negatives. Rev 2.7: typed check, effect certificate, v3 and
    chunks.
-2. raft-rs case study. The handler boundary is raft-rs's `Storage` (the implementation is the
+2. (§4: clean, faults, a 16K-state Lean-checked certificate) raft-rs case study. The handler boundary is raft-rs's `Storage` (the implementation is the
    handler), with the Raft logic driven through `RawNode` at the action boundary; per-node
    `Net` instances need per-key handlers. A certificate for an effect model.
 3. Scale beyond 10^5 states (above); version 3 and chunks are done.
-4. `on`, per-key instances, `state` compared without interface fields, `ops` in `log`-action
+4. (per-key instances and `on` done in rev 2.9) `state` compared without interface fields, `ops` in `log`-action
    and multi-log modes.

@@ -31,6 +31,10 @@ struct Slot<'f> {
     field: Option<&'f str>,
     iface: &'f str,
     holder: Holder,
+    /// For a per-key field (`net: Map<Node, Net>`): the local naming the key its instance was
+    /// taken at (`self.net[k]`), once one is. One key per path: two keys may be equal.
+    keyed: bool,
+    key: Option<String>,
     /// Where it was made or last moved, for messages.
     span: Span,
 }
@@ -67,6 +71,8 @@ impl<'e, 'f> Walk<'e, 'f> {
                 field: Some(*f),
                 iface: i,
                 holder: Holder::Field,
+                keyed: owner.is_some_and(|o| e.keyed.contains(&(o, *f))),
+                key: None,
                 span: Span::default(),
             })
             .collect();
@@ -113,6 +119,13 @@ impl<'e, 'f> Walk<'e, 'f> {
     /// The slot `e` is the interface value of, if it is one.
     fn slot_of(&self, e: &Expr) -> Option<usize> {
         match &e.kind {
+            // `self.net[k]`: the instance at one key of a per-key field.
+            ExprKind::Index { base, .. }
+                if let ExprKind::Field { base: b, field } = &base.kind
+                    && self.is_current(b) =>
+            {
+                self.slots.iter().position(|s| s.keyed && s.field == Some(field.text.as_str()))
+            }
             ExprKind::Field { base, field } if self.is_current(base) => {
                 self.slots.iter().position(|s| s.field == Some(field.text.as_str()))
             }
@@ -433,6 +446,8 @@ impl<'e, 'f> Walk<'e, 'f> {
                 field: None,
                 iface,
                 holder: Holder::Local(name.text()),
+                keyed: false,
+                key: None,
                 span: value.span,
             });
             self.locals.insert(name.text(), self.slots.len() - 1);
@@ -488,6 +503,25 @@ impl<'e, 'f> Walk<'e, 'f> {
                 return err(method.span, format!("{iface} has no operation {}", method.text));
             };
             let expected = match &receiver.kind {
+                ExprKind::Index { index, .. } => {
+                    let ExprKind::Path(k) = &index.kind else {
+                        return err(
+                            index.span,
+                            "a per-key instance is taken at a key a local or parameter names: \
+                             `self.f[k]`",
+                        );
+                    };
+                    if k.segments.len() != 1 {
+                        return err(index.span, "name the key with a local or parameter");
+                    }
+                    if self.slots[slot].holder == Holder::Field {
+                        self.slots[slot].key = Some(k.text());
+                        Ok(())
+                    } else {
+                        Err(format!("{}[..]", self.slots[slot].field.unwrap_or("this")))
+                    }
+                }
+                ExprKind::Field { field, .. } if self.slots[slot].keyed => Err(field.text.clone()),
                 ExprKind::Field { field, .. } => Holder::Field
                     .eq(&self.slots[slot].holder)
                     .then_some(())
@@ -708,6 +742,43 @@ impl<'e, 'f> Walk<'e, 'f> {
                 }
                 continue;
             };
+            if let Some(i) = self.slots.iter().position(|s| s.field == Some(name.text.as_str()))
+                && self.slots[i].keyed
+            {
+                self.put_back_keyed(i, name, value.as_ref(), &mut slots)?;
+                continue;
+            }
+            if let Some(Some(v)) = value.as_ref().map(|v| match &v.kind {
+                ExprKind::MapOf { key, value: h, binders } => Some((key, h, binders)),
+                _ => None,
+            }) {
+                // `net: { k -> h for k: Node }`: a constructor's instance at every key.
+                let (key, h, binders) = v;
+                let one = binders.len() == 1
+                    && matches!((&binders[0].pattern.kind, &key.kind), (PatternKind::Path(b), ExprKind::Path(k)) if b.text() == k.text());
+                let local = match &h.kind {
+                    ExprKind::Path(p) if p.segments.len() == 1 => {
+                        self.locals.get(&p.text()).copied()
+                    }
+                    _ => None,
+                };
+                match local {
+                    Some(l) if one && slots[l].field.is_none() && slots[l].iface == iface => {
+                        slots[l].holder = Holder::Placed;
+                        continue;
+                    }
+                    _ => {
+                        return err(
+                            name.span,
+                            format!(
+                                "{} holds a {iface} per key: give it `{{ k -> h for k: K }}` with \
+                                 h from {iface}::new()",
+                                name.text
+                            ),
+                        );
+                    }
+                }
+            }
             let slot = match value {
                 None => self.locals.get(&name.text).copied(),
                 Some(v) => self.slot_of(v),
@@ -771,6 +842,59 @@ impl<'e, 'f> Walk<'e, 'f> {
             }
         }
         self.slots = slots;
+        Ok(())
+    }
+}
+
+impl<'e, 'f> Walk<'e, 'f> {
+    /// `f: self.f.update(k, h)`, where `h` is what the last operation on `self.f[k]` returned,
+    /// or the field left as it is (`..self`, or `f: self.f`) when no instance was taken.
+    fn put_back_keyed(
+        &self,
+        i: usize,
+        name: &Ident,
+        value: Option<&Expr>,
+        slots: &mut [Slot<'f>],
+    ) -> R<()> {
+        let s = &slots[i];
+        let wrong = || {
+            err(
+                name.span,
+                format!(
+                    "{} holds a {} per key: put the instance back with `{}: self.{}.update(k, h)`, \
+                     k the key it was taken at and h what the last operation returned",
+                    name.text, s.iface, name.text, name.text
+                ),
+            )
+        };
+        let Some(v) = value else { return wrong() };
+        if s.holder == Holder::Field {
+            // Untouched: `f: self.f`.
+            return match &v.kind {
+                ExprKind::Field { base, field }
+                    if self.is_current(base) && field.text == name.text =>
+                {
+                    slots[i].holder = Holder::Placed;
+                    Ok(())
+                }
+                _ => wrong(),
+            };
+        }
+        let ExprKind::Method { receiver, method, args } = &v.kind else { return wrong() };
+        let on_field = matches!(&receiver.kind, ExprKind::Field { base, field } if self.is_current(base) && field.text == name.text);
+        let path = |e: &Expr| match &e.kind {
+            ExprKind::Path(p) if p.segments.len() == 1 => Some(p.text()),
+            _ => None,
+        };
+        let fits = on_field
+            && method.text == "update"
+            && args.len() == 2
+            && path(&args[0].value).is_some_and(|k| Some(&k) == s.key.as_ref())
+            && path(&args[1].value).is_some_and(|h| s.holder == Holder::Local(h));
+        if !fits {
+            return wrong();
+        }
+        slots[i].holder = Holder::Placed;
         Ok(())
     }
 }

@@ -31,6 +31,7 @@ mod probability;
 mod trace;
 mod validate;
 mod value;
+pub mod value_bytes;
 
 pub use branching::{BranchFormula, BranchOp};
 pub use past::PastFormula;
@@ -955,6 +956,21 @@ impl Expr {
 }
 
 impl Program {
+    /// The key type of the per-key field (`Map<K, H>`) whose instances `op`, an interface
+    /// operation of the handler `H`, runs on; none if no struct has one (F0014 rev 2.9).
+    pub fn op_key_ty(&self, op: ActionId) -> Option<Ty> {
+        let a = self.actions.get(op.index())?;
+        a.op.as_ref()?;
+        let h = a.locals.first()?.ty;
+        self.types.iter().find_map(|t| match &t.kind {
+            TypeDefKind::Struct(fields) => fields.iter().find_map(|f| match self.ty(f.ty) {
+                Type::Map(k, v) if *v == h => Some(*k),
+                _ => None,
+            }),
+            _ => None,
+        })
+    }
+
     /// Whether `action`, or an action it binds, transitively, calls an interface operation
     /// other than a constructor (F0014).
     pub fn does_op(&self, action: ActionId) -> bool {
