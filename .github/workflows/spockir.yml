@@ -157,12 +157,10 @@ jobs:
           ./target/release/examples/ir_dump ../sym-ir $specs > ../sym-census.jsonl
           timeout 1200 ./target/release/examples/sym_walk_dump ../sym-walks 20 40 $specs > ../sym-walks.log
           echo "walk files: $(ls ../sym-walks | wc -l)"
-      # 106 models agree today, and multi_paxos `small` disagrees (--known): Lean refuses `maps(..)` over
-      # commands and a type domain of `Command`, which hold atoms of the permuted Write and
-      # Read, where the engine answers (docs/F0015, "The symmetric walk diff").
+      # 107 models agree today and none disagrees (docs/F0015, "The symmetric walk diff").
       - name: diff the engine's symmetric walks against Lean
-        run: python3 ci/symdiff.py formal/SpockIR/.lake/build/bin/spockir sym-ir sym-walks work-sym --min-agree 100 --known specs_multi_paxos__small
-      # Operator swaps in the IR Lean reads (100 of 318 caught today).
+        run: python3 ci/symdiff.py formal/SpockIR/.lake/build/bin/spockir sym-ir sym-walks work-sym --min-agree 100
+      # Operator swaps in the IR Lean reads (101 of 321 caught today).
       - name: seeded Lean-side bugs the symmetric walk diff catches
         if: always()
         run: python3 ci/symdiff.py formal/SpockIR/.lake/build/bin/spockir sym-ir sym-walks work-sym-mutants --timeout 20 --mutants 3 --min-caught 90

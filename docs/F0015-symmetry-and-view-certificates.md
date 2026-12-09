@@ -178,8 +178,8 @@ On 300 states by BFS of each of `voting`, `paxos`, `simplified_paxos`, `fast_pax
 `multi_paxos`, `german_control`, `german_data`, `german_cmp_with_mutex`, `braf`,
 `flash_with_mutex`, `key_value_store` and `checkpoint_coordination`, `successorsS` and
 `predicateS` answer on every state with the plain evaluator's answer, and the transposition
-and the rotation of each permuted type pass `Ctx.renamingOk`. Type domains over a type whose
-values hold permuted atoms (a variant with a process field) are still refused.
+and the rotation of each permuted type pass `Ctx.renamingOk`. (Then, type domains over a type
+whose values hold permuted atoms were still refused; rev 4.1 admits those without sets.)
 
 ### The symmetric walk diff (rev 4.1)
 
@@ -204,17 +204,32 @@ the engine's half on random walks, with spock pinned at `SPOCK_SYM_REV` (test-ge
   so its model is `engine_errs` and not compared.
 
 Results (Dec 9, spock 6dbf680; corpus models with a symmetry, spock's `symmetry_corpus/`,
-symmetry-fuzz seeds 0..299): 106 models agree; 97 end in an engine error (30 on the initial states,
-where Lean errs too on 18 and the other 12 err in a state constraint, which `symWalks` does not
-evaluate; 67 mid-walk, not placed), 26 are refused at compile time (sequence comprehensions over
-permuted atoms), and one disagrees: multi_paxos `small` (`symmetry = [Replica, Write, Read]`).
-There `evalS` refuses `maps(1..=NUM_COMMANDS, commands())` in `linearizable` (a built-in other
-than the order-free ones on values that hold atoms of Write and Read; 80 states) and the type
-domain `c: Command` in `peak_voted_cmd` (2 states), where the engine answers; at those two
-steps the engine's successor is one of the plain evaluator's. Both are set-valued and
-equivariant, so this is `evalS` stricter than needed, not a wrong engine answer; until one side
-changes, the job lists the model under `--known`. Operator swaps in the IR Lean reads: 100 of
-318 caught.
+symmetry-fuzz seeds 0..299): 107 models agree and none disagrees; 97 end in an engine error
+(30 on the initial states, where Lean errs too on 18 and the other 12 err in a state
+constraint, which `symWalks` does not evaluate; 67 mid-walk, not placed); 26 are refused at
+compile time (sequence comprehensions over permuted atoms). Operator swaps in the IR Lean
+reads: 101 of 321 caught.
+
+The first run found one disagreement, multi_paxos `small` (`symmetry = [Replica, Write,
+Read]`): `evalS` refused `maps(1..=NUM_COMMANDS, commands())` (a built-in on values with atoms
+of Write and Read) and the type domain `c: Command`, where the engine answered, and the
+engine's steps there were the plain evaluator's. Both are order-free, so `evalS` was widened
+(rev 4.1), with the proofs:
+
+- `unionAll` and `maps` on arguments with permuted atoms (`builtinS`; `rel_unionAll`,
+  `rel_maps` in `OpsEquiv.lean`, through `rel_mkSet_of_mem`: a set built from the renamed
+  members of another is the renamed set).
+- Type domains of finite types without sets (variants, structs, tuples of `Bool`, ranges and
+  atoms; `typeValsW`): `typeVals`'s list, when it equals the structural `enumVals` list and is
+  a set. `enumVals_closed`: the list is closed under every renaming the context allows, so a
+  renaming permutes it (`RD.closed`; `Renaming.Ok.inv` moved here from `Group.lean`).
+
+Still refused, because the answer depends on the order of atom names: sequence comprehensions
+over unordered domains, `choose` with several matches over them, `min`/`max` and the other
+order-reading built-ins on permuted atoms, sums that overflow in some order, atom literals and
+patterns. Also still refused, without being order-dependent: `subsets` on sets with permuted
+atoms, and type domains of types with a set in them (no proof that `subsetsOf` lists in
+sorted order).
 
 Checking equivariance at generators only is not enough pointwise:
 `succ (g h • s)` relates to `succ s` only through `succ (h • s)`, a non-representative; the
