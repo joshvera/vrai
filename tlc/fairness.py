@@ -27,6 +27,10 @@ definition with parameters or through an INSTANCE), a subscript that is not a tu
 the module's variables (tlccert reads `<A>_v` as a step that changes the state), an
 unbounded or tuple quantifier, a domain that depends on an outer bound variable.
 
+Also refused: a dump config whose CONSTANT assignments or overrides are not those of the
+reference config (`check_constants`): TLC would dump the graph of another spec than the one
+whose refinement it checks. An entry the abstract config leaves out is not detected here.
+
 On the abstract side the theorem states fairness of `Next /\\ A`, which is the spec's
 `WF_v(A)` only where `<A>_v` enabled implies `<Next /\\ A>_v` enabled: the written module
 states that as the invariant `FairSubL`, and TLC checks it on the abstract graph.
@@ -356,10 +360,53 @@ def cfg_names(path, keyword):
     out, current = {}, None
     for tok in text.split():
         if tok in keywords:
-            current = tok.rstrip("S") if tok in ("PROPERTIES", "INVARIANTS") else tok
+            current = CFG_PLURAL.get(tok, tok)
         elif current:
             out.setdefault(current, []).append(tok)
     return out.get(keyword, [])
+
+
+CFG_PLURAL = {"CONSTANTS": "CONSTANT", "PROPERTIES": "PROPERTY", "INVARIANTS": "INVARIANT",
+              "CONSTRAINTS": "CONSTRAINT", "ACTION_CONSTRAINTS": "ACTION_CONSTRAINT"}
+CFG_ENTRY = re.compile(r"([A-Za-z_]\w*)\s*(<-\s*\[\s*\w+\s*\]|<-|=)")
+
+
+def cfg_constants(path):
+    """A config's CONSTANT(S) entries, sorted: (name, `=` or `<-` or `<-[Module]`, value),
+    each without spaces. They are what TLC evaluates the spec under: the values of the
+    declared constants and the operators replaced by others."""
+    text = " ".join(cfg_names(path, "CONSTANT"))
+    found = list(CFG_ENTRY.finditer(text))
+    if text[:found[0].start() if found else None].strip():
+        raise Refused(f"{os.path.basename(path)}: a CONSTANT section that does not read as "
+                      f"assignments and overrides: {text[:80]}")
+    ends = [m.start() for m in found[1:]] + [len(text)]
+    return sorted((m.group(1), "".join(m.group(2).split()), "".join(text[m.end():end].split()))
+                  for m, end in zip(found, ends))
+
+
+def check_constants(work, ex):
+    """The dump configs give the constants of the reference config. TLC checks the
+    refinement under the reference config and dumps each side under its own: a constant or
+    an override (`Op <- Other`) that differs would make the dumped graph that of another
+    spec than the one checked. The concrete config's entries must be the reference
+    config's; the abstract wrapper declares fewer constants, so each of its config's
+    entries must be one of them."""
+    def entries(cfg):
+        return cfg_constants(os.path.join(work, cfg + ".cfg"))
+    def show(es):
+        return ", ".join(f"{n} {op} {v}" for n, op, v in es)
+    ref = entries(ex["reference_cfg"])
+    conc_cfg, abs_cfg = ex.get("concrete_cfg", ex["concrete"]), ex.get("abstract_cfg", ex["abstract"])
+    conc = entries(conc_cfg)
+    if conc != ref:
+        differ = [e for e in conc if e not in ref] + [e for e in ref if e not in conc]
+        raise Refused(f"{conc_cfg}.cfg: its constants differ from the reference config's "
+                      f"({ex['reference_cfg']}.cfg): {show(differ)}")
+    extra = [e for e in entries(abs_cfg) if e not in ref]
+    if extra:
+        raise Refused(f"{abs_cfg}.cfg: its constants are not the reference config's "
+                      f"({ex['reference_cfg']}.cfg): {show(extra)}")
 
 
 def reference_formulas(tree, ex, work):
@@ -419,6 +466,7 @@ def prepare(jar, work, ex):
     write the modules to dump. Returns {"concrete": Side, "abstract": Side}."""
     conc = Tree(jar, work, ex["concrete"])
     s, t = reference_formulas(conc, ex, work)
+    check_constants(work, ex)
     abstract = Tree(jar, work, ex["abstract"])
     return {"concrete": prepare_side(jar, work, conc, ex.get("concrete_cfg", ex["concrete"]), s, False),
             "abstract": prepare_side(jar, work, abstract, ex.get("abstract_cfg", ex["abstract"]), t, True)}

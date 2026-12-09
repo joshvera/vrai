@@ -17,6 +17,8 @@ CACHE = os.path.join(HERE, "examples", "cache", "cache.json")
 DECLARED = 'declares "{}"'
 SUBSCRIPT = "it is not read as all variables"
 CONJUNCT = "a conjunct that is not an initial predicate"
+CONSTANTS = "its constants differ from the reference config's"
+ABS_CONSTANTS = "its constants are not the reference config's"
 
 
 def text(name, old, new):
@@ -111,6 +113,21 @@ CASES = [
      "need one SPECIFICATION and one PROPERTY"),
     ("cfg: a dump config names its own SPECIFICATION", BASE,
      text("TLC_Lo.cfg", "ALIAS Alias", "ALIAS Alias\nSPECIFICATION Spec"), "gives SPECIFICATION"),
+    # A dump config with constants or overrides the reference config does not give: TLC
+    # would dump another spec than the one whose refinement it checks. Unrefused, the first
+    # dumps Lo with a narrower Flip (SF of it labels 2 steps, not 4) as "Lo => Hi".
+    ("cfg: the concrete dump config overrides an operator", BASE,
+     both(text("TLC_Lo.tla", "EXTENDS Lo\n", "EXTENDS Lo\nFlip2 == /\\ x = 0 /\\ y' = 1 - y /\\ x' = x\n"),
+          text("TLC_Lo.cfg", "ALIAS Alias", "CONSTANT Flip <- Flip2\nALIAS Alias")), CONSTANTS),
+    ("cfg: the abstract dump config overrides an operator", BASE,
+     both(text("TLC_Hi.tla", "EXTENDS Hi\n", "EXTENDS Hi\nNext2 == T(1)\n"),
+          text("TLC_Hi.cfg", "ALIAS Alias", "CONSTANT Next <- Next2\nALIAS Alias")), ABS_CONSTANTS),
+    ("cfg (cache): the concrete dump config gives a constant another value", CACHE,
+     text("TLC_LiveWTC.cfg", "QLen = 1", "QLen = 2"), CONSTANTS),
+    ("cfg (cache): the concrete dump config drops an override", CACHE,
+     text("TLC_LiveWTC.cfg", "  InitMemInt <- MCInitMemInt\n", ""), CONSTANTS),
+    ("cfg (cache): the abstract dump config gives a constant another value", CACHE,
+     text("TLC_LiveIM.cfg", "Val = {v1, v2}", "Val = {v1}"), ABS_CONSTANTS),
     # The abstract fairness action must be a sub-action of Next where it is enabled. Here
     # x stays 1 with T(0) enabled and Next /\ T(0) not: TLC's check of the refinement fails,
     # and without FairSubL the World gets a certificate that tlccert passes.
