@@ -1,8 +1,12 @@
 {
   "testbed_ref": "301244048eb1411d515bd0a20380adb8d3aff02f",
-  "label": "2026-12-09-cert5",
+  "label": "2026-12-09-cert5-parts",
   "campaigns": [],
   "certs": [
-    "cert5"
+    {
+      "model": "cert5",
+      "parts": 4,
+      "chunks": 16
+    }
   ]
 }

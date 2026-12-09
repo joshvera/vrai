@@ -6,7 +6,9 @@
 # Started by a push that changes ci/redb/dispatch.json: testbed_ref, label, campaigns, each
 # {name, mode: clean|faults, args (run.py's), features ("v4": redb 4.1.0), env}, and certs, the
 # models of specs/redb/redb.spock whose refinement certificates (of specs/redb/store.spock) are
-# emitted and checked by formal/Cert's spockcert. Each campaign is one job; it prints run.py's
+# emitted and checked by formal/Cert's spockcert. A cert is a model name or {model, parts,
+# chunks}: spockcert runs in `chunks` chunks (default nproc x parts) spread over `parts` jobs,
+# chunk j in job j mod parts; the certificate passes when every job does. Each campaign is one job; it prints run.py's
 # summary, and its output JSON as a base64 tar.gz between =====BEGIN-TGZ===== and
 # =====END-TGZ=====, and uploads it.
 name: redb case study
@@ -32,7 +34,9 @@ jobs:
         run: |
           echo "testbed_ref=$(jq -r .testbed_ref ci/redb/dispatch.json)" >> "$GITHUB_OUTPUT"
           echo "campaigns=$(jq -c .campaigns ci/redb/dispatch.json)" >> "$GITHUB_OUTPUT"
-          echo "certs=$(jq -c '.certs // []' ci/redb/dispatch.json)" >> "$GITHUB_OUTPUT"
+          echo "certs=$(jq -c '[(.certs // [])[] | (if type == "string" then {model: .} else . end)
+            | (.parts // 1) as $n | (.chunks // 0) as $k | .model as $m
+            | range(0; $n) | {model: $m, part: ., parts: $n, chunks: $k}]' ci/redb/dispatch.json)" >> "$GITHUB_OUTPUT"
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: spock
@@ -102,8 +106,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        model: ${{ fromJSON(needs.spock.outputs.certs) }}
-    name: cert ${{ matrix.model }}
+        c: ${{ fromJSON(needs.spock.outputs.certs) }}
+    name: cert ${{ matrix.c.model }} ${{ matrix.c.part }}/${{ matrix.c.parts }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -121,10 +125,12 @@ jobs:
       - name: build the Lean checker
         working-directory: self/formal/Cert
         run: lake build spockcert 2>&1 | tail -3
-      - name: emit and check ${{ matrix.model }}
+      - name: emit and check ${{ matrix.c.model }}, part ${{ matrix.c.part }} of ${{ matrix.c.parts }}
         run: |
           chmod +x bin/spock
-          spec=testbed/specs/redb/redb.spock m=${{ matrix.model }} k=$(nproc)
+          spec=testbed/specs/redb/redb.spock m=${{ matrix.c.model }}
+          part=${{ matrix.c.part }} parts=${{ matrix.c.parts }} k=${{ matrix.c.chunks }}
+          [ "$k" = 0 ] && k=$(( $(nproc) * parts ))
           mkdir -p out
           /usr/bin/time -v bin/spock check $spec --model $m --certificate out/$m.bin 2> out/$m.emit.time | tail -2
           grep -E "Elapsed|Maximum resident" out/$m.emit.time
@@ -132,14 +138,15 @@ jobs:
           ls -la out/$m.bin
           start=$(date +%s)
           pids=()
-          for ((j = 0; j < k; j++)); do
+          for ((j = part; j < k; j += parts)); do
             /usr/bin/time -v self/formal/Cert/.lake/build/bin/spockcert --chunk "$j/$k" --ir out/$m.ir.json out/$m.bin \
               > out/$m.chunk$j.log 2> out/$m.chunk$j.time & pids+=($!)
           done
           failed=0
           for p in "${pids[@]}"; do wait "$p" || failed=1; done
-          echo "spockcert: $k chunks in $(( $(date +%s) - start )) s, failed=$failed"
-          tail -n 2 out/$m.chunk0.log
+          echo "spockcert: chunks $part, $part+$parts, ... of $k in $(( $(date +%s) - start )) s, failed=$failed"
+          grep -h -o "chunk [0-9]* of [0-9]*" out/$m.chunk*.log | sort -V | tr '\n' ' '; echo
+          tail -n 2 out/$m.chunk$part.log
           grep -h "Maximum resident" out/$m.chunk*.time | sort -k6 -n | tail -1
           rm -f out/$m.bin
           [ $failed = 0 ]
