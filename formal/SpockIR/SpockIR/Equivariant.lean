@@ -3,7 +3,44 @@ import SpockIR.LoopEquiv
 /-!
 # The evaluator under a symmetry commutes with a renaming
 
-Stub header, rewritten below.
+For a renaming `g` that the model's symmetry allows (`Renaming.Ok g c`), the evaluator under a
+symmetry (`SpockIR.SymEval`) commutes with `Val.rename g`, errors included.
+
+* `Renaming.Ok g c`: `g` moves atoms of the model's `symmetry` types only, maps the atoms of
+  each atoms type onto themselves, and fixes the constants. `Renaming.Ok.of_check` reduces the
+  last to a check (`Ctx.constsOk`: the constants are well-formed and hold no permuted atom).
+* `evalS_rename`: in an environment of well-formed values,
+  `evalS n c fuel (env.map (rename g)) e = (evalS n c fuel env e).map (rename g)`.
+  `evalS_wf`: the value is well-formed.
+* `runActionS_rename`, `successorsS_rename`, `initStatesS_rename`: the successors on renamed
+  arguments are the renamed successors in some order (`RC g false`), with the same error
+  otherwise; `predicateS_rename`: a predicate answers the same on the renamed state.
+* With agreement (`SpockIR.SymAgree`), for the plain evaluator: `successors_rename`,
+  `successors_rename_mem`, `successors_rename_inv` (the relativized `LiveSym.succ_mem` of
+  `Cert/Sym.lean`), `initStates_rename`, `predicate_rename`.
+
+The proof is `eqAt`, by induction on the budget, over the relation `RelM`: one case per
+expression kind from the operator lemmas (`SpockIR.OpsEquiv`) and the loop lemmas
+(`SpockIR.LoopEquiv`). Actions go through their `Act` programs: `PRel` relates two programs
+whose outcomes both fail or list the renamed successors in some order, and `stepD_rel` is by
+recursion on the step. The error of a failed action is `symErr` on both sides, so errors
+inside a step need only correspond.
+
+Renaming is by structure (`Val.rename`, `SpockIR.Rename`) and the statement is an equation
+between results, not a bisimulation: the engine and the certificate checker compare renamed
+states for equality.
+
+## Open goals
+
+* `LiveSym` (`Cert/Sym.lean`) quantifies over all states and asks for group actions. Here the
+  hypotheses are relative to well-formed states and to states on which `successorsS` answers.
+  A relativized `LiveSym`, and its instance from this file, are not written.
+* The group laws of `Val.rename` on well-formed values: `rename_inv` is proved; the identity
+  and composition laws are not.
+* `Cert/SpockSym.lean` renames with its own `partial def Val.rename` over generator lists; it
+  is not connected to `Val.rename` here.
+* Well-typed programs pass the dynamic checks: not proved (the checks stand in for a typing
+  theorem of the IR).
 -/
 
 namespace SpockIR
@@ -823,6 +860,16 @@ theorem successors_rename_mem {s : Val} (hs : WF s) {l : List Val} (h : c.succes
   refine ⟨l', h', fun t => ?_⟩
   rw [p.mem_iff, List.mem_map]
   exact ⟨fun ⟨x, hx, e⟩ => ⟨x, hx, e.symm⟩, fun ⟨x, hx, e⟩ => ⟨x, hx, e.symm⟩⟩
+
+/-- **The relativized `LiveSym.succ_mem`.** A successor of the renamed state, renamed back,
+is a successor of the state. -/
+theorem successors_rename_inv {s : Val} (hs : WF s) {l : List Val} (h : c.successorsS s = .ok l) :
+    ∃ l', c.successors (s.rename g) = .ok l' ∧ ∀ t ∈ l', t.rename g.inv ∈ l := by
+  obtain ⟨-, hw, -⟩ := successors_rename hok hs h
+  obtain ⟨l', h', hm⟩ := successors_rename_mem hok hs h
+  refine ⟨l', h', fun t ht => ?_⟩
+  obtain ⟨x, hx, rfl⟩ := (hm t).1 ht
+  rw [rename_inv g x (hw x hx)]; exact hx
 
 /-- The initial states the evaluator under a symmetry finds are the plain evaluator's, each
 well-formed, and closed under the renaming. -/

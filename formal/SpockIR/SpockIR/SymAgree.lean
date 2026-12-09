@@ -4,7 +4,18 @@ import SpockIR.Mono
 /-!
 # The evaluator under a symmetry agrees with the plain one
 
-Stub header, rewritten below.
+`evalS` refuses more than `evalF` and otherwise answers the same: `Ag r r'` says that `r`
+refuses (an error that is not `undefined`) or `r = r'`. `agAt` proves it for expressions,
+domains, quantifiers, combinations and action outcomes at every budget, by the congruence
+tactic `ag_step` and one lemma per loop (`ag_quantLoop`, `ag_chooseLoop`, `ag_combosLoop`,
+`ag_mapLoop`): a loop that `evalS` runs to its end without an error is the loop that `evalF`
+stops early.
+
+* `evalS_ok`, `evalsS_ok`, `domainS_ok`, `quantS_ok`: a value under a symmetry is the plain
+  evaluator's value.
+* `evalS_undefined`: so is an `undefined` error, which `Defined` reads.
+* `runActionS_ok`, `successorsS_ok`, `initStatesS_ok`, `predicateS_ok`: the successors, in the
+  plain evaluator's order, the initial states and the predicates.
 -/
 
 namespace SpockIR

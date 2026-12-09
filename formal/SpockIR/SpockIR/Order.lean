@@ -2,9 +2,18 @@ import SpockIR.Value
 import Std
 
 /-!
-# Renaming atoms in values
+# Spock's order on values of one type
 
-Stub header, rewritten below.
+`Val.cmp` compares atoms by index and ignores the type ids of atoms, structs and constructors:
+on values of different types it is not an order that renaming respects, and `cmp a b = .eq`
+does not mean `a = b`. This file states when it does.
+
+* `compat a b`: `a` and `b` have the same shape and the same type ids, their elements pairwise
+  (a set's, a sequence's and a map's elements all against all). It is symmetric
+  (`compat_comm`), not transitive (an empty set is compatible with every set).
+* `eq_of_cmp_eq`, `cmp_eq_iff`: on compatible values `cmp a b = .eq` is `a = b`.
+* `cmp_refl`, `cmp_swap`, `lt_trans`: the order laws; transitivity on three pairwise compatible
+  values.
 -/
 
 namespace SpockIR

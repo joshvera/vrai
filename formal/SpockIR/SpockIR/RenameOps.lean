@@ -1,9 +1,18 @@
 import SpockIR.SymEval
 
 /-!
-# Renaming commutes with the operations on values
+# Renaming commutes with the operations on sets and maps
 
-Stub header, rewritten below.
+On well-formed values (`Val.WF`) renaming commutes with the operations that read the order:
+`normSet` and `filter` on sets (`renSet_normSet`, `renSet_filter`, `memSorted_rename`), and
+`lookup`, `put`, `erase` and the keys of maps (`lookup_rename`, `put_rename`, `erase_rename`,
+`keys_renMap`), for a key compatible with the map's keys (`KeyOk`). Each is by `SortedK.ext`:
+two sorted lists with the same members are equal.
+
+The second half is the vocabulary of `SpockIR.Equivariant`: `RelM R r r'` relates two results
+of the evaluator, values by `R` and errors by equality; `RV g` relates a well-formed value to
+its renaming, `RV0 g` a canonical one (an operator's answer before `okVal`); with the
+congruence rules for `bind`, `mapM`, `forIn` and `need`.
 -/
 
 namespace SpockIR
@@ -176,7 +185,7 @@ theorem keys_renMap {es : List (Val × Val)} (hw : ∀ e ∈ es, WF e.1) (hpc : 
 
 theorem wf_mkSet {l : List Val} (hw : ∀ x ∈ l, WF x) (hpc : PC l) : WF (mkSet l) :=
   wf_set.2 ⟨fun x hx => hw x ((mem_normSet hpc).1 hx),
-    hpc.sub fun a ha => (mem_normSet hpc).1 ha, sorted_normSet hpc⟩
+    hpc.sub fun _ ha => (mem_normSet hpc).1 ha, sorted_normSet hpc⟩
 
 theorem rename_mkSet {l : List Val} (hw : ∀ x ∈ l, WF x) (hpc : PC l) :
     (mkSet l).rename g = mkSet (l.map (rename g)) := by

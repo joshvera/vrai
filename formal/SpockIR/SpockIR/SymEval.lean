@@ -4,7 +4,35 @@ import SpockIR.Rename
 /-!
 # The evaluator under a symmetry
 
-Stub header, rewritten below.
+`evalS` and its companions are `evalF` (`SpockIR.Eval`) as the engine evaluates a model with a
+declared symmetry (RFD0007), with the checks that make the answer independent of the names of
+the permuted atoms. `evalF` is unchanged. Two theorems justify the definition: a value of
+`evalS` is `evalF`'s value (`SpockIR.SymAgree`), and `evalS` commutes with every renaming of
+the permuted atoms (`SpockIR.Equivariant`).
+
+What differs from `evalF`:
+
+* **Loops run to their end.** `all`, `any`, `choose`, the comprehensions and `enabled`
+  evaluate every element (`allS`, `collectS`). If any element fails the loop fails with
+  `symErr`, one `unsupported` error whatever the element's error: the first error in the
+  domain's order depends on the names. `Defined` does not catch it.
+* **`choose`** answers the only matching element. With several it answers the least only if
+  the domain's order is the same under every renaming (`Dom.ord`: a sequence, or a set
+  without atoms of a permuted type), and refuses otherwise. `seqOf` refuses a domain whose
+  order is not fixed.
+* **The order is read only where a renaming keeps it.** `==`, `!=`, `in`, the set operators,
+  map keys and update paths check `compat` on their operands; a set literal and a
+  comprehension check their elements; every node's value is checked homogeneous (`okVal`).
+  Well-typedness is not proved from the IR's types: the checks are dynamic.
+* **Built-ins.** On arguments with atoms of a permuted type only `len`, `keys`, `hasKey`,
+  `remove`, `push`, `head`, `tail`, `elements`; any built-in (`min`, `max`, `subsets`, ...) on
+  other arguments, with a canonical answer.
+* **Atoms by name.** A literal atom of a permuted type and every atom pattern are refused:
+  a pattern compares atoms by index.
+* **Type domains** are `Bool`, a range, or atoms. `sumOf` refuses a sum that overflows in
+  some order of its terms.
+
+A refusal is an `unsupported` error: inconclusive, as elsewhere in the evaluator.
 -/
 
 namespace SpockIR

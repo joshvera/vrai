@@ -65,3 +65,9 @@ import Cert.SpockSym
 #print axioms LeslieSim.r3_live
 #print axioms SpockCert.certifyQ_sound
 #print axioms SpockCert.certifyQ_total
+#print axioms SpockIR.successorsS_ok
+#print axioms SpockIR.evalS_rename
+#print axioms SpockIR.successors_rename_inv
+#print axioms SpockIR.initStates_rename
+#print axioms SpockIR.predicate_rename
+#print axioms SpockIR.ex_renamed

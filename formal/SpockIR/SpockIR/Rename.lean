@@ -3,7 +3,25 @@ import SpockIR.Sorted
 /-!
 # Renaming atoms in values
 
-Stub header, rewritten below.
+`Val.rename g` renames every atom by `g` and sorts sets and maps again, since the order
+compares atoms by index. It is structural, so the kernel evaluates it and the theorems below
+are by induction on values; the `partial def` of `Cert/SpockSym.lean` is opaque to the kernel.
+The sort is an insertion sort that keeps duplicates (`sortBy`), so that renaming is a
+permutation of the elements (`perm_renSet`, `perm_renMap`) without a hypothesis.
+
+A `Renaming` is a pair of functions on atom indices, inverse to each other, per type;
+`Renaming.Within P` says that it moves atoms of the types in `P` only.
+
+`WF v` is the invariant of the values the evaluator under a symmetry makes: canonical
+(`canon`: sets and maps sorted) and homogeneous (`compat v v`). On such values
+
+* `wf_rename`: renaming keeps `WF`;
+* `rename_inv`, `rename_inj`: `g.inv` undoes `g`, and renaming is injective;
+* `cmp_rename_eq`: renaming keeps equality by `cmp` of compatible values (it does not keep
+  `.lt`: that is why sets are sorted again);
+* `compat_rename`, `mentions_rename`: compatibility, and whether a value holds an atom of a
+  type in `P`, are invariant;
+* `rename_of_not_mentions`: a renaming within `P` fixes a value without atoms of `P`.
 -/
 
 namespace SpockIR

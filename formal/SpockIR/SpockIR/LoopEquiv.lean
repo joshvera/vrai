@@ -4,7 +4,16 @@ import SpockIR.SymAgree
 /-!
 # Loops under a symmetry commute with a renaming
 
-Stub header, rewritten below.
+A set's elements are sorted, so the renamed set lists the renamed elements in another order.
+`rel_allS` is the one lemma about that: over a permutation of the renamed elements, with
+related bodies, `allS` answers a permutation of the related answers (the same list, if the
+elements are in the same order), and fails if and only if it fails on the elements. It is by
+`optAll`, the option-valued loop, which respects maps and permutations of its list.
+
+The rest reads each loop's answer off a permutation: `RC g ord` relates a list to a
+permutation of its renaming (the renaming itself if `ord`) and `RD g` two domains;
+`rel_chooseS`, `rel_setOfS`, `rel_sumS`, `rel_mkMap` (with `mkMap_spec`: the map of entries
+with different compatible keys) and `RMS` (a map literal's entries so far).
 -/
 
 namespace SpockIR

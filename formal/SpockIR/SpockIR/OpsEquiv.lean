@@ -3,7 +3,15 @@ import SpockIR.RenameOps
 /-!
 # The operators of the evaluator under a symmetry commute with a renaming
 
-Stub header, rewritten below.
+One lemma per operator of `SpockIR.SymEval`, in the vocabulary of `SpockIR.RenameOps`: on
+well-formed operands the operator on the renamed operands answers the renamed answer, or the
+same error (`rel_indexS`, `rel_binaryS`, `rel_builtinS`, `rel_updateS`). The checks of the
+operators (`compat`, `keyOk`, `elemOk`, `pathOk`) are invariant under renaming, and where they
+hold the lemmas of `SpockIR.RenameOps` apply.
+
+Environments (`RE`) are renamed value by value. Patterns without atom patterns match the
+renamed value exactly when they match the value, binding the renamed values (`matchPat_rel`,
+`findArm_rel`).
 -/
 
 namespace SpockIR
