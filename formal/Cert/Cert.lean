@@ -8,7 +8,11 @@ import Cert.ProgressLex
 import Cert.Live
 import Cert.NodeCert
 import Cert.LiveComplete
+import Cert.FairPath
+import Cert.FairCore
+import Cert.ClosureTest
 import Cert.Closure
+import Cert.ClosureExamples
 import Cert.Spock
 import Cert.Kernel.TokenRing
 import Cert.Kernel.IncrementLocked
@@ -35,17 +39,25 @@ import Cert.ChunkLocal
 #print axioms SpockIR.run_stepD_iff
 #print axioms SpockCert.certifyIR_sound
 #print axioms SpockCert.certifyIR_of_parts
-/-! Non-vacuity: machine closure of the model's fairness (Closure.lean). -/
-#print axioms LeslieSim.LGraph.fairFrom_of_to
-#print axioms LeslieSim.LGraph.mcB_sound
+/-! Non-vacuity: machine closure of the model's fairness (FairPath, FairCore, ClosureTest,
+Closure). -/
+#print axioms LeslieSim.LGraph.fairFrom_of_discharges
+#print axioms LeslieSim.LGraph.FairCore.fairFrom
+#print axioms LeslieSim.LGraph.Path.fairCore
+#print axioms LeslieSim.LGraph.machineClosed_iff
+#print axioms LeslieSim.LGraph.machineClosed_of_subaction
+#print axioms LeslieSim.LGraph.core_greatest
 #print axioms LeslieSim.LGraph.mcB_iff
-#print axioms LeslieSim.LGraph.mcB_iff_weak
-#print axioms LeslieSim.LGraph.discharges_of_subaction
+#print axioms LeslieSim.LGraph.mcB_sound
+#print axioms LeslieSim.LGraph.mcB_nil
 #print axioms LeslieSim.LiveOracle.fair_extension
 #print axioms LeslieSim.LiveOracle.refines_nonvacuous
+#print axioms LeslieSim.LiveOracle.machineClosed_of_fair_extension
+#print axioms LeslieSim.LiveOracle.fair_extension_iff
 #print axioms LeslieSim.mcPhantom_not_closed
 #print axioms LeslieSim.mcConflict_not_closed
 #print axioms LeslieSim.mcGap_closed
+#print axioms SpockCert.certify_closure_iff
 #print axioms SpockCert.certify_fair_extension
 #print axioms SpockCert.certify_nonvacuous
 #print axioms SpockCert.certify_fair_extension_act
@@ -60,6 +72,7 @@ import Cert.ChunkLocal
 #print axioms TokenRing.refines
 #print axioms Phantom.rejected
 #print axioms Phantom.rest_passes
+#print axioms Phantom.closure_test_fails
 #print axioms Phantom.not_closed
 #print axioms Phantom.live_refines
 #print axioms IncrementLocked.refines

@@ -1,6 +1,6 @@
 # F0014 - Effects, certificates and effect traces in Spock
 
-- Status: Draft, rev 2.11 (binary certificates, chunk-local loading; rev 2.10 added §4, the raft-rs case study). All three parts are built; this text describes what is built, and
+- Status: Draft, rev 2.12 (an exact machine-closure test, §2; rev 2.11 added binary certificates and chunk-local loading, rev 2.10 §4, the raft-rs case study). All three parts are built; this text describes what is built, and
   "Not yet" lists what isn't. Fork RFD; not proposed upstream.
 - Reviews (Fable, `research/effects-certs/` in the project files): rev 1 3/5; rev 2 3.5/5;
   rev 2.4 3.5/5 (§1 2.5, §2 4.5, §3 3.5). Rev 2.5 applies rev 2.4's changes 1 to 5: opacity
@@ -178,7 +178,7 @@ each counterexample with the syntactic walk off. Example:
 ### What a pass means
 
 `certify w F := !w.refused && w.total F && w.oracle.check (F.lcert w) &&
-w.oracle.nonvacuous (F.lcert w) helpers`
+w.nonvacuousAt F 0` (the last is `w.oracle.nonvacuous (F.lcert w) helpers`)
 (`formal/Cert/Cert/Spock.lean`), where `w` is built from the IR alone and `F` is the file.
 
 - `certify_sound`: every behavior of the model (`Init ∧ □[Next]`) in which each of the model's
@@ -191,36 +191,69 @@ w.oracle.nonvacuous (F.lcert w) helpers`
   `f`, the spec's successors at the image, and every spec instance's and helper's steps; and
   for both initial sets. So the specs `certify_sound` is about are the evaluator's results,
   never the empty list or `default` that an error reads as.
-- **Machine closure** (`Cert/Closure.lean`; fixes finding H1 of the adversarial review).
+- **Machine closure** (`Cert/{FairPath,FairCore,ClosureTest,Closure}.lean`; fixes finding H1
+  of the adversarial review, and F4 and F6 to F8 of the review of PR 22).
   `certify_sound` is about the behaviors in which the model's fairness conditions hold. If
   none is, it says nothing: a model that never steps and declares fairness of an action
   outside its `next` passed, with a ranking that names the action, and the engine reports the
   refinement as holding (`ci/vacuous/phantom.spock`). `nonvacuous` rules this out. It requires
-  an initial state and tests, on the certificate graph and from the graph alone, that every
-  node reaches, for each helper `k`, a place where `k` is discharged: for a weakly fair `k` a
-  node where `k` is disabled or a step of `k`; for a strongly fair `k` a step of `k` or a node
-  from which no node with `k` enabled is reachable (`LGraph.mcB`). What a pass adds:
-  - `certify_fair_extension` (over `Act.Run`: `certify_fair_extension_act`): every finite
-    prefix of every behavior of the model extends to a behavior in which each of the model's
-    fairness conditions holds. This is machine closure of the model's fairness with respect
-    to `Init ∧ □[Next]` (Abadi and Lamport), so the fairness hypothesis excludes no finite run.
-  - `certify_nonvacuous` (`certify_nonvacuous_act`): some behavior of the model is fair and
-    has the behavior of the spec that `certify_sound` gives it. `certifyIR_sound` now states
-    all three: the refinement, the extension, and a fair behavior.
-  - The test is sound for any mix of weak and strong helpers (`LGraph.mcB_sound`: a pass
-    gives a fair path from every node, built by discharging the helpers in turn). It decides
-    the discharge condition (`LGraph.mcB_iff`), which is machine closure of the graph when
-    every helper is weakly fair (`LGraph.mcB_iff_weak`), and it passes whenever each helper
-    has a step of the graph wherever it is enabled, the usual sub-action condition
-    (`LGraph.discharges_of_subaction`). It is not complete for strong fairness: it rejects a
-    model in which a strongly fair action is enabled at states that stay reachable and none
-    of its steps is ever a step of the model, although a fair behavior may exist that avoids
-    those states (`mcGap`, machine closed and rejected). Not proved: the converse on
-    behaviors (a rejected weak-fairness model has a finite run with no fair extension); the
-    graph statement is `mcB_iff_weak`.
-  - Cost: per helper, its enabledness at every node and backward reachability over the
-    graph. `allocator_implementation` (43 helpers) checks in 26 s, from 22 s; a model with
-    no fairness is unaffected. In chunks the test is split by helper (`h % k = j`).
+  an initial state and tests, from the certificate graph alone (no witness in the file), that
+  the graph is machine closed: from every node there is a path, stuttering allowed, that is
+  fair for every helper (`LGraph.MachineClosed`). The test is exact for weakly and strongly
+  fair helpers together.
+  - The condition. Helper `k` is *discharged* at a node if a step from the node is a step of
+    `k`, or `k` is weakly fair and disabled there. A *fair core* (`LGraph.FairCore`) is a set
+    `S` of nodes such that, in the graph restricted to `S` (`LGraph.restrict`), each node of
+    `S` reaches a node where `k` is discharged, or `k` is strongly fair and disabled at the
+    node; for every helper `k`.
+    `LGraph.machineClosed_iff : G.Closed → (∀ k, k ∈ ks) → (G.MachineClosed sf ↔ ∀ n <
+    G.size, ∃ S, G.FairCore sf ks S ∧ n reaches S)`. Sufficiency (`FairCore.fairFrom`): the
+    path that stays in `S` and discharges the helpers in turn is fair; a strongly fair helper
+    it skips is never enabled again in `S`. Necessity (`Path.fairCore`): the nodes a fair
+    path visits from some time on are a fair core, the time being late enough that every
+    strongly fair helper that is not taken again is no longer enabled.
+  - The test. `LGraph.core` computes the largest fair core (`core_fairCore`,
+    `core_greatest`): start from all nodes and drop the nodes at which some helper fails the
+    condition inside the nodes that are left, until a round drops none; a round is one
+    backward reachability per helper. `LGraph.mcB` then asks that every node reaches the
+    core. `LGraph.mcB_iff : G.Closed → (∀ k, k ∈ ks) → (G.mcB sf ks = true ↔
+    G.MachineClosed sf)`, with no hypothesis on the labels. When every helper has a step of
+    the graph wherever it is enabled, the usual sub-action condition, every node is in the
+    core and the first round drops nothing (`LGraph.machineClosed_of_subaction`).
+  - What a pass adds. `certify_fair_extension` (over `Act.Run`:
+    `certify_fair_extension_act`): every finite prefix of every behavior of the model
+    extends to a behavior in which each of the model's fairness conditions holds. This is
+    machine closure of the model's fairness with respect to `Init ∧ □[Next]` (Abadi and
+    Lamport), so the fairness hypothesis excludes no finite run. `certify_nonvacuous`
+    (`certify_nonvacuous_act`): some behavior of the model is fair and has the behavior of
+    the spec that `certify_sound` gives it. `certifyIR_sound` states all three: the
+    refinement, the extension, and a fair behavior.
+  - What a failure means. `LiveOracle.fair_extension_iff` (for a World:
+    `certify_closure_iff`): on a certificate whose `LiveOracle` check passes and whose nodes
+    are all reachable from its initial nodes, the test passes iff every finite prefix of
+    every behavior of the model extends to a fair behavior. So for a certificate Spock
+    writes, `spockcert`'s "the model's fairness is not machine closed" is a statement about
+    the model: some finite run has no fair extension. Reachability of the nodes is a
+    hypothesis, not a check: a certificate with an unreachable node that starts no fair path
+    fails the test whatever the model is. `spockcert` prints the reason only when the rest
+    of the `LiveOracle` check passes.
+  - Examples (`Cert/ClosureExamples.lean`, by `decide`; `Cert/Kernel/Phantom.lean`, by
+    `decide +kernel`): `mcPhantom` and `mcConflict` (two strongly fair helpers that exclude
+    each other) are rejected and not machine closed; `mcGap` (a strongly fair helper enabled
+    at a node a fair path leaves for good, although the node stays reachable) is machine
+    closed and accepted, which the test of PR 22 rejected; `mcLate` (a step of a helper that
+    starts where the helper is disabled) is accepted. `Phantom.not_closed` is the statement
+    about the model, by `certify_closure_iff`.
+  - Cost: per helper and round, its enabledness at every node, its steps (at every node for
+    a strongly fair helper, where it is enabled for a weakly fair one) and one backward
+    reachability; one round on every corpus model. The test is one computation over the
+    graph, so a split check runs it in one part: chunk `0` of `--chunk j/k` and part `0` of
+    the kernel form (`World.nonvacuousAt`; `certifyChunk_all` and `certify_of_parts` as
+    before). `allocator_implementation` (43 helpers) checks in 26 s in one
+    process, as with the test of PR 22; in four chunks, chunk `0` takes 10.9 s and the
+    others 4.6 to 5.7 s (4.9 to 7.5 s each when the test was split by helper). A model with no fairness
+    is unaffected, and its chunk `0` reads no more rows than the others
+    (`World.nonvacuousAt_rowfree`).
 - Evaluator errors are errors: a function or action called with the wrong number of
   arguments is an error, not a write past the end of its locals (rev 2.6), so a `changes`
   view of the wrong arity fails `total`. `certify_total` covers every call `total` checks
@@ -313,7 +346,8 @@ reported.
   largest with fairness, `allocator_implementation` (17,701 states, 7 spec instances, 43
   helpers): 13.6 MB (56 MB in version 2), loads in 2.6 s (7.4 s), checks in 19 to 20 s in
   one process and in 8 to 9.4 s wall in four chunks on four cores (each chunk loads the
-  whole file; CPU time goes up by about half). `barriers/six` (29,279 states):
+  whole file; CPU time goes up by about half). With the machine-closure test (rev 2.12):
+  26 s in one process, and 12 to 13 s wall in four chunks, chunk `0` being the longest. `barriers/six` (29,279 states):
   8 MB (60 MB), 3.6 s to 2.5 s.
 - The effect model: `examples/effects/token_ring.spock`'s `live` (the lossy ring with a fair
   `deliver`) refines `ring_spec::main`, an abstract ring with weakly fair `arrive`, through
@@ -325,9 +359,11 @@ reported.
   erroring-view mutant runs unbound, so it fails on `total`, not on the binding.
 - A vacuous refinement: `ci/vacuous/phantom.spock`'s `stuck` (no step, weak fairness of an
   action outside `next`). Spock passes it and writes a certificate; `spockcert` fails it
-  ("the model's fairness is not machine closed"), whole and in chunks, and passes `toggles`,
-  the same fairness on a model that takes the action. The kernel form is
-  `Cert/Kernel/Phantom.lean` (`rejected`, `live_check`). All 19 certificates of
+  ("the model's fairness is not machine closed: a certificate node has no fair
+  continuation"), whole and in chunk 0, and passes `toggles`, the same fairness on a model
+  that takes the action, and `avoids`, a strongly fair action outside `next` that is enabled
+  at a state every fair behavior leaves for good (the graph of `mcGap`). The kernel form is
+  `Cert/Kernel/Phantom.lean` (`rejected`, `not_closed`, `live_check`). All 19 certificates of
   `ci/certs.txt` and the four kernel-checked ones pass the test unchanged.
 - A liveness-failing refinement: `write_through_cache`'s `live` with its strong helper made
   weak. Spock refuses it and writes no certificate; `live`'s certificate with that program
@@ -362,13 +398,14 @@ u64 edge_end[n]  u64 m  u32 target[m]  node i's successors = target[edge_end[i-1
   `ci/bin_mutants.py` damages a `.bin` (a node naming another entry, an edge to another
   node, a node past the table, a table byte, a cut-off file); each fails or is refused.
 - **Chunk-local loading.** `spockcert --chunk j/k` now computes the successor rows (`tgt`,
-  `seg`) only for its nodes `n % k = j`, and leaves the other rows empty. The exception is a
-  chunk that holds a spec fairness instance `i % k = j` or a helper `h % k = j`: the graph
-  check of the one and the machine-closure test of the other read every row.
+  `seg`) only for its nodes `n % k = j`, and leaves the other rows empty. The exceptions are
+  a chunk that holds a spec fairness instance `i % k = j`, and chunk `0` of a model with a
+  fairness condition: the graph check of the one and the machine-closure test, which runs
+  in chunk `0` alone, read every row.
   `LiveOracle.checkNode_congr` (`Cert/ChunkLocal.lean`, no `sorry`, axioms `propext` and
   `Quot.sound`) proves that `checkNode` at `n` reads only `n`'s row and the node-indexed
   fields. `SpockCert.certifyChunk_local` lifts it to the file: two files that agree but for
-  the rows of other chunks' nodes (and, when an instance or a helper is in the chunk, on every row) get
+  the rows of other chunks' nodes (and, when an instance is in the chunk or the chunk is chunk `0` of a model with a fairness condition, on every row) get
   the same `certifyChunk`, so `certifyChunk_all` covers the emptied files (axioms `propext`,
   `Classical.choice`, `Quot.sound`).
   Every seeded mutant of `peterson` and `scheduling_allocator` fails in some chunk.

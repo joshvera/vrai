@@ -116,7 +116,7 @@ def checkInit (k : Nat) (s : σ) : Bool :=
   decide (c.ini k < c.size) && decide (c.st (c.ini k) = s) && o.initB (c.rep (c.ini k))
 
 /-- The certificate graph with the helpers' enabledness and steps, and no fairness pair:
-    what the machine-closure test reads (Closure.lean). -/
+    what the machine-closure test reads (ClosureTest.lean). -/
 def fgraph : LGraph κ where
   size := c.size
   deg := fun n => (o.succ (c.st n)).length

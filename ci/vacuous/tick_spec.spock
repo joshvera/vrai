@@ -18,3 +18,9 @@ spec main {
     next = State::tick;
     fairness = [weakly_fair(State::tick)];
 }
+
+// The same steps with no fairness: the bit may stop.
+spec safe {
+    init = State::init;
+    next = State::tick;
+}
