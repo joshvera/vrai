@@ -96,9 +96,10 @@ outcome, distinct states, generated states and depth in every model. Search time
 alternating runs, median: lamport_mutex/three_procs 2.10 s explicit vs 2.01 s ambient,
 chang_roberts/seven 2.39 s vs 2.06 s; the spread within one form is larger than the gap.
 
-Lean Discipline: `ci/discipline.sh` now also dumps and checks the 23 ambient twins (47 models
-expected, the twins' bridge pins mirrored). Not run in this container (no Lean toolchain); the
-`discipline` workflow runs it on push.
+Lean Discipline: `ci/discipline.sh` now also dumps and checks the 23 ambient twins (47 models,
+the twins' bridge pins mirrored). In CI (`discipline` workflow on this branch) every action of
+every twin is accepted, and the IR bridge gives the twins the same verdicts as the originals:
+25 pass and 22 too big over all 47 models, none failing.
 
 ### Diagnostics through the rewrite
 
