@@ -902,15 +902,13 @@ theorem idle_rollback {w : World} {o : Out World Unit Unit}
     Prog.World Eq (w.1, o.state.2) w :=
   rollback_related flakyFifo_fail_keeps ⟨rfl, rfl⟩ hr
 
-/-- A handler whose every operation fails and changes nothing. -/
-def failAll : Handler Net Nat Unit := fun _ _ => Act.fail ()
-
 /-- **With hidden steps before operations, a failed first operation that itself changes nothing
 still leaves the state one gap away.** So `rollback_related` does not hold under
 `Handler.hid`... -/
 theorem rollback_needs_gap :
-    RunL (Handler.hid (fun s t : Nat => t = s + 1) failAll) (.op Net.recv) 0 [] (.err () 1) :=
-  RunL.op (o := .err () 1) (run_hid.2 ⟨1, rfl, by simp [failAll, Act.run_fail]⟩)
+    RunL (Handler.hid (fun s t : Nat => t = s + 1) (Handler.null ())) (.op Net.recv) 0 []
+      (.err () 1) :=
+  RunL.op (o := .err () 1) (run_hid.2 ⟨1, rfl, by simp [Handler.null, Act.run_fail]⟩)
 
 /-- **...and what holds is the relation after a gap of the model** (`rollback_related_hid`):
 for the flaky driver with any reflexive, transitive gap on the network before its operations. -/
