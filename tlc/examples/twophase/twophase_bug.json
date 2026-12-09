@@ -1,6 +1,8 @@
 {
   "name": "TwoPhase with the TM committing after two prepares => TCommit (must fail)",
-  "sources": ["specifications/transaction_commit"],
+  "sources": [
+    "specifications/transaction_commit"
+  ],
   "concrete": "TLC_TwoPhaseBug",
   "abstract": "TLC_TCommit",
   "helpers": [],

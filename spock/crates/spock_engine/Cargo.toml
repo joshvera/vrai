@@ -31,6 +31,8 @@ corosensei = { workspace = true }
 [dev-dependencies]
 # The tests check the ports in specs/, lowered by the front end.
 spock_types = { workspace = true }
+# The walk_dump example parses a spec to list its models.
+spock_syntax = { workspace = true }
 # Property tests of the pack codec.
 quickcheck = { workspace = true }
 # The multilog_stats bench prints JSON.
@@ -59,3 +61,9 @@ path = "bench/session_push.rs"
 [[example]]
 name = "multilog_stats"
 path = "bench/multilog_stats.rs"
+
+# The engine's side of the diff against the Lean evaluator (ci/walkdiff.py, spockir.yml): the
+# source is the build repository's, outside this tree.
+[[example]]
+name = "walk_dump"
+path = "../../../tools/spock/walk_dump.rs"

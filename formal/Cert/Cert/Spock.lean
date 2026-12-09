@@ -962,11 +962,10 @@ theorem certifyIR_sound {prog : Program} {k : Nat} {F : File} (h : certifyIR pro
       fun e₀ he₀ N => certify_fair_extension_act w F h e₀ he₀ N, certify_exists_fair_act w F h⟩
   · simp at h
 
-/-- Part `j` of `n` of `certify`: every check that is per node, at the nodes `≡ j (mod n)`,
-including each fairness instance's graph check (`certifyChunk` splits that by instance only);
-the non-vacuity check in part `0`.
-For the kernel: `n` parts are `n` declarations, each with work and memory a share of the whole. -/
-def certifyPart (w : World) (F : File) (n j : Nat) : Bool :=
+/-- Part `j` of `n` of every check of `certify` that is per node, at the nodes `≡ j (mod n)`,
+including each fairness instance's graph check (`certifyChunk` splits that by instance only).
+The non-vacuity test is not per node and not here (`certifyPart`, and SubAction.lean). -/
+def World.certifyPartRest (w : World) (F : File) (n j : Nat) : Bool :=
   let o := w.oracle
   let c := F.lcert w
   !w.refused && okB w.c.initStates && okB (runAction w.c maxDepth w.init []) &&
@@ -977,24 +976,38 @@ def certifyPart (w : World) (F : File) (n j : Nat) : Bool :=
     let G := o.graph c i
     (List.range G.size).all fun m => decide (m % n ≠ j) ||
       (G.nodeOK o.sf (c.strong i) (c.lv i) c.depth m &&
-        (List.range (G.deg m)).all (G.edgeOK (c.strong i) (c.lv i) m))) &&
-  w.nonvacuousAt F j
+        (List.range (G.deg m)).all (G.edgeOK (c.strong i) (c.lv i) m)))
 
-theorem certify_of_parts (w : World) (F : File) {n : Nat} (hn : 0 < n)
-    (h : ∀ j, j < n → certifyPart w F n j = true) : certify w F = true := by
-  simp only [certifyPart, Bool.and_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨hA, hI1⟩, hI2⟩, hCI⟩, -⟩, -⟩, -⟩, hNV⟩ := h 0 hn
+/-- Part `j` of `n` of `certify`: `certifyPartRest`, and the non-vacuity check in part `0`.
+For the kernel: `n` parts are `n` declarations, each with work and memory a share of the whole,
+but for part `0`, which runs the machine-closure test on the whole graph. -/
+def certifyPart (w : World) (F : File) (n j : Nat) : Bool :=
+  w.certifyPartRest F n j && w.nonvacuousAt F j
+
+/-- The parts of `certifyPartRest` give all of `certify` but the non-vacuity test. -/
+theorem rest_of_parts (w : World) (F : File) {n : Nat} (hn : 0 < n)
+    (h : ∀ j, j < n → w.certifyPartRest F n j = true) :
+    (!w.refused && w.total F && w.oracle.check (F.lcert w)) = true := by
+  simp only [World.certifyPartRest, Bool.and_eq_true] at h
+  obtain ⟨⟨⟨⟨⟨⟨hA, hI1⟩, hI2⟩, hCI⟩, -⟩, -⟩, -⟩ := h 0 hn
   have e1 := (all_chunks (List.range F.st.size) id
-    (fun m => w.totalAt (F.st.getD m default)) hn).1 fun j hj => (h j hj).1.1.1.2
+    (fun m => w.totalAt (F.st.getD m default)) hn).1 fun j hj => (h j hj).1.1.2
   have e2 := (all_chunks (List.range (F.lcert w).size) id
-    (w.oracle.checkNode (F.lcert w)) hn).1 fun j hj => (h j hj).1.1.2
+    (w.oracle.checkNode (F.lcert w)) hn).1 fun j hj => (h j hj).1.2
   have e3 : w.oracle.idx.all (fun i => (w.oracle.graph (F.lcert w) i).check w.oracle.sf
       ((F.lcert w).strong i) ((F.lcert w).lv i) (F.lcert w).depth) = true := by
     simp only [List.all_eq_true] at h ⊢
     intro i hi
-    exact (all_chunks _ id _ hn).1 fun j hj => List.all_eq_true.2 ((h j hj).1.2 i hi)
-  simp only [certify, total_eq, LiveOracle.check, Bool.and_eq_true]
-  exact ⟨⟨⟨hA, ⟨hI1, hI2⟩, e1⟩, ⟨hCI, e2⟩, e3⟩, hNV⟩
+    exact (all_chunks _ id _ hn).1 fun j hj => List.all_eq_true.2 ((h j hj).2 i hi)
+  simp only [total_eq, LiveOracle.check, Bool.and_eq_true]
+  exact ⟨⟨hA, ⟨hI1, hI2⟩, e1⟩, ⟨hCI, e2⟩, e3⟩
+
+theorem certify_of_parts (w : World) (F : File) {n : Nat} (hn : 0 < n)
+    (h : ∀ j, j < n → certifyPart w F n j = true) : certify w F = true := by
+  simp only [certifyPart, Bool.and_eq_true] at h
+  simp only [certify, Bool.and_eq_true]
+  exact ⟨by simpa only [Bool.and_eq_true] using rest_of_parts w F hn fun j hj => (h j hj).1,
+    (h 0 hn).2⟩
 
 /-- Part `j` of `n` of `certifyIR`. -/
 def certifyPartIR (prog : Program) (k : Nat) (F : File) (n j : Nat) : Bool :=

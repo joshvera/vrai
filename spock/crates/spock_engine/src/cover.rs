@@ -291,6 +291,7 @@ pub fn cover_by_walks(
                 (walked.refused.is_none() && !walked.trace.is_empty()).then(|| covered(&walked));
             each(i, report, found, &walked);
         },
+        probe: false,
     };
     crate::walks(&augmented.program, options, &batch)
 }

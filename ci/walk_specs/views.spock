@@ -1,0 +1,70 @@
+// CI input of the walk diff (ci/walkdiff.py, spockir.yml), not a corpus model: fairness with
+// `changes` on both sides of a refinement, which the corpus doesn't have. `round` refines
+// `view_spec::main`; its own fairness has a set-valued view and a view under a binder.
+// `skips` takes a step the spec doesn't have, so its walks stop on the refinement's step
+// property: the diff then compares a step the engine rejects.
+use view_spec { }
+
+type Hour = 0..=3;
+
+struct State {
+    n: Hour,
+    noise: Bool,
+    seen: Set<Hour>,
+    // Not in the spec's state: how many flips, up to 2.
+    flips: 0..=2
+}
+
+impl State {
+    action init() -> State {
+        State { n: 0, noise: false, seen: {}, flips: 0 }
+    }
+
+    action tick(self) -> State {
+        Self { ..self, n: (self.n + 1) % 4, seen: self.seen | {self.n} }
+    }
+
+    action flip(self) -> State {
+        Self { ..self, noise: !self.noise, flips: if self.flips < 2 { self.flips + 1 } else { 2 } }
+    }
+
+    action to(self, k: Hour) -> State {
+        require (self.n + 1) % 4 == k;
+        Self { ..self, n: k, seen: self.seen | {self.n} }
+    }
+
+    // Two hours at once: no step of the spec.
+    action skip(self) -> State {
+        require self.flips == 2;
+        Self { ..self, n: (self.n + 2) % 4, seen: self.seen | {self.n} }
+    }
+
+    action next(self) -> State {
+        any { self.tick(), self.flip() }
+    }
+
+    action next_skipping(self) -> State {
+        any { self.tick(), self.flip(), self.skip() }
+    }
+
+    fn as_spec(self) -> view_spec::State {
+        view_spec::State { n: self.n, noise: self.noise, seen: self.seen }
+    }
+}
+
+model round {
+    init = State::init;
+    next = State::next;
+    deadlock = false;
+    fairness = [
+        weakly_fair(State::tick, changes: |s: State| s.seen),
+        strongly_fair(State::flip, changes: |s: State| (s.noise, s.seen)),
+        all k: Hour { weakly_fair(|s: State| s.to(k), changes: |s: State| (s.n, s.flips)) },
+    ];
+    refines = [view_spec::main via State::as_spec];
+}
+
+model skips {
+    ..round;
+    next = State::next_skipping;
+}

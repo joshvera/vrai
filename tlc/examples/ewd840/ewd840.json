@@ -7,15 +7,13 @@
   "abstract": "TLC_SyncTD",
   "helpers": [
     {
-      "op": "Fair_System",
-      "strong": false,
+      "fairness": "WF_vars(System)",
       "instances": 1
     }
   ],
   "spec": [
     {
-      "op": "Fair_Detect",
-      "strong": false,
+      "fairness": "WF_vars(DetectTermination)",
       "instances": 1
     }
   ],
@@ -25,34 +23,24 @@
     "from": "Init ==",
     "to": "vars =="
   },
-  "fairness_formulas": {
-    "safety": "Init /\\ [][Next]_vars",
-    "helpers": {
-      "Fair_System": "WF_vars(System)"
-    },
-    "abstract_safety": "Init /\\ [][Next]_vars",
-    "spec": {
-      "Fair_Detect": "WF_vars(DetectTermination)"
-    },
-    "constants": [
-      {
-        "tag": "N2",
-        "subs": [
-          [
-            "N = 3",
-            "N = 2"
-          ]
+  "mutate_constants": [
+    {
+      "tag": "N2",
+      "subs": [
+        [
+          "N = 3",
+          "N = 2"
         ]
-      },
-      {
-        "tag": "N4",
-        "subs": [
-          [
-            "N = 3",
-            "N = 4"
-          ]
+      ]
+    },
+    {
+      "tag": "N4",
+      "subs": [
+        [
+          "N = 3",
+          "N = 4"
         ]
-      }
-    ]
-  }
+      ]
+    }
+  ]
 }
