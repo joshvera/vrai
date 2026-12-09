@@ -1,0 +1,15 @@
+name = "InteropVeil"
+version = "0.1.0"
+defaultTargets = ["InteropVeil"]
+
+[[require]]
+name = "veil"
+git = "https://github.com/verse-lab/veil"
+rev = "b1128cc5e0df337443b268e3c78dd2aaabf2706e"
+
+[[require]]
+name = "Composed"
+path = "../../Composed"
+
+[[lean_lib]]
+name = "InteropVeil"

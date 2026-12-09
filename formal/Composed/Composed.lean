@@ -31,6 +31,7 @@ import Composed.Examples.NetSource
 import Composed.EffectSourcePrefix
 import Composed.EffectSourceCommit
 import Composed.Examples.NetTerms
+import Composed.Examples.TokenRing
 import Composed.Examples.LeslieSim
 import Composed.Lawful
 import Composed.Examples.LawfulCounter
@@ -252,68 +253,47 @@ in the package fails the build through its warning.
 #print axioms Composed.Prog.rollback_related
 #print axioms Composed.Prog.rollback_related_gap
 #print axioms Composed.Prog.rollback_related_hid
-#print axioms Composed.Prog.aborts_only_harness
 #print axioms Composed.Prog.hsteps_abort_iff
 #print axioms Composed.Prog.abort_ends
 #print axioms Composed.Prog.abort_ends_gap
 #print axioms Composed.Prog.asteps_lines
-#print axioms Composed.Prog.errFound_exact
-#print axioms Composed.Prog.errFound_complete
 #print axioms Composed.Prog.abortOk_exact
-#print axioms Composed.Prog.faultOk_exact
-#print axioms Composed.Prog.blocksOk_exact
 #print axioms Composed.Prog.acheck_exact_gap
 #print axioms Composed.Prog.acheck_exact
 #print axioms Composed.Prog.acheck_exact_in
 #print axioms Composed.Prog.acheck_after_abort
-#print axioms Composed.Prog.acheck_only_harness
 #print axioms Composed.Prog.aborts_harness_sim
 #print axioms Composed.Prog.aborts_end_sim
-#print axioms Composed.Prog.fault_workload_sim
 #print axioms Composed.Prog.aborts_cut_sim
 #print axioms Composed.Prog.blocks_ne_sim
-#print axioms Composed.Prog.fault_ne_sim
+#print axioms Composed.Prog.part_fails_sim
 #print axioms Composed.Prog.nesim_world
-#print axioms Composed.Prog.astep_fail_sim
-#print axioms Composed.Prog.acheck_reports
 #print axioms Composed.Prog.acheck_end
 #print axioms Composed.Prog.acheck_end_in
 #print axioms Composed.Prog.acheck_harness
 #print axioms Composed.Prog.acheck_at_end
-#print axioms Composed.Prog.acheck_fault
 #print axioms Composed.Prog.acheck_cancel
-#print axioms Composed.Prog.acheck_notEnabled
-#print axioms Composed.Prog.acheck_conforming
 #print axioms Composed.Prog.acheck_harness_in
 #print axioms Composed.Prog.acheck_cancel_in
 #print axioms Composed.Prog.acheck_at_end_in
-#print axioms Composed.Prog.acheck_fault_in
-#print axioms Composed.Prog.acheck_notEnabled_in
-#print axioms Composed.Prog.acheck_conforming_in
 #print axioms Composed.Prog.adriver_accepted
-#print axioms Composed.Prog.adriver_fault_found
 #print axioms Composed.Prog.stopIn_found
-#print axioms Composed.Prog.errIn_found
 #print axioms Composed.Prog.adriverIn_accepted
-#print axioms Composed.Prog.adriverIn_fault_found
 #print axioms Composed.Examples.NetEffect.stranded_site
 #print axioms Composed.Examples.NetEffect.stranded_abort
 #print axioms Composed.Examples.NetEffect.abort_at_end
 #print axioms Composed.Examples.NetEffect.entry_after_abort
-#print axioms Composed.Examples.NetEffect.workload_fault
+#print axioms Composed.Examples.NetEffect.sendBoom_model_fails
+#print axioms Composed.Examples.NetEffect.flakyFifo_not_nesim
+#print axioms Composed.Examples.NetEffect.recv2_poll_blocks
 #print axioms Composed.Examples.NetEffect.sendBoom_harness_at_end
-#print axioms Composed.Examples.NetEffect.sendBoom_fault
 #print axioms Composed.Examples.NetEffect.zero_op_harness_end
 #print axioms Composed.Examples.NetEffect.zero_op_no_at_rejected
 #print axioms Composed.Examples.NetEffect.idle_harness_rejected
 #print axioms Composed.Examples.NetEffect.idle_rollback
 #print axioms Composed.Examples.NetEffect.mid_action_no_at
 #print axioms Composed.Examples.NetEffect.sendRecv_cancelled
-#print axioms Composed.Examples.NetEffect.harness_blocks_flagged
-#print axioms Composed.Examples.NetEffect.label_dependence
 #print axioms Composed.Examples.NetEffect.pollFifo_nesim
-#print axioms Composed.Examples.NetEffect.recv2_poll_fault
-#print axioms Composed.Examples.NetEffect.bag_driver_conforming
 #print axioms Composed.Examples.NetEffect.rollback_needs_gap
 #print axioms Composed.Examples.NetEffect.flaky_rollback_hid
 #print axioms Composed.Examples.NetEffect.wi_driver_hidden_aborted
@@ -321,11 +301,8 @@ in the package fails the build through its warning.
 #print axioms Composed.Examples.NetEffect.wiPoll_nesim
 #print axioms Composed.Examples.NetEffect.wiPoll_not_nesim_hid
 #print axioms Composed.Examples.NetEffect.keyed_closure_pairwise
-#print axioms Composed.Examples.NetEffect.sendRecv_notEnabled
 #print axioms Composed.Examples.NetEffect.flaky_rollback
 #print axioms Composed.Examples.NetEffect.recv2_blocks
-#print axioms Composed.Examples.NetEffect.recv2_notEnabled
-#print axioms Composed.Examples.NetEffect.first_op_notEnabled
 #print axioms Composed.Examples.NetEffect.bag_driver_aborted
 #print axioms Composed.Examples.NetEffect.hidden_log
 #print axioms Composed.Examples.NetEffect.bag_driver_hidden
@@ -336,7 +313,6 @@ in the package fails the build through its warning.
 #print axioms Composed.Examples.NetEffect.obs_after_hidden_rejected
 #print axioms Composed.Examples.NetEffect.obs_after_hidden_accepted
 #print axioms Composed.Examples.NetEffect.wi_abort
-#print axioms Composed.Examples.NetEffect.wi_notEnabled
 #print axioms Composed.Examples.NetEffect.wi_driver_hidden_accepted
 #print axioms Composed.Examples.NetEffect.move2_sim
 #print axioms Composed.Examples.NetEffect.wi_driver_hidden
@@ -583,3 +559,19 @@ in the package fails the build through its warning.
 #print axioms Composed.Velvet.diverges_round199
 #print axioms Composed.Velvet.halts_tosses_decided
 #print axioms Composed.Velvet.wp_tosses_decided
+#print axioms Composed.Examples.TokenRing.bag_refines
+#print axioms Composed.Examples.TokenRing.fifo_refines
+#print axioms Composed.Examples.TokenRing.lossy_refines
+#print axioms Composed.Examples.TokenRing.mutex
+#print axioms Composed.Examples.TokenRing.bag_mutex
+#print axioms Composed.Examples.TokenRing.fifo_mutex
+#print axioms Composed.Examples.TokenRing.lossy_mutex
+#print axioms Composed.Examples.TokenRing.mutex_all
+#print axioms Composed.Examples.TokenRing.bag_nodup
+#print axioms Composed.Examples.TokenRing.lossy_nodup
+#print axioms Composed.Examples.TokenRing.bag_lap
+#print axioms Composed.Examples.TokenRing.fifo_lap
+#print axioms Composed.Examples.TokenRing.lossy_lap
+#print axioms Composed.Examples.TokenRing.lossy_loses
+#print axioms Composed.Examples.TokenRing.dup_breaks_mutex
+#print axioms Composed.Examples.TokenRing.dup_not_refines
