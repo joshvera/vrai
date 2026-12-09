@@ -33,6 +33,7 @@ import Composed.EffectFrontier
 import Composed.EffectAdequacy
 import Composed.Examples.NetAttempt
 import Composed.Examples.NetAttemptHidden
+import Composed.EffectAttemptOps
 import Composed.Examples.NetAttemptOps
 import Composed.EffectFrame
 import Composed.EffectSource
@@ -821,6 +822,17 @@ in the package fails the build through its warning.
 #print axioms Composed.Examples.NetEffect.stranded_skip
 #print axioms Composed.Examples.NetEffect.flaky_retry_ops_bounded
 #print axioms Composed.Examples.NetEffect.stranded_log_accepted
+#print axioms Composed.Prog.runL_counts
+#print axioms Composed.Prog.skip_world_opsK
+#print axioms Composed.Prog.acheck_attempts_world_opsK
+#print axioms Composed.Prog.attempts_world_opsK_answered
+#print axioms Composed.Examples.NetEffect.flaky_retry_ops_any
+#print axioms Composed.Examples.NetEffect.flaky_retry_ops_sr
+#print axioms Composed.Examples.NetEffect.stranded_log_accepted_churn
+#print axioms Composed.Examples.NetEffect.flaky_retry_ops_swap
+#print axioms Composed.Examples.NetEffect.swap_execution
+#print axioms Composed.Examples.NetEffect.swap_log_rejected
+#print axioms Composed.Examples.NetEffect.swap_log_accepted
 #print axioms Composed.Examples.NetEffect.null_not_covers_bag
 #print axioms Composed.Examples.NetEffect.totalFifo_covers_fifo
 #print axioms Composed.Examples.NetEffect.totalFifo_logs
