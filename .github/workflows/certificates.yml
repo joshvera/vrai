@@ -1,0 +1,51 @@
+name: certificates
+on:
+  push:
+    paths: ["spock/**", "formal/Cert/**", "formal/SpockIR/**", "formal/Composed/**", "ci/cert*", ".github/workflows/certificates.yml"]
+  workflow_dispatch:
+jobs:
+  # Spock emits certificates for corpus refinements; the Lean checker (formal/Cert) checks
+  # them end to end, rejects seeded wrong ones, and no certificate is made for a refinement
+  # that fails (F0014).
+  end-to-end:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - run: curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none && echo "$HOME/.elan/bin" >> $GITHUB_PATH
+      - name: build the Lean checker
+        working-directory: formal/Cert
+        shell: bash
+        run: lake build 2>&1 | tee build.log
+      - name: no sorry, no axioms beyond Lean's three
+        working-directory: formal/Cert
+        run: |
+          if grep -nE "declaration uses .sorry.|sorryAx" build.log; then exit 1; fi
+          grep -o "depends on axioms: \[.*\]" build.log | sort | uniq -c
+          if grep -o "depends on axioms: \[.*\]" build.log | grep -vE "^depends on axioms: \[(propext|Classical.choice|Quot.sound)(, (propext|Classical.choice|Quot.sound))*\]$"; then exit 1; fi
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: spock
+      - name: build spock
+        working-directory: spock
+        run: |
+          rustup toolchain install 1.97 --profile minimal
+          cargo +1.97 build -q --release --bin spock
+      - name: emit and check certificates
+        run: ci/certs.sh certs
+      - name: the kernel-checked certificates are what spockcert --lean writes
+        run: ci/kernel_certs.sh kernel-certs
+  rust-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: spock
+      - name: tests of the crates F0014 changes
+        working-directory: spock
+        run: |
+          sudo apt-get install -y -q z3
+          rustup toolchain install 1.97 --profile minimal
+          cargo +1.97 test -q --no-fail-fast -p spock_ir -p spock_types -p spock_engine -p spock-cli

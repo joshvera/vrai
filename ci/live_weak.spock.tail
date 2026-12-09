@@ -1,0 +1,12 @@
+
+// CI negative (F0014): `live` with its strongly fair helper made weak. The refinement's
+// fairness fails, so spock writes no certificate, and `live`'s certificate with this
+// program embedded must fail spockcert.
+model live_weak {
+    ..live;
+    fairness = [
+        all p: Proc { weakly_fair(|s: State| s.rsp_or_do_rd(p)) },
+        all p: Proc { weakly_fair(|s: State| s.rd_miss_or_do_wr(p)) },
+        weakly_fair(State::serve_mem_q),
+    ];
+}

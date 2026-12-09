@@ -7,7 +7,9 @@ Velvet (verse-lab/velvet ce0dc5c, Lean 4.35) cannot be imported on Lean 4.36, so
 transcribes its definitions at one instance and proves theorems about the transcription. The
 instance is `DemonicT (StateT σ Option)`: assertions are `σ → Prop`, and the exception
 postcondition `epost : Unit → Prop` is a single proposition, written `E` here. Universes are
-fixed at `Type`.
+fixed at `Type`. The Lean 4.35 package `formal/Interop/Velvet` imports Velvet at ce0dc5c and
+proves the transcription equal to it (`InteropVelvet.wp_iff_trans`, `toTrans_ofTrans`), so
+the theorems here hold of Velvet's own `NonDetT.wp`.
 
 * `Prog σ α` is `NonDetT .demonic (StateT σ Option) α` (`Velvet/Core/NonDet/Defs.lean:38-42`)
   without the `Findable` instance of `pickCont`, which only `NonDetT.run` uses.

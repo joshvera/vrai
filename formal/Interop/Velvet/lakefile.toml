@@ -1,0 +1,15 @@
+name = "InteropVelvet"
+version = "0.1.0"
+defaultTargets = ["InteropVelvet"]
+
+[[require]]
+name = "velvet"
+git = "https://github.com/verse-lab/velvet"
+rev = "ce0dc5c4082dfbeecdeb035b1884866627a9b1f8"
+
+[[require]]
+name = "Composed"
+path = "../../Composed"
+
+[[lean_lib]]
+name = "InteropVelvet"

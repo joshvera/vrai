@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+"""IR mutants the Lean discipline check must refuse (formal/Discipline).
+
+The Rust front end refuses these programs before any IR exists, so each mutant is made on the
+exported IR of a model that passes: `State::pass` of the token ring (an operation with a
+result, then a match that yields) and `State::tm_commit` of two-phase commit (an operation
+without a result). Each mutant breaks one rule; the checker must refuse the mutated action (and
+`next`, which inlines it) and nothing else. The unmutated program is the control and must be accepted.
+
+usage: discipline_mutants.py DISCIPLINE_BIN IR_DIR WORK_DIR
+"""
+import copy
+import json
+import os
+import subprocess
+import sys
+
+
+def expr(kind, ty=0):
+    return {"kind": kind, "span": {"file": 0, "lo": 0, "hi": 0}, "ty": ty}
+
+
+def find_action(p, name):
+    for i, a in enumerate(p["actions"]):
+        if a["name"] == name:
+            return i, a
+    raise SystemExit(f"no action {name}")
+
+
+def state_ty(p):
+    for i, t in enumerate(p["tys"]):
+        if t == {"Def": p["state"]}:
+            return i
+    raise SystemExit("no state type id")
+
+
+def carrier(p, op_action):
+    """The carrier field index: the one state field of the receiver's type."""
+    recv_ty = p["actions"][op_action]["locals"][0]["ty"]
+    fields = p["types"][p["state"]]["kind"]["Struct"]
+    return [i for i, f in enumerate(fields) if f["ty"] == recv_ty][0]
+
+
+def first(step, tag):
+    """The first step of kind `tag` along `then` / first branches."""
+    while True:
+        if isinstance(step, str):
+            return None
+        (k, v), = step.items()
+        if k == tag:
+            return step
+        if k in ("Let", "Bind", "OneOf"):
+            step = v["then"]
+        elif k == "If":
+            step = v["then"]
+        elif k == "Match":
+            step = v["arms"][0][1]
+        elif k == "Any":
+            step = v[0]
+        else:
+            return None
+
+
+def mutants_ring(p):
+    """Token ring `pass`: if has[n] { bind (net, sent) = send(self.net, ..); match sent {..} }."""
+    i, a = find_action(p, "State::pass")
+    bind = first(a["body"], "Bind")["Bind"]
+    op = bind["action"]
+    cf = carrier(p, op)
+    sty = state_ty(p)
+    out = {}
+
+    # Linearity: a second operation on self.net, which the first consumed.
+    m = copy.deepcopy(p)
+    b = first(m["actions"][i]["body"], "Bind")["Bind"]
+    again = copy.deepcopy(b)
+    again["then"] = b["then"]
+    b["then"] = {"Bind": dict(again, local=b["local"])}
+    out["op-twice"] = (m, "State::pass")
+
+    # Linearity: yield the state without putting the new handler back (drop the carrier update).
+    m = copy.deepcopy(p)
+    y = first(m["actions"][i]["body"], "Yield")["Yield"]
+    ups = y["kind"]["Update"]["updates"]
+    y["kind"]["Update"]["updates"] = [u for u in ups if u[0] != [{"Field": cf}]]
+    out["stale-yield"] = (m, "State::pass")
+
+    # Commit: a require (if .. else stop) after the operation.
+    m = copy.deepcopy(p)
+    mt = first(m["actions"][i]["body"], "Match")
+    inner = copy.deepcopy(mt)
+    mt.clear()
+    mt["If"] = {"cond": expr({"Bool": True}), "then": inner, "otherwise": "Stop"}
+    out["guard-after-op"] = (m, "State::pass")
+
+    # Commit: a one_of over a domain after the operation.
+    m = copy.deepcopy(p)
+    mt = first(m["actions"][i]["body"], "Match")
+    inner = copy.deepcopy(mt)
+    mt.clear()
+    mt["OneOf"] = {"local": 1, "domain": {"Set": expr({"Set": []})}, "then": inner}
+    out["one-of-after-op"] = (m, "State::pass")
+
+    # Opacity: a condition that reads the handler (self.net == self.net).
+    m = copy.deepcopy(p)
+    body = m["actions"][i]["body"]
+    netty = p["actions"][op]["locals"][0]["ty"]
+    rd = expr({"Field": [expr({"Local": 0}, sty), cf]}, netty)
+    body["If"]["cond"] = expr({"Binary": ["Eq", rd, copy.deepcopy(rd)]})
+    out["read-handler"] = (m, "State::pass")
+
+    # Opacity: pass the handler to the operation as data.
+    m = copy.deepcopy(p)
+    b = first(m["actions"][i]["body"], "Bind")["Bind"]
+    b["args"][2] = copy.deepcopy(b["args"][0])
+    out["handler-as-argument"] = (m, "State::pass")
+
+    # Opacity: yield a state built with the handler taken from a field read.
+    m = copy.deepcopy(p)
+    y = first(m["actions"][i]["body"], "Yield")["Yield"]
+    for u in y["kind"]["Update"]["updates"]:
+        if u[0] == [{"Field": cf}]:
+            u[1] = expr({"Field": [expr({"Local": 0}, sty), cf]}, netty)
+    out["carrier-from-expression"] = (m, "State::pass")
+    # Coverage: `next` reads the handler, and an unreachable action on the handler binds `next`
+    # (which once made `next` a handler action and skipped it).
+    m = copy.deepcopy(p)
+    ni, nxt = find_action(m, "State::next")
+    viol = expr({"Binary": ["Eq", rd, copy.deepcopy(rd)]})
+    nxt["body"] = {"If": {"cond": viol, "then": nxt["body"], "otherwise": copy.deepcopy(nxt["body"])}}
+    span = {"file": 0, "lo": 0, "hi": 0}
+    m["actions"].append({"name": "Lossy::dead", "params": 1, "span": span,
+        "locals": [{"name": "h", "ty": netty, "span": span}, {"name": "s", "ty": sty, "span": span}],
+        "body": {"Bind": {"local": 1, "action": ni, "args": [expr({"Local": 1}, sty)], "then": "Stop"}}})
+    out["next-bound-by-handler"] = (m, "State::next")
+
+    # Coverage: `next`'s self retyped (the evaluator is untyped): refused, not skipped.
+    m = copy.deepcopy(p)
+    ni, nxt = find_action(m, "State::next")
+    nxt["locals"][0]["ty"] = 1
+    out["next-retyped"] = (m, "State::next")
+    return out
+
+
+def mutants_layout(p):
+    """Models that must fall outside the calculus, with the reason's prefix."""
+    out = {}
+    m = copy.deepcopy(p)
+    for a in m["actions"]:
+        a.pop("op", None)
+    out["no-op-marks"] = (m, "no interface operations")
+    m = copy.deepcopy(p)
+    i, a = find_action(m, "State::pass")
+    bind = first(a["body"], "Bind")["Bind"]
+    m["actions"][bind["action"]]["op"]["res"] = p["actions"][bind["action"]]["locals"][0]["ty"]
+    out["result-holds-handler"] = (m, "an operation whose result can hold a handler")
+    return out
+
+
+def mutants_two_phase(p):
+    """Two-phase `tm_commit`: if .. { bind msgs = send(self.msgs, Commit); yield {..self, msgs} }."""
+    i, a = find_action(p, "State::tm_commit")
+    out = {}
+    # Linearity: the operation's handler is used twice (sent on again, then yielded).
+    m = copy.deepcopy(p)
+    b = first(m["actions"][i]["body"], "Bind")["Bind"]
+    again = copy.deepcopy(b)
+    again["local"] = b["local"]
+    again["args"][0] = expr({"Local": b["local"]}, p["actions"][b["action"]]["locals"][0]["ty"])
+    again["then"] = b["then"]
+    second = copy.deepcopy(again)
+    second["then"] = b["then"]
+    b["then"] = {"Bind": second}
+    # The second send binds a fresh name, so the yield still names the first handler.
+    nl = len(m["actions"][i]["locals"])
+    m["actions"][i]["locals"].append(dict(m["actions"][i]["locals"][b["local"]]))
+    second["local"] = nl
+    out["handler-reused"] = (m, "State::tm_commit")
+    return out
+
+
+def run(binary, path):
+    r = subprocess.run([binary, path], capture_output=True, text=True)
+    if r.returncode not in (0, 1):
+        raise SystemExit(f"{path}: {r.stderr}")
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
+def main():
+    binary, ir_dir, work = sys.argv[1:4]
+    os.makedirs(work, exist_ok=True)
+    cases = []
+    ring = json.load(open(os.path.join(ir_dir, "examples_effects_token_ring__lossy.json")))
+    cases.append(("control-ring", ring, None))
+    cases += [(k, m, a) for k, (m, a) in mutants_ring(ring).items()]
+    tp = json.load(open(os.path.join(ir_dir, "bench_effects_two_phase__three_rms.json")))
+    layouts = mutants_layout(ring)
+    cases.append(("control-two-phase", tp, None))
+    cases += [(k, m, a) for k, (m, a) in mutants_two_phase(tp).items()]
+    bad = 0
+    for name, (prog, why) in layouts.items():
+        path = os.path.join(work, f"{name}.json")
+        json.dump(prog, open(path, "w"))
+        got = run(binary, path).get("layout", "")
+        ok = got.startswith(why)
+        print(f"{'ok  ' if ok else 'FAIL'} {name}: outside: {got}")
+        bad += not ok
+    for name, prog, action in cases:
+        path = os.path.join(work, f"{name}.json")
+        json.dump(prog, open(path, "w"))
+        v = run(binary, path)["verdicts"]
+        refused = {n: x["why"] for n, x in v.items() if not x["ok"]}
+        if action is None:
+            ok = not refused
+            print(f"{'ok  ' if ok else 'FAIL'} {name}: accepted {len(v)}/{len(v)}" if ok
+                  else f"FAIL {name}: refused {refused}")
+        else:
+            # `next` inlines the mutated action, so it is refused with it, and nothing else is.
+            ok = action in refused and set(refused) <= {action, "State::next"}
+            print(f"{'ok  ' if ok else 'FAIL'} {name}: refused {action}: {refused.get(action)}"
+                  if ok else f"FAIL {name}: expected {action} (and next) refused, got {refused}")
+        bad += not ok
+    total = len(cases) + len(layouts)
+    print(f"{total - bad}/{total} as expected")
+    sys.exit(1 if bad else 0)
+
+
+if __name__ == "__main__":
+    main()

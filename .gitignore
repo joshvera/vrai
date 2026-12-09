@@ -1,2 +1,5 @@
 .lake/
 build.log
+target/
+# copied in by ci/discipline.sh
+spock/crates/spock_types/examples/ir_dump.rs

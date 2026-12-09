@@ -1,0 +1,35 @@
+// Two threads each increment a counter once, atomically. A port of tlaplus/Examples
+// specifications/SpecificationRefinement/abstract.tla with abstract.cfg. increment_locked.spock
+// refines it, and increment_racy.spock doesn't.
+
+type Thread = 1..=2;
+
+type Pc = | Start | Done
+
+struct State {
+    pc: Map<Thread, Pc>,
+    counter: Int,
+}
+
+impl State {
+    action init() -> State {
+        State { pc: { t -> Start for t: Thread }, counter: 0 }
+    }
+
+    action next(self) -> State {
+        any t: Thread {
+            require self.pc[t] == Start;
+            Self { ..self, pc: self.pc.update(t, Done), counter: self.counter + 1 }
+        }
+    }
+}
+
+spec main {
+    init = State::init;
+    next = State::next;
+}
+
+model two_threads {
+    spec = main;
+    deadlock = false;
+}

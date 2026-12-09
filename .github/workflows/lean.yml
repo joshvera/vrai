@@ -19,3 +19,45 @@ jobs:
           if grep -nE "declaration uses .sorry.|sorryAx" build.log; then exit 1; fi
           grep -o "depends on axioms: \[.*\]" build.log | sort | uniq -c
           if grep -o "depends on axioms: \[.*\]" build.log | grep -vE "^depends on axioms: \[(propext|Classical.choice|Quot.sound)(, (propext|Classical.choice|Quot.sound))*\]$"; then exit 1; fi
+  interop:
+    # Lean 4.35 packages that import the originals (Velvet, Veil/Loom, Lentil) at their pinned
+    # commits and prove the transcriptions in formal/Composed equal to them.
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # pins: the full commit hashes of the originals that lake-manifest.json must resolve to.
+        include:
+          - package: Velvet
+            pins: ce0dc5c4082dfbeecdeb035b1884866627a9b1f8
+          - package: Veil
+            # Veil, Loom, and the Lentil that Veil pins
+            pins: b1128cc5e0df337443b268e3c78dd2aaabf2706e dc269f28f868233c64c96ccdf3b680558fc54186 61e533f322b95c58ba27822d365383122efec0c7
+          - package: Lentil
+            pins: 8626b0e698f278710d6fdccb42282284381a78d9
+    steps:
+      - uses: actions/checkout@v5
+      - run: curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none && echo "$HOME/.elan/bin" >> $GITHUB_PATH
+      - name: check the toolchain is 4.35
+        working-directory: formal/Interop/${{ matrix.package }}
+        run: grep -qx 'leanprover/lean4:v4.35.0' lean-toolchain && lean --version | grep -q 'version 4.35.0'
+      - name: check the originals are at the pinned commits
+        working-directory: formal/Interop/${{ matrix.package }}
+        run: |
+          for rev in ${{ matrix.pins }}; do
+            grep -qF "\"rev\": \"$rev\"" lake-manifest.json || { echo "lake-manifest.json does not pin $rev"; exit 1; }
+          done
+      - name: build the interop package and its pinned originals
+        working-directory: formal/Interop/${{ matrix.package }}
+        shell: bash
+        run: lake build 2>&1 | tee build.log
+      # The module ends with a command that checks every constant of its namespace and fails the
+      # build on any other axiom; it logs one line per theorem. This step re-checks the log.
+      - name: no sorry, no axioms beyond Lean's three
+        working-directory: formal/Interop/${{ matrix.package }}
+        run: |
+          if grep -nE "declaration uses .sorry.|sorryAx" build.log; then exit 1; fi
+          grep -o "depends on axioms: \[.*\]" build.log | sort | uniq -c
+          if grep -o "depends on axioms: \[.*\]" build.log | grep -vE "^depends on axioms: \[(propext|Classical.choice|Quot.sound)(, (propext|Classical.choice|Quot.sound))*\]$"; then exit 1; fi
+          grep -q "depends on axioms" build.log

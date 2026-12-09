@@ -1,0 +1,14 @@
+[package]
+name = "spock_ir"
+description = "The checked form of a spock model, which spock's front end makes and its engine checks"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+# The engine's reports and the cache's keys (RFD0002) serialize the program's ids and the program.
+serde = { workspace = true }
+# Bit vectors inside binary-encoded values (value_bytes).
+serde_json = { workspace = true }

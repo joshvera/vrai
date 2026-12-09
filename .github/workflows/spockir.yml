@@ -1,0 +1,55 @@
+name: spockir
+on:
+  push:
+    paths: ["formal/SpockIR/**", "formal/Composed/**", "tools/spock/**", "ci/**", ".github/workflows/spockir.yml"]
+  workflow_dispatch:
+env:
+  # The spock fork commit whose IR the Lean mirror follows.
+  SPOCK_REV: 90e1827285b5dd1e612ea98caf74d287038f09a4
+jobs:
+  roundtrip:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          repository: joshvera/spock
+          ref: ${{ env.SPOCK_REV }}
+          path: spock
+      - run: curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none && echo "$HOME/.elan/bin" >> $GITHUB_PATH
+      - name: build the Lean mirror
+        working-directory: formal/SpockIR
+        shell: bash
+        run: lake build 2>&1 | tee build.log
+      - name: dump the corpus IR with the pinned spock
+        shell: bash
+        run: |
+          rustup toolchain install 1.97 --profile minimal
+          mkdir -p spock/crates/spock_types/examples
+          cp tools/spock/ir_dump.rs spock/crates/spock_types/examples/ir_dump.rs
+          cd spock
+          cargo +1.97 build -q --release -p spock_types --example ir_dump
+          mkdir -p ../ir
+          find specs examples -name '*.spock' | sort > ../specs.txt
+          ./target/release/examples/ir_dump ../ir $(cat ../specs.txt) > ../census.jsonl
+          echo "models: $(ls ../ir | wc -l); load errors: $(grep -c '"error"' ../census.jsonl || true)"
+      - name: random walks of every model with the pinned engine
+        shell: bash
+        run: |
+          cp tools/spock/walk_dump.rs spock/crates/spock_engine/bench/walk_dump.rs
+          cd spock
+          printf '\n[[example]]\nname = "walk_dump"\npath = "bench/walk_dump.rs"\n' >> crates/spock_engine/Cargo.toml
+          sed -i 's/^spock_types = { workspace = true }$/spock_types = { workspace = true }\nspock_syntax = { workspace = true }/' crates/spock_engine/Cargo.toml
+          cargo +1.97 build -q --release -p spock_engine --example walk_dump
+          mkdir -p ../walks
+          timeout 1200 ./target/release/examples/walk_dump ../walks 20 40 $(cat ../specs.txt) > ../walks.log || echo "walk_dump exit $?"
+          echo "walk files: $(ls ../walks | wc -l)"
+      - name: round trip every model through Lean
+        run: python3 ci/roundtrip.py formal/SpockIR/.lake/build/bin/spockir ir work
+      - name: diff the engine's walks against Lean
+        if: always()
+        run: python3 ci/walkdiff.py formal/SpockIR/.lake/build/bin/spockir ir walks work-walks --timeout 60
+      - name: seeded Lean-side bugs the walk diff catches
+        if: always()
+        run: python3 ci/walkdiff.py formal/SpockIR/.lake/build/bin/spockir ir walks work-mutants --timeout 20 --mutants 3

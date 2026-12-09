@@ -1,0 +1,164 @@
+// A token ring over a network that is an effect (F0014): the ring's actions use only the
+// interface `Net`, and each model binds it to a handler. The same ring is checked over an
+// unordered network, a FIFO network, and a network that may lose the token.
+use ring_spec { const N = N; }
+
+const N: Int;
+
+type Node = 0..N;
+
+type Msg = | Token;
+
+type Sent = | Delivered | Lost;
+
+interface Net {
+    action new() -> Net;
+    action send(self, to: Node, m: Msg) -> (Net, Sent);
+    action recv(self) -> (Net, (Node, Msg));
+}
+
+// Messages in flight, unordered.
+struct Bag {
+    flight: Set<(Node, Msg)>
+}
+
+impl Bag {
+    action new() -> Bag {
+        Bag { flight: {} }
+    }
+
+    action send(self, to: Node, m: Msg) -> (Bag, Sent) {
+        (Bag { flight: self.flight | {(to, m)} }, Sent::Delivered)
+    }
+
+    action recv(self) -> (Bag, (Node, Msg)) {
+        any p in self.flight {
+            (Bag { flight: self.flight - {p} }, p)
+        }
+    }
+}
+
+// Messages in flight, in order.
+struct Fifo {
+    queue: Seq<(Node, Msg)>
+}
+
+impl Fifo {
+    action new() -> Fifo {
+        Fifo { queue: [] }
+    }
+
+    action send(self, to: Node, m: Msg) -> (Fifo, Sent) {
+        (Fifo { queue: self.queue.push((to, m)) }, Sent::Delivered)
+    }
+
+    action recv(self) -> (Fifo, (Node, Msg)) {
+        require self.queue.len() > 0;
+        (Fifo { queue: self.queue.tail() }, self.queue.head())
+    }
+}
+
+// An unordered network that may lose a message, and says so.
+struct Lossy {
+    flight: Set<(Node, Msg)>
+}
+
+impl Lossy {
+    action new() -> Lossy {
+        Lossy { flight: {} }
+    }
+
+    action send(self, to: Node, m: Msg) -> (Lossy, Sent) {
+        any { (Lossy { flight: self.flight | {(to, m)} }, Sent::Delivered), (self, Sent::Lost), }
+    }
+
+    action recv(self) -> (Lossy, (Node, Msg)) {
+        any p in self.flight {
+            (Lossy { flight: self.flight - {p} }, p)
+        }
+    }
+}
+
+struct State {
+    has: Map<Node, Bool>,
+    net: Net
+}
+
+impl State {
+    action init() -> State {
+        let net = Net::new();
+        State { has: {n -> n == 0 for n: Node}, net }
+    }
+
+    // The holder passes the token on. A lost send is a result, not a guard: the holder keeps
+    // the token and tries again later.
+    action pass(self, n: Node) -> State {
+        require self.has[n];
+        let (net, sent) = self.net.send((n + 1) % N, Msg::Token);
+        match sent {
+            Sent::Delivered => State { ..self, has: self.has.update(n, false), net },
+            Sent::Lost => State { ..self, net },
+        }
+    }
+
+    action deliver(self) -> State {
+        let (net, (to, m)) = self.net.recv();
+        match m {
+            Msg::Token => State { ..self, has: self.has.update(to, true), net },
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            any n: Node {
+                self.pass(n)
+            },
+            self.deliver()
+        }
+    }
+
+    fn holders(self) -> Int {
+        sum n: Node {
+            if self.has[n] {
+                1
+            } else {
+                0
+            }
+        }
+    }
+
+    // The abstract ring: who holds the token. The network stays on this side.
+    fn as_spec(self) -> ring_spec::State {
+        ring_spec::State { has: {n -> self.has[n] for n: Node} }
+    }
+
+    fn at_most_one(self) -> Bool {
+        self.holders() <= 1
+    }
+}
+
+model bag {
+    type Net = Bag;
+    const N = 3;
+    init = State::init;
+    next = State::next;
+    invariants = [State::at_most_one];
+}
+
+model fifo {
+    ..bag;
+    type Net = Fifo;
+}
+
+model lossy {
+    ..bag;
+    type Net = Lossy;
+}
+
+// The lossy ring with its deliveries weakly fair refines the abstract ring, liveness
+// included: a token in flight arrives. Its certificate is checked in CI (F0014 §2).
+model live {
+    ..lossy;
+    fairness = [weakly_fair(State::deliver)];
+    refines = [ring_spec::main via State::as_spec];
+}

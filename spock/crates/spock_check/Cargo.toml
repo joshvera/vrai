@@ -1,0 +1,20 @@
+[package]
+name = "spock_check"
+description = "Checks a spock model, answering from a cache when nothing the answer depends on changed"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+humantime = { workspace = true }
+postcard = { workspace = true }
+serde = { workspace = true }
+spock_cache = { workspace = true }
+spock_engine = { workspace = true }
+spock_ir = { workspace = true }
+
+[dev-dependencies]
+spock_types = { workspace = true }
+tempfile = { workspace = true }

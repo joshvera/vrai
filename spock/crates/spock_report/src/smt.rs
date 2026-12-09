@@ -1,0 +1,380 @@
+//! Reports for `spock prove` and `spock check --symbolic` (RFD0009).
+
+use std::fmt::Write as _;
+
+use spock_engine::State;
+use spock_ir::{Program, Temporal};
+use spock_smt::{
+    CtiReachability, DecodedState, Failure, ObligationKind, ProveOutcome, ProveReport,
+    SymbolicOutcome, SymbolicReport,
+};
+
+use crate::{Sources, quote, show, states};
+
+fn as_state(s: &DecodedState) -> State {
+    State { action: s.action, args: s.args.clone(), fields: s.fields.clone() }
+}
+
+/// Formats a failed obligation's positive label (`"A preserves B"`, `"A establishes B"`, ...)
+/// as a clear failure message (`"A doesn't preserve B"`, `"A doesn't establish B"`, ...).
+fn failure_headline(f: &Failure) -> String {
+    if f.kind == ObligationKind::Vacuity {
+        return f.label.clone();
+    }
+    for (pos, neg) in [
+        (" preserves ", " doesn't preserve "),
+        (" establishes ", " doesn't establish "),
+        (" satisfies ", " doesn't satisfy "),
+        (" implies ", " doesn't imply "),
+    ] {
+        if let Some((lhs, rhs)) = f.label.split_once(pos) {
+            return format!("{lhs}{neg}{rhs}");
+        }
+    }
+    f.label.clone()
+}
+
+/// Properties and checks of `program` that `spock prove` and `spock check --symbolic` do not
+/// check (deadlock freedom and any temporal property not fully covered by SMT safety extraction).
+pub fn smt_unchecked(program: &Program) -> Vec<String> {
+    let mut out = Vec::new();
+    if program.model.deadlock {
+        out.push("deadlock".to_owned());
+    }
+    for prop in &program.model.properties {
+        if !temporal_is_smt_safety(&prop.formula) {
+            out.push(prop.name.clone());
+        }
+    }
+    out
+}
+
+fn temporal_is_smt_safety(t: &Temporal) -> bool {
+    match t {
+        Temporal::And(xs) => xs.iter().all(temporal_is_smt_safety),
+        Temporal::All(_, _, inner) => temporal_is_smt_safety(inner),
+        Temporal::State(_, _) => true,
+        Temporal::Always(inner) => {
+            matches!(inner.as_ref(), Temporal::State(_, _) | Temporal::Step(_, _))
+        }
+        Temporal::Not(inner) => matches!(
+            inner.as_ref(),
+            Temporal::Eventually(ev) if matches!(ev.as_ref(), Temporal::State(_, _))
+        ),
+        _ => false,
+    }
+}
+
+fn write_failure(out: &mut String, sources: &Sources, f: &Failure) {
+    let program = sources.program;
+    let target = f.target.split_once('#').map_or(f.target.as_str(), |(base, _)| base);
+    let span = match f.kind {
+        ObligationKind::Vacuity => None,
+        _ => sources.function(target),
+    };
+    *out += &sources.error(failure_headline(f), span);
+    match (&f.cti.pre, &f.cti.post) {
+        (Some(pre), Some(post)) => {
+            *out += "counterexample to induction:\n";
+            *out +=
+                &show::cti_in_color(program, &as_state(pre), Some(&as_state(post)), sources.color);
+        }
+        (Some(pre), None) => {
+            *out += "counterexample state:\n";
+            *out += &show::cti_in_color(program, &as_state(pre), None, sources.color);
+        }
+        (None, Some(post)) => {
+            let one = [as_state(post)];
+            *out += "counterexample initial state:\n";
+            *out += &show::trace_in_color(program, &one, sources.color);
+        }
+        (None, None) => {}
+    }
+    if let Some(smt) = &f.smt {
+        let _ = writeln!(out, "--- smt-lib2 ---\n{smt}");
+    }
+}
+
+fn write_unknowns(out: &mut String, unknowns: &[spock_smt::UnknownObligation]) {
+    for u in unknowns {
+        let _ = writeln!(out, "warning: solver returned unknown for {}: {}", u.label, u.reason);
+        if let Some(smt) = &u.smt {
+            let _ = writeln!(out, "--- smt-lib2 ---\n{smt}");
+        }
+    }
+}
+
+fn write_triage(out: &mut String, sources: &Sources, reachability: &CtiReachability) {
+    let program = sources.program;
+    match reachability {
+        CtiReachability::Reachable { witness } => {
+            let steps = witness.len().saturating_sub(1);
+            let unit = if steps == 1 { "step" } else { "steps" };
+            let _ = writeln!(out, "triage: pre-state is reachable in {steps} {unit} (real bug):");
+            let states: Vec<State> = witness.iter().map(as_state).collect();
+            *out += &show::trace_in_color(program, &states, sources.color);
+        }
+        CtiReachability::Unreachable { depth } => {
+            let unit = if *depth == 1 { "step" } else { "steps" };
+            let _ = writeln!(
+                out,
+                "triage: pre-state is unreachable within {depth} {unit} (strengthen `inductive`)"
+            );
+        }
+    }
+}
+
+/// The report of an inductive proof, as `spock prove` prints it.
+pub fn prove(sources: &Sources, report: &ProveReport) -> String {
+    prove_with_triage(sources, report, &[])
+}
+
+/// The report of an inductive proof with optional per-failure CTI reachability triage.
+pub fn prove_with_triage(
+    sources: &Sources,
+    report: &ProveReport,
+    triage: &[Option<CtiReachability>],
+) -> String {
+    let program = sources.program;
+    let model = &program.model.name;
+    let mut out = String::new();
+    match &report.outcome {
+        ProveOutcome::Proved => {}
+        ProveOutcome::Failed { failures } => {
+            for (i, f) in failures.iter().enumerate() {
+                write_failure(&mut out, sources, f);
+                if let Some(Some(reach)) = triage.get(i) {
+                    write_triage(&mut out, sources, reach);
+                }
+            }
+            write_unknowns(&mut out, &report.unknowns);
+        }
+        ProveOutcome::Unknown { unknowns } => {
+            let list = if report.unknowns.is_empty() { unknowns } else { &report.unknowns };
+            write_unknowns(&mut out, list);
+        }
+        ProveOutcome::Error { message, span } => {
+            out += &sources.error(message.clone(), *span);
+        }
+    }
+    let elapsed = show::seconds(report.elapsed);
+    let unchecked = smt_unchecked(program);
+    match &report.outcome {
+        ProveOutcome::Proved if report.obligations == 0 && !unchecked.is_empty() => {
+            let _ = writeln!(out, "{model}: nothing to prove (0 obligations in {elapsed})");
+        }
+        ProveOutcome::Proved => {
+            let _ = writeln!(
+                out,
+                "{model}: proved {}/{} obligations in {elapsed} 🖖",
+                report.proved, report.obligations
+            );
+        }
+        ProveOutcome::Failed { .. } if report.unknown > 0 => {
+            let _ = writeln!(
+                out,
+                "{model}: failed ({}/{} proved, {} failed, {} unknown in {elapsed})",
+                report.proved, report.obligations, report.failed, report.unknown
+            );
+        }
+        ProveOutcome::Failed { .. } => {
+            let _ = writeln!(
+                out,
+                "{model}: failed ({}/{} proved, {} failed in {elapsed})",
+                report.proved, report.obligations, report.failed
+            );
+        }
+        ProveOutcome::Unknown { .. } => {
+            let _ = writeln!(
+                out,
+                "{model}: unknown ({}/{} proved, {} unknown in {elapsed})",
+                report.proved, report.obligations, report.unknown
+            );
+        }
+        ProveOutcome::Error { .. } => {
+            let _ = writeln!(out, "{model}: error in {elapsed}");
+        }
+    }
+    if !unchecked.is_empty() && !matches!(report.outcome, ProveOutcome::Error { .. }) {
+        let _ = writeln!(out, "warning: not checked by `spock prove`: {}", unchecked.join(", "));
+    }
+    if let Some(q) = quote::for_prove(model, &report.outcome) {
+        out += &q;
+    }
+    out
+}
+
+/// The report of a bounded symbolic check, as `spock check --symbolic` prints it.
+pub fn symbolic(sources: &Sources, report: &SymbolicReport) -> String {
+    let program = sources.program;
+    let model = &program.model.name;
+    let behavior = |what: &str, trace: &[DecodedState]| {
+        if trace.is_empty() {
+            return "  (counterexample trace could not be decoded completely)\n".to_owned();
+        }
+        let converted: Vec<State> = trace.iter().map(as_state).collect();
+        format!(
+            "{what}, {}:\n{}",
+            states(converted.len()),
+            show::trace_in_color(program, &converted, sources.color)
+        )
+    };
+    let mut out = match &report.outcome {
+        SymbolicOutcome::Ok => String::new(),
+        SymbolicOutcome::AssumptionViolated { name } => {
+            sources.error(format!("assumption {name} is false"), sources.function(name))
+        }
+        SymbolicOutcome::InvariantViolated { name, trace } => {
+            sources.error(format!("invariant {name} is violated"), sources.function(name))
+                + &behavior("a shortest behavior to a state that violates it", trace)
+        }
+        SymbolicOutcome::PropertyViolated { name, trace } => {
+            sources.error(format!("step property {name} is violated"), sources.function(name))
+                + &behavior("a shortest behavior whose last step violates it", trace)
+        }
+        SymbolicOutcome::Unknown { depth, reason } => {
+            format!("warning: solver returned unknown at depth {depth}: {reason}\n")
+        }
+        SymbolicOutcome::Error { message, span, trace } => {
+            let mut out = sources.error(message.clone(), *span);
+            if !trace.is_empty() {
+                out += &behavior("a shortest behavior to a state where this error occurs", trace);
+            }
+            out
+        }
+    };
+    if let Some(smt) = &report.smt {
+        let _ = writeln!(out, "--- smt-lib2 ---\n{smt}");
+    }
+    let elapsed = show::seconds(report.elapsed);
+    if matches!(report.outcome, SymbolicOutcome::Ok) {
+        let _ = writeln!(
+            out,
+            "{model}: ok, symbolic up to depth {} in {elapsed} 🖖",
+            report.depth_checked
+        );
+    } else {
+        let _ = writeln!(out, "{model}: symbolic, depth {} in {elapsed}", report.depth_checked);
+    }
+    let unchecked = smt_unchecked(program);
+    if !unchecked.is_empty() && !matches!(report.outcome, SymbolicOutcome::Error { .. }) {
+        let _ = writeln!(
+            out,
+            "warning: not checked by `spock check --symbolic`: {}",
+            unchecked.join(", ")
+        );
+    }
+    if let Some(q) = quote::for_symbolic(model, &report.outcome) {
+        out += &q;
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use spock_ir::{Model, Program};
+    use spock_smt::{Cti, UnknownObligation};
+
+    use super::*;
+
+    fn empty_program() -> Program {
+        let mut program = Program::default();
+        program.model = Model { name: "m".into(), deadlock: false, ..Model::default() };
+        program
+    }
+
+    #[test]
+    fn failed_proof_still_reports_unknown_obligations() {
+        let program = empty_program();
+        let sources = Sources {
+            spec: "t.spock",
+            source: "",
+            program: &program,
+            files: &crate::Disk,
+            color: false,
+        };
+        let report = ProveReport {
+            obligations: 3,
+            proved: 1,
+            failed: 1,
+            unknown: 1,
+            unknowns: vec![UnknownObligation {
+                kind: ObligationKind::StepInductive,
+                label: "State::b preserves State::inv".into(),
+                reason: "timeout".into(),
+                smt: None,
+            }],
+            proved_total_maps: Vec::new(),
+            elapsed: Duration::from_millis(10),
+            outcome: ProveOutcome::Failed {
+                failures: vec![Failure {
+                    kind: ObligationKind::StepInductive,
+                    label: "State::a preserves State::inv".into(),
+                    action: None,
+                    target: "State::inv".into(),
+                    cti: Cti { pre: None, post: None },
+                    smt: None,
+                }],
+            },
+        };
+        let rendered = prove(&sources, &report);
+        assert!(rendered.contains("State::a doesn't preserve State::inv"), "{rendered}");
+        assert!(
+            rendered.contains(
+                "warning: solver returned unknown for State::b preserves State::inv: timeout"
+            ),
+            "{rendered}"
+        );
+        assert!(rendered.contains("m: failed (1/3 proved, 1 failed, 1 unknown in"), "{rendered}");
+    }
+
+    #[test]
+    fn symbolic_unknown_prints_warning_not_error() {
+        let program = empty_program();
+        let sources = Sources {
+            spec: "t.spock",
+            source: "",
+            program: &program,
+            files: &crate::Disk,
+            color: false,
+        };
+        let report = SymbolicReport {
+            depth_checked: 3,
+            elapsed: Duration::from_millis(20),
+            outcome: SymbolicOutcome::Unknown { depth: 3, reason: "timeout".into() },
+            smt: None,
+        };
+        let rendered = symbolic(&sources, &report);
+        assert!(
+            rendered.contains("warning: solver returned unknown at depth 3: timeout"),
+            "{rendered}"
+        );
+        assert!(!rendered.contains("error: solver returned unknown"), "{rendered}");
+    }
+
+    #[test]
+    fn symbolic_empty_trace_explains_decode_omission() {
+        let program = empty_program();
+        let sources = Sources {
+            spec: "t.spock",
+            source: "",
+            program: &program,
+            files: &crate::Disk,
+            color: false,
+        };
+        let report = SymbolicReport {
+            depth_checked: 1,
+            elapsed: Duration::from_millis(5),
+            outcome: SymbolicOutcome::InvariantViolated {
+                name: "State::big".into(),
+                trace: Vec::new(),
+            },
+            smt: None,
+        };
+        let rendered = symbolic(&sources, &report);
+        assert!(rendered.contains("counterexample trace could not be decoded"), "{rendered}");
+        assert!(!rendered.contains("0 states"), "{rendered}");
+    }
+}
