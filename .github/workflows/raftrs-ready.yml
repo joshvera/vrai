@@ -6,8 +6,8 @@
 # Started by a push that changes ci/raftrs-ready/dispatch.json:
 #   testbed_ref, protocol (an `xtask eval` protocol), label (names the results), seeds (the
 #   clean measure's: one per instance of env.RAFTRS_MODELS), walk_args (SPOCK_WALK_ARGS), env,
-#   mutants (only these ids; [] for all).
-# Each run job takes 4 of 80 shards at once. Every job prints what it wrote as a base64
+#   mutants (only these ids; [] for all), jobs (run jobs, default 20).
+# Each run job takes 4 of the 4 x jobs shards at once. Every job prints what it wrote as a base64
 # tar.gz between =====BEGIN-TGZ===== and =====END-TGZ===== and uploads it.
 name: raft-rs Ready boundary
 
@@ -25,12 +25,17 @@ jobs:
     outputs:
       testbed_ref: ${{ steps.c.outputs.testbed_ref }}
       protocol: ${{ steps.c.outputs.protocol }}
+      jobs: ${{ steps.c.outputs.jobs }}
+      shards: ${{ steps.c.outputs.shards }}
     steps:
       - uses: actions/checkout@v5
       - id: c
         run: |
           echo "testbed_ref=$(jq -r .testbed_ref ci/raftrs-ready/dispatch.json)" >> "$GITHUB_OUTPUT"
           echo "protocol=$(jq -r .protocol ci/raftrs-ready/dispatch.json)" >> "$GITHUB_OUTPUT"
+          n=$(jq -r '.jobs // 20' ci/raftrs-ready/dispatch.json)
+          echo "jobs=$(jq -nc --argjson n $n '[range(1; $n + 1)]')" >> "$GITHUB_OUTPUT"
+          echo "shards=$((n * 4))" >> "$GITHUB_OUTPUT"
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: spock
@@ -89,7 +94,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        job: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+        job: ${{ fromJSON(needs.spock.outputs.jobs) }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -107,7 +112,7 @@ jobs:
         with:
           name: measure
           path: testbed/eval
-      - name: four shards of 80
+      - name: four shards of the dispatch's 4 x jobs
         working-directory: testbed
         run: |
           rustup toolchain install 1.97 --profile minimal && rustup default 1.97
@@ -122,7 +127,7 @@ jobs:
           j=${{ matrix.job }}
           for k in 0 1 2 3; do
             s=$(( (j - 1) * 4 + k + 1 ))
-            cargo xtask eval run ${{ needs.spock.outputs.protocol }} --shard $s/80 $only > shard-$s.log 2>&1 &
+            cargo xtask eval run ${{ needs.spock.outputs.protocol }} --shard $s/${{ needs.spock.outputs.shards }} $only > shard-$s.log 2>&1 &
           done
           wait
           tail -n 20 shard-*.log
