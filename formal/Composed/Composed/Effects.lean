@@ -320,6 +320,42 @@ theorem toTransition_handle (h : Handler E σ ε) (x : Prog E σ ε α) (s s' : 
     (handle h x).toTransition s s' ↔ ∃ a tr, RunL h x s tr (.ok a s') := by
   simp only [Act.toTransition, run_handle]
 
+/-- A program with its result dropped: the form of an action of a model. -/
+@[reducible] def discard (x : Prog E σ ε α) : Prog E σ ε Unit :=
+  .bind x fun _ => .act (Act.pure ())
+
+/-- Good runs of a program followed by a step that only returns. `p` is `Act.pure ()`, or its
+image in a larger state. -/
+theorem runL_bind_unit_ok {h : Handler E σ ε} {x : Prog E σ ε α} {p : Act σ ε Unit}
+    (hp : ∀ s o, p.Run s o ↔ o = .ok () s) {s s' : σ} {tr : List (Event E)} :
+    RunL h (.bind x fun _ => .act p) s tr (.ok () s') ↔ ∃ a, RunL h x s tr (.ok a s') := by
+  constructor
+  · intro hr
+    cases hr with
+    | bindOk hx hf =>
+      cases hf with
+      | act hq =>
+        cases (hp _ _).1 hq
+        rw [List.append_nil]
+        exact ⟨_, hx⟩
+  · rintro ⟨a, hx⟩
+    have := RunL.bindOk (f := fun _ => Prog.act p) hx (.act ((hp s' _).2 rfl))
+    rwa [List.append_nil] at this
+
+/-- Failing runs of a program followed by a step that only returns. -/
+theorem runL_bind_unit_err {h : Handler E σ ε} {x : Prog E σ ε α} {p : Act σ ε Unit}
+    (hp : ∀ s o, p.Run s o ↔ o = .ok () s) {s s' : σ} {tr : List (Event E)} {err : ε} :
+    RunL h (.bind x fun _ => .act p) s tr (.err err s') ↔ RunL h x s tr (.err err s') := by
+  constructor
+  · intro hr
+    cases hr with
+    | bindOk hx hf =>
+      cases hf with
+      | act hq => cases (hp _ _).1 hq
+    | bindErr hx => exact hx
+  · intro hx
+    exact .bindErr hx
+
 /-- The angelic precondition of a handled program: some logged run ends well. -/
 theorem wpA_handle (h : Handler E σ ε) (x : Prog E σ ε α) (Q : α → σ → Prop)
     (Er : ε → σ → Prop) (s : σ) :
@@ -535,6 +571,20 @@ inductive Steps.{u, v} {S : Type u} {L : Type v} (r : S → L → S → Prop) : 
 inductive Reach {S : Type} (r : S → S → Prop) : S → S → Prop
   | refl (s : S) : Reach r s s
   | step {s t u : S} (h₁ : r s t) (h₂ : Reach r t u) : Reach r s u
+
+/-- Reachability composes. -/
+theorem Reach.trans {S : Type} {r : S → S → Prop} {s t u : S} (h₁ : Reach r s t)
+    (h₂ : Reach r t u) : Reach r s u := by
+  induction h₁ with
+  | refl _ => exact h₂
+  | step h _ ih => exact Reach.step h (ih h₂)
+
+/-- Reachability is monotone in the relation. -/
+theorem Reach.mono {S : Type} {r r' : S → S → Prop} (hrr : ∀ s t, r s t → r' s t) {s t : S}
+    (h : Reach r s t) : Reach r' s t := by
+  induction h with
+  | refl _ => exact Reach.refl _
+  | step h _ ih => exact Reach.step (hrr _ _ h) ih
 
 /-- **Logged behaviours are the handled system's reachability.** -/
 theorem steps_iff {Lab : Type} (h : Handler E σ ε) (acts : Lab → Prog E σ ε α) (s s' : σ) :

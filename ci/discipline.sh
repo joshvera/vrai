@@ -22,8 +22,8 @@ status=0
 python3 - "$work/verdicts.jsonl" <<'PY'
 import json, sys
 rows = [json.loads(l) for l in open(sys.argv[1])]
-# Pinned scope: only these models may be outside the calculus, and all others must be checked.
-OUTSIDE = {"examples_effects_keyed_log__mem.json", "examples_effects_keyed_log__tail.json"}
+# Pinned scope: every model is inside the calculus (per-key carriers included) and checked.
+OUTSIDE = set()
 EXPECTED_MODELS = 23
 print("| model | IR file | actions accepted | refused |")
 print("|---|---|---|---|")

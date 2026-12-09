@@ -156,7 +156,7 @@ theorem start (hc : c.prog = L.prog) {a : ActionId} {t : Translated}
   rw [List.set_set, hset] at hloc0
   refine ⟨act, Env.ofArgs (.struct T fs :: args) act.locals.length, ⟨hc, hc ▸ hfns, hp⟩, htr,
     ⟨rfl, ⟨by decide, fun l0 hh hl0 => by cases hvar_callee hl0; exact ⟨by decide, by decide⟩⟩,
-      by rw [hn]; exact hloc0, ?_⟩, fun s' => ?_, ?_⟩
+      by rw [hn]; exact hloc0, hndOK_callee _ _, ?_⟩, fun s' => ?_, ?_⟩
   · simp only [env0, hl, initEnv]
     rw [Source.upd_other _ _ (by decide)]
     rfl

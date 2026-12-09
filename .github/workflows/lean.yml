@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: jog
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
@@ -22,7 +22,7 @@ jobs:
   interop:
     # Lean 4.35 packages that import the originals (Velvet, Veil/Loom, Lentil) at their pinned
     # commits and prove the transcriptions in formal/Composed equal to them.
-    runs-on: ubuntu-latest
+    runs-on: jog
     timeout-minutes: 60
     strategy:
       fail-fast: false

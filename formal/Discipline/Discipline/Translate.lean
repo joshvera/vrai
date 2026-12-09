@@ -11,9 +11,18 @@ until `Discipline.Faithful` proves that the term means the action.
 ## The model the translation assumes
 
 A model has **one carrier field**: one field `cf` of the state struct holds the handler (an
-interface bound to a handler struct, after substitution). The handler's type is the type of
-`self` of the operations (actions with an `op` mark). Two carrier fields, or a per-key field
-(`Map<K, H>`), are refused: the calculus has one live handle.
+interface bound to a handler struct, after substitution), or a map from keys to handlers
+(`Map<K, H>`, a **per-key carrier**). The handler's type is the type of `self` of the operations
+(actions with an `op` mark). Two carrier fields are refused: the calculus has one live handle.
+
+On a per-key carrier the handle is the whole map, and an operation on the instance at a key is
+an operation at that key on it (`OpE.call n (some k) args`, `Discipline.hd`). The surface forms
+are fixed: the receiver `s.cf[k]` for a state `s` and a local `k`, which then holds the key
+(shape `key`); the result, the instance the operation returned, put back in a yield by
+`{..s, cf[k]: h}` (the IR of `State { ..s, cf: s.cf.update(k, h) }`) with the same `s` and `k`;
+and in `init`, the constructor's handler put at every key by `{ x -> h for x: D }`, which is an
+operation `fill` on the handle (until then the constructor's instance) with the map the IR
+builds as its datum.
 
 ## Shapes
 
@@ -24,6 +33,18 @@ Each IR local of a frame has a **shape**, what it holds besides data:
   `self` keeps its old handler, which nothing may read);
 * `hnd h`: the handle `h` itself;
 * `pair h`: an operation's result `(h, r)`.
+
+On a per-key carrier:
+
+* `key av`: a datum, the key of the operation whose arguments (key first) the variable `av`
+  holds;
+* `inst h h₀ av`: the instance the operation at that key returned; the handle `h` is the map of
+  the handle `h₀` with this instance put back at the key;
+* `pairAt h h₀ av`: such an operation's result `(instance, r)`.
+
+An operation on an `inst` local is one more operation at its key (`ADesc.argsK` reads the key
+from `av`); its result is related to the same `h₀` and `av`, since two updates at one key are
+the last.
 
 The frame datum is the placeholder environment: what the IR computes when every handler value
 is `P`. A local of shape `st h` holds a state whose carrier field holds `P` (or whatever the
@@ -98,8 +119,16 @@ structure Layout where
   inner : List ActionId
   /-- The interface's constructor (the operation `new`). -/
   ctor : ActionId
+  /-- On a per-key carrier (`Map<K, H>`), the key type `K`. -/
+  key : Option TyId := none
 
 def Layout.mark (L : Layout) (a : ActionId) : Option OpMark := (L.marks[a]?).getD none
+
+/-- The handler action that implements the operation `n`: the first with its mark. -/
+def Layout.impl (L : Layout) (n : OpName) : Option ActionId :=
+  (List.range L.marks.size).find? fun a => match L.mark a with
+    | some m => m.iface == n.1 && m.op == n.2
+    | none => false
 
 def tyDef (p : Program) (t : TyId) : Option TypeId :=
   match p.tys[t]? with
@@ -217,11 +246,10 @@ def Layout.of (p : Program) (marks : Array (Option OpMark)) : Except String Layo
   let isH (t : TyId) : Bool := match tyDef p t with
     | some d => handlers.contains d
     | none => false
-  let keyed := fields.any fun f => match p.tys[f.ty]? with
-    | some (.map _ v) => isH v
-    | _ => false
-  if keyed then throw "a per-key carrier field (Map<K, H>): the calculus has one handle"
-  let cfs := (fields.zipIdx.filter fun (f, _) => isH f.ty).map (·.2)
+  let keyOf (t : TyId) : Option TyId := match p.tys[t]? with
+    | some (.map k v) => if isH v then some k else none
+    | _ => none
+  let cfs := (fields.zipIdx.filter fun (f, _) => isH f.ty || (keyOf f.ty).isSome).map (·.2)
   let cf ← match cfs with
     | [i] => pure i
     | [] => throw "no carrier field in the state"
@@ -257,7 +285,8 @@ def Layout.of (p : Program) (marks : Array (Option OpMark)) : Except String Layo
   let ctor ← match ops.filter fun a => (((marks[a]?).getD none).map (·.op == "new")).getD false with
     | [a] => pure a
     | cs => throw s!"{cs.length} interface constructors"
-  return { prog := p, marks, handlers, cf, inner, ctor }
+  let key := (fields[cf]?).bind fun f => keyOf f.ty
+  return { prog := p, marks, handlers, cf, inner, ctor, key }
 
 /-! ## Shapes and clean expressions -/
 
@@ -266,13 +295,26 @@ inductive Shape where
   | st (h : Var)
   | hnd (h : Var)
   | pair (h : Var)
+  | key (av : Var)
+  | inst (h h₀ av : Var)
+  | pairAt (h h₀ av : Var)
   deriving DecidableEq, Repr
+
+/-- What an expression may read of a local: a key is data, an instance a handler, an
+operation's result at a key a pair. -/
+def Shape.view : Shape → Shape
+  | .key _ => .data
+  | .inst h _ _ => .hnd h
+  | .pairAt h _ _ => .pair h
+  | s => s
 
 abbrev Shapes := List (LocalId × Shape)
 
 def Shapes.get (sh : Shapes) (l : LocalId) : Shape := (sh.lookup l).getD .data
 
 def Shapes.set (sh : Shapes) (l : LocalId) (s : Shape) : Shapes := (l, s) :: sh.filter (·.1 != l)
+
+def Shapes.view (sh : Shapes) : Shapes := sh.map fun (l, s) => (l, s.view)
 
 def Shape.isSt : Shape → Bool
   | .st _ => true
@@ -294,15 +336,18 @@ where
     | [] => []
     | p :: ps => patBinds p ++ patsBinds ps
 
+/-- `f` on every expression, the requirements concatenated. -/
+def cleanAll (f : Expr → Option (List FnReq)) : List Expr → Option (List FnReq)
+  | [] => some []
+  | e :: es => do return (← f e) ++ (← cleanAll f es)
+
 /-- Whether `e` is clean in the frame `sh` (with carrier field `cf`): `some reqs` with the
 functions it passes a state to, or `none`. Binders inside may not rebind a local that is not
 data. -/
 def cleanE (cf : Nat) (sh : Shapes) : Nat → Expr → Option (List FnReq)
   | 0, _ => none
   | n + 1, .mk k _ =>
-    let rec all : List Expr → Option (List FnReq)
-      | [] => some []
-      | e :: es => do return (← cleanE cf sh n e) ++ (← all es)
+    let all := cleanAll (cleanE cf sh n)
     let dom : Domain → Option (List FnReq)
       | .type _ => some []
       | .set e | .seq e => cleanE cf sh n e
@@ -354,6 +399,16 @@ def cleanE (cf : Nat) (sh : Shapes) : Nat → Expr → Option (List FnReq)
     | .enabled _ args => all args
     | .bitvec _ => some []
 
+/-- `cleanE` on every expression (structural through `cleanAll`, so that the kernel runs it). -/
+def cleanE.all (cf : Nat) (sh : Shapes) (n : Nat) (es : List Expr) : Option (List FnReq) :=
+  cleanAll (cleanE cf sh n) es
+
+theorem cleanE.all_nil (cf : Nat) (sh : Shapes) (n : Nat) : cleanE.all cf sh n [] = some [] := rfl
+
+theorem cleanE.all_cons (cf : Nat) (sh : Shapes) (n : Nat) (e : Expr) (es : List Expr) :
+    cleanE.all cf sh n (e :: es) = do return (← cleanE cf sh n e) ++ (← cleanE.all cf sh n es) :=
+  rfl
+
 def cleanD (cf : Nat) (sh : Shapes) (n : Nat) : Domain → Option (List FnReq)
   | .type _ => some []
   | .set e | .seq e => cleanE cf sh n e
@@ -394,13 +449,13 @@ def efuel : Nat := 100000
 
 /-- Check `e` clean, record its function requirements. -/
 def needClean (L : Layout) (F : Fr) (e : Expr) (what : String) : StateT (List FnReq) TM Unit := do
-  match cleanE L.cf F.sh efuel e with
+  match cleanE L.cf F.sh.view efuel e with
   | some rs => modify (rs ++ ·)
   | none => throw s!"{what} reads a handler"
 
 def needCleanD (L : Layout) (F : Fr) (d : Domain) (what : String) :
     StateT (List FnReq) TM Unit := do
-  match cleanD L.cf F.sh efuel d with
+  match cleanD L.cf F.sh.view efuel d with
   | some rs => modify (rs ++ ·)
   | none => throw s!"{what} reads a handler"
 
@@ -452,28 +507,103 @@ def yieldHandle (L : Layout) (F : Fr) (e : Expr) : StateT (List FnReq) TM Var :=
 
 /-- `let l = v`: the shape `l` gets. -/
 def letShape (L : Layout) (F : Fr) (v : Expr) : StateT (List FnReq) TM Shape := do
-  match cleanE L.cf F.sh efuel v with
+  match cleanE L.cf F.sh.view efuel v with
   | some rs => modify (rs ++ ·); pure .data
   | none => match exprKind v with
     | .local_ b => pure (F.sh.get b)
     | .component (.mk (.local_ b) _) 0 => match F.sh.get b with
       | .pair h => pure (.hnd h)
+      | .pairAt h hb av => pure (.inst h hb av)
       | _ => throw "a let that takes a handler apart"
     | _ => throw "a let that reads a handler"
 
-/-- The receiver of an operation: the live handle. -/
-def receiver (L : Layout) (F : Fr) (e : Expr) : StateT (List FnReq) TM Var := do
-  let h ← match exprKind e with
-    | .field (.mk (.local_ s) _) i =>
-      match F.sh.get s with
-      | .st h => if i == L.cf then pure h else throw "an operation on a field that is not the carrier"
+/-- A receiver that is the instance an operation at a key returned (a local of shape `inst`):
+its handle, the handle it was put back into, and the arguments that hold its key. Such an
+operation is one more operation at that key. -/
+def instRecv (F : Fr) (e : Expr) : Option (Var × Var × Var) :=
+  match exprKind e with
+  | .local_ l => match F.sh.get l with
+    | .inst h h₀ av => some (h, h₀, av)
+    | _ => none
+  | _ => none
+
+/-- The receiver of an operation: the live handle, and on a per-key carrier the local that
+holds the key (its expression in the receiver, `s.cf[k]`). -/
+def receiver (L : Layout) (F : Fr) (e : Expr) :
+    StateT (List FnReq) TM (Var × Option (LocalId × Expr)) :=
+  let live (h : Var) (key : Option (LocalId × Expr)) :
+      StateT (List FnReq) TM (Var × Option (LocalId × Expr)) :=
+    if h != F.live then throw "an operation on a handler that an earlier operation consumed"
+    else pure (h, key)
+  match exprKind e with
+  | .field (.mk (.local_ s) _) i =>
+    if L.key.isSome then throw "an operation on a per-key carrier, not on its instance at a key"
+    else match F.sh.get s with
+      | .st h =>
+        if i == L.cf then live h none else throw "an operation on a field that is not the carrier"
       | _ => throw "an operation on a field of a value that is not a state"
-    | .local_ l => match F.sh.get l with
-      | .hnd h => pure h
-      | _ => throw "an operation on a local that is not a handler"
-    | _ => throw "an operation on an expression that is not a handler"
-  if h != F.live then throw "an operation on a handler that an earlier operation consumed"
-  pure h
+  | .index (.mk (.field (.mk (.local_ s) _) i) _) ke =>
+    if L.key.isNone then throw "an operation on an index of a value"
+    else match F.sh.get s, exprKind ke with
+      | .st h, .local_ kl =>
+        if i != L.cf then throw "an operation on a field that is not the carrier"
+        else if (F.sh.get kl).view != .data then throw "an operation at a key that is not data"
+        else live h (some (kl, ke))
+      | _, _ => throw "an operation at a key that is not a local, or in a value that is not a state"
+  | .local_ l => match F.sh.get l with
+    | .hnd h => live h none
+    | _ => throw "an operation on a local that is not a handler"
+  | _ => throw "an operation on an expression that is not a handler"
+
+/-- An expression's type. -/
+def exprTy : Expr → TyId
+  | .mk _ ty => ty
+
+/-- The yields on a per-key carrier, or `none` for the other forms (`yieldHandle`):
+
+* `{..s, …, cf[k]: h}`, the update at the key last: `h` is the instance the operation at `k`
+  returned (`at h₁ h₀ av`, `k : key av`), and the updates before it, a yield of the forms of
+  `yieldHandle`, carry the handle `h₀`. The term computes those updates and returns `h₁`, the
+  map with the instance put back.
+* `State { …, cf: { x -> h for x: D } }` with `h` a handler (the constructor's, in `init`): the
+  state with `h` in the carrier field is a yield of `yieldHandle`, and the domain is clean. The
+  term computes the map (`fill`'s datum: what the IR computes with the placeholder for `h`) and
+  fills the handle with it. -/
+def keyedYield (L : Layout) (F : Fr) (e : Expr) : StateT (List FnReq) TM (Option ITm) := do
+  if L.key.isNone then return none
+  match exprKind e with
+  | .update b ups => match ups.getLast? with
+    | some ([.field i, .index ke], v) =>
+      if i != L.cf then return none
+      match exprKind ke, exprKind v with
+      | .local_ kl, .local_ hl => match F.sh.get hl, F.sh.get kl with
+        | .inst h1 hb av, .key av' =>
+          if av != av' then throw "a yield that puts an instance back at another key"
+          let e' := Expr.mk (.update b ups.dropLast) (exprTy e)
+          let h0 ← yieldHandle L F e'
+          if h0 != hb then throw "a yield that puts an instance back into another state"
+          let x ← fresh
+          return some (.act x (.val e') [F.fr] (.ret x h1))
+        | _, _ => throw "a yield that puts a value back at a key that is not the instance an operation at that key returned"
+      | _, _ => throw "a yield that puts an expression back at a key that is not a local"
+    | _ => return none
+  | .struct t fs => match fs[L.cf]? with
+    | some c => match exprKind c with
+      | .mapOf ml d body => match exprKind body with
+        | .local_ hl =>
+          if ml == hl then throw "a per-key carrier filled with its own key"
+          needCleanD L F d "a per-key carrier's domain"
+          let h ← yieldHandle L F (.mk (.struct t (fs.set L.cf body)) (exprTy e))
+          let m ← fresh
+          let h' ← fresh
+          let x0 ← fresh
+          let x ← fresh
+          return some (.act m (.val c) [F.fr]
+            (.fill h' x0 h [m] (.act x (.val e) [F.fr] (.ret x h'))))
+        | _ => throw "a per-key carrier filled with an expression that is not a local"
+      | _ => return none
+    | none => return none
+  | _ => return none
 
 /-- Branch on `c ∈ 0..n-1` to the terms `ts`. -/
 def chain (c : Var) : Nat → List ITm → ITm
@@ -487,15 +617,35 @@ def isModelAction (L : Layout) (a : ActionId) : Bool :=
       (act.locals[0]?.map fun l => tyDef L.prog l.ty == some L.prog.state).getD false
   | none => false
 
-mutual
-/-- Translate a step in a frame. `n` is fuel. -/
+/-- `f` on every branch, in order. -/
+def trAnyWith (f : Step → StateT (List FnReq) TM ITm) :
+    List Step → StateT (List FnReq) TM (List ITm)
+  | [] => pure []
+  | b :: bs => do return (← f b) :: (← trAnyWith f bs)
+
+/-- `f` on every arm's step, in order, each after the step that reads the arm's environment. -/
+def trArmsWith (F : Fr) (f : Step → StateT (List FnReq) TM ITm) (m : Var) :
+    List (Pattern × Step) → StateT (List FnReq) TM (List ITm)
+  | [] => pure []
+  | (p, b) :: arms => do
+    -- An alternative of an or-pattern that does not match binds nothing, so a local a pattern
+    -- binds keeps the shape it has only if that shape is data (`Discipline.Faithful`).
+    if !(patBinds p).all (fun l => F.sh.get l == .data) then
+      throw "a pattern that binds a local that holds a handler"
+    let t ← f b
+    return (.act F.fr .second [m] t) :: (← trArmsWith F f m arms)
+
+/-- Translate a step in a frame. `n` is fuel (structural, so that the kernel runs it). -/
 def trStep (L : Layout) : Nat → Fr → Step → StateT (List FnReq) TM ITm
   | 0, _, _ => throw "out of translation fuel"
   | n + 1, F, s => match s with
     | .yield e => do
-      let h ← yieldHandle L F e
-      let x ← fresh
-      return .act x (.val e) [F.fr] (.ret x h)
+      match ← keyedYield L F e with
+      | some t => pure t
+      | none =>
+        let h ← yieldHandle L F e
+        let x ← fresh
+        return .act x (.val e) [F.fr] (.ret x h)
     | .stop => do
       let x ← fresh
       return .act x (.choice 0) [] (.ret x F.live)
@@ -512,7 +662,7 @@ def trStep (L : Layout) : Nat → Fr → Step → StateT (List FnReq) TM ITm
         let x ← fresh
         return .act x (.choice 0) [] (.ret x F.live)
       let c ← fresh
-      let ts ← trAny L n F bs
+      let ts ← trAnyWith (trStep L n F) bs
       return .act c (.choice bs.length) [] (chain c 0 ts)
     | .ite c t e => do
       needClean L F c "a condition"
@@ -523,7 +673,7 @@ def trStep (L : Layout) : Nat → Fr → Step → StateT (List FnReq) TM ITm
     | .match_ sc arms => do
       needClean L F sc "a match scrutinee"
       let m ← fresh
-      let ts ← trArms L n F m arms
+      let ts ← trArmsWith F (trStep L n F) m arms
       return .act m (.arms sc (arms.map (·.1))) [F.fr] (chain m 0 ts)
     | .bind l a args k => do
       match L.mark a with
@@ -536,18 +686,41 @@ def trStep (L : Layout) : Nat → Fr → Step → StateT (List FnReq) TM ITm
             return .act F.fr (.put l .hnd) [F.fr, F.fr] k'
           | some _, _ => throw "an interface constructor given arguments"
           | none, _ => throw "an interface constructor outside init, or twice on a path"
+        if L.impl (mk.iface, mk.op) != some a then
+          throw "an operation whose name another handler action also implements"
         let (recv, rest) ← match args with
           | r :: rest => pure (r, rest)
           | [] => throw "an operation without a receiver"
-        let h ← receiver L F recv
+        if let some (h, h₀, av₀) := instRecv F recv then
+          if h != F.live then throw "an operation on an instance that an earlier operation consumed"
+          for e in rest do needClean L F e "an operation argument"
+          let av ← fresh
+          let h' ← fresh
+          let x ← fresh
+          let shp := if mk.res then Shape.pairAt h' h₀ av₀ else .inst h' h₀ av₀
+          let k' ← trStep L n { F with sh := F.sh.set l shp, live := h' } k
+          return .act av (.argsK rest) [F.fr, av₀]
+            (.op h' x (mk.iface, mk.op) true h [av]
+              (.act F.fr (.put l (if mk.res then .pair else .hnd)) [F.fr, x] k'))
+        let (h, key) ← receiver L F recv
         for e in rest do needClean L F e "an operation argument"
         let av ← fresh
         let h' ← fresh
         let x ← fresh
-        let k' ← trStep L n
-          { F with sh := F.sh.set l (if mk.res then .pair h' else .hnd h'), live := h' } k
-        return .act av (.args rest) [F.fr]
-          (.op h' x a h [av] (.act F.fr (.put l (if mk.res then .pair else .hnd)) [F.fr, x] k'))
+        match key with
+        | none =>
+          let k' ← trStep L n
+            { F with sh := F.sh.set l (if mk.res then .pair h' else .hnd h'), live := h' } k
+          return .act av (.args rest) [F.fr]
+            (.op h' x (mk.iface, mk.op) false h [av]
+              (.act F.fr (.put l (if mk.res then .pair else .hnd)) [F.fr, x] k'))
+        | some (kl, ke) =>
+          let sh' := (F.sh.set kl (.key av)).set l
+            (if mk.res then .pairAt h' h av else .inst h' h av)
+          let k' ← trStep L n { F with sh := sh', live := h' } k
+          return .act av (.args (ke :: rest)) [F.fr]
+            (.op h' x (mk.iface, mk.op) true h [av]
+              (.act F.fr (.put l (if mk.res then .pair else .hnd)) [F.fr, x] k'))
       | none =>
         if L.inner.contains a then throw "a bind of a handler's action that is no operation"
         if !isModelAction L a then throw "a bind of an action that does not take the state"
@@ -571,21 +744,12 @@ def trStep (L : Layout) : Nat → Fr → Step → StateT (List FnReq) TM ITm
           (.bnd h' x (.act fr' (.frame a) [av] body) (.act F.fr (.put l .data) [F.fr, x] k'))
     | .random .. => throw "a random step"
 
-def trAny (L : Layout) : Nat → Fr → List Step → StateT (List FnReq) TM (List ITm)
-  | _, _, [] => pure []
-  | n, F, b :: bs => do return (← trStep L n F b) :: (← trAny L n F bs)
+def trAny (L : Layout) (n : Nat) (F : Fr) (bs : List Step) : StateT (List FnReq) TM (List ITm) :=
+  trAnyWith (trStep L n F) bs
 
-def trArms (L : Layout) : Nat → Fr → Var → List (Pattern × Step) →
-    StateT (List FnReq) TM (List ITm)
-  | _, _, _, [] => pure []
-  | n, F, m, (p, b) :: arms => do
-    -- An alternative of an or-pattern that does not match binds nothing, so a local a pattern
-    -- binds keeps the shape it has only if that shape is data (`Discipline.Faithful`).
-    if !(patBinds p).all (fun l => F.sh.get l == .data) then
-      throw "a pattern that binds a local that holds a handler"
-    let t ← trStep L n F b
-    return (.act F.fr .second [m] t) :: (← trArms L n F m arms)
-end
+def trArms (L : Layout) (n : Nat) (F : Fr) (m : Var) (arms : List (Pattern × Step)) :
+    StateT (List FnReq) TM (List ITm) :=
+  trArmsWith F (trStep L n F) m arms
 
 /-- A translated action: the term, the data it starts from and its first handle. -/
 structure Translated where

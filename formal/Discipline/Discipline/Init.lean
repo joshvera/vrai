@@ -59,11 +59,12 @@ theorem loc_refl {cf : Nat} {sh : Shapes} (h : ∀ l, sh.get l = .data) (env : C
 /-- Where every shape is data, a `let` binds data. -/
 theorem LetOK.data {cf : Nat} {sh : Shapes} {v : Expr} {shp : Shape} (h : LetOK cf S sh v shp)
     (hd : ∀ l, sh.get l = .data) : shp = .data := by
-  cases shp with
-  | data => rfl
-  | st h0 => obtain ⟨l0, hl0⟩ := h.hvar h0 rfl; rw [hd l0] at hl0; cases hl0
-  | hnd h0 => obtain ⟨l0, hl0⟩ := h.hvar h0 rfl; rw [hd l0] at hl0; cases hl0
-  | pair h0 => obtain ⟨l0, hl0⟩ := h.hvar h0 rfl; rw [hd l0] at hl0; cases hl0
+  rcases (show shp = .data ∨ ∃ h0, h0 ∈ Discipline.hvar shp by cases shp <;> simp [Discipline.hvar]) with
+    hs | ⟨h0, hh0⟩
+  · exact hs
+  obtain ⟨l0, hl0⟩ := h.hvar h0 hh0
+  rw [hd l0] at hl0
+  cases hl0
 
 /-- The arguments of the constructor: none. -/
 theorem evals_nil {real : SpockIR.Env} {vals : List Val}
@@ -80,9 +81,14 @@ theorem PreE.inv (h : PreE F.fr k hc real env t₀) (hd : ∀ l, F.sh.get l = .d
       (upd env F.fr (.data (encEnv (real.put l w)))) := by
   have hok : FrOK F.fr (F.sh.set l (.hnd hc)) k :=
     FrOK.set (sh := F.sh) ⟨h.frk, fun l0 hh hl0 => by rw [hd l0] at hl0; cases hl0⟩ l
-      (fun hh hhv => by cases hhv; exact ⟨h.hk, h.hne⟩)
+      (fun hh hhv => by
+        simp only [Discipline.hvar, List.mem_singleton] at hhv
+        subst hhv; exact ⟨h.hk, h.hne⟩)
+  have hH : HndOK env (F.sh.set l (.hnd hc)) :=
+    HndOK.set (sh := F.sh) (fun l0 hh hl0 => by rw [hd l0] at hl0; cases hl0) l
+      (fun hh e => by cases e; exact ⟨t₀, h.hd⟩)
   exact ⟨rfl, hok, ((loc_refl hd env real).put (shp := .hnd hc) (v := t₀) (w := w) h.hd).upd_env _
-    hok.frame, Source.upd_same _ _ _⟩
+    hok.frame, hH.upd hok.frame _, Source.upd_same _ _ _⟩
 
 variable (ob : Val → Val)
 
@@ -206,10 +212,25 @@ theorem pre_fwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
         refine SEval.actOk (s' := ()) (d := encEnv real') ?_ hk
         rw [obs1 (Source.upd_same _ _ _)]
         exact Act.run_pure.2 rfl
-  | @op F k l a recv rest ks mk h av h' x kk t hm hrecv hclean hav hh' hx hne hlt1 hlt2 _ ih =>
+  | @op F k l a recv rest ks mk h av h' x kk t hm himpl hrecv hclean hav hh' hx hne hlt1 hlt2 _ ih =>
     intro hc real hC hD s' hst
     obtain ⟨l0, hl0⟩ := hrecv.hvar
     rw [hD l0] at hl0; cases hl0
+  | opK _ _ hrecv =>
+    intro hc real hC hD s' hst
+    obtain ⟨l0, hl0⟩ := hrecv.hvar
+    rw [hD l0] at hl0; cases hl0
+  | opI _ _ hrecv =>
+    intro hc real hC hD s' hst
+    obtain ⟨l0, hl0, -⟩ := hrecv.hvar
+    rw [hD l0] at hl0; cases hl0
+  | keyed hky =>
+    intro hc real hC hD s' hst
+    cases hky with
+    | upd _ _ _ hsl => rw [hD] at hsl; cases hsl
+    | fill _ hc' _ hb _ _ hy =>
+      obtain ⟨hsh, -⟩ := fill_form hc' hb hy
+      rw [hD] at hsh; cases hsh
   | @call F k l a args s ks callee h av fr' h' x kb kk body t hargs hs hclean hcal hct hav hfr hkb
       _ hh' hx hne hlt1 hlt2 _ ihb ihk =>
     intro hc real hC hD s' hst
@@ -376,10 +397,25 @@ theorem pre_bwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
           have : armIdx v real 0 (arms.map (·.1)) = .error er := hm''
           rw [hidx'] at this
           cases this
-  | @op F k l a recv rest ks mk h av h' x kk t hm hrecv hclean hav hh' hx hne hlt1 hlt2 _ ih =>
+  | @op F k l a recv rest ks mk h av h' x kk t hm himpl hrecv hclean hav hh' hx hne hlt1 hlt2 _ ih =>
     intro hc real env t₀ hC hD hT hE log o hs
     obtain ⟨l0, hl0⟩ := hrecv.hvar
     rw [hD l0] at hl0; cases hl0
+  | opK _ _ hrecv =>
+    intro hc real env t₀ hC hD hT hE log o hs
+    obtain ⟨l0, hl0⟩ := hrecv.hvar
+    rw [hD l0] at hl0; cases hl0
+  | opI _ _ hrecv =>
+    intro hc real env t₀ hC hD hT hE log o hs
+    obtain ⟨l0, hl0, -⟩ := hrecv.hvar
+    rw [hD l0] at hl0; cases hl0
+  | keyed hky =>
+    intro hc real env t₀ hC hD hT hE log o hs
+    cases hky with
+    | upd _ _ _ hsl => rw [hD] at hsl; cases hsl
+    | fill _ hc' _ hb _ _ hy =>
+      obtain ⟨hsh, -⟩ := fill_form hc' hb hy
+      rw [hD] at hsh; cases hsh
   | @call F k l a args s ks callee h av fr' h' x kb kk body t hargs hs hclean hcal hct hav hfr hkb
       _ hh' hx hne hlt1 hlt2 _ ihb ihk =>
     intro hc real env t₀ hC hD hT hE log o hs

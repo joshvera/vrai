@@ -164,6 +164,12 @@ theorem angle_eq {X V : Type} (A : X → X → Prop) (v : X → V) :
 
 theorem enabled_eq {X : Type} (a : X → X → Prop) : Leslie.enabled a = Lentil.enabled a := rfl
 
+/-- For `⟨A⟩_v`, Typed TLA's `Enabled` (a non-stuttering step) and Leslie's `enabled` agree: a
+step that changes `v` does not stutter. -/
+theorem enabled_angle {X V : Type} (v : X → V) (A : X → X → Prop) (s : X) :
+    Enabled (Lentil.angle v A) s ↔ Leslie.enabled (Lentil.angle v A) s :=
+  ⟨fun ⟨s', h, _⟩ => ⟨s', h⟩, fun ⟨s', h⟩ => ⟨s', h, fun e => h.2 (congrArg v e)⟩⟩
+
 /-- Stutter-invariant properties of the observations transfer through `StutterExpands`. -/
 theorem stutterExpands_formula {f : Nat → Nat} {y x : Behavior O}
     (h : Leslie.StutterExpands f y x) (φ : TemporalFormula O) :

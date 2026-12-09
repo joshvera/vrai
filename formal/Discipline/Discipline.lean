@@ -6,3 +6,5 @@ import Discipline.TrSpec
 import Discipline.Sound
 import Discipline.Init
 import Discipline.Faithful
+import Discipline.Instance
+import Discipline.TokenRing

@@ -34,6 +34,9 @@ def AgV (cf : Nat) : Shape → Val → Val → Prop
       ∀ i, i ≠ cf → fs[i]? = gs[i]?
   | .pair _, v, w => ∃ a b r, v = .tuple [a, r] ∧ w = .tuple [b, r]
   | .hnd _, _, _ => True
+  | .key _, v, w => v = w
+  | .inst .., _, _ => True
+  | .pairAt .., v, w => ∃ a b r, v = .tuple [a, r] ∧ w = .tuple [b, r]
 
 /-- Two environments that agree up to handlers: the same size, and each local agrees by its
 shape. -/
@@ -127,7 +130,8 @@ theorem all_clean {m : Nat} : ∀ {es : List Expr} {rs : List FnReq},
     cleanE.all cf sh m es = some rs → (∀ r ∈ rs, r ∈ S) → ∀ e ∈ es, Clean cf S sh e
   | [], _, _, _, _, he => by cases he
   | e :: es, rs, h, hrs, e', he => by
-    simp only [cleanE.all, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
+    rw [cleanE.all_cons] at h
+    simp only [bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
     obtain ⟨r1, h1, r2, h2, rfl⟩ := h
     rcases List.mem_cons.1 he with rfl | he
     · exact ⟨m, r1, h1, fun r hr => hrs r (List.mem_append_left _ hr)⟩
@@ -624,8 +628,7 @@ theorem cleanAt_succ {c : Ctx} {cf : Nat} {S : List FnReq} (hS : FnsOK c.prog cf
           · exact hloc.elim
           · obtain ⟨t, fs, gs, rfl, rfl, _, hfg⟩ := hloc
             simp only [bind, Except.bind, hfg i hi]
-        | hnd x => rw [hs] at h; cases h
-        | pair x => rw [hs] at h; cases h
+        | _ => rw [hs] at h; cases h
       · rw [cleanE] at h
         · simp only [evalF, ihE fuel ⟨m, rs, h, hrs⟩ hag]
         · intro l ty he; exact hl ⟨l, ty, he⟩
@@ -651,8 +654,7 @@ theorem cleanAt_succ {c : Ctx} {cf : Nat} {S : List FnReq} (hS : FnsOK c.prog cf
           · obtain ⟨a, b, r, rfl, rfl⟩ := hloc
             subst hi
             rfl
-        | hnd x => rw [hs] at h; cases h
-        | st x => rw [hs] at h; cases h
+        | _ => rw [hs] at h; cases h
       · rw [cleanE] at h
         · simp only [evalF, ihE fuel ⟨m, rs, h, hrs⟩ hag]
         · intro l ty he; exact hl ⟨l, ty, he⟩
@@ -824,8 +826,7 @@ theorem cleanAt_succ {c : Ctx} {cf : Nat} {S : List FnReq} (hS : FnsOK c.prog cf
       cases hsh : sh.get l with
       | st x => rw [hsh] at this; exact this
       | data => rw [hsh] at hs; cases hs
-      | hnd x => rw [hsh] at hs; cases hs
-      | pair x => rw [hsh] at hs; cases hs
+      | _ => rw [hsh] at hs; cases hs
   · intro fuel sh real ph d hc hag
     obtain ⟨m, rs, h, hrs⟩ := hc
     cases d with
