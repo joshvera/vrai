@@ -37,6 +37,8 @@ import Composed.EffectAttemptOps
 import Composed.Examples.NetAttemptOps
 import Composed.EffectHiddenFin
 import Composed.Examples.NetAttemptCycle
+import Composed.EffectAnswerLoop
+import Composed.Examples.NetAttemptLoop
 import Composed.EffectFrame
 import Composed.EffectSource
 import Composed.Examples.NetSource
@@ -852,6 +854,25 @@ in the package fails the build through its warning.
 #print axioms Composed.Examples.NetEffect.cycle_log_rejected
 #print axioms Composed.Examples.NetEffect.cycle_log_rejected_K1
 #print axioms Composed.Examples.NetEffect.cycle_log_accepted
+#print axioms Composed.Prog.acheckBy_exact
+#print axioms Composed.Prog.acheck_eq_by
+#print axioms Composed.Prog.runL_cut_some_inv
+#print axioms Composed.Prog.mem_lineEndsF
+#print axioms Composed.Prog.acheckF_exact
+#print axioms Composed.Prog.acheckF_answers
+#print axioms Composed.Prog.acheckF_agrees
+#print axioms Composed.Prog.safeF_iff_never_rejectedF
+#print axioms Composed.Prog.acheckF_attempts
+#print axioms Composed.Examples.NetEffect.drain_round
+#print axioms Composed.Examples.NetEffect.dl_answers
+#print axioms Composed.Examples.NetEffect.dl_safeF_iff
+#print axioms Composed.Examples.NetEffect.dl_attempts
+#print axioms Composed.Examples.NetEffect.flaky_dl
+#print axioms Composed.Examples.NetEffect.drain_log_accepted
+#print axioms Composed.Examples.NetEffect.drain_log_rejected
+#print axioms Composed.Examples.NetEffect.drain_fuel0_none
+#print axioms Composed.Examples.NetEffect.spin_never_answered
+#print axioms Composed.Examples.NetEffect.spin_log_accepted
 #print axioms Composed.Examples.NetEffect.null_not_covers_bag
 #print axioms Composed.Examples.NetEffect.totalFifo_covers_fifo
 #print axioms Composed.Examples.NetEffect.totalFifo_logs

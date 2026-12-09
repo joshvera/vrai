@@ -16,8 +16,11 @@ class of models, so that those theorems are not vacuous there.
   any fuel, when its closer is exact on every frontier (`acheck_answers`). `Closer.id` is
   (`acheck_answers_id`), and so is the bounded closer `Hd.closerK n k` of a hidden relation
   whose successors are listed (`acheck_answers_closerK`).
-* Not covered: models with loops. For a listed model whose loops halt the search stops giving
-  up at some fuel (`Act.eval_halts`), but one fuel for a whole log is not proved here.
+* Models with loops are in `EffectAnswerLoop.lean`: there the validator searches with
+  `Act.evalF` and no fuel (`acheckF`), and answers on every log, also where a loop of the model
+  can run forever. For `acheck` itself, with loop fuel, one fuel for a whole log is not proved,
+  and where a loop can diverge there is none (`spin_never_answered` in
+  `Examples/NetAttemptLoop.lean`).
 -/
 
 namespace Composed

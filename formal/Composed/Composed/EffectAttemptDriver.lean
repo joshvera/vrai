@@ -16,9 +16,13 @@ every failed attempt the harness goes on after is matched by a gap of the model
 
 A statement "when the validator answers" is about a log only if the validator answers on it.
 `EffectAnswer.lean` proves that it does, for a model without loops, with `Closer.id` and with
-`Hd.closerK`. For a gap of infinite reach no closer answers (`appears_no_closer` in
+`Hd.closerK`. For hidden steps of finite reach `Hd.closerFin` answers with no bound on the
+failed attempts in a row (`attempts_answered_fin`, `EffectHiddenFin.lean`). For a gap of
+infinite reach no closer answers (`no_closer_of_infinite`; `appears_no_closer` in
 `Examples/NetAttemptHidden.lean`), so there the theorem about the validator is the bounded one,
-and `attempts_sim` is a statement about `Explains` only.
+and `attempts_sim` is a statement about `Explains` only. For a harness that goes on after
+operations returned the bounded theorem from the operations is in `EffectAttemptOps.lean`, and
+for a model with loops the validator is `acheckF` (`EffectAnswerLoop.lean`).
 
 `verdict_accepts_of_skips` is `verdict_accepts`, the case of a harness that goes on after no
 failure. `ends_sim` is the one proof behind `attempts_sim` and `attempts_simK`.

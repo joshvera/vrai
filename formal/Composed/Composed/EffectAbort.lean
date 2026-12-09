@@ -1005,33 +1005,50 @@ theorem AEnd.isRejected_iff {res : AEnd σ} : res.isRejected = true ↔ ∀ o, �
     | cons s _ =>
       exact ⟨fun h => (by cases h), fun hn => (hn (.live s) (List.mem_cons_self ..)).elim⟩
 
-/-- **The validator for a log of lines and partial lines**, with the frontier closed under the
-gap of `C` before every entry and after the last line. `none` if a closure is not exact or a
-search gave up; else how the log ends, exactly (`acheck_exact_gap`). A partial line that the
-model does not accept, or that is not the last entry, is a rejection. -/
-def acheck (C : Closer σ G) (n : Nat) (h : Handler E σ ε) (M : Matcher E W) (N : OpName E A)
-    (acts : Lab → Prog E σ ε α) (view : σ → Ob) :
+/-- **The two searches a validator makes from a frontier**: the frontier after a line, and
+whether a partial line is accepted from some state. `none` where a search gave up. `acheck`
+makes them with `Act.eval` and loop fuel (`Search.fuel`); `acheckF` (`EffectAnswerLoop.lean`)
+with the search of a finite configuration graph and no fuel. -/
+structure Search (σ Lab W Ob A : Type) where
+  line : List σ → Line Lab W Ob → Option (List σ)
+  abort : List σ → Lab → List W → Option A → Option Bool
+
+/-- **The searches are exact for the model**: where one answers, the answer is the model's. -/
+structure Search.Exact (S : Search σ Lab W Ob A) (h : Handler E σ ε) (M : Matcher E W)
+    (N : OpName E A) (acts : Lab → Prog E σ ε α) (view : σ → Ob) : Prop where
+  line : ∀ {front : List σ} {ln : Line Lab W Ob} {front' : List σ},
+    S.line front ln = some front' →
+      ∀ s', s' ∈ front' ↔ ∃ t ∈ front, WStep h M acts view t ln s'
+  abort : ∀ {front : List σ} {lab : Lab} {ops : List W} {a : Option A} {b : Bool},
+    S.abort front lab ops a = some b → (b = true ↔ ∃ s ∈ front, Aborts h M N acts s lab ops a)
+
+/-- **The validator, over any searches**: the frontier is closed under the gap of `C` before
+every entry and after the last line. `none` if a closure is not exact or a search gave up; else
+how the log ends, exactly when the searches are exact (`acheckBy_exact`). A partial line that
+the model does not accept, or that is not the last entry, is a rejection. -/
+def acheckBy (C : Closer σ G) (S : Search σ Lab W Ob A) :
     List σ → List (ALine Lab W Ob A) → Option (AEnd σ)
   | front, [] => if C.ok front then some (.states (C.list front)) else none
   | front, .line ln :: rest =>
-    if C.ok front && exhaustive n h M acts view (C.list front) [ln] then
-      acheck C n h M N acts view (checkLines n h M acts view (C.list front) [ln]) rest
+    if C.ok front then
+      match S.line (C.list front) ln with
+      | some front' => acheckBy C S front' rest
+      | none => none
     else none
   | front, .abort lab ops a :: rest =>
     if C.ok front then
-      (abortOk n h M N acts (C.list front) lab ops a).map fun b =>
+      (S.abort (C.list front) lab ops a).map fun b =>
         if b && rest.isEmpty then .aborted else .states []
     else none
 
-/-- **The verdict on a log with a partial line is exact**, with hidden steps between
-entries. -/
-theorem acheck_exact_gap :
+/-- **The verdict is exact**, with hidden steps between entries, for exact searches. -/
+theorem acheckBy_exact {S : Search σ Lab W Ob A} (hS : S.Exact h M N acts view) :
     ∀ (entries : List (ALine Lab W Ob A)) (front : List σ) (res : AEnd σ),
-      acheck C n h M N acts view front entries = some res → ∀ o',
+      acheckBy C S front entries = some res → ∀ o',
         res.Has o' ↔
           ∃ s ∈ front, HSteps (aGap G) (AStep h M N acts view) (.live s) entries o'
   | [], front, res, hv, o' => by
-    simp only [acheck] at hv
+    simp only [acheckBy] at hv
     split at hv
     · rename_i hok
       cases hv
@@ -1049,34 +1066,34 @@ theorem acheck_exact_gap :
           exact C.exact' hok hs hg
     · cases hv
   | .line ln :: rest, front, res, hv, o' => by
-    simp only [acheck] at hv
+    simp only [acheckBy] at hv
     split at hv
     · rename_i hok
-      simp only [Bool.and_eq_true] at hok
-      rw [acheck_exact_gap rest _ res hv o']
-      constructor
-      · rintro ⟨s₁, hs₁, hst⟩
-        obtain ⟨t, ht, hl⟩ := checkLines_sound [ln] _ s₁ hs₁
-        obtain ⟨s, hs, hg⟩ := C.sound ht
-        have hw : WStep h M acts view t ln s₁ := steps_single.1 hl
-        exact ⟨s, hs, .step (t := .live _) (s₁ := .live _)
-          (show aGap G (.live _) (.live _) from hg)
-          (show AStep h M N acts view (.live _) (.line _) (.live _) from hw) hst⟩
-      · rintro ⟨s, hs, hst⟩
-        cases hst with
-        | step hg h₁ h₂ =>
-          obtain ⟨t, rfl, hg⟩ := aGap_live hg
-          obtain ⟨t', s₁, ht, rfl, hw⟩ := astep_line h₁
-          cases ht
-          exact ⟨s₁, (checkLines_exact [ln] _ hok.2 _).2
-            ⟨_, C.exact' hok.1 hs hg, steps_single.2 hw⟩, h₂⟩
+      split at hv
+      · rename_i front' hl
+        rw [acheckBy_exact hS rest _ res hv o']
+        constructor
+        · rintro ⟨s₁, hs₁, hst⟩
+          obtain ⟨t, ht, hw⟩ := (hS.line hl s₁).1 hs₁
+          obtain ⟨s, hs, hg⟩ := C.sound ht
+          exact ⟨s, hs, .step (t := .live _) (s₁ := .live _)
+            (show aGap G (.live _) (.live _) from hg)
+            (show AStep h M N acts view (.live _) (.line _) (.live _) from hw) hst⟩
+        · rintro ⟨s, hs, hst⟩
+          cases hst with
+          | step hg h₁ h₂ =>
+            obtain ⟨t, rfl, hg⟩ := aGap_live hg
+            obtain ⟨t', s₁, ht, rfl, hw⟩ := astep_line h₁
+            cases ht
+            exact ⟨s₁, (hS.line hl _).2 ⟨_, C.exact' hok hs hg, hw⟩, h₂⟩
+      · cases hv
     · cases hv
   | .abort lab ops a :: rest, front, res, hv, o' => by
-    simp only [acheck] at hv
+    simp only [acheckBy] at hv
     split at hv
     · rename_i hok
       obtain ⟨b, hb, rfl⟩ := Option.map_eq_some_iff.1 hv
-      have hex := abortOk_exact hb
+      have hex := hS.abort hb
       constructor
       · intro hh
         split at hh
@@ -1100,6 +1117,68 @@ theorem acheck_exact_gap :
           cases hex.2 ⟨t, C.exact' hok hs hg, ha⟩
           trivial
     · cases hv
+
+/-- The searches of `acheck`: `Act.eval` with loop fuel `n`. -/
+def Search.fuel (n : Nat) (h : Handler E σ ε) (M : Matcher E W) (N : OpName E A)
+    (acts : Lab → Prog E σ ε α) (view : σ → Ob) : Search σ Lab W Ob A where
+  line front ln :=
+    if exhaustive n h M acts view front [ln] then some (checkLines n h M acts view front [ln])
+    else none
+  abort := abortOk n h M N acts
+
+theorem Search.fuel_exact : (Search.fuel n h M N acts view).Exact h M N acts view where
+  line := fun {front ln front'} hl s' => by
+    simp only [Search.fuel] at hl
+    split at hl
+    · rename_i hx
+      cases hl
+      rw [checkLines_exact [ln] front hx s']
+      exact ⟨fun ⟨t, ht, hst⟩ => ⟨t, ht, steps_single.1 hst⟩,
+        fun ⟨t, ht, hw⟩ => ⟨t, ht, steps_single.2 hw⟩⟩
+    · cases hl
+  abort := abortOk_exact
+
+/-- **The validator for a log of lines and partial lines**, with the frontier closed under the
+gap of `C` before every entry and after the last line. `none` if a closure is not exact or a
+search gave up; else how the log ends, exactly (`acheck_exact_gap`). A partial line that the
+model does not accept, or that is not the last entry, is a rejection. -/
+def acheck (C : Closer σ G) (n : Nat) (h : Handler E σ ε) (M : Matcher E W) (N : OpName E A)
+    (acts : Lab → Prog E σ ε α) (view : σ → Ob) :
+    List σ → List (ALine Lab W Ob A) → Option (AEnd σ)
+  | front, [] => if C.ok front then some (.states (C.list front)) else none
+  | front, .line ln :: rest =>
+    if C.ok front && exhaustive n h M acts view (C.list front) [ln] then
+      acheck C n h M N acts view (checkLines n h M acts view (C.list front) [ln]) rest
+    else none
+  | front, .abort lab ops a :: rest =>
+    if C.ok front then
+      (abortOk n h M N acts (C.list front) lab ops a).map fun b =>
+        if b && rest.isEmpty then .aborted else .states []
+    else none
+
+/-- `acheck` is the validator over the searches with loop fuel. -/
+theorem acheck_eq_by :
+    ∀ (entries : List (ALine Lab W Ob A)) (front : List σ),
+      acheck C n h M N acts view front entries =
+        acheckBy C (Search.fuel n h M N acts view) front entries
+  | [], _ => rfl
+  | .line ln :: rest, front => by
+    have ih := acheck_eq_by rest (checkLines n h M acts view (C.list front) [ln])
+    simp only [acheck, acheckBy]
+    cases C.ok front with
+    | false => rfl
+    | true =>
+      cases hx : exhaustive n h M acts view (C.list front) [ln] with
+      | false => simp [Search.fuel, hx]
+      | true => simpa [Search.fuel, hx] using ih
+  | .abort _ _ _ :: _, _ => rfl
+
+/-- **The verdict on a log with a partial line is exact**, with hidden steps between
+entries. -/
+theorem acheck_exact_gap (entries : List (ALine Lab W Ob A)) (front : List σ) (res : AEnd σ)
+    (hv : acheck C n h M N acts view front entries = some res) (o' : AState σ) :
+    res.Has o' ↔ ∃ s ∈ front, HSteps (aGap G) (AStep h M N acts view) (.live s) entries o' :=
+  acheckBy_exact Search.fuel_exact entries front res (acheck_eq_by entries front ▸ hv) o'
 
 /-- **The verdict on a log with a partial line is exact against `Steps (AStep ...)`.** -/
 theorem acheck_exact {front : List σ} {entries : List (ALine Lab W Ob A)} {res : AEnd σ}
