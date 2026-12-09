@@ -42,6 +42,7 @@ import Composed.EffectReflect2
 import Composed.EffectSubstHidden
 import Composed.EffectForced
 import Composed.EffectLog
+import Composed.EffectConservative
 
 /-!
 # Composed semantics for Spock (F0013)
@@ -707,3 +708,17 @@ in the package fails the build through its warning.
 #print axioms Composed.Examples.TokenRing.lossy_loses
 #print axioms Composed.Examples.TokenRing.dup_breaks_mutex
 #print axioms Composed.Examples.TokenRing.dup_not_refines
+#print axioms Composed.Source.source_handle
+#print axioms Composed.EModel.ofSource_step
+#print axioms Composed.EModel.ofSource_isBehavior
+#print axioms Composed.EModel.ofSource_errFree
+#print axioms Composed.Source.Mutant.tickT_wt
+#print axioms Composed.Source.Mutant.tickT_source
+#print axioms Composed.Source.Mutant.handle2_inline
+#print axioms Composed.Source.Mutant.handle2_refuted
+#print axioms Composed.Source.Mutant.loop2_wt
+#print axioms Composed.Source.Mutant.loop2_source
+#print axioms Composed.Source.Mutant.handleStale_refuted
+#print axioms Composed.Source.Mutant.tickT_boom
+#print axioms Composed.Source.Mutant.handleSwallow_refuted
+#print axioms Composed.Source.Mutant.wrongLens_refuted
