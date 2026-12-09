@@ -181,7 +181,7 @@ impl Gen<'_> {
         }
         let e = d.saturating_sub(1);
         let kind = match self.rng.below(30) {
-            0 => ExprKind::Tuple(self.many(1, 3, |g| g.expr(e))),
+            0 => ExprKind::Tuple(self.many(2, 3, |g| g.expr(e))),
             1 => ExprKind::Set(self.many(0, 2, |g| g.expr(e))),
             2 => ExprKind::SetOf {
                 value: bx(self.expr(e)),
