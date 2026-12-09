@@ -300,7 +300,7 @@ Measured on the in-tree `spock/` (150 files, 255 models):
   `ci/elab_mutants_expected.txt`: 5 change an assumption without changing its value for the
   model's constants, 3 are equivalent, 3 change a temporal property and 1 the refinement
   mapping, which `elabModel` ignores. Of the sequence specs' mutants (75 valid) 4 survive,
-  all among those.
+  all among those. 250 s.
 - Seeded bugs in `elabModel` (run by hand, not in CI): exclusive ranges taken as inclusive,
   `>` as `>=`, a struct update reading the wrong field, `Some` built as `None` are each
   reported; "a match takes its last matching arm" is not, since no match in the three specs
