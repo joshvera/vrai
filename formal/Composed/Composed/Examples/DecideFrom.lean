@@ -18,6 +18,12 @@ runs through every larger number and never exits. All statements are proved.
   set, not by the search: the search decides divergence only where the reach is finite.
 * The relative theorems are not the global ones restated: `upAt0` is not of the form
   `Finitary.on w _`, since there is no `w`.
+* `upAt0` never goes round. `while s ≠ 3 do s := s + 1` (`capLoop`) does: from a start `s ≤ 3`
+  it goes round up to three times, and the witness (`capOn : FinitaryOn (· ≤ 3) capLoop`) is
+  closed by the invariant `s ≤ 3` of its configurations, which a round keeps because it left a
+  state other than `3`. The search decides it from each such start (`evalFinOn_cap`,
+  `cap_exact_zero`, `cap_wp`); no witness covers a start `≥ 4` (`no_finitaryOn_cap`), so there
+  is no global one (`no_finitary_cap`).
 -/
 
 namespace Composed.Examples.DecideFrom
@@ -152,5 +158,94 @@ example : upLoop.Halts 0 := by decide
 /-- Halting is not the same at the two starts: the relative witness cannot be widened. -/
 theorem up_halts_zero_not_one : upLoop.Halts 0 ∧ ¬ upLoop.Halts 1 :=
   ⟨up_exact_zero.1, up_diverges_succ 0⟩
+
+/-! ## A loop that goes round, under an invariant
+
+`while s ≠ 3 do s := s + 1` over `Nat` (`capLoop`). From a start `s ≤ 3` it goes round `3 - s`
+times and exits in `3`; from `s ≥ 4` it never exits and reaches every larger number. -/
+
+/-- The body of `while s ≠ 3 do s := s + 1`. -/
+def cap : Unit → Act Nat Empty (Unit ⊕ Unit) := fun _ =>
+  Act.bind Act.get fun n =>
+    cond (n == 3) (Act.pure (Sum.inr ()))
+      (Act.bind (Act.set (n + 1)) fun _ => Act.pure (Sum.inl ()))
+
+/-- `while s ≠ 3 do s := s + 1`. -/
+def capLoop : Act Nat Empty Unit := Act.loop cap ()
+
+/-- A round that goes round again was not at `3` and added one. -/
+theorem cap_next_iff {n : Nat} {c' : Unit × Nat} : Next cap ((), n) c' ↔ n ≠ 3 ∧ c'.2 = n + 1 := by
+  show (Act.bind Act.get fun n => cond (n == 3)
+      (Act.pure (Sum.inr ()) : Act Nat Empty (Unit ⊕ Unit))
+      (Act.bind (Act.set (n + 1)) fun _ => Act.pure (Sum.inl ()))).Run n
+      (.ok (.inl c'.1) c'.2) ↔ _
+  rw [run_get_bind]
+  by_cases h : n = 3
+  · subst h
+    simp [run_pure]
+  · have hb : (n == 3) = false := by simpa using h
+    rw [hb]
+    simp [run_bind, run_set, run_pure, h, eq_comm]
+
+/-- The body has a global witness: it has no loop. -/
+def capBody (a : Unit) : Finitary (cap a) :=
+  .bind .det fun n => .cond (n == 3) .det (.bind .det fun _ => .det)
+
+/-- **The loop is finitary from the starts `s ≤ 3`**, by the invariant `s ≤ 3` of its
+configurations: a round from `s ≤ 3` that goes round again was not at `3`, so it ends at most
+at `3`. The list holds the four configurations; the loop goes round up to three times. -/
+def capOn : FinitaryOn (· ≤ 3) capLoop :=
+  FinitaryOn.loopClosed (Q := fun _ s => s ≤ 3) (fun a => (capBody a).on _)
+    (fun _ => [((), 0), ((), 1), ((), 2), ((), 3)])
+    (fun s hs => ⟨by
+      have : s = 0 ∨ s = 1 ∨ s = 2 ∨ s = 3 := by omega
+      rcases this with rfl | rfl | rfl | rfl <;> simp, hs⟩)
+    (fun s _ c c' _ hq hn => by
+      obtain ⟨⟨⟩, n⟩ := c
+      obtain ⟨⟨⟩, n'⟩ := c'
+      obtain ⟨h3, rfl⟩ := cap_next_iff.1 hn
+      have hq' : n ≤ 3 := hq
+      have : n = 0 ∨ n = 1 ∨ n = 2 := by omega
+      refine ⟨?_, show n + 1 ≤ 3 by omega⟩
+      rcases this with rfl | rfl | rfl <;> simp)
+
+/-- The search from `0`, by evaluation: three rounds, then the exit in `3`. -/
+theorem evalFinOn_cap : evalFinOn capOn 0 = some [.ok () 3] := by decide
+
+/-- **Decided from `0`** by the relative exactness theorem. -/
+theorem cap_exact_zero : capLoop.Halts 0 ∧ ∀ o, capLoop.Run 0 o ↔ o = .ok () 3 := by
+  have h := evalFinOn_eq_some capOn (show (0 : Nat) ≤ 3 by decide) evalFinOn_cap
+  exact ⟨h.1, fun o => by rw [← h.2 o]; exact List.mem_singleton⟩
+
+/-- Total correctness from every start `s ≤ 3`: decided by the search, start by start. -/
+theorem cap_wp {s : Nat} (hs : s ≤ 3) : capLoop.wp (fun _ t => t = 3) (fun _ _ => False) s := by
+  have : s = 0 ∨ s = 1 ∨ s = 2 ∨ s = 3 := by omega
+  rcases this with rfl | rfl | rfl | rfl <;>
+    exact (wp_iff_evalFinOn capOn (by decide)).2 ⟨[.ok () 3], by decide, fun o ho => by
+      obtain rfl := List.mem_singleton.1 ho
+      rfl⟩
+
+theorem cap_reach (m : Nat) : ∀ n, Reach cap ((), m + 4) ((), m + n + 4)
+  | 0 => .refl
+  | n + 1 => .tail (cap_reach m n) (cap_next_iff.2 ⟨by omega, rfl⟩)
+
+/-- **No witness covers a start `m + 4`**: the reach from there is infinite. So the loop has no
+`Finitary` witness, and `capOn` is not a global witness restricted. -/
+theorem no_finitaryOn_cap {P : Nat → Prop} (w : FinitaryOn P capLoop) (m : Nat) : ¬ P (m + 4) := by
+  have key : ∀ {x : Act Nat Empty Unit}, FinitaryOn P x → x = capLoop → ¬ P (m + 4) := by
+    intro x w
+    cases w with
+    | step h => intro h; cases h
+    | bind hx hf hQ => intro h; cases h
+    | loop hk cs reach =>
+      intro h hp
+      cases h
+      have := le_sum ((reach (m + 4) hp _ (cap_reach m ((cs (m + 4)).map (·.2)).sum)).1)
+      simp only at this
+      omega
+  exact key w rfl
+
+theorem no_finitary_cap : Finitary capLoop → False := fun w =>
+  no_finitaryOn_cap (w.on fun _ => True) 0 trivial
 
 end Composed.Examples.DecideFrom

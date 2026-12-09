@@ -277,6 +277,13 @@ def pick {xs : List α} : Finitary (Act.pick (.list xs) : Act σ ε α) := .step
 def loopEnum [Enum σ] [Enum α] [DecidableEq α] {k : α → Act σ ε (α ⊕ β)} {a : α}
     (hk : ∀ a, Finitary (k a)) : Finitary (Act.loop k a) := .loop hk .enum
 
+/-- A `cond` of finitary programs. -/
+def cond {x y : Act σ ε α} (b : Bool) (hx : Finitary x) (hy : Finitary y) :
+    Finitary (cond b x y) :=
+  match b with
+  | true => hx
+  | false => hy
+
 /-- A finitary program is listed. -/
 theorem listed : ∀ {α : Type} {x : Act σ ε α}, Finitary x → x.Listed := by
   intro α x w

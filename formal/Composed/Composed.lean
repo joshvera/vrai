@@ -40,6 +40,7 @@ import Composed.EffectHiddenFin
 import Composed.Examples.NetAttemptCycle
 import Composed.EffectAnswerLoop
 import Composed.Examples.NetAttemptLoop
+import Composed.Examples.NetAttemptFrom
 import Composed.EffectFrame
 import Composed.EffectSource
 import Composed.Examples.NetSource
@@ -909,7 +910,43 @@ in the package fails the build through its warning.
 #print axioms Composed.Examples.NetEffect.cycle_log_rejected_K1
 #print axioms Composed.Examples.NetEffect.cycle_log_accepted
 #print axioms Composed.Prog.acheckBy_exact
-#print axioms Composed.Prog.acheck_eq_by
+#print axioms Composed.Prog.acheckBy_exactOn
+#print axioms Composed.Prog.acheckBy_answersOn
+#print axioms Composed.Prog.acheckBy_attempts
+#print axioms Composed.Prog.safeF_iff_never_rejectedBy
+#print axioms Composed.Prog.acheck_answersOn
+#print axioms Composed.Prog.runL_loop_ind
+#print axioms Composed.Prog.Search.fin_exactOn
+#print axioms Composed.Prog.acheck_answers_closerFinOn
+#print axioms Composed.Prog.safeF_iff_never_rejected_finOn
+#print axioms Composed.Prog.attempts_answered_finOn
+#print axioms Composed.Examples.NetEffect.climb_round
+#print axioms Composed.Examples.NetEffect.clModel
+#print axioms Composed.Examples.NetEffect.cl_frontInv
+#print axioms Composed.Examples.NetEffect.bump_covers
+#print axioms Composed.Examples.NetEffect.bump_no_cover
+#print axioms Composed.Examples.NetEffect.cl_answers
+#print axioms Composed.Examples.NetEffect.cl_exact
+#print axioms Composed.Examples.NetEffect.cl_safeF_iff
+#print axioms Composed.Examples.NetEffect.cl_attempts
+#print axioms Composed.Examples.NetEffect.flaky_cl
+#print axioms Composed.Examples.NetEffect.climb_log_accepted
+#print axioms Composed.Examples.NetEffect.climb_log_rejected
+#print axioms Composed.Examples.NetEffect.pass_log_rejected_id
+#print axioms Composed.Examples.NetEffect.pass_climb_log_accepted
+#print axioms Composed.Examples.NetEffect.climb_log_rejected_hidden
+#print axioms Composed.Examples.NetEffect.no_finModel_climb
+#print axioms Composed.Examples.NetEffect.no_finModel_climb_all
+#print axioms Composed.Examples.DecideFrom.no_finModel_up
+#print axioms Composed.Examples.DecideFrom.upModel
+#print axioms Composed.Examples.DecideFrom.up_answers
+#print axioms Composed.Examples.DecideFrom.up_exact
+#print axioms Composed.Examples.DecideFrom.capOn
+#print axioms Composed.Examples.DecideFrom.evalFinOn_cap
+#print axioms Composed.Examples.DecideFrom.cap_exact_zero
+#print axioms Composed.Examples.DecideFrom.cap_wp
+#print axioms Composed.Examples.DecideFrom.no_finitaryOn_cap
+#print axioms Composed.Examples.DecideFrom.no_finitary_cap
 #print axioms Composed.Prog.runL_cut_some_inv
 #print axioms Composed.Prog.mem_lineEndsF
 #print axioms Composed.Prog.acheckF_exact

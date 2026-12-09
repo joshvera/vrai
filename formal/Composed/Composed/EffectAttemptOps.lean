@@ -128,13 +128,6 @@ theorem runL_counts {h : Handler E σ ε} {I : Nat → Bool → σ → Prop} {K 
     obtain ⟨f, hf, hI₁, -⟩ := ih j hp' hk' hI hK
     exact ⟨f, hf, hI₁, fun _ hn => hn.elim⟩
 
-/-- Hidden steps of the handler's state are hidden steps of the world. -/
-theorem reachK_world {ρ τ : Type} {H : τ → τ → Prop} {k : Nat} {t t' : τ}
-    (hr : ReachK H k t t') (r : ρ) : ReachK (World (ρ := ρ) H) k (r, t) (r, t') := by
-  induction hr with
-  | refl k t => exact ReachK.refl _ _
-  | @step _ _ t _ h _ ih => exact ReachK.step (t := (r, t)) ⟨rfl, h⟩ ih
-
 section Ops
 
 variable {ρ τ₁ τ₂ : Type} {keep : ε → Bool} {R : τ₁ → τ₂ → Prop} {H₂ : τ₂ → τ₂ → Prop}

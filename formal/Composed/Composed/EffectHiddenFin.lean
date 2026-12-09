@@ -25,7 +25,10 @@ ever is. This file proves when.
   none, no closer says ok (`no_closer_of_infinite`), the validator does not answer, and the
   driver theorem is a statement about `Explains` (`attempts_sim`).
 * **The validator** answers on every log of a searchable model with `Hd.closerFin n cov`, for a
-  `cov` that covers every frontier (`acheck_answers_closerFin`), so for such a model safe is
+  `cov` that covers every frontier (`acheck_answers_closerFin`), or only the frontiers of states
+  in an invariant `P` of the frontier, from a frontier in `P` (`acheck_answers_closerFinOn`,
+  `FrontInv`; `Examples/NetAttemptFrom.lean` has a hidden step whose reach is finite from the
+  states the model reaches and from no other), so for such a model safe is
   never rejected (`safeF_iff_never_rejected_fin`), and the log of every execution of a driver
   whose failed attempts are matched by hidden steps is answered and not rejected, with no bound
   on the failed attempts in a row (`attempts_answered_fin`).
@@ -149,13 +152,6 @@ theorem no_closer_of_infinite {G : σ → σ → Prop} {front : List σ}
     C.ok front = false :=
   Bool.eq_false_iff.2 fun hok => hinf ⟨C.list front, fun _ hs _ hr => C.exact' hok hs hr⟩
 
-/-- Hidden steps of the handler's state are hidden steps of the world. -/
-theorem reach_world {ρ τ : Type} {H : τ → τ → Prop} {t t' : τ} (hr : Reach H t t') (r : ρ) :
-    Reach (World (ρ := ρ) H) (r, t) (r, t') := by
-  induction hr with
-  | refl t => exact Reach.refl _
-  | @step _ u _ h _ ih => exact Reach.step (t := (r, u)) ⟨rfl, h⟩ ih
-
 /-! ## The validator -/
 
 section Validator
@@ -164,15 +160,45 @@ variable {Hd : Hidden σ} {h : Handler E σ ε} {M : Matcher E W} {N : OpName E 
   {acts : Lab → Prog E σ ε α} {view : σ → Ob}
 
 /-- **The validator answers on every log of a searchable model, with any number of hidden
-steps between entries**, when `cov` covers every frontier and no search for successors gives
-up. No bound on the hidden steps, and no fuel for them, is chosen. -/
+steps between entries, from a frontier in an invariant `P`**: `cov` covers the hidden reach of
+the frontiers of states in `P`, and no search for successors gives up. Nothing is asked of
+`cov` on a frontier the validator cannot meet. No bound on the hidden steps, and no fuel for
+them, is chosen. -/
+theorem acheck_answers_closerFinOn (hS : Searchable h acts) (hc : Hd.mem.Complete) {q : Nat}
+    {cov : List σ → List σ} {P : σ → Prop} (hI : FrontInv P (Reach Hd.rel) h M acts view)
+    (hcov : ∀ front, (∀ s ∈ front, P s) → Hd.Covers front (cov front))
+    (hg : ∀ s, Hd.gave q s = false) {n : Nat} (entries : List (ALine Lab W Ob A))
+    (front : List σ) (hf : ∀ s ∈ front, P s) :
+    ∃ res, acheck (Hd.closerFin q cov) n h M N acts view front entries = some res :=
+  acheck_answersOn hS hI
+    (fun front hf => Hidden.closerFin_ok hc (hcov front hf) fun s _ => hg s) entries front hf
+
+/-- **The validator answers on every log of a searchable model, with any number of hidden
+steps between entries**, when `cov` covers every frontier: `acheck_answers_closerFinOn` at
+`P = True`. -/
 theorem acheck_answers_closerFin (hS : Searchable h acts) (hc : Hd.mem.Complete) {q : Nat}
     {cov : List σ → List σ} (hcov : ∀ front, Hd.Covers front (cov front))
     (hg : ∀ s, Hd.gave q s = false) {n : Nat} (entries : List (ALine Lab W Ob A))
     (front : List σ) :
     ∃ res, acheck (Hd.closerFin q cov) n h M N acts view front entries = some res :=
-  acheck_answers hS (fun front => Hidden.closerFin_ok hc (hcov front) fun s _ => hg s) entries
-    front
+  acheck_answers_closerFinOn hS hc FrontInv.top (fun front _ => hcov front) hg entries front
+    fun _ _ => trivial
+
+/-- **Safe is never rejected, with hidden steps of finite reach from the frontiers in an
+invariant.** -/
+theorem safeF_iff_never_rejected_finOn {σ₁ : Type} {rc : Recover E σ₁ ε} {h₁ : Handler E σ₁ ε}
+    {acts₁ : Lab → Prog E σ₁ ε α} {view₁ : σ₁ → Ob} (hS : Searchable h acts)
+    (hc : Hd.mem.Complete) {q : Nat} {cov : List σ → List σ} {P : σ → Prop}
+    (hI : FrontInv P (Reach Hd.rel) h M acts view)
+    (hcov : ∀ front, (∀ s ∈ front, P s) → Hd.Covers front (cov front))
+    (hg : ∀ s, Hd.gave q s = false) {s₁ : σ₁} {front : List σ} (hf : ∀ s ∈ front, P s) :
+    SafeF (AttStep rc h₁ M N acts₁ view₁) (Explains (Reach Hd.rel) h M N acts view) s₁
+        (· ∈ front) ↔
+      ∀ atts o₁, Steps (AttStep rc h₁ M N acts₁ view₁) (.live s₁) atts o₁ →
+        ∀ n, ∃ res, acheck (Hd.closerFin q cov) n h M N acts view front (logOf atts) =
+          some res ∧ res.isRejected = false :=
+  safeF_iff_never_rejected (Hd.closerFin q cov) fun _ entries =>
+    acheck_answers_closerFinOn hS hc hI hcov hg entries front hf
 
 /-- **Safe is never rejected, with hidden steps of finite reach.** -/
 theorem safeF_iff_never_rejected_fin {σ₁ : Type} {rc : Recover E σ₁ ε} {h₁ : Handler E σ₁ ε}
@@ -185,14 +211,35 @@ theorem safeF_iff_never_rejected_fin {σ₁ : Type} {rc : Recover E σ₁ ε} {h
       ∀ atts o₁, Steps (AttStep rc h₁ M N acts₁ view₁) (.live s₁) atts o₁ →
         ∀ n, ∃ res, acheck (Hd.closerFin q cov) n h M N acts view front (logOf atts) =
           some res ∧ res.isRejected = false :=
-  safeF_iff_never_rejected (Hd.closerFin q cov) fun _ entries =>
-    acheck_answers_closerFin hS hc hcov hg entries front
+  safeF_iff_never_rejected_finOn hS hc FrontInv.top (fun front _ => hcov front) hg
+    fun _ _ => trivial
 
 /-- **The driver theorem over attempts, about the validator, with no bound on the failed
-attempts.** Every failed attempt the harness goes on after is matched by hidden steps of the
-model (`hF`), the model is searchable, and the hidden reach of every frontier is covered. Then
-the validator with `Hd.closerFin q cov` answers on the log of every execution, with any fuel,
-and its answer holds an end related to the driver's. -/
+attempts, from a start in an invariant `P`.** Every failed attempt the harness goes on after
+is matched by hidden steps of the model (`hF`), the model is searchable, and the hidden reach
+of every frontier of states in `P` is covered. Then the validator with `Hd.closerFin q cov`
+answers on the log of every execution, with any fuel, and its answer holds an end related to
+the driver's. -/
+theorem attempts_answered_finOn {σ₁ : Type} {R : σ₁ → σ → Prop} {h₁ : Handler E σ₁ ε}
+    (hh : HSim R h₁ h) (M : Matcher E W) {acts₁ : Lab → Prog E σ₁ ε α}
+    (ha : ∀ l, PSim R (acts₁ l) (acts l)) {view₁ : σ₁ → Ob}
+    (hv : ∀ s₁ s₂, R s₁ s₂ → view₁ s₁ = view s₂) {rc : Recover E σ₁ ε} (N : OpName E A)
+    (hF : GapSim R (Skip rc h₁ acts₁) (Reach Hd.rel)) (hS : Searchable h acts)
+    (hc : Hd.mem.Complete) {q : Nat} {cov : List σ → List σ} {P : σ → Prop}
+    (hI : FrontInv P (Reach Hd.rel) h M acts view)
+    (hcov : ∀ front, (∀ s ∈ front, P s) → Hd.Covers front (cov front))
+    (hg : ∀ s, Hd.gave q s = false) {s₁ : σ₁} {s₂ : σ} (hR : R s₁ s₂) (hp : P s₂)
+    {atts : List (Attempt Lab W Ob A)} {o₁ : AState σ₁}
+    (hs : Steps (AttStep rc h₁ M N acts₁ view₁) (.live s₁) atts o₁) (n : Nat) :
+    ∃ res, acheck (Hd.closerFin q cov) n h M N acts view [s₂] (logOf atts) = some res ∧
+      ∃ o₂, res.Has o₂ ∧ aGap R o₁ o₂ := by
+  obtain ⟨res, hres⟩ := acheck_answers_closerFinOn (M := M) (N := N) (view := view) (n := n) hS
+    hc hI hcov hg (logOf atts) [s₂] fun _ hm => List.mem_singleton.1 hm ▸ hp
+  exact ⟨res, hres, acheck_attempts hh M ha hv N (pre_reach Hd.rel) hF _ hR hs hres⟩
+
+/-- **The driver theorem over attempts, about the validator, with no bound on the failed
+attempts**, when the hidden reach of every frontier is covered: `attempts_answered_finOn` at
+`P = True`. -/
 theorem attempts_answered_fin {σ₁ : Type} {R : σ₁ → σ → Prop} {h₁ : Handler E σ₁ ε}
     (hh : HSim R h₁ h) (M : Matcher E W) {acts₁ : Lab → Prog E σ₁ ε α}
     (ha : ∀ l, PSim R (acts₁ l) (acts l)) {view₁ : σ₁ → Ob}
@@ -203,10 +250,9 @@ theorem attempts_answered_fin {σ₁ : Type} {R : σ₁ → σ → Prop} {h₁ :
     {s₂ : σ} (hR : R s₁ s₂) {atts : List (Attempt Lab W Ob A)} {o₁ : AState σ₁}
     (hs : Steps (AttStep rc h₁ M N acts₁ view₁) (.live s₁) atts o₁) (n : Nat) :
     ∃ res, acheck (Hd.closerFin q cov) n h M N acts view [s₂] (logOf atts) = some res ∧
-      ∃ o₂, res.Has o₂ ∧ aGap R o₁ o₂ := by
-  obtain ⟨res, hres⟩ := acheck_answers_closerFin (M := M) (N := N) (view := view) (n := n) hS hc
-    hcov hg (logOf atts) [s₂]
-  exact ⟨res, hres, acheck_attempts hh M ha hv N (pre_reach Hd.rel) hF _ hR hs hres⟩
+      ∃ o₂, res.Has o₂ ∧ aGap R o₁ o₂ :=
+  attempts_answered_finOn hh M ha hv N hF hS hc FrontInv.top (fun front _ => hcov front) hg hR
+    trivial hs n
 
 end Validator
 

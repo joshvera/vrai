@@ -113,6 +113,20 @@ theorem reach_iff_reachK {S : Type} {r : S → S → Prop} {s t : S} :
   · rintro ⟨k, hk⟩
     exact hk.reach
 
+/-- At most `k` hidden steps of the handler's state are as many hidden steps of the world. -/
+theorem reachK_world {ρ τ : Type} {H : τ → τ → Prop} {k : Nat} {t t' : τ}
+    (hr : ReachK H k t t') (r : ρ) : ReachK (World (ρ := ρ) H) k (r, t) (r, t') := by
+  induction hr with
+  | refl k t => exact ReachK.refl _ _
+  | @step _ _ t _ h _ ih => exact ReachK.step (t := (r, t)) ⟨rfl, h⟩ ih
+
+/-- Hidden steps of the handler's state are hidden steps of the world: `reachK_world` at some
+bound. -/
+theorem reach_world {ρ τ : Type} {H : τ → τ → Prop} {t t' : τ} (hr : Reach H t t') (r : ρ) :
+    Reach (World (ρ := ρ) H) (r, t) (r, t') :=
+  let ⟨_, hk⟩ := reach_iff_reachK.1 hr
+  (reachK_world hk r).reach
+
 /-- A behaviour of lines of `r`, with a gap (`G`) before each line and after the last. -/
 inductive HSteps.{v} {S : Type} {L : Type v} (G : S → S → Prop) (r : S → L → S → Prop) :
     S → List L → S → Prop

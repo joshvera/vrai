@@ -138,10 +138,10 @@ theorem drain_round {t t' : St} {n n' : List Nat} {tr : List (Event Net)}
   · cases he
 
 /-- **`drain` reaches finitely many configurations of the model.** -/
-def drainInv : LoopInv (Handler.at net bag) wdrainBody () where
+def drainInv : LoopInv (Handler.at net bag) (fun _ => True) wdrainBody () where
   cs := drainCs
-  start := fun _ => mem_drainCs.2 ⟨Or.inl rfl, Nat.le_refl _, fun _ h => h⟩
-  closed := fun w c a' s' tr hc hr => by
+  start := fun _ _ => mem_drainCs.2 ⟨Or.inl rfl, Nat.le_refl _, fun _ h => h⟩
+  closed := fun w c a' s' tr _ hc hr => by
     obtain ⟨ht, hlen, hsub⟩ := mem_drainCs.1 hc
     obtain ⟨⟨⟩, t, n⟩ := c
     obtain ⟨t', n'⟩ := s'
@@ -155,10 +155,10 @@ abbrev wspinBody (_ : Unit) : Prog Net World Unit (Unit ⊕ Unit) :=
   .act (Act.zoom (Lens.fst St (List Nat)) (Act.pick (.list [Sum.inl (), Sum.inr ()])))
 
 /-- `spin` reaches the configuration it starts in. -/
-def spinInv : LoopInv (Handler.at net bag) wspinBody () where
+def spinInv : LoopInv (Handler.at net bag) (fun _ => True) wspinBody () where
   cs w := [((), w)]
-  start := fun _ => List.mem_singleton_self _
-  closed := fun w c a' s' tr hc hr => by
+  start := fun _ _ => List.mem_singleton_self _
+  closed := fun w c a' s' tr _ hc hr => by
     cases List.mem_singleton.1 hc
     obtain ⟨-, hrun⟩ := runL_act_iff.1 hr
     obtain ⟨o', ho', he⟩ := (Act.run_zoom _ _ _ _).1 hrun
@@ -177,14 +177,14 @@ theorem wdrainBody_noLoop (u : Unit) : NoLoop (wdrainBody u) :=
     cases b <;> simp [deliver, Prog.NoLoop, Act.NoLoop, Act.set, Act.pure, Act.det]⟩
 
 /-- A witness on each action of the model. -/
-def wdl_rfin : ∀ l, RFin (Handler.at net bag) (wdl l)
+def wdl_rfin : ∀ l, RFin (Handler.at net bag) (fun _ => True) (wdl l)
   | .drain => .loop (k := wdrainBody) wdrainBody_listed wdrainBody_noLoop drainInv
   | .spin => .loop (k := wspinBody)
       (fun _ => Act.listed_zoom _ _ Act.listed_pick) (fun _ => Act.noLoop_zoom _ _ trivial) spinInv
   | .base l => .plain (wacts_listed l) (bag_searchable.actsNoLoop l)
 
 /-- **The bag model with `drain` and `spin` is one the validator searches with no fuel.** -/
-def dlModel : FinModel (Handler.at net bag) wireM netN wdl :=
+def dlModel : FinModel (Handler.at net bag) wireM netN wdl fun _ => True :=
   FinModel.ofRFin bag_listed (fun β c => Act.noLoop_zoom _ _ (bag_noLoop β c)) wireM netN wdl_rfin
 
 /-! ## The validator answers -/
@@ -192,7 +192,7 @@ def dlModel : FinModel (Handler.at net bag) wireM netN wdl :=
 /-- **The validator with no fuel answers on every log of the model**, from every frontier. -/
 theorem dl_answers (entries : List (ALine DLab Wire St NetOp)) (front : List World) :
     ∃ res, acheckF Closer.id dlModel view front entries = some res :=
-  acheckF_answers (fun _ => rfl) entries front
+  acheckF_answers FrontInv.top (fun _ _ => rfl) entries front fun _ _ => trivial
 
 /-- One attempt of a network driver with state `τ` at an action of the model. -/
 abbrev dlAttempt {τ : Type} (rc : Recover Net (St × τ) Unit) (h : Handler Net τ Unit) :
@@ -209,7 +209,7 @@ theorem dl_safeF_iff {τ : Type} (rc : Recover Net (St × τ) Unit) (h : Handler
       ∀ atts o₁, Steps (dlAttempt rc h) (.live w) atts o₁ →
         ∃ res, acheckF Closer.id dlModel view front (logOf atts) = some res ∧
           res.isRejected = false :=
-  safeF_iff_never_rejectedF fun _ => rfl
+  safeF_iff_never_rejectedF FrontInv.top (fun _ _ => rfl) fun _ _ => trivial
 
 /-- **No log of a network driver that simulates the bag, failed outcomes included, is
 rejected**, and every log is answered: the driver theorem over attempts for the model with
@@ -221,7 +221,7 @@ theorem dl_attempts {τ : Type} {R : τ → List Nat → Prop} {h : Handler Net 
     ∃ res, acheckF Closer.id dlModel view [v] (logOf atts) = some res ∧
       ∃ o₂, res.Has o₂ ∧ aGap (Prog.World R) o₁ o₂ :=
   acheckF_attempts (hsim_world hh) (fun l => psim_world R (dlacts l)) (fun _ _ hR => hR.1)
-    Pre.eq (skip_world_eq hf dlacts) (fun _ => rfl) hR hs
+    Pre.eq (skip_world_eq hf dlacts) FrontInv.top (fun _ _ => rfl) hR trivial hs
 
 /-- The flaky FIFO, for one: every log of it with `drain` and `spin` lines is answered and not
 rejected. -/
@@ -257,7 +257,7 @@ theorem drain_fuel0_none :
 /-- `spin` can run forever. -/
 theorem spin_diverges :
     (replay (Handler.at net bag) wireM (wdl .spin)).Diverges (((⟨none⟩, []) : World), []) :=
-  (Act.diverges_iff_evalF (dlModel.line .spin)).2 (by decide +kernel)
+  (Act.diverges_iff_evalFOn (dlModel.line .spin) trivial).2 (by decide +kernel)
 
 /-- **The validator with fuel never answers on a `spin` line**: the search gives up at every
 fuel, because `spin` can run forever. Every statement of the form "when `acheck` answers" is
@@ -269,7 +269,7 @@ theorem spin_never_answered (n : Nat) :
   have hg : gaveUp n (Handler.at net bag) wireM (wdl .spin) (⟨none⟩, []) [] = true :=
     List.any_eq_true.2
       ⟨none, (Act.diverges_iff_eval (listed_replay wireM bag_listed hl)).1 spin_diverges n, rfl⟩
-  simp [acheck, exhaustive, Closer.id, hg]
+  simp [acheck, acheckBy, Search.fuel, exhaustive, Closer.id, hg]
 
 /-- **The validator with no fuel answers on it, and accepts**: the line has a run, the one
 that goes round no more. -/
