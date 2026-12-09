@@ -76,7 +76,8 @@ canonical values for programs without `choose` ties.
 
 The evaluator theorem is built (`formal/SpockIR/SpockIR/`), the relativized `LiveSym` is not:
 
-- `SymEval.lean`: `evalS`, the evaluator as the engine runs it under a symmetry. Loops run to
+- `SymEval.lean`: `evalS`, a restriction of the evaluator the engine runs under a symmetry:
+  it refuses (`unsupported`, inconclusive) where the engine may answer. Loops run to
   their end, `choose` refuses several matches over a domain whose order depends on atom
   names, and every read of the order checks that its operands have one type (`Val.compat`).
   `Val.cmp` ignores type ids, so on ill-typed operands `==` is not equivariant (the `example`
@@ -85,6 +86,9 @@ The evaluator theorem is built (`formal/SpockIR/SpockIR/`), the relativized `Liv
   `successorsS_ok`, `initStatesS_ok`, `predicateS_ok`).
 - `Rename.lean`: a structural `Val.rename` over `Renaming` (index functions with inverses),
   with `rename_inv` on well-formed values (`Val.WF`: canonical and homogeneous).
+- `SymDiag.lean`: a loop under a symmetry fails with one error whatever its element's
+  (`symErr`); `Ctx.whySuccessorsS`, `whyPredicateS`, `whyInitStatesS` report the first inner
+  error and the path to it. Diagnostics only, no theorem reads them.
 - `Equivariant.lean`: for `Renaming.Ok g c` (`g` moves atoms of the `symmetry` types only,
   within each atoms type, and fixes the constants),
   `evalS n c fuel (env.map (rename g)) e = (evalS n c fuel env e).map (rename g)`
@@ -92,7 +96,23 @@ The evaluator theorem is built (`formal/SpockIR/SpockIR/`), the relativized `Liv
   `successors (g • s)` is a permutation of `g • l` (`successors_rename`), and
   `t ∈ successors (g • s) → g⁻¹ • t ∈ successors s` (`successors_rename_inv`, the relativized
   `succ_mem`). Predicates and initial states likewise.
-- `SymExample.lean`: a three-process model on which `evalS` answers, by kernel evaluation.
+- `Group.lean`: the group laws on well-formed values, `rename_id` and `rename_comp`
+  (`(v.rename h).rename g = v.rename (g.comp h)`); `Renaming.Ok` is closed under `id`, `comp`
+  and `inv`. `Renaming.ofTable` is the renaming of a table in the certificate's format (per
+  type, the images of its atoms) and `Ctx.renamingOk c tbl` a check with
+  `Renaming.Ok.of_table`: the constants may hold permuted atoms (quorums) if the renaming
+  fixes them. `Ctx.Reps.reach`: if the initial states and the `successorsS` of every
+  representative are renamings of representatives, every state the plain evaluator reaches is
+  a renaming of a representative; `Ctx.Reps.invariant` carries a predicate over.
+- `SymExample.lean`: a three-process model on which `evalS` answers, by kernel evaluation,
+  and one with a quorum constant whose generators pass `Ctx.renamingOk` by `decide`.
+
+On 300 states by BFS of each of `voting`, `paxos`, `simplified_paxos`, `fast_paxos`,
+`multi_paxos`, `german_control`, `german_data`, `german_cmp_with_mutex`, `braf`,
+`flash_with_mutex`, `key_value_store` and `checkpoint_coordination`, `successorsS` and
+`predicateS` answer on every state with the plain evaluator's answer, and the transposition
+and the rotation of each permuted type pass `Ctx.renamingOk`. Type domains over a type whose
+values hold permuted atoms (a variant with a process field) are still refused.
 
 Checking equivariance at generators only is not enough pointwise:
 `succ (g h • s)` relates to `succ s` only through `succ (h • s)`, a non-representative; the

@@ -15,5 +15,6 @@ import SpockIR.RenameOps
 import SpockIR.OpsEquiv
 import SpockIR.LoopEquiv
 import SpockIR.Equivariant
+import SpockIR.Group
 import SpockIR.SymExample
 import SpockIR.SymDiag

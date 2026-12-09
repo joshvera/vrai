@@ -111,20 +111,6 @@ def Ctx.actionOk (c : Ctx) (a : ActionId) : Bool :=
 
 /-! ### Operators on values -/
 
-def fieldVals (v : Val) (i : Nat) : M Val :=
-  match v with
-  | .struct _ fs => match fs[i]? with
-    | some v => pure v
-    | none => unsup s!"no field {i}"
-  | _ => unsup "a field of a value that isn't a struct"
-
-def componentVals (v : Val) (i : Nat) : M Val :=
-  match v with
-  | .tuple fs => match fs[i]? with
-    | some v => pure v
-    | none => unsup s!"no component {i}"
-  | _ => unsup "a component of a value that isn't a tuple"
-
 def indexVals (bv kv : Val) : M Val :=
   match bv with
   | .map es => match Val.lookup kv es with
@@ -276,6 +262,14 @@ def collectS (os : Outs) : M (List Val) :=
   match okOuts os with
   | some ss => pure ss
   | none => throw symErr
+
+/-- The meaning a step program is built with, from an evaluator under a symmetry: a domain's
+values, and a callee's successors in full. -/
+def Sem.ofS (eval : Env → Expr → M Val) (evals : Env → List Expr → M (List Val))
+    (domain : Env → Domain → M Dom) (outsOf : ActionId → List Val → Outs) : Sem :=
+  { eval := eval, evals := evals,
+    domain := fun env d => do return (← domain env d).xs,
+    call := fun a vals => collectS (outsOf a vals) }
 
 /-! ### The evaluator -/
 
@@ -438,18 +432,15 @@ def outsS : Nat → Ctx → Nat → ActionId → List Val → Outs
   | 0, _, _, _, _ => [some (.err budgetErr default)]
   | n + 1, c, fuel, a, args =>
     if c.actionOk a then
-      outs (actionD { eval := evalS n c fuel, evals := evalsS n c fuel,
-                      domain := fun env d => do return (← domainS n c fuel env d).xs,
-                      call := fun a vals => collectS (outsS n c fuel a vals) } c a args)
+      outs (actionD (Sem.ofS (evalS n c fuel) (evalsS n c fuel) (domainS n c fuel)
+        (outsS n c fuel)) c a args)
     else [some (.err (.unsupported "an atom pattern under a symmetry") default)]
 
 end
 
 /-- The meaning of expressions that step programs are built with, under a symmetry. -/
 def semS (n : Nat) (c : Ctx) (fuel : Nat) : Sem :=
-  { eval := evalS n c fuel, evals := evalsS n c fuel,
-    domain := fun env d => do return (← domainS n c fuel env d).xs,
-    call := fun a vals => collectS (outsS n c fuel a vals) }
+  Sem.ofS (evalS n c fuel) (evalsS n c fuel) (domainS n c fuel) (outsS n c fuel)
 
 theorem outsS_succ (n : Nat) (c : Ctx) (fuel : Nat) (a : ActionId) (args : List Val) :
     outsS (n + 1) c fuel a args =

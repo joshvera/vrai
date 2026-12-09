@@ -1,4 +1,4 @@
-import SpockIR.Equivariant
+import SpockIR.Group
 
 /-!
 # A model with a symmetry, through the evaluator under a symmetry
@@ -7,7 +7,9 @@ A check that the theorems of `SpockIR.Equivariant` are not vacuous: on a model o
 interchangeable processes the evaluator under a symmetry answers (`ex_succ`, by kernel
 evaluation), the renaming that exchanges two processes satisfies `Renaming.Ok` (`ex_ok`), and
 so the plain evaluator's successors of the renamed state are the renamed successors
-(`ex_renamed`).
+(`ex_renamed`). With a constant that holds permuted atoms, the quorums of two processes,
+`Renaming.Ok` is a check on the renaming's table (`exQ_ok`), for the generators of the group
+and so for their compositions (`exQ_ok_comp`).
 -/
 
 namespace SpockIR
@@ -68,5 +70,25 @@ theorem ex_renamed : ∃ l l', exCtx.successorsS (.set [.atom 0 1]) = .ok l ∧
   | ok l =>
     obtain ⟨l', h1, h2⟩ := successors_rename_mem ex_ok ex_wf h
     exact ⟨l, l', rfl, h1, h2⟩
+
+/-- The model with a constant that holds permuted atoms: the quorums, every two processes. -/
+def exCtxQ : Ctx := ⟨exProg, #[.set [.set [.atom 0 0, .atom 0 1], .set [.atom 0 0, .atom 0 2],
+  .set [.atom 0 1, .atom 0 2]]]⟩
+
+/-- The constants do not pass `Ctx.constsOk`, which refuses permuted atoms in them. -/
+example : exCtxQ.constsOk = false := by decide +kernel
+
+/-- The transposition and the rotation of the three processes: generators of the group. -/
+def exSwap : List (TypeId × List Nat) := [(0, [1, 0, 2])]
+def exRot : List (TypeId × List Nat) := [(0, [1, 2, 0])]
+
+theorem exQ_ok : (Renaming.ofTable exSwap).Ok exCtxQ ∧ (Renaming.ofTable exRot).Ok exCtxQ :=
+  ⟨.of_table (by decide), .of_table (by decide)⟩
+
+theorem exQ_ok_comp : ((Renaming.ofTable exSwap).comp (Renaming.ofTable exRot).inv).Ok exCtxQ :=
+  exQ_ok.1.comp exQ_ok.2.inv
+
+/-- A table that is not a symmetry of the constants is refused: here another type's. -/
+example : exCtxQ.renamingOk [(1, [1, 0])] = false := by decide
 
 end SpockIR

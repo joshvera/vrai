@@ -8,7 +8,9 @@ symmetry (`SpockIR.SymEval`) commutes with `Val.rename g`, errors included.
 
 * `Renaming.Ok g c`: `g` moves atoms of the model's `symmetry` types only, maps the atoms of
   each atoms type onto themselves, and fixes the constants. `Renaming.Ok.of_check` reduces the
-  last to a check (`Ctx.constsOk`: the constants are well-formed and hold no permuted atom).
+  last to a check for constants without permuted atoms (`Ctx.constsOk`);
+  `Renaming.Ok.of_table` (`SpockIR.Group`) is the check for a renaming given by a table, with
+  constants that may hold permuted atoms.
 * `evalS_rename`: in an environment of well-formed values,
   `evalS n c fuel (env.map (rename g)) e = (evalS n c fuel env e).map (rename g)`.
   `evalS_wf`: the value is well-formed.
@@ -34,9 +36,11 @@ states for equality.
 
 * `LiveSym` (`Cert/Sym.lean`) quantifies over all states and asks for group actions. Here the
   hypotheses are relative to well-formed states and to states on which `successorsS` answers.
-  A relativized `LiveSym`, and its instance from this file, are not written.
-* The group laws of `Val.rename` on well-formed values: `rename_inv` is proved; the identity
-  and composition laws are not.
+  A relativized `LiveSym`, and its instance from this file, are not written;
+  `Ctx.Reps.reach` (`SpockIR.Group`) is the safety half: reachable states are renamings of
+  representatives.
+* A type domain whose values hold atoms of a permuted type (a variant with a process field)
+  is refused: its order depends on the names, and that it is a permutation is not proved.
 * `Cert/SpockSym.lean` renames with its own `partial def Val.rename` over generator lists; it
   is not connected to `Val.rename` here.
 * Well-typed programs pass the dynamic checks: not proved (the checks stand in for a typing
