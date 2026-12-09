@@ -26,20 +26,22 @@ structure Rep (M : Model) (X : Type) where
   local_ : ∀ s x, R s x → T x → checks x → M.Local s
   step : ∀ s x s', R s x → T x → checks x → M.Next s s' → ∃ x', R s' x' ∧ T x'
 
+/-- Every reachable state is represented in the checked set. -/
+theorem rep_reach {M : Model} {X : Type} (r : Rep M X) (hc : ∀ x, r.T x → r.checks x) :
+    ∀ s, Reachable M.Init M.Next s → ∃ x, r.R s x ∧ r.T x := by
+  intro s hs
+  induction hs with
+  | init h => exact r.init _ h
+  | step _ hstep ih =>
+    obtain ⟨x, hx, hT⟩ := ih
+    rcases hstep with h | rfl
+    · exact r.step _ _ _ hx hT (hc x hT) h
+    · exact ⟨x, hx, hT⟩
+
 theorem rep_sound {M : Model} {X : Type} (r : Rep M X) (hc : ∀ x, r.T x → r.checks x) :
     Safe M := by
-  refine ⟨r.global, ?_⟩
-  have key : ∀ s, Reachable M.Init M.Next s → ∃ x, r.R s x ∧ r.T x := by
-    intro s hs
-    induction hs with
-    | init h => exact r.init _ h
-    | step _ hstep ih =>
-      obtain ⟨x, hx, hT⟩ := ih
-      rcases hstep with h | rfl
-      · exact r.step _ _ _ hx hT (hc x hT) h
-      · exact ⟨x, hx, hT⟩
-  intro s hs
-  obtain ⟨x, hx, hT⟩ := key s hs
+  refine ⟨r.global, fun s hs => ?_⟩
+  obtain ⟨x, hx, hT⟩ := rep_reach r hc s hs
   exact r.local_ s x hx hT (hc x hT)
 
 end Pipeline

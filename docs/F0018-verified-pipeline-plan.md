@@ -110,6 +110,14 @@ def Stab (M : Model) (P : Expr) : Prop :=
 
 The core is `stab_rep`. Completeness is claimed only after it is proved; until then the check is called sound and its rejections mean nothing.
 
+**M2 status.** Implemented in `formal/Pipeline/Pipeline/Live.lean`, standard axioms:
+- `stab_rep`, `leadsTo_rep`, `Stab` and `LeadsTo` as stated above.
+- `stab_sound : checkStab M P t rk = true → Safe M ∧ Stab M P` and `leadsTo_sound : checkLeads M P Q t u rk = true → Safe M ∧ LeadsTo M P Q`, for any tree `t`, region `u` and rank `rk : Val → Nat`. Both are instances with `R` equality. `leadsTo_sound` instantiates `leadsTo_rep` with `P` strengthened by reachability.
+- `verifyStabK`/`verifyStabN` and `verifyLeadsK`/`verifyLeadsN` with `*_sound`: the search, the region and the rank are in the term. The rank is the longest weighted path, computed by iteration to a fixed point (the fallback in the M2 row), not an SCC condensation. It reduces in the kernel.
+- Verdicts: token ring 3×3 `◇□unique_token` and one leads-to in the kernel; 5×5 and 6×6 (spock's `six`) `◇□unique_token` by `native_decide`. Rejected: a `create_token` mutant, a false `◇□`, a false `~>`.
+
+Still proposed: completeness of either check; the `Stab` and leads-to instances through the IR (M3) and under symmetry (M4); fairness other than `WF(next)`; fair-lasso violations (M6).
+
 ## Symmetry (M4, and M3's exhaustive mode)
 
 `plan-rev3-evidence.lean` compiles a counterexample to plain equivariance. Quantifiers, `choose` and `min`/`max` stop at the first decisive element in atom-index order, so a renaming turns an `ok` into an error. The fix is Spock's own rule (`SpockIR/Eval.lean:13-17`: under symmetry the engine evaluates exhaustively). It is one mode parameter `x : Mode` (`short | exhaustive`), on both evaluators:
@@ -227,7 +235,7 @@ Measured change cost: `mapOf` took 96 added lines and 0 edits in 4 minutes. It l
 |---|---|---|---|---|
 | M0 | checker, soundness, two models, kernel theorems | done | — | — |
 | M1 | `Rep`/`rep_sound`; `Safe` with deadlock and assumptions; `verify` with in-term search; replay verdicts with `findViolation`; exact count; retire the emitted trees; axiom allow-list; `mapOf` committed | 2–4 | `three_ballots` by `native_decide`; `increment_racy` (hand term) gives `replay_refutes`; empty init and a duplicated state are rejected | `native_decide` on `three_ballots` over 30 min after `precompileModules`: profile `eval` (not a fallback to the IR, whose speed is unmeasured) |
-| M2 | `checkStab`, `checkLeads`, their soundness; token ring `Stab` | 2–3 | token ring 3×3 `Stab` in the kernel; a `create_token` mutant that never stabilizes is rejected | the SCC rank does not reduce in the kernel: compute it in the term, check only |
+| M2 | `checkStab`, `checkLeads`, their soundness; token ring `Stab` | done (status under "Verdicts and their statements") | token ring 3×3 `Stab` in the kernel; a `create_token` mutant that never stabilizes is rejected | the SCC rank does not reduce in the kernel: compute it in the term, check only |
 | M3 | lowering proved once; `verifyIR` instance; pointwise diff of both hand terms against Spock's IR at exit | 8–14 | `sim_e` for every lowered constructor; `verifyIR` agrees with `verify` on all models; a lowering of `mem` to `memOf` breaks a proof; a model whose Typed TLA run errs is rejected by `verifyIR` | quantifier and comprehension lemmas open after 7 days: ship the proved subset, keep Typed TLA as the verdict route; M4 is unaffected |
 | M4 | `evalM` mode, `evalX_equi`, `symOK`, atom blocks, `Model.consts`, `Perm B` as words, sorted-list extensionality, `verifySym` instance; IR exhaustive mode and `verifyIRSym` (after M3) | 4–7, +2–4 for the IR part | a symmetric Paxos model on representatives; the review's two-atom counterexample is rejected; a non-block hint is rejected | `evalX_equi` over 7 days: restrict `symOK` to the corpus's symmetric models' constructs |
 | M5 | resolved-AST exporter, decoder, `elab`, census, pointwise diff on the corpus | 7–12 | token ring and Paxos `elab` pass the diff; the 9 surviving invariant mutants are killed | over 12 days for these two models |

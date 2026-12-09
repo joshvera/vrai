@@ -11,7 +11,8 @@ import Pipeline.Model
 Invariants: `type_ok` (the declared types: the map's domain is the nodes and every counter
 is in range) and `some_token`, Dijkstra's lemma that some node always holds the token (node 0
 when `c[0] = c[n-1]`, node `i ≥ 1` when `c[i] ≠ c[i-1]`). spock's model checks only the
-liveness property `◇□unique_token`; `some_token` is the safety half it rests on.
+liveness property `◇□unique_token` under `WF(next)` (`Proofs.tokenRingStab33`); `some_token` is the
+safety half it rests on.
 -/
 
 namespace Pipeline.TokenRing
@@ -35,9 +36,14 @@ def initFrom (n m : Nat) : Nat → Expr → Action
 
 def init (n m : Nat) : Action := initFrom n m n .mapEmpty
 
-def createToken (n m : Nat) : Action :=
-  .req (.eq (c (int 0)) (c (int (n - 1))))
-    (.ret (.mapUpdate self (int 0) (.mod (.add (c (int (n - 1))) (int 1)) (int m))))
+/-- Node 0 takes its predecessor's counter plus one. -/
+def bump (n m : Nat) : Action :=
+  .ret (.mapUpdate self (int 0) (.mod (.add (c (int (n - 1))) (int 1)) (int m)))
+
+/-- Node 0 holds the token. -/
+def atZero (n : Nat) : Expr := .eq (c (int 0)) (c (int (n - 1)))
+
+def createToken (n m : Nat) : Action := .req (atZero n) (bump n m)
 
 def passToken (n : Nat) : Action :=
   .oneOf "i" (range 1 n)
@@ -51,7 +57,7 @@ def typeOk (n m : Nat) : Expr :=
     (.forallIn "j" (range 0 n) (.mem (c (.var "j")) (range 0 m)))
 
 def someToken (n : Nat) : Expr :=
-  .or (.eq (c (int 0)) (c (int (n - 1))))
+  .or (atZero n)
     (.existsIn "i" (range 1 n) (neq (c (.var "i")) (c (.sub (.var "i") (int 1)))))
 
 /-- `unique_token`: the counters before some `i` equal `c[0]`, those from `i` on are one less. -/
