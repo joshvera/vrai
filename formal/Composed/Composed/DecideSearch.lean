@@ -183,7 +183,7 @@ theorem Inv.done {c0 : α × σ} {G : List (Row σ ε α β)} {work : List (α �
     fun e he c' hc' => Or.inl ((h.closed e he c' hc').elim id (hw c')), h.nodup,
     Or.inl (h.start.elim id (hw c0))⟩
 
-theorem Inv.step (hb : ∀ a s, Exact (k a) s (body a s)) {c0 c : α × σ}
+theorem Inv.step {c0 c : α × σ} (hb : ∀ c, Reach k c0 c → Exact (k c.1) c.2 (body c.1 c.2))
     {G : List (Row σ ε α β)} {work rest : List (α × σ)} (h : Inv k body c0 G work)
     (hf : unseen G work = c :: rest) :
     Inv k body c0 ((c, body c.1 c.2) :: G) (succs (body c.1 c.2) ++ rest) := by
@@ -209,7 +209,7 @@ theorem Inv.step (hb : ∀ a s, Exact (k a) s (body a s)) {c0 c : α × σ}
     · exact h.reach x e
   · intro x hx
     rcases List.mem_append.1 hx with e | e
-    · exact (h.todo c hc.1).tail ((mem_succs_body hb).1 e)
+    · exact (h.todo c hc.1).tail ((mem_succs_body (hb c (h.todo c hc.1))).1 e)
     · exact h.todo x (hrest x e)
   · intro e he c' hc'
     rcases List.mem_cons.1 he with e' | e'
@@ -220,7 +220,7 @@ theorem Inv.step (hb : ∀ a s, Exact (k a) s (body a s)) {c0 c : α × σ}
   · exact h.start.elim (hG c0) (hw c0)
 
 /-- What `explore` returns satisfies the invariant with nothing left to visit. -/
-theorem explore_inv (hb : ∀ a s, Exact (k a) s (body a s)) {c0 : α × σ} :
+theorem explore_inv {c0 : α × σ} (hb : ∀ c, Reach k c0 c → Exact (k c.1) c.2 (body c.1 c.2)) :
     ∀ (n : Nat) (G : List (Row σ ε α β)) (work : List (α × σ)), Inv k body c0 G work →
       ∀ G', explore body n G work = some G' → Inv k body c0 G' [] := by
   intro n
@@ -248,7 +248,7 @@ theorem explore_inv (hb : ∀ a s, Exact (k a) s (body a s)) {c0 : α × σ} :
 
 /-- **The fuel suffices** when it bounds a list of the reachable configurations: each step
 adds a new reachable configuration. -/
-theorem explore_ne_none (hb : ∀ a s, Exact (k a) s (body a s)) {c0 : α × σ}
+theorem explore_ne_none {c0 : α × σ} (hb : ∀ c, Reach k c0 c → Exact (k c.1) c.2 (body c.1 c.2))
     (cs : List (α × σ)) (hcs : ∀ c, Reach k c0 c → c ∈ cs) :
     ∀ (n : Nat) (G : List (Row σ ε α β)) (work : List (α × σ)), Inv k body c0 G work →
       cs.length ≤ G.length + n → explore body n G work ≠ none := by
@@ -374,7 +374,7 @@ theorem sat_fix (G : List (Row σ ε α β)) : ∀ (n : Nat) (g : List (α × σ
 
 /-- Reading the halting check off a finished exploration `G`. The peeling may pass over the
 rows in any order and any number of times: `R` is a list with the rows of `G`. -/
-theorem halts_iff_sat (hb : ∀ a s, Exact (k a) s (body a s)) {c0 : α × σ}
+theorem halts_iff_sat {c0 : α × σ} (hb : ∀ c, Reach k c0 c → Exact (k c.1) c.2 (body c.1 c.2))
     {G R : List (Row σ ε α β)} (h : Inv k body c0 G []) (hR : ∀ e, e ∈ R ↔ e ∈ G) :
     (G.all (fun e => e.2.all Option.isSome) && decide (c0 ∈ sat R G.length [])) = true ↔
       (Act.loop k c0.1).Halts c0.2 := by
@@ -389,19 +389,20 @@ theorem halts_iff_sat (hb : ∀ a s, Exact (k a) s (body a s)) {c0 : α × σ}
       (fun _ hc => nomatch hc) c0 hin
     intro g e he hg _ hs c hc
     have he := (hR e).1 he
+    have hbe := hb e.1 (h.reach e.1 (List.mem_map.2 ⟨e, he, rfl⟩))
     rcases List.mem_cons.1 hc with e' | e'
     · subst e'
       have hrow := h.row e he
-      refine halts_of_next ((hb e.1.1 e.1.2).halts.1 ?_) fun c' hn => hg c' (hs c' ?_)
+      refine halts_of_next (hbe.halts.1 ?_) fun c' hn => hg c' (hs c' ?_)
       · rw [← hrow]
         exact all_isSome_iff.1 (hall e he)
       · rw [hrow]
-        exact (mem_succs_body hb).2 hn
+        exact (mem_succs_body hbe).2 hn
     · exact hg c e'
   · intro hh
     refine ⟨fun e he => all_isSome_iff.2 ?_, ?_⟩
     · rw [h.row e he]
-      exact (hb e.1.1 e.1.2).halts.2
+      exact (hb e.1 (h.reach e.1 (List.mem_map.2 ⟨e, he, rfl⟩))).halts.2
         (halts_body (halts_reach hh (h.reach e.1 (List.mem_map.2 ⟨e, he, rfl⟩))))
     · apply Classical.byContradiction
       intro hnot
@@ -417,7 +418,8 @@ theorem halts_iff_sat (hb : ∀ a s, Exact (k a) s (body a s)) {c0 : α × σ}
         rw [← hfix, ← hea]
         refine pass_complete R _ e ((hR e).2 he) fun c' hc' => Classical.byContradiction fun hn => ?_
         refine hno ⟨c'.1, c'.2, ?_, hclosed e he c' hc', hn⟩
-        have hn' : Next k e.1 c' := (mem_succs_body hb).1 (h.row e he ▸ hc')
+        have hn' : Next k e.1 c' :=
+          (mem_succs_body (hb e.1 (h.reach e.1 (List.mem_map.2 ⟨e, he, rfl⟩)))).1 (h.row e he ▸ hc')
         rw [hea] at hn'
         exact hn'
       · have hnd : (sat R G.length []).Nodup :=
@@ -440,7 +442,7 @@ theorem halts_iff_sat (hb : ∀ a s, Exact (k a) s (body a s)) {c0 : α × σ}
 
 omit [DecidableEq α] [DecidableEq σ] in
 /-- The rows of a finished exploration are the reachable configurations. -/
-theorem mem_of_reach (hb : ∀ a s, Exact (k a) s (body a s)) {c0 c : α × σ}
+theorem mem_of_reach {c0 c : α × σ} (hb : ∀ c, Reach k c0 c → Exact (k c.1) c.2 (body c.1 c.2))
     {G : List (Row σ ε α β)} (h : Inv k body c0 G []) (hr : Reach k c0 c) :
     (c, body c.1 c.2) ∈ G := by
   have hkey : ∀ x, x ∈ G.map Prod.fst → (x, body x.1 x.2) ∈ G := by
@@ -452,13 +454,15 @@ theorem mem_of_reach (hb : ∀ a s, Exact (k a) s (body a s)) {c0 c : α × σ}
     exact he
   induction hr with
   | refl => exact hkey _ (h.start.elim id fun hn => nomatch hn)
-  | tail _ hn ih =>
-    exact hkey _ ((h.closed _ ih _ ((mem_succs_body hb).2 hn)).elim id fun hn => nomatch hn)
+  | tail hr' hn ih =>
+    exact hkey _ ((h.closed _ ih _ ((mem_succs_body (hb _ hr')).2 hn)).elim id fun hn => nomatch hn)
 
-/-- **The search of a loop is exact**, given an exact search of its body and a list `cs` of
+/-- **The search of a loop is exact**, given a search of its body that is exact at the
+configurations reachable from the start (nothing is asked of the body elsewhere) and a list `cs` of
 the configurations reachable from the start: it lists exactly the outcomes of the loop, and it
 gives up iff the loop diverges. -/
-theorem evalGraph_exact (hb : ∀ a s, Exact (k a) s (body a s)) {a : α} {s : σ}
+theorem evalGraph_exact {a : α} {s : σ}
+    (hb : ∀ c, Reach k (a, s) c → Exact (k c.1) c.2 (body c.1 c.2))
     (cs : List (α × σ)) (hcs : ∀ c, Reach k (a, s) c → c ∈ cs) :
     Exact (Act.loop k a) s (evalGraph body cs.length a s) := by
   have h0 : Inv k body (a, s) [] [(a, s)] :=
@@ -480,10 +484,11 @@ theorem evalGraph_exact (hb : ∀ a s, Exact (k a) s (body a s)) {a : α} {s : �
       · intro h
         obtain ⟨e, he, ho⟩ := h
         rw [hI.row e he] at ho
-        exact ⟨e.1, hI.reach e.1 (List.mem_map.2 ⟨e, he, rfl⟩), (mem_exits_body hb).1 ho⟩
+        exact ⟨e.1, hI.reach e.1 (List.mem_map.2 ⟨e, he, rfl⟩),
+          (mem_exits_body (hb e.1 (hI.reach e.1 (List.mem_map.2 ⟨e, he, rfl⟩)))).1 ho⟩
       · intro h
         obtain ⟨c, hr, hx⟩ := h
-        exact ⟨_, mem_of_reach hb hI hr, (mem_exits_body hb).2 hx⟩
+        exact ⟨_, mem_of_reach hb hI hr, (mem_exits_body (hb c hr)).2 hx⟩
     have hnone : (none : Option (Out σ ε β)) ∉ G.flatMap (fun e => exits e.2) := by
       intro h
       obtain ⟨e, _, hn⟩ := List.mem_flatMap.1 h

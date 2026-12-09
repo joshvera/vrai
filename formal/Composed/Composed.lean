@@ -13,6 +13,7 @@ import Composed.DecideSearch
 import Composed.Decide
 import Composed.DecideVelvet
 import Composed.DecideScale
+import Composed.Examples.DecideFrom
 import Composed.LentilTLA
 import Composed.LeslieBridge
 import Composed.Examples.Net
@@ -619,6 +620,28 @@ in the package fails the build through its warning.
 #print axioms Composed.Act.evalFin_eq_some
 #print axioms Composed.Act.isSome_evalFin
 #print axioms Composed.Act.wp_iff_evalFin
+#print axioms Composed.Act.Exact.bindOn
+#print axioms Composed.Act.evalFOn_exact
+#print axioms Composed.Act.run_iff_evalFOn
+#print axioms Composed.Act.halts_iff_evalFOn
+#print axioms Composed.Act.diverges_iff_evalFOn
+#print axioms Composed.Act.evalFinOn_eq_none
+#print axioms Composed.Act.evalFinOn_eq_some
+#print axioms Composed.Act.isSome_evalFinOn
+#print axioms Composed.Act.wp_iff_evalFinOn
+#print axioms Composed.Act.Finitary.on
+#print axioms Composed.Act.FinitaryOn.mono
+#print axioms Composed.Act.FinitaryOn.loopClosed
+#print axioms Composed.Examples.DecideFrom.no_bound_up
+#print axioms Composed.Examples.DecideFrom.no_finitary_up
+#print axioms Composed.Examples.DecideFrom.no_finitaryOn_up_succ
+#print axioms Composed.Examples.DecideFrom.no_finitaryAt_up_one
+#print axioms Composed.Examples.DecideFrom.up_diverges_succ
+#print axioms Composed.Examples.DecideFrom.upAt0
+#print axioms Composed.Examples.DecideFrom.evalFinOn_up
+#print axioms Composed.Examples.DecideFrom.up_exact_zero
+#print axioms Composed.Examples.DecideFrom.up_wp_zero
+#print axioms Composed.Examples.DecideFrom.up_halts_zero_not_one
 #print axioms Composed.Act.Exact.congr
 #print axioms Composed.Act.Exact.decHalts
 #print axioms Composed.Act.Exact.decDiverges
