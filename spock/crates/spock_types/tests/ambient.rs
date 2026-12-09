@@ -167,10 +167,21 @@ fn ambient_actions_load() {
     }
 }
 
+fn check(cases: &[(&str, &str, &str)]) {
+    let mut shown = Vec::new();
+    for (step, text, says) in cases {
+        let (message, covered) = step_error(step);
+        shown.push(format!("{step}\n  -> {message}\n  at `{covered}`"));
+        assert!(message.contains(says), "{step}: {message}");
+        assert_eq!(covered, *text, "{step}: {message}");
+    }
+    println!("{}", shown.join("\n"));
+}
+
+/// The desugar's own errors.
 #[test]
 fn ambient_errors_point_at_what_was_written() {
     let cases: &[(&str, &str, &str)] = &[
-        // The desugar's own rules.
         ("let p = net.ping(1); self", "net.ping(1)", "returns no result"),
         ("let s = net.send(1); State { ..self, net: self.net }", "net", "is an effect field"),
         ("let s = net.send(1); self.other()", "self.other()", "would drop it"),
@@ -190,8 +201,17 @@ fn ambient_errors_point_at_what_was_written() {
             "self.other()",
             "binds the state of `self.other(..)` and runs `net.send`",
         ),
-        // The explicit form's checks, on the desugared code: they point at what was written,
-        // in the explicit form's words.
+    ];
+    check(cases);
+}
+
+/// The explicit form's checks on the desugared code point at what was written, in the explicit
+/// form's words. These messages are the syntactic checks'. With those off (the RQ2 split), the
+/// typed check refuses all but `require` after an operation, in its own words, so that split
+/// skips this test.
+#[test]
+fn explicit_checks_point_at_what_was_written() {
+    let cases: &[(&str, &str, &str)] = &[
         ("let s = net.send(1); require self.n < 3; self", "require self.n < 3;", "after"),
         ("let t = self.other(); self", "self", "a state whose handler moved to t"),
         ("net.send(true); self", "true", "expected `0..=2`, found `Bool`"),
@@ -208,12 +228,5 @@ fn ambient_errors_point_at_what_was_written() {
             "use it only to read a field, call a method, or as `..base`",
         ),
     ];
-    let mut shown = Vec::new();
-    for (step, text, says) in cases {
-        let (message, covered) = step_error(step);
-        shown.push(format!("{step}\n  -> {message}\n  at `{covered}`"));
-        assert!(message.contains(says), "{step}: {message}");
-        assert_eq!(covered, *text, "{step}: {message}");
-    }
-    println!("{}", shown.join("\n"));
+    check(cases);
 }
