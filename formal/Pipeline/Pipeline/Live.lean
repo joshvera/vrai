@@ -280,7 +280,8 @@ end View
 /-! ## An untrusted rank, computed in the term -/
 
 /-- A graph on the states of a tree, with a rank per state: `succ` are the edges that count,
-`w` is what each of them adds. -/
+`w` is what each of them adds. The states are a view's representations here and orbit
+representatives in `Pipeline.IR.LiveSym`. -/
 inductive RankTree (X : Type) where
   | leaf
   | node (l : RankTree X) (x : X) (succ : List X) (w : Nat) (rk : Nat) (r : RankTree X)

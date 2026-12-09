@@ -203,6 +203,108 @@ theorem noUpB_sound : ∀ {a b : List Nat}, noUpB a b = true → NoUp a b
       · exact absurd ht.1 (Nat.ne_of_lt h)
       · exact noUpB_sound h.2 d u v ht.2 hu hv
 
+/-! ### The same conditions without a view
+
+`Pipeline.IR.RefineSym` checks a tree of orbit representatives, where a step is classified at
+its target before renaming and the rank is read at the target's representative. That check is
+not a `View` (`View.Sound` takes a function `enc`, injective on canonical states), so it
+shares these conditions as functions of lists. They repeat `View.enabledIn`, `View.levelB`,
+`View.leaveB` and `View.subB` below; one representation needs `View.Sound` over a relation. -/
+
+/-- Decided equality and membership of states that are not read through a `View`: the IR
+values of orbit representatives (`Pipeline.IR.RefineSym`). -/
+class StateEq (V : Type) where
+  eq : V → V → Bool
+  mem : V → List V → Bool
+  eq_iff : ∀ {x y : V}, eq x y = true ↔ x = y
+  mem_iff : ∀ {x : V} {l : List V}, mem x l = true ↔ x ∈ l
+
+section StateEq
+variable {V : Type} [StateEq V]
+
+/-- Some element of `l`, the successors of `s` by an action, changes the state. -/
+def enabledIn (l : List V) (s : V) : Bool := l.any (fun v => !StateEq.eq v s)
+
+theorem enabledIn_true {l : List V} {s : V} : enabledIn l s = true ↔ ∃ v ∈ l, v ≠ s := by
+  simp only [enabledIn, List.any_eq_true, Bool.not_eq_true']
+  constructor
+  · rintro ⟨v, hv, hne⟩
+    exact ⟨v, hv, fun h => by rw [StateEq.eq_iff.2 h] at hne; cases hne⟩
+  · rintro ⟨v, hv, hne⟩
+    exact ⟨v, hv, Bool.eq_false_iff.2 fun h => hne (StateEq.eq_iff.1 h)⟩
+
+/-- `LevelOK`, decided. `cs` are the successors of `s` by each fairness action of `M`. -/
+def levelB (fairM : List Fair) (cs : List (List V)) (recS : Bool) (r : List Nat) (s : V)
+    (d : Nat) : Bool :=
+  match tagOf fairM.length (r.take (d + 1)) with
+  | .dead => d + 1 == r.length && !recS
+  | .fair i => match fairM[i]?, cs[i]? with
+    | some a, some l =>
+      if d + 1 == r.length then enabledIn l s else a.strong && !enabledIn l s
+    | _, _ => false
+
+/-- A step to `s'` (rank `r'`) of the action that the class of level `d` is tagged with
+leaves the class. -/
+def leaveB (nf : Nat) (cs : List (List V)) (r r' : List Nat) (s' : V) (d : Nat) : Bool :=
+  match tagOf nf (r.take (d + 1)) with
+  | .dead => true
+  | .fair i => match cs[i]? with
+    | some l => !StateEq.mem s' l || decide (r'.take (d + 1) ≠ r.take (d + 1))
+    | none => true
+
+/-- What `levelB` decides, by the tag of the class. -/
+theorem levelB_sound {fairM : List Fair} {cs : List (List V)} {recS : Bool} {r : List Nat}
+    {s : V} {d : Nat} (h : levelB fairM cs recS r s d = true) :
+    match tagOf fairM.length (r.take (d + 1)) with
+    | .dead => d + 1 = r.length ∧ recS = false
+    | .fair i => ∃ a l, fairM[i]? = some a ∧ cs[i]? = some l ∧
+        if d + 1 = r.length then enabledIn l s = true
+        else a.strong = true ∧ enabledIn l s = false := by
+  unfold levelB at h
+  split
+  · next ht =>
+    rw [ht] at h
+    simpa using h
+  · next i ht =>
+    rw [ht] at h
+    simp only at h
+    split at h
+    · next a l ha hl =>
+      refine ⟨a, l, ha, hl, ?_⟩
+      by_cases hd : d + 1 = r.length
+      · simpa [hd] using h
+      · simpa [hd] using h
+    · cases h
+
+/-- A step of the action that tags the class of level `d` leaves the class. -/
+theorem leaveB_sound {nf : Nat} {cs : List (List V)} {r r' : List Nat} {s' : V} {d i : Nat}
+    {l : List V} (h : leaveB nf cs r r' s' d = true) (ht : tagOf nf (r.take (d + 1)) = .fair i)
+    (hl : cs[i]? = some l) (hm : s' ∈ l) : r'.take (d + 1) ≠ r.take (d + 1) := by
+  unfold leaveB at h
+  rw [ht] at h
+  simp only [hl, StateEq.mem_iff.2 hm, Bool.not_true, Bool.false_or, decide_eq_true_eq] at h
+  exact h
+
+/-- The sub-action condition at `s`, decided: each fairness action of the model that is enabled
+(successors `cs`) has a state-changing step among the successors `nx` of `next`. -/
+def subB (nx : List V) (cs : List (List V)) (s : V) : Bool :=
+  cs.all fun l => !enabledIn l s || l.any fun v => !StateEq.eq v s && StateEq.mem v nx
+
+theorem subB_iff {nx : List V} {cs : List (List V)} {s : V} :
+    subB nx cs s = true ↔ ∀ l ∈ cs, (∃ v ∈ l, v ≠ s) → ∃ v ∈ l, v ≠ s ∧ v ∈ nx := by
+  simp only [subB, List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true', List.any_eq_true,
+    Bool.and_eq_true, StateEq.mem_iff]
+  refine forall₂_congr fun l _ => ⟨fun h he => ?_, fun h => ?_⟩
+  · rcases h with h | ⟨v, hv, hne, hn⟩
+    · rw [enabledIn_true.2 he] at h; cases h
+    · exact ⟨v, hv, fun e => (by rw [StateEq.eq_iff.2 e] at hne; cases hne), hn⟩
+  · by_cases he : enabledIn l s = true
+    · obtain ⟨v, hv, hne, hn⟩ := h (enabledIn_true.1 he)
+      exact Or.inr ⟨v, hv, Bool.eq_false_iff.2 fun e => hne (StateEq.eq_iff.1 e), hn⟩
+    · exact Or.inl (by simpa using he)
+
+end StateEq
+
 /-- The untrusted part of a refinement check, on representations `X` of the model's states and
 `Xa` of the spec's. -/
 structure Hints (X Xa : Type) where
