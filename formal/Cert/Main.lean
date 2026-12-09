@@ -5,7 +5,8 @@ import Cert.Bin
 `spockcert FILE...`: checks certificates that `spock check --certificate` wrote (F0014).
 For each file: decode the model's IR and build the `World` from it (the fairness instances
 come from the IR, not from the certificate), align the certificate with the World's
-enumeration order (`File`), and run `certify`. A pass instantiates `certify_sound`. The run
+enumeration order (`File`), and run `certify`. A pass instantiates `certify_sound` and, the
+model's fairness being machine closed, `certify_nonvacuous`. The run
 also reports whether every evaluator call the check depends on returned a value (`total`):
 an error reads as "no successors" inside the specs, so a pass with `total = false` is
 reported as a failure.
@@ -90,8 +91,9 @@ def readDoc (path : String) : IO (Json × Json × Array Val × Array (Array Nat)
   return (pj, cj, st, edges)
 
 /-- With `chunk = some (j, k)`, the rows of `tgt`, `seg` and `wit` are computed only for the
-    nodes `n % k = j`, unless a spec fairness instance `i % k = j` is in the chunk, whose graph
-    check reads every row. The other rows are left empty: `checkNode` at a chunk node reads only
+    nodes `n % k = j`, unless a spec fairness instance `i % k = j` or a helper `h % k = j` is
+    in the chunk: the graph check of the one and the machine-closure test of the other read
+    every row. The other rows are left empty: `checkNode` at a chunk node reads only
     its own row (`LiveOracle.checkNode_congr`, lifted to files by `certifyChunk_local`), so the chunk's verdict is the one it would
     reach with every row, and each process computes only its share of successors. -/
 def load (path : String) (chunk : Option (Nat × Nat) := none) : IO Loaded := do
@@ -133,7 +135,8 @@ def load (path : String) (chunk : Option (Nat × Nat) := none) : IO Loaded := do
   let mut wit := #[]
   let mine : Nat → Bool := match chunk with
     | some (j, k) =>
-      if (List.range w.spec.size).any (· % k == j) then fun _ => true else fun n => n % k == j
+      if (List.range w.spec.size).any (· % k == j) || (List.range w.helpers.size).any (· % k == j)
+      then fun _ => true else fun n => n % k == j
     | none => fun _ => true
   for n in [0:size] do
     unless mine n do
@@ -204,6 +207,10 @@ def main (args : List String) : IO UInt32 := do
         | none => certify l.w l.F) && bound
       let t2 ← IO.monoMsNow
       let l := if ok then l else { l with total := l.w.total l.F }
+      -- Why a failed whole check failed: the machine-closure test needs every row, so it is
+      -- re-run for the verdict only without `--chunk`.
+      let notClosed := !ok && chunk.isNone &&
+        !(l.w.oracle.fgraph (l.F.lcert l.w)).mcB l.w.oracle.sf (List.finRange _)
       let edges := l.F.tgt.foldl (fun n r => n + r.size) 0
       let verdict :=
         let ofChunk := match chunk with
@@ -213,6 +220,8 @@ def main (args : List String) : IO UInt32 := do
         else if !bound then "fail (the embedded program is not the given IR)"
         else if !l.total then "fail (evaluator error)"
         else if l.w.refused then "fail (constraints, symmetry or a view)"
+        else if l.w.initsL.isEmpty then "fail (the model has no initial state)"
+        else if notClosed then "fail (the model's fairness is not machine closed)"
         else "fail"
       IO.println s!"{path}: {verdict}: {name}; ir fingerprint {hash pj.compress} (64-bit, not a digest); {l.F.st.size} nodes, {edges} edges, {l.w.spec.size} spec fairness instances, {l.w.helpers.size} helpers; load {t1 - t0} ms, check {t2 - t1} ms"
       unless ok && ir.isSome do failed := failed + 1

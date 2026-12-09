@@ -52,6 +52,28 @@ while IFS='|' read -r sm why; do
   fi
   echo "$spec $model: refused ($why)"
 done < ci/certs_refused.txt
+# A vacuous refinement: ci/vacuous/phantom.spock's `stuck` never steps and declares fairness
+# of an action outside its `next`, so no behavior of it is fair. spock passes it and writes a
+# certificate; spockcert fails it (the model's fairness is not machine closed), whole and in
+# chunks. `toggles`, the same fairness on a model that takes the action, passes.
+for m in stuck toggles; do
+  (cd spock && ./target/release/spock check ../ci/vacuous/phantom.spock --model "$m" \
+     --certificate "$out/vacuous_$m.json" | tail -1)
+  (cd spock && ./target/release/spock check ../ci/vacuous/phantom.spock --model "$m" \
+     --ir-json "$out/vacuous_$m.ir.json")
+done
+"$spockcert" --ir "$out/vacuous_toggles.ir.json" "$out/vacuous_toggles.json"
+said=$("$spockcert" --ir "$out/vacuous_stuck.ir.json" "$out/vacuous_stuck.json" || true)
+if ! grep -qF "fail (the model's fairness is not machine closed)" <<< "$said"; then
+  echo "stuck: expected a failure for fairness that is not machine closed"; echo "$said"; exit 1
+fi
+chunks_pass=1
+for j in 0 1; do
+  "$spockcert" --chunk "$j/2" --ir "$out/vacuous_stuck.ir.json" "$out/vacuous_stuck.json" \
+    || chunks_pass=0
+done
+if [[ $chunks_pass == 1 ]]; then echo "stuck: every chunk of a vacuous certificate passed"; exit 1; fi
+echo "stuck: refused, its fairness is not machine closed"
 # A liveness-failing refinement: write_through_cache's `live` with its strong helper made
 # weak. spock refuses it; `live`'s certificate carrying its program fails spockcert.
 neg=spock/specs/zz_live_weak.spock

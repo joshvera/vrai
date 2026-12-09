@@ -39,8 +39,9 @@ namespace SpockCert
 open SpockIR LeslieSim
 
 /-- What a `--chunk j/k` process may leave out of the file: every row of `tgt` and `seg` at a
-    node `n % k ≠ j`, as long as no spec fairness instance `i % k = j` is in the chunk (whose
-    graph check reads every row). Two files that agree elsewhere get the same `certifyChunk`,
+    node `n % k ≠ j`, as long as no spec fairness instance `i % k = j` and no helper
+    `h % k = j` is in the chunk (the graph check of the one and the machine-closure test of
+    the other read every row). Two files that agree elsewhere get the same `certifyChunk`,
     so the chunk's verdict on the emptied file is its verdict on the whole one, and
     `certifyChunk_all` applies to the whole file. -/
 theorem certifyChunk_local (w : World) (F F' : File) (k j : Nat)
@@ -48,12 +49,14 @@ theorem certifyChunk_local (w : World) (F F' : File) (k j : Nat)
     (hlv : F.levels = F'.levels) (hd : F.depth = F'.depth)
     (hrow : ∀ n, n % k = j →
       F.tgt.getD n #[] = F'.tgt.getD n #[] ∧ F.seg.getD n #[] = F'.seg.getD n #[])
-    (hall : (∃ i : w.I, i.val % k = j) → F.tgt = F'.tgt ∧ F.seg = F'.seg ∧ F.wit = F'.wit) :
+    (hall : ((∃ i : w.I, i.val % k = j) ∨ ∃ h : w.K, h.val % k = j) →
+      F.tgt = F'.tgt ∧ F.seg = F'.seg ∧ F.wit = F'.wit) :
     certifyChunk w F k j = certifyChunk w F' k j := by
-  by_cases hi : ∃ i : w.I, i.val % k = j
+  by_cases hi : (∃ i : w.I, i.val % k = j) ∨ ∃ h : w.K, h.val % k = j
   · obtain ⟨h1, h2, h3⟩ := hall hi
     cases F; cases F'; simp_all
-  · have hnot : ∀ i : w.I, i.val % k ≠ j := fun i h => hi ⟨i, h⟩
+  · have hnot : ∀ i : w.I, i.val % k ≠ j := fun i h => hi (Or.inl ⟨i, h⟩)
+    have hnotK : ∀ h : Fin w.helpers.size, h.val % k ≠ j := fun i h => hi (Or.inr ⟨i, h⟩)
     have hsize : F.st.size = F'.st.size := by rw [hst]
     have hinit : w.oracle.checkInit (F.lcert w) = w.oracle.checkInit (F'.lcert w) := by
       funext a s
@@ -77,4 +80,4 @@ theorem certifyChunk_local (w : World) (F F' : File) (k j : Nat)
       · simp [hn]
     have hsz : (F.lcert w).size = (F'.lcert w).size := hsize
     simp only [certifyChunk, hinit, hst, hsz, hnode]
-    simp [hnot]
+    simp [hnot, hnotK]

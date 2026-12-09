@@ -1,0 +1,42 @@
+// CI negative (F0014 §2, machine closure): `stuck` never steps and declares weak fairness of
+// `toggle`, an action outside its `next`. No behavior of `stuck` is fair, so "every fair
+// behavior refines tick_spec::main" holds of nothing: spock passes the refinement and writes
+// a certificate, and spockcert must fail it. `toggles` is the control: the same fairness with
+// `toggle` as `next`, which spockcert passes.
+use tick_spec { }
+
+struct State {
+    b: Bool
+}
+
+impl State {
+    action init() -> State {
+        State { b: false }
+    }
+
+    action idle(self) -> State {
+        require false;
+        self
+    }
+
+    action toggle(self) -> State {
+        State { b: !self.b }
+    }
+
+    fn as_spec(self) -> tick_spec::State {
+        tick_spec::State { b: self.b }
+    }
+}
+
+model stuck {
+    init = State::init;
+    next = State::idle;
+    deadlock = false;
+    fairness = [weakly_fair(State::toggle)];
+    refines = [tick_spec::main via State::as_spec];
+}
+
+model toggles {
+    ..stuck;
+    next = State::toggle;
+}

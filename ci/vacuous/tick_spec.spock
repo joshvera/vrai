@@ -1,0 +1,20 @@
+// A bit that must keep toggling.
+struct State {
+    b: Bool
+}
+
+impl State {
+    action init() -> State {
+        State { b: false }
+    }
+
+    action tick(self) -> State {
+        State { b: !self.b }
+    }
+}
+
+spec main {
+    init = State::init;
+    next = State::tick;
+    fairness = [weakly_fair(State::tick)];
+}

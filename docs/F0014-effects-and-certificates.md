@@ -177,7 +177,8 @@ each counterexample with the syntactic walk off. Example:
 
 ### What a pass means
 
-`certify w F := !w.refused && w.total F && w.oracle.check (F.lcert w)`
+`certify w F := !w.refused && w.total F && w.oracle.check (F.lcert w) &&
+w.oracle.nonvacuous (F.lcert w) helpers`
 (`formal/Cert/Cert/Spock.lean`), where `w` is built from the IR alone and `F` is the file.
 
 - `certify_sound`: every behavior of the model (`Init ∧ □[Next]`) in which each of the model's
@@ -190,6 +191,36 @@ each counterexample with the syntactic walk off. Example:
   `f`, the spec's successors at the image, and every spec instance's and helper's steps; and
   for both initial sets. So the specs `certify_sound` is about are the evaluator's results,
   never the empty list or `default` that an error reads as.
+- **Machine closure** (`Cert/Closure.lean`; fixes finding H1 of the adversarial review).
+  `certify_sound` is about the behaviors in which the model's fairness conditions hold. If
+  none is, it says nothing: a model that never steps and declares fairness of an action
+  outside its `next` passed, with a ranking that names the action, and the engine reports the
+  refinement as holding (`ci/vacuous/phantom.spock`). `nonvacuous` rules this out. It requires
+  an initial state and tests, on the certificate graph and from the graph alone, that every
+  node reaches, for each helper `k`, a place where `k` is discharged: for a weakly fair `k` a
+  node where `k` is disabled or a step of `k`; for a strongly fair `k` a step of `k` or a node
+  from which no node with `k` enabled is reachable (`LGraph.mcB`). What a pass adds:
+  - `certify_fair_extension` (over `Act.Run`: `certify_fair_extension_act`): every finite
+    prefix of every behavior of the model extends to a behavior in which each of the model's
+    fairness conditions holds. This is machine closure of the model's fairness with respect
+    to `Init ∧ □[Next]` (Abadi and Lamport), so the fairness hypothesis excludes no finite run.
+  - `certify_nonvacuous` (`certify_nonvacuous_act`): some behavior of the model is fair and
+    has the behavior of the spec that `certify_sound` gives it. `certifyIR_sound` now states
+    all three: the refinement, the extension, and a fair behavior.
+  - The test is sound for any mix of weak and strong helpers (`LGraph.mcB_sound`: a pass
+    gives a fair path from every node, built by discharging the helpers in turn). It decides
+    the discharge condition (`LGraph.mcB_iff`), which is machine closure of the graph when
+    every helper is weakly fair (`LGraph.mcB_iff_weak`), and it passes whenever each helper
+    has a step of the graph wherever it is enabled, the usual sub-action condition
+    (`LGraph.discharges_of_subaction`). It is not complete for strong fairness: it rejects a
+    model in which a strongly fair action is enabled at states that stay reachable and none
+    of its steps is ever a step of the model, although a fair behavior may exist that avoids
+    those states (`mcGap`, machine closed and rejected). Not proved: the converse on
+    behaviors (a rejected weak-fairness model has a finite run with no fair extension); the
+    graph statement is `mcB_iff_weak`.
+  - Cost: per helper, its enabledness at every node and backward reachability over the
+    graph. `allocator_implementation` (43 helpers) checks in 26 s, from 22 s; a model with
+    no fairness is unaffected. In chunks the test is split by helper (`h % k = j`).
 - Evaluator errors are errors: a function or action called with the wrong number of
   arguments is an error, not a write past the end of its locals (rev 2.6), so a `changes`
   view of the wrong arity fails `total`. `certify_total` covers every call `total` checks
@@ -198,8 +229,8 @@ each counterexample with the syntactic walk off. Example:
   instance, so the ranking rule is complete; a model the engine passes and Spock cannot rank
   is a disagreement between the two, reported as an error.
 
-All three depend on `propext`, `Classical.choice` and `Quot.sound` only (`Cert.lean` prints
-them in CI).
+All of these depend on `propext`, `Classical.choice` and `Quot.sound` only (`Cert.lean`
+prints them in CI).
 
 ### The World (from the IR)
 
@@ -292,6 +323,12 @@ reported.
   ring's 10 included (`ci/cert_mutants.py`); a mutant runs only if its base certificate
   passes. Version 3 has no representative to mutate. The
   erroring-view mutant runs unbound, so it fails on `total`, not on the binding.
+- A vacuous refinement: `ci/vacuous/phantom.spock`'s `stuck` (no step, weak fairness of an
+  action outside `next`). Spock passes it and writes a certificate; `spockcert` fails it
+  ("the model's fairness is not machine closed"), whole and in chunks, and passes `toggles`,
+  the same fairness on a model that takes the action. The kernel form is
+  `Cert/Kernel/Phantom.lean` (`rejected`, `live_check`). All 19 certificates of
+  `ci/certs.txt` and the four kernel-checked ones pass the test unchanged.
 - A liveness-failing refinement: `write_through_cache`'s `live` with its strong helper made
   weak. Spock refuses it and writes no certificate; `live`'s certificate with that program
   embedded fails `spockcert`, and so does `live`'s certificate checked against that IR.
@@ -326,11 +363,12 @@ u64 edge_end[n]  u64 m  u32 target[m]  node i's successors = target[edge_end[i-1
   node, a node past the table, a table byte, a cut-off file); each fails or is refused.
 - **Chunk-local loading.** `spockcert --chunk j/k` now computes the successor rows (`tgt`,
   `seg`) only for its nodes `n % k = j`, and leaves the other rows empty. The exception is a
-  chunk that holds a spec fairness instance `i % k = j`, whose graph check reads every row.
+  chunk that holds a spec fairness instance `i % k = j` or a helper `h % k = j`: the graph
+  check of the one and the machine-closure test of the other read every row.
   `LiveOracle.checkNode_congr` (`Cert/ChunkLocal.lean`, no `sorry`, axioms `propext` and
   `Quot.sound`) proves that `checkNode` at `n` reads only `n`'s row and the node-indexed
   fields. `SpockCert.certifyChunk_local` lifts it to the file: two files that agree but for
-  the rows of other chunks' nodes (and, when an instance is in the chunk, on every row) get
+  the rows of other chunks' nodes (and, when an instance or a helper is in the chunk, on every row) get
   the same `certifyChunk`, so `certifyChunk_all` covers the emptied files (axioms `propext`,
   `Classical.choice`, `Quot.sound`).
   Every seeded mutant of `peterson` and `scheduling_allocator` fails in some chunk.
