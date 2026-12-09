@@ -1,7 +1,7 @@
 name: certificates
 on:
   push:
-    paths: ["spock/**", "formal/Cert/**", "formal/SpockIR/**", "formal/Composed/**", "ci/cert*", ".github/workflows/certificates.yml", ".github/actions/lean/**"]
+    paths: ["spock/**", "formal/Cert/**", "formal/SpockIR/**", "formal/Composed/**", "ci/cert*", "ci/proof_certs.sh", ".github/workflows/certificates.yml", ".github/actions/lean/**"]
   workflow_dispatch:
 jobs:
   # Spock emits certificates for corpus refinements; the Lean checker (formal/Cert) checks
@@ -51,3 +51,23 @@ jobs:
           sudo apt-get install -y -q z3
           rustup toolchain install 1.97 --profile minimal
           cargo +1.97 test -q --no-fail-fast -p spock_ir -p spock_types -p spock_engine -p spock-cli
+          cargo +1.97 test -q -p spock_smt --test sum_expansion
+  # F0017 M1: `spock prove` proves ewd998's invariant and refinement without the state
+  # constraint (N = 3..6 gate, 7..8 reported); two seeded mutants must fail.
+  proof-certs:
+    runs-on: jog
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: spock
+      - name: build spock
+        working-directory: spock
+        run: |
+          sudo apt-get install -y -q z3
+          z3 --version
+          rustup toolchain install 1.97 --profile minimal
+          cargo +1.97 build -q --release --bin spock
+      - name: prove ewd998 and kill the mutants
+        run: ci/proof_certs.sh
