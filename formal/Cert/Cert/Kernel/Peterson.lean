@@ -1,6 +1,6 @@
-import Cert.Spock
+import Cert.FairShape
 /-! Written by `spockcert --lean`: a certificate and its program as Lean terms, checked by
-the kernel (`decide +kernel`). -/
+the kernel (`decide +kernel`). The certificate is for refinement 0 of 1 (refines lock::main via State::as_lock). -/
 open SpockIR SpockCert
 namespace Peterson
 def prog : Program :=
@@ -1993,4 +1993,7 @@ theorem check : certifyIR prog k file = true :=
     absurd hj (by omega)
 /-- The refinement, over `Act.Run`, as a kernel-checked theorem. -/
 theorem refines : type_of% (certifyIR_sound check) := certifyIR_sound check
+/-- The fairness `refines` is about: the strengths (`true` = strong) of the spec's fairness
+instances and of the model's helpers. Two empty lists make `refines` a safety theorem. -/
+theorem fairness : fairShape prog k = some ([], []) := by decide +kernel
 end Peterson

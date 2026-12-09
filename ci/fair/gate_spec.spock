@@ -1,0 +1,47 @@
+// The abstract gate of ci/fair/gate.spock: two processes, one critical section, entered in
+// one step. A process that waits gets in (strong fairness: the section is free only now and
+// then), and a process inside leaves (weak fairness: leaving stays enabled until taken).
+type Proc = 1..=2;
+
+type Pc = | Idle | Waiting | Crit
+
+struct State {
+    pc: Map<Proc, Pc>
+}
+
+impl State {
+    action init() -> State {
+        State { pc: { p -> Pc::Idle for p: Proc } }
+    }
+
+    action request(self, p: Proc) -> State {
+        require self.pc[p] == Pc::Idle;
+        State { pc: self.pc.update(p, Pc::Waiting) }
+    }
+
+    action enter(self, p: Proc) -> State {
+        require self.pc[p] == Pc::Waiting;
+        require all q: Proc { self.pc[q] != Pc::Crit };
+        State { pc: self.pc.update(p, Pc::Crit) }
+    }
+
+    action leave(self, p: Proc) -> State {
+        require self.pc[p] == Pc::Crit;
+        State { pc: self.pc.update(p, Pc::Idle) }
+    }
+
+    action next(self) -> State {
+        any p: Proc {
+            any { self.request(p), self.enter(p), self.leave(p) }
+        }
+    }
+}
+
+spec main {
+    init = State::init;
+    next = State::next;
+    fairness = [
+        all p: Proc { strongly_fair(|s: State| s.enter(p)) },
+        all p: Proc { weakly_fair(|s: State| s.leave(p)) },
+    ];
+}

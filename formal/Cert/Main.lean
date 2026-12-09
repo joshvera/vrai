@@ -17,9 +17,10 @@ open Lean (Json)
 open SpockIR SpockCert
 
 /-- A Lean module stating that the kernel checks `F` against refinement `k` of `prog`, in
-`parts` declarations (`certifyIR_of_parts`), each a share of the work the kernel holds. -/
-def writeLean (out : System.FilePath) (prog : Program) (k : Nat) (F : File) (parts : Nat) :
-    IO Unit := do
+`parts` declarations (`certifyIR_of_parts`), each a share of the work the kernel holds, and
+what fairness that refinement carries (`shape`, as `fairShape` computes it). -/
+def writeLean (out : System.FilePath) (prog : Program) (k : Nat) (label : String)
+    (shape : List Bool × List Bool) (F : File) (parts : Nat) : IO Unit := do
   let ns := (out.fileStem.getD "Cert").capitalize
   let w := Std.Format.defWidth
   let partThms := (List.range parts).map fun j =>
@@ -32,9 +33,9 @@ def writeLean (out : System.FilePath) (prog : Program) (k : Nat) (F : File) (par
       s!"  certifyIR_of_parts (n := {parts}) (by decide) fun j hj =>"] ++ cases ++
       ["    absurd hj (by omega)"]
   IO.FS.writeFile out <| String.intercalate "\n" ([
-    "import Cert.Spock",
+    "import Cert.FairShape",
     "/-! Written by `spockcert --lean`: a certificate and its program as Lean terms, checked by",
-    "the kernel (`decide +kernel`). -/",
+    s!"the kernel (`decide +kernel`). The certificate is for {label}. -/",
     "open SpockIR SpockCert",
     s!"namespace {ns}",
     s!"def prog : Program :=\n    {(Std.Format.nest 4 (repr prog)).pretty w}",
@@ -42,7 +43,21 @@ def writeLean (out : System.FilePath) (prog : Program) (k : Nat) (F : File) (par
     s!"def file : File :=\n    {(Std.Format.nest 4 (repr F)).pretty w}"] ++ check ++ [
     "/-- The refinement, over `Act.Run`, as a kernel-checked theorem. -/",
     "theorem refines : type_of% (certifyIR_sound check) := certifyIR_sound check",
+    "/-- The fairness `refines` is about: the strengths (`true` = strong) of the spec's fairness",
+    "instances and of the model's helpers. Two empty lists make `refines` a safety theorem. -/",
+    s!"theorem fairness : fairShape prog k = some {repr shape} := by decide +kernel",
     s!"end {ns}", ""])
+
+/-- Which of the model's refinements a certificate names, for the verdict: its index in the
+model's `refines` and that spec's name, "refinement 1 of 2 (peterson::main)". The index is
+the certificate's own; `certify` reads the same field. -/
+def refinementLabel (pj cj : Json) : String :=
+  match (do
+      let rs ← arr (← field (← field pj "model") "refinements")
+      let k ← nat (← field cj "refinement")
+      pure (k, rs.length, ← str (← field (← at_ rs k) "name"))) with
+  | .ok (k, n, name) => s!"refinement {k} of {n} ({name})"
+  | .error _ => "refinement ?"
 
 /-- `spockcert [--chunk j/k] [--ir IR.json] FILE...`. A certificate passes when `spockcert` passes
     it without `--chunk`, or with each of `--chunk 0/k` … `--chunk (k-1)/k` (`certifyChunk_all`). With `--ir`, each file's embedded program must equal
@@ -80,12 +95,7 @@ def main (args : List String) : IO UInt32 := do
         let bound := match ir with
           | some j => j == pj
           | none => true
-        let name := match (do
-            let r ← at_ (← arr (← field (← field pj "model") "refinements"))
-              (← nat (← field cj "refinement"))
-            str (← field r "name")) with
-          | .ok n => n
-          | .error _ => "?"
+        let name := refinementLabel pj cj
         let t1 ← IO.monoMsNow
         let ok := certifyQ w F && bound
         let t2 ← IO.monoMsNow
@@ -101,18 +111,15 @@ def main (args : List String) : IO UInt32 := do
       let bound := match ir with
         | some j => j == pj
         | none => true
-      let name := match (do
-          let r ← at_ (← arr (← field (← field pj "model") "refinements"))
-            (← nat (← field l.cj "refinement"))
-          str (← field r "name")) with
-        | .ok n => n
-        | .error _ => "?"
+      let name := refinementLabel pj l.cj
       -- The kernel-checked form needs every row: written only without `--chunk`.
       if let some out := leanOut then
         if chunk.isSome then throw (IO.userError "--lean needs the whole certificate: drop --chunk")
         let prog ← liftD "program" (decodeProgram pj)
         let k ← liftD "refinement" (do nat (← field l.cj "refinement"))
-        writeLean out prog k l.F ((l.F.st.size + perPart - 1) / perPart)
+        writeLean out prog k name
+          (l.w.spec.toList.map (·.strong), l.w.helpers.toList.map (·.strong)) l.F
+          ((l.F.st.size + perPart - 1) / perPart)
       let t1 ← IO.monoMsNow
       -- One chunk of `k` (`certifyChunk_all`: all `k` chunks pass exactly when `certify` does).
       let ok := (match chunk with

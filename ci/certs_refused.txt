@@ -3,3 +3,6 @@ specs/alternating_bit.spock two_data | models with constraints are not supported
 specs/ewd998_pcal.spock three | models with constraints are not supported
 specs/ewd998_chan.spock three | models with constraints are not supported
 specs/increment_racy.spock two_threads | is violated
+# ci/fair/gate.spock with one fairness weakened or dropped: each of `fair`'s is needed.
+../ci/fair/gate.spock starved | refines gate_spec::main via State::as_spec: fairness 1 is violated
+../ci/fair/gate.spock held | refines gate_spec::main via State::as_spec: fairness 2 is violated

@@ -21,6 +21,10 @@ import Cert.Kernel.TokenRing
 import Cert.Kernel.IncrementLocked
 import Cert.Kernel.LockHs
 import Cert.Kernel.Peterson
+import Cert.Kernel.IncrementLockedRacy
+import Cert.Kernel.LockHsPeterson
+import Cert.Kernel.Gate
+import Cert.Kernel.Fairness
 import Cert.Kernel.Phantom
 import Cert.Backward
 import Cert.Complete
@@ -109,6 +113,13 @@ ClosureTest, Closure). -/
 #print axioms IncrementLocked.refines
 #print axioms LockHs.refines
 #print axioms Peterson.refines
+#print axioms IncrementLockedRacy.refines
+#print axioms LockHsPeterson.refines
+#print axioms Gate.refines
+#print axioms Gate.fairness
+#print axioms KernelFairness.gate
+#print axioms KernelFairness.tokenRing
+#print axioms KernelFairness.lockHsPeterson
 #print axioms SpockIR.firstOk_outs
 #print axioms SpockIR.run_stepD_bind_actionProg
 #print axioms SpockIR.evalF_mono

@@ -20,3 +20,8 @@ root = "TlcMain"
 [[lean_exe]]
 name = "spockworld"
 root = "SpockWorld"
+
+# Kernel-checked certificates that take minutes and gigabytes (KernelBig/README.md). Not a
+# default target: `lake build KernelBig`.
+[[lean_lib]]
+name = "KernelBig"

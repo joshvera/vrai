@@ -1,27 +1,49 @@
 #!/usr/bin/env bash
-# The kernel-checked certificates (formal/Cert/Cert/Kernel/*.lean) are what `spockcert --lean`
-# writes today from the corpus: re-emit each from a fresh certificate and IR, and diff. The
-# Lean build (`lake build` in formal/Cert) is what kernel-checks them. Run from the
-# repository root after building spock and spockcert.
+# The kernel-checked certificates (formal/Cert/Cert/Kernel/*.lean, formal/Cert/KernelBig/*.lean)
+# are what `spockcert --lean` writes today: re-emit each from a fresh certificate and IR, and
+# diff. The Lean build is what kernel-checks them: `lake build` in formal/Cert for Cert/Kernel,
+# `lake build KernelBig` for KernelBig (not a default target; see KernelBig/README.md). Run
+# from the repository root after building spock and spockcert.
+#
+# A row is `spec model index module`: refinement `index` of the model's `refines`, written to
+# formal/Cert/<module>.lean. Every index a listed model declares must have a row, so no
+# refinement of a kernel-checked model is left out.
 set -euo pipefail
+source ci/cert_lib.sh
 spockcert=formal/Cert/.lake/build/bin/spockcert
 out=$(realpath -m "${1:-kernel-certs}")
 mkdir -p "$out"
 failed=0
-while read -r spec model module; do
+declare -A listed declared
+while read -r spec model index module; do
   [[ -z "$spec" || "$spec" == \#* ]] && continue
-  b="$out/$module"
-  (cd spock && ./target/release/spock check "$spec" --model "$model" --certificate "$b.json" | tail -1)
+  b="$out/$(basename "$module")"
+  (cd spock && ./target/release/spock check "$spec" --model "$model" --refinement "$index" \
+     --certificate "$b.json" | tail -1)
   (cd spock && ./target/release/spock check "$spec" --model "$model" --ir-json "$b.ir.json")
+  listed["$spec $model"]+="$index "
+  declared["$spec $model"]=$(refinement_count "$b.ir.json")
   "$spockcert" --ir "$b.ir.json" --lean "$b.lean" "$b.json"
-  if ! diff -q "$b.lean" "formal/Cert/Cert/Kernel/$module.lean" > /dev/null; then
-    echo "$module: formal/Cert/Cert/Kernel/$module.lean is not what spockcert --lean writes now"
+  if ! diff -q "$b.lean" "formal/Cert/$module.lean" > /dev/null; then
+    echo "$module: formal/Cert/$module.lean is not what spockcert --lean writes now"
     failed=1
   fi
 done <<'LIST'
-examples/effects/token_ring.spock live TokenRing
-specs/increment_locked.spock two_threads IncrementLocked
-specs/lock_hs.spock two_procs LockHs
-specs/peterson.spock two_procs Peterson
+examples/effects/token_ring.spock live 0 Cert/Kernel/TokenRing
+specs/increment_locked.spock two_threads 0 Cert/Kernel/IncrementLocked
+specs/increment_locked.spock two_threads 1 Cert/Kernel/IncrementLockedRacy
+specs/lock_hs.spock two_procs 0 Cert/Kernel/LockHs
+specs/lock_hs.spock two_procs 1 Cert/Kernel/LockHsPeterson
+specs/peterson.spock two_procs 0 Cert/Kernel/Peterson
+../ci/fair/gate.spock fair 0 Cert/Kernel/Gate
+specs/ewd840.spock ring_of_3 0 KernelBig/Ewd840
 LIST
+for sm in "${!declared[@]}"; do
+  want=$(seq -s ' ' 0 $((declared[$sm] - 1)))
+  have=$(tr ' ' '\n' <<< "${listed[$sm]}" | sort -n | xargs)
+  if [[ "$want" != "$have" ]]; then
+    echo "$sm: declares refinements $want; the list has $have"
+    failed=1
+  fi
+done
 exit $failed

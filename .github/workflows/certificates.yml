@@ -1,7 +1,7 @@
 name: certificates
 on:
   push:
-    paths: ["spock/**", "formal/Cert/**", "formal/SpockIR/**", "formal/Composed/**", "ci/cert*", ".github/workflows/certificates.yml", ".github/actions/lean/**"]
+    paths: ["spock/**", "formal/Cert/**", "formal/SpockIR/**", "formal/Composed/**", "ci/cert*", "ci/kernel_certs.sh", "ci/fair/**", "ci/vacuous/**", ".github/workflows/certificates.yml", ".github/actions/lean/**"]
   workflow_dispatch:
 jobs:
   # Spock emits certificates for corpus refinements; the Lean checker (formal/Cert) checks
@@ -33,10 +33,33 @@ jobs:
         run: |
           rustup toolchain install 1.97 --profile minimal
           cargo +1.97 build -q --release --bin spock
-      - name: emit and check certificates
+      - name: emit and check certificates, one per refinement each model declares
         run: ci/certs.sh certs
       - name: the kernel-checked certificates are what spockcert --lean writes
         run: ci/kernel_certs.sh kernel-certs
+  # The kernel-checked certificate of ewd840 (302 nodes): minutes and gigabytes, so it is not a
+  # default Lake target and runs on request only (formal/Cert/KernelBig/README.md). That the
+  # committed file is what `spockcert --lean` writes is checked on every push, by
+  # ci/kernel_certs.sh above.
+  kernel-big:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: jog-4vcpu
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/lean
+        with:
+          key: cert-big
+      - name: kernel-check the big certificates
+        working-directory: formal/Cert
+        shell: bash
+        run: "{ time lake build KernelBig; } 2>&1 | tee build-big.log"
+      - name: no sorry, no axioms beyond Lean's three
+        working-directory: formal/Cert
+        run: |
+          if grep -nE "declaration uses .sorry.|sorryAx" build-big.log; then exit 1; fi
+          grep -q "'Ewd840.refines' depends on axioms" build-big.log
+          if grep -o "depends on axioms: \[.*\]" build-big.log | grep -vE "^depends on axioms: \[(propext|Classical.choice|Quot.sound)(, (propext|Classical.choice|Quot.sound))*\]$"; then exit 1; fi
   rust-tests:
     runs-on: jog
     timeout-minutes: 90
