@@ -47,6 +47,28 @@ pub(crate) struct Lowered<'p> {
     pub probability: Vec<(&'p str, spock_ir::ProbabilityOp, FnId)>,
     /// What a certificate (F0014) evaluates on the graph, when one is asked for.
     pub cert: Option<CertPlan>,
+    /// What a probing walk evaluates at its states ([`crate::walk::Walks::probe`]).
+    pub probe: Option<ProbePlan>,
+}
+
+/// What a probing walk evaluates ([`crate::walk::Probe`]): for every refinement of the model
+/// the mapping and the spec's fairness read through it, and the model's own fairness, each
+/// compiled as a certificate's are ([`CertPlan`]), with each condition's arguments and view
+/// as functions of their own.
+pub(crate) struct ProbePlan {
+    /// Per refinement, in the model's order: the mapping, and the spec's fairness.
+    pub refinements: Vec<(FnId, Vec<FairProbe>)>,
+    pub helpers: Vec<FairProbe>,
+}
+
+/// One fairness condition of a [`ProbePlan`].
+pub(crate) struct FairProbe {
+    pub fair: Fair,
+    /// Each argument of the action, `fn(binders..) -> T`.
+    pub args: Vec<FnId>,
+    /// What a step must change, `fn(self: State) -> T` of the model's state (through the
+    /// mapping, for a spec's condition); `None` when it is the whole state.
+    pub view: Option<FnId>,
 }
 
 /// The predicates a certificate for one of the model's refinements needs (F0014), each
@@ -290,13 +312,18 @@ enum Level {
 }
 
 pub(crate) fn lower(program: &Program) -> Result<Lowered<'_>, Error> {
-    lower_for(program, None)
+    lower_for(program, None, false)
 }
 
-/// [`lower`], and the predicates of a certificate for refinement `cert` (F0014).
-pub(crate) fn lower_for(program: &Program, cert: Option<usize>) -> Result<Lowered<'_>, Error> {
+/// [`lower`], and the predicates of a certificate for refinement `cert` (F0014), and with
+/// `probe` those of a probing walk.
+pub(crate) fn lower_for(
+    program: &Program,
+    cert: Option<usize>,
+    probe: bool,
+) -> Result<Lowered<'_>, Error> {
     let properties = &program.model.properties;
-    if properties.is_empty() && cert.is_none() {
+    if properties.is_empty() && cert.is_none() && !probe {
         let program = Cow::Borrowed(program);
         return Ok(Lowered {
             program,
@@ -307,6 +334,7 @@ pub(crate) fn lower_for(program: &Program, cert: Option<usize>) -> Result<Lowere
             past: past::Properties::default(),
             probability: Vec::new(),
             cert: None,
+            probe: None,
         });
     }
     let past = past::Properties::lower(program)?;
@@ -396,6 +424,22 @@ pub(crate) fn lower_for(program: &Program, cert: Option<usize>) -> Result<Lowere
         }
         None => None,
     };
+    let probe = probe.then(|| {
+        let mut one = |f: &Fairness, via: Option<(FnId, Ty)>| FairProbe {
+            fair: fair_via(&mut lowered, f, via, &mut live.fns),
+            args: fair_args(&mut lowered, f, &mut live.fns),
+            view: fair_view(&mut lowered, f, via, &mut live.fns),
+        };
+        let refinements = (program.model.refinements.iter())
+            .map(|r| {
+                let via = Some((r.map, r.state));
+                (r.map, r.fairness.iter().map(|f| one(f, via)).collect())
+            })
+            .collect();
+        let helpers = program.model.fairness.iter().map(|f| one(f, None)).collect();
+        live.fns.extend(program.model.refinements.iter().map(|r| (r.map, 1, 0)));
+        ProbePlan { refinements, helpers }
+    });
     Ok(Lowered {
         program: Cow::Owned(lowered),
         initial,
@@ -405,6 +449,7 @@ pub(crate) fn lower_for(program: &Program, cert: Option<usize>) -> Result<Lowere
         past,
         probability,
         cert,
+        probe,
     })
 }
 
@@ -612,6 +657,65 @@ pub(crate) fn fair_via(
     let enabled = predicate(program, 1, changing);
     let taken = predicate(program, 2, taking);
     Fair { strong: fairness.strong, locals: m, binders, enabled, taken }
+}
+
+/// Adds each argument of `fairness`'s action as `fn(binders..) -> T`, for a probing walk.
+fn fair_args(
+    program: &mut Program,
+    fairness: &Fairness,
+    fns: &mut Vec<(FnId, usize, usize)>,
+) -> Vec<FnId> {
+    let m = fairness.locals.len();
+    let name = format!("{} (a fair argument)", program.actions[fairness.action.index()].name);
+    (fairness.args.iter())
+        .map(|arg| {
+            program.fns.push(Function {
+                name: name.clone(),
+                params: m as u32,
+                locals: fairness.locals.clone(),
+                ret: arg.ty,
+                body: arg.clone(),
+                recursive: false,
+                span: fairness.span,
+            });
+            let f = FnId(u32::try_from(program.fns.len() - 1).expect("fewer than 2^32 functions"));
+            fns.push((f, 0, m));
+            f
+        })
+        .collect()
+}
+
+/// What a step of `fairness` must change, as a function of the model's state: its `changes`,
+/// of the state `via` maps to when there is a mapping. `None` without a `changes`.
+fn fair_view(
+    program: &mut Program,
+    fairness: &Fairness,
+    via: Option<(FnId, Ty)>,
+    fns: &mut Vec<(FnId, usize, usize)>,
+) -> Option<FnId> {
+    let changes = fairness.changes?;
+    let f = match via {
+        None => changes,
+        Some((map, high)) => {
+            let span = fairness.span;
+            let state = program.intern(Type::Def(program.state));
+            let ret = program.fns[changes.index()].ret;
+            let this = Expr { kind: ExprKind::Local(LocalId(0)), ty: state, span };
+            let mapped = Expr { kind: ExprKind::Call(map, vec![this]), ty: high, span };
+            program.fns.push(Function {
+                name: format!("{} (through the mapping)", program.fns[changes.index()].name),
+                params: 1,
+                locals: vec![Local { name: "self".to_owned(), ty: state, span }],
+                ret,
+                body: Expr { kind: ExprKind::Call(changes, vec![mapped]), ty: ret, span },
+                recursive: false,
+                span,
+            });
+            FnId(u32::try_from(program.fns.len() - 1).expect("fewer than 2^32 functions"))
+        }
+    };
+    fns.push((f, 1, 0));
+    Some(f)
 }
 
 /// The parts of `formula` that must all hold, each under the `all` binders around it.

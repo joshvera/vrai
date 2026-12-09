@@ -573,7 +573,8 @@ fn checked(
                     Mode::Certify(request) => Some(request.refinement),
                     _ => None,
                 };
-                properties::lower_for(program, cert)
+                let probe = matches!(mode, Mode::Walks(batch) if batch.probe);
+                properties::lower_for(program, cert, probe)
             }) {
             Ok(lowered) => lowered,
             Err(err) => {
@@ -1001,12 +1002,12 @@ fn run(
         let levels = std::panic::catch_unwind(AssertUnwindSafe(|| {
             let (mut outcome, depth) = match (search.initial(), mode) {
                 (Some(stopped), _) => stopped,
-                (None, Mode::Walk(walk)) => (walk_outcome(search.walked(walk)), 0),
+                (None, Mode::Walk(walk)) => (walk_outcome(search.walked(walk, None)), 0),
                 (None, Mode::Walks(batch)) => {
                     for (i, walk) in batch.walks.iter().enumerate() {
                         // What `checked` would report for this walk alone: a walk reaches
                         // no graph check, so its unchecked are the lowering's.
-                        let outcome = walk_outcome(search.walked(walk));
+                        let outcome = walk_outcome(search.walked(walk, lowered.probe.as_ref()));
                         let mut alone = report(search.distinct, search.generated, 0, outcome);
                         alone.unchecked = lowered.unchecked_names();
                         alone.search = Some(search.stats());
@@ -2372,7 +2373,11 @@ impl<'a> Search<'a, '_> {
     /// search checks a new state (types, invariants, then the step properties of the step
     /// to it): the first that fails stops the walk, which ends at that state, and is the
     /// walk's outcome.
-    fn walked(&mut self, walk: &crate::walk::Walk) -> Result<Option<Outcome>, String> {
+    fn walked(
+        &mut self,
+        walk: &crate::walk::Walk,
+        probe: Option<&properties::ProbePlan>,
+    ) -> Result<Option<Outcome>, String> {
         use crate::walk::{Refused, Stopped, Walked};
         let shared = self.shared;
         let compiled = shared.compiled;
@@ -2401,6 +2406,8 @@ impl<'a> Search<'a, '_> {
         // SAFETY: every id here came from this set. A packed set unpacks it.
         let got = unsafe { shared.seen.state(init) };
         let mut cur = as_words(&got)[..vars].to_vec();
+        // A probing walk keeps each state's words, to evaluate there once it has ended.
+        let mut visited: Vec<Vec<Word>> = probe.map(|_| vec![cur.clone()]).unwrap_or_default();
         let mut goals: Vec<(ActionId, usize, State)> = Vec::new();
         let mut offered: Vec<Vec<(ActionId, u32)>> = Vec::new();
         let pickable = |a: &ActionId| walk.pick_below.is_none_or(|n| a.index() < n);
@@ -2520,6 +2527,9 @@ impl<'a> Search<'a, '_> {
                 violation = Some(Outcome::PropertyViolated { name, trace: trace.clone() });
             }
             cur = next;
+            if probe.is_some() {
+                visited.push(cur.clone());
+            }
             if violation.is_some() {
                 stopped = Stopped::Violated;
                 break;
@@ -2530,9 +2540,135 @@ impl<'a> Search<'a, '_> {
             let succs = self.successors_of(&cur, &keep)?;
             note(self, trace.len() - 1, &succs);
         }
+        let probe = probe.map(|plan| self.probe(plan, &visited));
         *walk.found.lock().expect("the walk") =
-            Walked { trace, stopped, ambiguous, refused: None, goals, offered };
+            Walked { trace, stopped, ambiguous, refused: None, goals, offered, probe };
         Ok(violation)
+    }
+
+    /// What a probing walk evaluates at the states `words` ([`crate::walk::Probe`]).
+    fn probe(&mut self, plan: &properties::ProbePlan, words: &[Vec<Word>]) -> crate::walk::Probe {
+        use crate::walk::{Probe, Probed};
+        let model = &self.shared.program.model;
+        let mut spec = Vec::new();
+        for ((_, fairs), r) in plan.refinements.iter().zip(&model.refinements) {
+            spec.push(self.probe_instances(fairs, &r.fairness, &words[0]));
+        }
+        let helpers = self.probe_instances(&plan.helpers, &model.fairness, &words[0]);
+        let mut at = Vec::with_capacity(words.len());
+        for w in words {
+            let found = self.successors_of(w, &|_| true);
+            let nexts: Vec<&[Word]> = match &found {
+                Ok(succs) => succs.iter().map(|(_, _, slots)| &slots[..]).collect(),
+                Err(_) => Vec::new(),
+            };
+            let mut refinements = Vec::new();
+            for (k, (map, fairs)) in plan.refinements.iter().enumerate() {
+                let image = self.probe_value(*map, &[], w, model.refinements[k].state);
+                let insts = spec[k].as_ref().map_or(&[][..], |all| &all[..]);
+                refinements.push((image, self.probe_at(fairs, insts, w, &nexts)));
+            }
+            let insts = helpers.as_ref().map_or(&[][..], |all| &all[..]);
+            let helpers = self.probe_at(&plan.helpers, insts, w, &nexts);
+            let successors = match &found {
+                Ok(succs) => Ok((succs.iter())
+                    .map(|(action, _, slots)| (*action, self.fields(slots)))
+                    .collect()),
+                Err(message) => Err(message.clone()),
+            };
+            at.push(Probed { successors, refinements, helpers });
+        }
+        let list = |all: Result<Vec<(crate::walk::Instance, Vec<Word>)>, String>| {
+            all.map(|all| all.into_iter().map(|(inst, _)| inst).collect())
+        };
+        Probe { spec: spec.into_iter().map(list).collect(), helpers: list(helpers), at }
+    }
+
+    /// The value of the compiled function `f` of the state `cur`, with `args` after it.
+    fn probe_value(
+        &mut self,
+        f: spock_ir::FnId,
+        args: &[Word],
+        cur: &[Word],
+        ty: spock_ir::Ty,
+    ) -> Result<Value, String> {
+        let shared = self.shared;
+        let param = shared.compiled.params.get(&f).expect("a probe's function is compiled");
+        let word =
+            self.walk.value_with(&mut self.heap, param, args, cur, None).map_err(|e| e.message)?;
+        Ok(decode(shared.program, shared.store, word, ty))
+    }
+
+    /// The instances of the conditions `fairs` (of `fairness`), each with its binders' words.
+    fn probe_instances(
+        &mut self,
+        fairs: &[properties::FairProbe],
+        fairness: &[spock_ir::Fairness],
+        any: &[Word],
+    ) -> Result<Vec<(crate::walk::Instance, Vec<Word>)>, String> {
+        let shared = self.shared;
+        let mut out = Vec::new();
+        for (index, (f, source)) in fairs.iter().zip(fairness).enumerate() {
+            let mut all = Vec::new();
+            {
+                let mut env = live::Env {
+                    params: &shared.compiled.params,
+                    store: shared.store,
+                    heap: &mut self.heap,
+                    vm: &mut self.walk,
+                    any,
+                };
+                let mut args = vec![Word::FALSE; f.fair.locals];
+                live::combinations(&f.fair.binders, &mut args, &mut env, &mut all)
+                    .map_err(|e| e.message)?;
+            }
+            for words in all {
+                let binders = (f.fair.binders.iter())
+                    .map(|(x, _)| {
+                        let ty = source.locals[x.index()].ty;
+                        decode(shared.program, shared.store, words[x.index()], ty)
+                    })
+                    .collect();
+                let args = (f.args.iter().zip(&source.args))
+                    .map(|(arg, expr)| self.probe_value(*arg, &words, any, expr.ty))
+                    .collect();
+                let inst =
+                    crate::walk::Instance { fairness: index, strong: f.fair.strong, binders, args };
+                out.push((inst, words));
+            }
+        }
+        Ok(out)
+    }
+
+    /// Each instance of `insts` (of the conditions `fairs`, with its binders' words) at the
+    /// state `cur`, whose successors are `nexts`.
+    fn probe_at(
+        &mut self,
+        fairs: &[properties::FairProbe],
+        insts: &[(crate::walk::Instance, Vec<Word>)],
+        cur: &[Word],
+        nexts: &[&[Word]],
+    ) -> Vec<crate::walk::InstanceAt> {
+        let shared = self.shared;
+        let params = &shared.compiled.params;
+        let mut out = Vec::with_capacity(insts.len());
+        for (inst, args) in insts {
+            let f = &fairs[inst.fairness];
+            let enabled = params.get(&f.fair.enabled).expect("fairness is compiled");
+            let taken = params.get(&f.fair.taken).expect("fairness is compiled");
+            let holds = |this: &mut Self, param, next| {
+                let v = this.walk.value_with(&mut this.heap, param, args, cur, next);
+                v.map(|v| this.heap.as_bool(v)).map_err(|e| e.message)
+            };
+            let en = holds(self, enabled, None);
+            let tk = nexts.iter().map(|next| holds(self, taken, Some(next))).collect();
+            let view = f.view.map(|v| {
+                let ty = shared.program.fns[v.index()].ret;
+                self.probe_value(v, &[], cur, ty)
+            });
+            out.push(crate::walk::InstanceAt { enabled: en, taken: tk, view });
+        }
+        out
     }
 
     /// The slots of `parent`'s `k`th successor.

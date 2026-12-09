@@ -1,0 +1,45 @@
+// A counter going round with a bit of noise beside it. Its fairness conditions each say
+// what a step must change (`changes`), which no corpus spec does: `views.spock` refines it,
+// so that the walk diff (ci/walkdiff.py) compares the views.
+type Hour = 0..=3;
+
+struct State {
+    n: Hour,
+    noise: Bool,
+    seen: Set<Hour>
+}
+
+impl State {
+    action init() -> State {
+        State { n: 0, noise: false, seen: {} }
+    }
+
+    action tick(self) -> State {
+        State { n: (self.n + 1) % 4, noise: self.noise, seen: self.seen | {self.n} }
+    }
+
+    action flip(self) -> State {
+        State { n: self.n, noise: !self.noise, seen: self.seen }
+    }
+
+    // Jump to `k`, from the hour before it.
+    action jump(self, k: Hour) -> State {
+        require (self.n + 1) % 4 == k;
+        State { n: k, noise: self.noise, seen: self.seen | {self.n} }
+    }
+
+    action next(self) -> State {
+        any { self.tick(), self.flip() }
+    }
+}
+
+spec main {
+    init = State::init;
+    next = State::next;
+    fairness = [
+        // A step of `next` that moves the counter: a flip doesn't count.
+        weakly_fair(State::next, changes: |s: State| s.n),
+        strongly_fair(State::flip, changes: |s: State| (s.noise, s.seen)),
+        all k: Hour { weakly_fair(|s: State| s.jump(k), changes: |s: State| s.seen) },
+    ];
+}

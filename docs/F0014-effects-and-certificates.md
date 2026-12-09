@@ -1,6 +1,6 @@
 # F0014 - Effects, certificates and effect traces in Spock
 
-- Status: Draft, rev 2.12 (an exact machine-closure test, §2; rev 2.11 added binary certificates and chunk-local loading, rev 2.10 §4, the raft-rs case study). All three parts are built; this text describes what is built, and
+- Status: Draft, rev 2.13 (the walk diff covers what a certificate reads, §2; rev 2.12 an exact machine-closure test, §2; rev 2.11 added binary certificates and chunk-local loading, rev 2.10 §4, the raft-rs case study). All three parts are built; this text describes what is built, and
   "Not yet" lists what isn't. Fork RFD; not proposed upstream.
 - Reviews (Fable, `research/effects-certs/` in the project files): rev 1 3/5; rev 2 3.5/5;
   rev 2.4 3.5/5 (§1 2.5, §2 4.5, §3 3.5). Rev 2.5 applies rev 2.4's changes 1 to 5: opacity
@@ -343,7 +343,7 @@ reported.
 ### What is trusted
 
 - The Lean IR evaluator renders Spock's semantics (`formal/SpockIR`; tested by the walk diff in
-  `spockir.yml`, not proved). `Eval` is `partial`, so the specs are defined by it.
+  `spockir.yml`, not proved: "The walk diff" below says what it compares). `Eval` is `partial`, so the specs are defined by it.
 - The Spock front end (source to IR, RFD0005's lowering, handler substitution), the JSON
   decoders, and the reading of RFD0005's fairness as `A`, `Q`, `H`, `sf`.
 - `spockcert` aligns the file with the World and runs `certify` as compiled code, or one
@@ -356,6 +356,91 @@ reported.
   its own (`spock check --ir-json`), and the pass is about that program. Without `--ir` the
   verdict says "unbound" and the exit code is non-zero. CI makes the IR with the same binary, so this catches an edited
   file, not an emitter fault. The printed IR fingerprint is Lean's 64-bit `hash`, not a digest.
+
+### The walk diff (rev 2.13)
+
+Translation validation of the Lean evaluator against the engine, on random walks: 20 walks
+of at most 40 steps of every corpus model (`spock/specs`, `spock/examples`), and of
+`ci/walk_specs/views.spock`. `spockir.yml`, job `walks`, runs it against the engine in
+`spock/`, the one that writes certificates. It is a test: agreement on the states the walks
+visit, not a proof, and both sides read the same IR from the same front end.
+
+The engine side is `tools/spock/walk_dump.rs`, an example of `spock_engine`. A probing
+walk (`walk::Walks::probe`, `walk::Probe`) evaluates at each state of the walk what a
+certificate reads there, for every refinement the model declares: every successor `next`
+emits, the image under the mapping, and each fairness instance's `enabled` and `taken`
+with the predicates `spock check --certificate` compiles (`properties::fair_via`), with the
+instance lists (condition, binders, arguments, strong flag) and each `changes` view. The
+Lean side is `spockwalk` (`formal/Cert/WalkMain.lean`), which computes the same with the
+definitions `certify_sound` is about: `World.ofIR`, `instancesAll`, `callFn` on the
+mapping, `absInits`, `absSucc`, `succL`, `enabledB`, `angleB`, `view`. `ci/walkdiff.py`
+compares, per dimension:
+
+| Dimension | Engine | Lean |
+|---|---|---|
+| `init`, `step`, `error`, `invariant`, `moves` | the walk: its states, where it erred or stopped, the moves offered | `initStates`, `successors`, `predicate` |
+| `succset`, `succorder` | the successors that are not the state, as a set and in order of first occurrence | `World.succL` (self-loops removed) |
+| `map` | the image of each walk state, per refinement | `callFn w.map [s]` |
+| `specinit` | a walk exists, so the initial-states property held | the image of the first state is in `absInits` |
+| `specstep` | the walk went on, or stopped on the refinement's step property | the images are in `absSucc`, or equal |
+| `instances`, `strong` | the instances of each spec's and the model's fairness, in order | `instancesAll` |
+| `enabled` | the compiled `enabled`, per instance and state | `enabledB` (full enumeration), with `instOK` |
+| `taken` | the compiled `taken`, per instance, state and successor | `angleB` |
+| `view` | the `changes` view, per instance and state | `World.view` |
+| `canonical` | each state as the engine wrote it | the value Lean decodes it to, written back; and `Val.canonical` of every value Lean wrote |
+
+Values are compared as written. `walkdiff.py` used to sort sets and maps on both sides
+before comparing; it now sorts nothing, and a set or map whose elements are in another
+order on the two sides is a disagreement of its own kind (`*_order`). The engine writes a
+set or map in the order its store holds it, which is sorted in Spock's order
+(`spock_engine/src/order.rs`, `report.rs`); the dump sorts nothing. That this is Lean's
+canonical order (`Val.cmp`) is what `canonical` tests. The script exits 1 on any disagreement, which it did
+not before. Lean `limit` and `unsupported` answers are inconclusive.
+
+Result at this revision (257 models: 255 of the corpus and the 2 of `views.spock`):
+199 agree, 53 are refused by the engine's walk (28 constraints, 16 symmetry, 9 no initial
+state or no walk), 4 do not load in Lean (`BitVec` values), 1 times out in Lean
+(`game_of_life/four_by_four`: 65,536 initial states). No disagreement in any dimension:
+
+| Dimension | Comparisons that agree | Models |
+|---|---|---|
+| `succset`, `succorder`, `canonical` | 77,651 each | 199 |
+| `map` | 12,807 | 23 (27 refinements) |
+| `specinit` | 540 | 23 |
+| `specstep` | 12,267 | 23 |
+| `instances` | 4,520 lists | 199 |
+| `strong` | 7,520 | 72 |
+| `enabled` | 240,438 | 72 |
+| `taken` | 984,022 | 72 |
+| `view` | 11,808 | 2 |
+
+22,083 of the 77,651 states have a self-loop or a repeated successor, so the removal is
+exercised. No corpus fairness has a `changes` and no corpus walk stops on a refinement's
+step property; `ci/walk_specs/views.spock` has both, and is the only evidence for `view`
+and for a step the engine rejects (20 walks). Not compared: a model with a `view` (the
+engine does not check one, `compile.rs`), a model the walk refuses (constraints, symmetry),
+the liveness verdicts, and the ranking.
+
+Seeded bugs (`walkdiff.py --seeded`, on the models that agree within 2 s and have a place
+for the bug): a wrong mapping in the IR Lean reads (the first Boolean negated, integer
+plus one, or set emptied) is caught on 18 of 18 models, a dropped fairness condition on 70
+of 70, a flipped strong flag on 70 of 70, a set written in reverse in the engine's file on
+20 of 20 and in Lean's answers on 20 of 20. CI fails if a kind is caught on no model. The
+operator swaps of rev 2.7 (`--mutants`) still run, on the model's part alone.
+
+**Values out of canonical form.** `spockwalk` also runs the evaluator from each walk state
+with every set and map reversed (`Val.scramble`), and compares with the answer from the
+canonical state. The evaluator neither ignores the order nor refuses it: the successors
+differ in 42,311 of 58,360 such states and are the same in 14,578 (1,471 in another
+order), an invariant's value differs in 4,259, and on the `views` models an instance's
+enabledness differs in 730 of 856 (a reversed set makes the view "change"). The cause is
+in the value operations, which assume sorted input: `Val.put` on an unsorted map adds a
+second entry for a key it has, and `Val.cmp` orders a set by its list. So structural
+equality of `Val` is the semantic one only for canonical values. Both decoders make them
+(`decodeVal`, `Bin.read`: `Val.mkSet`, `Val.put`), and every value the evaluator returned
+from a canonical state in this run is canonical (0 of 77,651 states with a value out of
+form among the state, its successors, images and views). That the evaluator keeps
+canonical form is tested here, not proved.
 
 ### Results
 
