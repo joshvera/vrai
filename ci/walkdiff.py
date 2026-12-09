@@ -2,7 +2,8 @@
 """The engine's random walks against the Lean evaluator (formal/SpockIR, formal/Cert).
 
 usage: walkdiff.py LEAN_EXE IR_DIR WALK_DIR WORK_DIR [--timeout S] [--only SUBSTR]
-                   [--base] [--mutants N | --seeded]
+                   [--base] [--min-agree N] [--min-models DIM=N,...]
+                   [--mutants N [--min-caught N] | --seeded]
 
 LEAN_EXE is `spockwalk` (formal/Cert/WalkMain.lean); with --base it is `spockir`
 (formal/SpockIR), which answers the model's part alone.
@@ -42,9 +43,17 @@ What a certificate reads (walks with the engine's probe), each a dimension of th
 Not gating, reported under OTHER: `scramble_*` (what the Lean evaluator answers from a state
 whose sets and maps are reversed, against its answer from the canonical state).
 
-Lean `limit` and `unsupported` answers are inconclusive. Writes WORK_DIR/summary.json,
-prints one line per model, the totals and the table of dimensions, and exits 1 if a model
-disagrees or the Lean side crashes."""
+Lean `limit` and `unsupported` answers are inconclusive. A walk with the engine's probe that
+Lean leaves unanswered (no `spec`/`helpers` in its first line, no `refs`/`helpers` at a
+state, or lists of another length than the model's refinements and instances) is a
+disagreement (`probe_*`), not a skipped comparison; with --base Lean answers no probe and
+none is compared.
+
+Writes WORK_DIR/summary.json, prints one line per model, the totals and the table of
+dimensions, and exits 1 if a model disagrees, the Lean side crashes, or the run is below a
+floor: no model agrees at all, fewer than --min-agree models agree, or a dimension has fewer
+agreeing models than --min-models gives it (so an empty walk directory, or a run in which
+every model timed out, fails)."""
 import argparse, collections, copy, json, os, subprocess, sys, time
 
 DIMENSIONS = ["init", "step", "error", "invariant", "moves", "succset", "succorder", "canonical",
@@ -148,20 +157,21 @@ def diff_model(exe, ir, walk_file, work, timeout, base=False, lean_edit=None):
     refs = prog["model"].get("refinements", [])
     for wi, w in enumerate(walks):
         if w["states"]:
-            diff_walk(t, wi, w, head, at, state_ty, refs)
+            diff_walk(t, wi, w, head, at, state_ty, refs, base)
     agreeing = sum(c["agree"] for c in t.dim.values())
     cls = "disagree" if t.kinds else ("agree" if agreeing else "inconclusive")
     return {"model": name, "class": cls, "dims": {d: dict(c) for d, c in t.dim.items() if c},
             "kinds": dict(t.kinds), "other": dict(t.other), "examples": t.examples, "secs": secs,
             "refinements": len(refs), "probed": any(w.get("probe") for w in walks)}
 
-def diff_walk(t, wi, w, head, at, state_ty, refs):
+def diff_walk(t, wi, w, head, at, state_ty, refs, base=False):
+    """`base`: Lean is `spockir`, which answers the model's part and no probe."""
     init = head["init"]
     sv = [{"Struct": [state_ty, s["fields"]]} for s in w["states"]]
     outcome = w.get("outcome") if isinstance(w.get("outcome"), dict) else {}
     engine_error = "Error" in outcome
     violated = outcome.get("PropertyViolated", {}).get("name")
-    probe = w.get("probe")
+    probe = None if base else w.get("probe")
     first = at.get((wi, 0), {})
     if "error" in init:
         t.inconclusive("init", init["error"]["kind"])
@@ -171,8 +181,16 @@ def diff_walk(t, wi, w, head, at, state_ty, refs):
         t.disagree("init", "init_order", {"walk": wi, "state": sv[0]})
     else:
         t.disagree("init", "init_missing", {"walk": wi, "state": sv[0]})
-    if probe and "spec" in head:
-        diff_instances(t, wi, probe, head, refs)
+    if probe:
+        # Lean's first line must answer the probe, for each refinement the IR declares.
+        if not (isinstance(head.get("spec"), list) and "helpers" in head
+                and len(head["spec"]) == len(probe["spec"]) == len(refs)):
+            t.disagree("instances", "probe_head_unanswered",
+                       {"walk": wi, "refinements": len(refs), "engine": len(probe["spec"]),
+                        "lean": len(head["spec"]) if isinstance(head.get("spec"), list) else None})
+            probe = None  # nothing to compare the states' probes against
+        else:
+            diff_instances(t, wi, probe, head, refs)
     for i, s in enumerate(sv):
         l = at.get((wi, i))
         where = {"walk": wi, "i": i}
@@ -245,10 +263,17 @@ def diff_walk(t, wi, w, head, at, state_ty, refs):
                            "lean": len(changing), "lean_distinct": len(set(changing))})
         elif last and w.get("stopped") == "no_moves" and changing:
             t.disagree("moves", "lean_moves_at_engine_deadend", {**where, "lean_n": len(changing)})
-        if probe and "refs" in l:
-            # The step to the walk's last state stopped the walk when it was violated.
-            stops = not last and i + 1 == len(sv) - 1 and w.get("stopped") == "violated"
-            diff_probe(t, where, probe["at"][i], l, s, succ, state_ty, refs, nk, stops, violated)
+        if probe:
+            p = probe["at"][i]
+            if not (isinstance(l.get("refs"), list) and isinstance(l.get("helpers"), list)
+                    and len(l["refs"]) == len(refs) and "succl" in l):
+                t.disagree("succset", "probe_state_unanswered", {**where, "lean_keys": sorted(l)})
+            elif not is_err(p["succs"]) and len(p["refs"]) != len(refs):
+                t.disagree("map", "probe_refs_count", {**where, "engine": len(p["refs"])})
+            else:
+                # The step to the walk's last state stopped the walk when it was violated.
+                stops = not last and i + 1 == len(sv) - 1 and w.get("stopped") == "violated"
+                diff_probe(t, where, p, l, s, succ, state_ty, refs, nk, stops, violated, head)
 
 def inst_key(x):
     return (x["fairness"], raw(x["binders"]), raw(x["args"]))
@@ -280,10 +305,11 @@ def diff_instances(t, wi, probe, head, refs):
         else:
             t.disagree("instances", "instances_differ", {**where, "engine": e, "lean": l})
 
-def diff_probe(t, where, p, l, s, succ, state_ty, refs, nk, stops, violated):
+def diff_probe(t, where, p, l, s, succ, state_ty, refs, nk, stops, violated, head):
     """What a certificate reads at one state: `p` the engine's probe there, `l` Lean's
     line, `succ` Lean's successors as written, `nk` the walk's next state. The step to it
-    stopped the walk when `stops`, on the step property `violated` if it names one."""
+    stopped the walk when `stops`, on the step property `violated` if it names one. `head`
+    is Lean's first line: its instance lists are the ones each state must answer for."""
     sk = raw(s)
     es = p["succs"]
     if is_err(es):
@@ -295,7 +321,7 @@ def diff_probe(t, where, p, l, s, succ, state_ty, refs, nk, stops, violated):
     # Self-loops removed on both sides: Lean's `succl` is what `World.succL` keeps, and
     # `nonself` the same by the values' encodings. Both must be the successors that are
     # not, as written, the state.
-    kept = l.get("succl", l["nonself"])
+    kept = l["succl"]
     lean_ns = list(dict.fromkeys(succ[j] for j in kept))
     engine_ns = list(dict.fromkeys(x for x in ek if x != sk))
     if len(ek) != len(engine_ns):
@@ -314,7 +340,15 @@ def diff_probe(t, where, p, l, s, succ, state_ty, refs, nk, stops, violated):
                    {**where, "engine_only": [json.loads(x) for x in set(engine_ns) - set(lean_ns)][:2],
                     "lean_only": [json.loads(x) for x in set(lean_ns) - set(engine_ns)][:2]})
 
-    def insts(engine, lean, of):
+    def insts(engine, lean, of, listed):
+        """`listed`: the instances of Lean's first line, which `diff_instances` compared."""
+        if is_err(listed):
+            return  # Lean has no instance list: reported under `instances`
+        if len(lean) != len(listed):
+            # Lean listed instances it does not answer for at this state.
+            t.disagree("enabled", "probe_instances_unanswered",
+                       {**where, "of": of, "listed": len(listed), "lean": len(lean)})
+            return
         if len(engine) != len(lean):
             return  # the instance lists disagree: reported under `instances`
         for n, (e, x) in enumerate(zip(engine, lean)):
@@ -349,8 +383,8 @@ def diff_probe(t, where, p, l, s, succ, state_ty, refs, nk, stops, violated):
             if e["view"] is not None or x["view"] is not None:
                 t.values("view", e["view"], x["view"], w2)
 
-    insts(p["helpers"], l["helpers"], "helpers")
-    for k, (pr, lr) in enumerate(zip(p["refs"], l["refs"])):
+    insts(p["helpers"], l["helpers"], "helpers", head["helpers"])
+    for k, (pr, lr) in enumerate(zip(p["refs"], l["refs"])):  # both of len(refs): the caller checked
         w2 = {**where, "refinement": k}
         if is_err(lr):
             t.inconclusive("map", "world"); continue
@@ -376,7 +410,7 @@ def diff_probe(t, where, p, l, s, succ, state_ty, refs, nk, stops, violated):
                 t.agree("specstep")
             else:
                 t.disagree("specstep", "specstep_differ", {**w2, "engine": not stops, "lean": lr["step"][lj]})
-        insts(pr["insts"], lr["insts"], f"spec {k}")
+        insts(pr["insts"], lr["insts"], f"spec {k}", head["spec"][k])
 
 SWAPS = [("Add", "Sub"), ("Sub", "Add"), ("Lt", "Le"), ("Le", "Lt"), ("Gt", "Ge"), ("Ge", "Gt"),
          ("And", "Or"), ("Or", "And"), ("Eq", "Ne"), ("Ne", "Eq")]
@@ -454,6 +488,27 @@ def wrong_strong(prog):
             fs[0]["strong"] = not fs[0]["strong"]; return "a strong flag flipped"
     return None
 
+def wrong_guard(prog):
+    """The action of the first fairness condition replaced, for that condition only, by a
+    copy with another guard: its leading `require` negated, or, without one, never enabled.
+    The model's and the spec's `next` keep the original, so the successors still agree: only
+    what the evaluator answers for the instance (`World.enabledB`, `World.angleB`) changes."""
+    for fs in fairness_lists(prog):
+        if fs:
+            action = copy.deepcopy(prog["actions"][fs[0]["action"]])
+            body = action["body"]
+            if isinstance(body, dict) and "If" in body and body["If"]["otherwise"] == "Stop":
+                cond = body["If"]["cond"]
+                cond["kind"] = {"Unary": ["Not", copy.deepcopy(cond)]}
+                what = "a fairness action's guard negated"
+            else:
+                action["body"] = "Stop"
+                what = "a fairness action never enabled"
+            prog["actions"].append(action)
+            fs[0]["action"] = len(prog["actions"]) - 1
+            return what
+    return None
+
 def reverse_first(v):
     """Reverses the first set or map of two or more elements inside the value `v`."""
     if isinstance(v, dict):
@@ -480,12 +535,15 @@ def noncanonical_lean(lines):
         if "succs" in l["answer"] and reverse_first(l["answer"]["succs"]):
             return
 
-SEEDED = [("wrong_map", wrong_map, "map"), ("wrong_instances", wrong_instances, "instances"),
-          ("wrong_strong", wrong_strong, "strong")]
+# name, the bug, the dimensions one of which must disagree.
+SEEDED = [("wrong_map", wrong_map, ["map"]), ("wrong_instances", wrong_instances, ["instances"]),
+          ("wrong_strong", wrong_strong, ["strong"]), ("wrong_guard", wrong_guard, ["enabled", "taken"])]
 
 def seeded(a):
     """Teeth of the certificate's comparisons. Each seeded bug, on every model that agrees
-    and has a place for it, should make the diff disagree in the bug's own dimension. A
+    and has a place for it, should make the diff disagree in the bug's own dimension
+    (`wrong_guard`: in `enabled` or `taken`; the three others change data both sides read,
+    `wrong_guard` what the Lean evaluator computes). A
     reversed set (seeded on the first --seeded-sets models with one in a walk) should show
     as `state_noncanonical` when the engine's file has it, and as a disagreement when
     Lean's answers do. A bug the walks don't see is `missed`. Exits 1 if some kind of bug
@@ -496,11 +554,11 @@ def seeded(a):
     for f in models(a):
         ir, wf = os.path.join(a.ir_dir, f), os.path.join(a.walk_dir, f)
         seeds = []
-        for name, seed, dim in SEEDED:
+        for name, seed, dims in SEEDED:
             prog = json.load(open(ir))
             what = seed(prog)
             if what is not None:
-                seeds.append((name, prog, dim, what))
+                seeds.append((name, prog, dims, what))
         doc = json.load(open(wf)) if seeds or sets < a.seeded_sets else None
         reversed_set = noncanonical_engine(doc) if doc and sets < a.seeded_sets else None
         if not seeds and not reversed_set:
@@ -511,12 +569,12 @@ def seeded(a):
         def report(name, what, r, hit):
             tot[name]["caught" if hit else "missed"] += 1
             print(f"{'CAUGHT' if hit else 'missed':7s} {name:20s} {f[:-5]}: {what}; {json.dumps(r.get('kinds', r['class']))[:200]}", flush=True)
-        for name, prog, dim, what in seeds:
+        for name, prog, dims, what in seeds:
             mir = os.path.join(a.work, f"{name}-" + f)
             json.dump(prog, open(mir, "w"))
             r = diff_model(a.exe, mir, wf, a.work, a.timeout)
             os.remove(mir)
-            report(name, what, r, bool(r.get("dims", {}).get(dim, {}).get("disagree")))
+            report(name, what, r, any(r.get("dims", {}).get(d, {}).get("disagree") for d in dims))
         if reversed_set:
             sets += 1
             mwf = os.path.join(a.work, "noncanon-" + f)
@@ -532,6 +590,16 @@ def seeded(a):
         print("NOT CAUGHT ON ANY MODEL:", blind)
         sys.exit(1)
 
+def floors(text):
+    """`DIM=N,...` as a dict; argparse reports a ValueError as a usage error."""
+    out = {}
+    for part in filter(None, text.split(",")):
+        d, _, n = part.partition("=")
+        if d not in DIMENSIONS:
+            raise ValueError(f"unknown dimension {d}")
+        out[d] = int(n)
+    return out
+
 def models(a):
     for f in sorted(os.listdir(a.walk_dir)):
         if f.endswith(".json") and a.only in f and os.path.exists(os.path.join(a.ir_dir, f)):
@@ -545,7 +613,13 @@ def main():
     ap.add_argument("--mutants", type=int, default=0,
                     help="instead of the diff, seed this many operator swaps per model into the IR Lean reads, and count how many the walks catch")
     ap.add_argument("--seeded", action="store_true",
-                    help="instead of the diff, seed a wrong mapping, instance list and strong flag and a non-canonical set, and require each kind to be caught")
+                    help="instead of the diff, seed a wrong mapping, instance list, strong flag and fairness guard and a non-canonical set, and require each kind to be caught")
+    ap.add_argument("--min-agree", type=int, default=1,
+                    help="the diff fails if fewer models agree (default 1: a run that compared nothing fails)")
+    ap.add_argument("--min-models", type=floors, action="append", default=[], metavar="DIM=N,...",
+                    help="the diff fails if a dimension has fewer agreeing models than its N (may repeat)")
+    ap.add_argument("--min-caught", type=int, default=1,
+                    help="--mutants fails if fewer mutants are caught (default 1)")
     ap.add_argument("--seeded-secs", type=float, default=2, help="--seeded skips a model whose diff takes longer")
     ap.add_argument("--seeded-sets", type=int, default=20, help="--seeded reverses a set on this many models")
     a = ap.parse_args()
@@ -561,7 +635,9 @@ def main():
         said = r.get("kinds") or r.get("error") or r.get("refused") or ""
         print(f"{r['class']:18s} {r.get('secs', 0):7.2f}s {r['model']} {json.dumps(said)[:300]}", flush=True)
     json.dump(results, open(os.path.join(a.work, "summary.json"), "w"), indent=1)
-    print("TOTAL", dict(collections.Counter(r["class"] for r in results)))
+    classes = collections.Counter(r["class"] for r in results)
+    print("TOTAL", dict(classes))
+    agreeing = {}
     print(f"{'dimension':10s} {'agree':>9s} {'disagree':>9s} {'inconcl.':>9s}   models agree/disagree/inconclusive")
     for d in DIMENSIONS:
         c = collections.Counter(); m = collections.Counter()
@@ -570,6 +646,7 @@ def main():
             if x:
                 c.update(x)
                 m["disagree" if x.get("disagree") else "agree" if x.get("agree") else "inconclusive"] += 1
+        agreeing[d] = m["agree"]
         print(f"{d:10s} {c['agree']:9d} {c['disagree']:9d} {c['inconclusive']:9d}   {m['agree']}/{m['disagree']}/{m['inconclusive']}")
     other = collections.Counter()
     for r in results:
@@ -578,11 +655,21 @@ def main():
     bad = [r for r in results if r["class"] in ("disagree", "lean_crash")]
     for r in bad:
         print("DETAIL", r["model"], json.dumps(r.get("examples", r.get("stderr")))[:1500])
-    sys.exit(1 if bad else 0)
+    # Floors: a run that compared too little is a failure, not a pass.
+    low = []
+    if classes["agree"] < a.min_agree:
+        low.append(f"{classes['agree']} models agree, fewer than --min-agree {a.min_agree}")
+    for d, n in ((d, n) for given in a.min_models for d, n in given.items()):
+        if agreeing[d] < n:
+            low.append(f"{d}: {agreeing[d]} models agree, fewer than its floor {n}")
+    for x in low:
+        print("BELOW FLOOR", x)
+    sys.exit(1 if bad or low else 0)
 
 def mutants(a):
     """Teeth: a seeded Lean-side bug should make the diff disagree, unless the swap is
-    equivalent or the walks never evaluate it."""
+    equivalent or the walks never evaluate it. Not every mutant can be caught, so the gate
+    is a floor on the number caught (--min-caught), not all of them."""
     tot = collections.Counter()
     for f in models(a):
         ir = os.path.join(a.ir_dir, f)
@@ -599,6 +686,9 @@ def mutants(a):
             tot["caught" if caught else "missed"] += 1
             print(f"{'CAUGHT' if caught else 'missed':7s} {f[:-5]} #{k} {what} {r['class']}", flush=True)
     print("MUTANTS", dict(tot))
+    if tot["caught"] < a.min_caught:
+        print(f"BELOW FLOOR {tot['caught']} mutants caught, fewer than --min-caught {a.min_caught}")
+        sys.exit(1)
 
 if __name__ == "__main__":
     main()

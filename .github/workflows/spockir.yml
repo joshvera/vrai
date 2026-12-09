@@ -79,22 +79,36 @@ jobs:
           find specs examples -name '*.spock' | sort > ../specs.txt
           ./target/release/examples/ir_dump ../ir $(cat ../specs.txt) > ../census.jsonl
           echo "models: $(ls ../ir | wc -l); load errors: $(grep -c '"error"' ../census.jsonl || true)"
-          timeout 1200 ./target/release/examples/walk_dump ../walks 20 40 $(cat ../specs.txt) > ../walks.log || echo "walk_dump exit $?"
+          # About a minute. A crash or the timeout fails the step: the diff below must not
+          # run on the walks of half the corpus.
+          timeout 1200 ./target/release/examples/walk_dump ../walks 20 40 $(cat ../specs.txt) > ../walks.log
           # Fairness with `changes`, and a walk that stops on a refinement's step property:
           # the corpus has neither.
           cd ..
           spock/target/release/examples/ir_dump ir ci/walk_specs/views.spock >> census.jsonl
           spock/target/release/examples/walk_dump walks 20 40 ci/walk_specs/views.spock >> walks.log
           echo "walk files: $(ls walks | wc -l)"
-      # Exits 1 on a disagreement in any dimension (ci/walkdiff.py lists them).
+      # Exits 1 on a disagreement in any dimension (ci/walkdiff.py lists them), on a probe
+      # Lean left unanswered, and below the floors: the numbers of agreeing models, overall
+      # and per dimension, a little under today's (199 overall; the table in docs/F0014,
+      # "The walk diff"), so that a run that compared little or nothing fails. `error` has
+      # no floor: no corpus walk ends in an evaluation error. Raise a floor when the corpus
+      # grows; a model that newly times out on a slow runner should not reach them.
       - name: diff the engine's walks against Lean
         if: always()
-        run: python3 ci/walkdiff.py formal/Cert/.lake/build/bin/spockwalk ir walks work-walks --timeout 120
+        run: >
+          python3 ci/walkdiff.py formal/Cert/.lake/build/bin/spockwalk ir walks work-walks --timeout 120
+          --min-agree 190
+          --min-models init=190,step=190,invariant=190,moves=190,succset=190,succorder=190,canonical=190
+          --min-models instances=190,strong=65,enabled=65,taken=65,map=20,specinit=20,specstep=20,view=2
+      # Operator swaps in the IR Lean reads. Some are equivalent or never evaluated by the
+      # walks, so the gate is a floor on the number caught (474 of 563 today).
       - name: seeded Lean-side bugs the walk diff catches
         if: always()
-        run: python3 ci/walkdiff.py formal/SpockIR/.lake/build/bin/spockir ir walks work-mutants --timeout 20 --base --mutants 3
-      # A wrong mapping, instance list and strong flag, and a set out of canonical order:
-      # each must be caught on some model.
+        run: python3 ci/walkdiff.py formal/SpockIR/.lake/build/bin/spockir ir walks work-mutants --timeout 20 --base --mutants 3 --min-caught 440
+      # A wrong mapping, instance list and strong flag, a fairness action with another guard
+      # (which only the evaluator's enabledness and steps of the instance see), and a set
+      # out of canonical order: each must be caught on some model.
       - name: seeded bugs in what a certificate reads
         if: always()
         run: python3 ci/walkdiff.py formal/Cert/.lake/build/bin/spockwalk ir walks work-seeded --timeout 20 --seeded
