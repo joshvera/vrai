@@ -84,6 +84,12 @@ unchanged; two operations are added to `OpE`:
 Soundness carries one more invariant, `HndOK`: every handle-shaped local names a variable that
 holds a handle, whether or not the local is in range of the environments.
 
+## From actions to models
+
+[`ir-bridge.md`](ir-bridge.md) composes the per-action theorems into a model with effects
+built from the IR (`EModel.ofIR`) and restates the driver, substitution, commit and contract
+theorems of `formal/Composed` on it.
+
 ## Scope
 
 * One carrier field per model, of the interface's type or `Map<K, H>`; two carriers are

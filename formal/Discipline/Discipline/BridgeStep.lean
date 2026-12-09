@@ -52,7 +52,7 @@ theorem ir_seval (hc : c.prog = L.prog) (hp : OpsPair (L.den c fuel)) {l : Label
     (∀ s', IRStep c fuel l s s' → ∃ log d t',
       SEval (hd (L.den c fuel)) ob (t.term.toTm (L.den c fuel))
         (env0 t (frame0 L l.1 s l.2) t₀) () log (.ok (d, t') ()) ∧
-      carrier L.cf s' = some t' ∧ split L.cf s' = (plug L.cf d P, t')) ∧
+      s' = plug L.cf d t' ∧ carrier L.cf s' = some t' ∧ split L.cf s' = (plug L.cf d P, t')) ∧
     (∀ log o, SEval (hd (L.den c fuel)) ob (t.term.toTm (L.den c fuel))
         (env0 t (frame0 L l.1 s l.2) t₀) () log o →
       IRErrs c fuel l s ∨ ∃ d t', o = .ok (d, t') () ∧ IRStep c fuel l s (plug L.cf d t') ∧
@@ -63,8 +63,8 @@ theorem ir_seval (hc : c.prog = L.prog) (hp : OpsPair (L.den c fuel)) {l : Label
   obtain ⟨act, real, H, htr, hI, hokr, herr⟩ := start hc ht hi hp hs ha
   refine ⟨fun s' hst => ?_, fun log o hse => ?_⟩
   · obtain ⟨log, o, hse, hg⟩ := tr_fwd ob H htr hI ((hokr s').1 hst)
-    obtain ⟨d, t', rfl, -, hc', hsp⟩ := good_split hg
-    exact ⟨log, d, t', hse, hc', hsp⟩
+    obtain ⟨d, t', rfl, he, hc', hsp⟩ := good_split hg
+    exact ⟨log, d, t', hse, he, hc', hsp⟩
   · rcases tr_bwd ob H htr hI hse with he | ⟨s', hg, hst⟩
     · exact Or.inl (herr.2 he)
     · obtain ⟨d, t', rfl, rfl, hc', hsp⟩ := good_split hg
@@ -79,7 +79,7 @@ theorem ofIR_step_of_ir (hc : c.prog = L.prog) (hp : OpsPair (L.den c fuel))
     (EModel.ofIR L c fuel labels).step (hd (L.den c fuel)) l (split L.cf s) (split L.cf s') ∧
       ∃ t', carrier L.cf s' = some t' := by
   obtain ⟨t, ht, -⟩ := labelB_spec hl
-  obtain ⟨log, d, t', hse, hc', hsp⟩ := (ir_seval hc hp ht hl hs id).1 s' h
+  obtain ⟨log, d, t', hse, -, hc', hsp⟩ := (ir_seval hc hp ht hl hs id).1 s' h
   rw [split_fst hs]
   exact ⟨(step_seval _ id l _ _ _).2 ⟨t, ht, hl, log, d, t', by rw [frame0_plug]; exact hse, hsp⟩,
     t', hc'⟩

@@ -10,3 +10,11 @@ import Discipline.Instance
 import Discipline.TokenRing
 import Discipline.Driver
 import Discipline.TokenRingSlot
+import Discipline.Bridge
+import Discipline.BridgeStep
+import Discipline.BridgeCheck
+import Discipline.BridgeShape
+import Discipline.BridgeConservative
+import Discipline.BridgeDriver
+import Discipline.BridgeSubst
+import Discipline.BridgeTokenRing

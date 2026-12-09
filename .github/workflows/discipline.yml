@@ -57,6 +57,38 @@ jobs:
           #print axioms Discipline.TokenRingBag.slot_pass_good_run
           #print axioms Discipline.TokenRingBag.init_discipline_slot
           #print axioms Discipline.TokenRingBag.slot_init_good_run
+          #print axioms Discipline.ofIR_step_iff
+          #print axioms Discipline.ir_errs_of_ofIR
+          #print axioms Discipline.ofIR_behaviour_iff
+          #print axioms Discipline.ofIR_errFree
+          #print axioms Discipline.emitted_of_check
+          #print axioms Discipline.safe_of_check
+          #print axioms Discipline.ofIR_behaviour_checked
+          #print axioms Discipline.searchable_ofIR
+          #print axioms Discipline.committed_irAct
+          #print axioms Discipline.irConservative_handle
+          #print axioms Discipline.ir_fail_of_handle
+          #print axioms Discipline.handleShape_irConservative
+          #print axioms Discipline.handleShape_irAct
+          #print axioms Discipline.ir_driver_commit
+          #print axioms Discipline.ir_attempts_path
+          #print axioms Discipline.ir_attempts_answered
+          #print axioms Discipline.ir_safeF_iff_never_rejected
+          #print axioms Discipline.ir_behaviour_subst
+          #print axioms Discipline.ir_obs_subst
+          #print axioms Discipline.ir_fair_subst
+          #print axioms Discipline.ir_soundness
+          #print axioms Discipline.TokenRingBag.ring_emitted
+          #print axioms Discipline.TokenRingBag.ring_safe
+          #print axioms Discipline.TokenRingBag.ring_behaviours
+          #print axioms Discipline.TokenRingBag.ring_behaviour
+          #print axioms Discipline.TokenRingBag.slot_behaviour_subst
+          #print axioms Discipline.TokenRingBag.slot_step
+          #print axioms Discipline.TokenRingBag.slot_attempts_path
+          #print axioms Discipline.TokenRingBag.slot_attempts_answered
+          #print axioms Discipline.TokenRingBag.slot_commit
+          #print axioms Discipline.TokenRingBag.handle2_refuted
+          #print axioms Discipline.TokenRingBag.next_behaviours
           LEAN
           lake env lean Axioms.lean | tee axioms.log
           if grep -o "depends on axioms: \[.*\]" axioms.log | grep -vE "^depends on axioms: \[(propext|Classical.choice|Quot.sound)(, (propext|Classical.choice|Quot.sound))*\]$"; then exit 1; fi
