@@ -1,0 +1,29 @@
+name: pipeline
+on:
+  push:
+    paths: ["formal/Pipeline/**", "formal/TypedTLA/**", "formal/Composed/**", ".github/workflows/pipeline.yml"]
+  workflow_dispatch:
+jobs:
+  build:
+    # Verified verdicts on Typed TLA models (formal/Pipeline): the checker, its soundness, and
+    # kernel-checked theorems for token ring and Paxos one_acceptor.
+    runs-on: jog
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - run: curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none && echo "$HOME/.elan/bin" >> $GITHUB_PATH
+      - name: build
+        working-directory: formal/Pipeline
+        shell: bash
+        run: lake build 2>&1 | tee build.log
+      - name: no sorry, no axioms beyond Lean's three
+        working-directory: formal/Pipeline
+        run: |
+          if grep -nE "declaration uses .sorry.|sorryAx" build.log; then exit 1; fi
+          grep -o "depends on axioms: \[.*\]" build.log | sort | uniq -c
+          if grep -o "depends on axioms: \[.*\]" build.log | grep -vE "^depends on axioms: \[(propext|Classical.choice|Quot.sound)(, (propext|Classical.choice|Quot.sound))*\]$"; then exit 1; fi
+      - name: the emitted state trees are what the search finds
+        working-directory: formal/Pipeline
+        run: |
+          lake env lean scripts/gen.lean
+          git diff --exit-code Pipeline/Proofs

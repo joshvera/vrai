@@ -1,0 +1,14 @@
+name = "Pipeline"
+version = "0.1.0"
+defaultTargets = ["Pipeline"]
+
+[[lean_lib]]
+name = "Pipeline"
+
+[[lean_exe]]
+name = "pipeline"
+root = "Main"
+
+[[require]]
+name = "Composed"
+path = "../Composed"
