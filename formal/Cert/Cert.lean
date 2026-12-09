@@ -17,6 +17,8 @@ import Cert.ClosureTest
 import Cert.Closure
 import Cert.ClosureExamples
 import Cert.Spock
+import Cert.SubAction
+import Cert.FairShape
 import Cert.Kernel.TokenRing
 import Cert.Kernel.IncrementLocked
 import Cert.Kernel.LockHs
@@ -57,6 +59,8 @@ import Cert.Kernel.SymRing
 #print axioms SpockIR.run_stepD_iff
 #print axioms SpockCert.certifyIR_sound
 #print axioms SpockCert.certifyIR_of_parts
+#print axioms SpockCert.certify_of_subParts
+#print axioms SpockCert.certifyIR_of_subParts
 /-! Non-vacuity: machine closure of the model's fairness (FairPath, FairCore, Marks,
 ClosureTest, Closure). -/
 #print axioms LeslieSim.LGraph.fairFrom_of_discharges
@@ -118,6 +122,7 @@ ClosureTest, Closure). -/
 #print axioms Gate.refines
 #print axioms Gate.fairness
 #print axioms KernelFairness.gate
+#print axioms KernelFairness.gate_closure_test
 #print axioms KernelFairness.tokenRing
 #print axioms KernelFairness.lockHsPeterson
 #print axioms SpockIR.firstOk_outs

@@ -1,6 +1,9 @@
+import Cert.SubAction
 import Cert.FairShape
 /-! Written by `spockcert --lean`: a certificate and its program as Lean terms, checked by
 the kernel (`decide +kernel`). The certificate is for refinement 0 of 1 (refines sync_termination_detection::main via State::as_td). -/
+-- One part at a time: in parallel, the parts' memory adds up.
+set_option Elab.async false
 open SpockIR SpockCert
 namespace Ewd840
 def prog : Program :=
@@ -24956,46 +24959,46 @@ def file : File :=
                     [(33, some 0)], [], [], [], [(35, some 0)], [(36, some 0)], [], [], [], [], [], [], [], [],
                     [(31, some 0)], [(34, some 0)], [], [], [(30, some 0)], [], [], [], [], [], [(37, some 0)]]],
       depth := 1 }
-theorem part_0 : certifyPartIR prog k file 38 0 = true := by decide +kernel
-theorem part_1 : certifyPartIR prog k file 38 1 = true := by decide +kernel
-theorem part_2 : certifyPartIR prog k file 38 2 = true := by decide +kernel
-theorem part_3 : certifyPartIR prog k file 38 3 = true := by decide +kernel
-theorem part_4 : certifyPartIR prog k file 38 4 = true := by decide +kernel
-theorem part_5 : certifyPartIR prog k file 38 5 = true := by decide +kernel
-theorem part_6 : certifyPartIR prog k file 38 6 = true := by decide +kernel
-theorem part_7 : certifyPartIR prog k file 38 7 = true := by decide +kernel
-theorem part_8 : certifyPartIR prog k file 38 8 = true := by decide +kernel
-theorem part_9 : certifyPartIR prog k file 38 9 = true := by decide +kernel
-theorem part_10 : certifyPartIR prog k file 38 10 = true := by decide +kernel
-theorem part_11 : certifyPartIR prog k file 38 11 = true := by decide +kernel
-theorem part_12 : certifyPartIR prog k file 38 12 = true := by decide +kernel
-theorem part_13 : certifyPartIR prog k file 38 13 = true := by decide +kernel
-theorem part_14 : certifyPartIR prog k file 38 14 = true := by decide +kernel
-theorem part_15 : certifyPartIR prog k file 38 15 = true := by decide +kernel
-theorem part_16 : certifyPartIR prog k file 38 16 = true := by decide +kernel
-theorem part_17 : certifyPartIR prog k file 38 17 = true := by decide +kernel
-theorem part_18 : certifyPartIR prog k file 38 18 = true := by decide +kernel
-theorem part_19 : certifyPartIR prog k file 38 19 = true := by decide +kernel
-theorem part_20 : certifyPartIR prog k file 38 20 = true := by decide +kernel
-theorem part_21 : certifyPartIR prog k file 38 21 = true := by decide +kernel
-theorem part_22 : certifyPartIR prog k file 38 22 = true := by decide +kernel
-theorem part_23 : certifyPartIR prog k file 38 23 = true := by decide +kernel
-theorem part_24 : certifyPartIR prog k file 38 24 = true := by decide +kernel
-theorem part_25 : certifyPartIR prog k file 38 25 = true := by decide +kernel
-theorem part_26 : certifyPartIR prog k file 38 26 = true := by decide +kernel
-theorem part_27 : certifyPartIR prog k file 38 27 = true := by decide +kernel
-theorem part_28 : certifyPartIR prog k file 38 28 = true := by decide +kernel
-theorem part_29 : certifyPartIR prog k file 38 29 = true := by decide +kernel
-theorem part_30 : certifyPartIR prog k file 38 30 = true := by decide +kernel
-theorem part_31 : certifyPartIR prog k file 38 31 = true := by decide +kernel
-theorem part_32 : certifyPartIR prog k file 38 32 = true := by decide +kernel
-theorem part_33 : certifyPartIR prog k file 38 33 = true := by decide +kernel
-theorem part_34 : certifyPartIR prog k file 38 34 = true := by decide +kernel
-theorem part_35 : certifyPartIR prog k file 38 35 = true := by decide +kernel
-theorem part_36 : certifyPartIR prog k file 38 36 = true := by decide +kernel
-theorem part_37 : certifyPartIR prog k file 38 37 = true := by decide +kernel
+theorem part_0 : certifySubPartIR prog k file 38 0 = true := by decide +kernel
+theorem part_1 : certifySubPartIR prog k file 38 1 = true := by decide +kernel
+theorem part_2 : certifySubPartIR prog k file 38 2 = true := by decide +kernel
+theorem part_3 : certifySubPartIR prog k file 38 3 = true := by decide +kernel
+theorem part_4 : certifySubPartIR prog k file 38 4 = true := by decide +kernel
+theorem part_5 : certifySubPartIR prog k file 38 5 = true := by decide +kernel
+theorem part_6 : certifySubPartIR prog k file 38 6 = true := by decide +kernel
+theorem part_7 : certifySubPartIR prog k file 38 7 = true := by decide +kernel
+theorem part_8 : certifySubPartIR prog k file 38 8 = true := by decide +kernel
+theorem part_9 : certifySubPartIR prog k file 38 9 = true := by decide +kernel
+theorem part_10 : certifySubPartIR prog k file 38 10 = true := by decide +kernel
+theorem part_11 : certifySubPartIR prog k file 38 11 = true := by decide +kernel
+theorem part_12 : certifySubPartIR prog k file 38 12 = true := by decide +kernel
+theorem part_13 : certifySubPartIR prog k file 38 13 = true := by decide +kernel
+theorem part_14 : certifySubPartIR prog k file 38 14 = true := by decide +kernel
+theorem part_15 : certifySubPartIR prog k file 38 15 = true := by decide +kernel
+theorem part_16 : certifySubPartIR prog k file 38 16 = true := by decide +kernel
+theorem part_17 : certifySubPartIR prog k file 38 17 = true := by decide +kernel
+theorem part_18 : certifySubPartIR prog k file 38 18 = true := by decide +kernel
+theorem part_19 : certifySubPartIR prog k file 38 19 = true := by decide +kernel
+theorem part_20 : certifySubPartIR prog k file 38 20 = true := by decide +kernel
+theorem part_21 : certifySubPartIR prog k file 38 21 = true := by decide +kernel
+theorem part_22 : certifySubPartIR prog k file 38 22 = true := by decide +kernel
+theorem part_23 : certifySubPartIR prog k file 38 23 = true := by decide +kernel
+theorem part_24 : certifySubPartIR prog k file 38 24 = true := by decide +kernel
+theorem part_25 : certifySubPartIR prog k file 38 25 = true := by decide +kernel
+theorem part_26 : certifySubPartIR prog k file 38 26 = true := by decide +kernel
+theorem part_27 : certifySubPartIR prog k file 38 27 = true := by decide +kernel
+theorem part_28 : certifySubPartIR prog k file 38 28 = true := by decide +kernel
+theorem part_29 : certifySubPartIR prog k file 38 29 = true := by decide +kernel
+theorem part_30 : certifySubPartIR prog k file 38 30 = true := by decide +kernel
+theorem part_31 : certifySubPartIR prog k file 38 31 = true := by decide +kernel
+theorem part_32 : certifySubPartIR prog k file 38 32 = true := by decide +kernel
+theorem part_33 : certifySubPartIR prog k file 38 33 = true := by decide +kernel
+theorem part_34 : certifySubPartIR prog k file 38 34 = true := by decide +kernel
+theorem part_35 : certifySubPartIR prog k file 38 35 = true := by decide +kernel
+theorem part_36 : certifySubPartIR prog k file 38 36 = true := by decide +kernel
+theorem part_37 : certifySubPartIR prog k file 38 37 = true := by decide +kernel
 theorem check : certifyIR prog k file = true :=
-  certifyIR_of_parts (n := 38) (by decide) fun j hj =>
+  certifyIR_of_subParts (n := 38) (by decide) fun j hj =>
     if h0 : j = 0 then h0 ▸ part_0 else
     if h1 : j = 1 then h1 ▸ part_1 else
     if h2 : j = 2 then h2 ▸ part_2 else

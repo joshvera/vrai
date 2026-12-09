@@ -409,7 +409,7 @@ reported.
   onto `internal_memory::live_each` (4 spec fairness instances, 5 helpers).
 - **Kernel-checked.** `spockcert --lean OUT.lean` writes the program and the certificate as
   Lean terms with `theorem check : certifyIR prog k file = true`, proved by `decide +kernel`
-  in parts of 8 nodes (`certifyIR_of_parts`), `refines := certifyIR_sound check`, and
+  in parts of 8 nodes, `refines := certifyIR_sound check`, and
   `fairness`: the strengths of the spec's fairness instances and of the model's helpers
   (`fairShape`, `Cert/FairShape.lean`), also by `decide +kernel`. `ci/kernel_certs.sh`
   re-emits each committed file and diffs it, and fails if a listed model declares a
@@ -424,11 +424,23 @@ reported.
   | `Cert/Kernel/LockHsPeterson.lean` | `lock_hs/two_procs`, 1: `peterson::main` | 28 | 0, 0 | 0, 0 | 9 s |
   | `Cert/Kernel/Peterson.lean` | `peterson/two_procs`, 0: `lock::main` | 42 | 0, 0 | 0, 0 | 13 s |
   | `Cert/Kernel/Gate.lean` | `ci/fair/gate.spock` `fair`, 0: `gate_spec::main` | 12 | 2, 2 | 2, 4 | 12 s |
-  | `KernelBig/Ewd840.lean` | `ewd840/ring_of_3`, 0: `sync_termination_detection::main` | 302 | 0, 1 | 0, 1 | EWD840_BUILD |
+  | `KernelBig/Ewd840.lean` | `ewd840/ring_of_3`, 0: `sync_termination_detection::main` | 302 | 0, 1 | 0, 1 | 868 s, 5.1 GB |
 
-  Build times are per module, on 4 cores with the modules in parallel. The counts are
-  kernel-checked in `Cert/Kernel/Fairness.lean`. Five of the eight are safety theorems (no
-  fairness instance, no helper).
+  Build times are per module, on 4 cores with the modules in parallel (`Ewd840` alone). The
+  counts are each file's `fairness` theorem, and for `Cert/Kernel` also
+  `Cert/Kernel/Fairness.lean`. Five of the eight are safety theorems (no fairness instance,
+  no helper).
+- **Non-vacuity by parts.** A file of more than 8 nodes is checked in parts. The
+  machine-closure test is one computation over the whole graph, and in the kernel it does
+  not fit: for `ewd840` it alone was killed at 13.4 GB. When every helper that is enabled at
+  a node has a step from it (the helpers are sub-actions of `next`), `spockcert --lean`
+  writes parts of `certifySubPartIR` (`Cert/SubAction.lean`): the per-node checks and that
+  condition, from which `certify_of_subParts` proves the test passes
+  (`LGraph.machineClosed_of_subaction`, `LGraph.mcB_iff`) and `certify w F = true`.
+  Otherwise it writes `certifyPartIR` parts, whose part `0` runs the test. The six
+  multi-part files are of the first kind. The kernel runs the test itself in `TokenRing`
+  (one part, a weak helper), in `Phantom.lean`, and on `Gate`'s graph with its strongly fair
+  helpers (`KernelFairness.gate_closure_test`, 4 s).
 - **Weak and strong fairness in the kernel: `Gate`.** `ci/fair/gate.spock` is a lock for two
   processes (12 states, 20 steps): `take(p)` is strongly fair, `finish(p)` and `unlock(p)`
   weakly fair. It refines `gate_spec::main`, whose `enter(p)` is strongly fair and whose
@@ -437,8 +449,9 @@ reported.
   fairness of `unlock` (`held`) "fairness 2 is violated"; both are in `ci/certs_refused.txt`.
   It is written for this purpose and is not a corpus model.
 - **`ewd840` is not in the default build.** `KernelBig` is a Lake library outside
-  `defaultTargets`; `lake build KernelBig` checks it, and the `kernel-big` job of
-  `certificates.yml` does so on `workflow_dispatch` only. Measurements are in
+  `defaultTargets`; `lake build KernelBig` checks it (870 s wall, 5.1 GB peak, one process,
+  parts one at a time), and the `kernel-big` job of `certificates.yml` does so on
+  `workflow_dispatch` only. Measurements, including the failed attempts, are in
   `formal/Cert/KernelBig/README.md`.
 
 ### Binary certificates (rev 2.11)

@@ -1,3 +1,4 @@
+import Cert.SubAction
 import Cert.FairShape
 /-! Written by `spockcert --lean`: a certificate and its program as Lean terms, checked by
 the kernel (`decide +kernel`). The certificate is for refinement 0 of 2 (refines lock::main via State::as_lock). -/
@@ -2192,12 +2193,12 @@ def file : File :=
       q := #[],
       levels := #[],
       depth := 0 }
-theorem part_0 : certifyPartIR prog k file 4 0 = true := by decide +kernel
-theorem part_1 : certifyPartIR prog k file 4 1 = true := by decide +kernel
-theorem part_2 : certifyPartIR prog k file 4 2 = true := by decide +kernel
-theorem part_3 : certifyPartIR prog k file 4 3 = true := by decide +kernel
+theorem part_0 : certifySubPartIR prog k file 4 0 = true := by decide +kernel
+theorem part_1 : certifySubPartIR prog k file 4 1 = true := by decide +kernel
+theorem part_2 : certifySubPartIR prog k file 4 2 = true := by decide +kernel
+theorem part_3 : certifySubPartIR prog k file 4 3 = true := by decide +kernel
 theorem check : certifyIR prog k file = true :=
-  certifyIR_of_parts (n := 4) (by decide) fun j hj =>
+  certifyIR_of_subParts (n := 4) (by decide) fun j hj =>
     if h0 : j = 0 then h0 ▸ part_0 else
     if h1 : j = 1 then h1 ▸ part_1 else
     if h2 : j = 2 then h2 ▸ part_2 else

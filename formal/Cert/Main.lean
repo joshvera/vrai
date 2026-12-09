@@ -1,4 +1,5 @@
 import Cert.SpockLoad
+import Cert.SubAction
 
 /-!
 `spockcert FILE...`: checks certificates that `spock check --certificate` wrote (F0014).
@@ -16,26 +17,41 @@ reported as a failure.
 open Lean (Json)
 open SpockIR SpockCert
 
+/-- More parts than this are checked one at a time (`Elab.async false`): Lean elaborates the
+declarations of a file in parallel, and each part of a large certificate holds gigabytes. -/
+def asyncParts : Nat := 8
+
 /-- A Lean module stating that the kernel checks `F` against refinement `k` of `prog`, in
-`parts` declarations (`certifyIR_of_parts`), each a share of the work the kernel holds, and
-what fairness that refinement carries (`shape`, as `fairShape` computes it). -/
+`parts` declarations, each a share of the work the kernel holds, and what fairness that
+refinement carries (`shape`, as `fairShape` computes it). With `sub`, the model's helpers are
+sub-actions of `next` at every node, and the parts are `certifySubPartIR`'s
+(`certifyIR_of_subParts`): non-vacuity follows from a condition per node. Without, they are
+`certifyPartIR`'s (`certifyIR_of_parts`), and part `0` runs the machine-closure test on the
+whole graph. -/
 def writeLean (out : System.FilePath) (prog : Program) (k : Nat) (label : String)
-    (shape : List Bool × List Bool) (F : File) (parts : Nat) : IO Unit := do
+    (shape : List Bool × List Bool) (F : File) (parts : Nat) (sub : Bool) : IO Unit := do
   let ns := (out.fileStem.getD "Cert").capitalize
   let w := Std.Format.defWidth
+  let (part, ofParts) := if sub then ("certifySubPartIR", "certifyIR_of_subParts")
+    else ("certifyPartIR", "certifyIR_of_parts")
   let partThms := (List.range parts).map fun j =>
-    s!"theorem part_{j} : certifyPartIR prog k file {parts} {j} = true := by decide +kernel"
+    s!"theorem part_{j} : {part} prog k file {parts} {j} = true := by decide +kernel"
   let cases := (List.range parts).map fun j => s!"    if h{j} : j = {j} then h{j} ▸ part_{j} else"
   let check := if parts ≤ 1 then
       ["theorem check : certifyIR prog k file = true := by decide +kernel"]
     else partThms ++ [
       "theorem check : certifyIR prog k file = true :=",
-      s!"  certifyIR_of_parts (n := {parts}) (by decide) fun j hj =>"] ++ cases ++
+      s!"  {ofParts} (n := {parts}) (by decide) fun j hj =>"] ++ cases ++
       ["    absurd hj (by omega)"]
+  let seq := if parts > asyncParts then
+      ["-- One part at a time: in parallel, the parts' memory adds up.",
+       "set_option Elab.async false"]
+    else []
   IO.FS.writeFile out <| String.intercalate "\n" ([
+    "import Cert.SubAction",
     "import Cert.FairShape",
     "/-! Written by `spockcert --lean`: a certificate and its program as Lean terms, checked by",
-    s!"the kernel (`decide +kernel`). The certificate is for {label}. -/",
+    s!"the kernel (`decide +kernel`). The certificate is for {label}. -/"] ++ seq ++ [
     "open SpockIR SpockCert",
     s!"namespace {ns}",
     s!"def prog : Program :=\n    {(Std.Format.nest 4 (repr prog)).pretty w}",
@@ -117,9 +133,11 @@ def main (args : List String) : IO UInt32 := do
         if chunk.isSome then throw (IO.userError "--lean needs the whole certificate: drop --chunk")
         let prog ← liftD "program" (decodeProgram pj)
         let k ← liftD "refinement" (do nat (← field l.cj "refinement"))
+        -- Whether non-vacuity can be checked per node (SubAction.lean).
+        let sub := !l.w.oracle.inits.isEmpty && (List.range l.F.st.size).all (l.w.subAt l.F)
         writeLean out prog k name
           (l.w.spec.toList.map (·.strong), l.w.helpers.toList.map (·.strong)) l.F
-          ((l.F.st.size + perPart - 1) / perPart)
+          ((l.F.st.size + perPart - 1) / perPart) sub
       let t1 ← IO.monoMsNow
       -- One chunk of `k` (`certifyChunk_all`: all `k` chunks pass exactly when `certify` does).
       let ok := (match chunk with

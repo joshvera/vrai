@@ -18,7 +18,7 @@ fairness on both sides: its spec has two strong instances (`enter(p)`) and two w
 `unlock(p)`). Each kind is needed: with `take` weak, or `unlock` not fair, spock refuses the
 refinement (ci/certs_refused.txt, models `starved` and `held`).
 -/
-open SpockCert
+open SpockIR SpockCert
 
 namespace KernelFairness
 
@@ -48,5 +48,13 @@ conjunct per instance, `w.spec[i].strong = true → strong_fairness (w.ARun i) e
 premise for exactly those. -/
 theorem gate_strong : fairShape Gate.prog Gate.k =
     some ([true, true, false, false], [true, true, false, false, false, false]) := Gate.fairness
+
+/-- The machine-closure test itself, run by the kernel on `Gate`'s graph with its two strongly
+fair helpers. `Gate.check` does not run it: its parts prove non-vacuity from the sub-action
+condition (SubAction.lean). -/
+theorem gate_closure_test :
+    (match World.ofIR Gate.prog Gate.k with
+      | .ok w => w.nonvacuousAt Gate.file 0
+      | .error _ => false) = true := by decide +kernel
 
 end KernelFairness
