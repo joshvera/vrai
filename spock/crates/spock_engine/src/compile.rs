@@ -1272,7 +1272,11 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         // result the operation gives leads to at least one state.
         // A continuation that yields at least one state on every path, straight to the search
         // or to `enabled`, needs no count: the check could not fire.
-        let checked = matches!(y, Yield::Cont { .. }) || !self.yields_always(then);
+        // Inside a fairness filter (`properties::is_fair_filter`), a continuation that yields
+        // nothing may be the filter dropping a step the action did take, not the action
+        // failing to finish: the search checks the action itself.
+        let filtered = self.actions.iter().any(|f| crate::properties::is_fair_filter(&p.actions[f.action.index()]));
+        let checked = !filtered && (matches!(y, Yield::Cont { .. }) || !self.yields_always(then));
         let committed = a.op.as_ref().filter(|op| !op.constructs() && checked).map(|op| {
             let before = self.reg();
             self.emit(Inst::Emitted { dst: before });

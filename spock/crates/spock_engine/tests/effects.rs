@@ -57,6 +57,101 @@ fn an_operation_then_no_step_is_an_error() {
     }
 }
 
+/// A model whose `look` reads a flag through an operation and doesn't move `n`, while `flip`
+/// moves `n` forever: with `look` weakly fair, every behavior takes it.
+const FAIR_LOOK: &str = "
+interface Flag {
+    action new() -> Flag;
+    action load(self) -> (Flag, Bool);
+}
+
+struct Sc { v: Bool }
+
+impl Sc {
+    action new() -> Sc { Sc { v: false } }
+    action load(self) -> (Sc, Bool) { (self, self.v) }
+}
+
+struct State { flag: Flag, n: Int, seen: Int }
+
+impl State {
+    action init() -> State {
+        let f = Flag::new();
+        State { flag: f, n: 0, seen: 0 }
+    }
+
+    action flip(self) -> State {
+        State { ..self, n: 1 - self.n }
+    }
+
+    action look(self) -> State {
+        require self.seen < 1;
+        let (f, b) = self.flag.load();
+        State { ..self, flag: f, seen: self.seen + 1 }
+    }
+
+    // Spins: a load that leaves the state as it was.
+    action spin(self) -> State {
+        let (f, b) = self.flag.load();
+        State { ..self, flag: f }
+    }
+
+    action next(self) -> State {
+        any { self.flip(), self.look() }
+    }
+
+    action next_spin(self) -> State {
+        any { self.flip(), self.look(), self.spin() }
+    }
+
+    fn sees() -> Temporal { eventually(|s: State| s.seen == 1) }
+    fn never() -> Temporal { eventually(|s: State| s.seen == 7) }
+}
+
+model fair { type Flag = Sc; init = State::init; next = State::next; properties = [State::sees]; fairness = [weakly_fair(State::look)]; }
+model strong { ..fair; fairness = [strongly_fair(State::look)]; }
+model unfair { ..fair; fairness = []; }
+model fails { ..fair; properties = [State::never]; }
+model spinning { ..fair; next = State::next_spin; fairness = [weakly_fair(State::look), weakly_fair(State::spin)]; }
+";
+
+#[test]
+fn a_fair_action_that_does_an_operation_is_judged_by_its_steps() {
+    // The fairness asks whether `look` is enabled as a step that changes the state, and
+    // whether a step is one of its: a step it drops there is not one `look` failed to finish.
+    let load_fair = |model: &str| {
+        spock_types::load("fair_look.spock", FAIR_LOOK, Some(model))
+            .unwrap_or_else(|d| panic!("{}", d.render("fair_look.spock", FAIR_LOOK)))
+    };
+    for model in ["fair", "strong", "spinning"] {
+        assert_eq!(check_both(&load_fair(model)).outcome, Outcome::Ok, "{model}");
+    }
+    for model in ["unfair", "fails"] {
+        let outcome = check_both(&load_fair(model)).outcome;
+        assert!(matches!(outcome, Outcome::TemporalViolated { .. }), "{model}: {outcome:?}");
+    }
+}
+
+#[test]
+fn a_fair_action_that_takes_no_step_after_its_operation_is_still_an_error() {
+    let source = RING
+        .replace("            self.deliver()\n", "            self.deliver_two()\n")
+        .replace(
+            "    action next(self) -> State {",
+            "    action deliver_two(self) -> State {
+        let (a, (to, m)) = self.net.recv();
+        let (b, (to2, m2)) = a.recv();
+        State { ..self, has: self.has.update(to, true).update(to2, true), net: b }
+    }
+
+    action next(self) -> State {",
+        )
+        .replace("fairness = [weakly_fair(State::deliver)];", "fairness = [weakly_fair(State::deliver_two)];");
+    let report = check_both(&load(&source, "live"));
+    let Outcome::Error { message, .. } = &report.outcome else { panic!("{:?}", report.outcome) };
+    assert!(message.contains("State::deliver_two did Net.recv and then took no step"), "{message}");
+}
+
 #[test]
 fn a_receive_with_nothing_in_flight_is_only_disabled() {
     // The first operation may block: that is the action not being enabled, not an error.
