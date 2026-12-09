@@ -85,9 +85,25 @@ theorem lenOfSet_rejected : verifyIR lenOfSet 32 100 = false := by decide +kerne
 example : (lowerModel { TokenRing.model 3 3 with invs := [.var "nobody"] } 32).isSome = false := by
   decide +kernel
 
-/-- A model with a constructor outside the lowering (`choose`) is not lowered. -/
+/-- A model with a constructor outside the lowering (a bit vector) is not lowered. -/
 example : (lowerModel { TokenRing.model 3 3 with
-    invs := [.choose "x" .setEmpty (.boolLit true)] } 32).isSome = false := by
+    invs := [.bvNot (.boolLit true)] } 32).isSome = false := by
+  decide +kernel
+
+/-- `mapOf` and `choose` in an invariant: the map `x ↦ x + 1` over `0..2` sends the least
+element above 0 to 2. -/
+def mapOfChoose : Model :=
+  { TokenRing.model 3 3 with
+    invs := [.eq (.mapIdx (.mapOf "x" (.rangeSet (.intLit 0) (.intLit 2))
+        (.add (.var "x") (.intLit 1)))
+      (.choose "y" (.rangeSet (.intLit 0) (.intLit 2)) (.lt (.intLit 0) (.var "y"))))
+      (.intLit 2)] }
+
+theorem mapOfChoose_ir : verifyIR mapOfChoose 32 100 = true := by decide +kernel
+
+/-- A `choose` with no witness errs in Typed TLA, and `verifyIR` rejects it. -/
+theorem chooseEmpty_rejected : verifyIR { TokenRing.model 3 3 with
+    invs := [.eq (.choose "y" .setEmpty (.boolLit true)) (.intLit 0)] } 32 100 = false := by
   decide +kernel
 
 /-- A frame too small for the model's binders rejects it. -/

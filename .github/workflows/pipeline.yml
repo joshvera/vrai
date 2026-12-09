@@ -1,13 +1,15 @@
 name: pipeline
 on:
   push:
-    paths: ["formal/Pipeline/**", "formal/TypedTLA/**", "formal/Composed/**", ".github/workflows/pipeline.yml"]
+    paths: ["formal/Pipeline/**", "formal/TypedTLA/**", "formal/Composed/**", "formal/SpockIR/**", "formal/Cert/**", ".github/workflows/pipeline.yml"]
   workflow_dispatch:
 jobs:
   build:
     # Verified verdicts on Typed TLA models (formal/Pipeline): the checker, its soundness, and
     # kernel-checked verdicts (token ring, Paxos one_acceptor, lost update refuted) and
     # compiled ones (native_decide: token ring 6x6, Paxos three_acceptors and three_ballots).
+    # Also the lowering to the spock_ir mirror (Pipeline/IR, which needs formal/SpockIR and
+    # formal/Cert), its adequacy, and the same verdicts through the IR.
     runs-on: jog
     timeout-minutes: 60
     steps:

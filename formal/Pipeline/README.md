@@ -17,6 +17,42 @@ Trusted: Lean's kernel, Typed TLA's semantics, and the hand translations (`Token
 - `Replay.lean`: refutations. `refuteB_sound : refuteB M fuel = true → ¬ Safe M` (invariant
   violation, error or deadlock on a replayed trace).
 - `Search.lean`: untrusted search, used by `verifyN` and `scripts/counts.lean`.
+- `Tree.lean`: the state tree and breadth-first search, generic in the element type and its order;
+  used at `Val` (`verifyK`) and at `SpockIR.Val` (`verifyIR`).
+- `IR/`: the lowering to the Lean mirror of `spock_ir` (`formal/SpockIR`), proved once for all
+  models. See below.
+
+## Verdicts through the IR (`IR/`)
+
+`verifyIR M` lowers `M` to an IR program, searches the IR's states inside the term, and checks
+closure on a tree ordered by `SpockIR.Val.cmp`. Short-circuit evaluation only; no symmetry.
+
+| File | Content |
+|---|---|
+| `Values.lean` | `enc : Val → SpockIR.Val`; `Canon`; `cmp_enc : Canon a → Canon b → SpockIR.Val.cmp (enc a) (enc b) = Val.cmp a b`; `enc_inj : Canon a → Canon b → enc a = enc b → a = b` |
+| `Inv.lean`, `Ops.lean` | inversion of `evalF` per IR construct; the IR's set, map and range operations on encodings |
+| `Lower.lean` | `lowerE`, `lowerA : Nat → Scope → … → Option …`; `Scope`, `EnvRel`, `EnvRel.put_fresh` |
+| `SimE.lean` | `sim_e : lowerE N σ e = some x → SimE N σ e x`, where `SimE` says: if `evalF` returns `w` under a related frame, then `eval` returns a canonical `v` with `enc v = w` |
+| `SimA.lean` | `sim_a : lowerA N σ a = some st → EnvRel N σ ρ env → collect (outs (stepD (semAt n c fuel) env st)) = .ok l → Listed (evalAction ρ a) l`. `Listed r l`: no error; every Typed TLA successor is canonical and its `enc` is in `l`; every member of `l` is the `enc` of a successor |
+| `Model.lean` | `lowerModel M N : Option Program`; `lowerModel_lowers : lowerModel M N = some P → Lowers M (ctxOf P)` |
+| `Check.lean` | `checkIR_sound : Lowers M c → checkIR c t = true → Safe M`, an instance of `rep_sound` with `R s x := Canon s ∧ enc s = x`; `verifyIR_sound : verifyIR M frame fuel = true → Safe M` |
+
+`lowerE` covers every Typed TLA expression constructor except the six bit-vector ones (`bvLit`,
+`bvArith`, `bvDivRem`, `bvBitwise`, `bvNot`, `bvCmp`), which it rejects, as it rejects an unbound
+variable and a binder depth above the frame size `N` (default 32). `lowerA` covers every action
+constructor. Typed TLA's `tagRank` is renumbered to the IR's so that the two orders agree.
+
+Strict lowerings, where the IR accepts what Typed TLA rejects: `mem x c` becomes
+`subset (set [x]) c`; map index and update check `keys m` first; `seqLen` and `seqIdx` check
+`concat s (seq [])` first. `mem_nonstrict_unsound` proves that lowering `mem` to the IR's `mem`
+cannot satisfy `SimE` (the IR's `mem` answers on a map; Typed TLA's errs).
+
+An IR error or a rejected lowering makes `verifyIR` false, which proves nothing. Typed TLA's
+integers are unbounded and the IR's are checked i64, so `verifyIR` can be false where `verifyK`
+is true; the converse is `verifyIR_sound`.
+
+Not implemented: exhaustive evaluation and symmetry (plan M4); atom blocks (every atom encodes
+with type 0); the pointwise diff of the hand terms against Spock's own IR dump.
 
 | Theorem | Model | States | Checked by | Time |
 |---|---|---|---|---|
@@ -26,6 +62,13 @@ Trusted: Lean's kernel, Typed TLA's semantics, and the hand translations (`Token
 | `tokenRing55`, `tokenRing66` | token ring 5x5, 6x6 | 3,125, 46,656 | `native_decide` | ~4 s for `Proofs/Native` |
 | `paxosThree` | Paxos three_acceptors | 3,921 | `native_decide` | |
 | `paxosThreeBallots` (`Proofs/Big`, not in default build) | Paxos three_ballots | 185,369 | `native_decide` | 1m7s |
+| `tokenRing33IR`, `paxosOneIR`, `lostUpdateOneIR`; `lostUpdateTwo_ir` (`verifyIR` false) | through the IR | 27, 25, 3 | kernel | 60 s for `Proofs/IR` |
+| `memOnMap_rejected`, `lenOfSet_rejected`, `chooseEmpty_rejected` | models whose Typed TLA run errs: `verifyIR` false | | kernel | |
+| `tokenRing44IR`, `tokenRing55IR`, `paxosThreeIR` | through the IR | 256, 3,125, 3,921 | `native_decide` | ~5 s for `Proofs/IRNative` |
+
+`Proofs/IR` and `Proofs/IRNative` also check `verifyIR M = verifyK M` (token ring 3x3, Paxos
+one_acceptor, lost update with one and two transactions) and `verifyIR M = verifyN M` (Paxos
+three_acceptors).
 
 `native_decide` trusts the Lean compiler and adds one axiom per theorem
 (`<thm>._native.native_decide.ax_1_1`). `scripts/axioms.lean` fails on any other axiom.

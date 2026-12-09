@@ -203,6 +203,23 @@ theorem canon_updateMapEntries {es : List (Val × Val)} {k v : Val} (h : Canon (
     (hk : Canon k) (hv : Canon v) : Canon (.map (updateMapEntries es k v)) :=
   ⟨canonP_updateMapEntries h.1 hk hv, incK_updateMapEntries k v h.2⟩
 
+theorem insertSortedEntry_last {p : Val × Val} : ∀ {es : List (Val × Val)},
+    (∀ q ∈ es, Val.cmp q.1 p.1 = .lt) → insertSortedEntry p es = es ++ [p]
+  | [], _ => rfl
+  | q :: es, h => by
+    have hq : Val.lt q.1 p.1 := h q List.mem_cons_self
+    simp [insertSortedEntry, Val.lt_asymm hq,
+      insertSortedEntry_last fun r hr => h r (List.mem_cons_of_mem _ hr)]
+
+/-- Updating at a key above every key of the map appends the entry. -/
+theorem updateMapEntries_last {es : List (Val × Val)} {k : Val} (v : Val) (h : IncK es)
+    (hk : ∀ q ∈ es, Val.cmp q.1 k = .lt) : updateMapEntries es k v = es ++ [(k, v)] := by
+  have hf : es.filter (fun p => decide (p.1 ≠ k)) = es :=
+    List.filter_eq_self.2 fun q hq => by
+      have hlt : Val.lt q.1 k := hk q hq
+      simpa using fun e : q.1 = k => Val.lt_irrefl k (e ▸ hlt)
+  rw [updateMapEntries, hf, sortEntries, sortEntries_incK h, insertSortedEntry_last hk]
+
 /-- The IR's `put` on encodings is Typed TLA's map update. -/
 theorem put_enc {k v : Val} (hk : Canon k) : ∀ {es : List (Val × Val)}, CanonP es → IncK es →
     SpockIR.Val.put (enc k) (enc v) (encP es) = encP (updateMapEntries es k v) := by

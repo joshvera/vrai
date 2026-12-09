@@ -21,7 +21,8 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.Proofs.lostUpdateOneIR, ``Pipeline.Proofs.lostUpdateTwo_ir,
   ``Pipeline.Proofs.memOnMap_unsafe, ``Pipeline.Proofs.memOnMap_rejected,
   ``Pipeline.Proofs.lenOfSet_unsafe, ``Pipeline.Proofs.lenOfSet_rejected,
-  ``Pipeline.Proofs.mem_nonstrict_unsound]
+  ``Pipeline.Proofs.mem_nonstrict_unsound, ``Pipeline.Proofs.mapOfChoose_ir,
+  ``Pipeline.Proofs.chooseEmpty_rejected]
 
 def native : List Lean.Name := [``Pipeline.Proofs.tokenRing55, ``Pipeline.Proofs.tokenRing66,
   ``Pipeline.Proofs.paxosThree, ``Pipeline.Proofs.paxosThreeBallots,

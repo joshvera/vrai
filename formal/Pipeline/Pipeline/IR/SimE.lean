@@ -630,6 +630,79 @@ theorem sim_comp {pred : Expr} {xp : SpockIR.Expr} (hd : σ.length < N)
         exact Or.inr ⟨u, hpred, hu, hcu, (pure_ok.1 hr).symm⟩) h2
   exact ⟨.set (canonSet ys), by simp [eval, hl, hys], canon_set hc, by rw [enc, normSet_enc hc]⟩
 
+/-- A map comprehension's entries, key by key: each key is above those already put. -/
+theorem putM_mapOf {f : SpockIR.Val → M SpockIR.Val} {g : Val → EvalRes} :
+    ∀ {l : List Val} {acc : List (Val × Val)} {out : List (SpockIR.Val × SpockIR.Val)},
+      (∀ v ∈ l, Canon v ∧ ∀ r, f (enc v) = .ok r → ∃ u, g v = .ok u ∧ Canon u ∧ r = enc u) →
+      CanonP acc → Inc (acc.map Prod.fst ++ l) → putM f (encL l) (encP acc) = .ok out →
+      ∃ es, evalMapOfList g l = some es ∧ CanonP (acc ++ es) ∧ IncK (acc ++ es) ∧
+        out = encP (acc ++ es)
+  | [], acc, _, _, hc, hi, h => by
+    cases pure_ok.1 h
+    exact ⟨[], rfl, by simpa using hc, by simpa [List.pairwise_map] using hi, by simp⟩
+  | v :: l, acc, out, hf, hc, hi, h => by
+    simp only [encL, putM] at h
+    obtain ⟨r, hr, h⟩ := bind_ok.1 h
+    obtain ⟨hv, hfv⟩ := hf v List.mem_cons_self
+    obtain ⟨u, hu, hcu, rfl⟩ := hfv r hr
+    have hi' := List.pairwise_append.1 hi
+    have hacc : IncK acc := List.pairwise_map.1 hi'.1
+    have hlt : ∀ q ∈ acc, Val.cmp q.1 v = .lt := fun q hq =>
+      hi'.2.2 q.1 (List.mem_map_of_mem hq) v List.mem_cons_self
+    rw [put_enc hv hc hacc, updateMapEntries_last u hacc hlt] at h
+    obtain ⟨es, hes, hce, hie, rfl⟩ := putM_mapOf (g := g)
+      (fun z hz => hf z (List.mem_cons_of_mem _ hz))
+      (canonP_iff.2 fun p hp => by
+        rcases List.mem_append.1 hp with hp | hp
+        · exact canonP_iff.1 hc p hp
+        · cases List.mem_singleton.1 hp; exact ⟨hv, hcu⟩)
+      (by simpa using hi) h
+    exact ⟨(v, u) :: es, by simp [evalMapOfList, hu, hes], by simpa using hce,
+      by simpa using hie, by simp⟩
+
+theorem sim_mapOf (hd : σ.length < N) (hdom : SimE N σ dom xd)
+    (hb : SimE N (some x :: σ) body xb) :
+    SimE N σ (.mapOf x dom body) (mk (.mapOf σ.length (.set xd) xb)) := by
+  intro n c fuel ρ env w hR h
+  obtain ⟨m, m', xs, out, h1, h2, rfl⟩ := inv_mapOf h
+  obtain ⟨l, hl, hcl, hil, rfl⟩ := hdom.domain hR h1
+  obtain ⟨es, hes, hc, hi, rfl⟩ := putM_mapOf (acc := [])
+    (g := fun v => eval (ρ.extend x v) body) (fun v hv =>
+      have hcv := canonL_iff.1 hcl v hv
+      ⟨hcv, fun r hr => by
+        obtain ⟨u, hu, hcu, rfl⟩ := hb _ _ _ _ _ _ (hR.put_fresh hd x hcv) hr
+        exact ⟨u, hu, hcu, rfl⟩⟩) trivial (by simpa using hil) h2
+  rw [List.nil_append] at hc hi
+  exact ⟨.map es, by simp [eval, hl, canonSet_inc hil, hes, sortEntries_incK hi], ⟨hc, hi⟩, by
+    simp [enc]⟩
+
+/-- The first element a predicate accepts, in the set's order. -/
+theorem findM_choose {f : SpockIR.Val → M Bool} {g : Val → EvalRes} :
+    ∀ {l : List Val} {w : SpockIR.Val},
+      (∀ v ∈ l, ∀ s, f (enc v) = .ok s → g v = .ok (.bool s)) →
+      (encL l).findM? f = .ok (some w) → ∃ v ∈ l, evalChooseSorted g l = .ok v ∧ enc v = w
+  | [], _, _, h => by cases pure_ok.1 h
+  | v :: l, w, hf, h => by
+    simp only [encL, List.findM?] at h
+    obtain ⟨s, hs, h⟩ := bind_ok.1 h
+    have hg := hf v List.mem_cons_self s hs
+    cases s with
+    | true => cases pure_ok.1 h; exact ⟨v, List.mem_cons_self, by simp [evalChooseSorted, hg], rfl⟩
+    | false =>
+      obtain ⟨u, hu, hc, rfl⟩ := findM_choose (g := g)
+        (fun z hz => hf z (List.mem_cons_of_mem _ hz)) h
+      exact ⟨u, List.mem_cons_of_mem _ hu, by simp [evalChooseSorted, hg, hc], rfl⟩
+
+theorem sim_choose (hd : σ.length < N) (hdom : SimE N σ dom xd)
+    (hb : SimE N (some x :: σ) body xb) :
+    SimE N σ (.choose x dom body) (mk (.choose σ.length (.set xd) xb)) := by
+  intro n c fuel ρ env w hR h
+  obtain ⟨m, m', xs, h1, h2⟩ := inv_choose h
+  obtain ⟨l, hl, hcl, hil, rfl⟩ := hdom.domain hR h1
+  obtain ⟨v, hv, hc, rfl⟩ := findM_choose (g := fun v => eval (ρ.extend x v) body)
+    (fun v hv s hs => hb.atElem hd hR (canonL_iff.1 hcl v hv) hs) h2
+  exact ⟨v, by simp [eval, hl, sortVals_inc hil, hc], canonL_iff.1 hcl v hv, rfl⟩
+
 end binders
 
 /-! ### Every lowered constructor -/
@@ -657,7 +730,7 @@ theorem sim_e {N : Nat} : ∀ (e : Expr) {σ : Scope} {x : SpockIR.Expr},
   | boolLit b => intro σ x h; cases h; exact sim_boolLit
   | intLit k => intro σ x h; cases h; exact sim_intLit
   | atomLit a => intro σ x h; cases h; exact sim_atomLit
-  | bvLit | bvArith | bvDivRem | bvBitwise | bvNot | bvCmp | mapOf | choose =>
+  | bvLit | bvArith | bvDivRem | bvBitwise | bvNot | bvCmp =>
     intro σ x h; simp [lowerE] at h
   | not e ih =>
     intro σ x h
@@ -845,5 +918,18 @@ theorem sim_e {N : Nat} : ∀ (e : Expr) {σ : Scope} {x : SpockIR.Expr},
       Option.some.injEq, Scope.fresh_some] at h
     obtain ⟨d, ⟨rfl, hd⟩, xd, hdom, xp, hp, xb, hb, rfl⟩ := h
     exact sim_comp hd (ihd hdom) (ihp hp) (ihb hb)
+
+  | mapOf y dom body ihd ihb =>
+    intro σ x h
+    simp only [lowerE, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq, Scope.fresh_some] at h
+    obtain ⟨d, ⟨rfl, hd⟩, xd, hdom, xb, hb, rfl⟩ := h
+    exact sim_mapOf hd (ihd hdom) (ihb hb)
+  | choose y dom pred ihd ihb =>
+    intro σ x h
+    simp only [lowerE, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq, Scope.fresh_some] at h
+    obtain ⟨d, ⟨rfl, hd⟩, xd, hdom, xb, hb, rfl⟩ := h
+    exact sim_choose hd (ihd hdom) (ihb hb)
 
 end Pipeline.IR

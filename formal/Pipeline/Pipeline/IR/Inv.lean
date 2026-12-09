@@ -9,7 +9,7 @@ file has one inversion lemma for each IR form the lowering emits. Each gives its
 evaluations at some budget `m`, which the simulation's induction hypothesis takes at any budget.
 
 The loops of `quant`, `setOf`, `mapOf` and `choose` are characterised once, as list recursions
-(`quantL`, `flatM`, `putM`, `findL`), by induction on the domain.
+(`quantL`, `flatM`, `putM`, `List.findM?`), by induction on the domain.
 -/
 
 namespace Pipeline.IR
@@ -86,12 +86,6 @@ def putM (f : Val → M Val) : List Val → List (Val × Val) → M (List (Val �
   | x :: xs, out => do
     let v ← f x
     putM f xs (Val.put x v out)
-
-/-- The first element `f` accepts. -/
-def findL (f : Val → M Bool) : List Val → M (Option Val)
-  | [] => pure none
-  | x :: xs => do
-    if ← f x then pure (some x) else findL f xs
 
 variable {n : Nat} {c : Ctx} {fuel : Nat} {env : Env} {w : Val}
 
@@ -569,6 +563,47 @@ theorem inv_setOf1 {l : LocalId} {d p v : Expr}
       | succ n =>
         simp only [combosF_nil] at h
         exact ⟨m, n + 1 + 1, xs, vals, hd', h, hw⟩
+
+theorem forIn_put (f : Val → M Val) : ∀ (xs : List Val) (acc : List (Val × Val)),
+    forIn xs acc (fun x out => do
+      let v ← f x
+      pure (ForInStep.yield (Val.put x v out))) = putM f xs acc
+  | [], acc => by simp [putM]
+  | x :: xs, acc => by
+    simp only [List.forIn_cons, putM, bind_assoc]
+    cases f x with
+    | error e => rfl
+    | ok v => simpa [bind, Except.bind, pure, Except.pure] using forIn_put f xs _
+
+/-- A map comprehension over one set. -/
+theorem inv_mapOf {l : LocalId} {d v : Expr}
+    (h : evalF n c fuel env (mk (.mapOf l (.set d) v)) = .ok w) :
+    ∃ m m' xs out, evalF m c fuel env d = .ok (.set xs) ∧
+      putM (fun x => evalF m' c fuel (env.put l x) v) xs [] = .ok out ∧ w = .map out := by
+  cases n with
+  | zero => exact (evalF_zero.1 h).elim
+  | succ n =>
+    rw [evalF] at h
+    msimp at h
+    obtain ⟨xs, hd, out, hs, rfl⟩ := h
+    obtain ⟨m, hd'⟩ := domainF_set_ok hd
+    exact ⟨m, n, xs, out, hd', (forIn_put _ xs []).symm.trans hs, rfl⟩
+
+/-- A choice from one set: the first element the predicate accepts. -/
+theorem inv_choose {l : LocalId} {d p : Expr}
+    (h : evalF n c fuel env (mk (.choose l (.set d) p)) = .ok w) :
+    ∃ m m' xs, evalF m c fuel env d = .ok (.set xs) ∧
+      xs.findM? (fun x => evalF m' c fuel (env.put l x) p >>= Val.asBool) = .ok (some w) := by
+  cases n with
+  | zero => exact (evalF_zero.1 h).elim
+  | succ n =>
+    rw [evalF] at h
+    msimp at h
+    obtain ⟨xs, hd, found, hf, h⟩ := h
+    obtain ⟨m, hd'⟩ := domainF_set_ok hd
+    cases found with
+    | none => exact (undef_ok.1 h).elim
+    | some x => cases pure_ok.1 h; exact ⟨m, n, xs, hd', hf⟩
 
 /-! ### Operators and built-ins on values -/
 

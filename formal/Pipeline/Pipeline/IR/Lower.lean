@@ -6,7 +6,7 @@ import Pipeline.IR.Inv
 
 `lowerE` and `lowerA` translate a Typed TLA expression and action to an IR expression and step.
 They return `none` on an unbound variable, on a constructor the simulation does not cover (bit
-vectors, `mapOf`, `choose`), and when a binder would need more than `N` locals.
+vectors), and when a binder would need more than `N` locals.
 
 A variable's local is its depth in the `Scope`. `EnvRel` relates a Typed TLA environment to an
 IR frame of `N` locals under a scope: every variable in scope has a canonical value whose
@@ -191,7 +191,12 @@ def lowerE (N : Nat) : Scope → Expr → Option SpockIR.Expr
     let d ← σ.fresh N
     pure (mk (.setOf (over d (← lowerE N σ dom)) (some (← lowerE N (some x :: σ) pred))
       (← lowerE N (some x :: σ) body)))
-  | _, .mapOf .. | _, .choose .. => none
+  | σ, .mapOf x dom body => do
+    let d ← σ.fresh N
+    pure (mk (.mapOf d (.set (← lowerE N σ dom)) (← lowerE N (some x :: σ) body)))
+  | σ, .choose x dom pred => do
+    let d ← σ.fresh N
+    pure (mk (.choose d (.set (← lowerE N σ dom)) (← lowerE N (some x :: σ) pred)))
   | _, .bvLit .. | _, .bvArith .. | _, .bvDivRem .. | _, .bvBitwise .. | _, .bvNot _
   | _, .bvCmp .. => none
 
