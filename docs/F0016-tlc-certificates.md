@@ -301,7 +301,7 @@ negatives are the stronger evidence.
   two sets of constants each (N = 2, 4; Resources = {r1}, {r1, r2, r3}; Val = {v1}, QLen = 2,
   up to 31,052 states). The 8 that drop or weaken a needed concrete condition are violated
   and refused; the other 20 hold and are certified, 18 with spec instances (abstract SF
-  strengthening holds on all three: their image behaviors are strongly fair already). TLC rejects 4 further mutants with evaluation errors ("Attempted to
+  strengthening holds on all three, as TLC confirms). TLC rejects 4 further mutants with evaluation errors ("Attempted to
   ..."); only those are skipped. Any other dump failure, a timeout, or fewer than 65 valid
   mutants fails the step, so a broken setup cannot pass vacuously. A mutant that disables a
   fairness instance everywhere may label fewer instances than declared: the condition is then
