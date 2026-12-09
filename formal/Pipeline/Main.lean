@@ -3,9 +3,9 @@ import Pipeline.Surface.Cli
 open Pipeline.Surface
 
 def usage : String :=
-  "usage: pipeline census AST...\n" ++
-  "       pipeline diff AST MODEL IR MAX_STATES SAMPLES SEED\n" ++
-  "       pipeline count AST MODEL\n" ++
+  "usage: pipeline census AST [MODULE=AST]...\n" ++
+  "       pipeline diff AST MODEL IR MAX_STATES SAMPLES SEED [MODULE=AST]...\n" ++
+  "       pipeline count AST MODEL [MODULE=AST]...\n" ++
   "       pipeline lean AST NAME SOURCE\n" ++
   "       pipeline refine AST MODEL K [MODULE=AST]...\n" ++
   "       pipeline refdiff AST MODEL K IR MAX_STATES [MODULE=AST]..."
@@ -24,23 +24,23 @@ def loadDeps (deps : List String) : IO (List (String × File)) :=
 
 def main (args : List String) : IO UInt32 := do
   match args with
-  | "census" :: asts =>
-    for a in asts do
-      for line in censusLines a (← load a) do IO.println line.compress
+  | "census" :: ast :: deps =>
+    for line in censusLines ast (← load ast) (← loadDeps deps) do IO.println line.compress
     return 0
-  | ["diff", ast, model, ir, maxStates, samples, seed] =>
+  | "diff" :: ast :: model :: ir :: maxStates :: samples :: seed :: deps =>
     let prog ← match Lean.Json.parse (← IO.FS.readFile ir) >>= SpockIR.decodeProgram with
       | .ok p => pure p
       | .error e => throw (IO.userError s!"{ir}: {e}")
-    match diff (← load ast) model prog maxStates.toNat! samples.toNat! seed.toNat! with
+    match diff (← load ast) (← loadDeps deps) model prog maxStates.toNat! samples.toNat!
+        seed.toNat! with
     | .ok t =>
       IO.println t.report.compress
       return if t.mismatched == 0 then 0 else 1
     | .error e =>
       IO.println (Lean.Json.mkObj [("rejected", e)]).compress
       return 2
-  | ["count", ast, model] =>
-    match elabModel (← load ast) model >>= Pipeline.counts with
+  | "count" :: ast :: model :: deps =>
+    match elabFull (← load ast) model defaultFuel (← loadDeps deps) >>= (Pipeline.counts ·.model) with
     | .ok (d, g) => IO.println s!"{d} distinct, {g} generated"; return 0
     | .error e => IO.eprintln e; return 1
   | "refine" :: ast :: model :: k :: deps =>

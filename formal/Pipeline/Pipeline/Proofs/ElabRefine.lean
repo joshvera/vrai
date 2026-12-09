@@ -7,6 +7,9 @@ import Pipeline.Surface.Gen.Lock
 import Pipeline.Surface.Gen.Paxos
 import Pipeline.Surface.Gen.Voting
 import Pipeline.Surface.Gen.IncrementSeq
+import Pipeline.Surface.Gen.LockHs
+import Pipeline.Surface.Gen.EffectsTokenRing
+import Pipeline.Surface.Gen.RingSpec
 import Pipeline.Surface.Gen.Gate
 import Pipeline.Surface.Gen.GateSpec
 import Pipeline.Surface.Gen.Phantom
@@ -54,6 +57,24 @@ theorem incrementSeqAbstract : ElabRefines Gen.incrementSeq incrementDeps "seq_t
 
 /-- **`increment_seq.spock`, `seq_threads`, refines `increment_racy::main`**. -/
 theorem incrementSeqRacy : ElabRefines Gen.incrementSeq incrementDeps "seq_threads" 1 :=
+  elabRefinesK (fuel := 100) (by decide +kernel)
+
+def lockHsDeps : List (String × File) := [("lock", Gen.lock), ("peterson", Gen.peterson)]
+
+/-- **`lock_hs.spock`, `two_procs`, refines `lock::main`** via `State::as_lock` (28 states).
+Its invariant `lock_inv` is `lock::State`'s, on the mapped state. -/
+theorem lockHsLock : ElabRefines Gen.lockHs lockHsDeps "two_procs" 0 :=
+  elabRefinesK (fuel := 100) (by decide +kernel)
+
+/-- **`lock_hs.spock`, `two_procs`, refines `peterson::main`** via `State::as_peterson`. -/
+theorem lockHsPeterson : ElabRefines Gen.lockHs lockHsDeps "two_procs" 1 :=
+  elabRefinesK (fuel := 100) (by decide +kernel)
+
+/-- **`examples/effects/token_ring.spock`, `live`, refines `ring_spec::main`** via
+`State::as_spec` (6 states): the ring over the effect `Net` bound to the handler `Lossy`,
+under `weakly_fair(State::deliver)`. -/
+theorem effectsTokenRingLive :
+    ElabRefines Gen.effectsTokenRing [("ring_spec", Gen.ringSpec)] "live" 0 :=
   elabRefinesK (fuel := 100) (by decide +kernel)
 
 def gateDeps : List (String × File) := [("gate_spec", Gen.gateSpec)]
@@ -128,5 +149,7 @@ end Pipeline.Proofs.ElabRefine
 #print axioms Pipeline.Proofs.ElabRefine.petersonLock
 #print axioms Pipeline.Proofs.ElabRefine.paxosOneAcceptorVoting
 #print axioms Pipeline.Proofs.ElabRefine.incrementSeqAbstract
+#print axioms Pipeline.Proofs.ElabRefine.lockHsPeterson
+#print axioms Pipeline.Proofs.ElabRefine.effectsTokenRingLive
 #print axioms Pipeline.Proofs.ElabRefine.gateFair
 #print axioms Pipeline.Proofs.ElabRefine.phantomStuck_vacuous

@@ -3,9 +3,9 @@
 spock's own IR.
 
 usage: elabdiff.py gen     PIPELINE AST_DIR GEN_DIR [--check]
-       elabdiff.py census  PIPELINE AST_DIR WORK
+       elabdiff.py census  PIPELINE AST_DIR WORK [--spock DIR]
        elabdiff.py diff    PIPELINE AST_DIR IR_DIR WORK [--max-states N] [--samples K]
-                           [--timeout S] [--only SUBSTR] [--allow FILE]
+                           [--timeout S] [--only SUBSTR] [--allow FILE] [--spock DIR]
        elabdiff.py mutants PIPELINE AST_DUMP IR_DUMP SPECS_DIR IR_DIR WORK [--samples K]
        elabdiff.py refines PIPELINE AST_DIR IR_DIR SPOCK_DIR EXPECTED [--max-states N]
 
@@ -14,7 +14,8 @@ tree. PIPELINE is formal/Pipeline's executable.
 
 gen      the syntax trees the Lean theorems mention (GEN below), as Lean modules; with
          --check, fails unless the committed modules are what the exporter gives now.
-census   which models `elabModel` accepts, and the reasons it rejects the rest.
+census   which models `elabModel` accepts, with the trees of the files each file uses (found
+         under the spock tree, `--spock`), and the reasons it rejects the rest.
 diff     the pointwise diff (`pipeline diff`) of every accepted model; fails on a mismatch.
 refines  every corpus refinement of EXPECTED (`spec model k | outcome`): `pipeline refine`
          must print the listed outcome (`refines`, or the reason `elabRefine` rejects the
@@ -36,12 +37,15 @@ GEN = [("specs/token_ring.spock", "tokenRing", "TokenRing"),
               "ewd840", "sync_termination_detection", "pcr_product", "pcr_stages", "pcr_clean",
               "voting", "consensus", "voucher_transaction", "voucher_life_cycle", "barriers",
               "barrier", "german_control", "german_cmp_with_mutex", "german_data",
-              # sequences, recursion, patterns
+              # sequences, recursive functions, patterns, a used file's methods
               "increment_seq", "write_through_cache", "internal_memory", "scheduling_allocator",
               "simple_allocator", "allocator_implementation", "tlcmc", "mc_reachability",
-              "vote_proof", "par_reach", "reachable"]] + [
-    # Not corpus: fairness on both sides (ci/fair), and fairness outside `next` (ci/vacuous).
+              "vote_proof", "par_reach", "reachable", "lock_hs"]] + [
+    # An effect bound to a handler; and, not corpus, fairness on both sides (ci/fair) and
+    # fairness outside `next` (ci/vacuous).
     ("../ci/fair/gate.spock", "gate", "Gate"), ("../ci/fair/gate_spec.spock", "gateSpec", "GateSpec"),
+    ("examples/effects/token_ring.spock", "effectsTokenRing", "EffectsTokenRing"),
+    ("examples/effects/ring_spec.spock", "ringSpec", "RingSpec"),
     ("../ci/vacuous/phantom.spock", "phantom", "Phantom"),
     ("../ci/vacuous/tick_spec.spock", "tickSpec", "TickSpec")]
 
@@ -77,12 +81,31 @@ def gen(a):
         sys.exit("not what the exporter gives now (run `elabdiff.py gen`): " + ", ".join(stale))
     print(f"{len(GEN)} syntax trees {'are current' if a.check else 'written'}")
 
-def census_lines(pipeline, ast_dir):
-    files = sorted(os.path.join(ast_dir, f) for f in os.listdir(ast_dir) if f.endswith(".json"))
-    r = run([pipeline, "census"] + files)
-    if r.returncode != 0:
-        sys.exit(r.stderr)
-    return [json.loads(l) for l in r.stdout.splitlines()]
+def deps_args(spock_dir, spec, ast_dir):
+    """The files `spec` uses, as `pipeline`'s MODULE=AST arguments."""
+    return [f"{m}={os.path.join(ast_dir, stem(d) + '.json')}" for m, d in uses(spock_dir, spec)]
+
+def specs_by_ast(spock_dir, ast_dir):
+    """AST file -> the spec it is the tree of, for the files under the spock tree and ci/."""
+    out = {}
+    for top in ["specs", "examples", "../ci"]:
+        for d, _, fs in os.walk(os.path.join(spock_dir, top)):
+            for f in fs:
+                if f.endswith(".spock"):
+                    spec = os.path.relpath(os.path.join(d, f), spock_dir)
+                    out[os.path.join(ast_dir, stem(spec) + ".json")] = spec
+    return out
+
+def census_lines(pipeline, ast_dir, spock_dir):
+    specs = specs_by_ast(spock_dir, ast_dir)
+    lines = []
+    for f in sorted(os.path.join(ast_dir, f) for f in os.listdir(ast_dir) if f.endswith(".json")):
+        deps = deps_args(spock_dir, specs[f], ast_dir) if f in specs else []
+        r = run([pipeline, "census", f] + deps)
+        if r.returncode != 0:
+            sys.exit(r.stderr)
+        lines += [json.loads(l) for l in r.stdout.splitlines()]
+    return lines
 
 def reason(error):
     """A rejection's reason without its names, so that like reasons count together."""
@@ -109,7 +132,7 @@ def reason(error):
     return error
 
 def census(a, quiet=False):
-    lines = census_lines(a.pipeline, a.ast)
+    lines = census_lines(a.pipeline, a.ast, a.spock)
     ok = [l for l in lines if l["ok"]]
     full = [l for l in ok if not l["ignored"]]
     reasons = collections.Counter(reason(l["error"]) for l in lines if not l["ok"])
@@ -151,7 +174,7 @@ def refines(a):
         sm, want = (x.strip() for x in line.split("|", 1))
         spec, model, k = sm.split()
         ast = os.path.join(a.ast, stem(spec) + ".json")
-        deps = [f"{m}={os.path.join(a.ast, stem(d) + '.json')}" for m, d in uses(a.spock, spec)]
+        deps = deps_args(a.spock, spec, a.ast)
         t0 = time.time()
         got = run([a.pipeline, "refine", ast, model, k] + deps).stdout.strip()
         outcome = got.split(":", 1)[0] if got.startswith("refines") else got
@@ -174,9 +197,10 @@ def refines(a):
         print(f"{spec} {model} #{k}: {got}{note} [{time.time() - t0:.1f} s]", flush=True)
     sys.exit(1 if bad else 0)
 
-def diff_one(pipeline, ast, model, ir, max_states, samples, timeout, seed=1):
+def diff_one(pipeline, ast, model, ir, max_states, samples, timeout, deps, seed=1):
     try:
-        r = run([pipeline, "diff", ast, model, ir, str(max_states), str(samples), str(seed)], timeout)
+        r = run([pipeline, "diff", ast, model, ir, str(max_states), str(samples), str(seed)] + deps,
+                timeout)
     except subprocess.TimeoutExpired:
         return {"class": "timeout"}
     try:
@@ -190,6 +214,7 @@ def diff_one(pipeline, ast, model, ir, max_states, samples, timeout, seed=1):
 
 def diff(a):
     lines = [l for l in census(a, quiet=True) if l["ok"]]
+    specs = specs_by_ast(a.spock, a.ast)
     allow = set(open(a.allow).read().split()) if a.allow else set()
     results, c = [], collections.Counter()
     for l in lines:
@@ -202,7 +227,8 @@ def diff(a):
             res = {"class": "no_ir"}
         else:
             t0 = time.time()
-            res = diff_one(a.pipeline, l["spec"], l["model"], ir, a.max_states, a.samples, a.timeout)
+            deps = deps_args(a.spock, specs[l["spec"]], a.ast) if l["spec"] in specs else []
+            res = diff_one(a.pipeline, l["spec"], l["model"], ir, a.max_states, a.samples, a.timeout, deps)
             res["secs"] = round(time.time() - t0, 2)
         res["model"] = name
         if res["class"] == "mismatch" and name in allow:
@@ -286,8 +312,15 @@ def mutants(a):
             return r.stdout
         export(a.ast_dump, src)
         os.rename(os.path.join(out, stem(spec) + ".json"), orig_ast)
+        # The trees of the files the spec uses, which no mutant changes.
+        used = os.path.join(a.work, "used")
+        os.makedirs(used, exist_ok=True)
+        for _, d in uses(cwd, mut_path):
+            subprocess.run([os.path.abspath(a.ast_dump), os.path.abspath(used), d], cwd=cwd,
+                           capture_output=True, text=True)
+        deps = deps_args(cwd, mut_path, used)
         def counts(ast, model):
-            r = run([a.pipeline, "count", ast, model], 120)
+            r = run([a.pipeline, "count", ast, model] + deps, 120)
             return r.stdout.strip() if r.returncode == 0 else None
         orig_counts = {m: counts(orig_ast, m) for m, _ in models}
         for kind, fn, line, what, text in mutants_of(src):
@@ -302,7 +335,7 @@ def mutants(a):
                 for model, max_states in models:
                     ir = os.path.join(a.ir, f"{stem(spec)}__{model}.json")
                     full = max_states or (5000 if fn == "init" else 0)
-                    res = diff_one(a.pipeline, ast, model, ir, full, a.samples, 600)
+                    res = diff_one(a.pipeline, ast, model, ir, full, a.samples, 600, deps)
                     if res["class"] == "mismatch":
                         entry.update({"class": "killed", "by": model, "evidence": res["mismatches"][:1]})
                         break
@@ -338,11 +371,13 @@ def main():
     g = sub.add_parser("gen"); g.add_argument("pipeline"); g.add_argument("ast"); g.add_argument("gen")
     g.add_argument("--check", action="store_true"); g.set_defaults(f=gen)
     s = sub.add_parser("census"); s.add_argument("pipeline"); s.add_argument("ast"); s.add_argument("work")
+    s.add_argument("--spock", default="spock")
     s.set_defaults(f=census)
     d = sub.add_parser("diff"); d.add_argument("pipeline"); d.add_argument("ast"); d.add_argument("ir")
     d.add_argument("work"); d.add_argument("--max-states", type=int, default=300)
     d.add_argument("--samples", type=int, default=200); d.add_argument("--timeout", type=int, default=120)
-    d.add_argument("--only"); d.add_argument("--allow"); d.set_defaults(f=diff)
+    d.add_argument("--only"); d.add_argument("--allow"); d.add_argument("--spock", default="spock")
+    d.set_defaults(f=diff)
     m = sub.add_parser("mutants"); m.add_argument("pipeline"); m.add_argument("ast_dump")
     m.add_argument("ir_dump"); m.add_argument("specs"); m.add_argument("ir"); m.add_argument("work")
     m.add_argument("--samples", type=int, default=2000); m.add_argument("--expected")
