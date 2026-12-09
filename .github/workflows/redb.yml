@@ -3,10 +3,12 @@
 # the walks with this repository's Spock (effects). The testbed is public and checked out at
 # dispatch.json's "testbed_ref"; this repository builds Spock and runs on Jog.
 #
-# Started by a push that changes ci/redb/dispatch.json: testbed_ref, label, and campaigns, each
-# {name, mode: clean|faults, args (run.py's), features ("v4": redb 4.1.0), env}. Each campaign
-# is one job; it prints run.py's summary, and its output JSON as a base64 tar.gz between
-# =====BEGIN-TGZ===== and =====END-TGZ=====, and uploads it.
+# Started by a push that changes ci/redb/dispatch.json: testbed_ref, label, campaigns, each
+# {name, mode: clean|faults, args (run.py's), features ("v4": redb 4.1.0), env}, and certs, the
+# models of specs/redb/redb.spock whose refinement certificates (of specs/redb/store.spock) are
+# emitted and checked by formal/Cert's spockcert. Each campaign is one job; it prints run.py's
+# summary, and its output JSON as a base64 tar.gz between =====BEGIN-TGZ===== and
+# =====END-TGZ=====, and uploads it.
 name: redb case study
 
 on:
@@ -23,12 +25,14 @@ jobs:
     outputs:
       testbed_ref: ${{ steps.c.outputs.testbed_ref }}
       campaigns: ${{ steps.c.outputs.campaigns }}
+      certs: ${{ steps.c.outputs.certs }}
     steps:
       - uses: actions/checkout@v5
       - id: c
         run: |
           echo "testbed_ref=$(jq -r .testbed_ref ci/redb/dispatch.json)" >> "$GITHUB_OUTPUT"
           echo "campaigns=$(jq -c .campaigns ci/redb/dispatch.json)" >> "$GITHUB_OUTPUT"
+          echo "certs=$(jq -c '.certs // []' ci/redb/dispatch.json)" >> "$GITHUB_OUTPUT"
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: spock
@@ -44,6 +48,7 @@ jobs:
 
   campaign:
     needs: spock
+    if: needs.spock.outputs.campaigns != '[]'
     runs-on: jog-16vcpu
     timeout-minutes: 240
     strategy:
@@ -88,3 +93,56 @@ jobs:
         with:
           name: ${{ matrix.c.name }}
           path: testbed/out
+
+  cert:
+    needs: spock
+    if: needs.spock.outputs.certs != '[]'
+    runs-on: jog-16vcpu
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        model: ${{ fromJSON(needs.spock.outputs.certs) }}
+    name: cert ${{ matrix.model }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: self
+      - uses: actions/checkout@v5
+        with:
+          repository: joshvera/conformance-testbed
+          ref: ${{ needs.spock.outputs.testbed_ref }}
+          path: testbed
+      - uses: actions/download-artifact@v4
+        with:
+          name: spock
+          path: bin
+      - run: curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none && echo "$HOME/.elan/bin" >> $GITHUB_PATH
+      - name: build the Lean checker
+        working-directory: self/formal/Cert
+        run: lake build spockcert 2>&1 | tail -3
+      - name: emit and check ${{ matrix.model }}
+        run: |
+          chmod +x bin/spock
+          spec=testbed/specs/redb/redb.spock m=${{ matrix.model }} k=$(nproc)
+          mkdir -p out
+          /usr/bin/time -v bin/spock check $spec --model $m --certificate out/$m.bin 2> out/$m.emit.time | tail -2
+          grep -E "Elapsed|Maximum resident" out/$m.emit.time
+          bin/spock check $spec --model $m --ir-json out/$m.ir.json | tail -1
+          ls -la out/$m.bin
+          start=$(date +%s)
+          pids=()
+          for ((j = 0; j < k; j++)); do
+            /usr/bin/time -v self/formal/Cert/.lake/build/bin/spockcert --chunk "$j/$k" --ir out/$m.ir.json out/$m.bin \
+              > out/$m.chunk$j.log 2> out/$m.chunk$j.time & pids+=($!)
+          done
+          failed=0
+          for p in "${pids[@]}"; do wait "$p" || failed=1; done
+          echo "spockcert: $k chunks in $(( $(date +%s) - start )) s, failed=$failed"
+          tail -n 2 out/$m.chunk0.log
+          grep -h "Maximum resident" out/$m.chunk*.time | sort -k6 -n | tail -1
+          rm -f out/$m.bin
+          [ $failed = 0 ]
+      - if: always()
+        run: |
+          echo "=====BEGIN-TGZ====="; tar czf - out --exclude='*.bin' --exclude='*.ir.json' 2>/dev/null | base64 -w0; echo; echo "=====END-TGZ====="

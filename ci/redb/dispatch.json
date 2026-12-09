@@ -1,17 +1,10 @@
 {
-  "testbed_ref": "4ccee77760095f589ac28885976a0db5b15c5764",
-  "label": "2026-12-09a",
-  "campaigns": [
-    {"name": "clean-1", "mode": "clean", "args": "--walks 1200 --steps 60 --seed0 0"},
-    {"name": "clean-2", "mode": "clean", "args": "--walks 1200 --steps 60 --seed0 1200"},
-    {"name": "clean-3", "mode": "clean", "args": "--walks 1200 --steps 60 --seed0 2400"},
-    {"name": "clean-4", "mode": "clean", "args": "--walks 1200 --steps 60 --seed0 3600"},
-    {"name": "strict", "mode": "clean", "args": "--walks 400 --steps 60 --model strict"},
-    {"name": "faults", "mode": "faults", "args": "--walks 100 --steps 60"},
-    {"name": "v4-check", "mode": "clean", "args": "--walks 400 --steps 60", "features": "v4"},
-    {"name": "v4-grow-1", "mode": "clean", "args": "--walks 2000 --steps 40 --seed0 0 --chunk 10", "features": "v4",
-     "env": {"REDB_OPS": "0", "REDB_CHECK": "0", "REDB_BIG": "200000"}},
-    {"name": "v4-grow-2", "mode": "clean", "args": "--walks 2000 --steps 40 --seed0 2000 --chunk 10", "features": "v4",
-     "env": {"REDB_OPS": "0", "REDB_CHECK": "0", "REDB_BIG": "200000"}}
+  "testbed_ref": "ea85613b8297eced48b2310fb3ad366df8fe77f2",
+  "label": "2026-12-09-certs",
+  "campaigns": [],
+  "certs": [
+    "cert",
+    "cert_strict",
+    "cert4"
   ]
 }
