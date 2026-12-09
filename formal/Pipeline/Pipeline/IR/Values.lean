@@ -237,4 +237,42 @@ theorem canonSet_eq_of {xs ys : List Val} (hs : Inc ys) (hm : ∀ z, z ∈ ys �
 theorem canonSet_inc {xs : List Val} (h : Inc xs) : canonSet xs = xs :=
   canonSet_eq_of h fun _ => Iff.rfl
 
+/-! ### Reading an encoding back -/
+
+theorem enc_bool {v : Val} {b : Bool} (hv : Canon v) (h : enc v = .bool b) : v = .bool b := by
+  cases v <;> simp only [enc, reduceCtorEq, SpockIR.Val.bool.injEq] at h
+  · rw [h]
+  · exact hv.elim
+
+theorem enc_int {v : Val} {k : Int} (h : enc v = .int k) : v = .int k := by
+  cases v <;> simp only [enc, reduceCtorEq, SpockIR.Val.int.injEq] at h
+  rw [h]
+
+theorem enc_set {v : Val} {ws : List SpockIR.Val} (h : enc v = .set ws) :
+    ∃ xs, v = .set xs ∧ ws = encL xs := by
+  cases v <;> simp only [enc, reduceCtorEq, SpockIR.Val.set.injEq] at h
+  exact ⟨_, rfl, h.symm⟩
+
+theorem enc_seq {v : Val} {ws : List SpockIR.Val} (h : enc v = .seq ws) :
+    ∃ xs, v = .seq xs ∧ ws = encL xs := by
+  cases v <;> simp only [enc, reduceCtorEq, SpockIR.Val.seq.injEq] at h
+  exact ⟨_, rfl, h.symm⟩
+
+theorem enc_map {v : Val} {ws : List (SpockIR.Val × SpockIR.Val)} (h : enc v = .map ws) :
+    ∃ es, v = .map es ∧ ws = encP es := by
+  cases v <;> simp only [enc, reduceCtorEq, SpockIR.Val.map.injEq] at h
+  exact ⟨_, rfl, h.symm⟩
+
+theorem enc_tuple {v : Val} {ws : List SpockIR.Val} (h : enc v = .tuple ws) :
+    ∃ a b, v = .pair a b ∧ ws = [enc a, enc b] := by
+  cases v <;> simp only [enc, reduceCtorEq, SpockIR.Val.tuple.injEq] at h
+  exact ⟨_, _, rfl, h.symm⟩
+
+theorem enc_ctor {v : Val} {t : SpockIR.TypeId} {i : Nat} {ws : List SpockIR.Val}
+    (h : enc v = .ctor t i ws) :
+    ∃ a, ws = [enc a] ∧ ((i = 0 ∧ v = .inl a) ∨ (i = 1 ∧ v = .inr a)) := by
+  cases v <;> simp only [enc, reduceCtorEq, SpockIR.Val.ctor.injEq] at h
+  · exact ⟨_, h.2.2.symm, Or.inl ⟨h.2.1.symm, rfl⟩⟩
+  · exact ⟨_, h.2.2.symm, Or.inr ⟨h.2.1.symm, rfl⟩⟩
+
 end Pipeline.IR
