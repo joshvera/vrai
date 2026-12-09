@@ -6,12 +6,12 @@ usage: [TLA_LIBRARY=DIR] tla_mutants.py TLCCERT EXAMPLES_CHECKOUT TLA2TOOLS_JAR 
 
 Code mutants change one operator occurrence in the implementation module (the example's
 `mutate` region, from the `from` line up to the `to` line, comments skipped): = and #,
-\\in and \\notin, > and >=, < and <=, TRUE and FALSE, \\cup and \\cap, each both ways. Fairness mutants (for
-examples with `fairness_formulas`) drop one fairness condition, concrete or abstract, or
-flip its strength (WF and SF): a dropped condition's wrapper operator is renamed so it labels
-nothing TLC checks, and the reference check uses `SpecV`, the spec with the changed fairness
-(on the abstract side, `Refines` is against the abstract wrapper's `SpecV`). Constant
-mutants change the constants in every config of the example.
+\\in and \\notin, > and >=, < and <=, TRUE and FALSE, \\cup and \\cap, each both ways. Fairness mutants drop
+one fairness condition of the spec, concrete or abstract, or flip its strength (WF and SF):
+the wrapper gets `SpecV`, the spec fairness.py derived with that condition changed, and the
+reference check is of `SpecV` (on the abstract side, `Refines` is against the abstract
+wrapper's `SpecV`), so the pipeline derives the mutant's fairness as it does the spec's.
+Constant mutants (`mutate_constants`) change the constants in every config of the example.
 
 Each mutant is dumped (dump.py); one TLC rejects with an evaluation error is invalid and
 skipped. Any other dump failure, a timeout, or fewer than MIN_VALID valid mutants fails the run. For each valid mutant: if TLC's check holds,
@@ -20,6 +20,8 @@ refuse and the certificate it writes with --force must fail tlccert. Anything el
 disagreement; the script exits 1 on any.
 """
 import json, os, random, re, shutil, subprocess, sys, tempfile
+
+import fairness
 
 OPS = [
     ("eq", re.compile(r"(?<=\s)=(?=\s)"), "#"),
@@ -89,88 +91,63 @@ def code_mutants(ex, examples):
     for (i, s, e, name, rep) in sorted(rnd.sample(ss, min(PER_EXAMPLE, len(ss)))):
         new = list(lines)
         new[i] = lines[i][:s] + rep.replace("\\\\", "\\") + lines[i][e:]
-        yield f"{name}@{i + 1}.{s + 1}", {m["module"] + ".tla": "\n".join(new)}, {}, lines[i].strip()
+        yield f"{name}@{i + 1}.{s + 1}", {m["module"] + ".tla": "\n".join(new)}, lines[i].strip()
 
 
-def strength(formula, strong):
-    return formula.replace("WF_vars", "SF_vars") if strong else formula
+def variants(sides, constants):
+    """(tag, side, condition, mode, cfg substitutions): each concrete condition dropped,
+    weakened (strong) or strengthened (weak); each abstract condition likewise; each set of
+    constants. Dropping or weakening a concrete condition, or strengthening an abstract one,
+    may break the refinement; the others keep it."""
+    for word, side in (("helper", "concrete"), ("spec", "abstract")):
+        for k, c in enumerate(sides[side].conditions):
+            yield (f"{word}_drop_{k}", side, k, "drop", [])
+            yield (f"{word}_{'weaken' if c['strong'] else 'strengthen'}_{k}", side, k,
+                   "weak" if c["strong"] else "strong", [])
+    for k in constants:
+        yield (f"const_{k['tag']}", None, None, None, k["subs"])
 
 
-def spec_v(safety, formulas, conds, modes):
-    """`SpecV`: the safety part and each condition's formula at its mode's strength; a
-    condition whose mode is "drop" is left out. Returns the definition and the new list of
-    conditions (strengths updated, dropped ones removed)."""
-    fair, out = [], []
-    for c in conds:
-        mode = modes.get(c["op"], "keep")
-        if mode == "drop":
-            continue
-        strong = c["strong"] if mode == "keep" else mode == "strong"
-        fair.append(strength(formulas[c["op"]], strong))
-        out.append(dict(c, strong=strong))
-    return f"SpecV == {safety} /\\ " + " /\\ ".join(fair or ["TRUE"]) + "\n", out
-
-
-def variants(ex, f):
-    """(tag, helper modes, spec modes, cfg substitutions): each concrete condition dropped,
-    weakened (strong) or strengthened (weak); each abstract condition dropped, weakened, or
-    strengthened; each set of constants. Dropping or weakening a concrete condition, or
-    strengthening an abstract one, may break the refinement; the others keep it."""
-    for side, conds in (("helper", ex["helpers"]), ("spec", ex["spec"] if "spec" in f else [])):
-        for c in conds:
-            op = c["op"]
-            yield (f"{side}_drop_{op}", side, {op: "drop"}, [])
-            yield (f"{side}_{'weaken' if c['strong'] else 'strengthen'}_{op}", side,
-                   {op: "weak" if c["strong"] else "strong"}, [])
-    for k in f.get("constants", []):
-        yield (f"const_{k['tag']}", None, {}, k["subs"])
-
-
-def fairness_mutants(ex, ex_dir):
-    f = ex.get("fairness_formulas")
-    if not f:
-        return
+def fairness_mutants(ex, ex_dir, examples, jar):
     def read(name):
         return open(os.path.join(ex_dir, name)).read()
-    conc, ref = read(ex["concrete"] + ".tla"), read(ex["reference_cfg"] + ".cfg")
-    for tag, side, modes, subs in variants(ex, f):
-        files, patch, what = {}, {}, tag
-        if side == "helper":
-            v, patch["helpers"] = spec_v(f["safety"], f["helpers"], ex["helpers"], modes)
-            w = conc.replace("====", v + "====")
-            for op, m in modes.items():
-                if m == "drop":
-                    w = re.sub(rf"\b{op}\b", "Dropped" + op[len("Fair"):], w)
-            files[ex["concrete"] + ".tla"] = w
-            files[ex["reference_cfg"] + ".cfg"] = re.sub(r"SPECIFICATION \w+", "SPECIFICATION SpecV", ref)
-            what = v.strip()
-        elif side == "spec":
-            # The abstract wrapper gets SpecV, and the concrete wrapper's reference check
-            # (`Refines`) is against it.
-            v, patch["spec"] = spec_v(f["abstract_safety"], f["spec"], ex["spec"], modes)
-            a = read(ex["abstract"] + ".tla").replace("====", v + "====")
-            for op, m in modes.items():
-                if m == "drop":
-                    a = re.sub(rf"\b{op}\b", "Dropped" + op[len("Fair"):], a)
-            files[ex["abstract"] + ".tla"] = a
-            files[ex["concrete"] + ".tla"] = re.sub(r"Refines == Abs!\w+", "Refines == Abs!SpecV", conc)
-            what = "abstract " + v.strip()
-        else:
-            for name in os.listdir(ex_dir):
-                if name.endswith(".cfg"):
-                    text = read(name)
-                    for a, b in subs:
-                        text = text.replace(a, b)
-                    files[name] = text
-            what = "constants " + ", ".join(b for _, b in subs)
-        yield tag, files, patch, what
+    work = tempfile.mkdtemp(prefix="tlcfair-")
+    try:
+        fairness.stage(ex, ex_dir, examples, work)
+        sides = fairness.prepare(jar, work, ex)
+        conc, ref = read(ex["concrete"] + ".tla"), read(ex["reference_cfg"] + ".cfg")
+        for tag, side, k, mode, subs in variants(sides, ex.get("mutate_constants", [])):
+            files = {}
+            if side:
+                s = sides[side]
+                v = f"SpecV == {fairness.render(s.tree, s.spec, {k: mode})}\n"
+                what = f"{side} {s.conditions[k]['fairness']}: {mode}"
+            if side == "concrete":
+                files[ex["concrete"] + ".tla"] = conc.replace("====", v + "====")
+                files[ex["reference_cfg"] + ".cfg"] = re.sub(r"SPECIFICATION \w+", "SPECIFICATION SpecV", ref)
+            elif side == "abstract":
+                # The abstract wrapper gets SpecV, and the concrete wrapper's reference check
+                # (`Refines`) is against it.
+                files[ex["abstract"] + ".tla"] = read(ex["abstract"] + ".tla").replace("====", v + "====")
+                files[ex["concrete"] + ".tla"] = re.sub(r"Refines == Abs!\w+", "Refines == Abs!SpecV", conc)
+            else:
+                for name in os.listdir(ex_dir):
+                    if name.endswith(".cfg"):
+                        text = read(name)
+                        for a, b in subs:
+                            text = text.replace(a, b)
+                        files[name] = text
+                what = "constants " + ", ".join(b for _, b in subs)
+            yield tag, files, what
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
 
 def run(cmd, **kw):
     return subprocess.run(cmd, capture_output=True, text=True, **kw)
 
 
-def check(tlccert, ex_path, examples, jar, d, name, files, patch):
+def check(tlccert, ex_path, examples, jar, d, name, files):
     ex_dir = os.path.dirname(os.path.abspath(ex_path))
     ex = json.load(open(ex_path))
     mdir = os.path.join(d, name)
@@ -178,14 +155,14 @@ def check(tlccert, ex_path, examples, jar, d, name, files, patch):
     shutil.copytree(ex_dir, mdir, ignore=shutil.ignore_patterns("*.json"))
     for f, text in files.items():
         open(os.path.join(mdir, f), "w").write(text)
-    ex.update(patch, instances_at_most=True, name=f"{ex['name']} [{name}]")
+    ex.update(name=f"{ex['name']} [{name}]")
     ex.pop("expect", None)
     mex = os.path.join(mdir, "example.json")
     json.dump(ex, open(mex, "w"))
     world, cert = os.path.join(d, name + ".world.json"), os.path.join(d, name + ".json")
     here = os.path.dirname(os.path.abspath(__file__))
     try:
-        r = run([sys.executable, os.path.join(here, "dump.py"), mex, examples, jar, world], timeout=TIMEOUT)
+        r = run([sys.executable, os.path.join(here, "dump.py"), "--mutant", mex, examples, jar, world], timeout=TIMEOUT)
     except subprocess.TimeoutExpired:
         return "timeout", "dump over the time limit"
     if r.returncode != 0:
@@ -227,9 +204,9 @@ def main():
         ex = json.load(open(p))
         b = os.path.basename(p)[:-5]
         d = tempfile.mkdtemp(prefix=b + "-", dir=out)
-        muts = list(code_mutants(ex, examples)) + list(fairness_mutants(ex, os.path.dirname(p)))
-        for name, files, patch, what in muts:
-            kind, why = check(tlccert, p, examples, jar, d, name, files, patch)
+        muts = list(code_mutants(ex, examples)) + list(fairness_mutants(ex, os.path.dirname(p), examples, jar))
+        for name, files, what in muts:
+            kind, why = check(tlccert, p, examples, jar, d, name, files)
             tally[kind] = tally.get(kind, 0) + 1
             rows.append((b, name, what, kind, why))
             print(f"{b} {name}: {kind} ({why}) | {what}", flush=True)
