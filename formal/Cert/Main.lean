@@ -181,7 +181,7 @@ def loadQ (path : String) : IO (Json × Json × World × QFile) := do
     let xs ← arr p
     return (← nat (← at_ xs 0), ← nat (← at_ xs 1)))
   let iniPick := w.initsL.toArray.map fun s =>
-    pairs.find? fun (n, g) => decide (Val.rename (renOf g) (st.getD n default) = s)
+    pairs.find? fun (n, g) => decide (rn (renOf g) (st.getD n default) = s)
   let ini := iniPick.map fun p => (p.map (·.1)).getD size
   let ig := iniPick.map fun p => (p.map (·.2)).getD 0
   let pjs ← liftD "pis" (do arr (← field cj "pis"))
@@ -194,7 +194,7 @@ def loadQ (path : String) : IO (Json × Json × World × QFile) := do
     let edges := tos.zip gs
     let succs := w.succL (st.getD n default)
     let row := succs.toArray.map fun s' =>
-      (edges.find? fun (to, g) => decide (Val.rename (renOf g) s' = st.getD to default)).map
+      (edges.find? fun (to, g) => decide (rn (renOf g) s' = st.getD to default)).map
         fun (to, g) => (to, g, s')
     tgt := tgt.push (row.map fun r => (r.map (·.1)).getD size)
     seg := seg.push (row.map fun r => (r.map fun (_, _, s') => [rep.getD n default, w.f s']).getD [])

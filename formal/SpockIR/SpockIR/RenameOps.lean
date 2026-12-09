@@ -223,6 +223,14 @@ def RelM {α β : Type} (R : α → β → Prop) (r : M α) (r' : M β) : Prop :
     RelM R (.error e) (.error e') ↔ e = e' := Iff.rfl
 @[simp] theorem relM_ok_error {α β : Type} {R : α → β → Prop} {a : α} {e : Err} :
     RelM R (.ok a) (.error e) ↔ False := Iff.rfl
+
+/-- A value on the left of related results has a related value on the right. -/
+theorem relM_of_ok {α β : Type} {R : α → β → Prop} {r : M α} {r' : M β} (h : RelM R r r') {a : α}
+    (ha : r = .ok a) : ∃ b, r' = .ok b ∧ R a b := by
+  subst ha
+  cases r' with
+  | error e => exact False.elim h
+  | ok b => exact ⟨b, rfl, h⟩
 @[simp] theorem relM_error_ok {α β : Type} {R : α → β → Prop} {b : β} {e : Err} :
     RelM R (.error e) (.ok b) ↔ False := Iff.rfl
 

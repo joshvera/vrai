@@ -26,6 +26,8 @@ import Cert.Bin
 import Cert.ChunkLocal
 import Cert.Sym
 import Cert.SpockSym
+import Cert.SpockSymFair
+import Cert.Kernel.SymRing
 
 /-! CI checks the axioms of these theorems: only `propext`, `Classical.choice`, `Quot.sound`. -/
 #print axioms LeslieSim.CertOracle.refines_live
@@ -108,6 +110,19 @@ ClosureTest, Closure). -/
 #print axioms LeslieSim.r3_live
 #print axioms SpockCert.certifyQ_sound
 #print axioms SpockCert.certifyQ_total
+#print axioms SpockCert.certifyQ_fair_extension
+#print axioms SpockCert.certifyQ_nonvacuous
+#print axioms LeslieSim.LiveSymOn.expand_check
+#print axioms LeslieSim.LiveSymOn.refines_spec
+#print axioms SpockCert.certifyQS_ucheck
+#print axioms SpockCert.certifyQS_sound
+#print axioms SpockCert.certifyQS_total
+#print axioms SpockCert.certifyQS_fair_extension
+#print axioms SpockCert.certifyQS_nonvacuous
+#print axioms SpockCert.certifyQSIR_sound
+#print axioms SymRing.ring_refines
+#print axioms SymRing.nl_naive_accepts
+#print axioms SymRing.nl_rejects
 #print axioms SpockIR.successorsS_ok
 #print axioms SpockIR.evalS_rename
 #print axioms SpockIR.successors_rename_inv
