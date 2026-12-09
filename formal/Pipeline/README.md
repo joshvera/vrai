@@ -6,10 +6,11 @@ invariants, deadlock flag). `Safe M` says, in Typed TLA's semantics (`eval`, `ev
 invariant holds on every reachable state, and (if `deadlock`) every reachable state has a successor.
 
 Trusted: Lean's kernel, Typed TLA's semantics, and the hand translations (`TokenRing.lean`,
-`Paxos.lean`, `LostUpdate.lean`) of `spock/specs/*.spock`. Nothing else.
+`Paxos.lean`, `LostUpdate.lean`) of `spock/specs/*.spock`. Nothing else: a declared symmetry is
+checked, not trusted.
 
-- `Rep.lean`: `rep_sound`, the one safety theorem, over a representation relation. The identity
-  instance is used now; IR lowering and symmetry are later instances (plan F0018).
+- `Rep.lean`: `rep_sound`, the one safety theorem, over a representation relation. Its instances
+  are `checkTree` (identity), `checkIR` (encoding) and `checkIRSym` (encoding up to a renaming).
 - `Check.lean`: `checkTree M t`, a closure check of a state tree; `checkTree_sound : … → Safe M`.
   Needs no search-tree invariant.
 - `Verify.lean`: the search runs inside the term, so there is no certificate. `verifyK` (structural
@@ -27,15 +28,16 @@ Trusted: Lean's kernel, Typed TLA's semantics, and the hand translations (`Token
   used at `Val` (`verifyK`) and at `SpockIR.Val` (`verifyIR`).
 - `IR/`: the lowering to the Lean mirror of `spock_ir` (`formal/SpockIR`), proved once for all
   models. See below.
+- `SymModel.lean`, `IR/Sym.lean`, `IR/CheckSym.lean`: symmetry reduction, proved once. See below.
 
 ## Verdicts through the IR (`IR/`)
 
 `verifyIR M` lowers `M` to an IR program, searches the IR's states inside the term, and checks
-closure on a tree ordered by `SpockIR.Val.cmp`. Short-circuit evaluation only; no symmetry.
+closure on a tree ordered by `SpockIR.Val.cmp`, with the plain (short-circuit) evaluator.
 
 | File | Content |
 |---|---|
-| `Values.lean` | `enc : Val → SpockIR.Val`; `Canon`; `cmp_enc : Canon a → Canon b → SpockIR.Val.cmp (enc a) (enc b) = Val.cmp a b`; `enc_inj : Canon a → Canon b → enc a = enc b → a = b` |
+| `Values.lean` | `enc : Val → SpockIR.Val` (an atom keeps its index; its IR type is its block, `blockOf a = a / 16`); `Canon`; `cmp_enc : Canon a → Canon b → SpockIR.Val.cmp (enc a) (enc b) = Val.cmp a b`; `enc_inj : Canon a → Canon b → enc a = enc b → a = b` |
 | `Inv.lean`, `Ops.lean` | inversion of `evalF` per IR construct; the IR's set, map and range operations on encodings |
 | `Lower.lean` | `lowerE`, `lowerA : Nat → Scope → … → Option …`; `Scope`, `EnvRel`, `EnvRel.put_fresh` |
 | `SimE.lean` | `sim_e : lowerE N σ e = some x → SimE N σ e x`, where `SimE` says: if `evalF` returns `w` under a related frame, then `eval` returns a canonical `v` with `enc v = w` |
@@ -57,8 +59,43 @@ An IR error or a rejected lowering makes `verifyIR` false, which proves nothing.
 integers are unbounded and the IR's are checked i64, so `verifyIR` can be false where `verifyK`
 is true; the converse is `verifyIR_sound`.
 
-Not implemented: exhaustive evaluation and symmetry (plan M4); atom blocks (every atom encodes
-with type 0); the pointwise diff of the hand terms against Spock's own IR dump.
+Not implemented: the pointwise diff of the hand terms against Spock's own IR dump.
+
+## Verdicts on orbit representatives (`SymModel.lean`, `IR/Sym.lean`, `IR/CheckSym.lean`)
+
+`verifyIRSym S` lowers `S`, searches under the evaluator under a symmetry (`SpockIR.evalS`, the
+engine's exhaustive rule) keeping the least renaming of each state, and checks closure up to
+renaming on the tree of representatives. There is no symmetry certificate and no proof per model.
+
+- `SymModel`: a `Model` whose parts may name constants, the constants (closed expressions), and
+  the permuted atom blocks. `SymModel.closed` is the Typed TLA model: every part under
+  `letIn`/`letAct` of the constants. Verdicts are statements about `S.closed`. The symmetry is not
+  part of the statement.
+- `lowerSym S N : Option Ctx` evaluates each constant once into the context's constants and lowers
+  every part under `let c = const k`. `lowerSym_lowers : lowerSym S N = some c → Lowers S.closed c`
+  reuses `sim_e` and `sim_a` unchanged (`binds` handles the prefix of constants).
+- A renaming is a table (`SpockIR.Renaming.ofTable`). A table that is not a permutation renames
+  nothing, by construction. `tableOk c tbl` checks that the table lists permuted types only and
+  that its renaming fixes every constant; `tableOk_sound` gives `Renaming.Ok`.
+- `checkIRSym_sound : Lowers M c → checkIRSym c tbls t = true → Safe M`, an instance of
+  `rep_sound` with `R s x := Canon s ∧ WF x ∧ ∃ g, g.Ok c ∧ enc s = x.rename g`. `R` is not
+  functional: the search's choice of representative is not trusted.
+- `verifyIRSym_sound : verifyIRSym S tbls frame fuel = true → Safe S.closed`.
+
+At a representative `x` the proof composes three facts, none about a particular model:
+`SpockIR.successors_rename` and `predicate_rename` (equivariance of `evalS`, and its agreement
+with the plain evaluator) carry the checked answer to `x.rename g = enc s`; `Lowers` carries it
+to Typed TLA at `s`. Typed TLA therefore has no exhaustive mode and no equivariance theorem.
+
+`evalS` refuses a literal atom of a permuted type, so a symmetric model names such atoms only
+through constants (`Paxos.symModel`: `Acceptor`, `Value`, `Quorums`). It errs where a loop over
+atoms has a failing element, even one the plain evaluator never reaches; such a model is rejected
+(`symCx_rejected`). A rejection proves nothing: rerun with `verifyIR` on `S.closed`.
+
+Not implemented: violations found on representatives (a trace un-renamed by the hints; use
+`refuteB` on `S.closed`, which searches without reduction); `Stab` and leads-to under symmetry;
+the exact orbit count as a theorem; a Typed TLA route without the IR (`verifySym`); `choose` over
+a domain of permuted atoms (refused by `evalS` unless its witness is unique).
 
 | Theorem | Model | States | Checked by | Time |
 |---|---|---|---|---|
@@ -73,6 +110,16 @@ with type 0); the pointwise diff of the hand terms against Spock's own IR dump.
 | `tokenRing33IR`, `paxosOneIR`, `lostUpdateOneIR`; `lostUpdateTwo_ir` (`verifyIR` false) | through the IR | 27, 25, 3 | kernel | 60 s for `Proofs/IR` |
 | `memOnMap_rejected`, `lenOfSet_rejected`, `chooseEmpty_rejected` | models whose Typed TLA run errs: `verifyIR` false | | kernel | |
 | `tokenRing44IR`, `tokenRing55IR`, `paxosThreeIR` | through the IR | 256, 3,125, 3,921 | `native_decide` | ~5 s for `Proofs/IRNative` |
+| `paxosOneSym` (spock's `one_acceptor` with its `symmetry = [Acceptor, Value]`), `lostUpdateOneSym`; `lostUpdateTwoSym_rejected` | on representatives | 25 of 25, 3 of 3 | kernel | 110 s for `Proofs/Sym` |
+| `lostBound3` (lost update, three processes, `x ≤ 3`) | on representatives, 6 renamings | 22 of 84 | kernel | |
+| `symCx_rejected` (with `symCx_unsafe`, `symCx_exhaustive`), `hintOutside_rejected`, `constNotFixed_rejected`, `namedAtom_rejected`; `junkHint_identity`, `junkHint_harmless` | negative tests under symmetry | | kernel | |
+| `paxosThreeSym` (`three_acceptors` with `symmetry = [Acceptor, Value]`) | on representatives, 12 renamings | 443 of 3,921 | `native_decide` | 3.6 s; 10 s for `Proofs/SymNative` |
+| `paxosLopsided_rejected` (quorums `{a1,a2}`, `{a1,a3}`) | a constant the group moves | | `native_decide` | |
+
+`spock check` reports 443 distinct states and 2,682 generated for `three_acceptors` with
+`symmetry = [Acceptor, Value]` added to the model; `scripts/counts.lean` checks both numbers.
+The kernel does not finish Paxos with two acceptors through the IR, with or without symmetry
+(over 9 GB); those runs are compiled.
 
 `Proofs/IR` and `Proofs/IRNative` also check `verifyIR M = verifyK M` (token ring 3x3, Paxos
 one_acceptor, lost update with one and two transactions) and `verifyIR M = verifyN M` (Paxos
@@ -86,6 +133,6 @@ but its `◇□unique_token` is rejected; `◇□(c[0] = 0)` and `unique_token ~
 `precompileModules = true` makes the compiled verdicts run natively, not interpreted.
 
 `lake env lean --run scripts/counts.lean` checks that the hand translations produce `spock check`'s
-distinct and generated counts. Matching counts are weak evidence: they missed 9 of 13 invariant mutants.
+distinct and generated counts, without symmetry and on representatives. Matching counts are weak evidence: they missed 9 of 13 invariant mutants.
 
 Plan: `docs/F0018-verified-pipeline-plan.md`.

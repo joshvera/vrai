@@ -23,6 +23,16 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.Proofs.lenOfSet_unsafe, ``Pipeline.Proofs.lenOfSet_rejected,
   ``Pipeline.Proofs.mem_nonstrict_unsound, ``Pipeline.Proofs.mapOfChoose_ir,
   ``Pipeline.Proofs.chooseEmpty_rejected,
+  -- M4: symmetry, on orbit representatives through the IR
+  ``Pipeline.IR.constVal_spec, ``Pipeline.IR.binds, ``Pipeline.IR.lowerSym_lowers,
+  ``Pipeline.IR.tableOk_sound, ``Pipeline.IR.checkIRSym_sound, ``Pipeline.IR.verifyIRSym_sound,
+  ``Pipeline.Proofs.paxosOneSym, ``Pipeline.Proofs.lostUpdateOneSym,
+  ``Pipeline.Proofs.lostUpdateTwoSym_rejected, ``Pipeline.Proofs.lostBound3,
+  ``Pipeline.Proofs.symCx_unsafe, ``Pipeline.Proofs.symCx_rejected,
+  ``Pipeline.Proofs.symCx_exhaustive, ``Pipeline.Proofs.hintOutside_rejected,
+  ``Pipeline.Proofs.junkHint_identity, ``Pipeline.Proofs.junkHint_harmless,
+  ``Pipeline.Proofs.constNotFixed_rejected, ``Pipeline.Proofs.constFixed_accepted,
+  ``Pipeline.Proofs.namedAtom_rejected,
   -- M2: liveness under weak fairness
   ``Pipeline.stab_rep, ``Pipeline.leadsTo_rep, ``Pipeline.stab_sound, ``Pipeline.leadsTo_sound,
   ``Pipeline.verifyStabK_sound, ``Pipeline.verifyLeadsK_sound, ``Pipeline.verifyStabN_sound,
@@ -33,13 +43,15 @@ def native : List Lean.Name := [``Pipeline.Proofs.tokenRing55, ``Pipeline.Proofs
   ``Pipeline.Proofs.paxosThree, ``Pipeline.Proofs.paxosThreeBallots,
   ``Pipeline.Proofs.tokenRing44_ir, ``Pipeline.Proofs.tokenRing55_ir,
   ``Pipeline.Proofs.paxosThree_ir,
+  ``Pipeline.Proofs.paxosThreeSym_ir, ``Pipeline.Proofs.paxosLopsided_rejected,
   ``Pipeline.Proofs.tokenRingStab55, ``Pipeline.Proofs.tokenRingStab66]
 
 /-- Theorems that follow from a compiled verdict: they carry that verdict's axiom. -/
 def derived : List (Lean.Name × Lean.Name) := [
   (``Pipeline.Proofs.tokenRing44IR, ``Pipeline.Proofs.tokenRing44_ir),
   (``Pipeline.Proofs.tokenRing55IR, ``Pipeline.Proofs.tokenRing55_ir),
-  (``Pipeline.Proofs.paxosThreeIR, ``Pipeline.Proofs.paxosThree_ir)]
+  (``Pipeline.Proofs.paxosThreeIR, ``Pipeline.Proofs.paxosThree_ir),
+  (``Pipeline.Proofs.paxosThreeSym, ``Pipeline.Proofs.paxosThreeSym_ir)]
 
 #eval show CoreM Unit from do
   let nativeAx (n : Lean.Name) (a : Lean.Name) : Bool :=

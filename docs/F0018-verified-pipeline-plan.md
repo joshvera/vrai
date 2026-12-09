@@ -154,6 +154,22 @@ Only the quantifier cases differ between modes. `verifyIRSym` runs the IR in exh
 - **Liveness under symmetry.** A step `s → π s` with `π s ≠ s` changes the state in `M` but is a self-loop in the quotient. `checkStabSym` classifies steps before renaming, and its rank must be orbit-invariant, so models with such cycles outside `P` are rejected, not mis-proved.
 - **Coordination.** The "Fold symmetry into the end-to-end proof" thread has been told plain `evalF` equivariance is false. If it proves IR equivariance for an exhaustive `evalF`, `verifyIRSym` can use it in place of the composite instance; nothing here waits for it.
 
+### M4 status
+
+Implemented (`formal/Pipeline/Pipeline/SymModel.lean`, `IR/Sym.lean`, `IR/CheckSym.lean`, 461 lines; `Proofs/Sym.lean`, `Proofs/SymNative.lean`; standard axioms only, checked by `scripts/axioms.lean`). It is the composite route the "Coordination" item allows: the IR's own equivariance theorems, with no mode on Typed TLA.
+
+- `verifyIRSym S` and `verifyIRSym_sound : verifyIRSym S tbls frame fuel = true → Safe S.closed`, an instance of `rep_sound` with `R s x := Canon s ∧ WF x ∧ ∃ g, g.Ok c ∧ enc s = x.rename g`. The search runs `SpockIR.evalS` (exhaustive over atom-holding domains) and keeps the least renaming of each state. The check is closure up to renaming.
+- The proof at a representative: `SpockIR.successors_rename` and `predicate_rename` (equivariance and agreement, `SpockIR/Equivariant.lean`, `SymAgree.lean`) give the plain evaluator's answer on every renaming; M3's `Lowers` (`sim_e`, `sim_a`, unchanged) gives Typed TLA's. `Renaming.Ok` is closed under composition and inverse (`SpockIR/Group.lean`), which is all `Rep.step` needs.
+- Atom blocks: `enc` gives atom `a` the IR type `a / 16` and keeps its index, so `cmp_enc` is unchanged. Paxos's values moved to block 1.
+- Constants: `SymModel` carries them as closed expressions; `SymModel.closed` binds them with `letIn`/`letAct` around every part, and `lowerSym` puts their values in the IR context's constants. `tableOk` checks that each renaming fixes each constant.
+- Hints are tables (`SpockIR.Renaming.ofTable`), not words of transpositions: a table that is not a permutation is the identity by construction, and `tableOk` rejects a table that lists a type outside the declared symmetry.
+- Verdicts: Paxos `one_acceptor` with its declared symmetry and lost update with a bound for three processes (22 representatives of 84 states) in the kernel; Paxos `three_acceptors` with `symmetry = [Acceptor, Value]` by `native_decide` (443 representatives of 3,921 states, 2,682 generated: `spock check`'s numbers with that symmetry added).
+- Negative tests: the two-atom counterexample (`symCx_unsafe`, `symCx_rejected`, and `symCx_exhaustive`: the plain evaluator accepts the invariant at the representative, `evalS` does not); `hintOutside_rejected`; `junkHint_identity`; `constNotFixed_rejected`, `paxosLopsided_rejected`; `namedAtom_rejected`.
+
+Deviations from the text above: no `evalM`, `evalX_equi`, `symOK` or `verifySym` on Typed TLA (the IR route makes them unnecessary; `symOK`'s role is played by `evalS`'s dynamic refusals); `Model` is unchanged and `SymModel` wraps it; `Perm B` is `Renaming.Ok`, not words; `choose` follows `evalS` (unique witness, or a domain whose order no renaming changes).
+
+Not implemented, still proposed: `findViolationSym` (a violation is proved by `refuteB` on `S.closed`, without reduction); `checkStabSym` and leads-to under symmetry; the exact orbit count as a theorem; retiring the symmetry certificates, which state fair refinement under a symmetry and wait for M6a.
+
 ## Lowering Typed TLA → spock_ir, proved once (M3)
 
 - **Values.** `enc` (pair → tuple, inl/inr → ctor 0/1, atom block `b` → atom `T_b`). `Canon` means sorted, duplicate-free and bitvector-free. `cmp_enc : Canon a → Canon b → IR.Val.cmp (enc a) (enc b) = TT.Val.cmp a b`, after renumbering Typed TLA's `tagRank` to the IR's (compiled with no proof edits). `enc_inj : Canon a → Canon b → enc a = enc b → a = b`, which liveness needs ("state-changing" must agree).
@@ -174,9 +190,9 @@ Implemented (`formal/Pipeline/Pipeline/IR`, 3,039 lines; `Proofs/IR.lean`, `Proo
 - Verdicts through the IR: token ring 3×3, Paxos `one_acceptor`, lost update (kernel); token ring 4×4 and 5×5, Paxos `three_acceptors` (`native_decide`). `verifyIR` equals `verifyK` or `verifyN` on each model compared.
 - Negative tests: `memOnMap_rejected`, `lenOfSet_rejected`, `chooseEmpty_rejected` (the Typed TLA run errs, `verifyIR` is false); `mem_nonstrict_unsound` (lowering `mem` to the IR's `mem` falsifies `SimE`; with that lowering the `mem` case of `sim_e` does not close).
 
-Deviations from the text above: atoms encode with type 0 (blocks arrive with M4); assumptions and invariants are lowered as one conjunction each; the `keys` guard also covers map update, and the sequence guard is `concat s (seq [])`.
+Deviations from the text above: atoms encoded with type 0 until M4 gave them blocks; assumptions and invariants are lowered as one conjunction each; the `keys` guard also covers map update, and the sequence guard is `concat s (seq [])`.
 
-Not implemented, still proposed: the pointwise diff against Spock's own IR (M3 exit); the exact count, `Stab` and leads-to through the IR; the mode parameter (M4); bit vectors; retiring `formal/Cert`'s safety parts.
+Not implemented, still proposed: the pointwise diff against Spock's own IR (M3 exit); the exact count, `Stab` and leads-to through the IR; bit vectors; retiring `formal/Cert`'s safety parts.
 
 ## Certificate retirement
 
@@ -184,7 +200,7 @@ Not implemented, still proposed: the pointwise diff against Spock's own IR (M3 e
 |---|---|---|
 | `Pipeline/Emit.lean`, `scripts/gen.lean`, `Proofs/TokenRingStates33.lean`, `Proofs/TokenRingTree44.lean`, `Proofs/PaxosTreeOne.lean`, CI step "the emitted state trees are what the search finds" | deleted; proofs become `verify M = true` | M1 |
 | `pipeline.yml` axiom gate | allow-list by theorem name for `native_decide` axioms | M1 |
-| Symmetry certificates on main (PR 25, merged): `Cert/Sym.lean` (995 lines), `Cert/SpockSym.lean` (198), `ci/certs_sym.txt`, `ci/cert_sym_mutants.py`, the symmetry emission in `spock/.../cert.rs`, F0015 | superseded by `verifySym`/`verifyIRSym`; `Sym.lean`'s abstract lemmas kept if reused | M4 |
+| Symmetry certificates on main (PR 25, merged): `Cert/Sym.lean` (995 lines), `Cert/SpockSym.lean` (198), `ci/certs_sym.txt`, `ci/cert_sym_mutants.py`, the symmetry emission in `spock/.../cert.rs`, F0015 | safety under a symmetry is `verifyIRSym` (M4, done). The certificates state fair refinement under a symmetry, which `verifyIRSym` does not: kept until M6a | M6a |
 | `formal/Cert` safety parts, `certificates.yml` safety jobs | superseded by `verify`/`verifyIR` | M3 |
 | `formal/Cert` refinement and strong fairness (`certifyIR_sound`, `Cert/Spock.lean:724`; `ProgressLex`, `ObsFair`) | kept until M6a re-proves refinement with weak and strong fairness on the `Rep` pattern; then `spockcert` and `certificates.yml` are removed | M6a, 8–12 days; or earlier if Josh accepts a gap in refinement coverage |
 
@@ -252,7 +268,7 @@ Measured change cost: `mapOf` took 96 added lines and 0 edits in 4 minutes. It l
 | M1 | `Rep`/`rep_sound`; `Safe` with deadlock and assumptions; `verify` with in-term search; replay verdicts with `findViolation`; exact count; retire the emitted trees; axiom allow-list; `mapOf` committed | 2–4 | `three_ballots` by `native_decide`; `increment_racy` (hand term) gives `replay_refutes`; empty init and a duplicated state are rejected | `native_decide` on `three_ballots` over 30 min after `precompileModules`: profile `eval` (not a fallback to the IR, whose speed is unmeasured) |
 | M2 | `checkStab`, `checkLeads`, their soundness; token ring `Stab` | done (status under "Verdicts and their statements") | token ring 3×3 `Stab` in the kernel; a `create_token` mutant that never stabilizes is rejected | the SCC rank does not reduce in the kernel: compute it in the term, check only |
 | M3 | lowering proved once; `verifyIR` instance; pointwise diff of both hand terms against Spock's IR at exit | 8–14 | `sim_e` for every lowered constructor; `verifyIR` agrees with `verify` on all models; a lowering of `mem` to `memOf` breaks a proof; a model whose Typed TLA run errs is rejected by `verifyIR` | quantifier and comprehension lemmas open after 7 days: ship the proved subset, keep Typed TLA as the verdict route; M4 is unaffected |
-| M4 | `evalM` mode, `evalX_equi`, `symOK`, atom blocks, `Model.consts`, `Perm B` as words, sorted-list extensionality, `verifySym` instance; IR exhaustive mode and `verifyIRSym` (after M3) | 4–7, +2–4 for the IR part | a symmetric Paxos model on representatives; the review's two-atom counterexample is rejected; a non-block hint is rejected | `evalX_equi` over 7 days: restrict `symOK` to the corpus's symmetric models' constructs |
+| M4 | `evalM` mode, `evalX_equi`, `symOK`, atom blocks, `Model.consts`, `Perm B` as words, sorted-list extensionality, `verifySym` instance; IR exhaustive mode and `verifyIRSym` (after M3) | done by the IR route alone (status under "Symmetry") | a symmetric Paxos model on representatives; the review's two-atom counterexample is rejected; a non-block hint is rejected | `evalX_equi` over 7 days: restrict `symOK` to the corpus's symmetric models' constructs |
 | M5 | resolved-AST exporter, decoder, `elab`, census, pointwise diff on the corpus | 7–12 | token ring and Paxos `elab` pass the diff; the 9 surviving invariant mutants are killed | over 12 days for these two models |
 | M6a | refinement with weak and strong fairness on `Rep`; retire `formal/Cert` | 8–12 | the 18 corpus refinement certificates re-proved | — |
 | M6 | census-ordered extensions; per-action fairness; fair-lasso violations; `choose` under symmetry | by census | — | under 50% of models elaborate after the top 5 extensions |
