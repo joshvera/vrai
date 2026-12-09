@@ -70,7 +70,8 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.Proofs.wideMath, ``Pipeline.Proofs.wideChecked_unsafe,
   ``Pipeline.Proofs.overflowDoubling, ``Pipeline.Proofs.overflowBounded,
   -- M9: the exact machine-closure test
-  ``Pipeline.holds_of_fairT, ``Pipeline.closedB_sound,
+  ``Pipeline.holds_of_fairT, ``Pipeline.closedB_sound, ``Pipeline.fairT_of_holds,
+  ``Pipeline.closedB_complete, ``Pipeline.closedB_iff,
   ``Pipeline.Proofs.ElabRefine.phantomAvoids]
 
 def native : List Lean.Name := [``Pipeline.Proofs.tokenRing55, ``Pipeline.Proofs.tokenRing66,

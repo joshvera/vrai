@@ -19,6 +19,10 @@ Two tests, both sound:
 
 The index `ix` of a state in the list is a hint: an edge whose target it does not name
 becomes a stutter, which is sound.
+
+`closedB` is also complete (`closedB_complete`, `closedB_iff`) when the list holds exactly the
+reachable states and `ix` is its index (`IndexOf`). Those two hypotheses are not proved of the
+search's list and index, so `checkRefine` uses the sound direction only.
 -/
 
 namespace Pipeline
@@ -49,6 +53,29 @@ def Model.SubAction (M : Model) : Prop :=
 /-- **The sub-action rule**, for weak and strong fairness, on any state space. -/
 theorem machineClosed_of_subAction {M : Model} (h : M.SubAction) : MachineClosed M :=
   fun σ0 h0 hN n => fair_extends h σ0 h0 hN n
+
+/-- Every reachable state of a machine-closed model is a state of a fair behaviour. -/
+theorem fairBehavior_through {M : Model} (hm : MachineClosed M) {s : Val}
+    (hs : Reachable M.Init M.Next s) : ∃ σ k, M.FairBehavior σ ∧ σ k = s := by
+  suffices ∃ σ0 : Behavior Val, ∃ n, M.Init (σ0 0) ∧ NextOrStutter M.Next σ0 ∧ σ0 n = s by
+    obtain ⟨σ0, n, h0, hN, rfl⟩ := this
+    obtain ⟨σ, hpre, hσ⟩ := hm σ0 h0 hN n
+    exact ⟨σ, n, hσ, hpre n (Nat.le_refl n)⟩
+  induction hs with
+  | init h => exact ⟨fun _ => _, 0, h, fun _ => Or.inr rfl, rfl⟩
+  | @step s s' _ hstep ih =>
+    obtain ⟨σ0, n, h0, hN, rfl⟩ := ih
+    refine ⟨fun k => if k ≤ n then σ0 k else s', n + 1, by simpa using h0, fun k => ?_,
+      by simp only [show ¬ n + 1 ≤ n by omega, ↓reduceIte]⟩
+    show M.Next (if k ≤ n then σ0 k else s') (if k + 1 ≤ n then σ0 (k + 1) else s') ∨
+      (if k + 1 ≤ n then σ0 (k + 1) else s') = (if k ≤ n then σ0 k else s')
+    by_cases hk : k < n
+    · simp only [show k ≤ n by omega, show k + 1 ≤ n by omega, ↓reduceIte]; exact hN k
+    · by_cases hk' : k = n
+      · subst hk'
+        simp only [Nat.le_refl, show ¬ k + 1 ≤ k by omega, ↓reduceIte]; exact hstep
+      · simp only [show ¬ k ≤ n by omega, show ¬ k + 1 ≤ n by omega, ↓reduceIte]
+        exact Or.inr trivial
 
 /-- The successors of `s` by the action `a`. -/
 def succs (M : Model) (a : Action) (s : Val) : List Val := (M.evA (Model.env s) a).1
@@ -301,5 +328,140 @@ theorem closedB_sound (hS : ∀ s, Reachable M.Init M.Next s → s ∈ S)
       exact (closureGraph_step (hlt t) (P.step t)).2 ⟨j, hj⟩ ht
 
 end Sound
+
+/-! ## The exact test is complete on the graph of the reachable states
+
+The converse of `closedB_sound`, when `S` lists exactly the reachable states and `ix` is its
+index: a behaviour of the model is a path of the graph, and its fairness is the path's. So on
+such a list the test fails only on a model that is not machine closed (`closedB_iff`). -/
+
+/-- The converse of `holds_of_fairT`. -/
+theorem fairT_of_holds {S : Type} {a : FairOn S} {σ : Behavior S} {n : Nat} {ena took : Nat → Prop}
+    (he : ∀ t, ena t → Enabled a.act (σ (n + t)))
+    (ht : ∀ t, NonStutterStep a.act (σ (n + t)) (σ (n + t + 1)) → took t)
+    (h : a.Holds σ) : FairT a.strong ena took := by
+  have hstep : (∀ k, ∃ m, m ≥ k ∧ NonStutterStep a.act (σ m) (σ (m + 1))) →
+      ∀ N, ∃ t, took (N + t) := by
+    intro hs N
+    obtain ⟨m, hm, hst⟩ := hs (n + N)
+    refine ⟨m - (n + N), ht _ ?_⟩
+    rwa [show n + (N + (m - (n + N))) = m by omega]
+  unfold FairOn.Holds at h
+  split at h
+  · next hs =>
+    rw [hs]
+    show ∀ N, (∀ m, ∃ t, ena (N + (m + t))) → ∃ t, took (N + t)
+    intro N hen
+    rcases h with ⟨k, hk⟩ | h
+    · obtain ⟨t, ht'⟩ := hen k
+      exact absurd (he _ ht') (hk _ (by omega))
+    · exact hstep h N
+  · next hs =>
+    rw [Bool.not_eq_true] at hs
+    rw [hs]
+    show ∀ N, (∀ m, ena (N + m)) → ∃ t, took (N + t)
+    intro N hen
+    rcases h with h | h
+    · obtain ⟨m, hm, hne⟩ := h (n + N)
+      have := he _ (hen (m - (n + N)))
+      rw [show n + (N + (m - (n + N))) = m by omega] at this
+      exact absurd this hne
+    · exact hstep h N
+
+section Complete
+
+variable {M : Model} {S : List Val} {ix : Val → Nat}
+
+/-- `ix` is the index of `S`. -/
+def IndexOf (S : List Val) (ix : Val → Nat) : Prop := ∀ i (h : i < S.length), ix S[i] = i
+
+theorem IndexOf.at (hix : IndexOf S ix) {s : Val} (hs : s ∈ S) :
+    ∃ h : ix s < S.length, S[ix s] = s := by
+  obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hs
+  rw [hix i hi]; exact ⟨hi, rfl⟩
+
+theorem cedge_ix (hix : IndexOf S ix) {cs : List (List Val)} {n : Nat} {s v : Val} (hv : v ∈ S) :
+    cedge S.toArray ix cs n s v = (ix v, cs.map fun l => !eqB v s && memB v l) := by
+  obtain ⟨hlt, hv'⟩ := hix.at hv
+  unfold cedge
+  rw [List.getElem?_toArray, List.getElem?_eq_getElem hlt, hv']
+  simp only [eqB_iff.2 rfl, ↓reduceIte]
+
+/-- The node of a state of `S`, at its index. -/
+theorem cnodes_ix (hix : IndexOf S ix) {s : Val} (hs : s ∈ S) :
+    (cnodes M S ix).getD (ix s) default = cnode M S.toArray ix (ix s) s := by
+  obtain ⟨hlt, hs'⟩ := hix.at hs
+  rw [cnodes_getD hlt, hs']
+
+/-- A step of the model between states of `S` is an edge of the graph, and it is a helper's
+edge when it is a state-changing step of the helper's action. -/
+theorem closureGraph_edge (hix : IndexOf S ix) {s v : Val} (hs : s ∈ S) (hv : v ∈ S)
+    (hn : M.Next s v) :
+    ∃ j, (closureGraph M S ix).Step (ix s) (some j) (ix v) ∧
+      ∀ k : Fin M.fairness.length, NonStutterStep (M.Act M.fairness[k.1].act) s v →
+        (closureGraph M S ix).isH k (ix s) (some j) = true := by
+  obtain ⟨j, hj, hjv⟩ := List.getElem_of_mem (memB_iff.1 (mem_succs.2 hn))
+  have hedge : ((cnodes M S ix).getD (ix s) default).edges.getD j (ix s, []) =
+      (ix v, (M.fairness.map fun a => succs M a.act s).map fun l => !eqB v s && memB v l) := by
+    rw [cnodes_ix hix hs]
+    simp only [cnode]
+    rw [getD_map_toArray hj, hjv, cedge_ix hix hv]
+  refine ⟨j, ⟨?_, ?_⟩, fun k hk => ?_⟩
+  · show j < ((cnodes M S ix).getD (ix s) default).edges.size
+    rw [cnodes_ix hix hs]
+    simpa [cnode] using hj
+  · show ix v = (((cnodes M S ix).getD (ix s) default).edges.getD j (ix s, [])).1
+    rw [hedge]
+  · show (((cnodes M S ix).getD (ix s) default).edges.getD j (ix s, [])).2.getD k.1 false = true
+    rw [hedge]
+    simp only [List.map_map, List.getD_eq_getElem?_getD, List.getElem?_map,
+      List.getElem?_eq_getElem k.2, Option.map_some, Option.getD_some, Function.comp_apply,
+      Bool.and_eq_true, Bool.not_eq_true']
+    exact ⟨Bool.eq_false_iff.2 fun e => hk.2 (eqB_iff.1 e), mem_succs.2 hk.1⟩
+
+/-- **A fair behaviour's suffix is a fair path of the graph.** -/
+theorem closureGraph_fairFrom (hix : IndexOf S ix) {σ : Behavior Val} (hσ : M.FairBehavior σ)
+    (hS : ∀ k, σ k ∈ S) (n : Nat) :
+    (closureGraph M S ix).FairFrom (fun k => M.fairness[k.1].strong) (ix (σ n)) := by
+  classical
+  obtain ⟨-, hN, hF⟩ := hσ
+  have hstep : ∀ t, ∃ o, (closureGraph M S ix).Step (ix (σ (n + t))) o (ix (σ (n + t + 1))) ∧
+      ∀ k : Fin M.fairness.length,
+        NonStutterStep (M.Act M.fairness[k.1].act) (σ (n + t)) (σ (n + t + 1)) →
+        (closureGraph M S ix).isH k (ix (σ (n + t))) o = true := by
+    intro t
+    rcases hN (n + t) with h | h
+    · obtain ⟨j, hj, hk⟩ := closureGraph_edge hix (hS _) (hS _) h
+      exact ⟨some j, hj, hk⟩
+    · exact ⟨none, by rw [h]; rfl, fun k hk => absurd h hk.2⟩
+  let ε : Nat → Option Nat := fun t => Classical.choose (hstep t)
+  have hε : ∀ t, _ := fun t => Classical.choose_spec (hstep t)
+  refine ⟨{ ν := fun t => ix (σ (n + t)), ε := ε, start := (hix.at (hS _)).1,
+            step := fun t => (hε t).1 }, rfl, fun k => ?_⟩
+  refine fairT_of_holds (a := M.fairness[k.1].on M) (σ := σ) (n := n) (fun t he => ?_)
+    (fun t ht => (hε t).2 k ht) (hF _ (List.mem_map_of_mem (List.getElem_mem k.2)))
+  obtain ⟨hlt, hs'⟩ := hix.at (hS (n + t))
+  have := (closureGraph_en hlt k).1 he
+  rwa [getD_getElem hlt, hs'] at this
+
+/-- **The exact test is complete**: when `S` lists exactly the reachable states and `ix` is
+its index, a machine-closed model passes. -/
+theorem closedB_complete (hS : ∀ s, Reachable M.Init M.Next s → s ∈ S)
+    (hR : ∀ s, s ∈ S → Reachable M.Init M.Next s) (hix : IndexOf S ix)
+    (hm : MachineClosed M) : closedB M S ix = true := by
+  refine (LGraph.mcB_iff closureGraph_closed fun k => List.mem_finRange k).2 fun i hi => ?_
+  have hi' : i < S.length := hi
+  obtain ⟨σ, n, hσ, hn⟩ := fairBehavior_through hm (hR _ (List.getElem_mem hi'))
+  have := closureGraph_fairFrom hix hσ
+    (fun k => hS _ (reachable_of_behavior hσ.1 hσ.2.1 k)) n
+  rwa [hn, hix i hi'] at this
+
+/-- **The machine-closure test is exact** on the list of the reachable states. -/
+theorem closedB_iff (hS : ∀ s, Reachable M.Init M.Next s → s ∈ S)
+    (hR : ∀ s, s ∈ S → Reachable M.Init M.Next s) (hix : IndexOf S ix) :
+    closedB M S ix = true ↔ MachineClosed M :=
+  ⟨closedB_sound hS, closedB_complete hS hR hix⟩
+
+end Complete
 
 end Pipeline

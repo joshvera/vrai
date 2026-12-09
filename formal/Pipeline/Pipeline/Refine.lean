@@ -40,29 +40,6 @@ theorem fairBehavior_exists {M : Model} (hm : MachineClosed M) (hs : Safe M) :
   obtain ⟨σ, -, hσ⟩ := hm (fun _ => s) hs (fun _ => Or.inr rfl) 0
   exact ⟨σ, hσ⟩
 
-/-- Every reachable state of a machine-closed model is a state of a fair behaviour. -/
-theorem fairBehavior_through {M : Model} (hm : MachineClosed M) {s : Val}
-    (hs : Reachable M.Init M.Next s) : ∃ σ k, M.FairBehavior σ ∧ σ k = s := by
-  suffices ∃ σ0 : Behavior Val, ∃ n, M.Init (σ0 0) ∧ NextOrStutter M.Next σ0 ∧ σ0 n = s by
-    obtain ⟨σ0, n, h0, hN, rfl⟩ := this
-    obtain ⟨σ, hpre, hσ⟩ := hm σ0 h0 hN n
-    exact ⟨σ, n, hσ, hpre n (Nat.le_refl n)⟩
-  induction hs with
-  | init h => exact ⟨fun _ => _, 0, h, fun _ => Or.inr rfl, rfl⟩
-  | @step s s' _ hstep ih =>
-    obtain ⟨σ0, n, h0, hN, rfl⟩ := ih
-    refine ⟨fun k => if k ≤ n then σ0 k else s', n + 1, by simpa using h0, fun k => ?_,
-      by simp only [show ¬ n + 1 ≤ n by omega, ↓reduceIte]⟩
-    show M.Next (if k ≤ n then σ0 k else s') (if k + 1 ≤ n then σ0 (k + 1) else s') ∨
-      (if k + 1 ≤ n then σ0 (k + 1) else s') = (if k ≤ n then σ0 k else s')
-    by_cases hk : k < n
-    · simp only [show k ≤ n by omega, show k + 1 ≤ n by omega, ↓reduceIte]; exact hN k
-    · by_cases hk' : k = n
-      · subst hk'
-        simp only [Nat.le_refl, show ¬ k + 1 ≤ k by omega, ↓reduceIte]; exact hstep
-      · simp only [show ¬ k ≤ n by omega, show ¬ k + 1 ≤ n by omega, ↓reduceIte]
-        exact Or.inr trivial
-
 /-- **What a passing refinement check proves**: the model is safe, its fairness is machine
 closed, and it refines the spec under the mapping. -/
 def ClosedRefines (M A : Model) (f : Expr) : Prop :=

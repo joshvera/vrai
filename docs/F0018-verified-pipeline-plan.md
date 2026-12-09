@@ -394,11 +394,15 @@ Deviations and limits:
   spock reports a call deeper than `maxDepth` as a limit; under `elab` it is an error of the
   model, which a verdict excludes.
 - **The symmetry route rejects recursion** (`lowerSym` lowers with an empty table).
-- **`closedB` is sound; its converse is not proved here.** `LGraph.mcB_iff` is exact on the
-  graph, but that the graph of the reachable states is machine closed whenever the model is
-  needs the path of a behaviour, which is not written.
+- **Completeness is proved for machine closure only** (step 5, partly).
+  `closedB_iff : closedB M S ix = true ↔ MachineClosed M` when `S` lists exactly the reachable
+  states and `ix` is its index (`IndexOf`). Neither "every listed state is reachable" nor
+  `IndexOf` is proved of the search's list and of `hints`' index, so they are not discharged
+  for `verifyRefineK`/`verifyRefineN`.
 
-Not done (step 5): completeness of `checkStab` and `checkRefine` on finite graphs.
+Not done (rest of step 5): completeness of `checkStab` and of the refinement part of
+`checkRefine` (the rank hints of `Scc.lean` are computed, not proved to exist whenever the
+property holds).
 
 ## Certificate retirement
 
@@ -477,7 +481,7 @@ Measured change cost: `mapOf` took 96 added lines and 0 edits in 4 minutes. It l
 | M4 | `evalM` mode, `evalX_equi`, `symOK`, atom blocks, `Model.consts`, `Perm B` as words, sorted-list extensionality, `verifySym` instance; IR exhaustive mode and `verifyIRSym` (after M3) | done by the IR route alone (status under "Symmetry") | a symmetric Paxos model on representatives; the review's two-atom counterexample is rejected; a non-block hint is rejected | `evalX_equi` over 7 days: restrict `symOK` to the corpus's symmetric models' constructs |
 | M5 | resolved-AST exporter, decoder, `elab`, census, pointwise diff on the corpus | 7–12; done, on the parser's tree ("M5 status") | token ring and Paxos `elab` pass the diff; the 9 surviving invariant mutants are killed | over 12 days for these two models |
 | M6a | refinement with weak and strong fairness on `Rep`; retire `formal/Cert` | 8–12; done: 19 of 19 corpus models with machine closure; nothing deleted ("M6a status") | the 18 corpus refinement certificates re-proved | — |
-| M9 | sequence literals; recursion (`letRec`, `evalM`); `checked64`; exact machine closure | done except completeness ("M9 status") | corpus diff unchanged; `par_reach` and `vote_proof` without unrolling; spock's overflow verdict on `doubling`; `phantom` `avoids` proved, `stuck` rejected | — |
+| M9 | sequence literals; recursion (`letRec`, `evalM`); `checked64`; exact machine closure | done; completeness for machine closure only ("M9 status") | corpus diff unchanged; `par_reach` and `vote_proof` without unrolling; spock's overflow verdict on `doubling`; `phantom` `avoids` proved, `stuck` rejected | — |
 | M6 | census-ordered extensions; per-action fairness; fair-lasso violations; `choose` under symmetry | by census | — | under 50% of models elaborate after the top 5 extensions |
 
 Dependencies: M2 and M4's Typed TLA part need only M1. M4's IR part (exhaustive `evalF`, `verifyIRSym`) needs M3. M6a needs M3 (it reuses the IR route).

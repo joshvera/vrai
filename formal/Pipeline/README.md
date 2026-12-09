@@ -160,7 +160,8 @@ behaviour of `A`; `fairBehavior_through` puts every reachable state on a fair be
 |---|---|
 | `Fair.lean` | `FairOn`, `ExitRep`, `fair_exit`: a fair behaviour cannot stay in a region. The one liveness argument, over a representation relation as `rep_sound` is |
 | `Closure.lean` | `SubAction`, `fair_from`, `fair_extends`: machine closure from the sub-action condition, for any state space |
-| `Refine.lean` | `Refines`, `MachineClosed`, `ClosedRefines`, `refines_rep` (safety half by simulation, one `ExitRep` per fairness condition of `A`), `checkRefine`, `checkRefine_sound`, `phantomB_sound` |
+| `MachineClosure.lean` | `MachineClosed`, `fairBehavior_through`, `subB`, and the exact test: `closureGraph`, `closedB`, `closedB_sound`, `closedB_complete`, `closedB_iff` |
+| `Refine.lean` | `Refines`, `ClosedRefines`, `refines_rep` (safety half by simulation, one `ExitRep` per fairness condition of `A`), `checkRefine`, `checkRefine_sound`, `phantomB_sound` |
 | `Scc.lean` | untrusted: Tarjan's components and the ranks, structural so that the kernel runs them |
 | `RefineVerify.lean` | `verifyRefineK`, `verifyRefineN` and their soundness |
 
@@ -215,13 +216,20 @@ everything (`refines_of_no_fairBehavior`) and is rejected by both tests
 and can stay where it is disabled: the sub-action condition fails, the exact test passes, and
 `phantomAvoids : ElabRefines Gen.phantom tickDeps "avoids" 0` is proved in the kernel.
 
-Sound only. A rejection proves nothing; the negative theorems state `verifyRefine… = false`
-together with what does hold (for example the safety half). `closedB` is exact on its graph,
-but that the graph of the reachable states is machine closed whenever the model is (the
-converse of `closedB_sound`) is not proved here.
+The machine-closure test is exact: `closedB_iff : closedB M S ix = true ↔ MachineClosed M`
+when `S` lists exactly the reachable states and `ix` is its index (`IndexOf`).
+`closedB_complete` is the new direction: a fair behaviour's suffix is a fair path of the graph
+(`closureGraph_fairFrom`, `fairT_of_holds`). Neither that the search's list holds only
+reachable states nor that `hints`' index is that list's index (`IndexOf`) is proved, so for
+`verifyRefine…` these hypotheses are not discharged in Lean: a `verifyRefine… = false` still
+proves nothing by itself.
+
+The rest of `checkRefine` and `checkStab` are sound only. A rejection there proves nothing;
+the negative theorems state `verifyRefine… = false` together with what does hold (for example
+the safety half).
 
 Not implemented: refinement through the IR (`verifyIR`'s route) and on orbit representatives;
-completeness of `checkStab` and `checkRefine`.
+completeness of `checkStab` and of the refinement part of `checkRefine`.
 
 ## Verdicts about `.spock` files (`Surface/`)
 
