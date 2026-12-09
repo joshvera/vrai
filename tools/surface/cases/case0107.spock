@@ -1,0 +1,15 @@
+
+            struct State {{ x: 0..=3, on: Bool }}
+            impl State {{
+                action init() -> State {{ State {{ x: 0, on: false }} }}
+                action up(self) -> State {{
+                    {extra}
+                    require self.on;
+                    require self.x < 3;
+                    State {{ ..self, x: self.x + 1 }}
+                }}
+                action flip(self) -> State {{ State {{ ..self, on: !self.on }} }}
+                action next(self) -> State {{ any {{ self.up(), self.flip() }} }}
+            }}
+            model m {{ init = State::init; next = State::next; deadlock = false; }}
+            

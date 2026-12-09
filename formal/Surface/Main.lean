@@ -29,17 +29,19 @@ def roundtrip (path : String) : IO UInt32 := do
 
 /-- `surface d0 FILE`: for every model of every entry, compare `check`'s verdict with
 `lower.rs`'s (D0). Fails when `lower.rs` accepts a model `check` rejects; a model only `check`
-accepts is reported and allowed (`check` omits checks that only reject, see `Surface.Check`). -/
-def d0 (path : String) : IO UInt32 := do
+accepts is reported and allowed (`check` omits checks that only reject, see `Surface.Check`).
+Also fails when fewer than `min` models were compared, so an empty or broken dump cannot pass. -/
+def d0 (path : String) (min : Nat) : IO UInt32 := do
   let lines := (← IO.FS.lines path).filter (· ≠ "")
   let mut agree := 0
   let mut wider := 0
   let mut bad := 0
   let mut sameMsg := 0
   let mut rejects := 0
+  let mut skipped := 0
   for line in lines do
     let .ok j := Json.parse line | IO.eprintln "parse error"; bad := bad + 1
-    if (j.getObjVal? "error").isOk then continue
+    if (j.getObjVal? "error").isOk then skipped := skipped + 1; continue
     match Surface.decodeGraph j with
     | .error e => IO.eprintln s!"decode: {e}"; bad := bad + 1
     | .ok g =>
@@ -57,7 +59,11 @@ def d0 (path : String) : IO UInt32 := do
         | none, .error d =>
           let file := d.file.getD g.entry
           IO.println s!"D0 {g.entry} {m}: check rejects at {file}:{d.span.lo}: {d.msg}"; bad := bad + 1
-  IO.println s!"models: {agree} agree ({rejects} rejected by both, {sameMsg} with the same first message), {wider} accepted only by check, {bad} rejected only by check (D0 failures)"
+  IO.println s!"models: {agree} agree ({rejects} rejected by both, {sameMsg} with the same first message), {wider} accepted only by check, {bad} rejected only by check (D0 failures); {skipped} entries the parser rejected"
+  let total := agree + wider + bad
+  if total < min then
+    IO.println s!"FAIL: {total} models compared, expected at least {min}"
+    return 1
   return if bad == 0 then 0 else 1
 
 /-- `surface why FILE`: `check`'s verdict, with the error's position, for every model. -/
@@ -73,20 +79,23 @@ def why (path : String) : IO UInt32 := do
 
 /-- `surface d05 FILE` (from `ast_dump --types`): for every model both accept, the share of
 expressions whose type `check` gives is a type `lower.rs` gives the IR at the same span (D0.5,
-a diagnostic). Prints the first differences. -/
-def d05 (path : String) : IO UInt32 := do
+a diagnostic). Prints the first differences. Fails on any difference, on an entry that does not
+decode, a model `check` rejects or one without `types`, or fewer than `min` matched expressions. -/
+def d05 (path : String) (min : Nat) : IO UInt32 := do
   let mut same := 0
   let mut differ := 0
   let mut unseen := 0
   let mut shown := 0
   let mut unseenShown := 0
+  let mut broken := 0
   for line in (← IO.FS.lines path).filter (· ≠ "") do
-    let .ok j := Json.parse line | continue
-    let .ok g := Surface.decodeGraph j | continue
+    let .ok j := Json.parse line | broken := broken + 1
+    if (j.getObjVal? "error").isOk then continue
+    let .ok g := Surface.decodeGraph j | broken := broken + 1
     for (m, rust) in g.lowered do
       if rust.isSome then continue
-      let .ok st := Surface.Check.checkModel g m (record := true) | continue
-      let .ok rs := (j.getObjValD "types").getObjValD m |>.getArr? | continue
+      let .ok st := Surface.Check.checkModel g m (record := true) | broken := broken + 1
+      let .ok rs := (j.getObjValD "types").getObjValD m |>.getArr? | broken := broken + 1
       let mut ir : Std.HashMap (String × Nat × Nat) (List String) := {}
       for r in rs do
         let .ok a := r.getArr? | continue
@@ -109,12 +118,16 @@ def d05 (path : String) : IO UInt32 := do
             if shown < 40 then
               shown := shown + 1
               IO.println s!"type {f}:{lo}-{hi} ({m}): check {t}, lower.rs {ts}"
-  IO.println s!"expressions: {same} same type, {differ} different, {unseen} with no IR expression at that span"
-  return 0
+  IO.println s!"expressions: {same} same type, {differ} different, {unseen} with no IR expression at that span; {broken} entries or models not compared"
+  if same < min then
+    IO.println s!"FAIL: {same} matched expressions, expected at least {min}"
+  return if differ == 0 && broken == 0 && same ≥ min then 0 else 1
 
 def main : List String → IO UInt32
   | ["roundtrip", path] => roundtrip path
-  | ["d0", path] => d0 path
+  | ["d0", path] => d0 path 1
+  | ["d0", path, min] => d0 path min.toNat!
   | ["why", path] => why path
-  | ["d05", path] => d05 path
-  | _ => do IO.eprintln "usage: surface (roundtrip | d0) AST_JSONL"; return 2
+  | ["d05", path] => d05 path 1
+  | ["d05", path, min] => d05 path min.toNat!
+  | _ => do IO.eprintln "usage: surface (roundtrip | why) AST_JSONL | surface (d0 | d05) AST_JSONL [MIN]"; return 2

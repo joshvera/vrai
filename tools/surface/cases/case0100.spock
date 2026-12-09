@@ -1,0 +1,11 @@
+
+        struct State { x: 0..=2 }
+        impl State {
+            action init() -> State { State { x: 0 } }
+            action next(self) -> State {
+                require self.x < 2;
+                State { x: self.x + 1 }
+            }
+        }
+        model m { init = State::init; next = State::next; deadlock = false; }
+        

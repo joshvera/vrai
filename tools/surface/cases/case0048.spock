@@ -1,0 +1,10 @@
+
+    struct State { high: u64, low: i64, counts: Map<i8, u64> }
+    impl State {
+        action init() -> State {
+            State { high: 18446744073709551615u64, low: -9223372036854775808i64, counts: {-1i8 -> 1u64} }
+        }
+        action set(self, n: u64) -> State { Self { ..self, high: n } }
+        action next(self) -> State { self.set(self.high) }
+    }
+    model m { init = State::init; next = State::next; }

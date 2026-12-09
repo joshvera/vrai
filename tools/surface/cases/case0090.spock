@@ -1,0 +1,12 @@
+
+struct State { x: Int, y: Int }
+impl State {
+    action init() -> State { State { x: 0, y: 0 } }
+    action step(self) -> State { Self { ..self, x: self.y } }
+    fn x_nonneg(self) -> Bool { self.x >= 0 }
+}
+model m {
+    init = State::init;
+    next = State::step;
+    invariants = [State::x_nonneg];
+}

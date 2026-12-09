@@ -1,0 +1,14 @@
+
+        struct State { sent: Bool, got: Bool, lost: Bool }
+        impl State {
+            action init() -> State { State { sent: false, got: false, lost: false } }
+            action send(self) -> State { require !self.sent; Self { ..self, sent: true } }
+            action reply(self) -> State { require self.sent && !self.got; Self { ..self, got: true } }
+            action lose(self) -> State { require self.sent; Self { ..self, lost: true } }
+            action next(self) -> State { any { self.send(), self.reply(), self.lose() } }
+        }
+        model m {
+            init = State::init; next = State::next;
+            hidden = [State::lose]; inputs = [State::send];
+        }
+    

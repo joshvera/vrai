@@ -1,0 +1,30 @@
+
+    type Count = u8;
+    type Alias = Count;
+    const MAX: u64 = 18_446_744_073_709_551_615u64;
+    const MIN: i8 = -128i8;
+    const SET: Set<Set<u8>> = {{1u8}};
+    struct State { x: Alias }
+    impl State {
+        action init() -> State { State { x: 0u8 } }
+        action next(self) -> State { Self { ..self, x: self.x.wrapping_add(1u8) } }
+    }
+    fn checked(x: u8) -> u8 { ((x + 1u8 + 2u8) - 1u8) * 2u8 / 2u8 % 3u8 }
+    fn bits(x: u8) -> u8 { !x & 2u8 ^ 3u8 | ((x << 1u8) >> 2u8) }
+    fn modifiers(x: u8) -> u8 {
+        x.wrapping_add(1u8).wrapping_sub(1u8).wrapping_mul(2u8)
+            .wrapping_shl(8u8).wrapping_shr(8u8)
+            .saturating_add(3u8).saturating_sub(1u8).saturating_mul(2u8)
+    }
+    fn compares(x: i16) -> Bool { x < 0i16 && x <= 1i16 && x > -4i16 && x >= -5i16 && x == -3i16 && x != 2i16 }
+    fn cast(x: Int) -> Int { x.to_u8().to_i64().to_int() }
+    fn bounded(x: 0..=9) -> u16 { x.to_u16() }
+    fn negative(x: i8) -> i8 { -x }
+    fn matches(x: i8) -> Bool {
+        match x { -128i8 => true, 127i8 => true, _ => false }
+    }
+    fn finite_values(x: u8) -> Bool { exists y in {1u8, 2u8} { x == y } }
+    fn to_u8(s: State) -> State { s }
+    impl State { fn to_u8(self) -> Bool { true } }
+    fn user_method(s: State) -> Bool { s.to_u8() }
+    model m { init = State::init; next = State::next; deadlock = false; }

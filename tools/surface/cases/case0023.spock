@@ -1,0 +1,11 @@
+struct State {{ x: Int }}
+impl State {{
+    action init() -> State {{ State {{ x: 0 }} }}
+    action next(self) -> State {{ State {{ x: 1 - self.x }} }}
+    fn fair() -> Fairness {{ [weakly_fair(State::next)] }}
+    fn at_one(self) -> Bool {{ self.x == 1 }}
+    fn fair_then_one() -> Temporal {{
+        strongly_fair(State::next) ==> always(eventually(State::at_one))
+    }}
+}}
+model m {{ init = State::init; next = State::next; properties = [{properties}]; }}

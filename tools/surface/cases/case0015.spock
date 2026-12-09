@@ -1,0 +1,9 @@
+const N: Int;
+type Node = 0..N;
+const NODES: Set<Node> = { n for n: Node };
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: NODES.len() } }
+    action next(self) -> State { self }
+}
+model m { const N = 2; init = State::init; next = State::next; }

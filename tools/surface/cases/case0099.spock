@@ -1,0 +1,40 @@
+
+type Id;
+
+struct State {
+    admitted: Set<Id>,
+    taken: Set<Id>,
+    handled: Set<Id>,
+}
+
+impl State {
+    action init() -> State {
+        State { admitted: {}, taken: {}, handled: {} }
+    }
+
+    action admit(self, d: Id) -> State {
+        require !(d in self.admitted);
+        Self { ..self, admitted: self.admitted | {d} }
+    }
+
+    action take(self, d: Id) -> State {
+        require d in self.admitted && !(d in self.taken);
+        Self { ..self, taken: self.taken | {d} }
+    }
+
+    action handle(self, d: Id) -> State {
+        require d in self.taken && !(d in self.handled);
+        Self { ..self, handled: self.handled | {d} }
+    }
+
+    action next(self) -> State {
+        any d: Id { any { self.admit(d), self.take(d), self.handle(d) } }
+    }
+}
+
+model two {
+    type Id = {d1, d2};
+    init = State::init;
+    next = State::next;
+    deadlock = false;
+}

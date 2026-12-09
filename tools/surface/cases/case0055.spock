@@ -1,0 +1,16 @@
+type Node;
+struct State { s: Set<Node>, done: Bool }
+impl State {
+    action init() -> State { State { s: {}, done: false } }
+    action stay(self) -> State { self }
+    fn ok(self) -> Bool { true }
+    fn done(self) -> Bool { self.done }
+}
+model every {
+    init = State::init;
+    next = State::stay;
+    deadlock = false;
+    invariants = [State::ok];
+    properties = [eventually(State::done)];
+    expect = ok;
+}

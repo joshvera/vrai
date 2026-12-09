@@ -1,0 +1,3 @@
+struct State { x: Int }
+impl State { action init() -> State { State { x: 0 } } action next(self) -> State { self } }
+model a { ..nope; }

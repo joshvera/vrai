@@ -1,0 +1,12 @@
+{BASE}
+impl State {{
+ action work(self, p: Proc) -> State {{
+ require let Busy {{ job }} = self.pc[p];
+ Self {{ ..self, n: job }}
+ }}
+}}
+model m {{
+ type Proc = {{a, b}};
+ init = State::init;
+ next = State::next;
+}}

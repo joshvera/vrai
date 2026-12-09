@@ -1,0 +1,7 @@
+struct State {{ x: 0..=1 }}
+impl State {{
+    action init() -> State {{ State {{ x: 0 }} }}
+    action step(self) -> State {{ self }}
+    fn inv(self) -> Bool {{ {ifor} }}
+}}
+model m {{ init = State::init; next = State::step; invariants = [State::inv]; deadlock = false; }}

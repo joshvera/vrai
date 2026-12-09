@@ -1,0 +1,24 @@
+
+            const who: Spock_Who = 'bob';
+            const wide = { type: 'u64', value: '18446744073709551615' } as const;
+            export const unknown: TraceEvent = { action: null, args: null };
+            export const state: State = { detail: { export: true, score: 1 }, members: [who], items: [{ One: wide }, { Pair: [2, true] }], ledger: [], last: { Some: 'bob' }, chain: { Link: { rest: 'End' } } };
+            // @ts-expect-error Record is not an initial action.
+            export const premature: InitEvent = { action: 'record' };
+            // @ts-expect-error There is no arbitrary action name.
+            export const arbitrary: TraceEvent = { action: 'made_up' };
+            // @ts-expect-error An observation cannot introduce a new state field.
+            export const extraField: StepEvent = { state: { secret: true } };
+            // @ts-expect-error Named events preserve argument positions and arity.
+            export const missing: StepEvent = { action: 'record', args: ['alice', wide] };
+            // @ts-expect-error The model supplies the only atoms.
+            export const wrongAtom: StepEvent = { action: 'record', args: ['mallory', wide, null] };
+            // @ts-expect-error The fixed-width value is a decimal string, not a JS number.
+            export const rounded: StepEvent = { action: 'record', args: ['alice', { type: 'u64', value: 18446744073709551615 }, null] };
+            // @ts-expect-error The JSON trace reader requires a singleton constructor object.
+            export const doubleTag: StepEvent = { state: { items: [{ One: wide, Pair: [2, true] }] } };
+            // @ts-expect-error Only argument slots and Option fields accept null.
+            export const nullField: StepEvent = { state: { items: null } };
+            // @ts-expect-error A nested struct observation must name at least one field.
+            export const emptyObservation: StepEvent = { state: { detail: {} } };
+        

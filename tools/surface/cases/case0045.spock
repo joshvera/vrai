@@ -1,0 +1,36 @@
+
+type Proc;
+type Pc = | Idle | Busy | Done
+
+struct State { pc: Map<Proc, Pc>, n: Int }
+
+impl State {
+    action init() -> State { State { pc: { p -> Idle for p: Proc }, n: 0 } }
+
+    action start(self, p: Proc) -> State {
+        require self.pc[p] == Idle;
+        Self { ..self, pc: self.pc.update(p, Busy) }
+    }
+
+    action finish(self, p: Proc) -> State {
+        require self.pc[p] == Busy;
+        Self { ..self, pc: self.pc.update(p, Done), n: self.n + 1 }
+    }
+
+    action next(self) -> State {
+        NEXT
+    }
+
+    fn nobody_stuck(self) -> Bool { !(exists p: Proc { self.pc[p] == Busy && self.n > 2 }) }
+
+    fn someone_ends() -> Temporal { exists p: Proc { eventually(|s: State| s.pc[p] == Done) } }
+}
+
+model m {
+    type Proc = {a, b};
+    init = State::init;
+    next = State::next;
+    invariants = [State::nobody_stuck];
+    properties = [State::someone_ends];
+    fairness = [weakly_fair(|s: State| any p: Proc { s.start(p), s.finish(p) })];
+}

@@ -1,0 +1,26 @@
+type Proc;
+
+struct Part { alive: Bool, faulty: Bool, n: Int }
+
+struct State { x: Int, pc: Map<Proc, Int>, parts: Map<Proc, Part>, log: Seq<Int> }
+
+impl State {
+    action init() -> State {
+        let part = Part { alive: true, faulty: false, n: 0 };
+        State { x: 0, pc: { p -> 0 for p: Proc }, parts: { p -> part for p: Proc }, log: [0, 0] }
+    }
+
+    action a(self, p: Proc, q: Proc) -> State {
+        BODY
+    }
+
+    action next(self) -> State {
+        any p: Proc, q: Proc { self.a(p, q) }
+    }
+}
+
+model m {
+    type Proc = {p1, p2};
+    init = State::init;
+    next = State::next;
+}

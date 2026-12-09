@@ -1,0 +1,9 @@
+
+struct State { x: 0..=2 }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action next(self) -> State { Self { x: (self.x + 1) % 3 } }
+    fn safe(self) -> Bool { self.x <= 2 }
+}
+model first { init = State::init; next = State::next; invariants = [State::safe]; deadlock = false; }
+model second { ..first; }

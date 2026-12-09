@@ -1,0 +1,5 @@
+const N: Int;
+struct State { x: Int }
+impl State { action init() -> State { State { x: 0 } } action next(self) -> State { self } }
+model a { const N = 1; init = State::init; next = State::next; }
+model b { ..a; const N = 2; const N = 3; }

@@ -1,0 +1,15 @@
+
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action step(self, d: Int) -> State { Self { ..self, x: self.x + d } }
+    action next(self) -> State { any d in {-1, 1} { self.step(d) } }
+    fn small(self) -> Bool { self.x < 2 }
+    fn non_decreasing(self, next: State) -> Bool { next.x >= self.x }
+}
+model m {
+    init = State::init;
+    next = State::next;
+    invariants = [State::small];
+    step_properties = [State::non_decreasing];
+}

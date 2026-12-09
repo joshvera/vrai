@@ -39,7 +39,7 @@ executable semantics. Then:
 3. Reach Velvet, Veil and Lentil from `.spock` through the existing embeddings.
 
 Out of scope: a Lean parser; proving `lower.rs`; CTL, past-time, probabilistic properties and
-`random` (`check` rejects them); test-generation entries (`hidden`, `inputs`, `log`); engine
+`random` (S2's `check` accepts them, as `lower.rs` does; `elab` rejects them); test-generation entries (`hidden`, `inputs`, `log`); engine
 options. RFD0001 stays the human-readable definition; where it and the Lean definition differ,
 one of them is wrong and is fixed (question 1).
 
@@ -445,19 +445,36 @@ one-sided, so this cannot fail it):
 - `probability_model`, the shape of a `log` call chain, branching and past-time depth bounds,
   and `MAX_EXPR_DEPTH`.
 
-Results (CI runs all of them):
+Results. CI runs every row, fails on a D0 failure or a D0.5 difference, and requires a minimum
+number of compared models and expressions per row so an empty or broken dump cannot pass:
 
 | Check | Input | Result |
 |---|---|---|
 | D0 | 283 corpus models | 283 agree (all accepted) |
-| D0 | 6,961 single-edit mutants of corpus models, seeds 1–30 (`tools/surface/mutants.py`) | 0 failures; 5,244 rejected by both, 5,220 with the same first message; 8 accepted only by `check` |
-| D0 | 233 sources extracted from `crates/spock_types/tests` | 0 failures; 87 accepted only by `check` |
+| D0 | single-edit mutants of every corpus entry, seeds 1–30 (`tools/surface/mutants.py`): 4,830 mutant files, 848 rejected by the parser, 6,969 models | 0 failures; 1,717 accepted by both; 5,244 rejected by both, 5,220 with the same first message; 8 accepted only by `check` |
+| D0 | 233 sources from `crates/spock_types/tests` (`tools/surface/cases/`, a snapshot with a model block added where a test supplies none; 30 fail to parse, 232 models) | 0 failures; 29 rejected by both, 18 with the same first message; 87 accepted only by `check` |
 | D0.5 | corpus | 74,577 expressions same type, 0 differ, 6,207 without an IR node at the span |
 | D0.5 | mutants | 414,847 same, 0 differ |
 
-Every case accepted only by `check`, and every differing first message, is one of the unmirrored
-checks above. Expressions without an IR image are flattened updates, `self` and blocks. `check`
+Every case accepted only by `check` is one of the unmirrored checks above. Of the 24 differing first
+messages on mutants, most are a different first error of the same model (for example "is an
+action: bind its state…" reported before another error), and three are messages `check` words
+more briefly than `lower.rs`; none is an acceptance difference. The mutants are skewed toward
+type mismatches (56% "expected X, found Y"); exhaustiveness fires 8 times, and ambiguous
+constructors and negative `Nat` literals never, so those rules rest on the corpus and the test
+sources. Expressions without an IR image are flattened updates, `self` and blocks. `check`
 takes about 0.3 s for the whole corpus.
+
+Limits of S2 as a base for S3 and S4:
+
+- `check` returns its state, not a typed tree: constructor resolution, coercion placement and
+  operator choice are computed and discarded. S4's `elab` needs them, so `check` will emit a
+  typed AST (or `elab` re-derives them; the first is planned).
+- D0.5 compares types before coercion, so where `ToNat` goes is not tested until D1.
+- Every definition is `partial def`, opaque to the kernel, so `elab_hasType` cannot be proved about
+  `check` as written. Either `check` becomes fuelled and structural, or the theorem is stated over
+  `elab`'s output (a typed tree checked by a total checker). To decide before S4.
+- No Lean unit tests; all evidence is differential.
 
 Open: whether to port the effect checks (the largest gap, needed before effects models are in
 scope for D1) or record them as a documented superset. Constraint semantics for S4 is adopted

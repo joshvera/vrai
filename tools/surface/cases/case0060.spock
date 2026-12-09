@@ -1,0 +1,9 @@
+struct State {{ x: 0..=1, k: 0..=1 }}
+impl State {{
+    action init() -> State {{ State {{ x: 0, k: 0 }} }}
+    action b(self) -> State {{
+        {steplets_big}
+        Self {{ ..self, k: 1 }}
+    }}
+}}
+model m {{ init = State::init; next = State::b; deadlock = false; }}

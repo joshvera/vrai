@@ -1,0 +1,27 @@
+
+type Job;
+struct Jobs { queue: Set<Job>, running: Option<Job>, done: Set<Job> }
+impl Jobs {
+    action init() -> Jobs { Jobs { queue: {}, running: None, done: {} } }
+    action enqueue(self, j: Job) -> Jobs {
+        require !(j in self.queue) && !(j in self.done) && self.running != Some(j);
+        Jobs { ..self, queue: self.queue | {j} }
+    }
+    action start(self) -> Jobs {
+        require self.running == None;
+        any j in self.queue { Jobs { ..self, queue: self.queue - {j}, running: Some(j) } }
+    }
+    action finish(self) -> Jobs {
+        require let Some(j) = self.running;
+        Jobs { ..self, running: None, done: self.done | {j} }
+    }
+    action next(self) -> Jobs { any { any j: Job { self.enqueue(j) }, self.start(), self.finish() } }
+}
+model jobs {
+    type Job = {a};
+    init = Jobs::init;
+    next = Jobs::next;
+    inputs = [Jobs::enqueue];
+    fairness = [weakly_fair(|s: Jobs| s.start()), weakly_fair(|s: Jobs| s.finish())];
+    deadlock = false;
+}

@@ -1,0 +1,7 @@
+type T{} = 0..=1;
+struct State {{ x: T0 }}
+impl State {{
+    action init() -> State {{ State {{ x: 0 }} }}
+    action step(self) -> State {{ Self {{ x: 1 - self.x }} }}
+}}
+model m {{ init = State::init; next = State::step; }}

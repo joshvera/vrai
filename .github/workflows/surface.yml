@@ -35,9 +35,18 @@ jobs:
         run: formal/Surface/.lake/build/bin/surface roundtrip ast.jsonl
       - name: D0, check accepts what lower.rs accepts, and D0.5, the same types
         shell: bash
+        # The minimums keep an empty or broken dump from passing: 283 corpus models, 74,577
+        # matched expressions at the time of writing.
         run: |
-          formal/Surface/.lake/build/bin/surface d0 ast.jsonl | tail -20
-          formal/Surface/.lake/build/bin/surface d05 ast-types.jsonl 2>/dev/null | tail -20
+          set -o pipefail
+          formal/Surface/.lake/build/bin/surface d0 ast.jsonl 280 | tail -20
+          formal/Surface/.lake/build/bin/surface d05 ast-types.jsonl 70000 2>/dev/null | tail -20
+      - name: D0 on sources from spock_types' tests
+        shell: bash
+        run: |
+          set -o pipefail
+          spock/target/release/examples/ast_dump tools/surface/cases/*.spock > cases.jsonl
+          formal/Surface/.lake/build/bin/surface d0 cases.jsonl 230 | tail -5
       - name: D0 and D0.5 on single-edit mutants of the corpus
         shell: bash
-        run: tools/surface/d0_mutants.sh 1 10
+        run: tools/surface/d0_mutants.sh 1 30

@@ -1,0 +1,12 @@
+
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action inc(self) -> State { Self { ..self, x: self.x + 1 } }
+    fn below_three(self) -> Bool { self.x < 3 }
+}
+model m {
+    init = State::init;
+    next = State::inc;
+    invariants = [State::below_three];
+}

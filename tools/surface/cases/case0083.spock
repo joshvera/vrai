@@ -1,0 +1,15 @@
+
+struct State { x: 0..=3 }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action step(self) -> State {
+        require self.x < 3;
+        Self { ..self, x: self.x + 1 }
+    }
+    action never(self) -> State { require false; self }
+    action next(self) -> State { any { self.step(), self.never() } }
+    fn low(self) -> Bool { self.x <= 1 }
+}
+model base { init = State::init; next = State::next; deadlock = false; }
+model limited { ..base; constraints = [State::low]; }
+model hiding { ..base; hidden = [State::step]; }

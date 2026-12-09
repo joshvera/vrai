@@ -1,0 +1,13 @@
+
+        struct State { open: Bool, n: 0..=2 }
+        impl State {
+            action init() -> State { State { open: false, n: 0 } }
+            action toggle(self) -> State { State { ..self, open: !self.open } }
+            action add(self) -> State {
+                require self.open && self.n < 2;
+                State { ..self, n: self.n + 1 }
+            }
+            action next(self) -> State { any { self.toggle(), self.add() } }
+        }
+        model gate { init = State::init; next = State::next; deadlock = false; }
+        

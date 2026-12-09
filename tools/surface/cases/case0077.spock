@@ -1,0 +1,102 @@
+
+type Proc;
+
+struct State {
+    x: Int,
+    done: Set<Proc>,
+    lost: Int,
+}
+
+type Line =
+    | Bumped { who: Proc, value: Int }
+    | Saw { value: Int }
+    | Maybe { who: Proc }
+    | Reset
+    | Forced
+    | Both { first: Proc, second: Proc, value: Int }
+    | ResetThenBump { who: Proc }
+
+impl State {
+    action init() -> State {
+        State { x: 0, done: {}, lost: 0 }
+    }
+
+    action incr(self, p: Proc) -> State {
+        require !(p in self.done);
+        Self { ..self, x: self.x + 1, done: self.done | {p} }
+    }
+
+    action reset(self) -> State {
+        Self { ..self, x: 0 }
+    }
+
+    // next resets only a counter both bumped.
+    action full_reset(self) -> State {
+        require self.x == 2;
+        self.reset()
+    }
+
+    action lose(self) -> State {
+        require self.lost < 1;
+        Self { ..self, lost: self.lost + 1 }
+    }
+
+    action next(self) -> State {
+        any {
+            any p: Proc { self.incr(p) },
+            self.full_reset(),
+            self.lose(),
+        }
+    }
+
+    action from_log(self, line: Line) -> State {
+        match line {
+            Bumped { who, value } => {
+                let t = self.incr(who);
+                require t.x == value;
+                t
+            }
+            Saw { value } => {
+                require self.x == value;
+                self
+            }
+            Maybe { who } => any { self.incr(who), self },
+            Reset => self.reset(),
+            // A step next never takes: reset with one bump.
+            Forced => {
+                require self.x == 1;
+                self.reset()
+            }
+            // One line, two steps of next (phase B): each is checked, and so is the state
+            // between them.
+            Both { first, second, value } => {
+                let t = self.incr(first);
+                let u = t.incr(second);
+                require u.x == value;
+                u
+            }
+            // Two steps, the first of which next never takes from one bump.
+            ResetThenBump { who } => {
+                let t = self.reset();
+                t.incr(who)
+            }
+        }
+    }
+}
+
+model two {
+    type Proc = {a, b};
+    init = State::init;
+    next = State::next;
+    log = State::from_log;
+    deadlock = false;
+}
+
+model lossy {
+    type Proc = {a, b};
+    init = State::init;
+    next = State::next;
+    hidden = [State::lose];
+    log = State::from_log;
+    deadlock = false;
+}

@@ -1,0 +1,4 @@
+{BASE}
+fn sum(n: Int) -> Int {{ if n == 0 {{ 0 }} else {{ n + sum(n - 1) }} }}
+fn twice(n: Int) -> Int {{ n + n }}
+model m {{ type Proc = {{a}}; init = State::init; next = State::next; }}

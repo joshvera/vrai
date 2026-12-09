@@ -1,0 +1,13 @@
+
+struct State { x: Int, y: Int }
+impl State {
+    action init() -> State { State { x: 0, y: 0 } }
+    action step(self) -> State { Self { ..self, x: self.y } }
+    fn both(self) -> Bool { self.x >= 0 && self.y <= 10 }
+}
+model m {
+    init = State::init;
+    next = State::step;
+    invariants = [State::both];
+    deadlock = false;
+}

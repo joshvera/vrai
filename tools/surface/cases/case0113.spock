@@ -1,0 +1,15 @@
+
+        struct State { x: Int, y: Int }
+        impl State {
+            action init() -> State { State { x: 0, y: 0 } }
+            action inc(self) -> State { require self.x < 2; Self { ..self, x: self.x + 1 } }
+            action reset(self) -> State {
+                require self.x >= 2;
+                Self { ..self, x: 0, y: self.y + self.x }
+            }
+            action next(self) -> State { any { self.inc(), self.reset() } }
+            fn no_reset(self, after: State) -> Bool { !(self.x >= 2 && after.x == 0) }
+        }
+        model m { init = State::init; next = State::next; deadlock = false;
+                  step_constraints = [State::no_reset]; }
+    

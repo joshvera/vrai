@@ -1,0 +1,40 @@
+const N: Int;
+struct State {
+    i: 0..=2,
+    x: Option<0..=2>,
+    y: Option<0..3>,
+    z: Option<0..N>,
+    w: Option<0..N>,
+    s: Set<Option<0..=2>>,
+    m: Map<Option<0..=2>, 0..=3>,
+    m2: Map<Option<0..=2>, 0..=3>,
+}
+impl State {
+    action init() -> State {
+        State {
+            i: 0,
+            x: None,
+            y: Some(1),
+            z: None,
+            w: None,
+            s: {},
+            m: { k -> 0 for k: Option<0..=2> },
+            m2: { k -> 0 for k in {None, Some(1)} },
+        }
+    }
+    action next(self) -> State {
+        Self {
+            ..self,
+            i: if self.x == self.y && self.z == self.w { 1 } else { 2 },
+            x: self.y,
+            z: self.w,
+            s: self.s | {self.x},
+        }
+    }
+}
+model m {
+    const N = 3;
+    init = State::init;
+    next = State::next;
+    deadlock = false;
+}

@@ -1,0 +1,8 @@
+struct State {{ x: Int }}
+impl State {{
+    action init() -> State {{ State {{ x: 0 }} }}
+    action next(self) -> State {{ require self.x < 3; Self {{ ..self, x: self.x + 1 }} }}
+    fn is_done(self) -> Bool {{ self.x == 3 }}
+    fn count(self) -> Int {{ self.x }}
+}}
+model m {{ init = State::init; next = State::next; {setting} }}

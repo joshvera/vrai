@@ -1,0 +1,9 @@
+
+struct P { a: 0..=3, b: 0..=3 }
+struct State { x: 0..=3, p: P }
+impl State {
+    action init() -> State { State { x: 0, p: P { a: 0, b: 0 } } }
+    action set(self, v: 0..=3) -> State { State { x: v, p: P { a: v, b: v } } }
+    action next(self) -> State { any v in 0..=3 { self.set(v) } }
+}
+model m { init = State::init; next = State::next; deadlock = false; }

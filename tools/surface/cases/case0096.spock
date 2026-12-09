@@ -1,0 +1,17 @@
+
+const N: Int;
+fn bad_a() -> Bool { N > 5 }
+fn bad_b() -> Bool { N < 0 }
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool { self.x >= 0 }
+}
+model m {
+    init = State::init;
+    next = State::next;
+    assumptions = [bad_a, bad_b];
+    invariants = [State::ok];
+    deadlock = false;
+}

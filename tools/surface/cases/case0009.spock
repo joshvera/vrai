@@ -1,0 +1,12 @@
+
+        struct State {{ done: Bool }}
+        impl State {{
+            action init() -> State {{ State {{ done: false }} }}
+            action next(self) -> State {{ Self {{ done: true }} }}
+            fn ready(self) -> Bool {{ self.done }}
+            fn changes(self, other: State) -> Bool {{ self.done != other.done }}
+        }}
+        fn goal() -> Temporal {{ possibly(State::ready) }}
+        fn p() -> Temporal {{ {property} }}
+        model m {{ init = State::init; next = State::next; properties = [p]; }}
+    
