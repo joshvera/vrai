@@ -353,7 +353,7 @@ reported.
   shared across tasks use atomic reference counts; no Lean
   theorem about a given file is produced by a compiled run. The kernel-checked files
   (`spockcert --lean`, "Every declared refinement, and kernel-checked certificates" below)
-  are theorems; they exist for eight small certificates.
+  are theorems; they exist for nine small certificates.
 - Binding: with `--ir IR.json`, the embedded program must equal an IR made from the source on
   its own (`spock check --ir-json`), and the pass is about that program. Without `--ir` the
   verdict says "unbound" and the exit code is non-zero. CI makes the IR with the same binary, so this catches an edited
@@ -399,6 +399,15 @@ set or map in the order its store holds it, which is sorted in Spock's order
 canonical order (`Val.cmp`) is what `canonical` tests. The script exits 1 on any disagreement, which it did
 not before. Lean `limit` and `unsupported` answers are inconclusive.
 
+A run that compared little is a failure too. A probed walk that Lean leaves unanswered (no
+instance lists in its first line, no `refs` at a state, a list shorter than the model's
+refinements or instances) is a disagreement (`probe_*`), not a skipped comparison. The
+script exits 1 when no model agrees (an empty walk directory, every model timing out), and
+below the floors CI gives it: `--min-agree 190` models, and per dimension `--min-models`
+190 for the dimensions every model has, 65 for `strong`, `enabled`, `taken`, 20 for `map`,
+`specinit`, `specstep`, 2 for `view`. `walk_dump` failing or timing out fails the job; it
+used to be reported and ignored.
+
 Result at this revision (257 models: 255 of the corpus and the 2 of `views.spock`):
 199 agree, 53 are refused by the engine's walk (28 constraints, 16 symmetry, 9 no initial
 state or no walk), 4 do not load in Lean (`BitVec` values), 1 times out in Lean
@@ -416,6 +425,11 @@ state or no walk), 4 do not load in Lean (`BitVec` values), 1 times out in Lean
 | `taken` | 984,022 | 72 |
 | `view` | 11,808 | 2 |
 
+`error` has no comparison: no walk of the corpus ends in an evaluation error, and Lean errs
+at no walk state. The dimension would report a difference; this run is no evidence that the
+two sides err at the same states. The other four of the model (`init` 3,980, `invariant`
+77,561, `step` and `moves` 73,671 each on 198 models) agree as before.
+
 22,083 of the 77,651 states have a self-loop or a repeated successor, so the removal is
 exercised. No corpus fairness has a `changes` and no corpus walk stops on a refinement's
 step property; `ci/walk_specs/views.spock` has both, and is the only evidence for `view`
@@ -427,8 +441,18 @@ Seeded bugs (`walkdiff.py --seeded`, on the models that agree within 2 s and hav
 for the bug): a wrong mapping in the IR Lean reads (the first Boolean negated, integer
 plus one, or set emptied) is caught on 18 of 18 models, a dropped fairness condition on 70
 of 70, a flipped strong flag on 70 of 70, a set written in reverse in the engine's file on
-20 of 20 and in Lean's answers on 20 of 20. CI fails if a kind is caught on no model. The
-operator swaps of rev 2.7 (`--mutants`) still run, on the model's part alone.
+20 of 20 and in Lean's answers on 20 of 20. CI fails if a kind is caught on no model.
+
+Those three change data that both sides pass through, so they test the comparison. A
+fourth, `wrong_guard`, changes what the Lean evaluator computes: the first fairness
+condition's action is replaced, for that condition only, by a copy whose leading `require`
+is negated (or, without one, that is never enabled). `next` keeps the original, so the
+successors still agree, and only `World.enabledB` and `World.angleB` of that instance can
+show it: caught on 70 of 70 models, each in `enabled` and `taken` and in no other dimension.
+
+The operator swaps of rev 2.7 (`--mutants`) still run, on the model's part alone: 474 of
+563 are caught (the rest are equivalent or in code the walks do not reach). The step used
+to print the count and pass; CI now fails below `--min-caught 440`.
 
 **Values out of canonical form.** `spockwalk` also runs the evaluator from each walk state
 with every set and map reversed (`Val.scramble`), and compares with the answer from the
@@ -471,7 +495,7 @@ canonical form is tested here, not proved.
   that takes the action, and `avoids`, a strongly fair action outside `next` that is enabled
   at a state every fair behavior leaves for good (the graph of `mcGap`). The kernel form is
   `Cert/Kernel/Phantom.lean` (`rejected`, `not_closed`, `live_check`). All 24 certificates of
-  `ci/certs.txt` and the eight kernel-checked ones pass the test.
+  `ci/certs.txt` and the nine kernel-checked ones pass the test.
 - A liveness-failing refinement: `write_through_cache`'s `live` with its strong helper made
   weak. Spock refuses it and writes no certificate; `live`'s certificate with that program
   embedded fails `spockcert`, and so does `live`'s certificate checked against that IR.
@@ -480,7 +504,9 @@ canonical form is tested here, not proved.
   `starved` and `held` (next section). Symmetric models are certified as quotients (F0015,
   `ci/certs_sym.txt`). Not
   run in CI: `ewd998` (two models) and `paxos/three_ballots` take longer than a minute, and
-  `scheduling_allocator/three_clients`.
+  `scheduling_allocator/three_clients`. `braf/braf` (onto `raf::main`) is symmetric and
+  certified as a quotient, also outside CI: `spockcert` takes 644 s on it (F0015). So
+  "every declared refinement" is of the models the three lists name, not of the corpus.
 
 ### Every declared refinement, and kernel-checked certificates
 
@@ -509,12 +535,20 @@ canonical form is tested here, not proved.
   | `Cert/Kernel/LockHsPeterson.lean` | `lock_hs/two_procs`, 1: `peterson::main` | 28 | 0, 0 | 0, 0 | 9 s |
   | `Cert/Kernel/Peterson.lean` | `peterson/two_procs`, 0: `lock::main` | 42 | 0, 0 | 0, 0 | 13 s |
   | `Cert/Kernel/Gate.lean` | `ci/fair/gate.spock` `fair`, 0: `gate_spec::main` | 12 | 2, 2 | 2, 4 | 12 s |
+  | `Cert/Kernel/Avoids.lean` | `ci/vacuous/avoids10.spock` `avoids`, 0: `tick_spec::safe` | 20 | 0, 0 | 1, 0 | 4 s |
   | `KernelBig/Ewd840.lean` | `ewd840/ring_of_3`, 0: `sync_termination_detection::main` | 302 | 0, 1 | 0, 1 | 868 s, 5.1 GB |
 
   Build times are per module, on 4 cores with the modules in parallel (`Ewd840` alone). The
   counts are each file's `fairness` theorem, and for `Cert/Kernel` also
-  `Cert/Kernel/Fairness.lean`. Five of the eight are safety theorems (no fairness instance,
+  `Cert/Kernel/Fairness.lean`. Five of the nine are safety theorems (no fairness instance,
   no helper).
+- **Memory of the default build.** `lake build` in `formal/Cert` elaborates as many modules
+  at once as Lean has threads, and Lake 5.0 (Lean 4.36) has no `--jobs`; `LEAN_NUM_THREADS`
+  bounds it. A build from nothing (all four packages, 204 jobs; 4 cores, the `lean` and
+  `lake` processes' resident memory summed every 2 s): 4 threads 58 s and 4.6 GB peak, 2
+  threads 94 s and 2.8 GB, 1 thread 169 s and 1.7 GB. The two CI jobs that run it on `jog`
+  (2 vCPU, 8 GB) set `LEAN_NUM_THREADS=2`, the runner's own core count, so the bound does
+  not depend on what the runner reports.
 - **Non-vacuity by parts.** A file of more than 8 nodes is checked in parts. The
   machine-closure test is one computation over the whole graph, and in the kernel it does
   not fit: for `ewd840` it alone was killed at 13.4 GB. When every helper that is enabled at
@@ -522,10 +556,13 @@ canonical form is tested here, not proved.
   writes parts of `certifySubPartIR` (`Cert/SubAction.lean`): the per-node checks and that
   condition, from which `certify_of_subParts` proves the test passes
   (`LGraph.machineClosed_of_subaction`, `LGraph.mcB_iff`) and `certify w F = true`.
-  Otherwise it writes `certifyPartIR` parts, whose part `0` runs the test. The six
-  multi-part files are of the first kind. The kernel runs the test itself in `TokenRing`
-  (one part, a weak helper), in `Phantom.lean`, and on `Gate`'s graph with its strongly fair
-  helpers (`KernelFairness.gate_closure_test`, 4 s).
+  Otherwise it writes `certifyPartIR` parts, whose part `0` runs the test. Six of the seven
+  multi-part files are of the first kind. The seventh, `Avoids`, is of the second:
+  `ci/vacuous/avoids10.spock` is `phantom.spock`'s `avoids` (a strongly fair action that is
+  no step of `next`) with a counter that makes 20 states, so three parts, and
+  `ci/kernel_certs.sh` fails if its file stops being in that form. The kernel also runs the
+  test itself in `TokenRing` (one part, a weak helper), in `Phantom.lean`, and on `Gate`'s
+  graph with its strongly fair helpers (`KernelFairness.gate_closure_test`, 4 s).
 - **Weak and strong fairness in the kernel: `Gate`.** `ci/fair/gate.spock` is a lock for two
   processes (12 states, 20 steps): `take(p)` is strongly fair, `finish(p)` and `unlock(p)`
   weakly fair. It refines `gate_spec::main`, whose `enter(p)` is strongly fair and whose
@@ -535,8 +572,13 @@ canonical form is tested here, not proved.
   It is written for this purpose and is not a corpus model.
 - **`ewd840` is not in the default build.** `KernelBig` is a Lake library outside
   `defaultTargets`; `lake build KernelBig` checks it (870 s wall, 5.1 GB peak, one process,
-  parts one at a time), and the `kernel-big` job of `certificates.yml` does so on
-  `workflow_dispatch` only. Measurements, including the failed attempts, are in
+  parts one at a time). `.github/workflows/kernel-big.yml` runs it on `jog-4vcpu` weekly,
+  on request, and on a push that changes a file the check reads: `KernelBig`, the modules
+  it imports (18 of `Cert`, and `SpockIR`, `Composed`, `TypedTLA`) and the Lake
+  configuration. `ci/kernel_big_paths.py`, run by `certificates.yml`, computes that import
+  closure and fails if the workflow's paths miss a file of it. A push that changes none of
+  them cannot change the check's outcome, short of the toolchain or the runner, which the
+  weekly run covers. Measurements, including the failed attempts, are in
   `formal/Cert/KernelBig/README.md`.
 
 ### Binary certificates (rev 2.11)

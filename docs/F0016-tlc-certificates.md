@@ -206,9 +206,15 @@ the World's enumeration order as `spockcert` does, and runs `certify`.
   states a different refinement), `AbsState` and the ALIAS (that the record lists every
   abstract variable; an omitted variable would merge abstract states, which the dump refuses
   only when two reachable abstract nodes then print alike), and the constants and overrides
-  (`Ballot <-[Voting] MCBallot`, `NoVal = NoVal`), which must agree between the three TLC
-  runs of an example. The review checked these by hand against upstream; none of it is
-  checked mechanically.
+  (`Ballot <-[Voting] MCBallot`, `NoVal = NoVal`) of the reference config. The review
+  checked these by hand against upstream; none of it is checked mechanically, with one
+  exception: that the three TLC runs of an example use the same constants.
+  `fairness.check_constants` refuses a concrete dump config whose `CONSTANT` assignments
+  and overrides are not exactly the reference config's, and an abstract dump config with
+  an entry the reference config does not have (it declares fewer constants, so its entries
+  must be a subset). Before, a dump config could replace an operator (`Flip <- Flip2`) and
+  the World of the narrower spec was named after the spec TLC checked. Not detected: an
+  override the abstract config leaves out.
 - `fairness.py`'s reading of SANY's tree: that level at most 1 marks an initial predicate,
   that `$WF`, `$SF`, `$BoundedForall`, `$ConjList`, `$SquareAct` and `$Tuple` are the
   operators it takes them for, and that the fixed template around the checked copies is
@@ -371,7 +377,7 @@ b161453, CommunityModules debd73d):
   The timings in the table are the earlier CI run's. The derived Worlds of the four examples
   with fairness (allocator, cache, weakened cache, EWD840) are isomorphic (`differential.py`)
   to the Worlds rev 4 dumped from the hand-written labels: the hand-written lists were right.
-- Fairness negatives (`tlc/fairness_negatives.py`, run by `tlc/run.sh`): 35 of 35 changed
+- Fairness negatives (`tlc/fairness_negatives.py`, run by `tlc/run.sh`): 40 of 40 changed
   inputs are refused, each for the stated reason, and the unchanged fixture
   (`tlc/negatives/base`, `Lo => Hi`: two bound variables, a LET over several lines, a
   written-out subscript; 4 weak and 1 strong helper, 2 weak spec instances) dumps with those
@@ -385,7 +391,10 @@ b161453, CommunityModules debd73d):
   quantifier, fairness through an INSTANCE); a copied name that is `LOCAL` in the spec and
   another operator in the wrapper; a `Refines` that is not `I!T` of the abstract wrapper or
   is a conjunction; a reference config without PROPERTY; a dump config with its own
-  SPECIFICATION; and the abstract action enabled outside `Next` (`FairSubL`).
+  SPECIFICATION; a dump config whose constants are not the reference config's (an operator
+  overridden in the concrete or in the abstract one; on the cache example a constant with
+  another value on either side and an override dropped); and the abstract action enabled
+  outside `Next` (`FairSubL`).
 - All nine pass with `--world` (a tenth positive example, `voting_consensus_b2`, Voting =>
   Consensus with ballots 0..2, 6,752 states, was added for the differential and passes too); TLC's own check of each refinement (with fairness) holds.
   "Dumped edges" counts TLC's labelled edges, self-loops included; certificate edges are the
