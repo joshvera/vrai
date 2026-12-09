@@ -187,18 +187,37 @@ def succs (a : Action) (s : Val) : List Val := (evA (Model.env s) a).1
 theorem mem_succs {a : Action} {s s' : Val} : memB s' (succs a s) = true ↔ Model.Act a s s' := by
   rw [memB_iff, succs, evA_eq]; rfl
 
+/-- Decided equality and membership of states. The checks of fairness below are written once
+for the two kinds of state a check runs on: Typed TLA values (`Val.cmp`), and the IR values of
+orbit representatives (`Pipeline.IR.RefineSym`). -/
+class StateEq (V : Type) where
+  eq : V → V → Bool
+  mem : V → List V → Bool
+  eq_iff : ∀ {x y : V}, eq x y = true ↔ x = y
+  mem_iff : ∀ {x : V} {l : List V}, mem x l = true ↔ x ∈ l
+
+instance : StateEq Val := ⟨eqB, memB, eqB_iff, memB_iff⟩
+
+section StateEq
+variable {V : Type} [StateEq V]
+
 /-- Some element of `l`, the successors of `s` by an action, changes the state. -/
-def enabledIn (l : List Val) (s : Val) : Bool := l.any (fun v => !eqB v s)
+def enabledIn (l : List V) (s : V) : Bool := l.any (fun v => !StateEq.eq v s)
+
+theorem enabledIn_true {l : List V} {s : V} : enabledIn l s = true ↔ ∃ v ∈ l, v ≠ s := by
+  simp only [enabledIn, List.any_eq_true, Bool.not_eq_true']
+  constructor
+  · rintro ⟨v, hv, hne⟩
+    exact ⟨v, hv, fun h => by rw [StateEq.eq_iff.2 h] at hne; cases hne⟩
+  · rintro ⟨v, hv, hne⟩
+    exact ⟨v, hv, Bool.eq_false_iff.2 fun h => hne (StateEq.eq_iff.1 h)⟩
+
+end StateEq
 
 theorem enabledIn_iff {a : Action} {s : Val} :
     enabledIn (succs a s) s = true ↔ Enabled (Model.Act a) s := by
-  simp only [enabledIn, List.any_eq_true, Bool.not_eq_true', succs, evA_eq, Enabled,
-    NonStutterStep, Model.Act]
-  constructor
-  · rintro ⟨v, hv, hne⟩
-    exact ⟨v, hv, fun h => by rw [eqB_iff.2 h] at hne; cases hne⟩
-  · rintro ⟨v, hv, hne⟩
-    exact ⟨v, hv, Bool.eq_false_iff.2 fun h => hne (eqB_iff.1 h)⟩
+  rw [enabledIn_true]
+  simp only [succs, evA_eq, Enabled, NonStutterStep, Model.Act]
 
 /-- The tag of a class is in its last position: the remainder by one more than the number of
 the model's fairness conditions, `0` for `dead` and `i + 1` for condition `i`. So two states of
@@ -247,8 +266,11 @@ structure Hints where
   /-- A bound on the ranks' lengths. -/
   depth : Nat
 
+section StateEq
+variable {V : Type} [StateEq V]
+
 /-- `LevelOK`, decided. `cs` are the successors of `s` by each fairness action of `M`. -/
-def levelB (fairM : List Fair) (cs : List (List Val)) (recS : Bool) (r : List Nat) (s : Val)
+def levelB (fairM : List Fair) (cs : List (List V)) (recS : Bool) (r : List Nat) (s : V)
     (d : Nat) : Bool :=
   match tagOf fairM.length (r.take (d + 1)) with
   | .dead => d + 1 == r.length && !recS
@@ -259,12 +281,65 @@ def levelB (fairM : List Fair) (cs : List (List Val)) (recS : Bool) (r : List Na
 
 /-- A step to `s'` (rank `r'`) of the action that the class of level `d` is tagged with
 leaves the class. -/
-def leaveB (nf : Nat) (cs : List (List Val)) (r r' : List Nat) (s' : Val) (d : Nat) : Bool :=
+def leaveB (nf : Nat) (cs : List (List V)) (r r' : List Nat) (s' : V) (d : Nat) : Bool :=
   match tagOf nf (r.take (d + 1)) with
   | .dead => true
   | .fair i => match cs[i]? with
-    | some l => !memB s' l || decide (r'.take (d + 1) ≠ r.take (d + 1))
+    | some l => !StateEq.mem s' l || decide (r'.take (d + 1) ≠ r.take (d + 1))
     | none => true
+
+/-- What `levelB` decides, by the tag of the class. -/
+theorem levelB_sound {fairM : List Fair} {cs : List (List V)} {recS : Bool} {r : List Nat}
+    {s : V} {d : Nat} (h : levelB fairM cs recS r s d = true) :
+    match tagOf fairM.length (r.take (d + 1)) with
+    | .dead => d + 1 = r.length ∧ recS = false
+    | .fair i => ∃ a l, fairM[i]? = some a ∧ cs[i]? = some l ∧
+        if d + 1 = r.length then enabledIn l s = true
+        else a.strong = true ∧ enabledIn l s = false := by
+  unfold levelB at h
+  split
+  · next ht =>
+    rw [ht] at h
+    simpa using h
+  · next i ht =>
+    rw [ht] at h
+    simp only at h
+    split at h
+    · next a l ha hl =>
+      refine ⟨a, l, ha, hl, ?_⟩
+      by_cases hd : d + 1 = r.length
+      · simpa [hd] using h
+      · simpa [hd] using h
+    · cases h
+
+/-- A step of the action that tags the class of level `d` leaves the class. -/
+theorem leaveB_sound {nf : Nat} {cs : List (List V)} {r r' : List Nat} {s' : V} {d i : Nat}
+    {l : List V} (h : leaveB nf cs r r' s' d = true) (ht : tagOf nf (r.take (d + 1)) = .fair i)
+    (hl : cs[i]? = some l) (hm : s' ∈ l) : r'.take (d + 1) ≠ r.take (d + 1) := by
+  unfold leaveB at h
+  rw [ht] at h
+  simp only [hl, StateEq.mem_iff.2 hm, Bool.not_true, Bool.false_or, decide_eq_true_eq] at h
+  exact h
+
+/-- The sub-action condition at `s`, decided: each fairness action of the model that is enabled
+(successors `cs`) has a state-changing step among the successors `nx` of `next`. -/
+def subB (nx : List V) (cs : List (List V)) (s : V) : Bool :=
+  cs.all fun l => !enabledIn l s || l.any fun v => !StateEq.eq v s && StateEq.mem v nx
+
+theorem subB_iff {nx : List V} {cs : List (List V)} {s : V} :
+    subB nx cs s = true ↔ ∀ l ∈ cs, (∃ v ∈ l, v ≠ s) → ∃ v ∈ l, v ≠ s ∧ v ∈ nx := by
+  simp only [subB, List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true', List.any_eq_true,
+    Bool.and_eq_true, StateEq.mem_iff]
+  refine forall₂_congr fun l _ => ⟨fun h he => ?_, fun h => ?_⟩
+  · rcases h with h | ⟨v, hv, hne, hn⟩
+    · rw [enabledIn_true.2 he] at h; cases h
+    · exact ⟨v, hv, fun e => (by rw [StateEq.eq_iff.2 e] at hne; cases hne), hn⟩
+  · by_cases he : enabledIn l s = true
+    · obtain ⟨v, hv, hne, hn⟩ := h (enabledIn_true.1 he)
+      exact Or.inr ⟨v, hv, Bool.eq_false_iff.2 fun e => hne (StateEq.eq_iff.1 e), hn⟩
+    · exact Or.inl (by simpa using he)
+
+end StateEq
 
 /-- The `ExitRep` obligations of `A`'s condition `j` (`b`, with successors `bl` at the image
 `u` of `s`) at `s`, whose state-changing successors are `ms`. -/
@@ -281,23 +356,14 @@ def obAt (M : Model) (h : Hints) (cs : List (List Val)) (s u : Val) (ms : List V
          (let r' := h.rk j s'
           noUpB r' r && (List.range r.length).all (leaveB M.fairness.length cs r r' s')))
 
-/-- The sub-action condition at `s`, decided: each fairness action of the model that is enabled
-(successors `cs`) has a state-changing step among the successors `nx` of `next`. -/
-def subB (nx : List Val) (cs : List (List Val)) (s : Val) : Bool :=
-  cs.all fun l => !enabledIn l s || l.any fun v => !eqB v s && memB v nx
-
 theorem subB_sound {M : Model} {s : Val}
     (h : subB (succs M.next s) (M.fairness.map fun a => succs a.act s) s = true) :
     ∀ a ∈ M.Fairness, Enabled a.act s → ∃ s', NonStutterStep a.act s s' ∧ M.Next s s' := by
   intro a ha he
   obtain ⟨b, hb, rfl⟩ := List.mem_map.1 ha
-  simp only [subB, List.all_eq_true, List.mem_map, forall_exists_index, and_imp,
-    forall_apply_eq_imp_iff₂, Bool.or_eq_true, Bool.not_eq_true', List.any_eq_true,
-    Bool.and_eq_true] at h
-  rcases h b hb with h | ⟨v, hv, hne, hn⟩
-  · rw [enabledIn_iff.2 he] at h; cases h
-  · exact ⟨v, ⟨mem_succs.1 (memB_iff.2 hv), fun e => by rw [eqB_iff.2 e] at hne; cases hne⟩,
-      mem_succs.1 hn⟩
+  obtain ⟨v, hv, hne, hn⟩ := subB_iff.1 h _ (List.mem_map_of_mem hb)
+    (enabledIn_true.1 (enabledIn_iff.2 he))
+  exact ⟨v, ⟨mem_succs.1 (memB_iff.2 hv), hne⟩, mem_succs.1 (memB_iff.2 hn)⟩
 
 /-- What `checkRefine` checks at one state. -/
 def refineAt (M A : Model) (f : Expr) (h : Hints) (s : Val) : Bool :=
@@ -466,8 +532,6 @@ theorem checkRefine_sound (hc : checkRefine M A f t h = true) : ClosedRefines M 
         obtain ⟨hnu, hlv⟩ := h4 s' hn hne hu' hedge
         refine ⟨s', rfl, hClosed s s' hx hn, noUpB_sound hnu, fun d i a hd htag ha hact => ?_⟩
         have hl := hlv d hd
-        unfold leaveB at hl
-        rw [htag] at hl
         simp only [Model.Fairness, List.getElem?_map] at ha
         cases hfa : M.fairness[i]? with
         | none => rw [hfa] at ha; cases ha
@@ -475,13 +539,8 @@ theorem checkRefine_sound (hc : checkRefine M A f t h = true) : ClosedRefines M 
           rw [hfa] at ha
           simp only [Option.map_some, Option.some.injEq] at ha
           subst ha
-          simp only at hl
-          rw [List.getElem?_map, hfa] at hl
-          simp only [Option.map_some, Bool.or_eq_true, Bool.not_eq_true',
-            decide_eq_true_eq] at hl
-          rcases hl with hl | hl
-          · rw [mem_succs.2 hact] at hl; cases hl
-          · exact hl
+          exact leaveB_sound hl htag (by rw [List.getElem?_map, hfa]; rfl)
+            (memB_iff.1 (mem_succs.2 hact))
   have hreach : ∀ k, σ k ∈ t.toList := fun k =>
     checkTree_reach hT _ (reachable_of_behavior hσ.1 hσ.2.1 k)
   exact ⟨fun k => mapAt f (σ k), fun k => by
