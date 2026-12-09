@@ -36,13 +36,15 @@ states for equality.
 
 * `LiveSym` (`Cert/Sym.lean`) quantifies over all states and asks for group actions. Here the
   hypotheses are relative to well-formed states and to states on which `successorsS` answers.
-  A relativized `LiveSym`, and its instance from this file, are not written;
+  The relativized form is `LiveSymOn` (`Cert/Sym.lean`) and its instance from this file
+  `QFile.symS` (`Cert/SpockSymFair.lean`): fair refinement from the representatives.
   `Ctx.Reps.reach` (`SpockIR.Group`) is the safety half: reachable states are renamings of
   representatives.
 * A type domain whose values hold atoms of a permuted type (a variant with a process field)
   is refused: its order depends on the names, and that it is a permutation is not proved.
-* `Cert/SpockSym.lean` renames with its own `partial def Val.rename` over generator lists; it
-  is not connected to `Val.rename` here.
+* `Cert/SpockSym.lean` (the checked mode) renames with its own `partial def Val.rename` over
+  generator lists; it is not connected to `Val.rename` here. The fast mode
+  (`Cert/SpockSymFair.lean`) renames with `Val.rename` here.
 * Well-typed programs pass the dynamic checks: not proved (the checks stand in for a typing
   theorem of the IR).
 -/

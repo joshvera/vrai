@@ -1,6 +1,7 @@
 /-
 Quotient certificates for Spock models with a symmetry (F0015 §4): the checked mode of
-`Cert/Sym.lean` instantiated on the Spock `World` of `Cert/Spock.lean`.
+`Cert/Sym.lean` instantiated on the Spock `World` of `Cert/Spock.lean`. The fast mode, a
+check of the representatives alone, is `certifyQS` (`Cert/SpockSymFair.lean`).
 
 A `QFile` is a `File` over orbit representatives plus the group, listed as renamings of atoms,
 and per initial state and per edge the index of a renaming. `certifyQ` runs the full check of
@@ -82,11 +83,12 @@ def grpOf : Grp where
   elems := List.finRange _
   mem := List.mem_finRange
 
-/-- Rename an instance: rename its binders and look up the instance of the same condition
-    with those binders. Unfound: the instance itself (only completeness depends on this). -/
-def renInst (insts : Array Inst) (r : Renaming) (i : Fin insts.size) : Fin insts.size :=
+/-- Rename an instance by a renaming `ρ` of values: rename its binders and look up the
+    instance of the same condition with those binders. Unfound: the instance itself (only
+    completeness depends on this). -/
+def renInst (insts : Array Inst) (ρ : Val → Val) (i : Fin insts.size) : Fin insts.size :=
   let x := insts[i]
-  let bs := x.binders.map (Val.rename r)
+  let bs := x.binders.map ρ
   match (List.finRange insts.size).find? (fun j =>
       insts[j].fairness == x.fairness && decide (insts[j].binders = bs)) with
   | some j => j
@@ -95,10 +97,10 @@ def renInst (insts : Array Inst) (r : Renaming) (i : Fin insts.size) : Fin insts
 def renOf (w : World) : Ren w.oracle F.grpOf where
   S := fun g => Val.rename (F.ren g)
   A := fun g => Val.rename (F.ren g)
-  I := fun g => renInst w.spec (F.ren g)
-  K := fun g => renInst w.helpers (F.ren g)
+  I := fun g => renInst w.spec (Val.rename (F.ren g))
+  K := fun g => renInst w.helpers (Val.rename (F.ren g))
 
-def qcert (w : World) : QCert Val Val w.I w.K F.grpOf.G :=
+def qcert (w : World) : QCert Val Val w.I w.K F.GE :=
   { F.toFile.lcert w with
     ig := fun k => F.toG (F.ig.getD k 0)
     pi := fun n j => F.toG ((F.pi.getD n #[]).getD j 0) }
@@ -111,14 +113,20 @@ def unfolded (w : World) : Array Val :=
 
 end QFile
 
+/-- Refuse constraints and views, not a symmetry alone. -/
+def World.symOnly (w : World) (m : Model) : World :=
+  { w with refused := !m.constraints.isEmpty || !m.stepConstraints.isEmpty || m.view.isSome }
+
 /-- A World for a model whose only reduction is a symmetry: like `World.ofProgram`, but a
     symmetry alone is not refused (constraints and views still are). -/
 def World.ofProgramQ (pj : Lean.Json) (k : Nat) : Except String World := do
   let w ← World.ofProgram pj k
   let prog ← decodeProgram pj
-  let m := prog.model
-  return { w with refused := !m.constraints.isEmpty || !m.stepConstraints.isEmpty ||
-    m.view.isSome }
+  return w.symOnly prog.model
+
+/-- As `World.ofProgramQ`, from the program as a term (for the kernel). -/
+def World.ofIRQ (prog : Program) (k : Nat) : Except String World :=
+  (World.ofIR prog k).map (·.symOnly prog.model)
 
 /-- The check of a symmetric certificate: not refused, evaluation total at every unfolded
     node, and the full check of the unfolding. -/
