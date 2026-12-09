@@ -8,7 +8,7 @@ invariant holds on every reachable state, and (if `deadlock`) every reachable st
 Trusted: Lean's kernel and Typed TLA's semantics. Then, for a verdict about a hand translation
 (`TokenRing.lean`, `Paxos.lean`, `LostUpdate.lean`), that translation; and for a verdict about a
 `.spock` file (`Surface/`, below), spock's parser, the exporter `tools/spock/ast_dump.rs`, the
-decoder, and `elabModel` as the definition of the file's meaning. A declared symmetry is checked, not trusted.
+decoder, and `elabModel` (for a model with effects, `elabFx`) as the definition of the file's meaning. A declared symmetry is checked, not trusted.
 
 
 - `Rep.lean`: `rep_sound`, the one safety theorem, over a representation relation. Its instances
@@ -28,6 +28,10 @@ decoder, and `elabModel` as the definition of the file's meaning. A declared sym
 - `Fair.lean`, `Closure.lean`, `Refine.lean`, `Scc.lean`, `RefineVerify.lean`: refinement under
   per-action weak and strong fairness, and machine closure of the model's fairness, each proved
   once. See "Refinement under fairness" below.
+- `FreeVars.lean`, `Fx.lean`, `FxLink.lean`, `FxModel.lean`, `FxCommit.lean`, `FxVerify.lean`:
+  models with effects. The workload keeps its operations, the handler is apart, and a verdict
+  about the handler-substituted model is linked to `formal/Composed`'s handler substitution.
+  See "Models with effects" below.
 - `Search.lean`: untrusted search, used by `verifyN` and `scripts/counts.lean`.
 - `Tree.lean`: the state tree and breadth-first search, generic in the element type and its order;
   used at `Val` (`verifyK`) and at `SpockIR.Val` (`verifyIR`).
@@ -203,7 +207,7 @@ the kernel (or the compiler) computes the model.
 | `Elab.lean` | `elabModel`, `elabFull` (the model, its `eventually(always(p))` properties, and the settings it ignored), `elabPred`, `elabRefine` |
 | `SeqLayout.lean` | the layout of a sequence and its operations |
 | `Verify.lean` | `OfElab`, `ElabSafe`, `ElabStab`, `OfElabRefine`, `ElabRefines`; `checkElab_sound`, `elabSafeK`, `elabSafeN`, `elabUnsafeK`, `elabStabN`, `elabRefinesK`, `elabRefinesN` |
-| `Gen/*.lean` | the trees of `token_ring.spock`, `paxos.spock`, `lost_update.spock` and the 37 other files of the refinement theorems as Lean terms, written by `pipeline lean`; CI fails if they are not what the exporter gives |
+| `Gen/*.lean` | the trees of `token_ring.spock`, `paxos.spock`, `lost_update.spock` the 37 other files of the refinement theorems and the 2 of `ci/effects` as Lean terms, written by `pipeline lean`; CI fails if they are not what the exporter gives |
 | `Diff.lean` | the pointwise diff of `elabModel` against spock's IR |
 | `RefineDiff.lean` | the same for `elabRefine`: mapping, abstract model and both sides' fairness |
 | `Cli.lean`, `Main.lean` | the `pipeline` executable: `census`, `diff`, `count`, `lean`, `refine`, `refdiff` |
@@ -314,6 +318,108 @@ in-tree `spock/`, whose syntax tree is newer); verdicts through the IR (`verifyI
 symmetry for elaborated models; a type check in `elabModel`; refinement on orbit
 representatives.
 
+## Models with effects (`Fx*.lean`, `Surface/Elab.lean` `elabFx`)
+
+Implemented (plan M11), for a state with one field of a bound interface.
+
+`elabModel` inlines a bound interface's handler, so its verdict is about that handler alone.
+`elabFx file model : Except String FxModel` gives the effect form:
+
+| Part | Content |
+|---|---|
+| `FAct` (`Fx.lean`) | a Typed TLA action with `op n arg x k`: perform operation `n` on `arg`, bind the result to `x`, go on with `k` |
+| `FxModel.init`, `next`, `fairness` | the workload, as `FAct`s over its own state; the interface's field holds a placeholder (`pre`) |
+| `FxModel.ops` | the model's handler: per operation `"Iface.op"` a Typed TLA action over the handler's state (`#h`) and the argument (`#a`), returning the pair of next state and result |
+| `FxModel.invs`, `hinvs` | invariants of the workload's state; the declared types of the handler's state |
+
+Two readings, and the theorem that they agree:
+
+- `FxModel.subst : Model` substitutes the handler (`FAct.inline`). Its state is the pair of the
+  workload's state and the handler's. The existing checkers run on it.
+- `FAct.den` reads the workload as a `Composed.Prog FxOp Val Unit Unit`, operations
+  uninterpreted. `FxModel.emodel` is the `Composed.EModel`; `F.Behavior h t₀` are its
+  behaviours bound to a handler `h` over any state type, by `EModel.step`. `hdOf F.ops` is the
+  model's handler as a `Composed.Handler`.
+- `inline_sim` (`FxLink.lean`): if `F.wfB` (decided: each handler action reads only `#h` and
+  `#a`, and the workload's expressions and binders avoid the names the substitution adds),
+  the evaluation of the substituted action and the runs of the workload under
+  `Prog.handle (hdOf F.ops)` have the same successors and the same errors.
+  `FxModel.behavior_iff`: the behaviours of `F.subst` are exactly `F.Behavior (hdOf F.ops) pre`.
+
+Verdicts (`FxVerify.lean`, `Surface/Verify.lean`):
+
+```lean
+structure FxSafe (F : FxModel) : Prop where
+  wf : F.wfB = true
+  safe : Safe F.subst
+  committed : F.Committed
+
+structure FxRefines (F : FxModel) (A : Model) (f : Expr) : Prop where
+  wf : F.wfB = true
+  refines : ClosedRefines F.subst A (fxMap f)
+  committed : F.Committed
+
+abbrev ElabSafeFx (file : File) (name : String) : Prop := ∃ F, elabFx file name = .ok F ∧ FxSafe F
+def ElabRefinesFx file deps name k : Prop :=
+  ∃ r, elabRefineFx file deps name k = .ok r ∧ FxRefines r.model r.spec r.map
+```
+
+The link (`FxModel.lean`, `FxVerify.lean`). `F.Conforms R h t₀ := Prog.HSim R h (hdOf F.ops) ∧
+R t₀ pre`: the model's handler simulates `h` on good outcomes through `R`.
+
+```lean
+theorem FxSafe.transfers (hF : FxSafe F) (hc : F.Conforms R h t₀) (hb : F.Behavior h t₀ b) :
+    ∀ k, ∀ φ ∈ F.invs, eval (Model.env (b k).1) φ = .ok (.bool true)
+
+theorem FxRefines.transfers (hF : FxRefines F A f) (hc : F.Conforms R h t₀)
+    (hb : F.Behavior h t₀ b) (n : Nat) :
+    ∃ α, A.FairBehavior α ∧ ∀ k, k ≤ n → eval (Model.env (b k).1) f = .ok (α k)
+```
+
+Both use `Composed.EModel.step_sim` (`formal/Composed/Composed/EffectSubst.lean`) and
+`behavior_iff`. `FxModel.errFree_subst` adds freedom from errors under `Prog.ESimW`.
+`FxSafe.nonvacuous`: the model's handler conforms to itself and has a behaviour.
+`notConformsB_sound`: if `FxSafe F` and the workload of `F` over the handler `H` has a replayed
+trace to a state where an invariant of `F` is false, then `¬ F.Conforms R (hdOf H) pre` for
+every `R`.
+
+The commit rule (`FxCommit.lean`). `Strands h A ρ w`: a run of `A` under `h` from `w` performs
+an operation and then has no run that finishes. `F.Committed`: `next` does not strand under the
+model's handler at any reachable state of `F.subst`. `FAct.strands` decides it per state
+(`strands_iff`); `strandedB_sound` refutes it on a replayed trace. spock's rule is syntactic
+(`require` after an operation); this one is per handler and per reachable state.
+
+Not proved, and not claimed:
+
+- The link is to `formal/Composed`. It does not go through `formal/Discipline`, whose theorems
+  are about `EModel.ofIR` of a well-typed, syntactically committed IR; `elabFx`'s output is
+  tested against spock's IR (the diff below), not shown to be that translation.
+- Liveness under another handler. `FxRefines.transfers` is the safety part.
+  `FxModel.refines_subst_fair` gives the whole refinement from a fair behaviour of `F.subst`
+  with the same workload states; `Composed`'s `fair_subst` (with `Reflects`) is not connected.
+- Deadlock freedom and `Committed` under another handler.
+- Errors under `HSim` alone: a handler that always fails conforms.
+- Invariants or mappings that read the handler's state: `elabFx` rejects them.
+- A field of handlers per key (`Map<K, I>`), or two interface fields: `elabFx` rejects them.
+- Conformance of one corpus handler to another.
+
+CI (`ci/elabdiff.py effects`, `ci/effects_expected.txt`): for every model of
+`spock/examples/effects` and `ci/effects`, `pipeline fxcheck` gives the expected verdict,
+`pipeline fxrefine` the expected outcome, and `pipeline fxdiff` / `fxrefdiff` compare the
+effect form with its handler substituted against spock's IR of the same model (initial states,
+successor sets at reachable and sampled typed states, invariants, the refinement's mapping,
+spec and fairness). The diff's reading of an effect-form state is the pair re-assembled into
+the state's record.
+
+| Model | `fxcheck` | Diff |
+|---|---|---|
+| `token_ring.spock` `bag`, `fifo`, `lossy` | safe, 6 states | 621 comparisons each, 0 mismatched |
+| `token_ring.spock` `live` | safe, 6 states; refinement 0 refines | 621; refinement 27 |
+| `keyed_log.spock` `mem`, `tail` | rejected: one handler per key | (`elabModel` accepts both) |
+| `ci/effects/ring_mutants.spock` `dup` | unsafe, 15 states | 648 |
+| `ring_mutants.spock` `dup_refines`, `sink` | safe; refinement not shown | 648, 609; refinement 48, 11 |
+| `ci/effects/ring_strict.spock` `strict_bag`, `strict_lossy` | safe; stranded at 3 of 6 states | no IR: spock refuses the file |
+
 ## Theorems
 
 | Theorem | Model | States | Checked by | Time |
@@ -341,6 +447,8 @@ representatives.
 | `flip_refines`, `flip_refines_strong` : `Safe M ∧ Refines M A f`; 4 negative examples (`fire` weakly fair, `toggle`'s fairness dropped, wrong mapping, and the safety half of the first passing) | a 4-state model that needs `SF`, against `WF(finish)` and `SF(finish)` | 4 | kernel | 3 s for `Proofs/Refine` |
 | `ElabRefine.incrementLockedAbstract`, `ElabRefine.incrementLockedRacy`, `ElabRefine.petersonLock`, `ElabRefine.paxosOneAcceptorVoting` : `ElabRefines file deps model k`; 3 negative examples (mappings exchanged, spec with `WF(next)`, undeclared entry) | `increment_locked.spock` `two_threads` (both entries), `peterson.spock` `two_procs`, `paxos.spock` `one_acceptor` | 9, 9, 42, 25 | kernel | 42 s for `Proofs/ElabRefine` |
 | `ElabRefine.incrementSeqAbstract`, `ElabRefine.incrementSeqRacy`, `ElabRefine.lockHsLock`, `ElabRefine.lockHsPeterson`, `ElabRefine.effectsTokenRingLive` (`WF` to `WF`), `ElabRefine.gateFair` (weak and strong on both sides) | `increment_seq.spock` `seq_threads` (both entries), `lock_hs.spock` `two_procs` (both), `examples/effects/token_ring.spock` `live`, `ci/fair/gate.spock` `fair` | 9, 9, 28, 28, 6, 12 | kernel | |
+| `ElabFx.tokenRingBag`, `ElabFx.tokenRingFifo`, `ElabFx.tokenRingLossy`, `ElabFx.tokenRingLiveSafe` : `ElabSafeFx file model`; `ElabFx.tokenRingLive` : `ElabRefinesFx file deps "live" 0`; `ElabFx.tokenRingBag_transfers` (the link on `bag`) | `examples/effects/token_ring.spock` in the effect form, each with its own handler | 6 each | kernel | 19 s for `Proofs/ElabFx` |
+| `ElabFx.dupUnsafe` : `OfElabFx file "dup" (¬ Safe ·.subst)`, `ElabFx.dupNotConforming` (`Dup` conforms to `Bag` under no relation); `dup_refines` not verified; `sink` safe, refining without the spec's fairness, not verified with it; `ElabFx.strictBag` : `ElabSafeFx`, `ElabFx.strictLossyStrands` : `OfElabFx file "strict_lossy" (fun F => Safe F.subst ∧ ¬ F.Committed)` | negative tests for effects: `ci/effects/ring_mutants.spock`, `ci/effects/ring_strict.spock` | 15, 15, 2, 6, 6 | kernel | |
 | `ElabRefine.phantomToggles`; `ElabRefine.phantomStuck_vacuous` (`Refines` holds: no fair behaviour), `ElabRefine.phantomStuck_rejected`; `gate` `starved` and `held`, `phantom` `avoids` not shown | `ci/vacuous/phantom.spock`, `ci/fair/gate.spock` | 2, 1, 12, 12, 2 | kernel | |
 | `ElabRefine.ewd840Sync` (`WF` to `WF`), `ElabRefine.pcrProductStages` (4 `WF` to 4 `WF`), `ElabRefine.pcrStagesClean` | `ewd840.spock` `ring_of_3`, `pcr_product.spock` `five`, `pcr_stages.spock` `five` | 302, 305, 83 | `native_decide` | 43 s for `Proofs/ElabRefineNative` |
 | `ElabRefine.writeThroughCacheInternal`, `ElabRefine.writeThroughCacheLive` and `ElabRefine.writeThroughCacheLiveEach` (3 `WF` and 2 `SF` of the model; the corpus' strong-fairness refinement), `ElabRefine.schedulingAllocatorSimple`, `ElabRefine.allocatorImplementationScheduling` (43 conditions), `ElabRefine.tlcmcReachability`, `ElabRefine.voteProofConsensus`, `ElabRefine.parReachReachable` | `write_through_cache.spock` `two_procs` and `live` (both entries), `scheduling_allocator.spock` `refinement`, `allocator_implementation.spock` `three_clients`, `tlcmc.spock` `graph_7`, `vote_proof.spock` `three_acceptors`, `par_reach.spock` `mc` | 5,196 (three times), 1,690, 17,701, 2,590, 6,962, 393 | `native_decide` | |

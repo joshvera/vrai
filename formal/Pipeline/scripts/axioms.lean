@@ -61,7 +61,30 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   -- M6a: sequences, a used file's methods, an effect's handler
   ``Pipeline.Proofs.ElabRefine.incrementSeqAbstract, ``Pipeline.Proofs.ElabRefine.incrementSeqRacy,
   ``Pipeline.Proofs.ElabRefine.lockHsLock, ``Pipeline.Proofs.ElabRefine.lockHsPeterson,
-  ``Pipeline.Proofs.ElabRefine.effectsTokenRingLive]
+  ``Pipeline.Proofs.ElabRefine.effectsTokenRingLive,
+  -- M11: effects. The link to formal/Composed's handler semantics, the commit rule, the
+  -- verdicts about models with effects and what they give for a conforming handler
+  ``Pipeline.eval_congr, ``Pipeline.evalAction_congr, ``Pipeline.inline_sim,
+  ``Pipeline.FxModel.behavior_iff, ``Pipeline.FxModel.subst_behavior_split,
+  ``Pipeline.FxModel.behavior_subst, ``Pipeline.FxModel.conforms_self,
+  ``Pipeline.FxModel.subst_behavior, ``Pipeline.FxModel.safe_subst,
+  ``Pipeline.FxModel.errFree_subst, ``Pipeline.FxModel.refines_subst,
+  ``Pipeline.FxModel.refines_subst_fair, ``Pipeline.strands_iff,
+  ``Pipeline.FxModel.strandsAt_iff, ``Pipeline.FxModel.committed_of_check,
+  ``Pipeline.fxOn_sound, ``Pipeline.verifyFxK_sound, ``Pipeline.verifyFxN_sound,
+  ``Pipeline.verifyFxRefineK_sound, ``Pipeline.verifyFxRefineN_sound,
+  ``Pipeline.FxSafe.transfers, ``Pipeline.FxSafe.nonvacuous, ``Pipeline.FxRefines.transfers,
+  ``Pipeline.isTrace_behavior, ``Pipeline.strandedB_sound, ``Pipeline.notConformsB_sound,
+  ``Pipeline.Surface.checkElabFx_sound, ``Pipeline.Surface.elabSafeFxK,
+  ``Pipeline.Surface.elabSafeFxN, ``Pipeline.Surface.ElabSafeFx.transfers,
+  ``Pipeline.Surface.checkElabRefineFx_sound, ``Pipeline.Surface.elabRefinesFxK,
+  ``Pipeline.Surface.elabRefinesFxN, ``Pipeline.Surface.ElabRefinesFx.transfers,
+  ``Pipeline.Proofs.ElabFx.tokenRingBag, ``Pipeline.Proofs.ElabFx.tokenRingFifo,
+  ``Pipeline.Proofs.ElabFx.tokenRingLossy, ``Pipeline.Proofs.ElabFx.tokenRingLive,
+  ``Pipeline.Proofs.ElabFx.tokenRingLiveSafe, ``Pipeline.Proofs.ElabFx.tokenRingBag_transfers,
+  ``Pipeline.Proofs.ElabFx.mutantsBag, ``Pipeline.Proofs.ElabFx.dupUnsafe,
+  ``Pipeline.Proofs.ElabFx.dupNotFxSafe, ``Pipeline.Proofs.ElabFx.dupNotConforming,
+  ``Pipeline.Proofs.ElabFx.strictBag, ``Pipeline.Proofs.ElabFx.strictLossyStrands]
 
 def native : List Lean.Name := [``Pipeline.Proofs.tokenRing55, ``Pipeline.Proofs.tokenRing66,
   ``Pipeline.Proofs.paxosThree, ``Pipeline.Proofs.paxosThreeBallots,

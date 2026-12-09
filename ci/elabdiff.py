@@ -8,6 +8,8 @@ usage: elabdiff.py gen     PIPELINE AST_DIR GEN_DIR [--check]
                            [--timeout S] [--only SUBSTR] [--allow FILE] [--spock DIR]
        elabdiff.py mutants PIPELINE AST_DUMP IR_DUMP SPECS_DIR IR_DIR WORK [--samples K]
        elabdiff.py refines PIPELINE AST_DIR IR_DIR SPOCK_DIR EXPECTED [--max-states N]
+       elabdiff.py effects PIPELINE AST_DIR IR_DIR SPOCK_DIR EXPECTED [--max-states N]
+                           [--samples K]
 
 AST_DIR and IR_DIR are what tools/spock/ast_dump.rs and ir_dump.rs wrote for the same spock
 tree. PIPELINE is formal/Pipeline's executable.
@@ -21,6 +23,14 @@ refines  every corpus refinement of EXPECTED (`spec model k | outcome`): `pipeli
          must print the listed outcome (`refines`, or the reason `elabRefine` rejects the
          model), and where it refines, `pipeline refdiff` (the mapping, the spec's steps and
          both sides' fairness against spock's IR) must find no mismatch.
+effects  M11, the effect form (`elabFx`: operations kept, the handler apart) of every model
+         of the files EXPECTED names (`spec model | verdict [| K refines] [| no ir]`):
+         `pipeline fxcheck` must give the verdict (`safe`; `unsafe`, the handler-substituted
+         model is not; `stranded`, a reachable state breaks the commit rule; or the reason
+         `elabFx` rejects the model), `pipeline fxrefine` the outcome of refinement K, and
+         `pipeline fxdiff` / `fxrefdiff` (the effect form with its handler substituted, against
+         spock's IR) must find no mismatch. `no ir`: spock refuses the file. Fails on a model
+         of these files, or a file of examples/effects, that EXPECTED does not list.
 mutants  one-token mutants of the functions and actions of MUTATED specs: the mutant's tree
          against the original's IR. Reports those the diff kills, and of those, how many
          leave the state and transition counts unchanged (count matching misses them).
@@ -47,7 +57,10 @@ GEN = [("specs/token_ring.spock", "tokenRing", "TokenRing"),
     ("examples/effects/token_ring.spock", "effectsTokenRing", "EffectsTokenRing"),
     ("examples/effects/ring_spec.spock", "ringSpec", "RingSpec"),
     ("../ci/vacuous/phantom.spock", "phantom", "Phantom"),
-    ("../ci/vacuous/tick_spec.spock", "tickSpec", "TickSpec")]
+    ("../ci/vacuous/tick_spec.spock", "tickSpec", "TickSpec"),
+    # M11: handlers that break the ring, and a guard on an operation's result (ci/effects).
+    ("../ci/effects/ring_mutants.spock", "ringMutants", "RingMutants"),
+    ("../ci/effects/ring_strict.spock", "ringStrict", "RingStrict")]
 
 # spec -> the models a mutant is diffed on, cheapest first; a model's reachable states are
 # only explored when its exploration is cheap (token ring's 46,656 initial states are not).
@@ -195,6 +208,87 @@ def refines(a):
             bad += 1
             note += f"; EXPECTED {want}"
         print(f"{spec} {model} #{k}: {got}{note} [{time.time() - t0:.1f} s]", flush=True)
+    sys.exit(1 if bad else 0)
+
+def fx_verdict(line):
+    """`pipeline fxcheck`'s line as a verdict of EXPECTED."""
+    if line.startswith("rejected: "):
+        return line
+    if line.startswith("safe: "):
+        return "safe"
+    if "substituted model not safe" in line:
+        return "unsafe"
+    m = re.search(r"(\d+) states break the commit rule", line)
+    return "stranded" if m and int(m.group(1)) else line
+
+def last_json(r):
+    try:
+        return json.loads(r.stdout.splitlines()[-1])
+    except (IndexError, ValueError):
+        return {"rejected": r.stderr[-300:] or "no output"}
+
+def effects(a):
+    want = collections.OrderedDict()
+    for line in open(a.expected):
+        line = line.strip()
+        if line and not line.startswith("#"):
+            sm, verdict, *rest = (x.strip() for x in line.split("|"))
+            want[tuple(sm.split())] = (verdict, rest)
+    specs = sorted({spec for spec, _ in want})
+    bad, seen = 0, set()
+    def fail(msg):
+        nonlocal bad
+        bad += 1
+        return f"; FAILED: {msg}"
+    for d, _, fs in os.walk(os.path.join(a.spock, "examples", "effects")):
+        for f in fs:
+            spec = os.path.relpath(os.path.join(d, f), a.spock)
+            if f.endswith(".spock") and spec not in specs and re.search(r"^model ", open(os.path.join(d, f)).read(), re.M):
+                print(f"{spec}{fail('not in ' + a.expected)}")
+    for spec in specs:
+        ast = os.path.join(a.ast, stem(spec) + ".json")
+        deps = deps_args(a.spock, spec, a.ast)
+        r = run([a.pipeline, "fxcensus", ast] + deps)
+        if r.returncode != 0:
+            sys.exit(f"{spec}: {r.stderr}")
+        for l in (json.loads(x) for x in r.stdout.splitlines()):
+            model, note = l["model"], ""
+            seen.add((spec, model))
+            if (spec, model) not in want:
+                print(f"{spec} {model}{fail('not in ' + a.expected)}")
+                continue
+            verdict, rest = want[(spec, model)]
+            got = run([a.pipeline, "fxcheck", ast, model] + deps).stdout.strip()
+            if fx_verdict(got) != verdict:
+                note += fail(f"expected {verdict}")
+            if l["ok"]:
+                ir = os.path.join(a.ir, f"{stem(spec)}__{model}.json")
+                if "no ir" in rest:
+                    note += fail("there is an IR") if os.path.exists(ir) else "; no IR to diff against"
+                else:
+                    d = last_json(run([a.pipeline, "fxdiff", ast, model, ir, str(a.max_states),
+                                       str(a.samples), "1"] + deps))
+                    if d.get("rejected") or d.get("mismatched"):
+                        note += fail(f"diff against spock's IR: {d.get('rejected') or d['mismatches'][:3]}")
+                    else:
+                        note += (f"; diff agrees ({d['agree']} comparisons at {d['states']} states and "
+                                 f"{d['sampled']} samples, {d['inconclusive']} inconclusive)")
+                for k, outcome in (x.split(None, 1) for x in rest if x != "no ir"):
+                    rgot = run([a.pipeline, "fxrefine", ast, model, k] + deps).stdout.strip()
+                    note += f"; refinement {k}: {rgot}"
+                    if rgot.split(":", 1)[0] != outcome:
+                        note += fail(f"expected {outcome}")
+                    if "no ir" not in rest:
+                        d = last_json(run([a.pipeline, "fxrefdiff", ast, model, k, ir, str(a.max_states)] + deps))
+                        if d.get("rejected") or d.get("mismatched"):
+                            note += fail(f"refinement diff: {d.get('rejected') or d['mismatches'][:3]}")
+                        else:
+                            note += f", its diff agrees ({d['agree']} comparisons)"
+            print(f"{spec} {model}: {got}{note}", flush=True)
+    for sm in want:
+        if sm not in seen:
+            print(f"{' '.join(sm)}{fail('no such model')}")
+    print(f"{len(seen)} models of {len(specs)} files in the effect form; {bad} failures")
     sys.exit(1 if bad else 0)
 
 def diff_one(pipeline, ast, model, ir, max_states, samples, timeout, deps, seed=1):
@@ -385,6 +479,10 @@ def main():
     r = sub.add_parser("refines"); r.add_argument("pipeline"); r.add_argument("ast"); r.add_argument("ir")
     r.add_argument("spock"); r.add_argument("expected")
     r.add_argument("--max-states", type=int, default=300); r.set_defaults(f=refines)
+    e = sub.add_parser("effects"); e.add_argument("pipeline"); e.add_argument("ast"); e.add_argument("ir")
+    e.add_argument("spock"); e.add_argument("expected")
+    e.add_argument("--max-states", type=int, default=300); e.add_argument("--samples", type=int, default=200)
+    e.set_defaults(f=effects)
     a = p.parse_args()
     a.f(a)
 

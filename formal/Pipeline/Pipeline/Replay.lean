@@ -171,22 +171,26 @@ def level (M : Model) : List (List Val) → VTree → List (List Val) → VTree 
     | s :: _ => match addAll tr (evA (Model.env s) M.next).1 t nxt with
       | (t', nxt') => level M rest t' nxt'
 
-def bfs (M : Model) : Nat → List (List Val) → VTree → Option (List Val)
+def bfs (M : Model) (bad : Val → Bool) : Nat → List (List Val) → VTree → Option (List Val)
   | 0, _, _ => none
   | _, [], _ => none
   | fuel + 1, fr, t => match fr.find? (fun tr => match tr with
-      | s :: _ => badAt M s
+      | s :: _ => bad s
       | [] => false) with
     | some tr => some tr
     | none => match level M fr t [] with
-      | (t', nxt) => bfs M fuel nxt t'.rebal
+      | (t', nxt) => bfs M bad fuel nxt t'.rebal
 
 end FindBad
 
-/-- A shortest trace to a bad state, if the search finds one within `fuel` levels. -/
-def findBad (M : Model) (fuel : Nat := 1000) : List Val :=
+/-- A shortest trace to a state where `bad` holds, if the search finds one within `fuel`
+levels. -/
+def findWhere (M : Model) (bad : Val → Bool) (fuel : Nat := 1000) : List Val :=
   match FindBad.addAll [] (evA (fun _ => none) M.init).1 .leaf [] with
-  | (t, fr) => (FindBad.bfs M fuel fr t.rebal).getD []
+  | (t, fr) => (FindBad.bfs M bad fuel fr t.rebal).getD []
+
+/-- A shortest trace to a bad state. -/
+def findBad (M : Model) (fuel : Nat := 1000) : List Val := findWhere M (badAt M) fuel
 
 /-- Some failing verdict holds on the trace `findBad` returns. -/
 def refuteB (M : Model) (fuel : Nat := 1000) : Bool :=

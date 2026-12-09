@@ -3,6 +3,7 @@ import Pipeline.Surface.Decode
 import Pipeline.Surface.Diff
 import Pipeline.Surface.RefineDiff
 import Pipeline.RefineVerify
+import Pipeline.FxVerify
 
 /-!
 # What the `pipeline` executable prints
@@ -25,6 +26,50 @@ def censusLines (spec : String) (file : File) (deps : List (String × File)) : L
     | .ok r => Json.mkObj [("spec", spec), ("model", m), ("ok", true), ("ignored", toJson r.ignored),
         ("stabs", toJson (r.stabs.map (·.1)))]
     | .error e => Json.mkObj [("spec", spec), ("model", m), ("ok", false), ("error", e)]
+
+/-- One line per model of a file that binds an interface: whether `elabFx` accepts it. -/
+def fxCensusLines (spec : String) (file : File) (deps : List (String × File)) : List Json :=
+  (modelNames file).filterMap fun m =>
+    let binds := match entriesOf file.items defaultFuel m with
+      | .ok es => es.any fun
+        | .handler .. => true
+        | _ => false
+      | .error _ => false
+    if !binds then none else some <|
+      match elabFxFull file m defaultFuel deps with
+      | .ok r => Json.mkObj [("spec", spec), ("model", m), ("ok", true), ("ignored", toJson r.ignored),
+          ("ops", toJson (r.model.ops.map (·.1))), ("wf", r.model.wfB)]
+      | .error e => Json.mkObj [("spec", spec), ("model", m), ("ok", false), ("error", e)]
+
+/-- The safety verdict of a model's effect form: what `pipeline fxcheck` prints. -/
+def fxCheckLine (file : File) (deps : List (String × File)) (model : String) : String × Bool :=
+  match elabFxFull file model defaultFuel deps with
+  | .error e => (s!"rejected: {e}", false)
+  | .ok r =>
+    let F := r.model
+    match Pipeline.searchSorted F.subst with
+    | .error e => (s!"not shown: {e}", false)
+    | .ok S =>
+      let t := Pipeline.Tree.ofList S
+      let safe := Pipeline.checkTree F.subst t
+      let strands := (S.filter F.strandsAt).length
+      let ok := Pipeline.fxOn F t
+      (s!"{if ok then "safe" else "not shown"}: {S.length} states, substituted model " ++
+        s!"{if safe then "safe" else "not safe"}, link hypotheses {if F.wfB then "hold" else "fail"}, " ++
+        s!"{strands} states break the commit rule", ok)
+
+/-- Refinement `k` of a model's effect form: what `pipeline fxrefine` prints. -/
+def fxRefineLine (file : File) (deps : List (String × File)) (model : String) (k : Nat) :
+    String × Bool :=
+  match elabRefineFx file deps model k with
+  | .error e => (s!"rejected: {e}", false)
+  | .ok r =>
+    let ok := Pipeline.verifyFxRefineN r.model r.spec r.map
+    let states := match Pipeline.searchSorted r.model.subst with
+      | .ok S => s!"{S.length} states"
+      | .error e => e
+    (s!"{if ok then "refines" else "not shown"}: {states}, fairness " ++
+      s!"{r.model.fairness.length} (model) {r.spec.fairness.length} (spec)", ok)
 
 /-- Refinement `k` of a model, checked: what `pipeline refine` prints, and whether it passed. -/
 def refineLine (file : File) (deps : List (String × File)) (model : String) (k : Nat) :

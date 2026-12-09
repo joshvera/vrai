@@ -1,0 +1,168 @@
+// CI negatives for effects in the verified pipeline (F0018 M11). The token ring of
+// spock/examples/effects/token_ring.spock, its workload unchanged, over
+// handlers that break it:
+//   Dup      `recv` hands the message over and keeps it: two holders, so the invariant fails,
+//            and so does the refinement's step.
+//   Sink     `send` says Delivered and drops the message: the invariant holds and every step
+//            is a step of the abstract ring, but the token never arrives.
+// `ring_spec.spock` here is a copy of spock/examples/effects/ring_spec.spock.
+use ring_spec { const N = N; }
+
+const N: Int;
+
+type Node = 0..N;
+
+type Msg = | Token;
+
+type Sent = | Delivered | Lost;
+
+interface Net {
+    action new() -> Net;
+    action send(self, to: Node, m: Msg) -> (Net, Sent);
+    action recv(self) -> (Net, (Node, Msg));
+}
+
+struct Bag {
+    flight: Set<(Node, Msg)>
+}
+
+impl Bag {
+    action new() -> Bag {
+        Bag { flight: {} }
+    }
+
+    action send(self, to: Node, m: Msg) -> (Bag, Sent) {
+        (Bag { flight: self.flight | {(to, m)} }, Sent::Delivered)
+    }
+
+    action recv(self) -> (Bag, (Node, Msg)) {
+        any p in self.flight {
+            (Bag { flight: self.flight - {p} }, p)
+        }
+    }
+}
+
+struct Dup {
+    flight: Set<(Node, Msg)>
+}
+
+impl Dup {
+    action new() -> Dup {
+        Dup { flight: {} }
+    }
+
+    action send(self, to: Node, m: Msg) -> (Dup, Sent) {
+        (Dup { flight: self.flight | {(to, m)} }, Sent::Delivered)
+    }
+
+    action recv(self) -> (Dup, (Node, Msg)) {
+        any p in self.flight {
+            (self, p)
+        }
+    }
+}
+
+struct Sink {
+    flight: Set<(Node, Msg)>
+}
+
+impl Sink {
+    action new() -> Sink {
+        Sink { flight: {} }
+    }
+
+    action send(self, to: Node, m: Msg) -> (Sink, Sent) {
+        (self, Sent::Delivered)
+    }
+
+    action recv(self) -> (Sink, (Node, Msg)) {
+        any p in self.flight {
+            (Sink { flight: self.flight - {p} }, p)
+        }
+    }
+}
+
+struct State {
+    has: Map<Node, Bool>,
+    net: Net
+}
+
+impl State {
+    action init() -> State {
+        let net = Net::new();
+        State { has: {n -> n == 0 for n: Node}, net }
+    }
+
+    action pass(self, n: Node) -> State {
+        require self.has[n];
+        let (net, sent) = self.net.send((n + 1) % N, Msg::Token);
+        match sent {
+            Sent::Delivered => State { ..self, has: self.has.update(n, false), net },
+            Sent::Lost => State { ..self, net },
+        }
+    }
+
+    action deliver(self) -> State {
+        let (net, (to, m)) = self.net.recv();
+        match m {
+            Msg::Token => State { ..self, has: self.has.update(to, true), net },
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            any n: Node {
+                self.pass(n)
+            },
+            self.deliver()
+        }
+    }
+
+    fn holders(self) -> Int {
+        sum n: Node {
+            if self.has[n] {
+                1
+            } else {
+                0
+            }
+        }
+    }
+
+    fn as_spec(self) -> ring_spec::State {
+        ring_spec::State { has: {n -> self.has[n] for n: Node} }
+    }
+
+    fn at_most_one(self) -> Bool {
+        self.holders() <= 1
+    }
+}
+
+model bag {
+    type Net = Bag;
+    const N = 3;
+    init = State::init;
+    next = State::next;
+    invariants = [State::at_most_one];
+}
+
+// The invariant fails.
+model dup {
+    ..bag;
+    type Net = Dup;
+}
+
+// The refinement's step fails.
+model dup_refines {
+    ..dup;
+    invariants = [];
+    refines = [ring_spec::main via State::as_spec];
+}
+
+// Safe; the refinement's fairness fails.
+model sink {
+    ..bag;
+    type Net = Sink;
+    deadlock = false;
+    fairness = [weakly_fair(State::deliver)];
+    refines = [ring_spec::main via State::as_spec];
+}

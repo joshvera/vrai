@@ -25,3 +25,4 @@ import Pipeline.Proofs.Sym
 import Pipeline.Proofs.SymNative
 import Pipeline.Proofs.ElabRefine
 import Pipeline.Proofs.ElabRefineNative
+import Pipeline.Proofs.ElabFx
