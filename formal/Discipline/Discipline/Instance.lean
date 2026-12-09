@@ -15,7 +15,13 @@ on a concrete model is a list of `decide +kernel` facts (`Discipline.TokenRing`)
   through equality (`hsim_orGiveUp`), it is total (`total_orGiveUp`), and since no program here
   loops (`noLoop_hd`, `sNoLoop_toTm`) every run of an accepted term halts (`shalts_accepted`).
 
-`accepted_discipline_checked` packages them.
+`accepted_discipline_checked` packages them. `WellCalled` is a check too (`wellCalledB`).
+
+The conclusion of `accepted_discipline` is about the driver runs there are; a driver that may
+give up has failing runs only, for all that theorem says. `accepted_good_run` is the other
+half: every successor the evaluator lists is the end of a good run of the driver, which
+replays its log. And `ReachIn` with `layer` moves the instance from one state to every state
+the model reaches within a number of steps.
 -/
 
 namespace Discipline
@@ -248,6 +254,108 @@ theorem hIR_of_runAction {c : Ctx} {fuel : Nat} {a : ActionId} {args : List Val}
   | error e => rw [hr] at h; cases h
   | ok l => exact (runAction_ok hr).2.1
 
+/-! ## Called with its number of parameters -/
+
+/-- The check of `WellCalled`. -/
+def wellCalledB (p : Program) (a : ActionId) (n : Nat) : Bool :=
+  match p.actions[a]? with
+  | some act => act.params == n && decide (act.params ≤ act.locals.length)
+  | none => false
+
+/-- **`WellCalled` from the check.** -/
+theorem wellCalled_of_check {p : Program} {a : ActionId} {n : Nat}
+    (h : wellCalledB p a n = true) : WellCalled p a n := by
+  unfold wellCalledB at h
+  cases hact : p.actions[a]? with
+  | none => rw [hact] at h; cases h
+  | some act =>
+    rw [hact] at h
+    simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+    exact ⟨act, hact, h.1, h.2⟩
+
+/-! ## Runs of a driver with more runs -/
+
+/-- A term's runs under a handler are its runs under any handler that has the first one's
+runs. -/
+theorem seval_mono {E : Type → Type} {ρ ε D τ : Type} {h h' : Handler E τ ε}
+    (hm : ∀ β (c : E β) t o, (h β c).Run t o → (h' β c).Run t o) {ob : τ → D}
+    {e : Source.Tm E ρ ε D} {env : Source.Env D τ} {s : ρ} {tr : List (Event E)}
+    {o : Out ρ ε (D × τ)} (hs : SEval h ob e env s tr o) : SEval h' ob e env s tr o := by
+  induction hs with
+  | ret hh => exact .ret hh
+  | actOk ha _ ih => exact .actOk ha ih
+  | actErr ha => exact .actErr ha
+  | opOk hh hc _ ih => exact .opOk hh (hm _ _ _ _ hc) ih
+  | opErr hh hc => exact .opErr hh (hm _ _ _ _ hc)
+  | cp _ ih => exact .cp ih
+  | iteT hp _ ih => exact .iteT hp ih
+  | iteF hp _ ih => exact .iteF hp ih
+  | bndOk _ _ ih₁ ih₂ => exact .bndOk ih₁ ih₂
+  | bndErr _ ih => exact .bndErr ih
+  | iterAgain _ hdec _ ih₁ ih₂ => exact .iterAgain ih₁ hdec ih₂
+  | iterDone _ hdec ih => exact .iterDone ih hdec
+  | iterErr _ ih => exact .iterErr ih
+  | forge _ ih => exact .forge ih
+
+/-- The handle in the carrier field of a state made by `plug`. -/
+theorem carrier_plug {cf : Nat} {d t x : Val} (h : carrier cf (plug cf d t) = some x) :
+    x = t := by
+  cases d with
+  | struct T fs =>
+    have h' : (fs.set cf t)[cf]? = some x := h
+    by_cases hlt : cf < fs.length
+    · simpa [hlt] using h'.symm
+    · rw [List.getElem?_eq_none (by simpa using Nat.le_of_not_lt hlt)] at h'; cases h'
+  | _ => cases h
+
+/-! ## The states of the model within a number of steps -/
+
+/-- The model reaches `s` in `k` steps of `next` from a state of `init`, by runs of the IR
+actions. -/
+inductive ReachIn (c : Ctx) (fuel : Nat) : Nat → Val → Prop
+  | init {s : Val} : (actionProg c fuel c.prog.model.init []).Run default (.ok () s) →
+      ReachIn c fuel 0 s
+  | step {k : Nat} {s s' : Val} : ReachIn c fuel k s →
+      (actionProg c fuel c.prog.model.next [s]).Run default (.ok () s') → ReachIn c fuel (k + 1) s'
+
+/-- The successors the evaluator lists, none on an error. -/
+def succs (c : Ctx) (fuel : Nat) (a : ActionId) (args : List Val) : List Val :=
+  match runAction c fuel a args with
+  | .ok l => l
+  | .error _ => []
+
+/-- The states the evaluator lists at `k` steps of `next` from `init`, with repeats. -/
+def layer (c : Ctx) (fuel : Nat) : Nat → List Val
+  | 0 => succs c fuel c.prog.model.init []
+  | k + 1 => (layer c fuel k).flatMap fun s => succs c fuel c.prog.model.next [s]
+
+theorem mem_succs {c : Ctx} {fuel : Nat} {a : ActionId} {args : List Val} {s : Val}
+    (h : (runAction c fuel a args).isOk = true)
+    (hr : (actionProg c fuel a args).Run default (.ok () s)) : s ∈ succs c fuel a args := by
+  unfold succs
+  cases hl : runAction c fuel a args with
+  | error e => rw [hl] at h; cases h
+  | ok l => exact ((runAction_ok hl).2.2 s).2 hr
+
+/-- The check that the evaluator lists `init` and every `next` below step `k` without error. -/
+def layersOkB (c : Ctx) (fuel : Nat) (k : Nat) : Bool :=
+  (runAction c fuel c.prog.model.init []).isOk &&
+    (List.range k).all fun j =>
+      (layer c fuel j).all fun s => (runAction c fuel c.prog.model.next [s]).isOk
+
+/-- **The layers hold every state the model reaches**, where the evaluator lists them without
+error. -/
+theorem mem_layer {c : Ctx} {fuel : Nat} {K : Nat} (hok : layersOkB c fuel K = true) :
+    ∀ {k : Nat} {s : Val}, ReachIn c fuel k s → k ≤ K → s ∈ layer c fuel k := by
+  simp only [layersOkB, Bool.and_eq_true, List.all_eq_true, List.mem_range] at hok
+  intro k s hr
+  induction hr with
+  | init h => intro _; exact mem_succs hok.1 h
+  | @step k s s' _ h ih =>
+    intro hk
+    have hs := ih (by omega)
+    exact List.mem_flatMap.2 ⟨s, hs, mem_succs (hok.2 k (by omega) s hs) h⟩
+
 /-! ## The instance -/
 
 variable {L : Layout} {c : Ctx} {fuel : Nat}
@@ -262,7 +370,7 @@ theorem accepted_discipline_checked (hc : c.prog = L.prog) {a : ActionId} {t : T
     (ht : translate L a = .ok t) (hi : t.init = false)
     (hok : disciplineB [t.fr] t.ℓ t.term = true) (hpair : opsPairB L = true)
     {self t₀ : Val} {args : List Val} (hs : carrier L.cf self = some t₀)
-    (ha : WellCalled L.prog a (args.length + 1))
+    (ha : wellCalledB L.prog a (args.length + 1) = true)
     (hrun : (runAction c fuel a (self :: args)).isOk = true)
     {log : List (Event OpE)} {w : Unit × Val}
     (hpre : SPrefix (orGiveUp (hd (L.den c fuel))) (fun v => v) (t.term.toTm (L.den c fuel))
@@ -278,10 +386,40 @@ theorem accepted_discipline_checked (hc : c.prog = L.prog) {a : ActionId} {t : T
       (env0 t (frame0 L a self args) t₀) () :=
     Source.shalts_of_noLoop (fun v => v) (noLoop_orGiveUp (noLoop_hd _)) hwt.1
       (sNoLoop_toTm _ _) () (Source.rel_initEnv (fun _ => frame0 L a self args) t₀ hnot)
-  obtain ⟨log', o, hv, hgood⟩ := accepted_discipline hc ht hi hok (opsPair_of_check hc hpair) hs ha
+  obtain ⟨log', o, hv, hgood⟩ := accepted_discipline hc ht hi hok (opsPair_of_check hc hpair) hs
+    (wellCalled_of_check ha)
     (hIR_of_runAction hrun) (hsim_orGiveUp _) (total_orGiveUp _) (fun v => v) rfl hhalt hpre
   refine ⟨log', o, hv, fun d t' ho => ?_⟩
   obtain ⟨hrep, t₂', hrun', rfl⟩ := hgood d t' ho
   exact ⟨hrep, hrun'⟩
+
+/-- **A good run for every successor.** Under the checks of `accepted_discipline_checked`,
+each successor `s'` of the IR action that the evaluator lists is the end of a good run of the
+driver: the term runs under the driver to a datum `d` and a handle `t'` with
+`s' = plug L.cf d t'`, and `t'` is `t₀` after the run's log. So the good ends that
+`accepted_discipline_checked` speaks of exist whenever the action has a successor. -/
+theorem accepted_good_run (hc : c.prog = L.prog) {a : ActionId} {t : Translated}
+    (ht : translate L a = .ok t) (hi : t.init = false)
+    (hok : disciplineB [t.fr] t.ℓ t.term = true) (hpair : opsPairB L = true)
+    {self t₀ : Val} {args : List Val} (hs : carrier L.cf self = some t₀)
+    (ha : wellCalledB L.prog a (args.length + 1) = true)
+    (hrun : (runAction c fuel a (self :: args)).isOk = true) {s' : Val}
+    (hmem : s' ∈ succs c fuel a (self :: args)) :
+    ∃ log d t', SEval (orGiveUp (hd (L.den c fuel))) (fun v => v) (t.term.toTm (L.den c fuel))
+        (env0 t (frame0 L a self args) t₀) () log (.ok (d, t') ()) ∧
+      s' = plug L.cf d t' ∧ Prog.Replay (orGiveUp (hd (L.den c fuel))) log t₀ t' := by
+  obtain ⟨_, _, hfr, hl, _, _⟩ := translate_spec ht hi
+  have hnot : t.ℓ ∉ [t.fr] := by rw [hfr, hl]; decide
+  have hwt := disciplineB_sound (L.den c fuel) hok
+  have hsucc : (actionProg c fuel a (self :: args)).Run default (.ok () s') := by
+    unfold succs at hmem
+    cases hl : runAction c fuel a (self :: args) with
+    | error e => rw [hl] at hmem; cases hmem
+    | ok l => rw [hl] at hmem; exact ((runAction_ok hl).2.2 s').1 hmem
+  obtain ⟨log, d, t', hse, rfl⟩ := (faithful hc ht hi (opsPair_of_check hc hpair) hs
+    (wellCalled_of_check ha) (fun v => v) (hIR_of_runAction hrun) s').1 hsucc
+  have hse' := seval_mono (fun _ _ _ _ hr => run_orGiveUp.2 (Or.inl hr)) hse
+  exact ⟨log, d, t', hse', rfl,
+    Source.frame hwt.1 (Source.rel_initEnv (fun _ => frame0 L a self args) t₀ hnot) hse'⟩
 
 end Discipline
