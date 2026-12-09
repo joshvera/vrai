@@ -1,0 +1,137 @@
+# raft-rs Ready-boundary case study (F0014 §4): conformance-testbed's `cargo xtask eval` over
+# cargo-mutants' mutants of raft-rs's raw_node.rs, raft_log.rs and storage.rs, with this
+# repository's Spock (effects). The testbed is public and checked out at dispatch.json's
+# "testbed_ref"; this repository builds Spock and runs on Jog.
+#
+# Started by a push that changes ci/raftrs-ready/dispatch.json:
+#   testbed_ref, protocol (an `xtask eval` protocol), label (names the results), seeds (the
+#   clean measure's: one per instance of env.RAFTRS_MODELS), walk_args (SPOCK_WALK_ARGS), env,
+#   mutants (only these ids; [] for all).
+# Each run job takes 4 of 80 shards at once. Every job prints what it wrote as a base64
+# tar.gz between =====BEGIN-TGZ===== and =====END-TGZ===== and uploads it.
+name: raft-rs Ready boundary
+
+on:
+  push:
+    paths: [ci/raftrs-ready/dispatch.json]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  spock:
+    runs-on: jog-8vcpu
+    outputs:
+      testbed_ref: ${{ steps.c.outputs.testbed_ref }}
+      protocol: ${{ steps.c.outputs.protocol }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: c
+        run: |
+          echo "testbed_ref=$(jq -r .testbed_ref ci/raftrs-ready/dispatch.json)" >> "$GITHUB_OUTPUT"
+          echo "protocol=$(jq -r .protocol ci/raftrs-ready/dispatch.json)" >> "$GITHUB_OUTPUT"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: spock
+      - working-directory: spock
+        run: |
+          rustup toolchain install 1.97 --profile minimal
+          cargo +1.97 build -q --release --locked -p spock-cli
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spock
+          path: spock/target/release/spock
+          retention-days: 7
+
+  measure:
+    needs: spock
+    runs-on: jog-16vcpu
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: self
+      - uses: actions/checkout@v5
+        with:
+          repository: joshvera/conformance-testbed
+          ref: ${{ needs.spock.outputs.testbed_ref }}
+          path: testbed
+      - uses: actions/download-artifact@v4
+        with:
+          name: spock
+          path: bin
+      - name: measure the clean implementation
+        working-directory: testbed
+        run: |
+          rustup toolchain install 1.97 --profile minimal && rustup default 1.97
+          chmod +x ../bin/spock && export SPOCK_BIN=$PWD/../bin/spock PATH=$PWD/../bin:$PATH
+          d=../self/ci/raftrs-ready/dispatch.json
+          export SPOCK_WALK_ARGS="$(jq -r '.walk_args // ""' $d)"
+          eval "$(jq -r '(.env // {}) | to_entries[] | "export \(.key)=\(.value | @sh)"' $d)"
+          cargo xtask eval measure ${{ needs.spock.outputs.protocol }} --seeds $(jq -r .seeds $d) --threads 8
+      - if: always()
+        working-directory: testbed
+        run: |
+          echo "=====BEGIN-TGZ====="; tar czf - eval/measure eval/witnesses 2>/dev/null | base64 -w0; echo; echo "=====END-TGZ====="
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: measure
+          path: |
+            testbed/eval/measure
+            testbed/eval/witnesses
+
+  run:
+    needs: [spock, measure]
+    runs-on: jog-16vcpu
+    timeout-minutes: 600
+    strategy:
+      fail-fast: false
+      matrix:
+        job: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: self
+      - uses: actions/checkout@v5
+        with:
+          repository: joshvera/conformance-testbed
+          ref: ${{ needs.spock.outputs.testbed_ref }}
+          path: testbed
+      - uses: actions/download-artifact@v4
+        with:
+          name: spock
+          path: bin
+      - uses: actions/download-artifact@v4
+        with:
+          name: measure
+          path: testbed/eval
+      - name: four shards of 80
+        working-directory: testbed
+        run: |
+          rustup toolchain install 1.97 --profile minimal && rustup default 1.97
+          chmod +x ../bin/spock && export SPOCK_BIN=$PWD/../bin/spock PATH=$PWD/../bin:$PATH
+          d=../self/ci/raftrs-ready/dispatch.json
+          export SPOCK_WALK_ARGS="$(jq -r '.walk_args // ""' $d)"
+          eval "$(jq -r '(.env // {}) | to_entries[] | "export \(.key)=\(.value | @sh)"' $d)"
+          only=$(jq -r '(.mutants // []) | map("--mutant " + .) | join(" ")' $d)
+          # A mutant that allocates without bound must not take the runner down.
+          ulimit -v 12000000
+          cargo build -q -p xtask
+          j=${{ matrix.job }}
+          for k in 0 1 2 3; do
+            s=$(( (j - 1) * 4 + k + 1 ))
+            cargo xtask eval run ${{ needs.spock.outputs.protocol }} --shard $s/80 $only > shard-$s.log 2>&1 &
+          done
+          wait
+          tail -n 20 shard-*.log
+      - if: always()
+        working-directory: testbed
+        run: |
+          echo "=====BEGIN-TGZ====="; tar czf - eval/runs 2>/dev/null | base64 -w0; echo; echo "=====END-TGZ====="
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: runs-${{ matrix.job }}
+          path: testbed/eval/runs
