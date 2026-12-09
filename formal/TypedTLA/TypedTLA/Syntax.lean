@@ -270,7 +270,12 @@ inductive Expr where
   | comp (x : Var) (dom pred body : Expr) : Expr
   | mapOf (x : Var) (dom body : Expr) : Expr
   | choose (x : Var) (dom pred : Expr) : Expr
-  deriving Repr
+  /-- A call of the recursive function `f`, bound by an enclosing `letRec`. -/
+  | call (f : Var) (arg : Expr) : Expr
+  /-- `e` with `f` bound to the recursive function `fun x => body`. `eval` gives `f` no
+  recursion depth, so a call errs; `evalM` (`TypedTLA.Mode`) unfolds it `Cfg.fuel` deep. -/
+  | letRec (f x : Var) (body e : Expr) : Expr
+  deriving Repr, DecidableEq
 
 /-- Typing context `Γ : Var → Option Ty`. -/
 abbrev TyEnv := Var → Option Ty

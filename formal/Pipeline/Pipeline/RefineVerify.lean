@@ -31,14 +31,14 @@ def hints (M A : Model) (f : Expr) (S : List Val) : Hints :=
   let n := S.length
   let ixT : Tree (Val × Nat) := (Tree.build (n + 1) n S.zipIdx).1
   let ix (s : Val) : Nat := (ixT.lookup Val.cmp s).getD n
-  let maps : Array Val := (S.map (mapAt f)).toArray
+  let maps : Array Val := (S.map (mapAt M f)).toArray
   let infos : Array StateInfo := (S.map fun s =>
-    let u := mapAt f s
-    let cs := M.fairness.map fun a => succs a.act s
-    let bs := A.fairness.map fun b => succs b.act u
+    let u := mapAt M f s
+    let cs := M.fairness.map fun a => succs M a.act s
+    let bs := A.fairness.map fun b => succs A b.act u
     { en := bs.map (enabledIn · u)
       enabled := cs.map (enabledIn · s)
-      edges := ((succs M.next s).filter fun s' => !eqB s' s).map fun s' =>
+      edges := ((succs M M.next s).filter fun s' => !eqB s' s).map fun s' =>
         let u' := maps.getD (ix s') default
         (ix s', holders s' cs, bs.map fun bl => memB u' bl && !eqB u' u) }).toArray
   let rks : Array (Array (List Nat)) := (A.fairness.zipIdx.map fun (b, j) =>

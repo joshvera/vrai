@@ -6,7 +6,9 @@ import Pipeline.IR.Inv
 
 `lowerE` and `lowerA` translate a Typed TLA expression and action to an IR expression and step.
 They return `none` on an unbound variable, on a constructor the simulation does not cover (bit
-vectors), and when a binder would need more than `N` locals.
+vectors), when a binder would need more than `N` locals, on a call of a function that is not
+in scope, and on a `letRec` that is not in the table `T` of the model's recursive functions.
+A `letRec` lowers to its body's place in that table, a call to the IR's call of that function.
 
 A variable's local is its depth in the `Scope`. `EnvRel` relates a Typed TLA environment to an
 IR frame of `N` locals under a scope: every variable in scope has a canonical value whose
@@ -63,8 +65,11 @@ namespace EnvRel
 
 variable {N : Nat} {σ : Scope} {ρ : ValEnv} {env : Env}
 
-theorem empty (N : Nat) : EnvRel N [] (fun _ => none) (Env.new N) :=
+/-- No variable in scope: any environment and a fresh frame. -/
+theorem nil (N : Nat) (ρ : ValEnv) : EnvRel N [] ρ (Env.new N) :=
   ⟨by simp [Env.new], fun _ _ h => by simp [Scope.find] at h⟩
+
+theorem empty (N : Nat) : EnvRel N [] (fun _ => none) (Env.new N) := nil N _
 
 /-- The local a binder writes holds what was written. -/
 theorem get_put (h : EnvRel N σ ρ env) (hN : σ.length < N) (w : SpockIR.Val) :
@@ -124,100 +129,168 @@ def single (a : SpockIR.Expr) : SpockIR.Expr := mk (.set [a])
 /-- A quantifier or comprehension binder over a set. -/
 def over (d : LocalId) (dom : SpockIR.Expr) : List (LocalId × SpockIR.Domain) := [(d, .set dom)]
 
+/-- The recursive functions of a model: the name, the parameter and the body of each `letRec`.
+Entry `k` is the IR function `fnBase + k`. The table is a parameter of the lowering, which looks
+a `letRec` up in it, so the lowering allocates nothing and keeps no state. -/
+abbrev RecTable := List (Var × Var × Expr)
+
+/-- The IR functions before the recursive ones: the assumptions and the invariants. -/
+def fnBase : SpockIR.FnId := 2
+
+namespace RecTable
+
+/-- The first entry equal to `d`. -/
+def find (d : Var × Var × Expr) : RecTable → Option Nat
+  | [] => none
+  | e :: T => if e = d then some 0 else (find d T).map (· + 1)
+
+theorem find_get {d : Var × Var × Expr} : ∀ {T : RecTable} {k : Nat}, find d T = some k →
+    T[k]? = some d
+  | [], _, h => by simp [find] at h
+  | e :: T, k, h => by
+    simp only [find] at h
+    split at h
+    · next he => cases h; simp [he]
+    · obtain ⟨j, hj, rfl⟩ := Option.map_eq_some_iff.1 h
+      simpa using find_get hj
+
+end RecTable
+
+/-- The recursive functions in scope, innermost first, each with its IR function. -/
+abbrev FnScope := List (Var × SpockIR.FnId)
+
+/-- The IR function of the innermost binding of `f`. -/
+def FnScope.find (f : Var) : FnScope → Option SpockIR.FnId
+  | [] => none
+  | (g, k) :: φ => if g = f then some k else find f φ
+
 /-- **The lowering of expressions.** -/
-def lowerE (N : Nat) : Scope → Expr → Option SpockIR.Expr
-  | σ, .var x => (σ.find x).map fun l => mk (.local_ l)
-  | _, .boolLit b => some (mk (.bool b))
-  | _, .intLit k => some (mk (.int k))
-  | _, .atomLit a => some (mk (.atom (blockOf a) a))
-  | σ, .not e => do pure (mk (.unary .not (← lowerE N σ e)))
-  | σ, .and a b => bin .and (lowerE N σ a) (lowerE N σ b)
-  | σ, .or a b => bin .or (lowerE N σ a) (lowerE N σ b)
-  | σ, .imp a b => bin .implies (lowerE N σ a) (lowerE N σ b)
-  | σ, .ite c t e => do
-    pure (mk (.ite (← lowerE N σ c) (← lowerE N σ t) (← lowerE N σ e)))
-  | σ, .eq a b => bin .eq (lowerE N σ a) (lowerE N σ b)
-  | σ, .add a b => bin .add (lowerE N σ a) (lowerE N σ b)
-  | σ, .sub a b => bin .sub (lowerE N σ a) (lowerE N σ b)
-  | σ, .mul a b => bin .mul (lowerE N σ a) (lowerE N σ b)
-  | σ, .div a b => bin .div (lowerE N σ a) (lowerE N σ b)
-  | σ, .mod a b => bin .rem (lowerE N σ a) (lowerE N σ b)
-  | σ, .lt a b => bin .lt (lowerE N σ a) (lowerE N σ b)
-  | σ, .le a b => bin .le (lowerE N σ a) (lowerE N σ b)
-  | σ, .letIn x e₁ e₂ => do
+def lowerE (N : Nat) (T : RecTable) : FnScope → Scope → Expr → Option SpockIR.Expr
+  | φ, σ, .var x => (σ.find x).map fun l => mk (.local_ l)
+  | _, _, .boolLit b => some (mk (.bool b))
+  | _, _, .intLit k => some (mk (.int k))
+  | _, _, .atomLit a => some (mk (.atom (blockOf a) a))
+  | φ, σ, .not e => do pure (mk (.unary .not (← lowerE N T φ σ e)))
+  | φ, σ, .and a b => bin .and (lowerE N T φ σ a) (lowerE N T φ σ b)
+  | φ, σ, .or a b => bin .or (lowerE N T φ σ a) (lowerE N T φ σ b)
+  | φ, σ, .imp a b => bin .implies (lowerE N T φ σ a) (lowerE N T φ σ b)
+  | φ, σ, .ite c t e => do
+    pure (mk (.ite (← lowerE N T φ σ c) (← lowerE N T φ σ t) (← lowerE N T φ σ e)))
+  | φ, σ, .eq a b => bin .eq (lowerE N T φ σ a) (lowerE N T φ σ b)
+  | φ, σ, .add a b => bin .add (lowerE N T φ σ a) (lowerE N T φ σ b)
+  | φ, σ, .sub a b => bin .sub (lowerE N T φ σ a) (lowerE N T φ σ b)
+  | φ, σ, .mul a b => bin .mul (lowerE N T φ σ a) (lowerE N T φ σ b)
+  | φ, σ, .div a b => bin .div (lowerE N T φ σ a) (lowerE N T φ σ b)
+  | φ, σ, .mod a b => bin .rem (lowerE N T φ σ a) (lowerE N T φ σ b)
+  | φ, σ, .lt a b => bin .lt (lowerE N T φ σ a) (lowerE N T φ σ b)
+  | φ, σ, .le a b => bin .le (lowerE N T φ σ a) (lowerE N T φ σ b)
+  | φ, σ, .letIn x e₁ e₂ => do
     let d ← σ.fresh N
-    pure (mk (.let_ d (← lowerE N σ e₁) (← lowerE N (some x :: σ) e₂)))
-  | σ, .pair a b => do pure (mk (.tuple [← lowerE N σ a, ← lowerE N σ b]))
-  | σ, .fst e => do pure (mk (.component (← lowerE N σ e) 0))
-  | σ, .snd e => do pure (mk (.component (← lowerE N σ e) 1))
-  | σ, .inl e => do pure (mk (.ctor 0 0 [← lowerE N σ e]))
-  | σ, .inr e => do pure (mk (.ctor 0 1 [← lowerE N σ e]))
-  | σ, .matchSum s x eL y eR => do
+    pure (mk (.let_ d (← lowerE N T φ σ e₁) (← lowerE N T φ (some x :: σ) e₂)))
+  | φ, σ, .pair a b => do pure (mk (.tuple [← lowerE N T φ σ a, ← lowerE N T φ σ b]))
+  | φ, σ, .fst e => do pure (mk (.component (← lowerE N T φ σ e) 0))
+  | φ, σ, .snd e => do pure (mk (.component (← lowerE N T φ σ e) 1))
+  | φ, σ, .inl e => do pure (mk (.ctor 0 0 [← lowerE N T φ σ e]))
+  | φ, σ, .inr e => do pure (mk (.ctor 0 1 [← lowerE N T φ σ e]))
+  | φ, σ, .matchSum s x eL y eR => do
     let d ← σ.fresh N
-    pure (mk (.match_ (← lowerE N σ s)
-      [(.ctor 0 0 [.bind d], ← lowerE N (some x :: σ) eL),
-       (.ctor 0 1 [.bind d], ← lowerE N (some y :: σ) eR)]))
-  | _, .setEmpty => some (mk (.set []))
-  | σ, .setInsert e es => bin .union ((lowerE N σ e).map single) (lowerE N σ es)
-  | σ, .rangeSet lo hi => do
-    pure (mk (.builtin .rangeSet [← lowerE N σ lo, ← lowerE N σ hi]))
-  | σ, .mem a b => bin .subset ((lowerE N σ a).map single) (lowerE N σ b)
-  | σ, .setUnion a b => bin .union (lowerE N σ a) (lowerE N σ b)
-  | σ, .setInter a b => bin .intersect (lowerE N σ a) (lowerE N σ b)
-  | σ, .setDiff a b => bin .diff (lowerE N σ a) (lowerE N σ b)
-  | _, .mapEmpty => some (mk (.map []))
-  | σ, .mapIdx m k => do
+    pure (mk (.match_ (← lowerE N T φ σ s)
+      [(.ctor 0 0 [.bind d], ← lowerE N T φ (some x :: σ) eL),
+       (.ctor 0 1 [.bind d], ← lowerE N T φ (some y :: σ) eR)]))
+  | _, _, .setEmpty => some (mk (.set []))
+  | φ, σ, .setInsert e es => bin .union ((lowerE N T φ σ e).map single) (lowerE N T φ σ es)
+  | φ, σ, .rangeSet lo hi => do
+    pure (mk (.builtin .rangeSet [← lowerE N T φ σ lo, ← lowerE N T φ σ hi]))
+  | φ, σ, .mem a b => bin .subset ((lowerE N T φ σ a).map single) (lowerE N T φ σ b)
+  | φ, σ, .setUnion a b => bin .union (lowerE N T φ σ a) (lowerE N T φ σ b)
+  | φ, σ, .setInter a b => bin .intersect (lowerE N T φ σ a) (lowerE N T φ σ b)
+  | φ, σ, .setDiff a b => bin .diff (lowerE N T φ σ a) (lowerE N T φ σ b)
+  | _, _, .mapEmpty => some (mk (.map []))
+  | φ, σ, .mapIdx m k => do
     let d ← σ.fresh N
-    pure (guardMap d (← lowerE N σ m) (mk (.index (mk (.local_ d)) (← lowerE N (none :: σ) k))))
-  | σ, .mapUpdate m k v => do
+    pure (guardMap d (← lowerE N T φ σ m) (mk (.index (mk (.local_ d)) (← lowerE N T φ (none :: σ) k))))
+  | φ, σ, .mapUpdate m k v => do
     let d ← σ.fresh N
-    pure (guardMap d (← lowerE N σ m) (mk (.update (mk (.local_ d))
-      [([.index (← lowerE N (none :: σ) k)], ← lowerE N (none :: σ) v)])))
-  | σ, .mapDom m => un .keys (lowerE N σ m)
-  | _, .seqEmpty => some (mk (.seq []))
-  | σ, .seqSingle e => do pure (mk (.seq [← lowerE N σ e]))
-  | σ, .head e => un .head (lowerE N σ e)
-  | σ, .tail e => un .tail (lowerE N σ e)
-  | σ, .seqAppend a b => bin .concat (lowerE N σ a) (lowerE N σ b)
-  | σ, .seqLen e => un .len ((lowerE N σ e).map guardSeq)
-  | σ, .seqIdx s i => do
-    pure (mk (.index (guardSeq (← lowerE N σ s)) (← lowerE N σ i)))
-  | σ, .seqSlice s lo hi => do
-    pure (mk (.builtin .slice [← lowerE N σ s, ← lowerE N σ lo, ← lowerE N σ hi]))
-  | σ, .forallIn x dom body => do
+    pure (guardMap d (← lowerE N T φ σ m) (mk (.update (mk (.local_ d))
+      [([.index (← lowerE N T φ (none :: σ) k)], ← lowerE N T φ (none :: σ) v)])))
+  | φ, σ, .mapDom m => un .keys (lowerE N T φ σ m)
+  | _, _, .seqEmpty => some (mk (.seq []))
+  | φ, σ, .seqSingle e => do pure (mk (.seq [← lowerE N T φ σ e]))
+  | φ, σ, .head e => un .head (lowerE N T φ σ e)
+  | φ, σ, .tail e => un .tail (lowerE N T φ σ e)
+  | φ, σ, .seqAppend a b => bin .concat (lowerE N T φ σ a) (lowerE N T φ σ b)
+  | φ, σ, .seqLen e => un .len ((lowerE N T φ σ e).map guardSeq)
+  | φ, σ, .seqIdx s i => do
+    pure (mk (.index (guardSeq (← lowerE N T φ σ s)) (← lowerE N T φ σ i)))
+  | φ, σ, .seqSlice s lo hi => do
+    pure (mk (.builtin .slice [← lowerE N T φ σ s, ← lowerE N T φ σ lo, ← lowerE N T φ σ hi]))
+  | φ, σ, .forallIn x dom body => do
     let d ← σ.fresh N
-    pure (mk (.quant false (over d (← lowerE N σ dom)) (← lowerE N (some x :: σ) body)))
-  | σ, .existsIn x dom body => do
+    pure (mk (.quant false (over d (← lowerE N T φ σ dom)) (← lowerE N T φ (some x :: σ) body)))
+  | φ, σ, .existsIn x dom body => do
     let d ← σ.fresh N
-    pure (mk (.quant true (over d (← lowerE N σ dom)) (← lowerE N (some x :: σ) body)))
-  | σ, .comp x dom pred body => do
+    pure (mk (.quant true (over d (← lowerE N T φ σ dom)) (← lowerE N T φ (some x :: σ) body)))
+  | φ, σ, .comp x dom pred body => do
     let d ← σ.fresh N
-    pure (mk (.setOf (over d (← lowerE N σ dom)) (some (← lowerE N (some x :: σ) pred))
-      (← lowerE N (some x :: σ) body)))
-  | σ, .mapOf x dom body => do
+    pure (mk (.setOf (over d (← lowerE N T φ σ dom)) (some (← lowerE N T φ (some x :: σ) pred))
+      (← lowerE N T φ (some x :: σ) body)))
+  | φ, σ, .mapOf x dom body => do
     let d ← σ.fresh N
-    pure (mk (.mapOf d (.set (← lowerE N σ dom)) (← lowerE N (some x :: σ) body)))
-  | σ, .choose x dom pred => do
+    pure (mk (.mapOf d (.set (← lowerE N T φ σ dom)) (← lowerE N T φ (some x :: σ) body)))
+  | φ, σ, .choose x dom pred => do
     let d ← σ.fresh N
-    pure (mk (.choose d (.set (← lowerE N σ dom)) (← lowerE N (some x :: σ) pred)))
-  | _, .bvLit .. | _, .bvArith .. | _, .bvDivRem .. | _, .bvBitwise .. | _, .bvNot _
-  | _, .bvCmp .. => none
+    pure (mk (.choose d (.set (← lowerE N T φ σ dom)) (← lowerE N T φ (some x :: σ) pred)))
+  | φ, σ, .call f arg => do
+    let k ← φ.find f
+    pure (mk (.call k [← lowerE N T φ σ arg]))
+  | φ, σ, .letRec f x body e => do
+    let k ← T.find (f, x, body)
+    lowerE N T ((f, fnBase + k) :: φ) σ e
+  | _, _, .bvLit .. | _, _, .bvArith .. | _, _, .bvDivRem .. | _, _, .bvBitwise .. | _, _, .bvNot _
+  | _, _, .bvCmp .. => none
 
 mutual
 /-- **The lowering of actions.** `req` is an `ite` whose other branch is `stop`. -/
-def lowerA (N : Nat) : Scope → Action → Option Step
-  | σ, .ret e => (lowerE N σ e).map .yield
+def lowerA (N : Nat) (T : RecTable) : Scope → Action → Option Step
+  | σ, .ret e => (lowerE N T [] σ e).map .yield
   | σ, .letAct x e a => do
     let d ← σ.fresh N
-    pure (.let_ d (← lowerE N σ e) (← lowerA N (some x :: σ) a))
-  | σ, .req c a => do pure (.ite (← lowerE N σ c) (← lowerA N σ a) .stop)
-  | σ, .any bs => (lowerAs N σ bs).map .any
+    pure (.let_ d (← lowerE N T [] σ e) (← lowerA N T (some x :: σ) a))
+  | σ, .req c a => do pure (.ite (← lowerE N T [] σ c) (← lowerA N T σ a) .stop)
+  | σ, .any bs => (lowerAs N T σ bs).map .any
   | σ, .oneOf x dom a => do
     let d ← σ.fresh N
-    pure (.oneOf d (.set (← lowerE N σ dom)) (← lowerA N (some x :: σ) a))
-def lowerAs (N : Nat) : Scope → List Action → Option (List Step)
+    pure (.oneOf d (.set (← lowerE N T [] σ dom)) (← lowerA N T (some x :: σ) a))
+def lowerAs (N : Nat) (T : RecTable) : Scope → List Action → Option (List Step)
   | _, [] => some []
-  | σ, a :: as => do pure ((← lowerA N σ a) :: (← lowerAs N σ as))
+  | σ, a :: as => do pure ((← lowerA N T σ a) :: (← lowerAs N T σ as))
+end
+
+/-- The `letRec`s of an expression, outermost first: the table a lowering is given. Untrusted:
+a table that misses one makes the lowering fail. -/
+def recsE : Expr → RecTable
+  | .letRec f x b e => (f, x, b) :: (recsE b ++ recsE e)
+  | .var _ | .boolLit _ | .intLit _ | .bvLit .. | .atomLit _ | .setEmpty | .mapEmpty
+  | .seqEmpty => []
+  | .not a | .bvNot a | .fst a | .snd a | .inl a | .inr a | .mapDom a | .seqSingle a | .head a
+  | .tail a | .seqLen a | .call _ a => recsE a
+  | .and a b | .or a b | .imp a b | .eq a b | .add a b | .sub a b | .mul a b | .div a b
+  | .mod a b | .lt a b | .le a b | .bvArith _ _ a b | .bvDivRem _ a b | .bvBitwise _ a b
+  | .bvCmp _ a b | .letIn _ a b | .pair a b | .setInsert a b | .rangeSet a b | .mem a b
+  | .setUnion a b | .setInter a b | .setDiff a b | .mapIdx a b | .seqAppend a b | .seqIdx a b
+  | .forallIn _ a b | .existsIn _ a b | .mapOf _ a b | .choose _ a b => recsE a ++ recsE b
+  | .ite a b c | .mapUpdate a b c | .seqSlice a b c | .comp _ a b c
+  | .matchSum a _ b _ c => recsE a ++ recsE b ++ recsE c
+
+mutual
+/-- The `letRec`s of an action's expressions. -/
+def recsA : Action → RecTable
+  | .ret e => recsE e
+  | .letAct _ e a | .req e a | .oneOf _ e a => recsE e ++ recsA a
+  | .any bs => recsAs bs
+def recsAs : List Action → RecTable
+  | [] => []
+  | a :: as => recsA a ++ recsAs as
 end
 
 end Pipeline.IR

@@ -213,6 +213,8 @@ noncomputable def sem (ρ : ValEnv) : Expr → Val
           let ws := xs.filter (fun v => valAsBool (sem (ρ.extend x v) pred))
           if h : ws = [] then .bool false else chooseMin ws h
       | _ => .bool false
+  | .call _ _ => .bool false
+  | .letRec _ _ _ e => sem ρ e
 
 /-- Exact short-circuit-preserving well-definedness predicate `wd(e)` (Definition 4.1). -/
 def wd (ρ : ValEnv) : Expr → Prop
@@ -324,6 +326,8 @@ def wd (ρ : ValEnv) : Expr → Prop
           (∀ v ∈ xs, wd (ρ.extend x v) pred) ∧
           (∃ v ∈ xs, valAsBool (sem (ρ.extend x v) pred) = true)
       | _ => False
+  | .call _ _ => False
+  | .letRec _ _ _ e => wd ρ e
 
 -- Helper lemmas relating list evaluators to classical `List.all`/`any`/`filter`
 private theorem evalForallList_eq_all {f : Val → EvalRes} {g : Val → Bool} {xs : List Val}

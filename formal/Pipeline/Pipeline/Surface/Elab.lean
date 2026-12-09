@@ -18,7 +18,8 @@ it needs to choose a layout. It does not type-check: it is meant for files spock
 * **Atoms** of a type are `atomLit 0, 1, ..` in the model's order; `lo..hi` is a `rangeSet`.
 * **Calls** are inlined. A parameter `p` of `f` is bound by `letIn` (`letAct` in an action)
   under the name `f.p`, and a local `x` of `f` is `f.x`, so a caller's names are never
-  captured; a recursive function is rejected.
+  captured. A recursive function is a `letRec` around each call from outside it, and a
+  `call` inside its body; its depth is the model's mode's (`elabCfg`).
 * **Constants** are inlined where they are used.
 * **Declared types**: the ranges in the state's type become the first invariant.
 * **`let x = one_of(maps(D, R))`** is one `oneOf` over `R` per element of `D`, which must be
@@ -193,9 +194,9 @@ structure Cx where
   self : Option (TExpr × Ty) := none
   vars : List (String × TExpr × Ty) := []
   stack : List String := []
-  /-- The recursive functions being unrolled: the body a call of each stands for, over its
-  parameters (and `self`) under their names in the function. -/
-  unrolled : List (String × TExpr × Ty) := []
+  /-- The recursive functions whose body is being elaborated, each with its result type: a
+  call of one is a `call` of the function its `letRec` binds. -/
+  recs : List (String × Ty) := []
 
 def Cx.name (cx : Cx) (x : String) : String := cx.fn ++ "." ++ x
 
@@ -242,9 +243,17 @@ def quoteAll : List TypedTLA.Val → Option (List TExpr)
   | v :: vs => do return (← quote v) :: (← quoteAll vs)
 end
 
+/-- The depth of recursive functions: spock's (`SpockIR.maxDepth`; `Surface/Diff.lean` checks
+that the two are equal). A deeper call errs, so a verdict about the model excludes it. -/
+def recDepth : Nat := 100000
+
+/-- The mode of an elaborated model: checked 64-bit integers, as spock's engine, and spock's
+recursion depth. -/
+def elabCfg : TypedTLA.Cfg := { ints := .checked64, fuel := recDepth }
+
 /-- The elements of a closed set expression, as literals. -/
 def closedElems (what : String) (e : TExpr) : E (List TExpr) :=
-  match TypedTLA.eval (fun _ => none) e with
+  match TypedTLA.evalM elabCfg .empty (fun _ => none) e with
   | .ok (.set vs) => match quoteAll vs with
     | some es => pure es
     | none => throw s!"{what}: elements that are not literals"
@@ -292,10 +301,6 @@ def letsE (lets : List (String × TExpr)) (body : TExpr) : TExpr :=
 
 def letsA (lets : List (String × TExpr)) (body : TAction) : TAction :=
   lets.foldr (fun (x, e) acc => .letAct x e acc) body
-
-/-- How many activations of one recursive function `elab` unrolls. A deeper call is an
-expression that errs, so a verdict about the model excludes it. -/
-def recDepth : Nat := 64
 
 /-- The error of a call of `f` inside `f`. -/
 def recErr (f : String) : String := s!"{f} is recursive"
@@ -565,7 +570,7 @@ def calleeCx : Nat → Cx → Option String → FnItem → Option (TExpr × Ty) 
   | _ + 1, cx, owner, f, self => do
     if cx.stack.contains f.name then throw (recErr f.name)
     let base : Cx := { sig := cx.sig, fn := f.name, selfTy := owner, stack := f.name :: cx.stack,
-                       unrolled := cx.unrolled }
+                       recs := cx.recs }
     match f.selfParam, self with
     | false, _ => return ([], base)
     | true, some (.var x, t) => return ([], { base with self := some (.var x, t) })
@@ -581,22 +586,21 @@ def inlineE : Nat → Cx → Option String → FnItem → Option (TExpr × Ty) �
     let .mk stmts tail := f.body
     -- The context of a body that takes `self` and the parameters under their own names.
     let own : Cx := { sig := cx.sig, fn := f.name, selfTy := owner, stack := f.name :: cx.stack,
-                      unrolled := cx.unrolled }
+                      recs := cx.recs }
     let own : Cx := match f.selfParam, self with
       | true, some (_, t) => { own with self := some (.var (own.name "self"), t) }
       | _, _ => own
-    -- A call of that body. An argument may mention the caller's parameters, which have the
-    -- names being bound: every argument is evaluated before any is bound.
-    let call (body : TExpr) : E TExpr := do
+    -- The names the body takes `self` and its parameters under, and the arguments of this
+    -- call as one tuple, evaluated where the call is.
+    let packed : E (List String × TExpr) := do
       let (bound, _) ← bindArgs fuel cx own f args
       let binds ← match f.selfParam, self with
         | true, some (e, _) => pure ((own.name "self", e) :: bound)
         | true, none => throw s!"{f.name} needs a receiver"
         | false, _ => pure bound
-      return letsE (binds.map (fun (x, e) => (x ++ "'", e)) ++
-        binds.map fun (x, _) => (x, .var (x ++ "'"))) body
-    match cx.unrolled.lookup f.name with
-    | some (body, t) => return (← call body, t)
+      return (binds.map (·.1), tup (binds.map (·.2)))
+    match cx.recs.lookup f.name with
+    | some t => return (.call f.name (← packed).2, t)
     | none =>
     let once : E (TExpr × Ty) := do
       let (selfBind, callee) ← calleeCx fuel cx owner f self
@@ -608,17 +612,17 @@ def inlineE : Nat → Cx → Option String → FnItem → Option (TExpr × Ty) �
     | .ok r => return r
     | .error e =>
       if e != recErr f.name then throw e
-      -- A recursive function, unrolled `recDepth` times from an expression that errs: each
-      -- body is elaborated once, with the one before it for the calls it makes.
+      -- A recursive function: `letRec` of its body, which takes one tuple and names its
+      -- components as the parameters, around this call. The body is elaborated once; a call
+      -- inside it is a `call`.
       let ret ← resolveTy fuel own f.ret
       let params ← f.params.mapM fun (.mk p pty) => do return (p, ← resolveTy fuel own pty)
       let own := params.foldl (fun c (p, t) => c.bind p t) own
-      let mut body : TExpr × Ty := (Seq.undef, ret)
-      for _ in List.range recDepth do
-        let (b, t) ← elabBlockE fuel { own with unrolled := (f.name, body) :: cx.unrolled } ret
-          stmts tail
-        body := (b, ret.pick t)
-      return (← call body.1, body.2)
+      let (b, t) ← elabBlockE fuel { own with recs := (f.name, ret) :: cx.recs } ret stmts tail
+      let (names, arg) ← packed
+      let x := own.name "__args"
+      let unpack := names.zipIdx.map fun (y, i) => (y, fld i names.length (.var x))
+      return (.letRec f.name x (letsE unpack b) (.call f.name arg), ret.pick t)
 
 def elabBlockE : Nat → Cx → Ty → List Stmt → Expr → E (TExpr × Ty)
   | 0, _, _, _, _ => fuelErr
@@ -1505,7 +1509,7 @@ def elabEntries (items : List Item) (entries : List ModelEntry) (deps : List (St
     | _ => none).eraseDups
   return {
     model := { assumes, init, next, deadlock, invs := typeOk.toList ++ invs,
-               fairness := fair.getD [] }
+               fairness := fair.getD [], cfg := elabCfg }
     state, sig, stabs, ignored
     invNames := (typeOk.map fun _ => typesName).toList ++ invNames }
 

@@ -1,0 +1,40 @@
+// M9, checked 64-bit integers: `doubling` starts at 2^56 and doubles. The seventh doubling,
+// 2^63, leaves the 64-bit integers, so spock reports an integer overflow at the state 2^62.
+// Under mathematical integers the same step is taken without error. `bounded` stops one
+// step earlier and is safe in both modes.
+struct State {
+    x: Int
+}
+
+impl State {
+    action init() -> State {
+        State { x: 72057594037927936 }
+    }
+
+    action double(self) -> State {
+        State { x: self.x * 2 }
+    }
+
+    action double_below(self) -> State {
+        require self.x < 4611686018427387904;
+        State { x: self.x * 2 }
+    }
+
+    fn positive(self) -> Bool {
+        self.x > 0
+    }
+}
+
+model doubling {
+    init = State::init;
+    next = State::double;
+    invariants = [State::positive];
+    deadlock = false;
+}
+
+model bounded {
+    init = State::init;
+    next = State::double_below;
+    invariants = [State::positive];
+    deadlock = false;
+}

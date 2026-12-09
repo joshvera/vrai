@@ -16,7 +16,7 @@ open TypedTLA
 
 /-- The reachable states, in breadth-first order, or the reason the search stopped. -/
 def search (M : Model) (limit : Nat := 1000000) : Except String (List Val) := Id.run do
-  let i := evA (fun _ => none) M.init
+  let i := M.evA (fun _ => none) M.init
   if i.2 then return .error "the initial states err"
   let mut seen : Std.TreeSet Val compare := {}
   let mut order : Array Val := #[]
@@ -28,7 +28,7 @@ def search (M : Model) (limit : Nat := 1000000) : Except String (List Val) := Id
   while k < queue.size do
     let s := queue[k]!
     k := k + 1
-    let r := evA (Model.env s) M.next
+    let r := M.evA (Model.env s) M.next
     if r.2 then return .error s!"a step errs from state {k}"
     for t in r.1 do
       if !seen.contains t then
@@ -45,7 +45,7 @@ def searchSorted (M : Model) (limit : Nat := 1000000) : Except String (List Val)
 /-- Distinct states and generated transitions, as `spock check` counts them. -/
 def counts (M : Model) : Except String (Nat × Nat) := do
   let S ← search M
-  let gen := S.foldl (fun n s => n + (evA (Model.env s) M.next).1.length) 0
-  return (S.length, gen + (evA (fun _ => none) M.init).1.length)
+  let gen := S.foldl (fun n s => n + (M.evA (Model.env s) M.next).1.length) 0
+  return (S.length, gen + (M.evA (fun _ => none) M.init).1.length)
 
 end Pipeline

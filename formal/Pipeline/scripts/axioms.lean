@@ -61,7 +61,14 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   -- M6a: sequences, a used file's methods, an effect's handler
   ``Pipeline.Proofs.ElabRefine.incrementSeqAbstract, ``Pipeline.Proofs.ElabRefine.incrementSeqRacy,
   ``Pipeline.Proofs.ElabRefine.lockHsLock, ``Pipeline.Proofs.ElabRefine.lockHsPeterson,
-  ``Pipeline.Proofs.ElabRefine.effectsTokenRingLive]
+  ``Pipeline.Proofs.ElabRefine.effectsTokenRingLive,
+  -- M9: the mode (integers, recursion depth), recursion through the IR, checked integers
+  ``TypedTLA.evalM_default, ``TypedTLA.evalActionM_default, ``Pipeline.Model.ev_default,
+  ``Pipeline.Model.evA_default, ``Pipeline.safe_default, ``Pipeline.IR.sim_letRec,
+  ``Pipeline.IR.same_chk, ``Pipeline.IR.sim_int, ``Pipeline.Proofs.gaussIR,
+  ``Pipeline.Proofs.gaussShallow_unsafe, ``Pipeline.Proofs.gaussFour,
+  ``Pipeline.Proofs.wideMath, ``Pipeline.Proofs.wideChecked_unsafe,
+  ``Pipeline.Proofs.overflowDoubling, ``Pipeline.Proofs.overflowBounded]
 
 def native : List Lean.Name := [``Pipeline.Proofs.tokenRing55, ``Pipeline.Proofs.tokenRing66,
   ``Pipeline.Proofs.paxosThree, ``Pipeline.Proofs.paxosThreeBallots,

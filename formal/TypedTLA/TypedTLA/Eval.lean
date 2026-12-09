@@ -569,6 +569,8 @@ def eval (ρ : ValEnv) : Expr → EvalRes
       | .ok (.set xs) =>
           evalChooseSorted (fun v => eval (ρ.extend x v) pred) (sortVals xs)
       | _ => .err
+  | .call _ _ => .err
+  | .letRec _ _ _ e => eval ρ e
 
 -- Helper typing lemmas for list-level evaluators
 private theorem evalForallList_bool {f : Val → EvalRes} {xs : List Val} {v : Val}

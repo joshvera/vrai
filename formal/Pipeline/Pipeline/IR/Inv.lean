@@ -1,4 +1,5 @@
 import SpockIR.Mono
+import TypedTLA.Mode
 
 /-!
 # The IR evaluator, inverted
@@ -49,11 +50,25 @@ theorem asSeq_ok {v : Val} {xs : List Val} : v.asSeq = .ok xs ↔ v = .seq xs :=
 theorem asMap_ok {v : Val} {es : List (Val × Val)} : v.asMap = .ok es ↔ v = .map es := by
   cases v <;> simp [Val.asMap, pure_ok, unsup_ok]
 
-theorem chk_ok {k : Int} {w : Val} (h : chk k = .ok w) : w = .int k := by
+/-- The IR's checked integers are Typed TLA's `inI64`. -/
+theorem inI64_iff {k : Int} : TypedTLA.inI64 k ↔ ¬ (k < i64min ∨ k > i64max) := by
+  have h : (2 : Int) ^ 63 = 9223372036854775808 := by decide
+  unfold TypedTLA.inI64 i64min i64max
+  rw [h]; omega
+
+theorem chk_ok {k : Int} {w : Val} (h : chk k = .ok w) : w = .int k ∧ TypedTLA.inI64 k := by
   unfold chk at h
   split at h
   · exact (undef_ok.1 h).elim
-  · exact (pure_ok.1 h).symm
+  · next hc => exact ⟨(pure_ok.1 h).symm, inI64_iff.2 (by simpa using hc)⟩
+
+/-- An integer in range passes the IR's check. -/
+theorem chk_of {k : Int} (h : TypedTLA.inI64 k) : chk k = .ok (.int k) := by
+  have := inI64_iff.1 h
+  unfold chk
+  split
+  · next hc => exact absurd (by simpa using hc) this
+  · rfl
 
 end monad
 
@@ -145,7 +160,8 @@ theorem inv_bool {b : Bool} (h : evalF n c fuel env (mk (.bool b)) = .ok w) : w 
   | zero => exact (evalF_zero.1 h).elim
   | succ n => rw [evalF] at h; exact (pure_ok.1 h).symm
 
-theorem inv_int {k : Int} (h : evalF n c fuel env (mk (.int k)) = .ok w) : w = .int k := by
+theorem inv_int {k : Int} (h : evalF n c fuel env (mk (.int k)) = .ok w) :
+    w = .int k ∧ TypedTLA.inI64 k := by
   cases n with
   | zero => exact (evalF_zero.1 h).elim
   | succ n => rw [evalF] at h; exact chk_ok h
@@ -314,6 +330,28 @@ theorem inv_evals3 {a b d : Expr} {ws : List Val} (h : evalsF n c fuel env [a, b
     msimp at h
     obtain ⟨x, ha, _, ⟨y, hb, _, ⟨z, hd, rfl⟩, rfl⟩, rfl⟩ := h
     exact ⟨n, x, y, z, ha, hb, hd, rfl⟩
+
+/-- A call of a recursive function of one argument: the body, in a fresh frame, one call
+deeper. -/
+theorem inv_call1 {f : FnId} {fn : Function} {a : Expr} (hf : c.prog.fns[f]? = some fn)
+    (hr : fn.recursive = true) (h : evalF n c fuel env (mk (.call f [a])) = .ok w) :
+    ∃ m m' x, evalF m c fuel env a = .ok x ∧ 0 < fuel ∧
+      evalF m' c (fuel - 1) (Env.ofArgs [x] fn.locals.length) fn.body = .ok w := by
+  cases n with
+  | zero => exact (evalF_zero.1 h).elim
+  | succ n =>
+    rw [evalF] at h
+    simp only [hf, hr, ↓reduceIte] at h
+    msimp at h
+    obtain ⟨vals, hv, fuel', hfu, h⟩ := h
+    obtain ⟨m, x, ha, rfl⟩ := inv_evals1 hv
+    split at hfu
+    · exact (throw_ok.1 hfu).elim
+    · next h0 =>
+      cases pure_ok.1 hfu
+      split at h
+      · exact (unsup_ok.1 h).elim
+      · exact ⟨m, n, x, ha, Nat.pos_of_ne_zero (by simpa using h0), h⟩
 
 theorem inv_tuple2 {a b : Expr} (h : evalF n c fuel env (mk (.tuple [a, b])) = .ok w) :
     ∃ m x y, evalF m c fuel env a = .ok x ∧ evalF m c fuel env b = .ok y ∧
@@ -661,26 +699,27 @@ variable {x y : Val}
 /-- The three integer operators that only check for overflow. -/
 theorem binaryVals_arith {op : BinOp} {f : Int → Int → Int}
     (hop : ∀ x y, binaryVals op x y = (do chk (f (← x.asInt) (← y.asInt))))
-    (h : binaryVals op x y = .ok w) : ∃ a b, x = .int a ∧ y = .int b ∧ w = .int (f a b) := by
+    (h : binaryVals op x y = .ok w) :
+    ∃ a b, x = .int a ∧ y = .int b ∧ w = .int (f a b) ∧ TypedTLA.inI64 (f a b) := by
   rw [hop] at h
   msimp at h
   obtain ⟨a, rfl, b, rfl, h⟩ := h
   exact ⟨a, b, rfl, rfl, chk_ok h⟩
 
 theorem binaryVals_add (h : binaryVals .add x y = .ok w) :
-    ∃ a b, x = .int a ∧ y = .int b ∧ w = .int (a + b) :=
+    ∃ a b, x = .int a ∧ y = .int b ∧ w = .int (a + b) ∧ TypedTLA.inI64 (a + b) :=
   binaryVals_arith (fun _ _ => rfl) h
 
 theorem binaryVals_sub (h : binaryVals .sub x y = .ok w) :
-    ∃ a b, x = .int a ∧ y = .int b ∧ w = .int (a - b) :=
+    ∃ a b, x = .int a ∧ y = .int b ∧ w = .int (a - b) ∧ TypedTLA.inI64 (a - b) :=
   binaryVals_arith (fun _ _ => rfl) h
 
 theorem binaryVals_mul (h : binaryVals .mul x y = .ok w) :
-    ∃ a b, x = .int a ∧ y = .int b ∧ w = .int (a * b) :=
+    ∃ a b, x = .int a ∧ y = .int b ∧ w = .int (a * b) ∧ TypedTLA.inI64 (a * b) :=
   binaryVals_arith (fun _ _ => rfl) h
 
 theorem binaryVals_div (h : binaryVals .div x y = .ok w) :
-    ∃ a b, x = .int a ∧ y = .int b ∧ b ≠ 0 ∧ w = .int (a.tdiv b) := by
+    ∃ a b, x = .int a ∧ y = .int b ∧ b ≠ 0 ∧ w = .int (a.tdiv b) ∧ TypedTLA.inI64 (a.tdiv b) := by
   simp only [binaryVals] at h
   msimp at h
   obtain ⟨b, rfl, h⟩ := h
@@ -692,7 +731,7 @@ theorem binaryVals_div (h : binaryVals .div x y = .ok w) :
     exact ⟨a, b, rfl, rfl, by simpa using hb, chk_ok h⟩
 
 theorem binaryVals_rem (h : binaryVals .rem x y = .ok w) :
-    ∃ a b, x = .int a ∧ y = .int b ∧ b ≠ 0 ∧ w = .int (a.tmod b) := by
+    ∃ a b, x = .int a ∧ y = .int b ∧ b ≠ 0 ∧ w = .int (a.tmod b) ∧ TypedTLA.inI64 (a.tmod b) := by
   simp only [binaryVals] at h
   msimp at h
   obtain ⟨b, rfl, h⟩ := h
@@ -788,7 +827,7 @@ theorem builtinVals_slice {z : Val} (h : builtinVals .slice [x, y, z] = .ok w) :
   split at h
   · exact (undef_ok.1 h).elim
   · next hc =>
-    simp only [Bool.or_eq_true, decide_eq_true_eq, not_or, Int.not_lt] at hc
+    simp only [not_or, Int.not_lt] at hc
     exact ⟨xs, lo, hi, rfl, rfl, rfl, hc.1.1, hc.1.2, by omega, (pure_ok.1 h).symm⟩
 
 end vals
