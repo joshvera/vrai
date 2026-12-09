@@ -17,6 +17,8 @@ import Cert.Backward
 import Cert.Complete
 import Cert.Bin
 import Cert.ChunkLocal
+import Cert.Sym
+import Cert.SpockSym
 
 /-! CI checks the axioms of these theorems: only `propext`, `Classical.choice`, `Quot.sound`. -/
 #print axioms LeslieSim.CertOracle.refines_live
@@ -56,3 +58,10 @@ import Cert.ChunkLocal
 #print axioms LeslieSim.BackwardSim.soundness
 #print axioms LeslieSim.fin_trace_refines
 #print axioms LeslieSim.prophecy_no_forward
+#print axioms LeslieSim.LiveSym.expand_check
+#print axioms LeslieSim.LiveSym.refines_spec
+#print axioms LeslieSim.ring_live
+#print axioms LeslieSim.Ren.refines_spec_unfolded
+#print axioms LeslieSim.r3_live
+#print axioms SpockCert.certifyQ_sound
+#print axioms SpockCert.certifyQ_total

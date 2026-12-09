@@ -40,6 +40,17 @@ for b in ewd840__ring_of_3 pcr_product__five par_reach__mc peterson__two_procs \
     write_through_cache__live scheduling_allocator__refinement token_ring__live; do
   python3 ci/cert_mutants.py "$spockcert" "$out/$b.json" "$out/mutants" "$out/$b.ir.json"
 done
+# Symmetric models (F0015): quotient certificates (version 4), checked by unfolding the orbits.
+while read -r spec model; do
+  [[ -z "$spec" || "$spec" == \#* ]] && continue
+  f="$out/sym_$(basename "$spec" .spock)__$model.json"
+  (cd spock && ./target/release/spock check "$spec" --model "$model" --certificate "$f" | tail -1)
+  (cd spock && ./target/release/spock check "$spec" --model "$model" --ir-json "${f%.json}.ir.json")
+  "$spockcert" --ir "${f%.json}.ir.json" "$f" || failed=1
+done < ci/certs_sym.txt
+[[ $failed == 0 ]]
+python3 ci/cert_sym_mutants.py "$spockcert" "$out/sym_voting__three_acceptors.json" \
+  "$out/sym_voting__three_acceptors.ir.json" "$out/sym_mutants"
 # Each refused corpus refinement gets no certificate, for the reason listed.
 while IFS='|' read -r sm why; do
   [[ -z "$sm" || "$sm" == \#* ]] && continue

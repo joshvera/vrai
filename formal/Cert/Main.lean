@@ -1,5 +1,6 @@
 import Cert.Spock
 import Cert.Bin
+import Cert.SpockSym
 
 /-!
 `spockcert FILE...`: checks certificates that `spock check --certificate` wrote (F0014).
@@ -151,6 +152,57 @@ def load (path : String) (chunk : Option (Nat × Nat) := none) : IO Loaded := do
   let F : File := { st, rep, ini, tgt, seg, wit, q, levels, depth }
   return { w, F, total := true, pj, cj }
 
+
+/-- A symmetric certificate (version 4, F0015 §4): nodes are orbit representatives; `group`
+    lists the renamings besides the identity, `inits` pairs `[node, g]`, and `pis` gives each
+    edge's renaming. Aligned with the World by renaming: an initial state `s` matches
+    `[n, g]` when `g • st n = s`, and a successor `s'` of node `n` matches an edge when
+    `pi • s' = st to`. As in version 3, `rep` and the segments are the images under `f`. -/
+def loadQ (path : String) : IO (Json × Json × World × QFile) := do
+  let (pj, cj, st, ejs) ← readDoc path
+  let version ← liftD "version" (do nat (← field cj "version"))
+  unless version == 4 do throw (IO.userError s!"symmetric certificate version {version}; this checker reads version 4")
+  let k ← liftD "refinement" (do nat (← field cj "refinement"))
+  let w ← liftD "world" (World.ofProgramQ pj k)
+  let rep := st.map w.f
+  let size := st.size
+  let grp : Array Renaming ← liftD "group" (do
+    (← arr (← field cj "group")).toArray.mapM fun g => do
+      (← arr g).mapM fun p => do
+        let xs ← arr p
+        return (← nat (← at_ xs 0), ← nats (← at_ xs 1)))
+  let renOf (g : Nat) : Renaming := if g = 0 then [] else grp.getD (g - 1) []
+  let pairs ← liftD "inits" (do (← arr (← field cj "inits")).mapM fun p => do
+    let xs ← arr p
+    return (← nat (← at_ xs 0), ← nat (← at_ xs 1)))
+  let iniPick := w.initsL.toArray.map fun s =>
+    pairs.find? fun (n, g) => decide (Val.rename (renOf g) (st.getD n default) = s)
+  let ini := iniPick.map fun p => (p.map (·.1)).getD size
+  let ig := iniPick.map fun p => (p.map (·.2)).getD 0
+  let pjs ← liftD "pis" (do arr (← field cj "pis"))
+  let mut tgt := #[]
+  let mut seg := #[]
+  let mut pi := #[]
+  for n in [0:size] do
+    let tos := (ejs.getD n #[]).toList
+    let gs ← liftD "pis" (nats (pjs.getD n Json.null))
+    let edges := tos.zip gs
+    let succs := w.succL (st.getD n default)
+    let row := succs.toArray.map fun s' =>
+      (edges.find? fun (to, g) => decide (Val.rename (renOf g) s' = st.getD to default)).map
+        fun (to, g) => (to, g, s')
+    tgt := tgt.push (row.map fun r => (r.map (·.1)).getD size)
+    seg := seg.push (row.map fun r => (r.map fun (_, _, s') => [rep.getD n default, w.f s']).getD [])
+    pi := pi.push (row.map fun r => (r.map (·.2.1)).getD 0)
+  let depth ← liftD "depth" (do nat (← field cj "depth"))
+  let base : File := { st, rep, ini, tgt, seg, wit := #[], q := #[], levels := #[], depth }
+  return (pj, cj, w, { toFile := base, grp := grp, ig := ig, pi := pi })
+
+/-- Whether a certificate is symmetric (version 4). Binary certificates are version 3. -/
+def isSymmetric (path : String) : IO Bool := do
+  let (_, cj, _, _) ← readDoc path
+  return (field cj "group").toOption.isSome
+
 /-- `spockcert [--chunk j/k] [--ir IR.json] FILE...`. A certificate passes when `spockcert` passes
     it without `--chunk`, or with each of `--chunk 0/k` … `--chunk (k-1)/k` (`certifyChunk_all`). With `--ir`, each file's embedded program must equal
     the given IR (as JSON), which binds a pass to an IR made from the source independently
@@ -180,6 +232,29 @@ def main (args : List String) : IO UInt32 := do
   for path in files do
     let t0 ← IO.monoMsNow
     try
+      if ← isSymmetric path then
+        if chunk.isSome || leanOut.isSome then
+          throw (IO.userError "--chunk and --lean aren't supported for symmetric certificates yet")
+        let (pj, cj, w, F) ← loadQ path
+        let bound := match ir with
+          | some j => j == pj
+          | none => true
+        let name := match (do
+            let r ← at_ (← arr (← field (← field pj "model") "refinements"))
+              (← nat (← field cj "refinement"))
+            str (← field r "name")) with
+          | .ok n => n
+          | .error _ => "?"
+        let t1 ← IO.monoMsNow
+        let ok := certifyQ w F && bound
+        let t2 ← IO.monoMsNow
+        let verdict := if ok then (if ir.isSome then "pass" else "pass (unbound; give --ir)")
+          else if !bound then "fail (the embedded program is not the given IR)"
+          else if w.refused then "fail (constraints or a view)"
+          else "fail"
+        IO.println s!"{path}: {verdict}: {name}; symmetric: {F.st.size} representatives, {F.grp.size + 1} renamings, {F.st.size * (F.grp.size + 1)} unfolded nodes; load {t1 - t0} ms, check {t2 - t1} ms"
+        unless ok && ir.isSome do failed := failed + 1
+        continue
       let l ← load path chunk
       let pj := l.pj
       let bound := match ir with
