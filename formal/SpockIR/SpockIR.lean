@@ -12,3 +12,4 @@ import SpockIR.Rename
 import SpockIR.SymEval
 import SpockIR.SymAgree
 import SpockIR.RenameOps
+import SpockIR.OpsEquiv
