@@ -16,6 +16,12 @@ Trusted: Lean's kernel, Typed TLA's semantics, and the hand translations (`Token
   BFS) is for `decide +kernel`; `verifyN` (`Std.TreeSet`) is for `native_decide`.
 - `Replay.lean`: refutations. `refuteB_sound : refuteB M fuel = true → ¬ Safe M` (invariant
   violation, error or deadlock on a replayed trace).
+- `Live.lean`: liveness under `WF(next)`, on `TypedTLA.Temporal`. `Stab M P` is `◇□P`, `LeadsTo M P Q`
+  is `P ~> Q`. `stab_rep` and `leadsTo_rep` are the generic theorems; `stab_sound : checkStab M P t rk
+  = true → Safe M ∧ Stab M P` and `leadsTo_sound : checkLeads M P Q t u rk = true → Safe M ∧ LeadsTo M
+  P Q` hold for any trees and any rank. `verifyStabK`/`verifyStabN` and `verifyLeadsK`/`verifyLeadsN`
+  compute the trees and the rank in the term. Sound only: completeness is not proved, so a
+  rejection means nothing.
 - `Search.lean`: untrusted search, used by `verifyN` and `scripts/counts.lean`.
 - `Tree.lean`: the state tree and breadth-first search, generic in the element type and its order;
   used at `Val` (`verifyK`) and at `SpockIR.Val` (`verifyIR`).
@@ -56,10 +62,12 @@ with type 0); the pointwise diff of the hand terms against Spock's own IR dump.
 
 | Theorem | Model | States | Checked by | Time |
 |---|---|---|---|---|
-| `tokenRing33`, `tokenRing44` | token ring 3x3, 4x4 | 27, 256 | kernel | 28 s for `Proofs/Kernel` |
+| `tokenRing33`, `tokenRing44` | token ring 3x3, 4x4 | 27, 256 | kernel | 57 s for `Proofs/Kernel` (45 s before the liveness proofs; 4 shared CPUs) |
+| `tokenRingStab33` (`◇□unique_token`), `tokenRingLeads33` (`c[0] = c[2] ~> c[0] ≠ c[2]`) | token ring 3x3 | 27 | kernel | |
 | `paxosOne` | Paxos one_acceptor | 25 | kernel | |
 | `lostUpdateOne`, `lostUpdateTwo` (refuted) | lost update | 3, violation at depth 5 | kernel | |
-| `tokenRing55`, `tokenRing66` | token ring 5x5, 6x6 | 3,125, 46,656 | `native_decide` | ~4 s for `Proofs/Native` |
+| `tokenRing55`, `tokenRing66` | token ring 5x5, 6x6 | 3,125, 46,656 | `native_decide` | 27 s for `Proofs/Native` (5 s without `tokenRingStab66`) |
+| `tokenRingStab55`, `tokenRingStab66` (`◇□unique_token`; 6x6 is spock's `six` with its property `stab`) | token ring 5x5, 6x6 | 3,125, 46,656 | `native_decide` | |
 | `paxosThree` | Paxos three_acceptors | 3,921 | `native_decide` | |
 | `paxosThreeBallots` (`Proofs/Big`, not in default build) | Paxos three_ballots | 185,369 | `native_decide` | 1m7s |
 | `tokenRing33IR`, `paxosOneIR`, `lostUpdateOneIR`; `lostUpdateTwo_ir` (`verifyIR` false) | through the IR | 27, 25, 3 | kernel | 60 s for `Proofs/IR` |
@@ -69,6 +77,9 @@ with type 0); the pointwise diff of the hand terms against Spock's own IR dump.
 `Proofs/IR` and `Proofs/IRNative` also check `verifyIR M = verifyK M` (token ring 3x3, Paxos
 one_acceptor, lost update with one and two transactions) and `verifyIR M = verifyN M` (Paxos
 three_acceptors).
+
+Negative tests in `Proofs/Kernel`: a token ring where node 0 may create a token at any time is safe
+but its `◇□unique_token` is rejected; `◇□(c[0] = 0)` and `unique_token ~> ¬unique_token` are rejected.
 
 `native_decide` trusts the Lean compiler and adds one axiom per theorem
 (`<thm>._native.native_decide.ax_1_1`). `scripts/axioms.lean` fails on any other axiom.

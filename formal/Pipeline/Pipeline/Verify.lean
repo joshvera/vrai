@@ -14,10 +14,13 @@ namespace Pipeline
 
 open TypedTLA
 
-/-- The structural search of a model's states: `Tree.search` from the initial states. -/
+/-- The structural search of a model's states reachable from `seeds`: `Tree.search`. -/
+def SearchK.searchFrom (M : Model) (seeds : List Val) (fuel : Nat) : VTree :=
+  Tree.search Val.cmp (fun s => (evA (Model.env s) M.next).1) seeds fuel
+
+/-- The structural search of a model's states, from its initial states. -/
 def SearchK.search (M : Model) (fuel : Nat) : VTree :=
-  Tree.search Val.cmp (fun s => (evA (Model.env s) M.next).1)
-    (sortVals (evA (fun _ => none) M.init).1) fuel
+  SearchK.searchFrom M (sortVals (evA (fun _ => none) M.init).1) fuel
 
 /-- Search and check, for the kernel. `fuel` bounds the search's depth; too little fails. -/
 def verifyK (M : Model) (fuel : Nat := 1000) : Bool := checkTree M (SearchK.search M fuel)

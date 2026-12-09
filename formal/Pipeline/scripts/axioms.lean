@@ -22,12 +22,18 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.Proofs.memOnMap_unsafe, ``Pipeline.Proofs.memOnMap_rejected,
   ``Pipeline.Proofs.lenOfSet_unsafe, ``Pipeline.Proofs.lenOfSet_rejected,
   ``Pipeline.Proofs.mem_nonstrict_unsound, ``Pipeline.Proofs.mapOfChoose_ir,
-  ``Pipeline.Proofs.chooseEmpty_rejected]
+  ``Pipeline.Proofs.chooseEmpty_rejected,
+  -- M2: liveness under weak fairness
+  ``Pipeline.stab_rep, ``Pipeline.leadsTo_rep, ``Pipeline.stab_sound, ``Pipeline.leadsTo_sound,
+  ``Pipeline.verifyStabK_sound, ``Pipeline.verifyLeadsK_sound, ``Pipeline.verifyStabN_sound,
+  ``Pipeline.verifyLeadsN_sound, ``Pipeline.Proofs.tokenRingStab33,
+  ``Pipeline.Proofs.tokenRingLeads33]
 
 def native : List Lean.Name := [``Pipeline.Proofs.tokenRing55, ``Pipeline.Proofs.tokenRing66,
   ``Pipeline.Proofs.paxosThree, ``Pipeline.Proofs.paxosThreeBallots,
   ``Pipeline.Proofs.tokenRing44_ir, ``Pipeline.Proofs.tokenRing55_ir,
-  ``Pipeline.Proofs.paxosThree_ir]
+  ``Pipeline.Proofs.paxosThree_ir,
+  ``Pipeline.Proofs.tokenRingStab55, ``Pipeline.Proofs.tokenRingStab66]
 
 /-- Theorems that follow from a compiled verdict: they carry that verdict's axiom. -/
 def derived : List (Lean.Name × Lean.Name) := [

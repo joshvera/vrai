@@ -1,4 +1,4 @@
-import Pipeline.Verify
+import Pipeline.Live
 import Pipeline.TokenRing
 import Pipeline.Paxos
 
@@ -20,7 +20,17 @@ theorem tokenRing66 : Safe (TokenRing.model 6 6) := verifyN_sound (by native_dec
 /-- Paxos `three_acceptors` (MCPaxosTiny, 3,921 states). -/
 theorem paxosThree : Safe (Paxos.model Paxos.threeAcceptors) := verifyN_sound (by native_decide)
 
+/-- Token ring 5x5 stabilizes: `◇□unique_token` under `WF(next)`. -/
+theorem tokenRingStab55 : Safe (TokenRing.model 5 5) ∧
+    Stab (TokenRing.model 5 5) (TokenRing.uniqueToken 5 5) := verifyStabN_sound (by native_decide)
+
+/-- Token ring, spock's `six`, stabilizes: the model's own property `stab`. -/
+theorem tokenRingStab66 : Safe (TokenRing.model 6 6) ∧
+    Stab (TokenRing.model 6 6) (TokenRing.uniqueToken 6 6) := verifyStabN_sound (by native_decide)
+
 end Pipeline.Proofs
 
 #print axioms Pipeline.Proofs.tokenRing66
 #print axioms Pipeline.Proofs.paxosThree
+#print axioms Pipeline.Proofs.tokenRingStab55
+#print axioms Pipeline.Proofs.tokenRingStab66

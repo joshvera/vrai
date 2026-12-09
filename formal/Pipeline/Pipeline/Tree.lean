@@ -140,6 +140,9 @@ theorem mem_sound {y : Val} {t : VTree} (h : mem y t = true) : y ∈ t.toList :=
 
 abbrev ins (y : Val) (t : VTree) : VTree × Bool := Tree.ins Val.cmp y t
 
+theorem all_sound {p : Val → Bool} {t : VTree} (h : t.all p = true) : ∀ x ∈ t.toList, p x = true :=
+  Tree.all_sound h
+
 end VTree
 
 end Pipeline
