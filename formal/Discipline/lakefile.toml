@@ -1,0 +1,14 @@
+name = "Discipline"
+version = "0.1.0"
+defaultTargets = ["Discipline", "discipline"]
+
+[[require]]
+name = "SpockIR"
+path = "../SpockIR"
+
+[[lean_lib]]
+name = "Discipline"
+
+[[lean_exe]]
+name = "discipline"
+root = "Main"
