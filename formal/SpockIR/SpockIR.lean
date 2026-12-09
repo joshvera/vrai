@@ -13,3 +13,5 @@ import SpockIR.SymEval
 import SpockIR.SymAgree
 import SpockIR.RenameOps
 import SpockIR.OpsEquiv
+import SpockIR.LoopEquiv
+import SpockIR.Equivariant
