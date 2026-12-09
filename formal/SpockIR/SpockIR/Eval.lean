@@ -421,8 +421,18 @@ def evalF : Nat → Ctx → Nat → Env → Expr → M Val
   | .local_ l => match env[l]? with
     | some v => pure v
     | none => unsup s!"no local {l}"
-  | .field e i => do fieldVals (← evalF n c fuel env e) i
-  | .component e i => do componentVals (← evalF n c fuel env e) i
+  | .field e i => do
+    match ← evalF n c fuel env e with
+    | .struct _ fs => match fs[i]? with
+      | some v => pure v
+      | none => unsup s!"no field {i}"
+    | _ => unsup "a field of a value that isn't a struct"
+  | .component e i => do
+    match ← evalF n c fuel env e with
+    | .tuple fs => match fs[i]? with
+      | some v => pure v
+      | none => unsup s!"no component {i}"
+    | _ => unsup "a component of a value that isn't a tuple"
   | .index b k => do
     let bv ← evalF n c fuel env b
     let kv ← evalF n c fuel env k
