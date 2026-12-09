@@ -8,3 +8,4 @@ import SpockIR.Mono
 import SpockIR.BigStep
 import SpockIR.Order
 import SpockIR.Sorted
+import SpockIR.Rename
