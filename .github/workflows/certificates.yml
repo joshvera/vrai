@@ -1,7 +1,7 @@
 name: certificates
 on:
   push:
-    paths: ["spock/**", "formal/Cert/**", "formal/SpockIR/**", "formal/Composed/**", "ci/cert*", ".github/workflows/certificates.yml"]
+    paths: ["spock/**", "formal/Cert/**", "formal/SpockIR/**", "formal/Composed/**", "ci/cert*", ".github/workflows/certificates.yml", ".github/actions/lean/**"]
   workflow_dispatch:
 jobs:
   # Spock emits certificates for corpus refinements; the Lean checker (formal/Cert) checks
@@ -12,7 +12,9 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
-      - run: curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none && echo "$HOME/.elan/bin" >> $GITHUB_PATH
+      - uses: ./.github/actions/lean
+        with:
+          key: cert
       - name: build the Lean checker
         working-directory: formal/Cert
         shell: bash

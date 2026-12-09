@@ -1,0 +1,24 @@
+# Installs elan and restores the Lake build directories of formal/ from the Actions cache
+# (served by Jog's cache on Jog runners). Lake keys every build product by the hashes of its
+# inputs and replays a cached module's messages, so a restored .lake rebuilds only what changed
+# and build.log still carries every "depends on axioms" and sorry line the checks grep for.
+name: lean
+description: elan, and the formal/ Lake builds cached between runs
+inputs:
+  key:
+    description: names this job's cache; jobs that build different packages need different keys
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+        echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+    - uses: actions/cache@v4
+      with:
+        path: |
+          formal/*/.lake
+          formal/Interop/*/.lake
+        key: lake-${{ inputs.key }}-${{ hashFiles('formal/**/*.lean', 'formal/**/lakefile.*', 'formal/**/lake-manifest.json', 'formal/**/lean-toolchain', '!formal/**/.lake/**') }}
+        restore-keys: lake-${{ inputs.key }}-

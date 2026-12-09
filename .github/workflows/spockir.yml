@@ -1,7 +1,7 @@
 name: spockir
 on:
   push:
-    paths: ["formal/SpockIR/**", "formal/Composed/**", "tools/spock/**", "ci/**", ".github/workflows/spockir.yml"]
+    paths: ["formal/SpockIR/**", "formal/Composed/**", "tools/spock/**", "ci/**", ".github/workflows/spockir.yml", ".github/actions/lean/**"]
   workflow_dispatch:
 env:
   # The spock fork commit whose IR the Lean mirror follows.
@@ -17,7 +17,13 @@ jobs:
           repository: joshvera/spock
           ref: ${{ env.SPOCK_REV }}
           path: spock
-      - run: curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none && echo "$HOME/.elan/bin" >> $GITHUB_PATH
+      # The pinned spock's dependencies; its own crates still build each run.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: spock
+      - uses: ./.github/actions/lean
+        with:
+          key: spockir
       - name: build the Lean mirror
         working-directory: formal/SpockIR
         shell: bash
