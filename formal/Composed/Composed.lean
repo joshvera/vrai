@@ -13,6 +13,7 @@ import Composed.DecideSearch
 import Composed.Decide
 import Composed.DecideVelvet
 import Composed.DecideScale
+import Composed.Examples.DecideFrom
 import Composed.LentilTLA
 import Composed.LeslieBridge
 import Composed.Examples.Net
@@ -33,14 +34,24 @@ import Composed.EffectFrontier
 import Composed.EffectAdequacy
 import Composed.Examples.NetAttempt
 import Composed.Examples.NetAttemptHidden
+import Composed.EffectAttemptOps
 import Composed.Examples.NetAttemptOps
+import Composed.EffectHiddenFin
+import Composed.Examples.NetAttemptCycle
+import Composed.EffectAnswerLoop
+import Composed.Examples.NetAttemptLoop
+import Composed.Examples.NetAttemptFrom
+import Composed.EffectAttemptMarked
+import Composed.Examples.NetAttemptMarked
 import Composed.EffectFrame
 import Composed.EffectSource
+import Composed.EffectSourceRuns
 import Composed.Examples.NetSource
 import Composed.EffectSourcePrefix
 import Composed.EffectSourceCommit
 import Composed.Examples.NetTerms
 import Composed.Examples.TokenRing
+import Composed.Examples.TokenRingDrivers
 import Composed.Examples.LeslieSim
 import Composed.Lawful
 import Composed.Examples.LawfulCounter
@@ -619,6 +630,28 @@ in the package fails the build through its warning.
 #print axioms Composed.Act.evalFin_eq_some
 #print axioms Composed.Act.isSome_evalFin
 #print axioms Composed.Act.wp_iff_evalFin
+#print axioms Composed.Act.Exact.bindOn
+#print axioms Composed.Act.evalFOn_exact
+#print axioms Composed.Act.run_iff_evalFOn
+#print axioms Composed.Act.halts_iff_evalFOn
+#print axioms Composed.Act.diverges_iff_evalFOn
+#print axioms Composed.Act.evalFinOn_eq_none
+#print axioms Composed.Act.evalFinOn_eq_some
+#print axioms Composed.Act.isSome_evalFinOn
+#print axioms Composed.Act.wp_iff_evalFinOn
+#print axioms Composed.Act.Finitary.on
+#print axioms Composed.Act.FinitaryOn.mono
+#print axioms Composed.Act.FinitaryOn.loopClosed
+#print axioms Composed.Examples.DecideFrom.no_bound_up
+#print axioms Composed.Examples.DecideFrom.no_finitary_up
+#print axioms Composed.Examples.DecideFrom.no_finitaryOn_up_succ
+#print axioms Composed.Examples.DecideFrom.no_finitaryAt_up_one
+#print axioms Composed.Examples.DecideFrom.up_diverges_succ
+#print axioms Composed.Examples.DecideFrom.upAt0
+#print axioms Composed.Examples.DecideFrom.evalFinOn_up
+#print axioms Composed.Examples.DecideFrom.up_exact_zero
+#print axioms Composed.Examples.DecideFrom.up_wp_zero
+#print axioms Composed.Examples.DecideFrom.up_halts_zero_not_one
 #print axioms Composed.Act.Exact.congr
 #print axioms Composed.Act.Exact.decHalts
 #print axioms Composed.Act.Exact.decDiverges
@@ -720,6 +753,36 @@ in the package fails the build through its warning.
 #print axioms Composed.Examples.TokenRing.lossy_loses
 #print axioms Composed.Examples.TokenRing.dup_breaks_mutex
 #print axioms Composed.Examples.TokenRing.dup_not_refines
+#print axioms Composed.Prog.toTransition_world_sim
+#print axioms Composed.Examples.TokenRing.ring_init_iff
+#print axioms Composed.Examples.TokenRing.ring_sim
+#print axioms Composed.Examples.TokenRing.mutex_driver
+#print axioms Composed.Examples.TokenRing.mutex_driver_all
+#print axioms Composed.Examples.TokenRing.newSim_of_total
+#print axioms Composed.Examples.TokenRing.ring_moves
+#print axioms Composed.Examples.TokenRing.bag_moves
+#print axioms Composed.Examples.TokenRing.fifo_moves
+#print axioms Composed.Examples.TokenRing.lossy_moves
+#print axioms Composed.Examples.TokenRing.bag_behavior_zero
+#print axioms Composed.Examples.TokenRing.succ_zero_ne
+#print axioms Composed.Examples.TokenRing.dead_refines
+#print axioms Composed.Examples.TokenRing.dead_no_behavior
+#print axioms Composed.Examples.TokenRing.refines_never_errs
+#print axioms Composed.Examples.TokenRing.bits_hsim
+#print axioms Composed.Examples.TokenRing.bits_newSim
+#print axioms Composed.Examples.TokenRing.bits_mutex
+#print axioms Composed.Examples.TokenRing.bits_moves
+#print axioms Composed.Examples.TokenRing.lossyBits_hsim
+#print axioms Composed.Examples.TokenRing.lossyBits_mutex
+#print axioms Composed.Examples.TokenRing.lossyBits_moves
+#print axioms Composed.Examples.TokenRing.twoStack_hsim
+#print axioms Composed.Examples.TokenRing.twoStack_newSim
+#print axioms Composed.Examples.TokenRing.twoStack_mutex
+#print axioms Composed.Examples.TokenRing.twoStack_moves_reversal
+#print axioms Composed.Examples.TokenRing.twoStack_moves
+#print axioms Composed.Examples.TokenRing.stale_hsim
+#print axioms Composed.Examples.TokenRing.stale_breaks
+#print axioms Composed.Examples.TokenRing.stale_no_newSim
 #print axioms Composed.Prog.runL_nil_site
 #print axioms Composed.Prog.runL_nil_keeps_on
 #print axioms Composed.Prog.rollback_related_gap_on
@@ -821,6 +884,107 @@ in the package fails the build through its warning.
 #print axioms Composed.Examples.NetEffect.stranded_skip
 #print axioms Composed.Examples.NetEffect.flaky_retry_ops_bounded
 #print axioms Composed.Examples.NetEffect.stranded_log_accepted
+#print axioms Composed.Prog.runL_counts
+#print axioms Composed.Prog.skip_world_opsK
+#print axioms Composed.Prog.acheck_attempts_world_opsK
+#print axioms Composed.Prog.attempts_world_opsK_answered
+#print axioms Composed.Examples.NetEffect.flaky_retry_ops_any
+#print axioms Composed.Examples.NetEffect.flaky_retry_ops_sr
+#print axioms Composed.Examples.NetEffect.stranded_log_accepted_churn
+#print axioms Composed.Examples.NetEffect.flaky_retry_ops_swap
+#print axioms Composed.Examples.NetEffect.swap_execution
+#print axioms Composed.Examples.NetEffect.swap_log_rejected
+#print axioms Composed.Examples.NetEffect.swap_log_accepted
+#print axioms Composed.Prog.logOf_eq_unmark
+#print axioms Composed.Prog.mcheck_exact
+#print axioms Composed.Prog.mcheck_answers
+#print axioms Composed.Prog.marked_sim
+#print axioms Composed.Prog.mcheck_attempts
+#print axioms Composed.Prog.mcheck_attempts_world_ops
+#print axioms Composed.Prog.mcheck_world_ops_answered
+#print axioms Composed.Examples.NetEffect.phantom_rejected_plain
+#print axioms Composed.Examples.NetEffect.phantom_accepted_churn
+#print axioms Composed.Examples.NetEffect.dup_accepted_churn
+#print axioms Composed.Examples.NetEffect.dup_rejected_plain
+#print axioms Composed.Examples.NetEffect.flaky_marked_any
+#print axioms Composed.Examples.NetEffect.flaky_marked_swap
+#print axioms Composed.Examples.NetEffect.phantom_rejected_marked
+#print axioms Composed.Examples.NetEffect.dup_rejected_marked
+#print axioms Composed.Examples.NetEffect.swap_log_accepted_marked
+#print axioms Composed.Examples.NetEffect.swap_log_rejected_unmarked
+#print axioms Composed.Examples.NetEffect.phantom_accepted_marked
+#print axioms Composed.Prog.bfs_last_nil
+#print axioms Composed.Prog.Hidden.closed_of_cover
+#print axioms Composed.Prog.Hidden.closerFin_ok
+#print axioms Composed.Prog.Hidden.mem_closerFin
+#print axioms Composed.Prog.Hidden.closer_ok_iff_finite
+#print axioms Composed.Prog.no_closer_of_infinite
+#print axioms Composed.Prog.acheck_answers_closerFin
+#print axioms Composed.Prog.safeF_iff_never_rejected_fin
+#print axioms Composed.Prog.attempts_answered_fin
+#print axioms Composed.Examples.NetEffect.requeue_gap
+#print axioms Composed.Examples.NetEffect.rot_covers
+#print axioms Composed.Examples.NetEffect.requeue_answered
+#print axioms Composed.Examples.NetEffect.fifo_rot_safeF_iff
+#print axioms Composed.Examples.NetEffect.cycle_execution
+#print axioms Composed.Examples.NetEffect.cycle_log_rejected
+#print axioms Composed.Examples.NetEffect.cycle_log_rejected_K1
+#print axioms Composed.Examples.NetEffect.cycle_log_accepted
+#print axioms Composed.Prog.acheckBy_exact
+#print axioms Composed.Prog.acheckBy_exactOn
+#print axioms Composed.Prog.acheckBy_answersOn
+#print axioms Composed.Prog.acheckBy_attempts
+#print axioms Composed.Prog.safeF_iff_never_rejectedBy
+#print axioms Composed.Prog.acheck_answersOn
+#print axioms Composed.Prog.runL_loop_ind
+#print axioms Composed.Prog.Search.fin_exactOn
+#print axioms Composed.Prog.acheck_answers_closerFinOn
+#print axioms Composed.Prog.safeF_iff_never_rejected_finOn
+#print axioms Composed.Prog.attempts_answered_finOn
+#print axioms Composed.Examples.NetEffect.climb_round
+#print axioms Composed.Examples.NetEffect.clModel
+#print axioms Composed.Examples.NetEffect.cl_frontInv
+#print axioms Composed.Examples.NetEffect.bump_covers
+#print axioms Composed.Examples.NetEffect.bump_no_cover
+#print axioms Composed.Examples.NetEffect.cl_answers
+#print axioms Composed.Examples.NetEffect.cl_exact
+#print axioms Composed.Examples.NetEffect.cl_safeF_iff
+#print axioms Composed.Examples.NetEffect.cl_attempts
+#print axioms Composed.Examples.NetEffect.flaky_cl
+#print axioms Composed.Examples.NetEffect.climb_log_accepted
+#print axioms Composed.Examples.NetEffect.climb_log_rejected
+#print axioms Composed.Examples.NetEffect.pass_log_rejected_id
+#print axioms Composed.Examples.NetEffect.pass_climb_log_accepted
+#print axioms Composed.Examples.NetEffect.climb_log_rejected_hidden
+#print axioms Composed.Examples.NetEffect.no_finModel_climb
+#print axioms Composed.Examples.NetEffect.no_finModel_climb_all
+#print axioms Composed.Examples.DecideFrom.no_finModel_up
+#print axioms Composed.Examples.DecideFrom.upModel
+#print axioms Composed.Examples.DecideFrom.up_answers
+#print axioms Composed.Examples.DecideFrom.up_exact
+#print axioms Composed.Examples.DecideFrom.capOn
+#print axioms Composed.Examples.DecideFrom.evalFinOn_cap
+#print axioms Composed.Examples.DecideFrom.cap_exact_zero
+#print axioms Composed.Examples.DecideFrom.cap_wp
+#print axioms Composed.Examples.DecideFrom.no_finitaryOn_cap
+#print axioms Composed.Examples.DecideFrom.no_finitary_cap
+#print axioms Composed.Prog.runL_cut_some_inv
+#print axioms Composed.Prog.mem_lineEndsF
+#print axioms Composed.Prog.acheckF_exact
+#print axioms Composed.Prog.acheckF_answers
+#print axioms Composed.Prog.acheckF_agrees
+#print axioms Composed.Prog.safeF_iff_never_rejectedF
+#print axioms Composed.Prog.acheckF_attempts
+#print axioms Composed.Examples.NetEffect.drain_round
+#print axioms Composed.Examples.NetEffect.dl_answers
+#print axioms Composed.Examples.NetEffect.dl_safeF_iff
+#print axioms Composed.Examples.NetEffect.dl_attempts
+#print axioms Composed.Examples.NetEffect.flaky_dl
+#print axioms Composed.Examples.NetEffect.drain_log_accepted
+#print axioms Composed.Examples.NetEffect.drain_log_rejected
+#print axioms Composed.Examples.NetEffect.drain_fuel0_none
+#print axioms Composed.Examples.NetEffect.spin_never_answered
+#print axioms Composed.Examples.NetEffect.spin_log_accepted
 #print axioms Composed.Examples.NetEffect.null_not_covers_bag
 #print axioms Composed.Examples.NetEffect.totalFifo_covers_fifo
 #print axioms Composed.Examples.NetEffect.totalFifo_logs
@@ -861,3 +1025,5 @@ in the package fails the build through its warning.
 #print axioms Composed.Examples.ConservativeMutants.goSource_step
 #print axioms Composed.Examples.ConservativeMutants.goSource_isBehavior
 #print axioms Composed.Examples.ConservativeMutants.goModel_isBehavior_source
+#print axioms Composed.Source.seval_of_runs
+#print axioms Composed.Examples.NetSource.restore_run_listed

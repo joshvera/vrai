@@ -462,6 +462,46 @@ theorem certify_not_closed (w : World) (F : File) (hc : w.oracle.check (F.lcert 
   rw [(certify_closure_iff_reachable w F hc hr).mpr h] at hmc
   cases hmc
 
+/-- **The reachability test is exact for the certificate.** On a certificate whose
+    `LiveOracle` check passes, the test passes iff every certificate node is reachable from
+    an initial node. So a certificate that fails it has a node that no run of the graph from
+    the initial nodes visits (`certify_unreachable_node`). -/
+theorem certify_reachable_iff (w : World) (F : File) (hc : w.oracle.check (F.lcert w) = true) :
+    w.oracle.reachable (F.lcert w) = true ↔
+      ∀ n, n < (F.lcert w).size → (w.oracle.fgraph (F.lcert w)).Reach
+        (fun n => ∃ k, k < w.initsL.length ∧ n = (F.lcert w).ini k) n :=
+  LiveOracle.reachable_iff (LiveOracle.safeOK_of_check _ _ hc)
+
+/-- **What `spockcert`'s "some certificate node is not reachable" means.** The
+    `LiveOracle` check passes and the reachability test fails: then some certificate node is
+    not reachable from the certificate's initial nodes. -/
+theorem certify_unreachable_node (w : World) (F : File)
+    (hc : w.oracle.check (F.lcert w) = true) (hr : w.oracle.reachable (F.lcert w) = false) :
+    ∃ n, n < (F.lcert w).size ∧ ¬ (w.oracle.fgraph (F.lcert w)).Reach
+      (fun n => ∃ k, k < w.initsL.length ∧ n = (F.lcert w).ini k) n :=
+  Classical.byContradiction fun h => by
+    rw [(certify_reachable_iff w F hc).mpr fun n hn =>
+      Classical.byContradiction fun hn' => h ⟨n, hn, hn'⟩] at hr
+    cases hr
+
+/-- **`spockcert`'s "not machine closed", as an equivalence: a corollary.** This is
+    `LiveOracle.not_closed_iff` on the model's oracle, which is `fair_extension_iff` negated:
+    under `hreach` (every certificate node is reachable from the initial nodes) the
+    reachability test passes (`certify_reachable_iff`) and what is left is the
+    machine-closure test. `certify_not_closed` is the forward direction without `hreach`;
+    when the reachability test fails, `certify_unreachable_node` says what that means, and
+    the CLI reports it. -/
+theorem certify_not_closed_iff (w : World) (F : File) (hc : w.oracle.check (F.lcert w) = true)
+    (hreach : ∀ n, n < (F.lcert w).size → (w.oracle.fgraph (F.lcert w)).Reach
+      (fun n => ∃ k, k < w.initsL.length ∧ n = (F.lcert w).ini k) n) :
+    (w.oracle.reachable (F.lcert w) &&
+        !(w.oracle.fgraph (F.lcert w)).mcB w.sf (List.finRange _)) = true ↔
+      ¬ ∀ e₀, w.concrete.toSpec.safety_stutter e₀ → ∀ N,
+        ∃ e, (∀ t, t ≤ N → e t = e₀ t) ∧ w.concrete.toSpec.safety_stutter e ∧
+          ∀ k, fairness (w.sf k) (w.H k) e :=
+  LiveOracle.not_closed_iff (LiveOracle.safeOK_of_check _ _ hc) w.oracle_exact
+    List.mem_finRange hreach
+
 /-- The model's reachable states, by its own `init` and steps. -/
 inductive World.Reach (w : World) : Val → Prop
   | init {s : Val} : s ∈ w.initsL → w.Reach s

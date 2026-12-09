@@ -287,7 +287,9 @@ def main (args : List String) : IO UInt32 := do
       -- Why a failed whole check failed. On a certificate whose `LiveOracle` check passes, a
       -- failed machine-closure test is a node with no fair path (`LGraph.mcB_iff`). When the
       -- reachability test passes too, it is a finite run of the model with no fair extension
-      -- (`certify_not_closed`), and only then the verdict says "not machine closed". The
+      -- (`certify_not_closed`), and only then the verdict says "not machine closed". When it
+      -- fails, some certificate node is unreachable in the certificate's graph
+      -- (`certify_unreachable_node`), and the verdict says that instead. The
       -- tests are re-run for the verdict, without `--chunk` only (they need every row).
       let noFairPath := !ok && chunk.isNone && l.w.oracle.check (l.F.lcert l.w) &&
         !(l.w.oracle.fgraph (l.F.lcert l.w)).mcB l.w.oracle.sf (List.finRange _)
@@ -303,7 +305,7 @@ def main (args : List String) : IO UInt32 := do
         else if l.w.refused then "fail (constraints, symmetry or a view)"
         else if l.w.initsL.isEmpty then "fail (the model has no initial state)"
         else if notClosed then "fail (the model's fairness is not machine closed: a finite run of the model has no fair continuation)"
-        else if noFairPath then "fail (a certificate node has no fair continuation; the reachability test did not reach every node from the initial nodes, so the node is not shown to be a state of the model)"
+        else if noFairPath then "fail (a certificate node has no fair continuation, and some certificate node is not reachable from the certificate's initial nodes along its edges (certify_unreachable_node): the certificate is not the graph the model reaches, so this is no verdict on the model's fairness)"
         else "fail"
       IO.println s!"{path}: {verdict}: {name}; ir fingerprint {hash pj.compress} (64-bit, not a digest); {l.F.st.size} nodes, {edges} edges, {l.w.spec.size} spec fairness instances, {l.w.helpers.size} helpers; load {t1 - t0} ms, check {t2 - t1} ms"
       unless ok && ir.isSome do failed := failed + 1
