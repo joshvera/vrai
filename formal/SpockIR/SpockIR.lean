@@ -11,3 +11,4 @@ import SpockIR.Sorted
 import SpockIR.Rename
 import SpockIR.SymEval
 import SpockIR.SymAgree
+import SpockIR.RenameOps

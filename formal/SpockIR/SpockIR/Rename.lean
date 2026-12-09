@@ -446,13 +446,13 @@ theorem pck_snd_map_renE (g : Renaming) {es : List (Val × Val)} (h : PCK Prod.s
   obtain ⟨y, hy, rfl⟩ := List.mem_map.1 hb
   simp only [renE, compat_rename]; exact h x hx y hy
 
-theorem sorted_renMap (g : Renaming) {es : List (Val × Val)} (hw : ∀ e ∈ es, WF e.1 ∧ WF e.2)
+theorem sorted_renMap (g : Renaming) {es : List (Val × Val)} (hw : ∀ e ∈ es, WF e.1)
     (hpc : PCK Prod.fst es) (hs : SortedM es) : SortedM (renMap g es) := by
   refine sorted_sortBy (pck_map_renE g hpc) ?_
   rw [List.pairwise_map]
   refine List.Pairwise.imp_of_mem (fun {a b} ha hb hlt e => ?_) hs
   simp only [renE] at e
-  rw [cmp_rename_eq g (hw a ha).1 (hw b hb).1 (hpc a ha b hb)] at e
+  rw [cmp_rename_eq g (hw a ha) (hw b hb) (hpc a ha b hb)] at e
   rw [e] at hlt; cases hlt
 
 mutual
@@ -492,7 +492,8 @@ theorem wf_rename (g : Renaming) : ∀ v : Val, WF v → WF (v.rename g)
     obtain ⟨hw, hpc, hpv, hs⟩ := wf_map.1 h
     rw [rename_map]
     refine wf_map.2 ⟨fun y hy => ?_, (pck_map_renE g hpc).perm (perm_renMap g es),
-      (pck_snd_map_renE g hpv).perm (perm_renMap g es), sorted_renMap g hw hpc hs⟩
+      (pck_snd_map_renE g hpv).perm (perm_renMap g es),
+      sorted_renMap g (fun e he => (hw e he).1) hpc hs⟩
     obtain ⟨x, hx, rfl⟩ := mem_renMap.1 hy
     exact wf_renameP g es hw x hx
 
