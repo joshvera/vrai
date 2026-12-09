@@ -37,9 +37,13 @@ def bfs (M : Model) : Nat → List Val → VTree → VTree
   | fuel + 1, fr, t => match level M fr t [] with
     | (t', nxt) => bfs M fuel nxt t'.rebal
 
-def search (M : Model) (fuel : Nat) : VTree :=
-  match addAll (sortVals (evA (fun _ => none) M.init).1) .leaf [] with
+/-- The states reachable from `seeds`. -/
+def searchFrom (M : Model) (seeds : List Val) (fuel : Nat) : VTree :=
+  match addAll seeds .leaf [] with
   | (t, fr) => bfs M fuel fr t.rebal
+
+def search (M : Model) (fuel : Nat) : VTree :=
+  searchFrom M (sortVals (evA (fun _ => none) M.init).1) fuel
 
 end SearchK
 

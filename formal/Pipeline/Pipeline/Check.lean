@@ -65,6 +65,14 @@ theorem checkTree_sound (M : Model) (t : VTree) (h : checkTree M t = true) : Saf
   simp only [checkTree, Bool.and_eq_true] at h
   exact rep_sound (checkTree.rep M t h.1) (fun x hx => VTree.all_sound h.2 x hx)
 
+/-- A checked tree holds every reachable state. -/
+theorem checkTree_reach {M : Model} {t : VTree} (h : checkTree M t = true) :
+    ∀ s, Reachable M.Init M.Next s → s ∈ t.toList := by
+  simp only [checkTree, Bool.and_eq_true] at h
+  intro s hs
+  obtain ⟨x, hx, hT⟩ := rep_reach (checkTree.rep M t h.1) (fun x hx => VTree.all_sound h.2 x hx) s hs
+  exact hx ▸ hT
+
 end Pipeline
 
 #print axioms Pipeline.checkTree_sound

@@ -11,10 +11,15 @@ def std : List Lean.Name := [``propext, ``Classical.choice, ``Quot.sound]
 def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound,
   ``Pipeline.verifyK_sound, ``Pipeline.verifyN_sound, ``Pipeline.replay_refutes,
   ``Pipeline.refuteB_sound, ``Pipeline.Proofs.tokenRing33, ``Pipeline.Proofs.tokenRing44,
-  ``Pipeline.Proofs.paxosOne, ``Pipeline.Proofs.lostUpdateOne, ``Pipeline.Proofs.lostUpdateTwo]
+  ``Pipeline.Proofs.paxosOne, ``Pipeline.Proofs.lostUpdateOne, ``Pipeline.Proofs.lostUpdateTwo,
+  ``Pipeline.stab_rep, ``Pipeline.leadsTo_rep, ``Pipeline.stab_sound, ``Pipeline.leadsTo_sound,
+  ``Pipeline.verifyStabK_sound, ``Pipeline.verifyLeadsK_sound, ``Pipeline.verifyStabN_sound,
+  ``Pipeline.verifyLeadsN_sound, ``Pipeline.Proofs.tokenRingStab33,
+  ``Pipeline.Proofs.tokenRingLeads33]
 
 def native : List Lean.Name := [``Pipeline.Proofs.tokenRing55, ``Pipeline.Proofs.tokenRing66,
-  ``Pipeline.Proofs.paxosThree, ``Pipeline.Proofs.paxosThreeBallots]
+  ``Pipeline.Proofs.paxosThree, ``Pipeline.Proofs.paxosThreeBallots,
+  ``Pipeline.Proofs.tokenRingStab55, ``Pipeline.Proofs.tokenRingStab66]
 
 #eval show CoreM Unit from do
   for n in kernel ++ native do
