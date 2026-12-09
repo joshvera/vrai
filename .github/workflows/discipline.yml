@@ -1,7 +1,7 @@
 name: discipline
 on:
   push:
-    paths: ["spock/**", "formal/Discipline/**", "formal/SpockIR/**", "formal/Composed/**", "tools/spock/**", "ci/discipline*", ".github/workflows/discipline.yml"]
+    paths: ["spock/**", "formal/Discipline/**", "formal/SpockIR/**", "formal/Composed/**", "tools/spock/**", "ci/discipline*", ".github/workflows/discipline.yml", ".github/actions/lean/**"]
   workflow_dispatch:
 jobs:
   # The effects discipline (opacity, linearity, commit) checked in Lean on every effect model:
@@ -13,7 +13,9 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
-      - run: curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none && echo "$HOME/.elan/bin" >> $GITHUB_PATH
+      - uses: ./.github/actions/lean
+        with:
+          key: discipline
       - name: build the Lean checker and its proofs
         working-directory: formal/Discipline
         shell: bash
