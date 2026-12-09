@@ -146,9 +146,15 @@ theorem ag_fixedVals (P : TypeId → Bool) (m : M (List Val)) : Ag (fixedVals P 
     show Ag (if _ then _ else _) _
     ag_leaf
 
+theorem ag_typeValsW (c : Ctx) (n : Nat) (t : TyId) : Ag (typeValsW c n t) (typeVals c n t) := by
+  unfold typeValsW
+  conv => rhs; rw [← bind_pure (typeVals c n t)]
+  refine Ag.bind (Ag.refl _) fun xs => ?_
+  repeat' (first | (exact ag_fixedVals _ _) | (with_reducible exact Ag.refl _) | split)
+
 theorem ag_typeValsS (c : Ctx) (n : Nat) (t : TyId) : Ag (typeValsS c n t) (typeVals c n t) := by
   unfold typeValsS
-  repeat' (first | (exact ag_fixedVals _ _) | (with_reducible exact Ag.refl _) | split)
+  repeat' (first | (exact ag_typeValsW _ _ _) | (with_reducible exact Ag.refl _) | split)
 
 /-- One congruence step on a goal `Ag x y`. -/
 macro "ag_step" : tactic => `(tactic| first

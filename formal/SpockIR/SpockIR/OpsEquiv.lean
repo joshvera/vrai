@@ -333,6 +333,180 @@ theorem rel_slice {x lo hi : Val} (hx : WF x) :
     exact rel_seq g fun v hv =>
       (wf_seq.1 hx).1 v (List.mem_of_mem_drop (List.mem_of_mem_take hv))
 
+/-! ### Set-valued built-ins on sets with atoms -/
+
+/-- A set made of the renamed members of another is the renamed set. -/
+theorem rel_mkSet_of_mem {A A' : List Val} (hw : ∀ a ∈ A, WF a) (hpc : PC A)
+    (hm : ∀ z, z ∈ A' ↔ ∃ a ∈ A, a.rename g = z) : RV0 g (mkSet A) (mkSet A') := by
+  have hpcm := pc_map_rename g hpc
+  have hpc' : PC A' := hpcm.sub fun z hz => by
+    obtain ⟨a, ha, rfl⟩ := (hm z).1 hz; exact List.mem_map.2 ⟨a, ha, rfl⟩
+  refine ⟨?_, (wf_mkSet hw hpc).1⟩
+  rw [rename_mkSet g hw hpc]
+  show Val.set (normSet A') = Val.set (normSet (A.map (rename g)))
+  rw [normSet_eq_of hpc' (sorted_normSet hpcm) fun z => ?_]
+  rw [mem_normSet hpcm, List.mem_map, hm]
+
+/-- `asSet` over a list: the elements of each, if all are sets. -/
+theorem mapM_asSet : ∀ l : List Val,
+    (∃ parts, l.mapM asSet = .ok parts ∧ l = parts.map Val.set) ∨
+    (l.mapM asSet = unsup "expected a Set" ∧ ∃ x ∈ l, ∀ p, x ≠ .set p)
+  | [] => .inl ⟨[], rfl, rfl⟩
+  | x :: l => by
+    rcases mapM_asSet l with ⟨parts, h, rfl⟩ | ⟨h, y, hy, hn⟩
+    · cases x with
+      | set p => exact .inl ⟨p :: parts, by simp [List.mapM_cons, asSet, h]; rfl, rfl⟩
+      | _ => exact .inr ⟨by simp [List.mapM_cons, asSet]; rfl, _, List.mem_cons_self .., fun p e => by cases e⟩
+    · cases x with
+      | set p => exact .inr ⟨by simp [List.mapM_cons, asSet, h]; rfl, y, List.mem_cons_of_mem _ hy, hn⟩
+      | _ => exact .inr ⟨by simp [List.mapM_cons, asSet]; rfl, _, List.mem_cons_self .., fun p e => by cases e⟩
+
+
+theorem rel_unionAll {x : Val} (hx : WF x) :
+    RelM (RV0 g) (builtinVals .unionAll [x]) (builtinVals .unionAll [x.rename g]) := by
+  cases x <;> try exact rfl
+  rename_i xss
+  obtain ⟨hw, hpc, -⟩ := wf_set.1 hx
+  rw [rename_set]
+  show RelM (RV0 g) (do let parts ← xss.mapM asSet; return mkSet parts.flatten)
+    (do let parts ← (renSet g xss).mapM asSet; return mkSet parts.flatten)
+  rcases mapM_asSet xss with ⟨parts, h, rfl⟩ | ⟨h, y, hy, hn⟩
+  · have hset : ∀ z ∈ renSet g (parts.map Val.set), ∃ p, z = .set p := by
+      intro z hz
+      obtain ⟨_, hp, rfl⟩ := mem_renSet.1 hz
+      obtain ⟨p, -, rfl⟩ := List.mem_map.1 hp
+      exact ⟨_, rename_set g p⟩
+    rcases mapM_asSet (renSet g (parts.map Val.set)) with ⟨parts', h', e'⟩ | ⟨-, y, hy, hn⟩
+    · rw [h, h']
+      have hwp : ∀ p ∈ parts, WF (.set p) := fun p hp => hw _ (List.mem_map.2 ⟨p, hp, rfl⟩)
+      refine rel_mkSet_of_mem g (fun a ha => ?_) (fun a ha b hb => ?_) fun z => ?_
+      · obtain ⟨p, hp, ha⟩ := List.mem_flatten.1 ha
+        exact (wf_set.1 (hwp p hp)).1 a ha
+      · obtain ⟨p, hp, ha⟩ := List.mem_flatten.1 ha
+        obtain ⟨q, hq, hb⟩ := List.mem_flatten.1 hb
+        have := hpc _ (List.mem_map.2 ⟨p, hp, rfl⟩) _ (List.mem_map.2 ⟨q, hq, rfl⟩)
+        simp only [id, compat] at this
+        exact compatA_iff.1 this a ha b hb
+      · rw [List.mem_flatten]
+        constructor
+        · rintro ⟨p', hp', hz⟩
+          have : Val.set p' ∈ renSet g (parts.map Val.set) := e' ▸ List.mem_map.2 ⟨p', hp', rfl⟩
+          obtain ⟨_, hp, he⟩ := mem_renSet.1 this
+          obtain ⟨p, hp2, rfl⟩ := List.mem_map.1 hp
+          rw [rename_set] at he
+          cases he
+          obtain ⟨a, ha, rfl⟩ := mem_renSet.1 hz
+          exact ⟨a, List.mem_flatten.2 ⟨p, hp2, ha⟩, rfl⟩
+        · rintro ⟨a, ha, rfl⟩
+          obtain ⟨p, hp, ha⟩ := List.mem_flatten.1 ha
+          have : Val.set (renSet g p) ∈ parts'.map Val.set := by
+            rw [← e']; exact mem_renSet.2 ⟨_, List.mem_map.2 ⟨p, hp, rfl⟩, rename_set g p⟩
+          obtain ⟨p', hp', e⟩ := List.mem_map.1 this
+          cases e
+          exact ⟨_, hp', mem_renSet.2 ⟨a, ha, rfl⟩⟩
+    · obtain ⟨p, rfl⟩ := hset y hy
+      exact absurd rfl (hn p)
+  · rw [h]
+    obtain ⟨y', hy', e⟩ : ∃ y' ∈ renSet g xss, y' = y.rename g := ⟨_, mem_renSet.2 ⟨y, hy, rfl⟩, rfl⟩
+    rcases mapM_asSet (renSet g xss) with ⟨parts', -, e'⟩ | ⟨h', -⟩
+    · rw [e'] at hy'
+      obtain ⟨p', -, rfl⟩ := List.mem_map.1 hy'
+      cases y <;> first | exact absurd rfl (hn _) | cases e
+    · rw [h']; rfl
+
+
+theorem mem_product_rep {vs r : List Val} : ∀ {ks : List Val},
+    r ∈ product (ks.map fun _ => vs) ↔ r.length = ks.length ∧ ∀ y ∈ r, y ∈ vs
+  | [] => by cases r <;> simp [product]
+  | k :: ks => by
+    cases r with
+    | nil => simp [product]
+    | cons y r =>
+      simp only [List.map_cons, product, List.mem_flatMap, List.mem_map, List.cons.injEq,
+        List.length_cons, Nat.add_right_cancel_iff, List.mem_cons, forall_eq_or_imp]
+      constructor
+      · rintro ⟨x, hx, t, ht, rfl, rfl⟩; exact ⟨(mem_product_rep.1 ht).1, hx, (mem_product_rep.1 ht).2⟩
+      · rintro ⟨hl, hy, hr⟩; exact ⟨y, hy, r, mem_product_rep.2 ⟨hl, hr⟩, rfl, rfl⟩
+
+/-- The map of keys `ks` to `r`, when the keys are a set and `r` takes values in a set. -/
+theorem wf_zipMap {ks vs r : List Val} (hk : WF (.set ks)) (hv : WF (.set vs))
+    (hl : r.length = ks.length) (hr : ∀ y ∈ r, y ∈ vs) : WF (.map (ks.zip r)) := by
+  obtain ⟨hwk, hpk, hsk⟩ := wf_set.1 hk
+  obtain ⟨hwv, hpv, -⟩ := wf_set.1 hv
+  have hf : (ks.zip r).map Prod.fst = ks := List.map_fst_zip (by omega)
+  refine wf_map.2 ⟨fun e he => ⟨hwk _ (List.of_mem_zip he).1, hwv _ (hr _ (List.of_mem_zip he).2)⟩,
+    fun a ha b hb => hpk _ (List.of_mem_zip ha).1 _ (List.of_mem_zip hb).1,
+    fun a ha b hb => hpv _ (hr _ (List.of_mem_zip ha).2) _ (hr _ (List.of_mem_zip hb).2), ?_⟩
+  have : Sorted ((ks.zip r).map Prod.fst) := by rw [hf]; exact hsk
+  exact List.pairwise_map.1 this
+
+theorem rename_zipMap (h : Renaming) {ks vs r : List Val} (hk : WF (.set ks)) (hv : WF (.set vs))
+    (hl : r.length = ks.length) (hr : ∀ y ∈ r, y ∈ vs) :
+    ∃ r', r' ∈ product ((renSet h ks).map fun _ => renSet h vs) ∧
+      (Val.map (ks.zip r)).rename h = .map ((renSet h ks).zip r') := by
+  obtain ⟨hw, hpk, hps, hs⟩ := wf_map.1 (wf_zipMap hk hv hl hr)
+  have hf : (ks.zip r).map Prod.fst = ks := List.map_fst_zip (by omega)
+  have keys := keys_renMap h (fun e he => (hw e he).1) hpk hs
+  rw [hf] at keys
+  refine ⟨(renMap h (ks.zip r)).map Prod.snd, mem_product_rep.2 ⟨?_, fun y hy => ?_⟩, ?_⟩
+  · simp [List.length_zip, hl]
+  · obtain ⟨e, he, rfl⟩ := List.mem_map.1 hy
+    obtain ⟨e0, he0, rfl⟩ := mem_renMap.1 he
+    exact mem_renSet.2 ⟨_, hr _ (List.of_mem_zip he0).2, rfl⟩
+  · rw [rename_map, ← keys, ← List.unzip_fst, ← List.unzip_snd, List.zip_unzip]
+
+theorem rel_maps {x y : Val} (hx : WF x) (hy : WF y) :
+    RelM (RV0 g) (builtinVals .maps [x, y]) (builtinVals .maps [x.rename g, y.rename g]) := by
+  cases x <;> try exact rfl
+  cases y <;> try exact rfl
+  rename_i ks vs
+  rw [rename_set, rename_set]
+  show RelM (RV0 g)
+    (do if vs.length ^ ks.length > maxElements then throw (.limit "the maps between two sets")
+        return mkSet ((product (ks.map fun _ => vs)).map fun row => Val.map (ks.zip row)))
+    (do if (renSet g vs).length ^ (renSet g ks).length > maxElements then
+          throw (.limit "the maps between two sets")
+        return mkSet ((product ((renSet g ks).map fun _ => renSet g vs)).map
+          fun row => Val.map ((renSet g ks).zip row)))
+  simp only [length_renSet]
+  split
+  · rfl
+  · have hx' := wf_rename g _ hx
+    have hy' := wf_rename g _ hy
+    rw [rename_set] at hx' hy'
+    refine rel_mkSet_of_mem g (fun a ha => ?_) (fun a ha b hb => ?_) fun z => ?_
+    · obtain ⟨r, hr, rfl⟩ := List.mem_map.1 ha
+      exact wf_zipMap hx hy (mem_product_rep.1 hr).1 (mem_product_rep.1 hr).2
+    · obtain ⟨r, hr, rfl⟩ := List.mem_map.1 ha
+      obtain ⟨s, hs, rfl⟩ := List.mem_map.1 hb
+      obtain ⟨-, hpk, -⟩ := wf_set.1 hx
+      obtain ⟨-, hpv, -⟩ := wf_set.1 hy
+      have hr := mem_product_rep.1 hr
+      have hs := mem_product_rep.1 hs
+      simp only [id, compat]
+      refine compatP_iff.2 fun e he f hf => ⟨hpk _ (List.of_mem_zip he).1 _ (List.of_mem_zip hf).1,
+        hpv _ (hr.2 _ (List.of_mem_zip he).2) _ (hs.2 _ (List.of_mem_zip hf).2)⟩
+    · simp only [List.mem_map]
+      constructor
+      · rintro ⟨r', hr', rfl⟩
+        have hr' := mem_product_rep.1 hr'
+        obtain ⟨r, hr, e⟩ := rename_zipMap g.inv hx' hy' hr'.1 hr'.2
+        have ik : renSet g.inv (renSet g ks) = ks := by
+          have := rename_inv g _ hx; simp only [rename_set] at this; exact Val.set.inj this
+        have iv : renSet g.inv (renSet g vs) = vs := by
+          have := rename_inv g _ hy; simp only [rename_set] at this; exact Val.set.inj this
+        rw [ik, iv] at hr
+        rw [ik] at e
+        refine ⟨_, ⟨r, hr, rfl⟩, ?_⟩
+        rw [← e]
+        have := rename_inv g.inv _ (wf_zipMap hx' hy' hr'.1 hr'.2)
+        simpa using this
+      · rintro ⟨_, ⟨r, hr, rfl⟩, rfl⟩
+        have hr := mem_product_rep.1 hr
+        obtain ⟨r', hr', e⟩ := rename_zipMap g hx hy hr.1 hr.2
+        exact ⟨r', hr', e.symm⟩
+
+
 theorem rel_builtinS {P : TypeId → Bool} (hg : g.Within P) (b : Builtin) {vs : List Val}
     (h : ∀ v ∈ vs, WF v) :
     RelM (RV0 g) (builtinS P b vs) (builtinS P b (vs.map (rename g))) := by
@@ -350,12 +524,14 @@ theorem rel_builtinS {P : TypeId → Bool} (hg : g.Within P) (b : Builtin) {vs :
         | exact rel_head g hx
         | exact rel_tail g hx
         | exact rel_elements g hx
+        | exact rel_unionAll g hx
     | [m, k], h =>
       have hm := h m (List.mem_cons_self ..)
       have hk := h k (List.mem_cons_of_mem _ (List.mem_cons_self ..))
       cases b <;> first
         | exact rfl
         | exact rel_push g hm hk
+        | exact rel_maps g hm hk
         | (show RelM (RV0 g) (if keyOk k m then _ else _)
               (if keyOk (k.rename g) (m.rename g) then _ else _)
            rw [keyOk_rename]
