@@ -11,6 +11,11 @@ or the reason it was refused. Exit status 1 if any model with interface operatio
 action; a model outside the calculus (`layout`) is reported, not failed, unless `--strict`
 (`ci/discipline.sh` pins which models may be outside). Each line also lists the model's
 invariants, constraints and view that read the handler's state: properties are not checked.
+
+Each line also has `bridge`: the hypotheses of the IR bridge (`Discipline.BridgeCorpus`,
+`docs/ir-bridge.md`) for the action `next` at the engine's depth bound, within the model's
+constraints: `pass` with the number of states the engine expands, `fail` with the reason, or `too-big` beyond `--bridge-cap=N` states
+(default 2000). It does not change the exit status; `ci/discipline.sh` pins the counts.
 -/
 
 def readJson (path : String) : IO Json := do
@@ -26,6 +31,17 @@ def Verdict.json : Verdict → Json
   | .ok size ops => Json.mkObj [("ok", Json.bool true), ("size", toJson size), ("ops", toJson ops)]
   | .refused why => Json.mkObj [("ok", Json.bool false), ("why", Json.str why)]
 
+def Discipline.BridgeVerdict.json : BridgeVerdict → Json
+  | .pass n => Json.mkObj [("verdict", Json.str "pass"), ("states", toJson n)]
+  | .fail why => Json.mkObj [("verdict", Json.str "fail"), ("why", Json.str why)]
+  | .tooBig cap => Json.mkObj [("verdict", Json.str "too-big"), ("cap", toJson cap)]
+
+/-- The bridge's hypotheses on a model, with the context the loader builds for its layout. -/
+def checkBridge (L : Layout) (prog : Program) (cap : Nat) : BridgeVerdict :=
+  match Ctx.load prog with
+  | .error e => .fail s!"constants: {e.kind}: {e.msg}"
+  | .ok c => bridgeCheck L { prog := L.prog, consts := c.consts } cap
+
 def checkAction (L : Layout) (a : ActionId) : Verdict :=
   match translate L a with
   | .error why => .refused why
@@ -35,7 +51,7 @@ def checkAction (L : Layout) (a : ActionId) : Verdict :=
     else .ok t.term.size t.term.ops
 
 /-- One model: `(line, failed)`. -/
-def checkModel (path : String) (strict : Bool) : IO (Json × Bool) := do
+def checkModel (path : String) (strict : Bool) (cap : Nat) : IO (Json × Bool) := do
   let j ← readJson path
   let prog ← match decodeProgram j with
     | .ok p => pure p
@@ -65,15 +81,19 @@ def checkModel (path : String) (strict : Bool) : IO (Json × Bool) := do
       | none => some (Json.str fn.name)
     let line := Json.mkObj (base ++ [("properties_reading_handler", Json.arr reads.toArray),
       ("accepted", toJson (acts.length - bad.length)), ("actions", toJson acts.length),
-      ("verdicts", Json.mkObj (acts.map fun (n, v) => (n, v.json)))])
+      ("verdicts", Json.mkObj (acts.map fun (n, v) => (n, v.json))),
+      ("bridge", (checkBridge L prog cap).json)])
     return (line, !bad.isEmpty)
 
 def main (args : List String) : IO UInt32 := do
   let strict := args.contains "--strict"
-  let files := args.filter (· != "--strict")
+  let capArg := args.findSome? fun a =>
+    if a.startsWith "--bridge-cap=" then (a.drop "--bridge-cap=".length).toNat? else none
+  let cap := capArg.getD 2000
+  let files := args.filter fun a => !a.startsWith "--"
   let mut failed := false
   for f in files do
-    let (line, bad) ← checkModel f strict
+    let (line, bad) ← checkModel f strict cap
     IO.println line.compress
     failed := failed || bad
   return if failed then 1 else 0

@@ -691,7 +691,8 @@ def L : Layout := match Layout.of prog marks with
 def c : Ctx :=
   { prog := L.prog, consts := match Ctx.load prog with | .ok c => c.consts | .error _ => #[] }
 
-def fuel : Nat := 16
+/-- The evaluator's depth bound: the engine's and the certificates' (`SpockIR.maxDepth`). -/
+def fuel : Nat := maxDepth
 
 /-- `State::pass`. -/
 def pass : ActionId := 10
