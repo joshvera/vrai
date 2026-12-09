@@ -8,6 +8,10 @@
 # A row is `spec model index module`: refinement `index` of the model's `refines`, written to
 # formal/Cert/<module>.lean. Every index a listed model declares must have a row, so no
 # refinement of a kernel-checked model is left out.
+#
+# ci/vacuous/avoids10.spock is the one row whose file is in the `certifyPartIR` form (a fair
+# action outside `next`, so the sub-action form does not apply and part 0 runs the
+# machine-closure test in the kernel): the last check below keeps it so.
 set -euo pipefail
 source ci/cert_lib.sh
 spockcert=formal/Cert/.lake/build/bin/spockcert
@@ -36,6 +40,7 @@ specs/lock_hs.spock two_procs 0 Cert/Kernel/LockHs
 specs/lock_hs.spock two_procs 1 Cert/Kernel/LockHsPeterson
 specs/peterson.spock two_procs 0 Cert/Kernel/Peterson
 ../ci/fair/gate.spock fair 0 Cert/Kernel/Gate
+../ci/vacuous/avoids10.spock avoids 0 Cert/Kernel/Avoids
 specs/ewd840.spock ring_of_3 0 KernelBig/Ewd840
 LIST
 for sm in "${!declared[@]}"; do
@@ -46,4 +51,8 @@ for sm in "${!declared[@]}"; do
     failed=1
   fi
 done
+if ! grep -q '^theorem part_0 : certifyPartIR ' formal/Cert/Cert/Kernel/Avoids.lean; then
+  echo "Cert/Kernel/Avoids.lean: no longer in the certifyPartIR form (the emitter's fallback has no kernel case)"
+  failed=1
+fi
 exit $failed

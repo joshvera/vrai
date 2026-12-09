@@ -26,6 +26,7 @@ import Cert.Kernel.Peterson
 import Cert.Kernel.IncrementLockedRacy
 import Cert.Kernel.LockHsPeterson
 import Cert.Kernel.Gate
+import Cert.Kernel.Avoids
 import Cert.Kernel.Fairness
 import Cert.Kernel.Phantom
 import Cert.Backward
@@ -121,6 +122,8 @@ ClosureTest, Closure). -/
 #print axioms LockHsPeterson.refines
 #print axioms Gate.refines
 #print axioms Gate.fairness
+#print axioms Avoids.refines
+#print axioms Avoids.fairness
 #print axioms KernelFairness.gate
 #print axioms KernelFairness.gate_closure_test
 #print axioms KernelFairness.tokenRing

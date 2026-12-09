@@ -1,0 +1,56 @@
+// Kernel case for the `certifyPartIR` form of `spockcert --lean` (formal/Cert/Cert/Kernel/Avoids.lean,
+// ci/kernel_certs.sh). `ghost` is strongly fair, enabled when `b` is false, and no step of
+// `next`, as in phantom.spock's `avoids`; the counter makes 20 states, more than one part of 8
+// nodes. A helper that is enabled where no step of `next` is a step of it rules out the
+// sub-action form (`certifySubPartIR`), so the emitter falls back to parts whose part 0 runs
+// the machine-closure test.
+use tick_spec { }
+
+type N = 0..=9;
+
+struct State {
+    b: Bool,
+    c: Bool,
+    n: N
+}
+
+impl State {
+    action init() -> State {
+        State { b: false, c: false, n: 0 }
+    }
+
+    action toggle(self) -> State {
+        State { ..self, b: !self.b }
+    }
+
+    action bump(self) -> State {
+        require self.n < 9;
+        State { ..self, n: self.n + 1 }
+    }
+
+    action reset(self) -> State {
+        require self.n == 9;
+        State { ..self, n: 0 }
+    }
+
+    action next(self) -> State {
+        any { self.toggle(), self.bump(), self.reset() }
+    }
+
+    action ghost(self) -> State {
+        require !self.b;
+        State { ..self, c: !self.c }
+    }
+
+    fn as_spec(self) -> tick_spec::State {
+        tick_spec::State { b: self.b }
+    }
+}
+
+model avoids {
+    init = State::init;
+    next = State::next;
+    deadlock = false;
+    fairness = [strongly_fair(State::ghost)];
+    refines = [tick_spec::safe via State::as_spec];
+}

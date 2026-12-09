@@ -17,6 +17,9 @@ fairness on both sides: its spec has two strong instances (`enter(p)`) and two w
 (`leave(p)`), its model two strong helpers (`take(p)`) and four weak (`finish(p)`,
 `unlock(p)`). Each kind is needed: with `take` weak, or `unlock` not fair, spock refuses the
 refinement (ci/certs_refused.txt, models `starved` and `held`).
+
+`Avoids` (ci/vacuous/avoids10.spock, the file in the `certifyPartIR` form) is not listed
+here: a safety spec and one strongly fair helper, stated by `Avoids.fairness`.
 -/
 open SpockIR SpockCert
 
