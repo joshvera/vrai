@@ -51,9 +51,11 @@ theorem phantom_accepted_churn :
       [.line ⟨false, [.got 1], none⟩]).map AEnd.isRejected = some false := by
   decide +kernel
 
-/-- **And one message delivered twice.** -/
+/-- **And one message delivered twice**, already with one step of `churnH` before each entry
+(with the three steps of `k = 1` the kernel check needs about 10 GB, so the cheaper closure is
+shown; `closerK` with more steps only adds states). -/
 theorem dup_accepted_churn :
-    (acheck (churnH.closerK 0 3) 0 (Handler.at net bag) wireM netN
+    (acheck (churnH.closerK 0 1) 0 (Handler.at net bag) wireM netN
       (fun l => inWorld (List Nat) (swActs l)) view [(⟨none⟩, [1])]
       [.line ⟨false, [.got 1], none⟩, .line ⟨false, [.got 1], none⟩]).map AEnd.isRejected =
         some false := by
