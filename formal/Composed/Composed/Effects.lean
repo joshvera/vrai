@@ -58,6 +58,9 @@ inductive Prog (E : Type → Type) (σ ε : Type) : Type → Type 1 where
 /-- A handler gives every operation a meaning as a step-layer program. -/
 abbrev Handler (E : Type → Type) (σ ε : Type) : Type 1 := (β : Type) → E β → Act σ ε β
 
+/-- The handler whose every call fails at once and changes nothing. -/
+def Handler.null {E : Type → Type} {σ ε : Type} (e : ε) : Handler E σ ε := fun _ _ => Act.fail e
+
 /-- A specification gives every operation a demonic predicate transformer: `sp β c Q Er s` is a
 precondition for `c`, run from `s`, to end in `Q` or fail in `Er` (partial correctness). -/
 abbrev OpSpec (E : Type → Type) (σ ε : Type) : Type 1 :=
