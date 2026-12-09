@@ -1,10 +1,8 @@
 {
-  "testbed_ref": "ea85613b8297eced48b2310fb3ad366df8fe77f2",
-  "label": "2026-12-09-certs",
+  "testbed_ref": "301244048eb1411d515bd0a20380adb8d3aff02f",
+  "label": "2026-12-09-cert5",
   "campaigns": [],
   "certs": [
-    "cert",
-    "cert_strict",
-    "cert4"
+    "cert5"
   ]
 }
