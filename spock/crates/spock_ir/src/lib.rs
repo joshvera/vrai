@@ -1000,7 +1000,12 @@ impl Program {
     /// Whether some expression is a sequence comprehension or a `sum` (F0012), which the
     /// SMT and GPU backends decline.
     pub fn uses_folds(&self) -> bool {
-        let is_fold = |e: &Expr| matches!(e.kind, ExprKind::SeqOf { .. } | ExprKind::SumOf { .. });
+        self.any_expr(&|e| matches!(e.kind, ExprKind::SeqOf { .. } | ExprKind::SumOf { .. }))
+    }
+
+    /// Whether `pred` holds of some expression in a constant, function or action.
+    pub fn any_expr(&self, pred: &dyn Fn(&Expr) -> bool) -> bool {
+        let is_fold = pred;
         let fold = |e: &Expr| {
             let mut found = false;
             e.visit(&mut |e| found |= is_fold(e));
