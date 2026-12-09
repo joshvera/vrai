@@ -1,5 +1,5 @@
 import Discipline.BridgeMutants
-import Discipline.BridgeCheck
+import Discipline.BridgeConstraint
 import Discipline.BridgeSubst
 import Discipline.TokenRingSlot
 
@@ -20,6 +20,8 @@ by hand, and nothing here proves that these labels' steps are the steps of `next
 * `ring_emitted`, `ring_safe`; `next_emitted`, `next_safe`: the two hypotheses.
 * `ring_behaviours`, `next_behaviours`: the behaviours of the model with effects are the IR's.
   `next_behaviours_cert`: the same in the shape of `formal/Cert`'s `World.RunBehavior`.
+* `ring_unconstrained`, `next_behavioursC`: the ring has no constraints, and the bridge within
+  the constraints (`Discipline.BridgeConstraint`) is `next_behaviours` there.
 * `ring_behaviour`: there is one, and it takes two steps that change the state.
 * `next_fair_subst_self`: `ir_fair_subst` with the IR's own handler as the driver, where
   `Reflects` holds (`reflects_self`); `next_fair_behaviour`: a fair behaviour that steps at
@@ -86,7 +88,7 @@ theorem ring_behaviour : ∃ e, IRBehavior c fuel ringLabels e ∧ e 0 = s₀ �
     | 1 => s₁
     | _ => s₂
   have he : IRBehavior c fuel ringLabels e := by
-    refine ⟨ring_init, fun k => ?_⟩
+    refine irBehavior_iff.2 ⟨ring_init, fun k => ?_⟩
     match k with
     | 0 => exact Or.inl ⟨_, List.mem_cons_self, ring_pass⟩
     | 1 => exact Or.inl ⟨_, by simp [ringLabels], ring_deliver⟩
@@ -116,6 +118,20 @@ theorem next_behaviours (b : Behavior (Val × Val)) :
     (irSpec L c fuel nextLabels t₀).IsBehavior b ↔
       ∃ e, IRBehavior c fuel nextLabels e ∧ b = fun k => split L.cf (e k) :=
   ofIR_behaviour_checked rfl next_emitted_check next_invariant_check b
+
+/-- The token ring has no constraints. -/
+theorem ring_unconstrained :
+    c.prog.model.constraints = [] ∧ c.prog.model.stepConstraints = [] := by decide +kernel
+
+/-- **On the token ring the bridge within the constraints is the unconstrained bridge**: the
+guard of its constraints keeps everything (`conGuard_top`), so the statement over `irSpecC` and
+`IRBehaviorC` is `next_behaviours`. -/
+theorem next_behavioursC (b : Behavior (Val × Val)) :
+    (irSpecC L c fuel nextLabels t₀).IsBehavior b ↔
+      ∃ e, IRBehaviorC c fuel nextLabels e ∧ b = fun k => split L.cf (e k) := by
+  rw [irSpecC_isBehavior_iff ring_unconstrained.1 ring_unconstrained.2,
+    irBehaviorC_eq ring_unconstrained.1 ring_unconstrained.2]
+  exact next_behaviours b
 
 /-- **The behaviours of `next` in the shape the certificates use** (`irBehavior_next_iff`), at
 the engine's depth bound `maxDepth`: `Init ∧ □[Next]` over runs of `actionProg`, a step
@@ -178,8 +194,8 @@ theorem run_step (k : Nat) : IRReach c fuel nextLabels (run k) ∧
     IRStep c fuel (L.prog.model.next, []) (run k) (run (k + 1)) ∧ run (k + 1) ≠ run k := by
   have hr : IRReach c fuel nextLabels (run k) := by
     induction k with
-    | zero => exact .init ring_init
-    | succ k ih => exact .step ih List.mem_cons_self (after_step ih).1
+    | zero => exact .init ring_init rfl
+    | succ k ih => exact .step ih List.mem_cons_self (after_step ih).1 rfl
   exact ⟨hr, after_step hr⟩
 
 /-- **A fair behaviour exists**: the hypothesis of `next_fair_subst_self` is met by a behaviour
@@ -189,7 +205,7 @@ theorem next_fair_behaviour : ∃ b : Behavior (Val × Val),
     (EModel.ofIR L c fuel nextLabels).Fair (hd (L.den c fuel)) (· = t₀) id (· ∈ nextLabels)
       (fun _ => False) b ∧ ∀ k, b (k + 1) ≠ b k := by
   have he : IRBehavior c fuel nextLabels run :=
-    ⟨ring_init, fun k => Or.inl ⟨_, List.mem_cons_self, (run_step k).2.1⟩⟩
+    irBehavior_iff.2 ⟨ring_init, fun k => Or.inl ⟨_, List.mem_cons_self, (run_step k).2.1⟩⟩
   have hne : ∀ k, split L.cf (run (k + 1)) ≠ split L.cf (run k) := fun k h => by
     obtain ⟨t, ht⟩ := next_emitted.carrier_reach (run_step k).1
     obtain ⟨t', ht'⟩ := next_emitted.carrier_reach (run_step (k + 1)).1

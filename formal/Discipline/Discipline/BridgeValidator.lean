@@ -23,6 +23,9 @@ the lines' labels are among `labels`.
   each read on the IR. A driver none of whose logs is rejected writes only IR paths.
 * `ir_checkLines_sound`, `ir_verdict_sound` (`Prog.checkLines_sound`, `Prog.verdict_exact`):
   the same for logs of lines only.
+* `ir_explains_pathG`, `ir_acheck_soundG`: the first two within a guard, for a model with
+  constraints: `SafeG` in place of `Safe`, and the lines are a path within the guard or leave
+  it (`LeavesAt`). The validator has no notion of a guard; it accepts a log that leaves it.
 * `ir_lines_complete`, `ir_verdict_complete`: conversely, an IR path is accepted with the
   operations its terms perform: some log with the same actions and observations is a path of
   the model with effects, and the validator lists the world of its end. `Safe` is not needed.
@@ -92,6 +95,51 @@ theorem asteps_linesIn {line : σ → Line Lab W Ob → σ → Prop}
 
 end Lines
 
+/-! ## Accepted logs, within a guard -/
+
+section Guarded
+
+variable {G : Guard} (E : Emitted L c fuel labels t₀) (S : SafeG c fuel labels G)
+  (M : Matcher OpE W) (N : Prog.OpName OpE A) (view : Val → Ob)
+
+include E S
+
+/-- **A log the model with effects explains is a path of the IR model within the guard, or
+leaves it.** The validator's model is not guarded: from the world of a state reached within the
+guard, either the lines are a path of steps the guard keeps, to the state the log ends in, or
+they leave the guard (`LeavesAt`) and nothing is said after the first excluded step. -/
+theorem ir_explains_pathG {s : Val} (hr : IRReachG c fuel labels G s)
+    {entries : List (ALine Label W Ob A)} (hlab : ∀ ln ∈ linesIn entries, ln.lab ∈ labels)
+    {o : AState (Val × Val)}
+    (hx : Steps (AStep (irH L c fuel) M N (irActs L c fuel Val) fun v => view v.1)
+      (.live (split L.cf s)) entries o) :
+    (∃ s', Steps (IRLineG L c fuel G view) s (linesIn entries) s' ∧ IRReachG c fuel labels G s' ∧
+      ∀ v', o = .live v' → v' = split L.cf s') ∨ LeavesAt L c fuel G view s (linesIn entries) := by
+  obtain ⟨v', hst, ho⟩ := asteps_linesIn hx
+  rcases ir_linesG E S M view hst s hr rfl hlab with ⟨s', hp, rfl, hr'⟩ | h
+  · refine Or.inl ⟨s', hp, hr', fun v' hv => ?_⟩
+    rcases ho with rfl | rfl <;> cases hv
+    rfl
+  · exact Or.inr h
+
+/-- **The validator, read within a guard.** On a frontier of worlds of states the IR reaches
+within the guard, with any fuel: every end the answer allows is reached from a state of the
+frontier by lines that are a path within the guard, or that leave it. The validator has no
+notion of the guard and accepts both; `LeavesAt` is what tells them apart. -/
+theorem ir_acheck_soundG {states : List Val} (hreach : ∀ s ∈ states, IRReachG c fuel labels G s)
+    {entries : List (ALine Label W Ob A)} (hlab : ∀ ln ∈ linesIn entries, ln.lab ∈ labels)
+    {n : Nat} {res : AEnd (Val × Val)}
+    (hv : acheck Closer.id n (irH L c fuel) M N (irActs L c fuel Val) (fun v => view v.1)
+      (states.map (split L.cf)) entries = some res) {o : AState (Val × Val)} (ho : res.Has o) :
+    ∃ s ∈ states, (∃ s', Steps (IRLineG L c fuel G view) s (linesIn entries) s' ∧
+        IRReachG c fuel labels G s' ∧ ∀ v', o = .live v' → v' = split L.cf s') ∨
+      LeavesAt L c fuel G view s (linesIn entries) := by
+  obtain ⟨v, hv, hst⟩ := (acheck_exact hv o).1 ho
+  obtain ⟨s, hs, rfl⟩ := List.mem_map.1 hv
+  exact ⟨s, hs, ir_explains_pathG E S M N view (hreach s hs) hlab hst⟩
+
+end Guarded
+
 /-! ## Accepted logs are IR paths -/
 
 section Sound
@@ -102,7 +150,8 @@ variable (E : Emitted L c fuel labels t₀) (S : Safe c fuel labels) (M : Matche
 include E S
 
 /-- **A log the model with effects explains is a path of the IR model**: its lines, action by
-action and observation by observation, from the state whose world the model started in. -/
+action and observation by observation, from the state whose world the model started in
+(`ir_explains_pathG` at the guard that keeps everything). -/
 theorem ir_explains_path {s : Val} (hr : IRReach c fuel labels s)
     {entries : List (ALine Label W Ob A)} (hlab : ∀ ln ∈ linesIn entries, ln.lab ∈ labels)
     {o : AState (Val × Val)}
@@ -110,11 +159,9 @@ theorem ir_explains_path {s : Val} (hr : IRReach c fuel labels s)
       (.live (split L.cf s)) entries o) :
     ∃ s', Steps (IRLine L c fuel view) s (linesIn entries) s' ∧ IRReach c fuel labels s' ∧
       ∀ v', o = .live v' → v' = split L.cf s' := by
-  obtain ⟨v', hst, ho⟩ := asteps_linesIn hx
-  obtain ⟨s', hp, rfl, hr'⟩ := ir_lines E S M view hst s hr rfl hlab
-  refine ⟨s', hp, hr', fun v' hv => ?_⟩
-  rcases ho with rfl | rfl <;> cases hv
-  rfl
+  rcases ir_explains_pathG E S M N view hr hlab hx with ⟨s', hp, h⟩ | h
+  · exact ⟨s', steps_imp (fun _ _ _ h => h.1) hp, h⟩
+  · exact (not_leavesAt_top h).elim
 
 /-- **The validator is sound for the IR model.** On a frontier of worlds of states the IR
 reaches, with any fuel: every end its answer allows is reached by an `IRLine` path of the log's
@@ -232,7 +279,7 @@ theorem ir_lines_complete (E : Emitted L c fuel labels t₀) (M : Matcher OpE W)
     obtain ⟨t, ht⟩ := E.carrier_reach hr
     obtain ⟨a, tr, hrun⟩ := (toTransition_handle _ _ _ _).1
       (ofIR_step_of_ir E.prog E.pair labels (E.labels _ hl) ht h₁.1).1
-    obtain ⟨lines', hsame, hst⟩ := ih (.step hr hl h₁.1) fun ln' h =>
+    obtain ⟨lines', hsame, hst⟩ := ih (.step hr hl h₁.1 rfl) fun ln' h =>
       hlab ln' (List.mem_cons_of_mem _ h)
     exact ⟨{ lab := ln.lab, ops := tr.map M.enc, obs := ln.obs } :: lines', congrArg (List.cons _) hsame,
       .step ⟨tr, a, rfl, hrun, h₁.2⟩ hst⟩

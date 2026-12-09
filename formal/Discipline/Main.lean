@@ -13,8 +13,8 @@ action; a model outside the calculus (`layout`) is reported, not failed, unless 
 invariants, constraints and view that read the handler's state: properties are not checked.
 
 Each line also has `bridge`: the hypotheses of the IR bridge (`Discipline.BridgeCorpus`,
-`docs/ir-bridge.md`) for the action `next` at the engine's depth bound: `pass` with the number
-of states of the invariant, `fail` with the reason, or `too-big` beyond `--bridge-cap=N` states
+`docs/ir-bridge.md`) for the action `next` at the engine's depth bound, within the model's
+constraints: `pass` with the number of states the engine expands, `fail` with the reason, or `too-big` beyond `--bridge-cap=N` states
 (default 2000). It does not change the exit status; `ci/discipline.sh` pins the counts.
 -/
 

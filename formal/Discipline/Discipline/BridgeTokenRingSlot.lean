@@ -116,7 +116,7 @@ theorem slot_attempts_path_of (E : Emitted L c fuel labels t₀) (S : Safe c fue
     ∃ s', Steps (IRLine L c fuel view) s₀ (linesOf atts) s' ∧
       carrier L.cf s' = some (encS w'.2) ∧ w'.1 = plug L.cf s' P := by
   obtain ⟨s', t', hp, hc, hd, hR⟩ := ir_attempts_path slot_hsim (slot_fsim keep) M N view
-    E S (.init ring_init) carrier_s₀ t₀_slot hs hlab
+    E S (.init ring_init rfl) carrier_s₀ t₀_slot hs hlab
   exact ⟨s', hp, hR ▸ hc, hd⟩
 
 /-- **The driver theorem on the ring, for `next`.** A harness runs `next` over the one-slot
@@ -180,7 +180,7 @@ theorem ring_acheck_sound {entries : List (ALine Label W Ob A)}
     ∃ s', Steps (IRLine L c fuel view) s₀ (linesIn entries) s' ∧
       ∀ v', o = .live v' → v' = split L.cf s' := by
   obtain ⟨s, hs, s', hp, -, hv'⟩ := ir_acheck_sound ring_emitted ring_safe M N view
-    (states := [s₀]) (fun s hs => by cases List.mem_singleton.1 hs; exact .init ring_init)
+    (states := [s₀]) (fun s hs => by cases List.mem_singleton.1 hs; exact .init ring_init rfl)
     hlab hv ho
   cases List.mem_singleton.1 hs
   exact ⟨s', hp, hv'⟩
@@ -202,7 +202,7 @@ theorem slot_log_path {o₁ : AState (Val × Option Nat)}
     ∃ s', Steps (IRLine L c fuel view) s₀ (linesOf atts) s' := by
   obtain ⟨res, hv, hrej⟩ := slot_attempts_answered keep M N view hs 0
   obtain ⟨s, hs, s', hp⟩ := ir_not_rejected_path ring_emitted ring_safe M N view
-    (states := [s₀]) (fun s hs => by cases List.mem_singleton.1 hs; exact .init ring_init)
+    (states := [s₀]) (fun s hs => by cases List.mem_singleton.1 hs; exact .init ring_init rfl)
     (by rw [linesIn_logOf]; exact hlab) hv hrej
   cases List.mem_singleton.1 hs
   exact ⟨s', linesIn_logOf atts ▸ hp⟩
@@ -223,7 +223,7 @@ theorem slot_commit {tr : List (Event OpE)} {w₁ : Val × Option Nat}
         carrier L.cf s' = some (encS w₁'.2) ∧ w₁'.1 = plug L.cf s' P := by
   obtain ⟨tr', o₁, hy, hx, hgood⟩ := ir_driver_commit (l := (pass, [.int 0])) rfl
     ring_emitted.pair carrier_s₀
-    (ring_safe s₀ (.init ring_init) _ List.mem_cons_self) slot_hsim (total_table _) (noLoop_table _)
+    (ring_safe s₀ (.init ring_init rfl) _ List.mem_cons_self) slot_hsim (total_table _) (noLoop_table _)
     t₀_slot hpre
   exact ⟨tr', o₁, hy, hx, fun w₁' ho =>
     let ⟨s', t', hst, hc, hd, hR⟩ := hgood w₁' ho; ⟨s', hst, hR ▸ hc, hd⟩⟩

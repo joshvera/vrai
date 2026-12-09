@@ -2,8 +2,10 @@
 # The Lean discipline check (formal/Discipline) on every effect model: dump each model's IR with
 # the in-repo spock, translate every action into the source calculus, decide WT and SCommitted,
 # then check the IR mutants are refused. Each model also gets the hypotheses of the IR bridge
-# (docs/ir-bridge.md: emittedB and invariantB for `next`), reported pass / fail / too-big. Usage: ci/discipline.sh WORK (from the repo root, after
-# `lake build` in formal/Discipline).
+# (docs/ir-bridge.md: emittedB, and invariantGB and conDefinedB within the model's constraints,
+# for `next`), reported pass / fail / too-big. The fixture formal/Discipline/examples/bounded.spock
+# (a model with a constraint that excludes states) is checked with the corpus. Usage:
+# ci/discipline.sh WORK (from the repo root, after `lake build` in formal/Discipline).
 set -euo pipefail
 work=$(realpath -m "${1:-discipline}")
 root=$(pwd)
@@ -17,6 +19,8 @@ models=(examples/effects/token_ring.spock examples/effects/keyed_log.spock
   bench/effects/echo.spock bench/effects/huang.spock bench/effects/lamport_mutex.spock
   bench/effects/voucher_transaction.spock)
 (cd spock && ./target/release/examples/ir_dump "$work/ir" "${models[@]}" > "$work/census.jsonl")
+(cd formal/Discipline/examples &&
+  "$root/spock/target/release/examples/ir_dump" "$work/ir" bounded.spock >> "$work/census.jsonl")
 if grep -q '"error"' "$work/census.jsonl"; then grep '"error"' "$work/census.jsonl"; exit 1; fi
 status=0
 "$bin" "$work"/ir/*.json > "$work/verdicts.jsonl" || status=$?
@@ -25,20 +29,22 @@ import json, sys
 rows = [json.loads(l) for l in open(sys.argv[1])]
 # Pinned scope: every model is inside the calculus (per-key carriers included) and checked.
 OUTSIDE = set()
-EXPECTED_MODELS = 23
-# The IR bridge's hypotheses for `next` (Discipline.BridgeCorpus). Pinned: a model listed here
-# is known not to pass, and every other model must. Too big: more reachable states than the cap,
-# so Safe is not decided. Fails: `next` has a failing run at a state it reaches (huang: an
-# integer overflow; the closure does not apply the model's state constraints).
+EXPECTED_MODELS = 24
+# The IR bridge's hypotheses for `next`, within the model's constraints (Discipline.BridgeCorpus).
+# Pinned: a model listed here is known not to pass, and every other model must. Too big: the
+# engine expands more states than the cap, so SafeC is not decided (huang: its state constraint
+# keeps `next` from the integer overflow it has outside, and leaves more than the cap).
+# Fails: `next` has a failing run at a state the engine expands, or a constraint fails.
 BRIDGE_TOO_BIG = {
-    "bench_effects_chang_roberts__seven.json", "bench_effects_lamport_mutex__three_procs.json",
+    "bench_effects_chang_roberts__seven.json", "bench_effects_huang__five.json",
+    "bench_effects_lamport_mutex__three_procs.json",
     "bench_effects_token_ring__bag_big.json", "bench_effects_token_ring__fifo_big.json",
     "bench_effects_token_ring__lossy_big.json", "bench_effects_two_phase__eight_rms.json",
     "bench_effects_voucher_transaction__cancel.json",
     "bench_effects_voucher_transaction__issue.json",
     "bench_effects_voucher_transaction__redeem.json",
     "bench_effects_voucher_transaction__transfer.json"}
-BRIDGE_FAIL = {"bench_effects_huang__five.json"}
+BRIDGE_FAIL = set()
 
 
 def bridge(d):

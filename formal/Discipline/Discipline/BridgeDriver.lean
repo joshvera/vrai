@@ -24,6 +24,11 @@ theorems over attempts its failed operations leave it related (`FSim`).
 * `ir_attempts_path` (`Prog.attempts_sim`, read on the IR): for every execution of a harness
   over such a driver that ends in a state, the lines it wrote are a path of the IR model, action
   by action and observation by observation, to a state related to the driver's.
+* `ir_linesG`, `ir_attempts_pathG`: the same within a guard (`Discipline.BridgeGuard`), with
+  `SafeG` asked only at the states reached within the guard. The driver and the model with
+  effects are not guarded, so the conclusion is a path within the guard or lines that leave it
+  (`LeavesAt`): a path within the guard, then one step of the IR that the guard excludes, and
+  nothing after it. `ir_lines` and `ir_attempts_path` are the case of `Guard.top`.
 * `ir_attempts_answered` (`Prog.acheck_attempts` with `Prog.acheck_answers_id`): the validator
   over the IR-derived model answers on the log of every execution, with any fuel, does not
   reject it, and allows an end that stands where the driver does. No hypothesis on the model.
@@ -101,15 +106,48 @@ def IRLine (L : Layout) (c : Ctx) (fuel : Nat) (view : Val → Ob) (s : Val)
     (ln : Line Label W Ob) (s' : Val) : Prop :=
   IRStep c fuel ln.lab s s' ∧ ln.accepts (fun s => view (plug L.cf s P)) s' = true
 
-/-- **Lines the bound model accepts are a path of the IR model.** -/
-theorem ir_lines (E : Emitted L c fuel labels t₀) (S : Safe c fuel labels) (M : Matcher OpE W)
+/-- A line within a guard: a line of the IR whose step the guard keeps. -/
+def IRLineG (L : Layout) (c : Ctx) (fuel : Nat) (G : Guard) (view : Val → Ob) (s : Val)
+    (ln : Line Label W Ob) (s' : Val) : Prop :=
+  IRLine L c fuel view s ln s' ∧ G.step s s' = true
+
+/-- **The lines leave the guard**: a proper prefix is a path within the guard, and the next
+line is a step of the IR that the guard excludes. Nothing is said of the lines after it. Under
+the guard of a model's constraints, the state the excluded step ends in is one the engine
+checks and does not expand. -/
+def LeavesAt (L : Layout) (c : Ctx) (fuel : Nat) (G : Guard) (view : Val → Ob) (s : Val)
+    (lines : List (Line Label W Ob)) : Prop :=
+  ∃ pre ln post s₁ s₂, lines = pre ++ ln :: post ∧ Steps (IRLineG L c fuel G view) s pre s₁ ∧
+    IRLine L c fuel view s₁ ln s₂ ∧ G.step s₁ s₂ = false
+
+/-- No lines leave the guard that keeps everything. -/
+theorem not_leavesAt_top {view : Val → Ob} {s : Val} {lines : List (Line Label W Ob)} :
+    ¬ LeavesAt L c fuel .top view s lines := by
+  rintro ⟨_, _, _, _, _, -, -, -, h⟩
+  cases h
+
+/-- A path of a relation is a path of a weaker one. -/
+theorem steps_imp.{u, v} {S : Type u} {Lb : Type v} {r r' : S → Lb → S → Prop}
+    (h : ∀ s l s', r s l s' → r' s l s') {s s' : S} {ls : List Lb} (hs : Steps r s ls s') :
+    Steps r' s ls s' := by
+  induction hs with
+  | refl s => exact .refl s
+  | step h₁ _ ih => exact .step (h _ _ _ h₁) ih
+
+variable {G : Guard}
+
+/-- **Lines the bound model accepts are a path of the IR model within the guard, up to the
+first step the guard excludes.** The model with effects is not guarded, and `SafeG` is asked
+only at the states reached within the guard: either the lines are a path within the guard, or
+they leave it (`LeavesAt`). -/
+theorem ir_linesG (E : Emitted L c fuel labels t₀) (S : SafeG c fuel labels G) (M : Matcher OpE W)
     (view : Val → Ob) {v v' : Val × Val} {lines : List (Line Label W Ob)}
     (hst : Steps (WStep (irH L c fuel) M (irActs L c fuel Val) (fun v => view v.1)) v lines v') :
-    ∀ s, IRReach c fuel labels s → v = split L.cf s → (∀ ln ∈ lines, ln.lab ∈ labels) →
-      ∃ s', Steps (IRLine L c fuel view) s lines s' ∧ v' = split L.cf s' ∧
-        IRReach c fuel labels s' := by
+    ∀ s, IRReachG c fuel labels G s → v = split L.cf s → (∀ ln ∈ lines, ln.lab ∈ labels) →
+      (∃ s', Steps (IRLineG L c fuel G view) s lines s' ∧ v' = split L.cf s' ∧
+        IRReachG c fuel labels G s') ∨ LeavesAt L c fuel G view s lines := by
   induction hst with
-  | refl v => intro s hr hv _; exact ⟨s, .refl _, hv, hr⟩
+  | refl v => intro s hr hv _; exact Or.inl ⟨s, .refl _, hv, hr⟩
   | @step v u v' ln lns h₁ _ ih =>
     intro s hr hv hlab
     subst hv
@@ -118,9 +156,26 @@ theorem ir_lines (E : Emitted L c fuel labels t₀) (S : Safe c fuel labels) (M 
     obtain ⟨t, ht⟩ := E.carrier_reach hr
     obtain ⟨s₁, hst₁, rfl, -⟩ := ir_of_ofIR_step (labels := labels) E.prog E.pair ht
       (S s hr _ hl) ((toTransition_handle _ _ _ _).2 ⟨a, tr, hrun⟩)
-    obtain ⟨s', hs', hv', hr'⟩ := ih s₁ (.step hr hl hst₁) rfl
-      fun ln' h => hlab ln' (List.mem_cons_of_mem _ h)
-    exact ⟨s', .step ⟨hst₁, hacc⟩ hs', hv', hr'⟩
+    cases hg : G.step s s₁ with
+    | false => exact Or.inr ⟨[], ln, lns, s, s₁, rfl, .refl _, ⟨hst₁, hacc⟩, hg⟩
+    | true =>
+      rcases ih s₁ (.step hr hl hst₁ hg) rfl fun ln' h => hlab ln' (List.mem_cons_of_mem _ h) with
+        ⟨s', hs', hv', hr'⟩ | ⟨pre, ln', post, a₁, a₂, rfl, hp, hl', hg'⟩
+      · exact Or.inl ⟨s', .step ⟨⟨hst₁, hacc⟩, hg⟩ hs', hv', hr'⟩
+      · exact Or.inr ⟨ln :: pre, ln', post, a₁, a₂, rfl, .step ⟨⟨hst₁, hacc⟩, hg⟩ hp, hl', hg'⟩
+
+/-- **Lines the bound model accepts are a path of the IR model**: `ir_linesG` at the guard that
+keeps everything. -/
+theorem ir_lines (E : Emitted L c fuel labels t₀) (S : Safe c fuel labels) (M : Matcher OpE W)
+    (view : Val → Ob) {v v' : Val × Val} {lines : List (Line Label W Ob)}
+    (hst : Steps (WStep (irH L c fuel) M (irActs L c fuel Val) (fun v => view v.1)) v lines v')
+    (s : Val) (hr : IRReach c fuel labels s) (hv : v = split L.cf s)
+    (hlab : ∀ ln ∈ lines, ln.lab ∈ labels) :
+    ∃ s', Steps (IRLine L c fuel view) s lines s' ∧ v' = split L.cf s' ∧
+      IRReach c fuel labels s' := by
+  rcases ir_linesG E S M view hst s hr hv hlab with ⟨s', hp, hv', hr'⟩ | h
+  · exact ⟨s', steps_imp (fun _ _ _ h => h.1) hp, hv', hr'⟩
+  · exact (not_leavesAt_top h).elim
 
 section Attempts
 
@@ -131,12 +186,34 @@ variable {τ₁ : Type} {R : τ₁ → Val → Prop} {h₁ : Handler OpE τ₁ E
 
 include hh hf
 
-/-- **The driver theorem over attempts, read on the IR.** A harness runs the actions of an IR
+/-- **The driver theorem over attempts, within a guard.** A harness runs the actions of an IR
 model over a driver that simulates the IR's handler and whose failed operations leave it
-related; it goes on after failed attempts and puts the workload's state back. For every
-execution that ends in a state, the lines of its log are a path of the IR model from the state
-it started in, and the driver ends in the data state of the path's end, with a related
-handle. -/
+related. The driver is not guarded. For every execution that ends in a state: either the lines
+of its log are a path of the IR model within the guard from the state it started in, and the
+driver ends in the data state of the path's end with a related handle; or the lines leave the
+guard (`LeavesAt`), and nothing is said after the first excluded step. -/
+theorem ir_attempts_pathG (E : Emitted L c fuel labels t₀) (S : SafeG c fuel labels G)
+    {s₀ t : Val} (hr₀ : IRReachG c fuel labels G s₀) (hcar : carrier L.cf s₀ = some t) {t₁ : τ₁}
+    (hR : R t₁ t) {w' : Val × τ₁}
+    (hs : Steps (AttStep (Recover.world keep) (worldH Val h₁) M N (irActs L c fuel τ₁)
+      (fun w => view w.1)) (.live (plug L.cf s₀ P, t₁)) atts (.live w'))
+    (hlab : ∀ ln ∈ linesOf atts, ln.lab ∈ labels) :
+    (∃ s' t', Steps (IRLineG L c fuel G view) s₀ (linesOf atts) s' ∧ carrier L.cf s' = some t' ∧
+      w'.1 = plug L.cf s' P ∧ R w'.2 t') ∨ LeavesAt L c fuel G view s₀ (linesOf atts) := by
+  obtain ⟨v', hst, hW⟩ := hsteps_sim (hsim_world hh) M
+    (fun l => psim_world R (irAct L (L.den c fuel) l)) (fun _ _ hR => congrArg view hR.1)
+    (Pre.eq.gapSim_reach (skip_world_eq hf _)) (attempts_live hs) (split L.cf s₀)
+    (show World R (plug L.cf s₀ P, t₁) (split L.cf s₀) from
+      ⟨rfl, by simpa [split, hcar] using hR⟩)
+  rcases ir_linesG E S M view (hsteps_eq.1 hst) s₀ hr₀ rfl hlab with ⟨s', hpath, rfl, hr'⟩ | h
+  · obtain ⟨hd', t', ht', hR'⟩ := E.world_reach hr' hW
+    exact Or.inl ⟨s', t', hpath, ht', hd', hR'⟩
+  · exact Or.inr h
+
+/-- **The driver theorem over attempts, read on the IR**: `ir_attempts_pathG` at the guard that
+keeps everything. For every execution that ends in a state, the lines of its log are a path of
+the IR model from the state it started in, and the driver ends in the data state of the path's
+end, with a related handle. -/
 theorem ir_attempts_path (E : Emitted L c fuel labels t₀) (S : Safe c fuel labels) {s₀ t : Val}
     (hr₀ : IRReach c fuel labels s₀) (hcar : carrier L.cf s₀ = some t) {t₁ : τ₁} (hR : R t₁ t)
     {w' : Val × τ₁}
@@ -145,14 +222,9 @@ theorem ir_attempts_path (E : Emitted L c fuel labels t₀) (S : Safe c fuel lab
     (hlab : ∀ ln ∈ linesOf atts, ln.lab ∈ labels) :
     ∃ s' t', Steps (IRLine L c fuel view) s₀ (linesOf atts) s' ∧ carrier L.cf s' = some t' ∧
       w'.1 = plug L.cf s' P ∧ R w'.2 t' := by
-  obtain ⟨v', hst, hW⟩ := hsteps_sim (hsim_world hh) M
-    (fun l => psim_world R (irAct L (L.den c fuel) l)) (fun _ _ hR => congrArg view hR.1)
-    (Pre.eq.gapSim_reach (skip_world_eq hf _)) (attempts_live hs) (split L.cf s₀)
-    (show World R (plug L.cf s₀ P, t₁) (split L.cf s₀) from
-      ⟨rfl, by simpa [split, hcar] using hR⟩)
-  obtain ⟨s', hpath, rfl, hr'⟩ := ir_lines E S M view (hsteps_eq.1 hst) s₀ hr₀ rfl hlab
-  obtain ⟨hd', t', ht', hR'⟩ := E.world_reach hr' hW
-  exact ⟨s', t', hpath, ht', hd', hR'⟩
+  rcases ir_attempts_pathG hh hf M N view E S hr₀ hcar hR hs hlab with ⟨s', t', hp, h⟩ | h
+  · exact ⟨s', t', steps_imp (fun _ _ _ h => h.1) hp, h⟩
+  · exact (not_leavesAt_top h).elim
 
 /-- **The validator answers on the log of every execution and does not reject it**, for the
 model of an IR model, with any fuel; its answer allows an end that stands where the driver

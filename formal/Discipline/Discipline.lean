@@ -12,8 +12,10 @@ import Discipline.Driver
 import Discipline.TokenRingSlot
 import Discipline.BridgeUnit
 import Discipline.Bridge
+import Discipline.BridgeGuard
 import Discipline.BridgeStep
 import Discipline.BridgeCheck
+import Discipline.BridgeConstraint
 import Discipline.BridgeCorpus
 import Discipline.BridgeShape
 import Discipline.BridgeConservative
@@ -21,5 +23,7 @@ import Discipline.BridgeMutants
 import Discipline.BridgeDriver
 import Discipline.BridgeSubst
 import Discipline.BridgeValidator
+import Discipline.BridgeBounds
+import Discipline.BridgeBounded
 import Discipline.BridgeTokenRing
 import Discipline.BridgeTokenRingSlot

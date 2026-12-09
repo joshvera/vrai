@@ -1,4 +1,4 @@
-import Discipline.Bridge
+import Discipline.BridgeGuard
 
 /-!
 # The model with effects of an IR model has the IR's runs
@@ -16,18 +16,22 @@ action's denotation `SpockIR.actionProg`. This file composes the two:
 * `ofIR_step_iff`: the two together.
 * `ir_errs_of_ofIR`: a failing run of the bound action is a failing run of the IR action. The
   converse does not hold (see `Discipline.faithful_err`).
-* `ofIR_behaviour_iff`: **the behaviours of the bound model are the IR's behaviours**, state by
-  state through `split`, for a model that meets `Emitted` and `Safe`.
+* `ofIR_behaviourG_iff`: **the behaviours of the bound model are the IR's behaviours**, state
+  by state through `split`, within a guard (`Discipline.BridgeGuard`), for a model that meets
+  `Emitted` and `SafeG`. `ofIR_behaviour_iff` is the case of the guard that keeps everything,
+  and `Discipline.BridgeConstraint` the case of a model's constraints.
 
-`Emitted` and `Safe` are the hypotheses, and `Discipline.BridgeCheck` decides both:
+`Emitted` and `SafeG` are the hypotheses, and `Discipline.BridgeCheck` decides both:
 
 * `Emitted`: the context is the layout's program; operations with a result yield pairs
   (`OpsPair`); every label passes `labelB`; every initial state holds the handle `t₀` in its
   carrier field. The last one is a restriction: `EModel.toSpec` takes the initial workload
   states and the initial handler states separately, so a model whose `init` yields two
   different handles is outside.
-* `Safe`: no label has a failing run from a state the IR reaches. `faithful` needs it at each
-  state (a term may have a good run where the IR action fails on a budget error).
+* `SafeG`: no label has a failing run from a state the IR reaches within the guard
+  (`IRReachG`). `faithful` needs it at each state (a term may have a good run where the IR
+  action fails on a budget error). `Safe`, `IRReach`, `IRBehavior` are `SafeG`, `IRReachG`,
+  `IRBehaviorG` at `Guard.top`.
 -/
 
 namespace Discipline
@@ -129,16 +133,41 @@ theorem ir_errs_of_ofIR (hc : c.prog = L.prog) (hp : OpsPair (L.den c fuel))
 
 /-! ## Behaviours -/
 
+/-- **A behaviour of the IR model over the labels, within a guard**: an initial state the guard
+keeps, then steps of the labels' actions that the guard keeps, or stutters. -/
+def IRBehaviorG (c : Ctx) (fuel : Nat) (labels : List Label) (G : Guard) (e : Nat → Val) : Prop :=
+  (IRInit c fuel (e 0) ∧ G.init (e 0) = true) ∧
+    ∀ k, (∃ l ∈ labels, IRStep c fuel l (e k) (e (k + 1)) ∧ G.step (e k) (e (k + 1)) = true) ∨
+      e (k + 1) = e k
+
+/-- **The states the IR model reaches by steps of the labels that the guard keeps.** Under the
+guard of a model's constraints these are the states the engine expands. -/
+inductive IRReachG (c : Ctx) (fuel : Nat) (labels : List Label) (G : Guard) : Val → Prop
+  | init {s : Val} : IRInit c fuel s → G.init s = true → IRReachG c fuel labels G s
+  | step {s s' : Val} {l : Label} : IRReachG c fuel labels G s → l ∈ labels →
+      IRStep c fuel l s s' → G.step s s' = true → IRReachG c fuel labels G s'
+
+/-- No label has a failing run from a state the IR reaches within the guard. -/
+def SafeG (c : Ctx) (fuel : Nat) (labels : List Label) (G : Guard) : Prop :=
+  ∀ s, IRReachG c fuel labels G s → ∀ l ∈ labels, ¬ IRErrs c fuel l s
+
 /-- A behaviour of the IR model over the labels: an initial state, then steps of the labels'
-actions or stutters. -/
-def IRBehavior (c : Ctx) (fuel : Nat) (labels : List Label) (e : Nat → Val) : Prop :=
-  IRInit c fuel (e 0) ∧ ∀ k, (∃ l ∈ labels, IRStep c fuel l (e k) (e (k + 1))) ∨ e (k + 1) = e k
+actions or stutters (`irBehavior_iff`). -/
+abbrev IRBehavior (c : Ctx) (fuel : Nat) (labels : List Label) : (Nat → Val) → Prop :=
+  IRBehaviorG c fuel labels .top
 
 /-- The states the IR model reaches by steps of the labels. -/
-inductive IRReach (c : Ctx) (fuel : Nat) (labels : List Label) : Val → Prop
-  | init {s : Val} : IRInit c fuel s → IRReach c fuel labels s
-  | step {s s' : Val} {l : Label} : IRReach c fuel labels s → l ∈ labels → IRStep c fuel l s s' →
-      IRReach c fuel labels s'
+abbrev IRReach (c : Ctx) (fuel : Nat) (labels : List Label) : Val → Prop :=
+  IRReachG c fuel labels .top
+
+/-- No label has a failing run from a state the IR reaches. -/
+abbrev Safe (c : Ctx) (fuel : Nat) (labels : List Label) : Prop := SafeG c fuel labels .top
+
+/-- The unguarded behaviours, without the guard's clauses. -/
+theorem irBehavior_iff {labels : List Label} {e : Nat → Val} :
+    IRBehavior c fuel labels e ↔ IRInit c fuel (e 0) ∧
+      ∀ k, (∃ l ∈ labels, IRStep c fuel l (e k) (e (k + 1))) ∨ e (k + 1) = e k := by
+  simp [IRBehaviorG, Guard.top]
 
 /-- **The model is one the bridge covers.** -/
 structure Emitted (L : Layout) (c : Ctx) (fuel : Nat) (labels : List Label) (t₀ : Val) : Prop where
@@ -147,37 +176,39 @@ structure Emitted (L : Layout) (c : Ctx) (fuel : Nat) (labels : List Label) (t�
   labels : ∀ l ∈ labels, labelB L l = true
   init : ∀ s, IRInit c fuel s → carrier L.cf s = some t₀
 
-/-- No label has a failing run from a state the IR reaches. -/
-def Safe (c : Ctx) (fuel : Nat) (labels : List Label) : Prop :=
-  ∀ s, IRReach c fuel labels s → ∀ l ∈ labels, ¬ IRErrs c fuel l s
+variable {labels : List Label} {t₀ : Val} {G : Guard}
 
-variable {labels : List Label} {t₀ : Val}
+/-- A state reached within a guard is reached. -/
+theorem IRReachG.reach {s : Val} (hr : IRReachG c fuel labels G s) : IRReach c fuel labels s := by
+  induction hr with
+  | init h _ => exact .init h rfl
+  | step _ hl hst _ ih => exact .step ih hl hst rfl
 
 /-- Every state the IR reaches has a carrier. -/
 theorem Emitted.carrier_reach (E : Emitted L c fuel labels t₀) {s : Val}
-    (hr : IRReach c fuel labels s) : ∃ t, carrier L.cf s = some t := by
+    (hr : IRReachG c fuel labels G s) : ∃ t, carrier L.cf s = some t := by
   induction hr with
-  | init h => exact ⟨t₀, E.init _ h⟩
-  | step _ hl hst ih =>
+  | init h _ => exact ⟨t₀, E.init _ h⟩
+  | step _ hl hst _ ih =>
     obtain ⟨t, ht⟩ := ih
     exact (ofIR_step_of_ir E.prog E.pair labels (E.labels _ hl) ht hst).2
 
 /-- A world related to the world of a reachable state: the same data state, and a handler state
 related to the state's carrier. -/
 theorem Emitted.world_reach (E : Emitted L c fuel labels t₀) {τ₁ : Type} {R : τ₁ → Val → Prop}
-    {s : Val} (hr : IRReach c fuel labels s) {w : Val × τ₁}
+    {s : Val} (hr : IRReachG c fuel labels G s) {w : Val × τ₁}
     (hW : Prog.World R w (split L.cf s)) :
     w.1 = plug L.cf s P ∧ ∃ t, carrier L.cf s = some t ∧ R w.2 t := by
   obtain ⟨t, ht⟩ := E.carrier_reach hr
   exact ⟨hW.1, t, ht, by simpa [split, ht] using hW.2⟩
 
-theorem IRBehavior.reach {e : Nat → Val} (he : IRBehavior c fuel labels e) (k : Nat) :
-    IRReach c fuel labels (e k) := by
+theorem IRBehaviorG.reach {e : Nat → Val} (he : IRBehaviorG c fuel labels G e) (k : Nat) :
+    IRReachG c fuel labels G (e k) := by
   induction k with
-  | zero => exact .init he.1
+  | zero => exact .init he.1.1 he.1.2
   | succ k ih =>
-    rcases he.2 k with ⟨l, hl, hst⟩ | heq
-    · exact .step ih hl hst
+    rcases he.2 k with ⟨l, hl, hst, hg⟩ | heq
+    · exact .step ih hl hst hg
     · rw [heq]; exact ih
 
 /-- The bound model, with the model's handler from the handle `t₀`. -/
@@ -185,57 +216,80 @@ abbrev irSpec (L : Layout) (c : Ctx) (fuel : Nat) (labels : List Label) (t₀ : 
     Spec (Val × Val) Err :=
   (EModel.ofIR L c fuel labels).toSpec (hd (L.den c fuel)) (· = t₀)
 
-/-- **Every IR behaviour is a behaviour of the bound model**, state by state. -/
-theorem ofIR_behaviour_of_ir (E : Emitted L c fuel labels t₀) {e : Nat → Val}
-    (he : IRBehavior c fuel labels e) :
-    (irSpec L c fuel labels t₀).IsBehavior fun k => split L.cf (e k) := by
-  refine ⟨⟨⟨e 0, he.1, rfl⟩, by simp [split, E.init _ he.1]⟩, fun k => ?_⟩
-  rcases he.2 k with ⟨l, hl, hst⟩ | heq
+/-- **The bound model within a guard**: the guard read on the IR state a world stands for. An
+action has no step the guard excludes. -/
+def irSpecG (L : Layout) (c : Ctx) (fuel : Nat) (labels : List Label) (t₀ : Val) (G : Guard) :
+    Spec (Val × Val) Err :=
+  (irSpec L c fuel labels t₀).guard (fun w => G.init (join L.cf w) = true)
+    fun w w' => G.step (join L.cf w) (join L.cf w') = true
+
+/-- The unguarded bound model has the behaviours of the bound model. -/
+theorem irSpecG_top (b : Behavior (Val × Val)) :
+    (irSpecG L c fuel labels t₀ .top).IsBehavior b ↔ (irSpec L c fuel labels t₀).IsBehavior b :=
+  Spec.guard_trivial _ (fun _ => rfl) (fun _ _ => rfl) b
+
+/-- **Every IR behaviour within the guard is a behaviour of the guarded bound model**, state by
+state. -/
+theorem ofIR_behaviour_of_irG (E : Emitted L c fuel labels t₀) {e : Nat → Val}
+    (he : IRBehaviorG c fuel labels G e) :
+    (irSpecG L c fuel labels t₀ G).IsBehavior fun k => split L.cf (e k) := by
+  have hjoin : ∀ k, join L.cf (split L.cf (e k)) = e k := fun k =>
+    let ⟨_, ht⟩ := E.carrier_reach (he.reach k); join_split ht
+  refine ⟨⟨⟨⟨e 0, he.1.1, rfl⟩, by simp [split, E.init _ he.1.1]⟩, ?_⟩, fun k => ?_⟩
+  · show G.init (join L.cf (split L.cf (e 0))) = true
+    rw [hjoin]; exact he.1.2
+  rcases he.2 k with ⟨l, hl, hst, hg⟩ | heq
   · obtain ⟨t, ht⟩ := E.carrier_reach (he.reach k)
-    exact Or.inl ((EModel.toSpec_next _ _ _ _ _).2
-      ⟨l, hl, (ofIR_step_of_ir E.prog E.pair labels (E.labels _ hl) ht hst).1⟩)
+    refine Or.inl ((Spec.guard_next _ _ _ _ _).2 ⟨(EModel.toSpec_next _ _ _ _ _).2
+      ⟨l, hl, (ofIR_step_of_ir E.prog E.pair labels (E.labels _ hl) ht hst).1⟩, ?_⟩)
+    show G.step (join L.cf (split L.cf (e k))) (join L.cf (split L.cf (e (k + 1)))) = true
+    rw [hjoin, hjoin]; exact hg
   · exact Or.inr (congrArg (split L.cf) heq)
 
-/-- **Every behaviour of the bound model is an IR behaviour**, state by state, where the IR
-model has no failing run. -/
-theorem ir_of_ofIR_behaviour (E : Emitted L c fuel labels t₀) (S : Safe c fuel labels)
-    {b : Behavior (Val × Val)} (hb : (irSpec L c fuel labels t₀).IsBehavior b) :
-    ∃ e, IRBehavior c fuel labels e ∧ b = fun k => split L.cf (e k) := by
-  obtain ⟨⟨⟨s₀, hi₀, hd₀⟩, ht₀⟩, hnext⟩ := hb
+/-- **Every behaviour of the guarded bound model is an IR behaviour within the guard**, state
+by state, where the IR model has no failing run at a state it reaches within the guard. -/
+theorem ir_of_ofIR_behaviourG (E : Emitted L c fuel labels t₀) (S : SafeG c fuel labels G)
+    {b : Behavior (Val × Val)} (hb : (irSpecG L c fuel labels t₀ G).IsBehavior b) :
+    ∃ e, IRBehaviorG c fuel labels G e ∧ b = fun k => split L.cf (e k) := by
+  obtain ⟨⟨⟨⟨s₀, hi₀, hd₀⟩, ht₀⟩, hg₀⟩, hnext⟩ := hb
   have hcar₀ := E.init _ hi₀
   have h0 : b 0 = split L.cf s₀ := by
     rw [split_fst hcar₀]
     exact Prod.ext hd₀ ht₀
-  have hstep : ∀ k s, IRReach c fuel labels s → b k = split L.cf s →
-      ∃ s', IRReach c fuel labels s' ∧ b (k + 1) = split L.cf s' ∧
-        ((∃ l ∈ labels, IRStep c fuel l s s') ∨ s' = s) := by
+  have hr₀ : IRReachG c fuel labels G s₀ := .init hi₀ (by rw [← join_split hcar₀, ← h0]; exact hg₀)
+  have hstep : ∀ k s, IRReachG c fuel labels G s → b k = split L.cf s →
+      ∃ s', IRReachG c fuel labels G s' ∧ b (k + 1) = split L.cf s' ∧
+        ((∃ l ∈ labels, IRStep c fuel l s s' ∧ G.step s s' = true) ∨ s' = s) := by
     intro k s hr hk
     rcases hnext k with hn | heq
-    · obtain ⟨l, hl, hst⟩ := (EModel.toSpec_next _ _ _ _ _).1 hn
+    · obtain ⟨hn, hg⟩ := (Spec.guard_next _ _ _ _ _).1 hn
+      obtain ⟨l, hl, hst⟩ := (EModel.toSpec_next _ _ _ _ _).1 hn
       obtain ⟨t, ht⟩ := E.carrier_reach hr
       rw [hk] at hst
-      obtain ⟨s', hst', he, -⟩ := ir_of_ofIR_step E.prog E.pair ht (S s hr l hl) hst
-      exact ⟨s', .step hr hl hst', he, Or.inl ⟨l, hl, hst'⟩⟩
+      obtain ⟨s', hst', he, t', ht'⟩ := ir_of_ofIR_step E.prog E.pair ht (S s hr l hl) hst
+      have hg' : G.step s s' = true := by
+        rw [← join_split ht, ← join_split ht', ← hk, ← he]; exact hg
+      exact ⟨s', .step hr hl hst' hg', he, Or.inl ⟨l, hl, hst', hg'⟩⟩
     · exact ⟨s, hr, heq.trans hk, Or.inr rfl⟩
-  have hall : ∀ k, ∃ s, IRReach c fuel labels s ∧ b k = split L.cf s := by
+  have hall : ∀ k, ∃ s, IRReachG c fuel labels G s ∧ b k = split L.cf s := by
     intro k
     induction k with
-    | zero => exact ⟨s₀, .init hi₀, h0⟩
+    | zero => exact ⟨s₀, hr₀, h0⟩
     | succ k ih =>
       obtain ⟨s, hr, hk⟩ := ih
       obtain ⟨s', hr', hk', -⟩ := hstep k s hr hk
       exact ⟨s', hr', hk'⟩
-  have hjoin : ∀ k s, IRReach c fuel labels s → b k = split L.cf s → join L.cf (b k) = s := by
+  have hjoin : ∀ k s, IRReachG c fuel labels G s → b k = split L.cf s → join L.cf (b k) = s := by
     intro k s hr hk
     obtain ⟨t, ht⟩ := E.carrier_reach hr
     rw [hk, join_split ht]
   refine ⟨fun k => join L.cf (b k), ⟨?_, fun k => ?_⟩, funext fun k => ?_⟩
-  · show IRInit c fuel (join L.cf (b 0))
-    rw [hjoin 0 s₀ (.init hi₀) h0]
-    exact hi₀
+  · show IRInit c fuel (join L.cf (b 0)) ∧ G.init (join L.cf (b 0)) = true
+    exact ⟨by rw [hjoin 0 s₀ hr₀ h0]; exact hi₀, hg₀⟩
   · obtain ⟨s, hr, hk⟩ := hall k
     obtain ⟨s', hr', hk', hcase⟩ := hstep k s hr hk
-    show (∃ l ∈ labels, IRStep c fuel l (join L.cf (b k)) (join L.cf (b (k + 1)))) ∨
+    show (∃ l ∈ labels, IRStep c fuel l (join L.cf (b k)) (join L.cf (b (k + 1))) ∧
+        G.step (join L.cf (b k)) (join L.cf (b (k + 1))) = true) ∨
       join L.cf (b (k + 1)) = join L.cf (b k)
     rw [hjoin k s hr hk, hjoin (k + 1) s' hr' hk']
     exact hcase
@@ -244,17 +298,33 @@ theorem ir_of_ofIR_behaviour (E : Emitted L c fuel labels t₀) (S : Safe c fuel
     rw [hjoin k s hr hk]
     exact hk
 
-/-- **The behaviours of the bound model are the IR's behaviours**, read state by state as
-worlds: the data state with the placeholder, and the carrier. -/
+/-- **The behaviours of the guarded bound model are the IR's behaviours within the guard**,
+read state by state as worlds: the data state with the placeholder, and the carrier. -/
+theorem ofIR_behaviourG_iff (E : Emitted L c fuel labels t₀) (S : SafeG c fuel labels G)
+    (b : Behavior (Val × Val)) :
+    (irSpecG L c fuel labels t₀ G).IsBehavior b ↔
+      ∃ e, IRBehaviorG c fuel labels G e ∧ b = fun k => split L.cf (e k) :=
+  ⟨ir_of_ofIR_behaviourG E S, fun ⟨_, he, hb⟩ => hb ▸ ofIR_behaviour_of_irG E he⟩
+
+/-- **Every behaviour of the bound model is an IR behaviour**, state by state, where the IR
+model has no failing run. -/
+theorem ir_of_ofIR_behaviour (E : Emitted L c fuel labels t₀) (S : Safe c fuel labels)
+    {b : Behavior (Val × Val)} (hb : (irSpec L c fuel labels t₀).IsBehavior b) :
+    ∃ e, IRBehavior c fuel labels e ∧ b = fun k => split L.cf (e k) :=
+  ir_of_ofIR_behaviourG E S ((irSpecG_top b).2 hb)
+
+/-- **The behaviours of the bound model are the IR's behaviours**: `ofIR_behaviourG_iff` at
+the guard that keeps everything. -/
 theorem ofIR_behaviour_iff (E : Emitted L c fuel labels t₀) (S : Safe c fuel labels)
     (b : Behavior (Val × Val)) :
     (irSpec L c fuel labels t₀).IsBehavior b ↔
       ∃ e, IRBehavior c fuel labels e ∧ b = fun k => split L.cf (e k) :=
-  ⟨ir_of_ofIR_behaviour E S, fun ⟨_, he, hb⟩ => hb ▸ ofIR_behaviour_of_ir E he⟩
+  (irSpecG_top b).symm.trans (ofIR_behaviourG_iff E S b)
 
-/-- **The bound model cannot fail where the IR cannot.** -/
-theorem ofIR_errFree (E : Emitted L c fuel labels t₀) (S : Safe c fuel labels) {s : Val}
-    (hr : IRReach c fuel labels s) : (irSpec L c fuel labels t₀).ErrFree (split L.cf s) := by
+/-- **The bound model cannot fail where the IR cannot**: at a state reached within the guard,
+guarded or not (`Spec.guard_errFree`). -/
+theorem ofIR_errFree (E : Emitted L c fuel labels t₀) (S : SafeG c fuel labels G) {s : Val}
+    (hr : IRReachG c fuel labels G s) : (irSpec L c fuel labels t₀).ErrFree (split L.cf s) := by
   obtain ⟨t, ht⟩ := E.carrier_reach hr
   intro a ha herr
   obtain ⟨l, hl, rfl⟩ := List.mem_map.1 ha
@@ -273,6 +343,7 @@ theorem irBehavior_next_iff (e : Nat → Val) :
         ∀ t, (e (t + 1) ≠ e t ∧
             (actionProg c fuel c.prog.model.next [e t]).Run default (.ok () (e (t + 1)))) ∨
           e t = e (t + 1) := by
+  rw [irBehavior_iff]
   refine and_congr Iff.rfl (forall_congr' fun t => ?_)
   constructor
   · rintro (⟨l, hl, hst⟩ | heq)

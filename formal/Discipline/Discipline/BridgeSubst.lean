@@ -118,7 +118,7 @@ theorem fair_of_ofIR {V : Type} (E : Emitted L c fuel labels t₀) (S : Safe c f
         (split L.cf (e m)) := by
     rintro m ⟨s', ha, hne⟩
     obtain ⟨t, ht⟩ := E.carrier_reach (he.reach m)
-    obtain ⟨t', ht'⟩ := E.carrier_reach (.step (he.reach m) hl ha.1)
+    obtain ⟨t', ht'⟩ := E.carrier_reach (.step (he.reach m) hl ha.1 rfl)
     exact ⟨split L.cf s', (angle_step_iff E S v hl (he.reach m) _).2 ⟨s', ha, rfl⟩,
       fun h => hne (split_inj ht' ht h)⟩
   have hst : ∀ m, NonStutterStep
@@ -128,7 +128,7 @@ theorem fair_of_ofIR {V : Type} (E : Emitted L c fuel labels t₀) (S : Safe c f
         (e m) (e (m + 1)) := by
     rintro m ⟨ha, hne⟩
     obtain ⟨s', ha', he'⟩ := (angle_step_iff E S v hl (he.reach m) _).1 ha
-    obtain ⟨t', ht'⟩ := E.carrier_reach (.step (he.reach m) hl ha'.1)
+    obtain ⟨t', ht'⟩ := E.carrier_reach (.step (he.reach m) hl ha'.1 rfl)
     obtain ⟨t₁, ht₁⟩ := E.carrier_reach (he.reach (m + 1))
     have : e (m + 1) = s' := split_inj ht₁ ht' he'
     exact ⟨this ▸ ha', fun h => hne (congrArg (split L.cf) h)⟩
