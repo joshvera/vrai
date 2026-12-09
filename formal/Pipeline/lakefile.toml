@@ -13,3 +13,11 @@ root = "Main"
 [[require]]
 name = "Composed"
 path = "../Composed"
+
+[[require]]
+name = "SpockIR"
+path = "../SpockIR"
+
+[[require]]
+name = "Cert"
+path = "../Cert"

@@ -19,16 +19,19 @@ namespace TypedTLA
 def Val.bvTag (s : Signedness) (w : IntWidth) : Nat :=
   4 * s.rank + w.rank
 
+/-- The rank of a value's shape. The numbering is `SpockIR.Val.tagRank`'s on the image of the
+lowering's `enc` (`inl`/`inr` are constructors 0 and 1 of one rank there, a pair is a tuple), so
+that `enc` preserves the order (`Pipeline.IR.cmp_enc`). -/
 def Val.tagRank : Val → Nat
   | .bool _ => 0
   | .int _ => 1
   | .atom _ => 2
-  | .pair _ _ => 3
-  | .inl _ => 4
-  | .inr _ => 5
+  | .inl _ => 3
+  | .inr _ => 4
+  | .pair _ _ => 5
   | .set _ => 6
-  | .map _ => 7
-  | .seq _ => 8
+  | .seq _ => 7
+  | .map _ => 8
   | .bv _ _ _ => 9
 
 private theorem bvTag_inj {s₁ s₂ : Signedness} {w₁ w₂ : IntWidth} :
