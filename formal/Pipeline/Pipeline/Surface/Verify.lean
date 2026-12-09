@@ -1,6 +1,7 @@
 import Pipeline.Verify
 import Pipeline.Live
 import Pipeline.Replay
+import Pipeline.RefineVerify
 import Pipeline.Surface.Elab
 
 /-!
@@ -61,6 +62,38 @@ theorem checkElabStab_sound {file : File} {name prop : String} {check : Model �
     · next P hP => exact ⟨r, P, hr, hP, hs _ _ h⟩
     · cases h
   · cases h
+
+/-- **Refinement `k` of a spock model holds**, and the model is safe: `Refines` of what
+`elabRefine` gives, with the files the model's file uses in `deps`. -/
+def ElabRefines (file : File) (deps : List (String × File)) (name : String) (k : Nat := 0) : Prop :=
+  ∃ r, elabRefine file deps name k = .ok r ∧ Safe r.model ∧ Refines r.model r.spec r.map
+
+/-- Run a refinement checker on the elaborated model, spec and mapping. -/
+def checkElabRefine (file : File) (deps : List (String × File)) (name : String) (k : Nat)
+    (check : Model → Model → TExpr → Bool) : Bool :=
+  match elabRefine file deps name k with
+  | .ok r => check r.model r.spec r.map
+  | .error _ => false
+
+theorem checkElabRefine_sound {file : File} {deps : List (String × File)} {name : String}
+    {k : Nat} {check : Model → Model → TExpr → Bool}
+    (hs : ∀ M A f, check M A f = true → Safe M ∧ Refines M A f)
+    (h : checkElabRefine file deps name k check = true) : ElabRefines file deps name k := by
+  unfold checkElabRefine at h
+  split at h
+  · next r hr => exact ⟨r, hr, hs _ _ _ h⟩
+  · cases h
+
+/-- The kernel's refinement verdict. -/
+theorem elabRefinesK {file : File} {deps : List (String × File)} {name : String} {k fuel : Nat}
+    (h : checkElabRefine file deps name k (verifyRefineK · · · fuel) = true) :
+    ElabRefines file deps name k :=
+  checkElabRefine_sound (fun _ _ _ => verifyRefineK_sound) h
+
+/-- The compiler's refinement verdict. -/
+theorem elabRefinesN {file : File} {deps : List (String × File)} {name : String} {k : Nat}
+    (h : checkElabRefine file deps name k verifyRefineN = true) : ElabRefines file deps name k :=
+  checkElabRefine_sound (fun _ _ _ => verifyRefineN_sound) h
 
 /-- The kernel's safety verdict. -/
 theorem elabSafeK {file : File} {name : String} {fuel : Nat}

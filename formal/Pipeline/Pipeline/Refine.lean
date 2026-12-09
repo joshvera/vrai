@@ -47,6 +47,14 @@ def Refines (M A : Model) (f : Expr) : Prop :=
   ∀ σ, M.FairBehavior σ →
     ∃ τ : Behavior Val, (∀ k, eval (Model.env (σ k)) f = .ok (τ k)) ∧ A.FairBehavior τ
 
+/-- A model without fairness conditions has a fair behaviour when it has an initial state (as
+`Safe` says): `Refines` is then about every behaviour, and is not vacuous. With fairness
+conditions, whether a fair behaviour exists (machine closure) is not checked here. -/
+theorem fairBehavior_exists {M : Model} (hf : M.fairness = []) (hs : Safe M) :
+    ∃ σ, M.FairBehavior σ := by
+  obtain ⟨s, hs⟩ := hs.1.2.2
+  exact ⟨fun _ => s, hs, fun _ => Or.inr rfl, by simp [Model.Fairness, hf]⟩
+
 /-! ## The generic theorem -/
 
 /-- Where a violation of `b` on the image stays: anywhere if `b` is strong, where `b` is

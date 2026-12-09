@@ -66,13 +66,29 @@ structure Sig where
   items : List Item
   atoms : List (String × List String) := []
   consts : List (String × Expr) := []
+  /-- The items of the files this one uses, by the name it uses them under. -/
+  mods : List (String × List Item) := []
 
 namespace Sig
 
-def typeDef (s : Sig) (n : String) : Option TypeDef :=
-  s.items.findSome? fun
+def typeDefIn (items : List Item) (n : String) : Option TypeDef :=
+  items.findSome? fun
     | .type m d => if m = n then some d else none
     | _ => none
+
+/-- The name this file has for the type `t` of the used file `m`. -/
+def qualified (m t : String) : String := m ++ "::" ++ t
+
+/-- The used file whose type `n` is, if `n` is `m::T`, and the type. (No string is split: the
+kernel runs this.) -/
+def foreign (s : Sig) (n : String) : Option (String × List Item × TypeDef) :=
+  s.mods.findSome? fun (m, items) => items.findSome? fun
+    | .type t d => if qualified m t = n then some (m, items, d) else none
+    | _ => none
+
+/-- A type of this file, or `m::T` of a used file. -/
+def typeDef (s : Sig) (n : String) : Option TypeDef :=
+  (typeDefIn s.items n).orElse fun _ => (s.foreign n).map (·.2.2)
 
 def structDecl (s : Sig) (n : String) : Option (List FieldDecl × List FnItem) :=
   s.items.findSome? fun
@@ -96,6 +112,10 @@ def atom (s : Sig) (a : String) : Option (String × Nat × Nat) :=
   s.atoms.findSome? fun (t, as) =>
     (as.zipIdx.find? (·.1 = a)).map fun (_, i) => (t, i, as.length)
 
+/-- A struct of a used file: its fields, in order. -/
+def foreignStruct (s : Sig) (m n : String) : Option (List FieldDecl) :=
+  (s.mods.lookup m).bind fun items => ({ items : Sig }).structDecl n |>.map (·.1)
+
 end Sig
 
 structure CtorRef where
@@ -110,9 +130,13 @@ def Sig.ctorIn (s : Sig) (ty c : String) : Option CtorRef :=
     (cs.zipIdx.find? (·.1.name = c)).map fun (d, i) => ⟨ty, i, cs.length, d.payload⟩
   | _ => none
 
+/-- The variant with a constructor `c`: this file's first, then a used file's. -/
 def Sig.ctor (s : Sig) (c : String) : Option CtorRef :=
-  s.items.findSome? fun
+  (s.items.findSome? fun
     | .type t (.variant _) => s.ctorIn t c
+    | _ => none).orElse fun _ =>
+  s.mods.findSome? fun (m, items) => items.findSome? fun
+    | .type t (.variant _) => s.ctorIn (Sig.qualified m t) c
     | _ => none
 
 /-- Where an expression is elaborated: the function being inlined (`fn`, the prefix of its
@@ -184,6 +208,8 @@ structure CtorInfo where
   name : String
   fields : List (Option String × Ty)
 
+mutual
+
 /-- Whether a pattern is for constructor `c`, and the payload fields it binds. -/
 def patBinds (c : CtorInfo) : Pattern → Option (E (List (Nat × String)))
   | .wild => some (pure [])
@@ -211,13 +237,39 @@ def patBinds (c : CtorInfo) : Pattern → Option (E (List (Nat × String)))
           | some _ => throw s!"pattern {c.name}: a nested pattern"
         pure (bs.filterMap id))
     else none
-  | _ => some (throw "a match on a literal, tuple or alternative pattern")
+  | .or alts => patBindsAny c alts
+  | _ => some (throw "a match on a literal or tuple pattern")
+
+/-- The first alternative that is for constructor `c`. -/
+def patBindsAny (c : CtorInfo) : List Pattern → Option (E (List (Nat × String)))
+  | [] => none
+  | p :: ps => match patBinds c p with
+    | some r => some r
+    | none => patBindsAny c ps
+
+end
 
 /-- A literal that takes its type from where it stands. -/
 def needsHint : Expr → Bool
   | .set [] => true
   | .path ["None"] => true
   | _ => false
+
+/-- A type expression of the used file `m`, as this file writes it: the used file's own types
+become `m::T`. A range becomes `Int`: its bounds are the used file's constants, and a type of
+a used file only tells `elab` a layout here. -/
+def qualify (m : String) (items : List Item) : Nat → TypeExpr → TypeExpr
+  | 0, t => t
+  | fuel + 1, t => match t with
+    | .path [n] [] =>
+      let own := items.any fun
+        | .type k _ => k = n
+        | .struct k _ _ => k = n
+        | _ => false
+      if own then .path [m, n] [] else t
+    | .path p args => .path p (args.map (qualify m items fuel))
+    | .tuple ts => .tuple (ts.map (qualify m items fuel))
+    | .range .. => .path ["Int"] []
 
 def fuelErr {α : Type} : E α := throw "elaboration ran out of fuel (a recursive definition?)"
 
@@ -253,6 +305,15 @@ def resolveTy : Nat → Cx → TypeExpr → E Ty
       match cx.sig.structDecl n with
       | some _ => return .struct n
       | none => throw s!"unknown type {n}"
+    | .path [m, n] [] =>
+      -- A type of a used file: a variant keeps its name, an alias is followed, and a struct
+      -- or a type the user gives is opaque (its values are built in that file's layout).
+      match cx.sig.mods.lookup m with
+      | some items => match Sig.typeDefIn items n with
+        | some (.variant _) => return .variant (Sig.qualified m n)
+        | some (.alias a) => resolveTy fuel cx (qualify m items fuel a)
+        | _ => return .any
+      | none => throw s!"unsupported type {m}::{n}"
     | .path p _ => throw s!"unsupported type {"::".intercalate p}"
 
 /-- A variant type's constructors and their payload types. -/
@@ -262,12 +323,17 @@ def ctorsOf : Nat → Cx → Ty → E (List CtorInfo)
     match t with
     | .option a => return [⟨"None", []⟩, ⟨"Some", [(none, a)]⟩]
     | .variant n =>
+      let home (t : TypeExpr) : TypeExpr := match cx.sig.foreign n with
+        | some (m, items, _) => qualify m items fuel t
+        | none => t
       match cx.sig.typeDef n with
       | some (.variant cs) => cs.mapM fun c => do
         match c.payload with
         | .none => return ⟨c.name, []⟩
-        | .positional ts => return ⟨c.name, ← ts.mapM fun t => do return (none, ← resolveTy fuel cx t)⟩
-        | .named fs => return ⟨c.name, ← fs.mapM fun f => do return (some f.name, ← resolveTy fuel cx f.ty)⟩
+        | .positional ts =>
+          return ⟨c.name, ← ts.mapM fun t => do return (none, ← resolveTy fuel cx (home t))⟩
+        | .named fs =>
+          return ⟨c.name, ← fs.mapM fun f => do return (some f.name, ← resolveTy fuel cx (home f.ty))⟩
       | _ => throw s!"{n} is not a variant"
     | t => throw s!"a match on {t.describe}"
 
@@ -283,7 +349,14 @@ def bindOne : Nat → Cx → Binder → E (String × TExpr × Cx)
         | t => throw s!"a binder over {t.describe}"
       | .type t => do
         let t ← resolveTy fuel cx t
-        pure (← tyDom t, t)
+        match t with
+        | .variant _ =>
+          -- A variant whose constructors carry nothing: its constructors.
+          let ctors ← ctorsOf fuel cx t
+          if ctors.any (!·.fields.isEmpty) then throw s!"a binder over the type {t.describe}"
+          pure (setOf ((List.range ctors.length).map fun i =>
+            inject i ctors.length (payloadOf [])), t)
+        | t => pure (← tyDom t, t)
     match pat with
     | .path [x] => return (cx.name x, d, cx.bind x t)
     | .wild => return ("_", d, cx)
@@ -402,13 +475,20 @@ def elabE : Nat → Cx → Ty → Expr → E (TExpr × Ty)
       | some (t, i, n) => return (.atomLit i, .atoms t n)
       | none =>
       if x = "None" then return (inject 0 2 (payloadOf []), exp.pick (.option .any)) else
-      match cx.sig.ctor x with
+      let expected : Option CtorRef := match exp with
+        | .variant n => cx.sig.ctorIn n x
+        | _ => none
+      match expected.orElse fun _ => cx.sig.ctor x with
       | some c => return (inject c.index c.count (payloadOf []), .variant c.ty)
       | none => throw s!"unknown name {x}"
     | .path [t, x] =>
       match cx.sig.ctorIn t x with
       | some c => return (inject c.index c.count (payloadOf []), .variant c.ty)
       | none => throw s!"unknown name {t}::{x}"
+    | .path [m, t, x] =>
+      match cx.sig.ctorIn (Sig.qualified m t) x with
+      | some c => return (inject c.index c.count (payloadOf []), .variant c.ty)
+      | none => throw s!"unknown name {m}::{t}::{x}"
     | .tuple es =>
       let hints : List Ty := match exp with
         | .tuple ts => ts
@@ -461,6 +541,21 @@ def elabE : Nat → Cx → Ty → Expr → E (TExpr × Ty)
         | none => .any
       return (.mapOf x' d v, .map kt (vh.pick vt))
     | .mapOf .. => throw "a map comprehension whose key is not its binder"
+    | .struct [m, n] fields none =>
+      -- A struct of a used file, in that file's field order.
+      match cx.sig.foreignStruct m n with
+      | some decls =>
+        let vs ← decls.mapM fun d => do
+          match fields.lookup d.name with
+          | some (some v) =>
+            let items := (cx.sig.mods.lookup m).getD []
+            return (← elabE fuel cx (← resolveTy fuel cx (qualify m items fuel d.ty)) v).1
+          | some none => match cx.vars.lookup d.name with
+            | some (e, _) => pure e
+            | none => throw s!"no local {d.name} for the field"
+          | none => throw s!"{m}::{n}: no value for the field {d.name}"
+        return (tup vs, .any)
+      | none => throw s!"unknown struct {m}::{n}"
     | .struct p fields base =>
       let name ← match p with
         | ["Self"] => match cx.selfTy with
@@ -689,6 +784,11 @@ def elabAny : Nat → Cx → Ty → List Binder → AnyBody → E TAction
     match binders, body with
     | [], .arms arms => return .any (← arms.mapM (elabA fuel cx st))
     | [], .block (.mk stmts tail) => elabBlockA fuel cx st stmts tail
+    | .mk (.path [x]) (.in_ (.call (.path ["maps"]) args)) :: bs, body =>
+      -- `any x in maps(D, R)` is `let x = one_of(maps(D, R))`.
+      elabBlockA fuel cx st
+        [.let_ (.path [x]) none (.call (.path ["one_of"]) [.mk none (.call (.path ["maps"]) args)])]
+        (.any bs body)
     | b :: bs, body =>
       let (x, d, cx') ← bindOne fuel cx b
       return .oneOf x d (← elabAny fuel cx' st bs body)
@@ -740,17 +840,84 @@ def elabA : Nat → Cx → Ty → Expr → E TAction
       let (c, _) ← elabE fuel cx .bool c
       return .any [.req c (← elabBlockA fuel cx st stmts tail),
                    .req (.not c) (← elabA fuel cx st otherwise)]
-    | .method .selfValue m args =>
-      match cx.self with
+    | .method recv m args =>
+      -- An action of `self`, or of a closure's parameter that stands for the state.
+      let state : Option (TExpr × Ty) := match recv with
+        | .selfValue => cx.self
+        | .path [x] => cx.vars.lookup x
+        | _ => none
+      match state with
       | some (s, .struct owner) => match cx.sig.fn (some owner) m with
         | some f => if f.kind == .action then inlineA fuel cx owner f (s, .struct owner) args else ret
         | none => ret
       | _ => ret
-    | .match_ .. => throw "a match in an action"
+    | .match_ scrut arms =>
+      -- One guarded branch per constructor: its first arm, as a step.
+      let (s, sty) ← elabE fuel cx .any scrut
+      let ctors ← ctorsOf fuel cx sty
+      let (sv, pv, tmp) := (cx.name "__s", cx.name "__p", cx.name "__m")
+      let chain (f : Nat → String × TExpr) : TExpr :=
+        matchChain tmp (.var sv) ((List.range ctors.length).map f)
+      let branches ← ctors.zipIdx.mapM fun (c, i) => do
+        let some (binds, body) := arms.findSome? fun (.mk pat body) =>
+            (patBinds c pat).map (·, body)
+          | throw s!"a match without an arm for {c.name}"
+        let binds ← binds
+        let fieldTy (i : Nat) : Ty := match c.fields[i]? with
+          | some (_, t) => t
+          | none => .any
+        let cx' := binds.foldl (fun cx (i, v) => cx.bind v (fieldTy i)) cx
+        let b ← elabA fuel cx' st body
+        let b := binds.foldr (fun (j, v) acc =>
+          .letAct (cx.name v) (fld j c.fields.length (.var pv)) acc) b
+        let b := if binds.isEmpty then b else
+          .letAct pv (chain fun k => if k = i then (pv, .var pv) else ("_", .boolLit false)) b
+        pure (.req (chain fun k => ("_", .boolLit (k = i))) b)
+      return .letAct sv s (.any branches)
     | .random .. => throw "random"
     | _ => ret
 
 end
+
+/-- A fairness setting: a list of `weakly_fair(a)` and `strongly_fair(a)`, where `a` is an
+action of the state or a closure over the state, each possibly under `all x: D { .. }` (one
+condition per element of the closed domain `D`), or a function that returns such a list. -/
+def elabFair : Nat → Cx → Ty → Expr → E (List Fair)
+  | 0, _, _, _ => fuelErr
+  | fuel + 1, cx, st, e => do
+    match e with
+    | .seq es => return (← es.mapM (elabFair fuel cx st)).flatten
+    | .block (.mk [] tail) => elabFair fuel cx st tail
+    | .call (.path [kind]) [.mk none a] =>
+      let strong ← match kind with
+        | "weakly_fair" => pure false
+        | "strongly_fair" => pure true
+        | k => throw s!"fairness: {k}"
+      let self : TExpr × Ty := (.var "self", st)
+      match a, st with
+      | .path [owner, f], _ => match cx.sig.fn (some owner) f with
+        | some fn =>
+          if fn.kind != .action || !fn.selfParam || !fn.params.isEmpty then
+            throw s!"fairness: {f} is not an action of the state without parameters"
+          return [⟨strong, ← inlineA fuel cx owner fn (.var "self", .struct owner) []⟩]
+        | none => throw s!"fairness: no action {owner}::{f}"
+      | .closure [.mk x _] body, _ =>
+        return [⟨strong, ← elabA fuel { cx with vars := (x, self) :: cx.vars } st body⟩]
+      | _, _ => throw "fairness: not an action or a closure over the state"
+    | .quant .all [] (.mk [] body) => elabFair fuel cx st body
+    | .quant .all (b :: bs) body =>
+      let (x, d, cx') ← bindOne fuel cx b
+      let elems ← closedElems "fairness" d
+      let inner ← elabFair fuel cx' st (.quant .all bs body)
+      return (elems.map fun v => inner.map fun c => { c with act := .letAct x v c.act }).flatten
+    | .path [owner, f] => match cx.sig.fn (some owner) f with
+      | some fn =>
+        if fn.selfParam || !fn.params.isEmpty then throw s!"fairness: {f} takes parameters"
+        let .mk stmts tail := fn.body
+        if !stmts.isEmpty then throw s!"fairness: {f} has statements"
+        elabFair fuel { cx with fn := fn.name, selfTy := some owner } st tail
+      | none => throw s!"fairness: no function {owner}::{f}"
+    | _ => throw "fairness: not a list of fairness conditions"
 
 /-- The ranges a value of type `t` must lie in, as a predicate of `v`; `none` if there are
 none. spock reports a state outside its declared types (RFD0001). -/
@@ -853,8 +1020,17 @@ def elabPred (sig : Sig) (fuel : Nat) (ref : Expr) : E TExpr := do
   let .mk stmts tail := f.body
   return (← elabBlockE fuel cx .bool stmts tail).1
 
-def elabFull (file : File) (name : String) (fuel : Nat := defaultFuel) : E Elabd := do
-  let entries ← entriesOf file.items fuel name
+/-- The files a file may name: those it uses under another name, then every file of `deps`
+(by module name), which holds the files that the used files use. -/
+def modsOf (items : List Item) (deps : List (String × File)) : List (String × List Item) :=
+  (items.filterMap fun
+    | .use m (some alias) _ => (m.getLast?.bind fun k => deps.lookup k).map fun (f : File) =>
+      (alias, f.items)
+    | _ => none) ++ deps.map fun (m, f) => (m, f.items)
+
+/-- A model from a file's items and a model's (or a spec's) entries. -/
+def elabEntries (items : List Item) (entries : List ModelEntry) (deps : List (String × File) := [])
+    (fuel : Nat := defaultFuel) : E Elabd := do
   let setting (k : String) : Option Expr := entries.reverse.findSome? fun
     | .set key v => if key = k then some v else none
     | _ => none
@@ -865,11 +1041,12 @@ def elabFull (file : File) (name : String) (fuel : Nat := defaultFuel) : E Elabd
         throw s!"the model setting {key}"
     | .handler .. => throw "an effect handler"
     | _ => pure ()
-  let defaults := file.items.filterMap fun
+  let defaults := items.filterMap fun
     | .const n _ (some v) => some (n, v)
     | _ => none
   let sig : Sig := {
-    items := file.items
+    items
+    mods := modsOf items deps
     atoms := entries.reverse.filterMap fun
       | .atoms t as => some (t, as)
       | _ => none
@@ -927,20 +1104,84 @@ def elabFull (file : File) (name : String) (fuel : Nat := defaultFuel) : E Elabd
       | _ => none
     | .error _ => none
   let live := wfNext && !propRefs.isEmpty && stabs.length == propRefs.length
+  -- fairness: per action, weak or strong; dropped (and listed in `ignored`) where not modelled
+  let fair : Option (List Fair) := match setting "fairness" with
+    | none => some []
+    | some e => (elabFair fuel { nextCx with fn := "fair", stack := [] } st e).toOption
   let ignored := (entries.filterMap fun
     | .set key _ =>
-      if ignoredKeys.contains key && !(live && (key == "properties" || key == "fairness"))
-      then some key else none
+      if key == "fairness" then (if fair.isSome then none else some key)
+      else if ignoredKeys.contains key && !(live && key == "properties") then some key
+      else none
     | .refines _ => some "refines"
     | _ => none).eraseDups
   return {
-    model := { assumes, init, next, deadlock, invs := typeOk.toList ++ invs }
+    model := { assumes, init, next, deadlock, invs := typeOk.toList ++ invs,
+               fairness := fair.getD [] }
     state, sig, stabs, ignored
     invNames := (typeOk.map fun _ => typesName).toList ++ invNames }
+
+def elabFull (file : File) (name : String) (fuel : Nat := defaultFuel)
+    (deps : List (String × File) := []) : E Elabd := do
+  elabEntries file.items (← entriesOf file.items fuel name) deps fuel
 
 /-- **The meaning of the safety part of model `name` of a `.spock` file.** -/
 def elabModel (file : File) (name : String) (fuel : Nat := defaultFuel) : E Model :=
   (·.model) <$> elabFull file name fuel
+
+/-- What `use m { .. }` gives the used file, as entries of a model of it: a type it leaves
+open gets the atoms the user's type has, and a constant the user's value. -/
+def givenEntries (sig : Sig) (m : String) : E (List ModelEntry) := do
+  let some givens := sig.items.findSome? fun
+      | .use p alias gs =>
+        if (alias.orElse fun _ => p.getLast?) = some m then some gs else none
+      | _ => none
+    | throw s!"no use of {m}"
+  givens.mapM fun
+    | .type t (.path [p] []) => match sig.atoms.lookup p with
+      | some as => pure (.atoms t as)
+      | none => throw s!"use {m}: the type {p} is not a type of atoms"
+    | .type t _ => throw s!"use {m}: the type given for {t} is not a name"
+    | .const c (.path [x]) => match sig.consts.lookup x with
+      | some v => pure (.const c v)
+      | none => throw s!"use {m}: no constant {x}"
+    | .const c v => pure (.const c v)
+
+/-- What `elabRefine` made of one refinement of a model. -/
+structure Refined where
+  /-- The model, with its fairness. -/
+  model : Model
+  /-- The spec it refines, with its fairness, as a model of the used file. -/
+  spec : Model
+  /-- The mapping, over `self`: a state of `spec` in the used file's layout. -/
+  map : TExpr
+
+/-- **The meaning of refinement `k` of model `name`**: `refines = [.., m::spec via State::f, ..]`.
+`deps` are the files the model's file uses, by module name. A fairness setting that `elab`
+does not model, on either side, is an error here, not ignored. -/
+def elabRefine (file : File) (deps : List (String × File)) (name : String) (k : Nat := 0)
+    (fuel : Nat := defaultFuel) : E Refined := do
+  let entries ← entriesOf file.items fuel name
+  let c ← elabEntries file.items entries deps fuel
+  if c.ignored.contains "fairness" then throw "the model's fairness is not modelled"
+  let refs := (entries.reverse.findSome? fun
+    | .refines rs => some rs
+    | _ => none).getD []
+  let some r := refs[k]? | throw s!"{name} has no refinement {k}"
+  let [m, specName] := r.spec | throw s!"the spec {"::".intercalate r.spec} is not m::spec"
+  let some used := deps.lookup m | throw s!"the file {m} is not given"
+  let some specEntries := used.items.findSome? fun
+      | .spec n es => if n = specName then some es else none
+      | _ => none
+    | throw s!"{m} has no spec {specName}"
+  let a ← elabEntries used.items ((← givenEntries c.sig m) ++ specEntries) deps fuel
+  if a.ignored.contains "fairness" then throw "the spec's fairness is not modelled"
+  let (owner, f) ← implFn c.sig "refines" (.path r.map)
+  if !f.selfParam || !f.params.isEmpty then throw s!"{f.name}: not a function of the state"
+  let cx : Cx := { sig := c.sig, fn := f.name, selfTy := some owner,
+                   self := some (.var "self", .struct owner), stack := [f.name] }
+  let .mk stmts tail := f.body
+  return { model := c.model, spec := a.model, map := (← elabBlockE fuel cx .any stmts tail).1 }
 
 /-- The models a file declares. -/
 def modelNames (file : File) : List String :=

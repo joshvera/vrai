@@ -24,7 +24,13 @@ import argparse, collections, json, os, re, shutil, subprocess, sys, time
 # (spec under the spock tree, Lean definition, module under Surface/Gen)
 GEN = [("specs/token_ring.spock", "tokenRing", "TokenRing"),
        ("specs/paxos.spock", "paxos", "Paxos"),
-       ("specs/lost_update.spock", "lostUpdate", "LostUpdate")]
+       ("specs/lost_update.spock", "lostUpdate", "LostUpdate")] + [
+    # M6a: the corpus refinements re-proved in Proofs/ElabRefine*.lean, and the files they use.
+    (f"specs/{f}.spock", f[0] + f.title().replace("_", "")[1:], f.title().replace("_", ""))
+    for f in ["increment_locked", "increment_abstract", "increment_racy", "peterson", "lock",
+              "ewd840", "sync_termination_detection", "pcr_product", "pcr_stages", "pcr_clean",
+              "voting", "consensus", "voucher_transaction", "voucher_life_cycle", "barriers",
+              "barrier", "german_control", "german_cmp_with_mutex", "german_data"]]
 
 # spec -> the models a mutant is diffed on, cheapest first; a model's reachable states are
 # only explored when its exploration is cheap (token ring's 46,656 initial states are not).

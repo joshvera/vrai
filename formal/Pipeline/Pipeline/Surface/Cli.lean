@@ -1,6 +1,7 @@
 import Pipeline.Search
 import Pipeline.Surface.Decode
 import Pipeline.Surface.Diff
+import Pipeline.RefineVerify
 
 /-!
 # What the `pipeline` executable prints
@@ -22,6 +23,19 @@ def censusLines (spec : String) (file : File) : List Json :=
     | .ok r => Json.mkObj [("spec", spec), ("model", m), ("ok", true), ("ignored", toJson r.ignored),
         ("stabs", toJson (r.stabs.map (·.1)))]
     | .error e => Json.mkObj [("spec", spec), ("model", m), ("ok", false), ("error", e)]
+
+/-- Refinement `k` of a model, checked: what `pipeline refine` prints, and whether it passed. -/
+def refineLine (file : File) (deps : List (String × File)) (model : String) (k : Nat) :
+    String × Bool :=
+  match elabRefine file deps model k with
+  | .error e => (s!"rejected: {e}", false)
+  | .ok r =>
+    let states := match Pipeline.search r.model with
+      | .ok S => s!"{S.length} states"
+      | .error e => e
+    let ok := Pipeline.verifyRefineN r.model r.spec r.map
+    (s!"{if ok then "refines" else "not shown"}: {states}, fairness {r.model.fairness.length} " ++
+      s!"(model) {r.spec.fairness.length} (spec)", ok)
 
 def Tally.report (t : Tally) : Json :=
   Json.mkObj [("states", t.states), ("sampled", t.sampled), ("truncated", t.truncated),

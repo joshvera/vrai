@@ -6,7 +6,8 @@ def usage : String :=
   "usage: pipeline census AST...\n" ++
   "       pipeline diff AST MODEL IR MAX_STATES SAMPLES SEED\n" ++
   "       pipeline count AST MODEL\n" ++
-  "       pipeline lean AST NAME SOURCE"
+  "       pipeline lean AST NAME SOURCE\n" ++
+  "       pipeline refine AST MODEL K [MODULE=AST]..."
 
 def load (path : String) : IO File := do
   match readFile (← IO.FS.readFile path) with
@@ -34,6 +35,14 @@ def main (args : List String) : IO UInt32 := do
     match elabModel (← load ast) model >>= Pipeline.counts with
     | .ok (d, g) => IO.println s!"{d} distinct, {g} generated"; return 0
     | .error e => IO.eprintln e; return 1
+  | "refine" :: ast :: model :: k :: deps =>
+    let deps ← deps.mapM fun d => do
+      match d.splitOn "=" with
+      | [m, path] => pure (m, ← load path)
+      | _ => throw (IO.userError s!"{d}: not MODULE=AST")
+    let (line, ok) := refineLine (← load ast) deps model k.toNat!
+    IO.println line
+    return if ok then 0 else 1
   | ["lean", ast, name, source] =>
     IO.print (leanModule source name (← load ast))
     return 0

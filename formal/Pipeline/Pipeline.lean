@@ -23,3 +23,5 @@ import Pipeline.IR.CheckSym
 import Pipeline.Proofs
 import Pipeline.Proofs.Sym
 import Pipeline.Proofs.SymNative
+import Pipeline.Proofs.ElabRefine
+import Pipeline.Proofs.ElabRefineNative
