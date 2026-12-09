@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Dumps each refinement in tlc/examples with TLC, emits its certificate, and checks it with
-# tlccert (F0016); checks that a refinement marked "no certificate" gets none and that a
+# Dumps each refinement in tlc/examples with TLC (its fairness derived from its Spec formulas,
+# tlc/fairness.py), emits its certificate, and checks it with tlccert (F0016); checks that a refinement marked "no certificate" gets none and that a
 # certificate checked against its world fails; runs the seeded wrong certificates; writes
-# OUT/results.md. Run from the repository root after `lake build` in formal/Cert.
+# OUT/results.md; runs the negative tests of the fairness derivation. Run from the repository root after `lake build` in formal/Cert.
 #   tlc/run.sh OUT EXAMPLES_CHECKOUT TLA2TOOLS_JAR   (TLA_LIBRARY: tlapm/library:CommunityModules)
 set -euo pipefail
 out=$(realpath -m "$1"); examples=$(realpath "$2"); jar=$(realpath "$3")
@@ -55,6 +55,8 @@ if "$tlccert" "$out/forged.json" | grep -q ": pass"; then
 else
   echo "cache_weak: no certificate, and the cache certificate fails against its world"
 fi
+# Changed example JSONs, specs, wrappers and configs: the fairness derivation refuses each.
+python3 tlc/fairness_negatives.py "$examples" "$jar" "$out/fairness-negatives" || failed=1
 for b in cache allocator ewd840 paxos_voting twophase; do
   python3 tlc/mutants.py "$tlccert" "$out/$b.json" "$out/$b.world.json" "$out/mutants" || failed=1
 done

@@ -7,30 +7,25 @@
   "abstract": "TLC_Simple",
   "helpers": [
     {
-      "op": "Fair_Return",
-      "strong": false,
+      "fairness": "\\A c \\in Clients : WF_vars(unsat[c]={} /\\ Return(c,alloc[c]))",
       "instances": 3
     },
     {
-      "op": "Fair_Allocate",
-      "strong": false,
+      "fairness": "\\A c \\in Clients : WF_vars(\\E S \\in SUBSET Resources : Allocate(c, S))",
       "instances": 3
     },
     {
-      "op": "Fair_Schedule",
-      "strong": false,
+      "fairness": "WF_vars(Schedule)",
       "instances": 1
     }
   ],
   "spec": [
     {
-      "op": "Fair_Return",
-      "strong": false,
+      "fairness": "\\A c \\in Clients : WF_vars(Return(c, alloc[c]))",
       "instances": 3
     },
     {
-      "op": "Fair_Allocate",
-      "strong": true,
+      "fairness": "\\A c \\in Clients : SF_vars(\\E S \\in SUBSET Resources: Allocate(c,S))",
       "instances": 3
     }
   ],
@@ -40,37 +35,24 @@
     "from": "Init ==",
     "to": "Next =="
   },
-  "fairness_formulas": {
-    "safety": "Init /\\ [][Next]_vars",
-    "helpers": {
-      "Fair_Return": "(\\A c \\in Clients : WF_vars(unsat[c] = {} /\\ Return(c, alloc[c])))",
-      "Fair_Allocate": "(\\A c \\in Clients : WF_vars(\\E S \\in SUBSET Resources : Allocate(c, S)))",
-      "Fair_Schedule": "WF_vars(Schedule)"
-    },
-    "abstract_safety": "Init /\\ [][Next]_vars",
-    "spec": {
-      "Fair_Return": "(\\A c \\in Clients : WF_vars(Return(c, alloc[c])))",
-      "Fair_Allocate": "(\\A c \\in Clients : WF_vars(\\E S \\in SUBSET Resources : Allocate(c, S)))"
-    },
-    "constants": [
-      {
-        "tag": "R1",
-        "subs": [
-          [
-            "Resources = {r1, r2}",
-            "Resources = {r1}"
-          ]
+  "mutate_constants": [
+    {
+      "tag": "R1",
+      "subs": [
+        [
+          "Resources = {r1, r2}",
+          "Resources = {r1}"
         ]
-      },
-      {
-        "tag": "R3",
-        "subs": [
-          [
-            "Resources = {r1, r2}",
-            "Resources = {r1, r2, r3}"
-          ]
+      ]
+    },
+    {
+      "tag": "R3",
+      "subs": [
+        [
+          "Resources = {r1, r2}",
+          "Resources = {r1, r2, r3}"
         ]
-      }
-    ]
-  }
+      ]
+    }
+  ]
 }
