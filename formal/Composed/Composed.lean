@@ -45,6 +45,7 @@ import Composed.EffectAttemptMarked
 import Composed.Examples.NetAttemptMarked
 import Composed.EffectFrame
 import Composed.EffectSource
+import Composed.EffectSourceRuns
 import Composed.Examples.NetSource
 import Composed.EffectSourcePrefix
 import Composed.EffectSourceCommit
@@ -1024,3 +1025,5 @@ in the package fails the build through its warning.
 #print axioms Composed.Examples.ConservativeMutants.goSource_step
 #print axioms Composed.Examples.ConservativeMutants.goSource_isBehavior
 #print axioms Composed.Examples.ConservativeMutants.goModel_isBehavior_source
+#print axioms Composed.Source.seval_of_runs
+#print axioms Composed.Examples.NetSource.restore_run_listed

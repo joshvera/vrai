@@ -8,3 +8,5 @@ import Discipline.Init
 import Discipline.Faithful
 import Discipline.Instance
 import Discipline.TokenRing
+import Discipline.Driver
+import Discipline.TokenRingSlot
