@@ -1,6 +1,6 @@
 # F0016 - Checking TLC refinements with the Lean certificate checker
 
-- Status: Draft, rev 3. Built; this text describes what is built, and "Not yet" lists what
+- Status: Draft, rev 4. Built; this text describes what is built, and "Not yet" lists what
   isn't. Fork RFD; not proposed upstream.
 - Review (Fable, `research/tlc-certs/` in the project files): rev 1 3/5. It found no false
   pass, verified the wrappers against upstream and TLC's labels against `ENABLED`, and found
@@ -8,7 +8,7 @@
   1 to 4 and 6. Rev 2 3.5/5, then 4/5 with the differential, TLA+ mutants and `live_iff`;
   rev 3 (World-level completeness, fair mutants, Spock's ranking transported) 4.5/5.
 - Author: Josh Vera
-- Date: 2026-12-08
+- Date: 2026-12-08, revised 2026-12-09
 - Builds on: [F0014](F0014-effects-and-certificates.md) §2 (the `LiveOracle` check, the
   version-2 certificate layout, Spock's ranking), leslie-sim Part 6 (`LCert`, `LiveOracle`,
   `LGraph.check_iff`).
@@ -203,7 +203,16 @@ is assumed. `World.Refines` is the behavioural notion, not a proxy for it:
 stuttering refinement of the dumped graphs (`World.Behavioural`: an initial node exists, and
 every concrete behavior fair in every helper has an abstract behavior, fair in every spec
 instance, that equals its image up to stuttering, the conclusion of `certify_sound`), so
-`certify_iff_behavioural`: a certificate passes exactly when the dumped refinement holds. The
+`certify_iff_behavioural`: some certificate passes exactly when the dumped refinement holds
+under the given mapping. Since the abstract side never needs extra steps, this is TLA+'s
+`Spec ⇒ Abs!Spec` read literally: `certify_iff_direct` says some certificate passes exactly
+when the concrete graph has an initial node and the image of every helper-fair concrete
+behavior is itself a fair abstract behavior. The initial-node rider is a deliberate deviation:
+TLA+ implication holds vacuously for a spec with no behaviors, and `certify` rejects that.
+Scope: completeness is for a given state-function mapping (`obs_a = id`, two-state segments),
+on the finite dumped graphs, and asserts that a certificate exists (noncomputably); it says
+nothing about refinements that need auxiliary variables or a smaller observation type, nor
+about the general `LiveOracle` rule. The
 converse direction takes fair behaviors through any reachable step from the certificate
 machinery itself: the World with the same concrete side, the identity mapping and no spec
 fairness refines trivially, so its certificate's fair extension serves. `emit.py`, which
@@ -234,7 +243,7 @@ reproduced in CI run 48232221329 at 94f5f50, on Jog):
 |---|---|---|---|---|
 | `peterson` `two_procs` | Peterson => Lock | 42 / 12 | 0 / 0 | isomorphic |
 | `ewd840` `ring_of_3` | EWD840 => SyncTD | 302 / 9 | 1 / 1 | isomorphic |
-| `barriers` `six` | Barriers => Barrier | 29,279 / 64 | 0 / 0 | isomorphic (39 s) |
+| `barriers` `six` | Barriers => Barrier | 29,279 / 64 | 0 / 0 | isomorphic (34-39 s) |
 | `write_through_cache` `live` | LiveWTC => LiveIM | 5,196 / 288 | 2 / 5 | isomorphic |
 | `scheduling_allocator` `refinement` | Scheduling => Simple | 1,690 / 400 | 6 / 7 | isomorphic |
 | `paxos` `three_acceptors` | Paxos => Voting (ballots 0..1) | 3,921 / 599 | 0 / 0 | isomorphic |
@@ -252,7 +261,7 @@ the ballots 0..2 model has none and is compared instead (`voting_consensus_b2`, 
 added for it). TwoPhase's port has no `refines`.
 
 What this shows: two independent sources of the problem give the same certificate
-obligations up to renaming, so one Lean checker decides one problem for both. On the TLC side
+obligations up to renaming, so one Lean checker checks certificates for one problem from both. On the TLC side
 TLC computes everything from the TLA+ source. On the Spock side Spock's engine supplies the
 states, and the Lean IR evaluator recomputes the steps, images, fairness labels and abstract
 graph from the hand port; `spockworld` refuses unless the steps it computes are exactly the
@@ -264,7 +273,8 @@ carry no ranking); on the
 cache and the allocator Spock's levels differ from `emit.py`'s at 3,813 and 4,622
 (instance, node) pairs (3,153 and 1,662 nodes). Three of the seven pairs have spec fairness,
 so only those carry a ranking; on EWD840 the two rankings coincide, and on the cache and the
-allocator they differ only in rank numbers (the helper chosen at each node is the same):
+allocator they differ only in rank numbers (the helper chosen at each node is the same; CI
+prints these counts):
 `cert.rs` and `emit.py` are one algorithm, so this checks Spock's output and the transport, not
 an independent ranker. The
 same ranking with every rank set to 0 fails. It does not show that the ports are faithful

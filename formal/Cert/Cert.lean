@@ -121,6 +121,8 @@ ClosureTest, Closure). -/
 #print axioms TlcCert.certify_iff_refines
 #print axioms TlcCert.World.refines_iff_behavioural
 #print axioms TlcCert.certify_iff_behavioural
+#print axioms TlcCert.World.behavioural_iff_direct
+#print axioms TlcCert.certify_iff_direct
 #print axioms TlcCert.fairness_of_stutterExpands
 #print axioms TlcCert.ExplicitExamples.toggle_nonvacuous
 #print axioms TlcCert.ExplicitExamples.noInit_check

@@ -171,11 +171,59 @@ theorem refines_of_behavioural (B : w.Behavioural) : w.Refines := by
 theorem refines_iff_behavioural : w.Refines ↔ w.Behavioural :=
   ⟨w.behavioural_of_refines, w.refines_of_behavioural⟩
 
+/-- TLA+ `Spec => Abs!Spec` read literally: the image itself is an abstract behaviour. -/
+def Direct : Prop :=
+  ∀ e : exec Nat, w.concrete.toSpec.safety_stutter e → (∀ k, fairness (w.sf k) (w.H k) e) →
+    w.abstract.toSpec.safety_stutter (fun n => w.f (e n)) ∧
+    ∀ i : w.I, fairness w.spec[i].strong (w.A i) (fun t => w.f (e t))
+
+theorem reach_of_safe {e : exec Nat} (he : w.concrete.toSpec.safety_stutter e) :
+    ∀ n, w.Reachable (e n) := by
+  obtain ⟨h0, hs⟩ := safety_iff.1 he
+  intro n
+  induction n with
+  | zero => exact .init h0
+  | succ n ih =>
+    rcases hs n with h | h
+    · exact .step ih h
+    · rw [← h]; exact ih
+
+theorem behavioural_iff_direct : w.Behavioural ↔ w.c.init.size ≠ 0 ∧ w.Direct := by
+  constructor
+  · intro B
+    have R := w.refines_of_behavioural B
+    refine ⟨R.nonempty, fun e he hf => ⟨?_, R.live e he hf⟩⟩
+    obtain ⟨h0, hs⟩ := safety_iff.1 he
+    refine safety_iff.2 ⟨R.init _ h0, fun n => ?_⟩
+    rcases hs n with h | h
+    · rcases R.step _ _ (reach_of_safe w he n) h with h1 | h1
+      · exact Or.inl h1
+      · exact Or.inr h1.symm
+    · right; show w.f (e n) = w.f (e (n+1)); rw [← h]
+  · rintro ⟨hn, D⟩
+    refine ⟨hn, fun e he hf => ?_⟩
+    obtain ⟨hs, hl⟩ := D e he hf
+    refine ⟨_, hs, ⟨id, rfl, fun k => Nat.lt_succ_self k, fun _ => rfl, fun k n h1 h2 => ?_⟩, fun i => ?_⟩
+    · have : n = k := by simp at h1 h2; omega
+      subst this
+      exact ⟨Or.inl rfl, fun _ => rfl⟩
+    · have := hl i
+      generalize w.spec[i].strong = b at this
+      cases b with
+      | false => exact ⟨this, fun h => by cases h⟩
+      | true => exact ⟨wf_of_sf this, fun _ => this⟩
 end World
 
-/-- **A certificate passes exactly when the dumped refinement holds**, in the behavioural
+/-- **Some certificate passes exactly when the dumped refinement holds**, in the behavioural
     sense of TLA+ (fair stuttering refinement, with an initial state). -/
 theorem certify_iff_behavioural (w : World) : (∃ F : File, certify w F = true) ↔ w.Behavioural :=
   (certify_iff_refines w).trans w.refines_iff_behavioural
+
+/-- **Completeness, read as TLA+'s `Spec ⇒ Abs!Spec` under the mapping.** Some certificate
+    passes exactly when the concrete graph has an initial node and the image of every
+    helper-fair concrete behaviour is itself a fair abstract behaviour. -/
+theorem certify_iff_direct (w : World) :
+    (∃ F : File, certify w F = true) ↔ w.c.init.size ≠ 0 ∧ w.Direct :=
+  (certify_iff_behavioural w).trans w.behavioural_iff_direct
 
 end TlcCert

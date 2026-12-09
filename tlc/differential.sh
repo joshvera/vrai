@@ -58,6 +58,14 @@ for tlc, b in pairs:
     fa = t["certificate"]["fairness"]
     ranked += bool(fa) and any(any(l) for f in fa for l in f["levels"])
     differ += any(f["levels"] != g["levels"] for f, g in zip(fa, e["certificate"]["fairness"]))
+    # Where Spock's levels differ from emit.py's: (instance, node) pairs, nodes, and pairs
+    # whose helper choices differ (not only the rank numbers).
+    pairs_d = [(i, n) for i, (f, g) in enumerate(zip(fa, e["certificate"]["fairness"]))
+               for n, (x, y) in enumerate(zip(f["levels"], g["levels"])) if x != y]
+    helpers_d = sum(1 for i, n in pairs_d if [h for _, h in fa[i]["levels"][n]]
+                    != [h for _, h in e["certificate"]["fairness"][i]["levels"][n]])
+    print(f"{tlc}: Spock's levels differ from emit.py's at {len(pairs_d)} (instance, node) pairs, "
+          f"{len({n for _, n in pairs_d})} nodes; helper choice differs at {helpers_d}")
     for f in fa:
         f["levels"] = [[[0, h] for _, h in l] for l in f["levels"]]
     json.dump(t, open(f"{d}/{b}.flat.json", "w"))
