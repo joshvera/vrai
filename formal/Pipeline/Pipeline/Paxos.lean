@@ -1,4 +1,4 @@
-import Pipeline.Search
+import Pipeline.Model
 
 /-!
 # Paxos (Lamport, `tlaplus/Examples` Paxos.tla) in Typed TLA
@@ -218,7 +218,14 @@ def inv4 : Expr :=
         (.imp (.and (votedFor (v "a1") (v "b") (v "v1")) (votedFor (v "a2") (v "b") (v "v2")))
           (.eq (v "v1") (v "v2"))))))))
 
+/-- `quorum_assumption`: every two quorums share an acceptor. -/
+def quorumAssumption : Expr :=
+  .forallIn "q1" (quorumSet C) (.forallIn "q2" (quorumSet C)
+    (.not (.eq (.setInter (v "q1") (v "q2")) .setEmpty)))
+
+/-- Deadlock is checked (spock's default; `paxos.spock` does not turn it off). -/
 def model : Model where
+  assumes := [quorumAssumption C]
   init := init C
   next := next C
   invs := [inv1 C, inv2 C, inv3 C, inv4 C, inv5]

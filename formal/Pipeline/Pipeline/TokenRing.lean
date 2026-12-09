@@ -1,4 +1,4 @@
-import Pipeline.Search
+import Pipeline.Model
 
 /-!
 # Dijkstra's token ring (EWD426) in Typed TLA
@@ -61,7 +61,14 @@ def uniqueToken (n m : Nat) : Expr :=
       (.forallIn "j" (.rangeSet (.var "i") (int (n - 1)))
         (.eq (c (.var "j")) (.mod (.sub (.add (c (int 0)) (int m)) (int 1)) (int m)))))
 
+/-- `n_assumption`, `m_assumption`, `nm_assumption`. -/
+def assumptions (n m : Nat) : List Expr :=
+  [.le (int 1) (int n), .le (int 1) (int m), .le (int n) (.add (int m) (int 1))]
+
+/-- `model six` sets `deadlock = false`. -/
 def model (n m : Nat) : Model where
+  assumes := assumptions n m
+  deadlock := false
   init := init n m
   next := next n m
   invs := [typeOk n m, someToken n]

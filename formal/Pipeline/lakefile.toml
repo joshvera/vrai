@@ -4,6 +4,7 @@ defaultTargets = ["Pipeline"]
 
 [[lean_lib]]
 name = "Pipeline"
+precompileModules = true
 
 [[lean_exe]]
 name = "pipeline"

@@ -1,9 +1,11 @@
+import Pipeline.Model
+import Pipeline.Rep
+import Pipeline.Tree
 import Pipeline.Check
 import Pipeline.Search
 import Pipeline.TokenRing
-import Pipeline.Emit
 import Pipeline.Paxos
-import Pipeline.Tree
-import Pipeline.Proofs.TokenRing33
-import Pipeline.Proofs.TokenRing44
-import Pipeline.Proofs.PaxosOne
+import Pipeline.LostUpdate
+import Pipeline.Verify
+import Pipeline.Replay
+import Pipeline.Proofs

@@ -266,6 +266,7 @@ inductive Expr where
   | forallIn (x : Var) (dom body : Expr) : Expr
   | existsIn (x : Var) (dom body : Expr) : Expr
   | comp (x : Var) (dom pred body : Expr) : Expr
+  | mapOf (x : Var) (dom body : Expr) : Expr
   | choose (x : Var) (dom pred : Expr) : Expr
   deriving Repr
 
@@ -385,6 +386,10 @@ inductive HasType : TyEnv → Expr → Ty → Prop where
       HasType (Γ.extend x τ₁) pred .bool →
       HasType (Γ.extend x τ₁) body τ₂ →
       HasType Γ (.comp x dom pred body) (.set τ₂)
+  | mapOf {Γ x dom body τ₁ τ₂} :
+      HasType Γ dom (.set τ₁) →
+      HasType (Γ.extend x τ₁) body τ₂ →
+      HasType Γ (.mapOf x dom body) (.map τ₁ τ₂)
   | choose {Γ x dom pred τ} :
       HasType Γ dom (.set τ) → HasType (Γ.extend x τ) pred .bool →
       HasType Γ (.choose x dom pred) τ

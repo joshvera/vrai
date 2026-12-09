@@ -1,4 +1,4 @@
-import Pipeline.Check
+import Pipeline.Model
 import Std.Data.TreeSet
 
 /-!

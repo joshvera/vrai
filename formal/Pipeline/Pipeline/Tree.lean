@@ -1,4 +1,4 @@
-import Pipeline.Check
+import Pipeline.Model
 
 /-!
 # State sets as search trees
@@ -69,41 +69,28 @@ where
         node (go a lo mid fuel) a[mid]! (go a (mid + 1) hi fuel)
       else leaf
 
+
+/-- Insert by `Val.cmp`; the flag says whether `y` was new. -/
+def ins (y : Val) : VTree → VTree × Bool
+  | leaf => (node leaf y leaf, true)
+  | node l x r => match Val.cmp y x with
+    | .lt => let p := ins y l; (node p.1 x r, p.2)
+    | .eq => (node l x r, false)
+    | .gt => let p := ins y r; (node l x p.1, p.2)
+
+/-- A balanced tree of the first `n` elements of `xs`, structural on `fuel`. -/
+def build : Nat → Nat → List Val → VTree × List Val
+  | 0, _, xs => (leaf, xs)
+  | _, 0, xs => (leaf, xs)
+  | fuel + 1, n + 1, xs =>
+    match build fuel ((n + 1) / 2) xs with
+    | (l, x :: rest) => match build fuel (n - (n + 1) / 2) rest with
+      | (r, rest') => (node l x r, rest')
+    | (l, []) => (l, [])
+
+/-- The same elements, rebalanced (the kernel's lookups cost the tree's depth). -/
+def rebal (t : VTree) : VTree := let xs := t.toList; (build (xs.length + 1) xs.length xs).1
+
 end VTree
 
-def checkTree (M : Model) (t : VTree) : Bool :=
-  let i := evA (fun _ => none) M.init
-  (!i.2 && !i.1.isEmpty && i.1.all (t.mem ·)) &&
-  t.all fun s =>
-    let r := evA (Model.env s) M.next
-    (!r.2 && r.1.all (t.mem ·)) &&
-    M.invs.all fun φ => match eval (Model.env s) φ with
-      | .ok (.bool true) => true
-      | _ => false
-
-theorem checkTree_sound (M : Model) (t : VTree) (h : checkTree M t = true) : Safe M := by
-  simp only [checkTree, evA_eq, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true',
-    List.isEmpty_eq_false_iff] at h
-  obtain ⟨⟨⟨hi, hne⟩, hiS⟩, hS⟩ := h
-  have hS := VTree.all_sound hS
-  simp only [Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true'] at hS
-  have key : ∀ s, Reachable M.Init M.Next s → s ∈ t.toList := by
-    intro s hr
-    induction hr with
-    | init h => exact VTree.mem_sound (hiS _ h)
-    | step _ hstep ih =>
-      rcases hstep with h | rfl
-      · exact VTree.mem_sound ((hS _ ih).1.2 _ h)
-      · exact ih
-  refine ⟨hi, ?_, fun s hr => ?_⟩
-  · obtain ⟨s, hs⟩ := List.exists_mem_of_ne_nil _ hne
-    exact ⟨s, hs⟩
-  · have hs := hS s (key s hr)
-    refine ⟨hs.1.1, fun φ hφ => ?_⟩
-    have := hs.2 φ hφ
-    split at this
-    · next heq => exact heq
-    · cases this
-
 end Pipeline
-#print axioms Pipeline.checkTree_sound
