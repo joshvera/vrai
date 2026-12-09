@@ -214,8 +214,8 @@ a refinement that holds, that is a bug in `emit.py`, never a limit of the rule.
 
 Two checkers, one refinement problem. For seven refinements with a Spock port in
 `spock/specs`, `tlc/differential.sh` (its own CI step) builds a second World from Spock's
-certificate and compares it with TLC's (all rows below reproduced in CI run 48175130010 at
-8da4a2f):
+certificate and compares it with TLC's (all rows below, and the transported rankings,
+reproduced in CI run 48232221329 at 94f5f50, on Jog):
 
 - `spockworld` (`formal/Cert/SpockWorld.lean`) reads a `spock check --certificate` file
   with `spockcert`'s loader (`Cert/SpockLoad.lean`) and writes the explicit World of this
@@ -307,7 +307,7 @@ the loader and the check's bookkeeping: the review found that 84 of 525 single-p
 helper and `q` mutants still pass, as valid certificates should. The world and TLA+-level
 negatives are the stronger evidence.
 - TLA+-level mutants (`tlc/tla_mutants.py`, its own CI step): the pipeline's verdict equals
-  TLC's on every valid mutant of the specs themselves, 71 of 71: 38 where TLC's check holds
+  TLC's on every valid mutant of the specs themselves, 71 of 71 (CI run 48232221329 at 94f5f50): 38 where TLC's check holds
   (each certified, `tlccert` passes; 21 of them with spec fairness instances and a ranking)
   and 33 where it is violated (each refused, and the
   forced certificate fails). Code mutants flip one operator in the implementation module of
