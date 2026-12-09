@@ -46,8 +46,9 @@ actions are the handled programs, with `I` the handler's initial states.
   `toSpec_inline` are definitional unfoldings: both sides are built by the same fold
   (`Prog.handle`), so they hold of any definition of `handle` and cannot detect a wrong one.
   The statement against a semantics that does not use `handle` is in
-  `EffectConservative.lean` (`Source.source_handle`, `EModel.ofSource_isBehavior`), for
-  well-typed terms of the source calculus. `ttla_step`, `ttla_isBehavior`: a Typed
+  `EffectConservative.lean` (`Source.source_handle`, `Source.source_fail`,
+  `EModel.ofSource_isBehavior`), for well-typed terms of the source calculus and for models
+  whose actions are such terms, and for no other model. `ttla_step`, `ttla_isBehavior`: a Typed
   TLA spec read as a model with no interfaces has Typed TLA's successor relation (`evalAction`)
   and behaviours under every handler, with the handler's state frozen. The target of binding is
   `Act` (loops, errors, predicate choice), not Typed TLA's `Action`, which has no sequential
@@ -808,15 +809,21 @@ The three theorems of this section (`handle_inline`, `closed_handle`, `toSpec_in
 definitional unfoldings. `inline` and `handle` are the same fold over `Prog`, so each proof is
 `rfl` or `simp` with the definitions, and each statement holds of any definition of `handle`: a
 `handle` that runs every operation twice satisfies `handle_inline` with the matching `inline`
-(`Source.Mutant.handle2_inline`). They say that binding commutes with inlining, not that `handle` is the intended
-meaning of binding.
+(`Examples.ConservativeMutants.handle2_inline`). They say that binding commutes with inlining,
+not that `handle` is the intended meaning of binding.
 
-The independent statement is `Source.source_handle` in `EffectConservative.lean`: for a term of
-the source calculus, the runs of the handled translation are the runs of `Source.SEval`, a
-semantics with environments and handles as values that mentions neither `Prog` nor `handle`.
-That file refutes four wrong variants of `handle` and `Handler.at` against it. Its hypothesis
-is `Source.WT`: the term does not alias the live handle. `instance_enabled_not_distributive`
-below shows what aliasing costs where nothing forbids it. -/
+The statement against another representation is `Source.source_handle` in
+`EffectConservative.lean`: for a term of the source calculus, the runs of the handled
+translation are the runs of `Source.SEval`, a big-step semantics with environments and handles
+as values that mentions neither `Prog` nor `handle`. It is `Source.adequacy` without the logs,
+composed with `Prog.run_handle`; `Source.source_fail` adds the state a failing run leaves.
+`SEval` was written by the same authors and shares `Act.Run` and `Act.zoom` with `handle`.
+`Examples/ConservativeMutants.lean` refutes five wrong variants of `handle` and `Handler.at`
+against the two statements, and has one that passes both (`handleShape`, wrong only outside
+the image of `Source.trans`): the statements cover models whose actions are source terms
+(`EModel.ofSource`) and no other. The hypothesis is `Source.WT`: the term does not alias the
+live handle. `instance_enabled_not_distributive` below shows what aliasing costs where nothing
+forbids it. -/
 
 /-- The signature with no operations. -/
 abbrev NoOps : Type → Type := fun _ => Empty
@@ -861,8 +868,9 @@ variable {E : Type → Type} {ρ ε Lab τ : Type}
 
 /-- **Conservativity, as substitution** (a definitional unfolding, by `handle_inline`). `M[h]`
 is, as a `Spec`, the spec whose actions are the inlined programs (no operations left) read
-under any handler of the empty signature. For the statement against the source semantics see
-`EModel.ofSource_isBehavior` in `EffectConservative.lean`. -/
+under any handler of the empty signature. For the statement against the source semantics, for
+models whose actions are source terms, see `EModel.ofSource_isBehavior` in
+`EffectConservative.lean`. -/
 theorem toSpec_inline (M : EModel E ρ ε Lab) (h : Handler E τ ε) (I : τ → Prop)
     (h' : Handler NoOps (ρ × τ) ε) :
     M.toSpec h I = Spec.mk (fun w => M.init w.1 ∧ I w.2) (M.labels.map fun l =>

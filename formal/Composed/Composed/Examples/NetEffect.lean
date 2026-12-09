@@ -1033,7 +1033,7 @@ example (n k : Nat) (front : List World) : (hiddenDeliver.close n k front).Nodup
 
 /-- A hidden retransmission: a copy of message 1 appears in flight. Its reach is unbounded. -/
 abbrev hiddenDup : Hidden World := Hidden.ofActs Member.dec (Handler.at net bag)
-  (fun _ : Unit => inWorld (List Nat) (.bind (.op (.send 1)) fun _ => .act (Act.pure ()))) [()]
+  (fun _ : Unit => inWorld (List Nat) (Prog.discard (.op (.send 1)))) [()]
 
 /-- The unbounded verdict never answers here: no bound saturates the closure. -/
 example : hverdict hiddenDup 5 5 (Handler.at net bag) wireM wacts view [(⟨none⟩, [1])] [] =
@@ -1110,7 +1110,7 @@ theorem wi_accepted : hverdictIn hmove 0 2 wiH wireM srW (·.1) [(⟨none⟩, ([
   decide +kernel
 
 /-- One send, as an action. -/
-def send1 : Prog Net St Unit Unit := .bind (.op (.send 1)) fun _ => .act (Act.pure ())
+def send1 : Prog Net St Unit Unit := Prog.discard (.op (.send 1))
 
 abbrev s1W : Unit → Prog Net WIW Unit Unit := fun _ => inWorld WI send1
 

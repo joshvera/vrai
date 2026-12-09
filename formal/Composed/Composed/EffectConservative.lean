@@ -20,8 +20,22 @@ For `WT Γ ℓ e` and `Rel Γ ℓ env δ t` (the hypotheses of `Source.adequacy`
 * `Source.source_handle`: the outcomes of the source runs of `e` are exactly the outcomes, read
   through `src`, of the runs of `handle (Handler.at (Lens.snd ρ τ) hd) (inWorld τ (trans e δ))`
   from `(s, t)`. The left side is `SEval`; the right side is the `Act` that the checker runs.
-  It is `Source.adequacy` (induction on `SEval` one way, on `WT` the other) composed with
-  `Prog.run_handle` (induction on runs).
+  The theorem is `Source.adequacy` with the logs dropped, composed with `Prog.run_handle`. It
+  adds no proof to `EffectSource.lean`; what this file adds is the statement on the checker's
+  side of `run_handle`, the statement about failure states, the models, and the mutants.
+* `Source.source_fail`: the handled translation fails in the world `(s', t')` iff a source run
+  fails in `s'` and leaves the handler state `t'`. `SEval` ends a failing run in the workload
+  state alone, and `src` forgets the handler's component of a failing outcome, so
+  `source_handle` does not constrain it. `Source.SFail` is the source judgement for it: the
+  state the failing operation left, or the state the live handle holds when a workload step
+  fails. Its adequacy (`fail_adequacy`) is proved here, by induction on `SFail` one way and on
+  the term the other, as for `Source.adequacy`. `sfail_iff_seval`: the failures of `SFail` are
+  those of `SEval`.
+* `Source.Conservative hd ob H`, `Source.ConservativeFail hd ob H`: the two statements, with
+  `WT` and `Rel` as hypotheses and the term quantified, about an interpreter `H` in place of
+  `handle (Handler.at (Lens.snd ρ τ) hd)`. `conservative_handle` and `conservativeFail_handle`
+  are the two theorems above in that form. A mutant is refuted by `¬ Conservative ..` or
+  `¬ ConservativeFail ..`.
 * `EModel.ofSource`, `EModel.ofSource_step`: a model whose actions are source terms; a step of
   the bound model from `w` to `w'` is a source run of the labelled term from the handle `w.2`
   and workload state `w.1` that ends well with the handle `w'.2` and workload state `w'.1`.
@@ -31,23 +45,27 @@ For `WT Γ ℓ e` and `Rel Γ ℓ env δ t` (the hypotheses of `Source.adequacy`
 * `EModel.ofSource_errFree`: the bound model is free of errors at `w` iff no source run of a
   labelled term from `w` fails.
 
+`Examples/ConservativeMutants.lean` has the mutants and two models through `ofSource`: one
+with an infinite behaviour that never stutters (`tickModel_behaviour`), and `goModel` of
+`EffectSubst.lean` re-expressed as a term, with the same behaviours (`goSource_isBehavior`).
+
 ## Mutants
 
-The statement of `source_handle` distinguishes `handle` and `Handler.at` from wrong variants.
-`Source.Mutant` has four, each with a well-typed term on which the statement of
-`source_handle`, with the variant in place of the original, is false. The source side of each
-refutation is by inversion of `SEval`; the variant's side is one constructed run.
+Each is a wrong `handle` or a wrong placement of the handler, of the type of the original
+(`Examples/ConservativeMutants.lean`).
 
-| variant | what is wrong | refuted by |
+| variant | what is wrong | verdict |
 |---|---|---|
-| `handle2` | an operation runs its handler twice | `handle2_refuted` |
-| `handleStale` | a loop handles the first round with `h`, later rounds with another handler | `handleStale_refuted` |
-| `handleSwallow` | a failing operation is caught and the run continues with a default result | `handleSwallow_refuted` |
-| `Handler.at (Lens.fst τ τ)` | the handler runs on the workload's component (`ρ = τ`) | `wrongLens_refuted` |
+| `handle2` | an operation runs its handler twice | `handle2_refuted`: `¬ Conservative` |
+| `handleReset` | every round of a loop restarts from the state before the loop | `handleReset_refuted`: `¬ Conservative` |
+| `handleSwallow` | a failing operation is caught and the run continues with a default result | `handleSwallow_refuted`: `¬ Conservative` |
+| `Handler.at (Lens.fst τ τ)` | the handler runs on the workload's component (`ρ = τ`) | `wrongLens_refuted`: `¬ Conservative` |
+| `handleJunk` | a failing run overwrites the handler's state | passes `Conservative` (`handleJunk_conservative`); `handleJunk_refuted`: `¬ ConservativeFail` |
+| `handleShape` | a loop whose round is not syntactically a `bind` runs its operations twice | **survives**: `handleShape_conservative`, `handleShape_conservativeFail` |
 
-`WT` excludes none of the four program shapes. The definitional statement does not separate
-them: `handle2_inline` is `Prog.handle_inline` with `handle2` in place of `handle` and the
-matching `inline2`, and it has the same proof.
+`WT` excludes none of the program shapes of the refutations. The definitional statement does
+not separate the mutants from `handle`: `handle2_inline` is `Prog.handle_inline` with `handle2`
+in place of `handle` and the matching `inline2`, and it has the same proof.
 
 ## Why `WT` is a hypothesis
 
@@ -60,17 +78,38 @@ does not distribute over `ENABLED` (`EModel.instance_enabled_not_distributive`).
 
 ## Scope
 
-* The independence is of representation, not of authorship. `SEval` has environments and
-  handles as values where `handle` has a fold over `Prog` and a lens into a product state; the
-  two were written by the same hand, and both use `Act.Run` for the step layer and for the
-  handler's own program. A wrong `Act.Run`, `Act.zoom` on handler programs, or handler is
-  invisible here.
+* **Models through `ofSource` only.** Both statements quantify over terms, so they constrain an
+  interpreter on the programs `inWorld τ (trans e δ)` and on no other. An `EModel` whose action
+  is not such a program is not covered, and `handleShape` is the witness: it is `handle` on
+  every translation (`handleShape_trans`), passes both statements for every handler, and is
+  wrong on `Prog.loop (fun _ => .op c) ()` (`handleShape_wrong`). A coverage theorem (every
+  program of some fragment of `Prog` has the runs of some translation) is not proved and would
+  not close this: it would compare runs under `handle`, the definition in question, and a
+  variant that agrees with `handle` on the image of `trans` satisfies every statement about
+  that image. The statement that covers every program is `Prog.run_handle`, against `RunL`:
+  `handleShape` fails it (`handleShape_not_run_handle`). `RunL` is a relation on `Prog` with
+  the handler applied at `op`; it is validated against `SEval` on translations only
+  (`Source.adequacy`).
+* **Big-step on `Tm`, not small-step on `Prog`.** The source side is the existing big-step
+  `SEval`. A small-step semantics of `Prog` would reduce `op c` in state `s` by a run of
+  `(h c).Run s`: it would name `Prog` and apply the handler at the redex exactly as `RunL`
+  does, and would differ from `RunL` in the shape of the derivation only. `SEval` differs in
+  what holds the handler's state (a value in an environment, not a component of the state).
+* **Independent representation, same authors, shared step layer.** `SEval` has environments and
+  handles as values where `handle` has a fold over `Prog` and a lens into a product state. The
+  two were written by the same authors, and both use `Act.Run` for the step layer and for the
+  handler's own program. A wrong `Act.Run`, a wrong `Act.zoom`, or a wrong handler is invisible
+  here.
+* **Failure states are compared by a second judgement.** `SFail` was written for this file and
+  tracks the live handle as `WT` does. A `Spec` does not observe the state of a failing run
+  (`Spec.ErrFree` asks whether one exists, `step` takes good outcomes), so `handleJunk` changes
+  no behaviour and no verdict of a bound model; `source_fail` constrains it all the same.
 * Handles live in the environment. The surface language keeps an interface value in a state
   field and an action loads and stores it (`let (net, r) = self.net.send(..)`); the load and
   the store are not modelled, and neither is the reading of the surface as terms of `Tm`.
 * One live handle, first-order terms: the limits of `EffectSource.lean` apply.
 * An action of `ofSource` returns no result: the datum its term returns is discarded
-  (`Source.discard`), as `EModel.acts` has type `Prog E ρ ε Unit`.
+  (`Prog.discard`), as `EModel.acts` has type `Prog E ρ ε Unit`.
 * A source run is finite. Divergence is on neither side of `source_handle`.
 -/
 
@@ -82,9 +121,12 @@ namespace Source
 
 variable {E : Type → Type} {ρ ε D τ : Type}
 
+/-! ## Outcomes -/
+
 /-- **Conservativity against the source semantics.** For a well-typed term, the outcomes of its
 source runs (handler applied to the state a handle holds; no `Prog`, no `handle`) are exactly
-the outcomes of the handled translation in the world, read through `src`. -/
+the outcomes of the handled translation in the world, read through `src`. It is
+`Source.adequacy` without the logs, composed with `Prog.run_handle`. -/
 theorem source_handle {hd : Handler E τ ε} (ob : τ → D) {e : Tm E ρ ε D} {Γ : List Var} {ℓ : Var}
     {δ : Var → D} {env : Env D τ} {t : τ} (hwt : WT Γ ℓ e) (hrel : Rel Γ ℓ env δ t) (s : ρ)
     (o : Out ρ ε (D × τ)) :
@@ -99,66 +141,384 @@ theorem source_handle {hd : Handler E τ ε} (ob : τ → D) {e : Tm E ρ ε D} 
     obtain ⟨tr, htr⟩ := (run_handle _ _ _ _).1 hr
     exact ⟨tr, (adequacy ob hwt hrel s tr o).2 ⟨O, htr, he⟩⟩
 
-/-- A program with its result dropped: the form of an action of a model. -/
-def discard {α : Type} (x : Prog E ρ ε α) : Prog E ρ ε Unit :=
-  .bind x fun _ => .act (Act.pure ())
+/-- The statement of `source_handle`, with all its hypotheses, about an interpreter `H` of world
+programs in place of `handle (Handler.at (Lens.snd ρ τ) hd)`. The mutants of
+`Examples/ConservativeMutants.lean` are refuted or shown to pass as values of `H`. -/
+def Conservative (hd : Handler E τ ε) (ob : τ → D)
+    (H : Prog E (ρ × τ) ε D → Act (ρ × τ) ε D) : Prop :=
+  ∀ (e : Tm E ρ ε D) (Γ : List Var) (ℓ : Var) (δ : Var → D) (env : Env D τ) (t : τ),
+    WT Γ ℓ e → Rel Γ ℓ env δ t → ∀ (s : ρ) (o : Out ρ ε (D × τ)),
+      ((∃ tr, SEval hd ob e env s tr o) ↔
+        ∃ O, (H (inWorld τ (trans e δ))).Run (s, t) O ∧ src O = o)
 
-/-- Good runs of a program followed by a step that only returns. -/
-theorem runL_discard_ok {σ α : Type} {h : Handler E σ ε} {x : Prog E σ ε α} {p : Act σ ε Unit}
-    (hp : ∀ s o, p.Run s o ↔ o = .ok () s) {s s' : σ} {tr : List (Event E)} :
-    RunL h (.bind x fun _ => .act p) s tr (.ok () s') ↔ ∃ a, RunL h x s tr (.ok a s') := by
-  constructor
-  · intro hr
-    cases hr with
-    | bindOk hx hf =>
-      cases hf with
-      | act hq =>
-        cases (hp _ _).1 hq
-        rw [List.append_nil]
-        exact ⟨_, hx⟩
-  · rintro ⟨a, hx⟩
-    have := RunL.bindOk (f := fun _ => Prog.act p) hx (.act ((hp s' _).2 rfl))
-    rwa [List.append_nil] at this
+/-- `handle` with the handler on the second component is conservative. -/
+theorem conservative_handle (hd : Handler E τ ε) (ob : τ → D) :
+    Conservative (ρ := ρ) hd ob (handle (Handler.at (Lens.snd ρ τ) hd)) :=
+  fun _ _ _ _ _ _ hwt hrel s o => source_handle ob hwt hrel s o
 
-/-- Failing runs of a program followed by a step that only returns. -/
-theorem runL_discard_err {σ α : Type} {h : Handler E σ ε} {x : Prog E σ ε α} {p : Act σ ε Unit}
-    (hp : ∀ s o, p.Run s o ↔ o = .ok () s) {s s' : σ} {tr : List (Event E)} {err : ε} :
-    RunL h (.bind x fun _ => .act p) s tr (.err err s') ↔ RunL h x s tr (.err err s') := by
-  constructor
-  · intro hr
-    cases hr with
-    | bindOk hx hf =>
-      cases hf with
-      | act hq => cases (hp _ _).1 hq
-    | bindErr hx => exact hx
-  · intro hx
-    exact .bindErr hx
+/-! ## The handle a failing run leaves
 
-/-- The workload's `pure ()`, in the world. -/
-theorem run_unit_world (w : ρ × τ) (o : Out (ρ × τ) ε Unit) :
-    (Act.zoom (Lens.fst ρ τ) (Act.pure ())).Run w o ↔ o = .ok () w :=
+`SEval` ends a failing run in `.err e s'`: the failure and the workload state. `src` forgets the
+handler's component of a failing world outcome to match, so `source_handle` says nothing about
+it. `SFail` is the source judgement for that component: the handler state that the failing
+operation left, or, when a workload step fails, the state that the live handle holds. `SEval`
+has no notion of the live handle (a term may hold several), so `SFail` carries the variable
+`ℓ` and moves it as `WT` does: to the handle an `op` or a block binds, and to the target of a
+copy of `ℓ`. -/
+
+/-- `SFail hd ob ℓ e env s tr err s' t'`: with the live handle in `ℓ`, a run of `e` from `env`
+and `s` performs `tr` and fails with `err` in the workload state `s'`, leaving the handler state
+`t'`. Parts of the run that end well are runs of `SEval`. -/
+inductive SFail (hd : Handler E τ ε) (ob : τ → D) :
+    Var → Tm E ρ ε D → Env D τ → ρ → List (Event E) → ε → ρ → τ → Prop where
+  | actErr {ℓ x : Var} {a : List D → Act ρ ε D} {ys : List Var} {k : Tm E ρ ε D}
+      {env : Env D τ} {s s' : ρ} {err : ε} {t : τ}
+      (ha : (a (obsArgs ob env ys)).Run s (.err err s')) (hl : env ℓ = .hnd t) :
+      SFail hd ob ℓ (.act x a ys k) env s [] err s' t
+  | actOk {ℓ x : Var} {a : List D → Act ρ ε D} {ys : List Var} {k : Tm E ρ ε D}
+      {env : Env D τ} {s s₁ s' : ρ} {d : D} {tr : List (Event E)} {err : ε} {t' : τ}
+      (ha : (a (obsArgs ob env ys)).Run s (.ok d s₁))
+      (hk : SFail hd ob ℓ k (upd env x (.data d)) s₁ tr err s' t') :
+      SFail hd ob ℓ (.act x a ys k) env s tr err s' t'
+  | opErr {β : Type} {ℓ h' x : Var} {c : List D → E β} {enc : β → D} {h : Var} {ys : List Var}
+      {k : Tm E ρ ε D} {env : Env D τ} {s : ρ} {t t' : τ} {err : ε} (hh : env h = .hnd t)
+      (hc : (hd β (c (obsArgs ob env ys))).Run t (.err err t')) :
+      SFail hd ob ℓ (.op h' x c enc h ys k) env s [] err s t'
+  | opOk {β : Type} {ℓ h' x : Var} {c : List D → E β} {enc : β → D} {h : Var} {ys : List Var}
+      {k : Tm E ρ ε D} {env : Env D τ} {s s' : ρ} {t t₁ t' : τ} {r : β} {tr : List (Event E)}
+      {err : ε} (hh : env h = .hnd t)
+      (hc : (hd β (c (obsArgs ob env ys))).Run t (.ok r t₁))
+      (hk : SFail hd ob h' k (upd (upd env h' (.hnd t₁)) x (.data (enc r))) s tr err s' t') :
+      SFail hd ob ℓ (.op h' x c enc h ys k) env s (⟨c (obsArgs ob env ys), r⟩ :: tr) err s' t'
+  | cpLive {ℓ y : Var} {k : Tm E ρ ε D} {env : Env D τ} {s s' : ρ} {tr : List (Event E)}
+      {err : ε} {t' : τ} (hk : SFail hd ob y k (upd env y (env ℓ)) s tr err s' t') :
+      SFail hd ob ℓ (.cp y ℓ k) env s tr err s' t'
+  | cpData {ℓ y x : Var} {k : Tm E ρ ε D} {env : Env D τ} {s s' : ρ} {tr : List (Event E)}
+      {err : ε} {t' : τ} (hx : x ≠ ℓ) (hk : SFail hd ob ℓ k (upd env y (env x)) s tr err s' t') :
+      SFail hd ob ℓ (.cp y x k) env s tr err s' t'
+  | iteT {ℓ : Var} {p : D → Bool} {x : Var} {e₁ e₂ : Tm E ρ ε D} {env : Env D τ} {s s' : ρ}
+      {tr : List (Event E)} {err : ε} {t' : τ} (hp : p ((env x).obs ob) = true)
+      (he : SFail hd ob ℓ e₁ env s tr err s' t') :
+      SFail hd ob ℓ (.ite p x e₁ e₂) env s tr err s' t'
+  | iteF {ℓ : Var} {p : D → Bool} {x : Var} {e₁ e₂ : Tm E ρ ε D} {env : Env D τ} {s s' : ρ}
+      {tr : List (Event E)} {err : ε} {t' : τ} (hp : p ((env x).obs ob) = false)
+      (he : SFail hd ob ℓ e₂ env s tr err s' t') :
+      SFail hd ob ℓ (.ite p x e₁ e₂) env s tr err s' t'
+  | bndL {ℓ h' x : Var} {e₁ e₂ : Tm E ρ ε D} {env : Env D τ} {s s' : ρ} {tr : List (Event E)}
+      {err : ε} {t' : τ} (h₁ : SFail hd ob ℓ e₁ env s tr err s' t') :
+      SFail hd ob ℓ (.bnd h' x e₁ e₂) env s tr err s' t'
+  | bndR {ℓ h' x : Var} {e₁ e₂ : Tm E ρ ε D} {env : Env D τ} {s s₁ s' : ρ} {d : D}
+      {t₁ t' : τ} {tr₁ tr₂ : List (Event E)} {err : ε}
+      (h₁ : SEval hd ob e₁ env s tr₁ (.ok (d, t₁) s₁))
+      (h₂ : SFail hd ob h' e₂ (upd (upd env h' (.hnd t₁)) x (.data d)) s₁ tr₂ err s' t') :
+      SFail hd ob ℓ (.bnd h' x e₁ e₂) env s (tr₁ ++ tr₂) err s' t'
+  | iterL {ℓ : Var} {dec : D → D ⊕ D} {x h : Var} {body : Tm E ρ ε D} {env : Env D τ}
+      {s s' : ρ} {tr : List (Event E)} {err : ε} {t' : τ}
+      (hb : SFail hd ob ℓ body env s tr err s' t') :
+      SFail hd ob ℓ (.iter dec x h body) env s tr err s' t'
+  | iterR {ℓ : Var} {dec : D → D ⊕ D} {x h : Var} {body : Tm E ρ ε D} {env : Env D τ}
+      {s s₁ s' : ρ} {d a : D} {t₁ t' : τ} {tr₁ tr₂ : List (Event E)} {err : ε}
+      (hb : SEval hd ob body env s tr₁ (.ok (d, t₁) s₁)) (hdec : dec d = .inl a)
+      (hl : SFail hd ob h (.iter dec x h body) (upd (upd env h (.hnd t₁)) x (.data a)) s₁ tr₂
+        err s' t') :
+      SFail hd ob ℓ (.iter dec x h body) env s (tr₁ ++ tr₂) err s' t'
+
+/-- Failing source runs, with the handle they leave, are failing world runs of the
+translation. -/
+theorem world_of_sfail {hd : Handler E τ ε} {ob : τ → D} {ℓ : Var} {e : Tm E ρ ε D}
+    {env : Env D τ} {s s' : ρ} {tr : List (Event E)} {err : ε} {t' : τ}
+    (hs : SFail hd ob ℓ e env s tr err s' t') :
+    ∀ {Γ : List Var} {δ : Var → D} {t : τ}, WT Γ ℓ e → Rel Γ ℓ env δ t →
+      RunL (worldH ρ hd) (inWorld τ (trans e δ)) (s, t) tr (.err err (s', t')) := by
+  induction hs with
+  | @actErr ℓ x a ys k env s s' err t₀ ha hl =>
+    intro Γ δ t hwt hrel
+    cases hwt with
+    | act hys hx hk =>
+      obtain rfl := hrel.live hl
+      rw [hrel.args ob hys] at ha
+      exact RunL.bindErr (runL_wact ha)
+  | @actOk ℓ x a ys k env s s₁ s' d tr err t' ha _ ih =>
+    intro Γ δ t hwt hrel
+    cases hwt with
+    | act hys hx hk =>
+      rw [hrel.args ob hys] at ha
+      exact RunL.bindOk (runL_wact ha) (ih hk (hrel.data hx d))
+  | @opErr β ℓ h' x c enc h ys k env s t₀ t' err hh hc =>
+    intro Γ δ t hwt hrel
+    cases hwt with
+    | op hys hh' hx hk =>
+      obtain rfl := hrel.live hh
+      rw [hrel.args ob hys] at hc
+      exact RunL.bindErr (runL_wop hc)
+  | @opOk β ℓ h' x c enc h ys k env s s' t₀ t₁ t' r tr err hh hc _ ih =>
+    intro Γ δ t hwt hrel
+    cases hwt with
+    | op hys hh' hx hk =>
+      obtain rfl := hrel.live hh
+      have hO := ih hk ((hrel.hnd hh' t₁).data hx (enc r))
+      rw [hrel.args ob hys] at hc ⊢
+      exact RunL.bindOk (runL_wop hc) hO
+  | @cpLive ℓ y k env s s' tr err t' _ ih =>
+    intro Γ δ t hwt hrel
+    cases hwt with
+    | cpData hx hy hk => exact absurd hx hrel.notin
+    | cpHnd hy hk =>
+      refine ih hk ?_
+      rw [hrel.1]
+      exact (hrel.hnd hy t).dcongr fun z hz => upd_other _ _ fun he => hy (he ▸ hz)
+  | @cpData ℓ y x k env s s' tr err t' hxl _ ih =>
+    intro Γ δ t hwt hrel
+    cases hwt with
+    | cpData hx hy hk =>
+      refine ih hk ?_
+      rw [hrel.2 x hx]
+      exact hrel.data hy _
+    | cpHnd hy hk => exact absurd rfl hxl
+  | @iteT ℓ p x e₁ e₂ env s s' tr err t' hp _ ih =>
+    intro Γ δ t hwt hrel
+    cases hwt with
+    | ite hx h₁ h₂ =>
+      rw [hrel.obs ob hx] at hp
+      have hO := ih h₁ hrel
+      simp only [trans, hp, ite_true]
+      exact hO
+  | @iteF ℓ p x e₁ e₂ env s s' tr err t' hp _ ih =>
+    intro Γ δ t hwt hrel
+    cases hwt with
+    | ite hx h₁ h₂ =>
+      rw [hrel.obs ob hx] at hp
+      have hO := ih h₂ hrel
+      simp only [trans, hp]
+      exact hO
+  | @bndL ℓ h' x e₁ e₂ env s s' tr err t' _ ih =>
+    intro Γ δ t hwt hrel
+    cases hwt with
+    | bnd h₁ hh' hx h₂ => exact RunL.bindErr (ih h₁ hrel)
+  | @bndR ℓ h' x e₁ e₂ env s s₁ s' d t₁ t' tr₁ tr₂ err hs₁ _ ih =>
+    intro Γ δ t hwt hrel
+    cases hwt with
+    | bnd h₁ hh' hx h₂ =>
+      exact RunL.bindOk ((adequacy_ok ob h₁ hrel s s₁ tr₁ d t₁).1 hs₁)
+        (ih h₂ ((hrel.hnd hh' t₁).data hx d))
+  | @iterL ℓ dec x h body env s s' tr err t' _ ih =>
+    intro Γ δ t hwt hrel
+    cases hwt with
+    | iter hx hxl hb =>
+      have hO := ih hb hrel
+      rw [← upd_self δ x] at hO
+      exact RunL.loop (RunL.bindErr (RunL.bindErr hO))
+  | @iterR ℓ dec x h body env s s₁ s' d a t₁ t' tr₁ tr₂ err hsb hdec _ ih =>
+    intro Γ δ t hwt hrel
+    cases hwt with
+    | iter hx hxl hb =>
+      have hO₁ := (adequacy_ok ob hb hrel s s₁ tr₁ d t₁).1 hsb
+      have hO := ih (WT.iter hx hxl hb) (hrel.round hxl a t₁)
+      simp only [trans, upd_upd, upd_same] at hO
+      rw [← upd_self δ x] at hO₁
+      have h₁ := runL_round (dec := dec) (tb := fun a => trans body (upd δ x a)) hO₁
+      rw [hdec] at h₁
+      exact RunL.loop (RunL.bindOk h₁ hO)
+
+/-- The failing rounds of a translated loop are failing rounds of the source loop. -/
+theorem sfail_of_loopRun {hd : Handler E τ ε} (ob : τ → D) {Γ : List Var} {ℓ x : Var}
+    {dec : D → D ⊕ D} {body : Tm E ρ ε D} {δ : Var → D} (hxl : x ≠ ℓ) (hb : WT Γ ℓ body)
+    (ihb : ∀ {δ : Var → D} {env : Env D τ} {t : τ} {s : ρ} {tr : List (Event E)} {err : ε}
+      {s' : ρ} {t' : τ}, Rel Γ ℓ env δ t →
+      RunL (worldH ρ hd) (inWorld τ (trans body δ)) (s, t) tr (.err err (s', t')) →
+      SFail hd ob ℓ body env s tr err s' t')
+    {a : D} {w : ρ × τ} {tr : List (Event E)} {O : Out (ρ × τ) ε D}
+    (hl : LoopRun (worldH ρ hd)
+      (fun a => inWorld τ (iterK dec (fun a => trans body (upd δ x a)) a)) a w tr O) :
+    ∀ {env : Env D τ} {err : ε} {s' : ρ} {t' : τ}, O = .err err (s', t') →
+      Rel Γ ℓ env (upd δ x a) w.2 → SFail hd ob ℓ (.iter dec x ℓ body) env w.1 tr err s' t' := by
+  induction hl with
+  | @again a a' w w' tr₁ tr₂ O hk _ ih =>
+    intro env err s' t' hO hrel
+    rcases runL_round_inv hk with ⟨d, w'', h₁, he⟩ | ⟨e, w'', _, he⟩
+    · simp only [Out.ok.injEq] at he
+      obtain ⟨hdec, rfl⟩ := he
+      have hrel' := hrel.round hxl a' w'.2
+      rw [upd_upd] at hrel'
+      exact .iterR ((adequacy_ok ob hb hrel w.1 w'.1 tr₁ d w'.2).2 h₁) hdec.symm (ih hO hrel')
+    · cases he
+  | @done a b w w' tr hk =>
+    intro env err s' t' hO hrel
+    cases hO
+  | @err a e w w' tr hk =>
+    intro env err s' t' hO hrel
+    cases hO
+    rcases runL_round_inv hk with ⟨d, w'', _, he⟩ | ⟨e', w'', h₁, he⟩
+    · cases he
+    · cases he
+      exact .iterL (ihb hrel h₁)
+
+/-- Failing world runs of the translation are failing source runs that leave the handler's
+component of the world. -/
+theorem sfail_of_world {hd : Handler E τ ε} (ob : τ → D) : ∀ (e : Tm E ρ ε D) {Γ : List Var}
+    {ℓ : Var} {δ : Var → D} {env : Env D τ} {t : τ} {s : ρ} {tr : List (Event E)} {err : ε}
+    {s' : ρ} {t' : τ}, WT Γ ℓ e → Rel Γ ℓ env δ t →
+    RunL (worldH ρ hd) (inWorld τ (trans e δ)) (s, t) tr (.err err (s', t')) →
+    SFail hd ob ℓ e env s tr err s' t' := by
+  intro e
+  induction e with
+  | ret x h =>
+    intro Γ ℓ δ env t s tr err s' t' hwt hrel hr
+    cases hwt with
+    | ret hx =>
+      obtain ⟨rfl, o, ho, he⟩ := runL_wact_inv hr
+      rw [Act.run_pure] at ho
+      subst ho
+      cases he
+  | act x a ys k ih =>
+    intro Γ ℓ δ env t s tr err s' t' hwt hrel hr
+    cases hwt with
+    | act hys hx hk =>
+      rcases runL_bind_iff.1 hr with ⟨d, w', tr₁, tr₂, h₁, h₂, rfl⟩ | ⟨e, w', h₁, he⟩
+      · obtain ⟨rfl, o, ho, he⟩ := runL_wact_inv h₁
+        cases o with
+        | err _ _ => cases he
+        | ok d' s₁ =>
+          cases he
+          rw [← hrel.args ob hys] at ho
+          exact .actOk ho (ih hk (hrel.data hx d) h₂)
+      · cases he
+        obtain ⟨rfl, o, ho, he⟩ := runL_wact_inv h₁
+        cases o with
+        | ok _ _ => cases he
+        | err e' s₁ =>
+          cases he
+          rw [← hrel.args ob hys] at ho
+          exact .actErr ho hrel.1
+  | op h' x c enc h ys k ih =>
+    intro Γ ℓ δ env t s tr err s' t' hwt hrel hr
+    cases hwt with
+    | op hys hh' hx hk =>
+      rcases runL_bind_iff.1 hr with ⟨r, w', tr₁, tr₂, h₁, h₂, rfl⟩ | ⟨e, w', h₁, he⟩
+      · obtain ⟨o, ho, rfl, he⟩ := runL_wop_inv h₁
+        cases o with
+        | err _ _ => cases he
+        | ok r' t₁ =>
+          cases he
+          rw [← hrel.args ob hys] at ho ⊢
+          exact .opOk hrel.1 ho (ih hk ((hrel.hnd hh' t₁).data hx (enc r)) h₂)
+      · cases he
+        obtain ⟨o, ho, rfl, he⟩ := runL_wop_inv h₁
+        cases o with
+        | ok _ _ => cases he
+        | err e' t₁ =>
+          cases he
+          rw [← hrel.args ob hys] at ho
+          exact .opErr hrel.1 ho
+  | cp y x k ih =>
+    intro Γ ℓ δ env t s tr err s' t' hwt hrel hr
+    cases hwt with
+    | cpData hx hy hk =>
+      refine .cpData (fun h => hrel.notin (h ▸ hx)) (ih hk ?_ hr)
+      rw [hrel.2 x hx]
+      exact hrel.data hy _
+    | cpHnd hy hk =>
+      refine .cpLive (ih hk ?_ hr)
+      rw [hrel.1]
+      exact (hrel.hnd hy t).dcongr fun z hz => upd_other _ _ fun he => hy (he ▸ hz)
+  | ite p x e₁ e₂ ih₁ ih₂ =>
+    intro Γ ℓ δ env t s tr err s' t' hwt hrel hr
+    cases hwt with
+    | ite hx h₁ h₂ =>
+      cases hp : p (δ x) with
+      | true =>
+        simp only [trans, hp, ite_true] at hr
+        exact .iteT (by rw [hrel.obs ob hx]; exact hp) (ih₁ h₁ hrel hr)
+      | false =>
+        simp only [trans, hp] at hr
+        exact .iteF (by rw [hrel.obs ob hx]; exact hp) (ih₂ h₂ hrel hr)
+  | bnd h' x e₁ e₂ ih₁ ih₂ =>
+    intro Γ ℓ δ env t s tr err s' t' hwt hrel hr
+    cases hwt with
+    | bnd h₁ hh' hx h₂ =>
+      rcases runL_bind_iff.1 hr with ⟨d, ⟨s₁, t₁⟩, tr₁, tr₂, hr₁, hr₂, rfl⟩ | ⟨e, w', hr₁, he⟩
+      · exact .bndR ((adequacy_ok ob h₁ hrel s s₁ tr₁ d t₁).2 hr₁)
+          (ih₂ h₂ ((hrel.hnd hh' t₁).data hx d) hr₂)
+      · cases he
+        exact .bndL (ih₁ h₁ hrel hr₁)
+  | iter dec x h body ih =>
+    intro Γ ℓ δ env t s tr err s' t' hwt hrel hr
+    cases hwt with
+    | iter hx hxl hb =>
+      have hl := loopRun_of_runL (k := fun a =>
+        inWorld τ (iterK dec (fun a => trans body (upd δ x a)) a)) hr
+      refine sfail_of_loopRun ob hxl hb (fun hrel' hr' => ih hb hrel' hr') hl (w := (s, t)) rfl ?_
+      rw [upd_self]
+      exact hrel
+  | forge τ' h mk ys k _ =>
+    intro Γ ℓ δ env t s tr err s' t' hwt hrel hr
+    cases hwt
+
+/-- **Adequacy for the handle a failure leaves.** For a well-typed term, the failing source runs
+that leave the handler state `t'` are exactly the logged runs of the translation that fail in
+the world `(s', t')`, with the same log. -/
+theorem fail_adequacy {hd : Handler E τ ε} (ob : τ → D) {e : Tm E ρ ε D} {Γ : List Var}
+    {ℓ : Var} {δ : Var → D} {env : Env D τ} {t : τ} (hwt : WT Γ ℓ e) (hrel : Rel Γ ℓ env δ t)
+    (s s' : ρ) (tr : List (Event E)) (err : ε) (t' : τ) :
+    SFail hd ob ℓ e env s tr err s' t' ↔
+      RunL (worldH ρ hd) (inWorld τ (trans e δ)) (s, t) tr (.err err (s', t')) :=
+  ⟨fun hs => world_of_sfail hs hwt hrel, sfail_of_world ob e hwt hrel⟩
+
+/-- `SFail` refines the failures of `SEval`: for a well-typed term, a source run fails iff it
+fails leaving some handler state. -/
+theorem sfail_iff_seval {hd : Handler E τ ε} (ob : τ → D) {e : Tm E ρ ε D} {Γ : List Var}
+    {ℓ : Var} {δ : Var → D} {env : Env D τ} {t : τ} (hwt : WT Γ ℓ e) (hrel : Rel Γ ℓ env δ t)
+    (s s' : ρ) (tr : List (Event E)) (err : ε) :
+    (∃ t', SFail hd ob ℓ e env s tr err s' t') ↔ SEval hd ob e env s tr (.err err s') := by
+  rw [adequacy_err ob hwt hrel]
+  exact exists_congr fun t' => fail_adequacy ob hwt hrel s s' tr err t'
+
+/-- **Conservativity for the failure state.** For a well-typed term, the handled translation
+fails in the world `(s', t')` iff a source run fails in `s'` and leaves the handler state
+`t'`. -/
+theorem source_fail {hd : Handler E τ ε} (ob : τ → D) {e : Tm E ρ ε D} {Γ : List Var} {ℓ : Var}
+    {δ : Var → D} {env : Env D τ} {t : τ} (hwt : WT Γ ℓ e) (hrel : Rel Γ ℓ env δ t) (s s' : ρ)
+    (err : ε) (t' : τ) :
+    (∃ tr, SFail hd ob ℓ e env s tr err s' t') ↔
+      (handle (Handler.at (Lens.snd ρ τ) hd) (inWorld τ (trans e δ))).Run (s, t)
+        (.err err (s', t')) := by
+  rw [run_handle]
+  exact exists_congr fun tr => fail_adequacy ob hwt hrel s s' tr err t'
+
+/-- The statement of `source_fail`, with all its hypotheses, about an interpreter `H` of world
+programs in place of `handle (Handler.at (Lens.snd ρ τ) hd)`. -/
+def ConservativeFail (hd : Handler E τ ε) (ob : τ → D)
+    (H : Prog E (ρ × τ) ε D → Act (ρ × τ) ε D) : Prop :=
+  ∀ (e : Tm E ρ ε D) (Γ : List Var) (ℓ : Var) (δ : Var → D) (env : Env D τ) (t : τ),
+    WT Γ ℓ e → Rel Γ ℓ env δ t → ∀ (s s' : ρ) (err : ε) (t' : τ),
+      ((∃ tr, SFail hd ob ℓ e env s tr err s' t') ↔
+        (H (inWorld τ (trans e δ))).Run (s, t) (.err err (s', t')))
+
+/-- `handle` with the handler on the second component is conservative for the failure state. -/
+theorem conservativeFail_handle (hd : Handler E τ ε) (ob : τ → D) :
+    ConservativeFail (ρ := ρ) hd ob (handle (Handler.at (Lens.snd ρ τ) hd)) :=
+  fun _ _ _ _ _ _ hwt hrel s s' err t' => source_fail ob hwt hrel s s' err t'
+
+/-! ## Actions of a model -/
+
+/-- A workload's `pure` in the world. -/
+theorem run_world_pure {α : Type} (a : α) (w : ρ × τ) (o : Out (ρ × τ) ε α) :
+    (Act.zoom (Lens.fst ρ τ) (Act.pure a)).Run w o ↔ o = .ok a w :=
   (Act.run_zoom_pure _ _ _ _).trans Act.run_pure
-
-/-- An action in the world: its term's translation, then the workload's `pure ()`. -/
-theorem inWorld_discard {α : Type} (x : Prog E ρ ε α) :
-    inWorld τ (discard x) =
-      .bind (inWorld τ x) fun _ => .act (Act.zoom (Lens.fst ρ τ) (Act.pure ())) := rfl
 
 /-- Good runs of an action in the world are the good runs of its term's translation. -/
 theorem runL_discard_world_ok {hd : Handler E τ ε} {α : Type} {x : Prog E ρ ε α}
     {w w' : ρ × τ} {tr : List (Event E)} :
-    RunL (worldH ρ hd) (inWorld τ (discard x)) w tr (.ok () w') ↔
-      ∃ a, RunL (worldH ρ hd) (inWorld τ x) w tr (.ok a w') := by
-  rw [inWorld_discard]
-  exact runL_discard_ok run_unit_world
+    RunL (worldH ρ hd) (inWorld τ (Prog.discard x)) w tr (.ok () w') ↔
+      ∃ a, RunL (worldH ρ hd) (inWorld τ x) w tr (.ok a w') :=
+  runL_bind_unit_ok (run_world_pure ())
 
 /-- Failing runs of an action in the world are the failing runs of its term's translation. -/
 theorem runL_discard_world_err {hd : Handler E τ ε} {α : Type} {x : Prog E ρ ε α}
     {w w' : ρ × τ} {tr : List (Event E)} {err : ε} :
-    RunL (worldH ρ hd) (inWorld τ (discard x)) w tr (.err err w') ↔
-      RunL (worldH ρ hd) (inWorld τ x) w tr (.err err w') := by
-  rw [inWorld_discard]
-  exact runL_discard_err run_unit_world
+    RunL (worldH ρ hd) (inWorld τ (Prog.discard x)) w tr (.err err w') ↔
+      RunL (worldH ρ hd) (inWorld τ x) w tr (.err err w') :=
+  runL_bind_unit_err (run_world_pure ())
 
 end Source
 
@@ -175,7 +535,7 @@ def ofSource (init : ρ → Prop) (labels : List Lab) (e : Lab → Tm E ρ ε D)
     EModel E ρ ε Lab where
   init := init
   labels := labels
-  acts l := Source.discard (trans (e l) δ)
+  acts l := Prog.discard (trans (e l) δ)
 
 /-- **A bound step is a good source run.** With the live handle `ℓ` holding the handler's
 component of the world, the bound action `l` steps from `w` to `w'` iff the term `e l` has a
@@ -224,260 +584,5 @@ theorem ofSource_errFree {init : ρ → Prop} {labels : List Lab} {e : Lab → T
       ⟨w'.2, runL_discard_world_err.1 hr⟩)
 
 end EModel
-
-/-! ## Mutants
-
-Each variant below is a wrong `handle` or a wrong placement of the handler. Each refutation is
-the conclusion of `source_handle` at a well-typed term and a related environment, with the
-variant in place of the original, negated. The term's source runs are found by inversion of
-`SEval`; the variant is shown to have a run with another outcome. -/
-
-namespace Source.Mutant
-
-variable {ρ ε D : Type}
-
-/-- One operation. -/
-inductive Tick : Type → Type where
-  | tick : Tick Unit
-
-/-- A counter: `tick` adds one. -/
-def cnt : Handler Tick Nat ε := fun _ c => match c with | .tick => Act.modify (· + 1)
-
-/-- `let (h₂, x₃) = h₀.tick(); ret x₁ h₂`: one operation on the live handle `0`, returning the
-datum of variable `1`. -/
-def tickT (enc : Unit → D) : Tm Tick ρ ε D :=
-  .op 2 3 (fun _ => Tick.tick) enc 0 [] (.ret 1 2)
-
-theorem tickT_wt (enc : Unit → D) : WT (ρ := ρ) (ε := ε) [1] 0 (tickT enc) :=
-  .op (by simp) (by simp) (by decide) (.ret (by simp))
-
-/-- Every source run of `tickT` under the counter returns the datum of variable `1` and the
-handle incremented once (inversion of `SEval`). -/
-theorem tickT_source {ob : Nat → D} {enc : Unit → D} {env : Env D Nat} {s : ρ}
-    {tr : List (Event Tick)} {o : Out ρ ε (D × Nat)} {t : Nat} {b : D}
-    (h : SEval cnt ob (tickT enc) env s tr o) (h0 : env 0 = .hnd t) (h1 : env 1 = .data b) :
-    o = .ok (b, t + 1) s := by
-  unfold tickT at h
-  cases h with
-  | opOk hh hc hk =>
-    rw [h0] at hh
-    cases hh
-    simp only [cnt, Act.modify] at hc
-    cases Act.run_det.1 hc
-    cases hk with
-    | ret hh' =>
-      simp only [upd, Nat.reduceEqDiff, ↓reduceIte, Val.hnd.injEq] at hh'
-      subst hh'
-      simp [upd, h1, Val.obs]
-  | opErr hh hc =>
-    simp only [cnt, Act.modify] at hc
-    cases Act.run_det.1 hc
-
-/-- The counter in the world: `tick` adds one to the handler's component. -/
-theorem run_tick (w : ρ × Nat) :
-    (Handler.at (Lens.snd ρ Nat) (cnt (ε := ε)) Unit Tick.tick).Run w (.ok () (w.1, w.2 + 1)) :=
-  (Act.run_zoom _ _ _ _).2 ⟨.ok () (w.2 + 1), Act.run_det.2 rfl, rfl⟩
-
-/-- A workload's `pure` in the world. -/
-theorem run_ret {τ α : Type} (a : α) (w : ρ × τ) :
-    (Act.zoom (Lens.fst ρ τ) (Act.pure a) : Act (ρ × τ) ε α).Run w (.ok a w) :=
-  (Act.run_zoom_pure _ _ _ _).2 (Act.run_pure.2 rfl)
-
-/-! ### (a) An operation handled twice -/
-
-/-- `handle`, except that an operation runs its handler twice. -/
-def handle2 {E : Type → Type} {σ : Type} (h : Handler E σ ε) :
-    {α : Type} → Prog E σ ε α → Act σ ε α
-  | _, .act x => x
-  | _, .op c => Act.bind (h _ c) fun _ => h _ c
-  | _, .bind x f => Act.bind (handle2 h x) (fun a => handle2 h (f a))
-  | _, .loop k a => Act.loop (fun a => handle2 h (k a)) a
-
-/-- `Prog.inline` for `handle2`: an operation becomes its handler's program, twice. -/
-def inline2 {E F : Type → Type} {σ : Type} (h : Handler E σ ε) :
-    {α : Type} → Prog E σ ε α → Prog F σ ε α
-  | _, .act x => .act x
-  | _, .op c => .act (Act.bind (h _ c) fun _ => h _ c)
-  | _, .bind x f => .bind (inline2 h x) fun a => inline2 h (f a)
-  | _, .loop k a => .loop (fun a => inline2 h (k a)) a
-
-/-- **The definitional statement holds of the variant.** `Prog.handle_inline` with `handle2`
-and `inline2` in place of `handle` and `inline`, by the same proof: "binding is substitution"
-does not tell `handle` from `handle2`. -/
-theorem handle2_inline {E F : Type → Type} {σ : Type} (h : Handler E σ ε) (h' : Handler F σ ε) :
-    ∀ {α : Type} (x : Prog E σ ε α), handle2 h' (inline2 h x) = handle2 h x
-  | _, .act _ => rfl
-  | _, .op _ => rfl
-  | _, .bind x f => by
-      simp only [inline2, handle2, handle2_inline h h' x, handle2_inline h h' (f _)]
-  | _, .loop k a => by
-      simp only [inline2, handle2, handle2_inline h h' (k _)]
-
-/-- Under `handle2`, one `tick` leaves the counter at 2. -/
-theorem handle2_run : (handle2 (Handler.at (Lens.snd Unit Nat) (cnt (ε := Empty)))
-    (inWorld Nat (trans (tickT id) fun _ => ()))).Run ((), 0) (.ok () ((), 2)) :=
-  Act.Run.bindOk (Act.Run.bindOk (run_tick ((), 0)) (run_tick ((), 1))) (run_ret _ _)
-
-/-- **`handle2` is refuted**: the source run of one `tick` returns the handle 1, the variant
-has a run that ends with 2. -/
-theorem handle2_refuted : ¬ ∀ o : Out Unit Empty (Unit × Nat),
-    (∃ tr, SEval cnt (fun _ => ()) (tickT id) (initEnv (fun _ => ()) 0 (0 : Nat)) () tr o) ↔
-      ∃ O, (handle2 (Handler.at (Lens.snd Unit Nat) cnt)
-        (inWorld Nat (trans (tickT id) fun _ => ()))).Run ((), 0) O ∧ src O = o := by
-  intro h
-  obtain ⟨tr, hs⟩ := (h (.ok ((), 2) ())).2 ⟨_, handle2_run, rfl⟩
-  have := tickT_source (b := ()) hs rfl rfl
-  simp at this
-
-/-! ### (b) A loop handled in its first round only -/
-
-/-- `handle h`, except that a loop runs its first round under `h` and every later round under
-`h₀`. With `h₀ := h` it is `handle h` with each loop unfolded once. -/
-def handleStale {E : Type → Type} {σ : Type} (h h₀ : Handler E σ ε) :
-    {α : Type} → Prog E σ ε α → Act σ ε α
-  | _, .act x => x
-  | _, .op c => h _ c
-  | _, .bind x f => Act.bind (handleStale h h₀ x) (fun a => handleStale h h₀ (f a))
-  | _, .loop k a => Act.bind (handleStale h h₀ (k a)) (Act.again fun a => handle h₀ (k a))
-
-/-- An interpretation of `tick` that does nothing. -/
-def nop : Handler Tick Nat ε := fun _ c => match c with | .tick => Act.pure ()
-
-/-- Go round once more after the first round, stop after the second. -/
-def twice : Bool → Bool ⊕ Bool
-  | false => .inl true
-  | true => .inr true
-
-/-- A loop of two rounds, one `tick` each; variable `1` is the loop's datum. -/
-def loop2 : Tm Tick ρ ε Bool := .iter twice 1 0 (tickT fun _ => false)
-
-theorem loop2_wt : WT (ρ := ρ) (ε := ε) [1] 0 loop2 :=
-  .iter (by simp) (by decide) (tickT_wt _)
-
-/-- Every source run of `loop2` from the handle 0 returns the handle 2 (inversion of `SEval`:
-two rounds, by `tickT_source`). -/
-theorem loop2_source {ob : Nat → Bool} {s : ρ} {tr : List (Event Tick)}
-    {o : Out ρ ε (Bool × Nat)}
-    (h : SEval cnt ob loop2 (initEnv (fun _ => false) 0 (0 : Nat)) s tr o) :
-    o = .ok (true, 2) s := by
-  unfold loop2 at h
-  cases h with
-  | iterAgain hb hdec hl =>
-    cases tickT_source (b := false) hb rfl rfl
-    cases hdec
-    cases hl with
-    | iterAgain hb' hdec' _ =>
-      cases tickT_source (t := 1) (b := true) hb' rfl rfl
-      cases hdec'
-    | iterDone hb' hdec' =>
-      cases tickT_source (t := 1) (b := true) hb' rfl rfl
-      cases hdec'
-      rfl
-    | iterErr hb' => cases tickT_source (t := 1) (b := true) hb' rfl rfl
-  | iterDone hb hdec =>
-    cases tickT_source (b := false) hb rfl rfl
-    cases hdec
-  | iterErr hb => cases tickT_source (b := false) hb rfl rfl
-
-/-- Under `handleStale` with the later rounds as `nop`, the two rounds leave the counter at
-1. -/
-theorem handleStale_run : (handleStale (Handler.at (Lens.snd Unit Nat) (cnt (ε := Empty)))
-    (Handler.at (Lens.snd Unit Nat) nop)
-    (inWorld Nat (trans loop2 fun _ => false))).Run ((), 0) (.ok true ((), 1)) :=
-  Act.Run.bindOk
-    (Act.Run.bindOk (Act.Run.bindOk (run_tick ((), 0)) (run_ret false _)) (run_ret _ _))
-    (Act.Run.loop (Act.Run.bindOk
-      (Act.Run.bindOk
-        (Act.Run.bindOk
-          ((Act.run_zoom _ _ _ _).2 ⟨.ok () 1, Act.run_pure.2 rfl, rfl⟩) (run_ret true _))
-        (run_ret _ _))
-      (Act.run_pure.2 rfl)))
-
-/-- **`handleStale` is refuted**: the source run of the two-round loop returns the handle 2,
-the variant has a run that ends with 1. -/
-theorem handleStale_refuted : ¬ ∀ o : Out Unit Empty (Bool × Nat),
-    (∃ tr, SEval cnt (fun _ => false) loop2 (initEnv (fun _ => false) 0 (0 : Nat)) () tr o) ↔
-      ∃ O, (handleStale (Handler.at (Lens.snd Unit Nat) cnt) (Handler.at (Lens.snd Unit Nat) nop)
-        (inWorld Nat (trans loop2 fun _ => false))).Run ((), 0) O ∧ src O = o := by
-  intro h
-  obtain ⟨tr, hs⟩ := (h (.ok (true, 1) ())).2 ⟨_, handleStale_run, rfl⟩
-  have := loop2_source hs
-  simp at this
-
-/-! ### (c) A failure swallowed -/
-
-/-- Run `x`; where it fails, return `d` from the state the failure was raised in. -/
-def recover {σ α : Type} (d : α) (x : Act σ ε α) : Act σ ε α :=
-  .step fun s => .pred fun o =>
-    (∃ a s', x.Run s (.ok a s') ∧ o = .ok a s') ∨ ∃ e s', x.Run s (.err e s') ∧ o = .ok d s'
-
-/-- `handle`, except that a failing operation does not end the run: the sequence continues
-with the default result `dflt c`. -/
-def handleSwallow {E : Type → Type} {σ : Type} (dflt : (β : Type) → E β → β)
-    (h : Handler E σ ε) : {α : Type} → Prog E σ ε α → Act σ ε α
-  | _, .act x => x
-  | _, .op c => recover (dflt _ c) (h _ c)
-  | _, .bind x f => Act.bind (handleSwallow dflt h x) (fun a => handleSwallow dflt h (f a))
-  | _, .loop k a => Act.loop (fun a => handleSwallow dflt h (k a)) a
-
-/-- A handler whose `tick` always fails. -/
-def boom : Handler Tick Nat Unit := fun _ c => match c with | .tick => Act.fail ()
-
-/-- The default result of each operation. -/
-def tickDflt : (β : Type) → Tick β → β
-  | _, .tick => ()
-
-/-- Every source run of `tickT` under `boom` fails (inversion of `SEval`). -/
-theorem tickT_boom {ob : Nat → D} {enc : Unit → D} {env : Env D Nat} {s : ρ}
-    {tr : List (Event Tick)} {o : Out ρ Unit (D × Nat)}
-    (h : SEval boom ob (tickT enc) env s tr o) : o = .err () s := by
-  unfold tickT at h
-  cases h with
-  | opOk hh hc hk =>
-    simp only [boom] at hc
-    cases Act.run_fail.1 hc
-  | opErr hh hc => rfl
-
-/-- Under `handleSwallow`, the failing `tick` is followed by the rest of the action, which ends
-well. -/
-theorem handleSwallow_run : (handleSwallow tickDflt (Handler.at (Lens.snd Unit Nat) boom)
-    (inWorld Nat (trans (tickT id) fun _ => ()))).Run ((), 0) (.ok () ((), 0)) :=
-  Act.Run.bindOk
-    (Act.Run.step (Or.inr ⟨(), ((), 0),
-      (Act.run_zoom _ _ _ _).2 ⟨.err () 0, Act.run_fail.2 rfl, rfl⟩, rfl⟩))
-    (run_ret _ _)
-
-/-- **`handleSwallow` is refuted**: every source run of a `tick` that fails is a failure, the
-variant has a run that ends well. -/
-theorem handleSwallow_refuted : ¬ ∀ o : Out Unit Unit (Unit × Nat),
-    (∃ tr, SEval boom (fun _ => ()) (tickT id) (initEnv (fun _ => ()) 0 (0 : Nat)) () tr o) ↔
-      ∃ O, (handleSwallow tickDflt (Handler.at (Lens.snd Unit Nat) boom)
-        (inWorld Nat (trans (tickT id) fun _ => ()))).Run ((), 0) O ∧ src O = o := by
-  intro h
-  obtain ⟨tr, hs⟩ := (h (.ok ((), 0) ())).2 ⟨_, handleSwallow_run, rfl⟩
-  cases tickT_boom hs
-
-/-! ### (d) The handler on the wrong component -/
-
-/-- With `ρ = τ = Nat` and the handler placed by `Lens.fst`, one `tick` increments the
-workload's component and leaves the handler's. -/
-theorem wrongLens_run : (handle (Handler.at (Lens.fst Nat Nat) (cnt (ε := Empty)))
-    (inWorld Nat (trans (tickT id) fun _ => ()))).Run (0, 0) (.ok () (1, 0)) :=
-  Act.Run.bindOk
-    ((Act.run_zoom _ _ _ _).2 ⟨.ok () 1, Act.run_det.2 rfl, rfl⟩) (run_ret _ _)
-
-/-- **`Handler.at` on the wrong lens is refuted**: the source run of one `tick` returns the
-handle 1 and the workload state 0, the variant has a run that returns the handle 0 and the
-workload state 1. The two types agree, so only the statement tells the lenses apart. -/
-theorem wrongLens_refuted : ¬ ∀ o : Out Nat Empty (Unit × Nat),
-    (∃ tr, SEval cnt (fun _ => ()) (tickT id) (initEnv (fun _ => ()) 0 (0 : Nat)) 0 tr o) ↔
-      ∃ O, (handle (Handler.at (Lens.fst Nat Nat) cnt)
-        (inWorld Nat (trans (tickT id) fun _ => ()))).Run (0, 0) O ∧ src O = o := by
-  intro h
-  obtain ⟨tr, hs⟩ := (h (.ok ((), 0) 1)).2 ⟨_, wrongLens_run, rfl⟩
-  have := tickT_source (b := ()) hs rfl rfl
-  simp at this
-
-end Source.Mutant
 
 end Composed

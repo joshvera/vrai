@@ -483,33 +483,50 @@ states `I`; the result is an ordinary `Spec` over the world `ρ × τ`.
   interface has Typed TLA's successors (`evalAction`), error flag and behaviours under every
   handler, with the handler's state frozen. Binding lands in `Act`, not in Typed TLA's
   `Action`, which has no sequential composition.
-- **Conservativity against an independent semantics** (`EffectConservative.lean`).
-  `handle_inline`, `closed_handle` and `toSpec_inline` are definitional unfoldings: `inline`
-  and `handle` are the same fold over `Prog`, so they hold of any definition of `handle` and
-  cannot detect a wrong one. The independent statement is against `Source.SEval`
-  (`EffectSource.lean`), a big-step semantics of the linear calculus `Tm` in which a handle is
-  a value in the environment and an operation applies the handler to the state the handle
-  holds; it mentions neither `Prog` nor `handle`. `source_handle`: for a well-typed term, the
-  outcomes of its source runs are exactly those of
-  `handle (Handler.at (Lens.snd ρ τ) hd) (inWorld τ (trans e δ))`. For a model whose actions
-  are source terms (`EModel.ofSource`): a bound step is a good source run (`ofSource_step`),
-  the behaviours of the bound model are those whose steps are such runs or stutters
-  (`ofSource_isBehavior`), and it is free of errors exactly where no source run fails
-  (`ofSource_errFree`). The statement has teeth: with a wrong variant in place of `handle` or
-  `Handler.at` it is false on a well-typed term, for a `handle` that runs an operation twice
-  (`handle2_refuted`), one that handles only the first round of a loop
-  (`handleStale_refuted`), one that continues after a failing operation
-  (`handleSwallow_refuted`), and the handler placed on the workload's component when
-  `ρ = τ` (`wrongLens_refuted`). The hypothesis is `WT`: the term does not alias the live
-  handle. Ill-typed terms have source runs that no workload in the world has
-  (`restore_not_adequate`), and `instance_enabled_not_distributive` (next item) is the same
-  failure in TLA+, where nothing forbids the aliasing. Scope: the independence is of
-  representation (environments and handles as values, against a fold and a lens into a
-  product), not of authorship, and both sides share `Act.Run` for the step layer and the
-  handler's program. Handles are in the environment, while the surface keeps an interface
-  value in a state field; the load and store of that field, and the reading of the surface as
-  terms of `Tm`, are not modelled. An action's result is discarded, and divergence is on
-  neither side.
+- **Conservativity against the source semantics** (`EffectConservative.lean`,
+  `Examples/ConservativeMutants.lean`). `handle_inline`, `closed_handle` and `toSpec_inline`
+  are definitional unfoldings: `inline` and `handle` are the same fold over `Prog`, so they
+  hold of any definition of `handle` and cannot detect a wrong one. The statement against
+  another representation is against `Source.SEval` (`EffectSource.lean`), a big-step semantics
+  of the linear calculus `Tm` in which a handle is a value in the environment and an operation
+  applies the handler to the state the handle holds; it mentions neither `Prog` nor `handle`.
+  - *Proved.* `source_handle`: for a well-typed term, the outcomes of its source runs are
+    exactly those of `handle (Handler.at (Lens.snd ρ τ) hd) (inWorld τ (trans e δ))`. It is
+    `Source.adequacy` without the logs, composed with `Prog.run_handle`. `source_fail`: the
+    handled translation fails in the world `(s', t')` iff a source run fails in `s'` and leaves
+    the handler state `t'` (`SFail`, a second source judgement, since a failure of `SEval`
+    carries no handle). For a model whose actions are source terms (`EModel.ofSource`): a bound
+    step is a good source run (`ofSource_step`), the behaviours of the bound model are those
+    whose steps are such runs or stutters (`ofSource_isBehavior`), and it is free of errors
+    exactly where no source run fails (`ofSource_errFree`). `tickModel_behaviour` is a model
+    through `ofSource` with an infinite behaviour that never stutters; `goSource_isBehavior`
+    re-expresses `goModel` as a term, with the same behaviours.
+  - *Mutants.* `Conservative` and `ConservativeFail` are the two statements, hypotheses
+    included, about an arbitrary interpreter in place of `handle`. Refuted: a `handle` that
+    runs an operation twice (`handle2_refuted`), one whose loop restarts every round from the
+    state before the loop (`handleReset_refuted`), one that continues after a failing
+    operation (`handleSwallow_refuted`), the handler placed on the workload's component when
+    `ρ = τ` (`wrongLens_refuted`), and one that overwrites the handler's state on failure
+    (`handleJunk_refuted`; it passes the statement about outcomes and is refuted by the one
+    about failure states). Surviving: `handleShape`, which is `handle` on every translation and
+    runs operations twice in a loop whose round is not syntactically a `bind`
+    (`handleShape_conservative`, `handleShape_wrong`).
+  - *Scope.* The result covers models built by `ofSource` and no other: the statements
+    quantify over terms, and `handleShape` is the witness. The statement that covers every
+    `Prog` is `Prog.run_handle`, against `RunL`, which `handleShape` fails
+    (`handleShape_not_run_handle`); `RunL` is itself checked against `SEval` on translations
+    only. The source side is big-step on `Tm`, not small-step on `Prog`: a small-step
+    semantics of `Prog` would still apply `(h c).Run` at the redex, as `RunL` does. The
+    representation is independent (environments and handles as values, against a fold and a
+    lens into a product); the authors are the same, and both sides share `Act.Run` and
+    `Act.zoom` for the step layer and the handler's program, so an error there is invisible.
+    The hypothesis is `WT`: the term does not alias the live handle. Ill-typed terms have
+    source runs that no workload in the world has (`restore_not_adequate`), and
+    `instance_enabled_not_distributive` (next item) is the same failure in TLA+, where nothing
+    forbids the aliasing. Handles are in the environment, while the surface keeps an interface
+    value in a state field; the load and store of that field, and the reading of the surface
+    as terms of `Tm`, are not modelled. An action's result is discarded, and divergence is on
+    neither side.
 - **The INSTANCE objection.** `INSTANCE` with substitution also gives "a bound model is a
   closed spec", and `WITH x <- f(y)` is a refinement mapping. Three things differ, checked
   against Specifying Systems (18 June 2002 printing). First, in a nonconstant module a declared
