@@ -65,7 +65,10 @@ jobs:
       - name: build spock
         working-directory: spock
         run: |
-          sudo apt-get install -y -q z3
+          # Pinned z3: the apt package (4.8.12) leaves two obligations unknown.
+          python3 -m pip download -q --no-deps -d /tmp/z3w z3-solver==5.5.0.0
+          python3 -c "import zipfile,glob; zipfile.ZipFile(glob.glob('/tmp/z3w/*.whl')[0]).extract('z3_solver-5.5.0.0.data/data/bin/z3', '/tmp/z3w')"
+          sudo install -m 755 /tmp/z3w/z3_solver-5.5.0.0.data/data/bin/z3 /usr/local/bin/z3
           z3 --version
           rustup toolchain install 1.97 --profile minimal
           cargo +1.97 build -q --release --bin spock
