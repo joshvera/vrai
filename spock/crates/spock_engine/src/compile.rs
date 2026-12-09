@@ -1416,8 +1416,9 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         Ok(())
     }
 
-    /// Whether the operation `action`, its handler bound as `handler`, writes the handler it
-    /// yields straight into the next state (F0014, `crate::layout`): its handler is a struct
+    /// Whether the action `action` on a struct, such as an interface operation on its handler
+    /// (F0014), bound as `handler`, writes the struct it yields straight into the next state
+    /// (`crate::layout`): the struct is
     /// laid out as its fields, read where it is, and its body yields at most once on each
     /// path. Its continuation then reads the handler there, unbuilt, and a state that holds it
     /// in the same field copies nothing. Not in a trace (which records each operation's
@@ -1431,7 +1432,9 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         then: &Step,
     ) -> Option<PlaceOut> {
         let a = &self.p.actions[action.index()];
-        let op = a.op.as_ref().filter(|op| !op.constructs())?;
+        if a.op.as_ref().is_some_and(|op| op.constructs()) {
+            return None;
+        }
         if self.ops || self.log_naming || self.gates.is_some() || self.flagging > 0 || self.folding {
             return None;
         }
@@ -1443,11 +1446,11 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
                 Src::Cur => !self.placed.contains(&id),
                 Src::Next => once && self.placed.contains(&id),
             }
-            && yields_once(&self.p.actions[action.index()].body)
-            // What it yields is used once at most, so nothing writes the handler's slots in
-            // the next state before that use, as a sibling branch storing another would.
-            && handle_uses(then, local, op.res.is_some()) <= 1;
-        fits.then_some(PlaceOut { id, from, pair: op.res.is_some() })
+            && yields_once(&a.body);
+        let pair = yield_shape(self.p, &a.body, at.ty)?;
+        // What it yields is used once at most, so nothing writes the handler's slots in the
+        // next state before that use, as a sibling branch storing another would.
+        (fits && handle_uses(then, local, pair) <= 1).then_some(PlaceOut { id, from, pair })
     }
 
     /// Writes the handler `e` into the next state, as `out` says.
@@ -3528,6 +3531,26 @@ fn handle_uses(then: &Step, l: LocalId, pair: bool) -> usize {
         }
     }
     step(then, l, pair)
+}
+
+/// Whether every yield of `body` is a value of `ty`, `Some(false)`, or a pair whose first
+/// component is one, `Some(true)`.
+fn yield_shape(p: &Program, body: &Step, ty: Ty) -> Option<bool> {
+    let mut shape = None;
+    for s in body.nodes() {
+        if let Step::Yield(e) = s {
+            let this = match p.ty(e.ty) {
+                _ if e.ty == ty => false,
+                Type::Tuple(items) if items.len() == 2 && items[0] == ty => true,
+                _ => return None,
+            };
+            if shape.is_some_and(|s| s != this) {
+                return None;
+            }
+            shape = Some(this);
+        }
+    }
+    shape
 }
 
 /// Whether `body` yields at most once on each path: no choice and no call.
