@@ -26,11 +26,18 @@ structure StateInfo where
 def holders (x : Val) (ls : List (List Val)) : List Nat :=
   ls.zipIdx.filterMap fun (l, i) => if memB x l then some i else none
 
+/-- The positions of the states of `S`, which is in `Val.cmp` order, as a search tree. -/
+def indexTree (S : List Val) : Tree (Val × Nat) := (Tree.build (S.length + 1) S.length S.zipIdx).1
+
+/-- The position of a state in the list of `n` states that `T` indexes (`n` for another).
+`T` is an argument so that a caller builds it once. -/
+def indexIn (T : Tree (Val × Nat)) (n : Nat) (s : Val) : Nat := (T.lookup Val.cmp s).getD n
+
 /-- The hints of a refinement check, from the model's states in `Val.cmp` order. -/
 def hints (M A : Model) (f : Expr) (S : List Val) : Hints :=
   let n := S.length
-  let ixT : Tree (Val × Nat) := (Tree.build (n + 1) n S.zipIdx).1
-  let ix (s : Val) : Nat := (ixT.lookup Val.cmp s).getD n
+  let ixT := indexTree S
+  let ix := indexIn ixT n
   let maps : Array Val := (S.map (mapAt M f)).toArray
   let infos : Array StateInfo := (S.map fun s =>
     let u := mapAt M f s
@@ -55,7 +62,8 @@ def hints (M A : Model) (f : Expr) (S : List Val) : Hints :=
       | some i => i.en
       | none => []
     rk := fun j s => (rks.getD j #[]).getD (ix s) []
-    depth := M.fairness.length + 1 }
+    depth := M.fairness.length + 1
+    ix := ix }
 
 /-- `checkRefine` on a tree, with the hints computed from its states. -/
 def refineOn (M A : Model) (f : Expr) (S : List Val) (t : VTree) : Bool :=

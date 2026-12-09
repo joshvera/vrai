@@ -110,20 +110,26 @@ theorem phantomStuck_vacuous : OfElabRefine Gen.phantom tickDeps "stuck" 0
   checkElabRefine_sound (check := fun M _ _ => phantomB M (SearchK.search M 100) 0)
     (fun _ _ _ => phantomB_sound) (by decide +kernel)
 
-/-- **It is rejected**, and by the sub-action condition: also against the spec without its
-fairness, where nothing else is left to fail; and without its own fairness it passes that. -/
+/-- **It is rejected**, and by machine closure (the sub-action condition fails and so does the
+exact test): also against the spec without its fairness, where nothing else is left to fail;
+and without its own fairness it passes that. -/
 theorem phantomStuck_rejected : checkElabRefine Gen.phantom tickDeps "stuck" 0
     (fun M A f => !verifyRefineK M A f 100 &&
       !verifyRefineK M { A with fairness := [] } f 100 &&
       verifyRefineK { M with fairness := [] } { A with fairness := [] } f 100) = true := by
   decide +kernel
 
-/-- The condition is sufficient, not necessary: `avoids` declares `ghost`, no step of `next`,
-strongly fair. A fair behaviour stops where `ghost` is disabled, so the fairness is machine
-closed (the certificates' test passes it), and the sub-action condition does not hold. -/
+/-- **Machine closed without the sub-action condition.** `avoids` declares `ghost`, no step of
+`next`, strongly fair. A fair behaviour stops where `ghost` is disabled, so the fairness is
+machine closed: the exact test (`closedB`, the certificates' `mcB`) passes it. -/
+theorem phantomAvoids : ElabRefines Gen.phantom tickDeps "avoids" 0 :=
+  elabRefinesK (fuel := 100) (by decide +kernel)
+
+/-- The sub-action condition does not hold of `avoids`: the exact test is what passes it. -/
 example : checkElabRefine Gen.phantom tickDeps "avoids" 0
-    (fun M A f => !verifyRefineK M A f 100 && verifyRefineK { M with fairness := [] } A f 100) =
-    true := by decide +kernel
+    (fun M _ _ => !(SearchK.search M 100).all fun s =>
+      subB (succs M M.next s) (M.fairness.map fun a => succs M a.act s) s) = true := by
+  decide +kernel
 
 /-- Negative test, a wrong mapping: `as_racy` for `as_abstract`. `checkElabRefine` runs the
 check on what `elabRefine` gives, here with the two mappings exchanged. -/

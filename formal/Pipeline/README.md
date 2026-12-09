@@ -1,9 +1,17 @@
 # Pipeline: verified verdicts on Typed TLA models
 
 A model is a Typed TLA term (`Model`: assumptions, init action, next action over `self`,
-invariants, deadlock flag). `Safe M` says, in Typed TLA's semantics (`eval`, `evalAction`,
-`Reachable`): the assumptions hold, an initial state exists, nothing reachable errs, every
+invariants, deadlock flag, evaluation mode). `Safe M` says, in Typed TLA's semantics (`M.ev`,
+`M.evA`, `Reachable`): the assumptions hold, an initial state exists, nothing reachable errs, every
 invariant holds on every reachable state, and (if `deadlock`) every reachable state has a successor.
+
+**The mode** (plan M9). `Model.cfg : TypedTLA.Cfg` is the integer mode (`math`, or `checked64`:
+a literal or an arithmetic result outside `i64` is an error, as in spock's engine) and the
+depth of recursive functions. `M.ev` and `M.evA` are `TypedTLA.evalM` and `evalActionM` under
+it, and every statement here is in terms of them. At the default mode (`math`, depth 0) they
+are `eval` and `evalAction`: `evalM_default : evalM {} .empty ρ e = eval ρ e`,
+`Model.ev_default`, `Model.evA_default`, `safe_default`. The hand translations use the default;
+`elabModel` uses `checked64` at depth `SpockIR.maxDepth`.
 
 Trusted: Lean's kernel and Typed TLA's semantics. Then, for a verdict about a hand translation
 (`TokenRing.lean`, `Paxos.lean`, `LostUpdate.lean`), that translation; and for a verdict about a
@@ -47,10 +55,11 @@ closure on a tree ordered by `SpockIR.Val.cmp`, with the plain (short-circuit) e
 |---|---|
 | `Values.lean` | `enc : Val → SpockIR.Val` (an atom keeps its index; its IR type is its block, `blockOf a = a / 16`); `Canon`; `cmp_enc : Canon a → Canon b → SpockIR.Val.cmp (enc a) (enc b) = Val.cmp a b`; `enc_inj : Canon a → Canon b → enc a = enc b → a = b` |
 | `Inv.lean`, `Ops.lean` | inversion of `evalF` per IR construct; the IR's set, map and range operations on encodings |
-| `Lower.lean` | `lowerE`, `lowerA : Nat → Scope → … → Option …`; `Scope`, `EnvRel`, `EnvRel.put_fresh` |
-| `SimE.lean` | `sim_e : lowerE N σ e = some x → SimE N σ e x`, where `SimE` says: if `evalF` returns `w` under a related frame, then `eval` returns a canonical `v` with `enc v = w` |
-| `SimA.lean` | `sim_a : lowerA N σ a = some st → EnvRel N σ ρ env → collect (outs (stepD (semAt n c fuel) env st)) = .ok l → Listed (evalAction ρ a) l`. `Listed r l`: no error; every Typed TLA successor is canonical and its `enc` is in `l`; every member of `l` is the `enc` of a successor |
-| `Model.lean` | `lowerModel M N : Option Program`; `lowerModel_lowers : lowerModel M N = some P → Lowers M (ctxOf P)` |
+| `Lower.lean` | `lowerE`, `lowerA : Nat → RecTable → … → Option …`; `Scope`, `FnScope`, `RecTable` (the model's recursive functions, one IR function each), `EnvRel`, `EnvRel.put_fresh` |
+| `SimE.lean` | `sim_e : lowerE N T φ σ e = some x → SimE cfg T φ N σ e x`, where `SimE` says: if `evalF` returns `w` under a related frame (`Rel`: the variables, and for each function in scope that an IR call's answer is the Typed TLA function's), then `evalM cfg` returns a canonical `v` with `enc v = w` |
+| `SimInt.lean` | `sim_int`: under `checked64`, an integer expression (`IntExpr`: variables, literals, `+ - * / %`) has the same answer on both sides from some budget on, the same integer or an error on both. `same_chk`: the two range checks are the same check |
+| `SimA.lean` | `sim_a : lowerA N T σ a = some st → Rel … → collect (outs (stepD (semAt n c fuel) env st)) = .ok l → Listed (evalActionM cfg ρ a) l`. `Listed r l`: no error; every Typed TLA successor is canonical and its `enc` is in `l`; every member of `l` is the `enc` of a successor |
+| `Model.lean` | `lowerModel M N : Option Program` (the table `tableOf M`, the functions `lowerFns`); `lowerModel_lowers : lowerModel M N = some P → Lowers M (ctxOf P)` |
 | `Check.lean` | `checkIR_sound : Lowers M c → checkIR c t = true → Safe M`, an instance of `rep_sound` with `R s x := Canon s ∧ enc s = x`; `verifyIR_sound : verifyIR M frame fuel = true → Safe M` |
 
 `lowerE` covers every Typed TLA expression constructor except the six bit-vector ones (`bvLit`,
@@ -58,14 +67,30 @@ closure on a tree ordered by `SpockIR.Val.cmp`, with the plain (short-circuit) e
 variable and a binder depth above the frame size `N` (default 32). `lowerA` covers every action
 constructor. Typed TLA's `tagRank` is renumbered to the IR's so that the two orders agree.
 
+**Recursion.** `letRec f x body e` becomes an IR function (its parameter in local 0, the
+functions in scope by their indices) and `call f a` an IR call. The IR bounds the depth of
+calls by `maxDepth` (100,000) and reports a deeper call as a limit, which is no answer. So
+`lowerModel` accepts a model with recursive functions only when `maxDepth ≤ M.cfg.fuel`: an IR
+answer at call budget `k` is then the Typed TLA answer at depth `k`, and the model's own depth
+is at least that (`fnRel_unfold`, `sim_letRec`). `Proofs/Mode.lean` has `gaussIR` (a recursive
+function through the IR, with no unrolling) and the rejections at smaller depths. The symmetry
+route (`lowerSym`) lowers with an empty table, so it rejects recursion.
+
 Strict lowerings, where the IR accepts what Typed TLA rejects: `mem x c` becomes
 `subset (set [x]) c`; map index and update check `keys m` first; `seqLen` and `seqIdx` check
 `concat s (seq [])` first. `mem_nonstrict_unsound` proves that lowering `mem` to the IR's `mem`
 cannot satisfy `SimE` (the IR's `mem` answers on a map; Typed TLA's errs).
 
-An IR error or a rejected lowering makes `verifyIR` false, which proves nothing. Typed TLA's
-integers are unbounded and the IR's are checked i64, so `verifyIR` can be false where `verifyK`
-is true; the converse is `verifyIR_sound`.
+An IR error or a rejected lowering makes `verifyIR` false, which proves nothing. In `math`
+mode Typed TLA's integers are unbounded and the IR's are checked i64, so `verifyIR` can be
+false where `verifyK` is true; the converse is `verifyIR_sound`. In `checked64` mode the two
+agree on integer expressions in both directions (`sim_int`). The two-directional statement is
+not extended to the other constructors (the strict lowerings above make the IR err where
+Typed TLA errs, which is tested, not proved), and no IR-route theorem turns an IR error into
+`¬ Safe M`; refutations go through `refuteB` on the Typed TLA side.
+
+One difference is left in `%`: the Lean IR mirror computes `i64::MIN % -1 = 0`, and so does
+`checked64`; F0019 records that the engine reports an overflow there.
 
 Not implemented: the pointwise diff of the hand terms against Spock's own IR dump.
 
@@ -105,7 +130,7 @@ Not implemented: violations found on representatives (a trace un-renamed by the 
 the exact orbit count as a theorem; a Typed TLA route without the IR (`verifySym`); `choose` over
 a domain of permuted atoms (refused by `evalS` unless its witness is unique).
 
-## Refinement under fairness (`Fair.lean`, `Closure.lean`, `Refine.lean`, `Scc.lean`, `RefineVerify.lean`)
+## Refinement under fairness (`Fair.lean`, `Closure.lean`, `MachineClosure.lean`, `Refine.lean`, `Scc.lean`, `RefineVerify.lean`)
 
 Implemented (plan M6a). A `Model` carries `fairness : List Fair`, each `Fair` an action and
 whether it is strong. `M.FairBehavior σ` is `Init`, `□[Next]` and `WF` or `SF` of each. The
@@ -113,7 +138,7 @@ verdict is
 
     def Refines (M A : Model) (f : Expr) : Prop :=
       ∀ σ, M.FairBehavior σ →
-        ∃ τ, (∀ k, eval (Model.env (σ k)) f = .ok (τ k)) ∧ A.FairBehavior τ
+        ∃ τ, (∀ k, M.ev (Model.env (σ k)) f = .ok (τ k)) ∧ A.FairBehavior τ
 
 so `τ` is `σ` under the mapping, steps may map to stutters, and `A`'s fairness is part of the
 conclusion. A passing check proves more, so that `Refines` is not vacuous:
@@ -165,28 +190,38 @@ action), flattened so that it is checked state by state. A rank alone, with ever
 treated as weak, is unsound for `SF`: `flip_refines` (`WF(toggle)`, `SF(fire)`) needs the nesting, and
 the same model with `WF(fire)` is rejected (`Proofs/Refine.lean`).
 
-**Machine closure.** `checkRefine` checks the sub-action condition at every state of the tree
-(`subB`): each fairness action of `M` that is enabled there has a state-changing step among
-the successors by `next`. It holds when every fairness action is a sub-action of `next`.
-`fair_from` proves the rule once, for weak and strong conditions and any state space, finite
-or not, by a scheduler: the conditions wait in a queue, the first enabled one steps and moves
-to the back, and otherwise the behaviour stutters. An enabled condition that does not step
-moves forward, so one enabled infinitely often steps infinitely often. `fair_extends` appends
-that behaviour to any finite prefix. `formal/Cert` has the rule for certificate graphs
-(`LGraph.machineClosed_of_subaction`, `certify_of_subParts`); it is restated here because the
-two developments define fairness separately (`LeslieSim.fairness`, `TypedTLA.WeakFair`).
+**Machine closure** (`MachineClosure.lean`). `checkRefine` first checks the sub-action
+condition at every state of the tree (`subB`): each fairness action of `M` that is enabled
+there has a state-changing step among the successors by `next`. It holds when every fairness
+action is a sub-action of `next`. `fair_from` proves the rule once, for weak and strong
+conditions and any state space, finite or not, by a scheduler: the conditions wait in a queue,
+the first enabled one steps and moves to the back, and otherwise the behaviour stutters. An
+enabled condition that does not step moves forward, so one enabled infinitely often steps
+infinitely often. `fair_extends` appends that behaviour to any finite prefix.
 
-The condition is sufficient, not necessary. `ci/vacuous/phantom.spock`: `stuck` declares
-fairness of an action that is no step of its `next`; it has no fair behaviour
-(`phantomStuck_vacuous`, by `phantomB_sound`), refines everything (`refines_of_no_fairBehavior`)
-and is rejected (`phantomStuck_rejected`). `avoids` is machine closed without the condition; the
-certificates' exact test (`LGraph.mcB`) passes it, and `checkRefine` does not.
+The condition is sufficient, not necessary. Where it fails, `checkRefine` runs the exact test
+(plan M9): `closedB M S ix` is `formal/Cert`'s `LGraph.mcB` (every node reaches the largest
+fair core; exact on a graph, `LGraph.mcB_iff`) on `closureGraph M S ix`, whose nodes are the
+tree's states, whose edges are the steps of `next`, and whose helpers are `M`'s fairness
+conditions. `closedB_sound : (∀ s, Reachable M.Init M.Next s → s ∈ S) → closedB M S ix = true →
+MachineClosed M` maps a fair path of the graph to a behaviour and `Cert`'s fairness on
+positions (`FairT`) to `WeakFair` and `StrongFair` (`holds_of_fairT`). The index `ix` is a
+hint: an edge to a state it misnames becomes a stutter, which is sound.
+
+`ci/vacuous/phantom.spock`: `stuck` declares fairness of an action that is no step of its
+`next`; it has no fair behaviour (`phantomStuck_vacuous`, by `phantomB_sound`), refines
+everything (`refines_of_no_fairBehavior`) and is rejected by both tests
+(`phantomStuck_rejected`). `avoids` declares a strongly fair action that is no step of `next`
+and can stay where it is disabled: the sub-action condition fails, the exact test passes, and
+`phantomAvoids : ElabRefines Gen.phantom tickDeps "avoids" 0` is proved in the kernel.
 
 Sound only. A rejection proves nothing; the negative theorems state `verifyRefine… = false`
-together with what does hold (for example the safety half).
+together with what does hold (for example the safety half). `closedB` is exact on its graph,
+but that the graph of the reachable states is machine closed whenever the model is (the
+converse of `closedB_sound`) is not proved here.
 
 Not implemented: refinement through the IR (`verifyIR`'s route) and on orbit representatives;
-completeness; an exact machine-closure test.
+completeness of `checkStab` and `checkRefine`.
 
 ## Verdicts about `.spock` files (`Surface/`)
 
@@ -201,7 +236,7 @@ the kernel (or the compiler) computes the model.
 | `Ast.lean` | `spock_syntax::ast`, constructor for constructor, without spans |
 | `Decode.lean` | `decodeFile : Json → Except String File` |
 | `Elab.lean` | `elabModel`, `elabFull` (the model, its `eventually(always(p))` properties, and the settings it ignored), `elabPred`, `elabRefine` |
-| `SeqLayout.lean` | the layout of a sequence and its operations |
+| `SeqOps.lean` | the operations on sequences, in Typed TLA's sequence constructors |
 | `Verify.lean` | `OfElab`, `ElabSafe`, `ElabStab`, `OfElabRefine`, `ElabRefines`; `checkElab_sound`, `elabSafeK`, `elabSafeN`, `elabUnsafeK`, `elabStabN`, `elabRefinesK`, `elabRefinesN` |
 | `Gen/*.lean` | the trees of `token_ring.spock`, `paxos.spock`, `lost_update.spock` and the 37 other files of the refinement theorems as Lean terms, written by `pipeline lean`; CI fails if they are not what the exporter gives |
 | `Diff.lean` | the pointwise diff of `elabModel` against spock's IR |
@@ -227,17 +262,22 @@ variant's constructors are elaborated. `fairness` becomes `Model.fairness`: `wea
 
 Added for the refinements of `ci/certs.txt` (each is a trusted clause, tested by the diff):
 
-- **Sequences.** Typed TLA has sequence values but no expression for a sequence of one
-  element, so no non-empty sequence can be written in it. A `Seq<T>` of `n` elements is
-  therefore the pair of `n` and the map from `0, .., n - 1` to the elements
-  (`SeqLayout.lean`): literals, `push`, `head`, `tail`, `len`, `is_empty`, `elements`, `slice`,
-  `++`, indexing, and comprehensions over ranges, types and sequence literals. Each errs where
-  spock's does. Typed TLA's own `seqEmpty`, `head`, `tail`, `seqAppend`, `seqLen` and `seqIdx`
-  are not used.
-- **Recursive functions** are unrolled `recDepth` (64) times from an expression that errs: a
-  verdict about the model excludes a deeper call. Each unrolling's body is elaborated once
-  and shared, so two recursive calls in a body do not double the work. A recursive action is
-  rejected.
+- **Sequences** (plan M9; before it, a pair of a length and a map). A `Seq<T>` is a Typed TLA
+  sequence value. Typed TLA has `seqSingle e` (a sequence of one element) and
+  `seqSlice s lo hi` beside `seqEmpty`, `head`, `tail`, `seqAppend`, `seqLen` and `seqIdx`, and
+  `SeqOps.lean` writes literals, `push`, `head`, `tail`, `len`, `is_empty`, `elements`, `slice`,
+  `++`, indexing, and comprehensions over ranges, types and sequence literals with them. Each
+  errs where spock's does. Both new constructors have typing rules, cases in `type_soundness`
+  and `wd_adequacy`, IR lowerings (`seq [x]`, the builtin `slice`) and cases in `sim_e`.
+- **Recursive functions** (plan M9; before it, unrolled 64 times). `fn f(a, b) = body` called
+  as `f(x, y)` is `letRec f p (body with a, b read from p) (call f (x, y))`, the arguments
+  packed in a tuple, and an inner call is `call f (..)`. The depth is `recDepth`, which is
+  `SpockIR.maxDepth` (100,000; an `example … := rfl` in `Diff.lean` pins the equality): a call
+  deeper than that errs, where spock reports a limit. A recursive action is rejected.
+- **Integers** are `checked64` (plan M9): an overflow is an error of the model, as spock
+  reports it. `ci/overflow/overflow.spock`: spock reports `integer overflow` on `doubling`
+  and `overflowDoubling : OfElab Gen.overflow "doubling" (¬ Safe ·)` is proved; `bounded` is
+  `ok` and `overflowBounded` proves it safe.
 - **Patterns** in `require let` (the step is disabled where the pattern does not match), in
   `let`, and in binders; constructor, tuple and literal patterns nest.
 - **Comprehensions with several binders** and `flatten` of sets over a type that cannot be
@@ -285,14 +325,16 @@ Measured on the in-tree `spock/` (150 files, 255 models):
   type or value that is not a set of scalars 14, `subsets` 11, no `init` 7, a call of another
   file's function or a builtin 7, `random` 5.
 - Diff: 122 of 122 accepted models agree (20,366 reachable states at most 300 a model, 24,400
-  sampled states, 178,034 comparisons, none inconclusive; 57 s). With the 7 models of
-  `ci/fair` and `ci/vacuous`, 129 of 129.
+  sampled states, 178,034 comparisons, none inconclusive; 57 s; the same numbers before and
+  after M9's sequences, recursion and `checked64`). With the 8 models of `ci/fair`,
+  `ci/vacuous` and `ci/overflow` whose trees are exported, 130 of 130; the diff of `doubling`
+  includes the state whose step overflows, where both sides err.
 - Refinement (`ci/elabdiff.py refines`, `ci/refines_expected.txt`): `elabRefine` accepts and
   `pipeline refine` proves every line of `ci/certs.txt` (19 corpus models, 23 entries, and
   `gate` `fair`) and all 4 of `ci/certs_sym.txt`. The 29 agree with the IR's refinement entry
   at every compared state (39,479 comparisons, none inconclusive; 53 s). The two refused
-  `gate` models and the two `phantom` models that fail the sub-action condition print what
-  the file expects.
+  `gate` models and `phantom`'s `stuck` (not machine closed) print what the file expects;
+  `phantom`'s `avoids` refines, by the exact machine-closure test.
 - Mutants: 216 one-token mutants of the functions and actions of six specs (`token_ring`,
   `paxos`, `lost_update`, and `write_through_cache`, `scheduling_allocator`, `increment_seq`
   for sequences). spock rejects 30. Of the other 186 the diff kills 174, 104 of which leave
@@ -331,6 +373,8 @@ representatives.
 | `tokenRing44IR`, `tokenRing55IR`, `paxosThreeIR` | through the IR | 256, 3,125, 3,921 | `native_decide` | ~5 s for `Proofs/IRNative` |
 | `Elab.paxosOneAcceptor`, `Elab.lostUpdateOneProc` : `ElabSafe file model`; `Elab.lostUpdateTwoProcs` : `OfElab file "two_procs" (¬ Safe ·)` | `paxos.spock` `one_acceptor`, `lost_update.spock` | 25, 3, violation | kernel | 10 s for `Proofs/Elab` |
 | `Elab.tokenRingSix` : `ElabSafe`; `Elab.tokenRingSixStab` : `ElabStab Gen.tokenRing "six" "stab"`; `Elab.paxosThreeAcceptors` : `ElabSafe` | `token_ring.spock` `six`, `paxos.spock` `three_acceptors` | 46,656, 3,921 | `native_decide` | 27 s for `Proofs/ElabNative` |
+| `gaussIR` : `Safe (gauss SpockIR.maxDepth)` (`verifyIR`, and `verifyIR = verifyK`); `gaussFour`; `gaussShallow_unsafe` (depth 3 errs); `verifyIR` false at depths 3 and 4 | a counter whose invariant calls a recursive function (`Proofs/Mode`) | 4 | kernel | 20 s for `Proofs/Mode` |
+| `wideMath` : `Safe (wide .math)`; `wideChecked_unsafe` : `¬ Safe (wide .checked64)`; `overflowDoubling` : `OfElab Gen.overflow "doubling" (¬ Safe ·)`; `overflowBounded` : `ElabSafe Gen.overflow "bounded"` | a counter doubled past `i64`, by hand and from `ci/overflow/overflow.spock` (spock: `integer overflow`, and `ok`) | | kernel | |
 | `Elab.paxosThreeBallots` (`Proofs/Big`) | `paxos.spock` `three_ballots` | 185,369 | `native_decide` | |
 | `paxosOneSym` (spock's `one_acceptor` with its `symmetry = [Acceptor, Value]`), `lostUpdateOneSym`; `lostUpdateTwoSym_rejected`, `lostUpdateTwoSym_unsafe` | on representatives | 25 of 25, 3 of 3 | kernel | 110 s for `Proofs/Sym` |
 | `lostBound3` (lost update, three processes, `x ≤ 3`) | on representatives, 6 renamings | 22 of 84 | kernel | |
@@ -341,7 +385,7 @@ representatives.
 | `flip_refines`, `flip_refines_strong` : `Safe M ∧ Refines M A f`; 4 negative examples (`fire` weakly fair, `toggle`'s fairness dropped, wrong mapping, and the safety half of the first passing) | a 4-state model that needs `SF`, against `WF(finish)` and `SF(finish)` | 4 | kernel | 3 s for `Proofs/Refine` |
 | `ElabRefine.incrementLockedAbstract`, `ElabRefine.incrementLockedRacy`, `ElabRefine.petersonLock`, `ElabRefine.paxosOneAcceptorVoting` : `ElabRefines file deps model k`; 3 negative examples (mappings exchanged, spec with `WF(next)`, undeclared entry) | `increment_locked.spock` `two_threads` (both entries), `peterson.spock` `two_procs`, `paxos.spock` `one_acceptor` | 9, 9, 42, 25 | kernel | 42 s for `Proofs/ElabRefine` |
 | `ElabRefine.incrementSeqAbstract`, `ElabRefine.incrementSeqRacy`, `ElabRefine.lockHsLock`, `ElabRefine.lockHsPeterson`, `ElabRefine.effectsTokenRingLive` (`WF` to `WF`), `ElabRefine.gateFair` (weak and strong on both sides) | `increment_seq.spock` `seq_threads` (both entries), `lock_hs.spock` `two_procs` (both), `examples/effects/token_ring.spock` `live`, `ci/fair/gate.spock` `fair` | 9, 9, 28, 28, 6, 12 | kernel | |
-| `ElabRefine.phantomToggles`; `ElabRefine.phantomStuck_vacuous` (`Refines` holds: no fair behaviour), `ElabRefine.phantomStuck_rejected`; `gate` `starved` and `held`, `phantom` `avoids` not shown | `ci/vacuous/phantom.spock`, `ci/fair/gate.spock` | 2, 1, 12, 12, 2 | kernel | |
+| `ElabRefine.phantomToggles`; `ElabRefine.phantomStuck_vacuous` (`Refines` holds: no fair behaviour), `ElabRefine.phantomStuck_rejected`; `ElabRefine.phantomAvoids` (machine closed by the exact test, not by the sub-action condition); `gate` `starved` and `held` not shown | `ci/vacuous/phantom.spock`, `ci/fair/gate.spock` | 2, 1, 12, 12, 2 | kernel | |
 | `ElabRefine.ewd840Sync` (`WF` to `WF`), `ElabRefine.pcrProductStages` (4 `WF` to 4 `WF`), `ElabRefine.pcrStagesClean` | `ewd840.spock` `ring_of_3`, `pcr_product.spock` `five`, `pcr_stages.spock` `five` | 302, 305, 83 | `native_decide` | 43 s for `Proofs/ElabRefineNative` |
 | `ElabRefine.writeThroughCacheInternal`, `ElabRefine.writeThroughCacheLive` and `ElabRefine.writeThroughCacheLiveEach` (3 `WF` and 2 `SF` of the model; the corpus' strong-fairness refinement), `ElabRefine.schedulingAllocatorSimple`, `ElabRefine.allocatorImplementationScheduling` (43 conditions), `ElabRefine.tlcmcReachability`, `ElabRefine.voteProofConsensus`, `ElabRefine.parReachReachable` | `write_through_cache.spock` `two_procs` and `live` (both entries), `scheduling_allocator.spock` `refinement`, `allocator_implementation.spock` `three_clients`, `tlcmc.spock` `graph_7`, `vote_proof.spock` `three_acceptors`, `par_reach.spock` `mc` | 5,196 (three times), 1,690, 17,701, 2,590, 6,962, 393 | `native_decide` | |
 | `ElabRefine.paxosThreeAcceptorsVoting`, `ElabRefine.votingThreeBallotsConsensus`, `ElabRefine.voucherIssueLifeCycle`, `ElabRefine.barriersSixBarrier` | `paxos.spock` `three_acceptors`, `voting.spock` `three_ballots`, `voucher_transaction.spock` `issue`, `barriers.spock` `six` | 3,921, 6,752, 4,199, 29,279 | `native_decide` | |

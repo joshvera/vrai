@@ -68,7 +68,10 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.IR.same_chk, ``Pipeline.IR.sim_int, ``Pipeline.Proofs.gaussIR,
   ``Pipeline.Proofs.gaussShallow_unsafe, ``Pipeline.Proofs.gaussFour,
   ``Pipeline.Proofs.wideMath, ``Pipeline.Proofs.wideChecked_unsafe,
-  ``Pipeline.Proofs.overflowDoubling, ``Pipeline.Proofs.overflowBounded]
+  ``Pipeline.Proofs.overflowDoubling, ``Pipeline.Proofs.overflowBounded,
+  -- M9: the exact machine-closure test
+  ``Pipeline.holds_of_fairT, ``Pipeline.closedB_sound,
+  ``Pipeline.Proofs.ElabRefine.phantomAvoids]
 
 def native : List Lean.Name := [``Pipeline.Proofs.tokenRing55, ``Pipeline.Proofs.tokenRing66,
   ``Pipeline.Proofs.paxosThree, ``Pipeline.Proofs.paxosThreeBallots,
