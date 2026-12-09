@@ -43,6 +43,11 @@ rejects, as `verifyIR` does (`lostUpdateTwo_ir`). -/
 theorem lostUpdateTwoSym_rejected : verifyIRSym (LostUpdate.symModel 2) (fuel := 100) = false := by
   decide +kernel
 
+/-- The violation itself is a theorem about the same model, by the replay of a trace found
+without reduction. -/
+theorem lostUpdateTwoSym_unsafe : ¬ Safe (LostUpdate.symModel 2).closed :=
+  refuteB_sound (fuel := 100) (by decide +kernel)
+
 /-! ### The two-atom counterexample (plan, "Symmetry")
 
 Two initial states, the maps that send one atom to 1 and the other to 0, and the invariant

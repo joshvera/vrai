@@ -106,18 +106,20 @@ a domain of permuted atoms (refused by `evalS` unless its witness is unique).
 | `tokenRing55`, `tokenRing66` | token ring 5x5, 6x6 | 3,125, 46,656 | `native_decide` | 27 s for `Proofs/Native` (5 s without `tokenRingStab66`) |
 | `tokenRingStab55`, `tokenRingStab66` (`◇□unique_token`; 6x6 is spock's `six` with its property `stab`) | token ring 5x5, 6x6 | 3,125, 46,656 | `native_decide` | |
 | `paxosThree` | Paxos three_acceptors | 3,921 | `native_decide` | |
-| `paxosThreeBallots` (`Proofs/Big`, not in default build) | Paxos three_ballots | 185,369 | `native_decide` | 1m7s |
+| `paxosThreeBallots` (`Proofs/Big`, not in default build) | Paxos three_ballots | 185,369 | `native_decide` | 1m20s |
 | `tokenRing33IR`, `paxosOneIR`, `lostUpdateOneIR`; `lostUpdateTwo_ir` (`verifyIR` false) | through the IR | 27, 25, 3 | kernel | 60 s for `Proofs/IR` |
 | `memOnMap_rejected`, `lenOfSet_rejected`, `chooseEmpty_rejected` | models whose Typed TLA run errs: `verifyIR` false | | kernel | |
 | `tokenRing44IR`, `tokenRing55IR`, `paxosThreeIR` | through the IR | 256, 3,125, 3,921 | `native_decide` | ~5 s for `Proofs/IRNative` |
-| `paxosOneSym` (spock's `one_acceptor` with its `symmetry = [Acceptor, Value]`), `lostUpdateOneSym`; `lostUpdateTwoSym_rejected` | on representatives | 25 of 25, 3 of 3 | kernel | 110 s for `Proofs/Sym` |
+| `paxosOneSym` (spock's `one_acceptor` with its `symmetry = [Acceptor, Value]`), `lostUpdateOneSym`; `lostUpdateTwoSym_rejected`, `lostUpdateTwoSym_unsafe` | on representatives | 25 of 25, 3 of 3 | kernel | 110 s for `Proofs/Sym` |
 | `lostBound3` (lost update, three processes, `x ≤ 3`) | on representatives, 6 renamings | 22 of 84 | kernel | |
 | `symCx_rejected` (with `symCx_unsafe`, `symCx_exhaustive`), `hintOutside_rejected`, `constNotFixed_rejected`, `namedAtom_rejected`; `junkHint_identity`, `junkHint_harmless` | negative tests under symmetry | | kernel | |
 | `paxosThreeSym` (`three_acceptors` with `symmetry = [Acceptor, Value]`) | on representatives, 12 renamings | 443 of 3,921 | `native_decide` | 3.6 s; 10 s for `Proofs/SymNative` |
 | `paxosLopsided_rejected` (quorums `{a1,a2}`, `{a1,a3}`) | a constant the group moves | | `native_decide` | |
+| `paxosThreeBallotsSym` (`Proofs/Big`, not in default build) | on representatives, 12 renamings | 17,153 of 185,369 | `native_decide` | 2m40s, and as long again for the count |
 
 `spock check` reports 443 distinct states and 2,682 generated for `three_acceptors` with
-`symmetry = [Acceptor, Value]` added to the model; `scripts/counts.lean` checks both numbers.
+`symmetry = [Acceptor, Value]` added to the model, and 17,153 distinct for `three_ballots`;
+`scripts/counts.lean` checks the first two numbers and `Proofs/Big` the third.
 The kernel does not finish Paxos with two acceptors through the IR, with or without symmetry
 (over 9 GB); those runs are compiled.
 
