@@ -54,14 +54,40 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.Proofs.ElabRefine.paxosOneAcceptorVoting,
   -- M6a: machine closure by the sub-action rule, and what it excludes
   ``Pipeline.fair_from, ``Pipeline.fair_extends, ``Pipeline.machineClosed_of_subAction,
-  ``Pipeline.fairBehavior_through, ``Pipeline.ClosedRefines.nonvacuous, ``Pipeline.subB_sound,
+  ``Pipeline.fairBehavior_through, ``Pipeline.ClosedRefines.nonvacuous,
   ``Pipeline.phantomB_sound, ``Pipeline.refines_of_no_fairBehavior,
   ``Pipeline.Proofs.ElabRefine.phantomToggles, ``Pipeline.Proofs.ElabRefine.phantomStuck_vacuous,
   ``Pipeline.Proofs.ElabRefine.phantomStuck_rejected, ``Pipeline.Proofs.ElabRefine.gateFair,
   -- M6a: sequences, a used file's methods, an effect's handler
   ``Pipeline.Proofs.ElabRefine.incrementSeqAbstract, ``Pipeline.Proofs.ElabRefine.incrementSeqRacy,
   ``Pipeline.Proofs.ElabRefine.lockHsLock, ``Pipeline.Proofs.ElabRefine.lockHsPeterson,
-  ``Pipeline.Proofs.ElabRefine.effectsTokenRingLive]
+  ``Pipeline.Proofs.ElabRefine.effectsTokenRingLive,
+  -- M8: liveness and refinement on a view of the state space, and through the IR
+  ``Pipeline.View.stab_sound, ``Pipeline.View.leads_sound, ``Pipeline.View.refine_sound,
+  ``Pipeline.View.closedRefines, ``Pipeline.Model.view_sound, ``Pipeline.Model.view_fair,
+  ``Pipeline.IR.view_sound, ``Pipeline.IR.view_fair, ``Pipeline.IR.lowerModel_fair,
+  ``Pipeline.IR.lowerModel_fn, ``Pipeline.IR.lowerWithin_some, ``Pipeline.IR.onIR_sound,
+  ``Pipeline.IR.verifyStabIR_sound, ``Pipeline.IR.verifyLeadsIR_sound,
+  ``Pipeline.IR.verifyRefineIR_sound, ``Pipeline.Surface.elabRefinesIR,
+  ``Pipeline.Surface.elabStabIR, ``Pipeline.Surface.elabRefinesAgree,
+  ``Pipeline.Surface.ElabRefinesAgree.refines,
+  ``Pipeline.Proofs.tokenRingStab33IR, ``Pipeline.Proofs.tokenRingLeads33IR,
+  ``Pipeline.Proofs.tokenRingMutantStab_ir, ``Pipeline.Proofs.tokenRingFalseStab_ir,
+  ``Pipeline.Proofs.tokenRingFalseLeads_ir, ``Pipeline.Proofs.flipRefinesIR,
+  ``Pipeline.Proofs.flipRefinesStrongIR, ``Pipeline.Proofs.flipWeak_rejected_ir,
+  ``Pipeline.Proofs.flipDropped_rejected_ir, ``Pipeline.Proofs.flipWrongMap_rejected_ir,
+  ``Pipeline.Proofs.ElabRefine.incrementLockedAbstractIR,
+  ``Pipeline.Proofs.ElabRefine.incrementLockedRacyIR, ``Pipeline.Proofs.ElabRefine.petersonLockIR,
+  ``Pipeline.Proofs.ElabRefine.lockHsLockIR, ``Pipeline.Proofs.ElabRefine.lockHsPetersonIR,
+  ``Pipeline.Proofs.ElabRefine.incrementSeqAbstractIR,
+  ``Pipeline.Proofs.ElabRefine.incrementSeqRacyIR,
+  ``Pipeline.Proofs.ElabRefine.effectsTokenRingLiveIR, ``Pipeline.Proofs.ElabRefine.gateFairIR,
+  ``Pipeline.Proofs.ElabRefine.paxosOneAcceptorVotingIR,
+  ``Pipeline.Proofs.ElabRefine.incrementLockedWrongMap_rejectedIR,
+  ``Pipeline.Proofs.ElabRefine.gateStarved_rejectedIR,
+  ``Pipeline.Proofs.ElabRefine.gateHeld_rejectedIR,
+  ``Pipeline.Proofs.ElabRefine.effectsTokenRingUnfair_rejectedIR,
+  ``Pipeline.Proofs.ElabRefine.phantom_ir]
 
 def native : List Lean.Name := [``Pipeline.Proofs.tokenRing55, ``Pipeline.Proofs.tokenRing66,
   ``Pipeline.Proofs.paxosThree, ``Pipeline.Proofs.paxosThreeBallots,
@@ -94,7 +120,27 @@ def native : List Lean.Name := [``Pipeline.Proofs.tokenRing55, ``Pipeline.Proofs
   ``Pipeline.Proofs.ElabRefine.parReachReachable,
   ``Pipeline.Proofs.ElabRefine.writeThroughCacheWeak_rejected,
   ``Pipeline.Proofs.ElabRefine.writeThroughCacheDropped_rejected,
-  ``Pipeline.Proofs.ElabRefine.ewd840Phantom_rejected]
+  ``Pipeline.Proofs.ElabRefine.ewd840Phantom_rejected,
+  -- M8: through the IR, each with the Typed TLA route's answer in the same run
+  ``Pipeline.Proofs.tokenRingStab55_ir, ``Pipeline.Proofs.Elab.tokenRingSixStabIR,
+  ``Pipeline.Proofs.ElabRefine.ewd840SyncIR, ``Pipeline.Proofs.ElabRefine.parReachReachableIR,
+  ``Pipeline.Proofs.ElabRefine.pcrProductStagesIR, ``Pipeline.Proofs.ElabRefine.pcrStagesCleanIR,
+  ``Pipeline.Proofs.ElabRefine.paxosThreeAcceptorsVotingIR,
+  ``Pipeline.Proofs.ElabRefine.votingThreeBallotsConsensusIR,
+  ``Pipeline.Proofs.ElabRefine.voteProofConsensusIR,
+  ``Pipeline.Proofs.ElabRefine.voucherIssueLifeCycleIR,
+  ``Pipeline.Proofs.ElabRefine.barriersSixBarrierIR,
+  ``Pipeline.Proofs.ElabRefine.votingThreeAcceptorsConsensusIR,
+  ``Pipeline.Proofs.ElabRefine.germanControlCmpIR, ``Pipeline.Proofs.ElabRefine.germanDataControlIR,
+  ``Pipeline.Proofs.ElabRefine.tlcmc_tooLarge,
+  ``Pipeline.Proofs.ElabRefine.schedulingAllocator_tooLarge,
+  ``Pipeline.Proofs.ElabRefine.allocatorImplementation_tooLarge,
+  ``Pipeline.Proofs.ElabRefine.writeThroughCache_tooLarge, ``Pipeline.Proofs.ElabRefine.voteProof_frame,
+  ``Pipeline.Proofs.ElabRefine.ewd840Unfair_rejectedIR,
+  ``Pipeline.Proofs.ElabRefine.pcrProductDropped_rejectedIR,
+  ``Pipeline.Proofs.ElabRefine.paxosIdentity_rejectedIR,
+  ``Pipeline.Proofs.ElabRefine.paxosSpecStronger_rejectedIR,
+  ``Pipeline.Proofs.ElabRefine.ewd840Phantom_rejectedIR]
 
 /-- Theorems that follow from a compiled verdict: they carry that verdict's axiom. -/
 def derived : List (Lean.Name × Lean.Name) := [
@@ -102,7 +148,8 @@ def derived : List (Lean.Name × Lean.Name) := [
   (``Pipeline.Proofs.tokenRing55IR, ``Pipeline.Proofs.tokenRing55_ir),
   (``Pipeline.Proofs.paxosThreeIR, ``Pipeline.Proofs.paxosThree_ir),
   (``Pipeline.Proofs.paxosThreeSym, ``Pipeline.Proofs.paxosThreeSym_ir),
-  (``Pipeline.Proofs.paxosThreeBallotsSym, ``Pipeline.Proofs.paxosThreeBallotsSym_ir)]
+  (``Pipeline.Proofs.paxosThreeBallotsSym, ``Pipeline.Proofs.paxosThreeBallotsSym_ir),
+  (``Pipeline.Proofs.tokenRingStab55IR, ``Pipeline.Proofs.tokenRingStab55_ir)]
 
 #eval show CoreM Unit from do
   let nativeAx (n : Lean.Name) (a : Lean.Name) : Bool :=

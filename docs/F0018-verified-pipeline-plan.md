@@ -192,7 +192,61 @@ Implemented (`formal/Pipeline/Pipeline/IR`, 3,039 lines; `Proofs/IR.lean`, `Proo
 
 Deviations from the text above: atoms encoded with type 0 until M4 gave them blocks; assumptions and invariants are lowered as one conjunction each; the `keys` guard also covers map update, and the sequence guard is `concat s (seq [])`.
 
-Not implemented, still proposed: the pointwise diff against Spock's own IR (M3 exit); the exact count, `Stab` and leads-to through the IR; bit vectors; retiring `formal/Cert`'s safety parts.
+Not implemented, still proposed: the pointwise diff against Spock's own IR (M3 exit); the exact count through the IR (`Stab`, leads-to and refinement through the IR are M8, done); bit vectors; retiring `formal/Cert`'s safety parts.
+
+### M8 status: liveness and refinement through the IR
+
+Implemented (`formal/Pipeline/Pipeline/View.lean`, 186 lines; `IR/Live.lean`, 148;
+`IR/Refine.lean`, 60; `Live.lean` and `Refine.lean` rewritten over views; `Proofs/IRLive.lean`,
+`Proofs/IRLiveNative.lean`, `Proofs/ElabRefineIR.lean`, `Proofs/ElabRefineIRNative.lean`; no
+`sorry`, standard axioms plus one `native_decide` axiom per compiled verdict):
+
+- **Statements.** `verifyStabIR_sound : verifyStabIR M P frame fuel cap = true → Safe M ∧ Stab M
+  P`, `verifyLeadsIR_sound : … → Safe M ∧ LeadsTo M P Q`, `verifyRefineIR_sound : verifyRefineIR
+  M A f frame fuel cap = true → ClosedRefines M A f`: the conclusions of the Typed TLA route.
+- **One check, two value types.** A `View X` holds an order on `X` and the initial states,
+  successors and per-fairness-action successors as lists. `View.Sound` relates it to a
+  transition system through `enc` and a predicate `C`: `cmp` decides equality, `enc` is
+  injective on `C`, and each list is sound and complete where it is defined (`sim_a`'s three
+  clauses). `View.stab_sound`, `View.leads_sound` and `View.closedRefines` are proved once
+  from `stab_rep`, `leadsTo_rep`, `fair_exit` and `refines_rep`. `checkStab`, `checkLeads` and
+  `checkRefine` are the instance at `Val` with `enc := id`; the IR's is `R s x := Canon s ∧
+  enc s = x`. `enc_inj` gives the state-changing agreement that enabledness and the
+  sub-action condition need. `subB_sound` and the `Val`-only copies of the checks are gone.
+- **Lowering.** `lowerModel M N fns` also lowers `M.fairness` to `model.fair` entries and each
+  expression of `fns` (the predicates, the mapping) to a function (`lowerModel_fair`,
+  `lowerModel_fn`). `A` is lowered on its own; the mapping's value is looked up among `A`'s
+  IR states.
+- **Corpus.** Of the 19 corpus models of `ci/certs.txt` (23 refinements), 14 (17 refinements)
+  are proved through the IR from the syntax tree: `increment_locked` (2), `peterson`,
+  `lock_hs` (2), `increment_seq` (2), the effect token ring (kernel, with `gate` `fair` and
+  `paxos` `one_acceptor`); `ewd840`, `par_reach`, `pcr_product`, `pcr_stages`, `paxos`
+  `three_acceptors`, `voting` `three_ballots`, `vote_proof`, `voucher_transaction`, `barriers`
+  (`native_decide`, with the other 3 of `ci/certs_sym.txt`). Each compiled theorem is
+  `ElabRefinesAgree`: `verifyRefineIR` equals `verifyRefineN` and `ClosedRefines` holds. Token
+  ring `Stab` through the IR: 3×3 (kernel), 5×5 and `token_ring.spock` `six` (compiled).
+- **Refused by the lowering.** `tlcmc` `graph_7`, `scheduling_allocator` `refinement`,
+  `allocator_implementation` `three_clients`, `write_through_cache` `two_procs` and `live` (6
+  refinements). In each, one term (`init`, `next`, a fairness action, or the mapping) has more
+  than 3·10^7 nodes as a tree: `elab` unrolls a recursive function or a fold 64 levels deep
+  with shared subterms, Typed TLA evaluates only the branch taken, and `lowerE` writes every
+  branch. `lowerWithin` counts nodes under a bound (`lowerCap`, 2^20) and refuses;
+  `…_tooLarge` state that, with `verifyRefineN` true. None is refused for bit vectors.
+  `vote_proof` needs frames of 1,024 locals (`voteProof_frame`).
+- **Negative tests through the IR.** A wrong mapping (`flipWrongMap_rejected_ir`,
+  `incrementLockedWrongMap_rejectedIR`, `paxosIdentity_rejectedIR`); fairness dropped
+  (`flipDropped_rejected_ir`, `gateHeld_rejectedIR`, `effectsTokenRingUnfair_rejectedIR`,
+  `ewd840Unfair_rejectedIR`, `pcrProductDropped_rejectedIR`) or weakened
+  (`flipWeak_rejected_ir`, `gateStarved_rejectedIR`); a spec liveness the model violates; a
+  fairness action outside `next` (`phantom_ir`, `ewd840Phantom_rejectedIR`); a token ring
+  mutant that never stabilizes.
+- **Cost.** The IR route is 1.5 to 3 times the Typed TLA route compiled (`barriers` 35 s
+  against 13 s; `SpockIR`'s evaluator is not precompiled). The four new proof files build in
+  73 s, 114 s, 199 s and 145 s on 4 shared CPUs; the kernel file peaks near 6 GB.
+
+Not implemented, still proposed: a lowering that shares subterms (let-binding or memoising
+`lowerE`), which the 5 refused models need, among them the corpus' one refinement under strong
+fairness; liveness and refinement on orbit representatives; completeness.
 
 ## Real `.spock` files (M5)
 
@@ -336,9 +390,8 @@ standard axioms plus one `native_decide` axiom per compiled verdict):
 
 Deviations from the text above:
 
-- **Not through the IR.** The check runs on Typed TLA values (`checkTree`'s instance of `Rep`),
-  not on `verifyIR`'s encoding. `refines_rep` is generic in the representation, so the IR and
-  symmetric instances are instantiations, not new theory; they are not written.
+- **Not through the IR** in M6a: the check ran on Typed TLA values only. M8 adds the IR
+  instance ("M8 status"); the symmetric instance is not written.
 - **Sequences are a layout, not Typed TLA's.** Typed TLA has `seqEmpty`, `head`, `tail`,
   `seqAppend`, `seqLen` and `seqIdx` but no expression for a sequence of one element, so no
   non-empty sequence can be written. `elab` lays `Seq<T>` out as the pair of its length and a
@@ -431,9 +484,10 @@ Measured change cost: `mapOf` took 96 added lines and 0 edits in 4 minutes. It l
 | M4 | `evalM` mode, `evalX_equi`, `symOK`, atom blocks, `Model.consts`, `Perm B` as words, sorted-list extensionality, `verifySym` instance; IR exhaustive mode and `verifyIRSym` (after M3) | done by the IR route alone (status under "Symmetry") | a symmetric Paxos model on representatives; the review's two-atom counterexample is rejected; a non-block hint is rejected | `evalX_equi` over 7 days: restrict `symOK` to the corpus's symmetric models' constructs |
 | M5 | resolved-AST exporter, decoder, `elab`, census, pointwise diff on the corpus | 7–12; done, on the parser's tree ("M5 status") | token ring and Paxos `elab` pass the diff; the 9 surviving invariant mutants are killed | over 12 days for these two models |
 | M6a | refinement with weak and strong fairness on `Rep`; retire `formal/Cert` | 8–12; done: 19 of 19 corpus models with machine closure; nothing deleted ("M6a status") | the 18 corpus refinement certificates re-proved | — |
+| M8 | `Stab`, leads-to and refinement through the IR: the checks generic in the value type, `verifyStabIR`, `verifyLeadsIR`, `verifyRefineIR` | done: 14 of 19 corpus models (17 of 23 refinements); 5 refused by the lowering's size bound ("M8 status") | `verifyRefineIR = verifyRefineN` on each model that goes through; a wrong mapping and a dropped fairness are rejected through the IR | — |
 | M6 | census-ordered extensions; per-action fairness; fair-lasso violations; `choose` under symmetry | by census | — | under 50% of models elaborate after the top 5 extensions |
 
-Dependencies: M2 and M4's Typed TLA part need only M1. M4's IR part (exhaustive `evalF`, `verifyIRSym`) needs M3. M6a needs M3 (it reuses the IR route).
+Dependencies: M2 and M4's Typed TLA part need only M1. M4's IR part (exhaustive `evalF`, `verifyIRSym`) needs M3. M6a needs M3 (it reuses the IR route). M8 needs M2, M3 and M6a.
 
 Totals:
 - To proved safety, `◇□` and leads-to verdicts with symmetry on hand terms, with the IR adequacy proof and symmetry through the IR: M1–M4, 18–32 days.
