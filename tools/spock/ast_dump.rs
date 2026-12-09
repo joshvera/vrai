@@ -69,6 +69,8 @@ fn stmt(s: &Stmt) -> J {
         Stmt::RequireLet { pattern: p, value, .. } => {
             json!({"RequireLet": {"pattern": pattern(p), "value": expr(value)}})
         }
+        // `net.send(..);` (ambient effect fields, docs/ambient-effects.md).
+        Stmt::Expr { expr: e, .. } => json!({"Expr": expr(e)}),
     }
 }
 
@@ -199,7 +201,12 @@ fn expr_kind(kind: &ExprKind) -> J {
 }
 
 fn field_decl(f: &FieldDecl) -> J {
-    json!({"name": id(&f.name), "ty": ty(&f.ty)})
+    let mut j = json!({"name": id(&f.name), "ty": ty(&f.ty)});
+    // `effect net: Net`; written only when set, so other files' trees are unchanged.
+    if f.effect.is_some() {
+        j["effect"] = json!(true);
+    }
+    j
 }
 
 fn fn_item(f: &FnItem) -> J {
