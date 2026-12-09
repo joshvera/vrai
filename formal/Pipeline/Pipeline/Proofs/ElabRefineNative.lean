@@ -14,6 +14,16 @@ import Pipeline.Surface.Gen.Barrier
 import Pipeline.Surface.Gen.GermanControl
 import Pipeline.Surface.Gen.GermanCmpWithMutex
 import Pipeline.Surface.Gen.GermanData
+import Pipeline.Surface.Gen.WriteThroughCache
+import Pipeline.Surface.Gen.InternalMemory
+import Pipeline.Surface.Gen.SchedulingAllocator
+import Pipeline.Surface.Gen.SimpleAllocator
+import Pipeline.Surface.Gen.AllocatorImplementation
+import Pipeline.Surface.Gen.Tlcmc
+import Pipeline.Surface.Gen.McReachability
+import Pipeline.Surface.Gen.VoteProof
+import Pipeline.Surface.Gen.ParReach
+import Pipeline.Surface.Gen.Reachable
 
 /-!
 # Compiled refinements of `.spock` files
@@ -89,6 +99,60 @@ theorem germanControlCmp : ElabRefines Gen.germanControl germanDeps "two_nodes" 
 theorem germanDataControl : ElabRefines Gen.germanData germanDeps "two_nodes" 0 :=
   elabRefinesN (by native_decide)
 
+/-! ## Sequences, recursive functions and patterns -/
+
+def memoryDeps : List (String × File) := [("internal_memory", Gen.internalMemory)]
+
+def allocatorDeps : List (String × File) :=
+  [("scheduling_allocator", Gen.schedulingAllocator), ("simple_allocator", Gen.simpleAllocator)]
+
+/-- **`write_through_cache.spock`, `two_procs`, refines `internal_memory::main`** via
+`State::as_internal` (5,196 states). The queue to memory is a sequence, and `vmem` folds it
+with a recursive function. -/
+theorem writeThroughCacheInternal :
+    ElabRefines Gen.writeThroughCache memoryDeps "two_procs" 0 :=
+  elabRefinesN (by native_decide)
+
+/-- **`write_through_cache.spock`, `live`, refines `internal_memory::live`** (5,196 states):
+the corpus' refinement under strong fairness. Two weakly fair and two strongly fair actions
+per processor pair and `weakly_fair(State::serve_mem_q)` give the spec's
+`weakly_fair(do_or_rsp(p))` for each processor. -/
+theorem writeThroughCacheLive : ElabRefines Gen.writeThroughCache memoryDeps "live" 0 :=
+  elabRefinesN (by native_decide)
+
+/-- **`write_through_cache.spock`, `live`, refines `internal_memory::live_each`**: the spec's
+`do(p)` and `rsp(p)` each weakly fair. -/
+theorem writeThroughCacheLiveEach : ElabRefines Gen.writeThroughCache memoryDeps "live" 1 :=
+  elabRefinesN (by native_decide)
+
+/-- **`scheduling_allocator.spock`, `refinement`, refines `simple_allocator::main`** via
+`State::as_simple` (1,690 states; 7 weakly fair actions give the spec's 6). -/
+theorem schedulingAllocatorSimple :
+    ElabRefines Gen.schedulingAllocator allocatorDeps "refinement" 0 :=
+  elabRefinesN (by native_decide)
+
+/-- **`allocator_implementation.spock`, `three_clients`, refines `scheduling_allocator::main`**
+via `State::as_scheduling` (17,701 states; 43 weakly fair actions give the spec's 7). -/
+theorem allocatorImplementationScheduling :
+    ElabRefines Gen.allocatorImplementation allocatorDeps "three_clients" 0 :=
+  elabRefinesN (by native_decide)
+
+/-- **`tlcmc.spock`, `graph_7`, refines `mc_reachability::main`** via `State::as_mcr` (2,590
+states), under `weakly_fair(next)` on both sides. -/
+theorem tlcmcReachability :
+    ElabRefines Gen.tlcmc [("mc_reachability", Gen.mcReachability)] "graph_7" 0 :=
+  elabRefinesN (by native_decide)
+
+/-- **`vote_proof.spock`, `three_acceptors`, refines `consensus::main`** (6,962 states);
+`safe_at` is recursive. -/
+theorem voteProofConsensus :
+    ElabRefines Gen.voteProof [("consensus", Gen.consensus)] "three_acceptors" 0 :=
+  elabRefinesN (by native_decide)
+
+/-- **`par_reach.spock`, `mc`, refines `reachable::main`** (393 states). -/
+theorem parReachReachable : ElabRefines Gen.parReach [("reachable", Gen.reachable)] "mc" 0 :=
+  elabRefinesN (by native_decide)
+
 /-! ## Negative tests
 
 Each runs the check on what `elabRefine` gives, with one part changed, and must be rejected. -/
@@ -130,8 +194,33 @@ theorem paxosSpecStronger_rejected : checkElabRefine Gen.paxos [("voting", Gen.v
     (fun M A f => !verifyRefineN M { A with fairness := [⟨false, A.next⟩] } f) = true := by
   native_decide
 
+/-- **Strong fairness is used on a corpus model**: `write_through_cache` `live` with its two
+strongly fair actions made weakly fair does not pass. -/
+theorem writeThroughCacheWeak_rejected : checkElabRefine Gen.writeThroughCache memoryDeps "live" 0
+    (fun M A f => (M.fairness.map (·.strong) == [false, false, true, true, false]) &&
+      !verifyRefineN { M with fairness := M.fairness.map fun a => { a with strong := false } } A f) =
+    true := by native_decide
+
+/-- A dropped fairness: `write_through_cache` `live` without `weakly_fair(State::serve_mem_q)`. -/
+theorem writeThroughCacheDropped_rejected :
+    checkElabRefine Gen.writeThroughCache memoryDeps "live" 0
+      (fun M A f => !verifyRefineN { M with fairness := M.fairness.dropLast } A f) = true := by
+  native_decide
+
+/-- A fairness action outside `next`: `ewd840` with `next` replaced by one that only stutters
+keeps `weakly_fair(State::system)`, which is enabled and never taken. The sub-action condition
+rejects it, also against the spec without its fairness. -/
+theorem ewd840Phantom_rejected : checkElabRefine Gen.ewd840
+    [("sync_termination_detection", Gen.syncTerminationDetection)] "ring_of_3" 0
+    (fun M A f =>
+      let M' := { M with next := .ret (.var "self"), deadlock := false }
+      !verifyRefineN M' { A with fairness := [] } f &&
+      verifyRefineN { M' with fairness := [] } { A with fairness := [] } f) = true := by
+  native_decide
+
 end Pipeline.Proofs.ElabRefine
 
+#print axioms Pipeline.Proofs.ElabRefine.writeThroughCacheLive
 #print axioms Pipeline.Proofs.ElabRefine.ewd840Sync
 #print axioms Pipeline.Proofs.ElabRefine.pcrProductStages
 #print axioms Pipeline.Proofs.ElabRefine.barriersSixBarrier

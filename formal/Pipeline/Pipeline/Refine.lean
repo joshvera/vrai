@@ -1,4 +1,4 @@
-import Pipeline.Fair
+import Pipeline.Closure
 
 /-!
 # Refinement under weak and strong fairness
@@ -27,11 +27,6 @@ open TypedTLA
 
 /-! ## The statement -/
 
-/-- `Init`, then `Next` steps or stutters, with every fairness condition. -/
-def FairBehavior {S : Type} (I : S → Prop) (N : S → S → Prop) (fair : List (FairOn S))
-    (σ : Behavior S) : Prop :=
-  I (σ 0) ∧ NextOrStutter N σ ∧ ∀ a ∈ fair, a.Holds σ
-
 /-- A model's fairness condition, on its states. -/
 def Fair.on (f : Fair) : FairOn Val := ⟨f.strong, Model.Act f.act⟩
 
@@ -47,13 +42,63 @@ def Refines (M A : Model) (f : Expr) : Prop :=
   ∀ σ, M.FairBehavior σ →
     ∃ τ : Behavior Val, (∀ k, eval (Model.env (σ k)) f = .ok (τ k)) ∧ A.FairBehavior τ
 
-/-- A model without fairness conditions has a fair behaviour when it has an initial state (as
-`Safe` says): `Refines` is then about every behaviour, and is not vacuous. With fairness
-conditions, whether a fair behaviour exists (machine closure) is not checked here. -/
-theorem fairBehavior_exists {M : Model} (hf : M.fairness = []) (hs : Safe M) :
+/-- **Machine closure**: every finite prefix of a behaviour of `M` (`Init`, then `Next` steps
+or stutters) extends to a fair behaviour of `M`. So the fairness conditions constrain no
+finite behaviour, and `Refines` is not vacuous. -/
+def MachineClosed (M : Model) : Prop :=
+  ∀ σ0 : Behavior Val, M.Init (σ0 0) → NextOrStutter M.Next σ0 → ∀ n,
+    ∃ σ, (∀ k, k ≤ n → σ k = σ0 k) ∧ M.FairBehavior σ
+
+/-- The sub-action condition of a model, at its reachable states (`Pipeline.SubAction`). -/
+def Model.SubAction (M : Model) : Prop :=
+  Pipeline.SubAction M.Next M.Fairness (Reachable M.Init M.Next)
+
+/-- **The sub-action rule**, for weak and strong fairness, on any state space. -/
+theorem machineClosed_of_subAction {M : Model} (h : M.SubAction) : MachineClosed M :=
+  fun σ0 h0 hN n => fair_extends h σ0 h0 hN n
+
+/-- A machine-closed model with an initial state (as `Safe` says) has a fair behaviour. -/
+theorem fairBehavior_exists {M : Model} (hm : MachineClosed M) (hs : Safe M) :
     ∃ σ, M.FairBehavior σ := by
   obtain ⟨s, hs⟩ := hs.1.2.2
-  exact ⟨fun _ => s, hs, fun _ => Or.inr rfl, by simp [Model.Fairness, hf]⟩
+  obtain ⟨σ, -, hσ⟩ := hm (fun _ => s) hs (fun _ => Or.inr rfl) 0
+  exact ⟨σ, hσ⟩
+
+/-- Every reachable state of a machine-closed model is a state of a fair behaviour. -/
+theorem fairBehavior_through {M : Model} (hm : MachineClosed M) {s : Val}
+    (hs : Reachable M.Init M.Next s) : ∃ σ k, M.FairBehavior σ ∧ σ k = s := by
+  suffices ∃ σ0 : Behavior Val, ∃ n, M.Init (σ0 0) ∧ NextOrStutter M.Next σ0 ∧ σ0 n = s by
+    obtain ⟨σ0, n, h0, hN, rfl⟩ := this
+    obtain ⟨σ, hpre, hσ⟩ := hm σ0 h0 hN n
+    exact ⟨σ, n, hσ, hpre n (Nat.le_refl n)⟩
+  induction hs with
+  | init h => exact ⟨fun _ => _, 0, h, fun _ => Or.inr rfl, rfl⟩
+  | @step s s' _ hstep ih =>
+    obtain ⟨σ0, n, h0, hN, rfl⟩ := ih
+    refine ⟨fun k => if k ≤ n then σ0 k else s', n + 1, by simpa using h0, fun k => ?_,
+      by simp only [show ¬ n + 1 ≤ n by omega, ↓reduceIte]⟩
+    show M.Next (if k ≤ n then σ0 k else s') (if k + 1 ≤ n then σ0 (k + 1) else s') ∨
+      (if k + 1 ≤ n then σ0 (k + 1) else s') = (if k ≤ n then σ0 k else s')
+    by_cases hk : k < n
+    · simp only [show k ≤ n by omega, show k + 1 ≤ n by omega, ↓reduceIte]; exact hN k
+    · by_cases hk' : k = n
+      · subst hk'
+        simp only [Nat.le_refl, show ¬ k + 1 ≤ k by omega, ↓reduceIte]; exact hstep
+      · simp only [show ¬ k ≤ n by omega, show ¬ k + 1 ≤ n by omega, ↓reduceIte]
+        exact Or.inr trivial
+
+/-- **What a passing refinement check proves**: the model is safe, its fairness is machine
+closed, and it refines the spec under the mapping. -/
+def ClosedRefines (M A : Model) (f : Expr) : Prop :=
+  Safe M ∧ MachineClosed M ∧ Refines M A f
+
+/-- **A proved refinement is not vacuous**: the model has a fair behaviour, and its image is a
+fair behaviour of the spec. -/
+theorem ClosedRefines.nonvacuous {M A : Model} {f : Expr} (h : ClosedRefines M A f) :
+    ∃ σ, M.FairBehavior σ ∧
+      ∃ τ : Behavior Val, (∀ k, eval (Model.env (σ k)) f = .ok (τ k)) ∧ A.FairBehavior τ := by
+  obtain ⟨σ, hσ⟩ := fairBehavior_exists h.2.1 h.1
+  exact ⟨σ, hσ, h.2.2 σ hσ⟩
 
 /-! ## The generic theorem -/
 
@@ -69,11 +114,6 @@ def ObRec {S Sa : Type} (b : FairOn Sa) (F : S → Sa) (s : S) : Prop :=
 /-- The steps a violation of `b` takes: those whose image is not a step of `b`. -/
 def ObEdge {S Sa : Type} (b : FairOn Sa) (F : S → Sa) (s s' : S) : Prop :=
   ¬ NonStutterStep b.act (F s) (F s')
-
-theorem not_inf_often {P : Nat → Prop} (h : ¬ ∀ k, ∃ m, m ≥ k ∧ P m) :
-    ∃ k, ∀ m, m ≥ k → ¬ P m :=
-  Classical.byContradiction fun h' => h fun k =>
-    Classical.byContradiction fun h'' => h' ⟨k, fun m hm hp => h'' ⟨m, hm, hp⟩⟩
 
 /-- **Refinement on the `Rep` pattern.** -/
 theorem refines_rep {S Sa X : Type} {I : S → Prop} {N : S → S → Prop} {fair : List (FairOn S)}
@@ -241,6 +281,24 @@ def obAt (M : Model) (h : Hints) (cs : List (List Val)) (s u : Val) (ms : List V
          (let r' := h.rk j s'
           noUpB r' r && (List.range r.length).all (leaveB M.fairness.length cs r r' s')))
 
+/-- The sub-action condition at `s`, decided: each fairness action of the model that is enabled
+(successors `cs`) has a state-changing step among the successors `nx` of `next`. -/
+def subB (nx : List Val) (cs : List (List Val)) (s : Val) : Bool :=
+  cs.all fun l => !enabledIn l s || l.any fun v => !eqB v s && memB v nx
+
+theorem subB_sound {M : Model} {s : Val}
+    (h : subB (succs M.next s) (M.fairness.map fun a => succs a.act s) s = true) :
+    ∀ a ∈ M.Fairness, Enabled a.act s → ∃ s', NonStutterStep a.act s s' ∧ M.Next s s' := by
+  intro a ha he
+  obtain ⟨b, hb, rfl⟩ := List.mem_map.1 ha
+  simp only [subB, List.all_eq_true, List.mem_map, forall_exists_index, and_imp,
+    forall_apply_eq_imp_iff₂, Bool.or_eq_true, Bool.not_eq_true', List.any_eq_true,
+    Bool.and_eq_true] at h
+  rcases h b hb with h | ⟨v, hv, hne, hn⟩
+  · rw [enabledIn_iff.2 he] at h; cases h
+  · exact ⟨v, ⟨mem_succs.1 (memB_iff.2 hv), fun e => by rw [eqB_iff.2 e] at hne; cases hne⟩,
+      mem_succs.1 hn⟩
+
 /-- What `checkRefine` checks at one state. -/
 def refineAt (M A : Model) (f : Expr) (h : Hints) (s : Val) : Bool :=
   let u := h.map s
@@ -252,12 +310,14 @@ def refineAt (M A : Model) (f : Expr) (h : Hints) (s : Val) : Bool :=
   (let an := succs A.next u
    nx.all fun s' => let u' := h.map s'; eqB u' u || memB u' an) &&
   decide (h.en s = bs.map (fun l => enabledIn l u)) &&
-  (List.range A.fairness.length).all fun j =>
+  ((List.range A.fairness.length).all fun j =>
     match A.fairness[j]?, bs[j]? with
     | some b, some bl => obAt M h cs s u ms j b bl
-    | _, _ => false
+    | _, _ => false) &&
+  subB nx cs s
 
-/-- `checkTree` on `t`; initial states map to initial states of `A`; `refineAt` at every state. -/
+/-- `checkTree` on `t`; initial states map to initial states of `A`; `refineAt` at every state,
+which includes the sub-action condition of `M`'s fairness. -/
 def checkRefine (M A : Model) (f : Expr) (t : VTree) (h : Hints) : Bool :=
   checkTree M t &&
   (let ai := (evA (fun _ => none) A.init).1
@@ -278,12 +338,13 @@ structure AtFacts (M A : Model) (f : Expr) (h : Hints) (s : Val) : Prop where
   ob : ∀ j b, A.fairness[j]? = some b →
     obAt M h (M.fairness.map (fun a => succs a.act s)) s (h.map s)
       ((succs M.next s).filter (fun s' => !eqB s' s)) j b (succs b.act (h.map s)) = true
+  sub : subB (succs M.next s) (M.fairness.map fun a => succs a.act s) s = true
 
 theorem refineAt_facts {s : Val} (hc : refineAt M A f h s = true) : AtFacts M A f h s := by
   simp only [refineAt, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq, isOkEq_iff,
     Bool.or_eq_true, List.mem_range, List.map_map] at hc
-  obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := hc
-  refine ⟨h1, fun s' hs' => ?_, by rw [h3]; rfl, fun j b hb => ?_⟩
+  obtain ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩ := hc
+  refine ⟨h1, fun s' hs' => ?_, by rw [h3]; rfl, fun j b hb => ?_, h5⟩
   · rcases h2 s' (memB_iff.1 (mem_succs.2 hs')) with h | h
     · exact Or.inl (eqB_iff.1 h)
     · exact Or.inr (mem_succs.1 h)
@@ -297,7 +358,7 @@ theorem en_getD {s : Val} (hs : AtFacts M A f h s) {j : Nat} {b : Fair}
     (h.en s).getD j false = enabledIn (succs b.act (h.map s)) (h.map s) := by
   rw [hs.en, List.getD_eq_getElem?_getD, List.getElem?_map, hb]; rfl
 
-theorem checkRefine_sound (hc : checkRefine M A f t h = true) : Safe M ∧ Refines M A f := by
+theorem checkRefine_sound (hc : checkRefine M A f t h = true) : ClosedRefines M A f := by
   simp only [checkRefine, Bool.and_eq_true, List.all_eq_true] at hc
   obtain ⟨⟨hT, hI⟩, hA⟩ := hc
   obtain ⟨hInit, hClosed⟩ := checkTree_closed hT
@@ -305,7 +366,8 @@ theorem checkRefine_sound (hc : checkRefine M A f t h = true) : Safe M ∧ Refin
     refineAt_facts (VTree.all_sound hA s hs)
   have hmap : ∀ s, s ∈ t.toList → mapAt f s = h.map s := fun s hs => by
     unfold mapAt; rw [(hat s hs).map]
-  refine ⟨checkTree_sound M t hT, fun σ hσ => ?_⟩
+  refine ⟨checkTree_sound M t hT, machineClosed_of_subAction fun s hs =>
+    subB_sound (hat s (checkTree_reach hT s hs)).sub, fun σ hσ => ?_⟩
   have hfb : A.FairBehavior (fun k => mapAt f (σ k)) := by
     refine refines_rep (X := Val) (R := (· = ·)) (T := (· ∈ t.toList)) ?_ ?_ ?_ σ hσ
     · intro s hs
@@ -428,5 +490,59 @@ theorem checkRefine_sound (hc : checkRefine M A f t h = true) : Safe M ∧ Refin
     hfb⟩
 
 end Sound
+
+/-! ## What the sub-action condition excludes
+
+A fairness action that is always enabled and that no step of the model takes leaves the model
+without a fair behaviour. `Refines` then holds of every spec and every mapping, and
+`checkRefine` rejects the model all the same. -/
+
+/-- A model without a fair behaviour refines every spec under every mapping. -/
+theorem refines_of_no_fairBehavior {M : Model} (h : ¬ ∃ σ, M.FairBehavior σ) (A : Model)
+    (f : Expr) : Refines M A f :=
+  fun σ hσ => absurd ⟨σ, hσ⟩ h
+
+/-- Fairness condition `i` of `M` is enabled at every state of `t` and no step of `next` there
+is a step of it, on a tree that `checkTree` accepts. -/
+def phantomB (M : Model) (t : VTree) (i : Nat) : Bool :=
+  checkTree M t &&
+  match M.fairness[i]? with
+  | some a => t.all fun s =>
+    let l := succs a.act s
+    enabledIn l s && (succs M.next s).all fun s' => eqB s' s || !memB s' l
+  | none => false
+
+theorem phantomB_sound {M : Model} {t : VTree} {i : Nat} (h : phantomB M t i = true) :
+    ¬ ∃ σ, M.FairBehavior σ := by
+  simp only [phantomB, Bool.and_eq_true] at h
+  obtain ⟨hT, h⟩ := h
+  split at h
+  · next a ha =>
+    rintro ⟨σ, h0, hN, hF⟩
+    have hat : ∀ k, Enabled (Model.Act a.act) (σ k) ∧
+        ¬ NonStutterStep (Model.Act a.act) (σ k) (σ (k + 1)) := by
+      intro k
+      have := VTree.all_sound h _ (checkTree_reach hT _ (reachable_of_behavior h0 hN k))
+      simp only [Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at this
+      refine ⟨enabledIn_iff.1 this.1, fun hs => ?_⟩
+      rcases hN k with hn | he
+      · rcases this.2 _ (memB_iff.1 (mem_succs.2 hn)) with he | hm
+        · exact hs.2 (eqB_iff.1 he)
+        · rw [mem_succs.2 hs.1] at hm; cases hm
+      · exact hs.2 he
+    have hf := hF a.on (List.mem_map_of_mem (List.mem_of_getElem? ha))
+    unfold FairOn.Holds at hf
+    have hstep : ¬ ∀ k, ∃ m, m ≥ k ∧ NonStutterStep a.on.act (σ m) (σ (m + 1)) := fun hs => by
+      obtain ⟨m, -, hm⟩ := hs 0
+      exact (hat m).2 hm
+    split at hf
+    · rcases hf with ⟨k, hk⟩ | hs
+      · exact hk k (Nat.le_refl k) (hat k).1
+      · exact hstep hs
+    · rcases hf with hd | hs
+      · obtain ⟨m, -, hm⟩ := hd 0
+        exact hm (hat m).1
+      · exact hstep hs
+  · cases h
 
 end Pipeline

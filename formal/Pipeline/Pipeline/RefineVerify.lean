@@ -73,10 +73,10 @@ def verifyRefineN (M A : Model) (f : Expr) : Bool :=
   | .error _ => false
 
 theorem verifyRefineK_sound {M A : Model} {f : Expr} {fuel : Nat}
-    (h : verifyRefineK M A f fuel = true) : Safe M ∧ Refines M A f := checkRefine_sound h
+    (h : verifyRefineK M A f fuel = true) : ClosedRefines M A f := checkRefine_sound h
 
 theorem verifyRefineN_sound {M A : Model} {f : Expr} (h : verifyRefineN M A f = true) :
-    Safe M ∧ Refines M A f := by
+    ClosedRefines M A f := by
   unfold verifyRefineN at h
   split at h
   · exact checkRefine_sound h

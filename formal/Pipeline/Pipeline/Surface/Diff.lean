@@ -60,7 +60,7 @@ partial def back (p : SpockIR.Program) : IVal → Except String Val
     | some { kind := .variant cs, .. } => return injectV i cs.length (payloadV (← fs.mapM (back p)))
     | _ => throw s!"constructor of a type {t} that is not a variant"
   | .set es => do return .set (TypedTLA.canonSet (← es.mapM (back p)))
-  | .seq es => .seq <$> es.mapM (back p)
+  | .seq es => Seq.val <$> es.mapM (back p)
   | .map es => do
     return .map (TypedTLA.sortEntries (← es.mapM fun (k, v) => do return (← back p k, ← back p v)))
 

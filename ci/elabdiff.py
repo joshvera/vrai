@@ -35,13 +35,25 @@ GEN = [("specs/token_ring.spock", "tokenRing", "TokenRing"),
     for f in ["increment_locked", "increment_abstract", "increment_racy", "peterson", "lock",
               "ewd840", "sync_termination_detection", "pcr_product", "pcr_stages", "pcr_clean",
               "voting", "consensus", "voucher_transaction", "voucher_life_cycle", "barriers",
-              "barrier", "german_control", "german_cmp_with_mutex", "german_data"]]
+              "barrier", "german_control", "german_cmp_with_mutex", "german_data",
+              # sequences, recursion, patterns
+              "increment_seq", "write_through_cache", "internal_memory", "scheduling_allocator",
+              "simple_allocator", "allocator_implementation", "tlcmc", "mc_reachability",
+              "vote_proof", "par_reach", "reachable"]] + [
+    # Not corpus: fairness on both sides (ci/fair), and fairness outside `next` (ci/vacuous).
+    ("../ci/fair/gate.spock", "gate", "Gate"), ("../ci/fair/gate_spec.spock", "gateSpec", "GateSpec"),
+    ("../ci/vacuous/phantom.spock", "phantom", "Phantom"),
+    ("../ci/vacuous/tick_spec.spock", "tickSpec", "TickSpec")]
 
 # spec -> the models a mutant is diffed on, cheapest first; a model's reachable states are
 # only explored when its exploration is cheap (token ring's 46,656 initial states are not).
 MUTATED = {"specs/token_ring.spock": [("six", 0)],
            "specs/paxos.spock": [("one_acceptor", 500), ("three_acceptors", 300)],
-           "specs/lost_update.spock": [("two_procs", 500)]}
+           "specs/lost_update.spock": [("two_procs", 500)],
+           # Sequences (`elab` lays them out itself), a recursive function and patterns.
+           "specs/write_through_cache.spock": [("two_procs", 300)],
+           "specs/scheduling_allocator.spock": [("refinement", 300)],
+           "specs/increment_seq.spock": [("seq_threads", 500)]}
 
 def stem(spec):
     return spec.replace("/", "_")[: -len(".spock")]
@@ -214,7 +226,9 @@ def diff(a):
 OPS = [(r">=", ">"), (r"<=", "<"), (r"(?<![=!<>-])>(?![=>])", ">="), (r"(?<![=!<>-])<(?![=<])", "<="),
        (r"==(?!>)", "!="), (r"!=", "=="), (r"&&", "||"), (r"\|\|", "&&"), (r"==>", "&&"),
        (r"\ball\b", "exists"), (r"\bexists\b", "all"), (r"\+ 1\b", "+ 2"), (r"- 1\b", "- 2"),
-       (r"-1\b", "0"), (r"!(?=[a-z(])", ""), (r"\bin\b(?= self|\s+q\b)", "!= ")]
+       (r"-1\b", "0"), (r"!(?=[a-z(])", ""), (r"\bin\b(?= self|\s+q\b)", "!= "),
+       # sequences: the rest of a queue for the queue, a range from 1 for one from 0
+       (r"\.tail\(\)", ""), (r"\b0\.\.", "1..")]
 
 def bodies(src):
     """(kind, name, start, end) of every `fn` and `action` body."""

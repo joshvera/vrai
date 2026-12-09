@@ -63,10 +63,16 @@ theorem checkElabStab_sound {file : File} {name prop : String} {check : Model �
     · cases h
   · cases h
 
-/-- **Refinement `k` of a spock model holds**, and the model is safe: `Refines` of what
-`elabRefine` gives, with the files the model's file uses in `deps`. -/
+/-- `P` holds of what `elabRefine` gives for refinement `k` of a spock model: the model, the
+spec and the mapping, with the files the model's file uses in `deps`. -/
+def OfElabRefine (file : File) (deps : List (String × File)) (name : String) (k : Nat)
+    (P : Model → Model → TExpr → Prop) : Prop :=
+  ∃ r, elabRefine file deps name k = .ok r ∧ P r.model r.spec r.map
+
+/-- **Refinement `k` of a spock model holds**, the model is safe and its fairness is machine
+closed: `ClosedRefines` of what `elabRefine` gives. -/
 def ElabRefines (file : File) (deps : List (String × File)) (name : String) (k : Nat := 0) : Prop :=
-  ∃ r, elabRefine file deps name k = .ok r ∧ Safe r.model ∧ Refines r.model r.spec r.map
+  OfElabRefine file deps name k ClosedRefines
 
 /-- Run a refinement checker on the elaborated model, spec and mapping. -/
 def checkElabRefine (file : File) (deps : List (String × File)) (name : String) (k : Nat)
@@ -76,9 +82,9 @@ def checkElabRefine (file : File) (deps : List (String × File)) (name : String)
   | .error _ => false
 
 theorem checkElabRefine_sound {file : File} {deps : List (String × File)} {name : String}
-    {k : Nat} {check : Model → Model → TExpr → Bool}
-    (hs : ∀ M A f, check M A f = true → Safe M ∧ Refines M A f)
-    (h : checkElabRefine file deps name k check = true) : ElabRefines file deps name k := by
+    {k : Nat} {check : Model → Model → TExpr → Bool} {P : Model → Model → TExpr → Prop}
+    (hs : ∀ M A f, check M A f = true → P M A f)
+    (h : checkElabRefine file deps name k check = true) : OfElabRefine file deps name k P := by
   unfold checkElabRefine at h
   split at h
   · next r hr => exact ⟨r, hr, hs _ _ _ h⟩

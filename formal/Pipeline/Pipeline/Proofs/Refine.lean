@@ -46,12 +46,11 @@ open TypedTLA
 
 /-- **Strong fairness is used**: with `WF(toggle)` and `SF(fire)`, every fair behaviour of the
 flip model, read through `done`, is a behaviour of the spec in which `finish` is weakly fair. -/
-theorem flip_refines : Safe (Flip.model) ∧ Refines (Flip.model) (Flip.spec) Flip.done :=
+theorem flip_refines : ClosedRefines (Flip.model) (Flip.spec) Flip.done :=
   verifyRefineK_sound (fuel := 100) (by decide +kernel)
 
 /-- The same against `SF(finish)`. -/
-theorem flip_refines_strong :
-    Safe (Flip.model) ∧ Refines (Flip.model) (Flip.spec true) Flip.done :=
+theorem flip_refines_strong : ClosedRefines (Flip.model) (Flip.spec true) Flip.done :=
   verifyRefineK_sound (fuel := 100) (by decide +kernel)
 
 /-- Negative test, a weakened fairness: `fire` only weakly fair. The behaviour that toggles

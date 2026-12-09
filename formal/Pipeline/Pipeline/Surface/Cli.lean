@@ -31,12 +31,15 @@ def refineLine (file : File) (deps : List (String × File)) (model : String) (k 
   match elabRefine file deps model k with
   | .error e => (s!"rejected: {e}", false)
   | .ok r =>
-    let states := match Pipeline.search r.model with
-      | .ok S => s!"{S.length} states"
-      | .error e => e
+    let (states, closed) := match Pipeline.search r.model with
+      | .ok S => (s!"{S.length} states", S.all fun s => Pipeline.subB
+          (Pipeline.succs r.model.next s) (r.model.fairness.map fun a => Pipeline.succs a.act s) s)
+      | .error e => (e, true)
     let ok := Pipeline.verifyRefineN r.model r.spec r.map
     (s!"{if ok then "refines" else "not shown"}: {states}, fairness {r.model.fairness.length} " ++
-      s!"(model) {r.spec.fairness.length} (spec)", ok)
+      s!"(model) {r.spec.fairness.length} (spec)" ++
+      (if closed then "" else "; a fairness action is enabled where no step of next is a step of it"),
+     ok)
 
 def Tally.report (t : Tally) : Json :=
   Json.mkObj [("states", t.states), ("sampled", t.sampled), ("truncated", t.truncated),
