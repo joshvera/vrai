@@ -354,8 +354,8 @@ production front end, keeping the Rust engine, JIT and search. Lowering runs onc
 load, so search speed is unaffected by where it runs. The open costs are bundling a compiled Lean
 artifact with spock, and M3's extra guards (`m3:Lower.lean:106-111`) running inside the search.
 D1b records engine time on both IRs beside the counts, which measures the second. Rust search
-performance is a hard requirement (Josh, Dec 9), so `lower.rs` stays the production path unless
-D1b shows no cost.
+performance is a hard requirement (Josh, Dec 9): `lower.rs` stays the production path, and
+the option is parked as issue #40.
 
 After phase A, a user may rely on: `lower.rs` agreeing with the documented meaning on safety
 behaviour at the tested states of their model, against an IR mirror tested against the engine.
