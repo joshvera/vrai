@@ -1,4 +1,4 @@
-import Composed.EffectSource
+import Composed.EffectSourceRuns
 import Composed.Examples.NetEffect
 
 /-!
@@ -235,5 +235,30 @@ theorem forge_breaks (d : Nat) (ob : List Nat → Nat) (δ : Var → Nat) :
     fun hr => ?_⟩
   have hl := congrArg List.length (send_replay bag_refines hr)
   simp at hl
+
+/-! ## A run found by the kernel -/
+
+/-- What `Source.runs` lists for `restore 5` on the bag holding `7`: one run, returning the
+datum `1` and the old network. -/
+theorem restore_listed :
+    (runs bag (fun _ => 0) (restore 5) (initEnv (fun _ => 0) 0 [7]) ()).map
+      (fun r => (r.2.1, r.2.2.1)) = [(1, [7])] := by decide +kernel
+
+/-- **`seval_of_runs` on `restore`**: the listed run is a run, with no stepping by hand
+(compare `restore_run`). -/
+theorem restore_run_listed :
+    ∃ tr, SEval bag (fun _ => 0) (restore 5) (initEnv (fun _ => 0) 0 [7]) () tr
+      (.ok (1, [7]) ()) := by
+  have h := restore_listed
+  cases hr : runs bag (fun _ => 0) (restore 5) (initEnv (fun _ => 0) 0 [7]) () with
+  | nil => rw [hr] at h; cases h
+  | cons r l =>
+    rw [hr] at h
+    have hm : r ∈ runs bag (fun _ => 0) (restore 5) (initEnv (fun _ => 0) 0 [7]) () := by
+      rw [hr]; exact List.mem_cons_self ..
+    have hs := seval_of_runs hm
+    simp only [List.map_cons, List.cons.injEq, Prod.mk.injEq] at h
+    rw [h.1.1, h.1.2] at hs
+    exact ⟨_, hs⟩
 
 end Composed.Examples.NetSource

@@ -20,6 +20,8 @@ with, at each loop, the search of the loop's configuration graph (`Act.evalGraph
 | `Act.wp_iff_evalFin` | total correctness: `evalFin` returns a list and every outcome in it satisfies the postcondition |
 | `Act.Exact.decHalts`, `decDiverges`, `decWlp`, `decWpD`, `decWpA`, `decToTransition` | `Decidable` from any exact list |
 | `Act.Exact.congr` | an exact list of `x` is one of any `Act.Equiv` program: the one transport of all the readings |
+| `Act.FinitaryOn P x`, `Act.FinitaryAt x s` | the witness relative to the start states in `P` (to one start `s`): lists and proofs only for what a run from there meets |
+| `Act.evalFOn`, `Act.evalFOn_exact`, `Act.evalFinOn_eq_none`, `Act.wp_iff_evalFinOn`, ... | the one search and its exactness from a start in `P`; `evalF` and its theorems are the case `P = True` (`Finitary.on`) |
 
 What the statements mean.
 
@@ -40,6 +42,10 @@ type needs `DecidableEq` and nothing else. Two ways to a `Bound`:
 * `Bound.closed`: a list that holds the start and is closed under one round, for types of any
   size. The proof is owed for every start state. `DecideScale.lean` does this for
   `Velvet.tosses`, whose state and loop variable are in `Nat`.
+
+`Finitary` owes a `Bound` from every start state. A loop that is finite from the start asked
+about and not from every start (`while s ≠ 0 do s := s + 1` from `0`) has no `Finitary`; it has a
+`FinitaryOn`, and the exactness theorems are proved for that (`Examples/DecideFrom.lean`).
 
 The limits. A loop variable in `Nat` or `Int` has no `Enum`, so each such loop needs a list
 and a closure proof by hand; the search does not find the bound. A loop that reaches infinitely
@@ -104,9 +110,10 @@ theorem step {f : σ → Dom (Out σ ε α)} (h : (Act.step f).Listed) (s : σ) 
       fun hr => Dom.enum_of_mem (eval_step_listed h 0 s) (run_step.1 hr)⟩,
     ⟨fun _ => Halts.step, fun _ => eval_step_listed h 0 s⟩⟩
 
-theorem bind {x : Act σ ε α} {f : α → Act σ ε β} {s : σ} {l : List (Option (Out σ ε α))}
+/-- The continuation's lists need be exact only where the first part can end. -/
+theorem bindOn {x : Act σ ε α} {f : α → Act σ ε β} {s : σ} {l : List (Option (Out σ ε α))}
     {kk : α → σ → List (Option (Out σ ε β))} (hx : Exact x s l)
-    (hf : ∀ a s', Exact (f a) s' (kk a s')) :
+    (hf : ∀ a s', x.Run s (.ok a s') → Exact (f a) s' (kk a s')) :
     Exact (Act.bind x f) s (l.flatMap (evalK kk)) := by
   constructor
   · intro o
@@ -114,21 +121,27 @@ theorem bind {x : Act σ ε α} {f : α → Act σ ε β} {s : σ} {l : List (Op
     constructor
     · intro h
       rcases h with ⟨a, s', h1, h2⟩ | ⟨e, s', h1, h2⟩
-      · exact Or.inl ⟨a, s', hx.run.1 h1, (hf a s').run.1 h2⟩
+      · exact Or.inl ⟨a, s', hx.run.1 h1, (hf a s' (hx.run.1 h1)).run.1 h2⟩
       · exact Or.inr ⟨e, s', hx.run.1 h1, h2⟩
     · intro h
       rcases h with ⟨a, s', h1, h2⟩ | ⟨e, s', h1, h2⟩
-      · exact Or.inl ⟨a, s', hx.run.2 h1, (hf a s').run.2 h2⟩
+      · exact Or.inl ⟨a, s', hx.run.2 h1, (hf a s' h1).run.2 h2⟩
       · exact Or.inr ⟨e, s', hx.run.2 h1, h2⟩
   · rw [none_mem_flatMap_evalK, halts_bind]
     constructor
     · intro h
       exact ⟨hx.halts.1 fun hn => h (Or.inl hn), fun a s' hr =>
-        (hf a s').halts.1 fun hn => h (Or.inr ⟨a, s', hx.run.2 hr, hn⟩)⟩
+        (hf a s' hr).halts.1 fun hn => h (Or.inr ⟨a, s', hx.run.2 hr, hn⟩)⟩
     · intro h hn
       rcases hn with hn | ⟨a, s', h1, h2⟩
       · exact hx.halts.2 h.1 hn
-      · exact (hf a s').halts.2 (h.2 a s' (hx.run.1 h1)) h2
+      · exact (hf a s' (hx.run.1 h1)).halts.2 (h.2 a s' (hx.run.1 h1)) h2
+
+theorem bind {x : Act σ ε α} {f : α → Act σ ε β} {s : σ} {l : List (Option (Out σ ε α))}
+    {kk : α → σ → List (Option (Out σ ε β))} (hx : Exact x s l)
+    (hf : ∀ a s', Exact (f a) s' (kk a s')) :
+    Exact (Act.bind x f) s (l.flatMap (evalK kk)) :=
+  hx.bindOn fun a s' _ => hf a s'
 
 variable {x y : Act σ ε α} {s : σ} {l : List (Option (Out σ ε α))}
 
@@ -264,6 +277,13 @@ def pick {xs : List α} : Finitary (Act.pick (.list xs) : Act σ ε α) := .step
 def loopEnum [Enum σ] [Enum α] [DecidableEq α] {k : α → Act σ ε (α ⊕ β)} {a : α}
     (hk : ∀ a, Finitary (k a)) : Finitary (Act.loop k a) := .loop hk .enum
 
+/-- A `cond` of finitary programs. -/
+def cond {x y : Act σ ε α} (b : Bool) (hx : Finitary x) (hy : Finitary y) :
+    Finitary (cond b x y) :=
+  match b with
+  | true => hx
+  | false => hy
+
 /-- A finitary program is listed. -/
 theorem listed : ∀ {α : Type} {x : Act σ ε α}, Finitary x → x.Listed := by
   intro α x w
@@ -274,15 +294,93 @@ theorem listed : ∀ {α : Type} {x : Act σ ε α}, Finitary x → x.Listed := 
 
 end Finitary
 
-/-- The search of a finitary program, with no fuel: `eval` with, at each loop, the search of
-its configuration graph (`evalGraph`). `none` marks a divergence and the `some`s are the
-outcomes (`evalF_exact`). -/
-def evalF [DecidableEq σ] : {α : Type} → {x : Act σ ε α} → Finitary x → σ →
-    List (Option (Out σ ε α))
-  | _, _, .step (f := f) _, s => (f s).enum
-  | _, _, .bind hx hf, s => (evalF hx s).flatMap (evalK fun a s' => evalF (hf a) s')
-  | _, _, .loop (d := _) (a := a) hk b, s =>
-      evalGraph (fun a s => evalF (hk a) s) (b.cs s).length a s
+/-! ## The witness relative to a set of start states
+
+`Finitary` asks each loop for a `Bound` from every start state. `while s ≠ 0 do s := s + 1` over
+`Nat` halts at once from `0` and has no such bound (from `1` it reaches every `n + 1`), so it has
+no `Finitary` witness (`Examples/DecideFrom.lean`, `no_finitary_up`). `FinitaryOn P x` asks only
+for what a run from a state in `P` meets: the continuation of a `bind` is finitary on the states
+the first part can end in, and a loop lists the configurations it reaches from a start in `P`, its
+body finitary at those. The lists are data for every state, so the search needs no proof at run
+time; the proofs are owed on `P` only. `FinitaryAt x s` is `P = (· = s)`: one start state. The
+search (`evalFOn`) is defined once, on this witness; `evalF` is its instance at `P = True`. -/
+
+/-- A witness that `x` is finitary from the start states in `P`. -/
+inductive FinitaryOn {σ ε : Type} : {α : Type} → (σ → Prop) → Act σ ε α → Type 1 where
+  | step {α : Type} {P : σ → Prop} {f : σ → Dom (Out σ ε α)} (h : (Act.step f).Listed) :
+      FinitaryOn P (Act.step f)
+  /-- `Q a` holds the states in which `x` can return `a` from a start in `P`. -/
+  | bind {α β : Type} {P : σ → Prop} {Q : α → σ → Prop} {x : Act σ ε α} {f : α → Act σ ε β}
+      (hx : FinitaryOn P x) (hf : ∀ a, FinitaryOn (Q a) (f a))
+      (hQ : ∀ s a s', P s → x.Run s (.ok a s') → Q a s') : FinitaryOn P (Act.bind x f)
+  /-- `cs s` lists the configurations reached from `(a, s)`, for `s` in `P`, and `Q` holds them.
+  Only the length of `cs s` is used by the search. -/
+  | loop {α β : Type} [d : DecidableEq α] {P : σ → Prop} {Q : α → σ → Prop}
+      {k : α → Act σ ε (α ⊕ β)} {a : α} (hk : ∀ a, FinitaryOn (Q a) (k a))
+      (cs : σ → List (α × σ))
+      (reach : ∀ s, P s → ∀ c, Reach k (a, s) c → c ∈ cs s ∧ Q c.1 c.2) :
+      FinitaryOn P (Act.loop k a)
+
+/-- A witness that `x` is finitary from the one start state `s`. -/
+abbrev FinitaryAt (x : Act σ ε α) (s : σ) : Type 1 := FinitaryOn (· = s) x
+
+namespace FinitaryOn
+
+/-- A witness on `P` is one on any smaller set. -/
+def mono : {α : Type} → {x : Act σ ε α} → {P P' : σ → Prop} → (∀ s, P' s → P s) →
+    FinitaryOn P x → FinitaryOn P' x
+  | _, _, _, _, _, .step h => .step h
+  | _, _, _, _, hP, .bind hx hf hQ => .bind (hx.mono hP) hf fun s a s' hs => hQ s a s' (hP s hs)
+  | _, _, _, _, hP, .loop (d := d) hk cs reach =>
+      .loop (d := d) hk cs fun s hs => reach s (hP s hs)
+
+/-- The witness at one start state in `P`. -/
+def toAt {x : Act σ ε α} {P : σ → Prop} (w : FinitaryOn P x) {s : σ} (hs : P s) : FinitaryAt x s :=
+  w.mono fun _ h => h ▸ hs
+
+/-- A loop, from lists that hold the start and are closed under one round, with an invariant `Q`
+of the configurations; all of it is owed on `P` only (`Bound.closed`, relative). -/
+def loopClosed [DecidableEq α] {P : σ → Prop} {Q : α → σ → Prop} {k : α → Act σ ε (α ⊕ β)}
+    {a : α} (hk : ∀ a, FinitaryOn (Q a) (k a)) (cs : σ → List (α × σ))
+    (h0 : ∀ s, P s → (a, s) ∈ cs s ∧ Q a s)
+    (hcl : ∀ s, P s → ∀ c c', c ∈ cs s → Q c.1 c.2 → Next k c c' → c' ∈ cs s ∧ Q c'.1 c'.2) :
+    FinitaryOn P (Act.loop k a) :=
+  .loop hk cs fun s hs c hr => by
+    induction hr with
+    | refl => exact h0 s hs
+    | tail _ hn ih => exact hcl s hs _ _ ih.1 ih.2 hn
+
+end FinitaryOn
+
+/-- **Global implies relative**: a `Finitary` witness is a witness from every set of start
+states, with the same lists. -/
+def Finitary.on : {α : Type} → {x : Act σ ε α} → Finitary x → (P : σ → Prop) → FinitaryOn P x
+  | _, _, .step h, _ => .step h
+  | _, _, .bind hx hf, P =>
+      .bind (Q := fun _ _ => True) (hx.on P) (fun a => (hf a).on _) fun _ _ _ _ _ => trivial
+  | _, _, .loop (d := d) hk b, _ =>
+      .loop (d := d) (Q := fun _ _ => True) (fun a => (hk a).on _) b.cs fun s _ c hr =>
+        ⟨b.reach s c hr, trivial⟩
+
+/-- **The search**, with no fuel: `eval` with, at each loop, the search of its configuration
+graph (`evalGraph`). `none` marks a divergence and the `some`s are the outcomes, from every start
+state in `P` (`evalFOn_exact`). There is one search; `evalF` is this one. -/
+def evalFOn [DecidableEq σ] : {α : Type} → {x : Act σ ε α} → {P : σ → Prop} → FinitaryOn P x →
+    σ → List (Option (Out σ ε α))
+  | _, _, _, .step (f := f) _, s => (f s).enum
+  | _, _, _, .bind hx hf _, s => (evalFOn hx s).flatMap (evalK fun a s' => evalFOn (hf a) s')
+  | _, _, _, .loop (d := _) (a := a) hk cs _, s =>
+      evalGraph (fun a s => evalFOn (hk a) s) (cs s).length a s
+
+/-- The exact evaluator from a start state in `P`: `none` when `x` diverges from `s`, and
+otherwise the list of the outcomes of `x` from `s`. -/
+def evalFinOn [DecidableEq σ] {x : Act σ ε α} {P : σ → Prop} (w : FinitaryOn P x) (s : σ) :
+    Option (List (Out σ ε α)) :=
+  collect (evalFOn w s)
+
+/-- The search of a finitary program: `evalFOn` at the witness from every state. -/
+def evalF [DecidableEq σ] {x : Act σ ε α} (w : Finitary x) (s : σ) : List (Option (Out σ ε α)) :=
+  evalFOn (w.on fun _ => True) s
 
 /-- The exact evaluator: `none` when `x` diverges from `s`, and otherwise the list of the
 outcomes of `x` from `s`. -/
@@ -293,15 +391,63 @@ def evalFin [DecidableEq σ] {x : Act σ ε α} (w : Finitary x) (s : σ) :
 section spec
 variable [DecidableEq σ]
 
-/-- **The search is exact**: it lists exactly the outcomes, of a program that halts or not,
-and gives up iff the program diverges. No fuel is quantified. -/
-theorem evalF_exact : ∀ {α : Type} {x : Act σ ε α} (w : Finitary x) (s : σ),
-    Exact x s (evalF w s) := by
-  intro α x w
+/-- **The search is exact from every start state in `P`**: it lists exactly the outcomes, of a
+program that halts or not, and gives up iff the program diverges. No fuel is quantified, and
+nothing is asked of the program from states outside `P`. -/
+theorem evalFOn_exact : ∀ {α : Type} {x : Act σ ε α} {P : σ → Prop} (w : FinitaryOn P x) (s : σ),
+    P s → Exact x s (evalFOn w s) := by
+  intro α x P w
   induction w with
-  | step h => exact fun s => Exact.step h s
-  | bind hx hf ihx ihf => exact fun s => (ihx s).bind fun a s' => ihf a s'
-  | loop hk b ih => exact fun s => evalGraph_exact (fun a s => ih a s) (b.cs s) (b.reach s)
+  | step h => exact fun s _ => Exact.step h s
+  | bind hx hf hQ ihx ihf =>
+    intro s hs
+    exact Exact.bindOn (ihx s hs) fun a s' hr => ihf a s' (hQ s a s' hs hr)
+  | loop hk cs reach ih =>
+    intro s hs
+    exact evalGraph_exact (fun c hr => ih c.1 c.2 (reach s hs c hr).2) (cs s)
+      fun c hr => (reach s hs c hr).1
+
+section on
+variable {x : Act σ ε α} {P : σ → Prop} (w : FinitaryOn P x) {s : σ} (hs : P s)
+include hs
+
+/-- **The search lists exactly the outcomes** from a start state in `P`. -/
+theorem run_iff_evalFOn {o : Out σ ε α} : x.Run s o ↔ some o ∈ evalFOn w s :=
+  (evalFOn_exact w s hs).run.symm
+
+/-- **From a start state in `P`, the program halts iff the search never gives up.** -/
+theorem halts_iff_evalFOn : x.Halts s ↔ none ∉ evalFOn w s := (evalFOn_exact w s hs).halts.symm
+
+/-- **From a start state in `P`, the program diverges iff the search gives up.** -/
+theorem diverges_iff_evalFOn : x.Diverges s ↔ none ∈ evalFOn w s :=
+  (evalFOn_exact w s hs).diverges.symm
+
+/-- **`evalFinOn` returns `none` exactly on a divergence.** -/
+theorem evalFinOn_eq_none : evalFinOn w s = none ↔ x.Diverges s :=
+  (evalFOn_exact w s hs).collect_eq_none
+
+/-- **A list returned by `evalFinOn` holds exactly the outcomes**, and the program halts. -/
+theorem evalFinOn_eq_some {l : List (Out σ ε α)} (h : evalFinOn w s = some l) :
+    x.Halts s ∧ ∀ o, o ∈ l ↔ x.Run s o :=
+  (evalFOn_exact w s hs).collect_eq_some h
+
+/-- **`evalFinOn` returns a list exactly when the program halts.** -/
+theorem isSome_evalFinOn : (evalFinOn w s).isSome = true ↔ x.Halts s :=
+  (evalFOn_exact w s hs).isSome_collect
+
+/-- **Total correctness by the exact evaluator, from a start state in `P`**: it returns a list,
+and every outcome in the list satisfies the postcondition. -/
+theorem wp_iff_evalFinOn {Q : α → σ → Prop} {E : ε → σ → Prop} :
+    x.wp Q E s ↔ ∃ l, evalFinOn w s = some l ∧ ∀ o, o ∈ l → o.post Q E :=
+  (evalFOn_exact w s hs).wp_iff
+
+end on
+
+/-- **The search is exact**: it lists exactly the outcomes, of a program that halts or not,
+and gives up iff the program diverges. No fuel is quantified. The global case of
+`evalFOn_exact`. -/
+theorem evalF_exact {x : Act σ ε α} (w : Finitary x) (s : σ) : Exact x s (evalF w s) :=
+  evalFOn_exact (w.on fun _ => True) s trivial
 
 variable {x : Act σ ε α} (w : Finitary x) {s : σ}
 

@@ -140,6 +140,9 @@ def okB {α : Type} (m : M α) : Bool :=
   | .ok _ => true
   | .error _ => false
 
+theorem okB_iff {α : Type} {m : M α} : okB m = true ↔ ∃ a, m = .ok a := by
+  cases m <;> simp [okB]
+
 /-- Membership by `DecidableEq Val` (`SpockIR` has a non-lawful `BEq Val`, by `cmp`, which
     `List`'s own decidable membership would pick). -/
 def memB (x : Val) (l : List Val) : Bool := l.any (fun y => decide (y = x))
@@ -299,25 +302,28 @@ def lcert (w : World) (F : File) : LCert Val Val w.I w.K where
 
 end File
 
+/-- What `total` asks of a fairness instance at a state `x`: the evaluator answers for the
+    instance's steps at `x`, and for the `changes` view of `x` and of every such step. -/
+def World.instOK (w : World) (i : Inst) (x : Val) : Bool :=
+  match runAction w.c maxDepth i.action (x :: i.args) with
+  | .error _ => false
+  | .ok ys =>
+    match i.changes with
+    | none => true
+    | some ch => (x :: ys).all fun y => okB (callFn w.c ch [y])
+
+/-- What `total` asks at one node: the node's successors, `f`, the spec's successors at `f`,
+    and each fairness instance at the node (helpers) or its image (spec instances). -/
+def World.totalAt (w : World) (s : Val) : Bool :=
+  okB (w.c.successors s) && okB (callFn w.c w.map [s]) &&
+    okB (runAction w.c maxDepth w.next [w.f s]) &&
+    w.spec.all (fun i => w.instOK i (w.f s)) && w.helpers.all (fun i => w.instOK i s)
+
 /-- Whether every evaluator call the check depends on returned a value, at every node: an
     error reads as "no successors" (or `default`) inside the specs, so `certify` requires
-    this. The calls: initial states (model and spec), each node's successors, `f`, the spec's
-    successors at `f`, each fairness instance's steps at the node (helpers) or its image (spec
-    instances), and the `changes` view of the node or image and of every such step. -/
+    this. The calls: initial states (model and spec), and `totalAt` at each node. -/
 def World.total (w : World) (F : File) : Bool :=
-  let c := w.c
-  let instOK (i : Inst) (x : Val) : Bool :=
-    match runAction c maxDepth i.action (x :: i.args) with
-    | .error _ => false
-    | .ok ys =>
-      match i.changes with
-      | none => true
-      | some ch => (x :: ys).all fun y => okB (callFn c ch [y])
-  okB c.initStates && okB (runAction c maxDepth w.init []) &&
-  F.st.all fun s =>
-    okB (c.successors s) && okB (callFn c w.map [s]) &&
-    okB (runAction c maxDepth w.next [w.f s]) &&
-    w.spec.all (fun i => instOK i (w.f s)) && w.helpers.all (fun i => instOK i s)
+  okB w.c.initStates && okB (runAction w.c maxDepth w.init []) && F.st.all w.totalAt
 
 /-- The non-vacuity check (`LiveOracle.nonvacuous`, Closure.lean) as part `j` of a split
     check runs it: whole in part `0`, not at all in the others. The machine-closure test is
@@ -374,14 +380,30 @@ theorem certify_sound (w : World) (F : File) (h : certify w F = true)
       ∀ i, weak_fairness (w.A i) ea ∧ (w.spec[i].strong = true → strong_fairness (w.A i) ea) := by
   exact w.oracle.refines (F.lcert w) (certify_check h) e he hfair
 
+/-- The model is machine closed: every finite prefix of every behavior of the model
+    (`Init ∧ □[Next]`) extends to a behavior in which each of the model's fairness conditions
+    holds, the hypothesis of `certify_sound`. -/
+def World.MachineClosed (w : World) : Prop :=
+  ∀ e₀ : exec Val, w.concrete.toSpec.safety_stutter e₀ → ∀ N : Nat,
+    ∃ e, (∀ t, t ≤ N → e t = e₀ t) ∧ w.concrete.toSpec.safety_stutter e ∧
+      ∀ k, fairness (w.sf k) (w.H k) e
+
+/-- Some behavior of the model satisfies the fairness hypothesis of `certify_sound`, and has
+    the behavior of the refined spec that `certify_sound` promises. -/
+def World.Nonvacuous (w : World) : Prop :=
+  ∃ e, w.concrete.toSpec.safety_stutter e ∧ (∀ k, fairness (w.sf k) (w.H k) e) ∧
+    ∃ ea, w.abstract.toSpec.safety_stutter ea ∧
+      (∃ g, StutterExpands g (fun n => ea n) (fun k => w.f (e k))) ∧
+      ∀ i, weak_fairness (w.A i) ea ∧
+        (w.spec[i].strong = true → strong_fairness (w.A i) ea)
+
 /-- **Machine closure of the model, on a pass.** Every finite prefix of every behavior of the
     model (`Init ∧ □[Next]`) extends to a behavior in which each of the model's fairness
     conditions holds: the hypothesis of `certify_sound`. So fairness excludes no finite run,
     and `certify_sound` is not vacuous for any of them. -/
-theorem certify_fair_extension (w : World) (F : File) (h : certify w F = true)
-    (e₀ : exec Val) (he₀ : w.concrete.toSpec.safety_stutter e₀) (N : Nat) :
-    ∃ e, (∀ t, t ≤ N → e t = e₀ t) ∧ w.concrete.toSpec.safety_stutter e ∧
-      ∀ k, fairness (w.sf k) (w.H k) e := by
+theorem certify_fair_extension (w : World) (F : File) (h : certify w F = true) :
+    w.MachineClosed := by
+  intro e₀ he₀ N
   have hc := certify_check h
   simp only [certify, Bool.and_eq_true] at h
   have hnv := World.nonvacuousAt_zero h.2
@@ -392,11 +414,7 @@ theorem certify_fair_extension (w : World) (F : File) (h : certify w F = true)
 /-- **A pass is not vacuous.** Some behavior of the model satisfies the fairness hypothesis of
     `certify_sound`, and has the behavior of the refined spec that `certify_sound` promises. -/
 theorem certify_nonvacuous (w : World) (F : File) (h : certify w F = true) :
-    ∃ e, w.concrete.toSpec.safety_stutter e ∧ (∀ k, fairness (w.sf k) (w.H k) e) ∧
-      ∃ ea, w.abstract.toSpec.safety_stutter ea ∧
-        (∃ g, StutterExpands g (fun n => ea n) (fun k => w.f (e k))) ∧
-        ∀ i, weak_fairness (w.A i) ea ∧
-          (w.spec[i].strong = true → strong_fairness (w.A i) ea) := by
+    w.Nonvacuous := by
   have hc := certify_check h
   simp only [certify, Bool.and_eq_true] at h
   exact LiveOracle.refines_nonvacuous hc w.oracle_exact List.mem_finRange
@@ -444,6 +462,46 @@ theorem certify_not_closed (w : World) (F : File) (hc : w.oracle.check (F.lcert 
   rw [(certify_closure_iff_reachable w F hc hr).mpr h] at hmc
   cases hmc
 
+/-- **The reachability test is exact for the certificate.** On a certificate whose
+    `LiveOracle` check passes, the test passes iff every certificate node is reachable from
+    an initial node. So a certificate that fails it has a node that no run of the graph from
+    the initial nodes visits (`certify_unreachable_node`). -/
+theorem certify_reachable_iff (w : World) (F : File) (hc : w.oracle.check (F.lcert w) = true) :
+    w.oracle.reachable (F.lcert w) = true ↔
+      ∀ n, n < (F.lcert w).size → (w.oracle.fgraph (F.lcert w)).Reach
+        (fun n => ∃ k, k < w.initsL.length ∧ n = (F.lcert w).ini k) n :=
+  LiveOracle.reachable_iff (LiveOracle.safeOK_of_check _ _ hc)
+
+/-- **What `spockcert`'s "some certificate node is not reachable" means.** The
+    `LiveOracle` check passes and the reachability test fails: then some certificate node is
+    not reachable from the certificate's initial nodes. -/
+theorem certify_unreachable_node (w : World) (F : File)
+    (hc : w.oracle.check (F.lcert w) = true) (hr : w.oracle.reachable (F.lcert w) = false) :
+    ∃ n, n < (F.lcert w).size ∧ ¬ (w.oracle.fgraph (F.lcert w)).Reach
+      (fun n => ∃ k, k < w.initsL.length ∧ n = (F.lcert w).ini k) n :=
+  Classical.byContradiction fun h => by
+    rw [(certify_reachable_iff w F hc).mpr fun n hn =>
+      Classical.byContradiction fun hn' => h ⟨n, hn, hn'⟩] at hr
+    cases hr
+
+/-- **`spockcert`'s "not machine closed", as an equivalence: a corollary.** This is
+    `LiveOracle.not_closed_iff` on the model's oracle, which is `fair_extension_iff` negated:
+    under `hreach` (every certificate node is reachable from the initial nodes) the
+    reachability test passes (`certify_reachable_iff`) and what is left is the
+    machine-closure test. `certify_not_closed` is the forward direction without `hreach`;
+    when the reachability test fails, `certify_unreachable_node` says what that means, and
+    the CLI reports it. -/
+theorem certify_not_closed_iff (w : World) (F : File) (hc : w.oracle.check (F.lcert w) = true)
+    (hreach : ∀ n, n < (F.lcert w).size → (w.oracle.fgraph (F.lcert w)).Reach
+      (fun n => ∃ k, k < w.initsL.length ∧ n = (F.lcert w).ini k) n) :
+    (w.oracle.reachable (F.lcert w) &&
+        !(w.oracle.fgraph (F.lcert w)).mcB w.sf (List.finRange _)) = true ↔
+      ¬ ∀ e₀, w.concrete.toSpec.safety_stutter e₀ → ∀ N,
+        ∃ e, (∀ t, t ≤ N → e t = e₀ t) ∧ w.concrete.toSpec.safety_stutter e ∧
+          ∀ k, fairness (w.sf k) (w.H k) e :=
+  LiveOracle.not_closed_iff (LiveOracle.safeOK_of_check _ _ hc) w.oracle_exact
+    List.mem_finRange hreach
+
 /-- The model's reachable states, by its own `init` and steps. -/
 inductive World.Reach (w : World) : Val → Prop
   | init {s : Val} : s ∈ w.initsL → w.Reach s
@@ -469,40 +527,54 @@ theorem reach_node (w : World) (F : File) (h : w.oracle.check (F.lcert w) = true
     simp only [LiveOracle.checkEdge, Bool.and_eq_true, decide_eq_true_eq] at this
     exact ⟨_, this.1.1.1, this.1.1.2⟩
 
-/-- **What `total` adds.** On a pass, at every reachable state `s` of the model, the evaluator
-    returned a value, not an error, for: `s`'s successors, `f s`, the spec's successors at
-    `f s`, and the steps of every spec instance at `f s` and every helper at `s`; and the
-    model's and the spec's initial states. So the specs `certify_sound` speaks of are the
-    evaluator's results, never the empty list or `default` that stands for an error. -/
-theorem certify_total (w : World) (F : File) (h : certify w F = true) :
-    okB w.c.initStates = true ∧ okB (runAction w.c maxDepth w.init []) = true ∧
-    ∀ s, w.Reach s →
-      okB (w.c.successors s) = true ∧ okB (callFn w.c w.map [s]) = true ∧
-      okB (runAction w.c maxDepth w.next [w.f s]) = true ∧
-      (∀ i ∈ w.spec.toList, okB (runAction w.c maxDepth i.action (w.f s :: i.args)) = true) ∧
-      (∀ i ∈ w.helpers.toList, okB (runAction w.c maxDepth i.action (s :: i.args)) = true) := by
-  simp only [certify, Bool.and_eq_true] at h
-  obtain ⟨⟨⟨-, ht⟩, hc⟩, -⟩ := h
-  simp only [World.total, Bool.and_eq_true, Array.all_eq_true] at ht
-  obtain ⟨⟨hi, hi'⟩, hst⟩ := ht
-  refine ⟨hi, hi', fun s hs => ?_⟩
-  obtain ⟨n, hn, rfl⟩ := reach_node w F hc hs
-  have := hst n hn
-  rw [show F.st.getD n default = F.st[n] from by simp [Array.getD, hn]]
-  obtain ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩ := this
-  have inst : ∀ (i : Inst) x, (match runAction w.c maxDepth i.action (x :: i.args) with
-      | .error _ => false
-      | .ok ys => match i.changes with
-        | none => true
-        | some ch => (x :: ys).all fun y => okB (callFn w.c ch [y])) = true →
-      okB (runAction w.c maxDepth i.action (x :: i.args)) = true := by
-    intro i x hx
-    revert hx; cases runAction w.c maxDepth i.action (x :: i.args) <;> simp [okB]
+/-- At a state, every evaluator call the specs depend on returned a value: the state's
+    successors, `f`, the spec's successors at the image, and the steps of every spec instance
+    at the image and of every helper at the state. -/
+def World.OkAt (w : World) (s : Val) : Prop :=
+  okB (w.c.successors s) = true ∧ okB (callFn w.c w.map [s]) = true ∧
+  okB (runAction w.c maxDepth w.next [w.f s]) = true ∧
+  (∀ i ∈ w.spec.toList, okB (runAction w.c maxDepth i.action (w.f s :: i.args)) = true) ∧
+  (∀ i ∈ w.helpers.toList, okB (runAction w.c maxDepth i.action (s :: i.args)) = true)
+
+/-- The evaluator returned a value, not an error, for the model's and the spec's initial
+    states and at every reachable state of the model (`OkAt`). So the specs `certify_sound`
+    speaks of are the evaluator's results, never the empty list or `default` that stands for
+    an error. The conclusion of `certify_total`, `certifyQ_total` and `certifyQS_total`. -/
+def World.Total (w : World) : Prop :=
+  okB w.c.initStates = true ∧ okB (runAction w.c maxDepth w.init []) = true ∧
+    ∀ s, w.Reach s → w.OkAt s
+
+theorem World.instOK_ok {w : World} {i : Inst} {x : Val} (h : w.instOK i x = true) :
+    okB (runAction w.c maxDepth i.action (x :: i.args)) = true := by
+  unfold World.instOK at h
+  revert h; cases runAction w.c maxDepth i.action (x :: i.args) <;> simp [okB]
+
+theorem World.okAt_of_totalAt {w : World} {s : Val} (h : w.totalAt s = true) : w.OkAt s := by
+  simp only [World.totalAt, Bool.and_eq_true, Array.all_eq_true] at h
+  obtain ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩ := h
   refine ⟨h1, h2, h3, fun i hi => ?_, fun i hi => ?_⟩
   · obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hi
-    exact inst _ _ (h4 k (by simpa using hk))
+    exact World.instOK_ok (h4 k (by simpa using hk))
   · obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hi
-    exact inst _ _ (h5 k (by simpa using hk))
+    exact World.instOK_ok (h5 k (by simpa using hk))
+
+/-- `Total` from `total` of a file whose states include every reachable state. -/
+theorem World.total_of_nodes {w : World} {F : File} (ht : w.total F = true)
+    (hr : ∀ s, w.Reach s → s ∈ F.st.toList) : w.Total := by
+  simp only [World.total, Bool.and_eq_true, Array.all_eq_true] at ht
+  refine ⟨ht.1.1, ht.1.2, fun s hs => ?_⟩
+  obtain ⟨n, hn, rfl⟩ := List.getElem_of_mem (hr s hs)
+  exact World.okAt_of_totalAt (ht.2 n (by simpa using hn))
+
+/-- **What `total` adds.** On a pass, at every reachable state `s` of the model, the evaluator
+    returned a value, not an error (`World.Total`). -/
+theorem certify_total (w : World) (F : File) (h : certify w F = true) : w.Total := by
+  have hc := certify_check h
+  simp only [certify, Bool.and_eq_true] at h
+  refine World.total_of_nodes h.1.1.2 fun s hs => ?_
+  obtain ⟨n, hn, rfl⟩ := reach_node w F hc hs
+  rw [show F.st.getD n default = F.st[n] from by simp [Array.getD, hn]]
+  exact Array.getElem_mem_toList hn
 
 /-! ### The World of a program
 
@@ -551,24 +623,10 @@ def World.ofProgram (pj : Lean.Json) (k : Nat) : Except String World := do
   if raw.length != prog.model.fair.length then throw "a fairness condition that doesn't decode"
   World.ofIR prog k
 
-/-- What `total` asks at one node. -/
-def World.totalAt (w : World) (s : Val) : Bool :=
-  let c := w.c
-  let instOK (i : Inst) (x : Val) : Bool :=
-    match runAction c maxDepth i.action (x :: i.args) with
-    | .error _ => false
-    | .ok ys =>
-      match i.changes with
-      | none => true
-      | some ch => (x :: ys).all fun y => okB (callFn c ch [y])
-  okB (c.successors s) && okB (callFn c w.map [s]) &&
-    okB (runAction c maxDepth w.next [w.f s]) &&
-    w.spec.all (fun i => instOK i (w.f s)) && w.helpers.all (fun i => instOK i s)
-
 theorem total_eq (w : World) (F : File) : w.total F =
     (okB w.c.initStates && okB (runAction w.c maxDepth w.init []) &&
       (List.range F.st.size).all fun n => w.totalAt (F.st.getD n default)) := by
-  simp only [World.total, World.totalAt]
+  simp only [World.total]
   congr 1
   apply Bool.eq_iff_iff.2
   simp only [Array.all_eq_true, List.all_eq_true, List.mem_range]

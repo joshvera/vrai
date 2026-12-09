@@ -233,26 +233,52 @@ theorem unsafe_rejected
   obtain ⟨hs, hne⟩ := Classical.not_imp.1 hns
   exact ⟨atts, o₁, hs, fun _ _ _ hver => acheck_rejects (fun s hs hex => hne ⟨s, hs, hex⟩) hver⟩
 
+/-- **Safe is never rejected, for any exact searches**: the one statement behind
+`safeF_iff_never_rejected` (searches with fuel) and `safeF_iff_never_rejectedF` (searches with
+no fuel). The searches are exact on the frontiers in an invariant `P` that holds the frontier,
+and the validator answers on every log from it. Then the driver is safe for the frontier
+exactly when the validator answers on the log of every execution and does not reject it. -/
+theorem safeF_iff_never_rejectedBy {P : σ₂ → Prop} {S : Search σ₂ Lab W Ob A}
+    (C : Closer σ₂ G₂) (hS : S.ExactOn P h₂ M N acts₂ view₂)
+    (hI : FrontInv P G₂ h₂ M acts₂ view₂) (hf : ∀ s ∈ front, P s)
+    (hans : ∀ entries : List (ALine Lab W Ob A), ∃ res, acheckBy C S front entries = some res) :
+    SafeF (AttStep rc h₁ M N acts₁ view₁) (Explains G₂ h₂ M N acts₂ view₂) s₁ (· ∈ front) ↔
+      ∀ atts o₁, Steps (AttStep rc h₁ M N acts₁ view₁) (.live s₁) atts o₁ →
+        ∃ res, acheckBy C S front (logOf atts) = some res ∧ res.isRejected = false := by
+  constructor
+  · intro hsafe atts o₁ hs
+    obtain ⟨res, hres⟩ := hans (logOf atts)
+    obtain ⟨s₂, hF, o₂, hst⟩ := hsafe _ _ hs
+    exact ⟨res, hres, Bool.eq_false_iff.2 fun hrej =>
+      AEnd.isRejected_iff.1 hrej o₂ ((acheckBy_exactOn hS hI _ _ res hf hres o₂).2 ⟨s₂, hF, hst⟩)⟩
+  · intro hall atts o₁ hs
+    obtain ⟨res, hres, hacc⟩ := hall atts o₁ hs
+    refine Classical.byContradiction fun hne => ?_
+    have hrej : res.isRejected = true := AEnd.isRejected_iff.2 fun o ho =>
+      let ⟨s, hs, hst⟩ := (acheckBy_exactOn hS hI _ _ res hf hres o).1 ho
+      hne ⟨s, hs, o, hst⟩
+    rw [hacc] at hrej
+    cases hrej
+
 /-- **Safe is never rejected, when the validator answers.** For a closer `C` with which the
 validator answers on every log from the frontier (`hans`; `acheck_answers` gives it for a
 searchable model), the driver is safe for the frontier exactly when the validator, with any
 fuel, answers on the log of every execution and does not reject it. With `safeF_iff`: no log
 is rejected exactly when a relation that every attempt keeps relates the driver's state to the
-frontier. -/
+frontier. The case of `safeF_iff_never_rejectedBy` for the searches with fuel, at every
+fuel. -/
 theorem safeF_iff_never_rejected (C : Closer σ₂ G₂)
     (hans : ∀ (n : Nat) (entries : List (ALine Lab W Ob A)),
       ∃ res, acheck C n h₂ M N acts₂ view₂ front entries = some res) :
     SafeF (AttStep rc h₁ M N acts₁ view₁) (Explains G₂ h₂ M N acts₂ view₂) s₁ (· ∈ front) ↔
       ∀ atts o₁, Steps (AttStep rc h₁ M N acts₁ view₁) (.live s₁) atts o₁ →
         ∀ n, ∃ res, acheck C n h₂ M N acts₂ view₂ front (logOf atts) = some res ∧
-          res.isRejected = false := by
-  refine ⟨fun hsafe atts _ hs n => ?_, fun hall => ?_⟩
-  · obtain ⟨res, hver⟩ := hans n (logOf atts)
-    exact ⟨res, hver, safeF_not_rejected hsafe hs hver⟩
-  · refine Classical.byContradiction fun hns => ?_
-    obtain ⟨atts, o₁, hs, hrej⟩ := unsafe_rejected hns
-    obtain ⟨res, hver, hacc⟩ := hall atts o₁ hs 0
-    exact absurd (hrej C 0 res hver) (by rw [hacc]; exact Bool.false_ne_true)
+          res.isRejected = false :=
+  have by' := fun n => safeF_iff_never_rejectedBy (rc := rc) (h₁ := h₁) (acts₁ := acts₁)
+    (view₁ := view₁) (s₁ := s₁) C (Search.fuel_exact.on fun _ => True) FrontInv.top
+    (fun _ (_ : _ ∈ front) => trivial) (hans n)
+  ⟨fun hsafe atts o₁ hs n => (by' n).1 hsafe atts o₁ hs,
+    fun hall => (by' 0).2 fun atts o₁ hs => hall atts o₁ hs 0⟩
 
 /-- **Safe is never rejected, for a searchable model**, with no hidden steps: the validator
 answers on every log (`acheck_answers_id`), so the hypothesis of `safeF_iff_never_rejected` is

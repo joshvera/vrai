@@ -13,8 +13,9 @@ the check and exact tests:
 - when every certificate node is reachable from an initial node, the test passes exactly
   when the concrete spec is machine closed (`fair_extension_iff`), so a failure is never an
   artefact of the graph. Reachability is itself tested (`LiveOracle.reachable`, forward
-  passes, sound), and on a pass of that test the hypothesis is discharged
-  (`fair_extension_iff_reachable`).
+  passes, exact: `reachable_iff`), and on a pass of that test the hypothesis is discharged
+  (`fair_extension_iff_reachable`). So the two tests together fail exactly on a model that
+  is not machine closed, when every node is reachable (`not_closed_iff`).
 
 Std only, Lean 4.36.
 -/
@@ -241,6 +242,32 @@ theorem fair_extension_iff_reachable (hs : o.safeOK c = true) (hx : o.Exact) {ks
         ∃ e, (∀ t, t ≤ N → e t = e₀ t) ∧ o.concrete.toSpec.safety_stutter e ∧
           ∀ k, fairness (o.sf k) (o.H k) e :=
   fair_extension_iff hs hx hks (reach_of_reachable hr)
+
+/-- **The reachability test is exact**, on a certificate whose safety part passes: it passes
+    iff every certificate node is reachable from an initial node (`LGraph.reachB_iff`). -/
+theorem reachable_iff (hs : o.safeOK c = true) : o.reachable c = true ↔ ∀ n, n < c.size →
+    (o.fgraph c).Reach (fun n => ∃ k, k < o.inits.length ∧ n = c.ini k) n :=
+  ⟨reach_of_reachable, LGraph.reachB_complete (fgraph_closed hs) fun _ _ ⟨k, hk, hn⟩ =>
+    List.mem_map.mpr ⟨k, List.mem_range.mpr hk, hn.symm⟩⟩
+
+/-- **The verdict "not machine closed", as an equivalence: a corollary.** This is
+    `fair_extension_iff`, negated, with `reachable_iff`: under `hreach` (every certificate
+    node is reachable from an initial node) the reachability test passes, so the verdict's
+    condition is "the machine-closure test fails", which `fair_extension_iff` already
+    characterises. It adds no content beyond those two; it is stated so that the verdict's
+    condition, as the CLI computes it, appears in a theorem. Without `hreach` the forward
+    direction still holds (`fair_extension_iff_reachable`), and a failed reachability test
+    means a node is unreachable (`reachable_iff`). -/
+theorem not_closed_iff (hs : o.safeOK c = true) (hx : o.Exact) {ks : List κ}
+    (hks : ∀ k, k ∈ ks)
+    (hreach : ∀ n, n < c.size →
+      (o.fgraph c).Reach (fun n => ∃ k, k < o.inits.length ∧ n = c.ini k) n) :
+    (o.reachable c && !(o.fgraph c).mcB o.sf ks) = true ↔
+      ¬ ∀ e₀, o.concrete.toSpec.safety_stutter e₀ → ∀ N,
+        ∃ e, (∀ t, t ≤ N → e t = e₀ t) ∧ o.concrete.toSpec.safety_stutter e ∧
+          ∀ k, fairness (o.sf k) (o.H k) e := by
+  rw [← fair_extension_iff hs hx hks hreach, Bool.and_eq_true, (reachable_iff hs).mpr hreach]
+  simp
 
 end LiveOracle
 
