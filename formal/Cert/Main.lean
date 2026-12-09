@@ -171,12 +171,12 @@ def loadQ (path : String) : IO (Json × Json × World × QFile) := do
   let w ← liftD "world" (World.ofProgramQ pj k)
   let rep := st.map w.f
   let size := st.size
-  let grp : Array Renaming ← liftD "group" (do
+  let grp : Array SpockCert.Renaming ← liftD "group" (do
     (← arr (← field cj "group")).toArray.mapM fun g => do
       (← arr g).mapM fun p => do
         let xs ← arr p
         return (← nat (← at_ xs 0), ← nats (← at_ xs 1)))
-  let renOf (g : Nat) : Renaming := if g = 0 then [] else grp.getD (g - 1) []
+  let renOf (g : Nat) : SpockCert.Renaming := if g = 0 then [] else grp.getD (g - 1) []
   let pairs ← liftD "inits" (do (← arr (← field cj "inits")).mapM fun p => do
     let xs ← arr p
     return (← nat (← at_ xs 0), ← nat (← at_ xs 1)))
