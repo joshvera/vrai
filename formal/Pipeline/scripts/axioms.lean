@@ -27,13 +27,20 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.stab_rep, ``Pipeline.leadsTo_rep, ``Pipeline.stab_sound, ``Pipeline.leadsTo_sound,
   ``Pipeline.verifyStabK_sound, ``Pipeline.verifyLeadsK_sound, ``Pipeline.verifyStabN_sound,
   ``Pipeline.verifyLeadsN_sound, ``Pipeline.Proofs.tokenRingStab33,
-  ``Pipeline.Proofs.tokenRingLeads33]
+  ``Pipeline.Proofs.tokenRingLeads33,
+  -- M5: verdicts about `.spock` files' syntax trees, through `elabModel`
+  ``Pipeline.Surface.checkElab_sound, ``Pipeline.Surface.checkElabStab_sound,
+  ``Pipeline.Surface.elabSafeK, ``Pipeline.Surface.elabSafeN, ``Pipeline.Surface.elabUnsafeK,
+  ``Pipeline.Surface.elabStabN, ``Pipeline.Proofs.Elab.paxosOneAcceptor,
+  ``Pipeline.Proofs.Elab.lostUpdateOneProc, ``Pipeline.Proofs.Elab.lostUpdateTwoProcs]
 
 def native : List Lean.Name := [``Pipeline.Proofs.tokenRing55, ``Pipeline.Proofs.tokenRing66,
   ``Pipeline.Proofs.paxosThree, ``Pipeline.Proofs.paxosThreeBallots,
   ``Pipeline.Proofs.tokenRing44_ir, ``Pipeline.Proofs.tokenRing55_ir,
   ``Pipeline.Proofs.paxosThree_ir,
-  ``Pipeline.Proofs.tokenRingStab55, ``Pipeline.Proofs.tokenRingStab66]
+  ``Pipeline.Proofs.tokenRingStab55, ``Pipeline.Proofs.tokenRingStab66,
+  ``Pipeline.Proofs.Elab.tokenRingSix, ``Pipeline.Proofs.Elab.tokenRingSixStab,
+  ``Pipeline.Proofs.Elab.paxosThreeAcceptors, ``Pipeline.Proofs.Elab.paxosThreeBallots]
 
 /-- Theorems that follow from a compiled verdict: they carry that verdict's axiom. -/
 def derived : List (Lean.Name × Lean.Name) := [

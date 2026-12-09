@@ -1,0 +1,85 @@
+import Pipeline.Verify
+import Pipeline.Live
+import Pipeline.Replay
+import Pipeline.Surface.Elab
+
+/-!
+# Verdicts about a `.spock` file's syntax tree
+
+A verdict about model `name` of `file` is a statement about the Typed TLA model `elabModel`
+gives it. The tree is in the statement, and the checker runs `elabModel` in the closed term,
+so the kernel (or, for `native_decide`, the compiler) computes the model from the tree: no
+hand translation is trusted.
+-/
+
+namespace Pipeline.Surface
+
+
+
+/-- `elabModel` accepts model `name` of `file`, and `P` holds of what it gives. -/
+def OfElab (file : File) (name : String) (P : Model → Prop) : Prop :=
+  ∃ M, elabModel file name = .ok M ∧ P M
+
+/-- **A spock model is safe**: `Safe` of its elaboration. -/
+abbrev ElabSafe (file : File) (name : String) : Prop := OfElab file name Safe
+
+/-- **A spock model's property `prop`, an `eventually(always(p))`, holds under its fairness
+`weakly_fair(next)`**, and the model is safe. -/
+def ElabStab (file : File) (name prop : String) : Prop :=
+  ∃ r P, elabFull file name = .ok r ∧ r.stabs.lookup prop = some P ∧
+    Safe r.model ∧ Stab r.model P
+
+/-- Run a checker on the elaborated model; a rejected file fails. -/
+def checkElab (file : File) (name : String) (check : Model → Bool) : Bool :=
+  match elabModel file name with
+  | .ok M => check M
+  | .error _ => false
+
+theorem checkElab_sound {file : File} {name : String} {check : Model → Bool} {P : Model → Prop}
+    (hs : ∀ M, check M = true → P M) (h : checkElab file name check = true) :
+    OfElab file name P := by
+  unfold checkElab at h
+  split at h
+  · next M hM => exact ⟨M, hM, hs M h⟩
+  · cases h
+
+/-- Run a `◇□` checker on the elaborated model and its property `prop`. -/
+def checkElabStab (file : File) (name prop : String) (check : Model → TExpr → Bool) : Bool :=
+  match elabFull file name with
+  | .ok r => match r.stabs.lookup prop with
+    | some P => check r.model P
+    | none => false
+  | .error _ => false
+
+theorem checkElabStab_sound {file : File} {name prop : String} {check : Model → TExpr → Bool}
+    (hs : ∀ M P, check M P = true → Safe M ∧ Stab M P)
+    (h : checkElabStab file name prop check = true) : ElabStab file name prop := by
+  unfold checkElabStab at h
+  split at h
+  · next r hr =>
+    split at h
+    · next P hP => exact ⟨r, P, hr, hP, hs _ _ h⟩
+    · cases h
+  · cases h
+
+/-- The kernel's safety verdict. -/
+theorem elabSafeK {file : File} {name : String} {fuel : Nat}
+    (h : checkElab file name (verifyK · fuel) = true) : ElabSafe file name :=
+  checkElab_sound (fun _ => verifyK_sound) h
+
+/-- The compiler's safety verdict. -/
+theorem elabSafeN {file : File} {name : String}
+    (h : checkElab file name verifyN = true) : ElabSafe file name :=
+  checkElab_sound (fun _ => verifyN_sound) h
+
+/-- The kernel's refutation: a violation, an error or a deadlock is reachable. -/
+theorem elabUnsafeK {file : File} {name : String} {fuel : Nat}
+    (h : checkElab file name (refuteB · fuel) = true) : OfElab file name (¬ Safe ·) :=
+  checkElab_sound (fun _ => refuteB_sound) h
+
+/-- The compiler's `◇□` verdict. -/
+theorem elabStabN {file : File} {name prop : String}
+    (h : checkElabStab file name prop verifyStabN = true) : ElabStab file name prop :=
+  checkElabStab_sound (fun _ _ => verifyStabN_sound) h
+
+end Pipeline.Surface

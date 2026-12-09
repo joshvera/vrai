@@ -6,7 +6,7 @@ def usage : String :=
   "usage: pipeline census AST...\n" ++
   "       pipeline diff AST MODEL IR MAX_STATES SAMPLES SEED\n" ++
   "       pipeline count AST MODEL\n" ++
-  "       pipeline lean AST NAME"
+  "       pipeline lean AST NAME SOURCE"
 
 def load (path : String) : IO File := do
   match readFile (← IO.FS.readFile path) with
@@ -34,7 +34,7 @@ def main (args : List String) : IO UInt32 := do
     match elabModel (← load ast) model >>= counts with
     | .ok (d, g) => IO.println s!"{d} distinct, {g} generated"; return 0
     | .error e => IO.eprintln e; return 1
-  | ["lean", ast, name] =>
-    IO.print (leanModule ast name (← load ast))
+  | ["lean", ast, name, source] =>
+    IO.print (leanModule source name (← load ast))
     return 0
   | _ => IO.eprintln usage; return 2

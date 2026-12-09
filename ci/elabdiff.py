@@ -1,0 +1,286 @@
+#!/usr/bin/env python3
+"""M5: `.spock` files through `elabModel` (formal/Pipeline/Pipeline/Surface), tested against
+spock's own IR.
+
+usage: elabdiff.py gen     PIPELINE AST_DIR GEN_DIR [--check]
+       elabdiff.py census  PIPELINE AST_DIR WORK
+       elabdiff.py diff    PIPELINE AST_DIR IR_DIR WORK [--max-states N] [--samples K]
+                           [--timeout S] [--only SUBSTR] [--allow FILE]
+       elabdiff.py mutants PIPELINE AST_DUMP IR_DUMP SPECS_DIR IR_DIR WORK [--samples K]
+
+AST_DIR and IR_DIR are what tools/spock/ast_dump.rs and ir_dump.rs wrote for the same spock
+tree. PIPELINE is formal/Pipeline's executable.
+
+gen      the syntax trees the Lean theorems mention (GEN below), as Lean modules; with
+         --check, fails unless the committed modules are what the exporter gives now.
+census   which models `elabModel` accepts, and the reasons it rejects the rest.
+diff     the pointwise diff (`pipeline diff`) of every accepted model; fails on a mismatch.
+mutants  one-token mutants of the functions and actions of MUTATED specs: the mutant's tree
+         against the original's IR. Reports those the diff kills, and of those, how many
+         leave the state and transition counts unchanged (count matching misses them).
+"""
+import argparse, collections, json, os, re, shutil, subprocess, sys, time
+
+# (spec under the spock tree, Lean definition, module under Surface/Gen)
+GEN = [("specs/token_ring.spock", "tokenRing", "TokenRing"),
+       ("specs/paxos.spock", "paxos", "Paxos"),
+       ("specs/lost_update.spock", "lostUpdate", "LostUpdate")]
+
+# spec -> the models a mutant is diffed on, cheapest first; a model's reachable states are
+# only explored when its exploration is cheap (token ring's 46,656 initial states are not).
+MUTATED = {"specs/token_ring.spock": [("six", 0)],
+           "specs/paxos.spock": [("one_acceptor", 500), ("three_acceptors", 300)],
+           "specs/lost_update.spock": [("two_procs", 500)]}
+
+def stem(spec):
+    return spec.replace("/", "_")[: -len(".spock")]
+
+def run(cmd, timeout=None):
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+
+def gen(a):
+    stale = []
+    for spec, name, module in GEN:
+        r = run([a.pipeline, "lean", os.path.join(a.ast, stem(spec) + ".json"), name, spec])
+        if r.returncode != 0:
+            sys.exit(f"{spec}: {r.stderr}")
+        path = os.path.join(a.gen, module + ".lean")
+        if a.check:
+            if not os.path.exists(path) or open(path).read() != r.stdout:
+                stale.append(path)
+        else:
+            open(path, "w").write(r.stdout)
+    if stale:
+        sys.exit("not what the exporter gives now (run `elabdiff.py gen`): " + ", ".join(stale))
+    print(f"{len(GEN)} syntax trees {'are current' if a.check else 'written'}")
+
+def census_lines(pipeline, ast_dir):
+    files = sorted(os.path.join(ast_dir, f) for f in os.listdir(ast_dir) if f.endswith(".json"))
+    r = run([pipeline, "census"] + files)
+    if r.returncode != 0:
+        sys.exit(r.stderr)
+    return [json.loads(l) for l in r.stdout.splitlines()]
+
+def reason(error):
+    """A rejection's reason without its names, so that like reasons count together."""
+    for pat, sub in [(r"unsupported method (\w+) on .*", r"unsupported method \1"),
+                     (r"unknown name .*", "unknown name (another file's, or a builtin)"),
+                     (r"unsupported call (\w+::)?\w+", "unsupported call (another file's, or a builtin)"),
+                     (r"the model setting (\w+)", r"the model setting \1"),
+                     (r"^\w+ is recursive", "a recursive function"),
+                     (r"a binder over .*", "a binder over a type or value that is not a set of scalars"),
+                     (r"an index into .*", "an index into a sequence or tuple"),
+                     (r"the field \w+ of .*", "a field of a value whose type is not known"),
+                     (r"- on .*|\| on .*|& on .*|in on .*", "an operator on a sequence, map or unknown type"),
+                     (r"a match without an arm for \w+", "a match with a binding or literal pattern"),
+                     (r"a match on .*", "a match on a value that is not a variant"),
+                     (r"pattern \w+: .*", "a nested pattern"),
+                     (r"unsupported type .*|unknown type .*", "a type of another file, Nat or a bit vector"),
+                     (r"\w+: wrong number of arguments", "a call with named or missing arguments"),
+                     (r"len: .*", "len of a set or map over a type that is not enumerable"),
+                     (r"maps: .*", "maps over a domain that is not closed"),
+                     (r"\w+ has no (method|field) \w+", "a method or field of another impl"),
+                     (r"(init|next|invariants|assumptions|predicate): .*", "a model entry that is not State::f")]:
+        if re.fullmatch(pat, error) or re.match(pat + "$", error):
+            return re.sub(pat, sub, error)
+    return error
+
+def census(a, quiet=False):
+    lines = census_lines(a.pipeline, a.ast)
+    ok = [l for l in lines if l["ok"]]
+    full = [l for l in ok if not l["ignored"]]
+    reasons = collections.Counter(reason(l["error"]) for l in lines if not l["ok"])
+    ignored = collections.Counter(k for l in ok for k in l["ignored"])
+    files = collections.defaultdict(list)
+    for l in lines:
+        files[l["spec"]].append(l["ok"])
+    summary = {"files": len(files), "models": len(lines), "models_accepted": len(ok),
+               "models_accepted_nothing_ignored": len(full),
+               "files_all_models_accepted": sum(all(v) for v in files.values()),
+               "files_some_model_accepted": sum(any(v) for v in files.values()),
+               "ignored_settings": dict(ignored.most_common()),
+               "rejections": dict(reasons.most_common())}
+    os.makedirs(a.work, exist_ok=True)
+    json.dump({"summary": summary, "models": lines}, open(os.path.join(a.work, "census.json"), "w"), indent=1)
+    if not quiet:
+        print(json.dumps({k: v for k, v in summary.items() if k != "rejections"}))
+        for r, n in reasons.most_common(15):
+            print(f"  {n:4} {r}")
+    return lines
+
+def diff_one(pipeline, ast, model, ir, max_states, samples, timeout, seed=1):
+    try:
+        r = run([pipeline, "diff", ast, model, ir, str(max_states), str(samples), str(seed)], timeout)
+    except subprocess.TimeoutExpired:
+        return {"class": "timeout"}
+    try:
+        out = json.loads(r.stdout.splitlines()[-1])
+    except (IndexError, ValueError):
+        return {"class": "crash", "stderr": r.stderr[-300:]}
+    if "rejected" in out:
+        return {"class": "rejected", "error": out["rejected"]}
+    out["class"] = "mismatch" if out["mismatched"] else "agree"
+    return out
+
+def diff(a):
+    lines = [l for l in census(a, quiet=True) if l["ok"]]
+    allow = set(open(a.allow).read().split()) if a.allow else set()
+    results, c = [], collections.Counter()
+    for l in lines:
+        base = os.path.basename(l["spec"])[: -len(".json")]
+        name = f"{base}__{l['model']}"
+        if a.only and a.only not in name:
+            continue
+        ir = os.path.join(a.ir, name + ".json")
+        if not os.path.exists(ir):
+            res = {"class": "no_ir"}
+        else:
+            t0 = time.time()
+            res = diff_one(a.pipeline, l["spec"], l["model"], ir, a.max_states, a.samples, a.timeout)
+            res["secs"] = round(time.time() - t0, 2)
+        res["model"] = name
+        if res["class"] == "mismatch" and name in allow:
+            res["class"] = "known_mismatch"
+        c[res["class"]] += 1
+        results.append(res)
+        extra = res.get("mismatches", [res.get("error", "")])[:1] if res["class"] != "agree" else ""
+        print(f"{res['class']:9} {name} states={res.get('states', '-')} sampled={res.get('sampled', '-')} "
+              f"agree={res.get('agree', '-')} {extra}")
+    totals = {"models": len(results), **c,
+              "states": sum(r.get("states", 0) for r in results),
+              "sampled": sum(r.get("sampled", 0) for r in results),
+              "comparisons_agreeing": sum(r.get("agree", 0) for r in results),
+              "inconclusive": sum(r.get("inconclusive", 0) for r in results)}
+    json.dump({"totals": totals, "models": results}, open(os.path.join(a.work, "diff.json"), "w"), indent=1)
+    print(json.dumps(totals))
+    if c["mismatch"] or c["crash"]:
+        sys.exit(1)
+
+# One-token mutations: (pattern, replacement).
+OPS = [(r">=", ">"), (r"<=", "<"), (r"(?<![=!<>-])>(?![=>])", ">="), (r"(?<![=!<>-])<(?![=<])", "<="),
+       (r"==(?!>)", "!="), (r"!=", "=="), (r"&&", "||"), (r"\|\|", "&&"), (r"==>", "&&"),
+       (r"\ball\b", "exists"), (r"\bexists\b", "all"), (r"\+ 1\b", "+ 2"), (r"- 1\b", "- 2"),
+       (r"-1\b", "0"), (r"!(?=[a-z(])", ""), (r"\bin\b(?= self|\s+q\b)", "!= ")]
+
+def bodies(src):
+    """(kind, name, start, end) of every `fn` and `action` body."""
+    out = []
+    for m in re.finditer(r"\b(fn|action)\s+(\w+)\s*\(", src):
+        i = src.index("{", m.end())
+        depth, j = 0, i
+        while True:
+            depth += {"{": 1, "}": -1}.get(src[j], 0)
+            if depth == 0:
+                break
+            j += 1
+        out.append((m.group(1), m.group(2), i, j))
+    return out
+
+def mutants_of(src):
+    """(kind, function, line, description, mutated source) for each mutation site."""
+    comment = [(m.start(), m.end()) for m in re.finditer(r"//[^\n]*", src)]
+    for kind, name, lo, hi in bodies(src):
+        for pat, rep in OPS:
+            for m in re.finditer(pat, src[lo:hi]):
+                s, e = lo + m.start(), lo + m.end()
+                if any(a <= s < b for a, b in comment) or src[s:e] == rep:
+                    continue
+                line = src.count("\n", 0, s) + 1
+                yield kind, name, line, f"{src[s:e]} -> {rep or '(dropped)'}", src[:s] + rep + src[e:]
+
+def mutants(a):
+    os.makedirs(a.work, exist_ok=True)
+    report, c = [], collections.Counter()
+    for spec, models in MUTATED.items():
+        src_path = os.path.join(a.specs, os.path.relpath(spec, "specs"))
+        src = open(src_path).read()
+        # The mutant stands where the original does, among copies of the other files, so that
+        # its `use`s resolve.
+        root = os.path.join(a.work, "root", "specs")
+        shutil.rmtree(os.path.join(a.work, "root"), ignore_errors=True)
+        os.makedirs(root)
+        for f in os.listdir(a.specs):
+            if f != os.path.basename(src_path):
+                (shutil.copytree if os.path.isdir(os.path.join(a.specs, f)) else shutil.copy)(
+                    os.path.join(a.specs, f), os.path.join(root, f))
+        mut_path = os.path.join("specs", os.path.basename(src_path))
+        cwd = os.path.join(a.work, "root")
+        out = os.path.join(a.work, "out")
+        os.makedirs(out, exist_ok=True)
+        orig_ast = os.path.join(out, "orig.json")
+        def export(tool, text):
+            open(os.path.join(cwd, mut_path), "w").write(text)
+            for f in os.listdir(out):
+                if f != "orig.json":
+                    os.remove(os.path.join(out, f))
+            r = subprocess.run([os.path.abspath(tool), os.path.abspath(out), mut_path], cwd=cwd,
+                               capture_output=True, text=True)
+            return r.stdout
+        export(a.ast_dump, src)
+        os.rename(os.path.join(out, stem(spec) + ".json"), orig_ast)
+        def counts(ast, model):
+            r = run([a.pipeline, "count", ast, model], 120)
+            return r.stdout.strip() if r.returncode == 0 else None
+        orig_counts = {m: counts(orig_ast, m) for m, _ in models}
+        for kind, fn, line, what, text in mutants_of(src):
+            entry = {"spec": spec, "kind": kind, "fn": fn, "line": line, "mutation": what}
+            # spock must accept the mutant: a mutant that does not type-check is no test.
+            if '"error"' in export(a.ir_dump, text) or not any(f != "orig.json" for f in os.listdir(out)):
+                entry["class"] = "invalid"
+            else:
+                export(a.ast_dump, text)
+                ast = os.path.join(out, stem(spec) + ".json")
+                entry["class"] = "survived"
+                for model, max_states in models:
+                    ir = os.path.join(a.ir, f"{stem(spec)}__{model}.json")
+                    full = max_states or (5000 if fn == "init" else 0)
+                    res = diff_one(a.pipeline, ast, model, ir, full, a.samples, 600)
+                    if res["class"] == "mismatch":
+                        entry.update({"class": "killed", "by": model, "evidence": res["mismatches"][:1]})
+                        break
+                    if res["class"] != "agree":
+                        entry.update({"class": res["class"], "error": res.get("error")})
+                        break
+                if entry["class"] in ("killed", "survived"):
+                    entry["counts_unchanged"] = all(counts(ast, m) == orig_counts[m] for m, _ in models)
+            c[(spec, kind, entry["class"])] += 1
+            if entry.get("counts_unchanged") and entry["class"] == "killed":
+                c[(spec, kind, "killed_that_counts_miss")] += 1
+            report.append(entry)
+            print(f"{entry['class']:9} {spec}:{line} {kind} {fn}: {what}"
+                  + (f"  [counts unchanged]" if entry.get("counts_unchanged") else "")
+                  + (f"  {entry.get('error')}" if entry.get("error") else ""))
+    totals = collections.defaultdict(dict)
+    for (spec, kind, cls), n in sorted(c.items()):
+        totals[f"{spec} {kind}"][cls] = n
+    json.dump({"totals": totals, "mutants": report}, open(os.path.join(a.work, "mutants.json"), "w"), indent=1)
+    print(json.dumps(totals, indent=1))
+    survived = [m for m in report if m["class"] == "survived"]
+    known = set(open(a.expected).read().split("\n")) if a.expected else set()
+    fresh = [m for m in survived if f"{m['spec']}:{m['line']} {m['mutation']}" not in known]
+    print(f"{sum(m['class'] == 'killed' for m in report)} killed, {len(survived)} survived "
+          f"({len(survived) - len(fresh)} listed as expected), "
+          f"{sum(m['class'] == 'invalid' for m in report)} invalid")
+    if fresh or not report:
+        sys.exit(1)
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    g = sub.add_parser("gen"); g.add_argument("pipeline"); g.add_argument("ast"); g.add_argument("gen")
+    g.add_argument("--check", action="store_true"); g.set_defaults(f=gen)
+    s = sub.add_parser("census"); s.add_argument("pipeline"); s.add_argument("ast"); s.add_argument("work")
+    s.set_defaults(f=census)
+    d = sub.add_parser("diff"); d.add_argument("pipeline"); d.add_argument("ast"); d.add_argument("ir")
+    d.add_argument("work"); d.add_argument("--max-states", type=int, default=300)
+    d.add_argument("--samples", type=int, default=200); d.add_argument("--timeout", type=int, default=120)
+    d.add_argument("--only"); d.add_argument("--allow"); d.set_defaults(f=diff)
+    m = sub.add_parser("mutants"); m.add_argument("pipeline"); m.add_argument("ast_dump")
+    m.add_argument("ir_dump"); m.add_argument("specs"); m.add_argument("ir"); m.add_argument("work")
+    m.add_argument("--samples", type=int, default=2000); m.add_argument("--expected")
+    m.set_defaults(f=mutants)
+    a = p.parse_args()
+    a.f(a)
+
+if __name__ == "__main__":
+    main()

@@ -19,7 +19,8 @@ def readFile (text : String) : Except String File := do decodeFile (← Json.par
 def censusLines (spec : String) (file : File) : List Json :=
   (modelNames file).map fun m =>
     match elabFull file m with
-    | .ok r => Json.mkObj [("spec", spec), ("model", m), ("ok", true), ("ignored", toJson r.ignored)]
+    | .ok r => Json.mkObj [("spec", spec), ("model", m), ("ok", true), ("ignored", toJson r.ignored),
+        ("stabs", toJson (r.stabs.map (·.1)))]
     | .error e => Json.mkObj [("spec", spec), ("model", m), ("ok", false), ("error", e)]
 
 def Tally.report (t : Tally) : Json :=

@@ -17,7 +17,7 @@ random (reachable or not), with `back x` the same state in `elabModel`'s layout:
   `back x`, and one side errs exactly when the other does;
 * **predicates**: every `fn f(self) -> Bool` of the state's `impl` has the same value (or
   errs) on both sides, the model's invariants among them;
-* **types**: `type_ok` holds exactly when the IR's value is within its declared types.
+* **types**: the invariant made from the declared types holds exactly when the IR's value is within its declared types.
 
 Once per model: the initial states, the assumptions, the invariants' names and the deadlock
 setting. Because the successor sets agree under `back`, the two reachable sets correspond.
@@ -202,9 +202,9 @@ def Sides.at (d : Sides) (t : Tally) (what : String) (x : IVal) : Tally × List 
     let ρ := Model.env s
     let t := d.preds.foldl (fun t (name, f, φ) =>
       t.answers s!"{what} {name}" (.ofIR (d.ctx.predicate f x)) (.ofTT (TypedTLA.eval ρ φ))) t
-    let t := match (d.elabd.invNames.zip d.model.invs).lookup "type_ok", d.stateTy with
+    let t := match (d.elabd.invNames.zip d.model.invs).lookup typesName, d.stateTy with
       | some φ, some st =>
-        t.answers s!"{what} type_ok" (.val (inTy d.ctx st x)) (.ofTT (TypedTLA.eval ρ φ))
+        t.answers s!"{what} {typesName}" (.val (inTy d.ctx st x)) (.ofTT (TypedTLA.eval ρ φ))
       | _, _ => t
     let (succs, err) := evA ρ d.model.next
     match d.ctx.successors x with
@@ -248,7 +248,7 @@ def Sides.make (file : File) (name : String) (prog : SpockIR.Program) : Except S
   let mut t : Tally := { predicates := preds.map (·.1), skipped }
   -- settings
   let irInvs := prog.model.invariants.filterMap fun f => prog.fns[f]?.map (·.name)
-  let ourInvs := (elabd.invNames.filter (· != "type_ok")).map (elabd.state ++ "::" ++ ·)
+  let ourInvs := (elabd.invNames.filter (· != typesName)).map (elabd.state ++ "::" ++ ·)
   t := if irInvs == ourInvs then t.ok else t.bad s!"invariants: spock {irInvs}, elab {ourInvs}"
   t := if prog.model.deadlock == d.model.deadlock then t.ok
        else t.bad s!"deadlock: spock {prog.model.deadlock}, elab {d.model.deadlock}"
@@ -263,7 +263,8 @@ def Sides.make (file : File) (name : String) (prog : SpockIR.Program) : Except S
   return (d, t)
 
 /-- The diff of one model: at most `maxStates` reachable states, breadth-first, and
-`samples` random typed states. -/
+`samples` random typed states. With `maxStates = 0` the initial states are not computed
+(the reference evaluator sorts them quadratically), only the samples compared. -/
 def diff (file : File) (name : String) (prog : SpockIR.Program)
     (maxStates samples seed : Nat) : Except String Tally := do
   let (d, t0) ← Sides.make file name prog
@@ -272,7 +273,7 @@ def diff (file : File) (name : String) (prog : SpockIR.Program)
   let (inits, initErr) := evA (fun _ => none) d.model.init
   let mut queue : Array IVal := #[]
   let mut seen : Std.TreeSet IVal SpockIR.Val.cmp := {}
-  match d.ctx.initStates with
+  match (if maxStates == 0 then .ok [] else d.ctx.initStates) with
   | .error (.undefined m) =>
     t := if initErr then t.ok else t.bad s!"init: spock errs ({m}), elab does not"
   | .error _ => t := t.unknown
@@ -280,7 +281,7 @@ def diff (file : File) (name : String) (prog : SpockIR.Program)
     match xs.mapM (back d.ctx.prog) with
     | .error e => t := t.bad s!"init: {e}"
     | .ok ys =>
-      t := if !initErr && sameSet ys inits then t.ok
+      t := if maxStates == 0 then t else if !initErr && sameSet ys inits then t.ok
            else t.bad s!"init: spock has {(TypedTLA.canonSet ys).length} states, elab {(TypedTLA.canonSet inits).length}{if initErr then " and errs" else ""}"
     for x in xs do
       if !seen.contains x then

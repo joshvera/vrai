@@ -19,7 +19,7 @@ it needs to choose a layout. It does not type-check: it is meant for files spock
   under the name `f.p`, and a local `x` of `f` is `f.x`, so a caller's names are never
   captured; a recursive function is rejected.
 * **Constants** are inlined where they are used.
-* **Declared types**: the ranges in the state's type become the first invariant, `type_ok`.
+* **Declared types**: the ranges in the state's type become the first invariant.
 * **`let x = one_of(maps(D, R))`** is one `oneOf` over `R` per element of `D`, which must be
   closed; **`s.len()`** is a sum over the values of an enumerable element type.
 
@@ -806,15 +806,22 @@ def entriesOf (items : List Item) : Nat → String → E (List ModelEntry)
       | e => pure [e]
     return inherited ++ own.flatten
 
+/-- The name of the invariant made from the declared types; not an identifier, so no function
+of the file has it. -/
+def typesName : String := "(declared types)"
+
 /-- What `elab` made of a model. -/
 structure Elabd where
   model : Model
   /-- The state struct's name. -/
   state : String
   sig : Sig
-  /-- The model's invariants by name, `type_ok` first if the state's type has ranges. -/
+  /-- The model's invariants by name, `typesName` first if the state's type has ranges. -/
   invNames : List String
-  /-- Settings the model has that `Safe` says nothing about. -/
+  /-- The model's properties of the form `eventually(always(State::p))`, as `(name, p)`, when
+  its fairness is exactly `[weakly_fair(next)]`: what `Stab` states. -/
+  stabs : List (String × TExpr)
+  /-- Settings the model has that neither `Safe` nor `stabs` speaks about. -/
   ignored : List String
 
 /-- Settings `elab` drops: liveness, refinement, symmetry (which does not change what is
@@ -905,14 +912,31 @@ def elabFull (file : File) (name : String) (fuel : Nat := defaultFuel) : E Elabd
     | none => pure true
     | some (.bool b) => pure b
     | some _ => throw "deadlock: not a Boolean"
+  -- liveness: `eventually(always(p))` under weak fairness of `next`
+  let wfNext := match setting "fairness", nextRef with
+    | some (.seq [.call (.path ["weakly_fair"]) [.mk none (.path a)]]), .path b => a == b
+    | _, _ => false
+  let propRefs ← refsOf "properties" (setting "properties")
+  let stabs := if !wfNext then [] else propRefs.filterMap fun ref =>
+    match implFn sig "properties" ref with
+    | .ok (_, f) => match f.body with
+      | .mk [] (.call (.path ["eventually"]) [.mk none (.call (.path ["always"]) [.mk none p])]) =>
+        match elabPred sig fuel p with
+        | .ok φ => some (f.name, φ)
+        | .error _ => none
+      | _ => none
+    | .error _ => none
+  let live := wfNext && !propRefs.isEmpty && stabs.length == propRefs.length
   let ignored := (entries.filterMap fun
-    | .set key _ => if ignoredKeys.contains key then some key else none
+    | .set key _ =>
+      if ignoredKeys.contains key && !(live && (key == "properties" || key == "fairness"))
+      then some key else none
     | .refines _ => some "refines"
     | _ => none).eraseDups
   return {
     model := { assumes, init, next, deadlock, invs := typeOk.toList ++ invs }
-    state, sig, ignored
-    invNames := (typeOk.map fun _ => "type_ok").toList ++ invNames }
+    state, sig, stabs, ignored
+    invNames := (typeOk.map fun _ => typesName).toList ++ invNames }
 
 /-- **The meaning of the safety part of model `name` of a `.spock` file.** -/
 def elabModel (file : File) (name : String) (fuel : Nat := defaultFuel) : E Model :=
