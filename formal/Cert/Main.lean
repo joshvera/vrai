@@ -6,8 +6,9 @@ import Cert.Bin
 For each file: decode the model's IR and build the `World` from it (the fairness instances
 come from the IR, not from the certificate), align the certificate with the World's
 enumeration order (`File`), and run `certify`. A pass instantiates `certify_sound` and, the
-model's fairness being machine closed (an exact test, `certify_closure_iff`),
-`certify_nonvacuous`. The run
+model's fairness being machine closed, `certify_nonvacuous`. A failure of the machine-closure
+test is reported as "not machine closed" only when the reachability test passes too
+(`certify_not_closed`). The run
 also reports whether every evaluator call the check depends on returned a value (`total`):
 an error reads as "no successors" inside the specs, so a pass with `total = false` is
 reported as a failure.
@@ -208,13 +209,14 @@ def main (args : List String) : IO UInt32 := do
         | none => certify l.w l.F) && bound
       let t2 ← IO.monoMsNow
       let l := if ok then l else { l with total := l.w.total l.F }
-      -- Why a failed whole check failed. The machine-closure test is exact on a certificate
-      -- whose `LiveOracle` check passes (`LGraph.mcB_iff`, `certify_closure_iff`): then a
-      -- failed test is a node with no fair path, and a finite run of the model with no fair
-      -- extension when the node is reachable. Both are re-run for the verdict, without
-      -- `--chunk` only (they need every row).
-      let notClosed := !ok && chunk.isNone && l.w.oracle.check (l.F.lcert l.w) &&
+      -- Why a failed whole check failed. On a certificate whose `LiveOracle` check passes, a
+      -- failed machine-closure test is a node with no fair path (`LGraph.mcB_iff`). When the
+      -- reachability test passes too, it is a finite run of the model with no fair extension
+      -- (`certify_not_closed`), and only then the verdict says "not machine closed". The
+      -- tests are re-run for the verdict, without `--chunk` only (they need every row).
+      let noFairPath := !ok && chunk.isNone && l.w.oracle.check (l.F.lcert l.w) &&
         !(l.w.oracle.fgraph (l.F.lcert l.w)).mcB l.w.oracle.sf (List.finRange _)
+      let notClosed := noFairPath && l.w.oracle.reachable (l.F.lcert l.w)
       let edges := l.F.tgt.foldl (fun n r => n + r.size) 0
       let verdict :=
         let ofChunk := match chunk with
@@ -225,7 +227,8 @@ def main (args : List String) : IO UInt32 := do
         else if !l.total then "fail (evaluator error)"
         else if l.w.refused then "fail (constraints, symmetry or a view)"
         else if l.w.initsL.isEmpty then "fail (the model has no initial state)"
-        else if notClosed then "fail (the model's fairness is not machine closed: a certificate node has no fair continuation)"
+        else if notClosed then "fail (the model's fairness is not machine closed: a finite run of the model has no fair continuation)"
+        else if noFairPath then "fail (a certificate node has no fair continuation; the reachability test did not reach every node from the initial nodes, so the node is not shown to be a state of the model)"
         else "fail"
       IO.println s!"{path}: {verdict}: {name}; ir fingerprint {hash pj.compress} (64-bit, not a digest); {l.F.st.size} nodes, {edges} edges, {l.w.spec.size} spec fairness instances, {l.w.helpers.size} helpers; load {t1 - t0} ms, check {t2 - t1} ms"
       unless ok && ir.isSome do failed := failed + 1

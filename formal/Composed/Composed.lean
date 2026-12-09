@@ -26,7 +26,14 @@ import Composed.Examples.NetEffect
 import Composed.EffectCommit
 import Composed.Examples.NetCommit
 import Composed.EffectAttempt
+import Composed.EffectFailed
+import Composed.EffectAttemptDriver
+import Composed.EffectAnswer
+import Composed.EffectFrontier
+import Composed.EffectAdequacy
 import Composed.Examples.NetAttempt
+import Composed.Examples.NetAttemptHidden
+import Composed.Examples.NetAttemptOps
 import Composed.EffectFrame
 import Composed.EffectSource
 import Composed.Examples.NetSource
@@ -713,16 +720,21 @@ in the package fails the build through its warning.
 #print axioms Composed.Examples.TokenRing.lossy_loses
 #print axioms Composed.Examples.TokenRing.dup_breaks_mutex
 #print axioms Composed.Examples.TokenRing.dup_not_refines
+#print axioms Composed.Prog.runL_nil_site
 #print axioms Composed.Prog.runL_nil_keeps_on
 #print axioms Composed.Prog.rollback_related_gap_on
 #print axioms Composed.Prog.abort_found
 #print axioms Composed.Prog.died_sim
 #print axioms Composed.Prog.died_of_line
 #print axioms Composed.Prog.run_classified
+#print axioms Composed.Prog.failsLe_length
+#print axioms Composed.Prog.attempts_casesK
 #print axioms Composed.Prog.attempts_cases
+#print axioms Composed.Prog.attempts_live
 #print axioms Composed.Prog.fsim_none
 #print axioms Composed.Prog.fsim_atomic
 #print axioms Composed.Prog.fsim_hid
+#print axioms Composed.Prog.skip_world_site
 #print axioms Composed.Prog.skip_world
 #print axioms Composed.Prog.skip_world_eq
 #print axioms Composed.Prog.runL_keeps_on
@@ -733,12 +745,14 @@ in the package fails the build through its warning.
 #print axioms Composed.Prog.hverdict_attempts
 #print axioms Composed.Prog.attempts_accepted
 #print axioms Composed.Prog.hattempts_accepted
+#print axioms Composed.Prog.ends_sim
+#print axioms Composed.Prog.attempts_simK
+#print axioms Composed.Prog.acheck_attemptsK
 #print axioms Composed.Prog.attempts_sim
 #print axioms Composed.Prog.acheck_attempts
 #print axioms Composed.Prog.attempts_not_rejected
 #print axioms Composed.Prog.attempts_abort_accepted
 #print axioms Composed.Prog.verdict_attempts_world
-#print axioms Composed.Prog.acheck_attempts_world
 #print axioms Composed.Prog.acheck_attempts_world_eq
 #print axioms Composed.Prog.acheck_rejects
 #print axioms Composed.Prog.safeF_closed
@@ -749,6 +763,15 @@ in the package fails the build through its warning.
 #print axioms Composed.Prog.safeF_not_rejected
 #print axioms Composed.Prog.unsafe_rejected
 #print axioms Composed.Prog.safeF_iff_never_rejected
+#print axioms Composed.Prog.safeF_iff_never_rejected_id
+#print axioms Composed.Prog.noLoop_cut
+#print axioms Composed.Prog.gaveUp_noLoop
+#print axioms Composed.Prog.exhaustive_searchable
+#print axioms Composed.Prog.verdict_answers
+#print axioms Composed.Prog.abortOk_answers
+#print axioms Composed.Prog.acheck_answers
+#print axioms Composed.Prog.acheck_answers_id
+#print axioms Composed.Prog.acheck_answers_closerK
 #print axioms Composed.Prog.null_hsim
 #print axioms Composed.Prog.null_fsim
 #print axioms Composed.Prog.covering_attempts
@@ -762,6 +785,9 @@ in the package fails the build through its warning.
 #print axioms Composed.Examples.NetEffect.countFifo_fsim
 #print axioms Composed.Examples.NetEffect.flaky_execution
 #print axioms Composed.Examples.NetEffect.flaky_execution_accepted
+#print axioms Composed.Examples.NetEffect.bag_searchable
+#print axioms Composed.Examples.NetEffect.bag_safeF_iff
+#print axioms Composed.Examples.NetEffect.totalFifo_never_rejected
 #print axioms Composed.Examples.NetEffect.leaky_hsim
 #print axioms Composed.Examples.NetEffect.leaky_not_fsim
 #print axioms Composed.Examples.NetEffect.leaky_pass_site
@@ -769,6 +795,7 @@ in the package fails the build through its warning.
 #print axioms Composed.Examples.NetEffect.leaky_log_rejected
 #print axioms Composed.Examples.NetEffect.leaky_lines_rejected
 #print axioms Composed.Examples.NetEffect.leaky_unsafe
+#print axioms Composed.Examples.NetEffect.leaky_some_log_rejected
 #print axioms Composed.Examples.NetEffect.leaky_no_sim
 #print axioms Composed.Examples.NetEffect.leaky_no_fclosed
 #print axioms Composed.Examples.NetEffect.leaky_halt_execution
@@ -776,7 +803,12 @@ in the package fails the build through its warning.
 #print axioms Composed.Examples.NetEffect.leaky_halt
 #print axioms Composed.Examples.NetEffect.leaky_fsim_appears
 #print axioms Composed.Examples.NetEffect.leaky_hidden
-#print axioms Composed.Examples.NetEffect.leaky_hidden_not_rejected
+#print axioms Composed.Examples.NetEffect.appears_no_closer
+#print axioms Composed.Examples.NetEffect.leaky_err
+#print axioms Composed.Examples.NetEffect.leaky_skip
+#print axioms Composed.Examples.NetEffect.gapSim_appearsH
+#print axioms Composed.Examples.NetEffect.leaky_bounded
+#print axioms Composed.Examples.NetEffect.leaky_hidden_accepted
 #print axioms Composed.Examples.NetEffect.leaky_log_accepted_hidden
 #print axioms Composed.Examples.NetEffect.stranded_execution
 #print axioms Composed.Examples.NetEffect.cancelled_execution
@@ -785,6 +817,10 @@ in the package fails the build through its warning.
 #print axioms Composed.Examples.NetEffect.stranded_failed
 #print axioms Composed.Examples.NetEffect.flakyFifo_osim
 #print axioms Composed.Examples.NetEffect.flaky_retry_ops
+#print axioms Composed.Examples.NetEffect.sr_searchable
+#print axioms Composed.Examples.NetEffect.stranded_skip
+#print axioms Composed.Examples.NetEffect.flaky_retry_ops_bounded
+#print axioms Composed.Examples.NetEffect.stranded_log_accepted
 #print axioms Composed.Examples.NetEffect.null_not_covers_bag
 #print axioms Composed.Examples.NetEffect.totalFifo_covers_fifo
 #print axioms Composed.Examples.NetEffect.totalFifo_logs

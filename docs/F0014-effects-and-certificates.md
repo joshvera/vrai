@@ -191,7 +191,7 @@ w.nonvacuousAt F 0` (the last is `w.oracle.nonvacuous (F.lcert w) helpers`)
   `f`, the spec's successors at the image, and every spec instance's and helper's steps; and
   for both initial sets. So the specs `certify_sound` is about are the evaluator's results,
   never the empty list or `default` that an error reads as.
-- **Machine closure** (`Cert/{FairPath,FairCore,ClosureTest,Closure}.lean`; fixes finding H1
+- **Machine closure** (`Cert/{FairPath,FairCore,Marks,ClosureTest,Closure}.lean`; fixes finding H1
   of the adversarial review, and F4 and F6 to F8 of the review of PR 22).
   `certify_sound` is about the behaviors in which the model's fairness conditions hold. If
   none is, it says nothing: a model that never steps and declares fairness of an action
@@ -231,19 +231,34 @@ w.nonvacuousAt F 0` (the last is `w.oracle.nonvacuous (F.lcert w) helpers`)
   - What a failure means. `LiveOracle.fair_extension_iff` (for a World:
     `certify_closure_iff`): on a certificate whose `LiveOracle` check passes and whose nodes
     are all reachable from its initial nodes, the test passes iff every finite prefix of
-    every behavior of the model extends to a fair behavior. So for a certificate Spock
-    writes, `spockcert`'s "the model's fairness is not machine closed" is a statement about
-    the model: some finite run has no fair extension. Reachability of the nodes is a
-    hypothesis, not a check: a certificate with an unreachable node that starts no fair path
-    fails the test whatever the model is. `spockcert` prints the reason only when the rest
-    of the `LiveOracle` check passes.
+    every behavior of the model extends to a fair behavior. A certificate with an
+    unreachable node that starts no fair path fails the test whatever the model is, so
+    reachability is tested too: `LGraph.reachB ini` (`Cert/Marks.lean`) marks the initial
+    nodes and passes forward over the edges until a pass marks nothing new, and asks that
+    every node is marked; `LiveOracle.reachable` is that test on the certificate's graph. It
+    is sound (`LGraph.reachB_sound`: if it passes, every node is reachable from the initial
+    nodes); that it passes whenever every node is reachable is not proved. With it the
+    equivalence has no reachability hypothesis (`LiveOracle.fair_extension_iff_reachable`,
+    `certify_closure_iff_reachable`), and `certify_not_closed`: if the `LiveOracle` check and
+    the reachability test pass and `mcB` fails, the model's fairness is not machine closed.
+    `certify` does not run the reachability test and still rejects whenever `mcB` fails, so
+    the chunk and part theorems are unchanged. `spockcert` runs it only to word a failure:
+    when the rest of the `LiveOracle` check passes and `mcB` fails, it prints "the model's
+    fairness is not machine closed: a finite run of the model has no fair continuation" if
+    the reachability test passes, which is then a theorem about the model, and otherwise "a
+    certificate node has no fair continuation; the reachability test did not reach every
+    node from the initial nodes, so the node is not shown to be a state of the model". The
+    reachability test passes on the certificates of `ci/certs.txt`; the second message is
+    printed for none of them.
   - Examples (`Cert/ClosureExamples.lean`, by `decide`; `Cert/Kernel/Phantom.lean`, by
     `decide +kernel`): `mcPhantom` and `mcConflict` (two strongly fair helpers that exclude
     each other) are rejected and not machine closed; `mcGap` (a strongly fair helper enabled
     at a node a fair path leaves for good, although the node stays reachable) is machine
     closed and accepted, which the test of PR 22 rejected; `mcLate` (a step of a helper that
-    starts where the helper is disabled) is accepted. `Phantom.not_closed` is the statement
-    about the model, by `certify_closure_iff`.
+    starts where the helper is disabled) is accepted. `reachB_cycle`, `reachB_unreachable` and
+    `reachB_two_passes` (a graph whose nodes are not in the order they are discovered) are
+    the reachability test. `Phantom.not_closed` is the statement about the model, by
+    `certify_not_closed` with `Phantom.reachable`.
   - Cost: per helper and round, its enabledness at every node, its steps (at every node for
     a strongly fair helper, where it is enabled for a weakly fair one) and one backward
     reachability; one round on every corpus model. The test is one computation over the
@@ -359,7 +374,7 @@ reported.
   erroring-view mutant runs unbound, so it fails on `total`, not on the binding.
 - A vacuous refinement: `ci/vacuous/phantom.spock`'s `stuck` (no step, weak fairness of an
   action outside `next`). Spock passes it and writes a certificate; `spockcert` fails it
-  ("the model's fairness is not machine closed: a certificate node has no fair
+  ("the model's fairness is not machine closed: a finite run of the model has no fair
   continuation"), whole and in chunk 0, and passes `toggles`, the same fairness on a model
   that takes the action, and `avoids`, a strongly fair action outside `next` that is enabled
   at a state every fair behavior leaves for good (the graph of `mcGap`). The kernel form is

@@ -10,9 +10,11 @@ the check and exact tests:
 - a pass gives machine closure of the concrete spec: every finite prefix of a behavior of
   `Init ∧ □[Next]` extends to a fair behavior (`fair_extension`), and a fair behavior exists
   (`refines_nonvacuous`);
-- when every certificate node is reachable from an initial node, as in a certificate the
-  model checker writes, the test passes exactly when the concrete spec is machine closed
-  (`fair_extension_iff`), so a failure is never an artefact of the graph.
+- when every certificate node is reachable from an initial node, the test passes exactly
+  when the concrete spec is machine closed (`fair_extension_iff`), so a failure is never an
+  artefact of the graph. Reachability is itself tested (`LiveOracle.reachable`, forward
+  passes, sound), and on a pass of that test the hypothesis is discharged
+  (`fair_extension_iff_reachable`).
 
 Std only, Lean 4.36.
 -/
@@ -215,6 +217,30 @@ theorem fair_extension_iff (hs : o.safeOK c = true) (hx : o.Exact) {ks : List κ
   ⟨fun h e₀ he₀ N => fair_extension hs hx hks h e₀ he₀ N,
    fun h => (LGraph.mcB_iff (fgraph_closed hs) hks).mpr
      (machineClosed_of_fair_extension hs hx hreach h)⟩
+
+/-- **The reachability test** on the certificate graph: forward passes from the certificate's
+    initial nodes mark every node (`LGraph.reachB`). -/
+def reachable (o : LiveOracle σ τ O ι κ) (c : LCert σ τ ι κ) : Bool :=
+  (o.fgraph c).reachB ((List.range o.inits.length).map c.ini)
+
+/-- On a pass of the reachability test, every certificate node is reachable from an initial
+    node: the hypothesis of `fair_extension_iff` and of `live_complete`. -/
+theorem reach_of_reachable (h : o.reachable c = true) : ∀ n, n < c.size →
+    (o.fgraph c).Reach (fun n => ∃ k, k < o.inits.length ∧ n = c.ini k) n :=
+  LGraph.reachB_sound (fun n hn => by
+    obtain ⟨k, hk, rfl⟩ := List.mem_map.mp hn
+    exact ⟨k, List.mem_range.mp hk, rfl⟩) h
+
+/-- **The test decides machine closure of the concrete spec, on a certificate that passes the
+    reachability test.** No hypothesis about the graph is left: the safety part of the check,
+    exact tests, and `reachable` are computed or proved of the oracle. -/
+theorem fair_extension_iff_reachable (hs : o.safeOK c = true) (hx : o.Exact) {ks : List κ}
+    (hks : ∀ k, k ∈ ks) (hr : o.reachable c = true) :
+    (o.fgraph c).mcB o.sf ks = true ↔
+      ∀ e₀, o.concrete.toSpec.safety_stutter e₀ → ∀ N,
+        ∃ e, (∀ t, t ≤ N → e t = e₀ t) ∧ o.concrete.toSpec.safety_stutter e ∧
+          ∀ k, fairness (o.sf k) (o.H k) e :=
+  fair_extension_iff hs hx hks (reach_of_reachable hr)
 
 end LiveOracle
 

@@ -102,6 +102,13 @@ theorem LGraph.Path.reach (hG : G.Closed) (P : G.Path) (t : Nat) :
       rw [show t + (d + 1) = t + d + 1 by omega, hs.2]
       exact .step ih hs.1
 
+/-- The path from position `T` on. -/
+def LGraph.Path.drop (hG : G.Closed) (P : G.Path) (T : Nat) : G.Path where
+  ν := fun t => P.ν (T + t)
+  ε := fun t => P.ε (T + t)
+  start := P.lt hG T
+  step := fun t => P.step (T + t)
+
 /-- A fair path from a node gives one from every node that reaches it. -/
 theorem LGraph.FairFrom.of_reach (hG : G.Closed) {sf : κ → Bool} {n m : Nat}
     (hr : G.Reach (fun x => x = n) m) (h : G.FairFrom sf m) : G.FairFrom sf n := by

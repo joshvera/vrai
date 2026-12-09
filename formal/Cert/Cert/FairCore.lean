@@ -70,6 +70,25 @@ def LGraph.Path.unrestrict {Z : Nat → Bool} (P : (G.restrict Z).Path) : G.Path
       · simp only [hz, ↓reduceIte] at h ⊢; exact h
       · simp only [hz] at h ⊢; exact h.2
 
+/-- A path whose nodes are all in `Z` is a path of the graph restricted to `Z`. -/
+def LGraph.Path.restrict (P : G.Path) (Z : Nat → Bool) (hZ : ∀ t, Z (P.ν t) = true) :
+    (G.restrict Z).Path where
+  ν := P.ν
+  ε := P.ε
+  start := P.start
+  step := fun t => by
+    have h := P.step t
+    revert h
+    cases P.ε t with
+    | none => exact id
+    | some j =>
+      intro h
+      have h : j < G.deg (P.ν t) ∧ P.ν (t + 1) = G.tgt (P.ν t) j := h
+      show j < G.deg (P.ν t) ∧
+        P.ν (t + 1) = if Z (G.tgt (P.ν t) j) = true then G.tgt (P.ν t) j else P.ν t
+      rw [← h.2, hZ (t + 1)]
+      exact ⟨h.1, rfl⟩
+
 theorem LGraph.Path.unrestrict_fair {Z : Nat → Bool} {sf : κ → Bool} (P : (G.restrict Z).Path)
     (h : P.Fair sf) : P.unrestrict.Fair sf := fun k => by
   refine FairT.mono (fun _ h => h) (fun t ht => ?_) (h k)
@@ -228,29 +247,14 @@ theorem LGraph.Path.fairCore (hG : G.Closed) (P : G.Path) {sf : κ → Bool} (hf
   obtain ⟨T, hT⟩ := P.settles hf ks
   let S : Nat → Bool := fun n => decide (∃ t, T ≤ t ∧ P.ν t = n)
   have hin : ∀ t, T ≤ t → S (P.ν t) = true := fun t ht => decide_eq_true ⟨t, ht, rfl⟩
-  -- Inside `S` the path's later nodes stay reachable.
+  -- Inside `S` the path's later nodes stay reachable: its tail is a path of `G.restrict S`.
   have hreach : ∀ t, T ≤ t → ∀ d,
       (G.restrict S).Reach (fun x => x = P.ν t) (P.ν (t + d)) := by
     intro t ht d
-    induction d with
-    | zero => exact .init rfl (P.lt hG t)
-    | succ d ih =>
-      have hs := P.step (t + d)
-      revert hs
-      cases P.ε (t + d) with
-      | none =>
-        intro hs
-        rw [show t + (d + 1) = t + d + 1 by omega, show P.ν (t + d + 1) = P.ν (t + d) from hs]
-        exact ih
-      | some j =>
-        intro hs
-        have hs : j < G.deg (P.ν (t + d)) ∧ P.ν (t + d + 1) = G.tgt (P.ν (t + d)) j := hs
-        have hz : S (G.tgt (P.ν (t + d)) j) = true := by rw [← hs.2]; exact hin _ (by omega)
-        have := LGraph.Reach.step (G := G.restrict S) ih hs.1
-        rwa [show (G.restrict S).tgt (P.ν (t + d)) j = P.ν (t + (d + 1)) by
-          show (if S (G.tgt (P.ν (t + d)) j) = true then G.tgt (P.ν (t + d)) j
-            else P.ν (t + d)) = _
-          simp only [hz, ↓reduceIte]; exact hs.2.symm] at this
+    have h : (G.restrict S).Reach (fun x => x = P.ν (T + (t - T))) (P.ν (T + (t - T + d))) :=
+      (((P.drop hG T).restrict S fun u => hin (T + u) (Nat.le_add_right T u)).reach
+        (LGraph.restrict_closed hG S) (t - T) d)
+    rwa [show T + (t - T + d) = t + d by omega, show T + (t - T) = t by omega] at h
   -- A step of `k` on the path, after `T`, is a step of `k` inside `S`.
   have htakes : ∀ k t, T ≤ t → G.isH k (P.ν t) (P.ε t) = true →
       (G.restrict S).dis sf k (P.ν t) = true := by

@@ -81,4 +81,20 @@ def mcLate : LGraph Unit :=
 
 theorem mcLate_accepted : mcLate.mcB (fun _ => true) [()] = true := by decide
 
+/-! ### The reachability test (`LGraph.reachB`, Marks.lean) -/
+
+/-- A cycle through three nodes in the order of their numbers: one pass reaches them all. -/
+theorem reachB_cycle :
+    (mcBase Unit 3 (fun _ => 1) (fun n _ => (n + 1) % 3)).reachB [0] = true := by decide
+
+/-- Node 1 has no edge to it: the test fails. -/
+theorem reachB_unreachable :
+    (mcBase Unit 2 (fun _ => 1) (fun _ _ => 0)).reachB [0] = false := by decide
+
+/-- With the edges `0 → 2 → 1 → 3` the first pass does not mark node 3 (node 1 is marked
+    after its turn), and the second does. -/
+theorem reachB_two_passes :
+    (mcBase Unit 4 (fun _ => 1) (fun n _ => [2, 3, 1, 3].getD n 0)).reachB [0] = true := by
+  decide
+
 end LeslieSim

@@ -76,32 +76,30 @@ theorem closure_test_fails :
           !(w.oracle.fgraph (file.lcert w)).mcB w.oracle.sf (List.finRange _)
       | .error _ => false) = true := by decide +kernel
 
+/-- The reachability test passes: the certificate's one node is its initial node. -/
+theorem reachable :
+    (match World.ofIR prog 0 with
+      | .ok w => w.oracle.reachable (file.lcert w)
+      | .error _ => false) = true := by decide +kernel
+
 /-- The model's fairness is not machine closed: its one behavior, which stutters at the
     initial state forever, is the only extension of its first state and is not fair
-    (`certify_closure_iff`, the certificate's one node being its initial node). -/
+    (`certify_not_closed`: the check, the reachability test and the failure of the
+    machine-closure test are all computed). -/
 theorem not_closed : ∃ w, World.ofIR prog 0 = .ok w ∧
     ¬ ∀ e₀, w.concrete.toSpec.safety_stutter e₀ → ∀ N,
       ∃ e, (∀ t, t ≤ N → e t = e₀ t) ∧ w.concrete.toSpec.safety_stutter e ∧
         ∀ k, fairness (w.sf k) (w.H k) e := by
   have hrest := rest_passes
   have hfail := closure_test_fails
-  revert hrest hfail
+  have hreach := reachable
+  revert hrest hfail hreach
   cases World.ofIR prog 0 with
   | error _ => intro h; cases h
   | ok w =>
-    intro hrest hfail
+    intro hrest hfail hreach
     simp only [Bool.and_eq_true, Bool.not_eq_true'] at hrest hfail
-    refine ⟨w, rfl, fun hmc => ?_⟩
-    have hsize : (file.lcert w).size = 1 := rfl
-    have h0 : 0 < w.initsL.length := by
-      cases hl : w.initsL with
-      | nil => rw [hl] at hfail; simp at hfail
-      | cons _ _ => simp
-    have hpass : (w.oracle.fgraph (file.lcert w)).mcB w.oracle.sf (List.finRange _) = true :=
-      (certify_closure_iff w file hrest.2 fun n hn =>
-        .init ⟨0, h0, by rw [hsize] at hn; show n = 0; omega⟩ hn).mpr hmc
-    rw [hfail.2] at hpass
-    cases hpass
+    exact ⟨w, rfl, certify_not_closed w file hrest.2 hreach hfail.2⟩
 
 /-- `phantom` is the model's `next`: the model toggles its state. -/
 def live : Program := progWith 2

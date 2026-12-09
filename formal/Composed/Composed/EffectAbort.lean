@@ -488,37 +488,77 @@ def PartsKeep (I : σ → Prop) : {α : Type} → Prog E σ ε α → Prop
   | _, .bind x f => PartsKeep I x ∧ ∀ a, PartsKeep I (f a)
   | _, .loop k _ => ∀ a, PartsKeep I (k a)
 
-/-- A run with an empty log performed no operation that returned. If its step-layer parts keep
-`I`, and so does an operation that fails with an error in `K`, a run that ends well, or fails
-with an error in `K`, keeps `I`. -/
-theorem runL_nil_keeps_on {h : Handler E σ ε} {I : σ → Prop} {K : ε → Prop}
-    (hop : ∀ β (c : E β) s e s', I s → K e → (h β c).Run s (.err e s') → I s')
+/-- Every operation of the program is in `P`. -/
+def OpsSat (P : (β : Type) → E β → Prop) : {α : Type} → Prog E σ ε α → Prop
+  | _, .act _ => True
+  | β, .op c => P β c
+  | _, .bind x f => OpsSat P x ∧ ∀ a, OpsSat P (f a)
+  | _, .loop k _ => ∀ a, OpsSat P (k a)
+
+theorem opsSat_true : ∀ {α : Type} (x : Prog E σ ε α), OpsSat (fun _ _ => True) x
+  | _, .act _ => trivial
+  | _, .op _ => trivial
+  | _, .bind x f => ⟨opsSat_true x, fun a => opsSat_true (f a)⟩
+  | _, .loop k _ => fun a => opsSat_true (k a)
+
+theorem opsSat_lift {ρ : Type} (F : Lens ρ σ) {P : (β : Type) → E β → Prop} :
+    ∀ {α : Type} (x : Prog E σ ε α), OpsSat P x → OpsSat P (lift F x)
+  | _, .act _, _ => trivial
+  | _, .op _, h => h
+  | _, .bind x f, h => ⟨opsSat_lift F x h.1, fun a => opsSat_lift F (f a) (h.2 a)⟩
+  | _, .loop k _, h => fun a => opsSat_lift F (k a) (h a)
+
+/-- **A run with an empty log performed no operation that returned.** If its step-layer parts
+keep `I`, the run ends in a state of `I`, or it failed at an operation of the program, run from
+a state of `I`: the first operation it reached. -/
+theorem runL_nil_site {h : Handler E σ ε} {I : σ → Prop} {P : (β : Type) → E β → Prop}
     {x : Prog E σ ε α} {s : σ} {tr : List (Event E)} {o : Out σ ε α} (hr : RunL h x s tr o) :
-    tr = [] → PartsKeep I x → I s → (∀ e s', o = .err e s' → K e) → I o.state := by
+    tr = [] → OpsSat P x → PartsKeep I x → I s →
+      I o.state ∨ ∃ e s' s₀ β, ∃ c : E β, o = .err e s' ∧ P β c ∧ I s₀ ∧
+        (h β c).Run s₀ (.err e s') := by
   induction hr with
-  | act hx => intro _ hk hI _; exact hk _ _ hI hx
+  | act hx => intro _ _ hk hI; exact Or.inl (hk _ _ hI hx)
   | @op _ c s o hc =>
-    intro htr _ hI hK
+    intro htr hp _ hI
     cases o with
     | ok b s' => cases htr
-    | err e s' => exact hop _ c _ _ _ hI (hK e s' rfl) hc
+    | err e s' => exact Or.inr ⟨e, s', s, _, c, rfl, hp, hI, hc⟩
   | bindOk _ _ ih₁ ih₂ =>
-    intro htr hk hI hK
+    intro htr hp hk hI
     obtain ⟨h₁, h₂⟩ := List.append_eq_nil_iff.1 htr
-    exact ih₂ h₂ (hk.2 _) (ih₁ h₁ hk.1 hI (fun _ _ he => nomatch he)) hK
+    rcases ih₁ h₁ hp.1 hk.1 hI with hI' | ⟨_, _, _, _, _, he, _⟩
+    · exact ih₂ h₂ (hp.2 _) (hk.2 _) hI'
+    · cases he
   | bindErr _ ih =>
-    intro htr hk hI hK
-    exact ih htr hk.1 hI fun e s' he => hK e s' (by cases he; rfl)
+    intro htr hp hk hI
+    rcases ih htr hp.1 hk.1 hI with hI' | ⟨e, s', s₀, β, c, he, hpc, hI₀, hc⟩
+    · exact Or.inl hI'
+    · cases he
+      exact Or.inr ⟨_, _, s₀, β, c, rfl, hpc, hI₀, hc⟩
   | loop _ ih =>
-    intro htr hk hI hK
-    refine ih htr ⟨hk _, fun r => ?_⟩ hI hK
-    cases r with
-    | inl a => exact hk
-    | inr b =>
-      intro s o hI' ho
-      rw [Act.run_pure] at ho
-      subst ho
-      exact hI'
+    intro htr hp hk hI
+    refine ih htr ⟨hp _, fun r => ?_⟩ ⟨hk _, fun r => ?_⟩ hI
+    · cases r with
+      | inl a => exact hp
+      | inr b => exact trivial
+    · cases r with
+      | inl a => exact hk
+      | inr b =>
+        intro s o hI' ho
+        rw [Act.run_pure] at ho
+        subst ho
+        exact hI'
+
+/-- If the step-layer parts of a run with an empty log keep `I`, and so does an operation that
+fails with an error in `K`, a run that ends well, or fails with an error in `K`, keeps `I`. -/
+theorem runL_nil_keeps_on {h : Handler E σ ε} {I : σ → Prop} {K : ε → Prop}
+    (hop : ∀ β (c : E β) s e s', I s → K e → (h β c).Run s (.err e s') → I s')
+    {x : Prog E σ ε α} {s : σ} {tr : List (Event E)} {o : Out σ ε α} (hr : RunL h x s tr o)
+    (htr : tr = []) (hk : PartsKeep I x) (hI : I s) (hK : ∀ e s', o = .err e s' → K e) :
+    I o.state := by
+  rcases runL_nil_site hr htr (opsSat_true x) hk hI with hI' | ⟨e, s', s₀, β, c, rfl, -, hI₀, hc⟩
+  · exact hI'
+  · exact hop β c s₀ e s' hI₀ (hK e s' rfl) hc
 
 /-- `runL_nil_keeps_on` for a handler whose every failed operation keeps `I`. -/
 theorem runL_nil_keeps {h : Handler E σ ε} {I : σ → Prop}

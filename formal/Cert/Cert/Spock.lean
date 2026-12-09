@@ -403,11 +403,12 @@ theorem certify_nonvacuous (w : World) (F : File) (h : certify w F = true) :
     (World.nonvacuousAt_zero h.2)
 
 /-- **The machine-closure test is exact for the model.** On a certificate whose `LiveOracle`
-    check passes and whose nodes are all reachable from its initial nodes (so for every
-    certificate Spock writes), the test passes iff the model's fairness is machine closed:
+    check passes and whose nodes are all reachable from its initial nodes, the test passes
+    iff the model's fairness is machine closed:
     every finite prefix of every behavior of the model extends to a behavior in which each of
     the model's fairness conditions holds. A failure of the test is a finite run of the model
-    with no fair extension, never an artefact of the graph. -/
+    with no fair extension, never an artefact of the graph. `certify_closure_iff_reachable`
+    is the form with the reachability hypothesis replaced by a test. -/
 theorem certify_closure_iff (w : World) (F : File) (hc : w.oracle.check (F.lcert w) = true)
     (hreach : ∀ n, n < (F.lcert w).size → (w.oracle.fgraph (F.lcert w)).Reach
       (fun n => ∃ k, k < w.initsL.length ∧ n = (F.lcert w).ini k) n) :
@@ -417,6 +418,31 @@ theorem certify_closure_iff (w : World) (F : File) (hc : w.oracle.check (F.lcert
           ∀ k, fairness (w.sf k) (w.H k) e :=
   LiveOracle.fair_extension_iff (LiveOracle.safeOK_of_check _ _ hc) w.oracle_exact
     List.mem_finRange hreach
+
+/-- **The machine-closure test is exact for the model, on a certificate that passes the
+    reachability test** (`LiveOracle.reachable`: forward passes from the initial nodes mark every
+    node). Both hypotheses are Boolean tests of the certificate. `spockcert` says "not
+    machine closed" exactly when both pass and the machine-closure test fails
+    (`certify_not_closed`). -/
+theorem certify_closure_iff_reachable (w : World) (F : File)
+    (hc : w.oracle.check (F.lcert w) = true) (hr : w.oracle.reachable (F.lcert w) = true) :
+    (w.oracle.fgraph (F.lcert w)).mcB w.sf (List.finRange _) = true ↔
+      ∀ e₀, w.concrete.toSpec.safety_stutter e₀ → ∀ N,
+        ∃ e, (∀ t, t ≤ N → e t = e₀ t) ∧ w.concrete.toSpec.safety_stutter e ∧
+          ∀ k, fairness (w.sf k) (w.H k) e :=
+  certify_closure_iff w F hc (LiveOracle.reach_of_reachable hr)
+
+/-- **What `spockcert`'s "not machine closed" means.** The `LiveOracle` check and the
+    reachability test pass and the machine-closure test fails: then some finite run of the
+    model has no extension in which each of the model's fairness conditions holds. -/
+theorem certify_not_closed (w : World) (F : File) (hc : w.oracle.check (F.lcert w) = true)
+    (hr : w.oracle.reachable (F.lcert w) = true)
+    (hmc : (w.oracle.fgraph (F.lcert w)).mcB w.sf (List.finRange _) = false) :
+    ¬ ∀ e₀, w.concrete.toSpec.safety_stutter e₀ → ∀ N,
+      ∃ e, (∀ t, t ≤ N → e t = e₀ t) ∧ w.concrete.toSpec.safety_stutter e ∧
+        ∀ k, fairness (w.sf k) (w.H k) e := fun h => by
+  rw [(certify_closure_iff_reachable w F hc hr).mpr h] at hmc
+  cases hmc
 
 /-- The model's reachable states, by its own `init` and steps. -/
 inductive World.Reach (w : World) : Val → Prop

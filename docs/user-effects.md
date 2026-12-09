@@ -36,7 +36,8 @@
   and IR), RFD0005 (refinement), RFD0008 (trace validation)
 - Code: `formal/Composed/Composed/{Effects,EffectLift,EffectReplay}.lean`, the extensions
   `{EffectKeyed,EffectHidden,EffectAbort}.lean` (per-key instances, hidden steps, partial lines;
-  see "Extensions"), `EffectAttempt.lean` and `Examples/NetAttempt.lean` (failed attempts),
+  see "Extensions"), `Effect{Attempt,Failed,AttemptDriver,Answer,Frontier,Adequacy}.lean` and
+  `Examples/NetAttempt{,Hidden,Ops}.lean` (failed attempts),
   `formal/Composed/Composed/Examples/NetEffect.lean` (branch
   `claude/project-thread-r5bcni` of joshvera/spock-composed-semantics, on `main` d5f4622; rev 11
   is commit 730c4fd, rev 12 is commit 489511b, rev 13 is commit c10efb8, rev 13.1 is `main` caf0ad7, and rev 14 is this change on top
@@ -88,8 +89,9 @@ the handler's state, which is what makes a driver a handler. What is proved:
 | `hsteps_iff_frontier`, `hsteps_iff_witness`, `hsteps_iff_conforms` | EffectHidden | a log with hidden steps between lines is accepted from an initial state exactly if Typed TLA has a witness path for its lines padded with unlabelled observations, in the system whose unlabelled steps are the hidden relation |
 | `abort_ends`, `acheck_exact`, `acheck_exact_in`, `acheck_after_abort` | EffectAbort | the checker for a log of lines and one partial line (an action the harness did not complete) is exact when it answers, also with hidden steps inside actions; nothing is accepted after a partial line |
 | `errL_iff`, `errL_sim`, `acheck_harness`, `acheck_cancel`, `acheck_at_end`, their `_in` forms, `adriver_accepted`, `adriverIn_accepted`, `rollback_related`, `rollback_related_hid` | EffectAbort | **the driver theorem for logs with a partial line**, from the driver's run and `HSim` alone: a run that failed at an op, was stopped before it, or ended and was not written, is an accepted partial line, also with hidden steps inside the action and with fuel; a run that failed with no op returned and nothing changed leaves the driver related to the model once the workload's state is put back (after a gap of the model, with hidden steps) |
-| `run_classified`, `attempts_cases`, `attempts_sim`, `acheck_attempts`, `verdict_attempts`, `hverdict_attempts`, `attempts_accepted`, `verdict_attempts_world`, `skip_world_ops`, `covering_attempts`, `line_logs_agree`, `null_not_covering` | EffectAttempt | **the driver theorem over attempts**: an execution is good runs, failed runs the harness goes on after, and at most one partial line (a run that failed at an op, was stopped before one, or ended and was not written); if the driver simulates the model on good outcomes (`HSim`) and each failed attempt it goes on after is matched by a gap of the model (`FSim`: nothing, or hidden steps), no log of any execution is rejected; with coverage the driver writes exactly the model's logs of lines, and the driver whose every call fails covers nothing |
-| `safeF_closed`, `FClosed.safeF`, `safeF_iff`, `sim_fclosed`, `safeF_not_rejected`, `unsafe_rejected`, `safeF_iff_never_rejected` | EffectAttempt | **never rejected, exactly**: the model explains every log of the driver from the validator's frontier if and only if some relation between driver states and frontiers is kept by every attempt (a failed attempt keeps the frontier, a line moves it to its post-image, a partial line is accepted from it); a simulation gives such a relation; when the validator answers, this is the driver none of whose logs it rejects |
+| `run_classified`, `attempts_cases`, `attempts_casesK`, `skip_world_site`, `skip_world`, `skip_world_ops`, `attempts_sim`, `attempts_simK`, `acheck_attempts`, `acheck_attemptsK`, `verdict_attempts`, `hverdict_attempts`, `attempts_accepted`, `verdict_attempts_world`, `covering_attempts`, `line_logs_agree`, `null_not_covering` | EffectAttempt, EffectFailed, EffectAttemptDriver, EffectAdequacy | **the driver theorem over attempts**: an execution is good runs, failed runs the harness goes on after, and at most one partial line (a run that failed at an op, was stopped before one, or ended and was not written); if the driver simulates the model on good outcomes (`HSim`) and each failed attempt it goes on after is matched by a gap of the model (`FSim`: nothing, or hidden steps), the model explains the log of every execution. About the validator: with atomic failures it does not reject the log; with failures matched by hidden steps it does not reject the log of an execution with at most `k` failed attempts in a row, with a closure bounded accordingly. With coverage the driver writes exactly the model's logs of lines, and the driver whose every call fails covers nothing |
+| `acheck_answers`, `acheck_answers_id`, `acheck_answers_closerK`, `verdict_answers` | EffectAnswer | **the validator answers** on every log, from every frontier and with any fuel, for a model whose handlers and actions list their outcomes and have no loop (`Searchable`), with no hidden steps or with a bounded closure of a hidden relation whose successors are listed |
+| `safeF_closed`, `FClosed.safeF`, `safeF_iff`, `sim_fclosed`, `safeF_not_rejected`, `unsafe_rejected`, `safeF_iff_never_rejected`, `safeF_iff_never_rejected_id` | EffectFrontier | **never rejected, exactly**: the model explains every log of the driver from the validator's frontier if and only if some relation between driver states and frontiers is kept by every attempt (a failed attempt keeps the frontier, a line moves it to its post-image, a partial line is accepted from it); a simulation gives such a relation; for a searchable model this is the driver every log of which the validator answers on and does not reject |
 | `part_fails_sim`, `blocks_ne_sim`, `nesim_world` | EffectAbort | the two failures that are not log entries: a run of the driver that failed in a step-layer part is a failing run of the model, and, with the obligation `NESim` (a driver returns `NotEnabled` only where the model's op has no outcome), `NotEnabled` after an op is the model blocking after an op |
 | `stuck_refines` | Effects | the limit: `Refines` is safety only; a handler with no outcomes refines everything |
 
@@ -415,8 +417,8 @@ what `Steps` states. With the proposed partial line ("Extensions") both ends are
 second as a partial line with no op, and the theorem covers them (`acheck_harness`); the log
 still ends there (`abort_ends`, `acheck_after_abort`).
 
-Failed attempts (`EffectAttempt.lean`, `Examples/NetAttempt.lean`). Implemented in Lean; no
-part of it is in Spock.
+Failed attempts (`Effect{Attempt,Failed,AttemptDriver,Answer,Frontier,Adequacy}.lean`,
+`Examples/NetAttempt{,Hidden,Ops}.lean`). Implemented in Lean; no part of it is in Spock.
 
 *The gap it closes.* `leaky` is a network driver with `HSim Eq leaky bag` whose `send` can time
 out after the message went out. Its harness goes on after the failed `pass`, the next `deliver`
@@ -439,17 +441,21 @@ alone (`died_sim`, from `aborts_harness_sim`, `aborts_cut_sim`, `aborts_end_sim`
 
 `Recover` is the harness's policy: `keep`, whether it goes on given the ops that returned
 before the failure and the error, and `back`, the state it goes on from (in a world: the
-workload's state before the run, the handler's state at the failure). `Recover.world keep` goes
-on only when no op returned; `Recover.worldOps keep` goes on wherever the run failed. An
-execution is `Steps (AttStep ..)`, and `logOf` is its log. A failed attempt is a hidden step of
-the driver (`Skip`), and an execution is lines with any number of failed attempts before each
-and after the last, then possibly a partial line (`attempts_cases`). So the theorems of
-"Extensions" for a driver with gaps apply with the gap `Reach Skip`.
+workload's state before the run, the handler's state at the failure). In a world the policy
+is `Recover.worldOn on keep`, by the ops that returned: `Recover.world keep` goes on only when
+no op returned; `Recover.worldOps keep` goes on wherever the run failed. An execution is
+`Steps (AttStep ..)`, and `logOf` is its log. A failed attempt is a hidden step of the driver
+(`Skip`), and an execution is lines with any number of failed attempts before each and after
+the last, then possibly a partial line (`attempts_cases`). So the theorems of "Extensions" for
+a driver with gaps apply with the gap `Reach Skip`. An execution with at most `k` failed
+attempts in a row (`failsLe k 0`) has the gap `ReachK Skip k` (`attempts_casesK`).
 
-Every run of an action is one of four things (`run_classified`): a line; a failed attempt, if
-the harness goes on; a partial line, if it failed at an op; or a failure in a step-layer part
-that the harness does not go on after. The last has no attempt. For a simulating driver it is a
-failure of the model with the same ops and error (`part_fails_sim`), reported outside the log.
+Every run of an action is one of four things, by the policy (`run_classified`): a line, if it
+ended well; a failed attempt, if it failed and the harness goes on (`keep`), wherever it
+failed; a partial line, if the harness does not go on and it failed at an op; or a failure in
+a step-layer part that the harness does not go on after. The last has no attempt. For a
+simulating driver it is a failure of the model with the same ops and error (`part_fails_sim`),
+reported outside the log.
 
 *The obligation on failed outcomes.* `FSim keep R G₂ h₁`: a failed op of the driver with an
 error in `keep`, from related states, leaves the driver related to a state the model's gap `G₂`
@@ -458,37 +464,59 @@ reaches. It is met in three ways.
 1. `G₂ := Eq`. The failure is atomic up to `R` (`fsim_atomic`; the hypothesis `hf` of
    `rollback_related`). Validator: `verdict`, or `acheck Closer.id` for a log with a partial
    line.
-2. `G₂ := Reach H₂`. The model matches the failure by hidden steps. Validator: `hverdict`, or
-   `acheck (Hd.closer n k)`. `leaky` meets it against the bag with the hidden step "a message
-   appears in flight" (`leaky_fsim_appears`), and the bag with that step explains every log of
-   `leaky` under a harness that goes on (`leaky_hidden`, `leaky_hidden_not_rejected`). The log
-   the plain validator rejects is accepted with one hidden step per gap
-   (`leaky_log_accepted_hidden`).
+2. `G₂ := Reach H₂`. The model matches the failure by hidden steps. `leaky` meets it against
+   the bag with the hidden step "a message appears in flight" (`leaky_fsim_appears`), and the
+   bag with that step explains every log of `leaky` under a harness that goes on
+   (`leaky_hidden`). That is a statement about `Explains`. The validators for this gap are
+   `hverdict` and `acheck (Hd.closer n k)`, which answer only where the hidden reach is
+   finite; the reach of `appears` is not, and no closer for it answers on any frontier
+   (`appears_no_closer`). What holds of a validator there is the bounded statement below.
 3. The error is not in `keep`. Nothing is asked (`fsim_none`). The harness writes the failed
    run as a partial line and the log ends; `acheck` accepts it from `HSim` alone.
 
 In a world `FSim` on the handler gives the obligation on attempts, `GapSim (World R) Skip
-(World G₂)`, with nothing asked of the workload (`skip_world`), for a harness that goes on only
-when no op returned. A harness that goes on after ops returned and writes nothing for them
-(`Recover.worldOps`) owes more: those ops are in no line, so the model has to match each good
-outcome by its gap as well (`OSim`, `skip_world_ops`). `flakyFifo` meets it against the bag
-with a hidden step that adds or takes a message (`flakyFifo_osim`, `flaky_retry_ops`;
+(World G₂)`, with nothing asked of the workload, for a harness that goes on only when no op
+returned and a reflexive `G₂` (`skip_world`): such a failed attempt changed nothing, or is one
+failed op of the action, run from the handler's state before the attempt (`skip_world_site`).
+A harness that goes on after ops returned and writes nothing for them (`Recover.worldOps`)
+owes more: those ops are in no line, so the model has to match each good outcome by its gap as
+well, and the gap is transitive (`OSim`, `skip_world_ops`). `flakyFifo` meets it against the
+bag with a hidden step that adds or takes a message (`flakyFifo_osim`, `flaky_retry_ops`;
 `stranded_failed` is the failed attempt). With `G₂ := Eq` it says that no op changes the state
 up to `R`.
 
 *The theorem.* Assume `HSim R h₁ h₂`, `PSim R` on the actions, views that agree on related
 states, a reflexive and transitive `G₂`, and `GapSim R Skip G₂`. Then for every execution from
 related states the model explains its log and ends where the driver does, in a related state or
-at the partial line (`attempts_sim`). When `acheck` answers it does not reject the log
-(`acheck_attempts`, `attempts_not_rejected`). For an execution that ends in a state:
-`verdict_attempts` (case 1), `hverdict_attempts` (case 2); with listed model handlers and
-enough fuel the end state is listed (`attempts_accepted`, `hattempts_accepted`,
-`attempts_abort_accepted`). `verdict_accepts_of_skips` derives `verdict_accepts` as the case of
-a harness that goes on after no failure. In a world the hypotheses are `HSim` and `FSim` on the
-handlers (`verdict_attempts_world`, `acheck_attempts_world`). `fifo`, `flakyFifo`, `totalFifo`
-and `countFifo` meet case 1 (`bag_attempts`). `leaky` does not meet case 1, through any `R`
-that relates the initial states (`leaky_not_fsim`, `leaky_no_sim`); it meets case 2, and case 3
-(`leaky_halt`).
+at the partial line (`attempts_sim`). This is a statement about `Explains`. What it gives about
+a validator depends on the gap, because a statement "when the validator answers" has content
+only where it answers.
+
+| gap | about the validator | does it answer |
+| --- | --- | --- |
+| `Eq` (case 1) | `acheck Closer.id` does not reject the log (`acheck_attempts`, `attempts_not_rejected`); for an execution that ends in a state `verdict_attempts`, and the end state is listed with enough fuel (`attempts_accepted`, `attempts_abort_accepted`). In a world, from `HSim` and `FSim` on the handlers: `verdict_attempts_world`, `acheck_attempts_world_eq` | yes, with any fuel, for a model without loops (`acheck_answers_id`, `verdict_answers`) |
+| at most `j` steps of a hidden relation `Hd.rel`, for an execution with at most `k` failed attempts in a row, each matched by at most `m` steps, `m * k ≤ j` | `acheck (Hd.closerK n j)` does not reject the log (`acheck_attemptsK`, from `attempts_simK`) | yes, with any fuel, for a model without loops and a hidden relation whose successors are listed (`acheck_answers_closerK`) |
+| `Reach H₂` (case 2) | `hverdict_attempts`, `hattempts_accepted`, `acheck_attempts` with `Hd.closer n k` | only where the hidden reach is finite. No instance in the examples: with `appears` no closer answers (`appears_no_closer`) |
+
+The model checker's answer is `none` when a search gave up, and "a model without loops" is
+`Searchable`: listed handlers and actions with no `loop`. For those the search never gives up
+(`gaveUp_noLoop`, from `Act.eval_noLoop`). The bag in the world is one (`bag_searchable`).
+
+`verdict_accepts_of_skips` derives `verdict_accepts` as the case of a harness that goes on
+after no failure. `fifo`, `flakyFifo`, `totalFifo` and `countFifo` meet case 1
+(`bag_attempts`), and every log of `totalFifo` is answered and not rejected, with any fuel
+(`totalFifo_never_rejected`). `leaky` does not meet case 1, through any `R` that relates the
+initial states (`leaky_not_fsim`, `leaky_no_sim`); it meets case 3 (`leaky_halt`), and case 2
+as far as `Explains` goes. About the validator, for `leaky`: the actions send to node 0 or 1
+only, so a failed attempt changed nothing or is one step of `appearsH`, "a message to node 0
+or 1 appears", which has two successors (`leaky_skip`). With at most `k` failed attempts in a
+row the validator with `appearsH.closerK m k` answers and does not reject (`leaky_bounded`),
+so every log is accepted with some bound (`leaky_hidden_accepted`), and the log the plain
+validator rejects is accepted with one hidden step (`leaky_log_accepted_hidden`). For the
+harness that goes on after ops returned, the statement from `OSim` is about `Explains` only
+(`flaky_retry_ops`: the reach of `churn` is not finite); about the validator there is the
+instance for the action `sendRecv` (`stranded_skip`, `flaky_retry_ops_bounded`), and no
+theorem from `OSim` for any actions.
 
 *Never rejected, exactly.* The theorem's hypothesis is a relation `R` between a state of the
 driver and one state of the model. The validator keeps a frontier, a set of model states, and
@@ -505,12 +533,17 @@ frontiers is `FClosed` when every attempt keeps it:
 (`FClosed.safeF`), so it is the greatest one: `SafeF s₁ F` holds if and only if some `FClosed`
 relation relates `s₁` to `F` (`safeF_iff`). No hypothesis on `G₂` is used. A simulation gives
 one, the frontiers that hold a state related to the driver's after a gap (`sim_fclosed`,
-`sim_safeF`). When the validator answers on every log of the driver, `SafeF` for its frontier
-is the statement that it rejects no log of any execution (`safeF_iff_never_rejected`;
+`sim_safeF`). For a closer with which the validator answers on every log from the frontier,
+`SafeF` for the frontier is the statement that the validator answers on the log of every
+execution and does not reject it, with any fuel (`safeF_iff_never_rejected`;
 `safeF_not_rejected`, and `unsafe_rejected`: a driver that is not safe has an execution whose
-log is rejected whenever the validator answers). `leaky` under a harness that goes on is not
-safe for the initial frontier, so no `FClosed` relation holds of it (`leaky_unsafe`,
-`leaky_no_fclosed`).
+log is rejected whenever the validator answers). For a searchable model and no hidden steps the
+validator does answer, so the equivalence has no hypothesis left
+(`safeF_iff_never_rejected_id`). `bag_safeF_iff` is that equivalence for every network driver
+and harness against the bag: `totalFifo` under `retry` is on the side where both hold
+(`totalFifo_never_rejected`), and `leaky` under `retry` on the side where both fail: it is not
+safe for the initial frontier, the validator rejects a log of it, and no `FClosed` relation
+holds of it (`leaky_unsafe`, `leaky_some_log_rejected`, `leaky_no_fclosed`).
 
 What this says about failed attempts: a driver that is never rejected is still never rejected
 after a failed attempt, for the frontier the validator had before it. That is necessary and
@@ -537,17 +570,24 @@ deliveries.
 - A run with no op that ended well and wrote no line (`idle_rollback`). It is not an attempt.
 - A failure in a step-layer part that the harness does not go on after. It has no attempt
   (`run_classified`): it is an error of the model.
-- Hidden steps with an infinite reach, in the validator. `Hd.closer` answers only where the
-  hidden reach is finite, which the reach of `appears` is not, so there the statement that
-  carries content is `leaky_hidden`. The bounded validator answers
-  (`leaky_log_accepted_hidden`), and the theorem over attempts is not stated for a bounded
-  gap: for at most `k` failed attempts per gap it would follow from `hverdictK_accepts_mul`
-  with the hidden relation `Skip`, and there is no fuel theorem for it.
+- Hidden steps with an infinite reach, in the validator. No closer answers for them
+  (`appears_no_closer`), so `leaky_hidden` and `flaky_retry_ops` are statements about
+  `Explains` and say nothing about a validator. The statement about the validator is bounded
+  (`acheck_attemptsK`): it needs a bound `k` on the failed attempts in a row, a hidden relation
+  with listed successors, and the obligation on attempts (`GapSim R Skip (ReachK Hd.rel m)`)
+  rather than on ops. `skip_world` reduces that obligation to `FSim` when no op returned, for
+  a hidden relation that matches the failure of every op; `appearsH` matches the failures of
+  the ops the actions perform, and `leaky_skip` is proved from the actions. For a harness
+  that goes on after ops returned there is no reduction to `OSim` with a bound.
+- Models with loops, in `acheck_answers`. The validator's answer on a model with a loop
+  depends on fuel, and one fuel for a whole log is not proved.
 - Hidden steps inside the driver's actions, combined with attempts, beyond `fsim_hid`.
 - The converse of the theorem for one `R`: that a safe driver has a relation meeting `HSim` and
   `FSim`. The exact statement is the frontier one.
-- `safeF_iff_never_rejected` assumes the validator answers on every log of the driver; it
-  uses classical logic to produce the rejected log.
+- `safeF_iff_never_rejected` assumes that the validator answers on every log from the
+  frontier. `safeF_iff_never_rejected_id` proves it for a searchable model and no hidden
+  steps; for a model with loops or a closer that does not answer it is a hypothesis. The
+  equivalence uses classical logic to produce the rejected log.
 - `Recover.world` and `Recover.worldOps` assume the generated runner can put the workload's
   state back. Coverage says nothing about how often a driver fails. Spock's Rust matcher is not
   modelled.
