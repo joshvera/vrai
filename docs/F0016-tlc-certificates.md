@@ -12,7 +12,7 @@
 - Builds on: [F0014](F0014-effects-and-certificates.md) §2 (the `LiveOracle` check, the
   version-2 certificate layout, Spock's ranking), leslie-sim Part 6 (`LCert`, `LiveOracle`,
   `LGraph.check_iff`).
-- Code: `formal/Cert/Cert/Explicit.lean`, `formal/Cert/Cert/ExplicitComplete.lean`,
+- Code: `formal/Cert/Cert/Explicit.lean`, `formal/Cert/Cert/ExplicitComplete.lean`, `formal/Cert/Cert/ExplicitBehaviour.lean`,
   `formal/Cert/TlcMain.lean` (exe `tlccert`), `formal/Cert/SpockWorld.lean` (exe
   `spockworld`), `tlc/` (dump, emitter, mutants, differential, transport, examples, CI
   drivers), `.github/workflows/tlc-certificates.yml`.
@@ -198,7 +198,16 @@ an initial node, and on every concrete behavior (`Init ∧ □[Next]`) on which 
 as declared, the image behavior satisfies each spec instance's WF (SF where strong).
 `certify_complete` builds the canonical certificate (`emit.py`'s shape, `q` = enabledness at
 the image, levels by `LiveOracle.live_complete`, noncomputably); no well-formedness of the dump
-is assumed. `emit.py`, which computes a ranking in practice, stays unverified: when it refuses
+is assumed. `World.Refines` is the behavioural notion, not a proxy for it:
+`World.refines_iff_behavioural` (`Cert/ExplicitBehaviour.lean`) proves it equivalent to fair
+stuttering refinement of the dumped graphs (`World.Behavioural`: an initial node exists, and
+every concrete behavior fair in every helper has an abstract behavior, fair in every spec
+instance, that equals its image up to stuttering, the conclusion of `certify_sound`), so
+`certify_iff_behavioural`: a certificate passes exactly when the dumped refinement holds. The
+converse direction takes fair behaviors through any reachable step from the certificate
+machinery itself: the World with the same concrete side, the identity mapping and no spec
+fairness refines trivially, so its certificate's fair extension serves. `emit.py`, which
+computes a ranking in practice, stays unverified: when it refuses
 a refinement that holds, that is a bug in `emit.py`, never a limit of the rule.
 
 ## Spock/TLC differential
