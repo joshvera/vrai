@@ -1,6 +1,6 @@
 name = "Cert"
 version = "0.1.0"
-defaultTargets = ["Cert", "spockcert", "tlccert", "spockworld"]
+defaultTargets = ["Cert", "spockcert", "tlccert", "spockworld", "spockwalk"]
 
 [[require]]
 name = "SpockIR"
@@ -20,6 +20,10 @@ root = "TlcMain"
 [[lean_exe]]
 name = "spockworld"
 root = "SpockWorld"
+
+[[lean_exe]]
+name = "spockwalk"
+root = "WalkMain"
 
 # Kernel-checked certificates that take minutes and gigabytes (KernelBig/README.md). Not a
 # default target: `lake build KernelBig`.
