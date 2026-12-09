@@ -63,7 +63,7 @@ def checkTree.rep (M : Model) (t : VTree) (h : checkGlobal M t = true) :
 
 theorem checkTree_sound (M : Model) (t : VTree) (h : checkTree M t = true) : Safe M := by
   simp only [checkTree, Bool.and_eq_true] at h
-  exact rep_sound (checkTree.rep M t h.1) (fun x hx => VTree.all_sound h.2 x hx)
+  exact rep_sound (checkTree.rep M t h.1) (fun x hx => Tree.all_sound h.2 x hx)
 
 end Pipeline
 

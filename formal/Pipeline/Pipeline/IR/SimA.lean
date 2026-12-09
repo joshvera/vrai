@@ -230,15 +230,18 @@ theorem sim_as_run {N : Nat} : ∀ (bs : List Action) {σ : Scope} {ks : List St
     exact sim_any_cons (sim_a_run a hk) (sim_as_run bs hks)
 end
 
-/-- **The simulation of actions.** When the IR lists the successors `l` of a lowered action:
-the Typed TLA action does not err; each of its successors is canonical with its encoding in
-`l`; each element of `l` is the encoding of one of its successors. -/
+/-- The IR's successor list `l` against a Typed TLA action's result `r`, in three clauses: `r`
+has no error; every successor in `r` is canonical and its encoding is in `l`; every element of
+`l` is the encoding of a successor in `r`. -/
+def Listed (r : List Val × Bool) (l : List SpockIR.Val) : Prop :=
+  r.2 = false ∧ (∀ s ∈ r.1, Canon s ∧ enc s ∈ l) ∧ ∀ w ∈ l, ∃ s ∈ r.1, enc s = w
+
+/-- **The simulation of actions.** When the IR lists the successors `l` of a lowered action
+without error, `l` is the Typed TLA action's successors (`Listed`). -/
 theorem sim_a {N : Nat} {σ : Scope} {a : Action} {st : Step} (hl : lowerA N σ a = some st)
     {n : Nat} {c : Ctx} {fuel : Nat} {ρ : ValEnv} {env : Env} {l : List SpockIR.Val}
     (hR : EnvRel N σ ρ env) (h : collect (outs (stepD (semAt n c fuel) env st)) = .ok l) :
-    (evalAction ρ a).2 = false ∧
-    (∀ s ∈ (evalAction ρ a).1, Canon s ∧ enc s ∈ l) ∧
-    (∀ w ∈ l, ∃ s ∈ (evalAction ρ a).1, enc s = w) := by
+    Listed (evalAction ρ a) l := by
   obtain ⟨-, hne, hmem⟩ := SpockIR.collect_outs_ok (SpockIR.img_stepD _ _ _) h
   obtain ⟨h1, h2, h3⟩ := sim_a_run a hl n c fuel ρ env default hR hne
   exact ⟨h1, fun s hs => ⟨(h2 s hs).1, (hmem _).2 (h2 s hs).2⟩, fun w hw => h3 w ((hmem w).1 hw)⟩
