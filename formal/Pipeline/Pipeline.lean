@@ -8,4 +8,5 @@ import Pipeline.Paxos
 import Pipeline.LostUpdate
 import Pipeline.Verify
 import Pipeline.Replay
+import Pipeline.IR.Check
 import Pipeline.Proofs
