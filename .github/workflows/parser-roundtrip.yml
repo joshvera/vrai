@@ -1,0 +1,34 @@
+name: parser-roundtrip
+# The parser round trip (spock/crates/spock_syntax/tests/roundtrip.rs): every .spock file in
+# the repository, token mutants of them and random syntax trees parse back to the same tree
+# after the formatter and after an independent printer of the tree. `cargo test` runs a few
+# thousand of each; this job runs more, under a fresh seed per run, and logs the seed.
+on:
+  push:
+    paths: ["spock/crates/spock_syntax/**", "spock/**/*.spock", "ci/**/*.spock", "formal/**/*.spock", ".github/workflows/parser-roundtrip.yml"]
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: "seed (default: the run number)"
+        required: false
+jobs:
+  roundtrip:
+    runs-on: jog
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: spock
+      - name: round trips
+        shell: bash
+        env:
+          SPOCK_ROUNDTRIP_SEED: ${{ inputs.seed || github.run_number }}
+          SPOCK_ROUNDTRIP_MUTANTS: "300000"
+          SPOCK_ROUNDTRIP_TREES: "300000"
+        run: |
+          rustup toolchain install 1.97 --profile minimal
+          echo "seed $SPOCK_ROUNDTRIP_SEED"
+          export SPOCK_ROUNDTRIP_DIRS="$PWD/ci:$PWD/formal"
+          cd spock
+          cargo +1.97 test --release -p spock_syntax --test roundtrip -- --nocapture
