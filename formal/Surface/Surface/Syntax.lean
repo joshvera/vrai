@@ -243,12 +243,13 @@ structure SourceFile where
   module : Option String
   ast : File
 
-/-- What `ast_dump` writes for an entry: the root, the entry's models, and every file the entry
-reads, the entry first. -/
+/-- What `ast_dump` writes for an entry: the root, the entry's models, whether `lower.rs` accepts
+each (`none`) or its first error, and every file the entry reads, the entry first. -/
 structure Graph where
   entry : String
   root : String
   models : List String
+  lowered : List (String × Option String)
   files : List SourceFile
 
 end Surface

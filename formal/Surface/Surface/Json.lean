@@ -269,7 +269,10 @@ def decodeGraph (j : Json) : D Graph := do
   let sf := fun f => return ({ path := ← str (← fld f "path"), module := ← opt str (← fld f "module"),
                                ast := ← decodeFile (← fld f "ast") } : SourceFile)
   return { entry := ← str (← fld j "entry"), root := ← str (← fld j "root"),
-           models := ← list str (← fld j "models"), files := ← list sf (← fld j "files") }
+           models := ← list str (← fld j "models"),
+           lowered := ← ((← (← fld j "lowered").getObj?).toList).mapM
+             (fun (k, v) => return (k, ← opt str v)),
+           files := ← list sf (← fld j "files") }
 
 /-! ## Encoding, exactly as serde writes it -/
 
@@ -437,6 +440,7 @@ def encFile (f : File) : Json := obj [("items", jlist encItem f.items)]
 
 def encGraph (g : Graph) : Json :=
   obj [("entry", .str g.entry), ("root", .str g.root), ("models", jlist .str g.models),
+       ("lowered", obj (g.lowered.map fun (m, v) => (m, jopt .str v))),
        ("files", jlist (fun f => obj [("path", .str f.path), ("module", jopt .str f.module),
          ("ast", encFile f.ast)]) g.files)]
 

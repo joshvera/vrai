@@ -4,7 +4,8 @@ on:
     paths: ["spock/crates/spock_syntax/**", "spock/crates/spock_types/**", "spock/specs/**", "spock/examples/**", "spock/bench/effects/**", "formal/Surface/**", "tools/surface/**", ".github/workflows/surface.yml", ".github/actions/lean/**"]
   workflow_dispatch:
 jobs:
-  # F0019: the Lean surface semantics reads the parser's trees as ast_dump writes them.
+  # F0019: the Lean surface semantics reads the parser's trees as ast_dump writes them; its
+  # checker must accept every model lower.rs accepts (D0) and give the same types (D0.5).
   roundtrip:
     runs-on: jog
     timeout-minutes: 45
@@ -28,6 +29,15 @@ jobs:
           cargo +1.97 build -q --release -p spock_types --example ast_dump
           find specs examples bench/effects -name '*.spock' | sort > ../surface-files.txt
           ./target/release/examples/ast_dump $(cat ../surface-files.txt) > ../ast.jsonl
+          ./target/release/examples/ast_dump --types $(cat ../surface-files.txt) > ../ast-types.jsonl
           echo "entries: $(wc -l < ../ast.jsonl); Rust errors: $(grep -c '"error"' ../ast.jsonl || true)"
       - name: decode and re-encode every tree
         run: formal/Surface/.lake/build/bin/surface roundtrip ast.jsonl
+      - name: D0, check accepts what lower.rs accepts, and D0.5, the same types
+        shell: bash
+        run: |
+          formal/Surface/.lake/build/bin/surface d0 ast.jsonl | tail -20
+          formal/Surface/.lake/build/bin/surface d05 ast-types.jsonl 2>/dev/null | tail -20
+      - name: D0 and D0.5 on single-edit mutants of the corpus
+        shell: bash
+        run: tools/surface/d0_mutants.sh 1 10

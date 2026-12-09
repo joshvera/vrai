@@ -2,8 +2,8 @@
 
 Design note, rev 4. Dec 9, 2026. Pins: spock trunk `test-generation` 4ebea0c (corpus, census,
 code references unless stated), spock-composed-semantics main efdf93b, F0018 M3 branch
-`claude/project-thread-yjr7wr-m3` cb3f743. Status: proposal; nothing is built. Revs 1–3 and their
-reviews (3/5, 4/5, 4/5) are in `research/surface-semantics/`.
+`claude/project-thread-yjr7wr-m3` cb3f743. Status: S1 and S2 built (see "Status after S2"); S3 on
+is a proposal. Revs 1–3 and their reviews (3/5, 4/5, 4/5) are in `research/surface-semantics/`.
 
 ## Problem
 
@@ -398,8 +398,8 @@ census-ordered part of M6. Estimates are judgement, not measurement.
 
 | Step | Content | Days |
 |---|---|---|
-| S1 | `ast_dump` + file set, Lean `Surface` AST and decoder, round trip on 252 models | 2–3 |
-| S2 | `check`: modules and givens, names, typing, `Nat` coercions, exhaustiveness; D0, D0.5 | 8–12 |
+| S1 | `ast_dump` + file set, Lean `Surface` AST and decoder, round trip on 252 models | 2–3 (done) |
+| S2 | `check`: modules and givens, names, typing, `Nat` coercions, exhaustiveness; D0, D0.5 | 8–12 (done, without the effect checks) |
 | S3 | the one `eval` statement change (ranked action table, fuel, mode record with `checked64`), records/variants (with `cmp_enc` order cases), `bind`, `assert`, `card`, `seqLit`, `seqUpdate`, with metatheory | 10–15 |
 | S4 | constants first; `elab` to tier 3 with all model entries (constraints, step properties, `terminal`, `type_ok`); `elab_hasType`; D1 in CI on the walk-diff harness | 7–10 |
 | S5 | collections (tier 4) | 3–5 |
@@ -417,6 +417,55 @@ B can be cut back to D1b on tier 2 if the total is too high.
 
 Stop rule: after S4, if triaging D1 disagreements on the 60 tier-2 models takes more than 5 days,
 or more than 20 `elab` clauses change after first green, stop and revise the design before S5.
+
+## Status after S2
+
+Built against the `spock/` copy in this repository (it carries the effects front end), not spock
+trunk. Code: `formal/Surface` (Lean, about 3,600 lines), `ast_dump` in
+`spock/crates/spock_types/examples`, `tools/surface/`, CI job `.github/workflows/surface.yml`.
+
+- **S1.** `ast_dump` serializes `spock_syntax::ast` with serde plus the file set of each model,
+  and, per model, `lowered` (null or `lower.rs`'s first error) and with `--types` the IR type of
+  every node with a source span. The Lean decoder round-trips every file (161/161).
+- **S2.** `check` (`Surface/Check/{Base,Expr,Model}.lean`) ports `lower.rs`'s checking pass for
+  pass, without producing IR: model resolution and inheritance, givens, type and constant
+  ordering, expected-type propagation, `compatible`/`needs_coerce` and the structural `Nat`
+  coercions, constructor resolution, method typing (bit vectors included), patterns and
+  exhaustiveness (Maranget's usefulness algorithm), actions and step blocks, temporal shape
+  checks, fairness, refinement, and model settings. Error selection copies `lower.rs`: one error
+  per constant, function and action, the first by (file, span). `Surface/Effects.lean` ports the
+  handler substitution (interfaces resolved to handler types, operation paths renamed).
+
+Not mirrored, so `check` accepts a superset of what `lower.rs` accepts in these places (D0 is
+one-sided, so this cannot fail it):
+
+- the effect checks after substitution: opacity, linearity, `commit`, handler conformance and the
+  typed effect checks;
+- `order_consts` ordering constants through functions (2 test cases);
+- `probability_model`, the shape of a `log` call chain, branching and past-time depth bounds,
+  and `MAX_EXPR_DEPTH`.
+
+Results (CI runs all of them):
+
+| Check | Input | Result |
+|---|---|---|
+| D0 | 283 corpus models | 283 agree (all accepted) |
+| D0 | 6,961 single-edit mutants of corpus models, seeds 1–30 (`tools/surface/mutants.py`) | 0 failures; 5,244 rejected by both, 5,220 with the same first message; 8 accepted only by `check` |
+| D0 | 233 sources extracted from `crates/spock_types/tests` | 0 failures; 87 accepted only by `check` |
+| D0.5 | corpus | 74,577 expressions same type, 0 differ, 6,207 without an IR node at the span |
+| D0.5 | mutants | 414,847 same, 0 differ |
+
+Every case accepted only by `check`, and every differing first message, is one of the unmirrored
+checks above. Expressions without an IR image are flattened updates, `self` and blocks. `check`
+takes about 0.3 s for the whole corpus.
+
+Open: whether to port the effect checks (the largest gap, needed before effects models are in
+scope for D1) or record them as a documented superset. Constraint semantics for S4 is adopted
+from `formal/SpockIR/SpockIR/Constraint.lean` (PR 41) so the two layers agree: a state
+constraint guards the successor, not the source; an excluded successor is checked for invariants
+but neither stored nor expanded; a step constraint drops the step, not the state; initial states
+are filtered by state constraints only; constraints run in list order and an error is a search
+error.
 
 ## Maintenance
 
