@@ -1,0 +1,16 @@
+{
+  "name": "Peterson => Lock",
+  "sources": [
+    "specifications/locks_auxiliary_vars"
+  ],
+  "concrete": "TLC_Peterson",
+  "abstract": "TLC_Lock",
+  "helpers": [],
+  "spec": [],
+  "reference_cfg": "TLC_Peterson_ref",
+  "mutate": {
+    "module": "Peterson",
+    "from": "Init ==",
+    "to": "Spec =="
+  }
+}

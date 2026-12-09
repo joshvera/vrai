@@ -1,0 +1,70 @@
+{
+  "name": "LiveWriteThroughCache => LiveInternalMemory (2 processors, 1 address, 2 values, QLen 1)",
+  "sources": [
+    "specifications/SpecifyingSystems/Liveness"
+  ],
+  "concrete": "TLC_LiveWTC",
+  "abstract": "TLC_LiveIM",
+  "helpers": [
+    {
+      "op": "Fair_RspDoRd",
+      "strong": false,
+      "instances": 2
+    },
+    {
+      "op": "Fair_RdMissDoWr",
+      "strong": true,
+      "instances": 2
+    },
+    {
+      "op": "Fair_MemQ",
+      "strong": false,
+      "instances": 1
+    }
+  ],
+  "spec": [
+    {
+      "op": "Fair_DoRsp",
+      "strong": false,
+      "instances": 2
+    }
+  ],
+  "reference_cfg": "TLC_LiveWTC_ref",
+  "mutate": {
+    "module": "WriteThroughCacheInstanced",
+    "from": "Coherence ==",
+    "to": "Next =="
+  },
+  "fairness_formulas": {
+    "safety": "Spec",
+    "helpers": {
+      "Fair_RspDoRd": "(\\A p \\in Proc : WF_vars(Rsp(p) \\/ DoRd(p)))",
+      "Fair_RdMissDoWr": "(\\A p \\in Proc : WF_vars(RdMiss(p) \\/ DoWr(p)))",
+      "Fair_MemQ": "WF_vars((QCond /\\ MemQWr) \\/ MemQRd)"
+    },
+    "abstract_safety": "ISpec",
+    "spec": {
+      "Fair_DoRsp": "(\\A p \\in Proc : WF_vars(Do(p) \\/ Rsp(p)))"
+    },
+    "constants": [
+      {
+        "tag": "V1",
+        "subs": [
+          [
+            "Val = {v1, v2}",
+            "Val = {v1}"
+          ]
+        ]
+      },
+      {
+        "tag": "Q2",
+        "subs": [
+          [
+            "QLen = 1",
+            "QLen = 2"
+          ]
+        ]
+      }
+    ]
+  }
+}

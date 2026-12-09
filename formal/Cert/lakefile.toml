@@ -1,6 +1,6 @@
 name = "Cert"
 version = "0.1.0"
-defaultTargets = ["Cert", "spockcert"]
+defaultTargets = ["Cert", "spockcert", "tlccert", "spockworld"]
 
 [[require]]
 name = "SpockIR"
@@ -12,3 +12,11 @@ name = "Cert"
 [[lean_exe]]
 name = "spockcert"
 root = "Main"
+
+[[lean_exe]]
+name = "tlccert"
+root = "TlcMain"
+
+[[lean_exe]]
+name = "spockworld"
+root = "SpockWorld"

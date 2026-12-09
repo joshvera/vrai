@@ -22,6 +22,10 @@ import Cert.Kernel.Peterson
 import Cert.Kernel.Phantom
 import Cert.Backward
 import Cert.Complete
+import Cert.Explicit
+import Cert.ExplicitExamples
+import Cert.ExplicitComplete
+import Cert.ExplicitBehaviour
 import Cert.Bin
 import Cert.ChunkLocal
 import Cert.Sym
@@ -113,6 +117,32 @@ ClosureTest, Closure). -/
 #print axioms LeslieSim.BackwardSim.soundness
 #print axioms LeslieSim.fin_trace_refines
 #print axioms LeslieSim.prophecy_no_forward
+#print axioms TlcCert.certify_sound
+#print axioms TlcCert.World.exact
+#print axioms TlcCert.live_iff
+#print axioms TlcCert.certify_fair_extension
+#print axioms TlcCert.certify_nonvacuous
+#print axioms TlcCert.certify_closure_iff_reachable
+#print axioms TlcCert.certify_not_closed
+#print axioms TlcCert.certify_init
+#print axioms TlcCert.mcB_of_check
+#print axioms TlcCert.certify_iff
+#print axioms TlcCert.World.H_next
+#print axioms TlcCert.certify_complete
+#print axioms TlcCert.refines_of_certify
+#print axioms TlcCert.certify_iff_refines
+#print axioms TlcCert.World.refines_iff_behavioural
+#print axioms TlcCert.certify_iff_behavioural
+#print axioms TlcCert.World.behavioural_iff_direct
+#print axioms TlcCert.certify_iff_direct
+#print axioms TlcCert.fairness_of_stutterExpands
+#print axioms TlcCert.ExplicitExamples.toggle_nonvacuous
+#print axioms TlcCert.ExplicitExamples.noInit_check
+#print axioms TlcCert.ExplicitExamples.noInit_vacuous
+#print axioms TlcCert.ExplicitExamples.noInit_never_passes
+#print axioms TlcCert.ExplicitExamples.phantom_never_passes
+#print axioms TlcCert.ExplicitExamples.toggle_closed
+#print axioms TlcCert.ExplicitExamples.noInit_reason
 #print axioms LeslieSim.LiveSym.expand_check
 #print axioms LeslieSim.LiveSym.refines_spec
 #print axioms LeslieSim.ring_live

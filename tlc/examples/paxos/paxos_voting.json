@@ -1,0 +1,16 @@
+{
+  "name": "Paxos => Voting (3 acceptors, 2 values, ballots 0..1)",
+  "sources": [
+    "specifications/Paxos"
+  ],
+  "concrete": "TLC_Paxos",
+  "abstract": "TLC_Voting",
+  "helpers": [],
+  "spec": [],
+  "reference_cfg": "TLC_Paxos_ref",
+  "mutate": {
+    "module": "Paxos",
+    "from": "Init ==",
+    "to": "Next =="
+  }
+}
