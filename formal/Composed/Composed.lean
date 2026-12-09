@@ -42,6 +42,7 @@ import Composed.EffectSourcePrefix
 import Composed.EffectSourceCommit
 import Composed.Examples.NetTerms
 import Composed.Examples.TokenRing
+import Composed.Examples.TokenRingDrivers
 import Composed.Examples.LeslieSim
 import Composed.Lawful
 import Composed.Examples.LawfulCounter
@@ -743,6 +744,36 @@ in the package fails the build through its warning.
 #print axioms Composed.Examples.TokenRing.lossy_loses
 #print axioms Composed.Examples.TokenRing.dup_breaks_mutex
 #print axioms Composed.Examples.TokenRing.dup_not_refines
+#print axioms Composed.Prog.toTransition_world_sim
+#print axioms Composed.Examples.TokenRing.ring_init_iff
+#print axioms Composed.Examples.TokenRing.ring_sim
+#print axioms Composed.Examples.TokenRing.mutex_driver
+#print axioms Composed.Examples.TokenRing.mutex_driver_all
+#print axioms Composed.Examples.TokenRing.newSim_of_total
+#print axioms Composed.Examples.TokenRing.ring_moves
+#print axioms Composed.Examples.TokenRing.bag_moves
+#print axioms Composed.Examples.TokenRing.fifo_moves
+#print axioms Composed.Examples.TokenRing.lossy_moves
+#print axioms Composed.Examples.TokenRing.bag_behavior_zero
+#print axioms Composed.Examples.TokenRing.succ_zero_ne
+#print axioms Composed.Examples.TokenRing.dead_refines
+#print axioms Composed.Examples.TokenRing.dead_no_behavior
+#print axioms Composed.Examples.TokenRing.refines_never_errs
+#print axioms Composed.Examples.TokenRing.bits_hsim
+#print axioms Composed.Examples.TokenRing.bits_newSim
+#print axioms Composed.Examples.TokenRing.bits_mutex
+#print axioms Composed.Examples.TokenRing.bits_moves
+#print axioms Composed.Examples.TokenRing.lossyBits_hsim
+#print axioms Composed.Examples.TokenRing.lossyBits_mutex
+#print axioms Composed.Examples.TokenRing.lossyBits_moves
+#print axioms Composed.Examples.TokenRing.twoStack_hsim
+#print axioms Composed.Examples.TokenRing.twoStack_newSim
+#print axioms Composed.Examples.TokenRing.twoStack_mutex
+#print axioms Composed.Examples.TokenRing.twoStack_moves_reversal
+#print axioms Composed.Examples.TokenRing.twoStack_moves
+#print axioms Composed.Examples.TokenRing.stale_hsim
+#print axioms Composed.Examples.TokenRing.stale_breaks
+#print axioms Composed.Examples.TokenRing.stale_no_newSim
 #print axioms Composed.Prog.runL_nil_site
 #print axioms Composed.Prog.runL_nil_keeps_on
 #print axioms Composed.Prog.rollback_related_gap_on

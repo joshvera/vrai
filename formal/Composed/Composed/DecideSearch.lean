@@ -12,7 +12,7 @@ given bound, and proves the result exact. All statements are proved.
 | `Act.explore` | the reachable configurations, by a worklist with a visited set; one evaluation of the body for each |
 | `Act.pass`, `Act.sat` | the least set closed under "all successors are in the set", in passes to a fixpoint |
 | `Act.evalGraph` | the search of a loop: the exits of every reachable configuration, and `none` unless the loop halts |
-| `Act.evalGraph_exact` | it is `Act.Exact`, given an exact search of the body and a list of the reachable configurations |
+| `Act.evalGraph_exact` | it is `Act.Exact`, given a search of the body that is exact at the reachable configurations, and a list of them |
 
 The algorithm. `explore` keeps a row for each configuration seen: the configuration and the
 listed results of the body there. A step drops from the front of the worklist what has been
