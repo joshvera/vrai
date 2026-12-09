@@ -9,6 +9,11 @@
 //! Such a field can only hold a map whose keys are its key type's values. A state that would
 //! hold another, with a key outside a range, is outside its types (RFD0001): the code keeps
 //! that field's map whole while it builds the state, and the search reports the state.
+//!
+//! A field whose type is a struct is laid out as its fields, each as a field of the state
+//! would be, when the layout flattens: its parts are fields of the layout after the state's
+//! own, so reading `self.f.g` is a load and writing it a store, without building `self.f`.
+//! An effect handler is such a field (F0014), and each operation writes a part of it.
 
 use spock_ir::{Program, Ty, Type, TypeDefKind};
 
@@ -30,6 +35,21 @@ pub(crate) struct FieldLayout {
     pub slot: u32,
     /// For a map with a slot per key, its keys: `Layout::domains[keys]`.
     pub keys: Option<u32>,
+    /// For a struct laid out as its fields: the first of them in `Layout::fields`, and how
+    /// many there are. Its slots are theirs, in order.
+    pub parts: Option<(u32, u32)>,
+    /// How many slots it has.
+    pub width: u32,
+    /// The field of the state it is or is a part of.
+    pub owner: u32,
+    pub ty: Ty,
+}
+
+impl FieldLayout {
+    /// Part `i` of a struct laid out as its fields.
+    pub(crate) fn part(&self, i: u32) -> Option<u32> {
+        self.parts.map(|(first, _)| first + i)
+    }
 }
 
 /// The keys of a map field with a slot per key.
@@ -59,6 +79,7 @@ enum Index {
 /// The state's layout: each field's slots.
 #[derive(Default)]
 pub(crate) struct Layout {
+    /// The state's fields, by index, then the parts of the structs laid out as their fields.
     pub fields: Vec<FieldLayout>,
     pub domains: Vec<Domain>,
     /// The slots in a state.
@@ -68,31 +89,118 @@ pub(crate) struct Layout {
 }
 
 impl Layout {
-    /// The layout of `program`'s state, with `consts` the constants' values.
-    pub(crate) fn new(program: &Program, heap: &mut Heap, consts: &[Word]) -> Layout {
+    /// The layout of `program`'s state, with `consts` the constants' values. With `flatten`,
+    /// a field whose type is a struct is laid out as its fields.
+    pub(crate) fn new(program: &Program, heap: &mut Heap, consts: &[Word], flatten: bool) -> Layout {
         let mut layout = Layout::default();
-        for (i, field) in program.state_fields().iter().enumerate() {
-            let slot = layout.slots as u32;
-            let keys = match program.ty(field.ty) {
-                Type::Map(k, _) => domain(program, heap, consts, *k),
-                _ => None,
-            };
-            match keys {
-                Some(domain) => {
-                    layout.slots += domain.keys.len();
-                    layout
-                        .fields
-                        .push(FieldLayout { slot, keys: Some(layout.domains.len() as u32) });
-                    layout.domains.push(domain);
-                }
-                None => {
-                    layout.slots += 1;
-                    layout.fields.push(FieldLayout { slot, keys: None });
-                }
-            }
+        let fields = program.state_fields();
+        let blank = |ty| FieldLayout { slot: 0, keys: None, parts: None, width: 0, owner: 0, ty };
+        layout.fields = fields.iter().map(|f| blank(f.ty)).collect();
+        for (i, field) in fields.iter().enumerate() {
+            layout.place(program, heap, consts, i, field.ty, i as u32, flatten);
             layout.owners.resize(layout.slots, Fields::of(i).0.trailing_zeros() as u8);
         }
         layout
+    }
+
+    /// Lays out field `id`, of type `ty`, a part of the state's field `owner`, from the next
+    /// free slot.
+    #[allow(clippy::too_many_arguments)]
+    fn place(
+        &mut self,
+        program: &Program,
+        heap: &mut Heap,
+        consts: &[Word],
+        id: usize,
+        ty: Ty,
+        owner: u32,
+        flatten: bool,
+    ) {
+        let slot = self.slots as u32;
+        let parts = match program.ty(ty) {
+            Type::Def(d) if flatten => match &program.def(*d).kind {
+                TypeDefKind::Struct(parts) if !parts.is_empty() => Some(parts.clone()),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some(parts) = parts {
+            let first = self.fields.len() as u32;
+            for part in &parts {
+                let blank = FieldLayout { slot: 0, keys: None, parts: None, width: 0, owner, ty: part.ty };
+                self.fields.push(blank);
+            }
+            for (j, part) in parts.iter().enumerate() {
+                // A struct can't hold itself but through a collection, which is one slot.
+                self.place(program, heap, consts, first as usize + j, part.ty, owner, flatten);
+            }
+            let width = self.slots as u32 - slot;
+            self.fields[id] = FieldLayout {
+                slot,
+                keys: None,
+                parts: Some((first, parts.len() as u32)),
+                width,
+                owner,
+                ty,
+            };
+            return;
+        }
+        let keys = match program.ty(ty) {
+            Type::Map(k, _) => domain(program, heap, consts, *k),
+            _ => None,
+        };
+        let (keys, width) = match keys {
+            Some(domain) => {
+                let width = domain.keys.len() as u32;
+                self.domains.push(domain);
+                (Some(self.domains.len() as u32 - 1), width)
+            }
+            None => (None, 1),
+        };
+        self.slots += width as usize;
+        self.fields[id] = FieldLayout { slot, keys, parts: None, width, owner, ty };
+    }
+
+    /// Whether some field of the state is a struct laid out as its fields.
+    pub(crate) fn flattened(&self) -> bool {
+        self.fields.iter().any(|f| f.parts.is_some())
+    }
+
+    /// The value of field `field`, from its slots in `state`: a map with a slot per key and a
+    /// struct laid out as its fields are built.
+    pub(crate) fn value(&self, heap: &mut Heap, field: usize, state: &[Word]) -> Word {
+        let f = self.fields[field];
+        match (f.keys, f.parts) {
+            (Some(d), _) => self.domains[d as usize].map(heap, self.slots(field, state)),
+            (None, Some((first, n))) => {
+                let parts: Vec<Word> =
+                    (first..first + n).map(|j| self.value(heap, j as usize, state)).collect();
+                heap.tuple(&parts)
+            }
+            (None, None) => state[f.slot as usize],
+        }
+    }
+
+    /// Lays `value` out in the slots of field `field` in `state`, or returns false if a map
+    /// in it holds a key outside its slots.
+    pub(crate) fn spread(&self, store: &Store, field: usize, value: Word, state: &mut [Word]) -> bool {
+        let f = self.fields[field];
+        match (f.keys, f.parts) {
+            (Some(d), _) => {
+                let slots = &mut state[f.slot as usize..][..f.width as usize];
+                self.domains[d as usize].spread(store, value, slots)
+            }
+            (None, Some((first, n))) => {
+                let words = store.words(value).to_vec();
+                (first..first + n)
+                    .zip(words)
+                    .all(|(j, w)| self.spread(store, j as usize, w, state))
+            }
+            (None, None) => {
+                state[f.slot as usize] = value;
+                true
+            }
+        }
     }
 
     /// The slots of field `field` in `state`.
@@ -109,7 +217,7 @@ impl Layout {
 
     /// How many slots field `field` has.
     pub(crate) fn width(&self, field: usize) -> usize {
-        self.fields[field].keys.map_or(1, |d| self.domains[d as usize].keys.len())
+        self.fields[field].width as usize
     }
 }
 

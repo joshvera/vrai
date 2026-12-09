@@ -68,6 +68,13 @@ enum Bind {
     Reg(Reg),
     /// A state that isn't built: its fields are read from the current state or the next one.
     State(Src),
+    /// A struct that isn't built: the field of the layout `.1` of the state `.0`, a struct
+    /// laid out as its fields (`crate::layout`). In the next state, `.2` says whether the
+    /// code uses it once at most, so that an operation may write over it (`place_mode`).
+    Place(Src, u32, bool),
+    /// An operation's `(handler, result)` (F0014): the handler a `Place` in the next state,
+    /// the result in the register. `.3` as for `Place`.
+    PlacePair(Src, u32, Reg, bool),
 }
 
 /// The locals of the body being compiled, by id.
@@ -323,6 +330,8 @@ enum Write {
     Reg(Reg),
     /// Already written into the next state.
     Done,
+    /// A struct laid out as its fields, each of whose parts says how it is written.
+    Split,
 }
 
 /// Where a step's yields go.
@@ -330,10 +339,23 @@ enum Write {
 enum Yield {
     /// To the search, as the action `action` made it.
     Emit,
-    /// Into `reg`, then into the rest of the calling action, the subroutine at `at`.
-    Cont { reg: Reg, at: Label },
+    /// Into `reg`, then into the rest of the calling action, the subroutine at `at`. With
+    /// `place`, an operation's handler is written into the next state instead (`place_mode`).
+    Cont { reg: Reg, at: Label, place: Option<PlaceOut> },
     /// For `enabled`: set `reg` to true, unwind to `mark` and jump to `done`.
     Flag { reg: Reg, mark: Reg, done: Label },
+}
+
+/// Where an operation that writes its handler in place (`place_mode`) puts what it yields.
+#[derive(Clone, Copy)]
+struct PlaceOut {
+    /// The handler's struct, laid out as its fields, in the next state.
+    id: u32,
+    /// The state the handler is read from: the current one, or the next one when an
+    /// operation follows another on the same handler.
+    from: Src,
+    /// Whether the operation yields `(handler, result)`, the result into the register.
+    pair: bool,
 }
 
 /// What a compile adds to the code beyond the steps themselves.
@@ -346,6 +368,15 @@ pub(crate) struct CompileOptions {
     /// Each interface operation a step does is recorded (`Inst::OpPush`), for trace
     /// validation's `ops` (F0014 §3). Only a trace reads them, so a search compiles without.
     pub(crate) ops: bool,
+}
+
+/// Whether the state's struct fields are laid out as their fields (`crate::layout`): not
+/// under a symmetry, whose renaming reads each field's slots by its type, nor for a trace,
+/// whose patterns match a field's value; and not with `SPOCK_FLAT=0`.
+fn flatten(program: &Program, ops: bool) -> bool {
+    program.model.symmetry.is_empty()
+        && !ops
+        && std::env::var_os("SPOCK_FLAT").is_none_or(|v| v != "0")
 }
 
 /// Machine code for `code`, run from the instructions `entries` (RFD0004, slice 5), or none
@@ -417,7 +448,7 @@ pub(crate) fn compile(
     let mut c = Compiler::new(program, heap, backend);
     c.constants()?;
     c.hoist.ints = c.consts.iter().map(|w| w.as_small()).collect();
-    c.code.layout = Layout::new(program, c.heap, &c.consts);
+    c.code.layout = Layout::new(program, c.heap, &c.consts, flatten(program, ops));
     let types = TypeChecks::new(program, &c.code.layout, |bound| {
         int_of(c.heap.store, c.consts[bound.index()])
     });
@@ -549,6 +580,15 @@ struct Compiler<'p, 'h, 's> {
     /// Whether a closed comprehension is being worked out now (`closed_value`), which
     /// compiles it as any other.
     folding: bool,
+    /// The handlers, as fields of the layout, that operations on the path being compiled
+    /// wrote into the next state in place (`place_mode`).
+    placed: Vec<u32>,
+    /// How deep in `enabled`s the code being compiled is: no operation writes in place
+    /// there, since a state may be being built.
+    flagging: u32,
+    /// The state a field of the layout that nothing wrote is copied from: the current one,
+    /// or, while an operation writes its handler over itself, the next one.
+    copy_from: Src,
     /// Whether the action body being compiled is an `enabled` that `Builtin::Defined` wraps
     /// directly: each branch of an `any` and each iteration of a choice is its own `Try`
     /// region, so a branch that is undefined only yields nothing.
@@ -594,6 +634,9 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
             heap,
             backend,
             folding: false,
+            placed: Vec::new(),
+            flagging: 0,
+            copy_from: Src::Cur,
             code: Code::default(),
             consts: Vec::new(),
             fns: HashMap::new(),
@@ -902,8 +945,9 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
     /// compiled. Every read of a state goes through here: a field loaded or built whole, or
     /// a key of a map field read from its slots.
     fn read(&mut self, src: Src, i: u32) {
+        let owner = self.code.layout.fields[i as usize].owner;
         if let (Src::Cur, Some(reads)) = (src, &mut self.reads) {
-            reads.0 |= Fields::of(i as usize).0;
+            reads.0 |= Fields::of(owner as usize).0;
         }
     }
 
@@ -973,6 +1017,17 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
                     let bind = match self.cache_level(value, depth) {
                         Some(level) => Bind::Reg(self.cached(value, scope, level)?),
                         None => self.bind_value(value, scope)?,
+                    };
+                    // An unbuilt handler in the next state may be written over only if the
+                    // rest uses it once at most.
+                    let bind = match bind {
+                        Bind::Place(Src::Next, id, once) => {
+                            Bind::Place(Src::Next, id, once && handle_uses(then, *local, false) <= 1)
+                        }
+                        Bind::PlacePair(Src::Next, id, r, once) => {
+                            Bind::PlacePair(Src::Next, id, r, once && handle_uses(then, *local, true) <= 1)
+                        }
+                        bind => bind,
                     };
                     scope.set_at(*local, bind, depth);
                     // `let (h, r) = self.f[k].op(..)`: h holds the instance at k too.
@@ -1198,6 +1253,26 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
             inner.set_at(LocalId(i as u32), bind, scope.depth(arg));
             binds.push(bind);
         }
+        let tail =
+            matches!(then, Step::Yield(Expr { kind: ExprKind::Local(l), .. }) if *l == local);
+        let place = match tail {
+            true => None,
+            false => self.place_mode(action, binds.first().copied(), local, then),
+        };
+        // A handler unbuilt in the next state is read where the callee reads it, which may be
+        // after an operation wrote over it: an argument that isn't one in place is built now.
+        for (i, bind) in binds.iter_mut().enumerate() {
+            if place.is_some() && i == 0 {
+                continue;
+            }
+            if let Bind::Place(Src::Next, id, _) = *bind {
+                *bind = Bind::Reg(self.load_field(Src::Next, id));
+                inner.set_at(LocalId(i as u32), *bind, UNKNOWN);
+            } else if let Bind::PlacePair(Src::Next, ..) = *bind {
+                *bind = Bind::Reg(self.expr(&args[i], scope)?);
+                inner.set_at(LocalId(i as u32), *bind, UNKNOWN);
+            }
+        }
         // In the log action a chain of calls is the line's steps, one per call. An action it
         // calls that chains calls would make them one step of its own: a chain means what it
         // says only where the log action writes it, so it is refused anywhere else.
@@ -1215,8 +1290,6 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
             );
             return Err(Error::new(message).at(a.span));
         }
-        let tail =
-            matches!(then, Step::Yield(Expr { kind: ExprKind::Local(l), .. }) if *l == local);
         // A frame that names has the current state as `self`, so a call on `self` is one whose
         // `self` is the current state. Only a tail call can name: any other yields into
         // `then`, which is compiled outside its frame.
@@ -1278,7 +1351,16 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
             self.emit(Inst::Emitted { dst: before });
             (before, format!("{}.{}", op.interface, op.op))
         });
-        scope.set(local, Bind::Reg(reg));
+        let bound = match place {
+            None => Bind::Reg(reg),
+            Some(out) if out.pair => Bind::PlacePair(Src::Next, out.id, reg, true),
+            Some(out) => Bind::Place(Src::Next, out.id, true),
+        };
+        scope.set(local, bound);
+        let placed = place.is_some_and(|out| !self.placed.contains(&out.id));
+        if let Some(out) = place.filter(|_| placed) {
+            self.placed.push(out.id);
+        }
         // The operations a trace line lists are those the model's own actions do at the
         // effect boundary: not a constructor, and not an operation a handler's action does.
         // Only a trace reads them (`CompileOptions::ops`).
@@ -1294,7 +1376,11 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
             let state = Expr { kind: ExprKind::Local(local), ty, span: self.span };
             self.note(&state, scope, frame)?;
         }
-        self.step(then, scope, y)?;
+        let stepped = self.step(then, scope, y);
+        if placed {
+            self.placed.pop();
+        }
+        stepped?;
         if noted.is_some() {
             self.emit(Inst::Unnote);
         }
@@ -1324,9 +1410,104 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         self.place(over);
         self.actions.push(frame);
         let body = self.body(action);
-        self.step(&body, &mut inner, Yield::Cont { reg, at: rest })?;
+        let y = Yield::Cont { reg, at: rest, place };
+        self.step(&body, &mut inner, y)?;
         self.actions.pop();
         Ok(())
+    }
+
+    /// Whether the operation `action`, its handler bound as `handler`, writes the handler it
+    /// yields straight into the next state (F0014, `crate::layout`): its handler is a struct
+    /// laid out as its fields, read where it is, and its body yields at most once on each
+    /// path. Its continuation then reads the handler there, unbuilt, and a state that holds it
+    /// in the same field copies nothing. Not in a trace (which records each operation's
+    /// result), a log action, a cover's gated walk, an `enabled`, or a fold; nor while
+    /// another operation's handler is live there, unless this one consumes it.
+    fn place_mode(
+        &self,
+        action: ActionId,
+        handler: Option<Bind>,
+        local: LocalId,
+        then: &Step,
+    ) -> Option<PlaceOut> {
+        let a = &self.p.actions[action.index()];
+        let op = a.op.as_ref().filter(|op| !op.constructs())?;
+        if self.ops || self.log_naming || self.gates.is_some() || self.flagging > 0 || self.folding {
+            return None;
+        }
+        let Some(Bind::Place(from, id, once)) = handler else { return None };
+        let at = self.code.layout.fields[id as usize];
+        let fits = at.parts.is_some()
+            && a.locals.first().is_some_and(|l| l.name == "self" && l.ty == at.ty)
+            && match from {
+                Src::Cur => !self.placed.contains(&id),
+                Src::Next => once && self.placed.contains(&id),
+            }
+            && yields_once(&self.p.actions[action.index()].body)
+            // What it yields is used once at most, so nothing writes the handler's slots in
+            // the next state before that use, as a sibling branch storing another would.
+            && handle_uses(then, local, op.res.is_some()) <= 1;
+        fits.then_some(PlaceOut { id, from, pair: op.res.is_some() })
+    }
+
+    /// Writes the handler `e` into the next state, as `out` says.
+    fn write_place(&mut self, out: PlaceOut, e: &Expr, scope: &mut Scope) -> R<()> {
+        self.clear_place(out);
+        let mut fields = vec![Write::Copy; self.code.layout.fields.len()];
+        let saved = std::mem::replace(&mut self.copy_from, out.from);
+        let written = self.assign(out.id as usize, e, &mut fields, scope);
+        let mut copied = Vec::new();
+        if written.is_ok() {
+            self.finish_field(out.id as usize, &mut fields, &mut copied);
+        }
+        self.copy_from = saved;
+        written?;
+        if out.from == Src::Cur {
+            for slot in copied {
+                let dst = self.reg();
+                self.emit(Inst::LoadCur { dst, var: slot });
+                self.emit(Inst::StoreNext { var: slot, src: dst });
+            }
+        }
+        Ok(())
+    }
+
+    /// Writes the handler in `src` into the next state, as `out` says.
+    fn write_place_reg(&mut self, out: PlaceOut, src: Reg) {
+        self.clear_place(out);
+        self.store_field(out.id, src);
+    }
+
+    /// A handler read from the current state is written afresh: the next state holds none of
+    /// its maps whole from before.
+    fn clear_place(&mut self, out: PlaceOut) {
+        if out.from == Src::Cur {
+            let fields = self.held(&[out.id]);
+            if fields != NO_FIELDS {
+                self.emit(Inst::Fresh { fields, keep: false });
+            }
+        }
+    }
+
+    /// The `Fresh` list of the maps with a slot per key in the fields of the layout `ids`.
+    fn held(&mut self, ids: &[u32]) -> u32 {
+        let layout = &self.code.layout;
+        let mut maps = Vec::new();
+        let mut todo = ids.to_vec();
+        while let Some(i) = todo.pop() {
+            let f = layout.fields[i as usize];
+            match (f.keys, f.parts) {
+                (Some(_), _) => maps.push(i),
+                (None, Some((first, n))) => todo.extend(first..first + n),
+                (None, None) => {}
+            }
+        }
+        if maps.is_empty() {
+            return NO_FIELDS;
+        }
+        maps.sort_unstable();
+        self.code.held.push(maps);
+        self.code.held.len() as u32 - 1
     }
 
     /// Whether every path through `step` yields at least one state or ends in an error, never
@@ -1387,9 +1568,34 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
                 let site = self.site(action, &binds, &outer);
                 self.emit(Inst::Emit { mask, site });
             }
-            Yield::Cont { reg, at } => {
+            Yield::Cont { reg, at, place: None } => {
                 let v = self.expr(e, scope)?;
                 self.emit(Inst::Move { dst: reg, src: v });
+                self.emit(Inst::Call { to: at });
+            }
+            Yield::Cont { reg, at, place: Some(out) } => {
+                let handler = match (&e.kind, out.pair) {
+                    (ExprKind::Tuple(items), true) => {
+                        self.write_place(out, &items[0], scope)?;
+                        let v = self.expr(&items[1], scope)?;
+                        self.emit(Inst::Move { dst: reg, src: v });
+                        None
+                    }
+                    (_, true) => {
+                        let v = self.expr(e, scope)?;
+                        let h = self.reg();
+                        self.emit(Inst::Field { dst: h, src: v, index: 0 });
+                        self.emit(Inst::Field { dst: reg, src: v, index: 1 });
+                        Some(h)
+                    }
+                    (_, false) => {
+                        self.write_place(out, e, scope)?;
+                        None
+                    }
+                };
+                if let Some(h) = handler {
+                    self.write_place_reg(out, h);
+                }
                 self.emit(Inst::Call { to: at });
             }
             Yield::Flag { reg, mark, done } => {
@@ -1418,21 +1624,49 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
     /// Builds the state `e` as the next state, and returns the mask of the slots it leaves
     /// to be copied from the current state.
     fn build_next(&mut self, e: &Expr, scope: &mut Scope) -> R<u32> {
-        self.emit(Inst::Fresh);
-        let fields = self.next_fields(e, scope)?;
+        // The handlers operations wrote in place before keep what they hold whole.
+        let fields = self.held(&self.placed.clone());
+        self.emit(Inst::Fresh { fields, keep: true });
+        let mut fields = self.next_fields(e, scope)?;
         let mut copied = Vec::new();
-        for (i, write) in fields.into_iter().enumerate() {
-            let layout = &self.code.layout;
-            let (f, width) = (layout.fields[i], layout.width(i) as u32);
-            let field = i as u32;
-            match write {
-                Write::Copy => copied.extend(f.slot..f.slot + width),
-                Write::Reg(src) if f.keys.is_some() => self.emit(Inst::StoreField { field, src }),
-                Write::Reg(src) => self.emit(Inst::StoreNext { var: f.slot, src }),
-                Write::Done => {}
-            }
+        for i in 0..self.p.state_fields().len() {
+            self.finish_field(i, &mut fields, &mut copied);
         }
         Ok(self.mask(copied))
+    }
+
+    /// Writes field `i` of the layout into the next state as `fields` says, adding the slots
+    /// it leaves to be copied to `copied`.
+    fn finish_field(&mut self, i: usize, fields: &mut [Write], copied: &mut Vec<u32>) {
+        let f = self.code.layout.fields[i];
+        match fields[i] {
+            Write::Copy => copied.extend(f.slot..f.slot + f.width),
+            Write::Reg(src) => self.store_field(i as u32, src),
+            Write::Done => {}
+            Write::Split => {
+                let (first, n) = f.parts.expect("a split struct is laid out as its fields");
+                for j in first..first + n {
+                    self.finish_field(j as usize, fields, copied);
+                }
+            }
+        }
+        fields[i] = Write::Done;
+    }
+
+    /// Writes the value in `src` into field `i` of the layout in the next state.
+    fn store_field(&mut self, i: u32, src: Reg) {
+        let f = self.code.layout.fields[i as usize];
+        match (f.keys, f.parts) {
+            (Some(_), _) => self.emit(Inst::StoreField { field: i, src }),
+            (None, Some((first, n))) => {
+                for j in 0..n {
+                    let dst = self.reg();
+                    self.emit(Inst::Field { dst, src, index: j });
+                    self.store_field(first + j, dst);
+                }
+            }
+            (None, None) => self.emit(Inst::StoreNext { var: f.slot, src }),
+        }
     }
 
     /// The site of a step `action` takes with the arguments `binds`.
@@ -1444,6 +1678,9 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
                     Bind::Reg(reg) => Arg::Reg(*reg),
                     Bind::State(Src::Cur) => Arg::Cur,
                     Bind::State(Src::Next) => Arg::Next,
+                    Bind::Place(..) | Bind::PlacePair(..) => {
+                        unreachable!("a step is named by an action on a state")
+                    }
                 })
                 .collect::<Vec<_>>()
         };
@@ -1460,85 +1697,208 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         Ok(())
     }
 
-    /// How the next state gets each field of the yielded state `e`. A key of a map field
-    /// with a slot per key is written into the next state at once.
+    /// How the next state gets each field of the layout for the yielded state `e`, by index
+    /// in `Layout::fields`. A key of a map field with a slot per key, and a part of a struct
+    /// laid out as its fields, are written into the next state at once.
     fn next_fields(&mut self, e: &Expr, scope: &mut Scope) -> R<Vec<Write>> {
         let p = self.p;
         let n = p.state_fields().len();
+        let mut fields = vec![Write::Copy; self.code.layout.fields.len()];
         if self.state_of(e, scope) == Some(Src::Cur) {
-            return Ok(vec![Write::Copy; n]);
+            return Ok(fields);
         }
         match &e.kind {
-            ExprKind::Struct(_, fields) => {
-                fields.iter().map(|f| self.expr(f, scope).map(Write::Reg)).collect()
+            ExprKind::Struct(_, values) => {
+                for (i, v) in values.iter().enumerate() {
+                    fields[i] = Write::Reg(self.expr(v, scope)?);
+                }
+                Ok(fields)
             }
             ExprKind::Update { base, updates } if self.state_of(base, scope) == Some(Src::Cur) => {
-                let mut fields = vec![Write::Copy; n];
                 for (path, value) in updates {
                     let Some((PathStep::Field(i), rest)) = path.split_first() else {
                         return Err(self.error("an update of the state that doesn't name a field"));
                     };
-                    let i = *i as usize;
-                    if rest.is_empty() {
-                        fields[i] = Write::Reg(self.expr(value, scope)?);
-                        continue;
-                    }
-                    let ty = p.state_fields()[i].ty;
-                    if let (Some(_), Some((PathStep::Index(key), rest)), Type::Map(_, vty)) =
-                        (self.code.layout.fields[i].keys, rest.split_first(), p.ty(ty))
-                    {
-                        self.start_field(i, &mut fields[i]);
-                        let field = i as u32;
-                        let key = self.expr(key, scope)?;
-                        let src = if rest.is_empty() {
-                            self.expr(value, scope)?
-                        } else {
-                            let entry = self.reg();
-                            self.emit(Inst::GetSlot { dst: entry, src: Src::Next, field, key });
-                            self.update_path(entry, *vty, rest, value, scope)?
-                        };
-                        self.emit(Inst::PutSlot { field, key, src });
-                        continue;
-                    }
-                    let current = match fields[i] {
-                        Write::Reg(r) => r,
-                        Write::Copy => self.load_field(Src::Cur, i as u32),
-                        Write::Done => self.load_field(Src::Next, i as u32),
-                    };
-                    fields[i] = Write::Reg(self.update_path(current, ty, rest, value, scope)?);
+                    self.write_path(*i as usize, rest, value, &mut fields, scope)?;
                 }
                 Ok(fields)
             }
             _ => {
                 let v = self.expr(e, scope)?;
-                Ok((0..n)
-                    .map(|i| {
-                        let dst = self.reg();
-                        self.emit(Inst::Field { dst, src: v, index: i as u32 });
-                        Write::Reg(dst)
-                    })
-                    .collect())
+                for (i, field) in fields.iter_mut().enumerate().take(n) {
+                    let dst = self.reg();
+                    self.emit(Inst::Field { dst, src: v, index: i as u32 });
+                    *field = Write::Reg(dst);
+                }
+                Ok(fields)
             }
         }
     }
 
-    /// Before a key of the map field `i` is written into the next state: the field's slots
-    /// there, copied from the current state or laid out from a value assigned to it before.
-    fn start_field(&mut self, i: usize, write: &mut Write) {
-        let field = i as u32;
-        match *write {
-            Write::Copy => self.emit(Inst::CopyField { field }),
-            Write::Reg(src) => self.emit(Inst::StoreField { field, src }),
-            Write::Done => {}
+    /// Writes `value` at `path` in field `i` of the layout of the next state.
+    fn write_path(
+        &mut self,
+        mut i: usize,
+        mut rest: &[PathStep],
+        value: &Expr,
+        fields: &mut [Write],
+        scope: &mut Scope,
+    ) -> R<()> {
+        let p = self.p;
+        // Into the parts of a struct laid out as its fields.
+        while let (Some((first, _)), Some((PathStep::Field(j), more))) =
+            (self.code.layout.fields[i].parts, rest.split_first())
+        {
+            self.split_field(i, fields);
+            (i, rest) = (first as usize + *j as usize, more);
         }
-        *write = Write::Done;
+        if rest.is_empty() {
+            return self.assign(i, value, fields, scope);
+        }
+        let ty = self.code.layout.fields[i].ty;
+        if let (Some(_), Some((PathStep::Index(key), rest)), Type::Map(_, vty)) =
+            (self.code.layout.fields[i].keys, rest.split_first(), p.ty(ty))
+        {
+            self.start_field(i, fields);
+            let field = i as u32;
+            let key = self.expr(key, scope)?;
+            let src = if rest.is_empty() {
+                self.expr(value, scope)?
+            } else {
+                let entry = self.reg();
+                self.emit(Inst::GetSlot { dst: entry, src: Src::Next, field, key });
+                self.update_path(entry, *vty, rest, value, scope)?
+            };
+            self.emit(Inst::PutSlot { field, key, src });
+            return Ok(());
+        }
+        let current = match fields[i] {
+            Write::Reg(r) => r,
+            Write::Copy => self.load_field(self.copy_from, i as u32),
+            Write::Done => self.load_field(Src::Next, i as u32),
+            Write::Split => {
+                self.start_field(i, fields);
+                self.load_field(Src::Next, i as u32)
+            }
+        };
+        fields[i] = Write::Reg(self.update_path(current, ty, rest, value, scope)?);
+        Ok(())
     }
 
-    /// Field `i` of an unbuilt state, as a value: a map with a slot per key is built.
+    /// Writes `value` as field `i` of the layout of the next state. A struct literal for a
+    /// struct laid out as its fields writes each part, and an update of the field's value in
+    /// the current state, while nothing has written it, is the update's writes.
+    fn assign(&mut self, i: usize, value: &Expr, fields: &mut [Write], scope: &mut Scope) -> R<()> {
+        let at = self.code.layout.fields[i];
+        match &value.kind {
+            ExprKind::Struct(_, values) if at.parts.is_some() => {
+                let (first, _) = at.parts.expect("a struct laid out as its fields");
+                self.split_field(i, fields);
+                for (j, v) in values.iter().enumerate() {
+                    self.assign(first as usize + j, v, fields, scope)?;
+                }
+                Ok(())
+            }
+            // In place, each write reads what it updates before writing it, but a second write
+            // would read the first's: an update over itself has one.
+            ExprKind::Update { base, updates }
+                if self.place_of(base, scope) == Some((self.copy_from, i as u32))
+                    && (self.copy_from == Src::Cur || updates.len() == 1)
+                    && self.untouched(i, fields) =>
+            {
+                for (path, v) in updates {
+                    self.write_path(i, path, v, fields, scope)?;
+                }
+                Ok(())
+            }
+            // A handler an operation wrote here already, unbuilt. A write into it before would
+            // have written over it: the front end's opacity refuses such a program.
+            _ if self.place_of(value, scope) == Some((Src::Next, i as u32)) => {
+                if !self.untouched(i, fields) {
+                    return Err(self.error("a handler stored after a write into its field"));
+                }
+                fields[i] = Write::Done;
+                Ok(())
+            }
+            _ => {
+                fields[i] = Write::Reg(self.expr(value, scope)?);
+                Ok(())
+            }
+        }
+    }
+
+    /// Whether nothing has written field `i` of the layout of the next state yet.
+    fn untouched(&self, i: usize, fields: &[Write]) -> bool {
+        match fields[i] {
+            Write::Copy => true,
+            Write::Split => {
+                let (first, n) = self.code.layout.fields[i].parts.expect("a split struct");
+                (first..first + n).all(|j| self.untouched(j as usize, fields))
+            }
+            Write::Reg(_) | Write::Done => false,
+        }
+    }
+
+    /// Before a part of the struct laid out as its fields `i` is written: each part says how
+    /// the next state gets it.
+    fn split_field(&mut self, i: usize, fields: &mut [Write]) {
+        let (first, n) = self.code.layout.fields[i].parts.expect("a struct laid out as its fields");
+        let parts = first as usize..(first + n) as usize;
+        match fields[i] {
+            Write::Copy => parts.for_each(|j| fields[j] = Write::Copy),
+            Write::Done => parts.for_each(|j| fields[j] = Write::Done),
+            Write::Reg(src) => {
+                for (k, j) in parts.enumerate() {
+                    let dst = self.reg();
+                    self.emit(Inst::Field { dst, src, index: k as u32 });
+                    fields[j] = Write::Reg(dst);
+                }
+            }
+            Write::Split => {}
+        }
+        fields[i] = Write::Split;
+    }
+
+    /// Before a key of field `i` of the layout is written into the next state, or the field
+    /// is read from it: the field, all of it, in the next state, copied from the current
+    /// state or laid out from a value assigned to it before.
+    fn start_field(&mut self, i: usize, fields: &mut [Write]) {
+        if matches!(fields[i], Write::Copy) {
+            if self.copy_from == Src::Cur {
+                self.emit(Inst::CopyField { field: i as u32 });
+            }
+            fields[i] = Write::Done;
+            return;
+        }
+        let mut copied = Vec::new();
+        self.finish_field(i, fields, &mut copied);
+        if self.copy_from == Src::Next {
+            copied.clear();
+        }
+        for slot in copied {
+            let dst = self.reg();
+            self.emit(Inst::LoadCur { dst, var: slot });
+            self.emit(Inst::StoreNext { var: slot, src: dst });
+        }
+    }
+
+    /// Field `i` of the layout in an unbuilt state, as a value: a map with a slot per key
+    /// and a struct laid out as its fields are built.
     fn load_field(&mut self, src: Src, i: u32) -> Reg {
+        let f = self.code.layout.fields[i as usize];
+        if let Some((first, n)) = f.parts {
+            let b = self.builder();
+            self.emit(Inst::BuildStart { b });
+            for j in first..first + n {
+                let r = self.load_field(src, j);
+                self.emit(Inst::BuildPush { b, src: r });
+            }
+            let dst = self.reg();
+            self.emit(Inst::BuildFinish { b, dst, kind: Build::Tuple });
+            return dst;
+        }
         self.read(src, i);
         let dst = self.reg();
-        let f = self.code.layout.fields[i as usize];
         self.emit(match (f.keys, src) {
             (Some(_), _) => Inst::LoadField { dst, src, field: i },
             (None, Src::Cur) => Inst::LoadCur { dst, var: f.slot },
@@ -1547,11 +1907,47 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         dst
     }
 
-    /// The unbuilt state and the field that `e` reads, if it is a map with a slot per key.
+    /// The unbuilt state and the field of the layout that `e` reads, if it is a map with a
+    /// slot per key.
     fn map_field_of(&self, e: &Expr, scope: &Scope) -> Option<(Src, u32)> {
-        let ExprKind::Field(base, i) = &e.kind else { return None };
-        let src = self.state_of(base, scope)?;
-        self.code.layout.fields[*i as usize].keys.map(|_| (src, *i))
+        let (src, i) = self.place_of(e, scope)?;
+        self.code.layout.fields[i as usize].keys.map(|_| (src, i))
+    }
+
+    /// The unbuilt state and the field of the layout that `e` is: a field of the state, a
+    /// part of a struct laid out as its fields, or a local bound to one.
+    fn place_of(&self, e: &Expr, scope: &Scope) -> Option<(Src, u32)> {
+        match &e.kind {
+            ExprKind::Field(base, i) => {
+                if let Some(src) = self.state_of(base, scope) {
+                    return Some((src, *i));
+                }
+                let (src, id) = self.place_of(base, scope)?;
+                self.code.layout.fields[id as usize].part(*i).map(|j| (src, j))
+            }
+            ExprKind::Local(l) => match scope.locals[l.index()] {
+                Some(Bind::Place(src, id, _)) => Some((src, id)),
+                _ => None,
+            },
+            ExprKind::Component(base, 0) => match base.kind {
+                ExprKind::Local(l) => match scope.locals[l.index()] {
+                    Some(Bind::PlacePair(src, id, ..)) => Some((src, id)),
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// The result register of the `(handler, result)` that `e`'s base is, if `e` is its result.
+    fn pair_result(&self, e: &Expr, scope: &Scope) -> Option<Reg> {
+        let ExprKind::Component(base, 1) = &e.kind else { return None };
+        let ExprKind::Local(l) = base.kind else { return None };
+        match scope.locals[l.index()] {
+            Some(Bind::PlacePair(_, _, r, _)) => Some(r),
+            _ => None,
+        }
     }
 
     // Expressions.
@@ -1566,11 +1962,36 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         }
     }
 
+    /// A struct laid out as its fields stays unbuilt in the current state, and an unbuilt
+    /// one an operation wrote stays where it is.
     fn bind_value(&mut self, e: &Expr, scope: &mut Scope) -> R<Bind> {
-        match self.state_of(e, scope) {
-            Some(src) => Ok(Bind::State(src)),
-            None => Ok(Bind::Reg(self.expr(e, scope)?)),
+        if let Some(src) = self.state_of(e, scope) {
+            return Ok(Bind::State(src));
         }
+        if let ExprKind::Local(l) = e.kind
+            && let Some(bind @ (Bind::Place(..) | Bind::PlacePair(..))) = scope.locals[l.index()]
+        {
+            return Ok(bind);
+        }
+        if let Some((src, id)) = self.place_of(e, scope)
+            && self.code.layout.fields[id as usize].parts.is_some()
+        {
+            let single = match (src, e.kind.clone()) {
+                (Src::Cur, _) => true,
+                (Src::Next, ExprKind::Component(base, _)) => match base.kind {
+                    ExprKind::Local(l) => {
+                        matches!(scope.locals[l.index()], Some(Bind::PlacePair(.., true)))
+                    }
+                    _ => false,
+                },
+                (Src::Next, _) => false,
+            };
+            return Ok(Bind::Place(src, id, single));
+        }
+        if let Some(r) = self.pair_result(e, scope) {
+            return Ok(Bind::Reg(r));
+        }
+        Ok(Bind::Reg(self.expr(e, scope)?))
     }
 
     /// The state `e` reads its fields from, if it is a local bound to an unbuilt state.
@@ -1693,9 +2114,20 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
             ExprKind::Local(l) => match self.bound(scope, *l)? {
                 Bind::Reg(r) => r,
                 Bind::State(src) => self.build_state(src),
+                Bind::Place(src, id, _) => self.load_field(src, id),
+                Bind::PlacePair(src, id, r, _) => {
+                    let h = self.load_field(src, id);
+                    let b = self.builder();
+                    self.emit(Inst::BuildStart { b });
+                    self.emit(Inst::BuildPush { b, src: h });
+                    self.emit(Inst::BuildPush { b, src: r });
+                    let dst = self.reg();
+                    self.emit(Inst::BuildFinish { b, dst, kind: Build::Tuple });
+                    dst
+                }
             },
-            ExprKind::Field(base, i) => match self.state_of(base, scope) {
-                Some(src) => self.load_field(src, *i),
+            ExprKind::Field(base, i) => match self.place_of(e, scope) {
+                Some((src, id)) => self.load_field(src, id),
                 None => {
                     let src = self.expr(base, scope)?;
                     let dst = self.reg();
@@ -1703,6 +2135,10 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
                     dst
                 }
             },
+            ExprKind::Component(..) if let Some((src, id)) = self.place_of(e, scope) => {
+                self.load_field(src, id)
+            }
+            ExprKind::Component(..) if let Some(r) = self.pair_result(e, scope) => r,
             ExprKind::Component(base, i) => {
                 let src = self.expr(base, scope)?;
                 let dst = self.reg();
@@ -2436,7 +2872,9 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         self.actions.push(Frame { action, args: Vec::new(), names: false });
         let body = self.body(action);
         let outer = std::mem::replace(&mut self.lenient, lenient);
+        self.flagging += 1;
         let stepped = self.step(&body, &mut inner, Yield::Flag { reg, mark, done });
+        self.flagging -= 1;
         self.lenient = outer;
         self.gates = gates;
         stepped?;
@@ -3034,4 +3472,65 @@ mod tests {
         assert!(builds("s: 0..=4096"));
         assert!(builds("z: ((0..=4096) - {1}).len()"));
     }
+}
+
+/// How many times `then` uses the local `l`, counting a use under a choice as many; `pair`:
+/// `l` is an operation's `(handler, result)`, and only its handler counts. A `let` that
+/// renames `l`, or takes its handler, counts its own uses instead.
+fn handle_uses(then: &Step, l: LocalId, pair: bool) -> usize {
+    fn expr(e: &Expr, l: LocalId, pair: bool) -> usize {
+        match &e.kind {
+            ExprKind::Component(base, i) if pair && matches!(base.kind, ExprKind::Local(m) if m == l) => {
+                usize::from(*i == 0)
+            }
+            ExprKind::Local(m) => usize::from(*m == l),
+            _ => {
+                let mut n = 0;
+                e.children(&mut |c| n += expr(c, l, pair));
+                n
+            }
+        }
+    }
+    fn step(s: &Step, l: LocalId, pair: bool) -> usize {
+        match s {
+            Step::Yield(e) => expr(e, l, pair),
+            Step::Stop => 0,
+            Step::Let { local, value, then } => {
+                let renames = matches!(value.kind, ExprKind::Local(m) if m == l);
+                let handle = pair
+                    && matches!(&value.kind, ExprKind::Component(b, 0)
+                        if matches!(b.kind, ExprKind::Local(m) if m == l));
+                match (renames, handle) {
+                    (true, _) => step(then, l, pair) + step(then, *local, pair),
+                    (_, true) => step(then, l, pair) + step(then, *local, false),
+                    _ => expr(value, l, pair) + step(then, l, pair),
+                }
+            }
+            Step::OneOf { domain, then, .. } => {
+                let d = domain.expr().map_or(0, |e| expr(e, l, pair));
+                d + 2 * step(then, l, pair)
+            }
+            Step::Random { domain, outcome, .. } => {
+                domain.expr().map_or(0, |e| expr(e, l, pair)) + 2 * expr(outcome, l, pair)
+            }
+            Step::Any(arms) => arms.iter().map(|a| step(a, l, pair)).sum(),
+            // One arm runs.
+            Step::If { cond, then, otherwise } => {
+                expr(cond, l, pair) + step(then, l, pair).max(step(otherwise, l, pair))
+            }
+            Step::Match { scrutinee, arms } => {
+                let most = arms.iter().map(|(_, a)| step(a, l, pair)).max().unwrap_or(0);
+                expr(scrutinee, l, pair) + most
+            }
+            Step::Bind { args, then, .. } => {
+                args.iter().map(|a| expr(a, l, pair)).sum::<usize>() + step(then, l, pair)
+            }
+        }
+    }
+    step(then, l, pair)
+}
+
+/// Whether `body` yields at most once on each path: no choice and no call.
+fn yields_once(body: &Step) -> bool {
+    body.nodes().all(|s| !matches!(s, Step::Any(_) | Step::OneOf { .. } | Step::Random { .. } | Step::Bind { .. }))
 }
