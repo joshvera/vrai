@@ -27,7 +27,7 @@ for p in "${pairs[@]}"; do
   b="${spec}__$model"
   (cd spock && ./target/release/spock check "specs/$spec.spock" --model "$model" --certificate "$d/$b.cert.json" | tail -1)
   "$bin/spockworld" "$d/$b.cert.json" "$d/$b.world.json"
-  if line=$(python3 tlc/differential.py "$out/$tlc.world.json" "$d/$b.world.json"); then
+  if line=$(python3 tlc/differential.py --bijection "$d/$b.bij.json" "$out/$tlc.world.json" "$d/$b.world.json"); then
     echo "$tlc: $line"
   else
     echo "$tlc: $line"; failed=1
@@ -36,7 +36,27 @@ for p in "${pairs[@]}"; do
   python3 tlc/emit.py "$d/$b.world.json" "$d/$b.tlc.json" > /dev/null
   "$bin/tlccert" --world "$d/$b.world.json" "$d/$b.tlc.json" | grep -q ": pass:" \
     || { echo "$b: Spock's World gets no certificate tlccert passes"; failed=1; }
+  # Spock's own ranking (cert.rs), carried through the bijection, certifies TLC's World.
+  python3 tlc/transport.py "$out/$tlc.json" "$d/$b.cert.json" "$d/$b.world.json" "$d/$b.bij.json" "$d/$b.transported.json"
+  if "$bin/tlccert" --world "$out/$tlc.world.json" "$d/$b.transported.json" | grep -q ": pass:"; then
+    echo "$tlc: Spock's ranking passes on TLC's World"
+  else
+    echo "$tlc: Spock's ranking fails on TLC's World"; failed=1
+  fi
 done
+# A transported ranking with every rank set to 0 must fail (the cache has rankings of depth 2).
+python3 - "$d/write_through_cache__live.transported.json" "$d/flat.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+for f in d["certificate"]["fairness"]:
+    f["levels"] = [[[0, h] for _, h in l] for l in f["levels"]]
+json.dump(d, open(sys.argv[2], "w"))
+PY
+if "$bin/tlccert" --world "$out/cache.world.json" "$d/flat.json" | grep -q ": pass:"; then
+  echo "cache: a flattened transported ranking passed"; failed=1
+else
+  echo "cache: a flattened transported ranking fails"
+fi
 # The cache with its strong helper weakened: spock refuses it, so its World is the live
 # certificate carried with the weakened program (as ci/certs.sh forges it).
 neg=spock/specs/zz_live_weak.spock

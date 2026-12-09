@@ -116,7 +116,8 @@ def main (args : List String) : IO UInt32 := do
   let ainit := (w.absInits.filterMap a.get).eraseDups
   let cinit := l.F.ini.toList.filter (· < st.size)
   let insts (kind : String) (xs : Array Inst) (base : Nat) := Json.arr <| xs.mapIdx fun k i =>
-    Json.mkObj [("name", instName kind i), ("labels", Json.arr #[base + k]), ("strong", i.strong)]
+    Json.mkObj [("name", instName kind i), ("labels", Json.arr #[base + k]), ("strong", i.strong),
+      ("fairness", i.fairness), ("binders", Json.arr (i.binders.toArray.map encodeVal))]
   let world := Json.mkObj [
     ("version", (1 : Nat)),
     ("name", s!"spock {inp}"),

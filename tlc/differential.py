@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Spock/TLC differential (F0016): are two Worlds of one refinement isomorphic?
 
-usage: differential.py TLC_WORLD.json SPOCK_WORLD.json
+usage: differential.py [--bijection OUT.json] TLC_WORLD.json SPOCK_WORLD.json
+
+With --bijection, an isomorphism found is written to OUT: for each kind of vertex (`C`, `A`,
+`helper`, `spec`), the SPOCK_WORLD index of each TLC_WORLD index.
 
 TLC_WORLD comes from tlc/dump.py (TLC's graphs, its ALIAS images); SPOCK_WORLD from
 `spockworld` (Spock's graph, images by the Lean IR evaluator). Two Worlds mean the same
@@ -24,7 +27,7 @@ sys.setrecursionlimit(10000)
 
 def structure(w):
     """Vertices with initial colours and coloured directed edges for one World."""
-    col, edges = [], []
+    col, edges, ids = [], [], {}
 
     def vertex(c):
         col.append(c)
@@ -35,6 +38,7 @@ def structure(w):
         init = set(g["init"])
         vs = [vertex((kind, i in init)) for i in range(n)]
         iv = [vertex((ikind, x["strong"])) for x in insts]
+        ids[kind], ids[ikind] = vs, iv
         by_label = {}
         for k, x in enumerate(insts):
             for l in x["labels"]:
@@ -56,13 +60,13 @@ def structure(w):
     cv = side(w["concrete"], "C", w["helpers"], "helper")
     av = side(w["abstract"], "A", w["spec"], "spec")
     edges.extend((cv[s], av[a], "map") for s, a in enumerate(w["map"]))
-    return col, edges
+    return col, edges, ids
 
 
 class Union:
     def __init__(self, w1, w2):
-        c1, e1 = structure(w1)
-        c2, e2 = structure(w2)
+        c1, e1, self.ids1 = structure(w1)
+        c2, e2, self.ids2 = structure(w2)
         self.n1 = len(c1)
         self.n = len(c1) + len(c2)
         self.base = c1 + c2
@@ -110,6 +114,16 @@ class Union:
                 return got
         return None
 
+    def bijection(self, colour):
+        """For each kind of vertex the World has (C, A, helper, spec), the second World's
+        index of each of the first World's."""
+        at = {colour[v]: v - self.n1 for v in range(self.n1, self.n)}
+        out = {}
+        for kind, vs in self.ids1.items():
+            back = {v: k for k, v in enumerate(self.ids2[kind])}
+            out[kind] = [back[at[colour[v]]] for v in vs]
+        return out
+
     def verify(self, colour):
         """Check that the discrete colouring is an isomorphism (not only a colour match)."""
         at = {colour[v]: v for v in range(self.n1, self.n)}
@@ -121,7 +135,11 @@ class Union:
 
 
 def main():
-    w1, w2 = (json.load(open(p)) for p in sys.argv[1:3])
+    args = sys.argv[1:]
+    out = None
+    if args[:1] == ["--bijection"]:
+        out, args = args[1], args[2:]
+    w1, w2 = (json.load(open(p)) for p in args[:2])
     t0 = time.time()
     u = Union(w1, w2)
     kinds = {}
@@ -140,6 +158,8 @@ def main():
     print(f"{'isomorphic' if ok else 'NOT isomorphic (no bijection found)'} ({head}); "
           f"{len(set(start[:u.n1]))} colour classes before individualising; "
           f"{time.time() - t0:.1f} s")
+    if ok and out:
+        json.dump(u.bijection(done), open(out, "w"))
     sys.exit(0 if ok else 1)
 
 
