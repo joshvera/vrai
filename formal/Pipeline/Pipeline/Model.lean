@@ -29,18 +29,29 @@ def blockSize : Nat := 16
 /-- Atom `i` of block `b`. -/
 def atomOf (b i : Nat) : Atom := b * blockSize + i
 
+/-- A fairness condition of a model: weak or strong fairness of an action over `self`, which
+need not be `next` (spock's `weakly_fair(a)`, `strongly_fair(a)`). -/
+structure Fair where
+  strong : Bool
+  act : Action
+
 structure Model where
   assumes : List Expr := []
   init : Action
   next : Action
   invs : List Expr
   deadlock : Bool := true
+  /-- The fairness conditions. `Safe` does not speak about them; `Refines` does. -/
+  fairness : List Fair := []
 
 namespace Model
 
 def env (s : Val) : ValEnv := ValEnv.extend (fun _ => none) "self" s
 
 def Init (M : Model) (s : Val) : Prop := s ∈ (evalAction (fun _ => none) M.init).1
+
+/-- A step of the action `a` over `self`. -/
+def Act (a : Action) (s s' : Val) : Prop := s' ∈ (evalAction (env s) a).1
 
 def Next (M : Model) (s s' : Val) : Prop := s' ∈ (evalAction (env s) M.next).1
 
@@ -137,5 +148,17 @@ theorem memB_sound {x : Val} : ∀ {ys : List Val}, memB x ys = true → x ∈ y
     split at h
     · next he => exact List.mem_cons.2 (Or.inl ((Val.cmp_eq_iff x y).1 he))
     · exact List.mem_cons_of_mem _ (memB_sound h)
+
+theorem memB_iff {x : Val} {ys : List Val} : memB x ys = true ↔ x ∈ ys := by
+  refine ⟨memB_sound, fun h => ?_⟩
+  induction ys with
+  | nil => cases h
+  | cons y ys ih =>
+    simp only [memB]
+    rcases List.mem_cons.1 h with rfl | h
+    · rw [(Val.cmp_eq_iff x x).2 rfl]
+    · split
+      · rfl
+      · exact ih h
 
 end Pipeline

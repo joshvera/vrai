@@ -64,6 +64,14 @@ theorem all_sound {p : α → Bool} : ∀ {t : Tree α}, all p t = true → ∀ 
     · exact h.1.2
     · exact all_sound h.2 y hy
 
+/-- The value at key `k` in a tree of pairs ordered by key. -/
+def lookup {κ β : Type} (cmp : κ → κ → Ordering) (k : κ) : Tree (κ × β) → Option β
+  | leaf => none
+  | node l (k', v) r => match cmp k k' with
+    | .lt => lookup cmp k l
+    | .eq => some v
+    | .gt => lookup cmp k r
+
 /-- A balanced tree of a list (nothing depends on it being balanced). -/
 def ofList [Inhabited α] (xs : List α) : Tree α :=
   go xs.toArray 0 xs.length (xs.length + 1)

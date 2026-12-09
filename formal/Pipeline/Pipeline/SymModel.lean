@@ -40,5 +40,6 @@ def SymModel.closed (S : SymModel) : Model where
   next := bindA S.consts S.model.next
   invs := S.model.invs.map (bindE S.consts)
   deadlock := S.model.deadlock
+  fairness := S.model.fairness.map fun f => ⟨f.strong, bindA S.consts f.act⟩
 
 end Pipeline
