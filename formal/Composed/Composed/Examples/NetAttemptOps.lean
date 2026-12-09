@@ -22,6 +22,9 @@ of `churnH` between entries answers and does not reject (`flaky_retry_ops_any`).
 `churnH`, `2 * k`; the bound `k` with `appearsH` there is by an argument about that action,
 `stranded_skip`), and `swap`, an action that fails after a receive and a send returned
 (`swap_failed`, `flaky_retry_ops_swap`, `swap_log_rejected`, `swap_log_accepted`).
+
+What this costs, and the validator of a log that marks the failed attempts, which does not pay
+it: `Examples/NetAttemptMarked.lean`.
 -/
 
 namespace Composed.Examples.NetEffect
@@ -211,7 +214,15 @@ theorem flaky_err_churn : ∀ β (c : Net β), sendsIn (· < 2) β c → ∀ (s�
 every failure, and does not reject it, for any actions** that send to node 0 or 1 only and
 perform at most `L` operations, over a searchable model: with at most `k` failed attempts in a
 row, a closure of at most `L * k` steps of `churnH` will do. From the operations alone
-(`flaky_ok_churn`, `flaky_err_churn`); nothing is proved about the runs of the actions. -/
+(`flaky_ok_churn`, `flaky_err_churn`); nothing is proved about the runs of the actions.
+
+**The price.** A failed attempt leaves nothing in the log, so the closure runs before every
+entry and `k` is chosen ahead: the model this validator checks against is the bag with up to
+`L * k` messages appearing or taken at every gap. It accepts logs with no failed attempt that
+the bag rejects, a delivery from an empty network and a message delivered twice
+(`phantom_accepted_churn`, `dup_accepted_churn`, `Examples/NetAttemptMarked.lean`). With a
+log that marks the failed attempts the closure runs at the marks only, with the bound `L` for
+one attempt and no `k` (`flaky_marked_any`), and those two logs are rejected. -/
 theorem flaky_retry_ops_any {Lab' : Type} {acts' : Lab' → Prog Net St Unit Unit} {L : Nat}
     (hP : ∀ l, OpsSat (sendsIn (· < 2)) (acts' l)) (hL : ∀ l, OpsLe (acts' l) L)
     (hS : Searchable (Handler.at net bag) fun l => inWorld (List Nat) (acts' l)) {k : Nat}

@@ -201,7 +201,15 @@ include hh
 /-- **The validator with a bounded closure does not reject the log of a driver whose harness
 goes on after operations returned**, from hypotheses on the operations: `HSim` for the lines,
 and the bounded matching of `skip_world_opsK` for the operations of abandoned runs. With at
-most `k` failed attempts in a row, a closer for at most `j ≥ m * k` hidden steps will do. -/
+most `k` failed attempts in a row, a closer for at most `j ≥ m * k` hidden steps will do.
+
+The trade: the log does not say where an attempt failed, so the closer runs before every
+entry, and the bound follows a `k` chosen ahead. The validator checks the log against the model
+with up to `j` hidden steps at every gap, also where nothing failed, so it rejects fewer wrong
+logs than the model alone, in logs with no failure too (`phantom_accepted_churn`,
+`Examples/NetAttemptMarked.lean`). `mcheck_attempts_world_ops` (`EffectAttemptMarked.lean`) is
+the statement for a log that marks the failed attempts: the closer runs at the marks only, for
+`m` hidden steps, and `k` is gone. -/
 theorem acheck_attempts_world_opsK (hP : ∀ l, OpsSat P (acts l)) (hL : ∀ l, OpsLe (acts l) L)
     (ho : ∀ β (c : E β), P β c → ∀ s₁ s₂ r s₁', R s₁ s₂ → (h₁ β c).Run s₁ (.ok r s₁') →
       ∃ s₂', ReachK H₂ a s₂ s₂' ∧ R s₁' s₂')

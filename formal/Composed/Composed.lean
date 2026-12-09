@@ -41,6 +41,8 @@ import Composed.Examples.NetAttemptCycle
 import Composed.EffectAnswerLoop
 import Composed.Examples.NetAttemptLoop
 import Composed.Examples.NetAttemptFrom
+import Composed.EffectAttemptMarked
+import Composed.Examples.NetAttemptMarked
 import Composed.EffectFrame
 import Composed.EffectSource
 import Composed.Examples.NetSource
@@ -892,6 +894,24 @@ in the package fails the build through its warning.
 #print axioms Composed.Examples.NetEffect.swap_execution
 #print axioms Composed.Examples.NetEffect.swap_log_rejected
 #print axioms Composed.Examples.NetEffect.swap_log_accepted
+#print axioms Composed.Prog.logOf_eq_unmark
+#print axioms Composed.Prog.mcheck_exact
+#print axioms Composed.Prog.mcheck_answers
+#print axioms Composed.Prog.marked_sim
+#print axioms Composed.Prog.mcheck_attempts
+#print axioms Composed.Prog.mcheck_attempts_world_ops
+#print axioms Composed.Prog.mcheck_world_ops_answered
+#print axioms Composed.Examples.NetEffect.phantom_rejected_plain
+#print axioms Composed.Examples.NetEffect.phantom_accepted_churn
+#print axioms Composed.Examples.NetEffect.dup_accepted_churn
+#print axioms Composed.Examples.NetEffect.dup_rejected_plain
+#print axioms Composed.Examples.NetEffect.flaky_marked_any
+#print axioms Composed.Examples.NetEffect.flaky_marked_swap
+#print axioms Composed.Examples.NetEffect.phantom_rejected_marked
+#print axioms Composed.Examples.NetEffect.dup_rejected_marked
+#print axioms Composed.Examples.NetEffect.swap_log_accepted_marked
+#print axioms Composed.Examples.NetEffect.swap_log_rejected_unmarked
+#print axioms Composed.Examples.NetEffect.phantom_accepted_marked
 #print axioms Composed.Prog.bfs_last_nil
 #print axioms Composed.Prog.Hidden.closed_of_cover
 #print axioms Composed.Prog.Hidden.closerFin_ok
