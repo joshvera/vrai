@@ -9,7 +9,8 @@ jobs:
     # kernel-checked verdicts (token ring, Paxos one_acceptor, lost update refuted) and
     # compiled ones (native_decide: token ring 6x6, Paxos three_acceptors and three_ballots).
     # Also the lowering to the spock_ir mirror (Pipeline/IR, which needs formal/SpockIR and
-    # formal/Cert), its adequacy, and the same verdicts through the IR.
+    # formal/Cert), its adequacy, and the same verdicts through the IR. Also symmetry reduction
+    # (Pipeline/IR/CheckSym): verdicts on orbit representatives and their negative tests.
     runs-on: jog
     timeout-minutes: 60
     steps:
@@ -25,6 +26,6 @@ jobs:
           if grep -nE "declaration uses .sorry.|sorryAx" build.log; then exit 1; fi
           lake build Pipeline.Proofs.Big
           lake env lean scripts/axioms.lean
-      - name: hand translations reach spock check's state and transition counts
+      - name: hand translations reach spock check's state and transition counts, also on representatives
         working-directory: formal/Pipeline
         run: lake env lean --run scripts/counts.lean

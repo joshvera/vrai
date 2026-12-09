@@ -8,9 +8,10 @@ A checker explores a set `T` of representations `X` of states and checks somethi
 in `T`, the local facts at every state represented by a checked element, and successors of such
 states represented again. `rep_sound` turns that into `Safe M`.
 
-The checkers are instances: on Typed TLA values with `R` equality (`checkTree`); later on IR
-values with `R s x := enc s = x`, and on orbit representatives with `R s x := s = π • x`. `R`
-need not be functional, so a state may have several representations.
+The checkers are instances: on Typed TLA values with `R` equality (`checkTree`); on IR values
+with `R s x := enc s = x` (`checkIR`); and on orbit representatives with
+`R s x := enc s = x.rename g` for some allowed renaming `g` (`checkIRSym`). `R` need not be
+functional, so a state may have several representations.
 -/
 
 namespace Pipeline

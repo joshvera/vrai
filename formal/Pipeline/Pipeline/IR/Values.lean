@@ -5,7 +5,9 @@ import SpockIR.Order
 # Typed TLA values as `spock_ir` values
 
 `enc` maps a Typed TLA value to the IR value the lowering computes with: a pair is a 2-tuple,
-`inl`/`inr` are constructors 0 and 1 (of type 0), an atom is an atom of type 0. `Canon` is the
+`inl`/`inr` are constructors 0 and 1 (of type 0), an atom keeps its index and its IR type is
+its block (`blockOf`, `Pipeline.atomOf`), so that a symmetry may permute
+one block and leave another alone. `Canon` is the
 form every value of a lowered run has: no bit vector, every set strictly increasing in
 `Val.cmp`, every map strictly increasing by key.
 
@@ -21,13 +23,17 @@ namespace Pipeline.IR
 
 open TypedTLA
 
+/-- The block of an atom, which is its IR type. `SpockIR.Val.cmp` ignores it, so the order of
+atoms is the order of their indices on both sides. -/
+def blockOf (a : Atom) : SpockIR.TypeId := a / blockSize
+
 mutual
 /-- The IR value of a Typed TLA value. Bit vectors have none (`Canon` excludes them). -/
 def enc : Val → SpockIR.Val
   | .bool b => .bool b
   | .int n => .int n
   | .bv _ _ _ => .bool false
-  | .atom a => .atom 0 a
+  | .atom a => .atom (blockOf a) a
   | .pair a b => .tuple [enc a, enc b]
   | .inl a => .ctor 0 0 [enc a]
   | .inr a => .ctor 0 1 [enc a]

@@ -22,6 +22,13 @@ open TypedTLA
 instance : Ord Val := ⟨Val.cmp⟩
 instance : Inhabited Val := ⟨.bool false⟩
 
+/-- Atoms come in blocks of `blockSize` indices. A model gives each atom type its own block, so
+that a symmetry may permute one type's atoms and leave another's alone. -/
+def blockSize : Nat := 16
+
+/-- Atom `i` of block `b`. -/
+def atomOf (b i : Nat) : Atom := b * blockSize + i
+
 structure Model where
   assumes : List Expr := []
   init : Action

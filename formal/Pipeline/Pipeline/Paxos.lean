@@ -1,4 +1,4 @@
-import Pipeline.Model
+import Pipeline.SymModel
 
 /-!
 # Paxos (Lamport, `tlaplus/Examples` Paxos.tla) in Typed TLA
@@ -8,13 +8,16 @@ comprehensions, so:
 
 * the state struct and the message records are right-nested pairs (`tup`, `fld`, `upd`);
 * `Option<Value>` is a sum: `None` is `inl false`, `Some v` is `inr v`;
-* `Acceptor` and `Value` are atoms `0..`, enumerated as literal sets; `QUORUMS` is a literal;
+* `Acceptor` and `Value` are atoms of blocks 0 and 1, enumerated as literal sets; `QUORUMS` is
+  a literal. With `Config.named` the three are the constants `Acceptor`, `Value` and `Quorums`
+  instead (`symModel`), as a symmetry requires: it permutes the atoms, so no expression may
+  name one;
 * the spec's functions are inlined, each binding its parameters with `letIn` under names of
   its own (`vf.a`, ...), so arguments cannot be captured;
-* map comprehensions over `Acceptor` unroll into `mapUpdate` chains.
+* map comprehensions over `Acceptor` unroll into `mapUpdate` chains (`mapOf` when named).
 
-Not transcribed: `symmetry` (`one_acceptor` permutes singletons, so it is the identity) and the
-refinement of Voting.
+`symModel` carries the spec's `symmetry = [Acceptor, Value]`. Not transcribed: the refinement of
+Voting.
 -/
 
 namespace Pipeline.Paxos
@@ -26,6 +29,8 @@ structure Config where
   values : Nat
   quorums : List (List Nat)
   maxBallot : Int
+  /-- The type domains and `QUORUMS` are constants, not literals. -/
+  named : Bool := false
 
 def int (k : Int) : Expr := .intLit k
 def v (x : String) : Expr := .var x
@@ -89,14 +94,21 @@ def m2bAcc (m : Expr) : Expr := fld 0 3 m
 
 variable (C : Config)
 
-def acceptorSet : Expr := setOf ((List.range C.acceptors).map fun a => .atomLit a)
-def valueSet : Expr := setOf ((List.range C.values).map fun a => .atomLit a)
-def quorumSet : Expr := setOf (C.quorums.map fun q => setOf (q.map fun a => .atomLit a))
+/-- The type domains and `QUORUMS`, as literals. Acceptors are block 0, values block 1. -/
+def acceptorLit : Expr := setOf ((List.range C.acceptors).map fun a => .atomLit (atomOf 0 a))
+def valueLit : Expr := setOf ((List.range C.values).map fun a => .atomLit (atomOf 1 a))
+def quorumLit : Expr :=
+  setOf (C.quorums.map fun q => setOf (q.map fun a => .atomLit (atomOf 0 a)))
+
+def acceptorSet : Expr := if C.named then v "Acceptor" else acceptorLit C
+def valueSet : Expr := if C.named then v "Value" else valueLit C
+def quorumSet : Expr := if C.named then v "Quorums" else quorumLit C
 def ballots : Expr := .rangeSet (int 0) (int C.maxBallot)
 
-/-- `{ a -> e for a: Acceptor }`, unrolled. -/
+/-- `{ a -> e for a: Acceptor }`: unrolled, or `mapOf` over the constant. -/
 def mapAll (e : Expr) : Expr :=
-  (List.range C.acceptors).foldl (fun m a => .mapUpdate m (.atomLit a) e) .mapEmpty
+  if C.named then .mapOf "ma.a" (acceptorSet C) e
+  else (List.range C.acceptors).foldl (fun m a => .mapUpdate m (.atomLit (atomOf 0 a)) e) .mapEmpty
 
 def init : Action :=
   .ret (tup [mapAll C (int (-1)), mapAll C (int (-1)), mapAll C none_,
@@ -237,5 +249,12 @@ def threeAcceptors : Config :=
   { acceptors := 3, values := 2, quorums := [[0, 1], [0, 2], [1, 2]], maxBallot := 1 }
 /-- spock's `three_ballots` (MCPaxosSmall). -/
 def threeBallots : Config := { threeAcceptors with maxBallot := 2 }
+
+/-- **The model under its symmetry** (`symmetry = [Acceptor, Value]`): the domains and the
+quorums are constants, and both atom blocks are permuted. -/
+def symModel (C : Config) : SymModel where
+  model := model { C with named := true }
+  consts := [("Acceptor", acceptorLit C), ("Value", valueLit C), ("Quorums", quorumLit C)]
+  sym := [(0, C.acceptors), (1, C.values)]
 
 end Pipeline.Paxos
