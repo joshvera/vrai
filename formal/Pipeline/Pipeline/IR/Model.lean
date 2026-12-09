@@ -57,9 +57,10 @@ theorem conj_true {N : Nat} {σ : Scope} {ρ : ValEnv} {env : Env} {c : Ctx} {fu
 /-- A frame of `N` locals. -/
 def frameLocals (N : Nat) : List SpockIR.Local := List.replicate N { name := "", ty := 0 }
 
-/-- The program of a lowered model. Types are not written: the evaluator reads none here. -/
+/-- The program of a lowered model, with the atom types `sym` permuted. Types are not written:
+the evaluator reads none here. -/
 def program (N : Nat) (assumes : SpockIR.Expr) (init next : Step) (invs : SpockIR.Expr)
-    (deadlock : Bool) : Program where
+    (deadlock : Bool) (sym : List SpockIR.TypeId := []) : Program where
   tys := #[]
   types := #[]
   consts := #[]
@@ -75,7 +76,7 @@ def program (N : Nat) (assumes : SpockIR.Expr) (init next : Step) (invs : SpockI
   model := {
     name := "lowered", init := 0, next := 1, hidden := [], log := none, assumptions := [0],
     invariants := [1], inductive_ := [], stepProperties := [], constraints := [],
-    stepConstraints := [], properties := .null, fairness := .null, symmetry := [], view := none,
+    stepConstraints := [], properties := .null, fairness := .null, symmetry := sym, view := none,
     deadlock := deadlock, terminal := none, fair := [], refinements := [] }
 
 /-- The name Typed TLA models give the state. -/
@@ -109,34 +110,34 @@ structure Lowers (M : Model) (c : Ctx) : Prop where
   deadlock : c.prog.model.deadlock = M.deadlock
 
 section program
-variable {N : Nat} {as is : SpockIR.Expr} {i nx : Step} {d : Bool}
+variable {N : Nat} {as is : SpockIR.Expr} {i nx : Step} {d : Bool} {sym : List SpockIR.TypeId}
+  {ks : Array SpockIR.Val}
+
+/-- A context of a lowered program, with constants `ks`. -/
+local notation "cP" => Ctx.mk (program N as i nx is d sym) ks
 
 theorem initStates_program :
-    (ctxOf (program N as i nx is d)).initStates =
-      collect (outs (stepD (SpockIR.sem (ctxOf (program N as i nx is d)) SpockIR.maxDepth)
-        (Env.new N) i)) := by
-  simp [Ctx.initStates, SpockIR.runAction, SpockIR.actionProg, SpockIR.actionD, ctxOf, program,
+    Ctx.initStates cP = collect (outs (stepD (SpockIR.sem cP SpockIR.maxDepth) (Env.new N) i)) := by
+  simp [Ctx.initStates, SpockIR.runAction, SpockIR.actionProg, SpockIR.actionD, program,
     frameLocals, Env.ofArgs]
 
 theorem successors_program (hN : 0 < N) (x : SpockIR.Val) :
-    (ctxOf (program N as i nx is d)).successors x =
-      collect (outs (stepD (SpockIR.sem (ctxOf (program N as i nx is d)) SpockIR.maxDepth)
-        ((Env.new N).put 0 x) nx)) := by
+    Ctx.successors cP x =
+      collect (outs (stepD (SpockIR.sem cP SpockIR.maxDepth) ((Env.new N).put 0 x) nx)) := by
   have : ¬ 1 > N := by omega
-  simp [Ctx.successors, SpockIR.runAction, SpockIR.actionProg, SpockIR.actionD, ctxOf, program,
+  simp [Ctx.successors, SpockIR.runAction, SpockIR.actionProg, SpockIR.actionD, program,
     frameLocals, Env.ofArgs, this]
 
 theorem predicate_program (x : SpockIR.Val) :
-    (ctxOf (program N as i nx is d)).predicate 1 x =
-      (evalF SpockIR.budget (ctxOf (program N as i nx is d)) SpockIR.maxDepth
-        ((Env.new N).put 0 x) is >>= SpockIR.Val.asBool) := by
-  simp [Ctx.predicate, SpockIR.eval, ctxOf, program, frameLocals]
+    Ctx.predicate cP 1 x =
+      (evalF SpockIR.budget cP SpockIR.maxDepth ((Env.new N).put 0 x) is >>=
+        SpockIR.Val.asBool) := by
+  simp [Ctx.predicate, SpockIR.eval, program, frameLocals]
 
 theorem closedPred_program :
-    closedPred (ctxOf (program N as i nx is d)) 0 =
-      (evalF SpockIR.budget (ctxOf (program N as i nx is d)) SpockIR.maxDepth (Env.new N) as >>=
-        SpockIR.Val.asBool) := by
-  simp [closedPred, SpockIR.eval, ctxOf, program, frameLocals]
+    closedPred cP 0 =
+      (evalF SpockIR.budget cP SpockIR.maxDepth (Env.new N) as >>= SpockIR.Val.asBool) := by
+  simp [closedPred, SpockIR.eval, program, frameLocals]
 
 end program
 
@@ -153,8 +154,9 @@ theorem lowerModel_lowers {M : Model} {N : Nat} {P : Program} (h : lowerModel M 
   split at h
   · next hN =>
     cases h
+    unfold ctxOf
     refine ⟨fun h => ?_, fun {l} h => ?_, fun {s l} hs h => ?_, fun {s} hs h => ?_, rfl⟩
-    · have h0 := h 0 (by simp [ctxOf, program])
+    · have h0 := h 0 (by simp [program])
       rw [closedPred_program] at h0
       obtain ⟨w, hw, hb⟩ := bind_ok.1 h0
       cases asBool_ok.1 hb
@@ -163,7 +165,7 @@ theorem lowerModel_lowers {M : Model} {N : Nat} {P : Program} (h : lowerModel M 
       exact sim_a hi (EnvRel.empty N) h
     · rw [successors_program hN] at h
       exact sim_a hnx (envRel_self hN hs) h
-    · have h1 := h 1 (by simp [ctxOf, program])
+    · have h1 := h 1 (by simp [program])
       rw [predicate_program] at h1
       obtain ⟨w, hw, hb⟩ := bind_ok.1 h1
       cases asBool_ok.1 hb

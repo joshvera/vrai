@@ -1,4 +1,5 @@
 import Pipeline.Model
+import Pipeline.SymModel
 import Pipeline.Rep
 import Pipeline.Tree
 import Pipeline.Check
@@ -10,4 +11,8 @@ import Pipeline.Verify
 import Pipeline.Live
 import Pipeline.Replay
 import Pipeline.IR.Check
+import Pipeline.IR.Sym
+import Pipeline.IR.CheckSym
 import Pipeline.Proofs
+import Pipeline.Proofs.Sym
+import Pipeline.Proofs.SymNative

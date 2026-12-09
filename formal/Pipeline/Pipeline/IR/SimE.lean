@@ -50,7 +50,7 @@ theorem sim_intLit {k : Int} : SimE N σ (.intLit k) (mk (.int k)) := by
   cases inv_int h
   exact ⟨.int k, rfl, trivial, rfl⟩
 
-theorem sim_atomLit {a : Atom} : SimE N σ (.atomLit a) (mk (.atom 0 a)) := by
+theorem sim_atomLit {a : Atom} : SimE N σ (.atomLit a) (mk (.atom (blockOf a) a)) := by
   intro n c fuel ρ env w _ h
   cases inv_atom h
   exact ⟨.atom a, rfl, trivial, rfl⟩
