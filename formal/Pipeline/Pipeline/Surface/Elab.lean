@@ -1,6 +1,6 @@
 import Pipeline.Layout
 import Pipeline.Surface.Ast
-import Pipeline.Surface.SeqLayout
+import Pipeline.Surface.SeqOps
 
 /-!
 # `elabModel`: a `.spock` file's syntax tree to a Typed TLA model
@@ -682,7 +682,7 @@ def elabSeqOf : Nat → Cx → Ty → Expr → List Binder → Option Expr → T
     match binders with
     | [] =>
       let (v, t) ← elabE fuel cx hint value
-      let pushed := Seq.push (cx.name "__a") (.var a) v
+      let pushed := Seq.push (.var a) v
       match filter with
       | some f =>
         return (.letIn a acc (.ite (← elabE fuel cx .bool f).1 pushed (.var a)), .seq (hint.pick t))
@@ -966,14 +966,13 @@ def elabE : Nat → Cx → Ty → Expr → E (TExpr × Ty)
       | .seq _, "len" => arity 0; return (Seq.len r, .int)
       | .seq _, "is_empty" => arity 0; return (Seq.isEmpty r, .bool)
       | .seq t, "head" => arity 0; return (Seq.head r, t)
-      | .seq _, "tail" => arity 0; return (Seq.tail (cx.name "__a") (cx.name "__i") r, rt)
-      | .seq t, "push" => arity 1; return (Seq.push (cx.name "__a") r (← arg 0 t), rt)
+      | .seq _, "tail" => arity 0; return (Seq.tail r, rt)
+      | .seq t, "push" => arity 1; return (Seq.push r (← arg 0 t), rt)
       | .seq t, "elements" =>
         arity 0; return (Seq.elems (cx.name "__a") (cx.name "__i") r, .set t)
       | .seq _, "slice" =>
         arity 2
-        return (Seq.slice (cx.name "__a") (cx.name "__lo") (cx.name "__hi") (cx.name "__i") r
-          (← arg 0 .int) (← arg 1 .int), rt)
+        return (Seq.slice r (← arg 0 .int) (← arg 1 .int), rt)
       | t, m => throw s!"unsupported method {m} on {t.describe}"
     | .field base f =>
       let (b, bt) ← elabE fuel cx .any base
@@ -1065,7 +1064,7 @@ def elabE : Nat → Cx → Ty → Expr → E (TExpr × Ty)
       | .concat =>
         let (a, b, t) ← both exp
         match t with
-        | .seq _ => return (Seq.concat (cx.name "__a") (cx.name "__b") (cx.name "__i") a b, t)
+        | .seq _ => return (Seq.concat a b, t)
         | t => throw s!"++ on {t.describe}"
       | .xor | .shl | .shr => throw "a bit-vector operator"
     | .range lo hi inclusive =>

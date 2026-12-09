@@ -453,6 +453,12 @@ theorem sim_seqEmpty : SimE N σ .seqEmpty (mk (.seq [])) := by
   cases inv_seq0 h
   exact ⟨.seq [], rfl, trivial, rfl⟩
 
+theorem sim_seqSingle (ha : SimE N σ a xa) : SimE N σ (.seqSingle a) (mk (.seq [xa])) := by
+  intro n c fuel ρ env w hR h
+  obtain ⟨m, x, hx, rfl⟩ := inv_seq1 h
+  obtain ⟨va, hva, hca, rfl⟩ := ha _ _ _ _ _ _ hR hx
+  exact ⟨.seq [va], by simp [eval, hva], ⟨hca, trivial⟩, rfl⟩
+
 theorem sim_head (ha : SimE N σ a xa) : SimE N σ (.head a) (mk (.builtin .head [xa])) := by
   intro n c fuel ρ env w hR h
   obtain ⟨m, x, hx, hw⟩ := inv_builtin1 (by simp) (by simp) h
@@ -517,6 +523,24 @@ theorem sim_seqIdx (ha : SimE N σ a xa) (hb : SimE N σ b xb) :
       refine ⟨l[k.toNat], ?_, canonL_iff.1 hcl _ (List.getElem_mem hlt), ?_⟩
       · simp [eval, hl, hvb, hr.1, hlt]
       · simp [encL_eq_map, hlt]
+
+theorem sim_seqSlice {d : Expr} {xd : SpockIR.Expr} (ha : SimE N σ a xa) (hb : SimE N σ b xb)
+    (hd : SimE N σ d xd) :
+    SimE N σ (.seqSlice a b d) (mk (.builtin .slice [xa, xb, xd])) := by
+  intro n c fuel ρ env w hR h
+  obtain ⟨m, x, y, z, hx, hy, hz, hw⟩ := inv_builtin3 (by simp) (by simp) h
+  obtain ⟨va, hva, hca, rfl⟩ := ha _ _ _ _ _ _ hR hx
+  obtain ⟨vb, hvb, -, rfl⟩ := hb _ _ _ _ _ _ hR hy
+  obtain ⟨vd, hvd, -, rfl⟩ := hd _ _ _ _ _ _ hR hz
+  obtain ⟨xs, lo, hi, hs, hlo, hhi, h0, h1, h2, rfl⟩ := builtinVals_slice hw
+  obtain ⟨l, rfl, rfl⟩ := enc_seq hs
+  cases enc_int hlo; cases enc_int hhi
+  rw [length_encL] at h2
+  refine ⟨.seq ((l.drop lo.toNat).take (hi - lo).toNat), by
+    simp [eval, hva, hvb, hvd, sliceVals, h0, h1, h2], ?_, ?_⟩
+  · exact canonL_iff.2 fun y hy =>
+      canonL_iff.1 hca y (List.mem_of_mem_drop (List.mem_of_mem_take hy))
+  · simp [enc, encL_eq_map, List.map_take, List.map_drop]
 
 end coll
 
@@ -878,6 +902,12 @@ theorem sim_e {N : Nat} : ∀ (e : Expr) {σ : Scope} {x : SpockIR.Expr},
     obtain ⟨xa, ha, rfl⟩ := un_some h
     exact sim_mapDom (ih ha)
   | seqEmpty => intro σ x h; cases h; exact sim_seqEmpty
+  | seqSingle e ih =>
+    intro σ x h
+    simp only [lowerE, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at h
+    obtain ⟨a, ha, rfl⟩ := h
+    exact sim_seqSingle (ih ha)
   | head e ih =>
     intro σ x h
     obtain ⟨xa, ha, rfl⟩ := un_some h
@@ -901,6 +931,12 @@ theorem sim_e {N : Nat} : ∀ (e : Expr) {σ : Scope} {x : SpockIR.Expr},
       Option.some.injEq] at h
     obtain ⟨xa, ha, xb, hb, rfl⟩ := h
     exact sim_seqIdx (ihs ha) (ihi hb)
+  | seqSlice s lo hi ihs ihl ihh =>
+    intro σ x h
+    simp only [lowerE, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at h
+    obtain ⟨xa, ha, xb, hb, xd, hd, rfl⟩ := h
+    exact sim_seqSlice (ihs ha) (ihl hb) (ihh hd)
   | forallIn y dom body ihd ihb =>
     intro σ x h
     simp only [lowerE, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,

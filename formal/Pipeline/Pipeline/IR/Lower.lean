@@ -175,12 +175,15 @@ def lowerE (N : Nat) : Scope → Expr → Option SpockIR.Expr
       [([.index (← lowerE N (none :: σ) k)], ← lowerE N (none :: σ) v)])))
   | σ, .mapDom m => un .keys (lowerE N σ m)
   | _, .seqEmpty => some (mk (.seq []))
+  | σ, .seqSingle e => do pure (mk (.seq [← lowerE N σ e]))
   | σ, .head e => un .head (lowerE N σ e)
   | σ, .tail e => un .tail (lowerE N σ e)
   | σ, .seqAppend a b => bin .concat (lowerE N σ a) (lowerE N σ b)
   | σ, .seqLen e => un .len ((lowerE N σ e).map guardSeq)
   | σ, .seqIdx s i => do
     pure (mk (.index (guardSeq (← lowerE N σ s)) (← lowerE N σ i)))
+  | σ, .seqSlice s lo hi => do
+    pure (mk (.builtin .slice [← lowerE N σ s, ← lowerE N σ lo, ← lowerE N σ hi]))
   | σ, .forallIn x dom body => do
     let d ← σ.fresh N
     pure (mk (.quant false (over d (← lowerE N σ dom)) (← lowerE N (some x :: σ) body)))

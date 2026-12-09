@@ -258,11 +258,13 @@ inductive Expr where
   | mapUpdate (em ek ev : Expr) : Expr
   | mapDom (em : Expr) : Expr
   | seqEmpty : Expr
+  | seqSingle (e : Expr) : Expr
   | head (e : Expr) : Expr
   | tail (e : Expr) : Expr
   | seqAppend (e₁ e₂ : Expr) : Expr
   | seqLen (e : Expr) : Expr
   | seqIdx (es ei : Expr) : Expr
+  | seqSlice (es lo hi : Expr) : Expr
   | forallIn (x : Var) (dom body : Expr) : Expr
   | existsIn (x : Var) (dom body : Expr) : Expr
   | comp (x : Var) (dom pred body : Expr) : Expr
@@ -368,6 +370,7 @@ inductive HasType : TyEnv → Expr → Ty → Prop where
   | mapDom {Γ em tk tv} :
       HasType Γ em (.map tk tv) → HasType Γ (.mapDom em) (.set tk)
   | seqEmpty {Γ τ} : HasType Γ .seqEmpty (.seq τ)
+  | seqSingle {Γ e τ} : HasType Γ e τ → HasType Γ (.seqSingle e) (.seq τ)
   | head {Γ e τ} : HasType Γ e (.seq τ) → HasType Γ (.head e) τ
   | tail {Γ e τ} : HasType Γ e (.seq τ) → HasType Γ (.tail e) (.seq τ)
   | seqAppend {Γ e₁ e₂ τ} :
@@ -375,6 +378,9 @@ inductive HasType : TyEnv → Expr → Ty → Prop where
   | seqLen {Γ e τ} : HasType Γ e (.seq τ) → HasType Γ (.seqLen e) .int
   | seqIdx {Γ es ei τ} :
       HasType Γ es (.seq τ) → HasType Γ ei .int → HasType Γ (.seqIdx es ei) τ
+  | seqSlice {Γ es lo hi τ} :
+      HasType Γ es (.seq τ) → HasType Γ lo .int → HasType Γ hi .int →
+      HasType Γ (.seqSlice es lo hi) (.seq τ)
   | forallIn {Γ x dom body τ} :
       HasType Γ dom (.set τ) → HasType (Γ.extend x τ) body .bool →
       HasType Γ (.forallIn x dom body) .bool

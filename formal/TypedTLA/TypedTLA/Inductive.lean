@@ -159,6 +159,7 @@ noncomputable def sem (ρ : ValEnv) : Expr → Val
       | .map es => .set (canonSet (mapDomain es))
       | _ => .set []
   | .seqEmpty => .seq []
+  | .seqSingle e => .seq [sem ρ e]
   | .head e =>
       match sem ρ e with
       | .seq (x :: _) => x
@@ -181,6 +182,10 @@ noncomputable def sem (ρ : ValEnv) : Expr → Val
           if h : 0 ≤ i ∧ i.toNat < xs.length then xs[i.toNat]'h.2
           else .bool false
       | _, _ => .bool false
+  | .seqSlice es lo hi =>
+      match sem ρ es, sem ρ lo, sem ρ hi with
+      | .seq xs, .int a, .int b => .seq ((sliceVals xs a b).getD [])
+      | _, _, _ => .seq []
   | .forallIn x dom body =>
       match sem ρ dom with
       | .set xs =>
@@ -258,7 +263,7 @@ def wd (ρ : ValEnv) : Expr → Prop
   | .pair e₁ e₂ => wd ρ e₁ ∧ wd ρ e₂
   | .fst e => wd ρ e
   | .snd e => wd ρ e
-  | .inl e | .inr e => wd ρ e
+  | .inl e | .inr e | .seqSingle e => wd ρ e
   | .matchSum scrut x eL y eR =>
       wd ρ scrut ∧
       (∀ v, sem ρ scrut = .inl v → wd (ρ.extend x v) eL) ∧
@@ -285,6 +290,11 @@ def wd (ρ : ValEnv) : Expr → Prop
       match sem ρ es, sem ρ ei with
       | .seq xs, .int i => 0 ≤ i ∧ i.toNat < xs.length
       | _, _ => False
+  | .seqSlice es lo hi =>
+      wd ρ es ∧ wd ρ lo ∧ wd ρ hi ∧
+      match sem ρ es, sem ρ lo, sem ρ hi with
+      | .seq xs, .int a, .int b => (sliceVals xs a b).isSome
+      | _, _, _ => False
   | .forallIn x dom body =>
       wd ρ dom ∧
       match sem ρ dom with
@@ -616,6 +626,8 @@ theorem wd_adequacy {Γ : TyEnv} {e : Expr} {τ : Ty} {ρ : ValEnv}
     simp [eval, sem, ih hEnv hwd]
   | inr _ ih =>
     simp [eval, sem, ih hEnv hwd]
+  | seqSingle _ ih =>
+    simp [eval, sem, ih hEnv hwd]
   | matchSum hs _ _ ihs ihl ihr =>
     rcases hwd with ⟨hwds, hwdL, hwdR⟩
     have hes := ihs hEnv hwds
@@ -705,6 +717,17 @@ theorem wd_adequacy {Γ : TyEnv} {e : Expr} {τ : Ty} {ρ : ValEnv}
     rcases val_of_int (type_soundness hi hEnv hei) with ⟨i, hiEq⟩
     simp only [hxs, hiEq] at hbounds
     simp [eval, sem, hes, hei, hxs, hiEq, hbounds]
+  | seqSlice hs hl hh ihs ihl ihh =>
+    rcases hwd with ⟨hwds, hwdl, hwdh, hbounds⟩
+    have hes := ihs hEnv hwds
+    have hel := ihl hEnv hwdl
+    have heh := ihh hEnv hwdh
+    rcases val_of_seq (type_soundness hs hEnv hes) with ⟨xs, hxs⟩
+    rcases val_of_int (type_soundness hl hEnv hel) with ⟨a, ha⟩
+    rcases val_of_int (type_soundness hh hEnv heh) with ⟨b, hb⟩
+    simp only [hxs, ha, hb] at hbounds
+    obtain ⟨ys, hys⟩ := Option.isSome_iff_exists.1 hbounds
+    simp [eval, sem, hes, hel, heh, hxs, ha, hb, hys]
   | @forallIn _ x _ body _ hd hb ihd ihb =>
     rcases hwd with ⟨hwdd, hdom⟩
     have hed := ihd hEnv hwdd

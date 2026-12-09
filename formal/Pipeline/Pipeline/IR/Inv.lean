@@ -303,6 +303,18 @@ theorem inv_evals2 {a b : Expr} {ws : List Val} (h : evalsF n c fuel env [a, b] 
     obtain ⟨x, ha, _, ⟨y, hb, rfl⟩, rfl⟩ := h
     exact ⟨n, x, y, ha, hb, rfl⟩
 
+/-- The evaluations of an argument list of three. -/
+theorem inv_evals3 {a b d : Expr} {ws : List Val} (h : evalsF n c fuel env [a, b, d] = .ok ws) :
+    ∃ m x y z, evalF m c fuel env a = .ok x ∧ evalF m c fuel env b = .ok y ∧
+      evalF m c fuel env d = .ok z ∧ ws = [x, y, z] := by
+  cases n with
+  | zero => exact (evalsF_zero.1 h).elim
+  | succ n =>
+    rw [evalsF] at h
+    msimp at h
+    obtain ⟨x, ha, _, ⟨y, hb, _, ⟨z, hd, rfl⟩, rfl⟩, rfl⟩ := h
+    exact ⟨n, x, y, z, ha, hb, hd, rfl⟩
+
 theorem inv_tuple2 {a b : Expr} (h : evalF n c fuel env (mk (.tuple [a, b])) = .ok w) :
     ∃ m x y, evalF m c fuel env a = .ok x ∧ evalF m c fuel env b = .ok y ∧
       w = .tuple [x, y] := by
@@ -406,6 +418,17 @@ theorem inv_seq0 (h : evalF n c fuel env (mk (.seq [])) = .ok w) : w = .seq [] :
     | zero => exact (evalsF_zero.1 hs).elim
     | succ n => rw [evalsF] at hs; msimp at hs; subst hs; rfl
 
+theorem inv_seq1 {a : Expr} (h : evalF n c fuel env (mk (.seq [a])) = .ok w) :
+    ∃ m x, evalF m c fuel env a = .ok x ∧ w = .seq [x] := by
+  cases n with
+  | zero => exact (evalF_zero.1 h).elim
+  | succ n =>
+    rw [evalF] at h
+    msimp at h
+    obtain ⟨ws, hs, rfl⟩ := h
+    obtain ⟨m, x, ha, rfl⟩ := inv_evals1 hs
+    exact ⟨m, x, ha, rfl⟩
+
 theorem inv_map0 (h : evalF n c fuel env (mk (.map [])) = .ok w) : w = .map [] := by
   cases n with
   | zero => exact (evalF_zero.1 h).elim
@@ -442,6 +465,21 @@ theorem inv_builtin2 {b : Builtin} {a a' : Expr} (hd : b ≠ .defined)
       obtain ⟨ws, hs, h⟩ := h
       obtain ⟨m, x, y, ha, hb', rfl⟩ := inv_evals2 hs
       exact ⟨m, x, y, ha, hb', h⟩
+    all_goals first | exact hd | exact fun _ e _ => hd e | exact fun r e => hb r e
+
+/-- A built-in of three arguments. -/
+theorem inv_builtin3 {b : Builtin} {a a' a'' : Expr} (hd : b ≠ .defined)
+    (hb : ∀ r, b ≠ .bitvec r) (h : evalF n c fuel env (mk (.builtin b [a, a', a''])) = .ok w) :
+    ∃ m x y z, evalF m c fuel env a = .ok x ∧ evalF m c fuel env a' = .ok y ∧
+      evalF m c fuel env a'' = .ok z ∧ builtinVals b [x, y, z] = .ok w := by
+  cases n with
+  | zero => exact (evalF_zero.1 h).elim
+  | succ n =>
+    rw [evalF] at h
+    · msimp at h
+      obtain ⟨ws, hs, h⟩ := h
+      obtain ⟨m, x, y, z, ha, hb', hc, rfl⟩ := inv_evals3 hs
+      exact ⟨m, x, y, z, ha, hb', hc, h⟩
     all_goals first | exact hd | exact fun _ e _ => hd e | exact fun r e => hb r e
 
 theorem inv_index {b k : Expr} (h : evalF n c fuel env (mk (.index b k)) = .ok w) :
@@ -741,6 +779,17 @@ theorem builtinVals_rangeSet (h : builtinVals .rangeSet [x, y] = .ok w) :
     cases hl : rangeVals lo hi with
     | error e => rw [hl] at h; cases h
     | ok l => rw [hl] at h; cases h; exact ⟨lo, hi, l, rfl, rfl, hl, rfl⟩
+
+theorem builtinVals_slice {z : Val} (h : builtinVals .slice [x, y, z] = .ok w) :
+    ∃ xs lo hi, x = .seq xs ∧ y = .int lo ∧ z = .int hi ∧ 0 ≤ lo ∧ lo ≤ hi ∧
+      hi ≤ xs.length ∧ w = .seq ((xs.drop lo.toNat).take (hi - lo).toNat) := by
+  cases x <;> cases y <;> cases z <;> simp [builtinVals, unsup_ok] at h
+  rename_i xs lo hi
+  split at h
+  · exact (undef_ok.1 h).elim
+  · next hc =>
+    simp only [Bool.or_eq_true, decide_eq_true_eq, not_or, Int.not_lt] at hc
+    exact ⟨xs, lo, hi, rfl, rfl, rfl, hc.1.1, hc.1.2, by omega, (pure_ok.1 h).symm⟩
 
 end vals
 
