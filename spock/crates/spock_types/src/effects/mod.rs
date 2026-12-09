@@ -30,6 +30,7 @@ use spock_syntax::{
     },
 };
 
+mod ambient;
 #[cfg(test)]
 mod cases;
 pub(crate) mod typed;
@@ -68,6 +69,15 @@ pub(crate) fn skip_typed() -> bool {
     false
 }
 
+/// An expression statement `e;` that is not an operation on an ambient effect field.
+pub(crate) fn stray_statement(span: Span) -> Diagnostic {
+    Diagnostic::new(
+        span,
+        "only an operation on an effect field, `net.send(..);`, is a statement; a block ends \
+         with its value",
+    )
+}
+
 fn err<T>(span: Span, message: impl Into<String>) -> R<T> {
     Err(Diagnostic::new(span, message))
 }
@@ -92,6 +102,11 @@ pub(crate) fn resolve<'f>(file: &'f File, model: Option<&str>) -> R<Resolved<'f>
             _ => None,
         })
         .collect();
+    // The ambient form desugars to the explicit one before anything is checked.
+    if let Some(explicit) = ambient::desugar(file, &ifaces)? {
+        let Resolved { file: out, ops, fields } = resolve(&explicit, model)?;
+        return Ok(Resolved { file: Cow::Owned(out.into_owned()), ops, fields });
+    }
     let handlers = bindings(file, model)?;
     if ifaces.is_empty() {
         if let Some((iface, _)) = handlers.first() {

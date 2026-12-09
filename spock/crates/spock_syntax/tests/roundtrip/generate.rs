@@ -70,7 +70,7 @@ impl Gen<'_> {
     }
 
     fn stmt(&mut self, d: u32) -> Stmt {
-        match self.rng.below(3) {
+        match self.rng.below(4) {
             0 => {
                 let ty = if self.rng.chance(0.3) { Some(self.ty(1)) } else { None };
                 Stmt::Let {
@@ -81,6 +81,8 @@ impl Gen<'_> {
                 }
             }
             1 => Stmt::Require { cond: self.expr(d.saturating_sub(1)), span: sp() },
+            // `net.send(..);`: the parser takes any expression; the front end refuses others.
+            2 => Stmt::Expr { expr: self.expr(d.saturating_sub(1)), span: sp() },
             _ => Stmt::RequireLet {
                 pattern: self.pattern(2),
                 value: self.expr(d.saturating_sub(1)),

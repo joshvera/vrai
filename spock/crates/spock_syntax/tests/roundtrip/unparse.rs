@@ -235,7 +235,8 @@ fn ctor(c: &CtorDecl) -> R {
 }
 
 fn field_decl(f: &FieldDecl) -> R {
-    Ok(format!("{}: {}", f.name.text, type_expr(&f.ty)?))
+    let effect = if f.effect.is_some() { "effect " } else { "" };
+    Ok(format!("{effect}{}: {}", f.name.text, type_expr(&f.ty)?))
 }
 
 fn params(has_self: bool, ps: &[Param]) -> R {
@@ -338,6 +339,14 @@ fn stmt(s: &Stmt) -> R {
         Stmt::RequireLet { pattern: p, value, .. } => {
             format!("require let {} = {};", pattern(p)?, expr(value, FREE)?)
         }
+        // An operation statement is a method call; anything else, which the front end
+        // refuses, is parenthesized, since `{ .. }` or `if` first would read as a block.
+        Stmt::Expr { expr: e, .. } => match &e.kind {
+            ExprKind::Method { receiver, .. } if matches!(receiver.kind, ExprKind::Path(_)) => {
+                format!("{};", expr(e, FREE)?)
+            }
+            _ => format!("({});", expr(e, FREE)?),
+        },
     })
 }
 

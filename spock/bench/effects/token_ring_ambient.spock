@@ -1,0 +1,171 @@
+// The ambient twin of token_ring.spock (docs/ambient-effects.md), checked to lower to the same IR
+// (tests/ambient.rs).
+// RQ1 benchmark (F0014): examples/effects/token_ring.spock with every node holding a token at
+// the start (`H` holders), so the state space grows as about 4^N and timing means something.
+// The ring uses only the interface `Net`; each model binds it to a handler. The effect-free
+// twin, with each handler written into the ring by hand, is token_ring_inline.spock; the two
+// files' models must have the same distinct states.
+const N: Int;
+const H: Int;
+
+type Node = 0..N;
+
+type Msg = | Token;
+
+type Sent = | Delivered | Lost;
+
+interface Net {
+    action new() -> Net;
+    action send(self, to: Node, m: Msg) -> (Net, Sent);
+    action recv(self) -> (Net, (Node, Msg));
+}
+
+struct Bag {
+    flight: Set<(Node, Msg)>
+}
+
+impl Bag {
+    action new() -> Bag {
+        Bag { flight: {} }
+    }
+
+    action send(self, to: Node, m: Msg) -> (Bag, Sent) {
+        (Bag { flight: self.flight | {(to, m)} }, Sent::Delivered)
+    }
+
+    action recv(self) -> (Bag, (Node, Msg)) {
+        any p in self.flight {
+            (Bag { flight: self.flight - {p} }, p)
+        }
+    }
+}
+
+struct Fifo {
+    queue: Seq<(Node, Msg)>
+}
+
+impl Fifo {
+    action new() -> Fifo {
+        Fifo { queue: [] }
+    }
+
+    action send(self, to: Node, m: Msg) -> (Fifo, Sent) {
+        (Fifo { queue: self.queue.push((to, m)) }, Sent::Delivered)
+    }
+
+    action recv(self) -> (Fifo, (Node, Msg)) {
+        require self.queue.len() > 0;
+        (Fifo { queue: self.queue.tail() }, self.queue.head())
+    }
+}
+
+struct Lossy {
+    flight: Set<(Node, Msg)>
+}
+
+impl Lossy {
+    action new() -> Lossy {
+        Lossy { flight: {} }
+    }
+
+    action send(self, to: Node, m: Msg) -> (Lossy, Sent) {
+        any { (Lossy { flight: self.flight | {(to, m)} }, Sent::Delivered), (self, Sent::Lost), }
+    }
+
+    action recv(self) -> (Lossy, (Node, Msg)) {
+        any p in self.flight {
+            (Lossy { flight: self.flight - {p} }, p)
+        }
+    }
+}
+
+struct State {
+    has: Map<Node, Bool>,
+    effect net: Net
+}
+
+impl State {
+    action init() -> State {
+        State { has: {n -> n < H for n: Node} }
+    }
+
+    action pass(self, n: Node) -> State {
+        require self.has[n];
+        let sent = net.send((n + 1) % N, Msg::Token);
+        match sent {
+            Sent::Delivered => State { ..self, has: self.has.update(n, false) },
+            Sent::Lost => self,
+        }
+    }
+
+    action deliver(self) -> State {
+        let (to, m) = net.recv();
+        match m {
+            Msg::Token => State { ..self, has: self.has.update(to, true) },
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            any n: Node {
+                self.pass(n)
+            },
+            self.deliver()
+        }
+    }
+
+    fn holders(self) -> Int {
+        sum n: Node {
+            if self.has[n] {
+                1
+            } else {
+                0
+            }
+        }
+    }
+
+    fn at_most_h(self) -> Bool {
+        self.holders() <= H
+    }
+}
+
+// The example's three models (one token, three nodes).
+model bag {
+    type Net = Bag;
+    const N = 3;
+    const H = 1;
+    init = State::init;
+    next = State::next;
+    invariants = [State::at_most_h];
+}
+
+model fifo {
+    ..bag;
+    type Net = Fifo;
+}
+
+model lossy {
+    ..bag;
+    type Net = Lossy;
+}
+
+// Every node starts with a token.
+model bag_big {
+    ..bag;
+    const N = 10;
+    const H = 10;
+}
+
+model fifo_big {
+    ..bag;
+    type Net = Fifo;
+    const N = 7;
+    const H = 7;
+}
+
+model lossy_big {
+    ..bag;
+    type Net = Lossy;
+    const N = 10;
+    const H = 10;
+}

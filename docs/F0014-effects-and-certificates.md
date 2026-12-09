@@ -69,6 +69,9 @@ model bag { type Net = Bag; .. }
 - Spock has no generic variants, so a result type is a variant the spec declares
   (`type Sent = | Delivered | Lost;`), matched with `match`.
 
+An ambient shorthand, `effect net: Net` with `net.send(..)` in the struct's own actions, desugars
+into this form before any check (`docs/ambient-effects.md`).
+
 ### Checks (front end, `spock_types/src/effects/`)
 
 The checks run on the file before substitution, so they are about the interface, not a

@@ -1,0 +1,80 @@
+// The ambient twin of keyed_log.spock (docs/ambient-effects.md): `logs` is a per-key effect
+// field, called as `logs[k].append(..)`. It must lower to the same IR as keyed_log.spock up to
+// the names of locals (tests/ambient.rs).
+// One log per node (F0014 rev 2.9, per-key instances): `logs: Map<Node, Log>` holds an
+// instance of the `Log` interface at each key. An operation runs on the instance at one key
+// (`self.logs[k].append(..)`), and the action puts what it returns back at that key
+// (`self.logs.update(k, h)`). A trace line names the key with `on`.
+
+type Node = 0..2;
+
+interface Log {
+    action new() -> Log;
+    action append(self, x: Int) -> Log;
+    action last(self) -> (Log, Int);
+}
+
+// Keeps every entry.
+struct Mem { entries: Seq<Int> }
+impl Mem {
+    action new() -> Mem { Mem { entries: [] } }
+    action append(self, x: Int) -> Mem { Mem { entries: self.entries ++ [x] } }
+    action last(self) -> (Mem, Int) {
+        if self.entries.len() == 0 { (self, 0) } else { (self, self.entries[self.entries.len() - 1]) }
+    }
+}
+
+// Keeps the last entry only.
+struct Tail { last: Int }
+impl Tail {
+    action new() -> Tail { Tail { last: 0 } }
+    action append(self, x: Int) -> Tail { Tail { last: x } }
+    action last(self) -> (Tail, Int) { (self, self.last) }
+}
+
+struct State { round: Int, seen: Map<Node, Int>, effect logs: Map<Node, Log> }
+
+impl State {
+    action init() -> State {
+        State { round: 0, seen: { k -> 0 for k: Node } }
+    }
+
+    action write(self, k: Node) -> State {
+        require self.round < 3;
+        logs[k].append(self.round + 1);
+        State { ..self, round: self.round + 1 }
+    }
+
+    action read(self, k: Node) -> State {
+        let x = logs[k].last();
+        State { ..self, seen: self.seen.update(k, x) }
+    }
+
+    // Two operations in a chain: the second runs on what the first returned, at the same key.
+    action bump(self, k: Node) -> State {
+        require self.round < 3;
+        let x = logs[k].last();
+        logs[k].append(x + 1);
+        State { ..self, round: self.round + 1 }
+    }
+
+    action next(self) -> State {
+        any k: Node {
+            self.write(k),
+            self.read(k),
+            self.bump(k)
+        }
+    }
+}
+
+model mem {
+    type Log = Mem;
+    init = State::init;
+    next = State::next;
+}
+
+model tail {
+    type Log = Tail;
+    init = State::init;
+    next = State::next;
+}

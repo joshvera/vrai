@@ -202,6 +202,10 @@ pub struct StructItem {
 pub struct FieldDecl {
     pub name: Ident,
     pub ty: TypeExpr,
+    /// `effect net: Net`: where `effect` is written, if it is. The field holds an interface's
+    /// handler, ambient in the struct's own actions: they call `net.send(..)` and never bind or
+    /// put back the handler. The front end desugars that into the explicit form.
+    pub effect: Option<Span>,
     pub span: Span,
 }
 
@@ -305,6 +309,9 @@ pub enum Stmt {
     /// `require let pattern = value;`: a guard that `value` matches `pattern`, binding its
     /// names for the rest of the block.
     RequireLet { pattern: Pattern, value: Expr, span: Span },
+    /// `net.broadcast(p, m);`: an operation on an ambient effect field that returns no result.
+    /// The front end desugars it into a `let`; anything else written this way is an error.
+    Expr { expr: Expr, span: Span },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -619,6 +626,7 @@ fn push_block(work: &mut Vec<DropNode>, mut block: Block) {
                 push_pattern(work, pattern);
                 push_expr(work, value);
             }
+            Stmt::Expr { expr, .. } => push_expr(work, expr),
         }
     }
     push_expr(work, *block.tail);

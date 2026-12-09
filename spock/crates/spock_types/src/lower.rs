@@ -3546,6 +3546,7 @@ impl<'a> Lowerer<'a> {
                     let value = self.expr(b, value, ty)?;
                     all_lets.extend(self.let_pattern(b, pattern, value, *span)?);
                 }
+                Stmt::Expr { span, .. } => return Err(crate::effects::stray_statement(*span)),
             }
         }
         let added = all_lets.len();
@@ -4125,6 +4126,7 @@ impl<'a> Lowerer<'a> {
 
     fn lower_step_stmt(&mut self, b: &mut Body, stmt: &Stmt, out: &mut Vec<StepPrefix>) -> R<()> {
         match stmt {
+            Stmt::Expr { span, .. } => return Err(crate::effects::stray_statement(*span)),
             Stmt::Require { cond, .. } => {
                 let bool_ty = self.bool_ty();
                 let cond = self.expr(b, cond, Some(bool_ty))?;
@@ -5638,9 +5640,10 @@ impl StepPrefix {
 
 fn stmt_span(stmt: &Stmt) -> Span {
     match stmt {
-        Stmt::Let { span, .. } | Stmt::Require { span, .. } | Stmt::RequireLet { span, .. } => {
-            *span
-        }
+        Stmt::Let { span, .. }
+        | Stmt::Require { span, .. }
+        | Stmt::RequireLet { span, .. }
+        | Stmt::Expr { span, .. } => *span,
     }
 }
 
@@ -5837,6 +5840,7 @@ fn block_names<'e>(b: &'e ast::Block, out: &mut HashSet<&'e str>) {
             Stmt::Let { value, .. } => names_in(value, out),
             Stmt::Require { cond, .. } => names_in(cond, out),
             Stmt::RequireLet { value, .. } => names_in(value, out),
+            Stmt::Expr { expr, .. } => names_in(expr, out),
         }
     }
     names_in(&b.tail, out);

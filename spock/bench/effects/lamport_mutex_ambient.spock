@@ -1,0 +1,181 @@
+// The ambient twin of lamport_mutex.spock (docs/ambient-effects.md): `network` is an effect
+// field. It must lower to the same IR as lamport_mutex.spock up to the order of a struct
+// update's fields (tests/ambient.rs).
+// RQ2 (F0014): specs/lamport_mutex.spock with its network as an effect, `Net`.
+// Lamport's mutual exclusion (Time, Clocks, and the Ordering of Events, 1978): processes
+// order their requests by logical clocks, over FIFO channels. A port of tlaplus/Examples
+// specifications/lamport_mutex/LamportMutex.tla, with MCLamportMutex's model.
+//
+// TLA+ receives a request, an acknowledgement and a release in three actions, each enabled
+// by the kind of message at the head of the channel; here one action matches on it. TypeOK is
+// the declared types.
+
+const N: Int;
+
+const MAX_CLOCK: Int;
+
+type Proc = 1..=N;
+
+type Message = | Req(Int) | Ack | Rel
+
+// NType and maxClockType: N and MAX_CLOCK are natural.
+fn n_type() -> Bool {
+    N >= 0
+}
+
+fn max_clock_type() -> Bool {
+    MAX_CLOCK >= 0
+}
+
+// The network (F0014) as an effect: FIFO channels between processes.
+interface Net {
+    action new() -> Net;
+    action send(self, from: Proc, to: Proc, m: Message) -> Net;
+    action broadcast(self, from: Proc, m: Message) -> Net;
+    action recv(self, from: Proc, at: Proc) -> (Net, Message);
+}
+
+// ch[p][q] is the channel from p to q, oldest message first.
+struct Channels {
+    ch: Map<Proc, Map<Proc, Seq<Message>>>,
+}
+
+impl Channels {
+    action new() -> Channels {
+        Channels { ch: { p -> { q -> [] for q: Proc } for p: Proc } }
+    }
+
+    action send(self, from: Proc, to: Proc, m: Message) -> Channels {
+        Channels { ch: self.ch.update(from, self.ch[from].update(to, self.ch[from][to].push(m))) }
+    }
+
+    // `from` sends m to every other process.
+    action broadcast(self, from: Proc, m: Message) -> Channels {
+        Channels {
+            ch: self.ch.update(
+                from,
+                { r -> if from == r { self.ch[from][r] } else { self.ch[from][r].push(m) } for r: Proc },
+            ),
+        }
+    }
+
+    action recv(self, from: Proc, at: Proc) -> (Channels, Message) {
+        let channel = self.ch[from][at];
+        require !channel.is_empty();
+        (Channels { ch: self.ch.update(from, self.ch[from].update(at, channel.tail())) }, channel.head())
+    }
+}
+
+struct State {
+    // Each process's logical clock.
+    clock: Map<Proc, Int>,
+    // req[p][q] is the clock of q's request as p knows it, 0 for none.
+    req: Map<Proc, Map<Proc, Int>>,
+    // The processes that acknowledged p's request.
+    ack: Map<Proc, Set<Proc>>,
+    effect network: Net,
+    // The processes in their critical section.
+    crit: Set<Proc>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            clock: { p -> 1 for p: Proc },
+            req: { p -> { q -> 0 for q: Proc } for p: Proc },
+            ack: { p -> {} for p: Proc },
+            crit: {},
+        }
+    }
+
+    // p's request comes before q's, as p knows them: q has none, or p's is older, with ties
+    // going to the lower process.
+    fn beats(self, p: Proc, q: Proc) -> Bool {
+        let known = self.req[p];
+        known[q] == 0 || known[p] < known[q] || (known[p] == known[q] && p < q)
+    }
+
+    action request(self, p: Proc) -> State {
+        require self.req[p][p] == 0;
+        network.broadcast(p, Req(self.clock[p]));
+        Self {
+            ..self,
+            req: self.req.update(p, self.req[p].update(p, self.clock[p])),
+            ack: self.ack.update(p, {p}),
+        }
+    }
+
+    // p receives the oldest message q sent it.
+    action receive(self, p: Proc, q: Proc) -> State {
+        let m = network.recv(q, p);
+        match m {
+            Req(c) => {
+                network.send(p, q, Ack);
+                Self {
+                    ..self,
+                    req: self.req.update(p, self.req[p].update(q, c)),
+                    clock: self.clock.update(
+                        p,
+                        if c > self.clock[p] { c + 1 } else { self.clock[p] + 1 },
+                    ),
+                }
+            },
+            Ack => Self { ..self, ack: self.ack.update(p, self.ack[p] | {q}) },
+            Rel => Self { ..self, req: self.req.update(p, self.req[p].update(q, 0)) },
+        }
+    }
+
+    action enter(self, p: Proc) -> State {
+        require self.ack[p] == { q for q: Proc };
+        require all q: Proc { q == p || self.beats(p, q) };
+        Self { ..self, crit: self.crit | {p} }
+    }
+
+    action exit(self, p: Proc) -> State {
+        require p in self.crit;
+        network.broadcast(p, Rel);
+        Self {
+            ..self,
+            crit: self.crit - {p},
+            req: self.req.update(p, self.req[p].update(p, 0)),
+            ack: self.ack.update(p, {}),
+        }
+    }
+
+    action next(self) -> State {
+        any p: Proc {
+            any {
+                self.request(p),
+                self.enter(p),
+                self.exit(p),
+                any q: Proc {
+                    require q != p;
+                    self.receive(p, q)
+                },
+            }
+        }
+    }
+
+    fn mutex(self) -> Bool {
+        all p in self.crit, q in self.crit { p == q }
+    }
+
+    fn bounded_network(self) -> Bool {
+        all p: Proc, q: Proc { self.network.ch[p][q].len() <= 3 }
+    }
+
+    fn bounded_clocks(self) -> Bool {
+        all p: Proc { self.clock[p] <= MAX_CLOCK }
+    }
+}
+
+model three_procs {
+    type Net = Channels;
+    const N = 3;
+    const MAX_CLOCK = 6;
+    init = State::init;
+    next = State::next;
+    assumptions = [n_type, max_clock_type];
+    invariants = [State::bounded_network, State::mutex];
+    constraints = [State::bounded_clocks];
+}
