@@ -97,4 +97,54 @@ theorem reachB_two_passes :
     (mcBase Unit 4 (fun _ => 1) (fun n _ => [2, 3, 1, 3].getD n 0)).reachB [0] = true := by
   decide
 
+/-- The edges `0 → 4 → 3 → 2 → 1`: after the first pass, each pass in ascending order
+    marks one new node, so the test needs three passes that mark and a fourth that marks none. -/
+def mcDescend : LGraph Unit :=
+  mcBase Unit 5 (fun _ => 1) (fun n _ => [4, 0, 1, 2, 3].getD n 0)
+
+theorem mcDescend_closed : mcDescend.Closed := by
+  intro n hn j _
+  have : n < 5 := hn
+  show [4, 0, 1, 2, 3].getD n 0 < 5
+  match n, this with
+  | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ => decide
+
+theorem reachB_descend : mcDescend.reachB [0] = true := by decide
+
+/-- Fewer passes than nodes do not suffice in general: after two passes of `mcDescend`,
+    node 1 is unmarked. The test runs `size + 1` passes, which always suffice
+    (`LGraph.reachB_complete`). -/
+theorem fwdN_descend_short :
+    ((mcDescend.fwdN 2 (mcDescend.marks fun n => [0].contains n)).getD 1 false) = false := by
+  decide
+
+/-- The verdicts above, as statements about reachability (`LGraph.reachB_iff`): every node of
+    `mcDescend` is reachable from node 0, and a node of the graph of `reachB_unreachable` is
+    not. The second uses completeness of the test. -/
+theorem mcDescend_reach : ∀ n, n < mcDescend.size → mcDescend.Reach (fun m => m ∈ [0]) n :=
+  (LGraph.reachB_iff mcDescend_closed).mp reachB_descend
+
+theorem unreachable_not_reach :
+    ¬ ∀ n, n < 2 → (mcBase Unit 2 (fun _ => 1) (fun _ _ => 0)).Reach (fun m => m ∈ [0]) n :=
+  fun h => by
+    have := (LGraph.reachB_iff (G := mcBase Unit 2 (fun _ => 1) (fun _ _ => 0))
+      (fun _ _ _ _ => show 0 < 2 by omega)).mpr h
+    rw [reachB_unreachable] at this; cases this
+
+/-- The test is not complete on a graph that is not closed: node 1 is reachable from node 0
+    only through node 7, which is outside the graph and is not marked. -/
+def mcOpen : LGraph Unit := mcBase Unit 2 (fun _ => 1) (fun n _ => if n == 0 then 7 else 1)
+
+theorem mcOpen_rejected : mcOpen.reachB [0] = false := by decide
+
+theorem mcOpen_reach : ∀ n, n < mcOpen.size → mcOpen.Reach (fun m => m ∈ [0]) n := by
+  intro n hn
+  have h0 : mcOpen.Reach (fun m => m ∈ [0]) 0 := .init (by simp) (by decide)
+  have h7 : mcOpen.Reach (fun m => m ∈ [0]) 7 := .step (j := 0) h0 (by decide)
+  have h1 : mcOpen.Reach (fun m => m ∈ [0]) 1 := .step (j := 0) h7 (by decide)
+  have : n < 2 := hn
+  match n, this with
+  | 0, _ => exact h0
+  | 1, _ => exact h1
+
 end LeslieSim

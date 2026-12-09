@@ -59,6 +59,13 @@ ClosureTest, Closure). -/
 #print axioms LeslieSim.LiveOracle.fair_extension_iff
 #print axioms LeslieSim.LGraph.reachB_sound
 #print axioms LeslieSim.LiveOracle.reach_of_reachable
+#print axioms LeslieSim.LGraph.reachB_complete
+#print axioms LeslieSim.LGraph.reachB_iff
+#print axioms LeslieSim.LiveOracle.reachable_iff
+#print axioms LeslieSim.LiveOracle.not_closed_iff
+#print axioms LeslieSim.mcDescend_reach
+#print axioms LeslieSim.unreachable_not_reach
+#print axioms LeslieSim.mcOpen_reach
 #print axioms LeslieSim.LiveOracle.fair_extension_iff_reachable
 #print axioms LeslieSim.mcPhantom_not_closed
 #print axioms LeslieSim.mcConflict_not_closed
@@ -67,6 +74,9 @@ ClosureTest, Closure). -/
 #print axioms SpockCert.certify_closure_iff
 #print axioms SpockCert.certify_closure_iff_reachable
 #print axioms SpockCert.certify_not_closed
+#print axioms SpockCert.certify_reachable_iff
+#print axioms SpockCert.certify_unreachable_node
+#print axioms SpockCert.certify_not_closed_iff
 #print axioms SpockCert.certify_fair_extension
 #print axioms SpockCert.certify_nonvacuous
 #print axioms SpockCert.certify_fair_extension_act
