@@ -42,4 +42,10 @@ def searchSorted (M : Model) (limit : Nat := 1000000) : Except String (List Val)
   let t : Std.TreeSet Val compare := S.foldl (·.insert ·) {}
   return t.toList
 
+/-- Distinct states and generated transitions, as `spock check` counts them. -/
+def counts (M : Model) : Except String (Nat × Nat) := do
+  let S ← search M
+  let gen := S.foldl (fun n s => n + (evA (Model.env s) M.next).1.length) 0
+  return (S.length, gen + (evA (fun _ => none) M.init).1.length)
+
 end Pipeline

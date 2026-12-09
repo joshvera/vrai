@@ -194,6 +194,58 @@ Deviations from the text above: atoms encoded with type 0 until M4 gave them blo
 
 Not implemented, still proposed: the pointwise diff against Spock's own IR (M3 exit); the exact count, `Stab` and leads-to through the IR; bit vectors; retiring `formal/Cert`'s safety parts.
 
+## Real `.spock` files (M5)
+
+### M5 status
+
+Implemented (`formal/Pipeline/Pipeline/Surface`, 1,842 lines; `tools/spock/ast_dump.rs`, 293;
+`ci/elabdiff.py`, 286; `Proofs/Elab.lean`, `Proofs/ElabNative.lean`; standard axioms plus one
+`native_decide` axiom per compiled verdict, checked by `scripts/axioms.lean`):
+
+- **Exporter and decoder.** `ast_dump` writes `spock_syntax::parse`'s tree as JSON; `Decode.lean`
+  reads it into `Surface.File`, a mirror of `spock_syntax::ast`.
+- **`elabModel : File → String → Except String Model`** (`elab` is a Lean keyword), structural
+  on fuel so that the kernel runs it. `elabFull` also returns the model's
+  `eventually(always(p))` properties under `weakly_fair(next)` and the settings it ignored.
+- **Verdicts.** `OfElab file model P := ∃ M, elabModel file model = .ok M ∧ P M`, the tree in
+  the statement. Kernel: `paxos.spock` `one_acceptor` and `lost_update.spock` `one_proc` safe,
+  `two_procs` refuted. `native_decide`: `token_ring.spock` `six` safe and its property `stab`;
+  `paxos.spock` `three_acceptors` and `three_ballots`.
+- **Pointwise diff** (`Surface/Diff.lean`, `ci/elabdiff.py diff`): per reachable state of
+  spock's IR and per sampled typed state, successor sets, errors, every Boolean function of
+  the state, and the declared types. 43 of 43 accepted corpus models agree.
+- **Mutants** (`ci/elabdiff.py mutants`): of 102 valid one-token source mutants of the three
+  specs, 96 killed, 71 of them invisible to count matching; 6 survivors are equivalent for
+  the model's constants or in the ignored refinement mapping.
+- **Census**: 43 of 255 models accepted (24 with nothing ignored), in 33 of 150 files.
+- **CI**: `pipeline.yml` builds the two exporters in the in-tree `spock/`, checks the generated
+  trees are current, and runs the census, the diff and the mutants.
+
+Deviations from the text above:
+
+- **No resolved tree exists.** `spock_types` lowers the parser's tree to `spock_ir` in one pass.
+  The exporter therefore exports the parser's tree, and `elabModel` resolves names and infers
+  types itself. Trusted for an M5 verdict: the parser, `ast_dump`, the decoder (and the printing
+  of the tree as a Lean term), and `elabModel`. Not trusted: spock's resolver, type checker and
+  lowering, which the plan's M5 row lists. In exchange `elabModel` is larger than an
+  elaboration of a typed tree would be, and it does not type-check.
+- **The diff's other side is the reference evaluator**, `SpockIR.Ctx` on the IR spock lowers the
+  file to, not the engine. `ci/walkdiff.py` compares that evaluator with the engine, at the
+  pinned `SPOCK_REV`; the M5 diff uses the in-tree `spock/`, whose syntax tree is newer than
+  the pin's (interfaces, derived fields, `sum`, sequence comprehensions).
+- **The 9 count-surviving invariant mutants** of the hand terms were not kept. Source mutants
+  of the `.spock` files stand in for them.
+- **Declared types** are an invariant made from the ranges in the state's type, as spock's
+  engine checks them (RFD0001); a range inside a `Seq` or a variant is rejected.
+- **Atoms** are `atomLit` by index within their type, as in the hand terms; blocks arrive
+  with M4.
+
+Still proposed: the census-ordered extensions (M6; the first five rejection reasons are
+`step_properties`, `constraints`, sequences, builtins and other files' names, `match` in an
+action); elaborated models through `verifyIR` and under symmetry; `Model.consts` in place of
+inlined constants; refinement; a type check in `elabModel`, or a proof that it agrees with
+spock's on accepted files.
+
 ## Certificate retirement
 
 | Item | Fate | When |
@@ -225,7 +277,7 @@ Measured change cost: `mapOf` took 96 added lines and 0 edits in 4 minutes. It l
 |---|---|
 | M1–M4 | hand Typed TLA terms, which count matching does not cover for invariants; Typed TLA's unbounded integers stand for i64 |
 | after M3 | hand terms validated by the pointwise diff against Spock's IR (successor sets per state; invariant truth on reachable and sampled typed states) |
-| M5 | the parser, resolver, resolved-AST export, Lean decoder; `elab` as the definition of Spock's meaning, tested by the pointwise diff |
+| M5 | proposed: the parser, resolver, resolved-AST export, Lean decoder; `elab` as the definition of Spock's meaning, tested by the pointwise diff. Implemented: the parser, the syntax-tree export, the Lean decoder, and `elabModel` (which resolves names itself); the resolver is not trusted ("M5 status") |
 
 | spock setting | Lean statement |
 |---|---|
@@ -269,7 +321,7 @@ Measured change cost: `mapOf` took 96 added lines and 0 edits in 4 minutes. It l
 | M2 | `checkStab`, `checkLeads`, their soundness; token ring `Stab` | done (status under "Verdicts and their statements") | token ring 3×3 `Stab` in the kernel; a `create_token` mutant that never stabilizes is rejected | the SCC rank does not reduce in the kernel: compute it in the term, check only |
 | M3 | lowering proved once; `verifyIR` instance; pointwise diff of both hand terms against Spock's IR at exit | 8–14 | `sim_e` for every lowered constructor; `verifyIR` agrees with `verify` on all models; a lowering of `mem` to `memOf` breaks a proof; a model whose Typed TLA run errs is rejected by `verifyIR` | quantifier and comprehension lemmas open after 7 days: ship the proved subset, keep Typed TLA as the verdict route; M4 is unaffected |
 | M4 | `evalM` mode, `evalX_equi`, `symOK`, atom blocks, `Model.consts`, `Perm B` as words, sorted-list extensionality, `verifySym` instance; IR exhaustive mode and `verifyIRSym` (after M3) | done by the IR route alone (status under "Symmetry") | a symmetric Paxos model on representatives; the review's two-atom counterexample is rejected; a non-block hint is rejected | `evalX_equi` over 7 days: restrict `symOK` to the corpus's symmetric models' constructs |
-| M5 | resolved-AST exporter, decoder, `elab`, census, pointwise diff on the corpus | 7–12 | token ring and Paxos `elab` pass the diff; the 9 surviving invariant mutants are killed | over 12 days for these two models |
+| M5 | resolved-AST exporter, decoder, `elab`, census, pointwise diff on the corpus | 7–12; done, on the parser's tree ("M5 status") | token ring and Paxos `elab` pass the diff; the 9 surviving invariant mutants are killed | over 12 days for these two models |
 | M6a | refinement with weak and strong fairness on `Rep`; retire `formal/Cert` | 8–12 | the 18 corpus refinement certificates re-proved | — |
 | M6 | census-ordered extensions; per-action fairness; fair-lasso violations; `choose` under symmetry | by census | — | under 50% of models elaborate after the top 5 extensions |
 

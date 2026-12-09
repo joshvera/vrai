@@ -1,0 +1,11 @@
+# Mutants `ci/elabdiff.py mutants` is not expected to kill, as `spec:line mutation`.
+#
+# Assumptions are closed: each is evaluated once, with the model's constants, and these
+# mutants have the same value there (N = M = 6; three quorums that pairwise intersect).
+specs/token_ring.spock:15 >= -> >
+specs/token_ring.spock:19 >= -> >
+specs/token_ring.spock:23 <= -> <
+specs/token_ring.spock:23 + 1 -> + 2
+specs/paxos.spock:44 all -> exists
+# `as_voting` is the refinement mapping, which `elabModel` ignores (`refines`).
+specs/paxos.spock:160 == -> !=

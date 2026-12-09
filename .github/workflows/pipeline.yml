@@ -1,7 +1,9 @@
 name: pipeline
 on:
   push:
-    paths: ["formal/Pipeline/**", "formal/TypedTLA/**", "formal/Composed/**", "formal/SpockIR/**", "formal/Cert/**", ".github/workflows/pipeline.yml"]
+    paths: ["formal/Pipeline/**", "formal/TypedTLA/**", "formal/Composed/**", "formal/SpockIR/**", "formal/Cert/**", ".github/workflows/pipeline.yml",
+            "tools/spock/ast_dump.rs", "tools/spock/ir_dump.rs", "ci/elabdiff.py", "ci/elab_mutants_expected.txt",
+            "spock/specs/**", "spock/examples/**", "spock/crates/spock_syntax/**", "spock/crates/spock_types/**"]
   workflow_dispatch:
 jobs:
   build:
@@ -9,6 +11,9 @@ jobs:
     # kernel-checked verdicts (token ring, Paxos one_acceptor, lost update refuted) and
     # compiled ones (native_decide: token ring 6x6, Paxos three_acceptors and three_ballots).
     # Also the lowering to the spock_ir mirror (Pipeline/IR, which needs formal/SpockIR and
+    # formal/Cert), its adequacy, and the same verdicts through the IR.
+    # M5: verdicts about .spock files' syntax trees through elabModel (Pipeline/Surface), and
+    # the pointwise diff of elabModel against the IR the in-tree spock lowers the same files to.
     # formal/Cert), its adequacy, and the same verdicts through the IR. Also symmetry reduction
     # (Pipeline/IR/CheckSym): verdicts on orbit representatives and their negative tests.
     runs-on: jog
@@ -26,6 +31,32 @@ jobs:
           if grep -nE "declaration uses .sorry.|sorryAx" build.log; then exit 1; fi
           lake build Pipeline.Proofs.Big
           lake env lean scripts/axioms.lean
-      - name: hand translations reach spock check's state and transition counts, also on representatives
+      - name: hand translations and elaborated models reach spock check's counts, also on representatives
         working-directory: formal/Pipeline
         run: lake env lean --run scripts/counts.lean
+      - name: export the corpus' syntax trees and IR with the in-tree spock
+        shell: bash
+        run: |
+          rustup toolchain install 1.97 --profile minimal
+          mkdir -p spock/crates/spock_types/examples
+          cp tools/spock/ast_dump.rs tools/spock/ir_dump.rs spock/crates/spock_types/examples/
+          cd spock
+          cargo +1.97 build -q --release -p spock_types --example ast_dump --example ir_dump
+          mkdir -p ../ast ../ir
+          find specs examples -name '*.spock' | sort > ../specs.txt
+          ./target/release/examples/ast_dump ../ast $(cat ../specs.txt) > ../ast.log
+          ./target/release/examples/ir_dump ../ir $(cat ../specs.txt) > ../ir.log
+          echo "syntax trees: $(ls ../ast | wc -l); IR models: $(ls ../ir | wc -l)"
+      - name: the syntax trees in the theorems are the exporter's
+        run: |
+          (cd formal/Pipeline && lake build pipeline)
+          python3 ci/elabdiff.py gen formal/Pipeline/.lake/build/bin/pipeline ast formal/Pipeline/Pipeline/Surface/Gen --check
+      - name: census of the models elabModel accepts
+        run: python3 ci/elabdiff.py census formal/Pipeline/.lake/build/bin/pipeline ast work-elab
+      - name: pointwise diff of every accepted model against spock's IR
+        run: python3 ci/elabdiff.py diff formal/Pipeline/.lake/build/bin/pipeline ast ir work-elab --max-states 300 --samples 200 --timeout 300
+      - name: source mutants of token_ring, paxos and lost_update the diff kills
+        run: >
+          python3 ci/elabdiff.py mutants formal/Pipeline/.lake/build/bin/pipeline
+          spock/target/release/examples/ast_dump spock/target/release/examples/ir_dump
+          spock/specs ir work-mutants --samples 2000 --expected ci/elab_mutants_expected.txt

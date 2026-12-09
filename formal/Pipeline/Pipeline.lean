@@ -11,6 +11,8 @@ import Pipeline.Verify
 import Pipeline.Live
 import Pipeline.Replay
 import Pipeline.IR.Check
+import Pipeline.Surface.Verify
+import Pipeline.Surface.Cli
 import Pipeline.IR.Sym
 import Pipeline.IR.CheckSym
 import Pipeline.Proofs
