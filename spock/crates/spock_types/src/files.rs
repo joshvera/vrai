@@ -161,3 +161,17 @@ impl Reader<'_, '_> {
         Some(format!("{} -> {module}", names.join(" -> ")))
     }
 }
+
+/// Every module `file`, at `path`, uses, directly or through other modules, with the path it
+/// is read from, in the order they are first reached: the files a check reads besides the
+/// entry. For tools that read the syntax trees themselves, such as the Lean surface semantics
+/// (F0019).
+pub fn used_files(
+    file: &ast::File,
+    path: &str,
+    root: &SourceRoot,
+    files: &dyn Files,
+) -> Result<Vec<(String, ast::File)>, Diagnostic> {
+    let graph = read_graph(file, path, root, files)?;
+    Ok(graph.sources.into_iter().map(|s| (s.path, s.file)).collect())
+}

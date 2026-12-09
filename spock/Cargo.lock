@@ -1239,6 +1239,7 @@ dependencies = [
  "annotate-snippets",
  "logos",
  "pretty",
+ "serde",
  "stacker",
 ]
 
