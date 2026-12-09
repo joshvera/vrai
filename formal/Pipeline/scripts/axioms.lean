@@ -61,7 +61,23 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   -- M6a: sequences, a used file's methods, an effect's handler
   ``Pipeline.Proofs.ElabRefine.incrementSeqAbstract, ``Pipeline.Proofs.ElabRefine.incrementSeqRacy,
   ``Pipeline.Proofs.ElabRefine.lockHsLock, ``Pipeline.Proofs.ElabRefine.lockHsPeterson,
-  ``Pipeline.Proofs.ElabRefine.effectsTokenRingLive]
+  ``Pipeline.Proofs.ElabRefine.effectsTokenRingLive,
+  -- M13: liveness violations, a fair lasso checked against the source semantics
+  ``Pipeline.Lasso.infOften_iff, ``Pipeline.Lasso.evAlways_iff, ``Pipeline.Lasso.holds_iff,
+  ``Pipeline.Lasso.fairBehavior_iff, ``Pipeline.Lasso.run_map, ``Pipeline.fairLassoB_iff,
+  ``Pipeline.refuteStab_run, ``Pipeline.refuteStab_sound, ``Pipeline.refuteLeads_run,
+  ``Pipeline.refuteLeads_sound, ``Pipeline.refuteRefine_run, ``Pipeline.refuteRefine_sound,
+  ``Pipeline.refuteStabK_sound, ``Pipeline.refuteStabN_sound, ``Pipeline.refuteLeadsK_sound,
+  ``Pipeline.refuteLeadsN_sound, ``Pipeline.refuteRefineK_sound, ``Pipeline.refuteRefineN_sound,
+  ``Pipeline.Surface.elabStabK, ``Pipeline.Surface.elabNotStabK, ``Pipeline.Surface.elabNotStabN,
+  ``Pipeline.Surface.elabNotRefinesK, ``Pipeline.Surface.elabNotRefinesN,
+  ``Pipeline.Proofs.tokenRingMutant_notStab, ``Pipeline.Proofs.tokenRing33_notStabZero,
+  ``Pipeline.Proofs.tokenRing33_notLeads, ``Pipeline.Proofs.flip_weakFire_notRefines,
+  ``Pipeline.Proofs.flip_noToggle_notRefines, ``Pipeline.Proofs.flip_wrongMap_notRefines,
+  ``Pipeline.Proofs.ElabLasso.tokenRingBumped_notStab,
+  ``Pipeline.Proofs.ElabLasso.tokenRingThree_stab,
+  ``Pipeline.Proofs.ElabLasso.gateStarved_notRefines,
+  ``Pipeline.Proofs.ElabLasso.gateHeld_notRefines, ``Pipeline.Proofs.ElabLasso.notRefinesN]
 
 def native : List Lean.Name := [``Pipeline.Proofs.tokenRing55, ``Pipeline.Proofs.tokenRing66,
   ``Pipeline.Proofs.paxosThree, ``Pipeline.Proofs.paxosThreeBallots,
@@ -94,7 +110,14 @@ def native : List Lean.Name := [``Pipeline.Proofs.tokenRing55, ``Pipeline.Proofs
   ``Pipeline.Proofs.ElabRefine.parReachReachable,
   ``Pipeline.Proofs.ElabRefine.writeThroughCacheWeak_rejected,
   ``Pipeline.Proofs.ElabRefine.writeThroughCacheDropped_rejected,
-  ``Pipeline.Proofs.ElabRefine.ewd840Phantom_rejected]
+  ``Pipeline.Proofs.ElabRefine.ewd840Phantom_rejected,
+  -- M13: liveness violations
+  ``Pipeline.Proofs.tokenRingMutant55_notStab, ``Pipeline.Proofs.tokenRing55_notLeads,
+  ``Pipeline.Proofs.ElabLasso.ewd840Unfair_notRefines,
+  ``Pipeline.Proofs.ElabLasso.pcrProductDropped_notRefines,
+  ``Pipeline.Proofs.ElabLasso.writeThroughCacheWeak_notRefines,
+  ``Pipeline.Proofs.ElabLasso.writeThroughCacheDropped_notRefines,
+  ``Pipeline.Proofs.ElabLasso.paxosSpecStronger_notRefines]
 
 /-- Theorems that follow from a compiled verdict: they carry that verdict's axiom. -/
 def derived : List (Lean.Name × Lean.Name) := [

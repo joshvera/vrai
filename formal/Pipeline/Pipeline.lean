@@ -25,3 +25,10 @@ import Pipeline.Proofs.Sym
 import Pipeline.Proofs.SymNative
 import Pipeline.Proofs.ElabRefine
 import Pipeline.Proofs.ElabRefineNative
+import Pipeline.Lasso
+import Pipeline.LiveRefute
+import Pipeline.FindLasso
+import Pipeline.Proofs.Lasso
+import Pipeline.Proofs.LassoNative
+import Pipeline.Proofs.ElabLasso
+import Pipeline.Proofs.ElabLassoNative
