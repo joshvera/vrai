@@ -14,6 +14,8 @@ jobs:
     # formal/Cert), its adequacy, and the same verdicts through the IR.
     # M5: verdicts about .spock files' syntax trees through elabModel (Pipeline/Surface), and
     # the pointwise diff of elabModel against the IR the in-tree spock lowers the same files to.
+    # formal/Cert), its adequacy, and the same verdicts through the IR. Also symmetry reduction
+    # (Pipeline/IR/CheckSym): verdicts on orbit representatives and their negative tests.
     runs-on: jog
     timeout-minutes: 60
     steps:
@@ -29,7 +31,7 @@ jobs:
           if grep -nE "declaration uses .sorry.|sorryAx" build.log; then exit 1; fi
           lake build Pipeline.Proofs.Big
           lake env lean scripts/axioms.lean
-      - name: hand translations and elaborated models reach spock check's state and transition counts
+      - name: hand translations and elaborated models reach spock check's counts, also on representatives
         working-directory: formal/Pipeline
         run: lake env lean --run scripts/counts.lean
       - name: export the corpus' syntax trees and IR with the in-tree spock

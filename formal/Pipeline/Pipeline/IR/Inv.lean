@@ -156,6 +156,16 @@ theorem inv_atom {t : TypeId} {i : Nat} (h : evalF n c fuel env (mk (.atom t i))
   | zero => exact (evalF_zero.1 h).elim
   | succ n => rw [evalF] at h; exact (pure_ok.1 h).symm
 
+theorem inv_const {k : Nat} (h : evalF n c fuel env (mk (.const k)) = .ok w) :
+    c.consts[k]? = some w := by
+  cases n with
+  | zero => exact (evalF_zero.1 h).elim
+  | succ n =>
+    rw [evalF] at h
+    split at h
+    · next v hv => rw [hv, pure_ok.1 h]
+    · exact (unsup_ok.1 h).elim
+
 theorem inv_local {l : LocalId} (h : evalF n c fuel env (mk (.local_ l)) = .ok w) :
     env[l]? = some w := by
   cases n with

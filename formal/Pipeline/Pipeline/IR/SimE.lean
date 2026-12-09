@@ -12,8 +12,9 @@ the IR errs where Typed TLA does not (64-bit overflow, limits), and an IR error 
 budget, context and pair of related environments. There is one lemma per lowered constructor,
 from `SimE` of the parts to `SimE` of the whole; `sim_e` is their induction over the source.
 
-Evaluation is short-circuit on both sides. The exhaustive mode of symmetric models (plan,
-M4) changes the two quantifier lemmas only.
+Evaluation is short-circuit on both sides. Symmetric models need no other mode here: the
+evaluator under a symmetry agrees with `evalF` where it answers (`SpockIR.SymAgree`), and
+`Pipeline.IR.CheckSym` uses this simulation as it is.
 -/
 
 namespace Pipeline.IR
@@ -50,7 +51,7 @@ theorem sim_intLit {k : Int} : SimE N σ (.intLit k) (mk (.int k)) := by
   cases inv_int h
   exact ⟨.int k, rfl, trivial, rfl⟩
 
-theorem sim_atomLit {a : Atom} : SimE N σ (.atomLit a) (mk (.atom 0 a)) := by
+theorem sim_atomLit {a : Atom} : SimE N σ (.atomLit a) (mk (.atom (blockOf a) a)) := by
   intro n c fuel ρ env w _ h
   cases inv_atom h
   exact ⟨.atom a, rfl, trivial, rfl⟩

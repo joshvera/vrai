@@ -129,7 +129,7 @@ def lowerE (N : Nat) : Scope → Expr → Option SpockIR.Expr
   | σ, .var x => (σ.find x).map fun l => mk (.local_ l)
   | _, .boolLit b => some (mk (.bool b))
   | _, .intLit k => some (mk (.int k))
-  | _, .atomLit a => some (mk (.atom 0 a))
+  | _, .atomLit a => some (mk (.atom (blockOf a) a))
   | σ, .not e => do pure (mk (.unary .not (← lowerE N σ e)))
   | σ, .and a b => bin .and (lowerE N σ a) (lowerE N σ b)
   | σ, .or a b => bin .or (lowerE N σ a) (lowerE N σ b)
