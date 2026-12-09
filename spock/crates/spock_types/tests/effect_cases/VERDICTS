@@ -73,6 +73,18 @@ k_twok	typed	a second instance of a per-key field on this path: an interface's h
 k_wrongk	both	logs holds a Log per key: put the instance back with `logs: self.logs.update(k, h)`, k the key it was taken at and h what the last operation returned
 k_wrongk	walk	logs holds a Log per key: put the instance back with `logs: self.logs.update(k, h)`, k the key it was taken at and h what the last operation returned
 k_wrongk	typed	this key is not the one the instance was taken at: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+l_alias_drop	both	net must get the Net the last operation on it returned
+l_alias_drop	walk	net must get the Net the last operation on it returned
+l_alias_drop	typed	this handler was already used on this path: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+l_alias_reuse	both	a is a Net that an operation already used: the next operation takes the Net the last one returned
+l_alias_reuse	walk	a is a Net that an operation already used: the next operation takes the Net the last one returned
+l_alias_reuse	typed	this handler was already used on this path: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+l_alias_self_reuse	both	this is a state whose handler moved to s: read only its other fields
+l_alias_self_reuse	walk	this is a state whose handler moved to s: read only its other fields
+l_alias_self_reuse	typed	this handler was already used on this path: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+l_reached_ctor	both	only the model's `init` makes a Net
+l_reached_ctor	walk	only the model's `init` makes a Net
+l_reached_ctor	typed	a handler is dropped on this path: put it back into the state: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
 o_binder_over_handler	both	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
 o_binder_over_handler	walk	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
 o_binder_over_handler	typed	this value holds a handler here: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
@@ -97,8 +109,8 @@ o_quant_body	typed	this value holds a handler here: an interface's handler is on
 o_set_of_state	both	this State holds a Net in net: use it only to read a field, call a method, or as `..base` of the state the action yields
 o_set_of_state	walk	this State holds a Net in net: use it only to read a field, call a method, or as `..base` of the state the action yields
 o_set_of_state	typed	this value holds a handler here: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
-ok_alias_bind	both	this State holds a Net in net: use it only to read a field, call a method, or as `..base` of the state the action yields
-ok_alias_bind	walk	this State holds a Net in net: use it only to read a field, call a method, or as `..base` of the state the action yields
+ok_alias_bind	both	ok
+ok_alias_bind	walk	ok
 ok_alias_bind	typed	ok
 ok_any_branch	both	ok
 ok_any_branch	walk	ok
@@ -166,6 +178,9 @@ ok_keyed_ok2	typed	ok
 ok_keyed_whole	both	ok
 ok_keyed_whole	walk	ok
 ok_keyed_whole	typed	ok
+ok_let_alias_handler	both	ok
+ok_let_alias_handler	walk	ok
+ok_let_alias_handler	typed	ok
 ok_match	both	ok
 ok_match	walk	ok
 ok_match	typed	ok
@@ -178,6 +193,9 @@ ok_oneof	typed	ok
 ok_param_action	both	ok
 ok_param_action	walk	ok
 ok_param_action	typed	ok
+ok_s_alias	both	ok
+ok_s_alias	walk	ok
+ok_s_alias	typed	ok
 ok_t_action_pair	both	ok
 ok_t_action_pair	walk	ok
 ok_t_action_pair	typed	ok
@@ -259,9 +277,6 @@ r_impl_net_fn	typed	there's no type Net
 r_init_drop	both	net must get the Net the last operation on it returned
 r_init_drop	walk	net must get the Net the last operation on it returned
 r_init_drop	typed	this handler was already used on this path: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
-r_let_alias_handler	both	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
-r_let_alias_handler	walk	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
-r_let_alias_handler	typed	this value holds a handler here: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
 r_let_comp	both	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
 r_let_comp	walk	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
 r_let_comp	typed	this value holds a handler here: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
@@ -301,9 +316,6 @@ r_swap_ops	typed	a handler of Net2 goes where Net's is: an interface's handler i
 r_swap_recv	both	net2 must get the Net2 the last operation on it returned
 r_swap_recv	walk	net2 must get the Net2 the last operation on it returned
 r_swap_recv	typed	a handler of Net2 goes where Net's is: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
-s_alias	both	this State holds a Net in net: use it only to read a field, call a method, or as `..base` of the state the action yields
-s_alias	walk	this State holds a Net in net: use it only to read a field, call a method, or as `..base` of the state the action yields
-s_alias	typed	this value holds a handler here: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
 s_commit	both	`require` after an operation: an action that has done an operation must finish, so failures after the first operation are results, matched with `match`
 s_commit	walk	`require` after an operation: an action that has done an operation must finish, so failures after the first operation are results, matched with `match`
 s_commit	typed	ok
@@ -313,8 +325,8 @@ s_enabled	typed	this asks whether a step that holds a handler is enabled: an int
 s_new	both	only the model's `init` makes a Net
 s_new	walk	only the model's `init` makes a Net
 s_new	typed	a handler is dropped on this path: put it back into the state: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
-s_ok	both	only the model's `init` makes a Net
-s_ok	walk	only the model's `init` makes a Net
+s_ok	both	ok
+s_ok	walk	ok
 s_ok	typed	ok
 s_peek	both	Net has no operation peek
 s_peek	walk	Net has no operation peek

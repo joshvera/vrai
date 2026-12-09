@@ -86,12 +86,7 @@ fn both_halves_together_accept_exactly_the_allowed_cases() {
         // calls may read handler state.
         let ok =
             name.starts_with("ok_") || ["q11_any_dup", "s_ok", "r_enabled_op_inv"].contains(&name);
-        // Forms the design allows that the walk refuses, stricter than the typed check (found
-        // by pinning both halves, Dec 2026; open): an alias of a bound state, `let s3 = s2`,
-        // and a carrier that is also the handler of another interface (its `new` reads as a
-        // second constructor).
-        let walk_refuses = ["ok_alias_bind", "s_ok"].contains(&name);
-        if (v == "ok") != (ok && !walk_refuses) {
+        if (v == "ok") != ok {
             wrong.push(format!("{name}: {v}"));
         }
     }

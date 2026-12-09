@@ -423,6 +423,34 @@ impl<'e, 'f> Walk<'e, 'f> {
     }
 
     fn let_stmt(&mut self, pattern: &'f Pattern, value: &'f Expr, span: Span) -> R<()> {
+        // `let b = a;` (a handler in hand) or `let s = self;` (the state it is in): the name
+        // moves, and the old one is used up.
+        if let PatternKind::Path(new) = &pattern.kind
+            && new.segments.len() == 1
+        {
+            let new = new.text();
+            let moved =
+                self.slot_of(value).filter(|&i| match (&value.kind, &self.slots[i].holder) {
+                    (ExprKind::Path(p), Holder::Local(l)) => p.text() == *l,
+                    _ => false,
+                });
+            if moved.is_some() || (self.is_state(value) && self.is_current(value)) {
+                if self.states.contains(&new) || self.locals.contains_key(&new) {
+                    return err(pattern.span, format!("{new} already names a state or a handler"));
+                }
+                match moved {
+                    Some(i) => {
+                        self.slots[i].holder = Holder::Local(new.clone());
+                        self.locals.insert(new, i);
+                    }
+                    None => {
+                        self.states.insert(new.clone());
+                        self.cur = Some(new);
+                    }
+                }
+                return Ok(());
+            }
+        }
         // `let h = Net::new(..);`
         if let ExprKind::Call { callee, args } = &value.kind
             && let ExprKind::Path(p) = &callee.kind

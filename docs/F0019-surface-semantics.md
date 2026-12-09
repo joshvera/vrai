@@ -401,7 +401,7 @@ census-ordered part of M6. Estimates are judgement, not measurement.
 | S1 | `ast_dump` + file set, Lean `Surface` AST and decoder, round trip on 252 models | 2–3 (done) |
 | S2 | `check`: modules and givens, names, typing, `Nat` coercions, exhaustiveness; D0, D0.5 | 8–12 (done, without the effect checks) |
 | S3 | the one `eval` statement change (ranked action table, fuel, mode record with `checked64`), records/variants (with `cmp_enc` order cases), `bind`, `assert`, `card`, `seqLit`, `seqUpdate`, with metatheory | 10–15 |
-| S4 | constants first; `elab` to tier 3 with all model entries (constraints, step properties, `terminal`, `type_ok`); `elab_hasType`; D1 in CI on the walk-diff harness | 7–10 |
+| S4 | constants first; `elab` to tier 3 with all model entries (constraints, step properties, `terminal`, `type_ok`); `elab_hasType`; the effect discipline as part of the meaning (`formal/Discipline` on every effects model, operation marks recomputed in Lean); D1 in CI on the walk-diff harness | 9–12 |
 | S5 | collections (tier 4) | 3–5 |
 | **Phase A to tier 4** (184 models with D0, D0.5, D1; refinement's condition excepted) | | **30–45** |
 | S6 | M3 for D1b: cases for about 12 natives, typed emitter, model-entry lowering, action table, R1; D1b loader and job | 20–30 |
@@ -452,7 +452,7 @@ number of compared models and expressions per row so an empty or broken dump can
 |---|---|---|
 | D0 | 283 corpus models | 283 agree (all accepted) |
 | D0 | single-edit mutants of every corpus entry, seeds 1–30 (`tools/surface/mutants.py`): 4,830 mutant files, 848 rejected by the parser, 6,969 models | 0 failures; 1,717 accepted by both; 5,244 rejected by both, 5,220 with the same first message; 8 accepted only by `check` |
-| D0 | 233 sources from `crates/spock_types/tests` (`tools/surface/cases/`, a snapshot with a model block added where a test supplies none; 30 fail to parse, 232 models) | 0 failures; 29 rejected by both, 18 with the same first message; 87 accepted only by `check` |
+| D0 | 233 sources from `crates/spock_types/tests` (`tools/surface/cases/`, a snapshot with a model block added where a test supplies none; 30 fail to parse, 232 models) | 0 failures; 29 rejected by both, 18 with the same first message; 83 accepted only by `check` (87 before Rust accepted the 4 cases below) |
 | D0.5 | corpus | 74,577 expressions same type, 0 differ, 6,207 without an IR node at the span |
 | D0.5 | mutants | 414,847 same, 0 differ |
 
@@ -476,13 +476,22 @@ Limits of S2 as a base for S3 and S4:
   `elab`'s output (a typed tree checked by a total checker). To decide before S4.
 - No Lean unit tests; all evidence is differential.
 
-Effect discipline (proposal): do not port Rust's effect checks. `docs/discipline.md` already makes
-the Lean checker in `formal/Discipline` (`WT`, `SCommitted` on IR actions, `accepted_discipline`)
-the normative discipline, with Rust's typed check "a fast first pass that nothing relies on". The
-surface meaning is then `check` followed by that checker: on Rust's IR in phase A (it already runs
-in CI on every effects model), and on M3's lowering of `elab`'s output in phase B. Limit: a model
-Rust rejects has no Rust IR, so until phase B the Discipline side can be compared with Rust only
-where Rust accepts. Constraint semantics for S4 is adopted
+Effect discipline (decided Dec 9, Josh): Rust's effect checks are not ported. `docs/discipline.md`
+already makes the Lean checker in `formal/Discipline` (`WT`, `SCommitted` on IR actions,
+`accepted_discipline`) the normative discipline, with Rust's checks a fast first pass. In S4 the
+surface meaning of an effects model is `check`, then that checker on every action, then a Lean
+recomputation of the IR's operation marks (`Action.op`) from the calls into the bound handler's
+operations, so no mark is trusted. Until phase B the checker runs on Rust's IR; a model Rust rejects
+has none, so there the two can be compared only where Rust accepts.
+
+Measured (`research/surface-semantics/effect-checks-vs-discipline.md`): of the 87 test models Rust
+rejects and `check` accepts, with Rust's effect checks off, 74 lower; `formal/Discipline` refuses
+70 and accepts 4. Rust now accepts those 4 too: renaming a handle or the state with `let`
+(`let b = a`, `let s = self`; the old name is used up) and actions no model reaches. Rust remains
+stricter where an alias is dead and the old name is used instead (`l_alias_*` cases): Lean accepts
+those, since the handle is used once.
+
+Constraint semantics for S4 is adopted
 from `formal/SpockIR/SpockIR/Constraint.lean` (PR 41) so the two layers agree: a state
 constraint guards the successor, not the source; an excluded successor is checked for invariants
 but neither stored nor expanded; a step constraint drops the step, not the state; initial states
