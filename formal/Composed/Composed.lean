@@ -35,6 +35,8 @@ import Composed.Examples.NetAttempt
 import Composed.Examples.NetAttemptHidden
 import Composed.EffectAttemptOps
 import Composed.Examples.NetAttemptOps
+import Composed.EffectHiddenFin
+import Composed.Examples.NetAttemptCycle
 import Composed.EffectFrame
 import Composed.EffectSource
 import Composed.Examples.NetSource
@@ -833,6 +835,23 @@ in the package fails the build through its warning.
 #print axioms Composed.Examples.NetEffect.swap_execution
 #print axioms Composed.Examples.NetEffect.swap_log_rejected
 #print axioms Composed.Examples.NetEffect.swap_log_accepted
+#print axioms Composed.Prog.bfs_last_nil
+#print axioms Composed.Prog.Hidden.closed_of_cover
+#print axioms Composed.Prog.Hidden.closerFin_ok
+#print axioms Composed.Prog.Hidden.mem_closerFin
+#print axioms Composed.Prog.Hidden.closer_ok_iff_finite
+#print axioms Composed.Prog.no_closer_of_infinite
+#print axioms Composed.Prog.acheck_answers_closerFin
+#print axioms Composed.Prog.safeF_iff_never_rejected_fin
+#print axioms Composed.Prog.attempts_answered_fin
+#print axioms Composed.Examples.NetEffect.requeue_gap
+#print axioms Composed.Examples.NetEffect.rot_covers
+#print axioms Composed.Examples.NetEffect.requeue_answered
+#print axioms Composed.Examples.NetEffect.fifo_rot_safeF_iff
+#print axioms Composed.Examples.NetEffect.cycle_execution
+#print axioms Composed.Examples.NetEffect.cycle_log_rejected
+#print axioms Composed.Examples.NetEffect.cycle_log_rejected_K1
+#print axioms Composed.Examples.NetEffect.cycle_log_accepted
 #print axioms Composed.Examples.NetEffect.null_not_covers_bag
 #print axioms Composed.Examples.NetEffect.totalFifo_covers_fifo
 #print axioms Composed.Examples.NetEffect.totalFifo_logs
