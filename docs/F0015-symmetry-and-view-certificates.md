@@ -1,6 +1,6 @@
 # F0015 - Certificates for symmetry and view reductions
 
-- Status: Draft rev 4 (Dec 9 2026). Built: the generic Lean part (`formal/Cert/Cert/Sym.lean`),
+- Status: Draft rev 4.1 (Dec 9 2026; rev 4.1 adds the symmetric walk diff, §3). Built: the generic Lean part (`formal/Cert/Cert/Sym.lean`),
   the Spock instance `certifyQ` (`formal/Cert/Cert/SpockSym.lean`), the engine's version 4
   emitter and `spockcert` loading, for symmetric models without fairness; and in Lean the
   fast mode with fairness, `certifyQS` (`formal/Cert/Cert/SpockSymFair.lean`): a check of the
@@ -180,6 +180,41 @@ On 300 states by BFS of each of `voting`, `paxos`, `simplified_paxos`, `fast_pax
 `predicateS` answer on every state with the plain evaluator's answer, and the transposition
 and the rotation of each permuted type pass `Ctx.renamingOk`. Type domains over a type whose
 values hold permuted atoms (a variant with a process field) are still refused.
+
+### The symmetric walk diff (rev 4.1)
+
+RFD0007's "The symmetric evaluator" (spock PR 115) makes the engine refuse, under a symmetry,
+the code whose answer depends on atom names; the claim is that the engine refuses at least
+what `evalS` refuses and answers as it does elsewhere. `spockir.yml`'s `symwalks` job tests
+the engine's half on random walks, with spock pinned at `SPOCK_SYM_REV` (test-generation
+6dbf680):
+
+- Engine: `tools/spock/sym_walk_dump.rs`, 20 walks of 40 steps of each model with a symmetry,
+  run by the code compiled for it. The engine refuses such walks (and walks of a model with
+  constraints); `ci/sym_prepare.py` deletes the two refusals in CI's copy only, so each step
+  is a concrete step of the symmetric evaluator, without renaming.
+- Lean: `spockir symwalks` (`SpockIR/Walks.lean`, `symWalks`): at every walk state,
+  `successorsS` and `predicateS`, the plain evaluator's error beside them, and whether the two
+  agree where both answer; on the first line, `initStatesS` and its invariants.
+- `ci/symdiff.py`: gating where the engine answered (stepped on, evaluated invariants, produced
+  an initial state): Lean under the symmetry refuses and the plain evaluator does not
+  (`sym_refuses`), Lean errs (`undefined`), the step or initial state is not Lean's, an
+  invariant differs, or `evalS` differs from the plain evaluator. An engine error where Lean
+  answers is allowed (`stricter`). A walk that errs mid-step keeps no states in the walk API,
+  so its model is `engine_errs` and not compared.
+
+Results (Dec 9, spock 6dbf680; corpus models with a symmetry, spock's `symmetry_corpus/`,
+symmetry-fuzz seeds 0..299): 106 models agree; 97 end in an engine error (30 on the initial states,
+where Lean errs too on 18 and the other 12 err in a state constraint, which `symWalks` does not
+evaluate; 67 mid-walk, not placed), 26 are refused at compile time (sequence comprehensions over
+permuted atoms), and one disagrees: multi_paxos `small` (`symmetry = [Replica, Write, Read]`).
+There `evalS` refuses `maps(1..=NUM_COMMANDS, commands())` in `linearizable` (a built-in other
+than the order-free ones on values that hold atoms of Write and Read; 80 states) and the type
+domain `c: Command` in `peak_voted_cmd` (2 states), where the engine answers; at those two
+steps the engine's successor is one of the plain evaluator's. Both are set-valued and
+equivariant, so this is `evalS` stricter than needed, not a wrong engine answer; until one side
+changes, the job lists the model under `--known`. Operator swaps in the IR Lean reads: 100 of
+318 caught.
 
 Checking equivariance at generators only is not enough pointwise:
 `succ (g h • s)` relates to `succ s` only through `succ (h • s)`, a non-representative; the

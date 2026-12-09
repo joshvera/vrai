@@ -8,6 +8,9 @@ env:
   # walk diff runs the tree's own spock/ instead, whose IR adds F0014's `refinements` and
   # `op` marks: the mirror decodes them and does not write them back yet.
   SPOCK_REV: 90e1827285b5dd1e612ea98caf74d287038f09a4
+  # The spock commit whose symmetric evaluator the symmetric walk diff runs: test-generation
+  # with PR 115 (code that reads atom names refused under a symmetry).
+  SPOCK_SYM_REV: 6dbf6807e95bbb515c136c15ec57952db9a9864d
 jobs:
   roundtrip:
     runs-on: jog
@@ -112,3 +115,54 @@ jobs:
       - name: seeded bugs in what a certificate reads
         if: always()
         run: python3 ci/walkdiff.py formal/Cert/.lake/build/bin/spockwalk ir walks work-seeded --timeout 20 --seeded
+
+  # The engine's symmetric evaluator against the Lean evaluator under a symmetry (`evalS`):
+  # where the engine answers, Lean must answer the same (ci/symdiff.py). The engine refuses to
+  # walk a model with a symmetry or constraints; ci/sym_prepare.py deletes those refusals in
+  # this copy only. Walks of every corpus model with a symmetry, spock's symmetry corpus and
+  # 300 specs of its symmetry fuzz.
+  symwalks:
+    runs-on: jog
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          repository: joshvera/spock
+          ref: ${{ env.SPOCK_SYM_REV }}
+          path: spock-sym
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: spock-sym
+      - uses: ./.github/actions/lean
+        with:
+          key: spockir
+      - name: build the Lean mirror
+        working-directory: formal/SpockIR
+        shell: bash
+        run: lake build spockir
+      - name: dump the IR and symmetric walks
+        shell: bash
+        run: |
+          rustup toolchain install 1.97 --profile minimal
+          python3 ci/sym_prepare.py spock-sym
+          mkdir -p spock-sym/crates/spock_types/examples
+          cp tools/spock/ir_dump.rs spock-sym/crates/spock_types/examples/ir_dump.rs
+          python3 ci/sym_seeds.py spock-sym sym-seeds 0 300
+          cd spock-sym
+          cargo +1.97 build -q --release -p spock_types --example ir_dump
+          cargo +1.97 build -q --release -p spock_engine --example sym_walk_dump
+          specs="$(grep -rl 'symmetry *=' specs examples --include='*.spock' | sort) $(ls redteam/engine/symmetry_corpus/*.spock) $(ls ../sym-seeds/*.spock)"
+          mkdir -p ../sym-ir ../sym-walks
+          ./target/release/examples/ir_dump ../sym-ir $specs > ../sym-census.jsonl
+          timeout 1200 ./target/release/examples/sym_walk_dump ../sym-walks 20 40 $specs > ../sym-walks.log
+          echo "walk files: $(ls ../sym-walks | wc -l)"
+      # 106 models agree today, and multi_paxos `small` disagrees (--known): Lean refuses `maps(..)` over
+      # commands and a type domain of `Command`, which hold atoms of the permuted Write and
+      # Read, where the engine answers (docs/F0015, "The symmetric walk diff").
+      - name: diff the engine's symmetric walks against Lean
+        run: python3 ci/symdiff.py formal/SpockIR/.lake/build/bin/spockir sym-ir sym-walks work-sym --min-agree 100 --known specs_multi_paxos__small
+      # Operator swaps in the IR Lean reads (100 of 318 caught today).
+      - name: seeded Lean-side bugs the symmetric walk diff catches
+        if: always()
+        run: python3 ci/symdiff.py formal/SpockIR/.lake/build/bin/spockir sym-ir sym-walks work-sym-mutants --timeout 20 --mutants 3 --min-caught 90
