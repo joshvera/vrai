@@ -41,6 +41,8 @@ import Composed.EffectSubst
 import Composed.EffectReflect2
 import Composed.EffectSubstHidden
 import Composed.EffectForced
+import Composed.EffectConservative
+import Composed.Examples.ConservativeMutants
 import Composed.EffectLog
 
 /-!
@@ -707,3 +709,40 @@ in the package fails the build through its warning.
 #print axioms Composed.Examples.TokenRing.lossy_loses
 #print axioms Composed.Examples.TokenRing.dup_breaks_mutex
 #print axioms Composed.Examples.TokenRing.dup_not_refines
+#print axioms Composed.Prog.runL_bind_unit_ok
+#print axioms Composed.Prog.runL_bind_unit_err
+#print axioms Composed.Source.source_handle
+#print axioms Composed.Source.conservative_handle
+#print axioms Composed.Source.world_of_sfail
+#print axioms Composed.Source.sfail_of_world
+#print axioms Composed.Source.fail_adequacy
+#print axioms Composed.Source.sfail_iff_seval
+#print axioms Composed.Source.source_fail
+#print axioms Composed.Source.conservativeFail_handle
+#print axioms Composed.EModel.ofSource_step
+#print axioms Composed.EModel.ofSource_isBehavior
+#print axioms Composed.EModel.ofSource_errFree
+#print axioms Composed.Examples.ConservativeMutants.tickT_wt
+#print axioms Composed.Examples.ConservativeMutants.tickT_source
+#print axioms Composed.Examples.ConservativeMutants.handle2_inline
+#print axioms Composed.Examples.ConservativeMutants.handle2_refuted
+#print axioms Composed.Examples.ConservativeMutants.loop2_wt
+#print axioms Composed.Examples.ConservativeMutants.loop2_source
+#print axioms Composed.Examples.ConservativeMutants.handleReset_refuted
+#print axioms Composed.Examples.ConservativeMutants.tickT_boom
+#print axioms Composed.Examples.ConservativeMutants.handleSwallow_refuted
+#print axioms Composed.Examples.ConservativeMutants.wrongLens_refuted
+#print axioms Composed.Examples.ConservativeMutants.handleJunk_conservative
+#print axioms Composed.Examples.ConservativeMutants.tickT_fail
+#print axioms Composed.Examples.ConservativeMutants.handleJunk_refuted
+#print axioms Composed.Examples.ConservativeMutants.handleShape_trans
+#print axioms Composed.Examples.ConservativeMutants.handleShape_conservative
+#print axioms Composed.Examples.ConservativeMutants.handleShape_conservativeFail
+#print axioms Composed.Examples.ConservativeMutants.handleShape_wrong
+#print axioms Composed.Examples.ConservativeMutants.handleShape_not_run_handle
+#print axioms Composed.Examples.ConservativeMutants.tickModel_step
+#print axioms Composed.Examples.ConservativeMutants.tickModel_behaviour
+#print axioms Composed.Examples.ConservativeMutants.goT_wt
+#print axioms Composed.Examples.ConservativeMutants.goSource_step
+#print axioms Composed.Examples.ConservativeMutants.goSource_isBehavior
+#print axioms Composed.Examples.ConservativeMutants.goModel_isBehavior_source

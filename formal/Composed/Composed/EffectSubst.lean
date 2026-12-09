@@ -42,7 +42,13 @@ actions are the handled programs, with `I` the handler's initial states.
   behaviours are exactly those whose steps are logged lines (`RunL`) of the model's actions.
   `handle_inline`: binding is syntactic substitution `op c ↦ h c` into a program with no
   operations; `closed_handle` says such a program means the same under every handler;
-  `toSpec_inline` states the bound model as that spec. `ttla_step`, `ttla_isBehavior`: a Typed
+  `toSpec_inline` states the bound model as that spec. `handle_inline`, `closed_handle` and
+  `toSpec_inline` are definitional unfoldings: both sides are built by the same fold
+  (`Prog.handle`), so they hold of any definition of `handle` and cannot detect a wrong one.
+  The statement against a semantics that does not use `handle` is in
+  `EffectConservative.lean` (`Source.source_handle`, `Source.source_fail`,
+  `EModel.ofSource_isBehavior`), for well-typed terms of the source calculus and for models
+  whose actions are such terms, and for no other model. `ttla_step`, `ttla_isBehavior`: a Typed
   TLA spec read as a model with no interfaces has Typed TLA's successor relation (`evalAction`)
   and behaviours under every handler, with the handler's state frozen. The target of binding is
   `Act` (loops, errors, predicate choice), not Typed TLA's `Action`, which has no sequential
@@ -797,7 +803,27 @@ theorem toSpec_errFree (M : EModel E ρ ε Lab) (h : Handler E τ ε) (I : τ �
 
 end EModel
 
-/-! ## Binding is substitution -/
+/-! ## Binding is substitution
+
+The three theorems of this section (`handle_inline`, `closed_handle`, `toSpec_inline`) are
+definitional unfoldings. `inline` and `handle` are the same fold over `Prog`, so each proof is
+`rfl` or `simp` with the definitions, and each statement holds of any definition of `handle`: a
+`handle` that runs every operation twice satisfies `handle_inline` with the matching `inline`
+(`Examples.ConservativeMutants.handle2_inline`). They say that binding commutes with inlining,
+not that `handle` is the intended meaning of binding.
+
+The statement against another representation is `Source.source_handle` in
+`EffectConservative.lean`: for a term of the source calculus, the runs of the handled
+translation are the runs of `Source.SEval`, a big-step semantics with environments and handles
+as values that mentions neither `Prog` nor `handle`. It is `Source.adequacy` without the logs,
+composed with `Prog.run_handle`; `Source.source_fail` adds the state a failing run leaves.
+`SEval` was written by the same authors and shares `Act.Run` and `Act.zoom` with `handle`.
+`Examples/ConservativeMutants.lean` refutes five wrong variants of `handle` and `Handler.at`
+against the two statements, and has one that passes both (`handleShape`, wrong only outside
+the image of `Source.trans`): the statements cover models whose actions are source terms
+(`EModel.ofSource`) and no other. The hypothesis is `Source.WT`: the term does not alias the
+live handle. `instance_enabled_not_distributive` below shows what aliasing costs where nothing
+forbids it. -/
 
 /-- The signature with no operations. -/
 abbrev NoOps : Type → Type := fun _ => Empty
@@ -814,8 +840,8 @@ def inline (h : Handler E σ ε) : {α : Type} → Prog E σ ε α → Prog F σ
   | _, .bind x f => .bind (inline h x) fun a => inline h (f a)
   | _, .loop k a => .loop (fun a => inline h (k a)) a
 
-/-- **Binding is substitution.** The inlined program means the same under every handler of its
-own signature, and that meaning is the handled program's. -/
+/-- **Binding is substitution** (a definitional unfolding). The inlined program means the same
+under every handler of its own signature, and that meaning is the handled program's. -/
 theorem handle_inline (h : Handler E σ ε) (h' : Handler F σ ε) :
     ∀ {α : Type} (x : Prog E σ ε α), handle h' (inline h x) = handle h x
   | _, .act _ => rfl
@@ -825,7 +851,8 @@ theorem handle_inline (h : Handler E σ ε) (h' : Handler F σ ε) :
   | _, .loop k a => by
       simp only [inline, handle, handle_inline h h' (k _)]
 
-/-- **A program with no operations means the same under every handler.** -/
+/-- **A program with no operations means the same under every handler** (a definitional
+unfolding: `handle` reads the handler at `op` only). -/
 theorem closed_handle (h₁ h₂ : Handler NoOps σ ε) :
     ∀ {α : Type} (x : Prog NoOps σ ε α), handle h₁ x = handle h₂ x
   | _, .act _ => rfl
@@ -839,8 +866,11 @@ namespace EModel
 
 variable {E : Type → Type} {ρ ε Lab τ : Type}
 
-/-- **Conservativity, as substitution.** `M[h]` is, as a `Spec`, the spec whose actions are the
-inlined programs (no operations left) read under any handler of the empty signature. -/
+/-- **Conservativity, as substitution** (a definitional unfolding, by `handle_inline`). `M[h]`
+is, as a `Spec`, the spec whose actions are the inlined programs (no operations left) read
+under any handler of the empty signature. For the statement against the source semantics, for
+models whose actions are source terms, see `EModel.ofSource_isBehavior` in
+`EffectConservative.lean`. -/
 theorem toSpec_inline (M : EModel E ρ ε Lab) (h : Handler E τ ε) (I : τ → Prop)
     (h' : Handler NoOps (ρ × τ) ε) :
     M.toSpec h I = Spec.mk (fun w => M.init w.1 ∧ I w.2) (M.labels.map fun l =>
@@ -856,7 +886,9 @@ holds; `I!B(I!A)` is `ENABLED` of `A` substituted, `x' = x ∧ x' ≠ x`, which 
 inlining a definition and instantiating do not commute in TLA+, and neither do `WF` and `SF`,
 which are defined from `ENABLED`. In Vrai the workload cannot alias the handler's state (the
 world is a product), binding is inlining on the nose (`toSpec_inline`), and `ENABLED` is
-computed on the bound spec. -/
+computed on the bound spec. The source calculus has no product to rely on, so the same
+separation is the hypothesis `Source.WT` of `Source.source_handle`
+(`EffectConservative.lean`): the live handle is used linearly and no data position reads it. -/
 theorem instance_enabled_not_distributive (x : Nat) :
     let A : Nat × Nat → Nat × Nat → Prop := fun s t => t.1 = s.1 ∧ t.2 ≠ s.2
     -- `I!C`: `ENABLED A` in `N`, then `u, v ← x`.
