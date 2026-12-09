@@ -7,7 +7,7 @@
 #   testbed_ref, protocol (an `xtask eval` protocol), label (names the results), seeds (the
 #   clean measure's: one per instance of env.RAFTRS_MODELS), walk_args (SPOCK_WALK_ARGS), env,
 #   mutants (only these ids; [] for all), jobs (run jobs, default 20).
-# Each run job takes 4 of the 4 x jobs shards at once. Every job prints what it wrote as a base64
+# Each run job takes 2 of the 2 x jobs shards at once. Every job prints what it wrote as a base64
 # tar.gz between =====BEGIN-TGZ===== and =====END-TGZ===== and uploads it.
 name: raft-rs Ready boundary
 
@@ -35,7 +35,7 @@ jobs:
           echo "protocol=$(jq -r .protocol .github/raftrs-ready/dispatch.json)" >> "$GITHUB_OUTPUT"
           n=$(jq -r '.jobs // 20' .github/raftrs-ready/dispatch.json)
           echo "jobs=$(jq -nc --argjson n $n '[range(1; $n + 1)]')" >> "$GITHUB_OUTPUT"
-          echo "shards=$((n * 4))" >> "$GITHUB_OUTPUT"
+          echo "shards=$((n * 2))" >> "$GITHUB_OUTPUT"
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: spock
@@ -89,8 +89,11 @@ jobs:
 
   run:
     needs: [spock, measure]
-    runs-on: jog-16vcpu
-    timeout-minutes: 600
+    # Two shards per leg on 8 vCPUs: four on 16 kept 2 to 6 busy and held a machine for hours
+    # behind one slow shard (Jog advice, Dec 9). A mutant that hangs runs to the measure-derived
+    # limit (5 x clean + 300 s, about 83 min), so a leg is capped at two such plus slack.
+    runs-on: jog-8vcpu
+    timeout-minutes: 200
     strategy:
       fail-fast: false
       matrix:
@@ -112,7 +115,7 @@ jobs:
         with:
           name: measure
           path: testbed/eval
-      - name: four shards of the dispatch's 4 x jobs
+      - name: two shards of the dispatch's 2 x jobs
         working-directory: testbed
         run: |
           rustup toolchain install 1.97 --profile minimal && rustup default 1.97
@@ -125,8 +128,8 @@ jobs:
           ulimit -v 12000000
           cargo build -q -p xtask
           j=${{ matrix.job }}
-          for k in 0 1 2 3; do
-            s=$(( (j - 1) * 4 + k + 1 ))
+          for k in 0 1; do
+            s=$(( (j - 1) * 2 + k + 1 ))
             cargo xtask eval run ${{ needs.spock.outputs.protocol }} --shard $s/${{ needs.spock.outputs.shards }} $only > shard-$s.log 2>&1 &
           done
           wait
