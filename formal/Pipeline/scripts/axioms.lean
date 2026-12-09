@@ -43,7 +43,25 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.Surface.checkElab_sound, ``Pipeline.Surface.checkElabStab_sound,
   ``Pipeline.Surface.elabSafeK, ``Pipeline.Surface.elabSafeN, ``Pipeline.Surface.elabUnsafeK,
   ``Pipeline.Surface.elabStabN, ``Pipeline.Proofs.Elab.paxosOneAcceptor,
-  ``Pipeline.Proofs.Elab.lostUpdateOneProc, ``Pipeline.Proofs.Elab.lostUpdateTwoProcs]
+  ``Pipeline.Proofs.Elab.lostUpdateOneProc, ``Pipeline.Proofs.Elab.lostUpdateTwoProcs,
+  -- M6a: refinement under weak and strong fairness
+  ``Pipeline.fair_exit, ``Pipeline.refines_rep, ``Pipeline.checkRefine_sound,
+  ``Pipeline.verifyRefineK_sound, ``Pipeline.verifyRefineN_sound, ``Pipeline.fairBehavior_exists,
+  ``Pipeline.Proofs.flip_refines, ``Pipeline.Proofs.flip_refines_strong,
+  ``Pipeline.Surface.checkElabRefine_sound, ``Pipeline.Surface.elabRefinesK,
+  ``Pipeline.Surface.elabRefinesN, ``Pipeline.Proofs.ElabRefine.incrementLockedAbstract,
+  ``Pipeline.Proofs.ElabRefine.incrementLockedRacy, ``Pipeline.Proofs.ElabRefine.petersonLock,
+  ``Pipeline.Proofs.ElabRefine.paxosOneAcceptorVoting,
+  -- M6a: machine closure by the sub-action rule, and what it excludes
+  ``Pipeline.fair_from, ``Pipeline.fair_extends, ``Pipeline.machineClosed_of_subAction,
+  ``Pipeline.fairBehavior_through, ``Pipeline.ClosedRefines.nonvacuous, ``Pipeline.subB_sound,
+  ``Pipeline.phantomB_sound, ``Pipeline.refines_of_no_fairBehavior,
+  ``Pipeline.Proofs.ElabRefine.phantomToggles, ``Pipeline.Proofs.ElabRefine.phantomStuck_vacuous,
+  ``Pipeline.Proofs.ElabRefine.phantomStuck_rejected, ``Pipeline.Proofs.ElabRefine.gateFair,
+  -- M6a: sequences, a used file's methods, an effect's handler
+  ``Pipeline.Proofs.ElabRefine.incrementSeqAbstract, ``Pipeline.Proofs.ElabRefine.incrementSeqRacy,
+  ``Pipeline.Proofs.ElabRefine.lockHsLock, ``Pipeline.Proofs.ElabRefine.lockHsPeterson,
+  ``Pipeline.Proofs.ElabRefine.effectsTokenRingLive]
 
 def native : List Lean.Name := [``Pipeline.Proofs.tokenRing55, ``Pipeline.Proofs.tokenRing66,
   ``Pipeline.Proofs.paxosThree, ``Pipeline.Proofs.paxosThreeBallots,
@@ -53,7 +71,30 @@ def native : List Lean.Name := [``Pipeline.Proofs.tokenRing55, ``Pipeline.Proofs
   ``Pipeline.Proofs.Elab.tokenRingSix, ``Pipeline.Proofs.Elab.tokenRingSixStab,
   ``Pipeline.Proofs.Elab.paxosThreeAcceptors, ``Pipeline.Proofs.Elab.paxosThreeBallots,
   ``Pipeline.Proofs.paxosThreeSym_ir, ``Pipeline.Proofs.paxosLopsided_rejected,
-  ``Pipeline.Proofs.paxosThreeBallotsSym_ir]
+  ``Pipeline.Proofs.paxosThreeBallotsSym_ir,
+  ``Pipeline.Proofs.ElabRefine.ewd840Sync, ``Pipeline.Proofs.ElabRefine.pcrProductStages,
+  ``Pipeline.Proofs.ElabRefine.pcrStagesClean,
+  ``Pipeline.Proofs.ElabRefine.paxosThreeAcceptorsVoting,
+  ``Pipeline.Proofs.ElabRefine.votingThreeBallotsConsensus,
+  ``Pipeline.Proofs.ElabRefine.voucherIssueLifeCycle,
+  ``Pipeline.Proofs.ElabRefine.barriersSixBarrier,
+  ``Pipeline.Proofs.ElabRefine.votingThreeAcceptorsConsensus,
+  ``Pipeline.Proofs.ElabRefine.germanControlCmp, ``Pipeline.Proofs.ElabRefine.germanDataControl,
+  ``Pipeline.Proofs.ElabRefine.ewd840Unfair_rejected, ``Pipeline.Proofs.ElabRefine.ewd840Unfair_safe,
+  ``Pipeline.Proofs.ElabRefine.pcrProductDropped_rejected,
+  ``Pipeline.Proofs.ElabRefine.pcrProductStrong,
+  ``Pipeline.Proofs.ElabRefine.paxosIdentity_rejected,
+  ``Pipeline.Proofs.ElabRefine.paxosSpecStronger_rejected,
+  ``Pipeline.Proofs.ElabRefine.writeThroughCacheInternal,
+  ``Pipeline.Proofs.ElabRefine.writeThroughCacheLive,
+  ``Pipeline.Proofs.ElabRefine.writeThroughCacheLiveEach,
+  ``Pipeline.Proofs.ElabRefine.schedulingAllocatorSimple,
+  ``Pipeline.Proofs.ElabRefine.allocatorImplementationScheduling,
+  ``Pipeline.Proofs.ElabRefine.tlcmcReachability, ``Pipeline.Proofs.ElabRefine.voteProofConsensus,
+  ``Pipeline.Proofs.ElabRefine.parReachReachable,
+  ``Pipeline.Proofs.ElabRefine.writeThroughCacheWeak_rejected,
+  ``Pipeline.Proofs.ElabRefine.writeThroughCacheDropped_rejected,
+  ``Pipeline.Proofs.ElabRefine.ewd840Phantom_rejected]
 
 /-- Theorems that follow from a compiled verdict: they carry that verdict's axiom. -/
 def derived : List (Lean.Name × Lean.Name) := [

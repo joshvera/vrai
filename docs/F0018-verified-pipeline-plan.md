@@ -243,8 +243,116 @@ Deviations from the text above:
 Still proposed: the census-ordered extensions (M6; the first five rejection reasons are
 `step_properties`, `constraints`, sequences, builtins and other files' names, `match` in an
 action); elaborated models through `verifyIR` and under symmetry; `Model.consts` in place of
-inlined constants; refinement; a type check in `elabModel`, or a proof that it agrees with
+inlined constants; a type check in `elabModel`, or a proof that it agrees with
 spock's on accepted files.
+
+## Refinement under fairness (M6a)
+
+### M6a status
+
+Implemented (`formal/Pipeline/Pipeline/{Closure,Fair,Refine,Scc,RefineVerify}.lean`, 1,290 lines;
+`Surface/RefineDiff.lean`, 98; `Surface/SeqLayout.lean`, 72; `Surface/Elab.lean`, 1,563;
+`Proofs/Refine.lean`, `Proofs/ElabRefine.lean`, `Proofs/ElabRefineNative.lean`; no `sorry`,
+standard axioms plus one `native_decide` axiom per compiled verdict):
+
+- **Statement.** `Model.fairness : List Fair`, each an action with a weak or strong flag.
+  `Refines M A f`: on every behaviour of `M` that satisfies `M`'s fairness, `f` evaluates at
+  every state and the behaviour of its values is a behaviour of `A` (steps or stutters) that
+  satisfies `A`'s fairness. `MachineClosed M`: every finite prefix of a behaviour of `M`
+  extends to a fair behaviour of `M`. `ClosedRefines M A f := Safe M ∧ MachineClosed M ∧
+  Refines M A f`.
+- **Proved once.** `fair_exit` (`Fair.lean`) is the liveness argument on the `Rep` pattern;
+  `stab_rep` and `leadsTo_rep` are its case of one weak condition. `refines_rep` gives
+  refinement from a simulation and one `ExitRep` per fairness condition of `A`.
+  `checkRefine_sound : checkRefine M A f t h = true → ClosedRefines M A f` for any tree and
+  any hints. `verifyRefineK` and `verifyRefineN` search and compute the hints in the term.
+- **Machine closure** (`Closure.lean`, generic in the state type). `SubAction N fair P`: at
+  every state of `P`, each fairness action that is enabled has a non-stuttering step that is
+  a step of `N`. `fair_from`: under it, from every state of `P` (closed under `N`) there is a
+  behaviour of `N` that satisfies every condition, weak or strong; the scheduler keeps the
+  conditions in a queue, takes the first enabled one and moves it to the back. `fair_extends`
+  extends a prefix. `machineClosed_of_subAction` is the instance for a `Model`, with `P` the
+  reachable states. `checkRefine` checks the condition at every state of the tree (`subB`), so
+  the verdict carries it per model: `ClosedRefines.nonvacuous` gives a fair behaviour of `M`
+  and its image, a fair behaviour of `A`; `fairBehavior_through` gives one through every
+  reachable state. `refines_of_no_fairBehavior` and `phantomStuck_vacuous` show what the
+  condition excludes: a model with no fair behaviour refines everything.
+- **Strong fairness.** A rank per state that is a list of naturals; its prefixes are classes,
+  each tagged in the rank itself with a fairness condition of `M` or `dead`. A step never
+  raises the rank below an equal prefix; a step of a class's action leaves the class; the
+  innermost class is `dead` (and the state need not recur) or tagged with an enabled
+  condition; every outer class is tagged with a strong condition disabled at the state. The
+  ranks come from nested strongly connected components (`Scc.lean`, untrusted). The README
+  states it in full.
+- **From `.spock` files.** `elabRefine` reads `refines` and `fairness`, with the trees of the
+  files the model uses. `ElabRefines file deps model k` has all trees in the statement.
+  Added for the corpus: sequences, recursive functions, patterns, comprehensions with
+  several binders, `flatten`, `sum`, methods of a used file's struct, effect handlers
+  (README, "Added for the refinements of `ci/certs.txt`").
+- **Corpus** (`ci/refines_expected.txt`, checked by `ci/elabdiff.py refines` in `pipeline.yml`).
+  Every line is proved as `ElabRefines`, so with safety and machine closure:
+
+| `ci/certs.txt` line | States | Fairness conditions of the model | Theorem, checked by |
+|---|---|---|---|
+| `increment_locked` `two_threads` (two entries) | 9 | 0 | `incrementLockedAbstract`, `incrementLockedRacy`, kernel |
+| `peterson` `two_procs` | 42 | 0 | `petersonLock`, kernel |
+| `lock_hs` `two_procs` (two entries) | 28 | 0 | `lockHsLock`, `lockHsPeterson`, kernel |
+| `ewd840` `ring_of_3` | 302 | 1 | `ewd840Sync`, `native_decide` |
+| `par_reach` `mc` | 393 | 2 | `parReachReachable`, `native_decide` |
+| `pcr_product` `five` | 305 | 4 | `pcrProductStages`, `native_decide` |
+| `pcr_stages` `five` | 83 | 4 | `pcrStagesClean`, `native_decide` |
+| `tlcmc` `graph_7` | 2,590 | 1 | `tlcmcReachability`, `native_decide` |
+| `paxos` `three_acceptors` | 3,921 | 0 | `paxosThreeAcceptorsVoting`, `native_decide` |
+| `voting` `three_ballots` | 6,752 | 0 | `votingThreeBallotsConsensus`, `native_decide` |
+| `vote_proof` `three_acceptors` | 6,962 | 0 | `voteProofConsensus`, `native_decide` |
+| `voucher_transaction` `issue` | 4,199 | 0 | `voucherIssueLifeCycle`, `native_decide` |
+| `write_through_cache` `two_procs` | 5,196 | 0 | `writeThroughCacheInternal`, `native_decide` |
+| `allocator_implementation` `three_clients` | 17,701 | 43 | `allocatorImplementationScheduling`, `native_decide` |
+| `write_through_cache` `live` (two entries) | 5,196 | 5, of which 2 strong | `writeThroughCacheLive`, `writeThroughCacheLiveEach`, `native_decide` |
+| `scheduling_allocator` `refinement` | 1,690 | 7 | `schedulingAllocatorSimple`, `native_decide` |
+| `barriers` `six` | 29,279 | 0 | `barriersSixBarrier`, `native_decide` |
+| `examples/effects/token_ring` `live` | 6 | 1 | `effectsTokenRingLive`, kernel |
+| `increment_seq` `seq_threads` (two entries) | 9 | 0 | `incrementSeqAbstract`, `incrementSeqRacy`, kernel |
+| `ci/fair/gate` `fair` (not corpus) | 12 | 6, weak and strong | `gateFair`, kernel |
+
+  19 of the 19 models. The 4 of `ci/certs_sym.txt` (`voting` `three_acceptors` 599 states,
+  `paxos` `one_acceptor` 25, `german_control` 1,461 and `german_data` 3,390 `two_nodes`) are
+  proved on the full state space, without the model's symmetry.
+- **Strong fairness on the corpus.** `write_through_cache` `live` is proved with its two
+  strongly fair actions. They are needed: with both made weak, or with any condition
+  dropped, the check fails (`writeThroughCacheWeak_rejected`,
+  `writeThroughCacheDropped_rejected`).
+- **Diff.** `pipeline refdiff` compares `elabRefine`'s mapping, abstract model and both sides'
+  fairness actions with the IR's refinement entry: 29 of 29 agree (39,479 comparisons).
+  `pipeline diff` compares `next`, the invariants and the initial states of every accepted
+  model, now with the trees of the files it uses: 129 of 129.
+- **Negative tests.** Wrong mapping, dropped or weakened fairness, a spec liveness the model
+  violates, and a fairness action outside `next` (`phantom` `stuck`, `ewd840Phantom_rejected`)
+  are rejected, each with the safety half or the unmutated check passing. `gate` `starved`
+  and `held` (`ci/certs_refused.txt`) are not shown. Sequence mutants (`.tail()` dropped,
+  `0..` to `1..`, and the earlier operators, on `write_through_cache`,
+  `scheduling_allocator` and `increment_seq`): 75 valid, 71 killed, the 4 survivors
+  equivalent or in a temporal property.
+
+Deviations from the text above:
+
+- **Not through the IR.** The check runs on Typed TLA values (`checkTree`'s instance of `Rep`),
+  not on `verifyIR`'s encoding. `refines_rep` is generic in the representation, so the IR and
+  symmetric instances are instantiations, not new theory; they are not written.
+- **Sequences are a layout, not Typed TLA's.** Typed TLA has `seqEmpty`, `head`, `tail`,
+  `seqAppend`, `seqLen` and `seqIdx` but no expression for a sequence of one element, so no
+  non-empty sequence can be written. `elab` lays `Seq<T>` out as the pair of its length and a
+  map from `0..n-1` (`Surface/SeqLayout.lean`). Adding a singleton to Typed TLA would change
+  `formal/Composed`, which every proof here imports; not done.
+- **The sub-action condition is sufficient, not necessary.** `ci/vacuous/phantom.spock`
+  `avoids` is machine closed and passes the certificates' test (`Cert/Closure.lean`'s `mcB`,
+  exact on the graph); `checkRefine` does not show it. No corpus model is affected.
+- **Recursion is unrolled** 64 levels from an erring expression; a deeper call is an error,
+  which a verdict excludes.
+- **Nothing is deleted**; see the next section.
+
+Still proposed: refinement on orbit representatives and through the IR; an exact
+machine-closure test; completeness.
 
 ## Certificate retirement
 
@@ -252,9 +360,9 @@ spock's on accepted files.
 |---|---|---|
 | `Pipeline/Emit.lean`, `scripts/gen.lean`, `Proofs/TokenRingStates33.lean`, `Proofs/TokenRingTree44.lean`, `Proofs/PaxosTreeOne.lean`, CI step "the emitted state trees are what the search finds" | deleted; proofs become `verify M = true` | M1 |
 | `pipeline.yml` axiom gate | allow-list by theorem name for `native_decide` axioms | M1 |
-| Symmetry certificates on main (PR 25, merged): `Cert/Sym.lean` (995 lines), `Cert/SpockSym.lean` (198), `ci/certs_sym.txt`, `ci/cert_sym_mutants.py`, the symmetry emission in `spock/.../cert.rs`, F0015 | safety under a symmetry is `verifyIRSym` (M4, done). The certificates state fair refinement under a symmetry, which `verifyIRSym` does not: kept until M6a | M6a |
+| Symmetry certificates on main (PR 25, merged): `Cert/Sym.lean` (995 lines), `Cert/SpockSym.lean` (198), `ci/certs_sym.txt`, `ci/cert_sym_mutants.py`, the symmetry emission in `spock/.../cert.rs`, F0015 | safety under a symmetry is `verifyIRSym` (M4, done). Kept after M6a: the 4 refinements are re-proved, but on the full state space; `braf` `mc` is rejected (`step_properties`); the certificates also check the engine's reduced run | after refinement on representatives |
 | `formal/Cert` safety parts, `certificates.yml` safety jobs | superseded by `verify`/`verifyIR` | M3 |
-| `formal/Cert` refinement and strong fairness (`certifyIR_sound`, `Cert/Spock.lean:724`; `ProgressLex`, `ObsFair`) | kept until M6a re-proves refinement with weak and strong fairness on the `Rep` pattern; then `spockcert` and `certificates.yml` are removed | M6a, 8–12 days; or earlier if Josh accepts a gap in refinement coverage |
+| `formal/Cert` refinement and strong fairness (`certifyIR_sound`, `Cert/Spock.lean:724`; `ProgressLex`, `ObsFair`), `spockcert`, `certificates.yml`, `ci/certs.txt`, `ci/certs.sh`, `ci/kernel_certs.sh`, the mutant scripts | retirable, not deleted in M6a. Every line of `ci/certs.txt` (the 19 corpus models' 20 lines and `gate` `fair`) is proved as `ElabRefines`, with machine closure, and the two `gate` models of `ci/certs_refused.txt` are not shown. What a certificate has and the proof has not: it is about spock's IR as the engine emitted it, checked by `certifyIR_sound`, where `ElabRefines` is about `elab` of the syntax tree, a definition tested against the IR pointwise; and its machine-closure test is exact. `Pipeline/IR/Check.lean` and `Surface/RefineDiff.lean` use `Cert/Spock.lean`'s IR evaluator, which stays in any case | the owner's decision; both conditions of the earlier text hold |
 
 ## What exists (measured)
 
@@ -287,7 +395,7 @@ Measured change cost: `mapOf` took 96 added lines and 0 edits in 4 minutes. It l
 | assumptions | `Safe`'s first conjunct |
 | declared types | an explicit `type_ok` invariant from `elab` (M5) |
 | `weakly_fair(next)` with `◇□` or `~>` | `Stab`, leads-to (19 of the corpus's 78 `fairness =` lines are exactly `[weakly_fair(State::next)]`) |
-| other fairness, refinement | M6; `formal/Cert` until then |
+| per-action `weakly_fair` and `strongly_fair`, `refines` | `Refines` (M6a), where `elabRefine` accepts the model; `formal/Cert` for the others. Properties under per-action fairness: M6 |
 | symmetry | `verifySym`, `verifyIRSym` |
 | evaluation error under symmetry | a theorem when the un-renamed trace errs under `eval`; otherwise inconclusive, rerun without symmetry |
 | `terminal` | not covered; `elab` rejects it (no corpus spec sets it) |
@@ -322,7 +430,7 @@ Measured change cost: `mapOf` took 96 added lines and 0 edits in 4 minutes. It l
 | M3 | lowering proved once; `verifyIR` instance; pointwise diff of both hand terms against Spock's IR at exit | 8–14 | `sim_e` for every lowered constructor; `verifyIR` agrees with `verify` on all models; a lowering of `mem` to `memOf` breaks a proof; a model whose Typed TLA run errs is rejected by `verifyIR` | quantifier and comprehension lemmas open after 7 days: ship the proved subset, keep Typed TLA as the verdict route; M4 is unaffected |
 | M4 | `evalM` mode, `evalX_equi`, `symOK`, atom blocks, `Model.consts`, `Perm B` as words, sorted-list extensionality, `verifySym` instance; IR exhaustive mode and `verifyIRSym` (after M3) | done by the IR route alone (status under "Symmetry") | a symmetric Paxos model on representatives; the review's two-atom counterexample is rejected; a non-block hint is rejected | `evalX_equi` over 7 days: restrict `symOK` to the corpus's symmetric models' constructs |
 | M5 | resolved-AST exporter, decoder, `elab`, census, pointwise diff on the corpus | 7–12; done, on the parser's tree ("M5 status") | token ring and Paxos `elab` pass the diff; the 9 surviving invariant mutants are killed | over 12 days for these two models |
-| M6a | refinement with weak and strong fairness on `Rep`; retire `formal/Cert` | 8–12 | the 18 corpus refinement certificates re-proved | — |
+| M6a | refinement with weak and strong fairness on `Rep`; retire `formal/Cert` | 8–12; done: 19 of 19 corpus models with machine closure; nothing deleted ("M6a status") | the 18 corpus refinement certificates re-proved | — |
 | M6 | census-ordered extensions; per-action fairness; fair-lasso violations; `choose` under symmetry | by census | — | under 50% of models elaborate after the top 5 extensions |
 
 Dependencies: M2 and M4's Typed TLA part need only M1. M4's IR part (exhaustive `evalF`, `verifyIRSym`) needs M3. M6a needs M3 (it reuses the IR route).

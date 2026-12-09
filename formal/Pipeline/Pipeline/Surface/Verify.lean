@@ -1,6 +1,7 @@
 import Pipeline.Verify
 import Pipeline.Live
 import Pipeline.Replay
+import Pipeline.RefineVerify
 import Pipeline.Surface.Elab
 
 /-!
@@ -61,6 +62,44 @@ theorem checkElabStab_sound {file : File} {name prop : String} {check : Model �
     · next P hP => exact ⟨r, P, hr, hP, hs _ _ h⟩
     · cases h
   · cases h
+
+/-- `P` holds of what `elabRefine` gives for refinement `k` of a spock model: the model, the
+spec and the mapping, with the files the model's file uses in `deps`. -/
+def OfElabRefine (file : File) (deps : List (String × File)) (name : String) (k : Nat)
+    (P : Model → Model → TExpr → Prop) : Prop :=
+  ∃ r, elabRefine file deps name k = .ok r ∧ P r.model r.spec r.map
+
+/-- **Refinement `k` of a spock model holds**, the model is safe and its fairness is machine
+closed: `ClosedRefines` of what `elabRefine` gives. -/
+def ElabRefines (file : File) (deps : List (String × File)) (name : String) (k : Nat := 0) : Prop :=
+  OfElabRefine file deps name k ClosedRefines
+
+/-- Run a refinement checker on the elaborated model, spec and mapping. -/
+def checkElabRefine (file : File) (deps : List (String × File)) (name : String) (k : Nat)
+    (check : Model → Model → TExpr → Bool) : Bool :=
+  match elabRefine file deps name k with
+  | .ok r => check r.model r.spec r.map
+  | .error _ => false
+
+theorem checkElabRefine_sound {file : File} {deps : List (String × File)} {name : String}
+    {k : Nat} {check : Model → Model → TExpr → Bool} {P : Model → Model → TExpr → Prop}
+    (hs : ∀ M A f, check M A f = true → P M A f)
+    (h : checkElabRefine file deps name k check = true) : OfElabRefine file deps name k P := by
+  unfold checkElabRefine at h
+  split at h
+  · next r hr => exact ⟨r, hr, hs _ _ _ h⟩
+  · cases h
+
+/-- The kernel's refinement verdict. -/
+theorem elabRefinesK {file : File} {deps : List (String × File)} {name : String} {k fuel : Nat}
+    (h : checkElabRefine file deps name k (verifyRefineK · · · fuel) = true) :
+    ElabRefines file deps name k :=
+  checkElabRefine_sound (fun _ _ _ => verifyRefineK_sound) h
+
+/-- The compiler's refinement verdict. -/
+theorem elabRefinesN {file : File} {deps : List (String × File)} {name : String} {k : Nat}
+    (h : checkElabRefine file deps name k verifyRefineN = true) : ElabRefines file deps name k :=
+  checkElabRefine_sound (fun _ _ _ => verifyRefineN_sound) h
 
 /-- The kernel's safety verdict. -/
 theorem elabSafeK {file : File} {name : String} {fuel : Nat}

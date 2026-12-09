@@ -1,6 +1,8 @@
 import Pipeline.Search
 import Pipeline.Surface.Decode
 import Pipeline.Surface.Diff
+import Pipeline.Surface.RefineDiff
+import Pipeline.RefineVerify
 
 /-!
 # What the `pipeline` executable prints
@@ -15,13 +17,30 @@ open Lean (Json toJson)
 
 def readFile (text : String) : Except String File := do decodeFile (← Json.parse text)
 
-/-- One line per model of a file: whether `elabModel` accepts it, and what it ignored. -/
-def censusLines (spec : String) (file : File) : List Json :=
+/-- One line per model of a file: whether `elab` accepts it, with the files it uses in `deps`,
+and what it ignored. -/
+def censusLines (spec : String) (file : File) (deps : List (String × File)) : List Json :=
   (modelNames file).map fun m =>
-    match elabFull file m with
+    match elabFull file m defaultFuel deps with
     | .ok r => Json.mkObj [("spec", spec), ("model", m), ("ok", true), ("ignored", toJson r.ignored),
         ("stabs", toJson (r.stabs.map (·.1)))]
     | .error e => Json.mkObj [("spec", spec), ("model", m), ("ok", false), ("error", e)]
+
+/-- Refinement `k` of a model, checked: what `pipeline refine` prints, and whether it passed. -/
+def refineLine (file : File) (deps : List (String × File)) (model : String) (k : Nat) :
+    String × Bool :=
+  match elabRefine file deps model k with
+  | .error e => (s!"rejected: {e}", false)
+  | .ok r =>
+    let (states, closed) := match Pipeline.search r.model with
+      | .ok S => (s!"{S.length} states", S.all fun s => Pipeline.subB
+          (Pipeline.succs r.model.next s) (r.model.fairness.map fun (a : Pipeline.Fair) => Pipeline.succs a.act s) s)
+      | .error e => (e, true)
+    let ok := Pipeline.verifyRefineN r.model r.spec r.map
+    (s!"{if ok then "refines" else "not shown"}: {states}, fairness {r.model.fairness.length} " ++
+      s!"(model) {r.spec.fairness.length} (spec)" ++
+      (if closed then "" else "; a fairness action is enabled where no step of next is a step of it"),
+     ok)
 
 def Tally.report (t : Tally) : Json :=
   Json.mkObj [("states", t.states), ("sampled", t.sampled), ("truncated", t.truncated),

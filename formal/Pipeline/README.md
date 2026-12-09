@@ -25,6 +25,9 @@ decoder, and `elabModel` as the definition of the file's meaning. A declared sym
   P Q` hold for any trees and any rank. `verifyStabK`/`verifyStabN` and `verifyLeadsK`/`verifyLeadsN`
   compute the trees and the rank in the term. Sound only: completeness is not proved, so a
   rejection means nothing.
+- `Fair.lean`, `Closure.lean`, `Refine.lean`, `Scc.lean`, `RefineVerify.lean`: refinement under
+  per-action weak and strong fairness, and machine closure of the model's fairness, each proved
+  once. See "Refinement under fairness" below.
 - `Search.lean`: untrusted search, used by `verifyN` and `scripts/counts.lean`.
 - `Tree.lean`: the state tree and breadth-first search, generic in the element type and its order;
   used at `Val` (`verifyK`) and at `SpockIR.Val` (`verifyIR`).
@@ -102,6 +105,89 @@ Not implemented: violations found on representatives (a trace un-renamed by the 
 the exact orbit count as a theorem; a Typed TLA route without the IR (`verifySym`); `choose` over
 a domain of permuted atoms (refused by `evalS` unless its witness is unique).
 
+## Refinement under fairness (`Fair.lean`, `Closure.lean`, `Refine.lean`, `Scc.lean`, `RefineVerify.lean`)
+
+Implemented (plan M6a). A `Model` carries `fairness : List Fair`, each `Fair` an action and
+whether it is strong. `M.FairBehavior σ` is `Init`, `□[Next]` and `WF` or `SF` of each. The
+verdict is
+
+    def Refines (M A : Model) (f : Expr) : Prop :=
+      ∀ σ, M.FairBehavior σ →
+        ∃ τ, (∀ k, eval (Model.env (σ k)) f = .ok (τ k)) ∧ A.FairBehavior τ
+
+so `τ` is `σ` under the mapping, steps may map to stutters, and `A`'s fairness is part of the
+conclusion. A passing check proves more, so that `Refines` is not vacuous:
+
+    def MachineClosed (M : Model) : Prop :=
+      ∀ σ0, M.Init (σ0 0) → NextOrStutter M.Next σ0 → ∀ n,
+        ∃ σ, (∀ k, k ≤ n → σ k = σ0 k) ∧ M.FairBehavior σ
+
+    def ClosedRefines (M A : Model) (f : Expr) : Prop :=
+      Safe M ∧ MachineClosed M ∧ Refines M A f
+
+`checkRefine_sound : checkRefine M A f t h = true → ClosedRefines M A f` for any tree `t` and
+any hints `h`; `verifyRefineK_sound` and `verifyRefineN_sound` are the same with the search
+and the hints computed in the term, for `decide +kernel` and `native_decide`. There is no
+certificate. `ClosedRefines.nonvacuous` gives a fair behaviour of `M` and its image, a fair
+behaviour of `A`; `fairBehavior_through` puts every reachable state on a fair behaviour.
+
+| File | Content |
+|---|---|
+| `Fair.lean` | `FairOn`, `ExitRep`, `fair_exit`: a fair behaviour cannot stay in a region. The one liveness argument, over a representation relation as `rep_sound` is |
+| `Closure.lean` | `SubAction`, `fair_from`, `fair_extends`: machine closure from the sub-action condition, for any state space |
+| `Refine.lean` | `Refines`, `MachineClosed`, `ClosedRefines`, `refines_rep` (safety half by simulation, one `ExitRep` per fairness condition of `A`), `checkRefine`, `checkRefine_sound`, `phantomB_sound` |
+| `Scc.lean` | untrusted: Tarjan's components and the ranks, structural so that the kernel runs them |
+| `RefineVerify.lean` | `verifyRefineK`, `verifyRefineN` and their soundness |
+
+**Safety half.** The mapping evaluates at every state of the tree, initial states map to
+initial states of `A`, and every step maps to a step of `A` or to a stutter.
+
+**Liveness half, and the strong-fairness criterion.** `A`'s condition `b` fails on the image
+only if the behaviour, from some point on, stays in a region (`b` enabled at the image, for
+weak `b`; anywhere, for strong `b`), takes no step whose image is a step of `b`, and (strong
+`b`) visits states whose image enables `b` infinitely often. `fair_exit` excludes that from a
+rank per state, a non-empty list of naturals. A prefix of a rank is a class; the last position
+of the prefix, modulo the number of `M`'s conditions plus one, tags the class `dead` or with one
+of `M`'s conditions. `checkRefine` checks at each state of the region and each of its steps
+inside the region:
+
+- no position of the rank rises below an equal prefix;
+- a step of the action a class is tagged with leaves that class;
+- the whole rank is tagged `dead` and the state is not one that must recur, or it is tagged
+  with a condition enabled at the state;
+- every proper prefix is tagged with a *strong* condition that is not enabled at the state.
+
+A class tagged with a weak condition enables it throughout and never takes it, which `WF`
+forbids. A class tagged with a strong condition never takes it, so `SF` forces it to be
+disabled from some point on, which is the sub-class one position deeper. This is Streett
+emptiness (components, then components again without the states that enable an untaken strong
+action), flattened so that it is checked state by state. A rank alone, with every condition
+treated as weak, is unsound for `SF`: `flip_refines` (`WF(toggle)`, `SF(fire)`) needs the nesting, and
+the same model with `WF(fire)` is rejected (`Proofs/Refine.lean`).
+
+**Machine closure.** `checkRefine` checks the sub-action condition at every state of the tree
+(`subB`): each fairness action of `M` that is enabled there has a state-changing step among
+the successors by `next`. It holds when every fairness action is a sub-action of `next`.
+`fair_from` proves the rule once, for weak and strong conditions and any state space, finite
+or not, by a scheduler: the conditions wait in a queue, the first enabled one steps and moves
+to the back, and otherwise the behaviour stutters. An enabled condition that does not step
+moves forward, so one enabled infinitely often steps infinitely often. `fair_extends` appends
+that behaviour to any finite prefix. `formal/Cert` has the rule for certificate graphs
+(`LGraph.machineClosed_of_subaction`, `certify_of_subParts`); it is restated here because the
+two developments define fairness separately (`LeslieSim.fairness`, `TypedTLA.WeakFair`).
+
+The condition is sufficient, not necessary. `ci/vacuous/phantom.spock`: `stuck` declares
+fairness of an action that is no step of its `next`; it has no fair behaviour
+(`phantomStuck_vacuous`, by `phantomB_sound`), refines everything (`refines_of_no_fairBehavior`)
+and is rejected (`phantomStuck_rejected`). `avoids` is machine closed without the condition; the
+certificates' exact test (`LGraph.mcB`) passes it, and `checkRefine` does not.
+
+Sound only. A rejection proves nothing; the negative theorems state `verifyRefine… = false`
+together with what does hold (for example the safety half).
+
+Not implemented: refinement through the IR (`verifyIR`'s route) and on orbit representatives;
+completeness; an exact machine-closure test.
+
 ## Verdicts about `.spock` files (`Surface/`)
 
 Implemented (plan M5). `tools/spock/ast_dump.rs` writes the syntax tree `spock_syntax::parse`
@@ -114,11 +200,13 @@ the kernel (or the compiler) computes the model.
 |---|---|
 | `Ast.lean` | `spock_syntax::ast`, constructor for constructor, without spans |
 | `Decode.lean` | `decodeFile : Json → Except String File` |
-| `Elab.lean` | `elabModel`, `elabFull` (the model, its `eventually(always(p))` properties, and the settings it ignored), `elabPred` |
-| `Verify.lean` | `OfElab`, `ElabSafe`, `ElabStab`; `checkElab_sound`, `elabSafeK`, `elabSafeN`, `elabUnsafeK`, `elabStabN` |
-| `Gen/*.lean` | the trees of `token_ring.spock`, `paxos.spock` and `lost_update.spock` as Lean terms, written by `pipeline lean`; CI fails if they are not what the exporter gives |
+| `Elab.lean` | `elabModel`, `elabFull` (the model, its `eventually(always(p))` properties, and the settings it ignored), `elabPred`, `elabRefine` |
+| `SeqLayout.lean` | the layout of a sequence and its operations |
+| `Verify.lean` | `OfElab`, `ElabSafe`, `ElabStab`, `OfElabRefine`, `ElabRefines`; `checkElab_sound`, `elabSafeK`, `elabSafeN`, `elabUnsafeK`, `elabStabN`, `elabRefinesK`, `elabRefinesN` |
+| `Gen/*.lean` | the trees of `token_ring.spock`, `paxos.spock`, `lost_update.spock` and the 37 other files of the refinement theorems as Lean terms, written by `pipeline lean`; CI fails if they are not what the exporter gives |
 | `Diff.lean` | the pointwise diff of `elabModel` against spock's IR |
-| `Cli.lean`, `Main.lean` | the `pipeline` executable: `census`, `diff`, `count`, `lean` |
+| `RefineDiff.lean` | the same for `elabRefine`: mapping, abstract model and both sides' fairness |
+| `Cli.lean`, `Main.lean` | the `pipeline` executable: `census`, `diff`, `count`, `lean`, `refine`, `refdiff` |
 
 spock has no resolved or typed tree: `spock_types` goes from the parser's tree to `spock_ir`
 in one pass. So `ast_dump` exports the parser's tree and `elabModel` resolves names and infers
@@ -132,12 +220,52 @@ atoms are `atomLit` by index; calls are inlined, a parameter `p` of `f` bound as
 constants are inlined; the ranges in the state's declared type become the first invariant;
 `let x = one_of(maps(D, R))` is one `oneOf` per element of the closed set `D`; `len` of a set
 or map over an enumerable type is a sum of membership tests; `min` and `max` are `choose`.
-It rejects, with a message, everything else: sequences, set comprehensions with several
-binders, `subsets`, `match` in an action, patterns in binders and `let`, recursion, closures,
-bit vectors, names of another file, and the settings `constraints`, `step_properties`,
-`terminal`, `inductive`, `hidden`, `log` and effect handlers. It accepts and ignores
-`refines`, `symmetry`, `expect`, and `properties` and `fairness` other than
-`eventually(always(p))` under `weakly_fair(next)`: `Elabd.ignored` lists them.
+Names of files the file `use`s resolve in the trees passed as `deps` (types `m::T`, their
+constructors, functions and constants); `match` in an action, or-patterns and binders over a
+variant's constructors are elaborated. `fairness` becomes `Model.fairness`: `weakly_fair` and
+`strongly_fair` of an action, a closure, or `all x: D { .. }` (one condition per element).
+
+Added for the refinements of `ci/certs.txt` (each is a trusted clause, tested by the diff):
+
+- **Sequences.** Typed TLA has sequence values but no expression for a sequence of one
+  element, so no non-empty sequence can be written in it. A `Seq<T>` of `n` elements is
+  therefore the pair of `n` and the map from `0, .., n - 1` to the elements
+  (`SeqLayout.lean`): literals, `push`, `head`, `tail`, `len`, `is_empty`, `elements`, `slice`,
+  `++`, indexing, and comprehensions over ranges, types and sequence literals. Each errs where
+  spock's does. Typed TLA's own `seqEmpty`, `head`, `tail`, `seqAppend`, `seqLen` and `seqIdx`
+  are not used.
+- **Recursive functions** are unrolled `recDepth` (64) times from an expression that errs: a
+  verdict about the model excludes a deeper call. Each unrolling's body is elaborated once
+  and shared, so two recursive calls in a body do not double the work. A recursive action is
+  rejected.
+- **Patterns** in `require let` (the step is disabled where the pattern does not match), in
+  `let`, and in binders; constructor, tuple and literal patterns nest.
+- **Comprehensions with several binders** and `flatten` of sets over a type that cannot be
+  enumerated: the outer binders range over a type whose values are written out, and the
+  result is a union. Binders over `Set<T>` for `T` of at most 8 values range over the subsets,
+  written out. `<=` on sets is inclusion. `sum` over a closed set is written out.
+- **A used file's struct**: its fields, and its functions without arguments that return
+  `Bool` or `Int`, elaborated with the types and constants the `use` gives that file.
+- **Effects**: `type Net = Bag;` binds the interface `Net` to the struct `Bag`; a `let` whose
+  value is a call of an action is that action's steps, each going on with the rest of the
+  block.
+- The ranges inside a variant or a sequence in the state's type are part of the declared-types
+  invariant.
+
+It rejects, with a message, everything else: `subsets`, bit vectors, `random`, a binder over a
+set of values that are not scalars, and the settings `constraints`, `step_properties`,
+`terminal`, `inductive`, `hidden` and `log`. `elabModel` accepts and ignores `refines`,
+`symmetry`, `expect`, and `properties` other than `eventually(always(p))` under
+`weakly_fair(next)`: `Elabd.ignored` lists them.
+
+**Refinement.** `elabRefine file deps name k` elaborates the model, the `k`-th entry of its
+`refines` (its mapping `f`, and the abstract state's model with the `given` constants), and
+returns `{model, spec, map}`. `ElabRefines file deps name k := ∃ r, elabRefine … = .ok r ∧
+ClosedRefines r.model r.spec r.map`, the trees of the file and of every file it uses in the
+statement. `pipeline refdiff` tests `elabRefine` against the IR's refinement entry: the
+mapping's value, the abstract initial states, the abstract successors of each image, and the
+successors by each fairness action of both sides, at every reachable state (at most
+`--max-states`).
 
 **The diff.** `elabModel` is a definition and is tested, not proved. `pipeline diff` runs the
 IR that spock's own front end lowers the same file to (`tools/spock/ir_dump.rs`) with the
@@ -151,29 +279,40 @@ model the initial states, the assumptions, the invariants' names and the deadloc
 
 Measured on the in-tree `spock/` (150 files, 255 models):
 
-- Census: `elabModel` accepts 43 models (24 with nothing ignored), in 33 files. Most frequent
-  first rejections: `step_properties` 32, `constraints` 30, a sequence 20, a call of a builtin
-  or of another file 19, `match` in an action 16, `terminal` 15, a type of another file, `Nat`
-  or a bit vector 13, a set comprehension with several binders 12.
-- Diff: 43 of 43 accepted models agree (5,783 reachable states at most 300 a model, 8,600
-  sampled states, 48,007 comparisons, none inconclusive; 70 s, of which 60 s is the reference
-  evaluator sorting token ring's 46,656 initial states).
-- Mutants: 119 one-token mutants of the functions and actions of the three specs. spock
-  rejects 17. Of the other 102 the diff kills 96, 71 of which leave the state and transition
-  counts unchanged. The 6 survivors are listed in `ci/elab_mutants_expected.txt`: 5 change an
-  assumption without changing its value for the model's constants, 1 changes the refinement
-  mapping, which `elabModel` ignores. 106 s.
+- Census: `elabModel` accepts 122 models (50 with nothing ignored), in 78 files (43, 24 and 33
+  before M6a). Each file is elaborated with the trees of the files it uses. Most frequent
+  first rejections: `step_properties` 32, `constraints` 30, `terminal` 15, a binder over a
+  type or value that is not a set of scalars 14, `subsets` 11, no `init` 7, a call of another
+  file's function or a builtin 7, `random` 5.
+- Diff: 122 of 122 accepted models agree (20,366 reachable states at most 300 a model, 24,400
+  sampled states, 178,034 comparisons, none inconclusive; 57 s). With the 7 models of
+  `ci/fair` and `ci/vacuous`, 129 of 129.
+- Refinement (`ci/elabdiff.py refines`, `ci/refines_expected.txt`): `elabRefine` accepts and
+  `pipeline refine` proves every line of `ci/certs.txt` (19 corpus models, 23 entries, and
+  `gate` `fair`) and all 4 of `ci/certs_sym.txt`. The 29 agree with the IR's refinement entry
+  at every compared state (39,479 comparisons, none inconclusive; 53 s). The two refused
+  `gate` models and the two `phantom` models that fail the sub-action condition print what
+  the file expects.
+- Mutants: 216 one-token mutants of the functions and actions of six specs (`token_ring`,
+  `paxos`, `lost_update`, and `write_through_cache`, `scheduling_allocator`, `increment_seq`
+  for sequences). spock rejects 30. Of the other 186 the diff kills 174, 104 of which leave
+  the state and transition counts unchanged. The 12 survivors are listed in
+  `ci/elab_mutants_expected.txt`: 5 change an assumption without changing its value for the
+  model's constants, 3 are equivalent, 3 change a temporal property and 1 the refinement
+  mapping, which `elabModel` ignores. Of the sequence specs' mutants (75 valid) 4 survive,
+  all among those. 250 s.
 - Seeded bugs in `elabModel` (run by hand, not in CI): exclusive ranges taken as inclusive,
   `>` as `>=`, a struct update reading the wrong field, `Some` built as `None` are each
   reported; "a match takes its last matching arm" is not, since no match in the three specs
-  has overlapping arms.
+  has overlapping arms. Not repeated for the sequence clauses.
 - `elabModel`'s state and transition counts equal `spock check`'s: token ring `six`
   46,656 / 248,832; Paxos 25 / 82, 3,921 / 23,467 and 185,369 / 1,350,916.
 
 Not implemented: the diff against the engine itself (it goes through `SpockIR.Ctx`, which
 `ci/walkdiff.py` compares with the engine at the pinned `SPOCK_REV`, while this diff uses the
 in-tree `spock/`, whose syntax tree is newer); verdicts through the IR (`verifyIR`) or under
-symmetry for elaborated models; refinement; a type check in `elabModel`.
+symmetry for elaborated models; a type check in `elabModel`; refinement on orbit
+representatives.
 
 ## Theorems
 
@@ -199,6 +338,15 @@ symmetry for elaborated models; refinement; a type check in `elabModel`.
 | `paxosThreeSym` (`three_acceptors` with `symmetry = [Acceptor, Value]`) | on representatives, 12 renamings | 443 of 3,921 | `native_decide` | 3.6 s; 10 s for `Proofs/SymNative` |
 | `paxosLopsided_rejected` (quorums `{a1,a2}`, `{a1,a3}`) | a constant the group moves | | `native_decide` | |
 | `paxosThreeBallotsSym` (`Proofs/Big`, not in default build) | on representatives, 12 renamings | 17,153 of 185,369 | `native_decide` | 2m40s, and as long again for the count |
+| `flip_refines`, `flip_refines_strong` : `Safe M ∧ Refines M A f`; 4 negative examples (`fire` weakly fair, `toggle`'s fairness dropped, wrong mapping, and the safety half of the first passing) | a 4-state model that needs `SF`, against `WF(finish)` and `SF(finish)` | 4 | kernel | 3 s for `Proofs/Refine` |
+| `ElabRefine.incrementLockedAbstract`, `ElabRefine.incrementLockedRacy`, `ElabRefine.petersonLock`, `ElabRefine.paxosOneAcceptorVoting` : `ElabRefines file deps model k`; 3 negative examples (mappings exchanged, spec with `WF(next)`, undeclared entry) | `increment_locked.spock` `two_threads` (both entries), `peterson.spock` `two_procs`, `paxos.spock` `one_acceptor` | 9, 9, 42, 25 | kernel | 42 s for `Proofs/ElabRefine` |
+| `ElabRefine.incrementSeqAbstract`, `ElabRefine.incrementSeqRacy`, `ElabRefine.lockHsLock`, `ElabRefine.lockHsPeterson`, `ElabRefine.effectsTokenRingLive` (`WF` to `WF`), `ElabRefine.gateFair` (weak and strong on both sides) | `increment_seq.spock` `seq_threads` (both entries), `lock_hs.spock` `two_procs` (both), `examples/effects/token_ring.spock` `live`, `ci/fair/gate.spock` `fair` | 9, 9, 28, 28, 6, 12 | kernel | |
+| `ElabRefine.phantomToggles`; `ElabRefine.phantomStuck_vacuous` (`Refines` holds: no fair behaviour), `ElabRefine.phantomStuck_rejected`; `gate` `starved` and `held`, `phantom` `avoids` not shown | `ci/vacuous/phantom.spock`, `ci/fair/gate.spock` | 2, 1, 12, 12, 2 | kernel | |
+| `ElabRefine.ewd840Sync` (`WF` to `WF`), `ElabRefine.pcrProductStages` (4 `WF` to 4 `WF`), `ElabRefine.pcrStagesClean` | `ewd840.spock` `ring_of_3`, `pcr_product.spock` `five`, `pcr_stages.spock` `five` | 302, 305, 83 | `native_decide` | 43 s for `Proofs/ElabRefineNative` |
+| `ElabRefine.writeThroughCacheInternal`, `ElabRefine.writeThroughCacheLive` and `ElabRefine.writeThroughCacheLiveEach` (3 `WF` and 2 `SF` of the model; the corpus' strong-fairness refinement), `ElabRefine.schedulingAllocatorSimple`, `ElabRefine.allocatorImplementationScheduling` (43 conditions), `ElabRefine.tlcmcReachability`, `ElabRefine.voteProofConsensus`, `ElabRefine.parReachReachable` | `write_through_cache.spock` `two_procs` and `live` (both entries), `scheduling_allocator.spock` `refinement`, `allocator_implementation.spock` `three_clients`, `tlcmc.spock` `graph_7`, `vote_proof.spock` `three_acceptors`, `par_reach.spock` `mc` | 5,196 (three times), 1,690, 17,701, 2,590, 6,962, 393 | `native_decide` | |
+| `ElabRefine.paxosThreeAcceptorsVoting`, `ElabRefine.votingThreeBallotsConsensus`, `ElabRefine.voucherIssueLifeCycle`, `ElabRefine.barriersSixBarrier` | `paxos.spock` `three_acceptors`, `voting.spock` `three_ballots`, `voucher_transaction.spock` `issue`, `barriers.spock` `six` | 3,921, 6,752, 4,199, 29,279 | `native_decide` | |
+| `ElabRefine.votingThreeAcceptorsConsensus`, `ElabRefine.germanControlCmp`, `ElabRefine.germanDataControl` (`ci/certs_sym.txt`, without reduction) | `voting.spock` `three_acceptors`, `german_control.spock` and `german_data.spock` `two_nodes` | 599, 1,461, 3,390 | `native_decide` | |
+| `ElabRefine.ewd840Unfair_rejected` (with `ewd840Unfair_safe`), `ElabRefine.pcrProductDropped_rejected`, `ElabRefine.pcrProductStrong`, `ElabRefine.paxosIdentity_rejected`, `ElabRefine.paxosSpecStronger_rejected`, `ElabRefine.writeThroughCacheWeak_rejected` (its two `SF` weakened), `ElabRefine.writeThroughCacheDropped_rejected`, `ElabRefine.ewd840Phantom_rejected` (a fairness action outside `next`) | negative tests: fairness dropped or weakened, wrong mapping, a spec liveness the model violates, a model that is not machine closed by the sub-action rule | | `native_decide` | |
 
 `spock check` reports 443 distinct states and 2,682 generated for `three_acceptors` with
 `symmetry = [Acceptor, Value]` added to the model, and 17,153 distinct for `three_ballots`;
@@ -219,7 +367,7 @@ but its `◇□unique_token` is rejected; `◇□(c[0] = 0)` and `unique_token ~
 
 `lake env lean --run scripts/counts.lean` checks that the hand translations and the elaborated
 models produce `spock check`'s distinct and generated counts, without symmetry and on representatives. Matching counts are weak evidence:
-they missed 9 of 13 invariant mutants of the hand translations, and miss 71 of the 96 source
+they missed 9 of 13 invariant mutants of the hand translations, and miss 104 of the 174 source
 mutants the diff kills.
 
 Plan: `docs/F0018-verified-pipeline-plan.md`.

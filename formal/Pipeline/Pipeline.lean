@@ -10,6 +10,11 @@ import Pipeline.LostUpdate
 import Pipeline.Verify
 import Pipeline.Live
 import Pipeline.Replay
+import Pipeline.Fair
+import Pipeline.Refine
+import Pipeline.Scc
+import Pipeline.RefineVerify
+import Pipeline.Proofs.Refine
 import Pipeline.IR.Check
 import Pipeline.Surface.Verify
 import Pipeline.Surface.Cli
@@ -18,3 +23,5 @@ import Pipeline.IR.CheckSym
 import Pipeline.Proofs
 import Pipeline.Proofs.Sym
 import Pipeline.Proofs.SymNative
+import Pipeline.Proofs.ElabRefine
+import Pipeline.Proofs.ElabRefineNative
