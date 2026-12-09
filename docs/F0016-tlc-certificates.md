@@ -187,9 +187,16 @@ observation type smaller than the abstract state. `World.exact` gives the TLC in
 completeness corollary `TlcCert.live_iff` (`LiveOracle.live_iff`): on a certificate whose
 safety part passes and whose nodes are reachable, a ranking for an instance exists exactly
 when every lifted fair concrete behavior has that instance's progress property, as the
-certificate's `q` and flags define it. This is a per-instance statement about the ranking
-rule, given `F`; it is not yet the theorem "the World refines ⇒ some certificate passes"
-(`certify_complete`, see Not yet), and `emit.py`, which finds the ranking, is unverified.
+certificate's `q` and flags define it. That is per instance and given `F`. The World-level
+statement is `TlcCert.certify_iff_refines` (`Cert/ExplicitComplete.lean`): some certificate
+passes `certify` exactly when `World.Refines` holds: every initial node maps to an abstract
+initial node, every step from a reachable node maps to an abstract step or a stutter, there is
+an initial node, and on every concrete behavior (`Init ∧ □[Next]`) on which each helper is fair
+as declared, the image behavior satisfies each spec instance's WF (SF where strong).
+`certify_complete` builds the canonical certificate (`emit.py`'s shape, `q` = enabledness at
+the image, levels by `LiveOracle.live_complete`, noncomputably); no well-formedness of the dump
+is assumed. `emit.py`, which computes a ranking in practice, stays unverified: when it refuses
+a refinement that holds, that is a bug in `emit.py`, never a limit of the rule.
 
 ## Spock/TLC differential
 
@@ -238,9 +245,12 @@ TLC computes everything from the TLA+ source. On the Spock side Spock's engine s
 states, and the Lean IR evaluator recomputes the steps, images, fairness labels and abstract
 graph from the hand port; `spockworld` refuses unless the steps it computes are exactly the
 certificate's edges, every initial state is a certificate node, and no evaluator call failed
-(`World.total`). It does not show that the ports are faithful beyond these models and
-constants, nor does it check Spock's own ranking (`cert.rs`) against TLC's World: the
-certificate checked there is `emit.py`'s.
+(`World.total`). Spock's own ranking is checked too: `differential.py --bijection` writes the
+isomorphism, `tlc/transport.py` replaces `q` and `levels` of `emit.py`'s certificate on TLC's
+World with Spock's (`cert.rs`) carried through it, and `tlccert` passes all seven; on the
+cache and the allocator Spock's levels differ from `emit.py`'s at 3,813 and 4,622 nodes. The
+same ranking with every rank set to 0 fails. It does not show that the ports are faithful
+beyond these models and constants.
 
 ## Results
 
@@ -279,20 +289,23 @@ the loader and the check's bookkeeping: the review found that 84 of 525 single-p
 helper and `q` mutants still pass, as valid certificates should. The world and TLA+-level
 negatives are the stronger evidence.
 - TLA+-level mutants (`tlc/tla_mutants.py`, its own CI step): the pipeline's verdict equals
-  TLC's on every valid mutant of the specs themselves, 51 of 51 (CI run 48175130010 at 8da4a2f): 18 where TLC's check holds
-  (each certified, `tlccert` passes) and 33 where it is violated (each refused, and the
+  TLC's on every valid mutant of the specs themselves, 71 of 71: 38 where TLC's check holds
+  (each certified, `tlccert` passes; 21 of them with spec fairness instances and a ranking)
+  and 33 where it is violated (each refused, and the
   forced certificate fails). Code mutants flip one operator in the implementation module of
   seven examples (`=`/`#`, `\in`/`\notin`, `<`/`<=`, `>`/`>=`, `TRUE`/`FALSE`, `\cup`/`\cap`,
   each both ways; up to seven sites per module, sampled with a fixed seed; mutants that only
-  unbound a variable are not generated). Fairness mutants drop each concrete condition of
-  EWD840, the allocator and the live cache, and weaken the cache's strong one; all eight are
-  violated and refused. TLC rejects 4 further mutants with evaluation errors ("Attempted to
-  ..."); only those are skipped. Any other dump failure, a timeout, or fewer than 45 valid
+  unbound a variable are not generated). Fairness and constant mutants (28) on EWD840, the
+  allocator and the live cache: each concrete condition dropped, and weakened (SF to WF) or
+  strengthened (WF to SF); each abstract condition dropped, and weakened or strengthened;
+  two sets of constants each (N = 2, 4; Resources = {r1}, {r1, r2, r3}; Val = {v1}, QLen = 2,
+  up to 31,052 states). The 8 that drop or weaken a needed concrete condition are violated
+  and refused; the other 20 hold and are certified, 18 with spec instances (abstract SF
+  strengthening holds on all three: their image behaviors are strongly fair already). TLC rejects 4 further mutants with evaluation errors ("Attempted to
+  ..."); only those are skipped. Any other dump failure, a timeout, or fewer than 65 valid
   mutants fails the step, so a broken setup cannot pass vacuously. A mutant that disables a
   fairness instance everywhere may label fewer instances than declared: the condition is then
-  vacuous. Weakness: the "holds" side is mostly safety-only; few holds mutants carry
-  non-trivial fairness (the review counted one), and none mutate the abstract spec or the
-  mapping.
+  vacuous. No mutant changes the refinement mapping.
 - Barriers' concrete state count (29,279) equals its Spock port's in F0014's corpus. The live
   cache's 5,196 matches the state count F0014 rev 2.6 quoted for a 21 MB certificate, which
   it did not attribute to a model; unverified.
@@ -315,12 +328,6 @@ negatives are the stronger evidence.
 - `tlc/mutants.py` repeats the certificate-level mutants of `ci/cert_mutants.py`; once PR 1
   lands both should import one module. PR 1's head now has format v3 (states only, `rep`,
   `seg`, `wit` derived); `tlccert` reads v2.
-- `certify_complete`: a World that refines has a certificate that `certify` passes (with
-  `q = enB`), stated for the World rather than per instance and given `F`.
-- Liveness-preserving TLA+ mutants on the fair examples (guards strengthened, abstract WF to
-  SF, constants varied), so the "holds" side exercises rankings.
-- Spock's own ranking transported through the differential's bijection and checked by
-  `tlccert` on TLC's World.
 - A checked counterexample for a failing liveness refinement (TLC's fair lasso replayed
   against the World), and a mechanical check of the labels against `ENABLED <<A>>_vars`
   (the review did it by hand: 0 mismatches over the six fair wrappers).

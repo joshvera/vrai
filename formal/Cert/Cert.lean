@@ -24,6 +24,7 @@ import Cert.Backward
 import Cert.Complete
 import Cert.Explicit
 import Cert.ExplicitExamples
+import Cert.ExplicitComplete
 import Cert.Bin
 import Cert.ChunkLocal
 import Cert.Sym
@@ -114,6 +115,10 @@ ClosureTest, Closure). -/
 #print axioms TlcCert.mcB_of_check
 #print axioms TlcCert.certify_iff
 #print axioms TlcCert.World.H_next
+#print axioms TlcCert.certify_complete
+#print axioms TlcCert.refines_of_certify
+#print axioms TlcCert.certify_iff_refines
+#print axioms TlcCert.fairness_of_stutterExpands
 #print axioms TlcCert.ExplicitExamples.toggle_nonvacuous
 #print axioms TlcCert.ExplicitExamples.noInit_check
 #print axioms TlcCert.ExplicitExamples.noInit_vacuous
