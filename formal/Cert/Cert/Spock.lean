@@ -454,7 +454,7 @@ theorem certify_reachable_iff (w : World) (F : File) (hc : w.oracle.check (F.lce
         (fun n => ∃ k, k < w.initsL.length ∧ n = (F.lcert w).ini k) n :=
   LiveOracle.reachable_iff (LiveOracle.safeOK_of_check _ _ hc)
 
-/-- **What `spockcert`'s "the reachability test did not reach every node" means.** The
+/-- **What `spockcert`'s "some certificate node is not reachable" means.** The
     `LiveOracle` check passes and the reachability test fails: then some certificate node is
     not reachable from the certificate's initial nodes. -/
 theorem certify_unreachable_node (w : World) (F : File)
@@ -466,12 +466,13 @@ theorem certify_unreachable_node (w : World) (F : File)
       Classical.byContradiction fun hn' => h ⟨n, hn, hn'⟩] at hr
     cases hr
 
-/-- **`spockcert`'s "not machine closed" is exact.** On a certificate whose `LiveOracle`
-    check passes and whose nodes are all reachable from its initial nodes, the verdict's
-    condition (the reachability test passes and the machine-closure test fails) holds iff
-    some finite run of the model has no extension in which each of the model's fairness
-    conditions holds. `certify_not_closed` is the forward direction; the converse needs the
-    reachability test to be complete (`LGraph.reachB_complete`). -/
+/-- **`spockcert`'s "not machine closed", as an equivalence: a corollary.** This is
+    `LiveOracle.not_closed_iff` on the model's oracle, which is `fair_extension_iff` negated:
+    under `hreach` (every certificate node is reachable from the initial nodes) the
+    reachability test passes (`certify_reachable_iff`) and what is left is the
+    machine-closure test. `certify_not_closed` is the forward direction without `hreach`;
+    when the reachability test fails, `certify_unreachable_node` says what that means, and
+    the CLI reports it. -/
 theorem certify_not_closed_iff (w : World) (F : File) (hc : w.oracle.check (F.lcert w) = true)
     (hreach : ∀ n, n < (F.lcert w).size → (w.oracle.fgraph (F.lcert w)).Reach
       (fun n => ∃ k, k < w.initsL.length ∧ n = (F.lcert w).ini k) n) :

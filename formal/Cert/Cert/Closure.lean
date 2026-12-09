@@ -250,11 +250,14 @@ theorem reachable_iff (hs : o.safeOK c = true) : o.reachable c = true ↔ ∀ n,
   ⟨reach_of_reachable, LGraph.reachB_complete (fgraph_closed hs) fun _ _ ⟨k, hk, hn⟩ =>
     List.mem_map.mpr ⟨k, List.mem_range.mpr hk, hn.symm⟩⟩
 
-/-- **The verdict "not machine closed" is exact.** With the safety part of the check and
-    exact tests, on a certificate whose nodes are all reachable from its initial nodes: the
-    reachability test passes and the machine-closure test fails iff some finite run of the
-    concrete spec has no fair extension. The forward direction needs only that the
-    reachability test is sound; the converse needs that it is complete. -/
+/-- **The verdict "not machine closed", as an equivalence: a corollary.** This is
+    `fair_extension_iff`, negated, with `reachable_iff`: under `hreach` (every certificate
+    node is reachable from an initial node) the reachability test passes, so the verdict's
+    condition is "the machine-closure test fails", which `fair_extension_iff` already
+    characterises. It adds no content beyond those two; it is stated so that the verdict's
+    condition, as the CLI computes it, appears in a theorem. Without `hreach` the forward
+    direction still holds (`fair_extension_iff_reachable`), and a failed reachability test
+    means a node is unreachable (`reachable_iff`). -/
 theorem not_closed_iff (hs : o.safeOK c = true) (hx : o.Exact) {ks : List κ}
     (hks : ∀ k, k ∈ ks)
     (hreach : ∀ n, n < c.size →

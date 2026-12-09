@@ -246,8 +246,12 @@ w.nonvacuousAt F 0` (the last is `w.oracle.nonvacuous (F.lcert w) helpers`)
     when the rest of the `LiveOracle` check passes and `mcB` fails, it prints "the model's
     fairness is not machine closed: a finite run of the model has no fair continuation" if
     the reachability test passes, which is then a theorem about the model, and otherwise "a
-    certificate node has no fair continuation; the reachability test did not reach every
-    node from the initial nodes, so the node is not shown to be a state of the model". The
+    certificate node has no fair continuation, and some certificate node is not reachable
+    from the certificate's initial nodes along its edges (certify_unreachable_node): the
+    certificate is not the graph the model reaches, so this is no verdict on the model's
+    fairness". The second message states what `certify_unreachable_node` proves of a failed
+    reachability test. `not_closed_iff` and `certify_not_closed_iff` are corollaries of
+    `fair_extension_iff` and `reachable_iff`, and their docstrings say so. The
     reachability test passes on the certificates of `ci/certs.txt`; the second message is
     printed for none of them.
   - Examples (`Cert/ClosureExamples.lean`, by `decide`; `Cert/Kernel/Phantom.lean`, by
