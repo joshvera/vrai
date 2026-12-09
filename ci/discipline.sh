@@ -29,7 +29,9 @@ import json, sys
 rows = [json.loads(l) for l in open(sys.argv[1])]
 # Pinned scope: every model is inside the calculus (per-key carriers included) and checked.
 OUTSIDE = set()
-EXPECTED_MODELS = 24
+# 30: the six `*_sym` models (symmetry with effects, spock/bench/effects/symmetry/README.md)
+# are the same models with a symmetry, so they are checked as their originals are.
+EXPECTED_MODELS = 30
 # The IR bridge's hypotheses for `next`, within the model's constraints (Discipline.BridgeCorpus).
 # Pinned: a model listed here is known not to pass, and every other model must. Too big: the
 # engine expands more states than the cap, so SafeC is not decided (huang: its state constraint
@@ -43,7 +45,12 @@ BRIDGE_TOO_BIG = {
     "bench_effects_voucher_transaction__cancel.json",
     "bench_effects_voucher_transaction__issue.json",
     "bench_effects_voucher_transaction__redeem.json",
-    "bench_effects_voucher_transaction__transfer.json"}
+    "bench_effects_voucher_transaction__transfer.json",
+    "bench_effects_two_phase__eight_sym.json",
+    "bench_effects_voucher_transaction__cancel_sym.json",
+    "bench_effects_voucher_transaction__issue_sym.json",
+    "bench_effects_voucher_transaction__redeem_sym.json",
+    "bench_effects_voucher_transaction__transfer_sym.json"}
 BRIDGE_FAIL = set()
 
 
