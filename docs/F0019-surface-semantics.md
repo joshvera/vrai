@@ -348,6 +348,15 @@ means neither.
 | TT+ → IR (M3) | proved for Typed TLA's fragment, in progress | same | proved for TT+ expressions, actions, invariants, assumptions, deadlock; tested for the other model entries |
 | verdict (`verify`) | proved, hand-written terms | same | proved for `.spock` models within `verify`'s reach |
 
+Coverage of every model, not only the ones run, would need the lowering itself proved. One open
+option, not a target: ship the proved Lean lowering (`check`, `elab`, M3, compiled) as the
+production front end, keeping the Rust engine, JIT and search. Lowering runs once per model at
+load, so search speed is unaffected by where it runs. The open costs are bundling a compiled Lean
+artifact with spock, and M3's extra guards (`m3:Lower.lean:106-111`) running inside the search.
+D1b records engine time on both IRs beside the counts, which measures the second. Rust search
+performance is a hard requirement (Josh, Dec 9), so `lower.rs` stays the production path unless
+D1b shows no cost.
+
 After phase A, a user may rely on: `lower.rs` agreeing with the documented meaning on safety
 behaviour at the tested states of their model, against an IR mirror tested against the engine.
 After phase B: whole-graph and temporal agreement for any model in scope, and per-model theorems
