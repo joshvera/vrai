@@ -1193,6 +1193,7 @@ name = "spock_ir"
 version = "0.13.0"
 dependencies = [
  "serde",
+ "serde_json",
 ]
 
 [[package]]

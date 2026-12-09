@@ -37,8 +37,11 @@ evaluator). Neither instance exercises a smaller observation type or longer segm
 
 ## What a pass means
 
-`certify w F := w.oracle.check (F.lcert w)` (`Explicit.lean`), where `w` is built from the dump
-alone and `F` is the certificate file.
+`certify w F := w.oracle.check (F.lcert w) && w.oracle.nonvacuous (F.lcert w) (List.finRange _)`
+(`Explicit.lean`), where `w` is built from the dump alone and `F` is the certificate file. The
+second conjunct is the non-vacuity check `SpockCert.certify` runs (`Closure.lean`): the
+concrete graph has an initial node, and its fairness is machine closed on the certificate
+graph.
 
 `certify_sound`: every path of the concrete graph (`Init ∧ □[Next]`, steps being edges,
 self-loops being stutters) in which each concrete fairness instance holds, weakly or strongly
@@ -46,6 +49,24 @@ as declared, maps by the node map, up to stuttering, to a path of the abstract g
 each abstract fairness instance is weakly fair, and strongly fair where declared. It is
 `LiveOracle.refines` applied to the oracle below, and depends on `propext`,
 `Classical.choice` and `Quot.sound` only (printed in CI).
+
+A pass is not vacuous. `certify_fair_extension`: every finite prefix of a path of the concrete
+graph extends to a path in which each concrete fairness instance holds. `certify_nonvacuous`:
+some path satisfies the fairness hypothesis and has the abstract path `certify_sound` promises.
+`certify_closure_iff_reachable` and `certify_not_closed`: on a certificate that passes the
+`LiveOracle` check and the reachability test, the machine-closure test fails exactly when a
+finite path of the concrete graph has no fair extension; the dump's tests are exact
+(`World.exact`), so this has no evaluator hypothesis. Before this check the `LiveOracle` check
+alone passed the empty certificate for a dump with no initial node
+(`ExplicitExamples.noInit_check`), about which `certify_sound` says nothing
+(`noInit_vacuous`); `certify` now rejects every certificate for it (`certify_init`,
+`noInit_never_passes`). The phantom of the Spock instance (a fair action that is enabled and is
+no step of `next`) has no counterpart in a dump: a fairness instance is a set of labelled edges
+of the concrete graph, so its steps are graph steps (`World.H_next`). The nearest dump, a graph
+that never steps with a label no edge carries, has a fair path and no certificate
+(`ExplicitExamples.phantom_never_passes`). Not proved: that the machine-closure conjunct
+never fails on a dump with an initial node (fairness on subactions of `next` is machine
+closed in TLA); if so, only the initial-node conjunct can reject a dump.
 
 There is no `total` side condition: every oracle function is a total table lookup. But
 `decodeWorld` checks no ranges: an out-of-range map entry reads as abstract node 0 and a

@@ -8,3 +8,7 @@ name = "SpockIR"
 [[lean_exe]]
 name = "spockir"
 root = "Main"
+
+[[require]]
+name = "Composed"
+path = "../Composed"

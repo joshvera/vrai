@@ -1550,9 +1550,9 @@ impl<'a> Search<'a, '_> {
         let shared = self.shared;
         let program = shared.program;
         let model = &program.model;
-        if !model.symmetry.is_empty() || model.view.is_some() {
-            return Err("a certificate needs the full graph: the model has a symmetry or a view, \
-                        so the search's graph is a quotient (F0014)"
+        if model.view.is_some() {
+            return Err("a certificate needs the full graph: the model has a view, so the \
+                        search's graph is a quotient (F0014)"
                 .to_owned());
         }
         if !model.constraints.is_empty() || !model.step_constraints.is_empty() {
@@ -1569,8 +1569,11 @@ impl<'a> Search<'a, '_> {
             // SAFETY: every id here came from this set, and the workers wait.
             .map(|id| as_words(&unsafe { shared.seen.state(*id) })[..vars].to_vec())
             .collect();
-        let states: Vec<Value> =
-            ids.iter().map(|id| Value::Struct(program.state, self.values(*id).fields)).collect();
+        // Encoded one at a time: a decoded tree per state would not fit for big states.
+        let mut states = crate::cert::Nodes::new();
+        for id in ids {
+            states.push(&Value::Struct(program.state, self.values(*id).fields));
+        }
         let n = ids.len();
         let succ: Vec<Vec<u32>> = (0..n).map(|s| graph.successors(s as u32).to_vec()).collect();
         let refinement = &model.refinements[plan.refinement];
@@ -1582,6 +1585,10 @@ impl<'a> Search<'a, '_> {
         for (k, f) in plan.helpers.iter().enumerate() {
             helpers.extend(self.instances(f, k, &model.fairness[k].locals, &words, &succ)?);
         }
+        let sym = match &shared.compiled.symmetry {
+            Some(symmetry) => Some(self.quotient(symmetry, &words, initial)?),
+            None => None,
+        };
         crate::cert::build(crate::cert::Raw {
             refinement: plan.refinement,
             states,
@@ -1589,7 +1596,56 @@ impl<'a> Search<'a, '_> {
             succ,
             spec,
             helpers,
+            sym,
         })
+    }
+
+    /// The quotient graph's renamings (F0015 §4): for each node's successor, the node holding
+    /// its orbit and the renaming that maps it there. Each node is the state the search kept
+    /// for its key, after its level settled. The Lean checker unfolds the orbits and checks
+    /// the whole graph, so nothing here is trusted.
+    fn quotient(
+        &mut self,
+        symmetry: &Symmetry,
+        words: &[Vec<Word>],
+        initial: usize,
+    ) -> Result<crate::cert::SymRaw, String> {
+        let mut renamer = Renamer::default();
+        let mut node_of: rustc_hash::FxHashMap<Vec<Word>, u32> = Default::default();
+        for (n, w) in words.iter().enumerate() {
+            node_of.insert(renamer.key(symmetry, &mut self.heap, w).to_vec(), n as u32);
+        }
+        let group = (0..symmetry.len()).map(|k| symmetry.images(k)).collect();
+        let mut init = Vec::new();
+        for n in 0..initial as u32 {
+            for g in 0..=symmetry.len() as u32 {
+                init.push((n, g));
+            }
+        }
+        let mut edges = Vec::with_capacity(words.len());
+        for w in words {
+            let mut out = Vec::new();
+            for (_, _, u) in self.successors(w)? {
+                if u == *w {
+                    continue;
+                }
+                let key = renamer.key(symmetry, &mut self.heap, &u).to_vec();
+                let m = *node_of.get(&key).ok_or("a successor's orbit has no node")?;
+                let target = &words[m as usize];
+                let g = if u == *target {
+                    0
+                } else {
+                    (0..symmetry.len())
+                        .find(|&k| renamer.rename(symmetry, &mut self.heap, k, &u) == *target)
+                        .ok_or("no renaming maps a successor to its orbit's node")?
+                        as u32
+                        + 1
+                };
+                out.push((m, g));
+            }
+            edges.push(out);
+        }
+        Ok(crate::cert::SymRaw { group, init, edges })
     }
 
     /// Each instance of fairness `f` (one per combination of its binders), evaluated on every

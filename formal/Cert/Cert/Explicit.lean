@@ -10,11 +10,17 @@ instance is the set of edges carrying its label, and the mapping is the dumped n
 That the graphs are the TLA+ specs' state graphs, that the labels mark the steps of the
 fairness actions, and that the map is the refinement mapping is what the dumping checker
 says, not what is proved: the dump is trusted, the status the `partial` evaluator has in
-`Spock.lean`. Everything after the dump (segments, `Q` bits, rankings) is checked. Std only,
-Lean 4.36.
+`Spock.lean`. Everything after the dump (segments, `Q` bits, rankings) is checked.
+
+A pass is not vacuous: `certify` also runs the non-vacuity check that `SpockCert.certify`
+runs (`LiveOracle.nonvacuous`, Closure.lean): the concrete graph has an initial node and its
+fairness is machine closed on the certificate graph. So some path of the concrete graph, and
+an extension of every finite path, satisfies the fairness hypothesis of `certify_sound`
+(`certify_fair_extension`, `certify_nonvacuous`). Std only, Lean 4.36.
 -/
 import Cert.NodeCert
 import Cert.LiveComplete
+import Cert.Closure
 
 namespace TlcCert
 
@@ -148,8 +154,24 @@ def File.lcert (w : World) (F : File) : LCert Nat Nat w.I w.K where
   lv := fun i n => ((F.levels.getD i.val #[]).getD n []).map fun (r, h) =>
     (r, h.bind fun h => if hh : h < w.helpers.size then some ⟨h, hh⟩ else none)
 
-/-- The whole check. No totality side condition: every function of the oracle is total. -/
-def certify (w : World) (F : File) : Bool := w.oracle.check (F.lcert w)
+/-- The whole check: the `LiveOracle` check of the certificate, and the non-vacuity check
+    (`LiveOracle.nonvacuous`, Closure.lean): the concrete graph has an initial node and its
+    fairness is machine closed on the certificate graph, so that some path, and an extension
+    of every finite path, satisfies the fairness hypothesis of `certify_sound`
+    (`certify_fair_extension`, `certify_nonvacuous`). No totality side condition: every
+    function of the oracle is total. -/
+def certify (w : World) (F : File) : Bool :=
+  w.oracle.check (F.lcert w) && w.oracle.nonvacuous (F.lcert w) (List.finRange _)
+
+theorem certify_check {w : World} {F : File} (h : certify w F = true) :
+    w.oracle.check (F.lcert w) = true := by
+  simp only [certify, Bool.and_eq_true] at h
+  exact h.1
+
+theorem certify_nonvacuousB {w : World} {F : File} (h : certify w F = true) :
+    w.oracle.nonvacuous (F.lcert w) (List.finRange _) = true := by
+  simp only [certify, Bool.and_eq_true] at h
+  exact h.2
 
 /-- **Soundness of `certify`.** Every path of the concrete graph (`Init ∧ □[Next]`) in which
     each concrete fairness instance holds, weakly or strongly as declared, has a path of the
@@ -161,7 +183,7 @@ theorem certify_sound (w : World) (F : File) (h : certify w F = true)
     ∃ ea, w.abstract.toSpec.safety_stutter ea ∧
       (∃ g, StutterExpands g (fun n => ea n) (fun k => w.f (e k))) ∧
       ∀ i, weak_fairness (w.A i) ea ∧ (w.spec[i].strong = true → strong_fairness (w.A i) ea) :=
-  w.oracle.refines (F.lcert w) h e he hfair
+  w.oracle.refines (F.lcert w) (certify_check h) e he hfair
 
 /-- The dump's tests are exact (`LiveOracle.Exact`): every enumerated initial state and step
     is one, and helper steps and enabledness are decided, not approximated. The Spock instance
@@ -171,6 +193,66 @@ theorem World.exact (w : World) : w.oracle.Exact where
   succ_sound := fun _ _ h => h
   HB_sound := fun _ _ _ h => h
   HenB_complete := fun _ _ ⟨b, hb⟩ => (w.c.enabledB_iff _ _).2 ⟨b, hb⟩
+
+/-- **Machine closure of the concrete graph, on a pass.** Every finite prefix of every path
+    of the concrete graph (`Init ∧ □[Next]`) extends to a path in which each concrete
+    fairness instance holds: the hypothesis of `certify_sound`. So fairness excludes no
+    finite run, and `certify_sound` is not vacuous for any of them. -/
+theorem certify_fair_extension (w : World) (F : File) (h : certify w F = true)
+    (e₀ : exec Nat) (he₀ : w.concrete.toSpec.safety_stutter e₀) (N : Nat) :
+    ∃ e, (∀ t, t ≤ N → e t = e₀ t) ∧ w.concrete.toSpec.safety_stutter e ∧
+      ∀ k, fairness (w.sf k) (w.H k) e := by
+  have hnv := certify_nonvacuousB h
+  simp only [LiveOracle.nonvacuous, Bool.and_eq_true] at hnv
+  exact LiveOracle.fair_extension (LiveOracle.safeOK_of_check _ _ (certify_check h)) w.exact
+    List.mem_finRange hnv.2 e₀ he₀ N
+
+/-- **A pass is not vacuous.** Some path of the concrete graph satisfies the fairness
+    hypothesis of `certify_sound`, and has the abstract path that `certify_sound` promises. -/
+theorem certify_nonvacuous (w : World) (F : File) (h : certify w F = true) :
+    ∃ e, w.concrete.toSpec.safety_stutter e ∧ (∀ k, fairness (w.sf k) (w.H k) e) ∧
+      ∃ ea, w.abstract.toSpec.safety_stutter ea ∧
+        (∃ g, StutterExpands g (fun n => ea n) (fun k => w.f (e k))) ∧
+        ∀ i, weak_fairness (w.A i) ea ∧
+          (w.spec[i].strong = true → strong_fairness (w.A i) ea) :=
+  LiveOracle.refines_nonvacuous (certify_check h) w.exact List.mem_finRange
+    (certify_nonvacuousB h)
+
+/-- **The machine-closure test is exact for the dump, on a certificate that passes the
+    reachability test** (`LiveOracle.reachable`). On a certificate whose `LiveOracle` check
+    passes, the test passes iff every finite prefix of every path of the concrete graph
+    extends to a path in which each concrete fairness instance holds. The dump's tests are
+    exact (`World.exact`), so no hypothesis about an evaluator is left. -/
+theorem certify_closure_iff_reachable (w : World) (F : File)
+    (hc : w.oracle.check (F.lcert w) = true) (hr : w.oracle.reachable (F.lcert w) = true) :
+    (w.oracle.fgraph (F.lcert w)).mcB w.sf (List.finRange _) = true ↔
+      ∀ e₀, w.concrete.toSpec.safety_stutter e₀ → ∀ N,
+        ∃ e, (∀ t, t ≤ N → e t = e₀ t) ∧ w.concrete.toSpec.safety_stutter e ∧
+          ∀ k, fairness (w.sf k) (w.H k) e :=
+  LiveOracle.fair_extension_iff_reachable (LiveOracle.safeOK_of_check _ _ hc) w.exact
+    List.mem_finRange hr
+
+/-- **What `tlccert`'s "not machine closed" means.** The `LiveOracle` check and the
+    reachability test pass and the machine-closure test fails: then some finite path of the
+    concrete graph has no extension in which each concrete fairness instance holds. -/
+theorem certify_not_closed (w : World) (F : File) (hc : w.oracle.check (F.lcert w) = true)
+    (hr : w.oracle.reachable (F.lcert w) = true)
+    (hmc : (w.oracle.fgraph (F.lcert w)).mcB w.sf (List.finRange _) = false) :
+    ¬ ∀ e₀, w.concrete.toSpec.safety_stutter e₀ → ∀ N,
+      ∃ e, (∀ t, t ≤ N → e t = e₀ t) ∧ w.concrete.toSpec.safety_stutter e ∧
+        ∀ k, fairness (w.sf k) (w.H k) e := fun h => by
+  rw [(certify_closure_iff_reachable w F hc hr).mpr h] at hmc
+  cases hmc
+
+/-- **A dump with no initial node has no certificate.** Before the non-vacuity check, the
+    empty certificate passed for it (`ExplicitExamples.noInit_check`), and `certify_sound`
+    then spoke of no path at all. -/
+theorem certify_init (w : World) (F : File) (h : certify w F = true) : w.c.init.size ≠ 0 := by
+  have hnv := certify_nonvacuousB h
+  simp only [LiveOracle.nonvacuous, Bool.and_eq_true, Bool.not_eq_true',
+    List.isEmpty_eq_false_iff] at hnv
+  intro h0
+  exact hnv.1 (by simpa [World.oracle] using Array.eq_empty_of_size_eq_zero h0)
 
 /-- **Completeness of the ranking rule on a dump.** Given a certificate whose safety part
     passes and whose nodes are all reachable, a ranking for abstract fairness instance `i`

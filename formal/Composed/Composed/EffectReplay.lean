@@ -19,7 +19,9 @@ all computed; the log prunes what continues after it.
   behaviour is found.
 * `verdict_accepts` and `driver_accepted`, **the driver theorem**: a log written by a driver whose
   handler simulates the model's (`HSim`) is never rejected, and with listed handlers and enough
-  fuel it is accepted, ending in a state related to the driver's.
+  fuel it is accepted, ending in a state related to the driver's. The driver's log is
+  `Steps (WStep h₁ ..)`: good runs with no failed run between them. Executions with failed runs
+  are in `EffectAttempt.lean`, which needs a simulation on failed outcomes too.
 * `countHeads_log` runs the validator on a two-line log in the kernel.
 
 A log is wire data: a list of entries of a type `W : Type` with decidable equality. Events live
@@ -133,12 +135,14 @@ inductive Sim : {α : Type} → Prog E σ ε α → Prog E (σ × List W) ε α 
   | loop {α β : Type} {k : α → Prog E σ ε (α ⊕ β)} {k' : α → Prog E (σ × List W) ε (α ⊕ β)}
       (hk : ∀ a, Sim (k a) (k' a)) (a : α) : Sim (.loop k a) (.loop k' a)
 
+omit [DecidableEq W] in
 theorem sim_again {k : α → Prog E σ ε (α ⊕ β)} {k' : α → Prog E (σ × List W) ε (α ⊕ β)}
     (hk : ∀ a, Sim (k a) (k' a)) (r : α ⊕ β) : Sim (again k r) (again k' r) := by
   cases r with
   | inl a => exact Sim.loop hk a
   | inr b => exact Sim.pure b
 
+omit [DecidableEq W] in
 theorem sim_liftP : ∀ {α : Type} (x : Prog E σ ε α), Sim x (liftP (W := W) x)
   | _, .act x => Sim.act x
   | _, .op c => Sim.op c
@@ -250,6 +254,11 @@ theorem run_replay (h : Handler E σ ε) (M : Matcher E W) (x : Prog E σ ε α)
 
 theorem state_mapState {σ' : Type} (f : σ → σ') (o : Out σ ε α) :
     (o.mapState f).state = f o.state := by
+  cases o <;> rfl
+
+/-- Mapping the state of an outcome twice is mapping it once. -/
+theorem mapState_mapState {σ' σ'' : Type} (f : σ → σ') (g : σ' → σ'') (o : Out σ ε α) :
+    (o.mapState f).mapState g = o.mapState (g ∘ f) := by
   cases o <;> rfl
 
 /-- A whole line: the replay consumed the wire log. -/
@@ -621,7 +630,9 @@ theorem steps_sim {R : σ₁ → σ₂ → Prop} {h₁ : Handler E σ₁ ε} {h�
       exact hacc
 
 /-- **The driver theorem.** When the validator answers, it does not reject a simulating
-driver's log: some end state it lists is related to the driver's. -/
+driver's log: some end state it lists is related to the driver's. `hs` chains good runs only:
+a failed run between two lines must have left the driver's state as it was, or the theorem to
+use is `verdict_attempts` in `EffectAttempt.lean`. -/
 theorem verdict_accepts {R : σ₁ → σ₂ → Prop} {h₁ : Handler E σ₁ ε} {h₂ : Handler E σ₂ ε}
     (hh : HSim R h₁ h₂) (M : Matcher E W) {acts₁ : Lab → Prog E σ₁ ε α}
     {acts₂ : Lab → Prog E σ₂ ε α} (ha : ∀ l, PSim R (acts₁ l) (acts₂ l))

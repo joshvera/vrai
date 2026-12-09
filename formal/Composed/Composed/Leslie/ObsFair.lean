@@ -114,6 +114,20 @@ theorem Seg.single {τ : Type v} {O : Type w} {next : action τ} {obs : τ → O
   · have : j = 0 := by omega
     subst this; simp
 
+/-- A one-step segment with the fairness obligations of `FairObsSim.step_seg`: the step is an
+`A i` step for the indices in `P`, and enabledness at its start gives `Q i`. -/
+theorem Seg.single_fair {τ : Type v} {O : Type w} {ι : Type x} {next : action τ} {obs : τ → O}
+    {A : ι → action τ} {P Q : ι → Prop} {a a' : τ} (hstep : next a a' ∨ a = a')
+    (hA : ∀ i, P i → A i a a') (hQ : ∀ i, enabled (A i) a → Q i) :
+    ∃ m g, Seg next obs a a' m g ∧ (∀ i, P i → ∃ j, j < m ∧ A i (g j) (g (j + 1))) ∧
+      ∀ i j, j < m → enabled (A i) (g j) →
+        Q i ∨ ∃ j', j ≤ j' ∧ j' < m ∧ A i (g j') (g (j' + 1)) := by
+  refine ⟨1, _, Seg.single hstep, fun i hp => ⟨0, Nat.one_pos, by simpa using hA i hp⟩,
+    fun i j hj hen => Or.inl (hQ i ?_)⟩
+  have : j = 0 := by omega
+  subst this
+  simpa using hen
+
 /-- Internal (observation-preserving) step. -/
 def IStep {τ : Type v} {O : Type w} (next : action τ) (obs : τ → O) : action τ :=
   fun a b => next a b ∧ obs a = obs b

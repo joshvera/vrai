@@ -58,6 +58,9 @@ inductive Prog (E : Type → Type) (σ ε : Type) : Type → Type 1 where
 /-- A handler gives every operation a meaning as a step-layer program. -/
 abbrev Handler (E : Type → Type) (σ ε : Type) : Type 1 := (β : Type) → E β → Act σ ε β
 
+/-- The handler whose every call fails at once and changes nothing. -/
+def Handler.null {E : Type → Type} {σ ε : Type} (e : ε) : Handler E σ ε := fun _ _ => Act.fail e
+
 /-- A specification gives every operation a demonic predicate transformer: `sp β c Q Er s` is a
 precondition for `c`, run from `s`, to end in `Q` or fail in `Er` (partial correctness). -/
 abbrev OpSpec (E : Type → Type) (σ ε : Type) : Type 1 :=
@@ -317,6 +320,42 @@ theorem toTransition_handle (h : Handler E σ ε) (x : Prog E σ ε α) (s s' : 
     (handle h x).toTransition s s' ↔ ∃ a tr, RunL h x s tr (.ok a s') := by
   simp only [Act.toTransition, run_handle]
 
+/-- A program with its result dropped: the form of an action of a model. -/
+@[reducible] def discard (x : Prog E σ ε α) : Prog E σ ε Unit :=
+  .bind x fun _ => .act (Act.pure ())
+
+/-- Good runs of a program followed by a step that only returns. `p` is `Act.pure ()`, or its
+image in a larger state. -/
+theorem runL_bind_unit_ok {h : Handler E σ ε} {x : Prog E σ ε α} {p : Act σ ε Unit}
+    (hp : ∀ s o, p.Run s o ↔ o = .ok () s) {s s' : σ} {tr : List (Event E)} :
+    RunL h (.bind x fun _ => .act p) s tr (.ok () s') ↔ ∃ a, RunL h x s tr (.ok a s') := by
+  constructor
+  · intro hr
+    cases hr with
+    | bindOk hx hf =>
+      cases hf with
+      | act hq =>
+        cases (hp _ _).1 hq
+        rw [List.append_nil]
+        exact ⟨_, hx⟩
+  · rintro ⟨a, hx⟩
+    have := RunL.bindOk (f := fun _ => Prog.act p) hx (.act ((hp s' _).2 rfl))
+    rwa [List.append_nil] at this
+
+/-- Failing runs of a program followed by a step that only returns. -/
+theorem runL_bind_unit_err {h : Handler E σ ε} {x : Prog E σ ε α} {p : Act σ ε Unit}
+    (hp : ∀ s o, p.Run s o ↔ o = .ok () s) {s s' : σ} {tr : List (Event E)} {err : ε} :
+    RunL h (.bind x fun _ => .act p) s tr (.err err s') ↔ RunL h x s tr (.err err s') := by
+  constructor
+  · intro hr
+    cases hr with
+    | bindOk hx hf =>
+      cases hf with
+      | act hq => cases (hp _ _).1 hq
+    | bindErr hx => exact hx
+  · intro hx
+    exact .bindErr hx
+
 /-- The angelic precondition of a handled program: some logged run ends well. -/
 theorem wpA_handle (h : Handler E σ ε) (x : Prog E σ ε α) (Q : α → σ → Prop)
     (Er : ε → σ → Prop) (s : σ) :
@@ -370,7 +409,9 @@ inductive PSim (R : σ₁ → σ₂ → Prop) : {α : Type} → Prog E σ₁ ε 
       (hk : ∀ a, PSim R (k₁ a) (k₂ a)) (a : α) : PSim R (.loop k₁ a) (.loop k₂ a)
 
 /-- `h₁` (say, a driver's) simulates `h₂` (the model's) through `R`, on good outcomes. Lines end
-well, so a driver's failures (harness errors) are not matched: they end no line. -/
+well, so a driver's failures (harness errors) are not matched here: they end no line. A failed
+operation may still change the driver's state; what a harness that goes on after it owes is
+`FSim` in `EffectAttempt.lean`. -/
 def HSim (R : σ₁ → σ₂ → Prop) (h₁ : Handler E σ₁ ε) (h₂ : Handler E σ₂ ε) : Prop :=
   ∀ (β : Type) (c : E β) s₁ s₂ (b : β) s₁', R s₁ s₂ → (h₁ β c).Run s₁ (.ok b s₁') →
     ∃ s₂', (h₂ β c).Run s₂ (.ok b s₂') ∧ R s₁' s₂'
@@ -530,6 +571,20 @@ inductive Steps.{u, v} {S : Type u} {L : Type v} (r : S → L → S → Prop) : 
 inductive Reach {S : Type} (r : S → S → Prop) : S → S → Prop
   | refl (s : S) : Reach r s s
   | step {s t u : S} (h₁ : r s t) (h₂ : Reach r t u) : Reach r s u
+
+/-- Reachability composes. -/
+theorem Reach.trans {S : Type} {r : S → S → Prop} {s t u : S} (h₁ : Reach r s t)
+    (h₂ : Reach r t u) : Reach r s u := by
+  induction h₁ with
+  | refl _ => exact h₂
+  | step h _ ih => exact Reach.step h (ih h₂)
+
+/-- Reachability is monotone in the relation. -/
+theorem Reach.mono {S : Type} {r r' : S → S → Prop} (hrr : ∀ s t, r s t → r' s t) {s t : S}
+    (h : Reach r s t) : Reach r' s t := by
+  induction h with
+  | refl _ => exact Reach.refl _
+  | step h _ ih => exact Reach.step (hrr _ _ h) ih
 
 /-- **Logged behaviours are the handled system's reachability.** -/
 theorem steps_iff {Lab : Type} (h : Handler E σ ε) (acts : Lab → Prog E σ ε α) (s s' : σ) :

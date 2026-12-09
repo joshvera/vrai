@@ -23,43 +23,58 @@ inductive Val where
   | set (elems : List Val)
   | seq (elems : List Val)
   | map (entries : List (Val × Val))
-  deriving Inhabited
+  deriving Inhabited, Repr
 
 namespace Val
-
-/-- Lexicographic order of two lists by `c`, after the shorter-first rule when `lenFirst`. -/
-def lexWith {α : Type} (c : α → α → Ordering) : List α → List α → Ordering
-  | [], [] => .eq
-  | [], _ => .lt
-  | _, [] => .gt
-  | a :: as, b :: bs => match c a b with
-    | .eq => lexWith c as bs
-    | o => o
 
 def tagRank : Val → Nat
   | .bool _ => 0 | .int _ => 1 | .atom .. => 2 | .struct .. => 3 | .ctor .. => 4
   | .tuple _ => 5 | .set _ => 6 | .seq _ => 7 | .map _ => 8
 
+mutual
 /-- Spock's order. Values of one type compare as the engine does; values of different shapes
-(never compared by a well-typed program) are ordered by shape. -/
-partial def cmp : Val → Val → Ordering
+(never compared by a well-typed program) are ordered by shape. Structural, so the kernel can
+evaluate it. -/
+def cmp : Val → Val → Ordering
   | .bool a, .bool b => compare a b
   | .int a, .int b => compare a b
   | .atom _ i, .atom _ j => compare i j
   | .ctor _ i xs, .ctor _ j ys => match compare i j with
-    | .eq => lexWith cmp xs ys
+    | .eq => cmpL xs ys
     | o => o
-  | .struct _ xs, .struct _ ys => lexWith cmp xs ys
-  | .tuple xs, .tuple ys => lexWith cmp xs ys
-  | .set xs, .set ys | .seq xs, .seq ys => match compare xs.length ys.length with
-    | .eq => lexWith cmp xs ys
+  | .struct _ xs, .struct _ ys => cmpL xs ys
+  | .tuple xs, .tuple ys => cmpL xs ys
+  | .set xs, .set ys => match compare xs.length ys.length with
+    | .eq => cmpL xs ys
+    | o => o
+  | .seq xs, .seq ys => match compare xs.length ys.length with
+    | .eq => cmpL xs ys
     | o => o
   | .map xs, .map ys => match compare xs.length ys.length with
-    | .eq => lexWith (fun (a, b) (c, d) => match cmp a c with
-        | .eq => cmp b d
-        | o => o) xs ys
+    | .eq => cmpP xs ys
     | o => o
   | a, b => compare a.tagRank b.tagRank
+
+/-- Lists, element by element; a proper prefix first. -/
+def cmpL : List Val → List Val → Ordering
+  | [], [] => .eq
+  | [], _ :: _ => .lt
+  | _ :: _, [] => .gt
+  | a :: as, b :: bs => match cmp a b with
+    | .eq => cmpL as bs
+    | o => o
+
+/-- A map's entries, key then value. -/
+def cmpP : List (Val × Val) → List (Val × Val) → Ordering
+  | [], [] => .eq
+  | [], _ :: _ => .lt
+  | _ :: _, [] => .gt
+  | (a, x) :: as, (b, y) :: bs => match cmp a b with
+    | .eq => match cmp x y with
+      | .eq => cmpP as bs
+      | o => o
+    | o => o
+end
 
 instance : Ord Val := ⟨cmp⟩
 instance : BEq Val := ⟨fun a b => cmp a b == .eq⟩
