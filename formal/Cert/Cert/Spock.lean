@@ -462,6 +462,46 @@ theorem certify_not_closed (w : World) (F : File) (hc : w.oracle.check (F.lcert 
   rw [(certify_closure_iff_reachable w F hc hr).mpr h] at hmc
   cases hmc
 
+/-- **The reachability test is exact for the certificate.** On a certificate whose
+    `LiveOracle` check passes, the test passes iff every certificate node is reachable from
+    an initial node. So a certificate that fails it has a node that no run of the graph from
+    the initial nodes visits (`certify_unreachable_node`). -/
+theorem certify_reachable_iff (w : World) (F : File) (hc : w.oracle.check (F.lcert w) = true) :
+    w.oracle.reachable (F.lcert w) = true ↔
+      ∀ n, n < (F.lcert w).size → (w.oracle.fgraph (F.lcert w)).Reach
+        (fun n => ∃ k, k < w.initsL.length ∧ n = (F.lcert w).ini k) n :=
+  LiveOracle.reachable_iff (LiveOracle.safeOK_of_check _ _ hc)
+
+/-- **What `spockcert`'s "some certificate node is not reachable" means.** The
+    `LiveOracle` check passes and the reachability test fails: then some certificate node is
+    not reachable from the certificate's initial nodes. -/
+theorem certify_unreachable_node (w : World) (F : File)
+    (hc : w.oracle.check (F.lcert w) = true) (hr : w.oracle.reachable (F.lcert w) = false) :
+    ∃ n, n < (F.lcert w).size ∧ ¬ (w.oracle.fgraph (F.lcert w)).Reach
+      (fun n => ∃ k, k < w.initsL.length ∧ n = (F.lcert w).ini k) n :=
+  Classical.byContradiction fun h => by
+    rw [(certify_reachable_iff w F hc).mpr fun n hn =>
+      Classical.byContradiction fun hn' => h ⟨n, hn, hn'⟩] at hr
+    cases hr
+
+/-- **`spockcert`'s "not machine closed", as an equivalence: a corollary.** This is
+    `LiveOracle.not_closed_iff` on the model's oracle, which is `fair_extension_iff` negated:
+    under `hreach` (every certificate node is reachable from the initial nodes) the
+    reachability test passes (`certify_reachable_iff`) and what is left is the
+    machine-closure test. `certify_not_closed` is the forward direction without `hreach`;
+    when the reachability test fails, `certify_unreachable_node` says what that means, and
+    the CLI reports it. -/
+theorem certify_not_closed_iff (w : World) (F : File) (hc : w.oracle.check (F.lcert w) = true)
+    (hreach : ∀ n, n < (F.lcert w).size → (w.oracle.fgraph (F.lcert w)).Reach
+      (fun n => ∃ k, k < w.initsL.length ∧ n = (F.lcert w).ini k) n) :
+    (w.oracle.reachable (F.lcert w) &&
+        !(w.oracle.fgraph (F.lcert w)).mcB w.sf (List.finRange _)) = true ↔
+      ¬ ∀ e₀, w.concrete.toSpec.safety_stutter e₀ → ∀ N,
+        ∃ e, (∀ t, t ≤ N → e t = e₀ t) ∧ w.concrete.toSpec.safety_stutter e ∧
+          ∀ k, fairness (w.sf k) (w.H k) e :=
+  LiveOracle.not_closed_iff (LiveOracle.safeOK_of_check _ _ hc) w.oracle_exact
+    List.mem_finRange hreach
+
 /-- The model's reachable states, by its own `init` and steps. -/
 inductive World.Reach (w : World) : Val → Prop
   | init {s : Val} : s ∈ w.initsL → w.Reach s
@@ -922,11 +962,10 @@ theorem certifyIR_sound {prog : Program} {k : Nat} {F : File} (h : certifyIR pro
       fun e₀ he₀ N => certify_fair_extension_act w F h e₀ he₀ N, certify_exists_fair_act w F h⟩
   · simp at h
 
-/-- Part `j` of `n` of `certify`: every check that is per node, at the nodes `≡ j (mod n)`,
-including each fairness instance's graph check (`certifyChunk` splits that by instance only);
-the non-vacuity check in part `0`.
-For the kernel: `n` parts are `n` declarations, each with work and memory a share of the whole. -/
-def certifyPart (w : World) (F : File) (n j : Nat) : Bool :=
+/-- Part `j` of `n` of every check of `certify` that is per node, at the nodes `≡ j (mod n)`,
+including each fairness instance's graph check (`certifyChunk` splits that by instance only).
+The non-vacuity test is not per node and not here (`certifyPart`, and SubAction.lean). -/
+def World.certifyPartRest (w : World) (F : File) (n j : Nat) : Bool :=
   let o := w.oracle
   let c := F.lcert w
   !w.refused && okB w.c.initStates && okB (runAction w.c maxDepth w.init []) &&
@@ -937,24 +976,38 @@ def certifyPart (w : World) (F : File) (n j : Nat) : Bool :=
     let G := o.graph c i
     (List.range G.size).all fun m => decide (m % n ≠ j) ||
       (G.nodeOK o.sf (c.strong i) (c.lv i) c.depth m &&
-        (List.range (G.deg m)).all (G.edgeOK (c.strong i) (c.lv i) m))) &&
-  w.nonvacuousAt F j
+        (List.range (G.deg m)).all (G.edgeOK (c.strong i) (c.lv i) m)))
 
-theorem certify_of_parts (w : World) (F : File) {n : Nat} (hn : 0 < n)
-    (h : ∀ j, j < n → certifyPart w F n j = true) : certify w F = true := by
-  simp only [certifyPart, Bool.and_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨hA, hI1⟩, hI2⟩, hCI⟩, -⟩, -⟩, -⟩, hNV⟩ := h 0 hn
+/-- Part `j` of `n` of `certify`: `certifyPartRest`, and the non-vacuity check in part `0`.
+For the kernel: `n` parts are `n` declarations, each with work and memory a share of the whole,
+but for part `0`, which runs the machine-closure test on the whole graph. -/
+def certifyPart (w : World) (F : File) (n j : Nat) : Bool :=
+  w.certifyPartRest F n j && w.nonvacuousAt F j
+
+/-- The parts of `certifyPartRest` give all of `certify` but the non-vacuity test. -/
+theorem rest_of_parts (w : World) (F : File) {n : Nat} (hn : 0 < n)
+    (h : ∀ j, j < n → w.certifyPartRest F n j = true) :
+    (!w.refused && w.total F && w.oracle.check (F.lcert w)) = true := by
+  simp only [World.certifyPartRest, Bool.and_eq_true] at h
+  obtain ⟨⟨⟨⟨⟨⟨hA, hI1⟩, hI2⟩, hCI⟩, -⟩, -⟩, -⟩ := h 0 hn
   have e1 := (all_chunks (List.range F.st.size) id
-    (fun m => w.totalAt (F.st.getD m default)) hn).1 fun j hj => (h j hj).1.1.1.2
+    (fun m => w.totalAt (F.st.getD m default)) hn).1 fun j hj => (h j hj).1.1.2
   have e2 := (all_chunks (List.range (F.lcert w).size) id
-    (w.oracle.checkNode (F.lcert w)) hn).1 fun j hj => (h j hj).1.1.2
+    (w.oracle.checkNode (F.lcert w)) hn).1 fun j hj => (h j hj).1.2
   have e3 : w.oracle.idx.all (fun i => (w.oracle.graph (F.lcert w) i).check w.oracle.sf
       ((F.lcert w).strong i) ((F.lcert w).lv i) (F.lcert w).depth) = true := by
     simp only [List.all_eq_true] at h ⊢
     intro i hi
-    exact (all_chunks _ id _ hn).1 fun j hj => List.all_eq_true.2 ((h j hj).1.2 i hi)
-  simp only [certify, total_eq, LiveOracle.check, Bool.and_eq_true]
-  exact ⟨⟨⟨hA, ⟨hI1, hI2⟩, e1⟩, ⟨hCI, e2⟩, e3⟩, hNV⟩
+    exact (all_chunks _ id _ hn).1 fun j hj => List.all_eq_true.2 ((h j hj).2 i hi)
+  simp only [total_eq, LiveOracle.check, Bool.and_eq_true]
+  exact ⟨⟨hA, ⟨hI1, hI2⟩, e1⟩, ⟨hCI, e2⟩, e3⟩
+
+theorem certify_of_parts (w : World) (F : File) {n : Nat} (hn : 0 < n)
+    (h : ∀ j, j < n → certifyPart w F n j = true) : certify w F = true := by
+  simp only [certifyPart, Bool.and_eq_true] at h
+  simp only [certify, Bool.and_eq_true]
+  exact ⟨by simpa only [Bool.and_eq_true] using rest_of_parts w F hn fun j hj => (h j hj).1,
+    (h 0 hn).2⟩
 
 /-- Part `j` of `n` of `certifyIR`. -/
 def certifyPartIR (prog : Program) (k : Nat) (F : File) (n j : Nat) : Bool :=

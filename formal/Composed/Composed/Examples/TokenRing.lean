@@ -5,7 +5,8 @@ import Composed.Finite
 /-!
 # Example: the token ring of the paper's Figure 1, mutual exclusion over any network
 
-A port of `spock/examples/effects/token_ring.spock` (F0014, PR 1): `N` nodes, an interface
+A hand port to Lean of `spock/examples/effects/token_ring.spock` (F0014, PR 1); nothing here is
+generated from that file or checked against it. `N` nodes, an interface
 `Net` with `new`, `send` and `recv`, a send that reports `Sent.delivered` or `Sent.lost`, and
 three handlers: `bag` (the source's `Bag`, a set of messages in flight), `fifo` (`Fifo`, a
 queue) and `lossy` (`Lossy`, a set that may lose a send and says so).
@@ -18,14 +19,23 @@ queue) and `lossy` (`Lossy`, a set that may lose a send and says so).
   `holders + tokens in flight = 1` (`Inv`); each action's triple is proved from the contract
   (`init_inv`, `pass_inv`, `deliver_inv`, `next_inv`), so `mutex` holds in every behaviour
   of the ring under every handler that refines the contract, and `at_most_one` (the figure's
-  invariant, `holders ≤ 1`) follows. The contract and `mutex` are over handlers whose state is
-  the list of messages in flight; `NetEffect.lean` shows how `HSim` carries such results to
-  drivers over other state types. `bag_mutex`, `fifo_mutex` and `lossy_mutex` are the three
+  invariant, `holders ≤ 1`) follows. `bag_mutex`, `fifo_mutex` and `lossy_mutex` are the three
   models of the figure, for every `N` (`mutex_all`; `N = 0` has no holder at all).
-* The theorem is not vacuous, and the contract's `send` clause cannot be dropped: for `N = 3`, each model has a
-  behaviour from its initial state in which the token goes round the ring (`bag_lap`,
-  `fifo_lap`, `lossy_lap`, the last with a lost send first, `lossy_loses`), checked by
-  evaluation; a network
+* **Any driver state.** The contract is over handlers whose state is the list of messages in
+  flight. `ring_sim` and `mutex_driver` carry the invariant to the ring over a handler of any
+  state type that simulates such a network on good outcomes (`HSim`) and whose `new` establishes
+  the relation (`NewSim`); `mutex_all` is the case of the network itself.
+  `TokenRingDrivers.lean` has three drivers over other state types and shows `NewSim` is needed.
+* The theorem is not vacuous for the three models: for every `N ≥ 1` each has a behaviour in
+  which node 0 passes the token and the next node enters (`bag_moves`, `fifo_moves`,
+  `lossy_moves`, from `ring_moves`). For `N = 3` each has a behaviour in which the token goes
+  round the ring (`bag_lap`, `fifo_lap`, `lossy_lap`, the last with a lost send first,
+  `lossy_loses`), checked by evaluation.
+* It is vacuous for some handlers in its quantifier: `Refines` asks for no outcome, so a network
+  that always blocks refines the contract and its ring has no behaviour (`dead_refines`,
+  `dead_no_behavior`). The `ErrFree` conjunct of `mutex` adds little: no network that refines
+  the contract fails (`refines_never_errs`).
+* The contract's `send` clause cannot be dropped: a network
   that delivers each send twice (`dup`) reaches two holders in five steps (`dup_breaks_mutex`),
   so it does not refine the contract (`dup_not_refines`).
 * Deviations from the source. Nodes are `Fin N` (Spock's `0..N` is half-open, as `(n + 1) % N`
@@ -311,42 +321,161 @@ theorem next_inv (w : World N) (hw : Inv w) :
 
 /-! ## The models -/
 
-/-- A model of the figure: the ring with its network bound to `h`. `init` may start from any
-world: `Net::new` and the assignment to `has` overwrite all of it. -/
-def ring (h : Handler (Net N) (Flight N) Unit) : Spec (World N) Unit where
-  init w := ∃ w₀, (handle (Handler.at net h) (inWorld (Flight N) init)).toTransition w₀ w
-  actions := [handle (Handler.at net h) (inWorld (Flight N) next)]
+/-- A model of the figure: the ring with its network bound to `h`, a handler over any state
+type `τ`. `init` may start from any world: `Net::new` and the assignment to `has` overwrite the
+ring's part, and the handler's `new` is asked to do the same for its own. -/
+def ring {τ : Type} (h : Handler (Net N) τ Unit) : Spec (St N × τ) Unit where
+  init w := ∃ w₀, (handle (Handler.at (Lens.snd (St N) τ) h) (inWorld τ init)).toTransition w₀ w
+  actions := [handle (Handler.at (Lens.snd (St N) τ) h) (inWorld τ next)]
+
+/-- The invariant holds initially, in the ring over a network that refines the contract. -/
+theorem model_init (hN : 0 < N) {h : Handler (Net N) (Flight N) Unit} (hr : Refines h contract)
+    (w : World N) (hw : (ring h).init w) : Inv w := by
+  obtain ⟨w₀, ht⟩ := hw
+  exact Act.triple_preserves (P := fun _ => True)
+    (fun w _ => soundness (Handler.refines_at net hr) _ _ _ w (init_inv hN w)) trivial ht
+
+/-- Each action keeps the invariant and does not fail. -/
+theorem model_step {h : Handler (Net N) (Flight N) Unit} (hr : Refines h contract) :
+    ∀ a, a ∈ (ring h).actions → Act.Triple Inv a (fun _ => Inv) (fun _ _ => False) := by
+  intro a ha
+  simp only [ring, List.mem_singleton] at ha
+  subst ha
+  exact fun w hw => soundness (Handler.refines_at net hr) _ _ _ w (next_inv w hw)
+
+theorem model_next {h : Handler (Net N) (Flight N) Unit} (hr : Refines h contract)
+    {w w' : World N} (hw : Inv w) (hn : (ring h).next w w') : Inv w' := by
+  obtain ⟨a, ha, ht⟩ := hn
+  exact Act.triple_preserves (model_step hr a ha) hw ht
+
+/-! ## Any driver state: the ring's invariants move along a simulation
+
+The contract, and so the proof above, is over handlers whose state is the list of messages in
+flight. A driver keeps what it likes: a bitmap, two stacks, counters. The theorem below is
+quantified over both handler state types. Its hypotheses are on the handlers alone: `HSim`, the
+simulation on good outcomes of `Effects.lean`, and `NewSim`, which says the driver's `new`
+establishes the relation from any state (`ring.init` starts from any world, so the relation is
+not given before `new`). -/
+
+/-- The driver's `new`, from any state, ends in a state related to one the model's `new` can
+end in. -/
+def NewSim {τ₁ τ₂ : Type} (R : τ₁ → τ₂ → Prop) (d : Handler (Net N) τ₁ Unit)
+    (h : Handler (Net N) τ₂ Unit) : Prop :=
+  ∀ t t', (d _ .new).Run t (.ok () t') → ∃ n n', (h _ .new).Run n (.ok () n') ∧ R t' n'
+
+/-- With a relation that is total on the driver's states, `NewSim` is a case of `HSim`. -/
+theorem newSim_of_total {τ₁ τ₂ : Type} {R : τ₁ → τ₂ → Prop} {d : Handler (Net N) τ₁ Unit}
+    {h : Handler (Net N) τ₂ Unit} (hh : HSim R d h) (ht : ∀ t, ∃ n, R t n) : NewSim R d h := by
+  intro t t' hrun
+  obtain ⟨n, hR⟩ := ht t
+  obtain ⟨n', hrun', hR'⟩ := hh _ .new t n () t' hR hrun
+  exact ⟨n, n', hrun', hR'⟩
+
+theorem zoom_snd_ok {ρ τ β : Type} {x : Act τ Unit β} {r : ρ} {t t' : τ} {b : β}
+    (h : x.Run t (.ok b t')) : (Act.zoom (Lens.snd ρ τ) x).Run (r, t) (.ok b (r, t')) :=
+  (Act.run_zoom _ _ _ _).2 ⟨_, h, rfl⟩
+
+theorem zoom_fst_ok {ρ τ β : Type} {x : Act ρ Unit β} {r r' : ρ} {t : τ} {b : β}
+    (h : x.Run r (.ok b r')) : (Act.zoom (Lens.fst ρ τ) x).Run (r, t) (.ok b (r', t)) :=
+  (Act.run_zoom _ _ _ _).2 ⟨_, h, rfl⟩
+
+/-- The initial states of a ring: node 0 holds the token, over any state its network's `new`
+can end in. -/
+theorem ring_init_iff {τ : Type} (h : Handler (Net N) τ Unit) (w : St N × τ) :
+    (ring h).init w ↔
+      w.1 = ⟨fun n => n.val == 0⟩ ∧ ∃ t, (h _ .new).Run t (.ok () w.2) := by
+  constructor
+  · rintro ⟨w₀, a, hrun⟩
+    simp only [init, Prog.lift, handle, Handler.at] at hrun
+    rcases Act.run_bind.1 hrun with ⟨x, s', hx, hf⟩ | ⟨e, s', _, he⟩
+    · obtain ⟨o', ho', he⟩ := (Act.run_zoom _ _ _ _).1 hx
+      obtain ⟨o'', ho'', he'⟩ := (Act.run_zoom _ _ _ _).1 hf
+      cases Act.run_set.1 ho''
+      cases o' with
+      | err _ _ => cases he
+      | ok u t' =>
+        cases he
+        cases he'
+        exact ⟨rfl, _, ho'⟩
+    · cases he
+  · rintro ⟨h1, t, hrun⟩
+    obtain ⟨s, t'⟩ := w
+    cases h1
+    exact ⟨(⟨fun n => n.val == 0⟩, t), (),
+      Act.Run.bindOk (zoom_snd_ok hrun) (zoom_fst_ok (Act.run_set.2 rfl))⟩
+
+/-- **The ring over a driver is simulated by the ring over the model**, for handlers over any
+two state types: every state of every behaviour of the driver's ring is related, by the same
+ring state and `R` on the networks, to a state that satisfies any inductive invariant `I` of
+the model's ring. -/
+theorem ring_sim {τ₁ τ₂ : Type} {R : τ₁ → τ₂ → Prop} {d : Handler (Net N) τ₁ Unit}
+    {h : Handler (Net N) τ₂ Unit} (hh : HSim R d h) (hnew : NewSim R d h)
+    {I : St N × τ₂ → Prop} (hinit : ∀ v, (ring h).init v → I v)
+    (hstep : ∀ v v', I v → (ring h).next v v' → I v')
+    {b : TypedTLA.Behavior (St N × τ₁)} (hb : (ring d).IsBehavior b) :
+    ∀ k, ∃ v, Prog.World R (b k) v ∧ I v := by
+  intro k
+  induction k with
+  | zero =>
+    obtain ⟨h1, t, hrun⟩ := (ring_init_iff d _).1 hb.1
+    obtain ⟨n, n', hrun', hR⟩ := hnew _ _ hrun
+    exact ⟨((b 0).1, n'), ⟨rfl, hR⟩, hinit _ ((ring_init_iff h _).2 ⟨h1, n, hrun'⟩)⟩
+  | succ k ih =>
+    obtain ⟨v, hR, hI⟩ := ih
+    rcases hb.2 k with ⟨a, ha, ht⟩ | heq
+    · simp only [ring, List.mem_singleton] at ha
+      subst ha
+      obtain ⟨v', ht', hR'⟩ := toTransition_world_sim hh next hR ht
+      exact ⟨v', hR', hstep v v' hI ⟨_, List.mem_singleton_self _, ht'⟩⟩
+    · exact ⟨v, heq ▸ hR, hI⟩
+
+/-- **Mutual exclusion for every driver, over any state type.** If the driver's network
+simulates a network that refines the contract, then in every behaviour of the ring over the
+driver exactly one token is held or in flight in a related model state, so at most one node
+holds the token. Nothing is said of the driver's failures: `HSim` is on good outcomes. -/
+theorem mutex_driver (hN : 0 < N) {τ : Type} {R : τ → Flight N → Prop}
+    {d : Handler (Net N) τ Unit} {h : Handler (Net N) (Flight N) Unit} (hr : Refines h contract)
+    (hh : HSim R d h) (hnew : NewSim R d h) {b : TypedTLA.Behavior (St N × τ)}
+    (hb : (ring d).IsBehavior b) :
+    (∀ k, ∃ n, R (b k).2 n ∧ Inv ((b k).1, n)) ∧ ∀ k, at_most_one (b k).1 := by
+  have key := ring_sim hh hnew (model_init hN hr) (fun _ _ => model_next hr) hb
+  refine ⟨fun k => ?_, fun k => ?_⟩
+  · obtain ⟨v, hR, hI⟩ := key k
+    exact ⟨v.2, hR.2, by rw [hR.1]; exact hI⟩
+  · obtain ⟨v, hR, hI⟩ := key k
+    rw [hR.1]
+    exact inv_at_most_one hI
 
 /-- **Mutual exclusion, once, for every network that refines the contract**: in every
 behaviour, exactly one token is held or in flight, no action fails, and at most one node holds
-the token. -/
+the token. The last part is `mutex_driver` at the network itself. The `ErrFree` part says
+little: a network that refines the contract never fails (`refines_never_errs`). -/
 theorem mutex (hN : 0 < N) {h : Handler (Net N) (Flight N) Unit} (hr : Refines h contract)
     {b : TypedTLA.Behavior (World N)} (hb : (ring h).IsBehavior b) :
     TypedTLA.Satisfies b (.always (.state fun w => Inv w ∧ (ring h).ErrFree w)) ∧
-      ∀ k, at_most_one (b k).1 := by
-  have hr' := Handler.refines_at net hr
-  have hinit : ∀ w, (ring h).init w → Inv w := by
-    rintro w ⟨w₀, ht⟩
-    exact Act.triple_preserves (P := fun _ => True)
-      (fun w hw => soundness hr' _ _ _ w (init_inv hN w)) trivial ht
-  have hstep : ∀ a, a ∈ (ring h).actions → Act.Triple Inv a (fun _ => Inv) (fun _ _ => False) := by
-    intro a ha
-    simp only [ring, List.mem_singleton] at ha
-    subst ha
-    exact fun w hw => soundness hr' _ _ _ w (next_inv w hw)
-  exact ⟨Spec.inv_rule _ hinit hstep hb,
-    fun k => inv_at_most_one (Spec.reachable_inv _ hinit hstep hb k)⟩
+      ∀ k, at_most_one (b k).1 :=
+  ⟨Spec.inv_rule _ (model_init hN hr) (model_step hr) hb,
+    (mutex_driver hN hr (hsim_of_within fun _ _ _ _ ho => ho) (fun t t' hrun => ⟨t, t', hrun, rfl⟩) hb).2⟩
 
 /-- With no nodes nobody holds the token, so the figure's invariant needs no `0 < N`. -/
 theorem at_most_one_zero (s : St 0) : at_most_one s := by
   simp [at_most_one, holders]
 
-/-- **Mutual exclusion for every `N`, for every refining network.** -/
-theorem mutex_all {h : Handler (Net N) (Flight N) Unit} (hr : Refines h contract)
-    {b : TypedTLA.Behavior (World N)} (hb : (ring h).IsBehavior b) : ∀ k, at_most_one (b k).1 := by
+/-- **Mutual exclusion for every `N` and every driver**: the driver's state type `τ` and the
+relation are arbitrary. -/
+theorem mutex_driver_all {τ : Type} {R : τ → Flight N → Prop} {d : Handler (Net N) τ Unit}
+    {h : Handler (Net N) (Flight N) Unit} (hr : Refines h contract) (hh : HSim R d h)
+    (hnew : NewSim R d h) {b : TypedTLA.Behavior (St N × τ)} (hb : (ring d).IsBehavior b) :
+    ∀ k, at_most_one (b k).1 := by
   cases N with
   | zero => exact fun k => at_most_one_zero _
-  | succ n => exact (mutex (Nat.succ_pos n) hr hb).2
+  | succ n => exact (mutex_driver (Nat.succ_pos n) hr hh hnew hb).2
+
+/-- **Mutual exclusion for every `N`, for every refining network**: the driver theorem at the
+network itself. -/
+theorem mutex_all {h : Handler (Net N) (Flight N) Unit} (hr : Refines h contract)
+    {b : TypedTLA.Behavior (World N)} (hb : (ring h).IsBehavior b) : ∀ k, at_most_one (b k).1 :=
+  mutex_driver_all hr (hsim_of_within fun _ _ _ _ ho => ho) (fun t t' hrun => ⟨t, t', hrun, rfl⟩) hb
 
 /-- `model bag`. -/
 theorem bag_mutex {b : TypedTLA.Behavior (World N)} (hb : (ring bag).IsBehavior b) :
@@ -362,6 +491,174 @@ theorem fifo_mutex {b : TypedTLA.Behavior (World N)} (hb : (ring fifo).IsBehavio
 theorem lossy_mutex {b : TypedTLA.Behavior (World N)} (hb : (ring lossy).IsBehavior b) :
     ∀ k, at_most_one (b k).1 :=
   mutex_all lossy_refines hb
+
+/-! ## Not vacuous, for every `N ≥ 1`: the token moves
+
+`mutex` quantifies over behaviours, so it says nothing of a model that has none. Each of the
+three models has, for every `N ≥ 1`, a behaviour in which node 0 passes the token and node
+`succ 0` receives it (for `N = 1` that is node 0 again; for `N ≥ 2` another node). The
+behaviour is built once (`ring_moves`), from three runs of the network (`Moves`), for a handler
+over any state type, so the drivers of `TokenRingDrivers.lean` use it too. -/
+
+/-- A pass by a holder, when the network delivers the send. -/
+theorem pass_run {τ : Type} (h : Handler (Net N) τ Unit) (n : Fin N) {s : St N} {t t' : τ}
+    (hn : s.has n = true) (hs : (h _ (.send (succ n) .token)).Run t (.ok .delivered t')) :
+    (handle (Handler.at (Lens.snd (St N) τ) h) (inWorld τ (pass n))).Run (s, t)
+      (.ok () (⟨upd s.has n false⟩, t')) :=
+  Act.Run.bindOk (zoom_fst_ok (Act.run_get.2 rfl))
+    (Act.Run.bindOk (zoom_fst_ok (Act.run_assume.2 ⟨hn, rfl⟩))
+      (Act.Run.bindOk (zoom_snd_ok hs) (zoom_fst_ok (Act.run_set.2 rfl))))
+
+/-- A delivery, when the network returns a token for `to`. -/
+theorem deliver_run {τ : Type} (h : Handler (Net N) τ Unit) (to : Fin N) {s : St N} {t t' : τ}
+    (hr : (h _ .recv).Run t (.ok (to, .token) t')) :
+    (handle (Handler.at (Lens.snd (St N) τ) h) (inWorld τ deliver)).Run (s, t)
+      (.ok () (⟨upd s.has to true⟩, t')) :=
+  Act.Run.bindOk (zoom_snd_ok hr) (zoom_fst_ok (Act.run_det.2 rfl))
+
+theorem next_pass {τ : Type} (h : Handler (Net N) τ Unit) (n : Fin N) {s : St N} {t t' : τ}
+    (hn : s.has n = true) (hs : (h _ (.send (succ n) .token)).Run t (.ok .delivered t')) :
+    (ring h).next (s, t) (⟨upd s.has n false⟩, t') :=
+  ⟨_, List.mem_singleton_self _, (),
+    Act.Run.bindOk (zoom_fst_ok (Act.run_pick.2 ⟨some n, by simp [Dom.mem_list], rfl⟩))
+      (pass_run h n hn hs)⟩
+
+theorem next_deliver {τ : Type} (h : Handler (Net N) τ Unit) (to : Fin N) {s : St N} {t t' : τ}
+    (hr : (h _ .recv).Run t (.ok (to, .token) t')) :
+    (ring h).next (s, t) (⟨upd s.has to true⟩, t') :=
+  ⟨_, List.mem_singleton_self _, (),
+    Act.Run.bindOk (zoom_fst_ok (Act.run_pick.2 ⟨none, by simp [Dom.mem_list], rfl⟩))
+      (deliver_run h to hr)⟩
+
+/-- What a network does for the token to move once from node 0: `new` can end in `t₀`, a send
+to `succ 0` from `t₀` is delivered and leaves `t₁`, and from `t₁` that token is received,
+leaving `t₂`. -/
+structure Moves {τ : Type} (h : Handler (Net N) τ Unit) (hN : 0 < N) (t₀ t₁ t₂ : τ) : Prop where
+  new : ∃ t, (h _ .new).Run t (.ok () t₀)
+  send : (h _ (.send (succ ⟨0, hN⟩) .token)).Run t₀ (.ok .delivered t₁)
+  recv : (h _ .recv).Run t₁ (.ok (succ ⟨0, hN⟩, .token) t₂)
+
+/-- In `b` the token moves: at 0 node 0 is the one holder, at 1 nobody holds the token (it is
+in flight), and at 2 node `succ 0` is the one holder, having entered. -/
+def Enters {τ : Type} (hN : 0 < N) (b : TypedTLA.Behavior (St N × τ)) : Prop :=
+  (∀ i, (b 0).1.has i = true ↔ i = ⟨0, hN⟩) ∧ (∀ i, (b 1).1.has i = false) ∧
+    ∀ i, (b 2).1.has i = true ↔ i = succ ⟨0, hN⟩
+
+/-- **A ring whose network can move one token has a behaviour in which a node enters**, with
+the network states `t₀`, `t₁`, `t₂` at steps 0, 1, 2. -/
+theorem ring_moves {τ : Type} {h : Handler (Net N) τ Unit} {hN : 0 < N} {t₀ t₁ t₂ : τ}
+    (m : Moves h hN t₀ t₁ t₂) :
+    ∃ b, (ring h).IsBehavior b ∧ Enters hN b ∧ (b 0).2 = t₀ ∧ (b 1).2 = t₁ ∧ (b 2).2 = t₂ := by
+  let s₀ : St N := ⟨fun n => n.val == 0⟩
+  let s₁ : St N := ⟨upd s₀.has ⟨0, hN⟩ false⟩
+  let s₂ : St N := ⟨upd s₁.has (succ ⟨0, hN⟩) true⟩
+  have h01 : (ring h).next (s₀, t₀) (s₁, t₁) := next_pass h ⟨0, hN⟩ (by simp [s₀]) m.send
+  have h12 : (ring h).next (s₁, t₁) (s₂, t₂) := next_deliver h _ m.recv
+  have hs₁ : ∀ i, s₁.has i = false := by
+    intro i
+    by_cases hi : i = ⟨0, hN⟩
+    · simp [s₁, upd, hi]
+    · have : i.val ≠ 0 := fun h0 => hi (Fin.ext h0)
+      simp [s₁, s₀, upd, hi, this]
+  refine ⟨fun k => match k with | 0 => (s₀, t₀) | 1 => (s₁, t₁) | _ + 2 => (s₂, t₂),
+    ⟨(ring_init_iff h _).2 ⟨rfl, m.new⟩, fun i => ?_⟩, ⟨fun i => ?_, hs₁, fun i => ?_⟩,
+    rfl, rfl, rfl⟩
+  · match i with
+    | 0 => exact .inl h01
+    | 1 => exact .inl h12
+    | _ + 2 => exact .inr rfl
+  · simp [s₀, Fin.ext_iff]
+  · by_cases hi : i = succ ⟨0, hN⟩
+    · simp [s₂, upd, hi]
+    · simp [s₂, upd, hi, hs₁ i]
+
+/-- With two nodes or more, the node that enters is not node 0. -/
+theorem succ_zero_ne (hN : 1 < N) : succ (⟨0, by omega⟩ : Fin N) ≠ ⟨0, by omega⟩ := by
+  intro h
+  have := congrArg Fin.val h
+  simp only [succ, Nat.zero_add, Nat.mod_eq_of_lt hN] at this
+  omega
+
+theorem bag_can_move (hN : 0 < N) :
+    Moves (bag (N := N)) hN [] [(succ ⟨0, hN⟩, .token)] [] :=
+  ⟨⟨[], Act.run_set.2 rfl⟩,
+    Act.Run.bindOk (Act.run_det.2 rfl) (Act.run_pure.2 rfl),
+    Act.run_get_bind.2 (Act.run_pick_bind.2 ⟨_, List.mem_singleton_self _,
+      Act.Run.bindOk (s' := []) (a := ()) (Act.run_set.2 (by simp)) (Act.run_pure.2 rfl)⟩)⟩
+
+theorem fifo_can_move (hN : 0 < N) :
+    Moves (fifo (N := N)) hN [] [(succ ⟨0, hN⟩, .token)] [] :=
+  ⟨⟨[], Act.run_set.2 rfl⟩,
+    Act.Run.bindOk (Act.run_det.2 rfl) (Act.run_pure.2 rfl),
+    Act.run_get_bind.2 (Act.Run.bindOk (Act.run_set.2 rfl) (Act.run_pure.2 rfl))⟩
+
+theorem lossy_can_move (hN : 0 < N) :
+    Moves (lossy (N := N)) hN [] [(succ ⟨0, hN⟩, .token)] [] :=
+  ⟨(bag_can_move hN).new,
+    Act.run_pick_bind.2 ⟨true, by simp [Dom.mem_list], (bag_can_move hN).send⟩,
+    (bag_can_move hN).recv⟩
+
+/-- **`model bag` has a behaviour in which a node enters, for every `N ≥ 1`.** -/
+theorem bag_moves (hN : 0 < N) : ∃ b, (ring (bag (N := N))).IsBehavior b ∧ Enters hN b :=
+  let ⟨b, hb, he, _⟩ := ring_moves (bag_can_move hN)
+  ⟨b, hb, he⟩
+
+/-- **`model fifo` has one, for every `N ≥ 1`.** -/
+theorem fifo_moves (hN : 0 < N) : ∃ b, (ring (fifo (N := N))).IsBehavior b ∧ Enters hN b :=
+  let ⟨b, hb, he, _⟩ := ring_moves (fifo_can_move hN)
+  ⟨b, hb, he⟩
+
+/-- **`model lossy` has one, for every `N ≥ 1`.** -/
+theorem lossy_moves (hN : 0 < N) : ∃ b, (ring (lossy (N := N))).IsBehavior b ∧ Enters hN b :=
+  let ⟨b, hb, he, _⟩ := ring_moves (lossy_can_move hN)
+  ⟨b, hb, he⟩
+
+/-- For `N = 0` there is no behaviour to speak of a holder in: no node exists. The ring still
+has a behaviour (`init` needs no node), and the invariant `Inv` fails in it; `mutex_all` holds
+there only because `at_most_one` is trivial. -/
+theorem bag_behavior_zero : ∃ b, (ring (bag (N := 0))).IsBehavior b :=
+  ⟨fun _ => (⟨fun n => n.val == 0⟩, []),
+    (ring_init_iff _ _).2 ⟨rfl, [], Act.run_set.2 rfl⟩, fun _ => .inr rfl⟩
+
+/-! ## What the theorem does not say
+
+`Refines h contract` is a partial-correctness hypothesis: it bounds the outcomes of `h` and asks
+for none. So the quantifier of `mutex` includes networks that do nothing, and for those the
+theorem is vacuous or nearly so. They are not evidence for it; the evidence is the three
+models and the drivers, each with a behaviour in which the token moves. -/
+
+/-- A network every operation of which blocks. -/
+def dead : Handler (Net N) (Flight N) Unit
+  | _, _ => Act.pick (.list [])
+
+/-- It refines the contract, as it refines every specification. -/
+theorem dead_refines : Refines (dead (N := N)) contract := by
+  intro β c Q Er n h o ho
+  have ho' : (Act.pick (.list []) : Act (Flight N) Unit β).Run n o := ho
+  obtain ⟨x, hx, _⟩ := Act.run_pick.1 ho'
+  cases hx
+
+/-- **Its ring has no behaviour**, so `mutex` is vacuous for it. -/
+theorem dead_no_behavior (b : TypedTLA.Behavior (World N)) : ¬ (ring dead).IsBehavior b := by
+  rintro ⟨hinit, _⟩
+  obtain ⟨_, t, hrun⟩ := (ring_init_iff dead _).1 hinit
+  have ho' : (Act.pick (.list []) : Act (Flight N) Unit Unit).Run t (.ok () (b 0).2) := hrun
+  obtain ⟨x, hx, _⟩ := Act.run_pick.1 ho'
+  cases hx
+
+/-- **A network that refines the contract never fails**, from any state: the contract's clauses
+ignore the error postcondition. So the `ErrFree` conjunct of `mutex` restates the hypothesis for
+the network's operations; what it adds is that the ring's own steps do not fail. -/
+theorem refines_never_errs {h : Handler (Net N) (Flight N) Unit} (hr : Refines h contract)
+    (β : Type) (c : Net N β) (n : Flight N) : ¬ (h β c).Errs n := by
+  rintro ⟨e, s', hrun⟩
+  have : (h β c).wlp (fun _ _ => True) (fun _ _ => False) n := by
+    apply hr
+    cases c with
+    | new => trivial
+    | send to m => exact ⟨fun _ _ => trivial, trivial⟩
+    | recv => exact fun _ _ _ _ => trivial
+  exact this _ hrun
 
 /-! ## `bag` and `lossy` are sets
 
@@ -405,7 +702,7 @@ theorem erase_eq_diff {n : Flight N} (hn : n.Nodup) (p : Fin N × Msg) :
     n.erase p = n.filter (· != p) :=
   hn.erase_eq_filter p
 
-/-! ## Not vacuous: the models run, and a network outside the contract breaks the ring
+/-! ## A full lap for `N = 3`, and a network outside the contract breaks the ring
 
 Each behaviour below is a path from an initial state, checked step by step by evaluation, then
 stuttering on its last state. -/

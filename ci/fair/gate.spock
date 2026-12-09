@@ -1,0 +1,102 @@
+// A small refinement with weak and strong fairness on both sides, for the kernel-checked
+// certificate formal/Cert/Cert/Kernel/Gate.lean (ci/kernel_certs.sh, ci/certs.txt).
+//
+// Two processes share a lock. A process asks, takes the lock when it is free, and gives it
+// back in two steps: `finish` ends its work and keeps the lock, `unlock` frees it.
+// gate_spec.spock is the same gate without the lock and with one step to leave.
+//
+// `fair` declares `take` strongly fair, and `finish` and `unlock` weakly fair, and refines
+// gate_spec::main, whose `enter` is strongly fair and whose `leave` is weakly fair. Each
+// fairness is needed:
+//  - `starved` makes `take` weakly fair. While p waits, the other process can take and free
+//    the lock forever: `take(p)` is enabled again and again and never for good, so weak
+//    fairness asks nothing, p never enters, and gate_spec's strong fairness of `enter(p)` fails.
+//  - `held` drops the fairness of `unlock`. A process can keep the lock forever, and
+//    gate_spec's weak fairness of `leave(p)` fails.
+// spock refuses both (ci/certs_refused.txt).
+use gate_spec;
+
+type Proc = 1..=2;
+
+type Pc = | Idle | Waiting | Crit | Done
+
+struct State {
+    pc: Map<Proc, Pc>,
+    free: Bool
+}
+
+impl State {
+    action init() -> State {
+        State { pc: { p -> Pc::Idle for p: Proc }, free: true }
+    }
+
+    action ask(self, p: Proc) -> State {
+        require self.pc[p] == Pc::Idle;
+        State { ..self, pc: self.pc.update(p, Pc::Waiting) }
+    }
+
+    action take(self, p: Proc) -> State {
+        require self.pc[p] == Pc::Waiting;
+        require self.free;
+        State { pc: self.pc.update(p, Pc::Crit), free: false }
+    }
+
+    action finish(self, p: Proc) -> State {
+        require self.pc[p] == Pc::Crit;
+        State { ..self, pc: self.pc.update(p, Pc::Done) }
+    }
+
+    action unlock(self, p: Proc) -> State {
+        require self.pc[p] == Pc::Done;
+        State { pc: self.pc.update(p, Pc::Idle), free: true }
+    }
+
+    action next(self) -> State {
+        any p: Proc {
+            any { self.ask(p), self.take(p), self.finish(p), self.unlock(p) }
+        }
+    }
+
+    // A process that has finished and still holds the lock is in the critical section.
+    fn as_spec(self) -> gate_spec::State {
+        gate_spec::State { pc: { p -> as_spec_pc(self.pc[p]) for p: Proc } }
+    }
+}
+
+fn as_spec_pc(pc: Pc) -> gate_spec::Pc {
+    match pc {
+        Idle => gate_spec::Pc::Idle,
+        Waiting => gate_spec::Pc::Waiting,
+        Crit | Done => gate_spec::Pc::Crit,
+    }
+}
+
+model fair {
+    init = State::init;
+    next = State::next;
+    fairness = [
+        all p: Proc { strongly_fair(|s: State| s.take(p)) },
+        all p: Proc { weakly_fair(|s: State| s.finish(p)) },
+        all p: Proc { weakly_fair(|s: State| s.unlock(p)) },
+    ];
+    refines = [gate_spec::main via State::as_spec];
+}
+
+// Negative: `take` only weakly fair.
+model starved {
+    ..fair;
+    fairness = [
+        all p: Proc { weakly_fair(|s: State| s.take(p)) },
+        all p: Proc { weakly_fair(|s: State| s.finish(p)) },
+        all p: Proc { weakly_fair(|s: State| s.unlock(p)) },
+    ];
+}
+
+// Negative: `unlock` not fair.
+model held {
+    ..fair;
+    fairness = [
+        all p: Proc { strongly_fair(|s: State| s.take(p)) },
+        all p: Proc { weakly_fair(|s: State| s.finish(p)) },
+    ];
+}

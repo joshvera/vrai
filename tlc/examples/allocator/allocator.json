@@ -1,0 +1,58 @@
+{
+  "name": "SchedulingAllocator => SimpleAllocator (3 clients, 2 resources)",
+  "sources": [
+    "specifications/allocator"
+  ],
+  "concrete": "TLC_Scheduling",
+  "abstract": "TLC_Simple",
+  "helpers": [
+    {
+      "fairness": "\\A c \\in Clients : WF_vars(unsat[c]={} /\\ Return(c,alloc[c]))",
+      "instances": 3
+    },
+    {
+      "fairness": "\\A c \\in Clients : WF_vars(\\E S \\in SUBSET Resources : Allocate(c, S))",
+      "instances": 3
+    },
+    {
+      "fairness": "WF_vars(Schedule)",
+      "instances": 1
+    }
+  ],
+  "spec": [
+    {
+      "fairness": "\\A c \\in Clients : WF_vars(Return(c, alloc[c]))",
+      "instances": 3
+    },
+    {
+      "fairness": "\\A c \\in Clients : SF_vars(\\E S \\in SUBSET Resources: Allocate(c,S))",
+      "instances": 3
+    }
+  ],
+  "reference_cfg": "TLC_Scheduling_ref",
+  "mutate": {
+    "module": "SchedulingAllocator",
+    "from": "Init ==",
+    "to": "Next =="
+  },
+  "mutate_constants": [
+    {
+      "tag": "R1",
+      "subs": [
+        [
+          "Resources = {r1, r2}",
+          "Resources = {r1}"
+        ]
+      ]
+    },
+    {
+      "tag": "R3",
+      "subs": [
+        [
+          "Resources = {r1, r2}",
+          "Resources = {r1, r2, r3}"
+        ]
+      ]
+    }
+  ]
+}

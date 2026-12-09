@@ -1,7 +1,7 @@
 name: discipline
 on:
   push:
-    paths: ["spock/**", "formal/Discipline/**", "formal/SpockIR/**", "formal/Composed/**", "tools/spock/**", "ci/discipline*", ".github/workflows/discipline.yml"]
+    paths: ["spock/**", "formal/Discipline/**", "formal/SpockIR/**", "formal/Composed/**", "tools/spock/**", "ci/discipline*", ".github/workflows/discipline.yml", ".github/actions/lean/**"]
   workflow_dispatch:
 jobs:
   # The effects discipline (opacity, linearity, commit) checked in Lean on every effect model:
@@ -13,7 +13,9 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
-      - run: curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none && echo "$HOME/.elan/bin" >> $GITHUB_PATH
+      - uses: ./.github/actions/lean
+        with:
+          key: discipline
       - name: build the Lean checker and its proofs
         working-directory: formal/Discipline
         shell: bash
@@ -33,6 +35,28 @@ jobs:
           #print axioms Discipline.accepted_discipline_init
           #print axioms Discipline.accepted_discipline_checked
           #print axioms Discipline.TokenRingBag.pass_discipline
+          #print axioms Discipline.wellCalled_of_check
+          #print axioms Discipline.mem_layer
+          #print axioms Discipline.accepted_good_run
+          #print axioms Discipline.TokenRingBag.pass_good_run
+          #print axioms Discipline.TokenRingBag.pass_discipline_reach
+          #print axioms Discipline.TokenRingBag.pass_good_reach
+          #print axioms Discipline.reach_upTo
+          #print axioms Discipline.accepted_good_run_moved
+          #print axioms Discipline.accepted_discipline_driver
+          #print axioms Discipline.hsim_table
+          #print axioms Discipline.driver_good_run
+          #print axioms Discipline.TokenRingBag.deliver_good_run
+          #print axioms Discipline.TokenRingBag.deliver_discipline_reach
+          #print axioms Discipline.TokenRingBag.deliver_good_reach
+          #print axioms Discipline.TokenRingBag.slot_hsim
+          #print axioms Discipline.TokenRingBag.pass_discipline_slot
+          #print axioms Discipline.TokenRingBag.pass_good_slot
+          #print axioms Discipline.TokenRingBag.deliver_discipline_slot
+          #print axioms Discipline.TokenRingBag.deliver_good_slot
+          #print axioms Discipline.TokenRingBag.slot_pass_good_run
+          #print axioms Discipline.TokenRingBag.init_discipline_slot
+          #print axioms Discipline.TokenRingBag.slot_init_good_run
           LEAN
           lake env lean Axioms.lean | tee axioms.log
           if grep -o "depends on axioms: \[.*\]" axioms.log | grep -vE "^depends on axioms: \[(propext|Classical.choice|Quot.sound)(, (propext|Classical.choice|Quot.sound))*\]$"; then exit 1; fi

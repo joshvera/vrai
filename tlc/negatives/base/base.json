@@ -1,0 +1,23 @@
+{
+  "name": "Lo => Hi (fixture)",
+  "sources": [],
+  "concrete": "TLC_Lo",
+  "abstract": "TLC_Hi",
+  "helpers": [
+    {
+      "fairness": "\\A p, q \\in {0, 1} : WF_vars(Set(p, q))",
+      "instances": 4
+    },
+    {
+      "fairness": "SF_<<y, x>>(Flip)",
+      "instances": 1
+    }
+  ],
+  "spec": [
+    {
+      "fairness": "\\A v \\in {0, 1} : WF_x(/\\ T(v) /\\ x # v)",
+      "instances": 2
+    }
+  ],
+  "reference_cfg": "TLC_Lo_ref"
+}

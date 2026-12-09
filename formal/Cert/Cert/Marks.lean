@@ -5,8 +5,9 @@ Marks on the nodes of a graph, and reachability computed with them.
   order until stable. With one more pass than nodes it is exact (`LGraph.getD_back`). The
   machine-closure test (ClosureTest.lean) is built from it.
 - Forward: `LGraph.reachB` tests that every node is reachable from the initial nodes, by
-  passes in ascending order until one marks no new node. It is sound
-  (`LGraph.reachB_sound`). Completeness is not proved.
+  passes in ascending order until one marks no new node. With one more pass than nodes it is
+  exact on a closed graph (`LGraph.reachB_iff`): each pass that is not the last marks a new
+  node, so `size + 1` passes always end on a pass that marks none.
 Std only, Lean 4.36.
 -/
 import Cert.FairPath
@@ -243,9 +244,8 @@ def LGraph.fwdN : Nat → Array Bool → Array Bool
     let X' := G.fwd X
     if G.count X' == G.count X then X' else LGraph.fwdN f X'
 
-/-- **The reachability test**: forward passes from the nodes of `ini` mark every node. A pass
-    of the test shows that every node is reachable from `ini` (`LGraph.reachB_sound`). That
-    it passes whenever every node is reachable is not proved. -/
+/-- **The reachability test**: forward passes from the nodes of `ini` mark every node. It
+    passes exactly when every node is reachable from `ini` (`LGraph.reachB_iff`). -/
 def LGraph.reachB (ini : List Nat) : Bool :=
   let X := G.fwdN (G.size + 1) (G.marks fun n => ini.contains n)
   (List.range G.size).all fun n => X.getD n false
@@ -295,6 +295,117 @@ theorem LGraph.reachB_sound {I : Nat → Prop} {ini : List Nat} (hini : ∀ n, n
   rw [LGraph.getD_marks] at hm
   simp only [Bool.and_eq_true, decide_eq_true_eq, List.contains_iff_mem] at hm
   exact .init (hini m hm.2) hm.1
+
+/-! ### Completeness of the reachability test -/
+
+/-- A fold reaches `Q` at the step `a` from the invariant `P`, and keeps it. -/
+theorem foldl_hits {α β : Type} {P Q : β → Prop} {f : β → α → β} {a : α} :
+    ∀ (l : List α), a ∈ l → (∀ b a', P b → P (f b a')) → (∀ b a', Q b → Q (f b a')) →
+      (∀ b, P b → Q (f b a)) → ∀ b, P b → Q (l.foldl f b)
+  | [], h, _, _, _, _, _ => absurd h (by simp)
+  | a' :: l, h, hP, hQ, hPQ, b, hb => by
+    by_cases ha : a = a'
+    · subst ha
+      exact foldl_keeps l (fun b a' _ => hQ b a') _ (hPQ b hb)
+    · exact foldl_hits l ((List.mem_cons.mp h).resolve_left ha) hP hQ hPQ _ (hP b a' hb)
+
+theorem LGraph.markSucc_size (n : Nat) (X : Array Bool) : (G.markSucc n X).size = X.size :=
+  foldl_keeps (P := fun Y : Array Bool => Y.size = X.size) _
+    (fun Y _ _ hY => by rw [Array.size_setIfInBounds]; exact hY) X rfl
+
+theorem LGraph.markSucc_mono (n : Nat) {X : Array Bool} {m : Nat}
+    (h : X.getD m false = true) : (G.markSucc n X).getD m false = true :=
+  foldl_keeps (P := fun Y : Array Bool => Y.getD m false = true) _
+    (fun _ _ _ hY => getD_set_mono hY) X h
+
+/-- Marking the successors of `n` marks each of them. -/
+theorem LGraph.markSucc_hit {n j : Nat} {X : Array Bool} (hj : j < G.deg n)
+    (hsz : G.tgt n j < X.size) : (G.markSucc n X).getD (G.tgt n j) false = true :=
+  foldl_hits (P := fun Y : Array Bool => G.tgt n j < Y.size)
+    (Q := fun Y : Array Bool => Y.getD (G.tgt n j) false = true) (a := j) _
+    (List.mem_range.mpr hj) (fun Y _ hY => by rw [Array.size_setIfInBounds]; exact hY)
+    (fun _ _ hY => getD_set_mono hY) (fun _ hY => getD_set_self hY) X hsz
+
+theorem LGraph.fwd_size (X : Array Bool) : (G.fwd X).size = X.size :=
+  foldl_keeps (P := fun Y : Array Bool => Y.size = X.size) _
+    (fun Y n _ hY => by split; · rw [LGraph.markSucc_size]; exact hY
+                        · exact hY) X rfl
+
+theorem LGraph.fwd_mono {X : Array Bool} {m : Nat} (h : X.getD m false = true) :
+    (G.fwd X).getD m false = true :=
+  foldl_keeps (P := fun Y : Array Bool => Y.getD m false = true) _
+    (fun Y n _ hY => by split; · exact LGraph.markSucc_mono n hY
+                        · exact hY) X h
+
+/-- A forward pass marks every successor of a marked node. -/
+theorem LGraph.fwd_hit {X : Array Bool} {n j : Nat} (hn : n < G.size)
+    (hX : X.getD n false = true) (hj : j < G.deg n) (hsz : G.tgt n j < X.size) :
+    (G.fwd X).getD (G.tgt n j) false = true :=
+  foldl_hits (P := fun Y : Array Bool => Y.getD n false = true ∧ G.tgt n j < Y.size)
+    (Q := fun Y : Array Bool => Y.getD (G.tgt n j) false = true) (a := n) _
+    (List.mem_range.mpr hn)
+    (fun Y a hY => by
+      split
+      · exact ⟨LGraph.markSucc_mono a hY.1, by rw [LGraph.markSucc_size]; exact hY.2⟩
+      · exact hY)
+    (fun Y a hY => by split; · exact LGraph.markSucc_mono a hY
+                      · exact hY)
+    (fun Y hY => by rw [if_pos hY.1]; exact LGraph.markSucc_hit hj hY.2) X ⟨hX, hsz⟩
+
+theorem LGraph.fwdN_mono : ∀ (f : Nat) (X : Array Bool) {m : Nat},
+    X.getD m false = true → (G.fwdN f X).getD m false = true
+  | 0, _, _, h => h
+  | f + 1, X, m, h => by
+    simp only [LGraph.fwdN]
+    split
+    · exact LGraph.fwd_mono h
+    · exact LGraph.fwdN_mono f _ (LGraph.fwd_mono h)
+
+/-- With more passes than unmarked nodes, the marks end closed under the edges: a pass that is
+    not the last marks a new node, and the last pass marks none, so its input already held
+    every successor of a marked node. -/
+theorem LGraph.fwdN_closed (hG : G.Closed) : ∀ (f : Nat) (X : Array Bool), X.size = G.size →
+    G.size < f + G.count X → ∀ n j, n < G.size → (G.fwdN f X).getD n false = true →
+    j < G.deg n → (G.fwdN f X).getD (G.tgt n j) false = true
+  | 0, X, _, h => absurd (G.count_le X) (by omega)
+  | f + 1, X, hsz, h => by
+    simp only [LGraph.fwdN]
+    split
+    · rename_i heq
+      intro n j hn hx hj
+      have hc : G.count X = G.count (G.fwd X) := by simpa using Eq.symm (beq_iff_eq.mp heq)
+      have hXn : X.getD n false = true :=
+        countP_eq_imp (fun m _ hm => LGraph.fwd_mono hm) hc n (List.mem_range.mpr hn) hx
+      exact LGraph.fwd_hit hn hXn hj (by rw [hsz]; exact hG n hn j hj)
+    · rename_i hne
+      have hle : G.count X ≤ G.count (G.fwd X) :=
+        List.countP_mono_left fun m _ hm => LGraph.fwd_mono hm
+      have hne' : G.count (G.fwd X) ≠ G.count X := by simpa using hne
+      exact LGraph.fwdN_closed hG f _ (by rw [LGraph.fwd_size]; exact hsz) (by omega)
+
+/-- **The reachability test is complete** on a closed graph: when every node is reachable
+    from a node of `ini`, `size + 1` passes mark every node. -/
+theorem LGraph.reachB_complete (hG : G.Closed) {I : Nat → Prop} {ini : List Nat}
+    (hini : ∀ n, n < G.size → I n → n ∈ ini) (h : ∀ n, n < G.size → G.Reach I n) :
+    G.reachB ini = true := by
+  simp only [LGraph.reachB, List.all_eq_true, List.mem_range]
+  have hsz : (G.marks fun n => ini.contains n).size = G.size := by simp [LGraph.marks]
+  have hcl := LGraph.fwdN_closed hG (G.size + 1) _ hsz (by omega)
+  intro n hn
+  have hr := h n hn
+  induction hr with
+  | init hI hlt =>
+    refine LGraph.fwdN_mono _ _ ?_
+    rw [LGraph.getD_marks]
+    simp [hlt, hini _ hlt hI]
+  | @step m j hr hj ih =>
+    exact hcl m j (hr.lt hG) (ih (hr.lt hG)) hj
+
+/-- **The reachability test decides reachability of every node**, on a closed graph, from the
+    nodes of `ini` that are nodes of the graph. -/
+theorem LGraph.reachB_iff (hG : G.Closed) {ini : List Nat} :
+    G.reachB ini = true ↔ ∀ n, n < G.size → G.Reach (fun m => m ∈ ini) n :=
+  ⟨LGraph.reachB_sound fun _ h => h, LGraph.reachB_complete hG fun _ _ h => h⟩
 
 end Marks
 

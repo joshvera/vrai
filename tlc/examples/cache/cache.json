@@ -1,0 +1,54 @@
+{
+  "name": "LiveWriteThroughCache => LiveInternalMemory (2 processors, 1 address, 2 values, QLen 1)",
+  "sources": [
+    "specifications/SpecifyingSystems/Liveness"
+  ],
+  "concrete": "TLC_LiveWTC",
+  "abstract": "TLC_LiveIM",
+  "helpers": [
+    {
+      "fairness": "\\A p \\in Proc : WF_vars(Rsp(p) \\/ DoRd(p))",
+      "instances": 2
+    },
+    {
+      "fairness": "\\A p \\in Proc : SF_vars(RdMiss(p) \\/ DoWr(p))",
+      "instances": 2
+    },
+    {
+      "fairness": "WF_vars((QCond /\\ MemQWr) \\/ MemQRd)",
+      "instances": 1
+    }
+  ],
+  "spec": [
+    {
+      "fairness": "\\A p \\in Proc : WF_vars(Do(p) \\/ Rsp(p))",
+      "instances": 2
+    }
+  ],
+  "reference_cfg": "TLC_LiveWTC_ref",
+  "mutate": {
+    "module": "WriteThroughCacheInstanced",
+    "from": "Coherence ==",
+    "to": "Next =="
+  },
+  "mutate_constants": [
+    {
+      "tag": "V1",
+      "subs": [
+        [
+          "Val = {v1, v2}",
+          "Val = {v1}"
+        ]
+      ]
+    },
+    {
+      "tag": "Q2",
+      "subs": [
+        [
+          "QLen = 1",
+          "QLen = 2"
+        ]
+      ]
+    }
+  ]
+}

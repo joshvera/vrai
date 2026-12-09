@@ -1,0 +1,17 @@
+{
+  "name": "Voting => Consensus (3 acceptors, 2 values, ballots 0..1)",
+  "sources": [
+    "specifications/Paxos"
+  ],
+  "concrete": "TLC_Voting",
+  "concrete_cfg": "TLC_Voting_Consensus",
+  "abstract": "TLC_Consensus",
+  "helpers": [],
+  "spec": [],
+  "reference_cfg": "TLC_Voting_ref",
+  "mutate": {
+    "module": "Voting",
+    "from": "Init ==",
+    "to": "Next  =="
+  }
+}

@@ -376,6 +376,22 @@ theorem hsim_world {R : τ₁ → τ₂ → Prop} {h₁ : Handler E τ₁ ε} {h
     HSim (World (ρ := ρ) R) (Handler.at (Lens.snd ρ τ₁) h₁) (Handler.at (Lens.snd ρ τ₂) h₂) :=
   hsim_snd (S := Eq) hh
 
+/-- **A handled step is simulated across worlds.** A workload `x` over `ρ`, run with a handler
+over `τ₁` that simulates one over `τ₂` on good outcomes: each step of the first world is matched
+by a step of the second from any related world, to a related world. The two handler states may be
+of any types; this is `runL_sim` at `hsim_world` and `psim_world`, read on transitions. -/
+theorem toTransition_world_sim {R : τ₁ → τ₂ → Prop} {h₁ : Handler E τ₁ ε} {h₂ : Handler E τ₂ ε}
+    (hh : HSim R h₁ h₂) {α : Type} (x : Prog E ρ ε α) {w w' : ρ × τ₁} {v : ρ × τ₂}
+    (hR : World R w v)
+    (ht : (handle (Handler.at (Lens.snd ρ τ₁) h₁) (inWorld τ₁ x)).toTransition w w') :
+    ∃ v', (handle (Handler.at (Lens.snd ρ τ₂) h₂) (inWorld τ₂ x)).toTransition v v' ∧
+      World R w' v' := by
+  obtain ⟨a, tr, hr⟩ := (toTransition_handle _ _ _ _).1 ht
+  obtain ⟨o₂, ho₂, he, hs⟩ := runL_sim (hsim_world hh) hr trivial _ v (psim_world R x) hR
+  cases o₂ with
+  | ok a' v' => exact ⟨v', (toTransition_handle _ _ _ _).2 ⟨a', tr, ho₂⟩, hs⟩
+  | err e v' => cases he
+
 end Prog
 
 /-! ## Several effects at once (Velvet's `EffSum`) -/

@@ -1,0 +1,73 @@
+name: tlc-certificates
+on:
+  push:
+    paths: ["tlc/**", "formal/Cert/**", "formal/SpockIR/**", "spock/**", "ci/live_weak.spock.tail", ".github/workflows/tlc-certificates.yml"]
+  workflow_dispatch:
+jobs:
+  # TLC dumps the state graphs of refinements from tlaplus/Examples, their fairness derived
+  # from the Spec formulas (tlc/fairness.py, with its negative tests); tlc/emit.py writes their
+  # certificates; the Lean checker (formal/Cert, tlccert) checks them, rejects seeded wrong
+  # ones, and no certificate is made for a refinement whose liveness fails (F0016).
+  end-to-end:
+    runs-on: jog
+    timeout-minutes: 60
+    env:
+      # Pinned inputs. TLC's v1.8.0 release is rolling, so the jar's digest is checked: when the
+      # release moves, update TLC_SHA256 deliberately (and the numbers in F0016).
+      TLC_SHA256: 28db9aefb82351b746c3d87cfab58a9c82ae704ebcc9ee7544b79e68462d6f1b
+      EXAMPLES_COMMIT: efba04f0a2b0bafea3959d7564c0a3d4019b1cea
+      TLAPM_COMMIT: b16145321187c954de9e7415f414db333088fbcd
+      COMMUNITY_COMMIT: debd73dfc00836b85ce6691ca6a1273c4308f68c
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: spock
+      - name: build spock (for the Spock/TLC differential)
+        working-directory: spock
+        run: |
+          rustup toolchain install 1.97 --profile minimal
+          cargo +1.97 build -q --release --bin spock
+      - run: curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none && echo "$HOME/.elan/bin" >> $GITHUB_PATH
+      # At most two modules at once, as in certificates.yml: a cold build peaks at 2.8 GB.
+      - name: build the Lean checker
+        working-directory: formal/Cert
+        shell: bash
+        env:
+          LEAN_NUM_THREADS: "2"
+        run: lake build 2>&1 | tee build.log
+      - name: no sorry, no axioms beyond Lean's three
+        working-directory: formal/Cert
+        run: |
+          if grep -nE "declaration uses .sorry.|sorryAx" build.log; then exit 1; fi
+          grep -o "depends on axioms: \[.*\]" build.log | sort | uniq -c
+          if grep -o "depends on axioms: \[.*\]" build.log | grep -vE "^depends on axioms: \[(propext|Classical.choice|Quot.sound)(, (propext|Classical.choice|Quot.sound))*\]$"; then exit 1; fi
+      - name: fetch TLC, tlaplus/Examples, tlapm's library, CommunityModules
+        run: |
+          mkdir -p deps && cd deps
+          curl -fsSL -o tla2tools.jar https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
+          echo "$TLC_SHA256  tla2tools.jar" | sha256sum -c -
+          for r in "Examples $EXAMPLES_COMMIT" "tlapm $TLAPM_COMMIT" "CommunityModules $COMMUNITY_COMMIT"; do
+            set -- $r
+            git init -q "$1" && git -C "$1" fetch -q --depth 1 "https://github.com/tlaplus/$1" "$2" && git -C "$1" checkout -q FETCH_HEAD
+          done
+      - name: derive fairness, dump, emit and check certificates; fairness negatives
+        env:
+          TLA_LIBRARY: ${{ github.workspace }}/deps/tlapm/library:${{ github.workspace }}/deps/CommunityModules/modules
+        run: |
+          tlc/run.sh certs deps/Examples deps/tla2tools.jar
+          cat certs/results.md >> "$GITHUB_STEP_SUMMARY"
+      - name: TLA+-level mutants (pipeline verdict = TLC's verdict)
+        env:
+          TLA_LIBRARY: ${{ github.workspace }}/deps/tlapm/library:${{ github.workspace }}/deps/CommunityModules/modules
+        run: |
+          python3 tlc/tla_mutants.py formal/Cert/.lake/build/bin/tlccert deps/Examples deps/tla2tools.jar tla-mutants
+          { echo; echo "### TLA+-level mutants"; cat tla-mutants/tla_mutants.md; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Spock/TLC differential (isomorphic Worlds)
+        run: |
+          tlc/differential.sh certs
+          { echo; echo "### Spock/TLC differential"; cat certs/differential.md; } >> "$GITHUB_STEP_SUMMARY"

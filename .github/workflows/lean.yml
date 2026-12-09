@@ -4,11 +4,14 @@ on:
   workflow_dispatch:
 jobs:
   build:
-    runs-on: jog
+    # 8 GB (jog) killed a process for lack of memory on Dec 9 at a 7.5 GB peak; jog-4vcpu has 16 GB.
+    runs-on: jog-4vcpu
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
-      - run: curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none && echo "$HOME/.elan/bin" >> $GITHUB_PATH
+      - uses: ./.github/actions/lean
+        with:
+          key: composed
       - name: build Composed and its TypedTLA dependency
         working-directory: formal/Composed
         shell: bash
@@ -38,7 +41,9 @@ jobs:
             pins: 8626b0e698f278710d6fdccb42282284381a78d9
     steps:
       - uses: actions/checkout@v5
-      - run: curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none && echo "$HOME/.elan/bin" >> $GITHUB_PATH
+      - uses: ./.github/actions/lean
+        with:
+          key: interop-${{ matrix.package }}
       - name: check the toolchain is 4.35
         working-directory: formal/Interop/${{ matrix.package }}
         run: grep -qx 'leanprover/lean4:v4.35.0' lean-toolchain && lean --version | grep -q 'version 4.35.0'

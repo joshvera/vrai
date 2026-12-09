@@ -1,0 +1,46 @@
+{
+  "name": "EWD840 => SyncTerminationDetection (N = 3)",
+  "sources": [
+    "specifications/ewd840"
+  ],
+  "concrete": "TLC_EWD840",
+  "abstract": "TLC_SyncTD",
+  "helpers": [
+    {
+      "fairness": "WF_vars(System)",
+      "instances": 1
+    }
+  ],
+  "spec": [
+    {
+      "fairness": "WF_vars(DetectTermination)",
+      "instances": 1
+    }
+  ],
+  "reference_cfg": "TLC_EWD840_ref",
+  "mutate": {
+    "module": "EWD840",
+    "from": "Init ==",
+    "to": "vars =="
+  },
+  "mutate_constants": [
+    {
+      "tag": "N2",
+      "subs": [
+        [
+          "N = 3",
+          "N = 2"
+        ]
+      ]
+    },
+    {
+      "tag": "N4",
+      "subs": [
+        [
+          "N = 3",
+          "N = 4"
+        ]
+      ]
+    }
+  ]
+}

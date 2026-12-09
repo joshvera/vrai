@@ -7,7 +7,7 @@ import Composed.EffectAbort
 a failed run can change the driver's state. The driver theorem over `Steps` says nothing about
 the lines written after such a run (`leaky` in `Examples/NetAttemptHidden.lean`: `HSim`, a send
 that times out after it sent, and the next line is rejected). This file defines the executions
-the driver theorem over attempts is about. The theory is in six files:
+the driver theorem over attempts is about. The theory is in nine files:
 
 | file | content |
 |---|---|
@@ -17,6 +17,9 @@ the driver theorem over attempts is about. The theory is in six files:
 | `EffectAnswer.lean` | when the validator answers |
 | `EffectFrontier.lean` | never rejected, exactly: `SafeF`, `FClosed` |
 | `EffectAdequacy.lean` | coverage excludes the driver that does nothing |
+| `EffectAttemptOps.lean` | failed attempts after operations returned: the bounded validator theorem, from the operations |
+| `EffectHiddenFin.lean` | hidden steps of finite reach: the closer answers exactly, with no bound |
+| `EffectAnswerLoop.lean` | models with loops: the validator with no fuel answers |
 
 * An `Attempt` is one run of an action by the harness, by what it wrote: a good run and its
   line; a failed run after which the harness goes on and writes nothing (`failed`); a run the

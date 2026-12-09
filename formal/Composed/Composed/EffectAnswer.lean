@@ -16,8 +16,11 @@ class of models, so that those theorems are not vacuous there.
   any fuel, when its closer is exact on every frontier (`acheck_answers`). `Closer.id` is
   (`acheck_answers_id`), and so is the bounded closer `Hd.closerK n k` of a hidden relation
   whose successors are listed (`acheck_answers_closerK`).
-* Not covered: models with loops. For a listed model whose loops halt the search stops giving
-  up at some fuel (`Act.eval_halts`), but one fuel for a whole log is not proved here.
+* Models with loops are in `EffectAnswerLoop.lean`: there the validator searches with
+  `Act.evalF` and no fuel (`acheckF`), and answers on every log, also where a loop of the model
+  can run forever. For `acheck` itself, with loop fuel, one fuel for a whole log is not proved,
+  and where a loop can diverge there is none (`spin_never_answered` in
+  `Examples/NetAttemptLoop.lean`).
 -/
 
 namespace Composed
@@ -145,22 +148,27 @@ theorem abortOk_answers (front : List σ) (lab : Lab) (ops : List W) (a : Option
     · exact runsOk_answers hS.handlerListed hS.handlerNoLoop (hS.actsListed lab)
         (hS.actsNoLoop lab) front ops
 
+/-- The searches with fuel answer from every frontier, for a searchable model. -/
+theorem fuel_answers (P : σ → Prop) : (Search.fuel n h M N acts view).AnswersOn P where
+  line front ln _ :=
+    ⟨_, by simp only [Search.fuel]; rw [ite_eq_left (exhaustive_searchable hS [ln] front)]⟩
+  abort front lab ops a _ := abortOk_answers hS front lab ops a
+
+/-- **The validator answers on every log of a searchable model from a frontier in an invariant
+`P`**, with any fuel, when its closer says ok on the frontiers of states in `P`. Nothing is
+asked of the closer on other frontiers. -/
+theorem acheck_answersOn {G : σ → σ → Prop} {C : Closer σ G} {P : σ → Prop}
+    (hI : FrontInv P G h M acts view) (hok : ∀ front, (∀ s ∈ front, P s) → C.ok front = true)
+    (entries : List (ALine Lab W Ob A)) (front : List σ) (hf : ∀ s ∈ front, P s) :
+    ∃ res, acheck C n h M N acts view front entries = some res :=
+  acheckBy_answersOn (Search.fuel_exact.on P) hI (fuel_answers hS P) hok entries front hf
+
 /-- **The validator answers on every log of a searchable model**, from every frontier and with
-any fuel, when its closer is exact on every frontier. -/
-theorem acheck_answers {G : σ → σ → Prop} {C : Closer σ G} (hok : ∀ front, C.ok front = true) :
-    ∀ (entries : List (ALine Lab W Ob A)) (front : List σ),
-      ∃ res, acheck C n h M N acts view front entries = some res
-  | [], front => ⟨_, by rw [acheck, ite_eq_left (hok front)]⟩
-  | .line ln :: rest, front => by
-    obtain ⟨res, hres⟩ := acheck_answers hok rest
-      (checkLines n h M acts view (C.list front) [ln])
-    refine ⟨res, ?_⟩
-    rw [acheck, ite_eq_left]
-    · exact hres
-    · rw [hok front, exhaustive_searchable hS]; rfl
-  | .abort lab ops a :: rest, front => by
-    obtain ⟨b, hb⟩ := abortOk_answers (N := N) hS (C.list front) lab ops a
-    exact ⟨_, by rw [acheck, ite_eq_left (hok front), hb]; rfl⟩
+any fuel, when its closer is exact on every frontier: `acheck_answersOn` at `P = True`. -/
+theorem acheck_answers {G : σ → σ → Prop} {C : Closer σ G} (hok : ∀ front, C.ok front = true)
+    (entries : List (ALine Lab W Ob A)) (front : List σ) :
+    ∃ res, acheck C n h M N acts view front entries = some res :=
+  acheck_answersOn hS FrontInv.top (fun front _ => hok front) entries front fun _ _ => trivial
 
 /-- With no hidden steps the validator answers. -/
 theorem acheck_answers_id (entries : List (ALine Lab W Ob A)) (front : List σ) :

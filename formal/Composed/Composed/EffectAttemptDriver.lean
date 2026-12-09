@@ -16,9 +16,13 @@ every failed attempt the harness goes on after is matched by a gap of the model
 
 A statement "when the validator answers" is about a log only if the validator answers on it.
 `EffectAnswer.lean` proves that it does, for a model without loops, with `Closer.id` and with
-`Hd.closerK`. For a gap of infinite reach no closer answers (`appears_no_closer` in
+`Hd.closerK`. For hidden steps of finite reach `Hd.closerFin` answers with no bound on the
+failed attempts in a row (`attempts_answered_fin`, `EffectHiddenFin.lean`). For a gap of
+infinite reach no closer answers (`no_closer_of_infinite`; `appears_no_closer` in
 `Examples/NetAttemptHidden.lean`), so there the theorem about the validator is the bounded one,
-and `attempts_sim` is a statement about `Explains` only.
+and `attempts_sim` is a statement about `Explains` only. For a harness that goes on after
+operations returned the bounded theorem from the operations is in `EffectAttemptOps.lean`, and
+for a model with loops the validator is `acheckF` (`EffectAnswerLoop.lean`).
 
 `verdict_accepts_of_skips` is `verdict_accepts`, the case of a harness that goes on after no
 failure. `ends_sim` is the one proof behind `attempts_sim` and `attempts_simK`.
@@ -188,18 +192,30 @@ theorem attempts_sim (hR : R s₁ s₂)
   obtain ⟨t, hl, hc⟩ := attempts_cases hs
   exact ends_sim hh M ha hv N (hP.gapSim_reach hF) hR hl hc
 
+/-- **No validator with exact searches rejects the log of any execution**: the one statement
+behind `acheck_attempts` (searches with fuel) and `acheckF_attempts` (searches with no fuel).
+The searches need be exact only on the frontiers in an invariant `P` that holds the start. When
+the validator answers, its answer allows an end that stands where the driver does. -/
+theorem acheckBy_attempts {P : σ₂ → Prop} {S : Search σ₂ Lab W Ob A} (C : Closer σ₂ G₂)
+    (hS : S.ExactOn P h₂ M N acts₂ view₂) (hI : FrontInv P G₂ h₂ M acts₂ view₂) (hp : P s₂)
+    (hR : R s₁ s₂) (hs : Steps (AttStep rc h₁ M N acts₁ view₁) (.live s₁) atts o₁)
+    {res : AEnd σ₂} (hver : acheckBy C S [s₂] (logOf atts) = some res) :
+    ∃ o₂, res.Has o₂ ∧ aGap R o₁ o₂ := by
+  obtain ⟨o₂, hst, hR'⟩ := attempts_sim hh M ha hv N hP hF hR hs
+  exact ⟨o₂, (acheckBy_exactOn hS hI _ _ res (fun _ h => List.mem_singleton.1 h ▸ hp) hver o₂).2
+    ⟨s₂, List.mem_singleton_self _, hst⟩, hR'⟩
+
 /-- **The validator does not reject the log of any execution.** When it answers, its answer
 allows an end that stands where the driver does. With `Closer.id` there are no hidden steps and
 the failures are atomic, and the validator answers whenever no search gave up. With
 `Hd.closer n k` the failures are matched by hidden steps, and the validator answers only where
 the hidden reach is finite; where it is not, no closer answers and the statement to use is
-`acheck_attemptsK`. -/
+`acheck_attemptsK`. The case of `acheckBy_attempts` for the searches with fuel. -/
 theorem acheck_attempts (C : Closer σ₂ G₂) (hR : R s₁ s₂)
     (hs : Steps (AttStep rc h₁ M N acts₁ view₁) (.live s₁) atts o₁) {n : Nat} {res : AEnd σ₂}
     (hver : acheck C n h₂ M N acts₂ view₂ [s₂] (logOf atts) = some res) :
-    ∃ o₂, res.Has o₂ ∧ aGap R o₁ o₂ := by
-  obtain ⟨o₂, hst, hR'⟩ := attempts_sim hh M ha hv N hP hF hR hs
-  exact ⟨o₂, (acheck_exact_gap _ _ res hver o₂).2 ⟨s₂, List.mem_singleton_self _, hst⟩, hR'⟩
+    ∃ o₂, res.Has o₂ ∧ aGap R o₁ o₂ :=
+  acheckBy_attempts hh M ha hv N hP hF C (Search.fuel_exact.on _) FrontInv.top trivial hR hs hver
 
 theorem attempts_not_rejected (C : Closer σ₂ G₂) (hR : R s₁ s₂)
     (hs : Steps (AttStep rc h₁ M N acts₁ view₁) (.live s₁) atts o₁) {n : Nat} {res : AEnd σ₂}

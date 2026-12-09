@@ -25,6 +25,11 @@ that nothing relies on.
 | `accepted_discipline_init` | Faithful.lean | the same for `init` |
 | `accepted_discipline_checked` | Instance.lean | `accepted_discipline` with the driver "the model's handler, or give up" (`orGiveUp`) and with `OpsPair`, `WellCalled` and the absence of IR failures discharged by boolean checks |
 | `TokenRingBag.pass_discipline` | TokenRing.lean | the conclusion on a real model: `pass(s₀, 0)` of the token ring over a bag, from its initial state |
+| `reach_upTo` | Instance.lean | where the listed layers are closed (`closedB`: every state at step `K+1` is, as a term, a state within `K` steps), every state the model reaches is one of the listed ones |
+| `TokenRingBag.pass_discipline_reach`, `deliver_discipline_reach`, `pass_good_reach`, `deliver_good_reach` | TokenRing.lean | the conclusion for `pass` at every node and for `deliver`, at every state the ring reaches (six states; the layer fixpoint is `layers_closed`), and a good run for each successor there |
+| `accepted_discipline_driver` | Instance.lean | `accepted_discipline` from boolean checks for any driver with `HSim`, `Total` and no loop; `accepted_discipline_checked` is its instance |
+| `hsim_table`, `driver_good_run` | Driver.lean | a table driver over its own state type simulates the model's handler when the kernel checks each row against the evaluator; each successor is the end of a good run under the driver where `Composed.Source.runs` lists one |
+| `TokenRingBag.pass_discipline_slot`, `deliver_discipline_slot`, `init_discipline_slot`, `pass_good_slot`, `deliver_good_slot`, `slot_pass_good_run`, `slot_init_good_run` | TokenRingSlot.lean | the conclusion and the good runs under a one-slot network with state `Option Nat` (six table rows), independent of the model's handler, for `pass`, `deliver` and `init` |
 
 No `sorry`; the axioms are Lean's three (CI checks both, the token-ring instance included).
 
@@ -36,6 +41,11 @@ model: `orGiveUp h` runs the handler and turns a handler failure into a harness 
 simulates `h` (`HSim Eq`), is total and loop-free; `opsPairB` checks that every handler action
 with a result yields a pair literal; `WellCalled` and the absence of IR failures follow from a
 run of the evaluator that returns `ok` (`hIR_of_runAction`).
+
+A driver need not be the model's handler. Driver.lean gives a table driver over a state type of
+its own: rows of (operation, arguments, state, result, next state), anything else a harness
+failure. It is finite, so it answers finitely many (operation, state) pairs; that is a limit of
+the table driver, not of `accepted_discipline`.
 
 TokenRing.lean instantiates the result on `State::pass` of the token ring over a bag
 (`examples/effects/token_ring.spock`, model `bag`). The program is a Lean term written from the
@@ -88,7 +98,7 @@ holds a handle, whether or not the local is in range of the environments.
 ## Trusted
 
 The JSON decoder (`SpockIR.Json`) and the `op` marks read beside it; that the Lean evaluator
-(`evalF`, `stepD`) is Spock's semantics (tested by the walk diff); that the exported IR is what
+(`evalF`, `stepD`) is Spock's semantics (tested by the walk diff, F0014 §2 "The walk diff"); that the exported IR is what
 the engine runs. In the general theorems the hypotheses `OpsPair` and `WellCalled` are typing
 facts not re-checked; `accepted_discipline_checked` replaces them with checks, as on the token
 ring.

@@ -1,7 +1,7 @@
 name: certificates
 on:
   push:
-    paths: ["spock/**", "formal/Cert/**", "formal/SpockIR/**", "formal/Composed/**", "ci/cert*", ".github/workflows/certificates.yml"]
+    paths: ["spock/**", "formal/Cert/**", "formal/SpockIR/**", "formal/Composed/**", "ci/cert*", "ci/kernel_certs.sh", "ci/kernel_big_paths.py", ".github/workflows/kernel-big.yml", "ci/fair/**", "ci/vacuous/**", ".github/workflows/certificates.yml", ".github/actions/lean/**"]
   workflow_dispatch:
 jobs:
   # Spock emits certificates for corpus refinements; the Lean checker (formal/Cert) checks
@@ -12,10 +12,18 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
-      - run: curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none && echo "$HOME/.elan/bin" >> $GITHUB_PATH
+      - uses: ./.github/actions/lean
+        with:
+          key: cert
+      # LEAN_NUM_THREADS bounds how many modules Lake elaborates at once (Lake 5.0 of Lean
+      # 4.36 has no --jobs). Two is this runner's vCPU count: set, it does not depend on
+      # how many cores the runner reports. A cold build then peaks at 2.8 GB of the 8 GB
+      # (4.6 GB with four; measured in docs/F0014, "Every declared refinement").
       - name: build the Lean checker
         working-directory: formal/Cert
         shell: bash
+        env:
+          LEAN_NUM_THREADS: "2"
         run: lake build 2>&1 | tee build.log
       - name: no sorry, no axioms beyond Lean's three
         working-directory: formal/Cert
@@ -31,10 +39,15 @@ jobs:
         run: |
           rustup toolchain install 1.97 --profile minimal
           cargo +1.97 build -q --release --bin spock
-      - name: emit and check certificates
+      - name: emit and check certificates, one per refinement each model declares
         run: ci/certs.sh certs
       - name: the kernel-checked certificates are what spockcert --lean writes
         run: ci/kernel_certs.sh kernel-certs
+      # ewd840's kernel check is its own workflow (kernel-big.yml: weekly, and on a push to a
+      # file it depends on). This fails when a module it imports is in none of that
+      # workflow's push paths.
+      - name: the kernel-big workflow's paths cover what KernelBig imports
+        run: python3 ci/kernel_big_paths.py
   rust-tests:
     runs-on: jog
     timeout-minutes: 90
