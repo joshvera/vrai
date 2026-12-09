@@ -8,6 +8,8 @@ import Cert.ProgressLex
 import Cert.Live
 import Cert.NodeCert
 import Cert.LiveComplete
+import Cert.Flat
+import Cert.LiveChunk
 import Cert.FairPath
 import Cert.FairCore
 import Cert.Marks
@@ -37,6 +39,9 @@ import Cert.Kernel.SymRing
 #print axioms LeslieSim.CertOracle.refines_live
 #print axioms LeslieSim.LiveOracle.refines
 #print axioms LeslieSim.LGraph.check_iff
+#print axioms LeslieSim.ProgressOracle.check_toLex
+#print axioms LeslieSim.LiveOracle.check_intro
+#print axioms LeslieSim.LiveOracle.liveNode_of_check
 #print axioms SpockCert.certify_sound
 #print axioms SpockCert.certify_total
 #print axioms LeslieSim.LiveOracle.checkNode_congr
