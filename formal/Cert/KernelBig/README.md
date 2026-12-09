@@ -17,8 +17,16 @@ lake build KernelBig        # kernel-checks Ewd840.lean; prints the axioms of Ew
 ```
 
 `ci/kernel_certs.sh` re-emits the file from the source and diffs it on every push (seconds).
-The `kernel-big` job of `.github/workflows/certificates.yml` runs the build on
-`workflow_dispatch` only, on `jog-4vcpu` (16 GB).
+`.github/workflows/kernel-big.yml` runs the build on `jog-4vcpu` (16 GB): weekly, on
+`workflow_dispatch`, and on a push that changes a file in the import closure of
+`KernelBig.lean` or the Lake configuration. Its `paths` list names the `Cert` modules of
+that closure one by one; `ci/kernel_big_paths.py` (run by `certificates.yml` on every push
+to `formal/Cert`) fails when a module of the closure is missing from it, so a new import
+must be added there.
+
+Last local passes: tree `51d7ab2` plus this directory (870 s, 5.1 GB, below), and `ceff72c`
+(the independent review's run: 906 s, 5.26 GB peak). No file of the import closure has
+changed since `ceff72c`. The workflow's runs are the record from then on.
 
 ## Measured
 

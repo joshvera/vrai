@@ -33,9 +33,12 @@ jobs:
           rustup toolchain install 1.97 --profile minimal
           cargo +1.97 build -q --release --bin spock
       - run: curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none && echo "$HOME/.elan/bin" >> $GITHUB_PATH
+      # At most two modules at once, as in certificates.yml: a cold build peaks at 2.8 GB.
       - name: build the Lean checker
         working-directory: formal/Cert
         shell: bash
+        env:
+          LEAN_NUM_THREADS: "2"
         run: lake build 2>&1 | tee build.log
       - name: no sorry, no axioms beyond Lean's three
         working-directory: formal/Cert
