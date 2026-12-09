@@ -28,9 +28,31 @@
   "fairness_formulas": {
     "safety": "Init /\\ [][Next]_vars",
     "helpers": {
-      "Fair_System": {
-        "weak": "WF_vars(System)"
+      "Fair_System": "WF_vars(System)"
+    },
+    "abstract_safety": "Init /\\ [][Next]_vars",
+    "spec": {
+      "Fair_Detect": "WF_vars(DetectTermination)"
+    },
+    "constants": [
+      {
+        "tag": "N2",
+        "subs": [
+          [
+            "N = 3",
+            "N = 2"
+          ]
+        ]
+      },
+      {
+        "tag": "N4",
+        "subs": [
+          [
+            "N = 3",
+            "N = 4"
+          ]
+        ]
       }
-    }
+    ]
   }
 }

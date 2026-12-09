@@ -43,15 +43,34 @@
   "fairness_formulas": {
     "safety": "Init /\\ [][Next]_vars",
     "helpers": {
-      "Fair_Return": {
-        "weak": "(\\A c \\in Clients : WF_vars(unsat[c] = {} /\\ Return(c, alloc[c])))"
+      "Fair_Return": "(\\A c \\in Clients : WF_vars(unsat[c] = {} /\\ Return(c, alloc[c])))",
+      "Fair_Allocate": "(\\A c \\in Clients : WF_vars(\\E S \\in SUBSET Resources : Allocate(c, S)))",
+      "Fair_Schedule": "WF_vars(Schedule)"
+    },
+    "abstract_safety": "Init /\\ [][Next]_vars",
+    "spec": {
+      "Fair_Return": "(\\A c \\in Clients : WF_vars(Return(c, alloc[c])))",
+      "Fair_Allocate": "(\\A c \\in Clients : WF_vars(\\E S \\in SUBSET Resources : Allocate(c, S)))"
+    },
+    "constants": [
+      {
+        "tag": "R1",
+        "subs": [
+          [
+            "Resources = {r1, r2}",
+            "Resources = {r1}"
+          ]
+        ]
       },
-      "Fair_Allocate": {
-        "weak": "(\\A c \\in Clients : WF_vars(\\E S \\in SUBSET Resources : Allocate(c, S)))"
-      },
-      "Fair_Schedule": {
-        "weak": "WF_vars(Schedule)"
+      {
+        "tag": "R3",
+        "subs": [
+          [
+            "Resources = {r1, r2}",
+            "Resources = {r1, r2, r3}"
+          ]
+        ]
       }
-    }
+    ]
   }
 }

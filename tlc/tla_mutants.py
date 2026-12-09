@@ -36,7 +36,7 @@ OPS = [
 PER_EXAMPLE = int(os.environ.get("TLA_MUTANTS_PER_EXAMPLE", "7"))
 TIMEOUT = int(os.environ.get("TLA_MUTANT_TIMEOUT", "300"))
 # At least this many valid mutants, so that a broken setup (every mutant "invalid") fails.
-MIN_VALID = int(os.environ.get("TLA_MUTANTS_MIN_VALID", "45"))
+MIN_VALID = int(os.environ.get("TLA_MUTANTS_MIN_VALID", "65"))
 # The TLC errors that mean the mutated spec cannot be evaluated.
 TLC_REJECTS = re.compile(r"^TLC on \S+ failed: .*(Attempted to|The error occurred when TLC was "
                          r"evaluating|TLC was unable to fingerprint|not enumerable)")
@@ -90,35 +90,78 @@ def code_mutants(ex, examples):
         yield f"{name}@{i + 1}.{s + 1}", {m["module"] + ".tla": "\n".join(new)}, {}, lines[i].strip()
 
 
+def strength(formula, strong):
+    return formula.replace("WF_vars", "SF_vars") if strong else formula
+
+
+def spec_v(safety, formulas, conds, modes):
+    """`SpecV`: the safety part and each condition's formula at its mode's strength; a
+    condition whose mode is "drop" is left out. Returns the definition and the new list of
+    conditions (strengths updated, dropped ones removed)."""
+    fair, out = [], []
+    for c in conds:
+        mode = modes.get(c["op"], "keep")
+        if mode == "drop":
+            continue
+        strong = c["strong"] if mode == "keep" else mode == "strong"
+        fair.append(strength(formulas[c["op"]], strong))
+        out.append(dict(c, strong=strong))
+    return f"SpecV == {safety} /\\ " + " /\\ ".join(fair or ["TRUE"]) + "\n", out
+
+
+def variants(ex, f):
+    """(tag, helper modes, spec modes, cfg substitutions): each concrete condition dropped,
+    weakened (strong) or strengthened (weak); each abstract condition dropped, weakened, or
+    strengthened; each set of constants. Dropping or weakening a concrete condition, or
+    strengthening an abstract one, may break the refinement; the others keep it."""
+    for side, conds in (("helper", ex["helpers"]), ("spec", ex["spec"] if "spec" in f else [])):
+        for c in conds:
+            op = c["op"]
+            yield (f"{side}_drop_{op}", side, {op: "drop"}, [])
+            yield (f"{side}_{'weaken' if c['strong'] else 'strengthen'}_{op}", side,
+                   {op: "weak" if c["strong"] else "strong"}, [])
+    for k in f.get("constants", []):
+        yield (f"const_{k['tag']}", None, {}, k["subs"])
+
+
 def fairness_mutants(ex, ex_dir):
     f = ex.get("fairness_formulas")
     if not f:
         return
-    conc = open(os.path.join(ex_dir, ex["concrete"] + ".tla")).read()
-    ref = open(os.path.join(ex_dir, ex["reference_cfg"] + ".cfg")).read()
-    hs = f["helpers"]
-    variants = [("drop_" + op, op, None) for op in hs]
-    variants += [("weaken_" + op, op, "weak") for op, d in hs.items() if "strong" in d]
-    for tag, op, keep in variants:
-        def formula(o):
-            d = hs[o]
-            if o == op:
-                return d[keep] if keep else None
-            strong = next(h["strong"] for h in ex["helpers"] if h["op"] == o)
-            return d["strong" if strong else "weak"]
-        fair = [x for x in (formula(o) for o in hs) if x] or ["TRUE"]
-        w = conc.replace("====", f"SpecV == {f['safety']} /\\ " + " /\\ ".join(fair) + "\n====")
-        helpers = [dict(h) for h in ex["helpers"]]
-        if keep:
-            for h in helpers:
-                if h["op"] == op:
-                    h["strong"] = False
+    def read(name):
+        return open(os.path.join(ex_dir, name)).read()
+    conc, ref = read(ex["concrete"] + ".tla"), read(ex["reference_cfg"] + ".cfg")
+    for tag, side, modes, subs in variants(ex, f):
+        files, patch, what = {}, {}, tag
+        if side == "helper":
+            v, patch["helpers"] = spec_v(f["safety"], f["helpers"], ex["helpers"], modes)
+            w = conc.replace("====", v + "====")
+            for op, m in modes.items():
+                if m == "drop":
+                    w = re.sub(rf"\b{op}\b", "Dropped" + op[len("Fair"):], w)
+            files[ex["concrete"] + ".tla"] = w
+            files[ex["reference_cfg"] + ".cfg"] = re.sub(r"SPECIFICATION \w+", "SPECIFICATION SpecV", ref)
+            what = v.strip()
+        elif side == "spec":
+            # The abstract wrapper gets SpecV, and the concrete wrapper's reference check
+            # (`Refines`) is against it.
+            v, patch["spec"] = spec_v(f["abstract_safety"], f["spec"], ex["spec"], modes)
+            a = read(ex["abstract"] + ".tla").replace("====", v + "====")
+            for op, m in modes.items():
+                if m == "drop":
+                    a = re.sub(rf"\b{op}\b", "Dropped" + op[len("Fair"):], a)
+            files[ex["abstract"] + ".tla"] = a
+            files[ex["concrete"] + ".tla"] = re.sub(r"Refines == Abs!\w+", "Refines == Abs!SpecV", conc)
+            what = "abstract " + v.strip()
         else:
-            w = re.sub(rf"\b{op}\b", "Dropped" + op[len("Fair"):], w)
-            helpers = [h for h in helpers if h["op"] != op]
-        files = {ex["concrete"] + ".tla": w,
-                 ex["reference_cfg"] + ".cfg": re.sub(r"SPECIFICATION \w+", "SPECIFICATION SpecV", ref)}
-        yield tag, files, {"helpers": helpers}, f"{tag}: SpecV fairness " + " /\\ ".join(fair)
+            for name in os.listdir(ex_dir):
+                if name.endswith(".cfg"):
+                    text = read(name)
+                    for a, b in subs:
+                        text = text.replace(a, b)
+                    files[name] = text
+            what = "constants " + ", ".join(b for _, b in subs)
+        yield tag, files, patch, what
 
 
 def run(cmd, **kw):
@@ -151,16 +194,22 @@ def check(tlccert, ex_path, examples, jar, d, name, files, patch):
         if TLC_REJECTS.search(msg.splitlines()[0]):
             return "invalid", msg.splitlines()[0][:160]
         return "dump refused", msg[-300:]
-    verdict = json.load(open(world))["stats"]["reference"]["verdict"]
+    wj = json.load(open(world))
+    verdict = wj["stats"]["reference"]["verdict"]
     e = run([sys.executable, os.path.join(here, "emit.py"), world, cert])
     if e.returncode == 0:
         ok = ": pass" in run([tlccert, "--world", world, cert]).stdout
-        outcome = "certified" if ok else "emitted, tlccert fails"
+        # How much a certified mutant exercises the ranking: its states, fairness
+        # instances (spec / helpers) and the ranking's depth.
+        depth = re.search(r"depth (\d+)", e.stdout)
+        outcome = ("certified" if ok else "emitted, tlccert fails") + (
+            f" [{len(wj['concrete']['succ'])} states, {len(wj['spec'])}/{len(wj['helpers'])}"
+            f" instances, depth {depth.group(1) if depth else '?'}]")
     else:
         run([sys.executable, os.path.join(here, "emit.py"), "--force", world, cert])
         forced = ": pass" in run([tlccert, "--world", world, cert]).stdout
         outcome = "forced certificate passes" if forced else "refused"
-    agree = (verdict, outcome) in {("holds", "certified"), ("violated", "refused")}
+    agree = (verdict, outcome.split(" [")[0]) in {("holds", "certified"), ("violated", "refused")}
     return ("agree" if agree else "DISAGREE"), f"TLC {verdict}; pipeline {outcome}"
 
 
