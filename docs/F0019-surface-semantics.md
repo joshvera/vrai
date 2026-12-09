@@ -476,8 +476,13 @@ Limits of S2 as a base for S3 and S4:
   `elab`'s output (a typed tree checked by a total checker). To decide before S4.
 - No Lean unit tests; all evidence is differential.
 
-Open: whether to port the effect checks (the largest gap, needed before effects models are in
-scope for D1) or record them as a documented superset. Constraint semantics for S4 is adopted
+Effect discipline (proposal): do not port Rust's effect checks. `docs/discipline.md` already makes
+the Lean checker in `formal/Discipline` (`WT`, `SCommitted` on IR actions, `accepted_discipline`)
+the normative discipline, with Rust's typed check "a fast first pass that nothing relies on". The
+surface meaning is then `check` followed by that checker: on Rust's IR in phase A (it already runs
+in CI on every effects model), and on M3's lowering of `elab`'s output in phase B. Limit: a model
+Rust rejects has no Rust IR, so until phase B the Discipline side can be compared with Rust only
+where Rust accepts. Constraint semantics for S4 is adopted
 from `formal/SpockIR/SpockIR/Constraint.lean` (PR 41) so the two layers agree: a state
 constraint guards the successor, not the source; an excluded successor is checked for invariants
 but neither stored nor expanded; a step constraint drops the step, not the state; initial states
