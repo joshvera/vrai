@@ -138,8 +138,17 @@ theorem ag_updateS (pv : List PathV) (cur new : Val) :
     Ag (updateS pv cur new) (updatePath pv cur new) := by
   unfold updateS; ag_leaf
 
+theorem ag_fixedVals (P : TypeId → Bool) (m : M (List Val)) : Ag (fixedVals P m) m := by
+  unfold fixedVals
+  cases m with
+  | error e => exact Ag.refl _
+  | ok xs =>
+    show Ag (if _ then _ else _) _
+    ag_leaf
+
 theorem ag_typeValsS (c : Ctx) (n : Nat) (t : TyId) : Ag (typeValsS c n t) (typeVals c n t) := by
-  unfold typeValsS; ag_leaf
+  unfold typeValsS
+  repeat' (first | (exact ag_fixedVals _ _) | (with_reducible exact Ag.refl _) | split)
 
 /-- One congruence step on a goal `Ag x y`. -/
 macro "ag_step" : tactic => `(tactic| first

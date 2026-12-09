@@ -124,22 +124,39 @@ theorem RD.atoms {c : Ctx} (hok : g.Ok c) {d : TypeId} {nm : String} {names : Li
     · obtain ⟨i, -, rfl⟩ := List.mem_map.1 hx; exact wf_atom _ _
   · obtain ⟨i, -, rfl⟩ := List.mem_map.1 hx; exact wf_atom _ _
 
+theorem fixedVals_ok {P : TypeId → Bool} (hg : g.Within P) {m : M (List Val)} {xs : List Val}
+    (h : fixedVals P m = .ok xs) : ∀ x ∈ xs, WF x ∧ x.rename g = x := by
+  unfold fixedVals at h
+  cases m with
+  | error e => cases h
+  | ok ys =>
+    replace h : (if _ then _ else _ : M (List Val)) = .ok xs := h
+    split at h
+    · rename_i hall
+      cases h
+      intro x hx
+      have := List.all_eq_true.1 hall x hx
+      simp only [Bool.and_eq_true, Bool.not_eq_true'] at this
+      exact ⟨⟨this.1.1, this.1.2⟩, rename_of_not_mentions hg x this.2 ⟨this.1.1, this.1.2⟩⟩
+    · cases h
+
 theorem rd_type {c : Ctx} (hok : g.Ok c) {n : Nat} {t : TyId} {xs : List Val}
     (h : typeValsS c n t = .ok xs) : RD g (Dom.of c.perm xs) (Dom.of c.perm xs) := by
   unfold typeValsS at h
-  cases n with
-  | zero =>
-    split at h <;> first | cases h | skip
-    split at h <;> cases h
-  | succ n =>
-    split at h
-    · rename_i e
+  split at h
+  · rename_i e
+    cases n with
+    | zero => cases h
+    | succ n =>
       rw [typeVals] at h; simp only [e] at h
       cases h
       exact RD.fixed fun x hx => by
         simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
         rcases hx with rfl | rfl <;> exact ⟨wf_bool _, rfl⟩
-    · rename_i lo hi e
+  · rename_i lo hi e
+    cases n with
+    | zero => cases h
+    | succ n =>
       rw [typeVals] at h; simp only [e] at h
       cases h1 : (c.consts[lo]?.getD default).asInt with
       | error _ => rw [h1] at h; cases h
@@ -149,14 +166,17 @@ theorem rd_type {c : Ctx} (hok : g.Ok c) {n : Nat} {t : TyId} {xs : List Val}
         | ok b =>
           rw [h1, h2] at h
           exact RD.fixed (rangeVals_int h)
-    · rename_i d e
-      split at h
-      · rename_i nm names e2
+  · rename_i d e
+    split at h
+    · rename_i nm names e2
+      cases n with
+      | zero => cases h
+      | succ n =>
         rw [typeVals] at h; simp only [e, e2] at h
         cases h
         exact RD.atoms hok e2
-      · cases h
-    · cases h
+    · exact RD.fixed (fixedVals_ok hok.within h)
+  · exact RD.fixed (fixedVals_ok hok.within h)
 
 /-! ### Outcomes -/
 

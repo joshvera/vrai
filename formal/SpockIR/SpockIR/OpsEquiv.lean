@@ -314,6 +314,25 @@ theorem rel_remove {m k : Val} (hm : WF m) (hk : WF k) (hc : keyOk k m = true) :
   have := (wf_map.1 hm).1 e ((mem_erase hK.ck).1 he).1
   exact ⟨this.1.1, this.2.1⟩
 
+theorem rel_slice {x lo hi : Val} (hx : WF x) :
+    RelM (RV0 g) (builtinVals .slice [x, lo, hi])
+      (builtinVals .slice [x.rename g, lo.rename g, hi.rename g]) := by
+  cases x <;> try exact rfl
+  rename_i xs
+  cases lo <;> try exact rfl
+  cases hi <;> try exact rfl
+  rename_i a b
+  rw [rename_seq, rename_int, rename_int]
+  show RelM (RV0 g) (if _ then _ else _) (if _ then _ else _)
+  rw [List.length_map]
+  split
+  · exact rfl
+  · show RV0 g (.seq ((xs.drop a.toNat).take (b - a).toNat))
+      (.seq (((xs.map (rename g)).drop a.toNat).take (b - a).toNat))
+    rw [← List.map_drop, ← List.map_take]
+    exact rel_seq g fun v hv =>
+      (wf_seq.1 hx).1 v (List.mem_of_mem_drop (List.mem_of_mem_take hv))
+
 theorem rel_builtinS {P : TypeId → Bool} (hg : g.Within P) (b : Builtin) {vs : List Val}
     (h : ∀ v ∈ vs, WF v) :
     RelM (RV0 g) (builtinS P b vs) (builtinS P b (vs.map (rename g))) := by
@@ -343,7 +362,12 @@ theorem rel_builtinS {P : TypeId → Bool} (hg : g.Within P) (b : Builtin) {vs :
            split
            · first | exact rel_hasKey g hm hk (by assumption) | exact rel_remove g hm hk (by assumption)
            · exact rfl)
-    | _ :: _ :: _ :: _, _ => cases b <;> exact rfl
+    | [x, lo, hi], h =>
+      have hx := h x (List.mem_cons_self ..)
+      cases b <;> first
+        | exact rfl
+        | exact rel_slice g hx
+    | _ :: _ :: _ :: _ :: _, _ => cases b <;> exact rfl
   · rename_i hm
     have e : vs.map (rename g) = vs := map_eq_self fun v hv =>
       rename_of_not_mentions hg v (by

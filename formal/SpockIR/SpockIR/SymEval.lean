@@ -25,11 +25,12 @@ What differs from `evalF`:
   comprehension check their elements; every node's value is checked homogeneous (`okVal`).
   Well-typedness is not proved from the IR's types: the checks are dynamic.
 * **Built-ins.** On arguments with atoms of a permuted type only `len`, `keys`, `hasKey`,
-  `remove`, `push`, `head`, `tail`, `elements`; any built-in (`min`, `max`, `subsets`, ...) on
+  `remove`, `push`, `head`, `tail`, `slice`, `elements`; any built-in (`min`, `max`, `subsets`, ...) on
   other arguments, with a canonical answer.
 * **Atoms by name.** A literal atom of a permuted type and every atom pattern are refused:
   a pattern compares atoms by index.
-* **Type domains** are `Bool`, a range, or atoms. `sumOf` refuses a sum that overflows in
+* **Type domains** are `Bool`, a range, the atoms of a type, or a finite type whose values
+  hold no atom of a permuted type (`fixedVals`). `sumOf` refuses a sum that overflows in
   some order of its terms.
 
 A refusal is an `unsupported` error: inconclusive, as elsewhere in the evaluator.
@@ -161,7 +162,8 @@ the order of a set; on other arguments any, with its answer checked. -/
 def builtinS (P : TypeId → Bool) (b : Builtin) (vs : List Val) : M Val :=
   if vs.any (Val.mentions P) then
     match b, vs with
-    | .len, [_] | .keys, [_] | .push, [_, _] | .head, [_] | .tail, [_] | .elements, [_] =>
+    | .len, [_] | .keys, [_] | .push, [_, _] | .head, [_] | .tail, [_] | .elements, [_]
+    | .slice, [_, _, _] =>
       builtinVals b vs
     | .hasKey, [m, k] | .remove, [m, k] =>
       if keyOk k m then builtinVals b vs else unsup "a key of another type than the map's"
@@ -206,15 +208,23 @@ structure Dom where
 
 def Dom.of (P : TypeId → Bool) (xs : List Val) : Dom := ⟨!xs.any (Val.mentions P), xs⟩
 
-/-- A type domain under a symmetry: `Bool`, a range, or atoms. -/
+/-- The values, if each is well-formed and holds no atom of a permuted type: no renaming
+changes them or their order. -/
+def fixedVals (P : TypeId → Bool) (m : M (List Val)) : M (List Val) := do
+  let xs ← m
+  if xs.all fun v => Val.canon v && Val.compat v v && !Val.mentions P v then pure xs
+  else unsup "a type domain under a symmetry whose values hold atoms of a permuted type"
+
+/-- A type domain under a symmetry: `Bool`, a range, the atoms of a type, or any finite type
+(a variant, a struct, a tuple, a set of them) whose values hold no atom of a permuted type. -/
 def typeValsS (c : Ctx) (n : Nat) (t : TyId) : M (List Val) :=
   match c.prog.tys[t]? with
   | some .bool => typeVals c n t
   | some (.range _ _) => typeVals c n t
   | some (.defn d) => match c.prog.types[d]? with
     | some { kind := .atoms _, .. } => typeVals c n t
-    | _ => unsup "a type domain under a symmetry that isn't Bool, a range or atoms"
-  | _ => unsup "a type domain under a symmetry that isn't Bool, a range or atoms"
+    | _ => fixedVals c.perm (typeVals c n t)
+  | _ => fixedVals c.perm (typeVals c n t)
 
 /-- `choose` among the matching elements: the only one; the least when the order is fixed. -/
 def chooseS (ord : Bool) (ms : List Val) : M Val :=
