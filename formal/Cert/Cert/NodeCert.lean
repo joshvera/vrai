@@ -115,16 +115,21 @@ def checkNode (n : Nat) : Bool :=
 def checkInit (k : Nat) (s : σ) : Bool :=
   decide (c.ini k < c.size) && decide (c.st (c.ini k) = s) && o.initB (c.rep (c.ini k))
 
-/-- The labelled graph of fairness pair `i`. -/
-def graph (i : ι) : LGraph κ where
+/-- The certificate graph with the helpers' enabledness and steps, and no fairness pair:
+    what the machine-closure test reads (ClosureTest.lean). -/
+def fgraph : LGraph κ where
   size := c.size
   deg := fun n => (o.succ (c.st n)).length
   tgt := c.tgt
-  q := c.q i
-  flag := o.flag c i
+  q := fun _ => false
+  flag := fun _ _ => false
   en := fun k n => o.HenB k (c.st n)
   hb := fun k n j => o.HB k (c.st n) (c.st (c.tgt n j))
   hs := fun k n => o.HB k (c.st n) (c.st n)
+
+/-- The labelled graph of fairness pair `i`. -/
+def graph (i : ι) : LGraph κ :=
+  { o.fgraph c with q := c.q i, flag := o.flag c i }
 
 def check : Bool :=
   allIdx (o.checkInit c) o.inits 0 && (List.range c.size).all (o.checkNode c) &&
@@ -201,7 +206,7 @@ theorem graph_closed (h : o.check c = true) (i : ι) : (o.graph c i).Closed := b
   simp only [checkNode, Bool.and_eq_true] at this
   have := allIdx_get this.2 j hj
   simp only [checkEdge, Bool.and_eq_true, decide_eq_true_eq] at this
-  simpa [graph] using this.1.1.1
+  simpa [graph, fgraph] using this.1.1.1
 
 /-- **Soundness of node-level certificates.** Every concrete behavior in which the helpful
     actions are fair (weakly or strongly, per `sf`) has an abstract behavior with the same

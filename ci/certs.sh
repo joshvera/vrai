@@ -63,6 +63,34 @@ while IFS='|' read -r sm why; do
   fi
   echo "$spec $model: refused ($why)"
 done < ci/certs_refused.txt
+# A vacuous refinement: ci/vacuous/phantom.spock's `stuck` never steps and declares fairness
+# of an action outside its `next`, so no behavior of it is fair. spock passes it and writes a
+# certificate; spockcert fails it (the model's fairness is not machine closed), whole and in
+# chunks. `toggles`, the same fairness on a model that takes the action, passes. So does
+# `avoids`: a strongly fair action outside `next` that a fair behavior stops being enabled
+# for, which is machine closed (the test is exact for strong fairness, LGraph.mcB_iff).
+for m in stuck toggles avoids; do
+  (cd spock && ./target/release/spock check ../ci/vacuous/phantom.spock --model "$m" \
+     --certificate "$out/vacuous_$m.json" | tail -1)
+  (cd spock && ./target/release/spock check ../ci/vacuous/phantom.spock --model "$m" \
+     --ir-json "$out/vacuous_$m.ir.json")
+done
+for m in toggles avoids; do
+  "$spockcert" --ir "$out/vacuous_$m.ir.json" "$out/vacuous_$m.json"
+  for j in 0 1; do
+    "$spockcert" --chunk "$j/2" --ir "$out/vacuous_$m.ir.json" "$out/vacuous_$m.json"
+  done
+done
+said=$("$spockcert" --ir "$out/vacuous_stuck.ir.json" "$out/vacuous_stuck.json" || true)
+if ! grep -qF "fail (the model's fairness is not machine closed: " <<< "$said"; then
+  echo "stuck: expected a failure for fairness that is not machine closed"; echo "$said"; exit 1
+fi
+# The machine-closure test runs in chunk 0: that chunk fails, and the other passes.
+if "$spockcert" --chunk 0/2 --ir "$out/vacuous_stuck.ir.json" "$out/vacuous_stuck.json"; then
+  echo "stuck: chunk 0 of a vacuous certificate passed"; exit 1
+fi
+"$spockcert" --chunk 1/2 --ir "$out/vacuous_stuck.ir.json" "$out/vacuous_stuck.json"
+echo "stuck: refused, its fairness is not machine closed"
 # A liveness-failing refinement: write_through_cache's `live` with its strong helper made
 # weak. spock refuses it; `live`'s certificate carrying its program fails spockcert.
 neg=spock/specs/zz_live_weak.spock
