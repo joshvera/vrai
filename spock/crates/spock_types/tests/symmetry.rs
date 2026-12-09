@@ -126,3 +126,85 @@ fn code_the_search_doesnt_run_doesnt_warn() {
     let (_, warnings) = load_warned("pick.spock", &source, Some("sym"), false).unwrap();
     assert!(warnings.is_empty(), "{warnings:?}");
 }
+
+/// A handler that broadcasts to every peer in atom order, as an implementation that loops
+/// over its peers by id does: `r1` always hears first. Renaming `r1` and `r2` gives a wire
+/// the model never builds, so the model is not symmetric in `RM`, and the reduced search
+/// reported ok on an order claim the plain search finds false in five steps
+/// (bench/effects/symmetry/two_phase_sym.spock).
+const WIRE: &str = "
+type RM;
+
+interface Net {
+    action new() -> Net;
+    action decide(self) -> Net;
+    action hear(self, rm: RM) -> Net;
+}
+
+struct Wire { wire: Seq<RM> }
+
+impl Wire {
+    action new() -> Wire { Wire { wire: [] } }
+    action decide(self) -> Wire { Wire { wire: self.wire ++ [r for r: RM] } }
+    action hear(self, rm: RM) -> Wire {
+        require self.wire.len() > 0 && self.wire.head() == rm;
+        Wire { wire: self.wire.tail() }
+    }
+}
+
+struct State { decided: Bool, heard: Set<RM>, net: Net }
+
+impl State {
+    action init() -> State { let net = Net::new(); State { decided: false, heard: {}, net } }
+    action decide(self) -> State {
+        require !self.decided;
+        let net = self.net.decide();
+        Self { ..self, decided: true, net }
+    }
+    action hear(self, rm: RM) -> State {
+        let net = self.net.hear(rm);
+        Self { ..self, heard: self.heard | {rm}, net }
+    }
+    action next(self) -> State { any { self.decide(), any rm: RM { self.hear(rm) } } }
+}
+
+model plain {
+    type Net = Wire;
+    type RM = {r1, r2, r3};
+    init = State::init;
+    next = State::next;
+    deadlock = false;
+}
+
+model sym {
+    ..plain;
+    symmetry = [RM];
+}
+
+// The same order from a sequence: kept, not made up from atom order.
+model sym_seq_domain {
+    ..plain;
+    symmetry = [RM];
+}
+";
+
+#[test]
+fn a_sequence_in_atom_order_under_symmetry_is_an_error() {
+    let errors = load_warned("wire.spock", WIRE, Some("sym"), false).unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let e = &errors[0];
+    assert!(!e.warning);
+    assert!(
+        e.message.starts_with("symmetry over RM, but this sequence lists RM's atoms"),
+        "{}",
+        e.message
+    );
+    assert_eq!(&WIRE[e.span.lo as usize..e.span.hi as usize], "[r for r: RM]");
+    assert!(load_warned("wire.spock", WIRE, Some("plain"), false).is_ok());
+}
+
+#[test]
+fn a_sequence_over_a_sequence_under_symmetry_is_not_an_error() {
+    let spec = WIRE.replace("[r for r: RM]", "[r for r in self.wire]");
+    assert!(load_warned("wire.spock", &spec, Some("sym_seq_domain"), false).is_ok());
+}

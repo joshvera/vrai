@@ -227,6 +227,10 @@ fn lower_files(
             .in_file(&program.files[invalid.span.file as usize]);
         return Err(vec![d]);
     }
+    let ordered = symmetry_site.ordered(&lowerer.program);
+    if !ordered.is_empty() {
+        return Err(ordered);
+    }
     let warnings = symmetry_site.warnings(&lowerer.program);
     Ok(crate::Loaded { program: lowerer.program, expect: lowerer.expect, warnings })
 }
@@ -258,6 +262,37 @@ impl SymmetrySite {
         SymmetrySite { model: model.name.text.clone(), span, plain }
     }
 
+    /// An error for each sequence comprehension the search runs that keeps the order of
+    /// permuted atoms ([`crate::symmetry::ordered`]).
+    fn ordered(&self, program: &ir::Program) -> Vec<Diagnostic> {
+        let found = crate::symmetry::ordered(program, &program.model.symmetry);
+        found
+            .iter()
+            .map(|b| {
+                let ty = type_names(program, &b.types);
+                let message = format!(
+                    "symmetry over {ty}, but this sequence lists {ty}'s atoms in spock's order, \
+                     which renaming them changes: the reduced search would miss states"
+                );
+                let span = Span { lo: b.span.lo, hi: b.span.hi };
+                let mut d =
+                    Diagnostic::new(span, message).in_file(&program.files[b.span.file as usize]);
+                if let Some(at) = self.span
+                    && program.files.first().is_some_and(|main| d.file.as_deref() == Some(main))
+                {
+                    d = d.note(at, format!("model {} declares the symmetry here", self.model));
+                }
+                d.note(
+                    span,
+                    format!(
+                        "fix: build a set (`{{ .. for .. }}`) or a map keyed by {ty} instead, or \
+                         remove {ty} from `symmetry`"
+                    ),
+                )
+            })
+            .collect()
+    }
+
     /// A warning for each `choose` the search runs that may break the model's symmetry.
     fn warnings(&self, program: &ir::Program) -> Vec<crate::Warning> {
         let breakers = crate::symmetry::breakers(program, &program.model.symmetry);
@@ -267,11 +302,7 @@ impl SymmetrySite {
     fn warning(&self, program: &ir::Program, b: &crate::symmetry::Breaker) -> crate::Warning {
         let mut names: Vec<&str> = b.types.iter().map(|t| program.def(*t).name.as_str()).collect();
         names.sort();
-        let ty = &match names.as_slice() {
-            [one] => one.to_string(),
-            [init @ .., last] => format!("{} and {last}", init.join(", ")),
-            [] => String::new(),
-        };
+        let ty = &type_names(program, &b.types);
         let any_ty = names.join(" or ");
         let message = format!(
             "symmetry over {ty} may be unsound: `choose` picks the least match in spock's \
@@ -307,6 +338,17 @@ impl SymmetrySite {
         let diagnostic =
             d.note(span, format!("fix: {fix}")).note(span, format!("verify: {verify}"));
         crate::Warning { code: "symmetry-choose", diagnostic, fix, verify }
+    }
+}
+
+/// `A`, `A and B`, `A, B and C`: the permuted types' names, sorted.
+fn type_names(program: &ir::Program, types: &[ir::TypeId]) -> String {
+    let mut names: Vec<&str> = types.iter().map(|t| program.def(*t).name.as_str()).collect();
+    names.sort();
+    match names.as_slice() {
+        [one] => one.to_string(),
+        [init @ .., last] => format!("{} and {last}", init.join(", ")),
+        [] => String::new(),
     }
 }
 

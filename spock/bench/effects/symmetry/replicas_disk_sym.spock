@@ -1,0 +1,131 @@
+// Symmetry with effects: per-node storage as keyed effect instances (F0014 rev 2.9,
+// `disk: Map<Node, Storage>`), Node atoms, `symmetry = [Node]`. A client writes a value
+// to every replica; each replica saves it to its own disk before it acks; a replica can crash,
+// losing its memory and whatever its disk had not made durable, and recover from its disk.
+// Invariant: once every replica is up, a value acked by a majority is still held by one.
+//
+//   Sync      save is durable at once
+//   Buffered  save is buffered until fsync; crash drops the buffer, but the replica acks
+//             right after save (the durability bug the invariant should catch)
+type Node;
+
+const MAXV: Int = 2;
+
+type Val = 1..=MAXV;
+
+interface Storage {
+    action new() -> Storage;
+    action save(self, v: Int) -> Storage;
+    action fsync(self) -> Storage;
+    action crash(self) -> Storage;
+    action load(self) -> (Storage, Int);
+}
+
+struct Sync { durable: Int }
+
+impl Sync {
+    action new() -> Sync { Sync { durable: 0 } }
+    action save(self, v: Int) -> Sync { Sync { durable: v } }
+    action fsync(self) -> Sync { self }
+    action crash(self) -> Sync { self }
+    action load(self) -> (Sync, Int) { (self, self.durable) }
+}
+
+struct Buffered { durable: Int, buffer: Int }
+
+impl Buffered {
+    action new() -> Buffered { Buffered { durable: 0, buffer: 0 } }
+    action save(self, v: Int) -> Buffered { Buffered { ..self, buffer: v } }
+    action fsync(self) -> Buffered {
+        require self.buffer != 0;
+        Buffered { durable: self.buffer, buffer: 0 }
+    }
+    action crash(self) -> Buffered { Buffered { ..self, buffer: 0 } }
+    action load(self) -> (Buffered, Int) {
+        if self.buffer != 0 { (self, self.buffer) } else { (self, self.durable) }
+    }
+}
+
+struct State {
+    // The value each replica holds in memory, 0 when down or empty.
+    mem: Map<Node, Int>,
+    up: Set<Node>,
+    acked: Map<Int, Set<Node>>,
+    disk: Map<Node, Storage>,
+}
+
+impl State {
+    action init() -> State {
+        let h = Storage::new();
+        State {
+            mem: { n -> 0 for n: Node },
+            up: { n for n: Node },
+            acked: { v -> {} for v: Val },
+            disk: { n -> h for n: Node },
+        }
+    }
+
+    action write(self, n: Node, v: Val) -> State {
+        require n in self.up && self.mem[n] < v;
+        let h = self.disk[n].save(v);
+        Self {
+            ..self,
+            mem: self.mem.update(n, v),
+            acked: self.acked.update(v, self.acked[v] | {n}),
+            disk: self.disk.update(n, h),
+        }
+    }
+
+    action fsync(self, n: Node) -> State {
+        require n in self.up;
+        let h = self.disk[n].fsync();
+        Self { ..self, disk: self.disk.update(n, h) }
+    }
+
+    action crash(self, n: Node) -> State {
+        require n in self.up;
+        let h = self.disk[n].crash();
+        Self { ..self, mem: self.mem.update(n, 0), up: self.up - {n}, disk: self.disk.update(n, h) }
+    }
+
+    action recover(self, n: Node) -> State {
+        require !(n in self.up);
+        let (h, v) = self.disk[n].load();
+        Self { ..self, mem: self.mem.update(n, v), up: self.up | {n}, disk: self.disk.update(n, h) }
+    }
+
+    action next(self) -> State {
+        any n: Node {
+            any {
+                any v: Val { self.write(n, v) },
+                self.fsync(n),
+                self.crash(n),
+                self.recover(n),
+            }
+        }
+    }
+
+    fn majority(self, s: Set<Node>) -> Bool {
+        2 * s.len() > { n for n: Node }.len()
+    }
+
+    // Once every replica is up again, a value acked by a majority is held by one of them.
+    fn acked_survives(self) -> Bool {
+        all v: Val {
+            !self.majority(self.acked[v]) || self.up != { n for n: Node } || exists n: Node { self.mem[n] >= v }
+        }
+    }
+}
+
+model sync {
+    type Storage = Sync;
+    type Node = {a, b, c};
+    init = State::init;
+    next = State::next;
+    invariants = [State::acked_survives];
+}
+
+model sync_sym { ..sync; symmetry = [Node]; }
+
+model buffered { ..sync; type Storage = Buffered; }
+model buffered_sym { ..buffered; symmetry = [Node]; }

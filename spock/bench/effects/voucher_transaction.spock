@@ -296,3 +296,11 @@ model cancel {
     invariants = [State::type_ok, State::consistent];
     deadlock = false;
 }
+
+// Symmetry with effects (bench/effects/symmetry/README.md): the four transactions with every
+// atom type permuted, 3! x 3! x 3! = 216 renamings. The Broadcast handler's state is renamed
+// with the rest of the state; ci/symreach.py checks the counts against Lean's orbits.
+model issue_sym { ..issue; symmetry = [Voucher, Holder, Counterparty]; }
+model transfer_sym { ..transfer; symmetry = [Voucher, Holder, Counterparty]; }
+model redeem_sym { ..redeem; symmetry = [Voucher, Holder, Counterparty]; }
+model cancel_sym { ..cancel; symmetry = [Voucher, Holder, Counterparty]; }
