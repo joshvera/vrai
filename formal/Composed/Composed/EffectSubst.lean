@@ -25,6 +25,9 @@ actions are the handled programs, with `I` the handler's initial states.
   behaviour follows a fair schedule over them (`fair_sched`), so one behaviour serves every
   label although `R` may relate a world to several. And enabledness is reflected on an
   invariant of `M[h₁]` (`Reflects`: where `M[h₂]` can take `l`, `M[h₁]` can).
+  An invariant of the model's side that mentions handler states only goes in `R`; one that
+  ties the model handler's state to the workload fits neither `R` nor `Inv`, and is the subject
+  of `EffectReflect2.lean` (`fair_subst₂`).
   `reflect_of_hsim` derives it from a simulation the other way (the driver covers the model);
   `fair_subst_needs_reflect` shows it cannot be dropped.
 * `obs_subst`: every property of the observations proved of the fair behaviours of `M[h₂]`
@@ -409,7 +412,9 @@ theorem behaviour_subst {R : τ₁ → τ₂ → Prop} {h₁ : Handler E τ₁ �
   exact hb.1.1
 
 /-- `M[h₂]` can take `l` (changing `v₂`) only where `M[h₁]` can (changing `v₁`), at worlds of
-`M[h₁]` that satisfy `Inv` (an invariant, or `⊤`). Invariants of the model's side belong in `R`. -/
+`M[h₁]` that satisfy `Inv` (an invariant, or `⊤`). Invariants of the model's side over handler
+states belong in `R`; those that also mention the workload need `Reflects₂`
+(`EffectReflect2.lean`). -/
 def Reflects {V : Type} (M : EModel E ρ ε Lab) (R : τ₁ → τ₂ → Prop) (h₁ : Handler E τ₁ ε)
     (h₂ : Handler E τ₂ ε) (v₁ : ρ × τ₁ → V) (v₂ : ρ × τ₂ → V) (Inv : ρ × τ₁ → Prop) (l : Lab) :
     Prop :=

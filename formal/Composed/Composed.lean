@@ -37,6 +37,7 @@ import Composed.Examples.LawfulCounter
 import Composed.SemWP
 import Composed.Examples.LawfulCounterWP
 import Composed.EffectSubst
+import Composed.EffectReflect2
 import Composed.EffectForced
 import Composed.EffectLog
 
@@ -653,3 +654,24 @@ in the package fails the build through its warning.
 #print axioms Composed.Velvet.diverges_round199
 #print axioms Composed.Velvet.halts_tosses_decided
 #print axioms Composed.Velvet.wp_tosses_decided
+#print axioms Composed.EModel.reflects_iff_reflects₂
+#print axioms Composed.EModel.stepSim₂_of_hsim
+#print axioms Composed.EModel.stepSim₂_top
+#print axioms Composed.EModel.fair_subst₂
+#print axioms Composed.EModel.behaviour_subst₂
+#print axioms Composed.EModel.obs_subst₂
+#print axioms Composed.EModel.fair_subst_of₂
+#print axioms Composed.EModel.fair_subst_minv
+#print axioms Composed.EModel.step_op_modify
+#print axioms Composed.EModel.sync_reflects_fails
+#print axioms Composed.EModel.sync_fair_subst_inapplicable
+#print axioms Composed.EModel.sync_fair_subst₂
+#print axioms Composed.EModel.xor_hsim
+#print axioms Composed.EModel.xor_R_forced
+#print axioms Composed.EModel.xor_reflects₂_fails
+#print axioms Composed.EModel.xor_fair_subst_minv_inapplicable
+#print axioms Composed.EModel.xor_reflects₂_fails_along
+#print axioms Composed.EModel.xor_fair_subst₂
+#print axioms Composed.EModel.xorRun_fires
+#print axioms Composed.EModel.xorRun_fair
+#print axioms Composed.EModel.xor_fair_subst₂_run
