@@ -9,3 +9,5 @@ import SpockIR.BigStep
 import SpockIR.Order
 import SpockIR.Sorted
 import SpockIR.Rename
+import SpockIR.SymEval
+import SpockIR.SymAgree
