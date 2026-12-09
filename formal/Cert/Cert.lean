@@ -110,11 +110,15 @@ ClosureTest, Closure). -/
 #print axioms LeslieSim.r3_live
 #print axioms SpockCert.certifyQ_sound
 #print axioms SpockCert.certifyQ_total
+#print axioms SpockCert.certifyQ_fair_extension
+#print axioms SpockCert.certifyQ_nonvacuous
 #print axioms LeslieSim.LiveSymOn.expand_check
 #print axioms LeslieSim.LiveSymOn.refines_spec
 #print axioms SpockCert.certifyQS_ucheck
 #print axioms SpockCert.certifyQS_sound
 #print axioms SpockCert.certifyQS_total
+#print axioms SpockCert.certifyQS_fair_extension
+#print axioms SpockCert.certifyQS_nonvacuous
 #print axioms SpockCert.certifyQSIR_sound
 #print axioms SymRing.ring_refines
 #print axioms SymRing.nl_naive_accepts

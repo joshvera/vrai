@@ -24,6 +24,34 @@ theorem allIdx_mem {α : Type u} {p : Nat → α → Bool} :
     · exact ⟨k, h.1⟩
     · exact allIdx_mem h.2 x hx
 
+/-! Facts about lists and arrays that the checks of several files use. -/
+
+theorem all_fin {α : Type u} {a : Array α} {p : α → Bool} :
+    a.all p = true ↔ ∀ k : Fin a.size, p a[k] = true := by
+  rw [Array.all_eq_true]
+  exact ⟨fun h k => h k.1 k.2, fun h i hi => h ⟨i, hi⟩⟩
+
+theorem mem_getD {α : Type u} {A : Array (List α)} {p : α → Prop}
+    (h : ∀ i (hi : i < A.size), ∀ x ∈ A[i], p x) {j : Nat} {a : α} (ha : a ∈ A.getD j []) :
+    p a := by
+  unfold Array.getD at ha
+  split at ha
+  · exact h j _ a ha
+  · cases ha
+
+theorem le_foldl_max : ∀ (l : List Nat) (a x : Nat), (x ≤ a ∨ x ∈ l) → x ≤ l.foldl max a
+  | [], a, x, h => by
+    rcases h with h | h
+    · exact h
+    · cases h
+  | b :: l, a, x, h => by
+    refine le_foldl_max l (max a b) x ?_
+    rcases h with h | h
+    · exact Or.inl (Nat.le_trans h (Nat.le_max_left ..))
+    · rcases List.mem_cons.1 h with rfl | h
+      · exact Or.inl (Nat.le_max_right ..)
+      · exact Or.inr h
+
 /-- Executable side of a pair of specs, written once per spec language (for Spock, by its
     evaluator): finite enumerations and Boolean tests, each with the soundness or
     completeness fact the checker relies on. Every field is proved, not assumed; what

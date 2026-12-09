@@ -98,7 +98,7 @@ relative to a domain:
 table's `Renaming.ofTable`; the group is the certificate's list of tables (element `0` the
 identity), with product and inverse found among the elements by comparing images of atoms.
 
-`certifyQS w F := !refused && grpOK && instsOK spec && instsOK helpers && totalS && qcheck`.
+`certifyQS w F := !refused && grpOK && instsOK spec && instsOK helpers && totalS && qcheck && nonvacuousU`.
 Every conjunct is a Boolean the checker computes on the representatives:
 
 | Check | What it decides |
@@ -117,6 +117,11 @@ Every conjunct is a Boolean the checker computes on the representatives:
   renamed by the same group; an `f` that forgets the permuted atoms is the special case
   where `g • f s = f s`.
 - `certifyQS_ucheck`: a pass is a pass of `ucheck` on the unfolding, which is never computed.
+- `certifyQS_fair_extension`, `certifyQS_nonvacuous` (and `certifyQ_*`): as `certify`, a pass
+  is not vacuous: the model's fairness is machine closed. The test (`QFile.nonvacuousU`) runs
+  on the orbit unfolding, so it costs `|Q|·|G|` nodes; without it a model whose fairness no
+  behavior satisfies passed (`Kernel/SymRing.lean` `nlV_other_checks`, `nlV_vacuous_rejects`,
+  found by the review of PR 30).
 - `certifyQS_sound`: the statement of `certify_sound` and `certifyQ_sound`: every fair
   behavior of the model has a behavior of the spec, equal under `f` up to stuttering, with
   each of the spec's conditions weakly fair, and strongly where the spec says so.
@@ -299,5 +304,6 @@ Spock IR.
    checked mode too (then `certifyQ` and `certifyQS` share `Ren` and `certifyQS ⇒ certifyQ`
    is `certifyQS_ucheck`); a typing theorem that well-typed IR passes `evalS`'s checks; the
    `Act.Run` statements for `certifyQS`; product and inverse of group elements by table
-   instead of by search; a proof that `nl`'s refinement is false.
+   instead of by search; a proof that `nl`'s refinement is false; the machine-closure test
+   on the quotient (helpers read through the instance renaming) instead of the unfolding.
 7. Ghost fields (§5).

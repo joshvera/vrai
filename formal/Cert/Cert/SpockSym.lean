@@ -5,12 +5,16 @@ check of the representatives alone, is `certifyQS` (`Cert/SpockSymFair.lean`).
 
 A `QFile` is a `File` over orbit representatives plus the group, listed as renamings of atoms,
 and per initial state and per edge the index of a renaming. `certifyQ` runs the full check of
-the orbit unfolding (`Ren.ucheck`) and evaluator totality at every unfolded node. Neither the
+the orbit unfolding (`Ren.ucheck`), evaluator totality at every unfolded node, and the
+non-vacuity check on the unfolded graph. Neither the
 renamings nor the group are trusted: `Ren` has no laws, so a wrong renaming, a missing group
 element or a model that is not symmetric fails the check; it never passes a wrong one.
 
-The renaming of values (`Val.rename`) re-canonicalises sets and maps, so renamed states
-compare by `DecidableEq Val`. The Lean evaluator short-circuits `all`, `any` and `enabled` in
+The renaming of values is the structural `SpockIR.Val.rename` of a table (`rn`); it
+re-canonicalises sets and maps, so renamed states compare by `DecidableEq Val`. The group's
+product and inverse are found among the listed elements (`QFile.grpS`). `certifyQS` uses the
+same group and renamings. Both modes run the non-vacuity check of `certify` on the unfolded
+graph (`QFile.nonvacuousU`). The Lean evaluator short-circuits `all`, `any` and `enabled` in
 domain order, while the engine runs them to the end under a symmetry (RFD0007); a state whose
 error depends on atom names fails `totalU`, which is the safe side.
 Std only, Lean 4.36.
@@ -28,29 +32,13 @@ open SpockIR LeslieSim
     indices past the list are fixed. -/
 abbrev Renaming := List (TypeId × List Nat)
 
-def Renaming.atom (r : Renaming) (t : TypeId) (i : Nat) : Nat :=
-  match r.find? (fun p => p.1 == t) with
-  | some (_, img) => img.getD i i
-  | none => i
+/-- The renaming of values a table gives (`SpockIR.Renaming.ofTable`): rename every atom,
+    then restore the canonical order of sets and maps. A table that is not a permutation
+    renames nothing. -/
+def rn (t : Renaming) (v : Val) : Val := SpockIR.Val.rename (.ofTable t) v
 
-/-- Rename every atom, then restore canonical order of sets and maps. -/
-partial def Val.rename (r : Renaming) : Val → Val
-  | .bool b => .bool b
-  | .int n => .int n
-  | .atom t i => .atom t (r.atom t i)
-  | .struct t fs => .struct t (fs.map (Val.rename r))
-  | .ctor t i fs => .ctor t i (fs.map (Val.rename r))
-  | .tuple fs => .tuple (fs.map (Val.rename r))
-  | .set xs => Val.mkSet (xs.map (Val.rename r))
-  | .seq xs => .seq (xs.map (Val.rename r))
-  | .map es => .map (es.foldl (fun acc (k, v) => Val.put (Val.rename r k) (Val.rename r v) acc) [])
-
-/-- `a ∘ b`: first `b`, then `a`, on the types `b` lists; `a`'s other types as they are. -/
-def Renaming.comp (a b : Renaming) : Renaming :=
-  b.map (fun (t, img) => (t, img.map (a.atom t))) ++ a.filter (fun p => !b.any (·.1 == p.1))
-
-def Renaming.inv (r : Renaming) : Renaming :=
-  r.map fun (t, img) => (t, (List.range img.length).map fun j => img.idxOf j)
+/-- Where a table sends atom `i` of type `t`. -/
+def fOf (tb : Renaming) (t : TypeId) (i : Nat) : Nat := (SpockIR.Renaming.ofTable tb).f t i
 
 /-- What a symmetric certificate adds to a `File`: the group (element `0` is the identity,
     element `k + 1` is `grp[k]`), and per initial state and per edge an element. -/
@@ -68,18 +56,38 @@ def toG (k : Nat) : F.GE := if h : k < F.grp.size + 1 then ⟨k, h⟩ else ⟨0,
 
 def ren (g : F.GE) : Renaming := if g.val = 0 then [] else F.grp.getD (g.val - 1) []
 
-/-- The element whose renaming is `r`, by position; the identity if none is listed. Only
-    completeness depends on this. -/
-def find (r : Renaming) : F.GE :=
-  match (F.grp.toList.idxOf? r) with
-  | some k => F.toG (k + 1)
-  | none => F.toG 0
+/-! The group of a certificate. Its product and inverse are found among the listed elements,
+as functions on atoms; nothing here is trusted (`Ren` has no laws). `grpOK`
+(`Cert/SpockSymFair.lean`) checks that the list is closed under both. -/
 
-def grpOf : Grp where
+/-- The types the group's tables list, and a bound on the atoms they move. -/
+def tblTypes : List TypeId := F.grp.toList.flatMap fun tb => tb.map (·.1)
+def tblBound : Nat := (F.grp.toList.flatMap fun tb => tb.map (·.2.length)).foldl max 0
+
+/-- Element `k` is `a` after `b`, as functions on atoms. -/
+def isComp (k a b : F.GE) : Bool :=
+  F.tblTypes.all fun t => (List.range F.tblBound).all fun i =>
+    fOf (F.ren k) t i == fOf (F.ren a) t (fOf (F.ren b) t i)
+
+/-- Element `k` undoes `a`. -/
+def isInv (k a : F.GE) : Bool :=
+  F.tblTypes.all fun t => (List.range F.tblBound).all fun i =>
+    fOf (F.ren k) t (fOf (F.ren a) t i) == i
+
+/-- The product and the inverse, found among the elements; the identity if none is listed
+    (then `grpOK` fails). -/
+def mulS (a b : F.GE) : F.GE :=
+  ((List.finRange (F.grp.size + 1)).find? fun k => F.isComp k a b).getD (F.toG 0)
+
+def invS (a : F.GE) : F.GE :=
+  ((List.finRange (F.grp.size + 1)).find? fun k => F.isInv k a).getD (F.toG 0)
+
+/-- The group of the certificate, with the product and inverse found by `mulS` and `invS`. -/
+def grpS : Grp where
   G := F.GE
   one := F.toG 0
-  mul := fun a b => F.find ((F.ren a).comp (F.ren b))
-  inv := fun a => F.find (F.ren a).inv
+  mul := F.mulS
+  inv := F.invS
   elems := List.finRange _
   mem := List.mem_finRange
 
@@ -94,11 +102,17 @@ def renInst (insts : Array Inst) (ρ : Val → Val) (i : Fin insts.size) : Fin i
   | some j => j
   | none => i
 
-def renOf (w : World) : Ren w.oracle F.grpOf where
-  S := fun g => Val.rename (F.ren g)
-  A := fun g => Val.rename (F.ren g)
-  I := fun g => renInst w.spec (Val.rename (F.ren g))
-  K := fun g => renInst w.helpers (Val.rename (F.ren g))
+/-- Element `g` on the instances: `renInst` with the structural renaming. -/
+def actI (insts : Array Inst) (g : F.GE) : Fin insts.size → Fin insts.size :=
+  renInst insts (rn (F.ren g))
+
+/-- The renamings of a certificate: states of the model and of the spec by the structural
+    renaming of the element's table, instances by `actI`. -/
+def renS (F : QFile) (w : World) : Ren w.oracle F.grpS where
+  S := fun g => rn (F.ren g)
+  A := fun g => rn (F.ren g)
+  I := F.actI w.spec
+  K := F.actI w.helpers
 
 def qcert (w : World) : QCert Val Val w.I w.K F.GE :=
   { F.toFile.lcert w with
@@ -109,7 +123,7 @@ def qcert (w : World) : QCert Val Val w.I w.K F.GE :=
 def unfolded (w : World) : Array Val :=
   ((List.range F.st.size).flatMap fun n =>
     (List.finRange (F.grp.size + 1)).map fun g =>
-      (F.renOf w).S g ((F.qcert w).st n)).toArray
+      (F.renS w).S g ((F.qcert w).st n)).toArray
 
 end QFile
 
@@ -128,10 +142,45 @@ def World.ofProgramQ (pj : Lean.Json) (k : Nat) : Except String World := do
 def World.ofIRQ (prog : Program) (k : Nat) : Except String World :=
   (World.ofIR prog k).map (·.symOnly prog.model)
 
+namespace QFile
+
+/-- The non-vacuity check of a symmetric certificate (`LiveOracle.nonvacuous`, Closure.lean),
+    on the orbit unfolding: the model has an initial state and its fairness is machine closed
+    on the unfolded graph. Both symmetric modes run it. The unfolded graph is computed from
+    the quotient, so the time is that of the unreduced graph (`|G|` times the quotient's), in
+    the fast mode too: a machine-closure test on the quotient graph, with helpers read through
+    the edge's renaming, is not done. -/
+def nonvacuousU (F : QFile) (w : World) : Bool :=
+  w.oracle.nonvacuous ((F.renS w).expand (F.qcert w)) (List.finRange _)
+
+variable {F : QFile} {w : World}
+
+/-- Machine closure of the model, from the checks of the unfolding. -/
+theorem machineClosed (hu : (F.renS w).ucheck (F.qcert w) = true)
+    (hnv : F.nonvacuousU w = true) : w.MachineClosed := fun e₀ he₀ N => by
+  simp only [nonvacuousU, LiveOracle.nonvacuous, Bool.and_eq_true] at hnv
+  exact LiveOracle.fair_extension (LiveOracle.safeOK_of_check _ _ hu) w.oracle_exact
+    List.mem_finRange hnv.2 e₀ he₀ N
+
+/-- A fair behavior of the model and its behavior of the spec, from the checks of the
+    unfolding. -/
+theorem nonvacuous (hu : (F.renS w).ucheck (F.qcert w) = true)
+    (hnv : F.nonvacuousU w = true) : w.Nonvacuous :=
+  LiveOracle.refines_nonvacuous hu w.oracle_exact List.mem_finRange hnv
+
+end QFile
+
 /-- The check of a symmetric certificate: not refused, evaluation total at every unfolded
-    node, and the full check of the unfolding. -/
+    node, the full check of the unfolding, and the model not vacuous (`QFile.nonvacuousU`,
+    as `certify`). -/
 def certifyQ (w : World) (F : QFile) : Bool :=
-  !w.refused && w.total { F.toFile with st := F.unfolded w } && (F.renOf w).ucheck (F.qcert w)
+  !w.refused && w.total { F.toFile with st := F.unfolded w } && (F.renS w).ucheck (F.qcert w) &&
+    F.nonvacuousU w
+
+theorem certifyQ_ucheck {w : World} {F : QFile} (h : certifyQ w F = true) :
+    (F.renS w).ucheck (F.qcert w) = true := by
+  simp only [certifyQ, Bool.and_eq_true] at h
+  exact h.1.2
 
 /-- **Soundness of `certifyQ`**, the same statement as `certify_sound`. -/
 theorem certifyQ_sound (w : World) (F : QFile) (h : certifyQ w F = true)
@@ -139,9 +188,22 @@ theorem certifyQ_sound (w : World) (F : QFile) (h : certifyQ w F = true)
     (hfair : ∀ k, fairness (w.sf k) (w.H k) e) :
     ∃ ea, w.abstract.toSpec.safety_stutter ea ∧
       (∃ g, StutterExpands g (fun n => ea n) (fun k => w.f (e k))) ∧
-      ∀ i, weak_fairness (w.A i) ea ∧ (w.spec[i].strong = true → strong_fairness (w.A i) ea) := by
-  simp only [certifyQ, Bool.and_eq_true] at h
-  exact (F.renOf w).refines_unfolded (F.qcert w) h.2 e he hfair
+      ∀ i, weak_fairness (w.A i) ea ∧ (w.spec[i].strong = true → strong_fairness (w.A i) ea) :=
+  (F.renS w).refines_unfolded (F.qcert w) (certifyQ_ucheck h) e he hfair
+
+/-- **Machine closure of the model, on a pass**, as `certify_fair_extension`: every finite
+    prefix of every behavior of the model extends to a behavior in which each of the model's
+    fairness conditions holds. -/
+theorem certifyQ_fair_extension (w : World) (F : QFile) (h : certifyQ w F = true) :
+    w.MachineClosed :=
+  QFile.machineClosed (certifyQ_ucheck h) (by
+    simp only [certifyQ, Bool.and_eq_true] at h; exact h.2)
+
+/-- **A pass is not vacuous**, as `certify_nonvacuous`. -/
+theorem certifyQ_nonvacuous (w : World) (F : QFile) (h : certifyQ w F = true) :
+    w.Nonvacuous :=
+  QFile.nonvacuous (certifyQ_ucheck h) (by
+    simp only [certifyQ, Bool.and_eq_true] at h; exact h.2)
 
 /-- On a passing check of any certificate, every reachable state is a node. -/
 theorem reach_node_any (w : World) {c : LCert Val Val w.I w.K}
@@ -164,43 +226,16 @@ theorem reach_node_any (w : World) {c : LCert Val Val w.I w.K}
     simp only [LiveOracle.checkEdge, Bool.and_eq_true, decide_eq_true_eq] at this
     exact ⟨_, this.1.1.1, this.1.1.2⟩
 
-/-- **What `totalU` adds**, as `certify_total`: at every reachable state, every evaluator call
-    the specs depend on returned a value. -/
-theorem certifyQ_total (w : World) (F : QFile) (h : certifyQ w F = true) :
-    okB w.c.initStates = true ∧ okB (runAction w.c maxDepth w.init []) = true ∧
-    ∀ s, w.Reach s →
-      okB (w.c.successors s) = true ∧ okB (callFn w.c w.map [s]) = true ∧
-      okB (runAction w.c maxDepth w.next [w.f s]) = true ∧
-      (∀ i ∈ w.spec.toList, okB (runAction w.c maxDepth i.action (w.f s :: i.args)) = true) ∧
-      (∀ i ∈ w.helpers.toList, okB (runAction w.c maxDepth i.action (s :: i.args)) = true) := by
+/-- **What `total` of the unfolded states adds**, as `certify_total`: at every reachable
+    state, every evaluator call the specs depend on returned a value. -/
+theorem certifyQ_total (w : World) (F : QFile) (h : certifyQ w F = true) : w.Total := by
+  have hc := certifyQ_ucheck h
   simp only [certifyQ, Bool.and_eq_true] at h
-  obtain ⟨⟨-, ht⟩, hc⟩ := h
-  simp only [World.total, Bool.and_eq_true, Array.all_eq_true] at ht
-  obtain ⟨⟨hi, hi'⟩, hst⟩ := ht
-  refine ⟨hi, hi', fun s hs => ?_⟩
+  refine World.total_of_nodes h.1.1.2 fun s hs => ?_
   obtain ⟨N, hN, rfl⟩ := reach_node_any w hc hs
   -- The unfolded node `N` is `dg N • st (dn N)`, an element of `unfolded`.
-  have hmem : (Ren.expand (F.renOf w) (F.qcert w)).st N ∈ (F.unfolded w).toList := by
-    simp only [QFile.unfolded, List.toList_toArray, List.mem_flatMap, List.mem_range]
-    exact ⟨Ren.dn (Γ := F.grpOf) N, Ren.dn_lt hN,
-      List.mem_map.mpr ⟨Ren.dg (Γ := F.grpOf) N, List.mem_finRange _, rfl⟩⟩
-  obtain ⟨n, hn, hx⟩ := List.getElem_of_mem hmem
-  have := hst n (by simpa using hn)
-  simp only [Array.getElem_toList] at hx
-  rw [hx] at this
-  obtain ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩ := this
-  have inst : ∀ (i : Inst) x, (match runAction w.c maxDepth i.action (x :: i.args) with
-      | .error _ => false
-      | .ok ys => match i.changes with
-        | none => true
-        | some ch => (x :: ys).all fun y => okB (callFn w.c ch [y])) = true →
-      okB (runAction w.c maxDepth i.action (x :: i.args)) = true := by
-    intro i x hx
-    revert hx; cases runAction w.c maxDepth i.action (x :: i.args) <;> simp [okB]
-  refine ⟨h1, h2, h3, fun i hi => ?_, fun i hi => ?_⟩
-  · obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hi
-    exact inst _ _ (h4 k (by simpa using hk))
-  · obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hi
-    exact inst _ _ (h5 k (by simpa using hk))
+  simp only [QFile.unfolded, List.toList_toArray, List.mem_flatMap, List.mem_range]
+  exact ⟨Ren.dn (Γ := F.grpS) N, Ren.dn_lt hN,
+    List.mem_map.mpr ⟨Ren.dg (Γ := F.grpS) N, List.mem_finRange _, rfl⟩⟩
 
 end SpockCert

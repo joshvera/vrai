@@ -134,6 +134,26 @@ theorem nl_naive_accepts : onNl (fun w => (nlFile.renS w).ncheck (nlFile.qcert w
 /-- The fast mode rejects it: with the side checks passing, by the annotated rule alone. -/
 theorem nl_rejects : certifyQSIR nl 0 nlFile = false := by decide +kernel
 
+/-- `nl` whose model also claims `WF(acq(p))`, which no behavior of the model satisfies (`acq` is
+    never a step): every fair behavior refines anything, so a pass would say nothing. -/
+def nlV : Program := { nl with
+  model := Model.mk "nlV" 0 1 [] none [] [] [] [] [] [] .null .null [0] none false none
+    [nlFair, nlSpecFair] [⟨0, 0, 1, [nlSpecFair]⟩] }
+
+/-- Ranks that read the vacuous helper. -/
+def nlVFile : QFile := { nlFile with
+  levels := #[#[[], [(0, some 1)]], #[[(0, some 2)], []]] }
+
+/-- Every other check passes on the vacuous model (review of PR 30) ... -/
+theorem nlV_other_checks : (match World.ofIRQ nlV 0 with
+    | .ok w => !w.refused && nlVFile.grpOK w.c && nlVFile.instsOK w.spec &&
+        nlVFile.instsOK w.helpers && w.totalS nlVFile &&
+        (nlVFile.renS w).qcheck (nlVFile.qcert w)
+    | .error _ => false) = true := by decide +kernel
+
+/-- ... and the machine-closure test rejects it. -/
+theorem nlV_vacuous_rejects : certifyQSIR nlV 0 nlVFile = false := by decide +kernel
+
 theorem nl_qcheck_rejects :
     onNl (fun w => (nlFile.renS w).qcheck (nlFile.qcert w)) = false := by decide +kernel
 

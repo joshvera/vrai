@@ -214,6 +214,12 @@ def permF (img : List Nat) (i : Nat) : Nat :=
 def permFi (img : List Nat) (i : Nat) : Nat :=
   if tblGood img (tblInv img) then tblAt (tblInv img) i else i
 
+theorem permF_ge {img : List Nat} {i : Nat} (h : img.length ≤ i) : permF img i = i := by
+  unfold permF
+  split
+  · exact tblAt_ge h
+  · rfl
+
 theorem permFi_permF (img : List Nat) (i : Nat) : permFi img (permF img i) = i := by
   unfold permFi permF
   split

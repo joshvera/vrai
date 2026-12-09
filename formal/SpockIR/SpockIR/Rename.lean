@@ -38,6 +38,19 @@ def Renaming.inv (g : Renaming) : Renaming := ⟨g.fi, g.f, g.right, g.left⟩
 
 @[simp] theorem Renaming.inv_inv (g : Renaming) : g.inv.inv = g := rfl
 
+/-- Renamings with the same images are equal. -/
+theorem ren_ext {g h : Renaming} (hf : ∀ t i, g.f t i = h.f t i) : g = h := by
+  have hfi : ∀ t i, g.fi t i = h.fi t i := fun t i => by
+    have := g.left t (h.fi t i)
+    rw [hf, h.right] at this
+    exact this
+  obtain ⟨f, fi, l, r⟩ := g
+  obtain ⟨f', fi', l', r'⟩ := h
+  have e1 : f = f' := funext fun t => funext (hf t)
+  have e2 : fi = fi' := funext fun t => funext (hfi t)
+  subst e1 e2
+  rfl
+
 /-- The renaming moves atoms of the types in `P` only. -/
 def Renaming.Within (g : Renaming) (P : TypeId → Bool) : Prop :=
   ∀ t, P t = false → ∀ i, g.f t i = i
