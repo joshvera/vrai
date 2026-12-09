@@ -163,6 +163,21 @@ Only the quantifier cases differ between modes. `verifyIRSym` runs the IR in exh
 - **IR state tree.** Ordered by `SpockIR.Val.cmp`, with membership sound by `Val.eqB_sound` (`Cert/Spock.lean:34-56`).
 - **Which verdicts come through the IR.** `holds`, exact count, `Stab` and leads-to. Error verdicts never do: an IR error is inconclusive.
 
+### M3 status
+
+Implemented (`formal/Pipeline/Pipeline/IR`, 3,039 lines; `Proofs/IR.lean`, `Proofs/IRNative.lean`; standard axioms only, checked by `scripts/axioms.lean`):
+
+- `enc`, `Canon`, `cmp_enc`, `enc_inj`; `tagRank` renumbered with no proof edits in `TypedTLA`.
+- `lowerE` for every expression constructor except the six bit-vector ones, which it rejects; `lowerA` for every action constructor. `Scope` is a list of optional names (a nameless entry is a lowering temporary); a variable's local is its depth; the frame size `N` is a parameter of `verifyIR` (default 32).
+- `sim_e` and `sim_a` (the three clauses, as `Listed`), in short-circuit mode.
+- `verifyIR` and `verifyIR_sound : verifyIR M frame fuel = true → Safe M`, an instance of `rep_sound`. The state tree and its search are one generic `Tree α`, shared with `verifyK`.
+- Verdicts through the IR: token ring 3×3, Paxos `one_acceptor`, lost update (kernel); token ring 4×4 and 5×5, Paxos `three_acceptors` (`native_decide`). `verifyIR` equals `verifyK` or `verifyN` on each model compared.
+- Negative tests: `memOnMap_rejected`, `lenOfSet_rejected`, `chooseEmpty_rejected` (the Typed TLA run errs, `verifyIR` is false); `mem_nonstrict_unsound` (lowering `mem` to the IR's `mem` falsifies `SimE`; with that lowering the `mem` case of `sim_e` does not close).
+
+Deviations from the text above: atoms encode with type 0 (blocks arrive with M4); assumptions and invariants are lowered as one conjunction each; the `keys` guard also covers map update, and the sequence guard is `concat s (seq [])`.
+
+Not implemented, still proposed: the pointwise diff against Spock's own IR (M3 exit); the exact count, `Stab` and leads-to through the IR; the mode parameter (M4); bit vectors; retiring `formal/Cert`'s safety parts.
+
 ## Certificate retirement
 
 | Item | Fate | When |

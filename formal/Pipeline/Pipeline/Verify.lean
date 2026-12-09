@@ -14,38 +14,13 @@ namespace Pipeline
 
 open TypedTLA
 
-namespace SearchK
+/-- The structural search of a model's states reachable from `seeds`: `Tree.search`. -/
+def SearchK.searchFrom (M : Model) (seeds : List Val) (fuel : Nat) : VTree :=
+  Tree.search Val.cmp (fun s => (evA (Model.env s) M.next).1) seeds fuel
 
-/-- Add the new states of `ys` to `t`, collecting them (the next frontier). -/
-def addAll : List Val → VTree → List Val → VTree × List Val
-  | [], t, acc => (t, acc)
-  | y :: ys, t, acc => match t.ins y with
-    | (t', true) => addAll ys t' (y :: acc)
-    | (t', false) => addAll ys t' acc
-
-/-- One breadth-first level. -/
-def level (M : Model) : List Val → VTree → List Val → VTree × List Val
-  | [], t, nxt => (t, nxt)
-  | s :: rest, t, nxt =>
-    match addAll (evA (Model.env s) M.next).1 t nxt with
-    | (t', nxt') => level M rest t' nxt'
-
-/-- Breadth-first search, structural on `fuel` levels, rebalancing after each level. -/
-def bfs (M : Model) : Nat → List Val → VTree → VTree
-  | 0, _, t => t
-  | _, [], t => t
-  | fuel + 1, fr, t => match level M fr t [] with
-    | (t', nxt) => bfs M fuel nxt t'.rebal
-
-/-- The states reachable from `seeds`. -/
-def searchFrom (M : Model) (seeds : List Val) (fuel : Nat) : VTree :=
-  match addAll seeds .leaf [] with
-  | (t, fr) => bfs M fuel fr t.rebal
-
-def search (M : Model) (fuel : Nat) : VTree :=
-  searchFrom M (sortVals (evA (fun _ => none) M.init).1) fuel
-
-end SearchK
+/-- The structural search of a model's states, from its initial states. -/
+def SearchK.search (M : Model) (fuel : Nat) : VTree :=
+  SearchK.searchFrom M (sortVals (evA (fun _ => none) M.init).1) fuel
 
 /-- Search and check, for the kernel. `fuel` bounds the search's depth; too little fails. -/
 def verifyK (M : Model) (fuel : Nat := 1000) : Bool := checkTree M (SearchK.search M fuel)
@@ -53,7 +28,7 @@ def verifyK (M : Model) (fuel : Nat := 1000) : Bool := checkTree M (SearchK.sear
 /-- Search and check, for the compiler. -/
 def verifyN (M : Model) : Bool :=
   match searchSorted M with
-  | .ok S => checkTree M (VTree.ofList S)
+  | .ok S => checkTree M (Tree.ofList S)
   | .error _ => false
 
 theorem verifyK_sound {M : Model} {fuel : Nat} (h : verifyK M fuel = true) : Safe M :=

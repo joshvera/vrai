@@ -9,4 +9,5 @@ import Pipeline.LostUpdate
 import Pipeline.Verify
 import Pipeline.Live
 import Pipeline.Replay
+import Pipeline.IR.Check
 import Pipeline.Proofs

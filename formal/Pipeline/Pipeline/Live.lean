@@ -364,13 +364,13 @@ def verifyLeadsK (M : Model) (P Q : Expr) (fuel : Nat := 1000) : Bool :=
 /-- `◇□P` for the compiler. A rank needs at most as many rounds as there are states. -/
 def verifyStabN (M : Model) (P : Expr) : Bool :=
   match searchSorted M with
-  | .ok S => stabOn M P (VTree.ofList S) (S.length + 1)
+  | .ok S => stabOn M P (Tree.ofList S) (S.length + 1)
   | .error _ => false
 
 /-- `P ~> Q` for the compiler. -/
 def verifyLeadsN (M : Model) (P Q : Expr) : Bool :=
   match searchSorted M with
-  | .ok S => leadsOn M P Q (VTree.ofList S) (S.length + 1)
+  | .ok S => leadsOn M P Q (Tree.ofList S) (S.length + 1)
   | .error _ => false
 
 theorem verifyStabK_sound {M : Model} {P : Expr} {fuel : Nat}

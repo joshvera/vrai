@@ -4,7 +4,8 @@ import Pipeline.Proofs.Big
 open Lean Core
 
 /-! Fails unless every theorem uses only Lean's three axioms, plus, for the compiled verdicts
-listed in `native`, the one axiom `native_decide` adds for that theorem. -/
+listed in `native`, the one axiom `native_decide` adds for that theorem (and, for a theorem in
+`derived`, the axiom of the compiled verdict it follows from). -/
 
 def std : List Lean.Name := [``propext, ``Classical.choice, ``Quot.sound]
 
@@ -12,6 +13,17 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.verifyK_sound, ``Pipeline.verifyN_sound, ``Pipeline.replay_refutes,
   ``Pipeline.refuteB_sound, ``Pipeline.Proofs.tokenRing33, ``Pipeline.Proofs.tokenRing44,
   ``Pipeline.Proofs.paxosOne, ``Pipeline.Proofs.lostUpdateOne, ``Pipeline.Proofs.lostUpdateTwo,
+  -- M3: the lowering to spock_ir and its adequacy, and the verdicts through the IR
+  ``Pipeline.IR.cmp_enc, ``Pipeline.IR.enc_inj, ``Pipeline.IR.EnvRel.put_fresh,
+  ``Pipeline.IR.sim_e, ``Pipeline.IR.sim_a, ``Pipeline.IR.lowerModel_lowers,
+  ``Pipeline.IR.checkIR_sound, ``Pipeline.IR.verifyIR_sound,
+  ``Pipeline.Proofs.tokenRing33IR, ``Pipeline.Proofs.paxosOneIR,
+  ``Pipeline.Proofs.lostUpdateOneIR, ``Pipeline.Proofs.lostUpdateTwo_ir,
+  ``Pipeline.Proofs.memOnMap_unsafe, ``Pipeline.Proofs.memOnMap_rejected,
+  ``Pipeline.Proofs.lenOfSet_unsafe, ``Pipeline.Proofs.lenOfSet_rejected,
+  ``Pipeline.Proofs.mem_nonstrict_unsound, ``Pipeline.Proofs.mapOfChoose_ir,
+  ``Pipeline.Proofs.chooseEmpty_rejected,
+  -- M2: liveness under weak fairness
   ``Pipeline.stab_rep, ``Pipeline.leadsTo_rep, ``Pipeline.stab_sound, ``Pipeline.leadsTo_sound,
   ``Pipeline.verifyStabK_sound, ``Pipeline.verifyLeadsK_sound, ``Pipeline.verifyStabN_sound,
   ``Pipeline.verifyLeadsN_sound, ``Pipeline.Proofs.tokenRingStab33,
@@ -19,13 +31,25 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
 
 def native : List Lean.Name := [``Pipeline.Proofs.tokenRing55, ``Pipeline.Proofs.tokenRing66,
   ``Pipeline.Proofs.paxosThree, ``Pipeline.Proofs.paxosThreeBallots,
+  ``Pipeline.Proofs.tokenRing44_ir, ``Pipeline.Proofs.tokenRing55_ir,
+  ``Pipeline.Proofs.paxosThree_ir,
   ``Pipeline.Proofs.tokenRingStab55, ``Pipeline.Proofs.tokenRingStab66]
 
+/-- Theorems that follow from a compiled verdict: they carry that verdict's axiom. -/
+def derived : List (Lean.Name × Lean.Name) := [
+  (``Pipeline.Proofs.tokenRing44IR, ``Pipeline.Proofs.tokenRing44_ir),
+  (``Pipeline.Proofs.tokenRing55IR, ``Pipeline.Proofs.tokenRing55_ir),
+  (``Pipeline.Proofs.paxosThreeIR, ``Pipeline.Proofs.paxosThree_ir)]
+
 #eval show CoreM Unit from do
-  for n in kernel ++ native do
+  let nativeAx (n : Lean.Name) (a : Lean.Name) : Bool :=
+    a.toString.startsWith s!"{n}._native.native_decide.ax_"
+  for (n, from?) in (kernel.map (·, none)) ++ (native.map fun n => (n, some n)) ++
+      (derived.map fun (n, v) => (n, some v)) do
     let axs ← collectAxioms n
     for a in axs do
-      let ok := std.contains a ||
-        (native.contains n && a.toString.startsWith s!"{n}._native.native_decide.ax_")
+      let ok := std.contains a || (match from? with
+        | some v => nativeAx v a
+        | none => false)
       unless ok do throwError "{n} depends on {a}"
     IO.println s!"{n}: {axs.toList}"
