@@ -7,7 +7,7 @@ What a checker that explores one state of each orbit needs from `SpockIR.Equivar
 
 * **Group laws** of `Val.rename` on well-formed values: `rename_id`, `rename_comp`
   (`(v.rename h).rename g = v.rename (g.comp h)`), with `rename_inv` (`SpockIR.Rename`).
-  `Renaming.Ok` is closed under them: `Renaming.Ok.id`, `Renaming.Ok.comp`, `Renaming.Ok.inv`.
+  `Renaming.Ok` is closed under them: `Renaming.Ok.id`, `Renaming.Ok.comp`, and `Renaming.Ok.inv` (in `SpockIR.Equivariant`).
 * **A check for `Renaming.Ok`.** `Renaming.ofTable tbl` is the renaming a table gives: for
   each listed type the images of its atoms `0..n-1`. `Ctx.renamingOk c tbl` checks that the
   table lists permuted types only, within their atoms, and that the renaming fixes every
@@ -157,16 +157,6 @@ theorem Renaming.Ok.id {c : Ctx} (hc : ∀ (k : Nat) (v : Val), c.consts[k]? = s
     Renaming.id.Ok c :=
   ⟨Renaming.Within.id _, fun k v e => ⟨hc k v e, rename_id v (hc k v e)⟩, fun _ _ _ _ _ => Iff.rfl⟩
 
-theorem Renaming.Ok.inv {g : Renaming} {c : Ctx} (h : g.Ok c) : g.inv.Ok c := by
-  refine ⟨h.within.inv, fun k v e => ?_, fun d nm names e i => ?_⟩
-  · obtain ⟨hw, hv⟩ := h.consts k v e
-    have := rename_inv g v hw
-    rw [hv] at this
-    exact ⟨hw, this⟩
-  · have := h.atoms d nm names e (g.fi d i)
-    rw [g.right] at this
-    exact this.symm
-
 theorem Renaming.Ok.comp {g h : Renaming} {c : Ctx} (hg : g.Ok c) (hh : h.Ok c) :
     (g.comp h).Ok c := by
   refine ⟨hg.within.comp hh.within, fun k v e => ?_, fun d nm names e i => ?_⟩
@@ -262,14 +252,23 @@ def Ctx.atomCount (c : Ctx) (t : TypeId) : Nat :=
   | some ⟨_, .atoms names⟩ => names.length
   | _ => 0
 
-/-- **The check for `Renaming.Ok`**: the table lists permuted types only, within their atoms,
-and its renaming fixes every constant, which is well-formed. The constants may hold permuted
+/-- Every constant is well-formed and fixed by `g`: a check. The constants may hold permuted
 atoms. -/
+def Ctx.constsFixed (c : Ctx) (g : Renaming) : Bool :=
+  c.consts.toList.all fun v =>
+    canon v && compat v v && compat (v.rename g) v && cmp (v.rename g) v == .eq
+
+theorem Ctx.constsFixed_sound {c : Ctx} {g : Renaming} (h : c.constsFixed g = true) (k : Nat)
+    (v : Val) (e : c.consts[k]? = some v) : WF v ∧ v.rename g = v := by
+  simp only [Ctx.constsFixed, List.all_eq_true, Bool.and_eq_true, beq_iff_eq] at h
+  have := h v (Array.mem_toList_iff.2 (Array.mem_of_getElem? e))
+  exact ⟨⟨this.1.1.1, this.1.1.2⟩, eq_of_cmp_eq _ _ this.1.2 this.2⟩
+
+/-- **The check for `Renaming.Ok`**: the table lists permuted types only, within their atoms,
+and its renaming fixes every constant (`Ctx.constsFixed`). -/
 def Ctx.renamingOk (c : Ctx) (tbl : List (TypeId × List Nat)) : Bool :=
   (tbl.all fun e => c.perm e.1 && decide (e.2.length ≤ c.atomCount e.1)) &&
-    c.consts.toList.all fun v =>
-      canon v && compat v v && compat (v.rename (.ofTable tbl)) v &&
-        cmp (v.rename (.ofTable tbl)) v == .eq
+    c.constsFixed (.ofTable tbl)
 
 theorem mem_of_lookup {α : Type} {t : TypeId} {x : α} :
     ∀ {l : List (TypeId × α)}, l.lookup t = some x → (t, x) ∈ l
@@ -282,20 +281,22 @@ theorem mem_of_lookup {α : Type} {t : TypeId} {x : α} :
       rw [beq_iff_eq.1 e]; exact List.mem_cons_self ..
     · exact List.mem_cons_of_mem _ (mem_of_lookup h)
 
+/-- A table that lists types of `P` only moves atoms of `P` only. -/
+theorem Renaming.Within.of_table {P : TypeId → Bool} {tbl : List (TypeId × List Nat)}
+    (h : ∀ e ∈ tbl, P e.1 = true) : (Renaming.ofTable tbl).Within P := fun t hp i => by
+  show (match tbl.lookup t with | some img => permF img i | none => i) = i
+  cases hl : tbl.lookup t with
+  | none => rfl
+  | some img =>
+    have := h _ (mem_of_lookup hl)
+    rw [hp] at this; cases this
+
 theorem Renaming.Ok.of_table {c : Ctx} {tbl : List (TypeId × List Nat)}
     (h : c.renamingOk tbl = true) : (Renaming.ofTable tbl).Ok c := by
   simp only [Ctx.renamingOk, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
   obtain ⟨ht, hc⟩ := h
-  refine ⟨fun t hp i => ?_, fun k v e => ?_, fun d nm names e i => ?_⟩
-  · show (match tbl.lookup t with | some img => permF img i | none => i) = i
-    cases hl : tbl.lookup t with
-    | none => rfl
-    | some img =>
-      have := (ht _ (mem_of_lookup hl)).1
-      rw [hp] at this; cases this
-  · have := hc v (Array.mem_toList_iff.2 (Array.mem_of_getElem? e))
-    simp only [beq_iff_eq] at this
-    exact ⟨⟨this.1.1.1, this.1.1.2⟩, eq_of_cmp_eq _ _ this.1.2 this.2⟩
+  refine ⟨.of_table fun e he => (ht e he).1, fun k v e => ?_, fun d nm names e i => ?_⟩
+  · exact c.constsFixed_sound hc k v e
   · show (match tbl.lookup d with | some img => permF img i | none => i) < names.length ↔ _
     cases hl : tbl.lookup d with
     | none => exact Iff.rfl

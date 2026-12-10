@@ -58,6 +58,8 @@ pub struct Walked {
     /// successors that change the state). The pick weighs actions, not moves, so a move
     /// count is what the action's pick then chooses among.
     pub offered: Vec<Vec<(spock_ir::ActionId, u32)>>,
+    /// With [`Walks::probe`]: what the walk evaluated at each state.
+    pub probe: Option<Probe>,
 }
 
 /// Many walks of one model in one run ([`crate::walks`]): the model is compiled and its
@@ -68,6 +70,60 @@ pub struct Walked {
 pub struct Walks<'a> {
     pub walks: &'a [Walk],
     pub each: &'a (dyn Fn(usize, Report, Walked) + Sync),
+    /// Whether each walk also evaluates, at each of its states, what a certificate reads
+    /// there ([`Walked::probe`]).
+    pub probe: bool,
+}
+
+/// What a probing walk ([`Walks::probe`]) evaluated: at each state of the walk, what a
+/// certificate (F0014) reads of the model there, for every refinement the model declares.
+/// The fairness conditions are compiled as a certificate's are, so these are the answers
+/// `spock check --certificate` ranks. It is the engine's side of the diff against the Lean
+/// evaluator (`ci/walkdiff.py`). An evaluation that fails is its error's message.
+#[derive(Debug, Clone)]
+pub struct Probe {
+    /// Per refinement, the instances of the spec's fairness, in the order a certificate
+    /// lists them: conditions in order, each one's binders in their domains' order.
+    pub spec: Vec<Result<Vec<Instance>, String>>,
+    /// The instances of the model's own fairness.
+    pub helpers: Result<Vec<Instance>, String>,
+    /// One entry per state of the walk's trace.
+    pub at: Vec<Probed>,
+}
+
+/// One instance of a fairness condition: one combination of its binders.
+#[derive(Debug, Clone)]
+pub struct Instance {
+    /// The condition's index in its list (the spec's fairness, or the model's).
+    pub fairness: usize,
+    pub strong: bool,
+    pub binders: Vec<crate::Value>,
+    /// The action's arguments after the state.
+    pub args: Result<Vec<crate::Value>, String>,
+}
+
+/// What a probing walk evaluated at one state.
+#[derive(Debug, Clone)]
+pub struct Probed {
+    /// Every successor `next` emits there, itself and repeats included, in `next`'s order:
+    /// the action and the state's fields.
+    pub successors: Result<Vec<(spock_ir::ActionId, Vec<crate::Value>)>, String>,
+    /// Per refinement: the state's image under the mapping, and each spec instance there.
+    pub refinements: Vec<(Result<crate::Value, String>, Vec<InstanceAt>)>,
+    /// Each instance of the model's fairness there.
+    pub helpers: Vec<InstanceAt>,
+}
+
+/// A fairness instance at a state.
+#[derive(Debug, Clone)]
+pub struct InstanceAt {
+    /// Whether a step of the action there changes its view (for a spec's instance: at the
+    /// state's image).
+    pub enabled: Result<bool, String>,
+    /// Per successor in [`Probed::successors`]: whether the step to it is such a step.
+    pub taken: Vec<Result<bool, String>>,
+    /// The instance's view there, when its condition has a `changes`.
+    pub view: Option<Result<crate::Value, String>>,
 }
 
 /// Why a walk ended.

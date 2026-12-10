@@ -1,0 +1,558 @@
+#!/usr/bin/env python3
+"""M5: `.spock` files through `elabModel` (formal/Pipeline/Pipeline/Surface), tested against
+spock's own IR.
+
+usage: elabdiff.py gen     PIPELINE AST_DIR GEN_DIR [--check]
+       elabdiff.py census  PIPELINE AST_DIR WORK [--spock DIR]
+       elabdiff.py diff    PIPELINE AST_DIR IR_DIR WORK [--max-states N] [--samples K]
+                           [--timeout S] [--only SUBSTR] [--allow FILE] [--spock DIR]
+       elabdiff.py mutants PIPELINE AST_DUMP IR_DUMP SPECS_DIR IR_DIR WORK [--samples K]
+       elabdiff.py refines PIPELINE AST_DIR IR_DIR SPOCK_DIR EXPECTED [--max-states N]
+       elabdiff.py effects PIPELINE AST_DIR IR_DIR SPOCK_DIR EXPECTED [--max-states N]
+                           [--samples K]
+
+AST_DIR and IR_DIR are what tools/spock/ast_dump.rs and ir_dump.rs wrote for the same spock
+tree. PIPELINE is formal/Pipeline's executable.
+
+gen      the syntax trees the Lean theorems mention (GEN below), as Lean modules; with
+         --check, fails unless the committed modules are what the exporter gives now.
+census   which models `elabModel` accepts, with the trees of the files each file uses (found
+         under the spock tree, `--spock`), and the reasons it rejects the rest.
+diff     the pointwise diff (`pipeline diff`) of every accepted model; fails on a mismatch.
+refines  every corpus refinement of EXPECTED (`spec model k | outcome`): `pipeline refine`
+         must print the listed outcome (`refines`, or the reason `elabRefine` rejects the
+         model), and where it refines, `pipeline refdiff` (the mapping, the spec's steps and
+         both sides' fairness against spock's IR) must find no mismatch.
+effects  M11, the effect form (`elabFx`: operations kept, the handler apart) of every model
+         of the files EXPECTED names (`spec model | verdict [| K refines] [| no ir]`):
+         `pipeline fxcheck` must give the verdict (`safe`; `unsafe`, the handler-substituted
+         model is not; `stranded`, a reachable state breaks the commit rule; or the reason
+         `elabFx` rejects the model), `pipeline fxrefine` the outcome of refinement K, and
+         `pipeline fxdiff` / `fxrefdiff` (the effect form with its handler substituted, against
+         spock's IR) must find no mismatch. `no ir`: spock refuses the file. Fails on a model
+         of these files, or a file of examples/effects, that EXPECTED does not list.
+mutants  one-token mutants of the functions and actions of MUTATED specs: the mutant's tree
+         against the original's IR. Reports those the diff kills, and of those, how many
+         leave the state and transition counts unchanged (count matching misses them).
+"""
+import argparse, collections, json, os, re, shutil, subprocess, sys, time
+
+# (spec under the spock tree, Lean definition, module under Surface/Gen)
+GEN = [("specs/token_ring.spock", "tokenRing", "TokenRing"),
+       ("specs/paxos.spock", "paxos", "Paxos"),
+       ("specs/lost_update.spock", "lostUpdate", "LostUpdate")] + [
+    # M6a: the corpus refinements re-proved in Proofs/ElabRefine*.lean, and the files they use.
+    (f"specs/{f}.spock", f[0] + f.title().replace("_", "")[1:], f.title().replace("_", ""))
+    for f in ["increment_locked", "increment_abstract", "increment_racy", "peterson", "lock",
+              "ewd840", "sync_termination_detection", "pcr_product", "pcr_stages", "pcr_clean",
+              "voting", "consensus", "voucher_transaction", "voucher_life_cycle", "barriers",
+              "barrier", "german_control", "german_cmp_with_mutex", "german_data",
+              # sequences, recursive functions, patterns, a used file's methods
+              "increment_seq", "write_through_cache", "internal_memory", "scheduling_allocator",
+              "simple_allocator", "allocator_implementation", "tlcmc", "mc_reachability",
+              "vote_proof", "par_reach", "reachable", "lock_hs"]] + [
+    # An effect bound to a handler; and, not corpus, fairness on both sides (ci/fair) and
+    # fairness outside `next` (ci/vacuous).
+    ("../ci/fair/gate.spock", "gate", "Gate"), ("../ci/fair/gate_spec.spock", "gateSpec", "GateSpec"),
+    ("examples/effects/token_ring.spock", "effectsTokenRing", "EffectsTokenRing"),
+    ("examples/effects/ring_spec.spock", "ringSpec", "RingSpec"),
+    ("../ci/vacuous/phantom.spock", "phantom", "Phantom"),
+    ("../ci/vacuous/tick_spec.spock", "tickSpec", "TickSpec"),
+    # M9: a model whose step overflows 64-bit integers.
+    ("../ci/overflow/overflow.spock", "overflow", "Overflow"),
+    # M10: step properties, a terminal predicate, state and step constraints
+    # (Proofs/ElabConstrained*.lean).
+    ("specs/hour_clock.spock", "hourClock", "HourClock"),
+    ("specs/fifo.spock", "fifo", "Fifo"), ("specs/tcp.spock", "tcp", "Tcp"),
+    ("examples/reset_cause.spock", "resetCause", "ResetCause"),
+    ("examples/snapshot_order.spock", "snapshotOrder", "SnapshotOrder"),
+    ("examples/seat_reservations.spock", "seatReservations", "SeatReservations"),
+    # M10: `subsets`, `enabled`, a comprehension over a set of sequences, a model without
+    # states (Proofs/ElabWider*.lean).
+    ("specs/missionaries_and_cannibals.spock", "missionariesAndCannibals", "MissionariesAndCannibals"),
+    ("specs/dining_philosophers.spock", "diningPhilosophers", "DiningPhilosophers"),
+    ("specs/simple_math.spock", "simpleMath", "SimpleMath"),
+    ("specs/majority.spock", "majority", "Majority"),
+    # M13: a violated `eventually(always(p))` (ci/live).
+    ("../ci/live/token_ring_bump.spock", "tokenRingBump", "TokenRingBump"),
+    # M11: handlers that break the ring, and a guard on an operation's result (ci/effects).
+    ("../ci/effects/ring_mutants.spock", "ringMutants", "RingMutants"),
+    ("../ci/effects/ring_strict.spock", "ringStrict", "RingStrict")]
+
+# spec -> the models a mutant is diffed on, cheapest first; a model's reachable states are
+# only explored when its exploration is cheap (token ring's 46,656 initial states are not).
+MUTATED = {"specs/token_ring.spock": [("six", 0)],
+           "specs/paxos.spock": [("one_acceptor", 500), ("three_acceptors", 300)],
+           "specs/lost_update.spock": [("two_procs", 500)],
+           # Sequences (`elab` lays them out itself), a recursive function and patterns.
+           "specs/write_through_cache.spock": [("two_procs", 300)],
+           "specs/scheduling_allocator.spock": [("refinement", 300)],
+           "specs/increment_seq.spock": [("seq_threads", 500)],
+           # M10: step properties, state and step constraints, a terminal predicate.
+           "specs/hour_clock.spock": [("hc2", 100)],
+           "specs/history_idioms.spock": [("clean", 300), ("skip_step", 300),
+                                          ("revise_ready_step", 300), ("ship_held_step", 300),
+                                          ("unhold_ship_step", 300)],
+           "specs/fifo.spock": [("three_messages", 300)],
+           "specs/tcp.spock": [("two_peers", 300)],
+           "examples/reset_cause.spock": [("one_reader", 100)],
+           "examples/snapshot_order.spock": [("two_views", 100)],
+           "examples/seat_reservations.spock": [("first_booking_wins", 100)]}
+
+def stem(spec):
+    return spec.replace("/", "_")[: -len(".spock")]
+
+def run(cmd, timeout=None):
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+
+def gen(a):
+    stale = []
+    for spec, name, module in GEN:
+        r = run([a.pipeline, "lean", os.path.join(a.ast, stem(spec) + ".json"), name, spec])
+        if r.returncode != 0:
+            sys.exit(f"{spec}: {r.stderr}")
+        path = os.path.join(a.gen, module + ".lean")
+        if a.check:
+            if not os.path.exists(path) or open(path).read() != r.stdout:
+                stale.append(path)
+        else:
+            open(path, "w").write(r.stdout)
+    if stale:
+        sys.exit("not what the exporter gives now (run `elabdiff.py gen`): " + ", ".join(stale))
+    print(f"{len(GEN)} syntax trees {'are current' if a.check else 'written'}")
+
+def deps_args(spock_dir, spec, ast_dir):
+    """The files `spec` uses, as `pipeline`'s MODULE=AST arguments."""
+    return [f"{m}={os.path.join(ast_dir, stem(d) + '.json')}" for m, d in uses(spock_dir, spec)]
+
+def specs_by_ast(spock_dir, ast_dir):
+    """AST file -> the spec it is the tree of, for the files under the spock tree and ci/."""
+    out = {}
+    for top in ["specs", "examples", "../ci"]:
+        for d, _, fs in os.walk(os.path.join(spock_dir, top)):
+            for f in fs:
+                if f.endswith(".spock"):
+                    spec = os.path.relpath(os.path.join(d, f), spock_dir)
+                    out[os.path.join(ast_dir, stem(spec) + ".json")] = spec
+    return out
+
+def census_lines(pipeline, ast_dir, spock_dir):
+    specs = specs_by_ast(spock_dir, ast_dir)
+    lines = []
+    for f in sorted(os.path.join(ast_dir, f) for f in os.listdir(ast_dir) if f.endswith(".json")):
+        deps = deps_args(spock_dir, specs[f], ast_dir) if f in specs else []
+        r = run([pipeline, "census", f] + deps)
+        if r.returncode != 0:
+            sys.exit(r.stderr)
+        lines += [json.loads(l) for l in r.stdout.splitlines()]
+    return lines
+
+def reason(error):
+    """A rejection's reason without its names, so that like reasons count together."""
+    for pat, sub in [(r"unsupported method (\w+) on .*", r"unsupported method \1"),
+                     (r"unknown name .*", "unknown name (another file's, or a builtin)"),
+                     (r"unsupported call (\w+::)?\w+", "unsupported call (another file's, or a builtin)"),
+                     (r"the model setting (\w+)", r"the model setting \1"),
+                     (r"^\w+ is recursive", "a recursive function"),
+                     (r"a binder over .*", "a binder over a type or value that is not a set of scalars"),
+                     (r"an index into .*", "an index into a sequence or tuple"),
+                     (r"the field \w+ of .*", "a field of a value whose type is not known"),
+                     (r"- on .*|\| on .*|& on .*|in on .*", "an operator on a sequence, map or unknown type"),
+                     (r"a match without an arm for \w+", "a match with a binding or literal pattern"),
+                     (r"a match on .*", "a match on a value that is not a variant"),
+                     (r"pattern \w+: .*", "a nested pattern"),
+                     (r"unsupported type .*|unknown type .*", "a type of another file, Nat or a bit vector"),
+                     (r"\w+: wrong number of arguments", "a call with named or missing arguments"),
+                     (r"len: .*", "len of a set or map over a type that is not enumerable"),
+                     (r"maps: .*", "maps over a domain that is not closed"),
+                     (r"\w+ has no (method|field) \w+", "a method or field of another impl"),
+                     (r"(init|next|invariants|assumptions|predicate): .*", "a model entry that is not State::f")]:
+        if re.fullmatch(pat, error) or re.match(pat + "$", error):
+            return re.sub(pat, sub, error)
+    return error
+
+def census(a, quiet=False):
+    lines = census_lines(a.pipeline, a.ast, a.spock)
+    ok = [l for l in lines if l["ok"]]
+    full = [l for l in ok if not l["ignored"]]
+    reasons = collections.Counter(reason(l["error"]) for l in lines if not l["ok"])
+    ignored = collections.Counter(k for l in ok for k in l["ignored"])
+    files = collections.defaultdict(list)
+    for l in lines:
+        files[l["spec"]].append(l["ok"])
+    summary = {"files": len(files), "models": len(lines), "models_accepted": len(ok),
+               "models_accepted_nothing_ignored": len(full),
+               "files_all_models_accepted": sum(all(v) for v in files.values()),
+               "files_some_model_accepted": sum(any(v) for v in files.values()),
+               "ignored_settings": dict(ignored.most_common()),
+               "rejections": dict(reasons.most_common())}
+    os.makedirs(a.work, exist_ok=True)
+    json.dump({"summary": summary, "models": lines}, open(os.path.join(a.work, "census.json"), "w"), indent=1)
+    if not quiet:
+        print(json.dumps({k: v for k, v in summary.items() if k != "rejections"}))
+        for r, n in reasons.most_common(15):
+            print(f"  {n:4} {r}")
+    return lines
+
+def uses(spock_dir, spec):
+    """The files a spec uses, transitively, as `module=AST` arguments' (module, spec) pairs."""
+    here, seen, todo = os.path.dirname(spec), [], [spec]
+    while todo:
+        src = open(os.path.join(spock_dir, todo.pop())).read()
+        for m in re.findall(r"^use (\w+)", src, re.M):
+            dep = os.path.join(here, m + ".spock")
+            if (m, dep) not in seen:
+                seen.append((m, dep)); todo.append(dep)
+    return seen
+
+def refines(a):
+    bad = 0
+    for line in open(a.expected):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        sm, want = (x.strip() for x in line.split("|", 1))
+        spec, model, k = sm.split()
+        ast = os.path.join(a.ast, stem(spec) + ".json")
+        deps = deps_args(a.spock, spec, a.ast)
+        t0 = time.time()
+        got = run([a.pipeline, "refine", ast, model, k] + deps).stdout.strip()
+        outcome = got.split(":", 1)[0] if got.startswith("refines") else got
+        note = ""
+        if outcome == "refines":
+            ir = os.path.join(a.ir, f"{stem(spec)}__{model}.json")
+            r = run([a.pipeline, "refdiff", ast, model, k, ir, str(a.max_states)] + deps)
+            try:
+                d = json.loads(r.stdout.splitlines()[-1])
+            except (IndexError, ValueError):
+                d = {"rejected": r.stderr[-300:]}
+            if d.get("rejected") or d.get("mismatched"):
+                bad += 1
+                note = f"; diff against spock's IR: {d.get('rejected') or d['mismatches']}"
+            else:
+                note = f"; diff agrees at {d['states']} states ({d['agree']} comparisons, {d['inconclusive']} inconclusive)"
+        if outcome != want:
+            bad += 1
+            note += f"; EXPECTED {want}"
+        print(f"{spec} {model} #{k}: {got}{note} [{time.time() - t0:.1f} s]", flush=True)
+    sys.exit(1 if bad else 0)
+
+def fx_verdict(line):
+    """`pipeline fxcheck`'s line as a verdict of EXPECTED."""
+    if line.startswith("rejected: "):
+        return line
+    if line.startswith("safe: "):
+        return "safe"
+    if "substituted model not safe" in line:
+        return "unsafe"
+    m = re.search(r"(\d+) states break the commit rule", line)
+    return "stranded" if m and int(m.group(1)) else line
+
+def last_json(r):
+    try:
+        return json.loads(r.stdout.splitlines()[-1])
+    except (IndexError, ValueError):
+        return {"rejected": r.stderr[-300:] or "no output"}
+
+def effects(a):
+    want = collections.OrderedDict()
+    for line in open(a.expected):
+        line = line.strip()
+        if line and not line.startswith("#"):
+            sm, verdict, *rest = (x.strip() for x in line.split("|"))
+            want[tuple(sm.split())] = (verdict, rest)
+    specs = sorted({spec for spec, _ in want})
+    bad, seen = 0, set()
+    def fail(msg):
+        nonlocal bad
+        bad += 1
+        return f"; FAILED: {msg}"
+    for d, _, fs in os.walk(os.path.join(a.spock, "examples", "effects")):
+        for f in fs:
+            spec = os.path.relpath(os.path.join(d, f), a.spock)
+            if f.endswith(".spock") and spec not in specs and re.search(r"^model ", open(os.path.join(d, f)).read(), re.M):
+                print(f"{spec}{fail('not in ' + a.expected)}")
+    for spec in specs:
+        ast = os.path.join(a.ast, stem(spec) + ".json")
+        deps = deps_args(a.spock, spec, a.ast)
+        r = run([a.pipeline, "fxcensus", ast] + deps)
+        if r.returncode != 0:
+            sys.exit(f"{spec}: {r.stderr}")
+        for l in (json.loads(x) for x in r.stdout.splitlines()):
+            model, note = l["model"], ""
+            seen.add((spec, model))
+            if (spec, model) not in want:
+                print(f"{spec} {model}{fail('not in ' + a.expected)}")
+                continue
+            verdict, rest = want[(spec, model)]
+            got = run([a.pipeline, "fxcheck", ast, model] + deps).stdout.strip()
+            if fx_verdict(got) != verdict:
+                note += fail(f"expected {verdict}")
+            if l["ok"]:
+                ir = os.path.join(a.ir, f"{stem(spec)}__{model}.json")
+                if "no ir" in rest:
+                    note += fail("there is an IR") if os.path.exists(ir) else "; no IR to diff against"
+                else:
+                    d = last_json(run([a.pipeline, "fxdiff", ast, model, ir, str(a.max_states),
+                                       str(a.samples), "1"] + deps))
+                    if d.get("rejected") or d.get("mismatched"):
+                        note += fail(f"diff against spock's IR: {d.get('rejected') or d['mismatches'][:3]}")
+                    else:
+                        note += (f"; diff agrees ({d['agree']} comparisons at {d['states']} states and "
+                                 f"{d['sampled']} samples, {d['inconclusive']} inconclusive)")
+                for k, outcome in (x.split(None, 1) for x in rest if x != "no ir"):
+                    rgot = run([a.pipeline, "fxrefine", ast, model, k] + deps).stdout.strip()
+                    note += f"; refinement {k}: {rgot}"
+                    if rgot.split(":", 1)[0] != outcome:
+                        note += fail(f"expected {outcome}")
+                    if "no ir" not in rest:
+                        d = last_json(run([a.pipeline, "fxrefdiff", ast, model, k, ir, str(a.max_states)] + deps))
+                        if d.get("rejected") or d.get("mismatched"):
+                            note += fail(f"refinement diff: {d.get('rejected') or d['mismatches'][:3]}")
+                        else:
+                            note += f", its diff agrees ({d['agree']} comparisons)"
+            print(f"{spec} {model}: {got}{note}", flush=True)
+    for sm in want:
+        if sm not in seen:
+            print(f"{' '.join(sm)}{fail('no such model')}")
+    print(f"{len(seen)} models of {len(specs)} files in the effect form; {bad} failures")
+    sys.exit(1 if bad else 0)
+
+def diff_one(pipeline, ast, model, ir, max_states, samples, timeout, deps, seed=1):
+    try:
+        r = run([pipeline, "diff", ast, model, ir, str(max_states), str(samples), str(seed)] + deps,
+                timeout)
+    except subprocess.TimeoutExpired:
+        return {"class": "timeout"}
+    try:
+        out = json.loads(r.stdout.splitlines()[-1])
+    except (IndexError, ValueError):
+        return {"class": "crash", "stderr": r.stderr[-300:]}
+    if "rejected" in out:
+        return {"class": "rejected", "error": out["rejected"]}
+    out["class"] = "mismatch" if out["mismatched"] else "agree"
+    return out
+
+def diff(a):
+    lines = [l for l in census(a, quiet=True) if l["ok"]]
+    specs = specs_by_ast(a.spock, a.ast)
+    allow = set(open(a.allow).read().split()) if a.allow else set()
+    results, c = [], collections.Counter()
+    for l in lines:
+        base = os.path.basename(l["spec"])[: -len(".json")]
+        name = f"{base}__{l['model']}"
+        if a.only and a.only not in name:
+            continue
+        ir = os.path.join(a.ir, name + ".json")
+        if not os.path.exists(ir):
+            res = {"class": "no_ir"}
+        else:
+            t0 = time.time()
+            deps = deps_args(a.spock, specs[l["spec"]], a.ast) if l["spec"] in specs else []
+            res = diff_one(a.pipeline, l["spec"], l["model"], ir, a.max_states, a.samples, a.timeout, deps)
+            if res["class"] == "timeout" and a.samples:
+                # A step may cost too much at a random typed state (the subsets of a large
+                # set, say): the states of the model alone.
+                res = diff_one(a.pipeline, l["spec"], l["model"], ir, a.max_states, 0, a.timeout, deps)
+                res["reachable_only"] = True
+            res["secs"] = round(time.time() - t0, 2)
+        res["model"] = name
+        if res["class"] == "mismatch" and name in allow:
+            res["class"] = "known_mismatch"
+        c[res["class"]] += 1
+        results.append(res)
+        extra = res.get("mismatches", [res.get("error", "")])[:1] if res["class"] != "agree" else ""
+        if res.get("reachable_only"):
+            extra = "the states of the model only: the samples timed out"
+        print(f"{res['class']:9} {name} states={res.get('states', '-')} sampled={res.get('sampled', '-')} "
+              f"agree={res.get('agree', '-')} {extra}")
+    totals = {"models": len(results), **c,
+              "states": sum(r.get("states", 0) for r in results),
+              "sampled": sum(r.get("sampled", 0) for r in results),
+              "comparisons_agreeing": sum(r.get("agree", 0) for r in results),
+              "inconclusive": sum(r.get("inconclusive", 0) for r in results),
+              "reachable_only": [r["model"] for r in results if r.get("reachable_only")]}
+    json.dump({"totals": totals, "models": results}, open(os.path.join(a.work, "diff.json"), "w"), indent=1)
+    print(json.dumps(totals))
+    if c["mismatch"] or c["crash"] or c["timeout"]:
+        sys.exit(1)
+
+# One-token mutations: (pattern, replacement).
+OPS = [(r">=", ">"), (r"<=", "<"), (r"(?<![=!<>-])>(?![=>])", ">="), (r"(?<![=!<>-])<(?![=<])", "<="),
+       (r"==(?!>)", "!="), (r"!=", "=="), (r"&&", "||"), (r"\|\|", "&&"), (r"==>", "&&"),
+       (r"\ball\b", "exists"), (r"\bexists\b", "all"), (r"\+ 1\b", "+ 2"), (r"- 1\b", "- 2"),
+       (r"-1\b", "0"), (r"!(?=[a-z(])", ""), (r"\bin\b(?= self|\s+q\b)", "!= "),
+       # sequences: the rest of a queue for the queue, a range from 1 for one from 0
+       (r"\.tail\(\)", ""), (r"\b0\.\.", "1.."),
+       (r"%", "/"), (r"\btrue\b", "false"), (r"\bfalse\b", "true")]
+
+# M10. In a predicate of a step, `fn f(self, next: State)`: one state for the other.
+STEP_OPS = [(r"\bnext\b", "self"), (r"\bself\b", "next")]
+
+# M10. In a model's settings: a list of constraints or step properties emptied, a step
+# property made a step constraint and back, the terminal predicate dropped. spock's IR of
+# the original keeps the setting, so the diff's comparison of the settings must kill each.
+SETTING_OPS = [(r"\b(constraints|step_constraints|step_properties) = \[[^\]]+\]", r"\1 = []"),
+               (r"\bstep_properties(?= = \[[^\]])", "step_constraints"),
+               (r"\bstep_constraints(?= = \[[^\]])", "step_properties"),
+               (r"\bterminal = [^;]+;", "")]
+
+def braces(src, i):
+    """The end of the block that opens at `src[i]`."""
+    depth, j = 0, i
+    while True:
+        depth += {"{": 1, "}": -1}.get(src[j], 0)
+        if depth == 0:
+            return j
+        j += 1
+
+def bodies(src):
+    """(kind, name, start, end, ops) of every `fn` and `action` body, and of every `model`
+    and `spec` block (kind `model`): where each list of operators applies."""
+    out = []
+    for m in re.finditer(r"\b(fn|action)\s+(\w+)\s*\(", src):
+        i = src.index("{", m.end())
+        step = re.match(r"\s*self\s*,\s*\w+\s*:\s*State\s*\)", src[m.end():i])
+        out.append((m.group(1), m.group(2), i, braces(src, i), OPS + (STEP_OPS if step else [])))
+    for m in re.finditer(r"^(?:model|spec)\s+(\w+)[^{\n]*\{", src, re.M):
+        out.append(("model", m.group(1), m.end() - 1, braces(src, m.end() - 1), SETTING_OPS))
+    return out
+
+def mutants_of(src):
+    """(kind, function, line, description, mutated source) for each mutation site."""
+    comment = [(m.start(), m.end()) for m in re.finditer(r"//[^\n]*", src)]
+    for kind, name, lo, hi, ops in bodies(src):
+        for pat, rep in ops:
+            for m in re.finditer(pat, src[lo:hi]):
+                s, e = lo + m.start(), lo + m.end()
+                new = m.expand(rep)
+                if any(a <= s < b for a, b in comment) or src[s:e] == new:
+                    continue
+                line = src.count("\n", 0, s) + 1
+                yield kind, name, line, f"{src[s:e]} -> {new or '(dropped)'}", src[:s] + new + src[e:]
+
+def mutants(a):
+    os.makedirs(a.work, exist_ok=True)
+    report, c = [], collections.Counter()
+    for spec, models in MUTATED.items():
+        if a.only and a.only not in spec:
+            continue
+        # `spec` is under `specs/` or `examples/` of the spock tree that holds SPECS_DIR.
+        top, rel = spec.split("/", 1)
+        specs = os.path.join(os.path.dirname(os.path.abspath(a.specs)), top)
+        src_path = os.path.join(specs, rel)
+        src = open(src_path).read()
+        # The mutant stands where the original does, among copies of the other files, so that
+        # its `use`s resolve.
+        root = os.path.join(a.work, "root", top)
+        shutil.rmtree(os.path.join(a.work, "root"), ignore_errors=True)
+        os.makedirs(root)
+        for f in os.listdir(specs):
+            if f != os.path.basename(src_path):
+                (shutil.copytree if os.path.isdir(os.path.join(specs, f)) else shutil.copy)(
+                    os.path.join(specs, f), os.path.join(root, f))
+        mut_path = spec
+        cwd = os.path.join(a.work, "root")
+        out = os.path.join(a.work, "out")
+        os.makedirs(out, exist_ok=True)
+        orig_ast = os.path.join(out, "orig.json")
+        def export(tool, text):
+            open(os.path.join(cwd, mut_path), "w").write(text)
+            for f in os.listdir(out):
+                if f != "orig.json":
+                    os.remove(os.path.join(out, f))
+            r = subprocess.run([os.path.abspath(tool), os.path.abspath(out), mut_path], cwd=cwd,
+                               capture_output=True, text=True)
+            return r.stdout
+        export(a.ast_dump, src)
+        os.rename(os.path.join(out, stem(spec) + ".json"), orig_ast)
+        # The trees of the files the spec uses, which no mutant changes.
+        used = os.path.join(a.work, "used")
+        os.makedirs(used, exist_ok=True)
+        for _, d in uses(cwd, mut_path):
+            subprocess.run([os.path.abspath(a.ast_dump), os.path.abspath(used), d], cwd=cwd,
+                           capture_output=True, text=True)
+        deps = deps_args(cwd, mut_path, used)
+        def counts(ast, model):
+            # A mutant without a constraint may have no finite count.
+            try:
+                r = run([a.pipeline, "count", ast, model] + deps, 30)
+            except subprocess.TimeoutExpired:
+                return None
+            return r.stdout.strip() if r.returncode == 0 else None
+        orig_counts = {m: counts(orig_ast, m) for m, _ in models}
+        for kind, fn, line, what, text in mutants_of(src):
+            entry = {"spec": spec, "kind": kind, "fn": fn, "line": line, "mutation": what}
+            # spock must accept the mutant: a mutant that does not type-check is no test.
+            if '"error"' in export(a.ir_dump, text) or not any(f != "orig.json" for f in os.listdir(out)):
+                entry["class"] = "invalid"
+            else:
+                export(a.ast_dump, text)
+                ast = os.path.join(out, stem(spec) + ".json")
+                entry["class"] = "survived"
+                # A mutant of a model's settings is diffed on that model.
+                own = os.path.join(a.ir, f"{stem(spec)}__{fn}.json")
+                on = [(fn, models[0][1])] if kind == "model" and os.path.exists(own) else models
+                for model, max_states in on:
+                    ir = os.path.join(a.ir, f"{stem(spec)}__{model}.json")
+                    full = max_states or (5000 if fn == "init" else 0)
+                    res = diff_one(a.pipeline, ast, model, ir, full, a.samples, 600, deps)
+                    if res["class"] == "mismatch":
+                        entry.update({"class": "killed", "by": model, "evidence": res["mismatches"][:1]})
+                        break
+                    if res["class"] != "agree":
+                        entry.update({"class": res["class"], "error": res.get("error")})
+                        break
+                if entry["class"] in ("killed", "survived"):
+                    entry["counts_unchanged"] = all(counts(ast, m) == orig_counts[m] for m, _ in models)
+            c[(spec, kind, entry["class"])] += 1
+            if entry.get("counts_unchanged") and entry["class"] == "killed":
+                c[(spec, kind, "killed_that_counts_miss")] += 1
+            report.append(entry)
+            print(f"{entry['class']:9} {spec}:{line} {kind} {fn}: {what}"
+                  + (f"  [counts unchanged]" if entry.get("counts_unchanged") else "")
+                  + (f"  {entry.get('error')}" if entry.get("error") else ""))
+    totals = collections.defaultdict(dict)
+    for (spec, kind, cls), n in sorted(c.items()):
+        totals[f"{spec} {kind}"][cls] = n
+    json.dump({"totals": totals, "mutants": report}, open(os.path.join(a.work, "mutants.json"), "w"), indent=1)
+    print(json.dumps(totals, indent=1))
+    survived = [m for m in report if m["class"] == "survived"]
+    known = set(open(a.expected).read().split("\n")) if a.expected else set()
+    fresh = [m for m in survived if f"{m['spec']}:{m['line']} {m['mutation']}" not in known]
+    print(f"{sum(m['class'] == 'killed' for m in report)} killed, {len(survived)} survived "
+          f"({len(survived) - len(fresh)} listed as expected), "
+          f"{sum(m['class'] == 'invalid' for m in report)} invalid")
+    if fresh or not report:
+        sys.exit(1)
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    g = sub.add_parser("gen"); g.add_argument("pipeline"); g.add_argument("ast"); g.add_argument("gen")
+    g.add_argument("--check", action="store_true"); g.set_defaults(f=gen)
+    s = sub.add_parser("census"); s.add_argument("pipeline"); s.add_argument("ast"); s.add_argument("work")
+    s.add_argument("--spock", default="spock")
+    s.set_defaults(f=census)
+    d = sub.add_parser("diff"); d.add_argument("pipeline"); d.add_argument("ast"); d.add_argument("ir")
+    d.add_argument("work"); d.add_argument("--max-states", type=int, default=300)
+    d.add_argument("--samples", type=int, default=200); d.add_argument("--timeout", type=int, default=120)
+    d.add_argument("--only"); d.add_argument("--allow"); d.add_argument("--spock", default="spock")
+    d.set_defaults(f=diff)
+    m = sub.add_parser("mutants"); m.add_argument("pipeline"); m.add_argument("ast_dump")
+    m.add_argument("ir_dump"); m.add_argument("specs"); m.add_argument("ir"); m.add_argument("work")
+    m.add_argument("--samples", type=int, default=2000); m.add_argument("--expected")
+    m.add_argument("--only")
+    m.set_defaults(f=mutants)
+    r = sub.add_parser("refines"); r.add_argument("pipeline"); r.add_argument("ast"); r.add_argument("ir")
+    r.add_argument("spock"); r.add_argument("expected")
+    r.add_argument("--max-states", type=int, default=300); r.set_defaults(f=refines)
+    e = sub.add_parser("effects"); e.add_argument("pipeline"); e.add_argument("ast"); e.add_argument("ir")
+    e.add_argument("spock"); e.add_argument("expected")
+    e.add_argument("--max-states", type=int, default=300); e.add_argument("--samples", type=int, default=200)
+    e.set_defaults(f=effects)
+    a = p.parse_args()
+    a.f(a)
+
+if __name__ == "__main__":
+    main()

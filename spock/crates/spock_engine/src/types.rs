@@ -86,20 +86,31 @@ impl TypeChecks {
             .map(|(i, def)| planner.holds[i].then(|| planner.def(def)))
             .collect();
         let state = &program.def(program.state).name;
-        let fields = program.state_fields().iter().enumerate().filter_map(|(i, field)| {
+        // A struct laid out as its fields is checked part by part, under the field's name.
+        let mut fields = Vec::new();
+        for (i, field) in program.state_fields().iter().enumerate() {
             let name = format!("{state}.{}: {}", field.name, program.show(field.ty));
-            let slot = layout.fields[i].slot as usize;
-            let check = match (planner.plan(field.ty)?, layout.fields[i].keys) {
-                (Plan::Map(_, values), Some(_)) => {
-                    Check::Slots(slot..slot + layout.width(i), values.map(|p| *p))
+            let mut todo = vec![i];
+            while let Some(j) = todo.pop() {
+                let at = layout.fields[j];
+                if let Some((first, n)) = at.parts {
+                    todo.extend((first..first + n).rev().map(|k| k as usize));
+                    continue;
                 }
-                (plan, _) => Check::Slot(slot, plan),
-            };
-            Some((i, name, check))
-        });
+                let Some(plan) = planner.plan(at.ty) else { continue };
+                let slot = at.slot as usize;
+                let check = match (plan, at.keys) {
+                    (Plan::Map(_, values), Some(_)) => {
+                        Check::Slots(slot..slot + layout.width(j), values.map(|p| *p))
+                    }
+                    (plan, _) => Check::Slot(slot, plan),
+                };
+                fields.push((j, name.clone(), check));
+            }
+        }
         let consts = program.consts.iter().enumerate();
         let consts = consts.filter_map(|(i, c)| planner.plan(c.ty).map(|plan| (i, plan)));
-        TypeChecks { fields: fields.collect(), consts: consts.collect(), defs }
+        TypeChecks { fields, consts: consts.collect(), defs }
     }
 
     /// Fails at the first constant whose value, in `values`, is outside its declared type.

@@ -37,7 +37,7 @@ struct State {
 
 // The sum of f over the nodes from lo to hi.
 fn sum(f: Map<Node, Int>, lo: Int, hi: Int) -> Int {
-    if lo > hi { 0 } else { f[lo] + sum(f, lo + 1, hi) }
+    sum i: Node { if lo <= i && i <= hi { f[i] } else { 0 } }
 }
 
 impl State {
@@ -207,6 +207,69 @@ model four {
     invariants = [State::termination_detection, State::inv, State::type_ok];
     constraints = [State::state_constraint];
     properties = [State::liveness];
+    refines = [async_termination_detection::main via State::as_td];
+    deadlock = false;
+}
+
+// Proof models (F0017 M1): the invariant and the refinement, proved by `spock prove` without
+// the state constraint, which bounds only exploration.
+
+model proof3 {
+    const N = 3;
+    spec = main;
+    assumptions = [n_assumption];
+    invariants = [State::termination_detection];
+    inductive = [State::type_ok, State::inv];
+    refines = [async_termination_detection::main via State::as_td];
+    deadlock = false;
+}
+
+model proof4 {
+    const N = 4;
+    spec = main;
+    assumptions = [n_assumption];
+    invariants = [State::termination_detection];
+    inductive = [State::type_ok, State::inv];
+    refines = [async_termination_detection::main via State::as_td];
+    deadlock = false;
+}
+
+model proof5 {
+    const N = 5;
+    spec = main;
+    assumptions = [n_assumption];
+    invariants = [State::termination_detection];
+    inductive = [State::type_ok, State::inv];
+    refines = [async_termination_detection::main via State::as_td];
+    deadlock = false;
+}
+
+model proof6 {
+    const N = 6;
+    spec = main;
+    assumptions = [n_assumption];
+    invariants = [State::termination_detection];
+    inductive = [State::type_ok, State::inv];
+    refines = [async_termination_detection::main via State::as_td];
+    deadlock = false;
+}
+
+model proof7 {
+    const N = 7;
+    spec = main;
+    assumptions = [n_assumption];
+    invariants = [State::termination_detection];
+    inductive = [State::type_ok, State::inv];
+    refines = [async_termination_detection::main via State::as_td];
+    deadlock = false;
+}
+
+model proof8 {
+    const N = 8;
+    spec = main;
+    assumptions = [n_assumption];
+    invariants = [State::termination_detection];
+    inductive = [State::type_ok, State::inv];
     refines = [async_termination_detection::main via State::as_td];
     deadlock = false;
 }

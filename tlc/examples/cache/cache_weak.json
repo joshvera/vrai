@@ -7,25 +7,21 @@
   "abstract": "TLC_LiveIM",
   "helpers": [
     {
-      "op": "Fair_RspDoRd",
-      "strong": false,
+      "fairness": "\\A p \\in Proc : WF_vars(Rsp(p) \\/ DoRd(p))",
       "instances": 2
     },
     {
-      "op": "Fair_RdMissDoWr",
-      "strong": false,
+      "fairness": "\\A p \\in Proc : WF_vars(RdMiss(p) \\/ DoWr(p))",
       "instances": 2
     },
     {
-      "op": "Fair_MemQ",
-      "strong": false,
+      "fairness": "WF_vars((QCond /\\ MemQWr) \\/ MemQRd)",
       "instances": 1
     }
   ],
   "spec": [
     {
-      "op": "Fair_DoRsp",
-      "strong": false,
+      "fairness": "\\A p \\in Proc : WF_vars(Do(p) \\/ Rsp(p))",
       "instances": 2
     }
   ],

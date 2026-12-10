@@ -266,6 +266,15 @@ theorem mem_sortEntries {q : Val × Val} {ps : List (Val × Val)} :
   | nil => simp [sortEntries]
   | cons p ps ih => simp [sortEntries, mem_insertSortedEntry, ih]
 
+/-- Eager map-comprehension evaluation over all keys of a domain list: evaluates the body
+on every `x ∈ xs`, propagating `err` on any element, and pairs each key with its value. -/
+def evalMapOfList (fBody : Val → EvalRes) : List Val → Option (List (Val × Val))
+  | [] => some []
+  | x :: xs =>
+      match fBody x, evalMapOfList fBody xs with
+      | .ok v, some rest => some ((x, v) :: rest)
+      | _, _ => none
+
 theorem mem_updateMapEntries {q : Val × Val} {es : List (Val × Val)} {k v : Val} :
     q ∈ updateMapEntries es k v ↔ q = (k, v) ∨ (q ∈ es ∧ q.1 ≠ k) := by
   simp [updateMapEntries, mem_sortEntries, List.mem_filter]
@@ -295,6 +304,18 @@ theorem mapLookup_updateMapEntries_same (es : List (Val × Val)) (k v : Val) :
       rcases List.mem_cons.1 hmem with heq | htl
       · injection heq with hk _; exact False.elim (hpk hk.symm)
       · exact ih htl fun q hq => hall q (List.mem_cons_of_mem _ hq)
+
+/-- The elements `lo, .., hi - 1` of a sequence; `none` unless `0 ≤ lo ≤ hi ≤ length`. -/
+def sliceVals (xs : List Val) (lo hi : Int) : Option (List Val) :=
+  if 0 ≤ lo ∧ lo ≤ hi ∧ hi ≤ xs.length then some ((xs.drop lo.toNat).take (hi - lo).toNat)
+  else none
+
+theorem mem_sliceVals {xs ys : List Val} {lo hi : Int} (h : sliceVals xs lo hi = some ys) :
+    ∀ y ∈ ys, y ∈ xs := by
+  unfold sliceVals at h
+  split at h
+  · cases h; exact fun y hy => List.mem_of_mem_drop (List.mem_of_mem_take hy)
+  · cases h
 
 /-- Dispatch a homogeneous binary fixed-width operation on runtime `Val`s. -/
 def evalBvBin (f : (s : Signedness) → (w : IntWidth) → BitVec w.bits → BitVec w.bits → EvalRes) :
@@ -486,6 +507,10 @@ def eval (ρ : ValEnv) : Expr → EvalRes
       | .ok (.map es) => .ok (.set (canonSet (mapDomain es)))
       | _ => .err
   | .seqEmpty => .ok (.seq [])
+  | .seqSingle e =>
+      match eval ρ e with
+      | .ok v => .ok (.seq [v])
+      | .err => .err
   | .head e =>
       match eval ρ e with
       | .ok (.seq (x :: _)) => .ok x
@@ -509,6 +534,13 @@ def eval (ρ : ValEnv) : Expr → EvalRes
             .ok (xs[i.toNat]'h.2)
           else .err
       | _, _ => .err
+  | .seqSlice es lo hi =>
+      match eval ρ es, eval ρ lo, eval ρ hi with
+      | .ok (.seq xs), .ok (.int a), .ok (.int b) =>
+          match sliceVals xs a b with
+          | some ys => .ok (.seq ys)
+          | none => .err
+      | _, _, _ => .err
   | .forallIn x dom body =>
       match eval ρ dom with
       | .ok (.set xs) => evalForallList (fun v => eval (ρ.extend x v) body) (sortVals xs)
@@ -525,11 +557,20 @@ def eval (ρ : ValEnv) : Expr → EvalRes
           | some ys => .ok (.set (canonSet ys))
           | none => .err
       | _ => .err
+  | .mapOf x dom body =>
+      match eval ρ dom with
+      | .ok (.set xs) =>
+          match evalMapOfList (fun v => eval (ρ.extend x v) body) (canonSet xs) with
+          | some es => .ok (.map (sortEntries es))
+          | none => .err
+      | _ => .err
   | .choose x dom pred =>
       match eval ρ dom with
       | .ok (.set xs) =>
           evalChooseSorted (fun v => eval (ρ.extend x v) pred) (sortVals xs)
       | _ => .err
+  | .call _ _ => .err
+  | .letRec _ _ _ e => eval ρ e
 
 -- Helper typing lemmas for list-level evaluators
 private theorem evalForallList_bool {f : Val → EvalRes} {xs : List Val} {v : Val}
@@ -598,6 +639,27 @@ private theorem evalCompList_mem {fPred fBody : Val → EvalRes} {xs ys : List V
               · rcases ih hr y hy' with ⟨x', hx', hfb⟩
                 exact ⟨x', List.mem_cons_of_mem x hx', hfb⟩
       | _ => cases h
+
+private theorem evalMapOfList_mem {fBody : Val → EvalRes} {xs : List Val}
+    {es : List (Val × Val)} (h : evalMapOfList fBody xs = some es) :
+    ∀ p ∈ es, p.1 ∈ xs ∧ fBody p.1 = .ok p.2 := by
+  induction xs generalizing es with
+  | nil => simp [evalMapOfList] at h; subst h; simp
+  | cons x xs ih =>
+    simp only [evalMapOfList] at h
+    cases hb : fBody x with
+    | err => rw [hb] at h; cases h
+    | ok bv =>
+      rw [hb] at h
+      cases hr : evalMapOfList fBody xs with
+      | none => rw [hr] at h; cases h
+      | some rest =>
+        rw [hr] at h
+        cases h
+        intro p hp
+        rcases List.mem_cons.1 hp with rfl | hp'
+        · exact ⟨List.mem_cons_self, hb⟩
+        · exact ⟨List.mem_cons_of_mem x (ih hr p hp').1, (ih hr p hp').2⟩
 
 private theorem evalChooseSorted_mem {fPred : Val → EvalRes} {xs : List Val} {w : Val}
     (h : evalChooseSorted fPred xs = .ok w) : w ∈ xs := by
@@ -1063,6 +1125,15 @@ theorem type_soundness {Γ : TyEnv} {e : Expr} {τ : Ty} {ρ : ValEnv} {v : Val}
       | _ => cases hev
   | seqEmpty =>
     cases hev; intro _ hx; cases hx
+  | seqSingle _ ih =>
+    simp only [eval] at hev
+    cases h1 : eval ρ _ with
+    | err => rw [h1] at hev; cases hev
+    | ok r =>
+      rw [h1] at hev; cases hev
+      intro y hy
+      cases List.mem_singleton.1 hy
+      exact ih hEnv h1
   | head _ ih =>
     simp only [eval] at hev
     cases h1 : eval ρ _ with
@@ -1142,6 +1213,16 @@ theorem type_soundness {Γ : TyEnv} {e : Expr} {τ : Ty} {ρ : ValEnv} {v : Val}
             · cases hev
           | _ => cases hev
         | _ => cases hev
+  | seqSlice _ _ _ ihs _ _ =>
+    simp only [eval] at hev
+    split at hev
+    · next xs a b h1 _ _ =>
+      split at hev
+      · next ys hys =>
+        cases hev
+        exact fun y hy => ihs hEnv h1 y (mem_sliceVals hys y hy)
+      · cases hev
+    · cases hev
   | forallIn _ _ _ _ =>
     simp only [eval] at hev
     cases hd : eval ρ _ with
@@ -1182,6 +1263,26 @@ theorem type_soundness {Γ : TyEnv} {e : Expr} {τ : Ty} {ρ : ValEnv} {v : Val}
           intro y hy
           rcases evalCompList_mem hc y (mem_canonSet.1 hy) with ⟨x, hx, hbx⟩
           exact ihb (hEnv.extend (hxs x hx)) hbx
+      | _ => cases hev
+  | mapOf _ _ ihd ihb =>
+    simp only [eval] at hev
+    cases hd : eval ρ _ with
+    | err => rw [hd] at hev; cases hev
+    | ok r =>
+      rw [hd] at hev
+      cases r with
+      | set xs =>
+        simp only at hev
+        cases hc : evalMapOfList _ (canonSet xs) with
+        | none => rw [hc] at hev; cases hev
+        | some es =>
+          rw [hc] at hev
+          cases hev
+          have hxs := ihd hEnv hd
+          intro p hp
+          rcases evalMapOfList_mem hc p (mem_sortEntries.1 hp) with ⟨hk, hbk⟩
+          have hkt := hxs p.1 (mem_canonSet.1 hk)
+          exact ⟨hkt, ihb (hEnv.extend hkt) hbk⟩
       | _ => cases hev
   | choose _ _ ihd _ =>
     simp only [eval] at hev

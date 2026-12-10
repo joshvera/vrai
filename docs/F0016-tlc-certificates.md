@@ -1,12 +1,17 @@
 # F0016 - Checking TLC refinements with the Lean certificate checker
 
-- Status: Draft, rev 4. Built; this text describes what is built, and "Not yet" lists what
+- Status: Draft, rev 5. Built; this text describes what is built, and "Not yet" lists what
   isn't. Fork RFD; not proposed upstream.
 - Review (Fable, `research/tlc-certs/` in the project files): rev 1 3/5. It found no false
   pass, verified the wrappers against upstream and TLC's labels against `ENABLED`, and found
   that a fairness condition matching no label was dropped silently. Rev 2 applies its fixes
   1 to 4 and 6. Rev 2 3.5/5, then 4/5 with the differential, TLA+ mutants and `live_iff`;
   rev 3 (World-level completeness, fair mutants, Spock's ranking transported) 4.5/5.
+  Rev 5 answers finding F3 of the adversarial review (`research/vrai-adversarial/`): the
+  fairness conditions, their strengths and instance counts are derived from the specs' `Spec`
+  formulas (`tlc/fairness.py`) instead of typed into the example files, `reference_cfg` is
+  mandatory, and TLC checks that each abstract fairness action is a sub-action of `Next`
+  where it is enabled.
 - Author: Josh Vera
 - Date: 2026-12-08, revised 2026-12-09
 - Builds on: [F0014](F0014-effects-and-certificates.md) §2 (the `LiveOracle` check, the
@@ -14,7 +19,7 @@
   `LGraph.check_iff`).
 - Code: `formal/Cert/Cert/Explicit.lean`, `formal/Cert/Cert/ExplicitComplete.lean`, `formal/Cert/Cert/ExplicitBehaviour.lean`,
   `formal/Cert/TlcMain.lean` (exe `tlccert`), `formal/Cert/SpockWorld.lean` (exe
-  `spockworld`), `tlc/` (dump, emitter, mutants, differential, transport, examples, CI
+  `spockworld`), `tlc/` (fairness derivation, dump, emitter, mutants, differential, transport, examples, CI
   drivers), `.github/workflows/tlc-certificates.yml`.
 
 ## Purpose and scope
@@ -77,8 +82,9 @@ conjunct that provably holds. The conjunct is kept because `certify` runs the sa
 `LiveOracle.nonvacuous` as `SpockCert.certify`, where it can fail. Consequently
 `certify_not_closed` has contradictory hypotheses on a dump and `certify_closure_iff_reachable`
 relates two statements that both hold; `tlccert` prints no "not machine closed" verdict. This
-is a statement about the dump as read: the fairness instances in the dump's JSON are trusted
-to be the ones TLC checked, which nothing here verifies.
+is a statement about the dump as read: the fairness instances in the dump's JSON are derived
+from the formulas TLC checked ("How TLC produces the dump"), by scripts that Lean does not
+check.
 
 There is no `total` side condition: every oracle function is a total table lookup. But
 `decodeWorld` checks no ranges: an out-of-range map entry reads as abstract node 0 and a
@@ -94,41 +100,79 @@ missing row as no steps, so a malformed World has a meaning. That is part of the
 | `ι`, `A i` | per abstract fairness instance, edges `a → b`, `b ≠ a`, carrying its label |
 | `enB i` | some such edge leaves the node |
 | `κ`, `H k`, `HenB k` | the same for concrete fairness instances |
-| `sf k`, `strong i` | declared per fairness condition in the example's JSON |
+| `sf k`, `strong i` | `WF` or `SF` of the condition in the spec formula, read from SANY's semantic tree |
 
 Every soundness and completeness field of `LiveOracle` holds by definition (`Explicit.lean`
 proves `enabledB_iff`; the rest are `id`).
 
 ## How TLC produces the dump
 
-Each example has two wrapper modules over an unmodified tlaplus/Examples spec, and a JSON
-file naming them (`tlc/examples/*/`).
+Each example has two wrapper modules over an unmodified tlaplus/Examples spec, three or more
+configs, and a JSON file naming them (`tlc/examples/*/`).
 
-- The concrete wrapper `EXTENDS` the implementation and defines, per fairness condition
-  `WF_vars(A(p))` or `SF_vars(A(p))` of its spec, `Fair_A(p) == Next /\ A(p)`, and
-  `NextL == (\E p : Fair_A(p)) \/ ... \/ Next`. Since every `Fair_A(p)` implies `Next`,
-  `NextL` and `Next` have the same steps, so the graph is the spec's; TLC labels each step of
-  `Fair_A(p)` with `Fair_A(p1)` etc. (`-dump dot,actionlabels`), writing one edge per action
-  and successor, so a step of several instances carries all their labels.
-- `Abs == INSTANCE <abstract wrapper> WITH <the example's own substitutions>`, and
-  `ALIAS [a |-> Abs!AbsState]`. TLC prints the alias as each node's label: the image of the
-  state under the refinement mapping.
-- The abstract wrapper `EXTENDS` the abstract spec, labels its fairness instances the same
-  way, and defines `AbsState` as the record of its variables, `ALIAS [a |-> AbsState]`.
-- `tlc/dump.py` runs TLC on both wrappers (one worker, no deadlock check), refuses configs
-  with constraints, symmetry or a view, and checks the dot file against TLC's counts: as many
-  nodes as distinct states, as many edges as generated successors (generated minus initial
-  states), no unparsed edge line. It maps each concrete node to the abstract node whose label
-  prints the same; it fails if two abstract nodes print alike, and gives an image that is no
-  reachable abstract state a fresh abstract node with no steps, so the check rejects it.
-- Each fairness condition in the example JSON declares how many instances it has; the dump
-  fails unless its operator labels exactly that many on its side, and fails on a `Fair_*`
-  label no condition claims. A misspelled operator, or one left out of `NextL`, would
-  otherwise drop the condition from the World and with it the fairness the theorem states.
-- It runs TLC's own check of the refinement (`PROPERTY Refines`, `Refines == Abs!Spec` with
-  the spec's fairness), records verdict and time, and requires the spec's state count to equal
-  the labelled wrapper's. `tlc/run.sh` requires that verdict to be "holds" for every example
-  that gets a certificate and "violated" for every example expected to get none.
+- The reference config (`reference_cfg`, mandatory) is the refinement as TLC checks it:
+  `SPECIFICATION S`, `PROPERTY P`. The concrete wrapper `EXTENDS` the implementation and
+  defines `Abs == INSTANCE <abstract wrapper> WITH <the example's own substitutions>`,
+  `P == Abs!T`, and `ALIAS [a |-> Abs!AbsState]`. TLC prints the alias as each node's label:
+  the image of the state under the refinement mapping. The abstract wrapper `EXTENDS` the
+  abstract spec and defines `AbsState` as the record of its variables,
+  `ALIAS [a |-> AbsState]`. A wrapper defines no fairness and no next-state relation, and a
+  dump config gives constants and the ALIAS only.
+- `tlc/fairness.py` derives both sides' fairness from the formulas TLC checks. It runs SANY
+  (`tla2sany.xml.XMLExporter` of the pinned jar) on each wrapper, finds `S`, and `T` from
+  `P`'s body (which must be an operator of an INSTANCE of the abstract wrapper), and unfolds
+  each, through definitions without parameters and conjunctions, into initial predicates,
+  one `[][Next]_v`, and fairness conditions `WF_v(A)` or `SF_v(A)`, possibly under
+  `\A x \in D` (several bound variables and nested quantifiers allowed). Strength is the
+  operator (`$WF`, `$SF`) in the semantic tree. It refuses, without a World: any other
+  conjunct (`\EE`, `[]<>`, `\E`, a condition under a definition with parameters or through
+  an INSTANCE with substitutions), an unbounded or tuple quantifier, a domain that depends on
+  an outer bound variable, and a subscript, of the box or of a condition, that is not a tuple
+  (of tuples, through definitions) of variables containing every variable of the module:
+  `tlccert` reads `<A>_v` as a step that changes the node.
+- For each side it writes the module TLC dumps, `<wrapper>_L`, which `EXTENDS` the wrapper:
+  per condition k, `FairAct_k(x) == A`, `FairDom_k_j == D_j`,
+  `Fair_k(x) == FairNextL /\ FairAct_k(x)`; `FairInitL`, `FairNextL`, `FairVarsL` (the spec's
+  initial predicates, `Next`, and box subscript); `NextL`, the disjunction of
+  `\E x \in FairDom_k_j : Fair_k(x)` for each k and `FairNextL`; and
+  `SpecL == FairInitL /\ [][NextL]_FairVarsL`. Since every `Fair_k(x)` implies `FairNextL`,
+  `NextL` and `Next` have the same steps, so the graph is the spec's; TLC labels each step
+  of `Fair_k(x)` with `Fair_k(c1)` etc. (`-dump dot,actionlabels`), writing one edge per
+  action and successor, so a step of several instances carries all their labels.
+- The definitions that copy source text (`FairAct_k`, `FairDom_k_j`, `FairInitL`,
+  `FairNextL`, `FairVarsL`) are not trusted to mean what the text meant where it stood: SANY
+  parses the written module, the spec is derived again in it, and each copy's body must be
+  the same semantic tree as the part of the spec it came from (locations ignored, bound
+  variables matched, a LET compared with its body). A name that is `LOCAL` in the spec and
+  another operator in the wrapper is refused this way. The rest of the written module is a
+  fixed template over these names.
+- Instance counts are computed, not declared: the written module has, per condition,
+  `ASSUME PrintT(<<"fairness-domains", k, Cardinality(FairDom_k_j), ...>>)`, and the number
+  of instances is the product TLC prints. The dump fails unless the condition's operator
+  labels exactly that many instances on its side, and on a `Fair_*` label no condition
+  claims.
+- On the abstract side the written module also states
+  `FairSubL == \A x \in D : ENABLED <<A>>_v => ENABLED <<Next /\ A>>_v` for every
+  condition, and TLC checks it as an invariant of the abstract graph while dumping. The
+  theorem's conclusion is fairness of `Next /\ A`; with `FairSubL` that is the spec's
+  `WF_v(A)` or `SF_v(A)` on the abstract graph, because the two actions have the same steps
+  there and the same enabledness at every reachable state.
+- The example JSON still lists the conditions, as an expectation: `helpers` and `spec`, each
+  entry `{"fairness": "\\A p \\in Proc : SF_vars(RdMiss(p) \\/ DoWr(p))", "instances": 2}`
+  (the source text on one line, and the count). The derived lists must equal them, in order;
+  the World is built from the derived lists only. So a change of a spec's fairness upstream,
+  or of the derivation, fails the dump until the example is changed too.
+- `tlc/dump.py` runs TLC on both written modules (one worker, no deadlock check), refuses
+  configs with constraints, symmetry or a view, and checks the dot file against TLC's counts:
+  as many nodes as distinct states, as many edges as generated successors (generated minus
+  initial states), no unparsed edge line. It maps each concrete node to the abstract node
+  whose label prints the same; it fails if two abstract nodes print alike, and gives an image
+  that is no reachable abstract state a fresh abstract node with no steps, so the check
+  rejects it.
+- It runs TLC's own check under the reference config, records verdict and time, and requires
+  the spec's state count to equal the written module's. `tlc/run.sh` requires that verdict
+  to be "holds" for every example that gets a certificate and "violated" for every example
+  expected to get none.
 
 `tlc/emit.py` writes the certificate in F0014's version-2 layout with node ids for states:
 `rep` = the node's image, one two-state segment `[f(x), f(y)]` per edge, `q` = the abstract
@@ -147,21 +191,47 @@ the World's enumeration order as `spockcert` does, and runs `certify`.
   evaluator has: the specs `certify_sound` speaks of are defined by the dump.
 - TLC's label format: instance granularity comes from the printed parameter list
   (`Fair_Return(c1)`); a TLC that printed bare operator names would merge instances (the
-  declared instance counts would catch it).
-- The wrappers, configs and example JSONs: that the labelled `Fair_*` operators and their
-  `strong` flags in the JSON are the spec's fairness conditions, that the `INSTANCE ... WITH`
-  substitution copies the example's refinement mapping, that constants and overrides
-  (`Ballot <-[Voting] MCBallot`, `NoVal = NoVal`) agree between the two runs and with the
-  example, and that the fairness subscript is the tuple of all variables, so `<A>_vars` is
-  "edge to a different node". All ten examples satisfy the last, and the review checked the
-  rest by hand against upstream; none of it is checked mechanically. TLC's own refinement check
-  uses the same wrappers, so it does not catch a wrapper that states a different refinement.
-- Fairness is proved of `A ∧ Next`, not of `A`. On the concrete side that is a weaker
-  assumption (sound); on the abstract side a weaker conclusion where `A` has steps outside
-  `Next`. In every example `A` is a disjunct, or a conjunct of one, of `Next`.
-- An abstract instance that never labels an edge is absent from the World. It is never
-  enabled at a reachable abstract state, so its fairness holds vacuously; but the World does
-  not list it.
+  computed instance counts would catch it).
+- Derived, no longer typed in (rev 5): which actions are fair on each side, weakly or
+  strongly, under which quantifiers, how many instances each has, the `Fair_*` operators and
+  `NextL`, the initial predicate and next-state relation of the dumped graphs, that every
+  subscript is all variables, and that each abstract fairness action is a sub-action of
+  `Next` where enabled. The derivation is `tlc/fairness.py`, SANY and TLC: trusted code, not
+  checked by Lean. `certify_sound` still cannot tell an honest fairness list from a wrong
+  one (the review's `TlcMislabel.lean`); what changed is that the list has one source, the
+  formulas TLC checks, and no hand copy that can differ from it.
+- Still written by hand per example, and trusted: the reference config (that `S` and `P`
+  are the refinement meant), the `INSTANCE ... WITH` substitution (that it is the example's
+  refinement mapping; TLC's own check uses the same one, so it does not catch a wrapper that
+  states a different refinement), `AbsState` and the ALIAS (that the record lists every
+  abstract variable; an omitted variable would merge abstract states, which the dump refuses
+  only when two reachable abstract nodes then print alike), and the constants and overrides
+  (`Ballot <-[Voting] MCBallot`, `NoVal = NoVal`) of the reference config. The review
+  checked these by hand against upstream; none of it is checked mechanically, with one
+  exception: that the three TLC runs of an example use the same constants.
+  `fairness.check_constants` refuses a concrete dump config whose `CONSTANT` assignments
+  and overrides are not exactly the reference config's, and an abstract dump config with
+  an entry the reference config does not have (it declares fewer constants, so its entries
+  must be a subset). Before, a dump config could replace an operator (`Flip <- Flip2`) and
+  the World of the narrower spec was named after the spec TLC checked. Not detected: an
+  override the abstract config leaves out.
+- `fairness.py`'s reading of SANY's tree: that level at most 1 marks an initial predicate,
+  that `$WF`, `$SF`, `$BoundedForall`, `$ConjList`, `$SquareAct` and `$Tuple` are the
+  operators it takes them for, and that the fixed template around the checked copies is
+  right. The negative tests below exercise each refusal; they are tests, not a proof.
+- Fairness is proved of `A /\ Next`, not of `A`. On the concrete side that is a weaker
+  assumption (sound). On the abstract side it is the spec's fairness given `FairSubL`, which
+  TLC checks on the reachable abstract states; TLC's evaluation of `ENABLED` is trusted
+  there. Without that check the pipeline is unsound against TLC: the fixture
+  `tlc/negatives/base` with `Hi`'s `Next == T(1) \/ (x = 0 /\ T(0))` and `WF_x(T(v))` gets a
+  certificate `tlccert` passes while TLC's own check of the refinement is violated (`T(0)`
+  stays enabled at `x = 1`, where `Next /\ T(0)` is not; the last case of
+  `tlc/fairness_negatives.py`, run by hand with `FairSubL` left out); with the check the dump
+  is refused.
+- An instance that labels no edge is refused (the labelled instances must be as many as the
+  domains' elements). Under `--mutant` (`tla_mutants.py`) it is allowed and is then absent
+  from the World: it is never enabled with `Next` at a reachable state, so its fairness
+  holds vacuously.
 - `dump.py`'s parsing, and `tlccert`'s decoding of the World (`decodeWorld`, and
   `SpockIR.Json`). The certificate's decoding and alignment are not trusted: a wrong alignment
   can only fail the check. `tlccert` runs `certify` as compiled code; no Lean theorem about a
@@ -182,7 +252,7 @@ the World's enumeration order as `spockcert` does, and runs `certify`.
 | Extra side condition | `total` (no evaluator error), `certify_total` | none; `decodeWorld` unchecked |
 | Fairness | `<a>` with a `changes` view | `<A>_vars` with `vars` all variables, of `A ∧ Next` |
 | Ranking | `cert.rs` | `emit.py`, a port of `cert.rs` |
-| Trusted | front end, IR evaluator, decoders | TLC's dump, wrappers, configs, example JSONs, `dump.py` |
+| Trusted | front end, IR evaluator, decoders | TLC's dump, SANY, `fairness.py`, `dump.py`, the wrappers' mapping and ALIAS, configs |
 | Refused | constraints, symmetry, views | the same |
 
 Both instances use the same fragment of the interface; neither exercises longer segments or an
@@ -294,10 +364,37 @@ b161453, CommunityModules debd73d):
 | Voting ⇒ Consensus (ballots 0..1) | 599 / 3,123 | 3 | 0 / 0 | 0.95 + 0.58 | 1.34 | 0.03 | 2 / 0 | 134 |
 | Peterson ⇒ Lock | 42 / 76 | 12 | 0 / 0 | 0.66 + 0.52 | 0.58 | 0.02 | 0 / 0 | 81 |
 | Barriers ⇒ Barrier (N = 6) | 29,279 / 104,514 | 64 | 0 / 0 | 2.14 + 0.47 | 2.70 | 0.52 | 112 / 31 | 152 |
-| EWD840 ⇒ SyncTerminationDetection (N = 3) | 302 / 2,271 | 9 | 1 / 1 | 0.69 + 0.47 | 0.68 | 0.03 | 2 / 1 | 165 |
-| SchedulingAllocator ⇒ SimpleAllocator (3 clients, 2 resources) | 1,690 / 9,576 | 400 | 6 (3 strong) / 7 | 4.01 + 1.05 | 1.45 | 0.12 | 12 / 14 | 266 |
+| EWD840 ⇒ SyncTerminationDetection (N = 3) | 302 / 2,271 | 9 | 1 / 1 | 0.69 + 0.47 | 0.68 | 0.03 | 2 / 1 | 166 |
+| SchedulingAllocator ⇒ SimpleAllocator (3 clients, 2 resources) | 1,690 / 9,576 | 400 | 6 (3 strong) / 7 | 4.01 + 1.05 | 1.45 | 0.12 | 12 / 14 | 267 |
 | LiveWriteThroughCache ⇒ LiveInternalMemory (2 procs, 1 addr, 2 values, QLen 1) | 5,196 / 36,576 | 288 | 2 / 5 (2 strong) | 1.86 + 0.62 | 1.95 | 0.29 | 38 / 22 | 226 |
 
+- Rev 5 (derived fairness) was run locally, not yet in CI (4 cores; same jar and commits):
+  the counts in the table are unchanged (states, edges, instances, strengths, and the
+  Spock/TLC differential's eight rows), `tlc/run.sh` takes 311 s against 175 s before (78 s
+  of it the fairness negatives, the rest five SANY runs per example), and the certificates
+  of the allocator and EWD840 are one byte per state larger (267, 166) because an instance's
+  name now carries its formula (`Fair_1(p1): \A p \in Proc : SF_vars(RdMiss(p) \/ DoWr(p))`).
+  The timings in the table are the earlier CI run's. The derived Worlds of the four examples
+  with fairness (allocator, cache, weakened cache, EWD840) are isomorphic (`differential.py`)
+  to the Worlds rev 4 dumped from the hand-written labels: the hand-written lists were right.
+- Fairness negatives (`tlc/fairness_negatives.py`, run by `tlc/run.sh`): 40 of 40 changed
+  inputs are refused, each for the stated reason, and the unchanged fixture
+  (`tlc/negatives/base`, `Lo => Hi`: two bound variables, a LET over several lines, a
+  written-out subscript; 4 weak and 1 strong helper, 2 weak spec instances) dumps with those
+  strengths (its certificate passes `tlccert`; run by hand, not by the script). The cases: the example JSON against the
+  spec (strength flipped either way, on either side; a helper added, dropped; an instance
+  count lowered; another action; no `reference_cfg`; two on the cache example); the spec
+  against the JSON (WF and SF exchanged on either side, a condition added or dropped, a
+  smaller domain, another action); subscripts (`SF_y` and `WF_<<x>>` with two variables,
+  `[][Next]_x`, `SF_(x + y)`); formulas the derivation does not read (`[]<>`, a condition
+  under a definition with parameters, under `\E`, an unbounded, a tuple and a dependent
+  quantifier, fairness through an INSTANCE); a copied name that is `LOCAL` in the spec and
+  another operator in the wrapper; a `Refines` that is not `I!T` of the abstract wrapper or
+  is a conjunction; a reference config without PROPERTY; a dump config with its own
+  SPECIFICATION; a dump config whose constants are not the reference config's (an operator
+  overridden in the concrete or in the abstract one; on the cache example a constant with
+  another value on either side and an override dropped); and the abstract action enabled
+  outside `Next` (`FairSubL`).
 - All nine pass with `--world` (a tenth positive example, `voting_consensus_b2`, Voting =>
   Consensus with ballots 0..2, 6,752 states, was added for the differential and passes too); TLC's own check of each refinement (with fairness) holds.
   "Dumped edges" counts TLC's labelled edges, self-loops included; certificate edges are the
@@ -317,7 +414,7 @@ the loader and the check's bookkeeping: the review found that 84 of 525 single-p
 helper and `q` mutants still pass, as valid certificates should. The world and TLA+-level
 negatives are the stronger evidence.
 - TLA+-level mutants (`tlc/tla_mutants.py`, its own CI step): the pipeline's verdict equals
-  TLC's on every valid mutant of the specs themselves, 71 of 71 (CI run 48232221329 at 94f5f50): 38 where TLC's check holds
+  TLC's on every valid mutant of the specs themselves, 71 of 71 (CI run 48232221329 at 94f5f50; the same 71, 38 and 33 locally at rev 5, where the fairness mutants are rendered from the derived spec and the pipeline derives each mutant's fairness itself): 38 where TLC's check holds
   (each certified, `tlccert` passes; 21 of them with spec fairness instances and a ranking)
   and 33 where it is violated (each refused, and the
   forced certificate fails). Code mutants flip one operator in the implementation module of
@@ -333,8 +430,8 @@ negatives are the stronger evidence.
   ("Attempted to ...", "The error occurred when TLC was evaluating", "unable to fingerprint",
   "not enumerable") are skipped. Any other dump failure, a timeout, or fewer than 65 valid
   mutants fails the step, so a broken setup cannot pass vacuously. A mutant that disables a
-  fairness instance everywhere may label fewer instances than declared: the condition is then
-  vacuous. No mutant changes the refinement mapping.
+  fairness instance everywhere may label fewer instances than its domains have: the condition
+  is then vacuous. No mutant changes the refinement mapping.
 - Barriers' concrete state count (29,279) equals its Spock port's in F0014's corpus. The live
   cache's 5,196 matches the state count F0014 rev 2.6 quoted for a 21 MB certificate, which
   it did not attribute to a model; unverified.
@@ -348,8 +445,14 @@ negatives are the stronger evidence.
 
 - The dump is trusted. Removing it needs a Lean semantics of the TLA+ fragment (the
   counterpart of F0014's IR denotation), or a TLC-independent replay of the graph.
-- Fairness subscripts other than all variables: the ALIAS can print each subscript, and the
-  `angle` test compares those instead of node ids.
+- Fairness subscripts other than all variables: refused by `fairness.py`. To support them the ALIAS
+  could print each subscript, and the `angle` test compare those instead of node ids.
+- Fairness the derivation does not read (under a definition with parameters, through an
+  INSTANCE, `\E`, `[]<>` and `<>[]` written out, `\EE`): refused. Unfolding with parameters
+  needs substitution in the semantic tree.
+- The mapping, the ALIAS and the constants are still hand-written per example ("What is
+  trusted"). A check that `AbsState` lists every variable of the abstract module, and that
+  the constants of the three configs agree, would be mechanical.
 - Refinements with constraints or symmetry (EWD998, MCPaxos's symmetry): refused, as in
   F0014. F0015's renaming certificates are the route for symmetry.
 - Scale: the certificate stores derivable `rep`, `seg` and `wit` (about 100-270 bytes per
@@ -358,5 +461,6 @@ negatives are the stronger evidence.
   lands both should import one module. PR 1's head now has format v3 (states only, `rep`,
   `seg`, `wit` derived); `tlccert` reads v2.
 - A checked counterexample for a failing liveness refinement (TLC's fair lasso replayed
-  against the World), and a mechanical check of the labels against `ENABLED <<A>>_vars`
-  (the review did it by hand: 0 mismatches over the six fair wrappers).
+  against the World), and a mechanical check of the concrete labels against
+  `ENABLED <<A>>_vars` (the review did it by hand on the hand-written wrappers of rev 4: 0
+  mismatches over the six fair wrappers; rev 5 checks the abstract side's, `FairSubL`).

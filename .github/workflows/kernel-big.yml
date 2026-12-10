@@ -1,0 +1,67 @@
+name: kernel-big
+# The kernel check of the big certificates (formal/Cert/KernelBig: ewd840, 302 nodes). It
+# takes about 15 minutes and 5.3 GB in one process, so it is not a default Lake target and
+# not part of `certificates`. It runs weekly, on request, and on a push that changes a file
+# the check depends on: KernelBig itself, the modules it imports (the checker's definitions
+# and the evaluator the kernel runs), and the Lake configuration. ci/kernel_big_paths.py
+# (run by `certificates`) fails when a module KernelBig imports is not covered by the paths
+# below. That the committed file is what `spockcert --lean` writes is checked on every push
+# by ci/kernel_certs.sh.
+on:
+  push:
+    paths:
+      - "formal/Cert/KernelBig/**"
+      - "formal/Cert/KernelBig.lean"
+      - "formal/Cert/lakefile.toml"
+      - "formal/Cert/lake-manifest.json"
+      - "formal/Cert/lean-toolchain"
+      # Cert modules in KernelBig's import closure.
+      - "formal/Cert/Cert/Spock.lean"
+      - "formal/Cert/Cert/SubAction.lean"
+      - "formal/Cert/Cert/FairShape.lean"
+      - "formal/Cert/Cert/Closure.lean"
+      - "formal/Cert/Cert/ClosureTest.lean"
+      - "formal/Cert/Cert/FairCore.lean"
+      - "formal/Cert/Cert/FairPath.lean"
+      - "formal/Cert/Cert/Marks.lean"
+      - "formal/Cert/Cert/LiveComplete.lean"
+      - "formal/Cert/Cert/NodeCert.lean"
+      - "formal/Cert/Cert/Live.lean"
+      - "formal/Cert/Cert/ProgressLex.lean"
+      - "formal/Cert/Cert/Progress.lean"
+      - "formal/Cert/Cert/Cert.lean"
+      - "formal/Cert/Cert/Comp.lean"
+      - "formal/Cert/Cert/Compose.lean"
+      - "formal/Cert/Cert/ObsFair.lean"
+      - "formal/Cert/Cert/Sim.lean"
+      # The evaluator and what it imports.
+      - "formal/SpockIR/**"
+      - "formal/Composed/**"
+      - "formal/TypedTLA/**"
+      - ".github/workflows/kernel-big.yml"
+      - ".github/actions/lean/**"
+  schedule:
+    # Mondays 05:17 UTC: a change the paths miss (a toolchain or runner image) shows within a week.
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+jobs:
+  kernel-big:
+    # 5.3 GB in one process, next to Lake and the import closure: 16 GB.
+    runs-on: jog-4vcpu
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/lean
+        with:
+          key: cert-big
+      - name: kernel-check the big certificates
+        working-directory: formal/Cert
+        shell: bash
+        run: "{ time lake build KernelBig; } 2>&1 | tee build-big.log"
+      - name: no sorry, no axioms beyond Lean's three
+        working-directory: formal/Cert
+        run: |
+          if grep -nE "declaration uses .sorry.|sorryAx" build-big.log; then exit 1; fi
+          grep -q "'Ewd840.refines' depends on axioms" build-big.log
+          grep -q "'Ewd840.fairness' depends on axioms" build-big.log
+          if grep -o "depends on axioms: \[.*\]" build-big.log | grep -vE "^depends on axioms: \[(propext|Classical.choice|Quot.sound)(, (propext|Classical.choice|Quot.sound))*\]$"; then exit 1; fi

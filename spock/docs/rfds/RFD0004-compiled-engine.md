@@ -364,6 +364,18 @@ gets its slots from its declared type (`layout`):
   lacks the key. So `self.m[k]` is a load, `self.m.contains_key(k)` a test, and
   `Self { ..self, m: self.m.update(k, v) }` a store, without searching the map or interning
   a new one.
+- **A struct's fields** (fork, 2026-12-09). A field whose type is a struct is laid out as
+  its fields, each as a field of the state would be, recursively: `self.f.g` is a load, a
+  map in it gets a slot per key, and `Self { ..self, f: S { ..self.f, g: self.f.g.update(k,
+  v) } }` is a store, without building `self.f`. Not under a symmetry, whose renaming reads
+  each field's slots by its type, nor for a trace, whose patterns match a field's value; and
+  not with `SPOCK_FLAT=0`. An action whose `self` is such a field (an F0014 operation on its
+  handler, or any other), whose body yields at most once on each path, and whose result the
+  caller uses at most once, writes the struct it yields straight into the next state's slots
+  of that field, and a `(struct, value)` it yields is not built: the caller reads the struct
+  there, unbuilt, and a state that holds it in the same field copies nothing. This makes an
+  effect model as fast as its hand-inlined twin (lamport_mutex three_procs, one worker: 1.85 s
+  before, 1.06 s after, 1.03 s inlined).
 - **One slot** for any other field, holding the field's value.
 
 Code that uses such a map whole, such as `self.m.len()`, a comparison or an argument, builds

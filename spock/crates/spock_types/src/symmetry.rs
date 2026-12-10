@@ -15,7 +15,9 @@
 //! values run in spock's order too, but under a symmetry the engine runs `all`, `any`,
 //! `choose` and `enabled` to the end of the loop rather than stopping at the first element
 //! that decides them, so whether a state errors doesn't depend on its atoms' names
-//! (RFD0007, "Evaluation order"); only which value a `choose` picks still can. Only the code the
+//! (RFD0007, "Evaluation order"); only which value a `choose` picks still can, and the order
+//! of a sequence comprehension over such a domain, which keeps spock's order in a value
+//! ([`ordered`], an error). Only the code the
 //! search runs is read: the actions reachable from `init`, `next`, `hidden` and `log`, and the
 //! functions the model's predicates, view, fairness and properties call, with everything they
 //! call.
@@ -55,6 +57,52 @@ pub fn breakers(program: &Program, types: &[TypeId]) -> Vec<Breaker> {
     found.sort_by_key(|b| (b.span.file, b.span.lo, b.span.hi));
     found.dedup();
     found
+}
+
+/// The sequence comprehensions the search runs that bind a value whose type mentions a permuted
+/// type from a set or a type: `[r for r: RM]`, `[(r, m) for r in peers]`. They visit their
+/// domain in spock's value order, which compares atoms, and keep that order in the sequence
+/// they build, so renaming the atoms gives a sequence the model never builds. A model whose
+/// handler broadcasts to its peers in that order is not symmetric, and its reduced search
+/// misses states with no other sign (bench/effects/symmetry/two_phase_sym.spock, model
+/// shared_wire_order_sym). This is an error: no condition makes it safe. A sequence domain
+/// (`[v for x in s]`) keeps the order `s` has, and is not one.
+pub fn ordered(program: &Program, types: &[TypeId]) -> Vec<Breaker> {
+    if types.is_empty() {
+        return Vec::new();
+    }
+    let mentions = Mentions::new(program, types);
+    let (fns, actions) = reachable(program);
+    let mut found = Vec::new();
+    for id in fns {
+        let f = &program.fns[id.index()];
+        f.body.visit(&mut |e| scan_seq(&mentions, &f.locals, e, &mut found));
+    }
+    for id in actions {
+        let a = &program.actions[id.index()];
+        a.body.visit(&mut |e| scan_seq(&mentions, &a.locals, e, &mut found), &mut |_| {});
+    }
+    found.sort_by_key(|b| (b.span.file, b.span.lo, b.span.hi));
+    found.dedup();
+    found
+}
+
+fn scan_seq(mentions: &Mentions, locals: &[ir::Local], e: &Expr, found: &mut Vec<Breaker>) {
+    let ExprKind::SeqOf { binders, .. } = &e.kind else { return };
+    let mut types = Vec::new();
+    for (local, domain) in binders {
+        if matches!(domain, ir::Domain::Seq(_)) {
+            continue;
+        }
+        if let Some(l) = locals.get(local.index()) {
+            types.extend(mentions.of(l.ty));
+        }
+    }
+    types.sort();
+    types.dedup();
+    if !types.is_empty() {
+        found.push(Breaker { types, span: e.span });
+    }
 }
 
 /// Which types mention a permuted type, and which one.

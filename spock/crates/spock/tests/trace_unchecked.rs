@@ -3,7 +3,7 @@
 //! session's `finish`) and the rest is checked; `--require-all-properties` fails such a run
 //! with exit 16 (RFD0008, what a trace checks).
 
-use std::io::Write as _;
+use std::io::{ErrorKind, Write as _};
 use std::process::{Command, Output, Stdio};
 
 use serde_json::{Value, json};
@@ -21,7 +21,11 @@ fn spock(args: &[&str], stdin: &str) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .expect("spock runs");
-    child.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
+    // spock may stop reading once it has its verdict (a run that refutes a property early),
+    // so the rest of the trace can meet a closed pipe: that is not the test's failure.
+    if let Err(e) = child.stdin.take().unwrap().write_all(stdin.as_bytes()) {
+        assert_eq!(e.kind(), ErrorKind::BrokenPipe, "{e}");
+    }
     child.wait_with_output().expect("spock runs")
 }
 

@@ -79,7 +79,7 @@ where
         let r₂ := evalOneOfList f vs
         (r₁.1 ++ r₂.1, r₁.2 || r₂.2)
 
-private theorem evalOneOfList_mem {f : Val → List Val × Bool} {xs : List Val} {w : Val} :
+theorem evalOneOfList_mem {f : Val → List Val × Bool} {xs : List Val} {w : Val} :
     w ∈ (evalAction.evalOneOfList f xs).1 ↔ ∃ v ∈ xs, w ∈ (f v).1 := by
   induction xs with
   | nil => simp [evalAction.evalOneOfList]
@@ -90,7 +90,7 @@ private theorem evalOneOfList_mem {f : Val → List Val × Bool} {xs : List Val}
            fun ⟨u, hu, hw⟩ => hu.elim (fun h1 => by subst h1; exact Or.inl hw)
                                       (fun h2 => Or.inr ⟨u, h2, hw⟩)⟩
 
-private theorem evalOneOfList_noErr {f : Val → List Val × Bool} {xs : List Val}
+theorem evalOneOfList_noErr {f : Val → List Val × Bool} {xs : List Val}
     (h : ∀ v ∈ xs, (f v).2 = false) :
     (evalAction.evalOneOfList f xs).2 = false := by
   induction xs with

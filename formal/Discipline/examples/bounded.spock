@@ -1,0 +1,60 @@
+// A counter bounded by constraints, over a log that is an effect. Not a corpus model: the
+// fixture of formal/Discipline/Discipline/BridgeBounded.lean (docs/ir-bridge.md, Constraints).
+//
+// `next` adds 1 or 2 and the state constraint keeps the states below 3, so the engine expands
+// x = 0, 1, 2 and checks x = 3 and x = 4 without expanding them. At x = 3 `next` fails (a
+// division by zero): the model is within the evaluator's domain only inside its constraint,
+// as bench/effects/huang.spock is. There is no step constraint: a function of two states has
+// a `State` parameter, which the front end refuses for a state that holds an interface.
+interface Log {
+    action new() -> Log;
+    action put(self, x: Int) -> (Log, Bool);
+}
+
+struct Last {
+    last: Int
+}
+
+impl Last {
+    action new() -> Last {
+        Last { last: 0 }
+    }
+
+    action put(self, x: Int) -> (Last, Bool) {
+        (Last { last: x }, x > self.last)
+    }
+}
+
+struct State {
+    x: Int,
+    log: Log
+}
+
+impl State {
+    action init() -> State {
+        let log = Log::new();
+        State { x: 0, log }
+    }
+
+    action next(self) -> State {
+        require 6 / (3 - self.x) > 0;
+        any d in {1, 2} {
+            let (log, grew) = self.log.put(self.x);
+            match grew {
+                true => State { x: self.x + d, log },
+                false => State { x: self.x + d, log },
+            }
+        }
+    }
+
+    fn small(self) -> Bool {
+        self.x < 3
+    }
+}
+
+model m {
+    type Log = Last;
+    init = State::init;
+    next = State::next;
+    constraints = [State::small];
+}

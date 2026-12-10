@@ -1,0 +1,23 @@
+name = "Pipeline"
+version = "0.1.0"
+defaultTargets = ["Pipeline"]
+
+[[lean_lib]]
+name = "Pipeline"
+precompileModules = true
+
+[[lean_exe]]
+name = "pipeline"
+root = "Main"
+
+[[require]]
+name = "Composed"
+path = "../Composed"
+
+[[require]]
+name = "SpockIR"
+path = "../SpockIR"
+
+[[require]]
+name = "Cert"
+path = "../Cert"

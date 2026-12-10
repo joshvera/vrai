@@ -1,37 +1,50 @@
 #!/usr/bin/env bash
-# Emits a certificate for each model in ci/certs.txt with spock, checks each with spockcert,
+# Emits a certificate for every refinement of each model in ci/certs.txt with spock (each index
+# of the model's `refines`), checks each with spockcert,
 # checks that seeded wrong certificates fail, and that a refinement that doesn't hold gets no
 # certificate (F0014). Run from the repository root after building both.
 set -euo pipefail
-spock=spock/target/release/spock
+source ci/cert_lib.sh
 spockcert=formal/Cert/.lake/build/bin/spockcert
 out=$(realpath -m "${1:-certs}")
 mkdir -p "$out"
 failed=0
 k=${CERT_CHUNKS:-$(nproc)}
 (( k >= 1 )) || { echo "CERT_CHUNKS must be at least 1"; exit 1; }
+total=0
 while read -r spec model; do
   [[ -z "$spec" || "$spec" == \#* ]] && continue
-  f="$out/$(basename "$spec" .spock)__$model.json"
-  (cd spock && ./target/release/spock check "$spec" --model "$model" --certificate "$f" | tail -1)
+  base="$out/$(basename "$spec" .spock)__$model"
   # The IR made from the source on its own: a pass is about this program.
-  (cd spock && ./target/release/spock check "$spec" --model "$model" --ir-json "${f%.json}.ir.json")
-  # Chunks 0..k-1 of k in separate processes; all k pass exactly when the whole check
-  # does (certifyChunk_all).
-  pids=()
-  for ((j = 0; j < k; j++)); do
-    "$spockcert" --chunk "$j/$k" --ir "${f%.json}.ir.json" "$f" & pids+=($!)
+  (cd spock && ./target/release/spock check "$spec" --model "$model" --ir-json "$base.ir.json")
+  n=$(refinement_count "$base.ir.json")
+  (( n >= 1 )) || { echo "$spec $model: declares no refinement"; exit 1; }
+  # Every refinement the model declares, by its index in `refines`.
+  for ((r = 0; r < n; r++)); do
+    f="$(cert_stem "$base" "$r").json"
+    echo "$spec $model: refinement $r of $n"
+    (cd spock && ./target/release/spock check "$spec" --model "$model" --refinement "$r" \
+       --certificate "$f" | tail -1)
+    # Chunks 0..k-1 of k in separate processes; all k pass exactly when the whole check
+    # does (certifyChunk_all).
+    pids=()
+    for ((j = 0; j < k; j++)); do
+      "$spockcert" --chunk "$j/$k" --ir "$base.ir.json" "$f" & pids+=($!)
+    done
+    for p in "${pids[@]}"; do wait "$p" || failed=1; done
+    # The same certificate in the binary layout, checked on chunks too.
+    b="${f%.json}.bin"
+    (cd spock && ./target/release/spock check "$spec" --model "$model" --refinement "$r" \
+       --certificate "$b" | tail -1)
+    pids=()
+    for ((j = 0; j < k; j++)); do
+      "$spockcert" --chunk "$j/$k" --ir "$base.ir.json" "$b" & pids+=($!)
+    done
+    for p in "${pids[@]}"; do wait "$p" || failed=1; done
+    total=$((total + 1))
   done
-  for p in "${pids[@]}"; do wait "$p" || failed=1; done
-  # The same certificate in the binary layout, checked on chunks too.
-  b="${f%.json}.bin"
-  (cd spock && ./target/release/spock check "$spec" --model "$model" --certificate "$b" | tail -1)
-  pids=()
-  for ((j = 0; j < k; j++)); do
-    "$spockcert" --chunk "$j/$k" --ir "${f%.json}.ir.json" "$b" & pids+=($!)
-  done
-  for p in "${pids[@]}"; do wait "$p" || failed=1; done
 done < ci/certs.txt
+echo "certified $total refinements of $(grep -cvE '^(#|$)' ci/certs.txt) models"
 [[ $failed == 0 ]]
 # Damaged binary certificates fail or are refused, never pass.
 python3 ci/bin_mutants.py "$spockcert" "$out/peterson__two_procs.bin" "$out/bin_mutants" \
@@ -43,10 +56,16 @@ done
 # Symmetric models (F0015): quotient certificates (version 4), checked by unfolding the orbits.
 while read -r spec model; do
   [[ -z "$spec" || "$spec" == \#* ]] && continue
-  f="$out/sym_$(basename "$spec" .spock)__$model.json"
-  (cd spock && ./target/release/spock check "$spec" --model "$model" --certificate "$f" | tail -1)
-  (cd spock && ./target/release/spock check "$spec" --model "$model" --ir-json "${f%.json}.ir.json")
-  "$spockcert" --ir "${f%.json}.ir.json" "$f" || failed=1
+  base="$out/sym_$(basename "$spec" .spock)__$model"
+  (cd spock && ./target/release/spock check "$spec" --model "$model" --ir-json "$base.ir.json")
+  n=$(refinement_count "$base.ir.json")
+  (( n >= 1 )) || { echo "$spec $model: declares no refinement"; exit 1; }
+  for ((r = 0; r < n; r++)); do
+    f="$(cert_stem "$base" "$r").json"
+    (cd spock && ./target/release/spock check "$spec" --model "$model" --refinement "$r" \
+       --certificate "$f" | tail -1)
+    "$spockcert" --ir "$base.ir.json" "$f" || failed=1
+  done
 done < ci/certs_sym.txt
 [[ $failed == 0 ]]
 python3 ci/cert_sym_mutants.py "$spockcert" "$out/sym_voting__three_acceptors.json" \

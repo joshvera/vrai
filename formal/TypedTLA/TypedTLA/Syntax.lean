@@ -258,16 +258,24 @@ inductive Expr where
   | mapUpdate (em ek ev : Expr) : Expr
   | mapDom (em : Expr) : Expr
   | seqEmpty : Expr
+  | seqSingle (e : Expr) : Expr
   | head (e : Expr) : Expr
   | tail (e : Expr) : Expr
   | seqAppend (e₁ e₂ : Expr) : Expr
   | seqLen (e : Expr) : Expr
   | seqIdx (es ei : Expr) : Expr
+  | seqSlice (es lo hi : Expr) : Expr
   | forallIn (x : Var) (dom body : Expr) : Expr
   | existsIn (x : Var) (dom body : Expr) : Expr
   | comp (x : Var) (dom pred body : Expr) : Expr
+  | mapOf (x : Var) (dom body : Expr) : Expr
   | choose (x : Var) (dom pred : Expr) : Expr
-  deriving Repr
+  /-- A call of the recursive function `f`, bound by an enclosing `letRec`. -/
+  | call (f : Var) (arg : Expr) : Expr
+  /-- `e` with `f` bound to the recursive function `fun x => body`. `eval` gives `f` no
+  recursion depth, so a call errs; `evalM` (`TypedTLA.Mode`) unfolds it `Cfg.fuel` deep. -/
+  | letRec (f x : Var) (body e : Expr) : Expr
+  deriving Repr, DecidableEq
 
 /-- Typing context `Γ : Var → Option Ty`. -/
 abbrev TyEnv := Var → Option Ty
@@ -367,6 +375,7 @@ inductive HasType : TyEnv → Expr → Ty → Prop where
   | mapDom {Γ em tk tv} :
       HasType Γ em (.map tk tv) → HasType Γ (.mapDom em) (.set tk)
   | seqEmpty {Γ τ} : HasType Γ .seqEmpty (.seq τ)
+  | seqSingle {Γ e τ} : HasType Γ e τ → HasType Γ (.seqSingle e) (.seq τ)
   | head {Γ e τ} : HasType Γ e (.seq τ) → HasType Γ (.head e) τ
   | tail {Γ e τ} : HasType Γ e (.seq τ) → HasType Γ (.tail e) (.seq τ)
   | seqAppend {Γ e₁ e₂ τ} :
@@ -374,6 +383,9 @@ inductive HasType : TyEnv → Expr → Ty → Prop where
   | seqLen {Γ e τ} : HasType Γ e (.seq τ) → HasType Γ (.seqLen e) .int
   | seqIdx {Γ es ei τ} :
       HasType Γ es (.seq τ) → HasType Γ ei .int → HasType Γ (.seqIdx es ei) τ
+  | seqSlice {Γ es lo hi τ} :
+      HasType Γ es (.seq τ) → HasType Γ lo .int → HasType Γ hi .int →
+      HasType Γ (.seqSlice es lo hi) (.seq τ)
   | forallIn {Γ x dom body τ} :
       HasType Γ dom (.set τ) → HasType (Γ.extend x τ) body .bool →
       HasType Γ (.forallIn x dom body) .bool
@@ -385,6 +397,10 @@ inductive HasType : TyEnv → Expr → Ty → Prop where
       HasType (Γ.extend x τ₁) pred .bool →
       HasType (Γ.extend x τ₁) body τ₂ →
       HasType Γ (.comp x dom pred body) (.set τ₂)
+  | mapOf {Γ x dom body τ₁ τ₂} :
+      HasType Γ dom (.set τ₁) →
+      HasType (Γ.extend x τ₁) body τ₂ →
+      HasType Γ (.mapOf x dom body) (.map τ₁ τ₂)
   | choose {Γ x dom pred τ} :
       HasType Γ dom (.set τ) → HasType (Γ.extend x τ) pred .bool →
       HasType Γ (.choose x dom pred) τ

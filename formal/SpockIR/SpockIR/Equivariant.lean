@@ -146,6 +146,180 @@ theorem fixedVals_ok {P : TypeId → Bool} (hg : g.Within P) {m : M (List Val)} 
       exact ⟨⟨this.1.1, this.1.2⟩, rename_of_not_mentions hg x this.2 ⟨this.1.1, this.1.2⟩⟩
     · cases h
 
+theorem mapM_ok {α β : Type} {f : α → M β} : ∀ {l : List α} {ys : List β},
+    l.mapM f = .ok ys → All₂ (fun a b => f a = .ok b) l ys
+  | [], ys, h => by cases h; exact .nil
+  | a :: l, ys, h => by
+    rw [List.mapM_cons] at h
+    cases ha : f a with
+    | error e => rw [ha] at h; cases h
+    | ok b =>
+      rw [ha] at h
+      cases hl : l.mapM f with
+      | error e => rw [hl] at h; cases h
+      | ok bs =>
+        rw [hl] at h; cases h
+        exact .cons ha (mapM_ok hl)
+
+theorem All₂.exists_left {α β : Type} {R : α → β → Prop} : ∀ {l : List α} {ys : List β},
+    All₂ R l ys → ∀ y ∈ ys, ∃ a ∈ l, R a y
+  | _, _, .nil, _, h => by cases h
+  | _, _, .cons hab h, y, hy => by
+    rcases List.mem_cons.1 hy with rfl | hy
+    · exact ⟨_, List.mem_cons_self .., hab⟩
+    · obtain ⟨a, ha, r⟩ := h.exists_left y hy; exact ⟨a, List.mem_cons_of_mem _ ha, r⟩
+
+theorem mem_product : ∀ {doms : List (List Val)} {fs : List Val},
+    fs ∈ product doms ↔ All₂ (· ∈ ·) fs doms
+  | [], fs => by
+    cases fs
+    · simp [product]; exact .nil
+    · simp [product]; intro h; cases h
+  | d :: doms, fs => by
+    cases fs with
+    | nil => simp [product]; intro h; cases h
+    | cons y fs =>
+      simp only [product, List.mem_flatMap, List.mem_map, List.cons.injEq]
+      constructor
+      · rintro ⟨x, hx, t, ht, rfl, rfl⟩; exact .cons hx (mem_product.1 ht)
+      · intro h; cases h with
+        | cons hy hr => exact ⟨y, hy, fs, mem_product.2 hr, rfl, rfl⟩
+
+/-- The listed values of a type are closed under a renaming of the context. -/
+theorem enumVals_closed {c : Ctx} (hok : g.Ok c) : ∀ {n : Nat} {t : TyId} {xs : List Val},
+    enumVals c n t = .ok xs → ∀ x ∈ xs, x.rename g ∈ xs
+  | 0, _, _, h => by cases h
+  | n + 1, t, xs, h => by
+    have fieldsClosed : ∀ {α : Type} (τ : α → TyId) {l : List α} {doms : List (List Val)},
+        All₂ (fun a d => enumVals c n (τ a) = .ok d) l doms →
+        ∀ fs ∈ product doms, (fs.map (rename g)) ∈ product doms := by
+      intro α τ l doms hd fs hfs
+      refine mem_product.2 ?_
+      have hf := mem_product.1 hfs
+      clear hfs
+      induction hf generalizing l with
+      | nil => exact .nil
+      | cons hx _ ih =>
+        cases hd with
+        | cons ht hd => exact .cons (enumVals_closed hok ht _ hx) (ih hd)
+    unfold enumVals at h
+    split at h
+    · cases h; intro x hx
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
+      rcases hx with rfl | rfl <;> simp
+    · rename_i lo hi _
+      cases h1 : (c.consts[lo]?.getD default).asInt with
+      | error _ => rw [h1] at h; cases h
+      | ok a =>
+        cases h2 : (c.consts[hi]?.getD default).asInt with
+        | error _ => rw [h1, h2] at h; cases h
+        | ok b =>
+          rw [h1, h2] at h
+          intro x hx
+          rw [(rangeVals_int (g := g) h x hx).2]; exact hx
+    · rename_i d _
+      split at h
+      · rename_i nm names e2
+        cases h; intro x hx
+        obtain ⟨i, hi, rfl⟩ := List.mem_map.1 hx
+        exact List.mem_map.2 ⟨g.f d i, List.mem_range.2 ((hok.atoms d nm names e2 i).2
+          (List.mem_range.1 hi)), by simp⟩
+      · rename_i nm ctors e2
+        cases hp : (ctors.zipIdx.mapM fun ((cn : Ctor), (i : Nat)) => do
+            let doms ← cn.fields.mapM (fun (f : Field) => enumVals c n f.ty)
+            pure ((product doms).map (Val.ctor d i))) with
+        | error _ => rw [hp] at h; cases h
+        | ok parts =>
+          rw [hp] at h; cases h
+          intro x hx
+          obtain ⟨part, hpart, hx⟩ := List.mem_flatten.1 hx
+          obtain ⟨⟨cn, i⟩, -, hci⟩ := (mapM_ok hp).exists_left part hpart
+          cases hd : cn.fields.mapM (fun (f : Field) => enumVals c n f.ty) with
+          | error _ => simp only [hd] at hci; cases hci
+          | ok doms =>
+            simp only [hd] at hci; cases hci
+            obtain ⟨fs, hfs, rfl⟩ := List.mem_map.1 hx
+            refine List.mem_flatten.2 ⟨_, hpart, ?_⟩
+            rw [rename_ctor]
+            exact List.mem_map.2 ⟨_, fieldsClosed Field.ty (mapM_ok hd) fs hfs, rfl⟩
+      · rename_i nm fields e2
+        cases hd : fields.mapM (fun (f : Field) => enumVals c n f.ty) with
+        | error _ => rw [hd] at h; cases h
+        | ok doms =>
+          rw [hd] at h; cases h
+          intro x hx
+          obtain ⟨fs, hfs, rfl⟩ := List.mem_map.1 hx
+          rw [rename_struct]
+          exact List.mem_map.2 ⟨_, fieldsClosed Field.ty (mapM_ok hd) fs hfs, rfl⟩
+      · cases h
+    · rename_i ts _
+      cases hd : ts.mapM (enumVals c n) with
+      | error _ => rw [hd] at h; cases h
+      | ok doms =>
+        rw [hd] at h; cases h
+        intro x hx
+        obtain ⟨fs, hfs, rfl⟩ := List.mem_map.1 hx
+        rw [rename_tuple]
+        exact List.mem_map.2 ⟨_, fieldsClosed id (mapM_ok hd) fs hfs, rfl⟩
+    · cases h
+
+theorem Renaming.Ok.inv {g : Renaming} {c : Ctx} (h : g.Ok c) : g.inv.Ok c := by
+  refine ⟨h.within.inv, fun k v e => ?_, fun d nm names e i => ?_⟩
+  · obtain ⟨hw, hv⟩ := h.consts k v e
+    have := rename_inv g v hw
+    rw [hv] at this
+    exact ⟨hw, this⟩
+  · have := h.atoms d nm names e (g.fi d i)
+    rw [g.right] at this
+    exact this.symm
+
+/-- A domain that is a set closed under the renamings of the context is permuted by them. -/
+theorem RD.closed {c : Ctx} (hok : g.Ok c) {xs : List Val} (hw : WF (.set xs))
+    (hcl : ∀ {h : Renaming}, h.Ok c → ∀ x ∈ xs, x.rename h ∈ xs) :
+    RD g (Dom.of c.perm xs) (Dom.of c.perm xs) := by
+  obtain ⟨hwx, -, hs⟩ := wf_set.1 hw
+  have nd : xs.Nodup := hs.imp fun {a b} h e => by subst e; exact cmp_lt_irrefl h
+  have nd' : (xs.map (rename g)).Nodup :=
+    List.pairwise_map.2 (nd.imp_of_mem fun ha hb hne e => hne (rename_inj g (hwx _ ha) (hwx _ hb) e))
+  have p : xs.Perm (xs.map (rename g)) := (List.perm_ext_iff_of_nodup nd nd').2 fun a => by
+    constructor
+    · intro ha
+      refine List.mem_map.2 ⟨a.rename g.inv, hcl hok.inv a ha, ?_⟩
+      have := rename_inv g.inv a (hwx a ha)
+      simpa using this
+    · intro ha; obtain ⟨x, hx, rfl⟩ := List.mem_map.1 ha; exact hcl hok x hx
+  refine ⟨rfl, p, fun ho => ?_, hwx⟩
+  refine (map_eq_self fun x hx => ?_).symm
+  refine rename_of_not_mentions hok.within x ?_ (hwx x hx)
+  cases hv : mentions c.perm x
+  · rfl
+  · have : xs.any (mentions c.perm) = true := List.any_eq_true.2 ⟨x, hx, hv⟩
+    simp [Dom.of, this] at ho
+
+theorem rd_typeValsW {c : Ctx} (hok : g.Ok c) {n : Nat} {t : TyId} {xs : List Val}
+    (h : typeValsW c n t = .ok xs) : RD g (Dom.of c.perm xs) (Dom.of c.perm xs) := by
+  unfold typeValsW at h
+  cases hx : typeVals c n t with
+  | error e => rw [hx] at h; cases h
+  | ok zs =>
+    rw [hx] at h
+    replace h : (match enumVals c n t with
+      | .ok ys => if compatZ zs ys && cmpL zs ys == .eq && canon (.set zs) && compat (.set zs) (.set zs)
+        then pure zs else fixedVals c.perm (pure zs)
+      | .error _ => fixedVals c.perm (pure zs) : M (List Val)) = .ok xs := h
+    split at h
+    · rename_i ys he
+      split at h
+      · rename_i hc
+        cases h
+        simp only [Bool.and_eq_true, beq_iff_eq] at hc
+        obtain ⟨⟨⟨hz, hcmp⟩, hcan⟩, hcom⟩ := hc
+        have e : xs = ys := eqL_of_cmp_eq _ _ (zipC_of_compatZ hz) hcmp
+        subst e
+        exact RD.closed hok ⟨hcan, hcom⟩ fun hh => enumVals_closed hh he
+      · exact RD.fixed (fixedVals_ok hok.within h)
+    · exact RD.fixed (fixedVals_ok hok.within h)
+
 theorem rd_type {c : Ctx} (hok : g.Ok c) {n : Nat} {t : TyId} {xs : List Val}
     (h : typeValsS c n t = .ok xs) : RD g (Dom.of c.perm xs) (Dom.of c.perm xs) := by
   unfold typeValsS at h
@@ -181,8 +355,8 @@ theorem rd_type {c : Ctx} (hok : g.Ok c) {n : Nat} {t : TyId} {xs : List Val}
         rw [typeVals] at h; simp only [e, e2] at h
         cases h
         exact RD.atoms hok e2
-    · exact RD.fixed (fixedVals_ok hok.within h)
-  · exact RD.fixed (fixedVals_ok hok.within h)
+    · exact rd_typeValsW hok h
+  · exact rd_typeValsW hok h
 
 /-! ### Outcomes -/
 

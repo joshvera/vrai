@@ -101,3 +101,9 @@ model eight_rms {
     ..three_rms;
     type RM = {r1, r2, r3, r4, r5, r6, r7, r8};
 }
+
+// Symmetry with effects (bench/effects/symmetry/README.md): the same models reduced by RM.
+// eight_sym has 1,461 classes for eight_rms's 1,745,408 states, and takes longer: every
+// successor is renamed by all 8! = 40,320 permutations.
+model three_sym { ..three_rms; symmetry = [RM]; }
+model eight_sym { ..eight_rms; symmetry = [RM]; }

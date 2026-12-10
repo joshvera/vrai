@@ -1,0 +1,45 @@
+// The token ring's abstract spec (F0014): which nodes hold the token, and nothing of how it
+// travels. A holder lets go of it, and while no one holds it, a node gets it. `token_ring`
+// refines it under every handler; the network is the concrete side's business.
+const N: Int;
+
+type Node = 0..N;
+
+struct State {
+    has: Map<Node, Bool>
+}
+
+impl State {
+    action init() -> State {
+        State { has: {n -> n == 0 for n: Node} }
+    }
+
+    action release(self, n: Node) -> State {
+        require self.has[n];
+        State { has: self.has.update(n, false) }
+    }
+
+    // While the token travels, some node gets it.
+    action arrive(self) -> State {
+        require all n: Node { !self.has[n] };
+        any m: Node {
+            State { has: self.has.update(m, true) }
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            any n: Node {
+                self.release(n)
+            },
+            self.arrive()
+        }
+    }
+}
+
+// The token, once released, arrives somewhere.
+spec main {
+    init = State::init;
+    next = State::next;
+    fairness = [weakly_fair(State::arrive)];
+}

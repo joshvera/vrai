@@ -1,0 +1,45 @@
+# Mutants `ci/elabdiff.py mutants` is not expected to kill, as `spec:line mutation`.
+#
+# Assumptions are closed: each is evaluated once, with the model's constants, and these
+# mutants have the same value there (N = M = 6; three quorums that pairwise intersect).
+specs/token_ring.spock:15 >= -> >
+specs/token_ring.spock:19 >= -> >
+specs/token_ring.spock:23 <= -> <
+specs/token_ring.spock:23 + 1 -> + 2
+specs/paxos.spock:44 all -> exists
+# `as_voting` is the refinement mapping, which `elabModel` ignores (`refines`).
+specs/paxos.spock:160 == -> !=
+# Equivalent mutants. `unique_token`: `i = 0` never holds (node 0 would be one less than
+# itself), and `c[0] == c[0]`. `allocator_invariant`: `i = 0` leaves `j in 0..0` empty.
+specs/token_ring.spock:60 0.. -> 1..
+specs/token_ring.spock:61 0.. -> 1..
+specs/scheduling_allocator.spock:111 0.. -> 1..
+# Temporal properties, which `elabModel` ignores (`properties`).
+specs/scheduling_allocator.spock:118 all -> exists
+specs/scheduling_allocator.spock:124 all -> exists
+specs/scheduling_allocator.spock:130 all -> exists
+# M10. Temporal properties, which `elabModel` ignores (`properties`): LiveHourClock's
+# AlwaysTick and AllTimes, history_idioms' past properties, tcp's `prop`, and the
+# `possibly` properties of reset_cause and snapshot_order.
+specs/hour_clock.spock:31 != -> ==
+specs/hour_clock.spock:31 && -> ||
+specs/hour_clock.spock:36 == -> !=
+specs/hour_clock.spock:36 all -> exists
+specs/history_idioms.spock:101 ==> -> &&
+specs/history_idioms.spock:102 ==> -> &&
+specs/history_idioms.spock:103 ==> -> &&
+specs/history_idioms.spock:104 ==> -> &&
+specs/tcp.spock:325 == -> !=
+specs/tcp.spock:323 all -> exists
+examples/reset_cause.spock:46 && -> ||
+examples/snapshot_order.spock:33 && -> ||
+# Equivalent mutants in tcp's two_peers (Peer = {a, b}): these actions use `remote` only in
+# `local != remote`, so `local == remote` picks the other parameter for each `local` and the
+# successors are the same.
+specs/tcp.spock:91 != -> ==
+specs/tcp.spock:101 != -> ==
+specs/tcp.spock:121 != -> ==
+specs/tcp.spock:176 != -> ==
+specs/tcp.spock:231 != -> ==
+specs/tcp.spock:238 != -> ==
+specs/tcp.spock:245 != -> ==
