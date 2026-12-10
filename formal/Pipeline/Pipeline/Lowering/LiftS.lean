@@ -1,5 +1,6 @@
 import Pipeline.Lowering.SimS
 import Pipeline.Lowering.SimMatch
+import Pipeline.Lowering.SimMaps
 
 /-!
 # The lift of IR steps (F0020, L4)
@@ -37,12 +38,31 @@ def liftS (C : Cx) : Nat → Nat → List SpockIR.Local → Scope → List Var �
       let a ← liftS C f k ls ((l, x, tyOf v) :: sc) U κ ty s
       if decide (l < ls.length) && freshFor sc l x && !U.contains x then some (.letAct x tv a)
       else none
-    | .oneOf l d s => do
-      let (el, td) ← liftDom C r d
-      let x := localVar k l
-      let a ← liftS C f k ls ((l, x, el) :: sc) U κ ty s
-      if decide (l < ls.length) && freshFor sc l x && !U.contains x then some (.oneOf x td a)
-      else none
+    | .oneOf l d s => match mapsDom d with
+      | some (dk, dr, mty) => do
+        -- A map from a closed set of keys: one choice per key, as `elabModel` writes it.
+        let tk ← r dk
+        let tr ← r dr
+        let kt ← setElem C (tyOf dk)
+        let vt ← setElem C (tyOf dr)
+        let mt ← setElem C mty
+        let (kt', vt') ← mapTys C mt
+        let .ok (.set kvs) := TypedTLA.evalM cfgE .empty (fun _ => none) tk | none
+        let kes ← qvL kvs
+        let x := localVar k l
+        let ps := pickVars k l kes.length
+        let a ← liftS C f k ls ((l, x, mt) :: sc) U κ ty s
+        if decide (l < ls.length) && freshFor sc l x && !U.contains x && closedB tk &&
+            kt == kt' && vt == vt' && decide ps.Nodup &&
+            ps.all (fun p => unused sc p && !U.contains p && p != x) then
+          some (pickAll tr ps (.letAct x (mapChain kes ps) a))
+        else none
+      | none => do
+        let (el, td) ← liftDom C r d
+        let x := localVar k l
+        let a ← liftS C f k ls ((l, x, el) :: sc) U κ ty s
+        if decide (l < ls.length) && freshFor sc l x && !U.contains x then some (.oneOf x td a)
+        else none
     | .any bs => do
       let as ← bs.mapM (liftS C f k ls sc U κ ty)
       some (.any as)
@@ -124,15 +144,43 @@ theorem liftS_sound : ∀ (f k : Nat) (ls : List SpockIR.Local) (sc : Scope) (U 
         exact simS_let hc.1.1 hc.1.2 (not_mem_of_contains hc.2) (hr htv) (ih ha')
       · cases h
     | oneOf l d s =>
-      simp only [liftS] at h; peel h
-      obtain ⟨⟨el, td⟩, hd, a', ha', h⟩ := h
-      split at h
-      · next hc =>
-        cases h
-        simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at hc
-        exact simS_oneOf hc.1.1 hc.1.2 (not_mem_of_contains hc.2)
-          (liftDom_sound (fun _ _ h => hr h) hd) (ih ha')
-      · cases h
+      cases hmd : mapsDom d with
+      | some q =>
+        obtain ⟨dk, dr, mty⟩ := q
+        have hd := mapsDom_some hmd
+        simp only [liftS, hmd] at h; peel h
+        obtain ⟨tk, htk, tr, htr, kt, hkt, vt, hvt, mt, -, ⟨kt', vt'⟩, hm, h⟩ := h
+        split at h
+        · next kvs hkv =>
+          peel h
+          obtain ⟨kes, hq, a', ha', h⟩ := h
+          split at h
+          · next hc =>
+            cases h
+            simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true', beq_iff_eq,
+              List.all_eq_true, bne_iff_ne, ne_eq] at hc
+            obtain ⟨⟨⟨⟨⟨⟨⟨hl, hf⟩, hx⟩, hkc⟩, rfl⟩, rfl⟩, hn⟩, hps⟩ := hc
+            subst hd
+            have hm' : C.c.prog.tys[mt]? = some (.map kt vt) := by
+              unfold mapTys at hm; split at hm
+              · next k' v' ht => cases hm; exact ht
+              · cases hm
+            exact simS_maps hl hf (not_mem_of_contains hx) (hr htk) (hr htr) hkt hvt hm' hkc hkv
+              hq (by simp [pickVars]) hn
+              (fun p hp => ⟨(hps p hp).1.1, not_mem_of_contains (hps p hp).1.2, (hps p hp).2⟩)
+              (ih ha')
+          · cases h
+        · cases h
+      | none =>
+        simp only [liftS, hmd] at h; peel h
+        obtain ⟨⟨el, td⟩, hd, a', ha', h⟩ := h
+        split at h
+        · next hc =>
+          cases h
+          simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at hc
+          exact simS_oneOf hc.1.1 hc.1.2 (not_mem_of_contains hc.2)
+            (liftDom_sound (fun _ _ h => hr h) hd) (ih ha')
+        · cases h
     | any bs =>
       simp only [liftS] at h; peel h
       obtain ⟨as, has, h⟩ := h; cases h
