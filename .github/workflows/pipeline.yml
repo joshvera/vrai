@@ -19,6 +19,12 @@ jobs:
     # M6a: refinement under per-action weak and strong fairness (Pipeline/Refine) with machine
     # closure of the model's fairness (Pipeline/Closure), every refinement of ci/certs.txt
     # through elabRefine, and the diff of elabRefine against the IR's refinement entries.
+    # M7: Stab, leads-to, refinement and violations on orbit representatives, with the 4
+    # refinements of ci/certs_sym.txt through elabRefineSym.
+    # M8: the liveness and refinement checks generic in the value type (Pipeline/View), and
+    # Stab, leads-to and refinement through the IR (Pipeline/IR/Live, IR/Refine): token ring,
+    # and 14 of the 19 corpus models of ci/certs.txt with the Typed TLA route's answer beside.
+    # Adds about 9 minutes of CPU to the build (4 proof files; the kernel one peaks near 6 GB).
     # M13: liveness violations (Pipeline/Lasso, LiveRefute, FindLasso): a fair lasso found in
     # the term and checked on the source semantics gives ¬Stab, ¬LeadsTo or ¬Refines.
     runs-on: jog

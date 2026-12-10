@@ -30,18 +30,28 @@ open TypedTLA
 
 /-! ## A fair behaviour of a model, decided on a lasso -/
 
+/-- Typed TLA values, for the conditions a lasso is checked by: they are stated on lists of
+successors, without a `View` (`enabledIn`). -/
+instance : StateEq Val := ⟨eqBy Val.cmp, memB, eqBy_iff Val.cmp_exact, memB_iff⟩
+
+theorem enabledIn_succs {a : Action} {s : Val} :
+    enabledIn (succs a s) s = true ↔ Enabled (Model.Act a) s := by
+  rw [enabledIn_true]
+  exact ⟨fun ⟨v, hv, hne⟩ => ⟨v, mem_succs.1 hv, hne⟩, fun ⟨v, hv, hne⟩ => ⟨v, mem_succs.2 hv, hne⟩⟩
+
 /-- `FairOn.OnCycle` of a model's fairness condition, decided. -/
 def fairB (a : Fair) (es : List (Val × Val)) : Bool :=
   (if a.strong then es.all (fun e => !enabledIn (succs a.act e.1) e.1)
    else es.any (fun e => !enabledIn (succs a.act e.1) e.1)) ||
-    es.any (fun e => memB e.2 (succs a.act e.1) && !eqB e.2 e.1)
+    es.any (fun e => memB e.2 (succs a.act e.1) && !StateEq.eq e.2 e.1)
 
 theorem fairB_iff {a : Fair} {es : List (Val × Val)} : fairB a es = true ↔ a.on.OnCycle es := by
   have hen : ∀ s, (!enabledIn (succs a.act s) s) = true ↔ ¬ Enabled (Model.Act a.act) s :=
-    fun s => by rw [Bool.not_eq_true', ← Bool.not_eq_true, enabledIn_iff]
-  have hst : ∀ e : Val × Val, (memB e.2 (succs a.act e.1) && !eqB e.2 e.1) = true ↔
+    fun s => by rw [Bool.not_eq_true', ← Bool.not_eq_true, enabledIn_succs]
+  have hst : ∀ e : Val × Val, (memB e.2 (succs a.act e.1) && !StateEq.eq e.2 e.1) = true ↔
       NonStutterStep (Model.Act a.act) e.1 e.2 := fun e => by
-    rw [Bool.and_eq_true, mem_succs, Bool.not_eq_true', ← Bool.not_eq_true, eqB_iff]; rfl
+    rw [Bool.and_eq_true, memB_iff, mem_succs, Bool.not_eq_true', ← Bool.not_eq_true,
+      StateEq.eq_iff]; rfl
   unfold fairB FairOn.OnCycle
   simp only [Bool.or_eq_true, List.any_eq_true, hst, Fair.on]
   refine or_congr ?_ Iff.rfl
@@ -58,7 +68,7 @@ theorem nextFair_holds {M : Model} {σ : Behavior Val} :
 /-- The lasso starts at an initial state and its edges are steps of `next` or stutters. -/
 def behaviorB (M : Model) (l : Lasso Val) : Bool :=
   memB (l.run 0) (evA (fun _ => none) M.init).1 &&
-    l.edges.all (fun e => memB e.2 (succs M.next e.1) || eqB e.2 e.1)
+    l.edges.all (fun e => memB e.2 (succs M.next e.1) || StateEq.eq e.2 e.1)
 
 /-- The lasso's run is a fair behaviour of `M`. -/
 def fairLassoB (M : Model) (l : Lasso Val) : Bool :=
@@ -69,7 +79,7 @@ theorem fairLassoB_iff {M : Model} {l : Lasso Val} :
   unfold Model.FairBehavior
   rw [l.fairBehavior_iff]
   simp only [fairLassoB, behaviorB, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true,
-    succs, eqB_iff, memB_iff, evA_eq, fairB_iff, and_assoc, Model.Fairness, List.mem_map,
+    succs, StateEq.eq_iff, memB_iff, evA_eq, fairB_iff, and_assoc, Model.Fairness, List.mem_map,
     forall_exists_index, and_imp, forall_apply_eq_imp_iff₂]
   rfl
 
@@ -140,7 +150,7 @@ theorem refuteLeads_sound {M : Model} {P Q : Expr} {l : Lasso Val}
 behaviour of `A`. -/
 def refuteRefine (M A : Model) (f : Expr) (l : Lasso Val) : Bool :=
   fairLassoB M l &&
-    ((List.range l.len).any (fun i => !isOkEq (eval (Model.env (l.run i)) f) (mapAt f (l.run i))) ||
+    ((List.range l.len).any (fun i => (mapOf f (l.run i)).isNone) ||
       !fairLassoB A (l.map (mapAt f)))
 
 /-- **What `refuteRefine` accepts**: a fair behaviour of the model that no behaviour of the
@@ -149,13 +159,12 @@ theorem refuteRefine_run {M A : Model} {f : Expr} {l : Lasso Val}
     (h : refuteRefine M A f l = true) :
     M.FairBehavior l.run ∧
       ¬ ∃ τ : Behavior Val, (∀ k, eval (Model.env (l.run k)) f = .ok (τ k)) ∧ A.FairBehavior τ := by
-  simp only [refuteRefine, Bool.and_eq_true, Bool.or_eq_true, List.any_eq_true,
-    Bool.not_eq_true'] at h
+  simp only [refuteRefine, Bool.and_eq_true, Bool.or_eq_true, List.any_eq_true] at h
   refine ⟨fairLassoB_iff.1 h.1, ?_⟩
   rintro ⟨τ, hτ, hA⟩
   have hmap : ∀ k, mapAt f (l.run k) = τ k := fun k => by simp only [mapAt, hτ k]
   rcases h.2 with ⟨i, -, he⟩ | hn
-  · rw [isOkEq_iff.2 (by rw [hmap i]; exact hτ i)] at he; cases he
+  · simp [mapOf, hτ i] at he
   · have : τ = (l.map (mapAt f)).run := funext fun k => by rw [Lasso.run_map, hmap k]
     rw [this] at hA
     rw [fairLassoB_iff.2 hA] at hn; cases hn

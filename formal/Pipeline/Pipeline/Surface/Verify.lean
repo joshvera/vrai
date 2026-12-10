@@ -2,6 +2,7 @@ import Pipeline.Verify
 import Pipeline.Live
 import Pipeline.Replay
 import Pipeline.RefineVerify
+import Pipeline.IR.Refine
 import Pipeline.FindLasso
 import Pipeline.Surface.Elab
 
@@ -12,6 +13,10 @@ A verdict about model `name` of `file` is a statement about the Typed TLA model 
 gives it. The tree is in the statement, and the checker runs `elabModel` in the closed term,
 so the kernel (or, for `native_decide`, the compiler) computes the model from the tree: no
 hand translation is trusted.
+
+The same statements are proved by the IR route (`elabRefinesIR`, `elabStabIR`): the elaborated
+model is lowered, and the check runs on IR values. `ElabRefinesAgree` also says that the IR
+route and the Typed TLA route answer the same.
 -/
 
 namespace Pipeline.Surface
@@ -111,6 +116,39 @@ theorem elabRefinesN {file : File} {deps : List (String × File)} {name : String
     (h : checkElabRefine file deps name k verifyRefineN = true) : ElabRefines file deps name k :=
   checkElabRefine_sound (fun _ _ _ => verifyRefineN_sound) h
 
+/-- The IR route's refinement verdict: `elabRefine`, the lowering, and the check on IR values. -/
+theorem elabRefinesIR {file : File} {deps : List (String × File)} {name : String}
+    {k frame fuel : Nat}
+    (h : checkElabRefine file deps name k (IR.verifyRefineIR · · · frame fuel) = true) :
+    ElabRefines file deps name k :=
+  checkElabRefine_sound (fun _ _ _ => IR.verifyRefineIR_sound) h
+
+/-- Both routes accept: the IR route and the Typed TLA route. -/
+def bothRoutes (frame fuel : Nat) (M A : Model) (f : TExpr) : Bool :=
+  IR.verifyRefineIR M A f frame fuel && verifyRefineN M A f
+
+/-- **Refinement `k` of a spock model holds, and the two routes agree on it**: on what
+`elabRefine` gives, `verifyRefineIR` and `verifyRefineN` answer the same, and `ClosedRefines`
+holds. -/
+def ElabRefinesAgree (file : File) (deps : List (String × File)) (name : String) (k frame fuel : Nat) :
+    Prop :=
+  OfElabRefine file deps name k fun M A f =>
+    IR.verifyRefineIR M A f frame fuel = verifyRefineN M A f ∧ ClosedRefines M A f
+
+/-- One compiled run of both routes. `ClosedRefines` is proved by the IR route. -/
+theorem elabRefinesAgree {file : File} {deps : List (String × File)} {name : String}
+    {k frame fuel : Nat} (h : checkElabRefine file deps name k (bothRoutes frame fuel) = true) :
+    ElabRefinesAgree file deps name k frame fuel :=
+  checkElabRefine_sound (fun M A f h => by
+    simp only [bothRoutes, Bool.and_eq_true] at h
+    exact ⟨h.1.trans h.2.symm, IR.verifyRefineIR_sound h.1⟩) h
+
+theorem ElabRefinesAgree.refines {file : File} {deps : List (String × File)} {name : String}
+    {k frame fuel : Nat} (h : ElabRefinesAgree file deps name k frame fuel) :
+    ElabRefines file deps name k := by
+  obtain ⟨r, hr, -, h⟩ := h
+  exact ⟨r, hr, h⟩
+
 /-- The kernel's safety verdict. -/
 theorem elabSafeK {file : File} {name : String} {fuel : Nat}
     (h : checkElab file name (verifyK · fuel) = true) : ElabSafe file name :=
@@ -135,6 +173,12 @@ theorem elabStabK {file : File} {name prop : String} {fuel : Nat}
 theorem elabStabN {file : File} {name prop : String}
     (h : checkElabStab file name prop verifyStabN = true) : ElabStab file name prop :=
   checkElabStab_sound (fun _ _ => verifyStabN_sound) h
+
+/-- The IR route's `◇□` verdict. -/
+theorem elabStabIR {file : File} {name prop : String} {frame fuel : Nat}
+    (h : checkElabStab file name prop (IR.verifyStabIR · · frame fuel) = true) :
+    ElabStab file name prop :=
+  checkElabStab_sound (fun _ _ => IR.verifyStabIR_sound) h
 
 /-- The kernel's refutation of a `◇□` property: a fair lasso on which it fails for ever. -/
 theorem elabNotStabK {file : File} {name prop : String} {fuel : Nat}

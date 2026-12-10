@@ -779,8 +779,8 @@ impl Gen<'_, '_> {
                 let v = self.reg(src);
                 self.b.ins().store(self.mem.next, v, self.next, (var * 8) as i32);
             }
-            Inst::Fresh => {
-                self.call(H::Fresh, &[]);
+            Inst::Fresh { fields, keep } => {
+                self.call(H::Fresh, &[fields.into(), u32::from(keep).into()]);
             }
             Inst::GetSlot { dst, src, field, key } => {
                 let (slow, done) = (self.b.create_block(), self.join());
@@ -1583,7 +1583,7 @@ enum H {
 type Helper = (&'static str, *const u8, usize);
 
 const HELPERS: &[Helper] = &[
-    ("spock_fresh", h_fresh as *const u8, 0),
+    ("spock_fresh", h_fresh as *const u8, 2),
     ("spock_get_slot", h_get_slot as *const u8, 5),
     ("spock_has_slot", h_has_slot as *const u8, 4),
     ("spock_put_slot", h_put_slot as *const u8, 3),
@@ -1680,9 +1680,9 @@ fn src_of(src: i64) -> Src {
     if src == Src::Cur as i64 { Src::Cur } else { Src::Next }
 }
 
-extern "C" fn h_fresh(ctx: *mut Ctx) -> i64 {
+extern "C" fn h_fresh(ctx: *mut Ctx, fields: i64, keep: i64) -> i64 {
     helper(ctx, |r| {
-        r.vm.fresh();
+        r.vm.fresh(fields as u32, keep != 0);
         0
     })
 }

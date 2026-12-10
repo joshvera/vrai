@@ -5,7 +5,7 @@ import Pipeline.LiveRefute
 # Finding a fair lasso (untrusted)
 
 The search for the witness of a liveness violation, on the graph of the model's states that
-the refinement check's hints use (`stateGraph`). Nothing here is proved and nothing needs to
+the refinement check's hints use (`View.stateGraph`). Nothing here is proved and nothing needs to
 be: `refuteStab`, `refuteLeads` and `refuteRefine` check the lasso that comes out, so a wrong
 search only fails to refute.
 
@@ -161,7 +161,7 @@ def lassoOf (S : Array Val) (p : List Nat × List Nat) : Option (Lasso Val) :=
   | h :: t => some ⟨p.1.map (S.getD · default), h, t⟩
 
 /-- `find` on a model's states. -/
-def findOn (M : Model) (sg : StateGraph) (S : List Val) (q : Query) : Option (Lasso Val) :=
+def findOn (M : Model) (sg : StateGraph Val Val) (S : List Val) (q : Query) : Option (Lasso Val) :=
   (find (fun x => match sg.infos[x]? with
       | some i => i.edges.map (·.1)
       | none => [])
@@ -171,9 +171,9 @@ def findOn (M : Model) (sg : StateGraph) (S : List Val) (q : Query) : Option (La
 violation of `Stab` or `LeadsTo` satisfies. -/
 def withNextFair (M : Model) : Model := { M with fairness := M.nextFair :: M.fairness }
 
-/-- The graph of a model's states `S` for `Stab` and `LeadsTo`: no spec, the mapping `self`. -/
-def liveGraph (M : Model) (S : List Val) : StateGraph :=
-  stateGraph (withNextFair M) { M with fairness := [] } (.var "self") S
+/-- The graph of a model's states `S` for `Stab` and `LeadsTo`: no spec, the identity mapping. -/
+def liveGraph (M : Model) (S : List Val) : StateGraph Val Val :=
+  (withNextFair M).view.stateGraph ({ M with fairness := [] } : Model).view some S
 
 /-- Each node of `xs` as a segment. -/
 def single (xs : List Nat) : List (List Nat) := xs.map ([·])
@@ -183,7 +183,8 @@ def stab (M : Model) (P : Expr) (S : List Val) : Option (Lasso Val) :=
   let sg := liveGraph M S
   let all := Array.replicate S.length true
   findOn M sg S
-    { g := graphOf (withNextFair M) sg.infos all (S.map (!holdsB P ·)).toArray (fun _ => true)
+    { g := graphOf (withNextFair M).view.strongs sg.infos all (S.map (!holdsB P ·)).toArray
+        (fun _ => true)
       inU := all
       segs := single ((evA (fun _ => none) M.init).1.map sg.ix) }
 
@@ -193,7 +194,8 @@ def leads (M : Model) (P Q : Expr) (S : List Val) : Option (Lasso Val) :=
   let sg := liveGraph M S
   let notQ := (S.map (!holdsB Q ·)).toArray
   findOn M sg S
-    { g := graphOf (withNextFair M) sg.infos notQ (Array.replicate S.length true) (fun _ => true)
+    { g := graphOf (withNextFair M).view.strongs sg.infos notQ (Array.replicate S.length true)
+        (fun _ => true)
       inU := notQ
       segs := single ((S.zipIdx.filter fun (s, _) => holdsB P s && !holdsB Q s).map (·.2)) }
 
@@ -203,7 +205,7 @@ mapping errs, a step whose image is neither a step of the spec nor a stutter. Th
 fairness condition of the spec: a fair lasso on whose cycle the image violates it
 (`obGraph`). -/
 def refine (M A : Model) (f : Expr) (S : List Val) : List (Lasso Val) :=
-  let sg := stateGraph M A f S
+  let sg := M.view.stateGraph A.view (mapOf f) S
   let all := Array.replicate S.length true
   let ai := (evA (fun _ => none) A.init).1
   let bad : List (List Nat) :=
@@ -211,14 +213,14 @@ def refine (M A : Model) (f : Expr) (S : List Val) : List (Lasso Val) :=
     S.flatMap fun s =>
       let u := mapAt f s
       let an := succs A.next u
-      (if isOkEq (eval (Model.env s) f) u then [] else [[sg.ix s]]) ++
+      (if (mapOf f s).isSome then [] else [[sg.ix s]]) ++
       ((succs M.next s).filter fun s' =>
         let u' := mapAt f s'
-        !(eqB u' u || memB u' an)).map fun s' => [sg.ix s, sg.ix s']
+        !(StateEq.eq u' u || memB u' an)).map fun s' => [sg.ix s, sg.ix s']
   let qs : List Query :=
-    { g := graphOf M sg.infos all all (fun _ => true), inU := all, segs := bad } ::
+    { g := graphOf M.view.strongs sg.infos all all (fun _ => true), inU := all, segs := bad } ::
     A.fairness.zipIdx.map fun (b, j) =>
-      match obGraph M sg.infos b j with
+      match obGraph M.view.strongs sg.infos b.strong j with
       | (g, inU) =>
         { g, inU, segs := single ((List.range S.length).filter (inU.getD · false)) }
   qs.filterMap (findOn M sg S)
