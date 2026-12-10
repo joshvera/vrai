@@ -19,7 +19,7 @@ jobs:
     # M6a: refinement under per-action weak and strong fairness (Pipeline/Refine) with machine
     # closure of the model's fairness (Pipeline/Closure), every refinement of ci/certs.txt
     # through elabRefine, and the diff of elabRefine against the IR's refinement entries.
-    runs-on: jog
+    runs-on: jog-4vcpu  # 16 GB: Proofs.ElabWider OOMs the 8 GB runner
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
