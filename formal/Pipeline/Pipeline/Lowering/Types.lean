@@ -442,7 +442,7 @@ theorem tyOkT_sound : ∀ (f : Nat) {t : TyId} {v τ : TypedTLA.Expr} {x : IVal}
           | some a =>
             cases pw with
             | some b =>
-              simp only [List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hr
+              simp only [List.mem_cons, List.not_mem_nil, or_false] at hr
               rcases hr with rfl | rfl
               · exact tyOkT_sound f hpk hvq.1 hiq.1 hxv
               · obtain ⟨q, hq, e⟩ := eval_mapIdx_key hve hq0 hfree (by simpa [bk] using hv)
@@ -493,7 +493,7 @@ theorem tyOkT_sound : ∀ (f : Nat) {t : TyId} {v τ : TypedTLA.Expr} {x : IVal}
                     | none => ("_", TypedTLA.Expr.boolLit true)
                     | some b => (s!"type_ok.p{f}", b)) := by
               obtain ⟨xb, hxb, e⟩ := mapM_getElem? harms hki
-              simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+              simp only [Option.bind_eq_some_iff, Option.pure_def,
                 Option.some.injEq] at e
               obtain ⟨o, ho, e⟩ := e
               exact ⟨xb, hxb, o, ho, e.symm⟩

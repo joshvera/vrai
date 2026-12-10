@@ -33,24 +33,32 @@ def refusedPart (C : Cx) : String :=
   if (tyOkT C liftFuel sty (.var selfVar)).isNone then "declared types"
   else if !act m.init [] then "init"
   else if !act m.next [(0, selfVar, sty)] then "next"
-  else match m.invariants.find? (fun g => (liftFnP C liftFuel [(0, selfVar, sty)] g).isNone) with
-    | some g => s!"invariant {(C.c.prog.fns[g]?.map (·.name)).getD "?"}"
-    | none => match m.assumptions.find? (fun g => (liftFnP C liftFuel [] g).isNone) with
-      | some g => s!"assumption {(C.c.prog.fns[g]?.map (·.name)).getD "?"}"
-      | none => "frame"
+  else
+    let fnName (g : SpockIR.FnId) := (C.c.prog.fns[g]?.map (·.name)).getD "?"
+    let groups : List (String × Scope × List SpockIR.FnId) :=
+      [("invariant", stateScope sty, m.invariants), ("assumption", [], m.assumptions),
+       ("constraint", stateScope sty, m.constraints),
+       ("step constraint", stepScope sty, m.stepConstraints),
+       ("step property", stepScope sty, C.c.prog.ownStepProps),
+       ("terminal", stateScope sty, m.terminal.toList)]
+    match groups.findSome? (fun (k, sc, gs) =>
+        (gs.find? (fun g => (liftFnP C liftFuel sc g).isNone)).map (k, ·)) with
+    | some (k, g) => s!"{k} {fnName g}"
+    | none => "frame"
 
-/-- **The check**: the lifted program is equivalent to `E`, and `E` is plain. -/
+/-- **The check**: the lifted program is equivalent to `E`. -/
 def checkLowering (c : SpockIR.Ctx) (E : Model) : Bool :=
   match mkCx c with
   | some C => match liftModel C liftFuel with
-    | some L => modelEq L E && E.plain
+    | some L => modelEq L E
     | none => false
   | none => false
 
 /-- **End to end (F0020, L6)**: when the check passes and the IR program holds in the IR's
-semantics, `E` holds, as `Safe` and as its full verdict `SafeC`. -/
+semantics, `E` holds: its verdict `SafeC`, which is `Safe` when `E` is plain
+(`safeC_iff_safe`). -/
 theorem checkLowering_sound {c : SpockIR.Ctx} {E : Model} (h : checkLowering c E = true)
-    (hS : IRSafe c) : Safe E ∧ SafeC E := by
+    (hS : IRSafe c) : SafeC E := by
   unfold checkLowering at h
   split at h
   · next C hC =>
@@ -59,9 +67,7 @@ theorem checkLowering_sound {c : SpockIR.Ctx} {E : Model} (h : checkLowering c E
     subst hc
     split at h
     · next L hL =>
-      simp only [Bool.and_eq_true] at h
-      have hE := (safe_iff h.1).1 (lifted_safe hL hS)
-      exact ⟨hE, (safeC_iff_safe h.2).2 hE⟩
+      exact (safeC_iff h).1 (lifted_safe hL hS)
     · cases h
   · cases h
 
@@ -92,13 +98,15 @@ def provedParts (P : SpockIR.Program) (r : Pipeline.Surface.Elabd) :
   let E := r.model
   let c := L.cfg
   let cfg : Part := { name := "cfg", ok := decide (L.cfg = E.cfg), diff := "evaluation mode" }
-  let plain : Part := { name := "plain", ok := E.plain,
-                        diff := "constraints, step properties or terminal" }
+  let terminal : Part := { name := "terminal", ok := eqOpt c stateVars L.terminal E.terminal,
+                           diff := "terminal predicate" }
   let deadlock : Part := { name := "deadlock", ok := L.deadlock == E.deadlock,
                            diff := s!"{L.deadlock} vs {E.deadlock}" }
   let invs := eqPartL c stateVars "invs" L.invs E.invs
   return [cfg] ++ eqPartL c [] "assumes" L.assumes E.assumes ++
     [aeqPartA c [] "init" L.init E.init, aeqPartA c stateVars "next" L.next E.next] ++ invs ++
-    [plain, deadlock]
+    eqPartL c stateVars "constraints" L.constraints E.constraints ++
+    eqPartL c stepVars "stepConstraints" L.stepConstraints E.stepConstraints ++
+    eqPartL c stepVars "stepProps" L.stepProps E.stepProps ++ [terminal, deadlock]
 
 end Pipeline.Lowering

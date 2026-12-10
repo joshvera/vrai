@@ -256,9 +256,7 @@ def compareModel (P : SpockIR.Program) (r : Pipeline.Surface.Elabd) : Except Str
   let cons ← run (m.constraints.mapM fun f => liftFn c f ["self"])
   let scons ← run (m.stepConstraints.mapM fun f => liftFn c f ["self", "next"])
   -- Refinement steps (`refines … via …`) are `elabRefine`'s, not `elabModel`'s.
-  let sprops ← run ((m.stepProperties.filter fun f =>
-      !((P.fns[f]?.map (·.name.startsWith "refines ")).getD false)).mapM fun f =>
-    liftFn c f ["self", "next"])
+  let sprops ← run (P.ownStepProps.mapM fun f => liftFn c f ["self", "next"])
   let stateTy := (P.tys.toList.findIdx? fun t => match t with
     | .defn d => d == P.state
     | _ => false).getD 0
