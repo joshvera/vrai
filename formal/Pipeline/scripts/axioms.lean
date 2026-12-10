@@ -72,7 +72,24 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   -- M9: the exact machine-closure test
   ``Pipeline.holds_of_fairT, ``Pipeline.closedB_sound, ``Pipeline.fairT_of_holds,
   ``Pipeline.closedB_complete, ``Pipeline.closedB_iff,
-  ``Pipeline.Proofs.ElabRefine.phantomAvoids]
+  ``Pipeline.Proofs.ElabRefine.phantomAvoids,
+  -- M10: constraints, step properties and a terminal predicate (`SafeC`); a model without
+  -- states (`Assumed`); and verdicts about models with the constructs `elab` gained
+  ``Pipeline.safeC_iff_safe, ``Pipeline.checkTreeC_sound, ``Pipeline.checkTreeC_reach,
+  ``Pipeline.verifyCK_sound, ``Pipeline.verifyCN_sound, ``Pipeline.localCB_complete,
+  ``Pipeline.replayC_refutes, ``Pipeline.refuteCB_sound, ``Pipeline.verifyAssumed_sound,
+  ``Pipeline.Surface.ElabSafe.safeC, ``Pipeline.Surface.plainly_sound,
+  ``Pipeline.Surface.elabSafeCK, ``Pipeline.Surface.elabSafeCN,
+  ``Pipeline.Surface.elabUnsafeCK, ``Pipeline.Surface.elabAssumed,
+  ``Pipeline.Proofs.ElabConstrained.hourClockHc2, ``Pipeline.Proofs.ElabConstrained.hourClockHc,
+  ``Pipeline.Proofs.ElabConstrained.resetCauseOneReader,
+  ``Pipeline.Proofs.ElabConstrained.snapshotOrderTwoViews,
+  ``Pipeline.Proofs.ElabConstrained.seatReservationsFirstBookingWins,
+  ``Pipeline.Proofs.ElabConstrained.seatReservationsBookingOverwritten,
+  ``Pipeline.Proofs.ElabWider.missionariesThreeEach,
+  ``Pipeline.Proofs.ElabWider.consensusInductive,
+  ``Pipeline.Proofs.ElabWider.diningPhilosophersFive,
+  ``Pipeline.Proofs.ElabWider.simpleMathSevenValues]
 
 def native : List Lean.Name := [``Pipeline.Proofs.tokenRing55, ``Pipeline.Proofs.tokenRing66,
   ``Pipeline.Proofs.paxosThree, ``Pipeline.Proofs.paxosThreeBallots,
@@ -105,7 +122,13 @@ def native : List Lean.Name := [``Pipeline.Proofs.tokenRing55, ``Pipeline.Proofs
   ``Pipeline.Proofs.ElabRefine.parReachReachable,
   ``Pipeline.Proofs.ElabRefine.writeThroughCacheWeak_rejected,
   ``Pipeline.Proofs.ElabRefine.writeThroughCacheDropped_rejected,
-  ``Pipeline.Proofs.ElabRefine.ewd840Phantom_rejected]
+  ``Pipeline.Proofs.ElabRefine.ewd840Phantom_rejected,
+  -- M10
+  ``Pipeline.Proofs.ElabConstrained.fifoThreeMessages,
+  ``Pipeline.Proofs.ElabConstrained.fifoThreeMessages_excludes,
+  ``Pipeline.Proofs.ElabConstrained.tcpTwoPeers,
+  ``Pipeline.Proofs.ElabConstrained.tcpTwoPeers_excludes,
+  ``Pipeline.Proofs.ElabWider.majorityThreeValues]
 
 /-- Theorems that follow from a compiled verdict: they carry that verdict's axiom. -/
 def derived : List (Lean.Name × Lean.Name) := [

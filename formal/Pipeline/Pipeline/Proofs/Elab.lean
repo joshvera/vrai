@@ -24,7 +24,7 @@ theorem lostUpdateOneProc : ElabSafe Gen.lostUpdate "one_proc" :=
   elabSafeK (fuel := 100) (by decide +kernel)
 
 /-- **`lost_update.spock`, `two_procs`**: `no_lost_update` is violated, as spock reports. -/
-theorem lostUpdateTwoProcs : OfElab Gen.lostUpdate "two_procs" (¬ Safe ·) :=
+theorem lostUpdateTwoProcs : ElabUnsafe Gen.lostUpdate "two_procs" :=
   elabUnsafeK (fuel := 100) (by decide +kernel)
 
 /-- Negative test: a model the file does not have is not verified. -/

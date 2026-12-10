@@ -23,6 +23,15 @@ def expected : List (String × Model × Nat × Nat) :=
    ("paxos.spock three_acceptors", elabd Surface.Gen.paxos "three_acceptors", 3921, 23467),
    ("lost_update.spock one_proc", elabd Surface.Gen.lostUpdate "one_proc", 3, 3)]
 
+/-- Models with constraints: the states of the model and the generated transitions, those the
+constraints exclude among them, as `spock check` counts them (`countsC`). -/
+def expectedC : List (String × Model × Nat × Nat) :=
+  [("fifo.spock three_messages", elabd Surface.Gen.fifo "three_messages", 3864, 9660),
+   ("tcp.spock two_peers", elabd Surface.Gen.tcp "two_peers", 1182, 6322),
+   ("hour_clock.spock hc2", elabd Surface.Gen.hourClock "hc2", 12, 24),
+   ("dining_philosophers.spock five", elabd Surface.Gen.diningPhilosophers "five", 58, 174),
+   ("majority.spock three_values", elabd Surface.Gen.majority "three_values", 2733, 3459)]
+
 /-- Representatives and generated transitions of a model under its symmetry. -/
 def symCounts (S : SymModel) : Option (Nat × Nat) := do
   let c ← IR.lowerSym S 32
@@ -44,6 +53,12 @@ def main : IO UInt32 := do
     | .error e => IO.println s!"{name}: {e}"; bad := bad + 1
     | .ok (d', g') =>
       IO.println s!"{name}: {d'} distinct, {g'} generated (spock {d}/{g})"
+      if d ≠ d' || g ≠ g' then bad := bad + 1
+  for (name, M, d, g) in expectedC do
+    match countsC M with
+    | .error e => IO.println s!"{name}: {e}"; bad := bad + 1
+    | .ok (d', g') =>
+      IO.println s!"{name}: {d'} states of the model, {g'} generated (spock {d}/{g})"
       if d ≠ d' || g ≠ g' then bad := bad + 1
   for (name, S, d, g) in expectedSym do
     match symCounts S with

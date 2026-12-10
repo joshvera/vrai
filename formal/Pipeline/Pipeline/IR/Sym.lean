@@ -123,7 +123,8 @@ theorem binds {cfg : Cfg} {N : Nat} {c : Ctx} {fuel : Nat} : ∀ (cs : List (Var
       exact this
 
 /-- **The lowering of a model with constants and a symmetry**, with frames of `N` locals: the
-program, and the context holding the constants' values. -/
+program, and the context holding the constants' values. `none` for a model that is not
+`Model.plain`, as `lowerModel`. -/
 def lowerSym (S : SymModel) (N : Nat) : Option Ctx := do
   let ws ← constVals N S.consts
   let m := S.consts.length
@@ -131,7 +132,7 @@ def lowerSym (S : SymModel) (N : Nat) : Option Ctx := do
   let i ← lowerA N [] (scopeOf S.consts []) S.model.init
   let nx ← lowerA N [] (scopeOf S.consts selfScope) S.model.next
   let is ← lowerAll N [] (scopeOf S.consts selfScope) S.model.invs
-  if m < N then
+  if m < N ∧ S.model.plain = true then
     pure ⟨program N (letsE 0 0 m (conj as)) (letsA 0 0 m i) (letsA 1 0 m nx) (letsE 1 0 m (conj is))
       S.model.deadlock (S.sym.map (·.1)), ws.toArray⟩
   else none
@@ -146,6 +147,7 @@ theorem lowerSym_lowers {S : SymModel} {N : Nat} {c : Ctx} (h : lowerSym S N = s
   obtain ⟨ws, hws, as, has, i, hi, nx, hnx, is, his, h⟩ := h
   split at h
   · next hN =>
+    replace hN := hN.1
     cases h
     have hC := fun P => constsAt_of (cfg := S.model.cfg) (P := P) (pre := []) hws
     have rel : ∀ {c : Ctx} {σ : Scope} {ρ : ValEnv} {env : Env}, EnvRel N σ ρ env →

@@ -163,29 +163,37 @@ def addAll (tr : List Val) : List Val → VTree → List (List Val) → VTree ×
     | (t', true) => addAll tr ys t' ((y :: tr) :: acc)
     | (t', false) => addAll tr ys t' acc
 
-def level (M : Model) : List (List Val) → VTree → List (List Val) → VTree × List (List Val)
+def level (succ : Val → List Val) :
+    List (List Val) → VTree → List (List Val) → VTree × List (List Val)
   | [], t, nxt => (t, nxt)
   | tr :: rest, t, nxt => match tr with
-    | [] => level M rest t nxt
-    | s :: _ => match addAll tr (M.evA (Model.env s) M.next).1 t nxt with
-      | (t', nxt') => level M rest t' nxt'
+    | [] => level succ rest t nxt
+    | s :: _ => match addAll tr (succ s) t nxt with
+      | (t', nxt') => level succ rest t' nxt'
 
-def bfs (M : Model) : Nat → List (List Val) → VTree → Option (List Val)
+def bfs (succ : Val → List Val) (bad : Val → Bool) :
+    Nat → List (List Val) → VTree → Option (List Val)
   | 0, _, _ => none
   | _, [], _ => none
   | fuel + 1, fr, t => match fr.find? (fun tr => match tr with
-      | s :: _ => badAt M s
+      | s :: _ => bad s
       | [] => false) with
     | some tr => some tr
-    | none => match level M fr t [] with
-      | (t', nxt) => bfs M fuel nxt t'.rebal
+    | none => match level succ fr t [] with
+      | (t', nxt) => bfs succ bad fuel nxt t'.rebal
+
+/-- A shortest trace from `inits` by `succ` to a state that is `bad`, newest state first, if
+the search finds one within `fuel` levels; `[]` otherwise. -/
+def run (inits : List Val) (succ : Val → List Val) (bad : Val → Bool) (fuel : Nat) : List Val :=
+  match addAll [] inits .leaf [] with
+  | (t, fr) => (bfs succ bad fuel fr t.rebal).getD []
 
 end FindBad
 
 /-- A shortest trace to a bad state, if the search finds one within `fuel` levels. -/
 def findBad (M : Model) (fuel : Nat := 1000) : List Val :=
-  match FindBad.addAll [] (M.evA (fun _ => none) M.init).1 .leaf [] with
-  | (t, fr) => (FindBad.bfs M fuel fr t.rebal).getD []
+  FindBad.run (M.evA (fun _ => none) M.init).1 (fun s => (M.evA (Model.env s) M.next).1)
+    (badAt M) fuel
 
 /-- Some failing verdict holds on the trace `findBad` returns. -/
 def refuteB (M : Model) (fuel : Nat := 1000) : Bool :=

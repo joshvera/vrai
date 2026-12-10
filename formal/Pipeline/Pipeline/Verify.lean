@@ -40,4 +40,22 @@ theorem verifyN_sound {M : Model} (h : verifyN M = true) : Safe M := by
   · exact checkTree_sound _ _ h
   · cases h
 
+/-! ## A model without states -/
+
+/-- **The verdict of a model without states** (a spock model with neither `init` nor `next`):
+its assumptions hold, and it has no initial state, so nothing else is checked of it. `Safe`
+does not hold of such a model: it asks for an initial state. -/
+def Assumed (M : Model) : Prop :=
+  M.evA (fun _ => none) M.init = ([], false) ∧
+    ∀ φ ∈ M.assumes, M.ev (fun _ => none) φ = .ok (.bool true)
+
+def verifyAssumed (M : Model) : Bool :=
+  let i := M.evA (fun _ => none) M.init
+  i.1.isEmpty && !i.2 && M.assumes.all (fun φ => isTrue (M.ev (fun _ => none) φ))
+
+theorem verifyAssumed_sound {M : Model} (h : verifyAssumed M = true) : Assumed M := by
+  simp only [verifyAssumed, Bool.and_eq_true, List.isEmpty_iff, Bool.not_eq_true',
+    List.all_eq_true, isTrue_iff] at h
+  exact ⟨Prod.ext h.1.1 h.1.2, h.2⟩
+
 end Pipeline

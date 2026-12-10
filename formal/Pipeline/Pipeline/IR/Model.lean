@@ -10,7 +10,9 @@ import Pipeline.IR.SimA
   invariants (of the state in local 0). `and` stops at the first `false`, so a conjunction that
   the IR evaluates to `true` evaluated every conjunct to `true`.
 
-It is `none` when `lowerE` or `lowerA` rejects a part of the model.
+It is `none` when `lowerE` or `lowerA` rejects a part of the model, and when the model is not
+`Model.plain`: constraints, step properties and a terminal predicate are not lowered (M10), so
+the IR route gives no verdict about a model that has them.
 
 `Lowers M c` is what the checker needs of a context `c` for `M`: the reference evaluator's
 `initStates`, `successors` and `predicate` on `c`, when they answer, answer as Typed TLA does on
@@ -125,7 +127,7 @@ def lowerModel (M : Model) (N : Nat) : Option Program := do
   let i ← lowerA N T [] M.init
   let nx ← lowerA N T selfScope M.next
   let is ← lowerAll N T selfScope M.invs
-  if 0 < N ∧ (T = [] ∨ SpockIR.maxDepth ≤ M.cfg.fuel) then
+  if 0 < N ∧ M.plain = true ∧ (T = [] ∨ SpockIR.maxDepth ≤ M.cfg.fuel) then
     pure (program N (conj as) i nx (conj is) M.deadlock [] recs)
   else none
 
@@ -204,7 +206,7 @@ theorem lowerModel_lowers {M : Model} {N : Nat} {P : Program} (h : lowerModel M 
   obtain ⟨recs, hrecs, as, has, i, hi, nx, hnx, is, his, h⟩ := h
   split at h
   · next hc =>
-    obtain ⟨hN, hd⟩ := hc
+    obtain ⟨hN, -, hd⟩ := hc
     cases h
     unfold ctxOf
     have rel : ∀ {σ : Scope} {ρ : ValEnv} {env : Env}, EnvRel N σ ρ env →
