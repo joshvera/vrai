@@ -73,7 +73,7 @@ def main (args : List String) : IO UInt32 := do
     | .error e => IO.println (Lean.Json.mkObj [("rejected", e)]).compress; return 2
     | .ok r =>
       let t2 ← IO.monoMsNow
-      match Pipeline.Lowering.compareModel P r with
+      match Pipeline.Lowering.Spike.compareModel P r with
       | .error e =>
         IO.println (Lean.Json.mkObj [("lift", e), ("load_ms", t1 - t0), ("elab_ms", t2 - t1)]).compress
         return 3

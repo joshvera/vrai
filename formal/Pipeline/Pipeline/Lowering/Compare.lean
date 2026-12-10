@@ -14,7 +14,7 @@ Unproved. Both sides go through the same normaliser:
 4. binders renamed in order, so that two terms that differ only in names are equal.
 -/
 
-namespace Pipeline.Lowering
+namespace Pipeline.Lowering.Spike
 
 open TypedTLA (Val Var)
 
@@ -275,4 +275,4 @@ def compareModel (P : SpockIR.Program) (r : Pipeline.Surface.Elabd) : Except Str
     [deadlock] ++ types
 
 
-end Pipeline.Lowering
+end Pipeline.Lowering.Spike

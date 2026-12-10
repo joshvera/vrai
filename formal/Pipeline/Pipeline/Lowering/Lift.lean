@@ -13,7 +13,7 @@ renamed in order) and reports the first difference.
 The point of the spike is the count: how many corpus models match, and what the rest differ in.
 -/
 
-namespace Pipeline.Lowering
+namespace Pipeline.Lowering.Spike
 
 open TypedTLA (Val)
 open Pipeline.Surface (IVal back)
@@ -575,4 +575,4 @@ partial def tyOkIR (c : LCx) (depth : Nat) (t : SpockIR.TyId) (v : TE) : L (Opti
     | _ => return none
   | _ => return none
 
-end Pipeline.Lowering
+end Pipeline.Lowering.Spike
