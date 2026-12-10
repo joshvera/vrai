@@ -8,7 +8,7 @@
 ## Changes from rev 5
 
 1. **The target is refinement under constraints** (Josh). `send_msg` is not guarded. The certified system has `Init ∧ C` and `Next ∧ C(s')`. Rev 5's guarded models and its conjunct `bounds` are dropped.
-2. **New statement `ConstrainedRefines`** (§3), proposed for `formal/Pipeline` beside `ClosedRefines`: `SafeC`, machine closure and fair refinement of the constrained system. Compiled in scratch with its certificates and lemmas, standard axioms. `formal/Pipeline` is not edited.
+2. **New statement `ConstrainedRefines`** (§3), proposed for `formal/Pipeline` beside `ClosedRefines`: `SafeC`, machine closure and fair refinement of the constrained system. Now in `formal/Pipeline/Pipeline/Constrained.lean` (`ConstrainedRefines`, its collapse to `ClosedRefines` on plain models, machine closure from the sub-action rule) and `Pipeline/ProofCert.lean` (`SafeCertC`, `LiveCertC`), standard axioms. Constrained enabledness is Josh's decision (Dec 10).
 3. **Finding: the engine's enabledness ignores the constraints.** `ConstrainedRefines` uses the constrained system's enabledness and is proved to imply the engine's statement. The two agree on `four`; they differ at N = 5 and 6 with `q <= 9`, where the engine's liveness verdict is about fewer behaviours (§3).
 4. **The sub-action VC is unchanged by constraints**, proved (§3).
 5. **`four`'s obligations prove with the constraint and the checked-integer bounds VCs**, at N = 3..6, with one new inductive conjunct `qb`. Liveness VCs included. At N = 4: 315 safety and refinement obligations in 0.6 s, 443 fair-refinement, 523 leads-to (§5).
