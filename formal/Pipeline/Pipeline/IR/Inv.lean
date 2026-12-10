@@ -107,9 +107,10 @@ variable {n : Nat} {c : Ctx} {fuel : Nat} {env : Env} {w : Val}
 theorem evalF_zero {e : Expr} : evalF 0 c fuel env e = .ok w ↔ False := by
   rw [evalF]; exact throw_ok
 
-theorem quantF_one {ex : Bool} {l : LocalId} {d : Domain} {body : Expr} :
-    quantF (n + 1) c fuel env ex [(l, d)] body =
-      (domainF n c fuel env d >>= quantL ex fun x => quantF n c fuel (env.put l x) ex [] body) := by
+theorem quantF_cons {ex : Bool} {l : LocalId} {d : Domain} {rest : List (LocalId × Domain)}
+    {body : Expr} :
+    quantF (n + 1) c fuel env ex ((l, d) :: rest) body =
+      (domainF n c fuel env d >>= quantL ex fun x => quantF n c fuel (env.put l x) ex rest body) := by
   rw [quantF]
   congr 1
   funext xs
@@ -117,13 +118,18 @@ theorem quantF_one {ex : Bool} {l : LocalId} {d : Domain} {body : Expr} :
   | nil => simp [quantL]
   | cons x xs ih =>
     simp only [List.forIn_cons, quantL, bind_assoc]
-    cases quantF n c fuel (env.put l x) ex [] body with
+    cases quantF n c fuel (env.put l x) ex rest body with
     | error e => rfl
     | ok r =>
       by_cases hr : (r == ex) = true
       · simp [hr, bind, Except.bind, pure, Except.pure]
       · simp only [hr, bind, Except.bind, pure, Except.pure] at ih ⊢
         exact ih
+
+theorem quantF_one {ex : Bool} {l : LocalId} {d : Domain} {body : Expr} :
+    quantF (n + 1) c fuel env ex [(l, d)] body =
+      (domainF n c fuel env d >>= quantL ex fun x => quantF n c fuel (env.put l x) ex [] body) :=
+  quantF_cons
 
 theorem combosF_one {l : LocalId} {d : Domain} {f : Env → M (List Val)} :
     combosF (n + 1) c fuel env [(l, d)] f =
@@ -639,6 +645,32 @@ theorem inv_quantD {ex : Bool} {l : LocalId} {d : Domain} {body : Expr}
       | succ n =>
         simp only [quantF_nil] at h
         exact ⟨_, n, xs, b, hd, h, rfl⟩
+
+/-- A quantifier over several binders is the quantifier over its first binder of the
+quantifier over the rest, at a larger budget. -/
+theorem quant_split {ex : Bool} {l : LocalId} {d : Domain} {b : LocalId × Domain}
+    {rest : List (LocalId × Domain)} {body : Expr} {t : TyId}
+    (h : evalF n c fuel env (mk (.quant ex ((l, d) :: b :: rest) body)) = .ok w) :
+    evalF (n + 2) c fuel env (mk (.quant ex [(l, d)] (.mk (.quant ex (b :: rest) body) t))) =
+      .ok w := by
+  match n, h with
+  | 0, h0 => exact (evalF_zero.1 h0).elim
+  | 1, h1 =>
+    rw [evalF] at h1; msimp at h1; obtain ⟨_, h1, _⟩ := h1; rw [quantF] at h1
+    exact (throw_ok.1 h1).elim
+  | j + 2, h2 =>
+    rw [evalF] at h2 ⊢
+    msimp at h2
+    obtain ⟨r, hr, rfl⟩ := h2
+    rw [quantF_cons] at hr
+    obtain ⟨xs, hd, hl⟩ := bind_ok.1 hr
+    have hd' : domainF (j + 2) c fuel env d = .ok xs := domainF_mono (m := j + 2) (by omega) c fuel env hd not_budget_ok
+    have hq : (fun x => quantF (j + 2) c fuel (env.put l x) ex [] (.mk (.quant ex (b :: rest) body) t)) =
+        fun x => quantF j c fuel (env.put l x) ex (b :: rest) body := by
+      funext x
+      rw [quantF_nil, evalF]
+      cases quantF j c fuel (env.put l x) ex (b :: rest) body <;> rfl
+    simp only [quantF_cons, hd', hq, hl, bind, Except.bind, pure, Except.pure]
 
 /-- A quantifier over one set. -/
 theorem inv_quant1 {ex : Bool} {l : LocalId} {d body : Expr}

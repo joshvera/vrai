@@ -2,7 +2,7 @@
 
 Status: implemented and proved end to end for a growing subset. The spike (unproved lift and
 normaliser) still runs for every model; the proved check (`checkLowering`, section "Proved
-check") passes for 36 corpus models, listed in `ci/lowercheck_proved.txt`.
+check") passes for 43 corpus models, listed in `ci/lowercheck_proved.txt`.
 
 ## Purpose and scope
 
@@ -137,11 +137,11 @@ checker right about the IR is right about `E`. Nothing is claimed when the IR ve
 **CI.** `ci/lowercheck.py --proved ci/lowercheck_proved.txt` fails unless the proved check
 passes for exactly the listed models.
 
-**Coverage today.** 36 of 238 models pass. Of the rest, 7 lift and are compared: 5 check
-sequence types, which `tyOkT` does not lift yet, and 2 differ in `init`/`next`. 195 are
-refused by the lift (`next` 107, `init` 66, invariants 14, assumptions 7, a step property 1). Refusals, by first cause: `match` steps and expressions, `len` on sets
+**Coverage today.** 43 of 238 models pass. Of the rest, 8 lift and are compared: 5 check
+sequence types, which `tyOkT` does not lift yet, and 3 differ in `init`/`next`. 187 are
+refused by the lift (`next` 107, `init` 66, invariants 6, assumptions 8). Refusals, by first cause: `match` steps and expressions, `len` on sets
 and maps, struct updates through several paths, map literals, `maps`/`subsets`/`unionAll`
-builtins, `lo..<hi` ranges, comprehensions over several binders, recursive calls.
+builtins, `lo..<hi` ranges, comprehensions over several binders (quantifiers over several binders lift as nested ones), recursive calls.
 
 **Caveats.** `lo..<hi` lifts only to `lo..=hi-1` under checked i64, which errs at the
 minimum integer where the IR does not; the lift will take it only with a literal bound.

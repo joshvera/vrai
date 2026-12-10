@@ -510,6 +510,8 @@ def liftP (C : Cx) : Nat → Nat → Nat → Scope → SpockIR.Expr → Option T
       let tb ← r b
       let us ← mkUps r ups
       if tyEqv C.c.prog tyFuel (tyOf b) ty && unused sc (nm k "b") then liftU C (nm k "b") f tb (tyOf b) us else none
+    | .quant ex ((l, d) :: b :: rest) body =>
+      r (.mk (.quant ex [(l, d)] (.mk (.quant ex (b :: rest) body) ty)) ty)
     | .quant ex [(l, d)] body => do
       let (el, td) ← liftDom C r d
       let x := localVar k l
@@ -735,7 +737,11 @@ theorem liftP_sound : ∀ (f k N : Nat) (sc : Scope) (e : SpockIR.Expr) (t : Typ
           exact sim_quant (liftDom_sound r hd) hl hf (ih hb) (isBool_of hbool)
         · cases h
       | [], h => cases h
-      | _ :: _ :: _, h => cases h
+      | (l, d) :: b :: rest, h =>
+        intro n fuel δ ρ env w hR hw
+        untype hw
+        have := ih h (n + 2) fuel δ ρ env w hR (by rw [evalF_ty]; exact Pipeline.IR.quant_split hw)
+        simpa [tyOf] using this
     | setOf bs filt v =>
       simp only [liftP] at h
       match bs, h with
