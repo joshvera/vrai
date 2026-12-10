@@ -1520,3 +1520,61 @@ model m {{
         }
     }
 }
+
+#[test]
+fn actions_can_return_arbitrary_values_and_tuples() {
+    let source = "
+        type Sent = | Delivered | Lost;
+        struct Net { count: 0..=2 }
+        impl Net {
+            action send(self) -> (Net, Sent) {
+                require self.count < 2;
+                any {
+                    (Self { count: self.count + 1 }, Sent::Delivered),
+                    (self, Sent::Lost),
+                }
+            }
+        }
+        action coin_flip() -> Bool { any { true, false } }
+        struct State { heads: Bool, net: Net }
+        impl State {
+            action init() -> State { State { heads: false, net: Net { count: 0 } } }
+            action next(self) -> State {
+                let h: Bool = coin_flip();
+                let (net2, res) = self.net.send();
+                match res {
+                    Delivered => Self { heads: h, net: net2 },
+                    Lost => Self { ..self, heads: h },
+                }
+            }
+        }
+        model m { init = State::init; next = State::next; deadlock = false; }
+    ";
+    let program = spock_types::load("coin.spock", source, Some("m")).expect("lowers");
+    assert_eq!(program.validate(), Ok(()));
+
+    // Model `init` must still return a struct.
+    let bad_init = "
+        action init() -> Bool { any { true, false } }
+        action next(b: Bool) -> Bool { !b }
+        model m { init = init; next = next; }
+    ";
+    let err = spock_types::load("bad.spock", bad_init, Some("m")).unwrap_err();
+    assert_eq!(err.message, "init must return a struct to be init");
+
+    // Non-state action cannot be passed directly to fairness.
+    let bad_fair = "
+        struct State { x: 0..=1 }
+        impl State {
+            action init() -> State { State { x: 0 } }
+            action flip(self) -> Bool { any { true, false } }
+            action next(self) -> State {
+                let b = self.flip();
+                Self { x: if b { 1 } else { 0 } }
+            }
+        }
+        model m { init = State::init; next = State::next; fairness = [weakly_fair(State::flip)]; }
+    ";
+    let err = spock_types::load("bad_fair.spock", bad_fair, Some("m")).unwrap_err();
+    assert!(err.message.contains("isn't an action"), "got: {}", err.message);
+}

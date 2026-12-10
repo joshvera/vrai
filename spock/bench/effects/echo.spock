@@ -45,18 +45,18 @@ fn connected() -> Bool {
 }
 
 // The network (F0014): each node's inbox, as an effect.
-interface Net {
-    action new() -> Net;
-    action send(self, p: Node, q: Node, kind: Kind) -> Net;
-    action multicast(self, p: Node, dest: Set<Node>, kind: Kind) -> Net;
-    action recv(self, at: Node) -> (Net, Msg);
+trait Net {
+    action new() -> Self;
+    action send(self, p: Node, q: Node, kind: Kind) -> Self;
+    action multicast(self, p: Node, dest: Set<Node>, kind: Kind) -> Self;
+    action recv(self, at: Node) -> (Self, Msg);
 }
 
 struct Inboxes {
     boxes: Map<Node, Set<Msg>>,
 }
 
-impl Inboxes {
+impl Net for Inboxes {
     action new() -> Inboxes {
         Inboxes { boxes: { n -> {} for n: Node } }
     }
@@ -76,7 +76,7 @@ impl Inboxes {
 }
 
 struct State {
-    inbox: Net,
+    inbox: any Net,
     pc: Map<Node, Pc>,
     parent: Map<Node, Option<Node>>,
     children: Map<Node, Set<Node>>,

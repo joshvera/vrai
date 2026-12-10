@@ -170,6 +170,8 @@ struct Key<'a> {
     /// Whether the search may pack its states (`SPOCK_PACK=0` says no): the report names the
     /// seen set it used, so a run without packing mustn't print a packed run's report.
     packing: bool,
+    coi: bool,
+    por: bool,
 }
 
 /// Checks `program` as `spock_engine::check` does, answered from `cache` when it has the report
@@ -184,6 +186,8 @@ pub fn check(program: &Program, options: &Options, cache: Option<&Cache>) -> Che
         program,
         max_distinct: options.max_distinct,
         packing: spock_engine::seen::packing_allowed(),
+        coi: options.coi,
+        por: options.por,
     });
     // A program that doesn't serialize can't be keyed: it is checked without the cache.
     let Some(key) = key else {

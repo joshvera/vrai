@@ -1,4 +1,4 @@
-//! One suite core for `check`, `prove`, `test` and bare `spock` (RFD0021).
+//! One suite core for `check` (which bare `spock` runs) and `prove` (RFD0021).
 
 pub(crate) mod assess;
 pub(crate) mod budget;
@@ -33,7 +33,7 @@ pub(crate) struct SuiteArgs {
     /// Total search/solver worker budget across all models [default: $SPOCK_WORKERS, else one per core].
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..))]
     pub(crate) workers: Option<u64>,
-    /// Print machine-readable reports (test: version-1 aggregate; check/prove: JSON lines).
+    /// Print one machine-readable report per model, as JSON lines.
     #[arg(long, conflicts_with = "quiet")]
     pub(crate) json: bool,
     /// Print completion dots/E, then unexpected details and the summary. Does not change grading.
@@ -58,14 +58,18 @@ pub(crate) struct SuiteArgs {
 pub(crate) enum CommandKind {
     Check,
     Prove,
-    Test,
 }
 
 /// Discover, run, assess and report the selected suite, regardless of the command spelling.
 pub(crate) fn execute(args: SuiteArgs, engine: Engine, command: CommandKind) -> ExitCode {
     let start = Instant::now();
     let paths = selection_paths(args.paths, args.root.as_deref());
-    let selection = select::Selection { paths, model: args.model, filter: args.filter };
+    let selection = select::Selection {
+        paths,
+        root: args.root.clone(),
+        model: args.model,
+        filter: args.filter,
+    };
     let cases = match select::select(&selection, crate::in_color(&io::stdout())) {
         Ok(cases) => cases,
         Err(error) => {
@@ -74,10 +78,9 @@ pub(crate) fn execute(args: SuiteArgs, engine: Engine, command: CommandKind) -> 
         }
     };
     let grading = if args.ignore_expect { Grading::ActualOutcomes } else { Grading::Expectations };
-    let output = match (args.json, args.quiet, command) {
-        (true, _, CommandKind::Test) => Output::TestJson,
-        (true, _, _) => Output::JsonLines,
-        (_, true, _) => Output::Quiet,
+    let output = match (args.json, args.quiet) {
+        (true, _) => Output::JsonLines,
+        (_, true) => Output::Quiet,
         _ => Output::Full,
     };
     let reporter =
@@ -109,25 +112,21 @@ pub(crate) fn execute(args: SuiteArgs, engine: Engine, command: CommandKind) -> 
         return ExitCode::from(crate::SPEC_ERROR);
     }
     if result.infrastructure_errors.is_empty() {
-        ExitCode::from(exit_code(runs, grading, command))
+        ExitCode::from(exit_code(runs, grading))
     } else {
         ExitCode::from(crate::SPEC_ERROR)
     }
 }
 
 /// Default check/prove: source/checker errors first, unexpected semantic answers next, then
-/// unknown/incomplete work. Test keeps its aggregate 0/all matched, 1/failed case contract.
-/// Raw mode uses actual exits: 150 first, otherwise first failure in discovery order.
-fn exit_code(runs: &[CaseRun], grading: Grading, command: CommandKind) -> u8 {
+/// unknown/incomplete work. Raw mode uses actual exits: 150 first, otherwise first failure in discovery order.
+fn exit_code(runs: &[CaseRun], grading: Grading) -> u8 {
     let grades: Vec<_> = runs.iter().map(|run| run.actual.assess()).collect();
     if grading == Grading::ActualOutcomes {
         if grades.iter().any(|grade| grade.raw_exit == crate::SPEC_ERROR) {
             return crate::SPEC_ERROR;
         }
         return grades.iter().find(|grade| grade.raw_exit != 0).map_or(0, |grade| grade.raw_exit);
-    }
-    if command == CommandKind::Test {
-        return u8::from(grades.iter().any(|grade| grade.verdict != Verdict::Matched));
     }
     if grades.iter().any(|grade| grade.verdict == Verdict::Error) {
         return crate::SPEC_ERROR;
@@ -153,7 +152,12 @@ fn selection_paths(paths: Vec<PathBuf>, root: Option<&std::path::Path>) -> Vec<P
 /// `--ir` is inspection, not a check: select the same suite and lower it without executing.
 pub(crate) fn inspect(args: SuiteArgs, allow_abstract: bool) -> ExitCode {
     let paths = selection_paths(args.paths, args.root.as_deref());
-    let selection = select::Selection { paths, model: args.model, filter: args.filter };
+    let selection = select::Selection {
+        paths,
+        root: args.root.clone(),
+        model: args.model,
+        filter: args.filter,
+    };
     let cases = match select::select(&selection, crate::in_color(&io::stderr())) {
         Ok(cases) => cases,
         Err(error) => {

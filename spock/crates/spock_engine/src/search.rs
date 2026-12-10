@@ -16,9 +16,10 @@
 //! violation doesn't cut the level then; the first problem is chosen after it.
 
 use std::{
+    any::Any,
     panic::AssertUnwindSafe,
     sync::{
-        Arc, Barrier, Condvar, Mutex,
+        Arc, Barrier, Condvar, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     thread::Scope,
@@ -39,7 +40,7 @@ use crate::{
     past,
     properties::{self, Live, Lowered, Needs, Setting},
     report::{
-        Coverage, ENGINE_FAILED, Ending, Options, Outcome, Report, State, Value, decode,
+        Coverage, ENGINE_FAILED, Ending, Options, Outcome, Report, State, Value, Witness, decode,
         decode_fields, decode_overflowing, decode_state,
     },
     rt::{Error, ErrorKind, Heap},
@@ -165,11 +166,71 @@ struct InitUnits {
 }
 
 /// Lets a worker grow the tables while every other one waits.
+/// Whether the workers may start: `None` while their threads are being made, then whether
+/// they all were. A worker waits here before its first barrier, so a thread that can't be
+/// made leaves the others to stop, not to wait at a barrier they can never pass.
+#[derive(Default)]
+struct Launch {
+    started: Mutex<Option<bool>>,
+    cv: Condvar,
+}
+
+impl Launch {
+    fn open(&self, started: bool) {
+        *self.started.lock().unwrap_or_else(PoisonError::into_inner) = Some(started);
+        self.cv.notify_all();
+    }
+
+    /// Whether every worker thread started.
+    fn wait(&self) -> bool {
+        let mut started = self.started.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            if let Some(started) = *started {
+                return started;
+            }
+            started = self.cv.wait(started).unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+}
+
 struct Grow {
     requested: AtomicBool,
-    /// Workers in the level, workers waiting, and how many times the tables grew.
-    state: Mutex<(usize, usize, u64)>,
+    state: Mutex<GrowState>,
     cv: Condvar,
+    /// A test's injected failure: every grow fails, as when memory runs out.
+    #[cfg(test)]
+    fail: bool,
+}
+
+impl Grow {
+    fn new() -> Self {
+        Grow {
+            requested: AtomicBool::new(false),
+            state: Mutex::new(GrowState::new(0)),
+            cv: Condvar::new(),
+            #[cfg(test)]
+            fail: threads::tests::FAIL_GROW.get(),
+        }
+    }
+}
+
+/// Who is in the task, and how its grows went. Read and written under the grow lock.
+struct GrowState {
+    /// Workers still in the task.
+    active: usize,
+    /// Workers waiting in `park` for the tables to grow.
+    parked: usize,
+    /// How many times the tables grew, or failed to: a parked worker waits for it to change.
+    generation: u64,
+    /// Why growing the tables failed, if it did: every worker that parks then stops with it,
+    /// so the task ends with the error instead of waiting for a grow that won't come.
+    failed: Option<String>,
+}
+
+impl GrowState {
+    fn new(active: usize) -> Self {
+        GrowState { active, parked: 0, generation: 0, failed: None }
+    }
 }
 
 struct Shared<'a> {
@@ -184,6 +245,8 @@ struct Shared<'a> {
     init: InitUnits,
     found: Mutex<Vec<Found>>,
     grow: Grow,
+    /// Opened once every worker thread has started, or shut if one couldn't be.
+    launch: Launch,
     done: AtomicBool,
     /// Whether to record the steps explored, for the liveness check (RFD0006).
     record: bool,
@@ -252,24 +315,65 @@ impl<'s> Shared<'s> {
         }
     }
 
-    /// Waits for every worker in the level to stop, and grows the tables.
+    /// The grow lock. A panic while it is held can't leave it poisoned for good: the grows
+    /// catch their own panics, and what the lock guards stays consistent between steps.
+    fn grow_state(&self) -> MutexGuard<'_, GrowState> {
+        self.grow.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Grows the tables while every other worker in the task waits in `park`, and wakes them.
+    /// If growing fails, as when memory runs out, records why, so each of them stops with it,
+    /// and returns the panic.
+    ///
+    /// # Safety
+    ///
+    /// As [`Shared::grow_tables`]: every other worker in the task waits in `park`, and the
+    /// rest are done.
+    unsafe fn grow_parked(&self, state: &mut GrowState) -> Result<(), Box<dyn Any + Send>> {
+        let grown = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            #[cfg(test)]
+            if self.grow.fail {
+                panic!("out of memory for a bigger table (injected)");
+            }
+            // SAFETY: the caller's.
+            unsafe { self.grow_tables() }
+        }));
+        match &grown {
+            Ok(()) => self.grow.requested.store(false, Ordering::Release),
+            Err(panic) => state.failed = Some(panic_why(&**panic)),
+        }
+        state.parked = 0;
+        state.generation += 1;
+        self.grow.cv.notify_all();
+        grown
+    }
+
+    /// Waits for every worker in the level to stop, and grows the tables. Panics, for
+    /// `perform` to report, if growing them failed.
     fn park(&self) {
-        let mut state = self.grow.state.lock().expect("the grow lock");
+        let mut state = self.grow_state();
+        if let Some(why) = state.failed.clone() {
+            drop(state);
+            panic!("{why}");
+        }
         if !self.grow.requested.load(Ordering::Acquire) {
             return;
         }
-        state.1 += 1;
-        if state.1 == state.0 {
+        state.parked += 1;
+        if state.parked == state.active {
             // SAFETY: every other worker in the level waits here, and the rest are done.
-            unsafe { self.grow_tables() };
-            self.grow.requested.store(false, Ordering::Release);
-            state.1 = 0;
-            state.2 += 1;
-            self.grow.cv.notify_all();
+            if let Err(panic) = unsafe { self.grow_parked(&mut state) } {
+                drop(state);
+                std::panic::resume_unwind(panic);
+            }
         } else {
-            let generation = state.2;
-            while state.2 == generation {
-                state = self.grow.cv.wait(state).expect("the grow lock");
+            let generation = state.generation;
+            while state.generation == generation {
+                state = self.grow.cv.wait(state).unwrap_or_else(PoisonError::into_inner);
+            }
+            if let Some(why) = state.failed.clone() {
+                drop(state);
+                panic!("{why}");
             }
         }
     }
@@ -278,7 +382,7 @@ impl<'s> Shared<'s> {
     /// worker `crew` on this one.
     fn run_task<'c>(&'c self, task: Task, crew: Option<&mut Worker<'c, 's>>) {
         *self.task.lock().expect("the task") = task.clone();
-        *self.grow.state.lock().expect("the grow lock") = (self.workers, 0, 0);
+        *self.grow_state() = GrowState::new(self.workers);
         match crew {
             None => {
                 self.start.wait();
@@ -293,16 +397,19 @@ impl<'s> Shared<'s> {
     }
 
     /// A worker is done with the level. If the others wait to grow the tables, it grows them.
+    /// It never panics: it runs outside `perform`, and a worker that died here would leave
+    /// the others waiting at the end of the task. A failed grow is reported by the workers
+    /// it wakes, which there is at least one of.
     fn leave(&self) {
-        let mut state = self.grow.state.lock().expect("the grow lock");
-        state.0 -= 1;
-        if self.grow.requested.load(Ordering::Acquire) && state.0 > 0 && state.1 == state.0 {
+        let mut state = self.grow_state();
+        state.active -= 1;
+        if self.grow.requested.load(Ordering::Acquire)
+            && state.failed.is_none()
+            && state.active > 0
+            && state.parked == state.active
+        {
             // SAFETY: every worker still in the level waits in `park`.
-            unsafe { self.grow_tables() };
-            self.grow.requested.store(false, Ordering::Release);
-            state.1 = 0;
-            state.2 += 1;
-            self.grow.cv.notify_all();
+            let _ = unsafe { self.grow_parked(&mut state) };
         }
     }
 }
@@ -562,6 +669,156 @@ fn checked(
     mode: Mode<'_>,
     arms: Option<&Arms>,
 ) -> (Report, Option<Coverage>) {
+    // Flattening opaque trait fields renames the state's fields, which a walk's, a replay's
+    // or a certificate's caller reads, so only a check and a cover's search get it. The
+    // reductions answer safety and deadlock only: a plain check.
+    let flattens = matches!(mode, Mode::Check | Mode::Cover);
+    let reduces = matches!(mode, Mode::Check) && arms.is_none();
+    let flat = flattens.then(|| spock_ir::sroa::flatten_opaque_fields(program)).flatten();
+    let active = flat.as_ref().map_or(program, |f| &f.program);
+    let coi = if options.coi && reduces { spock_ir::coi::project_dead_fields(active) } else { None };
+    let search_prog = coi.as_ref().map_or(active, |c| &c.program);
+    let options = &Options { por: options.por && reduces, ..*options };
+    let (mut report, mut coverage) = checked_inner(search_prog, options, backend, mode, arms);
+    if let Some(c) = &coi {
+        replay_coi_trace(active, &c.live_fields, &mut report, backend);
+    }
+    if let Some(f) = &flat {
+        unflatten_report(&mut report, &f.unflatten);
+        if let Some(cov) = &mut coverage {
+            for (_, trace) in &mut cov.witnesses {
+                for state in trace {
+                    state.fields = f.unflatten.unflatten_fields(&state.fields);
+                }
+            }
+        }
+    }
+    (report, coverage)
+}
+
+/// Replays a counterexample trace found on a COI-projected program back onto `original` so that
+/// every state in the reported trace has genuine concrete values for all fields (including dead
+/// subfields eliminated during search).
+fn replay_coi_trace(
+    original: &Program,
+    live_fields: &[usize],
+    report: &mut Report,
+    backend: Backend,
+) {
+    let trace = match &mut report.outcome {
+        Outcome::Ok | Outcome::AssumptionViolated { .. } => return,
+        Outcome::InvariantViolated { trace, .. }
+        | Outcome::PropertyViolated { trace, .. }
+        | Outcome::TemporalViolated { trace, .. }
+        | Outcome::Deadlock { trace }
+        | Outcome::Error { trace, .. } => trace,
+    };
+    if trace.is_empty() {
+        return;
+    }
+    if let Some(replayed) = replay_projected_trace(original, live_fields, trace, backend) {
+        *trace = replayed;
+    }
+}
+
+fn replay_projected_trace(
+    original: &Program,
+    live_fields: &[usize],
+    projected: &[State],
+    backend: Backend,
+) -> Option<Vec<State>> {
+    threads::on_big_stack(|| {
+        let store = Store::new(FIRST_LOG2, 2);
+        let mut heap = Heap::new(store.writer(0));
+        let compiled =
+            compile(original, &[], &[], &mut heap, backend, CompileOptions::default()).ok()?;
+        let mut vm = Vm::new(&compiled.code, compiled.vars);
+
+        let matches = |heap: &Heap, words: &[Word], target: &State| -> Option<State> {
+            let full =
+                crate::report::decode_state(original, &compiled.code.layout, heap.store, words);
+            if live_fields
+                .iter()
+                .zip(&target.fields)
+                .all(|(&orig_idx, val)| full.fields.get(orig_idx) == Some(val))
+            {
+                Some(full)
+            } else {
+                None
+            }
+        };
+
+        let mut cur_words: Option<Vec<Word>> = None;
+        let mut cur_state: Option<State> = None;
+        let _ = vm.run(&mut heap, &compiled.init, &[], &mut |heap, words, emit| {
+            if emit.overflow.is_some() {
+                return Ok(true);
+            }
+            if let Some(full) = matches(heap, words, &projected[0]) {
+                cur_words = Some(words.to_vec());
+                cur_state = Some(full);
+                return Ok(false);
+            }
+            Ok(true)
+        });
+        let mut cur = cur_words?;
+        let mut out = Vec::with_capacity(projected.len());
+        out.push(cur_state?);
+
+        for target in &projected[1..] {
+            let mut next_words: Option<Vec<Word>> = None;
+            let mut next_state: Option<State> = None;
+            let _ = vm.run(&mut heap, &compiled.next, &cur, &mut |heap, words, emit| {
+                if emit.overflow.is_some() {
+                    return Ok(true);
+                }
+                if let Some(full) = matches(heap, words, target) {
+                    next_words = Some(words.to_vec());
+                    next_state = Some(full);
+                    return Ok(false);
+                }
+                Ok(true)
+            });
+            cur = next_words?;
+            out.push(next_state?);
+        }
+        Some(out)
+    })
+    .ok()
+    .flatten()
+}
+
+fn unflatten_report(report: &mut Report, plan: &spock_ir::sroa::UnflattenPlan) {
+    let remap_trace = |trace: &mut [State]| {
+        for state in trace {
+            state.fields = plan.unflatten_fields(&state.fields);
+        }
+    };
+    match &mut report.outcome {
+        Outcome::Ok | Outcome::AssumptionViolated { .. } => {}
+        Outcome::InvariantViolated { name, trace } => {
+            *name = plan.remap_type_violation(name);
+            remap_trace(trace);
+        }
+        Outcome::PropertyViolated { trace, .. }
+        | Outcome::TemporalViolated { trace, .. }
+        | Outcome::Deadlock { trace }
+        | Outcome::Error { trace, .. } => {
+            remap_trace(trace);
+        }
+    }
+    for witness in &mut report.witnesses {
+        remap_trace(&mut witness.trace);
+    }
+}
+
+fn checked_inner(
+    program: &Program,
+    options: &Options,
+    backend: Backend,
+    mode: Mode<'_>,
+    arms: Option<&Arms>,
+) -> (Report, Option<Coverage>) {
     let started = Instant::now();
     // Lowering the properties recurses over the spec too, so it runs on the big stack.
     let joined = threads::on_big_stack(|| {
@@ -584,6 +841,7 @@ fn checked(
                     depth: 0,
                     elapsed: started.elapsed(),
                     outcome: temporal_error(err),
+                    witnesses: Vec::new(),
                     unchecked: program.model.properties.iter().map(|p| p.name.clone()).collect(),
                     search: None,
                 };
@@ -610,6 +868,7 @@ fn checked(
             depth: 0,
             elapsed: started.elapsed(),
             outcome: failed(&*panic),
+            witnesses: Vec::new(),
             unchecked: Vec::new(),
             search: None,
         };
@@ -640,6 +899,7 @@ pub(crate) fn seed(program: &Program, options: &Options, backend: Backend) -> Se
             depth: 0,
             elapsed: started.elapsed(),
             outcome: failed(&*panic),
+            witnesses: Vec::new(),
             unchecked: Vec::new(),
             search: None,
         })
@@ -655,6 +915,7 @@ fn seed_here(program: &Program, options: &Options, backend: Backend) -> Seed {
             depth: 0,
             elapsed: started.elapsed(),
             outcome: temporal_error(err),
+            witnesses: Vec::new(),
             unchecked: program.model.properties.iter().map(|p| p.name.clone()).collect(),
             search: None,
         })
@@ -696,6 +957,7 @@ fn seed_here(program: &Program, options: &Options, backend: Backend) -> Seed {
         depth,
         outcome,
         elapsed: started.elapsed(),
+        witnesses: Vec::new(),
         unchecked: unchecked.clone(),
         search: None,
     };
@@ -735,21 +997,22 @@ fn seed_here(program: &Program, options: &Options, backend: Backend) -> Seed {
         task: Mutex::new(Task::Init),
         init: InitUnits { next: AtomicU64::new(0), cut: AtomicU64::new(u64::MAX) },
         found: Mutex::new(Vec::new()),
-        grow: Grow {
-            requested: AtomicBool::new(false),
-            state: Mutex::new((0, 0, 0)),
-            cv: Condvar::new(),
-        },
+        grow: Grow::new(),
+        launch: Launch::default(),
         done: AtomicBool::new(false),
         record: false,
         firsts: None,
     };
     std::thread::scope(|s| {
+        let crew = match crew(s, &shared) {
+            Ok(crew) => crew,
+            Err(message) => return Seed::Done(report(0, 0, 0, internal(message))),
+        };
         let mut search = Search {
             shared: &shared,
             heap,
             walk: Vm::new(&compiled.code, vars),
-            crew: crew(s, &shared),
+            crew,
             frontiers: Vec::new(),
             steps: Vec::new(),
             distinct: 0,
@@ -823,22 +1086,26 @@ fn first_seen_log2(expected: Option<u64>) -> u32 {
 
 /// The report of a bug in the engine: a panic, caught so a check ends instead of hanging.
 fn failed(panic: &(dyn std::any::Any + Send)) -> Outcome {
-    Outcome::Error {
-        message: panic_message(panic),
-        span: None,
-        trace: Vec::new(),
-        kind: ErrorKind::Internal,
-    }
+    internal(panic_message(panic))
+}
+
+/// A bug in the engine, or a resource it ran out of, reported with `message`.
+fn internal(message: String) -> Outcome {
+    Outcome::Error { message, span: None, trace: Vec::new(), kind: ErrorKind::Internal }
 }
 
 /// What to report of a panic in the engine.
 pub(crate) fn panic_message(panic: &(dyn std::any::Any + Send)) -> String {
-    let why = panic
+    format!("{ENGINE_FAILED}: {}", panic_why(panic))
+}
+
+/// A panic's message.
+fn panic_why(panic: &(dyn std::any::Any + Send)) -> String {
+    panic
         .downcast_ref::<&str>()
         .map(|s| s.to_string())
         .or_else(|| panic.downcast_ref::<String>().cloned())
-        .unwrap_or_else(|| "a panic".to_string());
-    format!("{ENGINE_FAILED}: {why}")
+        .unwrap_or_else(|| "a panic".to_string())
 }
 
 fn temporal_error(err: Error) -> Outcome {
@@ -866,10 +1133,15 @@ fn run(
         depth,
         outcome,
         elapsed: started.elapsed(),
+        witnesses: Vec::new(),
         unchecked: Vec::new(),
         search: None,
     };
-    if past.plan.is_some()
+    // A walk decides none of the properties that need the whole graph: it lists them
+    // unchecked, so it refuses none of them either.
+    let graphs = !matches!(mode, Mode::Walk(_) | Mode::Walks(_));
+    if graphs
+        && past.plan.is_some()
         && let Err(err) = past::product::check_model(&program.model)
     {
         return (report(0, 0, 0, temporal_error(err)), false, None);
@@ -892,7 +1164,7 @@ fn run(
         &fns,
         &mut heap,
         backend,
-        CompileOptions { arms: arms.is_some(), gates, ops: false },
+        CompileOptions { arms: arms.is_some(), gates, ops: false, por: options.por },
     ) {
         Ok(compiled) => compiled,
         Err(err) => {
@@ -905,6 +1177,8 @@ fn run(
             return (report(0, 0, 0, outcome), false, None);
         }
     };
+    // BFS C3-BFS proviso requires deterministic single-worker SeenSet lookups.
+    let workers = if compiled.por_candidates.is_empty() { workers } else { 1 };
     if let Some(outcome) = assumptions(&compiled, &mut heap) {
         return (report(0, 0, 0, outcome), false, None);
     }
@@ -926,7 +1200,9 @@ fn run(
             }
         };
     let renames = compiled.symmetry.is_some();
-    if !live.properties.is_empty() && Needs::Liveness.refused_by(&program.model, renames).is_some()
+    if graphs
+        && !live.properties.is_empty()
+        && Needs::Liveness.refused_by(&program.model, renames).is_some()
     {
         let message = "the engine doesn't check liveness under symmetry yet: checking it on the \
                        classes of states can miss violations under fairness (RFD0007)";
@@ -938,12 +1214,15 @@ fn run(
         };
         return (report(0, 0, 0, outcome), false, None);
     }
-    if !branch.formulas.is_empty()
+    if graphs
+        && !branch.formulas.is_empty()
         && let Some(setting) = Needs::Branching.refused_by(&program.model, renames)
     {
         let why = match setting {
             Setting::Symmetry => "symmetry",
-            Setting::Fairness => "model fairness",
+            Setting::Fairness => {
+                "model fairness on ordinary path operators (use possibly_fair for fair reachability)"
+            }
             Setting::Constraints => "state or step constraints",
             Setting::View => unreachable!("a view doesn't stop branching properties"),
         };
@@ -968,11 +1247,8 @@ fn run(
         task: Mutex::new(Task::Init),
         init: InitUnits { next: AtomicU64::new(0), cut: AtomicU64::new(u64::MAX) },
         found: Mutex::new(Vec::new()),
-        grow: Grow {
-            requested: AtomicBool::new(false),
-            state: Mutex::new((0, 0, 0)),
-            cv: Condvar::new(),
-        },
+        grow: Grow::new(),
+        launch: Launch::default(),
         done: AtomicBool::new(false),
         record: !live.properties.is_empty()
             || !branch.formulas.is_empty()
@@ -981,11 +1257,15 @@ fn run(
         firsts: matches!(mode, Mode::Cover).then(|| Firsts::new(program.actions.len())),
     };
     let ran = std::thread::scope(|s| {
+        let crew = match crew(s, &shared) {
+            Ok(crew) => crew,
+            Err(message) => return (report(0, 0, 0, internal(message)), false, None),
+        };
         let mut search = Search {
             shared: &shared,
             heap,
             walk: Vm::new(&compiled.code, vars),
-            crew: crew(s, &shared),
+            crew,
             frontiers: Vec::new(),
             steps: Vec::new(),
             distinct: 0,
@@ -998,6 +1278,7 @@ fn run(
         };
         // The workers wait at the start of a task whenever this thread runs, so if it panics
         // they are released, and the check reports the bug.
+        let mut witnesses = Vec::new();
         let mut coverage = None;
         let levels = std::panic::catch_unwind(AssertUnwindSafe(|| {
             let (mut outcome, depth) = match (search.initial(), mode) {
@@ -1096,7 +1377,7 @@ fn run(
                         Mode::Certify(request) => lowered.cert.as_ref().map(|plan| (plan, request)),
                         _ => None,
                     };
-                    let (outcome, unchecked) = search.temporal(live, branch, past, cert);
+                    let (outcome, unchecked) = search.temporal(live, branch, past, cert, &mut witnesses);
                     return (outcome, depth, true, unchecked);
                 }
             }
@@ -1110,6 +1391,7 @@ fn run(
                 let mut report = report(search.distinct, search.generated, depth, outcome);
                 report.unchecked = unchecked;
                 report.search = Some(search.stats());
+                report.witnesses = witnesses;
                 (report, live, coverage)
             }
             Err(panic) => {
@@ -1362,7 +1644,7 @@ impl<'a> Search<'a, '_> {
                 && prev_generated <= INLINE_GEN_MAX
                 && prev_level_us <= INLINE_LEVEL_US_MAX
             {
-                *shared.grow.state.lock().expect("the grow lock") = (1, 0, 0);
+                *shared.grow_state() = GrowState::new(1);
                 let mut one = Found::default();
                 expand_level(
                     shared,
@@ -1492,6 +1774,7 @@ impl<'a> Search<'a, '_> {
         branch: &branch::Properties<'_>,
         past: &past::Properties,
         cert: Option<(&properties::CertPlan, &crate::cert::Request)>,
+        witnesses: &mut Vec<Witness>,
     ) -> (Outcome, Vec<String>) {
         let ids: Arc<[StateId]> = self.frontiers.iter().flat_map(|f| f.iter().copied()).collect();
         if ids.is_empty() {
@@ -1524,7 +1807,8 @@ impl<'a> Search<'a, '_> {
             }
         }
         if !branch.formulas.is_empty() {
-            let (outcome, mut unchecked) = self.branching(branch, &ids, graph.clone(), &initial);
+            let (outcome, mut unchecked) =
+                self.branching(branch, &live.fairness, &ids, graph.clone(), &initial, witnesses);
             if outcome != Outcome::Ok {
                 unchecked.extend(past.names.iter().cloned());
                 return (outcome, unchecked);
@@ -1700,6 +1984,27 @@ impl<'a> Search<'a, '_> {
         Ok(graph)
     }
 
+    /// Instantiate binder domains for a linear property or for the model's fair continuations.
+    fn temporal_plan<T>(
+        &mut self,
+        first: StateId,
+        make: impl FnOnce(&mut live::Env<'_, '_, '_>) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        let shared = self.shared;
+        let vars = shared.compiled.vars;
+        // SAFETY: first is from the initial frontier of this set, and the workers wait.
+        let first = unsafe { shared.seen.state(first) };
+        let any = &as_words(&first)[..vars];
+        let mut env = live::Env {
+            params: &shared.compiled.params,
+            store: shared.store,
+            heap: &mut self.heap,
+            vm: &mut self.walk,
+            any,
+        };
+        make(&mut env)
+    }
+
     /// Plans LTL here, has the workers evaluate its predicates, then searches the product.
     fn liveness(
         &mut self,
@@ -1709,17 +2014,7 @@ impl<'a> Search<'a, '_> {
         initial: &[u32],
     ) -> Outcome {
         let shared = self.shared;
-        let vars = shared.compiled.vars;
-        // SAFETY: every id here came from this set, and the workers wait.
-        let any = as_words(&unsafe { shared.seen.state(ids[0]) })[..vars].to_vec();
-        let mut env = live::Env {
-            params: &shared.compiled.params,
-            store: shared.store,
-            heap: &mut self.heap,
-            vm: &mut self.walk,
-            any: &any,
-        };
-        let plan = match live::plan(live, &mut env) {
+        let plan = match self.temporal_plan(ids[0], |env| live::plan(live, env)) {
             Ok(plan) => plan,
             Err(err) => return temporal_error(err),
         };
@@ -1811,26 +2106,44 @@ impl<'a> Search<'a, '_> {
     fn branching(
         &mut self,
         branch: &branch::Properties<'_>,
+        fairness: &[properties::Fair],
         ids: &Arc<[StateId]>,
         graph: Arc<live::Graph>,
         initial: &[u32],
+        witnesses: &mut Vec<Witness>,
     ) -> (Outcome, Vec<String>) {
+        let remaining =
+            |k: usize| branch.formulas[k..].iter().map(|(name, _)| (*name).to_owned()).collect();
+        let mut check = branch::Check::new(&graph);
+        if !fairness.is_empty() {
+            let seeds = self.fair_cycle_seeds(fairness, ids, graph.clone(), initial);
+            match seeds {
+                Ok(seeds) => check = check.with_fair_cycles(&seeds),
+                Err(err) => return (temporal_error(err), remaining(0)),
+            }
+        }
         let plan = live::state_plan(&branch.predicates);
-        let eval = Arc::new(live::Eval::new(&plan, graph));
+        let eval = Arc::new(live::Eval::new(&plan, graph.clone()));
         if let Some(err) =
             run_live(self.shared, self.crew.as_mut(), &eval, ids, live::Job::formulas(&plan))
         {
-            let unchecked = branch.formulas.iter().map(|(name, _)| (*name).to_owned()).collect();
-            return (temporal_error(err), unchecked);
+            return (temporal_error(err), remaining(0));
         }
         let values = eval.values();
-        let check = branch::Check::new(&eval.graph);
         for (k, (name, formula)) in branch.formulas.iter().enumerate() {
-            let Some(failure) =
-                check.failure(formula, initial, |f, s| values.state(branch.indices[&f], s))
-            else {
-                continue;
-            };
+            let failure =
+                match check.decide(formula, initial, |f, s| values.state(branch.indices[&f], s)) {
+                    branch::Decision::Holds => continue,
+                    branch::Decision::Witness { kind, states } => {
+                        let trace = match self.witness_trace(ids, &states) {
+                            Ok(trace) => trace,
+                            Err(err) => return (temporal_error(err), remaining(k)),
+                        };
+                        witnesses.push(Witness { name: (*name).to_owned(), kind, trace });
+                        continue;
+                    }
+                    branch::Decision::Fails(failure) => failure,
+                };
             let states: Vec<_> = failure.states.iter().map(|&s| ids[s as usize]).collect();
             let mut trace = vec![self.values(states[0])];
             for step in states.windows(2) {
@@ -1844,14 +2157,39 @@ impl<'a> Search<'a, '_> {
                     Ending::Back { to, step: self.step_into(last, states[to]) }
                 }
             };
-            let unchecked =
-                branch.formulas[k + 1..].iter().map(|(name, _)| (*name).to_owned()).collect();
             return (
                 Outcome::TemporalViolated { name: (*name).to_owned(), trace, ending },
-                unchecked,
+                remaining(k + 1),
             );
         }
         (Outcome::Ok, Vec::new())
+    }
+
+    /// A successful example must replay: a missing action on a *change* is not a stutter.
+    fn witness_trace(&mut self, ids: &[StateId], path: &[u32]) -> Result<Vec<State>, Error> {
+        let mut trace = vec![self.values(ids[path[0] as usize])];
+        for edge in path.windows(2) {
+            let step = self.step_into(ids[edge[0] as usize], ids[edge[1] as usize]);
+            if step.action.is_none() {
+                return Err(Error::new("could not replay a reachability witness edge"));
+            }
+            trace.push(step);
+        }
+        Ok(trace)
+    }
+
+    fn fair_cycle_seeds(
+        &mut self,
+        fairness: &[properties::Fair],
+        ids: &Arc<[StateId]>,
+        graph: Arc<live::Graph>,
+        initial: &[u32],
+    ) -> Result<Vec<bool>, Error> {
+        let plan = self.temporal_plan(ids[0], |env| live::Continuations::new(fairness, env))?;
+        let eval = Arc::new(live::Eval::new(&plan.predicates, graph));
+        plan.cycle_seeds(&eval.values(), initial, |job| {
+            run_live(self.shared, self.crew.as_mut(), &eval, ids, job).map_or(Ok(()), Err)
+        })
     }
 
     fn progress(&mut self, depth: u32) {
@@ -2879,27 +3217,39 @@ impl<'c, 's> Worker<'c, 's> {
 }
 
 /// The workers of a search: a thread each, or the one worker the coordinator runs itself,
-/// which it returns.
+/// which it returns. `Err` if a worker's thread couldn't be made, as when memory runs out:
+/// then the threads made end at once.
 fn crew<'c, 's, 'scope>(
     s: &'scope Scope<'scope, '_>,
     shared: &'c Shared<'s>,
-) -> Option<Worker<'c, 's>>
+) -> Result<Option<Worker<'c, 's>>, String>
 where
     'c: 'scope,
 {
     if threads::inline(shared.workers) {
-        return Some(Worker::new(shared, 0));
+        return Ok(Some(Worker::new(shared, 0)));
     }
     for w in 0..shared.workers {
-        std::thread::Builder::new()
+        let made = std::thread::Builder::new()
             .stack_size(256 << 20)
-            .spawn_scoped(s, move || worker(shared, w))
-            .expect("a worker thread");
+            .spawn_scoped(s, move || worker(shared, w));
+        if let Err(err) = made {
+            shared.launch.open(false);
+            return Err(format!(
+                "{ENGINE_FAILED}: can't start worker {} of {}: {err}",
+                w + 1,
+                shared.workers
+            ));
+        }
     }
-    None
+    shared.launch.open(true);
+    Ok(None)
 }
 
 fn worker(shared: &Shared, w: usize) {
+    if !shared.launch.wait() {
+        return;
+    }
     let mut me = Worker::new(shared, w);
     loop {
         shared.start.wait();
@@ -3288,6 +3638,7 @@ fn expand_level<'s>(
     let batch = &mut Batch::new(width, seen.key_words());
     // The state being expanded, unpacked, when the seen set packs its states.
     let mut unpacked = vec![Word::FALSE; seen.width() / 2];
+    let mut por_succs: Vec<Vec<Word>> = Vec::new();
     loop {
         let start = level.claim.fetch_add(CLAIM, Ordering::Relaxed);
         if start >= n || start > level.cut.load(Ordering::Relaxed) {
@@ -3313,77 +3664,97 @@ fn expand_level<'s>(
             let mut look = Look { shared, level, p, cur, writer, checks, keys, found };
             let mut k = 0u64;
             let mut stop = None;
-            let result = walk.run(heap, &compiled.next, cur, &mut |heap, succ, emitted| {
-                let Ok(at) = u32::try_from(k) else {
-                    return Err(Error::new(format!(
-                        "a state produced more than {} successors",
-                        u32::MAX
-                    )));
-                };
-                k += 1;
-                if let Some(firsts) = &shared.firsts
-                    && (succ == cur
-                        || emitted.overflow.is_some()
-                        || constrained_in(look.checks, heap, compiled, cur, succ)?)
-                {
-                    // A step the constraints exclude is no witness: coverage is of the
-                    // behaviors the search explores. A stutter is its parent, already in.
-                    let action = compiled.code.sites[emitted.site as usize].action as usize;
-                    firsts.saw(action, level.index, ((p as u64) << SUCC_BITS) | u64::from(at));
+            let result = if !compiled.por_candidates.is_empty()
+                && try_por_ample(shared, cur, heap, walk, &mut look, &mut por_succs)
+            {
+                for succ in &por_succs {
+                    let at = k as u32;
+                    k += 1;
+                    let entry = look.keys.entry(compiled, heap, succ);
+                    // SAFETY: frontier ids came from this set.
+                    let hash = unsafe { batch.push(seen, at, entry, id, cur) };
+                    seen.prefetch(hash);
+                    if batch.is_full() {
+                        stop = look.flush(heap, batch);
+                        if stop.is_some() {
+                            break;
+                        }
+                    }
                 }
-                if let Some(overflow) = emitted.overflow {
-                    // The successors before it come first.
-                    stop = look.flush(heap, batch);
-                    if stop.is_some() {
+                Ok(true)
+            } else {
+                walk.run(heap, &compiled.next, cur, &mut |heap, succ, emitted| {
+                    let Ok(at) = u32::try_from(k) else {
+                        return Err(Error::new(format!(
+                            "a state produced more than {} successors",
+                            u32::MAX
+                        )));
+                    };
+                    k += 1;
+                    if let Some(firsts) = &shared.firsts
+                        && (succ == cur
+                            || emitted.overflow.is_some()
+                            || constrained_in(look.checks, heap, compiled, cur, succ)?)
+                    {
+                        // A step the constraints exclude is no witness: coverage is of the
+                        // behaviors the search explores. A stutter is its parent, already in.
+                        let action = compiled.code.sites[emitted.site as usize].action as usize;
+                        firsts.saw(action, level.index, ((p as u64) << SUCC_BITS) | u64::from(at));
+                    }
+                    if let Some(overflow) = emitted.overflow {
+                        // The successors before it come first.
+                        stop = look.flush(heap, batch);
+                        if stop.is_some() {
+                            return Ok(false);
+                        }
+                        let checks = &mut *look.checks;
+                        // RFD0001's order still holds: the constraints, then the state's types.
+                        let in_model = checks
+                            .with_overflow(Src::Cur, overflow, |vm| {
+                                failing(vm, heap, &compiled.constraints, succ, None, Fields::ALL)
+                            })?
+                            .is_none()
+                            && checks
+                                .with_overflow(Src::Next, overflow, |vm| {
+                                    let checks = &compiled.step_constraints;
+                                    failing(vm, heap, checks, cur, Some(succ), Fields::ALL)
+                                })?
+                                .is_none();
+                        let problem = overflowing(shared, heap, succ, overflow, in_model);
+                        stop = Some(Stop { event: Some((at, problem)) });
                         return Ok(false);
                     }
-                    let checks = &mut *look.checks;
-                    // RFD0001's order still holds: the constraints, then the state's types.
-                    let in_model = checks
-                        .with_overflow(Src::Cur, overflow, |vm| {
-                            failing(vm, heap, &compiled.constraints, succ, None, Fields::ALL)
-                        })?
-                        .is_none()
-                        && checks
-                            .with_overflow(Src::Next, overflow, |vm| {
-                                let checks = &compiled.step_constraints;
-                                failing(vm, heap, checks, cur, Some(succ), Fields::ALL)
-                            })?
-                            .is_none();
-                    let problem = overflowing(shared, heap, succ, overflow, in_model);
-                    stop = Some(Stop { event: Some((at, problem)) });
-                    return Ok(false);
-                }
-                // A stutter is its parent, which is seen, held the constraints and the
-                // invariants when it was stored, and satisfies every step property, so only
-                // its count is kept. A step constraint that excludes it only re-checks the
-                // parent (RFD0001). Without this, `--cover guards`' goal steps, which are all
-                // stutters, would each hash and probe the seen set.
-                if !shared.record && succ == cur {
-                    return Ok(true);
-                }
-                // Its slot starts loading now, and the batch looks it up after more
-                // successors are found.
-                let entry = look.keys.entry(compiled, heap, succ);
-                // SAFETY: frontier ids came from this set.
-                let hash = unsafe { batch.push(seen, at, entry, id, cur) };
-                seen.prefetch(hash);
-                if batch.is_full() {
-                    stop = look.flush(heap, batch);
-                    if stop.is_none() {
-                        // P1-T: a single state can emit > 2^20 successors; check & park between
-                        // flushed batches (all inserted entries are published and arenas never
-                        // move across table growth).
-                        if shared.needs_growth() {
-                            shared.grow.requested.store(true, Ordering::Release);
-                        }
-                        if shared.grow.requested.load(Ordering::Acquire) {
-                            shared.park();
+                    // A stutter is its parent, which is seen, held the constraints and the
+                    // invariants when it was stored, and satisfies every step property, so only
+                    // its count is kept. A step constraint that excludes it only re-checks the
+                    // parent (RFD0001). Without this, `--cover guards`' goal steps, which are all
+                    // stutters, would each hash and probe the seen set.
+                    if !shared.record && succ == cur {
+                        return Ok(true);
+                    }
+                    // Its slot starts loading now, and the batch looks it up after more
+                    // successors are found.
+                    let entry = look.keys.entry(compiled, heap, succ);
+                    // SAFETY: frontier ids came from this set.
+                    let hash = unsafe { batch.push(seen, at, entry, id, cur) };
+                    seen.prefetch(hash);
+                    if batch.is_full() {
+                        stop = look.flush(heap, batch);
+                        if stop.is_none() {
+                            // P1-T: a single state can emit > 2^20 successors; check & park between
+                            // flushed batches (all inserted entries are published and arenas never
+                            // move across table growth).
+                            if shared.needs_growth() {
+                                shared.grow.requested.store(true, Ordering::Release);
+                            }
+                            if shared.grow.requested.load(Ordering::Acquire) {
+                                shared.park();
+                            }
                         }
                     }
-                }
-                Ok(stop.is_none())
-            });
+                    Ok(stop.is_none())
+                })
+            };
             let stop = match (stop, result) {
                 (Some(stop), _) => Some(stop),
                 // The successors found before the error come first.
@@ -3420,7 +3791,7 @@ fn expand_level<'s>(
                 level.cut.fetch_min(p, Ordering::Relaxed);
             }
             if shared.needs_growth() {
-                shared.grow.requested.store(true, Ordering::Release);
+                shared.grow.requested.store(true, Ordering::Relaxed);
             }
         }
     }
@@ -3440,3 +3811,132 @@ mod hint_tests {
         assert_eq!(first_seen_log2(Some(u64::MAX)), MAX_HINTED_LOG2);
     }
 }
+
+#[cfg(test)]
+mod grow_failure_tests {
+    use std::{sync::mpsc, time::Duration};
+
+    use crate::{Options, Outcome, threads::tests::FAIL_GROW};
+
+    /// Level 2 has 200 × 4,000 states, more than half the seen set a search starts with, so
+    /// the workers grow it in the middle of the level.
+    const WIDE: &str = "
+        struct State { a: Int, b: Int }
+        impl State {
+            action init() -> State { State { a: 0, b: 0 } }
+            action next(self) -> State {
+                if self.a == 0 {
+                    any v in 1..201 { Self { ..self, a: v } }
+                } else if self.b == 0 {
+                    any u in 1..4001 { Self { ..self, b: u } }
+                } else {
+                    self
+                }
+            }
+        }
+        model m { init = State::init; next = State::next; }
+    ";
+
+    /// The outcome of checking `WIDE` with `workers` workers when every grow fails, or `None`
+    /// if the check doesn't end within a minute.
+    fn check_failing_grows(workers: usize) -> Option<Outcome> {
+        let program = spock_types::load("wide.spock", WIDE, Some("m")).expect("the spec loads");
+        let (send, receive) = mpsc::channel();
+        std::thread::spawn(move || {
+            FAIL_GROW.set(true);
+            let options =
+                Options { workers, progress: false, max_distinct: None, ..Options::default() };
+            let _ = send.send(crate::check(&program, &options).outcome);
+        });
+        receive.recv_timeout(Duration::from_secs(60)).ok()
+    }
+
+    #[test]
+    fn a_grow_that_fails_ends_the_check_with_why() {
+        for workers in [1, 2, 4] {
+            for _ in 0..3 {
+                let outcome = check_failing_grows(workers)
+                    .unwrap_or_else(|| panic!("the check hangs with {workers} workers"));
+                let Outcome::Error { message, .. } = &outcome else {
+                    panic!("{workers} workers: expected an error, got {outcome:?}");
+                };
+                assert!(
+                    message.contains("out of memory"),
+                    "{workers} workers: the error names the cause: {message}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn growing_still_works() {
+        let program = spock_types::load("wide.spock", WIDE, Some("m")).expect("the spec loads");
+        let options =
+            Options { workers: 4, progress: false, max_distinct: None, ..Options::default() };
+        let report = crate::check(&program, &options);
+        assert_eq!(report.outcome, Outcome::Ok);
+        assert_eq!(report.distinct, 1 + 200 + 200 * 4000);
+    }
+}
+
+/// Tries each compiled static ample-set candidate at `cur`. Returns `true` (with `out` populated)
+/// iff a candidate satisfies C0 (non-empty in-model successors), C1 (`guard_disabled` has no
+/// successors or errors), C2 (verified statically), and C3-BFS (every successor is strictly new
+/// and not already in `seen`). Otherwise returns `false`, triggering full expansion of `next`.
+fn try_por_ample<'s>(
+    shared: &Shared<'s>,
+    cur: &[Word],
+    heap: &mut Heap<'s>,
+    walk: &mut Vm<'_, 's>,
+    look: &mut Look<'_, '_, '_, 's>,
+    out: &mut Vec<Vec<Word>>,
+) -> bool {
+    const MAX_AMPLE_SUCCS: usize = 64;
+    let compiled = shared.compiled;
+    let seen = shared.seen;
+    for cand in &compiled.por_candidates {
+        // C1 dynamic guard: every dependent / enabling arm in B must be disabled at `cur`.
+        if let Some(guard) = cand.guard_disabled {
+            let mut any_enabled = false;
+            let res = walk.run(heap, &guard, cur, &mut |_heap, _succ, _emitted| {
+                any_enabled = true;
+                Ok(false)
+            });
+            if res.is_err() || any_enabled {
+                continue;
+            }
+        }
+
+        // Collect ample successors while verifying C0 + C3-BFS + no errors/overflows/constraints.
+        out.clear();
+        let mut ok = true;
+        let res = walk.run(heap, &cand.ample, cur, &mut |heap, succ, emitted| {
+            if emitted.overflow.is_some() || out.len() >= MAX_AMPLE_SUCCS || succ == cur {
+                ok = false;
+                return Ok(false);
+            }
+            if !compiled.constraints.is_empty() {
+                match failing(look.checks, heap, &compiled.constraints, succ, None, Fields::ALL) {
+                    Ok(None) => {}
+                    _ => {
+                        ok = false;
+                        return Ok(false);
+                    }
+                }
+            }
+            let entry = look.keys.entry(compiled, heap, succ);
+            if seen.find(as_u32(entry)).is_some() {
+                // C3-BFS proviso: hits an existing state (potential cycle) -> fall back.
+                ok = false;
+                return Ok(false);
+            }
+            out.push(succ.to_vec());
+            Ok(true)
+        });
+        if res.is_ok() && ok && !out.is_empty() {
+            return true;
+        }
+    }
+    false
+}
+

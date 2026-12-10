@@ -11,6 +11,8 @@ use crate::specs::{self, DEFAULT_DIR, SpecFile};
 pub(crate) struct Selection {
     /// Files and directories; none means `./spec`.
     pub(crate) paths: Vec<PathBuf>,
+    /// Explicit source root (`--root`), if given.
+    pub(crate) root: Option<PathBuf>,
     /// Only models with exactly this name, in every selected file.
     pub(crate) model: Option<String>,
     /// Only models whose `FILE MODEL` label contains this.
@@ -133,7 +135,17 @@ fn file_cases(file: &SpecFile, selection: &Selection, color: bool) -> Vec<Case> 
             return vec![case(source, Subject::File(problem))];
         }
     };
-    let models = spock_types::models(&parsed);
+    let root = match selection.root.as_deref() {
+        Some(dir) => spock_types::SourceRoot::new(dir),
+        None => spock_types::SourceRoot::infer(&spec),
+    };
+    let entry = spock_types::Entry {
+        path: &spec,
+        source: &source,
+        root: &root,
+        files: &spock_types::Disk,
+    };
+    let models = spock_types::models_in_entry(&parsed, entry);
     if models.is_empty() {
         if !file.explicit() {
             return Vec::new();
@@ -144,7 +156,11 @@ fn file_cases(file: &SpecFile, selection: &Selection, color: bool) -> Vec<Case> 
     }
     models
         .into_iter()
-        .filter(|model| selection.model.as_ref().is_none_or(|wanted| wanted == model))
+        .filter(|model| {
+            selection.model.as_ref().is_none_or(|wanted| {
+                wanted == model || model.strip_prefix(wanted.as_str()).is_some_and(|r| r.starts_with('['))
+            })
+        })
         .filter(|model| {
             selection
                 .filter

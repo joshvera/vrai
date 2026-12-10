@@ -28,12 +28,25 @@ pub struct Options {
     /// found: the seen set starts with room for them, instead of growing to it. Only a hint:
     /// it changes no answer.
     pub expected_distinct: Option<u64>,
+    /// Cone-of-influence dead-field projection for safety + deadlock models.
+    /// Reduces distinct states while preserving exact safety/deadlock verdicts and replaying
+    /// genuine concrete counterexamples on violation.
+    pub coi: bool,
+    /// Safety + deadlock BFS Ample-Set Partial-Order Reduction (C0/C1/C2/C3-BFS proviso).
+    pub por: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
         let workers = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
-        Self { workers, progress: false, max_distinct: None, expected_distinct: None }
+        Self {
+            workers,
+            progress: false,
+            max_distinct: None,
+            expected_distinct: None,
+            coi: false,
+            por: false,
+        }
     }
 }
 
@@ -52,6 +65,24 @@ pub struct Report {
     /// What the explicit-state search did, when one ran.
     #[serde(default)]
     pub search: Option<SearchStats>,
+    /// Examples for successful reachability queries, separate from a failure's trace.
+    #[serde(default)]
+    pub witnesses: Vec<Witness>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Witness {
+    pub name: String,
+    pub kind: WitnessKind,
+    /// One shortest prefix from Init to a qualifying target. Not an infinite fair run.
+    pub trace: Vec<State>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WitnessKind {
+    Reachability,
+    FairReachability,
 }
 
 /// An arm of a decision: the `then` (0) or `else` (1) of an `if` that isn't a `require`, or

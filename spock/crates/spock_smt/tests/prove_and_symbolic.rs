@@ -275,12 +275,7 @@ fn symbolic_checking_matches_explicit_engine_shortest_counterexample_depths() {
         let program = load_spec(file, model);
         let explicit = engine_check(
             &program,
-            &EngineOptions {
-                workers: 2,
-                progress: false,
-                max_distinct: Some(100_000),
-                expected_distinct: None,
-            },
+            &EngineOptions { workers: 2, progress: false, max_distinct: Some(100_000), ..EngineOptions::default() },
         );
         let EngineOutcome::InvariantViolated { name: exp_name, trace: exp_trace } =
             explicit.outcome
@@ -813,12 +808,7 @@ fn differential_epr_soundness_against_explicit_engine_sizes_1_to_4() {
                 let prog = load_inline(&src, Some(&format!("m{n}")));
                 let chk = engine_check(
                     &prog,
-                    &EngineOptions {
-                        workers: 2,
-                        progress: false,
-                        max_distinct: Some(50_000),
-                        expected_distinct: None,
-                    },
+                    &EngineOptions { workers: 2, progress: false, max_distinct: Some(50_000), ..EngineOptions::default() },
                 );
                 assert_eq!(
                     chk.outcome,
@@ -2509,7 +2499,7 @@ fn audit15_part6_p1_p_filtered_comp_binders_and_p2_u_symbolic_step_choose() {
 
     // 3. P2-R + P3 #2: all evaluation / choose-witness failures carry `ObligationKind::WellDefined`
     //    and exit uniformly with code 12 (never 13 for step-property wd, never matched as an
-    //    invariant violation by `spock test`).
+    //    invariant violation by the graded suite, `spock check`).
     let p2r = std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../redteam/repros/p2r_test_eval_error_as_violation.spock"),

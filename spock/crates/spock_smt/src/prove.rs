@@ -218,7 +218,24 @@ pub fn prove_with_progress(
     options: &ProveOptions,
     observer: &dyn ProveObserver,
 ) -> ProveReport {
-    crate::stack::on_big_stack(|| prove_here(program, options, &ProveProgress::new(observer)))
+    crate::stack::on_big_stack(|| {
+        let flat = spock_ir::sroa::flatten_opaque_fields(program);
+        let active = flat.as_ref().map_or(program, |f| &f.program);
+        let mut report = prove_here(active, options, &ProveProgress::new(observer));
+        if let Some(f) = &flat
+            && let ProveOutcome::Failed { failures } = &mut report.outcome
+        {
+            for failure in failures {
+                if let Some(pre) = &mut failure.cti.pre {
+                    pre.fields = f.unflatten.unflatten_fields(&pre.fields);
+                }
+                if let Some(post) = &mut failure.cti.post {
+                    post.fields = f.unflatten.unflatten_fields(&post.fields);
+                }
+            }
+        }
+        report
+    })
 }
 
 /// [`prove_with_progress`], on this thread's stack.
@@ -230,9 +247,12 @@ fn prove_here(program: &Program, options: &ProveOptions, progress: &ProveProgres
     if !options.dump_smt {
         progress.phase(ProvePhase::Epr);
     }
+    let coi_for_epr =
+        if !options.dump_smt { spock_ir::coi::project_dead_fields(program) } else { None };
+    let epr_program = coi_for_epr.as_ref().map_or(program, |c| &c.program);
     if !options.dump_smt
         && let crate::epr::EprStatus::Proved { obligations, proved_total_maps } =
-            crate::epr::try_prove(program, options.check_vacuity)
+            crate::epr::try_prove(epr_program, options.check_vacuity)
     {
         progress.epr_proved(obligations);
         return ProveReport {

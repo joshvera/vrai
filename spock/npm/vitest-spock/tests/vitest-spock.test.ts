@@ -43,6 +43,19 @@ describe("vitest-spock (Node transport)", () => {
     expect(findSpockBinary({ spockBin: SPOCK_BIN, rootDir: REPO_ROOT })).toBe(SPOCK_BIN);
   });
 
+  test("resolves binaries by path and never executes a candidate", async () => {
+    const { chmodSync, existsSync, mkdtempSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const dir = mkdtempSync(resolve(tmpdir(), "vitest-spock-bin-"));
+    const ran = resolve(dir, "ran");
+    const candidate = resolve(dir, "spock");
+    writeFileSync(candidate, `#!/bin/sh\ntouch ${ran}\n`);
+    chmodSync(candidate, 0o755);
+    expect(findSpockBinary({ spockBin: candidate, rootDir: dir })).toBe(candidate);
+    expect(existsSync(ran)).toBe(false);
+    expect(findSpockBinary({ spockBin: resolve(dir, "missing"), rootDir: dir })).toBeNull();
+  });
+
   test("matches a conforming trace created with createTrace() (with and without args)", async () => {
     const trace = createTrace({ x: 0, done: [] });
     trace.step("incr", ["a"], { x: 1, done: ["a"] });

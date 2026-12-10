@@ -859,7 +859,7 @@ theorem trStep_ok : ∀ n, TrOK L n
       cases hmk : L.mark a with
       | some mk =>
         simp only [hmk] at h
-        by_cases hnew : (mk.op == "new") = true
+        by_cases hnew : mk.ctor = true
         · simp only [hnew, ite_true] at h
           by_cases hac : (a != L.ctor) = true
           · simp only [hac, ite_true] at h

@@ -26,7 +26,7 @@ fn load(source: &str, model: &str) -> Program {
 }
 
 fn options(workers: usize) -> Options {
-    Options { workers, progress: false, max_distinct: None, expected_distinct: None }
+    Options { workers, progress: false, max_distinct: None, ..Options::default() }
 }
 
 /// What a report says, without how long the run took.

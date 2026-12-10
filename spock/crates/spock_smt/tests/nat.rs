@@ -72,11 +72,8 @@ fn natural_counter_owes_the_bounds_vc_of_its_increment_and_proves_under_a_constr
         "{report:#?}"
     );
     for backend in [Backend::Vm, Backend::MachineCode] {
-        let native = check_on(
-            &p,
-            &Options { workers: 1, progress: false, max_distinct: None, expected_distinct: None },
-            backend,
-        );
+        let native =
+            check_on(&p, &Options { workers: 1, progress: false, max_distinct: None, ..Options::default() }, backend);
         assert!(
             matches!(native.outcome, Outcome::Error { ref message, .. }
             if message.contains("integer overflow")),
@@ -205,8 +202,7 @@ fn short_circuiting_guards_nat_boundaries_and_comparisons_do_not_narrow() {
 fn natural_stock_example_checks_and_proves_with_or_without_a_stock_binding() {
     let source = include_str!("../../../examples/natural_stock.spock");
     let concrete = load_model(source, false, Some("two_units"));
-    let options =
-        Options { workers: 1, progress: false, max_distinct: None, expected_distinct: None };
+    let options = Options { workers: 1, progress: false, max_distinct: None, ..Options::default() };
     for backend in [Backend::Vm, Backend::MachineCode] {
         let report = check_on(&concrete, &options, backend);
         assert_eq!(report.outcome, Outcome::Ok, "{report:#?}");
@@ -225,8 +221,7 @@ fn natural_stock_example_checks_and_proves_with_or_without_a_stock_binding() {
 fn natural_stock_example_loses_a_reserved_unit_in_the_shortest_named_counterexample() {
     let source = include_str!("../../../examples/natural_stock.spock");
     let broken = load_model(source, false, Some("lost_unit"));
-    let options =
-        Options { workers: 1, progress: false, max_distinct: None, expected_distinct: None };
+    let options = Options { workers: 1, progress: false, max_distinct: None, ..Options::default() };
     for backend in [Backend::Vm, Backend::MachineCode] {
         let report = check_on(&broken, &options, backend);
         let Outcome::InvariantViolated { name, trace } = report.outcome else {

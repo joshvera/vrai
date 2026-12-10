@@ -10,17 +10,17 @@ type TMState = | Init | Done { committed: Bool }
 
 type Message = | PreparedMsg { rm: RM } | Commit | Abort
 
-interface Msgs {
-    action new() -> Msgs;
-    action send(self, m: Message) -> Msgs;
-    action recv(self, m: Message) -> Msgs;
+trait Msgs {
+    action new() -> Self;
+    action send(self, m: Message) -> Self;
+    action recv(self, m: Message) -> Self;
 }
 
 struct Broadcast {
     sent: Set<Message>,
 }
 
-impl Broadcast {
+impl Msgs for Broadcast {
     action new() -> Broadcast {
         Broadcast { sent: {} }
     }
@@ -39,7 +39,7 @@ struct State {
     rm_state: Map<RM, RMState>,
     tm_state: TMState,
     tm_prepared: Set<RM>,
-    msgs: Msgs,
+    msgs: any Msgs,
 }
 
 impl State {
