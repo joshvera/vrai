@@ -1606,8 +1606,10 @@ structure Elabd where
   terminalName : Option String := none
 
 /-- Settings `elab` drops: liveness, refinement, symmetry (which does not change what is
-reachable up to renaming) and the expected outcome. -/
-def ignoredKeys : List String := ["properties", "fairness", "symmetry", "expect"]
+reachable up to renaming), the expected outcome, and what only `spock prove` reads: the
+inductive invariant and the rankings (F0017), which do not change the model's meaning. -/
+def ignoredKeys : List String :=
+  ["properties", "fairness", "symmetry", "expect", "inductive", "rankings"]
 
 def modelKeys : List String :=
   ["init", "next", "invariants", "assumptions", "deadlock", "constraints", "step_constraints",

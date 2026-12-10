@@ -255,6 +255,8 @@ behaviour of `A`; `fairBehavior_through` puts every reachable state on a fair be
 | `RefineVerify.lean` | `verifyRefineK`, `verifyRefineN` and their soundness |
 | `Constrained.lean` | `ConstrainedRefines`: `ClosedRefines` of the constrained system (`InitC`, `NextC`, `Fair.onC`), equal to it on a plain model (`constrainedRefines_iff_closedRefines`); `machineClosedC_of_steps`; `engineBehavior_fairC` for the engine's reading of fairness |
 | `ProofCert.lean` | `SafeCertC`, `RefCertC`, `LiveCertC`: what a deductive proof supplies, with `SafeCertC.safeC` and `LiveCertC.constrainedRefines`. No checker concludes `ConstrainedRefines` yet |
+| `SymEval.lean` | evaluation at a symbolic state: each evaluator case as a total function with `simp` rules at its answers (`sym_eval`), and `kernel_rfl`. Covers the constructors `ewd998` uses |
+| `Proofs/Ewd998/` | `ewd998Four : ElabSafeC Gen.ewd998 "four"` by `SafeCertC`, with no enumeration of the 219 million states (F0017 M2a). `Model.lean` and `Shallow.lean` are generated (`scripts/proofcert_model.lean`, `scripts/proofcert_ewd998.py`) |
 | `Proofs/ConstrainedRefine.lean` | negative test: a model whose constraint prunes its fair action has no fair behaviour in the engine's reading, and is rejected by `ConstrainedRefines` (`pruned_rejected`) |
 
 **Safety half.** The mapping evaluates at every state of the tree, initial states map to
@@ -459,8 +461,8 @@ Added for the refinements of `ci/refines_expected.txt` (each is a trusted clause
 
 It rejects, with a message, everything else: `subsets`, bit vectors, `random`, a binder over a
 set of values that are not scalars, and the settings `constraints`, `step_properties`,
-`terminal`, `inductive`, `hidden` and `log`. `elabModel` accepts and ignores `refines`,
-`symmetry`, `expect`, and `properties` other than `eventually(always(p))` under
+`terminal`, `hidden` and `log`. `elabModel` accepts and ignores `refines`,
+`symmetry`, `expect`, `inductive`, `rankings` (read by `spock prove` only), and `properties` other than `eventually(always(p))` under
 `weakly_fair(next)`: `Elabd.ignored` lists them.
 
 **Symmetry** (`Surface/ElabSym.lean`). `elabRefineSym file deps name k : E SymRefine` and

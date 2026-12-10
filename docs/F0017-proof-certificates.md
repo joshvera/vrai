@@ -294,7 +294,7 @@ For `four`: `ranking(async_termination_detection::main, [(State::rank, State::sy
 | `four` | accepted; ignores `properties`, `refines`; not `plain`, 1 constraint | rejected, same |
 
 - **Sizes at N = 4** (constructors of `TypedTLA.Expr` and `Action`): `next` 331, the constraint 32, the four invariants 570 together (`termination_detection`, `inv`, `type_ok`, declared types), `init` 148, mapping 60, fairness action 166 [last three measured r5].
-- **Safety needs no change to the pipeline's statements**: `ElabSafeC ewd998 "four"` exists. If `four` gains an `inductive` line for mode S, `inductive` joins `ignoredKeys` (`Elab.lean:1610`) [prop].
+- **Safety needs no change to the pipeline's statements**: `ElabSafeC ewd998 "four"` exists. `inductive` and `rankings`, which only `spock prove` reads, are in `ignoredKeys` [impl, M2a].
 - **Refinement needs P1** (§9).
 - **Symbolic evaluation** [measured r5]: `simp` unfolds a checked addition at a symbolic integer from its bound; the elaborated `termination_detection` (137 constructors) evaluates at the symbolic N = 4 state in 19 s; `next` unfolds in 5 s to a 49 KB goal that is **not closed**. The route is one equation per branch. The constraint adds a 32-constructor term per successor, smaller than the invariant that closes [guess that it closes likewise].
 
@@ -332,7 +332,7 @@ Estimates are [guess] unless a measurement is cited.
 - [measured] Other verdict changes. Proved → failed, each a bounds VC that no invariant or constraint of the model discharges, so a correct failure of the checked-integer statement and not an overflow the bounded model reaches: `p2t_int_overflow_unchecked` (4 models, the repro's point), `ewd998_chan` `trace`, `increment_abstract` `two_threads`, `pcr_stages` `five`, `real_time_hour_clock` `mc`, `reset_cause` `one_reader` and `same_open_reader`. Failed → proved, constraints now honoured: `ok_symbolic_constraints` `beyond`, `p1r_triage_false_real_bug_constraint` `m`. Unknown → proved: `barriers` `six`. Unknown → failed on an overflow VC: `p2_prove_drops_unknowns` `fermat`, `span_tree_test` `four_nodes`. `stale_shrink` `tie_break_cascade` unknown → failed (index out of range, as the prior prover reports for `patient_too_short`).
 - [measured] Cost: `examples/write_options.spock` (no constraints, many `unknown` obligations) takes 320 s against 243 s, from the restarts and the added VCs. z3 crashed once (SIGSEGV) on `stale_shrink` `patient_too_short` in the corpus run and not in nine reruns.
 - [impl] Tests: `spock_smt/tests/constrained.rs` (new, in CI); `nat.rs`, `sum_expansion.rs`, `prove_and_symbolic.rs` and the CLI's `prove.rs`, `proof_progress.rs` updated for the bounds VCs. `spock_smt` `progress::triage_reports_each_failure_and_every_depth_it_searches` fails before and after this change.
-- **Left.** The pipeline's `ignoredKeys` (`Surface/Elab.lean:1610`) lacks `inductive`, so `elab` rejects `small` and `four` until it is added (§8). i64 typing of collection elements. A constraint that excludes every initial state leaves the proof vacuous and unreported. RFD 0018's wording on `Nat` predates checked integers.
+- **Left.** i64 typing of collection elements. A constraint that excludes every initial state leaves the proof vacuous and unreported. RFD 0018's wording on `Nat` predates checked integers.
 
 **ML-S. Liveness, mode S, against `four` (2 to 3 weeks, after M1c).**
 
@@ -383,7 +383,7 @@ Estimates are [guess] unless a measurement is cited.
 - **The guard reading** was a mutant of rev 4's generator. Here the lowering is fixed, so it is a property written out with `enabled(detect_termination)` at the image as its `Q` and ranked as `four`'s fairness is: it fails where the generated one passes.
 - [measured] `spock check` agrees where it can: it passes `sfr` `live`, refutes `gap` `nop`, and passes `phantom` `stuck` and `en` `cut`, the two vacuous models that VC 5 and VC 2 reject.
 - [impl] Tests: `spock_smt/tests/ranking.rs` (each VC and its mutant, rules A and B and the solver's VC 5, binders, bounds inside `enabled`, `agree`), `spock_types/tests/lower.rs` (what the declaration refuses), the CLI's `prove.rs` (the `not checked` list).
-- **Left.** `inductive` and `rankings` are not in the pipeline's `ignoredKeys`, so `elab` still rejects these models (§8). A ranking cannot depend on the binders of a spec's fairness condition, and a helper cannot have binders. Inside `enabled`, only overflow is owed, and only in ranking and closure predicates: the refinement's step simulation, M1c's, still owes nothing for the spec's `next` at the image. No corpus run: no model outside `ewd998` and `ci/rank` declares `rankings`, and a model without them is encoded as before. The Lean side of rules A and B (`subActB`) is ML-L's.
+- **Left.** A ranking cannot depend on the binders of a spec's fairness condition, and a helper cannot have binders. Inside `enabled`, only overflow is owed, and only in ranking and closure predicates: the refinement's step simulation, M1c's, still owes nothing for the spec's `next` at the image. No corpus run: no model outside `ewd998` and `ci/rank` declares `rankings`, and a model without them is encoded as before. The Lean side of rules A and B (`subActB`) is ML-L's.
 
 **P1. The pipeline's statement (pipeline thread; days for the statement).**
 
@@ -397,6 +397,26 @@ Estimates are [guess] unless a measurement is cited.
 - **Largest unknown, week 1**: closing the per-branch `next` equations.
 - Negative test: the CTI of the invariant without `qb`, as two literal states, by `decide`.
 - **Exit.** `lake build` yields `ElabSafeC ewd998 "four"` (`Verify.lean:46`), standard axioms, no `native_decide`. Report: generated and hand-written lines, time per equation and per VC, total build, and the share of VCs closed by the default tactic.
+
+Done [impl, measured; Lean 4.36, 4 cores]:
+
+- **Theorem.** `Pipeline.Proofs.Ewd998.ewd998Four : ElabSafeC Gen.ewd998 "four"` (`Proofs/Ewd998/Four.lean`), axioms `propext`, `Classical.choice`, `Quot.sound`; no `native_decide`. `scripts/axioms.lean` audits it with `four_elab`, `next_eq`, `step_inv`, `init_eq`, `cti_not_local`.
+- **The spike closed, and without splitting `next`.** One equation gives the whole of `next` at a symbolic state: `evalActionM next (env (enc x)) = ((succs x).map enc, false)` under `C x`, `I x` and `Near x` (every counter and `pending` at most 4, which `C` and `typeOk` imply). Rev 5's unfolding did not close because `simp` split on every evaluator `match`. `Pipeline/SymEval.lean` restates each evaluator case as a total function with rewrite rules at its answers, so `simp` computes and never splits; `omega` discharges each checked-integer bound as a side condition. It covers the constructors `four` uses, not all of `Expr` and `Action`.
+- **`elab` is evaluated by the kernel**: `four_elab : elabModel Gen.ewd998 "four" = .ok four` is `Eq.refl`, 1.5 s. `init` is likewise the kernel's evaluation to the 1,024 initial states (`init_eq`, 13 s), and their invariant is `decide` (4 s).
+- **`ignoredKeys` gained `inductive` and `rankings`.** Neither is read by `elab` or by the engine, so no model's meaning changes. Seven more corpus models elaborate (260 of 275); the pointwise comparison with the engine's IR agrees on all five `ewd998` models (`four`: 10,099 agreements, no mismatch) and on `stock_ledger`. `natural_stock` is still rejected, for `Nat`.
+- **Report.**
+
+  | measure | value |
+  |---|---|
+  | generated lines | 1,110: `Model.lean` 963 (the elaborated model, by `scripts/proofcert_model.lean`), `Shallow.lean` 147 (`St`, `enc`, `C`, `I`, `inits`, `succs`, by `scripts/proofcert_ewd998.py 4`). The syntax tree `Surface/Gen/Ewd998.lean`, 1,365 lines, is the corpus generator's |
+  | hand-written lines | 258 specific to `four` (`Four.lean`), 355 generic (`SymEval.lean`), 226 of generators |
+  | time per equation | constraint 0.13 s; `next` 3.2 s; invariants 0.04 s, 1.6 s, 4.7 s, 0.07 s (`inv` and `type_ok` are evaluated once per token position); `init` 13 s |
+  | time per VC | 0.10 s (96 VCs, 9.9 s: `grind` 31 ms, kernel 52 ms each) |
+  | total build | 36 s for `Model.lean` and `Four.lean`; 11 min 16 s for the package from its dependencies' caches, with the corpus proofs |
+  | default tactic | 96 of 96 VCs by `simp only` on the definitions, then `grind` with no options; `splits := 40` was not needed. The 8 side goals of the invariant equations close by `grind` too |
+
+- **Negative test, changed.** No two literal states show the CTI by `decide`: `pass_token` keeps the sum that `inv` bounds, so the counterexample to induction without `qb` is an overflow, not a broken invariant. The test is the state `cti` (`C` and `I` without `qb` hold by `decide`; `q = −2^63`), at which `next` evaluates to an error, so `¬ four.LocalC (enc cti)` (`cti_not_local`); its mathematical successor has `q` outside 64 bits (`ctiNext_out`).
+- **Left.** `Four.lean` is written for N = 4: the generator takes N, but the proof's case split over the token position and the `init` evaluation were run at 4 only. The CI step that compares the two generated files with their generators has not run in CI. M2b's question, whether `Four.lean`'s 258 lines can be generated, is open.
 
 **ML-L. Liveness in Lean (3 to 4 weeks, after M2a, ML-S and P1).**
 
@@ -415,7 +435,7 @@ Estimates are [guess] unless a measurement is cited.
 ## 10. Risks
 
 - **The statement differs from the engine's on enabledness** (§3). It is the stronger of the two, and equal on `four`. A reader may still take the engine's `ok` on a constrained model with fairness for more than it is.
-- **M2a's closing step** is unmeasured (§8).
+- **M2a's closing step** closed (§9, M2a). Unmeasured: the same route at another N or another spec.
 - **Constraints and bounds VCs over the corpus**: unmeasured. Models that `spock prove` proves today as unconstrained may need new conjuncts.
 - **z3 variance**: one refinement VC takes 6 to 7 s at N = 6 with `q <= 9`.
 - **Statement ownership**: P1, `LeadsToFC` and `inductive` in `ignoredKeys` are changes to `formal/Pipeline`. The ranking syntax crosses the front-end ownership in `spock/AGENTS.md`.

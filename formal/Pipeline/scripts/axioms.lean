@@ -147,6 +147,10 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.SafeCertC.reach, ``Pipeline.SafeCertC.along, ``Pipeline.SafeCertC.safeC,
   ``Pipeline.LiveCertC.refinesC, ``Pipeline.LiveCertC.machineClosedC,
   ``Pipeline.LiveCertC.constrainedRefines,
+  -- F0017 M2a: `four` of ewd998.spock by an inductive invariant, and its negative test
+  ``Pipeline.Proofs.Ewd998.four_elab, ``Pipeline.Proofs.Ewd998.next_eq,
+  ``Pipeline.Proofs.Ewd998.step_inv, ``Pipeline.Proofs.Ewd998.init_eq,
+  ``Pipeline.Proofs.Ewd998.ewd998Four, ``Pipeline.Proofs.Ewd998.cti_not_local,
   ``Pipeline.Proofs.pruned_engine_none, ``Pipeline.Proofs.pruned_engine_vacuous,
   ``Pipeline.Proofs.pruned_fairC, ``Pipeline.Proofs.pruned_rejected,
   ``Pipeline.Proofs.pruned_safeC, ``Pipeline.Proofs.pruned_machineClosedC,
