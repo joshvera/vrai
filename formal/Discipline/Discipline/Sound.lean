@@ -3111,6 +3111,466 @@ theorem mop_core (hS : FnsOK c.prog L.cf S) (hn : L.cf.Nodup) (hm : L.multi = tr
 
 end core
 
+/-! ## State literals on a model with several carrier fields -/
+
+section ks
+
+/-- `mapOf_fill`, for any local whose real value is `t`. -/
+theorem mapOf_fillV (hS : FnsOK c.prog cf S) (hloc : Loc cf env sh real ph) {cx body : Expr}
+    {ml hl : LocalId} {d : Domain} {t : Val} (hc : exprKind cx = .mapOf ml d body)
+    (hb : exprKind body = .local_ hl) (hne : ml ≠ hl) (hd : CleanD cf S sh.view d)
+    (hv : ∀ v, real[hl]? = some v → v = t) (n fuel : Nat) :
+    (∃ er, evalF (n + 2) c fuel real cx = .error er ∧ evalF (n + 2) c fuel ph cx = .error er) ∨
+      ∃ es, evalF (n + 2) c fuel ph cx = .ok (.map es) ∧
+        evalF (n + 2) c fuel real cx = .ok (fillMap es t) := by
+  obtain ⟨ty, rfl⟩ := exprKind_eq hc
+  obtain ⟨tb, rfl⟩ := exprKind_eq hb
+  have hdom : domainF (n + 1) c fuel real d = domainF (n + 1) c fuel ph d :=
+    domainF_clean c cf S hS _ fuel hd hloc.agE
+  have hput : ∀ (env' : SpockIR.Env) x, (env'.put ml x)[hl]? = env'[hl]? := by
+    intro env' x
+    simp [Env.put, hne]
+  have hf : ∀ x, (evalF (n + 1) c fuel (real.put ml x) (.mk (.local_ hl) tb) = .ok t ∧
+      ∃ w, evalF (n + 1) c fuel (ph.put ml x) (.mk (.local_ hl) tb) = .ok w) ∨
+      ∃ e, evalF (n + 1) c fuel (real.put ml x) (.mk (.local_ hl) tb) = .error e ∧
+        evalF (n + 1) c fuel (ph.put ml x) (.mk (.local_ hl) tb) = .error e := by
+    intro x
+    simp only [evalF, hput]
+    rcases hloc.get hl with ⟨h1, h2⟩ | ⟨v, w, h1, h2, -⟩
+    · rw [h1, h2]; exact Or.inr ⟨_, rfl, rfl⟩
+    · have := hv v h1
+      subst this
+      rw [h1, h2]; exact Or.inl ⟨rfl, w, rfl⟩
+  have hu : ∀ env' : SpockIR.Env, evalF (n + 2) c fuel env' (.mk (.mapOf ml d (.mk (.local_ hl) tb)) ty) =
+      (do
+        let xs ← domainF (n + 1) c fuel env' d
+        let s ← forIn xs [] fun x s => do
+          let v ← evalF (n + 1) c fuel (env'.put ml x) (.mk (.local_ hl) tb)
+          pure (ForInStep.yield (Val.put x v s))
+        pure (Val.map s)) := fun _ => by simp only [evalF]
+  rw [hu, hu, hdom]
+  cases hD : domainF (n + 1) c fuel ph d with
+  | error er => exact Or.inl ⟨er, rfl, rfl⟩
+  | ok xs =>
+    have hfl := forIn_fill xs _ _ t hf []
+    simp only [List.map_nil] at hfl
+    exact fill_out xs t _ _ hfl
+
+/-- Where the fills of a state literal come from: a field at a per-key carrier's index, each
+carrier field once. -/
+theorem MFields.keys {ps : List (Expr × Nat)} {fills : List (Nat × Expr)}
+    (h : MFields L S F ps fills) (hn : (ps.map (·.2)).Nodup) :
+    (fills.map (·.1)).Nodup ∧ ∀ cc f, (cc, f) ∈ fills →
+      ∃ i, (f, i) ∈ ps ∧ L.carOf i = some cc ∧ L.keyed cc = true := by
+  induction h with
+  | nil => exact ⟨List.nodup_nil, fun _ _ h => by cases h⟩
+  | @cons f i r fs rs hf _ ih =>
+    simp only [List.map_cons] at hn
+    have hn' := List.nodup_cons.1 hn
+    obtain ⟨ihn, ihm⟩ := ih hn'.2
+    have hmem : ∀ cc f', (cc, f') ∈ rs → ∃ i', (f', i') ∈ fs ∧ L.carOf i' = some cc ∧
+        L.keyed cc = true := ihm
+    cases hf with
+    | off _ _ => exact ⟨by simpa using ihn, fun cc f' h => by
+        obtain ⟨i', h1, h2, h3⟩ := hmem cc f' (by simpa using h)
+        exact ⟨i', List.mem_cons_of_mem _ h1, h2, h3⟩⟩
+    | whole _ _ _ => exact ⟨by simpa using ihn, fun cc f' h => by
+        obtain ⟨i', h1, h2, h3⟩ := hmem cc f' (by simpa using h)
+        exact ⟨i', List.mem_cons_of_mem _ h1, h2, h3⟩⟩
+    | @fill cc ml d body hl hci hk _ _ _ _ _ =>
+      refine ⟨?_, fun cc' f' h => ?_⟩
+      · simp only [Option.toList_some, List.singleton_append, List.map_cons]
+        refine List.nodup_cons.2 ⟨fun hc => ?_, ihn⟩
+        obtain ⟨⟨c2, f2⟩, h2, rfl⟩ := List.mem_map.1 hc
+        obtain ⟨i', h1, h3, -⟩ := hmem _ f2 h2
+        obtain ⟨_, e1⟩ := Layout.carOf_some hci
+        obtain ⟨_, e2⟩ := Layout.carOf_some h3
+        have : i = i' := e1.symm.trans e2
+        subst this
+        exact hn'.1 (List.mem_map.2 ⟨_, h1, rfl⟩)
+      · simp only [Option.toList_some, List.singleton_append, List.mem_cons] at h
+        rcases h with h | h
+        · cases h; exact ⟨i, List.mem_cons_self .., hci, hk⟩
+        · obtain ⟨i', h1, h2, h3⟩ := hmem cc' f' h
+          exact ⟨i', List.mem_cons_of_mem _ h1, h2, h3⟩
+
+/-- Every field of a state literal has its `MField`, whose fill is among the fills. -/
+theorem MFields.field {ps : List (Expr × Nat)} {fills : List (Nat × Expr)}
+    (h : MFields L S F ps fills) {f : Expr} {i : Nat} (hm : (f, i) ∈ ps) :
+    ∃ r, MField L S F f i r ∧ ∀ x ∈ r.toList, x ∈ fills := by
+  induction h with
+  | nil => cases hm
+  | @cons f' i' r fs rs hf _ ih =>
+    rcases List.mem_cons.1 hm with he | hm'
+    · cases he; exact ⟨r, hf, fun x hx => List.mem_append_left _ hx⟩
+    · obtain ⟨r', h1, h2⟩ := ih hm'
+      exact ⟨r', h1, fun x hx => List.mem_append_right _ (h2 x hx)⟩
+
+/-- A local holding the instance current for carrier field `c`: its real value is the live
+handle's part `c`. -/
+theorem inst_cur_val (hm : L.multi = true) (hI : Inv L F k real ph env) {xs : List Val}
+    (hlv : env F.live = .hnd (.tuple xs)) {l : LocalId} {h h₀ : Var} {cc : Nat}
+    (hs : F.sh.get l = .inst h h₀ cc none) (hcur : F.current h cc = true) {v : Val}
+    (hv : real[l]? = some v) : v = xs.getD cc P := by
+  rcases hI.loc.get l with ⟨h1, _⟩ | ⟨v', w, h1, _, hr⟩
+  · rw [h1] at hv; cases hv
+  rw [h1] at hv; cases hv
+  rw [hs] at hr
+  obtain ⟨mh, hmh, rfl⟩ := (hndAt_multi (Layout.multi_iff.1 hm) _ _ _).1 hr
+  obtain ⟨-, -, m1, m2, e1, e2, hp⟩ := (hI.cur hm).2 h cc hcur
+  rw [hmh] at e1; cases e1
+  rw [hlv] at e2; cases e2
+  rw [hp, part_multi (Layout.multi_iff.1 hm)]
+
+/-- A field of a state literal on a model with several carrier fields, by its index: off the
+carrier fields the same value; on a carrier field the live handle's part, or on a per-key one the
+placeholder's map filled with it. -/
+def FRel (L : Layout) (xs : List Val) (i : Nat) (v w : Val) : Prop :=
+  match L.carOf i with
+  | none => v = w
+  | some cc => if L.keyed cc then ∃ es, w = .map es ∧ v = fillMap es (xs.getD cc P)
+      else v = xs.getD cc P
+
+theorem mfield_rel (hS : FnsOK c.prog L.cf S) (hm : L.multi = true) (hI : Inv L F k real ph env)
+    {xs : List Val} (hlv : env F.live = .hnd (.tuple xs)) {f : Expr} {i : Nat}
+    {r : Option (Nat × Expr)} (hf : MField L S F f i r) (n : Nat) :
+    RelM (FRel L xs i) (evalF (n + 2) c fuel real f) (evalF (n + 2) c fuel ph f) := by
+  cases hf with
+  | off hci hcl =>
+    rw [evalF_clean c L.cf S hS _ fuel hcl hI.loc.agE]
+    cases evalF (n + 2) c fuel ph f with
+    | error e => exact rfl
+    | ok w => show FRel L xs i w w; simp [FRel, hci]
+  | whole hci hk hcv =>
+    obtain ⟨l, h, h₀, hkf, hs, hcur⟩ := hcv
+    obtain ⟨ty, rfl⟩ := exprKind_eq hkf
+    simp only [evalF]
+    rcases hI.loc.get l with ⟨h1, h2⟩ | ⟨v, w, h1, h2, -⟩
+    · rw [h1, h2]; exact rfl
+    · rw [h1, h2]
+      show FRel L xs i v w
+      simp only [FRel, hci, hk]
+      exact inst_cur_val hm hI hlv hs hcur h1
+  | fill hci hk hkf hb hne hd hcv =>
+    obtain ⟨l, h, h₀, hkb, hs, hcur⟩ := hcv
+    rw [hb] at hkb; cases hkb
+    rcases mapOf_fillV (t := xs.getD _ P) hS hI.loc hkf hb hne hd
+        (fun v hv => inst_cur_val hm hI hlv hs hcur hv) n fuel with ⟨er, h1, h2⟩ | ⟨es, h1, h2⟩
+    · rw [h1, h2]; exact rfl
+    · rw [h1, h2]
+      show FRel L xs i _ _
+      simp only [FRel, hci, hk, ite_true]
+      exact ⟨es, rfl, rfl⟩
+
+/-- **A state literal on a model with several carrier fields**: the IR's value and the
+placeholder's are structs whose fields are related by `FRel`, or one error in both. -/
+theorem struct_multi (hS : FnsOK c.prog L.cf S) (hm : L.multi = true)
+    (hI : Inv L F k real ph env) {xs : List Val} (hlv : env F.live = .hnd (.tuple xs))
+    {T : TypeId} {fs : List Expr} {ty : TyId} {fills : List (Nat × Expr)}
+    (hfs : MFields L S F fs.zipIdx fills) (n : Nat) :
+    RelM (fun v w => ∃ vs ws, v = .struct T vs ∧ w = .struct T ws ∧ vs.length = fs.length ∧
+        ws.length = fs.length ∧ ∀ i v' w', vs[i]? = some v' → ws[i]? = some w' →
+          FRel L xs i v' w' ∧ ∀ e, fs[i]? = some e → evalF (n + 2) c fuel ph e = .ok w')
+      (evalF (n + 4) c fuel real (.mk (.struct T fs) ty))
+      (evalF (n + 4) c fuel ph (.mk (.struct T fs) ty)) := by
+  simp only [evalF, evalsF]
+  have hrel := mapM_relIdx (R := fun i v w => FRel L xs i v w ∧
+      ∀ e, fs[i]? = some e → evalF (n + 2) c fuel ph e = .ok w)
+    (f := evalF (n + 2) c fuel real) (g := evalF (n + 2) c fuel ph) fs 0 (fun i e hie => by
+      rw [Nat.zero_add]
+      obtain ⟨r, hf, -⟩ := hfs.field (List.mem_zipIdx_iff_getElem?.2 hie)
+      have := mfield_rel (fuel := fuel) hS hm hI hlv hf n
+      cases hp : evalF (n + 2) c fuel ph e with
+      | error er =>
+        rw [hp] at this
+        cases hr : evalF (n + 2) c fuel real e with
+        | error er' => rw [hr] at this; exact this
+        | ok v => rw [hr] at this; exact this.elim
+      | ok w =>
+        rw [hp] at this
+        cases hr : evalF (n + 2) c fuel real e with
+        | error er => rw [hr] at this; exact this.elim
+        | ok v =>
+          rw [hr] at this
+          exact ⟨this, fun e' he' => by rw [hie] at he'; cases he'; exact hp⟩)
+  refine RelM.bind hrel fun vs ws hvw => ?_
+  obtain ⟨hlv', hlw, hpt⟩ := hvw
+  exact ⟨vs, ws, rfl, rfl, hlv', hlw, fun i v w h1 h2 => by simpa using hpt i v w h1 h2⟩
+
+/-- The fill of a per-key carrier field `c`: component `c` of the handle becomes the map with
+every value the instance it held. -/
+theorem fill_comp_run (K : Den) (es : List (Val × Val)) {ys : List Val} {cc : Nat}
+    (hc : cc < ys.length) {o : Out Val Err Val} :
+    ((hd K) Val (OpE.fill [.component cc] (arg0 [Val.map es]))).Run (.tuple ys) o ↔
+      o = .ok P (.tuple (ys.set cc (fillMap es ys[cc]))) := by
+  show (fillAt [.component cc] es).Run (.tuple ys) o ↔ _
+  unfold fillAt
+  rw [Act.run_get_bind, readPath_comp hc]
+  simp only [readPath, updatePath_comp hc]
+  show (Act.bind (Act.set (Val.tuple (ys.set cc (fillMap es ys[cc])))) fun _ => Act.pure P).Run _ o ↔ _
+  rw [Act.run_bind]
+  constructor
+  · rintro (⟨a, s', h1, h2⟩ | ⟨e, s', h1, -⟩)
+    · cases Act.run_set.1 h1; exact Act.run_pure.1 h2
+    · cases Act.run_set.1 h1
+  · rintro rfl
+    exact Or.inl ⟨(), _, Act.run_set.2 rfl, Act.run_pure.2 rfl⟩
+
+/-- What the fills of a state literal need, from handle `ys` to the final handle `zs`: each fill
+to come evaluates to a map whose fill of `ys`'s component is `zs`'s, once; the other components
+of `ys` are `zs`'s. -/
+structure FillsOK (L : Layout) (c : Ctx) (fuel : Nat) (ph : SpockIR.Env) (rem : List (Nat × Expr))
+    (ys zs : List Val) : Prop where
+  len : ys.length = L.cf.length
+  zlen : zs.length = L.cf.length
+  nodup : (rem.map (·.1)).Nodup
+  fill : ∀ cc f, (cc, f) ∈ rem → cc < L.cf.length ∧
+    ∃ es, (sem c fuel).eval ph f = .ok (.map es) ∧ zs.getD cc P = fillMap es (ys.getD cc P)
+  off : ∀ cc, cc < L.cf.length → cc ∉ rem.map (·.1) → ys.getD cc P = zs.getD cc P
+
+/-- After the first fill. -/
+theorem FillsOK.next {rem : List (Nat × Expr)} {ys zs : List Val} {cc : Nat} {f : Expr}
+    (h : FillsOK L c fuel ph ((cc, f) :: rem) ys zs) {es : List (Val × Val)}
+    (hes : (sem c fuel).eval ph f = .ok (.map es)) (hc : cc < ys.length) :
+    FillsOK L c fuel ph rem (ys.set cc (fillMap es ys[cc])) zs := by
+  obtain ⟨hlen, hzlen, hnd, hfill, hoff⟩ := h
+  simp only [List.map_cons] at hnd
+  have hnd' := List.nodup_cons.1 hnd
+  obtain ⟨-, es0, hes0, hz⟩ := hfill cc f (List.mem_cons_self ..)
+  rw [hes] at hes0; cases hes0
+  refine ⟨by simpa using hlen, hzlen, hnd'.2, fun c' f' hm => ?_, fun c' hc' hn => ?_⟩
+  · obtain ⟨h1, es', h2, h3⟩ := hfill c' f' (List.mem_cons_of_mem _ hm)
+    have hne : c' ≠ cc := fun e => hnd'.1 (e ▸ List.mem_map.2 ⟨_, hm, rfl⟩)
+    refine ⟨h1, es', h2, ?_⟩
+    rw [h3]
+    simp [List.getD_eq_getElem?_getD, List.getElem?_set_ne (Ne.symm hne)]
+  · by_cases he : c' = cc
+    · subst he
+      rw [hz]
+      simp [List.getD_eq_getElem?_getD, hc]
+    · rw [List.getD_eq_getElem?_getD, List.getElem?_set_ne (Ne.symm he), ← List.getD_eq_getElem?_getD]
+      exact hoff c' hc' (by simp [he]; simpa using hn)
+
+variable (ob : Val → Val)
+
+/-- **The fills of a state literal, forward**: the term fills each per-key carrier's component
+of the handle, then yields the placeholder's state with the final handle. -/
+theorem mfills_fwd (hm : L.multi = true) {e : Expr} {x : Var} {d : Val}
+    (hde : (sem c fuel).eval ph e = .ok d) :
+    ∀ {kc : Nat} {hv : Var} {rem : List (Nat × Expr)} {t : ITm}, MFills L F e x kc hv rem t →
+    ∀ {envc : CEnv} {ys zs : List Val}, envc F.fr = .data (encEnv ph) → F.fr < kc → x < kc →
+      hv < kc → hv ≠ x → envc hv = .hnd (.tuple ys) → FillsOK L c fuel ph rem ys zs →
+      ∃ log, SEval (hd (L.den c fuel)) ob (t.toTm (L.den c fuel)) envc () log
+        (.ok (d, .tuple zs) ()) := by
+  intro kc hv rem t hf
+  induction hf with
+  | @nil kc hv =>
+    intro envc ys zs hfr hfk hxk hvk hvx hys hok
+    have hyz : ys = zs := by
+      refine List.ext_getElem (hok.len.trans hok.zlen.symm) fun i h1 h2 => ?_
+      have := hok.off i (hok.len ▸ h1) (by simp)
+      simpa [List.getD_eq_getElem?_getD, h1, h2] using this
+    subst hyz
+    refine ⟨[], ?_⟩
+    simp only [ITm.toTm]
+    refine SEval.actOk (d := d) (s' := ()) ?_ ?_
+    · rw [obs1 hfr, run_val]; exact run_liftM_ok.2 hde
+    · have := SEval.ret (hd := hd (L.den c fuel)) (ob := ob) (x := x) (h := hv)
+        (env := upd envc x (.data d)) (s := ()) (t := .tuple ys)
+        (by rw [Source.upd_other _ _ hvx]; exact hys)
+      rw [Source.upd_same] at this
+      exact this
+  | @cons kc hv cc cx more t _ ih =>
+    intro envc ys zs hfr hfk hxk hvk hvx hys hok
+    obtain ⟨hcl, es, hes, -⟩ := hok.fill cc cx (List.mem_cons_self ..)
+    have hcy : cc < ys.length := hok.len ▸ hcl
+    have hok' := hok.next hes hcy
+    let ys' := ys.set cc (fillMap es ys[cc])
+    let env1 := upd envc kc (.data (.map es))
+    let env2 := upd (upd env1 (kc + 1) (.hnd (.tuple ys'))) (kc + 2) (.data (id P))
+    have hfr2 : env2 F.fr = .data (encEnv ph) := by
+      simp only [env2, env1]
+      rw [Source.upd_other _ _ (ne_of_lt_le hfk (Nat.le_add_right kc 2)),
+        Source.upd_other _ _ (ne_of_lt_le hfk (Nat.le_add_right kc 1)),
+        Source.upd_other _ _ (ne_of_lt_le hfk (Nat.le_refl kc))]
+      exact hfr
+    have hys2 : env2 (kc + 1) = .hnd (.tuple ys') := by
+      simp only [env2]
+      rw [Source.upd_other _ _ (Nat.ne_of_lt (Nat.lt_succ_self (kc + 1))), Source.upd_same]
+    obtain ⟨log, hk⟩ := ih hfr2 (Nat.lt_of_lt_of_le hfk (Nat.le_add_right kc 3))
+      (Nat.lt_of_lt_of_le hxk (Nat.le_add_right kc 3)) (Nat.add_lt_add_left (by decide) kc)
+      (Nat.ne_of_gt (Nat.lt_of_lt_of_le hxk (Nat.le_succ kc))) hys2 hok'
+    refine ⟨?_, ?_⟩
+    rotate_left
+    simp only [ITm.toTm]
+    refine SEval.actOk (d := .map es) (s' := ()) ?_ ?_
+    · rw [obs1 hfr, run_val]; exact run_liftM_ok.2 hes
+    · refine SEval.opOk (t := Val.tuple ys) (t' := Val.tuple ys') (r := P) (tr := log) ?_ ?_ hk
+      · show upd envc kc _ hv = _
+        rw [Source.upd_other _ _ (Nat.ne_of_lt hvk)]; exact hys
+      · show ((hd (L.den c fuel)) Val (OpE.fill (L.pre cc) (arg0 (Source.obsArgs ob (upd envc kc _) [kc])))).Run _ _
+        rw [obs1 (Source.upd_same _ _ _)]
+        have hpre : L.pre cc = [.component cc] := by simp [Layout.pre, hm]
+        rw [hpre]
+        exact (fill_comp_run _ es hcy).2 rfl
+
+/-- **The fills of a state literal, backward**: the term's only outcome is the placeholder's
+state with the final handle. -/
+theorem mfills_bwd (hm : L.multi = true) {e : Expr} {x : Var} {d : Val}
+    (hde : (sem c fuel).eval ph e = .ok d) :
+    ∀ {kc : Nat} {hv : Var} {rem : List (Nat × Expr)} {t : ITm}, MFills L F e x kc hv rem t →
+    ∀ {envc : CEnv} {ys zs : List Val}, envc F.fr = .data (encEnv ph) → F.fr < kc → x < kc →
+      hv < kc → hv ≠ x → envc hv = .hnd (.tuple ys) → FillsOK L c fuel ph rem ys zs →
+      ∀ {log : List (Event OpE)} {o : Out Unit Err (Val × Val)},
+        SEval (hd (L.den c fuel)) ob (t.toTm (L.den c fuel)) envc () log o →
+        o = .ok (d, .tuple zs) () := by
+  intro kc hv rem t hf
+  induction hf with
+  | @nil kc hv =>
+    intro envc ys zs hfr hfk hxk hvk hvx hys hok log o hs
+    have hyz : ys = zs := by
+      refine List.ext_getElem (hok.len.trans hok.zlen.symm) fun i h1 h2 => ?_
+      have := hok.off i (hok.len ▸ h1) (by simp)
+      simpa [List.getD_eq_getElem?_getD, h1, h2] using this
+    subst hyz
+    simp only [ITm.toTm] at hs
+    rcases seval_act_iff.1 hs with ⟨d', ha, hk⟩ | ⟨er, ha, -, rfl⟩
+    · rw [obs1 hfr, run_val] at ha
+      have hp : (sem c fuel).eval ph e = .ok d' := run_liftM_ok.1 ha
+      rw [hde] at hp; cases hp
+      obtain ⟨t1, hh, rfl⟩ := seval_ret_inv hk
+      rw [Source.upd_other _ _ hvx, hys] at hh
+      cases hh
+      rw [Source.upd_same]
+      rfl
+    · rw [obs1 hfr, run_val] at ha
+      have hp : (sem c fuel).eval ph e = .error er := run_liftM_err.1 ha
+      rw [hde] at hp; cases hp
+  | @cons kc hv cc cx more t _ ih =>
+    intro envc ys zs hfr hfk hxk hvk hvx hys hok log o hs
+    obtain ⟨hcl, es, hes, -⟩ := hok.fill cc cx (List.mem_cons_self ..)
+    have hcy : cc < ys.length := hok.len ▸ hcl
+    have hok' := hok.next hes hcy
+    have hpre : L.pre cc = [.component cc] := by simp [Layout.pre, hm]
+    simp only [ITm.toTm] at hs
+    rcases seval_act_iff.1 hs with ⟨d', ha, hk⟩ | ⟨er, ha, -, rfl⟩
+    · rw [obs1 hfr, run_val] at ha
+      have hp : (sem c fuel).eval ph cx = .ok d' := run_liftM_ok.1 ha
+      rw [hes] at hp; cases hp
+      obtain ⟨t0, hh0, hcase⟩ := seval_op_inv hk
+      rw [Source.upd_other _ _ (Nat.ne_of_lt hvk), hys] at hh0
+      cases hh0
+      rw [obs1 (Source.upd_same _ _ _)] at hcase
+      rcases hcase with ⟨r, t', tr', hc, hk2⟩ | ⟨er, t', hc, rfl⟩
+      · rw [hpre] at hc
+        have := (fill_comp_run _ es hcy).1 hc
+        cases this
+        refine ih ?_ (Nat.lt_of_lt_of_le hfk (Nat.le_add_right kc 3))
+          (Nat.lt_of_lt_of_le hxk (Nat.le_add_right kc 3)) (Nat.add_lt_add_left (by decide) kc)
+          (Nat.ne_of_gt (Nat.lt_of_lt_of_le hxk (Nat.le_succ kc))) ?_ hok' hk2
+        · rw [Source.upd_other _ _ (ne_of_lt_le hfk (Nat.le_add_right kc 2)),
+            Source.upd_other _ _ (ne_of_lt_le hfk (Nat.le_add_right kc 1)),
+            Source.upd_other _ _ (ne_of_lt_le hfk (Nat.le_refl kc))]
+          exact hfr
+        · rw [Source.upd_other _ _ (Nat.ne_of_lt (Nat.lt_succ_self (kc + 1))), Source.upd_same]
+      · rw [hpre] at hc
+        cases (fill_comp_run _ es hcy).1 hc
+    · rw [obs1 hfr, run_val] at ha
+      have hp : (sem c fuel).eval ph cx = .error er := run_liftM_err.1 ha
+      rw [hes] at hp; cases hp
+
+theorem Layout.carOf_get (hn : L.cf.Nodup) {cc : Nat} (hc : cc < L.cf.length) :
+    L.carOf L.cf[cc] = some cc :=
+  List.idxOf?_eq_some_iff.2 ⟨hc, rfl, fun j hj e =>
+    Nat.ne_of_lt hj ((List.Nodup.getElem_inj hn).1 e)⟩
+
+theorem zipIdx_nodup {α : Type} (fs : List α) : ((fs.zipIdx).map (·.2)).Nodup := by
+  rw [List.zipIdx_map_snd 0 fs]; exact List.nodup_range'
+
+/-- **A state literal on a model with several carrier fields**, where the IR evaluates it: the
+placeholder's state, the fills to run from the live handle to the final one, and that the real
+state is the placeholder's with the final handle. -/
+theorem myStruct_setup (hS : FnsOK c.prog L.cf S) (hn : L.cf.Nodup) (hm : L.multi = true)
+    (hI : Inv L F k real ph env) {e : Expr} {T : TypeId} {fs : List Expr}
+    {fills : List (Nat × Expr)} (he : exprKind e = .struct T fs)
+    (hfs : MFields L S F fs.zipIdx fills) (hl : ∀ i ∈ L.cf, i < fs.length) {s' : Val}
+    (hev : (sem c fuel).eval real e = .ok s') :
+    ∃ ws xs zs, (sem c fuel).eval ph e = .ok (.struct T ws) ∧ env F.live = .hnd (.tuple xs) ∧
+      FillsOK L c fuel ph fills xs zs ∧ Good L (.ok (.struct T ws, .tuple zs) ()) s' := by
+  have hm' := Layout.multi_iff.1 hm
+  obtain ⟨ty, rfl⟩ := exprKind_eq he
+  obtain ⟨xs, hlv, hlen, -⟩ := hI.liveTup hm
+  have hr := struct_multi (fuel := fuel) (T := T) (ty := ty) hS hm hI hlv hfs (budget - 5)
+  have hev' : evalF (budget - 5 + 4) c fuel real (.mk (.struct T fs) ty) = .ok s' := hev
+  rw [hev'] at hr
+  cases hp : evalF (budget - 5 + 4) c fuel ph (.mk (.struct T fs) ty) with
+  | error er => rw [hp] at hr; exact hr.elim
+  | ok w =>
+  rw [hp] at hr
+  obtain ⟨vs, ws, rfl, rfl, hlv', hlw, hpt⟩ := hr
+  have hat : ∀ i (hi : i < fs.length), FRel L xs i (vs[i]'(hlv' ▸ hi)) (ws[i]'(hlw ▸ hi)) ∧
+      ∀ e, fs[i]? = some e → evalF (budget - 5 + 2) c fuel ph e = .ok (ws[i]'(hlw ▸ hi)) :=
+    fun i hi => hpt i _ _ (List.getElem?_eq_getElem _) (List.getElem?_eq_getElem _)
+  let zs := L.cf.map fun i => vs.getD i P
+  have hz : ∀ cc (hc : cc < L.cf.length), zs.getD cc P = vs.getD L.cf[cc] P := by
+    intro cc hc; simp [zs, List.getD_eq_getElem?_getD, hc]
+  obtain ⟨hkn, hkm⟩ := MFields.keys hfs (zipIdx_nodup fs)
+  refine ⟨ws, xs, zs, hp, hlv, ⟨hlen, by simp [zs], hkn, fun cc f hcf => ?_, fun cc hc hnk => ?_⟩, ?_⟩
+  · obtain ⟨i, hmi, hci, hk⟩ := hkm cc f hcf
+    have hfi : fs[i]? = some f := List.mem_zipIdx_iff_getElem?.1 hmi
+    have hi : i < fs.length := by
+      rcases Nat.lt_or_ge i fs.length with h1 | h1
+      · exact h1
+      · rw [List.getElem?_eq_none h1] at hfi; cases hfi
+    obtain ⟨hc, rfl⟩ := Layout.carOf_some hci
+    obtain ⟨hfr, hev2⟩ := hat _ hi
+    simp only [FRel, hci, hk, ite_true] at hfr
+    obtain ⟨es, hw, hv⟩ := hfr
+    refine ⟨hc, es, ?_, ?_⟩
+    · have := hev2 f hfi
+      rw [hw] at this
+      show evalF (budget - 4 + 3) c fuel ph f = _
+      exact evalF_mono (h := by omega) (hr := this) (hb := fun ⟨_, _, h⟩ => by cases h)
+    · rw [hz cc hc, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (hlv' ▸ hi)]
+      exact hv
+  · have hi := hl _ (List.getElem_mem hc)
+    have hci := Layout.carOf_get hn hc
+    obtain ⟨hfr, -⟩ := hat _ hi
+    cases hk : L.keyed cc with
+    | true =>
+      exfalso
+      obtain ⟨r, hf, hsub⟩ := hfs.field (List.mem_zipIdx_iff_getElem?.2
+        (List.getElem?_eq_getElem hi))
+      cases hf with
+      | off h1 _ => rw [hci] at h1; cases h1
+      | whole h1 h2 _ => rw [hci] at h1; cases h1; rw [hk] at h2; cases h2
+      | fill h1 _ _ _ _ _ _ =>
+        rw [hci] at h1; cases h1
+        exact hnk (List.mem_map.2 ⟨_, hsub (cc, _) (List.mem_singleton_self _), rfl⟩)
+    | false =>
+      simp only [FRel, hci, hk] at hfr
+      rw [hz cc hc, List.getD_eq_getElem?_getD (l := vs), List.getElem?_eq_getElem (hlv' ▸ hi)]
+      exact hfr.symm
+  · refine ⟨T, ws, _, rfl, (fitsF_multi hm' _).2 fun i h => hlw ▸ hl i h, ?_,
+      TupOK.of_multi (by simp [zs])⟩
+    congr 1
+    refine List.ext_getElem? fun j => ?_
+    rcases mem_or_off L.cf j with ⟨cc, hc, rfl⟩ | hj
+    · have hi := hl _ (List.getElem_mem hc)
+      have hzc : cc < zs.length := by simpa [zs] using hc
+      rw [plugF_at hm' hn _ _ hc, List.getElem?_eq_getElem (l := ws) (hlw ▸ hi),
+        List.getElem?_eq_getElem (l := vs) (hlv' ▸ hi), part_multi_get hm' hzc]
+      simp [zs, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (hlv' ▸ hi)]
+    · rw [plugF_off _ _ hj]
+      by_cases hjl : j < fs.length
+      · obtain ⟨hfr, -⟩ := hat _ hjl
+        have hcn : L.carOf j = none := List.idxOf?_eq_none_iff.2 hj
+        simp only [FRel, hcn] at hfr
+        rw [List.getElem?_eq_getElem (hlv' ▸ hjl), List.getElem?_eq_getElem (hlw ▸ hjl), hfr]
+      · rw [List.getElem?_eq_none (by omega), List.getElem?_eq_none (by omega)]
+
+end ks
+
 variable (ob : Val → Val)
 
 /-- **Successors are good runs.** A successor of a step, from a frame under the invariant, is a
@@ -3646,7 +4106,17 @@ theorem tr_fwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
     obtain ⟨xs, htl, hlen, hlk⟩ := hI.liveTup hm
     have hsim := myUpd_sim (fuel := fuel) (ty := ty) (ty' := ty') H.fns H.nodup hm hI.cur hI.loc htl hs hsi hu hd
     exact yterm_fwd ob hI.fr htl (ne_of_lt_le hlk hx) (TupOK.of_multi hlen) hsim hev
-  | myStruct hm he hT hct hf hl hx hfl => sorry
+  | @myStruct F k e T fs fills x t hm he hT hct hfs hl hx hfl =>
+    intro real ph env hI s' hst
+    cases hst with
+    | yield hev =>
+    obtain ⟨ws, xs, zs, hp, hlv, hok, hg⟩ := myStruct_setup H.fns H.nodup hm hI he hfs hl hev
+    obtain ⟨-, -, -, hlk⟩ := hI.liveTup hm
+    have hxs : x < x + 1 := Nat.lt_succ_self x
+    obtain ⟨log, hk⟩ := mfills_fwd ob hm hp hfl hI.fr
+      (Nat.lt_of_lt_of_le hI.ok.1 (Nat.le_trans hx (Nat.le_succ x))) hxs
+      (Nat.lt_of_lt_of_le hlk (Nat.le_trans hx (Nat.le_succ x))) (ne_of_lt_le hlk hx) hlv hok
+    exact ⟨log, _, hk, hg⟩
   | @mop F k l a recv rest ks mk cc h how av h' x kk t hm hmk hnew himpl hr hclean hav hh' hx hkk _ ih =>
     intro real ph env hI s' hst
     cases hst with
@@ -4418,7 +4888,18 @@ theorem tr_bwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
       ⟨er, her⟩ | ⟨s', hg, hok⟩
     · exact Or.inl ⟨er, .yieldErr her⟩
     · exact Or.inr ⟨s', hg, .yield hok⟩
-  | myStruct hm he hT hct hf hl hx hfl => sorry
+  | @myStruct F k e T fs fills x t hm he hT hct hfs hl hx hfl =>
+    intro real ph env hI log o hs
+    cases hev : (sem c fuel).eval real e with
+    | error er => exact Or.inl ⟨er, .yieldErr hev⟩
+    | ok s' =>
+    obtain ⟨ws, xs, zs, hp, hlv, hok, hg⟩ := myStruct_setup H.fns H.nodup hm hI he hfs hl hev
+    obtain ⟨-, -, -, hlk⟩ := hI.liveTup hm
+    have ho := mfills_bwd ob hm hp hfl hI.fr
+      (Nat.lt_of_lt_of_le hI.ok.1 (Nat.le_trans hx (Nat.le_succ x))) (Nat.lt_succ_self x)
+      (Nat.lt_of_lt_of_le hlk (Nat.le_trans hx (Nat.le_succ x))) (ne_of_lt_le hlk hx) hlv hok hs
+    subst ho
+    exact Or.inr ⟨s', hg, .yield hev⟩
   | @mop F k l a recv rest ks mk cc h how av h' x kk t hm hmk hnew himpl hr hclean hav hh' hx hkk _ ih =>
     intro real ph env hI log o hs
     simp only [ITm.toTm] at hs
