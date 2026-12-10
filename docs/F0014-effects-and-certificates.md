@@ -86,7 +86,7 @@ handler. A **carrier** is a struct with an interface field.
   called by path (`State::init()`, `Self::act(..)`) is refused anywhere (rev 2.6): it would
   make a second state with its own handler; the model's `init` setting is the only way in.
 - **Types.** No field, parameter, constant, alias, variant payload, function result, local
-  annotation or binder domain names a carrier, except an action of the carrier that returns
+  annotation or binder domain that a model reaches names a carrier, except an action of the carrier that returns
   it (or it and a value). An interface type is only a struct field's type, one field per
   interface (§3). Nothing but the binding and the handler's own actions names a handler, so
   a handler literal (`Bag { .. }`) or `Bag::new()` in the model is refused.
@@ -107,7 +107,11 @@ handler. A **carrier** is a struct with an interface field.
 - **Reach (rev 2.11).** The checks run on the actions a model or spec of the file reaches: its
   entries, then the actions those call (by `(owner, name)`; a method call or bare name matches
   any owner, an interface's path each handler a model binds). An action nothing reaches is in
-  no behaviour and is not checked; the typed check sees only lowered, reached actions too.
+  no behaviour and is not checked. Since rev 2.12 the typed check skips the same actions on
+  the IR (`typed::reached_actions`: the model's and its refinements' actions, those it names,
+  those an `enabled(..)` asks about, and what they bind), and the type rules below look only
+  at declarations a model reaches by name (`effects/reach.rs`): a carrier or interface type
+  named only in an unused function, constant, variant or action is not refused (Josh, Dec 10).
 
 **Typed check (rev 2.7, `effects/typed.rs`).** The rules above are a walk over syntax, and a
 walk only refuses the forms it knows. Lowering then runs a second check on the IR, by type,

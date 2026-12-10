@@ -32,6 +32,7 @@ use spock_syntax::{
 
 #[cfg(test)]
 mod cases;
+mod reach;
 pub(crate) mod typed;
 mod visit;
 mod walk;
@@ -290,10 +291,11 @@ impl<'f> Effects<'f> {
     /// An interface type is a struct field's type (`I`, or `Map<K, I>` for one instance per
     /// key), an op's receiver or result, and nothing else.
     fn check_types(&self) -> R<()> {
+        let reached = reach::reached(self.file);
         let mut found = Vec::new();
         for item in &self.file.items {
             match item {
-                Item::Struct(s) => {
+                Item::Struct(s) if reached.contains(s.name.text.as_str()) => {
                     for f in &s.fields {
                         if field_iface(&f.ty, self.ifaces).is_none() {
                             nested_ifaces(&f.ty, self.ifaces, &mut found);
@@ -301,12 +303,16 @@ impl<'f> Effects<'f> {
                     }
                 }
                 Item::Impl(i) => {
-                    for f in &i.items {
+                    for f in i.items.iter().filter(|f| reached.contains(f.name.text.as_str())) {
                         self.check_signature(f, &mut found);
                     }
                 }
-                Item::Fn(f) => self.check_signature(f, &mut found),
-                Item::Const(c) => nested_ifaces(&c.ty, self.ifaces, &mut found),
+                Item::Fn(f) if reached.contains(f.name.text.as_str()) => {
+                    self.check_signature(f, &mut found)
+                }
+                Item::Const(c) if reached.contains(c.name.text.as_str()) => {
+                    nested_ifaces(&c.ty, self.ifaces, &mut found)
+                }
                 _ => {}
             }
         }
@@ -326,6 +332,7 @@ impl<'f> Effects<'f> {
     /// handler can't be copied out, compared or read through a second name.
     fn check_carriers(&self) -> R<()> {
         let names: HashSet<&str> = self.carriers.iter().chain(&self.handlers).copied().collect();
+        let reached = reach::reached(self.file);
         let refuse = |t: &TypeExpr, what: &str| -> R<()> {
             match mention(t, &names) {
                 Some((span, name)) => err(span, self.carrier_message(name, what)),
@@ -334,7 +341,7 @@ impl<'f> Effects<'f> {
         };
         for item in &self.file.items {
             match item {
-                Item::Struct(s) => {
+                Item::Struct(s) if reached.contains(s.name.text.as_str()) => {
                     for f in &s.fields {
                         if field_iface(&f.ty, self.ifaces).is_none() {
                             refuse(&f.ty, "a field's type")?;
@@ -344,7 +351,7 @@ impl<'f> Effects<'f> {
                         refuse(&f.ret, "a derived field's type")?;
                     }
                 }
-                Item::Type(t) => match &t.def {
+                Item::Type(t) if reached.contains(t.name.text.as_str()) => match &t.def {
                     TypeDef::Atoms => {}
                     TypeDef::Alias(ty) => refuse(ty, "an alias")?,
                     TypeDef::Variant(ctors) => {
@@ -361,10 +368,12 @@ impl<'f> Effects<'f> {
                         }
                     }
                 },
-                Item::Const(c) => refuse(&c.ty, "a constant's type")?,
+                Item::Const(c) if reached.contains(c.name.text.as_str()) => {
+                    refuse(&c.ty, "a constant's type")?
+                }
                 Item::Impl(i) => {
                     let handler = self.handlers.contains(i.ty.text.as_str());
-                    for f in &i.items {
+                    for f in i.items.iter().filter(|f| reached.contains(f.name.text.as_str())) {
                         if handler {
                             continue; // A handler's actions take and return their own type.
                         }
@@ -376,7 +385,7 @@ impl<'f> Effects<'f> {
                         }
                     }
                 }
-                Item::Fn(f) => {
+                Item::Fn(f) if reached.contains(f.name.text.as_str()) => {
                     for p in &f.params {
                         refuse(&p.ty, "a parameter's type")?;
                     }

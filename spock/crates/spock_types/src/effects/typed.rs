@@ -23,9 +23,10 @@ pub(crate) fn check(program: &Program) -> Result<(), Diagnostic> {
         return Ok(());
     };
     let mut fns: Vec<FnId> = Vec::new();
+    let reached = reached_actions(program);
     for (i, a) in program.actions.iter().enumerate() {
-        if c.inner.contains(&i) {
-            continue; // A handler's own action reads its state.
+        if c.inner.contains(&i) || !reached.contains(&i) {
+            continue; // A handler's own action reads its state; an unreached one is no step.
         }
         c.step(&a.body)?;
         a.body.visit(&mut |e| calls(e, &mut fns), &mut |_| {});
@@ -337,8 +338,9 @@ pub(crate) fn linear(program: &Program, tags: Tags) -> Result<(), Diagnostic> {
     let Some(c) = Check::new(program, tags) else {
         return Ok(());
     };
+    let reached = reached_actions(program);
     for (i, a) in program.actions.iter().enumerate() {
-        if c.inner.contains(&i) {
+        if c.inner.contains(&i) || !reached.contains(&i) {
             continue;
         }
         let mut held = Held::default();
@@ -710,6 +712,44 @@ impl Check<'_> {
             }
         }
     }
+}
+
+/// The actions a behaviour of the model can run: its own and its refinements' `init` and
+/// `next`, the actions it names (`hidden`, `inputs`, `environment`, `log`, fairness), those an
+/// `enabled(..)` in any function asks about, and every action those bind (F0014 rev 2.12). An
+/// action outside is in no behaviour, so the checks skip it.
+fn reached_actions(program: &Program) -> HashSet<usize> {
+    let m = &program.model;
+    let mut todo: Vec<ActionId> = vec![m.init, m.next];
+    todo.extend(&m.hidden);
+    todo.extend(m.inputs.iter().flatten());
+    todo.extend(m.environment.iter().flatten());
+    todo.extend(m.log);
+    todo.extend(m.fairness.iter().map(|f| f.action));
+    for r in &m.refinements {
+        todo.extend([r.init, r.next]);
+        todo.extend(r.fairness.iter().map(|f| f.action));
+    }
+    let enabled = |e: &Expr, out: &mut Vec<ActionId>| {
+        if let ExprKind::Enabled(a, _) = &e.kind {
+            out.push(*a);
+        }
+    };
+    for f in &program.fns {
+        f.body.visit(&mut |e| enabled(e, &mut todo));
+    }
+    let mut seen: HashSet<usize> = HashSet::new();
+    while let Some(a) = todo.pop() {
+        if !seen.insert(a.index()) {
+            continue;
+        }
+        let (mut asked, mut bound) = (Vec::new(), Vec::new());
+        program.actions[a.index()]
+            .body
+            .visit(&mut |e| enabled(e, &mut asked), &mut |b| bound.push(b));
+        todo.extend(asked.into_iter().chain(bound));
+    }
+    seen
 }
 
 fn handler_types(program: &Program) -> HashSet<TypeId> {

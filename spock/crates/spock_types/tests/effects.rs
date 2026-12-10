@@ -210,15 +210,24 @@ fn a_bound_state_carries_the_handler_on() {
     }
 }
 
+/// A type no model reaches is in no behaviour and is not refused (F0014 rev 2.12); the same
+/// type, reached through a field of the state, is.
 #[test]
 fn no_type_holds_the_state() {
-    let source = spec(INIT, STEP, "", "type Net = Bag;")
+    let reach = |s: String, ty: &str| {
+        s.replace(
+            "struct State { n: Int, net: Net }",
+            &format!("struct State {{ n: Int, net: Net, o: Set<{ty}> }}"),
+        )
+    };
+    let unused = spec(INIT, STEP, "", "type Net = Bag;")
         .replace("struct State {", "struct Pair { s: State }\nstruct State {");
-    let message = load("effects.spock", &source, None).unwrap_err().message;
+    load("effects.spock", &unused, None).unwrap_or_else(|d| panic!("{}", d.message));
+    let message = load("effects.spock", &reach(unused, "Pair"), None).unwrap_err().message;
     assert!(message.contains("field's type"), "{message}");
-    let source = spec(INIT, STEP, "", "type Net = Bag;")
+    let unused = spec(INIT, STEP, "", "type Net = Bag;")
         .replace("type Node", "type Old = State;\ntype Node");
-    let message = load("effects.spock", &source, None).unwrap_err().message;
+    let message = load("effects.spock", &reach(unused, "Old"), None).unwrap_err().message;
     assert!(message.contains("an alias"), "{message}");
 }
 
