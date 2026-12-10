@@ -33,8 +33,8 @@ example : checkElabStab Gen.tokenRingBump "bumped" "stab" (verifyStabK · · 100
 
 /-- **`ci/fair/gate.spock`, `starved`, does not refine `gate_spec::main`** (12 states): with
 `take` only weakly fair, a process can wait for ever while the other takes and frees the lock,
-and the spec's strong fairness of `enter` fails on the image. spock refuses the certificate
-(`ci/certs_refused.txt`), and `verifyRefineK` only rejects the model (`Proofs/ElabRefine`). -/
+and the spec's strong fairness of `enter` fails on the image. spock's check fails
+(`ci/refines_expected.txt`, `gate` `starved`), and `verifyRefineK` only rejects the model (`Proofs/ElabRefine`). -/
 theorem gateStarved_notRefines : ElabNotRefines Gen.gate gateDeps "starved" 0 :=
   elabNotRefinesK (fuel := 100) (by decide +kernel)
 
