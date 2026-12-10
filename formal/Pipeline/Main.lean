@@ -73,11 +73,15 @@ def main (args : List String) : IO UInt32 := do
     | .error e => IO.println (Lean.Json.mkObj [("rejected", e)]).compress; return 2
     | .ok r =>
       let t2 ← IO.monoMsNow
+      -- `checked` is the proved check (`checkLowering_sound`); the parts only explain a `false`.
+      let checked := match SpockIR.Ctx.load P with
+        | .ok c => Pipeline.Lowering.checkLowering c r.model
+        | .error _ => false
       let proved : Lean.Json := match Pipeline.Lowering.provedParts P r with
-        | .error e => Lean.Json.mkObj [("refused", e)]
+        | .error e => Lean.Json.mkObj [("checked", checked), ("refused", e)]
         | .ok parts =>
           let bad := parts.filter (!·.ok)
-          Lean.Json.mkObj [("ok", bad.isEmpty), ("diffs", Lean.toJson (bad.map fun p =>
+          Lean.Json.mkObj [("checked", checked), ("diffs", Lean.toJson (bad.map fun p =>
             Lean.Json.mkObj [("part", p.name), ("diff", p.diff)]))]
       match Pipeline.Lowering.Spike.compareModel P r with
       | .error e =>

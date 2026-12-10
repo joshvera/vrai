@@ -1,12 +1,18 @@
 import Pipeline.Lowering.Verdict
 import Pipeline.Lowering.Compare
+import Pipeline.Lowering.Transfer
+import Pipeline.Constrained
 
 /-!
 # The proved lift against `elabModel` (F0020)
 
-`provedParts` lifts a program with the proved lift (`liftModel`) and compares each part with
-`elabModel`'s, through the spike's normaliser for now. A refusal names the first part the
-proved lift does not cover.
+`checkLowering c E` lifts the program with the proved lift (`liftModel`) and compares the
+lifted model with `E` (`modelEq`). `checkLowering_sound`: when it answers `true`, the IR
+program's own verdict (`IRSafe`) gives `E`'s, so a model checker that is right about the IR
+is right about `E`.
+
+`provedParts` explains a `false`: the first part the lift refuses, or each part compared, and
+whether the spike's normaliser would equate a part `modelEq` does not.
 -/
 
 namespace Pipeline.Lowering
@@ -37,6 +43,48 @@ def refusedPart (C : Cx) (sty : SpockIR.TyId) : String :=
       | some g => s!"assumption {(C.c.prog.fns[g]?.map (·.name)).getD "?"}"
       | none => "frame"
 
+/-- **The check**: the lifted program is equivalent to `E`, and `E` is plain. -/
+def checkLowering (c : SpockIR.Ctx) (E : Model) : Bool :=
+  match mkCx c with
+  | some C => match liftModel C (stateTy c.prog) liftFuel with
+    | some L => modelEq L E && E.plain
+    | none => false
+  | none => false
+
+/-- **End to end (F0020, L6)**: when the check passes and the IR program holds in the IR's
+semantics, `E` holds, as `Safe` and as its full verdict `SafeC`. -/
+theorem checkLowering_sound {c : SpockIR.Ctx} {E : Model} (h : checkLowering c E = true)
+    (hS : IRSafe c) : Safe E ∧ SafeC E := by
+  unfold checkLowering at h
+  split at h
+  · next C hC =>
+    have hc : C.c = c := by
+      unfold mkCx at hC; split at hC <;> cases hC; rfl
+    subst hc
+    split at h
+    · next L hL =>
+      simp only [Bool.and_eq_true] at h
+      have hE := (safe_iff h.1).1 (lifted_safe hL hS)
+      exact ⟨hE, (safeC_iff_safe h.2).2 hE⟩
+    · cases h
+  · cases h
+
+/-- A part compared by `eqE`; the spike's normaliser says whether more would do. -/
+def eqPartE (c : TypedTLA.Cfg) (D : List TypedTLA.Var) (name : String) (l e : TypedTLA.Expr) : Part :=
+  if eqE c D [] l e then { name, ok := true }
+  else let p := partE name l e
+    { name, ok := false, diff := if p.ok then "normalisation" else p.diff }
+
+def aeqPartA (c : TypedTLA.Cfg) (D : List TypedTLA.Var) (name : String) (l e : TypedTLA.Action) : Part :=
+  if aeqA c D [] l e then { name, ok := true }
+  else let p := partA name l e
+    { name, ok := false, diff := if p.ok then "normalisation" else p.diff }
+
+def eqPartL (c : TypedTLA.Cfg) (D : List TypedTLA.Var) (name : String) (ls es : List TypedTLA.Expr) : List Part :=
+  if ls.length != es.length then
+    [{ name, ok := false, diff := s!"{ls.length} lifted, {es.length} elaborated" }]
+  else (ls.zip es).zipIdx.map fun ((a, b), i) => eqPartE c D s!"{name}[{i}]" a b
+
 /-- The proved lift's parts against `elabModel`'s. -/
 def provedParts (P : SpockIR.Program) (r : Pipeline.Surface.Elabd) :
     Except String (List Part) := do
@@ -47,13 +95,17 @@ def provedParts (P : SpockIR.Program) (r : Pipeline.Surface.Elabd) :
   let sty := stateTy P
   let some L := liftModel C sty liftFuel | throw (refusedPart C sty)
   let E := r.model
+  let c := L.cfg
   let typed := r.invNames.head? == some Pipeline.Surface.typesName
-  let elabInvs := if typed then E.invs.drop 1 else E.invs
+  let cfg : Part := { name := "cfg", ok := decide (L.cfg = E.cfg), diff := "evaluation mode" }
   let plain : Part := { name := "plain", ok := E.plain,
                         diff := "constraints, step properties or terminal" }
   let deadlock : Part := { name := "deadlock", ok := L.deadlock == E.deadlock,
                            diff := s!"{L.deadlock} vs {E.deadlock}" }
-  return partL "assumes" L.assumes E.assumes ++ [partA "init" L.init E.init,
-    partA "next" L.next E.next] ++ partL "invs" L.invs elabInvs ++ [plain, deadlock]
+  let types : Part := { name := "types", ok := !typed, diff := "declared types" }
+  let invs := eqPartL c stateVars "invs" L.invs (if typed then E.invs.drop 1 else E.invs)
+  return [cfg] ++ eqPartL c [] "assumes" L.assumes E.assumes ++
+    [aeqPartA c [] "init" L.init E.init, aeqPartA c stateVars "next" L.next E.next] ++ invs ++
+    [plain, deadlock, types]
 
 end Pipeline.Lowering
