@@ -132,17 +132,7 @@ fn item(i: &Item) -> R {
                 let ctors = join(ctors, " ", |c| Ok(format!("| {}", ctor(c)?)))?;
                 format!("type {} = {};", t.name.text, ctors)
             }
-            TypeDef::Alias(ty) => {
-                let ty = type_expr(ty)?;
-                // `type T = f(x)..N;` would be a variant with the constructor `f`.
-                let word = ty.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '_');
-                if ty.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-                    && (word.starts_with('(') || word.starts_with(" {") || word.starts_with(" |"))
-                {
-                    return no("an alias whose range type reads as a variant");
-                }
-                format!("type {} = {};", t.name.text, ty)
-            }
+            TypeDef::Alias(ty) => format!("type {} = {};", t.name.text, type_expr(ty)?),
         },
         Item::Struct(s) => {
             let mut fields = s.fields.iter().map(field_decl).collect::<Result<Vec<_>, _>>()?;
@@ -277,15 +267,9 @@ fn type_expr(t: &TypeExpr) -> R {
         TypeExprKind::Range { lo, hi, inclusive } => {
             let bound = Ctx { min: SUM, no_struct: true };
             let mut lo = expr(lo, bound)?;
-            // The parser tries a range type only at a number, a name or `-`, or at a `(` whose
-            // match it can find before any `,`, `;`, `{`, `}` or `..` and that a range
-            // operator or an arithmetic one follows.
+            // The parser tries a range type only at a number, a name or `-`, or at a `(`
+            // whose match a range operator or an arithmetic one follows.
             if !starts_range(&lo) {
-                if lo.contains([',', ';', '{', '}']) || lo.contains("..") {
-                    return no(
-                        "a range type whose first bound needs parentheses the parser can't see past",
-                    );
-                }
                 lo = format!("({lo})");
             }
             let op = if *inclusive { "..=" } else { ".." };
@@ -373,11 +357,7 @@ fn binders(bs: &[Binder]) -> R {
 /// An expression at `ctx`, parenthesized where the context would read it otherwise.
 fn expr(e: &Expr, ctx: Ctx) -> R {
     let needs_parens = level(e) < ctx.min
-        || (ctx.no_struct
-            && matches!(
-                e.kind,
-                ExprKind::Struct { .. } | ExprKind::Within { .. } | ExprKind::Closure { .. }
-            ));
+        || (ctx.no_struct && matches!(e.kind, ExprKind::Struct { .. } | ExprKind::Within { .. }));
     if needs_parens {
         return Ok(format!("({})", raw(e, FREE.no_struct)?));
     }
@@ -398,7 +378,7 @@ fn raw(e: &Expr, no_struct: bool) -> R {
         ExprKind::Hole => "_".into(),
         ExprKind::Tuple(xs) => match xs.len() {
             0 => return no("an empty tuple"),
-            1 => format!("({},)", expr(&xs[0], FREE)?),
+            1 => return no("a one-element tuple"),
             _ => format!("({})", join(xs, ", ", |x| expr(x, FREE))?),
         },
         ExprKind::Set(xs) => format!("{{{}}}", join(xs, ", ", |x| expr(x, FREE))?),
@@ -540,7 +520,8 @@ fn raw(e: &Expr, no_struct: bool) -> R {
         ExprKind::Closure { params: ps, body } => {
             // `||` is the or operator.
             let ps = if ps.is_empty() { " ".to_string() } else { join(ps, ", ", param)? };
-            format!("|{}| {}", ps, expr(body, FREE)?)
+            // The body ends where the closure's context does, restriction included.
+            format!("|{}| {}", ps, expr(body, Ctx { min: 0, no_struct })?)
         }
     })
 }

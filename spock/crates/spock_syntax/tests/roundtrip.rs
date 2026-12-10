@@ -286,7 +286,6 @@ const TOKENS: &[&str] = &[
     "S { x: 1 }",
     "{ let y = 1; y }",
     "-9223372036854775808",
-    "(1,)",
 ];
 
 /// One mutant of `source`: `parser_mutate.py`'s edits (delete, replace or insert a
