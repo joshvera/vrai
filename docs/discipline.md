@@ -125,8 +125,7 @@ F0014 rev 2.15). Nothing above names a field by its interface: an operation's fi
 receiver's, and an instance goes back only into the field it came from. `translate` refuses a
 handler type that implements two interfaces when two carrier fields hold it, since a field's
 interface would then be unknown, and a row of constructors that does not make each field once.
-`ci/discipline.sh` checks `two_counters` (three fields of one interface, one per key) and
-Leo's `dual_8/20/50`, and `ci/discipline_mutants.py` refuses a swapped field, an operation on
+`ci/discipline.sh` checks `two_counters` (three fields of one interface, one per key), and `ci/discipline_mutants.py` refuses a swapped field, an operation on
 the other field of the interface, a stale receiver and a missing constructor. With one field the theorems are unchanged; `faithful`, `faithful_init` and
 `accepted_discipline` are stated with `plugL`/`carrierL`, which are `plug`/`carrier` on a
 one-field layout (`plugL_one`, `carrierL_one`).
@@ -144,6 +143,10 @@ corpus model, whether the bridge's two hypotheses hold for `next` (pass, fail, o
   allowed, each made by one constructor call in `init`'s first row. One key per path.
 * Per action: `init`, `next` and every action whose first parameter is the state. Everything
   `next` binds is translated inside it.
+* Not translated: a read of a handler (`fn is_ready(&self) -> Bool`, F0014 rev 2.14) in an
+  action; the condition that reads it is refused ("a condition reads a handler"). Leo's
+  `dual_8/20/50` have one in `left_publish` and `right_publish`, so 4 of their 7 actions
+  are accepted.
 * Not translated: invariants, temporal properties, fairness, refinement maps. They may read
   the handler's state; the CI report lists those that do (echo, huang, lamport_mutex).
 * Opacity on types: a state field other than the carrier, or an operation result, whose type

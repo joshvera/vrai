@@ -222,7 +222,8 @@ per field; the typed check now tags a held handler with its carrier field (`Inte
 (State.field)`), not the interface, so an instance goes back only into the field it came from
 (`typed_cases/f3_same_swap`, `f4_same_cross`, `ok_same_iface`). A trace line names the field as
 `left.advance` (§3). The Lean discipline check accepts such models (`docs/discipline.md`,
-"Several carrier fields"). `dual_8/20/50` check with Leo's counts: 972, 5,292 and 31,212
+"Several carrier fields"); it does not translate `&self` reads yet, so it refuses the dual
+benches' `left_publish` and `right_publish`, which `require self.left.is_ready()`. `dual_8/20/50` check with Leo's counts: 972, 5,292 and 31,212
 states. `examples/effects/two_counters.spock` has three fields of one interface, one per key.
 
 ### Not yet
