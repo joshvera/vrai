@@ -33,10 +33,10 @@ specs/increment_seq.spock seq_threads 1 | refines
 # Machine closure (ci/vacuous/phantom.spock). `stuck` declares fairness of an action outside
 # its `next` and has no fair behaviour: it must not pass. `toggles` is the control. `avoids` is
 # machine closed without the sub-action condition, which is sufficient and not necessary: the
-# certificates' test passes it, this check does not.
-../ci/vacuous/phantom.spock stuck 0 | not shown: 1 states, fairness 1 (model) 1 (spec); a fairness action is enabled where no step of next is a step of it
+# exact test (the certificates' `mcB`) passes it.
+../ci/vacuous/phantom.spock stuck 0 | not shown: 1 states, fairness 1 (model) 1 (spec); the fairness is not machine closed
 ../ci/vacuous/phantom.spock toggles 0 | refines
-../ci/vacuous/phantom.spock avoids 0 | not shown: 2 states, fairness 1 (model) 0 (spec); a fairness action is enabled where no step of next is a step of it
+../ci/vacuous/phantom.spock avoids 0 | refines
 # ci/certs_sym.txt: checked without the model's symmetry.
 specs/voting.spock three_acceptors 0 | refines
 specs/paxos.spock one_acceptor 0 | refines

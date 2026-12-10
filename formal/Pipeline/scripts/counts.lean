@@ -23,6 +23,15 @@ def expected : List (String × Model × Nat × Nat) :=
    ("paxos.spock three_acceptors", elabd Surface.Gen.paxos "three_acceptors", 3921, 23467),
    ("lost_update.spock one_proc", elabd Surface.Gen.lostUpdate "one_proc", 3, 3)]
 
+/-- Models with constraints: the states of the model and the generated transitions, those the
+constraints exclude among them, as `spock check` counts them (`countsC`). -/
+def expectedC : List (String × Model × Nat × Nat) :=
+  [("fifo.spock three_messages", elabd Surface.Gen.fifo "three_messages", 3864, 9660),
+   ("tcp.spock two_peers", elabd Surface.Gen.tcp "two_peers", 1182, 6322),
+   ("hour_clock.spock hc2", elabd Surface.Gen.hourClock "hc2", 12, 24),
+   ("dining_philosophers.spock five", elabd Surface.Gen.diningPhilosophers "five", 58, 174),
+   ("majority.spock three_values", elabd Surface.Gen.majority "three_values", 2733, 3459)]
+
 /-- Representatives and generated transitions of a model under its symmetry. -/
 def symCounts (S : SymModel) : Option (Nat × Nat) := do
   let c ← IR.lowerSym S 32
@@ -37,6 +46,20 @@ def expectedSym : List (String × SymModel × Nat × Nat) :=
   [("paxos one_acceptor, symmetry", Paxos.symModel Paxos.oneAcceptor, 25, 82),
    ("paxos three_acceptors, symmetry added", Paxos.symModel Paxos.threeAcceptors, 443, 2682)]
 
+/-- Representatives of a `.spock` refinement's model under its declared symmetry
+(`ci/certs_sym.txt`), with `spockcert`'s count of the quotient's representatives. -/
+def expectedRefineSym : List (String × Surface.E IR.SymRefine × Nat) :=
+  let german := [("german_control", Surface.Gen.germanControl),
+    ("german_cmp_with_mutex", Surface.Gen.germanCmpWithMutex)]
+  [("paxos.spock one_acceptor", Surface.elabRefineSym Surface.Gen.paxos
+      [("voting", Surface.Gen.voting)] "one_acceptor", 25),
+   ("voting.spock three_acceptors", Surface.elabRefineSym Surface.Gen.voting
+      [("consensus", Surface.Gen.consensus)] "three_acceptors", 77),
+   ("german_control.spock two_nodes",
+      Surface.elabRefineSym Surface.Gen.germanControl german "two_nodes", 735),
+   ("german_data.spock two_nodes",
+      Surface.elabRefineSym Surface.Gen.germanData german "two_nodes", 852)]
+
 def main : IO UInt32 := do
   let mut bad := 0
   for (name, M, d, g) in expected do
@@ -45,10 +68,23 @@ def main : IO UInt32 := do
     | .ok (d', g') =>
       IO.println s!"{name}: {d'} distinct, {g'} generated (spock {d}/{g})"
       if d ≠ d' || g ≠ g' then bad := bad + 1
+  for (name, M, d, g) in expectedC do
+    match countsC M with
+    | .error e => IO.println s!"{name}: {e}"; bad := bad + 1
+    | .ok (d', g') =>
+      IO.println s!"{name}: {d'} states of the model, {g'} generated (spock {d}/{g})"
+      if d ≠ d' || g ≠ g' then bad := bad + 1
   for (name, S, d, g) in expectedSym do
     match symCounts S with
     | none => IO.println s!"{name}: not lowered"; bad := bad + 1
     | some (d', g') =>
       IO.println s!"{name}: {d'} representatives, {g'} generated (spock {d}/{g})"
       if d ≠ d' || g ≠ g' then bad := bad + 1
+  for (name, r, d) in expectedRefineSym do
+    match r with
+    | .error e => IO.println s!"{name}: {e}"; bad := bad + 1
+    | .ok S =>
+      let d' := IR.refineRepCount S (frame := Surface.symFrame)
+      IO.println s!"{name}: {d'} representatives (spock {d})"
+      if d ≠ d' then bad := bad + 1
   return bad

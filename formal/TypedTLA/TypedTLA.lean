@@ -11,6 +11,7 @@ import TypedTLA.Bounded
 import TypedTLA.Probability
 import TypedTLA.BitVec
 import TypedTLA.Actions
+import TypedTLA.Mode
 import TypedTLA.Refinement
 import TypedTLA.Symmetry
 import TypedTLA.Constraints
@@ -135,3 +136,6 @@ axiom usage across every main theorem to confirm zero `sorryAx` and zero custom 
 #print axioms TypedTLA.injectVariantExpr_hasType
 #print axioms TypedTLA.eval_injectVariantExpr
 #print axioms TypedTLA.eval_matchArmsExpr
+-- The evaluation mode (checked 64-bit integers) and recursive functions
+#print axioms TypedTLA.evalM_default
+#print axioms TypedTLA.evalActionM_default

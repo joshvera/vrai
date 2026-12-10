@@ -28,13 +28,13 @@ open SpockIR (runAction maxDepth)
 
 /-- Compare a list of the IR's values with a list of Typed TLA's, as sets. -/
 def Tally.sets (t : Tally) (p : SpockIR.Program) (what : String) (ir : SpockIR.M (List IVal))
-    (tt : List Val × Bool) : Tally :=
+    (tt : List Val × Bool) (place : Val → Except String Val := pure) : Tally :=
   match ir with
   | .error (.undefined m) => if tt.2 then t.ok else t.bad s!"{what}: spock errs ({m}), elab does not"
   | .error _ => t.unknown
   | .ok xs =>
     if tt.2 then t.bad s!"{what}: elab errs, spock does not" else
-    match xs.mapM (back p) with
+    match xs.mapM (fun x => back p x >>= place) with
     | .error e => t.bad s!"{what}: {e}"
     | .ok ys =>
       if sameSet ys tt.1 then t.ok
@@ -42,16 +42,21 @@ def Tally.sets (t : Tally) (p : SpockIR.Program) (what : String) (ir : SpockIR.M
 
 /-- The fairness conditions of one side at a state: the IR's instances from `x`, the elaborated
 actions from `s`. -/
-def Tally.fairs (t : Tally) (c : SpockIR.Ctx) (what : String) (insts : Array SpockCert.Inst)
-    (fair : List Fair) (x : IVal) (s : Val) : Tally :=
+def Tally.fairs (t : Tally) (M : Model) (c : SpockIR.Ctx) (what : String) (insts : Array SpockCert.Inst)
+    (fair : List Fair) (x : IVal) (s : Val) (place : Val → Except String Val := pure) : Tally :=
   (insts.toList.zip fair).zipIdx.foldl (fun t ((i, a), n) =>
     t.sets c.prog s!"{what} fairness {n}" (runAction c maxDepth i.action (x :: i.args))
-      (evA (Model.env s) a.act)) t
+      (M.evA (Model.env s) a.act) place) t
 
 /-- The diff of refinement `k` of a model, over at most `maxStates` reachable states. -/
 def refineDiff (file : File) (deps : List (String × File)) (name : String) (k : Nat)
-    (prog : SpockIR.Program) (maxStates : Nat) : Except String Tally := do
-  let r ← elabRefine file deps name k
+    (prog : SpockIR.Program) (maxStates : Nat) (fx : Bool := false) : Except String Tally := do
+  -- the effect form: the substituted model, on the paired state
+  let (r, place) : Refined × (Val → Except String Val) ← if fx then do
+      let r ← elabRefineFx file deps name k
+      pure ({ model := r.model.subst, spec := r.spec, map := fxMap r.map },
+            splitV r.carrier r.fields)
+    else do pure (← elabRefine file deps name k, pure)
   let w ← SpockCert.World.ofIR prog k
   let c := w.c
   if (w.spec ++ w.helpers).any (·.changes.isSome) then throw "a fairness condition with a view"
@@ -59,7 +64,7 @@ def refineDiff (file : File) (deps : List (String × File)) (name : String) (k :
   for (what, insts, fair) in [("model", w.helpers, r.model.fairness), ("spec", w.spec, r.spec.fairness)] do
     t := if insts.toList.map (·.strong) == fair.map (·.strong) then t.ok
          else t.bad s!"{what} fairness: spock has {insts.size} conditions, elab {fair.length}, or they differ in strength"
-  t := t.sets prog "spec init" (runAction c maxDepth w.init []) (evA (fun _ => none) r.spec.init)
+  t := t.sets prog "spec init" (runAction c maxDepth w.init []) (r.spec.evA (fun _ => none) r.spec.init)
   let mut queue : Array IVal := #[]
   let mut seen : Std.TreeSet IVal SpockIR.Val.cmp := {}
   for x in (c.initStates.toOption.getD []) do
@@ -73,19 +78,19 @@ def refineDiff (file : File) (deps : List (String × File)) (name : String) (k :
     let x := queue[n]!
     n := n + 1
     let what := s!"state {n}"
-    match back prog x with
+    match back prog x >>= place with
     | .error e => t := t.bad s!"{what}: {e}"
     | .ok s =>
-      t := t.fairs c s!"{what} model" w.helpers r.model.fairness x s
-      match SpockCert.callFn c w.map [x], TypedTLA.eval (Model.env s) r.map with
+      t := t.fairs r.model c s!"{what} model" w.helpers r.model.fairness x s place
+      match SpockCert.callFn c w.map [x], r.model.ev (Model.env s) r.map with
       | .ok u, .ok v =>
         match back prog u with
         | .error e => t := t.bad s!"{what} mapping: {e}"
         | .ok ub =>
           t := if Val.cmp ub v == .eq then t.ok else t.bad s!"{what} mapping: the images differ"
           t := t.sets prog s!"{what} spec step" (runAction c maxDepth w.next [u])
-            (evA (Model.env v) r.spec.next)
-          t := t.fairs c s!"{what} spec" w.spec r.spec.fairness u v
+            (r.spec.evA (Model.env v) r.spec.next)
+          t := t.fairs r.spec c s!"{what} spec" w.spec r.spec.fairness u v
       | .error (.undefined _), .err => t := t.ok
       | .error (.undefined m), .ok _ => t := t.bad s!"{what} mapping: spock errs ({m}), elab does not"
       | .error _, _ => t := t.unknown

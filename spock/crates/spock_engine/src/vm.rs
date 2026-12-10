@@ -538,9 +538,27 @@ impl<'c, 's> Vm<'c, 's> {
         Error { kind: *kind, ..Error::new(message.clone()) }
     }
 
-    /// `Fresh`: the next state holds no map field whole.
-    fn fresh(&mut self) {
-        self.next_overflow.clear();
+    /// `Fresh`: the next state holds no map field whole, but for those in `held[fields]` if
+    /// `keep`; or, if not, none of those.
+    pub(crate) fn fresh(&mut self, fields: u32, keep: bool) {
+        if !self.next_overflow.any {
+            return;
+        }
+        let held: &[u32] = match fields {
+            NO_FIELDS => &[],
+            i => &self.code.held[i as usize],
+        };
+        match keep {
+            true => {
+                let kept: Vec<(u32, Option<Word>)> =
+                    held.iter().map(|f| (*f, self.next_overflow.get(*f))).collect();
+                self.next_overflow.clear();
+                for (f, map) in kept {
+                    self.next_overflow.set(f, map);
+                }
+            }
+            false => held.iter().for_each(|f| self.next_overflow.fields[*f as usize] = None),
+        }
     }
 
     /// `Split`: whether this worker runs the iteration of loop `it` that starts, when `init`
@@ -963,7 +981,7 @@ impl<'c, 's> Vm<'c, 's> {
                 Inst::LoadCur { dst, var } => self.regs[dst as usize] = cur[var as usize],
                 Inst::LoadNext { dst, var } => self.regs[dst as usize] = self.next[var as usize],
                 Inst::StoreNext { var, src } => self.next[var as usize] = self.regs[src as usize],
-                Inst::Fresh => self.fresh(),
+                Inst::Fresh { fields, keep } => self.fresh(fields, keep),
                 Inst::GetSlot { dst, src, field, key } => {
                     let key = self.regs[key as usize];
                     self.regs[dst as usize] = tri!(self.get_slot(heap, cur, src, field, key));

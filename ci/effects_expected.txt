@@ -1,0 +1,23 @@
+# spec model | verdict [| K outcome] [| no ir]: the effect form (elabFx, F0018 M11) of every
+# model of spock/examples/effects and of the negatives in ci/effects. Verdicts, as `pipeline
+# fxcheck` gives them: `safe` (the link's hypotheses hold, the handler-substituted model is
+# safe and no reachable state breaks the commit rule; formal/Pipeline proves these in
+# Proofs/ElabFx.lean), `unsafe` (the substituted model is not safe), `stranded` (a reachable
+# state breaks the commit rule), or the reason elabFx rejects the model. `K outcome`: what
+# `pipeline fxrefine` gives for refinement K. `no ir`: spock refuses the file, so there is no
+# IR to diff against.
+examples/effects/token_ring.spock bag | safe
+examples/effects/token_ring.spock fifo | safe
+examples/effects/token_ring.spock lossy | safe
+examples/effects/token_ring.spock live | safe | 0 refines
+# One handler per key: outside the effect form. elabModel accepts both (handler inlined).
+examples/effects/keyed_log.spock mem | rejected: the field logs holds a handler per key
+examples/effects/keyed_log.spock tail | rejected: the field logs holds a handler per key
+# Negatives.
+../ci/effects/ring_mutants.spock bag | safe
+../ci/effects/ring_mutants.spock dup | unsafe
+../ci/effects/ring_mutants.spock dup_refines | safe | 0 not shown
+../ci/effects/ring_mutants.spock sink | safe | 0 not shown
+../ci/effects/ring_strict.spock bag | safe | no ir
+../ci/effects/ring_strict.spock strict_bag | safe | no ir
+../ci/effects/ring_strict.spock strict_lossy | stranded | no ir

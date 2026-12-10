@@ -305,6 +305,18 @@ theorem mapLookup_updateMapEntries_same (es : List (Val × Val)) (k v : Val) :
       · injection heq with hk _; exact False.elim (hpk hk.symm)
       · exact ih htl fun q hq => hall q (List.mem_cons_of_mem _ hq)
 
+/-- The elements `lo, .., hi - 1` of a sequence; `none` unless `0 ≤ lo ≤ hi ≤ length`. -/
+def sliceVals (xs : List Val) (lo hi : Int) : Option (List Val) :=
+  if 0 ≤ lo ∧ lo ≤ hi ∧ hi ≤ xs.length then some ((xs.drop lo.toNat).take (hi - lo).toNat)
+  else none
+
+theorem mem_sliceVals {xs ys : List Val} {lo hi : Int} (h : sliceVals xs lo hi = some ys) :
+    ∀ y ∈ ys, y ∈ xs := by
+  unfold sliceVals at h
+  split at h
+  · cases h; exact fun y hy => List.mem_of_mem_drop (List.mem_of_mem_take hy)
+  · cases h
+
 /-- Dispatch a homogeneous binary fixed-width operation on runtime `Val`s. -/
 def evalBvBin (f : (s : Signedness) → (w : IntWidth) → BitVec w.bits → BitVec w.bits → EvalRes) :
     Val → Val → EvalRes
@@ -495,6 +507,10 @@ def eval (ρ : ValEnv) : Expr → EvalRes
       | .ok (.map es) => .ok (.set (canonSet (mapDomain es)))
       | _ => .err
   | .seqEmpty => .ok (.seq [])
+  | .seqSingle e =>
+      match eval ρ e with
+      | .ok v => .ok (.seq [v])
+      | .err => .err
   | .head e =>
       match eval ρ e with
       | .ok (.seq (x :: _)) => .ok x
@@ -518,6 +534,13 @@ def eval (ρ : ValEnv) : Expr → EvalRes
             .ok (xs[i.toNat]'h.2)
           else .err
       | _, _ => .err
+  | .seqSlice es lo hi =>
+      match eval ρ es, eval ρ lo, eval ρ hi with
+      | .ok (.seq xs), .ok (.int a), .ok (.int b) =>
+          match sliceVals xs a b with
+          | some ys => .ok (.seq ys)
+          | none => .err
+      | _, _, _ => .err
   | .forallIn x dom body =>
       match eval ρ dom with
       | .ok (.set xs) => evalForallList (fun v => eval (ρ.extend x v) body) (sortVals xs)
@@ -546,6 +569,8 @@ def eval (ρ : ValEnv) : Expr → EvalRes
       | .ok (.set xs) =>
           evalChooseSorted (fun v => eval (ρ.extend x v) pred) (sortVals xs)
       | _ => .err
+  | .call _ _ => .err
+  | .letRec _ _ _ e => eval ρ e
 
 -- Helper typing lemmas for list-level evaluators
 private theorem evalForallList_bool {f : Val → EvalRes} {xs : List Val} {v : Val}
@@ -1100,6 +1125,15 @@ theorem type_soundness {Γ : TyEnv} {e : Expr} {τ : Ty} {ρ : ValEnv} {v : Val}
       | _ => cases hev
   | seqEmpty =>
     cases hev; intro _ hx; cases hx
+  | seqSingle _ ih =>
+    simp only [eval] at hev
+    cases h1 : eval ρ _ with
+    | err => rw [h1] at hev; cases hev
+    | ok r =>
+      rw [h1] at hev; cases hev
+      intro y hy
+      cases List.mem_singleton.1 hy
+      exact ih hEnv h1
   | head _ ih =>
     simp only [eval] at hev
     cases h1 : eval ρ _ with
@@ -1179,6 +1213,16 @@ theorem type_soundness {Γ : TyEnv} {e : Expr} {τ : Ty} {ρ : ValEnv} {v : Val}
             · cases hev
           | _ => cases hev
         | _ => cases hev
+  | seqSlice _ _ _ ihs _ _ =>
+    simp only [eval] at hev
+    split at hev
+    · next xs a b h1 _ _ =>
+      split at hev
+      · next ys hys =>
+        cases hev
+        exact fun y hy => ihs hEnv h1 y (mem_sliceVals hys y hy)
+      · cases hev
+    · cases hev
   | forallIn _ _ _ _ =>
     simp only [eval] at hev
     cases hd : eval ρ _ with

@@ -8,7 +8,12 @@ def usage : String :=
   "       pipeline count AST MODEL [MODULE=AST]...\n" ++
   "       pipeline lean AST NAME SOURCE\n" ++
   "       pipeline refine AST MODEL K [MODULE=AST]...\n" ++
-  "       pipeline refdiff AST MODEL K IR MAX_STATES [MODULE=AST]..."
+  "       pipeline refdiff AST MODEL K IR MAX_STATES [MODULE=AST]...\n" ++
+  "       pipeline fxcensus AST [MODULE=AST]...\n" ++
+  "       pipeline fxcheck AST MODEL [MODULE=AST]...\n" ++
+  "       pipeline fxdiff AST MODEL IR MAX_STATES SAMPLES SEED [MODULE=AST]...\n" ++
+  "       pipeline fxrefine AST MODEL K [MODULE=AST]...\n" ++
+  "       pipeline fxrefdiff AST MODEL K IR MAX_STATES [MODULE=AST]..."
 
 def load (path : String) : IO File := do
   match readFile (← IO.FS.readFile path) with
@@ -22,42 +27,57 @@ def loadDeps (deps : List String) : IO (List (String × File)) :=
     | [m, path] => pure (m, ← load path)
     | _ => throw (IO.userError s!"{d}: not MODULE=AST")
 
+def loadIR (ir : String) : IO SpockIR.Program := do
+  match Lean.Json.parse (← IO.FS.readFile ir) >>= SpockIR.decodeProgram with
+  | .ok p => pure p
+  | .error e => throw (IO.userError s!"{ir}: {e}")
+
+/-- Print a diff's report, or why the model was rejected. -/
+def report (r : Except String Tally) : IO UInt32 := do
+  match r with
+  | .ok t =>
+    IO.println t.report.compress
+    return if t.mismatched == 0 then 0 else 1
+  | .error e =>
+    IO.println (Lean.Json.mkObj [("rejected", e)]).compress
+    return 2
+
+/-- The commands of the effect form (`fx`-prefixed) run the same code with `fx := true`. -/
 def main (args : List String) : IO UInt32 := do
   match args with
   | "census" :: ast :: deps =>
     for line in censusLines ast (← load ast) (← loadDeps deps) do IO.println line.compress
     return 0
+  | "fxcensus" :: ast :: deps =>
+    for line in fxCensusLines ast (← load ast) (← loadDeps deps) do IO.println line.compress
+    return 0
+  | "fxcheck" :: ast :: model :: deps =>
+    let (line, ok) := fxCheckLine (← load ast) (← loadDeps deps) model
+    IO.println line
+    return if ok then 0 else 1
   | "diff" :: ast :: model :: ir :: maxStates :: samples :: seed :: deps =>
-    let prog ← match Lean.Json.parse (← IO.FS.readFile ir) >>= SpockIR.decodeProgram with
-      | .ok p => pure p
-      | .error e => throw (IO.userError s!"{ir}: {e}")
-    match diff (← load ast) (← loadDeps deps) model prog maxStates.toNat! samples.toNat!
-        seed.toNat! with
-    | .ok t =>
-      IO.println t.report.compress
-      return if t.mismatched == 0 then 0 else 1
-    | .error e =>
-      IO.println (Lean.Json.mkObj [("rejected", e)]).compress
-      return 2
+    report (diff (← load ast) (← loadDeps deps) model (← loadIR ir) maxStates.toNat!
+      samples.toNat! seed.toNat!)
+  | "fxdiff" :: ast :: model :: ir :: maxStates :: samples :: seed :: deps =>
+    report (diff (← load ast) (← loadDeps deps) model (← loadIR ir) maxStates.toNat!
+      samples.toNat! seed.toNat! (fx := true))
   | "count" :: ast :: model :: deps =>
-    match elabFull (← load ast) model defaultFuel (← loadDeps deps) >>= (Pipeline.counts ·.model) with
+    match elabFull (← load ast) model defaultFuel (← loadDeps deps) >>= (Pipeline.countsC ·.model) with
     | .ok (d, g) => IO.println s!"{d} distinct, {g} generated"; return 0
     | .error e => IO.eprintln e; return 1
   | "refine" :: ast :: model :: k :: deps =>
     let (line, ok) := refineLine (← load ast) (← loadDeps deps) model k.toNat!
     IO.println line
     return if ok then 0 else 1
+  | "fxrefine" :: ast :: model :: k :: deps =>
+    let (line, ok) := fxRefineLine (← load ast) (← loadDeps deps) model k.toNat!
+    IO.println line
+    return if ok then 0 else 1
   | "refdiff" :: ast :: model :: k :: ir :: maxStates :: deps =>
-    let prog ← match Lean.Json.parse (← IO.FS.readFile ir) >>= SpockIR.decodeProgram with
-      | .ok p => pure p
-      | .error e => throw (IO.userError s!"{ir}: {e}")
-    match refineDiff (← load ast) (← loadDeps deps) model k.toNat! prog maxStates.toNat! with
-    | .ok t =>
-      IO.println t.report.compress
-      return if t.mismatched == 0 then 0 else 1
-    | .error e =>
-      IO.println (Lean.Json.mkObj [("rejected", e)]).compress
-      return 2
+    report (refineDiff (← load ast) (← loadDeps deps) model k.toNat! (← loadIR ir) maxStates.toNat!)
+  | "fxrefdiff" :: ast :: model :: k :: ir :: maxStates :: deps =>
+    report (refineDiff (← load ast) (← loadDeps deps) model k.toNat! (← loadIR ir) maxStates.toNat!
+      (fx := true))
   | ["lean", ast, name, source] =>
     IO.print (leanModule source name (← load ast))
     return 0

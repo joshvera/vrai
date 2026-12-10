@@ -16,11 +16,11 @@ open TypedTLA
 
 /-- The structural search of a model's states reachable from `seeds`: `Tree.search`. -/
 def SearchK.searchFrom (M : Model) (seeds : List Val) (fuel : Nat) : VTree :=
-  Tree.search Val.cmp (fun s => (evA (Model.env s) M.next).1) seeds fuel
+  Tree.search Val.cmp (fun s => (M.evA (Model.env s) M.next).1) seeds fuel
 
 /-- The structural search of a model's states, from its initial states. -/
 def SearchK.search (M : Model) (fuel : Nat) : VTree :=
-  SearchK.searchFrom M (sortVals (evA (fun _ => none) M.init).1) fuel
+  SearchK.searchFrom M (sortVals (M.evA (fun _ => none) M.init).1) fuel
 
 /-- Search and check, for the kernel. `fuel` bounds the search's depth; too little fails. -/
 def verifyK (M : Model) (fuel : Nat := 1000) : Bool := checkTree M (SearchK.search M fuel)
@@ -39,5 +39,23 @@ theorem verifyN_sound {M : Model} (h : verifyN M = true) : Safe M := by
   split at h
   · exact checkTree_sound _ _ h
   · cases h
+
+/-! ## A model without states -/
+
+/-- **The verdict of a model without states** (a spock model with neither `init` nor `next`):
+its assumptions hold, and it has no initial state, so nothing else is checked of it. `Safe`
+does not hold of such a model: it asks for an initial state. -/
+def Assumed (M : Model) : Prop :=
+  M.evA (fun _ => none) M.init = ([], false) ∧
+    ∀ φ ∈ M.assumes, M.ev (fun _ => none) φ = .ok (.bool true)
+
+def verifyAssumed (M : Model) : Bool :=
+  let i := M.evA (fun _ => none) M.init
+  i.1.isEmpty && !i.2 && M.assumes.all (fun φ => isTrue (M.ev (fun _ => none) φ))
+
+theorem verifyAssumed_sound {M : Model} (h : verifyAssumed M = true) : Assumed M := by
+  simp only [verifyAssumed, Bool.and_eq_true, List.isEmpty_iff, Bool.not_eq_true',
+    List.all_eq_true, isTrue_iff] at h
+  exact ⟨Prod.ext h.1.1 h.1.2, h.2⟩
 
 end Pipeline

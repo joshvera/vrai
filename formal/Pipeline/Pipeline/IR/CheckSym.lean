@@ -165,11 +165,15 @@ end sound
 
 /-! ### The search (untrusted) and the hints -/
 
-/-- The least renaming of `w` by the tables: the representative the search keeps. -/
-def leastOf (tbls : List Table) (w : SpockIR.Val) : SpockIR.Val :=
+/-- The least renaming of `w` by the tables, and a table that gives it (the empty table, the
+identity, for `w` itself). -/
+def leastWith (tbls : List Table) (w : SpockIR.Val) : SpockIR.Val × Table :=
   tbls.foldl (fun m tbl =>
     let w' := w.rename (.ofTable tbl)
-    if cmpS w' m == .lt then w' else m) w
+    if cmpS w' m.1 == .lt then (w', tbl) else m) (w, [])
+
+/-- The least renaming of `w` by the tables: the representative the search keeps. -/
+def leastOf (tbls : List Table) (w : SpockIR.Val) : SpockIR.Val := (leastWith tbls w).1
 
 /-- The representatives reachable within `fuel` levels, under the evaluator under a symmetry. -/
 def searchSym (c : Ctx) (tbls : List Table) (fuel : Nat) : ITree :=
