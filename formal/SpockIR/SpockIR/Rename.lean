@@ -5,7 +5,7 @@ import SpockIR.Sorted
 
 `Val.rename g` renames every atom by `g` and sorts sets and maps again, since the order
 compares atoms by index. It is structural, so the kernel evaluates it and the theorems below
-are by induction on values; the `partial def` of `Cert/SpockSym.lean` is opaque to the kernel.
+are by induction on values.
 The sort is an insertion sort that keeps duplicates (`sortBy`), so that renaming is a
 permutation of the elements (`perm_renSet`, `perm_renMap`) without a hypothesis.
 

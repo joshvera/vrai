@@ -30,7 +30,7 @@ import Pipeline.Surface.Gen.Reachable
 
 As `Proofs/ElabRefine`, by `native_decide`: each theorem trusts the Lean compiler and carries
 the one axiom `native_decide` adds for it. The state counts are `spock check`'s; a model of
-`ci/certs_sym.txt` is checked without its symmetry, so its count is of states, not of
+A model that declares a symmetry (the last four lines of `ci/refines_expected.txt`) is checked without its symmetry, so its count is of states, not of
 representatives.
 -/
 
@@ -83,18 +83,18 @@ states). -/
 theorem barriersSixBarrier : ElabRefines Gen.barriers [("barrier", Gen.barrier)] "six" 0 :=
   elabRefinesN (by native_decide)
 
-/-- **`voting.spock`, `three_acceptors`, refines `consensus::main`** (`ci/certs_sym.txt`; 599
+/-- **`voting.spock`, `three_acceptors`, refines `consensus::main`** (a model with a symmetry, checked without it; 599
 states, 77 representatives under the model's symmetry). -/
 theorem votingThreeAcceptorsConsensus :
     ElabRefines Gen.voting [("consensus", Gen.consensus)] "three_acceptors" 0 :=
   elabRefinesN (by native_decide)
 
 /-- **`german_control.spock`, `two_nodes`, refines `german_cmp_with_mutex::main`**
-(`ci/certs_sym.txt`; 1,461 states, 735 representatives). -/
+(a model with a symmetry, checked without it; 1,461 states, 735 representatives). -/
 theorem germanControlCmp : ElabRefines Gen.germanControl germanDeps "two_nodes" 0 :=
   elabRefinesN (by native_decide)
 
-/-- **`german_data.spock`, `two_nodes`, refines `german_control::main`** (`ci/certs_sym.txt`;
+/-- **`german_data.spock`, `two_nodes`, refines `german_control::main`** (a model with a symmetry, checked without it;
 3,390 states, 852 representatives). -/
 theorem germanDataControl : ElabRefines Gen.germanData germanDeps "two_nodes" 0 :=
   elabRefinesN (by native_decide)

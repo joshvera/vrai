@@ -1561,6 +1561,11 @@ impl<'a> Search<'a, '_> {
                 "certificates for models with constraints are not supported (F0014)".to_owned()
             );
         }
+        if shared.compiled.symmetry.is_some() {
+            return Err("a certificate needs the full graph: the model has a symmetry, so the \
+                        search's graph is a quotient (F0014)"
+                .to_owned());
+        }
         if self.budget_spent {
             return Err("the search stopped early, so its graph is not the reachable graph".into());
         }
@@ -1586,10 +1591,6 @@ impl<'a> Search<'a, '_> {
         for (k, f) in plan.helpers.iter().enumerate() {
             helpers.extend(self.instances(f, k, &model.fairness[k].locals, &words, &succ)?);
         }
-        let sym = match &shared.compiled.symmetry {
-            Some(symmetry) => Some(self.quotient(symmetry, &words, initial)?),
-            None => None,
-        };
         crate::cert::build(crate::cert::Raw {
             refinement: plan.refinement,
             states,
@@ -1597,56 +1598,7 @@ impl<'a> Search<'a, '_> {
             succ,
             spec,
             helpers,
-            sym,
         })
-    }
-
-    /// The quotient graph's renamings (F0015 §4): for each node's successor, the node holding
-    /// its orbit and the renaming that maps it there. Each node is the state the search kept
-    /// for its key, after its level settled. The Lean checker unfolds the orbits and checks
-    /// the whole graph, so nothing here is trusted.
-    fn quotient(
-        &mut self,
-        symmetry: &Symmetry,
-        words: &[Vec<Word>],
-        initial: usize,
-    ) -> Result<crate::cert::SymRaw, String> {
-        let mut renamer = Renamer::default();
-        let mut node_of: rustc_hash::FxHashMap<Vec<Word>, u32> = Default::default();
-        for (n, w) in words.iter().enumerate() {
-            node_of.insert(renamer.key(symmetry, &mut self.heap, w).to_vec(), n as u32);
-        }
-        let group = (0..symmetry.len()).map(|k| symmetry.images(k)).collect();
-        let mut init = Vec::new();
-        for n in 0..initial as u32 {
-            for g in 0..=symmetry.len() as u32 {
-                init.push((n, g));
-            }
-        }
-        let mut edges = Vec::with_capacity(words.len());
-        for w in words {
-            let mut out = Vec::new();
-            for (_, _, u) in self.successors(w)? {
-                if u == *w {
-                    continue;
-                }
-                let key = renamer.key(symmetry, &mut self.heap, &u).to_vec();
-                let m = *node_of.get(&key).ok_or("a successor's orbit has no node")?;
-                let target = &words[m as usize];
-                let g = if u == *target {
-                    0
-                } else {
-                    (0..symmetry.len())
-                        .find(|&k| renamer.rename(symmetry, &mut self.heap, k, &u) == *target)
-                        .ok_or("no renaming maps a successor to its orbit's node")?
-                        as u32
-                        + 1
-                };
-                out.push((m, g));
-            }
-            edges.push(out);
-        }
-        Ok(crate::cert::SymRaw { group, init, edges })
     }
 
     /// Each instance of fairness `f` (one per combination of its binders), evaluated on every

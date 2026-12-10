@@ -1,5 +1,5 @@
-//! A compact binary encoding of [`Value`]s, for certificates with many states (F0014 binary
-//! certificates). Self-describing: one tag byte, then LEB128 varints (zigzag for `Int`), with
+//! A compact binary encoding of [`Value`]s, for certificates with many states (F0014: a
+//! certificate's nodes are held as one [`Table`]). Self-describing: one tag byte, then LEB128 varints (zigzag for `Int`), with
 //! no field names, so a reader needs no types.
 //!
 //! | tag | value | then |
@@ -346,7 +346,7 @@ mod tests {
         assert_eq!(used, out.len());
     }
 
-    /// The tags are written to certificate files and read by `formal/Cert`.
+    /// The tags were a file format (F0014's binary certificates, retired in F0018 M12).
     #[test]
     fn tags_are_stable() {
         let mut out = Vec::new();

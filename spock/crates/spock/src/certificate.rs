@@ -1,6 +1,7 @@
 //! `spock check --certificate FILE` (F0014): check the model, and if it passes, write a
-//! certificate that it refines one of its `refines` specs, with the model's IR, for the Lean
-//! checker `spockcert` (`formal/Cert`).
+//! certificate that it refines one of its `refines` specs, with the model's IR. Its reader is
+//! F0016's Spock/TLC differential (`spockworld`, `tlc/transport.py`); the Lean checker of
+//! these files was retired (F0018 M12).
 
 use std::{
     fs::File,
@@ -83,21 +84,16 @@ struct Extra<'p> {
     program: &'p Program,
 }
 
-/// A path ending `.bin` gets the binary layout ([`Certificate::write_binary`]); any other gets
-/// JSON. Both are written as they are serialized, never held whole.
+/// The certificate as JSON, written as it is serialized, never held whole.
 fn write(certificate: &Certificate, extra: &Extra, path: &Path) -> std::io::Result<()> {
-    let mut w = BufWriter::new(File::create(path)?);
-    if path.extension().is_some_and(|e| e == "bin") {
-        certificate.write_binary(extra, &mut w)?;
-    } else {
-        #[derive(Serialize)]
-        struct Whole<'c> {
-            #[serde(flatten)]
-            extra: &'c Extra<'c>,
-            certificate: &'c Certificate,
-        }
-        serde_json::to_writer(&mut w, &Whole { extra, certificate })?;
+    #[derive(Serialize)]
+    struct Whole<'c> {
+        #[serde(flatten)]
+        extra: &'c Extra<'c>,
+        certificate: &'c Certificate,
     }
+    let mut w = BufWriter::new(File::create(path)?);
+    serde_json::to_writer(&mut w, &Whole { extra, certificate })?;
     w.flush()
 }
 

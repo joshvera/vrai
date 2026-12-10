@@ -136,12 +136,12 @@ struct CheckArgs {
     suite: suite::SuiteArgs,
     /// After a check that passes, write a certificate that the model refines one of its
     /// `refines` specs to FILE (F0014): the reachable graph, each state's image, and a ranking
-    /// per fairness condition of the spec, with the model's IR, for the Lean checker
-    /// (`formal/Cert`, `spockcert`). One model of one file.
+    /// per fairness condition of the spec, with the model's IR, as JSON. One model of one
+    /// file, without constraints, symmetry or view.
     #[arg(long, value_name = "FILE", conflicts_with_all = ["symbolic", "gpu", "cover", "ir"])]
     certificate: Option<std::path::PathBuf>,
     /// Write the model's IR to FILE as JSON (`spock_ir::Program`'s serde form) and check
-    /// nothing: what `spockcert --ir` compares a certificate's embedded program to (F0014).
+    /// nothing: the program a certificate embeds (F0014).
     #[arg(long, value_name = "FILE", conflicts_with_all = ["symbolic", "gpu", "cover", "ir", "certificate"])]
     ir_json: Option<std::path::PathBuf>,
     /// With `--certificate`, which of the model's `refines` to certify, from 0.

@@ -81,7 +81,7 @@ for p in "ewd840 ewd840__ring_of_3" "cache write_through_cache__live" "allocator
   fi
 done
 # The cache with its strong helper weakened: spock refuses it, so its World is the live
-# certificate carried with the weakened program (as ci/certs.sh forges it).
+# certificate carried with the weakened program.
 neg=spock/specs/zz_live_weak.spock
 cat spock/specs/write_through_cache.spock ci/live_weak.spock.tail > "$neg"
 trap 'rm -f "$neg"' EXIT

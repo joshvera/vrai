@@ -74,9 +74,11 @@ Other paths:
 - **Trace** does not reduce: `spock trace` against `shared_wire_order_sym` reports the
   violation at line 5 of the counterexample, so conformance runs were not affected.
 - **Walks** refuse a symmetry, as before.
-- **Certificates**: `spock check --certificate` writes a version 4 (symmetric) certificate for
-  `issue_sym`, an effect model with a refinement: 401 states, 216 renamings. `spockcert` did
-  not finish in 30 minutes on 4 cores; the plain `issue` certificate is the comparison.
+- **Certificates**: when this was measured, `spock check --certificate` wrote a version 4
+  (symmetric) certificate for `issue_sym`, an effect model with a refinement: 401 states, 216
+  renamings, and `spockcert` did not finish in 30 minutes on 4 cores. Symmetric certificates
+  and `spockcert` were retired since (F0018 M12): `--certificate` refuses a model with a
+  symmetry.
 - **Constants**: echo (`INITIATOR = choose ..`) and Huang (`LEADER`) are refused with
   `symmetry = [Node]`/`[Proc]`, as they should be.
 
@@ -125,6 +127,5 @@ constants are fixed and whose reachable code (handlers included, per binding) ha
 
 - Port the rest of spock PR 115 into vrai's `spock/` (`choose` second match, `sum` split), or
   bring the copy up to trunk 6dbf680.
-- A symmetric certificate of an effect model that `spockcert` checks in CI time.
 - Handler substitution and symmetry: no theorem relates a symmetric model with handler A to the
   same model with handler B.

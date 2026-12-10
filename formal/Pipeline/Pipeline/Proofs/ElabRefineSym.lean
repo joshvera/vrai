@@ -5,7 +5,7 @@ import Pipeline.Surface.Gen.Voting
 /-!
 # Kernel-checked verdicts about `.spock` files on orbit representatives
 
-`ci/certs_sym.txt`'s `paxos` `one_acceptor`, with the symmetry its file declares: `elabRefineSym`
+`paxos` `one_acceptor` (`ci/refines_expected.txt`), with the symmetry its file declares: `elabRefineSym`
 (`elabModelSym` for safety alone), the lowering, the search for representatives, the hints and
 `checkRefineSym` in one closed term that `decide +kernel` evaluates. Axioms: Lean's three. The larger three are in
 `Proofs/ElabRefineSymNative`.

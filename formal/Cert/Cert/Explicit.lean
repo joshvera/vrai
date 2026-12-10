@@ -1,7 +1,7 @@
 /-
 Certificates for refinements found by an explicit-state checker that dumps its state graphs,
 such as TLC (`tlc/`, F0016): the `LiveOracle` of a pair of labelled graphs and a refinement
-mapping, and `certify`, the same `LiveOracle.check` that `Spock.lean` runs, with its
+mapping, and `certify`, the `LiveOracle.check` of a certificate for them, with its
 soundness theorem `certify_sound`.
 
 Trust. The specs here are *defined* by the dumped graphs: the concrete spec's behaviors are
@@ -9,11 +9,10 @@ the paths of the concrete graph, the abstract spec's those of the abstract graph
 instance is the set of edges carrying its label, and the mapping is the dumped node map.
 That the graphs are the TLA+ specs' state graphs, that the labels mark the steps of the
 fairness actions, and that the map is the refinement mapping is what the dumping checker
-says, not what is proved: the dump is trusted, the status the `partial` evaluator has in
-`Spock.lean`. Everything after the dump (segments, `Q` bits, rankings) is checked.
+says, not what is proved: the dump is trusted. Everything after the dump (segments, `Q` bits, rankings) is checked.
 
-A pass is not vacuous: `certify` also runs the non-vacuity check that `SpockCert.certify`
-runs (`LiveOracle.nonvacuous`, Closure.lean): the concrete graph has an initial node and its
+A pass is not vacuous: `certify` also runs the non-vacuity check
+(`LiveOracle.nonvacuous`, Closure.lean): the concrete graph has an initial node and its
 fairness is machine closed on the certificate graph. So some path of the concrete graph, and
 an extension of every finite path, satisfies the fairness hypothesis of `certify_sound`
 (`certify_fair_extension`, `certify_nonvacuous`). Std only, Lean 4.36.
@@ -126,7 +125,7 @@ def oracle : LiveOracle Nat Nat Nat w.I w.K where
 
 end World
 
-/-- A certificate aligned with a `World` by the loader, as `SpockCert.File` is: edges and
+/-- A certificate aligned with a `World` by the loader: edges and
     initial states by their position in the oracle's `succ` and `inits`, fairness data by the
     World's spec instances. Node states and representatives are graph nodes. -/
 structure File where
@@ -238,8 +237,8 @@ theorem certify_closure_iff_reachable (w : World) (F : File)
     machine-closure test fails: then some finite path of the concrete graph has no extension
     in which each concrete fairness instance holds. The hypotheses `hc` and `hmc` contradict
     each other (`mcB_of_check`), so this says nothing about any dump; it is the instance of
-    `LiveOracle.fair_extension_iff_reachable` that `SpockCert.certify_not_closed` also is,
-    kept for the parallel. `tlccert` prints no such verdict. -/
+    `LiveOracle.fair_extension_iff_reachable` that the checker of spock's certificates had
+    too (deleted, F0018 M12), where the test could fail. `tlccert` prints no such verdict. -/
 theorem certify_not_closed (w : World) (F : File) (hc : w.oracle.check (F.lcert w) = true)
     (hr : w.oracle.reachable (F.lcert w) = true)
     (hmc : (w.oracle.fgraph (F.lcert w)).mcB w.sf (List.finRange _) = false) :
@@ -284,7 +283,8 @@ theorem mcB_of_check (w : World) (F : File) (hc : w.oracle.check (F.lcert w) = t
 /-- **What the non-vacuity conjunct of `certify` is, on a dump: "the concrete graph has an
     initial node".** The machine-closure half holds of every certificate that passes the
     `LiveOracle` check (`mcB_of_check`), so it rejects nothing; it is kept because `certify`
-    runs the same `LiveOracle.nonvacuous` as `SpockCert.certify`, where it can fail. -/
+    runs `LiveOracle.nonvacuous`, which can fail on a graph that is not a dump
+    (`ExplicitExamples`). -/
 theorem certify_iff (w : World) (F : File) :
     certify w F = true ↔ w.oracle.check (F.lcert w) = true ∧ w.c.init.size ≠ 0 := by
   have hinit : w.oracle.inits.isEmpty = false ↔ w.c.init.size ≠ 0 := by

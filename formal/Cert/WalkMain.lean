@@ -4,8 +4,8 @@ import SpockIR.Walks
 /-!
 `spockwalk IR WALKS OUT`: `spockir walks` (the model's initial states, successors and
 invariants at every state of the engine's walks), and with them what a certificate reads at
-those states, for every refinement the model declares, computed by the definitions
-`certify_sound` is about (`World`): which successors `succL` keeps (`succl`: the self-loops
+those states, for every refinement the model declares, computed by `World`'s definitions
+(`Cert/Spock.lean`): which successors `succL` keeps (`succl`: the self-loops
 removed), the image under the mapping (`callFn` on `map`), whether
 an initial state's image is one of the spec's initial states (`absInits`) and whether each
 step's images are a step of the spec or equal (`absSucc`), the fairness instances of the
