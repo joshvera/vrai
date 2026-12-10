@@ -125,7 +125,8 @@ structure Layout where
   cf : List Nat
   /-- The handlers' own actions: operations, actions on a handler, and what they bind. -/
   inner : List ActionId
-  /-- Each carrier field's interface constructor (its operation `new`), in the order of `cf`. -/
+  /-- Each carrier field's interface constructor, in the order of `cf`: fields of one interface
+  share it. -/
   ctor : List ActionId
   /-- Each carrier field's key type `K`, where it is a per-key carrier (`Map<K, H>`). -/
   key : List (Option TyId) := []
@@ -148,8 +149,11 @@ def Layout.carOf (L : Layout) (i : Nat) : Option Nat := L.cf.idxOf? i
 /-- Whether the carrier field `c` is a per-key carrier. -/
 def Layout.keyed (L : Layout) (c : Nat) : Bool := ((L.key[c]?).getD none).isSome
 
-/-- The carrier field whose constructor is `a`. -/
-def Layout.ctorOf (L : Layout) (a : ActionId) : Option Nat := L.ctor.idxOf? a
+/-- The carrier field the constructor `a` makes after the fields `used` were made: the first
+whose constructor is `a`. Fields of one interface share their constructor, so a row of
+constructors makes them in field order. -/
+def Layout.ctorAt (L : Layout) (a : ActionId) (used : List Nat) : Option Nat :=
+  (List.range L.ctor.length).find? fun i => L.ctor[i]? == some a && !used.contains i
 
 def Layout.mark (L : Layout) (a : ActionId) : Option OpMark := (L.marks[a]?).getD none
 
@@ -288,11 +292,19 @@ def Layout.of (p : Program) (marks : Array (Option OpMark)) : Except String Layo
       | _ => none
     | none => tyDef p f.ty
   let hts := cfs.map hOf
-  if hts.eraseDups.length != hts.length then
-    throw "two carrier fields of one handler type: an operation's interface would not name its field"
-  let ifaceOf (d : TypeId) : Option String := (ops.find? fun a => match p.actions[a]? with
-      | some act => act.params > 0 && (act.locals[0]?.map fun l => tyDef p l.ty == some d).getD false
-      | none => false).bind fun a => ((marks[a]?).getD none).map (·.iface)
+  let onD (d : TypeId) (a : ActionId) : Bool := match p.actions[a]? with
+    | some act => act.params > 0 && (act.locals[0]?.map fun l => tyDef p l.ty == some d).getD false
+    | none => false
+  let ifaceOf (d : TypeId) : Option String :=
+    (ops.find? (onD d)).bind fun a => ((marks[a]?).getD none).map (·.iface)
+  -- Several carrier fields may share a handler type when it implements one interface: an
+  -- operation then runs on the field its receiver names (`multiRecv`).
+  for d in hts.eraseDups do
+    let ifs := (ops.filter fun a => match d with
+      | some d => onD d a
+      | none => false).filterMap fun a => ((marks[a]?).getD none).map (·.iface)
+    if hts.count d > 1 && ifs.eraseDups.length > 1 then
+      throw "two carrier fields of a handler type that implements two interfaces"
   let onHandler := (List.range p.actions.size).filter fun a => match p.actions[a]? with
     | some act => act.params > 0 && (act.locals[0]?.map (isH ·.ty)).getD false
     | none => false
@@ -855,12 +867,12 @@ def multiYield (L : Layout) (F : Fr) (e : Expr) : StateT (List FnReq) TM ITm := 
 /-- The constructors that start `init` on a model with several carrier fields: binds
 `let l = I::new()` in a row, each with the carrier field `c` it makes, and the step after them
 (at most `n`). -/
-def ctorBlock (L : Layout) : Nat → Step → List (LocalId × Nat) × Step
-  | n + 1, s@(.bind l a [] k) => match L.mark a, L.ctorOf a with
+def ctorBlock (L : Layout) : Nat → List Nat → Step → List (LocalId × Nat) × Step
+  | n + 1, used, s@(.bind l a [] k) => match L.mark a, L.ctorAt a used with
     | some mk, some c =>
-      if mk.ctor then let r := ctorBlock L n k; ((l, c) :: r.1, r.2) else ([], s)
+      if mk.ctor then let r := ctorBlock L n (c :: used) k; ((l, c) :: r.1, r.2) else ([], s)
     | _, _ => ([], s)
-  | _, s => ([], s)
+  | _, _, s => ([], s)
 
 /-- The locals the constructors bind: the instance of their carrier field in the handle `h`. -/
 def ctorShapes (h : Var) (sh : Shapes) : List (LocalId × Nat) → Shapes
@@ -1006,7 +1018,7 @@ def trStep (L : Layout) : Nat → Fr → Step → StateT (List FnReq) TM ITm
             match F.ctor with
             | none => throw "an interface constructor outside init, or twice on a path"
             | some h =>
-              let (cs, rest) := ctorBlock L L.cf.length (.bind l a args k)
+              let (cs, rest) := ctorBlock L L.cf.length [] (.bind l a args k)
               if cs.length != L.cf.length || !(cs.map (·.2)).Nodup then
                 throw "a constructor that is not one of a row of constructors, one per carrier field"
               let k' ← trStep L n { F with sh := ctorShapes h F.sh cs, ctor := none } rest

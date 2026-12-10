@@ -7,7 +7,9 @@ result, then a match that yields), `State::tm_commit` of two-phase commit (an op
 without a result), and `State::write` / `State::init` of the keyed log (an operation at a key
 of a `Map<K, H>` carrier, and the carrier filled from the constructor's handler), and
 `State::write` / `State::deliver` / `State::init` of the replicated log (two carrier fields, one
-of them per key, and an operation on an instance after an operation on the other field). Each mutant breaks one rule; the checker must refuse the mutated action (and
+of them per key, and an operation on an instance after an operation on the other field), and
+`State::bump_left` / `State::bump_right` / `State::init` of the two counters (three carrier fields
+of one interface). Each mutant breaks one rule; the checker must refuse the mutated action (and
 `next`, which inlines it) and nothing else. The unmutated program is the control and must be accepted.
 
 usage: discipline_mutants.py DISCIPLINE_BIN IR_DIR WORK_DIR
@@ -334,6 +336,51 @@ def mutants_multi(p):
     return out
 
 
+def mutants_same(p):
+    """Two counters, three carrier fields of one interface: `left`, `right: Counter` and
+    `cells: Map<Node, Counter>`, made by one constructor three times. `bump_left` binds
+    `add(self.left, by)` and puts it back; `bump_right` binds `add(self.right, by)`, then `add`
+    on the instance that returned, and puts the second back."""
+    fields = [f["name"] for f in p["types"][p["state"]]["kind"]["Struct"]]
+    left, right = fields.index("left"), fields.index("right")
+    out = {}
+
+    # The left instance put back into `right`.
+    m = copy.deepcopy(p)
+    i, a = find_action(m, "State::bump_left")
+    y = first(a["body"], "Yield")["Yield"]
+    for u in y["kind"]["Update"]["updates"]:
+        if u[0] == [{"Field": left}]:
+            u[0] = [{"Field": right}]
+    out["same-wrong-field"] = (m, "State::bump_left")
+
+    # The second operation on `self.left`, a field of the same interface the step never took.
+    m = copy.deepcopy(p)
+    i, a = find_action(m, "State::bump_right")
+    b1 = first(a["body"], "Bind")["Bind"]
+    b2 = first(b1["then"], "Bind")["Bind"]
+    recv = copy.deepcopy(b1["args"][0])
+    recv["kind"]["Field"][1] = left
+    b2["args"][0] = recv
+    out["same-other-field"] = (m, "State::bump_right")
+
+    # The second operation on `self.right` again, which the first consumed.
+    m = copy.deepcopy(p)
+    i, a = find_action(m, "State::bump_right")
+    b1 = first(a["body"], "Bind")["Bind"]
+    b2 = first(b1["then"], "Bind")["Bind"]
+    b2["args"][0] = copy.deepcopy(b1["args"][0])
+    out["same-stale-receiver"] = (m, "State::bump_right")
+
+    # One constructor too few: `right` is never made.
+    m = copy.deepcopy(p)
+    j, a = find_action(m, "State::init")
+    b = first(a["body"], "Bind")["Bind"]
+    b.update(b["then"]["Bind"] | {"local": b["local"]})
+    out["same-ctor-missing"] = (m, "State::init")
+    return out
+
+
 def run(binary, path):
     r = subprocess.run([binary, path], capture_output=True, text=True)
     if r.returncode not in (0, 1):
@@ -358,6 +405,9 @@ def main():
     rl = json.load(open(os.path.join(ir_dir, "bench_effects_replicated_log__reliable_durable.json")))
     cases.append(("control-multi", rl, None))
     cases += [(k, m, a) for k, (m, a) in mutants_multi(rl).items()]
+    tc = json.load(open(os.path.join(ir_dir, "examples_effects_two_counters__m.json")))
+    cases.append(("control-same", tc, None))
+    cases += [(k, m, a) for k, (m, a) in mutants_same(tc).items()]
     bad = 0
     for name, (prog, why) in layouts.items():
         path = os.path.join(work, f"{name}.json")

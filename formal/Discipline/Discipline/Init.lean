@@ -117,16 +117,17 @@ def phL (ph : SpockIR.Env) : List (LocalId × Nat) → SpockIR.Env
   | [] => ph
   | (l, _) :: cs => phL (ph.put l (Wrap.hnd.apply (encEnv ph))) cs
 
-theorem Layout.ctorOf_some {a : ActionId} {cc : Nat} (h : L.ctorOf a = some cc) :
-    L.ctor[cc]? = some a := by
-  obtain ⟨hc, he, -⟩ := List.idxOf?_eq_some_iff.1 h
-  rw [List.getElem?_eq_getElem hc, he]
+theorem Layout.ctorAt_some {a : ActionId} {used : List Nat} {cc : Nat}
+    (h : L.ctorAt a used = some cc) : L.ctor[cc]? = some a := by
+  have := List.find?_some h
+  simp only [Bool.and_eq_true, beq_iff_eq] at this
+  exact this.1
 
-theorem ctorBlock_cases {n : Nat} {s : Step} {cs : List (LocalId × Nat)} {rest : Step}
-    (h : ctorBlock L n s = (cs, rest)) :
+theorem ctorBlock_cases {n : Nat} {used : List Nat} {s : Step} {cs : List (LocalId × Nat)}
+    {rest : Step} (h : ctorBlock L n used s = (cs, rest)) :
     (cs = [] ∧ rest = s) ∨ ∃ n' l a k mk cc cs', n = n' + 1 ∧ s = .bind l a [] k ∧
-      L.mark a = some mk ∧ L.ctorOf a = some cc ∧ cs = (l, cc) :: cs' ∧
-      ctorBlock L n' k = (cs', rest) := by
+      L.mark a = some mk ∧ L.ctorAt a used = some cc ∧ cs = (l, cc) :: cs' ∧
+      ctorBlock L n' (cc :: used) k = (cs', rest) := by
   unfold ctorBlock at h
   split at h
   · rename_i n' l a k
@@ -140,14 +141,14 @@ theorem ctorBlock_cases {n : Nat} {s : Step} {cs : List (LocalId × Nat)} {rest 
   · cases h; exact Or.inl ⟨rfl, rfl⟩
 
 /-- The constructor row binds carrier fields the layout has constructors for. -/
-theorem ctorBlock_lt : ∀ (n : Nat) (s : Step) {cs : List (LocalId × Nat)} {rest : Step},
-    ctorBlock L n s = (cs, rest) → ∀ lc ∈ cs, ∃ a, L.ctor[lc.2]? = some a
-  | n, s, cs, rest, h => by
+theorem ctorBlock_lt : ∀ (n : Nat) (s : Step) {used : List Nat} {cs : List (LocalId × Nat)}
+    {rest : Step}, ctorBlock L n used s = (cs, rest) → ∀ lc ∈ cs, ∃ a, L.ctor[lc.2]? = some a
+  | n, s, used, cs, rest, h => by
     rcases ctorBlock_cases h with ⟨rfl, -⟩ | ⟨n', l, a, k, mk, cc, cs', rfl, rfl, -, hcc, rfl, hk⟩
     · intro lc hlc; cases hlc
     · intro lc hlc
       rcases List.mem_cons.1 hlc with rfl | hm
-      · exact ⟨a, L.ctorOf_some hcc⟩
+      · exact ⟨a, L.ctorAt_some hcc⟩
       · exact ctorBlock_lt n' k hk lc hm
 
 /-- What a run of a constructor binds. -/
@@ -158,11 +159,11 @@ theorem evals_nil' {real : SpockIR.Env} : (sem c fuel).evals real [] = .ok [] :=
   rw [sem_evals]; simp only [evalsF]; rfl
 
 /-- The IR runs of the constructor row, forward. -/
-theorem ctorBlock_fwd : ∀ (n : Nat) (s : Step) {cs : List (LocalId × Nat)} {rest : Step},
-    ctorBlock L n s = (cs, rest) → ∀ {real : SpockIR.Env} {s' : Val},
+theorem ctorBlock_fwd : ∀ (n : Nat) (s : Step) {used : List Nat} {cs : List (LocalId × Nat)}
+    {rest : Step}, ctorBlock L n used s = (cs, rest) → ∀ {real : SpockIR.Env} {s' : Val},
     Steps (sem c fuel) real s (.ok s') →
     ∃ ys, All2 (CRun L c fuel) cs ys ∧ Steps (sem c fuel) (putL real cs ys) rest (.ok s')
-  | n, s, cs, rest, h, real, s', hs => by
+  | n, s, used, cs, rest, h, real, s', hs => by
     rcases ctorBlock_cases h with ⟨rfl, rfl⟩ | ⟨n', l, a, k, mk, cc, cs', rfl, rfl, -, hcc, rfl, hk⟩
     · exact ⟨[], .nil, hs⟩
     · cases hs with
@@ -170,22 +171,22 @@ theorem ctorBlock_fwd : ∀ (n : Nat) (s : Step) {cs : List (LocalId × Nat)} {r
         rename_i vals succs y
         rw [evals_nil'] at hv; cases hv
         obtain ⟨ys, hys, hst⟩ := ctorBlock_fwd n' k hk hrest
-        exact ⟨y :: ys, .cons ⟨a, L.ctorOf_some hcc, (call_sem_ok hcall _).1 hmem⟩ hys, hst⟩
+        exact ⟨y :: ys, .cons ⟨a, L.ctorAt_some hcc, (call_sem_ok hcall _).1 hmem⟩ hys, hst⟩
 
 /-- The IR runs of the constructor row, backward. -/
-theorem ctorBlock_bwd : ∀ (n : Nat) (s : Step) {cs : List (LocalId × Nat)} {rest : Step},
-    ctorBlock L n s = (cs, rest) → ∀ {real : SpockIR.Env} {ys : List Val},
+theorem ctorBlock_bwd : ∀ (n : Nat) (s : Step) {used : List Nat} {cs : List (LocalId × Nat)}
+    {rest : Step}, ctorBlock L n used s = (cs, rest) → ∀ {real : SpockIR.Env} {ys : List Val},
     All2 (CRun L c fuel) cs ys → ∀ {r : Except Err Val},
     Steps (sem c fuel) (putL real cs ys) rest r →
     (∃ e, Steps (sem c fuel) real s (.error e)) ∨ Steps (sem c fuel) real s r
-  | n, s, cs, rest, h, real, ys, hys, r, hr => by
+  | n, s, used, cs, rest, h, real, ys, hys, r, hr => by
     rcases ctorBlock_cases h with ⟨rfl, rfl⟩ | ⟨n', l, a, k, mk, cc, cs', rfl, rfl, -, hcc, rfl, hk⟩
     · cases hys; exact Or.inr hr
     · cases hys with
       | cons hy hys =>
         rename_i y ys
         obtain ⟨a', ha', hrun⟩ := hy
-        rw [L.ctorOf_some hcc] at ha'; cases ha'
+        rw [L.ctorAt_some hcc] at ha'; cases ha'
         cases hcall : (sem c fuel).call a [] with
         | error e => exact Or.inl ⟨e, .bindCallErr evals_nil' hcall⟩
         | ok succs =>

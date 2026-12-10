@@ -1,0 +1,47 @@
+// Two fields of one effect trait, `left` and `right: any Counter`, and a per-key field of it,
+// `cells` (F0014 rev 2.15). A trace line names the field an operation ran on as `left.add`.
+
+type Node = 0..2;
+trait Counter {
+    action new() -> Self;
+    action add(self, by: Node) -> (Self, Int);
+}
+struct Cell { n: 0..=4 }
+impl Counter for Cell {
+    action new() -> Self { Cell { n: 0 } }
+    action add(self, by: Node) -> (Self, Int) {
+        let m = (self.n + by) % 5;
+        (Cell { n: m }, m)
+    }
+}
+struct State { left: any Counter, right: any Counter, cells: Map<Node, any Counter> }
+impl State {
+    action init() -> State {
+        let left = Counter::new();
+        let right = Counter::new();
+        let c = Counter::new();
+        State { left, right, cells: { k -> c for k: Node } }
+    }
+    action bump_left(self, by: Node) -> State {
+        let (l, r) = self.left.add(by);
+        Self { ..self, left: l }
+    }
+    action bump_right(self, by: Node) -> State {
+        let (h, r) = self.right.add(by);
+        let (h2, r2) = h.add(by);
+        let k = h2;
+        Self { ..self, right: k }
+    }
+    action bump_cell(self, k: Node) -> State {
+        let (h, r) = self.cells[k].add(1);
+        Self { ..self, cells: self.cells.update(k, h) }
+    }
+    action next(self) -> State {
+        any {
+            any by: Node { self.bump_left(by) },
+            any by: Node { self.bump_right(by) },
+            any k: Node { self.bump_cell(k) },
+        }
+    }
+}
+model m { type Counter = Cell; init = State::init; next = State::next; deadlock = false; }

@@ -1,6 +1,6 @@
 # F0014 - Effects, certificates and effect traces in Spock
 
-- Status: Draft, rev 2.15 (effects are traits, §1; rev 2.14 the Lean discipline check covers several interfaces, §1; rev 2.13 the walk diff covers what a certificate reads, §2; rev 2.12 an exact machine-closure test, §2; rev 2.11 added binary certificates and chunk-local loading, rev 2.10 §4, the raft-rs case study). All three parts are built; this text describes what is built, and
+- Status: Draft, rev 2.16 (several fields of one interface, §1 and §3; rev 2.15 effects are traits, §1; rev 2.14 the Lean discipline check covers several interfaces, §1; rev 2.13 the walk diff covers what a certificate reads, §2; rev 2.12 an exact machine-closure test, §2; rev 2.11 added binary certificates and chunk-local loading, rev 2.10 §4, the raft-rs case study). All three parts are built; this text describes what is built, and
   "Not yet" lists what isn't. Fork RFD; not proposed upstream.
 - Retired in part (F0018 M12): the certificate route of §2 is deleted. `spockcert`, `certify`
   and its theorems, the kernel-checked files, binary certificates, `certificates.yml` and
@@ -109,8 +109,8 @@ handler. A **carrier** is a struct with an interface field.
   make a second state with its own handler; the model's `init` setting is the only way in.
 - **Types.** No field, parameter, constant, alias, variant payload, function result, local
   annotation or binder domain names a carrier, except an action of the carrier that returns
-  it (or it and a value). An interface type is only a struct field's type, one field per
-  interface (§3). Nothing but the binding and the handler's own actions names a handler, so
+  it (or it and a value). An interface type is only a struct field's type; several fields may
+  hold one interface (rev 2.16, below). Nothing but the binding and the handler's own actions names a handler, so
   a handler literal (`Bag { .. }`) or `Bag::new()` in the model is refused.
 - **Opacity.** An interface value (the current state's field, or a local an operation bound)
   is only the receiver of an operation or the value put back into the state. The functions
@@ -212,6 +212,18 @@ the fields in one row of constructors; a yield puts back every field an operatio
 one carrier field the term and the theorems are unchanged. The four replicated_log models
 accept every action, and 8 IR mutants on it are refused or accepted as expected
 (`ci/discipline.sh`).
+
+### Several fields of one interface (rev 2.16)
+
+Dec 10 (Leo's `bench/traits/dual_pipeline_traits.spock`: `left: any Pipeline, right: any
+Pipeline`). Two fields may hold one interface; until rev 2.16 the front end refused the second
+because a trace line's op named only the interface. Both checks already tracked held handlers
+per field; the typed check now tags a held handler with its carrier field (`Interface
+(State.field)`), not the interface, so an instance goes back only into the field it came from
+(`typed_cases/f3_same_swap`, `f4_same_cross`, `ok_same_iface`). A trace line names the field as
+`left.advance` (§3). The Lean discipline check accepts such models (`docs/discipline.md`,
+"Several carrier fields"). `dual_8/20/50` check with Leo's counts: 972, 5,292 and 31,212
+states. `examples/effects/two_counters.spock` has three fields of one interface, one per key.
 
 ### Not yet
 
@@ -743,7 +755,9 @@ Not yet:
 A log line is `{action, args, ops, state}` (RFD0008 plus `ops`).
 
 - **Format.** `"ops": [{"op": "Net.send", "args": [1, "Token"], "res": "Delivered"}]`. `op`
-  is `Interface.op`, or `op` alone when one interface has it; `args` are the arguments after
+  is `Interface.op`, `field.op` for the carrier field it ran on (rev 2.16), or `op` alone when
+  one interface has it. Where several fields hold the interface, `Interface.op` and `op` say
+  nothing of the field, and the spec's operations in a miss are written `field.op`; `args` are the arguments after
   the handler; `res` is `T` of `-> (I, T)`. `args` and `res` may be left out or `null`. A line
   without `ops` says nothing of them, as RFD0008 reads any field a line leaves out; `[]` says
   the step did none.
@@ -762,8 +776,11 @@ A log line is `{action, args, ops, state}` (RFD0008 plus `ops`).
   match the line's patterns by word, as arguments do. A miss whose action and arguments match
   reports `Why::Ops` with a few of the lists the spec's step does.
 - **Rules enforced.** `hidden` may not list an action that does an operation (the log would
-  not show it). One field per interface, so an operation names its instance; `on` is not
-  read.
+  not show it).
+- **Fields (rev 2.16).** The compiler records, for `spock trace` only, the carrier field each
+  recorded operation runs on (`OpCode::field`): `s.f`, `s.f[k]`, or a local an operation on
+  `f` bound. A search compiles none of it. `on` on an operation of fields with and without
+  keys needs the field named.
 - **Ends of a log.** Lines end well by construction (failures are results). A driver's
   `DriverError::NotEnabled` on a first operation writes no line; any other `DriverError`
   ends the log (rev 9). That is the driver's and is unchanged here.

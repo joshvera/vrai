@@ -753,7 +753,7 @@ inductive Tr (L : Layout) (S : List FnReq) : Fr → Nat → Step → ITm → Pro
   | mctor {F : Fr} {k : Nat} {l : LocalId} {a : ActionId} {args : List Expr} {ks : Step}
       {mk : OpMark} {h : Var} {cs : List (LocalId × Nat)} {rest : Step} {t : ITm} :
       L.multi = true → L.mark a = some mk → mk.ctor = true → F.ctor = some h →
-      ctorBlock L L.cf.length (.bind l a args ks) = (cs, rest) → cs.length = L.cf.length →
+      ctorBlock L L.cf.length [] (.bind l a args ks) = (cs, rest) → cs.length = L.cf.length →
       (cs.map (·.2)).Nodup →
       Tr L S { F with sh := ctorShapes h F.sh cs, ctor := none } k rest t →
       Tr L S F k (.bind l a args ks) (ctorTerm F.fr cs t)
@@ -1374,7 +1374,7 @@ theorem trStep_ok : ∀ n, TrOK L n
           | none => rw [hct] at h; xs at h
           | some hc =>
             rw [hct] at h
-            cases hb : ctorBlock L L.cf.length (.bind l a args ks) with
+            cases hb : ctorBlock L L.cf.length [] (.bind l a args ks) with
             | mk cs rest =>
             simp only [hb] at h
             by_cases hbad : (cs.length != L.cf.length || !(cs.map (·.2)).Nodup) = true

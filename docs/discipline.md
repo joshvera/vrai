@@ -100,7 +100,8 @@ part there (`opAt`, `fillAt`). The IR forms and their terms:
 
 * `init` starts with a row of `n` constructor binds, one per carrier field in any order
   (`ctorBlock`); each local gets the shape `inst h h c none`, the component `c` of the handle
-  to come. The theorems take the handle from `CtorRun`: with one field, a run of its
+  to come. Fields of one interface share a constructor action, so the row assigns its calls to
+  those fields in field order (`Layout.ctorAt`): the first call makes the first such field. The theorems take the handle from `CtorRun`: with one field, a run of its
   constructor; with several, a tuple whose component `c` is a run of field `c`'s constructor.
 * An operation names its receiver by field: `self.f.op(..)`, `self.f[k].op(..)`, or an
   instance an earlier operation on the same field returned (`multiRecv`). Its result is an
@@ -117,8 +118,14 @@ soundness invariant adds `CurOK`: a handle current for `c` agrees with the live 
 component `c`. That is what lets an instance taken before an operation on another field be
 put back, and refuses one taken before an operation on its own field.
 
-`translate` refuses a layout whose carrier fields repeat or whose constructors are not one per
-field. With one field the theorems are unchanged; `faithful`, `faithful_init` and
+Several carrier fields may hold one interface (`left: any Pipeline, right: any Pipeline`,
+F0014 rev 2.15). Nothing above names a field by its interface: an operation's field is its
+receiver's, and an instance goes back only into the field it came from. `translate` refuses a
+handler type that implements two interfaces when two carrier fields hold it, since a field's
+interface would then be unknown, and a row of constructors that does not make each field once.
+`ci/discipline.sh` checks `two_counters` (three fields of one interface, one per key) and
+Leo's `dual_8/20/50`, and `ci/discipline_mutants.py` refuses a swapped field, an operation on
+the other field of the interface, a stale receiver and a missing constructor. With one field the theorems are unchanged; `faithful`, `faithful_init` and
 `accepted_discipline` are stated with `plugL`/`carrierL`, which are `plug`/`carrier` on a
 one-field layout (`plugL_one`, `carrierL_one`).
 
@@ -131,8 +138,8 @@ corpus model, whether the bridge's two hypotheses hold for `next` (pass, fail, o
 
 ## Scope
 
-* Carrier fields of an interface's type or `Map<K, H>`, any number, one per interface, each with
-  one constructor in `init`'s first row. One key per path.
+* Carrier fields of an interface's type or `Map<K, H>`, any number, several of one interface
+  allowed, each made by one constructor call in `init`'s first row. One key per path.
 * Per action: `init`, `next` and every action whose first parameter is the state. Everything
   `next` binds is translated inside it.
 * Not translated: invariants, temporal properties, fairness, refinement maps. They may read
