@@ -101,6 +101,35 @@ def fitsF : List Nat → Nat → Prop
   | [i], n => i < n
   | cf, n => ∀ i ∈ cf, i < n
 
+/-- With several carrier fields, the handle is the tuple of them. -/
+def TupOK : List Nat → Val → Prop
+  | [_], _ => True
+  | cf, t => ∃ xs, t = .tuple xs ∧ xs.length = cf.length
+
+theorem TupOK.multi {cf : List Nat} {t : Val} (hm : 1 < cf.length) (h : TupOK cf t) :
+    ∃ xs, t = .tuple xs ∧ xs.length = cf.length := by
+  match cf, hm, h with
+  | _ :: _ :: _, _, h => exact h
+
+theorem TupOK.of_multi {cf : List Nat} {xs : List Val} (hl : xs.length = cf.length) :
+    TupOK cf (.tuple xs) := by
+  match cf with
+  | [_] => trivial
+  | [] => exact ⟨xs, rfl, hl⟩
+  | _ :: _ :: _ => exact ⟨xs, rfl, hl⟩
+
+theorem Layout.multi_iff {L : Layout} : L.multi = true ↔ 1 < L.cf.length := by
+  simp [Layout.multi]
+
+/-- A layout with one carrier field. -/
+theorem Layout.single {L : Layout} (hm : L.multi = false) (hne : L.cf ≠ []) : L.cf = [L.cf0] := by
+  have h1 : L.cf.length ≤ 1 := by simpa [Layout.multi] using hm
+  unfold Layout.cf0
+  match hc : L.cf, h1, hne with
+  | [], _, hne => exact absurd rfl hne
+  | [_], _, _ => rfl
+  | _ :: _ :: _, h1, _ => simp at h1
+
 /-- Put the handle back into a state's carrier fields. -/
 def plugL (cf : List Nat) : Val → Val → Val
   | .struct T fs, t => .struct T (plugF cf fs t)
@@ -1659,57 +1688,152 @@ theorem hndOK_callee (env : CEnv) (h : Var) : HndOK env [(0, .st h)] := fun l hh
   | zero => simp [Shapes.get, List.lookup] at hl
   | succ l => simp [Shapes.get, List.lookup] at hl
 
+/-- A number below a bound differs from one at or above it. -/
+theorem ne_of_lt_le {a k b : Nat} (h1 : a < k) (h2 : k ≤ b) : a ≠ b :=
+  Nat.ne_of_lt (Nat.lt_of_lt_of_le h1 h2)
+
+/-- The live handle is current for every carrier field. -/
+theorem Fr.current_live (F : Fr) (c : Nat) : F.current F.live c = true := by
+  simp [Fr.current, Fr.since]
+
+/-- On a model with several carrier fields: the live handle is the tuple of the carrier fields,
+and a handle current for `c` (`Fr.current`) is a variable below `k`, not the frame variable,
+whose part `c` is the live handle's. -/
+def CurOK (L : Layout) (F : Fr) (k : Nat) (env : CEnv) : Prop :=
+  L.multi = true →
+    (∃ xs, env F.live = .hnd (.tuple xs) ∧ xs.length = L.cf.length) ∧
+    ∀ h c, F.current h c = true → h < k ∧ h ≠ F.fr ∧
+      ∃ m m', env h = .hnd m ∧ env F.live = .hnd m' ∧ part L.cf c m = part L.cf c m'
+
+theorem CurOK.mono {env : CEnv} (h : CurOK L F k env) {k' : Nat} (hk : k ≤ k') :
+    CurOK L F k' env := fun hm =>
+  ⟨(h hm).1, fun h' c hc => by
+    obtain ⟨h1, h2, h3⟩ := (h hm).2 h' c hc
+    exact ⟨Nat.lt_of_lt_of_le h1 hk, h2, h3⟩⟩
+
+/-- Rebinding a variable that is no current handle keeps the invariant. -/
+theorem CurOK.rebind {env : CEnv} (h : CurOK L F k env) {x : Var}
+    (hx : ∀ h' c, F.current h' c = true → h' ≠ x) (v : Source.Val Val Val) :
+    CurOK L F k (Source.upd env x v) := fun hm => by
+  have hl : F.live ≠ x := hx _ 0 (F.current_live 0)
+  refine ⟨by rw [Source.upd_other _ _ hl]; exact (h hm).1, fun h' c hc => ?_⟩
+  rw [Source.upd_other _ _ (hx h' c hc), Source.upd_other _ _ hl]
+  exact (h hm).2 h' c hc
+
+theorem CurOK.fresh {env : CEnv} (h : CurOK L F k env) {x : Var} (hx : k ≤ x)
+    (v : Source.Val Val Val) : CurOK L F k (Source.upd env x v) := by
+  by_cases hm : L.multi = true
+  · exact h.rebind (fun h' c hc => ne_of_lt_le ((h hm).2 h' c hc).1 hx) v
+  · exact fun hm' => absurd hm' hm
+
+theorem CurOK.frame {env : CEnv} (h : CurOK L F k env) (v : Source.Val Val Val) :
+    CurOK L F k (Source.upd env F.fr v) := by
+  by_cases hm : L.multi = true
+  · exact h.rebind (fun h' c hc => ((h hm).2 h' c hc).2.1) v
+  · exact fun hm' => absurd hm' hm
+
+/-- With one carrier field the invariant says nothing. -/
+theorem CurOK.single {env : CEnv} (hm : L.multi = false) : CurOK L F k env :=
+  fun hm' => by rw [hm] at hm'; cases hm'
+
 /-- The invariant of a frame after the interface's constructor: its variables are below `k`,
-its locals are related by their shapes, its handle-shaped locals name handles, and its frame
-variable holds the placeholder environment. -/
+its locals are related by their shapes, its handle-shaped locals name handles, its frame
+variable holds the placeholder environment, and, with several carrier fields, the handles
+current for a carrier field agree with the live handle on it (`CurOK`). -/
 structure Inv (L : Layout) (F : Fr) (k : Nat) (real ph : SpockIR.Env) (env : CEnv) : Prop where
   ct : F.ctor = none
   ok : FrOK F.fr F.sh k
   loc : Loc L.cf env F.sh real ph
   hd : HndOK env F.sh
   fr : env F.fr = .data (encEnv ph)
-
-/-- A number below a bound differs from one at or above it. -/
-theorem ne_of_lt_le {a k b : Nat} (h1 : a < k) (h2 : k ≤ b) : a ≠ b :=
-  Nat.ne_of_lt (Nat.lt_of_lt_of_le h1 h2)
+  cur : CurOK L F k env
 
 /-- The invariant holds for any later bound on the variables. -/
 theorem Inv.mono (h : Inv L F k real ph env) {k' : Nat} (hk : k ≤ k') : Inv L F k' real ph env :=
-  ⟨h.ct, h.ok.mono hk, h.loc, h.hd, h.fr⟩
+  ⟨h.ct, h.ok.mono hk, h.loc, h.hd, h.fr, h.cur.mono hk⟩
 
 /-- Binding a fresh variable keeps the invariant. -/
 theorem Inv.fresh (h : Inv L F k real ph env) {x : Var} (hx : k ≤ x) (val : Source.Val Val Val) :
     Inv L F k real ph (upd env x val) :=
   ⟨h.ct, h.ok, h.loc.upd_env val (h.ok.fresh hx), h.hd.upd (h.ok.fresh hx) val, by
-    rw [Source.upd_other _ _ (ne_of_lt_le h.ok.1 hx)]; exact h.fr⟩
+    rw [Source.upd_other _ _ (ne_of_lt_le h.ok.1 hx)]; exact h.fr, h.cur.fresh hx val⟩
 
 /-- Rebinding the frame variable to related environments keeps the invariant. -/
 theorem Inv.rebind (h : Inv L F k real ph env) {real' ph' : SpockIR.Env}
     (hloc : Loc L.cf env F.sh real' ph') :
     Inv L F k real' ph' (upd env F.fr (.data (encEnv ph'))) :=
-  ⟨h.ct, h.ok, hloc.upd_env _ h.ok.frame, h.hd.upd h.ok.frame _, Source.upd_same _ _ _⟩
+  ⟨h.ct, h.ok, hloc.upd_env _ h.ok.frame, h.hd.upd h.ok.frame _, Source.upd_same _ _ _,
+    h.cur.frame _⟩
 
 /-- Binding a local to related values, in both environments and in the frame variable. -/
 theorem Inv.put (h : Inv L F k real ph env) (l : LocalId) {shp : Shape} {v w : Val}
-    (hv : RelV L.cf env shp v w) (hs : ∀ hh, hh ∈ hvar shp → hh < k ∧ hh ≠ F.fr)
-    (live : Var) :
-    Inv L { F with sh := F.sh.set l shp, live := live } k (real.put l v)
+    (hv : RelV L.cf env shp v w) (hs : ∀ hh, hh ∈ hvar shp → hh < k ∧ hh ≠ F.fr) :
+    Inv L { F with sh := F.sh.set l shp } k (real.put l v)
       (ph.put l w) (upd env F.fr (.data (encEnv (ph.put l w)))) :=
   ⟨h.ct, h.ok.set l hs, (h.loc.put hv).upd_env _ (h.ok.set l hs).frame,
     (h.hd.set l fun hh e => by subst e; exact ⟨v, hv⟩).upd (h.ok.set l hs).frame _,
-    Source.upd_same _ _ _⟩
+    Source.upd_same _ _ _, h.cur.frame _⟩
 
-/-- The invariant does not read the operations since the frame's start. -/
+/-- The handles current in a frame with no operations since its start: the live handle. -/
+theorem Fr.current_nil {F : Fr} (hs : F.steps = []) {h : Var} {c : Nat}
+    (hc : F.current h c = true) : h = F.live := by
+  unfold Fr.current Fr.since at hc
+  rw [hs] at hc
+  by_cases hh : h = F.live
+  · exact hh
+  · simp [hh, stepsSince] at hc
+
+/-- The invariant does not need the operations since the frame's start. -/
 theorem Inv.reset (h : Inv L F k real ph env) : Inv L { F with steps := [] } k real ph env :=
-  ⟨h.ct, h.ok, h.loc, h.hd, h.fr⟩
+  ⟨h.ct, h.ok, h.loc, h.hd, h.fr, fun hm => ⟨(h.cur hm).1, fun h' c hc => by
+    have := Fr.current_nil (F := { F with steps := [] }) rfl hc
+    subst this
+    exact (h.cur hm).2 _ c (F.current_live c)⟩⟩
 
-/-- `Inv.put` with one carrier field. -/
-theorem Inv.put1 (h : Inv L F k real ph env) (hL : L.cf = [L.cf0]) (l : LocalId) {shp : Shape}
-    {v w : Val} (hv : RelV [L.cf0] env shp v w) (hs : ∀ hh, hh ∈ hvar shp → hh < k ∧ hh ≠ F.fr)
-    (live : Var) :
+/-- A frame with no operations since its start, whose live handle is a tuple of the carrier
+fields, a variable below `k` and not the frame variable. -/
+theorem CurOK.start {env : CEnv} (hs : F.steps = []) (hk : F.live < k) (hfr : F.live ≠ F.fr)
+    {t : Val} (he : env F.live = .hnd t) (ht : TupOK L.cf t) : CurOK L F k env := fun hm => by
+  obtain ⟨xs, rfl, hl⟩ := ht.multi (Layout.multi_iff.1 hm)
+  refine ⟨⟨xs, he, hl⟩, fun h c hc => ?_⟩
+  have := Fr.current_nil hs hc
+  subst this
+  exact ⟨hk, hfr, _, _, he, he, rfl⟩
+
+/-- The frame after a bound model action: the state local holds the handle `h'` the action
+returned, now live, with no operations since. -/
+theorem Inv.callPut (h : Inv L F k real ph env) (l : LocalId) {h' : Var} {t1 : Val}
+    {T1 : TypeId} {fs1 : List Val} (he : env h' = .hnd t1) (hlt : fitsF L.cf fs1.length)
+    (hk : h' < k) (hne : h' ≠ F.fr) (ht : TupOK L.cf t1) :
+    Inv L { F with sh := F.sh.set l (.st h'), live := h', steps := [] } k
+      (real.put l (.struct T1 (plugF L.cf fs1 t1))) (ph.put l (.struct T1 fs1))
+      (upd env F.fr (.data (encEnv (ph.put l (.struct T1 fs1))))) :=
+  let h2 := h.put l (shp := .st h') (v := .struct T1 (plugF L.cf fs1 t1)) (w := .struct T1 fs1)
+    ⟨t1, T1, fs1, he, rfl, hlt, rfl⟩ (fun hh hhv => by
+      simp only [Discipline.hvar, List.mem_singleton] at hhv
+      subst hhv; exact ⟨hk, hne⟩)
+  ⟨h2.ct, h2.ok, h2.loc, h2.hd, h2.fr,
+    CurOK.start (F := { F with sh := F.sh.set l (.st h'), live := h', steps := [] }) rfl hk hne
+      (by rw [Source.upd_other _ _ hne]; exact he) ht⟩
+
+/-- The handle of the live state is a tuple of the carrier fields. -/
+theorem Inv.tupOf (h : Inv L F k real ph env) (hne : L.cf ≠ []) {hv : Var} (hl : hv = F.live)
+    {t : Val} (he : env hv = .hnd t) : TupOK L.cf t := by
+  by_cases hm : L.multi = true
+  · obtain ⟨xs, hx, hlen⟩ := (h.cur hm).1
+    rw [← hl, he] at hx
+    cases hx
+    exact TupOK.of_multi hlen
+  · rw [L.single (by simpa using hm) hne]; trivial
+
+/-- `Inv.put` with one carrier field, and any live handle. -/
+theorem Inv.put1 (h : Inv L F k real ph env) (hL : L.cf = [L.cf0]) (hm : L.multi = false)
+    (l : LocalId) {shp : Shape} {v w : Val} (hv : RelV [L.cf0] env shp v w)
+    (hs : ∀ hh, hh ∈ hvar shp → hh < k ∧ hh ≠ F.fr) (live : Var) :
     Inv L { F with sh := F.sh.set l shp, live := live } k (real.put l v)
       (ph.put l w) (upd env F.fr (.data (encEnv (ph.put l w)))) :=
-  h.put l (hL ▸ hv) hs live
+  let h' := h.put l (hL ▸ hv) hs
+  ⟨h'.ct, h'.ok, h'.loc, h'.hd, h'.fr, CurOK.single hm⟩
 
 /-- The variables of the shape a `let` binds are named by the frame. -/
 theorem LetOK.hvar {v : Expr} {shp : Shape} (h : LetOK cf S sh v shp) :
@@ -1873,7 +1997,8 @@ theorem Inv.key (h : Inv L F k real ph env) (kl : LocalId) {av : Var} (hav : av 
     h.ok.set kl (fun hh hhv => by
       simp only [Discipline.hvar, List.mem_singleton] at hhv
       subst hhv; exact hav)
-  refine ⟨h.ct, hok, ⟨h.loc.1, fun i h₁ h₂ => ?_⟩, h.hd.set kl (fun _ e => by cases e), h.fr⟩
+  refine ⟨h.ct, hok, ⟨h.loc.1, fun i h₁ h₂ => ?_⟩, h.hd.set kl (fun _ e => by cases e), h.fr,
+    h.cur⟩
   rw [Shapes.get_set]
   by_cases hi : i = kl
   · subst hi
@@ -1988,15 +2113,6 @@ theorem ofArgs_loc {h : Var} {t : Val} {T : TypeId} {fs vs : List Val} (he : env
     show RelV cf env .data _ _
     simp [RelV]
 
-/-- A layout with one carrier field. -/
-theorem Layout.single {L : Layout} (hm : L.multi = false) (hne : L.cf ≠ []) : L.cf = [L.cf0] := by
-  have h1 : L.cf.length ≤ 1 := by simpa [Layout.multi] using hm
-  unfold Layout.cf0
-  match hc : L.cf, h1, hne with
-  | [], _, hne => exact absurd rfl hne
-  | [_], _, _ => rfl
-  | _ :: _ :: _, h1, _ => simp at h1
-
 /-! ## The two directions -/
 
 /-- What the theorems assume of a model: the evaluator runs the layout's program, the functions
@@ -2011,13 +2127,14 @@ structure Hyp (L : Layout) (c : Ctx) (fuel : Nat) (S : List FnReq) : Prop where
 state with the returned handle in the carrier field. -/
 def Good (L : Layout) (o : Out Unit Err (Val × Val)) (s' : Val) : Prop :=
   ∃ T fs t', o = .ok (.struct T fs, t') () ∧ fitsF L.cf fs.length ∧
-    s' = .struct T (plugF L.cf fs t')
+    s' = .struct T (plugF L.cf fs t') ∧ TupOK L.cf t'
 
 /-- A good outcome with one carrier field. -/
 theorem Good.one {L : Layout} (hL : L.cf = [L.cf0]) {o : Out Unit Err (Val × Val)} {s' : Val} :
     Good L o s' ↔ ∃ T fs t', o = .ok (.struct T fs, t') () ∧ L.cf0 < fs.length ∧
       s' = .struct T (fs.set L.cf0 t') := by
-  unfold Good; rw [hL]; rfl
+  unfold Good; rw [hL]
+  simp only [fitsF_one, plugF_one, TupOK, and_true]
 
 /-- The handle variable of the only shaped local of a callee's frame. -/
 theorem hvar_callee {h hh : Var} {l : LocalId}
@@ -2161,7 +2278,7 @@ theorem tr_fwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
       rw [hp] at hr
       have hI' := hI.put l hr (fun hh hhv => by
         obtain ⟨l0, hl0⟩ := hl.hvar hh hhv
-        exact hI.ok.2 l0 hh hl0) F.live
+        exact hI.ok.2 l0 hh hl0)
       obtain ⟨log, o, hk, hg⟩ := ih hI' hrest
       refine ⟨log, o, ?_, hg⟩
       simp only [ITm.toTm]
@@ -2178,7 +2295,7 @@ theorem tr_fwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
       domainF_clean c L.cf S H.fns _ fuel hd hI.loc.agE
     rw [heq] at hdom
     obtain ⟨log, o, hk, hg⟩ :=
-      ih (hI.put l (shp := .data) rfl (fun hh hhv => by cases hhv) F.live) hrest
+      ih (hI.put l (shp := .data) rfl (fun hh hhv => by cases hhv)) hrest
     refine ⟨log, o, ?_, hg⟩
     simp only [ITm.toTm]
     refine SEval.actOk (s' := ()) ?_ hk
@@ -2295,7 +2412,7 @@ theorem tr_fwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
         (Nat.le_of_lt (Nat.lt_of_le_of_lt hx hlt2))
     have he2 : (upd (upd (upd env av (.data (.seq vs))) h' (.hnd t')) x (.data r)) h' = .hnd t' := by
       rw [Source.upd_other _ _ hne, Source.upd_same]
-    have hI3 := hI2.put1 hL l (hrel _ he2) (fun hh hhv => by
+    have hI3 := hI2.put1 hL hsg l (hrel _ he2) (fun hh hhv => by
       have : hh = h' := by
         cases hmr : mk.res <;> simp [hmr, Discipline.hvar] at hhv <;> exact hhv
       subst this
@@ -2372,7 +2489,7 @@ theorem tr_fwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
     obtain ⟨s0, ty0, ty0', -, -, -, hkd⟩ := hrecv
     have hIk := hI2.key kl ⟨hakk, (ne_of_lt_le hfrk hav).symm⟩ hkd
       (fun v hv => by rw [hkl] at hv; cases hv; exact ⟨vs, hav2⟩)
-    have hI3 := hIk.put1 hL l (hrel m' _ hm' hh2 hav2 hh'2) (fun hh hhv => by
+    have hI3 := hIk.put1 hL hsg l (hrel m' _ hm' hh2 hav2 hh'2) (fun hh hhv => by
       have hmem : hh = h' ∨ hh = h ∨ hh = av := by
         cases hmr : mk.res <;> simp [instShape, hmr, Discipline.hvar] at hhv <;> exact hhv
       rcases hmem with rfl | rfl | rfl
@@ -2448,7 +2565,7 @@ theorem tr_fwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
     have hh'2 : (upd (upd (upd env av (.data (.seq (kv :: vs)))) h' (.hnd m')) x (.data r)) h' =
         .hnd m' := by
       rw [Source.upd_other _ _ nxh.symm, Source.upd_same]
-    have hI3 := hI2.put1 hL l (hrel m' _ (updK_updK hup hm') ((old _ hh₀k _).2 hm₀)
+    have hI3 := hI2.put1 hL hsg l (hrel m' _ (updK_updK hup hm') ((old _ hh₀k _).2 hm₀)
       ((old _ ha₀k _).2 hav₀) hh'2) (fun hh hhv => by
       have hmem : hh = h' ∨ hh = h₀ ∨ hh = av₀ := by
         cases hmr : mk.res <;> simp [instShape, hmr, Discipline.hvar] at hhv <;> exact hhv
@@ -2477,7 +2594,7 @@ theorem tr_fwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
         simp only [id_eq]
         rw [obs2 hI2.fr (Source.upd_same _ _ _), run_put]
         exact Act.run_pure.2 rfl
-  | @call F k l a args s ks callee h av fr' h' x kb kk body t hargs hs hclean hcal hct htd hav hfr hkb
+  | @call F k l a args s ks callee h av fr' h' x kb kk body t hargs hs hlv hclean hcal hct hav hfr hkb
       _ hh' hx hne hlt1 hlt2 _ ihb ihk =>
     intro real ph env hI s' hst
     obtain ⟨ty, rest, rfl⟩ := hargs
@@ -2507,8 +2624,11 @@ theorem tr_fwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
         ⟨rfl, ⟨hkb, fun l0 hh hl0 => by
           cases hvar_callee hl0
           exact ⟨hhkb, ne_of_lt_le hhk (Nat.le_of_lt (Nat.lt_of_le_of_lt hav hfr))⟩⟩,
-          ofArgs_loc he2 hlt _, hndOK_callee _ _, Source.upd_same _ _ _⟩
-      obtain ⟨log1, o1, hk1, T1, fs1, t1, rfl, hlt1', rfl⟩ := ihb hIb hbody
+          ofArgs_loc he2 hlt _, hndOK_callee _ _, Source.upd_same _ _ _,
+          CurOK.start rfl hhkb (ne_of_lt_le hhk (Nat.le_of_lt (Nat.lt_of_le_of_lt hav hfr)))
+            (Source.upd_other _ _ (ne_of_lt_le hhk (Nat.le_of_lt (Nat.lt_of_le_of_lt hav hfr))) ▸ he2)
+            (hI.tupOf H.ne hlv he)⟩
+      obtain ⟨log1, o1, hk1, T1, fs1, t1, rfl, hlt1', rfl, htup1⟩ := ihb hIb hbody
       have hI2 : Inv L F kk real ph
           (upd (upd (upd env av (.data (.seq (.struct T fs :: vs)))) h' (.hnd t1)) x
             (.data (.struct T1 fs1))) :=
@@ -2517,12 +2637,8 @@ theorem tr_fwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
       have he3 : (upd (upd (upd env av (.data (.seq (.struct T fs :: vs)))) h' (.hnd t1)) x
             (.data (.struct T1 fs1))) h' = .hnd t1 := by
         rw [Source.upd_other _ _ hne, Source.upd_same]
-      have hI3 := hI2.put l (shp := .st h') (v := .struct T1 (plugF L.cf fs1 t1))
-        (w := .struct T1 fs1) ⟨t1, T1, fs1, he3, rfl, hlt1', rfl⟩ (fun hh hhv => by
-          simp only [Discipline.hvar, List.mem_singleton] at hhv
-          subst hhv
-          exact ⟨hlt1, (ne_of_lt_le hI.ok.1 hh').symm⟩) h'
-      obtain ⟨log2, o, hk2, hg⟩ := ihk hI3.reset hrest
+      have hI3 := hI2.callPut l (T1 := T1) he3 hlt1' hlt1 (ne_of_lt_le hI.ok.1 hh').symm htup1
+      obtain ⟨log2, o, hk2, hg⟩ := ihk hI3 hrest
       refine ⟨log1 ++ log2, o, ?_, hg⟩
       simp only [ITm.toTm]
       refine SEval.actOk (s' := ()) (d := .seq (.struct T fs :: vs)) ?_ ?_
@@ -2542,6 +2658,14 @@ theorem tr_fwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
     intro real ph env hI
     rw [hI.ct] at hct
     cases hct
+  | @mctor F k l a args ks mk h cs rest t hm hmk hnew hct hb hl hnd _ _ =>
+    intro real ph env hI
+    rw [hI.ct] at hct
+    cases hct
+  | myLoc hm he hs hl hx => sorry
+  | myUpd hm he hs hsi hu hd hx => sorry
+  | myStruct hm he hT hct hf hl hx hfl => sorry
+  | mop hm hmk hn hi hr hc h1 h2 h3 h4 _ ih => sorry
 
 /-- **Runs are successors, unless the step can fail.** A run of a step's term, from a frame
 under the invariant, is good for a successor of the step, or the step has a failing run. -/
@@ -2724,7 +2848,7 @@ theorem tr_bwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
         rw [hre] at hr
         rcases ih (hI.put l hr (fun hh hhv => by
           obtain ⟨l0, hl0⟩ := hl.hvar hh hhv
-          exact hI.ok.2 l0 hh hl0) F.live) hk with ⟨e, he⟩ | ⟨s', hg, hst⟩
+          exact hI.ok.2 l0 hh hl0)) hk with ⟨e, he⟩ | ⟨s', hg, hst⟩
         · exact Or.inl ⟨e, .let_ hre he⟩
         · exact Or.inr ⟨s', hg, .let_ hre hst⟩
     · rw [obs1 hI.fr, run_letE] at ha
@@ -2745,8 +2869,8 @@ theorem tr_bwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
       · rw [obs1 hI.fr] at ha
         obtain ⟨x, hx, hd'⟩ := (run_oneOf_ok _ ph l d hdm).1 ha
         cases hd'
-        rcases ih (hI.put l (shp := .data) (v := x) (w := x) rfl (fun hh hhv => by cases hhv)
-          F.live) hk with ⟨e, he⟩ | ⟨s', hg, hst⟩
+        rcases ih (hI.put l (shp := .data) (v := x) (w := x) rfl (fun hh hhv => by cases hhv))
+          hk with ⟨e, he⟩ | ⟨s', hg, hst⟩
         · exact Or.inl ⟨e, .oneOf (heq.trans hdm) hx he⟩
         · exact Or.inr ⟨s', hg, .oneOf (heq.trans hdm) hx hst⟩
       · rw [obs1 hI.fr] at ha
@@ -2899,7 +3023,7 @@ theorem tr_bwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
             have he2 : (upd (upd (upd env av (.data (.seq vs'))) h' (.hnd t')) x (.data r)) h' =
                 .hnd t' := by
               rw [Source.upd_other _ _ hne, Source.upd_same]
-            have hI3 := hI2.put1 hL l (hrel _ he2) (fun hh hhv => by
+            have hI3 := hI2.put1 hL hsg l (hrel _ he2) (fun hh hhv => by
               have : hh = h' := by
                 cases hmr : mk.res <;> simp [hmr, Discipline.hvar] at hhv <;> exact hhv
               subst this
@@ -3001,7 +3125,7 @@ theorem tr_bwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
           obtain ⟨s0, ty0, ty0', -, -, -, hkd⟩ := hrecv
           have hIk := hI2.key kl ⟨hakk, (ne_of_lt_le hfrk hav).symm⟩ hkd
             (fun v hv => by rw [hkl] at hv; cases hv; exact ⟨vs, hav2⟩)
-          have hI3 := hIk.put1 hL l (hrel _ hh2 hav2 hh'2) (fun hh hhv => by
+          have hI3 := hIk.put1 hL hsg l (hrel _ hh2 hav2 hh'2) (fun hh hhv => by
             have hmem : hh = h' ∨ hh = h ∨ hh = av := by
               cases hmr : mk.res <;> simp [instShape, hmr, Discipline.hvar] at hhv <;> exact hhv
             rcases hmem with rfl | rfl | rfl
@@ -3111,7 +3235,7 @@ theorem tr_bwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
           have hh'2 : (upd (upd (upd env av (.data (.seq (kv :: ds)))) h' (.hnd m')) x
               (.data r)) h' = .hnd m' := by
             rw [Source.upd_other _ _ nxh.symm, Source.upd_same]
-          have hI3 := hI2.put1 hL l (hrel _ ((old _ hh₀k _).2 hm₀) ((old _ ha₀k _).2 hav₀) hh'2)
+          have hI3 := hI2.put1 hL hsg l (hrel _ ((old _ hh₀k _).2 hm₀) ((old _ ha₀k _).2 hav₀) hh'2)
             (fun hh hhv => by
             have hmem : hh = h' ∨ hh = h₀ ∨ hh = av₀ := by
               cases hmr : mk.res <;> simp [instShape, hmr, Discipline.hvar] at hhv <;> exact hhv
@@ -3147,7 +3271,7 @@ theorem tr_bwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
       have hp := M.bind_pure_err (run_liftM_err.1 ha)
       have := hvs.symm.trans (show evalsF (budget - 5 + 4) c fuel ph rest = .error er from hp)
       cases this
-  | @call F k l a args s ks callee h av fr' h' x kb kk body t hargs hs hclean hcal hct htd hav hfr hkb
+  | @call F k l a args s ks callee h av fr' h' x kb kk body t hargs hs hlv hclean hcal hct hav hfr hkb
       _ hh' hx hne hlt1 hlt2 _ ihb ihk =>
     intro real ph env hI log o hse
     obtain ⟨ty, rest, rfl⟩ := hargs
@@ -3195,13 +3319,16 @@ theorem tr_bwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
             ⟨rfl, ⟨hkb, fun l0 hh hl0 => by
               cases hvar_callee hl0
               exact ⟨hhkb, ne_of_lt_le hhk (Nat.le_of_lt (Nat.lt_of_le_of_lt hav hfr))⟩⟩,
-              ofArgs_loc he2 hlt _, hndOK_callee _ _, Source.upd_same _ _ _⟩
+              ofArgs_loc he2 hlt _, hndOK_callee _ _, Source.upd_same _ _ _,
+              CurOK.start rfl hhkb (ne_of_lt_le hhk (Nat.le_of_lt (Nat.lt_of_le_of_lt hav hfr)))
+                (Source.upd_other _ _ (ne_of_lt_le hhk (Nat.le_of_lt (Nat.lt_of_le_of_lt hav hfr))) ▸
+                  he2) (hI.tupOf H.ne hlv he)⟩
           have hbody : ∀ {tr1 : List (Event OpE)} {o1 : Out Unit Err (Val × Val)},
               SEval (hd (L.den c fuel)) ob
                 (.act fr' (ADesc.run (L.den c fuel) (.frame a)) [av] (body.toTm (L.den c fuel)))
                 (upd env av (.data (.seq (.struct T fs :: vs)))) () tr1 o1 →
               ∃ T1 fs1 t1, o1 = .ok (.struct T1 fs1, t1) () ∧ fitsF L.cf fs1.length ∧
-                .struct T1 (plugF L.cf fs1 t1) ∈ succs := by
+                .struct T1 (plugF L.cf fs1 t1) ∈ succs ∧ TupOK L.cf t1 := by
             intro tr1 o1 h1
             rcases seval_act_iff.1 h1 with ⟨d0, ha0, hk0⟩ | ⟨er, ha0, -, -⟩
             · rw [obs1 (Source.upd_same _ _ _), run_frame] at ha0
@@ -3209,17 +3336,17 @@ theorem tr_bwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
               rw [show frameOf (L.den c fuel).c a (.struct T fs :: vs) = _ from
                 frameOf_ok hact har'] at hfo
               cases hfo
-              rcases ihb hIb hk0 with ⟨e, he'⟩ | ⟨s1, ⟨T1, fs1, t1, ho, hlt1', rfl⟩, hst1⟩
+              rcases ihb hIb hk0 with ⟨e, he'⟩ | ⟨s1, ⟨T1, fs1, t1, ho, hlt1', rfl, htu⟩, hst1⟩
               · exact (hnoe e he').elim
               · exact ⟨T1, fs1, t1, ho, hlt1',
-                  (call_sem_ok hcall _).2 ((actionProg_ok hact).2 ⟨har, hst1⟩)⟩
+                  (call_sem_ok hcall _).2 ((actionProg_ok hact).2 ⟨har, hst1⟩), htu⟩
             · rw [obs1 (Source.upd_same _ _ _), run_frame] at ha0
               have hfo := run_liftM_err.1 ha0
               rw [show frameOf (L.den c fuel).c a (.struct T fs :: vs) = _ from
                 frameOf_ok hact har'] at hfo
               cases hfo
           rcases seval_bnd_inv hk with ⟨d1, t1, tr1, tr2, h1, h2⟩ | ⟨e, h1, rfl⟩
-          · obtain ⟨T1, fs1, t1', ho, hlt1', hmem⟩ := hbody h1
+          · obtain ⟨T1, fs1, t1', ho, hlt1', hmem, htup1⟩ := hbody h1
             cases ho
             have hI2 : Inv L F kk real ph
                 (upd (upd (upd env av (.data (.seq (.struct T fs :: vs)))) h' (.hnd t1)) x
@@ -3229,20 +3356,17 @@ theorem tr_bwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
             have he3 : (upd (upd (upd env av (.data (.seq (.struct T fs :: vs)))) h' (.hnd t1)) x
                   (.data (.struct T1 fs1))) h' = .hnd t1 := by
               rw [Source.upd_other _ _ hne, Source.upd_same]
-            have hI3 := hI2.put l (shp := .st h') (v := .struct T1 (plugF L.cf fs1 t1))
-              (w := .struct T1 fs1) ⟨t1, T1, fs1, he3, rfl, hlt1', rfl⟩ (fun hh hhv => by
-                simp only [Discipline.hvar, List.mem_singleton] at hhv
-                subst hhv
-                exact ⟨hlt1, (ne_of_lt_le hI.ok.1 hh').symm⟩) h'
+            have hI3 := hI2.callPut l (T1 := T1) he3 hlt1' hlt1 (ne_of_lt_le hI.ok.1 hh').symm
+              htup1
             rcases seval_act_iff.1 h2 with ⟨d3, ha3, hk3⟩ | ⟨er, ha3, -, rfl⟩
             · rw [obs2 hI2.fr (Source.upd_same _ _ _), run_put] at ha3
               cases Act.run_pure.1 ha3
-              rcases ihk hI3.reset hk3 with ⟨e, he'⟩ | ⟨s', hg, hst⟩
+              rcases ihk hI3 hk3 with ⟨e, he'⟩ | ⟨s', hg, hst⟩
               · exact Or.inl ⟨e, .bind hv hcall hmem he'⟩
               · exact Or.inr ⟨s', hg, .bind hv hcall hmem hst⟩
             · rw [obs2 hI2.fr (Source.upd_same _ _ _), run_put] at ha3
               cases Act.run_pure.1 ha3
-          · obtain ⟨T1, fs1, t1', ho, -, -⟩ := hbody h1
+          · obtain ⟨T1, fs1, t1', ho, -, -, -⟩ := hbody h1
             cases ho
     · rw [obs1 hI.fr, run_args] at ha
       have hp : (sem c fuel).evals ph (.mk (.local_ s) ty :: rest) = .error er :=
@@ -3255,5 +3379,13 @@ theorem tr_bwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
     intro real ph env hI
     rw [hI.ct] at hct
     cases hct
+  | @mctor F k l a args ks mk h cs rest t hm hmk hnew hct hb hl hnd _ _ =>
+    intro real ph env hI
+    rw [hI.ct] at hct
+    cases hct
+  | myLoc hm he hs hl hx => sorry
+  | myUpd hm he hs hsi hu hd hx => sorry
+  | myStruct hm he hT hct hf hl hx hfl => sorry
+  | mop hm hmk hn hi hr hc h1 h2 h3 h4 _ ih => sorry
 
 end Discipline

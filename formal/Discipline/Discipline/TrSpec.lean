@@ -707,7 +707,7 @@ inductive Tr (L : Layout) (S : List FnReq) : Fr → Nat → Step → ITm → Pro
             (.act F.fr (.put l (if mk.res then .pair else .hnd)) [F.fr, x] t)))
   | call {F : Fr} {k : Nat} {l : LocalId} {a : ActionId} {args : List Expr} {s : LocalId}
       {ks : Step} {callee : Action} {h av fr' h' x : Var} {kb kk : Nat} {body t : ITm} :
-      (∃ ty rest, args = .mk (.local_ s) ty :: rest) → F.sh.get s = .st h →
+      (∃ ty rest, args = .mk (.local_ s) ty :: rest) → F.sh.get s = .st h → h = F.live →
       (∀ e ∈ args.drop 1, Clean L.cf S F.sh.view e) → L.prog.actions[a]? = some callee →
       F.ctor = none →
       k ≤ av → av < fr' → fr' < kb →
@@ -723,13 +723,15 @@ inductive Tr (L : Layout) (S : List FnReq) : Fr → Nat → Step → ITm → Pro
       Tr L S F k (.bind l a [] ks) (.act F.fr (.put l .hnd) [F.fr, F.fr] t)
   /-- A yield of a state on a model with several carrier fields (`multiYield`). -/
   | myLoc {F : Fr} {k : Nat} {e : Expr} {s : LocalId} {h x : Var} : L.multi = true →
-      exprKind e = .local_ s → F.sh.get s = .st h → k ≤ x →
+      exprKind e = .local_ s → F.sh.get s = .st h → h = F.live → k ≤ x →
       Tr L S F k (.yield e) (.act x (.val e) [F.fr] (.ret x h))
   | myUpd {F : Fr} {k : Nat} {e : Expr} {s : LocalId} {ty : TyId}
       {ups : List (List PathStep × Expr)} {h₀ x : Var} {cs done : List Nat} : L.multi = true →
       exprKind e = .update (.mk (.local_ s) ty) ups → F.sh.get s = .st h₀ →
       F.since h₀ = some cs → MUps L S F h₀ [] ups done → (∀ c ∈ cs, c ∈ done) → k ≤ x →
-      Tr L S F k (.yield e) (.act x (.val e) [F.fr] (.ret x F.live))
+      Tr L S F k (.yield e)
+        (.act x (.val (.mk (.update (.mk (.local_ s) ty) (offUps L ups)) (exprTy e))) [F.fr]
+          (.ret x F.live))
   | myStruct {F : Fr} {k : Nat} {e : Expr} {T : TypeId} {fs : List Expr}
       {fills : List (Nat × Expr)} {x : Var} {t : ITm} : L.multi = true →
       exprKind e = .struct T fs → T = L.prog.state → F.ctor = none →
@@ -779,12 +781,12 @@ theorem Tr.mono {S : List FnReq} {F : Fr} {k : Nat} {s : Step} {t : ITm} (h : Tr
   | opI hs hm hi hr hc h1 h2 h3 h4 hk' _ =>
     intro k0 hk
     exact .opI hs hm hi hr hc (Nat.le_trans hk h1) h2 h3 h4 hk'
-  | call ha hs hc hcal hct h1 h2 h3 hb h4 h5 h6 h7 h8 hk' _ _ =>
+  | call ha hs hl hc hcal hct h1 h2 h3 hb h4 h5 h6 h7 h8 hk' _ _ =>
     intro k0 hk
-    exact .call ha hs hc hcal hct (Nat.le_trans hk h1) h2 h3 hb (Nat.le_trans hk h4)
+    exact .call ha hs hl hc hcal hct (Nat.le_trans hk h1) h2 h3 hb (Nat.le_trans hk h4)
       (Nat.le_trans hk h5) h6 h7 h8 hk'
   | ctor hs hc ha _ ih => intro k0 hk; exact .ctor hs hc ha (ih hk)
-  | myLoc hm he hs hx => intro k0 hk; exact .myLoc hm he hs (Nat.le_trans hk hx)
+  | myLoc hm he hs hl hx => intro k0 hk; exact .myLoc hm he hs hl (Nat.le_trans hk hx)
   | myUpd hm he hs hc hu hd hx => intro k0 hk; exact .myUpd hm he hs hc hu hd (Nat.le_trans hk hx)
   | myStruct hm he hT hct hf hl hx hfl =>
     intro k0 hk; exact .myStruct hm he hT hct hf hl (Nat.le_trans hk hx) hfl
@@ -1111,10 +1113,13 @@ theorem multiYield_spec (hm : L.multi = true) {e : Expr} {st : List FnReq} {k : 
   · next s hk =>
     split at h
     · next hh hs =>
-      xs at h
-      obtain ⟨x, st1, k1, he, hr⟩ := h
-      cases he; cases hr
-      exact ⟨List.Subset.refl _, Nat.le_succ _, fun S _ => .myLoc hm hk hs (Nat.le_refl _)⟩
+      by_cases hl : hh = F.live
+      · rw [X.ite_f (c := (hh != F.live) = true) (by simp [hl])] at h
+        xs at h
+        obtain ⟨x, st1, k1, he, hr⟩ := h
+        cases he; cases hr
+        exact ⟨List.Subset.refl _, Nat.le_succ _, fun S _ => .myLoc hm hk hs hl (Nat.le_refl _)⟩
+      · rw [X.ite_t (c := (hh != F.live) = true) (by simpa using hl)] at h; xs at h
     · xs at h
   · next s ty ups hk =>
     split at h
@@ -1634,6 +1639,7 @@ theorem trStep_ok : ∀ n, TrOK L n
                   obtain ⟨hs4, hk4, hq4⟩ := ih _ _ _ _ _ _ _ h4
                   refine ⟨hs2.trans (hs3.trans hs4), by omega, fun S hS =>
                     .call (kb := k + 1 + 1) (kk := k3 + 1 + 1) ⟨ty, tail, rfl⟩ hsh
+                      (by simpa using hlive)
                       (Fold.unit (R := fun e => Clean L.cf S F.sh.view e)
                         (hq2 S (hs3.trans (hs4.trans hS))))
                       hcal hct (Nat.le_refl _) (Nat.lt_succ_self _) (Nat.lt_succ_self _)

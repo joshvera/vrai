@@ -711,6 +711,13 @@ def curInst (F : Fr) (c : Nat) (v : Expr) : StateT (List FnReq) TM Unit := do
     | _ => throw "a yield that puts a non-handler in a carrier field"
   | _ => throw "a yield that puts an expression in a carrier field"
 
+/-- The updates of a yield off the carrier fields: the term computes only these, since the
+handle stands for the carrier fields. -/
+def offUps (L : Layout) (ups : List (List PathStep × Expr)) : List (List PathStep × Expr) :=
+  ups.filter fun u => match u.1 with
+    | .field i :: _ => (L.carOf i).isNone
+    | _ => true
+
 /-- One update of a yield `{..s, …}` on a model with several carrier fields, `s : st h₀`, after
 the updates that put back the carrier fields `done`: the carrier fields it puts back too. -/
 def mUpd (L : Layout) (F : Fr) (h₀ : Var) (done : List Nat) (u : List PathStep × Expr) :
@@ -814,16 +821,18 @@ def mFills (L : Layout) (F : Fr) (e : Expr) (x : Var) : Var → List (Nat × Exp
 def multiYield (L : Layout) (F : Fr) (e : Expr) : StateT (List FnReq) TM ITm := do
   match exprKind e with
   | .local_ s => match F.sh.get s with
-    | .st h => let x ← fresh; return .act x (.val e) [F.fr] (.ret x h)
+    | .st h =>
+      if h != F.live then throw "a yield of a state whose handle an operation consumed"
+      let x ← fresh; return .act x (.val e) [F.fr] (.ret x h)
     | _ => throw "a yield of a local that is not a state"
-  | .update (.mk (.local_ s) _) ups => match F.sh.get s with
+  | .update b@(.mk (.local_ s) _) ups => match F.sh.get s with
     | .st h₀ =>
       let some cs := F.since h₀ | throw "a yield of a state whose handle an earlier operation consumed"
       let done ← mUpds L F h₀ [] ups
       if !cs.all done.contains then
         throw "a yield that does not put back a carrier field an operation took"
       let x ← fresh
-      return .act x (.val e) [F.fr] (.ret x F.live)
+      return .act x (.val (.mk (.update b (offUps L ups)) (exprTy e))) [F.fr] (.ret x F.live)
     | _ => throw "a yield that updates a value that is not a state"
   | .struct t fs =>
     if t != L.prog.state then throw "a yield of a struct that is not the state"
