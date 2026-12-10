@@ -66,23 +66,61 @@ substituted into `Expr.ty`); the operation terms are the same.
 A carrier field of type `Map<K, H>` (keyed_log) is one handle: the whole map. The calculus is
 unchanged; two operations are added to `OpE`:
 
-* `call n (some k) args` runs the handler action on the map's entry at `k` (`opAt`: read with
-  the IR's own indexing, `idxV`, then write back with `updatePath [.index k]`). The IR form is
+* `call n [.index k] args` runs the handler action on the map's entry at `k` (`opAt`: read
+  with the IR's own indexing, `idxV`, then write back with `updatePath [.index k]`). The IR form is
   `bind x = op(self.f[k], ..)` with `k` a data local. The translator gives `k` the shape `key`
   (the key the operation read) and `x` the shape `inst`/`pairAt` (the instance it returned).
 * A yield `{..self, .., f[k]: x}` with `x` such an instance and `k` its key puts the instance
   back: the term returns the handle the operation returned.
 * An operation on such an instance (`bind g = op(h, ..)` with `h` the instance an operation
-  at `k` returned, keyed_log's `bump`) is one more `call n (some k) args` on the map; the key is
+  at `k` returned, keyed_log's `bump`) is one more `call n [.index k] args` on the map; the key is
   read from the first operation's arguments (`ADesc.argsK`). Its result is related to the same
   map and key as the first, since two updates at one key are the last (`updK_updK`), so the
   yield puts it back as above. The first instance's handle is consumed: an operation on it or
   a yield of it is refused.
-* `fill m`, from `init`'s `f: {x -> h for x: D}` with `h` the constructor's handle, sets the
-  handle to `m` with every value the handle's state (`fillMap`).
+* `fill [] m`, from `init`'s `f: {x -> h for x: D}` with `h` the constructor's handle, sets
+  the handle to `m` with every value the handle's state (`fillMap`).
 
 Soundness carries one more invariant, `HndOK`: every handle-shaped local names a variable that
 holds a handle, whether or not the local is in range of the environments.
+
+## Several carrier fields
+
+A model may bind several interfaces, one carrier field each (`bench/effects/replicated_log.
+spock`: `net: Net` and `disks: Map<Node, Disk>`). `Layout.cf` lists the carrier fields in field
+order, with one constructor (`Layout.ctor`) and key type each. With one carrier field nothing
+below applies and the term is the one above.
+
+With `n > 1` fields the calculus keeps one handle: the tuple of the carrier fields. The state
+`s` is related to the placeholder state with `P` in every carrier field and the handle `t` by
+`s = plugF cf fs t`, which sets field `cf[c]` to component `c` of `t` (`part`). An operation on
+field `c` runs at the path `[.component c]`, plus `[.index k]` on a per-key field: `OpE.call n
+path args` and `fill path m` take the path, and `hd` runs the handler action on the handle's
+part there (`opAt`, `fillAt`). The IR forms and their terms:
+
+* `init` starts with a row of `n` constructor binds, one per carrier field in any order
+  (`ctorBlock`); each local gets the shape `inst h h c none`, the component `c` of the handle
+  to come. The theorems take the handle from `CtorRun`: with one field, a run of its
+  constructor; with several, a tuple whose component `c` is a run of field `c`'s constructor.
+* An operation names its receiver by field: `self.f.op(..)`, `self.f[k].op(..)`, or an
+  instance an earlier operation on the same field returned (`multiRecv`). Its result is an
+  instance of field `c` of the new live handle.
+* A yield returns the live state (`let s2 = act(s); s2`), an update `{..s, f: x, g[k]: y, ..}`
+  that puts back every carrier field an operation took since `s` and only instances that are
+  still current, or a state literal in `init` with one instance per field (fills for per-key
+  fields). The term evaluates the update on the data fields only; the carrier fields come back
+  in the returned handle.
+
+The frame records the operations since its start, `(old, new, c)` (`Fr.steps`). A handle
+variable is current for field `c` when no operation since it touched `c` (`Fr.current`); the
+soundness invariant adds `CurOK`: a handle current for `c` agrees with the live handle on
+component `c`. That is what lets an instance taken before an operation on another field be
+put back, and refuses one taken before an operation on its own field.
+
+`translate` refuses a layout whose carrier fields repeat or whose constructors are not one per
+field. With one field the theorems are unchanged; `faithful`, `faithful_init` and
+`accepted_discipline` are stated with `plugL`/`carrierL`, which are `plug`/`carrier` on a
+one-field layout (`plugL_one`, `carrierL_one`).
 
 ## From actions to models
 
@@ -93,8 +131,8 @@ corpus model, whether the bridge's two hypotheses hold for `next` (pass, fail, o
 
 ## Scope
 
-* One carrier field per model, of the interface's type or `Map<K, H>`; two carriers are
-  refused.
+* Carrier fields of an interface's type or `Map<K, H>`, any number, one per interface, each with
+  one constructor in `init`'s first row. One key per path.
 * Per action: `init`, `next` and every action whose first parameter is the state. Everything
   `next` binds is translated inside it.
 * Not translated: invariants, temporal properties, fairness, refinement maps. They may read
@@ -112,8 +150,12 @@ ring.
 
 ## Results (CI)
 
-All 23 effect models accept every action, keyed_log included; none is outside. IR mutants: 22
-cases (single-rule violations refused, scope mutants outside, controls accepted), 8 of them on
-keyed_log (a second operation at the key, the instance not put back, put back at another key,
-a key that reads the handler, the carrier filled from data, an operation on an instance a
-chained operation consumed, that instance put back, and the control).
+All 34 checked models accept every action (the 23 effect models, their six `*_sym` twins, the
+four replicated_log models, and the `bounded` fixture); none is outside. The IR bridge's
+hypotheses hold for `next` on 18, the four replicated_log models among them (86 to 1,738
+states), and are too big to decide on 16. IR mutants: 30 cases (single-rule violations
+refused, scope mutants outside, controls accepted), 8 on keyed_log and 8 on replicated_log:
+an operation on a field an earlier operation consumed, a yield that does not put back a field
+an operation took, an instance put back at another key, a condition that reads the other
+carrier, a stale receiver, a stale instance put back, a constructor row with one field twice,
+and the control.
