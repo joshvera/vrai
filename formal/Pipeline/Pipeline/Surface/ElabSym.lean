@@ -141,15 +141,14 @@ def hoistFair (lo : Nat) : List Fair → Hoist (List Fair)
   | [] => fun t => ([], t)
   | f :: fs => Hoist.map2 (fun a fs => ⟨f.strong, a⟩ :: fs) (hoistA lo f.act) (hoistFair lo fs)
 
-/-- `hoistE` and `hoistA` on every part of a model. -/
+/-- `hoistE` and `hoistA` on every part of a model. The mode (`Model.cfg`) is the model's. -/
 def hoistModel (lo : Nat) (M : Model) : Hoist Model := fun t =>
   let as := hoistEs lo M.assumes t
   let i := hoistA lo M.init as.2
   let n := hoistA lo M.next i.2
   let is := hoistEs lo M.invs n.2
   let fs := hoistFair lo M.fairness is.2
-  ({ assumes := as.1, init := i.1, next := n.1, invs := is.1, deadlock := M.deadlock,
-     fairness := fs.1 }, fs.2)
+  ({ M with assumes := as.1, init := i.1, next := n.1, invs := is.1, fairness := fs.1 }, fs.2)
 
 /-- **Refinement `k` of model `name` with the model's declared symmetry**: `elabRefine` with
 each permuted type in a block of its own, and the literals that hold their atoms as
