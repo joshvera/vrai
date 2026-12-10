@@ -17,7 +17,7 @@ cp tools/spock/ir_dump.rs spock/crates/spock_types/examples/ir_dump.rs
 models=(examples/effects/token_ring.spock examples/effects/keyed_log.spock
   bench/effects/token_ring.spock bench/effects/two_phase.spock bench/effects/chang_roberts.spock
   bench/effects/echo.spock bench/effects/huang.spock bench/effects/lamport_mutex.spock
-  bench/effects/voucher_transaction.spock)
+  bench/effects/voucher_transaction.spock bench/effects/replicated_log.spock)
 (cd spock && ./target/release/examples/ir_dump "$work/ir" "${models[@]}" > "$work/census.jsonl")
 (cd formal/Discipline/examples &&
   "$root/spock/target/release/examples/ir_dump" "$work/ir" bounded.spock >> "$work/census.jsonl")
@@ -29,9 +29,9 @@ import json, sys
 rows = [json.loads(l) for l in open(sys.argv[1])]
 # Pinned scope: every model is inside the calculus (per-key carriers included) and checked.
 OUTSIDE = set()
-# 30: the six `*_sym` models (symmetry with effects, spock/bench/effects/symmetry/README.md)
+# 34: the six `*_sym` models (symmetry with effects, spock/bench/effects/symmetry/README.md)
 # are the same models with a symmetry, so they are checked as their originals are.
-EXPECTED_MODELS = 30
+EXPECTED_MODELS = 34
 # The IR bridge's hypotheses for `next`, within the model's constraints (Discipline.BridgeCorpus).
 # Pinned: a model listed here is known not to pass, and every other model must. Too big: the
 # engine expands more states than the cap, so SafeC is not decided (huang: its state constraint

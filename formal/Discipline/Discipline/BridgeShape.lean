@@ -43,31 +43,42 @@ theorem listed_opProg (K : Den) (o : ActionId) (args : List Val) : (opProg K o a
     · exact Act.listed_det
   · exact ⟨Act.listed_det, fun _ => Act.listed_det⟩
 
+theorem listed_opAt (K : Den) (o : ActionId) (p : List PathV) (args : List Val) :
+    (opAt K o p args).Listed := by
+  refine ⟨Act.listed_det, fun m => ?_⟩
+  dsimp only
+  split
+  · exact Act.listed_det
+  · refine ⟨Act.listed_det, fun _ => ⟨listed_opProg _ _ _, fun _ =>
+      ⟨Act.listed_det, fun t' => ?_⟩⟩⟩
+    dsimp only
+    split
+    · exact Act.listed_det
+    · exact ⟨Act.listed_det, fun _ => Act.listed_det⟩
+
 /-- **The model's handler lists its outcomes.** -/
 theorem listed_hd (K : Den) : ∀ β (c : OpE β), (hd K β c).Listed := by
   intro β c
   cases c with
-  | call n key args =>
+  | call n path args =>
     simp only [hd]
     split
     · exact Act.listed_det
     · split
       · exact listed_opProg _ _ _
+      · exact listed_opAt _ _ _ _
+  | fill pre m =>
+    simp only [hd]
+    split
+    · split
+      · exact ⟨Act.listed_det, fun t => ⟨Act.listed_det, fun _ => Act.listed_det⟩⟩
       · refine ⟨Act.listed_det, fun m => ?_⟩
         dsimp only
         split
         · exact Act.listed_det
-        · refine ⟨Act.listed_det, fun _ => ⟨listed_opProg _ _ _, fun _ =>
-            ⟨Act.listed_det, fun t' => ?_⟩⟩⟩
-          dsimp only
-          split
+        · split
           · exact Act.listed_det
           · exact ⟨Act.listed_det, fun _ => Act.listed_det⟩
-  | fill m =>
-    refine ⟨Act.listed_det, fun t => ?_⟩
-    dsimp only
-    split
-    · exact ⟨Act.listed_det, fun _ => Act.listed_det⟩
     · exact Act.listed_det
 
 /-! ## Terms -/
@@ -99,7 +110,7 @@ theorem noLoop_trans (K : Den) : ∀ (t : ITm) (δ : Source.Var → Val),
     · exact ih₁ _
     · exact ih₂ _
   | bnd h' x e₁ e₂ ih₁ ih₂ => intro δ; exact ⟨ih₁ _, fun _ => ih₂ _⟩
-  | fill h' x h ys k ih => intro δ; exact ⟨True.intro, fun _ => ih _⟩
+  | fill h' x pre h ys k ih => intro δ; exact ⟨True.intro, fun _ => ih _⟩
 
 /-- **The translation of a translated term lists its outcomes.** -/
 theorem listed_trans (K : Den) : ∀ (t : ITm) (δ : Source.Var → Val),
@@ -116,7 +127,7 @@ theorem listed_trans (K : Den) : ∀ (t : ITm) (δ : Source.Var → Val),
     · exact ih₁ _
     · exact ih₂ _
   | bnd h' x e₁ e₂ ih₁ ih₂ => intro δ; exact ⟨ih₁ _, fun _ => ih₂ _⟩
-  | fill h' x h ys k ih => intro δ; exact ⟨True.intro, fun _ => ih _⟩
+  | fill h' x pre h ys k ih => intro δ; exact ⟨True.intro, fun _ => ih _⟩
 
 /-! ## Actions -/
 

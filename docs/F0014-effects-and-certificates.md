@@ -1,6 +1,6 @@
 # F0014 - Effects, certificates and effect traces in Spock
 
-- Status: Draft, rev 2.14 (effects are traits, §1; rev 2.13 the walk diff covers what a certificate reads, §2; rev 2.12 an exact machine-closure test, §2; rev 2.11 added binary certificates and chunk-local loading, rev 2.10 §4, the raft-rs case study). All three parts are built; this text describes what is built, and
+- Status: Draft, rev 2.15 (effects are traits, §1; rev 2.14 the Lean discipline check covers several interfaces, §1; rev 2.13 the walk diff covers what a certificate reads, §2; rev 2.12 an exact machine-closure test, §2; rev 2.11 added binary certificates and chunk-local loading, rev 2.10 §4, the raft-rs case study). All three parts are built; this text describes what is built, and
   "Not yet" lists what isn't. Fork RFD; not proposed upstream.
 - Retired in part (F0018 M12): the certificate route of §2 is deleted. `spockcert`, `certify`
   and its theorems, the kernel-checked files, binary certificates, `certificates.yml` and
@@ -199,6 +199,19 @@ while an instance is out, and the update must name the same local. Anything else
 reads the map (`len`, `keys`, an index outside an operation's receiver) is refused. The
 engine records the key with each operation (`OpRec::key`) and a trace line may name it with
 `on` (§3).
+
+### Several interfaces (rev 2.14)
+
+A model may bind several interfaces, one carrier field each
+(`bench/effects/replicated_log.spock`: `net: Net`, `disks: Map<Node, Disk>`). The front-end
+and typed checks already tracked held values per field; the Lean discipline check
+(`formal/Discipline`, `docs/discipline.md` "Several carrier fields") now accepts such models
+instead of refusing them. Its handle is the tuple of the carrier fields; an operation on field
+`c` runs at the slot path `[.component c]`, plus `[.index k]` on a per-key field; `init` makes
+the fields in one row of constructors; a yield puts back every field an operation took. With
+one carrier field the term and the theorems are unchanged. The four replicated_log models
+accept every action, and 8 IR mutants on it are refused or accepted as expected
+(`ci/discipline.sh`).
 
 ### Not yet
 
