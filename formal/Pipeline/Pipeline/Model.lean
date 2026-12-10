@@ -124,31 +124,44 @@ theorem isTrue_iff {r : EvalRes} : isTrue r = true ↔ r = .ok (.bool true) := b
   · intro h; unfold isTrue at h; split at h <;> first | rfl | cases h
   · intro h; subst h; rfl
 
-/-- Membership by `Val.cmp`, which the kernel reduces faster than derived equality. -/
-def memB (x : Val) : List Val → Bool
+/-- A comparison whose `.eq` is equality. -/
+def Exact {α : Type} (cmp : α → α → Ordering) : Prop := ∀ x y, cmp x y = .eq ↔ x = y
+
+/-- Equality by a comparison. -/
+def eqBy {α : Type} (cmp : α → α → Ordering) (x y : α) : Bool :=
+  match cmp x y with
+  | .eq => true
+  | _ => false
+
+theorem eqBy_iff {α : Type} {cmp : α → α → Ordering} (hc : Exact cmp) {x y : α} :
+    eqBy cmp x y = true ↔ x = y := by
+  rw [← hc x y]; unfold eqBy; split <;> simp_all
+
+/-- Membership by a comparison, which the kernel reduces faster than derived equality. -/
+def memBy {α : Type} (cmp : α → α → Ordering) (x : α) : List α → Bool
   | [] => false
-  | y :: ys => match Val.cmp x y with
+  | y :: ys => match cmp x y with
     | .eq => true
-    | _ => memB x ys
+    | _ => memBy cmp x ys
 
-theorem memB_sound {x : Val} : ∀ {ys : List Val}, memB x ys = true → x ∈ ys
-  | [], h => by simp [memB] at h
-  | y :: ys, h => by
-    simp only [memB] at h
-    split at h
-    · next he => exact List.mem_cons.2 (Or.inl ((Val.cmp_eq_iff x y).1 he))
-    · exact List.mem_cons_of_mem _ (memB_sound h)
+theorem memBy_iff {α : Type} {cmp : α → α → Ordering} (hc : Exact cmp) {x : α} :
+    ∀ {ys : List α}, memBy cmp x ys = true ↔ x ∈ ys
+  | [] => by simp [memBy]
+  | y :: ys => by
+    simp only [memBy, List.mem_cons]
+    split
+    · next he => simp [(hc x y).1 he]
+    · next hne =>
+      rw [memBy_iff hc]
+      exact ⟨Or.inr, fun h => h.resolve_left fun e => hne ((hc x y).2 e)⟩
 
-theorem memB_iff {x : Val} {ys : List Val} : memB x ys = true ↔ x ∈ ys := by
-  refine ⟨memB_sound, fun h => ?_⟩
-  induction ys with
-  | nil => cases h
-  | cons y ys ih =>
-    simp only [memB]
-    rcases List.mem_cons.1 h with rfl | h
-    · rw [(Val.cmp_eq_iff x x).2 rfl]
-    · split
-      · rfl
-      · exact ih h
+theorem Val.cmp_exact : Exact Val.cmp := Val.cmp_eq_iff
+
+/-- Membership by `Val.cmp`. -/
+abbrev memB (x : Val) (ys : List Val) : Bool := memBy Val.cmp x ys
+
+theorem memB_iff {x : Val} {ys : List Val} : memB x ys = true ↔ x ∈ ys := memBy_iff Val.cmp_exact
+
+theorem memB_sound {x : Val} {ys : List Val} (h : memB x ys = true) : x ∈ ys := memB_iff.1 h
 
 end Pipeline

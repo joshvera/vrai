@@ -1,5 +1,4 @@
-import Pipeline.IR.CheckSym
-import Pipeline.Replay
+import Pipeline.IR.ViolationSym
 import Pipeline.Paxos
 import Pipeline.LostUpdate
 
@@ -43,10 +42,26 @@ rejects, as `verifyIR` does (`lostUpdateTwo_ir`). -/
 theorem lostUpdateTwoSym_rejected : verifyIRSym (LostUpdate.symModel 2) (fuel := 100) = false := by
   decide +kernel
 
-/-- The violation itself is a theorem about the same model, by the replay of a trace found
-without reduction. -/
+/-- **The violation, found on representatives.** `findViolationSym` searches the 8
+representatives of the 13 states and composes the hints along the path into a run of the
+model; `replayInv` checks that run on Typed TLA: five states, the last with every process
+done and `x ≠ 2`. -/
+theorem lostUpdateTwoSym_violation :
+    replayInv (LostUpdate.symModel 2).closed
+      (findViolationSym (LostUpdate.symModel 2) (fuel := 100)) 0 = true := by
+  decide +kernel
+
+example : (findViolationSym (LostUpdate.symModel 2) (fuel := 100)).length = 5 ∧
+    repCount (LostUpdate.symModel 2) (fuel := 100) = 8 ∧
+    repCount (LostUpdate.symModel 2) [[]] (fuel := 100) = 13 := by decide +kernel
+
+/-- The violation is a theorem about the Typed TLA model, by the replay alone. -/
 theorem lostUpdateTwoSym_unsafe : ¬ Safe (LostUpdate.symModel 2).closed :=
-  refuteB_sound (fuel := 100) (by decide +kernel)
+  refuteSymB_sound (show refuteSymB (LostUpdate.symModel 2) (fuel := 100) = true by decide +kernel)
+
+/-- Three processes: a run of seven states, found on 22 representatives of 84 states. -/
+theorem lostUpdateThreeSym_unsafe : ¬ Safe (LostUpdate.symModel 3).closed :=
+  refuteSymB_sound (show refuteSymB (LostUpdate.symModel 3) (fuel := 100) = true by decide +kernel)
 
 /-! ### The two-atom counterexample (plan, "Symmetry")
 
@@ -72,6 +87,14 @@ theorem symCx_unsafe : ¬ Safe symCx.closed := refuteB_sound (fuel := 100) (by d
 
 /-- **The counterexample is rejected.** -/
 theorem symCx_rejected : verifyIRSym symCx (fuel := 100) = false := by decide +kernel
+
+/-- **An error that only the evaluator under a symmetry raises is inconclusive.** The search
+on representatives stops at the one initial state it keeps, where short-circuit evaluation
+finds the invariant `true`: the run does not replay, and `refuteSymB` proves nothing. The
+search without reduction finds the other initial state. -/
+theorem symCx_inconclusive :
+    refuteSymB symCx (fuel := 100) = false ∧ refuteB symCx.closed 100 = true := by
+  decide +kernel
 
 /-- At the representative, the plain evaluator finds the invariant `true` and the evaluator
 under a symmetry does not: the exhaustive rule is what rejects. -/
@@ -146,3 +169,6 @@ end Pipeline.Proofs
 #print axioms Pipeline.IR.verifyIRSym_sound
 #print axioms Pipeline.Proofs.lostBound3
 #print axioms Pipeline.Proofs.symCx_rejected
+#print axioms Pipeline.IR.refuteSymB_sound
+#print axioms Pipeline.Proofs.lostUpdateTwoSym_violation
+#print axioms Pipeline.Proofs.lostUpdateThreeSym_unsafe

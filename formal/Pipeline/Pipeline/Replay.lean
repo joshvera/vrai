@@ -187,18 +187,23 @@ def findBad (M : Model) (fuel : Nat := 1000) : List Val :=
   match FindBad.addAll [] (M.evA (fun _ => none) M.init).1 .leaf [] with
   | (t, fr) => (FindBad.bfs M fuel fr t.rebal).getD []
 
-/-- Some failing verdict holds on the trace `findBad` returns. -/
-def refuteB (M : Model) (fuel : Nat := 1000) : Bool :=
-  let tr := findBad M fuel
+/-- Some failing verdict holds on the trace `tr`, wherever it comes from. -/
+def refutesB (M : Model) (tr : List Val) : Bool :=
   (List.range M.invs.length).any (replayInv M tr) || replayErr M tr || replayDead M tr
 
-theorem refuteB_sound {M : Model} {fuel : Nat} (h : refuteB M fuel = true) : ¬ Safe M := by
-  simp only [refuteB, Bool.or_eq_true, List.any_eq_true] at h
-  apply replay_refutes (tr := findBad M fuel)
+theorem refutesB_sound {M : Model} {tr : List Val} (h : refutesB M tr = true) : ¬ Safe M := by
+  simp only [refutesB, Bool.or_eq_true, List.any_eq_true] at h
+  apply replay_refutes (tr := tr)
   rcases h with (⟨i, _, hi⟩ | h) | h
   · exact Or.inl ⟨i, hi⟩
   · exact Or.inr (Or.inl h)
   · exact Or.inr (Or.inr h)
+
+/-- Some failing verdict holds on the trace `findBad` returns. -/
+def refuteB (M : Model) (fuel : Nat := 1000) : Bool := refutesB M (findBad M fuel)
+
+theorem refuteB_sound {M : Model} {fuel : Nat} (h : refuteB M fuel = true) : ¬ Safe M :=
+  refutesB_sound h
 
 end Pipeline
 

@@ -1,0 +1,68 @@
+# Engine speed against a base commit: the effects RQ1 benchmarks (spock/bench/effects/rq1.py)
+# and the weekly perf corpus (spock/bench/perf/models.txt), on the JIT and the VM, one worker.
+# For engine changes such as laying out struct fields of the state as their fields.
+name: engine-perf
+on:
+  push:
+    paths: [".github/workflows/engine-perf.yml"]
+  workflow_dispatch:
+    inputs:
+      base:
+        description: the commit to compare against
+        default: 0d4ecfc
+      repeats:
+        description: measured runs per variant
+        default: "5"
+env:
+  BASE: ${{ inputs.base || '0d4ecfc' }}
+jobs:
+  perf:
+    runs-on: jog
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [jit, vm]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: spock
+      - name: build spock, here and at the base
+        run: |
+          rustup toolchain install 1.97 --profile minimal
+          (cd spock && cargo +1.97 build -q --release --locked --bin spock)
+          git worktree add -q /tmp/base "$BASE"
+          (cd /tmp/base/spock && cargo +1.97 build -q --release --locked --bin spock)
+      - name: machine
+        run: nproc; lscpu | grep -E "Model name|^CPU\(s\)"; free -g | head -2
+      - name: RQ1, this engine and the base's
+        working-directory: spock
+        run: |
+          for side in new base; do
+            bin=target/release/spock; [ $side = base ] && bin=/tmp/base/spock/target/release/spock
+            python3 bench/effects/rq1.py --spock $bin --backends ${{ matrix.backend }} \
+              --repeats ${{ inputs.repeats || '5' }} --workers 1 --out rq1-${{ matrix.backend }}/$side
+            echo "### RQ1 ${{ matrix.backend }}, $side" >> "$GITHUB_STEP_SUMMARY"
+            cat rq1-${{ matrix.backend }}/$side/rq1.md >> "$GITHUB_STEP_SUMMARY"
+          done
+      - name: perf corpus, base against this engine
+        working-directory: spock
+        run: |
+          vm=""; [ ${{ matrix.backend }} = vm ] && vm=",SPOCK_VM=1"
+          python3 bench/perf/perf.py --models bench/perf/models.txt --workers 1 \
+            --repeats ${{ inputs.repeats || '5' }} \
+            --engine "base=/tmp/base/spock/target/release/spock$vm" \
+            --engine "new=target/release/spock$vm" \
+            --out perf-${{ matrix.backend }}.json --table | tee perf-${{ matrix.backend }}.md
+          echo "### perf corpus ${{ matrix.backend }}" >> "$GITHUB_STEP_SUMMARY"
+          cat perf-${{ matrix.backend }}.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: engine-perf-${{ matrix.backend }}
+          path: |
+            spock/rq1-${{ matrix.backend }}
+            spock/perf-${{ matrix.backend }}.*
