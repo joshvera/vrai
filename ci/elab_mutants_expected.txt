@@ -10,9 +10,10 @@ specs/paxos.spock:44 all -> exists
 # `as_voting` is the refinement mapping, which `elabModel` ignores (`refines`).
 specs/paxos.spock:160 == -> !=
 # Equivalent mutants. `unique_token`: `i = 0` never holds (node 0 would be one less than
-# itself), and `c[0] == c[0]`.
+# itself), and `c[0] == c[0]`. `allocator_invariant`: `i = 0` leaves `j in 0..0` empty.
 specs/token_ring.spock:60 0.. -> 1..
 specs/token_ring.spock:61 0.. -> 1..
+specs/scheduling_allocator.spock:111 0.. -> 1..
 # Properties `elab` does not model (S3b): history_idioms' past properties and the `possibly`
 # properties of reset_cause and snapshot_order.
 specs/history_idioms.spock:101 ==> -> &&
