@@ -2,6 +2,7 @@
 
 - Status: plan, rev 4, 2026-12-09. Proposed RFD number: **F0017**. Rev 3 was graded 3.5/5 (`plan-review-3.md`).
 - Repo: `joshvera/spock-composed-semantics`, `origin/main` = `efdf93b`. The `spock` binary reports `0.13.0 (6454956)`, the branch head, an ancestor of `efdf93b`; `git diff origin/main HEAD -- spock` is empty, so it is the same spock. `formal/` differs between the two (11 files), so all Lean here ran against a `git archive` of `efdf93b` (`/tmp/rv3/main`, the reviewer's clean build). z3 5.5.0, Lean 4.36.0, 4 cores.
+- Note (F0018 M12): `spockcert`, `certifyIR` and `ci/kernel_certs.sh`, which route **L** and step X1 build on, are deleted; verdicts on a finite model are theorems of `formal/Pipeline` (`docs/F0018-verified-pipeline-plan.md`, "M12 status"). `spock prove` and `ci/proof_certs.sh` (M1) are unaffected; the gate runs in `spock.yml`.
 - Decisions taken (Josh): mathematical `Int` in one **spec mode**; `sum` ported to the F0012 fold; M2b starts only after M2a's report is reviewed; liveness under weak and strong fairness after the safety prototype.
 - Marking: **[impl]** in the tree at `efdf93b`. **[measured]** run for this revision; scratch is in `/tmp/r4/`, and nothing in the repo was edited. **[measured r3]** run for rev 3 and reproduced by its reviewer. **[prop]** proposed. **[guess]** an estimate with no measurement behind it.
 

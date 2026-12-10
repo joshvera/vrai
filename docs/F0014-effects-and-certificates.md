@@ -2,6 +2,12 @@
 
 - Status: Draft, rev 2.13 (the walk diff covers what a certificate reads, §2; rev 2.12 an exact machine-closure test, §2; rev 2.11 added binary certificates and chunk-local loading, rev 2.10 §4, the raft-rs case study). All three parts are built; this text describes what is built, and
   "Not yet" lists what isn't. Fork RFD; not proposed upstream.
+- Retired in part (F0018 M12): the certificate route of §2 is deleted. `spockcert`, `certify`
+  and its theorems, the kernel-checked files, binary certificates, `certificates.yml` and
+  `ci/certs*` are gone; a refinement is a theorem of `formal/Pipeline`
+  (`docs/F0018-verified-pipeline-plan.md`, "M12 status"). §2 is kept as the record. Still
+  current: effects (§1), effect traces (§3), the walk diff, and `spock check --certificate`
+  (version 3, JSON), which F0016's Spock/TLC differential reads.
 - Reviews (Fable, `research/effects-certs/` in the project files): rev 1 3/5; rev 2 3.5/5;
   rev 2.4 3.5/5 (§1 2.5, §2 4.5, §3 3.5). Rev 2.5 applies rev 2.4's changes 1 to 5: opacity
   and linearity close over every name of the state, §3's rules are enforced, §2 is one text,
