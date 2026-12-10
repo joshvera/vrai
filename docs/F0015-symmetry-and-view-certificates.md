@@ -1,6 +1,6 @@
 # F0015 - Certificates for symmetry and view reductions
 
-- Status: Draft rev 4 (Dec 9 2026). Built: the generic Lean part (`formal/Cert/Cert/Sym.lean`),
+- Status: Draft rev 4.1 (Dec 9 2026; rev 4.1 adds the symmetric walk diff, §3). Built: the generic Lean part (`formal/Cert/Cert/Sym.lean`),
   the Spock instance `certifyQ` (`formal/Cert/Cert/SpockSym.lean`), the engine's version 4
   emitter and `spockcert` loading, for symmetric models without fairness; and in Lean the
   fast mode with fairness, `certifyQS` (`formal/Cert/Cert/SpockSymFair.lean`): a check of the
@@ -178,8 +178,58 @@ On 300 states by BFS of each of `voting`, `paxos`, `simplified_paxos`, `fast_pax
 `multi_paxos`, `german_control`, `german_data`, `german_cmp_with_mutex`, `braf`,
 `flash_with_mutex`, `key_value_store` and `checkpoint_coordination`, `successorsS` and
 `predicateS` answer on every state with the plain evaluator's answer, and the transposition
-and the rotation of each permuted type pass `Ctx.renamingOk`. Type domains over a type whose
-values hold permuted atoms (a variant with a process field) are still refused.
+and the rotation of each permuted type pass `Ctx.renamingOk`. (Then, type domains over a type
+whose values hold permuted atoms were still refused; rev 4.1 admits those without sets.)
+
+### The symmetric walk diff (rev 4.1)
+
+RFD0007's "The symmetric evaluator" (spock PR 115) makes the engine refuse, under a symmetry,
+the code whose answer depends on atom names; the claim is that the engine refuses at least
+what `evalS` refuses and answers as it does elsewhere. `spockir.yml`'s `symwalks` job tests
+the engine's half on random walks, with spock pinned at `SPOCK_SYM_REV` (test-generation
+6dbf680):
+
+- Engine: `tools/spock/sym_walk_dump.rs`, 20 walks of 40 steps of each model with a symmetry,
+  run by the code compiled for it. The engine refuses such walks (and walks of a model with
+  constraints); `ci/sym_prepare.py` deletes the two refusals in CI's copy only, so each step
+  is a concrete step of the symmetric evaluator, without renaming.
+- Lean: `spockir symwalks` (`SpockIR/Walks.lean`, `symWalks`): at every walk state,
+  `successorsS` and `predicateS`, the plain evaluator's error beside them, and whether the two
+  agree where both answer; on the first line, `initStatesS` and its invariants.
+- `ci/symdiff.py`: gating where the engine answered (stepped on, evaluated invariants, produced
+  an initial state): Lean under the symmetry refuses and the plain evaluator does not
+  (`sym_refuses`), Lean errs (`undefined`), the step or initial state is not Lean's, an
+  invariant differs, or `evalS` differs from the plain evaluator. An engine error where Lean
+  answers is allowed (`stricter`). A walk that errs mid-step keeps no states in the walk API,
+  so its model is `engine_errs` and not compared.
+
+Results (Dec 9, spock 6dbf680; corpus models with a symmetry, spock's `symmetry_corpus/`,
+symmetry-fuzz seeds 0..299): 107 models agree and none disagrees; 97 end in an engine error
+(30 on the initial states, where Lean errs too on 18 and the other 12 err in a state
+constraint, which `symWalks` does not evaluate; 67 mid-walk, not placed); 26 are refused at
+compile time (sequence comprehensions over permuted atoms). Operator swaps in the IR Lean
+reads: 101 of 321 caught.
+
+The first run found one disagreement, multi_paxos `small` (`symmetry = [Replica, Write,
+Read]`): `evalS` refused `maps(1..=NUM_COMMANDS, commands())` (a built-in on values with atoms
+of Write and Read) and the type domain `c: Command`, where the engine answered, and the
+engine's steps there were the plain evaluator's. Both are order-free, so `evalS` was widened
+(rev 4.1), with the proofs:
+
+- `unionAll` and `maps` on arguments with permuted atoms (`builtinS`; `rel_unionAll`,
+  `rel_maps` in `OpsEquiv.lean`, through `rel_mkSet_of_mem`: a set built from the renamed
+  members of another is the renamed set).
+- Type domains of finite types without sets (variants, structs, tuples of `Bool`, ranges and
+  atoms; `typeValsW`): `typeVals`'s list, when it equals the structural `enumVals` list and is
+  a set. `enumVals_closed`: the list is closed under every renaming the context allows, so a
+  renaming permutes it (`RD.closed`; `Renaming.Ok.inv` moved here from `Group.lean`).
+
+Still refused, because the answer depends on the order of atom names: sequence comprehensions
+over unordered domains, `choose` with several matches over them, `min`/`max` and the other
+order-reading built-ins on permuted atoms, sums that overflow in some order, atom literals and
+patterns. Also still refused, without being order-dependent: `subsets` on sets with permuted
+atoms, and type domains of types with a set in them (no proof that `subsetsOf` lists in
+sorted order).
 
 Checking equivariance at generators only is not enough pointwise:
 `succ (g h • s)` relates to `succ s` only through `succ (h • s)`, a non-representative; the

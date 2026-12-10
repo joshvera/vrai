@@ -7,7 +7,7 @@ What a checker that explores one state of each orbit needs from `SpockIR.Equivar
 
 * **Group laws** of `Val.rename` on well-formed values: `rename_id`, `rename_comp`
   (`(v.rename h).rename g = v.rename (g.comp h)`), with `rename_inv` (`SpockIR.Rename`).
-  `Renaming.Ok` is closed under them: `Renaming.Ok.id`, `Renaming.Ok.comp`, `Renaming.Ok.inv`.
+  `Renaming.Ok` is closed under them: `Renaming.Ok.id`, `Renaming.Ok.comp`, and `Renaming.Ok.inv` (in `SpockIR.Equivariant`).
 * **A check for `Renaming.Ok`.** `Renaming.ofTable tbl` is the renaming a table gives: for
   each listed type the images of its atoms `0..n-1`. `Ctx.renamingOk c tbl` checks that the
   table lists permuted types only, within their atoms, and that the renaming fixes every
@@ -156,16 +156,6 @@ theorem Renaming.Within.comp {g h : Renaming} {P : TypeId → Bool} (hg : g.With
 theorem Renaming.Ok.id {c : Ctx} (hc : ∀ (k : Nat) (v : Val), c.consts[k]? = some v → WF v) :
     Renaming.id.Ok c :=
   ⟨Renaming.Within.id _, fun k v e => ⟨hc k v e, rename_id v (hc k v e)⟩, fun _ _ _ _ _ => Iff.rfl⟩
-
-theorem Renaming.Ok.inv {g : Renaming} {c : Ctx} (h : g.Ok c) : g.inv.Ok c := by
-  refine ⟨h.within.inv, fun k v e => ?_, fun d nm names e i => ?_⟩
-  · obtain ⟨hw, hv⟩ := h.consts k v e
-    have := rename_inv g v hw
-    rw [hv] at this
-    exact ⟨hw, this⟩
-  · have := h.atoms d nm names e (g.fi d i)
-    rw [g.right] at this
-    exact this.symm
 
 theorem Renaming.Ok.comp {g h : Renaming} {c : Ctx} (hg : g.Ok c) (hh : h.Ok c) :
     (g.comp h).Ok c := by

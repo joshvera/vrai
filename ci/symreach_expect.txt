@@ -1,0 +1,17 @@
+# ci/symreach.py --expect: the verdict each model with a symmetry must get (bad: the engine's
+# verdict differs from the plain search's; unsound: it answers on a model whose reachable
+# states are not closed under its group, with no warning; good: otherwise).
+# two_phase_sym.spock's shared_wire_sym and shared_wire_order_sym no longer load (a sequence in
+# atom order under a symmetry is an error), so they have no IR and no row; before that fix
+# they were unsound and bad (bench/effects/symmetry/README.md).
+three_sym good
+broadcast_sym good
+bag_sym good
+inboxes_sym good
+lowest_sym good
+sync_sym good
+buffered_sym good
+issue_sym good
+transfer_sym good
+redeem_sym good
+cancel_sym good

@@ -1,4 +1,5 @@
 import SpockIR.Eval
+import SpockIR.SymEval
 import SpockIR.ValueJson
 import Std.Data.HashSet
 
@@ -160,6 +161,72 @@ def walks (irPath walksPath outPath : String)
         out.putStrLn (Json.mkObj ([("walk", jnat wi), ("i", jnat si),
           ("state", encodeVal s)] ++ isInit ++ [ ("answer", answer succs), ("invariants", jarr invs),
           ("nonself", jnats nonself), ("noncanon", jnat bad)] ++ more ++ scr)).compress
+    return 0
+
+/-- Whether two answers agree where both answer: the same values in the same order, or one
+of them an error. -/
+def sameAnswer {α : Type} (eq : α → α → Bool) : M α → M α → Bool
+  | .ok a, .ok b => eq a b
+  | _, _ => true
+
+/-- `symwalks IR WALKS OUT`: the walk diff under the model's symmetry (`ci/symdiff.py`). The
+first line has Lean's initial states under the symmetry (`initStatesS`: their number, or the
+error), the invariants under the symmetry on all of them (`initFalse`: the first error, else
+whether one is false), and the plain evaluator's error or `null` (`plainInit`). Then, for every state of every
+walk the engine took with its symmetric evaluator: for a walk's first state whether it is
+one of those initial states (`init`), the successors under the symmetry or the error
+(`answer`), the invariants under the symmetry (`invariants`), and the plain evaluator's
+errors beside them (`plainInvariants`: `null` where it answers; `plain`: its successors
+where the evaluator under the symmetry errs, else its error or `null`) with whether the two
+agree where both answer (`plainSame`), so that a refusal the symmetry adds is told from one
+the plain evaluator makes too, and the engine's step there can still be checked. -/
+def symWalks (irPath walksPath outPath : String) : IO UInt32 := do
+  let prog ← orThrow irPath (decodeProgram (← readJson irPath))
+  let doc ← readJson walksPath
+  let out ← IO.FS.Handle.mk outPath .write
+  match Ctx.load prog with
+  | .error e =>
+    out.putStrLn (Json.mkObj [("load", errJson e)]).compress
+    return 0
+  | .ok c =>
+    let errOnly {α : Type} (r : M α) : Json := match r with
+      | .ok _ => Json.null
+      | .error e => errJson e
+    let sameVals (a b : List Val) : Bool := a.length == b.length && (a.zip b).all fun (x, y) => x.same y
+    let inits := c.initStatesS
+    let initL := match inits with | .ok xs => xs | .error _ => []
+    let initSet : Std.HashSet String := initL.foldl (fun t v => t.insert (encodeVal v).compress) {}
+    -- The invariants under the symmetry on every initial state: the first error, else
+    -- whether one is false. A model whose walks the engine could not start is compared on it.
+    let initInv : Json := Id.run do
+      let mut anyFalse := false
+      for v in initL do
+        for f in c.prog.model.invariants do
+          match c.predicateS f v with
+          | .error e => return errJson e
+          | .ok b => anyFalse := anyFalse || !b
+      return toJson anyFalse
+    out.putStrLn (Json.mkObj [("init", orErr inits fun xs => Json.mkObj [("count", jnat xs.length)]),
+      ("initFalse", initInv), ("plainInit", errOnly c.initStates),
+      ("plainSame", toJson (sameAnswer sameVals inits c.initStates))]).compress
+    let ws ← orThrow "walks" (do arr (← field doc "walks"))
+    for (w, wi) in ws.zipIdx do
+      let states ← orThrow "states" (do arr (← field w "states"))
+      for (st, si) in states.zipIdx do
+        let fields ← orThrow "fields" (do (← arr (← field st "fields")).mapM decodeVal)
+        let s := Val.struct prog.state fields
+        let succs := c.successorsS s
+        let plain := c.successors s
+        let fs := c.prog.model.invariants
+        let invs := fs.map fun f => match c.predicateS f s with
+          | .ok b => toJson b
+          | .error e => errJson e
+        let isInit := if si != 0 then [] else [("init", toJson (initSet.contains (encodeVal s).compress))]
+        out.putStrLn (Json.mkObj ([("walk", jnat wi), ("i", jnat si)] ++ isInit ++
+          [("answer", answer succs), ("invariants", jarr invs),
+           ("plain", if succs matches .error _ then answer plain else errOnly plain), ("plainInvariants", jarr (fs.map fun f => errOnly (c.predicate f s))),
+           ("plainSame", toJson (sameAnswer sameVals succs plain &&
+              fs.all fun f => sameAnswer (· == ·) (c.predicateS f s) (c.predicate f s)))])).compress
     return 0
 
 end SpockIR

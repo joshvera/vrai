@@ -1,0 +1,237 @@
+// Symmetry with effects (thread "Explore symmetry combined with effects", Dec 9). Two-phase
+// commit over RM atoms with `symmetry = [RM]`, its messages behind the `Net` interface. The
+// protocol is symmetric in RM; whether a model is depends also on the handler bound to `Net`.
+//
+//   Broadcast   set of sent messages, never consumed (bench/effects/two_phase.spock)
+//   Inboxes     one FIFO per RM, decisions appended to every inbox (map comprehension)
+//   Bag         TM-bound prepares consumed in any order
+//   SharedWire  one FIFO for every RM; a decision is enqueued per RM in atom order
+//               (`[(r, m) for r: RM]`): r1 always hears it first. Breaks the symmetry.
+//   Lowest      the TM takes the least pending prepare (`choose`): breaks the symmetry.
+type RM;
+
+type RMState = | Working | Prepared | Committed | Aborted
+
+type TMState = | Init | Done { committed: Bool }
+
+type Decision = | Commit | Abort
+
+interface Net {
+    action new() -> Net;
+    // RM `rm` tells the TM it is prepared.
+    action prepared(self, rm: RM) -> Net;
+    // The TM takes one prepare.
+    action take_prepared(self) -> (Net, RM);
+    // The TM's decision, to every RM.
+    action decide(self, d: Decision) -> Net;
+    // RM `rm` hears decision `d`.
+    action hear(self, rm: RM, d: Decision) -> Net;
+}
+
+struct Broadcast {
+    preps: Set<RM>,
+    decided: Set<Decision>,
+}
+
+impl Broadcast {
+    action new() -> Broadcast { Broadcast { preps: {}, decided: {} } }
+    action prepared(self, rm: RM) -> Broadcast { Broadcast { ..self, preps: self.preps | {rm} } }
+    action take_prepared(self) -> (Broadcast, RM) {
+        any rm in self.preps { (self, rm) }
+    }
+    action decide(self, d: Decision) -> Broadcast { Broadcast { ..self, decided: self.decided | {d} } }
+    action hear(self, rm: RM, d: Decision) -> Broadcast {
+        require d in self.decided;
+        self
+    }
+}
+
+struct Inboxes {
+    preps: Set<RM>,
+    inbox: Map<RM, Seq<Decision>>,
+}
+
+impl Inboxes {
+    action new() -> Inboxes { Inboxes { preps: {}, inbox: { r -> [] for r: RM } } }
+    action prepared(self, rm: RM) -> Inboxes { Inboxes { ..self, preps: self.preps | {rm} } }
+    action take_prepared(self) -> (Inboxes, RM) {
+        any rm in self.preps { (Inboxes { ..self, preps: self.preps - {rm} }, rm) }
+    }
+    action decide(self, d: Decision) -> Inboxes {
+        Inboxes { ..self, inbox: { r -> self.inbox[r] ++ [d] for r: RM } }
+    }
+    action hear(self, rm: RM, d: Decision) -> Inboxes {
+        let q = self.inbox[rm];
+        require q.len() > 0 && q.head() == d;
+        Inboxes { ..self, inbox: self.inbox.update(rm, q.tail()) }
+    }
+}
+
+struct Bag {
+    preps: Set<RM>,
+    decided: Set<Decision>,
+}
+
+impl Bag {
+    action new() -> Bag { Bag { preps: {}, decided: {} } }
+    action prepared(self, rm: RM) -> Bag { Bag { ..self, preps: self.preps | {rm} } }
+    action take_prepared(self) -> (Bag, RM) {
+        any rm in self.preps { (Bag { ..self, preps: self.preps - {rm} }, rm) }
+    }
+    action decide(self, d: Decision) -> Bag { Bag { ..self, decided: self.decided | {d} } }
+    action hear(self, rm: RM, d: Decision) -> Bag {
+        require d in self.decided;
+        self
+    }
+}
+
+struct SharedWire {
+    preps: Set<RM>,
+    wire: Seq<(RM, Decision)>,
+}
+
+impl SharedWire {
+    action new() -> SharedWire { SharedWire { preps: {}, wire: [] } }
+    action prepared(self, rm: RM) -> SharedWire { SharedWire { ..self, preps: self.preps | {rm} } }
+    action take_prepared(self) -> (SharedWire, RM) {
+        any rm in self.preps { (SharedWire { ..self, preps: self.preps - {rm} }, rm) }
+    }
+    action decide(self, d: Decision) -> SharedWire {
+        SharedWire { ..self, wire: self.wire ++ [(r, d) for r: RM] }
+    }
+    action hear(self, rm: RM, d: Decision) -> SharedWire {
+        require self.wire.len() > 0 && self.wire.head() == (rm, d);
+        SharedWire { ..self, wire: self.wire.tail() }
+    }
+}
+
+struct Lowest {
+    preps: Set<RM>,
+    decided: Set<Decision>,
+}
+
+impl Lowest {
+    action new() -> Lowest { Lowest { preps: {}, decided: {} } }
+    action prepared(self, rm: RM) -> Lowest { Lowest { ..self, preps: self.preps | {rm} } }
+    action take_prepared(self) -> (Lowest, RM) {
+        require self.preps != {};
+        let rm = choose r in self.preps { true };
+        (Lowest { ..self, preps: self.preps - {rm} }, rm)
+    }
+    action decide(self, d: Decision) -> Lowest { Lowest { ..self, decided: self.decided | {d} } }
+    action hear(self, rm: RM, d: Decision) -> Lowest {
+        require d in self.decided;
+        self
+    }
+}
+
+struct State {
+    rm_state: Map<RM, RMState>,
+    tm_state: TMState,
+    tm_prepared: Set<RM>,
+    // The RMs that have heard the decision (a ghost for `voters_hear_first`).
+    heard: Set<RM>,
+    net: Net,
+}
+
+impl State {
+    action init() -> State {
+        let net = Net::new();
+        State { rm_state: { rm -> Working for rm: RM }, tm_state: Init, tm_prepared: {}, heard: {}, net }
+    }
+
+    action tm_rcv_prepared(self) -> State {
+        require self.tm_state == Init;
+        let (net, rm) = self.net.take_prepared();
+        Self { ..self, tm_prepared: self.tm_prepared | {rm}, net }
+    }
+
+    action tm_commit(self) -> State {
+        require self.tm_state == Init && all rm: RM { rm in self.tm_prepared };
+        let net = self.net.decide(Commit);
+        Self { ..self, tm_state: Done { committed: true }, net }
+    }
+
+    action tm_abort(self) -> State {
+        require self.tm_state == Init;
+        let net = self.net.decide(Abort);
+        Self { ..self, tm_state: Done { committed: false }, net }
+    }
+
+    action rm_prepare(self, rm: RM) -> State {
+        require self.rm_state[rm] == Working;
+        let net = self.net.prepared(rm);
+        Self { ..self, rm_state: self.rm_state.update(rm, Prepared), net }
+    }
+
+    action rm_choose_to_abort(self, rm: RM) -> State {
+        require self.rm_state[rm] == Working;
+        Self { ..self, rm_state: self.rm_state.update(rm, Aborted) }
+    }
+
+    action rm_hear(self, rm: RM) -> State {
+        any d in {Commit, Abort} {
+            let net = self.net.hear(rm, d);
+            match d {
+                Commit => Self { ..self, rm_state: self.rm_state.update(rm, Committed), heard: self.heard | {rm}, net },
+                Abort => Self { ..self, rm_state: self.rm_state.update(rm, Aborted), heard: self.heard | {rm}, net },
+            }
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            self.tm_rcv_prepared(),
+            self.tm_commit(),
+            self.tm_abort(),
+            any rm: RM {
+                any {
+                    self.rm_prepare(rm),
+                    self.rm_choose_to_abort(rm),
+                    self.rm_hear(rm),
+                }
+            },
+        }
+    }
+
+    fn consistent(self) -> Bool {
+        all rm1: RM, rm2: RM { !(self.rm_state[rm1] == Aborted && self.rm_state[rm2] == Committed) }
+    }
+
+    // A claim about delivery order, not about 2PC: no RM the TM counted as prepared is still
+    // waiting for the decision after an RM it did not count has heard it. False with
+    // SharedWire, which delivers in atom order: r1 hears first whether it voted or not.
+    fn voters_hear_first(self) -> Bool {
+        all p in self.tm_prepared {
+            all w: RM { !(w in self.heard && !(w in self.tm_prepared) && !(p in self.heard)) }
+        }
+    }
+}
+
+model broadcast {
+    type Net = Broadcast;
+    type RM = {r1, r2, r3};
+    init = State::init;
+    next = State::next;
+    invariants = [State::consistent];
+    // An RM that has heard the decision is done; with a FIFO network that is a final state.
+    deadlock = false;
+}
+
+model broadcast_sym { ..broadcast; symmetry = [RM]; }
+
+model inboxes { ..broadcast; type Net = Inboxes; }
+model inboxes_sym { ..inboxes; symmetry = [RM]; }
+
+model bag { ..broadcast; type Net = Bag; }
+model bag_sym { ..bag; symmetry = [RM]; }
+
+model shared_wire { ..broadcast; type Net = SharedWire; }
+model shared_wire_sym { ..shared_wire; symmetry = [RM]; }
+
+model lowest { ..broadcast; type Net = Lowest; }
+model lowest_sym { ..lowest; symmetry = [RM]; }
+
+// The delivery-order claim. The plain search finds it false; a reduction by `RM` must too.
+model shared_wire_order { ..shared_wire; invariants = [State::voters_hear_first]; }
+model shared_wire_order_sym { ..shared_wire_order; symmetry = [RM]; }
