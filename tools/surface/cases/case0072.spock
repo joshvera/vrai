@@ -1,0 +1,28 @@
+
+    type Who;
+    type Msg = | Empty | One(u64) | Pair(Int, Bool) | Named { who: Who }
+    type Chain = | End | Link { rest: Chain }
+    struct Detail { export: Bool, score: 0..=9 }
+    struct State {
+        detail: Detail, items: Seq<Msg>, members: Set<Who>,
+        ledger: Map<Who, (u64, Bool)>, last: Option<Who>, chain: Chain
+    }
+    impl State {
+        action init() -> State {
+            State { detail: Detail { export: false, score: 0 }, items: [],
+                    members: {}, ledger: {}, last: None, chain: End }
+        }
+        action record(self, who: Who, data: u64, verdict: Option<Who>) -> State {
+            Self { ..self, detail: Detail { export: true, score: 1 },
+                   ledger: self.ledger.update(who, (data, true)), last: verdict }
+        }
+        action unused(self) -> State { self }
+        action next(self) -> State {
+            any who: Who { self.record(who, 18446744073709551615u64, None) }
+        }
+    }
+    model demo {
+        type Who = {alice, bob};
+        init = State::init;
+        next = State::next;
+    }

@@ -1,0 +1,4 @@
+struct State { bit: Bool } impl State {
+        action init() -> State { State { bit: false } }
+        action next(self) -> State { random b in {false, true} { State { bit: b } } }
+    } model m { init = State::init; next = State::next; deadlock = false; }

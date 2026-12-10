@@ -1,0 +1,16 @@
+
+        struct State { seen: Set<Int>, best: Int }
+        impl State {
+            action init() -> State { State { seen: {}, best: 0 } }
+            action add(self, x: 1..=3) -> State {
+                require !(x in self.seen);
+                State { ..self, seen: self.seen | {x} }
+            }
+            action pick(self) -> State {
+                require self.seen.len() > 0;
+                State { ..self, best: self.seen.max() }
+            }
+            action next(self) -> State { any { any x: 1..=3 { self.add(x) }, self.pick() } }
+        }
+        model best { init = State::init; next = State::next; deadlock = false; }
+        

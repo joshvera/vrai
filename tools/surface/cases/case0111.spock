@@ -1,0 +1,17 @@
+
+        struct State { x: 0..=3 }
+        impl State {
+            action init() -> State { State { x: 0 } }
+            action set(self, v: 0..=3) -> State { State { x: v } }
+            action add(self) -> State {
+                require self.x < 3;
+                self.set(self.x + 1)
+            }
+            action clear(self) -> State {
+                require self.x > 0;
+                self.set(0)
+            }
+            action next(self) -> State { any { self.add(), self.clear() } }
+        }
+        model tail { init = State::init; next = State::next; deadlock = false; }
+        

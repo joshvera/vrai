@@ -1,0 +1,8 @@
+
+struct P { a: 0..=3, b: 0..=3 }
+struct State { x: 0..=3, p: P, m: Map<Int, Int> }
+impl State {
+    action init() -> State { State { x: 0, p: P { a: 0, b: 0 }, m: {} } }
+    action stay(self) -> State { self }
+}
+model m { init = State::init; next = State::stay; }

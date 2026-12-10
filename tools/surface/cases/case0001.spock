@@ -1,0 +1,42 @@
+
+    const LIMIT: Nat;
+    const OFFSET: Int;
+    const START: Nat = LIMIT - OFFSET;
+    struct State { n: Nat, seen: Set<Nat>, last: Option<Nat>, counts: Map<Int, Nat>, log: Seq<Nat> }
+    impl State {
+        action init() -> State {
+            State { n: 0, seen: {}, last: None, counts: {}, log: [] }
+        }
+        action step(self, k: Int) -> State {
+            Self {
+                n: self.n - 1,
+                seen: self.seen | {k},
+                last: Some(k),
+                counts: self.counts.update(k, k),
+                log: self.log.push(k),
+            }
+        }
+        action next(self) -> State { any k in {0, 1} { self.step(k) } }
+    }
+    fn param(n: Nat) -> Int { n }
+    fn result(i: Int) -> Nat { i }
+    fn literal() -> Nat { 7 }
+    fn annotated(i: Int) -> Int { let n: Nat = i; n }
+    fn sum(a: Nat, b: Nat) -> Nat { a + b * 2 / 3 % 4 }
+    fn difference(a: Nat, b: Nat) -> Int { a - b }
+    fn mixed(a: Nat, i: Int) -> Int { a + i }
+    fn negated(a: Nat) -> Int { -a }
+    fn int_literals() -> Int { 1 + 2 }
+    fn branches(c: Bool, n: Nat) -> Int { if c { n } else { -1 } }
+    fn same_branches(c: Bool, m: Nat, n: Nat) -> Nat { if c { m } else { n } }
+    fn arms(o: Option<Int>, n: Nat) -> Int { match o { Some(i) => n, None => -1 } }
+    fn elements(n: Nat) -> Set<Int> { {n, -1} }
+    fn nat_elements(m: Nat, n: Nat) -> Set<Nat> { {m, n} }
+    fn pairs(n: Nat) -> Map<Int, Int> { {0 -> n, 1 -> -1} }
+    fn member(s: Set<Nat>) -> Bool { -1 in s }
+    fn has(m: Map<Nat, Bool>) -> Bool { m.contains_key(-1) }
+    fn without(s: Set<Nat>, i: Int) -> Set<Nat> { s - {i} }
+    fn least(s: Set<Nat>) -> Nat { s.min() }
+    fn explicit(i: Int) -> Nat { i.to_nat() }
+    fn compare(n: Nat) -> Bool { n == -1 && n < 3 }
+    model m { const LIMIT = 3; const OFFSET = 1; init = State::init; next = State::next; }

@@ -1,0 +1,2 @@
+{SPEC}
+model alternate {{ ..demo; type Who = {{carol}}; }}

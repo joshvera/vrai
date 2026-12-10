@@ -1,0 +1,37 @@
+
+type Key;
+
+struct State {
+    keys: Set<Key>,
+}
+
+impl State {
+    action init() -> State {
+        State { keys: {} }
+    }
+
+    action write(self, k: Key, present: Bool) -> State {
+        Self { keys: if present { self.keys | {k} } else { self.keys - {k} } }
+    }
+
+    action add(self, k: Key) -> State {
+        require !(k in self.keys);
+        self.write(k, true)
+    }
+
+    action remove(self, k: Key) -> State {
+        require k in self.keys;
+        self.write(k, false)
+    }
+
+    action next(self) -> State {
+        any k: Key { any { self.add(k), self.remove(k) } }
+    }
+}
+
+model m {
+    type Key = {a, b};
+    init = State::init;
+    next = State::next;
+    deadlock = false;
+}

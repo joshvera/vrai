@@ -1,0 +1,12 @@
+type Node;
+use counter {{ type Proc = Node; const N = 1; }}
+type Phase = counter::Phase;
+struct State {{ phase: Phase }}
+impl State {{
+    action init() -> State {{ State {{ phase: Counting }} }}
+    action next(self) -> State {{
+        let phase = {phase};
+        Self {{ ..self, phase }}
+    }}
+}}
+model m {{ type Node = {{a}}; init = State::init; next = State::next; }}

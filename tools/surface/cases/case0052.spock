@@ -1,0 +1,50 @@
+const FIX: Bool;
+const ALLOW_DEADLOCK: Bool;
+
+struct State { x: Int }
+
+impl State {
+    action init() -> State { State { x: 0 } }
+
+    action next(self) -> State {
+        require self.x < 3;
+        Self { ..self, x: self.x + if FIX { 1 } else { 2 } }
+    }
+
+    fn bounded(self) -> Bool { self.x <= 3 }
+
+    fn reaches_three() -> Temporal {
+        eventually(|s: State| s.x == 3)
+    }
+}
+
+model fixed {
+    const FIX = true;
+    const ALLOW_DEADLOCK = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::bounded];
+    properties = [State::reaches_three];
+    fairness = [weakly_fair(State::next)];
+    deadlock = false;
+}
+
+model bug_invariant {
+    ..fixed;
+    const FIX = false;
+    properties = [];
+    expect = invariant(State::bounded);
+}
+
+model bug_property {
+    ..fixed;
+    fairness = [];
+    expect = property(State::reaches_three);
+}
+
+model bug_deadlock {
+    ..fixed;
+    properties = [];
+    deadlock = true;
+    expect = deadlock;
+}

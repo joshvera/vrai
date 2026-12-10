@@ -1,0 +1,16 @@
+type Node;
+struct State { x: Int, y: Int, s: Set<Node> }
+impl State {
+    action init() -> State { State { x: 0, y: 0, s: {} } }
+    action step(self) -> State { require self.x < 3; Self { ..self, x: self.x + 1, y: self.x + 1 } }
+    action stay(self) -> State { self }
+    action next(self) -> State { any { self.step(), self.stay() } }
+    fn y_nonneg(self) -> Bool { self.y >= 0 }
+}
+model every {
+    init = State::init;
+    next = State::next;
+    deadlock = false;
+    invariants = [State::y_nonneg];
+    expect = invariant(State::y_nonneg);
+}

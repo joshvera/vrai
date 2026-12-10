@@ -1,0 +1,9 @@
+
+        struct State { x: Int }
+        impl State {
+            action init() -> State { State { x: 0 } }
+            action keep(self) -> State { Self { ..self, x: self.x } }
+            action next(self) -> State { self.keep() }
+        }
+        model m { init = State::init; next = State::next; deadlock = false; }
+    

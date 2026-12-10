@@ -1,0 +1,18 @@
+
+        fn halves(i: Int) -> Set<Int> { { i / k for k: 1..=2 } }
+        struct State { s: Set<Int>, n: Int }
+        impl State {
+            action init() -> State { State { s: { m for i: 1..=2, m in halves(i) }, n: 0 } }
+            action count(self) -> State {
+                require self.n < 3;
+                State { ..self, n: self.s.len() }
+            }
+            // Writes `s`, so its initial value isn't always its value.
+            action drain(self) -> State {
+                require self.n == 3;
+                State { ..self, s: {}, n: 0 }
+            }
+            action next(self) -> State { any { self.count(), self.drain() } }
+        }
+        model m { init = State::init; next = State::next; deadlock = false; }
+        

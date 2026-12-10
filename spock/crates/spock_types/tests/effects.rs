@@ -165,8 +165,9 @@ fn the_token_ring_example_loads_under_every_handler() {
 fn the_state_has_no_second_name() {
     let other = "action other(self) -> State { self }";
     for (step, fns, says) in [
-        // An alias of `self`.
-        ("let s = self; require s.net.flight.len() > 0; self", "", "use it only to read a field"),
+        // An alias of `self` moves the state: its handler stays opaque, and `self` is used up.
+        ("let s = self; require s.net.flight.len() > 0; s", "", "interface"),
+        ("let s = self; self", "", "moved to s"),
         // `self` compared, or passed to a function.
         ("require self == self; self", "", "use it only to read a field"),
         ("require peek(self); self", "fn peek(s: State) -> Bool { true }", "parameter's type"),

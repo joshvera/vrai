@@ -1,0 +1,18 @@
+type RM;
+const N: Int;
+struct State { x: Int, ready: Map<RM, Bool> }
+impl State {
+    action init() -> State { State { x: 0, ready: { r -> false for r: RM } } }
+    action next(self) -> State {
+        any r: RM {
+            Self { ..self, x: self.x + 1, ready: self.ready.update(r, true) }
+        }
+    }
+    fn ok(self) -> Bool { self.x >= 0 && all r: RM { self.ready[r] || !self.ready[r] } }
+}
+model proof {
+    init = State::init;
+    next = State::next;
+    invariants = [State::ok];
+    inductive = [State::ok];
+}

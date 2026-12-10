@@ -1,0 +1,9 @@
+
+        struct State { done: Bool }
+        impl State {
+            action init() -> State { State { done: false } }
+            action mark(self, n: u64) -> State { require !self.done; Self { done: true } }
+            action next(self) -> State { self.mark(18446744073709551615u64) }
+        }
+        model m { init = State::init; next = State::next; deadlock = false; }
+    

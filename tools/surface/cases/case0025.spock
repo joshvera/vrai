@@ -1,0 +1,20 @@
+type Node;
+use counter { type Proc = Node; const N = 1; }
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action next(self) -> State { self }
+    fn as_counter(self) -> Int { self.x }
+}
+model m {
+    type Node = {a};
+    init = State::init;
+    next = State::next;
+    refines = [counter::main via State::as_counter];
+}
+model n {
+    type Node = {a};
+    init = State::init;
+    next = State::next;
+    refines = [counter::other via State::as_counter];
+}

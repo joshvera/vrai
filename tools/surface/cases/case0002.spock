@@ -1,0 +1,7 @@
+
+    struct State { n: Nat }
+    impl State {
+        action init() -> State { State { n: 0 } }
+        action next(self) -> State { Self { n: self.n + 1 } }
+    }
+    model m { init = State::init; next = State::next; deadlock = false; }

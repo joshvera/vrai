@@ -1,0 +1,13 @@
+const N: Int;
+type Node = 0..N;
+const QUORUMS: Set<Set<Node>> = majorities();
+const NODES: Set<Node> = { n for n: Node };
+const MAX: Int = fact(N);
+fn majorities() -> Set<Set<Node>> { { q for q in NODES.subsets() if 2 * q.len() > N } }
+fn fact(n: Int) -> Int { if n == 0 { 1 } else { n * fact(n - 1) } }
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: QUORUMS.len() + MAX } }
+    action next(self) -> State { self }
+}
+model m { const N = 3; init = State::init; next = State::next; }

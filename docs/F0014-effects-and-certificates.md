@@ -79,8 +79,10 @@ handler. A **carrier** is a struct with an interface field.
   `let (s2, r) = ..`). After such a bind the handler is in `s2`: `self`'s interface field is
   used up, `..self` is refused, and `self` is read for its other fields only. A carrier value
   may only have a field read, a method called (an action only as a bind or as the step), or
-  be `..base` of the state the action yields. So `let s = self`, `f(self)`, `self == x`,
-  `match self` and a state built in a value's place are refused. An action of a carrier
+  be `..base` of the state the action yields. So `f(self)`, `self == x`, `match self` and a
+  state built in a value's place are refused. `let s = self` (and `let b = a` for a handler a
+  local holds) moves it to the new name and uses up the old one (rev 2.11, Dec 9: the Lean
+  discipline checker accepts these, so refusing them was stricter than the theory). An action of a carrier
   called by path (`State::init()`, `Self::act(..)`) is refused anywhere (rev 2.6): it would
   make a second state with its own handler; the model's `init` setting is the only way in.
 - **Types.** No field, parameter, constant, alias, variant payload, function result, local
@@ -102,14 +104,18 @@ handler. A **carrier** is a struct with an interface field.
   `one_of` or `any` over a set or a range that may be empty. An `any` over a named type is
   left to the run-time check. Failures after it are results.
 - **Constructors.** `I::new` only in the action the model's `init` names.
+- **Reach (rev 2.11).** The checks run on the actions a model or spec of the file reaches: its
+  entries, then the actions those call (by `(owner, name)`; a method call or bare name matches
+  any owner, an interface's path each handler a model binds). An action nothing reaches is in
+  no behaviour and is not checked; the typed check sees only lowered, reached actions too.
 
 **Typed check (rev 2.7, `effects/typed.rs`).** The rules above are a walk over syntax, and a
 walk only refuses the forms it knows. Lowering then runs a second check on the IR, by type,
 that accepts only listed forms and refuses everything else. A *tainted* type is a handler or
 a carrier (or contains one). A tainted value may appear only as a local, a field of a
 non-handler base, a tuple component, a struct literal (not a handler) or update in a held
-position, argument 0 of a `Call`, or the value of a `Let`; a `Step::Let` may only alias a
-bind local or its component. `enabled(..)` of a value that holds a handler is refused (it
+position, argument 0 of a `Call`, or the value of a `Let`; a `Step::Let` may alias any
+local or a component of one (linearity moves the handler to the new name). `enabled(..)` of a value that holds a handler is refused (it
 reads handler state into a `Bool`); fairness, invariants and properties no action calls may
 still ask it. Every function an action reaches is checked; its result and its parameters
 after the first may not hold a handler. A handler's own actions are the operations, the

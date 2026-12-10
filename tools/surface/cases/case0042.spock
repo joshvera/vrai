@@ -1,0 +1,22 @@
+struct State {{ x: 0..=1 }}
+impl State {{
+    action init() -> State {{ State {{ x: 0 }} }}
+    action step(self) -> State {{ self }}
+    fn f_union(self) -> Set<Int> {{ {union} }}
+    fn f_inter(self) -> Set<Int> {{ {inter} }}
+    fn f_sdiff(self) -> Set<Int> {{ {sdiff} }}
+    fn f_concat(self) -> Seq<Int> {{ {concat} }}
+    fn inv(self) -> Bool {{
+        ({union}).len() >= 0
+        && ({inter}).len() >= 0
+        && ({sdiff}).len() >= 0
+        && ({idiff}) <= 1
+        && ({concat}).len() >= 0
+    }}
+}}
+model m {{
+    init = State::init;
+    next = State::step;
+    invariants = [State::inv];
+    deadlock = false;
+}}

@@ -1,0 +1,20 @@
+const OK: Bool;
+fn enough() -> Bool { OK }
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action next(self) -> State { Self { ..self, x: self.x + 1 } }
+    fn small(self) -> Bool { self.x < 3 }
+    fn grows(self, next: State) -> Bool { next.x >= self.x }
+    fn done() -> Temporal { eventually(|s: State| s.x == 5) }
+}
+model m {
+    const OK = true;
+    init = State::init;
+    next = State::next;
+    assumptions = [enough];
+    invariants = [State::small];
+    step_properties = [State::grows];
+    properties = [State::done];
+    EXPECT
+}

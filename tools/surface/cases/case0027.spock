@@ -1,0 +1,41 @@
+type Proc;
+const FIX: Bool;
+const N: Int;
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action next(self) -> State {
+        require self.x < N;
+        Self { ..self, x: self.x + if FIX { 1 } else { 2 } }
+    }
+    fn small(self) -> Bool { self.x <= N }
+    fn tiny(self) -> Bool { self.x < N }
+}
+spec main {
+    init = State::init;
+    next = State::next;
+}
+model fixed {
+    type Proc = {a, b};
+    const FIX = true;
+    const N = 2;
+    init = State::init;
+    next = State::next;
+    invariants = [State::small];
+    deadlock = false;
+}
+model bug {
+    ..fixed;
+    const FIX = false;
+}
+model tiny_bug {
+    ..bug;
+    type Proc = {a, b, c};
+    const N = 3;
+    invariants = [State::tiny];
+    deadlock = true;
+}
+model via_spec {
+    ..fixed;
+    spec = main;
+}

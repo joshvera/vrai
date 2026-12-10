@@ -1,0 +1,39 @@
+
+    type Who;
+    const TOP: Int = { w for w: Who }.len();
+    struct Note { who: Who, urgent: Bool }
+    struct State { at: Map<Who, 0..=2>, notes: Set<Note> }
+    impl State {
+        action init() -> State { State { at: { w -> 0 for w: Who }, notes: {} } }
+        action move(self, who: Who, to: 0..=2) -> State {
+            require self.at[who] != to;
+            Self { ..self, at: self.at.update(who, to) }
+        }
+        action post(self, note: Note, also: Option<Who>) -> State {
+            Self { ..self, notes: self.notes | {note} }
+        }
+        action count(self, n: Int) -> State { self }
+        action skip(self, n: Int) -> State { self }
+        action wait(self, k: 1..=TOP) -> State { self }
+        action pick(self, who: Who, n: Int) -> State { self }
+        action step(self) -> State {
+            any w: Who { any c in 1..=(TOP + 1) { self.pick(w, -c) } }
+        }
+        action next(self) -> State {
+            any {
+                any who: Who, to: 0..=2 { self.move(who, to) },
+                any n: Note { self.post(n, None) },
+                self.count(0),
+                self.count(2),
+                any w: Who { self.skip(self.at[w] + 1) },
+                any k: 1..=TOP { self.wait(k) },
+                self.step(),
+                any w: Who { self.pick(w, 7) },
+            }
+        }
+    }
+    model demo {
+        type Who = {alice, bob};
+        init = State::init;
+        next = State::next;
+    }

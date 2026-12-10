@@ -1,0 +1,17 @@
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action next(self) -> State { Self { ..self, x: self.x + 1 } }
+    fn nonneg(self) -> Bool { self.x >= 0 }
+    fn even(self) -> Bool { self.x % 2 == 0 }
+}
+model base {
+    init = State::init;
+    next = State::next;
+    invariants = [State::nonneg];
+    inductive = [State::nonneg];
+}
+model stronger {
+    ..base;
+    inductive = [State::nonneg, State::even];
+}
