@@ -642,6 +642,16 @@ pub(crate) struct Predicate {
     pub reads: Fields,
 }
 
+/// A refinement's check that its spec steps without error from the image of a state
+/// (`spock_ir::Refinement::images`): `check` of `map`'s value, once per distinct value.
+pub(crate) struct ImageCheck {
+    pub name: String,
+    /// The mapping, in the current state.
+    pub map: Param,
+    /// The check, of the image in its one parameter.
+    pub check: Param,
+}
+
 /// A compiled model: its code, and the entries the search runs.
 pub(crate) struct Compiled {
     pub code: Code,
@@ -657,6 +667,8 @@ pub(crate) struct Compiled {
     pub types: TypeChecks,
     /// Checked in every state found, in this order.
     pub invariants: Vec<Predicate>,
+    /// Checked in every state found, after the invariants, once per image.
+    pub images: Vec<ImageCheck>,
     /// Checked in every initial state, after the invariants: the parts of temporal properties
     /// about the first state (TLC's implied inits).
     pub initial: Vec<Predicate>,

@@ -478,8 +478,6 @@ pub(crate) fn compile(
     };
     let assumptions = checks(&model.assumptions, &[])?;
     let mut inv_ids = model.invariants.clone();
-    // Each refinement's spec steps without error from the image of every state found.
-    inv_ids.extend(model.refinements.iter().filter_map(|r| r.images));
     for &fid in &model.inductive {
         if !inv_ids.contains(&fid) {
             inv_ids.push(fid);
@@ -497,6 +495,17 @@ pub(crate) fn compile(
             Ok(Predicate { name: program.fns[f.index()].name.clone(), entry, reads })
         })
         .transpose()?;
+    // Each refinement's spec steps without error from the image of every state found.
+    let mut images = Vec::new();
+    for r in &model.refinements {
+        if let Some(check) = r.images {
+            images.push(ImageCheck {
+                name: program.fns[check.index()].name.clone(),
+                map: c.parametric(r.map, &[Src::Cur], 0)?,
+                check: c.parametric(check, &[], 1)?,
+            });
+        }
+    }
     let mut params = HashMap::new();
     for &(f, states, extra) in live {
         let param = c.parametric(f, &[Src::Cur, Src::Next][..states], extra)?;
@@ -514,6 +523,7 @@ pub(crate) fn compile(
         .chain(predicates.into_iter().flatten().map(|p| p.entry))
         .chain(terminal.iter().map(|p| p.entry))
         .chain(params.values().map(|p| p.entry))
+        .chain(images.iter().flat_map(|i| [i.map.entry, i.check.entry]))
         .map(|e| c.code.pos(e.at))
         .collect::<Vec<_>>();
     c.code.native = machine_code(c.backend, &c.code, &entries, c.heap.store)?;
@@ -527,6 +537,7 @@ pub(crate) fn compile(
         assumptions,
         types,
         invariants,
+        images,
         initial,
         step_properties,
         constraints,

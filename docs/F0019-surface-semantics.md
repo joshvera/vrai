@@ -500,18 +500,20 @@ matched. A spec whose other branch errs at the image was accepted by both. Now `
 err at the image of any reachable state, matched or not; `ElabRefines` includes it, and both
 routes prove it (`checkRefine_imagesOk`, `IR.verifyRefineIR_imagesOk`): `Model.view` answers
 `init` and `next` only where they do not err, as the IR's view already did. Spock checks the
-same statement: each refinement has a predicate `enabled(next_any(f(self))) || true`
-(`Refinement::images`), checked with the invariants in every state found, and its `init_to` and
-`next_any` run every branch (`Refinement::exhaustive`, as `enabled` under a symmetry). The step
-check keeps stopping at its first match. Deviation from the S4b row: the check is per state, not
-per step, and so also refuses a spec that errs at an image the model only stutters at; that is
-the cleaner statement and the same in Lean and spock. Evidence: `ci/errs/counter.spock` (and
-spock's fixture `refine_spec_errs.spock`) has a spec that errs at every image, one that errs
-only where the model stutters, and a clean one: spock and `pipeline refine` refuse the first two
-and accept the third; before, spock accepted all three. The 23 corpus refinements keep their
-verdicts. Cost: about 10% on ewd998 N=3 with its refinement (1,520,618 states, 8.1 s against 7.3
-s; the per-step variant cost the same); the other refinements show no change. Not covered:
-`spock prove` and the GPU backend do not check `images`.
+same statement: each refinement has a predicate of the image, `enabled(next_any(image)) || true`
+(`Refinement::images`), which the engine checks at `f(state)` after the invariants, once per
+distinct image a worker meets (values are interned, so equal images have equal words), and its
+`init_to` and `next_any` run every branch (`Refinement::exhaustive`, as `enabled` under a
+symmetry). The step check keeps stopping at its first match. Deviation from the S4b row: the
+check is per state, not per step, and so also refuses a spec that errs at an image the model
+only stutters at; that is the cleaner statement and the same in Lean and spock. Evidence:
+`ci/errs/counter.spock` (and spock's fixture `refine_spec_errs.spock`) has a spec that errs at
+every image, one that errs only where the model stutters, and a clean one: spock and `pipeline
+refine` refuse the first two and accept the third; before, spock accepted all three. The 23
+corpus refinements keep their verdicts. Cost: none measured. Checked once per state, it cost
+about 10% on ewd998 N=3 with its refinement (1,520,618 states, 8.1 s against 7.3 s); once per
+image (Josh's choice, Dec 10) it takes 7.0 s against 7.0 s, and the other refinements show no
+change. Not covered: `spock prove` and the GPU backend do not check `images`.
 
 ### S4c: liveness across handlers (proposal, not built)
 

@@ -92,6 +92,7 @@ fn augment(program: &Program, families: &[Family]) -> Augmented {
     let mut augmented = program.clone();
     let model = &mut augmented.model;
     model.invariants.clear();
+    model.refinements.iter_mut().for_each(|r| r.images = None);
     model.step_properties.clear();
     model.properties.clear();
     model.fairness.clear();

@@ -125,15 +125,16 @@ impl<'a> Lowerer<'a> {
         self.add_fn(r.make, r.name.clone(), 2, frame, body)
     }
 
-    /// `enabled(next_any(f(self))) || true`: in every state found, the spec's `next` steps
-    /// from the image without error, every branch of it (F0019 S4b). Once per state, not per
-    /// step, so the step check can stop at its first match. Returns it and `next_any`.
+    /// `fn(image) = enabled(next_any(image)) || true`: the spec's `next` steps from an image
+    /// without error, every branch of it (F0019 S4b). The engine checks it once per distinct
+    /// image of the states found, so the step check can stop at its first match. Returns it
+    /// and `next_any`.
     fn refined_images(&mut self, r: &Refined, next: ActionId) -> (FnId, ActionId) {
         let next = self.spec_action(r, next);
         let any = self.action_any(r.make, &next);
         let mut frame = Frame::new(r.make);
-        let x = frame.add("self", r.low);
-        let steps = r.make.bool(K::Enabled(any, vec![r.mapped(frame.get(x))]));
+        let x = frame.add("image", r.high);
+        let steps = r.make.bool(K::Enabled(any, vec![frame.get(x)]));
         let body = r.make.binary(BinOp::Or, steps, r.make.bool(K::Bool(true)));
         let name = format!("{}: the spec steps without error", r.name);
         (self.add_fn(r.make, name, 1, frame, body), any)

@@ -535,7 +535,7 @@ returns `{model, spec, map}`. `ElabRefines file deps name k := ∃ r, elabRefine
 ClosedRefines r.model r.spec r.map ∧ ImagesOk r.model r.spec r.map`, the trees of the file
 and of every file it uses in the statement. `ImagesOk` (F0019 S4b): the spec's `init` does not
 err, nor its `next` at the image of any reachable state, whichever branch a step matches;
-spock checks the same per state (`Refinement::images`). `pipeline refdiff` tests `elabRefine` against the IR's refinement entry: the
+spock checks the same once per distinct image (`Refinement::images`). `pipeline refdiff` tests `elabRefine` against the IR's refinement entry: the
 mapping's value, the abstract initial states, the abstract successors of each image, and the
 successors by each fairness action of both sides, at every reachable state (at most
 `--max-states`).
