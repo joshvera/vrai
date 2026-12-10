@@ -1,6 +1,6 @@
 # F0019: A semantics for the `.spock` surface language
 
-Design note, rev 4. Dec 9, 2026. Pins: spock trunk `test-generation` 4ebea0c (corpus, census,
+Design note, rev 5. Dec 10, 2026 (rev 4: Dec 9). Pins: spock trunk `test-generation` 4ebea0c (corpus, census,
 code references unless stated), spock-composed-semantics main efdf93b, F0018 M3 branch
 `claude/project-thread-yjr7wr-m3` cb3f743. Status: S1 and S2 built (see "Status after S2"); S3 on
 is a proposal. Revs 1–3 and their reviews (3/5, 4/5, 4/5) are in `research/surface-semantics/`.
@@ -417,6 +417,35 @@ B can be cut back to D1b on tier 2 if the total is too high.
 
 Stop rule: after S4, if triaging D1 disagreements on the 60 tier-2 models takes more than 5 days,
 or more than 20 `elab` clauses change after first green, stop and revise the design before S5.
+
+## Rev 5: S3 and S4 on the Pipeline elaborator (Dec 10)
+
+Since rev 4, `formal/Pipeline` (F0018 M5–M13) built most of what S3 and S4 proposed, without a
+type check: `Surface/Elab.lean` elaborates the parser's tree into Typed TLA extended with
+sequences (`seqSingle`, `seqSlice`), recursion (`letRec`, depth `SpockIR.maxDepth`), checked
+64-bit integers and an evaluation mode (M9), constraints, step properties and `terminal`
+(`SafeC`, M10) and the effect form (`elabFx`, M11), and every verdict is a theorem `OfElab file
+model P`, tested by a pointwise diff against spock's IR (130 of 130 models agree). TT+ as a
+separate calculus is therefore dropped: S3 and S4 extend that elaborator and its verdicts. This
+revises the architecture above (the TT+ natives, the ranked action table and fuel in `eval`
+are not built); the semantic decisions stand.
+
+Decisions (Josh, Dec 10): Lean may accept more than Rust's effect checks; Lean is normative when
+the two disagree; integers are checked 64-bit (as M9 does); the differential compares behaviour,
+not IR text (as Pipeline's diff does); effects are in the meaning now; a refinement step whose
+abstract action matches and then errs is rejected, in both evaluation modes (the engine rejects
+it only under symmetry today, so spock changes too); a type named only in declarations no model
+reaches is not refused.
+
+| Step | Content |
+|---|---|
+| S3a | Rust: refuse interface and carrier types only in reached code (decision 7). |
+| S3b | Temporal properties: elaborate every `properties` entry into `TypedTLA.Temporal`; verdicts for the shapes the checker decides (`always`, `eventually(always)`, leads-to, under the model's weak and strong fairness); past-time and branching properties listed as unsupported, not ignored. Exit: the 9 in-scope temporal survivors of `ci/elab_mutants_expected.txt` are killed. |
+| S3c | Effects: the discipline as a hypothesis of `FxSafe` and `FxRefines`, decided on `elabFx`'s output (a translation of `FAct` into `formal/Discipline`'s terms, or `FAct` lowered to IR with operation marks and the existing translator), so a verdict about a model that breaks the discipline proves nothing. Operation marks are then computed in Lean, not read from spock's IR. |
+| S4a | `check` gates the elaborator: `OfElab` requires `Surface.check` to accept the model, and the two AST mirrors (`formal/Surface` with spans, `Pipeline/Surface/Ast` without) become one. Coordinated with the thread merging Leo's syntax changes. |
+| S4b | Refinement: reject an abstract step that matches and then errs, in Pipeline's `Refines` and in spock (decision 6). |
+| S4c | Liveness across handlers: a scoping proposal only. Liveness transfers only to handlers that eventually serve every operation (`Served`, `EffectSubstHidden.lean`). |
+| S4d | Widen the elaborator by census: bit-vector casts, the remaining scope limits. |
 
 ## Status after S2
 
