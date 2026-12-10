@@ -199,8 +199,8 @@ theorem sims_vtl {N : Nat} {sc : Scope} {m fuel : Nat} {ρ : ValEnv} {env : Env}
 
 variable {N : Nat} {sc : Scope} {U : List Var} {κ : Kont} {ty fty : TyId}
 
-theorem simS_yield {e : SpockIR.Expr} {t : TypedTLA.Expr} (he : Sim C N sc e t)
-    (hty : tyOf e = ty) : SimS C N sc U κ ty fty (.yield e) (κ.ap t) := by
+theorem simS_yield {e : SpockIR.Expr} {t : TypedTLA.Expr} {f : Nat} (he : Sim C N sc e t)
+    (hty : tyEqv C.c.prog f (tyOf e) ty = true) : SimS C N sc U κ ty fty (.yield e) (κ.ap t) := by
   intro Φ KE K n fuel ρ env hst hR hΦ hK hne hke
   have hp : stepD (semAt n C.c fuel) env (.yield e) =
       Prog.lift (evalF n C.c fuel env e) Act.set := by simp only [stepD, semAt]
@@ -209,7 +209,7 @@ theorem simS_yield {e : SpockIR.Expr} {t : TypedTLA.Expr} (he : Sim C N sc e t)
   obtain ⟨e1, v1⟩ := he n fuel .empty ρ env w hR hw
   have hy : ∀ w', Yields (Prog.lift (evalF n C.c fuel env e) Act.set) w' ↔ w' = w := by
     intro w'; rw [hw]; simp [Yields, Prog.lift, Act.run_set]
-  refine (hK ρ t w hΦ e1 (hty ▸ v1) (hke w ((hy w).2 rfl))).congr fun u => ?_
+  refine (hK ρ t w hΦ e1 (VT.eqv f hty v1) (hke w ((hy w).2 rfl))).congr fun u => ?_
   constructor
   · intro h; exact ⟨w, (hy w).2 rfl, h⟩
   · rintro ⟨w', h1, h2⟩; rw [(hy w').1 h1] at h2; exact h2
@@ -451,7 +451,7 @@ def liftS (C : Cx) : Nat → Nat → List SpockIR.Local → Scope → List Var �
     match st with
     | .yield e => do
       let t ← r e
-      if tyOf e == ty then some (κ.ap t) else none
+      if tyEqv C.c.prog tyFuel (tyOf e) ty then some (κ.ap t) else none
     | .stop => some (.any [])
     | .let_ l v s => do
       let x := localVar k l
@@ -522,7 +522,7 @@ theorem liftS_sound : ∀ (f k : Nat) (ls : List SpockIR.Local) (sc : Scope) (U 
       simp only [liftS] at h; peel h
       obtain ⟨t, ht, h⟩ := h
       split at h
-      · next he => cases h; exact simS_yield (hr ht) (by simpa using he)
+      · next he => cases h; exact simS_yield (hr ht) he
       · cases h
     | stop => simp only [liftS, Option.some.injEq] at h; subst h; exact simS_stop
     | let_ l v s =>

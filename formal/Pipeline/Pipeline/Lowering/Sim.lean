@@ -1,4 +1,5 @@
 import Pipeline.Lowering.Back
+import Pipeline.Lowering.TyEqv
 import Pipeline.Lowering.Quote
 import Pipeline.IR.Inv
 
@@ -387,8 +388,8 @@ theorem sim_neg (ha : Sim C N sc a ta) (ht : isIntB C.c.prog ty = true) :
     have h0 : TypedTLA.inI64 0 := by unfold TypedTLA.inI64; omega
     exact ⟨by simp [evalM, ha.int hR hx, chk_elab hr, chk_elab h0, bk], isInt_of ht⟩
 
-theorem sim_ite (ha : Sim C N sc a ta) (hb : Sim C N sc b tb) (hd : Sim C N sc d td)
-    (hb' : tyOf b = ty) (hd' : tyOf d = ty) :
+theorem sim_ite {f : Nat} (ha : Sim C N sc a ta) (hb : Sim C N sc b tb) (hd : Sim C N sc d td)
+    (hb' : tyEqv C.c.prog f (tyOf b) ty = true) (hd' : tyEqv C.c.prog f (tyOf d) ty = true) :
     Sim C N sc (.mk (.ite a b d) ty) (.ite ta tb td) := by
   intro n fuel δ ρ env w hR h
   untype h
@@ -396,10 +397,10 @@ theorem sim_ite (ha : Sim C N sc a ta) (hb : Sim C N sc b tb) (hd : Sim C N sc d
   cases r with
   | true =>
     obtain ⟨e, v⟩ := hb m fuel δ ρ env w hR h2
-    exact ⟨by simp [evalM, ha.bool hR h1, e], hb' ▸ v⟩
+    exact ⟨by simp [evalM, ha.bool hR h1, e], VT.eqv f hb' v⟩
   | false =>
     obtain ⟨e, v⟩ := hd m fuel δ ρ env w hR h2
-    exact ⟨by simp [evalM, ha.bool hR h1, e], hd' ▸ v⟩
+    exact ⟨by simp [evalM, ha.bool hR h1, e], VT.eqv f hd' v⟩
 
 /-- `let l = a; b`, the local's variable `x` (fresh for the scope but for `l`). -/
 theorem sim_let {l : LocalId} {x : Var} (ha : Sim C N sc a ta) (hl : l < N)
@@ -518,7 +519,7 @@ theorem inv_evalsF {n : Nat} {c : Ctx} {fuel : Nat} {env : Env} {es : List Spock
 def structTy (C : Cx) (ty : TyId) (d : SpockIR.TypeId) (ts : List TyId) : Bool :=
   match C.c.prog.tys[ty]? with
   | some (.defn d') => d' == d && match kindOf C.c.prog d with
-    | some (.struct flds) => flds.map (·.ty) == ts
+    | some (.struct flds) => tyEqvL C.c.prog tyFuel ts (flds.map (·.ty))
     | _ => false
   | _ => false
 
@@ -530,7 +531,7 @@ theorem structTy_vt {ty : TyId} {d : SpockIR.TypeId} {ts : List TyId} {ws : List
     simp only [Bool.and_eq_true, beq_iff_eq] at h
     obtain ⟨rfl, h⟩ := h
     split at h
-    · next flds hk => simp only [beq_iff_eq] at h; exact ⟨hd, flds, hk, h ▸ hw⟩
+    · next flds hk => exact ⟨hd, flds, hk, VTL.eqv h hw⟩
     · cases h
   · cases h
 
@@ -552,7 +553,7 @@ theorem sim_struct {d : SpockIR.TypeId} {es : List SpockIR.Expr} {ts : List Type
 /-- A tuple typed `ty` with components typed `ts`. -/
 def tupleTy (C : Cx) (ty : TyId) (ts : List TyId) : Bool :=
   match C.c.prog.tys[ty]? with
-  | some (.tuple us) => us == ts
+  | some (.tuple us) => tyEqvL C.c.prog tyFuel ts us
   | _ => false
 
 theorem sim_tuple {es : List SpockIR.Expr} {ts : List TypedTLA.Expr}
@@ -571,7 +572,7 @@ theorem sim_tuple {es : List SpockIR.Expr} {ts : List TypedTLA.Expr}
     refine ⟨by rw [eval_tup e1]; rfl, ?_⟩
     unfold tupleTy at ht
     split at ht
-    · next us hu => simp only [beq_iff_eq] at ht; exact ⟨us, hu, ht ▸ v1⟩
+    · next us hu => exact ⟨us, hu, VTL.eqv ht v1⟩
     · cases ht
 
 /-- Constructor `i` of variant `d` typed `ty`, with fields typed `ts`; `n` constructors. -/
@@ -579,7 +580,7 @@ def ctorTy (C : Cx) (ty : TyId) (d : SpockIR.TypeId) (i : Nat) (ts : List TyId) 
   match C.c.prog.tys[ty]? with
   | some (.defn d') => d' == d && match kindOf C.c.prog d with
     | some (.variant cs) => match cs[i]? with
-      | some c => c.fields.map (·.ty) == ts
+      | some c => tyEqvL C.c.prog tyFuel ts (c.fields.map (·.ty))
       | none => false
     | _ => false
   | _ => false
@@ -607,7 +608,7 @@ theorem sim_ctor {d : SpockIR.TypeId} {i : Nat} {es : List SpockIR.Expr} {ts : L
       split at ht
       · next cs hk =>
         split at ht
-        · next c hc => simp only [beq_iff_eq] at ht; exact ⟨hd, cs, c, hk, hc, ht ▸ v1⟩
+        · next c hc => exact ⟨hd, cs, c, hk, hc, VTL.eqv ht v1⟩
         · cases ht
       · cases ht
     · cases ht
@@ -668,5 +669,15 @@ theorem sim_component {a : SpockIR.Expr} {ta : TypedTLA.Expr} {i : Nat} {ts : Li
   refine ⟨eval_fld i e1 ?_ ?_, VTL.get hl hi hu⟩
   · rw [length_bkL, hl.length]
   · rw [bkL_eq_map, List.getElem?_map, hu]; rfl
+
+
+/-- **A sound lift is sound at every equivalent type annotation.** -/
+theorem Sim.retype {k : SpockIR.ExprKind} {ty ty' : TyId} {t : TypedTLA.Expr} {f : Nat}
+    (h : Sim C N sc (.mk k ty) t) (he : tyEqv C.c.prog f ty ty' = true) :
+    Sim C N sc (.mk k ty') t := by
+  intro n fuel δ ρ env w hR hw
+  rw [evalF_ty] at hw
+  obtain ⟨e1, v1⟩ := h n fuel δ ρ env w hR (by rw [evalF_ty]; exact hw)
+  exact ⟨e1, VT.eqv f he v1⟩
 
 end Pipeline.Lowering

@@ -156,7 +156,8 @@ theorem flatM_bk {f : IVal → M (List IVal)} {gp gb : Val → EvalRes} {el vt :
 theorem sim_setOf {l : LocalId} {d : SpockIR.Domain} {pr v : SpockIR.Expr}
     {td tp tv : TypedTLA.Expr} {x : Var} {el ty vt : TyId} (hd : SimD C N sc d el td) (hl : l < N)
     (hf : freshFor sc l x = true) (hp : Sim C N ((l, x, el) :: sc) pr tp)
-    (hv : Sim C N ((l, x, el) :: sc) v tv) (he : setElem C ty = some vt) (hvt : tyOf v = vt) :
+    (hv : Sim C N ((l, x, el) :: sc) v tv) (he : setElem C ty = some vt)
+    (hvt : tyEqv C.c.prog tyFuel (tyOf v) vt = true) :
     Sim C N sc (.mk (.setOf [(l, d)] (some pr) v) ty) (.comp x td tp tv) := by
   intro n fuel δ ρ env w hR h
   untype h
@@ -174,7 +175,7 @@ theorem sim_setOf {l : LocalId} {d : SpockIR.Domain} {pr v : SpockIR.Expr}
         simp only [↓reduceIte] at hr
         obtain ⟨bw, hbw, hr⟩ := bind_ok.1 hr
         obtain ⟨eb, vb⟩ := hv.atElem hl hf hR hu hbw
-        exact Or.inr ⟨bw, hpred, eb, hvt ▸ vb, (pure_ok.1 hr).symm⟩) h2
+        exact Or.inr ⟨bw, hpred, eb, VT.eqv _ hvt vb, (pure_ok.1 hr).symm⟩) h2
   obtain ⟨hb', hv', hi'⟩ := bk_normSet hvv
   exact ⟨by simp [evalM, e1, hc, bk, hb'], setElem_mk he hv' hi'⟩
 
@@ -213,9 +214,9 @@ theorem putM_bk {f : IVal → M IVal} {g : Val → EvalRes} {kt vt : TyId} :
 
 /-- `{x: v for x in d}` as a Typed TLA map comprehension. -/
 theorem sim_mapOf {l : LocalId} {d : SpockIR.Domain} {v : SpockIR.Expr}
-    {td tv : TypedTLA.Expr} {x : Var} {el ty : TyId} (hd : SimD C N sc d el td) (hl : l < N)
+    {td tv : TypedTLA.Expr} {x : Var} {el ty vt : TyId} (hd : SimD C N sc d el td) (hl : l < N)
     (hf : freshFor sc l x = true) (hv : Sim C N ((l, x, el) :: sc) v tv)
-    (he : mapTys C ty = some (el, tyOf v)) :
+    (he : mapTys C ty = some (el, vt)) (hvt : tyEqv C.c.prog tyFuel (tyOf v) vt = true) :
     Sim C N sc (.mk (.mapOf l d v) ty) (.mapOf x td tv) := by
   intro n fuel δ ρ env w hR h
   untype h
@@ -223,7 +224,8 @@ theorem sim_mapOf {l : LocalId} {d : SpockIR.Domain} {v : SpockIR.Expr}
   obtain ⟨e1, v1, i1⟩ := hd m fuel δ ρ env xs hR h1
   obtain ⟨es, hout, hes, hv', hk⟩ := putM_bk (acc := [])
     (g := fun u => evalM Pipeline.Surface.elabCfg δ (ρ.extend x u) tv) v1
-    (fun u hu r hr => hv.atElem hl hf hR hu hr) (by simpa using i1) h2
+    (fun u hu r hr => (fun h => ⟨h.1, VT.eqv _ hvt h.2⟩) (hv.atElem hl hf hR hu hr))
+    (by simpa using i1) h2
   rw [List.nil_append] at hout
   subst hout
   have hik : IIncK out := by

@@ -422,23 +422,25 @@ def liftP (C : Cx) : Nat → Nat → Nat → Scope → SpockIR.Expr → Option T
       | some v => if vtB C.c.prog ty v then qv (bk C.c.prog v) else none
       | none => none
     | .local_ l => match sc.lookup l with
-      | some (x, t) => if t == ty then some (.var x) else none
+      | some (x, t) => if tyEqv C.c.prog tyFuel t ty then some (.var x) else none
       | none => none
     | .field a i => do
       let ta ← r a
       let ts ← fieldTys C (tyOf a)
-      if ts[i]? == some ty then some (Pipeline.fld i ts.length ta) else none
+      let u ← ts[i]?
+      if tyEqv C.c.prog tyFuel u ty then some (Pipeline.fld i ts.length ta) else none
     | .component a i => do
       let ta ← r a
       let ts ← fieldTys C (tyOf a)
-      if ts[i]? == some ty then some (Pipeline.fld i ts.length ta) else none
+      let u ← ts[i]?
+      if tyEqv C.c.prog tyFuel u ty then some (Pipeline.fld i ts.length ta) else none
     | .index a b => do
       let ta ← r a
       let tb ← r b
       match seqElem C (tyOf a) with
-      | some el => if el == ty && isIntB C.c.prog (tyOf b) then some (.seqIdx ta tb) else none
+      | some el => if tyEqv C.c.prog tyFuel el ty && isIntB C.c.prog (tyOf b) then some (.seqIdx ta tb) else none
       | none => match mapTys C (tyOf a) with
-        | some (kt, vt) => if vt == ty && tyOf b == kt then some (.mapIdx ta tb) else none
+        | some (kt, vt) => if tyEqv C.c.prog tyFuel vt ty && tyOf b == kt then some (.mapIdx ta tb) else none
         | none => none
     | .unary .not a => do
       let ta ← r a
@@ -458,19 +460,19 @@ def liftP (C : Cx) : Nat → Nat → Nat → Scope → SpockIR.Expr → Option T
       let targs ← args.mapM r
       let xs := paramVars (k + 1) args.length
       let body ← liftP C f (k + 1) fn.locals.length (paramScope 0 xs (args.map tyOf)) fn.body
-      if !fn.recursive && tyOf fn.body == ty && decide xs.Nodup && xs.all (unused sc) then
+      if !fn.recursive && tyEqv C.c.prog tyFuel (tyOf fn.body) ty && decide xs.Nodup && xs.all (unused sc) then
         some (letsE (xs.zip targs) body)
       else none
     | .ite a b d => do
       let ta ← r a
       let tb ← r b
       let td ← r d
-      if tyOf b == ty && tyOf d == ty then some (.ite ta tb td) else none
+      if tyEqv C.c.prog tyFuel (tyOf b) ty && tyEqv C.c.prog tyFuel (tyOf d) ty then some (.ite ta tb td) else none
     | .let_ l a b => do
       let x := localVar k l
       let ta ← r a
       let tb ← liftP C f k N ((l, x, tyOf a) :: sc) b
-      if decide (l < N) && freshFor sc l x && tyOf b == ty then some (.letIn x ta tb) else none
+      if decide (l < N) && freshFor sc l x && tyEqv C.c.prog tyFuel (tyOf b) ty then some (.letIn x ta tb) else none
     | .struct d es => do
       let ts ← es.mapM r
       if structTy C ty d (es.map tyOf) then some (Pipeline.tup ts) else none
@@ -485,15 +487,15 @@ def liftP (C : Cx) : Nat → Nat → Nat → Scope → SpockIR.Expr → Option T
     | .set es => do
       let ts ← es.mapM r
       let el ← setElem C ty
-      if allTy es el then some (Pipeline.setOf ts) else none
+      if allTy C.c.prog es el then some (Pipeline.setOf ts) else none
     | .seq es => do
       let ts ← es.mapM r
       let el ← seqElem C ty
-      if allTy es el then some (Pipeline.Surface.Seq.lit ts) else none
+      if allTy C.c.prog es el then some (Pipeline.Surface.Seq.lit ts) else none
     | .update b ups => do
       let tb ← r b
       let us ← mkUps r ups
-      if tyOf b == ty && unused sc (nm k "b") then liftU C (nm k "b") f tb (tyOf b) us else none
+      if tyEqv C.c.prog tyFuel (tyOf b) ty && unused sc (nm k "b") then liftU C (nm k "b") f tb (tyOf b) us else none
     | .quant ex [(l, d)] body => do
       let (el, td) ← liftDom C r d
       let x := localVar k l
@@ -506,21 +508,23 @@ def liftP (C : Cx) : Nat → Nat → Nat → Scope → SpockIR.Expr → Option T
       let x := localVar k l
       let tp ← liftP C f k N ((l, x, el) :: sc) p
       let tv ← liftP C f k N ((l, x, el) :: sc) v
-      if decide (l < N) && freshFor sc l x && setElem C ty == some (tyOf v) then
+      let vt ← setElem C ty
+      if decide (l < N) && freshFor sc l x && tyEqv C.c.prog tyFuel (tyOf v) vt then
         some (.comp x td tp tv)
       else none
     | .mapOf l d v => do
       let (el, td) ← liftDom C r d
       let x := localVar k l
       let tv ← liftP C f k N ((l, x, el) :: sc) v
-      if decide (l < N) && freshFor sc l x && mapTys C ty == some (el, tyOf v) then
+      let (kt, vt) ← mapTys C ty
+      if decide (l < N) && freshFor sc l x && kt == el && tyEqv C.c.prog tyFuel (tyOf v) vt then
         some (.mapOf x td tv)
       else none
     | .choose l d p => do
       let (el, td) ← liftDom C r d
       let x := localVar k l
       let tp ← liftP C f k N ((l, x, el) :: sc) p
-      if decide (l < N) && freshFor sc l x && el == ty then some (.choose x td tp) else none
+      if decide (l < N) && freshFor sc l x && tyEqv C.c.prog tyFuel el ty then some (.choose x td tp) else none
     | _ => none
 
 /-- Peel the `do` blocks of `liftP` into hypotheses. -/
@@ -564,22 +568,22 @@ theorem liftP_sound : ∀ (f k N : Nat) (sc : Scope) (e : SpockIR.Expr) (t : Typ
       split at h
       · next x t' hl =>
         split at h
-        · next he => cases h; simp only [beq_iff_eq] at he; subst he; exact sim_local hl
+        · next he => cases h; exact (sim_local hl).retype he
         · cases h
       · cases h
     | field a i =>
       simp only [liftP] at h
       peel h
-      obtain ⟨ta, ha, ts, hts, h⟩ := h
+      obtain ⟨ta, ha, ts, hts, u, hu, h⟩ := h
       split at h
-      · next hi => cases h; exact sim_field (r a ta ha) hts (by simpa using hi)
+      · next hi => cases h; exact (sim_field (r a ta ha) hts hu).retype hi
       · cases h
     | component a i =>
       simp only [liftP] at h
       peel h
-      obtain ⟨ta, ha, ts, hts, h⟩ := h
+      obtain ⟨ta, ha, ts, hts, u, hu, h⟩ := h
       split at h
-      · next hi => cases h; exact sim_component (r a ta ha) hts (by simpa using hi)
+      · next hi => cases h; exact (sim_component (r a ta ha) hts hu).retype hi
       · cases h
     | index a b =>
       simp only [liftP] at h
@@ -589,17 +593,17 @@ theorem liftP_sound : ∀ (f k N : Nat) (sc : Scope) (e : SpockIR.Expr) (t : Typ
       · next el he =>
         split at h
         · next hc =>
-          cases h; simp only [Bool.and_eq_true, beq_iff_eq] at hc
-          obtain ⟨rfl, hi⟩ := hc
-          exact sim_indexSeq (r a ta ha) (r b tb hb) he (isInt_of hi)
+          cases h; simp only [Bool.and_eq_true] at hc
+          obtain ⟨h1, hi⟩ := hc
+          exact (sim_indexSeq (r a ta ha) (r b tb hb) he (isInt_of hi)).retype h1
         · cases h
       · split at h
         · next kt vt hm =>
           split at h
           · next hc =>
             cases h; simp only [Bool.and_eq_true, beq_iff_eq] at hc
-            obtain ⟨rfl, hk⟩ := hc
-            exact sim_indexMap (r a ta ha) (r b tb hb) hm hk
+            obtain ⟨h1, hk⟩ := hc
+            exact (sim_indexMap (r a ta ha) (r b tb hb) hm hk).retype h1
           · cases h
         · cases h
     | unary op a =>
@@ -637,7 +641,7 @@ theorem liftP_sound : ∀ (f k N : Nat) (sc : Scope) (e : SpockIR.Expr) (t : Typ
         simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, decide_eq_true_eq,
           List.all_eq_true] at hc
         obtain ⟨⟨⟨-, hty⟩, hnd⟩, hu⟩ := hc
-        exact sim_call hfn (sims_of_mapM r hargs) (by simp [paramVars]) hnd hu (ih hbody) hty
+        exact (sim_call hfn (sims_of_mapM r hargs) (by simp [paramVars]) hnd hu (ih hbody) rfl).retype hty
       · cases h
     | ite a b d =>
       simp only [liftP] at h
@@ -645,7 +649,7 @@ theorem liftP_sound : ∀ (f k N : Nat) (sc : Scope) (e : SpockIR.Expr) (t : Typ
       obtain ⟨ta, ha, tb, hb, td, hd, h⟩ := h
       split at h
       · next hc =>
-        cases h; simp only [Bool.and_eq_true, beq_iff_eq] at hc
+        cases h; simp only [Bool.and_eq_true] at hc
         exact sim_ite (r a ta ha) (r b tb hb) (r d td hd) hc.1 hc.2
       · cases h
     | let_ l a b =>
@@ -654,9 +658,9 @@ theorem liftP_sound : ∀ (f k N : Nat) (sc : Scope) (e : SpockIR.Expr) (t : Typ
       obtain ⟨ta, ha, tb, hb, h⟩ := h
       split at h
       · next hc =>
-        cases h; simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hc
+        cases h; simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
         obtain ⟨⟨hl, hf⟩, hty⟩ := hc
-        exact sim_let (r a ta ha) hl hf (ih hb) hty
+        exact (sim_let (r a ta ha) hl hf (ih hb) rfl).retype hty
       · cases h
     | struct d es =>
       simp only [liftP] at h
@@ -699,10 +703,10 @@ theorem liftP_sound : ∀ (f k N : Nat) (sc : Scope) (e : SpockIR.Expr) (t : Typ
       obtain ⟨tb, hb, us, hus, h⟩ := h
       split at h
       · next hc =>
-        simp only [Bool.and_eq_true, beq_iff_eq] at hc
+        simp only [Bool.and_eq_true] at hc
         obtain ⟨h1, h2⟩ := mkUps_sound r hus
         rw [← h1]
-        exact sim_update (r b tb hb) hc.2 h h2 hc.1
+        exact (sim_update (r b tb hb) hc.2 h h2 rfl).retype hc.1
       · cases h
     | quant ex bs body =>
       simp only [liftP] at h
@@ -723,12 +727,12 @@ theorem liftP_sound : ∀ (f k N : Nat) (sc : Scope) (e : SpockIR.Expr) (t : Typ
       match bs, filt, h with
       | [(l, d)], some p, h =>
         peel h
-        obtain ⟨⟨el, td⟩, hd, tp, hp, tv, hv, h⟩ := h
+        obtain ⟨⟨el, td⟩, hd, tp, hp, tv, hv, vt, hvt, h⟩ := h
         split at h
         · next hc =>
-          cases h; simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hc
+          cases h; simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
           obtain ⟨⟨hl, hf⟩, he⟩ := hc
-          exact sim_setOf (liftDom_sound r hd) hl hf (ih hp) (ih hv) he rfl
+          exact sim_setOf (liftDom_sound r hd) hl hf (ih hp) (ih hv) hvt he
         · cases h
       | [], _, h => cases h
       | _ :: _ :: _, _, h => cases h
@@ -736,12 +740,12 @@ theorem liftP_sound : ∀ (f k N : Nat) (sc : Scope) (e : SpockIR.Expr) (t : Typ
     | mapOf l d v =>
       simp only [liftP] at h
       peel h
-      obtain ⟨⟨el, td⟩, hd, tv, hv, h⟩ := h
+      obtain ⟨⟨el, td⟩, hd, tv, hv, ⟨kt, vt⟩, hm, h⟩ := h
       split at h
       · next hc =>
         cases h; simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hc
-        obtain ⟨⟨hl, hf⟩, he⟩ := hc
-        exact sim_mapOf (liftDom_sound r hd) hl hf (ih hv) he
+        obtain ⟨⟨⟨hl, hf⟩, rfl⟩, he⟩ := hc
+        exact sim_mapOf (liftDom_sound r hd) hl hf (ih hv) hm he
       · cases h
     | choose l d p =>
       simp only [liftP] at h
@@ -749,9 +753,9 @@ theorem liftP_sound : ∀ (f k N : Nat) (sc : Scope) (e : SpockIR.Expr) (t : Typ
       obtain ⟨⟨el, td⟩, hd, tp, hp, h⟩ := h
       split at h
       · next hc =>
-        cases h; simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hc
-        obtain ⟨⟨hl, hf⟩, rfl⟩ := hc
-        exact sim_choose (liftDom_sound r hd) hl hf (ih hp)
+        cases h; simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+        obtain ⟨⟨hl, hf⟩, he⟩ := hc
+        exact (sim_choose (liftDom_sound r hd) hl hf (ih hp)).retype he
       · cases h
     | _ => simp [liftP] at h
 

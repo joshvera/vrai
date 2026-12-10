@@ -120,18 +120,19 @@ theorem eval_setOf_canon {cfg : Cfg} {δ : FnEnv} {ρ : ValEnv} :
   | [], _ :: _, h | _ :: _, [], h => h.elim
 
 /-- The types of a list of expressions are all `e`. -/
-def allTy (es : List SpockIR.Expr) (e : TyId) : Bool := es.all fun x => tyOf x == e
+def allTy (p : Program) (es : List SpockIR.Expr) (e : TyId) : Bool :=
+  es.all fun x => tyEqv p tyFuel (tyOf x) e
 
-theorem vte_of_allTy {e : TyId} : ∀ {es : List SpockIR.Expr} {ws : List IVal}, allTy es e = true →
+theorem vte_of_allTy {e : TyId} : ∀ {es : List SpockIR.Expr} {ws : List IVal}, allTy p es e = true →
     VTL p (es.map tyOf) ws → VTE p e ws
   | [], [], _, _ => trivial
   | x :: es, w :: ws, h, hv => by
-    have h' : tyOf x = e ∧ allTy es e = true := by simpa [allTy] using h
-    exact ⟨h'.1 ▸ hv.1, vte_of_allTy (es := es) h'.2 hv.2⟩
+    have h' : tyEqv p tyFuel (tyOf x) e = true ∧ allTy p es e = true := by simpa [allTy] using h
+    exact ⟨VT.eqv _ h'.1 hv.1, vte_of_allTy (es := es) h'.2 hv.2⟩
   | [], _ :: _, _, hv | _ :: _, [], _, hv => hv.elim
 
 theorem sim_setLit {es : List SpockIR.Expr} {ts : List TypedTLA.Expr} {ty el : TyId}
-    (hs : SimL C N sc es ts) (he : setElem C ty = some el) (ha : allTy es el = true) :
+    (hs : SimL C N sc es ts) (he : setElem C ty = some el) (ha : allTy C.c.prog es el = true) :
     Sim C N sc (.mk (.set es) ty) (Pipeline.setOf ts) := by
   intro n fuel δ ρ env w hR h
   untype h

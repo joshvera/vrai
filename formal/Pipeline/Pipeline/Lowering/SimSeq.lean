@@ -47,7 +47,7 @@ theorem Sim.seq {e : SpockIR.Expr} {t : TypedTLA.Expr} {el : TyId} (h : Sim C N 
 
 /-- A sequence literal `[e₁, …, eₙ]`. -/
 theorem sim_seqLit {es : List SpockIR.Expr} {ts : List TypedTLA.Expr} {ty el : TyId}
-    (hs : SimL C N sc es ts) (he : seqElem C ty = some el) (ha : allTy es el = true) :
+    (hs : SimL C N sc es ts) (he : seqElem C ty = some el) (ha : allTy C.c.prog es el = true) :
     Sim C N sc (.mk (.seq es) ty) (Pipeline.Surface.Seq.lit ts) := by
   intro n fuel δ ρ env w hR h
   untype h
