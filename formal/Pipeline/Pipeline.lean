@@ -36,3 +36,10 @@ import Pipeline.Proofs.ElabRefineIR
 import Pipeline.Proofs.ElabRefineIRNative
 import Pipeline.Proofs.ElabRefineSym
 import Pipeline.Proofs.ElabRefineSymNative
+import Pipeline.Lasso
+import Pipeline.LiveRefute
+import Pipeline.FindLasso
+import Pipeline.Proofs.Lasso
+import Pipeline.Proofs.LassoNative
+import Pipeline.Proofs.ElabLasso
+import Pipeline.Proofs.ElabLassoNative

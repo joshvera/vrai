@@ -3,6 +3,7 @@ import Pipeline.Live
 import Pipeline.Replay
 import Pipeline.RefineVerify
 import Pipeline.IR.Refine
+import Pipeline.FindLasso
 import Pipeline.Surface.Elab
 
 /-!
@@ -29,11 +30,20 @@ def OfElab (file : File) (name : String) (P : Model → Prop) : Prop :=
 /-- **A spock model is safe**: `Safe` of its elaboration. -/
 abbrev ElabSafe (file : File) (name : String) : Prop := OfElab file name Safe
 
+/-- `elabFull` accepts model `name` of `file`, whose fairness is `weakly_fair(next)` and whose
+property `prop` is `eventually(always(p))`, and `Q` holds of the model and `p`. -/
+def OfElabStab (file : File) (name prop : String) (Q : Model → TExpr → Prop) : Prop :=
+  ∃ r P, elabFull file name = .ok r ∧ r.stabs.lookup prop = some P ∧ Q r.model P
+
 /-- **A spock model's property `prop`, an `eventually(always(p))`, holds under its fairness
 `weakly_fair(next)`**, and the model is safe. -/
 def ElabStab (file : File) (name prop : String) : Prop :=
-  ∃ r P, elabFull file name = .ok r ∧ r.stabs.lookup prop = some P ∧
-    Safe r.model ∧ Stab r.model P
+  OfElabStab file name prop fun M P => Safe M ∧ Stab M P
+
+/-- **A spock model's property `prop`, an `eventually(always(p))`, is violated under its
+fairness `weakly_fair(next)`.** -/
+def ElabNotStab (file : File) (name prop : String) : Prop :=
+  OfElabStab file name prop fun M P => ¬ Stab M P
 
 /-- Run a checker on the elaborated model; a rejected file fails. -/
 def checkElab (file : File) (name : String) (check : Model → Bool) : Bool :=
@@ -58,8 +68,8 @@ def checkElabStab (file : File) (name prop : String) (check : Model → TExpr �
   | .error _ => false
 
 theorem checkElabStab_sound {file : File} {name prop : String} {check : Model → TExpr → Bool}
-    (hs : ∀ M P, check M P = true → Safe M ∧ Stab M P)
-    (h : checkElabStab file name prop check = true) : ElabStab file name prop := by
+    {Q : Model → TExpr → Prop} (hs : ∀ M P, check M P = true → Q M P)
+    (h : checkElabStab file name prop check = true) : OfElabStab file name prop Q := by
   unfold checkElabStab at h
   split at h
   · next r hr =>
@@ -154,6 +164,11 @@ theorem elabUnsafeK {file : File} {name : String} {fuel : Nat}
     (h : checkElab file name (refuteB · fuel) = true) : OfElab file name (¬ Safe ·) :=
   checkElab_sound (fun _ => refuteB_sound) h
 
+/-- The kernel's `◇□` verdict. -/
+theorem elabStabK {file : File} {name prop : String} {fuel : Nat}
+    (h : checkElabStab file name prop (verifyStabK · · fuel) = true) : ElabStab file name prop :=
+  checkElabStab_sound (fun _ _ => verifyStabK_sound) h
+
 /-- The compiler's `◇□` verdict. -/
 theorem elabStabN {file : File} {name prop : String}
     (h : checkElabStab file name prop verifyStabN = true) : ElabStab file name prop :=
@@ -164,5 +179,34 @@ theorem elabStabIR {file : File} {name prop : String} {frame fuel : Nat}
     (h : checkElabStab file name prop (IR.verifyStabIR · · frame fuel) = true) :
     ElabStab file name prop :=
   checkElabStab_sound (fun _ _ => IR.verifyStabIR_sound) h
+
+/-- The kernel's refutation of a `◇□` property: a fair lasso on which it fails for ever. -/
+theorem elabNotStabK {file : File} {name prop : String} {fuel : Nat}
+    (h : checkElabStab file name prop (refuteStabK · · fuel) = true) :
+    ElabNotStab file name prop :=
+  checkElabStab_sound (fun _ _ => refuteStabK_sound) h
+
+/-- The compiler's refutation of a `◇□` property. -/
+theorem elabNotStabN {file : File} {name prop : String}
+    (h : checkElabStab file name prop refuteStabN = true) : ElabNotStab file name prop :=
+  checkElabStab_sound (fun _ _ => refuteStabN_sound) h
+
+/-- **Refinement `k` of a spock model is violated**: `¬ Refines` of what `elabRefine` gives. -/
+def ElabNotRefines (file : File) (deps : List (String × File)) (name : String) (k : Nat := 0) :
+    Prop :=
+  OfElabRefine file deps name k (¬ Refines · · ·)
+
+/-- The kernel's refutation of a refinement: a fair lasso whose image is no fair behaviour of
+the spec. -/
+theorem elabNotRefinesK {file : File} {deps : List (String × File)} {name : String}
+    {k fuel : Nat} (h : checkElabRefine file deps name k (refuteRefineK · · · fuel) = true) :
+    ElabNotRefines file deps name k :=
+  checkElabRefine_sound (fun _ _ _ => refuteRefineK_sound) h
+
+/-- The compiler's refutation of a refinement. -/
+theorem elabNotRefinesN {file : File} {deps : List (String × File)} {name : String} {k : Nat}
+    (h : checkElabRefine file deps name k refuteRefineN = true) :
+    ElabNotRefines file deps name k :=
+  checkElabRefine_sound (fun _ _ _ => refuteRefineN_sound) h
 
 end Pipeline.Surface

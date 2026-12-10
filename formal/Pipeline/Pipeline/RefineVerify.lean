@@ -7,8 +7,10 @@ import Pipeline.Scc
 `View.hints` computes what the refinement check takes and does not trust: the mapping's
 values, where the spec's fairness conditions are enabled, and for each of them the ranks of
 `Pipeline.Scc`, on the graph of the model's states. It is written on views, so the same hints
-serve Typed TLA values and IR values. `verifyRefineK` is for `decide +kernel`, `verifyRefineN` for
-`native_decide`; their soundness is `checkRefine_sound`.
+serve Typed TLA values and IR values. The graph is built once (`View.stateGraph`, and per
+fairness condition of the spec `obGraph`): the hints read it, and so does the search for a
+violation (`Pipeline/FindLasso.lean`). `verifyRefineK` is for `decide +kernel`, `verifyRefineN`
+for `native_decide`; their soundness is `checkRefine_sound`.
 -/
 
 namespace Pipeline
@@ -28,19 +30,41 @@ structure StateInfo where
 def holders {V : Type} [StateEq V] (x : V) (ls : List (List V)) : List Nat :=
   ls.zipIdx.filterMap fun (l, i) => if StateEq.mem x l then some i else none
 
+/-- The graph for fair cycles, under the fairness conditions `strongM` of the model, among the
+states `inU` of `infos` that visit `recs`, on the steps whose image `takes` accepts (given, per
+fairness condition of the spec, whether the image is a step of it). -/
+def graphOf (strongM : List Bool) (infos : Array StateInfo) (inU recs : Array Bool)
+    (takes : List Bool → Bool) : Scc.Graph where
+  strong := strongM
+  edges := (infos.toList.map fun i => i.edges.filterMap fun (y, ls, steps) =>
+    if inU.getD y false && takes steps then some (y, ls) else none).toArray
+  enabled := (infos.toList.map (·.enabled)).toArray
+  recs := recs
+
+/-- The graph of the obligation of the spec's fairness condition `j` (`strong`: whether it is
+strong): the states a violation stays in, the steps it takes among them (those whose image is
+not a step of the condition), and the states it visits infinitely often. -/
+def obGraph (strongM : List Bool) (infos : Array StateInfo) (strong : Bool) (j : Nat) :
+    Scc.Graph × Array Bool :=
+  let inU : Array Bool := (infos.toList.map fun i => strong || i.en.getD j false).toArray
+  (graphOf strongM infos inU (infos.toList.map fun i => !strong || i.en.getD j false).toArray
+    (fun steps => !steps.getD j true), inU)
+
 /-- The ranks of `Pipeline.Scc` for each fairness condition of the spec (`strongA`: which are
 strong), on the graph `infos` of a model whose fairness conditions are `strongM`. -/
 def ranksOf (strongM strongA : List Bool) (infos : Array StateInfo) :
     Array (Array (List Nat)) :=
   (strongA.zipIdx.map fun (strong, j) =>
-    let inU : Array Bool := (infos.toList.map fun i => strong || i.en.getD j false).toArray
-    Scc.ranks
-      { strong := strongM
-        edges := (infos.toList.map fun i => i.edges.filterMap fun (y, ls, steps) =>
-          if inU.getD y false && !steps.getD j true then some (y, ls) else none).toArray
-        enabled := (infos.toList.map (·.enabled)).toArray
-        recs := (infos.toList.map fun i => !strong || i.en.getD j false).toArray }
-      inU).toArray
+    match obGraph strongM infos strong j with
+    | (g, inU) => Scc.ranks g inU).toArray
+
+/-- The model's states in the view's order, as a graph: each state's index, the mapping's
+value at each state, and each state's `StateInfo`. -/
+structure StateGraph (X Xa : Type) where
+  /-- The index of a state, the number of states for a value that is none of them. -/
+  ix : X → Nat
+  maps : Array Xa
+  infos : Array StateInfo
 
 namespace View
 
@@ -50,9 +74,9 @@ variable {X Xa : Type} [Inhabited Xa] (V : View X) (W : View Xa)
 def holders (x : X) (ls : List (List X)) : List Nat :=
   ls.zipIdx.filterMap fun (l, i) => if memBy V.cmp x l then some i else none
 
-/-- The hints of a refinement check, from the model's states in the view's order. Where the
-view errs they hold defaults, and the check fails there. -/
-def hints (mapv : X → Option Xa) (S : List X) : Hints X Xa :=
+/-- The graph of the model's states `S`, in the view's order, under the mapping `mapv` into
+the spec `W`. Where the view errs it holds defaults. -/
+def stateGraph (mapv : X → Option Xa) (S : List X) : StateGraph X Xa :=
   let n := S.length
   let ixT : Tree (X × Nat) := (Tree.build (n + 1) n S.zipIdx).1
   let ix (s : X) : Nat := (ixT.lookup V.cmp s).getD n
@@ -67,12 +91,21 @@ def hints (mapv : X → Option Xa) (S : List X) : Hints X Xa :=
       edges := (V.movesOr s).map fun s' =>
         let u' := maps.getD (ix s') default
         (ix s', V.holders s' cs, bs.map fun bl => memBy W.cmp u' bl && !W.eq u' u) }).toArray
-  let rks := ranksOf (V.fair.map (·.1)) (W.fair.map (·.1)) infos
-  { map := fun s => maps.getD (ix s) default
-    en := fun s => match infos[ix s]? with
+  { ix, maps, infos }
+
+/-- The fairness conditions of the view: which are strong. -/
+def strongs : List Bool := V.fair.map (·.1)
+
+/-- The hints of a refinement check, from the model's states in the view's order. Where the
+view errs they hold defaults, and the check fails there. -/
+def hints (mapv : X → Option Xa) (S : List X) : Hints X Xa :=
+  let sg := V.stateGraph W mapv S
+  let rks := ranksOf V.strongs W.strongs sg.infos
+  { map := fun s => sg.maps.getD (sg.ix s) default
+    en := fun s => match sg.infos[sg.ix s]? with
       | some i => i.en
       | none => []
-    rk := fun j s => (rks.getD j #[]).getD (ix s) []
+    rk := fun j s => (rks.getD j #[]).getD (sg.ix s) []
     depth := V.fair.length + 1 }
 
 end View

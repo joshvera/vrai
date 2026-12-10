@@ -34,6 +34,9 @@ decoder, and `elabModel` as the definition of the file's meaning. A declared sym
 - `Fair.lean`, `Closure.lean`, `Refine.lean`, `Scc.lean`, `RefineVerify.lean`: refinement under
   per-action weak and strong fairness, and machine closure of the model's fairness, each proved
   once. See "Refinement under fairness" below.
+- `Lasso.lean`, `LiveRefute.lean`, `FindLasso.lean`: violated liveness verdicts. A fair lasso,
+  found in the term and checked on `evA`, gives `¬ Stab`, `¬ LeadsTo` or `¬ Refines`. See
+  "Liveness violations" below.
 - `Search.lean`: untrusted search, used by `verifyN` and `scripts/counts.lean`.
 - `Tree.lean`: the state tree and breadth-first search, generic in the element type and its order;
   used at `Val` (`verifyK`) and at `SpockIR.Val` (`verifyIR`).
@@ -273,6 +276,64 @@ on representatives").
 
 Not implemented: completeness; an exact machine-closure test.
 
+## Liveness violations (`Lasso.lean`, `LiveRefute.lean`, `FindLasso.lean`)
+
+A rejected `verifyStab…` or `verifyRefine…` proves nothing. A violated liveness verdict is a
+theorem of its own, as `replay_refutes` is for safety: the witness is a `Lasso`, a stem and a
+non-empty cycle of states, and `Lasso.run` is the behaviour that walks the stem and then the
+cycle for ever.
+
+- **Fairness on a run is a finite condition** (`Lasso.lean`, any state type).
+  `Lasso.infOften_iff` and `Lasso.evAlways_iff`: on a run, "infinitely often" is "at some step
+  of the cycle" and "from some point on" is "at every step of the cycle". So
+  `Lasso.holds_iff : a.Holds l.run ↔ a.OnCycle l.cycEdges`, for `WF` (a state of the cycle
+  does not enable the action, or a step of the cycle is a step of it) and `SF` (no state
+  enables it, or a step is one), and `Lasso.fairBehavior_iff` for `FairBehavior`. Both
+  directions are needed: a refuted refinement has a run that is fair for the model and whose
+  image is not fair for the spec. These are the cycle conditions of
+  `TypedTLA/FairCycle.lean` (`CycleSatisfiesFairness`; a cycle of one state is its
+  `FairStutterState`). Its `fairCycleWitness_sound` proves that a fair run exists and does not
+  say which, so the run is explicit here.
+- **The checks** (`LiveRefute.lean`). `fairLassoB M l` decides `M.FairBehavior l.run`
+  (`fairLassoB_iff`): the first state is initial, every edge, the cycle's closing edge
+  included, is a step of `next` or a stutter, and each fairness condition of `M` holds on the
+  cycle.
+  - `refuteStab_sound : refuteStab M P l = true → ¬ Stab M P`. The lasso is fair for `M`,
+    satisfies `WF(next)` (which `Stab` assumes) and `P` is not `true` at a state of the cycle.
+  - `refuteLeads_sound : refuteLeads M P Q l = true → ¬ LeadsTo M P Q`. As above, with a point
+    where `P` is `true` and from which `Q` is not `true`.
+  - `refuteRefine_sound : refuteRefine M A f l = true → ¬ Refines M A f`. The lasso is fair
+    for `M`, and the mapping errs at one of its states or `fairLassoB A` fails on its image:
+    the image's first state is not initial, an edge maps to neither a step of `A` nor a
+    stutter, or a fairness condition of `A` fails on the image of the cycle. `Refines` asks
+    for some `τ` with `eval f (σ k) = τ k`; `f` is a function, so `τ` is the image.
+  - `refuteStab_run`, `refuteLeads_run` and `refuteRefine_run` state the witness: the fair
+    behaviour and what fails on it.
+- **The search** (`FindLasso.lean`, untrusted). On the graph of the model's states that the
+  refinement hints use (`View.stateGraph`, `graphOf`, `obGraph` in `RefineVerify.lean`): the states
+  the query allows, a strongly connected set that is a fair cycle through a state it must
+  visit (`Scc.level`'s components and tags; under a failing strong condition the search goes on
+  among the states that do not enable it), a closed walk through one witness per fairness
+  condition, and a shortest stem. `refuteStabK`/`N`, `refuteLeadsK`/`N` and
+  `refuteRefineK`/`N` run the search and the check in one closed term.
+
+`refuteStab` and `refuteLeads` ask for the model's own fairness conditions and `WF(next)`.
+`Stab` and `LeadsTo` assume only `WF(next)`, so for a model with other fairness conditions
+this asks for more than the negated verdict needs: such a refutation also holds of the
+verdict under the model's fairness, and a lasso that is fair for `next` alone is rejected.
+
+Sound only. A lasso that is not accepted, or a search that finds none, proves nothing.
+
+Negative tests (`Proofs/Lasso`): stuttering for ever where `unique_token` fails is a
+behaviour of the mutant ring and is not accepted, since `WF(next)` fails on it; the flip
+model's toggling lasso is not accepted under `SF(fire)`; a cycle without its last state, or
+with a state added that does not step back, is not accepted; no lasso is found against the
+verdicts that hold.
+
+Not implemented: lassos through the IR or on orbit representatives; `eventually(p)` and the
+other temporal forms `elabFull` does not give; printing a lasso as spock prints a
+counterexample; completeness of the search.
+
 ## Verdicts about `.spock` files (`Surface/`)
 
 Implemented (plan M5). `tools/spock/ast_dump.rs` writes the syntax tree `spock_syntax::parse`
@@ -456,6 +517,12 @@ for an elaborated model (`verifyStabSym` is not wired to `elabFull`'s `stabs`).
 | `ElabRefine.ewd840SyncIR`, `parReachReachableIR`, `pcrProductStagesIR`, `pcrStagesCleanIR`, `paxosThreeAcceptorsVotingIR`, `votingThreeBallotsConsensusIR`, `voteProofConsensusIR` (frames of 1,024 locals), `voucherIssueLifeCycleIR`, `barriersSixBarrierIR`, `votingThreeAcceptorsConsensusIR`, `germanControlCmpIR`, `germanDataControlIR` : `ElabRefinesAgree file deps model k frame fuel` (both routes answer the same, and `ClosedRefines` holds) | refinement through the IR and on Typed TLA values in one run | 302, 393, 305, 83, 3,921, 6,752, 6,962, 4,199, 29,279, 599, 1,461, 3,390 | `native_decide` | 145 s for `Proofs/ElabRefineIRNative` |
 | `ElabRefine.tlcmc_tooLarge`, `schedulingAllocator_tooLarge`, `allocatorImplementation_tooLarge`, `writeThroughCache_tooLarge` (`two_procs`, and `live` against both specs): over `lowerCap`, `verifyRefineIR` false, `verifyRefineN` true; `voteProof_frame` | what the lowering refuses | | `native_decide` | |
 | `ElabRefine.ewd840Unfair_rejectedIR`, `pcrProductDropped_rejectedIR`, `paxosIdentity_rejectedIR`, `paxosSpecStronger_rejectedIR`, `ewd840Phantom_rejectedIR` | negative tests through the IR | | `native_decide` | |
+| `tokenRingMutant_notStab` : `¬ Stab tokenRingMutant unique_token`; `tokenRing33_notStabZero` (`◇□(c[0] = 0)`); `tokenRing33_notLeads` (`unique_token ~> ¬unique_token`); 4 negative examples | token ring 3x3 and its mutant; lasso: cycle of 9 states | 27 | kernel | 24 s for `Proofs/Lasso` |
+| `flip_weakFire_notRefines` (the lasso written out), `flip_noToggle_notRefines`, `flip_wrongMap_notRefines` : `¬ Refines M A f`; 5 negative examples | the flip model's three mutants | 4 | kernel | |
+| `tokenRingMutant55_notStab`, `tokenRing55_notLeads` | token ring 5x5 and its mutant | 3,125 | `native_decide` | 10 s for `Proofs/LassoNative` |
+| `ElabLasso.tokenRingBumped_notStab` : `ElabNotStab Gen.tokenRingBump "bumped" "stab"`; `ElabLasso.tokenRingThree_stab` : `ElabStab` (the control) | `ci/live/token_ring_bump.spock` `bumped`, `three`; spock reports `stab` violated with a lasso of 9 states | 27 | kernel | 26 s for `Proofs/ElabLasso` |
+| `ElabLasso.gateStarved_notRefines`, `ElabLasso.gateHeld_notRefines` : `ElabNotRefines file deps model k` | `ci/fair/gate.spock` `starved` (`take` weakly fair), `held` (`unlock` not fair) | 12, 12 | kernel | |
+| `ElabLasso.ewd840Unfair_notRefines`, `ElabLasso.pcrProductDropped_notRefines`, `ElabLasso.writeThroughCacheWeak_notRefines` (its two `SF` weakened), `ElabLasso.writeThroughCacheDropped_notRefines`, `ElabLasso.paxosSpecStronger_notRefines` : `OfElabRefine … (¬ Refines (mutant) …)`; 3 negative examples | the fairness mutants `Proofs/ElabRefineNative` shows rejected, refuted | 302, 305, 5,196, 5,196, 3,921 | `native_decide` | 64 s for `Proofs/ElabLassoNative` |
 
 `spock check` reports 443 distinct states and 2,682 generated for `three_acceptors` with
 `symmetry = [Acceptor, Value]` added to the model, and 17,153 distinct for `three_ballots`;
@@ -480,6 +547,7 @@ is among the refused, so strong fairness through the IR is shown on `gate` `fair
 
 Negative tests in `Proofs/Kernel`: a token ring where node 0 may create a token at any time is safe
 but its `◇□unique_token` is rejected; `◇□(c[0] = 0)` and `unique_token ~> ¬unique_token` are rejected.
+`Proofs/Lasso` refutes all three.
 
 `native_decide` trusts the Lean compiler and adds one axiom per theorem
 (`<thm>._native.native_decide.ax_1_1`). `scripts/axioms.lean` fails on any other axiom.
