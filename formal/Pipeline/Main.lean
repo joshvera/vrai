@@ -1,5 +1,5 @@
 import Pipeline.Surface.Cli
-import Pipeline.Lowering.Compare
+import Pipeline.Lowering.Check
 
 open Pipeline.Surface
 
@@ -73,14 +73,21 @@ def main (args : List String) : IO UInt32 := do
     | .error e => IO.println (Lean.Json.mkObj [("rejected", e)]).compress; return 2
     | .ok r =>
       let t2 ← IO.monoMsNow
+      let proved : Lean.Json := match Pipeline.Lowering.provedParts P r with
+        | .error e => Lean.Json.mkObj [("refused", e)]
+        | .ok parts =>
+          let bad := parts.filter (!·.ok)
+          Lean.Json.mkObj [("ok", bad.isEmpty), ("diffs", Lean.toJson (bad.map fun p =>
+            Lean.Json.mkObj [("part", p.name), ("diff", p.diff)]))]
       match Pipeline.Lowering.Spike.compareModel P r with
       | .error e =>
-        IO.println (Lean.Json.mkObj [("lift", e), ("load_ms", t1 - t0), ("elab_ms", t2 - t1)]).compress
+        IO.println (Lean.Json.mkObj [("lift", e), ("proved", proved), ("load_ms", t1 - t0),
+          ("elab_ms", t2 - t1)]).compress
         return 3
       | .ok parts =>
         let bad := parts.filter (!·.ok)
         let t3 ← IO.monoMsNow
-        IO.println (Lean.Json.mkObj [("parts", parts.length), ("ok", bad.isEmpty),
+        IO.println (Lean.Json.mkObj [("parts", parts.length), ("ok", bad.isEmpty), ("proved", proved),
           ("load_ms", t1 - t0), ("elab_ms", t2 - t1), ("check_ms", t3 - t2),
           ("diffs", Lean.toJson (bad.map fun p => Lean.Json.mkObj [("part", p.name), ("diff", p.diff)]))]).compress
         return if bad.isEmpty then 0 else 1
