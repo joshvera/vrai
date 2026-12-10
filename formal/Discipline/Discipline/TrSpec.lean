@@ -569,6 +569,73 @@ theorem keyedYield_spec {e : Expr} {st : List FnReq} {k : Nat}
     · rw [X.pure_ok] at h
       exact ⟨_, _, _, h, List.Subset.refl _, fun _ => ⟨rfl, rfl⟩, fun _ ht => by cases ht⟩
 
+/-! ## Several carrier fields -/
+
+/-- A local holding the current instance of the carrier field `c` (`curInst`). -/
+def CurI (F : Fr) (c : Nat) (v : Expr) : Prop :=
+  ∃ l h h₀, exprKind v = .local_ l ∧ F.sh.get l = .inst h h₀ c none ∧ F.current h c = true
+
+/-- One update of a yield `{..s, …}`, `s : st h₀`, after the updates that put back `done`
+(`mUpd`). -/
+inductive MUp (L : Layout) (S : List FnReq) (F : Fr) (h₀ : Var) :
+    List Nat → List PathStep × Expr → List Nat → Prop
+  | whole {done : List Nat} {i c : Nat} {v : Expr} : L.carOf i = some c → c ∉ done →
+      L.keyed c = false → CurI F c v → MUp L S F h₀ done ([.field i], v) (c :: done)
+  | key {done : List Nat} {i c : Nat} {ke v : Expr} {kl hl : LocalId} {h av : Var} :
+      L.carOf i = some c → c ∉ done → L.keyed c = true → exprKind ke = .local_ kl →
+      exprKind v = .local_ hl → F.sh.get hl = .inst h h₀ c (some av) → F.sh.get kl = .key av →
+      F.current h c = true → MUp L S F h₀ done ([.field i, .index ke], v) (c :: done)
+  | off {done : List Nat} {i : Nat} {rest : List PathStep} {v : Expr} : L.carOf i = none →
+      (∀ ix, PathStep.index ix ∈ rest → Clean L.cf S F.sh.view ix) → Clean L.cf S F.sh.view v →
+      MUp L S F h₀ done (.field i :: rest, v) done
+
+/-- The updates of a yield `{..s, …}` (`mUpds`). -/
+inductive MUps (L : Layout) (S : List FnReq) (F : Fr) (h₀ : Var) :
+    List Nat → List (List PathStep × Expr) → List Nat → Prop
+  | nil {d : List Nat} : MUps L S F h₀ d [] d
+  | cons {d d' d'' : List Nat} {u : List PathStep × Expr} {us : List (List PathStep × Expr)} :
+      MUp L S F h₀ d u d' → MUps L S F h₀ d' us d'' → MUps L S F h₀ d (u :: us) d''
+
+/-- A field of a state literal (`mField`). -/
+inductive MField (L : Layout) (S : List FnReq) (F : Fr) : Expr → Nat → Option (Nat × Expr) → Prop
+  | off {f : Expr} {i : Nat} : L.carOf i = none → Clean L.cf S F.sh.view f → MField L S F f i none
+  | whole {f : Expr} {i c : Nat} : L.carOf i = some c → L.keyed c = false → CurI F c f →
+      MField L S F f i none
+  | fill {f : Expr} {i c : Nat} {ml : LocalId} {d : Domain} {body : Expr} {hl : LocalId} :
+      L.carOf i = some c → L.keyed c = true → exprKind f = .mapOf ml d body →
+      exprKind body = .local_ hl → ml ≠ hl → CleanD L.cf S F.sh.view d → CurI F c body →
+      MField L S F f i (some (c, f))
+
+/-- The fields of a state literal (`mFields`). -/
+inductive MFields (L : Layout) (S : List FnReq) (F : Fr) :
+    List (Expr × Nat) → List (Nat × Expr) → Prop
+  | nil : MFields L S F [] []
+  | cons {f : Expr} {i : Nat} {r : Option (Nat × Expr)} {fs : List (Expr × Nat)}
+      {rs : List (Nat × Expr)} : MField L S F f i r → MFields L S F fs rs →
+      MFields L S F ((f, i) :: fs) (r.toList ++ rs)
+
+/-- The fills of a state literal (`mFills`), from the counter `k` and the handle `h`. -/
+inductive MFills (L : Layout) (F : Fr) (e : Expr) (x : Var) :
+    Nat → Var → List (Nat × Expr) → ITm → Prop
+  | nil {k : Nat} {h : Var} : MFills L F e x k h [] (.act x (.val e) [F.fr] (.ret x h))
+  | cons {k : Nat} {h : Var} {c : Nat} {cx : Expr} {more : List (Nat × Expr)} {t : ITm} :
+      MFills L F e x (k + 3) (k + 1) more t →
+      MFills L F e x k h ((c, cx) :: more)
+        (.act k (.val cx) [F.fr] (.fill (k + 1) (k + 2) (L.pre c) h [k] t))
+
+/-- The receiver of an operation on a model with several carrier fields (`multiRecv`). -/
+inductive MRecv (L : Layout) (F : Fr) : Expr → Nat → Var → MHow → Prop
+  | st {e : Expr} {s : LocalId} {ty : TyId} {i c : Nat} {h : Var} :
+      exprKind e = .field (.mk (.local_ s) ty) i → L.carOf i = some c → L.keyed c = false →
+      F.sh.get s = .st h → F.current h c = true → MRecv L F e c h (.inl none)
+  | stK {e : Expr} {s : LocalId} {ty ty' : TyId} {i c : Nat} {ke : Expr} {kl : LocalId} {h : Var} :
+      exprKind e = .index (.mk (.field (.mk (.local_ s) ty) i) ty') ke → L.carOf i = some c →
+      L.keyed c = true → F.sh.get s = .st h → exprKind ke = .local_ kl →
+      (F.sh.get kl).view = .data → F.current h c = true → MRecv L F e c h (.inl (some (kl, ke)))
+  | inst {e : Expr} {l : LocalId} {h h₀ : Var} {c : Nat} {av : Option Var} :
+      exprKind e = .local_ l → F.sh.get l = .inst h h₀ c av → F.current h c = true →
+      MRecv L F e c h (.inr (h₀, av))
+
 /-! ## The relation -/
 
 /-- `Tr L S F k s t`: in the frame `F`, the step `s` translates to the term `t`, whose new
@@ -654,6 +721,40 @@ inductive Tr (L : Layout) (S : List FnReq) : Fr → Nat → Step → ITm → Pro
       L.multi = false → F.ctor = some h → a = L.ctor0 →
       Tr L S { F with sh := F.sh.set l (.hnd h), ctor := none } k ks t →
       Tr L S F k (.bind l a [] ks) (.act F.fr (.put l .hnd) [F.fr, F.fr] t)
+  /-- A yield of a state on a model with several carrier fields (`multiYield`). -/
+  | myLoc {F : Fr} {k : Nat} {e : Expr} {s : LocalId} {h x : Var} : L.multi = true →
+      exprKind e = .local_ s → F.sh.get s = .st h → k ≤ x →
+      Tr L S F k (.yield e) (.act x (.val e) [F.fr] (.ret x h))
+  | myUpd {F : Fr} {k : Nat} {e : Expr} {s : LocalId} {ty : TyId}
+      {ups : List (List PathStep × Expr)} {h₀ x : Var} {cs done : List Nat} : L.multi = true →
+      exprKind e = .update (.mk (.local_ s) ty) ups → F.sh.get s = .st h₀ →
+      F.since h₀ = some cs → MUps L S F h₀ [] ups done → (∀ c ∈ cs, c ∈ done) → k ≤ x →
+      Tr L S F k (.yield e) (.act x (.val e) [F.fr] (.ret x F.live))
+  | myStruct {F : Fr} {k : Nat} {e : Expr} {T : TypeId} {fs : List Expr}
+      {fills : List (Nat × Expr)} {x : Var} {t : ITm} : L.multi = true →
+      exprKind e = .struct T fs → T = L.prog.state → F.ctor = none →
+      MFields L S F fs.zipIdx fills → (∀ i ∈ L.cf, i < fs.length) → k ≤ x →
+      MFills L F e x (x + 1) F.live fills t → Tr L S F k (.yield e) t
+  /-- An operation on a model with several carrier fields. -/
+  | mop {F : Fr} {k : Nat} {l : LocalId} {a : ActionId} {recv : Expr} {rest : List Expr}
+      {ks : Step} {mk : OpMark} {c : Nat} {h : Var} {how : MHow} {av h' x : Var} {kk : Nat}
+      {t : ITm} : L.multi = true → L.mark a = some mk → (mk.op == "new") = false →
+      L.impl (mk.iface, mk.op) = some a → MRecv L F recv c h how →
+      (∀ e ∈ rest, Clean L.cf S F.sh.view e) → k ≤ av → av < h' → h' < x → x < kk →
+      Tr L S { F with sh := mShapes F l mk.res h' c h av how, live := h',
+                      steps := F.steps ++ [(F.live, h', c)] } kk ks t →
+      Tr L S F k (.bind l a (recv :: rest) ks)
+        (.act av (mDesc rest how) (F.fr :: mExtra how)
+          (.op h' x (mk.iface, mk.op) { pre := L.pre c, keyed := mKeyed how } F.live [av]
+            (.act F.fr (.put l (if mk.res then .pair else .hnd)) [F.fr, x] t)))
+  /-- The row of constructors that starts `init` on a model with several carrier fields. -/
+  | mctor {F : Fr} {k : Nat} {l : LocalId} {a : ActionId} {args : List Expr} {ks : Step}
+      {mk : OpMark} {h : Var} {cs : List (LocalId × Nat)} {rest : Step} {t : ITm} :
+      L.multi = true → L.mark a = some mk → (mk.op == "new") = true → F.ctor = some h →
+      ctorBlock L L.cf.length (.bind l a args ks) = (cs, rest) → cs.length = L.cf.length →
+      (cs.map (·.2)).Nodup →
+      Tr L S { F with sh := ctorShapes h F.sh cs, ctor := none } k rest t →
+      Tr L S F k (.bind l a args ks) (ctorTerm F.fr cs t)
 
 /-- A translation with variables past `k` is one with variables past any earlier bound. -/
 theorem Tr.mono {S : List FnReq} {F : Fr} {k : Nat} {s : Step} {t : ITm} (h : Tr L S F k s t) :
@@ -683,6 +784,391 @@ theorem Tr.mono {S : List FnReq} {F : Fr} {k : Nat} {s : Step} {t : ITm} (h : Tr
     exact .call ha hs hc hcal hct (Nat.le_trans hk h1) h2 h3 hb (Nat.le_trans hk h4)
       (Nat.le_trans hk h5) h6 h7 h8 hk'
   | ctor hs hc ha _ ih => intro k0 hk; exact .ctor hs hc ha (ih hk)
+  | myLoc hm he hs hx => intro k0 hk; exact .myLoc hm he hs (Nat.le_trans hk hx)
+  | myUpd hm he hs hc hu hd hx => intro k0 hk; exact .myUpd hm he hs hc hu hd (Nat.le_trans hk hx)
+  | myStruct hm he hT hct hf hl hx hfl =>
+    intro k0 hk; exact .myStruct hm he hT hct hf hl (Nat.le_trans hk hx) hfl
+  | mop hm hmk hn hi hr hc h1 h2 h3 h4 hk' _ =>
+    intro k0 hk; exact .mop hm hmk hn hi hr hc (Nat.le_trans hk h1) h2 h3 h4 hk'
+  | mctor hm hmk hn hct hb hl hnd _ ih => intro k0 hk; exact .mctor hm hmk hn hct hb hl hnd (ih hk)
+
+/-! ## Several carrier fields: the translator's helpers -/
+
+/-- The branches of a decided `if`. -/
+theorem X.ite_t {α : Sort _} {c : Prop} [Decidable c] {a b : α} (h : c) : ite c a b = a := by
+  simp [h]
+theorem X.ite_f {α : Sort _} {c : Prop} [Decidable c] {a b : α} (h : ¬ c) : ite c a b = b := by
+  simp [h]
+
+theorem curInst_spec {c : Nat} {v : Expr} {st : List FnReq} {k : Nat}
+    {r : (Unit × List FnReq) × Nat} (h : Ok (curInst F c v) st k r) :
+    r = (((), st), k) ∧ CurI F c v := by
+  unfold curInst at h
+  split at h
+  · next l hk =>
+    split at h
+    · next hh h₀ c' hs =>
+      by_cases h1 : c' = c
+      · subst h1
+        by_cases h2 : F.current hh c' = true
+        · simp [h2] at h
+          exact ⟨h, l, hh, h₀, hk, hs, h2⟩
+        · simp [h2] at h <;> xs at h
+      · simp [h1] at h <;> xs at h
+    · xs at h
+  · xs at h
+
+theorem needPath_spec : ∀ {rest : List PathStep} {st : List FnReq} {k : Nat}
+    {r : (Unit × List FnReq) × Nat}, Ok (mUpd.needPath L F rest) st k r →
+    ∃ st', r = (((), st'), k) ∧ st ⊆ st' ∧
+      ∀ S, st' ⊆ S → ∀ ix, PathStep.index ix ∈ rest → Clean L.cf S F.sh.view ix
+  | [], st, k, r, h => by
+    simp only [mUpd.needPath] at h; rw [X.pure_ok] at h
+    exact ⟨st, h, List.Subset.refl _, fun _ _ _ hix => nomatch hix⟩
+  | p :: rest, st, k, r, h => by
+    cases p with
+    | index ix =>
+      simp only [mUpd.needPath] at h
+      rw [X.bind_ok] at h
+      obtain ⟨_, st1, k1, h1, h2⟩ := h
+      obtain ⟨st1', hr1, hs1, hq1⟩ := needClean_spec h1
+      cases hr1
+      obtain ⟨st', hr, hs, hq⟩ := needPath_spec h2
+      refine ⟨st', hr, hs1.trans hs, fun S hS ix' hix' => ?_⟩
+      rcases List.mem_cons.1 hix' with he | hm
+      · cases he; exact hq1 S (hs.trans hS)
+      · exact hq S hS ix' hm
+    | field i =>
+      simp only [mUpd.needPath] at h
+      obtain ⟨st', hr, hs, hq⟩ := needPath_spec h
+      exact ⟨st', hr, hs, fun S hS ix hix => hq S hS ix (by simpa using hix)⟩
+    | component i =>
+      simp only [mUpd.needPath] at h
+      obtain ⟨st', hr, hs, hq⟩ := needPath_spec h
+      exact ⟨st', hr, hs, fun S hS ix hix => hq S hS ix (by simpa using hix)⟩
+
+theorem mUpd_spec {h₀ : Var} {done : List Nat} {u : List PathStep × Expr} {st : List FnReq}
+    {k : Nat} {r : (List Nat × List FnReq) × Nat} (h : Ok (mUpd L F h₀ done u) st k r) :
+    ∃ done' st', r = ((done', st'), k) ∧ st ⊆ st' ∧ ∀ S, st' ⊆ S → MUp L S F h₀ done u done' := by
+  obtain ⟨path, v⟩ := u
+  unfold mUpd at h
+  dsimp only at h
+  split at h
+  · next i =>
+    cases hc : L.carOf i with
+    | none =>
+      simp only [hc] at h
+      rw [X.bind_ok] at h
+      obtain ⟨_, st1, k1, h1, h2⟩ := h
+      obtain ⟨st', hr, hs, hq⟩ := needClean_spec h1
+      cases hr; rw [X.pure_ok] at h2
+      exact ⟨_, _, h2, hs, fun S hS => .off hc (fun ix hix => nomatch hix) (hq S hS)⟩
+    | some c =>
+      simp only [hc] at h
+      by_cases hd : done.contains c = true
+      · rw [X.ite_t hd] at h; xs at h
+      by_cases hk : L.keyed c = true
+      · rw [X.ite_f hd, X.ite_t hk] at h; xs at h
+      rw [X.ite_f hd, X.ite_f hk] at h
+      xs at h
+      obtain ⟨_, _, _, h1, h2⟩ := h
+      obtain ⟨hr1, hcur⟩ := curInst_spec h1
+      cases hr1
+      exact ⟨_, _, h2, List.Subset.refl _, fun S _ =>
+        .whole hc (by simpa using hd) (by simpa using hk) hcur⟩
+  · next i ke =>
+    cases hc : L.carOf i with
+    | none =>
+      simp only [hc] at h
+      rw [X.bind_ok] at h
+      obtain ⟨_, st1, k1, h1, h2⟩ := h
+      obtain ⟨st1', hr1, hs1, hq1⟩ := needClean_spec h1
+      cases hr1
+      rw [X.bind_ok] at h2
+      obtain ⟨_, st2, k2, h3, h4⟩ := h2
+      obtain ⟨st2', hr2, hs2, hq2⟩ := needClean_spec h3
+      cases hr2; rw [X.pure_ok] at h4
+      refine ⟨_, _, h4, hs1.trans hs2, fun S hS => .off hc (fun ix hix => ?_) (hq2 S hS)⟩
+      simp only [List.mem_singleton, PathStep.index.injEq] at hix
+      subst hix; exact hq1 S (hs2.trans hS)
+    | some c =>
+      simp only [hc] at h
+      by_cases hd : done.contains c = true
+      · rw [X.ite_t hd] at h; xs at h
+      by_cases hk : L.keyed c = true
+      rotate_left
+      · rw [X.ite_f hd, X.ite_t (by simpa using hk)] at h; xs at h
+      rw [X.ite_f hd, X.ite_f (by simp [hk])] at h
+      split at h
+      · next kl hl hke hv =>
+        split at h
+        · next hh hb c' av av' hsl hsk =>
+          by_cases h1 : c' = c
+          rotate_left
+          · simp [h1] at h <;> xs at h
+          subst h1
+          by_cases h2 : av = av'
+          rotate_left
+          · simp [h2] at h <;> xs at h
+          subst h2
+          by_cases h3 : hb = h₀
+          rotate_left
+          · simp [h3] at h <;> xs at h
+          subst h3
+          simp only [bne_self_eq_false, Bool.false_eq_true, ite_false] at h
+          by_cases h4 : F.current hh c' = true
+          rotate_left
+          · rw [X.ite_t (c := (!F.current hh c') = true) (by simpa using h4)] at h; xs at h
+          rw [X.ite_f (c := (!F.current hh c') = true) (by simp [h4])] at h; xs at h
+          exact ⟨_, _, h, List.Subset.refl _, fun S _ =>
+            .key hc (by simpa using hd) hk hke hv hsl hsk h4⟩
+        · xs at h
+      · xs at h
+  · next i rest hne1 hne2 =>
+    cases hc : L.carOf i with
+    | some c => rw [hc, X.ite_t (by rfl : (some c).isSome = true)] at h; xs at h
+    | none =>
+      rw [hc, X.ite_f (by simp : ¬ (none : Option Nat).isSome = true)] at h
+      rw [X.bind_ok] at h
+      obtain ⟨_, st1, k1, h1, h2⟩ := h
+      obtain ⟨st1', hr1, hs1, hq1⟩ := needPath_spec h1
+      cases hr1
+      rw [X.bind_ok] at h2
+      obtain ⟨_, st2, k2, h3, h4⟩ := h2
+      obtain ⟨st2', hr2, hs2, hq2⟩ := needClean_spec h3
+      cases hr2; rw [X.pure_ok] at h4
+      exact ⟨_, _, h4, hs1.trans hs2, fun S hS => .off hc (hq1 S (hs2.trans hS)) (hq2 S hS)⟩
+  · xs at h
+
+theorem mUpds_spec {h₀ : Var} : ∀ {done : List Nat} {ups : List (List PathStep × Expr)}
+    {st : List FnReq} {k : Nat} {r : (List Nat × List FnReq) × Nat},
+    Ok (mUpds L F h₀ done ups) st k r →
+    ∃ done' st', r = ((done', st'), k) ∧ st ⊆ st' ∧ ∀ S, st' ⊆ S → MUps L S F h₀ done ups done'
+  | done, [], st, k, r, h => by
+    simp only [mUpds] at h; rw [X.pure_ok] at h
+    exact ⟨done, st, h, List.Subset.refl _, fun _ _ => .nil⟩
+  | done, u :: us, st, k, r, h => by
+    simp only [mUpds] at h
+    rw [X.bind_ok] at h
+    obtain ⟨d1, st1, k1, h1, h2⟩ := h
+    obtain ⟨d1', st1', hr1, hs1, hq1⟩ := mUpd_spec h1
+    cases hr1
+    obtain ⟨d', st', hr, hs, hq⟩ := mUpds_spec h2
+    exact ⟨d', st', hr, hs1.trans hs, fun S hS => .cons (hq1 S (hs.trans hS)) (hq S hS)⟩
+
+theorem mField_spec {f : Expr} {i : Nat} {st : List FnReq} {k : Nat}
+    {r : (Option (Nat × Expr) × List FnReq) × Nat} (h : Ok (mField L F f i) st k r) :
+    ∃ o st', r = ((o, st'), k) ∧ st ⊆ st' ∧ ∀ S, st' ⊆ S → MField L S F f i o := by
+  unfold mField at h
+  cases hc : L.carOf i with
+  | none =>
+    simp only [hc] at h
+    rw [X.bind_ok] at h
+    obtain ⟨_, st1, k1, h1, h2⟩ := h
+    obtain ⟨st', hr, hs, hq⟩ := needClean_spec h1
+    cases hr; rw [X.pure_ok] at h2
+    exact ⟨_, _, h2, hs, fun S hS => .off hc (hq S hS)⟩
+  | some c =>
+    simp only [hc] at h
+    cases hk : L.keyed c with
+    | false =>
+      simp only [hk, Bool.false_eq_true, ite_false] at h
+      rw [X.bind_ok] at h
+      obtain ⟨_, st1, k1, h1, h2⟩ := h
+      obtain ⟨hr, hcur⟩ := curInst_spec h1
+      cases hr; rw [X.pure_ok] at h2
+      exact ⟨_, _, h2, List.Subset.refl _, fun S _ => .whole hc hk hcur⟩
+    | true =>
+      simp only [hk, ite_true] at h
+      split at h
+      · next ml d body hf =>
+        split at h
+        · next hl hb =>
+          by_cases hml : ml = hl
+          · subst hml; simp at h <;> xs at h
+          rw [X.ite_f (c := (ml == hl) = true) (by simpa using hml)] at h
+          rw [X.bind_ok] at h
+          obtain ⟨_, st1, k1, h1, h2⟩ := h
+          obtain ⟨st1', hr1, hs1, hq1⟩ := needCleanD_spec h1
+          cases hr1
+          rw [X.bind_ok] at h2
+          obtain ⟨_, st2, k2, h3, h4⟩ := h2
+          obtain ⟨hr2, hcur⟩ := curInst_spec h3
+          cases hr2; rw [X.pure_ok] at h4
+          exact ⟨_, _, h4, hs1, fun S hS => .fill hc hk hf hb hml (hq1 S hS) hcur⟩
+        · xs at h
+      · xs at h
+
+theorem mFields_spec : ∀ {fs : List (Expr × Nat)} {st : List FnReq} {k : Nat}
+    {r : (List (Nat × Expr) × List FnReq) × Nat}, Ok (mFields L F fs) st k r →
+    ∃ rs st', r = ((rs, st'), k) ∧ st ⊆ st' ∧ ∀ S, st' ⊆ S → MFields L S F fs rs
+  | [], st, k, r, h => by
+    simp only [mFields] at h; rw [X.pure_ok] at h
+    exact ⟨[], st, h, List.Subset.refl _, fun _ _ => .nil⟩
+  | (f, i) :: fs, st, k, r, h => by
+    simp only [mFields] at h
+    rw [X.bind_ok] at h
+    obtain ⟨o, st1, k1, h1, h2⟩ := h
+    obtain ⟨o', st1', hr1, hs1, hq1⟩ := mField_spec h1
+    cases hr1
+    rw [X.bind_ok] at h2
+    obtain ⟨rs, st2, k2, h3, h4⟩ := h2
+    obtain ⟨rs', st2', hr2, hs2, hq2⟩ := mFields_spec h3
+    cases hr2; rw [X.pure_ok] at h4
+    exact ⟨_, _, h4, hs1.trans hs2, fun S hS => .cons (hq1 S (hs2.trans hS)) (hq2 S hS)⟩
+
+theorem mFills_spec {e : Expr} {x : Var} : ∀ {h : Var} {fills : List (Nat × Expr)} {k : Nat}
+    {r : ITm × Nat}, mFills L F e x h fills k = .ok r → k ≤ r.2 ∧ MFills L F e x k h fills r.1
+  | h, [], k, r, hr => by
+    simp only [mFills, pure, StateT.pure, Except.pure] at hr
+    cases hr; exact ⟨Nat.le_refl _, .nil⟩
+  | h, (c, cx) :: more, k, r, hr => by
+    simp only [mFills, bind, StateT.bind, fresh, modifyGet, MonadStateOf.modifyGet,
+      StateT.modifyGet, Except.bind, pure, Except.pure] at hr
+    cases hk : mFills L F e x (k + 1) more (k + 3) with
+    | error _ => rw [hk] at hr; cases hr
+    | ok v =>
+      rw [hk] at hr
+      cases hr
+      obtain ⟨h1, h2⟩ := mFills_spec hk
+      exact ⟨by simp at h1 ⊢; omega, .cons h2⟩
+
+theorem multiRecv_spec {e : Expr} {st : List FnReq} {k : Nat}
+    {r : ((Nat × Var × MHow) × List FnReq) × Nat} (h : Ok (multiRecv L F e) st k r) :
+    ∃ c hh how, r = (((c, hh, how), st), k) ∧ MRecv L F e c hh how := by
+  unfold multiRecv at h
+  split at h
+  · next s ty i hk =>
+    cases hc : L.carOf i with
+    | none => simp only [hc] at h; xs at h
+    | some c =>
+      simp only [hc] at h
+      cases hkd : L.keyed c with
+      | true => simp only [hkd, ite_true] at h; xs at h
+      | false =>
+        simp only [hkd, Bool.false_eq_true, ite_false] at h
+        split at h
+        · next hh hs =>
+          cases hcur : F.current hh c with
+          | false => simp only [hcur, Bool.false_eq_true, ite_false] at h; xs at h
+          | true =>
+            simp only [hcur, ite_true] at h; xs at h
+            obtain ⟨_, _, _, he, rfl⟩ := h
+            cases he
+            exact ⟨_, _, _, rfl, .st hk hc hkd hs hcur⟩
+        · xs at h
+  · next s ty i ty' ke hk =>
+    cases hc : L.carOf i with
+    | none => simp only [hc] at h; xs at h
+    | some c =>
+      simp only [hc] at h
+      cases hkd : L.keyed c with
+      | false => simp only [hkd, Bool.not_false, ite_true] at h; xs at h
+      | true =>
+        simp only [hkd, Bool.not_true, Bool.false_eq_true, ite_false] at h
+        split at h
+        · next hh kl hs hke =>
+          by_cases hv : (F.sh.get kl).view = .data
+          · rw [X.ite_f (c := ((F.sh.get kl).view != Shape.data) = true) (by simp [hv])] at h
+            cases hcur : F.current hh c with
+            | false => simp only [hcur, Bool.false_eq_true, ite_false] at h; xs at h
+            | true =>
+              simp only [hcur, ite_true] at h; xs at h
+              obtain ⟨_, _, _, he, rfl⟩ := h
+              cases he
+              exact ⟨_, _, _, rfl, .stK hk hc hkd hs hke hv hcur⟩
+          · rw [X.ite_t (c := ((F.sh.get kl).view != Shape.data) = true) (by simpa using hv)] at h
+            xs at h
+        · xs at h
+  · next l hk =>
+    split at h
+    · next hh h₀ c av hs =>
+      cases hcur : F.current hh c with
+      | false => simp only [hcur, Bool.false_eq_true, ite_false] at h; xs at h
+      | true =>
+        simp only [hcur, ite_true] at h; xs at h
+        obtain ⟨_, _, _, he, rfl⟩ := h
+        cases he
+        exact ⟨_, _, _, rfl, .inst hk hs hcur⟩
+    · xs at h
+  · xs at h
+
+theorem X.lift_ok {α : Type} {m : TM α} {st : List FnReq} {k : Nat} {r : (α × List FnReq) × Nat} :
+    Ok (_root_.liftM m : X α) st k r ↔ ∃ a k', m k = .ok (a, k') ∧ r = ((a, st), k') := by
+  show (do let (a, k') ← m k; pure ((a, st), k')) = Except.ok r ↔ _
+  cases h : m k with
+  | error e => simp [bind, Except.bind]
+  | ok v =>
+    obtain ⟨a, k'⟩ := v
+    simp only [bind, Except.bind, pure, Except.pure, Except.ok.injEq]
+    exact ⟨fun h => ⟨a, k', rfl, h.symm⟩, fun ⟨_, _, h1, h3⟩ => by cases h1; exact h3.symm⟩
+
+theorem multiYield_spec (hm : L.multi = true) {e : Expr} {st : List FnReq} {k : Nat} {t : ITm}
+    {st' : List FnReq} {k' : Nat} (h : Ok (multiYield L F e) st k ((t, st'), k')) :
+    st ⊆ st' ∧ k ≤ k' ∧ ∀ S, st' ⊆ S → Tr L S F k (.yield e) t := by
+  unfold multiYield at h
+  split at h
+  · next s hk =>
+    split at h
+    · next hh hs =>
+      xs at h
+      obtain ⟨x, st1, k1, he, hr⟩ := h
+      cases he; cases hr
+      exact ⟨List.Subset.refl _, Nat.le_succ _, fun S _ => .myLoc hm hk hs (Nat.le_refl _)⟩
+    · xs at h
+  · next s ty ups hk =>
+    split at h
+    · next h₀ hs =>
+      cases hsi : F.since h₀ with
+      | none => simp only [hsi] at h; xs at h
+      | some cs =>
+        simp only [hsi] at h
+        rw [X.bind_ok] at h
+        obtain ⟨done, st1, k1, h1, h2⟩ := h
+        obtain ⟨done', st1', hr1, hs1, hq1⟩ := mUpds_spec h1
+        cases hr1
+        by_cases hall : cs.all done.contains = true
+        · rw [X.ite_f (c := (!cs.all done.contains) = true) (by simp [hall])] at h2
+          xs at h2
+          obtain ⟨x, st2, k2, he, hr⟩ := h2
+          cases he; cases hr
+          refine ⟨hs1, Nat.le_succ _, fun S hS => .myUpd hm hk hs hsi (hq1 S hS) ?_ (Nat.le_refl _)⟩
+          intro c hc
+          simpa using (List.all_eq_true.1 hall) c hc
+        · rw [X.ite_t (c := (!cs.all done.contains) = true) (by simpa using hall)] at h2
+          xs at h2
+    · xs at h
+  · next T fs hk =>
+    by_cases hT : T = L.prog.state
+    · subst hT
+      rw [X.ite_f (c := (L.prog.state != L.prog.state) = true) (by simp)] at h
+      cases hct : F.ctor with
+      | some _ => rw [hct, X.ite_t (by rfl : (some _).isSome = true)] at h; xs at h
+      | none =>
+        rw [hct, X.ite_f (by simp : ¬ (none : Option Var).isSome = true)] at h
+        rw [X.bind_ok] at h
+        obtain ⟨fills, st1, k1, h1, h2⟩ := h
+        obtain ⟨fills', st1', hr1, hs1, hq1⟩ := mFields_spec h1
+        cases hr1
+        by_cases hany : L.cf.any (fs.length ≤ ·) = true
+        · rw [X.ite_t hany] at h2; xs at h2
+        rw [X.ite_f hany] at h2
+        rw [X.bind_ok] at h2
+        obtain ⟨x, st2, k2, h3, h4⟩ := h2
+        rw [X.fresh_ok] at h3
+        cases h3
+        rw [X.lift_ok] at h4
+        obtain ⟨t', k3, h5, he⟩ := h4
+        cases he
+        obtain ⟨hk3, hf⟩ := mFills_spec h5
+        refine ⟨hs1, by simp at hk3; omega, fun S hS =>
+          .myStruct hm hk rfl hct (hq1 S hS) (fun i hi => ?_) (Nat.le_refl _) hf⟩
+        have := hany
+        simp only [List.any_eq_true, decide_eq_true_eq, not_exists, not_and, Nat.not_le] at this
+        exact this i hi
+    · rw [X.ite_t (c := (T != L.prog.state) = true) (by simpa using hT)] at h; xs at h
+  · xs at h
+
 
 /-- What a successful run of `trStep` at fuel `n` gives. -/
 def TrOK (L : Layout) (n : Nat) : Prop :=
@@ -767,7 +1253,9 @@ theorem trStep_ok : ∀ n, TrOK L n
     | yield e =>
       rw [trStep] at h
       cases hm : L.multi with
-      | true => sorry
+      | true =>
+        simp only [hm, ite_true] at h
+        exact multiYield_spec hm h
       | false =>
       simp only [hm, Bool.false_eq_true, ite_false] at h
       rw [X.bind_ok] at h
@@ -870,7 +1358,80 @@ theorem trStep_ok : ∀ n, TrOK L n
       | some mk =>
         simp only [hmk] at h
         cases hm : L.multi with
-        | true => sorry
+        | true =>
+        simp only [hm, ite_true] at h
+        by_cases hnew : (mk.op == "new") = true
+        · rw [X.ite_t hnew] at h
+          cases hct : F.ctor with
+          | none => rw [hct] at h; xs at h
+          | some hc =>
+            rw [hct] at h
+            cases hb : ctorBlock L L.cf.length (.bind l a args ks) with
+            | mk cs rest =>
+            simp only [hb] at h
+            by_cases hbad : (cs.length != L.cf.length || !(cs.map (·.2)).Nodup) = true
+            · rw [X.ite_t hbad] at h; xs at h
+            rw [X.ite_f hbad] at h
+            rw [X.bind_ok] at h
+            obtain ⟨t1, st1, k1, h1, h2⟩ := h
+            rw [X.pure_ok] at h2
+            cases h2
+            obtain ⟨hs1, hk1, hq1⟩ := ih _ _ _ _ _ _ _ h1
+            simp only [Bool.or_eq_true, bne_iff_ne, ne_eq, Bool.not_eq_true', decide_eq_false_iff_not,
+              not_or, Decidable.not_not] at hbad
+            exact ⟨hs1, hk1, fun S hS => .mctor hm hmk hnew hct hb hbad.1 hbad.2 (hq1 S hS)⟩
+        · rw [X.ite_f hnew] at h
+          by_cases himpl : (L.impl (mk.iface, mk.op) != some a) = true
+          · rw [X.ite_t himpl] at h; xs at h
+          rw [X.ite_f himpl] at h
+          have himpl' : L.impl (mk.iface, mk.op) = some a := by simpa using himpl
+          cases args with
+          | nil => xs at h
+          | cons recv rest =>
+            simp only [] at h
+            rw [X.bind_ok] at h
+            obtain ⟨x0, st0, k0, h0, h⟩ := h
+            rw [X.pure_ok] at h0
+            cases h0
+            rw [X.bind_ok] at h
+            obtain ⟨⟨c, hr, how⟩, st1, k1, h1, h⟩ := h
+            obtain ⟨c', hr', how', hr1, hrecv⟩ := multiRecv_spec h1
+            cases hr1
+            rw [X.bind_ok] at h
+            obtain ⟨_, st2, k2, h2, h⟩ := h
+            refine (X.forIn_spec
+              (R := fun S (e : Expr) (_ _ : PUnit) => Clean L.cf S F.sh.view e)
+              (fun S S' p _ _ hS hp => hp.mono hS) ?_ _ _ _ _ _ h2).elim ?_
+            rotate_left
+            · rintro _ ⟨st2', hr2, hs2, hq2⟩
+              cases hr2
+              rw [X.bind_ok] at h
+              obtain ⟨av, _, _, hf1, h⟩ := h
+              rw [X.fresh_ok] at hf1
+              cases hf1
+              rw [X.bind_ok] at h
+              obtain ⟨h', _, _, hf2, h⟩ := h
+              rw [X.fresh_ok] at hf2
+              cases hf2
+              rw [X.bind_ok] at h
+              obtain ⟨x, _, _, hf3, h⟩ := h
+              rw [X.fresh_ok] at hf3
+              cases hf3
+              xs at h
+              obtain ⟨t1, st3, k3, h3, hr⟩ := h
+              cases hr
+              obtain ⟨hs3, hk3, hq3⟩ := ih _ _ _ _ _ _ _ h3
+              exact ⟨hs2.trans hs3, by omega, fun S hS =>
+                .mop (kk := k + 1 + 1 + 1) hm hmk (by simpa using hnew) himpl' hrecv
+                  (Fold.unit (R := fun e => Clean L.cf S F.sh.view e) (hq2 S (hs3.trans hS)))
+                  (Nat.le_refl _) (Nat.lt_succ_self _) (Nat.lt_succ_self _)
+                  (Nat.lt_succ_self _) (hq3 S hS)⟩
+            · intro e _ st k r h
+              xs at h
+              obtain ⟨_, st1, _, h1, rfl⟩ := h
+              obtain ⟨st', hr, hs, hq⟩ := needClean_spec h1
+              cases hr
+              exact ⟨_, _, rfl, hs, fun S hS => hq S hS⟩
         | false =>
         simp only [hm, Bool.false_eq_true, ite_false] at h
         by_cases hnew : (mk.op == "new") = true
