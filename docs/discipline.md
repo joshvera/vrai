@@ -101,7 +101,9 @@ part there (`opAt`, `fillAt`). The IR forms and their terms:
 * `init` starts with a row of `n` constructor binds, one per carrier field in any order
   (`ctorBlock`); each local gets the shape `inst h h c none`, the component `c` of the handle
   to come. Fields of one interface share a constructor action, so the row assigns its calls to
-  those fields in field order (`Layout.ctorAt`): the first call makes the first such field. The theorems take the handle from `CtorRun`: with one field, a run of its
+  those fields in field order (`Layout.ctorAt`): the first call makes the first such field. A
+  literal that puts the second call's instance into the first field is refused here, though
+  the Rust front end accepts it (both are fresh instances of one constructor). The theorems take the handle from `CtorRun`: with one field, a run of its
   constructor; with several, a tuple whose component `c` is a run of field `c`'s constructor.
 * An operation names its receiver by field: `self.f.op(..)`, `self.f[k].op(..)`, or an
   instance an earlier operation on the same field returned (`multiRecv`). Its result is an
