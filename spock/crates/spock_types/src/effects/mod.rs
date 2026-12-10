@@ -32,8 +32,8 @@ use spock_syntax::{
 
 #[cfg(test)]
 mod cases;
-pub(crate) mod typed;
 pub mod traits;
+pub(crate) mod typed;
 mod visit;
 mod walk;
 

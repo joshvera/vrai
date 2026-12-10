@@ -10,9 +10,7 @@
 
 use std::collections::HashMap;
 
-use spock_syntax::ast::{
-    File, InterfaceItem, Item, OpDecl, SelfMode, TypeExpr, TypeExprKind,
-};
+use spock_syntax::ast::{File, InterfaceItem, Item, OpDecl, SelfMode, TypeExpr, TypeExprKind};
 
 use super::visit::Subst;
 
