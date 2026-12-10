@@ -827,7 +827,7 @@ impl Session {
             &fns,
             &mut heap,
             backend,
-            CompileOptions { arms: false, gates: gated(), ops: true },
+            CompileOptions { arms: false, gates: gated(), ops: true, por: false },
         ) {
             Ok(compiled) => compiled,
             Err(err) => return Err(error(err.message, err.span)),

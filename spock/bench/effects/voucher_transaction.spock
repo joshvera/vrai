@@ -44,17 +44,17 @@ type Msg = | HolderPrepared(Holder) | CounterpartyPrepared(Counterparty) | Commi
 // The messages (F0014), broadcast and never consumed, as an effect. `recv` blocks until every
 // named message has been sent: one operation, so a step that waits for two messages does not
 // block after its first operation.
-interface Msgs {
-    action new() -> Msgs;
-    action send(self, m: Msg) -> Msgs;
-    action recv(self, ms: Set<Msg>) -> Msgs;
+trait Msgs {
+    action new() -> Self;
+    action send(self, m: Msg) -> Self;
+    action recv(self, ms: Set<Msg>) -> Self;
 }
 
 struct Broadcast {
     sent: Set<Msg>,
 }
 
-impl Broadcast {
+impl Msgs for Broadcast {
     action new() -> Broadcast {
         Broadcast { sent: {} }
     }
@@ -79,7 +79,7 @@ struct State {
     // The participants whose Prepared messages the VTP has received.
     vtp_prepared_h: Set<Holder>,
     vtp_prepared_c: Set<Counterparty>,
-    msgs: Msgs,
+    msgs: any Msgs,
 }
 
 impl State {

@@ -24,10 +24,10 @@ const ONE: Rational = Rational { num: 1, den: 1 };
 
 // The network (F0014) as an effect: send a weight to a process, receive any weight waiting at
 // a process.
-interface Net {
-    action new() -> Net;
-    action send(self, to: Proc, w: Rational) -> Net;
-    action recv(self, at: Proc) -> (Net, Rational);
+trait Net {
+    action new() -> Self;
+    action send(self, to: Proc, w: Rational) -> Self;
+    action recv(self, at: Proc) -> (Self, Rational);
 }
 
 // The weights on their way to each process, in the order they were sent.
@@ -35,7 +35,7 @@ struct Queues {
     q: Map<Proc, Seq<Rational>>,
 }
 
-impl Queues {
+impl Net for Queues {
     action new() -> Queues {
         Queues { q: { p -> [] for p: Proc } }
     }
@@ -54,7 +54,7 @@ impl Queues {
 struct State {
     active: Map<Proc, Bool>,
     weight: Map<Proc, Rational>,
-    msgs: Net,
+    msgs: any Net,
 }
 
 fn gcd(n: Int, m: Int) -> Int {

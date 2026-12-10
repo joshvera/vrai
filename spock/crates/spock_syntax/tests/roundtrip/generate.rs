@@ -51,16 +51,17 @@ impl Gen<'_> {
     pub fn file(&mut self) -> File {
         let body = self.block(4);
         let f = FnItem {
+            is_spec: false,
             kind: FnKind::Fn,
             name: ident("f"),
-            self_param: Some(sp()),
+            self_param: Some(SelfParam { mode: SelfMode::Move, span: sp() }),
             params: vec![],
             ret: self.ty(1),
             body,
             span: sp(),
         };
         let range_alias =
-            TypeItem { name: ident("R"), def: TypeDef::Alias(self.ty(2)), span: sp() };
+            TypeItem { name: ident("R"), type_params: vec![], def: TypeDef::Alias(self.ty(2)), span: sp() };
         File { items: vec![Item::Type(range_alias), Item::Fn(f)] }
     }
 
@@ -202,6 +203,7 @@ impl Gen<'_> {
             },
             7 => ExprKind::Struct {
                 path: self.path(),
+                type_args: vec![],
                 fields: self.many(0, 2, |g| {
                     let v = if g.rng.chance(0.6) { Some(g.expr(e)) } else { None };
                     (g.name(), v)

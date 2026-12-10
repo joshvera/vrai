@@ -131,12 +131,58 @@ impl FileIdentity {
     pub fn is_within(&self, dir: &FileIdentity) -> bool {
         self.0.starts_with(&dir.0)
     }
+
+    /// The path this identity names.
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+
+    /// The identity of `path` when the file may not exist yet.
+    ///
+    /// An existing file is its canonical path, as [`Disk`] answers. A missing file takes the
+    /// canonical path of the longest existing ancestor, with the missing suffix joined
+    /// lexically, so an unsaved buffer still lies under the root a check would use once the
+    /// file is written. No ancestor existing is the same error canonicalizing the path is.
+    pub fn of_possibly_missing(path: &Path) -> Result<FileIdentity, FileIdentityError> {
+        let text = path.to_string_lossy();
+        if let Ok(identity) = Disk.identity(&text) {
+            return Ok(identity);
+        }
+        let mut suffix = Vec::new();
+        let mut cursor = path;
+        while let Some(parent) = cursor.parent() {
+            if parent.as_os_str().is_empty() || parent == cursor {
+                break;
+            }
+            if let Some(name) = cursor.file_name() {
+                suffix.push(name.to_owned());
+            }
+            if parent.exists() {
+                let canon = std::fs::canonicalize(parent).map_err(|source| {
+                    FileIdentityError::Canonicalize { path: parent.to_path_buf(), source }
+                })?;
+                let mut full = canon;
+                for name in suffix.iter().rev() {
+                    full.push(name);
+                }
+                return Ok(FileIdentity(full));
+            }
+            cursor = parent;
+        }
+        Err(FileIdentityError::Canonicalize {
+            path: path.to_path_buf(),
+            source: io::Error::new(
+                io::ErrorKind::NotFound,
+                "no existing ancestor to anchor a missing file",
+            ),
+        })
+    }
 }
 
 /// The directory a root is inferred to be when an entry lies in it, or under it.
 const SPEC_DIR: &str = "spec";
 
-/// The directory every `use` of one source graph names its module from (RFD0020): `use lib/a;`
+/// The directory every `use` of one source graph names its module from (RFD0020): `use lib::a;`
 /// reads `lib/a.spock` under it, whichever file the `use` is in. A check fixes it once, from its
 /// entry file or an explicit `--root`, and never recomputes it for a used file.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -208,14 +254,14 @@ impl SourceRoot {
         path.to_string_lossy().into_owned()
     }
 
-    /// The module path `file` has under this root, as `use` would write it (`lib/a`), if it
+    /// The module path `file` has under this root, as `use` would write it (`lib::a`), if it
     /// lies under the root lexically. Diagnostics name the entry so in a cycle.
     pub fn module_of(&self, file: &str) -> Option<String> {
         let file = lexically_normal(Path::new(file));
         let under = file.strip_prefix(&self.dir).ok()?;
         let stem = under.with_extension("");
         let names: Option<Vec<&str>> = stem.components().map(normal_name).collect();
-        names.filter(|names| !names.is_empty()).map(|names| names.join("/"))
+        names.filter(|names| !names.is_empty()).map(|names| names.join("::"))
     }
 }
 
@@ -300,14 +346,17 @@ mod tests {
     #[test]
     fn a_module_file_is_under_the_root_whichever_file_uses_it() {
         let module =
-            crate::parse("use lib/a;").ok().and_then(|file| match file.items.into_iter().next() {
+            crate::parse("use lib::a;").ok().and_then(|file| match file.items.into_iter().next() {
                 Some(crate::ast::Item::Use(u)) => Some(u.module),
                 _ => None,
             });
-        let Some(module) = module else { panic!("`use lib/a;` parses") };
+        let Some(module) = module else { panic!("`use lib::a;` parses") };
         assert_eq!(SourceRoot::new("spec/").module_file(&module), "spec/lib/a.spock");
         assert_eq!(SourceRoot::new("./").module_file(&module), "lib/a.spock");
-        assert_eq!(SourceRoot::new("spec").module_of("spec/lib/a.spock").as_deref(), Some("lib/a"));
+        assert_eq!(
+            SourceRoot::new("spec").module_of("spec/lib/a.spock").as_deref(),
+            Some("lib::a")
+        );
         assert_eq!(SourceRoot::new("spec").module_of("other/a.spock"), None);
     }
 
@@ -322,6 +371,18 @@ mod tests {
         );
         assert!(FileIdentity::lexical("lib/a.spock").is_within(&FileIdentity::lexical(".")));
         assert!(!FileIdentity::lexical("other/a.spock").is_within(&FileIdentity::lexical("spec")));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_missing_file_stays_under_its_parent_s_canonical_directory() {
+        let parent = std::env::temp_dir();
+        let missing = parent.join("spock-missing-buffer.spock");
+        let identity =
+            FileIdentity::of_possibly_missing(&missing).unwrap_or_else(|e| panic!("{e}"));
+        let parent_id = Disk.identity(&parent.to_string_lossy()).unwrap_or_else(|e| panic!("{e}"));
+        assert!(identity.is_within(&parent_id), "{identity:?} not under {parent_id:?}");
+        assert!(identity.path().ends_with("spock-missing-buffer.spock"));
     }
 
     #[cfg(not(target_arch = "wasm32"))]

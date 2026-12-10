@@ -38,6 +38,7 @@ pub enum Item {
     Const(ConstItem),
     Type(TypeItem),
     Struct(StructItem),
+    Trait(TraitItem),
     Impl(ImplItem),
     Fn(FnItem),
     Spec(SpecItem),
@@ -52,6 +53,7 @@ impl Item {
             Item::Const(i) => i.span,
             Item::Type(i) => i.span,
             Item::Struct(i) => i.span,
+            Item::Trait(i) => i.span,
             Item::Impl(i) => i.span,
             Item::Fn(i) => i.span,
             Item::Spec(i) => i.span,
@@ -76,53 +78,103 @@ pub struct InterfaceItem {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct OpDecl {
     pub name: Ident,
+    /// `action` for an operation (it steps the handler), `fn` for a read.
+    pub kind: FnKind,
     pub self_param: Option<Span>,
+    /// `fn m(&self) -> T`: a read of the handler that leaves it as it is.
+    pub read: bool,
+    /// `spec fn m(&self) -> T`: a read only invariants, properties and refinement mappings
+    /// make.
+    pub spec: bool,
     pub params: Vec<Param>,
     pub ret: TypeExpr,
     pub span: Span,
 }
 
 /// `use consensus { type Value = Value; }` or `use lib/paxos as small { const N = 1; }`: the
-/// items of another file under the source root (RFD0020), named `consensus::X`, with the types
-/// and constants it leaves to a model given in terms of this file's.
+/// What items a `use` brings into scope.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub enum UseImports {
+    /// `use base::net;` or `use base::net::Rpc;` (resolved at load time to either a module
+    /// `base/net.spock` or an item `Rpc` from `base/net.spock`).
+    Path,
+    /// `use base::net::*;` — imports every top-level item from `base/net.spock`.
+    Glob,
+    /// `use base::net::{Rpc, GoodRpc as G};` — imports only the named items.
+    List(Vec<UseSelect>),
+}
+
+/// One item in a selective import list: `Rpc` or `GoodRpc as G`.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct UseSelect {
+    pub name: Ident,
+    pub alias: Option<Ident>,
+    pub span: Span,
+}
+
+impl UseSelect {
+    pub fn local_name(&self) -> &Ident {
+        self.alias.as_ref().unwrap_or(&self.name)
+    }
+}
+
+/// `use base::net;`, `use base::net::Rpc;`, `use base::net::{Rpc, GoodRpc};`, `use base::net::*;`,
+/// or `use voting { type Value = Value; }`: brings another file or selected items under the source
+/// root into scope (RFD0020).
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct UseItem {
-    /// The used module's path from the root, without `.spock`.
+    /// The `::`-separated path from the root, without `.spock`.
     pub module: ModulePath,
-    /// `as small`, if written.
+    /// `as small`, if written on a single-path `use`.
     pub alias: Option<Ident>,
+    /// What items this `use` brings into scope.
+    pub imports: UseImports,
     pub givens: Vec<Given>,
     pub span: Span,
 }
 
 impl UseItem {
-    /// The name the module's items are qualified with: the alias, or the module's file name
-    /// (`a` for `use lib/a;`).
+    /// The local name bound by a single-path `use`: the alias, or the last segment
+    /// (`a` for `use lib::a;`, `Rpc` for `use base::net::Rpc;`).
     pub fn name(&self) -> &Ident {
         self.alias.as_ref().unwrap_or(&self.module.file)
     }
 }
 
-/// `consensus` or `lib/paxos`: identifiers separated by `/`, naming `lib/paxos.spock` under
-/// the source root. The grammar has no way to write `..` or a leading `/`, so a module path
-/// never leaves the root lexically (RFD0020).
+/// `consensus` or `lib::paxos`: identifiers separated by `::`, naming `lib/paxos.spock` under
+/// the source root (or an item inside its parent module). The grammar has no way to write `..`
+/// or a leading `/` or `::`, so a module path never leaves the root lexically (RFD0020).
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct ModulePath {
-    /// The directories under the root, outermost first: `lib` of `lib/paxos`.
+    /// The leading segments, outermost first: `lib` of `lib::paxos`.
     pub dirs: Vec<Ident>,
-    /// The file's name, without `.spock`: `paxos` of `lib/paxos`.
+    /// The last segment: `paxos` of `lib::paxos`.
     pub file: Ident,
     pub span: Span,
 }
 
 impl ModulePath {
-    /// The segments, outermost first, the file's name last.
+    /// The segments, outermost first, the last segment last.
     pub fn segments(&self) -> impl Iterator<Item = &Ident> {
         self.dirs.iter().chain(std::iter::once(&self.file))
     }
 
-    /// The path as written: `lib/paxos`.
+    /// The path without its last segment (`base::net` for `base::net::Rpc`), if it has at least
+    /// two segments.
+    pub fn parent(&self) -> Option<ModulePath> {
+        let mut dirs = self.dirs.clone();
+        let file = dirs.pop()?;
+        let span = dirs.first().map_or(file.span, |first| first.span.to(file.span));
+        Some(ModulePath { dirs, file, span })
+    }
+
+    /// The path as written: `lib::paxos`.
     pub fn text(&self) -> String {
+        self.segments().map(|s| s.text.as_str()).collect::<Vec<_>>().join("::")
+    }
+
+    /// The relative filesystem stem: `lib/paxos`.
+    pub fn file_stem(&self) -> String {
         self.segments().map(|s| s.text.as_str()).collect::<Vec<_>>().join("/")
     }
 }
@@ -158,6 +210,7 @@ pub struct ConstItem {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct TypeItem {
     pub name: Ident,
+    pub type_params: Vec<Ident>,
     pub def: TypeDef,
     pub span: Span,
 }
@@ -191,6 +244,7 @@ pub enum Payload {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct StructItem {
     pub name: Ident,
+    pub type_params: Vec<Ident>,
     pub fields: Vec<FieldDecl>,
     /// Derived fields, `name: T = value`, in order (F0012): each is a method `fn name(self) ->
     /// T { value }` of the struct, never stored, that a trace or a driver observes as a field.
@@ -205,9 +259,48 @@ pub struct FieldDecl {
     pub span: Span,
 }
 
+/// `trait Net<Node, Msg> { action init() -> Self; action send(self, m: Msg) -> (Self, Sent); }`.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct TraitItem {
+    pub name: Ident,
+    pub type_params: Vec<Ident>,
+    pub items: Vec<TraitMethod>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct TraitMethod {
+    pub is_spec: bool,
+    pub kind: FnKind,
+    pub name: Ident,
+    pub self_param: Option<SelfParam>,
+    pub params: Vec<Param>,
+    pub ret: TypeExpr,
+    pub span: Span,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub enum SelfMode {
+    /// `self`: consumes/moves the receiver (linear on `any Trait` values).
+    Move,
+    /// `&self`: read-only borrow (does not consume `any Trait` values).
+    Borrow,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct SelfParam {
+    pub mode: SelfMode,
+    pub span: Span,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct ImplItem {
+    pub type_params: Vec<Ident>,
+    /// `impl<T> Trait<T> for Type<T> { .. }`, if implementing a trait.
+    pub trait_path: Option<Path>,
+    pub trait_args: Vec<TypeExpr>,
     pub ty: Ident,
+    pub ty_args: Vec<TypeExpr>,
     pub items: Vec<FnItem>,
     pub span: Span,
 }
@@ -221,10 +314,11 @@ pub enum FnKind {
 /// `fn f(self, x: T) -> R { .. }` or `action a(self, x: T) -> State { .. }`.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct FnItem {
+    pub is_spec: bool,
     pub kind: FnKind,
     pub name: Ident,
-    /// Where `self` is written, if it is.
-    pub self_param: Option<Span>,
+    /// Where `self` or `&self` is written, if it is.
+    pub self_param: Option<SelfParam>,
     pub params: Vec<Param>,
     pub ret: TypeExpr,
     pub body: Block,
@@ -251,6 +345,9 @@ pub struct ModelItem {
 pub enum ModelEntry {
     /// `type Proc = {a, b};`.
     Atoms { ty: Ident, atoms: Vec<Ident>, span: Span },
+    /// `type Net = GoodNet;` or `type Net<Node, Msg> = Bag<Node, Msg>;`: pin a trait implementation,
+    /// or bind an interface to its handler struct (F0014; [`ModelEntry::handler`]).
+    Type { ty: Path, ty_args: Vec<TypeExpr>, target: TypeExpr, span: Span },
     /// `const N = 3;`.
     Const { name: Ident, value: Expr, span: Span },
     /// `init = State::init;`, `invariants = [..];`, `deadlock = false;`.
@@ -259,8 +356,20 @@ pub enum ModelEntry {
     Spec { spec: Path, span: Span },
     /// `refines = [consensus::main via State::as_consensus];`.
     Refines { refinements: Vec<Refinement>, span: Span },
-    /// `type Net = Bag;`: the handler struct of an interface (F0014).
-    Handler { iface: Ident, handler: Ident, span: Span },
+}
+
+impl ModelEntry {
+    /// `(interface, handler)` if this is `type I = H;` with plain names on both sides: the form
+    /// that binds an interface to its handler (F0014). Whether `I` is an interface or a trait is
+    /// the front end's to say.
+    pub fn handler(&self) -> Option<(&Ident, &Ident)> {
+        let ModelEntry::Type { ty, ty_args, target, .. } = self else { return None };
+        let TypeExprKind::Path(handler, args) = &target.kind else { return None };
+        match (&ty.segments[..], &handler.segments[..]) {
+            ([iface], [handler]) if ty_args.is_empty() && args.is_empty() => Some((iface, handler)),
+            _ => None,
+        }
+    }
 }
 
 /// `consensus::main via State::as_consensus`: the model's behaviors, mapped by the function,
@@ -282,6 +391,8 @@ pub struct TypeExpr {
 pub enum TypeExprKind {
     /// `Int`, `Proc`, `Set<T>`, `Map<K, V>`.
     Path(Path, Vec<TypeExpr>),
+    /// `any Net` or `any Net<Node, Msg>`: an opaque value implementing a trait.
+    AnyTrait(Path, Vec<TypeExpr>),
     /// `(A, B)`.
     Tuple(Vec<TypeExpr>),
     /// `lo..hi` or `lo..=hi`.
@@ -320,6 +431,12 @@ pub enum ExprKind {
     BitVec(String),
     /// A name: a local, a constant, a function, a constructor, `State::init`.
     Path(Path),
+    /// A turbofish path: `Net::<Node, Msg>::init` or `Result::<Int, Err>::Ok`.
+    GenericPath {
+        path: Path,
+        type_args: Vec<TypeExpr>,
+        member: Option<Ident>,
+    },
     SelfValue,
     /// `_`: a value a trace doesn't know (RFD0008). A spec has no use for it.
     Hole,
@@ -350,10 +467,11 @@ pub enum ExprKind {
         binders: Vec<Binder>,
         filter: Option<Box<Expr>>,
     },
-    /// `S { f: e, g, ..base }`, a struct or a constructor with named fields. A field without a
-    /// value is the local of the same name.
+    /// `S { f: e, g, ..base }` or `S::<T> { .. }`, a struct or a constructor with named fields.
+    /// A field without a value is the local of the same name.
     Struct {
         path: Path,
+        type_args: Vec<TypeExpr>,
         fields: Vec<(Ident, Option<Expr>)>,
         base: Option<Box<Expr>>,
     },
@@ -690,7 +808,15 @@ fn drain_expr(work: &mut Vec<DropNode>, kind: ExprKind) {
             push_expr(work, *value);
             push_binders(work, binders);
         }
-        ExprKind::Struct { fields, base, .. } => {
+        ExprKind::GenericPath { type_args, .. } => {
+            for t in type_args {
+                push_type(work, t);
+            }
+        }
+        ExprKind::Struct { type_args, fields, base, .. } => {
+            for t in type_args {
+                push_type(work, t);
+            }
             for (_, v) in fields {
                 if let Some(e) = v {
                     push_expr(work, e);
@@ -747,7 +873,9 @@ fn drop_iter(first: DropNode) {
         match node {
             DropNode::Expr(kind) => drain_expr(&mut work, kind),
             DropNode::Type(kind) => match kind {
-                TypeExprKind::Path(_, args) | TypeExprKind::Tuple(args) => {
+                TypeExprKind::Path(_, args)
+                | TypeExprKind::AnyTrait(_, args)
+                | TypeExprKind::Tuple(args) => {
                     for t in args {
                         push_type(&mut work, t);
                     }
@@ -802,6 +930,7 @@ impl Drop for TypeExpr {
     fn drop(&mut self) {
         match &self.kind {
             TypeExprKind::Path(_, args) if args.is_empty() => {}
+            TypeExprKind::AnyTrait(_, args) if args.is_empty() => {}
             TypeExprKind::Tuple(items) if items.is_empty() => {}
             _ => {
                 drop_iter(DropNode::Type(std::mem::replace(

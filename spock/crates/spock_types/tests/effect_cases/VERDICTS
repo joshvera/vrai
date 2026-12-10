@@ -12,13 +12,13 @@ c_any_range	walk	`any` over a range that may be empty after an operation: an act
 c_any_range	typed	ok
 c_any_set	both	`any` over a set that may be empty after an operation: an action that has done an operation must finish, so failures after the first operation are results, matched with `match`
 c_any_set	walk	`any` over a set that may be empty after an operation: an action that has done an operation must finish, so failures after the first operation are results, matched with `match`
-c_any_set	typed	ok
+c_any_set	typed	cannot choose from a set (`one_of`) after consuming trait action `Bag::send`: an empty set would discard the effect
 c_enabled_op	both	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
 c_enabled_op	walk	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
 c_enabled_op	typed	this asks whether a step that holds a handler is enabled: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
 c_one_of_set	both	`one_of` over a set that may be empty after an operation: an action that has done an operation must finish, so failures after the first operation are results, matched with `match`
 c_one_of_set	walk	`one_of` over a set that may be empty after an operation: an action that has done an operation must finish, so failures after the first operation are results, matched with `match`
-c_one_of_set	typed	ok
+c_one_of_set	typed	cannot choose from a set (`one_of`) after consuming trait action `Bag::send`: an empty set would discard the effect
 c_refutable_nested	both	a refutable `let` after an operation: an action that has done an operation must finish, so failures after the first operation are results, matched with `match`
 c_refutable_nested	walk	a refutable `let` after an operation: an action that has done an operation must finish, so failures after the first operation are results, matched with `match`
 c_refutable_nested	typed	a `let` binds a name or a tuple of names; use `match` for the rest
@@ -27,7 +27,7 @@ c_refutable_result	walk	a `let` binds a name or a tuple of names; use `match` fo
 c_refutable_result	typed	a `let` binds a name or a tuple of names; use `match` for the rest
 c_require_let	both	`require let` after an operation: an action that has done an operation must finish, so failures after the first operation are results, matched with `match`
 c_require_let	walk	`require let` after an operation: an action that has done an operation must finish, so failures after the first operation are results, matched with `match`
-c_require_let	typed	ok
+c_require_let	typed	cannot guard with `require` after consuming trait action `Bag::send`; handle its result explicitly with `match` or `if`
 d_spy	both	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
 d_spy	walk	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
 d_spy	typed	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
@@ -193,6 +193,15 @@ ok_oneof	typed	ok
 ok_param_action	both	ok
 ok_param_action	walk	ok
 ok_param_action	typed	ok
+ok_r_read_action	both	ok
+ok_r_read_action	walk	ok
+ok_r_read_action	typed	ok
+ok_r_read_fn	both	ok
+ok_r_read_fn	walk	ok
+ok_r_read_fn	typed	ok
+ok_r_spec_invariant	both	ok
+ok_r_spec_invariant	walk	ok
+ok_r_spec_invariant	typed	ok
 ok_s_alias	both	ok
 ok_s_alias	walk	ok
 ok_s_alias	typed	ok
@@ -283,12 +292,18 @@ r_let_comp	typed	this value holds a handler here: an interface's handler is only
 r_other_init	both	State::init2 is an action of State, which holds a handler: it runs only as a step of `self` (`self.init2(..)`), or as the model's `init`
 r_other_init	walk	State::init2 is an action of State, which holds a handler: it runs only as a step of `self` (`self.init2(..)`), or as the model's `init`
 r_other_init	typed	State::init2 makes a second state, with its own handler: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
-r_path_peek	both	Net's operations other than `new` take `self`
-r_path_peek	walk	Net's operations other than `new` take `self`
+r_path_peek	both	Net's operations other than its constructor take `self`
+r_path_peek	walk	Net's operations other than its constructor take `self`
 r_path_peek	typed	Bag::peek is a handler's action but no operation: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
 r_qual	both	net is a Net: give it the Net the last operation returned
 r_qual	walk	net is a Net: give it the Net the last operation returned
 r_qual	typed	there's no struct or constructor r_qual::Bag
+r_read_action_after_op	both	cannot call `Bag::peek` after consuming trait action `Bag::send`: `Bag::peek` may fail (`require` or `one_of`) and discard the effect
+r_read_action_after_op	walk	cannot call `Bag::peek` after consuming trait action `Bag::send`: `Bag::peek` may fail (`require` or `one_of`) and discard the effect
+r_read_action_after_op	typed	cannot call `Bag::peek` after consuming trait action `Bag::send`: `Bag::peek` may fail (`require` or `one_of`) and discard the effect
+r_read_used_up	both	net is a Net that an operation already used: the next operation takes the Net the last one returned
+r_read_used_up	walk	net is a Net that an operation already used: the next operation takes the Net the last one returned
+r_read_used_up	typed	this handler was already used on this path: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
 r_recv_twice_any	both	net is a Net that an operation already used: the next operation takes the Net the last one returned
 r_recv_twice_any	walk	net is a Net that an operation already used: the next operation takes the Net the last one returned
 r_recv_twice_any	typed	this handler was already used on this path: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
@@ -300,7 +315,10 @@ r_selfnew	walk	the Net in net is dropped: put it back
 r_selfnew	typed	a handler is dropped on this path: put it back into the state: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
 r_sink	both	Net has no operation eat
 r_sink	walk	Net has no operation eat
-r_sink	typed	action eat must return a state, a struct, or a state and a result: `-> (S, T)`
+r_sink	typed	Bag::eat is a handler's action but no operation: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+r_spec_in_action	both	flight is a `spec fn`: only invariants, properties and refinement mappings read it
+r_spec_in_action	walk	flight is a `spec fn`: only invariants, properties and refinement mappings read it
+r_spec_in_action	typed	`Bag::flight` uses a `spec fn` and cannot be called in action `State::step`
 r_swap_bind	both	net must get the Net the last operation on it returned
 r_swap_bind	walk	net must get the Net the last operation on it returned
 r_swap_bind	typed	a handler of Net2 goes where Net's is: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
@@ -318,7 +336,7 @@ r_swap_recv	walk	net2 must get the Net2 the last operation on it returned
 r_swap_recv	typed	a handler of Net2 goes where Net's is: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
 s_commit	both	`require` after an operation: an action that has done an operation must finish, so failures after the first operation are results, matched with `match`
 s_commit	walk	`require` after an operation: an action that has done an operation must finish, so failures after the first operation are results, matched with `match`
-s_commit	typed	ok
+s_commit	typed	cannot guard with `require` after consuming trait action `Bag::send`; handle its result explicitly with `match` or `if`
 s_enabled	both	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
 s_enabled	walk	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
 s_enabled	typed	this asks whether a step that holds a handler is enabled: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)

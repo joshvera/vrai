@@ -13,17 +13,17 @@ const MAXV: Int = 2;
 
 type Val = 1..=MAXV;
 
-interface Storage {
-    action new() -> Storage;
-    action save(self, v: Int) -> Storage;
-    action fsync(self) -> Storage;
-    action crash(self) -> Storage;
-    action load(self) -> (Storage, Int);
+trait Storage {
+    action new() -> Self;
+    action save(self, v: Int) -> Self;
+    action fsync(self) -> Self;
+    action crash(self) -> Self;
+    action load(self) -> (Self, Int);
 }
 
 struct Sync { durable: Int }
 
-impl Sync {
+impl Storage for Sync {
     action new() -> Sync { Sync { durable: 0 } }
     action save(self, v: Int) -> Sync { Sync { durable: v } }
     action fsync(self) -> Sync { self }
@@ -33,7 +33,7 @@ impl Sync {
 
 struct Buffered { durable: Int, buffer: Int }
 
-impl Buffered {
+impl Storage for Buffered {
     action new() -> Buffered { Buffered { durable: 0, buffer: 0 } }
     action save(self, v: Int) -> Buffered { Buffered { ..self, buffer: v } }
     action fsync(self) -> Buffered {
@@ -51,7 +51,7 @@ struct State {
     mem: Map<Node, Int>,
     up: Set<Node>,
     acked: Map<Int, Set<Node>>,
-    disk: Map<Node, Storage>,
+    disk: Map<Node, any Storage>,
 }
 
 impl State {

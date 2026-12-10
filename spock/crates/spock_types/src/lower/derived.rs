@@ -34,7 +34,7 @@ impl Lowerer<'_> {
                         format!("{} has a stored and a derived field {}", s.name.text, d.name.text),
                     );
                 }
-                let key = self.callable_key(Some(&s.name), d);
+                let key = self.callable_key(Some(&s.name), None, d);
                 let Some(Callable::Fn { id, ret, .. }) = self.callables.get(&key) else {
                     return err(d.name.span, format!("{key} is not a function"));
                 };

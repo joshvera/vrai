@@ -28,7 +28,7 @@ impl State {
 }
 "#;
 const MODELS: &str = r#"
-use lib/counter as c;
+use lib::counter as c;
 model safe {
     init = c::State::init;
     next = c::State::next;
@@ -198,7 +198,7 @@ fn a_rooted_cycle_is_reported_without_hiding_other_selected_models() {
     let directory = tempfile::tempdir().unwrap();
     project(directory.path());
     put(directory.path(), "spec/lib/a.spock", "use cycle;\n");
-    put(directory.path(), "spec/cycle.spock", &format!("use lib/a;\n{MODELS}"));
+    put(directory.path(), "spec/cycle.spock", &format!("use lib::a;\n{MODELS}"));
     let output = run(directory.path(), &["check", "--json", "--workers", "1", "--no-cache"]);
     assert_eq!(output.status.code(), Some(150), "{output:?}");
     let reports = json_lines(&output);
@@ -206,7 +206,7 @@ fn a_rooted_cycle_is_reported_without_hiding_other_selected_models() {
     assert!(
         reports.iter().any(|r| r["outcome"]["message"]
             .as_str()
-            .is_some_and(|s| s.contains("cycle -> lib/a -> cycle"))),
+            .is_some_and(|s| s.contains("cycle -> lib::a -> cycle"))),
         "{reports:?}"
     );
 }

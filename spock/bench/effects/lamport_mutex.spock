@@ -25,11 +25,11 @@ fn max_clock_type() -> Bool {
 }
 
 // The network (F0014) as an effect: FIFO channels between processes.
-interface Net {
-    action new() -> Net;
-    action send(self, from: Proc, to: Proc, m: Message) -> Net;
-    action broadcast(self, from: Proc, m: Message) -> Net;
-    action recv(self, from: Proc, at: Proc) -> (Net, Message);
+trait Net {
+    action new() -> Self;
+    action send(self, from: Proc, to: Proc, m: Message) -> Self;
+    action broadcast(self, from: Proc, m: Message) -> Self;
+    action recv(self, from: Proc, at: Proc) -> (Self, Message);
 }
 
 // ch[p][q] is the channel from p to q, oldest message first.
@@ -37,7 +37,7 @@ struct Channels {
     ch: Map<Proc, Map<Proc, Seq<Message>>>,
 }
 
-impl Channels {
+impl Net for Channels {
     action new() -> Channels {
         Channels { ch: { p -> { q -> [] for q: Proc } for p: Proc } }
     }
@@ -70,7 +70,7 @@ struct State {
     req: Map<Proc, Map<Proc, Int>>,
     // The processes that acknowledged p's request.
     ack: Map<Proc, Set<Proc>>,
-    network: Net,
+    network: any Net,
     // The processes in their critical section.
     crit: Set<Proc>,
 }
