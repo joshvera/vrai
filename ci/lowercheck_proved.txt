@@ -82,8 +82,10 @@ specs_key_value_store__medium
 specs_key_value_store__small
 specs_lamport_mutex__three_procs
 specs_lock__two_procs
+specs_lock_hs__two_procs
 specs_nbacg_guer01__three
 specs_par_reach__mc
+specs_paxos_commit__two_rms
 specs_pcr_clean__five
 specs_pcr_product__five
 specs_pcr_stages__five
@@ -109,6 +111,7 @@ specs_shipping_history__signed_orders
 specs_simple__five
 specs_simple_regular__eight
 specs_simplified_paxos__four_replicas
+specs_spanning__mc
 specs_sums_even__mc
 specs_sync_termination_detection__seven
 specs_tcommit__three_rms
@@ -117,6 +120,7 @@ specs_token_ring__six
 specs_two_phase__three_rms
 specs_two_phase_btm__three_rms
 specs_two_phase_handshake__mc
+specs_voucher_life_cycle__three_vouchers
 specs_voucher_transaction__cancel
 specs_voucher_transaction__issue
 specs_voucher_transaction__redeem

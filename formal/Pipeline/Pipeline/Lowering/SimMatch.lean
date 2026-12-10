@@ -1,5 +1,4 @@
 import Pipeline.Lowering.SimS
-import Pipeline.Lowering.Types
 
 /-!
 # Match steps (F0020)
@@ -19,96 +18,6 @@ open SpockIR (Env LocalId TyId Step stepD semAt Prog Pattern)
 open Pipeline.IR (NoErr noErr_lift)
 open Pipeline.Surface (tupV payloadV injectV)
 
-/-! ### The arm of a constructor -/
-
-/-- The fields the argument patterns `ps`, from field `k` on, bind, when each is a variable or
-a wildcard. -/
-def patFields : List Pattern → Nat → Option (List (Nat × LocalId))
-  | [], _ => some []
-  | .wild :: ps, k => patFields ps (k + 1)
-  | .bind l :: ps, k => (patFields ps (k + 1)).map ((k, l) :: ·)
-  | _ :: _, _ => none
-
-/-- How the pattern `p` reads constructor `i` of `m` fields: `none` if it never matches it,
-`some (some bs)` if it always does, binding the fields `bs`, and `some none` if the lift does
-not read the pattern. -/
-def ctorPat (i m : Nat) : Pattern → Option (Option (List (Nat × LocalId)))
-  | .wild => some (some [])
-  | .ctor _ j args =>
-    if j = i then some (if args.length = m then patFields args 0 else none) else none
-  | _ => some none
-
-/-- The arm constructor `i` of `m` fields takes, and the fields it binds. -/
-def armFor (i m : Nat) (arms : List (Pattern × Step)) :
-    Option (Option (List (Nat × LocalId)) × Step) :=
-  arms.findSome? fun (p, b) => (ctorPat i m p).map (·, b)
-
-/-- The environment `env` with the fields `bs` of `fs` bound, in order. -/
-def putFields (fs : List IVal) (env : Env) : List (Nat × LocalId) → Env
-  | [] => env
-  | (j, l) :: bs => putFields fs (env.put l (fs.getD j (.bool false))) bs
-
-theorem matchAll_patFields : ∀ (ps : List Pattern) (k : Nat) (pre fs : List IVal) (env : Env)
-    (bs : List (Nat × LocalId)), pre.length = k → ps.length = fs.length →
-    patFields ps k = some bs → SpockIR.matchAll ps fs env = some (putFields (pre ++ fs) env bs)
-  | [], _, pre, fs, env, bs, _, hl, h => by
-    cases fs with
-    | nil =>
-      simp only [patFields, Option.some.injEq] at h; subst h
-      simp [SpockIR.matchAll, putFields]
-    | cons => simp at hl
-  | p :: ps, k, pre, fs, env, bs, hk, hl, h => by
-    cases fs with
-    | nil => simp at hl
-    | cons f fs =>
-      simp only [List.length_cons, Nat.add_right_cancel_iff] at hl
-      cases p with
-      | wild =>
-        simp only [patFields] at h
-        have := matchAll_patFields ps (k + 1) (pre ++ [f]) fs env bs (by simp [hk]) hl h
-        simp only [List.append_assoc, List.singleton_append] at this
-        simp [SpockIR.matchAll, SpockIR.matchPat, this]
-      | bind l =>
-        simp only [patFields, Option.map_eq_some_iff] at h
-        obtain ⟨bs', h, rfl⟩ := h
-        have := matchAll_patFields ps (k + 1) (pre ++ [f]) fs (env.put l f) bs' (by simp [hk]) hl h
-        simp only [List.append_assoc, List.singleton_append] at this
-        have hget : (pre ++ f :: fs)[k]? = some f := by subst hk; simp
-        simp [SpockIR.matchAll, SpockIR.matchPat, this, putFields, List.getD_eq_getElem?_getD, hget]
-      | _ => simp [patFields] at h
-
-theorem matchPat_none {i m : Nat} {p : Pattern} (h : ctorPat i m p = none)
-    (d : SpockIR.TypeId) (fs : List IVal) (env : Env) :
-    SpockIR.matchPat p (.ctor d i fs) env = none := by
-  cases p with
-  | ctor t j args =>
-    simp only [ctorPat] at h
-    split at h
-    · cases h
-    · next hj => simp [SpockIR.matchPat, hj]
-  | _ => simp [ctorPat] at h
-
-theorem matchPat_some {i m : Nat} {p : Pattern} {bs : List (Nat × LocalId)}
-    (h : ctorPat i m p = some (some bs)) {d : SpockIR.TypeId} {fs : List IVal} {env : Env}
-    (hm : fs.length = m) : SpockIR.matchPat p (.ctor d i fs) env = some (putFields fs env bs) := by
-  cases p with
-  | wild =>
-    simp only [ctorPat, Option.some.injEq] at h; subst h
-    simp [SpockIR.matchPat, putFields]
-  | ctor t j args =>
-    simp only [ctorPat] at h
-    split at h
-    · next hj =>
-      subst hj
-      simp only [Option.some.injEq] at h
-      split at h
-      · next hl =>
-        have := matchAll_patFields args 0 [] fs env bs rfl (by omega) h
-        simp [SpockIR.matchPat, hl, hm, this]
-      · cases h
-    · cases h
-  | _ => simp [ctorPat] at h
-
 /-- At constructor `i`, the match runs the arm `armFor` names, with its fields bound. -/
 theorem armsD_ctor {S : SpockIR.Sem} {env : Env} {d : SpockIR.TypeId} {i m : Nat}
     {fs : List IVal} {bs : List (Nat × LocalId)} {b : Step} (hm : fs.length = m) :
@@ -127,25 +36,6 @@ theorem armsD_ctor {S : SpockIR.Sem} {env : Env} {d : SpockIR.TypeId} {i m : Nat
       obtain ⟨rfl, rfl⟩ := h
       simp only [SpockIR.armsD, matchPat_some hp hm]
 
-/-- The variant `ty` names, and its constructors. -/
-def variantOf (C : Cx) (ty : TyId) : Option (SpockIR.TypeId × List SpockIR.Ctor) :=
-  match C.c.prog.tys[ty]? with
-  | some (.defn d) => match kindOf C.c.prog d with
-    | some (.variant cs) => some (d, cs)
-    | _ => none
-  | _ => none
-
-theorem variantOf_some {C : Cx} {ty : TyId} {d : SpockIR.TypeId} {cs : List SpockIR.Ctor}
-    (h : variantOf C ty = some (d, cs)) :
-    C.c.prog.tys[ty]? = some (.defn d) ∧ kindOf C.c.prog d = some (.variant cs) := by
-  unfold variantOf at h
-  split at h
-  · next d' hd =>
-    split at h
-    · next cs' hk => cases h; exact ⟨hd, hk⟩
-    · cases h
-  · cases h
-
 /-! ### `elabModel`'s branch of a constructor -/
 
 /-- `let x = fld j m pv` for each bound field `(j, x)`, around `b`. -/
@@ -159,23 +49,6 @@ def matchBranch (tmp sv pv : Var) (n i m : Nat) (xs : List (Nat × Var)) (b : Ac
   .req (Pipeline.Surface.isCtor tmp n i (.var sv))
     (if xs.isEmpty then letFields m pv xs b
      else .letAct pv (Pipeline.Surface.payloadAt tmp pv n i (.var sv)) (letFields m pv xs b))
-
-/-- The scope of an arm that binds the fields `bs` of types `ftys`. -/
-def bindScope (k : Nat) (ftys : List TyId) : Scope → List (Nat × LocalId) → Scope
-  | sc, [] => sc
-  | sc, (j, l) :: bs => bindScope k ftys ((l, localVar k l, ftys.getD j 0) :: sc) bs
-
-/-- Each bound field is a field, and its variable is fresh, outside `U` and not `pv`. -/
-def bindsOk (N k : Nat) (pv : Var) (U : List Var) (ftys : List TyId) :
-    Scope → List (Nat × LocalId) → Bool
-  | _, [] => true
-  | sc, (j, l) :: bs => decide (l < N) && decide (j < ftys.length) &&
-      freshFor sc l (localVar k l) && !U.contains (localVar k l) && localVar k l != pv &&
-      bindsOk N k pv U ftys ((l, localVar k l, ftys.getD j 0) :: sc) bs
-
-/-- The variables of the fields `bs`. -/
-def fieldVars (k : Nat) (bs : List (Nat × LocalId)) : List (Nat × Var) :=
-  bs.map fun (j, l) => (j, localVar k l)
 
 variable {C : Cx} {N : Nat} {U : List Var} {κ : Kont} {ty fty : TyId}
 

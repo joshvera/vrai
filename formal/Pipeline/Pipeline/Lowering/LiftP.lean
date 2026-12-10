@@ -5,6 +5,7 @@ import Pipeline.Lowering.SimUpd
 import Pipeline.Lowering.SimMinMax
 import Pipeline.Lowering.SimCard
 import Pipeline.Lowering.SimRange
+import Pipeline.Lowering.Pattern
 
 /-!
 # The proved lift of expressions (F0020, L3)
@@ -24,11 +25,6 @@ open TypedTLA (Val Var FnEnv ValEnv evalM Cfg)
 open SpockIR (Ctx Env LocalId evalF evalsF TyId Program BinOp Builtin PathStep)
 
 /-! ### Names and checks -/
-
-/-- The variable of a local, parameter or temporary at inline depth `k`. -/
-def nm (k : Nat) (s : String) : Var := s!"{k}.{s}"
-
-def localVar (k : Nat) (l : LocalId) : Var := nm k s!"l{l}"
 
 def paramVars (k n : Nat) : List Var := (List.range n).map fun i => nm k s!"p{i}"
 
@@ -548,6 +544,43 @@ theorem mkUps_sound {rec : SpockIR.Expr → Option TypedTLA.Expr}
     · exact ⟨k2, hrec v tv htv⟩
     · exact h2 u hu
 
+/-- The arm of constructor `ci.1` (number `ci.2`) of a match expression, `rec` lifting its body:
+the name of its payload and its body with its fields bound (`sim_matchE`). -/
+def liftArmE (C : Cx) (N k : Nat) (sc : Scope) (ty : TyId) (pv : Var)
+    (arms : List (SpockIR.Pattern × SpockIR.Expr))
+    (rec : Scope → SpockIR.Expr → Option TypedTLA.Expr) (ci : SpockIR.Ctor × Nat) :
+    Option (Var × TypedTLA.Expr) :=
+  match armFor ci.2 ci.1.fields.length arms with
+  | some (some bs, body) => do
+    let ftys := ci.1.fields.map (·.ty)
+    let tb ← rec (bindScope k ftys sc bs) body
+    if bindsOk N k pv [] ftys sc bs && tyEqv C.c.prog tyFuel (tyOf body) ty then
+      some (if bs.isEmpty then "_" else pv, letFieldsE ci.1.fields.length pv (fieldVars k bs) tb)
+    else none
+  | _ => none
+
+theorem liftArmE_sound {N k : Nat} {sc : Scope} {ty : TyId} {pv : Var}
+    {arms : List (SpockIR.Pattern × SpockIR.Expr)}
+    {rec : Scope → SpockIR.Expr → Option TypedTLA.Expr}
+    (hrec : ∀ sc' e t, rec sc' e = some t → Sim C N sc' e t) {c : SpockIR.Ctor} {i : Nat}
+    {br : Var × TypedTLA.Expr} (h : liftArmE C N k sc ty pv arms rec (c, i) = some br) :
+    ∃ bs body tb, armFor i c.fields.length arms = some (some bs, body) ∧
+      bindsOk N k pv [] (c.fields.map (·.ty)) sc bs = true ∧
+      Sim C N (bindScope k (c.fields.map (·.ty)) sc bs) body tb ∧
+      tyEqv C.c.prog tyFuel (tyOf body) ty = true ∧
+      br = (if bs.isEmpty then "_" else pv, letFieldsE c.fields.length pv (fieldVars k bs) tb) := by
+  unfold liftArmE at h
+  split at h
+  · next bs body ha =>
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    obtain ⟨tb, htb, h⟩ := h
+    split at h
+    · next hc =>
+      cases h; simp only [Bool.and_eq_true] at hc
+      exact ⟨bs, body, tb, ha, hc.1, hrec _ _ _ htb, hc.2, rfl⟩
+    · cases h
+  · cases h
+
 /-! ### The lift -/
 
 /-- **The proved lift** of `e`, on a frame of `N` locals with scope `sc`, at inline depth `k`;
@@ -608,6 +641,14 @@ def liftP (C : Cx) : Nat → Nat → Nat → Scope → SpockIR.Expr → Option T
       let body ← liftP C f (k + 1) fn.locals.length (paramScope 0 xs (args.map tyOf)) fn.body
       if !fn.recursive && tyEqv C.c.prog tyFuel (tyOf fn.body) ty && decide xs.Nodup && xs.all (unused sc) then
         some (letsE (xs.zip targs) body)
+      else none
+    | .match_ scrut arms => do
+      let ts ← r scrut
+      let (_, cs) ← variantOf C (tyOf scrut)
+      let brs ← cs.zipIdx.mapM
+        (liftArmE C N k sc ty (nm k "p") arms (fun sc' e => liftP C f k N sc' e))
+      if unused sc (nm k "m") && unused sc (nm k "p") && unused sc "_" then
+        some (Pipeline.Surface.matchChain (nm k "m") ts brs)
       else none
     | .ite a b d => do
       let ta ← r a
@@ -808,6 +849,26 @@ theorem liftP_sound : ∀ (f k N : Nat) (sc : Scope) (e : SpockIR.Expr) (t : Typ
           List.all_eq_true] at hc
         obtain ⟨⟨⟨-, hty⟩, hnd⟩, hu⟩ := hc
         exact (sim_call hfn (sims_of_mapM r hargs) (by simp [paramVars]) hnd hu (ih hbody) rfl).retype hty
+      · cases h
+    | match_ scrut arms =>
+      simp only [liftP] at h
+      peel h
+      obtain ⟨ts, hs, ⟨d, cs⟩, hv, brs, hbrs, h⟩ := h
+      split at h
+      · next hc =>
+        cases h; simp only [Bool.and_eq_true] at hc
+        obtain ⟨hl, hg⟩ := mapM_option_get hbrs
+        simp only [List.length_zipIdx] at hl
+        refine sim_matchE (k := k) (r scrut ts hs) hv hc.1.1 hc.1.2 hc.2 (fun i c hci => ?_) hl
+        have hi : i < cs.length := (List.getElem?_eq_some_iff.1 hci).1
+        have hz : (cs.zipIdx)[i]'(by simpa using hi) = (c, i) := by
+          simp [List.getElem_zipIdx, (List.getElem?_eq_some_iff.1 hci).2]
+        have := hg i (by simpa using hi) (by omega)
+        rw [hz] at this
+        obtain ⟨bs, body, tb, ha, hok, hsim, hty, hbr⟩ :=
+          liftArmE_sound (fun sc' e t h => ih h) this
+        refine ⟨bs, body, tb, ha, hok, hsim, hty, ?_⟩
+        rw [← hbr, List.getElem?_eq_getElem (show i < brs.length by omega)]
       · cases h
     | ite a b d =>
       simp only [liftP] at h
