@@ -22,7 +22,7 @@ const HOOKS = [
     summary: 'reads tracing, log and OpenTelemetry events in cargo test.',
     code: `// Cargo.toml
 // [dev-dependencies]
-// spock_trace = { version = "0.14", features = ["tracing"] }
+// spock_trace = { version = "0.15", features = ["tracing"] }
 
 // The coordinator logs each step with plain tracing events:
 tracing::info!(target: "spock", action = "prepare", arg = rm.name());
@@ -182,7 +182,7 @@ export function landing(): string {
     <h2 id="speed">Every state, exactly, fast</h2>
     <p>Models compile to native code with Cranelift, and states are stored whole rather than as hashes, so two states never collide. <code>--gpu</code> runs the same search on Apple Silicon through Metal or on NVIDIA GPUs through CUDA, and falls back to the CPU for anything it cannot take.</p>
     ${compareCard()}
-    <p>Recorded corpus runs include 176/176 TLC comparisons and 179/179 comparisons against an earlier Spock baseline. These historical figures do not validate the 0.14.0 release or replace its release checks.</p>
+    <p>Recorded corpus runs include 176/176 TLC comparisons and 179/179 comparisons against an earlier Spock baseline. These historical figures do not validate the 0.15.0 release or replace its release checks.</p>
   </section>
 
   <section class="results" aria-labelledby="traces">

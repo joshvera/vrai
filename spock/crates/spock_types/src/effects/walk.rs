@@ -665,7 +665,7 @@ impl<'e, 'f> Walk<'e, 'f> {
                 self.step(&parts[0])?;
                 parts[1..].iter().try_for_each(|p| self.expr(p))
             }
-            ExprKind::Struct { path, fields, base } if self.yields(path) => {
+            ExprKind::Struct { path, fields, base, .. } if self.yields(path) => {
                 self.put_back(e.span, fields, base.as_deref())
             }
             ExprKind::Method { receiver, method, args } if self.slot_of(receiver).is_some() => {

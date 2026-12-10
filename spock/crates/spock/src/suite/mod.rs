@@ -64,7 +64,12 @@ pub(crate) enum CommandKind {
 pub(crate) fn execute(args: SuiteArgs, engine: Engine, command: CommandKind) -> ExitCode {
     let start = Instant::now();
     let paths = selection_paths(args.paths, args.root.as_deref());
-    let selection = select::Selection { paths, model: args.model, filter: args.filter };
+    let selection = select::Selection {
+        paths,
+        root: args.root.clone(),
+        model: args.model,
+        filter: args.filter,
+    };
     let cases = match select::select(&selection, crate::in_color(&io::stdout())) {
         Ok(cases) => cases,
         Err(error) => {
@@ -147,7 +152,12 @@ fn selection_paths(paths: Vec<PathBuf>, root: Option<&std::path::Path>) -> Vec<P
 /// `--ir` is inspection, not a check: select the same suite and lower it without executing.
 pub(crate) fn inspect(args: SuiteArgs, allow_abstract: bool) -> ExitCode {
     let paths = selection_paths(args.paths, args.root.as_deref());
-    let selection = select::Selection { paths, model: args.model, filter: args.filter };
+    let selection = select::Selection {
+        paths,
+        root: args.root.clone(),
+        model: args.model,
+        filter: args.filter,
+    };
     let cases = match select::select(&selection, crate::in_color(&io::stderr())) {
         Ok(cases) => cases,
         Err(error) => {

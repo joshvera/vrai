@@ -33,7 +33,7 @@ use super::{
 pub(crate) enum Engine {
     /// Explicit-state search; a model that leaves types or constants unbound is proved
     /// instead, when it has anything to prove.
-    Explicit { gpu: bool, max_distinct: Option<u64>, proof: ProofSettings },
+    Explicit { gpu: bool, max_distinct: Option<u64>, coi: bool, por: bool, proof: ProofSettings },
     /// Bounded symbolic search.
     Symbolic(SymbolicSettings),
     /// An inductive proof of every model.
@@ -248,12 +248,14 @@ fn run_case(
                 Err(problem) => CaseRun::not_run(problem, NotRunCause::Source),
             }
         }
-        Engine::Explicit { gpu, max_distinct, .. } => {
+        Engine::Explicit { gpu, max_distinct, coi, por, .. } => {
             let options = Options {
                 workers: workers.get(),
                 progress: config.engine_progress,
                 max_distinct: *max_distinct,
                 expected_distinct: None,
+                coi: *coi,
+                por: *por,
             };
             explicit(loaded, &options, cache, *gpu)
         }

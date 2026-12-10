@@ -8,7 +8,7 @@ import { EXAMPLES_CATALOGUE, EXAMPLES_VERSION, FEATURE_EXAMPLES, exampleSource }
 export const ORIGIN = 'https://spock.leostera.dev';
 
 export const INSTALL_GUIDE_PATH = '/install.md';
-/** The user-facing guide for upgrading existing specs to Spock 0.14.0. */
+/** The user-facing guide for upgrading existing 0.13.0 specs to Spock 0.14.0 and later. */
 export const MIGRATION_GUIDE = 'https://github.com/leostera/spock/blob/main/docs/migration.md';
 export const onboardPrompt = `Fetch and follow the instructions at ${ORIGIN}${INSTALL_GUIDE_PATH} to set up spock in this project.`;
 
@@ -197,7 +197,7 @@ console.info({ action: "cancel", args: [], state: { free: stock.free, held: stoc
 
 5. Check the captured trace against the model:
 
-- **Rust (\`cargo test\`):** add \`spock_trace = { version = "0.14", features = ["tracing"] }\`
+- **Rust (\`cargo test\`):** add \`spock_trace = { version = "0.15", features = ["tracing"] }\`
   under \`[dev-dependencies]\` (zero production dependency). Hook existing \`tracing\` / \`log\`
   events, OTLP/JSON spans, or JSON logs and enforce coverage with
   \`Coverage::new().require_all_actions().require_all_fields()\`.
@@ -214,9 +214,9 @@ trace diverges from the spec, fix the code or update and re-prove the spec first
 an invariant to hide a bug. When a modeled action or field changes, update its instrumentation
 and trace test in the same change. Add this rule to the project's \`AGENTS.md\`.
 
-## New in Spock ${EXAMPLES_VERSION}
+## New in Spock 0.14.0
 
-These features ship in ${EXAMPLES_VERSION}. Keep the CLI and specs at the same release;
+These features shipped in 0.14.0. Keep the CLI and specs at the same release;
 the [migration guide](${MIGRATION_GUIDE}) covers moving existing 0.13.0 specs.
 
 - **\`exists\` and \`any\`.** \`exists x: T { .. }\` is the Boolean "there is" quantifier. \`any\`

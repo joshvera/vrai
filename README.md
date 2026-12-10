@@ -10,4 +10,7 @@ transcriptions in `formal/Composed` equal to them; CI builds each in the `intero
 `spock/` is Spock's source: a copy of `joshvera/spock` branch `test-generation` at ced3c59
 (the fork's trunk on 2026-12-08), imported so that Spock's Rust and the Lean proofs change
 together. Work here is never pushed to `joshvera/spock` or upstream. Changes on top of
-ced3c59 are listed in `docs/F0014-effects-and-certificates.md`.
+ced3c59 are listed in `docs/F0014-effects-and-certificates.md`. Since then it has merged
+the fork's trunk at 767c7de (2026-12-10) and upstream `leostera/spock` main at e8cf703
+(0.15: traits, generics, Leo's commit rule, COI/SROA/POR reductions); `type I = H;` in a model
+is one entry for both a trait's implementation and an interface's handler.

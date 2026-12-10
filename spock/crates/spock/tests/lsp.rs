@@ -264,7 +264,7 @@ model b { const N = 2; init = State::init; next = State::next; }
 
     let importer = spec.join("use.spock");
     let importer_text = "\
-use lib/num;
+use lib::num;
 
 struct State { x: Int }
 impl State {

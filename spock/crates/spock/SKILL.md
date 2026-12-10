@@ -20,7 +20,7 @@ with TLC on the translated corpus; historical runs do not validate a newer build
 $ cargo install --locked spock-cli
 ```
 
-This skill targets Spock 0.14.0. Keep the CLI and specs at that release; do not mix the
+This skill targets Spock 0.15.0. Keep the CLI and specs at that release; do not mix the
 `Nat`, `exists` or rooted-import examples below with a 0.13.0 binary.
 
 Or from npm / Bun (prebuilt binaries for macOS, Linux and Windows): `bun add -D spock-cli`
@@ -215,12 +215,15 @@ finishes: 44 distinct states, depth 7 (97 generated in 0.02 s)
 - `const N: Int;` is given by each model. `const LAST: Int = N - 1;` is derived, and may
   call functions.
 - `type Job = 0..N;` is a range, 0 to N - 1, and `0..=N` includes N.
-- `use lib/other { type T = T; const N = N; }` uses `lib/other.spock` under one fixed
+- `use lib::other { type T = T; const N = N; }` uses `lib/other.spock` under one fixed
   source root, not relative to each importer. Its names take the last segment's prefix,
-  as in `other::State`, or an alias: `use lib/other as o { .. }`. The default root is the
-  containing `spec` directory, otherwise the entry's directory; `--root DIR` overrides it.
-  Slash-separated identifiers have an implicit `.spock` suffix; absolute paths, `..`,
-  escaping symlinks and import cycles are rejected. Shared dependencies are allowed.
+  as in `other::State`, or an alias: `use lib::other as o { .. }`. You can also import items
+  directly (`use base::net::Rpc;`, `use base::net::{Rpc, GoodRpc as G};`, `use base::net::*;`);
+  selective imports activate only the named structs' trait implementations for model expansion,
+  and diamond `use`s share parameter-free modules. The default root is the containing `spec`
+  directory, otherwise the entry's directory; `--root DIR` overrides it. `::`-separated
+  identifiers have an implicit `.spock` suffix; leading `::` or `/`, `..`, escaping symlinks
+  and import cycles are rejected.
 
 Every declaration writes its type: struct fields, constants, and the parameters and result
 of every function and action. A `let` takes the type of its value. An empty `{}`, `[]` or
@@ -275,9 +278,27 @@ action receive(self, p: Proc) -> State {
 }
 ```
 
-- An action's body is statements and then a step. A step is a state, such as
-  `Self { ..self, x: 1 }` or `State { .. }`, or a call of an action, or `any`, `if` or
-  `match` around more steps.
+- An action's body is statements and then a step. A model's `init` and `next` return the
+  state struct; helper actions may return any type (e.g., `action coin_flip() -> Bool`,
+  `action send(self, m: Msg) -> (Self, Ack)`) and bind via `let pat = act(..);`.
+- **Traits, opaque `any Trait` fields, and linearity:** Declare an opaque interface with
+  `trait Net { action init() -> Self; fn pending(&self) -> Int; spec fn in_flight(&self) -> Set<Msg>; action send(self, m: Msg) -> (Self, Ack); }`,
+  implement it with `impl Net for GoodNet { .. }`, and hold it in state as `net: any Net`.
+  Actions can only call methods declared on the trait (`spec fn` is invariant/property-only);
+  `self` consumes the handle linearly (requiring the returned handle back in `State` and
+  forbidding `require` after the call), while `&self` borrows read-only. Models that leave
+  `Net` unpinned expand automatically across every `impl Net` in scope (`m[Net=GoodNet]`,
+  `m[Net=ShittyNet]`), or pin one with `type Net = GoodNet;`. Wrapper structs compose over
+  concrete impls (`struct Flaky { inner: Mem }`).
+- **Generics (`<T>`):** `type` (variants and aliases), `struct`, `trait`, `impl`, and
+  `any Trait<..>` accept explicit type parameters (`type Res<T, E> = | Ok(T) | Err(E)`,
+  `trait Net<N, M> { .. }`, `struct GoodNet<N, M> { .. }`,
+  `impl<N, M> Net<N, M> for GoodNet<N, M> { .. }`, `net: any Net<Node, Msg>`). Everything
+  monomorphizes with no type inference; pass explicit turbofish args when constructing
+  associated items (`Net::<Node, Msg>::init()`, `Bag::<K, V>::empty()`, `Res::<Int, Err>::Ok(1)`)
+  or annotate `let net: any Net<Node, Msg> = Net::init();`. Pin generic traits in a model with
+  `type Net<Node, Msg> = GoodNet<Node, Msg>;` (or short `type Net<Node, Msg> = GoodNet;`).
+  Use `use m { type T = ..; const N = ..; }` when parameterizing a whole spec by constants.
 - `Self { ..self, x: 1, m: self.m.update(k, v) }` is `self` with `x` and `m` replaced.
   Everything it doesn't name stays the same, so there is no `UNCHANGED`. `..base` comes
   first, `Self` is the type of the `impl`, and `Self { ..self, x }` is short for `x: x`.
@@ -580,7 +601,7 @@ still pass the recorded lines to `spock trace`.
   (with a concrete witness) or not found within N steps. The latter leaves reachability
   beyond the bound unresolved; it does not prove the CTI unreachable.
 
-In a Rust test, with `spock_trace = "0.14"` and `serde_json = "1"`:
+In a Rust test, with `spock_trace = "0.15"` and `serde_json = "1"`:
 
 ```rust
 use serde_json::json;

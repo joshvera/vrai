@@ -57,7 +57,7 @@ mod tests {
         let main = spec.join("main.spock");
         fs::write(&lib, "const N: Int = 1;\n").unwrap_or_else(|e| panic!("{e}"));
         let main_text = "\
-use lib/num;
+use lib::num;
 
 struct State { x: Int }
 impl State {

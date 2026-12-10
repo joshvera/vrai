@@ -4,6 +4,6 @@
   "type": "module",
   "scripts": {
     "release": "bun scripts/release.ts",
-    "test:release": "bun test ./scripts/release/ ./.github/scripts/"
+    "test:release": "bun test ./scripts/release/ ./.github/scripts/ ./npm/spock-cli/test/"
   }
 }

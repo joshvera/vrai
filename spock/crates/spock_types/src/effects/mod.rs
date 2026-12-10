@@ -100,22 +100,17 @@ pub(crate) fn resolve<'f>(file: &'f File, model: Option<&str>) -> R<Resolved<'f>
             _ => None,
         })
         .collect();
-    let handlers = bindings(file, model)?;
     if ifaces.is_empty() {
-        if let Some((iface, _)) = handlers.first() {
-            return err(iface.span, format!("{} is not an interface", iface.text));
-        }
         return Ok(Resolved { file: Cow::Borrowed(file), ops: Vec::new(), fields: Vec::new() });
     }
+    let handlers = bindings(file, model, &ifaces);
     let effects = Effects::new(file, &ifaces)?;
     if !skip_syntactic() {
         effects.check_file()?;
     }
     let mut map: HashMap<String, String> = HashMap::new();
     for (iface, handler) in &handlers {
-        let Some(decl) = ifaces.get(iface.text.as_str()) else {
-            return err(iface.span, format!("{} is not an interface", iface.text));
-        };
+        let decl = ifaces[iface.text.as_str()];
         effects.conforms(decl, handler)?;
         map.insert(iface.text.clone(), handler.text.clone());
     }
@@ -132,7 +127,7 @@ pub(crate) fn resolve<'f>(file: &'f File, model: Option<&str>) -> R<Resolved<'f>
     out.items.retain(|item| !matches!(item, Item::Interface(_)));
     for item in &mut out.items {
         if let Item::Model(m) = item {
-            m.entries.retain(|e| !matches!(e, ModelEntry::Handler { .. }));
+            m.entries.retain(|e| !e.handler().is_some_and(|(i, _)| ifaces.contains_key(i.text.as_str())));
         }
     }
     Subst { map: &map }.file(&mut out);
@@ -158,7 +153,11 @@ pub(crate) fn resolve<'f>(file: &'f File, model: Option<&str>) -> R<Resolved<'f>
 
 /// The `type I = H;` entries of `model` (or the file's only model) and the models it starts
 /// from, the child's winning.
-fn bindings<'f>(file: &'f File, model: Option<&str>) -> R<Vec<(&'f Ident, &'f Ident)>> {
+fn bindings<'f>(
+    file: &'f File,
+    model: Option<&str>,
+    ifaces: &HashMap<&str, &InterfaceItem>,
+) -> Vec<(&'f Ident, &'f Ident)> {
     let models: Vec<_> = file
         .items
         .iter()
@@ -180,7 +179,8 @@ fn bindings<'f>(file: &'f File, model: Option<&str>) -> R<Vec<(&'f Ident, &'f Id
             break; // Lowering reports the cycle.
         }
         for entry in &m.entries {
-            if let ModelEntry::Handler { iface, handler, .. } = entry
+            if let Some((iface, handler)) = entry.handler()
+                && ifaces.contains_key(iface.text.as_str())
                 && !out.iter().any(|(i, _)| i.text == iface.text)
             {
                 out.push((iface, handler));
@@ -188,7 +188,7 @@ fn bindings<'f>(file: &'f File, model: Option<&str>) -> R<Vec<(&'f Ident, &'f Id
         }
         cur = m.base.as_ref().and_then(|b| models.iter().find(|m| m.name.text == b.text).copied());
     }
-    Ok(out)
+    out
 }
 
 /// What the checks know of the file's interfaces.
@@ -252,7 +252,9 @@ impl<'f> Effects<'f> {
             match item {
                 Item::Model(m) => {
                     for e in &m.entries {
-                        if let ModelEntry::Handler { handler, .. } = e {
+                        if let Some((iface, handler)) = e.handler()
+                            && ifaces.contains_key(iface.text.as_str())
+                        {
                             handlers.insert(handler.text.as_str());
                         }
                     }
@@ -535,7 +537,9 @@ impl<'f> Effects<'f> {
                 _ => continue,
             };
             for e in entries {
-                if let ModelEntry::Handler { iface, handler, .. } = e {
+                if let Some((iface, handler)) = e.handler()
+                    && self.ifaces.contains_key(iface.text.as_str())
+                {
                     out.entry(iface.text.as_str()).or_default().push(handler.text.as_str());
                 }
             }
@@ -720,7 +724,9 @@ fn mention<'n>(t: &TypeExpr, names: &HashSet<&'n str>) -> Option<(Span, &'n str)
             .then(|| names.get(p.segments[0].text.as_str()).map(|n| (p.segments[0].span, *n)))
             .flatten()
             .or_else(|| args.iter().find_map(|a| mention(a, names))),
-        TypeExprKind::Tuple(ts) => ts.iter().find_map(|a| mention(a, names)),
+        TypeExprKind::AnyTrait(_, ts) | TypeExprKind::Tuple(ts) => {
+            ts.iter().find_map(|a| mention(a, names))
+        }
         TypeExprKind::Range { .. } => None,
     }
 }
@@ -728,7 +734,7 @@ fn mention<'n>(t: &TypeExpr, names: &HashSet<&'n str>) -> Option<(Span, &'n str)
 /// Where an interface appears inside `t`, not as `t` itself.
 fn nested_ifaces(t: &TypeExpr, ifaces: &HashMap<&str, &InterfaceItem>, out: &mut Vec<Span>) {
     let parts: Vec<&TypeExpr> = match &t.kind {
-        TypeExprKind::Path(_, args) => args.iter().collect(),
+        TypeExprKind::Path(_, args) | TypeExprKind::AnyTrait(_, args) => args.iter().collect(),
         TypeExprKind::Tuple(ts) => ts.iter().collect(),
         TypeExprKind::Range { .. } => Vec::new(),
     };
@@ -746,6 +752,10 @@ fn shape(t: &TypeExpr) -> String {
         TypeExprKind::Path(p, args) if args.is_empty() => p.text(),
         TypeExprKind::Path(p, args) => {
             format!("{}<{}>", p.text(), args.iter().map(shape).collect::<Vec<_>>().join(", "))
+        }
+        TypeExprKind::AnyTrait(p, args) if args.is_empty() => format!("any {}", p.text()),
+        TypeExprKind::AnyTrait(p, args) => {
+            format!("any {}<{}>", p.text(), args.iter().map(shape).collect::<Vec<_>>().join(", "))
         }
         TypeExprKind::Tuple(ts) => {
             format!("({})", ts.iter().map(shape).collect::<Vec<_>>().join(", "))

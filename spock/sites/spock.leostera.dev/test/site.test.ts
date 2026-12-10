@@ -28,7 +28,7 @@ describe('spock.leostera.dev worker', () => {
     expect(html).toContain('176/176');
     expect(html).toContain('179/179');
     expect(html).toContain('historical transcript');
-    expect(html).toContain('historical figures do not validate the 0.14.0 release');
+    expect(html).toContain('historical figures do not validate the 0.15.0 release');
     expect(html).toContain('href="/book"');
     expect(html).toContain('href="/install.md">install.md</a>');
     expect(html).toContain('data-copy="Fetch and follow the instructions at https://spock.leostera.dev/install.md to set up spock in this project."');
@@ -82,7 +82,7 @@ describe('spock.leostera.dev worker', () => {
     expect(guide).toContain('In 0.14.0 these grade each model\'s `expect`');
     const section = guide.slice(release).replace(/\s+/g, ' ');
     for (const fact of [
-      'These features ship in 0.14.0.',
+      'These features shipped in 0.14.0.',
       'https://github.com/leostera/spock/blob/main/docs/migration.md',
       '`exists x: T { .. }` is the Boolean "there is" quantifier.',
       '0.14.0 rejects it in a `Bool` expression',
@@ -188,10 +188,10 @@ describe('spock.leostera.dev worker', () => {
     const repo = 'https://github.com/leostera/spock';
     const html = await handle(new Request(origin))!.text();
     const guide = await handle(new Request(`${origin}/install.md`))!.text();
-    expect(html).toContain('Spock 0.14.0 CLI');
-    expect(guide).toContain('## Examples from Spock 0.14.0');
-    expect(html).toContain(`href="${repo}/tree/v0.14.0/examples"`);
-    expect(guide).toContain(`${repo}/tree/v0.14.0/examples`);
+    expect(html).toContain('Spock 0.15.0 CLI');
+    expect(guide).toContain('## Examples from Spock 0.15.0');
+    expect(html).toContain(`href="${repo}/tree/v0.15.0/examples"`);
+    expect(guide).toContain(`${repo}/tree/v0.15.0/examples`);
 
     for (const [file, chapter] of [
       ['recovery_routes.spock', 'paths-and-deadlines'],
@@ -200,7 +200,7 @@ describe('spock.leostera.dev worker', () => {
       ['retry_delivery.spock', 'chance-and-schedulers'],
       ['sequence_window.spock', 'machine-arithmetic'],
     ] as const) {
-      const source = `${repo}/blob/v0.14.0/examples/${file}`;
+      const source = `${repo}/blob/v0.15.0/examples/${file}`;
       expect(html).toContain(`href="${source}"`);
       expect(guide).toContain(source);
       expect(readFileSync(resolve(import.meta.dir, '../../../examples', file), 'utf8').trim()).not.toBe('');

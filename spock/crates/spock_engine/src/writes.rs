@@ -1874,7 +1874,7 @@ mod tests {
             workers: 1,
             progress: false,
             max_distinct: Some(500_000),
-            expected_distinct: None,
+            ..crate::Options::default()
         };
         let (_, covered) = cover(program, &options, &[Family::Actions, Family::Writes]);
         let covered = covered.expect("the model passes");

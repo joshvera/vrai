@@ -669,6 +669,156 @@ fn checked(
     mode: Mode<'_>,
     arms: Option<&Arms>,
 ) -> (Report, Option<Coverage>) {
+    // Flattening opaque trait fields renames the state's fields, which a walk's, a replay's
+    // or a certificate's caller reads, so only a check and a cover's search get it. The
+    // reductions answer safety and deadlock only: a plain check.
+    let flattens = matches!(mode, Mode::Check | Mode::Cover);
+    let reduces = matches!(mode, Mode::Check) && arms.is_none();
+    let flat = flattens.then(|| spock_ir::sroa::flatten_opaque_fields(program)).flatten();
+    let active = flat.as_ref().map_or(program, |f| &f.program);
+    let coi = if options.coi && reduces { spock_ir::coi::project_dead_fields(active) } else { None };
+    let search_prog = coi.as_ref().map_or(active, |c| &c.program);
+    let options = &Options { por: options.por && reduces, ..*options };
+    let (mut report, mut coverage) = checked_inner(search_prog, options, backend, mode, arms);
+    if let Some(c) = &coi {
+        replay_coi_trace(active, &c.live_fields, &mut report, backend);
+    }
+    if let Some(f) = &flat {
+        unflatten_report(&mut report, &f.unflatten);
+        if let Some(cov) = &mut coverage {
+            for (_, trace) in &mut cov.witnesses {
+                for state in trace {
+                    state.fields = f.unflatten.unflatten_fields(&state.fields);
+                }
+            }
+        }
+    }
+    (report, coverage)
+}
+
+/// Replays a counterexample trace found on a COI-projected program back onto `original` so that
+/// every state in the reported trace has genuine concrete values for all fields (including dead
+/// subfields eliminated during search).
+fn replay_coi_trace(
+    original: &Program,
+    live_fields: &[usize],
+    report: &mut Report,
+    backend: Backend,
+) {
+    let trace = match &mut report.outcome {
+        Outcome::Ok | Outcome::AssumptionViolated { .. } => return,
+        Outcome::InvariantViolated { trace, .. }
+        | Outcome::PropertyViolated { trace, .. }
+        | Outcome::TemporalViolated { trace, .. }
+        | Outcome::Deadlock { trace }
+        | Outcome::Error { trace, .. } => trace,
+    };
+    if trace.is_empty() {
+        return;
+    }
+    if let Some(replayed) = replay_projected_trace(original, live_fields, trace, backend) {
+        *trace = replayed;
+    }
+}
+
+fn replay_projected_trace(
+    original: &Program,
+    live_fields: &[usize],
+    projected: &[State],
+    backend: Backend,
+) -> Option<Vec<State>> {
+    threads::on_big_stack(|| {
+        let store = Store::new(FIRST_LOG2, 2);
+        let mut heap = Heap::new(store.writer(0));
+        let compiled =
+            compile(original, &[], &[], &mut heap, backend, CompileOptions::default()).ok()?;
+        let mut vm = Vm::new(&compiled.code, compiled.vars);
+
+        let matches = |heap: &Heap, words: &[Word], target: &State| -> Option<State> {
+            let full =
+                crate::report::decode_state(original, &compiled.code.layout, heap.store, words);
+            if live_fields
+                .iter()
+                .zip(&target.fields)
+                .all(|(&orig_idx, val)| full.fields.get(orig_idx) == Some(val))
+            {
+                Some(full)
+            } else {
+                None
+            }
+        };
+
+        let mut cur_words: Option<Vec<Word>> = None;
+        let mut cur_state: Option<State> = None;
+        let _ = vm.run(&mut heap, &compiled.init, &[], &mut |heap, words, emit| {
+            if emit.overflow.is_some() {
+                return Ok(true);
+            }
+            if let Some(full) = matches(heap, words, &projected[0]) {
+                cur_words = Some(words.to_vec());
+                cur_state = Some(full);
+                return Ok(false);
+            }
+            Ok(true)
+        });
+        let mut cur = cur_words?;
+        let mut out = Vec::with_capacity(projected.len());
+        out.push(cur_state?);
+
+        for target in &projected[1..] {
+            let mut next_words: Option<Vec<Word>> = None;
+            let mut next_state: Option<State> = None;
+            let _ = vm.run(&mut heap, &compiled.next, &cur, &mut |heap, words, emit| {
+                if emit.overflow.is_some() {
+                    return Ok(true);
+                }
+                if let Some(full) = matches(heap, words, target) {
+                    next_words = Some(words.to_vec());
+                    next_state = Some(full);
+                    return Ok(false);
+                }
+                Ok(true)
+            });
+            cur = next_words?;
+            out.push(next_state?);
+        }
+        Some(out)
+    })
+    .ok()
+    .flatten()
+}
+
+fn unflatten_report(report: &mut Report, plan: &spock_ir::sroa::UnflattenPlan) {
+    let remap_trace = |trace: &mut [State]| {
+        for state in trace {
+            state.fields = plan.unflatten_fields(&state.fields);
+        }
+    };
+    match &mut report.outcome {
+        Outcome::Ok | Outcome::AssumptionViolated { .. } => {}
+        Outcome::InvariantViolated { name, trace } => {
+            *name = plan.remap_type_violation(name);
+            remap_trace(trace);
+        }
+        Outcome::PropertyViolated { trace, .. }
+        | Outcome::TemporalViolated { trace, .. }
+        | Outcome::Deadlock { trace }
+        | Outcome::Error { trace, .. } => {
+            remap_trace(trace);
+        }
+    }
+    for witness in &mut report.witnesses {
+        remap_trace(&mut witness.trace);
+    }
+}
+
+fn checked_inner(
+    program: &Program,
+    options: &Options,
+    backend: Backend,
+    mode: Mode<'_>,
+    arms: Option<&Arms>,
+) -> (Report, Option<Coverage>) {
     let started = Instant::now();
     // Lowering the properties recurses over the spec too, so it runs on the big stack.
     let joined = threads::on_big_stack(|| {
@@ -1014,7 +1164,7 @@ fn run(
         &fns,
         &mut heap,
         backend,
-        CompileOptions { arms: arms.is_some(), gates, ops: false },
+        CompileOptions { arms: arms.is_some(), gates, ops: false, por: options.por },
     ) {
         Ok(compiled) => compiled,
         Err(err) => {
@@ -1027,6 +1177,8 @@ fn run(
             return (report(0, 0, 0, outcome), false, None);
         }
     };
+    // BFS C3-BFS proviso requires deterministic single-worker SeenSet lookups.
+    let workers = if compiled.por_candidates.is_empty() { workers } else { 1 };
     if let Some(outcome) = assumptions(&compiled, &mut heap) {
         return (report(0, 0, 0, outcome), false, None);
     }
@@ -3534,6 +3686,7 @@ fn expand_level<'s>(
     let batch = &mut Batch::new(width, seen.key_words());
     // The state being expanded, unpacked, when the seen set packs its states.
     let mut unpacked = vec![Word::FALSE; seen.width() / 2];
+    let mut por_succs: Vec<Vec<Word>> = Vec::new();
     loop {
         let start = level.claim.fetch_add(CLAIM, Ordering::Relaxed);
         if start >= n || start > level.cut.load(Ordering::Relaxed) {
@@ -3559,77 +3712,97 @@ fn expand_level<'s>(
             let mut look = Look { shared, level, p, cur, writer, checks, keys, found };
             let mut k = 0u64;
             let mut stop = None;
-            let result = walk.run(heap, &compiled.next, cur, &mut |heap, succ, emitted| {
-                let Ok(at) = u32::try_from(k) else {
-                    return Err(Error::new(format!(
-                        "a state produced more than {} successors",
-                        u32::MAX
-                    )));
-                };
-                k += 1;
-                if let Some(firsts) = &shared.firsts
-                    && (succ == cur
-                        || emitted.overflow.is_some()
-                        || constrained_in(look.checks, heap, compiled, cur, succ)?)
-                {
-                    // A step the constraints exclude is no witness: coverage is of the
-                    // behaviors the search explores. A stutter is its parent, already in.
-                    let action = compiled.code.sites[emitted.site as usize].action as usize;
-                    firsts.saw(action, level.index, ((p as u64) << SUCC_BITS) | u64::from(at));
+            let result = if !compiled.por_candidates.is_empty()
+                && try_por_ample(shared, cur, heap, walk, &mut look, &mut por_succs)
+            {
+                for succ in &por_succs {
+                    let at = k as u32;
+                    k += 1;
+                    let entry = look.keys.entry(compiled, heap, succ);
+                    // SAFETY: frontier ids came from this set.
+                    let hash = unsafe { batch.push(seen, at, entry, id, cur) };
+                    seen.prefetch(hash);
+                    if batch.is_full() {
+                        stop = look.flush(heap, batch);
+                        if stop.is_some() {
+                            break;
+                        }
+                    }
                 }
-                if let Some(overflow) = emitted.overflow {
-                    // The successors before it come first.
-                    stop = look.flush(heap, batch);
-                    if stop.is_some() {
+                Ok(true)
+            } else {
+                walk.run(heap, &compiled.next, cur, &mut |heap, succ, emitted| {
+                    let Ok(at) = u32::try_from(k) else {
+                        return Err(Error::new(format!(
+                            "a state produced more than {} successors",
+                            u32::MAX
+                        )));
+                    };
+                    k += 1;
+                    if let Some(firsts) = &shared.firsts
+                        && (succ == cur
+                            || emitted.overflow.is_some()
+                            || constrained_in(look.checks, heap, compiled, cur, succ)?)
+                    {
+                        // A step the constraints exclude is no witness: coverage is of the
+                        // behaviors the search explores. A stutter is its parent, already in.
+                        let action = compiled.code.sites[emitted.site as usize].action as usize;
+                        firsts.saw(action, level.index, ((p as u64) << SUCC_BITS) | u64::from(at));
+                    }
+                    if let Some(overflow) = emitted.overflow {
+                        // The successors before it come first.
+                        stop = look.flush(heap, batch);
+                        if stop.is_some() {
+                            return Ok(false);
+                        }
+                        let checks = &mut *look.checks;
+                        // RFD0001's order still holds: the constraints, then the state's types.
+                        let in_model = checks
+                            .with_overflow(Src::Cur, overflow, |vm| {
+                                failing(vm, heap, &compiled.constraints, succ, None, Fields::ALL)
+                            })?
+                            .is_none()
+                            && checks
+                                .with_overflow(Src::Next, overflow, |vm| {
+                                    let checks = &compiled.step_constraints;
+                                    failing(vm, heap, checks, cur, Some(succ), Fields::ALL)
+                                })?
+                                .is_none();
+                        let problem = overflowing(shared, heap, succ, overflow, in_model);
+                        stop = Some(Stop { event: Some((at, problem)) });
                         return Ok(false);
                     }
-                    let checks = &mut *look.checks;
-                    // RFD0001's order still holds: the constraints, then the state's types.
-                    let in_model = checks
-                        .with_overflow(Src::Cur, overflow, |vm| {
-                            failing(vm, heap, &compiled.constraints, succ, None, Fields::ALL)
-                        })?
-                        .is_none()
-                        && checks
-                            .with_overflow(Src::Next, overflow, |vm| {
-                                let checks = &compiled.step_constraints;
-                                failing(vm, heap, checks, cur, Some(succ), Fields::ALL)
-                            })?
-                            .is_none();
-                    let problem = overflowing(shared, heap, succ, overflow, in_model);
-                    stop = Some(Stop { event: Some((at, problem)) });
-                    return Ok(false);
-                }
-                // A stutter is its parent, which is seen, held the constraints and the
-                // invariants when it was stored, and satisfies every step property, so only
-                // its count is kept. A step constraint that excludes it only re-checks the
-                // parent (RFD0001). Without this, `--cover guards`' goal steps, which are all
-                // stutters, would each hash and probe the seen set.
-                if !shared.record && succ == cur {
-                    return Ok(true);
-                }
-                // Its slot starts loading now, and the batch looks it up after more
-                // successors are found.
-                let entry = look.keys.entry(compiled, heap, succ);
-                // SAFETY: frontier ids came from this set.
-                let hash = unsafe { batch.push(seen, at, entry, id, cur) };
-                seen.prefetch(hash);
-                if batch.is_full() {
-                    stop = look.flush(heap, batch);
-                    if stop.is_none() {
-                        // P1-T: a single state can emit > 2^20 successors; check & park between
-                        // flushed batches (all inserted entries are published and arenas never
-                        // move across table growth).
-                        if shared.needs_growth() {
-                            shared.grow.requested.store(true, Ordering::Release);
-                        }
-                        if shared.grow.requested.load(Ordering::Acquire) {
-                            shared.park();
+                    // A stutter is its parent, which is seen, held the constraints and the
+                    // invariants when it was stored, and satisfies every step property, so only
+                    // its count is kept. A step constraint that excludes it only re-checks the
+                    // parent (RFD0001). Without this, `--cover guards`' goal steps, which are all
+                    // stutters, would each hash and probe the seen set.
+                    if !shared.record && succ == cur {
+                        return Ok(true);
+                    }
+                    // Its slot starts loading now, and the batch looks it up after more
+                    // successors are found.
+                    let entry = look.keys.entry(compiled, heap, succ);
+                    // SAFETY: frontier ids came from this set.
+                    let hash = unsafe { batch.push(seen, at, entry, id, cur) };
+                    seen.prefetch(hash);
+                    if batch.is_full() {
+                        stop = look.flush(heap, batch);
+                        if stop.is_none() {
+                            // P1-T: a single state can emit > 2^20 successors; check & park between
+                            // flushed batches (all inserted entries are published and arenas never
+                            // move across table growth).
+                            if shared.needs_growth() {
+                                shared.grow.requested.store(true, Ordering::Release);
+                            }
+                            if shared.grow.requested.load(Ordering::Acquire) {
+                                shared.park();
+                            }
                         }
                     }
-                }
-                Ok(stop.is_none())
-            });
+                    Ok(stop.is_none())
+                })
+            };
             let stop = match (stop, result) {
                 (Some(stop), _) => Some(stop),
                 // The successors found before the error come first.
@@ -3666,7 +3839,7 @@ fn expand_level<'s>(
                 level.cut.fetch_min(p, Ordering::Relaxed);
             }
             if shared.needs_growth() {
-                shared.grow.requested.store(true, Ordering::Release);
+                shared.grow.requested.store(true, Ordering::Relaxed);
             }
         }
     }
@@ -3720,7 +3893,7 @@ mod grow_failure_tests {
         std::thread::spawn(move || {
             FAIL_GROW.set(true);
             let options =
-                Options { workers, progress: false, max_distinct: None, expected_distinct: None };
+                Options { workers, progress: false, max_distinct: None, ..Options::default() };
             let _ = send.send(crate::check(&program, &options).outcome);
         });
         receive.recv_timeout(Duration::from_secs(60)).ok()
@@ -3747,9 +3920,71 @@ mod grow_failure_tests {
     fn growing_still_works() {
         let program = spock_types::load("wide.spock", WIDE, Some("m")).expect("the spec loads");
         let options =
-            Options { workers: 4, progress: false, max_distinct: None, expected_distinct: None };
+            Options { workers: 4, progress: false, max_distinct: None, ..Options::default() };
         let report = crate::check(&program, &options);
         assert_eq!(report.outcome, Outcome::Ok);
         assert_eq!(report.distinct, 1 + 200 + 200 * 4000);
     }
 }
+
+/// Tries each compiled static ample-set candidate at `cur`. Returns `true` (with `out` populated)
+/// iff a candidate satisfies C0 (non-empty in-model successors), C1 (`guard_disabled` has no
+/// successors or errors), C2 (verified statically), and C3-BFS (every successor is strictly new
+/// and not already in `seen`). Otherwise returns `false`, triggering full expansion of `next`.
+fn try_por_ample<'s>(
+    shared: &Shared<'s>,
+    cur: &[Word],
+    heap: &mut Heap<'s>,
+    walk: &mut Vm<'_, 's>,
+    look: &mut Look<'_, '_, '_, 's>,
+    out: &mut Vec<Vec<Word>>,
+) -> bool {
+    const MAX_AMPLE_SUCCS: usize = 64;
+    let compiled = shared.compiled;
+    let seen = shared.seen;
+    for cand in &compiled.por_candidates {
+        // C1 dynamic guard: every dependent / enabling arm in B must be disabled at `cur`.
+        if let Some(guard) = cand.guard_disabled {
+            let mut any_enabled = false;
+            let res = walk.run(heap, &guard, cur, &mut |_heap, _succ, _emitted| {
+                any_enabled = true;
+                Ok(false)
+            });
+            if res.is_err() || any_enabled {
+                continue;
+            }
+        }
+
+        // Collect ample successors while verifying C0 + C3-BFS + no errors/overflows/constraints.
+        out.clear();
+        let mut ok = true;
+        let res = walk.run(heap, &cand.ample, cur, &mut |heap, succ, emitted| {
+            if emitted.overflow.is_some() || out.len() >= MAX_AMPLE_SUCCS || succ == cur {
+                ok = false;
+                return Ok(false);
+            }
+            if !compiled.constraints.is_empty() {
+                match failing(look.checks, heap, &compiled.constraints, succ, None, Fields::ALL) {
+                    Ok(None) => {}
+                    _ => {
+                        ok = false;
+                        return Ok(false);
+                    }
+                }
+            }
+            let entry = look.keys.entry(compiled, heap, succ);
+            if seen.find(as_u32(entry)).is_some() {
+                // C3-BFS proviso: hits an existing state (potential cycle) -> fall back.
+                ok = false;
+                return Ok(false);
+            }
+            out.push(succ.to_vec());
+            Ok(true)
+        });
+        if res.is_ok() && ok && !out.is_empty() {
+            return true;
+        }
+    }
+    false
+}
+

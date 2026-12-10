@@ -379,6 +379,8 @@ pub(crate) struct CompileOptions {
     /// Each interface operation a step does is recorded (`Inst::OpPush`), for trace
     /// validation's `ops` (F0014 §3). Only a trace reads them, so a search compiles without.
     pub(crate) ops: bool,
+    /// Compile the ample-set candidates of partial-order reduction (`crate::por`).
+    pub(crate) por: bool,
 }
 
 /// Whether the state's struct fields are laid out as their fields (`crate::layout`): not
@@ -427,7 +429,7 @@ pub(crate) fn compile(
     backend: Backend,
     opts: CompileOptions,
 ) -> R<Compiled> {
-    let CompileOptions { arms, gates, ops } = opts;
+    let CompileOptions { arms, gates, ops, por } = opts;
     let model = &program.model;
     let unsupported = |what: &str| -> R<Compiled> {
         Err(Error::new(format!("the engine doesn't check {what} yet")).at(model.span))
@@ -478,6 +480,17 @@ pub(crate) fn compile(
     // Arms are the steps' decisions: the checks below (invariants, properties, constraints)
     // compile none. A recursive function, compiled once below, has its arms whoever calls it.
     let arms = c.arms.take();
+    let mut por_candidates = Vec::new();
+    if por {
+        for plan in crate::por::plan(program) {
+            let ample = c.step_entry(plan.owner, &plan.ample)?;
+            let guard_disabled = match &plan.guard_disabled {
+                Some(g) => Some(c.step_entry(plan.owner, g)?),
+                None => None,
+            };
+            por_candidates.push(PorCandidate { ample, guard_disabled });
+        }
+    }
     let mut checks = |fns: &[FnId], srcs: &[Src]| -> R<Vec<Predicate>> {
         fns.iter()
             .map(|f| {
@@ -519,6 +532,11 @@ pub(crate) fn compile(
     let entries = [init, next]
         .into_iter()
         .chain(log.iter().map(|p| p.entry))
+        .chain(
+            por_candidates
+                .iter()
+                .flat_map(|pc| std::iter::once(pc.ample).chain(pc.guard_disabled)),
+        )
         .chain(predicates.into_iter().flatten().map(|p| p.entry))
         .chain(terminal.iter().map(|p| p.entry))
         .chain(params.values().map(|p| p.entry))
@@ -544,6 +562,7 @@ pub(crate) fn compile(
         symmetry: None,
         deadlock: model.deadlock,
         terminal,
+        por_candidates,
     })
 }
 
@@ -905,6 +924,22 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         Ok(Param { entry: Entry { at, result: 0 }, params: vec![line] })
     }
 
+    /// Compiles a standalone sub-step of `owner` (used for POR ample-set candidates).
+    fn step_entry(&mut self, owner: ActionId, body: &Step) -> R<Entry> {
+        let a = &self.p.actions[owner.index()];
+        self.span = a.span;
+        let at = self.label();
+        self.place(at);
+        let mut scope = Scope::new(a.locals.len());
+        scope.set_at(LocalId(0), Bind::State(Src::Cur), 0);
+        self.actions.push(Frame { action: owner, args: Vec::new(), names: true });
+        self.step(body, &mut scope, Yield::Emit)?;
+        self.actions.pop();
+        self.emit(Inst::Ret);
+        self.check_size()?;
+        Ok(Entry { at, result: 0 })
+    }
+
     /// A check on the state, or on a step: `self`, and `next`, read the fields of `srcs`.
     /// A predicate's code, and the fields of the state it reads: all of them for one on a
     /// step.
@@ -1022,6 +1057,21 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         let mut labels = Vec::new();
         let mut s = s;
         loop {
+            // Pre-commit `enabled()` slicing: under `Yield::Flag` (enabledness / fairness /
+            // guard coverage), once we reach a step proved total (cannot stop) and error-free,
+            // it is guaranteed to yield a successor without executing its post-commit body.
+            if let Yield::Flag { reg, mark, done } = y
+                && self.p.step_is_total(s)
+                && !self.hoist.step_can_fail(s)
+            {
+                self.emit(Inst::Const { dst: reg, w: Word::TRUE });
+                // Under a symmetry the other choices still run, as `Yield::Flag` does below.
+                if self.permuted.is_none() {
+                    self.emit(Inst::StackReset { src: mark });
+                    self.emit(Inst::Jump { to: done });
+                }
+                break;
+            }
             match s {
                 Step::Let { local, value, then } => {
                     let depth = scope.depth(value);

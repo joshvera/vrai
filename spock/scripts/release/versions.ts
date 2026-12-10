@@ -242,7 +242,7 @@ function requireReviewedPromotion(root: string, next: string): void {
 interface DocField { path: string; pattern: RegExp; count?: number; minor?: boolean }
 // Only these stable install/consumer fields advance automatically. Feature-introduction
 // versions, migration comparisons, paper/formal/bench evidence and pinned recipes stay put.
-const DOC_FIELDS: DocField[] = [
+export const DOC_FIELDS: DocField[] = [
   { path: "README.md", pattern: /(Install \*\*)(\d+\.\d+\.0)(\*\* and keep its examples at the same tag:)/g },
   { path: "README.md", pattern: /(cargo install --locked spock-cli --version )(\d+\.\d+\.0)()/g },
   { path: "README.md", pattern: /(# npm alternative: npm install -D spock-cli@)(\d+\.\d+\.0)()/g },

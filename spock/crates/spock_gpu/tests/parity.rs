@@ -1081,12 +1081,7 @@ fn corpus_census() {
             }
             // Seed initial states only (fast!) and attempt lowering with skip_liveness=true
             // to test pure safety GPU eligibility.
-            let opts = Options {
-                workers: 4,
-                progress: false,
-                max_distinct: Some(50_000),
-                expected_distinct: None,
-            };
+            let opts = Options { workers: 4, progress: false, max_distinct: Some(50_000), ..Options::default() };
             let seed = spock_engine::seed(&prog, &opts);
             let (consts, init_states, _init_gen) = match seed {
                 spock_engine::Seed::Done(_) => continue,
@@ -2882,3 +2877,112 @@ model k3 { type Node = {n1, n2, n3}; init = State::init; next = State::next; inv
         assert_parity(&format!("p2av::{model}"), &prog);
     }
 }
+
+#[test]
+fn parity_traits_sroa_and_commit_rule_cond_folding() {
+    let src = r#"
+const N: Int;
+type Id = 0..N;
+
+trait Counter {
+    fn new() -> Self;
+    action bump(self, id: Id) -> (Self, Bool);
+    spec fn total(self) -> Int;
+}
+
+struct FlipCounter {
+    seen: Map<Id, Bool>,
+    phase: 0..=1,
+    ticks: 0..=4,
+}
+
+impl Counter for FlipCounter {
+    fn new() -> Self {
+        Self { seen: { i -> false for i: Id }, phase: 0, ticks: 0 }
+    }
+    action bump(self, id: Id) -> (Self, Bool) {
+        if self.phase == 0 {
+            (
+                Self {
+                    seen: self.seen.update(id, true),
+                    phase: 1,
+                    ticks: if self.ticks < 4 { self.ticks + 1 } else { 4 },
+                },
+                true,
+            )
+        } else {
+            (
+                Self {
+                    seen: self.seen,
+                    phase: 0,
+                    ticks: if self.ticks < 4 { self.ticks + 1 } else { 4 },
+                },
+                false,
+            )
+        }
+    }
+
+    spec fn total(self) -> Int {
+        self.ticks
+    }
+}
+
+struct State {
+    c: any Counter,
+    done: Map<Id, Bool>,
+}
+
+impl State {
+    action init() -> State {
+        State { c: Counter::new(), done: { i -> false for i: Id } }
+    }
+
+    action step_id(self, id: Id) -> State {
+        require !self.done[id];
+        let (c, ok) = self.c.bump(id);
+        if ok {
+            State { c, done: self.done.update(id, true) }
+        } else {
+            State { c, done: self.done }
+        }
+    }
+
+    action next(self) -> State {
+        any id: Id { self.step_id(id) }
+    }
+
+    fn inv(self) -> Bool {
+        self.c.total() <= 4
+    }
+}
+
+spec main { init = State::init; next = State::next; }
+
+model m {
+    const N = 3;
+    type Counter = FlipCounter;
+    spec = main;
+    invariants = [State::inv];
+    deadlock = false;
+}
+"#;
+    let prog = load_src(src, "m");
+    assert_parity("traits_sroa_cond_fold", &prog);
+
+    // Verify commit-rule folding keeps 1 FlatAction per Id (3 total, not 6).
+    let flat = spock_ir::sroa::flatten_opaque_fields(&prog).expect("sroa flattens c");
+    let opts = Options::default();
+    let (consts, init_states) = match spock_engine::seed(&flat.program, &opts) {
+        spock_engine::Seed::Ready { consts, init_states, .. } => (consts, init_states),
+        spock_engine::Seed::Done(_) => panic!("unexpected Seed::Done"),
+    };
+    let lowered = spock_gpu::lower::lower(&flat.program, &consts, &init_states, 6, 8, false)
+        .expect("flattened trait model is GPU-eligible");
+    assert_eq!(
+        lowered.actions.len(),
+        3,
+        "deterministic-total post-commit `if` must fold into 1 FlatAction per Id (got {})",
+        lowered.actions.len()
+    );
+}
+

@@ -29,6 +29,7 @@ fn ty(t: &TypeExpr) -> J {
     match &t.kind {
         TypeExprKind::Path(p, args) => json!({"Path": [path(p), list(args, ty)]}),
         TypeExprKind::Tuple(ts) => json!({"Tuple": list(ts, ty)}),
+        TypeExprKind::AnyTrait(..) => json!({"Unsupported": "any Trait"}),
         TypeExprKind::Range { lo, hi, inclusive } => {
             json!({"Range": {"lo": expr(lo), "hi": expr(hi), "inclusive": inclusive}})
         }
@@ -143,7 +144,8 @@ fn expr_kind(kind: &ExprKind) -> J {
         ExprKind::SeqOf { value, binders, filter } => json!({"SeqOf": {
             "value": expr(value), "binders": list(binders, binder),
             "filter": opt(filter, |f| expr(f))}}),
-        ExprKind::Struct { path: p, fields, base } => json!({"Struct": {
+        ExprKind::GenericPath { .. } => json!({"Unsupported": "turbofish path"}),
+        ExprKind::Struct { path: p, fields, base, .. } => json!({"Struct": {
             "path": path(p),
             "fields": list(fields, |(n, v)| json!([id(n), opt(v, expr)])),
             "base": opt(base, |b| expr(b))}}),
@@ -224,9 +226,11 @@ fn model_entry(e: &ModelEntry) -> J {
         ModelEntry::Refines { refinements, .. } => json!({"Refines": list(refinements, |r| {
             json!({"spec": path(&r.spec), "map": path(&r.map)})
         })}),
-        ModelEntry::Handler { iface, handler, .. } => {
-            json!({"Handler": {"iface": id(iface), "handler": id(handler)}})
-        }
+        // `type I = H;` binds an interface to its handler, or pins a trait's implementation.
+        ModelEntry::Type { .. } => match e.handler() {
+            Some((iface, handler)) => json!({"Handler": {"iface": id(iface), "handler": id(handler)}}),
+            None => json!({"Unsupported": "generic type binding"}),
+        },
     }
 }
 
@@ -268,6 +272,7 @@ fn item(i: &Item) -> J {
         Item::Model(m) => json!({"Model": {
             "name": id(&m.name), "base": opt(&m.base, id),
             "entries": list(&m.entries, model_entry)}}),
+        Item::Trait(_) => json!({"Unsupported": "trait"}),
         Item::Interface(i) => json!({"Interface": {
             "name": id(&i.name),
             "ops": list(&i.ops, |o| json!({"name": id(&o.name),

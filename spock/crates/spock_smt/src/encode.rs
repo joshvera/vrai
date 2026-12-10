@@ -1678,6 +1678,45 @@ impl<'p> Encoder<'p> {
             guards: Vec::new(),
             typeok_locals,
             local_bounds: FxHashMap::default(),
+            for_enabled: false,
+        };
+        self.expand_step(action, &act.body, &env, &mut state, prefix, &mut out)?;
+        Ok(out)
+    }
+
+    fn expand_action_for_enabled(
+        &mut self,
+        action: ActionId,
+        arg_exprs: &[String],
+        prefix: &str,
+    ) -> Result<Vec<Branch>, EncodeError> {
+        let act = &self.p.actions[action.index()];
+        let mut env = FxHashMap::default();
+        let mut args_meta = Vec::new();
+        let mut typeok_locals = FxHashSet::default();
+        for (i, expr) in arg_exprs.iter().enumerate() {
+            env.insert(LocalId(i as u32), expr.clone());
+            if expr == "s_cur" || expr == "s_next" {
+                typeok_locals.insert(LocalId(i as u32));
+            }
+            if i > 0 {
+                let loc = &act.locals[i];
+                args_meta.push((loc.name.clone(), loc.ty, expr.clone()));
+            }
+        }
+        let mut out = Vec::new();
+        let mut state = StepState {
+            action,
+            args: args_meta,
+            skolems: Vec::new(),
+            axioms: Vec::new(),
+            has_unbounded_choose: false,
+            choose_defined: Vec::new(),
+            eval_checks: Vec::new(),
+            guards: Vec::new(),
+            typeok_locals,
+            local_bounds: FxHashMap::default(),
+            for_enabled: true,
         };
         self.expand_step(action, &act.body, &env, &mut state, prefix, &mut out)?;
         Ok(out)
@@ -1693,6 +1732,45 @@ impl<'p> Encoder<'p> {
         out: &mut Vec<Branch>,
     ) -> Result<(), EncodeError> {
         let locals = &self.p.actions[cur_action.index()].locals;
+        // Pre-commit `enabled()` slicing: under `enabled()`, once a step is proved total and
+        // pure (cannot fail or invoke choose), it is guaranteed to yield a successor without
+        // encoding the post-commit trait effects or successor state expression.
+        if st.for_enabled
+            && self.p.step_is_total(step)
+            && !step_may_eval_error_or_choose(self.p, step)
+        {
+            out.push(Branch {
+                action: st.action,
+                args: st.args.clone(),
+                skolems: st.skolems.clone(),
+                axioms: st.axioms.clone(),
+                has_unbounded_choose: st.has_unbounded_choose,
+                choose_defined: st.choose_defined.clone(),
+                eval_checks: st.eval_checks.clone(),
+                guard: smt_and(&st.guards),
+                next: "true".to_owned(),
+                next_fields: None,
+            });
+            return Ok(());
+        }
+        // Commit-rule totality folding: on concrete models, a deterministic-total `If`/`Match`
+        // step tree (no `Stop`, `OneOf`, `Any`, `Bind`) folds into a single `Expr` (`ite`/`match`)
+        // on one `Branch` instead of multiplying symbolic branches across every arm.
+        if !st.for_enabled
+            && !self.p.types.iter().any(|t| matches!(t.kind, TypeDefKind::Abstract))
+            && matches!(step, Step::If { .. } | Step::Match { .. })
+            && self.p.step_is_det_total(step)
+            && let Some(folded_expr) = det_step_to_expr(step)
+        {
+            return self.expand_step(
+                cur_action,
+                &Step::Yield(folded_expr),
+                env,
+                st,
+                prefix,
+                out,
+            );
+        }
         match step {
             Step::Random { outcome, .. } => {
                 Err(EncodeError::new(RANDOM_UNSUPPORTED, Some(outcome.span)))
@@ -1954,6 +2032,7 @@ impl<'p> Encoder<'p> {
                     guards: Vec::new(),
                     typeok_locals: callee_typeok,
                     local_bounds: callee_bounds,
+                    for_enabled: false,
                 };
                 self.expand_step(
                     *action,
@@ -2404,6 +2483,130 @@ struct StepState {
     guards: Vec<String>,
     typeok_locals: FxHashSet<LocalId>,
     local_bounds: FxHashMap<LocalId, (i64, i64)>,
+    for_enabled: bool,
+}
+
+/// Converts a deterministic-total `Step` tree (`Yield`/`Let`/`If`/`Match`/`Any([one])`) into an
+/// equivalent pure `Expr` so `encode.rs` emits one merged `Branch` instead of splitting arms.
+fn det_step_to_expr(step: &Step) -> Option<Expr> {
+    match step {
+        Step::Yield(e) => Some(e.clone()),
+        Step::Let { local, value, then } => {
+            let body = det_step_to_expr(then)?;
+            let ty = body.ty;
+            let span = body.span;
+            Some(Expr {
+                kind: ExprKind::Let {
+                    local: *local,
+                    value: Box::new(value.clone()),
+                    body: Box::new(body),
+                },
+                ty,
+                span,
+            })
+        }
+        Step::If { cond, then, otherwise } => {
+            let t = det_step_to_expr(then)?;
+            let o = det_step_to_expr(otherwise)?;
+            let ty = t.ty;
+            let span = cond.span;
+            Some(Expr {
+                kind: ExprKind::If {
+                    cond: Box::new(cond.clone()),
+                    then: Box::new(t),
+                    otherwise: Box::new(o),
+                },
+                ty,
+                span,
+            })
+        }
+        Step::Match { scrutinee, arms } => {
+            let mut earms = Vec::with_capacity(arms.len());
+            let mut ty = None;
+            for (pat, arm) in arms {
+                let e = det_step_to_expr(arm)?;
+                ty.get_or_insert(e.ty);
+                earms.push((pat.clone(), e));
+            }
+            let ty = ty?;
+            Some(Expr {
+                kind: ExprKind::Match { scrutinee: Box::new(scrutinee.clone()), arms: earms },
+                ty,
+                span: scrutinee.span,
+            })
+        }
+        Step::Any(bs) if bs.len() == 1 => det_step_to_expr(&bs[0]),
+        _ => None,
+    }
+}
+
+/// Conservative check that `step` (or any action it binds) may raise an evaluation error or invoke
+/// `choose`/`enabled`, which must not be elided when slicing total continuations under `enabled()`.
+fn step_may_eval_error_or_choose(p: &Program, step: &Step) -> bool {
+    let expr_risky = |e: &Expr| -> bool {
+        let mut risky = expr_may_eval_error(p, e, EvalCheckMode::ConstConcrete);
+        if !risky {
+            e.visit(&mut |n| {
+                if matches!(n.kind, ExprKind::Choose { .. } | ExprKind::Enabled(..)) {
+                    risky = true;
+                }
+            });
+        }
+        risky
+    };
+    let mut todo = vec![step];
+    let mut seen = FxHashSet::default();
+    while let Some(s) = todo.pop() {
+        match s {
+            Step::Yield(e) => {
+                if expr_risky(e) {
+                    return true;
+                }
+            }
+            Step::Stop => {}
+            Step::Let { value, then, .. } => {
+                if expr_risky(value) {
+                    return true;
+                }
+                todo.push(then);
+            }
+            Step::OneOf { domain, then, .. } => {
+                if let Domain::Set(e) = domain
+                    && expr_risky(e)
+                {
+                    return true;
+                }
+                todo.push(then);
+            }
+            Step::Random { .. } => return true,
+            Step::Any(bs) => todo.extend(bs.iter()),
+            Step::If { cond, then, otherwise } => {
+                if expr_risky(cond) {
+                    return true;
+                }
+                todo.push(then);
+                todo.push(otherwise);
+            }
+            Step::Match { scrutinee, arms } => {
+                if expr_risky(scrutinee) {
+                    return true;
+                }
+                for (_, b) in arms {
+                    todo.push(b);
+                }
+            }
+            Step::Bind { action, args, then, .. } => {
+                if args.iter().any(expr_risky) {
+                    return true;
+                }
+                if seen.insert(*action) {
+                    todo.push(&p.actions[action.index()].body);
+                }
+                todo.push(then);
+            }
+        }
+    }
+    false
 }
 
 fn guard_eval_checks(prior_guards: &[String], checks: Vec<EvalCheck>, out: &mut Vec<EvalCheck>) {
@@ -4136,7 +4339,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 for a in args {
                     evaled.push(self.expr(a)?);
                 }
-                let branches = self.enc.expand_action(*aid, &evaled, "en")?;
+                let branches = self.enc.expand_action_for_enabled(*aid, &evaled, "en")?;
                 if branches.is_empty() {
                     return Ok("false".to_owned());
                 }

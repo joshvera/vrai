@@ -21,6 +21,6 @@ Every example shows the same loop. The healthy run matches. A cancel that drops 
 | C# xUnit | [`csharp/`](csharp/) |
 | Swift XCTest | [`swift/`](swift/) |
 
-Use the Spock 0.14.0 CLI with these ten demos from `v0.14.0`. Set `SPOCK_BIN` to that binary; each README has the exact command. `spock trace` has no `--no-cache` flag, and exit 2 is a usage error, not a verdict. A match covers one finite observed run. It is not proof about every run, and not a liveness proof.
+Use the Spock 0.15.0 CLI with these ten demos from `v0.15.0`. Set `SPOCK_BIN` to that binary; each README has the exact command. `spock trace` has no `--no-cache` flag, and exit 2 is a usage error, not a verdict. A match covers one finite observed run. It is not proof about every run, and not a liveness proof.
 
 For Vitest, Node, and Bun, use the published [`vitest-spock`](../npm/vitest-spock/) package instead.

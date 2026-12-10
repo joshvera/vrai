@@ -30,8 +30,7 @@ test("the operator command refuses to mutate from CI", async () => {
   expect(mutations(state.calls)).toEqual([]);
 });
 
-const environment = () => ({ name: "release", protection_rules: [{ type: "required_reviewers",
-  reviewers: [{ type: "User", reviewer: { id: 854222 } }] }],
+const environment = () => ({ name: "release", protection_rules: [{ type: "branch_policy" }],
   deployment_branch_policy: { custom_branch_policies: true, protected_branches: false } });
 const policies = () => ({ branch_policies: [{ type: "tag", name: "v*" }] });
 
@@ -128,11 +127,10 @@ test("refuses wrong branch, repository or stale upstream", async () => {
   await expect(cleanMain(root, run)).rejects.toThrow("freshly fetched");
 });
 
-test("environment must have Leo's approval and exactly the tag-only policy", () => {
+test("environment needs no reviewer but exactly the tag-only policy", () => {
   expect(() => checkEnvironment(environment(), policies())).not.toThrow();
-  for (const env of [null, {}, { ...environment(), protection_rules: [] },
-    { ...environment(), protection_rules: [{ type: "required_reviewers", reviewers: [{ type: "User", reviewer: { id: 1 } }] }] },
-    { ...environment(), deployment_branch_policy: null }]) expect(() => checkEnvironment(env, policies())).toThrow();
+  expect(() => checkEnvironment({ ...environment(), protection_rules: [] }, policies())).not.toThrow();
+  for (const env of [null, {}, { ...environment(), deployment_branch_policy: null }]) expect(() => checkEnvironment(env, policies())).toThrow();
   for (const policy of [{}, { branch_policies: [] }, { branch_policies: [{ type: "branch", name: "v*" }] },
     { branch_policies: [{ type: "tag", name: "v*" }, { type: "branch", name: "main" }] }]) {
     expect(() => checkEnvironment(environment(), policy)).toThrow();

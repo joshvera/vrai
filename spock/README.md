@@ -89,8 +89,13 @@ Each example pairs a model that holds with one that is supposed to fail.
 ## Fast enough for every commit
 
 Specs compile to machine code, share a configurable worker budget, or run exactly on Apple
-and NVIDIA GPUs when eligible. See the [benchmarks](bench/README.md) for named historical
-builds, workloads and measurement limits; those numbers are not a new-release speed claim. An unchanged check answers from the cache.
+and NVIDIA GPUs when eligible. Linear opaque `any Trait` fields are automatically flattened
+(SROA) and total post-commit branches folded across CPU, GPU and SMT with exact parity; for
+safety + deadlock models, opt-in `--coi` (dead-subfield cone-of-influence projection with
+concrete trace replay), `--por` (BFS ample-set partial-order reduction), or `--reduce`
+(`--coi --por`) cut state spaces further. See the [benchmarks](bench/README.md) for named
+commits, workloads and measurement limits; those numbers are not a new-release speed claim.
+An unchanged check answers from the cache.
 `spock check` checks every model in CI against what it expects, including models that must
 fail. It runs from Cargo or npm, in Vitest, in the browser and in Cloudflare Workers.
 
@@ -139,19 +144,19 @@ See [RFD0024](docs/rfds/RFD0024-project-configuration.md).
 
 ## Install
 
-Install **0.14.0** and keep its examples at the same tag:
+Install **0.15.0** and keep its examples at the same tag:
 
 ```sh
-cargo install --locked spock-cli --version 0.14.0
-# npm alternative: npm install -D spock-cli@0.14.0
-git clone --branch v0.14.0 https://github.com/leostera/spock && cd spock
+cargo install --locked spock-cli --version 0.15.0
+# npm alternative: npm install -D spock-cli@0.15.0
+git clone --branch v0.15.0 https://github.com/leostera/spock && cd spock
 spock examples/
 ```
 
 To build from source, use that same release checkout:
 
 ```sh
-git clone --branch v0.14.0 https://github.com/leostera/spock spock-source && cd spock-source
+git clone --branch v0.15.0 https://github.com/leostera/spock spock-source && cd spock-source
 cargo gc build --release -p spock-cli
 ./target/release/spock check examples/natural_stock.spock
 ./target/release/spock prove examples/natural_stock.spock --model two_units

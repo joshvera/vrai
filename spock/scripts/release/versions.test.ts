@@ -3,7 +3,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, syml
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { checkVersions } from "../../.github/scripts/release/model.ts";
-import { currentVersion, ManualPromotionRequired, planVersionEdits, SITE_PROMOTION_PATHS, type VersionEdit } from "./versions.ts";
+import { currentVersion, DOC_FIELDS, ManualPromotionRequired, planVersionEdits, SITE_PROMOTION_PATHS, type VersionEdit } from "./versions.ts";
 
 // Integration tests read the checkout, but all mutations happen in fresh fixture roots.
 const source = process.env.SPOCK_VERSION_FIXTURE_ROOT ?? resolve(import.meta.dir, "../..");
@@ -52,6 +52,15 @@ function normalizeCoreFixture(root: string): void {
     write(root, path, JSON.stringify(pkg, null, 2) + "\n");
   }
   write(root, "CITATION.cff", read(root, "CITATION.cff").replace(/^version: "[^"]+"/m, 'version: "0.13.0"'));
+  // Live docs and site carry whatever release is current; the fixture's are pinned to 0.14.0.
+  for (const field of DOC_FIELDS) {
+    write(root, field.path, read(root, field.path).replace(field.pattern,
+      (_, before: string, __: string, after: string) => before + (field.minor ? "0.14" : "0.14.0") + after));
+  }
+  const preview = "sites/spock.leostera.dev/src/preview.ts", book = "sites/spock.leostera.dev/src/book/render.ts";
+  write(root, preview, read(root, preview).replace(/(export const EXAMPLES_VERSION = ')[^']+(';)/, "$10.14.0$2"));
+  write(root, book, read(root, book).replace(/>Spock \d+\.\d+\.0<\/a>/g, ">Spock 0.14.0</a>")
+    .replace(/\/tree\/v\d+\.\d+\.0/g, "/tree/v0.14.0"));
 }
 function replace(root: string, path: string, before: string, after: string): void {
   const text = read(root, path);

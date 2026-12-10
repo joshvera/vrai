@@ -16,6 +16,7 @@ pub(super) fn visit_expr<'f>(e: &'f Expr, f: &mut impl FnMut(&'f Expr)) {
         | ExprKind::Int(_)
         | ExprKind::BitVec(_)
         | ExprKind::Path(_)
+        | ExprKind::GenericPath { .. }
         | ExprKind::SelfValue
         | ExprKind::Hole => {}
         ExprKind::Tuple(xs) | ExprKind::Set(xs) | ExprKind::Seq(xs) => {
@@ -138,6 +139,12 @@ impl Subst<'_> {
                     }
                 }
                 Item::Impl(i) => i.items.iter_mut().for_each(|f| self.func(f)),
+                Item::Trait(t) => {
+                    for m in &mut t.items {
+                        m.params.iter_mut().for_each(|p| self.ty(&mut p.ty));
+                        self.ty(&mut m.ret);
+                    }
+                }
                 Item::Fn(f) => self.func(f),
                 Item::Const(c) => self.ty(&mut c.ty),
                 Item::Type(_)
@@ -165,7 +172,10 @@ impl Subst<'_> {
                 }
                 args.iter_mut().for_each(|a| self.ty(a));
             }
-            TypeExprKind::Tuple(ts) => ts.iter_mut().for_each(|a| self.ty(a)),
+            // A trait is not an interface: only its arguments can name one.
+            TypeExprKind::AnyTrait(_, ts) | TypeExprKind::Tuple(ts) => {
+                ts.iter_mut().for_each(|a| self.ty(a))
+            }
             TypeExprKind::Range { .. } => {}
         }
     }
@@ -195,6 +205,12 @@ impl Subst<'_> {
     fn expr(&self, e: &mut Expr) {
         match &mut e.kind {
             ExprKind::Path(p) if p.segments.len() == 2 => self.path_head(p),
+            ExprKind::GenericPath { path, type_args, member } => {
+                if path.segments.len() == 1 && member.is_some() {
+                    self.path_head(path);
+                }
+                type_args.iter_mut().for_each(|t| self.ty(t));
+            }
             ExprKind::Bool(_)
             | ExprKind::Int(_)
             | ExprKind::BitVec(_)

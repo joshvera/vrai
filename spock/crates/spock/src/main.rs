@@ -260,6 +260,16 @@ struct CheckArgs {
     /// step takes it. Runs without the cache. A report of reach, not a test goal.
     #[arg(long, conflicts_with_all = ["cover", "symbolic", "gpu"])]
     arms: bool,
+    /// Project provably dead State fields (including dead trait subfields) out of explicit-state
+    /// BFS for safety + deadlock models, replaying genuine concrete traces on violation.
+    #[arg(long, conflicts_with = "symbolic")]
+    coi: bool,
+    /// Enable safety + deadlock BFS Ample-Set Partial-Order Reduction (C0/C1/C2/C3-BFS proviso).
+    #[arg(long, conflicts_with = "symbolic")]
+    por: bool,
+    /// Shorthand enabling both `--coi` and `--por` state-space reductions.
+    #[arg(long, conflicts_with = "symbolic")]
+    reduce: bool,
 }
 
 fn main() -> ExitCode {
@@ -428,6 +438,8 @@ fn check(args: CheckArgs) -> ExitCode {
         suite::run::Engine::Explicit {
             gpu: defaults.gpu(args.gpu, args.no_gpu, args.symbolic),
             max_distinct: args.max_distinct.or(defaults.max_distinct),
+            coi: args.coi || args.reduce,
+            por: args.por || args.reduce,
             proof: suite::run::ProofSettings::default(),
         }
     };
@@ -453,6 +465,9 @@ fn check_one(args: CheckArgs, max_distinct: Option<u64>) -> ExitCode {
         progress: true,
         max_distinct,
         expected_distinct: None,
+        // `--cover`, `--arms` and `--certificate` search the model whole.
+        coi: false,
+        por: false,
     };
     let loaded = load_with(
         spec,

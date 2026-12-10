@@ -481,6 +481,20 @@ fn consider_item(item: &Item, offset: u32, found: &mut Option<Hit>) {
                 consider_type(&field.ty, offset, found);
             }
         }
+        Item::Trait(trait_) => {
+            if contains(trait_.name.span, offset) {
+                remember(
+                    found,
+                    Hit::Name { path: name_path(&trait_.name), span: trait_.name.span },
+                );
+            }
+            for method in &trait_.items {
+                consider_type(&method.ret, offset, found);
+                for param in &method.params {
+                    consider_type(&param.ty, offset, found);
+                }
+            }
+        }
         Item::Model(model) => {
             for entry in &model.entries {
                 consider_model(entry, offset, found);
@@ -564,6 +578,12 @@ fn consider_type(ty: &ast::TypeExpr, offset: u32, found: &mut Option<Hit>) {
             }
             args.iter().for_each(|arg| consider_type(arg, offset, found));
         }
+        ast::TypeExprKind::AnyTrait(path, args) => {
+            if contains(path.span, offset) {
+                remember(found, Hit::Type { path: path.clone(), span: path.span });
+            }
+            args.iter().for_each(|arg| consider_type(arg, offset, found));
+        }
         ast::TypeExprKind::Tuple(items) => {
             items.iter().for_each(|item| consider_type(item, offset, found))
         }
@@ -611,10 +631,11 @@ fn consider_expr(expr: &Expr, offset: u32, found: &mut Option<Hit>) {
         ast::ExprKind::Tuple(items) | ast::ExprKind::Set(items) | ast::ExprKind::Seq(items) => {
             items.iter().for_each(|item| consider_expr(item, offset, found));
         }
-        ast::ExprKind::Struct { path, fields, base } => {
+        ast::ExprKind::Struct { path, type_args, fields, base } => {
             if contains(path.span, offset) {
                 remember(found, Hit::Name { path: path.clone(), span: path.span });
             }
+            type_args.iter().for_each(|arg| consider_type(arg, offset, found));
             for (_, value) in fields {
                 if let Some(value) = value {
                     consider_expr(value, offset, found);
@@ -623,6 +644,12 @@ fn consider_expr(expr: &Expr, offset: u32, found: &mut Option<Hit>) {
             if let Some(base) = base {
                 consider_expr(base, offset, found);
             }
+        }
+        ast::ExprKind::GenericPath { path, type_args, .. } => {
+            if contains(path.span, offset) {
+                remember(found, Hit::Name { path: path.clone(), span: path.span });
+            }
+            type_args.iter().for_each(|arg| consider_type(arg, offset, found));
         }
         ast::ExprKind::If { cond, then, otherwise } => {
             consider_expr(cond, offset, found);
@@ -786,6 +813,9 @@ fn declaration_text(file: &ast::File, name: &str) -> Option<String> {
             Item::Struct(struct_) if struct_.name.text == name => {
                 return Some("Struct.".to_owned());
             }
+            Item::Trait(trait_) if trait_.name.text == name => {
+                return Some("Trait.".to_owned());
+            }
             Item::Type(ty) if ty.name.text == name => {
                 let kind = match &ty.def {
                     ast::TypeDef::Atoms => "Abstract type. A model gives its atoms.",
@@ -830,6 +860,7 @@ fn declaration_span(file: &ast::File, name: &str) -> Option<Span> {
     for item in &file.items {
         match item {
             Item::Struct(s) if s.name.text == name => return Some(s.name.span),
+            Item::Trait(t) if t.name.text == name => return Some(t.name.span),
             Item::Type(t) if t.name.text == name => return Some(t.name.span),
             Item::Const(c) if c.name.text == name => return Some(c.name.span),
             Item::Fn(f) if f.name.text == name => return Some(f.name.span),
@@ -922,8 +953,33 @@ fn symbol_of(item: &Item) -> Option<Symbol> {
                 })
                 .collect(),
         },
+        Item::Trait(trait_) => Symbol {
+            name: trait_.name.text.clone(),
+            detail: Some("trait".to_owned()),
+            kind: SymbolKind::Type,
+            span: trait_.span,
+            selection: trait_.name.span,
+            children: trait_
+                .items
+                .iter()
+                .map(|m| Symbol {
+                    name: m.name.text.clone(),
+                    detail: Some(match m.kind {
+                        ast::FnKind::Fn => "fn".to_owned(),
+                        ast::FnKind::Action => "action".to_owned(),
+                    }),
+                    kind: SymbolKind::Function,
+                    span: m.span,
+                    selection: m.name.span,
+                    children: Vec::new(),
+                })
+                .collect(),
+        },
         Item::Impl(impl_) => Symbol {
-            name: impl_.ty.text.clone(),
+            name: match &impl_.trait_path {
+                Some(tr) => format!("{} for {}", tr.text(), impl_.ty.text),
+                None => impl_.ty.text.clone(),
+            },
             detail: Some("impl".to_owned()),
             kind: SymbolKind::Namespace,
             span: impl_.span,

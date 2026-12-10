@@ -273,12 +273,7 @@ fn symbolic_checking_matches_explicit_engine_shortest_counterexample_depths() {
         let program = load_spec(file, model);
         let explicit = engine_check(
             &program,
-            &EngineOptions {
-                workers: 2,
-                progress: false,
-                max_distinct: Some(100_000),
-                expected_distinct: None,
-            },
+            &EngineOptions { workers: 2, progress: false, max_distinct: Some(100_000), ..EngineOptions::default() },
         );
         let EngineOutcome::InvariantViolated { name: exp_name, trace: exp_trace } =
             explicit.outcome
@@ -811,12 +806,7 @@ fn differential_epr_soundness_against_explicit_engine_sizes_1_to_4() {
                 let prog = load_inline(&src, Some(&format!("m{n}")));
                 let chk = engine_check(
                     &prog,
-                    &EngineOptions {
-                        workers: 2,
-                        progress: false,
-                        max_distinct: Some(50_000),
-                        expected_distinct: None,
-                    },
+                    &EngineOptions { workers: 2, progress: false, max_distinct: Some(50_000), ..EngineOptions::default() },
                 );
                 assert_eq!(
                     chk.outcome,

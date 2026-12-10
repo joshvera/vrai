@@ -102,6 +102,36 @@ impl<'p> Validator<'p> {
                 ),
             ));
         }
+        let state_field_count = p.state_fields().len();
+        for tr in &p.traits {
+            self.type_id(tr.impl_type, Span::default())?;
+            for &(aid, _) in &tr.actions {
+                self.action_id(aid, Span::default())?;
+            }
+            for &fid in &tr.fns {
+                self.fn_id(fid, Span::default())?;
+            }
+            for &fid in &tr.spec_fns {
+                self.fn_id(fid, Span::default())?;
+            }
+        }
+        for &(field_idx, trait_idx) in &p.opaque_fields {
+            if (field_idx as usize) >= state_field_count {
+                return Err(invalid(
+                    Span::default(),
+                    format!("opaque_fields index {field_idx} is out of range for State"),
+                ));
+            }
+            if (trait_idx as usize) >= p.traits.len() {
+                return Err(invalid(
+                    Span::default(),
+                    format!("opaque_fields trait index {trait_idx} is out of range"),
+                ));
+            }
+        }
+        for &aid in &p.total_actions {
+            self.action_id(aid, Span::default())?;
+        }
         Ok(())
     }
 

@@ -1,5 +1,5 @@
 export * from "../index.js";
-export { findSpockBinary, resetSpockBinaryCache, type FindBinaryOptions } from "./binary.js";
+export { findSpockBinary, type FindBinaryOptions } from "./binary.js";
 export { setupNodeSpock, spock, type SpockPluginOptions } from "./plugin.js";
 export {
   createNodeTransport,

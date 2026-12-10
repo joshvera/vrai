@@ -300,7 +300,7 @@ r_selfnew	walk	the Net in net is dropped: put it back
 r_selfnew	typed	a handler is dropped on this path: put it back into the state: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
 r_sink	both	Net has no operation eat
 r_sink	walk	Net has no operation eat
-r_sink	typed	action eat must return a state, a struct, or a state and a result: `-> (S, T)`
+r_sink	typed	Bag::eat is a handler's action but no operation: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
 r_swap_bind	both	net must get the Net the last operation on it returned
 r_swap_bind	walk	net must get the Net the last operation on it returned
 r_swap_bind	typed	a handler of Net2 goes where Net's is: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)

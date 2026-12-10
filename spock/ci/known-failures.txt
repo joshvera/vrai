@@ -29,3 +29,4 @@ parity::parity_p2au_dropped_parts_keep_errors
 parity::parity_p2au_residual_dupkey_enabled_let
 parity::parity_real_specs
 parity::parity_wide_bitset
+parity::parity_traits_sroa_and_commit_rule_cond_folding

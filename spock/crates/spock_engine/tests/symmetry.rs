@@ -319,12 +319,7 @@ const CHOICE: &str = "type Proc;
 /// the same class: every report must be the one-worker report.
 fn check_racing(program: &Program) -> Report {
     use spock_engine::{Options, check};
-    let options = |workers| Options {
-        workers,
-        progress: false,
-        max_distinct: Some(100_000),
-        expected_distinct: None,
-    };
+    let options = |workers| Options { workers, progress: false, max_distinct: Some(100_000), ..Options::default() };
     let one = check(program, &options(1));
     let summary = |r: &Report| (r.distinct, r.generated, r.depth, r.outcome.clone());
     for workers in [2, 4, 8, 12] {
@@ -472,21 +467,14 @@ fn whether_a_state_errors_doesnt_depend_on_the_names_of_its_atoms() {
 fn code_that_reads_the_order_of_atoms_stops_a_symmetric_check() {
     let model = "type P = {a, b}; init = State::init; next = State::next;
         invariants = [State::holds]; deadlock = false;";
-    for (holds, refusal) in
-        [("(choose p: P { true }) in self.m.keys()", "this `choose` has several matches")]
-    {
-        let plain = check_both(&spec(&one_slot(holds), model));
-        assert!(
-            matches!(plain.outcome, Outcome::InvariantViolated { .. }),
-            "{holds}: {:?}",
-            plain.outcome
-        );
-        let report = check_both(&spec(&one_slot(holds), &format!("{model} symmetry = [P];")));
-        let Outcome::Error { message, .. } = &report.outcome else {
-            panic!("{holds}: not an error: {:?}", report.outcome)
-        };
-        assert!(message.contains(refusal), "{holds}: {message}");
-    }
+    let holds = "(choose p: P { true }) in self.m.keys()";
+    let plain = check_both(&spec(&one_slot(holds), model));
+    assert!(matches!(plain.outcome, Outcome::InvariantViolated { .. }), "{:?}", plain.outcome);
+    let report = check_both(&spec(&one_slot(holds), &format!("{model} symmetry = [P];")));
+    let Outcome::Error { message, .. } = &report.outcome else {
+        panic!("{holds}: not an error: {:?}", report.outcome)
+    };
+    assert!(message.contains("this `choose` has several matches"), "{message}");
     // Over a type or a set of atoms, even where its order can't change the answer, loading
     // refuses it; the plain model still loads.
     for holds in ["[p for p: P].head() in self.m.keys()", "[p for p in self.m.keys()].len() == 1"] {

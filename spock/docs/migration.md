@@ -136,10 +136,10 @@ See [RFD0018](rfds/RFD0018-natural-numbers.md) for boundary/conversion restricti
 
 ## Resolve imports from one root
 
-`use lib/counter as counter;` names `lib/counter.spock` under one fixed source root, not
+`use lib::counter as counter;` names `lib/counter.spock` under one fixed source root, not
 relative to each importing file. The default is the nearest containing directory named
 `spec`, otherwise the entry file's directory. `--root DIR` overrides module resolution;
-for suite commands without paths it also selects DIR. Module paths are slash-separated
+for suite commands without paths it also selects DIR. Module paths are `::`-separated
 identifiers with an implicit `.spock` suffix, not arbitrary filesystem paths. Absolute
 module paths, `..`, escaping links and cycles are refused; shared dependencies are allowed.
 
@@ -162,7 +162,7 @@ impl State {
 
 ```rust
 // spec/main.spock
-use lib/counter as counter;
+use lib::counter as counter;
 model bounded {
     init = counter::State::init;
     next = counter::State::next;

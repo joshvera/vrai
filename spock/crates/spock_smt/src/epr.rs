@@ -222,19 +222,19 @@ fn expr_has_index(e: &Expr) -> bool {
         }
         ExprKind::Let { value, body, .. } => expr_has_index(value) || expr_has_index(body),
         ExprKind::Quant { binders, body, .. } => {
-            binders.iter().any(|(_, d)| matches!(d, Domain::Set(s) if expr_has_index(s)))
+            binders.iter().any(|(_, d)| d.expr().is_some_and(expr_has_index))
                 || expr_has_index(body)
         }
         ExprKind::Choose { domain, body, .. } => {
-            matches!(domain.as_ref(), Domain::Set(s) if expr_has_index(s)) || expr_has_index(body)
+            domain.expr().is_some_and(expr_has_index) || expr_has_index(body)
         }
         ExprKind::SetOf { binders, filter, value } => {
-            binders.iter().any(|(_, d)| matches!(d, Domain::Set(s) if expr_has_index(s)))
+            binders.iter().any(|(_, d)| d.expr().is_some_and(expr_has_index))
                 || filter.as_ref().is_some_and(|f| expr_has_index(f))
                 || expr_has_index(value)
         }
         ExprKind::MapOf { domain, value, .. } => {
-            matches!(domain.as_ref(), Domain::Set(s) if expr_has_index(s)) || expr_has_index(value)
+            domain.expr().is_some_and(expr_has_index) || expr_has_index(value)
         }
         ExprKind::Enabled(..) => false,
     }
@@ -386,7 +386,7 @@ fn all_map_indices_proved_total(program: &Program, proved_total_indices: &[usize
             ExprKind::Quant { binders, body, .. } => {
                 let mut inner = state_params.clone();
                 for (lid, d) in binders {
-                    if let Domain::Set(s) = d
+                    if let Some(s) = d.expr()
                         && !expr_ok(program, s, proved, &inner, depth)
                     {
                         return false;
@@ -396,7 +396,7 @@ fn all_map_indices_proved_total(program: &Program, proved_total_indices: &[usize
                 expr_ok(program, body, proved, &inner, depth)
             }
             ExprKind::Choose { local, domain, body } => {
-                if let Domain::Set(s) = domain.as_ref()
+                if let Some(s) = domain.expr()
                     && !expr_ok(program, s, proved, state_params, depth)
                 {
                     return false;
@@ -408,7 +408,7 @@ fn all_map_indices_proved_total(program: &Program, proved_total_indices: &[usize
             ExprKind::SetOf { binders, filter, value } => {
                 let mut inner = state_params.clone();
                 for (lid, d) in binders {
-                    if let Domain::Set(s) = d
+                    if let Some(s) = d.expr()
                         && !expr_ok(program, s, proved, &inner, depth)
                     {
                         return false;
@@ -419,7 +419,7 @@ fn all_map_indices_proved_total(program: &Program, proved_total_indices: &[usize
                     && expr_ok(program, value, proved, &inner, depth)
             }
             ExprKind::MapOf { local, domain, value } => {
-                if let Domain::Set(s) = domain.as_ref()
+                if let Some(s) = domain.expr()
                     && !expr_ok(program, s, proved, state_params, depth)
                 {
                     return false;
@@ -458,7 +458,7 @@ fn all_map_indices_proved_total(program: &Program, proved_total_indices: &[usize
                 step_ok(program, then, proved, &inner, depth)
             }
             Step::OneOf { local, domain, then } => {
-                if let Domain::Set(s) = domain
+                if let Some(s) = domain.expr()
                     && !expr_ok(program, s, proved, state_params, depth)
                 {
                     return false;
@@ -575,6 +575,14 @@ fn all_map_indices_proved_total(program: &Program, proved_total_indices: &[usize
     true
 }
 
+/// True for a pure `Int`-literal constant (e.g., range bounds from an unused sibling trait impl
+/// in the same file). It can never fail evaluation or violate a range type, and if the active
+/// model ever references it, `expr_in_epr` rejects the reference's `Type::Int`.
+fn is_pure_int_literal_const(program: &Program, c: &spock_ir::Const) -> bool {
+    matches!(program.tys[c.ty.index()], Type::Int)
+        && matches!(&c.value, Some(Expr { kind: ExprKind::Int(_), .. }))
+}
+
 /// Checks whether the program's types and functions stay inside the EPR fragment.
 fn program_in_epr(program: &Program, inductive: &[(&str, FnId, &Expr)]) -> bool {
     // Reject recursive functions.
@@ -590,6 +598,9 @@ fn program_in_epr(program: &Program, inductive: &[(&str, FnId, &Expr)]) -> bool 
         return false;
     }
     for c in &program.consts {
+        if is_pure_int_literal_const(program, c) {
+            continue;
+        }
         if !ty_in_epr(program, c.ty, false, &mut FxHashSet::default()) {
             return false;
         }
@@ -975,6 +986,9 @@ fn add_ty_bounds(program: &Program, ty: Ty, bounds: &mut FxHashMap<TypeId, usize
 
 fn count_consts_bounds(program: &Program, bounds: &mut FxHashMap<TypeId, usize>) -> bool {
     for c in &program.consts {
+        if is_pure_int_literal_const(program, c) {
+            continue;
+        }
         match &c.value {
             None => {
                 if !add_ty_bounds(program, c.ty, bounds) {
@@ -1047,7 +1061,7 @@ fn count_branch_bounds(
                 if !add_ty_bounds(program, *ty, bounds) {
                     return false;
                 }
-                if let Domain::Set(e) = dom
+                if let Some(e) = dom.expr()
                     && !count_expr_bounds(program, e, true, false, bounds)
                 {
                     return false;
@@ -1204,7 +1218,7 @@ fn count_expr_bounds(
                 if !is_existential && ty_contains_abstract(program, binder_ty) {
                     next_under_univ = true;
                 }
-                if let Domain::Set(se) = dom
+                if let Some(se) = dom.expr()
                     && !count_expr_bounds_both(program, se, next_under_univ, bounds)
                 {
                     return false;
@@ -1295,7 +1309,7 @@ fn count_expr_bounds(
                     if !pos && ty_contains_abstract(program, binder_ty) {
                         next_univ = true;
                     }
-                    if let Domain::Set(se) = d
+                    if let Some(se) = d.expr()
                         && !count_expr_bounds_both(program, se, next_univ, bounds)
                     {
                         return false;
@@ -1315,7 +1329,7 @@ fn count_expr_bounds(
         }
         ExprKind::MapOf { domain, value, .. } => {
             let next_univ = under_univ || domain_has_abstract(program, domain);
-            if let Domain::Set(se) = domain.as_ref()
+            if let Some(se) = domain.expr()
                 && !count_expr_bounds_both(program, se, next_univ, bounds)
             {
                 return false;
@@ -1468,6 +1482,9 @@ impl<'a> EprCtx<'a> {
 
         // Initialize constants in declaration order.
         for (i, c) in p.consts.iter().enumerate() {
+            if is_pure_int_literal_const(p, c) {
+                continue;
+            }
             let cid = ConstId(i as u32);
             let val = match &c.value {
                 Some(expr) => ctx.eval(expr, &FxHashMap::default())?,
@@ -2354,7 +2371,7 @@ impl<'a> EprCtx<'a> {
             match op {
                 BranchOp::Param(lid, ty, dom) => {
                     let v = self.fresh_val(*ty)?;
-                    if let Domain::Set(se) = dom {
+                    if let Some(se) = dom.expr() {
                         let sv = self.eval(se, &env)?;
                         let Val::Set { elem_ty, bits } = sv else { return None };
                         let keys = self.ground_keys(elem_ty)?;
