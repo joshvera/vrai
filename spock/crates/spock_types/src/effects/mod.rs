@@ -26,7 +26,7 @@ use spock_syntax::{
     Diagnostic, Span,
     ast::{
         Block, Expr, ExprKind, File, FnItem, FnKind, Ident, InterfaceItem, Item, ModelEntry,
-        OpDecl, Payload, TypeDef, TypeExpr, TypeExprKind,
+        OpDecl, Path, Payload, TypeDef, TypeExpr, TypeExprKind,
     },
 };
 
@@ -36,7 +36,7 @@ pub(crate) mod typed;
 mod visit;
 mod walk;
 
-use visit::{Subst, visit_block};
+use visit::{Subst, visit_block, visit_expr};
 use walk::Walk;
 
 type R<T> = Result<T, Diagnostic>;
@@ -445,15 +445,36 @@ impl<'f> Effects<'f> {
                 _ => {}
             }
         }
-        for (owner, f) in &actions {
-            calls(&f.body, &mut called);
-            let key = match owner {
-                Some(o) => format!("{}::{}", o.text, f.name.text),
-                None => f.name.text.clone(),
-            };
-            let mut walk =
-                Walk::new(self, owner.map(|o| o.text.as_str()), self.inits.contains(&key));
-            walk.action(f)?;
+        // The actions a model or spec of the file names, and those they call: an action nothing
+        // reaches is in no behaviour, so it is not checked (the typed check sees only the
+        // lowered, reached ones too). Keys are `(owner, name)`, owner `None` for a method call
+        // or a bare name, which matches any owner: the conservative side.
+        let bound = self.bound();
+        let mut reached: HashSet<(Option<&str>, &str)> = self.entry_names();
+        let hit = |reached: &HashSet<(Option<&str>, &str)>, owner: Option<&str>, name: &str| {
+            reached.contains(&(None, name)) || reached.contains(&(owner, name))
+        };
+        let mut walked: HashSet<*const FnItem> = HashSet::new();
+        loop {
+            let mut grew = false;
+            for (owner, f) in &actions {
+                let owner_name = owner.map(|o| o.text.as_str());
+                if !hit(&reached, owner_name, &f.name.text) || !walked.insert(*f as *const FnItem) {
+                    continue;
+                }
+                visit_block(&f.body, &mut |e| action_call(e, owner_name, &bound, &mut reached));
+                calls(&f.body, &mut called);
+                let key = match owner {
+                    Some(o) => format!("{}::{}", o.text, f.name.text),
+                    None => f.name.text.clone(),
+                };
+                let mut walk = Walk::new(self, owner_name, self.inits.contains(&key));
+                walk.action(f)?;
+                grew = true;
+            }
+            if !grew {
+                break;
+            }
         }
         // The functions actions reach, by name: a name that is also an invariant's is checked
         // too, which is the conservative side.
@@ -495,6 +516,51 @@ impl<'f> Effects<'f> {
             }
         }
         Ok(())
+    }
+
+    fn bound(&self) -> Bound<'f> {
+        let mut out: Bound<'f> = HashMap::new();
+        for item in &self.file.items {
+            let entries = match item {
+                Item::Model(m) => &m.entries,
+                Item::Spec(s) => &s.entries,
+                _ => continue,
+            };
+            for e in entries {
+                if let ModelEntry::Handler { iface, handler, .. } = e {
+                    out.entry(iface.text.as_str()).or_default().push(handler.text.as_str());
+                }
+            }
+        }
+        out
+    }
+
+    /// Every name the file's models and specs mention: its `init`, `next`, fairness,
+    /// properties, refinement mappings and constants.
+    fn entry_names(&self) -> HashSet<(Option<&'f str>, &'f str)> {
+        let bound = self.bound();
+        let mut out = HashSet::new();
+        for item in &self.file.items {
+            let entries = match item {
+                Item::Model(m) => &m.entries,
+                Item::Spec(s) => &s.entries,
+                _ => continue,
+            };
+            for entry in entries {
+                match entry {
+                    ModelEntry::Set { value, .. } | ModelEntry::Const { value, .. } => {
+                        visit_expr(value, &mut |e| action_call(e, None, &bound, &mut out))
+                    }
+                    ModelEntry::Refines { refinements, .. } => {
+                        for r in refinements {
+                            path_keys(&r.map, None, &bound, &mut out)
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        out
     }
 
     /// `handler` has an action of each of `decl`'s ops, with the op's signature, `decl`'s name
@@ -693,6 +759,50 @@ fn shape(t: &TypeExpr) -> String {
 }
 
 /// The names `block` calls or calls as methods.
+/// Bound handlers: each interface's handler structs, as the file's models bind them.
+type Bound<'f> = HashMap<&'f str, Vec<&'f str>>;
+
+/// Records the `(owner, name)` keys of the actions a path may name: `State::step` gives
+/// `State`, `Self::x` gives `owner`, an interface's (`Net::new`) each handler a model binds to
+/// it, and a bare name no owner (any).
+fn path_keys<'f>(
+    p: &'f Path,
+    owner: Option<&'f str>,
+    bound: &Bound<'f>,
+    out: &mut HashSet<(Option<&'f str>, &'f str)>,
+) {
+    match p.segments.as_slice() {
+        [o, n] if o.text == "Self" => {
+            out.insert((owner, n.text.as_str()));
+        }
+        [o, n] => {
+            out.insert((Some(o.text.as_str()), n.text.as_str()));
+            for h in bound.get(o.text.as_str()).into_iter().flatten() {
+                out.insert((Some(*h), n.text.as_str()));
+            }
+        }
+        _ => {
+            out.insert((None, p.last().text.as_str()));
+        }
+    }
+}
+
+/// Records the actions `e` may name, in a body of `owner`'s.
+fn action_call<'f>(
+    e: &'f Expr,
+    owner: Option<&'f str>,
+    bound: &Bound<'f>,
+    out: &mut HashSet<(Option<&'f str>, &'f str)>,
+) {
+    match &e.kind {
+        ExprKind::Path(p) => path_keys(p, owner, bound, out),
+        ExprKind::Method { method, .. } => {
+            out.insert((None, method.text.as_str()));
+        }
+        _ => {}
+    }
+}
+
 fn calls<'f>(block: &'f Block, out: &mut HashSet<&'f str>) {
     let mut v = |e: &'f Expr| match &e.kind {
         ExprKind::Call { callee, .. } => {

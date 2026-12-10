@@ -1,0 +1,33 @@
+
+type Node = 0..3;
+type Sent = | Delivered | Lost;
+
+interface Net {
+    action new() -> Net;
+    action send(self, to: Node) -> (Net, Sent);
+}
+
+struct Bag { flight: Set<Node> }
+
+impl Bag {
+    action new() -> Bag { Bag { flight: {} } }
+    action send(self, to: Node) -> (Bag, Sent) { (Bag { flight: self.flight | {to} }, Sent::Delivered) }
+}
+
+struct State { n: Int, net: Net }
+
+impl State {
+    action init() -> State {
+        INIT
+    }
+    action step(self) -> State {
+        STEP
+    }
+    FNS
+}
+
+model m {
+    BIND
+    init = State::init;
+    next = State::step;
+}

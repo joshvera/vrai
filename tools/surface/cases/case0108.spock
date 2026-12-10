@@ -1,0 +1,42 @@
+// A counter that steps by one, and an action enabled only past 3. The constraint keeps the
+// search at counter <= 2, so the jump's guard holds of no state it explores.
+struct State {
+    counter: Int,
+}
+
+impl State {
+    action init() -> State {
+        State { counter: 0 }
+    }
+
+    action tick(self) -> State {
+        require self.counter < 10;
+        Self { counter: self.counter + 1 }
+    }
+
+    action jump(self) -> State {
+        require self.counter > 3;
+        Self { counter: 0 }
+    }
+
+    action next(self) -> State {
+        any { self.tick(), self.jump() }
+    }
+
+    fn small(self) -> Bool {
+        self.counter <= 2
+    }
+}
+
+model bounded {
+    init = State::init;
+    next = State::next;
+    constraints = [State::small];
+    deadlock = false;
+}
+
+model free {
+    init = State::init;
+    next = State::next;
+    deadlock = false;
+}

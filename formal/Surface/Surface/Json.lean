@@ -1,0 +1,447 @@
+import Lean.Data.Json
+import Surface.Syntax
+
+/-!
+# Reading and writing the surface syntax as JSON
+
+`ast_dump` (`spock/crates/spock_types/examples/ast_dump.rs`) writes the parser's tree with
+serde: enums are tagged externally (a unit variant is a string, any other a one-key object whose
+payload is the value of a newtype variant, an array for a tuple variant, an object for a struct
+variant), `Option` is `null` or the value, tuples are arrays. Lean's derived `FromJson` uses
+another shape, so the codec is written by hand, as `SpockIR.Json` is. `encode` writes exactly
+what serde writes; `surface roundtrip` checks `encode ∘ decode = id` on every corpus file.
+-/
+
+namespace Surface
+
+open Lean (Json JsonNumber)
+
+abbrev D := Except String
+
+def variant (j : Json) : D (String × Json) :=
+  match j with
+  | .str s => pure (s, Json.null)
+  | _ => do
+    let o ← j.getObj?
+    match o.toList with
+    | [(k, v)] => pure (k, v)
+    | _ => throw s!"expected a one-key object, got {j.compress.take 200}"
+
+def fld (j : Json) (k : String) : D Json :=
+  match j.getObjVal? k with
+  | .ok v => pure v
+  | .error _ => throw s!"missing field {k} in {j.compress.take 200}"
+
+def arr (j : Json) : D (List Json) := do return (← j.getArr?).toList
+def str (j : Json) : D String := j.getStr?
+def nat (j : Json) : D Nat := j.getNat?
+def int (j : Json) : D Int := j.getInt?
+def bool (j : Json) : D Bool := j.getBool?
+def opt {α} (f : Json → D α) : Json → D (Option α)
+  | .null => pure none
+  | j => some <$> f j
+def list {α} (f : Json → D α) (j : Json) : D (List α) := do (← arr j).mapM f
+def pair {α β} (f : Json → D α) (g : Json → D β) (j : Json) : D (α × β) := do
+  match ← arr j with
+  | [a, b] => return (← f a, ← g b)
+  | _ => throw "expected a pair"
+def at_ (xs : List Json) (i : Nat) : D Json :=
+  match xs[i]? with
+  | some x => pure x
+  | none => throw s!"missing element {i}"
+
+/-! ## Decoding -/
+
+def decodeSpan (j : Json) : D Span := return ⟨← nat (← fld j "lo"), ← nat (← fld j "hi")⟩
+def decodeIdent (j : Json) : D Ident :=
+  return ⟨← str (← fld j "text"), ← decodeSpan (← fld j "span")⟩
+def decodePath (j : Json) : D Path :=
+  return ⟨← list decodeIdent (← fld j "segments"), ← decodeSpan (← fld j "span")⟩
+
+def decodeUnary (j : Json) : D UnaryOp := do
+  match ← str j with
+  | "Not" => pure .not | "Neg" => pure .neg
+  | k => throw s!"unknown UnaryOp {k}"
+
+def binaryOps : List (String × BinaryOp) :=
+  [("Implies", .implies), ("Or", .or), ("And", .and), ("Eq", .eq), ("Ne", .ne), ("Lt", .lt), ("Le", .le), ("Gt", .gt), ("Ge", .ge), ("In", .in_), ("Union", .union), ("Intersect", .intersect), ("Xor", .xor), ("Shl", .shl), ("Shr", .shr), ("Add", .add), ("Sub", .sub), ("Concat", .concat), ("Mul", .mul), ("Div", .div), ("Rem", .rem)]
+
+def decodeBinary (j : Json) : D BinaryOp := do
+  let k ← str j
+  match binaryOps.lookup k with
+  | some op => pure op
+  | none => throw s!"unknown BinaryOp {k}"
+
+def quants : List (String × Quant) :=
+  [("All", .all), ("Exists", .exists_), ("Choose", .choose), ("Sum", .sum)]
+
+def decodeQuant (j : Json) : D Quant := do
+  let k ← str j
+  match quants.lookup k with
+  | some q => pure q
+  | none => throw s!"unknown Quant {k}"
+
+mutual
+  partial def decodeTypeExprKind (k : String) (v : Json) : D TypeExprKind :=
+    match k with
+      | "Path" => do
+        let xs ← arr v
+        pure (.path (← decodePath (← at_ xs 0)) (← list decodeTypeExpr (← at_ xs 1)))
+      | "Tuple" => return .tuple (← list decodeTypeExpr v)
+      | "Range" => return .range (← decodeExpr (← fld v "lo")) (← decodeExpr (← fld v "hi")) (← bool (← fld v "inclusive"))
+      | _ => throw s!"unknown TypeExprKind {k}"
+
+  partial def decodeTypeExpr (j : Json) : D TypeExpr := do
+    let (k, v) ← variant (← fld j "kind")
+    let span ← decodeSpan (← fld j "span")
+    return .mk (← decodeTypeExprKind k v) span
+
+
+  partial def decodeBinder (j : Json) : D Binder := do
+    let (k, v) ← variant (← fld j "domain")
+    let dom ← match k with
+      | "In" => Domain.in_ <$> decodeExpr v
+      | "Type" => Domain.type <$> decodeTypeExpr v
+      | _ => throw s!"unknown Domain {k}"
+    return .mk (← decodePattern (← fld j "pattern")) dom (← decodeSpan (← fld j "span"))
+
+  partial def decodeArg (j : Json) : D Arg :=
+    return .mk (← opt decodeIdent (← fld j "name")) (← decodeExpr (← fld j "value"))
+
+  partial def decodeParam (j : Json) : D Param :=
+    return .mk (← decodeIdent (← fld j "name")) (← decodeTypeExpr (← fld j "ty")) (← decodeSpan (← fld j "span"))
+
+  partial def decodeArm (j : Json) : D Arm :=
+    return .mk (← decodePattern (← fld j "pattern")) (← decodeExpr (← fld j "body")) (← decodeSpan (← fld j "span"))
+
+  partial def decodeStmt (j : Json) : D Stmt := do
+    let (k, v) ← variant j
+    let span ← decodeSpan (← fld v "span")
+    match k with
+    | "Let" => return .let_ (← decodePattern (← fld v "pattern")) (← opt decodeTypeExpr (← fld v "ty")) (← decodeExpr (← fld v "value")) span
+    | "Require" => return .require (← decodeExpr (← fld v "cond")) span
+    | "RequireLet" => return .requireLet (← decodePattern (← fld v "pattern")) (← decodeExpr (← fld v "value")) span
+    | _ => throw s!"unknown Stmt {k}"
+
+  partial def decodeBlock (j : Json) : D Block :=
+    return .mk (← list decodeStmt (← fld j "stmts")) (← decodeExpr (← fld j "tail")) (← decodeSpan (← fld j "span"))
+
+  partial def decodePatternKind (k : String) (v : Json) : D PatternKind :=
+    match k with
+      | "Wild" => pure .wild
+      | "Path" => PatternKind.path <$> decodePath v
+      | "Int" => PatternKind.int <$> int v
+      | "BitVec" => PatternKind.bitVec <$> str v
+      | "Bool" => PatternKind.bool <$> bool v
+      | "Positional" => do
+        let xs ← arr v
+        pure (.positional (← decodePath (← at_ xs 0)) (← list decodePattern (← at_ xs 1)))
+      | "Named" => return .named (← decodePath (← fld v "path")) (← list (pair decodeIdent (opt decodePattern)) (← fld v "fields")) (← bool (← fld v "rest"))
+      | "Tuple" => PatternKind.tuple <$> list decodePattern v
+      | "Or" => PatternKind.or <$> list decodePattern v
+      | _ => throw s!"unknown PatternKind {k}"
+
+  partial def decodePattern (j : Json) : D Pattern := do
+    let (k, v) ← variant (← fld j "kind")
+    let span ← decodeSpan (← fld j "span")
+    return .mk (← decodePatternKind k v) span
+
+
+  partial def decodeExprKind (k : String) (v : Json) : D ExprKind := do
+    let e := decodeExpr
+    let binders := fun (x : Json) => do list decodeBinder (← fld x "binders")
+    match k with
+      | "Bool" => ExprKind.bool <$> bool v
+      | "Int" => ExprKind.int <$> int v
+      | "BitVec" => ExprKind.bitVec <$> str v
+      | "Path" => ExprKind.path <$> decodePath v
+      | "SelfValue" => pure .selfValue
+      | "Hole" => pure .hole
+      | "Tuple" => ExprKind.tuple <$> list e v
+      | "Set" => ExprKind.set <$> list e v
+      | "SetOf" => return .setOf (← e (← fld v "value")) (← binders v) (← opt e (← fld v "filter"))
+      | "Map" => ExprKind.map <$> list (pair e e) v
+      | "MapOf" => return .mapOf (← e (← fld v "key")) (← e (← fld v "value")) (← binders v)
+      | "Seq" => ExprKind.seq <$> list e v
+      | "SeqOf" => return .seqOf (← e (← fld v "value")) (← binders v) (← opt e (← fld v "filter"))
+      | "Struct" => return .struct (← decodePath (← fld v "path")) (← list (pair decodeIdent (opt e)) (← fld v "fields")) (← opt e (← fld v "base"))
+      | "Call" => return .call (← e (← fld v "callee")) (← list decodeArg (← fld v "args"))
+      | "Method" => return .method (← e (← fld v "receiver")) (← decodeIdent (← fld v "method")) (← list decodeArg (← fld v "args"))
+      | "Field" => return .field (← e (← fld v "base")) (← decodeIdent (← fld v "field"))
+      | "Component" => return .component (← e (← fld v "base")) (← nat (← fld v "index")) (← decodeSpan (← fld v "index_span"))
+      | "Index" => return .index (← e (← fld v "base")) (← e (← fld v "index"))
+      | "Unary" => return .unary (← decodeUnary (← fld v "op")) (← e (← fld v "operand"))
+      | "Binary" => return .binary (← decodeBinary (← fld v "op")) (← e (← fld v "lhs")) (← e (← fld v "rhs"))
+      | "Range" => return .range (← e (← fld v "lo")) (← e (← fld v "hi")) (← bool (← fld v "inclusive"))
+      | "If" => return .if_ (← e (← fld v "cond")) (← decodeBlock (← fld v "then")) (← opt e (← fld v "otherwise"))
+      | "Match" => return .match_ (← e (← fld v "scrutinee")) (← list decodeArm (← fld v "arms"))
+      | "Block" => ExprKind.block <$> decodeBlock v
+      | "Within" => return .within (← nat (← fld v "changes")) (← decodeBlock (← fld v "body"))
+      | "Quant" => return .quant (← decodeQuant (← fld v "quant")) (← binders v) (← decodeBlock (← fld v "body"))
+      | "Any" => do
+        let (bk, bv) ← variant (← fld v "body")
+        let body ← match bk with
+          | "Arms" => AnyBody.arms <$> list e bv
+          | "Block" => AnyBody.block <$> decodeBlock bv
+          | _ => throw s!"unknown AnyBody {bk}"
+        return .any (← binders v) body
+      | "Random" => return .random (← decodeIdent (← fld v "name")) (← e (← fld v "set")) (← decodeBlock (← fld v "outcome"))
+      | "Closure" => return .closure (← list decodeParam (← fld v "params")) (← e (← fld v "body"))
+      | _ => throw s!"unknown ExprKind {k}"
+
+  partial def decodeExpr (j : Json) : D Expr := do
+    let (k, v) ← variant (← fld j "kind")
+    let span ← decodeSpan (← fld j "span")
+    return .mk (← decodeExprKind k v) span
+
+end
+
+def decodeFieldDecl (j : Json) : D FieldDecl :=
+  return ⟨← decodeIdent (← fld j "name"), ← decodeTypeExpr (← fld j "ty"), ← decodeSpan (← fld j "span")⟩
+
+def decodeFnKind (j : Json) : D FnKind := do
+  match ← str j with
+  | "Fn" => pure .fn | "Action" => pure .action
+  | k => throw s!"unknown FnKind {k}"
+
+def decodeFnItem (j : Json) : D FnItem :=
+  return { kind := ← decodeFnKind (← fld j "kind"), name := ← decodeIdent (← fld j "name"), selfParam := ← opt decodeSpan (← fld j "self_param"), params := ← list decodeParam (← fld j "params"), ret := ← decodeTypeExpr (← fld j "ret"), body := ← decodeBlock (← fld j "body"), span := ← decodeSpan (← fld j "span") }
+
+def decodeModelEntry (j : Json) : D ModelEntry := do
+  let (k, v) ← variant j
+  let span ← decodeSpan (← fld v "span")
+  match k with
+  | "Atoms" => return .atoms (← decodeIdent (← fld v "ty")) (← list decodeIdent (← fld v "atoms")) span
+  | "Const" => return .const (← decodeIdent (← fld v "name")) (← decodeExpr (← fld v "value")) span
+  | "Set" => return .set (← decodeIdent (← fld v "key")) (← decodeExpr (← fld v "value")) span
+  | "Spec" => return .spec (← decodePath (← fld v "spec")) span
+  | "Refines" =>
+    let r := fun x => return ({ spec := ← decodePath (← fld x "spec"), map := ← decodePath (← fld x "map"), span := ← decodeSpan (← fld x "span") } : Refinement)
+    return .refines (← list r (← fld v "refinements")) span
+  | "Handler" => return .handler (← decodeIdent (← fld v "iface")) (← decodeIdent (← fld v "handler")) span
+  | _ => throw s!"unknown ModelEntry {k}"
+
+def decodeItem (j : Json) : D Item := do
+  let (k, v) ← variant j
+  let span ← decodeSpan (← fld v "span")
+  match k with
+  | "Use" =>
+    let m ← fld v "module"
+    let module : ModulePath := { dirs := ← list decodeIdent (← fld m "dirs"), file := ← decodeIdent (← fld m "file"), span := ← decodeSpan (← fld m "span") }
+    let given := fun g => do
+      let (gk, gv) ← variant g
+      let gs ← decodeSpan (← fld gv "span")
+      match gk with
+      | "Type" => return Given.type (← decodeIdent (← fld gv "name")) (← decodeTypeExpr (← fld gv "ty")) gs
+      | "Const" => return Given.const (← decodeIdent (← fld gv "name")) (← decodeExpr (← fld gv "value")) gs
+      | _ => throw s!"unknown Given {gk}"
+    return .use { module, alias := ← opt decodeIdent (← fld v "alias"), givens := ← list given (← fld v "givens"), span }
+  | "Const" => return .const { name := ← decodeIdent (← fld v "name"), ty := ← decodeTypeExpr (← fld v "ty"), value := ← opt decodeExpr (← fld v "value"), span }
+  | "Type" =>
+    let (dk, dv) ← variant (← fld v "def")
+    let ctor := fun c => do
+      let (pk, pv) ← variant (← fld c "payload")
+      let payload ← match pk with
+        | "None" => pure Payload.none
+        | "Positional" => Payload.positional <$> list decodeTypeExpr pv
+        | "Named" => Payload.named <$> list decodeFieldDecl pv
+        | _ => throw s!"unknown Payload {pk}"
+      return ({ name := ← decodeIdent (← fld c "name"), payload, span := ← decodeSpan (← fld c "span") } : CtorDecl)
+    let def_ ← match dk with
+      | "Atoms" => pure TypeDef.atoms
+      | "Variant" => TypeDef.variant <$> list ctor dv
+      | "Alias" => TypeDef.alias <$> decodeTypeExpr dv
+      | _ => throw s!"unknown TypeDef {dk}"
+    return .type { name := ← decodeIdent (← fld v "name"), def_, span }
+  | "Struct" => return .struct { name := ← decodeIdent (← fld v "name"), fields := ← list decodeFieldDecl (← fld v "fields"), derived := ← list decodeFnItem (← fld v "derived"), span }
+  | "Impl" => return .impl { ty := ← decodeIdent (← fld v "ty"), items := ← list decodeFnItem (← fld v "items"), span }
+  | "Fn" => Item.fn <$> decodeFnItem v
+  | "Spec" => return .spec { name := ← decodeIdent (← fld v "name"), entries := ← list decodeModelEntry (← fld v "entries"), span }
+  | "Model" => return .model { name := ← decodeIdent (← fld v "name"), base := ← opt decodeIdent (← fld v "base"), entries := ← list decodeModelEntry (← fld v "entries"), span }
+  | "Interface" =>
+    let op := fun o => return ({ name := ← decodeIdent (← fld o "name"), selfParam := ← opt decodeSpan (← fld o "self_param"), params := ← list decodeParam (← fld o "params"), ret := ← decodeTypeExpr (← fld o "ret"), span := ← decodeSpan (← fld o "span") } : OpDecl)
+    return .interface { name := ← decodeIdent (← fld v "name"), ops := ← list op (← fld v "ops"), span }
+  | _ => throw s!"unknown Item {k}"
+
+def decodeFile (j : Json) : D File := return ⟨← list decodeItem (← fld j "items")⟩
+
+def decodeGraph (j : Json) : D Graph := do
+  let sf := fun f => return ({ path := ← str (← fld f "path"), module := ← opt str (← fld f "module"),
+                               ast := ← decodeFile (← fld f "ast") } : SourceFile)
+  return { entry := ← str (← fld j "entry"), root := ← str (← fld j "root"),
+           models := ← list str (← fld j "models"),
+           lowered := ← ((← (← fld j "lowered").getObj?).toList).mapM
+             (fun (k, v) => return (k, ← opt str v)),
+           files := ← list sf (← fld j "files") }
+
+/-! ## Encoding, exactly as serde writes it -/
+
+def obj (kvs : List (String × Json)) : Json := Json.mkObj kvs
+def tag (k : String) (v : Json) : Json := obj [(k, v)]
+def jnat (n : Nat) : Json := .num (JsonNumber.fromNat n)
+def jint (n : Int) : Json := .num (JsonNumber.fromInt n)
+def jopt {α} (f : α → Json) : Option α → Json
+  | none => .null
+  | some a => f a
+def jlist {α} (f : α → Json) (xs : List α) : Json := .arr (xs.map f).toArray
+
+def encSpan (s : Span) : Json := obj [("lo", jnat s.lo), ("hi", jnat s.hi)]
+def encIdent (i : Ident) : Json := obj [("text", .str i.text), ("span", encSpan i.span)]
+def encPath (p : Path) : Json := obj [("segments", jlist encIdent p.segments), ("span", encSpan p.span)]
+def encUnary : UnaryOp → Json | .not => "Not" | .neg => "Neg"
+def encBinary (op : BinaryOp) : Json :=
+  .str ((binaryOps.find? (·.2 == op)).map (·.1) |>.getD "?")
+def encQuant (q : Quant) : Json := .str ((quants.find? (·.2 == q)).map (·.1) |>.getD "?")
+
+mutual
+  partial def encTypeExpr : TypeExpr → Json
+    | .mk k s =>
+      let kind := match k with
+        | .path p args => tag "Path" (.arr #[encPath p, jlist encTypeExpr args])
+        | .tuple xs => tag "Tuple" (jlist encTypeExpr xs)
+        | .range lo hi inc => tag "Range" (obj [("lo", encExpr lo), ("hi", encExpr hi), ("inclusive", .bool inc)])
+      obj [("kind", kind), ("span", encSpan s)]
+
+  partial def encBinder : Binder → Json
+    | .mk p d s =>
+      let dom := match d with
+        | .in_ e => tag "In" (encExpr e)
+        | .type t => tag "Type" (encTypeExpr t)
+      obj [("pattern", encPattern p), ("domain", dom), ("span", encSpan s)]
+
+  partial def encArg : Arg → Json
+    | .mk n v => obj [("name", jopt encIdent n), ("value", encExpr v)]
+
+  partial def encParam : Param → Json
+    | .mk n t s => obj [("name", encIdent n), ("ty", encTypeExpr t), ("span", encSpan s)]
+
+  partial def encArm : Arm → Json
+    | .mk p b s => obj [("pattern", encPattern p), ("body", encExpr b), ("span", encSpan s)]
+
+  partial def encStmt : Stmt → Json
+    | .let_ p t v s => tag "Let" (obj [("pattern", encPattern p), ("ty", jopt encTypeExpr t),
+        ("value", encExpr v), ("span", encSpan s)])
+    | .require c s => tag "Require" (obj [("cond", encExpr c), ("span", encSpan s)])
+    | .requireLet p v s => tag "RequireLet" (obj [("pattern", encPattern p), ("value", encExpr v),
+        ("span", encSpan s)])
+
+  partial def encBlock : Block → Json
+    | .mk ss t s => obj [("stmts", jlist encStmt ss), ("tail", encExpr t), ("span", encSpan s)]
+
+  partial def encPattern : Pattern → Json
+    | .mk k s =>
+      let kind := match k with
+        | .wild => "Wild"
+        | .path p => tag "Path" (encPath p)
+        | .int n => tag "Int" (jint n)
+        | .bitVec l => tag "BitVec" (.str l)
+        | .bool b => tag "Bool" (.bool b)
+        | .positional p xs => tag "Positional" (.arr #[encPath p, jlist encPattern xs])
+        | .named p fs r => tag "Named" (obj [("path", encPath p),
+            ("fields", jlist (fun (i, q) => .arr #[encIdent i, jopt encPattern q]) fs), ("rest", .bool r)])
+        | .tuple xs => tag "Tuple" (jlist encPattern xs)
+        | .or xs => tag "Or" (jlist encPattern xs)
+      obj [("kind", kind), ("span", encSpan s)]
+
+  partial def encExpr : Expr → Json
+    | .mk k s =>
+      let e := encExpr
+      let bs := jlist encBinder
+      let kind := match k with
+        | .bool b => tag "Bool" (.bool b)
+        | .int n => tag "Int" (jint n)
+        | .bitVec l => tag "BitVec" (.str l)
+        | .path p => tag "Path" (encPath p)
+        | .selfValue => "SelfValue"
+        | .hole => "Hole"
+        | .tuple xs => tag "Tuple" (jlist e xs)
+        | .set xs => tag "Set" (jlist e xs)
+        | .setOf v b f => tag "SetOf" (obj [("value", e v), ("binders", bs b), ("filter", jopt e f)])
+        | .map xs => tag "Map" (jlist (fun (a, b) => .arr #[e a, e b]) xs)
+        | .mapOf k v b => tag "MapOf" (obj [("key", e k), ("value", e v), ("binders", bs b)])
+        | .seq xs => tag "Seq" (jlist e xs)
+        | .seqOf v b f => tag "SeqOf" (obj [("value", e v), ("binders", bs b), ("filter", jopt e f)])
+        | .struct p fs b => tag "Struct" (obj [("path", encPath p),
+            ("fields", jlist (fun (i, x) => .arr #[encIdent i, jopt e x]) fs), ("base", jopt e b)])
+        | .call c a => tag "Call" (obj [("callee", e c), ("args", jlist encArg a)])
+        | .method r m a => tag "Method" (obj [("receiver", e r), ("method", encIdent m), ("args", jlist encArg a)])
+        | .field b f => tag "Field" (obj [("base", e b), ("field", encIdent f)])
+        | .component b i is => tag "Component" (obj [("base", e b), ("index", jnat i), ("index_span", encSpan is)])
+        | .index b i => tag "Index" (obj [("base", e b), ("index", e i)])
+        | .unary op x => tag "Unary" (obj [("op", encUnary op), ("operand", e x)])
+        | .binary op a b => tag "Binary" (obj [("op", encBinary op), ("lhs", e a), ("rhs", e b)])
+        | .range lo hi inc => tag "Range" (obj [("lo", e lo), ("hi", e hi), ("inclusive", .bool inc)])
+        | .if_ c t o => tag "If" (obj [("cond", e c), ("then", encBlock t), ("otherwise", jopt e o)])
+        | .match_ x arms => tag "Match" (obj [("scrutinee", e x), ("arms", jlist encArm arms)])
+        | .block b => tag "Block" (encBlock b)
+        | .within n b => tag "Within" (obj [("changes", jnat n), ("body", encBlock b)])
+        | .quant q b body => tag "Quant" (obj [("quant", encQuant q), ("binders", bs b), ("body", encBlock body)])
+        | .any b body =>
+          let bj := match body with
+            | .arms xs => tag "Arms" (jlist e xs)
+            | .block bl => tag "Block" (encBlock bl)
+          tag "Any" (obj [("binders", bs b), ("body", bj)])
+        | .random n x o => tag "Random" (obj [("name", encIdent n), ("set", e x), ("outcome", encBlock o)])
+        | .closure ps b => tag "Closure" (obj [("params", jlist encParam ps), ("body", e b)])
+      obj [("kind", kind), ("span", encSpan s)]
+end
+
+def encFieldDecl (f : FieldDecl) : Json :=
+  obj [("name", encIdent f.name), ("ty", encTypeExpr f.ty), ("span", encSpan f.span)]
+
+def encFnItem (f : FnItem) : Json :=
+  obj [("kind", .str (match f.kind with | .fn => "Fn" | .action => "Action")), ("name", encIdent f.name),
+       ("self_param", jopt encSpan f.selfParam), ("params", jlist encParam f.params),
+       ("ret", encTypeExpr f.ret), ("body", encBlock f.body), ("span", encSpan f.span)]
+
+def encModelEntry : ModelEntry → Json
+  | .atoms t a s => tag "Atoms" (obj [("ty", encIdent t), ("atoms", jlist encIdent a), ("span", encSpan s)])
+  | .const n v s => tag "Const" (obj [("name", encIdent n), ("value", encExpr v), ("span", encSpan s)])
+  | .set k v s => tag "Set" (obj [("key", encIdent k), ("value", encExpr v), ("span", encSpan s)])
+  | .spec p s => tag "Spec" (obj [("spec", encPath p), ("span", encSpan s)])
+  | .refines rs s => tag "Refines" (obj [("refinements", jlist (fun r =>
+      obj [("spec", encPath r.spec), ("map", encPath r.map), ("span", encSpan r.span)]) rs), ("span", encSpan s)])
+  | .handler i h s => tag "Handler" (obj [("iface", encIdent i), ("handler", encIdent h), ("span", encSpan s)])
+
+def encItem : Item → Json
+  | .use u => tag "Use" (obj [("module", obj [("dirs", jlist encIdent u.module.dirs),
+        ("file", encIdent u.module.file), ("span", encSpan u.module.span)]),
+      ("alias", jopt encIdent u.alias),
+      ("givens", jlist (fun
+        | .type n t s => tag "Type" (obj [("name", encIdent n), ("ty", encTypeExpr t), ("span", encSpan s)])
+        | .const n v s => tag "Const" (obj [("name", encIdent n), ("value", encExpr v), ("span", encSpan s)])) u.givens),
+      ("span", encSpan u.span)])
+  | .const c => tag "Const" (obj [("name", encIdent c.name), ("ty", encTypeExpr c.ty),
+      ("value", jopt encExpr c.value), ("span", encSpan c.span)])
+  | .type t =>
+    let def_ := match t.def_ with
+      | .atoms => "Atoms"
+      | .variant cs => tag "Variant" (jlist (fun c =>
+          let p := match c.payload with
+            | .none => "None"
+            | .positional ts => tag "Positional" (jlist encTypeExpr ts)
+            | .named fs => tag "Named" (jlist encFieldDecl fs)
+          obj [("name", encIdent c.name), ("payload", p), ("span", encSpan c.span)]) cs)
+      | .alias ty => tag "Alias" (encTypeExpr ty)
+    tag "Type" (obj [("name", encIdent t.name), ("def", def_), ("span", encSpan t.span)])
+  | .struct s => tag "Struct" (obj [("name", encIdent s.name), ("fields", jlist encFieldDecl s.fields),
+      ("derived", jlist encFnItem s.derived), ("span", encSpan s.span)])
+  | .impl i => tag "Impl" (obj [("ty", encIdent i.ty), ("items", jlist encFnItem i.items), ("span", encSpan i.span)])
+  | .fn f => tag "Fn" (encFnItem f)
+  | .spec s => tag "Spec" (obj [("name", encIdent s.name), ("entries", jlist encModelEntry s.entries),
+      ("span", encSpan s.span)])
+  | .model m => tag "Model" (obj [("name", encIdent m.name), ("base", jopt encIdent m.base),
+      ("entries", jlist encModelEntry m.entries), ("span", encSpan m.span)])
+  | .interface i => tag "Interface" (obj [("name", encIdent i.name), ("ops", jlist (fun o =>
+      obj [("name", encIdent o.name), ("self_param", jopt encSpan o.selfParam), ("params", jlist encParam o.params),
+           ("ret", encTypeExpr o.ret), ("span", encSpan o.span)]) i.ops), ("span", encSpan i.span)])
+
+def encFile (f : File) : Json := obj [("items", jlist encItem f.items)]
+
+def encGraph (g : Graph) : Json :=
+  obj [("entry", .str g.entry), ("root", .str g.root), ("models", jlist .str g.models),
+       ("lowered", obj (g.lowered.map fun (m, v) => (m, jopt .str v))),
+       ("files", jlist (fun f => obj [("path", .str f.path), ("module", jopt .str f.module),
+         ("ast", encFile f.ast)]) g.files)]
+
+end Surface

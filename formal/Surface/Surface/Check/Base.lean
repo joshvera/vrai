@@ -1,0 +1,521 @@
+import Std.Data.HashMap
+import Surface.Syntax
+import Surface.Effects
+
+/-!
+# `check`: names and types of the `.spock` surface (F0019 S2)
+
+The static semantics of a model: which source graphs and models are well formed, and the type of
+every expression. It follows `spock_types::lower` (the Vrai repo's `spock/crates/spock_types`)
+pass for pass and rule for rule, without building IR: where `lower.rs` decides a type from the
+IR it built (a literal, a negated literal), `check` keeps the same fact beside the type (`V`).
+
+`check` is an executable definition, in the sense of F0019 §"Semantic decisions" 1: the
+algorithm is the definition. D0 compares its verdict with `lower.rs`'s on the corpus; D0.5
+compares the types.
+
+Mirrored: the source graph's units and `use` givens; model inheritance; types, aliases, ranges,
+`Option`, structs, variants and atoms; constants and their order; functions, actions, methods
+and derived fields; every expression form, bidirectionally with `lower.rs`'s expected types,
+`Nat` boundaries, sibling widening and `Option` coercions; patterns and Maranget's
+exhaustiveness; action steps; model settings; temporal formulas and fairness; refinements; the
+recursive-action check.
+
+Not mirrored (each only rejects, so `check` accepts a superset): the effect checks (see
+`Surface.Effects`); `crate::order::order_consts` (constants whose values call functions that read
+later constants); `Program::probability_model`; the `log` action's call-chain shape; the depth
+bounds of branching and past formulas; nesting-depth limits (`MAX_EXPR_DEPTH`).
+-/
+
+namespace Surface.Check
+open Surface
+
+/-! ## Types -/
+
+/-- A type, as `spock_ir::Type` with interned ids replaced by structure: `Option<T>` is its own
+constructor (`lower.rs` makes one variant per inner type), and a range's bounds are the
+canonical text of their constant expressions (`lower.rs` shares one constant per lowered
+expression). -/
+inductive Ty where
+  | bool | int | nat
+  | range (lo hi : String)
+  | def_ (id : Nat)
+  | option (inner : Ty)
+  | set (t : Ty)
+  | seq (t : Ty)
+  | map (k v : Ty)
+  | tuple (ts : List Ty)
+  | bv (signed : Bool) (bits : Nat)
+  deriving BEq, Inhabited, Repr
+
+structure Field where
+  name : String
+  ty : Ty
+  deriving Inhabited
+
+structure Ctor where
+  name : String
+  fields : List Field
+  deriving Inhabited
+
+inductive DefKind where
+  | atoms (names : List String)
+  | abstract
+  | struct (fields : List Field)
+  | variant (ctors : List Ctor)
+  deriving Inhabited
+
+structure TypeDef where
+  name : String
+  kind : DefKind
+  deriving Inhabited
+
+inductive TypeName where
+  | def_ (id : Nat)
+  /-- An alias, or a type a `use` gives, with the unit whose names its target means. -/
+  | alias (target : TypeExpr) (unit : Nat)
+
+instance : Inhabited File := ⟨⟨[]⟩⟩
+instance : Inhabited FnItem :=
+  ⟨{ kind := .fn, name := default, selfParam := none, params := [], ret := default,
+     body := default, span := default }⟩
+
+inductive Callable where
+  | fn (params : List Ty) (ret : Ty)
+  | action (params : List Ty) (ret : Ty)
+  | formula (item : FnItem) (fairness : Bool) (unit : Nat)
+  deriving Inhabited
+
+def bvType? (s : String) : Option Ty :=
+  let signed? := if s.startsWith "u" then some false else if s.startsWith "i" then some true else none
+  signed?.bind fun signed =>
+    match (s.drop 1).toString with
+    | "8" => some (.bv signed 8) | "16" => some (.bv signed 16)
+    | "32" => some (.bv signed 32) | "64" => some (.bv signed 64)
+    | _ => none
+
+/-- A fixed-width literal's type: digits, then `u8`..`i64`. -/
+def bvLiteral? (raw : String) : Option Ty :=
+  let suffix := raw.dropWhile (fun c => c != 'u' && c != 'i')
+  bvType? suffix.toString
+
+/-! ## State -/
+
+structure Diag where
+  file : Option String := none
+  span : Span
+  msg : String
+  deriving Repr, Inhabited
+
+structure SrcUnit where
+  file : File
+  path : String
+  pre : String
+  used : Option (UseItem × Nat)
+  uses : List (String × Nat)
+
+instance : Inhabited SrcUnit := ⟨⟨default, "", "", none, []⟩⟩
+
+structure ResolvedModel where
+  name : Ident
+  span : Span
+  entries : List ModelEntry
+
+instance : Inhabited ResolvedModel := ⟨⟨default, default, []⟩⟩
+
+structure ConstDef where
+  item : ConstItem
+  unit : Nat
+  value : Option Expr
+  valueUnit : Nat
+  fromModel : Bool
+
+instance : Inhabited ConstItem := ⟨⟨default, default, none, default⟩⟩
+instance : Inhabited ConstDef := ⟨⟨default, 0, none, 0, false⟩⟩
+
+inductive Ctx where
+  | fn | action
+  | const (model : Bool)
+  | formula
+  deriving BEq, Inhabited
+
+structure Body where
+  /-- Innermost scope first; within a scope, latest binding first. -/
+  scopes : List (List (String × Ty)) := [[]]
+  hasSelf : Bool := false
+  selfTy : Ty := .bool
+  owner : Option Ty := none
+  ctx : Ctx
+  deriving Inhabited
+
+structure St where
+  units : Array SrcUnit
+  cur : Nat := 0
+  model : ResolvedModel
+  types : Array TypeDef := #[]
+  names : Std.HashMap String TypeName := {}
+  aliasStack : List String := []
+  aliasTys : Std.HashMap String Ty := {}
+  ctors : Std.HashMap String (List (Nat × Nat)) := {}
+  consts : Std.HashMap String ConstDef := {}
+  constOrder : List String := []
+  constTys : Std.HashMap String Ty := {}
+  constStack : List String := []
+  atoms : Std.HashMap String (List (Nat × Nat)) := {}
+  callables : Std.HashMap String Callable := {}
+  callableOrder : List String := []
+  specs : Std.HashMap String (SpecItem × Nat) := {}
+  /-- Derived fields: owner type, name, the method's key, and type. -/
+  derived : List (Nat × String × Ty) := []
+  body : Body := { ctx := .fn }
+  /-- The callable whose body is being checked, for the recursive-action check. -/
+  within : Option String := none
+  /-- For each callable, the callables its body calls, asks `enabled` of, or steps. -/
+  refs : Std.HashMap String (List String) := {}
+  /-- For each action, the actions its body takes steps of. -/
+  stepped : Std.HashMap String (List String) := {}
+  /-- Each range bound's name, as the first constant `lower.rs` made for it is named. -/
+  boundNames : Std.HashMap String String := {}
+  /-- Every expression's type, with its file and span, when `record` (D0.5). -/
+  record : Bool := false
+  typed : Array (String × Span × Ty) := #[]
+  /-- What the model's `expect` setting says, as text. -/
+  expect : String := "ok"
+
+abbrev M := StateT St (Except Diag)
+
+def err {α} (span : Span) (msg : String) : M α := throw { span, msg }
+
+/-- `err` at `M Unit`, for `unless` and `if` without `else`. -/
+def bad (span : Span) (msg : String) : M Unit := err span msg
+
+def unit : M SrcUnit := do let s ← get; return s.units[s.cur]!
+
+def q (name : String) : M String := return (← unit).pre ++ name
+
+/-- Runs `f` with `u`'s names, and puts an error without a file in `u`'s file. -/
+def inUnit {α} (u : Nat) (f : M α) : M α := do
+  let outer := (← get).cur
+  modify fun s => { s with cur := u }
+  let path := (← get).units[u]!.path
+  let r ← tryCatch f fun d => do
+    modify fun s => { s with cur := outer }
+    throw (if d.file.isNone then { d with file := some path } else d)
+  modify fun s => { s with cur := outer }
+  return r
+
+def pathText (p : Path) : String := "::".intercalate (p.segments.map (·.text))
+
+/-- The unit a path's leading `use` names lead to, and the rest of the path. -/
+def scopedPath (p : Path) : M (Nat × List Ident) := do
+  let s ← get
+  let rec go (u : Nat) : List Ident → Nat × List Ident
+    | r@(h :: t@(_ :: _)) => match s.units[u]!.uses.lookup h.text with
+      | some c => go c t
+      | none => (u, r)
+    | r => (u, r)
+  return go s.cur p.segments
+
+def qualify (p : Path) : M String := do
+  let (u, rest) ← scopedPath p
+  return (← get).units[u]!.pre ++ "::".intercalate (rest.map (·.text))
+
+def defOf (id : Nat) : M TypeDef := return (← get).types[id]!
+
+partial def showTy (t : Ty) : M String := do
+  match t with
+  | .bool => return "Bool" | .int => return "Int" | .nat => return "Nat"
+  | .bv s b => return s!"{if s then "i" else "u"}{b}"
+  | .range lo hi =>
+    let n := (← get).boundNames
+    return s!"{n.getD lo lo}..={n.getD hi hi}"
+  | .def_ id => return (← defOf id).name
+  | .option i => return s!"Option<{← showTy i}>"
+  | .set t => return s!"Set<{← showTy t}>"
+  | .seq t => return s!"Seq<{← showTy t}>"
+  | .map k v => return s!"Map<{← showTy k}, {← showTy v}>"
+  | .tuple ts => return s!"({", ".intercalate (← ts.mapM showTy)})"
+
+def showQ (t : Ty) : M String := return s!"`{← showTy t}`"
+
+def isInt : Ty → Bool
+  | .int | .range .. | .nat => true
+  | _ => false
+
+def isBv : Ty → Bool
+  | .bv .. => true
+  | _ => false
+
+def structFields (t : Ty) : M (Option (Nat × List Field)) := do
+  match t with
+  | .def_ id => match (← defOf id).kind with
+    | .struct fs => return some (id, fs)
+    | _ => return none
+  | _ => return none
+
+/-- A variant's constructors; `Option<T>` is `None | Some(T)`. -/
+def variantCtors (t : Ty) : M (Option (List Ctor)) := do
+  match t with
+  | .option i => return some [⟨"None", []⟩, ⟨"Some", [⟨"0", i⟩]⟩]
+  | .def_ id => match (← defOf id).kind with
+    | .variant cs => return some cs
+    | _ => return none
+  | _ => return none
+
+/-- `Type::Def`'s name, for method keys. -/
+def defName? (t : Ty) : M (Option String) := do
+  match t with
+  | .def_ id => return some (← defOf id).name
+  | _ => return none
+
+/-! ## Compatibility, `Nat` and coercions (lower.rs `compatible`, `needs_coerce`, nat.rs) -/
+
+def narrowsToNat (from_ to : Ty) : Bool :=
+  (match from_ with | .int | .range .. => true | _ => false) && to == .nat
+
+partial def needsCoerce (from_ to : Ty) : Bool :=
+  if from_ == to then false
+  else if narrowsToNat from_ to then true
+  else match from_, to with
+    | .option _, .option _ => true
+    | .set a, .set b | .seq a, .seq b => needsCoerce a b
+    | .map k1 v1, .map k2 v2 => needsCoerce k1 k2 || needsCoerce v1 v2
+    | .tuple as_, .tuple bs => as_.length == bs.length && (as_.zip bs).any fun (a, b) => needsCoerce a b
+    | _, _ => false
+
+/-- The type of `coerce_expr(e, want)` when `e` has type `from_`. -/
+def coerceTy (from_ want : Ty) : Ty :=
+  if !needsCoerce from_ want then from_
+  else if narrowsToNat from_ want then .nat
+  else match from_, want with
+    | .option _, .option _ | .tuple _, .tuple _ | .set _, .set _ | .map .., .map .. => want
+    | _, _ => from_
+
+partial def compatible (from_ to : Ty) : Bool :=
+  if from_ == to then true
+  else match from_, to with
+    | a, b => if isInt a && isInt b then true else match a, b with
+      | .option ia, .option ib => compatible ia ib
+      | .set a, .set b => compatible a b
+      | .seq a, .seq b => compatible a b && !needsCoerce a b
+      | .map ka va, .map kb vb => compatible ka kb && !needsCoerce ka kb && compatible va vb
+      | .tuple as_, .tuple bs => as_.length == bs.length && (as_.zip bs).all fun (x, y) => compatible x y
+      | _, _ => false
+
+/-- `Nat` read as `Int`, everywhere (nat.rs `sibling_ty`). -/
+partial def siblingTy : Ty → Ty
+  | .nat => .int
+  | .option i => .option (siblingTy i)
+  | .set t => .set (siblingTy t)
+  | .seq t => .seq (siblingTy t)
+  | .map k v => .map (siblingTy k) (siblingTy v)
+  | .tuple ts => .tuple (ts.map siblingTy)
+  | t => t
+
+/-- Ranges and `Nat` read as `Int` (lower.rs `erase`). -/
+partial def erase : Ty → Ty
+  | .range .. | .nat => .int
+  | .option i => .option (erase i)
+  | .set t => .set (erase t)
+  | .seq t => .seq (erase t)
+  | .map k v => .map (erase k) (erase v)
+  | .tuple ts => .tuple (ts.map erase)
+  | t => t
+
+def probeTy : Ty → Ty
+  | .nat => .int
+  | .set .nat => .set .int
+  | t => t
+
+def operandTy (op : BinaryOp) (left : Ty) : Ty :=
+  match op with
+  | .sub | .intersect => probeTy left
+  | _ => left
+
+def joinSiblings (first : Ty) (tys : List Ty) : Ty :=
+  if tys.all (· == first) then first else siblingTy first
+
+/-- What `check` knows of an expression: its type, and the facts `lower.rs` reads from the IR
+it built: whether it is an integer literal (`ExprKind::Int`), and whether it is a negated
+positive literal (`Unary(Neg, Int(n > 0))`). -/
+structure V where
+  ty : Ty
+  lit : Option Int := none
+  /-- `-n` for a negated positive literal `Unary(Neg, Int(n))`. -/
+  negLit : Option Int := none
+  deriving Inhabited
+
+def V.natural (v : V) : Bool := v.ty == .nat || (v.lit.map (fun n => decide (n ≥ 0))).getD false
+
+def expectTy (found want : Ty) (span : Span) : M Unit := do
+  unless compatible found want do
+    bad span s!"expected {← showQ want}, found {← showQ found}"
+
+/-- `coerce_expr`: the value `v` as a `want`. -/
+def coerce (v : V) (want : Ty) : V :=
+  if !needsCoerce v.ty want then v
+  else if narrowsToNat v.ty want then
+    match v.lit with
+    | some n => if n ≥ 0 then { v with ty := .nat } else { ty := .nat }
+    | none => { ty := .nat }
+  else { ty := coerceTy v.ty want }
+
+/-- `program.finite(ty)`. -/
+partial def finite (t : Ty) : M Bool := do
+  let rec go (t : Ty) (open_ : List Nat) : M Bool := do
+    match t with
+    | .bool | .range .. => return true
+    | .int | .nat | .seq _ | .bv .. => return false
+    | .set t => go t open_
+    | .map k v => return (← go k open_) && (← go v open_)
+    | .tuple ts => ts.allM (go · open_)
+    | .option i => go i open_
+    | .def_ id =>
+      if open_.contains id then return false
+      let fs : List Ty := match (← defOf id).kind with
+        | .atoms _ | .abstract => []
+        | .struct fs => fs.map (·.ty)
+        | .variant cs => cs.flatMap (·.fields.map (·.ty))
+      fs.allM (go · (id :: open_))
+  go t []
+
+/-! ## Bodies -/
+
+def bind (name : String) (t : Ty) : M Unit :=
+  modify fun s => { s with body := { s.body with scopes := match s.body.scopes with
+    | sc :: rest => ((name, t) :: sc) :: rest
+    | [] => [[(name, t)]] } }
+
+def lookup (name : String) : M (Option Ty) := do
+  let b := (← get).body
+  return b.scopes.findSome? fun sc => sc.lookup name
+
+def enter : M Unit := modify fun s => { s with body := { s.body with scopes := [] :: s.body.scopes } }
+def leave : M Unit := modify fun s => { s with body := { s.body with scopes := s.body.scopes.tail } }
+
+/-- Runs `f` inside a new scope, leaving it after, also on an error. -/
+def scope {α} (f : M α) : M α := do
+  enter
+  let r ← tryCatch f fun d => do leave; throw d
+  leave
+  return r
+
+/-- Runs `f` with the body `b`, restoring the current body after. -/
+def withBody {α} (b : Body) (f : M α) : M α := do
+  let outer := (← get).body
+  modify fun s => { s with body := b }
+  let r ← tryCatch f fun d => do modify (fun s => { s with body := outer }); throw d
+  modify fun s => { s with body := outer }
+  return r
+
+def freshBody (ctx : Ctx) : Body := { ctx }
+
+def addRef (callee : String) : M Unit := do
+  if let some w := (← get).within then
+    modify fun s => { s with refs := s.refs.insert w ((s.refs.getD w []) ++ [callee]) }
+
+def addStep (callee : String) : M Unit := do
+  addRef callee
+  if let some w := (← get).within then
+    modify fun s => { s with stepped := s.stepped.insert w ((s.stepped.getD w []) ++ [callee]) }
+
+/-! ## Syntactic helpers -/
+
+def builtinTypes : List String :=
+  ["Bool", "Int", "Nat", "Set", "Map", "Seq", "Option", "Temporal", "Fairness"]
+
+def isUpper (c : Char) : Bool := c.isUpper
+
+/-- Every name `e` mentions (lower.rs `names_in`): the text of each path, and the names of
+calls and struct literals. -/
+partial def namesIn (e : Expr) : List String :=
+  let rec ex : Expr → List String
+    | .mk k _ => match k with
+      | .path p => [pathText p]
+      | .tuple xs | .set xs | .seq xs => xs.flatMap ex
+      | .setOf v bs f | .seqOf v bs f => ex v ++ bs.flatMap bd ++ (f.map ex).getD []
+      | .map kvs => kvs.flatMap fun (k, v) => ex k ++ ex v
+      | .mapOf k v bs => ex k ++ ex v ++ bs.flatMap bd
+      | .struct p fs b => [pathText p] ++ fs.flatMap (fun (n, v) => (v.map ex).getD [n.text]) ++ (b.map ex).getD []
+      | .call c args => ex c ++ args.flatMap fun (.mk _ v) => ex v
+      | .method r _ args => ex r ++ args.flatMap fun (.mk _ v) => ex v
+      | .field b _ | .component b _ _ => ex b
+      | .index b i => ex b ++ ex i
+      | .unary _ e => ex e
+      | .binary _ l r => ex l ++ ex r
+      | .range lo hi _ => ex lo ++ ex hi
+      | .if_ c t o => ex c ++ bl t ++ (o.map ex).getD []
+      | .match_ s arms => ex s ++ arms.flatMap fun (.mk _ b _) => ex b
+      | .block b | .within _ b => bl b
+      | .quant _ bs b => bs.flatMap bd ++ bl b
+      | .any bs (.arms xs) => bs.flatMap bd ++ xs.flatMap ex
+      | .any bs (.block b) => bs.flatMap bd ++ bl b
+      | .random _ s o => ex s ++ bl o
+      | .closure _ b => ex b
+      | _ => []
+  ,  bl : Block → List String
+    | .mk stmts tail _ => stmts.flatMap (fun
+        | .let_ _ _ v _ => ex v
+        | .require c _ => ex c
+        | .requireLet _ v _ => ex v) ++ ex tail
+  ,  bd : Binder → List String
+    | .mk _ (.in_ e) _ => ex e
+    | .mk _ (.type _) _ => []
+  ex e
+
+partial def patternNames : Pattern → List String
+  | .mk (.path p) _ => [pathText p]
+  | .mk (.tuple ps) _ => ps.flatMap patternNames
+  | _ => []
+
+/-- A negative literal, written `-n` or `n < 0` (nat.rs `negative_literal`), read through the
+blocks without statements that lower to their tail. -/
+def V.negative (v : V) : Option Int :=
+  match v.negLit, v.lit with
+  | some n, _ => some n
+  | none, some n => if n < 0 then some n else none
+  | none, none => none
+
+/-- `bound_text`: a range bound's name, as `lower.rs` writes it in types it shows. -/
+partial def boundText (e : Expr) (minusOne : Bool) : String :=
+  let rec text : Expr → String
+    | .mk (.int n) _ => toString n
+    | .mk (.path p) _ => pathText p
+    | .mk (.unary .neg x) _ => s!"-{text x}"
+    | .mk (.binary op l r) _ =>
+      let side (e : Expr) : String := match e with
+        | .mk (.binary ..) _ => s!"({text e})"
+        | _ => text e
+      s!"{side l} {opSym op} {side r}"
+    | _ => ".."
+  match e, minusOne with
+  | .mk (.int n) _, true => toString (n - 1)
+  | .mk (.binary ..) _, true => s!"({text e}) - 1"
+  | _, true => s!"{text e} - 1"
+  | _, false => text e
+where
+  opSym : BinaryOp → String
+    | .implies => "==>" | .or => "||" | .and => "&&" | .eq => "==" | .ne => "!="
+    | .lt => "<" | .le => "<=" | .gt => ">" | .ge => ">=" | .in_ => "in" | .union => "|"
+    | .intersect => "&" | .xor => "^" | .shl => "<<" | .shr => ">>" | .add => "+" | .sub => "-"
+    | .concat => "++" | .mul => "*" | .div => "/" | .rem => "%"
+
+/-- The canonical text of a range bound, as `lower.rs` shares one constant per lowered
+expression: paths qualified, spans dropped. -/
+partial def canon (e : Expr) : M String := do
+  match e with
+  | .mk k _ => match k with
+    | .int n => return toString n
+    | .bool b => return toString b
+    | .path p => qualify p
+    | .unary .neg x => return s!"(-{← canon x})"
+    | .unary .not x => return s!"(!{← canon x})"
+    | .binary op l r => return s!"({← canon l} {reprStr op} {← canon r})"
+    | .block (.mk [] t _) => canon t
+    | .call c args => return s!"{← canon c}({", ".intercalate (← args.mapM fun (.mk _ v) => canon v)})"
+    | .method r m args =>
+      return s!"{← canon r}.{m.text}({", ".intercalate (← args.mapM fun (.mk _ v) => canon v)})"
+    | .field b f => return s!"{← canon b}.{f.text}"
+    | _ => match e with | .mk _ sp => return s!"<expression at {sp.lo}>"
+
+end Surface.Check

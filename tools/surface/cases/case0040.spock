@@ -1,0 +1,9 @@
+struct State { x: 0..=3 }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action step(self) -> State { self }
+    fn a(self) -> Set<Int> { { if self.x > 1 { self.x } else { 5 } } }
+    fn b(self) -> Set<Int> { { if self.x > 1 { 5 } else { self.x } } }
+    fn inv(self) -> Bool { 5 in self.a() && 5 in self.b() }
+}
+model m { init = State::init; next = State::step; invariants = [State::inv]; deadlock = false; }

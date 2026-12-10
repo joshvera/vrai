@@ -3,19 +3,19 @@
 
 use crate::Span;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct File {
     pub items: Vec<Item>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Ident {
     pub text: String,
     pub span: Span,
 }
 
 /// `a`, `State::init`, `Pc::Read`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Path {
     pub segments: Vec<Ident>,
     pub span: Span,
@@ -32,7 +32,7 @@ impl Path {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Item {
     Use(UseItem),
     Const(ConstItem),
@@ -64,7 +64,7 @@ impl Item {
 /// `interface Net { action new() -> Net; action send(self, m: Msg) -> (Net, Sent); }`: an
 /// effect's operations (F0014). A model binds it to a handler struct with `type Net = Bag;`,
 /// and the front end replaces `Net` by `Bag` before lowering.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct InterfaceItem {
     pub name: Ident,
     pub ops: Vec<OpDecl>,
@@ -73,7 +73,7 @@ pub struct InterfaceItem {
 
 /// `action send(self, m: Msg) -> (Net, Sent);`: an operation's signature. Without `self` it is
 /// the interface's constructor.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct OpDecl {
     pub name: Ident,
     pub self_param: Option<Span>,
@@ -85,7 +85,7 @@ pub struct OpDecl {
 /// `use consensus { type Value = Value; }` or `use lib/paxos as small { const N = 1; }`: the
 /// items of another file under the source root (RFD0020), named `consensus::X`, with the types
 /// and constants it leaves to a model given in terms of this file's.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct UseItem {
     /// The used module's path from the root, without `.spock`.
     pub module: ModulePath,
@@ -106,7 +106,7 @@ impl UseItem {
 /// `consensus` or `lib/paxos`: identifiers separated by `/`, naming `lib/paxos.spock` under
 /// the source root. The grammar has no way to write `..` or a leading `/`, so a module path
 /// never leaves the root lexically (RFD0020).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct ModulePath {
     /// The directories under the root, outermost first: `lib` of `lib/paxos`.
     pub dirs: Vec<Ident>,
@@ -128,7 +128,7 @@ impl ModulePath {
 }
 
 /// What a `use` gives the used file.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Given {
     /// `type Value = Value;`.
     Type { name: Ident, ty: TypeExpr, span: Span },
@@ -138,7 +138,7 @@ pub enum Given {
 
 /// `spec main { init = State::init; next = State::next; fairness = [..]; }`: behaviors that
 /// a model can check, or refine.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct SpecItem {
     pub name: Ident,
     /// [`ModelEntry::Set`]s of `init`, `next` and `fairness`.
@@ -147,7 +147,7 @@ pub struct SpecItem {
 }
 
 /// `const N: Int;` or `const LAST: Int = N - 1;`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct ConstItem {
     pub name: Ident,
     pub ty: TypeExpr,
@@ -155,14 +155,14 @@ pub struct ConstItem {
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct TypeItem {
     pub name: Ident,
     pub def: TypeDef,
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum TypeDef {
     /// `type Proc;`: atoms the model gives.
     Atoms,
@@ -172,14 +172,14 @@ pub enum TypeDef {
     Alias(TypeExpr),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct CtorDecl {
     pub name: Ident,
     pub payload: Payload,
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Payload {
     None,
     /// `Some(Int)`.
@@ -188,7 +188,7 @@ pub enum Payload {
     Named(Vec<FieldDecl>),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct StructItem {
     pub name: Ident,
     pub fields: Vec<FieldDecl>,
@@ -198,28 +198,28 @@ pub struct StructItem {
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct FieldDecl {
     pub name: Ident,
     pub ty: TypeExpr,
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct ImplItem {
     pub ty: Ident,
     pub items: Vec<FnItem>,
     pub span: Span,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum FnKind {
     Fn,
     Action,
 }
 
 /// `fn f(self, x: T) -> R { .. }` or `action a(self, x: T) -> State { .. }`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct FnItem {
     pub kind: FnKind,
     pub name: Ident,
@@ -231,7 +231,7 @@ pub struct FnItem {
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Param {
     pub name: Ident,
     pub ty: TypeExpr,
@@ -239,7 +239,7 @@ pub struct Param {
 }
 
 /// `model name { .. }` or `model name { ..base; .. }`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct ModelItem {
     pub name: Ident,
     pub base: Option<Ident>,
@@ -247,7 +247,7 @@ pub struct ModelItem {
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum ModelEntry {
     /// `type Proc = {a, b};`.
     Atoms { ty: Ident, atoms: Vec<Ident>, span: Span },
@@ -265,20 +265,20 @@ pub enum ModelEntry {
 
 /// `consensus::main via State::as_consensus`: the model's behaviors, mapped by the function,
 /// are behaviors of the spec.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Refinement {
     pub spec: Path,
     pub map: Path,
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct TypeExpr {
     pub kind: TypeExprKind,
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum TypeExprKind {
     /// `Int`, `Proc`, `Set<T>`, `Map<K, V>`.
     Path(Path, Vec<TypeExpr>),
@@ -289,14 +289,14 @@ pub enum TypeExprKind {
 }
 
 /// `{ statements; tail }`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Block {
     pub stmts: Vec<Stmt>,
     pub tail: Box<Expr>,
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Stmt {
     /// `let pattern: T = value;`.
     Let { pattern: Pattern, ty: Option<TypeExpr>, value: Expr, span: Span },
@@ -307,13 +307,13 @@ pub enum Stmt {
     RequireLet { pattern: Pattern, value: Expr, span: Span },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Expr {
     pub kind: ExprKind,
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum ExprKind {
     Bool(bool),
     Int(i64),
@@ -439,14 +439,14 @@ pub enum ExprKind {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Arg {
     pub name: Option<Ident>,
     pub value: Expr,
 }
 
 /// What an `any` chooses between, inside its braces.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum AnyBody {
     /// `a, b`: each arm is a step, or a block `{ ..; step }` of its own. An `any` without
     /// binders always has arms, at least one.
@@ -457,7 +457,7 @@ pub enum AnyBody {
 }
 
 /// A Boolean quantifier, `choose`, or `sum`. Nondeterministic choice is [`ExprKind::Any`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Quant {
     All,
     Exists,
@@ -467,14 +467,14 @@ pub enum Quant {
     Sum,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Binder {
     pub pattern: Pattern,
     pub domain: Domain,
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Domain {
     /// `x in s`.
     In(Expr),
@@ -483,7 +483,7 @@ pub enum Domain {
 }
 
 /// A change of a state in a trace, as `spock check` prints one: `pc[a] = Write` (RFD0008).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Change {
     pub path: Vec<PathStep>,
     pub value: Expr,
@@ -491,27 +491,27 @@ pub struct Change {
 }
 
 /// A step of a path into a value: `procs[p].pc` is `[Field(procs), Index(p), Field(pc)]`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum PathStep {
     Field(Ident),
     Component(u32, Span),
     Index(Expr),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Arm {
     pub pattern: Pattern,
     pub body: Expr,
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Pattern {
     pub kind: PatternKind,
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum PatternKind {
     Wild,
     /// A name: a binding, or a constructor or atom without a payload. The checker decides.
@@ -531,13 +531,13 @@ pub enum PatternKind {
     Or(Vec<Pattern>),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum UnaryOp {
     Not,
     Neg,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum BinaryOp {
     Implies,
     Or,

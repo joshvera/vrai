@@ -1,0 +1,9 @@
+
+        struct State { x: Int }
+        action reset() -> State { require true; State { x: 0 } }
+        impl State {
+            action init() -> State { State { x: 0 } }
+            action next(self) -> State { reset() }
+        }
+        model m { init = State::init; next = State::next; deadlock = false; }
+    

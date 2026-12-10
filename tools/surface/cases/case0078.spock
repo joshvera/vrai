@@ -1,0 +1,43 @@
+
+struct State {
+    x: Int,
+}
+
+type Line = | Published { n: Int } | Tail { n: Int }
+
+impl State {
+    action init() -> State {
+        State { x: 0 }
+    }
+
+    action assign(self, v: Int) -> State {
+        Self { x: v }
+    }
+
+    action publish(self, n: Int) -> State {
+        require n >= 0 && n < 3;
+        self.assign(n + 1)
+    }
+
+    action next(self) -> State {
+        any n in 0..3 { self.publish(n) }
+    }
+
+    action from_log(self, line: Line) -> State {
+        match line {
+            Published { n } => {
+                let t = self.publish(n);
+                require t.x == n + 1;
+                t
+            }
+            Tail { n } => self.publish(n),
+        }
+    }
+}
+
+model m {
+    init = State::init;
+    next = State::next;
+    log = State::from_log;
+    deadlock = false;
+}

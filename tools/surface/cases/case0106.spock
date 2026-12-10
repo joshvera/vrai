@@ -1,0 +1,17 @@
+
+        struct State { x: 0..=4 }
+        impl State {
+            action init() -> State { State { x: 0 } }
+            action mv(self, v: 0..=4) -> State {
+                require v != 2;
+                State { x: v }
+            }
+            action step(self) -> State {
+                require self.x < 4;
+                self.mv(self.x + 1)
+            }
+            action process(self) -> State { any { self.step() } }
+            action next(self) -> State { self.process() }
+        }
+        model calls { init = State::init; next = State::next; deadlock = false; }
+        

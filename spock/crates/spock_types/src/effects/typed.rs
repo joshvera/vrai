@@ -27,15 +27,7 @@ pub(crate) fn check(program: &Program) -> Result<(), Diagnostic> {
         if c.inner.contains(&i) {
             continue; // A handler's own action reads its state.
         }
-        let bound: HashSet<LocalId> = a
-            .body
-            .nodes()
-            .filter_map(|s| match s {
-                Step::Bind { local, .. } => Some(*local),
-                _ => None,
-            })
-            .collect();
-        c.step(&a.body, &bound)?;
+        c.step(&a.body)?;
         a.body.visit(&mut |e| calls(e, &mut fns), &mut |_| {});
     }
     let mut done: HashSet<FnId> = HashSet::new();
@@ -176,44 +168,42 @@ impl Check<'_> {
         }
     }
 
-    fn step(&self, s: &Step, bound: &HashSet<LocalId>) -> Result<(), Diagnostic> {
+    fn step(&self, s: &Step) -> Result<(), Diagnostic> {
         match s {
             Step::Yield(e) => self.expr(e, true),
             Step::Stop => Ok(()),
             Step::Let { value, then, .. } => {
-                // Only what an action bind gave, or a part of it (`let (net, r) = ..`), binds
-                // a handler to a new name: an alias (`let s = self`) is refused, so linearity
-                // is about names.
-                let from_bind =
-                    |e: &Expr| matches!(&e.kind, ExprKind::Local(l) if bound.contains(l));
-                let part = from_bind(value)
+                // A local, or a part of one (`let (net, r) = ..`), may bind a handler to a new
+                // name: [`linear`] moves the handler from the old name to the new one, so the
+                // old name is used up (`let b = a`, `let s = self`).
+                let part = matches!(&value.kind, ExprKind::Local(_))
                     || matches!(&value.kind, ExprKind::Component(b, _) if matches!(b.kind, ExprKind::Local(_)));
                 self.expr(value, part)?;
-                self.step(then, bound)
+                self.step(then)
             }
             Step::OneOf { domain, then, .. } => {
                 self.domain(domain)?;
-                self.step(then, bound)
+                self.step(then)
             }
             Step::Random { domain, outcome, .. } => {
                 self.domain(domain)?;
                 self.expr(outcome, true)
             }
-            Step::Any(arms) => arms.iter().try_for_each(|a| self.step(a, bound)),
+            Step::Any(arms) => arms.iter().try_for_each(|a| self.step(a)),
             Step::If { cond, then, otherwise } => {
                 self.expr(cond, false)?;
-                self.step(then, bound)?;
-                self.step(otherwise, bound)
+                self.step(then)?;
+                self.step(otherwise)
             }
             Step::Match { scrutinee, arms } => {
                 // Taking a tuple apart: `let (net, r) = ..`.
                 let tuple = matches!(self.p.ty(scrutinee.ty), Type::Tuple(_));
                 self.expr(scrutinee, tuple)?;
-                arms.iter().try_for_each(|(_, a)| self.step(a, bound))
+                arms.iter().try_for_each(|(_, a)| self.step(a))
             }
             Step::Bind { action, args, then, .. } => {
                 self.bind_args(*action, args)?;
-                self.step(then, bound)
+                self.step(then)
             }
         }
     }

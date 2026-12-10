@@ -1,0 +1,11 @@
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action next(self) -> State { self }
+    fn other(self) -> Bool { true }
+}
+model m {
+    init = State::init;
+    next = State::next;
+    expect = invariant(State::other);
+}

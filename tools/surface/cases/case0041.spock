@@ -1,0 +1,15 @@
+struct State {{ x: 0..=1 }}
+impl State {{
+    action init() -> State {{ State {{ x: 0 }} }}
+    action step(self) -> State {{ self }}
+    fn inv_let(self) -> Bool {{ {nestlet} >= 0 }}
+    fn inv_set(self) -> Bool {{ ({sets}).len() >= 0 }}
+    fn inv_opt(self) -> Bool {{ match {opts} {{ Some(_) => true, None => false }} }}
+    fn inv_if(self) -> Bool {{ ({ifs}) == 0 }}
+}}
+model m {{
+    init = State::init;
+    next = State::step;
+    invariants = [State::inv_let, State::inv_set, State::inv_opt, State::inv_if];
+    deadlock = false;
+}}

@@ -1,0 +1,9 @@
+struct R { a: Int, b: Int = self.a }
+        type V = | A { r: R } | B
+        struct State { v: V }
+        impl State {
+            action init() -> State { State { v: A { r: R { a: 1 } } } }
+            action next(self) -> State { self }
+            fn ok(self) -> Bool { match self.v { A { r } => r.b == 1, B => false } }
+        }
+        model m { init = State::init; next = State::next; deadlock = false; invariants = [State::ok]; }

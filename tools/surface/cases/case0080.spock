@@ -1,0 +1,48 @@
+
+struct State {
+    inbox: Set<Int>,
+    got: Set<Int>,
+    bad: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State { inbox: {}, got: {}, bad: false }
+    }
+
+    action send(self, m: Int) -> State {
+        require !(m in self.inbox) && !(m in self.got);
+        Self { ..self, inbox: self.inbox | {m} }
+    }
+
+    action recv(self, m: Int) -> State {
+        require m in self.inbox;
+        Self { ..self, inbox: self.inbox - {m}, got: self.got | {m} }
+    }
+
+    action lose(self, m: Int) -> State {
+        require m in self.inbox;
+        Self { ..self, inbox: self.inbox - {m} }
+    }
+
+    action poison(self) -> State {
+        Self { ..self, bad: true }
+    }
+
+    action next(self) -> State {
+        any {
+            any m in 0..3 { any { self.send(m), self.recv(m), self.lose(m) } },
+            self.poison(),
+        }
+    }
+
+    fn ok(self) -> Bool { !self.bad }
+}
+
+model m {
+    init = State::init;
+    next = State::next;
+    invariants = [State::ok];
+    hidden = [State::lose];
+    deadlock = false;
+}

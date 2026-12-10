@@ -1,0 +1,8 @@
+type Node = 0..N;
+const N: Int = { n for n: Node }.len();
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: N } }
+    action next(self) -> State { self }
+}
+model m { init = State::init; next = State::next; }

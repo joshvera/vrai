@@ -1,0 +1,10 @@
+name = "Surface"
+version = "0.1.0"
+defaultTargets = ["Surface", "surface"]
+
+[[lean_lib]]
+name = "Surface"
+
+[[lean_exe]]
+name = "surface"
+root = "Main"

@@ -1,0 +1,18 @@
+
+        struct State { x: Int }
+        fn random(x: Int) -> Int { x }
+        fn almost_surely(x: Int) -> Bool { random(x) > 0 }
+        impl State {
+            action init() -> State { State { x: 1 } }
+            action next(self) -> State { any { self, State { x: random(self.x) } } }
+            fn ok(self) -> Bool { almost_surely(self.x) }
+        }
+        fn positively_all() -> Temporal { always(State::ok) }
+        fn still_plain() -> Temporal { positively_all() }
+        model plain {
+            init = State::init;
+            next = State::next;
+            invariants = [State::ok];
+            properties = [still_plain];
+        }
+    

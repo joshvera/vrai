@@ -1,0 +1,133 @@
+import Surface
+
+open Lean (Json)
+
+/-- `surface roundtrip FILE`: for every line of `ast_dump` output in FILE, decode it and encode
+it back, and check the result equals the input. Prints a summary; exits 1 on any mismatch. -/
+def roundtrip (path : String) : IO UInt32 := do
+  let lines := (← IO.FS.lines path).filter (· ≠ "")
+  let mut ok := 0
+  let mut bad := 0
+  let mut files := 0
+  for line in lines do
+    match Json.parse line with
+    | .error e => IO.eprintln s!"parse: {e}"; bad := bad + 1
+    | .ok j =>
+      if (j.getObjVal? "error").isOk then
+        IO.eprintln s!"skip (Rust error): {(j.getObjVal? "entry").toOption.map (·.compress)}"
+        continue
+      match Surface.decodeGraph j with
+      | .error e =>
+        IO.eprintln s!"decode {(j.getObjVal? "entry").toOption.map (·.compress)}: {e}"; bad := bad + 1
+      | .ok g =>
+        files := files + g.files.length
+        if (Surface.encGraph g).compress == j.compress then ok := ok + 1
+        else
+          IO.eprintln s!"mismatch {g.entry}"; bad := bad + 1
+  IO.println s!"entries: {ok} round-trip, {bad} fail; files decoded: {files}"
+  return if bad == 0 then 0 else 1
+
+/-- `surface d0 FILE`: for every model of every entry, compare `check`'s verdict with
+`lower.rs`'s (D0). Fails when `lower.rs` accepts a model `check` rejects; a model only `check`
+accepts is reported and allowed (`check` omits checks that only reject, see `Surface.Check`).
+Also fails when fewer than `min` models were compared, so an empty or broken dump cannot pass. -/
+def d0 (path : String) (min : Nat) : IO UInt32 := do
+  let lines := (← IO.FS.lines path).filter (· ≠ "")
+  let mut agree := 0
+  let mut wider := 0
+  let mut bad := 0
+  let mut sameMsg := 0
+  let mut rejects := 0
+  let mut skipped := 0
+  for line in lines do
+    let .ok j := Json.parse line | IO.eprintln "parse error"; bad := bad + 1
+    if (j.getObjVal? "error").isOk then skipped := skipped + 1; continue
+    match Surface.decodeGraph j with
+    | .error e => IO.eprintln s!"decode: {e}"; bad := bad + 1
+    | .ok g =>
+      for (m, rust) in g.lowered do
+        let lean := Surface.Check.checkModel g m
+        match rust, lean with
+        | none, .ok _ => agree := agree + 1
+        | some r, .error d =>
+          agree := agree + 1
+          rejects := rejects + 1
+          if r == d.msg then sameMsg := sameMsg + 1
+          else IO.println s!"msg {g.entry} {m}: lower.rs: {r} | check: {d.msg}"
+        | some r, .ok _ =>
+          IO.println s!"wider {g.entry} {m}: lower.rs rejects: {r}"; wider := wider + 1
+        | none, .error d =>
+          let file := d.file.getD g.entry
+          IO.println s!"D0 {g.entry} {m}: check rejects at {file}:{d.span.lo}: {d.msg}"; bad := bad + 1
+  IO.println s!"models: {agree} agree ({rejects} rejected by both, {sameMsg} with the same first message), {wider} accepted only by check, {bad} rejected only by check (D0 failures); {skipped} entries the parser rejected"
+  let total := agree + wider + bad
+  if total < min then
+    IO.println s!"FAIL: {total} models compared, expected at least {min}"
+    return 1
+  return if bad == 0 then 0 else 1
+
+/-- `surface why FILE`: `check`'s verdict, with the error's position, for every model. -/
+def why (path : String) : IO UInt32 := do
+  for line in (← IO.FS.lines path).filter (· ≠ "") do
+    let .ok j := Json.parse line | continue
+    let .ok g := Surface.decodeGraph j | continue
+    for (m, _) in g.lowered do
+      match Surface.Check.checkModel g m with
+      | .ok _ => IO.println s!"{g.entry} {m}: ok"
+      | .error d => IO.println s!"{g.entry} {m}: {d.file.getD g.entry}:{d.span.lo}-{d.span.hi}: {d.msg}"
+  return 0
+
+/-- `surface d05 FILE` (from `ast_dump --types`): for every model both accept, the share of
+expressions whose type `check` gives is a type `lower.rs` gives the IR at the same span (D0.5,
+a diagnostic). Prints the first differences. Fails on any difference, on an entry that does not
+decode, a model `check` rejects or one without `types`, or fewer than `min` matched expressions. -/
+def d05 (path : String) (min : Nat) : IO UInt32 := do
+  let mut same := 0
+  let mut differ := 0
+  let mut unseen := 0
+  let mut shown := 0
+  let mut unseenShown := 0
+  let mut broken := 0
+  for line in (← IO.FS.lines path).filter (· ≠ "") do
+    let .ok j := Json.parse line | broken := broken + 1
+    if (j.getObjVal? "error").isOk then continue
+    let .ok g := Surface.decodeGraph j | broken := broken + 1
+    for (m, rust) in g.lowered do
+      if rust.isSome then continue
+      let .ok st := Surface.Check.checkModel g m (record := true) | broken := broken + 1
+      let .ok rs := (j.getObjValD "types").getObjValD m |>.getArr? | broken := broken + 1
+      let mut ir : Std.HashMap (String × Nat × Nat) (List String) := {}
+      for r in rs do
+        let .ok a := r.getArr? | continue
+        let key := ((a[0]!.getStr?.toOption.getD ""), (a[1]!.getNat?.toOption.getD 0), (a[2]!.getNat?.toOption.getD 0))
+        ir := ir.insert key ((a[3]!.getStr?.toOption.getD "") :: ir.getD key [])
+      let mut seen : Std.HashSet (String × Nat × Nat × String) := {}
+      for (f, lo, hi, t) in Surface.Check.typedText st do
+        if seen.contains (f, lo, hi, t) then continue
+        seen := seen.insert (f, lo, hi, t)
+        match ir.get? (f, lo, hi) with
+        | none =>
+          unseen := unseen + 1
+          if unseenShown < 400 then
+            unseenShown := unseenShown + 1
+            IO.eprintln s!"unseen {f}:{lo}-{hi} {t}"
+        | some ts =>
+          if ts.contains t then same := same + 1
+          else
+            differ := differ + 1
+            if shown < 40 then
+              shown := shown + 1
+              IO.println s!"type {f}:{lo}-{hi} ({m}): check {t}, lower.rs {ts}"
+  IO.println s!"expressions: {same} same type, {differ} different, {unseen} with no IR expression at that span; {broken} entries or models not compared"
+  if same < min then
+    IO.println s!"FAIL: {same} matched expressions, expected at least {min}"
+  return if differ == 0 && broken == 0 && same ≥ min then 0 else 1
+
+def main : List String → IO UInt32
+  | ["roundtrip", path] => roundtrip path
+  | ["d0", path] => d0 path 1
+  | ["d0", path, min] => d0 path min.toNat!
+  | ["why", path] => why path
+  | ["d05", path] => d05 path 1
+  | ["d05", path, min] => d05 path min.toNat!
+  | _ => do IO.eprintln "usage: surface (roundtrip | why) AST_JSONL | surface (d0 | d05) AST_JSONL [MIN]"; return 2

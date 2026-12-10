@@ -1,0 +1,8 @@
+struct State {{ x: Int }}
+impl State {{
+    action init() -> State {{ State {{ x: 0 }} }}
+    action up(self, by: Int) -> State {{ State {{ x: self.x + by }} }}
+    action next(self) -> State {{ self.up(1) }}
+    fn p(self, next: State) -> Bool {{ {property} }}
+}}
+model m {{ init = State::init; next = State::next; step_properties = [State::p]; }}

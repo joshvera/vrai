@@ -1,0 +1,8 @@
+{BASE}
+{extra}
+model m {{
+ type Proc = {{a, b}};
+ init = State::init;
+ next = State::next;
+ {model}
+}}

@@ -1,0 +1,12 @@
+
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action inc(self) -> State { Self { ..self, x: self.x + 1 } }
+    fn nonneg(self) -> Bool { self.x >= 0 }
+}
+model m {
+    init = State::init;
+    next = State::inc;
+    invariants = [State::nonneg];
+}

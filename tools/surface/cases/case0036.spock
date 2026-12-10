@@ -1,0 +1,26 @@
+fn wrap(v: Int) -> Option<Int> { Some(v) }
+fn small(o: Option<0..=3>) -> Bool { o != None }
+struct State {
+    o: Option<0..=2>,
+    p: Option<0..=3>,
+    s: Seq<Option<0..=2>>,
+    n: 0..=3,
+}
+impl State {
+    action init() -> State { State { o: None, p: None, s: [], n: 0 } }
+    action next(self) -> State {
+        require self.n < 3;
+        let y = Some(self.n + 1);
+        require small(y);
+        require self.p != y;
+        any z in {None, Some(0), Some(2)} {
+            Self {
+                o: wrap(self.n),
+                p: self.o,
+                s: if self.s.len() < 2 { self.s.push(z) } else { self.s },
+                n: self.n + 1,
+            }
+        }
+    }
+}
+model m { init = State::init; next = State::next; deadlock = false; }

@@ -1,0 +1,9 @@
+
+        struct State {{ {fields} }}
+        impl State {{
+            action init() -> State {{ State {{ {init} }} }}
+            action flip(self) -> State {{ Self {{ ..self, {update} }} }}
+            action next(self) -> State {{ self.flip() }}
+        }}
+        model m {{ init = State::init; next = State::next; deadlock = false; }}
+    

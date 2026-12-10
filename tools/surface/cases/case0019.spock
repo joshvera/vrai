@@ -1,0 +1,8 @@
+const C: Int = next_c();
+fn next_c() -> Int { C + 1 }
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: C } }
+    action next(self) -> State { self }
+}
+model m { init = State::init; next = State::next; }

@@ -1,0 +1,13 @@
+
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action step(self) -> State { Self { ..self, x: self.x + 1 } }
+    fn reaches_five() -> Temporal { eventually(|s: State| s.x == 5) }
+}
+model m {
+    init = State::init;
+    next = State::step;
+    properties = [State::reaches_five];
+    deadlock = false;
+}

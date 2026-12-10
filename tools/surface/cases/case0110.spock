@@ -1,0 +1,18 @@
+
+    type Mode = | Idle | Busy
+    struct State { x: 0..=3, m: Mode, log: Int }
+    impl State {
+        action init() -> State { State { x: 0, m: Idle, log: 0 } }
+        action bump(self) -> State {
+            require self.x < 3;
+            State { ..self, x: self.x + 1 }
+        }
+        action take(self, n: 0..=1) -> State {
+            let s = self.x + n;
+            let busy = s > 2;
+            require s <= 3;
+            State { ..self, log: s, m: if busy { Busy } else { Idle } }
+        }
+        action next(self) -> State { any { self.bump(), any n in 0..=1 { self.take(n) } } }
+    }
+    model m { init = State::init; next = State::next; deadlock = false; }

@@ -1,0 +1,11 @@
+type Proc;
+struct Entry { term: Int, who: Proc }
+struct State { log: Seq<Entry>, leader: Option<Proc>, last: (Int, Bool), votes: Set<Proc> }
+impl State {
+    action init() -> State { State { log: [], leader: None, last: (0, false), votes: {} } }
+    action append(self, p: Proc) -> State {
+        Self { ..self, log: self.log ++ [Entry { term: 1, who: p }] }
+    }
+    action next(self) -> State { any p: Proc { self.append(p) } }
+}
+model m { type Proc = {a, b}; init = State::init; next = State::next; }

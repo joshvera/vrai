@@ -1,0 +1,18 @@
+
+        struct State { x: 0..=6, done: Bool }
+        impl State {
+            action init() -> State { State { x: 0, done: false } }
+            action inc(self) -> State {
+                require self.x < 6;
+                State { ..self, x: self.x + 1 }
+            }
+            action stop(self) -> State {
+                require self.x >= 2;
+                require self.x != 4;
+                require 10 / (4 - self.x) > 2;
+                State { ..self, done: true }
+            }
+            action next(self) -> State { any { self.inc(), self.stop() } }
+        }
+        model deep { init = State::init; next = State::next; deadlock = false; }
+        

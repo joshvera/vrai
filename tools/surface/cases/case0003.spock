@@ -1,0 +1,8 @@
+
+struct State { x: 0..=3, leader: Option<Int>, pair: (Int, Bool) }
+impl State {
+    action init() -> State { State { x: 0, leader: None, pair: (0, false) } }
+    action set(self, n: 0..=3) -> State { State { ..self, x: n } }
+    action next(self) -> State { any n in 0..=3 { self.set(n) } }
+}
+model m { init = State::init; next = State::next; }

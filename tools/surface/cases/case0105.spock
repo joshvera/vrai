@@ -1,0 +1,14 @@
+
+        struct State { x: 0..=2, done: Bool }
+        impl State {
+            action init() -> State { State { x: 0, done: false } }
+            action turn(self) -> State { State { ..self, x: (self.x + 1) % 3 } }
+            action stop(self) -> State {
+                require !self.done;
+                require self.x == 1;
+                State { ..self, done: true }
+            }
+            action next(self) -> State { any { self.turn(), self.stop() } }
+        }
+        model dial { init = State::init; next = State::next; deadlock = false; }
+        

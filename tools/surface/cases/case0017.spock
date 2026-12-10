@@ -1,0 +1,6 @@
+{BASE}
+const C: Int = true;
+fn f() -> Int {{ false }}
+fn g() -> Int {{ 1 }}
+fn h() -> Bool {{ nope }}
+model m {{ type Proc = {{a, b}}; init = State::init; next = State::next; }}

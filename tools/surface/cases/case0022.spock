@@ -1,0 +1,3 @@
+{BASE}
+{extra}
+model m {{ type Proc = {{a, b}}; {model} }}
