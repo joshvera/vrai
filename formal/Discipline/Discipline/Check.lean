@@ -28,7 +28,7 @@ def wtB : List Var → Var → ITm → Bool
       h == ℓ && ys.all Γ.contains && !Γ.contains h' && x != h' && wtB (x :: Γ) h' k
   | Γ, ℓ, .ite _ x e₁ e₂ => Γ.contains x && wtB Γ ℓ e₁ && wtB Γ ℓ e₂
   | Γ, ℓ, .bnd h' x e₁ e₂ => wtB Γ ℓ e₁ && !Γ.contains h' && x != h' && wtB (x :: Γ) h' e₂
-  | Γ, ℓ, .fill h' x h ys k =>
+  | Γ, ℓ, .fill h' x _ h ys k =>
       h == ℓ && ys.all Γ.contains && !Γ.contains h' && x != h' && wtB (x :: Γ) h' k
 
 /-- **The checker's typing is the calculus's**: an accepted term is well typed. -/
@@ -63,7 +63,7 @@ theorem wtB_sound (K : Den) : ∀ (e : ITm) {Γ : List Var} {ℓ : Var}, wtB Γ 
     simp only [wtB, Bool.and_eq_true, Bool.not_eq_true', bne_iff_ne, ne_eq] at hc
     obtain ⟨⟨⟨h₁, hh'⟩, hx⟩, h₂⟩ := hc
     exact WT.bnd (ih₁ h₁) (by simpa using hh') hx (ih₂ h₂)
-  | fill h' x h ys k ih =>
+  | fill h' x pre h ys k ih =>
     intro Γ ℓ hc
     simp only [wtB, Bool.and_eq_true, beq_iff_eq, List.all_eq_true, List.contains_iff_mem,
       Bool.not_eq_true', bne_iff_ne, ne_eq] at hc
@@ -114,7 +114,7 @@ def noGuardB : ITm → Bool
   | .op _ _ _ _ _ _ k => noGuardB k
   | .ite _ _ e₁ e₂ => noGuardB e₁ && noGuardB e₂
   | .bnd _ _ e₁ e₂ => noGuardB e₁ && noGuardB e₂
-  | .fill _ _ _ _ k => noGuardB k
+  | .fill _ _ _ _ _ k => noGuardB k
 
 /-- Decides `SCommitted`: the recursion of `Source.SCommitted`. -/
 def committedB : ITm → Bool
@@ -123,7 +123,7 @@ def committedB : ITm → Bool
   | .op _ _ _ _ _ _ k => noGuardB k
   | .ite _ _ e₁ e₂ => committedB e₁ && committedB e₂
   | .bnd _ _ e₁ e₂ => (opFreeB e₁ && committedB e₂) || (committedB e₁ && noGuardB e₂)
-  | .fill _ _ _ _ k => noGuardB k
+  | .fill _ _ _ _ _ k => noGuardB k
 
 theorem opFreeB_sound (K : Den) : ∀ (e : ITm), opFreeB e = true → SOpFree (e.toTm K) := by
   intro e
@@ -149,7 +149,7 @@ theorem noGuardB_sound (K : Den) : ∀ (e : ITm), noGuardB e = true → SNoGuard
     intro h; simp only [noGuardB, Bool.and_eq_true] at h; exact ⟨ih₁ h.1, ih₂ h.2⟩
   | bnd h' x e₁ e₂ ih₁ ih₂ =>
     intro h; simp only [noGuardB, Bool.and_eq_true] at h; exact ⟨ih₁ h.1, ih₂ h.2⟩
-  | fill h' x h ys k ih => intro hc; exact ih hc
+  | fill h' x pre h ys k ih => intro hc; exact ih hc
 
 /-- **The checker's commit rule is the calculus's.** -/
 theorem committedB_sound (K : Den) : ∀ (e : ITm), committedB e = true →
@@ -167,7 +167,7 @@ theorem committedB_sound (K : Den) : ∀ (e : ITm), committedB e = true →
     rcases h with ⟨h₁, h₂⟩ | ⟨h₁, h₂⟩
     · exact Or.inl ⟨opFreeB_sound K e₁ h₁, ih₂ h₂⟩
     · exact Or.inr ⟨ih₁ h₁, noGuardB_sound K e₂ h₂⟩
-  | fill h' x h ys k ih => intro hc; exact noGuardB_sound K k hc
+  | fill h' x pre h ys k ih => intro hc; exact noGuardB_sound K k hc
 
 /-- Both checks. -/
 def disciplineB (Γ : List Var) (ℓ : Var) (e : ITm) : Bool := wtB Γ ℓ e && committedB e

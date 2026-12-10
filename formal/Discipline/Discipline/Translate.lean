@@ -113,14 +113,31 @@ structure Layout where
   marks : Array (Option OpMark)
   /-- The handler struct types. -/
   handlers : List TypeId
-  /-- The carrier field of the state struct. -/
-  cf : Nat
+  /-- The carrier fields of the state struct, in field order: one, or several on a model with
+  several interfaces (one field per interface). -/
+  cf : List Nat
   /-- The handlers' own actions: operations, actions on a handler, and what they bind. -/
   inner : List ActionId
-  /-- The interface's constructor (the operation `new`). -/
-  ctor : ActionId
-  /-- On a per-key carrier (`Map<K, H>`), the key type `K`. -/
-  key : Option TyId := none
+  /-- Each carrier field's interface constructor (its operation `new`), in the order of `cf`. -/
+  ctor : List ActionId
+  /-- Each carrier field's key type `K`, where it is a per-key carrier (`Map<K, H>`). -/
+  key : List (Option TyId) := []
+
+/-- Whether the model has several carrier fields: the handle is then the tuple of the fields. -/
+def Layout.multi (L : Layout) : Bool := 1 < L.cf.length
+
+/-- The carrier field `c`'s part of the handle: the whole handle on a model with one, its
+component `c` on a model with several. -/
+def Layout.pre (L : Layout) (c : Nat) : List PathV := if L.multi then [.component c] else []
+
+/-- Which carrier field, if any, the state field `i` is. -/
+def Layout.carOf (L : Layout) (i : Nat) : Option Nat := L.cf.idxOf? i
+
+/-- Whether the carrier field `c` is a per-key carrier. -/
+def Layout.keyed (L : Layout) (c : Nat) : Bool := ((L.key[c]?).getD none).isSome
+
+/-- The carrier field whose constructor is `a`. -/
+def Layout.ctorOf (L : Layout) (a : ActionId) : Option Nat := L.ctor.idxOf? a
 
 def Layout.mark (L : Layout) (a : ActionId) : Option OpMark := (L.marks[a]?).getD none
 
@@ -250,19 +267,29 @@ def Layout.of (p : Program) (marks : Array (Option OpMark)) : Except String Layo
     | some (.map k v) => if isH v then some k else none
     | _ => none
   let cfs := (fields.zipIdx.filter fun (f, _) => isH f.ty || (keyOf f.ty).isSome).map (·.2)
-  let cf ← match cfs with
-    | [i] => pure i
-    | [] => throw "no carrier field in the state"
-    | _ => throw s!"{cfs.length} carrier fields: the calculus has one live handle"
+  if cfs.isEmpty then throw "no carrier field in the state"
+  -- Each carrier field's handler type, and the interface each handler type implements.
+  let hOf (i : Nat) : Option TypeId := (fields[i]?).bind fun f =>
+    match keyOf f.ty with
+    | some _ => match p.tys[f.ty]? with
+      | some (.map _ v) => tyDef p v
+      | _ => none
+    | none => tyDef p f.ty
+  let hts := cfs.map hOf
+  if hts.eraseDups.length != hts.length then
+    throw "two carrier fields of one handler type: an operation's interface would not name its field"
+  let ifaceOf (d : TypeId) : Option String := (ops.find? fun a => match p.actions[a]? with
+      | some act => act.params > 0 && (act.locals[0]?.map fun l => tyDef p l.ty == some d).getD false
+      | none => false).bind fun a => ((marks[a]?).getD none).map (·.iface)
   let onHandler := (List.range p.actions.size).filter fun a => match p.actions[a]? with
     | some act => act.params > 0 && (act.locals[0]?.map (isH ·.ty)).getD false
     | none => false
   let inner := closeInner p (p.actions.size * p.actions.size + 1) (ops ++ onHandler) []
-  -- Opacity on types: a handler's representation reaches the model only in the carrier field.
+  -- Opacity on types: a handler's representation reaches the model only in the carrier fields.
   let nT := p.types.size + 1
   for (f, i) in fields.zipIdx do
-    if i != cf && tyHolds p handlers nT [] f.ty then
-      throw s!"the state field {f.name} can hold a handler outside the carrier field"
+    if !cfs.contains i && tyHolds p handlers nT [] f.ty then
+      throw s!"the state field {f.name} can hold a handler outside the carrier fields"
   for a in ops do
     match ((marks[a]?).getD none).bind (·.resTy) with
     | some r => if tyHolds p handlers nT [] r then
@@ -282,11 +309,15 @@ def Layout.of (p : Program) (marks : Array (Option OpMark)) : Except String Layo
           throw s!"{act.name} builds a handler value"
   for fn in p.fns do
     if Expr.any builds 100000 fn.body then throw s!"{fn.name} builds a handler value"
-  let ctor ← match ops.filter fun a => (((marks[a]?).getD none).map (·.op == "new")).getD false with
+  let news := ops.filter fun a => (((marks[a]?).getD none).map (·.op == "new")).getD false
+  let ctor ← cfs.mapM fun i => do
+    let some d := hOf i | throw "a carrier field without a handler type"
+    let some ifc := ifaceOf d | throw "an interface without operations on its handler"
+    match news.filter fun a => (((marks[a]?).getD none).map (·.iface == ifc)).getD false with
     | [a] => pure a
-    | cs => throw s!"{cs.length} interface constructors"
-  let key := (fields[cf]?).bind fun f => keyOf f.ty
-  return { prog := p, marks, handlers, cf, inner, ctor, key }
+    | cs => throw s!"{cs.length} constructors of the interface {ifc}"
+  let key := cfs.map fun i => (fields[i]?).bind fun f => keyOf f.ty
+  return { prog := p, marks, handlers, cf := cfs, inner, ctor, key }
 
 /-! ## Shapes and clean expressions -/
 
@@ -296,16 +327,18 @@ inductive Shape where
   | hnd (h : Var)
   | pair (h : Var)
   | key (av : Var)
-  | inst (h h₀ av : Var)
-  | pairAt (h h₀ av : Var)
+  /-- The instance of the carrier field `c` an operation returned (at the key `av` holds, on a
+  per-key carrier): `h` is the handle it is part of, `h₀` the handle it was taken from. -/
+  | inst (h h₀ : Var) (c : Nat) (av : Option Var)
+  | pairAt (h h₀ : Var) (c : Nat) (av : Option Var)
   deriving DecidableEq, Repr
 
 /-- What an expression may read of a local: a key is data, an instance a handler, an
 operation's result at a key a pair. -/
 def Shape.view : Shape → Shape
   | .key _ => .data
-  | .inst h _ _ => .hnd h
-  | .pairAt h _ _ => .pair h
+  | .inst h _ _ _ => .hnd h
+  | .pairAt h _ _ _ => .pair h
   | s => s
 
 abbrev Shapes := List (LocalId × Shape)
@@ -341,10 +374,10 @@ def cleanAll (f : Expr → Option (List FnReq)) : List Expr → Option (List FnR
   | [] => some []
   | e :: es => do return (← f e) ++ (← cleanAll f es)
 
-/-- Whether `e` is clean in the frame `sh` (with carrier field `cf`): `some reqs` with the
+/-- Whether `e` is clean in the frame `sh` (with carrier fields `cf`): `some reqs` with the
 functions it passes a state to, or `none`. Binders inside may not rebind a local that is not
 data. -/
-def cleanE (cf : Nat) (sh : Shapes) : Nat → Expr → Option (List FnReq)
+def cleanE (cf : List Nat) (sh : Shapes) : Nat → Expr → Option (List FnReq)
   | 0, _ => none
   | n + 1, .mk k _ =>
     let all := cleanAll (cleanE cf sh n)
@@ -357,7 +390,7 @@ def cleanE (cf : Nat) (sh : Shapes) : Nat → Expr → Option (List FnReq)
     | .local_ l => if sh.get l == .data then some [] else none
     | .field (.mk (.local_ l) _) i => match sh.get l with
       | .data => some []
-      | .st _ => if i != cf then some [] else none
+      | .st _ => if !cf.contains i then some [] else none
       | _ => none
     | .component (.mk (.local_ l) _) i => match sh.get l with
       | .data => some []
@@ -400,16 +433,16 @@ def cleanE (cf : Nat) (sh : Shapes) : Nat → Expr → Option (List FnReq)
     | .bitvec _ => some []
 
 /-- `cleanE` on every expression (structural through `cleanAll`, so that the kernel runs it). -/
-def cleanE.all (cf : Nat) (sh : Shapes) (n : Nat) (es : List Expr) : Option (List FnReq) :=
+def cleanE.all (cf : List Nat) (sh : Shapes) (n : Nat) (es : List Expr) : Option (List FnReq) :=
   cleanAll (cleanE cf sh n) es
 
-theorem cleanE.all_nil (cf : Nat) (sh : Shapes) (n : Nat) : cleanE.all cf sh n [] = some [] := rfl
+theorem cleanE.all_nil (cf : List Nat) (sh : Shapes) (n : Nat) : cleanE.all cf sh n [] = some [] := rfl
 
-theorem cleanE.all_cons (cf : Nat) (sh : Shapes) (n : Nat) (e : Expr) (es : List Expr) :
+theorem cleanE.all_cons (cf : List Nat) (sh : Shapes) (n : Nat) (e : Expr) (es : List Expr) :
     cleanE.all cf sh n (e :: es) = do return (← cleanE cf sh n e) ++ (← cleanE.all cf sh n es) :=
   rfl
 
-def cleanD (cf : Nat) (sh : Shapes) (n : Nat) : Domain → Option (List FnReq)
+def cleanD (cf : List Nat) (sh : Shapes) (n : Nat) : Domain → Option (List FnReq)
   | .type _ => some []
   | .set e | .seq e => cleanE cf sh n e
 
@@ -437,12 +470,37 @@ def fresh : TM Var := modifyGet fun n => (n, n + 1)
 def refuse {α : Type} (why : String) : TM α := throw why
 
 /-- A frame: its datum, its shapes, the live handle. In `init`, before the interface's
-constructor runs, `ctor` is the handle the constructor will give. -/
+constructor runs, `ctor` is the handle the constructor will give.
+
+On a model with several carrier fields the frame also keeps the operations since the frame's
+start, as `(old, new, c)`: an operation on the carrier field `c` took the live handle from `old`
+to `new` (`steps`, oldest first, the last `new` the live handle). A handle variable `h` is
+**current for** `c` when no operation since `h` touched `c` (`Fr.current`): its part `c` is then
+the live handle's. In `init`, `todo` lists the carrier fields whose constructor has not run
+yet, and `h0` is the handle the first constructor started. -/
 structure Fr where
   fr : Var
   sh : Shapes
   live : Var
   ctor : Option Var := none
+  steps : List (Var × Var × Nat) := []
+  todo : List Nat := []
+  h0 : Var := 0
+
+/-- The carrier fields the operations since the handle `h` touched, or `none` if `h` is neither
+the live handle nor one the frame's operations started from. -/
+def stepsSince (h : Var) : List (Var × Var × Nat) → Option (List Nat)
+  | [] => none
+  | (a, _, c) :: rest => if a == h then some (c :: rest.map (·.2.2)) else stepsSince h rest
+
+def Fr.since (F : Fr) (h : Var) : Option (List Nat) :=
+  if h == F.live then some [] else stepsSince h F.steps
+
+/-- No operation since `h` touched the carrier field `c`. -/
+def Fr.current (F : Fr) (h : Var) (c : Nat) : Bool :=
+  match F.since h with
+  | some cs => !cs.contains c
+  | none => false
 
 /-- The expression fuel: past any IR nesting. -/
 def efuel : Nat := 100000
@@ -459,7 +517,7 @@ def needCleanD (L : Layout) (F : Fr) (d : Domain) (what : String) :
   | some rs => modify (rs ++ ·)
   | none => throw s!"{what} reads a handler"
 
-/-- The handle a yielded value carries. -/
+/-- The handle a yielded value carries (a model with one carrier field). -/
 def yieldHandle (L : Layout) (F : Fr) (e : Expr) : StateT (List FnReq) TM Var := do
   match exprKind e with
   | .local_ s => match F.sh.get s with
@@ -472,7 +530,7 @@ def yieldHandle (L : Layout) (F : Fr) (e : Expr) : StateT (List FnReq) TM Var :=
       for (path, v) in ups do
         match path with
         | [.field i] =>
-          if i == L.cf then
+          if L.cf.contains i then
             if seen then throw "a yield that sets the carrier field twice"
             seen := true
             match exprKind v with
@@ -482,7 +540,7 @@ def yieldHandle (L : Layout) (F : Fr) (e : Expr) : StateT (List FnReq) TM Var :=
             | _ => throw "a yield that puts an expression in the carrier field"
           else needClean L F v "an update"
         | .field i :: rest =>
-          if i == L.cf then throw "a yield that updates inside the carrier field"
+          if L.cf.contains i then throw "a yield that updates inside the carrier field"
           for p in rest do
             match p with
             | .index ix => needClean L F ix "an update path"
@@ -493,13 +551,13 @@ def yieldHandle (L : Layout) (F : Fr) (e : Expr) : StateT (List FnReq) TM Var :=
     | _ => throw "a yield that updates a value that is not a state"
   | .struct t fs =>
     if t != L.prog.state then throw "a yield of a struct that is not the state"
-    match fs[L.cf]? with
+    match fs[L.cf.headD 0]? with
     | none => throw "a state without its carrier field"
     | some c => match exprKind c with
       | .local_ hl => match F.sh.get hl with
         | .hnd h =>
           for (f, i) in fs.zipIdx do
-            if i != L.cf then needClean L F f "a state field"
+            if !L.cf.contains i then needClean L F f "a state field"
           pure h
         | _ => throw "a state whose carrier field is not a handler"
       | _ => throw "a state whose carrier field is not a local"
@@ -513,7 +571,7 @@ def letShape (L : Layout) (F : Fr) (v : Expr) : StateT (List FnReq) TM Shape := 
     | .local_ b => pure (F.sh.get b)
     | .component (.mk (.local_ b) _) 0 => match F.sh.get b with
       | .pair h => pure (.hnd h)
-      | .pairAt h hb av => pure (.inst h hb av)
+      | .pairAt h hb c av => pure (.inst h hb c av)
       | _ => throw "a let that takes a handler apart"
     | _ => throw "a let that reads a handler"
 
@@ -523,12 +581,12 @@ operation is one more operation at that key. -/
 def instRecv (F : Fr) (e : Expr) : Option (Var × Var × Var) :=
   match exprKind e with
   | .local_ l => match F.sh.get l with
-    | .inst h h₀ av => some (h, h₀, av)
+    | .inst h h₀ _ (some av) => some (h, h₀, av)
     | _ => none
   | _ => none
 
 /-- The receiver of an operation: the live handle, and on a per-key carrier the local that
-holds the key (its expression in the receiver, `s.cf[k]`). -/
+holds the key (its expression in the receiver, `s.cf[k]`). A model with one carrier field. -/
 def receiver (L : Layout) (F : Fr) (e : Expr) :
     StateT (List FnReq) TM (Var × Option (LocalId × Expr)) :=
   let live (h : Var) (key : Option (LocalId × Expr)) :
@@ -537,16 +595,16 @@ def receiver (L : Layout) (F : Fr) (e : Expr) :
     else pure (h, key)
   match exprKind e with
   | .field (.mk (.local_ s) _) i =>
-    if L.key.isSome then throw "an operation on a per-key carrier, not on its instance at a key"
+    if L.keyed 0 then throw "an operation on a per-key carrier, not on its instance at a key"
     else match F.sh.get s with
       | .st h =>
-        if i == L.cf then live h none else throw "an operation on a field that is not the carrier"
+        if L.cf.contains i then live h none else throw "an operation on a field that is not the carrier"
       | _ => throw "an operation on a field of a value that is not a state"
   | .index (.mk (.field (.mk (.local_ s) _) i) _) ke =>
-    if L.key.isNone then throw "an operation on an index of a value"
+    if !L.keyed 0 then throw "an operation on an index of a value"
     else match F.sh.get s, exprKind ke with
       | .st h, .local_ kl =>
-        if i != L.cf then throw "an operation on a field that is not the carrier"
+        if !L.cf.contains i then throw "an operation on a field that is not the carrier"
         else if (F.sh.get kl).view != .data then throw "an operation at a key that is not data"
         else live h (some (kl, ke))
       | _, _ => throw "an operation at a key that is not a local, or in a value that is not a state"
@@ -555,11 +613,44 @@ def receiver (L : Layout) (F : Fr) (e : Expr) :
     | _ => throw "an operation on a local that is not a handler"
   | _ => throw "an operation on an expression that is not a handler"
 
+/-- The receiver of an operation on a model with several carrier fields: the carrier field
+`c` it runs on, the handle it reads `c` from, and how it names the instance:
+
+* `.inl key`: `s.cf` or `s.cf[k]` for a state `s : st h`, `h` current for `c`; `key` is the
+  local holding `k` (on a per-key carrier);
+* `.inr (h₀, av)`: a local `inst h h₀ c av`, `h` current for `c`: one more operation on that
+  instance, at the key `av`'s arguments start with if any. -/
+def multiRecv (L : Layout) (F : Fr) (e : Expr) :
+    StateT (List FnReq) TM (Nat × Var × (Option (LocalId × Expr) ⊕ (Var × Option Var))) := do
+  let need (h : Var) (c : Nat) : StateT (List FnReq) TM Unit :=
+    if F.current h c then pure ()
+    else throw "an operation on a carrier field that an earlier operation consumed"
+  match exprKind e with
+  | .field (.mk (.local_ s) _) i =>
+    let some c := L.carOf i | throw "an operation on a field that is not a carrier"
+    if L.keyed c then throw "an operation on a per-key carrier, not on its instance at a key"
+    match F.sh.get s with
+    | .st h => need h c; pure (c, h, .inl none)
+    | _ => throw "an operation on a field of a value that is not a state"
+  | .index (.mk (.field (.mk (.local_ s) _) i) _) ke =>
+    let some c := L.carOf i | throw "an operation on an index of a value"
+    if !L.keyed c then throw "an operation on an index of a value"
+    match F.sh.get s, exprKind ke with
+    | .st h, .local_ kl =>
+      if (F.sh.get kl).view != .data then throw "an operation at a key that is not data"
+      need h c; pure (c, h, .inl (some (kl, ke)))
+    | _, _ => throw "an operation at a key that is not a local, or in a value that is not a state"
+  | .local_ l => match F.sh.get l with
+    | .inst h h₀ c av => need h c; pure (c, h, .inr (h₀, av))
+    | _ => throw "an operation on a local that is not a handler"
+  | _ => throw "an operation on an expression that is not a handler"
+
 /-- An expression's type. -/
 def exprTy : Expr → TyId
   | .mk _ ty => ty
 
-/-- The yields on a per-key carrier, or `none` for the other forms (`yieldHandle`):
+/-- The yields on a per-key carrier, or `none` for the other forms (`yieldHandle`), on a model
+with one carrier field:
 
 * `{..s, …, cf[k]: h}`, the update at the key last: `h` is the instance the operation at `k`
   returned (`at h₁ h₀ av`, `k : key av`), and the updates before it, a yield of the forms of
@@ -570,14 +661,15 @@ def exprTy : Expr → TyId
   term computes the map (`fill`'s datum: what the IR computes with the placeholder for `h`) and
   fills the handle with it. -/
 def keyedYield (L : Layout) (F : Fr) (e : Expr) : StateT (List FnReq) TM (Option ITm) := do
-  if L.key.isNone then return none
+  if !L.keyed 0 then return none
+  let cf0 := L.cf.headD 0
   match exprKind e with
   | .update b ups => match ups.getLast? with
     | some ([.field i, .index ke], v) =>
-      if i != L.cf then return none
+      if i != cf0 then return none
       match exprKind ke, exprKind v with
       | .local_ kl, .local_ hl => match F.sh.get hl, F.sh.get kl with
-        | .inst h1 hb av, .key av' =>
+        | .inst h1 hb _ (some av), .key av' =>
           if av != av' then throw "a yield that puts an instance back at another key"
           let e' := Expr.mk (.update b ups.dropLast) (exprTy e)
           let h0 ← yieldHandle L F e'
@@ -587,23 +679,127 @@ def keyedYield (L : Layout) (F : Fr) (e : Expr) : StateT (List FnReq) TM (Option
         | _, _ => throw "a yield that puts a value back at a key that is not the instance an operation at that key returned"
       | _, _ => throw "a yield that puts an expression back at a key that is not a local"
     | _ => return none
-  | .struct t fs => match fs[L.cf]? with
+  | .struct t fs => match fs[cf0]? with
     | some c => match exprKind c with
       | .mapOf ml d body => match exprKind body with
         | .local_ hl =>
           if ml == hl then throw "a per-key carrier filled with its own key"
           needCleanD L F d "a per-key carrier's domain"
-          let h ← yieldHandle L F (.mk (.struct t (fs.set L.cf body)) (exprTy e))
+          let h ← yieldHandle L F (.mk (.struct t (fs.set cf0 body)) (exprTy e))
           let m ← fresh
           let h' ← fresh
           let x0 ← fresh
           let x ← fresh
           return some (.act m (.val c) [F.fr]
-            (.fill h' x0 h [m] (.act x (.val e) [F.fr] (.ret x h'))))
+            (.fill h' x0 [] h [m] (.act x (.val e) [F.fr] (.ret x h'))))
         | _ => throw "a per-key carrier filled with an expression that is not a local"
       | _ => return none
     | none => return none
   | _ => return none
+
+/-- A carrier field's value in a yield on a model with several carrier fields: a local holding
+the current instance of the field `c` (`inst h h₀ c none`, `h` current for `c`). -/
+def curInst (F : Fr) (c : Nat) (v : Expr) : StateT (List FnReq) TM Unit := do
+  match exprKind v with
+  | .local_ l => match F.sh.get l with
+    | .inst h _ c' none =>
+      if c' != c then throw "a yield that puts an instance into another carrier field"
+      if !F.current h c then throw "a yield that puts back an instance a later operation consumed"
+    | _ => throw "a yield that puts a non-handler in a carrier field"
+  | _ => throw "a yield that puts an expression in a carrier field"
+
+/-- A yield on a model with several carrier fields, as a term returning the live handle:
+
+* `s` for `s : st h`: `h` is returned (the checker refuses it unless it is live);
+* `{..s, …}` for `s : st h₀`: every carrier field an operation since `h₀` touched is put back
+  once, whole (`cf: l`, `l` its current instance) or at its key (`cf[k]: l`, `l` the current
+  instance an operation at `k` returned, taken from `h₀`), and the other updates are clean and
+  off the carrier fields;
+* `State { … }` (in `init`, every constructor run): each carrier field is its current instance,
+  or, on a per-key carrier, `{ x -> h for x: D }` with `h` its current instance, which the term
+  fills; the other fields are clean. -/
+def multiYield (L : Layout) (F : Fr) (e : Expr) : StateT (List FnReq) TM ITm := do
+  match exprKind e with
+  | .local_ s => match F.sh.get s with
+    | .st h => let x ← fresh; return .act x (.val e) [F.fr] (.ret x h)
+    | _ => throw "a yield of a local that is not a state"
+  | .update (.mk (.local_ s) _) ups => match F.sh.get s with
+    | .st h0 =>
+      let some cs := F.since h0 | throw "a yield of a state whose handle an earlier operation consumed"
+      let mut done : List Nat := []
+      for (path, v) in ups do
+        match path with
+        | [.field i] => match L.carOf i with
+          | some c =>
+            if done.contains c then throw "a yield that sets a carrier field twice"
+            if L.keyed c then throw "a yield that puts a whole per-key carrier back"
+            curInst F c v
+            done := c :: done
+          | none => needClean L F v "an update"
+        | [.field i, .index ke] => match L.carOf i with
+          | some c =>
+            if done.contains c then throw "a yield that sets a carrier field twice"
+            if !L.keyed c then throw "a yield that updates inside a carrier field"
+            match exprKind ke, exprKind v with
+            | .local_ kl, .local_ hl => match F.sh.get hl, F.sh.get kl with
+              | .inst h hb c' (some av), .key av' =>
+                if c' != c then throw "a yield that puts an instance into another carrier field"
+                if av != av' then throw "a yield that puts an instance back at another key"
+                if hb != h0 then throw "a yield that puts an instance back into another state"
+                if !F.current h c then
+                  throw "a yield that puts back an instance a later operation consumed"
+                done := c :: done
+              | _, _ => throw "a yield that puts a value back at a key that is not the instance an operation at that key returned"
+            | _, _ => throw "a yield that puts an expression back at a key that is not a local"
+          | none =>
+            needClean L F ke "an update path"
+            needClean L F v "an update"
+        | .field i :: rest =>
+          if (L.carOf i).isSome then throw "a yield that updates inside a carrier field"
+          for p in rest do
+            match p with
+            | .index ix => needClean L F ix "an update path"
+            | _ => pure ()
+          needClean L F v "an update"
+        | _ => throw "a yield that updates a state other than by a field"
+      for c in cs do
+        if !done.contains c then throw "a yield that does not put back a carrier field an operation took"
+      let x ← fresh
+      return .act x (.val e) [F.fr] (.ret x F.live)
+    | _ => throw "a yield that updates a value that is not a state"
+  | .struct t fs =>
+    if t != L.prog.state then throw "a yield of a struct that is not the state"
+    if F.ctor.isSome || !F.todo.isEmpty then throw "a state yielded before every constructor ran"
+    -- The fills to run, as (carrier field, the IR map expression).
+    let mut fills : List (Nat × Expr) := []
+    for (f, i) in fs.zipIdx do
+      match L.carOf i with
+      | none => needClean L F f "a state field"
+      | some c =>
+        if L.keyed c then
+          match exprKind f with
+          | .mapOf ml d body => match exprKind body with
+            | .local_ hl =>
+              if ml == hl then throw "a per-key carrier filled with its own key"
+              needCleanD L F d "a per-key carrier's domain"
+              curInst F c body
+              fills := fills ++ [(c, f)]
+            | _ => throw "a per-key carrier filled with an expression that is not a local"
+          | _ => throw "a per-key carrier in a state literal that is not filled from an instance"
+        else curInst F c f
+    for i in L.cf do
+      if fs.length ≤ i then throw "a state literal without a carrier field"
+    let x ← fresh
+    let rec go (h : Var) : List (Nat × Expr) → TM ITm
+      | [] => pure (.act x (.val e) [F.fr] (.ret x h))
+      | (c, cx) :: more => do
+        let m ← fresh
+        let h' ← fresh
+        let x0 ← fresh
+        let k ← go h' more
+        pure (.act m (.val cx) [F.fr] (.fill h' x0 (L.pre c) h [m] k))
+    go F.live fills
+  | _ => throw "a yield of an unrecognised form"
 
 /-- Branch on `c ∈ 0..n-1` to the terms `ts`. -/
 def chain (c : Var) : Nat → List ITm → ITm
@@ -640,7 +836,8 @@ def trStep (L : Layout) : Nat → Fr → Step → StateT (List FnReq) TM ITm
   | 0, _, _ => throw "out of translation fuel"
   | n + 1, F, s => match s with
     | .yield e => do
-      match ← keyedYield L F e with
+      if L.multi then multiYield L F e
+      else match ← keyedYield L F e with
       | some t => pure t
       | none =>
         let h ← yieldHandle L F e
@@ -679,28 +876,82 @@ def trStep (L : Layout) : Nat → Fr → Step → StateT (List FnReq) TM ITm
       match L.mark a with
       | some mk =>
         if mk.op == "new" then
-          if a != L.ctor then throw "a constructor of another interface"
-          match F.ctor, args with
-          | some h, [] =>
-            let k' ← trStep L n { F with sh := F.sh.set l (.hnd h), ctor := none } k
-            return .act F.fr (.put l .hnd) [F.fr, F.fr] k'
-          | some _, _ => throw "an interface constructor given arguments"
-          | none, _ => throw "an interface constructor outside init, or twice on a path"
+          let some c := L.ctorOf a | throw "a constructor of another interface"
+          if !args.isEmpty then throw "an interface constructor given arguments"
+          if !L.multi then
+            match F.ctor with
+            | some h =>
+              let k' ← trStep L n { F with sh := F.sh.set l (.hnd h), ctor := none } k
+              return .act F.fr (.put l .hnd) [F.fr, F.fr] k'
+            | none => throw "an interface constructor outside init, or twice on a path"
+          else
+            match F.ctor with
+            | some h =>
+              let todo := (List.range L.cf.length).filter (· != c)
+              let k' ← trStep L n
+                { F with sh := F.sh.set l (.inst h h c none), ctor := none, todo, h0 := h } k
+              return .act F.fr (.put l .hnd) [F.fr, F.fr] k'
+            | none =>
+              if !F.todo.contains c then
+                throw "an interface constructor outside init, or twice on a path"
+              if !F.current F.h0 c then throw "a constructor after an operation on its field"
+              let k' ← trStep L n
+                { F with sh := F.sh.set l (.inst F.h0 F.h0 c none), todo := F.todo.erase c } k
+              return .act F.fr (.put l .hnd) [F.fr, F.fr] k'
         if L.impl (mk.iface, mk.op) != some a then
           throw "an operation whose name another handler action also implements"
         let (recv, rest) ← match args with
           | r :: rest => pure (r, rest)
           | [] => throw "an operation without a receiver"
+        if L.multi then
+          let (c, _, how) ← multiRecv L F recv
+          for e in rest do needClean L F e "an operation argument"
+          let av ← fresh
+          let h' ← fresh
+          let x ← fresh
+          let wrap := if mk.res then Wrap.pair else .hnd
+          let F' (sh : Shapes) : Fr :=
+            { F with sh, live := h', steps := F.steps ++ [(F.live, h', c)] }
+          match how with
+          | .inl none =>
+            let shp := if mk.res then Shape.pairAt h' F.live c none else .inst h' F.live c none
+            let k' ← trStep L n (F' (F.sh.set l shp)) k
+            return .act av (.args rest) [F.fr]
+              (.op h' x (mk.iface, mk.op) { pre := L.pre c } F.live [av]
+                (.act F.fr (.put l wrap) [F.fr, x] k'))
+          | .inl (some (kl, ke)) =>
+            let hs ← match exprKind recv with
+              | .index (.mk (.field (.mk (.local_ s) _) _) _) _ => match F.sh.get s with
+                | .st hs => pure hs
+                | _ => throw "an operation at a key of a value that is not a state"
+              | _ => throw "an operation at a key of an unrecognised form"
+            let shp := if mk.res then Shape.pairAt h' hs c (some av) else .inst h' hs c (some av)
+            let k' ← trStep L n (F' ((F.sh.set kl (.key av)).set l shp)) k
+            return .act av (.args (ke :: rest)) [F.fr]
+              (.op h' x (mk.iface, mk.op) { pre := L.pre c, keyed := true } F.live [av]
+                (.act F.fr (.put l wrap) [F.fr, x] k'))
+          | .inr (h₀, none) =>
+            let shp := if mk.res then Shape.pairAt h' h₀ c none else .inst h' h₀ c none
+            let k' ← trStep L n (F' (F.sh.set l shp)) k
+            return .act av (.args rest) [F.fr]
+              (.op h' x (mk.iface, mk.op) { pre := L.pre c } F.live [av]
+                (.act F.fr (.put l wrap) [F.fr, x] k'))
+          | .inr (h₀, some av₀) =>
+            let shp := if mk.res then Shape.pairAt h' h₀ c (some av₀) else .inst h' h₀ c (some av₀)
+            let k' ← trStep L n (F' (F.sh.set l shp)) k
+            return .act av (.argsK rest) [F.fr, av₀]
+              (.op h' x (mk.iface, mk.op) { pre := L.pre c, keyed := true } F.live [av]
+                (.act F.fr (.put l wrap) [F.fr, x] k'))
         if let some (h, h₀, av₀) := instRecv F recv then
           if h != F.live then throw "an operation on an instance that an earlier operation consumed"
           for e in rest do needClean L F e "an operation argument"
           let av ← fresh
           let h' ← fresh
           let x ← fresh
-          let shp := if mk.res then Shape.pairAt h' h₀ av₀ else .inst h' h₀ av₀
+          let shp := if mk.res then Shape.pairAt h' h₀ 0 (some av₀) else .inst h' h₀ 0 (some av₀)
           let k' ← trStep L n { F with sh := F.sh.set l shp, live := h' } k
           return .act av (.argsK rest) [F.fr, av₀]
-            (.op h' x (mk.iface, mk.op) true h [av]
+            (.op h' x (mk.iface, mk.op) { keyed := true } h [av]
               (.act F.fr (.put l (if mk.res then .pair else .hnd)) [F.fr, x] k'))
         let (h, key) ← receiver L F recv
         for e in rest do needClean L F e "an operation argument"
@@ -712,14 +963,14 @@ def trStep (L : Layout) : Nat → Fr → Step → StateT (List FnReq) TM ITm
           let k' ← trStep L n
             { F with sh := F.sh.set l (if mk.res then .pair h' else .hnd h'), live := h' } k
           return .act av (.args rest) [F.fr]
-            (.op h' x (mk.iface, mk.op) false h [av]
+            (.op h' x (mk.iface, mk.op) {} h [av]
               (.act F.fr (.put l (if mk.res then .pair else .hnd)) [F.fr, x] k'))
         | some (kl, ke) =>
           let sh' := (F.sh.set kl (.key av)).set l
-            (if mk.res then .pairAt h' h av else .inst h' h av)
+            (if mk.res then .pairAt h' h 0 (some av) else .inst h' h 0 (some av))
           let k' ← trStep L n { F with sh := sh', live := h' } k
           return .act av (.args (ke :: rest)) [F.fr]
-            (.op h' x (mk.iface, mk.op) true h [av]
+            (.op h' x (mk.iface, mk.op) { keyed := true } h [av]
               (.act F.fr (.put l (if mk.res then .pair else .hnd)) [F.fr, x] k'))
       | none =>
         if L.inner.contains a then throw "a bind of a handler's action that is no operation"
@@ -735,11 +986,11 @@ def trStep (L : Layout) : Nat → Fr → Step → StateT (List FnReq) TM ITm
         let some callee := L.prog.actions[a]? | throw s!"no action {a}"
         let av ← fresh
         let fr' ← fresh
-        if F.ctor.isSome then throw "a bind of a model action before the constructor"
+        if F.ctor.isSome || !F.todo.isEmpty then throw "a bind of a model action before the constructor"
         let body ← trStep L n { fr := fr', sh := [(0, .st h)], live := h } callee.body
         let h' ← fresh
         let x ← fresh
-        let k' ← trStep L n { F with sh := F.sh.set l (.st h'), live := h' } k
+        let k' ← trStep L n { F with sh := F.sh.set l (.st h'), live := h', steps := [] } k
         return .act av (.args args) [F.fr]
           (.bnd h' x (.act fr' (.frame a) [av] body) (.act F.fr (.put l .data) [F.fr, x] k'))
     | .random .. => throw "a random step"
