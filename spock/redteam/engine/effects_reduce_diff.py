@@ -7,11 +7,13 @@ For every model of every `.spock` file under the given roots that declares a tra
 
   base     the baseline binary (`--base`), which leaves effect models unreduced;
   exact    this binary with `SPOCK_SROA=0`: no flattening;
-  sroa     this binary as it is: handlers flattened (the default for a check);
+  check    this binary as it is (handlers flattened only for a reduction that pays);
+  sroa     this binary with `SPOCK_SROA=handlers`: handlers flattened in every check;
   coi, por, reduce   this binary with each reduction flag.
 
 and asserts:
-  1. base, exact and sroa agree exactly: outcome (kind, name, message), distinct, trace.
+  1. base, exact, check and sroa agree exactly: outcome (kind, name, message), distinct,
+     trace.
   2. coi, por and reduce give the outcome of exact (kind, name, message), no more distinct
      states, and a trace whenever exact has one; under --coi the trace is as long.
 
@@ -88,20 +90,22 @@ def main():
     )
     env = dict(os.environ)
     no_sroa = dict(env, SPOCK_SROA="0")
+    all_sroa = dict(env, SPOCK_SROA="handlers")
     failures, models, skipped = [], 0, 0
     reduced = {m: 0 for m in MODES}
     for spec in files:
         b = run(base, spec, [], env, args.timeout)
         e = run(spock, spec, [], no_sroa, args.timeout)
-        s = run(spock, spec, [], env, args.timeout)
-        if b is None or e is None or s is None:
+        c = run(spock, spec, [], env, args.timeout)
+        s = run(spock, spec, [], all_sroa, args.timeout)
+        if b is None or e is None or c is None or s is None:
             skipped += 1
             continue
         reduced_runs = {m: run(spock, spec, f, env, args.timeout) for m, f in MODES.items()}
         for model, ej in e.items():
             models += 1
             where = f"{spec} {model}"
-            for name, other in [("base", b), ("sroa", s)]:
+            for name, other in [("base", b), ("check", c), ("sroa", s)]:
                 oj = other.get(model)
                 if oj is None:
                     failures.append(f"{where}: no {name} report")

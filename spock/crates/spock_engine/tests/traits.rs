@@ -265,7 +265,7 @@ fn sroa_flattens_opaque_traits_and_preserves_exact_counts_and_traces() {
     let prog = load(TOKEN_RING, "strict[Net=ShittyNet]");
     // The handler is an effect's (F0014): SROA flattens it as an opaque trait field, its
     // leaves plain fields, and leaves a commit point for each operation it inlines.
-    let flat = spock_ir::sroa::flatten_opaque_fields(&prog).expect("ShittyNet flattens");
+    let flat = spock_ir::sroa::flatten_with_handlers(&prog).expect("ShittyNet flattens");
     assert_eq!(flat.program.state_fields().len(), 4, "has, net$buf, net$dropped, retries");
     assert!(flat.program.opaque_fields.is_empty());
     assert!(
@@ -296,7 +296,7 @@ fn coi_projects_dead_trait_subfields_and_replays_concrete_counterexamples() {
     //    and cuts distinct states dramatically while preserving `Outcome::Ok`.
     let ring_shitty = load(TOKEN_RING, "ring[Net=ShittyNet]");
     let flat_ring =
-        spock_ir::sroa::flatten_opaque_fields(&ring_shitty).expect("sroa flattens ShittyNet");
+        spock_ir::sroa::flatten_with_handlers(&ring_shitty).expect("sroa flattens ShittyNet");
     let coi_ring =
         spock_ir::coi::project_dead_fields(&flat_ring.program).expect("coi projects dead fields");
     assert!(
@@ -324,7 +324,7 @@ fn coi_projects_dead_trait_subfields_and_replays_concrete_counterexamples() {
     //    COI must eliminate `net$dropped`, catch `State::no_retries`, and replay a real nested trace.
     let shitty = load(TOKEN_RING, "strict[Net=ShittyNet]");
     let flat_shitty =
-        spock_ir::sroa::flatten_opaque_fields(&shitty).expect("sroa flattens ShittyNet");
+        spock_ir::sroa::flatten_with_handlers(&shitty).expect("sroa flattens ShittyNet");
     let coi_shitty = spock_ir::coi::project_dead_fields(&flat_shitty.program)
         .expect("coi projects net$dropped");
     assert!(
@@ -635,7 +635,7 @@ fn reductions_keep_the_commit_check_on_effect_models() {
     for model in ["ok", "once", "gap"] {
         let prog = spock_types::load("commit.spock", COMMIT, Some(model))
             .unwrap_or_else(|d| panic!("{}", d.render("commit.spock", COMMIT)));
-        assert!(spock_ir::sroa::flatten_opaque_fields(&prog).is_some(), "{model}");
+        assert!(spock_ir::sroa::flatten_with_handlers(&prog).is_some(), "{model}");
         let base = check_both(&prog);
         match (model, &base.outcome) {
             ("ok", Outcome::Ok) => {}

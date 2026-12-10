@@ -96,23 +96,48 @@ fn unflatten_one(fm: &FieldMap, flat: &[Value]) -> Value {
 pub struct FlattenedProgram {
     pub program: Program,
     pub unflatten: UnflattenPlan,
+    /// Whether it flattened an effect handler's field ([`flatten_with_handlers`]).
+    pub handlers: bool,
 }
 
 /// Flattens eligible linear opaque `any Trait` struct fields of `State` into top-level fields,
 /// inlines trait method calls on those structs, and beta-reduces struct/tuple/match overhead.
 ///
 /// Returns `None` if the program has no flattenable opaque trait fields or exceeds safety caps.
-///
-/// An effect handler's field (F0014: `net: any Net` with the model's `type Net = Bag;`) is
-/// flattened as an opaque trait field is: Vrai's typed checks hold its handler opaque and
-/// linear. Each bind of an operation the inlining removes leaves a commit point
-/// ([`crate::OpSite::inlined`]) at the head of its continuation, so the commit check runs
-/// as before.
 pub fn flatten_opaque_fields(program: &Program) -> Option<FlattenedProgram> {
+    flatten(program, Handlers::Keep)
+}
+
+/// [`flatten_opaque_fields`], and an effect handler's field too (F0014: `net: any Net` with
+/// the model's `type Net = Bag;`), as an opaque trait field is: Vrai's typed checks hold its
+/// handler opaque and linear. Each bind of an operation the inlining removes leaves a commit
+/// point ([`crate::OpSite::inlined`]) at the head of its continuation, so the commit check
+/// runs as before.
+///
+/// The engine lays a handler out as its fields already, and writes an operation's handler in
+/// place (`spock_engine`'s layout and place mode): flattening it pays through the reductions
+/// it opens, COI on a handler's dead counter and POR on its independent subfields, and may cost
+/// a plain check time, as an update of a keyed map the inlining binds to a local builds the
+/// whole map. The engine asks for it only with a reduction.
+pub fn flatten_with_handlers(program: &Program) -> Option<FlattenedProgram> {
+    flatten(program, Handlers::Flatten)
+}
+
+/// Whether [`flatten`] flattens effect handlers' fields.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Handlers {
+    Keep,
+    Flatten,
+}
+
+fn flatten(program: &Program, mode: Handlers) -> Option<FlattenedProgram> {
     if program.has_unreduced_hooks() {
         return None;
     }
-    let (handlers, single) = handler_fields(program);
+    let (handlers, single) = match mode {
+        Handlers::Flatten => handler_fields(program),
+        Handlers::Keep => Default::default(),
+    };
     if program.opaque_fields.is_empty() && handlers.is_empty() {
         return None;
     }
@@ -139,6 +164,7 @@ pub fn flatten_opaque_fields(program: &Program) -> Option<FlattenedProgram> {
     let mut field_maps: Vec<FieldMap> = Vec::with_capacity(orig_fields.len());
     let mut flattened_structs: HashSet<TypeId> = HashSet::new();
     let mut any_flattened = false;
+    let mut any_handler = false;
 
     for (orig_idx, field) in orig_fields.iter().enumerate() {
         let carrier = match opaque_map.get(&(orig_idx as u32)) {
@@ -160,6 +186,7 @@ pub fn flatten_opaque_fields(program: &Program) -> Option<FlattenedProgram> {
                 &mut flattened_structs,
             ) {
                 any_flattened = true;
+                any_handler |= matches!(carrier, Carrier::Handler(_));
                 field_maps.push(fm);
                 continue;
             }
@@ -218,7 +245,7 @@ pub fn flatten_opaque_fields(program: &Program) -> Option<FlattenedProgram> {
         return None;
     }
 
-    Some(FlattenedProgram { program: out, unflatten })
+    Some(FlattenedProgram { program: out, unflatten, handlers: any_handler })
 }
 
 fn type_display_name(program: &Program, ty: Ty) -> String {
