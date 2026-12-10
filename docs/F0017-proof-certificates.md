@@ -1,6 +1,7 @@
 # Proof certificates for Spock refinements: implementation plan (rev 6)
 
 - Status: plan, rev 6, 2026-12-10. RFD **F0017**. Rev 5 is the previous version of this file.
+- Note (F0018 M12): `spockcert`, `certifyIR` and `ci/kernel_certs.sh` are deleted; verdicts on a finite model are theorems of `formal/Pipeline`. This plan does not depend on them. `spock prove` and `ci/proof_certs.sh` (M1) are unaffected; the gate runs in `spock.yml`.
 - Repo: `joshvera/spock-composed-semantics`, `origin/main` = `c40087f` (unchanged since rev 5). Lean ran against a worktree of `c40087f`. The `spock` binary is `0.13.0 (96b0761)`; `spock_smt` and `spock_ir` do not differ between `96b0761` and `c40087f`. z3 5.5.0, Lean 4.36.0, 4 cores.
 - Purpose: an inductive invariant, a refinement mapping and a lexicographic ranking, discharged by SMT (**mode S**) and then in Lean (**mode L**), so that the cost of a check does not depend on the number of states. Target: `ewd998` model `four` (N = 4, `constraints = [State::state_constraint]`, 219 million states), certified as a constrained model.
 - Marking: **[impl]** in the tree at `c40087f`. **[measured]** run for this revision; scratch is in `/tmp/r5/rev6/`, and nothing in the repo was edited. **[measured r5]** run for rev 5 (`/tmp/r5/`). **[prop]** proposed. **[guess]** an estimate with no measurement behind it.

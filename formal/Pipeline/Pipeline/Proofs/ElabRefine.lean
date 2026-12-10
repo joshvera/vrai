@@ -18,7 +18,7 @@ import Pipeline.Surface.Gen.TickSpec
 /-!
 # Kernel-checked refinements of `.spock` files
 
-Corpus refinements of `ci/certs.txt` and `ci/certs_sym.txt`, from `ast_dump`'s trees of the
+Corpus refinements of `ci/refines_expected.txt`, from `ast_dump`'s trees of the
 model's file and of the files it uses. Each theorem runs `elabRefine`, the search, the ranks
 and `checkRefine` in one closed term that `decide +kernel` evaluates. Axioms: Lean's three.
 -/
@@ -45,7 +45,7 @@ theorem petersonLock : ElabRefines Gen.peterson [("lock", Gen.lock)] "two_procs"
   elabRefinesK (fuel := 100) (by decide +kernel)
 
 /-- **`paxos.spock`, `one_acceptor`, refines `voting::main`** via `State::as_voting` (25
-states; `ci/certs_sym.txt`: the model declares a symmetry, and this is the model without
+states; the last four lines of `ci/refines_expected.txt`: the model declares a symmetry, and this is the model without
 reduction). -/
 theorem paxosOneAcceptorVoting : ElabRefines Gen.paxos [("voting", Gen.voting)] "one_acceptor" 0 :=
   elabRefinesK (fuel := 100) (by decide +kernel)
@@ -84,7 +84,7 @@ and strong fairness on both sides. -/
 theorem gateFair : ElabRefines Gen.gate gateDeps "fair" 0 :=
   elabRefinesK (fuel := 100) (by decide +kernel)
 
-/-- Negative tests (`ci/certs_refused.txt`): `gate` with `take` only weakly fair, and with
+/-- Negative tests (`ci/refines_expected.txt`, `starved` and `held`): `gate` with `take` only weakly fair, and with
 `unlock` not fair. -/
 example : checkElabRefine Gen.gate gateDeps "starved" 0 (fun M A f => !verifyRefineK M A f 100) =
     true := by decide +kernel
@@ -121,7 +121,7 @@ theorem phantomStuck_rejected : checkElabRefine Gen.phantom tickDeps "stuck" 0
 
 /-- **Machine closed without the sub-action condition.** `avoids` declares `ghost`, no step of
 `next`, strongly fair. A fair behaviour stops where `ghost` is disabled, so the fairness is
-machine closed: the exact test (`closedB`, the certificates' `mcB`) passes it. -/
+machine closed: the exact test (`closedB`, `formal/Cert`'s `mcB`) passes it. -/
 theorem phantomAvoids : ElabRefines Gen.phantom tickDeps "avoids" 0 :=
   elabRefinesK (fuel := 100) (by decide +kernel)
 

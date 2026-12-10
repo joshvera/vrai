@@ -47,7 +47,7 @@ def expectedSym : List (String × SymModel × Nat × Nat) :=
    ("paxos three_acceptors, symmetry added", Paxos.symModel Paxos.threeAcceptors, 443, 2682)]
 
 /-- Representatives of a `.spock` refinement's model under its declared symmetry
-(`ci/certs_sym.txt`), with `spockcert`'s count of the quotient's representatives. -/
+(the last four lines of `ci/refines_expected.txt`), with spock's count of the quotient's representatives. -/
 def expectedRefineSym : List (String × Surface.E IR.SymRefine × Nat) :=
   let german := [("german_control", Surface.Gen.germanControl),
     ("german_cmp_with_mutex", Surface.Gen.germanCmpWithMutex)]

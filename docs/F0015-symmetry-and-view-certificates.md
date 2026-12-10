@@ -7,6 +7,11 @@
   orbit representatives alone that yields fair refinement, WF and SF included. Not built:
   the engine's annotated ranking and `spockcert`'s loading of it (so no engine-emitted fair
   symmetric certificate yet), views.
+- Retired (F0018 M12): `Cert/Sym.lean`, `Cert/SpockSym.lean`, `Cert/SpockSymFair.lean`, the
+  version 4 emitter and `spockcert` are deleted. Verdicts under a symmetry are theorems of
+  `formal/Pipeline` (`verifyIRSym`, `ElabRefinesSym`;
+  `docs/F0018-verified-pipeline-plan.md`, "M4 status", "M7 status", "M12 status"). This
+  text is kept as the record; the symmetric walk diff (§3, `spockir.yml`) is still current.
 - Reviews (Fable): rev 1 3/5, rev 2 4/5; rev 2's findings applied in rev 3.
 - Depends on: F0014 (certificate format v3, `LiveOracle`/`LCert`, `spockcert`).
 - Thread: "Certify symmetry and view reductions".
