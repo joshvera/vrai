@@ -211,15 +211,6 @@ theorem putM_bk {f : IVal → M IVal} {g : Val → EvalRes} {kt vt : TyId} :
     exact ⟨(v, r) :: es, by simp, by simp [bkL, evalMapOfList, hg, hes, bkP],
       ⟨⟨hv.1, hvr⟩, hves⟩, by simp [hk]⟩
 
-/-- The key and value types of the map type `t`, as a map type. -/
-theorem mapTys_mk {t kt vt : TyId} {es : List (IVal × IVal)} (h : mapTys C t = some (kt, vt))
-    (hv : VTM C.c.prog kt vt es) (hi : IIncK es) : VT C.c.prog t (.map es) := by
-  unfold mapTys at h
-  split at h
-  · next k v ht => simp only [Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
-                   exact ⟨_, _, ht, hv, hi⟩
-  · cases h
-
 /-- `{x: v for x in d}` as a Typed TLA map comprehension. -/
 theorem sim_mapOf {l : LocalId} {d : SpockIR.Domain} {v : SpockIR.Expr}
     {td tv : TypedTLA.Expr} {x : Var} {el ty : TyId} (hd : SimD C N sc d el td) (hl : l < N)

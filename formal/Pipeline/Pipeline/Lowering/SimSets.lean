@@ -316,6 +316,15 @@ theorem mapTys_vt {t kt vt : TyId} {es : List (IVal × IVal)} (h : mapTys C t = 
   obtain ⟨rfl, rfl⟩ := h
   exact ⟨hx, hi⟩
 
+/-- The key and value types of the map type `t`, as a map type. -/
+theorem mapTys_mk {t kt vt : TyId} {es : List (IVal × IVal)} (h : mapTys C t = some (kt, vt))
+    (hv : VTM C.c.prog kt vt es) (hi : IIncK es) : VT C.c.prog t (.map es) := by
+  unfold mapTys at h
+  split at h
+  · next k v ht => simp only [Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
+                   exact ⟨_, _, ht, hv, hi⟩
+  · cases h
+
 /-- A map operand. -/
 theorem Sim.map {e : SpockIR.Expr} {t : TypedTLA.Expr} {kt vt : TyId} (h : Sim C N sc e t)
     (he : mapTys C (tyOf e) = some (kt, vt)) {m fuel : Nat} {δ : FnEnv} {ρ : ValEnv} {env : Env}

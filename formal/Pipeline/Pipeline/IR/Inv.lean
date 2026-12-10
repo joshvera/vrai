@@ -353,6 +353,41 @@ theorem inv_call1 {f : FnId} {fn : Function} {a : Expr} (hf : c.prog.fns[f]? = s
       · exact (unsup_ok.1 h).elim
       · exact ⟨m, n, x, ha, Nat.pos_of_ne_zero (by simpa using h0), h⟩
 
+/-- A call of any function: its arguments, then its body on a fresh frame, at some recursion
+fuel. -/
+theorem inv_call {f : FnId} {fn : Function} {args : List Expr} (hf : c.prog.fns[f]? = some fn)
+    (h : evalF n c fuel env (mk (.call f args)) = .ok w) :
+    ∃ m m' fuel' vals, evalsF m c fuel env args = .ok vals ∧ vals.length = fn.params ∧
+      fn.params ≤ fn.locals.length ∧
+      evalF m' c fuel' (Env.ofArgs vals fn.locals.length) fn.body = .ok w := by
+  cases n with
+  | zero => exact (evalF_zero.1 h).elim
+  | succ n =>
+    rw [evalF] at h
+    simp only [hf] at h
+    have tail : ∀ {vals : List Val} {fuel' : Nat}, evalsF n c fuel env args = .ok vals →
+        (if (vals.length != fn.params || decide (fn.params > fn.locals.length)) = true then do
+            unsup s!"function {f} takes {fn.params} arguments, given {vals.length}"
+            evalF n c fuel' (Env.ofArgs vals fn.locals.length) fn.body
+          else evalF n c fuel' (Env.ofArgs vals fn.locals.length) fn.body) = .ok w →
+        ∃ m m' fuel' vals, evalsF m c fuel env args = .ok vals ∧ vals.length = fn.params ∧
+          fn.params ≤ fn.locals.length ∧
+          evalF m' c fuel' (Env.ofArgs vals fn.locals.length) fn.body = .ok w := by
+      intro vals fuel' hv h
+      split at h
+      · exact (unsup_ok.1 (bind_ok.1 h).choose_spec.1).elim
+      · next hb =>
+        simp only [Bool.or_eq_true, bne_iff_ne, ne_eq, decide_eq_true_eq, not_or,
+          Classical.not_not, Nat.not_lt] at hb
+        exact ⟨n, n, fuel', vals, hv, hb.1, hb.2, h⟩
+    cases hr : fn.recursive <;> simp only [hr, Bool.false_eq_true, ↓reduceIte] at h
+    · msimp at h
+      obtain ⟨vals, hv, h⟩ := h
+      exact tail hv h
+    · msimp at h
+      obtain ⟨vals, hv, fuel', hfu, h⟩ := h
+      exact tail hv h
+
 theorem inv_tuple2 {a b : Expr} (h : evalF n c fuel env (mk (.tuple [a, b])) = .ok w) :
     ∃ m x y, evalF m c fuel env a = .ok x ∧ evalF m c fuel env b = .ok y ∧
       w = .tuple [x, y] := by
