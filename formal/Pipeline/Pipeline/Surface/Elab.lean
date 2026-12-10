@@ -790,7 +790,9 @@ def elabUnion : Nat → Cx → List Binder → (Cx → E (TExpr × Ty)) → E (T
     | b :: bs =>
       let b ← bindOne fuel cx b
       let (inner, t) ← elabUnion fuel b.cx bs leaf
-      match (if b.ty.closedValues then tyDom b.ty else throw "") >>=
+      -- A binder over a type ranges over its values; one over a set only over a type no
+      -- value leaves (`Ty.closedValues`).
+      match (if b.typed || b.ty.closedValues then tyDom b.ty else throw "") >>=
           closedElems "a comprehension's outer binder" with
       | .error _ =>
         -- A type that is not enumerable: the union of the inner sets, one per element.
