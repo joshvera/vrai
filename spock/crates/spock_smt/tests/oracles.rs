@@ -106,12 +106,7 @@ fn corpus_symbolic_matches_explicit_engine_and_replays_every_trace() {
         let program = load_spec(file, model);
         let explicit = engine_check(
             &program,
-            &EngineOptions {
-                workers: 2,
-                progress: false,
-                max_distinct: Some(200_000),
-                expected_distinct: None,
-            },
+            &EngineOptions { workers: 2, progress: false, max_distinct: Some(200_000), ..EngineOptions::default() },
         );
         let (exp_name, exp_trace, is_prop) = match explicit.outcome {
             EngineOutcome::InvariantViolated { name, trace } => (name, trace, false),
@@ -229,12 +224,7 @@ fn multi_solver_oracle_epr_z3_cvc5_and_explicit_engine() {
 
         let explicit = engine_check(
             &program,
-            &EngineOptions {
-                workers: 2,
-                progress: false,
-                max_distinct: Some(200_000),
-                expected_distinct: None,
-            },
+            &EngineOptions { workers: 2, progress: false, max_distinct: Some(200_000), ..EngineOptions::default() },
         );
         assert_eq!(explicit.outcome, EngineOutcome::Ok, "{file}: explicit engine oracle");
     }
@@ -426,12 +416,7 @@ fn seeded_differential_fuzzer_epr_z3_symbolic_and_engine() {
             let p = load_inline(&src, Some(m));
             let chk = engine_check(
                 &p,
-                &EngineOptions {
-                    workers: 2,
-                    progress: false,
-                    max_distinct: Some(20_000),
-                    expected_distinct: None,
-                },
+                &EngineOptions { workers: 2, progress: false, max_distinct: Some(20_000), ..EngineOptions::default() },
             );
             engine_results.push((m, p, chk.outcome));
         }
@@ -533,12 +518,7 @@ fn seeded_differential_fuzzer_epr_z3_symbolic_and_engine() {
         let p = load_inline(&src, Some("m"));
         let chk = engine_check(
             &p,
-            &EngineOptions {
-                workers: 2,
-                progress: false,
-                max_distinct: Some(20_000),
-                expected_distinct: None,
-            },
+            &EngineOptions { workers: 2, progress: false, max_distinct: Some(20_000), ..EngineOptions::default() },
         );
 
         // If no constraints (since `prove` over-approximates by ignoring constraints), check `prove`.

@@ -652,6 +652,13 @@ pub(crate) struct ImageCheck {
     pub check: Param,
 }
 
+/// A compiled static ample-set candidate for BFS Partial-Order Reduction.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PorCandidate {
+    pub ample: Entry,
+    pub guard_disabled: Option<Entry>,
+}
+
 /// A compiled model: its code, and the entries the search runs.
 pub(crate) struct Compiled {
     pub code: Code,
@@ -689,4 +696,6 @@ pub(crate) struct Compiled {
     pub deadlock: bool,
     /// A state without successors where this holds is not a deadlock.
     pub terminal: Option<Predicate>,
+    /// Static ample-set candidates for safety + deadlock BFS POR (`Options::por`).
+    pub por_candidates: Vec<PorCandidate>,
 }

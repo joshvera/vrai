@@ -50,11 +50,14 @@ fn dump(entry: &str, types: bool) -> serde_json::Value {
         Ok(f) => f,
         Err(d) => return json!({"entry": entry, "error": d.message}),
     };
+    // The Lean mirror reads effects as interfaces: lift the file's effect traits.
+    let lifted = spock_types::lift_effect_traits(&file);
+    let file = lifted.as_ref().unwrap_or(&file);
     let root = match SourceRoot::infer_on_disk(entry) {
         Ok(r) => r,
         Err(e) => return json!({"entry": entry, "error": e.to_string()}),
     };
-    let used = match spock_types::used_files(&file, entry, &root, &Disk) {
+    let used = match spock_types::used_files(file, entry, &root, &Disk) {
         Ok(u) => u,
         Err(d) => return json!({"entry": entry, "error": d.message}),
     };
@@ -63,7 +66,7 @@ fn dump(entry: &str, types: bool) -> serde_json::Value {
     for (path, ast) in &used {
         files.push(json!({"path": path, "module": module(path), "ast": ast}));
     }
-    let models = spock_types::models(&file);
+    let models = spock_types::models(file);
     let mut lowered = serde_json::Map::new();
     let mut typed = serde_json::Map::new();
     for model in &models {

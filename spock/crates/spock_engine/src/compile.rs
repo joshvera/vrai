@@ -120,6 +120,17 @@ impl Scope {
 /// The most integers in a range built when compiling.
 const FOLD_MAX: usize = 1 << 12;
 
+/// What stops a check under a symmetry where the symmetric evaluator refuses: code whose
+/// answer depends on the names of a permuted type's atoms (RFD0007, "The symmetric evaluator").
+const TIE: &str = "under the symmetry, this `choose` has several matches, and which one it \
+                   picks depends on the atoms' names: pin one value in its condition, or drop \
+                   the type from `symmetry`";
+const SUM: &str = "under the symmetry, this sum's positive or negative values add up past an \
+                   `Int`, so whether it overflows depends on the order of the atoms' names";
+const SEQ_OF: &str = "under a symmetry, a sequence comprehension can't range over a set or a \
+                      type that holds atoms the symmetry renames: it would list them in the \
+                      order of their names. Range over a sequence, or build a set";
+
 /// The element of `e`, if it is a set literal with one.
 /// Whether a domain is a range the code loops over without building it (`Compiler::each`).
 fn is_range(domain: &Domain) -> bool {
@@ -369,6 +380,8 @@ pub(crate) struct CompileOptions {
     /// Each interface operation a step does is recorded (`Inst::OpPush`), for trace
     /// validation's `ops` (F0014 §3). Only a trace reads them, so a search compiles without.
     pub(crate) ops: bool,
+    /// Compile the ample-set candidates of partial-order reduction (`crate::por`).
+    pub(crate) por: bool,
 }
 
 /// Whether the state's struct fields are laid out as their fields (`crate::layout`): not
@@ -417,7 +430,7 @@ pub(crate) fn compile(
     backend: Backend,
     opts: CompileOptions,
 ) -> R<Compiled> {
-    let CompileOptions { arms, gates, ops } = opts;
+    let CompileOptions { arms, gates, ops, por } = opts;
     let model = &program.model;
     let unsupported = |what: &str| -> R<Compiled> {
         Err(Error::new(format!("the engine doesn't check {what} yet")).at(model.span))
@@ -468,6 +481,17 @@ pub(crate) fn compile(
     // Arms are the steps' decisions: the checks below (invariants, properties, constraints)
     // compile none. A recursive function, compiled once below, has its arms whoever calls it.
     let arms = c.arms.take();
+    let mut por_candidates = Vec::new();
+    if por {
+        for plan in crate::por::plan(program) {
+            let ample = c.step_entry(plan.owner, &plan.ample)?;
+            let guard_disabled = match &plan.guard_disabled {
+                Some(g) => Some(c.step_entry(plan.owner, g)?),
+                None => None,
+            };
+            por_candidates.push(PorCandidate { ample, guard_disabled });
+        }
+    }
     let mut checks = |fns: &[FnId], srcs: &[Src]| -> R<Vec<Predicate>> {
         fns.iter()
             .map(|f| {
@@ -520,6 +544,11 @@ pub(crate) fn compile(
     let entries = [init, next]
         .into_iter()
         .chain(log.iter().map(|p| p.entry))
+        .chain(
+            por_candidates
+                .iter()
+                .flat_map(|pc| std::iter::once(pc.ample).chain(pc.guard_disabled)),
+        )
         .chain(predicates.into_iter().flatten().map(|p| p.entry))
         .chain(terminal.iter().map(|p| p.entry))
         .chain(params.values().map(|p| p.entry))
@@ -547,6 +576,7 @@ pub(crate) fn compile(
         symmetry: None,
         deadlock: model.deadlock,
         terminal,
+        por_candidates,
     })
 }
 
@@ -908,6 +938,22 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         Ok(Param { entry: Entry { at, result: 0 }, params: vec![line] })
     }
 
+    /// Compiles a standalone sub-step of `owner` (used for POR ample-set candidates).
+    fn step_entry(&mut self, owner: ActionId, body: &Step) -> R<Entry> {
+        let a = &self.p.actions[owner.index()];
+        self.span = a.span;
+        let at = self.label();
+        self.place(at);
+        let mut scope = Scope::new(a.locals.len());
+        scope.set_at(LocalId(0), Bind::State(Src::Cur), 0);
+        self.actions.push(Frame { action: owner, args: Vec::new(), names: true });
+        self.step(body, &mut scope, Yield::Emit)?;
+        self.actions.pop();
+        self.emit(Inst::Ret);
+        self.check_size()?;
+        Ok(Entry { at, result: 0 })
+    }
+
     /// A check on the state, or on a step: `self`, and `next`, read the fields of `srcs`.
     /// A predicate's code, and the fields of the state it reads: all of them for one on a
     /// step.
@@ -1025,6 +1071,22 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         let mut labels = Vec::new();
         let mut s = s;
         loop {
+            // Pre-commit `enabled()` slicing: under `Yield::Flag` (enabledness / fairness /
+            // guard coverage), once we reach a step proved total (cannot stop) and error-free,
+            // it is guaranteed to yield a successor without executing its post-commit body.
+            if let Yield::Flag { reg, mark, done, all } = y
+                && self.p.step_is_total(s)
+                && !self.hoist.step_can_fail(s)
+            {
+                self.emit(Inst::Const { dst: reg, w: Word::TRUE });
+                // Under a symmetry, or when every branch must run (`all`), the other choices
+                // still run, as `Yield::Flag` does below.
+                if self.permuted.is_none() && !all {
+                    self.emit(Inst::StackReset { src: mark });
+                    self.emit(Inst::Jump { to: done });
+                }
+                break;
+            }
             match s {
                 Step::Let { local, value, then } => {
                     let depth = scope.depth(value);
@@ -2274,17 +2336,20 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
                 dst
             }
             ExprKind::Choose { local, domain, body } if self.atom_ordered(domain) => {
-                // The least match, with every element's condition evaluated
-                // (`atom_ordered`).
+                // The one match, with every element's condition evaluated (`atom_ordered`).
+                // Which of several matches is least depends on the atoms' names, so a second
+                // match stops the check, as the symmetric evaluator refuses it (RFD0007).
                 let dst = self.reg();
                 let have = self.fresh(Word::bool(false));
                 let found = self.label();
                 self.each(domain, scope, |c, scope, elem| {
                     scope.set(*local, Bind::Reg(elem));
                     let b = c.expr(body, scope)?;
-                    let skip = c.label();
+                    let (skip, first) = (c.label(), c.label());
                     c.emit(Inst::Test { cond: b, when: false, to: skip });
-                    c.emit(Inst::Test { cond: have, when: true, to: skip });
+                    c.emit(Inst::Test { cond: have, when: false, to: first });
+                    c.fail(TIE, ErrorKind::Internal);
+                    c.place(first);
                     c.emit(Inst::Move { dst, src: elem });
                     c.emit(Inst::Const { dst: have, w: Word::bool(true) });
                     c.place(skip);
@@ -2322,7 +2387,14 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
                 self.collect(Build::Set, binders, filter.as_deref(), value, scope)?
             }
             ExprKind::SeqOf { binders, filter, value } => {
+                // Its order would be the atoms' names' order, which a renaming changes.
+                if binders.iter().any(|(_, d)| self.atom_ordered(d)) {
+                    return Err(Error::new(SEQ_OF).at(e.span));
+                }
                 self.collect(Build::Seq, binders, filter.as_deref(), value, scope)?
+            }
+            ExprKind::SumOf { binders, value } if self.permuted.is_some() => {
+                self.sum_apart(binders, value, scope)?
             }
             ExprKind::SumOf { binders, value } => {
                 let zero = self.heap.int(0);
@@ -3017,11 +3089,55 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         Ok(())
     }
 
+    /// A sum under a symmetry: its positive and its negative values add up apart, and it
+    /// stops the check if either part passes an `Int`. Whether a running total overflows
+    /// depends on the order of the values, which compares atoms, so the symmetric evaluator
+    /// refuses a sum that can overflow in some order (RFD0007). The two parts' total can't
+    /// overflow, one being at least 0 and the other at most 0.
+    fn sum_apart(
+        &mut self,
+        binders: &[(LocalId, Domain)],
+        value: &Expr,
+        scope: &mut Scope,
+    ) -> R<Reg> {
+        let zero = self.heap.int(0);
+        let (lo, hi) = (self.heap.int(i64::MIN), self.heap.int(i64::MAX));
+        let (lo, hi, nought) = (self.konst(lo), self.konst(hi), self.konst(zero));
+        let (pos, neg) = (self.fresh(zero), self.fresh(zero));
+        self.nest(binders, scope, &mut |c, scope| {
+            let v = c.expr(value, scope)?;
+            let below = c.op2(Op2::Lt, v, nought);
+            let (up, fits, end) = (c.label(), c.label(), c.label());
+            c.emit(Inst::Test { cond: below, when: false, to: up });
+            // neg + v < MIN, as neg < MIN - v, which is in range for v < 0.
+            let room = c.op2(Op2::Sub, lo, v);
+            let over = c.op2(Op2::Lt, neg, room);
+            c.emit(Inst::Test { cond: over, when: false, to: fits });
+            c.fail(SUM, ErrorKind::Internal);
+            c.place(fits);
+            let less = c.op2(Op2::Add, neg, v);
+            c.emit(Inst::Move { dst: neg, src: less });
+            c.emit(Inst::Jump { to: end });
+            c.place(up);
+            // pos + v > MAX, as MAX - v < pos, which is in range for v >= 0.
+            let (room, fits) = (c.op2(Op2::Sub, hi, v), c.label());
+            let over = c.op2(Op2::Lt, room, pos);
+            c.emit(Inst::Test { cond: over, when: false, to: fits });
+            c.fail(SUM, ErrorKind::Internal);
+            c.place(fits);
+            let more = c.op2(Op2::Add, pos, v);
+            c.emit(Inst::Move { dst: pos, src: more });
+            c.place(end);
+            Ok(())
+        })?;
+        Ok(self.op2(Op2::Add, pos, neg))
+    }
+
     /// Whether a loop over `domain` visits atoms of a type the model's symmetry permutes, in
     /// spock's order, which compares atoms. Then `all`, `any` and `choose` over it evaluate
     /// every element rather than stopping at the first that decides them: stopping early
     /// would make whether a state errors depend on the atoms' names, so the state kept for a
-    /// class could hide an error its renamings have (RFD0007, "Evaluation order").
+    /// class could hide an error its renamings have (RFD0007, "The symmetric evaluator").
     fn atom_ordered(&self, domain: &Domain) -> bool {
         // A sequence is visited by position, which renaming atoms doesn't change.
         let ty = match domain {

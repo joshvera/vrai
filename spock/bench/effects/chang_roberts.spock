@@ -30,10 +30,10 @@ fn n_is_natural() -> Bool {
     N >= 0
 }
 
-interface Chan {
-    action new() -> Chan;
-    action send(self, to: Node, m: Int) -> Chan;
-    action recv(self, at: Node) -> (Chan, Int);
+trait Chan {
+    action new() -> Self;
+    action send(self, to: Node, m: Int) -> Self;
+    action recv(self, at: Node) -> (Self, Int);
 }
 
 // msgs[n] are the ids waiting for node n.
@@ -41,7 +41,7 @@ struct Mailboxes {
     msgs: Map<Node, Set<Int>>,
 }
 
-impl Mailboxes {
+impl Chan for Mailboxes {
     action new() -> Mailboxes {
         Mailboxes { msgs: { n -> {} for n: Node } }
     }
@@ -58,7 +58,7 @@ impl Mailboxes {
 }
 
 struct State {
-    msgs: Chan,
+    msgs: any Chan,
     pc: Map<Node, Pc>,
     initiator: Map<Node, Bool>,
     state: Map<Node, Status>,

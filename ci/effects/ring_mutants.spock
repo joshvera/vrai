@@ -16,17 +16,17 @@ type Msg = | Token;
 
 type Sent = | Delivered | Lost;
 
-interface Net {
-    action new() -> Net;
-    action send(self, to: Node, m: Msg) -> (Net, Sent);
-    action recv(self) -> (Net, (Node, Msg));
+trait Net {
+    action new() -> Self;
+    action send(self, to: Node, m: Msg) -> (Self, Sent);
+    action recv(self) -> (Self, (Node, Msg));
 }
 
 struct Bag {
     flight: Set<(Node, Msg)>
 }
 
-impl Bag {
+impl Net for Bag {
     action new() -> Bag {
         Bag { flight: {} }
     }
@@ -46,7 +46,7 @@ struct Dup {
     flight: Set<(Node, Msg)>
 }
 
-impl Dup {
+impl Net for Dup {
     action new() -> Dup {
         Dup { flight: {} }
     }
@@ -66,7 +66,7 @@ struct Sink {
     flight: Set<(Node, Msg)>
 }
 
-impl Sink {
+impl Net for Sink {
     action new() -> Sink {
         Sink { flight: {} }
     }
@@ -84,7 +84,7 @@ impl Sink {
 
 struct State {
     has: Map<Node, Bool>,
-    net: Net
+    net: any Net
 }
 
 impl State {

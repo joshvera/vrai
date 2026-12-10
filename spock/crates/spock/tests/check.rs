@@ -451,27 +451,23 @@ fn check_gpu_matches_cpu_and_falls_back_when_ineligible() {
     assert!(run.stderr.contains("falling back to CPU engine"), "stderr:\n{}", run.stderr);
 }
 
+/// Action goals left the trunk (eval addendum, Dec 8; branch exp/actions): `--cover actions`
+/// is a usage error. A coverage report still lists each action's shortest witness (the
+/// default walk's goal-path weights read them), but no case or goal id names an action.
 #[test]
-fn cover_actions_gives_a_shortest_behavior_for_each_action() {
+fn cover_actions_is_not_a_family() {
+    let run = spock(&["check", "specs/lock.spock", "--cover", "actions"]);
+    assert_eq!(run.code, 2, "{}", run.stderr);
+    assert!(run.stderr.contains("invalid value 'actions'"), "{}", run.stderr);
     let (code, report) =
-        json(&["check", "specs/paxos.spock", "--model", "three_acceptors", "--cover", "actions"]);
+        json(&["check", "specs/paxos.spock", "--model", "three_acceptors", "--cover", "guards"]);
     assert_eq!(code, 0, "{report}");
     let coverage = &report["coverage"];
-    let actions: Vec<&str> = coverage["actions"]
-        .as_array()
-        .expect("actions")
-        .iter()
-        .map(|a| a["action"].as_str().expect("a name"))
-        .collect();
-    assert_eq!(actions, ["State::phase1a", "State::phase1b", "State::phase2a", "State::phase2b"]);
+    let actions = coverage["actions"].as_array().expect("action witnesses");
+    assert_eq!(actions.len(), 4, "{report}");
+    assert!(actions.iter().all(|a| a.get("id").is_none()), "{report}");
     assert_eq!(coverage["unreachable"], json!([]));
     assert_eq!(coverage["hidden"], json!([]));
-    // Each behavior is in the trace's format: it starts at init and ends in its action.
-    for action in coverage["actions"].as_array().expect("actions") {
-        let trace = action["trace"].as_array().expect("a trace");
-        assert_eq!(trace[0]["action"], Value::Null);
-        assert_eq!(trace.last().expect("a step")["action"], action["action"]);
-    }
 }
 
 #[test]
@@ -484,7 +480,7 @@ fn cover_actions_lists_the_models_hidden_actions() {
         "--model",
         "hidden_samples",
         "--cover",
-        "actions",
+        "guards",
     ]);
     assert_eq!(code, 0, "{report}");
     assert_eq!(report["coverage"]["hidden"], json!(["State::sample"]));
@@ -710,7 +706,7 @@ fn cover_guards_writes_cases_and_keeps_existing_ones() {
     let checked = spock(&["cases", "check", out]);
     assert_eq!(checked.code, 0, "{}{}", checked.stdout, checked.stderr);
     // A case whose goal now gives other inputs is kept, and the run exits 21.
-    let id = manifest_goal(&dir, "action", "State::phase1a", None).expect("a goal")["id"]
+    let id = manifest_goal(&dir, "guard", "State::phase1b", None).expect("a goal")["id"]
         .as_str()
         .expect("an id")
         .to_string();
@@ -752,13 +748,13 @@ fn cases_check_says_which_input_the_spec_now_takes_differently() {
     let (code, agree) = json(&["cases", "check", c]);
     assert_eq!(code, 0, "{agree}");
     assert!(agree["conflicts"].as_array().unwrap().is_empty(), "{agree}");
-    // x == 0 no longer lets stop through: the cases that take stop at x == 0 (stop's action
-    // case, and the `!self.done` guard's, which stops once before its refused input) conflict.
+    // x == 0 no longer lets stop through: the `!self.done` guard's case, which stops at x == 0
+    // once before its refused input, conflicts.
     std::fs::write(&spec, source.replace("self.x == 0 || self.x == 1", "self.x == 1")).unwrap();
     let (code, report) = json(&["cases", "check", c]);
     assert_eq!(code, 21, "{report}");
     let conflicts = report["conflicts"].as_array().unwrap();
-    assert_eq!(conflicts.len(), 2, "{report}");
+    assert_eq!(conflicts.len(), 1, "{report}");
     for conflict in conflicts {
         let why = conflict["why"].as_str().unwrap();
         assert!(why.contains("(State::stop []) expects taken, but the model refuses it"), "{why}");
@@ -1138,7 +1134,7 @@ fn every_cover_criterion_runs_under_a_symmetry_and_constraints() {
     let models =
         [("specs/paxos.spock", "one_acceptor", false), ("specs/inner_serial.spock", "mc", true)];
     for (spec, model, constrained) in models {
-        for criterion in ["actions", "guards"] {
+        for criterion in ["guards", "writes"] {
             let (code, report) = json(&["check", spec, "--model", model, "--cover", criterion]);
             assert_eq!(code, 0, "{criterion} on {spec}: {report}");
             let coverage = &report["coverage"];
@@ -1176,9 +1172,7 @@ fn a_spent_budget_bounds_every_missing_witness_by_the_depth_searched() {
     assert_eq!(code, 0, "{full}");
     let goals = |r: &Value| -> Vec<Value> {
         let c = &r["coverage"];
-        let mut all: Vec<Value> = c["actions"].as_array().expect("actions").clone();
-        all.extend(c["guards"].as_array().expect("guards").iter().cloned());
-        all
+        c["guards"].as_array().expect("guards").clone()
     };
     let key = |g: &Value| format!("{}/{}/{}", g["action"], g["require"], g["part"]);
     let full: Vec<Value> = goals(&full);
@@ -1198,10 +1192,6 @@ fn a_spent_budget_bounds_every_missing_witness_by_the_depth_searched() {
                 }
                 other => panic!("cap {cap}: {other:?} in {g}"),
             }
-        }
-        for a in cut["coverage"]["actions"].as_array().expect("actions") {
-            let whole = full.iter().find(|f| key(f) == key(a)).expect("the same action");
-            assert_eq!(inputs(a), inputs(whole), "cap {cap}: {a}");
         }
         assert!(missed > 0, "cap {cap} should leave a guard unreached");
         // The text says the same bound.
@@ -1367,7 +1357,7 @@ fn a_cover_list_is_each_family_in_one_search() {
     for family in ["guards", "writes"] {
         let (_, one) = json(&["check", spec, "--cover", family]);
         assert_eq!(all["coverage"][family], one["coverage"][family], "{family}");
-        assert_eq!(all["coverage"]["actions"], one["coverage"]["actions"], "{family}");
+        assert_eq!(all["coverage"]["unreachable"], one["coverage"]["unreachable"], "{family}");
     }
     let (_, listed) = json(&["check", spec, "--cover", "guards"]);
     assert_eq!(listed["coverage"]["guards"], all["coverage"]["guards"]);
@@ -1388,7 +1378,7 @@ fn a_cover_list_is_each_family_in_one_search() {
         .iter()
         .map(|g| g["family"].as_str().unwrap())
         .collect();
-    assert_eq!(families.into_iter().collect::<Vec<_>>(), ["action", "guard", "write"]);
+    assert_eq!(families.into_iter().collect::<Vec<_>>(), ["guard", "write"]);
 }
 
 /// `--cover values` and `--cover all` left the trunk (on branch `exp/cover-values`).
@@ -1587,10 +1577,10 @@ fn cover_searches_guards_but_not_writes_under_step_constraints() {
     }
 }
 
-/// A `choose` that may break the declared symmetry can make the reduced search miss a
-/// violation: c2's `plain` model breaks its invariant and `sym` says ok. The JSON report says
-/// the answer may be wrong (F0008, `warnings` in the checker's JSON) rather than only stderr
-/// (Dec 8 review); every report carries the field, empty when there is nothing to say.
+/// A `choose` that may break the declared symmetry: c2's `plain` model breaks its invariant,
+/// and `sym` stops with an error at the tie (RFD0007, "The symmetric evaluator"), where it
+/// used to say ok. The JSON report also carries the load-time warning (F0008, `warnings` in
+/// the checker's JSON); every report carries the field, empty when there is nothing to say.
 #[test]
 fn a_symmetry_a_choose_may_break_is_a_warning_in_the_json_report() {
     let spec = "redteam/engine/symmetry_corpus/c2_choose_ties.spock";
@@ -1598,11 +1588,13 @@ fn a_symmetry_a_choose_may_break_is_a_warning_in_the_json_report() {
     assert_eq!((code, &plain["outcome"]["kind"]), (12, &json!("invariant")));
     assert_eq!(plain["warnings"], json!([]));
     let (code, sym) = json(&["check", spec, "--model", "sym"]);
-    assert_eq!(code, 0, "F0008: the warning doesn't change the exit code");
+    assert_eq!((code, &sym["outcome"]["kind"]), (150, &json!("error")), "{sym}");
+    let message = sym["outcome"]["message"].as_str().unwrap();
+    assert!(message.contains("this `choose` has several matches"), "{sym}");
     let warnings = sym["warnings"].as_array().expect("warnings");
     assert_eq!(warnings.len(), 1, "{sym}");
     assert_eq!(warnings[0]["code"], "symmetry-choose");
-    assert!(warnings[0]["message"].as_str().unwrap().contains("may be unsound"), "{sym}");
+    assert!(warnings[0]["message"].as_str().unwrap().contains("may stop the check"), "{sym}");
     assert_eq!(warnings[0]["location"]["file"], spec);
     assert!(warnings[0]["verify"].as_str().unwrap().contains("without a symmetry"), "{sym}");
 }

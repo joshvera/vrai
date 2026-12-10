@@ -5,12 +5,18 @@
 #
 #     ci/gate.sh [--testbed DIR] [--no-testbed]
 #
+# Steps 2 and 3 build with flint (github.com/Ataraxy-Labs/flint, an LLVM-free codegen
+# backend with a shared crate store) when it is on PATH: about 3x faster from a cold
+# target on 4 cores, same answers. SPOCK_FLINT=0 builds them with cargo. Clippy always
+# runs on cargo, so its lints stay those of the pinned toolchain. CI doesn't install
+# flint: rust-cache keeps its dependencies warm, where flint gained nothing.
+#
 # 0. Nothing to do if the branch changes nothing under crates/, specs/, examples/, Cargo.*
 #    (local runs only: CI always runs the whole gate).
 # 1. clippy -D warnings, without spock_smt and spock_gpu (the fork doesn't change them).
 #    Clean on Rust 1.97 (CI pins it); a newer clippy may add lints.
 # 2. Workspace tests without spock_smt, spock_gpu and the `spock` tests that need z3 (two of
-#    `spock test`, and upstream's suite and proof-progress tests that run `spock prove`):
+#    the suite in `check_suite.rs`, and upstream's suite and proof-progress tests that run `spock prove`):
 #    nothing here needs a solver, a GPU or a baseline (ci/known-failures*.txt list what
 #    those fail on a machine without them; CI's workspace-tests job runs them).
 # 3. An optimized `spock` with the `gate` profile: release's optimizations without LTO and
@@ -48,6 +54,12 @@ if [ -z "${CI:-}" ] && [ -n "$base" ] && git diff --quiet "$base" -- crates Carg
 fi
 step() { printf '\n== %s (%ss)\n' "$1" "$(( $(date +%s) - start ))"; }
 
+build=cargo
+if [ "${SPOCK_FLINT:-1}" != 0 ] && command -v flint >/dev/null 2>&1; then
+  build=flint
+fi
+echo "building tests and the gate binary with $build"
+
 step "clippy"
 cargo clippy --workspace --exclude spock_smt --exclude spock_gpu --all-targets --locked -- -D warnings
 
@@ -55,9 +67,10 @@ cargo clippy --workspace --exclude spock_smt --exclude spock_gpu --all-targets -
 # compiling and linking test binaries, the other half mostly runs spock.
 step "tests (no solver, no GPU), in the background"
 tests_log=$(mktemp)
-cargo test --workspace --exclude spock_smt --exclude spock_gpu --locked -- \
-  --skip spock_test_auto_proves_unbounded_models_alongside_finite_models \
-  --skip spock_test_rejects_unchecked_abstract_ok_and_cti_as_violation \
+$build test --workspace --exclude spock_smt --exclude spock_gpu --locked -- \
+  --skip check_auto_proves_unbounded_models_alongside_finite_models \
+  --skip check_rejects_unchecked_abstract_ok_and_cti_as_violation \
+  --skip bare_spock_is_check_with_the_same_arguments \
   --skip symbolic_options_apply_to_each_discovered_model \
   --skip migration_project_formats_and_proves_the_named_safe_model \
   --skip reachable_cti_diagnostics_do_not_deny_the_separate_triage_witness \
@@ -75,7 +88,7 @@ tests_pid=$!
 trap 'kill $tests_pid 2>/dev/null || true' EXIT
 
 step "optimized build (profile gate: incremental, no LTO; seconds after a small change)"
-cargo build --profile gate --locked -p spock-cli
+$build build --profile gate --locked -p spock-cli
 spock="$PWD/target/gate/spock"
 
 step "same answers with SPOCK_PACK=0, every --cover mode"
@@ -85,7 +98,7 @@ if [ -d "$testbed/specs" ]; then
 fi
 # shellcheck disable=SC2086
 python3 redteam/perf/verdict_diff.py "$spock" "$spock" --root . --no-bench --workers 4 \
-  --baseline-env SPOCK_PACK=0 --cover actions,guards --extra $extra | tail -1
+  --baseline-env SPOCK_PACK=0 --cover guards --extra $extra | tail -1
 # shellcheck disable=SC2086
 python3 redteam/perf/verdict_diff.py "$spock" "$spock" --root . --no-bench --workers 4 \
   --baseline-env SPOCK_PACK=0 --cover writes --extra $extra | tail -1

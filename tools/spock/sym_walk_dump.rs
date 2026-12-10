@@ -25,7 +25,7 @@ fn main() {
             if program.model.symmetry.is_empty() {
                 continue;
             }
-            let options = spock_engine::report::Options { workers: 1, progress: false, max_distinct: Some(2_000_000), expected_distinct: None };
+            let options = spock_engine::report::Options { workers: 1, progress: false, max_distinct: Some(2_000_000), ..Default::default() };
             let walks: Vec<Walk> = (0..nwalks).map(|seed| Walk { seed, steps, ..Default::default() }).collect();
             let out = Mutex::new(Vec::new());
             let each = |_i: usize, report: spock_engine::report::Report, walked: spock_engine::walk::Walked| {

@@ -106,3 +106,46 @@ fn a_deep_chain_of_non_recursive_calls_falls_back_to_subroutine_calls() {
     assert_eq!(report.outcome, Outcome::Ok);
     assert_eq!((report.distinct, report.depth), (3, 3));
 }
+
+#[test]
+fn composable_actions_returning_primitives_and_tuples() {
+    let src = "
+        type Sent = | Delivered | Lost;
+        struct Net { delivered: 0..=2 }
+        impl Net {
+            action send(self) -> (Net, Sent) {
+                require self.delivered < 2;
+                any {
+                    (Self { delivered: self.delivered + 1 }, Sent::Delivered),
+                    (self, Sent::Lost),
+                }
+            }
+        }
+        action coin_flip() -> Bool { any { true, false } }
+        struct State { heads: Bool, net: Net, acks: 0..=2 }
+        impl State {
+            action init() -> State {
+                State { heads: false, net: Net { delivered: 0 }, acks: 0 }
+            }
+            action next(self) -> State {
+                let h = coin_flip();
+                let (net2, res) = self.net.send();
+                match res {
+                    Delivered => Self { heads: h, net: net2, acks: self.acks + 1 },
+                    Lost => Self { ..self, heads: h, net: net2 },
+                }
+            }
+            fn synced(self) -> Bool { self.net.delivered == self.acks }
+        }
+        model m {
+            init = State::init;
+            next = State::next;
+            invariants = [State::synced];
+            deadlock = false;
+        }
+    ";
+    let report = check_both(&load(src, "m"));
+    assert_eq!(report.outcome, Outcome::Ok);
+    // (heads in {false, true}) x (delivered == acks in 0..=2) = 6 states.
+    assert_eq!(report.distinct, 6);
+}

@@ -39,9 +39,10 @@ pub(super) fn reached(file: &File) -> HashSet<&str> {
                         out.extend(r.map.segments.iter().map(|s| s.text.as_str()));
                     }
                 }
-                ModelEntry::Handler { iface, handler, .. } => {
-                    out.insert(iface.text.as_str());
-                    out.insert(handler.text.as_str());
+                ModelEntry::Type { ty, ty_args, target, .. } => {
+                    out.extend(ty.segments.iter().map(|s| s.text.as_str()));
+                    ty_args.iter().for_each(|a| type_names(a, &mut out));
+                    type_names(target, &mut out);
                 }
                 ModelEntry::Atoms { ty, .. } => {
                     out.insert(ty.text.as_str());
@@ -143,7 +144,7 @@ fn expr_name<'f>(e: &'f Expr, out: &mut HashSet<&'f str>) {
 
 fn type_names<'f>(t: &'f TypeExpr, out: &mut HashSet<&'f str>) {
     match &t.kind {
-        TypeExprKind::Path(p, args) => {
+        TypeExprKind::Path(p, args) | TypeExprKind::AnyTrait(p, args) => {
             out.extend(p.segments.iter().map(|s| s.text.as_str()));
             args.iter().for_each(|a| type_names(a, out));
         }

@@ -79,7 +79,31 @@ pub struct SymbolicReport {
 
 /// Runs bounded symbolic model checking on `program` up to `options.depth` steps.
 pub fn check_symbolic(program: &Program, options: &SymbolicOptions) -> SymbolicReport {
-    crate::stack::on_big_stack(|| check_symbolic_here(program, options))
+    crate::stack::on_big_stack(|| {
+        let flat = spock_ir::sroa::flatten_opaque_fields(program);
+        let active = flat.as_ref().map_or(program, |f| &f.program);
+        let mut report = check_symbolic_here(active, options);
+        if let Some(f) = &flat {
+            match &mut report.outcome {
+                SymbolicOutcome::InvariantViolated { name, trace } => {
+                    *name = f.unflatten.remap_type_violation(name);
+                    for s in trace {
+                        s.fields = f.unflatten.unflatten_fields(&s.fields);
+                    }
+                }
+                SymbolicOutcome::PropertyViolated { trace, .. }
+                | SymbolicOutcome::Error { trace, .. } => {
+                    for s in trace {
+                        s.fields = f.unflatten.unflatten_fields(&s.fields);
+                    }
+                }
+                SymbolicOutcome::Ok
+                | SymbolicOutcome::AssumptionViolated { .. }
+                | SymbolicOutcome::Unknown { .. } => {}
+            }
+        }
+        report
+    })
 }
 
 /// [`check_symbolic`], on this thread's stack.

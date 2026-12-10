@@ -3,8 +3,8 @@
 
 For each benchmark, three programs are checked:
 
-- effect:  the model as written, with an interface bound to a handler (`type I = H;`).
-- wrapped: the same file with the interface removed and every use of it renamed to the
+- effect:  the model as written, with an effect trait bound to a handler (`type I = H;`).
+- wrapped: the same file with the trait removed and every use of it renamed to the
            handler, so the handler is an ordinary struct with actions. The front end lowers
            the effect program to this one; the script checks that their IR is equal up to the
            operation marks (`Action::op`) and source names, so any time difference between
@@ -59,11 +59,11 @@ VARIANTS = ("effect", "wrapped", "inline")
 
 
 def unwrap(text: str, binding: dict) -> str:
-    """The effect file with its interfaces removed and renamed to their handlers."""
+    """The effect file with its effect traits removed and renamed to their handlers."""
     for iface, handler in binding.items():
-        m = re.search(r"^interface\s+" + iface + r"\s*\{", text, re.M)
+        m = re.search(r"^trait\s+" + iface + r"\s*\{", text, re.M)
         if not m:
-            raise SystemExit(f"no interface {iface}")
+            raise SystemExit(f"no trait {iface}")
         depth, i = 0, m.end() - 1
         while True:
             depth += {"{": 1, "}": -1}.get(text[i], 0)
@@ -72,6 +72,8 @@ def unwrap(text: str, binding: dict) -> str:
                 break
         text = text[: m.start()] + text[i:]
         text = re.sub(r"^\s*type\s+" + iface + r"\s*=\s*\w+\s*;\s*\n", "", text, flags=re.M)
+        text = re.sub(r"\bimpl\s+" + iface + r"\s+for\s+", "impl ", text)
+        text = re.sub(r"\bany\s+" + iface + r"\b", handler, text)
         text = re.sub(r"\b" + iface + r"\b", handler, text)
     return text
 

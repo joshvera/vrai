@@ -7,19 +7,19 @@ const BASE: &str = "
 type Node = 0..3;
 type Sent = | Delivered | Lost;
 
-interface Net {
-    action new() -> Net;
-    action send(self, to: Node) -> (Net, Sent);
+trait Net {
+    action new() -> Self;
+    action send(self, to: Node) -> (Self, Sent);
 }
 
 struct Bag { flight: Set<Node> }
 
-impl Bag {
+impl Net for Bag {
     action new() -> Bag { Bag { flight: {} } }
     action send(self, to: Node) -> (Bag, Sent) { (Bag { flight: self.flight | {to} }, Sent::Delivered) }
 }
 
-struct State { n: Int, net: Net }
+struct State { n: Int, net: any Net }
 
 impl State {
     action init() -> State {
@@ -216,8 +216,8 @@ fn a_bound_state_carries_the_handler_on() {
 fn no_type_holds_the_state() {
     let reach = |s: String, ty: &str| {
         s.replace(
-            "struct State { n: Int, net: Net }",
-            &format!("struct State {{ n: Int, net: Net, o: Set<{ty}> }}"),
+            "struct State { n: Int, net: any Net }",
+            &format!("struct State {{ n: Int, net: any Net, o: Set<{ty}> }}"),
         )
     };
     let unused = spec(INIT, STEP, "", "type Net = Bag;")
@@ -239,7 +239,7 @@ fn one_field_per_interface() {
         "",
         "type Net = Bag;",
     )
-    .replace("struct State { n: Int, net: Net }", "struct State { n: Int, net: Net, two: Net }");
+    .replace("struct State { n: Int, net: any Net }", "struct State { n: Int, net: any Net, two: any Net }");
     let message = load("effects.spock", &source, None).unwrap_err().message;
     assert!(message.contains("one field per interface"), "{message}");
 }
@@ -257,8 +257,8 @@ fn no_second_state_by_path_and_derived_fields_close_over_their_calls() {
         "type Net = Bag;",
     )
     .replace(
-        "struct State { n: Int, net: Net }",
-        "struct State { n: Int, net: Net, cnt: Int = self.peek() }",
+        "struct State { n: Int, net: any Net }",
+        "struct State { n: Int, net: any Net, cnt: Int = self.peek() }",
     );
     let message = load("effects.spock", &source, None).unwrap_err().message;
     assert!(message.contains("interface"), "{message}");

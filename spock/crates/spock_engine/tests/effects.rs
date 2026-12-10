@@ -18,6 +18,12 @@ fn load(source: &str, model: &str) -> Program {
 
 const RING: &str = include_str!("../../../examples/effects/token_ring.spock");
 
+/// The ring with `Gap`, an empty type: an `any` over a declared type after an operation is
+/// left to the run-time check (F0014 §1, Commit), so `deliver_two` reaches it.
+fn with_gap(source: &str) -> String {
+    source.replace("type Msg = | Token;", "type Msg = | Token;\n\ntype Gap = 0..0;")
+}
+
 #[test]
 fn the_ring_checks_the_same_over_every_handler() {
     for model in ["bag", "fifo", "lossy"] {
@@ -30,14 +36,13 @@ fn the_ring_checks_the_same_over_every_handler() {
 
 #[test]
 fn an_operation_then_no_step_is_an_error() {
-    // Two receives in one step: with one token in flight, the second has nothing to receive.
+    // A receive, then a choice from an empty type: no step after the operation.
     let source =
-        RING.replace("            self.deliver()\n", "            self.deliver_two()\n").replace(
+        with_gap(RING).replace("            self.deliver()\n", "            self.deliver_two()\n").replace(
             "    action next(self) -> State {",
             "    action deliver_two(self) -> State {
         let (a, (to, m)) = self.net.recv();
-        let (b, (to2, m2)) = a.recv();
-        State { ..self, has: self.has.update(to, true).update(to2, true), net: b }
+        any k: Gap { State { ..self, has: self.has.update(to, true), net: a } }
     }
 
     action next(self) -> State {",
@@ -60,19 +65,19 @@ fn an_operation_then_no_step_is_an_error() {
 /// A model whose `look` reads a flag through an operation and doesn't move `n`, while `flip`
 /// moves `n` forever: with `look` weakly fair, every behavior takes it.
 const FAIR_LOOK: &str = "
-interface Flag {
-    action new() -> Flag;
-    action load(self) -> (Flag, Bool);
+trait Flag {
+    action new() -> Self;
+    action load(self) -> (Self, Bool);
 }
 
 struct Sc { v: Bool }
 
-impl Sc {
+impl Flag for Sc {
     action new() -> Sc { Sc { v: false } }
     action load(self) -> (Sc, Bool) { (self, self.v) }
 }
 
-struct State { flag: Flag, n: Int, seen: Int }
+struct State { flag: any Flag, n: Int, seen: Int }
 
 impl State {
     action init() -> State {
@@ -134,14 +139,13 @@ fn a_fair_action_that_does_an_operation_is_judged_by_its_steps() {
 
 #[test]
 fn a_fair_action_that_takes_no_step_after_its_operation_is_still_an_error() {
-    let source = RING
+    let source = with_gap(RING)
         .replace("            self.deliver()\n", "            self.deliver_two()\n")
         .replace(
             "    action next(self) -> State {",
             "    action deliver_two(self) -> State {
         let (a, (to, m)) = self.net.recv();
-        let (b, (to2, m2)) = a.recv();
-        State { ..self, has: self.has.update(to, true).update(to2, true), net: b }
+        any k: Gap { State { ..self, has: self.has.update(to, true), net: a } }
     }
 
     action next(self) -> State {",
@@ -150,6 +154,28 @@ fn a_fair_action_that_takes_no_step_after_its_operation_is_still_an_error() {
     let report = check_both(&load(&source, "live"));
     let Outcome::Error { message, .. } = &report.outcome else { panic!("{:?}", report.outcome) };
     assert!(message.contains("State::deliver_two did Net.recv and then took no step"), "{message}");
+}
+
+#[test]
+fn a_second_operation_that_may_fail_is_refused_before_checking() {
+    // Two receives in one step: with one token in flight, the second has nothing to receive.
+    // The front end refuses it, as the second `recv` can stop (F0014 §1, commit across
+    // actions).
+    let source = RING.replace("            self.deliver()\n", "            self.deliver_two()\n").replace(
+        "    action next(self) -> State {",
+        "    action deliver_two(self) -> State {
+        let (a, (to, m)) = self.net.recv();
+        let (b, (to2, m2)) = a.recv();
+        State { ..self, has: self.has.update(to, true).update(to2, true), net: b }
+    }
+
+    action next(self) -> State {",
+    );
+    for model in ["bag", "fifo"] {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/effects/token_ring.spock");
+        let e = spock_types::load(path, &source, Some(model)).expect_err(model);
+        assert!(e.message.contains("cannot call `") && e.message.contains("::recv` after"), "{}", e.message);
+    }
 }
 
 #[test]

@@ -41,11 +41,16 @@ fn step_predicate(span: Span, around: Around) -> R<()> {
 mod bitvec;
 mod branching;
 mod derived;
+mod generics;
 mod history;
 mod make;
 mod nat;
 mod probability;
 mod refine;
+pub(crate) mod traits;
+
+use generics::MonoBody;
+use traits::{Opaque, TraitDef, parse_model_spec, trait_impl_key};
 
 /// Lowers `model` (or the file's only model) and everything it uses to a program, or gives
 /// the errors it finds, in the order they are written: one for each constant, function and
@@ -132,6 +137,17 @@ pub(crate) fn lower_graph(
     })
 }
 
+/// Typechecks `file` and the modules it uses without a model. Abstract types and constants
+/// stay unbound. This is not a check: there is no state space, and a missing model is not an
+/// error. A failure is a syntax, import or declaration error, in source order.
+pub(crate) fn lower_declarations(
+    file: &ast::File,
+    origin: &Origin<'_>,
+) -> Result<ir::Program, Vec<Diagnostic>> {
+    let effects = crate::effects::Resolved::none(file);
+    lower_prepared(&effects, origin, None, HashMap::new(), None, true).map(|loaded| loaded.program)
+}
+
 fn lower_files(
     file: &ast::File,
     origin: &Origin<'_>,
@@ -139,10 +155,38 @@ fn lower_files(
     allow_abstract: bool,
 ) -> Result<crate::Loaded, Vec<Diagnostic>> {
     let one = |d: Diagnostic| vec![d];
-    let resolved = crate::effects::resolve(file, model).map_err(one)?;
+    let (base_model, bindings, display_name) = match model {
+        Some(spec) => {
+            let (base, pairs) = parse_model_spec(spec);
+            let map: HashMap<String, String> =
+                pairs.into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
+            let display = if map.is_empty() { None } else { Some(spec.to_owned()) };
+            (Some(base), map, display)
+        }
+        None => (None, HashMap::new(), None),
+    };
+    let resolved = crate::effects::resolve(file, base_model, &bindings).map_err(one)?;
+    // The effect traits are gone from the resolved file: their bindings are spent.
+    let bindings = bindings.into_iter().filter(|(t, _)| !resolved.ifaces.contains(t)).collect();
     let file: &ast::File = &resolved.file;
-    let model = resolve_model(file, model).map_err(one)?;
-    let symmetry_site = SymmetrySite::of(file, &model);
+    let model = resolve_model(file, base_model).map_err(one)?;
+    lower_prepared(&resolved, origin, Some(model), bindings, display_name, allow_abstract)
+}
+
+/// Lowers `resolved`'s file, whose effect handlers are already bound (F0014), for `model`, or
+/// its declarations only when there is none.
+fn lower_prepared(
+    resolved: &crate::effects::Resolved<'_>,
+    origin: &Origin<'_>,
+    model: Option<ResolvedModel<'_>>,
+    trait_bindings: HashMap<String, String>,
+    display_model_name: Option<String>,
+    allow_abstract: bool,
+) -> Result<crate::Loaded, Vec<Diagnostic>> {
+    let one = |d: Diagnostic| vec![d];
+    let file: &ast::File = &resolved.file;
+    let checking_model = model.is_some();
+    let symmetry_site = model.as_ref().map(|model| SymmetrySite::of(file, model));
     let graph =
         crate::files::read_graph(file, origin.path, origin.root, origin.files).map_err(one)?;
     let units = units(file, origin.path, &graph).map_err(one)?;
@@ -158,6 +202,7 @@ fn lower_files(
         units,
         cur: 0,
         model,
+        display_model_name,
         allow_abstract,
         program,
         expect: crate::Expect::Ok,
@@ -181,10 +226,34 @@ fn lower_files(
         steps_to: HashMap::new(),
         depth: 0,
         derived: Vec::new(),
+        traits: HashMap::new(),
+        trait_bindings,
+        self_ty: None,
+        field_opaque: HashMap::new(),
+        carrier_fields: HashMap::new(),
+        action_self_mode: HashMap::new(),
+        fn_self_mode: HashMap::new(),
+        fn_ret_opaque: HashMap::new(),
+        spec_fns: HashSet::new(),
+        trait_actions: HashSet::new(),
+        trait_ctor_actions: HashMap::new(),
+        opaque_effect_binds: HashSet::new(),
+        ty_subst: HashMap::new(),
+        generic_types: HashMap::new(),
+        generic_structs: HashMap::new(),
+        generic_impls: HashMap::new(),
+        generic_traits: HashMap::new(),
+        generic_trait_impls: HashMap::new(),
+        mono_types: HashMap::new(),
+        mono_type_stack: HashSet::new(),
+        mono_origin: HashMap::new(),
+        mono_impls_done: HashSet::new(),
+        pending_mono_bodies: Vec::new(),
     };
     lowerer.run()?;
-    for (name, mut site) in resolved.ops {
-        if let Some(Callable::Action { id, ret, .. }) = lowerer.callables.get(&name) {
+    for (name, site) in &resolved.ops {
+        let mut site = site.clone();
+        if let Some(Callable::Action { id, ret, .. }) = lowerer.callables.get(name) {
             if let Type::Tuple(parts) = lowerer.program.ty(*ret)
                 && parts.len() == 2
             {
@@ -195,7 +264,7 @@ fn lower_files(
     }
     // Opacity again, on the typed program, failing closed (F0014 rev 2.7).
     if !crate::effects::skip_typed() {
-        crate::effects::typed::check(&lowerer.program).map_err(one)?;
+        crate::effects::typed::check(&lowerer.program, &resolved.reads).map_err(one)?;
     }
     let mut tags = crate::effects::typed::Tags::new();
     for (st, field, iface) in &resolved.fields {
@@ -209,10 +278,30 @@ fn lower_files(
         }
     }
     if !crate::effects::skip_typed() {
-        crate::effects::typed::linear(&lowerer.program, tags).map_err(one)?;
+        crate::effects::typed::linear(&lowerer.program, tags, &resolved.reads).map_err(one)?;
+    }
+    // The commit rule across actions (Leo's, F0014's on the source): after an operation, no
+    // step may call an action that can fail, an operation included.
+    if !resolved.ops.is_empty() {
+        let ops: HashSet<ActionId> = (0..lowerer.program.actions.len())
+            .map(|i| ActionId(i as u32))
+            .filter(|a| {
+                lowerer.program.actions[a.index()].op.as_ref().is_some_and(|op| !op.constructs())
+            })
+            .collect();
+        for (i, a) in lowerer.program.actions.iter().enumerate() {
+            a.body.visit(&mut |_| {}, &mut |callee| {
+                if ops.contains(&callee) {
+                    lowerer.opaque_effect_binds.insert((ActionId(i as u32), callee));
+                }
+            });
+        }
+        lowerer.check_commit_rules().map_err(one)?;
     }
     let program = &mut lowerer.program;
-    if let Err(message) = program.probability_model() {
+    // A library has no model to validate. Checking one still rejects a probability shape the
+    // engine would refuse, before the constant order the engine evaluates.
+    if checking_model && let Err(message) = program.probability_model() {
         let span = program.model.span;
         let mut diagnostic = Diagnostic::new(Span { lo: span.lo, hi: span.hi }, message);
         if let Some(path) = program.files.get(span.file as usize) {
@@ -221,17 +310,19 @@ fn lower_files(
         return Err(one(diagnostic));
     }
     crate::order::order_consts(program).map_err(one)?;
-    if let Err(invalid) = program.validate() {
+    if checking_model && let Err(invalid) = program.validate() {
+        let file = program.files.get(invalid.span.file as usize).cloned().unwrap_or_default();
         let span = Span { lo: invalid.span.lo, hi: invalid.span.hi };
-        let d = Diagnostic::new(span, format!("internal error: {invalid}"))
-            .in_file(&program.files[invalid.span.file as usize]);
+        let d = Diagnostic::new(span, format!("internal error: {invalid}")).in_file(&file);
         return Err(vec![d]);
     }
-    let ordered = symmetry_site.ordered(&lowerer.program);
-    if !ordered.is_empty() {
-        return Err(ordered);
+    if let Some(site) = &symmetry_site {
+        let ordered = site.ordered(&lowerer.program);
+        if !ordered.is_empty() {
+            return Err(ordered);
+        }
     }
-    let warnings = symmetry_site.warnings(&lowerer.program);
+    let warnings = symmetry_site.map(|site| site.warnings(&lowerer.program)).unwrap_or_default();
     Ok(crate::Loaded { program: lowerer.program, expect: lowerer.expect, warnings })
 }
 
@@ -305,9 +396,9 @@ impl SymmetrySite {
         let ty = &type_names(program, &b.types);
         let any_ty = names.join(" or ");
         let message = format!(
-            "symmetry over {ty} may be unsound: `choose` picks the least match in spock's \
-             order, which compares {ty}'s atoms, so if several values can match, renaming \
-             the atoms changes which one it picks and the reduced search can miss states"
+            "symmetry over {ty} may stop the check: `choose` picks the least match in \
+             spock's order, which compares {ty}'s atoms, so a state where several values \
+             match stops a check under the symmetry with an error"
         );
         let span = Span { lo: b.span.lo, hi: b.span.hi };
         let mut d =
@@ -363,23 +454,107 @@ fn symmetry_entry(entries: &[&ast::ModelEntry]) -> Option<Span> {
     })
 }
 
-/// A file the check reads, once for each `use` of it, with the names it's used under.
-struct Unit<'a> {
-    file: &'a ast::File,
-    path: String,
+/// Which structs' `impl Trait` blocks in a unit are activated for automatic model expansion.
+#[derive(Clone, Debug)]
+pub(super) enum ActiveImpls {
+    /// Entry unit or a unit imported whole-module (`use base::net;`) or glob (`use base::net::*;`).
+    All,
+    /// Unit imported selectively (`use base::net::{Rpc, GoodRpc};`): only listed structs are active.
+    Only(HashSet<String>),
+    /// Unit only reachable transitively (not directly imported by the entry file).
+    None,
+}
+
+impl ActiveImpls {
+    pub(super) fn allows(&self, struct_name: &str) -> bool {
+        match self {
+            ActiveImpls::All => true,
+            ActiveImpls::Only(set) => set.contains(struct_name),
+            ActiveImpls::None => false,
+        }
+    }
+
+    fn activate_all(&mut self) {
+        *self = ActiveImpls::All;
+    }
+
+    fn activate_one(&mut self, name: &str) {
+        match self {
+            ActiveImpls::All => {}
+            ActiveImpls::Only(set) => {
+                set.insert(name.to_owned());
+            }
+            ActiveImpls::None => {
+                let mut set = HashSet::new();
+                set.insert(name.to_owned());
+                *self = ActiveImpls::Only(set);
+            }
+        }
+    }
+}
+
+/// A file the check reads, once for each parameterized `use` of it (and shared across diamond
+/// no-given `use`s so traits and types match across modules).
+pub(super) struct Unit<'a> {
+    pub(super) file: &'a ast::File,
+    pub(super) path: String,
     /// Its index in [`ir::Program::files`], for spans.
-    index: u32,
-    /// What its items' names start with: nothing for the file checked, `consensus::` for the
-    /// file `use consensus` reads, `consensus::other::` for one that file uses.
-    prefix: String,
+    pub(super) index: u32,
+    /// What its items' names start with: nothing for the file checked, `net::` or `base::net::`
+    /// for used modules.
+    pub(super) prefix: String,
     /// The `use` that reads it, and the unit that has the `use`, where its givens are lowered.
-    used: Option<(&'a ast::UseItem, usize)>,
-    /// The names of its `use`s, and their units.
-    uses: HashMap<String, usize>,
+    pub(super) used: Option<(&'a ast::UseItem, usize)>,
+    /// Qualified module aliases (`use base::net;` -> `"net" -> unit_idx`).
+    pub(super) uses: HashMap<String, usize>,
+    /// Unqualified item imports (`use base::net::Rpc;`, `use base::net::{..};`, `use base::net::*;`):
+    /// `local_name -> (target_unit, original_name)`.
+    pub(super) imported_items: HashMap<String, (usize, String)>,
+    /// Which trait impls in this unit are active for model auto-expansion.
+    pub(super) active_impls: ActiveImpls,
+}
+
+fn file_has_unbound_params(file: &ast::File) -> bool {
+    file.items.iter().any(|item| match item {
+        Item::Type(t) => matches!(t.def, ast::TypeDef::Atoms),
+        Item::Const(c) => c.value.is_none(),
+        _ => false,
+    })
+}
+
+/// Top-level item names declared in `file` (for validating selective imports and expanding globs).
+fn file_exports(file: &ast::File) -> (HashSet<String>, Vec<String>) {
+    let mut set = HashSet::new();
+    let mut glob = Vec::new();
+    let mut add = |name: &str, in_glob: bool| {
+        set.insert(name.to_owned());
+        if in_glob {
+            glob.push(name.to_owned());
+        }
+    };
+    for item in &file.items {
+        match item {
+            Item::Type(t) => {
+                add(&t.name.text, true);
+                if let ast::TypeDef::Variant(ctors) = &t.def {
+                    for c in ctors {
+                        add(&c.name.text, true);
+                    }
+                }
+            }
+            Item::Struct(s) => add(&s.name.text, true),
+            Item::Trait(t) => add(&t.name.text, true),
+            Item::Const(c) => add(&c.name.text, true),
+            Item::Fn(f) => add(&f.name.text, true),
+            Item::Spec(s) => add(&s.name.text, true),
+            _ => {}
+        }
+    }
+    (set, glob)
 }
 
 /// The file checked, and a unit for each `use`, in its file and in the files it uses.
-fn units<'a>(
+pub(super) fn units<'a>(
     file: &'a ast::File,
     path: &str,
     graph: &'a crate::files::Graph<'_>,
@@ -392,22 +567,18 @@ fn units<'a>(
         prefix: String::new(),
         used: None,
         uses: HashMap::new(),
+        imported_items: HashMap::new(),
+        active_impls: ActiveImpls::All,
     }];
+    // Share parameter-free units across diamond `use`s (`file_index -> unit_idx`).
+    let mut shared_units: HashMap<u32, usize> = HashMap::new();
     let mut next = 0;
     while next < units.len() {
         let parent = next;
         next += 1;
         let (parent_file, parent_path) = (units[parent].file, units[parent].path.clone());
         for u in crate::files::uses(parent_file) {
-            let name = u.name();
-            if units[parent].uses.contains_key(&name.text) {
-                return Err(Diagnostic::new(
-                    name.span,
-                    format!("this file uses a file as {} twice; name one `as` another", name.text),
-                )
-                .in_file(&parent_path));
-            }
-            let Some(source) = graph.used(u) else {
+            let Some((source, resolved)) = graph.resolve(&parent_path, u) else {
                 let module = u.module.text();
                 return Err(Diagnostic::new(
                     u.module.span,
@@ -417,23 +588,116 @@ fn units<'a>(
             };
             let used_path = source.path.clone();
             let index = match paths.iter().position(|p| *p == used_path) {
-                Some(i) => i,
+                Some(i) => i as u32,
                 None => {
                     paths.push(used_path.clone());
-                    paths.len() - 1
+                    (paths.len() - 1) as u32
                 }
             };
-            let prefix = format!("{}{}::", units[parent].prefix, name.text);
-            let child = units.len();
-            units[parent].uses.insert(name.text.clone(), child);
-            units.push(Unit {
-                file: &source.file,
-                path: used_path,
-                index: index as u32,
-                prefix,
-                used: Some((u, parent)),
-                uses: HashMap::new(),
-            });
+            let shareable = u.givens.is_empty() && !file_has_unbound_params(&source.file);
+            let child = if shareable && let Some(&existing) = shared_units.get(&index) {
+                existing
+            } else {
+                let prefix = if shareable {
+                    format!("{}::", resolved.module_name())
+                } else {
+                    format!("{}{}::", units[parent].prefix, u.name().text)
+                };
+                let id = units.len();
+                if shareable {
+                    shared_units.insert(index, id);
+                }
+                units.push(Unit {
+                    file: &source.file,
+                    path: used_path,
+                    index,
+                    prefix,
+                    used: Some((u, parent)),
+                    uses: HashMap::new(),
+                    imported_items: HashMap::new(),
+                    active_impls: ActiveImpls::None,
+                });
+                id
+            };
+
+            let (exports, glob_names) = file_exports(&source.file);
+            match (&u.imports, resolved) {
+                (ast::UseImports::Path, crate::files::ResolvedUse::Module { .. }) => {
+                    let name = u.name();
+                    if units[parent].uses.contains_key(&name.text) {
+                        return Err(Diagnostic::new(
+                            name.span,
+                            format!(
+                                "this file uses a file as {} twice; name one `as` another",
+                                name.text
+                            ),
+                        )
+                        .in_file(&parent_path));
+                    }
+                    units[parent].uses.insert(name.text.clone(), child);
+                    if parent == 0 {
+                        units[child].active_impls.activate_all();
+                    }
+                }
+                (ast::UseImports::Path, crate::files::ResolvedUse::Item { module_name, item, .. }) => {
+                    if !exports.contains(item) {
+                        return Err(Diagnostic::new(
+                            u.module.file.span,
+                            format!("module {module_name} has no item `{item}`"),
+                        )
+                        .in_file(&parent_path));
+                    }
+                    let local = u.name();
+                    if units[parent].imported_items.contains_key(&local.text) {
+                        return Err(Diagnostic::new(
+                            local.span,
+                            format!("`{}` is imported twice; rename one with `as`", local.text),
+                        )
+                        .in_file(&parent_path));
+                    }
+                    units[parent].imported_items.insert(local.text.clone(), (child, item.clone()));
+                    if parent == 0 {
+                        units[child].active_impls.activate_one(item);
+                    }
+                }
+                (ast::UseImports::List(list), _) => {
+                    let module_name = resolved.module_name();
+                    for sel in list {
+                        if !exports.contains(&sel.name.text) {
+                            return Err(Diagnostic::new(
+                                sel.name.span,
+                                format!("module {module_name} has no item `{}`", sel.name.text),
+                            )
+                            .in_file(&parent_path));
+                        }
+                        let local = sel.local_name();
+                        if units[parent].imported_items.contains_key(&local.text) {
+                            return Err(Diagnostic::new(
+                                local.span,
+                                format!(
+                                    "`{}` is imported twice; rename one with `as`",
+                                    local.text
+                                ),
+                            )
+                            .in_file(&parent_path));
+                        }
+                        units[parent]
+                            .imported_items
+                            .insert(local.text.clone(), (child, sel.name.text.clone()));
+                        if parent == 0 {
+                            units[child].active_impls.activate_one(&sel.name.text);
+                        }
+                    }
+                }
+                (ast::UseImports::Glob, _) => {
+                    for name in glob_names {
+                        units[parent].imported_items.entry(name.clone()).or_insert((child, name));
+                    }
+                    if parent == 0 {
+                        units[child].active_impls.activate_all();
+                    }
+                }
+            }
         }
     }
     Ok(units)
@@ -524,9 +788,10 @@ fn resolve_model<'a>(file: &'a ast::File, model: Option<&str>) -> R<ResolvedMode
     Ok(ResolvedModel { name: &target.name, span: target.span, entries })
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 enum ModelKey<'a> {
     Atoms(&'a str),
+    Type(String),
     Const(&'a str),
     Set(&'a str),
     Spec,
@@ -537,8 +802,7 @@ impl<'a> ModelKey<'a> {
     fn of(entry: &'a ast::ModelEntry) -> Self {
         match entry {
             ast::ModelEntry::Atoms { ty, .. } => Self::Atoms(&ty.text),
-            // A type gets atoms or a handler, not both.
-            ast::ModelEntry::Handler { iface, .. } => Self::Atoms(&iface.text),
+            ast::ModelEntry::Type { ty, .. } => Self::Type(ty.text()),
             ast::ModelEntry::Const { name, .. } => Self::Const(&name.text),
             ast::ModelEntry::Set { key, .. } => Self::Set(&key.text),
             ast::ModelEntry::Spec { .. } => Self::Spec,
@@ -552,8 +816,8 @@ fn duplicate_model_entry(entry: &ast::ModelEntry) -> Diagnostic {
         ast::ModelEntry::Atoms { ty, .. } => {
             Diagnostic::new(ty.span, format!("the model gives {} atoms twice", ty.text))
         }
-        ast::ModelEntry::Handler { iface, .. } => {
-            Diagnostic::new(iface.span, format!("the model gives {} twice", iface.text))
+        ast::ModelEntry::Type { ty, .. } => {
+            Diagnostic::new(ty.span, format!("the model binds {} twice", ty.text()))
         }
         ast::ModelEntry::Const { name, .. } => {
             Diagnostic::new(name.span, format!("the model gives {} twice", name.text))
@@ -627,7 +891,11 @@ struct Lowerer<'a> {
     units: Vec<Unit<'a>>,
     /// The unit being lowered, whose names unqualified names mean.
     cur: usize,
-    model: ResolvedModel<'a>,
+    /// None when checking declarations only: a library has no model, and authoring still
+    /// typechecks what is written (RFD0023). Checking a model always has one.
+    model: Option<ResolvedModel<'a>>,
+    /// Expanded model display name (e.g. `ring[Net=GoodNet]`) when trait bindings were selected.
+    display_model_name: Option<String>,
     allow_abstract: bool,
     program: ir::Program,
     expect: crate::Expect,
@@ -668,6 +936,52 @@ struct Lowerer<'a> {
     depth: usize,
     /// The structs' derived fields (F0012), until they go into [`ir::Derived`].
     derived: Vec<ir::DerivedField>,
+    /// Traits declared across all units, keyed by qualified name.
+    traits: HashMap<String, TraitDef<'a>>,
+    /// Trait bindings parsed from `[Trait=Impl]` in the selected model name.
+    trait_bindings: HashMap<String, String>,
+    /// Current `Self` type while lowering a `trait` or `impl` signature/body.
+    self_ty: Option<Ty>,
+    /// Struct fields whose declared type is `any Trait`: `(struct_id, field_idx) -> trait_key`.
+    field_opaque: HashMap<(TypeId, u32), String>,
+    /// Structs containing `any Trait` fields: `struct_id -> [(field_idx, field_name, trait_key)]`.
+    carrier_fields: HashMap<TypeId, Vec<(u32, String, String)>>,
+    /// Receiver move/borrow mode for actions.
+    action_self_mode: HashMap<ActionId, ast::SelfMode>,
+    /// Receiver move/borrow mode for trait functions (non-trait fns default to Borrow).
+    fn_self_mode: HashMap<FnId, ast::SelfMode>,
+    /// Return opacity of trait functions returning `Self` or `(Self, T)`.
+    fn_ret_opaque: HashMap<FnId, Opaque>,
+    /// Functions marked `spec fn` (or calling one), forbidden in actions.
+    spec_fns: HashSet<FnId>,
+    /// Actions implementing trait methods (hidden from `enabled(..)` inside actions).
+    trait_actions: HashSet<ActionId>,
+    /// Actions that call a receiver-less trait constructor (`Net::init()`), forbidden in `next`.
+    trait_ctor_actions: HashMap<ActionId, ir::Span>,
+    /// Direct consuming opaque trait action calls: `(caller_action, callee_trait_action)`.
+    opaque_effect_binds: HashSet<(ActionId, ActionId)>,
+    /// Active type-parameter substitutions while monomorphizing a generic item.
+    ty_subst: HashMap<String, Ty>,
+    /// Generic `type` items (aliases and variants), keyed by qualified name.
+    generic_types: HashMap<String, (&'a ast::TypeItem, usize)>,
+    /// Generic `struct` items, keyed by qualified name.
+    generic_structs: HashMap<String, (&'a ast::StructItem, usize)>,
+    /// Generic inherent `impl<..> Struct<..>` templates, keyed by qualified struct name.
+    generic_impls: HashMap<String, Vec<(usize, &'a ast::ImplItem)>>,
+    /// Generic `trait` items, keyed by qualified name.
+    generic_traits: HashMap<String, (&'a ast::TraitItem, usize)>,
+    /// Generic `impl<..> Trait<..> for Target<..>` templates, keyed by qualified trait name.
+    generic_trait_impls: HashMap<String, Vec<(usize, &'a ast::ImplItem)>>,
+    /// Memoized monomorphized types: `(base_qname, arg_tys) -> Ty`.
+    mono_types: HashMap<(String, Vec<Ty>), Ty>,
+    /// Cycle guard while instantiating generic types/structs.
+    mono_type_stack: HashSet<(String, Vec<Ty>)>,
+    /// Reverse map from monomorphized `TypeId` back to `(base_qname, arg_tys)`.
+    mono_origin: HashMap<TypeId, (String, Vec<Ty>)>,
+    /// Monomorphized structs whose inherent `impl<..>` methods have already been instantiated.
+    mono_impls_done: HashSet<TypeId>,
+    /// Worklist of monomorphized method bodies waiting to be lowered.
+    pending_mono_bodies: Vec<MonoBody<'a>>,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -732,6 +1046,8 @@ struct ActionCall {
     params: Vec<Ty>,
     /// The state its steps reach: what the action returns.
     state: Ty,
+    /// Abstract opacity shape of the returned value.
+    opaque: Opaque,
 }
 
 /// A declared constant: its item, in `unit`, and its value (when bound), in `value_unit`, which
@@ -750,11 +1066,17 @@ struct Body {
     locals: Vec<ir::Local>,
     scopes: Vec<Vec<(String, LocalId)>>,
     has_self: bool,
+    /// Number of parameter locals at the front of `locals`.
+    param_count: usize,
     /// The type of the `impl` the body is in, which `Self` names.
     owner: Option<Ty>,
     ctx: Ctx,
     /// The file the body is in, for its locals' spans.
     file: u32,
+    /// Opacity shape of any local holding `any Trait` or a tuple containing one.
+    local_opaque: HashMap<LocalId, Opaque>,
+    /// Span of the first trait constructor (`Net::init()`) called in this body, if any.
+    trait_ctor_span: Option<ir::Span>,
 }
 
 impl Body {
@@ -818,10 +1140,21 @@ impl<'a> Lowerer<'a> {
     }
 
     fn model_has_inductive(&self) -> bool {
-        self.model
-            .entries
-            .iter()
-            .any(|e| matches!(e, ast::ModelEntry::Set { key, .. } if key.text == "inductive"))
+        self.model.as_ref().is_some_and(|model| {
+            model
+                .entries
+                .iter()
+                .any(|e| matches!(e, ast::ModelEntry::Set { key, .. } if key.text == "inductive"))
+        })
+    }
+
+    /// The model this check is lowering. Declaration-only checking has none; a caller that
+    /// reaches a model-shaped error without one has mixed the two modes.
+    fn require_model(&self) -> R<&ResolvedModel<'a>> {
+        match &self.model {
+            Some(model) => Ok(model),
+            None => err(Span::default(), "internal error: this check has no model"),
+        }
     }
 
     /// Runs `f` with `unit`'s names, and says that its error is in `unit`'s file.
@@ -837,9 +1170,9 @@ impl<'a> Lowerer<'a> {
         format!("{}{}", self.unit().prefix, name)
     }
 
-    /// The unit a path's leading names of `use`s lead to, from the current unit, and the rest
-    /// of the path: `consensus::State` is `State` in the unit of `use consensus`.
-    fn scoped<'p>(&self, path: &'p ast::Path) -> (usize, &'p [ast::Ident]) {
+    /// Resolves `path` from the current unit through both module `uses` (`net::Rpc`) and
+    /// selective/glob `imported_items` (`Rpc`, `MyRpc::init`).
+    fn resolve_path(&self, path: &ast::Path) -> (usize, Vec<String>) {
         let mut unit = self.cur;
         let mut rest = path.segments.as_slice();
         while rest.len() > 1
@@ -848,14 +1181,21 @@ impl<'a> Lowerer<'a> {
             unit = child;
             rest = &rest[1..];
         }
-        (unit, rest)
+        if let Some((first, tail)) = rest.split_first()
+            && let Some((target, orig)) = self.units[unit].imported_items.get(&first.text)
+        {
+            let mut segs = Vec::with_capacity(1 + tail.len());
+            segs.push(orig.clone());
+            segs.extend(tail.iter().map(|s| s.text.clone()));
+            return (*target, segs);
+        }
+        (unit, rest.iter().map(|s| s.text.clone()).collect())
     }
 
     /// The qualified name a path means.
     fn qualify(&self, path: &ast::Path) -> String {
-        let (unit, rest) = self.scoped(path);
-        let text: Vec<&str> = rest.iter().map(|s| s.text.as_str()).collect();
-        format!("{}{}", self.units[unit].prefix, text.join("::"))
+        let (unit, rest) = self.resolve_path(path);
+        format!("{}{}", self.units[unit].prefix, rest.join("::"))
     }
 
     fn sp(&self, span: Span) -> ir::Span {
@@ -868,9 +1208,12 @@ impl<'a> Lowerer<'a> {
             locals: Vec::new(),
             scopes: vec![Vec::new()],
             has_self: false,
+            param_count: 0,
             owner: None,
             ctx,
             file: self.unit().index,
+            local_opaque: HashMap::new(),
+            trait_ctor_span: None,
         }
     }
 
@@ -879,12 +1222,15 @@ impl<'a> Lowerer<'a> {
     fn run(&mut self) -> Result<(), Vec<Diagnostic>> {
         let one = |d: Diagnostic| vec![d];
         self.declare_types().map_err(one)?;
+        self.declare_traits().map_err(one)?;
         self.declare_consts().map_err(one)?;
         self.check_givens().map_err(one)?;
+        self.bind_traits().map_err(one)?;
         self.define_types().map_err(one)?;
         // A constant's value may call functions, so their signatures come first.
         self.declare_callables().map_err(one)?;
         self.declare_derived().map_err(one)?;
+        self.check_trait_impls().map_err(one)?;
         self.declare_specs().map_err(one)?;
         let mut errors = self.define_consts();
         errors.extend(self.define_callables());
@@ -896,9 +1242,23 @@ impl<'a> Lowerer<'a> {
             });
             return Err(errors);
         }
-        self.in_unit(0, |this| this.lower_model()).map_err(one)?;
-        self.observe_derived().map_err(one)?;
-        self.mark_recursion().map_err(one)
+        self.check_spec_fn_isolation().map_err(one)?;
+        self.check_commit_rules().map_err(one)?;
+        if self.model.is_some() {
+            self.in_unit(0, |this| this.lower_model()).map_err(one)?;
+            self.observe_derived().map_err(one)?;
+            if !self.pending_mono_bodies.is_empty() {
+                let more = self.drain_pending_mono_bodies();
+                if !more.is_empty() {
+                    return Err(more);
+                }
+                self.check_spec_fn_isolation().map_err(one)?;
+                self.check_commit_rules().map_err(one)?;
+            }
+        }
+        self.mark_recursion().map_err(one)?;
+        self.populate_trait_metadata();
+        Ok(())
     }
 
     /// Marks the recursive functions, and rejects recursive actions.
@@ -956,7 +1316,8 @@ impl<'a> Lowerer<'a> {
 
     fn declare_types(&mut self) -> R<()> {
         let mut atoms_given: HashMap<&'a str, &'a ast::ModelEntry> = HashMap::new();
-        for &entry in &self.model.entries {
+        let entries = self.model.as_ref().map(|model| model.entries.clone()).unwrap_or_default();
+        for &entry in &entries {
             if let ast::ModelEntry::Atoms { ty, .. } = entry
                 && atoms_given.insert(&ty.text, entry).is_some()
             {
@@ -985,7 +1346,47 @@ impl<'a> Lowerer<'a> {
         let file = self.unit().file;
         for item in &file.items {
             let (name, kind, span) = match item {
+                Item::Struct(s) if !s.type_params.is_empty() => {
+                    let key = self.q(&s.name.text);
+                    if self.types.contains_key(&key)
+                        || self.generic_structs.contains_key(&key)
+                        || self.generic_types.contains_key(&key)
+                    {
+                        return err(s.name.span, format!("{key} is declared twice"));
+                    }
+                    let mut seen = HashSet::new();
+                    for p in &s.type_params {
+                        if !seen.insert(p.text.as_str()) {
+                            return err(
+                                p.span,
+                                format!("type parameter {} is declared twice", p.text),
+                            );
+                        }
+                    }
+                    self.generic_structs.insert(key, (s, self.cur));
+                    continue;
+                }
                 Item::Struct(s) => (&s.name, TypeDefKind::Struct(Vec::new()), s.span),
+                Item::Type(t) if !t.type_params.is_empty() => {
+                    let key = self.q(&t.name.text);
+                    if self.types.contains_key(&key)
+                        || self.generic_structs.contains_key(&key)
+                        || self.generic_types.contains_key(&key)
+                    {
+                        return err(t.name.span, format!("{key} is declared twice"));
+                    }
+                    let mut seen = HashSet::new();
+                    for p in &t.type_params {
+                        if !seen.insert(p.text.as_str()) {
+                            return err(
+                                p.span,
+                                format!("type parameter {} is declared twice", p.text),
+                            );
+                        }
+                    }
+                    self.generic_types.insert(key, (t, self.cur));
+                    continue;
+                }
                 Item::Type(t) => match &t.def {
                     ast::TypeDef::Alias(target) => {
                         self.declare_type_name(&t.name, TypeName::Alias(target, self.cur))?;
@@ -1012,20 +1413,22 @@ impl<'a> Lowerer<'a> {
                                 self.declare_type_name(&t.name, TypeName::Def(id))?;
                                 continue;
                             }
-                            let msg = if self.model_has_inductive() {
+                            let inductive = self.model_has_inductive();
+                            let model = self.require_model()?;
+                            let msg = if inductive {
                                 format!(
                                     "model {} leaves type {} unbound: bind `type {} = {{a, b}};` \
                                      for `spock check`, or run `spock prove` / `spock check \
                                      --symbolic`",
-                                    self.model.name.text, t.name.text, t.name.text
+                                    model.name.text, t.name.text, t.name.text
                                 )
                             } else {
                                 format!(
                                     "model {} needs atoms for {}: `type {} = {{a, b}};`",
-                                    self.model.name.text, t.name.text, t.name.text
+                                    model.name.text, t.name.text, t.name.text
                                 )
                             };
-                            return err(self.model.name.span, msg);
+                            return err(model.name.span, msg);
                         };
                         let names = atoms.iter().map(|a| a.text.clone()).collect();
                         (&t.name, TypeDefKind::Atoms(names), t.span)
@@ -1057,7 +1460,7 @@ impl<'a> Lowerer<'a> {
                 return Ok((ty, parent));
             }
         }
-        let file = u.module.text();
+        let file = u.module.file_stem();
         Err(Diagnostic::new(
             u.span,
             format!(
@@ -1080,7 +1483,7 @@ impl<'a> Lowerer<'a> {
                 return Ok((value, parent));
             }
         }
-        let file = u.module.text();
+        let file = u.module.file_stem();
         Err(Diagnostic::new(
             u.span,
             format!(
@@ -1132,7 +1535,7 @@ impl<'a> Lowerer<'a> {
                     };
                     return in_parent(Diagnostic::new(
                         span,
-                        format!("{}.spock has no {what} to give", u.module.text()),
+                        format!("{}.spock has no {what} to give", u.module.file_stem()),
                     ));
                 }
             }
@@ -1183,14 +1586,35 @@ impl<'a> Lowerer<'a> {
         let file = self.unit().file;
         for item in &file.items {
             match item {
+                Item::Struct(s) if !s.type_params.is_empty() => continue,
                 Item::Struct(s) => {
                     let Some(TypeName::Def(id)) = self.types.get(&self.q(&s.name.text)).copied()
                     else {
                         continue;
                     };
                     let fields = self.fields(&s.fields)?;
+                    for (idx, decl) in s.fields.iter().enumerate() {
+                        if let TypeExprKind::AnyTrait(path, targs) = &decl.ty.kind {
+                            let trait_key = if targs.is_empty() {
+                                self.qualify(path)
+                            } else {
+                                let (k, _) =
+                                    self.instantiate_generic_trait(path, targs, decl.ty.span)?;
+                                k
+                            };
+                            self.field_opaque.insert((id, idx as u32), trait_key.clone());
+                            self.carrier_fields.entry(id).or_default().push((
+                                idx as u32,
+                                decl.name.text.clone(),
+                                trait_key,
+                            ));
+                        } else {
+                            self.forbid_any_trait_nested(&decl.ty, "a composite type")?;
+                        }
+                    }
                     self.program.types[id.index()].kind = TypeDefKind::Struct(fields);
                 }
+                Item::Type(t) if !t.type_params.is_empty() => continue,
                 Item::Type(ast::TypeItem { name, def: ast::TypeDef::Variant(decls), .. }) => {
                     let Some(TypeName::Def(id)) = self.types.get(&self.q(&name.text)).copied()
                     else {
@@ -1206,10 +1630,16 @@ impl<'a> Lowerer<'a> {
                         }
                         let fields = match &decl.payload {
                             ast::Payload::None => Vec::new(),
-                            ast::Payload::Named(fields) => self.fields(fields)?,
+                            ast::Payload::Named(fields) => {
+                                for f in fields {
+                                    self.forbid_any_trait_nested(&f.ty, "a variant payload")?;
+                                }
+                                self.fields(fields)?
+                            }
                             ast::Payload::Positional(types) => {
                                 let mut fields = Vec::new();
                                 for (i, t) in types.iter().enumerate() {
+                                    self.forbid_any_trait_nested(t, "a variant payload")?;
                                     let ty = self.ty(t)?;
                                     fields.push(ir::Field {
                                         name: i.to_string(),
@@ -1316,7 +1746,7 @@ impl<'a> Lowerer<'a> {
         if !args.is_empty() {
             return None;
         }
-        let (unit, rest) = self.scoped(path);
+        let (unit, rest) = self.resolve_path(path);
         if rest.len() != 1 {
             return None;
         }
@@ -1346,6 +1776,7 @@ impl<'a> Lowerer<'a> {
 
     fn ty_inner(&mut self, t: &TypeExpr) -> R<Ty> {
         match &t.kind {
+            TypeExprKind::AnyTrait(path, args) => self.resolve_any_trait(path, args, t.span),
             TypeExprKind::Tuple(items) => {
                 let items = items.iter().map(|i| self.ty(i)).collect::<R<Vec<_>>>()?;
                 Ok(self.intern(Type::Tuple(items)))
@@ -1356,17 +1787,38 @@ impl<'a> Lowerer<'a> {
                 Ok(self.intern(Type::Range { lo, hi }))
             }
             TypeExprKind::Path(path, args) => {
-                let (unit, rest) = self.scoped(path);
+                let (unit, rest) = self.resolve_path(path);
                 if rest.len() != 1 {
                     return err(path.span, format!("there's no type {}", path.text()));
+                }
+                let qkey = format!("{}{}", self.units[unit].prefix, rest[0]);
+                if unit == self.cur && args.is_empty() {
+                    let name = path.last();
+                    if let Some(&sub) = self.ty_subst.get(&name.text) {
+                        return Ok(sub);
+                    }
+                    if name.text == "Self" {
+                        if let Some(ty) = self.self_ty {
+                            return Ok(ty);
+                        }
+                        return err(
+                            name.span,
+                            "`Self` is the type of a `trait` or `impl`, and this isn't in one",
+                        );
+                    }
+                }
+                if self.generic_structs.contains_key(&qkey) {
+                    return self.instantiate_generic_struct(&qkey, args, t.span);
+                }
+                if self.generic_types.contains_key(&qkey) {
+                    return self.instantiate_generic_type(&qkey, args, t.span);
                 }
                 if unit != self.cur {
                     if !args.is_empty() {
                         return err(t.span, format!("{} takes no type arguments", path.text()));
                     }
-                    let key = self.qualify(path);
                     let written = ast::Ident { text: path.text(), span: path.span };
-                    return self.type_named(&key, &written);
+                    return self.type_named(&qkey, &written);
                 }
                 let name = path.last();
                 let arity = |n: usize| -> R<()> {
@@ -1386,6 +1838,7 @@ impl<'a> Lowerer<'a> {
                     "Nat" => arity(0).map(|_| self.nat_ty()),
                     "Set" | "Seq" | "Option" => {
                         arity(1)?;
+                        self.forbid_any_trait_nested(&args[0], &format!("`{}`", name.text))?;
                         let inner = self.ty(&args[0])?;
                         Ok(match name.text.as_str() {
                             "Set" => self.intern(Type::Set(inner)),
@@ -1395,6 +1848,8 @@ impl<'a> Lowerer<'a> {
                     }
                     "Map" => {
                         arity(2)?;
+                        self.forbid_any_trait_nested(&args[0], "`Map`")?;
+                        self.forbid_any_trait_nested(&args[1], "`Map`")?;
                         let k = self.ty(&args[0])?;
                         let v = self.ty(&args[1])?;
                         Ok(self.intern(Type::Map(k, v)))
@@ -1717,10 +2172,10 @@ impl<'a> Lowerer<'a> {
     // Constants.
 
     fn declare_consts(&mut self) -> R<()> {
-        let model_name = self.model.name;
         let main_items: Vec<&'a ast::ConstItem> = const_items(self.units[0].file).collect();
         let mut given: HashMap<&'a str, &'a Expr> = HashMap::new();
-        for &entry in &self.model.entries {
+        let entries = self.model.as_ref().map(|model| model.entries.clone()).unwrap_or_default();
+        for &entry in &entries {
             if let ast::ModelEntry::Const { name, value, .. } = entry {
                 let Some(item) = main_items.iter().find(|c| c.name.text == name.text) else {
                     return err(name.span, format!("there's no constant {}", name.text));
@@ -1756,20 +2211,24 @@ impl<'a> Lowerer<'a> {
                             (None, Some(v)) => (Some(*v), unit, true),
                             (None, None) if this.allow_abstract => (None, unit, false),
                             (None, None) => {
-                                let msg = if this.model_has_inductive() {
+                                let inductive = this.model_has_inductive();
+                                let model = this.require_model()?;
+                                let name = model.name.text.clone();
+                                let span = model.name.span;
+                                let msg = if inductive {
                                     format!(
-                                        "model {} leaves constant {} unbound: bind `const {} = \
+                                        "model {name} leaves constant {} unbound: bind `const {} = \
                                          ..;` for `spock check`, or run `spock prove` / `spock \
                                          check --symbolic`",
-                                        model_name.text, item.name.text, item.name.text
+                                        item.name.text, item.name.text
                                     )
                                 } else {
                                     format!(
-                                        "model {} needs a value for {}: `const {} = ..;`",
-                                        model_name.text, item.name.text, item.name.text
+                                        "model {name} needs a value for {}: `const {} = ..;`",
+                                        item.name.text, item.name.text
                                     )
                                 };
-                                return err(model_name.span, msg);
+                                return err(span, msg);
                             }
                         };
                     defs.push(ConstDef { item, unit, value, value_unit, from_model });
@@ -1903,41 +2362,75 @@ impl<'a> Lowerer<'a> {
 
     // Functions and actions.
 
-    /// The current unit's functions and actions, with their `impl`'s type.
-    fn fn_items(&self) -> Vec<(Option<&'a ast::Ident>, &'a FnItem)> {
+    /// The current unit's non-generic functions and actions, with their `impl`'s type and optional trait.
+    fn fn_items(&self) -> Vec<(Option<&'a ast::Ident>, Option<&'a ast::Path>, &'a FnItem)> {
         let mut out = Vec::new();
         let file = self.unit().file;
         for item in &file.items {
             match item {
-                Item::Fn(f) => out.push((None, f)),
-                Item::Impl(i) => out.extend(i.items.iter().map(|f| (Some(&i.ty), f))),
+                Item::Fn(f) => out.push((None, None, f)),
+                Item::Impl(i) => {
+                    if !i.type_params.is_empty()
+                        || !i.trait_args.is_empty()
+                        || !i.ty_args.is_empty()
+                        || i.trait_path
+                            .as_ref()
+                            .is_some_and(|p| self.generic_traits.contains_key(&self.qualify(p)))
+                        || self.generic_structs.contains_key(&self.q(&i.ty.text))
+                    {
+                        continue;
+                    }
+                    out.extend(i.items.iter().map(|f| (Some(&i.ty), i.trait_path.as_ref(), f)))
+                }
                 // A derived field is a method (F0012).
-                Item::Struct(s) => out.extend(s.derived.iter().map(|f| (Some(&s.name), f))),
+                Item::Struct(s) => out.extend(s.derived.iter().map(|f| (Some(&s.name), None, f))),
                 _ => {}
             }
         }
         out
     }
 
-    /// A callable's qualified name in the current unit: `State::f` for a method, `f` for a
-    /// free function.
-    fn callable_key(&self, owner: Option<&ast::Ident>, f: &FnItem) -> String {
-        match owner {
-            Some(owner) => self.q(&format!("{}::{}", owner.text, f.name.text)),
-            None => self.q(&f.name.text),
+    /// A callable's qualified name in the current unit: `State::f` for an inherent method,
+    /// `<GoodNet as Net>::f` for a trait impl method, `f` for a free function.
+    fn callable_key(
+        &self,
+        owner: Option<&ast::Ident>,
+        trait_path: Option<&ast::Path>,
+        f: &FnItem,
+    ) -> String {
+        match (owner, trait_path) {
+            (Some(owner), Some(tr)) => {
+                trait_impl_key(&self.q(&owner.text), &self.qualify(tr), &f.name.text)
+            }
+            (Some(owner), None) => self.q(&format!("{}::{}", owner.text, f.name.text)),
+            (None, _) => self.q(&f.name.text),
         }
     }
 
     fn declare_callables(&mut self) -> R<()> {
         for unit in 0..self.units.len() {
-            self.in_unit(unit, |this| this.declare_unit_callables())?;
+            self.in_unit(unit, |this| {
+                let file = this.unit().file;
+                for item in &file.items {
+                    if let Item::Impl(i) = item
+                        && i.trait_path.is_none()
+                        && (!i.type_params.is_empty()
+                            || !i.ty_args.is_empty()
+                            || this.generic_structs.contains_key(&this.q(&i.ty.text)))
+                    {
+                        let key = this.q(&i.ty.text);
+                        this.generic_impls.entry(key).or_default().push((unit, i));
+                    }
+                }
+                this.declare_unit_callables()
+            })?;
         }
         Ok(())
     }
 
     fn declare_unit_callables(&mut self) -> R<()> {
-        for (owner, f) in self.fn_items() {
-            let key = self.callable_key(owner, f);
+        for (owner, trait_path, f) in self.fn_items() {
+            let key = self.callable_key(owner, trait_path, f);
             if self.callables.contains_key(&key) {
                 return err(f.name.span, format!("{key} is defined twice"));
             }
@@ -1964,18 +2457,28 @@ impl<'a> Lowerer<'a> {
                 self.callables.insert(key, Callable::Formula { item: f, fairness, unit: self.cur });
                 continue;
             }
-            let mut params = Vec::new();
-            if let Some(span) = f.self_param {
-                let Some(owner) = owner else {
-                    return err(span, "`self` is a parameter of a method, in an `impl`");
-                };
-                let ty = self.named_type(owner)?;
-                params.push(ty);
-            }
-            for p in &f.params {
-                params.push(self.ty(&p.ty)?);
-            }
-            let ret = self.ty(&f.ret)?;
+            let owner_ty = match owner {
+                Some(owner) => Some(self.named_type(owner)?),
+                None => None,
+            };
+            let prev_self = self.self_ty;
+            self.self_ty = owner_ty;
+            let sig_res = (|| -> R<(Vec<Ty>, Ty)> {
+                let mut params = Vec::new();
+                if let Some(sp) = f.self_param {
+                    let Some(ty) = owner_ty else {
+                        return err(sp.span, "`self` is a parameter of a method, in an `impl`");
+                    };
+                    params.push(ty);
+                }
+                for p in &f.params {
+                    params.push(self.ty(&p.ty)?);
+                }
+                let ret = self.ty(&f.ret)?;
+                Ok((params, ret))
+            })();
+            self.self_ty = prev_self;
+            let (params, ret) = sig_res?;
             let callable = match f.kind {
                 FnKind::Fn => {
                     let id = FnId(self.program.fns.len() as u32);
@@ -1992,24 +2495,22 @@ impl<'a> Lowerer<'a> {
                         recursive: false,
                         span: self.sp(f.span),
                     });
+                    if f.is_spec {
+                        self.spec_fns.insert(id);
+                    }
+                    if let Some(tr) = trait_path {
+                        if let Some(sp) = f.self_param {
+                            self.fn_self_mode.insert(id, sp.mode);
+                        }
+                        let tr_key = self.qualify(tr);
+                        let ret_op = self.type_expr_opaque(&f.ret, Some(&tr_key));
+                        if ret_op.is_opaque() {
+                            self.fn_ret_opaque.insert(id, ret_op);
+                        }
+                    }
                     Callable::Fn { id, params, ret }
                 }
                 FnKind::Action => {
-                    // A state, or a state and a result (F0014): `-> (Bag, Sent)`.
-                    let state = match self.program.ty(ret) {
-                        Type::Tuple(parts) if parts.len() == 2 => parts[0],
-                        _ => ret,
-                    };
-                    if self.struct_fields(state).is_none() {
-                        return err(
-                            f.ret.span,
-                            format!(
-                                "action {} must return a state, a struct, or a state and a \
-                                 result: `-> (S, T)`",
-                                f.name.text
-                            ),
-                        );
-                    }
                     let id = ActionId(self.program.actions.len() as u32);
                     self.program.actions.push(ir::Action {
                         name: key.clone(),
@@ -2019,6 +2520,12 @@ impl<'a> Lowerer<'a> {
                         span: self.sp(f.span),
                         op: None,
                     });
+                    if let Some(sp) = f.self_param {
+                        self.action_self_mode.insert(id, sp.mode);
+                    }
+                    if trait_path.is_some() {
+                        self.trait_actions.insert(id);
+                    }
                     Callable::Action { id, params, ret }
                 }
             };
@@ -2032,17 +2539,25 @@ impl<'a> Lowerer<'a> {
         let mut errors = Vec::new();
         for unit in 0..self.units.len() {
             let items = self.in_unit(unit, |this| Ok(this.fn_items())).expect("no error");
-            for (owner, f) in items {
-                if let Err(e) = self.in_unit(unit, |this| this.define_callable(owner, f)) {
+            for (owner, trait_path, f) in items {
+                if let Err(e) =
+                    self.in_unit(unit, |this| this.define_callable(owner, trait_path, f))
+                {
                     errors.push(e);
                 }
             }
         }
+        errors.extend(self.drain_pending_mono_bodies());
         errors
     }
 
-    fn define_callable(&mut self, owner: Option<&ast::Ident>, f: &'a FnItem) -> R<()> {
-        let key = self.callable_key(owner, f);
+    fn define_callable(
+        &mut self,
+        owner: Option<&ast::Ident>,
+        trait_path: Option<&ast::Path>,
+        f: &'a FnItem,
+    ) -> R<()> {
+        let key = self.callable_key(owner, trait_path, f);
         let callable = self.callables[&key].clone();
         let (params, kind) = match &callable {
             Callable::Fn { params, .. } => (params.clone(), Ctx::Fn),
@@ -2055,32 +2570,52 @@ impl<'a> Lowerer<'a> {
             None => None,
         };
         let mut types = params.iter();
-        if let Some(span) = f.self_param {
+        if let Some(sp) = f.self_param {
             body.has_self = true;
-            body.bind("self", *types.next().expect("self's type"), span);
+            body.bind("self", *types.next().expect("self's type"), sp.span);
         }
         for (p, ty) in f.params.iter().zip(types) {
             if body.scopes[0].iter().any(|(n, _)| *n == p.name.text) {
                 return err(p.name.span, format!("parameter {} is declared twice", p.name.text));
             }
-            body.bind(&p.name.text, *ty, p.name.span);
+            let local = body.bind(&p.name.text, *ty, p.name.span);
+            let op = self.type_expr_opaque(&p.ty, None);
+            if op.is_opaque() {
+                body.local_opaque.insert(local, op);
+            }
         }
-        match callable {
+        body.param_count = body.locals.len();
+        let prev_self = self.self_ty;
+        self.self_ty = body.owner;
+        let result = match callable {
             Callable::Fn { id, ret, .. } => {
                 let value = self.block(&mut body, &f.body, Some(ret))?;
                 let function = &mut self.program.fns[id.index()];
                 function.body = value;
                 function.locals = body.locals;
+                Ok(())
             }
             Callable::Action { id, ret, .. } => {
                 let step = self.step_block(&mut body, &f.body, ret)?;
+                if let Some(span) = body.trait_ctor_span {
+                    self.trait_ctor_actions.insert(id, span);
+                }
+                self.check_action_linearity(
+                    id,
+                    &key,
+                    f.self_param.map(|s| s.mode),
+                    &body,
+                    &step,
+                )?;
                 let action = &mut self.program.actions[id.index()];
                 action.body = step;
                 action.locals = body.locals;
+                Ok(())
             }
-            Callable::Formula { .. } => {}
-        }
-        Ok(())
+            Callable::Formula { .. } => Ok(()),
+        };
+        self.self_ty = prev_self;
+        result
     }
 
     // Expressions.
@@ -2152,6 +2687,40 @@ impl<'a> Lowerer<'a> {
                 Ok(self.mk(K::Local(LocalId(0)), ty, span))
             }
             ExprKind::Path(path) => self.path_expr(b, path, want),
+            ExprKind::GenericPath { path, type_args, member } => {
+                let Some(member) = member else {
+                    return err(
+                        span,
+                        format!("{}::<..> must name a constructor or method", path.text()),
+                    );
+                };
+                let key = self.qualify(path);
+                if self.generic_types.contains_key(&key) {
+                    let ty = self.instantiate_generic_type(&key, type_args, span)?;
+                    let Some((id, ctors)) = self.variant_ctors(ty) else {
+                        return err(span, format!("{} is not a variant type", path.text()));
+                    };
+                    let Some(idx) = ctors.iter().position(|c| c.name == member.text) else {
+                        return err(
+                            member.span,
+                            format!("{} has no constructor {}", path.text(), member.text),
+                        );
+                    };
+                    if !ctors[idx].fields.is_empty() {
+                        return err(
+                            span,
+                            format!(
+                                "{}::{} takes {} argument(s)",
+                                path.text(),
+                                member.text,
+                                ctors[idx].fields.len()
+                            ),
+                        );
+                    }
+                    return Ok(self.mk(K::Ctor(id, idx as u32, Vec::new()), ty, span));
+                }
+                err(span, format!("{}::<..>::{} must be called", path.text(), member.text))
+            }
             ExprKind::Tuple(items) => {
                 let wants: Vec<Option<Ty>> = match want.map(|w| self.program.ty(w).clone()) {
                     Some(Type::Tuple(ts)) if ts.len() == items.len() => {
@@ -2285,8 +2854,8 @@ impl<'a> Lowerer<'a> {
             ExprKind::MapOf { key, value, binders } => {
                 self.map_of(b, key, value, binders, want, span)
             }
-            ExprKind::Struct { path, fields, base } => {
-                self.struct_expr(b, path, fields, base.as_deref(), want, span)
+            ExprKind::Struct { path, type_args, fields, base } => {
+                self.struct_expr(b, path, type_args, fields, base.as_deref(), want, span)
             }
             ExprKind::Call { callee, args } => self.call_expr(b, callee, args, want, span),
             ExprKind::Method { receiver, method, args } => {
@@ -2294,6 +2863,12 @@ impl<'a> Lowerer<'a> {
             }
             ExprKind::Field { base, field } => {
                 let base = self.expr(b, base, None)?;
+                if let Opaque::Trait(tr) = self.expr_opaque(b, &base) {
+                    return err(
+                        field.span,
+                        format!("`any {tr}` is opaque; its fields cannot be read directly"),
+                    );
+                }
                 let Some((owner, fields)) = self.struct_fields(base.ty) else {
                     return err(field.span, format!("a {} has no fields", self.show(base.ty)));
                 };
@@ -2550,11 +3125,14 @@ impl<'a> Lowerer<'a> {
             let ty = b.ty(local);
             return Ok(self.mk(K::Local(local), ty, span));
         }
-        if let (unit, [name]) = self.scoped(path) {
-            let key = format!("{}{}", self.units[unit].prefix, name.text);
-            if let Some((id, _)) = self.consts.get(&key).copied() {
-                let ty = self.const_ty(&key, name.span)?;
-                return Ok(self.mk(K::Const(id), ty, span));
+        {
+            let (unit, rest) = self.resolve_path(path);
+            if rest.len() == 1 {
+                let key = format!("{}{}", self.units[unit].prefix, rest[0]);
+                if let Some((id, _)) = self.consts.get(&key).copied() {
+                    let ty = self.const_ty(&key, path.last().span)?;
+                    return Ok(self.mk(K::Const(id), ty, span));
+                }
             }
         }
         if let [name] = path.segments.as_slice()
@@ -2615,37 +3193,35 @@ impl<'a> Lowerer<'a> {
     /// The constructor `path` names, if it names one: `Read`, `Pc::Read`, `None`.
     fn resolve_ctor(&mut self, path: &ast::Path, want: Option<Ty>) -> R<Option<(TypeId, u32)>> {
         let span = path.span;
-        let (unit, rest) = self.scoped(path);
+        let (unit, rest) = self.resolve_path(path);
         let prefix = self.units[unit].prefix.clone();
-        match rest {
+        match rest.as_slice() {
             [name] => {
                 if let Some(w) = want
                     && let Some((id, ctors)) = self.variant_ctors(w)
-                    && let Some(i) = ctors.iter().position(|c| c.name == name.text)
+                    && let Some(i) = ctors.iter().position(|c| c.name == *name)
                 {
                     return Ok(Some((id, i as u32)));
                 }
-                if name.text == "None" || name.text == "Some" {
+                if name == "None" || name == "Some" {
                     return err(
                         span,
                         format!(
-                            "{} needs a type here, such as a field's or a parameter's",
-                            name.text
+                            "{name} needs a type here, such as a field's or a parameter's"
                         ),
                     );
                 }
-                match self.ctors.get(&format!("{prefix}{}", name.text)).map(Vec::as_slice) {
+                match self.ctors.get(&format!("{prefix}{name}")).map(Vec::as_slice) {
                     Some([one]) => Ok(Some(*one)),
                     Some(many) if many.len() > 1 => {
                         let types: Vec<String> = many
                             .iter()
-                            .map(|(id, _)| format!("{}::{}", self.program.def(*id).name, name.text))
+                            .map(|(id, _)| format!("{}::{name}", self.program.def(*id).name))
                             .collect();
                         err(
                             span,
                             format!(
-                                "{} is a constructor of several types; write {}",
-                                name.text,
+                                "{name} is a constructor of several types; write {}",
                                 types.join(" or ")
                             ),
                         )
@@ -2654,12 +3230,26 @@ impl<'a> Lowerer<'a> {
                 }
             }
             [ty, name] => {
-                let key = format!("{prefix}{}", ty.text);
+                let key = format!("{prefix}{ty}");
+                let name_span = path.last().span;
+                if self.generic_types.contains_key(&key)
+                    && let Some(w) = want
+                    && let Some((id, ctors)) = self.variant_ctors(w)
+                    && self.mono_origin.get(&id).is_some_and(|(orig, _)| orig == &key)
+                {
+                    return match ctors.iter().position(|c| c.name == *name) {
+                        Some(i) => Ok(Some((id, i as u32))),
+                        None => {
+                            err(name_span, format!("{ty} has no constructor {name}"))
+                        }
+                    };
+                }
+                let ty_ident = ast::Ident { text: ty.clone(), span: path.span };
                 let id = match self.types.get(&key).copied() {
                     Some(TypeName::Def(id)) => id,
                     // `Color::Black`, where `type Color = lib::Color;`.
                     Some(TypeName::Alias(..)) => {
-                        let aliased = self.type_named(&key, ty)?;
+                        let aliased = self.type_named(&key, &ty_ident)?;
                         match *self.program.ty(aliased) {
                             Type::Def(id) => id,
                             _ => return Ok(None),
@@ -2670,19 +3260,21 @@ impl<'a> Lowerer<'a> {
                 let TypeDefKind::Variant(ctors) = &self.program.def(id).kind else {
                     return Ok(None);
                 };
-                match ctors.iter().position(|c| c.name == name.text) {
+                match ctors.iter().position(|c| c.name == *name) {
                     Some(i) => Ok(Some((id, i as u32))),
-                    None => err(name.span, format!("{} has no constructor {}", ty.text, name.text)),
+                    None => err(name_span, format!("{ty} has no constructor {name}")),
                 }
             }
             _ => Ok(None),
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn struct_expr(
         &mut self,
         b: &mut Body,
         path: &ast::Path,
+        type_args: &[TypeExpr],
         fields: &[(ast::Ident, Option<Expr>)],
         base: Option<&Expr>,
         want: Option<Ty>,
@@ -2704,30 +3296,63 @@ impl<'a> Lowerer<'a> {
         };
         // `Self`: the struct of the `impl` the body is in.
         let this = match path.segments.as_slice() {
-            [name] if name.text == "Self" => match b.owner.map(|ty| self.program.ty(ty).clone()) {
-                Some(Type::Def(id)) => Some((id, name)),
-                _ => {
-                    return err(
-                        path.span,
-                        "`Self` is the type of an `impl`, and this isn't in one",
-                    );
-                }
-            },
-            _ => None,
-        };
-        // A struct.
-        let named = match this {
-            Some(found) => Some(found),
-            None => match self.scoped(path) {
-                (unit, [name]) => {
-                    let key = format!("{}{}", self.units[unit].prefix, name.text);
-                    match self.types.get(&key).copied() {
-                        Some(TypeName::Def(id)) => Some((id, name)),
-                        _ => None,
+            [name] if name.text == "Self" && type_args.is_empty() => {
+                match b.owner.map(|ty| self.program.ty(ty).clone()) {
+                    Some(Type::Def(id)) => Some((id, name)),
+                    _ => {
+                        return err(
+                            path.span,
+                            "`Self` is the type of an `impl`, and this isn't in one",
+                        );
                     }
                 }
-                _ => None,
-            },
+            }
+            _ => None,
+        };
+        // A struct (possibly generic via `Bag::<Node, Msg> { .. }` or expected `want`).
+        let named = match this {
+            Some(found) => Some(found),
+            None => {
+                let (unit, rest) = self.resolve_path(path);
+                if rest.len() == 1 {
+                    let name = path.last();
+                    let key = format!("{}{}", self.units[unit].prefix, rest[0]);
+                    if self.generic_structs.contains_key(&key) {
+                        if !type_args.is_empty() {
+                            let ty = self.instantiate_generic_struct(&key, type_args, path.span)?;
+                            match *self.program.ty(ty) {
+                                Type::Def(id) => Some((id, name)),
+                                _ => None,
+                            }
+                        } else if let Some(w) = want
+                            && let Type::Def(id) = *self.program.ty(w)
+                            && self.mono_origin.get(&id).is_some_and(|(orig, _)| orig == &key)
+                        {
+                            Some((id, name))
+                        } else {
+                            return err(
+                                path.span,
+                                format!(
+                                    "{} needs type arguments here: write `{}::<..> {{ .. }}`",
+                                    name.text, name.text
+                                ),
+                            );
+                        }
+                    } else if !type_args.is_empty() {
+                        return err(
+                            path.span,
+                            format!("{} takes no type arguments", name.text),
+                        );
+                    } else {
+                        match self.types.get(&key).copied() {
+                            Some(TypeName::Def(id)) => Some((id, name)),
+                            _ => None,
+                        }
+                    }
+                } else {
+                    None
+                }
+            }
         };
         if let Some((id, name)) = named
             && let TypeDefKind::Struct(decls) = self.program.def(id).kind.clone()
@@ -2750,7 +3375,30 @@ impl<'a> Lowerer<'a> {
                 if given[i].is_some() {
                     return err(field.span, format!("field {} is given twice", field.text));
                 }
-                given[i] = Some(value_of(self, b, field, value, decls[i].ty)?);
+                let val = value_of(self, b, field, value, decls[i].ty)?;
+                if let Some(expected_tr) = self.field_opaque.get(&(id, i as u32)) {
+                    let got = self.expr_opaque(b, &val);
+                    if got != Opaque::Trait(expected_tr.clone()) {
+                        return err(
+                            value.as_ref().map_or(field.span, |v| v.span),
+                            format!(
+                                "field `{}` expects `any {expected_tr}`, found concrete {}",
+                                field.text,
+                                self.show(val.ty)
+                            ),
+                        );
+                    }
+                } else if let Opaque::Trait(tr) = self.expr_opaque(b, &val) {
+                    return err(
+                        value.as_ref().map_or(field.span, |v| v.span),
+                        format!(
+                            "field `{}` expects {}, found opaque `any {tr}`",
+                            field.text,
+                            self.show(decls[i].ty)
+                        ),
+                    );
+                }
+                given[i] = Some(val);
                 order.push(i);
             }
             if let Some(base) = base {
@@ -2844,6 +3492,104 @@ impl<'a> Lowerer<'a> {
         span: Span,
     ) -> R<ir::Expr> {
         use ir::ExprKind as K;
+        if let ExprKind::GenericPath { path, type_args, member } = &callee.kind {
+            let Some(member) = member else {
+                return err(
+                    callee.span,
+                    format!("{}::<..> must name a constructor or method", path.text()),
+                );
+            };
+            let base_key = self.qualify(path);
+            let label = format!("{}::<..>::{}", path.text(), member.text);
+            if self.generic_types.contains_key(&base_key) {
+                let ty = self.instantiate_generic_type(&base_key, type_args, callee.span)?;
+                let Some((id, ctors)) = self.variant_ctors(ty) else {
+                    return err(callee.span, format!("{} is not a variant type", path.text()));
+                };
+                let Some(index) = ctors.iter().position(|c| c.name == member.text) else {
+                    return err(
+                        member.span,
+                        format!("{} has no constructor {}", path.text(), member.text),
+                    );
+                };
+                let params: Vec<Ty> = ctors[index].fields.iter().map(|f| f.ty).collect();
+                let lowered = self.call_args(b, args, &params, &ctors[index].name, span)?;
+                return Ok(self.mk(K::Ctor(id, index as u32, lowered), ty, span));
+            }
+            if self.generic_traits.contains_key(&base_key) {
+                let (inst_key, _) =
+                    self.instantiate_generic_trait(path, type_args, callee.span)?;
+                let Some(sig) = self
+                    .traits
+                    .get(&inst_key)
+                    .and_then(|tr| tr.methods.get(&member.text))
+                    .cloned()
+                else {
+                    return err(
+                        member.span,
+                        format!("trait `{inst_key}` has no method `{}`", member.text),
+                    );
+                };
+                if sig.self_mode.is_some() {
+                    return err(
+                        span,
+                        format!(
+                            "`{inst_key}::{}` takes `self`; call it as a method on `any {inst_key}`",
+                            member.text
+                        ),
+                    );
+                }
+                if sig.kind == FnKind::Action {
+                    return err(
+                        span,
+                        format!("{label} is an action: it takes a step, in an action"),
+                    );
+                }
+                if sig.is_spec && b.ctx == Ctx::Action {
+                    return err(
+                        span,
+                        format!(
+                            "`{inst_key}::{}` is a `spec fn` and cannot be called in an action",
+                            member.text
+                        ),
+                    );
+                }
+                if let Some(Callable::Fn { id, params, ret }) =
+                    self.callables.get(&sig.impl_key).cloned()
+                {
+                    if b.trait_ctor_span.is_none() && sig.ret_opaque.is_opaque() {
+                        b.trait_ctor_span = Some(self.sp(span));
+                    }
+                    let lowered = self.call_args(b, args, &params, &label, span)?;
+                    return Ok(self.mk(K::Call(id, lowered), ret, span));
+                }
+                return Ok(self.mk(K::Bool(false), sig.ret, span));
+            }
+            if self.generic_structs.contains_key(&base_key) {
+                let ty = self.instantiate_generic_struct(&base_key, type_args, callee.span)?;
+                let Type::Def(id) = *self.program.ty(ty) else {
+                    return err(callee.span, format!("there's no function {label}"));
+                };
+                self.ensure_mono_impl(id)?;
+                let def_name = self.program.def(id).name.clone();
+                let key = format!("{def_name}::{}", member.text);
+                let callable = match self.callables.get(&key).cloned() {
+                    Some(c) => Some(c),
+                    None => self.concrete_trait_callable(&def_name, &member.text, span)?,
+                };
+                return match callable {
+                    Some(Callable::Fn { id, params, ret }) => {
+                        let lowered = self.call_args(b, args, &params, &label, span)?;
+                        Ok(self.mk(K::Call(id, lowered), ret, span))
+                    }
+                    Some(Callable::Action { .. }) => {
+                        err(span, format!("{label} is an action: it takes a step, in an action"))
+                    }
+                    _ => err(callee.span, format!("there's no function {label}")),
+                };
+            }
+            return err(callee.span, format!("there's no generic type or trait {}", path.text()));
+        }
         let ExprKind::Path(path) = &callee.kind else {
             return err(callee.span, "only a named function can be called");
         };
@@ -2921,6 +3667,53 @@ impl<'a> Lowerer<'a> {
             let Type::Def(id) = *self.program.ty(ty) else { unreachable!("an option is a def") };
             return Ok(self.mk(K::Ctor(id, 1, vec![value]), ty, span));
         }
+        // Trait associated function call: `Net::empty()` (when `fn`, not `action`).
+        if path.segments.len() >= 2 {
+            let (unit, rest) = self.resolve_path(path);
+            if rest.len() == 2 {
+                let trait_key = format!("{}{}", self.units[unit].prefix, rest[0]);
+                if let Some(sig) = self
+                    .traits
+                    .get(&trait_key)
+                    .and_then(|tr| tr.methods.get(&rest[1]))
+                    .cloned()
+                {
+                    if sig.self_mode.is_some() {
+                        return err(
+                            span,
+                            format!(
+                                "`{trait_key}::{}` takes `self`; call it as a method on `any {trait_key}`",
+                                rest[1]
+                            ),
+                        );
+                    }
+                    if sig.kind == FnKind::Action {
+                        return err(
+                            span,
+                            format!("{text} is an action: it takes a step, in an action"),
+                        );
+                    }
+                    if sig.is_spec && b.ctx == Ctx::Action {
+                        return err(
+                            span,
+                            format!(
+                                "`{trait_key}::{}` is a `spec fn` and cannot be called in an action",
+                                rest[1]
+                            ),
+                        );
+                    }
+                    if let Some(Callable::Fn { id, params, ret }) =
+                        self.callables.get(&sig.impl_key).cloned()
+                    {
+                        if b.trait_ctor_span.is_none() && sig.ret_opaque.is_opaque() {
+                            b.trait_ctor_span = Some(self.sp(span));
+                        }
+                        let args = self.call_args(b, args, &params, &text, span)?;
+                        return Ok(self.mk(K::Call(id, args), ret, span));
+                    }
+                }
+            }
+        }
         let want_for_ctor = want;
         let key = self.qualify(path);
         if !self.callables.contains_key(&key)
@@ -2932,7 +3725,20 @@ impl<'a> Lowerer<'a> {
             let args = self.call_args(b, args, &params, &ctor.name, span)?;
             return Ok(self.mk(K::Ctor(id, index, args), ty, span));
         }
-        match self.callables.get(&key).cloned() {
+        let callable = match self.callables.get(&key).cloned() {
+            Some(c) => Some(c),
+            None if path.segments.len() >= 2 => {
+                let (unit, rest) = self.resolve_path(path);
+                if rest.len() == 2 {
+                    let ty_key = format!("{}{}", self.units[unit].prefix, rest[0]);
+                    self.concrete_trait_callable(&ty_key, &rest[1], span)?
+                } else {
+                    None
+                }
+            }
+            None => None,
+        };
+        match callable {
             Some(Callable::Fn { id, params, ret }) => {
                 let args = self.call_args(b, args, &params, &text, span)?;
                 Ok(self.mk(K::Call(id, args), ret, span))
@@ -2958,9 +3764,58 @@ impl<'a> Lowerer<'a> {
         use ir::{Builtin as B, ExprKind as K};
         let recv = self.expr(b, receiver, None)?;
         let name = method.text.as_str();
+        // Opaque `any Trait` receiver: dispatch strictly through the trait's declared methods.
+        if let Opaque::Trait(trait_key) = self.expr_opaque(b, &recv) {
+            let Some(sig) =
+                self.traits.get(&trait_key).and_then(|tr| tr.methods.get(name)).cloned()
+            else {
+                return err(
+                    method.span,
+                    format!("`any {trait_key}` has no method `{name}`"),
+                );
+            };
+            if sig.self_mode.is_none() {
+                return err(
+                    method.span,
+                    format!("`{trait_key}::{name}` doesn't take `self`; call it as `{trait_key}::{name}(..)`"),
+                );
+            }
+            if sig.kind == FnKind::Action {
+                return err(
+                    span,
+                    format!(
+                        "`{trait_key}::{name}` is an action: it takes a step, in an action"
+                    ),
+                );
+            }
+            if sig.is_spec && b.ctx == Ctx::Action {
+                return err(
+                    span,
+                    format!(
+                        "`{trait_key}::{name}` is a `spec fn` and cannot be called in an action"
+                    ),
+                );
+            }
+            if let Some(Callable::Fn { id, params, ret }) =
+                self.callables.get(&sig.impl_key).cloned()
+            {
+                let mut lowered = vec![recv];
+                lowered.extend(self.call_args(b, args, &params[1..], name, span)?);
+                return Ok(self.mk(K::Call(id, lowered), ret, span));
+            }
+            // Authoring without an impl: typecheck args against trait signature.
+            let _ = self.call_args(b, args, &sig.params[1..], name, span)?;
+            return Ok(self.mk(K::Bool(false), sig.ret, span));
+        }
         if let Type::Def(id) = *self.program.ty(recv.ty) {
-            let key = format!("{}::{}", self.program.def(id).name, name);
-            match self.callables.get(&key).cloned() {
+            self.ensure_mono_impl(id)?;
+            let def_name = self.program.def(id).name.clone();
+            let key = format!("{def_name}::{name}");
+            let callable = match self.callables.get(&key).cloned() {
+                Some(c) => Some(c),
+                None => self.concrete_trait_callable(&def_name, name, method.span)?,
+            };
+            match callable {
                 Some(Callable::Fn { id, params, ret })
                     if !params.is_empty() && params[0] == recv.ty =>
                 {
@@ -3361,6 +4216,12 @@ impl<'a> Lowerer<'a> {
                 } else {
                     self.pair(b, lhs, rhs)?
                 };
+                if self.expr_opaque(b, &l).is_opaque() || self.expr_opaque(b, &r).is_opaque() {
+                    return err(
+                        span,
+                        "opaque `any Trait` values cannot be compared or combined with operators",
+                    );
+                }
                 self.binary_values(op, l, r, span)
             }
         }
@@ -3605,13 +4466,31 @@ impl<'a> Lowerer<'a> {
         value: ir::Expr,
         span: Span,
     ) -> R<Vec<(LocalId, ir::Expr)>> {
+        let opaque = self.expr_opaque(b, &value);
+        self.let_pattern_opaque(b, pattern, value, opaque, span)
+    }
+
+    fn let_pattern_opaque(
+        &mut self,
+        b: &mut Body,
+        pattern: &ast::Pattern,
+        value: ir::Expr,
+        opaque: Opaque,
+        span: Span,
+    ) -> R<Vec<(LocalId, ir::Expr)>> {
         match &pattern.kind {
             PatternKind::Path(p) if p.segments.len() == 1 => {
                 let local = b.bind(&p.text(), value.ty, pattern.span);
+                if opaque.is_opaque() {
+                    b.local_opaque.insert(local, opaque);
+                }
                 Ok(vec![(local, value)])
             }
             PatternKind::Wild => {
                 let local = b.bind("_", value.ty, pattern.span);
+                if opaque.is_opaque() {
+                    b.local_opaque.insert(local, opaque);
+                }
                 Ok(vec![(local, value)])
             }
             PatternKind::Tuple(items) => {
@@ -3629,12 +4508,19 @@ impl<'a> Lowerer<'a> {
                 }
                 let tuple_ty = value.ty;
                 let tmp = b.bind("(tuple)", tuple_ty, pattern.span);
+                if opaque.is_opaque() {
+                    b.local_opaque.insert(tmp, opaque.clone());
+                }
                 let mut out = vec![(tmp, value)];
                 for (i, (item, ty)) in items.iter().zip(types).enumerate() {
                     let whole = self.mk(ir::ExprKind::Local(tmp), tuple_ty, span);
                     let part =
                         self.mk(ir::ExprKind::Component(Box::new(whole), i as u32), ty, item.span);
-                    out.extend(self.let_pattern(b, item, part, span)?);
+                    let part_opaque = match &opaque {
+                        Opaque::Tuple(parts) => parts.get(i).cloned().unwrap_or(Opaque::None),
+                        _ => Opaque::None,
+                    };
+                    out.extend(self.let_pattern_opaque(b, item, part, part_opaque, span)?);
                 }
                 Ok(out)
             }
@@ -4208,22 +5094,45 @@ impl<'a> Lowerer<'a> {
                     out.push(StepPrefix::OneOf(local, set));
                     return Ok(());
                 }
-                if let Some(call) = self.action_call(b, value)? {
-                    if let PatternKind::Path(name) = &pattern.kind {
-                        let local = b.bind(&name.text(), call.state, pattern.span);
-                        out.push(StepPrefix::Bind(local, call.action, call.args));
-                        return Ok(());
+                let want_trait_key = match ty {
+                    Some(t) => match self.type_expr_opaque(t, None) {
+                        Opaque::Trait(k) => Some(k),
+                        _ => None,
+                    },
+                    None => None,
+                };
+                if let Some(call) = self.action_call_with_hint(b, value, want_trait_key.as_deref())? {
+                    if let Some(want) = want {
+                        self.expect_ty(call.state, want, value.span)?;
                     }
-                    // `let (net, r) = self.net.send(..)`: an action that returns a tuple
-                    // (F0014), bound whole and then taken apart.
-                    if !matches!(*self.program.ty(call.state), Type::Tuple(_)) {
-                        return err(pattern.span, "a step binds a name");
-                    }
-                    let local = b.bind("(step)", call.state, pattern.span);
-                    out.push(StepPrefix::Bind(local, call.action, call.args));
-                    let whole = self.mk(ir::ExprKind::Local(local), call.state, value.span);
-                    for (local, value) in self.let_pattern(b, pattern, whole, *span)? {
-                        out.push(StepPrefix::Let(local, value));
+                    match &pattern.kind {
+                        PatternKind::Path(name) if name.segments.len() == 1 => {
+                            let local = b.bind(&name.text(), call.state, pattern.span);
+                            if call.opaque.is_opaque() {
+                                b.local_opaque.insert(local, call.opaque);
+                            }
+                            out.push(StepPrefix::Bind(local, call.action, call.args));
+                        }
+                        PatternKind::Wild => {
+                            let local = b.bind("_", call.state, pattern.span);
+                            if call.opaque.is_opaque() {
+                                b.local_opaque.insert(local, call.opaque);
+                            }
+                            out.push(StepPrefix::Bind(local, call.action, call.args));
+                        }
+                        _ => {
+                            let tmp = b.bind("(step)", call.state, *span);
+                            if call.opaque.is_opaque() {
+                                b.local_opaque.insert(tmp, call.opaque.clone());
+                            }
+                            out.push(StepPrefix::Bind(tmp, call.action, call.args));
+                            let whole = self.mk(ir::ExprKind::Local(tmp), call.state, *span);
+                            for (local, value) in
+                                self.let_pattern_opaque(b, pattern, whole, call.opaque, *span)?
+                            {
+                                out.push(StepPrefix::Let(local, value));
+                            }
+                        }
                     }
                     return Ok(());
                 }
@@ -4371,14 +5280,71 @@ impl<'a> Lowerer<'a> {
 
     /// `e` as a call of an action: `self.step(p)`, `s.step(p)`, `State::step(s, p)`, `step(p)`.
     fn action_call(&mut self, b: &mut Body, e: &Expr) -> R<Option<ActionCall>> {
+        self.action_call_with_hint(b, e, None)
+    }
+
+    fn action_call_with_hint(
+        &mut self,
+        b: &mut Body,
+        e: &Expr,
+        want_trait: Option<&str>,
+    ) -> R<Option<ActionCall>> {
         match &e.kind {
             ExprKind::Method { receiver, method, args } => {
                 // Lower the receiver only if its type could have the action.
                 let recv = self.expr(b, receiver, None)?;
+                // Opaque `any Trait` receiver: dispatch strictly through the trait's declared actions.
+                if let Opaque::Trait(trait_key) = self.expr_opaque(b, &recv) {
+                    let Some(sig) = self
+                        .traits
+                        .get(&trait_key)
+                        .and_then(|tr| tr.methods.get(&method.text))
+                        .cloned()
+                    else {
+                        return Ok(None);
+                    };
+                    if sig.kind != FnKind::Action {
+                        return Ok(None);
+                    }
+                    if sig.self_mode.is_none() {
+                        return err(
+                            method.span,
+                            format!(
+                                "`{trait_key}::{}` doesn't take `self`; call it as `{trait_key}::{}(..)`",
+                                method.text, method.text
+                            ),
+                        );
+                    }
+                    let Some(Callable::Action { id, params, ret }) =
+                        self.callables.get(&sig.impl_key).cloned()
+                    else {
+                        return Ok(None);
+                    };
+                    let mut lowered = vec![recv];
+                    lowered.extend(self.call_args(
+                        b,
+                        args,
+                        &params[1..],
+                        &format!("{trait_key}::{}", method.text),
+                        e.span,
+                    )?);
+                    return Ok(Some(ActionCall {
+                        action: id,
+                        args: lowered,
+                        params,
+                        state: ret,
+                        opaque: sig.ret_opaque,
+                    }));
+                }
                 let Type::Def(id) = *self.program.ty(recv.ty) else { return Ok(None) };
-                let key = format!("{}::{}", self.program.def(id).name, method.text);
-                let Some(Callable::Action { id, params, ret }) = self.callables.get(&key).cloned()
-                else {
+                self.ensure_mono_impl(id)?;
+                let def_name = self.program.def(id).name.clone();
+                let key = format!("{def_name}::{}", method.text);
+                let callable = match self.callables.get(&key).cloned() {
+                    Some(c) => Some(c),
+                    None => self.concrete_trait_callable(&def_name, &method.text, method.span)?,
+                };
+                let Some(Callable::Action { id, params, ret }) = callable else {
                     return Ok(None);
                 };
                 if params.first() != Some(&recv.ty) {
@@ -4389,17 +5355,161 @@ impl<'a> Lowerer<'a> {
                 }
                 let mut lowered = vec![recv];
                 lowered.extend(self.call_args(b, args, &params[1..], &key, e.span)?);
-                Ok(Some(ActionCall { action: id, args: lowered, params, state: ret }))
+                Ok(Some(ActionCall {
+                    action: id,
+                    args: lowered,
+                    params,
+                    state: ret,
+                    opaque: Opaque::None,
+                }))
             }
             ExprKind::Call { callee, args } => {
+                if let ExprKind::GenericPath { path, type_args, member: Some(member) } =
+                    &callee.kind
+                {
+                    let base_key = self.qualify(path);
+                    let label = format!("{}::<..>::{}", path.text(), member.text);
+                    if self.generic_traits.contains_key(&base_key) {
+                        let (inst_key, _) =
+                            self.instantiate_generic_trait(path, type_args, callee.span)?;
+                        if let Some(sig) = self
+                            .traits
+                            .get(&inst_key)
+                            .and_then(|tr| tr.methods.get(&member.text))
+                            .cloned()
+                        {
+                            if sig.kind != FnKind::Action {
+                                return Ok(None);
+                            }
+                            if sig.self_mode.is_some() {
+                                return err(
+                                    e.span,
+                                    format!(
+                                        "`{inst_key}::{}` takes `self`; call it as a method on `any {inst_key}`",
+                                        member.text
+                                    ),
+                                );
+                            }
+                            if let Some(Callable::Action { id, params, ret }) =
+                                self.callables.get(&sig.impl_key).cloned()
+                            {
+                                if b.trait_ctor_span.is_none() && sig.ret_opaque.is_opaque() {
+                                    b.trait_ctor_span = Some(self.sp(e.span));
+                                }
+                                let lowered = self.call_args(b, args, &params, &label, e.span)?;
+                                return Ok(Some(ActionCall {
+                                    action: id,
+                                    args: lowered,
+                                    params,
+                                    state: ret,
+                                    opaque: sig.ret_opaque,
+                                }));
+                            }
+                        }
+                        return Ok(None);
+                    }
+                    if self.generic_structs.contains_key(&base_key) {
+                        let ty =
+                            self.instantiate_generic_struct(&base_key, type_args, callee.span)?;
+                        let Type::Def(id) = *self.program.ty(ty) else { return Ok(None) };
+                        self.ensure_mono_impl(id)?;
+                        let def_name = self.program.def(id).name.clone();
+                        let key = format!("{def_name}::{}", member.text);
+                        let callable = match self.callables.get(&key).cloned() {
+                            Some(c) => Some(c),
+                            None => self.concrete_trait_callable(&def_name, &member.text, e.span)?,
+                        };
+                        let Some(Callable::Action { id, params, ret }) = callable else {
+                            return Ok(None);
+                        };
+                        let lowered = self.call_args(b, args, &params, &label, e.span)?;
+                        return Ok(Some(ActionCall {
+                            action: id,
+                            args: lowered,
+                            params,
+                            state: ret,
+                            opaque: Opaque::None,
+                        }));
+                    }
+                    return Ok(None);
+                }
                 let ExprKind::Path(path) = &callee.kind else { return Ok(None) };
+                // Trait associated action call, e.g. `Net::init()`.
+                if path.segments.len() >= 2 {
+                    let (unit, rest) = self.resolve_path(path);
+                    if rest.len() == 2 {
+                        let base_key = format!("{}{}", self.units[unit].prefix, rest[0]);
+                        let trait_key = if self.traits.contains_key(&base_key) {
+                            base_key
+                        } else if self.generic_traits.contains_key(&base_key)
+                            && let Some(wt) = want_trait
+                            && wt.starts_with(&format!("{base_key}<"))
+                        {
+                            wt.to_owned()
+                        } else {
+                            base_key
+                        };
+                        if let Some(sig) = self
+                            .traits
+                            .get(&trait_key)
+                            .and_then(|tr| tr.methods.get(&rest[1]))
+                            .cloned()
+                        {
+                            if sig.kind != FnKind::Action {
+                                return Ok(None);
+                            }
+                            if sig.self_mode.is_some() {
+                                return err(
+                                    e.span,
+                                    format!(
+                                        "`{trait_key}::{}` takes `self`; call it as a method on `any {trait_key}`",
+                                        rest[1]
+                                    ),
+                                );
+                            }
+                            if let Some(Callable::Action { id, params, ret }) =
+                                self.callables.get(&sig.impl_key).cloned()
+                            {
+                                if b.trait_ctor_span.is_none() && sig.ret_opaque.is_opaque() {
+                                    b.trait_ctor_span = Some(self.sp(e.span));
+                                }
+                                let args = self.call_args(b, args, &params, &path.text(), e.span)?;
+                                return Ok(Some(ActionCall {
+                                    action: id,
+                                    args,
+                                    params,
+                                    state: ret,
+                                    opaque: sig.ret_opaque,
+                                }));
+                            }
+                        }
+                    }
+                }
                 let key = self.qualify(path);
-                let Some(Callable::Action { id, params, ret }) = self.callables.get(&key).cloned()
-                else {
+                let callable = match self.callables.get(&key).cloned() {
+                    Some(c) => Some(c),
+                    None if path.segments.len() >= 2 => {
+                        let (unit, rest) = self.resolve_path(path);
+                        if rest.len() == 2 {
+                            let ty_key = format!("{}{}", self.units[unit].prefix, rest[0]);
+                            self.concrete_trait_callable(&ty_key, &rest[1], e.span)?
+                        } else {
+                            None
+                        }
+                    }
+                    None => None,
+                };
+                let Some(Callable::Action { id, params, ret }) = callable else {
                     return Ok(None);
                 };
                 let args = self.call_args(b, args, &params, &key, e.span)?;
-                Ok(Some(ActionCall { action: id, args, params, state: ret }))
+                Ok(Some(ActionCall {
+                    action: id,
+                    args,
+                    params,
+                    state: ret,
+                    opaque: Opaque::None,
+                }))
             }
             _ => Ok(None),
         }
@@ -4407,7 +5517,25 @@ impl<'a> Lowerer<'a> {
 
     // The model.
 
-    fn callable(&self, e: &Expr, what: &str) -> R<(String, Callable<'a>)> {
+    fn callable(&mut self, e: &Expr, what: &str) -> R<(String, Callable<'a>)> {
+        if let ExprKind::GenericPath { path, type_args, member: Some(member) } = &e.kind {
+            let base_key = self.qualify(path);
+            if self.generic_structs.contains_key(&base_key) {
+                let ty = self.instantiate_generic_struct(&base_key, type_args, e.span)?;
+                if let Type::Def(id) = *self.program.ty(ty) {
+                    self.ensure_mono_impl(id)?;
+                    let def_name = self.program.def(id).name.clone();
+                    let key = format!("{def_name}::{}", member.text);
+                    if let Some(c) = self.callables.get(&key) {
+                        return Ok((key, c.clone()));
+                    }
+                    return err(
+                        member.span,
+                        format!("there's no function {}::{}", def_name, member.text),
+                    );
+                }
+            }
+        }
         let ExprKind::Path(path) = &e.kind else {
             return err(e.span, format!("{what} names a function: `State::{what}`"));
         };
@@ -4470,6 +5598,9 @@ impl<'a> Lowerer<'a> {
         if !params.is_empty() {
             return err(init.span, format!("{key} takes parameters, and init can't"));
         }
+        if self.struct_fields(ret).is_none() {
+            return err(init.span, format!("{key} must return a struct to be init"));
+        }
         let Some(next) = settings.get("next") else {
             return err(name.span, format!("{owner} {} needs `next = State::next;`", name.text));
         };
@@ -4489,14 +5620,14 @@ impl<'a> Lowerer<'a> {
 
     /// The actions `next` reaches that a system doesn't log (RFD0008): each an action of the
     /// state, once, that `next` takes steps of, directly or through other actions.
-    fn hidden(&self, value: &Expr, init: ActionId, next: ActionId, state: Ty) -> R<Vec<ActionId>> {
+    fn hidden(&mut self, value: &Expr, init: ActionId, next: ActionId, state: Ty) -> R<Vec<ActionId>> {
         self.actions_of(value, "hidden", init, next, state)
     }
 
     /// The actions a model setting lists, `hidden`, `inputs` or `environment`: each an action
     /// of the state, once, that `next` takes steps of, directly or through other actions.
     fn actions_of(
-        &self,
+        &mut self,
         value: &Expr,
         key: &str,
         init: ActionId,
@@ -4549,7 +5680,7 @@ impl<'a> Lowerer<'a> {
     /// (RFD0008 Slice 2): an action of the state with one more parameter, the line, that
     /// returns the state. Each of its paths stutters or calls one action: a call on a state
     /// another call gave is two steps, which a line can't map to yet.
-    fn log_action(&self, value: &Expr, init: ActionId, next: ActionId, state: Ty) -> R<ActionId> {
+    fn log_action(&mut self, value: &Expr, init: ActionId, next: ActionId, state: Ty) -> R<ActionId> {
         let shape = "log names an action that maps a line to a step: `log = State::from_log`, \
                      with `action from_log(self, line: Line) -> State`";
         if !matches!(value.kind, ExprKind::Path(_)) {
@@ -4628,15 +5759,17 @@ impl<'a> Lowerer<'a> {
         settings: &HashMap<&str, &'a Expr>,
         refinements: &[ast::Refinement],
     ) -> R<(ActionId, ActionId, Ty)> {
-        let model = &self.model.name;
+        let (model_text, model_span) = {
+            let model = self.require_model()?;
+            (model.name.text.clone(), model.span)
+        };
         for key in SETTINGS.iter().filter(|key| **key != "assumptions" && **key != "expect") {
             if let Some(e) = settings.get(key) {
                 return err(
                     e.span,
                     format!(
-                        "model {} has no states without init and next, so its {key} would check \
-                         nothing",
-                        model.text
+                        "model {model_text} has no states without init and next, so its {key} \
+                         would check nothing"
                     ),
                 );
             }
@@ -4645,12 +5778,12 @@ impl<'a> Lowerer<'a> {
             return err(
                 r.span,
                 format!(
-                    "model {} has no states without init and next, so refines would check nothing",
-                    model.text
+                    "model {model_text} has no states without init and next, so refines would \
+                     check nothing"
                 ),
             );
         }
-        let span = self.sp(self.model.span);
+        let span = self.sp(model_span);
         let state = match self.types.get("State") {
             Some(TypeName::Def(id))
                 if matches!(self.program.def(*id).kind, TypeDefKind::Struct(_)) =>
@@ -4700,12 +5833,14 @@ impl<'a> Lowerer<'a> {
     }
 
     fn lower_model(&mut self) -> R<()> {
-        let model_name = self.model.name;
-        let model_span = self.model.span;
+        let (model_name, model_span, entries) = {
+            let model = self.require_model()?;
+            (model.name, model.span, model.entries.clone())
+        };
         let mut settings: HashMap<&'a str, &'a Expr> = HashMap::new();
         let mut spec = None;
         let mut refinements: &'a [ast::Refinement] = &[];
-        for &entry in &self.model.entries {
+        for &entry in &entries {
             match entry {
                 ast::ModelEntry::Set { key, value, .. } => {
                     if !SETTINGS.contains(&key.text.as_str()) {
@@ -4734,12 +5869,12 @@ impl<'a> Lowerer<'a> {
                     refinements = these;
                 }
                 ast::ModelEntry::Atoms { .. }
-                | ast::ModelEntry::Const { .. }
-                | ast::ModelEntry::Handler { .. } => {}
+                | ast::ModelEntry::Type { .. }
+                | ast::ModelEntry::Const { .. } => {}
             }
         }
         let mut m = ir::Model {
-            name: model_name.text.clone(),
+            name: self.display_model_name.clone().unwrap_or_else(|| model_name.text.clone()),
             deadlock: true,
             span: self.sp(model_span),
             ..ir::Model::default()
@@ -4776,6 +5911,7 @@ impl<'a> Lowerer<'a> {
         };
         m.init = init;
         m.next = next;
+        self.check_trait_ctors_init_only(next)?;
         if let Some(value) = settings.get("hidden") {
             m.hidden = self.hidden(value, init, next, ret)?;
         }
@@ -4833,7 +5969,7 @@ impl<'a> Lowerer<'a> {
             unreachable!("actions return structs")
         };
         self.program.state = state;
-        let predicates = |this: &Self, key: &str, states: usize| -> R<Vec<FnId>> {
+        let predicates = |this: &mut Self, key: &str, states: usize| -> R<Vec<FnId>> {
             let Some(value) = settings.get(key) else { return Ok(Vec::new()) };
             let mut ids = Vec::new();
             for e in this.list(value) {
@@ -4994,7 +6130,7 @@ impl<'a> Lowerer<'a> {
     }
 
     /// `expect = ok | deadlock | assumption[(f)] | invariant[(f)] | step_property[(f)]
-    /// | property[(f)]`: what `spock test` expects the model to produce.
+    /// | property[(f)]`: what a suite (`spock check`, `spock prove`) expects the model to produce.
     fn expect_setting(&self, value: &Expr, m: &ir::Model) -> R<crate::Expect> {
         let help = "expect is `ok`, `deadlock`, `assumption`, `invariant`, `step_property` or \
                     `property`";
@@ -5529,7 +6665,9 @@ impl<'a> Lowerer<'a> {
                 };
                 let (action, args) = match &action_arg.kind {
                     ExprKind::Path(p) => match self.callables.get(&self.qualify(p)).cloned() {
-                        Some(Callable::Action { id, params, .. }) if params == [state] => {
+                        Some(Callable::Action { id, params, ret })
+                            if params == [state] && ret == state =>
+                        {
                             (id, Vec::new())
                         }
                         _ => {
@@ -5785,7 +6923,8 @@ fn names_in_inner<'e>(e: &'e Expr, out: &mut HashSet<&'e str>) {
         | ExprKind::Int(_)
         | ExprKind::BitVec(_)
         | ExprKind::SelfValue
-        | ExprKind::Hole => {}
+        | ExprKind::Hole
+        | ExprKind::GenericPath { .. } => {}
         ExprKind::Tuple(items) | ExprKind::Set(items) | ExprKind::Seq(items) => {
             items.iter().for_each(walk)
         }
