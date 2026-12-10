@@ -190,10 +190,13 @@ def run (inits : List Val) (succ : Val → List Val) (bad : Val → Bool) (fuel 
 
 end FindBad
 
-/-- A shortest trace to a bad state, if the search finds one within `fuel` levels. -/
-def findBad (M : Model) (fuel : Nat := 1000) : List Val :=
-  FindBad.run (M.evA (fun _ => none) M.init).1 (fun s => (M.evA (Model.env s) M.next).1)
-    (badAt M) fuel
+/-- A shortest trace of the model to a state where `bad` holds, if the search finds one within
+`fuel` levels. -/
+def findWhere (M : Model) (bad : Val → Bool) (fuel : Nat := 1000) : List Val :=
+  FindBad.run (M.evA (fun _ => none) M.init).1 (fun s => (M.evA (Model.env s) M.next).1) bad fuel
+
+/-- A shortest trace to a bad state. -/
+def findBad (M : Model) (fuel : Nat := 1000) : List Val := findWhere M (badAt M) fuel
 
 /-- Some failing verdict holds on the trace `tr`, wherever it comes from. -/
 def refutesB (M : Model) (tr : List Val) : Bool :=

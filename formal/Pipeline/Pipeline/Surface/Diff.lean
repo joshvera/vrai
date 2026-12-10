@@ -203,17 +203,88 @@ def stateTyOf (p : SpockIR.Program) : Option SpockIR.TyId :=
     | some (.defn d) => d == p.state
     | _ => false
 
+/-- Field `i` of an `n`-tuple, on values (`fld`). -/
+def fldV : Nat → Nat → Val → Option Val
+  | 0, 1, v => some v
+  | 0, _, .pair a _ => some a
+  | i + 1, n + 1, .pair _ b => fldV i n b
+  | _, _, _ => none
+
+/-- An `n`-tuple with field `i` replaced. -/
+def setFldV : Nat → Nat → Val → Val → Option Val
+  | 0, 1, _, x => some x
+  | 0, _, .pair _ b, x => some (.pair x b)
+  | i + 1, n + 1, .pair a b, x => (setFldV i n b x).map (.pair a)
+  | _, _, _, _ => none
+
+/-- A state in `elabModel`'s layout as a state of the effect form: the workload's state, with
+`pre` in the carrier field, paired with the carrier. -/
+def splitV (carrier fields : Nat) (s : Val) : Except String Val :=
+  match setFldV carrier fields s pre, fldV carrier fields s with
+  | some d, some h => pure (.pair d h)
+  | _, _ => throw "a state without its carrier field"
+
+/-- One reading of a model, as the diff compares it with the IR: `elabModel`'s, or the
+effect form's handler-substituted model. -/
+structure Reading where
+  model : Model
+  state : String
+  sig : Sig
+  /-- The model's invariants, by name. -/
+  invNames : List String
+  /-- The invariants made from the declared types; all hold where the IR's value is typed. -/
+  types : List TExpr
+  /-- A state in `elabModel`'s layout, in this reading's. -/
+  place : Val → Except String Val := pure
+  /-- A function of the state over `self`, on this reading's state. -/
+  pred : TExpr → TExpr := id
+  /-- The names of the model's constraints, step properties and terminal predicate (M10); the
+  effect form has none. -/
+  constraintNames : List String := []
+  stepConstraintNames : List String := []
+  stepPropNames : List String := []
+  terminalName : Option String := none
+
+def Reading.plain (e : Elabd) : Reading :=
+  { model := e.model, state := e.state, sig := e.sig
+    invNames := e.invNames.filter (· != typesName)
+    types := ((e.invNames.zip e.model.invs).lookup typesName).toList
+    constraintNames := e.constraintNames, stepConstraintNames := e.stepConstraintNames
+    stepPropNames := e.stepPropNames, terminalName := e.terminalName }
+
+def Reading.fx (e : FxElabd) : Reading :=
+  let isTypes (n : String) : Bool := n == typesName || n == handlerTypesName
+  { model := e.model.subst, state := e.state, sig := e.sig
+    invNames := e.invNames.filter (!isTypes ·)
+    types := (e.invNames.zip e.model.subst.invs).filterMap fun (n, φ) =>
+      if isTypes n then some φ else none
+    place := splitV e.carrier e.fields, pred := fxMap }
+
+/-- The reading the diff is asked for. -/
+def readingOf (fx : Bool) (file : File) (deps : List (String × File)) (name : String) :
+    Except String Reading :=
+  if fx then Reading.fx <$> elabFxFull file name defaultFuel deps
+  else Reading.plain <$> elabFull file name defaultFuel deps
+
 /-- Both sides of a model, and the predicates they share. -/
 structure Sides where
   ctx : SpockIR.Ctx
-  elabd : Elabd
+  r : Reading
   preds : List (String × SpockIR.FnId × TExpr)
   /-- The predicates of a step they share: every `fn f(self, next: State) -> Bool`. -/
   stepPreds : List (String × SpockIR.FnId × TExpr) := []
   /-- The state's type in the IR. -/
   stateTy : Option SpockIR.TyId
 
-def Sides.model (s : Sides) : Model := s.elabd.model
+def Sides.model (s : Sides) : Model := s.r.model
+
+/-- An IR state in the reading's layout. -/
+def Sides.toState (d : Sides) (x : IVal) : Except String Val :=
+  Pipeline.Surface.back d.ctx.prog x >>= d.r.place
+
+/-- The conjunction of the declared-types invariants. -/
+def Ans.all (as : List Ans) : Ans :=
+  if as.contains .err then .err else .val (as.all (· == .val true))
 
 /-- Whether steps are compared one by one: the model has constraints or step properties, or
 the state has a predicate of a step. -/
@@ -252,7 +323,7 @@ def Sides.succ (d : Sides) (t : Tally) (what : String) (x y : IVal) (s : Val) : 
   if !d.steps then (t, true) else
   let inIR := d.ctx.inModel x y
   let keep := inIR matches .ok true
-  match back d.ctx.prog y with
+  match d.toState y with
   | .error e => (t.bad s!"{what}: {e}", keep)
   | .ok s' =>
     let t := t.answers s!"{what} in the model" (.ofIR inIR) (.ofOpt (d.model.inModel s s'))
@@ -262,7 +333,7 @@ def Sides.succ (d : Sides) (t : Tally) (what : String) (x y : IVal) (s : Val) : 
 terminal predicate, and each of its successors as a step. Returns the IR's successors that
 the constraints let in, to explore. -/
 def Sides.at (d : Sides) (t : Tally) (what : String) (x : IVal) : Tally × List IVal :=
-  match back d.ctx.prog x with
+  match d.toState x with
   | .error e => (t.bad s!"{what}: {e}", [])
   | .ok s =>
     let ρ := Model.env s
@@ -280,10 +351,11 @@ def Sides.at (d : Sides) (t : Tally) (what : String) (x : IVal) : Tally × List 
         (t, if k then keep ++ [y] else keep)) (t, [])
     let t := d.preds.foldl (fun t (name, f, φ) =>
       t.answers s!"{what} {name}" (.ofIR (d.ctx.predicate f x)) (.ofTT (d.model.ev ρ φ))) t
-    let t := match (d.elabd.invNames.zip d.model.invs).lookup typesName, d.stateTy with
-      | some φ, some st =>
-        t.answers s!"{what} {typesName}" (.val (inTy d.ctx st x)) (.ofTT (d.model.ev ρ φ))
-      | _, _ => t
+    let t := match d.r.types, d.stateTy with
+      | [], _ | _, none => t
+      | φs, some st =>
+        t.answers s!"{what} {typesName}" (.val (inTy d.ctx st x))
+          (.all (φs.map fun φ => .ofTT (d.model.ev ρ φ)))
     let (succs, err) := d.model.evA ρ d.model.next
     match d.ctx.successors x with
     | .error (.undefined m) =>
@@ -292,7 +364,7 @@ def Sides.at (d : Sides) (t : Tally) (what : String) (x : IVal) : Tally × List 
     | .ok xs =>
       let (t, kept) := steps t xs
       if err then (t.bad s!"{what} step: elab errs, spock does not", kept) else
-      match xs.mapM (back d.ctx.prog) with
+      match xs.mapM d.toState with
       | .error e => (t.bad s!"{what} step: {e}", kept)
       | .ok ys =>
         (if sameSet ys succs then t.ok
@@ -300,8 +372,8 @@ def Sides.at (d : Sides) (t : Tally) (what : String) (x : IVal) : Tally × List 
 
 /-- Pair the two sides, or say why they cannot be compared. -/
 def Sides.make (file : File) (deps : List (String × File)) (name : String)
-    (prog : SpockIR.Program) : Except String (Sides × Tally) := do
-  let elabd ← elabFull file name defaultFuel deps
+    (prog : SpockIR.Program) (fx : Bool := false) : Except String (Sides × Tally) := do
+  let elabd ← readingOf fx file deps name
   let ctx ← match SpockIR.Ctx.load prog with
     | .ok c => pure c
     | .error e => throw s!"spock's constants: {e.msg}"
@@ -322,13 +394,14 @@ def Sides.make (file : File) (deps : List (String × File)) (name : String)
     else none
   let (preds, skipped) := cands.foldl (fun (ps, sk) (short, i) =>
     match elabPred elabd.sig defaultFuel (.path [elabd.state, short]) with
-    | .ok φ => (ps ++ [(short, i, φ)], sk)
+    | .ok φ => (ps ++ [(short, i, elabd.pred φ)], sk)
     | .error e => (ps, sk ++ [s!"{short}: {e}"])) (([] : List (String × SpockIR.FnId × TExpr)), ([] : List String))
   -- every `fn f(self, next: State) -> Bool` of the state that both sides have
   let isState : TypeExpr → Bool
     | .path [n] [] => n == elabd.state || n == "Self"
     | _ => false
-  let stepCands := (List.range prog.fns.size).filterMap fun i => do
+  -- (not in the effect form, whose state has another layout)
+  let stepCands := if fx then [] else (List.range prog.fns.size).filterMap fun i => do
     let f ← prog.fns[i]?
     let short ← (f.name.dropPrefix? (elabd.state ++ "::")).map (·.toString)
     let src ← fns.find? (·.name == short)
@@ -344,11 +417,11 @@ def Sides.make (file : File) (deps : List (String × File)) (name : String)
     match elabStepPred elabd.sig defaultFuel (.path [elabd.state, short]) with
     | .ok φ => (ps ++ [(short, i, φ)], sk)
     | .error e => (ps, sk ++ [s!"{short}: {e}"])) (([] : List (String × SpockIR.FnId × TExpr)), skipped)
-  let d : Sides := { ctx, elabd, preds, stepPreds, stateTy := stateTyOf prog }
+  let d : Sides := { ctx, r := elabd, preds, stepPreds, stateTy := stateTyOf prog }
   let mut t : Tally := { predicates := preds.map (·.1) ++ stepPreds.map (·.1), skipped }
   -- settings
   let irInvs := prog.model.invariants.filterMap fun f => prog.fns[f]?.map (·.name)
-  let ourInvs := (elabd.invNames.filter (· != typesName)).map (elabd.state ++ "::" ++ ·)
+  let ourInvs := elabd.invNames.map (elabd.state ++ "::" ++ ·)
   t := if irInvs == ourInvs then t.ok else t.bad s!"invariants: spock {irInvs}, elab {ourInvs}"
   t := if prog.model.deadlock == d.model.deadlock then t.ok
        else t.bad s!"deadlock: spock {prog.model.deadlock}, elab {d.model.deadlock}"
@@ -375,8 +448,8 @@ def Sides.make (file : File) (deps : List (String × File)) (name : String)
 (the reference evaluator sorts them quadratically), only the samples compared. `deps` are
 the files the model's file uses, by module name. -/
 def diff (file : File) (deps : List (String × File)) (name : String) (prog : SpockIR.Program)
-    (maxStates samples seed : Nat) : Except String Tally := do
-  let (d, t0) ← Sides.make file deps name prog
+    (maxStates samples seed : Nat) (fx : Bool := false) : Except String Tally := do
+  let (d, t0) ← Sides.make file deps name prog fx
   let mut t := t0
   -- initial states
   let (inits, initErr) := d.model.evA (fun _ => none) d.model.init
@@ -387,7 +460,7 @@ def diff (file : File) (deps : List (String × File)) (name : String) (prog : Sp
     t := if initErr then t.ok else t.bad s!"init: spock errs ({m}), elab does not"
   | .error _ => t := t.unknown
   | .ok xs =>
-    match xs.mapM (back d.ctx.prog) with
+    match xs.mapM d.toState with
     | .error e => t := t.bad s!"init: {e}"
     | .ok ys =>
       t := if maxStates == 0 then t else if !initErr && sameSet ys inits then t.ok
@@ -397,7 +470,7 @@ def diff (file : File) (deps : List (String × File)) (name : String) (prog : Sp
       -- answers are compared.
       let inIR := d.ctx.stateIn x
       if !d.model.plain then
-        match back d.ctx.prog x with
+        match d.toState x with
         | .ok s => t := t.answers "init in the model" (.ofIR inIR) (.ofOpt (d.model.stateIn s))
         | .error e => t := t.bad s!"init: {e}"
       if (inIR matches .ok true) && !seen.contains x then
@@ -432,7 +505,7 @@ def diff (file : File) (deps : List (String × File)) (name : String) (prog : Sp
         -- The step predicates on a pair of typed states that need not be a step.
         if let some w := last then
           if d.steps then
-            match back d.ctx.prog w, back d.ctx.prog x with
+            match d.toState w, d.toState x with
             | .ok s, .ok s' => t := d.pair t s!"samples {i - 1}, {i}" w x s s'
             | _, _ => pure ()
         last := some x

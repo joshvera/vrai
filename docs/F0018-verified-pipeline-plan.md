@@ -542,6 +542,113 @@ Not implemented: lassos through the IR route or on orbit representatives; comple
 the checks or of the search; a `¬ LeadsTo` on a `.spock` file (`elabFull` gives only
 `eventually(always(p))`).
 
+## Effects (M11)
+
+### M11 status
+
+Implemented (`formal/Pipeline/Pipeline/{FreeVars,Fx,FxLink,FxModel,FxCommit,FxVerify}.lean`,
+1,966 lines; `Surface/Elab.lean` `elabFx`, `Surface/Verify.lean`, `Surface/Diff.lean`;
+`Proofs/ElabFx.lean`; no `sorry`, Lean's three axioms, every verdict in the kernel). Scope:
+models whose state has one field of a bound interface, on today's explicit handle code. The
+ambient shorthand (decided, not in the tree) desugars to this code, so it adds no case here.
+
+- **Before.** `elabModel` already accepted all 6 models of `spock/examples/effects` (and 15
+  of the 17 models of `spock/bench/effects` that bind an interface), by inlining the handler
+  at each call: an operation was
+  a call of the handler's action, the handler's state a field's value. A verdict about such a
+  model says nothing about another handler. The census of `elabModel` is unchanged by M11:
+  149 files, 261 models, 122 accepted, before and after.
+- **Effect form.** `elabFx file model : FxModel` keeps each operation: the workload's
+  `init`, `next` and fairness are `FAct`s (Typed TLA actions plus `op "Iface.op" arg x k`),
+  the handler is `FxModel.ops` (per operation a Typed TLA action over the handler's state and
+  the argument, returning the pair of next state and result), and the workload's state holds
+  a placeholder in the interface's field. Both forms come from one elaboration
+  (`elabParts`), which differs at an operation only. `elabFx` accepts the 4 models of
+  `examples/effects/token_ring.spock` and rejects the 2 of `keyed_log.spock` (a field
+  `Map<K, Log>`: one handler per key). Of `bench/effects`' 17 it accepts 14 (run by hand,
+  not in CI: `fxcheck` shows 9 safe, at 6 to 4,199 states, and 5 are over 10^6 states or 120 s;
+  `fxdiff` finds no mismatch on any of the 14); it rejects `huang` and `lamport_mutex` (`constraints`, as `elabModel`
+  does) and `echo`, whose `type_ok` reads the handler's state.
+- **Two readings of an effect model, and the theorem that they agree.**
+  `FxModel.subst : Model` substitutes the handler (`FAct.inline`): its state is the pair of
+  the workload's state and the handler's. `FAct.den` reads the workload as a program of
+  `formal/Composed` (`Prog FxOp Val Unit Unit`) with its operations uninterpreted, and
+  `hdOf F.cfg F.ops` reads the model's handler as a `Composed.Handler`. `inline_sim`: for a
+  well-formed model (`FxModel.wfB`, decided: the handler's actions read only their state and
+  argument, and the workload's names avoid the substitution's), the Typed TLA evaluation of
+  the substituted action and the runs of `Prog.handle (hdOf F.cfg F.ops)` of the workload have the
+  same successors and the same errors. Hence `behavior_iff`: the behaviours of `F.subst`
+  are exactly the behaviours of the `Composed.EModel` bound to the model's own handler.
+  This is conservativity for these models, proved once.
+- **Verdicts.** `FxSafe F := F.wfB ∧ Safe F.subst ∧ F.Committed` and `FxRefines F A f :=
+  F.wfB ∧ ClosedRefines F.subst A (fxMap f) ∧ F.Committed`; on files, `ElabSafeFx file model`
+  and `ElabRefinesFx file deps model k`. `verifyFxK`, `verifyFxN`, `verifyFxRefineK/N` decide
+  them, with the existing search and checks on `F.subst`.
+- **The link.** `F.Conforms R h t₀ := Prog.HSim R h (hdOf F.cfg F.ops) ∧ R t₀ pre`: the model's
+  handler simulates `h` on good outcomes, through a relation `R` of handler states, over any
+  state type. `FxSafe.transfers`: if `FxSafe F` and `F.Conforms R h t₀`, every invariant of
+  the workload holds at every state of every behaviour of the model bound to `h`
+  (`F.Behavior h t₀`, defined by `Composed.EModel.step`, with no reference to `F.ops`).
+  `FxRefines.transfers`: every finite prefix of such a behaviour maps to a prefix of a fair
+  behaviour of the spec. Both go through `Composed.EModel.step_sim`
+  (`formal/Composed/Composed/EffectSubst.lean`), the step lemma under `behaviour_subst`.
+  `errFree_subst`: under `Prog.ESimW` as well, no step fails. `FxSafe.nonvacuous`: the
+  model's own handler conforms and has a behaviour. `notConformsB_sound` is the link read
+  backwards: a replayed trace of the workload over another handler to a false invariant
+  shows that handler conforms under no relation.
+- **Commit rule.** `Strands h A ρ w`: a run of `A` under `h` from `w` performs an operation
+  and then has no run to finish. `F.Committed`: at no reachable state of `F.subst` does `next`
+  strand under the model's handler. `FAct.strands` decides it per state (`strands_iff`), and
+  `verifyFx*` requires it at every reachable state. It is semantic and per handler: spock's
+  rule (`require` after an operation is refused) is syntactic and independent of the
+  handler. `ring_strict.spock`, which spock refuses, is `FxSafe` over `Bag` and stranded over
+  `Lossy`.
+- **Theorems** (`Proofs/ElabFx.lean`, kernel): `ElabSafeFx` for `token_ring.spock` `bag`,
+  `fifo`, `lossy` and `live`; `ElabRefinesFx` for `live` against `ring_spec::main` with
+  `weakly_fair(deliver)`; `tokenRingBag_transfers`. 6 states each.
+- **Negatives** (`ci/effects`). `Dup` (`recv` keeps the message): `dupUnsafe : ¬ Safe` of the
+  substituted model, and `dupNotConforming`: `Dup` conforms to `Bag` under no relation.
+  `dup_refines`: not verified. `Sink` (`send` drops the message and says Delivered): safe,
+  the refinement holds against the spec without its fairness and is not verified with it.
+  `strictLossyStrands : Safe F.subst ∧ ¬ F.Committed`.
+- **Diff.** `ci/elabdiff.py effects` runs `pipeline fxdiff` and `fxrefdiff` on every model
+  of `ci/effects_expected.txt`: the effect form with its handler substituted against spock's
+  IR of the same model, at reachable states and typed samples. Token ring: 621 comparisons
+  per model, 0 mismatched; `live`'s refinement 27. A model's effect form against another
+  handler's IR mismatches (run by hand).
+
+What the link does not say:
+
+- **It is to `formal/Composed`, not through `formal/Discipline`.** `Discipline` proves its
+  theorems for `EModel.ofIR`, its own translation of an IR with `WT` and `SCommitted`
+  hypotheses. `elabFx`'s output is not shown to be that translation of spock's IR; the diff
+  tests it against spock's IR with the handler inlined. `Pipeline` does not import
+  `Discipline`.
+- **Liveness does not transfer.** `refines_subst_fair` gives the whole refinement under
+  another handler only from a fair behaviour of the substituted model with the same workload
+  states; that one exists when the handler's behaviour is fair is `Composed`'s `fair_subst`
+  with `Reflects`, not connected here. Deadlock freedom and `Committed` do not transfer
+  either: both can fail under a conforming handler that offers fewer outcomes.
+- **`HSim` is about good outcomes.** A handler that always fails conforms. Freedom from
+  errors needs `ESimW` in addition.
+- **`Committed` is not `Prog.Committed`.** `Composed`'s driver theorem (`driver_commit`) asks
+  a syntactic condition for every handler; `F.Committed` is about the model's handler at
+  reachable states.
+- **Invariants and mappings read the workload's state.** The handler's declared types are an
+  invariant of `F.subst` (`hinvs`) and do not transfer. A function of the workload that reads
+  the handler's state is rejected.
+- **No conformance is proved between corpus handlers** (`Fifo` or `Lossy` to `Bag`); each
+  model is verified with its own.
+- **With M9 and M10.** The effect form has a mode (`FxModel.cfg`), which `F.subst` keeps and
+  `elabFx` sets to `elabCfg`; `FAct.den`, `hdOf`, `Strands` and the link theorems take it, so
+  each statement is under the mode of the model it is about (`eval_congr` and
+  `evalAction_congr` are about `evalM` and `evalActionM`). `elabFx` rejects a model with a
+  constraint, a step property or a terminal predicate, and a model without states;
+  `ElabRefinesFx` also states that the spec has none (`Model.plain`).
+
+Still proposed: a field of handlers per key (`keyed_log`); two interfaces in one state; the
+link through `Discipline`'s IR; fairness transfer; a refuter for refinements.
+
 ## Certificate retirement
 
 | Item | Fate | When |
@@ -574,6 +681,7 @@ Measured change cost: `mapOf` took 96 added lines and 0 edits in 4 minutes. It l
 | M1–M4 | hand Typed TLA terms, which count matching does not cover for invariants; Typed TLA's unbounded integers stand for i64 |
 | after M3 | hand terms validated by the pointwise diff against Spock's IR (successor sets per state; invariant truth on reachable and sampled typed states) |
 | M5 | proposed: the parser, resolver, resolved-AST export, Lean decoder; `elab` as the definition of Spock's meaning, tested by the pointwise diff. Implemented: the parser, the syntax-tree export, the Lean decoder, and `elabModel` (which resolves names itself); the resolver is not trusted ("M5 status") |
+| M11 | as M5, with `elabFx` as the definition of a model's effect form, tested by the same diff with its handler substituted. The link's theorems add no trust; `formal/Composed`'s handler semantics is the definition of binding another handler |
 
 | spock setting | Lean statement |
 |---|---|
@@ -622,6 +730,7 @@ Measured change cost: `mapOf` took 96 added lines and 0 edits in 4 minutes. It l
 | M7 | symmetry beyond safety: `Stab`, leads-to and `ClosedRefines` on representatives, `findViolationSym`, `symmetry` through `elab` | done ("M7 status") | the 4 refinements of `ci/certs_sym.txt` on spock's representative counts; a cycle `s → π s` outside `P`, a non-invariant rank and a broken refinement are rejected | cycles closed by a renaming need annotated quotients: rejected instead |
 | M8 | `Stab`, leads-to and refinement through the IR: the checks generic in the value type, `verifyStabIR`, `verifyLeadsIR`, `verifyRefineIR` | done: 14 of 19 corpus models (17 of 23 refinements), and with M9's `letRec` all 19 ("M8 status") | `verifyRefineIR = verifyRefineN` on each model that goes through; a wrong mapping and a dropped fairness are rejected through the IR | — |
 | M9 | sequence literals; recursion (`letRec`, `evalM`); `checked64`; exact machine closure | done; completeness for machine closure only ("M9 status") | corpus diff unchanged; `par_reach` and `vote_proof` without unrolling; spock's overflow verdict on `doubling`; `phantom` `avoids` proved, `stuck` rejected | — |
+| M11 | effects end to end: `elabFx` (operations kept, the handler apart), verdicts on the handler-substituted model, the link to `formal/Composed`'s handler substitution, the commit rule per reachable state | done for one interface per state ("M11 status") | the token ring of `examples/effects` over three handlers, and `live`'s refinement; a mutant handler is refuted and shown not to conform; a guard on an operation's result is refuted | the Discipline link stalls: ship the verdicts on substituted models and state the gap (the link is to `formal/Composed`; the gap is stated) |
 | M13 | liveness violations as theorems: fair lassos found in the term, checked against the source semantics | 3–5; done ("M13 status") | `¬ Stab` for the `create_token` mutant; a fair-lasso refutation of a broken refinement; an unfair lasso and a cycle that is not closed are rejected | — |
 | M6 | census-ordered extensions; per-action fairness; fair-lasso violations (done as M13); `choose` under symmetry | by census | — | under 50% of models elaborate after the top 5 extensions |
 

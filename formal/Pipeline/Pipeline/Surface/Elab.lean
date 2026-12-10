@@ -1,4 +1,5 @@
 import Pipeline.Layout
+import Pipeline.FxModel
 import Pipeline.Surface.Ast
 import Pipeline.Surface.SeqOps
 import Pipeline.Surface.SetOps
@@ -35,6 +36,16 @@ it needs to choose a layout. It does not type-check: it is meant for files spock
   (`Surface/SetOps.lean`). **`enabled(a)`** is the action `a` read as a predicate
   (`enabledOf`). **A match** with nested, literal or tuple patterns is read arm by arm.
 * **A model without `init` and `next`** has no states; its verdict is `Assumed`.
+
+* **Effects** (M11). `elabModel` inlines a bound interface's handler: an operation is a call
+  of the handler's action, and the handler's state is the value of the state's field.
+  `elabFx` gives the *effect form* instead (`FxModel`, `Pipeline/FxModel.lean`): the workload
+  keeps each operation as `FAct.op "Iface.op" args`, the handler is the model's `ops`, and
+  the state's field of the interface (the carrier) holds a placeholder. Both forms come from
+  one elaboration (`elabParts`); `FxModel.subst` puts the handler back, and
+  `Pipeline/FxLink.lean` proves that this is `formal/Composed`'s handler semantics. In the
+  effect form a field `Map<K, I>` of handlers is rejected, and so is a function of the
+  workload that reads the handler's state.
 
 What `elab` does not model it rejects with a message, except the settings in
 `Elabd.ignored` (liveness, refinement, symmetry, `expect`), which the verdicts `Safe` and
@@ -90,6 +101,9 @@ structure Sig where
   /-- The first atom of a type, by the type's atoms: the types of a declared symmetry, each in
   an atom block of its own (`elabRefine`). A type not listed starts at `0`. -/
   bases : List (List String × Nat) := []
+  /-- The effect form (`elabFx`): a call of a handler's action from outside the handler is an
+  operation (`FAct.op`), not the handler's action inlined. -/
+  fx : Bool := false
 
 namespace Sig
 
@@ -141,7 +155,20 @@ def atom (s : Sig) (a : String) : Option (String × Nat × Nat × Nat) :=
 def foreignStruct (s : Sig) (m n : String) : Option (List FieldDecl) :=
   (s.mods.lookup m).bind fun items => ({ items : Sig }).structDecl n |>.map (·.1)
 
+/-- The interface whose operation a call of an action of `owner` is, from a function of
+`caller`: in the effect form, where `owner` is a bound handler and the caller is not it. -/
+def opOf (s : Sig) (caller : Option String) (owner : String) : Option String :=
+  if s.fx && caller != some owner then (s.handlers.find? (·.2 == owner)).map (·.1) else none
+
 end Sig
+
+/-- In the effect form the handler's state is no value of the workload: a function that reads
+it (a field or a function of the handler's struct, outside the handler) is refused. -/
+def readsHandler (fn owner member : String) : String :=
+  s!"{fn} reads the handler's state ({owner}.{member})"
+
+/-- An operation's name. -/
+def opName (iface op : String) : OpName := iface ++ "." ++ op
 
 /-- What `use m { .. }` gives the used file, as entries of a model of it: a type it leaves
 open gets the atoms the user's type has, and a constant the user's value. -/
@@ -163,8 +190,9 @@ def givenEntries (sig : Sig) (m : String) : E (List ModelEntry) := do
 
 /-- What a model gives a file: its atoms and constants, over the file's own defaults. -/
 def Sig.ofEntries (items : List Item) (mods : List (String × List Item))
-    (entries : List ModelEntry) (bases : List (List String × Nat) := []) : Sig :=
-  { items, mods, bases
+    (entries : List ModelEntry) (bases : List (List String × Nat) := []) (fx : Bool := false) :
+    Sig :=
+  { items, mods, bases, fx
     handlers := entries.reverse.filterMap fun
       | .handler iface h => some (iface, h)
       | _ => none
@@ -331,6 +359,9 @@ def letsE (lets : List (String × TExpr)) (body : TExpr) : TExpr :=
 def letsA (lets : List (String × TExpr)) (body : TAction) : TAction :=
   lets.foldr (fun (x, e) acc => .letAct x e acc) body
 
+def letsF (lets : List (String × TExpr)) (body : FAct) : FAct :=
+  lets.foldr (fun (x, e) acc => .letAct x e acc) body
+
 /-- The error of a call of `f` inside `f`. -/
 def recErr (f : String) : String := s!"{f} is recursive"
 
@@ -422,7 +453,13 @@ def fuelErr {α : Type} : E α := throw "elaboration ran out of fuel (a recursiv
 model returns it (`ret`); a step of an action called in a `let` goes on with the block. -/
 structure Out where
   ty : Ty
-  k : TExpr → TAction := .ret
+  k : TExpr → FAct := .ret
+
+/-- An action without an operation, as every action is outside the effect form. -/
+def plainOf (what : String) (a : FAct) : E TAction :=
+  match a.plain with
+  | some a => pure a
+  | none => throw s!"{what} performs an operation"
 
 mutual
 /-- Whether an action has a step, as a predicate: spock's `enabled(a)`. The parts are read in
@@ -1012,7 +1049,7 @@ def elabE : Nat → Cx → Ty → Expr → E (TExpr × Ty)
       | _, _ => throw "maps of something that is not two sets"
     | .call (.path ["enabled"]) [.mk _ a] =>
       -- Whether the action has a step: `elabA`'s action, read as a predicate.
-      return (enabledOf (← elabA fuel cx { ty := .any } a), .bool)
+      return (enabledOf (← plainOf "the action of enabled" (← elabA fuel cx { ty := .any } a)), .bool)
     | .call (.path p) args =>
       let ctor := match p with
         | [c] => cx.sig.ctor c
@@ -1049,7 +1086,9 @@ def elabE : Nat → Cx → Ty → Expr → E (TExpr × Ty)
         | .var x => k (.var x)
         | s => .letIn (cx.name "__s") s (k (.var (cx.name "__s")))
       match rt, m with
-      | .struct s, _ => match cx.sig.fn (some s) m with
+      | .struct s, _ =>
+        if (cx.sig.opOf cx.selfTy s).isSome then throw (readsHandler cx.fn s m) else
+        match cx.sig.fn (some s) m with
         | some f => inlineE fuel cx (some s) f (some (r, rt)) args
         | none => throw s!"{s} has no method {m}"
       | .modStruct mod s, _ =>
@@ -1137,7 +1176,9 @@ def elabE : Nat → Cx → Ty → Expr → E (TExpr × Ty)
     | .field base f =>
       let (b, bt) ← elabE fuel cx .any base
       match bt with
-      | .struct s => match cx.sig.structDecl s with
+      | .struct s =>
+        if (cx.sig.opOf cx.selfTy s).isSome then throw (readsHandler cx.fn s f) else
+        match cx.sig.structDecl s with
         | some (decls, derived) =>
           match decls.zipIdx.find? (·.1.name = f) with
           | some (d, i) => return (fld i decls.length b, ← resolveTy fuel cx d.ty)
@@ -1273,21 +1314,21 @@ def elabE : Nat → Cx → Ty → Expr → E (TExpr × Ty)
     | .closure .. => throw "a closure"
 
 /-- A call of an action of `owner`, inlined: each of its steps goes on with `k`. -/
-def inlineA : Nat → Cx → String → FnItem → Option (TExpr × Ty) → List Arg → (TExpr → TAction) →
-    E TAction
+def inlineA : Nat → Cx → String → FnItem → Option (TExpr × Ty) → List Arg → (TExpr → FAct) →
+    E FAct
   | 0, _, _, _, _, _, _ => fuelErr
   | fuel + 1, cx, owner, f, self, args, k => do
     let (selfBind, callee) ← calleeCx fuel cx (some owner) f self
     let (bound, callee') ← bindArgs fuel cx callee f args
     let .mk stmts tail := f.body
     let body ← elabBlockA fuel callee' { ty := ← resolveTy fuel callee f.ret, k } stmts tail
-    return letsA (selfBind ++ bound) body
+    return letsF (selfBind ++ bound) body
 
 /-- `let pat = a(args); rest` where `a` is an action (of an effect's handler, say): for each
 step of `a`, its value bound to `pat` and then the rest of the block. `none` if the value is
 not a call of an action. A function of the same name as one being inlined is refused
 (`calleeCx`), so the names of `a` do not hide the block's. -/
-def elabLetCall : Nat → Cx → Out → Pattern → Expr → List Stmt → Expr → E (Option TAction)
+def elabLetCall : Nat → Cx → Out → Pattern → Expr → List Stmt → Expr → E (Option FAct)
   | 0, _, _, _, _, _, _ => fuelErr
   | fuel + 1, cx, st, pat, v, rest, tail => do
     let called : Option (String × FnItem × Option (TExpr × Ty) × List Arg) ← match v with
@@ -1307,11 +1348,25 @@ def elabLetCall : Nat → Cx → Out → Pattern → Expr → List Stmt → Expr
       let (cond, lets, cx') ← matchPat fuel cx pat (.var tmp) ret
       if !isTrueLit cond then throw "a let with a pattern that may not match"
       let after ← elabBlockA fuel cx' st rest tail
-      return some (← inlineA fuel cx owner f self args fun v => .letAct tmp v (letsA lets after))
+      match cx.sig.opOf cx.selfTy owner with
+      | some iface =>
+        -- An operation: its arguments, its result bound, and `preE` where the source has
+        -- the handle. The receiver is not evaluated: the handler's state is not a value.
+        let callee : Cx := { sig := cx.sig, fn := f.name, selfTy := some owner }
+        let (bound, _) ← bindArgs fuel cx callee f args
+        let res := cx.name s!"__r{fuel}"
+        let value ← match ret with
+          | .struct _ => pure preE
+          | .tuple (_ :: _ :: _) => pure (.pair preE (.var res))
+          | _ => throw s!"the operation {f.name} returns neither its handler nor a pair with it"
+        return some (.op (opName iface f.name) (tup (bound.map (·.2))) res
+          (.letAct tmp value (letsF lets after)))
+      | none =>
+      return some (← inlineA fuel cx owner f self args fun v => .letAct tmp v (letsF lets after))
     | none => return none
 
 /-- `any binders { arms }` or `any binders { block }`. -/
-def elabAny : Nat → Cx → Out → List Binder → AnyBody → E TAction
+def elabAny : Nat → Cx → Out → List Binder → AnyBody → E FAct
   | 0, _, _, _, _ => fuelErr
   | fuel + 1, cx, st, binders, body => do
     match binders, body with
@@ -1324,9 +1379,9 @@ def elabAny : Nat → Cx → Out → List Binder → AnyBody → E TAction
         (.any bs body)
     | b :: bs, body =>
       let b ← bindOne fuel cx b
-      return .oneOf b.var b.dom (letsA b.lets (← elabAny fuel b.cx st bs body))
+      return .oneOf b.var b.dom (letsF b.lets (← elabAny fuel b.cx st bs body))
 
-def elabBlockA : Nat → Cx → Out → List Stmt → Expr → E TAction
+def elabBlockA : Nat → Cx → Out → List Stmt → Expr → E FAct
   | 0, _, _, _, _ => fuelErr
   | fuel + 1, cx, st, stmts, tail => do
     match stmts with
@@ -1363,7 +1418,7 @@ def elabBlockA : Nat → Cx → Out → List Stmt → Expr → E TAction
       let tmp := cx.name s!"__l{fuel}"
       let (cond, lets, cx') ← matchPat fuel cx pat (.var tmp) (hint.pick t)
       if !isTrueLit cond then throw "a let with a pattern that may not match"
-      return .letAct tmp e (letsA lets (← elabBlockA fuel cx' st rest tail))
+      return .letAct tmp e (letsF lets (← elabBlockA fuel cx' st rest tail))
     | .require c :: rest =>
       return .req (← elabE fuel cx .bool c).1 (← elabBlockA fuel cx st rest tail)
     | .requireLet pat v :: rest =>
@@ -1371,14 +1426,14 @@ def elabBlockA : Nat → Cx → Out → List Stmt → Expr → E TAction
       let (e, t) ← elabE fuel cx .any v
       let tmp := cx.name s!"__l{fuel}"
       let (cond, lets, cx') ← matchPat fuel cx pat (.var tmp) t
-      return .letAct tmp e (.req cond (letsA lets (← elabBlockA fuel cx' st rest tail)))
+      return .letAct tmp e (.req cond (letsF lets (← elabBlockA fuel cx' st rest tail)))
 
 /-- An expression where a step is expected: a choice, a block, a call of an action of
 `self`, a conditional, or the next state. -/
-def elabA : Nat → Cx → Out → Expr → E TAction
+def elabA : Nat → Cx → Out → Expr → E FAct
   | 0, _, _, _ => fuelErr
   | fuel + 1, cx, st, e => do
-    let ret : E TAction := do return st.k (← elabE fuel cx st.ty e).1
+    let ret : E FAct := do return st.k (← elabE fuel cx st.ty e).1
     match e with
     | .any binders body => elabAny fuel cx st binders body
     | .block (.mk stmts tail) => elabBlockA fuel cx st stmts tail
@@ -1428,7 +1483,7 @@ end
 /-- A fairness setting: a list of `weakly_fair(a)` and `strongly_fair(a)`, where `a` is an
 action of the state or a closure over the state, each possibly under `all x: D { .. }` (one
 condition per element of the closed domain `D`), or a function that returns such a list. -/
-def elabFair : Nat → Cx → Ty → Expr → E (List Fair)
+def elabFair : Nat → Cx → Ty → Expr → E (List (Bool × FAct))
   | 0, _, _, _ => fuelErr
   | fuel + 1, cx, st, e => do
     match e with
@@ -1456,7 +1511,7 @@ def elabFair : Nat → Cx → Ty → Expr → E (List Fair)
       let elems ← closedElems "fairness" b.dom
       let inner ← elabFair fuel b.cx st (.quant .all bs body)
       return (elems.map fun v => inner.map fun c =>
-        { c with act := .letAct b.var v (letsA b.lets c.act) }).flatten
+        (c.1, .letAct b.var v (letsF b.lets c.2))).flatten
     | .path [owner, f] => match cx.sig.fn (some owner) f with
       | some fn =>
         if fn.selfParam || !fn.params.isEmpty then throw s!"fairness: {f} takes parameters"
@@ -1601,9 +1656,36 @@ def modsOf (items : List Item) (deps : List (String × File)) : List (String × 
       (alias, f.items)
     | _ => none) ++ deps.map fun (m, f) => (m, f.items)
 
-/-- A model from a file's items and a model's (or a spec's) entries. -/
-def elabEntries (items : List Item) (entries : List ModelEntry) (deps : List (String × File) := [])
-    (fuel : Nat := defaultFuel) (bases : List (List String × Nat) := []) : E Elabd := do
+/-- What both readings of a model share: its actions as `FAct`s (without an operation unless
+`sig.fx`), and its predicates over `self`. -/
+structure Parts where
+  sig : Sig
+  state : String
+  init : FAct
+  next : FAct
+  assumes : List TExpr
+  invs : List TExpr
+  invNames : List String
+  deadlock : Bool
+  stabs : List (String × TExpr)
+  /-- The fairness conditions, or `none` where they are not modelled. -/
+  fair : Option (List (Bool × FAct))
+  ignored : List String
+  /-- A model without `init` and `next`: it has no states, and no declared types to check. -/
+  stateless : Bool := false
+  /-- Constraints, step properties and the terminal predicate (M10), and their names. -/
+  constraints : List TExpr := []
+  stepConstraints : List TExpr := []
+  stepProps : List TExpr := []
+  terminal : Option TExpr := none
+  constraintNames : List String := []
+  stepConstraintNames : List String := []
+  stepPropNames : List String := []
+  terminalName : Option String := none
+
+/-- The parts of a model, from a file's items and a model's (or a spec's) entries. -/
+def elabParts (items : List Item) (entries : List ModelEntry) (deps : List (String × File))
+    (fuel : Nat) (fx : Bool) (bases : List (List String × Nat) := []) : E Parts := do
   let setting (k : String) : Option Expr := entries.reverse.findSome? fun
     | .set key v => if key = k then some v else none
     | _ => none
@@ -1613,7 +1695,7 @@ def elabEntries (items : List Item) (entries : List ModelEntry) (deps : List (St
       unless modelKeys.contains key || ignoredKeys.contains key do
         throw s!"the model setting {key}"
     | _ => pure ()
-  let sig := Sig.ofEntries items (modsOf items deps) entries bases
+  let sig := Sig.ofEntries items (modsOf items deps) entries bases fx
   -- assumptions: closed predicates
   let assumes ← (← refsOf "assumptions" (setting "assumptions")).mapM fun ref => do
     let f ← match ref with
@@ -1635,9 +1717,8 @@ def elabEntries (items : List Item) (entries : List ModelEntry) (deps : List (St
         | .set key _ => key == "assumptions" || key == "deadlock" || key == "expect"
         | .refines _ => false
         | _ => true) then
-    return { model := { assumes, init := .any [], next := .any [], invs := [], deadlock,
-                        cfg := elabCfg }
-             state := "", sig, invNames := [], stabs := []
+    return { sig, state := "", init := .any [], next := .any [], assumes, invs := []
+             invNames := [], deadlock, stabs := [], fair := some [], stateless := true
              ignored := if (setting "expect").isSome then ["expect"] else [] }
   -- init
   let some initRef := setting "init" | throw "the model has no init"
@@ -1660,7 +1741,6 @@ def elabEntries (items : List Item) (entries : List ModelEntry) (deps : List (St
   let invRefs ← refsOf "invariants" (setting "invariants")
   let invs ← invRefs.mapM (elabPred sig fuel)
   let invNames ← invRefs.mapM fun r => do return (← implFn sig "invariants" r).2.name
-  let typeOk ← tyOk { sig, fn := "type_ok" } fuel st (.var "self")
   -- liveness: `eventually(always(p))` under weak fairness of `next`
   let wfNext := match setting "fairness", nextRef with
     | some (.seq [.call (.path ["weakly_fair"]) [.mk none (.path a)]]), .path b => a == b
@@ -1690,7 +1770,7 @@ def elabEntries (items : List Item) (entries : List ModelEntry) (deps : List (St
   let stabs := if plain then stabs else []
   let live := wfNext && !propRefs.isEmpty && stabs.length == propRefs.length
   -- fairness: per action, weak or strong; dropped (and listed in `ignored`) where not modelled
-  let fair : Option (List Fair) := match setting "fairness" with
+  let fair : Option (List (Bool × FAct)) := match setting "fairness" with
     | none => some []
     | some e => (elabFair fuel { nextCx with fn := "fair", stack := [] } st e).toOption
   let ignored := (entries.filterMap fun
@@ -1700,15 +1780,126 @@ def elabEntries (items : List Item) (entries : List ModelEntry) (deps : List (St
       else none
     | .refines _ => some "refines"
     | _ => none).eraseDups
+  return { sig, state, init, next, assumes, invs, invNames, deadlock, stabs, fair, ignored
+           constraints, stepConstraints, stepProps, terminal
+           constraintNames := ← names "constraints"
+           stepConstraintNames := ← names "step_constraints"
+           stepPropNames := ← names "step_properties"
+           terminalName := ← (setting "terminal").mapM fun r =>
+             (·.2.name) <$> implFn sig "terminal" r }
+
+/-- A model from a file's items and a model's (or a spec's) entries: a handler's actions are
+inlined where they are called. -/
+def elabEntries (items : List Item) (entries : List ModelEntry) (deps : List (String × File) := [])
+    (fuel : Nat := defaultFuel) (bases : List (List String × Nat) := []) : E Elabd := do
+  let c ← elabParts items entries deps fuel false bases
+  let typeOk ← if c.stateless then pure none else
+    tyOk { sig := c.sig, fn := "type_ok" } fuel (.struct c.state) (.var "self")
+  let fairness ← (c.fair.getD []).mapM fun (strong, a) => do
+    return (⟨strong, ← plainOf "a fairness action" a⟩ : Fair)
   return {
-    model := { assumes, init, next, deadlock, invs := typeOk.toList ++ invs,
-               fairness := fair.getD [], cfg := elabCfg, constraints, stepConstraints,
-               stepProps, terminal }
-    state, sig, stabs, ignored
-    constraintNames := ← names "constraints", stepConstraintNames := ← names "step_constraints"
-    stepPropNames := ← names "step_properties"
-    terminalName := ← (setting "terminal").mapM fun r => (·.2.name) <$> implFn sig "terminal" r
-    invNames := (typeOk.map fun _ => typesName).toList ++ invNames }
+    model := { assumes := c.assumes, init := ← plainOf "init" c.init
+               next := ← plainOf "next" c.next, deadlock := c.deadlock
+               invs := typeOk.toList ++ c.invs, fairness, cfg := elabCfg
+               constraints := c.constraints, stepConstraints := c.stepConstraints
+               stepProps := c.stepProps, terminal := c.terminal }
+    state := c.state, sig := c.sig, stabs := c.stabs, ignored := c.ignored
+    constraintNames := c.constraintNames, stepConstraintNames := c.stepConstraintNames
+    stepPropNames := c.stepPropNames, terminalName := c.terminalName
+    invNames := (typeOk.map fun _ => typesName).toList ++ c.invNames }
+
+/-- The name of the invariant made from the declared types of the handler's state. -/
+def handlerTypesName : String := "(declared types of the handler)"
+
+/-- What `elabFx` made of a model. -/
+structure FxElabd where
+  model : FxModel
+  /-- The state struct's name, its carrier field's index, and its number of fields. -/
+  state : String
+  carrier : Nat
+  fields : Nat
+  sig : Sig
+  /-- The names of `model.invs`, then of `model.hinvs`. -/
+  invNames : List String
+  ignored : List String
+
+/-- The carrier: the one field of the state whose type is a bound interface. A field of type
+`Map<K, I>` (one handler per key) is not in the effect form. -/
+def carrierOf (sig : Sig) (state : String) : E (Nat × String × List FieldDecl) := do
+  let some (decls, _) := sig.structDecl state | throw s!"unknown struct {state}"
+  let isIface : TypeExpr → Option String
+    | .path [n] [] => if (sig.handlers.lookup n).isSome then some n else none
+    | _ => none
+  for d in decls do
+    match d.ty with
+    | .path ["Map"] [_, v] =>
+      if (isIface v).isSome then throw s!"the field {d.name} holds a handler per key"
+    | _ => pure ()
+  match decls.zipIdx.filterMap fun (d, i) => (isIface d.ty).map (i, ·) with
+  | [(i, iface)] => return (i, iface, decls)
+  | [] => throw "the state has no field of a bound interface"
+  | _ => throw "the state has two fields of an interface"
+
+/-- The handler's action for one operation, over `hV` and `aV`: its parameters are the
+components of `aV`, and each of its steps returns the pair of the handler's next state and
+the operation's result (`preE` for an operation that returns its handler alone). -/
+def elabOp (sig : Sig) (fuel : Nat) (owner : String) (f : FnItem) : E TAction := do
+  let cx : Cx := { sig, fn := f.name, selfTy := some owner, stack := [f.name],
+                   self := if f.selfParam then some (.var hV, .struct owner) else none }
+  let n := f.params.length
+  let tys ← f.params.mapM fun (.mk _ t) => resolveTy fuel cx t
+  let lets := f.params.zipIdx.map fun (.mk p _, j) => (cx.name p, fld j n (.var aV))
+  let cx' := (f.params.zip tys).foldl (fun c (.mk p _, t) => c.bind p t) cx
+  let ret ← resolveTy fuel cx f.ret
+  let k : TExpr → FAct ← match ret with
+    | .struct _ => pure fun v => .ret (.pair v preE)
+    | .tuple (_ :: _ :: _) => pure .ret
+    | _ => throw s!"the operation {f.name} returns neither its handler nor a pair with it"
+  let .mk stmts tail := f.body
+  plainOf s!"the handler's action {f.name}"
+    (letsF lets (← elabBlockA fuel cx' { ty := ret, k } stmts tail))
+
+/-- **The effect form of a model**: the workload with its operations (`FxModel.init`,
+`next`, `fairness`), the model's handler (`FxModel.ops`: per operation of each bound
+interface, the action of the struct it is bound to), the invariants over the workload's
+state, and the declared types of the handler's state. In the workload's state the carrier
+field holds `preE`; so does every local the source binds to a handle. -/
+def elabFxEntries (items : List Item) (entries : List ModelEntry) (deps : List (String × File) := [])
+    (fuel : Nat := defaultFuel) : E FxElabd := do
+  let c ← elabParts items entries deps fuel true
+  if c.stateless then throw "a model without states has no effect form"
+  if !(c.constraints.isEmpty && c.stepConstraints.isEmpty && c.stepProps.isEmpty &&
+      c.terminal.isNone) then
+    throw "the effect form of a model with constraints, step properties or a terminal predicate"
+  let (carrier, _, decls) ← carrierOf c.sig c.state
+  let n := decls.length
+  let tyCx : Cx := { sig := c.sig, fn := "type_ok" }
+  let tys ← decls.mapM fun d => resolveTy fuel tyCx d.ty
+  let dataOk := (← tys.zipIdx.mapM fun (t, i) =>
+    if i == carrier then pure none else tyOk tyCx fuel t (fld i n (.var "self"))).filterMap id
+  let handlerOk ← match tys[carrier]? with
+    | some t => tyOk tyCx fuel t (.var hV)
+    | none => pure none
+  -- a model that inherits a binding and rebinds the interface has both: the last one counts
+  let bound := c.sig.handlers.foldl (fun acc (b : String × String) =>
+    if acc.any (·.1 == b.1) then acc else acc ++ [b]) []
+  let ops ← (bound.mapM fun (iface, owner) => do
+    let some opDecls := items.findSome? fun
+        | .interface m ops => if m = iface then some ops else none
+        | _ => none
+      | throw s!"no interface {iface}"
+    opDecls.mapM fun o => do
+      let some f := c.sig.fn (some owner) o.name | throw s!"{owner} has no action {o.name}"
+      return (opName iface o.name, ← elabOp c.sig fuel owner f))
+  let some fairness := c.fair | throw "the model's fairness is not modelled"
+  let typeOk := if dataOk.isEmpty then [] else [ands dataOk]
+  return {
+    model := { ops := ops.flatten, assumes := c.assumes, init := c.init, next := c.next
+               invs := typeOk ++ c.invs, hinvs := handlerOk.toList
+               deadlock := c.deadlock, fairness, cfg := elabCfg }
+    state := c.state, carrier, fields := n, sig := c.sig, ignored := c.ignored
+    invNames := typeOk.map (fun _ => typesName) ++ c.invNames ++
+      handlerOk.toList.map fun _ => handlerTypesName }
 
 def elabFull (file : File) (name : String) (fuel : Nat := defaultFuel)
     (deps : List (String × File) := []) : E Elabd := do
@@ -1789,6 +1980,51 @@ def elabRefine (file : File) (deps : List (String × File)) (name : String) (k :
   let .mk stmts tail := f.body
   return { model := c.model, spec := a.model, map := (← elabBlockE fuel cx .any stmts tail).1
            sym }
+
+def elabFxFull (file : File) (name : String) (fuel : Nat := defaultFuel)
+    (deps : List (String × File) := []) : E FxElabd := do
+  elabFxEntries file.items (← entriesOf file.items fuel name) deps fuel
+
+/-- **The meaning of model `name` of a `.spock` file as a model with effects.** -/
+def elabFx (file : File) (name : String) (fuel : Nat := defaultFuel) : E FxModel :=
+  (·.model) <$> elabFxFull file name fuel
+
+/-- What `elabRefineFx` made of one refinement of a model with effects. -/
+structure FxRefined where
+  model : FxModel
+  spec : Model
+  /-- The mapping, over the workload's state. The verdict is about `fxMap map`. -/
+  map : TExpr
+  /-- The carrier field's index and the state's number of fields. -/
+  carrier : Nat
+  fields : Nat
+
+/-- **Refinement `k` of model `name`, in the effect form.** The spec is elaborated as by
+`elabRefine`; the mapping is a function of the workload's state. -/
+def elabRefineFx (file : File) (deps : List (String × File)) (name : String) (k : Nat := 0)
+    (fuel : Nat := defaultFuel) : E FxRefined := do
+  let entries ← entriesOf file.items fuel name
+  let c ← elabFxEntries file.items entries deps fuel
+  let refs := (entries.reverse.findSome? fun
+    | .refines rs => some rs
+    | _ => none).getD []
+  let some r := refs[k]? | throw s!"{name} has no refinement {k}"
+  let [m, specName] := r.spec | throw s!"the spec {"::".intercalate r.spec} is not m::spec"
+  let some used := deps.lookup m | throw s!"the file {m} is not given"
+  let some specEntries := used.items.findSome? fun
+      | .spec n es => if n = specName then some es else none
+      | _ => none
+    | throw s!"{m} has no spec {specName}"
+  let a ← elabEntries used.items ((← givenEntries c.sig m) ++ specEntries) deps fuel
+  if a.ignored.contains "fairness" then throw "the spec's fairness is not modelled"
+  if !a.model.plain then throw "refinement to a spec with constraints or step properties"
+  let (owner, f) ← implFn c.sig "refines" (.path r.map)
+  if !f.selfParam || !f.params.isEmpty then throw s!"{f.name}: not a function of the state"
+  let cx : Cx := { sig := c.sig, fn := f.name, selfTy := some owner,
+                   self := some (.var "self", .struct owner), stack := [f.name] }
+  let .mk stmts tail := f.body
+  return { model := c.model, spec := a.model, map := (← elabBlockE fuel cx .any stmts tail).1
+           carrier := c.carrier, fields := c.fields }
 
 /-- The models a file declares. -/
 def modelNames (file : File) : List String :=

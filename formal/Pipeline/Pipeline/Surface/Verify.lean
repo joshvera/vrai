@@ -6,6 +6,7 @@ import Pipeline.Constrained
 import Pipeline.IR.Refine
 import Pipeline.FindLasso
 import Pipeline.Surface.Elab
+import Pipeline.FxVerify
 
 /-!
 # Verdicts about a `.spock` file's syntax tree
@@ -287,5 +288,105 @@ theorem elabNotRefinesN {file : File} {deps : List (String × File)} {name : Str
     (h : checkElabRefine file deps name k (plainly2 refuteRefineN) = true) :
     ElabNotRefines file deps name k :=
   checkElabRefine_sound (plainly2_sound fun _ _ _ => refuteRefineN_sound) h
+
+/-! ## Models with effects -/
+
+/-- `elabFx` accepts model `name` of `file`, and `P` holds of what it gives. -/
+def OfElabFx (file : File) (name : String) (P : FxModel → Prop) : Prop :=
+  ∃ F, elabFx file name = .ok F ∧ P F
+
+/-- **A spock model with effects is safe**: `FxSafe` of its effect form. The verdict about
+the handler-substituted model is `Safe F.subst`; `ElabSafeFx.transfers` says what it gives
+for another handler. -/
+abbrev ElabSafeFx (file : File) (name : String) : Prop := OfElabFx file name FxSafe
+
+/-- Run a checker on the effect form; a rejected file fails. -/
+def checkElabFx (file : File) (name : String) (check : FxModel → Bool) : Bool :=
+  match elabFx file name with
+  | .ok F => check F
+  | .error _ => false
+
+theorem checkElabFx_sound {file : File} {name : String} {check : FxModel → Bool}
+    {P : FxModel → Prop} (hs : ∀ F, check F = true → P F)
+    (h : checkElabFx file name check = true) : OfElabFx file name P := by
+  unfold checkElabFx at h
+  split at h
+  · next F hF => exact ⟨F, hF, hs F h⟩
+  · cases h
+
+/-- The kernel's safety verdict about a model with effects. -/
+theorem elabSafeFxK {file : File} {name : String} {fuel : Nat}
+    (h : checkElabFx file name (verifyFxK · fuel) = true) : ElabSafeFx file name :=
+  checkElabFx_sound (fun _ => verifyFxK_sound) h
+
+/-- The compiler's. -/
+theorem elabSafeFxN {file : File} {name : String}
+    (h : checkElabFx file name verifyFxN = true) : ElabSafeFx file name :=
+  checkElabFx_sound (fun _ => verifyFxN_sound) h
+
+/-- **The link, on a file**: a safe model with effects keeps every invariant of its workload
+under every handler that conforms to the model's, over any state type. -/
+theorem ElabSafeFx.transfers {file : File} {name : String} (h : ElabSafeFx file name) :
+    ∃ F, elabFx file name = .ok F ∧ Safe F.subst ∧
+      ∀ (τ : Type) (R : τ → TypedTLA.Val → Prop) (hd : Composed.Handler FxOp τ Unit) (t₀ : τ),
+        F.Conforms R hd t₀ → ∀ b : TypedTLA.Behavior (TypedTLA.Val × τ), F.Behavior hd t₀ b →
+          ∀ k, ∀ φ ∈ F.invs,
+            TypedTLA.evalM F.cfg .empty (Model.env (b k).1) φ = .ok (.bool true) := by
+  obtain ⟨F, hF, hs⟩ := h
+  exact ⟨F, hF, hs.safe, fun _ _ _ _ hc _ hb => hs.transfers hc hb⟩
+
+/-- `P` holds of what `elabRefineFx` gives for refinement `k` of a model with effects. -/
+def OfElabRefineFx (file : File) (deps : List (String × File)) (name : String) (k : Nat)
+    (P : FxModel → Model → TExpr → Prop) : Prop :=
+  ∃ r, elabRefineFx file deps name k = .ok r ∧ P r.model r.spec r.map
+
+/-- **Refinement `k` of a spock model with effects holds**: `FxRefines` of its effect form, to a
+spec without constraints, step properties or a terminal predicate. -/
+def ElabRefinesFx (file : File) (deps : List (String × File)) (name : String) (k : Nat := 0) :
+    Prop :=
+  OfElabRefineFx file deps name k fun F A f => A.plain = true ∧ FxRefines F A f
+
+def checkElabRefineFx (file : File) (deps : List (String × File)) (name : String) (k : Nat)
+    (check : FxModel → Model → TExpr → Bool) : Bool :=
+  match elabRefineFx file deps name k with
+  | .ok r => check r.model r.spec r.map
+  | .error _ => false
+
+theorem checkElabRefineFx_sound {file : File} {deps : List (String × File)} {name : String}
+    {k : Nat} {check : FxModel → Model → TExpr → Bool} {P : FxModel → Model → TExpr → Prop}
+    (hs : ∀ F A f, check F A f = true → P F A f)
+    (h : checkElabRefineFx file deps name k check = true) : OfElabRefineFx file deps name k P := by
+  unfold checkElabRefineFx at h
+  split at h
+  · next r hr => exact ⟨r, hr, hs _ _ _ h⟩
+  · cases h
+
+theorem elabRefinesFxK {file : File} {deps : List (String × File)} {name : String} {k fuel : Nat}
+    (h : checkElabRefineFx file deps name k (fun F A f => A.plain && verifyFxRefineK F A f fuel) =
+      true) : ElabRefinesFx file deps name k :=
+  checkElabRefineFx_sound (fun _ _ _ h => by
+    simp only [Bool.and_eq_true] at h
+    exact ⟨h.1, verifyFxRefineK_sound h.2⟩) h
+
+theorem elabRefinesFxN {file : File} {deps : List (String × File)} {name : String} {k : Nat}
+    (h : checkElabRefineFx file deps name k (fun F A f => A.plain && verifyFxRefineN F A f) = true) :
+    ElabRefinesFx file deps name k :=
+  checkElabRefineFx_sound (fun _ _ _ h => by
+    simp only [Bool.and_eq_true] at h
+    exact ⟨h.1, verifyFxRefineN_sound h.2⟩) h
+
+/-- **The link, on a file's refinement**: under every conforming handler, every finite
+prefix of a behaviour maps to a prefix of a fair behaviour of the spec. -/
+theorem ElabRefinesFx.transfers {file : File} {deps : List (String × File)} {name : String}
+    {k : Nat} (h : ElabRefinesFx file deps name k) :
+    ∃ r, elabRefineFx file deps name k = .ok r ∧ ClosedRefines r.model.subst r.spec (fxMap r.map) ∧
+      ∀ (τ : Type) (R : τ → TypedTLA.Val → Prop) (hd : Composed.Handler FxOp τ Unit) (t₀ : τ),
+        r.model.Conforms R hd t₀ →
+        ∀ b : TypedTLA.Behavior (TypedTLA.Val × τ), r.model.Behavior hd t₀ b → ∀ n,
+          ∃ α : TypedTLA.Behavior TypedTLA.Val, r.spec.FairBehavior α ∧
+            ∀ i, i ≤ n →
+              TypedTLA.evalM r.model.cfg .empty (Model.env (b i).1) r.map = .ok (α i) := by
+  obtain ⟨r, hr, -, hs⟩ := h
+  exact ⟨r, hr, hs.refines, fun _ _ _ _ hc _ hb n => hs.transfers hc hb n⟩
 
 end Pipeline.Surface
