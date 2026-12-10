@@ -1020,11 +1020,12 @@ def trStep (L : Layout) : Nat → Fr → Step → StateT (List FnReq) TM ITm
           let some callee := L.prog.actions[a]? | throw s!"no action {a}"
           let av ← fresh
           let fr' ← fresh
-          if F.ctor.isSome then throw "a bind of a model action before the constructor"
+          if F.ctor.isSome || !F.todo.isEmpty then
+            throw "a bind of a model action before the constructor"
           let body ← trStep L n { fr := fr', sh := [(0, .st h)], live := h } callee.body
           let h' ← fresh
           let x ← fresh
-          let k' ← trStep L n { F with sh := F.sh.set l (.st h'), live := h' } k
+          let k' ← trStep L n { F with sh := F.sh.set l (.st h'), live := h', steps := [] } k
           return .act av (.args args) [F.fr]
             (.bnd h' x (.act fr' (.frame a) [av] body) (.act F.fr (.put l .data) [F.fr, x] k'))
     | .random .. => throw "a random step"

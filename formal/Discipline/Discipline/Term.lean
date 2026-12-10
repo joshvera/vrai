@@ -300,7 +300,7 @@ def PDesc.run : PDesc → Val → Bool
 /-- Where an operation runs in the handle: `pre`, the carrier field's component (`[]` on a model
 with one carrier field), then the key, if `keyed`, that the operation's argument sequence
 starts with. -/
-structure Loc where
+structure OpLoc where
   pre : List PathV := []
   keyed : Bool := false
 
@@ -309,7 +309,7 @@ instance : Repr PathV := ⟨fun p _ => match p with
   | .component i => s!".component {i}"
   | .index _ => ".index _"⟩
 
-instance : Repr Loc := ⟨fun b _ => s!"Loc(pre := {repr b.pre}, keyed := {b.keyed})"⟩
+instance : Repr OpLoc := ⟨fun b _ => s!"OpLoc(pre := {repr b.pre}, keyed := {b.keyed})"⟩
 
 open Composed.Source (Var)
 
@@ -321,7 +321,7 @@ inductive ITm where
   /-- `let (h', x) = h.n(args)`, `ys = [args]` a sequence; at a key (`b.keyed`) the sequence
   is `key :: args`; on a model with several carrier fields the operation runs on the carrier
   field `b.pre` names (`[.component c]`). -/
-  | op (h' x : Var) (n : OpName) (b : Loc) (h : Var) (ys : List Var) (k : ITm)
+  | op (h' x : Var) (n : OpName) (b : OpLoc) (h : Var) (ys : List Var) (k : ITm)
   | ite (p : PDesc) (x : Var) (e₁ e₂ : ITm)
   | bnd (h' x : Var) (e₁ e₂ : ITm)
   /-- `let (h', x) = h.fill(m)`, `ys = [m]`: a per-key carrier filled with the instance `h` (at
@@ -330,7 +330,7 @@ inductive ITm where
   deriving Repr
 
 /-- The operation a term performs, from the data it read. -/
-def opCmd (n : OpName) (b : Loc) (ds : List Val) : OpE Val :=
+def opCmd (n : OpName) (b : OpLoc) (ds : List Val) : OpE Val :=
   if b.keyed then OpE.call n (b.pre ++ [.index ((opArgs ds).headD default)]) (opArgs ds).tail
   else OpE.call n b.pre (opArgs ds)
 
