@@ -45,6 +45,7 @@ mod history;
 mod make;
 mod nat;
 mod probability;
+mod ranking;
 mod refine;
 
 /// Lowers `model` (or the file's only model) and everything it uses to a program, or gives
@@ -799,6 +800,7 @@ const SETTINGS: &[&str] = &[
     "step_constraints",
     "properties",
     "fairness",
+    "rankings",
     "symmetry",
     "view",
     "deadlock",
@@ -4985,6 +4987,9 @@ impl<'a> Lowerer<'a> {
         };
         for r in refinements {
             self.refinement(r, ret, &mut m)?;
+        }
+        if let Some(value) = settings.get("rankings") {
+            self.rankings(value, refinements, ret, &mut m)?;
         }
         if let Some(value) = settings.get("expect") {
             self.expect = self.expect_setting(value, &m)?;

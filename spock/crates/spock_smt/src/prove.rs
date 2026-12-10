@@ -37,6 +37,10 @@ use crate::{
     solver::{CheckSat, Session, Solver},
 };
 
+mod liveness;
+
+pub use liveness::{Agree, LivenessReport, SubAction};
+
 /// Options for [`prove`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProveOptions {
@@ -147,6 +151,9 @@ pub struct ProveReport {
     pub unknowns: Vec<UnknownObligation>,
     /// Map fields automatically proved total on their key types and added to `TypeOK`.
     pub proved_total_maps: Vec<String>,
+    /// For a model with `rankings` (F0017 §7): what they certify, and machine closure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub liveness: Option<Box<LivenessReport>>,
     pub elapsed: Duration,
     pub outcome: ProveOutcome,
 }
@@ -235,6 +242,7 @@ fn prove_here(program: &Program, options: &ProveOptions, progress: &ProveProgres
             unknown: 0,
             unknowns: Vec::new(),
             proved_total_maps,
+            liveness: None,
             elapsed: started.elapsed(),
             outcome: ProveOutcome::Proved,
         };
@@ -251,6 +259,7 @@ fn prove_here(program: &Program, options: &ProveOptions, progress: &ProveProgres
                 unknown: 0,
                 unknowns: Vec::new(),
                 proved_total_maps: Vec::new(),
+                liveness: None,
                 elapsed: started.elapsed(),
                 outcome: ProveOutcome::Error { message: err.message, span: err.span },
             };
@@ -272,6 +281,7 @@ fn prove_here(program: &Program, options: &ProveOptions, progress: &ProveProgres
                         unknown: 0,
                         unknowns: Vec::new(),
                         proved_total_maps: Vec::new(),
+                        liveness: None,
                         elapsed: started.elapsed(),
                         outcome: ProveOutcome::Error { message, span: Some(span) },
                     };
@@ -290,6 +300,7 @@ fn prove_here(program: &Program, options: &ProveOptions, progress: &ProveProgres
                         unknown: 1,
                         unknowns: vec![u.clone()],
                         proved_total_maps: Vec::new(),
+                        liveness: None,
                         elapsed: started.elapsed(),
                         outcome: ProveOutcome::Unknown { unknowns: vec![u] },
                     };
@@ -302,6 +313,7 @@ fn prove_here(program: &Program, options: &ProveOptions, progress: &ProveProgres
                         unknown: 0,
                         unknowns: Vec::new(),
                         proved_total_maps: Vec::new(),
+                        liveness: None,
                         elapsed: started.elapsed(),
                         outcome: ProveOutcome::Error { message, span: None },
                     };
@@ -315,6 +327,7 @@ fn prove_here(program: &Program, options: &ProveOptions, progress: &ProveProgres
                     unknown: 0,
                     unknowns: Vec::new(),
                     proved_total_maps: Vec::new(),
+                    liveness: None,
                     elapsed: started.elapsed(),
                     outcome: ProveOutcome::Error { message, span: None },
                 };
@@ -335,6 +348,7 @@ fn prove_here(program: &Program, options: &ProveOptions, progress: &ProveProgres
                     unknown: 0,
                     unknowns: Vec::new(),
                     proved_total_maps: Vec::new(),
+                    liveness: None,
                     elapsed: started.elapsed(),
                     outcome: ProveOutcome::Failed {
                         failures: vec![Failure {
@@ -362,6 +376,7 @@ fn prove_here(program: &Program, options: &ProveOptions, progress: &ProveProgres
                     unknown: 1,
                     unknowns: vec![u.clone()],
                     proved_total_maps: Vec::new(),
+                    liveness: None,
                     elapsed: started.elapsed(),
                     outcome: ProveOutcome::Unknown { unknowns: vec![u] },
                 };
@@ -374,6 +389,7 @@ fn prove_here(program: &Program, options: &ProveOptions, progress: &ProveProgres
                     unknown: 0,
                     unknowns: Vec::new(),
                     proved_total_maps: Vec::new(),
+                    liveness: None,
                     elapsed: started.elapsed(),
                     outcome: ProveOutcome::Error { message, span: None },
                 };
@@ -413,6 +429,7 @@ fn prove_here(program: &Program, options: &ProveOptions, progress: &ProveProgres
                     unknown: 0,
                     unknowns: Vec::new(),
                     proved_total_maps: Vec::new(),
+                    liveness: None,
                     elapsed: started.elapsed(),
                     outcome: ProveOutcome::Error { message, span: None },
                 };
@@ -421,8 +438,8 @@ fn prove_here(program: &Program, options: &ProveOptions, progress: &ProveProgres
 
     // 3. Build all proof obligations (with static frame/identity pruning).
     progress.phase(ProvePhase::Planning);
-    let (tasks, statically_proved) = build_tasks(&enc, &proved_dom_fns);
-    let total = tasks.len() + statically_proved;
+    let Plan { tasks, statically_proved, required } = build_tasks(&enc, &proved_dom_fns);
+    let total = required + statically_proved;
     progress.planned(ObligationPlan { statically_proved, queued: tasks.len() });
 
     // 4. Execute remaining obligations in parallel.
@@ -437,6 +454,7 @@ fn prove_here(program: &Program, options: &ProveOptions, progress: &ProveProgres
                     unknown: 0,
                     unknowns: Vec::new(),
                     proved_total_maps,
+                    liveness: None,
                     elapsed: started.elapsed(),
                     outcome: ProveOutcome::Error { message, span: None },
                 };
@@ -448,6 +466,16 @@ fn prove_here(program: &Program, options: &ProveOptions, progress: &ProveProgres
     let mut proved = statically_proved;
     let mut failures = Vec::new();
     let mut unknowns = Vec::new();
+    let mut results = results;
+    // The tasks after the required ones are asked and reported; no verdict counts them.
+    let agree: Vec<Option<bool>> = results
+        .drain(required..)
+        .map(|res| match res {
+            VcResult::Proved(_) => Some(true),
+            VcResult::Failed(_) => Some(false),
+            VcResult::Unknown(_) | VcResult::Error(_) => None,
+        })
+        .collect();
     for res in results {
         match res {
             VcResult::Proved(_) => proved += 1,
@@ -461,6 +489,7 @@ fn prove_here(program: &Program, options: &ProveOptions, progress: &ProveProgres
                     unknown: unknowns.len(),
                     unknowns,
                     proved_total_maps,
+                    liveness: None,
                     elapsed: started.elapsed(),
                     outcome: ProveOutcome::Error { message, span: None },
                 };
@@ -477,6 +506,7 @@ fn prove_here(program: &Program, options: &ProveOptions, progress: &ProveProgres
     } else {
         ProveOutcome::Proved
     };
+    let liveness = LivenessReport::of(&enc, outcome == ProveOutcome::Proved, &agree).map(Box::new);
 
     ProveReport {
         obligations: total,
@@ -485,6 +515,7 @@ fn prove_here(program: &Program, options: &ProveOptions, progress: &ProveProgres
         unknown,
         unknowns,
         proved_total_maps,
+        liveness,
         elapsed: started.elapsed(),
         outcome,
     }
@@ -843,7 +874,15 @@ fn declare(out: &mut Source, skolems: &[Skolem], axioms: &[String]) {
     }
 }
 
-fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String]) -> (Vec<VcTask>, usize) {
+/// The obligations of a model, in the order they are solved.
+struct Plan {
+    tasks: Vec<VcTask>,
+    statically_proved: usize,
+    /// The first `required` tasks are the proof's; the rest are reported alone.
+    required: usize,
+}
+
+fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String]) -> Plan {
     let mut tasks = Vec::new();
     let mut statically_proved = 0usize;
     let state_def_id = enc.program.state.0 as usize;
@@ -1878,7 +1917,20 @@ fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String]) -> (Vec<VcTask>, us
         }
     }
 
-    (tasks, statically_proved)
+    // 5. The obligations of `rankings` (F0017 §7).
+    let live = liveness::Hypotheses {
+        enc,
+        pre: pre_block.as_str(),
+        pre_wd: &pre_block_with_wd,
+        has_pre_wd,
+        step_in,
+        discharged: &ev_proved_total,
+    };
+    statically_proved += live.required(&mut tasks);
+    let required = tasks.len();
+    live.agree(&mut tasks);
+
+    Plan { tasks, statically_proved, required }
 }
 
 fn state_field_count(program: &Program) -> usize {
@@ -2446,7 +2498,7 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
         let options = ProveOptions { workers: 1, no_cache: true, ..ProveOptions::default() };
         let enc = encode_for(&program, options.solver).expect("encodes");
         let assumptions = assumptions_smt(&enc);
-        let (mut tasks, _) = build_tasks(&enc, &[]);
+        let Plan { mut tasks, .. } = build_tasks(&enc, &[]);
         assert!(!tasks.is_empty());
         // A query naming an undeclared constant: z3 answers it with an error, not a verdict.
         tasks.insert(

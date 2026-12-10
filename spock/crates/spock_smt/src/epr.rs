@@ -49,6 +49,7 @@ pub(crate) fn try_prove(program: &Program, check_vacuity: bool) -> EprStatus {
     // Temporal properties (liveness/refinement lowering) fall back to SMT for now.
     // So does a model with constraints, which this prover would prove as the unconstrained one.
     if !program.model.properties.is_empty()
+        || !program.model.rankings.is_empty()
         || !program.model.constraints.is_empty()
         || !program.model.step_constraints.is_empty()
         || crate::encode::bitvec_eligibility(program).is_err()

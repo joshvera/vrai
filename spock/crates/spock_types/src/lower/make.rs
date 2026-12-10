@@ -3,7 +3,7 @@
 //! which takes the action's step and requires that it reach `y`: `steps_to` asks it, and
 //! refinement (RFD0005) asks it of the spec it refines.
 
-use spock_ir::{self as ir, ActionId, BinOp, ExprKind as K, FnId, LocalId, Step, Ty};
+use spock_ir::{self as ir, ActionId, BinOp, ExprKind as K, FnId, LocalId, Step, Ty, UnOp};
 
 use super::Lowerer;
 
@@ -25,6 +25,49 @@ impl Make {
 
     pub(super) fn binary(&self, op: BinOp, a: ir::Expr, b: ir::Expr) -> ir::Expr {
         self.bool(K::Binary(op, Box::new(a), Box::new(b)))
+    }
+
+    pub(super) fn truth(&self, value: bool) -> ir::Expr {
+        self.bool(K::Bool(value))
+    }
+
+    pub(super) fn not(&self, a: ir::Expr) -> ir::Expr {
+        match a.kind {
+            K::Bool(value) => self.truth(!value),
+            _ => self.bool(K::Unary(UnOp::Not, Box::new(a))),
+        }
+    }
+
+    /// The conjunction of `parts`, without those that are `true`.
+    pub(super) fn all(&self, parts: impl IntoIterator<Item = ir::Expr>) -> ir::Expr {
+        self.fold(BinOp::And, true, parts)
+    }
+
+    /// The disjunction of `parts`, without those that are `false`.
+    pub(super) fn any(&self, parts: impl IntoIterator<Item = ir::Expr>) -> ir::Expr {
+        self.fold(BinOp::Or, false, parts)
+    }
+
+    pub(super) fn implies(&self, a: ir::Expr, b: ir::Expr) -> ir::Expr {
+        self.any([self.not(a), b])
+    }
+
+    /// `parts` joined by `op`, whose unit is `unit`; the other constant decides it.
+    fn fold(&self, op: BinOp, unit: bool, parts: impl IntoIterator<Item = ir::Expr>) -> ir::Expr {
+        let mut joined: Option<ir::Expr> = None;
+        for part in parts {
+            match part.kind {
+                K::Bool(value) if value == unit => {}
+                K::Bool(_) => return part,
+                _ => {
+                    joined = Some(match joined {
+                        Some(so_far) => self.binary(op, so_far, part),
+                        None => part,
+                    });
+                }
+            }
+        }
+        joined.unwrap_or_else(|| self.truth(unit))
     }
 
     pub(super) fn let_in(&self, local: LocalId, value: ir::Expr, body: ir::Expr) -> ir::Expr {
@@ -84,6 +127,20 @@ pub(super) struct Taken {
     pub(super) state: Ty,
 }
 
+/// The model's constraints, which a step into the constrained model satisfies: the state
+/// constraints of its successor, and the step constraints.
+#[derive(Default)]
+pub(super) struct Within {
+    pub(super) states: Vec<FnId>,
+    pub(super) steps: Vec<FnId>,
+}
+
+impl Within {
+    pub(super) fn is_empty(&self) -> bool {
+        self.states.is_empty() && self.steps.is_empty()
+    }
+}
+
 impl Lowerer<'_> {
     /// An action `(args.., target)` that takes `action(args..)`'s step when it reaches
     /// `target`: `enabled` of it says whether the action steps to `target`. With `changes`,
@@ -126,14 +183,54 @@ impl Lowerer<'_> {
         taken: &Taken,
         changes: Option<FnId>,
     ) -> ActionId {
+        self.action_moves_within(make, taken, changes, &Within::default())
+    }
+
+    /// [`Self::action_moves`], of the steps into the constrained model alone: `enabled` of it
+    /// is enabledness in the constrained system (F0017 §3, `Pipeline.Fair.onC`).
+    pub(super) fn action_moves_within(
+        &mut self,
+        make: Make,
+        taken: &Taken,
+        changes: Option<FnId>,
+        within: &Within,
+    ) -> ActionId {
         let mut frame = Frame::new(make);
         let args: Vec<LocalId> = taken.params.iter().map(|ty| frame.add("arg", *ty)).collect();
         let step = frame.add("step", taken.state);
-        let cond = self.changed(make, &frame, args[0], step, changes);
+        let mut cond = self.changed(make, &frame, args[0], step, changes);
+        let (from, to) = (frame.get(args[0]), frame.get(step));
+        let states = within.states.iter().map(|c| make.bool(K::Call(*c, vec![to.clone()])));
+        let steps =
+            within.steps.iter().map(|c| make.bool(K::Call(*c, vec![from.clone(), to.clone()])));
+        for holds in states.chain(steps) {
+            cond = make.binary(BinOp::And, cond, holds);
+        }
         let call = args.iter().map(|a| frame.get(*a)).collect();
         let body = make.bind_if(step, taken.state, taken.action, call, cond);
-        let name = format!("{} (a change)", self.program.actions[taken.action.index()].name);
+        let what = if within.is_empty() { "a change" } else { "a change into the model" };
+        let name = format!("{} ({what})", self.program.actions[taken.action.index()].name);
         self.add_action(name, taken.params.len() as u32, frame, body)
+    }
+
+    /// An action `(self, args..)` that takes the steps of `moves(self, args..)` that `next_to`,
+    /// an [`Self::action_to`] of the model's `next`, does not take: `enabled` of it says that
+    /// `moves` is no sub-action of `next` (F0017 §7, VC 5).
+    pub(super) fn action_outside(
+        &mut self,
+        make: Make,
+        moves: &Taken,
+        next_to: ActionId,
+    ) -> ActionId {
+        let mut frame = Frame::new(make);
+        let args: Vec<LocalId> = moves.params.iter().map(|ty| frame.add("arg", *ty)).collect();
+        let step = frame.add("step", moves.state);
+        let of_next = make.bool(K::Enabled(next_to, vec![frame.get(args[0]), frame.get(step)]));
+        let cond = make.bool(K::Unary(UnOp::Not, Box::new(of_next)));
+        let call = args.iter().map(|a| frame.get(*a)).collect();
+        let body = make.bind_if(step, moves.state, moves.action, call, cond);
+        let name = format!("{} (outside next)", self.program.actions[moves.action.index()].name);
+        self.add_action(name, moves.params.len() as u32, frame, body)
     }
 
     /// Whether the step from `from` to `to` changes `changes(..)`, or else the state.

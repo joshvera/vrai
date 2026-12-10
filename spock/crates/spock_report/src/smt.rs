@@ -5,8 +5,8 @@ use std::fmt::Write as _;
 use spock_engine::State;
 use spock_ir::{Program, Temporal};
 use spock_smt::{
-    CtiReachability, DecodedState, Failure, ObligationKind, ProveOutcome, ProveReport,
-    SymbolicOutcome, SymbolicReport,
+    Agree, CtiReachability, DecodedState, Failure, LivenessReport, ObligationKind, ProveOutcome,
+    ProveReport, SymbolicOutcome, SymbolicReport,
 };
 
 use crate::{Sources, quote, show, states};
@@ -47,6 +47,37 @@ pub fn smt_unchecked(program: &Program) -> Vec<String> {
         }
     }
     out
+}
+
+/// What `spock prove` did not check, given its report: [`smt_unchecked`] without the liveness
+/// properties the model's rankings certify (F0017 §7), which they do only when every
+/// obligation is proved.
+pub fn prove_unchecked(program: &Program, report: &ProveReport) -> Vec<String> {
+    let certified = report.liveness.as_ref().map_or(&[][..], |l| &l.certified);
+    smt_unchecked(program).into_iter().filter(|name| !certified.contains(name)).collect()
+}
+
+/// One line on a model with rankings: what they certify, how each fairness condition is a
+/// sub-action of `next`, and whether enabledness agrees with the engine's.
+pub fn liveness_note(liveness: &LivenessReport) -> String {
+    let agree = match liveness.agree {
+        Agree::Yes => "agree: true",
+        Agree::No => {
+            "agree: false (a fairness action is enabled only by a step the constraints exclude; \
+             `spock check` counts it enabled)"
+        }
+        Agree::Unknown => "agree: unknown",
+    };
+    let subs: Vec<String> =
+        liveness.sub_actions.iter().map(|s| format!("{} ({})", s.fairness, s.by)).collect();
+    let certified = match liveness.certified.is_empty() {
+        true => "rankings certify nothing".to_owned(),
+        false => format!("rankings certify {}", liveness.certified.join(", ")),
+    };
+    match subs.is_empty() {
+        true => format!("{certified}; {agree}"),
+        false => format!("{certified}; sub-actions of next: {}; {agree}", subs.join(", ")),
+    }
 }
 
 /// The constraints and step constraints of `program`'s model, which `spock prove` assumes: it
@@ -170,7 +201,7 @@ pub fn prove_with_triage(
         }
     }
     let elapsed = show::seconds(report.elapsed);
-    let unchecked = smt_unchecked(program);
+    let unchecked = prove_unchecked(program, report);
     match &report.outcome {
         ProveOutcome::Proved if report.obligations == 0 && !unchecked.is_empty() => {
             let _ = writeln!(out, "{model}: nothing to prove (0 obligations in {elapsed})");
@@ -215,6 +246,9 @@ pub fn prove_with_triage(
              exclude is checked and has no successor)",
             assumed.join(", ")
         );
+    }
+    if let Some(liveness) = &report.liveness {
+        let _ = writeln!(out, "note: {}", liveness_note(liveness));
     }
     if !unchecked.is_empty() && !matches!(report.outcome, ProveOutcome::Error { .. }) {
         let _ = writeln!(out, "warning: not checked by `spock prove`: {}", unchecked.join(", "));
@@ -328,6 +362,7 @@ mod tests {
                 smt: None,
             }],
             proved_total_maps: Vec::new(),
+            liveness: None,
             elapsed: Duration::from_millis(10),
             outcome: ProveOutcome::Failed {
                 failures: vec![Failure {

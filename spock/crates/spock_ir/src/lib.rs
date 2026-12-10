@@ -28,6 +28,7 @@ pub mod bitvec;
 mod branching;
 mod past;
 mod probability;
+mod subaction;
 mod trace;
 mod validate;
 mod value;
@@ -36,6 +37,7 @@ pub mod value_bytes;
 pub use branching::{BranchFormula, BranchOp};
 pub use past::PastFormula;
 pub use probability::ProbabilityOp;
+pub use subaction::{SubActionRule, sub_action};
 pub use trace::{Edge, Event, Log, LogProbe, Logs, OpSeen, Order, Place, Seen, Trace};
 pub use validate::Invalid;
 pub use value::{Value, abstract_atom, positional};
@@ -663,7 +665,85 @@ pub struct Model {
     /// mapping and the spec's own init, next and fairness.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub refinements: Vec<Refinement>,
+    /// What `rankings` owes `spock prove` (F0017 §7): a ranking's obligations for each liveness
+    /// property it certifies. The engine ignores them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rankings: Vec<Ranking>,
+    /// With `rankings`, machine closure of each of the model's fairness conditions, in the
+    /// order of `fairness`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub closure: Vec<Closure>,
     pub span: Span,
+}
+
+/// One entry of `rankings` (F0017 §7): the obligations under which every fair behavior of the
+/// constrained model satisfies `property`, a fairness condition of a spec the model refines,
+/// or a `leads_to` or `eventually` of the model.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct Ranking {
+    /// The name of the property in [`Model::properties`] this certifies.
+    pub property: String,
+    pub obligations: Vec<RankingVc>,
+}
+
+/// One obligation of a ranking: a predicate that holds of every state of the inductive
+/// invariant, or of every step between two of them that changes the state.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct RankingVc {
+    pub vc: Vc,
+    /// What it says, for a report: `case 2, position 1: State::tick is enabled`.
+    pub name: String,
+    /// `fn(self) -> Bool`, or `fn(self, next) -> Bool` where [`Vc::of_step`].
+    pub pred: FnId,
+}
+
+/// Which of F0017 §7's obligations a predicate is.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum Vc {
+    /// VC 0: some case of the ranking applies.
+    Shape,
+    /// VC 1: a rank is not negative.
+    Natural,
+    /// VC 2: the last helper is enabled in the constrained model, an earlier one is not, and
+    /// a case without a helper has no state the property waits in.
+    Node,
+    /// VC 3: no step raises the rank, and a helper's step lowers it.
+    Edge,
+    /// Of a `leads_to`: a step from its region stays in it or reaches its goal.
+    Stay,
+}
+
+impl Vc {
+    /// Whether the predicate is of a step, not of a state.
+    pub fn of_step(self) -> bool {
+        matches!(self, Vc::Edge | Vc::Stay)
+    }
+
+    /// How a report names it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Vc::Shape => "VC 0, shape",
+            Vc::Natural => "VC 1, rank is natural",
+            Vc::Node => "VC 2, node rule",
+            Vc::Edge => "VC 3, edge rule",
+            Vc::Stay => "leads-to, stay",
+        }
+    }
+}
+
+/// Machine closure of one fairness condition of the model (F0017 §7, VC 5 and VC 6).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct Closure {
+    /// The fairness condition, as a report names it: `weakly_fair(State::system)`.
+    pub name: String,
+    /// VC 5, `fn(self) -> Bool`: every step of the action that changes what the fairness
+    /// watches is a step of `next`. [`sub_action`] decides it without a solver where it can.
+    pub sub_action: FnId,
+    /// VC 6, `fn(self) -> Bool`: where the action is enabled, it is enabled by a step into the
+    /// constrained model. None for a model without constraints, where the two are one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agree: Option<FnId>,
 }
 
 /// `refines = [s via f]` (RFD0005), kept for certificates (F0014).

@@ -24,6 +24,7 @@ In scope: safety, refinement up to stuttering, fair refinement under weak and st
 
 ## 2. What exists
 
+- **ML-S is implemented [impl]** (§9): `rankings`, and `spock prove` certifies the fair refinement and the leads-to of `small_live`, `four`, `five` and `six`.
 - **M1 is merged [impl].** `spock prove` proves `ewd998` `proof3`..`proof8`, which have no constraint, over mathematical integers (`ci/proof_certs.sh`). It reports the refinement's fairness as not checked.
 - **`spock prove` integers are mathematical [impl].** `emit_int_overflow_check` (`spock_smt/src/encode.rs:2709`) records the i64 check only for constant definitions (`:2710`).
 - **The pipeline is merged [impl]** (F0018). A model's meaning is `elabModel`/`elabRefine` of the parsed file under `checked64`. Its verdicts are `Safe`, `SafeC`, `Stab`, `LeadsTo`, `Refines` and `ClosedRefines`.
@@ -258,6 +259,33 @@ A ranking for one fairness condition `b` of the spec is a depth `d`, a length `l
 - Rev 4's strong-fairness example `sfr` and its mutants were checked against `lvOKl` [measured r4]; they are re-run against `LevelOK` in ML-S.
 - Not exact: `phantom` `avoids` is machine closed and fails VC 5 [measured r4]. Such models stay with the pipeline's enumeration.
 
+### The ranking declaration [impl, ML-S]
+
+A model setting, written with the expression grammar the other settings use, so the parser, the AST and the formatter are unchanged:
+
+```
+rankings = [ranking(target, case, ..), ..];
+
+target := a spec that `refines` names     every fairness condition of that spec
+        | a property in `properties`      leads_to(p, q) or eventually(q), p and q predicates
+case   := when(guard, [level, ..])        where guard, a fn(self) -> Bool, holds
+        | [level, ..]                     everywhere; only as the last case
+level  := (rank, helper)
+rank   := a fn(self) -> Int | an integer literal
+helper := an action the model's fairness lists | none
+```
+
+For `four`: `ranking(async_termination_detection::main, [(State::rank, State::system)])` and `ranking(State::liveness, [(State::rank, State::system)])`.
+
+- **Cases, not a length.** The first case whose guard holds gives the state's level list. This replaces rev 4's `len(s)` and state-dependent `helper_j(s)`: the helper of a position is fixed within a case. VC 0 is then that some case applies; it is not emitted when the last case has no guard. The depth is the longest list.
+- **Position `j` is the pair of its rank and its helper**, compared rank first, as `tagOf`'s encoding `rank · (n + 1) + code` orders it, with code 0 for `none` and `k + 1` for the model's `k`-th fairness condition. No product is formed, so the encoding owes no bounds VC.
+- **`none`** is a case's last level. Its obligation is that the property waits in no state of the case: `¬Q` for a fairness condition, weak or strong, and `¬(p ∧ ¬q)` for a leads-to. For a strong condition this is `LevelOK`'s `dead` clause; for a weak one it lets a ranking say where the condition is not enabled.
+- **A helper before a case's last level must be strongly fair.** The front end refuses the ranking otherwise, so a model such as `sfr` with `finish` weakly fair does not load.
+- **A helper is a fairness condition without binders**, named by its action. A fairness over binders still owes VC 5 and VC 6, for every value of the binders.
+- **A property of the model that has the shape of a fairness condition**, `always(eventually(d)) || always(eventually(t))` or `eventually(always(d)) || ..`, is ranked as one, with `¬d` as its `Q` and `t` as its step. `ExitRep` is generic in both.
+- **Leads-to** uses `Reg := p`. `eventually(q)` is `leads_to(true, q)`.
+- The lowering is `spock_types/src/lower/ranking.rs`; the IR is `Model.rankings` and `Model.closure` (`spock_ir`), which the engine does not read.
+
 ## 8. `elab` on `four` [measured, `ProbeC.lean`]
 
 | model | `elabFull` | `elabRefine … 0` |
@@ -312,6 +340,50 @@ Estimates are [guess] unless a measurement is cited.
 - **Exit, required passes**: `small`, `four`, N = 5 and 6 with `q <= 3(N−1)`: fair refinement and leads-to, each under 5 s (hand-lowered: at most 0.7 s); `agree` reported true for each; `sfr`; the `sfc` port; `gap4ok`; `phantom` `toggles`.
 - **Exit, required failures**: N = 5 with `q <= 9` (VC 2); rank `pos` alone; rev 4's other three `ewd998` mutants; `sfr`'s three mutants and one with an enabled outer strong helper; `phantom` `stuck`; `toy/en.spock`'s `eventually` (VC 2, with `agree` false).
 - Only then does `spock prove` stop reporting fairness as not checked, and only for models with a ranking.
+
+**ML-S as landed** (on `5dbb157`, z3 5.5.0, 4 workers, 10 s per obligation).
+
+- [impl] The declaration is §7's. Each ranking lowers to predicates of a state or of a step, which `spock prove` proves under `Inv = C ∧ I`; a step's, on the steps into the model that change the state. They are the fields of `ExitRep M.NextC M.FairnessC` with the invariant as the representation (`LiveCertC.exit`, and `SafeCertC.leadsToFC`'s `stay` and `E`).
+- [impl] **Lowering.** `Q` and the spec's step are the predicates the refinement's fairness property already has (`action_moves`, `action_to` at the image). A helper's enabledness is `enabled` of `action_moves_within`: the action's steps that change what its fairness watches and satisfy the state and step constraints (`Fair.onC`). A helper's step is `action_to` with the same change; the VC it appears in assumes the step is in the model.
+- [impl] **VCs.** 0 shape; 1 rank is natural; 2 node rule, one obligation per position (last helper enabled, earlier helper not enabled, `none`); 3 edge rule, one predicate per source case, per branch of `next`; 4 bounds, which each predicate owes as any other does, and here also for the arithmetic evaluated inside `enabled`; 5 sub-action, per fairness condition of the model, required of every model with a ranking; 6 `agree`, per fairness condition, asked and reported as `agree: true | false | unknown`, counted in no verdict. Leads-to adds `stay`.
+- [impl] **Rules A and B** are `spock_ir::sub_action` (`spock_ir/src/subaction.rs`), a port of rev 4's `subaction.py`. Where one applies VC 5 is proved without the solver and the report names the rule; otherwise it is `¬enabled` of the action's changing steps that `next` does not take, put to the solver. The rules are trusted in mode S.
+- [impl] **Report.** A property a ranking certifies leaves the `not checked` list only when every obligation of the model is proved. The report adds one line: what the rankings certify, how each fairness condition is a sub-action, and `agree`. `--json` has it under `liveness`.
+- [impl] **Deviations.** Cases replace the length function (§7). The pair order admits a step that keeps a rank and lowers the helper's code, which rev 4's edge rule did not. The evaluation checks of one ranking predicate under one prefix are one obligation, not one per operation: 2001 obligations and 3.1 s for `four` before, 1335 and 1.6 s after. `small` is unchanged; the N = 3 liveness is on **`small_live`**, which is `small` with `four`'s property, refinement and rankings. Adding them to `small` takes `spock check` on it from 1.2 s to 9.2 s [measured], and by `spock_gpu/src/lower.rs:574` makes it ineligible for the GPU's parity test, which lists it (not run: no GPU here).
+- [measured] `ci/proof_certs.sh`, required passes. The fair refinement and the leads-to are proved in one run with safety, so each is under the time of its row.
+
+  | model | N | obligations | wall, 5 runs | `agree` |
+  |---|---|---|---|---|
+  | `small_live` | 3 | 1133/1133 | 1.2 to 1.4 s | true |
+  | `four` | 4 | 1335/1335 | 1.5 to 1.7 s | true |
+  | `five` | 5 | 1549/1549 | 1.7 to 2.0 s | true |
+  | `six` | 6 | 1751/1751 | 2.1 to 2.4 s | true |
+  | `ci/rank/sfr` `live` | | 54/54 | 0.13 s | true |
+  | `ci/rank/sfc` `live` | | 12/12 | 0.05 s | true |
+  | `ci/rank/gap` `ok` (`gap4ok`) | | 7/7 | 0.03 s | true |
+  | `ci/rank/phantom` `toggles` | | 5/5 | 0.03 s | true |
+  | `ci/rank/en` `free` | | 13/13 | 0.06 s | true |
+
+- [measured] Required failures, all killed.
+
+  | mutant | fails |
+  |---|---|
+  | N = 5 with `q <= 9` | VC 2, `State::system is enabled`; `agree: false` |
+  | rank `pos` alone | VC 3 at `initiate_probe` |
+  | `clean` without the `q` clause | VC 3 at `initiate_probe` |
+  | `inductive` without `inv` | VC 2, among others |
+  | guard reading of `Q` | VC 2 of the hand-written property, 1 obligation |
+  | `sfr`, `halt` also where `b` | VC 2, the `none` case |
+  | `sfr`, `finish` weakly fair | refused by the front end |
+  | `sfr`, inner rank constant | VC 3 at `tick` |
+  | `sfr`, outer strong helper enabled | VC 2, `State::finish is not enabled` |
+  | `phantom` `stuck` | VC 5, by the solver |
+  | `en` `cut`, `eventually` | VC 2; `agree: false` |
+  | `sfc` `weak`; `gap` `nop` (extra) | VC 3 at `toggle`; VC 2 |
+
+- **The guard reading** was a mutant of rev 4's generator. Here the lowering is fixed, so it is a property written out with `enabled(detect_termination)` at the image as its `Q` and ranked as `four`'s fairness is: it fails where the generated one passes.
+- [measured] `spock check` agrees where it can: it passes `sfr` `live`, refutes `gap` `nop`, and passes `phantom` `stuck` and `en` `cut`, the two vacuous models that VC 5 and VC 2 reject.
+- [impl] Tests: `spock_smt/tests/ranking.rs` (each VC and its mutant, rules A and B and the solver's VC 5, binders, bounds inside `enabled`, `agree`), `spock_types/tests/lower.rs` (what the declaration refuses), the CLI's `prove.rs` (the `not checked` list).
+- **Left.** `inductive` and `rankings` are not in the pipeline's `ignoredKeys`, so `elab` still rejects these models (§8). A ranking cannot depend on the binders of a spec's fairness condition, and a helper cannot have binders. Inside `enabled`, only overflow is owed, and only in ranking and closure predicates: the refinement's step simulation, M1c's, still owes nothing for the spec's `next` at the image. No corpus run: no model outside `ewd998` and `ci/rank` declares `rankings`, and a model without them is encoded as before. The Lean side of rules A and B (`subActB`) is ML-L's.
 
 **P1. The pipeline's statement (pipeline thread; days for the statement).**
 

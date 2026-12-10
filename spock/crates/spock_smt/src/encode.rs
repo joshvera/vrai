@@ -6,7 +6,8 @@ use crate::source::Source;
 use rustc_hash::{FxHashMap, FxHashSet};
 use spock_ir::{
     ActionId, BinOp, Builtin, ConstId, Domain, Expr, ExprKind, FnId, LocalId, PathStep, Pattern,
-    Program, Span, Step, Temporal, Ty, Type, TypeDefKind, TypeId, UnOp,
+    Program, Span, Step, SubActionRule, Temporal, Ty, Type, TypeDefKind, TypeId, UnOp, Vc,
+    sub_action,
 };
 
 /// An encoding error (unsupported construct or invalid model for SMT).
@@ -173,11 +174,37 @@ pub struct Encoded<'p> {
     pub constraints: Vec<NamedPred>,
     /// Step constraints (`step_constraints = [...]`), enforced during `--symbolic` exploration.
     pub step_constraints: Vec<NamedPred>,
+    /// The obligations of the model's `rankings` (F0017 §7), each over `s_cur`, or over `s_cur`
+    /// and `s_next` for a step's.
+    pub rankings: Vec<RankingPreds>,
+    /// Machine closure of each of the model's fairness conditions, for a model with rankings.
+    pub closure: Vec<ClosurePreds>,
     /// Canonical representative `Ty` for each `Ty` after erasing `Range { .. }` to `Int`, so
     /// structurally identical SMT sorts share one `Tup_*` / `Opt_*` datatype.
     pub canonical_tys: Vec<Ty>,
     /// Indices of `TypeDefKind::Abstract` types (`(declare-sort T_{id} 0)` in `preamble`).
     pub abstract_sorts: Vec<usize>,
+}
+
+/// One ranking's obligations, encoded.
+#[derive(Debug, Clone)]
+pub struct RankingPreds {
+    /// The property the ranking certifies.
+    pub property: String,
+    pub vcs: Vec<(Vc, NamedPred)>,
+}
+
+/// Machine closure of one fairness condition, encoded.
+#[derive(Debug, Clone)]
+pub struct ClosurePreds {
+    /// The fairness condition: `weakly_fair(State::system)`.
+    pub name: String,
+    /// The syntactic rule that makes its action a sub-action of `next`, if one does.
+    pub rule: Option<SubActionRule>,
+    /// VC 5 for the solver, where no rule applies.
+    pub sub_action: Option<NamedPred>,
+    /// VC 6, for a model with constraints.
+    pub agree: Option<NamedPred>,
 }
 
 impl Encoded<'_> {
@@ -385,6 +412,9 @@ struct Encoder<'p> {
     fn_defined: FxHashSet<FnId>,
     const_checks: Vec<ConstCheck>,
     fresh_id: u32,
+    /// Whether `enabled(a)` owes the bounds of the arithmetic `a` evaluates (F0017 §7, VC 4):
+    /// set while the obligations of `rankings` are encoded.
+    enabled_owes_bounds: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -452,6 +482,7 @@ impl<'p> Encoder<'p> {
             fn_defined: FxHashSet::default(),
             const_checks: Vec::new(),
             fresh_id: 0,
+            enabled_owes_bounds: false,
         }
     }
 
@@ -595,6 +626,37 @@ impl<'p> Encoder<'p> {
             step_constraints.push(self.encode_step_pred(&f.name, fid, "s_cur", "s_next")?);
         }
 
+        // The obligations of `rankings`, and machine closure of the model's fairness.
+        self.enabled_owes_bounds = true;
+        let mut rankings = Vec::new();
+        for ranking in &self.p.model.rankings {
+            let mut vcs = Vec::new();
+            for vc in &ranking.obligations {
+                let name = &self.p.fns[vc.pred.index()].name;
+                let pred = match vc.vc.of_step() {
+                    true => self.encode_step_pred(name, vc.pred, "s_cur", "s_next")?,
+                    false => self.encode_state_pred(name, vc.pred, "s_cur")?,
+                };
+                vcs.push((vc.vc, pred));
+            }
+            rankings.push(RankingPreds { property: ranking.property.clone(), vcs });
+        }
+        let mut closure = Vec::new();
+        for (c, fairness) in self.p.model.closure.iter().zip(&self.p.model.fairness) {
+            let rule = sub_action(self.p, fairness);
+            let state_pred = |this: &mut Self, f: FnId| {
+                let name = this.p.fns[f.index()].name.clone();
+                this.encode_state_pred(&name, f, "s_cur")
+            };
+            let sub = match rule {
+                Some(_) => None,
+                None => Some(state_pred(&mut self, c.sub_action)?),
+            };
+            let agree = c.agree.map(|f| state_pred(&mut self, f)).transpose()?;
+            closure.push(ClosurePreds { name: c.name.clone(), rule, sub_action: sub, agree });
+        }
+        self.enabled_owes_bounds = false;
+
         // Inductive conjuncts: prefer `model.inductive` when specified, otherwise fall back to
         // `model.invariants` (splitting top-level `&&` of each predicate for fine-grained CTIs).
         let mut inductive = Vec::new();
@@ -644,6 +706,8 @@ impl<'p> Encoder<'p> {
             inductive,
             constraints,
             step_constraints,
+            rankings,
+            closure,
             canonical_tys: self.canonical_tys,
             abstract_sorts,
         })
@@ -4173,6 +4237,31 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 let branches = self.enc.expand_action(*aid, &evaled, "en")?;
                 if branches.is_empty() {
                     return Ok("false".to_owned());
+                }
+                if self.enc.enabled_owes_bounds {
+                    // Every branch is evaluated, whatever its guard: its arithmetic is in
+                    // range for every choice of its binders.
+                    for b in &branches {
+                        let decls: Vec<String> = b
+                            .skolems
+                            .iter()
+                            .map(|sk| format!("({} {})", sk.name, sk.ret))
+                            .collect();
+                        if b.skolems.iter().any(|sk| !sk.args.is_empty()) {
+                            continue;
+                        }
+                        for ev in b.eval_checks.iter().filter(|ev| ev.reason == INT_OVERFLOW) {
+                            let holds = match b.axioms.is_empty() {
+                                true => ev.smt.clone(),
+                                false => format!("(=> {} {})", smt_and(&b.axioms), ev.smt),
+                            };
+                            let cond = match decls.is_empty() {
+                                true => holds,
+                                false => format!("(forall ({}) {holds})", decls.join(" ")),
+                            };
+                            self.emit_eval_check(INT_OVERFLOW, cond);
+                        }
+                    }
                 }
                 let mut disj = Vec::with_capacity(branches.len());
                 for b in branches {

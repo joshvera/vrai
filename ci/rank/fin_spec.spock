@@ -1,0 +1,9 @@
+// One step, which is fair: the run finishes.
+struct State { done: Bool }
+
+impl State {
+    action init() -> State { State { done: false } }
+    action fin(self) -> State { require !self.done; State { done: true } }
+}
+
+spec main { init = State::init; next = State::fin; fairness = [weakly_fair(State::fin)]; }

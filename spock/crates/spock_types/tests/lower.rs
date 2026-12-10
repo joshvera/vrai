@@ -464,7 +464,7 @@ fn errors_say_what_is_wrong() {
     );
     assert_eq!(
         error("", "colour = 3;"),
-        "a model has no setting colour; it has init, next, assumptions, invariants, inductive, step_properties, constraints, step_constraints, properties, fairness, symmetry, view, deadlock, terminal, hidden, inputs, environment, log, expect, spec and refines"
+        "a model has no setting colour; it has init, next, assumptions, invariants, inductive, step_properties, constraints, step_constraints, properties, fairness, rankings, symmetry, view, deadlock, terminal, hidden, inputs, environment, log, expect, spec and refines"
     );
 }
 
@@ -1437,4 +1437,86 @@ fn sums_and_derived_fields_are_typed() {
         ),
         "b is derived from R's other fields, so a struct doesn't give it"
     );
+}
+
+/// F0017 §7: what `rankings` refuses, each with its reason.
+#[test]
+fn rankings_say_what_is_wrong() {
+    let spec = |rankings: &str| {
+        format!(
+            r#"
+struct State {{ x: Int }}
+impl State {{
+    action init() -> State {{ State {{ x: 0 }} }}
+    action inc(self) -> State {{ require self.x < 5; Self {{ x: self.x + 1 }} }}
+    action dec(self) -> State {{ require self.x > 0; Self {{ x: self.x - 1 }} }}
+    fn done(self) -> Bool {{ self.x == 5 }}
+    fn low(self) -> Bool {{ self.x < 2 }}
+    fn left(self) -> Int {{ 5 - self.x }}
+    fn live() -> Temporal {{ eventually(State::done) }}
+    fn safe() -> Temporal {{ always(State::low) }}
+}}
+model m {{
+    init = State::init; next = State::inc; deadlock = false;
+    fairness = [strongly_fair(State::inc), weakly_fair(State::dec)];
+    properties = [State::live, State::safe];
+    rankings = [{rankings}];
+}}
+"#
+        )
+    };
+    let cases = [
+        ("ranking(State::live, [(State::left, State::inc)])", None),
+        (
+            "ranking(State::live, when(State::low, [(0, State::inc), (State::left, State::dec)]), [(0, none)])",
+            None,
+        ),
+        ("ranking(State::live)", Some("a ranking is `ranking(target")),
+        (
+            "ranking(State::other, [(0, none)])",
+            Some("neither a spec the model refines nor one of its properties"),
+        ),
+        ("ranking(State::safe, [(0, none)])", Some("no ranking certifies it")),
+        (
+            "ranking(State::live, [(0, none)]), ranking(State::live, [(0, none)])",
+            Some("State::live has two rankings"),
+        ),
+        ("ranking(State::live, [(0, none)], [(0, none)])", Some("it is the last")),
+        ("ranking(State::live, [])", Some("a case has at least one level")),
+        (
+            "ranking(State::live, [(0, State::init)])",
+            Some("isn't an action the model's fairness lists"),
+        ),
+        (
+            "ranking(State::live, [(State::low, none)])",
+            Some("must be fn(self) -> Int to be a rank"),
+        ),
+        ("ranking(State::live, [(-1, none)])", Some("a rank")),
+        (
+            "ranking(State::live, when(State::left, [(0, none)]))",
+            Some("must be fn(self) -> Bool to guard a case"),
+        ),
+        (
+            "ranking(State::live, [(0, State::dec), (0, State::inc)])",
+            Some("State::dec is weakly fair"),
+        ),
+        (
+            "ranking(State::live, [(0, none), (0, State::inc)])",
+            Some("`none` is a case's last level"),
+        ),
+    ];
+    for (rankings, error) in cases {
+        let result = spock_types::load_all("r.spock", &spec(rankings), Some("m"));
+        match (result, error) {
+            (Ok(program), None) => {
+                assert_eq!(program.model.rankings.len(), 1, "{rankings}");
+                assert_eq!(program.model.closure.len(), 2, "{rankings}");
+            }
+            (Err(errors), Some(expected)) => {
+                let text = format!("{errors:?}");
+                assert!(text.contains(expected), "{rankings}: {text}");
+            }
+            (result, _) => panic!("{rankings}: {:?}", result.map(|p| p.model.rankings.len())),
+        }
+    }
 }
