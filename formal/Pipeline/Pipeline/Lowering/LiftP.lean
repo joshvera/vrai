@@ -3,6 +3,7 @@ import Pipeline.Lowering.SimBind
 import Pipeline.Lowering.SimCall
 import Pipeline.Lowering.SimUpd
 import Pipeline.Lowering.SimMinMax
+import Pipeline.Lowering.SimCard
 
 /-!
 # The proved lift of expressions (F0020, L3)
@@ -233,6 +234,56 @@ theorem simL_of_sims : ∀ {es : List SpockIR.Expr} {ts : List TypedTLA.Expr},
 
 /-! ### Built-ins -/
 
+/-- `len` of a set of `Bool`s or atoms, counted over the type's values as `elab` does. -/
+def liftLenSet (C : Cx) (ty : TyId) (a : SpockIR.Expr) (ta : TypedTLA.Expr) :
+    Option TypedTLA.Expr :=
+  match setElem C (tyOf a) with
+  | some el => match closedVals C.c.prog el with
+    | some vs => if decide (vs.length < 2 ^ 62) && isIntB C.c.prog ty
+        then some (onceE ta (Pipeline.Surface.cardOf (vs.map litE))) else none
+    | none => none
+  | none => none
+
+theorem liftLenSet_sound {ty : TyId} {a : SpockIR.Expr} {ta t : TypedTLA.Expr}
+    (ha : Sim C N sc a ta) (h : liftLenSet C ty a ta = some t) :
+    Sim C N sc (.mk (.builtin .len [a]) ty) t := by
+  unfold liftLenSet at h
+  split at h
+  · next el he =>
+    split at h
+    · next vs hv =>
+      split at h
+      · next hc =>
+        cases h; simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+        exact sim_lenCard ha he hv hc.1 (isInt_of hc.2)
+      · cases h
+    · cases h
+  · cases h
+
+/-- `s.is_empty()` (`len(s) == 0` in the IR) on a set or a map, as `elab` writes it. -/
+def liftEmpty (C : Cx) (ty : TyId) (s : SpockIR.Expr) (ts : TypedTLA.Expr) :
+    Option TypedTLA.Expr :=
+  if isBoolB C ty then
+    match setElem C (tyOf s) with
+    | some _ => some (.eq ts .setEmpty)
+    | none => match mapTys C (tyOf s) with
+      | some _ => some (.eq ts .mapEmpty)
+      | none => none
+  else none
+
+theorem liftEmpty_sound {ty ti tz : TyId} {s : SpockIR.Expr} {ts t : TypedTLA.Expr}
+    (hs : Sim C N sc s ts) (h : liftEmpty C ty s ts = some t) :
+    Sim C N sc (.mk (.binary .eq (.mk (.builtin .len [s]) ti) (.mk (.int 0) tz)) ty) t := by
+  unfold liftEmpty at h
+  split at h
+  · next hb =>
+    split at h
+    · next el he => cases h; exact sim_emptySet hs he (isBool_of hb)
+    · split at h
+      · next kv hm => cases h; exact sim_emptyMap hs hm (isBool_of hb)
+      · cases h
+  · cases h
+
 /-- `min`/`max` of a set of integers. -/
 def liftMinMax (C : Cx) (ty : TyId) (mx : Bool) (a : SpockIR.Expr) (ta : TypedTLA.Expr) :
     Option TypedTLA.Expr :=
@@ -265,7 +316,8 @@ def liftBuiltin (C : Cx) (ty : TyId) (b : Builtin) (args : List SpockIR.Expr)
     | some (kt, _) => if tyOf b == kt && isBoolB C ty then some (.mem tb (.mapDom ta)) else none
     | none => none
   | .len, [a], [ta] =>
-    if (seqElem C (tyOf a)).isSome && isIntB C.c.prog ty then some (.seqLen ta) else none
+    if (seqElem C (tyOf a)).isSome && isIntB C.c.prog ty then some (.seqLen ta)
+    else liftLenSet C ty a ta
   | .push, [a, b], [ta, tb] => match seqElem C ty with
     | some el => if tyOf a == ty && tyOf b == el then some (.seqAppend ta (.seqSingle tb)) else none
     | none => none
@@ -310,7 +362,7 @@ theorem liftBuiltin_sound {ty : TyId} {b : Builtin} {args : List SpockIR.Expr}
       cases h; simp only [Bool.and_eq_true, Option.isSome_iff_exists] at hb'
       obtain ⟨⟨el, he⟩, hi⟩ := hb'
       exact sim_lenSeq hs.1 he (isInt_of hi)
-    · cases h
+    · exact liftLenSet_sound hs.1 h
   · next a b' ta tb =>
     split at h
     · next el he =>
@@ -488,10 +540,14 @@ def liftP (C : Cx) : Nat → Nat → Nat → Scope → SpockIR.Expr → Option T
     | .unary .neg a => do
       let ta ← r a
       if isIntB C.c.prog ty then some (.sub (.intLit 0) ta) else none
-    | .binary op a b => do
-      let ta ← r a
-      let tb ← r b
-      liftBin C k sc ty op a b ta tb
+    | .binary op a b =>
+      let gen : Option TypedTLA.Expr := do
+        let ta ← r a
+        let tb ← r b
+        liftBin C k sc ty op a b ta tb
+      match lenZero op a b with
+      | some s => ((r s).bind (liftEmpty C ty s)).orElse fun _ => gen
+      | none => gen
     | .builtin b args => do
       let targs ← args.mapM r
       liftBuiltin C ty b args targs
@@ -664,10 +720,28 @@ theorem liftP_sound : ∀ (f k N : Nat) (sc : Scope) (e : SpockIR.Expr) (t : Typ
         · next hb => cases h; exact sim_neg (r a ta ha) hb
         · cases h
     | binary op a b =>
+      have gen : ∀ {t}, (do
+          let ta ← liftP C f k N sc a
+          let tb ← liftP C f k N sc b
+          liftBin C k sc ty op a b ta tb) = some t → Sim C N sc (.mk (.binary op a b) ty) t := by
+        intro t h
+        peel h
+        obtain ⟨ta, ha, tb, hb, h⟩ := h
+        exact liftBin_sound (r a ta ha) (r b tb hb) h
       simp only [liftP] at h
-      peel h
-      obtain ⟨ta, ha, tb, hb, h⟩ := h
-      exact liftBin_sound (r a ta ha) (r b tb hb) h
+      split at h
+      · next s hz =>
+        obtain ⟨ti, tz, rfl, rfl, rfl⟩ := lenZero_eq hz
+        cases he : (liftP C f k N sc s).bind (liftEmpty C ty s) with
+        | some t' =>
+          rw [he] at h
+          cases h
+          obtain ⟨ts, hs, he⟩ := Option.bind_eq_some_iff.1 he
+          exact liftEmpty_sound (r s ts hs) he
+        | none =>
+          rw [he] at h
+          exact gen h
+      · exact gen h
     | builtin b args =>
       simp only [liftP] at h
       peel h
