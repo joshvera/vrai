@@ -52,7 +52,7 @@ def InTy (c : Ctx) (t : TyId) : IVal → Prop
     | some (.set e) => InTyE c e vs
     | _ => True
   | .seq vs => match c.prog.tys[t]? with
-    | some (.seq e) => InTyE c e vs
+    | some (.seq e) => vs.length < 2 ^ 62 ∧ InTyE c e vs
     | _ => True
   | .map es => match c.prog.tys[t]? with
     | some (.map k w) => InTyM c k w es
@@ -184,6 +184,10 @@ def tyOkT (C : Cx) : Nat → TyId → TypedTLA.Expr → Option (Option TypedTLA.
         if arms.all (·.1 == "_") then pure none
         else pure (some (Pipeline.Surface.matchChain s!"type_ok.m{f}" v arms))
       | _ => some none
+    | some (.seq e) => do
+      let i ← tyOkT C f e (.var x)
+      pure (i.map (.forallIn x
+        (Pipeline.Surface.Seq.elems s!"type_ok.s{f}" s!"type_ok.i{f}" v) ·))
     | some .nat => none
     | _ => some none
 
@@ -198,6 +202,10 @@ theorem VT.int_inv {lo hi : SpockIR.ConstId} (ht : p.tys[t]? = some (.range lo h
 
 theorem VT.set_inv {e : TyId} (ht : p.tys[t]? = some (.set e)) (hx : VT p t x) :
     ∃ es, x = .set es ∧ VTE p e es := by
+  cases x <;> simp_all [VT, IsInt]
+
+theorem VT.seq_inv {e : TyId} (ht : p.tys[t]? = some (.seq e)) (hx : VT p t x) :
+    ∃ es, x = .seq es ∧ VTE p e es := by
   cases x <;> simp_all [VT, IsInt]
 
 theorem VT.map_inv {k w : TyId} (ht : p.tys[t]? = some (.map k w)) (hx : VT p t x) :
@@ -371,6 +379,65 @@ theorem VT.ctor_inv {p : Program} {t : TyId} {x : IVal} {d : SpockIR.TypeId}
     cases hd; rw [hk] at hk'; cases hk'
   | _ => simp_all [VT, IsInt]
 
+theorem tyOk_si_ne (f : Nat) : s!"type_ok.i{f}" ≠ s!"type_ok.s{f}" := by
+  intro h
+  have := congrArg String.toList h
+  simp at this
+  revert this; decide
+
+theorem evalCompList_all {fP fB : Val → TypedTLA.EvalRes} {g : Val → Val} : ∀ {xs : List Val},
+    (∀ u ∈ xs, fP u = .ok (.bool true) ∧ fB u = .ok (g u)) →
+    TypedTLA.evalCompList fP fB xs = some (xs.map g)
+  | [], _ => rfl
+  | u :: xs, h => by
+    obtain ⟨h1, h2⟩ := h u (by simp)
+    have ih := evalCompList_all (fP := fP) (fB := fB) (g := g) (xs := xs)
+      fun u' hu => h u' (List.mem_cons_of_mem _ hu)
+    simp only [TypedTLA.evalCompList, h1, h2, ih, List.map_cons]
+
+/-- The elements of a sequence, as `elabModel` writes them: a set of its elements. -/
+theorem eval_seqElems {ρ : ValEnv} {v : TypedTLA.Expr} {sv iv : Var} {ys : List Val}
+    (hne : iv ≠ sv) (hv : evalM cfg δ ρ v = .ok (.seq ys)) (hl : ys.length < 2 ^ 62) :
+    ∃ zs, evalM cfg δ ρ (Pipeline.Surface.Seq.elems sv iv v) = .ok (.set (canonSet zs)) ∧
+      ∀ u ∈ zs, u ∈ ys := by
+  have c0 := TypedTLA.IntMode.chk_of cfg.ints (n := 0) (by unfold TypedTLA.inI64; omega)
+  have c1 := TypedTLA.IntMode.chk_of cfg.ints (n := 1) (by unfold TypedTLA.inI64; omega)
+  have cl := TypedTLA.IntMode.chk_of cfg.ints (n := (ys.length : Int) - 1)
+    (by unfold TypedTLA.inI64; omega)
+  let g : Val → Val := fun u => match u with
+    | .int i => if h : 0 ≤ i ∧ i.toNat < ys.length then ys[i.toNat] else u
+    | _ => u
+  have hall : ∀ u ∈ TypedTLA.makeRangeSet 0 ((ys.length : Int) - 1),
+      (fun _ => evalM cfg δ ((ρ.extend sv (.seq ys)).extend iv u) (.boolLit true)) u =
+        .ok (.bool true) ∧
+      (fun u => evalM cfg δ ((ρ.extend sv (.seq ys)).extend iv u)
+        (Pipeline.Surface.Seq.idx (.var sv) (.var iv))) u = .ok (g u) := by
+    intro u hu
+    rw [Pipeline.IR.makeRangeSet_eq] at hu
+    split at hu
+    · simp at hu
+    · simp only [Pipeline.IR.ints, List.mem_map, List.mem_range] at hu
+      obtain ⟨i, hi, rfl⟩ := hu
+      have hb : i < ys.length := by omega
+      refine ⟨by simp [evalM], ?_⟩
+      have hne' : sv ≠ iv := Ne.symm hne
+      simp [evalM, Pipeline.Surface.Seq.idx, ValEnv.extend, hne', g, hb]
+  refine ⟨(TypedTLA.makeRangeSet 0 ((ys.length : Int) - 1)).map g, ?_, ?_⟩
+  · simp only [Pipeline.Surface.Seq.elems, Pipeline.Surface.Seq.len, evalM, hv]
+    simp only [ValEnv.extend, ↓reduceIte, c0, c1, cl]
+    rw [evalCompList_all (fP := fun _ => .ok (.bool true)) fun u hu => ⟨rfl, (hall u hu).2⟩]
+  · intro u hu
+    obtain ⟨w, hw, rfl⟩ := List.mem_map.1 hu
+    rw [Pipeline.IR.makeRangeSet_eq] at hw
+    split at hw
+    · simp at hw
+    · simp only [Pipeline.IR.ints, List.mem_map, List.mem_range] at hw
+      obtain ⟨i, hi, rfl⟩ := hw
+      have hb : 0 ≤ (0 : Int) + i ∧ ((0 : Int) + i).toNat < ys.length := by omega
+      simp only [g, hb, and_self, ↓reduceDIte]
+      exact List.getElem_mem _
+
+
 /-- **Soundness**: at a value of type `t` within its declared types, the check is `true`. -/
 theorem tyOkT_sound : ∀ (f : Nat) {t : TyId} {v τ : TypedTLA.Expr} {x : IVal} {ρ : ValEnv},
     tyOkT C f t v = some (some τ) → VT C.c.prog t x → InTy C.c t x →
@@ -514,6 +581,26 @@ theorem tyOkT_sound : ∀ (f : Nat) {t : TyId} {v τ : TypedTLA.Expr} {x : IVal}
                 exact fieldsOk_sound (fun t w τ x h hx hi hw => tyOkT_sound f h hx hi hw) ho hve hi
                   (by simp only [evalM, hρ', bkL, payloadV])
         · cases h
+      · -- a sequence
+        next e ht =>
+        simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+          Option.some.injEq] at h
+        obtain ⟨i, hi', h⟩ := h
+        cases i with
+        | none => cases h
+        | some body =>
+        cases h
+        obtain ⟨es, rfl, hve⟩ := VT.seq_inv ht hx
+        simp only [InTy, ht] at hi
+        obtain ⟨hlen, hi⟩ := hi
+        obtain ⟨zs, hz, hzm⟩ := eval_seqElems (tyOk_si_ne f) (by simpa [bk] using hv)
+          (by rw [length_bkL]; exact hlen)
+        simp only [evalM, hz]
+        apply forall_true
+        intro u hu
+        obtain ⟨y, hy, rfl⟩ := mem_bkL.1 (hzm u (TypedTLA.mem_canonSet.1 (TypedTLA.mem_sortVals.1 hu)))
+        exact tyOkT_sound f hi' (VTE_iff.1 hve y hy) (InTyE_iff.1 hi y hy)
+          (by simp [evalM, ValEnv.extend])
       · cases h
       · cases h
 
