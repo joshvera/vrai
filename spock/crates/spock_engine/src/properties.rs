@@ -544,6 +544,17 @@ fn domain_function(
     FnId(u32::try_from(program.fns.len() - 1).expect("fewer than 2^32 functions"))
 }
 
+/// What the actions [`fair_via`] adds are named after: the fair action's steps that change
+/// the state, and those to a given next state.
+const FAIR_STEP: &str = "a fair step";
+const FAIR_STEP_TO_NEXT: &str = "a fair step to next";
+
+/// Whether `action` is one [`fair_via`] added: it binds the fair action and keeps only the
+/// steps it asks about, so a step it drops is not one the fair action failed to take.
+pub(crate) fn is_fair_filter(action: &Action) -> bool {
+    [FAIR_STEP, FAIR_STEP_TO_NEXT].iter().any(|w| action.name.ends_with(&format!(" ({w})")))
+}
+
 /// Adds the predicates and domains of `fairness`.
 pub(crate) fn fair(
     program: &mut Program,
@@ -628,8 +639,8 @@ pub(crate) fn fair_via(
         program.actions.push(Action { name, params, locals, body, span, op: None });
         ActionId(u32::try_from(program.actions.len() - 1).expect("fewer than 2^32 actions"))
     };
-    let changing = action(program, 1, "a fair step");
-    let taking = action(program, 2, "a fair step to next");
+    let changing = action(program, 1, FAIR_STEP);
+    let taking = action(program, 2, FAIR_STEP_TO_NEXT);
     // `enabled` of each, as a predicate with the binders after the states.
     let mut predicate = |program: &mut Program, states: usize, action: ActionId| -> FnId {
         let mut locals: Vec<Local> = ["self", "next"][..states]
