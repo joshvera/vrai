@@ -132,11 +132,17 @@ impl Codec {
     ) -> Option<Codec> {
         let id_bits = WRITER_SHIFT + usize::BITS - (writers.max(2) - 1).leading_zeros();
         let mut codes = Vec::with_capacity(layout.slots);
-        let fields = program.state_fields();
-        for (i, (field, place)) in fields.iter().zip(&layout.fields).enumerate() {
-            let (ty, absent) = match (place.keys, program.ty(field.ty)) {
+        // The fields of the layout in slot order: a struct laid out as its fields by its parts.
+        let mut todo: Vec<usize> = (0..program.state_fields().len()).rev().collect();
+        while let Some(i) = todo.pop() {
+            let place = layout.fields[i];
+            if let Some((first, n)) = place.parts {
+                todo.extend((first..first + n).rev().map(|k| k as usize));
+                continue;
+            }
+            let (ty, absent) = match (place.keys, program.ty(place.ty)) {
                 (Some(_), Type::Map(_, v)) => (*v, true),
-                _ => (field.ty, false),
+                _ => (place.ty, false),
             };
             let code = code_of(program, store, consts, ty, absent, id_bits);
             codes.extend(std::iter::repeat_n(code, layout.width(i)));

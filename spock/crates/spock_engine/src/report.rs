@@ -330,24 +330,38 @@ pub(crate) fn decode_overflowing(
     slots: &[Word],
     overflow: &[Option<Word>],
 ) -> Vec<Value> {
-    let fields = program.state_fields().iter().enumerate();
-    fields
-        .map(|(i, f)| {
-            if let Some(Some(map)) = overflow.get(i) {
-                return decode(program, store, *map, f.ty);
-            }
-            let at = layout.fields[i];
-            let (Some(keys), Type::Map(k, v)) = (at.keys, program.ty(f.ty)) else {
-                return decode(program, store, slots[at.slot as usize], f.ty);
-            };
-            let keys = &layout.domains[keys as usize].keys;
-            let held = keys.iter().zip(layout.slots(i, slots)).filter(|(_, w)| **w != Word::ABSENT);
-            let pair = |(key, w): (&Word, &Word)| {
-                (decode(program, store, *key, *k), decode(program, store, *w, *v))
-            };
-            Value::Map(held.map(pair).collect())
-        })
+    (0..program.state_fields().len())
+        .map(|i| decode_field(program, layout, store, slots, overflow, i))
         .collect()
+}
+
+/// Field `i` of the layout of a state whose slots are `slots`, `overflow` as for
+/// [`decode_overflowing`].
+fn decode_field(
+    program: &Program,
+    layout: &Layout,
+    store: &Store,
+    slots: &[Word],
+    overflow: &[Option<Word>],
+    i: usize,
+) -> Value {
+    let at = layout.fields[i];
+    if let Some(Some(map)) = overflow.get(i) {
+        return decode(program, store, *map, at.ty);
+    }
+    if let (Some((first, n)), Type::Def(id)) = (at.parts, program.ty(at.ty)) {
+        let parts = (first..first + n).map(|j| decode_field(program, layout, store, slots, overflow, j as usize));
+        return Value::Struct(*id, parts.collect());
+    }
+    let (Some(keys), Type::Map(k, v)) = (at.keys, program.ty(at.ty)) else {
+        return decode(program, store, slots[at.slot as usize], at.ty);
+    };
+    let keys = &layout.domains[keys as usize].keys;
+    let held = keys.iter().zip(layout.slots(i, slots)).filter(|(_, w)| **w != Word::ABSENT);
+    let pair = |(key, w): (&Word, &Word)| {
+        (decode(program, store, *key, *k), decode(program, store, *w, *v))
+    };
+    Value::Map(held.map(pair).collect())
 }
 
 /// The initial state whose slots are `slots`.
