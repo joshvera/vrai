@@ -2,6 +2,9 @@ import Pipeline.Verify
 import Pipeline.Live
 import Pipeline.Replay
 import Pipeline.RefineVerify
+import Pipeline.Constrained
+import Pipeline.IR.Refine
+import Pipeline.FindLasso
 import Pipeline.Surface.Elab
 import Pipeline.FxVerify
 
@@ -12,6 +15,17 @@ A verdict about model `name` of `file` is a statement about the Typed TLA model 
 gives it. The tree is in the statement, and the checker runs `elabModel` in the closed term,
 so the kernel (or, for `native_decide`, the compiler) computes the model from the tree: no
 hand translation is trusted.
+
+`elabModel` also gives a model its constraints, step properties and terminal predicate (M10).
+The whole safety verdict of any model is `ElabSafeC` (`SafeC`). `ElabSafe`, `ElabUnsafe`,
+`ElabStab`, `ElabNotStab`, `ElabRefines` and `ElabNotRefines` are about `Safe`, `Stab` and
+`Refines`, which do not speak about those settings, so each also states that the model has
+none (`Model.plain`): none of them can be proved of a model with a constraint.
+`ElabSafe.safeC` is the step from the first to `ElabSafeC`.
+
+The same statements are proved by the IR route (`elabRefinesIR`, `elabStabIR`): the elaborated
+model is lowered, and the check runs on IR values. `ElabRefinesAgree` also says that the IR
+route and the Typed TLA route answer the same.
 -/
 
 namespace Pipeline.Surface
@@ -22,14 +36,41 @@ namespace Pipeline.Surface
 def OfElab (file : File) (name : String) (P : Model → Prop) : Prop :=
   ∃ M, elabModel file name = .ok M ∧ P M
 
-/-- **A spock model is safe**: `Safe` of its elaboration. -/
-abbrev ElabSafe (file : File) (name : String) : Prop := OfElab file name Safe
+/-- **A spock model without constraints, step properties or a terminal predicate is safe**:
+its elaboration is `Model.plain` and `Safe`. -/
+abbrev ElabSafe (file : File) (name : String) : Prop :=
+  OfElab file name fun M => M.plain = true ∧ Safe M
+
+/-- **A spock model is safe**, under its constraints, with its step properties and its
+terminal predicate: `SafeC` of its elaboration. -/
+abbrev ElabSafeC (file : File) (name : String) : Prop := OfElab file name SafeC
+
+/-- **A spock model without constraints, step properties or a terminal predicate is not
+safe**: a violation, an error or a deadlock is reachable. -/
+abbrev ElabUnsafe (file : File) (name : String) : Prop :=
+  OfElab file name fun M => M.plain = true ∧ ¬ Safe M
+
+/-- `ElabSafe` is `ElabSafeC` of a model that has no constraints. -/
+theorem ElabSafe.safeC {file : File} {name : String} (h : ElabSafe file name) :
+    ElabSafeC file name :=
+  let ⟨M, hM, hp, hs⟩ := h
+  ⟨M, hM, (safeC_iff_safe hp).2 hs⟩
+
+/-- `elabFull` accepts model `name` of `file`, whose fairness is `weakly_fair(next)` and whose
+property `prop` is `eventually(always(p))`, and `Q` holds of the model and `p`. -/
+def OfElabStab (file : File) (name prop : String) (Q : Model → TExpr → Prop) : Prop :=
+  ∃ r P, elabFull file name = .ok r ∧ r.stabs.lookup prop = some P ∧ Q r.model P
 
 /-- **A spock model's property `prop`, an `eventually(always(p))`, holds under its fairness
 `weakly_fair(next)`**, and the model is safe. -/
 def ElabStab (file : File) (name prop : String) : Prop :=
-  ∃ r P, elabFull file name = .ok r ∧ r.stabs.lookup prop = some P ∧
-    Safe r.model ∧ Stab r.model P
+  OfElabStab file name prop fun M P => M.plain = true ∧ Safe M ∧ Stab M P
+
+/-- **A spock model's property `prop`, an `eventually(always(p))`, is violated under its
+fairness `weakly_fair(next)`**, a model without constraints, step properties or a terminal
+predicate. -/
+def ElabNotStab (file : File) (name prop : String) : Prop :=
+  OfElabStab file name prop fun M P => M.plain = true ∧ ¬ Stab M P
 
 /-- Run a checker on the elaborated model; a rejected file fails. -/
 def checkElab (file : File) (name : String) (check : Model → Bool) : Bool :=
@@ -45,22 +86,26 @@ theorem checkElab_sound {file : File} {name : String} {check : Model → Bool} {
   · next M hM => exact ⟨M, hM, hs M h⟩
   · cases h
 
-/-- Run a `◇□` checker on the elaborated model and its property `prop`. -/
+/-- Run a `◇□` checker on the elaborated model and its property `prop`; a model that is not
+`Model.plain` fails. -/
 def checkElabStab (file : File) (name prop : String) (check : Model → TExpr → Bool) : Bool :=
   match elabFull file name with
   | .ok r => match r.stabs.lookup prop with
-    | some P => check r.model P
+    | some P => r.model.plain && check r.model P
     | none => false
   | .error _ => false
 
 theorem checkElabStab_sound {file : File} {name prop : String} {check : Model → TExpr → Bool}
-    (hs : ∀ M P, check M P = true → Safe M ∧ Stab M P)
-    (h : checkElabStab file name prop check = true) : ElabStab file name prop := by
+    {Q : Model → TExpr → Prop} (hs : ∀ M P, check M P = true → Q M P)
+    (h : checkElabStab file name prop check = true) :
+    OfElabStab file name prop fun M P => M.plain = true ∧ Q M P := by
   unfold checkElabStab at h
   split at h
   · next r hr =>
     split at h
-    · next P hP => exact ⟨r, P, hr, hP, hs _ _ h⟩
+    · next P hP =>
+      simp only [Bool.and_eq_true] at h
+      exact ⟨r, P, hr, hP, h.1, hs _ _ h.2⟩
     · cases h
   · cases h
 
@@ -71,9 +116,29 @@ def OfElabRefine (file : File) (deps : List (String × File)) (name : String) (k
   ∃ r, elabRefine file deps name k = .ok r ∧ P r.model r.spec r.map
 
 /-- **Refinement `k` of a spock model holds**, the model is safe and its fairness is machine
-closed: `ClosedRefines` of what `elabRefine` gives. -/
+closed: `ClosedRefines` of what `elabRefine` gives, a model and a spec without constraints,
+step properties or a terminal predicate. -/
 def ElabRefines (file : File) (deps : List (String × File)) (name : String) (k : Nat := 0) : Prop :=
-  OfElabRefine file deps name k ClosedRefines
+  OfElabRefine file deps name k fun M A f =>
+    M.plain = true ∧ A.plain = true ∧ ClosedRefines M A f
+
+/-- A checker for plain models only. -/
+def plainly (check : Model → Bool) (M : Model) : Bool := M.plain && check M
+
+/-- A refinement checker for plain models and specs only. -/
+def plainly2 (check : Model → Model → TExpr → Bool) (M A : Model) (f : TExpr) : Bool :=
+  M.plain && A.plain && check M A f
+
+theorem plainly_sound {check : Model → Bool} {P : Model → Prop} (hs : ∀ M, check M = true → P M)
+    (M : Model) (h : plainly check M = true) : M.plain = true ∧ P M := by
+  simp only [plainly, Bool.and_eq_true] at h
+  exact ⟨h.1, hs M h.2⟩
+
+theorem plainly2_sound {check : Model → Model → TExpr → Bool} {P : Model → Model → TExpr → Prop}
+    (hs : ∀ M A f, check M A f = true → P M A f) (M A : Model) (f : TExpr)
+    (h : plainly2 check M A f = true) : M.plain = true ∧ A.plain = true ∧ P M A f := by
+  simp only [plainly2, Bool.and_eq_true] at h
+  exact ⟨h.1.1, h.1.2, hs M A f h.2⟩
 
 /-- Run a refinement checker on the elaborated model, spec and mapping. -/
 def checkElabRefine (file : File) (deps : List (String × File)) (name : String) (k : Nat)
@@ -93,34 +158,136 @@ theorem checkElabRefine_sound {file : File} {deps : List (String × File)} {name
 
 /-- The kernel's refinement verdict. -/
 theorem elabRefinesK {file : File} {deps : List (String × File)} {name : String} {k fuel : Nat}
-    (h : checkElabRefine file deps name k (verifyRefineK · · · fuel) = true) :
+    (h : checkElabRefine file deps name k (plainly2 (verifyRefineK · · · fuel)) = true) :
     ElabRefines file deps name k :=
-  checkElabRefine_sound (fun _ _ _ => verifyRefineK_sound) h
+  checkElabRefine_sound (plainly2_sound fun _ _ _ => verifyRefineK_sound) h
 
 /-- The compiler's refinement verdict. -/
 theorem elabRefinesN {file : File} {deps : List (String × File)} {name : String} {k : Nat}
-    (h : checkElabRefine file deps name k verifyRefineN = true) : ElabRefines file deps name k :=
-  checkElabRefine_sound (fun _ _ _ => verifyRefineN_sound) h
+    (h : checkElabRefine file deps name k (plainly2 verifyRefineN) = true) :
+    ElabRefines file deps name k :=
+  checkElabRefine_sound (plainly2_sound fun _ _ _ => verifyRefineN_sound) h
+
+/-- The IR route's refinement verdict: `elabRefine`, the lowering, and the check on IR values. -/
+theorem elabRefinesIR {file : File} {deps : List (String × File)} {name : String}
+    {k frame fuel : Nat}
+    (h : checkElabRefine file deps name k (plainly2 (IR.verifyRefineIR · · · frame fuel)) = true) :
+    ElabRefines file deps name k :=
+  checkElabRefine_sound (plainly2_sound fun _ _ _ => IR.verifyRefineIR_sound) h
+
+/-- Both routes accept: the IR route and the Typed TLA route. -/
+def bothRoutes (frame fuel : Nat) (M A : Model) (f : TExpr) : Bool :=
+  IR.verifyRefineIR M A f frame fuel && verifyRefineN M A f
+
+/-- **Refinement `k` of a spock model holds, and the two routes agree on it**: on what
+`elabRefine` gives, `verifyRefineIR` and `verifyRefineN` answer the same, and `ClosedRefines`
+holds, of a model and a spec without constraints, step properties or a terminal predicate. -/
+def ElabRefinesAgree (file : File) (deps : List (String × File)) (name : String) (k frame fuel : Nat) :
+    Prop :=
+  OfElabRefine file deps name k fun M A f =>
+    M.plain = true ∧ A.plain = true ∧
+      IR.verifyRefineIR M A f frame fuel = verifyRefineN M A f ∧ ClosedRefines M A f
+
+/-- One compiled run of both routes. `ClosedRefines` is proved by the IR route. -/
+theorem elabRefinesAgree {file : File} {deps : List (String × File)} {name : String}
+    {k frame fuel : Nat}
+    (h : checkElabRefine file deps name k (plainly2 (bothRoutes frame fuel)) = true) :
+    ElabRefinesAgree file deps name k frame fuel :=
+  checkElabRefine_sound (plainly2_sound fun M A f h => by
+    simp only [bothRoutes, Bool.and_eq_true] at h
+    exact ⟨h.1.trans h.2.symm, IR.verifyRefineIR_sound h.1⟩) h
+
+theorem ElabRefinesAgree.refines {file : File} {deps : List (String × File)} {name : String}
+    {k frame fuel : Nat} (h : ElabRefinesAgree file deps name k frame fuel) :
+    ElabRefines file deps name k := by
+  obtain ⟨r, hr, hM, hA, -, h⟩ := h
+  exact ⟨r, hr, hM, hA, h⟩
 
 /-- The kernel's safety verdict. -/
 theorem elabSafeK {file : File} {name : String} {fuel : Nat}
-    (h : checkElab file name (verifyK · fuel) = true) : ElabSafe file name :=
-  checkElab_sound (fun _ => verifyK_sound) h
+    (h : checkElab file name (plainly (verifyK · fuel)) = true) : ElabSafe file name :=
+  checkElab_sound (plainly_sound fun _ => verifyK_sound) h
 
 /-- The compiler's safety verdict. -/
 theorem elabSafeN {file : File} {name : String}
-    (h : checkElab file name verifyN = true) : ElabSafe file name :=
-  checkElab_sound (fun _ => verifyN_sound) h
+    (h : checkElab file name (plainly verifyN) = true) : ElabSafe file name :=
+  checkElab_sound (plainly_sound fun _ => verifyN_sound) h
+
+/-- The kernel's safety verdict under the model's constraints. -/
+theorem elabSafeCK {file : File} {name : String} {fuel : Nat}
+    (h : checkElab file name (verifyCK · fuel) = true) : ElabSafeC file name :=
+  checkElab_sound (fun _ => verifyCK_sound) h
+
+/-- The compiler's safety verdict under the model's constraints. -/
+theorem elabSafeCN {file : File} {name : String}
+    (h : checkElab file name verifyCN = true) : ElabSafeC file name :=
+  checkElab_sound (fun _ => verifyCN_sound) h
+
+/-- **A spock model without `init` and `next` passes**: it has no states and its assumptions
+hold. -/
+abbrev ElabAssumed (file : File) (name : String) : Prop := OfElab file name Assumed
+
+theorem elabAssumed {file : File} {name : String}
+    (h : checkElab file name verifyAssumed = true) : ElabAssumed file name :=
+  checkElab_sound (fun _ => verifyAssumed_sound) h
+
+/-- The kernel's refutation under the model's constraints: a run of the model to a state
+where a check of `SafeC` fails. -/
+theorem elabUnsafeCK {file : File} {name : String} {fuel : Nat}
+    (h : checkElab file name (refuteCB · fuel) = true) : OfElab file name (¬ SafeC ·) :=
+  checkElab_sound (fun _ => refuteCB_sound) h
 
 /-- The kernel's refutation: a violation, an error or a deadlock is reachable. -/
 theorem elabUnsafeK {file : File} {name : String} {fuel : Nat}
-    (h : checkElab file name (refuteB · fuel) = true) : OfElab file name (¬ Safe ·) :=
-  checkElab_sound (fun _ => refuteB_sound) h
+    (h : checkElab file name (plainly (refuteB · fuel)) = true) : ElabUnsafe file name :=
+  checkElab_sound (plainly_sound fun _ => refuteB_sound) h
+
+/-- The kernel's `◇□` verdict. -/
+theorem elabStabK {file : File} {name prop : String} {fuel : Nat}
+    (h : checkElabStab file name prop (verifyStabK · · fuel) = true) : ElabStab file name prop :=
+  checkElabStab_sound (fun _ _ => verifyStabK_sound) h
 
 /-- The compiler's `◇□` verdict. -/
 theorem elabStabN {file : File} {name prop : String}
     (h : checkElabStab file name prop verifyStabN = true) : ElabStab file name prop :=
   checkElabStab_sound (fun _ _ => verifyStabN_sound) h
+
+/-- The IR route's `◇□` verdict. -/
+theorem elabStabIR {file : File} {name prop : String} {frame fuel : Nat}
+    (h : checkElabStab file name prop (IR.verifyStabIR · · frame fuel) = true) :
+    ElabStab file name prop :=
+  checkElabStab_sound (fun _ _ => IR.verifyStabIR_sound) h
+
+/-- The kernel's refutation of a `◇□` property: a fair lasso on which it fails for ever. -/
+theorem elabNotStabK {file : File} {name prop : String} {fuel : Nat}
+    (h : checkElabStab file name prop (refuteStabK · · fuel) = true) :
+    ElabNotStab file name prop :=
+  checkElabStab_sound (fun _ _ => refuteStabK_sound) h
+
+/-- The compiler's refutation of a `◇□` property. -/
+theorem elabNotStabN {file : File} {name prop : String}
+    (h : checkElabStab file name prop refuteStabN = true) : ElabNotStab file name prop :=
+  checkElabStab_sound (fun _ _ => refuteStabN_sound) h
+
+/-- **Refinement `k` of a spock model is violated**: `¬ Refines` of what `elabRefine` gives, a
+model and a spec without constraints, step properties or a terminal predicate. -/
+def ElabNotRefines (file : File) (deps : List (String × File)) (name : String) (k : Nat := 0) :
+    Prop :=
+  OfElabRefine file deps name k fun M A f => M.plain = true ∧ A.plain = true ∧ ¬ Refines M A f
+
+/-- The kernel's refutation of a refinement: a fair lasso whose image is no fair behaviour of
+the spec. -/
+theorem elabNotRefinesK {file : File} {deps : List (String × File)} {name : String}
+    {k fuel : Nat}
+    (h : checkElabRefine file deps name k (plainly2 (refuteRefineK · · · fuel)) = true) :
+    ElabNotRefines file deps name k :=
+  checkElabRefine_sound (plainly2_sound fun _ _ _ => refuteRefineK_sound) h
+
+/-- The compiler's refutation of a refinement. -/
+theorem elabNotRefinesN {file : File} {deps : List (String × File)} {name : String} {k : Nat}
+    (h : checkElabRefine file deps name k (plainly2 refuteRefineN) = true) :
+    ElabNotRefines file deps name k :=
+  checkElabRefine_sound (plainly2_sound fun _ _ _ => refuteRefineN_sound) h
 
 /-! ## Models with effects -/
 
@@ -163,7 +330,8 @@ theorem ElabSafeFx.transfers {file : File} {name : String} (h : ElabSafeFx file 
     ∃ F, elabFx file name = .ok F ∧ Safe F.subst ∧
       ∀ (τ : Type) (R : τ → TypedTLA.Val → Prop) (hd : Composed.Handler FxOp τ Unit) (t₀ : τ),
         F.Conforms R hd t₀ → ∀ b : TypedTLA.Behavior (TypedTLA.Val × τ), F.Behavior hd t₀ b →
-          ∀ k, ∀ φ ∈ F.invs, TypedTLA.eval (Model.env (b k).1) φ = .ok (.bool true) := by
+          ∀ k, ∀ φ ∈ F.invs,
+            TypedTLA.evalM F.cfg .empty (Model.env (b k).1) φ = .ok (.bool true) := by
   obtain ⟨F, hF, hs⟩ := h
   exact ⟨F, hF, hs.safe, fun _ _ _ _ hc _ hb => hs.transfers hc hb⟩
 
@@ -172,10 +340,11 @@ def OfElabRefineFx (file : File) (deps : List (String × File)) (name : String) 
     (P : FxModel → Model → TExpr → Prop) : Prop :=
   ∃ r, elabRefineFx file deps name k = .ok r ∧ P r.model r.spec r.map
 
-/-- **Refinement `k` of a spock model with effects holds**: `FxRefines` of its effect form. -/
+/-- **Refinement `k` of a spock model with effects holds**: `FxRefines` of its effect form, to a
+spec without constraints, step properties or a terminal predicate. -/
 def ElabRefinesFx (file : File) (deps : List (String × File)) (name : String) (k : Nat := 0) :
     Prop :=
-  OfElabRefineFx file deps name k FxRefines
+  OfElabRefineFx file deps name k fun F A f => A.plain = true ∧ FxRefines F A f
 
 def checkElabRefineFx (file : File) (deps : List (String × File)) (name : String) (k : Nat)
     (check : FxModel → Model → TExpr → Bool) : Bool :=
@@ -193,14 +362,18 @@ theorem checkElabRefineFx_sound {file : File} {deps : List (String × File)} {na
   · cases h
 
 theorem elabRefinesFxK {file : File} {deps : List (String × File)} {name : String} {k fuel : Nat}
-    (h : checkElabRefineFx file deps name k (verifyFxRefineK · · · fuel) = true) :
-    ElabRefinesFx file deps name k :=
-  checkElabRefineFx_sound (fun _ _ _ => verifyFxRefineK_sound) h
+    (h : checkElabRefineFx file deps name k (fun F A f => A.plain && verifyFxRefineK F A f fuel) =
+      true) : ElabRefinesFx file deps name k :=
+  checkElabRefineFx_sound (fun _ _ _ h => by
+    simp only [Bool.and_eq_true] at h
+    exact ⟨h.1, verifyFxRefineK_sound h.2⟩) h
 
 theorem elabRefinesFxN {file : File} {deps : List (String × File)} {name : String} {k : Nat}
-    (h : checkElabRefineFx file deps name k verifyFxRefineN = true) :
+    (h : checkElabRefineFx file deps name k (fun F A f => A.plain && verifyFxRefineN F A f) = true) :
     ElabRefinesFx file deps name k :=
-  checkElabRefineFx_sound (fun _ _ _ => verifyFxRefineN_sound) h
+  checkElabRefineFx_sound (fun _ _ _ h => by
+    simp only [Bool.and_eq_true] at h
+    exact ⟨h.1, verifyFxRefineN_sound h.2⟩) h
 
 /-- **The link, on a file's refinement**: under every conforming handler, every finite
 prefix of a behaviour maps to a prefix of a fair behaviour of the spec. -/
@@ -211,8 +384,9 @@ theorem ElabRefinesFx.transfers {file : File} {deps : List (String × File)} {na
         r.model.Conforms R hd t₀ →
         ∀ b : TypedTLA.Behavior (TypedTLA.Val × τ), r.model.Behavior hd t₀ b → ∀ n,
           ∃ α : TypedTLA.Behavior TypedTLA.Val, r.spec.FairBehavior α ∧
-            ∀ i, i ≤ n → TypedTLA.eval (Model.env (b i).1) r.map = .ok (α i) := by
-  obtain ⟨r, hr, hs⟩ := h
+            ∀ i, i ≤ n →
+              TypedTLA.evalM r.model.cfg .empty (Model.env (b i).1) r.map = .ok (α i) := by
+  obtain ⟨r, hr, -, hs⟩ := h
   exact ⟨r, hr, hs.refines, fun _ _ _ _ hc _ hb n => hs.transfers hc hb n⟩
 
 end Pipeline.Surface

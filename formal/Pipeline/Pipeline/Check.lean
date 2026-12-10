@@ -20,13 +20,13 @@ open TypedTLA
 
 /-- What `checkTree` checks at one state. -/
 def checkAt (M : Model) (t : VTree) (s : Val) : Bool :=
-  let r := evA (Model.env s) M.next
-  !r.2 && r.1.all (t.mem ·) && M.invs.all (fun φ => isTrue (eval (Model.env s) φ)) &&
+  let r := M.evA (Model.env s) M.next
+  !r.2 && r.1.all (t.mem ·) && M.invs.all (fun φ => isTrue (M.ev (Model.env s) φ)) &&
     (!M.deadlock || !r.1.isEmpty)
 
 def checkGlobal (M : Model) (t : VTree) : Bool :=
-  let i := evA (fun _ => none) M.init
-  M.assumes.all (fun φ => isTrue (eval (fun _ => none) φ)) &&
+  let i := M.evA (fun _ => none) M.init
+  M.assumes.all (fun φ => isTrue (M.ev (fun _ => none) φ)) &&
     !i.2 && !i.1.isEmpty && i.1.all (t.mem ·)
 
 def checkTree (M : Model) (t : VTree) : Bool := checkGlobal M t && t.all (checkAt M t)
@@ -34,7 +34,7 @@ def checkTree (M : Model) (t : VTree) : Bool := checkGlobal M t && t.all (checkA
 theorem checkAt_sound {M : Model} {t : VTree} {s : Val} (h : checkAt M t s = true) :
     M.Local s ∧ ∀ s', M.Next s s' → s' ∈ t.toList := by
   simp only [checkAt, Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, isTrue_iff,
-    Bool.or_eq_true, List.isEmpty_eq_false_iff, evA_eq] at h
+    Bool.or_eq_true, List.isEmpty_eq_false_iff] at h
   obtain ⟨⟨⟨herr, hsucc⟩, hinv⟩, hdead⟩ := h
   refine ⟨⟨herr, hinv, fun hd => ?_⟩, fun s' hs' => VTree.mem_sound (hsucc s' hs')⟩
   rcases hdead with h | h
@@ -44,7 +44,7 @@ theorem checkAt_sound {M : Model} {t : VTree} {s : Val} (h : checkAt M t s = tru
 theorem checkGlobal_sound {M : Model} {t : VTree} (h : checkGlobal M t = true) :
     M.Global ∧ ∀ s, M.Init s → s ∈ t.toList := by
   simp only [checkGlobal, Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, isTrue_iff,
-    List.isEmpty_eq_false_iff, evA_eq] at h
+    List.isEmpty_eq_false_iff] at h
   obtain ⟨⟨⟨hA, hi⟩, hne⟩, hiS⟩ := h
   refine ⟨⟨hA, hi, ?_⟩, fun s hs => VTree.mem_sound (hiS s hs)⟩
   obtain ⟨s, hs⟩ := List.exists_mem_of_ne_nil _ hne

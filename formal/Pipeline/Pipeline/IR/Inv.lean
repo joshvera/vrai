@@ -1,4 +1,5 @@
 import SpockIR.Mono
+import TypedTLA.Mode
 
 /-!
 # The IR evaluator, inverted
@@ -49,11 +50,25 @@ theorem asSeq_ok {v : Val} {xs : List Val} : v.asSeq = .ok xs ↔ v = .seq xs :=
 theorem asMap_ok {v : Val} {es : List (Val × Val)} : v.asMap = .ok es ↔ v = .map es := by
   cases v <;> simp [Val.asMap, pure_ok, unsup_ok]
 
-theorem chk_ok {k : Int} {w : Val} (h : chk k = .ok w) : w = .int k := by
+/-- The IR's checked integers are Typed TLA's `inI64`. -/
+theorem inI64_iff {k : Int} : TypedTLA.inI64 k ↔ ¬ (k < i64min ∨ k > i64max) := by
+  have h : (2 : Int) ^ 63 = 9223372036854775808 := by decide
+  unfold TypedTLA.inI64 i64min i64max
+  rw [h]; omega
+
+theorem chk_ok {k : Int} {w : Val} (h : chk k = .ok w) : w = .int k ∧ TypedTLA.inI64 k := by
   unfold chk at h
   split at h
   · exact (undef_ok.1 h).elim
-  · exact (pure_ok.1 h).symm
+  · next hc => exact ⟨(pure_ok.1 h).symm, inI64_iff.2 (by simpa using hc)⟩
+
+/-- An integer in range passes the IR's check. -/
+theorem chk_of {k : Int} (h : TypedTLA.inI64 k) : chk k = .ok (.int k) := by
+  have := inI64_iff.1 h
+  unfold chk
+  split
+  · next hc => exact absurd (by simpa using hc) this
+  · rfl
 
 end monad
 
@@ -145,7 +160,8 @@ theorem inv_bool {b : Bool} (h : evalF n c fuel env (mk (.bool b)) = .ok w) : w 
   | zero => exact (evalF_zero.1 h).elim
   | succ n => rw [evalF] at h; exact (pure_ok.1 h).symm
 
-theorem inv_int {k : Int} (h : evalF n c fuel env (mk (.int k)) = .ok w) : w = .int k := by
+theorem inv_int {k : Int} (h : evalF n c fuel env (mk (.int k)) = .ok w) :
+    w = .int k ∧ TypedTLA.inI64 k := by
   cases n with
   | zero => exact (evalF_zero.1 h).elim
   | succ n => rw [evalF] at h; exact chk_ok h
@@ -303,6 +319,40 @@ theorem inv_evals2 {a b : Expr} {ws : List Val} (h : evalsF n c fuel env [a, b] 
     obtain ⟨x, ha, _, ⟨y, hb, rfl⟩, rfl⟩ := h
     exact ⟨n, x, y, ha, hb, rfl⟩
 
+/-- The evaluations of an argument list of three. -/
+theorem inv_evals3 {a b d : Expr} {ws : List Val} (h : evalsF n c fuel env [a, b, d] = .ok ws) :
+    ∃ m x y z, evalF m c fuel env a = .ok x ∧ evalF m c fuel env b = .ok y ∧
+      evalF m c fuel env d = .ok z ∧ ws = [x, y, z] := by
+  cases n with
+  | zero => exact (evalsF_zero.1 h).elim
+  | succ n =>
+    rw [evalsF] at h
+    msimp at h
+    obtain ⟨x, ha, _, ⟨y, hb, _, ⟨z, hd, rfl⟩, rfl⟩, rfl⟩ := h
+    exact ⟨n, x, y, z, ha, hb, hd, rfl⟩
+
+/-- A call of a recursive function of one argument: the body, in a fresh frame, one call
+deeper. -/
+theorem inv_call1 {f : FnId} {fn : Function} {a : Expr} (hf : c.prog.fns[f]? = some fn)
+    (hr : fn.recursive = true) (h : evalF n c fuel env (mk (.call f [a])) = .ok w) :
+    ∃ m m' x, evalF m c fuel env a = .ok x ∧ 0 < fuel ∧
+      evalF m' c (fuel - 1) (Env.ofArgs [x] fn.locals.length) fn.body = .ok w := by
+  cases n with
+  | zero => exact (evalF_zero.1 h).elim
+  | succ n =>
+    rw [evalF] at h
+    simp only [hf, hr, ↓reduceIte] at h
+    msimp at h
+    obtain ⟨vals, hv, fuel', hfu, h⟩ := h
+    obtain ⟨m, x, ha, rfl⟩ := inv_evals1 hv
+    split at hfu
+    · exact (throw_ok.1 hfu).elim
+    · next h0 =>
+      cases pure_ok.1 hfu
+      split at h
+      · exact (unsup_ok.1 h).elim
+      · exact ⟨m, n, x, ha, Nat.pos_of_ne_zero (by simpa using h0), h⟩
+
 theorem inv_tuple2 {a b : Expr} (h : evalF n c fuel env (mk (.tuple [a, b])) = .ok w) :
     ∃ m x y, evalF m c fuel env a = .ok x ∧ evalF m c fuel env b = .ok y ∧
       w = .tuple [x, y] := by
@@ -406,6 +456,17 @@ theorem inv_seq0 (h : evalF n c fuel env (mk (.seq [])) = .ok w) : w = .seq [] :
     | zero => exact (evalsF_zero.1 hs).elim
     | succ n => rw [evalsF] at hs; msimp at hs; subst hs; rfl
 
+theorem inv_seq1 {a : Expr} (h : evalF n c fuel env (mk (.seq [a])) = .ok w) :
+    ∃ m x, evalF m c fuel env a = .ok x ∧ w = .seq [x] := by
+  cases n with
+  | zero => exact (evalF_zero.1 h).elim
+  | succ n =>
+    rw [evalF] at h
+    msimp at h
+    obtain ⟨ws, hs, rfl⟩ := h
+    obtain ⟨m, x, ha, rfl⟩ := inv_evals1 hs
+    exact ⟨m, x, ha, rfl⟩
+
 theorem inv_map0 (h : evalF n c fuel env (mk (.map [])) = .ok w) : w = .map [] := by
   cases n with
   | zero => exact (evalF_zero.1 h).elim
@@ -442,6 +503,21 @@ theorem inv_builtin2 {b : Builtin} {a a' : Expr} (hd : b ≠ .defined)
       obtain ⟨ws, hs, h⟩ := h
       obtain ⟨m, x, y, ha, hb', rfl⟩ := inv_evals2 hs
       exact ⟨m, x, y, ha, hb', h⟩
+    all_goals first | exact hd | exact fun _ e _ => hd e | exact fun r e => hb r e
+
+/-- A built-in of three arguments. -/
+theorem inv_builtin3 {b : Builtin} {a a' a'' : Expr} (hd : b ≠ .defined)
+    (hb : ∀ r, b ≠ .bitvec r) (h : evalF n c fuel env (mk (.builtin b [a, a', a''])) = .ok w) :
+    ∃ m x y z, evalF m c fuel env a = .ok x ∧ evalF m c fuel env a' = .ok y ∧
+      evalF m c fuel env a'' = .ok z ∧ builtinVals b [x, y, z] = .ok w := by
+  cases n with
+  | zero => exact (evalF_zero.1 h).elim
+  | succ n =>
+    rw [evalF] at h
+    · msimp at h
+      obtain ⟨ws, hs, h⟩ := h
+      obtain ⟨m, x, y, z, ha, hb', hc, rfl⟩ := inv_evals3 hs
+      exact ⟨m, x, y, z, ha, hb', hc, h⟩
     all_goals first | exact hd | exact fun _ e _ => hd e | exact fun r e => hb r e
 
 theorem inv_index {b k : Expr} (h : evalF n c fuel env (mk (.index b k)) = .ok w) :
@@ -623,26 +699,27 @@ variable {x y : Val}
 /-- The three integer operators that only check for overflow. -/
 theorem binaryVals_arith {op : BinOp} {f : Int → Int → Int}
     (hop : ∀ x y, binaryVals op x y = (do chk (f (← x.asInt) (← y.asInt))))
-    (h : binaryVals op x y = .ok w) : ∃ a b, x = .int a ∧ y = .int b ∧ w = .int (f a b) := by
+    (h : binaryVals op x y = .ok w) :
+    ∃ a b, x = .int a ∧ y = .int b ∧ w = .int (f a b) ∧ TypedTLA.inI64 (f a b) := by
   rw [hop] at h
   msimp at h
   obtain ⟨a, rfl, b, rfl, h⟩ := h
   exact ⟨a, b, rfl, rfl, chk_ok h⟩
 
 theorem binaryVals_add (h : binaryVals .add x y = .ok w) :
-    ∃ a b, x = .int a ∧ y = .int b ∧ w = .int (a + b) :=
+    ∃ a b, x = .int a ∧ y = .int b ∧ w = .int (a + b) ∧ TypedTLA.inI64 (a + b) :=
   binaryVals_arith (fun _ _ => rfl) h
 
 theorem binaryVals_sub (h : binaryVals .sub x y = .ok w) :
-    ∃ a b, x = .int a ∧ y = .int b ∧ w = .int (a - b) :=
+    ∃ a b, x = .int a ∧ y = .int b ∧ w = .int (a - b) ∧ TypedTLA.inI64 (a - b) :=
   binaryVals_arith (fun _ _ => rfl) h
 
 theorem binaryVals_mul (h : binaryVals .mul x y = .ok w) :
-    ∃ a b, x = .int a ∧ y = .int b ∧ w = .int (a * b) :=
+    ∃ a b, x = .int a ∧ y = .int b ∧ w = .int (a * b) ∧ TypedTLA.inI64 (a * b) :=
   binaryVals_arith (fun _ _ => rfl) h
 
 theorem binaryVals_div (h : binaryVals .div x y = .ok w) :
-    ∃ a b, x = .int a ∧ y = .int b ∧ b ≠ 0 ∧ w = .int (a.tdiv b) := by
+    ∃ a b, x = .int a ∧ y = .int b ∧ b ≠ 0 ∧ w = .int (a.tdiv b) ∧ TypedTLA.inI64 (a.tdiv b) := by
   simp only [binaryVals] at h
   msimp at h
   obtain ⟨b, rfl, h⟩ := h
@@ -654,7 +731,7 @@ theorem binaryVals_div (h : binaryVals .div x y = .ok w) :
     exact ⟨a, b, rfl, rfl, by simpa using hb, chk_ok h⟩
 
 theorem binaryVals_rem (h : binaryVals .rem x y = .ok w) :
-    ∃ a b, x = .int a ∧ y = .int b ∧ b ≠ 0 ∧ w = .int (a.tmod b) := by
+    ∃ a b, x = .int a ∧ y = .int b ∧ b ≠ 0 ∧ w = .int (a.tmod b) ∧ TypedTLA.inI64 (a.tmod b) := by
   simp only [binaryVals] at h
   msimp at h
   obtain ⟨b, rfl, h⟩ := h
@@ -741,6 +818,17 @@ theorem builtinVals_rangeSet (h : builtinVals .rangeSet [x, y] = .ok w) :
     cases hl : rangeVals lo hi with
     | error e => rw [hl] at h; cases h
     | ok l => rw [hl] at h; cases h; exact ⟨lo, hi, l, rfl, rfl, hl, rfl⟩
+
+theorem builtinVals_slice {z : Val} (h : builtinVals .slice [x, y, z] = .ok w) :
+    ∃ xs lo hi, x = .seq xs ∧ y = .int lo ∧ z = .int hi ∧ 0 ≤ lo ∧ lo ≤ hi ∧
+      hi ≤ xs.length ∧ w = .seq ((xs.drop lo.toNat).take (hi - lo).toNat) := by
+  cases x <;> cases y <;> cases z <;> simp [builtinVals, unsup_ok] at h
+  rename_i xs lo hi
+  split at h
+  · exact (undef_ok.1 h).elim
+  · next hc =>
+    simp only [not_or, Int.not_lt] at hc
+    exact ⟨xs, lo, hi, rfl, rfl, rfl, hc.1.1, hc.1.2, by omega, (pure_ok.1 h).symm⟩
 
 end vals
 

@@ -83,23 +83,23 @@ theorem agree_oneOf {k : SpockIR.Val → Prog} {f : Val → List Val × Bool} {l
 end programs
 
 /-- The lowered step `st` simulates the action `a`, on runs. -/
-def SimA (N : Nat) (σ : Scope) (a : Action) (st : Step) : Prop :=
+def SimA (cfg : Cfg) (T : RecTable) (N : Nat) (σ : Scope) (a : Action) (st : Step) : Prop :=
   ∀ (n : Nat) (c : Ctx) (fuel : Nat) (ρ : ValEnv) (env : Env) (s₀ : SpockIR.Val),
-    EnvRel N σ ρ env → NoErr (stepD (semAt n c fuel) env st) s₀ →
-    Agree (stepD (semAt n c fuel) env st) (evalAction ρ a) s₀
+    Rel cfg T [] N σ c fuel .empty ρ env → NoErr (stepD (semAt n c fuel) env st) s₀ →
+    Agree (stepD (semAt n c fuel) env st) (evalActionM cfg ρ a) s₀
 
-variable {N : Nat} {σ : Scope}
+variable {cfg : Cfg} {T : RecTable} {N : Nat} {σ : Scope}
 
-theorem sim_ret {e : Expr} {x : SpockIR.Expr} (he : SimE N σ e x) :
-    SimA N σ (.ret e) (.yield x) := by
+theorem sim_ret {e : Expr} {x : SpockIR.Expr} (he : SimE cfg T [] N σ e x) :
+    SimA cfg T N σ (.ret e) (.yield x) := by
   intro n c fuel ρ env s₀ hR hne
   have hp : stepD (semAt n c fuel) env (.yield x) =
       Prog.lift (evalF n c fuel env x) Act.set := by simp only [stepD, semAt]
   rw [hp] at hne ⊢
   obtain ⟨w, hw, -⟩ := noErr_lift hne
-  obtain ⟨v, hv, hc, rfl⟩ := he _ _ _ _ _ _ hR hw
+  obtain ⟨v, hv, hc, rfl⟩ := he _ _ _ _ _ _ _ hR hw
   rw [hw]
-  have : evalAction ρ (.ret e) = ([v], false) := by simp [evalAction, hv]
+  have : evalActionM cfg ρ (.ret e) = ([v], false) := by simp [evalActionM, hv]
   rw [this]
   refine ⟨rfl, fun s hs => ?_, fun w hr => ?_⟩
   · cases List.mem_singleton.1 hs
@@ -108,22 +108,22 @@ theorem sim_ret {e : Expr} {x : SpockIR.Expr} (he : SimE N σ e x) :
     exact ⟨v, List.mem_singleton.2 rfl, rfl⟩
 
 theorem sim_letAct {x : Var} {e : Expr} {a : Action} {xe : SpockIR.Expr} {k : Step}
-    (hd : σ.length < N) (he : SimE N σ e xe) (ha : SimA N (some x :: σ) a k) :
-    SimA N σ (.letAct x e a) (.let_ σ.length xe k) := by
+    (hd : σ.length < N) (he : SimE cfg T [] N σ e xe) (ha : SimA cfg T N (some x :: σ) a k) :
+    SimA cfg T N σ (.letAct x e a) (.let_ σ.length xe k) := by
   intro n c fuel ρ env s₀ hR hne
   have hp : stepD (semAt n c fuel) env (.let_ σ.length xe k) =
       Prog.lift (evalF n c fuel env xe) fun w => stepD (semAt n c fuel) (env.put σ.length w) k := by
     simp only [stepD, semAt]
   rw [hp] at hne ⊢
   obtain ⟨w, hw, hne⟩ := noErr_lift hne
-  obtain ⟨v, hv, hc, rfl⟩ := he _ _ _ _ _ _ hR hw
+  obtain ⟨v, hv, hc, rfl⟩ := he _ _ _ _ _ _ _ hR hw
   rw [hw]
-  have : evalAction ρ (.letAct x e a) = evalAction (ρ.extend x v) a := by simp [evalAction, hv]
+  have : evalActionM cfg ρ (.letAct x e a) = evalActionM cfg (ρ.extend x v) a := by simp [evalActionM, hv]
   rw [this]
   exact ha _ _ _ _ _ _ (hR.put_fresh hd x hc) hne
 
 theorem sim_req {e : Expr} {a : Action} {xe : SpockIR.Expr} {k : Step}
-    (he : SimE N σ e xe) (ha : SimA N σ a k) : SimA N σ (.req e a) (.ite xe k .stop) := by
+    (he : SimE cfg T [] N σ e xe) (ha : SimA cfg T N σ a k) : SimA cfg T N σ (.req e a) (.ite xe k .stop) := by
   intro n c fuel ρ env s₀ hR hne
   have hp : stepD (semAt n c fuel) env (.ite xe k .stop) =
       Prog.lift (evalF n c fuel env xe >>= SpockIR.Val.asBool) fun b =>
@@ -136,17 +136,17 @@ theorem sim_req {e : Expr} {a : Action} {xe : SpockIR.Expr} {k : Step}
   have hv := he.bool hR (by rw [hw, asBool_ok.1 hwb])
   cases b with
   | true =>
-    have : evalAction ρ (.req e a) = evalAction ρ a := by simp [evalAction, hv]
+    have : evalActionM cfg ρ (.req e a) = evalActionM cfg ρ a := by simp [evalActionM, hv]
     rw [this]
     exact ha _ _ _ _ _ _ hR hne
   | false =>
-    have : evalAction ρ (.req e a) = ([], false) := by simp [evalAction, hv]
+    have : evalActionM cfg ρ (.req e a) = ([], false) := by simp [evalActionM, hv]
     rw [this]
     exact agree_none
 
 theorem sim_oneOf {x : Var} {dom : Expr} {a : Action} {xd : SpockIR.Expr} {k : Step}
-    (hd : σ.length < N) (hdom : SimE N σ dom xd) (ha : SimA N (some x :: σ) a k) :
-    SimA N σ (.oneOf x dom a) (.oneOf σ.length (.set xd) k) := by
+    (hd : σ.length < N) (hdom : SimE cfg T [] N σ dom xd) (ha : SimA cfg T N (some x :: σ) a k) :
+    SimA cfg T N σ (.oneOf x dom a) (.oneOf σ.length (.set xd) k) := by
   intro n c fuel ρ env s₀ hR hne
   have hp : stepD (semAt n c fuel) env (.oneOf σ.length (.set xd) k) =
       Prog.lift (domainF n c fuel env (.set xd)) fun xs =>
@@ -157,42 +157,42 @@ theorem sim_oneOf {x : Var} {dom : Expr} {a : Action} {xd : SpockIR.Expr} {k : S
   rw [hxs]
   obtain ⟨m, hm⟩ := domainF_set_ok hxs
   obtain ⟨l, hl, hcl, hil, rfl⟩ := hdom.domain hR hm
-  have : evalAction ρ (.oneOf x dom a) =
-      evalAction.evalOneOfList (fun v => evalAction (ρ.extend x v) a) l := by
-    simp [evalAction, hl, sortVals_inc hil]
+  have : evalActionM cfg ρ (.oneOf x dom a) =
+      evalAction.evalOneOfList (fun v => evalActionM cfg (ρ.extend x v) a) l := by
+    simp [evalActionM, hl, sortVals_inc hil]
   rw [this]
   refine agree_oneOf fun v hv => ha _ _ _ _ _ _ (hR.put_fresh hd x (canonL_iff.1 hcl v hv)) ?_
   refine noErr_oneOf hne ?_
   rw [encL_eq_map]; exact List.mem_map_of_mem hv
 
 /-- The lowered branches `ks` simulate the branches `bs` of an `any`. -/
-def SimAs (N : Nat) (σ : Scope) (bs : List Action) (ks : List Step) : Prop :=
+def SimAs (cfg : Cfg) (T : RecTable) (N : Nat) (σ : Scope) (bs : List Action) (ks : List Step) : Prop :=
   ∀ (n : Nat) (c : Ctx) (fuel : Nat) (ρ : ValEnv) (env : Env) (s₀ : SpockIR.Val),
-    EnvRel N σ ρ env → NoErr (anyD (semAt n c fuel) env ks) s₀ →
-    Agree (anyD (semAt n c fuel) env ks) (evalAction ρ (.any bs)) s₀
+    Rel cfg T [] N σ c fuel .empty ρ env → NoErr (anyD (semAt n c fuel) env ks) s₀ →
+    Agree (anyD (semAt n c fuel) env ks) (evalActionsM cfg ρ bs) s₀
 
-theorem sim_any_nil : SimAs N σ [] [] := by
+theorem sim_any_nil : SimAs cfg T N σ [] [] := by
   intro n c fuel ρ env s₀ _ _
-  simp only [anyD, evalAction]
+  simp only [anyD, evalActionsM]
   exact agree_none
 
 theorem sim_any_cons {a : Action} {bs : List Action} {k : Step} {ks : List Step}
-    (ha : SimA N σ a k) (hbs : SimAs N σ bs ks) : SimAs N σ (a :: bs) (k :: ks) := by
+    (ha : SimA cfg T N σ a k) (hbs : SimAs cfg T N σ bs ks) : SimAs cfg T N σ (a :: bs) (k :: ks) := by
   intro n c fuel ρ env s₀ hR hne
-  simp only [anyD, evalAction] at hne ⊢
+  simp only [anyD, evalActionsM] at hne ⊢
   obtain ⟨h1, h2⟩ := noErr_or hne
   exact agree_or (ha _ _ _ _ _ _ hR h1) (hbs _ _ _ _ _ _ hR h2)
 
-theorem sim_any {bs : List Action} {ks : List Step} (h : SimAs N σ bs ks) :
-    SimA N σ (.any bs) (.any ks) := by
+theorem sim_any {bs : List Action} {ks : List Step} (h : SimAs cfg T N σ bs ks) :
+    SimA cfg T N σ (.any bs) (.any ks) := by
   intro n c fuel ρ env s₀ hR hne
-  simp only [stepD] at hne ⊢
+  simp only [stepD, evalActionM] at hne ⊢
   exact h _ _ _ _ _ _ hR hne
 
 mutual
 /-- The simulation of actions on runs, for every action `lowerA` lowers. -/
-theorem sim_a_run {N : Nat} : ∀ (a : Action) {σ : Scope} {st : Step},
-    lowerA N σ a = some st → SimA N σ a st
+theorem sim_a_run {cfg : Cfg} {T : RecTable} {N : Nat} : ∀ (a : Action) {σ : Scope} {st : Step},
+    lowerA N T σ a = some st → SimA cfg T N σ a st
   | .ret e, σ, st, h => by
     simp only [lowerA, Option.map_eq_some_iff] at h
     obtain ⟨x, hx, rfl⟩ := h
@@ -217,8 +217,8 @@ theorem sim_a_run {N : Nat} : ∀ (a : Action) {σ : Scope} {st : Step},
     obtain ⟨d, ⟨rfl, hd⟩, xd, hdom, k, hk, rfl⟩ := h
     exact sim_oneOf hd (sim_e dom hdom) (sim_a_run a hk)
 
-theorem sim_as_run {N : Nat} : ∀ (bs : List Action) {σ : Scope} {ks : List Step},
-    lowerAs N σ bs = some ks → SimAs N σ bs ks
+theorem sim_as_run {cfg : Cfg} {T : RecTable} {N : Nat} : ∀ (bs : List Action) {σ : Scope} {ks : List Step},
+    lowerAs N T σ bs = some ks → SimAs cfg T N σ bs ks
   | [], σ, ks, h => by
     simp only [lowerAs, Option.some.injEq] at h
     subst h
@@ -238,10 +238,11 @@ def Listed (r : List Val × Bool) (l : List SpockIR.Val) : Prop :=
 
 /-- **The simulation of actions.** When the IR lists the successors `l` of a lowered action
 without error, `l` is the Typed TLA action's successors (`Listed`). -/
-theorem sim_a {N : Nat} {σ : Scope} {a : Action} {st : Step} (hl : lowerA N σ a = some st)
+theorem sim_a {cfg : Cfg} {T : RecTable} {N : Nat} {σ : Scope} {a : Action} {st : Step}
+    (hl : lowerA N T σ a = some st)
     {n : Nat} {c : Ctx} {fuel : Nat} {ρ : ValEnv} {env : Env} {l : List SpockIR.Val}
-    (hR : EnvRel N σ ρ env) (h : collect (outs (stepD (semAt n c fuel) env st)) = .ok l) :
-    Listed (evalAction ρ a) l := by
+    (hR : Rel cfg T [] N σ c fuel .empty ρ env) (h : collect (outs (stepD (semAt n c fuel) env st)) = .ok l) :
+    Listed (evalActionM cfg ρ a) l := by
   obtain ⟨-, hne, hmem⟩ := SpockIR.collect_outs_ok (SpockIR.img_stepD _ _ _) h
   obtain ⟨h1, h2, h3⟩ := sim_a_run a hl n c fuel ρ env default hR hne
   exact ⟨h1, fun s hs => ⟨(h2 s hs).1, (hmem _).2 (h2 s hs).2⟩, fun w hw => h3 w ((hmem w).1 hw)⟩

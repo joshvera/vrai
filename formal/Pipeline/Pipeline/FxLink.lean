@@ -25,6 +25,8 @@ namespace Pipeline
 
 open TypedTLA Composed
 
+variable {cf : Cfg}
+
 /-- The interface of an `FAct`: an operation by name, on a value, returning a value. -/
 inductive FxOp : Type → Type where
   | call (n : OpName) (arg : Val) : FxOp Val
@@ -39,30 +41,30 @@ mutual
 /-- **The meaning of an `FAct`** in the environment `ρ`: a program whose steps evaluate Typed
 TLA expressions, whose `ret e` writes the workload's next state, and whose operations are
 operations. No handler and no handler state appears. -/
-def FAct.den : FAct → ValEnv → FProg
-  | .ret e, ρ => match eval ρ e with
+def FAct.den (cf : Cfg) : FAct → ValEnv → FProg
+  | .ret e, ρ => match evalM cf .empty ρ e with
     | .ok v => .act (Act.set v)
     | .err => failP
-  | .letAct x e a, ρ => match eval ρ e with
-    | .ok v => a.den (ρ.extend x v)
+  | .letAct x e a, ρ => match evalM cf .empty ρ e with
+    | .ok v => a.den cf (ρ.extend x v)
     | .err => failP
-  | .req c a, ρ => match eval ρ c with
-    | .ok (.bool true) => a.den ρ
+  | .req c a, ρ => match evalM cf .empty ρ c with
+    | .ok (.bool true) => a.den cf ρ
     | .ok (.bool false) => blockP
     | _ => failP
-  | .any bs, ρ => FAct.dens bs ρ
-  | .oneOf x d a, ρ => match eval ρ d with
+  | .any bs, ρ => FAct.dens cf bs ρ
+  | .oneOf x d a, ρ => match evalM cf .empty ρ d with
     | .ok (.set xs) =>
-      .bind (.act (Act.pick (.list (sortVals xs)))) fun v => a.den (ρ.extend x v)
+      .bind (.act (Act.pick (.list (sortVals xs)))) fun v => a.den cf (ρ.extend x v)
     | _ => failP
-  | .op n arg x k, ρ => match eval ρ arg with
-    | .ok a => .bind (.op (.call n a)) fun r => k.den (ρ.extend x r)
+  | .op n arg x k, ρ => match evalM cf .empty ρ arg with
+    | .ok a => .bind (.op (.call n a)) fun r => k.den cf (ρ.extend x r)
     | .err => failP
-def FAct.dens : List FAct → ValEnv → FProg
+def FAct.dens (cf : Cfg) : List FAct → ValEnv → FProg
   | [], _ => blockP
   | a :: rest, ρ =>
     .bind (.act (Act.pick (.list [true, false]))) fun b =>
-      bif b then a.den ρ else FAct.dens rest ρ
+      bif b then a.den cf ρ else FAct.dens cf rest ρ
 end
 
 /-- The environment of a handler's action: its state and the operation's argument. -/
@@ -77,9 +79,9 @@ def outsOf (c : Val) (r : List Val × Bool) : List (Out Val Unit Val) :=
     | _ => .err () c) ++ (if r.2 then [.err () c] else [])
 
 /-- **A Typed TLA handler as a handler of `formal/Composed`**, over the state `Val`. -/
-def hdOf (H : Ops) : Handler FxOp Val Unit := fun _ op =>
+def hdOf (cf : Cfg) (H : Ops) : Handler FxOp Val Unit := fun _ op =>
   match op with
-  | .call n a => .step fun c => .list (outsOf c (evalAction (henv c a) (H.body n)))
+  | .call n a => .step fun c => .list (outsOf c (evalActionM cf (henv c a) (H.body n)))
 
 /-- A workload in the world, its interface bound to `h` (`EModel.bound`'s body). -/
 def wrld {τ : Type} (h : Handler FxOp τ Unit) (P : FProg) : Act (Val × τ) Unit Unit :=
@@ -144,10 +146,10 @@ end runs
 
 /-- What the handler `hdOf H` does in the world, by the values its action returns. -/
 theorem run_hd (H : Ops) (n : OpName) (a d c : Val) (o : Out (Val × Val) Unit Val) :
-    (Act.zoom (Lens.snd Val Val) (hdOf H _ (.call n a))).Run (d, c) o ↔
-      (∃ c' r, Val.pair c' r ∈ (evalAction (henv c a) (H.body n)).1 ∧ o = .ok r (d, c')) ∨
-      (((∃ v ∈ (evalAction (henv c a) (H.body n)).1, ∀ c' r, v ≠ .pair c' r) ∨
-          (evalAction (henv c a) (H.body n)).2 = true) ∧ o = .err () (d, c)) := by
+    (Act.zoom (Lens.snd Val Val) (hdOf cf H _ (.call n a))).Run (d, c) o ↔
+      (∃ c' r, Val.pair c' r ∈ (evalActionM cf (henv c a) (H.body n)).1 ∧ o = .ok r (d, c')) ∨
+      (((∃ v ∈ (evalActionM cf (henv c a) (H.body n)).1, ∀ c' r, v ≠ .pair c' r) ∨
+          (evalActionM cf (henv c a) (H.body n)).2 = true) ∧ o = .err () (d, c)) := by
   rw [Act.run_zoom]
   simp only [hdOf, Act.run_step, Dom.mem_list, outsOf, List.mem_append, List.mem_map]
   constructor
@@ -165,7 +167,7 @@ theorem run_hd (H : Ops) (n : OpName) (a d c : Val) (o : Out (Val × Val) Unit V
       | pair c' r => exact absurd rfl (hne c' r)
       | _ => rfl
     · refine ⟨.err () c, .inr ?_, rfl⟩
-      show Out.err () c ∈ (if (evalAction (henv c a) (H.body n)).2 = true then [Out.err () c] else [])
+      show Out.err () c ∈ (if (evalActionM cf (henv c a) (H.body n)).2 = true then [Out.err () c] else [])
       simp only [hf, ↓reduceIte, List.mem_singleton]
 
 /-! ## The simulation -/
@@ -258,7 +260,7 @@ theorem FAct.wfs_mem {Hid : List Var} : ∀ {bs : List FAct}, FAct.wfs Hid bs = 
     · exact FAct.wfs_mem hw.2 a h
 
 theorem fresh_eval {Hid : List Var} {e : Expr} (hf : fresh Hid e = true) {ρi ρd : ValEnv}
-    (hag : ∀ y, y ∉ Hid → ρi y = ρd y) : eval ρi e = eval ρd e := by
+    (hag : ∀ y, y ∉ Hid → ρi y = ρd y) : evalM cf .empty ρi e = evalM cf .empty ρd e := by
   refine eval_congr e fun x hx => hag x fun hin => ?_
   have := List.all_eq_true.1 hf x hx
   simp [hin] at this
@@ -302,21 +304,21 @@ theorem Ops.binders_body (H : Ops) (n : OpName) : ∀ y ∈ binders (H.body n), 
     exact .inr (.inr (.inr ⟨_, h, hy⟩))
 
 theorem cont_eval (x : Var) (K : Action) (e : Expr) (ρ : ValEnv) :
-    evalAction ρ (cont x K e) = match eval ρ e with
-      | .ok (.pair c' r) => evalAction (((ρ.extend rV (.pair c' r)).extend hV c').extend x r) K
+    evalActionM cf ρ (cont x K e) = match evalM cf .empty ρ e with
+      | .ok (.pair c' r) => evalActionM cf (((ρ.extend rV (.pair c' r)).extend hV c').extend x r) K
       | _ => ([], true) := by
-  simp only [cont, evalAction]
-  cases eval ρ e with
+  simp only [cont, evalActionM]
+  cases evalM cf .empty ρ e with
   | err => rfl
   | ok v =>
-    cases v <;> simp [eval, ValEnv.extend, hV, rV]
+    cases v <;> simp [evalM, ValEnv.extend, hV, rV]
 
 /-- **Conservativity of handler substitution.** With the handler's state `c` in `hV`, and
 environments that agree outside the hidden names, the substituted action `A.inline H` and the
 program `A.den` under the handler `hdOf H`, run from the world `(d, c)`, agree (`Sim`). -/
 theorem inline_sim (H : Ops) (hH : H.okB = true) : ∀ (A : FAct), A.wf H.hidden = true →
     ∀ (ρi ρd : ValEnv) (d c : Val), (∀ y, y ∉ H.hidden → ρi y = ρd y) → ρi hV = some c →
-      Sim (wrld (hdOf H) (A.den ρd)) (d, c) (evalAction ρi (A.inline H)) := by
+      Sim (wrld (hdOf cf H) (A.den cf ρd)) (d, c) (evalActionM cf ρi (A.inline H)) := by
   have hhV : hV ∈ H.hidden := by simp [Ops.hidden]
   have haV : aV ∈ H.hidden := by simp [Ops.hidden]
   have hrV : rV ∈ H.hidden := by simp [Ops.hidden]
@@ -334,8 +336,8 @@ theorem inline_sim (H : Ops) (hH : H.okB = true) : ∀ (A : FAct), A.wf H.hidden
   | ret e =>
     intro hw ρi ρd d c hag hc
     simp only [FAct.wf] at hw
-    simp only [FAct.den, FAct.inline, evalAction, eval, hc, fresh_eval hw hag]
-    cases eval ρd e with
+    simp only [FAct.den, FAct.inline, evalActionM, evalM, hc, fresh_eval hw hag]
+    cases evalM cf .empty ρd e with
     | err => exact sim_fail _
     | ok v =>
       simp only [wrld_act]
@@ -343,8 +345,8 @@ theorem inline_sim (H : Ops) (hH : H.okB = true) : ∀ (A : FAct), A.wf H.hidden
   | letAct x e a ih =>
     intro hw ρi ρd d c hag hc
     simp only [FAct.wf, Bool.and_eq_true] at hw
-    simp only [FAct.den, FAct.inline, evalAction, fresh_eval hw.1.1 hag]
-    cases eval ρd e with
+    simp only [FAct.den, FAct.inline, evalActionM, fresh_eval hw.1.1 hag]
+    cases evalM cf .empty ρd e with
     | err => exact sim_fail _
     | ok v =>
       refine ih hw.2 _ _ d c (hext v hag) ?_
@@ -353,8 +355,8 @@ theorem inline_sim (H : Ops) (hH : H.okB = true) : ∀ (A : FAct), A.wf H.hidden
   | req c' a ih =>
     intro hw ρi ρd d c hag hc
     simp only [FAct.wf, Bool.and_eq_true] at hw
-    simp only [FAct.den, FAct.inline, evalAction, fresh_eval hw.1 hag]
-    cases eval ρd c' with
+    simp only [FAct.den, FAct.inline, evalActionM, fresh_eval hw.1 hag]
+    cases evalM cf .empty ρd c' with
     | err => exact sim_fail _
     | ok v =>
       cases v with
@@ -368,17 +370,17 @@ theorem inline_sim (H : Ops) (hH : H.okB = true) : ∀ (A : FAct), A.wf H.hidden
     simp only [FAct.wf] at hw
     simp only [FAct.den, FAct.inline]
     induction bs with
-    | nil => simp only [FAct.dens, FAct.inlines, evalAction]; exact sim_block _
+    | nil => simp only [FAct.dens, FAct.inlines, evalActionM]; exact sim_block _
     | cons b rest ihr =>
       simp only [FAct.wfs, Bool.and_eq_true] at hw
-      simp only [FAct.dens, FAct.inlines, evalAction, wrld_bind_act]
+      simp only [FAct.dens, FAct.inlines, evalActionM, wrld_bind_act]
       exact sim_choice (ih b List.mem_cons_self hw.1 _ _ d c hag hc)
         (ihr (fun a ha => ih a (List.mem_cons_of_mem _ ha)) hw.2)
   | oneOf x dm a ih =>
     intro hw ρi ρd d c hag hc
     simp only [FAct.wf, Bool.and_eq_true] at hw
-    simp only [FAct.den, FAct.inline, evalAction, fresh_eval hw.1.1 hag]
-    cases eval ρd dm with
+    simp only [FAct.den, FAct.inline, evalActionM, fresh_eval hw.1.1 hag]
+    cases evalM cf .empty ρd dm with
     | err => exact sim_fail _
     | ok v =>
       cases v with
@@ -393,13 +395,13 @@ theorem inline_sim (H : Ops) (hH : H.okB = true) : ∀ (A : FAct), A.wf H.hidden
     simp only [FAct.wf, Bool.and_eq_true] at hw
     obtain ⟨⟨hwa, hwx⟩, hwk⟩ := hw
     have hxh : x ∉ H.hidden := hin hwx
-    simp only [FAct.den, FAct.inline, evalAction, fresh_eval hwa hag]
-    cases eval ρd arg with
+    simp only [FAct.den, FAct.inline, evalActionM, fresh_eval hwa hag]
+    cases evalM cf .empty ρd arg with
     | err => exact sim_fail _
     | ok a =>
       simp only [wrld_bind_op]
       -- the handler's action reads `hV` and `aV` only
-      have hR : evalAction (ρi.extend aV a) (H.body n) = evalAction (henv c a) (H.body n) := by
+      have hR : evalActionM cf (ρi.extend aV a) (H.body n) = evalActionM cf (henv c a) (H.body n) := by
         refine evalAction_congr _ fun y hy => ?_
         rcases H.free_body hH n y hy with rfl | rfl
         · show (if hV = aV then some a else ρi hV) =
@@ -409,9 +411,9 @@ theorem inline_sim (H : Ops) (hH : H.okB = true) : ∀ (A : FAct), A.wf H.hidden
             (if aV = aV then some a else if aV = hV then some c else none)
           simp only [↓reduceIte]
       -- at a leaf that returned `(c', r)`, what follows agrees with the rest of the program
-      have hleaf : ∀ {ρ' : ValEnv} {e : Expr} {c' r : Val}, Leaf (H.body n) (ρi.extend aV a) ρ' e →
-          Sim (wrld (hdOf H) (k.den (ρd.extend x r))) (d, c')
-            (evalAction (((ρ'.extend rV (.pair c' r)).extend hV c').extend x r) (k.inline H)) := by
+      have hleaf : ∀ {ρ' : ValEnv} {e : Expr} {c' r : Val}, Leaf cf (H.body n) (ρi.extend aV a) ρ' e →
+          Sim (wrld (hdOf cf H) (k.den cf (ρd.extend x r))) (d, c')
+            (evalActionM cf (((ρ'.extend rV (.pair c' r)).extend hV c').extend x r) (k.inline H)) := by
         intro ρ' e c' r hl
         refine ih hwk _ _ d c' (fun y hy => ?_) ?_
         · simp only [ValEnv.extend]
@@ -441,13 +443,13 @@ theorem inline_sim (H : Ops) (hH : H.okB = true) : ∀ (A : FAct), A.wf H.hidden
           · cases he
         · rintro ⟨ρ', e, hl, hs⟩
           rw [cont_eval] at hs
-          cases he : eval ρ' e with
+          cases he : evalM cf .empty ρ' e with
           | err => rw [he] at hs; cases hs
           | ok v =>
             rw [he] at hs
             cases v with
             | pair c1 r1 =>
-              have hv : Val.pair c1 r1 ∈ (evalAction (henv c a) (H.body n)).1 := by
+              have hv : Val.pair c1 r1 ∈ (evalActionM cf (henv c a) (H.body n)).1 := by
                 rw [← hR]; exact (evalAction_mem_leaf _ _ _).2 ⟨ρ', e, hl, he⟩
               exact .inl ⟨r1, (d, c1), (run_hd H n a d c _).2 (.inl ⟨c1, r1, hv, rfl⟩),
                 ((hleaf hl).ok d' c').2 hs⟩
@@ -479,20 +481,20 @@ theorem inline_sim (H : Ops) (hH : H.okB = true) : ∀ (A : FAct), A.wf H.hidden
                 · exact .inl hp
                 · exact .inr ⟨ρ', e, hl, by rw [cont_eval, he]⟩
         · rintro (hp | ⟨ρ', e, hl, hs⟩)
-          · have hf : (evalAction (henv c a) (H.body n)).2 = true := by
+          · have hf : (evalActionM cf (henv c a) (H.body n)).2 = true := by
               rw [← hR]; exact (evalAction_err_leaf _ _).2 (.inl hp)
             exact ⟨(), (d, c), Act.run_bind.2 (.inr ⟨(), (d, c),
               (run_hd H n a d c _).2 (.inr ⟨.inr hf, rfl⟩), rfl⟩)⟩
           · rw [cont_eval] at hs
-            cases he : eval ρ' e with
+            cases he : evalM cf .empty ρ' e with
             | err =>
-              have hf : (evalAction (henv c a) (H.body n)).2 = true := by
+              have hf : (evalActionM cf (henv c a) (H.body n)).2 = true := by
                 rw [← hR]; exact (evalAction_err_leaf _ _).2 (.inr ⟨ρ', e, hl, he⟩)
               exact ⟨(), (d, c), Act.run_bind.2 (.inr ⟨(), (d, c),
                 (run_hd H n a d c _).2 (.inr ⟨.inr hf, rfl⟩), rfl⟩)⟩
             | ok v =>
               rw [he] at hs
-              have hv : v ∈ (evalAction (henv c a) (H.body n)).1 := by
+              have hv : v ∈ (evalActionM cf (henv c a) (H.body n)).1 := by
                 rw [← hR]; exact (evalAction_mem_leaf _ _ _).2 ⟨ρ', e, hl, he⟩
               by_cases hp : ∃ c1 r1, v = .pair c1 r1
               · obtain ⟨c1, r1, rfl⟩ := hp
@@ -504,7 +506,7 @@ theorem inline_sim (H : Ops) (hH : H.okB = true) : ∀ (A : FAct), A.wf H.hidden
                   rfl⟩)⟩
       · obtain ⟨ρ', e, hl, hs⟩ := (graft_mem _ _ _ _).1 hv
         rw [cont_eval] at hs
-        cases he : eval ρ' e with
+        cases he : evalM cf .empty ρ' e with
         | err => rw [he] at hs; cases hs
         | ok u =>
           rw [he] at hs

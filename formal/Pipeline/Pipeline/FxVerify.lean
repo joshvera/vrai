@@ -95,13 +95,13 @@ the model with its interface bound to `h`. -/
 theorem FxSafe.transfers {F : FxModel} (hF : FxSafe F) {τ : Type} {R : τ → Val → Prop}
     {h : Handler FxOp τ Unit} {t₀ : τ} (hc : F.Conforms R h t₀)
     {b : TypedTLA.Behavior (Val × τ)} (hb : F.Behavior h t₀ b) :
-    ∀ k, ∀ φ ∈ F.invs, eval (Model.env (b k).1) φ = .ok (.bool true) :=
+    ∀ k, ∀ φ ∈ F.invs, evalM F.cfg .empty (Model.env (b k).1) φ = .ok (.bool true) :=
   F.safe_subst hF.wf hF.safe hc hb
 
 /-- The verdict is about something: the model has a behaviour under its own handler, and
 that handler conforms. -/
 theorem FxSafe.nonvacuous {F : FxModel} (hF : FxSafe F) :
-    F.Conforms Eq (hdOf F.ops) pre ∧ ∃ b, F.Behavior (hdOf F.ops) pre b := by
+    F.Conforms Eq (hdOf F.cfg F.ops) pre ∧ ∃ b, F.Behavior (hdOf F.cfg F.ops) pre b := by
   refine ⟨F.conforms_self, ?_⟩
   obtain ⟨s, hs⟩ := hF.safe.1.2.2
   obtain ⟨b, hb, -⟩ := F.subst_behavior_split hF.wf (σ := fun _ => s) hs fun _ => .inr rfl
@@ -114,7 +114,7 @@ theorem FxRefines.transfers {F : FxModel} {A : Model} {f : Expr} (hF : FxRefines
     {τ : Type} {R : τ → Val → Prop} {h : Handler FxOp τ Unit} {t₀ : τ} (hc : F.Conforms R h t₀)
     {b : TypedTLA.Behavior (Val × τ)} (hb : F.Behavior h t₀ b) (n : Nat) :
     ∃ α : TypedTLA.Behavior Val, A.FairBehavior α ∧
-      ∀ k, k ≤ n → eval (Model.env (b k).1) f = .ok (α k) :=
+      ∀ k, k ≤ n → evalM F.cfg .empty (Model.env (b k).1) f = .ok (α k) :=
   F.refines_subst hF.wf hF.refines hc hb n
 
 theorem FxRefines.safe {F : FxModel} {A : Model} {f : Expr} (hF : FxRefines F A f) : FxSafe F :=
@@ -179,14 +179,14 @@ reaches a state where one of its invariants is false. Then `H` conforms to the h
 under no relation: this is `FxSafe.transfers` read backwards, on a trace the kernel replays. -/
 theorem notConformsB_sound {F : FxModel} {H : Ops} {fuel : Nat} (hF : FxSafe F)
     (h : notConformsB F H fuel = true) (R : Val → Val → Prop) :
-    ¬ F.Conforms R (hdOf H) pre := by
+    ¬ F.Conforms R (hdOf F.cfg H) pre := by
   simp only [notConformsB, Bool.and_eq_true, List.any_eq_true, List.mem_range] at h
   obtain ⟨hw, i, hi, hv⟩ := h
   intro hc
   obtain ⟨ht, s, φ, hs, hφ, he⟩ := replay_violation hv
   obtain ⟨σ, h0, hN, k, hk⟩ := isTrace_behavior ht
   obtain ⟨b, hb, hσ⟩ := FxModel.subst_behavior_split { F with ops := H } hw h0 hN
-  have hb' : F.Behavior (hdOf H) pre b := hb
+  have hb' : F.Behavior (hdOf F.cfg H) pre b := hb
   have hφ' : φ = fxMap (F.invs[i]'hi) := by
     have : ({ F with ops := H } : FxModel).subst.invs = F.invs.map fxMap ++ F.hinvs.map fxMapH :=
       rfl
@@ -197,7 +197,10 @@ theorem notConformsB_sound {F : FxModel} {H : Ops} {fuel : Nat} (hF : FxSafe F)
     have : some s = some (σ k) := hs ▸ hk
     injection this with this
     rw [this, hσ k]; rfl
-  rw [hsk, hφ', FxModel.fxMap_eval, hT] at he
-  cases he
+  rw [hsk, hφ'] at he
+  have he' : evalM F.cfg .empty (Model.env (b k).1) (F.invs[i]'hi) = .ok (.bool false) :=
+    (FxModel.fxMap_eval (F.invs[i]'hi) (b k).1 (b k).2).symm.trans he
+  rw [hT] at he'
+  cases he'
 
 end Pipeline

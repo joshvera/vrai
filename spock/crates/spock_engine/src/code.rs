@@ -124,6 +124,9 @@ impl Build {
     }
 }
 
+/// `Fresh`'s `fields` when it names none.
+pub(crate) const NO_FIELDS: u32 = u32::MAX;
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Inst {
     Const {
@@ -149,8 +152,13 @@ pub(crate) enum Inst {
         var: u32,
         src: Reg,
     },
-    /// Starts building the next state: forgets the maps the last one kept whole.
-    Fresh,
+    /// Starts building the next state, or a part of it: forgets the maps the last one kept
+    /// whole, those of the fields of the layout in `held[fields]` if `!keep`, all the
+    /// others if `keep`. `fields` is `NO_FIELDS` for none.
+    Fresh {
+        fields: u32,
+        keep: bool,
+    },
     /// The map field `field`'s value at `key`, in the state `src`. An error if the map lacks
     /// the key.
     GetSlot {
@@ -398,7 +406,7 @@ impl Inst {
             | Inst::StackMark { dst }
             | Inst::Emitted { dst } => Some(dst),
             Inst::StoreNext { .. }
-            | Inst::Fresh
+            | Inst::Fresh { .. }
             | Inst::PutSlot { .. }
             | Inst::StoreField { .. }
             | Inst::CopyField { .. }
@@ -536,6 +544,8 @@ pub(crate) struct Code {
     pub spans: Vec<Span>,
     pub labels: Vec<u32>,
     pub masks: Vec<Vec<u32>>,
+    /// The lists of fields of the layout `Fresh` names.
+    pub held: Vec<Vec<u32>>,
     pub sites: Vec<Site>,
     pub messages: Vec<(String, crate::rt::ErrorKind)>,
     /// Each `Try` region: whose goal it is.

@@ -22,7 +22,7 @@ Proved here, for every `FxModel` that passes the syntactic check `F.wfB`:
   handler `hdOf F.ops`, world for pair.
 * `behavior_subst` (**substitution**, an instance of `Composed.EModel.step_sim`): a behaviour
   under a handler `h` that the model's handler simulates on good outcomes
-  (`Prog.HSim R h (hdOf F.ops)`) has a behaviour under the model's handler with the same
+  (`Prog.HSim R h (hdOf F.cfg F.ops)`) has a behaviour under the model's handler with the same
   workload states.
 * `safe_subst`: so `Safe F.subst` gives every invariant of the workload on every behaviour
   under every such `h`; `errFree_subst`: and no failing step, if `h` fails only where the
@@ -42,6 +42,8 @@ namespace Pipeline
 
 open TypedTLA Composed
 
+variable {cf : Cfg}
+
 /-- A model with effects: a workload over an interface, and the model's handler. -/
 structure FxModel where
   ops : Ops
@@ -54,6 +56,8 @@ structure FxModel where
   hinvs : List Expr := []
   deadlock : Bool := true
   fairness : List (Bool × FAct) := []
+  /-- The evaluation mode (`Model.cfg`), of the workload and of the handler's actions. -/
+  cfg : Cfg := {}
 
 /-- The handler's state before `init`, and what stands for a handle in the workload. -/
 def pre : Val := .bool false
@@ -80,6 +84,7 @@ def subst (F : FxModel) : Model where
   invs := F.invs.map fxMap ++ F.hinvs.map fxMapH
   deadlock := F.deadlock
   fairness := F.fairness.map fun p => ⟨p.1, fxWrap (p.2.inline F.ops)⟩
+  cfg := F.cfg
 
 /-- The decided hypotheses of the link theorems. -/
 def wfB (F : FxModel) : Bool :=
@@ -93,8 +98,8 @@ inductive _root_.Pipeline.FxLab where
 
 /-- The workload's programs. `init` runs from the empty environment, `next` over `self`. -/
 def prog (F : FxModel) : FxLab → FProg
-  | .init => F.init.den (fun _ => none)
-  | .next => .bind (.act Act.get) fun d => F.next.den (Model.env d)
+  | .init => F.init.den F.cfg (fun _ => none)
+  | .next => .bind (.act Act.get) fun d => F.next.den F.cfg (Model.env d)
 
 /-- **The model with effects**, in `formal/Composed`'s terms: no handler is part of it. -/
 def emodel (F : FxModel) : EModel FxOp Val Unit FxLab where
@@ -132,17 +137,17 @@ theorem run_get_w {τ : Type} {f : Val → Act (Val × τ) Unit Unit} {w : Val �
     exact .inl ⟨w.1, w, (Act.run_zoom _ _ _ _).2 ⟨_, Act.run_get.2 rfl, rfl⟩, hf⟩
 
 theorem wrap_eval (a : Action) (d c : Val) :
-    evalAction (Model.env (.pair d c)) (fxWrap a) =
-      evalAction (((Model.env (.pair d c)).extend hV c).extend "self" d) a := by
-  simp [fxWrap, evalAction, eval, Model.env, ValEnv.extend, hV]
+    evalActionM cf (Model.env (.pair d c)) (fxWrap a) =
+      evalActionM cf (((Model.env (.pair d c)).extend hV c).extend "self" d) a := by
+  simp [fxWrap, evalActionM, evalM, Model.env, ValEnv.extend, hV]
 
 /-- The substituted `next`, from a paired state, agrees with the workload's `next` under the
 model's handler. -/
 theorem next_sim (F : FxModel) (hw : F.wfB = true) (d c : Val) :
-    Sim (wrld (hdOf F.ops) (F.next.den (Model.env d))) (d, c)
-      (evalAction (Model.env (.pair d c)) F.subst.next) := by
+    Sim (wrld (hdOf F.cfg F.ops) (F.next.den F.cfg (Model.env d))) (d, c)
+      (evalActionM F.cfg (Model.env (.pair d c)) F.subst.next) := by
   simp only [wfB, Bool.and_eq_true] at hw
-  show Sim _ _ (evalAction _ (fxWrap _))
+  show Sim _ _ (evalActionM _ _ (fxWrap _))
   rw [wrap_eval]
   refine inline_sim F.ops hw.1.1 F.next hw.2 _ _ d c (fun y hy => ?_) ?_
   · have h1 : y ≠ hV := fun h => hy (h ▸ by simp [Ops.hidden])
@@ -153,12 +158,12 @@ theorem next_sim (F : FxModel) (hw : F.wfB = true) (d c : Val) :
 /-- The substituted `init` agrees with the workload's `init` under the model's handler, from
 the handler state `pre`. -/
 theorem init_sim (F : FxModel) (hw : F.wfB = true) (d : Val) :
-    Sim (wrld (hdOf F.ops) (F.init.den (fun _ => none))) (d, pre)
-      (evalAction (fun _ => none) F.subst.init) := by
+    Sim (wrld (hdOf F.cfg F.ops) (F.init.den F.cfg (fun _ => none))) (d, pre)
+      (evalActionM F.cfg (fun _ => none) F.subst.init) := by
   simp only [wfB, Bool.and_eq_true] at hw
-  have : evalAction (fun _ => none) F.subst.init =
-      evalAction (ValEnv.extend (fun _ => none) hV pre) (F.init.inline F.ops) := by
-    simp [subst, evalAction, eval, preE, pre]
+  have : evalActionM F.cfg (fun _ => none) F.subst.init =
+      evalActionM F.cfg (ValEnv.extend (fun _ => none) hV pre) (F.init.inline F.ops) := by
+    simp [subst, evalActionM, evalM, preE, pre]
   rw [this]
   refine inline_sim F.ops hw.1.1 F.init hw.1.2 _ _ d pre (fun y hy => ?_) ?_
   · have h1 : y ≠ hV := fun h => hy (h ▸ by simp [Ops.hidden])
@@ -169,15 +174,15 @@ theorem init_sim (F : FxModel) (hw : F.wfB = true) (d : Val) :
 
 theorem next_run (F : FxModel) {τ : Type} (h : Handler FxOp τ Unit) (w : Val × τ)
     (o : Out (Val × τ) Unit Unit) :
-    (wrld h (F.prog .next)).Run w o ↔ (wrld h (F.next.den (Model.env w.1))).Run w o :=
+    (wrld h (F.prog .next)).Run w o ↔ (wrld h (F.next.den F.cfg (Model.env w.1))).Run w o :=
   run_get_w
 
 /-- **A step of the substituted model is a step of the model with effects** under its own
 handler. -/
 theorem step_next_iff (F : FxModel) (hw : F.wfB = true) (d c d' c' : Val) :
-    F.emodel.step (hdOf F.ops) .next (d, c) (d', c') ↔ F.subst.Next (.pair d c) (.pair d' c') := by
+    F.emodel.step (hdOf F.cfg F.ops) .next (d, c) (d', c') ↔ F.subst.Next (.pair d c) (.pair d' c') := by
   rw [step_def]
-  show _ ↔ Val.pair d' c' ∈ (evalAction (Model.env (.pair d c)) F.subst.next).1
+  show _ ↔ Val.pair d' c' ∈ (evalActionM F.cfg (Model.env (.pair d c)) F.subst.next).1
   rw [← (F.next_sim hw d c).ok d' c']
   exact ⟨fun ⟨_, h⟩ => (next_run F _ _ _).1 h, fun h => ⟨(), (next_run F _ _ _).2 h⟩⟩
 
@@ -187,10 +192,10 @@ theorem next_pair (F : FxModel) (hw : F.wfB = true) {d c s' : Val}
   (F.next_sim hw d c).pairs s' h
 
 theorem init_iff (F : FxModel) (hw : F.wfB = true) (d c : Val) :
-    F.emodel.step (hdOf F.ops) .init (pre, pre) (d, c) ↔ F.subst.Init (.pair d c) := by
+    F.emodel.step (hdOf F.cfg F.ops) .init (pre, pre) (d, c) ↔ F.subst.Init (.pair d c) := by
   rw [step_def]
-  show (∃ a, (wrld _ (F.init.den _)).Run _ _) ↔
-    Val.pair d c ∈ (evalAction (fun _ => none) F.subst.init).1
+  show (∃ a, (wrld _ (F.init.den F.cfg _)).Run _ _) ↔
+    Val.pair d c ∈ (evalActionM F.cfg (fun _ => none) F.subst.init).1
   rw [← (F.init_sim hw pre).ok d c]
   exact ⟨fun ⟨_, h⟩ => h, fun h => ⟨(), h⟩⟩
 
@@ -201,15 +206,15 @@ theorem init_pair (F : FxModel) (hw : F.wfB = true) {s : Val} (h : F.subst.Init 
 /-- The substituted `next` errs exactly where a run of the workload's `next` under the
 model's handler fails. -/
 theorem errs_iff (F : FxModel) (hw : F.wfB = true) (d c : Val) :
-    (F.emodel.bound (hdOf F.ops) .next).Errs (d, c) ↔
-      (evalAction (Model.env (.pair d c)) F.subst.next).2 = true := by
+    (F.emodel.bound (hdOf F.cfg F.ops) .next).Errs (d, c) ↔
+      (evalActionM F.cfg (Model.env (.pair d c)) F.subst.next).2 = true := by
   rw [← (F.next_sim hw d c).err]
   exact exists_congr fun e => exists_congr fun w' => next_run F _ _ _
 
 /-- **Conservativity, on behaviours**: a behaviour of the model with effects under its own
 handler, world for pair, is a behaviour of the substituted model. -/
 theorem behavior_iff (F : FxModel) (hw : F.wfB = true) (b : TypedTLA.Behavior (Val × Val)) :
-    F.Behavior (hdOf F.ops) pre b ↔
+    F.Behavior (hdOf F.cfg F.ops) pre b ↔
       F.subst.Init (pairOf (b 0)) ∧ NextOrStutter F.subst.Next fun k => pairOf (b k) := by
   refine and_congr (F.init_iff hw _ _) (forall_congr' fun k => or_congr (F.step_next_iff hw _ _ _ _) ?_)
   constructor
@@ -223,7 +228,7 @@ theorem behavior_iff (F : FxModel) (hw : F.wfB = true) (b : TypedTLA.Behavior (V
 behaviours. -/
 theorem subst_behavior_split (F : FxModel) (hw : F.wfB = true) {σ : TypedTLA.Behavior Val}
     (h0 : F.subst.Init (σ 0)) (hN : NextOrStutter F.subst.Next σ) :
-    ∃ b, F.Behavior (hdOf F.ops) pre b ∧ ∀ k, σ k = pairOf (b k) := by
+    ∃ b, F.Behavior (hdOf F.cfg F.ops) pre b ∧ ∀ k, σ k = pairOf (b k) := by
   have hp : ∀ k, ∃ d c, σ k = .pair d c := by
     intro k
     induction k with
@@ -273,11 +278,11 @@ theorem behavior_subst (F : FxModel) {τ₁ τ₂ : Type} {R : τ₁ → τ₂ �
 outcomes, through `R`, from the handler state `t₀`. -/
 structure Conforms (F : FxModel) {τ : Type} (R : τ → Val → Prop) (h : Handler FxOp τ Unit)
     (t₀ : τ) : Prop where
-  sim : Prog.HSim R h (hdOf F.ops)
+  sim : Prog.HSim R h (hdOf F.cfg F.ops)
   init : R t₀ pre
 
 /-- The model's handler conforms to itself. -/
-theorem conforms_self (F : FxModel) : F.Conforms Eq (hdOf F.ops) pre :=
+theorem conforms_self (F : FxModel) : F.Conforms Eq (hdOf F.cfg F.ops) pre :=
   ⟨fun _ _ _ _ _ _ h hr => ⟨_, h ▸ hr, rfl⟩, rfl⟩
 
 /-- A behaviour under a conforming handler has the workload states of a behaviour of the
@@ -292,11 +297,11 @@ theorem subst_behavior (F : FxModel) (hw : F.wfB = true) {τ : Type} {R : τ →
   exact ⟨fun k => pairOf (b₂ k), h0, hN, fun k => ⟨(b₂ k).2, by rw [(hW k).1]; rfl, (hW k).2⟩⟩
 
 theorem fxMap_eval (f : Expr) (d c : Val) :
-    eval (Model.env (.pair d c)) (fxMap f) = eval (Model.env d) f := by
+    evalM cf .empty (Model.env (.pair d c)) (fxMap f) = evalM cf .empty (Model.env d) f := by
   have : ((Model.env (.pair d c)).extend "self" d) = Model.env d := by
     funext y; simp only [ValEnv.extend, Model.env]; split <;> rfl
-  simp [fxMap, eval, Model.env, ValEnv.extend] 
-  exact congrArg (fun ρ => eval ρ f) this
+  simp [fxMap, evalM, Model.env, ValEnv.extend] 
+  exact congrArg (fun ρ => evalM cf .empty ρ f) this
 
 /-- **A safety verdict transfers to every conforming handler.** If the substituted model is
 safe, every invariant of the workload holds at every state of every behaviour of the model
@@ -304,28 +309,28 @@ with its interface bound to a handler that conforms. -/
 theorem safe_subst (F : FxModel) (hw : F.wfB = true) (hs : Safe F.subst) {τ : Type}
     {R : τ → Val → Prop} {h : Handler FxOp τ Unit} {t₀ : τ} (hc : F.Conforms R h t₀)
     {b : TypedTLA.Behavior (Val × τ)} (hb : F.Behavior h t₀ b) :
-    ∀ k, ∀ φ ∈ F.invs, eval (Model.env (b k).1) φ = .ok (.bool true) := by
+    ∀ k, ∀ φ ∈ F.invs, evalM F.cfg .empty (Model.env (b k).1) φ = .ok (.bool true) := by
   obtain ⟨σ, h0, hN, hσ⟩ := F.subst_behavior hw hc hb
   intro k φ hφ
   obtain ⟨c, hk, -⟩ := hσ k
   have hl := (hs.2 _ (reachable_of_behavior h0 hN k)).2.1 (fxMap φ)
     (List.mem_append_left _ (List.mem_map_of_mem hφ))
-  rw [hk, fxMap_eval] at hl
-  exact hl
+  rw [hk] at hl
+  exact (fxMap_eval φ _ c).symm.trans hl
 
 /-- **Freedom from errors transfers** when the handler fails only where the model's can
 (`Prog.ESimW`): no step of the workload under it fails, on any of its behaviours. -/
 theorem errFree_subst (F : FxModel) (hw : F.wfB = true) (hs : Safe F.subst) {τ : Type}
     {R : τ → Val → Prop} {h : Handler FxOp τ Unit} {t₀ : τ} (hc : F.Conforms R h t₀)
-    (hE : Prog.ESimW R h (hdOf F.ops)) {b : TypedTLA.Behavior (Val × τ)}
+    (hE : Prog.ESimW R h (hdOf F.cfg F.ops)) {b : TypedTLA.Behavior (Val × τ)}
     (hb : F.Behavior h t₀ b) : ∀ k, ¬ (F.emodel.bound h .next).Errs (b k) := by
   obtain ⟨b₂, hb₂, hW⟩ := F.behavior_subst hc.sim hc.init hb
   obtain ⟨h0, hN⟩ := (F.behavior_iff hw b₂).1 hb₂
   intro k herr
   have h2 := EModel.errs_sim F.emodel hc.sim hE .next (hW k) herr
-  have h3 : (evalAction (Model.env (pairOf (b₂ k))) F.subst.next).2 = true :=
+  have h3 : (evalActionM F.cfg (Model.env (pairOf (b₂ k))) F.subst.next).2 = true :=
     (F.errs_iff hw (b₂ k).1 (b₂ k).2).1 h2
-  have h4 : (evalAction (Model.env (pairOf (b₂ k))) F.subst.next).2 = false :=
+  have h4 : (evalActionM F.cfg (Model.env (pairOf (b₂ k))) F.subst.next).2 = false :=
     (hs.2 _ (reachable_of_behavior h0 hN k)).1
   rw [h4] at h3
   cases h3
@@ -336,7 +341,7 @@ states. -/
 theorem _root_.Pipeline.ClosedRefines.prefix {M A : Model} {f : Expr} (h : ClosedRefines M A f)
     {σ : TypedTLA.Behavior Val} (h0 : M.Init (σ 0)) (hN : NextOrStutter M.Next σ) (n : Nat) :
     ∃ τ : TypedTLA.Behavior Val, A.FairBehavior τ ∧
-      ∀ k, k ≤ n → eval (Model.env (σ k)) f = .ok (τ k) := by
+      ∀ k, k ≤ n → M.ev (Model.env (σ k)) f = .ok (τ k) := by
   obtain ⟨σ', hpre, hfair⟩ := h.2.1 σ h0 hN n
   obtain ⟨τ, hτ, hA⟩ := h.2.2 σ' hfair
   exact ⟨τ, hA, fun k hk => by rw [← hpre k hk]; exact hτ k⟩
@@ -349,12 +354,13 @@ theorem refines_subst (F : FxModel) (hw : F.wfB = true) {A : Model} {f : Expr}
     {h : Handler FxOp τ Unit} {t₀ : τ} (hc : F.Conforms R h t₀)
     {b : TypedTLA.Behavior (Val × τ)} (hb : F.Behavior h t₀ b) (n : Nat) :
     ∃ α : TypedTLA.Behavior Val, A.FairBehavior α ∧
-      ∀ k, k ≤ n → eval (Model.env (b k).1) f = .ok (α k) := by
+      ∀ k, k ≤ n → evalM F.cfg .empty (Model.env (b k).1) f = .ok (α k) := by
   obtain ⟨σ, h0, hN, hσ⟩ := F.subst_behavior hw hc hb
   obtain ⟨α, hA, hα⟩ := hr.prefix h0 hN n
   refine ⟨α, hA, fun k hk => ?_⟩
   obtain ⟨c, hk', -⟩ := hσ k
-  rw [← hα k hk, hk', fxMap_eval]
+  rw [← hα k hk, hk']
+  exact (fxMap_eval f _ c).symm
 
 /-- **The liveness part, conditionally**: if a behaviour of the substituted model with the
 same workload states is fair, the whole image is a fair behaviour of the spec. That such a
@@ -364,11 +370,12 @@ theorem refines_subst_fair (F : FxModel) {A : Model} {f : Expr}
     {σ : TypedTLA.Behavior Val} (hσ : F.subst.FairBehavior σ)
     (hm : ∀ k, ∃ c, σ k = .pair (b k).1 c) :
     ∃ α : TypedTLA.Behavior Val, A.FairBehavior α ∧
-      ∀ k, eval (Model.env (b k).1) f = .ok (α k) := by
+      ∀ k, evalM F.cfg .empty (Model.env (b k).1) f = .ok (α k) := by
   obtain ⟨α, hα, hA⟩ := hr.2.2 σ hσ
   refine ⟨α, hA, fun k => ?_⟩
   obtain ⟨c, hk⟩ := hm k
-  rw [← hα k, hk, fxMap_eval]
+  rw [← hα k, hk]
+  exact (fxMap_eval f _ c).symm
 
 end FxModel
 

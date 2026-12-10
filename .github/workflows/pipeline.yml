@@ -2,7 +2,7 @@ name: pipeline
 on:
   push:
     paths: ["formal/Pipeline/**", "formal/TypedTLA/**", "formal/Composed/**", "formal/SpockIR/**", "formal/Cert/**", ".github/workflows/pipeline.yml",
-            "tools/spock/ast_dump.rs", "tools/spock/ir_dump.rs", "ci/elabdiff.py", "ci/elab_mutants_expected.txt", "ci/refines_expected.txt", "ci/fair/**", "ci/vacuous/**", "ci/effects/**", "ci/effects_expected.txt",
+            "tools/spock/ast_dump.rs", "tools/spock/ir_dump.rs", "ci/elabdiff.py", "ci/elab_mutants_expected.txt", "ci/refines_expected.txt", "ci/fair/**", "ci/vacuous/**", "ci/overflow/**", "ci/live/**", "ci/effects/**", "ci/effects_expected.txt",
             "spock/specs/**", "spock/examples/**", "spock/crates/spock_syntax/**", "spock/crates/spock_types/**"]
   workflow_dispatch:
 jobs:
@@ -19,10 +19,19 @@ jobs:
     # M6a: refinement under per-action weak and strong fairness (Pipeline/Refine) with machine
     # closure of the model's fairness (Pipeline/Closure), every refinement of ci/certs.txt
     # through elabRefine, and the diff of elabRefine against the IR's refinement entries.
+    # M7: Stab, leads-to, refinement and violations on orbit representatives, with the 4
+    # refinements of ci/certs_sym.txt through elabRefineSym.
+    # M8: the liveness and refinement checks generic in the value type (Pipeline/View), and
+    # Stab, leads-to and refinement through the IR (Pipeline/IR/Live, IR/Refine): token ring,
+    # and the 19 corpus models of ci/certs.txt with the Typed TLA route's answer beside (14
+    # before M9's letRec).
+    # Adds about 9 minutes of CPU to the build (4 proof files; the kernel one peaks near 6 GB).
+    # M13: liveness violations (Pipeline/Lasso, LiveRefute, FindLasso): a fair lasso found in
+    # the term and checked on the source semantics gives ¬Stab, ¬LeadsTo or ¬Refines.
     # M11: models with effects (Pipeline/Fx*.lean): the effect form elabFx gives, verdicts on
     # the handler-substituted model with the link to formal/Composed's handler substitution,
     # the commit rule per reachable state, and the diff of the effect form against spock's IR.
-    runs-on: jog
+    runs-on: jog-4vcpu  # 16 GB: Proofs.ElabWider OOMs the 8 GB runner
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
@@ -64,11 +73,11 @@ jobs:
           python3 ci/elabdiff.py mutants formal/Pipeline/.lake/build/bin/pipeline
           spock/target/release/examples/ast_dump spock/target/release/examples/ir_dump
           spock/specs ir work-mutants --samples 2000 --expected ci/elab_mutants_expected.txt
-      - name: export the examples that are not corpus (ci/fair, ci/vacuous, ci/effects)
+      - name: export the examples that are not corpus (ci/fair, ci/vacuous, ci/overflow, ci/live, ci/effects)
         working-directory: spock
         run: |
           cmp ../ci/effects/ring_spec.spock examples/effects/ring_spec.spock
-          extra="../ci/fair/gate.spock ../ci/fair/gate_spec.spock ../ci/vacuous/phantom.spock ../ci/vacuous/tick_spec.spock"
+          extra="../ci/fair/gate.spock ../ci/fair/gate_spec.spock ../ci/vacuous/phantom.spock ../ci/vacuous/tick_spec.spock ../ci/overflow/overflow.spock ../ci/live/token_ring_bump.spock"
           extra="$extra ../ci/effects/ring_mutants.spock ../ci/effects/ring_spec.spock ../ci/effects/ring_strict.spock"
           ./target/release/examples/ast_dump ../ast $extra >> ../ast.log
           ./target/release/examples/ir_dump ../ir $extra >> ../ir.log

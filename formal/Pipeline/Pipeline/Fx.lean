@@ -23,6 +23,8 @@ namespace Pipeline
 
 open TypedTLA
 
+variable {cf : Cfg}
+
 /-- An operation's name: interface and operation, `Net.send`. -/
 abbrev OpName := String
 
@@ -129,25 +131,25 @@ end
 /-! ## The leaves of an action -/
 
 /-- A path through `a` from `ρ` reaches `ret e` in the environment `ρ'`. -/
-inductive Leaf : Action → ValEnv → ValEnv → Expr → Prop where
-  | ret {ρ e} : Leaf (.ret e) ρ ρ e
-  | letAct {ρ ρ' x e v a e'} : eval ρ e = .ok v → Leaf a (ρ.extend x v) ρ' e' →
-      Leaf (.letAct x e a) ρ ρ' e'
-  | req {ρ ρ' c a e'} : eval ρ c = .ok (.bool true) → Leaf a ρ ρ' e' → Leaf (.req c a) ρ ρ' e'
-  | any {ρ ρ' bs a e'} : a ∈ bs → Leaf a ρ ρ' e' → Leaf (.any bs) ρ ρ' e'
-  | oneOf {ρ ρ' x d xs v a e'} : eval ρ d = .ok (.set xs) → v ∈ xs →
-      Leaf a (ρ.extend x v) ρ' e' → Leaf (.oneOf x d a) ρ ρ' e'
+inductive Leaf (cf : Cfg) : Action → ValEnv → ValEnv → Expr → Prop where
+  | ret {ρ e} : Leaf cf (.ret e) ρ ρ e
+  | letAct {ρ ρ' x e v a e'} : evalM cf .empty ρ e = .ok v → Leaf cf a (ρ.extend x v) ρ' e' →
+      Leaf cf (.letAct x e a) ρ ρ' e'
+  | req {ρ ρ' c a e'} : evalM cf .empty ρ c = .ok (.bool true) → Leaf cf a ρ ρ' e' → Leaf cf (.req c a) ρ ρ' e'
+  | any {ρ ρ' bs a e'} : a ∈ bs → Leaf cf a ρ ρ' e' → Leaf cf (.any bs) ρ ρ' e'
+  | oneOf {ρ ρ' x d xs v a e'} : evalM cf .empty ρ d = .ok (.set xs) → v ∈ xs →
+      Leaf cf a (ρ.extend x v) ρ' e' → Leaf cf (.oneOf x d a) ρ ρ' e'
 
 /-- A path through `a` from `ρ` errs before it reaches a `ret`. -/
-inductive PErr : Action → ValEnv → Prop where
-  | letE {ρ x e a} : eval ρ e = .err → PErr (.letAct x e a) ρ
-  | letAct {ρ x e v a} : eval ρ e = .ok v → PErr a (ρ.extend x v) → PErr (.letAct x e a) ρ
-  | reqE {ρ c a} : (∀ b, eval ρ c ≠ .ok (.bool b)) → PErr (.req c a) ρ
-  | req {ρ c a} : eval ρ c = .ok (.bool true) → PErr a ρ → PErr (.req c a) ρ
-  | any {ρ bs a} : a ∈ bs → PErr a ρ → PErr (.any bs) ρ
-  | oneOfE {ρ x d a} : (∀ xs, eval ρ d ≠ .ok (.set xs)) → PErr (.oneOf x d a) ρ
-  | oneOf {ρ x d xs v a} : eval ρ d = .ok (.set xs) → v ∈ xs → PErr a (ρ.extend x v) →
-      PErr (.oneOf x d a) ρ
+inductive PErr (cf : Cfg) : Action → ValEnv → Prop where
+  | letE {ρ x e a} : evalM cf .empty ρ e = .err → PErr cf (.letAct x e a) ρ
+  | letAct {ρ x e v a} : evalM cf .empty ρ e = .ok v → PErr cf a (ρ.extend x v) → PErr cf (.letAct x e a) ρ
+  | reqE {ρ c a} : (∀ b, evalM cf .empty ρ c ≠ .ok (.bool b)) → PErr cf (.req c a) ρ
+  | req {ρ c a} : evalM cf .empty ρ c = .ok (.bool true) → PErr cf a ρ → PErr cf (.req c a) ρ
+  | any {ρ bs a} : a ∈ bs → PErr cf a ρ → PErr cf (.any bs) ρ
+  | oneOfE {ρ x d a} : (∀ xs, evalM cf .empty ρ d ≠ .ok (.set xs)) → PErr cf (.oneOf x d a) ρ
+  | oneOf {ρ x d xs v a} : evalM cf .empty ρ d = .ok (.set xs) → v ∈ xs → PErr cf a (ρ.extend x v) →
+      PErr cf (.oneOf x d a) ρ
 
 mutual
 /-- The variables an action binds. -/
@@ -173,7 +175,7 @@ theorem mem_bindersL {bs : List Action} {a : Action} (h : a ∈ bs) {x : Var} (h
     · exact Or.inr (ih h)
 
 /-- A leaf's environment differs from the start only at the action's binders. -/
-theorem Leaf.agree {a : Action} {ρ ρ' : ValEnv} {e : Expr} (h : Leaf a ρ ρ' e) :
+theorem Leaf.agree {a : Action} {ρ ρ' : ValEnv} {e : Expr} (h : Leaf cf a ρ ρ' e) :
     ∀ y, y ∉ binders a → ρ' y = ρ y := by
   induction h with
   | ret => intros; rfl
@@ -190,7 +192,7 @@ theorem Leaf.agree {a : Action} {ρ ρ' : ValEnv} {e : Expr} (h : Leaf a ρ ρ' 
 
 /-- **A successor of a grafted action** is a successor of `k e` at a leaf `e`. -/
 theorem graft_mem (k : Expr → Action) (s : Val) : ∀ (a : Action) (ρ : ValEnv),
-    s ∈ (evalAction ρ (graft k a)).1 ↔ ∃ ρ' e, Leaf a ρ ρ' e ∧ s ∈ (evalAction ρ' (k e)).1 := by
+    s ∈ (evalActionM cf ρ (graft k a)).1 ↔ ∃ ρ' e, Leaf cf a ρ ρ' e ∧ s ∈ (evalActionM cf ρ' (k e)).1 := by
   intro a
   induction a using Action.ind with
   | ret e =>
@@ -199,8 +201,8 @@ theorem graft_mem (k : Expr → Action) (s : Val) : ∀ (a : Action) (ρ : ValEn
     exact ⟨fun h => ⟨ρ, e, .ret, h⟩, fun ⟨_, _, hl, h⟩ => by cases hl; exact h⟩
   | letAct x e a ih =>
     intro ρ
-    simp only [graft, evalAction]
-    cases he : eval ρ e with
+    simp only [graft, evalActionM]
+    cases he : evalM cf .empty ρ e with
     | err =>
       simp only [List.not_mem_nil, false_iff]
       rintro ⟨_, _, hl, -⟩; cases hl with | letAct h _ => rw [he] at h; cases h
@@ -212,10 +214,10 @@ theorem graft_mem (k : Expr → Action) (s : Val) : ∀ (a : Action) (ρ : ValEn
         cases hl with | letAct h1 hl => rw [he] at h1; cases h1; exact ⟨ρ', e', hl, h⟩
   | req c a ih =>
     intro ρ
-    simp only [graft, evalAction]
+    simp only [graft, evalActionM]
     constructor
     · intro h
-      cases hc : eval ρ c with
+      cases hc : evalM cf .empty ρ c with
       | err => rw [hc] at h; cases h
       | ok v =>
         rw [hc] at h
@@ -238,10 +240,10 @@ theorem graft_mem (k : Expr → Action) (s : Val) : ∀ (a : Action) (ρ : ValEn
       cases hl with | any ha hl => exact ⟨_, ⟨_, ha, rfl⟩, (ih _ ha ρ).2 ⟨ρ', e', hl, h⟩⟩
   | oneOf x d a ih =>
     intro ρ
-    simp only [graft, evalAction]
+    simp only [graft, evalActionM]
     constructor
     · intro h
-      cases hd : eval ρ d with
+      cases hd : evalM cf .empty ρ d with
       | err => rw [hd] at h; cases h
       | ok v =>
         rw [hd] at h
@@ -259,8 +261,8 @@ theorem graft_mem (k : Expr → Action) (s : Val) : ∀ (a : Action) (ρ : ValEn
 
 /-- **A grafted action errs** where the action errs before a leaf, or `k e` errs at a leaf. -/
 theorem graft_err (k : Expr → Action) : ∀ (a : Action) (ρ : ValEnv),
-    (evalAction ρ (graft k a)).2 = true ↔
-      PErr a ρ ∨ ∃ ρ' e, Leaf a ρ ρ' e ∧ (evalAction ρ' (k e)).2 = true := by
+    (evalActionM cf ρ (graft k a)).2 = true ↔
+      PErr cf a ρ ∨ ∃ ρ' e, Leaf cf a ρ ρ' e ∧ (evalActionM cf ρ' (k e)).2 = true := by
   intro a
   induction a using Action.ind with
   | ret e =>
@@ -272,8 +274,8 @@ theorem graft_err (k : Expr → Action) : ∀ (a : Action) (ρ : ValEnv),
       · cases hl; exact h⟩
   | letAct x e a ih =>
     intro ρ
-    simp only [graft, evalAction]
-    cases he : eval ρ e with
+    simp only [graft, evalActionM]
+    cases he : evalM cf .empty ρ e with
     | err => simp only [true_iff]; exact .inl (.letE he)
     | ok v =>
       simp only [ih]
@@ -288,11 +290,11 @@ theorem graft_err (k : Expr → Action) : ∀ (a : Action) (ρ : ValEnv),
         · cases hl with | letAct h1 hl => rw [he] at h1; cases h1; exact .inr ⟨ρ', e', hl, h⟩
   | req c a ih =>
     intro ρ
-    simp only [graft, evalAction]
-    cases hc : eval ρ c with
+    simp only [graft, evalActionM]
+    cases hc : evalM cf .empty ρ c with
     | err => simp only [true_iff]; exact .inl (.reqE fun b h => by rw [hc] at h; cases h)
     | ok v =>
-      have hne : (∀ b, v ≠ .bool b) → PErr (.req c a) ρ := fun h =>
+      have hne : (∀ b, v ≠ .bool b) → PErr cf (.req c a) ρ := fun h =>
         .reqE fun b h' => by rw [hc] at h'; cases h'; exact h b rfl
       cases v with
       | bool b =>
@@ -329,11 +331,11 @@ theorem graft_err (k : Expr → Action) : ∀ (a : Action) (ρ : ValEnv),
       · cases hl with | any ha hl => exact ⟨_, ⟨_, ha, rfl⟩, (ih _ ha ρ).2 (.inr ⟨ρ', e', hl, h⟩)⟩
   | oneOf x d a ih =>
     intro ρ
-    simp only [graft, evalAction]
-    cases hd : eval ρ d with
+    simp only [graft, evalActionM]
+    cases hd : evalM cf .empty ρ d with
     | err => simp only [true_iff]; exact .inl (.oneOfE fun xs h => by rw [hd] at h; cases h)
     | ok v =>
-      have hne : (∀ xs, v ≠ .set xs) → PErr (.oneOf x d a) ρ := fun h =>
+      have hne : (∀ xs, v ≠ .set xs) → PErr cf (.oneOf x d a) ρ := fun h =>
         .oneOfE fun xs h' => by rw [hd] at h'; cases h'; exact h xs rfl
       cases v with
       | set xs =>
@@ -369,24 +371,24 @@ theorem graft_ret : ∀ a : Action, graft .ret a = a := by
 
 /-- A successor of an action is the value of a leaf. -/
 theorem evalAction_mem_leaf (a : Action) (ρ : ValEnv) (v : Val) :
-    v ∈ (evalAction ρ a).1 ↔ ∃ ρ' e, Leaf a ρ ρ' e ∧ eval ρ' e = .ok v := by
-  have h := graft_mem .ret v a ρ
+    v ∈ (evalActionM cf ρ a).1 ↔ ∃ ρ' e, Leaf cf a ρ ρ' e ∧ evalM cf .empty ρ' e = .ok v := by
+  have h := graft_mem (cf := cf) .ret v a ρ
   rw [graft_ret] at h
   rw [h]
   refine exists_congr fun ρ' => exists_congr fun e => and_congr_right fun _ => ?_
-  simp only [evalAction]
-  cases eval ρ' e with
+  simp only [evalActionM]
+  cases evalM cf .empty ρ' e with
   | ok w => simp [eq_comm]
   | err => simp
 
 /-- An action errs before a leaf, or at one. -/
 theorem evalAction_err_leaf (a : Action) (ρ : ValEnv) :
-    (evalAction ρ a).2 = true ↔ PErr a ρ ∨ ∃ ρ' e, Leaf a ρ ρ' e ∧ eval ρ' e = .err := by
-  have h := graft_err .ret a ρ
+    (evalActionM cf ρ a).2 = true ↔ PErr cf a ρ ∨ ∃ ρ' e, Leaf cf a ρ ρ' e ∧ evalM cf .empty ρ' e = .err := by
+  have h := graft_err (cf := cf) .ret a ρ
   rw [graft_ret] at h
   rw [h]
   refine or_congr_right (exists_congr fun ρ' => exists_congr fun e => and_congr_right fun _ => ?_)
-  simp only [evalAction]
-  cases eval ρ' e <;> simp
+  simp only [evalActionM]
+  cases evalM cf .empty ρ' e <;> simp
 
 end Pipeline

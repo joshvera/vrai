@@ -52,7 +52,8 @@ theorem tokenRingBag_transfers :
     ∃ F, elabFx Gen.effectsTokenRing "bag" = .ok F ∧ Safe F.subst ∧
       ∀ (τ : Type) (R : τ → TypedTLA.Val → Prop) (hd : Composed.Handler FxOp τ Unit) (t₀ : τ),
         F.Conforms R hd t₀ → ∀ b : TypedTLA.Behavior (TypedTLA.Val × τ), F.Behavior hd t₀ b →
-          ∀ k, ∀ φ ∈ F.invs, TypedTLA.eval (Model.env (b k).1) φ = .ok (.bool true) :=
+          ∀ k, ∀ φ ∈ F.invs,
+            TypedTLA.evalM F.cfg .empty (Model.env (b k).1) φ = .ok (.bool true) :=
   tokenRingBag.transfers
 
 /-- The statement is about something: the workload's two invariants (its data fields' type
@@ -85,7 +86,7 @@ def bothFx (file : File) (m₁ m₂ : String) (check : FxModel → FxModel → B
 every conforming handler keeps `at_most_one`; the ring over `Dup` reaches two holders. -/
 theorem dupNotConforming :
     ∃ F G, elabFx Gen.ringMutants "bag" = .ok F ∧ elabFx Gen.ringMutants "dup" = .ok G ∧
-      ∀ R : TypedTLA.Val → TypedTLA.Val → Prop, ¬ F.Conforms R (hdOf G.ops) pre := by
+      ∀ R : TypedTLA.Val → TypedTLA.Val → Prop, ¬ F.Conforms R (hdOf F.cfg G.ops) pre := by
   have h : bothFx Gen.ringMutants "bag" "dup"
       (fun F G => verifyFxK F 100 && notConformsB F G.ops 100) = true := by decide +kernel
   unfold bothFx at h

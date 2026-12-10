@@ -23,54 +23,56 @@ namespace Pipeline
 
 open TypedTLA Composed
 
+variable {cf : Cfg}
+
 /-- A run of `A` under `h` from `w` performs an operation and then cannot finish. -/
-inductive Strands {τ : Type} (h : Handler FxOp τ Unit) : FAct → ValEnv → Val × τ → Prop where
-  | letAct {ρ x e v a w} : eval ρ e = .ok v → Strands h a (ρ.extend x v) w →
-      Strands h (.letAct x e a) ρ w
-  | req {ρ c a w} : eval ρ c = .ok (.bool true) → Strands h a ρ w → Strands h (.req c a) ρ w
-  | any {ρ bs a w} : a ∈ bs → Strands h a ρ w → Strands h (.any bs) ρ w
-  | oneOf {ρ x d xs v a w} : eval ρ d = .ok (.set xs) → v ∈ xs → Strands h a (ρ.extend x v) w →
-      Strands h (.oneOf x d a) ρ w
+inductive Strands (cf : Cfg) {τ : Type} (h : Handler FxOp τ Unit) : FAct → ValEnv → Val × τ → Prop where
+  | letAct {ρ x e v a w} : evalM cf .empty ρ e = .ok v → Strands cf h a (ρ.extend x v) w →
+      Strands cf h (.letAct x e a) ρ w
+  | req {ρ c a w} : evalM cf .empty ρ c = .ok (.bool true) → Strands cf h a ρ w → Strands cf h (.req c a) ρ w
+  | any {ρ bs a w} : a ∈ bs → Strands cf h a ρ w → Strands cf h (.any bs) ρ w
+  | oneOf {ρ x d xs v a w} : evalM cf .empty ρ d = .ok (.set xs) → v ∈ xs → Strands cf h a (ρ.extend x v) w →
+      Strands cf h (.oneOf x d a) ρ w
   /-- The operation returned `r` in the world `w'`, and the rest has no run from there. -/
-  | opStuck {ρ n arg x k a r w w'} : eval ρ arg = .ok a →
+  | opStuck {ρ n arg x k a r w w'} : evalM cf .empty ρ arg = .ok a →
       (Act.zoom (Lens.snd Val τ) (h _ (.call n a))).Run w (.ok r w') →
-      (∀ o, ¬ (wrld h (k.den (ρ.extend x r))).Run w' o) → Strands h (.op n arg x k) ρ w
-  | opLater {ρ n arg x k a r w w'} : eval ρ arg = .ok a →
+      (∀ o, ¬ (wrld h (k.den cf (ρ.extend x r))).Run w' o) → Strands cf h (.op n arg x k) ρ w
+  | opLater {ρ n arg x k a r w w'} : evalM cf .empty ρ arg = .ok a →
       (Act.zoom (Lens.snd Val τ) (h _ (.call n a))).Run w (.ok r w') →
-      Strands h k (ρ.extend x r) w' → Strands h (.op n arg x k) ρ w
+      Strands cf h k (ρ.extend x r) w' → Strands cf h (.op n arg x k) ρ w
 
 mutual
 /-- `Strands` under the handler `H`, on the substituted action's environment (the handler's
 state in `hV`): some result of an operation after which the rest yields no state and no
 error, here or later. -/
-def FAct.strands (H : Ops) : FAct → ValEnv → Bool
+def FAct.strands (cf : Cfg) (H : Ops) : FAct → ValEnv → Bool
   | .ret _, _ => false
-  | .letAct x e a, ρ => match eval ρ e with
-    | .ok v => a.strands H (ρ.extend x v)
+  | .letAct x e a, ρ => match evalM cf .empty ρ e with
+    | .ok v => a.strands cf H (ρ.extend x v)
     | .err => false
-  | .req c a, ρ => match eval ρ c with
-    | .ok (.bool true) => a.strands H ρ
+  | .req c a, ρ => match evalM cf .empty ρ c with
+    | .ok (.bool true) => a.strands cf H ρ
     | _ => false
-  | .any bs, ρ => FAct.strandsL H bs ρ
-  | .oneOf x d a, ρ => match eval ρ d with
-    | .ok (.set xs) => (sortVals xs).any fun v => a.strands H (ρ.extend x v)
+  | .any bs, ρ => FAct.strandsL cf H bs ρ
+  | .oneOf x d a, ρ => match evalM cf .empty ρ d with
+    | .ok (.set xs) => (sortVals xs).any fun v => a.strands cf H (ρ.extend x v)
     | _ => false
-  | .op n arg x k, ρ => match eval ρ arg with
-    | .ok a => (evA (ρ.extend aV a) (H.body n)).1.any fun v =>
+  | .op n arg x k, ρ => match evalM cf .empty ρ arg with
+    | .ok a => (evalActionM cf (ρ.extend aV a) (H.body n)).1.any fun v =>
       match v with
       | .pair c' r =>
         let ρ' := (ρ.extend hV c').extend x r
-        let out := evA ρ' (k.inline H)
-        (out.1.isEmpty && !out.2) || k.strands H ρ'
+        let out := evalActionM cf ρ' (k.inline H)
+        (out.1.isEmpty && !out.2) || k.strands cf H ρ'
       | _ => false
     | .err => false
-def FAct.strandsL (H : Ops) : List FAct → ValEnv → Bool
+def FAct.strandsL (cf : Cfg) (H : Ops) : List FAct → ValEnv → Bool
   | [], _ => false
-  | a :: rest, ρ => a.strands H ρ || FAct.strandsL H rest ρ
+  | a :: rest, ρ => a.strands cf H ρ || FAct.strandsL cf H rest ρ
 end
 
 theorem FAct.strandsL_iff (H : Ops) (ρ : ValEnv) : ∀ bs : List FAct,
-    FAct.strandsL H bs ρ = true ↔ ∃ a ∈ bs, a.strands H ρ = true
+    FAct.strandsL cf H bs ρ = true ↔ ∃ a ∈ bs, a.strands cf H ρ = true
   | [] => by simp [FAct.strandsL]
   | b :: rest => by simp [FAct.strandsL, FAct.strandsL_iff H ρ rest]
 
@@ -103,7 +105,7 @@ theorem Sim.no_run {x : Act (Val × Val) Unit Unit} {w : Val × Val} {r : List V
 /-- **The decided commit violation is the semantic one**, under the model's handler. -/
 theorem strands_iff (H : Ops) (hH : H.okB = true) : ∀ (A : FAct), A.wf H.hidden = true →
     ∀ (ρi ρd : ValEnv) (d c : Val), (∀ y, y ∉ H.hidden → ρi y = ρd y) → ρi hV = some c →
-      (A.strands H ρi = true ↔ Strands (hdOf H) A ρd (d, c)) := by
+      (A.strands cf H ρi = true ↔ Strands cf (hdOf cf H) A ρd (d, c)) := by
   have hhV : hV ∈ H.hidden := by simp [Ops.hidden]
   have haV : aV ∈ H.hidden := by simp [Ops.hidden]
   have hin : ∀ {x : Var}, (!H.hidden.contains x) = true → x ∉ H.hidden := by
@@ -130,7 +132,7 @@ theorem strands_iff (H : Ops) (hH : H.okB = true) : ∀ (A : FAct), A.wf H.hidde
     intro hw ρi ρd d c hag hc
     simp only [FAct.wf, Bool.and_eq_true] at hw
     simp only [FAct.strands, fresh_eval hw.1.1 hag]
-    cases he : eval ρd e with
+    cases he : evalM cf .empty ρd e with
     | err =>
       simp only [Bool.false_eq_true, false_iff]
       intro h; cases h with | letAct h1 _ => rw [he] at h1; cases h1
@@ -142,10 +144,10 @@ theorem strands_iff (H : Ops) (hH : H.okB = true) : ∀ (A : FAct), A.wf H.hidde
     intro hw ρi ρd d c hag hc
     simp only [FAct.wf, Bool.and_eq_true] at hw
     simp only [FAct.strands, fresh_eval hw.1 hag]
-    have hno : (∀ h : eval ρd c' = .ok (.bool true), False) →
-        ¬ Strands (hdOf H) (.req c' a) ρd (d, c) := fun hf h => by
+    have hno : (∀ h : evalM cf .empty ρd c' = .ok (.bool true), False) →
+        ¬ Strands cf (hdOf cf H) (.req c' a) ρd (d, c) := fun hf h => by
       cases h with | req h1 _ => exact hf h1
-    cases he : eval ρd c' with
+    cases he : evalM cf .empty ρd c' with
     | err => simp only [Bool.false_eq_true, false_iff]; exact hno fun h => by rw [he] at h; cases h
     | ok v =>
       cases v with
@@ -171,10 +173,10 @@ theorem strands_iff (H : Ops) (hH : H.okB = true) : ∀ (A : FAct), A.wf H.hidde
     intro hw ρi ρd d c hag hc
     simp only [FAct.wf, Bool.and_eq_true] at hw
     simp only [FAct.strands, fresh_eval hw.1.1 hag]
-    have hno : (∀ xs, eval ρd dm ≠ .ok (.set xs)) →
-        ¬ Strands (hdOf H) (.oneOf x dm a) ρd (d, c) := fun hf h => by
+    have hno : (∀ xs, evalM cf .empty ρd dm ≠ .ok (.set xs)) →
+        ¬ Strands cf (hdOf cf H) (.oneOf x dm a) ρd (d, c) := fun hf h => by
       cases h with | oneOf h1 _ _ => exact hf _ h1
-    cases he : eval ρd dm with
+    cases he : evalM cf .empty ρd dm with
     | err => simp only [Bool.false_eq_true, false_iff]; exact hno fun xs h => by rw [he] at h; cases h
     | ok v =>
       cases v with
@@ -196,8 +198,8 @@ theorem strands_iff (H : Ops) (hH : H.okB = true) : ∀ (A : FAct), A.wf H.hidde
     intro hw ρi ρd d c hag hc
     simp only [FAct.wf, Bool.and_eq_true] at hw
     obtain ⟨⟨hwa, hwx⟩, hwk⟩ := hw
-    simp only [FAct.strands, fresh_eval hwa hag, evA_eq]
-    cases he : eval ρd arg with
+    simp only [FAct.strands, fresh_eval hwa hag]
+    cases he : evalM cf .empty ρd arg with
     | err =>
       simp only [Bool.false_eq_true, false_iff]
       intro h
@@ -205,7 +207,7 @@ theorem strands_iff (H : Ops) (hH : H.okB = true) : ∀ (A : FAct), A.wf H.hidde
       | opStuck h1 _ _ => rw [he] at h1; cases h1
       | opLater h1 _ _ => rw [he] at h1; cases h1
     | ok a =>
-      have hR : evalAction (ρi.extend aV a) (H.body n) = evalAction (henv c a) (H.body n) := by
+      have hR : evalActionM cf (ρi.extend aV a) (H.body n) = evalActionM cf (henv c a) (H.body n) := by
         refine evalAction_congr _ fun y hy => ?_
         rcases H.free_body hH n y hy with rfl | rfl
         · show (if hV = aV then some a else ρi hV) =
@@ -234,7 +236,7 @@ theorem strands_iff (H : Ops) (hH : H.okB = true) : ∀ (A : FAct), A.wf H.hidde
       · rintro ⟨v, hv, h⟩
         cases v with
         | pair c' r =>
-          have hrun : (Act.zoom (Lens.snd Val Val) (hdOf H _ (.call n a))).Run (d, c)
+          have hrun : (Act.zoom (Lens.snd Val Val) (hdOf cf H _ (.call n a))).Run (d, c)
               (.ok r (d, c')) := (run_hd H n a d c _).2 (.inl ⟨c', r, hv, rfl⟩)
           simp only [Bool.or_eq_true] at h
           rcases h with h | h
@@ -244,8 +246,8 @@ theorem strands_iff (H : Ops) (hH : H.okB = true) : ∀ (A : FAct), A.wf H.hidde
         | _ => cases h
       · intro h
         have key : ∀ {r : Val} {w' : Val × Val},
-            (Act.zoom (Lens.snd Val Val) (hdOf H _ (.call n a))).Run (d, c) (.ok r w') →
-            ∃ c', Val.pair c' r ∈ (evalAction (henv c a) (H.body n)).1 ∧ w' = (d, c') := by
+            (Act.zoom (Lens.snd Val Val) (hdOf cf H _ (.call n a))).Run (d, c) (.ok r w') →
+            ∃ c', Val.pair c' r ∈ (evalActionM cf (henv c a) (H.body n)).1 ∧ w' = (d, c') := by
           intro r w' hrun
           rcases (run_hd H n a d c _).1 hrun with ⟨c', r', hv, ho⟩ | ⟨-, ho⟩
           · cases ho; exact ⟨c', hv, rfl⟩
@@ -268,17 +270,17 @@ namespace FxModel
 
 /-- The commit check at one state of the substituted model. -/
 def strandsAt (F : FxModel) : Val → Bool
-  | .pair d c => F.next.strands F.ops (((Model.env (.pair d c)).extend hV c).extend "self" d)
+  | .pair d c => F.next.strands F.cfg F.ops (((Model.env (.pair d c)).extend hV c).extend "self" d)
   | _ => false
 
 /-- **The commit rule at the reachable states**: from no reachable world does a run of
 `next` under the model's handler perform an operation and then have no way to finish. -/
 def Committed (F : FxModel) : Prop :=
   ∀ d c, Reachable F.subst.Init F.subst.Next (.pair d c) →
-    ¬ Strands (hdOf F.ops) F.next (Model.env d) (d, c)
+    ¬ Strands F.cfg (hdOf F.cfg F.ops) F.next (Model.env d) (d, c)
 
 theorem strandsAt_iff (F : FxModel) (hw : F.wfB = true) (d c : Val) :
-    F.strandsAt (.pair d c) = true ↔ Strands (hdOf F.ops) F.next (Model.env d) (d, c) := by
+    F.strandsAt (.pair d c) = true ↔ Strands F.cfg (hdOf F.cfg F.ops) F.next (Model.env d) (d, c) := by
   simp only [wfB, Bool.and_eq_true] at hw
   refine strands_iff F.ops hw.1.1 F.next hw.2 _ _ d c (fun y hy => ?_) ?_
   · have h1 : y ≠ hV := fun h => hy (h ▸ by simp [Ops.hidden])
