@@ -1,5 +1,5 @@
 import Pipeline.Verify
-import TypedTLA.Temporal
+import Pipeline.View
 
 /-!
 # Liveness under weak fairness: `◇□P` and `P ~> Q`
@@ -10,10 +10,13 @@ import TypedTLA.Temporal
 Two generic theorems over a representation relation carry the proofs, as `rep_sound` does for
 safety: `stab_rep` and `leadsTo_rep`. Both take a rank `X → Nat` on the checked set.
 
-`checkStab` and `checkLeads` are their instances on Typed TLA values with `R` equality. They take
-the rank as any function `Val → Nat`, so the rank is untrusted: `stab_sound` and `leadsTo_sound`
-hold for every rank and every tree. `verifyStabK`/`verifyStabN` and `verifyLeadsK`/`verifyLeadsN`
-compute the trees and a rank inside the term (`RankTree`, longest paths by iteration).
+The checks are written once, on a `View` of the system (`View.stabAt`, `View.leadsOK`), and
+proved once (`View.stab_sound`, `View.leads_sound`) with `R s x := C s ∧ enc s = x`. They take
+the rank as any function, so the rank is untrusted: the theorems hold for every rank and every
+tree. `checkStab` and `checkLeads` are the checks on Typed TLA values (`Model.view`), where
+`enc` is the identity; `Pipeline/IR/Live.lean` has them on IR values.
+`verifyStabK`/`verifyStabN` and `verifyLeadsK`/`verifyLeadsN` compute the trees and a rank
+inside the term (`RankTree`, longest paths by iteration).
 
 The checks are sound. Their completeness is not proved: a rejection means nothing.
 -/
@@ -147,6 +150,213 @@ theorem leadsTo_rep {S X : Type} (N : S → S → Prop) (P Q : S → Prop)
     obtain ⟨d, rfl⟩ := Nat.exists_eq_add_of_le hm'
     exact hs.2 (by rw [show k + k0 + d + 1 = k + k0 + (d + 1) from rfl, stay (d + 1), stay d])
 
+theorem reachable_of_behavior {S : Type} {I : S → Prop} {N : S → S → Prop} {σ : Behavior S}
+    (h0 : I (σ 0)) (hN : NextOrStutter N σ) : ∀ k, Reachable I N (σ k)
+  | 0 => .init h0
+  | k + 1 => .step (reachable_of_behavior h0 hN k) (hN k)
+
+theorem yes_iff {o : Option Bool} : yes o = true ↔ o = some true := by
+  unfold yes; split <;> simp_all
+
+theorem no_iff {o : Option Bool} : no o = true ↔ o = some false := by
+  unfold no; split <;> simp_all
+
+/-! ## The checks, on a view -/
+
+namespace View
+
+variable {X : Type} (V : View X)
+
+/-- At `x`: no move raises the rank; where `p` does not answer `true`, a move exists and every
+move lowers it. -/
+def stabAt (p : X → Option Bool) (rk : X → Nat) (x : X) : Bool :=
+  match V.moves x with
+  | some ms =>
+    if yes (p x) then ms.all (fun y => decide (rk y ≤ rk x))
+    else !ms.isEmpty && ms.all (fun y => decide (rk y < rk x))
+  | none => false
+
+/-- At a state `x` of `u` where `q` does not answer `true`: a move exists, and every move
+enters `q` or stays in `u` at a lower rank. -/
+def leadsAt (q : X → Option Bool) (u : Tree X) (rk : X → Nat) (x : X) : Bool :=
+  yes (q x) ||
+    match V.moves x with
+    | some ms =>
+      !ms.isEmpty && ms.all (fun y => yes (q y) || (u.mem V.cmp y && decide (rk y < rk x)))
+    | none => false
+
+/-- Every state of `t` where `p` does not answer `false` and `q` does not answer `true` is in
+`u`; `leadsAt` at every state of `u`. `u` is meant to hold the states reachable from a `p ∧ ¬q`
+state before `q`. -/
+def leadsOK (p q : X → Option Bool) (t u : Tree X) (rk : X → Nat) : Bool :=
+  t.all (fun x => no (p x) || yes (q x) || u.mem V.cmp x) && u.all (V.leadsAt q u rk)
+
+section sound
+variable {V} {S : Type} {enc : S → X} {C I : S → Prop} {N : S → S → Prop} {P Q : S → Prop}
+  {p q : X → Option Bool} {t u : Tree X} {rk : X → Nat}
+
+/-- **`◇□P` on a view**: `stab_rep` with a state represented by its encoding. -/
+theorem stab_sound (hV : V.Sound enc C I N) (hp : PredSound enc C P p)
+    (hT : Closed enc C I N (· ∈ t.toList)) (h : t.all (V.stabAt p rk) = true)
+    (σ : Behavior S) (h0 : I (σ 0)) (hN : NextOrStutter N σ) (hF : WeakFair N σ) :
+    ∃ k, ∀ m, k ≤ m → P (σ m) := by
+  refine stab_rep I N P (fun s x => C s ∧ enc s = x) (· ∈ t.toList) rk
+    (fun s hs => ⟨enc s, ⟨(hT.init s hs).1, rfl⟩, (hT.init s hs).2⟩) ?_ ?_ σ h0 hN hF
+  · rintro s x s' ⟨hc, rfl⟩ hx hn hne
+    have hs := Tree.all_sound h _ hx
+    unfold stabAt at hs
+    split at hs
+    · next ms hms =>
+      obtain ⟨hc', hm⟩ := (hV.moves hc hms).1 s' hn hne
+      refine ⟨enc s', ⟨hc', rfl⟩, (hT.step s s' hc hx hn).2, ?_⟩
+      by_cases hy : yes (p (enc s)) = true
+      · simp only [hy, ite_true, List.all_eq_true, decide_eq_true_eq] at hs
+        exact ⟨hs _ hm, fun hnp => absurd ((hp s true hc (yes_iff.1 hy)).2 rfl) hnp⟩
+      · simp only [hy, Bool.false_eq_true, ite_false, Bool.and_eq_true, List.all_eq_true,
+          decide_eq_true_eq] at hs
+        exact ⟨Nat.le_of_lt (hs.2 _ hm), fun _ => hs.2 _ hm⟩
+    · cases hs
+  · rintro s x ⟨hc, rfl⟩ hx hnp
+    have hs := Tree.all_sound h _ hx
+    unfold stabAt at hs
+    split at hs
+    · next ms hms =>
+      have hy : ¬ yes (p (enc s)) = true := fun hy => hnp ((hp s true hc (yes_iff.1 hy)).2 rfl)
+      simp only [hy, Bool.false_eq_true, ite_false, Bool.and_eq_true, Bool.not_eq_true',
+        List.isEmpty_eq_false_iff] at hs
+      obtain ⟨w, hw⟩ := List.exists_mem_of_ne_nil _ hs.1
+      obtain ⟨s', hn, hne, -⟩ := (hV.moves hc hms).2 w hw
+      exact ⟨s', hn, hne⟩
+    · cases hs
+
+/-- **`P ~> Q` on a view**: `leadsTo_rep` with `P` strengthened by reachability. -/
+theorem leads_sound (hV : V.Sound enc C I N) (hp : PredSound enc C P p)
+    (hq : PredSound enc C Q q) (hT : Closed enc C I N (· ∈ t.toList))
+    (h : V.leadsOK p q t u rk = true)
+    (σ : Behavior S) (h0 : I (σ 0)) (hN : NextOrStutter N σ) (hF : WeakFair N σ) :
+    ∀ k, P (σ k) → ∃ m, m ≥ k ∧ Q (σ m) := by
+  simp only [leadsOK, Bool.and_eq_true] at h
+  obtain ⟨hP, hU⟩ := h
+  have hmem : ∀ {y : X}, u.mem V.cmp y = true → y ∈ u.toList :=
+    Tree.mem_sound fun y x => (hV.cmp y x).1
+  have hnq : ∀ {s : S}, C s → ¬ Q s → yes (q (enc s)) = false := fun hc hn =>
+    Bool.eq_false_iff.2 fun hy => hn ((hq _ true hc (yes_iff.1 hy)).2 rfl)
+  intro k hk
+  refine leadsTo_rep N (fun s => Reachable I N s ∧ P s) Q (fun s x => C s ∧ enc s = x)
+    (· ∈ u.toList) rk ?_ ?_ ?_ σ hN hF k ⟨reachable_of_behavior h0 hN k, hk⟩
+  · rintro s ⟨hr, hps⟩ hn
+    obtain ⟨hc, ht⟩ := hT.reach hr
+    have hs := Tree.all_sound hP _ ht
+    simp only [Bool.or_eq_true, hnq hc hn, Bool.false_eq_true, or_false] at hs
+    rcases hs with hs | hs
+    · exact absurd ((hp s false hc (no_iff.1 hs)).1 hps) (by simp)
+    · exact ⟨enc s, ⟨hc, rfl⟩, hmem hs⟩
+  · rintro s x s' ⟨hc, rfl⟩ hx hn hstep hne
+    have hs := Tree.all_sound hU _ hx
+    simp only [leadsAt, hnq hc hn, Bool.false_or] at hs
+    split at hs
+    · next ms hms =>
+      obtain ⟨hc', hm⟩ := (hV.moves hc hms).1 s' hstep hne
+      simp only [Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true, decide_eq_true_eq] at hs
+      rcases hs.2 _ hm with hq' | ⟨hin, hlt⟩
+      · exact Or.inl ((hq s' true hc' (yes_iff.1 hq')).2 rfl)
+      · exact Or.inr ⟨enc s', ⟨hc', rfl⟩, hmem hin, hlt⟩
+    · cases hs
+  · rintro s x ⟨hc, rfl⟩ hx hn
+    have hs := Tree.all_sound hU _ hx
+    simp only [leadsAt, hnq hc hn, Bool.false_or] at hs
+    split at hs
+    · next ms hms =>
+      simp only [Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff] at hs
+      obtain ⟨w, hw⟩ := List.exists_mem_of_ne_nil _ hs.1
+      obtain ⟨s', hstep, hne, -⟩ := (hV.moves hc hms).2 w hw
+      exact ⟨s', hstep, hne⟩
+    · cases hs
+
+end sound
+
+end View
+
+/-! ## An untrusted rank, computed in the term -/
+
+/-- A graph on the states of a tree, with a rank per state: `succ` are the edges that count,
+`w` is what each of them adds. The states are a view's representations here and orbit
+representatives in `Pipeline.IR.LiveSym`. -/
+inductive RankTree (X : Type) where
+  | leaf
+  | node (l : RankTree X) (x : X) (succ : List X) (w : Nat) (rk : Nat) (r : RankTree X)
+
+namespace RankTree
+
+variable {X : Type} (cmp : X → X → Ordering)
+
+/-- The rank of `y`, `0` when absent. -/
+def get (y : X) : RankTree X → Nat
+  | leaf => 0
+  | node l x _ _ k r => match cmp y x with
+    | .lt => get y l
+    | .eq => k
+    | .gt => get y r
+
+/-- The graph on `t`'s states, in `t`'s shape, all ranks `0`. -/
+def ofTree (succ : X → List X) (w : X → Nat) : Tree X → RankTree X
+  | .leaf => leaf
+  | .node l x r => node (ofTree succ w l) x (succ x) (w x) 0 (ofTree succ w r)
+
+/-- One round: every rank becomes the largest `rank s' + w` over its edges, read from `whole`.
+The flag says whether a rank changed. -/
+def round (whole : RankTree X) : RankTree X → RankTree X × Bool
+  | leaf => (leaf, false)
+  | node l x ss w k r =>
+    let k' := ss.foldl (fun m s' => max m (whole.get cmp s' + w)) 0
+    match round whole l, round whole r with
+    | (l', cl), (r', cr) => (node l' x ss w k' r', cl || cr || k' != k)
+
+/-- Rounds until nothing changes, at most `fuel`. On a graph whose weighted cycles all have
+weight `0` the result is the longest weighted path from each state. -/
+def iterate : Nat → RankTree X → RankTree X
+  | 0, g => g
+  | fuel + 1, g => match round cmp g g with
+    | (g', true) => iterate fuel g'
+    | (g', false) => g'
+
+end RankTree
+
+namespace View
+
+variable {X : Type} (V : View X)
+
+/-- The moves of `x`, none where the view errs. -/
+def movesOr (x : X) : List X := (V.moves x).getD []
+
+/-- A rank for `stabAt`: the largest number of moves out of `¬p` states on a path from `x`. -/
+def stabRank (p : X → Option Bool) (t : Tree X) (fuel : Nat) : RankTree X :=
+  (RankTree.ofTree V.movesOr (fun x => if yes (p x) then 0 else 1) t).iterate V.cmp fuel
+
+/-- The `p ∧ ¬q` states of `t` and what they reach before `q`. -/
+def leadsRegion (p q : X → Option Bool) (t : Tree X) (fuel : Nat) : Tree X :=
+  Tree.search V.cmp (fun x => if yes (q x) then [] else (V.next x).getD [])
+    (t.toList.filter fun x => !no (p x) && !yes (q x)) fuel
+
+/-- A rank for `leadsAt`: the longest path of moves between `¬q` states from `x`. -/
+def leadsRank (q : X → Option Bool) (u : Tree X) (fuel : Nat) : RankTree X :=
+  (RankTree.ofTree
+    (fun x => if yes (q x) then [] else (V.movesOr x).filter fun y => !yes (q y))
+    (fun _ => 1) u).iterate V.cmp fuel
+
+/-- `stabAt` at every state of a tree, with the rank computed from it. -/
+def stabOn (p : X → Option Bool) (t : Tree X) (fuel : Nat) : Bool :=
+  let g := V.stabRank p t fuel
+  t.all (V.stabAt p (g.get V.cmp ·))
+
+/-- `leadsOK` on a tree, with the region and the rank computed from it. -/
+def leadsOn (p q : X → Option Bool) (t : Tree X) (fuel : Nat) : Bool :=
+  let u := V.leadsRegion p q t fuel
+  let g := V.leadsRank q u fuel
+  V.leadsOK p q t u (g.get V.cmp ·)
+
+end View
+
 /-! ## The verdicts -/
 
 /-- **`◇□P` under `WF(next)`**: every fair behaviour of `M` has a suffix on which `P` is `true`. -/
@@ -161,16 +371,37 @@ def LeadsTo (M : Model) (P Q : Expr) : Prop :=
     ∀ k, eval (Model.env (σ k)) P = .ok (.bool true) →
       ∃ m, m ≥ k ∧ eval (Model.env (σ m)) Q = .ok (.bool true)
 
-/-! ## What the checks evaluate -/
+/-! ## On Typed TLA values -/
 
-/-- Equality by `Val.cmp`. -/
-def eqB (x y : Val) : Bool :=
-  match Val.cmp x y with
-  | .eq => true
-  | _ => false
+/-- The successors of `s` by the action `a`. -/
+def succs (a : Action) (s : Val) : List Val := (evA (Model.env s) a).1
 
-theorem eqB_iff {x y : Val} : eqB x y = true ↔ x = y := by
-  rw [← Val.cmp_eq_iff x y]; unfold eqB; split <;> simp_all
+theorem mem_succs {a : Action} {s s' : Val} : s' ∈ succs a s ↔ Model.Act a s s' := by
+  rw [succs, evA_eq]; rfl
+
+/-- **A model as the checks read it**: Typed TLA values, which represent themselves. -/
+def Model.view (M : Model) : View Val where
+  cmp := Val.cmp
+  init := some (evA (fun _ => none) M.init).1
+  next := fun s => some (succs M.next s)
+  fair := M.fairness.map fun a => (a.strong, fun s => some (succs a.act s))
+
+/-- The successors of the action `a`, read off `evA`, are its steps. -/
+theorem actSound_succs (a : Action) :
+    ActSound id (fun _ => True) (Model.Act a) (fun s => some (succs a s)) := by
+  rintro s l - h
+  cases h
+  exact ⟨fun s' h => ⟨trivial, mem_succs.2 h⟩, fun w hw => ⟨w, mem_succs.1 hw, rfl⟩⟩
+
+theorem Model.view_sound (M : Model) : M.view.Sound id (fun _ => True) M.Init M.Next where
+  cmp := Val.cmp_exact
+  inj := fun _ _ _ _ h => h
+  init := by
+    rintro l h
+    cases h
+    exact ⟨fun s h => ⟨trivial, by rw [evA_eq]; exact h⟩,
+      fun w hw => ⟨w, by rw [evA_eq] at hw; exact hw, rfl⟩⟩
+  next := actSound_succs M.next
 
 /-- `φ` evaluates to `true` at `s`. -/
 def holdsB (φ : Expr) (s : Val) : Bool := isTrue (eval (Model.env s) φ)
@@ -178,183 +409,61 @@ def holdsB (φ : Expr) (s : Val) : Bool := isTrue (eval (Model.env s) φ)
 theorem holdsB_iff {φ : Expr} {s : Val} :
     holdsB φ s = true ↔ eval (Model.env s) φ = .ok (.bool true) := isTrue_iff
 
-/-- The state-changing successors of `s`. -/
-def moves (M : Model) (s : Val) : List Val :=
-  (evA (Model.env s) M.next).1.filter (fun s' => !eqB s' s)
+/-- The expression `φ` as a view's predicate. -/
+def holds (φ : Expr) (s : Val) : Option Bool := some (holdsB φ s)
 
-theorem mem_moves {M : Model} {s s' : Val} : s' ∈ moves M s ↔ M.Next s s' ∧ s' ≠ s := by
-  simp [moves, Model.Next, evA_eq, ← eqB_iff]
-
-theorem enabled_of_moves {M : Model} {s : Val} (h : (moves M s).isEmpty = false) :
-    Enabled M.Next s := by
-  obtain ⟨s', hs'⟩ := List.exists_mem_of_ne_nil _ (List.isEmpty_eq_false_iff.1 h)
-  exact ⟨s', mem_moves.1 hs'⟩
-
-/-! ## `checkStab` -/
-
-/-- At `s`: no move raises the rank; where `P` fails, a move exists and every move lowers it. -/
-def stabAt (M : Model) (P : Expr) (rk : Val → Nat) (s : Val) : Bool :=
-  let ms := moves M s
-  if holdsB P s then ms.all (fun s' => decide (rk s' ≤ rk s))
-  else !ms.isEmpty && ms.all (fun s' => decide (rk s' < rk s))
-
-/-- `checkTree` on `t`, and `stabAt` at every state of `t`. -/
-def checkStab (M : Model) (P : Expr) (t : VTree) (rk : Val → Nat) : Bool :=
-  checkTree M t && t.all (stabAt M P rk)
+theorem holds_sound (φ : Expr) :
+    PredSound id (fun _ => True) (fun s => eval (Model.env s) φ = .ok (.bool true)) (holds φ) := by
+  rintro s b - h
+  cases h
+  exact holdsB_iff.symm
 
 /-- The states of a checked tree: initial states are in it and moves stay in it. -/
 theorem checkTree_closed {M : Model} {t : VTree} (h : checkTree M t = true) :
-    (∀ s, M.Init s → s ∈ t.toList) ∧ ∀ s s', s ∈ t.toList → M.Next s s' → s' ∈ t.toList := by
+    Closed id (fun _ => True) M.Init M.Next (· ∈ t.toList) := by
   simp only [checkTree, Bool.and_eq_true] at h
-  exact ⟨(checkGlobal_sound h.1).2, fun s s' hs hn =>
-    (checkAt_sound (VTree.all_sound h.2 s hs)).2 s' hn⟩
+  exact ⟨fun s hs => ⟨trivial, (checkGlobal_sound h.1).2 s hs⟩, fun s s' _ hs hn =>
+    ⟨trivial, (checkAt_sound (VTree.all_sound h.2 s hs)).2 s' hn⟩⟩
+
+/-- `checkTree` on `t`, and `stabAt` at every state of `t`. -/
+def checkStab (M : Model) (P : Expr) (t : VTree) (rk : Val → Nat) : Bool :=
+  checkTree M t && t.all (M.view.stabAt (holds P) rk)
 
 theorem stab_sound {M : Model} {P : Expr} {t : VTree} {rk : Val → Nat}
     (h : checkStab M P t rk = true) : Safe M ∧ Stab M P := by
   simp only [checkStab, Bool.and_eq_true] at h
-  obtain ⟨hT, hS⟩ := h
-  obtain ⟨hInit, hClosed⟩ := checkTree_closed hT
-  refine ⟨checkTree_sound M t hT, fun σ h0 hN hF => ?_⟩
-  refine stab_rep M.Init M.Next (fun s => eval (Model.env s) P = .ok (.bool true)) (· = ·)
-    (· ∈ t.toList) rk (fun s hs => ⟨s, rfl, hInit s hs⟩) ?_ ?_ σ h0 hN hF
-  · rintro s x s' rfl hx hn hne
-    have hs := VTree.all_sound hS s hx
-    have hm : s' ∈ moves M s := mem_moves.2 ⟨hn, hne⟩
-    refine ⟨s', rfl, hClosed s s' hx hn, ?_⟩
-    unfold stabAt at hs
-    by_cases hp : holdsB P s = true
-    · simp only [hp, ite_true, List.all_eq_true, decide_eq_true_eq] at hs
-      exact ⟨hs s' hm, fun hnp => absurd (holdsB_iff.1 hp) hnp⟩
-    · simp only [hp, Bool.false_eq_true, ite_false, Bool.and_eq_true, List.all_eq_true,
-        decide_eq_true_eq] at hs
-      exact ⟨Nat.le_of_lt (hs.2 s' hm), fun _ => hs.2 s' hm⟩
-  · rintro s x rfl hx hnp
-    have hs := VTree.all_sound hS s hx
-    unfold stabAt at hs
-    have hp : ¬ holdsB P s = true := fun hp => hnp (holdsB_iff.1 hp)
-    simp only [hp, Bool.false_eq_true, ite_false, Bool.and_eq_true, Bool.not_eq_true'] at hs
-    exact enabled_of_moves hs.1
+  exact ⟨checkTree_sound M t h.1,
+    View.stab_sound M.view_sound (holds_sound P) (checkTree_closed h.1) h.2⟩
 
-/-! ## `checkLeads` -/
-
-/-- At a `¬Q` state `s` of `u`: a move exists, and every move enters `Q` or stays in `u` at a
-lower rank. -/
-def leadsAt (M : Model) (Q : Expr) (u : VTree) (rk : Val → Nat) (s : Val) : Bool :=
-  holdsB Q s ||
-    (let ms := moves M s
-     !ms.isEmpty && ms.all (fun s' => holdsB Q s' || (u.mem s' && decide (rk s' < rk s))))
-
-/-- `checkTree` on `t`; every `P ∧ ¬Q` state of `t` is in `u`; `leadsAt` at every state of `u`.
-`u` is meant to hold the states reachable from a `P ∧ ¬Q` state before `Q`. -/
+/-- `checkTree` on `t`, and `leadsOK` on `t` and the region `u`. -/
 def checkLeads (M : Model) (P Q : Expr) (t u : VTree) (rk : Val → Nat) : Bool :=
-  checkTree M t && t.all (fun s => !holdsB P s || holdsB Q s || u.mem s) &&
-    u.all (leadsAt M Q u rk)
-
-theorem reachable_of_behavior {M : Model} {σ : Behavior Val} (h0 : M.Init (σ 0))
-    (hN : NextOrStutter M.Next σ) : ∀ k, Reachable M.Init M.Next (σ k)
-  | 0 => .init h0
-  | k + 1 => .step (reachable_of_behavior h0 hN k) (hN k)
+  checkTree M t && M.view.leadsOK (holds P) (holds Q) t u rk
 
 theorem leadsTo_sound {M : Model} {P Q : Expr} {t u : VTree} {rk : Val → Nat}
     (h : checkLeads M P Q t u rk = true) : Safe M ∧ LeadsTo M P Q := by
   simp only [checkLeads, Bool.and_eq_true] at h
-  obtain ⟨⟨hT, hP⟩, hU⟩ := h
-  refine ⟨checkTree_sound M t hT, fun σ h0 hN hF k hk => ?_⟩
-  refine leadsTo_rep M.Next
-    (fun s => Reachable M.Init M.Next s ∧ eval (Model.env s) P = .ok (.bool true))
-    (fun s => eval (Model.env s) Q = .ok (.bool true)) (· = ·) (· ∈ u.toList) rk ?_ ?_ ?_
-    σ hN hF k ⟨reachable_of_behavior h0 hN k, hk⟩
-  · rintro s ⟨hr, hp⟩ hnq
-    have hs := VTree.all_sound hP s (checkTree_reach hT s hr)
-    have hq : holdsB Q s = false := Bool.eq_false_iff.2 fun hq => hnq (holdsB_iff.1 hq)
-    simp only [holdsB_iff.2 hp, hq, Bool.not_true, Bool.false_or] at hs
-    exact ⟨s, rfl, VTree.mem_sound hs⟩
-  · rintro s x s' rfl hx hnq hn hne
-    have hs := VTree.all_sound hU s hx
-    have hq : holdsB Q s = false := Bool.eq_false_iff.2 fun hq => hnq (holdsB_iff.1 hq)
-    simp only [leadsAt, hq, Bool.false_or, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true,
-      decide_eq_true_eq] at hs
-    rcases hs.2 s' (mem_moves.2 ⟨hn, hne⟩) with hq' | ⟨hm, hlt⟩
-    · exact Or.inl (holdsB_iff.1 hq')
-    · exact Or.inr ⟨s', rfl, VTree.mem_sound hm, hlt⟩
-  · rintro s x rfl hx hnq
-    have hs := VTree.all_sound hU s hx
-    have hq : holdsB Q s = false := Bool.eq_false_iff.2 fun hq => hnq (holdsB_iff.1 hq)
-    simp only [leadsAt, hq, Bool.false_or, Bool.and_eq_true, Bool.not_eq_true'] at hs
-    exact enabled_of_moves hs.1
-
-/-! ## An untrusted rank, computed in the term -/
-
-/-- A graph on the nodes of a tree, with a rank per node: `succ` are the edges that count,
-`w` is what each of them adds. The nodes are Typed TLA states here and orbit representatives
-in `Pipeline.IR.LiveSym`. -/
-inductive RankTree (α : Type) where
-  | leaf
-  | node (l : RankTree α) (x : α) (succ : List α) (w : Nat) (rk : Nat) (r : RankTree α)
-
-namespace RankTree
-
-variable {α : Type}
-
-/-- The rank of `y`, `0` when absent. -/
-def get (cmp : α → α → Ordering) (y : α) : RankTree α → Nat
-  | leaf => 0
-  | node l x _ _ k r => match cmp y x with
-    | .lt => get cmp y l
-    | .eq => k
-    | .gt => get cmp y r
-
-/-- The graph on `t`'s nodes, in `t`'s shape, all ranks `0`. -/
-def ofTree (succ : α → List α) (w : α → Nat) : Tree α → RankTree α
-  | .leaf => leaf
-  | .node l x r => node (ofTree succ w l) x (succ x) (w x) 0 (ofTree succ w r)
-
-/-- One round: every rank becomes the largest `rank s' + w` over its edges, read from `whole`.
-The flag says whether a rank changed. -/
-def round (cmp : α → α → Ordering) (whole : RankTree α) : RankTree α → RankTree α × Bool
-  | leaf => (leaf, false)
-  | node l x ss w k r =>
-    let k' := ss.foldl (fun m s' => max m (whole.get cmp s' + w)) 0
-    match round cmp whole l, round cmp whole r with
-    | (l', cl), (r', cr) => (node l' x ss w k' r', cl || cr || k' != k)
-
-/-- Rounds until nothing changes, at most `fuel`. On a graph whose weighted cycles all have
-weight `0` the result is the longest weighted path from each node. -/
-def iterate (cmp : α → α → Ordering) : Nat → RankTree α → RankTree α
-  | 0, g => g
-  | fuel + 1, g => match round cmp g g with
-    | (g', true) => iterate cmp fuel g'
-    | (g', false) => g'
-
-end RankTree
-
-/-- A rank for `checkStab`: the largest number of moves out of `¬P` states on a path from `s`. -/
-def stabRank (M : Model) (P : Expr) (t : VTree) (fuel : Nat) : RankTree Val :=
-  (RankTree.ofTree (moves M) (fun s => if holdsB P s then 0 else 1) t).iterate Val.cmp fuel
-
-/-- The `P ∧ ¬Q` states of `t` and what they reach before `Q`. -/
-def leadsRegion (M : Model) (P Q : Expr) (t : VTree) (fuel : Nat) : VTree :=
-  SearchK.searchFrom { M with next := .req (.not Q) M.next }
-    (t.toList.filter (fun s => holdsB P s && !holdsB Q s)) fuel
-
-/-- A rank for `checkLeads`: the longest path of moves between `¬Q` states from `s`. -/
-def leadsRank (M : Model) (Q : Expr) (u : VTree) (fuel : Nat) : RankTree Val :=
-  (RankTree.ofTree
-    (fun s => if holdsB Q s then [] else (moves M s).filter (fun s' => !holdsB Q s'))
-    (fun _ => 1) u).iterate Val.cmp fuel
+  exact ⟨checkTree_sound M t h.1,
+    View.leads_sound M.view_sound (holds_sound P) (holds_sound Q) (checkTree_closed h.1) h.2⟩
 
 /-! ## Search, rank and check in one closed term -/
 
 /-- `checkStab` on a tree, with the rank computed from it. -/
 def stabOn (M : Model) (P : Expr) (t : VTree) (fuel : Nat) : Bool :=
-  let g := stabRank M P t fuel
-  checkStab M P t (g.get Val.cmp ·)
+  checkTree M t && M.view.stabOn (holds P) t fuel
 
 /-- `checkLeads` on a tree, with the region and the rank computed from it. -/
 def leadsOn (M : Model) (P Q : Expr) (t : VTree) (fuel : Nat) : Bool :=
-  let u := leadsRegion M P Q t fuel
-  let g := leadsRank M Q u fuel
-  checkLeads M P Q t u (g.get Val.cmp ·)
+  checkTree M t && M.view.leadsOn (holds P) (holds Q) t fuel
+
+theorem stabOn_sound {M : Model} {P : Expr} {t : VTree} {fuel : Nat}
+    (h : stabOn M P t fuel = true) : Safe M ∧ Stab M P :=
+  stab_sound (rk := ((M.view.stabRank (holds P) t fuel).get Val.cmp ·)) h
+
+theorem leadsOn_sound {M : Model} {P Q : Expr} {t : VTree} {fuel : Nat}
+    (h : leadsOn M P Q t fuel = true) : Safe M ∧ LeadsTo M P Q :=
+  leadsTo_sound (u := M.view.leadsRegion (holds P) (holds Q) t fuel)
+    (rk := ((M.view.leadsRank (holds Q) (M.view.leadsRegion (holds P) (holds Q) t fuel) fuel).get
+      Val.cmp ·)) h
 
 /-- `◇□P` for the kernel. `fuel` bounds the search's depth and the rank's rounds. -/
 def verifyStabK (M : Model) (P : Expr) (fuel : Nat := 1000) : Bool :=
@@ -377,23 +486,23 @@ def verifyLeadsN (M : Model) (P Q : Expr) : Bool :=
   | .error _ => false
 
 theorem verifyStabK_sound {M : Model} {P : Expr} {fuel : Nat}
-    (h : verifyStabK M P fuel = true) : Safe M ∧ Stab M P := stab_sound h
+    (h : verifyStabK M P fuel = true) : Safe M ∧ Stab M P := stabOn_sound h
 
 theorem verifyLeadsK_sound {M : Model} {P Q : Expr} {fuel : Nat}
-    (h : verifyLeadsK M P Q fuel = true) : Safe M ∧ LeadsTo M P Q := leadsTo_sound h
+    (h : verifyLeadsK M P Q fuel = true) : Safe M ∧ LeadsTo M P Q := leadsOn_sound h
 
 theorem verifyStabN_sound {M : Model} {P : Expr} (h : verifyStabN M P = true) :
     Safe M ∧ Stab M P := by
   unfold verifyStabN at h
   split at h
-  · exact stab_sound h
+  · exact stabOn_sound h
   · cases h
 
 theorem verifyLeadsN_sound {M : Model} {P Q : Expr} (h : verifyLeadsN M P Q = true) :
     Safe M ∧ LeadsTo M P Q := by
   unfold verifyLeadsN at h
   split at h
-  · exact leadsTo_sound h
+  · exact leadsOn_sound h
   · cases h
 
 end Pipeline

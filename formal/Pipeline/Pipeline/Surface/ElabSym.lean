@@ -48,7 +48,7 @@ abbrev Hoist (α : Type) := Consts → α × Consts
 /-- The constant for a literal: the one with its value, or a new one. -/
 def constFor (e : TExpr) : Hoist TExpr := fun tbl =>
   match TypedTLA.eval (fun _ => none) e with
-  | .ok v => match tbl.find? (fun c => eqB c.1 v) with
+  | .ok v => match tbl.find? (fun c => eqBy TypedTLA.Val.cmp c.1 v) with
     | some c => (.var c.2.1, tbl)
     | none => let x := s!"const.{tbl.length}"; (.var x, tbl ++ [(v, x, e)])
   | .err => (e, tbl)

@@ -116,7 +116,7 @@ The core is `stab_rep`. Completeness is claimed only after it is proved; until t
 - `verifyStabK`/`verifyStabN` and `verifyLeadsK`/`verifyLeadsN` with `*_sound`: the search, the region and the rank are in the term. The rank is the longest weighted path, computed by iteration to a fixed point (the fallback in the M2 row), not an SCC condensation. It reduces in the kernel.
 - Verdicts: token ring 3×3 `◇□unique_token` and one leads-to in the kernel; 5×5 and 6×6 (spock's `six`) `◇□unique_token` by `native_decide`. Rejected: a `create_token` mutant, a false `◇□`, a false `~>`.
 
-Still proposed: completeness of either check; the `Stab` and leads-to instances through the plain IR (M3; under symmetry they are done, "M7 status"); fairness other than `WF(next)`; fair-lasso violations (M6).
+Done since: the `Stab` and leads-to instances through the plain IR ("M8 status") and on orbit representatives ("M7 status"). Still proposed: completeness of either check; fairness other than `WF(next)`; fair-lasso violations (M6).
 
 ## Symmetry (M4, and M3's exhaustive mode)
 
@@ -177,7 +177,8 @@ Implemented (`formal/Pipeline/Pipeline/IR/SymParts.lean`, `IR/LiveSym.lean`, `IR
 - **Parts in contexts of their own.** A predicate, the mapping, each fairness action and the spec are lowered separately with the model's constants and symmetry (`lowerVal`, `lowerAct`, `lowerRef`; `Alike`), so a renaming that is `Ok` in the model's context is `Ok` in each. `Orb c g s x` (`Canon s`, `WF x`, `g.Ok c`, `enc s = x.rename g`) transports successors, enabledness, values and truth from a representative to the state (`Orb.step_iff`, `Orb.enabled_iff`, `Orb.val`, `Orb.bool`).
 - **`Stab` and leads-to.** `checkStabSym_sound : Lowers M c → LowersVal φ cP → Alike c cP → checkStabSym c cP tbls t rk = true → Safe M ∧ Stab M φ`, an instance of `stab_rep`; `checkLeadsSym_sound : … → Safe M ∧ LeadsTo M φ ψ`, an instance of `leadsTo_rep`. `verifyStabSym_sound : verifyStabSym S P tbls frame fuel = true → Safe S.closed ∧ Stab S.closed (bindE S.consts P)` and `verifyLeadsSym_sound : … → Safe S.closed ∧ LeadsTo S.closed (bindE S.consts P) (bindE S.consts Q)` compute the ranks in the term. Steps are classified before renaming: a raw successor `y ≠ x` is a move even inside `x`'s orbit. `orbitAll` reads the region and the rank at every tree node that a renaming tried sends `y` to, which is the check that the rank is orbit-invariant.
 - **Rejected, by design.** A cycle `s → π s` with `π s ≠ s` outside `P` admits no orbit-invariant strictly decreasing rank, so the check fails and the verdict is inconclusive; the caller reruns on the full state space. No Emerson–Sistla annotated quotient is implemented.
-- **Refinement.** `checkRefineSym_sound : LowersRef M A f R → checkRefineSym M.fairness A.fairness R tbls t h = true → ClosedRefines M A f` (`Safe M ∧ MachineClosed M ∧ Refines M A f`): `refines_rep`, with `fair_exit` for each fairness condition of the spec, weak or strong, and `machineClosed_of_subAction`, all read at representatives. `verifyRefineSym_sound : verifyRefineSym S tbls frame fuel = true → ClosedRefines S.sm.closed S.sa.closed S.f` for a `SymRefine` (model, spec and mapping over one list of constants, and the blocks). `Refine.lean`'s fairness helpers are generic over `StateEq` and shared by both routes.
+- **Refinement.** `checkRefineSym_sound : LowersRef M A f R → checkRefineSym M.fairness A.fairness R tbls t h = true → ClosedRefines M A f` (`Safe M ∧ MachineClosed M ∧ Refines M A f`): `refines_rep`, with `fair_exit` for each fairness condition of the spec, weak or strong, and `machineClosed_of_subAction`, all read at representatives. `verifyRefineSym_sound : verifyRefineSym S tbls frame fuel = true → ClosedRefines S.sm.closed S.sa.closed S.f` for a `SymRefine` (model, spec and mapping over one list of constants, and the blocks). Its fairness conditions (`enabledIn`, `levelB`, `leaveB`, `subB`, `holders`) are functions of lists over a `StateEq`, in `Refine.lean` and `RefineVerify.lean`; `ranksOf` is shared with `View.hints`.
+- **Not a `View` instance (follow-up).** M8's checks are written once on a `View` ("M8 status"), and the checks on representatives are not an instance of it. `View.Sound` relates a state to its representation by a function `enc`, injective on canonical states, and each successor list holds exactly the encodings of the successors. On representatives the relation is `RepSym c`, which is not functional: a successor is classified at the raw target `y` and its rank is read at every tree node of `y`'s orbit (`orbitAll`). So two things exist twice: the `StateEq` helpers repeat `View.enabledIn`, `View.levelB`, `View.leaveB`, `View.subB` and `View.holders`, and `stabAtSym`, `leadsAtSym` and `refineAtSym` repeat the shape of `View.stabAt`, `View.leadsAt` and `View.refineAt`. Both sides are instances of the same generic theorems (`stab_rep`, `leadsTo_rep`, `refines_rep`), so no proof of fairness or ranking is repeated. One representation needs `View.Sound`, `Lists` and `Closed` restated over a relation with a per-edge reading of the rank, and `View.stab_sound`, `View.leads_sound` and `View.refine_sound` re-proved from it: proposed, not done.
 - **Violations.** `findViolationSym S` keeps, per representative, its parent and the renaming composed from the hints, and un-renames the representative path into a concrete trace. `refuteSymB` gives it to `refutesB` (the replay of `Replay.lean`, split out of `refuteB`), so `refuteSymB_sound : refuteSymB S tbls frame fuel = true → ¬ Safe S.closed` is `refutesB_sound`: no new replay theorem and no unreduced search. Shown on lost update with 2 processes (8 representatives of 13, trace of 5 states) and 3. An error that only `evalS` raises yields no trace: inconclusive (`symCx_inconclusive`).
 - **`.spock` files.** `elabRefineSym` and `elabModelSym` (`Surface/ElabSym.lean`) read `symmetry`: `symBlocks` gives type `i` of the setting block `i + 1`, and `hoist` turns the literals that hold permuted atoms into constants, which `tableOk` then checks. `ElabRefinesSym` and `ElabSafeSym` are the statements. `elabModel` and `elabRefine` are unchanged in meaning (`blockSize = 0`).
 - **The 4 models of `ci/certs_sym.txt`**, each on spock's count of representatives (`scripts/counts.lean` compares them):
@@ -215,7 +216,62 @@ Implemented (`formal/Pipeline/Pipeline/IR`, 3,039 lines; `Proofs/IR.lean`, `Proo
 
 Deviations from the text above: atoms encoded with type 0 until M4 gave them blocks; assumptions and invariants are lowered as one conjunction each; the `keys` guard also covers map update, and the sequence guard is `concat s (seq [])`.
 
-Not implemented, still proposed: the pointwise diff against Spock's own IR (M3 exit); the exact count, `Stab` and leads-to through the IR; bit vectors; retiring `formal/Cert`'s safety parts.
+Not implemented, still proposed: the pointwise diff against Spock's own IR (M3 exit); the exact count through the IR (`Stab`, leads-to and refinement through the IR are M8, done); bit vectors; retiring `formal/Cert`'s safety parts.
+
+### M8 status: liveness and refinement through the IR
+
+Implemented (`formal/Pipeline/Pipeline/View.lean`, 186 lines; `IR/Live.lean`, 148;
+`IR/Refine.lean`, 60; `Live.lean` and `Refine.lean` rewritten over views; `Proofs/IRLive.lean`,
+`Proofs/IRLiveNative.lean`, `Proofs/ElabRefineIR.lean`, `Proofs/ElabRefineIRNative.lean`; no
+`sorry`, standard axioms plus one `native_decide` axiom per compiled verdict):
+
+- **Statements.** `verifyStabIR_sound : verifyStabIR M P frame fuel cap = true → Safe M ∧ Stab M
+  P`, `verifyLeadsIR_sound : … → Safe M ∧ LeadsTo M P Q`, `verifyRefineIR_sound : verifyRefineIR
+  M A f frame fuel cap = true → ClosedRefines M A f`: the conclusions of the Typed TLA route.
+- **One check, two value types.** A `View X` holds an order on `X` and the initial states,
+  successors and per-fairness-action successors as lists. `View.Sound` relates it to a
+  transition system through `enc` and a predicate `C`: `cmp` decides equality, `enc` is
+  injective on `C`, and each list is sound and complete where it is defined (`sim_a`'s three
+  clauses). `View.stab_sound`, `View.leads_sound` and `View.closedRefines` are proved once
+  from `stab_rep`, `leadsTo_rep`, `fair_exit` and `refines_rep`. `checkStab`, `checkLeads` and
+  `checkRefine` are the instance at `Val` with `enc := id`; the IR's is `R s x := Canon s ∧
+  enc s = x`. `enc_inj` gives the state-changing agreement that enabledness and the
+  sub-action condition need. `subB_sound` and the `Val`-only copies of the checks are gone.
+- **Lowering.** `lowerModel M N fns` also lowers `M.fairness` to `model.fair` entries and each
+  expression of `fns` (the predicates, the mapping) to a function (`lowerModel_fair`,
+  `lowerModel_fn`). `A` is lowered on its own; the mapping's value is looked up among `A`'s
+  IR states.
+- **Corpus.** Of the 19 corpus models of `ci/certs.txt` (23 refinements), 14 (17 refinements)
+  are proved through the IR from the syntax tree: `increment_locked` (2), `peterson`,
+  `lock_hs` (2), `increment_seq` (2), the effect token ring (kernel, with `gate` `fair` and
+  `paxos` `one_acceptor`); `ewd840`, `par_reach`, `pcr_product`, `pcr_stages`, `paxos`
+  `three_acceptors`, `voting` `three_ballots`, `vote_proof`, `voucher_transaction`, `barriers`
+  (`native_decide`, with the other 3 of `ci/certs_sym.txt`). Each compiled theorem is
+  `ElabRefinesAgree`: `verifyRefineIR` equals `verifyRefineN` and `ClosedRefines` holds. Token
+  ring `Stab` through the IR: 3×3 (kernel), 5×5 and `token_ring.spock` `six` (compiled).
+- **Refused by the lowering.** `tlcmc` `graph_7`, `scheduling_allocator` `refinement`,
+  `allocator_implementation` `three_clients`, `write_through_cache` `two_procs` and `live` (6
+  refinements). In each, one term (`init`, `next`, a fairness action, or the mapping) has more
+  than 3·10^7 nodes as a tree: `elab` unrolls a recursive function or a fold 64 levels deep
+  with shared subterms, Typed TLA evaluates only the branch taken, and `lowerE` writes every
+  branch. `lowerWithin` counts nodes under a bound (`lowerCap`, 2^20) and refuses;
+  `…_tooLarge` state that, with `verifyRefineN` true. None is refused for bit vectors.
+  `vote_proof` needs frames of 1,024 locals (`voteProof_frame`).
+- **Negative tests through the IR.** A wrong mapping (`flipWrongMap_rejected_ir`,
+  `incrementLockedWrongMap_rejectedIR`, `paxosIdentity_rejectedIR`); fairness dropped
+  (`flipDropped_rejected_ir`, `gateHeld_rejectedIR`, `effectsTokenRingUnfair_rejectedIR`,
+  `ewd840Unfair_rejectedIR`, `pcrProductDropped_rejectedIR`) or weakened
+  (`flipWeak_rejected_ir`, `gateStarved_rejectedIR`); a spec liveness the model violates; a
+  fairness action outside `next` (`phantom_ir`, `ewd840Phantom_rejectedIR`); a token ring
+  mutant that never stabilizes.
+- **Cost.** The IR route is 1.5 to 3 times the Typed TLA route compiled (`barriers` 35 s
+  against 13 s; `SpockIR`'s evaluator is not precompiled). The four new proof files build in
+  73 s, 114 s, 199 s and 145 s on 4 shared CPUs; the kernel file peaks near 6 GB.
+
+Not implemented, still proposed: a lowering that shares subterms (let-binding or memoising
+`lowerE`), which the 5 refused models need, among them the corpus' one refinement under strong
+fairness; the checks on orbit representatives as a `View` instance (they exist beside it, "M7
+status"); completeness.
 
 ## Real `.spock` files (M5)
 
@@ -359,9 +415,9 @@ standard axioms plus one `native_decide` axiom per compiled verdict):
 
 Deviations from the text above:
 
-- **Not through the IR.** The check runs on Typed TLA values (`checkTree`'s instance of `Rep`),
-  not on `verifyIR`'s encoding. `refines_rep` is generic in the representation, so the IR and
-  symmetric instances are instantiations, not new theory; they are not written.
+- **Not through the IR** in M6a: the check ran on Typed TLA values only. M8 adds the IR
+  instance ("M8 status"); on orbit representatives the check is M7's, beside `View` and not
+  an instance of it ("M7 status").
 - **Sequences are a layout, not Typed TLA's.** Typed TLA has `seqEmpty`, `head`, `tail`,
   `seqAppend`, `seqLen` and `seqIdx` but no expression for a sequence of one element, so no
   non-empty sequence can be written. `elab` lays `Seq<T>` out as the pair of its length and a
@@ -455,9 +511,10 @@ Measured change cost: `mapOf` took 96 added lines and 0 edits in 4 minutes. It l
 | M5 | resolved-AST exporter, decoder, `elab`, census, pointwise diff on the corpus | 7–12; done, on the parser's tree ("M5 status") | token ring and Paxos `elab` pass the diff; the 9 surviving invariant mutants are killed | over 12 days for these two models |
 | M6a | refinement with weak and strong fairness on `Rep`; retire `formal/Cert` | 8–12; done: 19 of 19 corpus models with machine closure; nothing deleted ("M6a status") | the 18 corpus refinement certificates re-proved | — |
 | M7 | symmetry beyond safety: `Stab`, leads-to and `ClosedRefines` on representatives, `findViolationSym`, `symmetry` through `elab` | done ("M7 status") | the 4 refinements of `ci/certs_sym.txt` on spock's representative counts; a cycle `s → π s` outside `P`, a non-invariant rank and a broken refinement are rejected | cycles closed by a renaming need annotated quotients: rejected instead |
+| M8 | `Stab`, leads-to and refinement through the IR: the checks generic in the value type, `verifyStabIR`, `verifyLeadsIR`, `verifyRefineIR` | done: 14 of 19 corpus models (17 of 23 refinements); 5 refused by the lowering's size bound ("M8 status") | `verifyRefineIR = verifyRefineN` on each model that goes through; a wrong mapping and a dropped fairness are rejected through the IR | — |
 | M6 | census-ordered extensions; per-action fairness; fair-lasso violations; `choose` under symmetry | by census | — | under 50% of models elaborate after the top 5 extensions |
 
-Dependencies: M2 and M4's Typed TLA part need only M1. M4's IR part (exhaustive `evalF`, `verifyIRSym`) needs M3. M6a needs M3 (it reuses the IR route).
+Dependencies: M2 and M4's Typed TLA part need only M1. M4's IR part (exhaustive `evalF`, `verifyIRSym`) needs M3. M6a needs M3 (it reuses the IR route). M7 needs M4 and M6a. M8 needs M2, M3 and M6a.
 
 Totals:
 - To proved safety, `◇□` and leads-to verdicts with symmetry on hand terms, with the IR adequacy proof and symmetry through the IR: M1–M4, 18–32 days.

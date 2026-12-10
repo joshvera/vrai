@@ -33,7 +33,7 @@ def refineLine (file : File) (deps : List (String × File)) (model : String) (k 
   | .error e => (s!"rejected: {e}", false)
   | .ok r =>
     let (states, closed) := match Pipeline.search r.model with
-      | .ok S => (s!"{S.length} states", S.all fun s => Pipeline.subB
+      | .ok S => (s!"{S.length} states", S.all fun s => r.model.view.subB
           (Pipeline.succs r.model.next s) (r.model.fairness.map fun (a : Pipeline.Fair) => Pipeline.succs a.act s) s)
       | .error e => (e, true)
     let ok := Pipeline.verifyRefineN r.model r.spec r.map

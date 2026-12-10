@@ -25,6 +25,12 @@ decoder, and `elabModel` as the definition of the file's meaning. A declared sym
   P Q` hold for any trees and any rank. `verifyStabK`/`verifyStabN` and `verifyLeadsK`/`verifyLeadsN`
   compute the trees and the rank in the term. Sound only: completeness is not proved, so a
   rejection means nothing.
+- `View.lean`: a `View X` is a state space as the checks see it: an order on `X`, and the
+  initial states, the successors and the successors by each fairness action as lists.
+  `View.Sound` relates it to a transition system through `enc` and a validity predicate. The
+  liveness and refinement checks are written once, on views (`View.stab_sound`,
+  `View.leads_sound`, `View.closedRefines`), and used at `Val` (`Model.view`, `enc` the
+  identity) and at `SpockIR.Val` (`IR.view`). See "Liveness and refinement through the IR".
 - `Fair.lean`, `Closure.lean`, `Refine.lean`, `Scc.lean`, `RefineVerify.lean`: refinement under
   per-action weak and strong fairness, and machine closure of the model's fairness, each proved
   once. See "Refinement under fairness" below.
@@ -70,6 +76,44 @@ integers are unbounded and the IR's are checked i64, so `verifyIR` can be false 
 is true; the converse is `verifyIR_sound`.
 
 Not implemented: the pointwise diff of the hand terms against Spock's own IR dump.
+
+### Liveness and refinement through the IR (`View.lean`, `IR/Live.lean`, `IR/Refine.lean`)
+
+Implemented (plan M8). The three verdicts beyond safety run on the lowered program's states:
+
+    verifyStabIR_sound   : verifyStabIR M P frame fuel cap = true → Safe M ∧ Stab M P
+    verifyLeadsIR_sound  : verifyLeadsIR M P Q frame fuel cap = true → Safe M ∧ LeadsTo M P Q
+    verifyRefineIR_sound : verifyRefineIR M A f frame fuel cap = true → ClosedRefines M A f
+
+The statements are those of `verifyStabK`, `verifyLeadsK` and `verifyRefineK`. Each lowers the
+model with the predicates or the mapping (`lowerModel M N fns`: the fairness actions become
+the program's `model.fair` entries, the expressions its functions), searches the IR states
+with `searchIR`, and runs the same check as the Typed TLA route, on `IR.view c`. `A` is lowered
+separately, and the mapping is a function of `M`'s program whose value is looked up among
+`A`'s states.
+
+The checks are not copied. `View.stab_sound`, `View.leads_sound` and `View.closedRefines` are
+proved once from `stab_rep`, `leadsTo_rep`, `fair_exit` and `refines_rep`, for any `View` that
+is `Sound` with respect to `enc : S → X` and a predicate `C` on `S`:
+
+- `cmp` decides equality on `X`, and `enc` is injective on `C`. This is where a state-changing
+  step of `M` is one of the view (`enc_inj`), which enabledness and the sub-action condition need.
+- each oracle (initial states, successors, successors by a fairness action) is `ActSound`:
+  where it answers, every successor is in `C` and its `enc` is listed, and every listed value
+  is the `enc` of a successor. These are `sim_a`'s clauses (`Listed`).
+- a predicate is `PredSound`: where it answers, it answers as `eval` does.
+
+`Model.view_sound` is the instance with `enc := id` and `C := True`; `IR.view_sound` is the one
+with `C := Canon`, from `Lowers`.
+
+`lowerWithin` refuses a model one of whose terms has more than `cap` nodes as a tree (default
+`lowerCap`, 2^20). The lowering visits a term as a tree, and `elab` unrolls a recursive
+function or a fold with shared subterms, which Typed TLA evaluates lazily. Five corpus
+models are refused for that reason (table below).
+
+Not implemented: sharing in the lowering; the bit-vector constructors. The verdicts on orbit
+representatives ("Liveness, refinement and violations on representatives") are checks of
+their own beside `View`, not an instance of it.
 
 ## Verdicts on orbit representatives (`SymModel.lean`, `IR/Sym.lean`, `IR/CheckSym.lean`)
 
@@ -132,7 +176,9 @@ read at a representative `x` to the state `s`.
   closure by the sub-action rule, all at representatives. `SymRefine` is a model, a spec and a
   mapping over one list of constants; `verifyRefineSym_sound : verifyRefineSym S tbls frame fuel
   = true → ClosedRefines S.sm.closed S.sa.closed S.f`. The fairness helpers (`enabledIn`,
-  `levelB`, `leaveB`, `subB`) are `Refine.lean`'s, generic over `StateEq`.
+  `levelB`, `leaveB`, `subB`) are `Refine.lean`'s, on lists over a `StateEq`. They repeat
+  `View.enabledIn`, `View.levelB`, `View.leaveB` and `View.subB`: the relation `RepSym` is not
+  a function, which `View.Sound` takes (follow-up in the plan's "M7 status").
 - `findViolationSym S` searches on representatives, keeping for each its parent and the
   renaming composed from the hints, and un-renames the path into a concrete trace of `S.closed`.
   The trace is untrusted: `refuteSymB` hands it to `refutesB` (`Replay.lean`), so
@@ -220,8 +266,12 @@ certificates' exact test (`LGraph.mcB`) passes it, and `checkRefine` does not.
 Sound only. A rejection proves nothing; the negative theorems state `verifyRefine… = false`
 together with what does hold (for example the safety half).
 
-Not implemented: refinement through the IR (`verifyIR`'s route) and on orbit representatives;
-completeness; an exact machine-closure test.
+Refinement through the IR is `verifyRefineIR` ("Liveness and refinement through the IR").
+
+Refinement on orbit representatives is `verifyRefineSym` ("Liveness, refinement and violations
+on representatives").
+
+Not implemented: completeness; an exact machine-closure test.
 
 ## Verdicts about `.spock` files (`Surface/`)
 
@@ -399,6 +449,13 @@ for an elaborated model (`verifyStabSym` is not wired to `elabFull`'s `stabs`).
 | `ElabRefine.paxosThreeAcceptorsVoting`, `ElabRefine.votingThreeBallotsConsensus`, `ElabRefine.voucherIssueLifeCycle`, `ElabRefine.barriersSixBarrier` | `paxos.spock` `three_acceptors`, `voting.spock` `three_ballots`, `voucher_transaction.spock` `issue`, `barriers.spock` `six` | 3,921, 6,752, 4,199, 29,279 | `native_decide` | |
 | `ElabRefine.votingThreeAcceptorsConsensus`, `ElabRefine.germanControlCmp`, `ElabRefine.germanDataControl` (`ci/certs_sym.txt`, without reduction) | `voting.spock` `three_acceptors`, `german_control.spock` and `german_data.spock` `two_nodes` | 599, 1,461, 3,390 | `native_decide` | |
 | `ElabRefine.ewd840Unfair_rejected` (with `ewd840Unfair_safe`), `ElabRefine.pcrProductDropped_rejected`, `ElabRefine.pcrProductStrong`, `ElabRefine.paxosIdentity_rejected`, `ElabRefine.paxosSpecStronger_rejected`, `ElabRefine.writeThroughCacheWeak_rejected` (its two `SF` weakened), `ElabRefine.writeThroughCacheDropped_rejected`, `ElabRefine.ewd840Phantom_rejected` (a fairness action outside `next`) | negative tests: fairness dropped or weakened, wrong mapping, a spec liveness the model violates, a model that is not machine closed by the sub-action rule | | `native_decide` | |
+| `tokenRingStab33IR`, `tokenRingLeads33IR` : the statements of `tokenRingStab33`, `tokenRingLeads33`; `flipRefinesIR`, `flipRefinesStrongIR` : `ClosedRefines`; 6 negative theorems (`tokenRingMutantStab_ir`, `tokenRingFalseStab_ir`, `tokenRingFalseLeads_ir`, `flipWeak_rejected_ir`, `flipDropped_rejected_ir`, `flipWrongMap_rejected_ir`) | liveness and refinement through the IR: token ring 3x3, the 4-state model that needs `SF` | 27, 4 | kernel | 73 s for `Proofs/IRLive` |
+| `tokenRingStab55IR`; `Elab.tokenRingSixStabIR` : `ElabStab Gen.tokenRing "six" "stab"` | `◇□unique_token` through the IR | 3,125, 46,656 | `native_decide` | 114 s for `Proofs/IRLiveNative` |
+| `ElabRefine.incrementLockedAbstractIR`, `…RacyIR`, `petersonLockIR`, `lockHsLockIR`, `lockHsPetersonIR`, `incrementSeqAbstractIR`, `incrementSeqRacyIR`, `effectsTokenRingLiveIR`, `gateFairIR`, `paxosOneAcceptorVotingIR` : `ElabRefines`, as their namesakes without `IR` | refinement through the IR, from the syntax tree | 9, 9, 42, 28, 28, 9, 9, 6, 12, 25 | kernel | 199 s for `Proofs/ElabRefineIR`, about 6 GB |
+| `ElabRefine.incrementLockedWrongMap_rejectedIR`, `gateStarved_rejectedIR`, `gateHeld_rejectedIR`, `effectsTokenRingUnfair_rejectedIR`, `phantom_ir` | negative tests through the IR: wrong mapping, fairness weakened, fairness dropped (twice), a fairness action outside `next` | | kernel | |
+| `ElabRefine.ewd840SyncIR`, `parReachReachableIR`, `pcrProductStagesIR`, `pcrStagesCleanIR`, `paxosThreeAcceptorsVotingIR`, `votingThreeBallotsConsensusIR`, `voteProofConsensusIR` (frames of 1,024 locals), `voucherIssueLifeCycleIR`, `barriersSixBarrierIR`, `votingThreeAcceptorsConsensusIR`, `germanControlCmpIR`, `germanDataControlIR` : `ElabRefinesAgree file deps model k frame fuel` (both routes answer the same, and `ClosedRefines` holds) | refinement through the IR and on Typed TLA values in one run | 302, 393, 305, 83, 3,921, 6,752, 6,962, 4,199, 29,279, 599, 1,461, 3,390 | `native_decide` | 145 s for `Proofs/ElabRefineIRNative` |
+| `ElabRefine.tlcmc_tooLarge`, `schedulingAllocator_tooLarge`, `allocatorImplementation_tooLarge`, `writeThroughCache_tooLarge` (`two_procs`, and `live` against both specs): over `lowerCap`, `verifyRefineIR` false, `verifyRefineN` true; `voteProof_frame` | what the lowering refuses | | `native_decide` | |
+| `ElabRefine.ewd840Unfair_rejectedIR`, `pcrProductDropped_rejectedIR`, `paxosIdentity_rejectedIR`, `paxosSpecStronger_rejectedIR`, `ewd840Phantom_rejectedIR` | negative tests through the IR | | `native_decide` | |
 
 `spock check` reports 443 distinct states and 2,682 generated for `three_acceptors` with
 `symmetry = [Acceptor, Value]` added to the model, and 17,153 distinct for `three_ballots`;
@@ -408,7 +465,18 @@ The kernel does not finish Paxos with two acceptors through the IR, with or with
 
 `Proofs/IR` and `Proofs/IRNative` also check `verifyIR M = verifyK M` (token ring 3x3, Paxos
 one_acceptor, lost update with one and two transactions) and `verifyIR M = verifyN M` (Paxos
-three_acceptors).
+three_acceptors). For liveness and refinement: `verifyStabIR = verifyStabK` (token ring 3x3),
+`verifyRefineIR = verifyRefineK` (the 4-state model, `increment_locked`, the effect token ring,
+`gate` `fair`), and `verifyRefineIR = verifyRefineN` on the 12 models of `Proofs/ElabRefineIRNative`,
+as the first conjunct of `ElabRefinesAgree`.
+
+Of the 19 corpus models of `ci/certs.txt` (23 refinements, some models having two specs), 14
+(17 refinements) are proved through the IR, with `gate` `fair` and the 4 of `ci/certs_sym.txt`.
+The lowering's size bound refuses 5 models (6 refinements): `tlcmc` `graph_7`,
+`scheduling_allocator` `refinement`, `allocator_implementation` `three_clients`, and
+`write_through_cache` `two_procs` and `live`. The corpus' one refinement under strong fairness
+is among the refused, so strong fairness through the IR is shown on `gate` `fair` and the
+4-state model only.
 
 Negative tests in `Proofs/Kernel`: a token ring where node 0 may create a token at any time is safe
 but its `◇□unique_token` is rejected; `◇□(c[0] = 0)` and `unique_token ~> ¬unique_token` are rejected.
