@@ -165,7 +165,9 @@ fn lower_files(
         }
         None => (None, HashMap::new(), None),
     };
-    let resolved = crate::effects::resolve(file, base_model).map_err(one)?;
+    let resolved = crate::effects::resolve(file, base_model, &bindings).map_err(one)?;
+    // The effect traits are gone from the resolved file: their bindings are spent.
+    let bindings = bindings.into_iter().filter(|(t, _)| !resolved.ifaces.contains(t)).collect();
     let file: &ast::File = &resolved.file;
     let model = resolve_model(file, base_model).map_err(one)?;
     lower_prepared(&resolved, origin, Some(model), bindings, display_name, allow_abstract)
@@ -262,7 +264,7 @@ fn lower_prepared(
     }
     // Opacity again, on the typed program, failing closed (F0014 rev 2.7).
     if !crate::effects::skip_typed() {
-        crate::effects::typed::check(&lowerer.program).map_err(one)?;
+        crate::effects::typed::check(&lowerer.program, &resolved.reads).map_err(one)?;
     }
     let mut tags = crate::effects::typed::Tags::new();
     for (st, field, iface) in &resolved.fields {
@@ -276,7 +278,25 @@ fn lower_prepared(
         }
     }
     if !crate::effects::skip_typed() {
-        crate::effects::typed::linear(&lowerer.program, tags).map_err(one)?;
+        crate::effects::typed::linear(&lowerer.program, tags, &resolved.reads).map_err(one)?;
+    }
+    // The commit rule across actions (Leo's, F0014's on the source): after an operation, no
+    // step may call an action that can fail, an operation included.
+    if !resolved.ops.is_empty() {
+        let ops: HashSet<ActionId> = (0..lowerer.program.actions.len())
+            .map(|i| ActionId(i as u32))
+            .filter(|a| {
+                lowerer.program.actions[a.index()].op.as_ref().is_some_and(|op| !op.constructs())
+            })
+            .collect();
+        for (i, a) in lowerer.program.actions.iter().enumerate() {
+            a.body.visit(&mut |_| {}, &mut |callee| {
+                if ops.contains(&callee) {
+                    lowerer.opaque_effect_binds.insert((ActionId(i as u32), callee));
+                }
+            });
+        }
+        lowerer.check_commit_rules().map_err(one)?;
     }
     let program = &mut lowerer.program;
     // A library has no model to validate. Checking one still rejects a probability shape the

@@ -1,5 +1,7 @@
 //! Tests for traits, opaque `any Trait` fields, multi-impl model expansion, and linearity
-//! (`&self` borrow vs `self` move).
+//! (`&self` borrow vs `self` move). A trait of the model's file with no type parameters is an
+//! effect: Vrai's effect checks and handler substitution decide it (`effects::traits`), so the
+//! messages are theirs.
 
 const TOKEN_RING: &str = "
 const N: Int;
@@ -99,6 +101,7 @@ impl State {
 
 model ring {
     const N = 3;
+    type Net = any Net;
     init = State::init;
     next = State::next;
     invariants = [State::one_token];
@@ -128,9 +131,16 @@ fn models_expand_across_all_trait_implementations() {
         assert_eq!(prog.model.name, m);
     }
 
-    // Bare `ring` with multiple impls gives a helpful error naming the choices.
+    // Bare `ring`, which asks for every implementation, binds none.
     let msg = err(TOKEN_RING, Some("ring"));
-    assert!(msg.contains("multiple implementations"), "{msg}");
+    assert!(msg.contains("gives no handler for Net"), "{msg}");
+
+    // Without `type Net = any Net;` a model checks one implementation, the one it names.
+    let unpinned = TOKEN_RING.replace("    type Net = any Net;\n", "");
+    let file = spock_syntax::parse(&unpinned).expect("parses");
+    assert_eq!(spock_types::models(&file), vec!["ring", "good_only"]);
+    let msg = err(&unpinned, Some("ring"));
+    assert!(msg.contains("gives no handler for Net"), "{msg}");
 }
 
 #[test]
@@ -155,7 +165,12 @@ fn multiple_traits_expand_as_cartesian_product() {
             }
             action next(self) -> State { self }
         }
-        model all_combos { init = State::init; next = State::next; }
+        model all_combos {
+            type Net = any Net;
+            type Disk = any Disk;
+            init = State::init;
+            next = State::next;
+        }
     ";
     let file = spock_syntax::parse(source).expect("parses");
     assert_eq!(
@@ -177,33 +192,33 @@ fn multiple_traits_expand_as_cartesian_product() {
 fn opacity_forbids_field_access_inherent_methods_concrete_literals_eq_and_spec_fn_in_actions() {
     // 1. Direct field access on `any Net`
     let bad_field = TOKEN_RING.replace("self.net.pending() == 0", "self.net.buf.len() == 0");
-    assert!(err(&bad_field, Some("good_only")).contains("is opaque"));
+    assert!(err(&bad_field, Some("good_only")).contains("this is a Net, an interface"));
 
     // 2. Calling inherent method `GoodNet::secret` through `any Net`
     let bad_method = TOKEN_RING.replace("self.net.pending() == 0", "self.net.secret() == 0");
-    assert!(err(&bad_method, Some("good_only")).contains("has no method `secret`"));
+    assert!(err(&bad_method, Some("good_only")).contains("this is a Net, an interface"));
 
     // 3. Sneaking concrete `GoodNet` literal into `net: any Net` field
     let bad_ctor = TOKEN_RING.replace(
         "let net = Net::init();",
         "let net = GoodNet { buf: {} };",
     );
-    assert!(err(&bad_ctor, Some("good_only")).contains("expects `any Net`, found concrete"));
+    assert!(err(&bad_ctor, Some("good_only")).contains("GoodNet is a handler"));
 
     // 4. Comparing opaque `any Net` with `==`
     let bad_eq = TOKEN_RING.replace("self.net.pending() == 0", "self.net == self.net");
-    assert!(err(&bad_eq, Some("good_only")).contains("cannot be compared"));
+    assert!(err(&bad_eq, Some("good_only")).contains("this is a Net, an interface"));
 
     // 5. Direct `spec fn` call in an action
     let bad_spec = TOKEN_RING.replace("self.net.pending() == 0", "self.net.in_flight().len() == 0");
-    assert!(err(&bad_spec, Some("good_only")).contains("`spec fn`"));
+    assert!(err(&bad_spec, Some("good_only")).contains("is a `spec fn`"));
 
     // 6. Indirect `spec fn` call through a helper `fn` from an action
     let bad_indirect_spec = TOKEN_RING.replace(
         "require self.net.pending() == 0;",
         "require self.one_token();",
     );
-    assert!(err(&bad_indirect_spec, Some("good_only")).contains("uses a `spec fn`"));
+    assert!(err(&bad_indirect_spec, Some("good_only")).contains("is a `spec fn`"));
 
     // 7. `any Net` inside `Set<any Net>`
     let bad_container = "
@@ -217,14 +232,14 @@ fn opacity_forbids_field_access_inherent_methods_concrete_literals_eq_and_spec_f
         }
         model m { init = State::init; next = State::next; }
     ";
-    assert!(err(bad_container, Some("m")).contains("cannot appear inside"));
+    assert!(err(bad_container, Some("m")).contains("an interface type is only a struct field's type"));
 
     // 8. `enabled(self.net.recv())` inside an action
     let bad_enabled = TOKEN_RING.replace(
         "require self.net.pending() == 0;",
         "require !enabled(self.net.recv());",
     );
-    assert!(err(&bad_enabled, Some("good_only")).contains("`enabled(..)` cannot inspect"));
+    assert!(err(&bad_enabled, Some("good_only")).contains("this is a Net, an interface"));
 }
 
 #[test]
@@ -234,25 +249,25 @@ fn linearity_enforces_move_must_use_borrow_and_init_only() {
         "let (net2, res) = self.net.send((n + 1) % N);",
         "let (net1, _) = self.net.send(n);\n        let (net2, res) = self.net.send((n + 1) % N);",
     );
-    assert!(err(&dup, Some("good_only")).contains("use of moved value `self.net`"));
+    assert!(err(&dup, Some("good_only")).contains("that an operation already used"));
 
     // 2. Borrow after move: `self.net.pending()` after `self.net.send()`
     let borrow_after_move = TOKEN_RING.replace(
-        "require self.net.pending() == 0;\n        let (net2, res) = self.net.send((n + 1) % N);",
-        "let (net2, res) = self.net.send((n + 1) % N);\n        require self.net.pending() == 0;",
+        "let (net2, res) = self.net.send((n + 1) % N);",
+        "let (net2, res) = self.net.send((n + 1) % N);\n        let p = self.net.pending();",
     );
-    assert!(err(&borrow_after_move, Some("good_only")).contains("use of moved value `self.net`"));
+    assert!(err(&borrow_after_move, Some("good_only")).contains("that an operation already used"));
 
     // 3. Forgot to replace `net` in `Self { ..self }` on one branch (`Lost => self`)
     let forgot_branch = TOKEN_RING.replace("Lost => Self { ..self, net: net2 },", "Lost => self,");
-    assert!(err(&forgot_branch, Some("good_only")).contains("use of moved value `self.net`"));
+    assert!(err(&forgot_branch, Some("good_only")).contains("is dropped"));
 
     // 4. Forgot `net: net2` in struct update (`Self { ..self, has: ... }`)
     let forgot_update = TOKEN_RING.replace(
         "Delivered => Self { ..self, has: self.has.update(n, false), net: net2 },",
         "Delivered => Self { ..self, has: self.has.update(n, false) },",
     );
-    assert!(err(&forgot_update, Some("good_only")).contains("use of moved value `self.net`"));
+    assert!(err(&forgot_update, Some("good_only")).contains("is dropped"));
 
     // 5. Chained move works cleanly (`self.net -> n1 -> n2 -> State.net`)
     let chained = TOKEN_RING.replace(
@@ -268,7 +283,7 @@ fn linearity_enforces_move_must_use_borrow_and_init_only() {
         "let (net1, res) = self.net.send((n + 1) % N);\n        let net2 = Net::init();",
     );
     let msg = err(&ctor_in_next, Some("good_only"));
-    assert!(msg.contains("dropped") || msg.contains("only allowed during `init`"), "{msg}");
+    assert!(msg.contains("only the model's `init` makes a Net"), "{msg}");
 
     // 6b. Even if old net is consumed into a dead state via another action? Pure Net::init() in
     // `next` when `State` wasn't a carrier in `next`? Actually let's test direct `Net::init()`
@@ -291,7 +306,9 @@ fn linearity_enforces_move_must_use_borrow_and_init_only() {
         }
         model m { init = State::init; next = State::next; }
     ";
-    assert!(err(ctor_in_next_clean, Some("m")).contains("only allowed during `init`"));
+    // An operation gives the handler back: `drop_it(self) -> Bool` is refused where it is
+    // declared, before `Net::init()` in `next` would be.
+    assert!(err(ctor_in_next_clean, Some("m")).contains("an operation returns Net"));
 
     // 7. Moving out of `&self` borrowed receiver is rejected
     let move_from_borrow = "
@@ -312,7 +329,7 @@ fn linearity_enforces_move_must_use_borrow_and_init_only() {
         }
         model m { init = State::init; next = State::next; }
     ";
-    assert!(err(move_from_borrow, Some("m")).contains("borrowed via `&self`"));
+    assert!(err(move_from_borrow, Some("m")).contains("an interface type is only a struct field's type"));
 }
 
 #[test]
@@ -329,9 +346,9 @@ fn trait_conformance_errors_are_clear() {
             action init() -> State { let net = Net::init(); State { net } }
             action next(self) -> State { self }
         }
-        model m { init = State::init; next = State::next; }
+        model m { type Net = G; init = State::init; next = State::next; }
     ";
-    assert!(err(missing, Some("m")).contains("is missing `pending`"));
+    assert!(err(missing, Some("m")).contains("G has no function pending, a read of Net"));
 
     let wrong_self = "
         trait Net {
@@ -348,9 +365,9 @@ fn trait_conformance_errors_are_clear() {
             action init() -> State { let net = Net::init(); State { net } }
             action next(self) -> State { self }
         }
-        model m { init = State::init; next = State::next; }
+        model m { type Net = G; init = State::init; next = State::next; }
     ";
-    assert!(err(wrong_self, Some("m")).contains("expects `&self`, found `self`"));
+    assert!(err(wrong_self, Some("m")).contains("G::pending must be the read pending of Net"));
 
     let no_impls = "
         trait Net { action init() -> Self; }
@@ -361,7 +378,7 @@ fn trait_conformance_errors_are_clear() {
         }
         model m { init = State::init; next = State::next; }
     ";
-    assert!(err(no_impls, Some("m")).contains("has no implementations in scope"));
+    assert!(err(no_impls, Some("m")).contains("model m gives no handler for Net"));
 }
 
 #[test]
@@ -371,10 +388,7 @@ fn commit_rule_forbids_require_after_consuming_trait_action() {
         "require res == Sent::Delivered;\n        Self { ..self, has: self.has.update(n, false), net: net2 }",
     );
     let msg = err(&bad, Some("good_only"));
-    assert!(
-        msg.contains("cannot guard with `require` after consuming trait action"),
-        "got: {msg}"
-    );
+    assert!(msg.contains("`require` after an operation"), "got: {msg}");
 }
 
 #[test]
@@ -431,7 +445,7 @@ fn cross_module_traits_expand_and_pin_cleanly() {
             }
             action next(self) -> App { any k: db::Key { self.write(k) } }
         }
-        model app { init = App::init; next = App::next; }
+        model app { type db::Db = any db::Db; init = App::init; next = App::next; }
         model pinned { ..app; type db::Db = db::Mem; }
     ";
 
@@ -492,10 +506,10 @@ impl App {{
         App {{ db, seen: self.seen | {{0}} }}
     }}
 }}
-model m {{ init = App::init; next = App::next; }}"
+model m {{ type Db = Mem; init = App::init; next = App::next; }}"
     );
     let e = err(&direct, None);
-    assert!(e.contains("cannot guard with `require`"), "{e}");
+    assert!(e.contains("`require` after an operation"), "{e}");
 
     // 2. `one_of(dynamic_set)` after consuming trait op -> rejected (empty set would drop failure).
     let one_of_bypass = format!(
@@ -508,10 +522,10 @@ impl App {{
         App {{ db, seen: self.seen | {{x}} }}
     }}
 }}
-model m {{ init = App::init; next = App::next; }}"
+model m {{ type Db = Mem; init = App::init; next = App::next; }}"
     );
     let e = err(&one_of_bypass, None);
-    assert!(e.contains("cannot choose from a set (`one_of`)"), "{e}");
+    assert!(e.contains("`one_of` over a set that may be empty after an operation"), "{e}");
 
     // 3. Helper performs effect, caller `require`s afterwards -> rejected.
     let helper_commits = format!(
@@ -528,7 +542,7 @@ impl App {{
         app
     }}
 }}
-model m {{ init = App::init; next = App::next; }}"
+model m {{ type Db = Mem; init = App::init; next = App::next; }}"
     );
     let e = err(&helper_commits, None);
     assert!(e.contains("cannot guard with `require`"), "{e}");
@@ -548,7 +562,7 @@ impl App {{
         App {{ db, seen: self.seen | {{0}} }}
     }}
 }}
-model m {{ init = App::init; next = App::next; }}"
+model m {{ type Db = Mem; init = App::init; next = App::next; }}"
     );
     let e = err(&helper_guards, None);
     assert!(e.contains("may fail"), "{e}");
@@ -564,7 +578,7 @@ impl App {{
         App {{ db: db2, seen: self.seen | {{t}} }}
     }}
 }}
-model m {{ init = App::init; next = App::next; }}"
+model m {{ type Db = Mem; init = App::init; next = App::next; }}"
     );
     let e = err(&partial_second, None);
     assert!(e.contains("may fail"), "{e}");
@@ -584,14 +598,16 @@ impl App {{
         }}
     }}
 }}
-model m {{ init = App::init; next = App::next; }}"
+model m {{ type Db = Mem; init = App::init; next = App::next; }}"
     );
     let file = spock_syntax::parse(&total_second).expect("parses");
     let prog = spock_types::lower(&file, "test.spock", None).expect("total second op allowed");
-    prog.validate().expect("validates with trait metadata");
-    assert_eq!(prog.traits.len(), 1);
-    assert_eq!(prog.traits[0].name, "Db");
-    assert_eq!(prog.opaque_fields, vec![(0, 0)]);
+    prog.validate().expect("validates");
+    // An effect trait is substituted before lowering: no trait is left, and the handler's
+    // operations carry their op marks.
+    assert!(prog.traits.is_empty());
+    let put = prog.actions.iter().find(|a| a.name.ends_with("::put")).unwrap();
+    assert_eq!(put.op.as_ref().map(|o| (o.interface.as_str(), o.op.as_str())), Some(("Db", "put")));
     // `put` is total, `take_any` uses `one_of(self.rows)` so it is NOT total.
     let put_id = prog.actions.iter().position(|a| a.name.ends_with("::put")).unwrap() as u32;
     let take_id = prog.actions.iter().position(|a| a.name.ends_with("::take_any")).unwrap() as u32;

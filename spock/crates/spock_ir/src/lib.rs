@@ -326,13 +326,16 @@ pub struct OpSite {
     /// it gives only the handler.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub res: Option<Ty>,
+    /// Whether it is the interface's constructor (it takes no `self`), which only `init`
+    /// calls and which commits nothing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ctor: bool,
 }
 
 impl OpSite {
-    /// Whether the operation is the interface's constructor, which only `init` calls and
-    /// which commits nothing.
+    /// Whether the operation is the interface's constructor.
     pub fn constructs(&self) -> bool {
-        self.op == "new"
+        self.ctor
     }
 }
 

@@ -215,6 +215,7 @@ impl S {
 
 model both {
     type Node = {a, b};
+    type Net = any Net;
     init = S::init;
     next = S::next;
     invariants = S::inv;
@@ -492,6 +493,7 @@ impl App {
 
 model both {
     type Node = {a};
+    type net::Net = any net::Net;
     init = App::init;
     next = App::next;
 }

@@ -424,6 +424,9 @@ impl<'a> Lowerer<'a> {
         let mut pinned_target: Option<(&'a TypeExpr, Span)> = None;
         for entry in entries {
             if let ast::ModelEntry::Type { ty, ty_args, target, span } = entry {
+                if matches!(target.kind, TypeExprKind::AnyTrait(..)) {
+                    continue;
+                }
                 let entry_base = self.in_unit(0, |this| Ok(this.qualify(ty)))?;
                 if entry_base != base_key {
                     continue;

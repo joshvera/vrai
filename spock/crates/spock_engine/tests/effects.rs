@@ -60,19 +60,19 @@ fn an_operation_then_no_step_is_an_error() {
 /// A model whose `look` reads a flag through an operation and doesn't move `n`, while `flip`
 /// moves `n` forever: with `look` weakly fair, every behavior takes it.
 const FAIR_LOOK: &str = "
-interface Flag {
-    action new() -> Flag;
-    action load(self) -> (Flag, Bool);
+trait Flag {
+    action new() -> Self;
+    action load(self) -> (Self, Bool);
 }
 
 struct Sc { v: Bool }
 
-impl Sc {
+impl Flag for Sc {
     action new() -> Sc { Sc { v: false } }
     action load(self) -> (Sc, Bool) { (self, self.v) }
 }
 
-struct State { flag: Flag, n: Int, seen: Int }
+struct State { flag: any Flag, n: Int, seen: Int }
 
 impl State {
     action init() -> State {

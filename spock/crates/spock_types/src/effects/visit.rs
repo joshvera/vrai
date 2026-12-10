@@ -124,6 +124,8 @@ pub(super) fn visit_block<'f>(b: &'f Block, f: &mut impl FnMut(&'f Expr)) {
 /// Replaces interface names by handler names, in types and in `Net::new` paths.
 pub(super) struct Subst<'m> {
     pub(super) map: &'m HashMap<String, String>,
+    /// Also reads `any T` as `T` for each trait `T` of `map` (see [`super::traits::lift`]).
+    pub(super) unwrap_any: bool,
 }
 
 impl Subst<'_> {
@@ -171,6 +173,16 @@ impl Subst<'_> {
                     self.path_head(p);
                 }
                 args.iter_mut().for_each(|a| self.ty(a));
+            }
+            TypeExprKind::AnyTrait(p, ts)
+                if self.unwrap_any
+                    && ts.is_empty()
+                    && p.segments.len() == 1
+                    && self.map.contains_key(&p.segments[0].text) =>
+            {
+                let mut p = p.clone();
+                self.path_head(&mut p);
+                t.kind = TypeExprKind::Path(p, Vec::new());
             }
             // A trait is not an interface: only its arguments can name one.
             TypeExprKind::AnyTrait(_, ts) | TypeExprKind::Tuple(ts) => {

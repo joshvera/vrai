@@ -1,5 +1,10 @@
 //! End-to-end model-checking tests for traits, opaque `any Trait` fields, multi-impl model
 //! expansion, and linearity (`&self` vs `self`) across both CPU and VM backends.
+//!
+//! A trait of the model's file with no type parameters is an effect: the front end substitutes
+//! the model's handler before lowering (`spock_types::effects`), so the program has no opaque
+//! field and its handler operations carry op marks. SROA, COI and POR therefore leave such a
+//! program as it is; the engine lays the handler struct out as its fields instead.
 
 mod common;
 
@@ -257,12 +262,11 @@ fn wrapper_impl_composes_over_inner_concrete_impl() {
 
 #[test]
 fn sroa_flattens_opaque_traits_and_preserves_exact_counts_and_traces() {
+    // The handler is substituted: no opaque field is left for SROA to flatten, and the report
+    // shows the 3-field State with the handler as a nested ShittyNet struct.
     let prog = load(TOKEN_RING, "strict[Net=ShittyNet]");
-    let flat = spock_ir::sroa::flatten_opaque_fields(&prog).expect("ShittyNet flattens");
-    assert_eq!(flat.program.state_fields().len(), 4, "has, net$buf, net$dropped, retries");
-    assert_eq!(flat.program.opaque_fields, vec![(1, 0), (2, 0)]);
-
-    // Unflattened report on violation preserves exact 3-field State with nested ShittyNet struct.
+    assert!(prog.opaque_fields.is_empty());
+    assert!(spock_ir::sroa::flatten_opaque_fields(&prog).is_none());
     let rep = check_both(&prog);
     match &rep.outcome {
         Outcome::InvariantViolated { name, trace } => {
@@ -280,66 +284,16 @@ fn sroa_flattens_opaque_traits_and_preserves_exact_counts_and_traces() {
 fn coi_projects_dead_trait_subfields_and_replays_concrete_counterexamples() {
     use spock_engine::{Backend, Options, check_on};
 
-    // 1. `ring[Net=ShittyNet]`: BOTH `retries: 0..=2` and `net$dropped: 0..=1` are dead
-    //    (in `ring`, only `one_token` is checked, not `no_retries`). COI projects both away
-    //    and cuts distinct states dramatically while preserving `Outcome::Ok`.
-    let ring_shitty = load(TOKEN_RING, "ring[Net=ShittyNet]");
-    let flat_ring =
-        spock_ir::sroa::flatten_opaque_fields(&ring_shitty).expect("sroa flattens ShittyNet");
-    let coi_ring =
-        spock_ir::coi::project_dead_fields(&flat_ring.program).expect("coi projects dead fields");
-    assert!(
-        coi_ring.dead_fields.iter().any(|n| n == "retries")
-            && coi_ring.dead_fields.iter().any(|n| n.ends_with("dropped")),
-        "expected dead fields `retries` and `*dropped`, got {:?}",
-        coi_ring.dead_fields
-    );
-    coi_ring.program.validate().expect("COI program validates");
-
+    // COI leaves a program with handler operations as it is: `--coi` gives the exact answer.
     let base_opts = Options { workers: 1, ..Options::default() };
     let coi_opts = Options { workers: 1, coi: true, ..Options::default() };
-    let base_ring = check_on(&ring_shitty, &base_opts, Backend::MachineCode);
-    let red_ring = check_on(&ring_shitty, &coi_opts, Backend::MachineCode);
-    assert!(matches!(base_ring.outcome, Outcome::Ok));
-    assert!(matches!(red_ring.outcome, Outcome::Ok));
-    assert!(
-        red_ring.distinct * 3 <= base_ring.distinct,
-        "COI should reduce distinct states by >=3x ({} vs {})",
-        red_ring.distinct,
-        base_ring.distinct
-    );
-
-    // 2. `strict[Net=ShittyNet]`: `net$dropped: 0..=1` is dead, `retries` is read by `no_retries`.
-    //    COI must eliminate `net$dropped`, catch `State::no_retries`, and replay a real nested trace.
-    let shitty = load(TOKEN_RING, "strict[Net=ShittyNet]");
-    let flat_shitty =
-        spock_ir::sroa::flatten_opaque_fields(&shitty).expect("sroa flattens ShittyNet");
-    let coi_shitty = spock_ir::coi::project_dead_fields(&flat_shitty.program)
-        .expect("coi projects net$dropped");
-    assert!(
-        coi_shitty.dead_fields.iter().any(|n| n.ends_with("dropped")),
-        "expected dead subfield `dropped`, got {:?}",
-        coi_shitty.dead_fields
-    );
-    let base_shitty = check_on(&shitty, &base_opts, Backend::MachineCode);
-    let red_shitty = check_on(&shitty, &coi_opts, Backend::MachineCode);
-    let (base_name, base_trace) = match &base_shitty.outcome {
-        Outcome::InvariantViolated { name, trace } => (name, trace),
-        other => panic!("expected baseline violation, got {other:?}"),
-    };
-    let (red_name, red_trace) = match &red_shitty.outcome {
-        Outcome::InvariantViolated { name, trace } => (name, trace),
-        other => panic!("expected COI violation, got {other:?}"),
-    };
-    assert_eq!(base_name, red_name);
-    assert_eq!(base_trace.len(), red_trace.len(), "COI violation must have shortest trace length");
-    for st in red_trace {
-        assert_eq!(st.fields.len(), 3, "replayed COI trace must restore full 3-field State");
-        assert!(
-            matches!(st.fields[1], spock_ir::Value::Struct(_, ref fs) if fs.len() == 2),
-            "replayed COI trace must restore nested ShittyNet struct: {:?}",
-            st.fields[1]
-        );
+    for model in ["ring[Net=ShittyNet]", "strict[Net=ShittyNet]"] {
+        let prog = load(TOKEN_RING, model);
+        assert!(spock_ir::coi::project_dead_fields(&prog).is_none(), "{model}");
+        let base = check_on(&prog, &base_opts, Backend::MachineCode);
+        let coi = check_on(&prog, &coi_opts, Backend::MachineCode);
+        assert_eq!(base.distinct, coi.distinct, "{model}");
+        assert_eq!(format!("{:?}", base.outcome), format!("{:?}", coi.outcome), "{model}");
     }
 }
 
@@ -401,38 +355,12 @@ model m { init = State::init; next = State::next; invariants = [State::ok]; dead
         base_dead.distinct
     );
 
-    // 3. Disjoint linear trait pipelines (zero dead fields): POR collapses O(STAGES^2) -> O(STAGES),
-    //    and still catches an invariant violation (`rounds <= 1`) with genuine nested traces.
+    // 3. Two fields of one effect trait (`left` and `right: any Pipeline`) are refused for
+    //    now: a trace line's op names the trait, not the field.
     let dual_src = include_str!("../../../bench/traits/dual_pipeline_traits.spock");
-    let p_dual = load(dual_src, "dual_20");
-    let base_dual = check_on(&p_dual, &Options { workers: 1, ..Options::default() }, Backend::MachineCode);
-    let por_dual = check_on(&p_dual, &por_opts, Backend::MachineCode);
-    let por_dual_vm = check_on(&p_dual, &por_opts, Backend::Vm);
-    assert!(matches!(base_dual.outcome, Outcome::Ok));
-    assert!(matches!(por_dual.outcome, Outcome::Ok));
-    assert_eq!(por_dual.distinct, por_dual_vm.distinct);
-    assert_eq!(por_dual.generated, por_dual_vm.generated);
-    assert!(
-        por_dual.distinct * 10 <= base_dual.distinct,
-        "POR must reduce dual_20 by >=10x ({} vs {})",
-        por_dual.distinct,
-        base_dual.distinct
-    );
-
-    // Buggy version of dual_8 (`rounds <= 1` violated at round 2):
-    let dual_bug_src = dual_src.replace("self.rounds <= 2", "self.rounds <= 1");
-    let p_dual_bug = load(&dual_bug_src, "dual_8");
-    let por_bug = check_on(&p_dual_bug, &por_opts, Backend::MachineCode);
-    match &por_bug.outcome {
-        Outcome::InvariantViolated { name, trace } => {
-            assert_eq!(name, "State::rounds_bounded");
-            assert!(!trace.is_empty());
-            for st in trace {
-                assert_eq!(st.fields.len(), 5, "trace must have unflattened 5-field State");
-            }
-        }
-        other => panic!("POR must catch rounds_bounded violation: {other:?}"),
-    }
+    let refused = spock_types::load("dual.spock", dual_src, Some("dual_20"))
+        .expect_err("two fields of one effect trait are refused");
+    assert!(refused.message.contains("a second field of the interface Pipeline"));
 }
 
 #[test]
@@ -448,10 +376,8 @@ fn coi_and_por_match_exact_bfs_outcomes_across_corpus_and_trait_benchmarks() {
         ("specs/simple.spock", None),
         ("bench/traits/token_ring_traits.spock", Some("ring_shitty")),
         ("bench/traits/token_ring_traits.spock", Some("ring_audited")),
-        ("bench/traits/task_app_db_net.spock", Some("app_flaky_3")),
         ("bench/traits/two_phase_traits.spock", Some("four_rms_audited")),
         ("bench/traits/kv_rpc_traits.spock", Some("kv_3")),
-        ("bench/traits/dual_pipeline_traits.spock", Some("dual_8")),
     ];
     let tag = |o: &Outcome| match o {
         Outcome::Ok => "ok".to_owned(),

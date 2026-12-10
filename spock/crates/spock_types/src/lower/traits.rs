@@ -98,7 +98,8 @@ pub(crate) fn parse_model_spec(spec: &str) -> (&str, Vec<(&str, &str)>) {
     (base, bindings)
 }
 
-/// Expands a file's models across all implementations of unpinned `any Trait` fields in `file`
+/// Expands a file's models across all implementations of the `any Trait` fields a model asks for
+/// with `type Trait = any Trait;`, in `file`
 /// and any modules it `use`s under `root`. Falls back to single-file expansion if a `use`d file
 /// cannot be read (so lowering reports the `use` diagnostic per model as usual).
 pub(crate) fn expand_models_graph(
@@ -116,7 +117,8 @@ pub(crate) fn expand_models_graph(
     expand_models_units(&units)
 }
 
-/// Expands a file's models across all in-file implementations of any unpinned `any Trait` fields
+/// Expands a file's models across all in-file implementations of the `any Trait` fields a model
+/// asks for with `type Trait = any Trait;`
 /// referenced by each model's state struct.
 pub(crate) fn expand_models(file: &ast::File) -> Vec<String> {
     let single = Unit {
@@ -249,7 +251,7 @@ fn expand_models_units(units: &[Unit<'_>]) -> Vec<String> {
 
     let mut out = Vec::new();
     for m in model_list {
-        let (init_expr, pinned) = resolve_model_traits(units, m, &model_map, &specs);
+        let (init_expr, pinned, each) = resolve_model_traits(units, m, &model_map, &specs);
         // Each entry is `(display_key, base_key, arg_labels)`.
         let mut used_traits: Vec<(String, String, Vec<String>)> = Vec::new();
         if let Some((init_unit, init_expr)) = init_expr {
@@ -276,7 +278,13 @@ fn expand_models_units(units: &[Unit<'_>]) -> Vec<String> {
         }
         let unpinned: Vec<(String, Vec<String>)> = used_traits
             .into_iter()
-            .filter(|(disp, base, _)| !pinned.contains(disp) && !pinned.contains(base))
+            // Only on request: a model checks one implementation of each trait unless it
+            // says `type T = any T;`.
+            .filter(|(disp, base, _)| {
+                !pinned.contains(disp)
+                    && !pinned.contains(base)
+                    && (each.contains(disp) || each.contains(base))
+            })
             .map(|(disp, base, arg_labels)| {
                 let matching: Vec<String> = impls_by_trait
                     .get(&base)
@@ -355,7 +363,7 @@ fn resolve_model_traits<'a>(
     model: &'a ast::ModelItem,
     models: &HashMap<&'a str, &'a ast::ModelItem>,
     specs: &HashMap<String, (usize, &'a ast::SpecItem)>,
-) -> (Option<(usize, &'a ast::Expr)>, HashSet<String>) {
+) -> (Option<(usize, &'a ast::Expr)>, HashSet<String>, HashSet<String>) {
     let mut chain = Vec::new();
     let mut seen = HashSet::new();
     let mut cur = Some(model);
@@ -369,11 +377,21 @@ fn resolve_model_traits<'a>(
     chain.reverse();
     let mut init_expr: Option<(usize, &'a ast::Expr)> = None;
     let mut pinned: HashSet<String> = HashSet::new();
+    let mut each: HashSet<String> = HashSet::new();
     for m in chain {
         for entry in &m.entries {
             match entry {
+                // `type Net = any Net;`: check the model once per implementation of `Net`.
+                ast::ModelEntry::Type { ty, ty_args, target, .. }
+                    if ty_args.is_empty() && matches!(target.kind, TypeExprKind::AnyTrait(..)) =>
+                {
+                    let base = qualify_in_units(units, 0, ty);
+                    pinned.remove(&base);
+                    each.insert(base);
+                }
                 ast::ModelEntry::Type { ty, ty_args, .. } => {
                     let base = qualify_in_units(units, 0, ty);
+                    each.remove(&base);
                     if ty_args.is_empty() {
                         pinned.insert(base);
                     } else {
@@ -401,7 +419,7 @@ fn resolve_model_traits<'a>(
             }
         }
     }
-    (init_expr, pinned)
+    (init_expr, pinned, each)
 }
 
 fn collect_struct_traits<'a>(
@@ -576,6 +594,9 @@ impl<'a> Lowerer<'a> {
         let mut pins: HashMap<String, (&'a TypeExpr, Span)> = HashMap::new();
         for entry in entries {
             if let ast::ModelEntry::Type { ty, ty_args, target, span } = entry {
+                if matches!(target.kind, TypeExprKind::AnyTrait(..)) {
+                    continue; // `type T = any T;`: the model name binds it (`m[T=Impl]`).
+                }
                 let key = self.in_unit(0, |this| Ok(this.qualify(ty)))?;
                 if self.generic_traits.contains_key(&key) {
                     // Validated and applied when each generic trait instance is instantiated.
@@ -1332,6 +1353,7 @@ impl<'a> Lowerer<'a> {
             }
             Step::OneOf { domain, then, .. } => {
                 if let ir::Domain::Set(set_expr) = domain
+                    && !nonempty_literal(set_expr)
                     && let Some((op, _)) = committed
                 {
                     return fail_at(
@@ -1345,6 +1367,7 @@ impl<'a> Lowerer<'a> {
             }
             Step::Random { domain, .. } => {
                 if let ir::Domain::Set(set_expr) = domain
+                    && !nonempty_literal(set_expr)
                     && let Some((op, _)) = committed
                 {
                     return fail_at(
@@ -1959,8 +1982,12 @@ fn step_directly_can_stop(root: &Step) -> bool {
     while let Some(step) = stack.pop() {
         match step {
             Step::Stop => return true,
-            Step::OneOf { domain: ir::Domain::Set(_), .. }
-            | Step::Random { domain: ir::Domain::Set(_), .. } => return true,
+            Step::OneOf { domain: ir::Domain::Set(set), .. }
+            | Step::Random { domain: ir::Domain::Set(set), .. }
+                if !nonempty_literal(set) =>
+            {
+                return true;
+            }
             Step::Any(branches) if branches.is_empty() => return true,
             Step::Yield(_) | Step::Random { .. } => {}
             Step::Let { then, .. } | Step::OneOf { then, .. } | Step::Bind { then, .. } => {
@@ -1983,4 +2010,10 @@ fn step_directly_can_stop(root: &Step) -> bool {
         }
     }
     false
+}
+
+/// Whether `e` is a set written out with at least one element (`{a, b}`): a choice from it
+/// can't fail.
+fn nonempty_literal(e: &ir::Expr) -> bool {
+    matches!(&e.kind, ir::ExprKind::Set(xs) if !xs.is_empty())
 }

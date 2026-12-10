@@ -79,6 +79,7 @@ impl App {
 
 model both {
     type Node = {a, b};
+    type net::Net = any net::Net;
     init = App::init;
     next = App::next;
     invariants = App::inv;
@@ -215,6 +216,7 @@ impl App {
 
 model m {
     type Node = {a, b};
+    type Rpc = any Rpc;
     init = App::init;
     next = App::next;
     invariants = App::small;

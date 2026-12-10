@@ -16,16 +16,16 @@ type TMState = | Init | Done { committed: Bool }
 
 type Decision = | Commit | Abort
 
-interface Net {
-    action new() -> Net;
+trait Net {
+    action new() -> Self;
     // RM `rm` tells the TM it is prepared.
-    action prepared(self, rm: RM) -> Net;
+    action prepared(self, rm: RM) -> Self;
     // The TM takes one prepare.
-    action take_prepared(self) -> (Net, RM);
+    action take_prepared(self) -> (Self, RM);
     // The TM's decision, to every RM.
-    action decide(self, d: Decision) -> Net;
+    action decide(self, d: Decision) -> Self;
     // RM `rm` hears decision `d`.
-    action hear(self, rm: RM, d: Decision) -> Net;
+    action hear(self, rm: RM, d: Decision) -> Self;
 }
 
 struct Broadcast {
@@ -33,7 +33,7 @@ struct Broadcast {
     decided: Set<Decision>,
 }
 
-impl Broadcast {
+impl Net for Broadcast {
     action new() -> Broadcast { Broadcast { preps: {}, decided: {} } }
     action prepared(self, rm: RM) -> Broadcast { Broadcast { ..self, preps: self.preps | {rm} } }
     action take_prepared(self) -> (Broadcast, RM) {
@@ -51,7 +51,7 @@ struct Inboxes {
     inbox: Map<RM, Seq<Decision>>,
 }
 
-impl Inboxes {
+impl Net for Inboxes {
     action new() -> Inboxes { Inboxes { preps: {}, inbox: { r -> [] for r: RM } } }
     action prepared(self, rm: RM) -> Inboxes { Inboxes { ..self, preps: self.preps | {rm} } }
     action take_prepared(self) -> (Inboxes, RM) {
@@ -72,7 +72,7 @@ struct Bag {
     decided: Set<Decision>,
 }
 
-impl Bag {
+impl Net for Bag {
     action new() -> Bag { Bag { preps: {}, decided: {} } }
     action prepared(self, rm: RM) -> Bag { Bag { ..self, preps: self.preps | {rm} } }
     action take_prepared(self) -> (Bag, RM) {
@@ -90,7 +90,7 @@ struct SharedWire {
     wire: Seq<(RM, Decision)>,
 }
 
-impl SharedWire {
+impl Net for SharedWire {
     action new() -> SharedWire { SharedWire { preps: {}, wire: [] } }
     action prepared(self, rm: RM) -> SharedWire { SharedWire { ..self, preps: self.preps | {rm} } }
     action take_prepared(self) -> (SharedWire, RM) {
@@ -110,7 +110,7 @@ struct Lowest {
     decided: Set<Decision>,
 }
 
-impl Lowest {
+impl Net for Lowest {
     action new() -> Lowest { Lowest { preps: {}, decided: {} } }
     action prepared(self, rm: RM) -> Lowest { Lowest { ..self, preps: self.preps | {rm} } }
     action take_prepared(self) -> (Lowest, RM) {
@@ -131,7 +131,7 @@ struct State {
     tm_prepared: Set<RM>,
     // The RMs that have heard the decision (a ghost for `voters_hear_first`).
     heard: Set<RM>,
-    net: Net,
+    net: any Net,
 }
 
 impl State {

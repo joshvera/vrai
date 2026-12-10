@@ -78,7 +78,14 @@ pub struct InterfaceItem {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct OpDecl {
     pub name: Ident,
+    /// `action` for an operation (it steps the handler), `fn` for a read.
+    pub kind: FnKind,
     pub self_param: Option<Span>,
+    /// `fn m(&self) -> T`: a read of the handler that leaves it as it is.
+    pub read: bool,
+    /// `spec fn m(&self) -> T`: a read only invariants, properties and refinement mappings
+    /// make.
+    pub spec: bool,
     pub params: Vec<Param>,
     pub ret: TypeExpr,
     pub span: Span,

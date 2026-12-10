@@ -135,15 +135,15 @@ fn code_the_search_doesnt_run_doesnt_warn() {
 const WIRE: &str = "
 type RM;
 
-interface Net {
-    action new() -> Net;
-    action decide(self) -> Net;
-    action hear(self, rm: RM) -> Net;
+trait Net {
+    action new() -> Self;
+    action decide(self) -> Self;
+    action hear(self, rm: RM) -> Self;
 }
 
 struct Wire { wire: Seq<RM> }
 
-impl Wire {
+impl Net for Wire {
     action new() -> Wire { Wire { wire: [] } }
     action decide(self) -> Wire { Wire { wire: self.wire ++ [r for r: RM] } }
     action hear(self, rm: RM) -> Wire {
@@ -152,7 +152,7 @@ impl Wire {
     }
 }
 
-struct State { decided: Bool, heard: Set<RM>, net: Net }
+struct State { decided: Bool, heard: Set<RM>, net: any Net }
 
 impl State {
     action init() -> State { let net = Net::new(); State { decided: false, heard: {}, net } }

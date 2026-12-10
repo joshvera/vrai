@@ -273,6 +273,9 @@ fn item(i: &Item) -> J {
             "name": id(&m.name), "base": opt(&m.base, id),
             "entries": list(&m.entries, model_entry)}}),
         Item::Trait(_) => json!({"Unsupported": "trait"}),
+        Item::Interface(i) if i.ops.iter().any(|o| o.read || o.spec) => {
+            json!({"Unsupported": "trait with reads"})
+        }
         Item::Interface(i) => json!({"Interface": {
             "name": id(&i.name),
             "ops": list(&i.ops, |o| json!({"name": id(&o.name),
@@ -290,6 +293,8 @@ fn main() {
             println!("{}", json!({"spec": spec, "error": "parse"}));
             continue;
         };
+        // Effects are traits in the source; the Lean decoder reads them as interfaces.
+        let file = spock_types::lift_effect_traits(&file).unwrap_or(file);
         let doc = json!({"spec": spec, "items": list(&file.items, item)});
         let name = format!("{}.json", spec.replace('/', "_").trim_end_matches(".spock"));
         std::fs::write(format!("{out_dir}/{name}"), doc.to_string()).unwrap();

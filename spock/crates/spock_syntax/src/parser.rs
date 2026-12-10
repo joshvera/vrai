@@ -430,7 +430,11 @@ impl Parser {
             Tok::Keyword(Keyword::Spec) => self.spec_item().map(Item::Spec),
             Tok::Keyword(Keyword::Model) => self.model_item().map(Item::Model),
             // `interface` is a keyword only at the start of an item, so it stays a name.
-            Tok::Ident(word) if word == "interface" => self.interface_item().map(Item::Interface),
+            Tok::Ident(word) if word == "interface" => Err(Diagnostic::new(
+                self.span(),
+                "an effect is a trait now: `trait Net { action new() -> Self; .. }`, a field \
+                 `net: any Net`, and handlers `impl Net for Bag { .. }`",
+            )),
             _ => Err(self.unexpected(
                 "`use`, `const`, `type`, `struct`, `trait`, `impl`, `fn`, `action`, `spec`, `model` or \
                  `interface`",
@@ -820,33 +824,6 @@ impl Parser {
             span: start.to(body.span),
             body,
         })
-    }
-
-    fn interface_item(&mut self) -> Result<InterfaceItem> {
-        let start = self.bump().span;
-        let name = self.ident("the interface's name")?;
-        self.expect(Punct::LBrace)?;
-        let mut ops = Vec::new();
-        while !self.eat(Punct::RBrace) {
-            let op_start = self
-                .expect_kw(Keyword::Action)
-                .map_err(|_| self.unexpected("`action name(self, ..) -> T;` or `}`"))?;
-            let name = self.ident("an operation")?;
-            self.expect(Punct::LParen)?;
-            let mut self_param = None;
-            if self.at_kw(Keyword::SelfValue) {
-                self_param = Some(self.bump().span);
-                if !self.at(Punct::RParen) {
-                    self.expect(Punct::Comma)?;
-                }
-            }
-            let params = self.list(Punct::Comma, Punct::RParen, |p| p.param())?;
-            self.expect(Punct::Arrow)?;
-            let ret = self.type_expr()?;
-            let end = self.expect(Punct::Semi)?;
-            ops.push(OpDecl { name, self_param, params, ret, span: op_start.to(end) });
-        }
-        Ok(InterfaceItem { name, ops, span: start.to(self.prev_span()) })
     }
 
     fn param(&mut self) -> Result<Param> {

@@ -430,6 +430,7 @@ impl App {
 
 model m {
     type Node = {a};
+    type Rpc = any Rpc;
     init = App::init;
     next = App::next;
 }

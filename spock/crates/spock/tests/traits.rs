@@ -127,6 +127,7 @@ impl App {
 }
 
 model app {
+    type db::Db = any db::Db;
     init = App::init;
     next = App::next;
     invariants = [App::no_zombies];
