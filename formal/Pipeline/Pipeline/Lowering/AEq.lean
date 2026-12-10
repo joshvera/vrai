@@ -454,6 +454,26 @@ theorem eqE_sound {c : Cfg} {D : List Var} {Γ : Ren} {a b : Expr} {δ : FnEnv} 
     (h : eqE c D Γ a b = true) (hA : Agree D Γ ρ ρ') : evalM c δ ρ a = evalM c δ ρ' b :=
   or_sound (aeqE_sound a b) h hA
 
+/-- `a` returns the variable `x`, through aliases: `let y = x; … ret y`. -/
+def retsVar (x : Var) : Action → Bool
+  | .ret (.var x') => x' == x
+  | .letAct y (.var x') a => x' == x && retsVar y a
+  | _ => false
+
+theorem retsVar_eval {c : Cfg} : ∀ (a : Action) {x : Var} {ρ : ValEnv} {v : Val},
+    retsVar x a = true → evalM c .empty ρ (.var x) = .ok v → evalActionM c ρ a = ([v], false)
+  | .ret e, x, ρ, v, h, hv => by
+    cases e <;> simp only [retsVar, Bool.false_eq_true, beq_iff_eq] at h
+    subst h
+    simp [evalActionM, hv]
+  | .letAct y e a, x, ρ, v, h, hv => by
+    cases e <;> simp only [retsVar, Bool.false_eq_true, Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨rfl, h⟩ := h
+    simp only [evalActionM, hv]
+    exact retsVar_eval a h (by simp [evalM, ValEnv.extend])
+  | .req _ _, _, _, _, h, _ | .any _, _, _, _, h, _ | .oneOf _ _ _, _, _, _, h, _ => by
+    simp [retsVar] at h
+
 mutual
 /-- **Equivalence of actions**, along `Γ`. Besides the rules of `aeqE`: `let x = z` with `z`
 defined is an alias (`Ent.left`), and `let x = e; ret x` is `ret e`. -/
@@ -468,9 +488,9 @@ def aeqA (c : Cfg) (D : List Var) (Γ : Ren) : Action → Action → Bool
         | some y => (bound Γ z || D.contains z) && aeqA c D (.left x y :: Γ) a b
         | none => false
       | _ => false
-    let yieldLet : Bool := match a, b with
-      | .ret (.var x'), .ret e' => x' == x && eqE c D Γ e e'
-      | _, _ => false
+    let yieldLet : Bool := retsVar x a && match b with
+      | .ret e' => eqE c D Γ e e'
+      | _ => false
     pair || alias || yieldLet
   | .req p a, b => match b with
     | .req q b => eqE c D Γ p q && aeqA c D Γ a b
@@ -517,13 +537,13 @@ theorem aeqA_sound {c : Cfg} {D : List Var} : ∀ (a b : Action) {Γ : Ren} {ρ 
         simp only [evalActionM, evalM, hv]
         exact aeqA_sound _ _ h.2 (hA.left hy hv x)
       · cases h
-    · split at h
-      · next x' e' =>
-        simp only [Bool.and_eq_true, beq_iff_eq] at h
-        obtain ⟨rfl, h⟩ := h
-        simp only [evalActionM, ← eqE_sound (δ := .empty) h hA]
-        split <;> simp [evalM, ValEnv.extend]
-      · cases h
+    · simp only [Bool.and_eq_true] at h
+      obtain ⟨hr, h⟩ := h
+      cases b <;> simp only [Bool.false_eq_true] at h
+      simp only [evalActionM, ← eqE_sound (δ := .empty) h hA]
+      split
+      · exact retsVar_eval a hr (by simp [evalM, ValEnv.extend])
+      · rfl
   | .req p a, b, Γ, ρ, ρ', h, hA => by
     cases b <;> simp only [aeqA, Bool.false_eq_true, Bool.and_eq_true] at h
     simp only [evalActionM, eqE_sound (δ := .empty) h.1 hA, aeqA_sound _ _ h.2 hA]

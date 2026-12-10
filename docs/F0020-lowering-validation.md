@@ -2,7 +2,7 @@
 
 Status: implemented and proved end to end for a growing subset. The spike (unproved lift and
 normaliser) still runs for every model; the proved check (`checkLowering`, section "Proved
-check") passes for 80 corpus models, listed in `ci/lowercheck_proved.txt`.
+check") passes for 95 corpus models, listed in `ci/lowercheck_proved.txt`.
 
 ## Purpose and scope
 
@@ -128,19 +128,17 @@ checker right about the IR is right about `E`. Nothing is claimed when the IR ve
 | step | theorem | content |
 |---|---|---|
 | L2 | `VT`, `bk`, `VT.eqv` | IR values in `elabModel`'s layout (`bk`), value typing, int and range types as one type (`tyEqv`) |
-| L3 | `liftP_sound` | expressions: an IR expression that evaluates to `w` lifts to a term evaluating to `bk w` under `elabCfg` (checked i64, fuel `recDepth`) |
+| L3 | `liftP_sound`, `liftU_sound` | expressions: an IR expression that evaluates to `w` lifts to a term evaluating to `bk w` under `elabCfg` (checked i64, fuel `recDepth`); consecutive updates at one map key (the same local, literal or constant) are one `mapUpdate` of the entry (`updsO_index_group`) |
 | L4 | `liftS_sound`, `simS_match`, `simS_maps` | steps with a continuation: `let`, `oneOf` (from `maps(D, R)` with closed keys: one choice per key, then a `mapUpdate` chain from `mapEmpty`, as `elabModel` writes it), `any`, `if`, inlined action calls (`bind`), and `match` on a variant whose patterns are wildcards or constructors of variables and wildcards (one `isCtor` branch per constructor, as `elabModel` writes it) |
 | L6a | `lifted_safe` | `IRSafe c` gives `SafeC` of the lifted model, constraints, step properties and terminal predicate included; its first invariant is the state's declared types in `Surface.tyOk`'s shape (`tyOkT`, `tyOkT_sound`: ranges, sets, maps, tuples, structs, variants) |
-| L5 | `aeqE_sound`, `aeqA_sound`, `safeC_iff` | the lifted model and `E` are compared up to bound names, variables bound to a defined variable (`let p = self`), closed call-free subterms with equal values, and `let x = e; ret x` against `ret e`; models equal part by part, constraints, step properties and terminal included, have the same `SafeC` (`safeC_iff`) |
+| L5 | `aeqE_sound`, `aeqA_sound`, `safeC_iff` | the lifted model and `E` are compared up to bound names, variables bound to a defined variable (`let p = self`), closed call-free subterms with equal values, and `let x = e; let y = x; … ret y` against `ret e` (`retsVar`); models equal part by part, constraints, step properties and terminal included, have the same `SafeC` (`safeC_iff`) |
 | L6 | `checkLowering_sound` | the above composed |
 
 **CI.** `ci/lowercheck.py --proved ci/lowercheck_proved.txt` fails unless the proved check
 passes for exactly the listed models.
 
-**Coverage today.** 80 of 238 models pass. Of the rest, 23 lift and are compared: 12
-`acp_*` models differ in `next` (the IR updates two fields of one map entry as two update
-paths; `elabModel` writes one `mapUpdate` with a struct), 6 differ in normalisation or in the
-number of invariants, 5 check sequence types, which `tyOkT` does not lift yet. 135 are
+**Coverage today.** 95 of 238 models pass. Of the rest, 8 lift and are compared: 5 check
+sequence types, which `tyOkT` does not lift yet, and 3 differ in normalisation. 135 are
 refused by the lift (`next` 71, `init` 40, invariants 16, assumptions 8). Refusals, by first
 cause: `match` expressions and match steps with nested patterns, `len` on sets and maps, map
 literals, `subsets`/`unionAll`/`min` builtins, `lo..<hi` ranges, comprehensions over several

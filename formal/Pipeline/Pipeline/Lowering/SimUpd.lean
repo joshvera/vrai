@@ -327,6 +327,53 @@ theorem updsO_index {k v : SpockIR.Expr} {pa : List PathStep}
       rw [hl, updsO]
       simp only [List.mapM_cons, hs, hq, hv, hy, bind, Except.bind, pure, Except.pure, updsO]
 
+/-- The update loop runs its first update, then the rest on the result. -/
+theorem updsO_cons_split (a : List PathStep × SpockIR.Expr)
+    (l : List (List PathStep × SpockIR.Expr)) (o : Option IVal) :
+    updsO ev (a :: l) o = (updsO ev [a] o >>= fun z => updsO ev l (some z)) := by
+  obtain ⟨pa, v⟩ := a
+  cases pa with
+  | nil =>
+    cases o <;> (simp only [updsO]; cases ev v <;> rfl)
+  | cons s q =>
+    cases o with
+    | none => rfl
+    | some cur =>
+      simp only [updsO, bind_assoc, pure_bind]
+
+/-- **Updates at one map key in a row**: each updates the key's value in turn. -/
+theorem updsO_index_more {k : SpockIR.Expr} {kv : IVal} (hk : ev k = .ok kv)
+    {rest : List (List PathStep × SpockIR.Expr)} {w : IVal} :
+    ∀ (G : List (List PathStep × SpockIR.Expr)) {es : List (IVal × IVal)} {z1 : IVal},
+      updsO ev (G.map (fun u => (.index k :: u.1, u.2)) ++ rest)
+          (some (.map (SpockIR.Val.put kv z1 es))) = .ok w →
+      ∃ z, updsO ev G (some z1) = .ok z ∧
+        updsO ev rest (some (.map (SpockIR.Val.put kv z es))) = .ok w
+  | [], es, z1, h => ⟨z1, rfl, h⟩
+  | (pa, v) :: G, es, z1, h => by
+    obtain ⟨kv', z2, hk', hz2, hr⟩ := updsO_index h
+    rw [hk] at hk'
+    cases hk'
+    rw [lookup_put_self, put_put_self] at *
+    obtain ⟨z, hz, hr'⟩ := updsO_index_more hk G hr
+    refine ⟨z, ?_, hr'⟩
+    rw [updsO_cons_split, hz2]
+    exact hz
+
+/-- **A group of updates at one map key**: the key's value updated by all of them in order,
+the rest on the result. -/
+theorem updsO_index_group {k v : SpockIR.Expr} {pa : List PathStep}
+    {G rest : List (List PathStep × SpockIR.Expr)} {es : List (IVal × IVal)} {w : IVal}
+    (h : updsO ev ((.index k :: pa, v) ::
+      (G.map (fun u => (.index k :: u.1, u.2)) ++ rest)) (some (.map es)) = .ok w) :
+    ∃ kv z, ev k = .ok kv ∧ updsO ev ((pa, v) :: G) (SpockIR.Val.lookup kv es) = .ok z ∧
+      updsO ev rest (some (.map (SpockIR.Val.put kv z es))) = .ok w := by
+  obtain ⟨kv, z1, hk, hz1, hr⟩ := updsO_index h
+  obtain ⟨z, hz, hr'⟩ := updsO_index_more hk G hr
+  refine ⟨kv, z, hk, ?_, hr'⟩
+  rw [updsO_cons_split, hz1]
+  exact hz
+
 end loop
 
 /-! ### The lift -/
@@ -452,6 +499,65 @@ theorem allField_of {ups : List Up} (h : allFieldB ups = true) : AllField (ups.m
     | field i => exact ⟨i, pa.map PStep.ir, rfl⟩
     | index _ _ => simp at this
 
+/-- Two keys that are the same simple expression: a local, a literal, a constant. -/
+def sameKey : SpockIR.Expr → SpockIR.Expr → Bool
+  | .mk (.local_ a) t, .mk (.local_ b) t' => a == b && t == t'
+  | .mk (.int a) t, .mk (.int b) t' => a == b && t == t'
+  | .mk (.bool a) t, .mk (.bool b) t' => a == b && t == t'
+  | .mk (.const a) t, .mk (.const b) t' => a == b && t == t'
+  | .mk (.atom ta a) t, .mk (.atom tb b) t' => ta == tb && a == b && t == t'
+  | _, _ => false
+
+theorem sameKey_eq {a b : SpockIR.Expr} (h : sameKey a b = true) : a = b := by
+  unfold sameKey at h
+  split at h <;> simp_all
+
+/-- The updates after the first at the same key `k`, with the key step dropped, and the rest. -/
+def keyGroup (k : SpockIR.Expr) : List Up → List Up × List Up
+  | [] => ([], [])
+  | u :: rest => match u.path with
+    | .index k' _ :: pa =>
+      if sameKey k k' then
+        let gr := keyGroup k rest
+        ({ u with path := pa } :: gr.1, gr.2)
+      else ([], u :: rest)
+    | _ => ([], u :: rest)
+
+theorem keyGroup_ir (k : SpockIR.Expr) : ∀ ups : List Up,
+    ups.map Up.ir = ((keyGroup k ups).1.map Up.ir).map (fun u => (.index k :: u.1, u.2)) ++
+      (keyGroup k ups).2.map Up.ir
+  | [] => rfl
+  | ⟨path, v, tv⟩ :: rest => by
+    cases path with
+    | nil => simp [keyGroup]
+    | cons s pa =>
+      cases s with
+      | field i => simp [keyGroup]
+      | index k' tk' =>
+        by_cases e : sameKey k k' = true
+        · obtain rfl := sameKey_eq e
+          have := keyGroup_ir k rest
+          simp [keyGroup, e, Up.ir, PStep.ir, this]
+        · simp [keyGroup, e]
+
+theorem keyGroup_ok {C : Cx} {N : Nat} {sc : Scope} (k : SpockIR.Expr) : ∀ {ups : List Up},
+    (∀ u ∈ ups, u.Ok C N sc) →
+      (∀ u ∈ (keyGroup k ups).1, u.Ok C N sc) ∧ (∀ u ∈ (keyGroup k ups).2, u.Ok C N sc)
+  | [], _ => by simp [keyGroup]
+  | ⟨path, v, tv⟩ :: rest, h => by
+    have ih := keyGroup_ok k (ups := rest) fun u hu => h u (List.mem_cons_of_mem _ hu)
+    have h0 := h _ List.mem_cons_self
+    cases path with
+    | nil => simpa [keyGroup] using h
+    | cons s pa =>
+      cases s with
+      | field i => simpa [keyGroup] using h
+      | index k' tk' =>
+        by_cases e : sameKey k k' = true
+        · simp only [keyGroup, e, ↓reduceIte, List.mem_cons, forall_eq_or_imp]
+          exact ⟨⟨⟨fun s hs => h0.1 s (List.mem_cons_of_mem _ hs), h0.2⟩, ih.1⟩, ih.2⟩
+        · simpa [keyGroup, e] using h
+
 /-- What the untouched fields of a struct update are read from: the base if it is a variable,
 else the variable `x` it is bound to. -/
 def boundOf (x : Var) : TypedTLA.Expr → TypedTLA.Expr
@@ -468,8 +574,9 @@ def liftU (C : Cx) (x : Var) : Nat → TypedTLA.Expr → TyId → List Up → Op
     | .index k tk :: pa => do
       let (kt, vt) ← mapTys C t
       if !tyEqv C.c.prog tyFuel (tyOf k) kt then none
-      let inner ← liftU C x d (.mapIdx cur tk) vt [{ u with path := pa }]
-      liftU C x d (.mapUpdate cur tk inner) t rest
+      let gr := keyGroup k rest
+      let inner ← liftU C x d (.mapIdx cur tk) vt ({ u with path := pa } :: gr.1)
+      liftU C x d (.mapUpdate cur tk inner) t gr.2
     | .field _ :: _ => do
       if !allFieldB (u :: rest) then none
       let (_, ts) ← structOf C t
@@ -567,7 +674,8 @@ theorem liftU_sound {x : Var} (hx : unused sc x = true) : ∀ (d : Nat) {cur : T
         · cases h
         · next hkt =>
           simp only [Bool.not_eq_true', Bool.not_eq_false] at hkt
-          cases hi : liftU C x d (.mapIdx cur tk) vt [{ path := pa, v := v, tv := tv }] with
+          cases hi : liftU C x d (.mapIdx cur tk) vt
+              ({ path := pa, v := v, tv := tv } :: (keyGroup k rest).1) with
           | none => simp [hi] at h
           | some inner =>
           simp only [hi, Option.bind_some] at h
@@ -582,16 +690,21 @@ theorem liftU_sound {x : Var} (hx : unused sc x = true) : ∀ (d : Nat) {cur : T
               · cases hm
           obtain ⟨vm, im⟩ := mapTys_vt hm vc
           have hw' : updsO (evalF n C.c fuel env)
-              ((.index k :: pa.map PStep.ir, v) :: rest.map Up.ir) (some (.map es)) = .ok w := hw
-          obtain ⟨kv, z, hk, hz, hrw⟩ := updsO_index hw'
+              ((.index k :: pa.map PStep.ir, v) ::
+                (((keyGroup k rest).1.map Up.ir).map (fun u => (.index k :: u.1, u.2)) ++
+                  (keyGroup k rest).2.map Up.ir)) (some (.map es)) = .ok w := by
+            rw [← keyGroup_ir]; exact hw
+          obtain ⟨kv, z, hk, hz, hrw⟩ := updsO_index_group hw'
           have hks := hu0.1 (.index k tk) List.mem_cons_self
           obtain ⟨ek, vk⟩ := hks n fuel δ ρ env kv hR hk
           replace vk := VT.eqv _ hkt vk
-          have hin : ∀ u ∈ [({ path := pa, v := v, tv := tv } : Up)], u.Ok C N sc := by
+          have hg := keyGroup_ok k hrest
+          have hin : ∀ u ∈ ({ path := pa, v := v, tv := tv } : Up) :: (keyGroup k rest).1,
+              u.Ok C N sc := by
             intro u hu
-            simp only [List.mem_singleton] at hu
-            subst hu
-            exact ⟨fun s hs => hu0.1 s (List.mem_cons_of_mem _ hs), hu0.2⟩
+            rcases List.mem_cons.1 hu with rfl | hu
+            · exact ⟨fun s hs => hu0.1 s (List.mem_cons_of_mem _ hs), hu0.2⟩
+            · exact hg.1 u hu
           obtain ⟨ei, vi⟩ := liftU_sound hx d hi hin hR (δ := δ) (uo := SpockIR.Val.lookup kv es)
             (fun old hold => by
               refine ⟨?_, ?_⟩
@@ -601,7 +714,7 @@ theorem liftU_sound {x : Var} (hx : unused sc x = true) : ∀ (d : Nat) {cur : T
               · obtain ⟨q, hq, hqv⟩ := lookup_mem hold
                 exact hqv ▸ (VTM_iff.1 vm q hq).2)
             (by simpa [Up.ir] using hz)
-          refine liftU_sound hx d h hrest hR (fun u hu => ?_) hrw
+          refine liftU_sound hx d h hg.2 hR (fun u hu => ?_) hrw
           cases hu
           refine ⟨?_, mapTys_mk hm (vtm_put vk vi vm) (incK_put vk vm im)⟩
           simp [evalM, ec, ek, ei, bk, put_bk vk vm im]
