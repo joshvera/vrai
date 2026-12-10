@@ -61,7 +61,25 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   -- M6a: sequences, a used file's methods, an effect's handler
   ``Pipeline.Proofs.ElabRefine.incrementSeqAbstract, ``Pipeline.Proofs.ElabRefine.incrementSeqRacy,
   ``Pipeline.Proofs.ElabRefine.lockHsLock, ``Pipeline.Proofs.ElabRefine.lockHsPeterson,
-  ``Pipeline.Proofs.ElabRefine.effectsTokenRingLive]
+  ``Pipeline.Proofs.ElabRefine.effectsTokenRingLive,
+  -- M7: liveness, refinement and violations on orbit representatives
+  ``Pipeline.IR.lowerVal_lowers, ``Pipeline.IR.orbitAll_sound, ``Pipeline.IR.checkStabSym_sound,
+  ``Pipeline.IR.checkLeadsSym_sound, ``Pipeline.IR.verifyStabSym_sound,
+  ``Pipeline.IR.verifyLeadsSym_sound, ``Pipeline.IR.checkRefineSym_sound,
+  ``Pipeline.IR.lowerRef_lowers, ``Pipeline.IR.verifyRefineSym_sound,
+  ``Pipeline.refutesB_sound, ``Pipeline.IR.refuteSymB_sound,
+  ``Pipeline.Proofs.lostLive3_stab, ``Pipeline.Proofs.lostLive3_leads,
+  ``Pipeline.Proofs.lostLive3_false_rejected, ``Pipeline.Proofs.pass_held,
+  ``Pipeline.Proofs.passCycle_rejected, ``Pipeline.Proofs.namedRank_rejected,
+  ``Pipeline.Proofs.lostFlag3, ``Pipeline.Proofs.lostFlagUnfair_rejected,
+  ``Pipeline.Proofs.lostFlagWrongMap_rejected, ``Pipeline.Proofs.lostFlagNoStep_rejected,
+  ``Pipeline.Proofs.passFlag_fair, ``Pipeline.Proofs.passFlagCycle_rejected,
+  ``Pipeline.Proofs.lostUpdateTwoSym_violation, ``Pipeline.Proofs.lostUpdateThreeSym_unsafe,
+  ``Pipeline.Proofs.symCx_inconclusive,
+  ``Pipeline.Surface.elabRefinesSym, ``Pipeline.Surface.elabSafeSym,
+  ``Pipeline.Proofs.ElabRefineSym.paxosOneAcceptorSafe,
+  ``Pipeline.Proofs.ElabRefineSym.paxosOneAcceptorVoting,
+  ``Pipeline.Proofs.ElabRefineSym.paxosIdentity_rejected]
 
 def native : List Lean.Name := [``Pipeline.Proofs.tokenRing55, ``Pipeline.Proofs.tokenRing66,
   ``Pipeline.Proofs.paxosThree, ``Pipeline.Proofs.paxosThreeBallots,
@@ -94,7 +112,13 @@ def native : List Lean.Name := [``Pipeline.Proofs.tokenRing55, ``Pipeline.Proofs
   ``Pipeline.Proofs.ElabRefine.parReachReachable,
   ``Pipeline.Proofs.ElabRefine.writeThroughCacheWeak_rejected,
   ``Pipeline.Proofs.ElabRefine.writeThroughCacheDropped_rejected,
-  ``Pipeline.Proofs.ElabRefine.ewd840Phantom_rejected]
+  ``Pipeline.Proofs.ElabRefine.ewd840Phantom_rejected,
+  ``Pipeline.Proofs.ElabRefineSymNative.votingThreeAcceptorsConsensus,
+  ``Pipeline.Proofs.ElabRefineSymNative.votingThreeAcceptorsSafe,
+  ``Pipeline.Proofs.ElabRefineSymNative.germanControlCmp,
+  ``Pipeline.Proofs.ElabRefineSymNative.germanDataControl,
+  ``Pipeline.Proofs.ElabRefineSymNative.germanDataIdentity_rejected,
+  ``Pipeline.Proofs.ElabRefineSymNative.votingSpecStronger_rejected]
 
 /-- Theorems that follow from a compiled verdict: they carry that verdict's axiom. -/
 def derived : List (Lean.Name × Lean.Name) := [

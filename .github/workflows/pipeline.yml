@@ -18,7 +18,9 @@ jobs:
     # their negative tests.
     # M6a: refinement under per-action weak and strong fairness (Pipeline/Refine) with machine
     # closure of the model's fairness (Pipeline/Closure), every refinement of ci/certs.txt
-    # through elabRefine, and the diff of elabRefine against the IR's refinement entries.
+    # through elabRefine, the diff of elabRefine against the IR's refinement entries, and
+    # (M7) Stab, leads-to, refinement and violations on orbit representatives, with the 4
+    # refinements of ci/certs_sym.txt through elabRefineSym.
     runs-on: jog
     timeout-minutes: 90
     steps:

@@ -23,8 +23,22 @@ structure StateInfo where
   edges : List (Nat × List Nat × List Bool)
 
 /-- The indices of the lists that hold `x`. -/
-def holders (x : Val) (ls : List (List Val)) : List Nat :=
-  ls.zipIdx.filterMap fun (l, i) => if memB x l then some i else none
+def holders {V : Type} [StateEq V] (x : V) (ls : List (List V)) : List Nat :=
+  ls.zipIdx.filterMap fun (l, i) => if StateEq.mem x l then some i else none
+
+/-- The ranks of `Pipeline.Scc` for each fairness condition of the spec (`strongA`: which are
+strong), on the graph `infos` of a model whose fairness conditions are `strongM`. -/
+def ranksOf (strongM strongA : List Bool) (infos : Array StateInfo) :
+    Array (Array (List Nat)) :=
+  (strongA.zipIdx.map fun (strong, j) =>
+    let inU : Array Bool := (infos.toList.map fun i => strong || i.en.getD j false).toArray
+    Scc.ranks
+      { strong := strongM
+        edges := (infos.toList.map fun i => i.edges.filterMap fun (y, ls, steps) =>
+          if inU.getD y false && !steps.getD j true then some (y, ls) else none).toArray
+        enabled := (infos.toList.map (·.enabled)).toArray
+        recs := (infos.toList.map fun i => !strong || i.en.getD j false).toArray }
+      inU).toArray
 
 /-- The hints of a refinement check, from the model's states in `Val.cmp` order. -/
 def hints (M A : Model) (f : Expr) (S : List Val) : Hints :=
@@ -41,15 +55,7 @@ def hints (M A : Model) (f : Expr) (S : List Val) : Hints :=
       edges := ((succs M.next s).filter fun s' => !eqB s' s).map fun s' =>
         let u' := maps.getD (ix s') default
         (ix s', holders s' cs, bs.map fun bl => memB u' bl && !eqB u' u) }).toArray
-  let rks : Array (Array (List Nat)) := (A.fairness.zipIdx.map fun (b, j) =>
-    let inU : Array Bool := (infos.toList.map fun i => b.strong || i.en.getD j false).toArray
-    Scc.ranks
-      { strong := M.fairness.map (·.strong)
-        edges := (infos.toList.map fun i => i.edges.filterMap fun (y, ls, steps) =>
-          if inU.getD y false && !steps.getD j true then some (y, ls) else none).toArray
-        enabled := (infos.toList.map (·.enabled)).toArray
-        recs := (infos.toList.map fun i => !b.strong || i.en.getD j false).toArray }
-      inU).toArray
+  let rks := ranksOf (M.fairness.map (·.strong)) (A.fairness.map (·.strong)) infos
   { map := fun s => maps.getD (ix s) default
     en := fun s => match infos[ix s]? with
       | some i => i.en

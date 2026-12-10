@@ -285,49 +285,52 @@ theorem leadsTo_sound {M : Model} {P Q : Expr} {t u : VTree} {rk : Val → Nat}
 
 /-! ## An untrusted rank, computed in the term -/
 
-/-- A graph on the states of a tree, with a rank per state: `succ` are the edges that count,
-`w` is what each of them adds. -/
-inductive RankTree where
+/-- A graph on the nodes of a tree, with a rank per node: `succ` are the edges that count,
+`w` is what each of them adds. The nodes are Typed TLA states here and orbit representatives
+in `Pipeline.IR.LiveSym`. -/
+inductive RankTree (α : Type) where
   | leaf
-  | node (l : RankTree) (x : Val) (succ : List Val) (w : Nat) (rk : Nat) (r : RankTree)
+  | node (l : RankTree α) (x : α) (succ : List α) (w : Nat) (rk : Nat) (r : RankTree α)
 
 namespace RankTree
 
-/-- The rank of `y`, `0` when absent. -/
-def get (y : Val) : RankTree → Nat
-  | leaf => 0
-  | node l x _ _ k r => match Val.cmp y x with
-    | .lt => get y l
-    | .eq => k
-    | .gt => get y r
+variable {α : Type}
 
-/-- The graph on `t`'s states, in `t`'s shape, all ranks `0`. -/
-def ofVTree (succ : Val → List Val) (w : Val → Nat) : VTree → RankTree
+/-- The rank of `y`, `0` when absent. -/
+def get (cmp : α → α → Ordering) (y : α) : RankTree α → Nat
+  | leaf => 0
+  | node l x _ _ k r => match cmp y x with
+    | .lt => get cmp y l
+    | .eq => k
+    | .gt => get cmp y r
+
+/-- The graph on `t`'s nodes, in `t`'s shape, all ranks `0`. -/
+def ofTree (succ : α → List α) (w : α → Nat) : Tree α → RankTree α
   | .leaf => leaf
-  | .node l x r => node (ofVTree succ w l) x (succ x) (w x) 0 (ofVTree succ w r)
+  | .node l x r => node (ofTree succ w l) x (succ x) (w x) 0 (ofTree succ w r)
 
 /-- One round: every rank becomes the largest `rank s' + w` over its edges, read from `whole`.
 The flag says whether a rank changed. -/
-def round (whole : RankTree) : RankTree → RankTree × Bool
+def round (cmp : α → α → Ordering) (whole : RankTree α) : RankTree α → RankTree α × Bool
   | leaf => (leaf, false)
   | node l x ss w k r =>
-    let k' := ss.foldl (fun m s' => max m (whole.get s' + w)) 0
-    match round whole l, round whole r with
+    let k' := ss.foldl (fun m s' => max m (whole.get cmp s' + w)) 0
+    match round cmp whole l, round cmp whole r with
     | (l', cl), (r', cr) => (node l' x ss w k' r', cl || cr || k' != k)
 
 /-- Rounds until nothing changes, at most `fuel`. On a graph whose weighted cycles all have
-weight `0` the result is the longest weighted path from each state. -/
-def iterate : Nat → RankTree → RankTree
+weight `0` the result is the longest weighted path from each node. -/
+def iterate (cmp : α → α → Ordering) : Nat → RankTree α → RankTree α
   | 0, g => g
-  | fuel + 1, g => match round g g with
-    | (g', true) => iterate fuel g'
+  | fuel + 1, g => match round cmp g g with
+    | (g', true) => iterate cmp fuel g'
     | (g', false) => g'
 
 end RankTree
 
 /-- A rank for `checkStab`: the largest number of moves out of `¬P` states on a path from `s`. -/
-def stabRank (M : Model) (P : Expr) (t : VTree) (fuel : Nat) : RankTree :=
-  (RankTree.ofVTree (moves M) (fun s => if holdsB P s then 0 else 1) t).iterate fuel
+def stabRank (M : Model) (P : Expr) (t : VTree) (fuel : Nat) : RankTree Val :=
+  (RankTree.ofTree (moves M) (fun s => if holdsB P s then 0 else 1) t).iterate Val.cmp fuel
 
 /-- The `P ∧ ¬Q` states of `t` and what they reach before `Q`. -/
 def leadsRegion (M : Model) (P Q : Expr) (t : VTree) (fuel : Nat) : VTree :=
@@ -335,23 +338,23 @@ def leadsRegion (M : Model) (P Q : Expr) (t : VTree) (fuel : Nat) : VTree :=
     (t.toList.filter (fun s => holdsB P s && !holdsB Q s)) fuel
 
 /-- A rank for `checkLeads`: the longest path of moves between `¬Q` states from `s`. -/
-def leadsRank (M : Model) (Q : Expr) (u : VTree) (fuel : Nat) : RankTree :=
-  (RankTree.ofVTree
+def leadsRank (M : Model) (Q : Expr) (u : VTree) (fuel : Nat) : RankTree Val :=
+  (RankTree.ofTree
     (fun s => if holdsB Q s then [] else (moves M s).filter (fun s' => !holdsB Q s'))
-    (fun _ => 1) u).iterate fuel
+    (fun _ => 1) u).iterate Val.cmp fuel
 
 /-! ## Search, rank and check in one closed term -/
 
 /-- `checkStab` on a tree, with the rank computed from it. -/
 def stabOn (M : Model) (P : Expr) (t : VTree) (fuel : Nat) : Bool :=
   let g := stabRank M P t fuel
-  checkStab M P t (g.get ·)
+  checkStab M P t (g.get Val.cmp ·)
 
 /-- `checkLeads` on a tree, with the region and the rank computed from it. -/
 def leadsOn (M : Model) (P Q : Expr) (t : VTree) (fuel : Nat) : Bool :=
   let u := leadsRegion M P Q t fuel
   let g := leadsRank M Q u fuel
-  checkLeads M P Q t u (g.get ·)
+  checkLeads M P Q t u (g.get Val.cmp ·)
 
 /-- `◇□P` for the kernel. `fuel` bounds the search's depth and the rank's rounds. -/
 def verifyStabK (M : Model) (P : Expr) (fuel : Nat := 1000) : Bool :=
