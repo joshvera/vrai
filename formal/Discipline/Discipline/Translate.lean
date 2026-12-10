@@ -646,7 +646,9 @@ def multiRecv (L : Layout) (F : Fr) (e : Expr) : StateT (List FnReq) TM (Nat × 
       need h c; pure (c, h, .inl (some (kl, ke)))
     | _, _ => throw "an operation at a key that is not a local, or in a value that is not a state"
   | .local_ l => match F.sh.get l with
-    | .inst h h₀ c av => need h c; pure (c, h, .inr (h₀, av))
+    | .inst h h₀ c av =>
+      if L.cf.length ≤ c then throw "an operation on an instance of no carrier field"
+      need h c; pure (c, h, .inr (h₀, av))
     | _ => throw "an operation on a local that is not a handler"
   | _ => throw "an operation on an expression that is not a handler"
 

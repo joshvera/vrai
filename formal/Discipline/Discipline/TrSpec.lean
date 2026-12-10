@@ -633,8 +633,8 @@ inductive MRecv (L : Layout) (F : Fr) : Expr → Nat → Var → MHow → Prop
       L.keyed c = true → F.sh.get s = .st h → exprKind ke = .local_ kl →
       (F.sh.get kl).view = .data → F.current h c = true → MRecv L F e c h (.inl (some (kl, ke)))
   | inst {e : Expr} {l : LocalId} {h h₀ : Var} {c : Nat} {av : Option Var} :
-      exprKind e = .local_ l → F.sh.get l = .inst h h₀ c av → F.current h c = true →
-      MRecv L F e c h (.inr (h₀, av))
+      exprKind e = .local_ l → F.sh.get l = .inst h h₀ c av → c < L.cf.length →
+      F.current h c = true → MRecv L F e c h (.inr (h₀, av))
 
 /-! ## The relation -/
 
@@ -1085,13 +1085,16 @@ theorem multiRecv_spec {e : Expr} {st : List FnReq} {k : Nat}
   · next l hk =>
     split at h
     · next hh h₀ c av hs =>
+      by_cases hlt : L.cf.length ≤ c
+      · rw [X.ite_t (c := L.cf.length ≤ c) hlt] at h; xs at h
+      rw [X.ite_f (c := L.cf.length ≤ c) hlt] at h
       cases hcur : F.current hh c with
       | false => simp only [hcur, Bool.false_eq_true, ite_false] at h; xs at h
       | true =>
         simp only [hcur, ite_true] at h; xs at h
         obtain ⟨_, _, _, he, rfl⟩ := h
         cases he
-        exact ⟨_, _, _, rfl, .inst hk hs hcur⟩
+        exact ⟨_, _, _, rfl, .inst hk hs (Nat.lt_of_not_le hlt) hcur⟩
     · xs at h
   · xs at h
 

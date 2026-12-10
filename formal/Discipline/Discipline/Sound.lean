@@ -2686,6 +2686,431 @@ theorem Inv.liveTup (hm : L.multi = true) (hI : Inv L F k real ph env) :
   let ⟨xs, h1, h2⟩ := (hI.cur hm).1
   ⟨xs, h1, h2, ((hI.cur hm).2 F.live 0 (F.current_live 0)).1⟩
 
+/-! ## Operations on a model with several carrier fields -/
+
+theorem stepsSince_append (h : Var) (a b : Var) (c : Nat) :
+    ∀ st : List (Var × Var × Nat), stepsSince h (st ++ [(a, b, c)]) =
+      match stepsSince h st with
+      | some cs => some (cs ++ [c])
+      | none => if a == h then some [c] else none
+  | [] => by simp [stepsSince]
+  | (a', b', c') :: rest => by
+    simp only [List.cons_append, stepsSince]
+    split
+    · simp [List.map_append]
+    · exact stepsSince_append h a b c rest
+
+/-- After an operation on carrier field `c` from the live handle to `h'`, a handle current for
+`c''` is `h'`, or was current for `c''` before and `c'' ≠ c`. -/
+theorem Fr.current_step (F : Fr) (sh' : Shapes) (h' : Var) (c : Nat) {hh : Var} {c'' : Nat}
+    (hc : ({ F with sh := sh', live := h', steps := F.steps ++ [(F.live, h', c)] } : Fr).current
+      hh c'' = true) : hh = h' ∨ (F.current hh c'' = true ∧ c'' ≠ c) := by
+  by_cases e : hh = h'
+  · exact Or.inl e
+  right
+  simp only [Fr.current, Fr.since, beq_iff_eq, e, ite_false, stepsSince_append] at hc
+  by_cases el : hh = F.live
+  · subst el
+    have hcur : F.current F.live c'' = true := F.current_live c''
+    refine ⟨hcur, ?_⟩
+    revert hc
+    cases stepsSince F.live F.steps <;> simp (config := { contextual := true })
+  · simp only [Fr.current, Fr.since, beq_iff_eq, el, ite_false]
+    revert hc
+    cases stepsSince hh F.steps with
+    | none => simp [Ne.symm el]
+    | some cs => simp (config := { contextual := true })
+
+
+theorem part_set_ne {cf : List Nat} (hm : 1 < cf.length) {xs : List Val} {c c' : Nat}
+    (hne : c' ≠ c) (v : Val) : part cf c' (.tuple (xs.set c v)) = part cf c' (.tuple xs) := by
+  rw [part_multi hm, part_multi hm]
+  simp [List.getD_eq_getElem?_getD, List.getElem?_set_ne (Ne.symm hne)]
+
+
+/-- An operation on carrier field `c` from the live handle, whose new handle `h'` is the live
+handle with component `c` replaced, keeps `CurOK`. -/
+theorem CurOK.step {env : CEnv} (hcur : CurOK L F k env) (hm : L.multi = true) {xs : List Val}
+    (hlv : env F.live = .hnd (.tuple xs)) {c : Nat} {mq : Val} {h' : Var}
+    (hh' : env h' = .hnd (.tuple (xs.set c mq))) {kk : Nat} (hkk : k ≤ kk) (h'kk : h' < kk)
+    (hfr : h' ≠ F.fr) (sh' : Shapes) :
+    CurOK L { F with sh := sh', live := h', steps := F.steps ++ [(F.live, h', c)] } kk env :=
+  fun _ => by
+  obtain ⟨⟨xs0, hx0, hlen⟩, hold⟩ := hcur hm
+  rw [hlv] at hx0; cases hx0
+  refine ⟨⟨xs.set c mq, hh', by simpa using hlen⟩, fun hh c'' hc => ?_⟩
+  rcases Fr.current_step F sh' h' c hc with rfl | ⟨hc', hne⟩
+  · exact ⟨h'kk, hfr, _, _, hh', hh', rfl⟩
+  · obtain ⟨hlt, hne', m, m', e1, e2, hp⟩ := hold hh c'' hc'
+    rw [hlv] at e2; cases e2
+    refine ⟨Nat.lt_of_lt_of_le hlt hkk, hne', m, _, e1, hh', ?_⟩
+    rw [hp, part_set_ne (Layout.multi_iff.1 hm) hne]
+
+
+/-- An operation at a path of the handle runs the handler action on the part at that path. -/
+theorem hd_callP {c : Ctx} {fuel : Nat} {n : OpName} {a : ActionId}
+    (h : L.impl n = some a) (pc : PathV) (q : List PathV) (vs : List Val) :
+    (hd (L.den c fuel)) Val (OpE.call n (pc :: q) vs) = opAt (L.den c fuel) a (pc :: q) vs := by
+  simp [hd, Layout.den, h]
+
+theorem opAt_comp (K : Den) {o : ActionId} {c : Nat} {q : List PathV} {args : List Val}
+    {xs : List Val} (hc : c < xs.length) {r m' : Val} :
+    (opAt K o (.component c :: q) args).Run (.tuple xs) (.ok r m') ↔
+      ∃ t t' mq, readPath q xs[c] = .ok t ∧ (opProg K o args).Run t (.ok r t') ∧
+        updatePath q xs[c] t' = .ok mq ∧ m' = .tuple (xs.set c mq) := by
+  rw [opAtP_ok, readPath_comp hc]
+  constructor
+  · rintro ⟨t, t', h1, h2, h3⟩
+    rw [updatePath_comp hc] at h3
+    cases hu : updatePath q xs[c] t' with
+    | error e => rw [hu] at h3; cases h3
+    | ok mq => rw [hu] at h3; cases h3; exact ⟨t, t', mq, h1, h2, hu, rfl⟩
+  · rintro ⟨t, t', mq, h1, h2, h3, rfl⟩
+    refine ⟨t, t', h1, h2, ?_⟩
+    rw [updatePath_comp hc, h3]; rfl
+
+theorem opAt_comp_err (K : Den) {o : ActionId} {c : Nat} {q : List PathV} {args : List Val}
+    {xs : List Val} (hc : c < xs.length) {s : Val} {e : Err}
+    (h : (opAt K o (.component c :: q) args).Run (.tuple xs) (.err e s)) :
+    readPath q xs[c] = .error e ∨ (∃ t s', readPath q xs[c] = .ok t ∧ (opProg K o args).Run t (.err e s')) ∨
+      ∃ t r t', readPath q xs[c] = .ok t ∧ (opProg K o args).Run t (.ok r t') ∧
+        updatePath q xs[c] t' = .error e := by
+  rcases opAtP_err K h with h1 | ⟨t, s', h1, h2⟩ | ⟨t, r, t', h1, h2, h3⟩
+  · rw [readPath_comp hc] at h1; exact Or.inl h1
+  · rw [readPath_comp hc] at h1; exact Or.inr (Or.inl ⟨t, s', h1, h2⟩)
+  · rw [readPath_comp hc] at h1
+    rw [updatePath_comp hc] at h3
+    refine Or.inr (Or.inr ⟨t, r, t', h1, h2, ?_⟩)
+    cases hu : updatePath q xs[c] t' with
+    | error e' => rw [hu] at h3; cases h3; rfl
+    | ok mq => rw [hu] at h3; cases h3
+
+/-- Where a part at the path of an operation can be read, one can be put back. -/
+theorem upd_exists {q : List PathV} (hq : q = [] ∨ ∃ kv, q = [.index kv]) {b t : Val}
+    (hr : readPath q b = .ok t) (t' : Val) : ∃ mq, updatePath q b t' = .ok mq := by
+  rcases hq with rfl | ⟨kv, rfl⟩
+  · exact ⟨t', rfl⟩
+  · rw [readPath_index] at hr
+    exact idxV_put hr t'
+
+
+section core
+
+/-- A handle current for `c` has the live handle's part `c`. -/
+theorem cur_part (hm : L.multi = true) (hI : Inv L F k real ph env) {xs : List Val}
+    (hlv : env F.live = .hnd (.tuple xs)) {cc : Nat} (hcc : cc < xs.length) {hh : Var}
+    (hc : F.current hh cc = true) {m : Val} (he : env hh = .hnd m) : part L.cf cc m = xs[cc] := by
+  obtain ⟨-, -, m1, m2, e1, e2, hp⟩ := (hI.cur hm).2 hh cc hc
+  rw [he] at e1; cases e1
+  rw [hlv] at e2; cases e2
+  rw [hp, part_multi_get (Layout.multi_iff.1 hm) hcc]
+
+/-- The receiver of an operation on carrier field `c` of a state: the live handle's part `c`. -/
+theorem mrecv_st (hn : L.cf.Nodup) (hm : L.multi = true) (hI : Inv L F k real ph env) {xs : List Val}
+    (hlv : env F.live = .hnd (.tuple xs)) (hlen : xs.length = L.cf.length) {s : LocalId}
+    {ty ty' : TyId} {i cc : Nat} {h : Var} (hci : L.carOf i = some cc) (hs : F.sh.get s = .st h)
+    (hcur : F.current h cc = true) (n : Nat) {tr : Val}
+    (he : evalF (n + 2) c fuel real (.mk (.field (.mk (.local_ s) ty) i) ty') = .ok tr) :
+    ∃ hcc : cc < xs.length, tr = xs[cc] ∧ ∃ t, env h = .hnd t ∧ part L.cf cc t = xs[cc] := by
+  have hm' := Layout.multi_iff.1 hm
+  obtain ⟨hc, rfl⟩ := Layout.carOf_some hci
+  have hcc : cc < xs.length := hlen ▸ hc
+  simp only [evalF] at he
+  rcases hI.loc.get s with ⟨h1, _⟩ | ⟨v, w, h1, _, hrs⟩
+  · rw [h1] at he; cases he
+  rw [h1] at he
+  rw [hs] at hrs
+  obtain ⟨t, T, fs, hht, rfl, hf, rfl⟩ := hrs
+  have hlt : L.cf[cc] < fs.length := (fitsF_multi hm' _).1 hf _ (List.getElem_mem hc)
+  have hx : (plugF L.cf fs t)[L.cf[cc]]? = some (part L.cf cc t) := by
+    rw [plugF_at hm' hn _ _ hc, List.getElem?_eq_getElem hlt]; rfl
+  simp only [bind, Except.bind, pure, Except.pure, hx] at he
+  cases he
+  exact ⟨hcc, cur_part hm hI hlv hcc hcur hht, t, hht, cur_part hm hI hlv hcc hcur hht⟩
+
+theorem evalF_index (n : Nat) (env' : SpockIR.Env) (b ke : Expr) (ty : TyId) :
+    evalF (n + 1) c fuel env' (.mk (.index b ke) ty) =
+      (do let bv ← evalF n c fuel env' b; let kv ← evalF n c fuel env' ke; idxV bv kv) := by
+  simp only [evalF]
+  refine bind_congr_right _ fun bv => bind_congr_right _ fun kv => ?_
+  cases bv <;> rfl
+
+/-- The receiver of an operation at a key of a per-key carrier field `c` of a state: the entry
+at the key of the live handle's part `c`. -/
+theorem mrecv_stK (hn : L.cf.Nodup) (hm : L.multi = true) (hI : Inv L F k real ph env)
+    {xs : List Val} (hlv : env F.live = .hnd (.tuple xs)) (hlen : xs.length = L.cf.length)
+    {s kl : LocalId} {ty ty' tyr : TyId} {i cc : Nat} {h : Var} {ke : Expr}
+    (hci : L.carOf i = some cc) (hs : F.sh.get s = .st h) (hke : exprKind ke = .local_ kl)
+    (hkd : (F.sh.get kl).view = .data) (hcur : F.current h cc = true) (n : Nat) {tr : Val}
+    (he : evalF (n + 3) c fuel real
+      (.mk (.index (.mk (.field (.mk (.local_ s) ty) i) ty') ke) tyr) = .ok tr) :
+    ∃ hcc : cc < xs.length, ∃ kv, real[kl]? = some kv ∧ ph[kl]? = some kv ∧
+      idxV xs[cc] kv = .ok tr ∧ ∃ t, env h = .hnd t ∧ part L.cf cc t = xs[cc] := by
+  obtain ⟨tyk, rfl⟩ := exprKind_eq hke
+  rw [evalF_index] at he
+  obtain ⟨bv, hbv, he⟩ := M.bind_ok he
+  obtain ⟨kv, hkv, he⟩ := M.bind_ok he
+  obtain ⟨hcc, rfl, t, ht, hpt⟩ := mrecv_st hn hm hI hlv hlen hci hs hcur n hbv
+  simp only [evalF] at hkv
+  rcases hI.loc.get kl with ⟨h1, _⟩ | ⟨v, w, h1, h2, hrk⟩
+  · rw [h1] at hkv; cases hkv
+  rw [h1] at hkv
+  cases hkv
+  have hvw := RelV.eq_of_view hrk hkd
+  subst hvw
+  exact ⟨hcc, _, h1, h2, he, t, ht, hpt⟩
+
+
+/-- The receiver of an operation on an instance current for carrier field `c`: the live
+handle's part `c`. -/
+theorem mrecv_inst0 (hm : L.multi = true) (hI : Inv L F k real ph env)
+    {xs : List Val} (hlv : env F.live = .hnd (.tuple xs)) (hlen : xs.length = L.cf.length)
+    {l : LocalId} {ty : TyId} {h h₀ : Var} {cc : Nat}
+    (hs : F.sh.get l = .inst h h₀ cc none) (hc : cc < L.cf.length) (hcur : F.current h cc = true)
+    (n : Nat) {tr : Val} (he : evalF (n + 1) c fuel real (.mk (.local_ l) ty) = .ok tr) :
+    ∃ hcc : cc < xs.length, tr = xs[cc] := by
+  have hm' := Layout.multi_iff.1 hm
+  have hcc : cc < xs.length := hlen ▸ hc
+  simp only [evalF] at he
+  rcases hI.loc.get l with ⟨h1, _⟩ | ⟨v, w, h1, _, hrl⟩
+  · rw [h1] at he; cases he
+  rw [h1] at he
+  cases he
+  rw [hs] at hrl
+  obtain ⟨mh, hmh, rfl⟩ := (hndAt_multi hm' _ _ _).1 hrl
+  exact ⟨hcc, cur_part hm hI hlv hcc hcur hmh⟩
+
+/-- The receiver of an operation on an instance at a key current for carrier field `c`: the
+entry at the key, which put back into `h₀`'s part `c` gives the live handle's part `c`. -/
+theorem mrecv_instK (hm : L.multi = true) (hI : Inv L F k real ph env)
+    {xs : List Val} (hlv : env F.live = .hnd (.tuple xs)) (hlen : xs.length = L.cf.length)
+    {l : LocalId} {ty : TyId} {h h₀ av₀ : Var} {cc : Nat}
+    (hs : F.sh.get l = .inst h h₀ cc (some av₀)) (hc : cc < L.cf.length)
+    (hcur : F.current h cc = true) (n : Nat) {tr : Val}
+    (he : evalF (n + 1) c fuel real (.mk (.local_ l) ty) = .ok tr) :
+    ∃ hcc : cc < xs.length, ∃ m kv rest, env h₀ = .hnd m ∧ env av₀ = .data (.seq (kv :: rest)) ∧
+      updatePath [.index kv] (part L.cf cc m) tr = .ok xs[cc] := by
+  have hm' := Layout.multi_iff.1 hm
+  have hcc : cc < xs.length := hlen ▸ hc
+  simp only [evalF] at he
+  rcases hI.loc.get l with ⟨h1, _⟩ | ⟨v, w, h1, _, hrl⟩
+  · rw [h1] at he; cases he
+  rw [h1] at he
+  cases he
+  rw [hs] at hrl
+  obtain ⟨m, kv, rest, m', hm0, hav, hup, hnd⟩ := hrl
+  obtain ⟨mh, hmh, rfl⟩ := (hndAt_multi hm' _ _ _).1 hnd
+  refine ⟨hcc, m, kv, rest, hm0, hav, ?_⟩
+  rw [hup, cur_part hm hI hlv hcc hcur hmh]
+
+/-- How an operation's new handle relates to the part it ran on: the part itself, or, at a key
+`av` holds, the part of `X`'s handle with the entry at the key put back. -/
+def AvRel (cf : List Nat) (env : CEnv) (X : Var) (cc : Nat) : Option Var → Val → Val → Prop
+  | none, t', mq => mq = t'
+  | some av, t', mq => ∃ m kv rest, env X = .hnd m ∧ env av = .data (.seq (kv :: rest)) ∧
+      updatePath [.index kv] (part cf cc m) t' = .ok mq
+
+theorem opShape_rel {cf : List Nat} (hm : 1 < cf.length) {env' : CEnv} (res : Bool) {h' X : Var}
+    {cc : Nat} {avo : Option Var} {t' r mq : Val} {xs : List Val} (hc : cc < xs.length)
+    (hh' : env' h' = .hnd (.tuple (xs.set cc mq))) (hav : AvRel cf env' X cc avo t' mq) :
+    RelV cf env' (opShape res h' X cc avo) (if res then .tuple [t', r] else t')
+      ((if res then Wrap.pair else Wrap.hnd).apply r) := by
+  have hpart : hndAt cf cc (env' h') mq :=
+    (hndAt_multi hm _ _ _).2 ⟨_, hh', by rw [part_multi_get hm (by simpa using hc)]; simp⟩
+  cases avo with
+  | none =>
+    have hq : mq = t' := hav
+    subst hq
+    cases res
+    · exact hpart
+    · exact ⟨mq, r, P, rfl, rfl, hpart⟩
+  | some av =>
+    obtain ⟨m, kv, rest, hX, hav', hup⟩ := hav
+    cases res
+    · exact ⟨m, kv, rest, mq, hX, hav', hup, hpart⟩
+    · exact ⟨t', r, P, m, kv, rest, mq, rfl, rfl, hX, hav', hup, hpart⟩
+
+/-- Binding an operation's result on carrier field `c`: the new handle `h'` is the live
+handle with component `c` replaced, and becomes live. -/
+theorem Inv.opPut (h : Inv L F kk real ph env) (hm : L.multi = true) (l : LocalId) {shp : Shape}
+    {v w : Val} (hv : RelV L.cf env shp v w) (hs : ∀ hh, hh ∈ hvar shp → hh < kk ∧ hh ≠ F.fr)
+    {xs : List Val} {cc : Nat} {mq : Val} {h' : Var} (hlv : env F.live = .hnd (.tuple xs))
+    (hh' : env h' = .hnd (.tuple (xs.set cc mq))) (h'kk : h' < kk) (hfr : h' ≠ F.fr) :
+    Inv L { F with sh := F.sh.set l shp, live := h', steps := F.steps ++ [(F.live, h', cc)] } kk
+      (real.put l v) (ph.put l w) (upd env F.fr (.data (encEnv (ph.put l w)))) :=
+  let h2 := h.put l hv hs
+  have hlf : F.live ≠ F.fr := ((h.cur hm).2 F.live 0 (F.current_live 0)).2.1
+  ⟨h2.ct, h2.ok, h2.loc, h2.hd, h2.fr,
+    CurOK.step (h.cur.frame _) hm (by rw [Source.upd_other _ _ hlf]; exact hlv)
+      (by rw [Source.upd_other _ _ hfr]; exact hh') (Nat.le_refl _) h'kk hfr _⟩
+
+/-- The environment after an operation's arguments `av`, its new handle `h'` and its result
+`x`, all fresh. -/
+theorem Inv.opEnv (hI : Inv L F k real ph env) {av h' x : Var} {kk : Nat} (hav : k ≤ av)
+    (hh' : av < h') (hx : h' < x) (hkk : x < kk) (d M r : Val) :
+    Inv L F kk real ph (upd (upd (upd env av (.data d)) h' (.hnd M)) x (.data r)) ∧ (upd (upd (upd env av (.data d)) h' (.hnd M)) x (.data r)) av = .data d ∧ (upd (upd (upd env av (.data d)) h' (.hnd M)) x (.data r)) h' = .hnd M ∧
+      (∀ y, y < k → (upd (upd (upd env av (.data d)) h' (.hnd M)) x (.data r)) y = env y) := by
+  have hkh' : k ≤ h' := Nat.le_of_lt (Nat.lt_of_le_of_lt hav hh')
+  have hkx : k ≤ x := Nat.le_of_lt (Nat.lt_of_le_of_lt hkh' hx)
+  refine ⟨(((hI.fresh hav _).fresh hkh' _).fresh hkx _).mono (Nat.le_of_lt (Nat.lt_of_le_of_lt hkx hkk)),
+    ?_, ?_, fun y hy => ?_⟩
+  · rw [Source.upd_other _ _ (Nat.ne_of_gt (Nat.lt_trans hh' hx)).symm,
+      Source.upd_other _ _ (Nat.ne_of_gt hh').symm, Source.upd_same]
+  · rw [Source.upd_other _ _ (Nat.ne_of_gt hx).symm, Source.upd_same]
+  · rw [Source.upd_other _ _ (ne_of_lt_le hy hkx), Source.upd_other _ _ (ne_of_lt_le hy hkh'),
+      Source.upd_other _ _ (ne_of_lt_le hy hav)]
+
+theorem opArgs_seq (vs : List Val) : opArgs [.seq vs] = vs := by simp [opArgs, arg0]
+
+variable (ob : Val → Val)
+
+/-- An operation on a model with several carrier fields, from the receiver's form (`MRecv`),
+where the IR evaluates its arguments: what the term's arguments compute, the path the operation
+runs at, the part it reads, and the invariant after it. -/
+theorem mop_core (hS : FnsOK c.prog L.cf S) (hn : L.cf.Nodup) (hm : L.multi = true)
+    (hI : Inv L F k real ph env) {recv : Expr} {rest : List Expr} {cc : Nat} {h : Var}
+    {how : MHow} (hr : MRecv L F recv cc h how) (hclean : ∀ e ∈ rest, Clean L.cf S F.sh.view e)
+    {vals : List Val} (hv : (sem c fuel).evals real (recv :: rest) = .ok vals) :
+    ∃ tr vs d xs q, ∃ hcc : cc < xs.length, vals = tr :: vs ∧
+      ADesc.run (L.den c fuel) (mDesc rest how) (Source.obsArgs ob env (F.fr :: mExtra how)) =
+        liftM (.ok d) ∧
+      (∀ nm, opCmd nm { pre := L.pre cc, keyed := mKeyed how } [d] =
+        OpE.call nm (.component cc :: q) vs) ∧
+      env F.live = .hnd (.tuple xs) ∧ readPath q xs[cc] = .ok tr ∧
+      (q = [] ∨ ∃ kv, q = [.index kv]) ∧
+      ∀ (l : LocalId) (res : Bool) (av h' x : Var) (kk : Nat) (t' r mq : Val),
+        k ≤ av → av < h' → h' < x → x < kk → updatePath q xs[cc] t' = .ok mq →
+        Inv L { F with sh := mShapes F l res h' cc h av how, live := h',
+                       steps := F.steps ++ [(F.live, h', cc)] } kk
+          (real.put l (if res then .tuple [t', r] else t'))
+          (ph.put l ((if res then Wrap.pair else Wrap.hnd).apply r))
+          (upd (upd (upd (upd env av (.data d)) h' (.hnd (.tuple (xs.set cc mq)))) x (.data r))
+            F.fr (.data (encEnv (ph.put l ((if res then Wrap.pair else Wrap.hnd).apply r))))) := by
+  have hm' := Layout.multi_iff.1 hm
+  obtain ⟨xs, hlv, hlen, hlk⟩ := hI.liveTup hm
+  have hlfr : F.live ≠ F.fr := ((hI.cur hm).2 F.live 0 (F.current_live 0)).2.1
+  rw [sem_evals, evalsF_cons] at hv
+  obtain ⟨tr, htr, hv⟩ := M.bind_ok hv
+  obtain ⟨vs, hvs, hv⟩ := M.bind_ok hv
+  cases hv
+  have hvs' : (sem c fuel).evals ph rest = .ok vs := by
+    rw [sem_evals, ← evalsF_clean c L.cf S hS _ fuel hclean hI.loc.agE]; exact hvs
+  have hpre : L.pre cc = [.component cc] := by simp [Layout.pre, hm]
+  have hfrk := hI.ok.1
+  cases hr with
+  | st he hci hnk hs hcur =>
+    obtain ⟨ty', rfl⟩ := exprKind_eq he
+    obtain ⟨hcc, rfl, -⟩ := mrecv_st hn hm hI hlv hlen hci hs hcur _ htr
+    refine ⟨_, vs, .seq vs, xs, [], hcc, rfl, ?_, fun nm => ?_, hlv, rfl, Or.inl rfl, ?_⟩
+    · show ADesc.run _ (.args rest) (Source.obsArgs ob env [F.fr]) = _
+      rw [obs1 hI.fr, run_args]
+      show liftM ((sem c fuel).evals ph rest >>= fun vs => pure (Val.seq vs)) = _
+      rw [hvs']; rfl
+    · simp [opCmd, mKeyed, hpre, opArgs_seq]
+    · intro l res av h' x kk t' r mq hav hh' hx hkk hup
+      cases hup
+      obtain ⟨hI2, -, he2, hold⟩ := hI.opEnv hav hh' hx hkk (.seq vs) (.tuple (xs.set cc t')) r
+      exact hI2.opPut hm l (opShape_rel hm' res (X := F.live) (avo := none) hcc he2 rfl)
+        (fun hh hhv => by
+          simp only [opShape] at hhv
+          cases res <;> simp [hvar] at hhv <;> rcases hhv with rfl | rfl <;>
+            first
+            | exact ⟨Nat.lt_trans hx hkk, (ne_of_lt_le hfrk (Nat.le_of_lt (Nat.lt_of_le_of_lt hav hh'))).symm⟩
+            | exact ⟨Nat.lt_of_lt_of_le hlk (Nat.le_of_lt (Nat.lt_of_le_of_lt hav (Nat.lt_trans hh' (Nat.lt_trans hx hkk)))), hlfr⟩)
+        (by rw [hold _ hlk]; exact hlv) he2 (Nat.lt_trans hx hkk)
+        (ne_of_lt_le hfrk (Nat.le_of_lt (Nat.lt_of_le_of_lt hav hh'))).symm
+  | stK he hci hnk hs hke hkd hcur =>
+    obtain ⟨tyr, rfl⟩ := exprKind_eq he
+    obtain ⟨tyk, rfl⟩ := exprKind_eq hke
+    rename_i _ kl
+    obtain ⟨hcc, kv, hkl, hkp, hidx, t, ht, hpt⟩ :=
+      mrecv_stK hn hm hI hlv hlen hci hs hke hkd hcur (budget - 5) htr
+    have hkeph : evalF (budget - 4 + 2) c fuel ph (.mk (.local_ kl) tyk) = .ok kv := by
+      simp only [evalF, hkp]; rfl
+    have hhk := hI.ok.2 _ h (by rw [hs]; simp [hvar])
+    refine ⟨_, vs, .seq (kv :: vs), xs, [.index kv], hcc, rfl, ?_, fun nm => ?_, hlv,
+      by rw [readPath_index]; exact hidx, Or.inr ⟨kv, rfl⟩, ?_⟩
+    · show ADesc.run _ (.args (_ :: rest)) (Source.obsArgs ob env [F.fr]) = _
+      rw [obs1 hI.fr, run_args]
+      show liftM ((sem c fuel).evals ph (_ :: rest) >>= fun vs => pure (Val.seq vs)) = _
+      rw [sem_evals, evalsF_cons, hkeph, ← sem_evals, hvs']; rfl
+    · simp [opCmd, mKeyed, hpre, opArgs_seq]
+    · intro l res av h' x kk t' r mq hav hh' hx hkk hup
+      obtain ⟨hI2, hav2, he2, hold⟩ :=
+        hI.opEnv hav hh' hx hkk (.seq (kv :: vs)) (.tuple (xs.set cc mq)) r
+      have hakk : av < kk := Nat.lt_trans hh' (Nat.lt_trans hx hkk)
+      have hh'kk : h' < kk := Nat.lt_trans hx hkk
+      have hh'fr : h' ≠ F.fr := (ne_of_lt_le hfrk (Nat.le_of_lt (Nat.lt_of_le_of_lt hav hh'))).symm
+      have hIk := hI2.key _ ⟨hakk, (ne_of_lt_le hfrk hav).symm⟩ hkd
+        (fun v hv => by rw [hkl] at hv; cases hv; exact ⟨vs, hav2⟩)
+      exact hIk.opPut hm _ (opShape_rel hm' res (X := h) (avo := some av) hcc he2
+          ⟨t, kv, vs, by rw [hold _ hhk.1]; exact ht, hav2, by rw [hpt]; exact hup⟩)
+        (fun hh hhv => by
+          simp only [opShape] at hhv
+          cases res <;> simp [hvar] at hhv <;> rcases hhv with rfl | rfl | rfl <;>
+            first
+            | exact ⟨hh'kk, hh'fr⟩
+            | exact ⟨hakk, (ne_of_lt_le hfrk hav).symm⟩
+            | exact ⟨Nat.lt_of_lt_of_le hhk.1 (Nat.le_of_lt (Nat.lt_of_le_of_lt hav hakk)), hhk.2⟩)
+        (by rw [hold _ hlk]; exact hlv) he2 hh'kk hh'fr
+  | inst he hs hc hcur =>
+    rename_i h₀ avo
+    obtain ⟨tyl, rfl⟩ := exprKind_eq he
+    have hh0 := hI.ok.2 _ h₀ (by rw [hs]; simp [hvar])
+    cases avo with
+    | none =>
+      obtain ⟨hcc, rfl⟩ := mrecv_inst0 hm hI hlv hlen hs hc hcur _ htr
+      refine ⟨_, vs, .seq vs, xs, [], hcc, rfl, ?_, fun nm => ?_, hlv, rfl, Or.inl rfl, ?_⟩
+      · show ADesc.run _ (.args rest) (Source.obsArgs ob env [F.fr]) = _
+        rw [obs1 hI.fr, run_args]
+        show liftM ((sem c fuel).evals ph rest >>= fun vs => pure (Val.seq vs)) = _
+        rw [hvs']; rfl
+      · simp [opCmd, mKeyed, hpre, opArgs_seq]
+      · intro l res av h' x kk t' r mq hav hh' hx hkk hup
+        cases hup
+        obtain ⟨hI2, -, he2, hold⟩ := hI.opEnv hav hh' hx hkk (.seq vs) (.tuple (xs.set cc t')) r
+        have hh'kk : h' < kk := Nat.lt_trans hx hkk
+        have hh'fr : h' ≠ F.fr :=
+          (ne_of_lt_le hfrk (Nat.le_of_lt (Nat.lt_of_le_of_lt hav hh'))).symm
+        exact hI2.opPut hm l (opShape_rel hm' res (X := h₀) (avo := none) hcc he2 rfl)
+          (fun hh hhv => by
+            simp only [opShape] at hhv
+            cases res <;> simp [hvar] at hhv <;> rcases hhv with rfl | rfl <;>
+              first
+              | exact ⟨hh'kk, hh'fr⟩
+              | exact ⟨Nat.lt_of_lt_of_le hh0.1 (Nat.le_of_lt (Nat.lt_of_le_of_lt hav (Nat.lt_trans hh' hh'kk))), hh0.2⟩)
+          (by rw [hold _ hlk]; exact hlv) he2 hh'kk hh'fr
+    | some av₀ =>
+      have ha0 := hI.ok.2 _ av₀ (by rw [hs]; simp [hvar])
+      obtain ⟨hcc, m, kv, rest0, hm0, hav0, hup0⟩ := mrecv_instK hm hI hlv hlen hs hc hcur _ htr
+      refine ⟨_, vs, .seq (kv :: vs), xs, [.index kv], hcc, rfl, ?_, fun nm => ?_, hlv,
+        by rw [readPath_index]; exact idxV_updK hup0, Or.inr ⟨kv, rfl⟩, ?_⟩
+      · show ADesc.run _ (.argsK rest) (Source.obsArgs ob env [F.fr, av₀]) = _
+        rw [obs2 hI.fr hav0, run_argsK]
+        show liftM ((sem c fuel).evals ph rest >>= fun vs => pure (Val.seq (kv :: vs))) = _
+        rw [hvs']; rfl
+      · simp [opCmd, mKeyed, hpre, opArgs_seq]
+      · intro l res av h' x kk t' r mq hav hh' hx hkk hup
+        obtain ⟨hI2, -, he2, hold⟩ :=
+          hI.opEnv hav hh' hx hkk (.seq (kv :: vs)) (.tuple (xs.set cc mq)) r
+        have hh'kk : h' < kk := Nat.lt_trans hx hkk
+        have hkkk : k ≤ kk := Nat.le_of_lt (Nat.lt_of_le_of_lt hav (Nat.lt_trans hh' hh'kk))
+        have hh'fr : h' ≠ F.fr :=
+          (ne_of_lt_le hfrk (Nat.le_of_lt (Nat.lt_of_le_of_lt hav hh'))).symm
+        exact hI2.opPut hm l (opShape_rel hm' res (X := h₀) (avo := some av₀) hcc he2
+            ⟨m, kv, rest0, by rw [hold _ hh0.1]; exact hm0, by rw [hold _ ha0.1]; exact hav0,
+              updK_updK hup0 hup⟩)
+          (fun hh hhv => by
+            simp only [opShape] at hhv
+            cases res <;> simp [hvar] at hhv <;> rcases hhv with rfl | rfl | rfl <;>
+              first
+              | exact ⟨hh'kk, hh'fr⟩
+              | exact ⟨Nat.lt_of_lt_of_le hh0.1 hkkk, hh0.2⟩
+              | exact ⟨Nat.lt_of_lt_of_le ha0.1 hkkk, ha0.2⟩)
+          (by rw [hold _ hlk]; exact hlv) he2 hh'kk hh'fr
+
+end core
+
 variable (ob : Val → Val)
 
 /-- **Successors are good runs.** A successor of a step, from a frame under the invariant, is a
@@ -3222,7 +3647,43 @@ theorem tr_fwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
     have hsim := myUpd_sim (fuel := fuel) (ty := ty) (ty' := ty') H.fns H.nodup hm hI.cur hI.loc htl hs hsi hu hd
     exact yterm_fwd ob hI.fr htl (ne_of_lt_le hlk hx) (TupOK.of_multi hlen) hsim hev
   | myStruct hm he hT hct hf hl hx hfl => sorry
-  | mop hm hmk hn hi hr hc h1 h2 h3 h4 _ ih => sorry
+  | @mop F k l a recv rest ks mk cc h how av h' x kk t hm hmk hnew himpl hr hclean hav hh' hx hkk _ ih =>
+    intro real ph env hI s' hst
+    cases hst with
+    | bind hv hcall hmem hrest =>
+    rename_i vals succs s1
+    obtain ⟨tr, vs, d, xs, q, hcc, rfl, hargs, hcmd, hlv, hread, hq, hfin⟩ :=
+      mop_core ob H.fns H.nodup hm hI hr hclean hv
+    have hrun := actionProg_indep (s1 := tr) ((call_sem_ok hcall s1).1 hmem)
+    have hres : (L.den c fuel).res a = mk.res := by simp [Layout.den, hmk]
+    have key : ∃ r t', (opProg (L.den c fuel) a vs).Run tr (.ok r t') ∧
+        s1 = if mk.res then .tuple [t', r] else t' := by
+      cases hmr : mk.res with
+      | true =>
+        obtain ⟨t', r, rfl⟩ := H.pair a tr vs _ _ (by rw [hres, hmr]) hrun
+        exact ⟨r, t', (opProg_ok _).2 ⟨_, hrun, Or.inl ⟨by rw [hres, hmr], rfl⟩⟩, rfl⟩
+      | false =>
+        exact ⟨P, s1, (opProg_ok _).2 ⟨_, hrun, Or.inr ⟨by rw [hres, hmr], rfl, rfl⟩⟩, rfl⟩
+    obtain ⟨r, t', hop, hs1⟩ := key
+    obtain ⟨mq, hmq⟩ := upd_exists hq hread t'
+    have hI3 := hfin l mk.res av h' x kk t' r mq hav hh' hx hkk hmq
+    rw [← hs1] at hI3
+    obtain ⟨hI2, -, -, -⟩ := hI.opEnv hav hh' hx hkk d (.tuple (xs.set cc mq)) r
+    obtain ⟨-, -, -, hlk⟩ := hI.liveTup hm
+    obtain ⟨log, o, hk, hg⟩ := ih hI3 hrest
+    refine ⟨?_, o, ?_, hg⟩
+    rotate_left
+    simp only [ITm.toTm]
+    refine SEval.actOk (s' := ()) (d := d) ?_ ?_
+    · rw [hargs]; exact run_liftM_ok.2 rfl
+    · refine SEval.opOk (t := Val.tuple xs) (t' := Val.tuple (xs.set cc mq)) (r := r) (tr := log) ?_ ?_ ?_
+      · rw [Source.upd_other _ _ (ne_of_lt_le hlk hav)]; exact hlv
+      · rw [obs1 (Source.upd_same _ _ _), hcmd, hd_callP himpl]
+        exact (opAt_comp _ hcc).2 ⟨tr, t', mq, hread, hop, hmq, rfl⟩
+      · refine SEval.actOk (s' := ()) ?_ hk
+        simp only [id_eq]
+        rw [obs2 hI2.fr (Source.upd_same _ _ _), run_put]
+        exact Act.run_pure.2 rfl
 
 /-- **Runs are successors, unless the step can fail.** A run of a step's term, from a frame
 under the invariant, is good for a successor of the step, or the step has a failing run. -/
@@ -3958,6 +4419,62 @@ theorem tr_bwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
     · exact Or.inl ⟨er, .yieldErr her⟩
     · exact Or.inr ⟨s', hg, .yield hok⟩
   | myStruct hm he hT hct hf hl hx hfl => sorry
-  | mop hm hmk hn hi hr hc h1 h2 h3 h4 _ ih => sorry
+  | @mop F k l a recv rest ks mk cc h how av h' x kk t hm hmk hnew himpl hr hclean hav hh' hx hkk _ ih =>
+    intro real ph env hI log o hs
+    simp only [ITm.toTm] at hs
+    have hres : (L.den c fuel).res a = mk.res := by simp [Layout.den, hmk]
+    obtain ⟨-, -, -, hlk⟩ := hI.liveTup hm
+    cases hv : (sem c fuel).evals real (recv :: rest) with
+    | error e => exact Or.inl ⟨e, .bindArgsErr hv⟩
+    | ok vals =>
+    obtain ⟨tr, vs, d, xs, q, hcc, rfl, hargs, hcmd, hlv, hread, hq, hfin⟩ :=
+      mop_core ob H.fns H.nodup hm hI hr hclean hv
+    rcases seval_act_iff.1 hs with ⟨d', ha, hk⟩ | ⟨er, ha, -, rfl⟩
+    · rw [hargs] at ha
+      cases run_liftM_ok.1 ha
+      cases hcall : (sem c fuel).call a (tr :: vs) with
+      | error e => exact Or.inl ⟨e, .bindCallErr hv hcall⟩
+      | ok succs =>
+        have hnoerr := call_sem_noerr hcall
+        obtain ⟨t0, hh0, hcase⟩ := seval_op_inv hk
+        rw [Source.upd_other _ _ (ne_of_lt_le hlk hav), hlv] at hh0
+        cases hh0
+        rw [obs1 (Source.upd_same _ _ _), hcmd, hd_callP himpl] at hcase
+        rcases hcase with ⟨r, m', tr', hc, hk2⟩ | ⟨e, t', hc, rfl⟩
+        · obtain ⟨tr1, t', mq, hread1, hop, hmq, rfl⟩ := (opAt_comp _ hcc).1 hc
+          rw [hread] at hread1
+          cases hread1
+          obtain ⟨y, hy, hsplit⟩ := (opProg_ok (L.den c fuel)).1 hop
+          have hmem : y ∈ succs := (call_sem_ok hcall y).2 (actionProg_indep hy)
+          have hs1 : y = if mk.res then .tuple [t', r] else t' := by
+            rw [hres] at hsplit
+            rcases hsplit with ⟨hr1, rfl⟩ | ⟨hr1, rfl, rfl⟩ <;> simp [hr1]
+          have hI3 := hfin l mk.res av h' x kk t' r mq hav hh' hx hkk hmq
+          rw [← hs1] at hI3
+          obtain ⟨hI2, -, -, -⟩ := hI.opEnv hav hh' hx hkk d (.tuple (xs.set cc mq)) r
+          simp only [id_eq] at hk2
+          rcases seval_act_iff.1 hk2 with ⟨d3, ha3, hk3⟩ | ⟨er, ha3, -, rfl⟩
+          · rw [obs2 hI2.fr (Source.upd_same _ _ _), run_put] at ha3
+            cases Act.run_pure.1 ha3
+            rcases ih hI3 hk3 with ⟨e, he⟩ | ⟨s', hg, hst⟩
+            · exact Or.inl ⟨e, .bind hv hcall hmem he⟩
+            · exact Or.inr ⟨s', hg, .bind hv hcall hmem hst⟩
+          · rw [obs2 hI2.fr (Source.upd_same _ _ _), run_put] at ha3
+            cases Act.run_pure.1 ha3
+        · exfalso
+          rcases opAt_comp_err _ hcc hc with hi | ⟨t1, s1, hi, hc⟩ | ⟨t1, r, t2, hi, -, hu⟩
+          · rw [hread] at hi; cases hi
+          · rw [hread] at hi
+            cases hi
+            rcases opProg_err (L.den c fuel) hc with ⟨s', herr⟩ | ⟨y, hy, hres', hnp⟩
+            · obtain ⟨s'', h''⟩ := actionProg_indep_err (s1 := default) herr
+              exact hnoerr _ _ h''
+            · exact hnp (H.pair _ _ _ _ _ hres' hy)
+          · rw [hread] at hi
+            cases hi
+            obtain ⟨mq, hmq⟩ := upd_exists hq hread t2
+            rw [hmq] at hu; cases hu
+    · rw [hargs] at ha
+      cases run_liftM_err.1 ha
 
 end Discipline
