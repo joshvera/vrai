@@ -362,33 +362,33 @@ end View
 /-- **`◇□P` under `WF(next)`**: every fair behaviour of `M` has a suffix on which `P` is `true`. -/
 def Stab (M : Model) (P : Expr) : Prop :=
   ∀ σ : Behavior Val, M.Init (σ 0) → NextOrStutter M.Next σ → WeakFair M.Next σ →
-    ∃ k, ∀ m, k ≤ m → eval (Model.env (σ m)) P = .ok (.bool true)
+    ∃ k, ∀ m, k ≤ m → M.ev (Model.env (σ m)) P = .ok (.bool true)
 
 /-- **`P ~> Q` under `WF(next)`**: on every fair behaviour of `M`, a point where `P` is `true`
 is followed (or met) by one where `Q` is `true`. -/
 def LeadsTo (M : Model) (P Q : Expr) : Prop :=
   ∀ σ : Behavior Val, M.Init (σ 0) → NextOrStutter M.Next σ → WeakFair M.Next σ →
-    ∀ k, eval (Model.env (σ k)) P = .ok (.bool true) →
-      ∃ m, m ≥ k ∧ eval (Model.env (σ m)) Q = .ok (.bool true)
+    ∀ k, M.ev (Model.env (σ k)) P = .ok (.bool true) →
+      ∃ m, m ≥ k ∧ M.ev (Model.env (σ m)) Q = .ok (.bool true)
 
 /-! ## On Typed TLA values -/
 
 /-- The successors of `s` by the action `a`. -/
-def succs (a : Action) (s : Val) : List Val := (evA (Model.env s) a).1
+def succs (M : Model) (a : Action) (s : Val) : List Val := (M.evA (Model.env s) a).1
 
-theorem mem_succs {a : Action} {s s' : Val} : s' ∈ succs a s ↔ Model.Act a s s' := by
-  rw [succs, evA_eq]; rfl
+theorem mem_succs {M : Model} {a : Action} {s s' : Val} : s' ∈ succs M a s ↔ M.Act a s s' :=
+  Iff.rfl
 
 /-- **A model as the checks read it**: Typed TLA values, which represent themselves. -/
 def Model.view (M : Model) : View Val where
   cmp := Val.cmp
-  init := some (evA (fun _ => none) M.init).1
-  next := fun s => some (succs M.next s)
-  fair := M.fairness.map fun a => (a.strong, fun s => some (succs a.act s))
+  init := some (M.evA (fun _ => none) M.init).1
+  next := fun s => some (succs M M.next s)
+  fair := M.fairness.map fun a => (a.strong, fun s => some (succs M a.act s))
 
 /-- The successors of the action `a`, read off `evA`, are its steps. -/
-theorem actSound_succs (a : Action) :
-    ActSound id (fun _ => True) (Model.Act a) (fun s => some (succs a s)) := by
+theorem actSound_succs (M : Model) (a : Action) :
+    ActSound id (fun _ => True) (M.Act a) (fun s => some (succs M a s)) := by
   rintro s l - h
   cases h
   exact ⟨fun s' h => ⟨trivial, mem_succs.2 h⟩, fun w hw => ⟨w, mem_succs.1 hw, rfl⟩⟩
@@ -399,21 +399,21 @@ theorem Model.view_sound (M : Model) : M.view.Sound id (fun _ => True) M.Init M.
   init := by
     rintro l h
     cases h
-    exact ⟨fun s h => ⟨trivial, by rw [evA_eq]; exact h⟩,
-      fun w hw => ⟨w, by rw [evA_eq] at hw; exact hw, rfl⟩⟩
-  next := actSound_succs M.next
+    exact ⟨fun s h => ⟨trivial, h⟩, fun w hw => ⟨w, hw, rfl⟩⟩
+  next := actSound_succs M M.next
 
 /-- `φ` evaluates to `true` at `s`. -/
-def holdsB (φ : Expr) (s : Val) : Bool := isTrue (eval (Model.env s) φ)
+def holdsB (M : Model) (φ : Expr) (s : Val) : Bool := isTrue (M.ev (Model.env s) φ)
 
-theorem holdsB_iff {φ : Expr} {s : Val} :
-    holdsB φ s = true ↔ eval (Model.env s) φ = .ok (.bool true) := isTrue_iff
+theorem holdsB_iff {M : Model} {φ : Expr} {s : Val} :
+    holdsB M φ s = true ↔ M.ev (Model.env s) φ = .ok (.bool true) := isTrue_iff
 
-/-- The expression `φ` as a view's predicate. -/
-def holds (φ : Expr) (s : Val) : Option Bool := some (holdsB φ s)
+/-- The expression `φ` of the model as a view's predicate. -/
+def holds (M : Model) (φ : Expr) (s : Val) : Option Bool := some (holdsB M φ s)
 
-theorem holds_sound (φ : Expr) :
-    PredSound id (fun _ => True) (fun s => eval (Model.env s) φ = .ok (.bool true)) (holds φ) := by
+theorem holds_sound (M : Model) (φ : Expr) :
+    PredSound id (fun _ => True) (fun s => M.ev (Model.env s) φ = .ok (.bool true))
+      (holds M φ) := by
   rintro s b - h
   cases h
   exact holdsB_iff.symm
@@ -427,42 +427,42 @@ theorem checkTree_closed {M : Model} {t : VTree} (h : checkTree M t = true) :
 
 /-- `checkTree` on `t`, and `stabAt` at every state of `t`. -/
 def checkStab (M : Model) (P : Expr) (t : VTree) (rk : Val → Nat) : Bool :=
-  checkTree M t && t.all (M.view.stabAt (holds P) rk)
+  checkTree M t && t.all (M.view.stabAt (holds M P) rk)
 
 theorem stab_sound {M : Model} {P : Expr} {t : VTree} {rk : Val → Nat}
     (h : checkStab M P t rk = true) : Safe M ∧ Stab M P := by
   simp only [checkStab, Bool.and_eq_true] at h
   exact ⟨checkTree_sound M t h.1,
-    View.stab_sound M.view_sound (holds_sound P) (checkTree_closed h.1) h.2⟩
+    View.stab_sound M.view_sound (holds_sound M P) (checkTree_closed h.1) h.2⟩
 
 /-- `checkTree` on `t`, and `leadsOK` on `t` and the region `u`. -/
 def checkLeads (M : Model) (P Q : Expr) (t u : VTree) (rk : Val → Nat) : Bool :=
-  checkTree M t && M.view.leadsOK (holds P) (holds Q) t u rk
+  checkTree M t && M.view.leadsOK (holds M P) (holds M Q) t u rk
 
 theorem leadsTo_sound {M : Model} {P Q : Expr} {t u : VTree} {rk : Val → Nat}
     (h : checkLeads M P Q t u rk = true) : Safe M ∧ LeadsTo M P Q := by
   simp only [checkLeads, Bool.and_eq_true] at h
   exact ⟨checkTree_sound M t h.1,
-    View.leads_sound M.view_sound (holds_sound P) (holds_sound Q) (checkTree_closed h.1) h.2⟩
+    View.leads_sound M.view_sound (holds_sound M P) (holds_sound M Q) (checkTree_closed h.1) h.2⟩
 
 /-! ## Search, rank and check in one closed term -/
 
 /-- `checkStab` on a tree, with the rank computed from it. -/
 def stabOn (M : Model) (P : Expr) (t : VTree) (fuel : Nat) : Bool :=
-  checkTree M t && M.view.stabOn (holds P) t fuel
+  checkTree M t && M.view.stabOn (holds M P) t fuel
 
 /-- `checkLeads` on a tree, with the region and the rank computed from it. -/
 def leadsOn (M : Model) (P Q : Expr) (t : VTree) (fuel : Nat) : Bool :=
-  checkTree M t && M.view.leadsOn (holds P) (holds Q) t fuel
+  checkTree M t && M.view.leadsOn (holds M P) (holds M Q) t fuel
 
 theorem stabOn_sound {M : Model} {P : Expr} {t : VTree} {fuel : Nat}
     (h : stabOn M P t fuel = true) : Safe M ∧ Stab M P :=
-  stab_sound (rk := ((M.view.stabRank (holds P) t fuel).get Val.cmp ·)) h
+  stab_sound (rk := ((M.view.stabRank (holds M P) t fuel).get Val.cmp ·)) h
 
 theorem leadsOn_sound {M : Model} {P Q : Expr} {t : VTree} {fuel : Nat}
     (h : leadsOn M P Q t fuel = true) : Safe M ∧ LeadsTo M P Q :=
-  leadsTo_sound (u := M.view.leadsRegion (holds P) (holds Q) t fuel)
-    (rk := ((M.view.leadsRank (holds Q) (M.view.leadsRegion (holds P) (holds Q) t fuel) fuel).get
+  leadsTo_sound (u := M.view.leadsRegion (holds M P) (holds M Q) t fuel)
+    (rk := ((M.view.leadsRank (holds M Q) (M.view.leadsRegion (holds M P) (holds M Q) t fuel) fuel).get
       Val.cmp ·)) h
 
 /-- `◇□P` for the kernel. `fuel` bounds the search's depth and the rank's rounds. -/

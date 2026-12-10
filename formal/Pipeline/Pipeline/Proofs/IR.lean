@@ -113,7 +113,7 @@ example : verifyIR (TokenRing.model 3 3) 2 100 = false := by decide +kernel
 is the empty map, and Typed TLA errs: lowering `mem` to it is not a simulation. With that
 lowering, `sim_mem` has no proof, and `verifyIR` would accept `memOnMap`. -/
 theorem mem_nonstrict_unsound (N : Nat) :
-    ¬ SimE N [] (.mem (.intLit 0) .mapEmpty)
+    ¬ SimE {} [] [] N [] (.mem (.intLit 0) .mapEmpty)
       (mk (.binary .mem (mk (.int 0)) (mk (.map [])))) := by
   intro h
   have ir : ∀ (c : SpockIR.Ctx) (env : SpockIR.Env),
@@ -124,7 +124,8 @@ theorem mem_nonstrict_unsound (N : Nat) :
     · rfl
     all_goals simp
   obtain ⟨v, hv, -, -⟩ := h 2 (ctxOf (program 0 (conj []) .stop .stop (conj []) false)) 0
-    (fun _ => none) (SpockIR.Env.new N) (.bool false) (EnvRel.empty N) (ir _ _)
+    .empty (fun _ => none) (SpockIR.Env.new N) (.bool false)
+    (Rel.ofEnv (EnvRel.empty N) tableIn_nil (Or.inl rfl)) (ir _ _)
   cases hv
 
 end Pipeline.Proofs

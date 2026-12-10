@@ -1,0 +1,96 @@
+import Pipeline.IR.Check
+import Pipeline.IR.SimInt
+import Pipeline.Replay
+import Pipeline.Surface.Verify
+import Pipeline.Surface.Gen.Overflow
+
+/-!
+# Recursion and the integer mode, in the kernel
+
+Recursion: `gauss d` has an invariant that calls a recursive function, at depth `d`. At
+`SpockIR.maxDepth` the IR route proves it (the lowering emits an IR function and a call, with
+no unrolling) and agrees with the Typed TLA route; at a depth too small for its calls the
+Typed TLA run errs and both routes reject.
+
+Integer mode: `wide m` doubles a counter past `i64`. Under `math` it is safe; under
+`checked64` the step errs. `ci/overflow/overflow.spock` is the same model in spock's syntax:
+spock reports `integer overflow` on `doubling`, and here its elaborated model is proved unsafe.
+Axioms: Lean's three.
+-/
+
+namespace Pipeline.Proofs
+
+open TypedTLA
+open Pipeline.IR
+open Pipeline.Surface (OfElab ElabSafe elabUnsafeK elabSafeK Gen.overflow)
+
+/-! ### Recursion -/
+
+/-- `sumTo(n) = if n == 0 { 0 } else { n + sumTo(n - 1) }`, called on `e`. -/
+def sumTo (e : Expr) : Expr :=
+  .letRec "sumTo" "n"
+    (.ite (.eq (.var "n") (.intLit 0)) (.intLit 0)
+      (.add (.var "n") (.call "sumTo" (.sub (.var "n") (.intLit 1)))))
+    (.call "sumTo" e)
+
+/-- A counter `0..3` with the invariant `2 * sumTo(self) == self * (self + 1)`, under
+`checked64` and recursion depth `d`. -/
+def gauss (d : Nat) : Model where
+  deadlock := false
+  init := .ret (.intLit 0)
+  next := .req (.lt (.var "self") (.intLit 3)) (.ret (.add (.var "self") (.intLit 1)))
+  invs := [.eq (.mul (.intLit 2) (sumTo (.var "self")))
+    (.mul (.var "self") (.add (.var "self") (.intLit 1)))]
+  cfg := { ints := .checked64, fuel := d }
+
+theorem gauss_ir : verifyIR (gauss SpockIR.maxDepth) 32 100 = true := by decide +kernel
+
+/-- **A recursive function through the IR**: lowered to an IR function and a call. -/
+theorem gaussIR : Safe (gauss SpockIR.maxDepth) := verifyIR_sound gauss_ir
+
+example : verifyIR (gauss SpockIR.maxDepth) 32 100 = verifyK (gauss SpockIR.maxDepth) 100 := by
+  rw [gauss_ir]; decide +kernel
+
+/-- Depth 3 is one short of `sumTo(3)`: the Typed TLA run errs. -/
+theorem gaussShallow_unsafe : ¬ Safe (gauss 3) := refuteB_sound (fuel := 100) (by decide +kernel)
+
+/-- Depth 4 suffices in Typed TLA. -/
+theorem gaussFour : Safe (gauss 4) := verifyK_sound (fuel := 100) (by decide +kernel)
+
+/-- The IR route claims only models whose depth covers the engine's: it rejects both. -/
+example : verifyIR (gauss 3) 32 100 = false := by decide +kernel
+example : verifyIR (gauss 4) 32 100 = false := by decide +kernel
+
+/-- `TypedTLA.eval` has no functions: a call errs, as an unbound variable does. -/
+example : eval (fun _ => none) (.call "sumTo" (.intLit 0)) = .err := rfl
+
+/-! ### Integer mode -/
+
+/-- A counter from `2^62` that doubles while below `2^64`. -/
+def wide (m : IntMode) : Model where
+  deadlock := false
+  init := .ret (.intLit (2 ^ 62))
+  next := .req (.lt (.var "self") (.intLit (2 ^ 64))) (.ret (.mul (.var "self") (.intLit 2)))
+  invs := []
+  cfg := { ints := m }
+
+/-- Under mathematical integers the counter reaches `2^64` and stops. -/
+theorem wideMath : Safe (wide .math) := verifyK_sound (fuel := 100) (by decide +kernel)
+
+/-- **Under `checked64` the same model errs**: `2^62 * 2` is not an `i64`. -/
+theorem wideChecked_unsafe : ¬ Safe (wide .checked64) :=
+  refuteB_sound (fuel := 100) (by decide +kernel)
+
+/-- The IR route rejects it too: the IR's `chk` is the same check (`same_chk`). -/
+example : verifyIR (wide .checked64) 32 100 = false := by decide +kernel
+
+/-- **spock's `integer overflow` on `doubling`, as a Lean verdict** on the model `elabModel`
+makes of `ci/overflow/overflow.spock`. -/
+theorem overflowDoubling : OfElab Gen.overflow "doubling" (¬ Safe ·) :=
+  elabUnsafeK (fuel := 100) (by decide +kernel)
+
+/-- `bounded` stops below `2^62`: spock's `ok`. -/
+theorem overflowBounded : ElabSafe Gen.overflow "bounded" :=
+  elabSafeK (fuel := 100) (by decide +kernel)
+
+end Pipeline.Proofs

@@ -78,20 +78,21 @@ def fnBool (c : Ctx) (i : SpockIR.FnId) (x : SpockIR.Val) : Option Bool :=
   | .ok (.bool b) => some b
   | _ => none
 
-theorem fnVal_sound {f : Expr} {c : Ctx} {i : SpockIR.FnId} (hf : LowersFn f c i) {s : Val}
-    {u : SpockIR.Val} (hs : Canon s) (h : fnVal c i (enc s) = some u) :
-    ∃ v, eval (Model.env s) f = .ok v ∧ Canon v ∧ enc v = u :=
+theorem fnVal_sound {M : Model} {f : Expr} {c : Ctx} {i : SpockIR.FnId} (hf : LowersFn M f c i)
+    {s : Val} {u : SpockIR.Val} (hs : Canon s) (h : fnVal c i (enc s) = some u) :
+    ∃ v, M.ev (Model.env s) f = .ok v ∧ Canon v ∧ enc v = u :=
   hf hs (toOption_some h)
 
-theorem fnBool_sound {φ : Expr} {c : Ctx} {i : SpockIR.FnId} (hf : LowersFn φ c i) :
-    PredSound enc Canon (fun s => eval (Model.env s) φ = .ok (.bool true)) (fnBool c i) := by
+theorem fnBool_sound {M : Model} {φ : Expr} {c : Ctx} {i : SpockIR.FnId}
+    (hf : LowersFn M φ c i) :
+    PredSound enc Canon (fun s => M.ev (Model.env s) φ = .ok (.bool true)) (fnBool c i) := by
   intro s b hs h
   unfold fnBool at h
   split at h
   · next b' hb =>
     cases h
     obtain ⟨v, hv, hc, he⟩ := hf hs hb
-    show eval (Model.env s) φ = .ok (.bool true) ↔ _
+    show M.ev (Model.env s) φ = .ok (.bool true) ↔ _
     rw [hv, enc_bool hc he]
     simp
   · cases h
@@ -110,7 +111,7 @@ def onIR (M : Model) (fns : List Expr) (frame fuel cap : Nat) (check : Ctx → I
 `checkIR` accepts, and the check on it. -/
 theorem onIR_sound {M : Model} {fns : List Expr} {frame fuel cap : Nat}
     {check : Ctx → ITree → Bool} (h : onIR M fns frame fuel cap check = true) :
-    ∃ c t, LowersFair M c ∧ (∀ (j : Nat) f, fns[j]? = some f → LowersFn f c (j + 2)) ∧
+    ∃ c t, LowersFair M c ∧ (∀ (j : Nat) f, fns[j]? = some f → LowersFn M f c (fnAt M fns j)) ∧
       checkIR c t = true ∧ check c t = true := by
   unfold onIR at h
   split at h
@@ -120,16 +121,17 @@ theorem onIR_sound {M : Model} {fns : List Expr} {frame fuel cap : Nat}
     exact ⟨_, _, lowerModel_fair hP, fun _ _ hj => lowerModel_fn hP hj, h.1, h.2⟩
   · cases h
 
-/-- **`◇□P` through the IR**: lower `M` with `P` as function 2, search, rank and check on IR
-values. `fuel` bounds the search's depth and the rank's rounds. -/
+/-- **`◇□P` through the IR**: lower `M` with `P` as a function of the state (`fnAt`), search,
+rank and check on IR values. `fuel` bounds the search's depth and the rank's rounds. -/
 def verifyStabIR (M : Model) (P : Expr) (frame : Nat := 32) (fuel : Nat := 1000)
     (cap : Nat := lowerCap) : Bool :=
-  onIR M [P] frame fuel cap fun c t => (view c).stabOn (fnBool c 2) t fuel
+  onIR M [P] frame fuel cap fun c t => (view c).stabOn (fnBool c (fnAt M [P] 0)) t fuel
 
-/-- **`P ~> Q` through the IR**, with `P` and `Q` as functions 2 and 3. -/
+/-- **`P ~> Q` through the IR**, with `P` and `Q` as functions of the state. -/
 def verifyLeadsIR (M : Model) (P Q : Expr) (frame : Nat := 32) (fuel : Nat := 1000)
     (cap : Nat := lowerCap) : Bool :=
-  onIR M [P, Q] frame fuel cap fun c t => (view c).leadsOn (fnBool c 2) (fnBool c 3) t fuel
+  onIR M [P, Q] frame fuel cap fun c t =>
+    (view c).leadsOn (fnBool c (fnAt M [P, Q] 0)) (fnBool c (fnAt M [P, Q] 1)) t fuel
 
 /-- **The `◇□` verdict through the IR is a verdict about the Typed TLA model.** -/
 theorem verifyStabIR_sound {M : Model} {P : Expr} {frame fuel cap : Nat}

@@ -43,7 +43,7 @@ end SymRefine
 
 /-- The context of an action `a` of the state, under the constants of `S`: its `next`. -/
 def lowerAct (S : SymModel) (N : Nat) (a : Action) : Option Ctx :=
-  lowerSym { S with model := { init := .any [], next := a, invs := [] } } N
+  lowerSym { S with model := { init := .any [], next := a, invs := [], cfg := S.model.cfg } } N
 
 /-- The contexts of the actions of a list of fairness conditions. -/
 def lowerActs (S : SymModel) (N : Nat) : List Fair → Option (List Ctx)
@@ -77,7 +77,8 @@ def lowerRef (S : SymRefine) (N : Nat) : Option RefCtx := do
   let c ← lowerSym S.sm N
   let cF ← lowerVal S.sm N S.map
   let cM ← lowerActs S.sm N S.model.fairness
-  let cA ← lowerSym { S.sa with model := { init := S.spec.init, next := S.spec.next, invs := [] } } N
+  let cA ← lowerSym { S.sa with
+    model := { init := S.spec.init, next := S.spec.next, invs := [], cfg := S.spec.cfg } } N
   let cB ← lowerActs S.sa N S.spec.fairness
   pure ⟨c, cF, cM, cA, cB⟩
 
@@ -90,7 +91,7 @@ theorem lowerRef_lowers {S : SymRefine} {N : Nat} {R : RefCtx} (h : lowerRef S N
   have acts : ∀ {S' : SymModel} {fs : List Fair} {cs : List Ctx}, S'.consts = S.consts →
       S'.sym = S.sym → lowerActs S' N fs = some cs → ∀ (i : Nat) (a : Fair),
       (fs.map fun f => (⟨f.strong, bindA S'.consts f.act⟩ : Fair))[i]? = some a →
-        ∃ c', cs[i]? = some c' ∧ LowersAct a.act c' ∧ Alike c c' := by
+        ∃ c', cs[i]? = some c' ∧ LowersAct S'.model.cfg a.act c' ∧ Alike c c' := by
     intro S' fs cs h1 h2 hl i a ha
     rw [List.getElem?_map] at ha
     cases hf : fs[i]? with

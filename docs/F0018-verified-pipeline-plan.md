@@ -241,7 +241,8 @@ Implemented (`formal/Pipeline/Pipeline/View.lean`, 186 lines; `IR/Live.lean`, 14
   sub-action condition need. `subB_sound` and the `Val`-only copies of the checks are gone.
 - **Lowering.** `lowerModel M N fns` also lowers `M.fairness` to `model.fair` entries and each
   expression of `fns` (the predicates, the mapping) to a function (`lowerModel_fair`,
-  `lowerModel_fn`). `A` is lowered on its own; the mapping's value is looked up among `A`'s
+  `lowerModel_fn`; since M9 it is function `fnAt M fns j`, after the recursive functions, and
+  no longer `j + 2`). `A` is lowered on its own; the mapping's value is looked up among `A`'s
   IR states.
 - **Corpus.** Of the 19 corpus models of `ci/certs.txt` (23 refinements), 14 (17 refinements)
   are proved through the IR from the syntax tree: `increment_locked` (2), `peterson`,
@@ -251,14 +252,20 @@ Implemented (`formal/Pipeline/Pipeline/View.lean`, 186 lines; `IR/Live.lean`, 14
   (`native_decide`, with the other 3 of `ci/certs_sym.txt`). Each compiled theorem is
   `ElabRefinesAgree`: `verifyRefineIR` equals `verifyRefineN` and `ClosedRefines` holds. Token
   ring `Stab` through the IR: 3×3 (kernel), 5×5 and `token_ring.spock` `six` (compiled).
-- **Refused by the lowering.** `tlcmc` `graph_7`, `scheduling_allocator` `refinement`,
+- **Refused by the lowering, until M9.** `tlcmc` `graph_7`, `scheduling_allocator` `refinement`,
   `allocator_implementation` `three_clients`, `write_through_cache` `two_procs` and `live` (6
   refinements). In each, one term (`init`, `next`, a fairness action, or the mapping) has more
   than 3·10^7 nodes as a tree: `elab` unrolls a recursive function or a fold 64 levels deep
   with shared subterms, Typed TLA evaluates only the branch taken, and `lowerE` writes every
   branch. `lowerWithin` counts nodes under a bound (`lowerCap`, 2^20) and refuses;
-  `…_tooLarge` state that, with `verifyRefineN` true. None is refused for bit vectors.
-  `vote_proof` needs frames of 1,024 locals (`voteProof_frame`).
+  `…_tooLarge` stated that, with `verifyRefineN` true, and `voteProof_frame` that
+  `vote_proof` needed frames of 1,024 locals. With M9 `elab` emits `letRec`, one IR function
+  per recursive function, and those statements are false of what it gives: the five models (6
+  refinements) go through with the default frame, and `vote_proof` does with 32 locals. The
+  theorems are replaced by `tlcmcReachabilityIR`, `schedulingAllocatorSimpleIR`,
+  `allocatorImplementationSchedulingIR`, `writeThroughCacheInternalIR`,
+  `writeThroughCacheLiveIR`, `writeThroughCacheLiveEachIR` and `voteProofConsensusIR32`, each
+  `ElabRefinesAgree`. So all 19 corpus models (23 refinements) are proved through the IR.
 - **Negative tests through the IR.** A wrong mapping (`flipWrongMap_rejected_ir`,
   `incrementLockedWrongMap_rejectedIR`, `paxosIdentity_rejectedIR`); fairness dropped
   (`flipDropped_rejected_ir`, `gateHeld_rejectedIR`, `effectsTokenRingUnfair_rejectedIR`,
@@ -271,8 +278,9 @@ Implemented (`formal/Pipeline/Pipeline/View.lean`, 186 lines; `IR/Live.lean`, 14
   73 s, 114 s, 199 s and 145 s on 4 shared CPUs; the kernel file peaks near 6 GB.
 
 Not implemented, still proposed: a lowering that shares subterms (let-binding or memoising
-`lowerE`), which the 5 refused models need, among them the corpus' one refinement under strong
-fairness; the checks on orbit representatives as a `View` instance (they exist beside it, "M7
+`lowerE`; no corpus model needs it since M9); the exact machine-closure test of M9 through
+the IR (`verifyRefineIR` shows machine closure by the sub-action condition alone); the checks
+on orbit representatives as a `View` instance (they exist beside it, "M7
 status"); completeness.
 
 ## Real `.spock` files (M5)
@@ -420,20 +428,76 @@ Deviations from the text above:
 - **Not through the IR** in M6a: the check ran on Typed TLA values only. M8 adds the IR
   instance ("M8 status"); on orbit representatives the check is M7's, beside `View` and not
   an instance of it ("M7 status").
-- **Sequences are a layout, not Typed TLA's.** Typed TLA has `seqEmpty`, `head`, `tail`,
-  `seqAppend`, `seqLen` and `seqIdx` but no expression for a sequence of one element, so no
-  non-empty sequence can be written. `elab` lays `Seq<T>` out as the pair of its length and a
-  map from `0..n-1` (`Surface/SeqLayout.lean`). Adding a singleton to Typed TLA would change
-  `formal/Composed`, which every proof here imports; not done.
-- **The sub-action condition is sufficient, not necessary.** `ci/vacuous/phantom.spock`
-  `avoids` is machine closed and passes the certificates' test (`Cert/Closure.lean`'s `mcB`,
-  exact on the graph); `checkRefine` does not show it. No corpus model is affected.
-- **Recursion is unrolled** 64 levels from an erring expression; a deeper call is an error,
-  which a verdict excludes.
+- **Sequences were a layout, not Typed TLA's**, until M9 ("M9 status").
+- **The sub-action condition is sufficient, not necessary.** M9 adds the exact test behind it.
+- **Recursion was unrolled** 64 levels until M9.
 - **Nothing is deleted**; see the next section.
 
-Still proposed: refinement on orbit representatives and through the IR; an exact
-machine-closure test; completeness.
+Still proposed: completeness. (Refinement on orbit representatives is M7's, through the IR
+M8's, and the exact machine-closure test M9's.)
+
+## Sequences, recursion, checked integers, exact machine closure (M9)
+
+### M9 status
+
+Implemented, in this order. No `sorry`, no new axiom; `formal/Composed` builds unchanged.
+
+1. **Sequence literals.** Typed TLA gains `seqSingle e` and `seqSlice s lo hi`, with `eval`,
+   typing rules, `type_soundness`, `sem`/`wd`/`wd_adequacy`, the lowering (`seq [x]`, the
+   builtin `slice`) and `sim_e`. `elab` uses Typed TLA's sequences (`Surface/SeqOps.lean`
+   replaces `SeqLayout.lean`). Census and diff numbers are unchanged.
+2. **Recursion.** Typed TLA gains `letRec f x body e` and `call f arg`. `eval` is not changed:
+   it treats a call as an error, and every earlier theorem about it stands. A second
+   structural evaluator, `evalM (m : Cfg) (δ : FnEnv)`, binds `f` to `body` unfolded
+   `m.fuel` times from the function that errs, with `evalM_default : evalM {} .empty ρ e =
+   eval ρ e`. This is a separate layer, not fuel threaded through `eval`: threading it would
+   restate `type_soundness`, `wd_adequacy` and `formal/Composed` for a parameter they do not
+   use. The Pipeline's statements (`Safe`, `Stab`, `LeadsTo`, `Refines`, `Lowers`) are in terms
+   of `M.ev`/`M.evA`, which are `evalM`/`evalActionM` at `Model.cfg`; `safe_default` gives the
+   old statements at the default mode. The lowering emits one IR function per `letRec` and an
+   IR call per `call`; `sim_letRec` relates an IR call at call budget `k` to depth `k`, so
+   `lowerModel` requires `SpockIR.maxDepth ≤ M.cfg.fuel`. `elab` emits `letRec`, with no
+   unrolling; `ElabRefine.parReachReachable` and `ElabRefine.voteProofConsensus` are re-proved
+   that way.
+3. **Checked i64.** `Cfg.ints` is `math` or `checked64`; `checked64` applies the range check
+   to integer literals and to the results of `+ - * / %`. `evalM_default` is the statement
+   that `math` at depth 0 is today's `eval`. `sim_int`: under `checked64`, integer
+   expressions agree with the IR in both directions (the same integer, or an error on both
+   sides, the IR's an `undefined` error and not a limit). `elab` uses `checked64`, so every
+   `Elab…` theorem is now about checked integers. `ci/overflow/overflow.spock` `doubling`:
+   spock reports `integer overflow`; `overflowDoubling` proves the elaborated model unsafe.
+4. **Exact machine closure.** `closedB` is `Cert`'s `LGraph.mcB` on the graph of the model's
+   states; `closedB_sound` gives `MachineClosed M`. `checkRefine` runs it where the
+   sub-action condition fails. `ElabRefine.phantomAvoids` is proved; `stuck` is still rejected.
+
+Deviations and limits:
+
+- **Two evaluators.** `eval` and `evalM` are separate definitions tied by `evalM_default`;
+  `type_soundness` and `wd_adequacy` are about `eval`, and say nothing of `letRec`, `call`
+  or `checked64`.
+- **`sim_int` covers integer expressions only.** For the other constructors the simulation
+  is one-directional as before (an IR answer is a Typed TLA answer). No theorem turns an IR
+  error into `¬ Safe M`; `overflowDoubling` is a refutation on the Typed TLA side (`refuteB`).
+- **`%` at `i64::MIN % -1`.** The Lean IR mirror answers 0 and `checked64` follows it; F0019
+  records that the engine reports an overflow. Not resolved here.
+- **Depth is per `letRec`**, counted from each outermost call, as the IR counts call depth.
+  spock reports a call deeper than `maxDepth` as a limit; under `elab` it is an error of the
+  model, which a verdict excludes.
+- **The symmetry route rejects recursion** (`lowerSym` lowers with an empty table); so do
+  M7's `lowerVal` and `lowerAct`.
+- **The exact test runs on Typed TLA values only.** `View.refineOK` takes a flag for the
+  sub-action condition; `checkRefine` runs it with the flag and, where that fails, without it
+  and with `closedB`. `verifyRefineIR` (M8) and `verifyRefineSym` (M7) keep the sub-action
+  condition.
+- **Completeness is proved for machine closure only** (step 5, partly).
+  `closedB_iff : closedB M S ix = true ↔ MachineClosed M` when `S` lists exactly the reachable
+  states and `ix` is its index (`IndexOf`). Neither "every listed state is reachable" nor
+  `IndexOf` is proved of the search's list and of `hints`' index, so they are not discharged
+  for `verifyRefineK`/`verifyRefineN`.
+
+Not done (rest of step 5): completeness of `checkStab` and of the refinement part of
+`checkRefine` (the rank hints of `Scc.lean` are computed, not proved to exist whenever the
+property holds).
 
 ## Liveness violations (M13)
 
@@ -556,7 +620,8 @@ Measured change cost: `mapOf` took 96 added lines and 0 edits in 4 minutes. It l
 | M5 | resolved-AST exporter, decoder, `elab`, census, pointwise diff on the corpus | 7–12; done, on the parser's tree ("M5 status") | token ring and Paxos `elab` pass the diff; the 9 surviving invariant mutants are killed | over 12 days for these two models |
 | M6a | refinement with weak and strong fairness on `Rep`; retire `formal/Cert` | 8–12; done: 19 of 19 corpus models with machine closure; nothing deleted ("M6a status") | the 18 corpus refinement certificates re-proved | — |
 | M7 | symmetry beyond safety: `Stab`, leads-to and `ClosedRefines` on representatives, `findViolationSym`, `symmetry` through `elab` | done ("M7 status") | the 4 refinements of `ci/certs_sym.txt` on spock's representative counts; a cycle `s → π s` outside `P`, a non-invariant rank and a broken refinement are rejected | cycles closed by a renaming need annotated quotients: rejected instead |
-| M8 | `Stab`, leads-to and refinement through the IR: the checks generic in the value type, `verifyStabIR`, `verifyLeadsIR`, `verifyRefineIR` | done: 14 of 19 corpus models (17 of 23 refinements); 5 refused by the lowering's size bound ("M8 status") | `verifyRefineIR = verifyRefineN` on each model that goes through; a wrong mapping and a dropped fairness are rejected through the IR | — |
+| M8 | `Stab`, leads-to and refinement through the IR: the checks generic in the value type, `verifyStabIR`, `verifyLeadsIR`, `verifyRefineIR` | done: 14 of 19 corpus models (17 of 23 refinements), and with M9's `letRec` all 19 ("M8 status") | `verifyRefineIR = verifyRefineN` on each model that goes through; a wrong mapping and a dropped fairness are rejected through the IR | — |
+| M9 | sequence literals; recursion (`letRec`, `evalM`); `checked64`; exact machine closure | done; completeness for machine closure only ("M9 status") | corpus diff unchanged; `par_reach` and `vote_proof` without unrolling; spock's overflow verdict on `doubling`; `phantom` `avoids` proved, `stuck` rejected | — |
 | M13 | liveness violations as theorems: fair lassos found in the term, checked against the source semantics | 3–5; done ("M13 status") | `¬ Stab` for the `create_token` mutant; a fair-lasso refutation of a broken refinement; an unfair lasso and a cycle that is not closed are rejected | — |
 | M6 | census-ordered extensions; per-action fairness; fair-lasso violations (done as M13); `choose` under symmetry | by census | — | under 50% of models elaborate after the top 5 extensions |
 
@@ -573,5 +638,5 @@ Totals:
 - **M3 is the long pole.** Prior art in this repo: `Mono.lean`, 529 lines; `Discipline/Sound.lean`, 3,078. Its kill criterion leaves verdicts intact.
 - **`evalX` differs from `eval` on symmetric models only.** It errs where `eval` short-circuits, so it is stricter, as Spock's engine is.
 - **`elab` is a definition, not a theorem.** It is tested pointwise, on finite samples.
-- **Integers.** A Typed TLA verdict without an IR run is labelled "mathematical integers".
+- **Integers.** A verdict at `Cfg.ints = math` (the hand translations) is about mathematical integers; an elaborated model's is about `checked64` (M9).
 - **Kernel scale.** Measured to 256 states. Above that the compiler is trusted.

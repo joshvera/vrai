@@ -30,6 +30,9 @@ open TypedTLA (Val)
 
 abbrev IVal := SpockIR.Val
 
+/-- `elab`'s recursion depth is the IR evaluator's. -/
+example : recDepth = SpockIR.maxDepth := rfl
+
 /-- `tup`, on values. -/
 def tupV : List Val → Val
   | [] => .bool true
@@ -201,12 +204,12 @@ def Sides.at (d : Sides) (t : Tally) (what : String) (x : IVal) : Tally × List 
   | .ok s =>
     let ρ := Model.env s
     let t := d.preds.foldl (fun t (name, f, φ) =>
-      t.answers s!"{what} {name}" (.ofIR (d.ctx.predicate f x)) (.ofTT (TypedTLA.eval ρ φ))) t
+      t.answers s!"{what} {name}" (.ofIR (d.ctx.predicate f x)) (.ofTT (d.model.ev ρ φ))) t
     let t := match (d.elabd.invNames.zip d.model.invs).lookup typesName, d.stateTy with
       | some φ, some st =>
-        t.answers s!"{what} {typesName}" (.val (inTy d.ctx st x)) (.ofTT (TypedTLA.eval ρ φ))
+        t.answers s!"{what} {typesName}" (.val (inTy d.ctx st x)) (.ofTT (d.model.ev ρ φ))
       | _, _ => t
-    let (succs, err) := evA ρ d.model.next
+    let (succs, err) := d.model.evA ρ d.model.next
     match d.ctx.successors x with
     | .error (.undefined m) =>
       (if err then t.ok else t.bad s!"{what} step: spock errs ({m}), elab does not", [])
@@ -260,7 +263,7 @@ def Sides.make (file : File) (deps : List (String × File)) (name : String)
       let ir : SpockIR.M Bool := do
         let some fn := prog.fns[f]? | throw (.unsupported "no function")
         (← SpockIR.eval ctx SpockIR.maxDepth (SpockIR.Env.new fn.locals.length) fn.body).asBool
-      t := t.answers "assumption" (.ofIR ir) (.ofTT (TypedTLA.eval (fun _ => none) φ))
+      t := t.answers "assumption" (.ofIR ir) (.ofTT (d.model.ev (fun _ => none) φ))
   return (d, t)
 
 /-- The diff of one model: at most `maxStates` reachable states, breadth-first, and
@@ -272,7 +275,7 @@ def diff (file : File) (deps : List (String × File)) (name : String) (prog : Sp
   let (d, t0) ← Sides.make file deps name prog
   let mut t := t0
   -- initial states
-  let (inits, initErr) := evA (fun _ => none) d.model.init
+  let (inits, initErr) := d.model.evA (fun _ => none) d.model.init
   let mut queue : Array IVal := #[]
   let mut seen : Std.TreeSet IVal SpockIR.Val.cmp := {}
   match (if maxStates == 0 then .ok [] else d.ctx.initStates) with

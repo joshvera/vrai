@@ -50,8 +50,8 @@ a behaviour of the mutant on which `unique_token` fails for ever, and it is no r
 `next` is enabled there, so `WF(next)` fails. -/
 example : (mutantLasso fun l => { l with tail := [] }).any (fun l =>
     behaviorB tokenRingMutant l &&
-    l.cycEdges.all (fun e => !holdsB (TokenRing.uniqueToken 3 3) e.1) &&
-    !fairB tokenRingMutant.nextFair l.cycEdges &&
+    l.cycEdges.all (fun e => !holdsB tokenRingMutant (TokenRing.uniqueToken 3 3) e.1) &&
+    !fairB tokenRingMutant tokenRingMutant.nextFair l.cycEdges &&
     !refuteStab tokenRingMutant (TokenRing.uniqueToken 3 3) l) = true := by decide +kernel
 
 /-- Negative test, **a cycle that is not closed**: without its last state, the cycle's last

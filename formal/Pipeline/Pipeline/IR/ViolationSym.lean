@@ -86,9 +86,9 @@ def findBadSym (c : Ctx) (tbls : List Table) (fuel : Nat) : List SpockIR.Val :=
 successor whose encoding is the next IR state. Empty when a step has none. -/
 def liftTrace (M : Model) : List SpockIR.Val → List Val
   | [] => []
-  | [w] => ((evA (fun _ => none) M.init).1.find? fun s => SpockIR.Val.eqB (enc s) w).toList
+  | [w] => ((M.evA (fun _ => none) M.init).1.find? fun s => SpockIR.Val.eqB (enc s) w).toList
   | w :: rest => match liftTrace M rest with
-    | s :: tr => match (evA (Model.env s) M.next).1.find? fun s' => SpockIR.Val.eqB (enc s') w with
+    | s :: tr => match (M.evA (Model.env s) M.next).1.find? fun s' => SpockIR.Val.eqB (enc s') w with
       | some s' => s' :: s :: tr
       | none => []
     | [] => []

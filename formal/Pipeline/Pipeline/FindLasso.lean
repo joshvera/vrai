@@ -165,7 +165,7 @@ def findOn (M : Model) (sg : StateGraph Val Val) (S : List Val) (q : Query) : Op
   (find (fun x => match sg.infos[x]? with
       | some i => i.edges.map (·.1)
       | none => [])
-    ((evA (fun _ => none) M.init).1.map sg.ix) q).bind (lassoOf S.toArray)
+    ((M.evA (fun _ => none) M.init).1.map sg.ix) q).bind (lassoOf S.toArray)
 
 /-- The model with `WF(next)` first among its fairness conditions: what the cycle of a
 violation of `Stab` or `LeadsTo` satisfies. -/
@@ -183,21 +183,21 @@ def stab (M : Model) (P : Expr) (S : List Val) : Option (Lasso Val) :=
   let sg := liveGraph M S
   let all := Array.replicate S.length true
   findOn M sg S
-    { g := graphOf (withNextFair M).view.strongs sg.infos all (S.map (!holdsB P ·)).toArray
+    { g := graphOf (withNextFair M).view.strongs sg.infos all (S.map (!holdsB M P ·)).toArray
         (fun _ => true)
       inU := all
-      segs := single ((evA (fun _ => none) M.init).1.map sg.ix) }
+      segs := single ((M.evA (fun _ => none) M.init).1.map sg.ix) }
 
 /-- A fair lasso through a state where `P` is `true` and `Q` is not, among states where `Q`
 is not `true` from there on. -/
 def leads (M : Model) (P Q : Expr) (S : List Val) : Option (Lasso Val) :=
   let sg := liveGraph M S
-  let notQ := (S.map (!holdsB Q ·)).toArray
+  let notQ := (S.map (!holdsB M Q ·)).toArray
   findOn M sg S
     { g := graphOf (withNextFair M).view.strongs sg.infos notQ (Array.replicate S.length true)
         (fun _ => true)
       inU := notQ
-      segs := single ((S.zipIdx.filter fun (s, _) => holdsB P s && !holdsB Q s).map (·.2)) }
+      segs := single ((S.zipIdx.filter fun (s, _) => holdsB M P s && !holdsB M Q s).map (·.2)) }
 
 /-- Candidates for a violated refinement. The first is a fair lasso through a state or a step
 that the spec does not have: an initial state whose image is not initial, a state where the
@@ -205,17 +205,17 @@ mapping errs, a step whose image is neither a step of the spec nor a stutter. Th
 fairness condition of the spec: a fair lasso on whose cycle the image violates it
 (`obGraph`). -/
 def refine (M A : Model) (f : Expr) (S : List Val) : List (Lasso Val) :=
-  let sg := M.view.stateGraph A.view (mapOf f) S
+  let sg := M.view.stateGraph A.view (mapOf M f) S
   let all := Array.replicate S.length true
-  let ai := (evA (fun _ => none) A.init).1
+  let ai := (A.evA (fun _ => none) A.init).1
   let bad : List (List Nat) :=
-    single (((evA (fun _ => none) M.init).1.filter fun s => !memB (mapAt f s) ai).map sg.ix) ++
+    single (((M.evA (fun _ => none) M.init).1.filter fun s => !memB (mapAt M f s) ai).map sg.ix) ++
     S.flatMap fun s =>
-      let u := mapAt f s
-      let an := succs A.next u
-      (if (mapOf f s).isSome then [] else [[sg.ix s]]) ++
-      ((succs M.next s).filter fun s' =>
-        let u' := mapAt f s'
+      let u := mapAt M f s
+      let an := succs A A.next u
+      (if (mapOf M f s).isSome then [] else [[sg.ix s]]) ++
+      ((succs M M.next s).filter fun s' =>
+        let u' := mapAt M f s'
         !(StateEq.eq u' u || memB u' an)).map fun s' => [sg.ix s, sg.ix s']
   let qs : List Query :=
     { g := graphOf M.view.strongs sg.infos all all (fun _ => true), inU := all, segs := bad } ::

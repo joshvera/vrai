@@ -9,17 +9,18 @@ the same on what `elabRefine` gives and that `ClosedRefines` holds, which is pro
 route's answer. Each theorem trusts the Lean compiler and carries the one axiom `native_decide`
 adds for it.
 
-Five models of `ci/certs.txt`, of four files, do not go through the lowering (`…_tooLarge`):
-one of their terms has more than `lowerCap` (2^20) nodes as a tree. `elab` unrolls a recursive function
-or a fold over a sequence 64 levels deep with shared subterms, Typed TLA evaluates only the
-branch taken, and the lowering has to write every branch. `vote_proof` goes through with
-frames of 1,024 locals, not with the default 32.
+All 19 models of `ci/certs.txt` go through the lowering. Five of them, of four files, did not
+while `elab` unrolled a recursive function or a fold over a sequence 64 levels deep (plan M8):
+one of their terms had more than `lowerCap` (2^20) nodes as a tree. With `letRec` (plan M9) a
+recursive function is one IR function, and they are lowered with the default frame of 32
+locals ("The models that needed `letRec`"). `vote_proof` needed frames of 1,024 locals for
+the same reason and goes through with 32 (`voteProofConsensusIR32`).
 -/
 
 namespace Pipeline.Proofs.ElabRefine
 
 open Pipeline.Surface
-open Pipeline.IR (verifyRefineIR lowerModel fitsCap lowerCap)
+open Pipeline.IR (verifyRefineIR)
 
 /-- **`ewd840.spock`, `ring_of_3`, refines `sync_termination_detection::main`, through the IR**
 (302 states; one weakly fair action a side). -/
@@ -55,7 +56,8 @@ theorem votingThreeBallotsConsensusIR :
   elabRefinesAgree (by native_decide)
 
 /-- **`vote_proof.spock`, `three_acceptors`, refines `consensus::main`, through the IR** (6,962
-states), with frames of 1,024 locals: the unrolled `safe_at` nests that many binders. -/
+states), with frames of 1,024 locals, which the unrolled `safe_at` needed; with `letRec` the
+default suffices (`voteProofConsensusIR32`). -/
 theorem voteProofConsensusIR :
     ElabRefinesAgree Gen.voteProof [("consensus", Gen.consensus)] "three_acceptors" 0 1024 1000 :=
   elabRefinesAgree (by native_decide)
@@ -89,42 +91,53 @@ states). -/
 theorem germanDataControlIR : ElabRefinesAgree Gen.germanData germanDeps "two_nodes" 0 32 1000 :=
   elabRefinesAgree (by native_decide)
 
-/-! ## What the lowering rejects -/
+/-! ## The models that needed `letRec`
 
-/-- The model with its mapping, or the spec, has more than `lowerCap` nodes, so
-`verifyRefineIR` is false, and the Typed TLA route accepts. -/
-def tooLarge (M A : Model) (f : TExpr) : Bool :=
-  !(fitsCap M [f] lowerCap && fitsCap A [] lowerCap) && !verifyRefineIR M A f && verifyRefineN M A f
+Unrolled, these had a term of more than `lowerCap` nodes and `verifyRefineIR` refused them
+(the theorems `…_tooLarge` and `voteProof_frame` of plan M8 said so; they are false of what
+`elab` gives since M9 and are replaced by these). -/
 
-/-- **`tlcmc.spock`, `graph_7`, is not lowered**: its `init` is too large. -/
-theorem tlcmc_tooLarge : checkElabRefine Gen.tlcmc [("mc_reachability", Gen.mcReachability)]
-    "graph_7" 0 tooLarge = true := by native_decide
+/-- **`tlcmc.spock`, `graph_7`, refines `mc_reachability::main`, through the IR** (2,590
+states). -/
+theorem tlcmcReachabilityIR : ElabRefinesAgree Gen.tlcmc
+    [("mc_reachability", Gen.mcReachability)] "graph_7" 0 32 1000 :=
+  elabRefinesAgree (by native_decide)
 
-/-- **`scheduling_allocator.spock`, `refinement`, is not lowered**: its `next` and one of its
-fairness actions are too large. -/
-theorem schedulingAllocator_tooLarge :
-    checkElabRefine Gen.schedulingAllocator allocatorDeps "refinement" 0 tooLarge = true := by
-  native_decide
+/-- **`scheduling_allocator.spock`, `refinement`, refines `simple_allocator::main`, through the
+IR** (1,690 states). -/
+theorem schedulingAllocatorSimpleIR :
+    ElabRefinesAgree Gen.schedulingAllocator allocatorDeps "refinement" 0 32 1000 :=
+  elabRefinesAgree (by native_decide)
 
-/-- **`allocator_implementation.spock`, `three_clients`, is not lowered**: its `next`, one of
-its fairness actions, and its spec (`scheduling_allocator`) are too large. -/
-theorem allocatorImplementation_tooLarge :
-    checkElabRefine Gen.allocatorImplementation allocatorDeps "three_clients" 0 tooLarge = true := by
-  native_decide
+/-- **`allocator_implementation.spock`, `three_clients`, refines `scheduling_allocator::main`,
+through the IR** (17,701 states). -/
+theorem allocatorImplementationSchedulingIR :
+    ElabRefinesAgree Gen.allocatorImplementation allocatorDeps "three_clients" 0 32 1000 :=
+  elabRefinesAgree (by native_decide)
 
-/-- **`write_through_cache.spock` is not lowered** (`two_procs`, and `live` against both
-specs): its `next`, the action `serve_mem_q` and the mapping, which folds the queue with the
-recursive `vmem`, are too large. So the corpus' refinement under strong fairness does not go
-through the IR; `gateFairIR` and `flipRefinesIR` are the ones under strong fairness that do. -/
-theorem writeThroughCache_tooLarge :
-    checkElabRefine Gen.writeThroughCache memoryDeps "two_procs" 0 tooLarge = true ∧
-    checkElabRefine Gen.writeThroughCache memoryDeps "live" 0 tooLarge = true ∧
-    checkElabRefine Gen.writeThroughCache memoryDeps "live" 1 tooLarge = true := by native_decide
+/-- **`write_through_cache.spock`, `two_procs`, refines `internal_memory::main`, through the
+IR** (5,196 states): the mapping folds the queue with the recursive `vmem`. -/
+theorem writeThroughCacheInternalIR :
+    ElabRefinesAgree Gen.writeThroughCache memoryDeps "two_procs" 0 32 1000 :=
+  elabRefinesAgree (by native_decide)
 
-/-- **`vote_proof` is not lowered with the default frame**: 32 locals are too few. -/
-theorem voteProof_frame : checkElabRefine Gen.voteProof [("consensus", Gen.consensus)]
-    "three_acceptors" 0 (fun M _ f => (lowerModel M 32 [f]).isNone && (lowerModel M 1024 [f]).isSome) =
-    true := by native_decide
+/-- **`write_through_cache.spock`, `live`, refines `internal_memory::live`, through the IR**:
+the corpus' refinement under strong fairness. -/
+theorem writeThroughCacheLiveIR :
+    ElabRefinesAgree Gen.writeThroughCache memoryDeps "live" 0 32 1000 :=
+  elabRefinesAgree (by native_decide)
+
+/-- **`write_through_cache.spock`, `live`, refines `internal_memory::live_each`, through the
+IR.** -/
+theorem writeThroughCacheLiveEachIR :
+    ElabRefinesAgree Gen.writeThroughCache memoryDeps "live" 1 32 1000 :=
+  elabRefinesAgree (by native_decide)
+
+/-- **`vote_proof.spock`, `three_acceptors`, through the IR with the default frame** of 32
+locals. -/
+theorem voteProofConsensusIR32 :
+    ElabRefinesAgree Gen.voteProof [("consensus", Gen.consensus)] "three_acceptors" 0 32 1000 :=
+  elabRefinesAgree (by native_decide)
 
 /-! ## Negative tests, through the IR -/
 
@@ -167,4 +180,4 @@ end Pipeline.Proofs.ElabRefine
 
 #print axioms Pipeline.Proofs.ElabRefine.ewd840SyncIR
 #print axioms Pipeline.Proofs.ElabRefine.barriersSixBarrierIR
-#print axioms Pipeline.Proofs.ElabRefine.writeThroughCache_tooLarge
+#print axioms Pipeline.Proofs.ElabRefine.writeThroughCacheLiveIR

@@ -30,6 +30,16 @@ structure StateInfo where
 def holders {V : Type} [StateEq V] (x : V) (ls : List (List V)) : List Nat :=
   ls.zipIdx.filterMap fun (l, i) => if StateEq.mem x l then some i else none
 
+/-- The positions of the states of `S`, which is in the order of the comparison `indexIn`
+reads it by, as a search tree. -/
+def indexTree {X : Type} (S : List X) : Tree (X × Nat) :=
+  (Tree.build (S.length + 1) S.length S.zipIdx).1
+
+/-- The position of a state in the list of `n` states that `T` indexes (`n` for another).
+`T` is an argument so that a caller builds it once. -/
+def indexIn {X : Type} (cmp : X → X → Ordering) (T : Tree (X × Nat)) (n : Nat) (s : X) : Nat :=
+  (T.lookup cmp s).getD n
+
 /-- The graph for fair cycles, under the fairness conditions `strongM` of the model, among the
 states `inU` of `infos` that visit `recs`, on the steps whose image `takes` accepts (given, per
 fairness condition of the spec, whether the image is a step of it). -/
@@ -78,8 +88,8 @@ def holders (x : X) (ls : List (List X)) : List Nat :=
 the spec `W`. Where the view errs it holds defaults. -/
 def stateGraph (mapv : X → Option Xa) (S : List X) : StateGraph X Xa :=
   let n := S.length
-  let ixT : Tree (X × Nat) := (Tree.build (n + 1) n S.zipIdx).1
-  let ix (s : X) : Nat := (ixT.lookup V.cmp s).getD n
+  let ixT := indexTree S
+  let ix := indexIn V.cmp ixT n
   let mapD (s : X) : Xa := (mapv s).getD default
   let maps : Array Xa := (S.map mapD).toArray
   let infos : Array StateInfo := (S.map fun s =>
@@ -106,13 +116,14 @@ def hints (mapv : X → Option Xa) (S : List X) : Hints X Xa :=
       | some i => i.en
       | none => []
     rk := fun j s => (rks.getD j #[]).getD (sg.ix s) []
-    depth := V.fair.length + 1 }
+    depth := V.fair.length + 1
+    ix := sg.ix }
 
 end View
 
 /-- `checkRefine` on a tree, with the hints computed from its states. -/
 def refineOn (M A : Model) (f : Expr) (S : List Val) (t : VTree) : Bool :=
-  checkRefine M A f t (M.view.hints A.view (mapOf f) S)
+  checkRefine M A f t (M.view.hints A.view (mapOf M f) S)
 
 /-- Refinement for the kernel. `fuel` bounds the search's depth. -/
 def verifyRefineK (M A : Model) (f : Expr) (fuel : Nat := 1000) : Bool :=

@@ -33,13 +33,15 @@ def refineLine (file : File) (deps : List (String × File)) (model : String) (k 
   | .error e => (s!"rejected: {e}", false)
   | .ok r =>
     let (states, closed) := match Pipeline.search r.model with
-      | .ok S => (s!"{S.length} states", S.all fun s => r.model.view.subB
-          (Pipeline.succs r.model.next s) (r.model.fairness.map fun (a : Pipeline.Fair) => Pipeline.succs a.act s) s)
+      | .ok S => (s!"{S.length} states", (S.all fun s => r.model.view.subB
+          (Pipeline.succs r.model r.model.next s) (r.model.fairness.map fun (a : Pipeline.Fair) => Pipeline.succs r.model a.act s) s) ||
+          (let T := Pipeline.indexTree S
+           Pipeline.closedB r.model S (Pipeline.indexIn r.model.view.cmp T S.length)))
       | .error e => (e, true)
     let ok := Pipeline.verifyRefineN r.model r.spec r.map
     (s!"{if ok then "refines" else "not shown"}: {states}, fairness {r.model.fairness.length} " ++
       s!"(model) {r.spec.fairness.length} (spec)" ++
-      (if closed then "" else "; a fairness action is enabled where no step of next is a step of it"),
+      (if closed then "" else "; the fairness is not machine closed"),
      ok)
 
 def Tally.report (t : Tally) : Json :=

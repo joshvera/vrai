@@ -5,7 +5,7 @@ import Pipeline.Refine
 # Liveness violations: a fair lasso, checked against the source semantics
 
 A violated liveness verdict is a `Lasso` of states. `fairLassoB` decides that its run is a
-fair behaviour of a model, on `evA`: the first state is initial, every edge is a step of
+fair behaviour of a model, on `M.evA`: the first state is initial, every edge is a step of
 `next` or a stutter, and every fairness condition of the model holds on the cycle
 (`fairLassoB_iff`, with `Lasso.fairBehavior_iff`). The lasso is the witness and nothing about
 how it was found is trusted.
@@ -17,7 +17,7 @@ how it was found is trusted.
 * `refuteRefine`: the mapping errs at a state of the run, or the image of the lasso is not a
   fair behaviour of the spec (its first state is not initial, an edge is neither a step nor a
   stutter, or a fairness condition fails on the image of the cycle). `Refines` asks for some
-  `τ` with `eval f (σ k) = τ k`; the mapping is a function, so `τ` is the image and no other
+  `τ` with `M.ev f (σ k) = τ k`; the mapping is a function, so `τ` is the image and no other
   behaviour can stand in for it: `¬ Refines M A f`.
 
 Each `…_run` theorem states the witness; `…_sound` is the negated verdict. The checks are
@@ -34,22 +34,23 @@ open TypedTLA
 successors, without a `View` (`enabledIn`). -/
 instance : StateEq Val := ⟨eqBy Val.cmp, memB, eqBy_iff Val.cmp_exact, memB_iff⟩
 
-theorem enabledIn_succs {a : Action} {s : Val} :
-    enabledIn (succs a s) s = true ↔ Enabled (Model.Act a) s := by
+theorem enabledIn_succs {M : Model} {a : Action} {s : Val} :
+    enabledIn (succs M a s) s = true ↔ Enabled (M.Act a) s := by
   rw [enabledIn_true]
   exact ⟨fun ⟨v, hv, hne⟩ => ⟨v, mem_succs.1 hv, hne⟩, fun ⟨v, hv, hne⟩ => ⟨v, mem_succs.2 hv, hne⟩⟩
 
 /-- `FairOn.OnCycle` of a model's fairness condition, decided. -/
-def fairB (a : Fair) (es : List (Val × Val)) : Bool :=
-  (if a.strong then es.all (fun e => !enabledIn (succs a.act e.1) e.1)
-   else es.any (fun e => !enabledIn (succs a.act e.1) e.1)) ||
-    es.any (fun e => memB e.2 (succs a.act e.1) && !StateEq.eq e.2 e.1)
+def fairB (M : Model) (a : Fair) (es : List (Val × Val)) : Bool :=
+  (if a.strong then es.all (fun e => !enabledIn (succs M a.act e.1) e.1)
+   else es.any (fun e => !enabledIn (succs M a.act e.1) e.1)) ||
+    es.any (fun e => memB e.2 (succs M a.act e.1) && !StateEq.eq e.2 e.1)
 
-theorem fairB_iff {a : Fair} {es : List (Val × Val)} : fairB a es = true ↔ a.on.OnCycle es := by
-  have hen : ∀ s, (!enabledIn (succs a.act s) s) = true ↔ ¬ Enabled (Model.Act a.act) s :=
+theorem fairB_iff {M : Model} {a : Fair} {es : List (Val × Val)} :
+    fairB M a es = true ↔ (a.on M).OnCycle es := by
+  have hen : ∀ s, (!enabledIn (succs M a.act s) s) = true ↔ ¬ Enabled (M.Act a.act) s :=
     fun s => by rw [Bool.not_eq_true', ← Bool.not_eq_true, enabledIn_succs]
-  have hst : ∀ e : Val × Val, (memB e.2 (succs a.act e.1) && !StateEq.eq e.2 e.1) = true ↔
-      NonStutterStep (Model.Act a.act) e.1 e.2 := fun e => by
+  have hst : ∀ e : Val × Val, (memB e.2 (succs M a.act e.1) && !StateEq.eq e.2 e.1) = true ↔
+      NonStutterStep (M.Act a.act) e.1 e.2 := fun e => by
     rw [Bool.and_eq_true, memB_iff, mem_succs, Bool.not_eq_true', ← Bool.not_eq_true,
       StateEq.eq_iff]; rfl
   unfold fairB FairOn.OnCycle
@@ -63,23 +64,23 @@ theorem fairB_iff {a : Fair} {es : List (Val × Val)} : fairB a es = true ↔ a.
 def Model.nextFair (M : Model) : Fair := ⟨false, M.next⟩
 
 theorem nextFair_holds {M : Model} {σ : Behavior Val} :
-    M.nextFair.on.Holds σ ↔ WeakFair M.Next σ := Iff.rfl
+    (M.nextFair.on M).Holds σ ↔ WeakFair M.Next σ := Iff.rfl
 
 /-- The lasso starts at an initial state and its edges are steps of `next` or stutters. -/
 def behaviorB (M : Model) (l : Lasso Val) : Bool :=
-  memB (l.run 0) (evA (fun _ => none) M.init).1 &&
-    l.edges.all (fun e => memB e.2 (succs M.next e.1) || StateEq.eq e.2 e.1)
+  memB (l.run 0) (M.evA (fun _ => none) M.init).1 &&
+    l.edges.all (fun e => memB e.2 (succs M M.next e.1) || StateEq.eq e.2 e.1)
 
 /-- The lasso's run is a fair behaviour of `M`. -/
 def fairLassoB (M : Model) (l : Lasso Val) : Bool :=
-  behaviorB M l && M.fairness.all (fairB · l.cycEdges)
+  behaviorB M l && M.fairness.all (fairB M · l.cycEdges)
 
 theorem fairLassoB_iff {M : Model} {l : Lasso Val} :
     fairLassoB M l = true ↔ M.FairBehavior l.run := by
   unfold Model.FairBehavior
   rw [l.fairBehavior_iff]
   simp only [fairLassoB, behaviorB, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true,
-    succs, StateEq.eq_iff, memB_iff, evA_eq, fairB_iff, and_assoc, Model.Fairness, List.mem_map,
+    succs, StateEq.eq_iff, memB_iff,  fairB_iff, and_assoc, Model.Fairness, List.mem_map,
     forall_exists_index, and_imp, forall_apply_eq_imp_iff₂]
   rfl
 
@@ -87,17 +88,17 @@ theorem fairLassoB_iff {M : Model} {l : Lasso Val} :
 
 /-- A fair lasso, also `WF(next)`, with a state on its cycle where `P` is not `true`. -/
 def refuteStab (M : Model) (P : Expr) (l : Lasso Val) : Bool :=
-  fairLassoB M l && fairB M.nextFair l.cycEdges && l.cycEdges.any (fun e => !holdsB P e.1)
+  fairLassoB M l && fairB M M.nextFair l.cycEdges && l.cycEdges.any (fun e => !holdsB M P e.1)
 
 /-- **What `refuteStab` accepts**: a behaviour of the model that satisfies its fairness
 conditions and `WF(next)`, on which `P` fails infinitely often. -/
 theorem refuteStab_run {M : Model} {P : Expr} {l : Lasso Val} (h : refuteStab M P l = true) :
     M.FairBehavior l.run ∧ WeakFair M.Next l.run ∧
-      ∀ k, ∃ m, m ≥ k ∧ eval (Model.env (l.run m)) P ≠ .ok (.bool true) := by
+      ∀ k, ∃ m, m ≥ k ∧ M.ev (Model.env (l.run m)) P ≠ .ok (.bool true) := by
   simp only [refuteStab, Bool.and_eq_true, List.any_eq_true, Bool.not_eq_true'] at h
   obtain ⟨⟨hb, hw⟩, e, he, hp⟩ := h
   refine ⟨fairLassoB_iff.1 hb, nextFair_holds.1 ((l.holds_iff _).2 (fairB_iff.1 hw)), ?_⟩
-  exact (l.infOften_state_iff fun s => eval (Model.env s) P ≠ .ok (.bool true)).2
+  exact (l.infOften_state_iff fun s => M.ev (Model.env s) P ≠ .ok (.bool true)).2
     ⟨e, he, fun hq => by rw [holdsB_iff.2 hq] at hp; cases hp⟩
 
 /-- **`◇□P` is violated.** -/
@@ -114,18 +115,18 @@ theorem refuteStab_sound {M : Model} {P : Expr} {l : Lasso Val} (h : refuteStab 
 /-- A fair lasso, also `WF(next)`, with a point where `P` is `true` and from which `Q` is not
 `true`: at the later states of the stem and at every state of the cycle. -/
 def refuteLeads (M : Model) (P Q : Expr) (l : Lasso Val) : Bool :=
-  fairLassoB M l && fairB M.nextFair l.cycEdges &&
-    (List.range l.len).any fun k => holdsB P (l.run k) &&
+  fairLassoB M l && fairB M M.nextFair l.cycEdges &&
+    (List.range l.len).any fun k => holdsB M P (l.run k) &&
       (List.range l.len).all fun i =>
-        (decide (i < k) && decide (i < l.pre.length)) || !holdsB Q (l.run i)
+        (decide (i < k) && decide (i < l.pre.length)) || !holdsB M Q (l.run i)
 
 /-- **What `refuteLeads` accepts**: a behaviour of the model that satisfies its fairness
 conditions and `WF(next)`, with a point where `P` is `true` and `Q` is never `true` again. -/
 theorem refuteLeads_run {M : Model} {P Q : Expr} {l : Lasso Val}
     (h : refuteLeads M P Q l = true) :
     M.FairBehavior l.run ∧ WeakFair M.Next l.run ∧
-      ∃ k, eval (Model.env (l.run k)) P = .ok (.bool true) ∧
-        ∀ m, m ≥ k → eval (Model.env (l.run m)) Q ≠ .ok (.bool true) := by
+      ∃ k, M.ev (Model.env (l.run k)) P = .ok (.bool true) ∧
+        ∀ m, m ≥ k → M.ev (Model.env (l.run m)) Q ≠ .ok (.bool true) := by
   simp only [refuteLeads, Bool.and_eq_true, List.any_eq_true, List.all_eq_true, List.mem_range,
     Bool.or_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at h
   obtain ⟨⟨hb, hw⟩, k, -, hp, hq⟩ := h
@@ -150,22 +151,22 @@ theorem refuteLeads_sound {M : Model} {P Q : Expr} {l : Lasso Val}
 behaviour of `A`. -/
 def refuteRefine (M A : Model) (f : Expr) (l : Lasso Val) : Bool :=
   fairLassoB M l &&
-    ((List.range l.len).any (fun i => (mapOf f (l.run i)).isNone) ||
-      !fairLassoB A (l.map (mapAt f)))
+    ((List.range l.len).any (fun i => (mapOf M f (l.run i)).isNone) ||
+      !fairLassoB A (l.map (mapAt M f)))
 
 /-- **What `refuteRefine` accepts**: a fair behaviour of the model that no behaviour of the
 mapping's values, fair for the spec, goes with. -/
 theorem refuteRefine_run {M A : Model} {f : Expr} {l : Lasso Val}
     (h : refuteRefine M A f l = true) :
     M.FairBehavior l.run ∧
-      ¬ ∃ τ : Behavior Val, (∀ k, eval (Model.env (l.run k)) f = .ok (τ k)) ∧ A.FairBehavior τ := by
+      ¬ ∃ τ : Behavior Val, (∀ k, M.ev (Model.env (l.run k)) f = .ok (τ k)) ∧ A.FairBehavior τ := by
   simp only [refuteRefine, Bool.and_eq_true, Bool.or_eq_true, List.any_eq_true] at h
   refine ⟨fairLassoB_iff.1 h.1, ?_⟩
   rintro ⟨τ, hτ, hA⟩
-  have hmap : ∀ k, mapAt f (l.run k) = τ k := fun k => by simp only [mapAt, hτ k]
+  have hmap : ∀ k, mapAt M f (l.run k) = τ k := fun k => by simp only [mapAt, hτ k]
   rcases h.2 with ⟨i, -, he⟩ | hn
   · simp [mapOf, hτ i] at he
-  · have : τ = (l.map (mapAt f)).run := funext fun k => by rw [Lasso.run_map, hmap k]
+  · have : τ = (l.map (mapAt M f)).run := funext fun k => by rw [Lasso.run_map, hmap k]
     rw [this] at hA
     rw [fairLassoB_iff.2 hA] at hn; cases hn
 

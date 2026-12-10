@@ -96,7 +96,7 @@ theorem lowerSym_shape {S : SymModel} {N : Nat} {c : Ctx} (h : lowerSym S N = so
 the program, which has no steps. -/
 def lowerVal (S : SymModel) (N : Nat) (e : Expr) : Option Ctx := do
   let ws ← constVals N S.consts
-  let x ← lowerE N (scopeOf S.consts selfScope) e
+  let x ← lowerE N [] [] (scopeOf S.consts selfScope) e
   if S.consts.length < N then
     pure ⟨program N (mk (.bool true)) .stop .stop (letsE 1 0 S.consts.length x) false
       (S.sym.map (·.1)), ws.toArray⟩
@@ -155,19 +155,19 @@ theorem valueS_ok {c : Ctx} {x u : SpockIR.Val} (h : valueS c x = .ok u) : value
     exact SpockIR.evalS_ok h
 
 /-- **What a check needs of the context of an expression `φ` of the state**: a value of the
-plain evaluator is the encoding of Typed TLA's. -/
-structure LowersVal (φ : Expr) (c : Ctx) : Prop where
+plain evaluator is the encoding of Typed TLA's, under the mode `cfg` (a model's `Model.cfg`). -/
+structure LowersVal (cfg : Cfg) (φ : Expr) (c : Ctx) : Prop where
   val : ∀ {s w}, Canon s → value c (enc s) = .ok w →
-    ∃ v, eval (Model.env s) φ = .ok v ∧ Canon v ∧ enc v = w
+    ∃ v, evalM cfg .empty (Model.env s) φ = .ok v ∧ Canon v ∧ enc v = w
 
 theorem lowerVal_lowers {S : SymModel} {N : Nat} {e : Expr} {c : Ctx}
-    (h : lowerVal S N e = some c) : LowersVal (bindE S.consts e) c := by
+    (h : lowerVal S N e = some c) : LowersVal S.model.cfg (bindE S.consts e) c := by
   simp only [lowerVal, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
   obtain ⟨ws, hws, x, hx, h⟩ := h
   split at h
   · next hN =>
     cases h
-    have hC := fun P => constsAt_of (P := P) (pre := []) hws
+    have hC := fun P => constsAt_of (cfg := S.model.cfg) (P := P) (pre := []) hws
     simp only [List.nil_append, List.length_nil] at hC
     refine ⟨fun {s w} hs hv => ?_⟩
     generalize hc : Ctx.mk _ ws.toArray = c at hv
@@ -180,7 +180,7 @@ theorem lowerVal_lowers {S : SymModel} {N : Nat} {e : Expr} {c : Ctx}
       binds S.consts 0 (envRel_self (by omega) hs) (show 1 + _ ≤ N by omega) (hC _)
     obtain ⟨m, hm⟩ := hF _ _ _ hv'
     rw [hE]
-    exact sim_e e hx _ _ _ _ _ _ hR' hm
+    exact sim_e e hx _ _ _ _ _ _ _ (Rel.ofEnv hR' tableIn_nil (Or.inl rfl)) hm
   · cases h
 
 /-- `true`, answered. -/
@@ -215,20 +215,22 @@ theorem Orb.to {c c' : Ctx} {g : Renaming} {s : Val} {x : SpockIR.Val} (o : Orb 
     (h : Alike c c') : Orb c' g s x := ⟨o.canon, o.wf, h.ok o.ok, o.eq⟩
 
 /-- **What a check needs of the context of an action `a`**: the plain evaluator's successors
-are Typed TLA's. A context that `Lowers` a model is one for its `next` (`Lowers.act`). -/
-def LowersAct (a : Action) (c : Ctx) : Prop :=
-  ∀ {s l}, Canon s → c.successors (enc s) = .ok l → Listed (evalAction (Model.env s) a) l
+are Typed TLA's, under the mode `cfg` (a model's `Model.cfg`). A context that `Lowers` a model
+is one for its `next` (`Lowers.act`). -/
+def LowersAct (cfg : Cfg) (a : Action) (c : Ctx) : Prop :=
+  ∀ {s l}, Canon s → c.successors (enc s) = .ok l →
+    Listed (evalActionM cfg (Model.env s) a) l
 
-theorem Lowers.act {M : Model} {c : Ctx} (h : Lowers M c) : LowersAct M.next c :=
+theorem Lowers.act {M : Model} {c : Ctx} (h : Lowers M c) : LowersAct M.cfg M.next c :=
   fun hs hl => h.next hs hl
 
 /-- **The steps at a represented state** are the renamed steps at its representative: for the
 action that `c` lowers as `next`. -/
-theorem Orb.succ {a : Action} {c : Ctx} {g : Renaming} {s : Val} {x : SpockIR.Val}
-    {l : List SpockIR.Val} (hL : LowersAct a c) (o : Orb c g s x) (hl : c.successorsS x = .ok l) :
+theorem Orb.succ {M : Model} {a : Action} {c : Ctx} {g : Renaming} {s : Val} {x : SpockIR.Val}
+    {l : List SpockIR.Val} (hL : LowersAct M.cfg a c) (o : Orb c g s x) (hl : c.successorsS x = .ok l) :
     (∀ y ∈ l, WF y) ∧
-    (∀ s', Model.Act a s s' → Canon s' ∧ ∃ y ∈ l, enc s' = y.rename g) ∧
-    (∀ y ∈ l, ∃ s', Model.Act a s s' ∧ Canon s' ∧ enc s' = y.rename g) := by
+    (∀ s', M.Act a s s' → Canon s' ∧ ∃ y ∈ l, enc s' = y.rename g) ∧
+    (∀ y ∈ l, ∃ s', M.Act a s s' ∧ Canon s' ∧ enc s' = y.rename g) := by
   obtain ⟨-, hwl, l', hl', hp⟩ := SpockIR.successors_rename o.ok o.wf hl
   rw [← o.eq] at hl'
   obtain ⟨-, h2, h3⟩ := hL o.canon hl'
@@ -240,9 +242,9 @@ theorem Orb.succ {a : Action} {c : Ctx} {g : Renaming} {s : Val} {x : SpockIR.Va
     exact ⟨s', hs', (h2 s' hs').1, e⟩
 
 /-- A step to the state that `y` represents is `y` among the successors. -/
-theorem Orb.step_iff {a : Action} {c : Ctx} {g : Renaming} {s s' : Val} {x y : SpockIR.Val}
-    {l : List SpockIR.Val} (hL : LowersAct a c) (o : Orb c g s x) (hl : c.successorsS x = .ok l)
-    (hs' : Canon s') (hy : WF y) (e : enc s' = y.rename g) : Model.Act a s s' ↔ y ∈ l := by
+theorem Orb.step_iff {M : Model} {a : Action} {c : Ctx} {g : Renaming} {s s' : Val} {x y : SpockIR.Val}
+    {l : List SpockIR.Val} (hL : LowersAct M.cfg a c) (o : Orb c g s x) (hl : c.successorsS x = .ok l)
+    (hs' : Canon s') (hy : WF y) (e : enc s' = y.rename g) : M.Act a s s' ↔ y ∈ l := by
   obtain ⟨hw, h1, h2⟩ := o.succ hL hl
   constructor
   · intro hn
@@ -253,9 +255,9 @@ theorem Orb.step_iff {a : Action} {c : Ctx} {g : Renaming} {s s' : Val} {x y : S
     rw [enc_inj hs' hc (e.trans e'.symm)]; exact hn
 
 /-- **Enabled at a represented state** is a successor of the representative that is not it. -/
-theorem Orb.enabled_iff {a : Action} {c : Ctx} {g : Renaming} {s : Val} {x : SpockIR.Val}
-    {l : List SpockIR.Val} (hL : LowersAct a c) (o : Orb c g s x) (hl : c.successorsS x = .ok l) :
-    Enabled (Model.Act a) s ↔ ∃ y ∈ l, y ≠ x := by
+theorem Orb.enabled_iff {M : Model} {a : Action} {c : Ctx} {g : Renaming} {s : Val} {x : SpockIR.Val}
+    {l : List SpockIR.Val} (hL : LowersAct M.cfg a c) (o : Orb c g s x) (hl : c.successorsS x = .ok l) :
+    Enabled (M.Act a) s ↔ ∃ y ∈ l, y ≠ x := by
   obtain ⟨hw, h1, h2⟩ := o.succ hL hl
   constructor
   · rintro ⟨s', hn, hne⟩
@@ -266,18 +268,18 @@ theorem Orb.enabled_iff {a : Action} {c : Ctx} {g : Renaming} {s : Val} {x : Spo
     exact ⟨s', hn, fun h => hne (rename_inj (hw y hy) o.wf (by rw [← e, h, o.eq]))⟩
 
 /-- **The value at a represented state** is the renamed value at its representative. -/
-theorem Orb.val {φ : Expr} {c : Ctx} {g : Renaming} {s : Val} {x u : SpockIR.Val}
-    (hP : LowersVal φ c) (o : Orb c g s x) (h : valueS c x = .ok u) :
-    WF u ∧ ∃ v, eval (Model.env s) φ = .ok v ∧ Canon v ∧ enc v = u.rename g := by
+theorem Orb.val {M : Model} {φ : Expr} {c : Ctx} {g : Renaming} {s : Val} {x u : SpockIR.Val}
+    (hP : LowersVal M.cfg φ c) (o : Orb c g s x) (h : valueS c x = .ok u) :
+    WF u ∧ ∃ v, M.ev (Model.env s) φ = .ok v ∧ Canon v ∧ enc v = u.rename g := by
   obtain ⟨hu, hv⟩ := value_rename o.ok o.wf h
   rw [← o.eq] at hv
   exact ⟨hu, hP.val o.canon hv⟩
 
 /-- A Boolean that the evaluator under a symmetry answers at the representative is Typed
 TLA's at the state. -/
-theorem Orb.bool {φ : Expr} {c : Ctx} {g : Renaming} {s : Val} {x : SpockIR.Val} {b : Bool}
-    (hP : LowersVal φ c) (o : Orb c g s x) (h : valueS c x = .ok (.bool b)) :
-    eval (Model.env s) φ = .ok (.bool b) := by
+theorem Orb.bool {M : Model} {φ : Expr} {c : Ctx} {g : Renaming} {s : Val} {x : SpockIR.Val} {b : Bool}
+    (hP : LowersVal M.cfg φ c) (o : Orb c g s x) (h : valueS c x = .ok (.bool b)) :
+    M.ev (Model.env s) φ = .ok (.bool b) := by
   obtain ⟨-, v, hv, hc, e⟩ := o.val hP h
   rw [hv, enc_bool hc (by simpa using e)]
 

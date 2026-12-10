@@ -70,13 +70,13 @@ theorem checkIRSym_reach (hL : Lowers M c) (h : checkIRSym c tbls t = true) :
       (checkIRSym.rep hL h.1).step s x s' hx hxt (Tree.all_sound h.2 x hxt) hn⟩
 
 /-- **`◇□P` from a tree of representatives**: an instance of `stab_rep`. -/
-theorem checkStabSym_sound (hL : Lowers M c) (hP : LowersVal φ cP) (hA : Alike c cP)
+theorem checkStabSym_sound (hL : Lowers M c) (hP : LowersVal M.cfg φ cP) (hA : Alike c cP)
     (h : checkStabSym c cP tbls t rk = true) : Safe M ∧ Stab M φ := by
   simp only [checkStabSym, Bool.and_eq_true] at h
   obtain ⟨hT, hS⟩ := h
   obtain ⟨hH, hInit, -, -⟩ := checkIRSym_reach hL hT
   refine ⟨checkIRSym_sound hL hT, fun σ h0 hN hF => ?_⟩
-  refine stab_rep M.Init M.Next (fun s => eval (Model.env s) φ = .ok (.bool true)) (RepSym c)
+  refine stab_rep M.Init M.Next (fun s => M.ev (Model.env s) φ = .ok (.bool true)) (RepSym c)
     (· ∈ t.toList) rk hInit ?_ ?_ σ h0 hN hF
   · intro s x s' hx hxt hn hne
     obtain ⟨g, o⟩ := repSym_iff.1 hx
@@ -135,7 +135,7 @@ def checkLeadsSym (c cP cQ : Ctx) (tbls : List Table) (t u : ITree) (rk : SpockI
     u.all (leadsAtSym c cQ tbls u rk)
 
 /-- **`P ~> Q` from a tree of representatives**: an instance of `leadsTo_rep`. -/
-theorem checkLeadsSym_sound (hL : Lowers M c) (hP : LowersVal φ cP) (hQ : LowersVal ψ cQ)
+theorem checkLeadsSym_sound (hL : Lowers M c) (hP : LowersVal M.cfg φ cP) (hQ : LowersVal M.cfg ψ cQ)
     (hAP : Alike c cP) (hAQ : Alike c cQ) (h : checkLeadsSym c cP cQ tbls t u rk = true) :
     Safe M ∧ LeadsTo M φ ψ := by
   simp only [checkLeadsSym, Bool.and_eq_true] at h
@@ -143,8 +143,8 @@ theorem checkLeadsSym_sound (hL : Lowers M c) (hP : LowersVal φ cP) (hQ : Lower
   obtain ⟨hH, -, hReach, -⟩ := checkIRSym_reach hL hT
   refine ⟨checkIRSym_sound hL hT, fun σ h0 hN hF k hk => ?_⟩
   refine leadsTo_rep M.Next
-    (fun s => Reachable M.Init M.Next s ∧ eval (Model.env s) φ = .ok (.bool true))
-    (fun s => eval (Model.env s) ψ = .ok (.bool true)) (RepSym c) (· ∈ u.toList) rk ?_ ?_ ?_
+    (fun s => Reachable M.Init M.Next s ∧ M.ev (Model.env s) φ = .ok (.bool true))
+    (fun s => M.ev (Model.env s) ψ = .ok (.bool true)) (RepSym c) (· ∈ u.toList) rk ?_ ?_ ?_
     σ hN hF k ⟨reachable_of_behavior h0 hN k, hk⟩
   · rintro s ⟨hr, hp⟩ hnq
     obtain ⟨x, hx, hxt⟩ := hReach s hr

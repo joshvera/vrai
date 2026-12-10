@@ -4,7 +4,8 @@ import Pipeline.RefineVerify
 /-!
 # Refinement through the IR
 
-`verifyRefineIR M A f` lowers the model `M` with the mapping `f` as function 2, and the spec
+`verifyRefineIR M A f` lowers the model `M` with the mapping `f` as a function of the state
+(`fnAt`), and the spec
 `A`, each to a `spock_ir` program whose `model.fair` lists its fairness conditions. It searches
 the model's IR states, computes the hints on them (`View.hints`: the mapping's values, the
 enabledness of the spec's conditions, the ranks), and runs the refinement check of
@@ -23,7 +24,8 @@ open TypedTLA
 open SpockIR (Ctx)
 
 /-- The fairness entries of a context that lowers `M` with its fairness are `M`'s conditions. -/
-theorem view_fair {M : Model} {c : Ctx} (hL : LowersFair M c) : (view c).FairSound enc Canon M.Fairness := by
+theorem view_fair {M : Model} {c : Ctx} (hL : LowersFair M c) :
+    (view c).FairSound enc Canon M.Fairness := by
   refine ⟨by simp [view, hL.length, Model.Fairness], fun i a o ha ho => ?_⟩
   simp only [Model.Fairness, view, List.getElem?_map, Option.map_eq_some_iff] at ha ho
   obtain ⟨b, hb, rfl⟩ := ha
@@ -40,8 +42,8 @@ def verifyRefineIR (M A : Model) (f : Expr) (frame : Nat := 32) (fuel : Nat := 1
   match lowerWithin A frame [] cap with
   | some PA =>
     onIR M [f] frame fuel cap fun c t =>
-      (view c).refineOK (view (ctxOf PA)) (fnVal c 2) t
-        ((view c).hints (view (ctxOf PA)) (fnVal c 2) t.toList)
+      let mapv := fnVal c (fnAt M [f] 0)
+      (view c).refineOK (view (ctxOf PA)) mapv t ((view c).hints (view (ctxOf PA)) mapv t.toList)
   | none => false
 
 /-- **The refinement verdict through the IR is a verdict about the Typed TLA models.** -/

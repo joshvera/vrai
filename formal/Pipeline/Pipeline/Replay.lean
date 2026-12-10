@@ -23,17 +23,17 @@ def IsTrace (M : Model) : List Val → Prop
 
 def isTraceB (M : Model) : List Val → Bool
   | [] => false
-  | [s] => memB s (evA (fun _ => none) M.init).1
-  | s :: t :: rest => isTraceB M (t :: rest) && memB s (evA (Model.env t) M.next).1
+  | [s] => memB s (M.evA (fun _ => none) M.init).1
+  | s :: t :: rest => isTraceB M (t :: rest) && memB s (M.evA (Model.env t) M.next).1
 
 theorem isTraceB_sound {M : Model} : ∀ {tr : List Val}, isTraceB M tr = true → IsTrace M tr
   | [], h => by simp [isTraceB] at h
   | [s], h => by
     simp only [isTraceB] at h
-    exact (evA_eq _ _ ▸ memB_sound h : s ∈ (evalAction (fun _ => none) M.init).1)
+    exact (memB_sound h : s ∈ (M.evA (fun _ => none) M.init).1)
   | s :: t :: rest, h => by
     simp only [isTraceB, Bool.and_eq_true] at h
-    exact ⟨isTraceB_sound h.1, (evA_eq _ _ ▸ memB_sound h.2 : s ∈ (evalAction _ M.next).1)⟩
+    exact ⟨isTraceB_sound h.1, (memB_sound h.2 : s ∈ (M.evA _ M.next).1)⟩
 
 theorem isTrace_reachable {M : Model} : ∀ {tr : List Val}, IsTrace M tr →
     ∀ s ∈ tr, Reachable M.Init M.Next s
@@ -52,7 +52,7 @@ theorem isTrace_reachable {M : Model} : ∀ {tr : List Val}, IsTrace M tr →
 /-- The `i`-th invariant is `false` at the trace's last state. -/
 def replayInv (M : Model) (tr : List Val) (i : Nat) : Bool :=
   isTraceB M tr && match tr.head?, M.invs[i]? with
-    | some s, some φ => match eval (Model.env s) φ with
+    | some s, some φ => match M.ev (Model.env s) φ with
       | .ok (.bool false) => true
       | _ => false
     | _, _ => false
@@ -60,13 +60,13 @@ def replayInv (M : Model) (tr : List Val) (i : Nat) : Bool :=
 /-- An evaluation error: in an assumption or `init`, or at the trace's last state (the step,
 or an invariant that does not evaluate to a Boolean). -/
 def replayErr (M : Model) (tr : List Val) : Bool :=
-  M.assumes.any (fun φ => match eval (fun _ => none) φ with
+  M.assumes.any (fun φ => match M.ev (fun _ => none) φ with
     | .ok (.bool _) => false
     | _ => true) ||
-  (evA (fun _ => none) M.init).2 ||
+  (M.evA (fun _ => none) M.init).2 ||
   (isTraceB M tr && match tr.head? with
-    | some s => (evA (Model.env s) M.next).2 ||
-        M.invs.any (fun φ => match eval (Model.env s) φ with
+    | some s => (M.evA (Model.env s) M.next).2 ||
+        M.invs.any (fun φ => match M.ev (Model.env s) φ with
           | .ok (.bool _) => false
           | _ => true)
     | none => false)
@@ -74,12 +74,12 @@ def replayErr (M : Model) (tr : List Val) : Bool :=
 /-- A deadlock at the trace's last state, in a model that checks deadlock. -/
 def replayDead (M : Model) (tr : List Val) : Bool :=
   M.deadlock && isTraceB M tr && match tr.head? with
-    | some s => let r := evA (Model.env s) M.next; !r.2 && r.1.isEmpty
+    | some s => let r := M.evA (Model.env s) M.next; !r.2 && r.1.isEmpty
     | none => false
 
 theorem replay_violation {M : Model} {tr : List Val} {i : Nat} (h : replayInv M tr i = true) :
     IsTrace M tr ∧ ∃ s φ, tr.head? = some s ∧ M.invs[i]? = some φ ∧
-      eval (Model.env s) φ = .ok (.bool false) := by
+      M.ev (Model.env s) φ = .ok (.bool false) := by
   simp only [replayInv, Bool.and_eq_true] at h
   refine ⟨isTraceB_sound h.1, ?_⟩
   have h2 := h.2
@@ -92,17 +92,17 @@ theorem replay_violation {M : Model} {tr : List Val} {i : Nat} (h : replayInv M 
   · cases h2
 
 theorem replay_error {M : Model} {tr : List Val} (h : replayErr M tr = true) :
-    (∃ φ ∈ M.assumes, ∀ b, eval (fun _ => none) φ ≠ .ok (.bool b)) ∨
-    (evalAction (fun _ => none) M.init).2 = true ∨
+    (∃ φ ∈ M.assumes, ∀ b, M.ev (fun _ => none) φ ≠ .ok (.bool b)) ∨
+    (M.evA (fun _ => none) M.init).2 = true ∨
     (IsTrace M tr ∧ ∃ s, tr.head? = some s ∧
-      ((evalAction (Model.env s) M.next).2 = true ∨
-        ∃ φ ∈ M.invs, ∀ b, eval (Model.env s) φ ≠ .ok (.bool b))) := by
+      ((M.evA (Model.env s) M.next).2 = true ∨
+        ∃ φ ∈ M.invs, ∀ b, M.ev (Model.env s) φ ≠ .ok (.bool b))) := by
   simp only [replayErr, Bool.or_eq_true, Bool.and_eq_true, List.any_eq_true] at h
   rcases h with (⟨φ, hφ, he⟩ | hi) | ⟨ht, hs⟩
   · left
     refine ⟨φ, hφ, fun b hb => ?_⟩
     rw [hb] at he; cases he
-  · exact Or.inr (Or.inl (evA_eq _ _ ▸ hi))
+  · exact Or.inr (Or.inl (hi))
   · right; right
     refine ⟨isTraceB_sound ht, ?_⟩
     split at hs
@@ -110,14 +110,14 @@ theorem replay_error {M : Model} {tr : List Val} (h : replayErr M tr = true) :
       refine ⟨s, hs', ?_⟩
       simp only [Bool.or_eq_true, List.any_eq_true] at hs
       rcases hs with he | ⟨φ, hφ, he⟩
-      · exact Or.inl (evA_eq _ _ ▸ he)
+      · exact Or.inl (he)
       · refine Or.inr ⟨φ, hφ, fun b hb => ?_⟩
         rw [hb] at he; cases he
     · cases hs
 
 theorem replay_deadlock {M : Model} {tr : List Val} (h : replayDead M tr = true) :
     M.deadlock = true ∧ IsTrace M tr ∧ ∃ s, tr.head? = some s ∧
-      evalAction (Model.env s) M.next = ([], false) := by
+      M.evA (Model.env s) M.next = ([], false) := by
   simp only [replayDead, Bool.and_eq_true] at h
   obtain ⟨⟨hd, ht⟩, hs⟩ := h
   refine ⟨hd, isTraceB_sound ht, ?_⟩
@@ -125,7 +125,6 @@ theorem replay_deadlock {M : Model} {tr : List Val} (h : replayDead M tr = true)
   · next s hs' =>
     refine ⟨s, hs', ?_⟩
     simp only [Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_iff] at hs
-    rw [← evA_eq]
     exact Prod.ext hs.2 hs.1
   · cases hs
 
@@ -153,8 +152,8 @@ theorem replay_refutes {M : Model} {tr : List Val} :
 
 /-- Is `s` a bad last state: an error, a false invariant, or a deadlock? -/
 def badAt (M : Model) (s : Val) : Bool :=
-  let r := evA (Model.env s) M.next
-  r.2 || M.invs.any (fun φ => !isTrue (eval (Model.env s) φ)) || (M.deadlock && r.1.isEmpty)
+  let r := M.evA (Model.env s) M.next
+  r.2 || M.invs.any (fun φ => !isTrue (M.ev (Model.env s) φ)) || (M.deadlock && r.1.isEmpty)
 
 namespace FindBad
 
@@ -168,7 +167,7 @@ def level (M : Model) : List (List Val) → VTree → List (List Val) → VTree 
   | [], t, nxt => (t, nxt)
   | tr :: rest, t, nxt => match tr with
     | [] => level M rest t nxt
-    | s :: _ => match addAll tr (evA (Model.env s) M.next).1 t nxt with
+    | s :: _ => match addAll tr (M.evA (Model.env s) M.next).1 t nxt with
       | (t', nxt') => level M rest t' nxt'
 
 def bfs (M : Model) : Nat → List (List Val) → VTree → Option (List Val)
@@ -185,7 +184,7 @@ end FindBad
 
 /-- A shortest trace to a bad state, if the search finds one within `fuel` levels. -/
 def findBad (M : Model) (fuel : Nat := 1000) : List Val :=
-  match FindBad.addAll [] (evA (fun _ => none) M.init).1 .leaf [] with
+  match FindBad.addAll [] (M.evA (fun _ => none) M.init).1 .leaf [] with
   | (t, fr) => (FindBad.bfs M fuel fr t.rebal).getD []
 
 /-- Some failing verdict holds on the trace `tr`, wherever it comes from. -/

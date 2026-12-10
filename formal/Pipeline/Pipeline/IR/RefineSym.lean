@@ -62,15 +62,15 @@ structure RefCtx where
 /-- **What the check needs of the contexts.** -/
 structure LowersRef (M A : Model) (f : Expr) (R : RefCtx) : Prop where
   model : Lowers M R.c
-  map : LowersVal f R.cF
+  map : LowersVal M.cfg f R.cF
   mapAlike : Alike R.c R.cF
   fair : ∀ (i : Nat) (a : Fair), M.fairness[i]? = some a →
-    ∃ c, R.cM[i]? = some c ∧ LowersAct a.act c ∧ Alike R.c c
-  init : ∀ {l}, R.cA.initStates = .ok l → Listed (evalAction (fun _ => none) A.init) l
-  next : LowersAct A.next R.cA
+    ∃ c, R.cM[i]? = some c ∧ LowersAct M.cfg a.act c ∧ Alike R.c c
+  init : ∀ {l}, R.cA.initStates = .ok l → Listed (A.evA (fun _ => none) A.init) l
+  next : LowersAct A.cfg A.next R.cA
   specAlike : Alike R.c R.cA
   fairA : ∀ (j : Nat) (b : Fair), A.fairness[j]? = some b →
-    ∃ c, R.cB[j]? = some c ∧ LowersAct b.act c ∧ Alike R.c c
+    ∃ c, R.cB[j]? = some c ∧ LowersAct A.cfg b.act c ∧ Alike R.c c
 
 /-- The successors of `x` in each context, when all answer. -/
 def succsAll : List Ctx → SpockIR.Val → Option (List (List SpockIR.Val))
@@ -268,21 +268,21 @@ theorem obAtSym_spec {cs : List (List SpockIR.Val)} {x u : SpockIR.Val}
 mapping's value at the representative, under the same renaming. -/
 theorem Orb.img (hR : LowersRef M A f R) {g : Renaming} {s : Val} {x u : SpockIR.Val}
     (o : Orb R.c g s x) (hu : valueS R.cF x = .ok u) :
-    eval (Model.env s) f = .ok (mapAt f s) ∧ Orb R.c g (mapAt f s) u := by
+    M.ev (Model.env s) f = .ok (mapAt M f s) ∧ Orb R.c g (mapAt M f s) u := by
   obtain ⟨hw, v, hv, hc, e⟩ := (o.to hR.mapAlike).val hR.map hu
-  have : mapAt f s = v := by unfold mapAt; rw [hv]
+  have : mapAt M f s = v := by unfold mapAt; rw [hv]
   rw [this]
   exact ⟨hv, hc, hw, o.ok, e⟩
 
 /-- A fairness action at a represented state, from its successors `l` at the representative in
 the action's context: it is enabled when `l` has a move, and its steps are the members of
 `l`. -/
-theorem Orb.fair {c c' : Ctx} {a : Action} {g : Renaming} {s : Val} {x : SpockIR.Val}
-    {l : List SpockIR.Val} (o : Orb c g s x) (ha : LowersAct a c') (hA : Alike c c')
-    (hl : c'.successorsS x = .ok l) :
-    (Enabled (Model.Act a) s ↔ enabledIn l x = true) ∧
+theorem Orb.fair {M₀ : Model} {c c' : Ctx} {a : Action} {g : Renaming} {s : Val}
+    {x : SpockIR.Val} {l : List SpockIR.Val} (o : Orb c g s x) (ha : LowersAct M₀.cfg a c')
+    (hA : Alike c c') (hl : c'.successorsS x = .ok l) :
+    (Enabled (M₀.Act a) s ↔ enabledIn l x = true) ∧
     ∀ {s' : Val} {y : SpockIR.Val}, Canon s' → WF y → enc s' = y.rename g →
-      (Model.Act a s s' ↔ y ∈ l) :=
+      (M₀.Act a s s' ↔ y ∈ l) :=
   ⟨by rw [enabledIn_true]; exact (o.to hA).enabled_iff ha hl,
     fun hs' hy e => (o.to hA).step_iff ha hl hs' hy e⟩
 
@@ -299,9 +299,9 @@ theorem checkRefineSym_sound (hR : LowersRef M A f R)
   have fairM : ∀ {s : Val} {x : SpockIR.Val} {g : Renaming} (o : Orb R.c g s x)
       (nd : Node M.fairness A.fairness R tbls t h x) {i : Nat} {a : Fair},
       M.fairness[i]? = some a → ∃ l, nd.cs[i]? = some l ∧
-        (Enabled (Model.Act a.act) s ↔ enabledIn l x = true) ∧
+        (Enabled (M.Act a.act) s ↔ enabledIn l x = true) ∧
         ∀ {s' : Val} {y : SpockIR.Val}, Canon s' → WF y → enc s' = y.rename g →
-          (Model.Act a.act s s' ↔ y ∈ l) := by
+          (M.Act a.act s s' ↔ y ∈ l) := by
     intro s x g o nd i a ha
     obtain ⟨c', hc', hLa, hAl⟩ := hR.fair i a ha
     obtain ⟨l, hl, hs⟩ := succsAll_get nd.hcs i c' hc'
@@ -310,9 +310,9 @@ theorem checkRefineSym_sound (hR : LowersRef M A f R)
   have fairA : ∀ {s : Val} {x : SpockIR.Val} {g : Renaming} (o : Orb R.c g s x)
       (nd : Node M.fairness A.fairness R tbls t h x) {j : Nat} {b : Fair},
       A.fairness[j]? = some b → ∃ bl, nd.bs[j]? = some bl ∧
-        (Enabled (Model.Act b.act) (mapAt f s) ↔ enabledIn bl nd.u = true) ∧
+        (Enabled (A.Act b.act) (mapAt M f s) ↔ enabledIn bl nd.u = true) ∧
         ∀ {s' : Val} {y u' : SpockIR.Val}, Orb R.c g s' y → valueS R.cF y = .ok u' →
-          (Model.Act b.act (mapAt f s) (mapAt f s') ↔ u' ∈ bl) := by
+          (A.Act b.act (mapAt M f s) (mapAt M f s') ↔ u' ∈ bl) := by
     intro s x g o nd j b hb
     obtain ⟨c', hc', hLb, hAl⟩ := hR.fairA j b hb
     obtain ⟨bl, hbl, hs⟩ := succsAll_get nd.hbs j c' hc'
@@ -320,7 +320,7 @@ theorem checkRefineSym_sound (hR : LowersRef M A f R)
     refine ⟨bl, hbl, (oi.fair hLb hAl hs).1, fun o' hu' => ?_⟩
     have oi' := (o'.img hR hu').2
     exact (oi.fair hLb hAl hs).2 oi'.canon oi'.wf oi'.eq
-  have hfb : ∀ σ, M.FairBehavior σ → A.FairBehavior (fun k => mapAt f (σ k)) := by
+  have hfb : ∀ σ, M.FairBehavior σ → A.FairBehavior (fun k => mapAt M f (σ k)) := by
     intro σ hσ
     refine refines_rep (X := SpockIR.Val) (R := RepSym R.c) (T := (· ∈ t.toList)) ?_ ?_ ?_ σ hσ
     · intro s hs
@@ -336,8 +336,8 @@ theorem checkRefineSym_sound (hR : LowersRef M A f R)
           obtain ⟨v, hv, hcv, e⟩ := hR.map.val hcs (valueS_ok hu)
           obtain ⟨-, k2, k3⟩ := hR.init (SpockIR.initStatesS_ok hai)
           obtain ⟨a0, ha0, e0⟩ := k3 u (memI_iff.1 hy)
-          have : mapAt f s = a0 := by
-            unfold mapAt; rw [hv]; exact enc_inj hcv (k2 a0 ha0).1 (e.trans e0.symm)
+          have : mapAt M f s = a0 := by
+            unfold mapAt Model.ev; rw [hv]; exact enc_inj hcv (k2 a0 ha0).1 (e.trans e0.symm)
           rw [this]; exact ha0
         · cases hy
       · cases hI
@@ -363,7 +363,7 @@ theorem checkRefineSym_sound (hR : LowersRef M A f R)
       -- In the region, the hint of enabledness is `true`.
       have inU : ∀ {s : Val} {x : SpockIR.Val} {g : Renaming} (o : Orb R.c g s x)
           (nd : Node M.fairness A.fairness R tbls t h x) {bl : List SpockIR.Val},
-          nd.bs[j]? = some bl → ObU b.on (mapAt f) s →
+          nd.bs[j]? = some bl → ObU (b.on A) (mapAt M f) s →
           (b.strong || enabledIn bl nd.u) = true := by
         intro s x g o nd bl hbl hu
         obtain ⟨bl', hbl', hen, -⟩ := fairA o nd hbj
@@ -382,7 +382,7 @@ theorem checkRefineSym_sound (hR : LowersRef M A f R)
         obtain ⟨h1, h2, h3, -⟩ := obAtSym_spec (inU o nd hbl hu) hob
         refine ⟨h1, h2, fun d hd => ?_⟩
         have hl := levelB_sound (h3 d hd)
-        show LevelOK M.Fairness (ObRec b.on (mapAt f)) (tagOf M.fairness.length) (h.rk j x) s d
+        show LevelOK M.Fairness (ObRec (b.on A) (mapAt M f)) (tagOf M.fairness.length) (h.rk j x) s d
         unfold LevelOK
         cases htag : tagOf M.fairness.length ((h.rk j x).take (d + 1)) with
         | dead =>
@@ -397,7 +397,7 @@ theorem checkRefineSym_sound (hR : LowersRef M A f R)
           obtain ⟨a, l, ha, hl', hif⟩ := hl
           obtain ⟨l2, hl2, hena, -⟩ := fairM o nd ha
           rw [hl'] at hl2; cases hl2
-          refine ⟨a.on, by simp [Model.Fairness, List.getElem?_map, ha], ?_⟩
+          refine ⟨a.on M, by simp [Model.Fairness, List.getElem?_map, ha], ?_⟩
           by_cases hd' : d + 1 = (h.rk j x).length
           · simp only [hd', ↓reduceIte] at hif ⊢
             exact hena.2 hif
@@ -458,7 +458,7 @@ theorem checkRefineSym_sound (hR : LowersRef M A f R)
     obtain ⟨s', hn, hc', e⟩ := h2 v hvn
     exact ⟨s', ⟨(hmem hc' (hw v hvn) e).2 hv,
       fun hh => hne (rename_inj (hw v hvn) o.wf (by rw [← e, hh, o.eq]))⟩, hn⟩
-  · refine ⟨fun k => mapAt f (σ k), fun k => ?_, hfb σ hσ⟩
+  · refine ⟨fun k => mapAt M f (σ k), fun k => ?_, hfb σ hσ⟩
     obtain ⟨x, hx, hxt⟩ := hReach _ (reachable_of_behavior hσ.1 hσ.2.1 k)
     obtain ⟨g, o⟩ := repSym_iff.1 hx
     exact (o.img hR (node x hxt).hu).1
