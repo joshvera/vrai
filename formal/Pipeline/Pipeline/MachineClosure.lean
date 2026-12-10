@@ -8,9 +8,9 @@ import Cert.ClosureTest
 `MachineClosed M`: every finite prefix of a behaviour of `M` extends to a fair behaviour.
 Two tests, both sound:
 
-- `subB`, the sub-action condition at a state: each enabled fairness action has a
-  state-changing step among the steps of `next` (`machineClosed_of_subAction`). Sufficient,
-  not necessary.
+- the sub-action condition at a state (`View.subB`, in `Pipeline/Refine.lean`): each enabled
+  fairness action has a state-changing step among the steps of `next`
+  (`machineClosed_of_subAction`). Sufficient, not necessary.
 - `closedB`, the exact test on the graph of the model's states: `formal/Cert`'s
   `LGraph.mcB` (every node reaches the largest fair core; `LGraph.mcB_iff`), on
   `closureGraph`. `closedB_sound` carries a fair path of the graph to a fair behaviour of the
@@ -77,42 +77,9 @@ theorem fairBehavior_through {M : Model} (hm : MachineClosed M) {s : Val}
       · simp only [show ¬ k ≤ n by omega, show ¬ k + 1 ≤ n by omega, ↓reduceIte]
         exact Or.inr trivial
 
-/-- The successors of `s` by the action `a`. -/
-def succs (M : Model) (a : Action) (s : Val) : List Val := (M.evA (Model.env s) a).1
-
-theorem mem_succs {M : Model} {a : Action} {s s' : Val} : memB s' (succs M a s) = true ↔ M.Act a s s' := by
-  rw [memB_iff, succs]; rfl
-
-/-- Some element of `l`, the successors of `s` by an action, changes the state. -/
-def enabledIn (l : List Val) (s : Val) : Bool := l.any (fun v => !eqB v s)
-
 theorem enabledIn_iff {M : Model} {a : Action} {s : Val} :
-    enabledIn (succs M a s) s = true ↔ Enabled (M.Act a) s := by
-  simp only [enabledIn, List.any_eq_true, Bool.not_eq_true', succs, Enabled,
-    NonStutterStep, Model.Act]
-  constructor
-  · rintro ⟨v, hv, hne⟩
-    exact ⟨v, hv, fun h => by rw [eqB_iff.2 h] at hne; cases hne⟩
-  · rintro ⟨v, hv, hne⟩
-    exact ⟨v, hv, Bool.eq_false_iff.2 fun h => hne (eqB_iff.1 h)⟩
-
-/-- The sub-action condition at `s`, decided: each fairness action of the model that is enabled
-(successors `cs`) has a state-changing step among the successors `nx` of `next`. -/
-def subB (nx : List Val) (cs : List (List Val)) (s : Val) : Bool :=
-  cs.all fun l => !enabledIn l s || l.any fun v => !eqB v s && memB v nx
-
-theorem subB_sound {M : Model} {s : Val}
-    (h : subB (succs M M.next s) (M.fairness.map fun a => succs M a.act s) s = true) :
-    ∀ a ∈ M.Fairness, Enabled a.act s → ∃ s', NonStutterStep a.act s s' ∧ M.Next s s' := by
-  intro a ha he
-  obtain ⟨b, hb, rfl⟩ := List.mem_map.1 ha
-  simp only [subB, List.all_eq_true, List.mem_map, forall_exists_index, and_imp,
-    forall_apply_eq_imp_iff₂, Bool.or_eq_true, Bool.not_eq_true', List.any_eq_true,
-    Bool.and_eq_true] at h
-  rcases h b hb with h | ⟨v, hv, hne, hn⟩
-  · rw [enabledIn_iff.2 he] at h; cases h
-  · exact ⟨v, ⟨mem_succs.1 (memB_iff.2 hv), fun e => by rw [eqB_iff.2 e] at hne; cases hne⟩,
-      mem_succs.1 hn⟩
+    M.view.enabledIn (succs M a s) s = true ↔ Enabled (M.Act a) s :=
+  (actSound_succs M a s _ trivial rfl).enabled M.view_sound trivial
 
 /-! ## The exact test -/
 
@@ -155,7 +122,7 @@ state-changing step of it; otherwise a stutter. -/
 def cedge (SA : Array Val) (ix : Val → Nat) (cs : List (List Val)) (n : Nat) (s v : Val) :
     Nat × List Bool :=
   match SA[ix v]? with
-  | some w => if eqB w v then (ix v, cs.map fun l => !eqB v s && memB v l) else (n, [])
+  | some w => if eqBy Val.cmp w v then (ix v, cs.map fun l => !eqBy Val.cmp v s && memB v l) else (n, [])
   | none => (n, [])
 
 /-- A node of the closure graph: where each fairness action is enabled, and the edges. -/
@@ -166,7 +133,7 @@ structure CNode where
 
 def cnode (M : Model) (SA : Array Val) (ix : Val → Nat) (n : Nat) (s : Val) : CNode :=
   let cs := M.fairness.map fun a => succs M a.act s
-  { en := cs.map (enabledIn · s)
+  { en := cs.map (M.view.enabledIn · s)
     edges := ((succs M M.next s).map (cedge SA ix cs n s)).toArray }
 
 def cnodes (M : Model) (S : List Val) (ix : Val → Nat) : Array CNode :=
@@ -208,7 +175,7 @@ theorem cedge_facts {cs : List (List Val)} {n : Nat} {s v : Val} (hn : n < S.len
     · next he =>
       have hv : S.getD (ix v) default = v := by
         rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hlt, Option.getD_some, hw]
-        exact eqB_iff.1 he
+        exact (eqBy_iff Val.cmp_exact).1 he
       refine ⟨hlt, Or.inl hv, fun k hk => ?_⟩
       rw [List.getD_eq_getElem?_getD, List.getElem?_map] at hk
       cases hl : cs[k]? with
@@ -216,7 +183,7 @@ theorem cedge_facts {cs : List (List Val)} {n : Nat} {s v : Val} (hn : n < S.len
       | some l =>
         rw [hl] at hk
         simp only [Option.map_some, Option.getD_some, Bool.and_eq_true, Bool.not_eq_true'] at hk
-        exact ⟨hv, fun e => by rw [eqB_iff.2 e] at hk; exact absurd hk.1 (by simp), l, rfl,
+        exact ⟨hv, fun e => by rw [(eqBy_iff Val.cmp_exact).2 e] at hk; exact absurd hk.1 (by simp), l, rfl,
           memB_iff.1 hk.2⟩
     · exact ⟨hn, Or.inr rfl, fun k hk => by simp at hk⟩
   · exact ⟨hn, Or.inr rfl, fun k hk => by simp at hk⟩
@@ -269,7 +236,7 @@ theorem closureGraph_step {n m : Nat} {o : Option Nat} (hn : n < S.length)
       (v := (succs M M.next S[n])[j]) hn
     rw [← hm'] at hv hk
     have hnext : M.Next S[n] (succs M M.next S[n])[j] :=
-      mem_succs.1 (memB_iff.2 (List.getElem_mem hj'))
+      mem_succs.1 (List.getElem_mem hj')
     refine ⟨?_, fun k hk' => ?_⟩
     · rcases hv with hv | hv
       · rw [hv, hs]; exact Or.inl hnext
@@ -284,7 +251,7 @@ theorem closureGraph_step {n m : Nat} {o : Option Nat} (hn : n < S.length)
         Option.some.injEq] at hl
       subst hl
       rw [hv, hs]
-      exact ⟨mem_succs.1 (memB_iff.2 hmem), hne⟩
+      exact ⟨mem_succs.1 hmem, hne⟩
 
 theorem closureGraph_en {n : Nat} (hn : n < S.length) (k : Fin M.fairness.length) :
     (closureGraph M S ix).en k n = true ↔
@@ -381,11 +348,11 @@ theorem IndexOf.at (hix : IndexOf S ix) {s : Val} (hs : s ∈ S) :
   rw [hix i hi]; exact ⟨hi, rfl⟩
 
 theorem cedge_ix (hix : IndexOf S ix) {cs : List (List Val)} {n : Nat} {s v : Val} (hv : v ∈ S) :
-    cedge S.toArray ix cs n s v = (ix v, cs.map fun l => !eqB v s && memB v l) := by
+    cedge S.toArray ix cs n s v = (ix v, cs.map fun l => !eqBy Val.cmp v s && memB v l) := by
   obtain ⟨hlt, hv'⟩ := hix.at hv
   unfold cedge
   rw [List.getElem?_toArray, List.getElem?_eq_getElem hlt, hv']
-  simp only [eqB_iff.2 rfl, ↓reduceIte]
+  simp only [(eqBy_iff Val.cmp_exact).2 rfl, ↓reduceIte]
 
 /-- The node of a state of `S`, at its index. -/
 theorem cnodes_ix (hix : IndexOf S ix) {s : Val} (hs : s ∈ S) :
@@ -400,9 +367,9 @@ theorem closureGraph_edge (hix : IndexOf S ix) {s v : Val} (hs : s ∈ S) (hv : 
     ∃ j, (closureGraph M S ix).Step (ix s) (some j) (ix v) ∧
       ∀ k : Fin M.fairness.length, NonStutterStep (M.Act M.fairness[k.1].act) s v →
         (closureGraph M S ix).isH k (ix s) (some j) = true := by
-  obtain ⟨j, hj, hjv⟩ := List.getElem_of_mem (memB_iff.1 (mem_succs.2 hn))
+  obtain ⟨j, hj, hjv⟩ := List.getElem_of_mem (mem_succs.2 hn)
   have hedge : ((cnodes M S ix).getD (ix s) default).edges.getD j (ix s, []) =
-      (ix v, (M.fairness.map fun a => succs M a.act s).map fun l => !eqB v s && memB v l) := by
+      (ix v, (M.fairness.map fun a => succs M a.act s).map fun l => !eqBy Val.cmp v s && memB v l) := by
     rw [cnodes_ix hix hs]
     simp only [cnode]
     rw [getD_map_toArray hj, hjv, cedge_ix hix hv]
@@ -417,7 +384,7 @@ theorem closureGraph_edge (hix : IndexOf S ix) {s v : Val} (hs : s ∈ S) (hv : 
     simp only [List.map_map, List.getD_eq_getElem?_getD, List.getElem?_map,
       List.getElem?_eq_getElem k.2, Option.map_some, Option.getD_some, Function.comp_apply,
       Bool.and_eq_true, Bool.not_eq_true']
-    exact ⟨Bool.eq_false_iff.2 fun e => hk.2 (eqB_iff.1 e), mem_succs.2 hk.1⟩
+    exact ⟨Bool.eq_false_iff.2 fun e => hk.2 ((eqBy_iff Val.cmp_exact).1 e), memB_iff.2 (mem_succs.2 hk.1)⟩
 
 /-- **A fair behaviour's suffix is a fair path of the graph.** -/
 theorem closureGraph_fairFrom (hix : IndexOf S ix) {σ : Behavior Val} (hσ : M.FairBehavior σ)

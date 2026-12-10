@@ -128,7 +128,7 @@ theorem phantomAvoids : ElabRefines Gen.phantom tickDeps "avoids" 0 :=
 /-- The sub-action condition does not hold of `avoids`: the exact test is what passes it. -/
 example : checkElabRefine Gen.phantom tickDeps "avoids" 0
     (fun M _ _ => !(SearchK.search M 100).all fun s =>
-      subB (succs M M.next s) (M.fairness.map fun a => succs M a.act s) s) = true := by
+      M.view.subB (succs M M.next s) (M.fairness.map fun a => succs M a.act s) s) = true := by
   decide +kernel
 
 /-- Negative test, a wrong mapping: `as_racy` for `as_abstract`. `checkElabRefine` runs the

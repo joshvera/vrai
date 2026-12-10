@@ -62,7 +62,9 @@ GEN = [("specs/token_ring.spock", "tokenRing", "TokenRing"),
     ("specs/missionaries_and_cannibals.spock", "missionariesAndCannibals", "MissionariesAndCannibals"),
     ("specs/dining_philosophers.spock", "diningPhilosophers", "DiningPhilosophers"),
     ("specs/simple_math.spock", "simpleMath", "SimpleMath"),
-    ("specs/majority.spock", "majority", "Majority")]
+    ("specs/majority.spock", "majority", "Majority"),
+    # M13: a violated `eventually(always(p))` (ci/live).
+    ("../ci/live/token_ring_bump.spock", "tokenRingBump", "TokenRingBump")]
 
 # spec -> the models a mutant is diffed on, cheapest first; a model's reachable states are
 # only explored when its exploration is cheap (token ring's 46,656 initial states are not).

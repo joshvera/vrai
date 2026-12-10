@@ -293,4 +293,50 @@ def recsAs : List Action → RecTable
   | a :: as => recsA a ++ recsAs as
 end
 
+/-! ### The size of a term, as the lowering visits it
+
+The lowering visits a term as a tree. A term with shared subterms (an elaborated recursive
+function, unrolled) is small in memory and can be exponentially larger as a tree, so a
+verifier bounds the tree before it lowers: `spendE e b` takes one unit of `b` per node of `e`
+and is `none` once `b` is spent, after at most `b` steps. -/
+
+def spendE : Expr → Nat → Option Nat
+  | _, 0 => none
+  | .var _, b + 1 | .boolLit _, b + 1 | .intLit _, b + 1 | .bvLit .., b + 1 | .atomLit _, b + 1
+  | .setEmpty, b + 1 | .mapEmpty, b + 1 | .seqEmpty, b + 1 => some b
+  | .not e, b + 1 | .bvNot e, b + 1 | .fst e, b + 1 | .snd e, b + 1 | .inl e, b + 1
+  | .inr e, b + 1 | .mapDom e, b + 1 | .head e, b + 1 | .tail e, b + 1 | .seqLen e, b + 1
+  | .seqSingle e, b + 1 | .call _ e, b + 1 =>
+    spendE e b
+  | .and e₁ e₂, b + 1 | .or e₁ e₂, b + 1 | .imp e₁ e₂, b + 1 | .eq e₁ e₂, b + 1
+  | .add e₁ e₂, b + 1 | .sub e₁ e₂, b + 1 | .mul e₁ e₂, b + 1 | .div e₁ e₂, b + 1
+  | .mod e₁ e₂, b + 1 | .lt e₁ e₂, b + 1 | .le e₁ e₂, b + 1 | .bvArith _ _ e₁ e₂, b + 1
+  | .bvDivRem _ e₁ e₂, b + 1 | .bvBitwise _ e₁ e₂, b + 1 | .bvCmp _ e₁ e₂, b + 1
+  | .letIn _ e₁ e₂, b + 1 | .pair e₁ e₂, b + 1 | .setInsert e₁ e₂, b + 1
+  | .rangeSet e₁ e₂, b + 1 | .mem e₁ e₂, b + 1 | .setUnion e₁ e₂, b + 1
+  | .setInter e₁ e₂, b + 1 | .setDiff e₁ e₂, b + 1 | .mapIdx e₁ e₂, b + 1
+  | .seqAppend e₁ e₂, b + 1 | .seqIdx e₁ e₂, b + 1 | .forallIn _ e₁ e₂, b + 1
+  | .existsIn _ e₁ e₂, b + 1 | .mapOf _ e₁ e₂, b + 1 | .choose _ e₁ e₂, b + 1
+  | .letRec _ _ e₁ e₂, b + 1 =>
+    (spendE e₁ b).bind (spendE e₂)
+  | .ite e₁ e₂ e₃, b + 1 | .matchSum e₁ _ e₂ _ e₃, b + 1 | .mapUpdate e₁ e₂ e₃, b + 1
+  | .comp _ e₁ e₂ e₃, b + 1 | .seqSlice e₁ e₂ e₃, b + 1 =>
+    ((spendE e₁ b).bind (spendE e₂)).bind (spendE e₃)
+
+/-- `spendE` over a list. -/
+def spendEs : List Expr → Nat → Option Nat
+  | [], b => some b
+  | e :: es, b => (spendE e b).bind (spendEs es)
+
+mutual
+/-- `spendE` over an action. -/
+def spendA : Action → Nat → Option Nat
+  | .ret e, b => spendE e b
+  | .letAct _ e a, b | .req e a, b | .oneOf _ e a, b => (spendE e b).bind (spendA a)
+  | .any bs, b => spendAs bs b
+def spendAs : List Action → Nat → Option Nat
+  | [], b => some b
+  | a :: as, b => (spendA a b).bind (spendAs as)
+end
+
 end Pipeline.IR

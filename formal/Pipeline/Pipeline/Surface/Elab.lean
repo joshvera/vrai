@@ -16,7 +16,8 @@ it needs to choose a layout. It does not type-check: it is meant for files spock
 * **Records** are right-nested pairs in declared order (`tup`, `fld`).
 * **Variants**: constructor `i` of `n` is `inr^i (inl payload)`, the last `inr^(n-1) payload`;
   a constructor without a payload carries `false`. `Option` is the variant `None | Some(T)`.
-* **Atoms** of a type are `atomLit 0, 1, ..` in the model's order; `lo..hi` is a `rangeSet`.
+* **Atoms** of a type are `atomLit 0, 1, ..` in the model's order (from the type's block on,
+  when `elabRefine` reads a symmetry); `lo..hi` is a `rangeSet`.
 * **Calls** are inlined. A parameter `p` of `f` is bound by `letIn` (`letAct` in an action)
   under the name `f.p`, and a local `x` of `f` is `f.x`, so a caller's names are never
   captured. A recursive function is a `letRec` around each call from outside it, and a
@@ -52,7 +53,8 @@ inductive Ty where
   | bool
   | int
   | range (lo hi : TExpr)
-  | atoms (name : String) (count : Nat)
+  /-- The atoms `base, .., base + count - 1`. -/
+  | atoms (name : String) (base count : Nat)
   | set (elem : Ty)
   | map (key val : Ty)
   | seq (elem : Ty)
@@ -72,7 +74,7 @@ def Ty.pick (a b : Ty) : Ty := if a.vague then b else a
 
 def Ty.describe : Ty → String
   | .any => "an unknown type" | .bool => "Bool" | .int => "Int" | .range .. => "a range"
-  | .atoms n _ => n | .set _ => "a Set" | .map .. => "a Map" | .seq _ => "a Seq"
+  | .atoms n .. => n | .set _ => "a Set" | .map .. => "a Map" | .seq _ => "a Seq"
   | .tuple _ => "a tuple" | .struct n => n | .variant n => n | .option _ => "an Option"
   | .modStruct m n => m ++ "::" ++ n
 
@@ -85,6 +87,9 @@ structure Sig where
   mods : List (String × List Item) := []
   /-- The struct the model binds each interface to (`type Net = Bag;`). -/
   handlers : List (String × String) := []
+  /-- The first atom of a type, by the type's atoms: the types of a declared symmetry, each in
+  an atom block of its own (`elabRefine`). A type not listed starts at `0`. -/
+  bases : List (List String × Nat) := []
 
 namespace Sig
 
@@ -124,10 +129,13 @@ def fn (s : Sig) (owner : Option String) (n : String) : Option FnItem :=
     | .impl t fs => if owner = some t then fs.find? (·.name = n) else none
     | _ => none
 
-/-- An atom's type, index and its type's size. -/
-def atom (s : Sig) (a : String) : Option (String × Nat × Nat) :=
+/-- The first atom of the type whose atoms are `as`. -/
+def baseOf (s : Sig) (as : List String) : Nat := (s.bases.lookup as).getD 0
+
+/-- An atom's type, its type's first atom, its index and its type's size. -/
+def atom (s : Sig) (a : String) : Option (String × Nat × Nat × Nat) :=
   s.atoms.findSome? fun (t, as) =>
-    (as.zipIdx.find? (·.1 = a)).map fun (_, i) => (t, i, as.length)
+    (as.zipIdx.find? (·.1 = a)).map fun (_, i) => (t, s.baseOf as, i, as.length)
 
 /-- A struct of a used file: its fields, in order. -/
 def foreignStruct (s : Sig) (m n : String) : Option (List FieldDecl) :=
@@ -155,8 +163,8 @@ def givenEntries (sig : Sig) (m : String) : E (List ModelEntry) := do
 
 /-- What a model gives a file: its atoms and constants, over the file's own defaults. -/
 def Sig.ofEntries (items : List Item) (mods : List (String × List Item))
-    (entries : List ModelEntry) : Sig :=
-  { items, mods
+    (entries : List ModelEntry) (bases : List (List String × Nat) := []) : Sig :=
+  { items, mods, bases
     handlers := entries.reverse.filterMap fun
       | .handler iface h => some (iface, h)
       | _ => none
@@ -172,7 +180,7 @@ def Sig.ofEntries (items : List Item) (mods : List (String × List Item))
 /-- The used file `m`, as this file gives it its types and constants. -/
 def Sig.ofMod (s : Sig) (m : String) : E Sig := do
   let some items := s.mods.lookup m | throw s!"the file {m} is not given"
-  return Sig.ofEntries items s.mods (← givenEntries s m)
+  return Sig.ofEntries items s.mods (← givenEntries s m) s.bases
 
 structure CtorRef where
   ty : String
@@ -293,7 +301,7 @@ out. -/
 def tyDom : Ty → E TExpr
   | .bool => pure (setOf [.boolLit false, .boolLit true])
   | .range lo hi => pure (.rangeSet lo hi)
-  | .atoms _ n => pure (setOf ((List.range n).map .atomLit))
+  | .atoms _ b n => pure (setOf ((List.range n).map fun i => .atomLit (b + i)))
   | .set t => do
     let elems ← closedElems "a binder over sets" (← tyDom t)
     if elems.length > maxPowerset then throw "a binder over the subsets of a large type"
@@ -458,7 +466,7 @@ def resolveTy : Nat → Cx → TypeExpr → E Ty
       | some h => return .struct h
       | none =>
       match cx.sig.atoms.lookup n with
-      | some as => return .atoms n as.length
+      | some as => return .atoms n (cx.sig.baseOf as) as.length
       | none =>
       match cx.sig.typeDef n with
       | some (.alias a) => resolveTy fuel cx a
@@ -854,7 +862,7 @@ def elabE : Nat → Cx → Ty → Expr → E (TExpr × Ty)
         return (c, declared.pick t)
       | none =>
       match cx.sig.atom x with
-      | some (t, i, n) => return (.atomLit i, .atoms t n)
+      | some (t, b, i, n) => return (.atomLit (b + i), .atoms t b n)
       | none =>
       if x = "None" then return (inject 0 2 (payloadOf []), exp.pick (.option .any)) else
       let expected : Option CtorRef := match exp with
@@ -1595,7 +1603,7 @@ def modsOf (items : List Item) (deps : List (String × File)) : List (String × 
 
 /-- A model from a file's items and a model's (or a spec's) entries. -/
 def elabEntries (items : List Item) (entries : List ModelEntry) (deps : List (String × File) := [])
-    (fuel : Nat := defaultFuel) : E Elabd := do
+    (fuel : Nat := defaultFuel) (bases : List (List String × Nat) := []) : E Elabd := do
   let setting (k : String) : Option Expr := entries.reverse.findSome? fun
     | .set key v => if key = k then some v else none
     | _ => none
@@ -1605,7 +1613,7 @@ def elabEntries (items : List Item) (entries : List ModelEntry) (deps : List (St
       unless modelKeys.contains key || ignoredKeys.contains key do
         throw s!"the model setting {key}"
     | _ => pure ()
-  let sig := Sig.ofEntries items (modsOf items deps) entries
+  let sig := Sig.ofEntries items (modsOf items deps) entries bases
   -- assumptions: closed predicates
   let assumes ← (← refsOf "assumptions" (setting "assumptions")).mapM fun ref => do
     let f ← match ref with
@@ -1718,14 +1726,46 @@ structure Refined where
   spec : Model
   /-- The mapping, over `self`: a state of `spec` in the used file's layout. -/
   map : TExpr
+  /-- The model's declared symmetry, when `elabRefine` reads it: the atom blocks it permutes,
+  each with its number of atoms. -/
+  sym : List (Nat × Nat) := []
+
+/-- The atoms of the types that a model's `symmetry` setting names, in its order. -/
+def symmetryOf (entries : List ModelEntry) : E (List (List String)) := do
+  let atoms := entries.reverse.filterMap fun
+    | .atoms t as => some (t, as)
+    | _ => none
+  let refs ← refsOf "symmetry" (entries.reverse.findSome? fun
+    | .set key v => if key = "symmetry" then some v else none
+    | _ => none)
+  refs.mapM fun
+    | .path [t] => match atoms.lookup t with
+      | some as => pure as
+      | none => throw s!"symmetry: {t} is not a type of atoms"
+    | _ => throw "symmetry: not a type's name"
+
+/-- The atom blocks of a model's `symmetry`: type `i` of the setting gets the atoms from
+`(i + 1) * blockSize` on. Gives each type's atoms with their base, for `elabEntries`, and each
+block with its number of atoms. With `blockSize = 0` the setting is not read. -/
+def symBlocks (entries : List ModelEntry) (blockSize : Nat) :
+    E (List (List String × Nat) × List (Nat × Nat)) := do
+  let blocks ← if blockSize = 0 then pure [] else symmetryOf entries
+  return (blocks.zipIdx.map fun (as, i) => (as, (i + 1) * blockSize),
+          blocks.zipIdx.map fun (as, i) => (i + 1, as.length))
 
 /-- **The meaning of refinement `k` of model `name`**: `refines = [.., m::spec via State::f, ..]`.
 `deps` are the files the model's file uses, by module name. A fairness setting that `elab`
-does not model, on either side, is an error here, not ignored. -/
+does not model, on either side, is an error here, not ignored.
+
+With `blockSize > 0` it reads the model's `symmetry`: type `i` of the setting gets the atoms
+from `(i + 1) * blockSize` on, in the model and in the spec, so that a renaming of one type's
+atoms is a permutation of one block, and `Refined.sym` lists the blocks. The reachable states
+are the same up to that numbering. With `blockSize = 0` the setting is not read. -/
 def elabRefine (file : File) (deps : List (String × File)) (name : String) (k : Nat := 0)
-    (fuel : Nat := defaultFuel) : E Refined := do
+    (fuel : Nat := defaultFuel) (blockSize : Nat := 0) : E Refined := do
   let entries ← entriesOf file.items fuel name
-  let c ← elabEntries file.items entries deps fuel
+  let (bases, sym) ← symBlocks entries blockSize
+  let c ← elabEntries file.items entries deps fuel bases
   if c.ignored.contains "fairness" then throw "the model's fairness is not modelled"
   -- `Refines` is about the model without constraints.
   if !c.model.plain then throw "refinement of a model with constraints or step properties"
@@ -1739,7 +1779,7 @@ def elabRefine (file : File) (deps : List (String × File)) (name : String) (k :
       | .spec n es => if n = specName then some es else none
       | _ => none
     | throw s!"{m} has no spec {specName}"
-  let a ← elabEntries used.items ((← givenEntries c.sig m) ++ specEntries) deps fuel
+  let a ← elabEntries used.items ((← givenEntries c.sig m) ++ specEntries) deps fuel bases
   if a.ignored.contains "fairness" then throw "the spec's fairness is not modelled"
   if !a.model.plain then throw "refinement to a spec with constraints or step properties"
   let (owner, f) ← implFn c.sig "refines" (.path r.map)
@@ -1747,7 +1787,8 @@ def elabRefine (file : File) (deps : List (String × File)) (name : String) (k :
   let cx : Cx := { sig := c.sig, fn := f.name, selfTy := some owner,
                    self := some (.var "self", .struct owner), stack := [f.name] }
   let .mk stmts tail := f.body
-  return { model := c.model, spec := a.model, map := (← elabBlockE fuel cx .any stmts tail).1 }
+  return { model := c.model, spec := a.model, map := (← elabBlockE fuel cx .any stmts tail).1
+           sym }
 
 /-- The models a file declares. -/
 def modelNames (file : File) : List String :=

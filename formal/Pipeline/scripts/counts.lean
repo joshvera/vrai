@@ -46,6 +46,20 @@ def expectedSym : List (String × SymModel × Nat × Nat) :=
   [("paxos one_acceptor, symmetry", Paxos.symModel Paxos.oneAcceptor, 25, 82),
    ("paxos three_acceptors, symmetry added", Paxos.symModel Paxos.threeAcceptors, 443, 2682)]
 
+/-- Representatives of a `.spock` refinement's model under its declared symmetry
+(`ci/certs_sym.txt`), with `spockcert`'s count of the quotient's representatives. -/
+def expectedRefineSym : List (String × Surface.E IR.SymRefine × Nat) :=
+  let german := [("german_control", Surface.Gen.germanControl),
+    ("german_cmp_with_mutex", Surface.Gen.germanCmpWithMutex)]
+  [("paxos.spock one_acceptor", Surface.elabRefineSym Surface.Gen.paxos
+      [("voting", Surface.Gen.voting)] "one_acceptor", 25),
+   ("voting.spock three_acceptors", Surface.elabRefineSym Surface.Gen.voting
+      [("consensus", Surface.Gen.consensus)] "three_acceptors", 77),
+   ("german_control.spock two_nodes",
+      Surface.elabRefineSym Surface.Gen.germanControl german "two_nodes", 735),
+   ("german_data.spock two_nodes",
+      Surface.elabRefineSym Surface.Gen.germanData german "two_nodes", 852)]
+
 def main : IO UInt32 := do
   let mut bad := 0
   for (name, M, d, g) in expected do
@@ -66,4 +80,11 @@ def main : IO UInt32 := do
     | some (d', g') =>
       IO.println s!"{name}: {d'} representatives, {g'} generated (spock {d}/{g})"
       if d ≠ d' || g ≠ g' then bad := bad + 1
+  for (name, r, d) in expectedRefineSym do
+    match r with
+    | .error e => IO.println s!"{name}: {e}"; bad := bad + 1
+    | .ok S =>
+      let d' := IR.refineRepCount S (frame := Surface.symFrame)
+      IO.println s!"{name}: {d'} representatives (spock {d})"
+      if d ≠ d' then bad := bad + 1
   return bad

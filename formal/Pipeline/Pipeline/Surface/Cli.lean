@@ -33,10 +33,10 @@ def refineLine (file : File) (deps : List (String × File)) (model : String) (k 
   | .error e => (s!"rejected: {e}", false)
   | .ok r =>
     let (states, closed) := match Pipeline.search r.model with
-      | .ok S => (s!"{S.length} states", (S.all fun s => Pipeline.subB
+      | .ok S => (s!"{S.length} states", (S.all fun s => r.model.view.subB
           (Pipeline.succs r.model r.model.next s) (r.model.fairness.map fun (a : Pipeline.Fair) => Pipeline.succs r.model a.act s) s) ||
           (let T := Pipeline.indexTree S
-           Pipeline.closedB r.model S (Pipeline.indexIn T S.length)))
+           Pipeline.closedB r.model S (Pipeline.indexIn r.model.view.cmp T S.length)))
       | .error e => (e, true)
     let ok := Pipeline.verifyRefineN r.model r.spec r.map
     (s!"{if ok then "refines" else "not shown"}: {states}, fairness {r.model.fairness.length} " ++
