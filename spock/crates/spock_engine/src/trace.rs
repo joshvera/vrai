@@ -854,7 +854,7 @@ impl Session {
             if program.does_op(action) {
                 let name = &program.actions[action.index()].name;
                 let message = format!(
-                    "hidden lists {name}, which does an interface operation: a log line \
+                    "hidden lists {name}, which does a trait operation: a log line \
                      says which operations its step did, so a step that does one is logged \
                      (F0014 §3)"
                 );

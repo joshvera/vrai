@@ -221,22 +221,7 @@ impl<'a> Lowerer<'a> {
                 this.mono_origin.insert(id, (key.to_owned(), arg_tys.to_vec()));
                 let fields = this.fields(&item.fields)?;
                 for (idx, decl) in item.fields.iter().enumerate() {
-                    if let TypeExprKind::AnyTrait(path, targs) = &decl.ty.kind {
-                        let trait_key = if targs.is_empty() {
-                            this.qualify(path)
-                        } else {
-                            let (k, _) = this.instantiate_generic_trait(path, targs, decl.ty.span)?;
-                            k
-                        };
-                        this.field_opaque.insert((id, idx as u32), trait_key.clone());
-                        this.carrier_fields.entry(id).or_default().push((
-                            idx as u32,
-                            decl.name.text.clone(),
-                            trait_key,
-                        ));
-                    } else {
-                        this.forbid_any_trait_nested(&decl.ty, "a composite type")?;
-                    }
+                    this.carrier_field(id, idx as u32, decl)?;
                 }
                 this.program.types[id.index()].kind = TypeDefKind::Struct(fields);
                 Ok(ty)
@@ -515,7 +500,10 @@ impl<'a> Lowerer<'a> {
                     span: self.sp(trait_item.span),
                 });
                 bound_id = Some(id);
-            } else if self.allow_abstract && !active.is_empty() {
+            } else if self.allow_abstract && self.model.is_none() && !active.is_empty() {
+                // Declarations only, with no model: any implementation types the callers. A
+                // model binds one itself (pinned, named, or the only one), never the first
+                // of several.
                 bound_id = Some(active[0].ty_id);
                 bound_key = Some(active[0].ty_key.clone());
             }
@@ -649,10 +637,11 @@ impl<'a> Lowerer<'a> {
         let choices: Vec<String> =
             active.iter().map(|i| format!("{inst_key}={}", i.ty_key)).collect();
         let model_name = self.model.as_ref().map(|m| m.name.text.as_str()).unwrap_or("model");
+        let base = inst_key.split_once('<').map_or(inst_key, |(b, _)| b);
         err(
             span,
             format!(
-                "trait {inst_key} has multiple implementations; choose one with `--model {model_name}[{}]` or pin `type {inst_key} = ..;`",
+                "trait {inst_key} has multiple implementations and a model binds one: pin it with `type {base} = ..;`, choose one with `--model {model_name}[{}]`, or check each with `type {base} = any {base};`",
                 choices.join("` / `")
             ),
         )
@@ -781,10 +770,9 @@ impl<'a> Lowerer<'a> {
             for f in &imp.item.items {
                 let mname = &f.name.text;
                 let Some(exp) = expected.get(mname) else {
-                    return err(
-                        f.name.span,
-                        format!("`{mname}` is not a member of trait `{trait_key}`"),
-                    );
+                    // A helper of the implementation (F0014: a handler's own actions and
+                    // functions): callable on the implementing type, not through the trait.
+                    continue;
                 };
                 implemented.insert(mname.clone());
                 if f.kind != exp.kind {

@@ -84,6 +84,9 @@ pub(crate) struct Resolved<'f> {
     pub reads: HashSet<String>,
     /// The interfaces (effect traits) the file declares.
     pub ifaces: HashSet<String>,
+    /// The structs that implement one of them (`impl Net for Bag`), bound or not: a handler's
+    /// declarations, which may hold another handler (`Flaky { inner: Mem }`).
+    pub impls: HashSet<String>,
 }
 
 impl<'f> Resolved<'f> {
@@ -96,6 +99,7 @@ impl<'f> Resolved<'f> {
             fields: Vec::new(),
             reads: HashSet::new(),
             ifaces: HashSet::new(),
+            impls: HashSet::new(),
         }
     }
 }
@@ -113,7 +117,8 @@ pub(crate) fn resolve<'f>(
     match traits::lift(file) {
         Some(lifted) => {
             let r = resolve_lifted(&lifted, model, named)?;
-            Ok(Resolved { file: Cow::Owned(r.file.into_owned()), ..r })
+            let impls = traits::implementations(file, &r.ifaces);
+            Ok(Resolved { file: Cow::Owned(r.file.into_owned()), impls, ..r })
         }
         None => resolve_lifted(file, model, named),
     }
@@ -134,13 +139,7 @@ fn resolve_lifted<'f>(
         })
         .collect();
     if ifaces.is_empty() {
-        return Ok(Resolved {
-            file: Cow::Borrowed(file),
-            ops: Vec::new(),
-            fields: Vec::new(),
-            reads: HashSet::new(),
-            ifaces: HashSet::new(),
-        });
+        return Ok(Resolved::none(file));
     }
     let handlers = bindings(file, model, named, &ifaces);
     let effects = Effects::new(file, &ifaces)?;
@@ -205,7 +204,7 @@ fn resolve_lifted<'f>(
         })
         .collect();
     let ifaces = ifaces.keys().map(|i| i.to_string()).collect();
-    Ok(Resolved { file: Cow::Owned(out), ops, fields, reads, ifaces })
+    Ok(Resolved { file: Cow::Owned(out), ops, fields, reads, ifaces, impls: HashSet::new() })
 }
 
 /// The `type I = H;` entries of `model` (or the file's only model) and the models it starts
@@ -302,8 +301,8 @@ impl<'f> Effects<'f> {
                             return err(
                                 f.ty.span,
                                 format!(
-                                    "a second field of the interface {i}: one field per \
-                                     interface for now, so that a trace line's op names it"
+                                    "a second field of the trait {i}: one field per \
+                                     trait for now, so that a trace line's op names it"
                                 ),
                             );
                         }
@@ -391,7 +390,7 @@ impl<'f> Effects<'f> {
         match found.first() {
             Some(span) => err(
                 *span,
-                "an interface type is only a struct field's type: interface values in sets, \
+                "a trait's type is only a struct field's type: trait values in sets, \
                  maps, sequences, parameters and results aren't supported (F0014 rev 1)",
             ),
             None => Ok(()),

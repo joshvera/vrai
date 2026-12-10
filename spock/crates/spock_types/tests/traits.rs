@@ -192,11 +192,11 @@ fn multiple_traits_expand_as_cartesian_product() {
 fn opacity_forbids_field_access_inherent_methods_concrete_literals_eq_and_spec_fn_in_actions() {
     // 1. Direct field access on `any Net`
     let bad_field = TOKEN_RING.replace("self.net.pending() == 0", "self.net.buf.len() == 0");
-    assert!(err(&bad_field, Some("good_only")).contains("this is a Net, an interface"));
+    assert!(err(&bad_field, Some("good_only")).contains("this is a Net, a trait"));
 
     // 2. Calling inherent method `GoodNet::secret` through `any Net`
     let bad_method = TOKEN_RING.replace("self.net.pending() == 0", "self.net.secret() == 0");
-    assert!(err(&bad_method, Some("good_only")).contains("this is a Net, an interface"));
+    assert!(err(&bad_method, Some("good_only")).contains("this is a Net, a trait"));
 
     // 3. Sneaking concrete `GoodNet` literal into `net: any Net` field
     let bad_ctor = TOKEN_RING.replace(
@@ -207,7 +207,7 @@ fn opacity_forbids_field_access_inherent_methods_concrete_literals_eq_and_spec_f
 
     // 4. Comparing opaque `any Net` with `==`
     let bad_eq = TOKEN_RING.replace("self.net.pending() == 0", "self.net == self.net");
-    assert!(err(&bad_eq, Some("good_only")).contains("this is a Net, an interface"));
+    assert!(err(&bad_eq, Some("good_only")).contains("this is a Net, a trait"));
 
     // 5. Direct `spec fn` call in an action
     let bad_spec = TOKEN_RING.replace("self.net.pending() == 0", "self.net.in_flight().len() == 0");
@@ -232,14 +232,16 @@ fn opacity_forbids_field_access_inherent_methods_concrete_literals_eq_and_spec_f
         }
         model m { init = State::init; next = State::next; }
     ";
-    assert!(err(bad_container, Some("m")).contains("an interface type is only a struct field's type"));
+    assert!(
+        err(bad_container, Some("m")).contains("a trait's type is only a struct field's type")
+    );
 
     // 8. `enabled(self.net.recv())` inside an action
     let bad_enabled = TOKEN_RING.replace(
         "require self.net.pending() == 0;",
         "require !enabled(self.net.recv());",
     );
-    assert!(err(&bad_enabled, Some("good_only")).contains("this is a Net, an interface"));
+    assert!(err(&bad_enabled, Some("good_only")).contains("this is a Net, a trait"));
 }
 
 #[test]
@@ -329,7 +331,9 @@ fn linearity_enforces_move_must_use_borrow_and_init_only() {
         }
         model m { init = State::init; next = State::next; }
     ";
-    assert!(err(move_from_borrow, Some("m")).contains("an interface type is only a struct field's type"));
+    assert!(
+        err(move_from_borrow, Some("m")).contains("a trait's type is only a struct field's type")
+    );
 }
 
 #[test]
@@ -461,7 +465,33 @@ fn cross_module_traits_expand_and_pin_cleanly() {
         let loaded = spock_types::load_entry(entry, Some(m), spock_types::Constants::Bound)
             .unwrap_or_else(|e| panic!("failed to lower {m}: {e:?}"));
         assert_eq!(loaded.program.validate(), Ok(()));
+        // Another module's trait is an effect as a lifted one is (F0014): the bound
+        // implementation's consuming actions are its operations; `&self` `has` is a read.
+        let mut ops: Vec<(String, bool)> = loaded
+            .program
+            .actions
+            .iter()
+            .filter_map(|a| {
+                a.op.as_ref().map(|op| (format!("{}.{}", op.interface, op.op), op.ctor))
+            })
+            .collect();
+        ops.sort();
+        assert_eq!(
+            ops,
+            [("db::Db.init".to_owned(), true), ("db::Db.put".to_owned(), false)],
+            "{m}"
+        );
     }
+
+    // Vrai's checks hold for it: an action reads no handler state.
+    let peek = app_src.replace(
+        "let (d, _) = self.db.put(k);",
+        "require self.db.keys == {}; let (d, _) = self.db.put(k);",
+    );
+    let entry = spock_types::Entry { source: &peek, ..entry };
+    let refused = spock_types::load_entry(entry, Some("pinned"), spock_types::Constants::Bound)
+        .expect_err("refused");
+    assert!(refused[0].message.contains("reads a handler's field"), "{}", refused[0].message);
 }
 
 #[test]

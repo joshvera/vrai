@@ -365,7 +365,7 @@ impl<V> Store<V> for Mem<V> {
 struct S { db: any Store<0..=2> }
 "#;
 
-    // 1. Opaque field read rejected.
+    // 1. Opaque field read rejected (Vrai's typed opacity: an action reads no handler field).
     let opaque_err = fail(&format!(
         "{base}
 impl S {{
@@ -374,7 +374,7 @@ impl S {{
 }}
 model m {{ init = S::init; next = S::next; }}"
     ));
-    assert!(opaque_err.contains("opaque"), "{opaque_err}");
+    assert!(opaque_err.contains("reads a handler's field"), "{opaque_err}");
 
     // 2. Commit rule after consuming generic trait action rejected.
     let commit_err = fail(&format!(
@@ -514,5 +514,116 @@ model both {
     for m in &ms {
         load_entry(entry, Some(m), Constants::Bound)
             .unwrap_or_else(|es| panic!("failed for {m}: {es:?}"));
+    }
+}
+
+/// A generic trait is an effect as a file's own trait is (F0014): its bound implementation's
+/// consuming actions are operations, one instance per key is a field `Map<K, any Log<V>>`, and
+/// Vrai's checks hold for it.
+#[test]
+fn generic_trait_instances_are_effects_with_per_key_instances() {
+    let src = r#"
+type Node = 0..2;
+type Val = 0..3;
+
+trait Log<V> {
+    action new() -> Self;
+    action append(self, x: V) -> Self;
+    fn size(&self) -> Int;
+}
+
+struct Mem<V> { entries: Seq<V> }
+
+impl<V> Log<V> for Mem<V> {
+    action new() -> Self { Mem { entries: [] } }
+    action append(self, x: V) -> Self { self.push(x) }
+    fn size(&self) -> Int { self.entries.len() }
+    // A helper of the implementation, not of the trait.
+    action push(self, x: V) -> Self { Mem { entries: self.entries ++ [x] } }
+}
+
+struct State { logs: Map<Node, any Log<Val>> }
+
+impl State {
+    action init() -> State {
+        let h = Log::<Val>::new();
+        State { logs: { k -> h for k: Node } }
+    }
+    action next(self) -> State {
+        any k: Node {
+            require self.logs[k].size() < 2;
+            let h = self.logs[k].append(1);
+            State { logs: self.logs.update(k, h) }
+        }
+    }
+    // A property reads the implementation's state.
+    fn short(self) -> Bool { all k: Node { self.logs[k].entries.len() <= 2 } }
+}
+
+model m { type Log = Mem; init = State::init; next = State::next; invariants = State::short; }
+"#;
+    let p = ok_model(src, "m");
+    let mut ops: Vec<String> = p
+        .actions
+        .iter()
+        .filter_map(|a| a.op.as_ref().map(|op| format!("{}.{}", op.interface, op.op)))
+        .collect();
+    ops.sort();
+    // The instance is named by its argument types, as lowering names it.
+    assert_eq!(ops, ["Log<0..=2>.append", "Log<0..=2>.new"]);
+
+    // Vrai's checks: an action reads no handler state, and puts each instance back.
+    let peek =
+        src.replace("require self.logs[k].size() < 2;", "require self.logs[k].entries == [];");
+    assert!(fail_model(&peek, "m").contains("reads a handler's field"));
+    let dropped = src.replace("State { logs: self.logs.update(k, h) }", "self");
+    assert!(fail_model(&dropped, "m").contains("handler"));
+}
+
+/// A model binds one implementation of a trait: `spock prove` and `spock check --symbolic`,
+/// which leave abstract types abstract, don't pick the first of several either.
+#[test]
+fn abstract_lowering_binds_no_implementation_a_model_does_not() {
+    let src = r#"
+trait Net<N> {
+    action new() -> Self;
+    action send(self, n: N) -> Self;
+}
+struct Bag<N> { seen: Set<N> }
+impl<N> Net<N> for Bag<N> {
+    action new() -> Self { Bag { seen: {} } }
+    action send(self, n: N) -> Self { Bag { seen: self.seen | {n} } }
+}
+struct Drop<N> { last: Option<N> }
+impl<N> Net<N> for Drop<N> {
+    action new() -> Self { Drop { last: None } }
+    action send(self, n: N) -> Self { Drop { last: Some(n) } }
+}
+struct S { net: any Net<0..2> }
+impl S {
+    action init() -> S { let net = Net::<0..2>::new(); S { net } }
+    action next(self) -> S { let net = self.net.send(1); S { net } }
+}
+model m { init = S::init; next = S::next; }
+model pinned { ..m; type Net = Bag; }
+"#;
+    let file = parse(src).expect("parses");
+    let abstract_load = |model: &str| {
+        let root = SourceRoot::infer("test.spock");
+        let entry =
+            Entry { path: "test.spock", source: src, root: &root, files: &spock_types::Disk };
+        load_entry(entry, Some(model), Constants::Abstract)
+    };
+    let refused = abstract_load("m").expect_err("no implementation is bound");
+    assert!(refused[0].message.contains("has multiple implementations"), "{}", refused[0].message);
+    assert!(abstract_load("pinned").is_ok());
+    assert!(lower(&file, "test.spock", Some("m")).is_err());
+}
+
+fn fail_model(src: &str, model: &str) -> String {
+    let file = parse(src).expect("parses");
+    match lower(&file, "test.spock", Some(model)) {
+        Ok(_) => panic!("expected error, got ok"),
+        Err(es) => es.into_iter().map(|d| d.message).collect::<Vec<_>>().join("\n"),
     }
 }

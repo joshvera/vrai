@@ -476,6 +476,34 @@ fn collect_type_traits<'a>(
     }
 }
 
+/// What [`Lowerer::trait_effects`] finds.
+#[derive(Default)]
+pub(super) struct TraitEffects {
+    /// Each operation's action, with the operation it is.
+    pub ops: Vec<(ActionId, ir::OpSite)>,
+    /// The IR names of the reads (`<Bag as Net>::pending`).
+    pub reads: HashSet<String>,
+    /// `(struct, field index, trait)` for each field that holds a trait's instance.
+    pub fields: Vec<(TypeId, u32, String)>,
+    /// The structs that implement one of those traits, bound or not.
+    pub impls: HashSet<TypeId>,
+}
+
+/// `(K, Net, args)` for `Map<K, any Net<args>>`: a field of one instance per key.
+pub(super) fn keyed_any(t: &TypeExpr) -> Option<(&TypeExpr, &ast::Path, &[TypeExpr])> {
+    match &t.kind {
+        TypeExprKind::Path(p, args)
+            if p.segments.len() == 1 && p.segments[0].text == "Map" && args.len() == 2 =>
+        {
+            match &args[1].kind {
+                TypeExprKind::AnyTrait(path, targs) => Some((&args[0], path, targs)),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
 pub(super) fn trait_impl_key(ty_key: &str, trait_key: &str, method: &str) -> String {
     format!("<{ty_key} as {trait_key}>::{method}")
 }
@@ -686,7 +714,10 @@ impl<'a> Lowerer<'a> {
                     });
                     let def = self.traits.get_mut(&key).expect("trait");
                     def.bound = Some(id);
-                } else if self.allow_abstract && !active.is_empty() {
+                } else if self.allow_abstract && self.model.is_none() && !active.is_empty() {
+                    // Declarations only, with no model: any implementation types the callers.
+                    // A model binds one itself (pinned, named, or the only one), never the
+                    // first of several.
                     let first = active[0].clone();
                     let def = self.traits.get_mut(&key).expect("trait");
                     def.bound = Some(first.ty_id);
@@ -729,7 +760,7 @@ impl<'a> Lowerer<'a> {
         err(
             span,
             format!(
-                "trait {} has multiple implementations; choose one with `--model {model_name}[{}]` or pin `type {key} = ..;`",
+                "trait {} has multiple implementations and a model binds one: pin it with `type {key} = ..;`, choose one with `--model {model_name}[{}]`, or check each with `type {key} = any {key};`",
                 path.text(),
                 choices.join("` / `")
             ),
@@ -774,6 +805,39 @@ impl<'a> Lowerer<'a> {
                 }
             }
             _ => Opaque::None,
+        }
+    }
+
+    /// Registers field `idx` of struct `id` when it holds a trait's instance: `any Net` (one
+    /// instance, opaque to Leo's checks), or `Map<K, any Net>` (one instance per key, F0014
+    /// §1, which only the typed checks of `effects::typed` see). Any other type may not hold
+    /// an `any Trait`.
+    pub(super) fn carrier_field(&mut self, id: TypeId, idx: u32, decl: &ast::FieldDecl) -> R<()> {
+        match &decl.ty.kind {
+            TypeExprKind::AnyTrait(path, targs) => {
+                let key = self.trait_instance_key(path, targs, decl.ty.span)?;
+                self.field_opaque.insert((id, idx), key.clone());
+                self.carrier_fields.entry(id).or_default().push((idx, decl.name.text.clone(), key));
+                Ok(())
+            }
+            _ => match keyed_any(&decl.ty) {
+                Some((key_ty, path, targs)) => {
+                    self.forbid_any_trait_nested(key_ty, "`Map`")?;
+                    let key = self.trait_instance_key(path, targs, decl.ty.span)?;
+                    self.keyed_fields.push((id, idx, key));
+                    Ok(())
+                }
+                None => self.forbid_any_trait_nested(&decl.ty, "a composite type"),
+            },
+        }
+    }
+
+    /// `Net` for `any Net`, `Net<Node>` for `any Net<Node>` (instantiating it).
+    fn trait_instance_key(&mut self, path: &ast::Path, args: &[TypeExpr], span: Span) -> R<String> {
+        if args.is_empty() {
+            Ok(self.qualify(path))
+        } else {
+            self.instantiate_generic_trait(path, args, span).map(|(key, _)| key)
         }
     }
 
@@ -864,10 +928,9 @@ impl<'a> Lowerer<'a> {
                     for f in &imp.item.items {
                         let mname = &f.name.text;
                         let Some(exp) = expected.get(mname) else {
-                            return err(
-                                f.name.span,
-                                format!("`{mname}` is not a member of trait `{trait_key}`"),
-                            );
+                            // A helper of the implementation (F0014: a handler's own actions and
+                            // functions): callable on the implementing type, not through the trait.
+                            continue;
                         };
                         implemented.insert(mname.clone());
                         if f.kind != exp.kind {
@@ -1210,6 +1273,80 @@ impl<'a> Lowerer<'a> {
             self.register_local_linearity(id, body, is_borrowed, &mut state);
         }
         self.check_step_lin(action_id, action_name, body, step, &mut state)
+    }
+
+    /// The effect marks of the traits lowering bound itself: generic trait instances
+    /// (`Net<Node, Msg>`) and traits another module declares, which [`crate::effects::traits`]
+    /// does not lift. Every trait some struct field holds (`any Net`, or `Map<K, any Net>` for
+    /// one instance per key) is an effect, as a lifted one is: its bound implementation's
+    /// consuming actions are operations, its `&self` methods and functions are reads, and each
+    /// field is tagged with the trait it holds. The typed checks of [`crate::effects::typed`],
+    /// the commit rule and the Lean discipline then see these traits as they see lifted ones.
+    ///
+    /// As for a lifted trait, one field holds each trait instance, so that a trace line's op,
+    /// which names the trait, names the field too (F0014 §3).
+    pub(super) fn trait_effects(&self) -> R<TraitEffects> {
+        let mut out = TraitEffects::default();
+        for (st, fields) in &self.carrier_fields {
+            for (idx, _, tr) in fields {
+                out.fields.push((*st, *idx, tr.clone()));
+            }
+        }
+        for (st, idx, tr) in &self.keyed_fields {
+            out.fields.push((*st, *idx, tr.clone()));
+        }
+        out.fields.sort();
+        let mut used: HashSet<&str> = HashSet::new();
+        for (st, idx, tr) in &out.fields {
+            if !used.insert(tr.as_str()) {
+                let span = match &self.program.def(*st).kind {
+                    TypeDefKind::Struct(fs) => fs[*idx as usize].span,
+                    _ => ir::Span::default(),
+                };
+                let mut d = Diagnostic::new(
+                    Span { lo: span.lo, hi: span.hi },
+                    format!(
+                        "a second field of the trait {tr}: one field per trait for now, so that \
+                         a trace line's op names it"
+                    ),
+                );
+                if let Some(path) = self.program.files.get(span.file as usize) {
+                    d = d.in_file(path);
+                }
+                return Err(d);
+            }
+        }
+        let mut keys: Vec<&String> =
+            self.traits.keys().filter(|k| used.contains(k.as_str())).collect();
+        keys.sort();
+        for key in keys {
+            let def = &self.traits[key];
+            out.impls.extend(def.impls.iter().map(|i| i.ty_id));
+            let mut methods: Vec<(&String, &TraitMethodSig)> = def.methods.iter().collect();
+            methods.sort_by_key(|(name, _)| name.as_str());
+            for (name, sig) in methods {
+                match self.callables.get(&sig.impl_key) {
+                    Some(Callable::Action { id, .. }) => {
+                        if sig.self_mode == Some(SelfMode::Borrow) {
+                            out.reads.insert(self.program.actions[id.index()].name.clone());
+                        } else {
+                            let site = ir::OpSite {
+                                interface: key.clone(),
+                                op: name.clone(),
+                                res: None,
+                                ctor: sig.self_mode.is_none(),
+                            };
+                            out.ops.push((*id, site));
+                        }
+                    }
+                    Some(Callable::Fn { id, .. }) => {
+                        out.reads.insert(self.program.fns[id.index()].name.clone());
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(out)
     }
 
     /// Enforces the inter-procedural commit rule across all lowered actions: once a path executes
@@ -1844,8 +1981,10 @@ impl<'a> Lowerer<'a> {
                 self.check_expr_lin(body, value, LinUse::Borrow, state)
             }
             K::MapOf { domain, value, .. } => {
+                // `{ k -> h for k: Node }` puts `h` in the map: one instance per key (F0014
+                // §1), whose copies the typed checks of `effects::typed` follow.
                 self.check_domain_lin(body, domain, state)?;
-                self.check_expr_lin(body, value, LinUse::Borrow, state)
+                self.check_expr_lin(body, value, mode, state)
             }
             K::Quant { binders, body: qbody, .. } => {
                 for (_, dom) in binders {

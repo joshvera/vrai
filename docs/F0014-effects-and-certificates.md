@@ -1,6 +1,6 @@
 # F0014 - Effects, certificates and effect traces in Spock
 
-- Status: Draft, rev 2.14 (effects are traits, §1; rev 2.13 the walk diff covers what a certificate reads, §2; rev 2.12 an exact machine-closure test, §2; rev 2.11 added binary certificates and chunk-local loading, rev 2.10 §4, the raft-rs case study). All three parts are built; this text describes what is built, and
+- Status: Draft, rev 2.15 (generic and imported traits under the effect checks, §1); rev 2.14 (effects are traits, §1; rev 2.13 the walk diff covers what a certificate reads, §2; rev 2.12 an exact machine-closure test, §2; rev 2.11 added binary certificates and chunk-local loading, rev 2.10 §4, the raft-rs case study). All three parts are built; this text describes what is built, and
   "Not yet" lists what isn't. Fork RFD; not proposed upstream.
 - Retired in part (F0018 M12): the certificate route of §2 is deleted. `spockcert`, `certify`
   and its theorems, the kernel-checked files, binary certificates, `certificates.yml` and
@@ -84,8 +84,31 @@ model each { ..bag; type Net = any Net; }   // checks `each[Net=Bag]`, `each[Net
   effect unbound is an error. `type I = any I;` asks for one model per implementation in the
   file, named `m[I=H]` (Leo's expansion, opt-in here: a model binds one handler unless it asks).
 - `effects::traits::lift` reads the trait form as the interface form the checks below were
-  written for (`any I` as `I`, `impl I for H` as `impl H`); a trait with type parameters, or
-  one a file imports, lowers as a trait with Leo's checks (`lower/traits.rs`).
+  written for (`any I` as `I`, `impl I for H` as `impl H`). It lifts the traits of the model's
+  own file with no type parameters.
+- Rev 2.15 (Dec 10): a trait with type parameters, or one a file imports, lowers as a trait
+  (`lower/traits.rs`, `lower/generics.rs`), and is an effect all the same. After lowering,
+  `Lowerer::trait_effects` marks each trait some struct field holds (`any I<..>`, or
+  `Map<K, any I<..>>` for one instance per key) as the lift's resolve marks an interface:
+  the bound implementation's consuming actions get an `OpSite` (named `I<args>` by the
+  argument types, `m::I` for another module's trait), its `&self` methods are reads, and its
+  fields are tagged. The typed checks below (opacity, linearity, `declarations`), the commit
+  rule across actions, and the Lean discipline on the IR then apply unchanged. What the source
+  walk alone decides (the walk runs on the entry file only) is not checked for these traits;
+  `effects::cases::generic_and_imported_twins_decide_as_the_case` rewrites each of the 130
+  check cases with a generic and with an imported trait and pins that both twins decide as
+  the case. The one difference: the walk refuses `any k: 0..3` after an operation as a range
+  that may be empty, and the commit rule on the IR sees it isn't.
+- Rev 2.15: Vrai's rules replace Leo's where they differ, for all traits: an implementation may
+  have helper actions and functions besides the trait's methods; invariants and properties
+  read an implementation's fields through `any I` (actions don't: typed opacity); a field
+  `Map<K, any I>` holds an instance per key; one field per trait instance. Leo's opacity and
+  linearity checks still run on lowered traits; on the twins they refuse nothing the effect
+  checks accept.
+- A model binds one implementation of each trait it uses: pinned (`type I = H;`), named
+  (`m[I=H]`, from `type I = any I;`), or, for a trait lowering binds, the only one in scope.
+  Lowering with abstract types (`spock prove`, `check --symbolic`) no longer binds the first
+  of several (rev 2.15); only checking declarations with no model still does, to type them.
 - An action may return `(S, T)`, `S` its own struct; `let (net, r) = self.net.send(..)` takes
   it apart. `next`, `init` and every action a model setting names still return the state.
 - Spock has no generic variants, so a result type is a variant the spec declares
@@ -202,8 +225,13 @@ engine records the key with each operation (`OpRec::key`) and a trace line may n
 
 ### Not yet
 
-Several keys on one path, interfaces in a used module, a built-in `Result`, a
-carrier nested in another struct, and functions that return a carrier.
+Several keys on one path, a built-in `Result`, a carrier nested in another struct, and
+functions that return a carrier. A generic trait's instance is named in traces by its
+argument types as lowering prints them (`Log<0..=2>.append`), not as written (`Log<Val>`).
+Models with generic or imported traits lose COI, SROA and POR, as lifted effect models do
+(`Program::has_unreduced_hooks`); no corpus model has one. The lift still reads a binding by
+the handler's actions, so it accepts `type Net2 = Bag;` without `impl Net2 for Bag`, which
+lowering refuses for a lowered trait.
 
 Tests: `spock_types/tests/effects.rs` (14, including each rev 2.4 counterexample),
 `spock_engine/tests/effects.rs` (13, both backends, 3 for per-key instances), and `typed.rs`'s unit tests, which run

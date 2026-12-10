@@ -8,7 +8,7 @@
 //! A trait with type parameters, or one a file imports, is not an effect: it lowers as a
 //! trait, with the trait checks of `lower::traits`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use spock_syntax::ast::{File, InterfaceItem, Item, OpDecl, SelfMode, TypeExpr, TypeExprKind};
 
@@ -76,6 +76,19 @@ pub fn lift(file: &File) -> Option<File> {
     }
     Subst { map: &map, unwrap_any: true }.file(&mut out);
     Some(out)
+}
+
+/// The structs `file` writes an implementation of one of `traits` for (`impl Net for Bag`).
+pub(super) fn implementations(file: &File, traits: &HashSet<String>) -> HashSet<String> {
+    file.items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Impl(i) if i.trait_path.as_ref().is_some_and(|p| traits.contains(&p.text())) => {
+                Some(i.ty.text.clone())
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// Replaces `Self` in a trait method's signature by the trait's name.

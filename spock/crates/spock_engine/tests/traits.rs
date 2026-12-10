@@ -360,7 +360,7 @@ model m { init = State::init; next = State::next; invariants = [State::ok]; dead
     let dual_src = include_str!("../../../bench/traits/dual_pipeline_traits.spock");
     let refused = spock_types::load("dual.spock", dual_src, Some("dual_20"))
         .expect_err("two fields of one effect trait are refused");
-    assert!(refused.message.contains("a second field of the interface Pipeline"));
+    assert!(refused.message.contains("a second field of the trait Pipeline"));
 }
 
 #[test]

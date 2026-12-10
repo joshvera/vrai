@@ -19,8 +19,11 @@ models=(examples/effects/token_ring.spock examples/effects/keyed_log.spock
   bench/effects/echo.spock bench/effects/huang.spock bench/effects/lamport_mutex.spock
   bench/effects/voucher_transaction.spock)
 (cd spock && ./target/release/examples/ir_dump "$work/ir" "${models[@]}" > "$work/census.jsonl")
+# The fixtures: bounded.spock (a constraint), and, for traits lowering binds rather than the
+# lift (F0014 rev 2.15), a generic per-key log and a ring over another module's trait.
 (cd formal/Discipline/examples &&
-  "$root/spock/target/release/examples/ir_dump" "$work/ir" bounded.spock >> "$work/census.jsonl")
+  "$root/spock/target/release/examples/ir_dump" "$work/ir" bounded.spock generic_log.spock \
+    imported_ring.spock >> "$work/census.jsonl")
 if grep -q '"error"' "$work/census.jsonl"; then grep '"error"' "$work/census.jsonl"; exit 1; fi
 status=0
 "$bin" "$work"/ir/*.json > "$work/verdicts.jsonl" || status=$?
@@ -29,9 +32,10 @@ import json, sys
 rows = [json.loads(l) for l in open(sys.argv[1])]
 # Pinned scope: every model is inside the calculus (per-key carriers included) and checked.
 OUTSIDE = set()
-# 30: the six `*_sym` models (symmetry with effects, spock/bench/effects/symmetry/README.md)
-# are the same models with a symmetry, so they are checked as their originals are.
-EXPECTED_MODELS = 30
+# 34: the six `*_sym` models (symmetry with effects, spock/bench/effects/symmetry/README.md)
+# are the same models with a symmetry, so they are checked as their originals are; and four of
+# the fixtures for lowered traits (generic_log: mem, tail; imported_ring: bag, lossy).
+EXPECTED_MODELS = 34
 # The IR bridge's hypotheses for `next`, within the model's constraints (Discipline.BridgeCorpus).
 # Pinned: a model listed here is known not to pass, and every other model must. Too big: the
 # engine expands more states than the cap, so SafeC is not decided (huang: its state constraint

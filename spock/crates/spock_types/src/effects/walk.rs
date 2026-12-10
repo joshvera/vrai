@@ -227,7 +227,7 @@ impl<'e, 'f> Walk<'e, 'f> {
         err(
             span,
             format!(
-                "this is a {iface}, an interface: it can only receive one of {iface}'s \
+                "this is a {iface}, a trait: it can only receive one of {iface}'s \
                  operations or be put back into the state"
             ),
         )
