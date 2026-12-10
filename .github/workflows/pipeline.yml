@@ -2,7 +2,7 @@ name: pipeline
 on:
   push:
     paths: ["formal/Pipeline/**", "formal/TypedTLA/**", "formal/Composed/**", "formal/SpockIR/**", "formal/Cert/**", ".github/workflows/pipeline.yml",
-            "tools/spock/ast_dump.rs", "tools/spock/ir_dump.rs", "ci/elabdiff.py", "ci/elab_mutants_expected.txt", "ci/refines_expected.txt", "ci/fair/**", "ci/vacuous/**", "ci/overflow/**", "ci/live/**", "ci/effects/**", "ci/effects_expected.txt", "ci/props_expected.txt", "ci/discipline_expected.txt",
+            "tools/spock/ast_dump.rs", "tools/spock/ir_dump.rs", "ci/elabdiff.py", "ci/elab_mutants_expected.txt", "ci/refines_expected.txt", "ci/fair/**", "ci/vacuous/**", "ci/overflow/**", "ci/live/**", "ci/effects/**", "ci/errs/**", "ci/effects_expected.txt", "ci/props_expected.txt", "ci/discipline_expected.txt",
             "spock/specs/**", "spock/examples/**", "spock/crates/spock_syntax/**", "spock/crates/spock_types/**"]
   workflow_dispatch:
 jobs:
@@ -78,12 +78,13 @@ jobs:
           python3 ci/elabdiff.py mutants formal/Pipeline/.lake/build/bin/pipeline
           spock/target/release/examples/ast_dump spock/target/release/examples/ir_dump
           spock/specs ir work-mutants --samples 2000 --expected ci/elab_mutants_expected.txt
-      - name: export the examples that are not corpus (ci/fair, ci/vacuous, ci/overflow, ci/live, ci/effects)
+      - name: export the examples that are not corpus (ci/fair, ci/vacuous, ci/overflow, ci/live, ci/effects, ci/errs)
         working-directory: spock
         run: |
           cmp ../ci/effects/ring_spec.spock examples/effects/ring_spec.spock
           extra="../ci/fair/gate.spock ../ci/fair/gate_spec.spock ../ci/vacuous/phantom.spock ../ci/vacuous/tick_spec.spock ../ci/overflow/overflow.spock ../ci/live/token_ring_bump.spock"
           extra="$extra ../ci/effects/ring_mutants.spock ../ci/effects/ring_spec.spock ../ci/effects/ring_strict.spock"
+          extra="$extra ../ci/errs/abs_specs.spock ../ci/errs/counter.spock"
           ./target/release/examples/ast_dump ../ast $extra >> ../ast.log
           ./target/release/examples/ir_dump ../ir $extra >> ../ir.log
       - name: the syntax trees in the theorems are the exporter's

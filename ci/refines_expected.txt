@@ -42,3 +42,8 @@ specs/voting.spock three_acceptors 0 | refines
 specs/paxos.spock one_acceptor 0 | refines
 specs/german_control.spock two_nodes 0 | refines
 specs/german_data.spock two_nodes 0 | refines
+# F0019 S4b: a spec that errs at an image is refused (`ImagesOk`), as spock now refuses it
+# (crates/spock/tests/fixtures/refine_spec_errs.spock is the same model).
+../ci/errs/counter.spock matched 0 | not shown: 4 states, fairness 0 (model) 0 (spec)
+../ci/errs/counter.spock stutters 0 | not shown: 4 states, fairness 0 (model) 0 (spec)
+../ci/errs/counter.spock clean 0 | refines

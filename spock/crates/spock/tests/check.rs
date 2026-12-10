@@ -1606,3 +1606,19 @@ fn a_symmetry_a_choose_may_break_is_a_warning_in_the_json_report() {
     assert_eq!(warnings[0]["location"]["file"], spec);
     assert!(warnings[0]["verify"].as_str().unwrap().contains("without a symmetry"), "{sym}");
 }
+
+/// A refinement's spec that errs at an image is an error, though the model's step matches
+/// another branch of it, or only stutters there (F0019 S4b).
+#[test]
+fn a_refinement_whose_spec_errs_at_an_image_is_an_error() {
+    let fixture = "crates/spock/tests/fixtures/refine_spec_errs.spock";
+    for model in ["matched", "stutters"] {
+        let (code, report) = json(&["check", fixture, "--model", model]);
+        assert_ne!(code, 0, "{report}");
+        assert_eq!(report["outcome"]["kind"], "error", "{report}");
+        let message = report["outcome"]["message"].as_str().unwrap();
+        assert!(message.contains("the spec steps without error: division by zero"), "{message}");
+    }
+    let (code, report) = json(&["check", fixture, "--model", "clean"]);
+    assert_eq!((code, &report["outcome"]), (0, &json!({ "kind": "ok" })), "{report}");
+}

@@ -118,10 +118,12 @@ def OfElabRefine (file : File) (deps : List (String × File)) (name : String) (k
 
 /-- **Refinement `k` of a spock model holds**, the model is safe and its fairness is machine
 closed: `ClosedRefines` of what `elabRefine` gives, a model and a spec without constraints,
-step properties or a terminal predicate. -/
+step properties or a terminal predicate; and the spec's `next` errs at no image of a
+reachable state (`ImagesOk`, so a step that matches one branch while another errs is
+rejected). -/
 def ElabRefines (file : File) (deps : List (String × File)) (name : String) (k : Nat := 0) : Prop :=
   OfElabRefine file deps name k fun M A f =>
-    M.plain = true ∧ A.plain = true ∧ ClosedRefines M A f
+    M.plain = true ∧ A.plain = true ∧ ClosedRefines M A f ∧ ImagesOk M A f
 
 /-- A checker for plain models only. -/
 def plainly (check : Model → Bool) (M : Model) : Bool := M.plain && check M
@@ -161,20 +163,23 @@ theorem checkElabRefine_sound {file : File} {deps : List (String × File)} {name
 theorem elabRefinesK {file : File} {deps : List (String × File)} {name : String} {k fuel : Nat}
     (h : checkElabRefine file deps name k (plainly2 (verifyRefineK · · · fuel)) = true) :
     ElabRefines file deps name k :=
-  checkElabRefine_sound (plainly2_sound fun _ _ _ => verifyRefineK_sound) h
+  checkElabRefine_sound (plainly2_sound fun _ _ _ h => ⟨verifyRefineK_sound h,
+    verifyRefineK_imagesOk h⟩) h
 
 /-- The compiler's refinement verdict. -/
 theorem elabRefinesN {file : File} {deps : List (String × File)} {name : String} {k : Nat}
     (h : checkElabRefine file deps name k (plainly2 verifyRefineN) = true) :
     ElabRefines file deps name k :=
-  checkElabRefine_sound (plainly2_sound fun _ _ _ => verifyRefineN_sound) h
+  checkElabRefine_sound (plainly2_sound fun _ _ _ h => ⟨verifyRefineN_sound h,
+    verifyRefineN_imagesOk h⟩) h
 
 /-- The IR route's refinement verdict: `elabRefine`, the lowering, and the check on IR values. -/
 theorem elabRefinesIR {file : File} {deps : List (String × File)} {name : String}
     {k frame fuel : Nat}
     (h : checkElabRefine file deps name k (plainly2 (IR.verifyRefineIR · · · frame fuel)) = true) :
     ElabRefines file deps name k :=
-  checkElabRefine_sound (plainly2_sound fun _ _ _ => IR.verifyRefineIR_sound) h
+  checkElabRefine_sound (plainly2_sound fun _ _ _ h => ⟨IR.verifyRefineIR_sound h,
+    IR.verifyRefineIR_imagesOk h⟩) h
 
 /-- Both routes accept: the IR route and the Typed TLA route. -/
 def bothRoutes (frame fuel : Nat) (M A : Model) (f : TExpr) : Bool :=
@@ -187,7 +192,8 @@ def ElabRefinesAgree (file : File) (deps : List (String × File)) (name : String
     Prop :=
   OfElabRefine file deps name k fun M A f =>
     M.plain = true ∧ A.plain = true ∧
-      IR.verifyRefineIR M A f frame fuel = verifyRefineN M A f ∧ ClosedRefines M A f
+      IR.verifyRefineIR M A f frame fuel = verifyRefineN M A f ∧ ClosedRefines M A f ∧
+        ImagesOk M A f
 
 /-- One compiled run of both routes. `ClosedRefines` is proved by the IR route. -/
 theorem elabRefinesAgree {file : File} {deps : List (String × File)} {name : String}
@@ -196,7 +202,7 @@ theorem elabRefinesAgree {file : File} {deps : List (String × File)} {name : St
     ElabRefinesAgree file deps name k frame fuel :=
   checkElabRefine_sound (plainly2_sound fun M A f h => by
     simp only [bothRoutes, Bool.and_eq_true] at h
-    exact ⟨h.1.trans h.2.symm, IR.verifyRefineIR_sound h.1⟩) h
+    exact ⟨h.1.trans h.2.symm, IR.verifyRefineIR_sound h.1, IR.verifyRefineIR_imagesOk h.1⟩) h
 
 theorem ElabRefinesAgree.refines {file : File} {deps : List (String × File)} {name : String}
     {k frame fuel : Nat} (h : ElabRefinesAgree file deps name k frame fuel) :

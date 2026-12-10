@@ -680,6 +680,16 @@ pub struct Refinement {
     pub next: ActionId,
     /// The spec's fairness, over `S`.
     pub fairness: Vec<Fairness>,
+    /// `fn(self: State) -> Bool`, true where it is defined: `enabled` of every step of the
+    /// spec's `next` from `f(self)`. The engine checks it in every state found, with the
+    /// invariants, and runs every choice of the spec there (`exhaustive`), so a spec that
+    /// errs at an image is an error, even where the model's step matches another branch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub images: Option<FnId>,
+    /// The actions whose `enabled` the engine runs in full, every choice, as under a
+    /// symmetry: the spec's `init` to a given state, and its `next` from one (`images`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exhaustive: Vec<ActionId>,
 }
 
 /// Who makes a step happen (F0011).

@@ -492,6 +492,27 @@ reaches is not refused.
   values); no model spock accepts is newly refused. Deviation from the S3c row: the check is on
   the source and follows `formal/Discipline`'s `WT` for one handle; it is not proved equal to it.
 
+**S4b**, implemented (Dec 10). Before, `Refines` read the spec's `next` as the successors it
+lists and was silent on its error flag (`Model.view` dropped it), and spock's step check,
+`f(self) == f(next) || enabled(next_to(f(self), f(next)))`, stopped at the first branch that
+matched. A spec whose other branch errs at the image was accepted by both. Now `ImagesOk M A f`
+(`Pipeline/Refine.lean`) states that the spec's `init` does not err and that its `next` does not
+err at the image of any reachable state, matched or not; `ElabRefines` includes it, and both
+routes prove it (`checkRefine_imagesOk`, `IR.verifyRefineIR_imagesOk`): `Model.view` answers
+`init` and `next` only where they do not err, as the IR's view already did. Spock checks the
+same statement: each refinement has a predicate `enabled(next_any(f(self))) || true`
+(`Refinement::images`), checked with the invariants in every state found, and its `init_to` and
+`next_any` run every branch (`Refinement::exhaustive`, as `enabled` under a symmetry). The step
+check keeps stopping at its first match. Deviation from the S4b row: the check is per state, not
+per step, and so also refuses a spec that errs at an image the model only stutters at; that is
+the cleaner statement and the same in Lean and spock. Evidence: `ci/errs/counter.spock` (and
+spock's fixture `refine_spec_errs.spock`) has a spec that errs at every image, one that errs
+only where the model stutters, and a clean one: spock and `pipeline refine` refuse the first two
+and accept the third; before, spock accepted all three. The 23 corpus refinements keep their
+verdicts. Cost: about 10% on ewd998 N=3 with its refinement (1,520,618 states, 8.1 s against 7.3
+s; the per-step variant cost the same); the other refinements show no change. Not covered:
+`spock prove` and the GPU backend do not check `images`.
+
 ### S4c: liveness across handlers (proposal, not built)
 
 Purpose: say what a liveness verdict about a model with effects gives for a handler other than
