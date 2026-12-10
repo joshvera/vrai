@@ -50,6 +50,8 @@ specs_die_hard__die_hard
 specs_die_harder__three_and_five
 specs_dining_philosophers__anim
 specs_dining_philosophers_pcal__five
+specs_ewd840__json
+specs_ewd840__ring_of_3
 specs_german_cmp_with_mutex__two_nodes
 specs_german_control__two_nodes
 specs_german_data__two_nodes
@@ -110,6 +112,8 @@ specs_simplified_paxos__four_replicas
 specs_sums_even__mc
 specs_sync_termination_detection__seven
 specs_tcommit__three_rms
+specs_tcp__two_peers
+specs_token_ring__six
 specs_two_phase__three_rms
 specs_two_phase_btm__three_rms
 specs_two_phase_handshake__mc

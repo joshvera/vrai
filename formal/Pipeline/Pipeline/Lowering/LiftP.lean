@@ -4,6 +4,7 @@ import Pipeline.Lowering.SimCall
 import Pipeline.Lowering.SimUpd
 import Pipeline.Lowering.SimMinMax
 import Pipeline.Lowering.SimCard
+import Pipeline.Lowering.SimRange
 
 /-!
 # The proved lift of expressions (F0020, L3)
@@ -284,6 +285,53 @@ theorem liftEmpty_sound {ty ti tz : TyId} {s : SpockIR.Expr} {ts t : TypedTLA.Ex
       · cases h
   · cases h
 
+/-- `lo..<hi` as `lo..=hi-1` where `hi - 1` cannot overflow (`SimRange`). -/
+def liftRangeExcl (C : Cx) (ty : TyId) (a b : SpockIR.Expr) (ta tb : TypedTLA.Expr) :
+    Option TypedTLA.Expr :=
+  match setElem C ty with
+  | some el =>
+    if isIntB C.c.prog el && isIntB C.c.prog (tyOf a) then
+      match tb with
+      | .intLit n =>
+        if TypedTLA.inI64b (n - 1) then some (.rangeSet ta (.intLit (n - 1))) else none
+      | _ => match b, ta with
+        | .mk (.builtin .len [_]) _, .intLit l0 =>
+          if decide (0 ≤ l0 ∧ l0 ≤ 2 ^ 62) then some (.rangeSet ta (.sub tb (.intLit 1)))
+          else none
+        | _, _ => none
+    else none
+  | none => none
+
+theorem liftRangeExcl_sound {ty : TyId} {a b : SpockIR.Expr} {ta tb t : TypedTLA.Expr}
+    (ha : Sim C N sc a ta) (hb : Sim C N sc b tb) (h : liftRangeExcl C ty a b ta tb = some t) :
+    Sim C N sc (.mk (.builtin .rangeSetExcl [a, b]) ty) t := by
+  unfold liftRangeExcl at h
+  split at h
+  · next el he =>
+    split at h
+    · next hc =>
+      simp only [Bool.and_eq_true] at hc
+      split at h
+      · next n =>
+        split at h
+        · next hn =>
+          cases h
+          exact sim_rangeSetExcl ha (dec_lit hb (TypedTLA.inI64b_iff.1 hn)) he
+            (isInt_of hc.1) (isInt_of hc.2)
+        · cases h
+      · split at h
+        · next s ti l0 =>
+          split at h
+          · next hl =>
+            cases h
+            simp only [decide_eq_true_eq] at hl
+            exact sim_rangeSetExcl ha (dec_len ha hb rfl hl.1 hl.2) he
+              (isInt_of hc.1) (isInt_of hc.2)
+          · cases h
+        · cases h
+    · cases h
+  · cases h
+
 /-- `min`/`max` of a set of integers. -/
 def liftMinMax (C : Cx) (ty : TyId) (mx : Bool) (a : SpockIR.Expr) (ta : TypedTLA.Expr) :
     Option TypedTLA.Expr :=
@@ -331,6 +379,7 @@ def liftBuiltin (C : Cx) (ty : TyId) (b : Builtin) (args : List SpockIR.Expr)
     | some el => if isIntB C.c.prog el && isIntB C.c.prog (tyOf a) && isIntB C.c.prog (tyOf b)
         then some (.rangeSet ta tb) else none
     | none => none
+  | .rangeSetExcl, [a, b], [ta, tb] => liftRangeExcl C ty a b ta tb
   | .min, [a], [ta] => liftMinMax C ty false a ta
   | .max, [a], [ta] => liftMinMax C ty true a ta
   | _, _, _ => none
@@ -400,6 +449,7 @@ theorem liftBuiltin_sound {ty : TyId} {b : Builtin} {args : List SpockIR.Expr}
         exact sim_rangeSet hs.1 hs.2.1 he (isInt_of h1) (isInt_of h2) (isInt_of h3)
       · cases h
     · cases h
+  · next a b ta tb => exact liftRangeExcl_sound hs.1 hs.2.1 h
   · next a ta => exact liftMinMax_sound (mx := false) hs.1 h
   · next a ta => exact liftMinMax_sound (mx := true) hs.1 h
 
