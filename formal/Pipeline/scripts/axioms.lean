@@ -138,6 +138,18 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.safeC_iff_safe, ``Pipeline.checkTreeC_sound, ``Pipeline.checkTreeC_reach,
   ``Pipeline.verifyCK_sound, ``Pipeline.verifyCN_sound, ``Pipeline.localCB_complete,
   ``Pipeline.replayC_refutes, ``Pipeline.refuteCB_sound, ``Pipeline.verifyAssumed_sound,
+  -- F0017: refinement under constraints (`ConstrainedRefines`), its certificates, and the
+  -- vacuous pass it rejects
+  ``Pipeline.Model.inModel_plain, ``Pipeline.constrainedRefines_iff_closedRefines,
+  ``Pipeline.ConstrainedRefines.nonvacuous, ``Pipeline.machineClosedC_of_subActionC,
+  ``Pipeline.subActionC_of_steps, ``Pipeline.machineClosedC_of_steps,
+  ``Pipeline.engineBehavior_fairC, ``Pipeline.RefinesC.engine,
+  ``Pipeline.SafeCertC.reach, ``Pipeline.SafeCertC.along, ``Pipeline.SafeCertC.safeC,
+  ``Pipeline.LiveCertC.refinesC, ``Pipeline.LiveCertC.machineClosedC,
+  ``Pipeline.LiveCertC.constrainedRefines,
+  ``Pipeline.Proofs.pruned_engine_none, ``Pipeline.Proofs.pruned_engine_vacuous,
+  ``Pipeline.Proofs.pruned_fairC, ``Pipeline.Proofs.pruned_rejected,
+  ``Pipeline.Proofs.pruned_safeC, ``Pipeline.Proofs.pruned_machineClosedC,
   ``Pipeline.Surface.ElabSafe.safeC, ``Pipeline.Surface.plainly_sound, ``Pipeline.Surface.plainly2_sound,
   ``Pipeline.Surface.elabSafeCK, ``Pipeline.Surface.elabSafeCN,
   ``Pipeline.Surface.elabUnsafeCK, ``Pipeline.Surface.elabAssumed,

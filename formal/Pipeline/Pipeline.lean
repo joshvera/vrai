@@ -16,7 +16,9 @@ import Pipeline.Fair
 import Pipeline.Refine
 import Pipeline.Scc
 import Pipeline.RefineVerify
+import Pipeline.ProofCert
 import Pipeline.Proofs.Refine
+import Pipeline.Proofs.ConstrainedRefine
 import Pipeline.IR.Check
 import Pipeline.Surface.Verify
 import Pipeline.Surface.Cli

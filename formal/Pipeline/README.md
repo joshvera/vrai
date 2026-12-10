@@ -253,6 +253,9 @@ behaviour of `A`; `fairBehavior_through` puts every reachable state on a fair be
 | `Refine.lean` | `Refines`, `ClosedRefines`, `refines_rep` (safety half by simulation, one `ExitRep` per fairness condition of `A`), `checkRefine`, `checkRefine_sound`, `phantomB_sound` |
 | `Scc.lean` | untrusted: Tarjan's components and the ranks, structural so that the kernel runs them |
 | `RefineVerify.lean` | `verifyRefineK`, `verifyRefineN` and their soundness |
+| `Constrained.lean` | `ConstrainedRefines`: `ClosedRefines` of the constrained system (`InitC`, `NextC`, `Fair.onC`), equal to it on a plain model (`constrainedRefines_iff_closedRefines`); `machineClosedC_of_steps`; `engineBehavior_fairC` for the engine's reading of fairness |
+| `ProofCert.lean` | `SafeCertC`, `RefCertC`, `LiveCertC`: what a deductive proof supplies, with `SafeCertC.safeC` and `LiveCertC.constrainedRefines`. No checker concludes `ConstrainedRefines` yet |
+| `Proofs/ConstrainedRefine.lean` | negative test: a model whose constraint prunes its fair action has no fair behaviour in the engine's reading, and is rejected by `ConstrainedRefines` (`pruned_rejected`) |
 
 **Safety half.** The mapping evaluates at every state of the tree, initial states map to
 initial states of `A`, and every step maps to a step of `A` or to a stutter.

@@ -1,5 +1,6 @@
 import Pipeline.Verify
 import Pipeline.Replay
+import Pipeline.Refine
 
 /-!
 # Constraints, step properties and a terminal predicate: the verdict `SafeC`
@@ -37,6 +38,14 @@ gives `¬ SafeC`.
 One deviation, on the strict side: the engine does not evaluate the step constraints of a
 step that leaves the state unchanged (unless it records the graph); `SafeC` requires that
 they do not err there either.
+
+`ConstrainedRefines M A f` is refinement of the constrained system (F0017): `SafeC`, machine
+closure and fair refinement of `InitC`, `NextC` and the fairness actions restricted to the
+steps the constraints let in (`Fair.onC`, the one place that fixes what "enabled" means under
+constraints). It is `ClosedRefines` (`Pipeline/Refine.lean`) at these three arguments, and
+equals it on a `Model.plain` model (`constrainedRefines_iff_closedRefines`). The sub-action
+rule gives its machine closure (`machineClosedC_of_subActionC`, `subActionC_of_steps`). No
+checker here concludes it; `Pipeline/ProofCert.lean` has the certificates that do.
 -/
 
 namespace Pipeline
@@ -449,8 +458,156 @@ def refuteCB (M : Model) (fuel : Nat := 1000) : Bool :=
 theorem refuteCB_sound {M : Model} {fuel : Nat} (h : refuteCB M fuel = true) : ¬ SafeC M :=
   replayC_refutes h
 
+/-! ## Refinement under constraints -/
+
+/-- **A fairness condition of the constrained system**: the steps of the action that the
+constraints let in. `Enabled` of it is enabledness in the constrained system: the action has a
+state-changing step into the model.
+
+This definition is the one place that fixes the reading of fairness under constraints. The
+engine's (and TLC's) reading evaluates `enabled` of the action without the constraints and
+"taken" on the steps of the constrained graph; it is `a.on M` here (`Model.EngineBehavior`).
+With that reading `constrainedRefines_iff_closedRefines` stays, `engineBehavior_fairC` becomes
+the identity, and `subActionC_of_steps` fails (`Proofs/ConstrainedRefine.lean` has the
+model). -/
+def Fair.onC (a : Fair) (M : Model) : FairOn Val :=
+  ⟨a.strong, fun s s' => M.Act a.act s s' ∧ M.inModel s s' = some true⟩
+
+/-- The fairness conditions of the constrained system. -/
+def Model.FairnessC (M : Model) : List (FairOn Val) := M.fairness.map (·.onC M)
+
+/-- The fair behaviours of the constrained system: `InitC`, then `NextC` steps or stutters,
+fair for the constrained actions. -/
+def Model.FairBehaviorC (M : Model) (σ : Behavior Val) : Prop :=
+  Pipeline.FairBehavior M.InitC M.NextC M.FairnessC σ
+
+/-- Machine closure of the constrained system (`MachineClosed`). -/
+def MachineClosedC (M : Model) : Prop :=
+  ∀ σ0 : Behavior Val, M.InitC (σ0 0) → NextOrStutter M.NextC σ0 → ∀ n,
+    ∃ σ, (∀ k, k ≤ n → σ k = σ0 k) ∧ M.FairBehaviorC σ
+
+/-- Every fair behaviour of the constrained model, read through `f`, is a fair behaviour of
+the spec `A` (`Refines`). `A` is read without its constraints. -/
+def RefinesC (M A : Model) (f : Expr) : Prop :=
+  ∀ σ, M.FairBehaviorC σ →
+    ∃ τ : Behavior Val, (∀ k, M.ev (Model.env (σ k)) f = .ok (τ k)) ∧ A.FairBehavior τ
+
+/-- **The verdict "refines" of a model with constraints**: `ClosedRefines` of the constrained
+system. It says nothing of a behaviour that leaves the constraints, and neither implies nor
+follows from `ClosedRefines` of the model without them. -/
+def ConstrainedRefines (M A : Model) (f : Expr) : Prop :=
+  SafeC M ∧ MachineClosedC M ∧ RefinesC M A f
+
+/-- On a plain model every step is in the model. -/
+theorem Model.inModel_plain {M : Model} (h : M.plain = true) (s s' : Val) :
+    M.inModel s s' = some true := by
+  obtain ⟨hc, hs, -, -⟩ := Model.plain_iff.1 h
+  simp [Model.inModel, Model.stateIn, Model.stepIn, hc, hs, Model.allOf]
+
+/-- **On a plain model `ConstrainedRefines` is `ClosedRefines`.** -/
+theorem constrainedRefines_iff_closedRefines {M A : Model} {f : Expr} (h : M.plain = true) :
+    ConstrainedRefines M A f ↔ ClosedRefines M A f := by
+  have hI : M.InitC = M.Init := by
+    funext s; simp [Model.InitC, Model.stateIn, (Model.plain_iff.1 h).1, Model.allOf]
+  have hN : M.NextC = M.Next := by
+    funext s s'; simp [Model.NextC, Model.inModel_plain h]
+  have hF : M.FairnessC = M.Fairness := by
+    unfold Model.FairnessC Model.Fairness
+    congr 1; funext a; simp [Fair.onC, Fair.on, Model.inModel_plain h]
+  unfold ConstrainedRefines ClosedRefines MachineClosedC MachineClosed RefinesC Refines
+    Model.FairBehaviorC Model.FairBehavior
+  rw [safeC_iff_safe h, hI, hN, hF]
+
+/-- **A proved refinement under constraints is not vacuous**, given an initial state that
+holds the constraints: the constrained system has a fair behaviour, and its image is a fair
+behaviour of the spec. (`SafeC` gives an initial state, not one in the constraints.) -/
+theorem ConstrainedRefines.nonvacuous {M A : Model} {f : Expr} (h : ConstrainedRefines M A f)
+    (h0 : ∃ s, M.InitC s) :
+    ∃ σ, M.FairBehaviorC σ ∧
+      ∃ τ : Behavior Val, (∀ k, M.ev (Model.env (σ k)) f = .ok (τ k)) ∧ A.FairBehavior τ := by
+  obtain ⟨s, hs⟩ := h0
+  obtain ⟨σ, -, hσ⟩ := h.2.1 (fun _ => s) hs (fun _ => Or.inr rfl) 0
+  exact ⟨σ, hσ, h.2.2 σ hσ⟩
+
+/-! ### Machine closure by the sub-action rule -/
+
+/-- The sub-action condition of the constrained system, at its reachable states. -/
+def Model.SubActionC (M : Model) : Prop :=
+  Pipeline.SubAction M.NextC M.FairnessC (Reachable M.InitC M.NextC)
+
+/-- **The sub-action rule under constraints.** -/
+theorem machineClosedC_of_subActionC {M : Model} (h : M.SubActionC) : MachineClosedC M :=
+  fun σ0 h0 hN n => fair_extends h σ0 h0 hN n
+
+/-- **The sub-action obligation is the unconstrained one.** If on `P` every step of every
+fairness action is a step of `next`, the constrained system satisfies the sub-action
+condition on `P`: a constrained step of the action is a step of `next` into the model. -/
+theorem subActionC_of_steps {M : Model} {P : Val → Prop}
+    (h : ∀ a ∈ M.fairness, ∀ s s', P s → M.Act a.act s s' → M.Next s s') :
+    Pipeline.SubAction M.NextC M.FairnessC P := by
+  intro s hs b hb hen
+  obtain ⟨a, ha, rfl⟩ := List.mem_map.1 hb
+  obtain ⟨s', ⟨hact, hin⟩, hne⟩ := hen
+  exact ⟨s', ⟨⟨hact, hin⟩, hne⟩, h a ha s s' hs hact, hin⟩
+
+/-- **Sub-actions of `next` give machine closure of the constrained system.** -/
+theorem machineClosedC_of_steps {M : Model}
+    (h : ∀ a ∈ M.fairness, ∀ s s', Reachable M.InitC M.NextC s → M.Act a.act s s' →
+      M.Next s s') : MachineClosedC M :=
+  machineClosedC_of_subActionC (subActionC_of_steps h)
+
+/-! ### The engine's reading of fairness -/
+
+/-- The behaviours spock's engine (and TLC) counts as fair under constraints: `InitC`, `NextC`
+steps or stutters, and each fairness action weakly or strongly fair with `enabled` evaluated
+without the constraints. -/
+def Model.EngineBehavior (M : Model) (σ : Behavior Val) : Prop :=
+  Pipeline.FairBehavior M.InitC M.NextC M.Fairness σ
+
+/-- **Every behaviour the engine counts as fair is a fair behaviour of the constrained
+system**: an action enabled in the constrained system is enabled without the constraints, and
+a state-changing step of the behaviour is a `NextC` step, so in the model. The converse fails
+(`Proofs/ConstrainedRefine.lean`). -/
+theorem engineBehavior_fairC {M : Model} {σ : Behavior Val} (h : M.EngineBehavior σ) :
+    M.FairBehaviorC σ := by
+  obtain ⟨h0, hN, hF⟩ := h
+  refine ⟨h0, hN, fun b hb => ?_⟩
+  obtain ⟨a, ha, rfl⟩ := List.mem_map.1 hb
+  have hen : ∀ s, Enabled (a.onC M).act s → Enabled (a.on M).act s :=
+    fun s ⟨s', ⟨h1, _⟩, h3⟩ => ⟨s', h1, h3⟩
+  have htk : ∀ m, NonStutterStep (a.on M).act (σ m) (σ (m + 1)) →
+      NonStutterStep (a.onC M).act (σ m) (σ (m + 1)) := by
+    intro m h
+    rcases hN m with hn | hn
+    · exact ⟨⟨h.1, hn.2⟩, h.2⟩
+    · exact absurd hn h.2
+  have := hF (a.on M) (List.mem_map.2 ⟨a, ha, rfl⟩)
+  unfold FairOn.Holds at this ⊢
+  by_cases hs : a.strong = true
+  · have h1 : (a.on M).strong = true := hs
+    have h2 : (a.onC M).strong = true := hs
+    simp only [h1, h2, ↓reduceIte] at this ⊢
+    rcases this with ⟨k, hk⟩ | ht
+    · exact Or.inl ⟨k, fun m hm he => hk m hm (hen _ he)⟩
+    · exact Or.inr fun k => (ht k).elim fun m h => ⟨m, h.1, htk m h.2⟩
+  · have h1 : ¬ (a.on M).strong = true := hs
+    have h2 : ¬ (a.onC M).strong = true := hs
+    simp only [h1, h2] at this ⊢
+    rcases this with hd | ht
+    · exact Or.inl fun k => (hd k).elim fun m h => ⟨m, h.1, fun he => h.2 (hen _ he)⟩
+    · exact Or.inr fun k => (ht k).elim fun m h => ⟨m, h.1, htk m h.2⟩
+
+/-- So `RefinesC` implies the refinement statement of the engine's reading. -/
+theorem RefinesC.engine {M A : Model} {f : Expr} (h : RefinesC M A f) :
+    ∀ σ, M.EngineBehavior σ →
+      ∃ τ : Behavior Val, (∀ k, M.ev (Model.env (σ k)) f = .ok (τ k)) ∧ A.FairBehavior τ :=
+  fun σ hσ => h σ (engineBehavior_fairC hσ)
+
 end Pipeline
 
 #print axioms Pipeline.checkTreeC_sound
 #print axioms Pipeline.refuteCB_sound
 #print axioms Pipeline.safeC_iff_safe
+#print axioms Pipeline.constrainedRefines_iff_closedRefines
+#print axioms Pipeline.machineClosedC_of_steps
+#print axioms Pipeline.engineBehavior_fairC
