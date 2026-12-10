@@ -5,19 +5,19 @@
 //! engine checks the constants, which are values, so that check is exact; and a spec can't
 //! name an atom. What's left is `choose` over values whose type mentions a permuted type: it
 //! takes the least match in spock's value order, which compares atoms, so when several
-//! values match, renaming the atoms can change which one it picks, and the reduced search
-//! can miss states. Whether more than one value can match is a property of the reachable
-//! states, so this is a warning, not an error, except where the condition pins the value
-//! (`x == e`, `Some(x) == e`), which is never reported.
+//! values match, renaming the atoms can change which one it picks. A symmetric check stops
+//! with an error at a state where several match (RFD0007, "The symmetric evaluator"); whether
+//! one can is a property of the reachable states, so loading the model warns, except where
+//! the condition pins the value (`x == e`, `Some(x) == e`), which is never reported.
 //!
 //! The arithmetic and order operators take integers only, and `min` and `max` take
 //! `Set<Int>`, so no other operator sees an atom's identity. Loops over a domain of such
 //! values run in spock's order too, but under a symmetry the engine runs `all`, `any`,
 //! `choose` and `enabled` to the end of the loop rather than stopping at the first element
 //! that decides them, so whether a state errors doesn't depend on its atoms' names
-//! (RFD0007, "Evaluation order"); only which value a `choose` picks still can, and the order
-//! of a sequence comprehension over such a domain, which keeps spock's order in a value
-//! ([`ordered`], an error). Only the code the
+//! (RFD0007, "The symmetric evaluator"). A sum that can overflow in some order is refused by
+//! the engine. A sequence comprehension over such a domain keeps spock's order in a value, so
+//! loading refuses it ([`ordered`], an error); the engine refuses it too. Only the code the
 //! search runs is read: the actions reachable from `init`, `next`, `hidden` and `log`, and the
 //! functions the model's predicates, view, fairness and properties call, with everything they
 //! call.

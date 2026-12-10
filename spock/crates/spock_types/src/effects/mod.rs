@@ -81,6 +81,14 @@ pub(crate) struct Resolved<'f> {
     pub fields: Vec<(String, String, String)>,
 }
 
+impl<'f> Resolved<'f> {
+    /// `file` as written, with no handler bound: what checking declarations without a model
+    /// lowers.
+    pub(crate) fn none(file: &'f File) -> Self {
+        Resolved { file: Cow::Borrowed(file), ops: Vec::new(), fields: Vec::new() }
+    }
+}
+
 /// The file with each interface replaced by the handler `model` binds it to, or the file
 /// itself when it declares no interface.
 pub(crate) fn resolve<'f>(file: &'f File, model: Option<&str>) -> R<Resolved<'f>> {
