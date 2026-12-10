@@ -17,13 +17,13 @@ jobs:
     # Also symmetry reduction (Pipeline/IR/CheckSym): verdicts on orbit representatives and
     # their negative tests.
     # M6a: refinement under per-action weak and strong fairness (Pipeline/Refine) with machine
-    # closure of the model's fairness (Pipeline/Closure), every refinement of ci/certs.txt
+    # closure of the model's fairness (Pipeline/Closure), every refinement of ci/refines_expected.txt
     # through elabRefine, and the diff of elabRefine against the IR's refinement entries.
     # M7: Stab, leads-to, refinement and violations on orbit representatives, with the 4
-    # refinements of ci/certs_sym.txt through elabRefineSym.
+    # refinements of its models with a symmetry through elabRefineSym.
     # M8: the liveness and refinement checks generic in the value type (Pipeline/View), and
     # Stab, leads-to and refinement through the IR (Pipeline/IR/Live, IR/Refine): token ring,
-    # and the 19 corpus models of ci/certs.txt with the Typed TLA route's answer beside (14
+    # and the 19 corpus models of ci/refines_expected.txt with the Typed TLA route's answer beside (14
     # before M9's letRec).
     # Adds about 9 minutes of CPU to the build (4 proof files; the kernel one peaks near 6 GB).
     # M13: liveness violations (Pipeline/Lasso, LiveRefute, FindLasso): a fair lasso found in
@@ -89,7 +89,7 @@ jobs:
           ./target/release/examples/ir_dump ../ir $extra >> ../ir.log
       - name: the syntax trees in the theorems are the exporter's
         run: python3 ci/elabdiff.py gen formal/Pipeline/.lake/build/bin/pipeline ast formal/Pipeline/Pipeline/Surface/Gen --check
-      - name: every refinement of ci/certs.txt through elabRefine, the machine-closure negatives, and their diff against spock's IR
+      - name: every refinement of ci/refines_expected.txt through elabRefine, the machine-closure negatives, and their diff against spock's IR
         run: python3 ci/elabdiff.py refines formal/Pipeline/.lake/build/bin/pipeline ast ir spock ci/refines_expected.txt --max-states 300
       - name: models with effects in the effect form, their verdicts, the negatives, and their diff against spock's IR
         run: python3 ci/elabdiff.py effects formal/Pipeline/.lake/build/bin/pipeline ast ir spock ci/effects_expected.txt --max-states 300 --samples 200

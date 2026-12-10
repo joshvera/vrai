@@ -51,21 +51,6 @@ pub(crate) struct Symmetry {
 }
 
 impl Symmetry {
-    /// How many renamings the group has besides the identity.
-    pub(crate) fn len(&self) -> usize {
-        self.perms.len()
-    }
-
-    /// Renaming `k` (not the identity), as each permuted type's id and its atoms' images.
-    pub(crate) fn images(&self, k: usize) -> Vec<(u32, Vec<u32>)> {
-        self.perms[k]
-            .atoms
-            .iter()
-            .enumerate()
-            .filter_map(|(t, to)| to.as_ref().map(|to| (t as u32, to.clone())))
-            .collect()
-    }
-
     /// The symmetry of `program`'s model, whose state is laid out by `layout`, if it has
     /// one. `consts` are the constants' values: each must be the same under every renaming.
     pub(crate) fn new(
@@ -274,23 +259,6 @@ pub(crate) struct Renamer {
 const CACHE_MAX: usize = 1 << 20;
 
 impl Renamer {
-    /// `state` renamed by renaming `k` of [`Symmetry::images`].
-    pub(crate) fn rename(
-        &mut self,
-        sym: &Symmetry,
-        heap: &mut Heap,
-        k: usize,
-        state: &[Word],
-    ) -> Vec<Word> {
-        let (perm, sources) = (&sym.perms[k], &sym.sources[k]);
-        let mut out = Vec::with_capacity(state.len());
-        for (j, renamed) in sym.renamed.iter().enumerate() {
-            let w = state[sources[j] as usize];
-            out.push(if *renamed { self.value(heap, perm, Some(k as u32), w) } else { w });
-        }
-        out
-    }
-
     /// The least renaming of `state` in spock's order: the state's key.
     pub(crate) fn key(&mut self, sym: &Symmetry, heap: &mut Heap, state: &[Word]) -> &[Word] {
         if self.cache.len() > CACHE_MAX {

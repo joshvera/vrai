@@ -1,5 +1,5 @@
-// A small refinement with weak and strong fairness on both sides, for the kernel-checked
-// certificate formal/Cert/Cert/Kernel/Gate.lean (ci/kernel_certs.sh, ci/certs.txt).
+// A small refinement with weak and strong fairness on both sides, small enough for the
+// kernel (formal/Pipeline, Proofs/ElabRefine.lean; ci/refines_expected.txt).
 //
 // Two processes share a lock. A process asks, takes the lock when it is free, and gives it
 // back in two steps: `finish` ends its work and keeps the lock, `unlock` frees it.
@@ -13,7 +13,7 @@
 //    fairness asks nothing, p never enters, and gate_spec's strong fairness of `enter(p)` fails.
 //  - `held` drops the fairness of `unlock`. A process can keep the lock forever, and
 //    gate_spec's weak fairness of `leave(p)` fails.
-// spock refuses both (ci/certs_refused.txt).
+// spock's check fails both, and the pipeline refutes both (Proofs/ElabLasso.lean).
 use gate_spec;
 
 type Proc = 1..=2;

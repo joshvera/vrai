@@ -5,7 +5,7 @@ Examples for the non-vacuity check of `TlcCert.certify` (Explicit.lean), checked
 - `noInit`: a dump whose concrete graph has no initial node. The `LiveOracle` check passes
   the empty certificate for it, so before the non-vacuity check `certify` passed and
   `certify_sound` spoke of no path. `certify` now rejects it.
-- `World.H_next`: why the phantom of the Spock instance (`Cert.Kernel.Phantom`: a fair action
+- `World.H_next`: why the phantom of a Spock model (`ci/vacuous/phantom.spock`: a fair action
   that is enabled and is no step of `next`) has no counterpart in a dump. A fairness instance
   of a dump is a set of labelled edges of the concrete graph, so its steps are steps of the
   graph. `phantom` is the nearest dump: a graph that never steps, with a fairness instance

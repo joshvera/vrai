@@ -19,7 +19,8 @@ by hand, and nothing here proves that these labels' steps are the steps of `next
 
 * `ring_emitted`, `ring_safe`; `next_emitted`, `next_safe`: the two hypotheses.
 * `ring_behaviours`, `next_behaviours`: the behaviours of the model with effects are the IR's.
-  `next_behaviours_cert`: the same in the shape of `formal/Cert`'s `World.RunBehavior`.
+  `next_behaviours_cert`: the same as `Init ∧ □[Next]` with steps that change the state
+  (`irBehavior_next_iff`).
 * `ring_unconstrained`, `next_behavioursC`: the ring has no constraints, and the bridge within
   the constraints (`Discipline.BridgeConstraint`) is `next_behaviours` there.
 * `ring_behaviour`: there is one, and it takes two steps that change the state.
