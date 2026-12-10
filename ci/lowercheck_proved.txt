@@ -1,6 +1,7 @@
 # F0020: models the proved check accepts (checkLowering_sound: the IR's verdict is elabModel's).
 # ci/lowercheck.py --proved fails when this list and the check disagree.
 specs_die_harder__three_and_five
+specs_dining_philosophers__anim
 specs_history_idioms__clean_native
 specs_history_idioms__naive_prev_distinct
 specs_history_idioms__revise_ready_ghost
@@ -11,6 +12,11 @@ specs_history_idioms__skip_ghost
 specs_history_idioms__skip_native
 specs_history_idioms__unhold_ship_ghost
 specs_history_idioms__unhold_ship_native
+specs_hour_clock__hc
+specs_hour_clock__live
+specs_increment_abstract__two_threads
+specs_increment_locked__two_threads
+specs_increment_racy__two_threads
 specs_pcr_product__five
 specs_pcr_stages__five
 specs_sums_even__mc

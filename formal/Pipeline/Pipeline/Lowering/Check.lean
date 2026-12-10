@@ -19,23 +19,19 @@ namespace Pipeline.Lowering
 
 open Spike (Part partE partA partL)
 
-/-- The type of the state: the type expression naming the state's definition. -/
-def stateTy (P : SpockIR.Program) : SpockIR.TyId :=
-  (P.tys.toList.findIdx? fun t => match t with
-    | .defn d => d == P.state
-    | _ => false).getD 0
-
 /-- The recursion bound of the proved lift. -/
 def liftFuel : Nat := 4096
 
 /-- The first part of the program the proved lift refuses. -/
-def refusedPart (C : Cx) (sty : SpockIR.TyId) : String :=
+def refusedPart (C : Cx) : String :=
   let m := C.c.prog.model
+  let sty := stateTy C.c.prog
   let act (a : SpockIR.ActionId) (sc : Scope) : Bool :=
     match C.c.prog.actions[a]? with
     | some x => (liftS C liftFuel 0 x.locals sc [] .ret sty x.body).isSome
     | none => false
-  if !act m.init [] then "init"
+  if (tyOkT C liftFuel sty (.var selfVar)).isNone then "declared types"
+  else if !act m.init [] then "init"
   else if !act m.next [(0, selfVar, sty)] then "next"
   else match m.invariants.find? (fun g => (liftFnP C liftFuel [(0, selfVar, sty)] g).isNone) with
     | some g => s!"invariant {(C.c.prog.fns[g]?.map (·.name)).getD "?"}"
@@ -46,7 +42,7 @@ def refusedPart (C : Cx) (sty : SpockIR.TyId) : String :=
 /-- **The check**: the lifted program is equivalent to `E`, and `E` is plain. -/
 def checkLowering (c : SpockIR.Ctx) (E : Model) : Bool :=
   match mkCx c with
-  | some C => match liftModel C (stateTy c.prog) liftFuel with
+  | some C => match liftModel C liftFuel with
     | some L => modelEq L E && E.plain
     | none => false
   | none => false
@@ -92,20 +88,17 @@ def provedParts (P : SpockIR.Program) (r : Pipeline.Surface.Elabd) :
     | .ok c => pure c
     | .error e => throw s!"constants: {e.msg}"
   let some C := mkCx c | throw "constants out of their types"
-  let sty := stateTy P
-  let some L := liftModel C sty liftFuel | throw (refusedPart C sty)
+  let some L := liftModel C liftFuel | throw (refusedPart C)
   let E := r.model
   let c := L.cfg
-  let typed := r.invNames.head? == some Pipeline.Surface.typesName
   let cfg : Part := { name := "cfg", ok := decide (L.cfg = E.cfg), diff := "evaluation mode" }
   let plain : Part := { name := "plain", ok := E.plain,
                         diff := "constraints, step properties or terminal" }
   let deadlock : Part := { name := "deadlock", ok := L.deadlock == E.deadlock,
                            diff := s!"{L.deadlock} vs {E.deadlock}" }
-  let types : Part := { name := "types", ok := !typed, diff := "declared types" }
-  let invs := eqPartL c stateVars "invs" L.invs (if typed then E.invs.drop 1 else E.invs)
+  let invs := eqPartL c stateVars "invs" L.invs E.invs
   return [cfg] ++ eqPartL c [] "assumes" L.assumes E.assumes ++
     [aeqPartA c [] "init" L.init E.init, aeqPartA c stateVars "next" L.next E.next] ++ invs ++
-    [plain, deadlock, types]
+    [plain, deadlock]
 
 end Pipeline.Lowering

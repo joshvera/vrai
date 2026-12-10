@@ -2,7 +2,7 @@
 
 Status: implemented and proved end to end for a growing subset. The spike (unproved lift and
 normaliser) still runs for every model; the proved check (`checkLowering`, section "Proved
-check") passes for 15 corpus models, listed in `ci/lowercheck_proved.txt`.
+check") passes for 21 corpus models, listed in `ci/lowercheck_proved.txt`.
 
 ## Purpose and scope
 
@@ -113,8 +113,9 @@ axioms only (`scripts/axioms.lean`).
 **Statement.** `checkLowering_sound (h : checkLowering c E = true) (hS : IRSafe c) : Safe E ∧
 SafeC E`. `c` is spock's IR program (`ir_dump.rs`), loaded; `E` is `elabModel`'s model.
 `IRSafe c` is the IR program's verdict in `SpockIR.Eval`: assumptions hold, `init` has a
-state and does not err, and every IR-reachable state steps without error, satisfies every
-invariant and, when deadlock is checked, has a successor. The direction is one way: a model
+state and does not err, and every IR-reachable state is within its declared types (`InTy`,
+spock's RFD0001 check, which `SpockIR.Eval` itself does not perform), steps without error,
+satisfies every invariant and, when deadlock is checked, has a successor. The direction is one way: a model
 checker right about the IR is right about `E`. Nothing is claimed when the IR verdict fails.
 
 **Pieces.**
@@ -124,15 +125,15 @@ checker right about the IR is right about `E`. Nothing is claimed when the IR ve
 | L2 | `VT`, `bk`, `VT.eqv` | IR values in `elabModel`'s layout (`bk`), value typing, int and range types as one type (`tyEqv`) |
 | L3 | `liftP_sound` | expressions: an IR expression that evaluates to `w` lifts to a term evaluating to `bk w` under `elabCfg` (checked i64, fuel `recDepth`) |
 | L4 | `liftS_sound` | steps with a continuation: `let`, `oneOf`, `any`, `if`, inlined action calls (`bind`) |
-| L6a | `lifted_safe` | `IRSafe c` gives `Safe` of the lifted model |
+| L6a | `lifted_safe` | `IRSafe c` gives `Safe` of the lifted model; its first invariant is the state's declared types in `Surface.tyOk`'s shape (`tyOkT`, `tyOkT_sound`: ranges, sets, maps, tuples, structs, variants) |
 | L5 | `aeqE_sound`, `aeqA_sound`, `safe_iff` | the lifted model and `E` are compared up to bound names, variables bound to a defined variable (`let p = self`), closed call-free subterms with equal values, and `let x = e; ret x` against `ret e`; models equal part by part have the same `Safe` |
 | L6 | `checkLowering_sound` | the above composed; `E` must be plain (no constraints, step properties or terminal) so that `Safe E` is its whole verdict |
 
 **CI.** `ci/lowercheck.py --proved ci/lowercheck_proved.txt` fails unless the proved check
 passes for exactly the listed models.
 
-**Coverage today.** 15 of 238 models pass. Of the rest, 29 lift and are compared: 21 carry
-`elabModel`'s declared-types invariant, 21 are not plain, 2 differ in `init`/`next`. 194 are
+**Coverage today.** 21 of 238 models pass. Of the rest, 23 lift and are compared: 21 are not
+plain (constraints), 5 of them also check sequence types, 2 differ in `init`/`next`. 194 are
 refused by the lift. Refusals, by first cause: `match` steps and expressions, `len` on sets
 and maps, struct updates through several paths, map literals, `maps`/`subsets`/`unionAll`
 builtins, `lo..<hi` ranges, comprehensions over several binders, recursive calls.

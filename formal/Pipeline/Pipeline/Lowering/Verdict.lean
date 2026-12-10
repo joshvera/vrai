@@ -1,4 +1,5 @@
 import Pipeline.Lowering.LiftS
+import Pipeline.Lowering.Types
 import Pipeline.IR.Model
 import Pipeline.Rep
 
@@ -62,9 +63,18 @@ def hasFrame (C : Cx) (g : FnId) : Bool :=
   | some fn => decide (0 < fn.locals.length)
   | none => false
 
-/-- **The lift of an IR program**, with states of type `sty`; `f` bounds the lift's recursion. -/
-def liftModel (C : Cx) (sty : TyId) (f : Nat) : Option Model := do
+/-- The type of the state: the type expression naming the state's definition. -/
+def stateTy (P : SpockIR.Program) : TyId :=
+  (P.tys.toList.findIdx? fun t => match t with
+    | .defn d => d == P.state
+    | _ => false).getD 0
+
+/-- **The lift of an IR program**; `f` bounds the lift's recursion. The first invariant, if
+any, is the state's declared types (`tyOkT`). -/
+def liftModel (C : Cx) (f : Nat) : Option Model := do
   let m := C.c.prog.model
+  let sty := stateTy C.c.prog
+  let types ← tyOkT C f sty (.var selfVar)
   let ia ← C.c.prog.actions[m.init]?
   let na ← C.c.prog.actions[m.next]?
   let init ← liftS C f 0 ia.locals [] [] .ret sty ia.body
@@ -73,7 +83,7 @@ def liftModel (C : Cx) (sty : TyId) (f : Nat) : Option Model := do
   let assumes ← m.assumptions.mapM (liftFnP C f [])
   if ia.params == 0 && na.params == 1 && decide (0 < na.locals.length) &&
       m.invariants.all (hasFrame C) then
-    some { assumes, init, next, invs, deadlock := m.deadlock, cfg := cfgE }
+    some { assumes, init, next, invs := types.toList ++ invs, deadlock := m.deadlock, cfg := cfgE }
   else none
 
 /-! ### The IR's verdict -/
@@ -84,8 +94,10 @@ inductive IRReach (c : Ctx) : IVal → Prop
   | step {x y : IVal} {l : List IVal} : IRReach c x → c.successors x = .ok l → y ∈ l →
       IRReach c y
 
-/-- **The IR program's safety verdict**, in the IR's semantics. -/
+/-- **The IR program's safety verdict**, in the IR's semantics, with spock's check of the
+declared types (RFD0001) at every reachable state. -/
 structure IRSafe (c : Ctx) : Prop where
+  types : ∀ x, IRReach c x → InTy c (stateTy c.prog) x
   assumes : ∀ f ∈ c.prog.model.assumptions, closedPred c f = .ok true
   init : ∃ l, c.initStates = .ok l ∧ l ≠ []
   local_ : ∀ x, IRReach c x → ∃ l, c.successors x = .ok l ∧
@@ -188,23 +200,13 @@ theorem closed_lift {f : Nat} {g : FnId} {t : TypedTLA.Expr}
   rw [e1, Pipeline.IR.asBool_ok.1 hb]
   rfl
 
-theorem mapM_get {α β : Type} {g : α → Option β} :
-    ∀ {xs : List α} {ys : List β}, xs.mapM g = some ys → ∀ y ∈ ys, ∃ x ∈ xs, g x = some y
-  | [], ys, h, y, hy => by simp at h; subst h; simp at hy
-  | x :: xs, ys, h, y, hy => by
-    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
-      Option.some.injEq] at h
-    obtain ⟨z, hz, zs, hzs, rfl⟩ := h
-    rcases List.mem_cons.1 hy with rfl | hy
-    · exact ⟨x, List.mem_cons_self, hz⟩
-    · obtain ⟨x', hx', e⟩ := mapM_get hzs y hy
-      exact ⟨x', List.mem_cons_of_mem _ hx', e⟩
-
 /-- **When the lift answers, the IR program's verdict is the lifted model's.** -/
-theorem lifted_safe {sty : TyId} {f : Nat} {M : Model} (hM : liftModel C sty f = some M)
+theorem lifted_safe {f : Nat} {M : Model} (hM : liftModel C f = some M)
     (hS : IRSafe C.c) : Safe M := by
   simp only [liftModel, Option.bind_eq_bind, Option.bind_eq_some_iff] at hM
-  obtain ⟨ia, hia, na, hna, init, hinit, next, hnext, invs, hinvs, assumes, hassumes, hM⟩ := hM
+  obtain ⟨types, htypes, ia, hia, na, hna, init, hinit, next, hnext, invs, hinvs, assumes,
+    hassumes, hM⟩ := hM
+  generalize hsty : stateTy C.c.prog = sty at *
   split at hM
   · next hc =>
     cases hM
@@ -222,7 +224,7 @@ theorem lifted_safe {sty : TyId} {f : Nat} {M : Model} (hM : liftModel C sty f =
       refine agree_action hna hnext (fun _ _ => ?_) h
       obtain ⟨h1, h2⟩ := ofArgs_rel (vals := [x]) (n := na.locals.length) (by simp; omega)
       exact rel_self hx h1 (by simpa using h2 0 (by simp))
-    let r : Rep { assumes, init, next, invs, deadlock := C.c.prog.model.deadlock, cfg := cfgE }
+    let r : Rep { assumes, init, next, invs := types.toList ++ invs, deadlock := C.c.prog.model.deadlock, cfg := cfgE }
         IVal :=
       { R := fun s x => VT C.c.prog sty x ∧ bk C.c.prog x = s
         T := IRReach C.c
@@ -244,8 +246,15 @@ theorem lifted_safe {sty : TyId} {f : Nat} {M : Model} (hM : liftModel C sty f =
           obtain ⟨l, hl, hinv, hdead⟩ := hS.local_ x hT
           have hn := hN hx hl
           refine ⟨hn.1, fun φ hφ => ?_, fun hd => ?_⟩
-          · obtain ⟨g, hg, e⟩ := mapM_get hinvs φ hφ
-            exact pred_lift e hx (hfl g hg) (hinv g hg)
+          · rcases List.mem_append.1 hφ with hφ | hφ
+            · cases types with
+              | none => simp at hφ
+              | some τ =>
+                simp only [Option.toList_some, List.mem_singleton] at hφ; subst hφ
+                exact tyOkT_sound f htypes hx (hsty ▸ hS.types x hT)
+                  (by simp [evalM, Model.env, TypedTLA.ValEnv.extend, selfVar])
+            · obtain ⟨g, hg, e⟩ := mapM_get hinvs φ hφ
+              exact pred_lift e hx (hfl g hg) (hinv g hg)
           · obtain ⟨y, hy⟩ := List.exists_mem_of_ne_nil _ (hdead hd)
             exact List.ne_nil_of_mem (hn.2.2 y hy).2
         step := fun s x s' ⟨hx, hs⟩ hT _ hst => by
