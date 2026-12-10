@@ -615,6 +615,10 @@ def receiver (L : Layout) (F : Fr) (e : Expr) :
     | _ => throw "an operation on a local that is not a handler"
   | _ => throw "an operation on an expression that is not a handler"
 
+/-- How the receiver of an operation on a model with several carrier fields names the
+instance (`multiRecv`). -/
+abbrev MHow := Option (LocalId × Expr) ⊕ (Var × Option Var)
+
 /-- The receiver of an operation on a model with several carrier fields: the carrier field
 `c` it runs on, the handle it reads `c` from, and how it names the instance:
 
@@ -622,8 +626,7 @@ def receiver (L : Layout) (F : Fr) (e : Expr) :
   local holding `k` (on a per-key carrier);
 * `.inr (h₀, av)`: a local `inst h h₀ c av`, `h` current for `c`: one more operation on that
   instance, at the key `av`'s arguments start with if any. -/
-def multiRecv (L : Layout) (F : Fr) (e : Expr) :
-    StateT (List FnReq) TM (Nat × Var × (Option (LocalId × Expr) ⊕ (Var × Option Var))) := do
+def multiRecv (L : Layout) (F : Fr) (e : Expr) : StateT (List FnReq) TM (Nat × Var × MHow) := do
   let need (h : Var) (c : Nat) : StateT (List FnReq) TM Unit :=
     if F.current h c then pure ()
     else throw "an operation on a carrier field that an earlier operation consumed"
@@ -851,6 +854,38 @@ def ctorTerm (fr : Var) : List (LocalId × Nat) → ITm → ITm
   | [], t => t
   | (l, _) :: cs, t => .act fr (.put l .hnd) [fr, fr] (ctorTerm fr cs t)
 
+/-- The shape an operation's result gets: its instance of the carrier field `c` in `h'`, taken
+from `h₀` at the key `av` holds, if any. -/
+def opShape (res : Bool) (h' h₀ : Var) (c : Nat) (av : Option Var) : Shape :=
+  if res then .pairAt h' h₀ c av else .inst h' h₀ c av
+
+/-- The shapes after an operation on a model with several carrier fields: the result's local
+gets the instance, and on `s.cf[k]` the key's local becomes the key of the arguments `av`. -/
+def mShapes (F : Fr) (l : LocalId) (res : Bool) (h' : Var) (c : Nat) (hr av : Var) :
+    MHow → Shapes
+  | .inl none => F.sh.set l (opShape res h' F.live c none)
+  | .inl (some (kl, _)) => (F.sh.set kl (.key av)).set l (opShape res h' hr c (some av))
+  | .inr (h₀, a) => F.sh.set l (opShape res h' h₀ c a)
+
+/-- The arguments an operation computes: the key first on `s.cf[k]`, after the key of an
+instance's arguments on an instance at a key. -/
+def mDesc (rest : List Expr) : MHow → ADesc
+  | .inl none => .args rest
+  | .inl (some (_, ke)) => .args (ke :: rest)
+  | .inr (_, none) => .args rest
+  | .inr (_, some _) => .argsK rest
+
+/-- The variables the arguments read besides the frame: the instance's arguments. -/
+def mExtra : MHow → List Var
+  | .inr (_, some av₀) => [av₀]
+  | _ => []
+
+/-- Whether the operation runs at a key. -/
+def mKeyed : MHow → Bool
+  | .inl none => false
+  | .inl (some _) => true
+  | .inr (_, a) => a.isSome
+
 /-- Branch on `c ∈ 0..n-1` to the terms `ts`. -/
 def chain (c : Var) : Nat → List ITm → ITm
   | _, [] => .ret c c
@@ -924,9 +959,31 @@ def trStep (L : Layout) : Nat → Fr → Step → StateT (List FnReq) TM ITm
       let ts ← trArmsWith F (trStep L n F) m arms
       return .act m (.arms sc (arms.map (·.1))) [F.fr] (chain m 0 ts)
     | .bind l a args k =>
-      if L.multi then do
-        match L.mark a with
-        | some mk =>
+      match L.mark a with
+      | none => do
+          if L.inner.contains a then throw "a bind of a handler's action that is no operation"
+          if !isModelAction L a then throw "a bind of an action that does not take the state"
+          let s ← match args with
+            | .mk (.local_ s) _ :: _ => pure s
+            | _ => throw "a bind of a model action not given a state"
+          let h ← match F.sh.get s with
+            | .st h => pure h
+            | _ => throw "a bind of a model action given a value that is not a state"
+          if h != F.live then throw "a bind given a state whose handler an operation consumed"
+          for e in args.drop 1 do needClean L F e "an action argument"
+          let some callee := L.prog.actions[a]? | throw s!"no action {a}"
+          let av ← fresh
+          let fr' ← fresh
+          if F.ctor.isSome then
+            throw "a bind of a model action before the constructor"
+          let body ← trStep L n { fr := fr', sh := [(0, .st h)], live := h } callee.body
+          let h' ← fresh
+          let x ← fresh
+          let k' ← trStep L n { F with sh := F.sh.set l (.st h'), live := h', steps := [] } k
+          return .act av (.args args) [F.fr]
+            (.bnd h' x (.act fr' (.frame a) [av] body) (.act F.fr (.put l .data) [F.fr, x] k'))
+      | some mk =>
+        if L.multi then do
           if mk.op == "new" then
             match F.ctor with
             | none => throw "an interface constructor outside init, or twice on a path"
@@ -941,68 +998,18 @@ def trStep (L : Layout) : Nat → Fr → Step → StateT (List FnReq) TM ITm
           let (recv, rest) ← match args with
             | r :: rest => pure (r, rest)
             | [] => throw "an operation without a receiver"
-          let (c, _, how) ← multiRecv L F recv
+          let (c, hr, how) ← multiRecv L F recv
           for e in rest do needClean L F e "an operation argument"
           let av ← fresh
           let h' ← fresh
           let x ← fresh
-          let wrap := if mk.res then Wrap.pair else .hnd
-          let F' (sh : Shapes) : Fr :=
-            { F with sh, live := h', steps := F.steps ++ [(F.live, h', c)] }
-          match how with
-          | .inl none =>
-            let shp := if mk.res then Shape.pairAt h' F.live c none else .inst h' F.live c none
-            let k' ← trStep L n (F' (F.sh.set l shp)) k
-            return .act av (.args rest) [F.fr]
-              (.op h' x (mk.iface, mk.op) { pre := L.pre c } F.live [av]
-                (.act F.fr (.put l wrap) [F.fr, x] k'))
-          | .inl (some (kl, ke)) =>
-            let hs ← match exprKind recv with
-              | .index (.mk (.field (.mk (.local_ s) _) _) _) _ => match F.sh.get s with
-                | .st hs => pure hs
-                | _ => throw "an operation at a key of a value that is not a state"
-              | _ => throw "an operation at a key of an unrecognised form"
-            let shp := if mk.res then Shape.pairAt h' hs c (some av) else .inst h' hs c (some av)
-            let k' ← trStep L n (F' ((F.sh.set kl (.key av)).set l shp)) k
-            return .act av (.args (ke :: rest)) [F.fr]
-              (.op h' x (mk.iface, mk.op) { pre := L.pre c, keyed := true } F.live [av]
-                (.act F.fr (.put l wrap) [F.fr, x] k'))
-          | .inr (h₀, none) =>
-            let shp := if mk.res then Shape.pairAt h' h₀ c none else .inst h' h₀ c none
-            let k' ← trStep L n (F' (F.sh.set l shp)) k
-            return .act av (.args rest) [F.fr]
-              (.op h' x (mk.iface, mk.op) { pre := L.pre c } F.live [av]
-                (.act F.fr (.put l wrap) [F.fr, x] k'))
-          | .inr (h₀, some av₀) =>
-            let shp := if mk.res then Shape.pairAt h' h₀ c (some av₀) else .inst h' h₀ c (some av₀)
-            let k' ← trStep L n (F' (F.sh.set l shp)) k
-            return .act av (.argsK rest) [F.fr, av₀]
-              (.op h' x (mk.iface, mk.op) { pre := L.pre c, keyed := true } F.live [av]
-                (.act F.fr (.put l wrap) [F.fr, x] k'))
-        | none =>
-          if L.inner.contains a then throw "a bind of a handler's action that is no operation"
-          if !isModelAction L a then throw "a bind of an action that does not take the state"
-          let s ← match args with
-            | .mk (.local_ s) _ :: _ => pure s
-            | _ => throw "a bind of a model action not given a state"
-          let h ← match F.sh.get s with
-            | .st h => pure h
-            | _ => throw "a bind of a model action given a value that is not a state"
-          if h != F.live then throw "a bind given a state whose handler an operation consumed"
-          for e in args.drop 1 do needClean L F e "an action argument"
-          let some callee := L.prog.actions[a]? | throw s!"no action {a}"
-          let av ← fresh
-          let fr' ← fresh
-          if F.ctor.isSome then throw "a bind of a model action before the constructor"
-          let body ← trStep L n { fr := fr', sh := [(0, .st h)], live := h } callee.body
-          let h' ← fresh
-          let x ← fresh
-          let k' ← trStep L n { F with sh := F.sh.set l (.st h'), live := h', steps := [] } k
-          return .act av (.args args) [F.fr]
-            (.bnd h' x (.act fr' (.frame a) [av] body) (.act F.fr (.put l .data) [F.fr, x] k'))
-      else do
-        match L.mark a with
-        | some mk =>
+          let k' ← trStep L n
+            { F with sh := mShapes F l mk.res h' c hr av how, live := h',
+                     steps := F.steps ++ [(F.live, h', c)] } k
+          return .act av (mDesc rest how) (F.fr :: mExtra how)
+            (.op h' x (mk.iface, mk.op) { pre := L.pre c, keyed := mKeyed how } F.live [av]
+              (.act F.fr (.put l (if mk.res then .pair else .hnd)) [F.fr, x] k'))
+        else do
           if mk.op == "new" then
             if a != L.ctor0 then throw "a constructor of another interface"
             match F.ctor, args with
@@ -1046,28 +1053,6 @@ def trStep (L : Layout) : Nat → Fr → Step → StateT (List FnReq) TM ITm
             return .act av (.args (ke :: rest)) [F.fr]
               (.op h' x (mk.iface, mk.op) { keyed := true } h [av]
                 (.act F.fr (.put l (if mk.res then .pair else .hnd)) [F.fr, x] k'))
-        | none =>
-          if L.inner.contains a then throw "a bind of a handler's action that is no operation"
-          if !isModelAction L a then throw "a bind of an action that does not take the state"
-          let s ← match args with
-            | .mk (.local_ s) _ :: _ => pure s
-            | _ => throw "a bind of a model action not given a state"
-          let h ← match F.sh.get s with
-            | .st h => pure h
-            | _ => throw "a bind of a model action given a value that is not a state"
-          if h != F.live then throw "a bind given a state whose handler an operation consumed"
-          for e in args.drop 1 do needClean L F e "an action argument"
-          let some callee := L.prog.actions[a]? | throw s!"no action {a}"
-          let av ← fresh
-          let fr' ← fresh
-          if F.ctor.isSome then
-            throw "a bind of a model action before the constructor"
-          let body ← trStep L n { fr := fr', sh := [(0, .st h)], live := h } callee.body
-          let h' ← fresh
-          let x ← fresh
-          let k' ← trStep L n { F with sh := F.sh.set l (.st h'), live := h', steps := [] } k
-          return .act av (.args args) [F.fr]
-            (.bnd h' x (.act fr' (.frame a) [av] body) (.act F.fr (.put l .data) [F.fr, x] k'))
     | .random .. => throw "a random step"
 
 def trAny (L : Layout) (n : Nat) (F : Fr) (bs : List Step) : StateT (List FnReq) TM (List ITm) :=

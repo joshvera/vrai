@@ -642,7 +642,7 @@ inductive Tr (L : Layout) (S : List FnReq) : Fr → Nat → Step → ITm → Pro
       {ks : Step} {callee : Action} {h av fr' h' x : Var} {kb kk : Nat} {body t : ITm} :
       (∃ ty rest, args = .mk (.local_ s) ty :: rest) → F.sh.get s = .st h →
       (∀ e ∈ args.drop 1, Clean L.cf S F.sh.view e) → L.prog.actions[a]? = some callee →
-      F.ctor = none → F.todo = [] →
+      F.ctor = none →
       k ≤ av → av < fr' → fr' < kb →
       Tr L S { fr := fr', sh := [(0, .st h)], live := h } kb callee.body body →
       k ≤ h' → k ≤ x → h' ≠ x → h' < kk → x < kk →
@@ -678,9 +678,9 @@ theorem Tr.mono {S : List FnReq} {F : Fr} {k : Nat} {s : Step} {t : ITm} (h : Tr
   | opI hs hm hi hr hc h1 h2 h3 h4 hk' _ =>
     intro k0 hk
     exact .opI hs hm hi hr hc (Nat.le_trans hk h1) h2 h3 h4 hk'
-  | call ha hs hc hcal hct htd h1 h2 h3 hb h4 h5 h6 h7 h8 hk' _ _ =>
+  | call ha hs hc hcal hct h1 h2 h3 hb h4 h5 h6 h7 h8 hk' _ _ =>
     intro k0 hk
-    exact .call ha hs hc hcal hct htd (Nat.le_trans hk h1) h2 h3 hb (Nat.le_trans hk h4)
+    exact .call ha hs hc hcal hct (Nat.le_trans hk h1) h2 h3 hb (Nat.le_trans hk h4)
       (Nat.le_trans hk h5) h6 h7 h8 hk'
   | ctor hs hc ha _ ih => intro k0 hk; exact .ctor hs hc ha (ih hk)
 
@@ -866,13 +866,13 @@ theorem trStep_ok : ∀ n, TrOK L n
     | random l d o => rw [trStep] at h; xs at h
     | bind l a args ks =>
       rw [trStep] at h
-      cases hm : L.multi with
-      | true => sorry
-      | false =>
-      simp only [hm, Bool.false_eq_true, ite_false] at h
       cases hmk : L.mark a with
       | some mk =>
         simp only [hmk] at h
+        cases hm : L.multi with
+        | true => sorry
+        | false =>
+        simp only [hm, Bool.false_eq_true, ite_false] at h
         by_cases hnew : (mk.op == "new") = true
         · simp only [hnew, ite_true] at h
           by_cases hac : (a != L.ctor0) = true
@@ -1060,17 +1060,10 @@ theorem trStep_ok : ∀ n, TrOK L n
                 rw [X.fresh_ok] at hf2
                 cases hf2
                 cases hct : F.ctor with
-                | some _ => rw [hct] at h; simp only [Option.isSome_some, Bool.true_or, ite_true] at h; xs at h
+                | some _ => rw [hct] at h; simp only [Option.isSome_some, ite_true] at h; xs at h
                 | none =>
-                cases htd : F.todo with
-                | cons _ _ =>
-                  rw [hct, htd] at h
-                  simp only [Option.isSome_none, List.isEmpty_cons, Bool.not_false, Bool.or_true, ite_true] at h
-                  xs at h
-                | nil =>
-                  rw [hct, htd] at h
-                  simp only [Option.isSome_none, List.isEmpty_nil, Bool.not_true, Bool.or_false,
-                    Bool.false_eq_true, ite_false] at h
+                  rw [hct] at h
+                  simp only [Option.isSome_none, Bool.false_eq_true, ite_false] at h
                   xs at h
                   obtain ⟨body, st3, k3, h3, h', _, _, hf3, x, _, _, hf4, t1, st4, k4, h4, hr⟩ := h
                   cases hf3
@@ -1082,11 +1075,11 @@ theorem trStep_ok : ∀ n, TrOK L n
                     .call (kb := k + 1 + 1) (kk := k3 + 1 + 1) ⟨ty, tail, rfl⟩ hsh
                       (Fold.unit (R := fun e => Clean L.cf S F.sh.view e)
                         (hq2 S (hs3.trans (hs4.trans hS))))
-                      hcal hct htd (Nat.le_refl _) (Nat.lt_succ_self _) (Nat.lt_succ_self _)
+                      hcal hct (Nat.le_refl _) (Nat.lt_succ_self _) (Nat.lt_succ_self _)
                       (hq3 S (hs4.trans hS)) (by omega) (by omega)
                       (Nat.ne_of_lt (Nat.lt_succ_self _)) (Nat.lt_succ_of_lt (Nat.lt_succ_self _))
                       (Nat.lt_succ_self _) ?_⟩
-                  rw [hct, htd]
+                  rw [hct]
                   exact hq4 S hS
             · intro e _ st k r h
               xs at h
