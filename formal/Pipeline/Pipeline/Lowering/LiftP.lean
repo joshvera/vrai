@@ -2,6 +2,7 @@ import Pipeline.Lowering.SimSeq
 import Pipeline.Lowering.SimBind
 import Pipeline.Lowering.SimCall
 import Pipeline.Lowering.SimUpd
+import Pipeline.Lowering.SimMinMax
 
 /-!
 # The proved lift of expressions (F0020, L3)
@@ -232,6 +233,27 @@ theorem simL_of_sims : ∀ {es : List SpockIR.Expr} {ts : List TypedTLA.Expr},
 
 /-! ### Built-ins -/
 
+/-- `min`/`max` of a set of integers. -/
+def liftMinMax (C : Cx) (ty : TyId) (mx : Bool) (a : SpockIR.Expr) (ta : TypedTLA.Expr) :
+    Option TypedTLA.Expr :=
+  match setElem C (tyOf a) with
+  | some el => if isIntB C.c.prog el && tyEqv C.c.prog tyFuel el ty && minMaxOk ta
+      then some (minMaxE mx ta) else none
+  | none => none
+
+theorem liftMinMax_sound {ty : TyId} {mx : Bool} {a : SpockIR.Expr} {ta t : TypedTLA.Expr}
+    (ha : Sim C N sc a ta) (h : liftMinMax C ty mx a ta = some t) :
+    Sim C N sc (.mk (.builtin (if mx then .max else .min) [a]) ty) t := by
+  unfold liftMinMax at h
+  split at h
+  · next el he =>
+    split at h
+    · next hc =>
+      cases h; simp only [Bool.and_eq_true] at hc
+      exact sim_minMax ha he hc.1.1 hc.1.2 hc.2
+    · cases h
+  · cases h
+
 /-- The lift of a built-in applied to lifted arguments. -/
 def liftBuiltin (C : Cx) (ty : TyId) (b : Builtin) (args : List SpockIR.Expr)
     (targs : List TypedTLA.Expr) : Option TypedTLA.Expr :=
@@ -257,6 +279,8 @@ def liftBuiltin (C : Cx) (ty : TyId) (b : Builtin) (args : List SpockIR.Expr)
     | some el => if isIntB C.c.prog el && isIntB C.c.prog (tyOf a) && isIntB C.c.prog (tyOf b)
         then some (.rangeSet ta tb) else none
     | none => none
+  | .min, [a], [ta] => liftMinMax C ty false a ta
+  | .max, [a], [ta] => liftMinMax C ty true a ta
   | _, _, _ => none
 
 theorem liftBuiltin_sound {ty : TyId} {b : Builtin} {args : List SpockIR.Expr}
@@ -324,6 +348,8 @@ theorem liftBuiltin_sound {ty : TyId} {b : Builtin} {args : List SpockIR.Expr}
         exact sim_rangeSet hs.1 hs.2.1 he (isInt_of h1) (isInt_of h2) (isInt_of h3)
       · cases h
     · cases h
+  · next a ta => exact liftMinMax_sound (mx := false) hs.1 h
+  · next a ta => exact liftMinMax_sound (mx := true) hs.1 h
 
 /-! ### Binder domains -/
 
