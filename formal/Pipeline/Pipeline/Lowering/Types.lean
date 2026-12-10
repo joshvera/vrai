@@ -321,11 +321,11 @@ theorem eval_mapIdx_key {k w : TyId} {es : List (IVal × IVal)} {q0 : IVal × IV
   simp [evalM, eval_extend_fresh _ hfree, hv, ValEnv.extend, lookup_bk hvk hve, hy]
 
 /-- The arm `i` of `Surface.matchChain` is taken at a value injected at `i`. -/
-theorem eval_matchChain {tmp : Var} : ∀ (arms : List (Var × TypedTLA.Expr)) (i : Nat)
+theorem eval_matchChain {tmp : Var} {r : Val} : ∀ (arms : List (Var × TypedTLA.Expr)) (i : Nat)
     {s : TypedTLA.Expr} {ρ : ValEnv} {p : Val} {x : Var} {b : TypedTLA.Expr},
     evalM cfg δ ρ s = .ok (injectV i arms.length p) → arms[i]? = some (x, b) →
-    (∀ ρ' : ValEnv, ρ' x = some p → evalM cfg δ ρ' b = .ok (.bool true)) →
-    evalM cfg δ ρ (Pipeline.Surface.matchChain tmp s arms) = .ok (.bool true)
+    (∀ ρ' : ValEnv, ρ' x = some p → evalM cfg δ ρ' b = .ok r) →
+    evalM cfg δ ρ (Pipeline.Surface.matchChain tmp s arms) = .ok r
   | [], _, _, _, _, _, _, _, ha, _ => by simp at ha
   | [(x0, b0)], 0, s, ρ, p, x, b, hs, ha, hb => by
     simp only [List.getElem?_cons_zero, Option.some.injEq, Prod.mk.injEq] at ha
