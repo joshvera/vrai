@@ -253,6 +253,10 @@ def liftBuiltin (C : Cx) (ty : TyId) (b : Builtin) (args : List SpockIR.Expr)
   | .slice, [a, b, d], [ta, tb, td] =>
     if (seqElem C ty).isSome && tyOf a == ty && isIntB C.c.prog (tyOf b) &&
         isIntB C.c.prog (tyOf d) then some (.seqSlice ta tb td) else none
+  | .rangeSet, [a, b], [ta, tb] => match setElem C ty with
+    | some el => if isIntB C.c.prog el && isIntB C.c.prog (tyOf a) && isIntB C.c.prog (tyOf b)
+        then some (.rangeSet ta tb) else none
+    | none => none
   | _, _, _ => none
 
 theorem liftBuiltin_sound {ty : TyId} {b : Builtin} {args : List SpockIR.Expr}
@@ -309,6 +313,16 @@ theorem liftBuiltin_sound {ty : TyId} {b : Builtin} {args : List SpockIR.Expr}
       cases h; simp only [Bool.and_eq_true, beq_iff_eq, Option.isSome_iff_exists] at hb'
       obtain ⟨⟨⟨⟨el, he⟩, h1⟩, h2⟩, h3⟩ := hb'
       exact sim_slice hs.1 hs.2.1 hs.2.2.1 he h1 (isInt_of h2) (isInt_of h3)
+    · cases h
+  · next a b' ta tb =>
+    split at h
+    · next el he =>
+      split at h
+      · next hb' =>
+        cases h; simp only [Bool.and_eq_true] at hb'
+        obtain ⟨⟨h1, h2⟩, h3⟩ := hb'
+        exact sim_rangeSet hs.1 hs.2.1 he (isInt_of h1) (isInt_of h2) (isInt_of h3)
+      · cases h
     · cases h
 
 /-! ### Binder domains -/
@@ -503,10 +517,10 @@ def liftP (C : Cx) : Nat → Nat → Nat → Scope → SpockIR.Expr → Option T
       if decide (l < N) && freshFor sc l x && isBoolB C ty then
         some (if ex then .existsIn x td tb else .forallIn x td tb)
       else none
-    | .setOf [(l, d)] (some p) v => do
+    | .setOf [(l, d)] filt v => do
       let (el, td) ← liftDom C r d
       let x := localVar k l
-      let tp ← liftP C f k N ((l, x, el) :: sc) p
+      let tp ← filt.elim (some (.boolLit true)) (liftP C f k N ((l, x, el) :: sc))
       let tv ← liftP C f k N ((l, x, el) :: sc) v
       let vt ← setElem C ty
       if decide (l < N) && freshFor sc l x && tyEqv C.c.prog tyFuel (tyOf v) vt then
@@ -724,19 +738,22 @@ theorem liftP_sound : ∀ (f k N : Nat) (sc : Scope) (e : SpockIR.Expr) (t : Typ
       | _ :: _ :: _, h => cases h
     | setOf bs filt v =>
       simp only [liftP] at h
-      match bs, filt, h with
-      | [(l, d)], some p, h =>
+      match bs, h with
+      | [(l, d)], h =>
         peel h
         obtain ⟨⟨el, td⟩, hd, tp, hp, tv, hv, vt, hvt, h⟩ := h
+        have hp : SimFilt C N ((l, localVar k l, el) :: sc) filt tp := by
+          cases filt with
+          | some p => exact ih hp
+          | none => exact (Option.some.inj hp).symm
         split at h
         · next hc =>
           cases h; simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
           obtain ⟨⟨hl, hf⟩, he⟩ := hc
-          exact sim_setOf (liftDom_sound r hd) hl hf (ih hp) (ih hv) hvt he
+          exact sim_setOf (liftDom_sound r hd) hl hf hp (ih hv) hvt he
         · cases h
-      | [], _, h => cases h
-      | _ :: _ :: _, _, h => cases h
-      | [_], none, h => cases h
+      | [], h => cases h
+      | _ :: _ :: _, h => cases h
     | mapOf l d v =>
       simp only [liftP] at h
       peel h

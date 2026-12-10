@@ -2,7 +2,7 @@ name: pipeline
 on:
   push:
     paths: ["formal/Pipeline/**", "formal/TypedTLA/**", "formal/Composed/**", "formal/SpockIR/**", "formal/Cert/**", ".github/workflows/pipeline.yml",
-            "tools/spock/ast_dump.rs", "tools/spock/ir_dump.rs", "ci/elabdiff.py", "ci/lowercheck.py", "ci/lowercheck_expected.txt", "ci/elab_mutants_expected.txt", "ci/refines_expected.txt", "ci/fair/**", "ci/vacuous/**", "ci/overflow/**", "ci/live/**", "ci/effects/**", "ci/effects_expected.txt",
+            "tools/spock/ast_dump.rs", "tools/spock/ir_dump.rs", "ci/elabdiff.py", "ci/lowercheck.py", "ci/lowercheck_expected.txt", "ci/lowercheck_proved.txt", "ci/elab_mutants_expected.txt", "ci/refines_expected.txt", "ci/fair/**", "ci/vacuous/**", "ci/overflow/**", "ci/live/**", "ci/effects/**", "ci/effects_expected.txt",
             "spock/specs/**", "spock/examples/**", "spock/crates/spock_syntax/**", "spock/crates/spock_types/**"]
   workflow_dispatch:
 jobs:
@@ -66,10 +66,12 @@ jobs:
         run: |
           (cd formal/Pipeline && lake build pipeline)
           python3 ci/elabdiff.py census formal/Pipeline/.lake/build/bin/pipeline ast work-elab
-      # F0020 spike (unproved): spock's IR lifted to Typed TLA must equal elabModel's model after
-      # normalisation, for every model but those ci/lowercheck_expected.txt lists.
+      # F0020: spock's IR lifted to Typed TLA against elabModel's model. The spike (unproved)
+      # must match after normalisation for every model but those ci/lowercheck_expected.txt
+      # lists; the proved check (checkLowering_sound) must pass for exactly the models
+      # ci/lowercheck_proved.txt lists.
       - name: lowering check, spock's IR lifted against elabModel (F0020)
-        run: python3 ci/lowercheck.py formal/Pipeline/.lake/build/bin/pipeline ast ir spock work-lower/lowercheck.json --expected ci/lowercheck_expected.txt
+        run: python3 ci/lowercheck.py formal/Pipeline/.lake/build/bin/pipeline ast ir spock work-lower/lowercheck.json --expected ci/lowercheck_expected.txt --proved ci/lowercheck_proved.txt
       # game_of_life four_by_four enumerates 65,536 initial grids: 256 s locally, over 300 s on jog-4vcpu.
       - name: pointwise diff of every accepted model against spock's IR
         run: python3 ci/elabdiff.py diff formal/Pipeline/.lake/build/bin/pipeline ast ir work-elab --max-states 300 --samples 200 --timeout 900

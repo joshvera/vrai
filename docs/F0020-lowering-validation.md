@@ -1,7 +1,8 @@
 # F0020: Validating spock's lowering per model
 
-Status: design and spike. The lift and the comparison below are implemented and unproved
-(`formal/Pipeline/Pipeline/Lowering/`, `ci/lowercheck.py`); the proofs are proposed.
+Status: implemented and proved end to end for a growing subset. The spike (unproved lift and
+normaliser) still runs for every model; the proved check (`checkLowering`, section "Proved
+check") passes for 15 corpus models, listed in `ci/lowercheck_proved.txt`.
 
 ## Purpose and scope
 
@@ -104,19 +105,41 @@ count exactly too. 14 of the 218 count over a range type; 35 more count over Boo
 types, where `cardOf` is exact because values cannot leave those types (a typing lemma on
 `SpockIR.Eval`). Reported to the F0019 thread.
 
-## Proof plan
+## Proved check
 
-| step | content | basis |
+Implemented in `formal/Pipeline/Pipeline/Lowering/`; every theorem below uses Lean's three
+axioms only (`scripts/axioms.lean`).
+
+**Statement.** `checkLowering_sound (h : checkLowering c E = true) (hS : IRSafe c) : Safe E ∧
+SafeC E`. `c` is spock's IR program (`ir_dump.rs`), loaded; `E` is `elabModel`'s model.
+`IRSafe c` is the IR program's verdict in `SpockIR.Eval`: assumptions hold, `init` has a
+state and does not err, and every IR-reachable state steps without error, satisfies every
+invariant and, when deadlock is checked, has a successor. The direction is one way: a model
+checker right about the IR is right about `E`. Nothing is claimed when the IR verdict fails.
+
+**Pieces.**
+
+| step | theorem | content |
 |---|---|---|
-| L1 | the unproved check as a CI step, with an expected-results file | spike code |
-| L2 | `back` as a representation: order (`cmp_back`), injectivity on canonical values, typing of values of closed types | `IR/Values.lean` for `enc` |
-| L3 | `lift_sound` for expressions: base constructs, structs/fields/updates, constructors/matches, inlined calls, `letRec`, binders and comprehensions, `enabled` | `IR/SimE.lean`, `IR/Inv.lean` (inversion of `evalF` per construct is reusable) |
-| L4 | `lift_sound` for steps: binds inlined with a continuation, `maps` domains, `require let` | `IR/SimA.lean` |
-| L5 | `norm_sound`, renaming invariance, closed folding | `FreeVars.eval_congr` |
-| L6 | `check_sound`, and the CI step on the proved check | `Rep.lean` |
+| L2 | `VT`, `bk`, `VT.eqv` | IR values in `elabModel`'s layout (`bk`), value typing, int and range types as one type (`tyEqv`) |
+| L3 | `liftP_sound` | expressions: an IR expression that evaluates to `w` lifts to a term evaluating to `bk w` under `elabCfg` (checked i64, fuel `recDepth`) |
+| L4 | `liftS_sound` | steps with a continuation: `let`, `oneOf`, `any`, `if`, inlined action calls (`bind`) |
+| L6a | `lifted_safe` | `IRSafe c` gives `Safe` of the lifted model |
+| L5 | `aeqE_sound`, `aeqA_sound`, `safe_iff` | the lifted model and `E` are compared up to bound names, variables bound to a defined variable (`let p = self`), closed call-free subterms with equal values, and `let x = e; ret x` against `ret e`; models equal part by part have the same `Safe` |
+| L6 | `checkLowering_sound` | the above composed; `E` must be plain (no constraints, step properties or terminal) so that `Safe E` is its whole verdict |
 
-Each lift rule that the proof cannot justify against `SpockIR.Eval` is replaced by the
-faithful reading, and the corresponding `elabModel` encoding is changed or the model refused.
+**CI.** `ci/lowercheck.py --proved ci/lowercheck_proved.txt` fails unless the proved check
+passes for exactly the listed models.
+
+**Coverage today.** 15 of 238 models pass. Of the rest, 29 lift and are compared: 21 carry
+`elabModel`'s declared-types invariant, 21 are not plain, 2 differ in `init`/`next`. 194 are
+refused by the lift. Refusals, by first cause: `match` steps and expressions, `len` on sets
+and maps, struct updates through several paths, map literals, `maps`/`subsets`/`unionAll`
+builtins, `lo..<hi` ranges, comprehensions over several binders, recursive calls.
+
+**Caveats.** `lo..<hi` lifts only to `lo..=hi-1` under checked i64, which errs at the
+minimum integer where the IR does not; the lift will take it only with a literal bound.
+`len` waits for F0019's exact `len` on range types (`elabModel` must count exactly).
 
 ## Coordination
 

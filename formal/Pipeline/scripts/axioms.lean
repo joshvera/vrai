@@ -172,7 +172,12 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.Proofs.ElabFx.tokenRingLiveSafe, ``Pipeline.Proofs.ElabFx.tokenRingBag_transfers,
   ``Pipeline.Proofs.ElabFx.mutantsBag, ``Pipeline.Proofs.ElabFx.dupUnsafe,
   ``Pipeline.Proofs.ElabFx.dupNotFxSafe, ``Pipeline.Proofs.ElabFx.dupNotConforming,
-  ``Pipeline.Proofs.ElabFx.strictBag, ``Pipeline.Proofs.ElabFx.strictLossyStrands]
+  ``Pipeline.Proofs.ElabFx.strictBag, ``Pipeline.Proofs.ElabFx.strictLossyStrands,
+  -- F0020: spock's IR lifted and checked against elabModel, end to end
+  ``Pipeline.Lowering.liftP_sound, ``Pipeline.Lowering.liftS_sound,
+  ``Pipeline.Lowering.lifted_safe, ``Pipeline.Lowering.aeqE_sound,
+  ``Pipeline.Lowering.aeqA_sound, ``Pipeline.Lowering.safe_iff,
+  ``Pipeline.Lowering.checkLowering_sound]
 
 def native : List Lean.Name := [``Pipeline.Proofs.tokenRing55, ``Pipeline.Proofs.tokenRing66,
   ``Pipeline.Proofs.paxosThree, ``Pipeline.Proofs.paxosThreeBallots,

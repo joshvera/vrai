@@ -3,15 +3,23 @@
 for every model elabModel accepts.
 
 usage: lowercheck.py PIPELINE AST_DIR IR_DIR SPOCK_DIR OUT_JSON [--only SUBSTR] [--expected FILE]
+                    [--proved FILE]
 
 Every model `pipeline census` accepts is lifted (`pipeline lowercheck`). Its class is `match`
 (every part equal after normalisation), `differ`, or `lift_refused`. With --expected, the
 classes must be those FILE lists (`model | class`, one per line; unlisted models must match),
 and a listed model that now matches fails too, so the file stays current.
+
+With --proved, the models the proved check accepts (`proved.checked`, `checkLowering_sound`:
+the IR's verdict is elabModel's) must be exactly those FILE lists, one per line.
 """
 import argparse, collections, json, os, re, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import elabdiff
+
+def read_list(path):
+    """The non-comment lines of `path`, stripped."""
+    return [l.split("#")[0].strip() for l in open(path) if l.split("#")[0].strip()]
 
 def main():
     ap = argparse.ArgumentParser()
@@ -19,6 +27,7 @@ def main():
         ap.add_argument(a)
     ap.add_argument("--only")
     ap.add_argument("--expected")
+    ap.add_argument("--proved")
     a = ap.parse_args()
     specs = elabdiff.specs_by_ast(a.spock, a.ast)
     lines = elabdiff.census_lines(a.pipeline, a.ast, a.spock)
@@ -59,22 +68,28 @@ def main():
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     json.dump({"summary": dict(c), "reasons": dict(why.most_common()), "models": res},
               open(a.out, "w"), indent=1)
-    print(json.dumps(dict(c)))
+    checked = sorted(r["model"] for r in res if r.get("proved", {}).get("checked"))
+    print(json.dumps(dict(c, proved=len(checked))))
     for k, v in why.most_common(30):
         print(f"  {v:4} {k}")
+    failed = False
     if a.expected:
-        want = {}
-        for line in open(a.expected):
-            line = line.split("#")[0].strip()
-            if line:
-                m, cls = [x.strip() for x in line.split("|")]
-                want[m] = cls
+        want = dict((x.strip() for x in l.split("|")) for l in read_list(a.expected))
         bad = [(r["model"], r["class"], want.get(r["model"], "match")) for r in res
                if r["class"] != want.get(r["model"], "match")]
         for m, got, exp in bad:
             print(f"UNEXPECTED {m}: {got}, expected {exp}")
-        if bad:
-            sys.exit(1)
+        failed |= bool(bad)
+    if a.proved:
+        want = set(read_list(a.proved))
+        ran = {r["model"] for r in res}
+        for m in sorted((want & ran) - set(checked)):
+            print(f"UNEXPECTED {m}: proved check fails")
+        for m in sorted(set(checked) - want):
+            print(f"UNEXPECTED {m}: proved check passes, add it to {a.proved}")
+        failed |= (want & ran) != set(checked)
+    if failed:
+        sys.exit(1)
 
 if __name__ == "__main__":
     main()

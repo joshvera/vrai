@@ -654,14 +654,16 @@ theorem inv_quant1 {ex : Bool} {l : LocalId} {d body : Expr}
 theorem combosF_nil {f : Env → M (List Val)} : combosF (n + 1) c fuel env [] f = f env := by
   rw [combosF]
 
-/-- A filtered set comprehension over one domain. -/
-theorem inv_setOfD {l : LocalId} {d : Domain} {p v : Expr}
-    (h : evalF n c fuel env (mk (.setOf [(l, d)] (some p) v)) = .ok w) :
+/-- A set comprehension over one domain, filtered or not. -/
+theorem inv_setOfD {l : LocalId} {d : Domain} {filter : Option Expr} {v : Expr}
+    (h : evalF n c fuel env (mk (.setOf [(l, d)] filter v)) = .ok w) :
     ∃ m m' xs vals, domainF m c fuel env d = .ok xs ∧
-      flatM (fun x => do
-        if ← (← evalF m' c fuel (env.put l x) p).asBool then
-          return [← evalF m' c fuel (env.put l x) v]
-        else return []) xs = .ok vals ∧
+      flatM (fun x => match filter with
+        | some p => do
+          if ← (← evalF m' c fuel (env.put l x) p).asBool then
+            return [← evalF m' c fuel (env.put l x) v]
+          else return []
+        | none => do return [← evalF m' c fuel (env.put l x) v]) xs = .ok vals ∧
       w = .set (Val.normSet vals) := by
   cases n with
   | zero => exact (evalF_zero.1 h).elim

@@ -195,4 +195,56 @@ theorem sim_slice {a b d : SpockIR.Expr} {ta tb td : TypedTLA.Expr} {ty el : TyI
     refine ⟨by simp only [evalM, ea, eb, ed, bk, hs], seqElem_mk he ?_⟩
     exact va.sub fun x hx => List.mem_of_mem_drop (List.mem_of_mem_take hx)
 
+/-! ### Ranges -/
+
+theorem vte_ints {el : TyId} (hi : IsInt C.c.prog el) (lo : Int) (k : Nat) :
+    VTE C.c.prog el ((List.range k).map fun (i : Nat) => SpockIR.Val.int (lo + (i : Int))) := by
+  induction k generalizing lo with
+  | zero => trivial
+  | succ k ih =>
+    rw [List.range_succ_eq_map, List.map_cons, List.map_map]
+    refine ⟨hi, ?_⟩
+    have := ih (lo + 1)
+    simp only [Function.comp_def]
+    have e : (fun x : Nat => SpockIR.Val.int (lo + ((x.succ : Nat) : Int))) =
+        fun (i : Nat) => SpockIR.Val.int (lo + 1 + (i : Int)) :=
+      funext fun i => by congr 1; omega
+    rw [e]; exact this
+
+theorem iinc_ints (lo : Int) (k : Nat) :
+    IInc ((List.range k).map fun (i : Nat) => SpockIR.Val.int (lo + (i : Int))) :=
+  List.pairwise_map.2 (List.pairwise_lt_range.imp fun {i j} h => by
+    have : lo + (i : Int) < lo + (j : Int) := by omega
+    simp only [SpockIR.Val.cmp, compare, compareOfLessAndEq, this, ↓reduceIte])
+
+/-- `lo..=hi`. -/
+theorem sim_rangeSet {a b : SpockIR.Expr} {ta tb : TypedTLA.Expr} {ty el : TyId}
+    (ha : Sim C N sc a ta) (hb : Sim C N sc b tb) (he : setElem C ty = some el)
+    (hel : IsInt C.c.prog el) (hlo : IsInt C.c.prog (tyOf a)) (hhi : IsInt C.c.prog (tyOf b)) :
+    Sim C N sc (.mk (.builtin .rangeSet [a, b]) ty) (.rangeSet ta tb) := by
+  intro n fuel δ ρ env w hR h
+  untype h
+  obtain ⟨m, x, y, hx, hy, h⟩ :=
+    Pipeline.IR.inv_builtin2 (b := .rangeSet) (fun h => nomatch h) (fun _ h => nomatch h) h
+  obtain ⟨ea, va⟩ := ha m fuel δ ρ env x hR hx
+  obtain ⟨eb, vb⟩ := hb m fuel δ ρ env y hR hy
+  obtain ⟨lo, rfl⟩ := int_of_isInt hlo va
+  obtain ⟨hi, rfl⟩ := int_of_isInt hhi vb
+  simp only [SpockIR.builtinVals] at h
+  obtain ⟨l, hl, h⟩ := bind_ok.1 h
+  cases pure_ok.1 h
+  have hl' := hl
+  unfold SpockIR.rangeVals at hl'
+  split at hl'
+  · next hlt =>
+    cases pure_ok.1 hl'
+    exact ⟨by simp [evalM, ea, eb, bk, bkL, Pipeline.IR.makeRangeSet_eq, hlt],
+      setElem_mk he trivial List.Pairwise.nil⟩
+  · next hlt =>
+    split at hl'
+    · exact (Pipeline.IR.throw_ok.1 hl').elim
+    · cases pure_ok.1 hl'
+      refine ⟨?_, setElem_mk he (vte_ints hel _ _) (iinc_ints _ _)⟩
+      simp [evalM, ea, eb, bk, bkL_eq_map, Pipeline.IR.makeRangeSet_eq, hlt, Pipeline.IR.ints]
+
 end Pipeline.Lowering

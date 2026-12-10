@@ -152,13 +152,19 @@ theorem flatM_bk {f : IVal → M (List IVal)} {gp gb : Val → EvalRes} {el vt :
     · exact ⟨by simp [bkL, evalCompList, hp, ih], by simpa using ihv⟩
     · exact ⟨by simp [bkL, evalCompList, hp, hb, ih], ⟨hu, ihv⟩⟩
 
-/-- `{v : x in d, p}` over one binder, as a Typed TLA comprehension. -/
-theorem sim_setOf {l : LocalId} {d : SpockIR.Domain} {pr v : SpockIR.Expr}
-    {td tp tv : TypedTLA.Expr} {x : Var} {el ty vt : TyId} (hd : SimD C N sc d el td) (hl : l < N)
-    (hf : freshFor sc l x = true) (hp : Sim C N ((l, x, el) :: sc) pr tp)
+/-- A comprehension's filter: the lift of `p`, or `true` where there is none. -/
+def SimFilt (C : Cx) (N : Nat) (sc : Scope) : Option SpockIR.Expr → TypedTLA.Expr → Prop
+  | some p, t => Sim C N sc p t
+  | none, t => t = .boolLit true
+
+/-- `{v : x in d, p}` (or `{v : x in d}`) over one binder, as a Typed TLA comprehension. -/
+theorem sim_setOf {l : LocalId} {d : SpockIR.Domain} {filt : Option SpockIR.Expr}
+    {v : SpockIR.Expr} {td tp tv : TypedTLA.Expr} {x : Var} {el ty vt : TyId}
+    (hd : SimD C N sc d el td) (hl : l < N)
+    (hf : freshFor sc l x = true) (hp : SimFilt C N ((l, x, el) :: sc) filt tp)
     (hv : Sim C N ((l, x, el) :: sc) v tv) (he : setElem C ty = some vt)
     (hvt : tyEqv C.c.prog tyFuel (tyOf v) vt = true) :
-    Sim C N sc (.mk (.setOf [(l, d)] (some pr) v) ty) (.comp x td tp tv) := by
+    Sim C N sc (.mk (.setOf [(l, d)] filt v) ty) (.comp x td tp tv) := by
   intro n fuel δ ρ env w hR h
   untype h
   obtain ⟨m, m', xs, vals, h1, h2, rfl⟩ := Pipeline.IR.inv_setOfD h
@@ -166,16 +172,30 @@ theorem sim_setOf {l : LocalId} {d : SpockIR.Domain} {pr v : SpockIR.Expr}
   obtain ⟨hc, hvv⟩ := flatM_bk (vt := vt)
     (gp := fun u => evalM Pipeline.Surface.elabCfg δ (ρ.extend x u) tp)
     (gb := fun u => evalM Pipeline.Surface.elabCfg δ (ρ.extend x u) tv) v1 (fun u hu r hr => by
-      obtain ⟨pv, hpv, hr⟩ := bind_ok.1 hr
-      obtain ⟨s, hs, hr⟩ := bind_ok.1 hr
-      have hpred := hp.atElemBool (δ := δ) hl hf hR hu (by rw [hpv]; exact hs)
-      cases s with
-      | false => exact Or.inl ⟨hpred, (pure_ok.1 hr).symm⟩
-      | true =>
-        simp only [↓reduceIte] at hr
-        obtain ⟨bw, hbw, hr⟩ := bind_ok.1 hr
+      have yes : ∀ bw, evalF m' C.c fuel (env.put l u) v = .ok bw → r = [bw] →
+          evalM Pipeline.Surface.elabCfg δ (ρ.extend x (bk C.c.prog u)) tp = .ok (.bool true) →
+          ∃ u', evalM Pipeline.Surface.elabCfg δ (ρ.extend x (bk C.c.prog u)) tp =
+              .ok (.bool true) ∧
+            evalM Pipeline.Surface.elabCfg δ (ρ.extend x (bk C.c.prog u)) tv =
+              .ok (bk C.c.prog u') ∧ VT C.c.prog vt u' ∧ r = [u'] := fun bw hbw hr hpred => by
         obtain ⟨eb, vb⟩ := hv.atElem hl hf hR hu hbw
-        exact Or.inr ⟨bw, hpred, eb, VT.eqv _ hvt vb, (pure_ok.1 hr).symm⟩) h2
+        exact ⟨bw, hpred, eb, VT.eqv _ hvt vb, hr⟩
+      cases filt with
+      | none =>
+        cases hp
+        obtain ⟨bw, hbw, hr⟩ := bind_ok.1 hr
+        exact Or.inr (yes bw hbw (pure_ok.1 hr).symm rfl)
+      | some pr =>
+        obtain ⟨pv, hpv, hr⟩ := bind_ok.1 hr
+        obtain ⟨s, hs, hr⟩ := bind_ok.1 hr
+        have hpred := (show Sim _ _ _ pr tp from hp).atElemBool (δ := δ) hl hf hR hu
+          (by rw [hpv]; exact hs)
+        cases s with
+        | false => exact Or.inl ⟨hpred, (pure_ok.1 hr).symm⟩
+        | true =>
+          simp only [↓reduceIte] at hr
+          obtain ⟨bw, hbw, hr⟩ := bind_ok.1 hr
+          exact Or.inr (yes bw hbw (pure_ok.1 hr).symm hpred)) h2
   obtain ⟨hb', hv', hi'⟩ := bk_normSet hvv
   exact ⟨by simp [evalM, e1, hc, bk, hb'], setElem_mk he hv' hi'⟩
 
