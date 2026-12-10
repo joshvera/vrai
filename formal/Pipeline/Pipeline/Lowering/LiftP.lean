@@ -6,6 +6,7 @@ import Pipeline.Lowering.SimMinMax
 import Pipeline.Lowering.SimCard
 import Pipeline.Lowering.SimRange
 import Pipeline.Lowering.Pattern
+import Pipeline.Lowering.SimMapLit
 
 /-!
 # The proved lift of expressions (F0020, L3)
@@ -694,6 +695,12 @@ def liftP (C : Cx) : Nat → Nat → Nat → Scope → SpockIR.Expr → Option T
       let ts ← es.mapM r
       let el ← seqElem C ty
       if allTy C.c.prog es el then some (Pipeline.Surface.Seq.lit ts) else none
+    | .map es => do
+      let tks ← (es.map Prod.fst).mapM r
+      let tvs ← (es.map Prod.snd).mapM r
+      let (kt, vt) ← mapTys C ty
+      if es.all (fun q => tyEqv C.c.prog tyFuel (tyOf q.1) kt && tyEqv C.c.prog tyFuel (tyOf q.2) vt)
+      then some (mapLitE .mapEmpty tks tvs) else none
     | .update b ups => do
       let tb ← r b
       let us ← mkUps r ups
@@ -938,6 +945,16 @@ theorem liftP_sound : ∀ (f k N : Nat) (sc : Scope) (e : SpockIR.Expr) (t : Typ
       obtain ⟨ts, hts, el, he, h⟩ := h
       split at h
       · next hc => cases h; exact sim_seqLit (simL_of_sims (sims_of_mapM r hts)) he hc
+      · cases h
+    | map es =>
+      simp only [liftP] at h
+      peel h
+      obtain ⟨tks, hks, tvs, hvs, ⟨kt, vt⟩, he, h⟩ := h
+      split at h
+      · next hc =>
+        cases h
+        simp only [List.all_eq_true, Bool.and_eq_true] at hc
+        exact sim_mapLit (sims_of_mapM r hks) (sims_of_mapM r hvs) he hc
       · cases h
     | update b ups =>
       simp only [liftP] at h
