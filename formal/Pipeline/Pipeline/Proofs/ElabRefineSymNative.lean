@@ -8,7 +8,7 @@ import Pipeline.Surface.Gen.GermanData
 /-!
 # Refinements of `.spock` files on orbit representatives, by the compiler
 
-The other three refinements of `ci/certs_sym.txt`, each with the symmetry its file declares.
+The other three refinements of the models with a symmetry in `ci/refines_expected.txt`, each with the symmetry its file declares.
 As `Proofs/ElabRefineSym`, by `native_decide`: each theorem trusts the Lean compiler and carries
 one axiom of its own. The counts of representatives are spock's (`scripts/counts.lean` compares
 them).

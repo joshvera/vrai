@@ -18,8 +18,7 @@ symmetry (`SpockIR.SymEval`) commutes with `Val.rename g`, errors included.
   arguments are the renamed successors in some order (`RC g false`), with the same error
   otherwise; `predicateS_rename`: a predicate answers the same on the renamed state.
 * With agreement (`SpockIR.SymAgree`), for the plain evaluator: `successors_rename`,
-  `successors_rename_mem`, `successors_rename_inv` (the relativized `LiveSym.succ_mem` of
-  `Cert/Sym.lean`), `initStates_rename`, `predicate_rename`.
+  `successors_rename_mem`, `successors_rename_inv`, `initStates_rename`, `predicate_rename`.
 
 The proof is `eqAt`, by induction on the budget, over the relation `RelM`: one case per
 expression kind from the operator lemmas (`SpockIR.OpsEquiv`) and the loop lemmas
@@ -29,22 +28,17 @@ recursion on the step. The error of a failed action is `symErr` on both sides, s
 inside a step need only correspond.
 
 Renaming is by structure (`Val.rename`, `SpockIR.Rename`) and the statement is an equation
-between results, not a bisimulation: the engine and the certificate checker compare renamed
-states for equality.
+between results, not a bisimulation: the engine compares renamed states for equality.
 
 ## Open goals
 
-* `LiveSym` (`Cert/Sym.lean`) quantifies over all states and asks for group actions. Here the
-  hypotheses are relative to well-formed states and to states on which `successorsS` answers.
-  The relativized form is `LiveSymOn` (`Cert/Sym.lean`) and its instance from this file
-  `QFile.symS` (`Cert/SpockSymFair.lean`): fair refinement from the representatives.
-  `Ctx.Reps.reach` (`SpockIR.Group`) is the safety half: reachable states are renamings of
-  representatives.
+* The hypotheses are relative to well-formed states and to states on which `successorsS`
+  answers. `Ctx.Reps.reach` (`SpockIR.Group`) is the safety half: reachable states are
+  renamings of representatives. Fair refinement from the representatives was `formal/Cert`'s
+  symmetric certificate (`Cert/Sym.lean`, `Cert/SpockSymFair.lean`), deleted in F0018's M12;
+  it is `formal/Pipeline`'s `IR/RefineSym.lean` now.
 * A type domain whose values hold atoms of a permuted type (a variant with a process field)
   is refused: its order depends on the names, and that it is a permutation is not proved.
-* `Cert/SpockSym.lean` (the checked mode) renames with its own `partial def Val.rename` over
-  generator lists; it is not connected to `Val.rename` here. The fast mode
-  (`Cert/SpockSymFair.lean`) renames with `Val.rename` here.
 * Well-typed programs pass the dynamic checks: not proved (the checks stand in for a typing
   theorem of the IR).
 -/

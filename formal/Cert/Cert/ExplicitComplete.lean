@@ -14,7 +14,6 @@ well-formedness of the dump is assumed: nodes are the reachable ones, whatever t
 indices. Std only, Lean 4.36.
 -/
 import Cert.Explicit
-import Cert.Sym
 
 namespace TlcCert
 
@@ -345,7 +344,7 @@ theorem canon_safe (hinit : ∀ s, w.concrete.init s → w.abstract.init (w.f s)
       w.abstract.next (w.f s) (w.f t) ∨ w.f t = w.f s) :
     w.oracle.safeOK (w.cc lv) = true := by
   simp only [LiveOracle.safeOK, Bool.and_eq_true, List.all_eq_true, List.mem_range]
-  refine ⟨LiveSymOn.allIdx_of_get fun k hk => ?_, fun n hn => ?_⟩
+  refine ⟨allIdx_of_get fun k hk => ?_, fun n hn => ?_⟩
   · have hk' : k < w.c.init.toList.length := hk
     have hm : w.c.init.toList[k] ∈ w.c.init.toList := List.getElem_mem _
     have hs : w.Reachable w.c.init.toList[k] := .init hm
@@ -355,7 +354,7 @@ theorem canon_safe (hinit : ∀ s, w.concrete.init s → w.abstract.init (w.f s)
   · rw [c_size] at hn
     have hr := nd_reach hn
     simp only [LiveOracle.checkNode, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true]
-    refine ⟨⟨?_, fun i _ => ?_⟩, LiveSymOn.allIdx_of_get fun j hj => ?_⟩
+    refine ⟨⟨?_, fun i _ => ?_⟩, allIdx_of_get fun j hj => ?_⟩
     · show w.f ((w.cc lv).st n) = (w.cc lv).rep n
       rw [c_st, c_rep w lv hn]
     · rw [c_q w lv i hn, c_rep w lv hn]

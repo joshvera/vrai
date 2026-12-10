@@ -4,8 +4,8 @@ import Cert.Cli
 /-!
 `tlccert [--world WORLD.json] FILE...`: checks certificates for refinements that TLC found
 (F0016). Each file holds a `world` (the graphs TLC dumped, the mapping and the fairness
-instances, written by `tlc/dump.py`) and a `certificate` in the version-2 layout that
-`spockcert` reads, with graph nodes for states (written by `tlc/emit.py`). The loader builds
+instances, written by `tlc/dump.py`) and a `certificate` in the version-2 layout of
+F0014, with graph nodes for states (written by `tlc/emit.py`). The loader builds
 the `World` from the world alone, aligns the certificate with the World's enumeration order
 (`File`), and runs `certify`. A pass instantiates `certify_sound` and `certify_nonvacuous`:
 the concrete graph has an initial node and its fairness is machine closed. With `--world`, the file's
@@ -104,8 +104,7 @@ def main (args : List String) : IO UInt32 := do
       let t1 ← IO.monoMsNow
       let ok := certify w F && bound
       let t2 ← IO.monoMsNow
-      -- Why a failed check failed. Unlike `spockcert` there is no "not machine closed"
-      -- verdict: on a dump the machine-closure test passes whenever the `LiveOracle` check
+      -- Why a failed check failed. There is no "not machine closed" verdict: on a dump the machine-closure test passes whenever the `LiveOracle` check
       -- does (`mcB_of_check`), so a failed `certify` is a failed `LiveOracle` check or a
       -- concrete graph with no initial node (`certify_iff`).
       let edges := F.tgt.foldl (fun n r => n + r.size) 0

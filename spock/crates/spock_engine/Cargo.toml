@@ -12,8 +12,6 @@ repository.workspace = true
 rustc-hash = { workspace = true }
 # Reports serialize, so a cache can keep them (RFD0002).
 serde = { workspace = true }
-# Binary certificates' JSON header (cert.rs).
-serde_json = { workspace = true }
 spock_ir = { workspace = true }
 
 # Machine code for the compiled bytecode, at run time (RFD0004, slice 5), where code may be made

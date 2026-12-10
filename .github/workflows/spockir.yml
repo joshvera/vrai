@@ -47,9 +47,10 @@ jobs:
           echo "models: $(ls ../ir | wc -l); load errors: $(grep -c '"error"' ../census.jsonl || true)"
       - name: round trip every model through Lean
         run: python3 ci/roundtrip.py formal/SpockIR/.lake/build/bin/spockir ir work
-  # The engine in spock/ (the tree's own copy, which writes the certificates) against the
-  # Lean evaluator, on random walks of every corpus model: the model's states and steps, and
-  # what a certificate reads at them (F0014, "The walk diff").
+  # The engine in spock/ (the tree's own copy) against the Lean evaluator, on random walks of
+  # every corpus model: the model's states and steps, and what a refinement reads at them
+  # (Cert.Spock's World: the mapping, the spec's steps, the fairness instances; F0014, "The
+  # walk diff"). formal/Pipeline diffs elabRefine against the same World.
   walks:
     runs-on: jog
     timeout-minutes: 60
@@ -61,8 +62,7 @@ jobs:
       - uses: ./.github/actions/lean
         with:
           key: spockwalk
-      # spockwalk needs Cert.Spock (the World a certificate is about) and what it imports,
-      # not the kernel-checked certificates.
+      # spockwalk needs Cert.Spock (the World of a refinement) and what it imports.
       - name: build the Lean side
         shell: bash
         run: |
@@ -112,7 +112,7 @@ jobs:
       # A wrong mapping, instance list and strong flag, a fairness action with another guard
       # (which only the evaluator's enabledness and steps of the instance see), and a set
       # out of canonical order: each must be caught on some model.
-      - name: seeded bugs in what a certificate reads
+      - name: seeded bugs in what a refinement reads
         if: always()
         run: python3 ci/walkdiff.py formal/Cert/.lake/build/bin/spockwalk ir walks work-seeded --timeout 20 --seeded
 
