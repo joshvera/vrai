@@ -29,7 +29,7 @@ In scope: safety, refinement up to stuttering, fair refinement under weak and st
 - **`spock prove` integers are mathematical [impl].** `emit_int_overflow_check` (`spock_smt/src/encode.rs:2709`) records the i64 check only for constant definitions (`:2710`).
 - **The pipeline is merged [impl]** (F0018). A model's meaning is `elabModel`/`elabRefine` of the parsed file under `checked64`. Its verdicts are `Safe`, `SafeC`, `Stab`, `LeadsTo`, `Refines` and `ClosedRefines`.
 - **`SafeC` is the pipeline's safety verdict under constraints [impl]** (`Pipeline/Constrained.lean:117`). `InitC` and `NextC` (`:74`, `:77`) are the constrained system; `inModel` (`:68`) covers state and step constraints. At every state reachable by `InitC` and `NextC`: `next` does not err, the invariants hold, and every successor that `next` gives, excluded or not, has constraints that evaluate and holds the invariants. `ElabSafeC` (`Surface/Verify.lean:46`) is `SafeC` of the elaborated model.
-- **No refinement under constraints [impl].** `elabRefine` rejects a model that is not `plain` (`Surface/Elab.lean:1962`); `ElabRefines` requires `plain` (`Verify.lean:121`).
+- **Refinement under constraints [impl, ML-L].** `elabRefine` accepts a model with constraints and still rejects such a spec. `ElabRefines` requires `plain` of both; `ElabRefinesC` (`Surface/Verify.lean`) is `ConstrainedRefines` and `SimOut`. Before ML-L `elabRefine` rejected a model that was not `plain`.
 - **The unconstrained `proofN` are not `Safe` under checked integers** [argument, rev 5]: 2^63 − 1 sends overflow `counter[i] + 1`. Re-measured: the prototype without the constraint fails at every N with a counterexample to induction (`free*`).
 
 ## 3. Refinement under constraints
@@ -136,7 +136,7 @@ theorem SafeCertC.leadsToFC (C : SafeCertC M) (Reg : Val → Prop) (enter …) (
 
 - `LocalC` (`Constrained.lean:104`) carries what `SafeC` asks at a state: `next` does not err, the invariants hold, `Quiet`, and `StepOk` of every successor that `next` gives. `StepOk` is where an excluded successor's invariants enter.
 - The proofs are rev 5's with `InitC`, `NextC`, `FairnessC` for `Init`, `Next`, `Fairness`: `refines_rep`, `fair_exit` and `fair_extends` are generic.
-- `LeadsToFC` needs a statement the pipeline lacks, as `LeadsToF` did in rev 5: `elab` reads only `eventually(always(p))` under `weakly_fair(next)`. `four`'s `leads_to` under `weakly_fair(State::system)` is listed as ignored [measured].
+- `LeadsToFC` needed a statement the pipeline lacked, as `LeadsToF` did in rev 5: `elab` read only `eventually(always(p))` under `weakly_fair(next)`. Since ML-L [impl] `elab` also reads `leads_to(p, q)` of two predicates of the state (`Elabd.leads`), and `ElabLeadsToFC` states `LeadsToFC` of them. `ignored` still lists `properties`.
 - Rev 5's `SafeCert`, `LiveCert` and `LeadsToF` remain the plain case; by `constrainedRefines_plain` one family suffices [prop].
 
 ### Pipeline lemmas reused [impl]
@@ -295,7 +295,7 @@ For `four`: `ranking(async_termination_detection::main, [(State::rank, State::sy
 
 - **Sizes at N = 4** (constructors of `TypedTLA.Expr` and `Action`): `next` 331, the constraint 32, the four invariants 570 together (`termination_detection`, `inv`, `type_ok`, declared types), `init` 148, mapping 60, fairness action 166 [last three measured r5].
 - **Safety needs no change to the pipeline's statements**: `ElabSafeC ewd998 "four"` exists. `inductive` and `rankings`, which only `spock prove` reads, are in `ignoredKeys` [impl, M2a].
-- **Refinement needs P1** (§9).
+- **Refinement needs P1** (§9). Since ML-L `elabRefine` accepts both models, and the table's second column is what it answered before.
 - **Symbolic evaluation** [measured r5]: `simp` unfolds a checked addition at a symbolic integer from its bound; the elaborated `termination_detection` (137 constructors) evaluates at the symbolic N = 4 state in 19 s; `next` unfolds in 5 s to a 49 KB goal that is **not closed**. The route is one equation per branch. The constraint adds a 32-constructor term per successor, smaller than the invariant that closes [guess that it closes likewise].
 
 ## 9. Milestones
@@ -388,6 +388,7 @@ Estimates are [guess] unless a measurement is cited.
 **P1. The pipeline's statement (pipeline thread; days for the statement).**
 
 - `ConstrainedRefines`, `FairnessC`, `MachineClosedC`, `RefinesC`, `SimOut` per decision 2, `LeadsToFC`, and the lemmas of §3: 302 lines in scratch, compiled [measured]. `elabRefine` accepts a constrained model (drop the check at `Elab.lean:1962` for the model, keep it for the spec) and `ElabRefinesC` concludes `ConstrainedRefines`.
+- Landed [impl]: `ConstrainedRefines` and the certificates by the pipeline thread; `SimOut`, `LeadsToFC`, the change to `elabRefine` and `ElabRefinesC` with ML-L.
 - Not estimated: the pipeline's enumerating checkers for `ConstrainedRefines` on the corpus. This plan does not need them.
 
 **M2a. Lean safety for `four` against `elab` (2 to 3 weeks; needs no P1).**
@@ -425,6 +426,35 @@ Done [impl, measured; Lean 4.36, 4 cores]:
 - **Exit.** `ElabRefinesC ewd998 deps "four"`, `SimOut` per decision 2, and `LeadsToFC M termination termination_detected`, standard axioms.
 - **Exit, strong instance**: `ClosedRefines` for `sfr` from a `LiveCertC` through `constrainedRefines_plain`. About 1 week of the estimate.
 - **Exit, negative**: `subActB` rejects `phantom` `stuck`.
+
+Done: the first exit [impl, measured; Lean 4.36, 4 cores, on `205fbae`]. Not done: the strong instance, `subActB` and its negative.
+
+- **Theorems** (`Proofs/Ewd998/Live.lean`), axioms `propext`, `Classical.choice`, `Quot.sound`; no `native_decide`. `scripts/axioms.lean` lists them with their parts.
+  - `ewd998FourRefines : ElabRefinesC Gen.ewd998 deps "four"`, with `deps` the tree of `async_termination_detection.spock`. `ElabRefinesC` is: `elabRefine` accepts, the spec is `plain`, `ConstrainedRefines M A f` and `SimOut M A f` (decision 2). The model's fairness is `weakly_fair(system)` with constrained enabledness; the spec's is `weakly_fair(detect_termination)`.
+  - `ewd998FourLeadsTo : ElabLeadsToFC Gen.ewd998 "four" "liveness"`: `LeadsToFC M termination termination_detected`, with `M` and the two predicates those `elabFull` gives.
+  - `fourNonvacuous`: the constrained system has a fair behaviour, and its image is a fair behaviour of the spec.
+- **Statements added to `formal/Pipeline`** (P1's remainder; the pipeline thread had `ConstrainedRefines` and the certificates). `SimOut` and `LeadsToFC` (`Constrained.lean`), as §3 and §4 give them. `RefCertC.simOut` and `SafeCertC.leadsToFC` (`ProofCert.lean`). `ExitRep.single` (`Fair.lean`): `ExitRep` with one level and one helper. `ElabRefinesC`, `ElabLeadsToFC` (`Surface/Verify.lean`).
+- **`elab` changed in two places.** `elabRefine` no longer rejects a model with constraints; the spec's check stays. Every statement and checker that was about a plain model says so itself (`ElabRefines`, `plainly2`), and `pipeline refine` rejects such a model with the old message, so `ci/refines_expected.txt` is unaffected [not run]. `elabParts` reads `leads_to(p, q)` into `Elabd.leads` where the model's fairness is modelled; `ignored` is unchanged.
+- **The certificate.** `LiveCertC four td fourMap` over M2a's `cert`, so the invariant is `C ∧ type_ok ∧ inv ∧ qb`. Mapping: `as_td`. Ranking, for the refinement's fairness condition and for the leads-to alike: one level, rank `round() * N + token.pos`, helper `system`, as `rankings` declares. `elab` does not read `rankings`, so the Lean `rank` is written after the source and is not stated equal to it. The theorems do not depend on that: they need only that it is a ranking.
+- **Node rule** (`sys_enabled`): where `termination` holds and `termination_detected` does not, `system` has a state-changing step into the model. The witness is `initiate_probe` at `pos = 0`, whose guard follows from `inv`, and `pass_token(pos)` elsewhere, whose sum `qb` keeps at most 9.
+- **Sub-action, deviation.** VC 5 is proved semantically: `system`'s successors are the first four of `next`'s (`sys_sub`, from the two evaluation equations), and `subActionC_of_steps` gives machine closure. No syntactic rule is used, so rule B is not exercised and `subActB` is not written.
+- **The spec is evaluated symbolically too.** `tdnext_eq`: the spec's `next` at a symbolic state is the encodings of 29 guarded successors. `terminate` chooses from the set `{termination_detected, terminated()}` of two unknown Booleans; `SymEval` gained `setInsert`, `setEmpty` and that choice (`evalOneOfList_bool2`). The spec's `init` and the 1,024 initial images are the kernel's evaluation.
+- **Generated**: `Model.lean` now also has the spec `td`, the mapping and the two predicates (`scripts/proofcert_model.lean`; 1,347 lines, 963 before), each stated equal to `elabRefine`'s or `elabFull`'s answer by `kernel_rfl`. `Surface/Gen/AsyncTerminationDetection.lean` (447 lines) is the exporter's tree, in `ci/elabdiff.py`'s `GEN`.
+- **Report.**
+
+  | measure | value |
+  |---|---|
+  | hand-written lines | 626 specific to `four` (`Live.lean`): the shallow spec, its 29 successors and the ranking are written for N = 4. Generic: 206 added to `Constrained.lean`, `ProofCert.lean`, `Fair.lean`, `SymEval.lean`, `Verify.lean`, `Elab.lean` |
+  | `elabRefine`, `elabFull` in the kernel | 2.9 s, 1.5 s |
+  | evaluation equations | mapping, the two predicates, `system`: under 1 s together; the spec's `next` 1.5 s |
+  | simulation | 24 VCs, 2.1 s (`simp only`, then `grind` with no options); that a step of the spec is among `next`'s successors, 3.5 s |
+  | initial states | 1,024 images in the spec's `init`, `decide`, 5.8 s |
+  | edge rule and `stay` | 96 VCs (24 successors, 4 token positions), 27 s, 0.28 s each; needs `maxHeartbeats` raised |
+  | node rule | 4 cases, 0.5 s |
+  | build | `Live.lean` 38 to 42 s wall (its theorems are elaborated in parallel; the times above are each alone); with `Model.lean` and `Four.lean` 76 s |
+
+- **Not run**: the whole package and `scripts/axioms.lean` (which imports it); the new names were audited by the same check on `Live.lean` alone. The CI steps that regenerate `Model.lean` and the syntax trees were run by hand and agree.
+- **Left.** The strong instance (`sfr`) and `subActB` with its negative (`phantom` `stuck`). `Live.lean` is for N = 4, as `Four.lean` is. `ElabRefines → ElabRefinesC` on a plain model is not proved (`SimOut` there follows from machine closure). No enumerating checker concludes `ConstrainedRefines`, `SimOut` or `LeadsToFC`.
 
 **M2b. Generic generator (about 3 months).** Gate: Josh reviews M2a's report. Exit: M2a's and ML-L's theorems regenerated with no per-spec proof, and `lock_hs/two_procs` at both indices.
 

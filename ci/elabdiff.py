@@ -51,8 +51,8 @@ GEN = [("specs/token_ring.spock", "tokenRing", "TokenRing"),
               "increment_seq", "write_through_cache", "internal_memory", "scheduling_allocator",
               "simple_allocator", "allocator_implementation", "tlcmc", "mc_reachability",
               "vote_proof", "par_reach", "reachable", "lock_hs",
-              # F0017 M2a: the proof certificate of `four`
-              "ewd998"]] + [
+              # F0017 M2a and ML-L: the proof certificates of `four`, and the spec it refines
+              "ewd998", "async_termination_detection"]] + [
     # An effect bound to a handler; and, not corpus, fairness on both sides (ci/fair) and
     # fairness outside `next` (ci/vacuous).
     ("../ci/fair/gate.spock", "gate", "Gate"), ("../ci/fair/gate_spec.spock", "gateSpec", "GateSpec"),

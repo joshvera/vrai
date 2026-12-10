@@ -151,6 +151,18 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.Proofs.Ewd998.four_elab, ``Pipeline.Proofs.Ewd998.next_eq,
   ``Pipeline.Proofs.Ewd998.step_inv, ``Pipeline.Proofs.Ewd998.init_eq,
   ``Pipeline.Proofs.Ewd998.ewd998Four, ``Pipeline.Proofs.Ewd998.cti_not_local,
+  -- F0017 ML-L: `SimOut` and `LeadsToFC`, their certificates, and `four`'s refinement of
+  -- AsyncTerminationDetection and its leads-to, under its constraint and its fairness
+  ``Pipeline.ExitRep.single, ``Pipeline.SafeCertC.leadsToFC, ``Pipeline.RefCertC.simOut,
+  ``Pipeline.Surface.OfElabLeads.of_parts,
+  ``Pipeline.Proofs.Ewd998.refine_elab, ``Pipeline.Proofs.Ewd998.leads_elab,
+  ``Pipeline.Proofs.Ewd998.fair_eq, ``Pipeline.Proofs.Ewd998.tdnext_eq,
+  ``Pipeline.Proofs.Ewd998.tdinit_eq, ``Pipeline.Proofs.Ewd998.sim_flag,
+  ``Pipeline.Proofs.Ewd998.live_step, ``Pipeline.Proofs.Ewd998.sys_enabled,
+  ``Pipeline.Proofs.Ewd998.sys_sub, ``Pipeline.Proofs.Ewd998.fourRefines,
+  ``Pipeline.Proofs.Ewd998.fourSimOut, ``Pipeline.Proofs.Ewd998.fourLeadsTo,
+  ``Pipeline.Proofs.Ewd998.fourNonvacuous,
+  ``Pipeline.Proofs.Ewd998.ewd998FourRefines, ``Pipeline.Proofs.Ewd998.ewd998FourLeadsTo,
   ``Pipeline.Proofs.pruned_engine_none, ``Pipeline.Proofs.pruned_engine_vacuous,
   ``Pipeline.Proofs.pruned_fairC, ``Pipeline.Proofs.pruned_rejected,
   ``Pipeline.Proofs.pruned_safeC, ``Pipeline.Proofs.pruned_machineClosedC,

@@ -21,7 +21,8 @@ short-circuits: both operands must be answers. `sym_eval` is `simp` with these l
 `omega` for the bounds of checked integers (`chk_ok`).
 
 Covered: the constructors `elabModel` gives a model without sequences, sets of sets, recursive
-functions or bit vectors. A term with another constructor is left as it is, and the proof
+functions or bit vectors; of set literals, the choice from two Booleans
+(`evalOneOfList_bool2`). A term with another constructor is left as it is, and the proof
 that uses `sym_eval` fails.
 -/
 
@@ -79,6 +80,10 @@ def fstR : EvalRes → EvalRes
 def sndR : EvalRes → EvalRes
   | .ok (.pair _ v) => .ok v
   | _ => .err
+
+def insR : EvalRes → EvalRes → EvalRes
+  | .ok v, .ok (.set xs) => .ok (.set (canonSet (v :: xs)))
+  | _, _ => .err
 
 def memR : EvalRes → EvalRes → EvalRes
   | .ok v, .ok (.set xs) => .ok (.bool (decide (v ∈ xs)))
@@ -173,6 +178,10 @@ theorem evalM_rangeSet (a b : Expr) :
     evalM c δ ρ (.rangeSet a b) =
       intR (fun x y => .ok (.set (makeRangeSet x y))) (evalM c δ ρ a) (evalM c δ ρ b) := by
   simp only [evalM, intR] <;> ev_close
+theorem evalM_setEmpty : evalM c δ ρ .setEmpty = .ok (.set []) := by simp only [evalM]
+theorem evalM_setInsert (a b : Expr) :
+    evalM c δ ρ (.setInsert a b) = insR (evalM c δ ρ a) (evalM c δ ρ b) := by
+  simp only [evalM, insR] <;> ev_close
 theorem evalM_mem (a b : Expr) :
     evalM c δ ρ (.mem a b) = memR (evalM c δ ρ a) (evalM c δ ρ b) := by
   simp only [evalM, memR] <;> ev_close
@@ -230,6 +239,8 @@ variable (v w : Val) (p q : Bool)
 @[simp] theorem pairR_ok : pairR (.ok v) (.ok w) = .ok (.pair v w) := rfl
 @[simp] theorem fstR_ok : fstR (.ok (.pair v w)) = .ok v := rfl
 @[simp] theorem sndR_ok : sndR (.ok (.pair v w)) = .ok w := rfl
+@[simp] theorem insR_ok (xs : List Val) :
+    insR (.ok v) (.ok (.set xs)) = .ok (.set (canonSet (v :: xs))) := rfl
 @[simp] theorem memR_ok (xs : List Val) :
     memR (.ok v) (.ok (.set xs)) = .ok (.bool (decide (v ∈ xs))) := rfl
 @[simp] theorem idxR_ok (es : List (Val × Val)) :
@@ -315,7 +326,25 @@ theorem evalOneOfList_cons (f : Val → List Val × Bool) (v : Val) (vs : List V
 @[simp] theorem oneR_ok (xs : List Val) (f : Val → List Val × Bool) :
     oneR (.ok (.set xs)) f = evalAction.evalOneOfList f (sortVals xs) := rfl
 
+/-- A choice from a set of two Booleans that are not known, `{b, c}`: one candidate where
+they are equal, `false` and then `true` where they are not. -/
+theorem evalOneOfList_bool2 (f : Val → List Val × Bool) (b c : Bool) :
+    evalAction.evalOneOfList f (sortVals (canonSet (.bool b :: canonSet [.bool c]))) =
+      (if b = c then (f (.bool b)).1 else (f (.bool false)).1 ++ (f (.bool true)).1,
+       if b = c then (f (.bool b)).2 else (f (.bool false)).2 || (f (.bool true)).2) := by
+  cases b <;> cases c <;>
+    simp [show sortVals (canonSet [.bool false, .bool false]) = [.bool false] by decide,
+      show sortVals (canonSet [.bool false, .bool true]) = [.bool false, .bool true] by decide,
+      show sortVals (canonSet [.bool true, .bool false]) = [.bool false, .bool true] by decide,
+      show sortVals (canonSet [.bool true, .bool true]) = [.bool true] by decide,
+      show canonSet [.bool false] = [.bool false] by decide,
+      show canonSet [.bool true] = [.bool true] by decide, evalOneOfList_cons, evalOneOfList_nil]
+
 /-! ### Guarded successors -/
+
+theorem map_ite {α β : Type} (f : α → β) (p : Prop) [Decidable p] (l l' : List α) :
+    List.map f (if p then l else l') = if p then List.map f l else List.map f l' := by
+  split <;> rfl
 
 theorem map_ite_nil {α β : Type} (f : α → β) (p : Prop) [Decidable p] (l : List α) :
     List.map f (if p then l else []) = if p then List.map f l else [] := by
@@ -323,6 +352,10 @@ theorem map_ite_nil {α β : Type} (f : α → β) (p : Prop) [Decidable p] (l :
 
 theorem forall_mem_ite_nil {α : Type} (p : Prop) [Decidable p] (l : List α) (P : α → Prop) :
     (∀ y ∈ (if p then l else []), P y) ↔ (p → ∀ y ∈ l, P y) := by
+  split <;> simp [*]
+
+theorem mem_ite {α : Type} (p : Prop) [Decidable p] (l l' : List α) (y : α) :
+    y ∈ (if p then l else l') ↔ (p ∧ y ∈ l) ∨ (¬ p ∧ y ∈ l') := by
   split <;> simp [*]
 
 /-! ### Tactics -/
@@ -346,7 +379,7 @@ macro_rules
       simp (disch := omega) [evalM_var, evalM_boolLit, evalM_intLit, evalM_not, evalM_and,
         evalM_or, evalM_imp, evalM_ite, evalM_eq, evalM_add, evalM_sub, evalM_lt, evalM_le,
         evalM_letIn, evalM_pair, evalM_fst, evalM_snd, evalM_inl, evalM_inr, evalM_rangeSet,
-        evalM_mem, evalM_mapIdx, evalM_mapUpdate, evalM_mapDom, evalM_forallIn, evalM_existsIn,
+        evalM_setEmpty, evalM_setInsert, evalM_mem, evalM_mapIdx, evalM_mapUpdate, evalM_mapDom, evalM_forallIn, evalM_existsIn,
         evalForallList_cons, evalExistsList_cons, evalForallList_nil, evalExistsList_nil,
         evalActionM_ret, evalActionM_letAct, evalActionM_req, evalActionM_any,
         evalActionM_oneOf, evalActionsM_nil, evalActionsM_cons, evalOneOfList_nil,

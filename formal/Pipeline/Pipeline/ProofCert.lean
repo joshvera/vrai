@@ -17,6 +17,9 @@ predicate of a state, and each field is an obligation over all states that hold 
   and the sub-action condition on the invariant. `LiveCertC.constrainedRefines :
   ConstrainedRefines M A f`.
 
+`SafeCertC.leadsToFC` gives `LeadsToFC` from a region and an `ExitRep`, and `RefCertC.simOut`
+gives `SimOut`, the simulation of the steps into excluded states.
+
 The liveness half is `refines_rep` and machine closure is `fair_extends`, both at `M.InitC`,
 `M.NextC` and `M.FairnessC`. Fairness is that of the constrained system (`Fair.onC`,
 `Pipeline/Constrained.lean`). Nothing here produces a certificate.
@@ -64,6 +67,36 @@ theorem along (P : SafeCertC M) {σ : Behavior Val} (h0 : M.InitC (σ 0))
 theorem safeC (P : SafeCertC M) : SafeC M :=
   ⟨P.global, fun _ h => P.local_ _ (P.reach h)⟩
 
+/-- **Soundness of the leads-to certificate.** A region `Reg` that `P` enters and that the
+steps of the model do not leave before `Q`, and an `ExitRep` (`Pipeline/Fair.lean`) of the
+constrained system for the behaviours that stay in the region without `Q`: a rank and, for
+each of its classes, a fairness condition of the model. -/
+theorem leadsToFC (C : SafeCertC M) {P Q : Expr} (Reg : Val → Prop)
+    (enter : ∀ s, C.Inv s → M.ev (Model.env s) P = .ok (.bool true) → Reg s)
+    (stay : ∀ s s', C.Inv s → Reg s → M.ev (Model.env s) Q ≠ .ok (.bool true) → M.NextC s s' →
+      Reg s')
+    (E : ExitRep M.NextC M.FairnessC
+      (fun s => Reg s ∧ M.ev (Model.env s) Q ≠ .ok (.bool true)) (fun _ => True)
+      (fun _ _ => True) (fun s x => x = s) C.Inv) : LeadsToFC M P Q := by
+  intro σ hσ k hP
+  apply Classical.byContradiction
+  intro hnot
+  have hQ : ∀ m, k ≤ m → M.ev (Model.env (σ m)) Q ≠ .ok (.bool true) :=
+    fun m hm h => hnot ⟨m, hm, h⟩
+  have hInv := C.along hσ.1 hσ.2.1
+  have hReg : ∀ j, Reg (σ (k + j)) := by
+    intro j
+    induction j with
+    | zero => exact enter _ (hInv k) hP
+    | succ j ih =>
+      rcases hσ.2.1 (k + j) with h | h
+      · exact stay _ _ (hInv _) ih (hQ _ (by omega)) h
+      · rw [show k + (j + 1) = k + j + 1 from rfl, h]; exact ih
+  refine fair_exit E σ hσ.2.1 hσ.2.2 k (σ k) ⟨rfl, hInv k⟩ (fun m hm => ?_)
+    (fun j => ⟨j, Nat.le_refl _, trivial⟩)
+  obtain ⟨j, rfl⟩ := Nat.exists_eq_add_of_le hm
+  exact ⟨⟨hReg j, hQ _ hm⟩, fun _ => trivial⟩
+
 end SafeCertC
 
 /-- A safety certificate and a simulation of the spec `A` through the mapping `f`. -/
@@ -73,6 +106,16 @@ structure RefCertC (M A : Model) (f : Expr) extends SafeCertC M where
   mapOk : ∀ s, Inv s → M.ev (Model.env s) f = .ok (F s)
   absInit : ∀ s, M.InitC s → A.Init (F s)
   sim : ∀ s s', Inv s → M.NextC s s' → A.Next (F s) (F s') ∨ F s' = F s
+
+/-- **The simulation of the steps the constraints exclude**: where the mapping evaluates at
+every successor and every step `next` gives from a state of the invariant simulates,
+`SimOut` holds. -/
+theorem RefCertC.simOut {M A : Model} {f : Expr} (P : RefCertC M A f)
+    (mapOut : ∀ s s', P.Inv s → M.Next s s' → M.ev (Model.env s') f = .ok (P.F s'))
+    (out : ∀ s s', P.Inv s → M.Next s s' → A.Next (P.F s) (P.F s') ∨ P.F s' = P.F s) :
+    SimOut M A f := fun s hs s' hN =>
+  have hI := P.toSafeCertC.reach hs
+  ⟨P.F s, P.F s', P.mapOk s hI, mapOut s s' hI hN, out s s' hI hN⟩
 
 /-- A simulation, an exit for each fairness condition of the spec, and the sub-action
 condition of the constrained system on the invariant. -/
@@ -109,3 +152,5 @@ end Pipeline
 
 #print axioms Pipeline.SafeCertC.safeC
 #print axioms Pipeline.LiveCertC.constrainedRefines
+#print axioms Pipeline.SafeCertC.leadsToFC
+#print axioms Pipeline.RefCertC.simOut

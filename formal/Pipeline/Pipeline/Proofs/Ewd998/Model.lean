@@ -960,4 +960,388 @@ def four : Model :=
     cfg := { ints := TypedTLA.IntMode.checked64, fuel := 100000 },
     constraints := [fourCon0] }
 
+set_option maxRecDepth 100000 in
+def tdInit : Action :=
+  TypedTLA.Action.oneOf
+    "init.active#0"
+    (TypedTLA.Expr.setInsert
+      (TypedTLA.Expr.boolLit false)
+      (TypedTLA.Expr.setInsert (TypedTLA.Expr.boolLit true) (TypedTLA.Expr.setEmpty)))
+    (TypedTLA.Action.oneOf
+      "init.active#1"
+      (TypedTLA.Expr.setInsert
+        (TypedTLA.Expr.boolLit false)
+        (TypedTLA.Expr.setInsert (TypedTLA.Expr.boolLit true) (TypedTLA.Expr.setEmpty)))
+      (TypedTLA.Action.oneOf
+        "init.active#2"
+        (TypedTLA.Expr.setInsert
+          (TypedTLA.Expr.boolLit false)
+          (TypedTLA.Expr.setInsert (TypedTLA.Expr.boolLit true) (TypedTLA.Expr.setEmpty)))
+        (TypedTLA.Action.oneOf
+          "init.active#3"
+          (TypedTLA.Expr.setInsert
+            (TypedTLA.Expr.boolLit false)
+            (TypedTLA.Expr.setInsert (TypedTLA.Expr.boolLit true) (TypedTLA.Expr.setEmpty)))
+          (TypedTLA.Action.letAct
+            "init.active"
+            (TypedTLA.Expr.mapUpdate
+              (TypedTLA.Expr.mapUpdate
+                (TypedTLA.Expr.mapUpdate
+                  (TypedTLA.Expr.mapUpdate
+                    (TypedTLA.Expr.mapEmpty)
+                    (TypedTLA.Expr.intLit 0)
+                    (TypedTLA.Expr.var "init.active#0"))
+                  (TypedTLA.Expr.intLit 1)
+                  (TypedTLA.Expr.var "init.active#1"))
+                (TypedTLA.Expr.intLit 2)
+                (TypedTLA.Expr.var "init.active#2"))
+              (TypedTLA.Expr.intLit 3)
+              (TypedTLA.Expr.var "init.active#3"))
+            (TypedTLA.Action.letAct
+              "init.s"
+              (TypedTLA.Expr.pair
+                (TypedTLA.Expr.var "init.active")
+                (TypedTLA.Expr.pair
+                  (TypedTLA.Expr.mapOf
+                    "init.n"
+                    (TypedTLA.Expr.rangeSet (TypedTLA.Expr.intLit 0) (TypedTLA.Expr.intLit 3))
+                    (TypedTLA.Expr.intLit 0))
+                  (TypedTLA.Expr.boolLit false)))
+              (TypedTLA.Action.oneOf
+                "init.termination_detected"
+                (TypedTLA.Expr.setInsert
+                  (TypedTLA.Expr.boolLit false)
+                  (TypedTLA.Expr.setInsert
+                    (TypedTLA.Expr.forallIn
+                      "terminated.n"
+                      (TypedTLA.Expr.rangeSet (TypedTLA.Expr.intLit 0) (TypedTLA.Expr.intLit 3))
+                      (TypedTLA.Expr.and
+                        (TypedTLA.Expr.not
+                          (TypedTLA.Expr.mapIdx
+                            (TypedTLA.Expr.fst (TypedTLA.Expr.var "init.s"))
+                            (TypedTLA.Expr.var "terminated.n")))
+                        (TypedTLA.Expr.eq
+                          (TypedTLA.Expr.mapIdx
+                            (TypedTLA.Expr.fst (TypedTLA.Expr.snd (TypedTLA.Expr.var "init.s")))
+                            (TypedTLA.Expr.var "terminated.n"))
+                          (TypedTLA.Expr.intLit 0))))
+                    (TypedTLA.Expr.setEmpty)))
+                (TypedTLA.Action.ret
+                  (TypedTLA.Expr.pair
+                    (TypedTLA.Expr.fst (TypedTLA.Expr.var "init.s"))
+                    (TypedTLA.Expr.pair
+                      (TypedTLA.Expr.fst (TypedTLA.Expr.snd (TypedTLA.Expr.var "init.s")))
+                      (TypedTLA.Expr.var "init.termination_detected"))))))))))
+
+set_option maxRecDepth 100000 in
+def tdNext : Action :=
+  TypedTLA.Action.any
+    [TypedTLA.Action.oneOf
+       "next.i"
+       (TypedTLA.Expr.rangeSet (TypedTLA.Expr.intLit 0) (TypedTLA.Expr.intLit 3))
+       (TypedTLA.Action.any
+         [TypedTLA.Action.letAct
+            "rcv_msg.i"
+            (TypedTLA.Expr.var "next.i")
+            (TypedTLA.Action.req
+              (TypedTLA.Expr.lt
+                (TypedTLA.Expr.intLit 0)
+                (TypedTLA.Expr.mapIdx
+                  (TypedTLA.Expr.fst (TypedTLA.Expr.snd (TypedTLA.Expr.var "self")))
+                  (TypedTLA.Expr.var "rcv_msg.i")))
+              (TypedTLA.Action.ret
+                (TypedTLA.Expr.pair
+                  (TypedTLA.Expr.mapUpdate
+                    (TypedTLA.Expr.fst (TypedTLA.Expr.var "self"))
+                    (TypedTLA.Expr.var "rcv_msg.i")
+                    (TypedTLA.Expr.boolLit true))
+                  (TypedTLA.Expr.pair
+                    (TypedTLA.Expr.mapUpdate
+                      (TypedTLA.Expr.fst (TypedTLA.Expr.snd (TypedTLA.Expr.var "self")))
+                      (TypedTLA.Expr.var "rcv_msg.i")
+                      (TypedTLA.Expr.sub
+                        (TypedTLA.Expr.mapIdx
+                          (TypedTLA.Expr.fst (TypedTLA.Expr.snd (TypedTLA.Expr.var "self")))
+                          (TypedTLA.Expr.var "rcv_msg.i"))
+                        (TypedTLA.Expr.intLit 1)))
+                    (TypedTLA.Expr.snd (TypedTLA.Expr.snd (TypedTLA.Expr.var "self"))))))),
+          TypedTLA.Action.letAct
+            "terminate.i"
+            (TypedTLA.Expr.var "next.i")
+            (TypedTLA.Action.req
+              (TypedTLA.Expr.mapIdx
+                (TypedTLA.Expr.fst (TypedTLA.Expr.var "self"))
+                (TypedTLA.Expr.var "terminate.i"))
+              (TypedTLA.Action.letAct
+                "terminate.s"
+                (TypedTLA.Expr.pair
+                  (TypedTLA.Expr.mapUpdate
+                    (TypedTLA.Expr.fst (TypedTLA.Expr.var "self"))
+                    (TypedTLA.Expr.var "terminate.i")
+                    (TypedTLA.Expr.boolLit false))
+                  (TypedTLA.Expr.pair
+                    (TypedTLA.Expr.fst (TypedTLA.Expr.snd (TypedTLA.Expr.var "self")))
+                    (TypedTLA.Expr.snd (TypedTLA.Expr.snd (TypedTLA.Expr.var "self")))))
+                (TypedTLA.Action.oneOf
+                  "terminate.termination_detected"
+                  (TypedTLA.Expr.setInsert
+                    (TypedTLA.Expr.snd (TypedTLA.Expr.snd (TypedTLA.Expr.var "self")))
+                    (TypedTLA.Expr.setInsert
+                      (TypedTLA.Expr.forallIn
+                        "terminated.n"
+                        (TypedTLA.Expr.rangeSet (TypedTLA.Expr.intLit 0) (TypedTLA.Expr.intLit 3))
+                        (TypedTLA.Expr.and
+                          (TypedTLA.Expr.not
+                            (TypedTLA.Expr.mapIdx
+                              (TypedTLA.Expr.fst (TypedTLA.Expr.var "terminate.s"))
+                              (TypedTLA.Expr.var "terminated.n")))
+                          (TypedTLA.Expr.eq
+                            (TypedTLA.Expr.mapIdx
+                              (TypedTLA.Expr.fst (TypedTLA.Expr.snd (TypedTLA.Expr.var "terminate.s")))
+                              (TypedTLA.Expr.var "terminated.n"))
+                            (TypedTLA.Expr.intLit 0))))
+                      (TypedTLA.Expr.setEmpty)))
+                  (TypedTLA.Action.ret
+                    (TypedTLA.Expr.pair
+                      (TypedTLA.Expr.fst (TypedTLA.Expr.var "terminate.s"))
+                      (TypedTLA.Expr.pair
+                        (TypedTLA.Expr.fst (TypedTLA.Expr.snd (TypedTLA.Expr.var "terminate.s")))
+                        (TypedTLA.Expr.var "terminate.termination_detected")))))))]),
+     TypedTLA.Action.oneOf
+       "next.i"
+       (TypedTLA.Expr.rangeSet (TypedTLA.Expr.intLit 0) (TypedTLA.Expr.intLit 3))
+       (TypedTLA.Action.oneOf
+         "next.j"
+         (TypedTLA.Expr.rangeSet (TypedTLA.Expr.intLit 0) (TypedTLA.Expr.intLit 3))
+         (TypedTLA.Action.letAct
+           "send_msg.i"
+           (TypedTLA.Expr.var "next.i")
+           (TypedTLA.Action.letAct
+             "send_msg.j"
+             (TypedTLA.Expr.var "next.j")
+             (TypedTLA.Action.req
+               (TypedTLA.Expr.mapIdx
+                 (TypedTLA.Expr.fst (TypedTLA.Expr.var "self"))
+                 (TypedTLA.Expr.var "send_msg.i"))
+               (TypedTLA.Action.ret
+                 (TypedTLA.Expr.pair
+                   (TypedTLA.Expr.fst (TypedTLA.Expr.var "self"))
+                   (TypedTLA.Expr.pair
+                     (TypedTLA.Expr.mapUpdate
+                       (TypedTLA.Expr.fst (TypedTLA.Expr.snd (TypedTLA.Expr.var "self")))
+                       (TypedTLA.Expr.var "send_msg.j")
+                       (TypedTLA.Expr.add
+                         (TypedTLA.Expr.mapIdx
+                           (TypedTLA.Expr.fst (TypedTLA.Expr.snd (TypedTLA.Expr.var "self")))
+                           (TypedTLA.Expr.var "send_msg.j"))
+                         (TypedTLA.Expr.intLit 1)))
+                     (TypedTLA.Expr.snd (TypedTLA.Expr.snd (TypedTLA.Expr.var "self")))))))))),
+     TypedTLA.Action.req
+       (TypedTLA.Expr.forallIn
+         "terminated.n"
+         (TypedTLA.Expr.rangeSet (TypedTLA.Expr.intLit 0) (TypedTLA.Expr.intLit 3))
+         (TypedTLA.Expr.and
+           (TypedTLA.Expr.not
+             (TypedTLA.Expr.mapIdx
+               (TypedTLA.Expr.fst (TypedTLA.Expr.var "self"))
+               (TypedTLA.Expr.var "terminated.n")))
+           (TypedTLA.Expr.eq
+             (TypedTLA.Expr.mapIdx
+               (TypedTLA.Expr.fst (TypedTLA.Expr.snd (TypedTLA.Expr.var "self")))
+               (TypedTLA.Expr.var "terminated.n"))
+             (TypedTLA.Expr.intLit 0))))
+       (TypedTLA.Action.ret
+         (TypedTLA.Expr.pair
+           (TypedTLA.Expr.fst (TypedTLA.Expr.var "self"))
+           (TypedTLA.Expr.pair
+             (TypedTLA.Expr.fst (TypedTLA.Expr.snd (TypedTLA.Expr.var "self")))
+             (TypedTLA.Expr.boolLit true))))]
+
+set_option maxRecDepth 100000 in
+def tdInv0 : Expr :=
+  TypedTLA.Expr.and
+    (TypedTLA.Expr.forallIn
+      "type_ok.398"
+      (TypedTLA.Expr.mapDom (TypedTLA.Expr.fst (TypedTLA.Expr.var "self")))
+      (TypedTLA.Expr.mem
+        (TypedTLA.Expr.var "type_ok.398")
+        (TypedTLA.Expr.rangeSet (TypedTLA.Expr.intLit 0) (TypedTLA.Expr.intLit 3))))
+    (TypedTLA.Expr.forallIn
+      "type_ok.398"
+      (TypedTLA.Expr.mapDom (TypedTLA.Expr.fst (TypedTLA.Expr.snd (TypedTLA.Expr.var "self"))))
+      (TypedTLA.Expr.mem
+        (TypedTLA.Expr.var "type_ok.398")
+        (TypedTLA.Expr.rangeSet (TypedTLA.Expr.intLit 0) (TypedTLA.Expr.intLit 3))))
+
+set_option maxRecDepth 100000 in
+def tdFair0 : Action :=
+  TypedTLA.Action.req
+    (TypedTLA.Expr.forallIn
+      "terminated.n"
+      (TypedTLA.Expr.rangeSet (TypedTLA.Expr.intLit 0) (TypedTLA.Expr.intLit 3))
+      (TypedTLA.Expr.and
+        (TypedTLA.Expr.not
+          (TypedTLA.Expr.mapIdx
+            (TypedTLA.Expr.fst (TypedTLA.Expr.var "self"))
+            (TypedTLA.Expr.var "terminated.n")))
+        (TypedTLA.Expr.eq
+          (TypedTLA.Expr.mapIdx
+            (TypedTLA.Expr.fst (TypedTLA.Expr.snd (TypedTLA.Expr.var "self")))
+            (TypedTLA.Expr.var "terminated.n"))
+          (TypedTLA.Expr.intLit 0))))
+    (TypedTLA.Action.ret
+      (TypedTLA.Expr.pair
+        (TypedTLA.Expr.fst (TypedTLA.Expr.var "self"))
+        (TypedTLA.Expr.pair
+          (TypedTLA.Expr.fst (TypedTLA.Expr.snd (TypedTLA.Expr.var "self")))
+          (TypedTLA.Expr.boolLit true))))
+
+/-- The spec that `four` refines, as `elabRefine` gives it. -/
+def td : Model :=
+  { assumes := [], init := tdInit, next := tdNext, invs := [tdInv0],
+    deadlock := true, fairness := [{ strong := false, act := tdFair0 }],
+    cfg := { ints := TypedTLA.IntMode.checked64, fuel := 100000 },
+    constraints := [] }
+
+set_option maxRecDepth 100000 in
+def fourMap : Expr :=
+  TypedTLA.Expr.pair
+    (TypedTLA.Expr.fst (TypedTLA.Expr.var "self"))
+    (TypedTLA.Expr.pair
+      (TypedTLA.Expr.fst
+        (TypedTLA.Expr.snd (TypedTLA.Expr.snd (TypedTLA.Expr.snd (TypedTLA.Expr.var "self")))))
+      (TypedTLA.Expr.and
+        (TypedTLA.Expr.and
+          (TypedTLA.Expr.and
+            (TypedTLA.Expr.and
+              (TypedTLA.Expr.eq
+                (TypedTLA.Expr.fst
+                  (TypedTLA.Expr.snd
+                    (TypedTLA.Expr.snd (TypedTLA.Expr.snd (TypedTLA.Expr.snd (TypedTLA.Expr.var "self"))))))
+                (TypedTLA.Expr.intLit 0))
+              (TypedTLA.Expr.eq
+                (TypedTLA.Expr.snd
+                  (TypedTLA.Expr.snd
+                    (TypedTLA.Expr.snd
+                      (TypedTLA.Expr.snd
+                        (TypedTLA.Expr.snd (TypedTLA.Expr.snd (TypedTLA.Expr.var "self")))))))
+                (TypedTLA.Expr.inl (TypedTLA.Expr.boolLit false))))
+            (TypedTLA.Expr.eq
+              (TypedTLA.Expr.add
+                (TypedTLA.Expr.fst
+                  (TypedTLA.Expr.snd
+                    (TypedTLA.Expr.snd
+                      (TypedTLA.Expr.snd
+                        (TypedTLA.Expr.snd (TypedTLA.Expr.snd (TypedTLA.Expr.var "self")))))))
+                (TypedTLA.Expr.mapIdx
+                  (TypedTLA.Expr.fst (TypedTLA.Expr.snd (TypedTLA.Expr.snd (TypedTLA.Expr.var "self"))))
+                  (TypedTLA.Expr.intLit 0)))
+              (TypedTLA.Expr.intLit 0)))
+          (TypedTLA.Expr.eq
+            (TypedTLA.Expr.mapIdx
+              (TypedTLA.Expr.fst (TypedTLA.Expr.snd (TypedTLA.Expr.var "self")))
+              (TypedTLA.Expr.intLit 0))
+            (TypedTLA.Expr.inl (TypedTLA.Expr.boolLit false))))
+        (TypedTLA.Expr.not
+          (TypedTLA.Expr.mapIdx (TypedTLA.Expr.fst (TypedTLA.Expr.var "self")) (TypedTLA.Expr.intLit 0)))))
+
+set_option maxRecDepth 100000 in
+def fourLeadP : Expr :=
+  TypedTLA.Expr.and
+    (TypedTLA.Expr.forallIn
+      "termination.i"
+      (TypedTLA.Expr.rangeSet (TypedTLA.Expr.intLit 0) (TypedTLA.Expr.intLit 3))
+      (TypedTLA.Expr.not
+        (TypedTLA.Expr.mapIdx
+          (TypedTLA.Expr.fst (TypedTLA.Expr.var "self"))
+          (TypedTLA.Expr.var "termination.i"))))
+    (TypedTLA.Expr.eq
+      (TypedTLA.Expr.letIn
+        "sum.f"
+        (TypedTLA.Expr.fst
+          (TypedTLA.Expr.snd (TypedTLA.Expr.snd (TypedTLA.Expr.snd (TypedTLA.Expr.var "self")))))
+        (TypedTLA.Expr.letIn
+          "sum.lo"
+          (TypedTLA.Expr.intLit 0)
+          (TypedTLA.Expr.letIn
+            "sum.hi"
+            (TypedTLA.Expr.sub (TypedTLA.Expr.intLit 4) (TypedTLA.Expr.intLit 1))
+            (TypedTLA.Expr.add
+              (TypedTLA.Expr.letIn
+                "sum.i"
+                (TypedTLA.Expr.intLit 0)
+                (TypedTLA.Expr.ite
+                  (TypedTLA.Expr.and
+                    (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
+                    (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
+                  (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
+                  (TypedTLA.Expr.intLit 0)))
+              (TypedTLA.Expr.add
+                (TypedTLA.Expr.letIn
+                  "sum.i"
+                  (TypedTLA.Expr.intLit 1)
+                  (TypedTLA.Expr.ite
+                    (TypedTLA.Expr.and
+                      (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
+                      (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
+                    (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
+                    (TypedTLA.Expr.intLit 0)))
+                (TypedTLA.Expr.add
+                  (TypedTLA.Expr.letIn
+                    "sum.i"
+                    (TypedTLA.Expr.intLit 2)
+                    (TypedTLA.Expr.ite
+                      (TypedTLA.Expr.and
+                        (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
+                        (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
+                      (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
+                      (TypedTLA.Expr.intLit 0)))
+                  (TypedTLA.Expr.add
+                    (TypedTLA.Expr.letIn
+                      "sum.i"
+                      (TypedTLA.Expr.intLit 3)
+                      (TypedTLA.Expr.ite
+                        (TypedTLA.Expr.and
+                          (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
+                          (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
+                        (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
+                        (TypedTLA.Expr.intLit 0)))
+                    (TypedTLA.Expr.intLit 0))))))))
+      (TypedTLA.Expr.intLit 0))
+
+set_option maxRecDepth 100000 in
+def fourLeadQ : Expr :=
+  TypedTLA.Expr.and
+    (TypedTLA.Expr.and
+      (TypedTLA.Expr.and
+        (TypedTLA.Expr.and
+          (TypedTLA.Expr.eq
+            (TypedTLA.Expr.fst
+              (TypedTLA.Expr.snd
+                (TypedTLA.Expr.snd (TypedTLA.Expr.snd (TypedTLA.Expr.snd (TypedTLA.Expr.var "self"))))))
+            (TypedTLA.Expr.intLit 0))
+          (TypedTLA.Expr.eq
+            (TypedTLA.Expr.snd
+              (TypedTLA.Expr.snd
+                (TypedTLA.Expr.snd
+                  (TypedTLA.Expr.snd (TypedTLA.Expr.snd (TypedTLA.Expr.snd (TypedTLA.Expr.var "self")))))))
+            (TypedTLA.Expr.inl (TypedTLA.Expr.boolLit false))))
+        (TypedTLA.Expr.eq
+          (TypedTLA.Expr.add
+            (TypedTLA.Expr.fst
+              (TypedTLA.Expr.snd
+                (TypedTLA.Expr.snd
+                  (TypedTLA.Expr.snd (TypedTLA.Expr.snd (TypedTLA.Expr.snd (TypedTLA.Expr.var "self")))))))
+            (TypedTLA.Expr.mapIdx
+              (TypedTLA.Expr.fst (TypedTLA.Expr.snd (TypedTLA.Expr.snd (TypedTLA.Expr.var "self"))))
+              (TypedTLA.Expr.intLit 0)))
+          (TypedTLA.Expr.intLit 0)))
+      (TypedTLA.Expr.eq
+        (TypedTLA.Expr.mapIdx
+          (TypedTLA.Expr.fst (TypedTLA.Expr.snd (TypedTLA.Expr.var "self")))
+          (TypedTLA.Expr.intLit 0))
+        (TypedTLA.Expr.inl (TypedTLA.Expr.boolLit false))))
+    (TypedTLA.Expr.not
+      (TypedTLA.Expr.mapIdx (TypedTLA.Expr.fst (TypedTLA.Expr.var "self")) (TypedTLA.Expr.intLit 0)))
+
 end Pipeline.Proofs.Ewd998

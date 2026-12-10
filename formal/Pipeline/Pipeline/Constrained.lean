@@ -46,6 +46,11 @@ constraints). It is `ClosedRefines` (`Pipeline/Refine.lean`) at these three argu
 equals it on a `Model.plain` model (`constrainedRefines_iff_closedRefines`). The sub-action
 rule gives its machine closure (`machineClosedC_of_subActionC`, `subActionC_of_steps`). No
 checker here concludes it; `Pipeline/ProofCert.lean` has the certificates that do.
+
+`SimOut M A f` is the simulation of the steps into the states the constraints exclude, which
+`ConstrainedRefines` does not speak about and spock's engine checks. `LeadsToFC M P Q` is
+`P ~> Q` on the fair behaviours of the constrained system, under the model's own fairness
+conditions.
 -/
 
 namespace Pipeline
@@ -497,6 +502,26 @@ system. It says nothing of a behaviour that leaves the constraints, and neither 
 follows from `ClosedRefines` of the model without them. -/
 def ConstrainedRefines (M A : Model) (f : Expr) : Prop :=
   SafeC M ∧ MachineClosedC M ∧ RefinesC M A f
+
+/-- **The steps the constraints exclude are simulated too** (F0017, decision 2): from a state
+of the model, every step `next` gives, into the model or not, maps to a step of the spec or to
+no change, and the mapping evaluates at both ends. `RefinesC` says nothing of a step into an
+excluded state; spock's engine checks the simulation on it (RFD0005), and this is that check.
+With `ConstrainedRefines` it is what a refinement proved under constraints concludes
+(`Surface.ElabRefinesC`). -/
+def SimOut (M A : Model) (f : Expr) : Prop :=
+  ∀ s, Reachable M.InitC M.NextC s → ∀ s', M.Next s s' →
+    ∃ v v', M.ev (Model.env s) f = .ok v ∧ M.ev (Model.env s') f = .ok v' ∧
+      (A.Next v v' ∨ v' = v)
+
+/-- **`P ~> Q` under the model's own fairness and its constraints**: on every fair behaviour
+of the constrained system (`FairBehaviorC`: each fairness condition weak or strong on its
+action's steps into the model), a point where `P` is `true` is followed (or met) by one where
+`Q` is `true`. `LeadsTo` (`Pipeline/Live.lean`) is the case of a plain model whose fairness is
+`weakly_fair(next)`. -/
+def LeadsToFC (M : Model) (P Q : Expr) : Prop :=
+  ∀ σ, M.FairBehaviorC σ → ∀ k, M.ev (Model.env (σ k)) P = .ok (.bool true) →
+    ∃ m, m ≥ k ∧ M.ev (Model.env (σ m)) Q = .ok (.bool true)
 
 /-- On a plain model every step is in the model. -/
 theorem Model.inModel_plain {M : Model} (h : M.plain = true) (s s' : Val) :

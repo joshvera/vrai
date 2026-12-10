@@ -62,7 +62,7 @@ theorem col_ite (p : Prop) [Decidable p] (c : Bool) :
 
 /-- `sym_eval` with the facts of this model: its encoding, the ranges of its quantifiers and
 the updates of its maps. -/
-local syntax "ev_four" " [" Lean.Parser.Tactic.simpLemma,* "]" : tactic
+syntax "ev_four" " [" Lean.Parser.Tactic.simpLemma,* "]" : tactic
 
 macro_rules
   | `(tactic| ev_four [$ls,*]) => `(tactic|
@@ -73,7 +73,7 @@ macro_rules
 
 /-- Opens a state and its invariant `I`, and splits on the token's position, which the ranges
 of `inv`'s quantifiers and sums depend on. -/
-local macro "open_state" x:ident hI:ident : tactic => `(tactic|
+macro "open_state" x:ident hI:ident : tactic => `(tactic|
   (obtain ⟨⟨hpos0, hpos1⟩, ⟨hp0', hp1', hp2', hp3'⟩, ⟨hsum, hdisj⟩, hq0, hq1⟩ := $hI
    rcases $x:ident with
      ⟨a0, a1, a2, a3, c0, c1, c2, c3, k0, k1, k2, k3, p0, p1, p2, p3, pos, q, tc⟩
