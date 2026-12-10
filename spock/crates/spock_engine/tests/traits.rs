@@ -417,3 +417,145 @@ fn coi_and_por_match_exact_bfs_outcomes_across_corpus_and_trait_benchmarks() {
         }
     }
 }
+
+#[test]
+fn coi_and_por_adversarial_edge_cases() {
+    use spock_engine::{Backend, Options, check_on};
+
+    let exact_opts = Options { workers: 1, ..Options::default() };
+    let coi_opts = Options { workers: 1, coi: true, ..Options::default() };
+    let por_opts = Options { workers: 1, por: true, ..Options::default() };
+
+    // 1. Fallible `let` whose binding is only written to a dead `Int` field (or unused):
+    //    COI MUST NOT delete the fallible `let` and hide the division-by-zero runtime error!
+    let dead_let_div_zero = r#"
+struct State { live: 0..=1, dead: Int }
+impl State {
+    action init() -> State { State { live: 0, dead: 0 } }
+    action next(self) -> State {
+        let crash = 1 / self.live;
+        State { live: 1, dead: crash }
+    }
+    fn inv(self) -> Bool { self.live <= 1 }
+}
+model m { init = State::init; next = State::next; invariants = [State::inv]; deadlock = false; }
+"#;
+    let p1 = load(dead_let_div_zero, "m");
+    let b1 = check_on(&p1, &exact_opts, Backend::MachineCode);
+    let c1 = check_on(&p1, &coi_opts, Backend::MachineCode);
+    assert!(matches!(b1.outcome, Outcome::Error { .. }), "exact must fail: {:?}", b1.outcome);
+    assert!(matches!(c1.outcome, Outcome::Error { .. }), "COI must preserve div/0: {:?}", c1.outcome);
+
+    // 2. Dead field guarding a branch that raises a runtime error (`1 / 0`):
+    //    COI MUST mark `dead` live because it controls reachability of the error!
+    let guarded_div_zero = r#"
+struct State { live: 0..=1, dead: Bool }
+impl State {
+    action init() -> State { State { live: 0, dead: false } }
+    action next(self) -> State {
+        if self.dead {
+            let crash = 1 / 0;
+            State { live: self.live, dead: crash == 0 }
+        } else {
+            State { live: self.live, dead: true }
+        }
+    }
+    fn inv(self) -> Bool { self.live == 0 }
+}
+model m { init = State::init; next = State::next; invariants = [State::inv]; deadlock = false; }
+"#;
+    let p2 = load(guarded_div_zero, "m");
+    let b2 = check_on(&p2, &exact_opts, Backend::MachineCode);
+    let c2 = check_on(&p2, &coi_opts, Backend::MachineCode);
+    assert!(matches!(b2.outcome, Outcome::Error { .. }), "exact must fail: {:?}", b2.outcome);
+    assert!(
+        matches!(c2.outcome, Outcome::Error { .. }),
+        "COI must preserve guarded div/0: {:?}",
+        c2.outcome
+    );
+
+    // 3. Dead boolean guarding a Range TypeViolation on another dead field:
+    //    COI MUST keep both the guard and the overflowing field live!
+    let guarded_range_overflow = r#"
+struct State { live: 0..=1, arm: Bool, ctr: 0..=5 }
+impl State {
+    action init() -> State { State { live: 0, arm: false, ctr: 0 } }
+    action next(self) -> State {
+        if self.arm {
+            State { live: self.live, arm: false, ctr: self.ctr + 10 }
+        } else {
+            State { live: self.live, arm: true, ctr: self.ctr }
+        }
+    }
+    fn inv(self) -> Bool { self.live == 0 }
+}
+model m { init = State::init; next = State::next; invariants = [State::inv]; deadlock = false; }
+"#;
+    let p3 = load(guarded_range_overflow, "m");
+    let b3 = check_on(&p3, &exact_opts, Backend::MachineCode);
+    let c3 = check_on(&p3, &coi_opts, Backend::MachineCode);
+    assert!(
+        matches!(&b3.outcome, Outcome::InvariantViolated { name, .. } if name == "State.ctr: 0..=5"),
+        "exact must catch range violation: {:?}",
+        b3.outcome
+    );
+    assert!(
+        matches!(&c3.outcome, Outcome::InvariantViolated { name, .. } if name == "State.ctr: 0..=5"),
+        "COI must preserve guarded range violation: {:?}",
+        c3.outcome
+    );
+
+    // 4. POR + `max_distinct` budget must NOT miss a depth-1 violation by delaying `trip_b`!
+    let bounded_por = r#"
+struct State { a: 0..=5, b: Bool }
+impl State {
+    action init() -> State { State { a: 0, b: false } }
+    action inc_a(self) -> State { require self.a < 5; Self { ..self, a: self.a + 1 } }
+    action trip_b(self) -> State { require !self.b; Self { ..self, b: true } }
+    action next(self) -> State { any { self.inc_a(), self.trip_b() } }
+    fn inv(self) -> Bool { !self.b }
+}
+model m { init = State::init; next = State::next; invariants = [State::inv]; deadlock = false; }
+"#;
+    let p4 = load(bounded_por, "m");
+    let por_bounded =
+        Options { workers: 1, por: true, max_distinct: Some(3), ..Options::default() };
+    let r4 = check_on(&p4, &por_bounded, Backend::MachineCode);
+    assert!(
+        matches!(&r4.outcome, Outcome::InvariantViolated { name, .. } if name == "State::inv"),
+        "POR with max_distinct=3 must still catch depth-1 violation: {:?}",
+        r4.outcome
+    );
+    // Unbounded POR still catches it AND reduces states when safe.
+    let r4_unbounded = check_on(&p4, &por_opts, Backend::MachineCode);
+    assert!(matches!(&r4_unbounded.outcome, Outcome::InvariantViolated { name, .. } if name == "State::inv"));
+
+    // 5. `inductive` invariant referencing an auxiliary field NOT in `invariants`:
+    //    COI MUST keep `aux` live and only drop genuinely dead `noise`.
+    let ind_aux = r#"
+struct State { live: 0..=2, aux: 0..=2, noise: 0..=3 }
+impl State {
+    action init() -> State { State { live: 0, aux: 0, noise: 0 } }
+    action next(self) -> State {
+        State {
+            live: if self.live < 2 { self.live + 1 } else { 2 },
+            aux: if self.aux < 2 { self.aux + 1 } else { 2 },
+            noise: if self.noise < 3 { self.noise + 1 } else { 3 },
+        }
+    }
+    fn inv(self) -> Bool { self.live <= 2 }
+    fn ind(self) -> Bool { self.live == self.aux }
+}
+model m {
+    init = State::init;
+    next = State::next;
+    invariants = [State::inv];
+    inductive = [State::ind];
+    deadlock = false;
+}
+"#;
+    let p5 = load(ind_aux, "m");
+    let coi5 = spock_ir::coi::project_dead_fields(&p5).expect("expected `noise` to be dead");
+    assert_eq!(coi5.dead_fields, vec!["noise"]);
+    assert_eq!(coi5.live_fields, vec![0, 1], "`live` and `aux` must both stay live for `inductive`");
+}

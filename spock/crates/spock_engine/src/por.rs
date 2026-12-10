@@ -323,10 +323,14 @@ impl<'p> MaskAnalyzer<'p> {
                     self.expr_reads(body, state_locals, reads, can_err, seen_fns);
                 }
             }
+            ExprKind::Const(cid) => {
+                if let Some(val) = &self.p.consts[cid.index()].value {
+                    self.expr_reads(val, state_locals, reads, can_err, seen_fns);
+                }
+            }
             ExprKind::Bool(_)
             | ExprKind::Int(_)
             | ExprKind::Atom(_, _)
-            | ExprKind::Const(_)
             | ExprKind::Local(_)
             | ExprKind::BitVec(_) => {}
             ExprKind::Unary(op, e) => {
@@ -365,6 +369,10 @@ impl<'p> MaskAnalyzer<'p> {
                         | Builtin::Min
                         | Builtin::Max
                         | Builtin::ToNat
+                        | Builtin::RangeSet
+                        | Builtin::RangeSetExcl
+                        | Builtin::Subsets
+                        | Builtin::Maps
                         | Builtin::BitVec(_)
                 ) {
                     *can_err = true;
@@ -405,6 +413,7 @@ impl<'p> MaskAnalyzer<'p> {
                 for (path, v) in updates {
                     for ps in path {
                         if let PathStep::Index(ix) = ps {
+                            *can_err = true;
                             self.expr_reads(ix, state_locals, reads, can_err, seen_fns);
                         }
                     }

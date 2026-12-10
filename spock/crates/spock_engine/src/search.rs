@@ -1158,13 +1158,20 @@ fn run(
         }
         _ => None,
     };
+    // POR preserves unbounded safety & deadlock reachability (TypedTLA/POR.lean),
+    // not bounded exploration budgets because delaying an independent action can lengthen paths.
     let mut compiled = match compile(
         program,
         initial,
         &fns,
         &mut heap,
         backend,
-        CompileOptions { arms: arms.is_some(), gates, ops: false, por: options.por },
+        CompileOptions {
+            arms: arms.is_some(),
+            gates,
+            ops: false,
+            por: options.por && options.max_distinct.is_none(),
+        },
     ) {
         Ok(compiled) => compiled,
         Err(err) => {
