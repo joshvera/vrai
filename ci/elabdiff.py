@@ -50,6 +50,19 @@ GEN = [("specs/token_ring.spock", "tokenRing", "TokenRing"),
     ("../ci/vacuous/tick_spec.spock", "tickSpec", "TickSpec"),
     # M9: a model whose step overflows 64-bit integers.
     ("../ci/overflow/overflow.spock", "overflow", "Overflow"),
+    # M10: step properties, a terminal predicate, state and step constraints
+    # (Proofs/ElabConstrained*.lean).
+    ("specs/hour_clock.spock", "hourClock", "HourClock"),
+    ("specs/fifo.spock", "fifo", "Fifo"), ("specs/tcp.spock", "tcp", "Tcp"),
+    ("examples/reset_cause.spock", "resetCause", "ResetCause"),
+    ("examples/snapshot_order.spock", "snapshotOrder", "SnapshotOrder"),
+    ("examples/seat_reservations.spock", "seatReservations", "SeatReservations"),
+    # M10: `subsets`, `enabled`, a comprehension over a set of sequences, a model without
+    # states (Proofs/ElabWider*.lean).
+    ("specs/missionaries_and_cannibals.spock", "missionariesAndCannibals", "MissionariesAndCannibals"),
+    ("specs/dining_philosophers.spock", "diningPhilosophers", "DiningPhilosophers"),
+    ("specs/simple_math.spock", "simpleMath", "SimpleMath"),
+    ("specs/majority.spock", "majority", "Majority"),
     # M13: a violated `eventually(always(p))` (ci/live).
     ("../ci/live/token_ring_bump.spock", "tokenRingBump", "TokenRingBump")]
 
@@ -61,7 +74,17 @@ MUTATED = {"specs/token_ring.spock": [("six", 0)],
            # Sequences (`elab` lays them out itself), a recursive function and patterns.
            "specs/write_through_cache.spock": [("two_procs", 300)],
            "specs/scheduling_allocator.spock": [("refinement", 300)],
-           "specs/increment_seq.spock": [("seq_threads", 500)]}
+           "specs/increment_seq.spock": [("seq_threads", 500)],
+           # M10: step properties, state and step constraints, a terminal predicate.
+           "specs/hour_clock.spock": [("hc2", 100)],
+           "specs/history_idioms.spock": [("clean", 300), ("skip_step", 300),
+                                          ("revise_ready_step", 300), ("ship_held_step", 300),
+                                          ("unhold_ship_step", 300)],
+           "specs/fifo.spock": [("three_messages", 300)],
+           "specs/tcp.spock": [("two_peers", 300)],
+           "examples/reset_cause.spock": [("one_reader", 100)],
+           "examples/snapshot_order.spock": [("two_views", 100)],
+           "examples/seat_reservations.spock": [("first_booking_wins", 100)]}
 
 def stem(spec):
     return spec.replace("/", "_")[: -len(".spock")]
@@ -233,6 +256,11 @@ def diff(a):
             t0 = time.time()
             deps = deps_args(a.spock, specs[l["spec"]], a.ast) if l["spec"] in specs else []
             res = diff_one(a.pipeline, l["spec"], l["model"], ir, a.max_states, a.samples, a.timeout, deps)
+            if res["class"] == "timeout" and a.samples:
+                # A step may cost too much at a random typed state (the subsets of a large
+                # set, say): the states of the model alone.
+                res = diff_one(a.pipeline, l["spec"], l["model"], ir, a.max_states, 0, a.timeout, deps)
+                res["reachable_only"] = True
             res["secs"] = round(time.time() - t0, 2)
         res["model"] = name
         if res["class"] == "mismatch" and name in allow:
@@ -240,16 +268,19 @@ def diff(a):
         c[res["class"]] += 1
         results.append(res)
         extra = res.get("mismatches", [res.get("error", "")])[:1] if res["class"] != "agree" else ""
+        if res.get("reachable_only"):
+            extra = "the states of the model only: the samples timed out"
         print(f"{res['class']:9} {name} states={res.get('states', '-')} sampled={res.get('sampled', '-')} "
               f"agree={res.get('agree', '-')} {extra}")
     totals = {"models": len(results), **c,
               "states": sum(r.get("states", 0) for r in results),
               "sampled": sum(r.get("sampled", 0) for r in results),
               "comparisons_agreeing": sum(r.get("agree", 0) for r in results),
-              "inconclusive": sum(r.get("inconclusive", 0) for r in results)}
+              "inconclusive": sum(r.get("inconclusive", 0) for r in results),
+              "reachable_only": [r["model"] for r in results if r.get("reachable_only")]}
     json.dump({"totals": totals, "models": results}, open(os.path.join(a.work, "diff.json"), "w"), indent=1)
     print(json.dumps(totals))
-    if c["mismatch"] or c["crash"]:
+    if c["mismatch"] or c["crash"] or c["timeout"]:
         sys.exit(1)
 
 # One-token mutations: (pattern, replacement).
@@ -258,50 +289,75 @@ OPS = [(r">=", ">"), (r"<=", "<"), (r"(?<![=!<>-])>(?![=>])", ">="), (r"(?<![=!<
        (r"\ball\b", "exists"), (r"\bexists\b", "all"), (r"\+ 1\b", "+ 2"), (r"- 1\b", "- 2"),
        (r"-1\b", "0"), (r"!(?=[a-z(])", ""), (r"\bin\b(?= self|\s+q\b)", "!= "),
        # sequences: the rest of a queue for the queue, a range from 1 for one from 0
-       (r"\.tail\(\)", ""), (r"\b0\.\.", "1..")]
+       (r"\.tail\(\)", ""), (r"\b0\.\.", "1.."),
+       (r"%", "/"), (r"\btrue\b", "false"), (r"\bfalse\b", "true")]
+
+# M10. In a predicate of a step, `fn f(self, next: State)`: one state for the other.
+STEP_OPS = [(r"\bnext\b", "self"), (r"\bself\b", "next")]
+
+# M10. In a model's settings: a list of constraints or step properties emptied, a step
+# property made a step constraint and back, the terminal predicate dropped. spock's IR of
+# the original keeps the setting, so the diff's comparison of the settings must kill each.
+SETTING_OPS = [(r"\b(constraints|step_constraints|step_properties) = \[[^\]]+\]", r"\1 = []"),
+               (r"\bstep_properties(?= = \[[^\]])", "step_constraints"),
+               (r"\bstep_constraints(?= = \[[^\]])", "step_properties"),
+               (r"\bterminal = [^;]+;", "")]
+
+def braces(src, i):
+    """The end of the block that opens at `src[i]`."""
+    depth, j = 0, i
+    while True:
+        depth += {"{": 1, "}": -1}.get(src[j], 0)
+        if depth == 0:
+            return j
+        j += 1
 
 def bodies(src):
-    """(kind, name, start, end) of every `fn` and `action` body."""
+    """(kind, name, start, end, ops) of every `fn` and `action` body, and of every `model`
+    and `spec` block (kind `model`): where each list of operators applies."""
     out = []
     for m in re.finditer(r"\b(fn|action)\s+(\w+)\s*\(", src):
         i = src.index("{", m.end())
-        depth, j = 0, i
-        while True:
-            depth += {"{": 1, "}": -1}.get(src[j], 0)
-            if depth == 0:
-                break
-            j += 1
-        out.append((m.group(1), m.group(2), i, j))
+        step = re.match(r"\s*self\s*,\s*\w+\s*:\s*State\s*\)", src[m.end():i])
+        out.append((m.group(1), m.group(2), i, braces(src, i), OPS + (STEP_OPS if step else [])))
+    for m in re.finditer(r"^(?:model|spec)\s+(\w+)[^{\n]*\{", src, re.M):
+        out.append(("model", m.group(1), m.end() - 1, braces(src, m.end() - 1), SETTING_OPS))
     return out
 
 def mutants_of(src):
     """(kind, function, line, description, mutated source) for each mutation site."""
     comment = [(m.start(), m.end()) for m in re.finditer(r"//[^\n]*", src)]
-    for kind, name, lo, hi in bodies(src):
-        for pat, rep in OPS:
+    for kind, name, lo, hi, ops in bodies(src):
+        for pat, rep in ops:
             for m in re.finditer(pat, src[lo:hi]):
                 s, e = lo + m.start(), lo + m.end()
-                if any(a <= s < b for a, b in comment) or src[s:e] == rep:
+                new = m.expand(rep)
+                if any(a <= s < b for a, b in comment) or src[s:e] == new:
                     continue
                 line = src.count("\n", 0, s) + 1
-                yield kind, name, line, f"{src[s:e]} -> {rep or '(dropped)'}", src[:s] + rep + src[e:]
+                yield kind, name, line, f"{src[s:e]} -> {new or '(dropped)'}", src[:s] + new + src[e:]
 
 def mutants(a):
     os.makedirs(a.work, exist_ok=True)
     report, c = [], collections.Counter()
     for spec, models in MUTATED.items():
-        src_path = os.path.join(a.specs, os.path.relpath(spec, "specs"))
+        if a.only and a.only not in spec:
+            continue
+        # `spec` is under `specs/` or `examples/` of the spock tree that holds SPECS_DIR.
+        top, rel = spec.split("/", 1)
+        specs = os.path.join(os.path.dirname(os.path.abspath(a.specs)), top)
+        src_path = os.path.join(specs, rel)
         src = open(src_path).read()
         # The mutant stands where the original does, among copies of the other files, so that
         # its `use`s resolve.
-        root = os.path.join(a.work, "root", "specs")
+        root = os.path.join(a.work, "root", top)
         shutil.rmtree(os.path.join(a.work, "root"), ignore_errors=True)
         os.makedirs(root)
-        for f in os.listdir(a.specs):
+        for f in os.listdir(specs):
             if f != os.path.basename(src_path):
-                (shutil.copytree if os.path.isdir(os.path.join(a.specs, f)) else shutil.copy)(
-                    os.path.join(a.specs, f), os.path.join(root, f))
-        mut_path = os.path.join("specs", os.path.basename(src_path))
+                (shutil.copytree if os.path.isdir(os.path.join(specs, f)) else shutil.copy)(
+                    os.path.join(specs, f), os.path.join(root, f))
+        mut_path = spec
         cwd = os.path.join(a.work, "root")
         out = os.path.join(a.work, "out")
         os.makedirs(out, exist_ok=True)
@@ -324,7 +380,11 @@ def mutants(a):
                            capture_output=True, text=True)
         deps = deps_args(cwd, mut_path, used)
         def counts(ast, model):
-            r = run([a.pipeline, "count", ast, model] + deps, 120)
+            # A mutant without a constraint may have no finite count.
+            try:
+                r = run([a.pipeline, "count", ast, model] + deps, 30)
+            except subprocess.TimeoutExpired:
+                return None
             return r.stdout.strip() if r.returncode == 0 else None
         orig_counts = {m: counts(orig_ast, m) for m, _ in models}
         for kind, fn, line, what, text in mutants_of(src):
@@ -336,7 +396,10 @@ def mutants(a):
                 export(a.ast_dump, text)
                 ast = os.path.join(out, stem(spec) + ".json")
                 entry["class"] = "survived"
-                for model, max_states in models:
+                # A mutant of a model's settings is diffed on that model.
+                own = os.path.join(a.ir, f"{stem(spec)}__{fn}.json")
+                on = [(fn, models[0][1])] if kind == "model" and os.path.exists(own) else models
+                for model, max_states in on:
                     ir = os.path.join(a.ir, f"{stem(spec)}__{model}.json")
                     full = max_states or (5000 if fn == "init" else 0)
                     res = diff_one(a.pipeline, ast, model, ir, full, a.samples, 600, deps)
@@ -385,6 +448,7 @@ def main():
     m = sub.add_parser("mutants"); m.add_argument("pipeline"); m.add_argument("ast_dump")
     m.add_argument("ir_dump"); m.add_argument("specs"); m.add_argument("ir"); m.add_argument("work")
     m.add_argument("--samples", type=int, default=2000); m.add_argument("--expected")
+    m.add_argument("--only")
     m.set_defaults(f=mutants)
     r = sub.add_parser("refines"); r.add_argument("pipeline"); r.add_argument("ast"); r.add_argument("ir")
     r.add_argument("spock"); r.add_argument("expected")

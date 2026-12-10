@@ -141,7 +141,9 @@ def hoistFair (lo : Nat) : List Fair → Hoist (List Fair)
   | [] => fun t => ([], t)
   | f :: fs => Hoist.map2 (fun a fs => ⟨f.strong, a⟩ :: fs) (hoistA lo f.act) (hoistFair lo fs)
 
-/-- `hoistE` and `hoistA` on every part of a model. The mode (`Model.cfg`) is the model's. -/
+/-- `hoistE` and `hoistA` on the parts of a model that `Safe` and `Refines` read. The mode
+(`Model.cfg`) is the model's. Constraints, step properties and a terminal predicate stay as
+they are: the checks on representatives reject a model that has them (`Model.plain`). -/
 def hoistModel (lo : Nat) (M : Model) : Hoist Model := fun t =>
   let as := hoistEs lo M.assumes t
   let i := hoistA lo M.init as.2
@@ -170,10 +172,11 @@ def elabModelSym (file : File) (name : String) (fuel : Nat := defaultFuel) : E S
   let m := hoistModel blockSize c.model []
   return ⟨m.1, m.2.map (·.2), sym⟩
 
-/-- **A spock model is safe**, proved on the orbit representatives of its declared symmetry:
-`Safe` of the closed model that `elabModelSym` gives. -/
+/-- **A spock model without constraints, step properties or a terminal predicate is safe**,
+proved on the orbit representatives of its declared symmetry: what `elabModelSym` gives is
+`Model.plain`, and its closed model is `Safe`. -/
 def ElabSafeSym (file : File) (name : String) : Prop :=
-  ∃ S, elabModelSym file name = .ok S ∧ Safe S.closed
+  ∃ S, elabModelSym file name = .ok S ∧ S.model.plain = true ∧ Safe S.closed
 
 /-- Run a checker on what `elabModelSym` gives. -/
 def checkElabSym (file : File) (name : String) (check : SymModel → Bool) : Bool :=
@@ -183,10 +186,12 @@ def checkElabSym (file : File) (name : String) (check : SymModel → Bool) : Boo
 
 /-- **Refinement `k` of a spock model holds**, the model is safe and its fairness is machine
 closed, proved on the orbit representatives of the model's declared symmetry: `ClosedRefines`
-of what `elabRefineSym` gives. -/
+of what `elabRefineSym` gives, a model and a spec without constraints, step properties or a
+terminal predicate. -/
 def ElabRefinesSym (file : File) (deps : List (String × File)) (name : String) (k : Nat := 0) :
     Prop :=
-  ∃ S, elabRefineSym file deps name k = .ok S ∧ ClosedRefines S.sm.closed S.sa.closed S.f
+  ∃ S, elabRefineSym file deps name k = .ok S ∧ S.model.plain = true ∧ S.spec.plain = true ∧
+    ClosedRefines S.sm.closed S.sa.closed S.f
 
 /-- Run a refinement checker on what `elabRefineSym` gives. -/
 def checkElabRefineSym (file : File) (deps : List (String × File)) (name : String) (k : Nat)
@@ -200,21 +205,27 @@ def symFrame : Nat := 96
 
 /-- **The safety verdict on representatives.** -/
 theorem elabSafeSym {file : File} {name : String} {fuel : Nat}
-    (h : checkElabSym file name (fun S => verifyIRSym S (frame := symFrame) (fuel := fuel)) =
-      true) : ElabSafeSym file name := by
+    (h : checkElabSym file name (fun S =>
+      S.model.plain && verifyIRSym S (frame := symFrame) (fuel := fuel)) = true) :
+    ElabSafeSym file name := by
   unfold checkElabSym at h
   split at h
-  · next S hS => exact ⟨S, hS, verifyIRSym_sound h⟩
+  · next S hS =>
+    simp only [Bool.and_eq_true] at h
+    exact ⟨S, hS, h.1, verifyIRSym_sound h.2⟩
   · cases h
 
 /-- **The refinement verdict on representatives.** -/
 theorem elabRefinesSym {file : File} {deps : List (String × File)} {name : String}
     {k fuel : Nat}
-    (h : checkElabRefineSym file deps name k (fun S => verifyRefineSym S (frame := symFrame) (fuel := fuel)) =
-      true) : ElabRefinesSym file deps name k := by
+    (h : checkElabRefineSym file deps name k (fun S => S.model.plain && S.spec.plain &&
+      verifyRefineSym S (frame := symFrame) (fuel := fuel)) = true) :
+    ElabRefinesSym file deps name k := by
   unfold checkElabRefineSym at h
   split at h
-  · next S hS => exact ⟨S, hS, verifyRefineSym_sound h⟩
+  · next S hS =>
+    simp only [Bool.and_eq_true] at h
+    exact ⟨S, hS, h.1.1, h.1.2, verifyRefineSym_sound h.2⟩
   · cases h
 
 end Pipeline.Surface

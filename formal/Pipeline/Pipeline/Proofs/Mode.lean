@@ -22,7 +22,7 @@ namespace Pipeline.Proofs
 
 open TypedTLA
 open Pipeline.IR
-open Pipeline.Surface (OfElab ElabSafe elabUnsafeK elabSafeK Gen.overflow)
+open Pipeline.Surface (OfElab ElabSafe ElabUnsafe elabUnsafeK elabSafeK Gen.overflow)
 
 /-! ### Recursion -/
 
@@ -86,7 +86,7 @@ example : verifyIR (wide .checked64) 32 100 = false := by decide +kernel
 
 /-- **spock's `integer overflow` on `doubling`, as a Lean verdict** on the model `elabModel`
 makes of `ci/overflow/overflow.spock`. -/
-theorem overflowDoubling : OfElab Gen.overflow "doubling" (¬ Safe ·) :=
+theorem overflowDoubling : ElabUnsafe Gen.overflow "doubling" :=
   elabUnsafeK (fuel := 100) (by decide +kernel)
 
 /-- `bounded` stops below `2^62`: spock's `ok`. -/

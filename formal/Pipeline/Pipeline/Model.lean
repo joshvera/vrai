@@ -13,6 +13,10 @@ the transition relation is `evalAction`'s candidate set and an evaluation error 
 alone. A model carries its evaluation mode (`Model.cfg`): `M.ev` and `M.evA` are
 `TypedTLA.evalM` and `evalActionM` under it, and at the default mode they are `eval` and
 `evalAction` (`Model.ev_default`, `Model.evA_default`, `safe_default`).
+
+`Safe` is the whole verdict of a `Model.plain` model. A model with state or step constraints,
+step properties or a terminal predicate has the verdict `SafeC` (`Pipeline/Constrained.lean`),
+which is `Safe` on plain models (`safeC_iff_safe`).
 -/
 
 namespace Pipeline
@@ -46,8 +50,23 @@ structure Model where
   /-- The evaluation mode: the integer mode (`math`, or `checked64` as spock's engine) and
   the depth of recursive functions. The default is `TypedTLA.eval`'s (`Model.ev_default`). -/
   cfg : Cfg := {}
+  /-- State constraints, over `self` (spock's `constraints`). `Safe` does not speak about
+  them, nor about the three fields below; `SafeC` (`Pipeline/Constrained.lean`) does. -/
+  constraints : List Expr := []
+  /-- Step constraints, over `self` and `next` (spock's `step_constraints`). -/
+  stepConstraints : List Expr := []
+  /-- Step properties, over `self` and `next` (spock's `step_properties`). -/
+  stepProps : List Expr := []
+  /-- When set, a state without successors is a failure only where this is not `true`
+  (spock's `terminal`). -/
+  terminal : Option Expr := none
 
 namespace Model
+
+/-- A model without constraints, step properties or a terminal predicate: one whose whole
+safety verdict is `Safe`. -/
+def plain (M : Model) : Bool :=
+  M.constraints.isEmpty && M.stepConstraints.isEmpty && M.stepProps.isEmpty && M.terminal.isNone
 
 def env (s : Val) : ValEnv := ValEnv.extend (fun _ => none) "self" s
 

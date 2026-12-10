@@ -11,6 +11,7 @@ import Pipeline.LostUpdate
 import Pipeline.Verify
 import Pipeline.Live
 import Pipeline.Replay
+import Pipeline.Constrained
 import Pipeline.Fair
 import Pipeline.Refine
 import Pipeline.Scc
@@ -43,3 +44,7 @@ import Pipeline.Proofs.Lasso
 import Pipeline.Proofs.LassoNative
 import Pipeline.Proofs.ElabLasso
 import Pipeline.Proofs.ElabLassoNative
+import Pipeline.Proofs.ElabConstrained
+import Pipeline.Proofs.ElabConstrainedNative
+import Pipeline.Proofs.ElabWider
+import Pipeline.Proofs.ElabWiderNative

@@ -28,7 +28,7 @@ jobs:
     # Adds about 9 minutes of CPU to the build (4 proof files; the kernel one peaks near 6 GB).
     # M13: liveness violations (Pipeline/Lasso, LiveRefute, FindLasso): a fair lasso found in
     # the term and checked on the source semantics gives ¬Stab, ¬LeadsTo or ¬Refines.
-    runs-on: jog
+    runs-on: jog-4vcpu  # 16 GB: Proofs.ElabWider OOMs the 8 GB runner
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
@@ -63,8 +63,9 @@ jobs:
         run: |
           (cd formal/Pipeline && lake build pipeline)
           python3 ci/elabdiff.py census formal/Pipeline/.lake/build/bin/pipeline ast work-elab
+      # game_of_life four_by_four enumerates 65,536 initial grids: 256 s locally, over 300 s on jog-4vcpu.
       - name: pointwise diff of every accepted model against spock's IR
-        run: python3 ci/elabdiff.py diff formal/Pipeline/.lake/build/bin/pipeline ast ir work-elab --max-states 300 --samples 200 --timeout 300
+        run: python3 ci/elabdiff.py diff formal/Pipeline/.lake/build/bin/pipeline ast ir work-elab --max-states 300 --samples 200 --timeout 900
       - name: source mutants of six specs (three with sequences) the diff kills
         run: >
           python3 ci/elabdiff.py mutants formal/Pipeline/.lake/build/bin/pipeline

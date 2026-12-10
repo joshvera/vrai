@@ -461,9 +461,11 @@ set of values that are not scalars, and the settings `constraints`, `step_proper
 the atom block `i + 1` (`symBlocks`; other types stay in block 0), in the model and in the
 spec. `hoist` then turns every maximal literal that holds an atom of a permuted block (a type's
 domain, the quorums) into a constant, one per value, because `evalS` refuses such a literal.
-`ElabRefinesSym file deps name k := ∃ S, elabRefineSym file deps name k = .ok S ∧ ClosedRefines
-S.sm.closed S.sa.closed S.f` and `ElabSafeSym` are the statements; `elabRefinesSym` and
-`elabSafeSym` prove them from the check. They differ from `ElabRefines` and `ElabSafe` in the
+`ElabRefinesSym file deps name k := ∃ S, elabRefineSym file deps name k = .ok S ∧
+S.model.plain = true ∧ S.spec.plain = true ∧ ClosedRefines S.sm.closed S.sa.closed S.f` and
+`ElabSafeSym` are the statements; `elabRefinesSym` and `elabSafeSym` prove them from the check.
+`hoist` keeps the model's mode (`Model.cfg`), and a model or spec with a constraint, a step
+property or a terminal predicate (M10, `Model.plain`) is rejected, as by `ElabRefines`. They differ from `ElabRefines` and `ElabSafe` in the
 numbering of atoms and the constants' names. Like `elab`, `hoist` is a definition: the evidence
 that it changes nothing is `scripts/counts.lean` (spock's counts of representatives) and that a
 constant the symmetry moves fails `tableOk`. `elabModelSym` takes no used files, as `elabModel`.

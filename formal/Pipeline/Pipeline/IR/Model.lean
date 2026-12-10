@@ -17,8 +17,10 @@ import Cert.Spock
 * function `fnAt M fns j`, after those, is the `j`-th of the expressions `fns` over `self`
   given with the model: a refinement mapping, or the state predicates of a temporal property.
 
-It is `none` when `lowerE` or `lowerA` rejects a part of the model, and when the model has a
-recursive function and a depth (`Model.cfg`) below the IR's.
+It is `none` when `lowerE` or `lowerA` rejects a part of the model, when the model has a
+recursive function and a depth (`Model.cfg`) below the IR's, and when the model is not
+`Model.plain`: constraints, step properties and a terminal predicate are not lowered (M10), so
+the IR route gives no verdict about a model that has them.
 
 `Lowers M c` is what the checker needs of a context `c` for `M`: the reference evaluator's
 `initStates`, `successors` and `predicate` on `c`, when they answer, answer as Typed TLA does on
@@ -157,7 +159,7 @@ def lowerModel (M : Model) (N : Nat) (fns : List Expr := []) : Option Program :=
   let is ← lowerAll N T selfScope M.invs
   let fs ← lowerFair N T M.fairness
   let gs ← lowerAll N T selfScope fns
-  if 0 < N ∧ (T = [] ∨ SpockIR.maxDepth ≤ M.cfg.fuel) then
+  if 0 < N ∧ M.plain = true ∧ (T = [] ∨ SpockIR.maxDepth ≤ M.cfg.fuel) then
     pure (program N (conj as) i nx (conj is) M.deadlock [] recs fs gs)
   else none
 
@@ -359,7 +361,7 @@ theorem lowerModel_parts {M : Model} {N : Nat} {fns : List Expr} {P : Program}
   obtain ⟨recs, hrecs, as, has, i, hi, nx, hnx, is, his, fs, hfs, gs, hgs, h⟩ := h
   split at h
   · next hc =>
-    obtain ⟨hN, hd⟩ := hc
+    obtain ⟨hN, -, hd⟩ := hc
     cases h
     exact ⟨recs, as, i, nx, is, fs, gs, rfl, hN, lowerFns_length hrecs, has, hi, hnx, his, hfs,
       hgs, fun hR => Rel.ofEnv hR (tableIn_program hN hrecs) hd⟩

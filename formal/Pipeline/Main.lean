@@ -40,7 +40,7 @@ def main (args : List String) : IO UInt32 := do
       IO.println (Lean.Json.mkObj [("rejected", e)]).compress
       return 2
   | "count" :: ast :: model :: deps =>
-    match elabFull (← load ast) model defaultFuel (← loadDeps deps) >>= (Pipeline.counts ·.model) with
+    match elabFull (← load ast) model defaultFuel (← loadDeps deps) >>= (Pipeline.countsC ·.model) with
     | .ok (d, g) => IO.println s!"{d} distinct, {g} generated"; return 0
     | .error e => IO.eprintln e; return 1
   | "refine" :: ast :: model :: k :: deps =>
