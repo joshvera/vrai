@@ -499,18 +499,22 @@ theorem allField_of {ups : List Up} (h : allFieldB ups = true) : AllField (ups.m
     | field i => exact ⟨i, pa.map PStep.ir, rfl⟩
     | index _ _ => simp at this
 
-/-- Two keys that are the same simple expression: a local, a literal, a constant. -/
+/-- Two keys that are the same simple expression: a local, a literal, a constant, or a field
+or component of such. -/
 def sameKey : SpockIR.Expr → SpockIR.Expr → Bool
   | .mk (.local_ a) t, .mk (.local_ b) t' => a == b && t == t'
   | .mk (.int a) t, .mk (.int b) t' => a == b && t == t'
   | .mk (.bool a) t, .mk (.bool b) t' => a == b && t == t'
   | .mk (.const a) t, .mk (.const b) t' => a == b && t == t'
   | .mk (.atom ta a) t, .mk (.atom tb b) t' => ta == tb && a == b && t == t'
+  | .mk (.field a i) t, .mk (.field b j) t' => i == j && t == t' && sameKey a b
+  | .mk (.component a i) t, .mk (.component b j) t' => i == j && t == t' && sameKey a b
   | _, _ => false
 
-theorem sameKey_eq {a b : SpockIR.Expr} (h : sameKey a b = true) : a = b := by
-  unfold sameKey at h
-  split at h <;> simp_all
+theorem sameKey_eq : ∀ {a b : SpockIR.Expr}, sameKey a b = true → a = b
+  | .mk k t, .mk k' t', h => by
+    cases k <;> cases k' <;> simp only [sameKey, Bool.and_eq_true, beq_iff_eq, Bool.false_eq_true] at h <;>
+      first | simp_all; done | (obtain ⟨⟨rfl, rfl⟩, h⟩ := h; rw [sameKey_eq h])
 
 /-- The updates after the first at the same key `k`, with the key step dropped, and the rest. -/
 def keyGroup (k : SpockIR.Expr) : List Up → List Up × List Up
