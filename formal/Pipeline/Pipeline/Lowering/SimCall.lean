@@ -146,6 +146,23 @@ theorem eval_lets {cfg : Cfg} (hc : cfg = Pipeline.Surface.elabCfg) : ∀ {es : 
   | [], [], _ :: _, _, _, _, _, _, _, _, _, hl, _, _, _ => by simp at hl
   | _ :: _, _ :: _, [], _, _, _, _, _, _, _, _, hl, _, _, _ => by simp at hl
 
+/-- A callee's frame of arguments `vals` is related to the caller's environment with each
+parameter variable bound to its argument's image. -/
+theorem rel_params {ρ : ValEnv} {xs : List Var} {tys : List TyId} {vals : List IVal} {n : Nat}
+    (hn : xs.Nodup) (hl : xs.length = vals.length) (hle : vals.length ≤ n)
+    (hv : VTL C.c.prog tys vals) :
+    Rel C n (paramScope 0 xs tys) (extendAll ρ xs (bkL C.c.prog vals))
+      (SpockIR.Env.ofArgs vals n) := by
+  obtain ⟨hsz, hget⟩ := ofArgs_rel (vals := vals) (n := n) hle
+  refine ⟨hsz, fun l x t hlk => ?_⟩
+  obtain ⟨i, rfl, hx, ht⟩ := paramScope_lookup hlk
+  have hi : i < vals.length := by
+    rw [← hl]; exact (List.getElem?_eq_some_iff.1 hx).1
+  refine ⟨vals[i], by rw [Nat.zero_add, hget i hi, List.getElem?_eq_getElem hi], ?_, ?_⟩
+  · rw [extendAll_get hn (by rw [length_bkL]; omega) hx]
+    simp [bkL_eq_map, hi]
+  · exact VTL.get hv ht (List.getElem?_eq_getElem hi)
+
 /-- A call, inlined. -/
 theorem sim_call {f : SpockIR.FnId} {fn : SpockIR.Function} {args : List SpockIR.Expr}
     {targs : List TypedTLA.Expr} {xs : List Var} {tb : TypedTLA.Expr} {ty : TyId}
@@ -161,17 +178,7 @@ theorem sim_call {f : SpockIR.FnId} {fn : SpockIR.Function} {args : List SpockIR
   obtain ⟨e1, v1⟩ := eval_lets rfl (δ := δ) tb hs hl hu hR hv'
   have hvl : vals.length = args.length := by
     have := v1.length; rw [List.length_map] at this; omega
-  obtain ⟨hsz, hget⟩ := ofArgs_rel (vals := vals) (n := fn.locals.length) (by omega)
-  have hR' : Rel C fn.locals.length (paramScope 0 xs (args.map tyOf))
-      (extendAll ρ xs (bkL C.c.prog vals)) (SpockIR.Env.ofArgs vals fn.locals.length) := by
-    refine ⟨hsz, fun l x t hlk => ?_⟩
-    obtain ⟨i, rfl, hx, ht⟩ := paramScope_lookup hlk
-    have hi : i < vals.length := by
-      rw [hvl, ← hl]; exact (List.getElem?_eq_some_iff.1 hx).1
-    refine ⟨vals[i], by rw [Nat.zero_add, hget i hi, List.getElem?_eq_getElem hi], ?_, ?_⟩
-    · rw [extendAll_get hn (by rw [length_bkL]; omega) hx]
-      simp [bkL_eq_map, hi]
-    · exact VTL.get v1 ht (List.getElem?_eq_getElem hi)
+  have hR' := rel_params (ρ := ρ) hn (by omega) (by omega) v1 (n := fn.locals.length)
   obtain ⟨e2, v2⟩ := hb m' fuel' δ _ _ w hR' hbody
   exact ⟨by rw [e1]; exact e2, hty ▸ v2⟩
 
