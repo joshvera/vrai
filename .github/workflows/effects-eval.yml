@@ -44,10 +44,15 @@ jobs:
             --repeats ${{ inputs.repeats || '7' }} --workers 1 --out rq1-${{ matrix.backend }}
           cat rq1-${{ matrix.backend }}/rq1.md >> "$GITHUB_STEP_SUMMARY"
       - name: RQ1 with the base engine
-        working-directory: spock
+        # The base engine predates the trait syntax, so it runs the benchmarks (and rq1.py) as
+        # they were written with `interface`, at 57e2bbf; their IR is identical to the trait form.
         run: |
-          python3 bench/effects/rq1.py --spock /tmp/base/spock/target/release/spock --backends ${{ matrix.backend }} \
-            --repeats ${{ inputs.repeats || '7' }} --workers 1 --out rq1-${{ matrix.backend }}/base
+          git fetch -q --depth=1 origin 57e2bbf362c91a6a51e409dd9267d8f4addd4d1f
+          git worktree add -q /tmp/bench 57e2bbf362c91a6a51e409dd9267d8f4addd4d1f
+          (cd /tmp/bench/spock && python3 bench/effects/rq1.py --spock /tmp/base/spock/target/release/spock \
+            --backends ${{ matrix.backend }} --repeats ${{ inputs.repeats || '7' }} --workers 1 \
+            --out "$GITHUB_WORKSPACE/spock/rq1-${{ matrix.backend }}/base")
+          cd spock
           echo "### base engine (644a87d)" >> "$GITHUB_STEP_SUMMARY"
           cat rq1-${{ matrix.backend }}/base/rq1.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
