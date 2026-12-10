@@ -238,12 +238,14 @@ impl State {
     action stay(self) -> State { self }
     action next(self) -> State { any { self.inc(), self.dec(), self.stay() } }
     fn monotone(self, next: State) -> Bool { next.x > self.x }
+    fn small(self) -> Bool { -100 <= self.x && self.x <= 100 }
 }
 model ok {
     const ALLOW_DEC = false;
     init = State::init;
     next = State::next;
     step_properties = [State::monotone];
+    constraints = [State::small];
 }
 model bad {
     ..ok;
@@ -1851,16 +1853,25 @@ model tiny { init = State::init; next = State::next; deadlock = false; invariant
     let abs_derived = r#"
 const N: Int;
 const LAST: Int = N - 1;
+fn positive() -> Bool { N >= 1 }
 struct State { x: Int }
 impl State {
     action init() -> State { State { x: LAST } }
     action next(self) -> State { self }
     fn ok(self) -> Bool { self.x == N - 1 }
 }
-model plain { init = State::init; next = State::next; deadlock = false; invariants = [State::ok]; }
+model plain { init = State::init; next = State::next; deadlock = false; assumptions = [positive]; invariants = [State::ok]; }
+model any_n { ..plain; assumptions = []; }
 "#;
     let ad = load_inline_abstract(abs_derived, Some("plain"));
     assert_eq!(prove(&ad, &ProveOptions::default()).outcome, ProveOutcome::Proved);
+    // Without the assumption `N - 1` overflows at the least integer: integers are checked 64-bit.
+    let ad = load_inline_abstract(abs_derived, Some("any_n"));
+    assert!(
+        matches!(prove(&ad, &ProveOptions::default()).outcome,
+            ProveOutcome::Error { ref message, .. } if message.contains("integer overflow")),
+        "an unbound N must owe the bounds VC of N - 1"
+    );
 }
 
 #[test]
@@ -2855,29 +2866,43 @@ model m {
         "P2-AA real bug failing final step_constraint must triage Reachable in 1 step: {p2aa_triaged:?}"
     );
 
-    // P2-AB: SafetyInvariant CTIs (`post == None`) check `s_d` directly even when `s_d` fails a
-    // `state_constraint` or the step into `s_d` fails a `step_constraint`, whereas `inc preserves
-    // le2` (`post == Some`) still requires `s_d` to be explored.
+    // P2-AB: a state the constraints exclude is still checked. `prove` assumes the state
+    // constraints of a pre-state (F0017 M1c), so the violation at `x = 2` is a failed obligation
+    // about an excluded successor of `x = 1`, or an excluded initial state, and `inc preserves
+    // le2` is proved: its pre-state `x = 2` is outside the model. A step constraint says nothing
+    // of a pre-state, so there the SafetyInvariant CTI at `x = 2` (`post == None`) remains, and
+    // triage checks `s_d` directly though the step into it fails the step constraint.
     let p2ab_src = std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../redteam/repros/smt/p2ab_triage_safety_target_constrained.spock"),
     )
     .expect("read p2ab repro");
-    for (model_name, expected_len) in
-        [("state_constraint", 3usize), ("step_constraint", 3usize), ("initial", 1usize)]
-    {
+    let excluded_successor =
+        "State::inc establishes State::le1 at a successor the constraints exclude";
+    let excluded_initial =
+        "State::init_two#1 establishes State::le1 at an initial state the constraints exclude";
+    for (model_name, expected_labels, expected_len) in [
+        ("state_constraint", vec![excluded_successor], 2usize),
+        ("step_constraint", vec![excluded_successor, "inductive implies State::le1"], 3usize),
+        ("initial", vec![excluded_initial, excluded_successor], 2usize),
+    ] {
         let p2ab_prog = load_inline(&p2ab_src, Some(model_name));
         let p2ab_rep = prove(&p2ab_prog, &ProveOptions { no_cache: true, ..Default::default() });
+        let ProveOutcome::Failed { failures } = &p2ab_rep.outcome else {
+            panic!("P2-AB {model_name}: {p2ab_rep:#?}");
+        };
+        let labels: Vec<&str> = failures.iter().map(|f| f.label.as_str()).collect();
+        assert_eq!(labels, expected_labels, "P2-AB {model_name}");
         let p2ab_triaged = triage_failure_ctis(&p2ab_prog, &p2ab_rep, &TriageOptions::default());
         assert!(
             p2ab_triaged.iter().any(|r| {
                 matches!(r, Some(CtiReachability::Reachable { witness }) if witness.len() == expected_len)
             }),
-            "P2-AB {model_name}: SafetyInvariant CTI must triage Reachable with {expected_len} states: {p2ab_triaged:?}"
+            "P2-AB {model_name}: a CTI must triage Reachable with {expected_len} states: {p2ab_triaged:?}"
         );
         assert!(
-            p2ab_triaged.iter().any(|r| matches!(r, Some(CtiReachability::Unreachable { .. }))),
-            "P2-AB {model_name}: constrained step CTI must triage Unreachable: {p2ab_triaged:?}"
+            !p2ab_triaged.iter().any(|r| matches!(r, Some(CtiReachability::Unreachable { .. }))),
+            "P2-AB {model_name}: every CTI is a real violation: {p2ab_triaged:?}"
         );
     }
 }

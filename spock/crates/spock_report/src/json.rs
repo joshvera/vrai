@@ -748,6 +748,9 @@ struct ProveJson<'a> {
     unknown: usize,
     seconds: f64,
     unchecked: Vec<String>,
+    /// The constraints the proof assumes: it is of the constrained model.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    assumed: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     failures: Vec<JsonFailure<'a>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -838,6 +841,7 @@ pub fn prove_error_assessed(
         unknown: 0,
         seconds: 0.0,
         unchecked: Vec::new(),
+        assumed: Vec::new(),
         failures: Vec::new(),
         unknowns: Vec::new(),
         assessment,
@@ -934,6 +938,7 @@ pub fn prove_report_assessed(
         unknown: report.unknown,
         seconds: report.elapsed.as_secs_f64(),
         unchecked: crate::smt_unchecked(program),
+        assumed: crate::smt_assumed(program),
         failures,
         unknowns,
         assessment,

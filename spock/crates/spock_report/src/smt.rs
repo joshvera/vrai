@@ -49,6 +49,18 @@ pub fn smt_unchecked(program: &Program) -> Vec<String> {
     out
 }
 
+/// The constraints and step constraints of `program`'s model, which `spock prove` assumes: it
+/// proves the constrained system (F0017 M1c), in which a state they exclude has no successor.
+pub fn smt_assumed(program: &Program) -> Vec<String> {
+    let model = &program.model;
+    model
+        .constraints
+        .iter()
+        .chain(&model.step_constraints)
+        .map(|fid| program.fns[fid.index()].name.clone())
+        .collect()
+}
+
 fn temporal_is_smt_safety(t: &Temporal) -> bool {
     match t {
         Temporal::And(xs) => xs.iter().all(temporal_is_smt_safety),
@@ -194,6 +206,15 @@ pub fn prove_with_triage(
         ProveOutcome::Error { .. } => {
             let _ = writeln!(out, "{model}: error in {elapsed}");
         }
+    }
+    let assumed = smt_assumed(program);
+    if !assumed.is_empty() && !matches!(report.outcome, ProveOutcome::Error { .. }) {
+        let _ = writeln!(
+            out,
+            "note: assumed by `spock prove`: constraints {} (the constrained model: a state they \
+             exclude is checked and has no successor)",
+            assumed.join(", ")
+        );
     }
     if !unchecked.is_empty() && !matches!(report.outcome, ProveOutcome::Error { .. }) {
         let _ = writeln!(out, "warning: not checked by `spock prove`: {}", unchecked.join(", "));

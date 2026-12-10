@@ -373,9 +373,15 @@ fn prove(
     let report = spock_smt::prove_with_progress(&loaded.program, &options, &progress);
     let triage = triage(&loaded.program, &report, settings, context);
     let unchecked = spock_report::smt_unchecked(&loaded.program);
+    let assumed = spock_report::smt_assumed(&loaded.program);
     let Loaded { program, expect, .. } = loaded;
-    let answer =
-        Answer::Proved { report, triage, unchecked, checked_vacuity: settings.check_vacuity };
+    let answer = Answer::Proved {
+        report,
+        triage,
+        unchecked,
+        assumed,
+        checked_vacuity: settings.check_vacuity,
+    };
     CaseRun {
         actual: Actual::Answered { program: Box::new(program), expect, answer },
         notes: Vec::new(),

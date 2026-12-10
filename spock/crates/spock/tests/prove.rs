@@ -31,11 +31,13 @@ impl State {
     action init() -> State { State { x: 0 } }
     action inc(self) -> State { Self { ..self, x: self.x + 1 } }
     fn nonneg(self) -> Bool { self.x >= 0 }
+    fn small(self) -> Bool { self.x <= 1000 }
 }
 model m {
     init = State::init;
     next = State::inc;
     invariants = [State::nonneg];
+    constraints = [State::small];
 }
 "#,
     );
@@ -45,11 +47,17 @@ model m {
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert!(stdout.contains("m: proved "), "stdout: {stdout}");
     assert!(stdout.contains('🖖'), "stdout: {stdout}");
+    // The proof is of the constrained model, and says so.
+    assert!(
+        stdout.contains("note: assumed by `spock prove`: constraints State::small"),
+        "stdout: {stdout}"
+    );
 
     let out = spock().args(["prove", "--ignore-expect", &spec, "--json"]).output().unwrap();
     assert_eq!(out.status.code(), Some(0));
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(v["outcome"]["kind"], "proved");
+    assert_eq!(v["assumed"], serde_json::json!(["State::small"]));
     assert_eq!(v["failed"], 0);
     assert!(v["proved"].as_u64().unwrap() > 0);
 }
@@ -205,6 +213,7 @@ impl State {
             && self.count >= 0
             && (all r: RM { self.rm[r] == Committed ==> all o: RM { self.rm[o] != Working } })
     }
+    fn countable(self) -> Bool { self.count <= 1000000 }
 }
 
 model unbounded {
@@ -213,6 +222,7 @@ model unbounded {
     assumptions = [n_pos];
     invariants = [State::consistent];
     inductive = [State::ind_inv];
+    constraints = [State::countable];
 }
 "#,
     );
@@ -252,12 +262,14 @@ impl State {
     action init() -> State { State { x: 0 } }
     action next(self) -> State { Self { ..self, x: self.x + 1 } }
     fn nonneg(self) -> Bool { self.x >= 0 }
+    fn small(self) -> Bool { self.x <= 1000 }
     fn reaches_five() -> Temporal { eventually(|s: State| s.x == 5) }
 }
 model m {
     init = State::init;
     next = State::next;
     invariants = [State::nonneg];
+    constraints = [State::small];
     properties = [State::reaches_five];
 }
 "#,
@@ -322,7 +334,7 @@ model m {
 struct State { x: Int }
 impl State {
     action init() -> State { State { x: 0 } }
-    action step(self) -> State { Self { ..self, x: self.x + 1 } }
+    action step(self) -> State { Self { ..self, x: 5 } }
     fn reaches_five() -> Temporal { eventually(|s: State| s.x == 5) }
 }
 model m {

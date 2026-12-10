@@ -283,6 +283,29 @@ Estimates are [guess] unless a measurement is cited.
 - `proof3`..`proof8` fail once bounds VCs are emitted (decision 3).
 - Corpus effect unknown: report how many `inductive` models change verdict.
 
+**M1c as landed** (on `8c8fade`, z3 5.5.0, 4 workers, 10 s per obligation).
+
+- [impl] Changes 1 to 4 and 6 of §6 are in `spock_smt/src/prove.rs` and `encode.rs`. Every obligation assumes the state constraints at `s_cur`. Consecution, in-model step properties and refinement assume the state and step constraints at `s_next`. Initiation is obligation 1. Obligation 4 and `SimOut` are separate obligations, labelled `... at a successor the constraints exclude` and `... at an initial state the constraints exclude`. The report names the constraints: a `note: assumed by spock prove` line, `assumed` in the JSON, and `assumed constraints: ...` in the verdict line.
+- [impl] Constraints are evaluated in declaration order and the first false one ends evaluation, as the engine does: constraint `k` owes its bounds and other evaluation VCs at `s'` only where constraints `0..k` hold. Step constraints are evaluated only where the state constraints hold.
+- [impl] **Deviation from §5 obligation 5.** A bounds VC is `operands in i64 ⇒ result in i64`, not `π ⇒ result in i64`. Every value the engine holds is an i64, so the hypothesis is sound, and without it a VC such as that of `x + 1` fails on a pre-state outside i64 that no invariant mentions. Scalar `Int`/`Nat` fields of `s_cur` (through structs) and unbound scalar constants are assumed in i64. Elements of maps, sets and sequences are not: a model must bound them by an invariant or a constraint.
+- [impl] The EPR fast path declines a model with constraints. Each constrained step obligation is first put without its constraint hypotheses for 1 s (`unsat` there proves it), then restarted under two other z3 seeds (1 s, 2 s) before the full timeout. The restarts answer z3's seed variance: one refinement VC of `six` took from 0.2 s to over 15 s across ten seeds.
+- [measured] `ci/proof_certs.sh`, required passes:
+
+  | model | N | obligations | wall, 5 runs |
+  |---|---|---|---|
+  | `small` | 3 | 585/585 | 1.0 to 1.2 s |
+  | `four` | 4 | 759/759 | 1.3 to 1.6 s |
+  | `five` | 5 | 889/889 | 1.5 to 1.8 s |
+  | `six` | 6 | 1007/1007 | 2.3 to 2.7 s |
+
+  Required failures, all killed: `four` without `qb` (`State::pass_token`: integer overflow); `four` without its constraint (`State::send_msg`: integer overflow); `inv` without its third disjunct; `as_td` with `pos == 0`. The script allows one retry of a model over 5 s.
+- [impl] `ewd998.spock`: `qb`, `ring_constraint`, `inductive` on `small` and `four`, models `five` and `six`; `proof3`..`proof8` removed.
+- [measured] Corpus (`specs`, `examples`, `redteam/repros/smt`; 600 models, 5 s per obligation), against the prover before this change. Models with `inductive`: only `ewd998` changes (`small`, `four` failed → proved; `five`, `six` new and proved). `natural_stock`, `stock_ledger`, `p2s`, `p3_inductive` keep their verdicts; `p2ab_triage_safety_target_constrained` still fails, now at the excluded-successor obligation.
+- [measured] Other verdict changes. Proved → failed, each a bounds VC that no invariant or constraint of the model discharges, so a correct failure of the checked-integer statement and not an overflow the bounded model reaches: `p2t_int_overflow_unchecked` (4 models, the repro's point), `ewd998_chan` `trace`, `increment_abstract` `two_threads`, `pcr_stages` `five`, `real_time_hour_clock` `mc`, `reset_cause` `one_reader` and `same_open_reader`. Failed → proved, constraints now honoured: `ok_symbolic_constraints` `beyond`, `p1r_triage_false_real_bug_constraint` `m`. Unknown → proved: `barriers` `six`. Unknown → failed on an overflow VC: `p2_prove_drops_unknowns` `fermat`, `span_tree_test` `four_nodes`. `stale_shrink` `tie_break_cascade` unknown → failed (index out of range, as the prior prover reports for `patient_too_short`).
+- [measured] Cost: `examples/write_options.spock` (no constraints, many `unknown` obligations) takes 320 s against 243 s, from the restarts and the added VCs. z3 crashed once (SIGSEGV) on `stale_shrink` `patient_too_short` in the corpus run and not in nine reruns.
+- [impl] Tests: `spock_smt/tests/constrained.rs` (new, in CI); `nat.rs`, `sum_expansion.rs`, `prove_and_symbolic.rs` and the CLI's `prove.rs`, `proof_progress.rs` updated for the bounds VCs. `spock_smt` `progress::triage_reports_each_failure_and_every_depth_it_searches` fails before and after this change.
+- **Left.** The pipeline's `ignoredKeys` (`Surface/Elab.lean:1610`) lacks `inductive`, so `elab` rejects `small` and `four` until it is added (§8). i64 typing of collection elements. A constraint that excludes every initial state leaves the proof vacuous and unreported. RFD 0018's wording on `Nat` predates checked integers.
+
 **ML-S. Liveness, mode S, against `four` (2 to 3 weeks, after M1c).**
 
 - Ranking declaration in the front end; lowering through `action_moves`/`action_to` with the constraint; VCs 0 to 6; the leads-to VCs; rules A and B.

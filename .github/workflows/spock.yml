@@ -20,9 +20,10 @@ jobs:
           sudo apt-get install -y -q z3
           rustup toolchain install 1.97 --profile minimal
           cargo +1.97 test -q --no-fail-fast -p spock_ir -p spock_types -p spock_engine -p spock-cli
-          cargo +1.97 test -q -p spock_smt --test sum_expansion
-  # F0017 M1: `spock prove` proves ewd998's invariant and refinement without the state
-  # constraint (N = 3..6 gate, 7..8 reported); two seeded mutants must fail.
+          cargo +1.97 test -q -p spock_smt --test sum_expansion --test constrained
+  # F0017 M1c: `spock prove` proves ewd998's `small`, `four`, `five` and `six` as constrained
+  # models under checked 64-bit integers, each in under 5 s; `four` without `qb`, `four`
+  # without its constraint and two more seeded mutants must fail.
   proof-certs:
     runs-on: jog
     timeout-minutes: 60
