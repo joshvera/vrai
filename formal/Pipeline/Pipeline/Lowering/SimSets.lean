@@ -368,7 +368,7 @@ theorem sim_memMap {a b : SpockIR.Expr} {ta tb : TypedTLA.Expr} {ty kt vt : TyId
 /-- `m[k]` on a map. -/
 theorem sim_indexMap {a b : SpockIR.Expr} {ta tb : TypedTLA.Expr} {ty kt : TyId}
     (ha : Sim C N sc a ta) (hb : Sim C N sc b tb) (he : mapTys C (tyOf a) = some (kt, ty))
-    (htb : tyOf b = kt) :
+    (htb : tyEqv C.c.prog tyFuel (tyOf b) kt = true) :
     Sim C N sc (.mk (.index a b) ty) (.mapIdx ta tb) := by
   intro n fuel δ ρ env w hR h
   untype h
@@ -377,7 +377,7 @@ theorem sim_indexMap {a b : SpockIR.Expr} {ta tb : TypedTLA.Expr} {ty kt : TyId}
   obtain ⟨ek, vk⟩ := hb m fuel δ ρ env kv hR hkv
   rcases h with ⟨es', h1, hl⟩ | ⟨xs, i, h1, -, -⟩
   · cases h1
-    have := lookup_bk (htb ▸ vk) va
+    have := lookup_bk (VT.eqv _ htb vk) va
     rw [hl] at this
     refine ⟨by simp [evalM, ea, ek, this], ?_⟩
     obtain ⟨q, hq, hqv⟩ := lookup_mem hl

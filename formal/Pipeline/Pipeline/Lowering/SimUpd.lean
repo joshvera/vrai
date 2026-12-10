@@ -464,10 +464,10 @@ def liftU (C : Cx) (x : Var) : Nat → TypedTLA.Expr → TyId → List Up → Op
   | _ + 1, cur, _, [] => some cur
   | d + 1, cur, t, u :: rest =>
     match u.path with
-    | [] => if tyOf u.v = t then liftU C x d u.tv t rest else none
+    | [] => if tyEqv C.c.prog tyFuel (tyOf u.v) t then liftU C x d u.tv t rest else none
     | .index k tk :: pa => do
       let (kt, vt) ← mapTys C t
-      if tyOf k ≠ kt then none
+      if !tyEqv C.c.prog tyFuel (tyOf k) kt then none
       let inner ← liftU C x d (.mapIdx cur tk) vt [{ u with path := pa }]
       liftU C x d (.mapUpdate cur tk inner) t rest
     | .field _ :: _ => do
@@ -546,7 +546,7 @@ theorem liftU_sound {x : Var} (hx : unused sc x = true) : ∀ (d : Nat) {cur : T
         have hw' : updsO (evalF n C.c fuel env) (([], v) :: rest.map Up.ir) uo = .ok w := hw
         cases uo <;> (simp only [updsO] at hw'; obtain ⟨nv, hv, hw'⟩ := bind_ok.1 hw') <;>
         · obtain ⟨e1, v1⟩ := hu0.2 n fuel δ ρ env nv hR hv
-          exact liftU_sound hx d h hrest hR (fun u hu => by cases hu; exact ⟨e1, hty ▸ v1⟩) hw'
+          exact liftU_sound hx d h hrest hR (fun u hu => by cases hu; exact ⟨e1, VT.eqv _ hty v1⟩) hw'
       · cases h
     | cons s pa =>
       cases uo with
@@ -566,7 +566,7 @@ theorem liftU_sound {x : Var} (hx : unused sc x = true) : ∀ (d : Nat) {cur : T
         split at h
         · cases h
         · next hkt =>
-          simp only [Classical.not_not] at hkt
+          simp only [Bool.not_eq_true', Bool.not_eq_false] at hkt
           cases hi : liftU C x d (.mapIdx cur tk) vt [{ path := pa, v := v, tv := tv }] with
           | none => simp [hi] at h
           | some inner =>
@@ -586,7 +586,7 @@ theorem liftU_sound {x : Var} (hx : unused sc x = true) : ∀ (d : Nat) {cur : T
           obtain ⟨kv, z, hk, hz, hrw⟩ := updsO_index hw'
           have hks := hu0.1 (.index k tk) List.mem_cons_self
           obtain ⟨ek, vk⟩ := hks n fuel δ ρ env kv hR hk
-          rw [hkt] at vk
+          replace vk := VT.eqv _ hkt vk
           have hin : ∀ u ∈ [({ path := pa, v := v, tv := tv } : Up)], u.Ok C N sc := by
             intro u hu
             simp only [List.mem_singleton] at hu

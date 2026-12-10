@@ -454,7 +454,7 @@ def liftP (C : Cx) : Nat → Nat → Nat → Scope → SpockIR.Expr → Option T
       match seqElem C (tyOf a) with
       | some el => if tyEqv C.c.prog tyFuel el ty && isIntB C.c.prog (tyOf b) then some (.seqIdx ta tb) else none
       | none => match mapTys C (tyOf a) with
-        | some (kt, vt) => if tyEqv C.c.prog tyFuel vt ty && tyOf b == kt then some (.mapIdx ta tb) else none
+        | some (kt, vt) => if tyEqv C.c.prog tyFuel vt ty && tyEqv C.c.prog tyFuel (tyOf b) kt then some (.mapIdx ta tb) else none
         | none => none
     | .unary .not a => do
       let ta ← r a
@@ -617,7 +617,7 @@ theorem liftP_sound : ∀ (f k N : Nat) (sc : Scope) (e : SpockIR.Expr) (t : Typ
         · next kt vt hm =>
           split at h
           · next hc =>
-            cases h; simp only [Bool.and_eq_true, beq_iff_eq] at hc
+            cases h; simp only [Bool.and_eq_true] at hc
             obtain ⟨h1, hk⟩ := hc
             exact (sim_indexMap (r a ta ha) (r b tb hb) hm hk).retype h1
           · cases h
