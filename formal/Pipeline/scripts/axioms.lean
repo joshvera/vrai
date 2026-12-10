@@ -116,7 +116,23 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   -- M9: the exact machine-closure test
   ``Pipeline.holds_of_fairT, ``Pipeline.closedB_sound, ``Pipeline.fairT_of_holds,
   ``Pipeline.closedB_complete, ``Pipeline.closedB_iff,
-  ``Pipeline.Proofs.ElabRefine.phantomAvoids]
+  ``Pipeline.Proofs.ElabRefine.phantomAvoids,
+  -- M13: liveness violations, a fair lasso checked against the source semantics
+  ``Pipeline.Lasso.infOften_iff, ``Pipeline.Lasso.evAlways_iff, ``Pipeline.Lasso.holds_iff,
+  ``Pipeline.Lasso.fairBehavior_iff, ``Pipeline.Lasso.run_map, ``Pipeline.fairLassoB_iff,
+  ``Pipeline.refuteStab_run, ``Pipeline.refuteStab_sound, ``Pipeline.refuteLeads_run,
+  ``Pipeline.refuteLeads_sound, ``Pipeline.refuteRefine_run, ``Pipeline.refuteRefine_sound,
+  ``Pipeline.refuteStabK_sound, ``Pipeline.refuteStabN_sound, ``Pipeline.refuteLeadsK_sound,
+  ``Pipeline.refuteLeadsN_sound, ``Pipeline.refuteRefineK_sound, ``Pipeline.refuteRefineN_sound,
+  ``Pipeline.Surface.elabStabK, ``Pipeline.Surface.elabNotStabK, ``Pipeline.Surface.elabNotStabN,
+  ``Pipeline.Surface.elabNotRefinesK, ``Pipeline.Surface.elabNotRefinesN,
+  ``Pipeline.Proofs.tokenRingMutant_notStab, ``Pipeline.Proofs.tokenRing33_notStabZero,
+  ``Pipeline.Proofs.tokenRing33_notLeads, ``Pipeline.Proofs.flip_weakFire_notRefines,
+  ``Pipeline.Proofs.flip_noToggle_notRefines, ``Pipeline.Proofs.flip_wrongMap_notRefines,
+  ``Pipeline.Proofs.ElabLasso.tokenRingBumped_notStab,
+  ``Pipeline.Proofs.ElabLasso.tokenRingThree_stab,
+  ``Pipeline.Proofs.ElabLasso.gateStarved_notRefines,
+  ``Pipeline.Proofs.ElabLasso.gateHeld_notRefines, ``Pipeline.Proofs.ElabLasso.notRefinesN]
 
 def native : List Lean.Name := [``Pipeline.Proofs.tokenRing55, ``Pipeline.Proofs.tokenRing66,
   ``Pipeline.Proofs.paxosThree, ``Pipeline.Proofs.paxosThreeBallots,
@@ -179,7 +195,14 @@ def native : List Lean.Name := [``Pipeline.Proofs.tokenRing55, ``Pipeline.Proofs
   ``Pipeline.Proofs.ElabRefineSymNative.germanControlCmp,
   ``Pipeline.Proofs.ElabRefineSymNative.germanDataControl,
   ``Pipeline.Proofs.ElabRefineSymNative.germanDataIdentity_rejected,
-  ``Pipeline.Proofs.ElabRefineSymNative.votingSpecStronger_rejected]
+  ``Pipeline.Proofs.ElabRefineSymNative.votingSpecStronger_rejected,
+  -- M13: liveness violations
+  ``Pipeline.Proofs.tokenRingMutant55_notStab, ``Pipeline.Proofs.tokenRing55_notLeads,
+  ``Pipeline.Proofs.ElabLasso.ewd840Unfair_notRefines,
+  ``Pipeline.Proofs.ElabLasso.pcrProductDropped_notRefines,
+  ``Pipeline.Proofs.ElabLasso.writeThroughCacheWeak_notRefines,
+  ``Pipeline.Proofs.ElabLasso.writeThroughCacheDropped_notRefines,
+  ``Pipeline.Proofs.ElabLasso.paxosSpecStronger_notRefines]
 
 /-- Theorems that follow from a compiled verdict: they carry that verdict's axiom. -/
 def derived : List (Lean.Name × Lean.Name) := [

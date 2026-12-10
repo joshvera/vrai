@@ -9,7 +9,7 @@ Rev 5 makes the rev 4 review's three required edits and its polish:
 
 ## Goal and scope
 
-Every `ok` verdict, every invariant or deadlock violation, and every evaluation-error verdict found under short-circuit evaluation becomes a Lean theorem about the model's Typed TLA semantics (`TypedTLA.eval`, `evalAction`, `Reachable`, `TypedTLA.Temporal`). Liveness `ok` verdicts become theorems too. Liveness violations (fair lassos) come only in M6. An error that only exhaustive (symmetric) evaluation raises is reported inconclusive, with a fallback to the run without symmetry.
+Every `ok` verdict, every invariant or deadlock violation, and every evaluation-error verdict found under short-circuit evaluation becomes a Lean theorem about the model's Typed TLA semantics (`TypedTLA.eval`, `evalAction`, `Reachable`, `TypedTLA.Temporal`). Liveness `ok` verdicts become theorems too. Liveness violations (fair lassos) are M13's ("M13 status"). An error that only exhaustive (symmetric) evaluation raises is reported inconclusive, with a fallback to the run without symmetry.
 
 Josh's three directions are met as follows:
 
@@ -93,7 +93,9 @@ Instances:
 | any of the three above | `replay_refutes : … → ¬ Safe M` (the non-vacuity check) | Typed TLA |
 | `◇□P` under `WF(next)` | `stab_sound : checkStab M P = true → Safe M ∧ Stab M P`, an instance of `stab_rep` | all instances |
 | `P ~> Q` under `WF(next)` | `leadsTo_sound : checkLeads M P Q = true → Safe M ∧ ∀ σ, M.Init (σ 0) → NextOrStutter M.Next σ → WeakFair M.Next σ → ∀ k, P (σ k) → ∃ m ≥ k, Q (σ m)`, an instance of `leadsTo_rep`. `checkLeads` checks, on the states reachable from a `P`-state before `Q`: every `P ∧ ¬Q` state is represented; every state-changing step from a `¬Q` state enters `Q` or strictly lowers the rank; every such state has a state-changing successor | all instances |
-| liveness violated | fair lasso via `TypedTLA/FairCycle.lean` | M6 |
+| `◇□P` violated | `refuteStab_sound : refuteStab M P l = true → ¬ Stab M P`, with the witness in `refuteStab_run`: `l.run` is a fair behaviour of `M`, `WF(next)` holds on it and `P` fails infinitely often | Typed TLA (the lasso `l` found in the term); M13 |
+| `P ~> Q` violated | `refuteLeads_sound : refuteLeads M P Q l = true → ¬ LeadsTo M P Q` | Typed TLA; M13 |
+| refinement violated | `refuteRefine_sound : refuteRefine M A f l = true → ¬ Refines M A f`: `l.run` is a fair behaviour of `M`, and the mapping errs on it or its image is not a fair behaviour of `A` | Typed TLA; M13 |
 
 `Stab` is stated on `TypedTLA.Temporal`, whose `Enabled` and `WeakFair` use non-stuttering steps (`Temporal.lean:37-42, 86-89`):
 
@@ -497,6 +499,49 @@ Not done (rest of step 5): completeness of `checkStab` and of the refinement par
 `checkRefine` (the rank hints of `Scc.lean` are computed, not proved to exist whenever the
 property holds).
 
+## Liveness violations (M13)
+
+### M13 status
+
+Implemented (`formal/Pipeline/Pipeline/{Lasso,LiveRefute,FindLasso}.lean`, 679 lines;
+`Proofs/Lasso.lean`, `Proofs/LassoNative.lean`, `Proofs/ElabLasso.lean`,
+`Proofs/ElabLassoNative.lean`; `ci/live/token_ring_bump.spock`; no `sorry`, standard axioms
+plus one `native_decide` axiom per compiled verdict):
+
+- **Witness.** `Lasso S`: a stem and a non-empty cycle of states. `Lasso.run` is the
+  behaviour that walks the stem and then the cycle for ever. A cycle of one state stutters.
+- **Fairness on a run.** `Lasso.holds_iff : a.Holds l.run ↔ a.OnCycle l.cycEdges`, for weak
+  and strong fairness, from `Lasso.infOften_iff` and `Lasso.evAlways_iff`;
+  `Lasso.fairBehavior_iff` for `FairBehavior`. These are equivalences, on any state type.
+- **Checks.** `fairLassoB_iff : fairLassoB M l = true ↔ M.FairBehavior l.run`, decided on
+  `evA`. `refuteStab_sound`, `refuteLeads_sound` and `refuteRefine_sound` give `¬ Stab`,
+  `¬ LeadsTo` and `¬ Refines`; the `…_run` theorems state the behaviour and what fails on it.
+- **Search.** `FindLasso.find`, untrusted and structural, on the state graph of the
+  refinement hints (`View.stateGraph`, `graphOf`, `obGraph`, which `View.hints` and `ranksOf` read too): reachable
+  states, a fair strongly connected set by `Scc.level`, a closed walk, a stem.
+  `refuteStabK`/`N`, `refuteLeadsK`/`N`, `refuteRefineK`/`N` and their `…_sound`.
+- **Theorems.** `¬ Stab` for the `create_token` mutant (`tokenRingMutant_notStab`, kernel) and
+  for `ci/live/token_ring_bump.spock` `bumped` through `elabFull`
+  (`ElabLasso.tokenRingBumped_notStab`, kernel; spock reports the same property violated).
+  `¬ LeadsTo` on the token ring. `¬ Refines` for the flip model's three mutants (kernel),
+  `ci/fair/gate.spock` `starved` and `held` through `elabRefine` (kernel), and `ewd840`,
+  `pcr_product`, `write_through_cache` and `paxos` with a fairness dropped, weakened or added
+  to the spec (`native_decide`).
+
+Deviations from the plan:
+
+- **`FairCycle.lean` is cited, not used.** Its `fairCycleWitness_sound` proves that a fair
+  accepting run exists and hides the run. `¬ Refines` is about the image of the run, and needs
+  fairness to fail on it, so `Lasso.lean` proves the cycle conditions as equivalences on an
+  explicit run. The conditions are the same (`CycleSatisfiesFairness`, `FairStutterState`).
+- **`refuteStab` and `refuteLeads` ask for more than `Stab` assumes**: the model's fairness
+  conditions as well as `WF(next)`. For the models `elabFull` gives a `◇□` property for, the
+  fairness is `[weakly_fair(next)]` and the two coincide.
+
+Not implemented: lassos through the IR route or on orbit representatives; completeness of
+the checks or of the search; a `¬ LeadsTo` on a `.spock` file (`elabFull` gives only
+`eventually(always(p))`).
+
 ## Certificate retirement
 
 | Item | Fate | When |
@@ -577,7 +622,8 @@ Measured change cost: `mapOf` took 96 added lines and 0 edits in 4 minutes. It l
 | M7 | symmetry beyond safety: `Stab`, leads-to and `ClosedRefines` on representatives, `findViolationSym`, `symmetry` through `elab` | done ("M7 status") | the 4 refinements of `ci/certs_sym.txt` on spock's representative counts; a cycle `s → π s` outside `P`, a non-invariant rank and a broken refinement are rejected | cycles closed by a renaming need annotated quotients: rejected instead |
 | M8 | `Stab`, leads-to and refinement through the IR: the checks generic in the value type, `verifyStabIR`, `verifyLeadsIR`, `verifyRefineIR` | done: 14 of 19 corpus models (17 of 23 refinements), and with M9's `letRec` all 19 ("M8 status") | `verifyRefineIR = verifyRefineN` on each model that goes through; a wrong mapping and a dropped fairness are rejected through the IR | — |
 | M9 | sequence literals; recursion (`letRec`, `evalM`); `checked64`; exact machine closure | done; completeness for machine closure only ("M9 status") | corpus diff unchanged; `par_reach` and `vote_proof` without unrolling; spock's overflow verdict on `doubling`; `phantom` `avoids` proved, `stuck` rejected | — |
-| M6 | census-ordered extensions; per-action fairness; fair-lasso violations; `choose` under symmetry | by census | — | under 50% of models elaborate after the top 5 extensions |
+| M13 | liveness violations as theorems: fair lassos found in the term, checked against the source semantics | 3–5; done ("M13 status") | `¬ Stab` for the `create_token` mutant; a fair-lasso refutation of a broken refinement; an unfair lasso and a cycle that is not closed are rejected | — |
+| M6 | census-ordered extensions; per-action fairness; fair-lasso violations (done as M13); `choose` under symmetry | by census | — | under 50% of models elaborate after the top 5 extensions |
 
 Dependencies: M2 and M4's Typed TLA part need only M1. M4's IR part (exhaustive `evalF`, `verifyIRSym`) needs M3. M6a needs M3 (it reuses the IR route). M7 needs M4 and M6a. M8 needs M2, M3 and M6a.
 

@@ -49,7 +49,9 @@ GEN = [("specs/token_ring.spock", "tokenRing", "TokenRing"),
     ("../ci/vacuous/phantom.spock", "phantom", "Phantom"),
     ("../ci/vacuous/tick_spec.spock", "tickSpec", "TickSpec"),
     # M9: a model whose step overflows 64-bit integers.
-    ("../ci/overflow/overflow.spock", "overflow", "Overflow")]
+    ("../ci/overflow/overflow.spock", "overflow", "Overflow"),
+    # M13: a violated `eventually(always(p))` (ci/live).
+    ("../ci/live/token_ring_bump.spock", "tokenRingBump", "TokenRingBump")]
 
 # spec -> the models a mutant is diffed on, cheapest first; a model's reachable states are
 # only explored when its exploration is cheap (token ring's 46,656 initial states are not).
