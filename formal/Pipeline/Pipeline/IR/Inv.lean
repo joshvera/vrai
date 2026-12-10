@@ -576,10 +576,10 @@ theorem quantF_nil {ex : Bool} {body : Expr} :
     quantF (n + 1) c fuel env ex [] body = (evalF n c fuel env body >>= Val.asBool) := by
   rw [quantF]
 
-/-- A quantifier over one set. The body is evaluated at one budget for every element. -/
-theorem inv_quant1 {ex : Bool} {l : LocalId} {d body : Expr}
-    (h : evalF n c fuel env (mk (.quant ex [(l, .set d)] body)) = .ok w) :
-    ∃ m m' xs b, evalF m c fuel env d = .ok (.set xs) ∧
+/-- A quantifier over one domain. The body is evaluated at one budget for every element. -/
+theorem inv_quantD {ex : Bool} {l : LocalId} {d : Domain} {body : Expr}
+    (h : evalF n c fuel env (mk (.quant ex [(l, d)] body)) = .ok w) :
+    ∃ m m' xs b, domainF m c fuel env d = .ok xs ∧
       quantL ex (fun x => evalF m' c fuel (env.put l x) body >>= Val.asBool) xs = .ok b ∧
       w = .bool b := by
   cases n with
@@ -594,26 +594,35 @@ theorem inv_quant1 {ex : Bool} {l : LocalId} {d body : Expr}
       rw [quantF_one] at h
       msimp at h
       obtain ⟨xs, hd, h⟩ := h
-      obtain ⟨m, hd'⟩ := domainF_set_ok hd
       cases n with
       | zero =>
         cases xs with
-        | nil => exact ⟨m, 0, [], b, hd', h, rfl⟩
+        | nil => exact ⟨_, 0, [], b, hd, h, rfl⟩
         | cons x xs =>
           rw [quantL, quantF] at h
           exact (throw_ok.1 (bind_ok.1 h).choose_spec.1).elim
       | succ n =>
         simp only [quantF_nil] at h
-        exact ⟨m, n, xs, b, hd', h, rfl⟩
+        exact ⟨_, n, xs, b, hd, h, rfl⟩
+
+/-- A quantifier over one set. -/
+theorem inv_quant1 {ex : Bool} {l : LocalId} {d body : Expr}
+    (h : evalF n c fuel env (mk (.quant ex [(l, .set d)] body)) = .ok w) :
+    ∃ m m' xs b, evalF m c fuel env d = .ok (.set xs) ∧
+      quantL ex (fun x => evalF m' c fuel (env.put l x) body >>= Val.asBool) xs = .ok b ∧
+      w = .bool b := by
+  obtain ⟨_, m', xs, b, hd, h2, rfl⟩ := inv_quantD h
+  obtain ⟨m, hd'⟩ := domainF_set_ok hd
+  exact ⟨m, m', xs, b, hd', h2, rfl⟩
 
 /-- `combosF` with no binder left is the continuation. -/
 theorem combosF_nil {f : Env → M (List Val)} : combosF (n + 1) c fuel env [] f = f env := by
   rw [combosF]
 
-/-- A filtered set comprehension over one set. -/
-theorem inv_setOf1 {l : LocalId} {d p v : Expr}
-    (h : evalF n c fuel env (mk (.setOf [(l, .set d)] (some p) v)) = .ok w) :
-    ∃ m m' xs vals, evalF m c fuel env d = .ok (.set xs) ∧
+/-- A filtered set comprehension over one domain. -/
+theorem inv_setOfD {l : LocalId} {d : Domain} {p v : Expr}
+    (h : evalF n c fuel env (mk (.setOf [(l, d)] (some p) v)) = .ok w) :
+    ∃ m m' xs vals, domainF m c fuel env d = .ok xs ∧
       flatM (fun x => do
         if ← (← evalF m' c fuel (env.put l x) p).asBool then
           return [← evalF m' c fuel (env.put l x) v]
@@ -635,20 +644,32 @@ theorem inv_setOf1 {l : LocalId} {d p v : Expr}
       rw [combosF_one] at h
       msimp at h
       obtain ⟨xs, hd, h⟩ := h
-      obtain ⟨m, hd'⟩ := domainF_set_ok hd
       cases n with
       | zero =>
         cases xs with
         | nil =>
           rw [flatM, pure_ok] at h
           subst h
-          exact ⟨m, 0, [], [], hd', rfl, hw⟩
+          exact ⟨_, 0, [], [], hd, rfl, hw⟩
         | cons x xs =>
           rw [flatM, combosF] at h
           exact (throw_ok.1 (bind_ok.1 h).choose_spec.1).elim
       | succ n =>
         simp only [combosF_nil] at h
-        exact ⟨m, n + 1 + 1, xs, vals, hd', h, hw⟩
+        exact ⟨_, n + 1 + 1, xs, vals, hd, h, hw⟩
+
+/-- A filtered set comprehension over one set. -/
+theorem inv_setOf1 {l : LocalId} {d p v : Expr}
+    (h : evalF n c fuel env (mk (.setOf [(l, .set d)] (some p) v)) = .ok w) :
+    ∃ m m' xs vals, evalF m c fuel env d = .ok (.set xs) ∧
+      flatM (fun x => do
+        if ← (← evalF m' c fuel (env.put l x) p).asBool then
+          return [← evalF m' c fuel (env.put l x) v]
+        else return []) xs = .ok vals ∧
+      w = .set (Val.normSet vals) := by
+  obtain ⟨_, m', xs, vals, hd, h, hw⟩ := inv_setOfD h
+  obtain ⟨m, hd'⟩ := domainF_set_ok hd
+  exact ⟨m, m', xs, vals, hd', h, hw⟩
 
 theorem forIn_put (f : Val → M Val) : ∀ (xs : List Val) (acc : List (Val × Val)),
     forIn xs acc (fun x out => do
@@ -661,10 +682,10 @@ theorem forIn_put (f : Val → M Val) : ∀ (xs : List Val) (acc : List (Val × 
     | error e => rfl
     | ok v => simpa [bind, Except.bind, pure, Except.pure] using forIn_put f xs _
 
-/-- A map comprehension over one set. -/
-theorem inv_mapOf {l : LocalId} {d v : Expr}
-    (h : evalF n c fuel env (mk (.mapOf l (.set d) v)) = .ok w) :
-    ∃ m m' xs out, evalF m c fuel env d = .ok (.set xs) ∧
+/-- A map comprehension over one domain. -/
+theorem inv_mapOfD {l : LocalId} {d : Domain} {v : Expr}
+    (h : evalF n c fuel env (mk (.mapOf l d v)) = .ok w) :
+    ∃ m m' xs out, domainF m c fuel env d = .ok xs ∧
       putM (fun x => evalF m' c fuel (env.put l x) v) xs [] = .ok out ∧ w = .map out := by
   cases n with
   | zero => exact (evalF_zero.1 h).elim
@@ -672,13 +693,21 @@ theorem inv_mapOf {l : LocalId} {d v : Expr}
     rw [evalF] at h
     msimp at h
     obtain ⟨xs, hd, out, hs, rfl⟩ := h
-    obtain ⟨m, hd'⟩ := domainF_set_ok hd
-    exact ⟨m, n, xs, out, hd', (forIn_put _ xs []).symm.trans hs, rfl⟩
+    exact ⟨_, n, xs, out, hd, (forIn_put _ xs []).symm.trans hs, rfl⟩
 
-/-- A choice from one set: the first element the predicate accepts. -/
-theorem inv_choose {l : LocalId} {d p : Expr}
-    (h : evalF n c fuel env (mk (.choose l (.set d) p)) = .ok w) :
-    ∃ m m' xs, evalF m c fuel env d = .ok (.set xs) ∧
+/-- A map comprehension over one set. -/
+theorem inv_mapOf {l : LocalId} {d v : Expr}
+    (h : evalF n c fuel env (mk (.mapOf l (.set d) v)) = .ok w) :
+    ∃ m m' xs out, evalF m c fuel env d = .ok (.set xs) ∧
+      putM (fun x => evalF m' c fuel (env.put l x) v) xs [] = .ok out ∧ w = .map out := by
+  obtain ⟨_, m', xs, out, hd, h2, rfl⟩ := inv_mapOfD h
+  obtain ⟨m, hd'⟩ := domainF_set_ok hd
+  exact ⟨m, m', xs, out, hd', h2, rfl⟩
+
+/-- A choice from one domain: the first element the predicate accepts. -/
+theorem inv_chooseD {l : LocalId} {d : Domain} {p : Expr}
+    (h : evalF n c fuel env (mk (.choose l d p)) = .ok w) :
+    ∃ m m' xs, domainF m c fuel env d = .ok xs ∧
       xs.findM? (fun x => evalF m' c fuel (env.put l x) p >>= Val.asBool) = .ok (some w) := by
   cases n with
   | zero => exact (evalF_zero.1 h).elim
@@ -686,10 +715,18 @@ theorem inv_choose {l : LocalId} {d p : Expr}
     rw [evalF] at h
     msimp at h
     obtain ⟨xs, hd, found, hf, h⟩ := h
-    obtain ⟨m, hd'⟩ := domainF_set_ok hd
     cases found with
     | none => exact (undef_ok.1 h).elim
-    | some x => cases pure_ok.1 h; exact ⟨m, n, xs, hd', hf⟩
+    | some x => cases pure_ok.1 h; exact ⟨_, n, xs, hd, hf⟩
+
+/-- A choice from one set. -/
+theorem inv_choose {l : LocalId} {d p : Expr}
+    (h : evalF n c fuel env (mk (.choose l (.set d) p)) = .ok w) :
+    ∃ m m' xs, evalF m c fuel env d = .ok (.set xs) ∧
+      xs.findM? (fun x => evalF m' c fuel (env.put l x) p >>= Val.asBool) = .ok (some w) := by
+  obtain ⟨_, m', xs, hd, h⟩ := inv_chooseD h
+  obtain ⟨m, hd'⟩ := domainF_set_ok hd
+  exact ⟨m, m', xs, hd', h⟩
 
 /-! ### Operators and built-ins on values -/
 
