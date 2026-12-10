@@ -713,9 +713,12 @@ What the certificates had and the proofs have not:
 - A certificate was about spock's IR as the engine emitted it. `ElabRefines` is about
   `elabRefine` of the syntax tree, a definition tested against the IR pointwise
   (`ci/elabdiff.py refines`).
-- Nine refinements were kernel-checked on the IR term (`ewd840` with 302 states among them).
-  The pipeline proves the larger ones by `native_decide` ("M6a status").
-- `braf` `braf` under its symmetry had a certificate (outside CI, 644 s) and is not among
+- Nine refinements were kernel-checked on the IR term. Eight have kernel proofs in the
+  pipeline (`Proofs/ElabRefine.lean`, `Proofs/ElabFx.lean`; `avoids10` was a fixture of a
+  certificate form, and `phantom` `avoids` is its model). `ewd840` (302 states) has only
+  `native_decide` (`Proofs/ElabRefineNative.lean`): `elabRefinesK` on it passed 13 GB within
+  a minute and was stopped. Its verdict now trusts the compiler as well as the kernel.
+- `braf` under its symmetry had a certificate (outside CI, 644 s) and is not among
   the pipeline's theorems.
 
 Checked for this change, locally: `lake build` of `formal/SpockIR`, `formal/Cert` (with the
