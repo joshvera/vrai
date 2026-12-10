@@ -671,8 +671,10 @@ fn checked(
 ) -> (Report, Option<Coverage>) {
     // Flattening opaque trait fields renames the state's fields, which a walk's, a replay's
     // or a certificate's caller reads, so only a check and a cover's search get it. The
-    // reductions answer safety and deadlock only: a plain check.
-    let flattens = matches!(mode, Mode::Check | Mode::Cover);
+    // reductions answer safety and deadlock only: a plain check. `SPOCK_SROA=0` turns the
+    // flattening off, so a test can show it changes no answer.
+    let flattens = matches!(mode, Mode::Check | Mode::Cover)
+        && !std::env::var_os("SPOCK_SROA").is_some_and(|v| v == "0");
     let reduces = matches!(mode, Mode::Check) && arms.is_none();
     let flat = flattens.then(|| spock_ir::sroa::flatten_opaque_fields(program)).flatten();
     let active = flat.as_ref().map_or(program, |f| &f.program);

@@ -102,6 +102,9 @@ pub(crate) fn plan(program: &Program) -> Vec<PorStepPlan> {
         let mut can_err = false;
         let mut seen_a = HashSet::new();
         analyzer.step_rw(arm, &state_locals, &mut r, &mut w, &mut can_err, &mut seen_a);
+        // An arm that does an operation fails when it then takes no step (F0014's commit
+        // rule), unless every continuation after it always yields.
+        can_err |= program.commit_may_fail(arm);
         // Any write to a Range or Nat field could raise a TypeViolation at runtime unless
         // excluded; conservatively mark as error-capable unless proven in-bounds (Range writes
         // that aren't simple constants/saturating increments set can_err in step_rw).
