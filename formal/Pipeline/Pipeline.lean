@@ -20,6 +20,7 @@ import Pipeline.Proofs.Refine
 import Pipeline.IR.Check
 import Pipeline.Surface.Verify
 import Pipeline.Surface.Cli
+import Pipeline.Lowering.Compare
 import Pipeline.IR.Sym
 import Pipeline.IR.CheckSym
 import Pipeline.Proofs
