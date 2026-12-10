@@ -12,8 +12,8 @@ namespace SpockIR
 
 open Lean (Json)
 
-/-- A raw JSON field as Lean source, for programs written out as Lean terms (`spockcert
---lean`). Nothing that a certificate check reads is raw JSON. -/
+/-- A raw JSON field as Lean source, for programs written out as Lean terms. Nothing that
+the evaluator reads is raw JSON. -/
 instance : Repr Json := ⟨fun j _ =>
   .text s!"((Lean.Json.parse {repr j.compress}).toOption.getD Lean.Json.null)"⟩
 
