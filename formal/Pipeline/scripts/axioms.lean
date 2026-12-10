@@ -206,6 +206,9 @@ def native : List Lean.Name := [``Pipeline.Proofs.tokenRing55, ``Pipeline.Proofs
   ``Pipeline.Proofs.ElabRefine.writeThroughCacheWeak_rejected,
   ``Pipeline.Proofs.ElabRefine.writeThroughCacheDropped_rejected,
   ``Pipeline.Proofs.ElabRefine.ewd840Phantom_rejected,
+  -- S3b: temporal properties under the model's fairness
+  ``Pipeline.Proofs.ElabProps.hourClockLive, ``Pipeline.Proofs.ElabProps.schedulingAllocatorThree,
+  ``Pipeline.Proofs.ElabProps.tokenRingSixProps,
   -- M8: through the IR, each with the Typed TLA route's answer in the same run
   ``Pipeline.Proofs.tokenRingStab55_ir, ``Pipeline.Proofs.Elab.tokenRingSixStabIR,
   ``Pipeline.Proofs.ElabRefine.ewd840SyncIR, ``Pipeline.Proofs.ElabRefine.parReachReachableIR,

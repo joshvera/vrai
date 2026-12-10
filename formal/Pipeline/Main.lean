@@ -8,6 +8,7 @@ def usage : String :=
   "       pipeline count AST MODEL [MODULE=AST]...\n" ++
   "       pipeline lean AST NAME SOURCE\n" ++
   "       pipeline refine AST MODEL K [MODULE=AST]...\n" ++
+  "       pipeline props AST MODEL [MODULE=AST]...\n" ++
   "       pipeline refdiff AST MODEL K IR MAX_STATES [MODULE=AST]...\n" ++
   "       pipeline fxcensus AST [MODULE=AST]...\n" ++
   "       pipeline fxcheck AST MODEL [MODULE=AST]...\n" ++
@@ -67,6 +68,10 @@ def main (args : List String) : IO UInt32 := do
     | .error e => IO.eprintln e; return 1
   | "refine" :: ast :: model :: k :: deps =>
     let (line, ok) := refineLine (← load ast) (← loadDeps deps) model k.toNat!
+    IO.println line
+    return if ok then 0 else 1
+  | "props" :: ast :: model :: deps =>
+    let (line, ok) := propsLine (← load ast) (← loadDeps deps) model
     IO.println line
     return if ok then 0 else 1
   | "fxrefine" :: ast :: model :: k :: deps =>

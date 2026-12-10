@@ -42,6 +42,8 @@ decoder, and `elabModel` (for a model with effects, `elabFx`) as the definition 
 - `Fair.lean`, `Closure.lean`, `Refine.lean`, `Scc.lean`, `RefineVerify.lean`: refinement under
   per-action weak and strong fairness, and machine closure of the model's fairness, each proved
   once. See "Refinement under fairness" below.
+- `Temp.lean`, `Props.lean`: a model's temporal properties (S3b of F0019) under the model's
+  own weak and strong fairness. See "Temporal properties" below.
 - `Lasso.lean`, `LiveRefute.lean`, `FindLasso.lean`: violated liveness verdicts. A fair lasso,
   found in the term and checked on `M.evA`, gives `¬ Stab`, `¬ LeadsTo` or `¬ Refines`. See
   "Liveness violations" below.
@@ -397,13 +399,14 @@ the kernel (or the compiler) computes the model.
 |---|---|
 | `Ast.lean` | `spock_syntax::ast`, constructor for constructor, without spans |
 | `Decode.lean` | `decodeFile : Json → Except String File` |
-| `Elab.lean` | `elabModel`, `elabFull` (the model, its `eventually(always(p))` properties, and the settings it ignored), `elabPred`, `elabRefine` |
+| `Elab.lean` | `elabModel`, `elabFull` (the model, its temporal properties, those it does not model and why, and the settings it ignored), `elabPred`, `elabTemp`, `elabRefine`, `elabFx` |
+| `Handles.lean` | the handle discipline `elabFx` checks (F0019 S3c) |
 | `SeqOps.lean` | the operations on sequences, in Typed TLA's sequence constructors |
-| `Verify.lean` | `OfElab`, `ElabSafe`, `ElabStab`, `OfElabRefine`, `ElabRefines`; `checkElab_sound`, `elabSafeK`, `elabSafeN`, `elabUnsafeK`, `elabStabN`, `elabRefinesK`, `elabRefinesN` |
+| `Verify.lean` | `OfElab`, `ElabSafe`, `ElabStab`, `ElabProps`, `OfElabRefine`, `ElabRefines`; `checkElabProps_sound`, `checkElab_sound`, `elabSafeK`, `elabSafeN`, `elabUnsafeK`, `elabStabN`, `elabRefinesK`, `elabRefinesN` |
 | `Gen/*.lean` | the trees of `token_ring.spock`, `paxos.spock`, `lost_update.spock` the 37 other files of the refinement theorems and the 2 of `ci/effects` as Lean terms, written by `pipeline lean`; CI fails if they are not what the exporter gives |
-| `Diff.lean` | the pointwise diff of `elabModel` against spock's IR |
+| `Diff.lean` | the pointwise diff of `elabModel` against spock's IR, temporal properties included |
 | `RefineDiff.lean` | the same for `elabRefine`: mapping, abstract model and both sides' fairness |
-| `Cli.lean`, `Main.lean` | the `pipeline` executable: `census`, `diff`, `count`, `lean`, `refine`, `refdiff` |
+| `Cli.lean`, `Main.lean` | the `pipeline` executable: `census`, `diff`, `count`, `lean`, `refine`, `refdiff`, `props` |
 
 spock has no resolved or typed tree: `spock_types` goes from the parser's tree to `spock_ir`
 in one pass. So `ast_dump` exports the parser's tree and `elabModel` resolves names and infers
@@ -457,8 +460,60 @@ Added for the refinements of `ci/certs.txt` (each is a trusted clause, tested by
 It rejects, with a message, everything else: `subsets`, bit vectors, `random`, a binder over a
 set of values that are not scalars, and the settings `constraints`, `step_properties`,
 `terminal`, `inductive`, `hidden` and `log`. `elabModel` accepts and ignores `refines`,
-`symmetry`, `expect`, and `properties` other than `eventually(always(p))` under
-`weakly_fair(next)`: `Elabd.ignored` lists them.
+`symmetry` and `expect`: `Elabd.ignored` lists them. `properties` are elaborated one by one
+(`elabTemp`); one that is not modelled (past, branching and probabilistic operators, `within`)
+is listed with its reason in `Elabd.propErrs`, and `ignored` then names `properties`.
+
+### Temporal properties (`Temp.lean`, `Props.lean`, F0019 S3b)
+
+`Temp` is spock's `Temporal` without past, branching and probability: predicates of a state
+and of a step (closures `|s| p`, `|s, next| p`, or `Owner::f`), `!`, `&&`, `||`, `==>`,
+`always`, `eventually`, `leads_to`, and `all`/`exists` over a closed domain. `Temp.Sat` is its
+meaning on a behaviour. A step predicate is `[A]_state` where the nearest temporal operator
+above it (negations pushed down) is `always` and `<<A>>_state` where it is `eventually`, as
+in spock (RFD0006); `Sat` carries the polarity, flipped by `!` and by the left of `==>` and of
+`leads_to`. `Temp.Holds M φ`: every fair behaviour of `M` (`Model.FairBehavior`: `init`, then
+`next` steps or stutters, under every weak and strong condition of `M.fairness`) satisfies `φ`.
+
+The checker (`checkProp`) splits `φ` at its top-level `&&` and `all` (each domain evaluated)
+into goals of eight shapes: `□p`, `□[A]`, `p ~> q`, `□◇q`, `□◇<<A>>`, `◇□p`, and, at the start,
+`p ⇒ ◇q` (or `◇q`) and `p ⇒ □q`. The two safety shapes are checked at every reachable state
+(`coversB`: the state set is closed under `init` and `next`), and `p ⇒ □q` on the states
+reachable from the initial states where `p` holds (`invFromB`, a closed search). The five
+liveness shapes are each an `Exit`: no fair behaviour stays, from a seed on, in a region along
+some steps while visiting `recur` infinitely often. `exitB` checks an `ExitRep` (`Fair.lean`'s
+`fair_exit`) on the region, with ranks from `Scc.lean` that it does not trust. Other shapes (a
+liveness `||`, `exists` over liveness, `◇` of a conjunction under `□`, ...) are not checked: the
+checker answers `false`.
+
+    checkProp_sound   : checkProp M t fuel φ = true → φ.Holds M
+    verifyPropN_sound : verifyPropN M φ = true → φ.Holds M
+
+`Surface.ElabProps file deps name` states, of `elabFull`'s model and properties: every property
+is modelled and holds, the model is `SafeC`, it has no state or step constraints, and its
+fairness is machine closed (the sub-action rule `subOn`, else `closedB`, exact), so the fair
+behaviours are not vacuous. Both the sub-action rule and the liveness regions are linear in the
+states (`token_ring` `six`, 46,656 states: 13 s compiled; `closedB`'s backward sweeps and
+`Tree.search` from sorted seeds were quadratic). `checkElabProps_sound` proves it from the
+check; `Proofs/ElabPropsNative.lean` proves it of `hour_clock`'s `live` (a step predicate under
+`always(eventually(..))`, and `all n in 1..=12`), `scheduling_allocator`'s `three_clients`
+(`leads_to` under `all c, r`, seven weakly fair actions) and `token_ring`'s `six`. `pipeline
+props AST MODEL` prints each property's verdict. CI (`ci/elabdiff.py props`,
+`ci/props_expected.txt`) runs it on the 83 corpus models that take under 30 s and checks each
+against `spock check`: 55 properties proved, 6 not shown (spock reports all 6 violated), no
+disagreement.
+
+Not done: models with state or step constraints (spock checks liveness on the constrained
+graph, and whether a fairness action is enabled there is not pinned down); violated
+properties of the new shapes (a rejection proves nothing; `LiveRefute` covers `Stab` and
+`LeadsTo` under `WF(next)` only); completeness of the checker.
+
+The diff (`Diff.lean`) decodes spock's `Temporal` and pairs it with `elabTemp`'s formula:
+the same operators in the same places (conjunctions and disjunctions flattened), the same set
+of values under each binder, and then, for each valuation, every state predicate at every
+compared state and every step predicate at every compared step. Properties spock synthesizes
+for `refines` are left to `RefineDiff`. This is what kills the temporal mutants of
+`ci/elab_mutants_expected.txt` that `elab` used to ignore.
 
 **Symmetry** (`Surface/ElabSym.lean`). `elabRefineSym file deps name k : E SymRefine` and
 `elabModelSym file name : E SymModel` read the model's `symmetry`: type `i` of the setting gets
@@ -606,8 +661,32 @@ model's handler at any reachable state of `F.subst`. `FAct.strands` decides it p
 (`strands_iff`); `strandedB_sound` refutes it on a replayed trace. spock's rule is syntactic
 (`require` after an operation); this one is per handler and per reachable state.
 
+The handle discipline (`Surface/Handles.lean`, F0019 S3c). The effect form reads the
+workload over one ambient handle; that is the source's own meaning only if the source uses its
+handle linearly (in spock the handle is a value, so a copy keeps the old handler state).
+`elabFx` runs `Handles.check` on every action of the state the model reaches and refuses the
+model otherwise, so every `ElabSafeFx`/`ElabRefinesFx` theorem has the discipline as a
+hypothesis. One live handle: the carrier field, a local an operation or `let` bound it to, or
+what `init` made. It is only an operation's receiver (an operation the interface declares;
+`elabFx` takes the operations from the interface, not from spock's IR), renamed by `let`, or
+put back into the state the action yields; a used name is used up; every path yields a state
+that holds the live handle; a state that holds it is read only through its other fields and
+its functions, and those functions do not read the carrier or use `self` as a value; only
+`init` makes a handle. It follows `formal/Discipline`'s `WT` (opacity, linearity) for one
+handle; it is not proved equal to it. The commit rule stays `F.Committed`, per reachable state.
+
+CI (`ci/elabdiff.py discipline`, `ci/discipline_expected.txt`): spock's 135 effect test models
+(`spock_types/tests/{effect,typed}_cases`) through `pipeline fxcensus`. Before the check the
+effect form accepted 40 models spock refuses and `pipeline fxcheck` proved 31 of them safe. It
+now refuses 31 of the 40 (25 of them proved safe before: an operation on a used handle, a
+dropped handle, a copied handle or state, a second `new`, a function comparing `self`; and the
+undeclared operations and the handle in a tuple). It accepts 9 that spock refuses: 5 commit
+cases (decided per state), an action of the state yielding the state and two values, and 3
+that name an interface type where no handle moves. No model spock accepts is newly refused.
+
 Not proved, and not claimed:
 
+- That `Handles.check` is `formal/Discipline`'s `WT` on a translation of the source.
 - The link is to `formal/Composed`. It does not go through `formal/Discipline`, whose theorems
   are about `EModel.ofIR` of a well-typed, syntactically committed IR; `elabFx`'s output is
   tested against spock's IR (the diff below), not shown to be that translation.

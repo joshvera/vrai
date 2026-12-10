@@ -447,6 +447,94 @@ reaches is not refused.
 | S4c | Liveness across handlers: a scoping proposal only. Liveness transfers only to handlers that eventually serve every operation (`Served`, `EffectSubstHidden.lean`). |
 | S4d | Widen the elaborator by census: bit-vector casts, the remaining scope limits. |
 
+### Status of S3 (Dec 10)
+
+- **S3a** (a8bd637). spock's type rules for interfaces and carriers, and its typed effect check,
+  look only at what a model reaches.
+- **S3b**, implemented. `Pipeline/Temp.lean` is spock's `Temporal` without past, branching and
+  probability; `Pipeline/Props.lean` gives it a meaning on fair behaviours (`Temp.Sat`, with
+  spock's `[A]`/`<<A>>` reading of step predicates) and a checker for eight shapes, each goal a
+  theorem (`checkProp_sound`): `□p`, `□[A]`, `p ~> q`, `□◇q`, `□◇<<A>>`, `◇□p`, and at the start
+  `p ⇒ ◇q` and `p ⇒ □q`. Liveness goals are `fair_exit` certificates on a region with untrusted
+  SCC ranks. `elab` elaborates every `properties` entry; one it cannot read is listed with the
+  reason, never dropped. `ElabProps` (Surface/Verify) asks `SafeC`, no constraints, machine
+  closure (sub-action rule, else the exact test) and every property; it is proved of
+  `hour_clock` `live`, `scheduling_allocator` `three_clients` and `token_ring` `six` (46,656
+  states, 14 s compiled). The diff compares the IR's temporal formulas with `elab`'s, leaf by
+  leaf. Exit met: the 9 in-scope temporal mutant survivors are killed (hour_clock 19/19,
+  scheduling_allocator 38/38). Corpus against `spock check` (`ci/props_expected.txt`): of 91
+  models with temporal properties or liveness configs (21 more have over 10^6 states and are not
+  run), `props` proves 66 properties in 44 models, reports 6 as not shown, all of which `spock
+  check` reports violated, and disagrees with spock on none. 25 properties use operators outside
+  the eight shapes (past, branching, `possibly`) and 5 have no checked shape. CI runs the 83
+  models that take under 30 s (55 properties proved, 3.3 min). Not done: liveness under
+  constraints (refused), refutation of the new shapes, `within`, past and branching operators.
+  The range fix: `len` of a set or map, `flatten` and a union's outer binder enumerate the
+  type's values only for closed types (Bool, atoms, sets of those) and otherwise take the
+  cardinality of the computed set; before, a range-typed set's `len` counted the whole range
+  (found by the lowering check of PR 67).
+- **S3c**, implemented as a source check, not as a translation into `formal/Discipline`. The
+  effect form (`elabFx`) reads the workload over one ambient handle. That reading is the
+  source's meaning only when the source uses its handle linearly; before S3c, `elabFx` accepted
+  40 of spock's negative effect test models and `fxcheck` proved 31 of them safe, for instance
+  an action that operates on a handle it already used, or drops the handle an operation
+  returned (in spock the copy keeps the old handler state, so the meanings differ).
+  `Surface/Handles.lean` now decides the discipline inside `elabFx`: one live handle, used only
+  as the receiver of an operation the interface declares, renamed by `let`, or put back into
+  the state; a used name is used up; every path yields the live handle; a state that holds it
+  is read only through its other fields and functions; only `init` makes a handle. A model that
+  fails it has no effect form, so every `ElabSafeFx`/`ElabRefinesFx` theorem carries the
+  discipline as a hypothesis. Operation names come from the interface declaration, never from
+  spock's IR. The commit rule stays semantic (`FxModel.Committed`, per reachable state). Result
+  on spock's 135 effect test models (`ci/discipline_expected.txt`): 31 newly refused, all of
+  them models spock refuses; 9 spock refuses are still accepted (5 commit cases decided per
+  state, 3 interface types named where no handle moves, 1 action yielding the state and two
+  values); no model spock accepts is newly refused. Deviation from the S3c row: the check is on
+  the source and follows `formal/Discipline`'s `WT` for one handle; it is not proved equal to it.
+
+### S4c: liveness across handlers (proposal, not built)
+
+Purpose: say what a liveness verdict about a model with effects gives for a handler other than
+the model's own. Today `FxRefines.transfers` gives the safety part of a refinement only, and no
+temporal property is stated of the effect form. The proof checks liveness on `F.subst` (the
+model with its own handler substituted); spock does the same.
+
+Target statement, for a driver behaviour `b` under a handler `h` that conforms to the model's
+(`F.Conforms R h t₀`):
+
+    FxProps.transfers : FxProps F → F.Conforms R h t₀ → F.Behavior h t₀ b →
+      (∀ i, Served F.emodel h v (ModelCan R (hdOf F.cfg F.ops) v (.fair i)) (.fair i) b) →
+      ∀ φ ∈ F.props, φ.SatOn b        -- on the workload's states, up to stuttering
+
+`Served Q l b` (`formal/Composed/EffectSubstHidden.lean`): if `Q` holds from some point on, a
+step of label `l` follows. With `Q := ModelCan` (the model's handler, from a related world, can
+take `l`) no `Reflects` obligation is needed (`hidden_modelCan_subst`). With `Q` the driver's
+own enabledness it is the driver's `WF(l)`, but then `Reflects` must be shown of the handler,
+and it fails for handlers that enable a label by a hidden step (`hidden_fair_needs_reflect`).
+`Served` cannot be dropped: a lossy handler that conforms and never delivers starves the ring
+(`hidden_fair_needs_served`). It is an assumption about the driver and its scheduler that no
+finite log refutes; spock can at most report starvation in a trace as a warning.
+
+Work, in order (about 7–8 days):
+
+1. Labels per fairness action. `FxModel.emodel` has the labels `init` and `next`; add
+   `fair i` with the `i`-th fairness `FAct`, and prove `fair_iff`: `WF`/`SF` of `fair i` on the
+   worlds of `F.Behavior (hdOf F.cfg F.ops)` is the `i`-th `FairOn` of `F.subst`, as
+   `behavior_iff` does for `next` (2 days).
+2. The lockstep instance of `hidden_served_subst` (`H := ⊥`): a driver behaviour that serves
+   every fair label has a fair behaviour of `F.subst` with the same workload states up to
+   stuttering (1–2 days).
+3. `Temp.Sat` is invariant under stuttering (`Temp` has no next operator, `<<A>>` asks a
+   state change), so the properties `Props.lean` proves of `F.subst` hold of the driver (2 days).
+4. The whole refinement: `FxRefines.transfers_fair` from 2 and `refines_subst_fair` (1 day).
+5. Evidence: token ring `live` over every `Served` handler, kernel-checked; the lossy ring
+   that never delivers as the negative (1 day).
+
+Not in scope: handlers with hidden steps (`FxModel` has none; `hidden_served_substH` applies
+when it gets them), liveness under constraints, liveness on symmetry representatives.
+Decision needed: `Q := ModelCan` (recommended: no handler obligation beyond `Served`) or the
+driver's own `WF`/`SF` plus `Reflects` (the TLA reading, with an obligation per handler).
+
 ## Status after S2
 
 Built against the `spock/` copy in this repository (it carries the effects front end), not spock

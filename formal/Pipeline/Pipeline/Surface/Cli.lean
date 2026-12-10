@@ -4,6 +4,7 @@ import Pipeline.Surface.Diff
 import Pipeline.Surface.RefineDiff
 import Pipeline.RefineVerify
 import Pipeline.FxVerify
+import Pipeline.Surface.Verify
 
 /-!
 # What the `pipeline` executable prints
@@ -88,6 +89,28 @@ def refineLine (file : File) (deps : List (String × File)) (model : String) (k 
       s!"(model) {r.spec.fairness.length} (spec)" ++
       (if closed then "" else "; the fairness is not machine closed"),
      ok)
+
+/-- `pipeline props`: each temporal property of a model, checked under its fairness
+(`ElabProps`): `holds`, `not shown` (the checker answered no; no counterexample is claimed),
+`not a checked shape`, or why it is not modelled. `ok` is `checkElabProps`. -/
+def propsLine (file : File) (deps : List (String × File)) (model : String) : String × Bool :=
+  match elabFull file model defaultFuel deps with
+  | .error e => ((Json.mkObj [("rejected", e)]).compress, false)
+  | .ok r => match Pipeline.searchSorted r.model with
+    | .error e => ((Json.mkObj [("search", e)]).compress, false)
+    | .ok S =>
+      let t : Pipeline.VTree := Pipeline.Tree.ofList S
+      let each := r.props.map fun (n, φ) =>
+        let v := if Pipeline.checkProp r.model t (S.length + 1) φ then "holds" else
+          match φ.goals r.model (fun _ => none) with
+          | none => "not a checked shape"
+          | some _ => "not shown"
+        Json.mkObj [("property", n), ("verdict", v)]
+      let errs := r.propErrs.map fun (n, e) =>
+        Json.mkObj [("property", n), ("verdict", s!"not modelled: {e}")]
+      let ok := propsOn r S
+      ((Json.mkObj [("model", model), ("states", S.length), ("ok", ok),
+        ("properties", Json.arr (each ++ errs).toArray)]).compress, ok)
 
 def Tally.report (t : Tally) : Json :=
   Json.mkObj [("states", t.states), ("sampled", t.sampled), ("truncated", t.truncated),

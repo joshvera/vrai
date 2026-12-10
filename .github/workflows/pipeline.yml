@@ -2,7 +2,7 @@ name: pipeline
 on:
   push:
     paths: ["formal/Pipeline/**", "formal/TypedTLA/**", "formal/Composed/**", "formal/SpockIR/**", "formal/Cert/**", ".github/workflows/pipeline.yml",
-            "tools/spock/ast_dump.rs", "tools/spock/ir_dump.rs", "ci/elabdiff.py", "ci/elab_mutants_expected.txt", "ci/refines_expected.txt", "ci/fair/**", "ci/vacuous/**", "ci/overflow/**", "ci/live/**", "ci/effects/**", "ci/effects_expected.txt",
+            "tools/spock/ast_dump.rs", "tools/spock/ir_dump.rs", "ci/elabdiff.py", "ci/elab_mutants_expected.txt", "ci/refines_expected.txt", "ci/fair/**", "ci/vacuous/**", "ci/overflow/**", "ci/live/**", "ci/effects/**", "ci/effects_expected.txt", "ci/props_expected.txt", "ci/discipline_expected.txt",
             "spock/specs/**", "spock/examples/**", "spock/crates/spock_syntax/**", "spock/crates/spock_types/**"]
   workflow_dispatch:
 jobs:
@@ -31,6 +31,10 @@ jobs:
     # M11: models with effects (Pipeline/Fx*.lean): the effect form elabFx gives, verdicts on
     # the handler-substituted model with the link to formal/Composed's handler substitution,
     # the commit rule per reachable state, and the diff of the effect form against spock's IR.
+    # F0019 S3b: temporal properties (Pipeline/Temp, Props): every `properties` entry elaborated,
+    # verdicts for the shapes the checker decides, compared with `spock check` on the corpus.
+    # F0019 S3c: the handle discipline (Pipeline/Surface/Handles) inside elabFx, against spock's
+    # effect test cases.
     runs-on: jog-4vcpu  # 16 GB: Proofs.ElabWider OOMs the 8 GB runner
     timeout-minutes: 90
     steps:
@@ -88,3 +92,9 @@ jobs:
         run: python3 ci/elabdiff.py refines formal/Pipeline/.lake/build/bin/pipeline ast ir spock ci/refines_expected.txt --max-states 300
       - name: models with effects in the effect form, their verdicts, the negatives, and their diff against spock's IR
         run: python3 ci/elabdiff.py effects formal/Pipeline/.lake/build/bin/pipeline ast ir spock ci/effects_expected.txt --max-states 300 --samples 200
+      - name: the handle discipline of the effect form against spock's effect test cases
+        run: python3 ci/elabdiff.py discipline formal/Pipeline/.lake/build/bin/pipeline spock/target/release/examples/ast_dump spock ci/discipline_expected.txt
+      - name: temporal properties of the corpus, and spock check's verdicts beside them
+        run: |
+          (cd spock && cargo +1.97 build -q --release -p spock-cli)
+          python3 ci/elabdiff.py props formal/Pipeline/.lake/build/bin/pipeline ast spock ci/props_expected.txt --spock-bin spock/target/release/spock

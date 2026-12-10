@@ -7,6 +7,7 @@ import Pipeline.IR.Refine
 import Pipeline.FindLasso
 import Pipeline.Surface.Elab
 import Pipeline.FxVerify
+import Pipeline.Props
 
 /-!
 # Verdicts about a `.spock` file's syntax tree
@@ -388,5 +389,57 @@ theorem ElabRefinesFx.transfers {file : File} {deps : List (String × File)} {na
               TypedTLA.evalM r.model.cfg .empty (Model.env (b i).1) r.map = .ok (α i) := by
   obtain ⟨r, hr, -, hs⟩ := h
   exact ⟨r, hr, hs.refines, fun _ _ _ _ hc _ hb n => hs.transfers hc hb n⟩
+
+/-! ## Temporal properties under the model's fairness -/
+
+/-- **A spock model's temporal properties hold** (`Pipeline/Props.lean`): `elabFull` models
+each of them, and every fair behaviour satisfies each; the model is safe (`SafeC`, with its
+step properties and terminal predicate), has no state or step constraints (which would change
+its behaviours), and its fairness is machine closed, so the fair behaviours are not vacuous. -/
+def ElabProps (file : File) (deps : List (String × File)) (name : String) : Prop :=
+  ∃ r, elabFull file name defaultFuel deps = .ok r ∧ r.propErrs = [] ∧
+    r.model.constraints = [] ∧ r.model.stepConstraints = [] ∧
+    SafeC r.model ∧ MachineClosed r.model ∧ ∀ p ∈ r.props, p.2.Holds r.model
+
+/-- What `checkElabProps` checks of an elaborated model, on the reachable states `S` from any
+search. -/
+def propsOn (r : Elabd) (S : List TypedTLA.Val) : Bool :=
+  let M := r.model
+  let t : VTree := Tree.ofList S
+  let L := t.toList
+  r.propErrs.isEmpty && M.constraints.isEmpty && M.stepConstraints.isEmpty &&
+    checkTreeC M t && coversB M t &&
+    (subOn M t || closedB M L (indexIn TypedTLA.Val.cmp (indexTree L) L.length)) &&
+    r.props.all fun p => checkPropIn M t (S.length + 1) p.2
+
+theorem propsOn_sound {r : Elabd} {S : List TypedTLA.Val} (h : propsOn r S = true) :
+    r.propErrs = [] ∧ r.model.constraints = [] ∧ r.model.stepConstraints = [] ∧
+      SafeC r.model ∧ MachineClosed r.model ∧ ∀ p ∈ r.props, p.2.Holds r.model := by
+  simp only [propsOn, Bool.and_eq_true, List.isEmpty_iff, List.all_eq_true] at h
+  obtain ⟨⟨⟨⟨⟨⟨he, hc⟩, hsc⟩, ht⟩, hcov⟩, hcl⟩, hp⟩ := h
+  have hmc : MachineClosed r.model := by
+    rcases Bool.or_eq_true _ _ ▸ hcl with hs | hcl
+    · exact machineClosed_of_subAction (subOn_sound (coversB_sound hcov) hs)
+    · exact closedB_sound (coversB_sound hcov) hcl
+  exact ⟨he, hc, hsc, checkTreeC_sound _ _ ht, hmc,
+    fun p hp' => checkPropIn_sound (coversB_sound hcov) (hp p hp')⟩
+
+/-- `ElabProps`, for the compiler. -/
+def checkElabProps (file : File) (deps : List (String × File)) (name : String) : Bool :=
+  match elabFull file name defaultFuel deps with
+  | .ok r => match searchSorted r.model with
+    | .ok S => propsOn r S
+    | .error _ => false
+  | .error _ => false
+
+theorem checkElabProps_sound {file : File} {deps : List (String × File)} {name : String}
+    (h : checkElabProps file deps name = true) : ElabProps file deps name := by
+  unfold checkElabProps at h
+  split at h
+  · next r hr =>
+    split at h
+    · exact ⟨r, hr, propsOn_sound h⟩
+    · cases h
+  · cases h
 
 end Pipeline.Surface
