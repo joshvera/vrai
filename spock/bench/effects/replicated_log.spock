@@ -16,15 +16,15 @@ type Msg = | Rep(Node, Int) | Ack(Node, Int);
 
 type Sent = | Delivered | Lost;
 
-interface Net {
-    action new() -> Net;
-    action send(self, m: Msg) -> (Net, Sent);
-    action recv(self) -> (Net, Msg);
+trait Net {
+    action new() -> Self;
+    action send(self, m: Msg) -> (Self, Sent);
+    action recv(self) -> (Self, Msg);
 }
 
 struct Bag { flight: Set<Msg> }
 
-impl Bag {
+impl Net for Bag {
     action new() -> Bag { Bag { flight: {} } }
     action send(self, m: Msg) -> (Bag, Sent) { (Bag { flight: self.flight | {m} }, Sent::Delivered) }
     action recv(self) -> (Bag, Msg) {
@@ -34,7 +34,7 @@ impl Bag {
 
 struct Lossy { flight: Set<Msg> }
 
-impl Lossy {
+impl Net for Lossy {
     action new() -> Lossy { Lossy { flight: {} } }
     action send(self, m: Msg) -> (Lossy, Sent) {
         any { (Lossy { flight: self.flight | {m} }, Sent::Delivered), (self, Sent::Lost) }
@@ -44,17 +44,17 @@ impl Lossy {
     }
 }
 
-interface Disk {
-    action new() -> Disk;
-    action save(self, v: Int) -> Disk;
-    action sync(self) -> Disk;
-    action crash(self) -> Disk;
-    action load(self) -> (Disk, Int);
+trait Disk {
+    action new() -> Self;
+    action save(self, v: Int) -> Self;
+    action sync(self) -> Self;
+    action crash(self) -> Self;
+    action load(self) -> (Self, Int);
 }
 
 struct Durable { v: Int }
 
-impl Durable {
+impl Disk for Durable {
     action new() -> Durable { Durable { v: 0 } }
     action save(self, v: Int) -> Durable { Durable { v } }
     action sync(self) -> Durable { self }
@@ -64,7 +64,7 @@ impl Durable {
 
 struct Buffered { durable: Int, buffer: Int }
 
-impl Buffered {
+impl Disk for Buffered {
     action new() -> Buffered { Buffered { durable: 0, buffer: 0 } }
     action save(self, v: Int) -> Buffered { Buffered { ..self, buffer: v } }
     action sync(self) -> Buffered {
@@ -84,8 +84,8 @@ struct State {
     // The backups that acked each value.
     acks: Map<Int, Set<Node>>,
     committed: Set<Int>,
-    net: Net,
-    disk: Map<Node, Disk>,
+    net: any Net,
+    disk: Map<Node, any Disk>,
 }
 
 impl State {

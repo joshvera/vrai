@@ -1,6 +1,6 @@
 name = "Cert"
 version = "0.1.0"
-defaultTargets = ["Cert", "spockcert", "tlccert", "spockworld", "spockwalk"]
+defaultTargets = ["Cert", "tlccert", "spockworld", "spockwalk"]
 
 [[require]]
 name = "SpockIR"
@@ -8,10 +8,6 @@ path = "../SpockIR"
 
 [[lean_lib]]
 name = "Cert"
-
-[[lean_exe]]
-name = "spockcert"
-root = "Main"
 
 [[lean_exe]]
 name = "tlccert"
@@ -24,8 +20,3 @@ root = "SpockWorld"
 [[lean_exe]]
 name = "spockwalk"
 root = "WalkMain"
-
-# Kernel-checked certificates that take minutes and gigabytes (KernelBig/README.md). Not a
-# default target: `lake build KernelBig`.
-[[lean_lib]]
-name = "KernelBig"

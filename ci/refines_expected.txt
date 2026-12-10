@@ -1,7 +1,12 @@
-# spec model k | outcome: the refinements of ci/certs.txt and ci/certs_sym.txt through
-# elabRefine (M6a). `refines`: formal/Pipeline proves it (Proofs/ElabRefine*.lean), with machine
-# closure of the model's fairness, and CI diffs its mapping, spec and fairness against spock's
-# IR. Any other outcome is what `pipeline refine` must print.
+# spec model k | outcome: refinement k of the model's `refines`, through elabRefine (F0018 M6a).
+# `refines`: formal/Pipeline proves it (Proofs/ElabRefine*.lean), with machine closure of the
+# model's fairness, and CI diffs its mapping, spec and fairness against spock's IR. Any other
+# outcome is what `pipeline refine` must print. Read by `ci/elabdiff.py refines`.
+#
+# Corpus: 19 models, 23 refinements. Until M12 these were the models whose certificates CI
+# emitted and checked (ci/certs.txt, F0014). Corpus refinements not listed: `alternating_bit`
+# `two_data`, `ewd998_pcal` `three` and `ewd998_chan` `three` have constraints, and
+# `increment_racy` `two_threads` is violated.
 specs/increment_locked.spock two_threads 0 | refines
 specs/increment_locked.spock two_threads 1 | refines
 specs/peterson.spock two_procs 0 | refines
@@ -25,19 +30,21 @@ specs/barriers.spock six 0 | refines
 examples/effects/token_ring.spock live 0 | refines
 specs/increment_seq.spock seq_threads 0 | refines
 specs/increment_seq.spock seq_threads 1 | refines
-# Not corpus (ci/certs.txt): weak and strong fairness on both sides.
+# Not corpus: a 12-state model with weak and strong fairness on both sides (ci/fair/gate.spock).
 ../ci/fair/gate.spock fair 0 | refines
-# ci/certs_refused.txt: `gate` with `take` only weakly fair, and with `unlock` not fair.
+# `gate` with `take` only weakly fair, and with `unlock` not fair: each of `fair`'s is needed,
+# and spock's check fails both.
 ../ci/fair/gate.spock starved 0 | not shown: 12 states, fairness 6 (model) 4 (spec)
 ../ci/fair/gate.spock held 0 | not shown: 12 states, fairness 4 (model) 4 (spec)
 # Machine closure (ci/vacuous/phantom.spock). `stuck` declares fairness of an action outside
 # its `next` and has no fair behaviour: it must not pass. `toggles` is the control. `avoids` is
 # machine closed without the sub-action condition, which is sufficient and not necessary: the
-# exact test (the certificates' `mcB`) passes it.
+# exact test (formal/Cert's `mcB`) passes it.
 ../ci/vacuous/phantom.spock stuck 0 | not shown: 1 states, fairness 1 (model) 1 (spec); the fairness is not machine closed
 ../ci/vacuous/phantom.spock toggles 0 | refines
 ../ci/vacuous/phantom.spock avoids 0 | refines
-# ci/certs_sym.txt: checked without the model's symmetry.
+# Models that declare a symmetry, checked here without it. With it: Proofs/ElabRefineSym*.lean,
+# on spock's counts of representatives (scripts/counts.lean).
 specs/voting.spock three_acceptors 0 | refines
 specs/paxos.spock one_acceptor 0 | refines
 specs/german_control.spock two_nodes 0 | refines

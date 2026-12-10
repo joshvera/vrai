@@ -422,7 +422,7 @@ constructors, functions and constants); `match` in an action, or-patterns and bi
 variant's constructors are elaborated. `fairness` becomes `Model.fairness`: `weakly_fair` and
 `strongly_fair` of an action, a closure, or `all x: D { .. }` (one condition per element).
 
-Added for the refinements of `ci/certs.txt` (each is a trusted clause, tested by the diff):
+Added for the refinements of `ci/refines_expected.txt` (each is a trusted clause, tested by the diff):
 
 - **Sequences** (plan M9; before it, a pair of a length and a map). A `Seq<T>` is a Typed TLA
   sequence value. Typed TLA has `seqSingle e` (a sequence of one element) and
@@ -506,8 +506,8 @@ Measured on the in-tree `spock/` (150 files, 255 models):
   `ci/vacuous` and `ci/overflow` whose trees are exported, 130 of 130; the diff of `doubling`
   includes the state whose step overflows, where both sides err.
 - Refinement (`ci/elabdiff.py refines`, `ci/refines_expected.txt`): `elabRefine` accepts and
-  `pipeline refine` proves every line of `ci/certs.txt` (19 corpus models, 23 entries, and
-  `gate` `fair`) and all 4 of `ci/certs_sym.txt`. The 29 agree with the IR's refinement entry
+  `pipeline refine` proves every `refines` line of `ci/refines_expected.txt`: 19 corpus models, 23 entries,
+  `gate` `fair`, and the 4 models that declare a symmetry. The 29 agree with the IR's refinement entry
   at every compared state (39,479 comparisons, none inconclusive; 53 s). The two refused
   `gate` models and `phantom`'s `stuck` (not machine closed) print what the file expects;
   `phantom`'s `avoids` refines, by the exact machine-closure test.
@@ -677,7 +677,7 @@ the state's record.
 | `ElabRefine.ewd840Sync` (`WF` to `WF`), `ElabRefine.pcrProductStages` (4 `WF` to 4 `WF`), `ElabRefine.pcrStagesClean` | `ewd840.spock` `ring_of_3`, `pcr_product.spock` `five`, `pcr_stages.spock` `five` | 302, 305, 83 | `native_decide` | 43 s for `Proofs/ElabRefineNative` |
 | `ElabRefine.writeThroughCacheInternal`, `ElabRefine.writeThroughCacheLive` and `ElabRefine.writeThroughCacheLiveEach` (3 `WF` and 2 `SF` of the model; the corpus' strong-fairness refinement), `ElabRefine.schedulingAllocatorSimple`, `ElabRefine.allocatorImplementationScheduling` (43 conditions), `ElabRefine.tlcmcReachability`, `ElabRefine.voteProofConsensus`, `ElabRefine.parReachReachable` | `write_through_cache.spock` `two_procs` and `live` (both entries), `scheduling_allocator.spock` `refinement`, `allocator_implementation.spock` `three_clients`, `tlcmc.spock` `graph_7`, `vote_proof.spock` `three_acceptors`, `par_reach.spock` `mc` | 5,196 (three times), 1,690, 17,701, 2,590, 6,962, 393 | `native_decide` | |
 | `ElabRefine.paxosThreeAcceptorsVoting`, `ElabRefine.votingThreeBallotsConsensus`, `ElabRefine.voucherIssueLifeCycle`, `ElabRefine.barriersSixBarrier` | `paxos.spock` `three_acceptors`, `voting.spock` `three_ballots`, `voucher_transaction.spock` `issue`, `barriers.spock` `six` | 3,921, 6,752, 4,199, 29,279 | `native_decide` | |
-| `ElabRefine.votingThreeAcceptorsConsensus`, `ElabRefine.germanControlCmp`, `ElabRefine.germanDataControl` (`ci/certs_sym.txt`, without reduction) | `voting.spock` `three_acceptors`, `german_control.spock` and `german_data.spock` `two_nodes` | 599, 1,461, 3,390 | `native_decide` | |
+| `ElabRefine.votingThreeAcceptorsConsensus`, `ElabRefine.germanControlCmp`, `ElabRefine.germanDataControl` (models with a symmetry, without reduction) | `voting.spock` `three_acceptors`, `german_control.spock` and `german_data.spock` `two_nodes` | 599, 1,461, 3,390 | `native_decide` | |
 | `ElabRefine.ewd840Unfair_rejected` (with `ewd840Unfair_safe`), `ElabRefine.pcrProductDropped_rejected`, `ElabRefine.pcrProductStrong`, `ElabRefine.paxosIdentity_rejected`, `ElabRefine.paxosSpecStronger_rejected`, `ElabRefine.writeThroughCacheWeak_rejected` (its two `SF` weakened), `ElabRefine.writeThroughCacheDropped_rejected`, `ElabRefine.ewd840Phantom_rejected` (a fairness action outside `next`) | negative tests: fairness dropped or weakened, wrong mapping, a spec liveness the model violates, a model that is not machine closed by the sub-action rule | | `native_decide` | |
 | `tokenRingStab33IR`, `tokenRingLeads33IR` : the statements of `tokenRingStab33`, `tokenRingLeads33`; `flipRefinesIR`, `flipRefinesStrongIR` : `ClosedRefines`; 6 negative theorems (`tokenRingMutantStab_ir`, `tokenRingFalseStab_ir`, `tokenRingFalseLeads_ir`, `flipWeak_rejected_ir`, `flipDropped_rejected_ir`, `flipWrongMap_rejected_ir`) | liveness and refinement through the IR: token ring 3x3, the 4-state model that needs `SF` | 27, 4 | kernel | 73 s for `Proofs/IRLive` |
 | `tokenRingStab55IR`; `Elab.tokenRingSixStabIR` : `ElabStab Gen.tokenRing "six" "stab"` | `◇□unique_token` through the IR | 3,125, 46,656 | `native_decide` | 114 s for `Proofs/IRLiveNative` |
@@ -706,8 +706,8 @@ three_acceptors). For liveness and refinement: `verifyStabIR = verifyStabK` (tok
 `gate` `fair`), and `verifyRefineIR = verifyRefineN` on the 12 models of `Proofs/ElabRefineIRNative`,
 as the first conjunct of `ElabRefinesAgree`.
 
-Of the 19 corpus models of `ci/certs.txt` (23 refinements, some models having two specs), 14
-(17 refinements) are proved through the IR, with `gate` `fair` and the 4 of `ci/certs_sym.txt`.
+Of the 19 corpus models of `ci/refines_expected.txt` (23 refinements, some models having two specs), 14
+(17 refinements) are proved through the IR, with `gate` `fair` and the 4 that declare a symmetry.
 The lowering's size bound refuses 5 models (6 refinements): `tlcmc` `graph_7`,
 `scheduling_allocator` `refinement`, `allocator_implementation` `three_clients`, and
 `write_through_cache` `two_procs` and `live`. The corpus' one refinement under strong fairness

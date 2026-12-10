@@ -740,7 +740,7 @@ inductive Tr (L : Layout) (S : List FnReq) : Fr → Nat → Step → ITm → Pro
   /-- An operation on a model with several carrier fields. -/
   | mop {F : Fr} {k : Nat} {l : LocalId} {a : ActionId} {recv : Expr} {rest : List Expr}
       {ks : Step} {mk : OpMark} {c : Nat} {h : Var} {how : MHow} {av h' x : Var} {kk : Nat}
-      {t : ITm} : L.multi = true → L.mark a = some mk → (mk.op == "new") = false →
+      {t : ITm} : L.multi = true → L.mark a = some mk → mk.ctor = false →
       L.impl (mk.iface, mk.op) = some a → MRecv L F recv c h how →
       (∀ e ∈ rest, Clean L.cf S F.sh.view e) → k ≤ av → av < h' → h' < x → x < kk →
       Tr L S { F with sh := mShapes F l mk.res h' c h av how, live := h',
@@ -752,7 +752,7 @@ inductive Tr (L : Layout) (S : List FnReq) : Fr → Nat → Step → ITm → Pro
   /-- The row of constructors that starts `init` on a model with several carrier fields. -/
   | mctor {F : Fr} {k : Nat} {l : LocalId} {a : ActionId} {args : List Expr} {ks : Step}
       {mk : OpMark} {h : Var} {cs : List (LocalId × Nat)} {rest : Step} {t : ITm} :
-      L.multi = true → L.mark a = some mk → (mk.op == "new") = true → F.ctor = some h →
+      L.multi = true → L.mark a = some mk → mk.ctor = true → F.ctor = some h →
       ctorBlock L L.cf.length (.bind l a args ks) = (cs, rest) → cs.length = L.cf.length →
       (cs.map (·.2)).Nodup →
       Tr L S { F with sh := ctorShapes h F.sh cs, ctor := none } k rest t →
@@ -1368,7 +1368,7 @@ theorem trStep_ok : ∀ n, TrOK L n
         cases hm : L.multi with
         | true =>
         simp only [hm, ite_true] at h
-        by_cases hnew : (mk.op == "new") = true
+        by_cases hnew : mk.ctor = true
         · rw [X.ite_t hnew] at h
           cases hct : F.ctor with
           | none => rw [hct] at h; xs at h
@@ -1442,7 +1442,7 @@ theorem trStep_ok : ∀ n, TrOK L n
               exact ⟨_, _, rfl, hs, fun S hS => hq S hS⟩
         | false =>
         simp only [hm, Bool.false_eq_true, ite_false] at h
-        by_cases hnew : (mk.op == "new") = true
+        by_cases hnew : mk.ctor = true
         · simp only [hnew, ite_true] at h
           by_cases hac : (a != L.ctor0) = true
           · simp only [hac, ite_true] at h

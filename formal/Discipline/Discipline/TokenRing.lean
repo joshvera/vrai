@@ -676,7 +676,7 @@ def prog : Program :=
                  refinements := [] } }
 
 def marks : Array (Option OpMark) :=
-    #[some { iface := "Net", op := "new", res := false, resTy := none },
+    #[some { iface := "Net", op := "new", res := false, resTy := none, ctor := true },
       some { iface := "Net", op := "send", res := true, resTy := some 11 },
       some { iface := "Net", op := "recv", res := true, resTy := some 4 }, none, none, none, none, none, none,
       none, none, none, none, none, none, none, none]

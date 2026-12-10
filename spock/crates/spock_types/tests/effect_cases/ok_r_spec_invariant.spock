@@ -1,0 +1,27 @@
+// a `spec fn` read in an invariant
+type Node = 0..3;
+type Sent = | Delivered | Lost;
+
+trait Net {
+    action init() -> Self;
+    action send(self, to: Node) -> (Self, Sent);
+    fn pending(&self) -> Int;
+    action peek(&self) -> Node;
+    spec fn flight(&self) -> Set<Node>;
+}
+struct Bag { flight: Set<Node> }
+impl Net for Bag {
+    action init() -> Self { Bag { flight: {} } }
+    action send(self, to: Node) -> (Self, Sent) { (Bag { flight: self.flight | {to} }, Sent::Delivered) }
+    fn pending(&self) -> Int { self.flight.len() }
+    action peek(&self) -> Node { any p in self.flight { p } }
+    spec fn flight(&self) -> Set<Node> { self.flight }
+}
+struct State { n: Int, net: any Net }
+impl State {
+    action init() -> State { let net = Net::init(); State { n: 0, net } }
+    action step(self) -> State { let (a, s) = self.net.send(1); State { ..self, net: a } }
+    fn bounded(self) -> Bool { self.net.flight().len() <= 4 }
+}
+
+model m { type Net = Bag; init = State::init; next = State::step; invariants = [State::bounded]; }

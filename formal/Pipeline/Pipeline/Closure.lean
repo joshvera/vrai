@@ -17,8 +17,8 @@ behaviour stutters. A condition that is enabled and does not step moves towards 
 because the one that steps was ahead of it. So an action that is enabled infinitely often
 steps infinitely often, which is strong fairness, and strong fairness gives weak fairness.
 
-`formal/Cert` proves the same rule for certificate graphs (`LGraph.machineClosed_of_subaction`,
-used by `certify_of_subParts`), on its own notion of fairness; this one is on
+`formal/Cert` proves the same rule for certificate graphs (`LGraph.machineClosed_of_subaction`),
+on its own notion of fairness; this one is on
 `TypedTLA.Temporal`'s `WeakFair` and `StrongFair`, which `Refines` uses.
 -/
 

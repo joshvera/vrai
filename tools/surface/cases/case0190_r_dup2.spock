@@ -1,21 +1,21 @@
 
 type Node = 0..3;
 type Sent = | Delivered | Lost;
-interface Net {
-    action new() -> Net;
-    action send(self, to: Node) -> (Net, Sent);
-    action recv(self) -> (Net, Node);
+trait Net {
+    action new() -> Self;
+    action send(self, to: Node) -> (Self, Sent);
+    action recv(self) -> (Self, Node);
 }
-interface Net2 { action new() -> Net2; action send(self, to: Node) -> (Net2, Sent); action recv(self) -> (Net2, Node); }
+trait Net2 { action new() -> Self; action send(self, to: Node) -> (Self, Sent); action recv(self) -> (Self, Node); }
 struct Bag { flight: Set<Node> }
-impl Bag {
+impl Net for Bag {
     action new() -> Bag { Bag { flight: {} } }
     action send(self, to: Node) -> (Bag, Sent) { (Bag { flight: self.flight | {to} }, Sent::Delivered) }
     action recv(self) -> (Bag, Node) { any p in self.flight { (Bag { flight: self.flight - {p} }, p) } }
     action dup(self) -> (Bag, Bag) { (self, self) }
  action eat(self) -> (Bag, Bag) { (self, self) }
 }
-struct State { n: Int, net: Net , net2: Net2 }
+struct State { n: Int, net: any Net , net2: any Net2 }
 impl State {
     action init() -> State { let net = Net::new(); let net2 = Net2::new(); State { n: 0, net, net2 } }
     action other(self) -> State { let (h, r) = self.net.send(2); State { ..self, net: h } }

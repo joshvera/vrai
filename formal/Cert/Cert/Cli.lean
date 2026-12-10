@@ -1,7 +1,7 @@
 import SpockIR.Json
 import SpockIR.Eval
 
-/-! Helpers the certificate executables share (`spockcert`, `tlccert`, `spockworld`). -/
+/-! Helpers the certificate executables share (`tlccert`, `spockworld`). -/
 
 open Lean (Json)
 open SpockIR

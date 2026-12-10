@@ -61,7 +61,7 @@ theorem gateFairIR : ElabRefines Gen.gate gateDeps "fair" 0 :=
   elabRefinesIR (frame := 8) (fuel := 100) (by decide +kernel)
 
 /-- **`paxos.spock`, `one_acceptor`, refines `voting::main`, through the IR** (25 states;
-`ci/certs_sym.txt`, without the model's symmetry). -/
+`ci/refines_expected.txt`, without the model's symmetry). -/
 theorem paxosOneAcceptorVotingIR :
     ElabRefines Gen.paxos [("voting", Gen.voting)] "one_acceptor" 0 :=
   elabRefinesIR (frame := 32) (fuel := 100) (by decide +kernel)
@@ -91,7 +91,7 @@ theorem incrementLockedWrongMap_rejectedIR :
         | .ok r => !verifyRefineIR M A r.map 8 100
         | .error _ => false) = true := by decide +kernel
 
-/-- **A weakened fairness is rejected through the IR** (`ci/certs_refused.txt`): `gate` with
+/-- **A weakened fairness is rejected through the IR** (`ci/refines_expected.txt`, `starved` and `held`): `gate` with
 `take` only weakly fair. -/
 theorem gateStarved_rejectedIR : checkElabRefine Gen.gate gateDeps "starved" 0
     (fun M A f => !verifyRefineIR M A f 8 100) = true := by decide +kernel

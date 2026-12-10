@@ -9,7 +9,7 @@ the same on what `elabRefine` gives and that `ClosedRefines` holds, which is pro
 route's answer. Each theorem trusts the Lean compiler and carries the one axiom `native_decide`
 adds for it.
 
-All 19 models of `ci/certs.txt` go through the lowering. Five of them, of four files, did not
+All 19 corpus models of `ci/refines_expected.txt` go through the lowering. Five of them, of four files, did not
 while `elab` unrolled a recursive function or a fold over a sequence 64 levels deep (plan M8):
 one of their terms had more than `lowerCap` (2^20) nodes as a tree. With `letRec` (plan M9) a
 recursive function is one IR function, and they are lowered with the default frame of 32
@@ -73,7 +73,7 @@ theorem barriersSixBarrierIR :
     ElabRefinesAgree Gen.barriers [("barrier", Gen.barrier)] "six" 0 32 1000 :=
   elabRefinesAgree (by native_decide)
 
-/-! ## `ci/certs_sym.txt`, without the model's symmetry -/
+/-! ## The models that declare a symmetry, without it -/
 
 /-- **`voting.spock`, `three_acceptors`, refines `consensus::main`, through the IR** (599
 states). -/

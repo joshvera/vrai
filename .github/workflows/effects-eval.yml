@@ -44,10 +44,15 @@ jobs:
             --repeats ${{ inputs.repeats || '7' }} --workers 1 --out rq1-${{ matrix.backend }}
           cat rq1-${{ matrix.backend }}/rq1.md >> "$GITHUB_STEP_SUMMARY"
       - name: RQ1 with the base engine
-        working-directory: spock
+        # The base engine predates the trait syntax, so it runs the benchmarks (and rq1.py) as
+        # they were written with `interface`, at 57e2bbf; their IR is identical to the trait form.
         run: |
-          python3 bench/effects/rq1.py --spock /tmp/base/spock/target/release/spock --backends ${{ matrix.backend }} \
-            --repeats ${{ inputs.repeats || '7' }} --workers 1 --out rq1-${{ matrix.backend }}/base
+          git fetch -q --depth=1 origin 57e2bbf362c91a6a51e409dd9267d8f4addd4d1f
+          git worktree add -q /tmp/bench 57e2bbf362c91a6a51e409dd9267d8f4addd4d1f
+          (cd /tmp/bench/spock && python3 bench/effects/rq1.py --spock /tmp/base/spock/target/release/spock \
+            --backends ${{ matrix.backend }} --repeats ${{ inputs.repeats || '7' }} --workers 1 \
+            --out "$GITHUB_WORKSPACE/spock/rq1-${{ matrix.backend }}/base")
+          cd spock
           echo "### base engine (644a87d)" >> "$GITHUB_STEP_SUMMARY"
           cat rq1-${{ matrix.backend }}/base/rq1.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
@@ -89,7 +94,8 @@ jobs:
                   files=(-f crates/spock_types/src/effects/typed.rs)
                   skip=(-- -- --skip a_handler_is_not_dropped --skip an_operation_takes_the_handler_the_last_one_returned
                         --skip no_guard_after_the_first_operation --skip no_second_state_by_path_and_derived_fields_close_over_their_calls
-                        --skip only_init_constructs --skip the_state_has_no_second_name --skip effects::cases) ;;
+                        --skip only_init_constructs --skip the_state_has_no_second_name --skip effects::cases
+                        --skip commit_rule_ --skip linearity_enforces_move --skip opacity_forbids_field_access) ;;
           esac
           rc=0
           cargo mutants -p spock_types "${files[@]}" \

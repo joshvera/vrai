@@ -1,16 +1,16 @@
 type Node = 0..2;
-interface Log {
-    action new() -> Log;
-    action append(self, x: Int) -> Log;
-    action read(self) -> (Log, Int);
+trait Log {
+    action new() -> Self;
+    action append(self, x: Int) -> Self;
+    action read(self) -> (Self, Int);
 }
 struct Mem { last: Int }
-impl Mem {
+impl Log for Mem {
     action new() -> Mem { Mem { last: 0 } }
     action append(self, x: Int) -> Mem { Mem { last: x } }
     action read(self) -> (Mem, Int) { (self, self.last) }
 }
-struct State { n: Int, logs: Map<Node, Log> }
+struct State { n: Int, logs: Map<Node, any Log> }
 impl State {
     action init() -> State { let h = Log::new(); State { n: 0, logs: { k -> h for k: Node } } }
     action write(self, k: Node) -> State {

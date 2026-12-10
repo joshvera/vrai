@@ -214,7 +214,7 @@ def prog : Program :=
                  refinements := [] } }
 
 def marks : Array (Option OpMark) :=
-    #[some { iface := "Log", op := "new", res := false, resTy := none },
+    #[some { iface := "Log", op := "new", res := false, resTy := none, ctor := true },
       some { iface := "Log", op := "put", res := true, resTy := some 0 }, none, none]
 
 /-- The layout of the model (the decoder's, `Layout.of`). -/

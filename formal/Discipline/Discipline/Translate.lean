@@ -88,6 +88,9 @@ structure OpMark where
   res : Bool
   /-- The result type, `T` of `-> (H, T)`. -/
   resTy : Option TyId := none
+  /-- Whether it is the interface's constructor (`spock_ir::OpSite::ctor`: it takes no
+  `self`). -/
+  ctor : Bool := false
   deriving Repr
 
 /-- The `op` marks of a program's actions, read from its JSON (the mirror `SpockIR.Action`
@@ -102,7 +105,11 @@ def decodeOpMarks (j : Lean.Json) : Except String (Array (Option OpMark)) := do
       let r ← match fieldOpt m "res" with
         | some t => some <$> nat t
         | none => pure none
-      pure (some { iface := i, op := o, res := r.isSome, resTy := r })
+      let c ← match fieldOpt m "ctor" with
+        | some (.bool b) => pure b
+        | some _ => throw "op.ctor is not a Bool"
+        | none => pure false
+      pure (some { iface := i, op := o, res := r.isSome, resTy := r, ctor := c })
   return marks.toArray
 
 /-! ## The model's handler layout -/
@@ -314,7 +321,7 @@ def Layout.of (p : Program) (marks : Array (Option OpMark)) : Except String Layo
           throw s!"{act.name} builds a handler value"
   for fn in p.fns do
     if Expr.any builds 100000 fn.body then throw s!"{fn.name} builds a handler value"
-  let news := ops.filter fun a => (((marks[a]?).getD none).map (·.op == "new")).getD false
+  let news := ops.filter fun a => (((marks[a]?).getD none).map (·.ctor)).getD false
   let ctor ← cfs.mapM fun i => do
     let some d := hOf i | throw "a carrier field without a handler type"
     let some ifc := ifaceOf d | throw "an interface without operations on its handler"
@@ -851,7 +858,7 @@ def multiYield (L : Layout) (F : Fr) (e : Expr) : StateT (List FnReq) TM ITm := 
 def ctorBlock (L : Layout) : Nat → Step → List (LocalId × Nat) × Step
   | n + 1, s@(.bind l a [] k) => match L.mark a, L.ctorOf a with
     | some mk, some c =>
-      if mk.op == "new" then let r := ctorBlock L n k; ((l, c) :: r.1, r.2) else ([], s)
+      if mk.ctor then let r := ctorBlock L n k; ((l, c) :: r.1, r.2) else ([], s)
     | _, _ => ([], s)
   | _, s => ([], s)
 
@@ -995,7 +1002,7 @@ def trStep (L : Layout) : Nat → Fr → Step → StateT (List FnReq) TM ITm
             (.bnd h' x (.act fr' (.frame a) [av] body) (.act F.fr (.put l .data) [F.fr, x] k'))
       | some mk =>
         if L.multi then do
-          if mk.op == "new" then
+          if mk.ctor then
             match F.ctor with
             | none => throw "an interface constructor outside init, or twice on a path"
             | some h =>
@@ -1021,7 +1028,7 @@ def trStep (L : Layout) : Nat → Fr → Step → StateT (List FnReq) TM ITm
             (.op h' x (mk.iface, mk.op) { pre := L.pre c, keyed := mKeyed how } F.live [av]
               (.act F.fr (.put l (if mk.res then .pair else .hnd)) [F.fr, x] k'))
         else do
-          if mk.op == "new" then
+          if mk.ctor then
             if a != L.ctor0 then throw "a constructor of another interface"
             match F.ctor, args with
             | some h, [] =>

@@ -333,10 +333,10 @@ theorem ofIR_errFree (E : Emitted L c fuel labels t₀) (S : SafeG c fuel labels
 /-! ## The shape the certificates use -/
 
 /-- **`IRBehavior` for the single action `next` is `Init ∧ □[Next]` with steps that change the
-state.** The right side is, with `fuel := maxDepth`, the body of `formal/Cert`'s
-`World.RunBehavior` (`World.RunInit`, `World.RunNext`) for a world whose context is `c`:
-`Discipline` does not import `Cert`, so the identification is by reading the two definitions,
-not a theorem. A step that leaves the state is a stutter. -/
+state.** The right side was, with `fuel := maxDepth`, the body of `formal/Cert`'s
+`World.RunBehavior` (`World.RunInit`, `World.RunNext`) for a world whose context is `c`, by
+reading the two definitions: `Discipline` does not import `Cert`. That definition was deleted
+with the checker of spock's certificates (F0018 M12). A step that leaves the state is a stutter. -/
 theorem irBehavior_next_iff (e : Nat → Val) :
     IRBehavior c fuel [(c.prog.model.next, [])] e ↔
       (actionProg c fuel c.prog.model.init []).Run default (.ok () (e 0)) ∧

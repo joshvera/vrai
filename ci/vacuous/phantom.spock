@@ -1,13 +1,13 @@
 // CI negative (F0014 §2, machine closure): `stuck` never steps and declares weak fairness of
 // `toggle`, an action outside its `next`. No behavior of `stuck` is fair, so "every fair
-// behavior refines tick_spec::main" holds of nothing: spock passes the refinement and writes
-// a certificate, and spockcert must fail it. `toggles` is the control: the same fairness with
-// `toggle` as `next`, which spockcert passes.
+// behavior refines tick_spec::main" holds of nothing: spock passes the refinement, and the
+// pipeline must not show it (ci/refines_expected.txt). `toggles` is the control: the same
+// fairness with `toggle` as `next`, which the pipeline proves.
 //
 // `avoids` is a positive for strong fairness: `ghost` is strongly fair, enabled when `b` is
 // false, and no step of `next`. A fair behavior stops at `b = true`, where `ghost` is
 // disabled, although `b = false` stays reachable from there; so the fairness is machine
-// closed, and spockcert passes it. A test that looks for a step of `ghost` or a region closed
+// closed, and the exact test passes it. A test that looks for a step of `ghost` or a region closed
 // under steps where it is disabled would reject it.
 use tick_spec { }
 

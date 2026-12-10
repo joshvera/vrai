@@ -96,6 +96,20 @@ fn item(i: &Item) -> R {
     Ok(match i {
         Item::Use(u) => {
             let mut s = format!("use {}", u.module.text());
+            match &u.imports {
+                UseImports::Path => {}
+                UseImports::Glob => s += "::*",
+                UseImports::List(names) => {
+                    let names: Vec<String> = names
+                        .iter()
+                        .map(|n| match &n.alias {
+                            Some(a) => format!("{} as {}", n.name.text, a.text),
+                            None => n.name.text.clone(),
+                        })
+                        .collect();
+                    s += &format!("::{{{}}}", names.join(", "));
+                }
+            }
             if let Some(a) = &u.alias {
                 s += &format!(" as {}", a.text);
             }
@@ -123,6 +137,9 @@ fn item(i: &Item) -> R {
             format!("const {}: {}{};", c.name.text, type_expr(&c.ty)?, value)
         }
         Item::Type(t) => match &t.def {
+            TypeDef::Atoms if !t.type_params.is_empty() => {
+                return no("an abstract type with type parameters");
+            }
             TypeDef::Atoms => format!("type {};", t.name.text),
             TypeDef::Variant(ctors) => {
                 if ctors.is_empty() {
@@ -130,9 +147,11 @@ fn item(i: &Item) -> R {
                 }
                 // The leading `|` makes even one constructor without a payload a variant.
                 let ctors = join(ctors, " ", |c| Ok(format!("| {}", ctor(c)?)))?;
-                format!("type {} = {};", t.name.text, ctors)
+                format!("type {}{} = {};", t.name.text, type_params(&t.type_params), ctors)
             }
-            TypeDef::Alias(ty) => format!("type {} = {};", t.name.text, type_expr(ty)?),
+            TypeDef::Alias(ty) => {
+                format!("type {}{} = {};", t.name.text, type_params(&t.type_params), type_expr(ty)?)
+            }
         },
         Item::Struct(s) => {
             let mut fields = s.fields.iter().map(field_decl).collect::<Result<Vec<_>, _>>()?;
@@ -151,10 +170,33 @@ fn item(i: &Item) -> R {
                     expr(&d.body.tail, FREE)?
                 ));
             }
-            format!("struct {} {{ {} }}", s.name.text, fields.join(", "))
+            format!("struct {}{} {{ {} }}", s.name.text, type_params(&s.type_params), fields.join(", "))
+        }
+        Item::Trait(t) => {
+            let methods = join(&t.items, " ", |m| {
+                Ok(format!(
+                    "{}{} {}({}) -> {};",
+                    if m.is_spec { "spec " } else { "" },
+                    kind_word(m.kind),
+                    m.name.text,
+                    params(m.self_param, &m.params)?,
+                    type_expr(&m.ret)?
+                ))
+            })?;
+            format!("trait {}{} {{ {} }}", t.name.text, type_params(&t.type_params), methods)
         }
         Item::Impl(i) => {
-            format!("impl {} {{\n{}\n}}", i.ty.text, join(&i.items, "\n", fn_item)?)
+            let target = format!("{}{}", i.ty.text, type_args(&i.ty_args)?);
+            let head = match &i.trait_path {
+                Some(tr) => format!("{}{} for {}", path(tr), type_args(&i.trait_args)?, target),
+                None => target,
+            };
+            format!(
+                "impl{} {} {{\n{}\n}}",
+                type_params(&i.type_params),
+                head,
+                join(&i.items, "\n", fn_item)?
+            )
         }
         Item::Fn(f) => fn_item(f)?,
         Item::Spec(s) => {
@@ -166,10 +208,11 @@ fn item(i: &Item) -> R {
         }
         Item::Interface(i) => {
             let ops = join(&i.ops, " ", |o| {
+                let self_param = o.self_param.map(|span| SelfParam { mode: SelfMode::Move, span });
                 Ok(format!(
                     "action {}({}) -> {};",
                     o.name.text,
-                    params(o.self_param.is_some(), &o.params)?,
+                    params(self_param, &o.params)?,
                     type_expr(&o.ret)?
                 ))
             })?;
@@ -210,8 +253,8 @@ fn model_entry(e: &ModelEntry) -> R {
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
-        ModelEntry::Handler { iface, handler, .. } => {
-            format!("type {} = {};", iface.text, handler.text)
+        ModelEntry::Type { ty, ty_args, target, .. } => {
+            format!("type {}{} = {};", path(ty), type_args(ty_args)?, type_expr(target)?)
         }
     })
 }
@@ -228,10 +271,33 @@ fn field_decl(f: &FieldDecl) -> R {
     Ok(format!("{}: {}", f.name.text, type_expr(&f.ty)?))
 }
 
-fn params(has_self: bool, ps: &[Param]) -> R {
+fn type_params(ps: &[Ident]) -> String {
+    if ps.is_empty() {
+        return String::new();
+    }
+    format!("<{}>", ps.iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join(", "))
+}
+
+fn type_args(ts: &[TypeExpr]) -> R {
+    if ts.is_empty() {
+        return Ok(String::new());
+    }
+    Ok(format!("<{}>", join(ts, ", ", type_expr)?))
+}
+
+fn kind_word(kind: FnKind) -> &'static str {
+    match kind {
+        FnKind::Fn => "fn",
+        FnKind::Action => "action",
+    }
+}
+
+fn params(self_param: Option<SelfParam>, ps: &[Param]) -> R {
     let mut all = Vec::new();
-    if has_self {
-        all.push("self".to_string());
+    match self_param.map(|s| s.mode) {
+        Some(SelfMode::Move) => all.push("self".to_string()),
+        Some(SelfMode::Borrow) => all.push("&self".to_string()),
+        None => {}
     }
     for p in ps {
         all.push(param(p)?);
@@ -244,15 +310,12 @@ fn param(p: &Param) -> R {
 }
 
 fn fn_item(f: &FnItem) -> R {
-    let kind = match f.kind {
-        FnKind::Fn => "fn",
-        FnKind::Action => "action",
-    };
     Ok(format!(
-        "{} {}({}) -> {} {}",
-        kind,
+        "{}{} {}({}) -> {} {}",
+        if f.is_spec { "spec " } else { "" },
+        kind_word(f.kind),
         f.name.text,
-        params(f.self_param.is_some(), &f.params)?,
+        params(f.self_param, &f.params)?,
         type_expr(&f.ret)?,
         block(&f.body)?
     ))
@@ -262,6 +325,7 @@ fn type_expr(t: &TypeExpr) -> R {
     Ok(match &t.kind {
         TypeExprKind::Path(p, args) if args.is_empty() => path(p),
         TypeExprKind::Path(p, args) => format!("{}<{}>", path(p), join(args, ", ", type_expr)?),
+        TypeExprKind::AnyTrait(p, args) => format!("any {}{}", path(p), type_args(args)?),
         TypeExprKind::Tuple(ts) if ts.len() < 2 => return no("a tuple type of fewer than two"),
         TypeExprKind::Tuple(ts) => format!("({})", join(ts, ", ", type_expr)?),
         TypeExprKind::Range { lo, hi, inclusive } => {
@@ -280,8 +344,8 @@ fn type_expr(t: &TypeExpr) -> R {
 
 const KEYWORDS: &[&str] = &[
     "action", "all", "any", "as", "choose", "const", "else", "exists", "false", "fn", "for", "if",
-    "impl", "in", "let", "match", "model", "require", "self", "spec", "struct", "true", "type",
-    "use",
+    "impl", "in", "let", "match", "model", "require", "self", "spec", "struct", "trait", "true",
+    "type", "use",
 ];
 
 /// Whether printed source starts with what the parser tries a range type at: an integer (not
@@ -374,6 +438,10 @@ fn raw(e: &Expr, no_struct: bool) -> R {
         ExprKind::Int(n) => n.to_string(),
         ExprKind::BitVec(raw) => raw.clone(),
         ExprKind::Path(p) => path(p),
+        ExprKind::GenericPath { path: p, type_args: ts, member } => {
+            let member = member.as_ref().map_or(String::new(), |m| format!("::{}", m.text));
+            format!("{}::{}{}", path(p), type_args(ts)?, member)
+        }
         ExprKind::SelfValue => "self".into(),
         ExprKind::Hole => "_".into(),
         ExprKind::Tuple(xs) => match xs.len() {
@@ -400,7 +468,7 @@ fn raw(e: &Expr, no_struct: bool) -> R {
         ExprKind::MapOf { key, value, binders: bs } => {
             format!("{{{} -> {} for {}}}", expr(key, FREE)?, expr(value, FREE)?, binders(bs)?)
         }
-        ExprKind::Struct { path: p, fields, base } => {
+        ExprKind::Struct { path: p, type_args: ts, fields, base } => {
             let mut parts = Vec::new();
             if let Some(b) = base {
                 parts.push(format!("..{}", expr(b, FREE)?));
@@ -411,7 +479,8 @@ fn raw(e: &Expr, no_struct: bool) -> R {
                     None => name.text.clone(),
                 });
             }
-            format!("{} {{ {} }}", path(p), parts.join(", "))
+            let turbofish = if ts.is_empty() { String::new() } else { format!("::{}", type_args(ts)?) };
+            format!("{}{} {{ {} }}", path(p), turbofish, parts.join(", "))
         }
         ExprKind::Call { callee, args: xs } => {
             // `a.f(x)` is a method call; a call of the field `a.f` needs parentheses.

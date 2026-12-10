@@ -655,9 +655,80 @@ link through `Discipline`'s IR; fairness transfer; a refuter for refinements.
 |---|---|---|
 | `Pipeline/Emit.lean`, `scripts/gen.lean`, `Proofs/TokenRingStates33.lean`, `Proofs/TokenRingTree44.lean`, `Proofs/PaxosTreeOne.lean`, CI step "the emitted state trees are what the search finds" | deleted; proofs become `verify M = true` | M1 |
 | `pipeline.yml` axiom gate | allow-list by theorem name for `native_decide` axioms | M1 |
-| Symmetry certificates on main (PR 25, merged): `Cert/Sym.lean` (995 lines), `Cert/SpockSym.lean` (198), `ci/certs_sym.txt`, `ci/cert_sym_mutants.py`, the symmetry emission in `spock/.../cert.rs`, F0015 | safety under a symmetry is `verifyIRSym` (M4, done). Retirable after M7, not deleted: the 4 refinements of `ci/certs_sym.txt` are `ElabRefinesSym` on spock's counts of representatives, and `ci/cert_sym_mutants.py` mutates a certificate's hints, nodes and group, which the pipeline does not take as input (the search derives them in the term); its counterparts are the negative tests (`hintOutside_rejected`, `constNotFixed_rejected`, `namedRank_rejected`, `germanDataIdentity_rejected`). What a certificate has and the proof has not: it is about the engine's IR and its reduced run as emitted, where `ElabRefinesSym` is about `elab` and `hoist` of the syntax tree; `braf` `mc` (not in CI) is rejected by `elab` (`step_properties`) | the owner's decision |
+| Symmetry certificates (PR 25): `Cert/Sym.lean` (1,149 lines), `Cert/SpockSym.lean` (241), `Cert/SpockSymFair.lean` (717), `Cert/Kernel/SymRing.lean`, `ci/certs_sym.txt`, `ci/cert_sym_mutants.py`, the version 4 emission in `spock_engine` (`cert.rs`, `search.rs`) | deleted (M12). Safety under a symmetry is `verifyIRSym` (M4); the 4 refinements of `ci/certs_sym.txt` are `ElabRefinesSym` on spock's counts of representatives (M7); the mutants' counterparts are the negative tests (`hintOutside_rejected`, `constNotFixed_rejected`, `namedRank_rejected`, `germanDataIdentity_rejected`). `spock check --certificate` now refuses a model with a symmetry, as it did before F0015. F0015 stays as the record of the design | M12 |
 | `formal/Cert` safety parts, `certificates.yml` safety jobs | superseded by `verify`/`verifyIR` | M3 |
-| `formal/Cert` refinement and strong fairness (`certifyIR_sound`, `Cert/Spock.lean:724`; `ProgressLex`, `ObsFair`), `spockcert`, `certificates.yml`, `ci/certs.txt`, `ci/certs.sh`, `ci/kernel_certs.sh`, the mutant scripts | retirable, not deleted in M6a. Every line of `ci/certs.txt` (the 19 corpus models' 20 lines and `gate` `fair`) is proved as `ElabRefines`, with machine closure, and the two `gate` models of `ci/certs_refused.txt` are not shown. What a certificate has and the proof has not: it is about spock's IR as the engine emitted it, checked by `certifyIR_sound`, where `ElabRefines` is about `elab` of the syntax tree, a definition tested against the IR pointwise; and its machine-closure test is exact. `Pipeline/IR/Check.lean` and `Surface/RefineDiff.lean` use `Cert/Spock.lean`'s IR evaluator, which stays in any case | the owner's decision; both conditions of the earlier text hold |
+| `formal/Cert`'s check of spock's certificates (`certify`, `certifyIR_sound` and the rest of `Cert/Spock.lean` after `World`; `SubAction`, `FairShape`, `ChunkLocal`, `Bin`; the kernel-checked files `Cert/Kernel/*` and `KernelBig`), `spockcert`, `certificates.yml`, `kernel-big.yml`, `ci/certs.txt`, `ci/certs_refused.txt`, `ci/certs.sh`, `ci/kernel_certs.sh`, the mutant scripts | deleted (M12, "M12 status"). Every line of `ci/certs.txt` is proved as `ElabRefines`, with machine closure, and listed in `ci/refines_expected.txt`. Kept: `Cert/Spock.lean`'s `World` (the IR's reading of a refinement, which `IR/Check.lean`, `Surface/RefineDiff.lean` and `spockwalk` use), the generic theory (`ProgressLex`, `ObsFair`, `Live`, `NodeCert`, `Closure`), which `tlccert` (F0016) is an instance of, and `spock check --certificate` without symmetry, which F0016's Spock/TLC differential reads | M12 |
+
+### M12 status
+
+Done, on the owner's decision ("Retire the per model certificates"). A verdict on a model is
+a theorem of `formal/Pipeline` about the model's elaborated meaning; no Lean program checks a
+certificate that spock wrote for a model. About 41,200 lines are deleted, 36,411 of them
+generated kernel files.
+
+Deleted:
+
+- **The checker of spock's certificates** (`formal/Cert`, about 40,000 lines): `spockcert`
+  (`Main.lean`); `Cert/Spock.lean` after `World` (`File`, `certify`, `certify_sound`,
+  `certifyIR_sound`, the chunk and part theorems: 1,028 lines to 276); `SubAction`,
+  `FairShape`, `ChunkLocal`, `Bin`; the kernel-checked certificates `Cert/Kernel/*` (11
+  files) and `KernelBig` (`ewd840`, 25,046 lines).
+- **Symmetry certificates** (F0015): `Cert/Sym.lean`, `Cert/SpockSym.lean`,
+  `Cert/SpockSymFair.lean`, and in `spock_engine` the version 4 emission (`SymRaw`,
+  `quotient`, `Symmetry::images`, `Renamer::rename`).
+- **The binary layout** of a certificate (`Certificate::write_binary`, `Cert/Bin.lean`).
+- **CI**: `certificates.yml`, `kernel-big.yml`, `ci/certs.sh`, `ci/kernel_certs.sh`,
+  `ci/kernel_big_paths.py`, `ci/cert_lib.sh`, `ci/cert_mutants.py`, `ci/cert_sym_mutants.py`,
+  `ci/bin_mutants.py`, `ci/vacuous/avoids10.spock`, and the lists `ci/certs.txt`,
+  `ci/certs_sym.txt`, `ci/certs_refused.txt`. Earlier sections of this plan name the three
+  lists: their lines are the sections of `ci/refines_expected.txt`, the one list
+  `pipeline.yml` reads (`ci/elabdiff.py refines`).
+
+Kept, and why:
+
+- **`Cert/Spock.lean`'s `World`**: what the IR determines about a refinement (the mapping,
+  the spec's actions, the fairness instances and their enabledness), by the Lean IR
+  evaluator. `Pipeline/IR/Check.lean` and `Surface/RefineDiff.lean` use it, and `spockwalk`
+  writes it for the walk diff (`spockir.yml`), which still tests the engine against it. The
+  file no longer imports the certificate theory.
+- **The generic certificate theory** (`Sim`, `ObsFair`, `ProgressLex`, `Live`, `NodeCert`,
+  `LiveComplete`, `Closure`, `Explicit*` and the others `Cert.lean` imports): `tlccert`
+  (F0016, TLC's refinements) is an instance of it, and `Pipeline/MachineClosure.lean` uses
+  `ClosureTest`. `allIdx_of_get`, which `ExplicitComplete` took from `Sym.lean`, is in
+  `NodeCert.lean`. `tlc-certificates.yml` builds the package and gates its axioms, as
+  `certificates.yml` did.
+- **`spock check --certificate`, version 3, JSON** (`spock_engine/src/cert.rs`, the ranker
+  included) and `spockworld` with its loader (`Cert/SpockLoad.lean`, 156 lines to 48):
+  F0016's Spock/TLC differential (`tlc/differential.sh`) reads the file. `spockworld` checks
+  that its graph is the Lean evaluator's and writes it as an explicit World, and
+  `tlc/transport.py` carries spock's ranking to TLC's World, where `tlccert` checks it. So
+  spock still writes the file, and nothing checks it as a certificate of the spock model.
+  Deleting the emitter too needs `spockworld` to enumerate the graph itself and the
+  differential to drop the transported ranking: the owner's decision.
+- **`certificates.yml`'s other two jobs**, which were not about certificates: the Rust tests
+  and F0017's `spock prove` gate (`ci/proof_certs.sh`) are `spock.yml`.
+
+What the certificates had and the proofs have not:
+
+- A certificate was about spock's IR as the engine emitted it. `ElabRefines` is about
+  `elabRefine` of the syntax tree, a definition tested against the IR pointwise
+  (`ci/elabdiff.py refines`).
+- Nine refinements were kernel-checked on the IR term. Eight have kernel proofs in the
+  pipeline (`Proofs/ElabRefine.lean`, `Proofs/ElabFx.lean`; `avoids10` was a fixture of a
+  certificate form, and `phantom` `avoids` is its model). `ewd840` (302 states) has only
+  `native_decide` (`Proofs/ElabRefineNative.lean`): `elabRefinesK` on it passed 13 GB within
+  a minute and was stopped. Its verdict now trusts the compiler as well as the kernel.
+- `braf` under its symmetry had a certificate (outside CI, 644 s) and is not among
+  the pipeline's theorems.
+
+Checked for this change, locally: `lake build` of `formal/SpockIR`, `formal/Cert` (with the
+axiom gate) and `formal/Pipeline` with `Proofs.Big`, `scripts/axioms.lean` and
+`scripts/counts.lean`; `ci/elabdiff.py refines` on `ci/refines_expected.txt` and `gen
+--check`; the walk diff and its seeded bugs with `spockwalk`; `cargo test` of `spock_ir`,
+`spock_types`, `spock_engine` and `spock-cli`; `spockworld` on certificates of `peterson`,
+`ewd840` and `write_through_cache` `live`, and `tlccert` on the last one's World. Not run:
+the workflows themselves, and the TLC side of the differential (it needs TLC and
+`tlaplus/Examples`).
 
 ## What exists (measured)
 
@@ -691,7 +762,7 @@ Measured change cost: `mapOf` took 96 added lines and 0 edits in 4 minutes. It l
 | assumptions | `Safe`'s first conjunct |
 | declared types | an explicit `type_ok` invariant from `elab` (M5) |
 | `weakly_fair(next)` with `◇□` or `~>` | `Stab`, leads-to (19 of the corpus's 78 `fairness =` lines are exactly `[weakly_fair(State::next)]`) |
-| per-action `weakly_fair` and `strongly_fair`, `refines` | `Refines` (M6a), where `elabRefine` accepts the model; `formal/Cert` for the others. Properties under per-action fairness: M6 |
+| per-action `weakly_fair` and `strongly_fair`, `refines` | `Refines` (M6a), where `elabRefine` accepts the model. A model it rejects has no verified verdict: spock's answer for it is checked by no theorem (the certificate route is deleted, M12). Properties under per-action fairness: M6 |
 | symmetry | `verifyIRSym`; `verifyStabSym`, `verifyLeadsSym`, `verifyRefineSym`, `refuteSymB` (M7) |
 | evaluation error under symmetry | a theorem when the un-renamed trace errs under `eval`; otherwise inconclusive, rerun without symmetry |
 | `terminal` | not covered; `elab` rejects it (no corpus spec sets it) |
@@ -733,7 +804,7 @@ Measured change cost: `mapOf` took 96 added lines and 0 edits in 4 minutes. It l
 | M9 | sequence literals; recursion (`letRec`, `evalM`); `checked64`; exact machine closure | done; completeness for machine closure only ("M9 status") | corpus diff unchanged; `par_reach` and `vote_proof` without unrolling; spock's overflow verdict on `doubling`; `phantom` `avoids` proved, `stuck` rejected | — |
 | M10 | `elab` coverage by census: `step_properties`, constraints (PR 41's `SpockIR/Constraint.lean` semantics), `match` in actions, `terminal`, cross-file calls, bit vectors; or adopt F0019's checked TT+ elaboration if Josh proceeds with it | by census; in part (PR 61): constraints, step properties and `terminal` (`SafeC`), a model without states (`Assumed`), `subsets`, `enabled`, a comprehension over a set of sequences; the corpus share is not re-measured in this plan | at least half of the 255 corpus models elaborate and pass the pointwise diff | F0019 lands first: port the verdict layer to TT+ instead |
 | M11 | effects end to end: `elabFx` (operations kept, the handler apart), verdicts on the handler-substituted model, the link to `formal/Composed`'s handler substitution, the commit rule per reachable state | done for one interface per state ("M11 status") | the token ring of `examples/effects` over three handlers, and `live`'s refinement; a mutant handler is refuted and shown not to conform; a guard on an operation's result is refuted | the Discipline link stalls: ship the verdicts on substituted models and state the gap (the link is to `formal/Composed`; the gap is stated) |
-| M12 | retire `formal/Cert` refinement, `spockcert`, `certificates.yml`, `ci/certs*.txt` (and after M7, the symmetry certificates) | 1–2 | every workflow green without them; the retirement table's conditions hold | the owner keeps them for the engine-emitted trusted base until M8 |
+| M12 | retire `formal/Cert` refinement, `spockcert`, `certificates.yml`, `ci/certs*.txt` (and after M7, the symmetry certificates) | done, checked locally; the workflows have not run on it ("M12 status") | every workflow green without them; the retirement table's conditions hold | the owner keeps them for the engine-emitted trusted base until M8 |
 | M13 | liveness violations as theorems: fair lassos found in the term, checked against the source semantics | 3–5; done ("M13 status") | `¬ Stab` for the `create_token` mutant; a fair-lasso refutation of a broken refinement; an unfair lasso and a cycle that is not closed are rejected | — |
 
 Dependencies: M2 and M4's Typed TLA part need only M1. M4's IR part (exhaustive `evalF`, `verifyIRSym`) needs M3. M6a needs M3 (it reuses the IR route). M7 needs M4 and M6a; M8 needs M2, M3 and M6a; M12 needs the owner's decision, and M7 for the symmetry certificates. M7–M13 were added on Dec 9 after M1–M6a merged; the day estimates of M10 and M12 are guesses, not measurements.

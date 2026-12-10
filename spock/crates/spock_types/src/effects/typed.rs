@@ -17,15 +17,19 @@ use spock_ir::{
 };
 use spock_syntax::{Diagnostic, Span};
 
-/// Checks `program`, whose operations [`spock_ir::Action::op`] marks.
-pub(crate) fn check(program: &Program) -> Result<(), Diagnostic> {
-    let Some(c) = Check::new(program, Tags::new()) else {
+/// Checks `program`, whose operations [`spock_ir::Action::op`] marks. `reads` names the
+/// handlers' reads (`Bag::pending`), whose bodies read their handler's state.
+pub(crate) fn check(program: &Program, reads: &HashSet<String>) -> Result<(), Diagnostic> {
+    let Some(c) = Check::new(program, Tags::new(), reads) else {
         return Ok(());
     };
     let mut fns: Vec<FnId> = Vec::new();
+    let reached = reached(program);
     for (i, a) in program.actions.iter().enumerate() {
-        if c.inner.contains(&i) {
-            continue; // A handler's own action reads its state.
+        if c.inner.contains(&i) || !reached.contains(&i) {
+            // A handler's own action reads its state; an action no behaviour of the model
+            // takes is in none (as the walk skips it, `effects::reach`).
+            continue;
         }
         c.step(&a.body)?;
         a.body.visit(&mut |e| calls(e, &mut fns), &mut |_| {});
@@ -36,6 +40,9 @@ pub(crate) fn check(program: &Program) -> Result<(), Diagnostic> {
             continue;
         }
         let func = &program.fns[f.index()];
+        if reads.contains(&func.name) {
+            continue; // A handler's read (`fn pending(&self)`) reads its own state.
+        }
         if c.tainted(func.ret) {
             return c.refuse(func.span, &format!("{} returns a handler", func.name));
         }
@@ -48,6 +55,39 @@ pub(crate) fn check(program: &Program) -> Result<(), Diagnostic> {
         func.body.visit(&mut |e| calls(e, &mut fns));
     }
     Ok(())
+}
+
+/// The actions the model's behaviours take or ask about: its `init`, `next`, hidden, input,
+/// environment and log actions, the actions fairness names, every action a function asks
+/// `enabled` of, and the actions those take steps of or ask about.
+fn reached(p: &Program) -> HashSet<usize> {
+    let m = &p.model;
+    let mut todo: Vec<usize> = [m.init, m.next]
+        .into_iter()
+        .chain(m.hidden.iter().copied())
+        .chain(m.inputs.iter().flatten().copied())
+        .chain(m.environment.iter().flatten().copied())
+        .chain(m.log)
+        .chain(m.fairness.iter().map(|f| f.action))
+        .map(|a| a.index())
+        .collect();
+    let enabled = |e: &Expr, out: &mut Vec<usize>| {
+        if let ExprKind::Enabled(a, _) = &e.kind {
+            out.push(a.index());
+        }
+    };
+    for f in &p.fns {
+        f.body.visit(&mut |e| enabled(e, &mut todo));
+    }
+    let mut out = HashSet::new();
+    while let Some(i) = todo.pop() {
+        if i < p.actions.len() && out.insert(i) {
+            let (mut asked, mut stepped) = (Vec::new(), Vec::new());
+            p.actions[i].body.visit(&mut |e| enabled(e, &mut asked), &mut |a| stepped.push(a));
+            todo.extend(asked.into_iter().chain(stepped.into_iter().map(|a| a.index())));
+        }
+    }
+    out
 }
 
 fn calls(e: &Expr, out: &mut Vec<FnId>) {
@@ -78,15 +118,16 @@ struct Check<'p> {
     /// every action those bind. A model action may bind only an operation among them.
     inner: HashSet<usize>,
     tags: Tags,
+    reads: &'p HashSet<String>,
 }
 
 impl<'p> Check<'p> {
-    fn new(p: &'p Program, tags: Tags) -> Option<Self> {
+    fn new(p: &'p Program, tags: Tags, reads: &'p HashSet<String>) -> Option<Self> {
         let handlers = handler_types(p);
         if handlers.is_empty() {
             return None;
         }
-        let mut c = Check { p, handlers, inner: HashSet::new(), tags };
+        let mut c = Check { p, handlers, inner: HashSet::new(), tags, reads };
         let mut todo: Vec<usize> = (0..p.actions.len())
             .filter(|&i| {
                 let a = &p.actions[i];
@@ -212,7 +253,10 @@ impl Check<'_> {
     /// operation takes), no other argument may.
     fn bind_args(&self, action: ActionId, args: &[Expr]) -> Result<(), Diagnostic> {
         let a = &self.p.actions[action.index()];
-        if self.inner.contains(&action.index()) && a.op.is_none() {
+        // A handler's read that is an action (`action get(&self) -> T`) gives a value and
+        // leaves the handler as it was.
+        let read = self.reads.contains(&a.name);
+        if self.inner.contains(&action.index()) && a.op.is_none() && !read {
             return self
                 .refuse(a.span, &format!("{} is a handler's action but no operation", a.name));
         }
@@ -333,12 +377,17 @@ impl Check<'_> {
 /// bound) is used exactly once by the time the path yields: as an operation's receiver, as a
 /// bound action's state, or put into the yielded state. Opacity has already refused every
 /// other place a handler may be, so these uses are all of them.
-pub(crate) fn linear(program: &Program, tags: Tags) -> Result<(), Diagnostic> {
-    let Some(c) = Check::new(program, tags) else {
+pub(crate) fn linear(
+    program: &Program,
+    tags: Tags,
+    reads: &HashSet<String>,
+) -> Result<(), Diagnostic> {
+    let Some(c) = Check::new(program, tags, reads) else {
         return Ok(());
     };
+    let reached = reached(program);
     for (i, a) in program.actions.iter().enumerate() {
-        if c.inner.contains(&i) {
+        if c.inner.contains(&i) || !reached.contains(&i) {
             continue;
         }
         let mut held = Held::default();
@@ -650,12 +699,58 @@ impl Check<'_> {
         }
     }
 
+    /// Refuses a read (`self.net.pending()`) in `e` of a handler this path already used.
+    fn reads_in_hand(&self, e: &Expr, held: &Held) -> Result<(), Diagnostic> {
+        let mut out = Ok(());
+        e.visit(&mut |x| {
+            if out.is_ok()
+                && let ExprKind::Call(f, args) = &x.kind
+                && self.reads.contains(&self.p.fns[f.index()].name)
+            {
+                out = self.receiver_in_hand(args.first(), held);
+            }
+        });
+        out
+    }
+
+    fn receiver_in_hand(&self, recv: Option<&Expr>, held: &Held) -> Result<(), Diagnostic> {
+        let Some(recv) = recv else { return Ok(()) };
+        let recv_place = match &recv.kind {
+            ExprKind::Index(base, _) => Self::place(base),
+            _ => Self::place(recv),
+        };
+        if let Some((l, path)) = recv_place
+            && held.uses.iter().any(|u| u.local == l && u.path == path && u.n > 0)
+        {
+            return self.refuse(recv.span, "this handler was already used on this path");
+        }
+        Ok(())
+    }
+
     fn linear_step(
         &self,
         a: &spock_ir::Action,
         s: &Step,
         mut held: Held,
     ) -> Result<(), Diagnostic> {
+        let mut exprs: Vec<&Expr> = Vec::new();
+        match s {
+            Step::Yield(e) | Step::Let { value: e, .. } | Step::Random { outcome: e, .. } => {
+                exprs.push(e)
+            }
+            Step::If { cond, .. } => exprs.push(cond),
+            Step::Match { scrutinee, .. } => exprs.push(scrutinee),
+            Step::Bind { action, args, .. } => {
+                exprs.extend(args);
+                if self.reads.contains(&self.p.actions[action.index()].name) {
+                    self.receiver_in_hand(args.first(), &held)?;
+                }
+            }
+            Step::Stop | Step::OneOf { .. } | Step::Any(_) => {}
+        }
+        for e in exprs {
+            self.reads_in_hand(e, &held)?;
+        }
         match s {
             Step::Stop => Ok(()),
             Step::Yield(e) => {
@@ -694,9 +789,11 @@ impl Check<'_> {
             Step::Bind { local, action, args, then } => {
                 // The handler an operation gives back implements the interface its receiver
                 // did (one handler may implement two interfaces, so not the op's own).
+                // A read (`action get(&self) -> T`) leaves its receiver in hand.
+                let read = self.reads.contains(&self.p.actions[action.index()].name);
                 let named = match args.first() {
-                    Some(first) => self.consume(first, None, &mut held)?,
-                    None => Vec::new(),
+                    Some(first) if !read => self.consume(first, None, &mut held)?,
+                    _ => Vec::new(),
                 };
                 let iface = match &self.p.actions[action.index()].op {
                     Some(_) => named.into_iter().find(|(p, _)| p.is_empty()).and_then(|(_, i)| i),
@@ -740,16 +837,16 @@ mod tests {
     const SPEC: &str = "
 type Node = 0..3;
 type Sent = | Delivered | Lost;
-interface Net {
-    action new() -> Net;
-    action send(self, to: Node) -> (Net, Sent);
+trait Net {
+    action new() -> Self;
+    action send(self, to: Node) -> (Self, Sent);
 }
 struct Bag { flight: Set<Node> }
-impl Bag {
+impl Net for Bag {
     action new() -> Bag { Bag { flight: {} } }
     action send(self, to: Node) -> (Bag, Sent) { (Bag { flight: self.flight | {to} }, Sent::Delivered) }
 }
-struct State { n: Int, net: Net }
+struct State { n: Int, net: any Net }
 impl State {
     action init() -> State { let net = Net::new(); State { n: 0, net } }
     action other(self) -> State { let (h, r) = self.net.send(2); State { ..self, net: h } }
@@ -819,10 +916,11 @@ model m { type Net = Bag; init = State::init; next = State::step; }
             SKIP_SYNTACTIC.with(|s| s.set(true));
             let r = crate::load("t.spock", &source, Some("m")).map(|_| ()).map_err(|d| d.message);
             SKIP_SYNTACTIC.with(|s| s.set(false));
-            // `r_enabled_op_inv`: an invariant no action calls may read handler state;
-            // `s_commit`: the commit rule is the walk's and the engine's, not a typing rule.
+            // `r_enabled_op_inv`: an invariant no action calls may read handler state. (The
+            // commit rule on the lowered program, `s_commit`, is the trait checks' and runs
+            // with the walk off too.)
             let ok = name.starts_with("ok_")
-                || ["q11_any_dup", "s_ok", "r_enabled_op_inv", "s_commit"].contains(&name.as_str());
+                || ["q11_any_dup", "s_ok", "r_enabled_op_inv"].contains(&name.as_str());
             if r.is_ok() != ok {
                 wrong.push(format!("{name}: {r:?}"));
             }

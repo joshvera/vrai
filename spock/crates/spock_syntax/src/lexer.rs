@@ -56,6 +56,7 @@ keywords! {
     SelfValue = "self",
     Spec = "spec",
     Struct = "struct",
+    Trait = "trait",
     True = "true",
     Type = "type",
     Use = "use",
