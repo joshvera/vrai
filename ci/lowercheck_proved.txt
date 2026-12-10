@@ -90,6 +90,8 @@ specs_key_value_store__small
 specs_lamport_mutex__three_procs
 specs_lock__two_procs
 specs_lock_hs__two_procs
+specs_lost_update__one_proc
+specs_lost_update__two_procs
 specs_nbacg_guer01__three
 specs_par_reach__mc
 specs_paxos_commit__two_rms

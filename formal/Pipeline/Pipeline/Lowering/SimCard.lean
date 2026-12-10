@@ -146,6 +146,32 @@ theorem sim_lenCard {a : SpockIR.Expr} {ta : TypedTLA.Expr} {ty el : TyId} {vs :
   · simp only [evalM, ea]
     exact eval_cardOf (by simp [evalM, TypedTLA.ValEnv.extend]) (fun v hv' => closedVals_lit hv v hv') hn
 
+/-- **`len` of a map with `Bool` or atom keys**: the count of its keys, as `elab` writes it. -/
+theorem sim_lenCardMap {a : SpockIR.Expr} {ta : TypedTLA.Expr} {ty kt vt : TyId} {vs : List Val}
+    (ha : Sim C N sc a ta) (he : mapTys C (tyOf a) = some (kt, vt))
+    (hv : closedVals C.c.prog kt = some vs) (hn : vs.length < 2 ^ 62) (ht : IsInt C.c.prog ty) :
+    Sim C N sc (.mk (.builtin .len [a]) ty)
+      (onceE (.mapDom ta) (Pipeline.Surface.cardOf (vs.map litE))) := by
+  intro n fuel δ ρ env w hR h
+  untype h
+  obtain ⟨m, x, hx, h⟩ := Pipeline.IR.inv_builtin1 (b := .len) (fun h => nomatch h)
+    (fun _ h => nomatch h) h
+  obtain ⟨es, rfl, ea, va, ia⟩ := ha.map (δ := δ) he hR hx
+  simp only [SpockIR.builtinVals, pure_ok] at h
+  subst h
+  refine ⟨?_, ht⟩
+  obtain ⟨kv, ki⟩ := keys_vt va ia
+  have hcount : ((vs.filter (· ∈ bkL C.c.prog (es.map (·.1)))).length : Int) = es.length := by
+    rw [filter_mem_length (closedVals_nodup hv) (nodup_inc (inc_bkL kv ki)) fun z hz => by
+      obtain ⟨y, hy, rfl⟩ := mem_bkL.1 hz
+      exact closedVals_mem hv ((VTE_iff.1 kv) y hy), length_bkL, List.length_map]
+  simp only [bk, ← hcount]
+  unfold onceE
+  split
+  · next h => cases h
+  · simp only [evalM, ea, mapDomain_bkP, Pipeline.IR.canonSet_inc (inc_bkL kv ki)]
+    exact eval_cardOf (by simp [evalM, TypedTLA.ValEnv.extend]) (fun v hv' => closedVals_lit hv v hv') hn
+
 /-! ### `is_empty` -/
 
 /-- `len(s) == 0`, spock's lowering of `s.is_empty()`. -/

@@ -239,7 +239,12 @@ def liftLenSet (C : Cx) (ty : TyId) (a : SpockIR.Expr) (ta : TypedTLA.Expr) :
     | some vs => if decide (vs.length < 2 ^ 62) && isIntB C.c.prog ty
         then some (onceE ta (Pipeline.Surface.cardOf (vs.map litE))) else none
     | none => none
-  | none => none
+  | none => match mapTys C (tyOf a) with
+    | some (kt, _) => match closedVals C.c.prog kt with
+      | some vs => if decide (vs.length < 2 ^ 62) && isIntB C.c.prog ty
+          then some (onceE (.mapDom ta) (Pipeline.Surface.cardOf (vs.map litE))) else none
+      | none => none
+    | none => none
 
 theorem liftLenSet_sound {ty : TyId} {a : SpockIR.Expr} {ta t : TypedTLA.Expr}
     (ha : Sim C N sc a ta) (h : liftLenSet C ty a ta = some t) :
@@ -255,7 +260,17 @@ theorem liftLenSet_sound {ty : TyId} {a : SpockIR.Expr} {ta t : TypedTLA.Expr}
         exact sim_lenCard ha he hv hc.1 (isInt_of hc.2)
       · cases h
     · cases h
-  · cases h
+  · split at h
+    · next kt vt he =>
+      split at h
+      · next vs hv =>
+        split at h
+        · next hc =>
+          cases h; simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+          exact sim_lenCardMap ha he hv hc.1 (isInt_of hc.2)
+        · cases h
+      · cases h
+    · cases h
 
 /-- `s.is_empty()` (`len(s) == 0` in the IR) on a set or a map, as `elab` writes it. -/
 def liftEmpty (C : Cx) (ty : TyId) (s : SpockIR.Expr) (ts : TypedTLA.Expr) :
