@@ -685,7 +685,7 @@ def marks : Array (Option OpMark) :=
 /-- The layout of the model (the decoder's, `Layout.of`). -/
 def L : Layout := match Layout.of prog marks with
   | .ok L => L
-  | .error _ => { prog, marks, handlers := [], cf := 0, inner := [], ctor := 0 }
+  | .error _ => { prog, marks, handlers := [], cf := [0], inner := [], ctor := [0] }
 
 /-- The evaluation context: the program and its constants. -/
 def c : Ctx :=
@@ -710,7 +710,7 @@ def s₀ : Val := match runAction c fuel init [] with
   | _ => .bool false
 
 /-- Its carrier, the network. -/
-def t₀ : Val := (carrier L.cf s₀).getD (.bool false)
+def t₀ : Val := (carrierL L.cf s₀).getD (.bool false)
 
 def args : List Val := [.int 0]
 
@@ -729,11 +729,11 @@ theorem T_init : T.init = false := by decide +kernel
 theorem T_accepted : disciplineB [T.fr] T.ℓ T.term = true := by decide +kernel
 theorem ops_pair : opsPairB L = true := by decide +kernel
 
-theorem carrier_s₀ : carrier L.cf s₀ = some t₀ := by
-  have h : (carrier L.cf s₀).isSome = true := by decide +kernel
+theorem carrier_s₀ : carrierL L.cf s₀ = some t₀ := by
+  have h : (carrierL L.cf s₀).isSome = true := by decide +kernel
   unfold t₀
   revert h
-  cases carrier L.cf s₀ <;> simp
+  cases carrierL L.cf s₀ <;> simp
 
 theorem pass_called : wellCalledB L.prog pass (args.length + 1) = true := by decide +kernel
 
@@ -746,7 +746,7 @@ theorem pass_discipline {log : List (Event OpE)} {w : Unit × Val}
     ∃ log' o, SVia (orGiveUp (hd (L.den c fuel))) (fun v => v) (T.term.toTm (L.den c fuel))
         (env0 T (frame0 L pass s₀ args) t₀) () log w log' o ∧
       ∀ d t', o = .ok (d, t') () → Prog.Replay (orGiveUp (hd (L.den c fuel))) (log ++ log') t₀ t' ∧
-        (actionProg c fuel pass (s₀ :: args)).Run default (.ok () (plug L.cf d t')) :=
+        (actionProg c fuel pass (s₀ :: args)).Run default (.ok () (plugL L.cf d t')) :=
   accepted_discipline_checked rfl translate_ok T_init T_accepted ops_pair carrier_s₀ pass_called
     pass_runs hpre
 
@@ -764,7 +764,7 @@ theorem s₁_mem : s₁ ∈ succs c fuel pass (s₀ :: args) := by
   cases succs c fuel pass (s₀ :: args) <;> simp
 
 /-- The network of `s₁` is not the empty network `t₀`: the token is in flight. -/
-theorem s₁_moved : (match carrier L.cf s₁ with
+theorem s₁_moved : (match carrierL L.cf s₁ with
     | some t => Val.cmp t t₀ != .eq
     | none => false) = true := by decide +kernel
 
@@ -773,7 +773,7 @@ in the successor `s₁` of the IR action, and its handle is `t₀` after its log
 theorem pass_good_run : ∃ log d t',
     Composed.Source.SEval (orGiveUp (hd (L.den c fuel))) (fun v => v) (T.term.toTm (L.den c fuel))
       (env0 T (frame0 L pass s₀ args) t₀) () log (.ok (d, t') ()) ∧
-    s₁ = plug L.cf d t' ∧ Prog.Replay (orGiveUp (hd (L.den c fuel))) log t₀ t' ∧ log ≠ [] :=
+    s₁ = plugL L.cf d t' ∧ Prog.Replay (orGiveUp (hd (L.den c fuel))) log t₀ t' ∧ log ≠ [] :=
   accepted_good_run_moved rfl translate_ok T_init T_accepted ops_pair carrier_s₀ pass_called
     pass_runs s₁_mem s₁_moved
 
@@ -801,13 +801,13 @@ theorem deliver_called : wellCalledB L.prog deliver (([] : List Val).length + 1)
   decide +kernel
 
 /-- The network of `s₁`: the token in flight. -/
-def t₁ : Val := (carrier L.cf s₁).getD (.bool false)
+def t₁ : Val := (carrierL L.cf s₁).getD (.bool false)
 
-theorem carrier_s₁ : carrier L.cf s₁ = some t₁ := by
-  have h : (carrier L.cf s₁).isSome = true := by decide +kernel
+theorem carrier_s₁ : carrierL L.cf s₁ = some t₁ := by
+  have h : (carrierL L.cf s₁).isSome = true := by decide +kernel
   unfold t₁
   revert h
-  cases carrier L.cf s₁ <;> simp
+  cases carrierL L.cf s₁ <;> simp
 
 theorem deliver_runs : (runAction c fuel deliver [s₁]).isOk = true := by decide +kernel
 
@@ -823,7 +823,7 @@ theorem s₂_mem : s₂ ∈ succs c fuel deliver [s₁] := by
   cases succs c fuel deliver [s₁] <;> simp
 
 /-- The network of `s₂` is not that of `s₁`: the token was taken. -/
-theorem s₂_moved : (match carrier L.cf s₂ with
+theorem s₂_moved : (match carrierL L.cf s₂ with
     | some t => Val.cmp t t₁ != .eq
     | none => false) = true := by decide +kernel
 
@@ -833,7 +833,7 @@ theorem deliver_good_run : ∃ log d t',
     Composed.Source.SEval (orGiveUp (hd (L.den c fuel))) (fun v => v)
       (Td.term.toTm (L.den c fuel)) (env0 Td (frame0 L deliver s₁ []) t₁) () log
       (.ok (d, t') ()) ∧
-    s₂ = plug L.cf d t' ∧ Prog.Replay (orGiveUp (hd (L.den c fuel))) log t₁ t' ∧ log ≠ [] :=
+    s₂ = plugL L.cf d t' ∧ Prog.Replay (orGiveUp (hd (L.den c fuel))) log t₁ t' ∧ log ≠ [] :=
   accepted_good_run_moved rfl translateD_ok Td_init Td_accepted ops_pair carrier_s₁
     deliver_called deliver_runs s₂_mem s₂_moved
 
@@ -854,7 +854,7 @@ theorem layers_closed : closedB c fuel K = true := by decide +kernel
 /-- At every state the evaluator lists within `K` steps: the state has a carrier, and the
 evaluator lists the successors of `pass` at every node and of `deliver` without error. -/
 theorem checks : ((upTo c fuel K).all fun s =>
-    (carrier L.cf s).isSome &&
+    (carrierL L.cf s).isSome &&
       ((List.range 3).all fun i => (runAction c fuel pass (s :: argsAt i)).isOk) &&
       (runAction c fuel deliver [s]).isOk) = true := by
   decide +kernel
@@ -875,7 +875,7 @@ theorem states_distinct : ((upTo c fuel K).length == 6 &&
 def Reachable (s : Val) : Prop := ∃ k, ReachIn c fuel k s
 
 /-- **The checks hold at every state the model reaches.** -/
-theorem checks_at {s : Val} (hr : Reachable s) : (carrier L.cf s).isSome = true ∧
+theorem checks_at {s : Val} (hr : Reachable s) : (carrierL L.cf s).isSome = true ∧
     (∀ i, i < 3 → (runAction c fuel pass (s :: argsAt i)).isOk = true) ∧
     (runAction c fuel deliver [s]).isOk = true := by
   obtain ⟨k, hr⟩ := hr
@@ -885,53 +885,53 @@ theorem checks_at {s : Val} (hr : Reachable s) : (carrier L.cf s).isSome = true 
   exact ⟨this.1.1, this.1.2, this.2⟩
 
 /-- A state the model reaches has a carrier: the hypothesis `ht` below is met. -/
-theorem carrier_reach {s : Val} (hr : Reachable s) : ∃ t, carrier L.cf s = some t :=
+theorem carrier_reach {s : Val} (hr : Reachable s) : ∃ t, carrierL L.cf s = some t :=
   Option.isSome_iff_exists.1 (checks_at hr).1
 
 /-- **The discipline on `pass(s, i)` at every state `s` the model reaches and every node
 `i`.** -/
 theorem pass_discipline_reach {s : Val} (hr : Reachable s) {i : Nat} (hi : i < 3) {t : Val}
-    (ht : carrier L.cf s = some t) {log : List (Event OpE)} {w : Unit × Val}
+    (ht : carrierL L.cf s = some t) {log : List (Event OpE)} {w : Unit × Val}
     (hpre : SPrefix (orGiveUp (hd (L.den c fuel))) (fun v => v) (T.term.toTm (L.den c fuel))
       (env0 T (frame0 L pass s (argsAt i)) t) () log w) :
     ∃ log' o, SVia (orGiveUp (hd (L.den c fuel))) (fun v => v) (T.term.toTm (L.den c fuel))
         (env0 T (frame0 L pass s (argsAt i)) t) () log w log' o ∧
       ∀ d t', o = .ok (d, t') () → Prog.Replay (orGiveUp (hd (L.den c fuel))) (log ++ log') t t' ∧
-        (actionProg c fuel pass (s :: argsAt i)).Run default (.ok () (plug L.cf d t')) :=
+        (actionProg c fuel pass (s :: argsAt i)).Run default (.ok () (plugL L.cf d t')) :=
   accepted_discipline_checked (args := argsAt i) rfl translate_ok T_init T_accepted ops_pair ht
     pass_called ((checks_at hr).2.1 i hi) hpre
 
 /-- **Each successor of `pass(s, i)` there is the end of a good run of the driver.** -/
 theorem pass_good_reach {s : Val} (hr : Reachable s) {i : Nat} (hi : i < 3) {t : Val}
-    (ht : carrier L.cf s = some t) {s' : Val}
+    (ht : carrierL L.cf s = some t) {s' : Val}
     (hs' : (actionProg c fuel pass (s :: argsAt i)).Run default (.ok () s')) :
     ∃ log d t', Composed.Source.SEval (orGiveUp (hd (L.den c fuel))) (fun v => v)
         (T.term.toTm (L.den c fuel)) (env0 T (frame0 L pass s (argsAt i)) t) () log
         (.ok (d, t') ()) ∧
-      s' = plug L.cf d t' ∧ Prog.Replay (orGiveUp (hd (L.den c fuel))) log t t' :=
+      s' = plugL L.cf d t' ∧ Prog.Replay (orGiveUp (hd (L.den c fuel))) log t t' :=
   accepted_good_run (args := argsAt i) rfl translate_ok T_init T_accepted ops_pair ht pass_called
     ((checks_at hr).2.1 i hi) (mem_succs ((checks_at hr).2.1 i hi) hs')
 
 /-- **The discipline on `deliver(s)` at every state `s` the model reaches.** -/
 theorem deliver_discipline_reach {s : Val} (hr : Reachable s) {t : Val}
-    (ht : carrier L.cf s = some t) {log : List (Event OpE)} {w : Unit × Val}
+    (ht : carrierL L.cf s = some t) {log : List (Event OpE)} {w : Unit × Val}
     (hpre : SPrefix (orGiveUp (hd (L.den c fuel))) (fun v => v) (Td.term.toTm (L.den c fuel))
       (env0 Td (frame0 L deliver s []) t) () log w) :
     ∃ log' o, SVia (orGiveUp (hd (L.den c fuel))) (fun v => v) (Td.term.toTm (L.den c fuel))
         (env0 Td (frame0 L deliver s []) t) () log w log' o ∧
       ∀ d t', o = .ok (d, t') () → Prog.Replay (orGiveUp (hd (L.den c fuel))) (log ++ log') t t' ∧
-        (actionProg c fuel deliver [s]).Run default (.ok () (plug L.cf d t')) :=
+        (actionProg c fuel deliver [s]).Run default (.ok () (plugL L.cf d t')) :=
   accepted_discipline_checked (args := []) rfl translateD_ok Td_init Td_accepted ops_pair ht
     deliver_called (checks_at hr).2.2 hpre
 
 /-- **Each successor of `deliver(s)` there is the end of a good run of the driver.** -/
 theorem deliver_good_reach {s : Val} (hr : Reachable s) {t : Val}
-    (ht : carrier L.cf s = some t) {s' : Val}
+    (ht : carrierL L.cf s = some t) {s' : Val}
     (hs' : (actionProg c fuel deliver [s]).Run default (.ok () s')) :
     ∃ log d t', Composed.Source.SEval (orGiveUp (hd (L.den c fuel))) (fun v => v)
         (Td.term.toTm (L.den c fuel)) (env0 Td (frame0 L deliver s []) t) () log
         (.ok (d, t') ()) ∧
-      s' = plug L.cf d t' ∧ Prog.Replay (orGiveUp (hd (L.den c fuel))) log t t' :=
+      s' = plugL L.cf d t' ∧ Prog.Replay (orGiveUp (hd (L.den c fuel))) log t t' :=
   accepted_good_run (args := []) rfl translateD_ok Td_init Td_accepted ops_pair ht deliver_called
     (checks_at hr).2.2 (mem_succs (checks_at hr).2.2 hs')
 

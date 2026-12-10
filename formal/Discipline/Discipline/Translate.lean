@@ -1092,6 +1092,8 @@ def tfuel : Nat := 100000
 def translate (L : Layout) (a : ActionId) : Except String Translated := do
   let some act := L.prog.actions[a]? | throw s!"no action {a}"
   if L.cf.isEmpty then throw "no carrier field"
+  if !(decide L.cf.Nodup) then throw "a carrier field twice"
+  if L.ctor.length != L.cf.length then throw "not one constructor per carrier field"
   let run (x : StateT (List FnReq) TM ITm) : Except String (ITm × List FnReq) :=
     (x.run []).run' 2
   if a == L.prog.model.init then

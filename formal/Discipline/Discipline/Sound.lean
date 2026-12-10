@@ -2123,6 +2123,7 @@ structure Hyp (L : Layout) (c : Ctx) (fuel : Nat) (S : List FnReq) : Prop where
   pair : OpsPair (L.den c fuel)
   ne : L.cf ≠ []
   nodup : L.cf.Nodup
+  clen : L.ctor.length = L.cf.length
 
 /-- A good outcome of a term for the successor `s'`: the datum is a state, and `s'` is that
 state with the returned handle in the carrier field. -/

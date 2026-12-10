@@ -52,12 +52,12 @@ theorem allData_set {sh : Shapes} (h : ∀ l, sh.get l = .data) (l : LocalId) :
   · exact h l'
 
 /-- Where every shape is data, an environment is related to itself. -/
-theorem loc_refl {cf : Nat} {sh : Shapes} (h : ∀ l, sh.get l = .data) (env : CEnv)
+theorem loc_refl {cf : List Nat} {sh : Shapes} (h : ∀ l, sh.get l = .data) (env : CEnv)
     (real : SpockIR.Env) : Loc cf env sh real real :=
   ⟨rfl, fun l _ _ => by rw [h l]; rfl⟩
 
 /-- Where every shape is data, a `let` binds data. -/
-theorem LetOK.data {cf : Nat} {sh : Shapes} {v : Expr} {shp : Shape} (h : LetOK cf S sh v shp)
+theorem LetOK.data {cf : List Nat} {sh : Shapes} {v : Expr} {shp : Shape} (h : LetOK cf S sh v shp)
     (hd : ∀ l, sh.get l = .data) : shp = .data := by
   rcases (show shp = .data ∨ ∃ h0, h0 ∈ Discipline.hvar shp by cases shp <;> simp [Discipline.hvar]) with
     hs | ⟨h0, hh0⟩
@@ -75,8 +75,8 @@ theorem evals_nil {real : SpockIR.Env} {vals : List Val}
   rfl
 
 /-- The invariant once the constructor's result is bound. -/
-theorem PreE.inv (h : PreE F.fr k hc real env t₀) (hd : ∀ l, F.sh.get l = .data) (l : LocalId)
-    (w : Val) :
+theorem PreE.inv (hm : L.multi = false) (h : PreE F.fr k hc real env t₀)
+    (hd : ∀ l, F.sh.get l = .data) (l : LocalId) (w : Val) :
     Inv L { F with sh := F.sh.set l (.hnd hc), ctor := none } k (real.put l t₀) (real.put l w)
       (upd env F.fr (.data (encEnv (real.put l w)))) := by
   have hok : FrOK F.fr (F.sh.set l (.hnd hc)) k :=
@@ -88,34 +88,283 @@ theorem PreE.inv (h : PreE F.fr k hc real env t₀) (hd : ∀ l, F.sh.get l = .d
     HndOK.set (sh := F.sh) (fun l0 hh hl0 => by rw [hd l0] at hl0; cases hl0) l
       (fun hh e => by cases e; exact ⟨t₀, h.hd⟩)
   exact ⟨rfl, hok, ((loc_refl hd env real).put (shp := .hnd hc) (v := t₀) (w := w) h.hd).upd_env _
-    hok.frame, hH.upd hok.frame _, Source.upd_same _ _ _⟩
+    hok.frame, hH.upd hok.frame _, Source.upd_same _ _ _, CurOK.single hm⟩
+
+/-- Two lists related pointwise. -/
+inductive All2 {α β : Type} (R : α → β → Prop) : List α → List β → Prop
+  | nil : All2 R [] []
+  | cons {a : α} {b : β} {as : List α} {bs : List β} : R a b → All2 R as bs →
+      All2 R (a :: as) (b :: bs)
+
+/-- The handle the constructors make. -/
+def CtorRun (L : Layout) (c : Ctx) (fuel : Nat) (t₀ : Val) : Prop :=
+  (L.multi = false → (actionProg c fuel L.ctor0 []).Run default (.ok () t₀)) ∧
+  (L.multi = true → ∃ ts, t₀ = .tuple ts ∧ ts.length = L.ctor.length ∧
+    ∀ (i : Nat) (a : ActionId) (y : Val), L.ctor[i]? = some a → ts[i]? = some y → (actionProg c fuel a []).Run default (.ok () y))
+
+/-- With one carrier field, a run of its constructor. -/
+theorem CtorRun.one (hm : L.multi = false) {t₀ : Val}
+    (h : (actionProg c fuel L.ctor0 []).Run default (.ok () t₀)) : CtorRun L c fuel t₀ :=
+  ⟨fun _ => h, fun hm' => by rw [hm] at hm'; cases hm'⟩
+
+/-- The real environment after the constructor row binds `ys`. -/
+def putL (real : SpockIR.Env) : List (LocalId × Nat) → List Val → SpockIR.Env
+  | (l, _) :: cs, y :: ys => putL (real.put l y) cs ys
+  | _, _ => real
+
+/-- The placeholder environment after the constructor row. -/
+def phL (ph : SpockIR.Env) : List (LocalId × Nat) → SpockIR.Env
+  | [] => ph
+  | (l, _) :: cs => phL (ph.put l (Wrap.hnd.apply (encEnv ph))) cs
+
+theorem Layout.ctorOf_some {a : ActionId} {cc : Nat} (h : L.ctorOf a = some cc) :
+    L.ctor[cc]? = some a := by
+  obtain ⟨hc, he, -⟩ := List.idxOf?_eq_some_iff.1 h
+  rw [List.getElem?_eq_getElem hc, he]
+
+theorem ctorBlock_cases {n : Nat} {s : Step} {cs : List (LocalId × Nat)} {rest : Step}
+    (h : ctorBlock L n s = (cs, rest)) :
+    (cs = [] ∧ rest = s) ∨ ∃ n' l a k mk cc cs', n = n' + 1 ∧ s = .bind l a [] k ∧
+      L.mark a = some mk ∧ L.ctorOf a = some cc ∧ cs = (l, cc) :: cs' ∧
+      ctorBlock L n' k = (cs', rest) := by
+  unfold ctorBlock at h
+  split at h
+  · rename_i n' l a k
+    split at h
+    · rename_i mk cc hmk hcc
+      split at h
+      · cases h
+        exact Or.inr ⟨n', l, a, k, mk, cc, _, rfl, rfl, hmk, hcc, rfl, rfl⟩
+      · cases h; exact Or.inl ⟨rfl, rfl⟩
+    · cases h; exact Or.inl ⟨rfl, rfl⟩
+  · cases h; exact Or.inl ⟨rfl, rfl⟩
+
+/-- The constructor row binds carrier fields the layout has constructors for. -/
+theorem ctorBlock_lt : ∀ (n : Nat) (s : Step) {cs : List (LocalId × Nat)} {rest : Step},
+    ctorBlock L n s = (cs, rest) → ∀ lc ∈ cs, ∃ a, L.ctor[lc.2]? = some a
+  | n, s, cs, rest, h => by
+    rcases ctorBlock_cases h with ⟨rfl, -⟩ | ⟨n', l, a, k, mk, cc, cs', rfl, rfl, -, hcc, rfl, hk⟩
+    · intro lc hlc; cases hlc
+    · intro lc hlc
+      rcases List.mem_cons.1 hlc with rfl | hm
+      · exact ⟨a, L.ctorOf_some hcc⟩
+      · exact ctorBlock_lt n' k hk lc hm
+
+/-- What a run of a constructor binds. -/
+def CRun (L : Layout) (c : Ctx) (fuel : Nat) (lc : LocalId × Nat) (y : Val) : Prop :=
+  ∃ a, L.ctor[lc.2]? = some a ∧ (actionProg c fuel a []).Run default (.ok () y)
+
+theorem evals_nil' {real : SpockIR.Env} : (sem c fuel).evals real [] = .ok [] := by
+  rw [sem_evals]; simp only [evalsF]; rfl
+
+/-- The IR runs of the constructor row, forward. -/
+theorem ctorBlock_fwd : ∀ (n : Nat) (s : Step) {cs : List (LocalId × Nat)} {rest : Step},
+    ctorBlock L n s = (cs, rest) → ∀ {real : SpockIR.Env} {s' : Val},
+    Steps (sem c fuel) real s (.ok s') →
+    ∃ ys, All2 (CRun L c fuel) cs ys ∧ Steps (sem c fuel) (putL real cs ys) rest (.ok s')
+  | n, s, cs, rest, h, real, s', hs => by
+    rcases ctorBlock_cases h with ⟨rfl, rfl⟩ | ⟨n', l, a, k, mk, cc, cs', rfl, rfl, -, hcc, rfl, hk⟩
+    · exact ⟨[], .nil, hs⟩
+    · cases hs with
+      | bind hv hcall hmem hrest =>
+        rename_i vals succs y
+        rw [evals_nil'] at hv; cases hv
+        obtain ⟨ys, hys, hst⟩ := ctorBlock_fwd n' k hk hrest
+        exact ⟨y :: ys, .cons ⟨a, L.ctorOf_some hcc, (call_sem_ok hcall _).1 hmem⟩ hys, hst⟩
+
+/-- The IR runs of the constructor row, backward. -/
+theorem ctorBlock_bwd : ∀ (n : Nat) (s : Step) {cs : List (LocalId × Nat)} {rest : Step},
+    ctorBlock L n s = (cs, rest) → ∀ {real : SpockIR.Env} {ys : List Val},
+    All2 (CRun L c fuel) cs ys → ∀ {r : Except Err Val},
+    Steps (sem c fuel) (putL real cs ys) rest r →
+    (∃ e, Steps (sem c fuel) real s (.error e)) ∨ Steps (sem c fuel) real s r
+  | n, s, cs, rest, h, real, ys, hys, r, hr => by
+    rcases ctorBlock_cases h with ⟨rfl, rfl⟩ | ⟨n', l, a, k, mk, cc, cs', rfl, rfl, -, hcc, rfl, hk⟩
+    · cases hys; exact Or.inr hr
+    · cases hys with
+      | cons hy hys =>
+        rename_i y ys
+        obtain ⟨a', ha', hrun⟩ := hy
+        rw [L.ctorOf_some hcc] at ha'; cases ha'
+        cases hcall : (sem c fuel).call a [] with
+        | error e => exact Or.inl ⟨e, .bindCallErr evals_nil' hcall⟩
+        | ok succs =>
+          have hmem : y ∈ succs := (call_sem_ok hcall _).2 hrun
+          rcases ctorBlock_bwd n' k hk hys hr with ⟨e, he⟩ | hst
+          · exact Or.inl ⟨e, .bind evals_nil' hcall hmem he⟩
+          · exact Or.inr (.bind evals_nil' hcall hmem hst)
+
+/-- A nodup list of numbers below `n` of length `n` holds each. -/
+theorem mem_of_nodup_lt {l : List Nat} {n : Nat} (hn : l.Nodup) (hs : ∀ x ∈ l, x < n)
+    (hl : l.length = n) {x : Nat} (hx : x < n) : x ∈ l := by
+  apply Classical.byContradiction
+  intro hnot
+  have hsub : l ⊆ (List.range n).erase x := fun y hy =>
+    (List.mem_erase_of_ne (fun (h : y = x) => hnot (h ▸ hy))).2 (List.mem_range.2 (hs y hy))
+  have := hn.length_le_of_subset hsub
+  rw [List.length_erase_of_mem (List.mem_range.2 hx), List.length_range] at this
+  omega
+
+/-- The value the row bound for the carrier field `c'`. -/
+def pick : List (LocalId × Nat) → List Val → Nat → Val
+  | (_, cc) :: cs, y :: ys, c' => if cc = c' then y else pick cs ys c'
+  | _, _, _ => P
+
+theorem pick_zip : ∀ {cs : List (LocalId × Nat)} {ys : List Val}, (cs.map (·.2)).Nodup →
+    ∀ lc y, (lc, y) ∈ cs.zip ys → pick cs ys lc.2 = y
+  | [], _, _, _, _, h => by cases h
+  | _ :: _, [], _, _, _, h => by cases h
+  | (l0, c0) :: cs, y0 :: ys, hn, lc, y, h => by
+    simp only [List.map_cons] at hn
+    have hn' := List.nodup_cons.1 hn
+    rcases List.mem_cons.1 h with he | hm
+    · cases he; simp [pick]
+    · have hne : c0 ≠ lc.2 := fun he =>
+        hn'.1 (he ▸ List.mem_map_of_mem (List.of_mem_zip hm).1)
+      simp only [pick, hne, ↓reduceIte]
+      exact pick_zip hn'.2 lc y hm
+
+theorem forall₂_zip {α β : Type} {R R' : α → β → Prop} :
+    ∀ {l₁ : List α} {l₂ : List β}, All2 R l₁ l₂ →
+    (∀ a b, (a, b) ∈ l₁.zip l₂ → R a b → R' a b) → All2 R' l₁ l₂
+  | [], [], .nil, _ => .nil
+  | _ :: _, _ :: _, .cons h hs, f =>
+    .cons (f _ _ (List.mem_cons_self ..) h)
+      (forall₂_zip hs fun a b hm => f a b (List.mem_cons_of_mem _ hm))
+
+theorem forall₂_map {α β : Type} {R : α → β → Prop} {f : α → β} :
+    ∀ {l : List α}, (∀ a ∈ l, R a (f a)) → All2 R l (l.map f)
+  | [], _ => .nil
+  | _ :: _, h => .cons (h _ (List.mem_cons_self ..)) (forall₂_map fun a hm => h a (List.mem_cons_of_mem _ hm))
+
+theorem forall₂_zip_of {α β : Type} {R : α → β → Prop} :
+    ∀ {l₁ : List α} {l₂ : List β}, All2 R l₁ l₂ → ∀ a ∈ l₁, ∃ b, (a, b) ∈ l₁.zip l₂ ∧ R a b
+  | [], [], .nil, _, h => by cases h
+  | _ :: _, _ :: _, .cons h hs, a, hm => by
+    rcases List.mem_cons.1 hm with rfl | hm
+    · exact ⟨_, List.mem_cons_self .., h⟩
+    · obtain ⟨b, hb, hr⟩ := forall₂_zip_of hs a hm
+      exact ⟨b, List.mem_cons_of_mem _ hb, hr⟩
+
+
+/-! ## The constructor row on a model with several carrier fields -/
+
+theorem upd_self_eq {env : CEnv} {x : Var} {v : Source.Val Val Val} (h : env x = v) :
+    upd env x v = env := by
+  funext y
+  simp only [Source.upd]
+  split
+  · subst_vars; rfl
+  · rfl
+
+/-- The locals the row binds are related to the components of the handle. -/
+theorem ctor_loc {env : CEnv} {hc : Var} : ∀ (cs : List (LocalId × Nat)) {sh : Shapes}
+    {real ph : SpockIR.Env} {ys : List Val}, Loc L.cf env sh real ph →
+    All2 (fun lc y => hndAt L.cf lc.2 (env hc) y) cs ys →
+    Loc L.cf env (ctorShapes hc sh cs) (putL real cs ys) (phL ph cs)
+  | [], _, _, _, _, h, .nil => h
+  | (l, cc) :: cs, _, _, ph, _, h, .cons hy hys =>
+    ctor_loc cs (h.put (l := l) (shp := .inst hc hc cc none)
+      (w := Wrap.hnd.apply (encEnv ph)) hy) hys
+
+theorem ctor_frok {fr hc : Var} {k : Nat} (hk : hc < k) (hne : hc ≠ fr) :
+    ∀ (cs : List (LocalId × Nat)) {sh : Shapes}, FrOK fr sh k → FrOK fr (ctorShapes hc sh cs) k
+  | [], _, h => h
+  | (l, cc) :: cs, _, h => ctor_frok hk hne cs (h.set l (shp := .inst hc hc cc none) fun hh hhv => by
+      simp only [Discipline.hvar, Option.toList, List.mem_cons, List.not_mem_nil, or_false,
+        or_self] at hhv
+      subst hhv; exact ⟨hk, hne⟩)
+
+theorem ctor_hndok {env : CEnv} {hc : Var} :
+    ∀ (cs : List (LocalId × Nat)) {sh : Shapes}, HndOK env sh → HndOK env (ctorShapes hc sh cs)
+  | [], _, h => h
+  | (l, cc) :: cs, _, h => ctor_hndok cs (h.set l (shp := .inst hc hc cc none) fun hh e => by cases e)
+
+/-- The invariant once the constructor row has bound the components of the handle. -/
+theorem PreE.minv (hm : L.multi = true) (h : PreE F.fr k hc real env t₀)
+    (hd : ∀ l, F.sh.get l = .data) (hS : F.steps = []) (hL : F.live = hc) {ts : List Val}
+    (ht : t₀ = .tuple ts) (hlen : ts.length = L.cf.length) {cs : List (LocalId × Nat)}
+    {ys : List Val} (hys : All2 (fun lc y => ts.getD lc.2 P = y) cs ys) :
+    Inv L { F with sh := ctorShapes hc F.sh cs, ctor := none } k (putL real cs ys) (phL real cs)
+      (upd env F.fr (.data (encEnv (phL real cs)))) := by
+  have hm' := Layout.multi_iff.1 hm
+  have hok : FrOK F.fr (ctorShapes hc F.sh cs) k :=
+    ctor_frok h.hk h.hne cs ⟨h.frk, fun l0 hh hl0 => by rw [hd l0] at hl0; cases hl0⟩
+  have hys' : All2 (fun lc y => hndAt L.cf lc.2 (env hc) y) cs ys :=
+    forall₂_zip hys fun lc y _ hy => (hndAt_multi hm' _ _ _).2 ⟨t₀, h.hd, by rw [ht, part_multi hm']; exact hy⟩
+  have hne : F.live ≠ F.fr := hL ▸ h.hne
+  refine ⟨rfl, hok, (ctor_loc cs (loc_refl hd env real) hys').upd_env _ hok.frame,
+    (ctor_hndok cs fun l0 hh hl0 => by rw [hd l0] at hl0; cases hl0).upd hok.frame _,
+    Source.upd_same _ _ _, ?_⟩
+  refine CurOK.start (F := { F with sh := ctorShapes hc F.sh cs, ctor := none }) hS
+    (hL ▸ h.hk) hne (t := t₀) ?_ (ht ▸ TupOK.of_multi hlen)
+  show upd env F.fr _ F.live = _
+  rw [Source.upd_other _ _ hne, hL]; exact h.hd
 
 variable (ob : Val → Val)
+
+/-- The constructor row's term, forward. -/
+theorem ctorTerm_fwd (fr : Var) : ∀ (cs : List (LocalId × Nat)) {ph : SpockIR.Env} {env : CEnv}
+    {t : ITm} {log : List (Event OpE)} {o : Out Unit Err (Val × Val)},
+    env fr = .data (encEnv ph) →
+    SEval (hd (L.den c fuel)) ob (t.toTm (L.den c fuel))
+      (upd env fr (.data (encEnv (phL ph cs)))) () log o →
+    SEval (hd (L.den c fuel)) ob ((ctorTerm fr cs t).toTm (L.den c fuel)) env () log o
+  | [], _, _, _, _, _, he, hs => by
+    simp only [phL, ctorTerm] at hs ⊢
+    rwa [upd_self_eq he] at hs
+  | (l, _) :: cs, ph, env, t, log, o, he, hs => by
+    simp only [ctorTerm, ITm.toTm]
+    refine SEval.actOk (s' := ()) (d := encEnv (ph.put l (Wrap.hnd.apply (encEnv ph)))) ?_ ?_
+    · rw [obs2 he he, run_put]; exact Act.run_pure.2 rfl
+    · refine ctorTerm_fwd fr cs (Source.upd_same _ _ _) ?_
+      rw [Source.upd_upd]; exact hs
+
+/-- The constructor row's term, backward. -/
+theorem ctorTerm_bwd (fr : Var) : ∀ (cs : List (LocalId × Nat)) {ph : SpockIR.Env} {env : CEnv}
+    {t : ITm} {log : List (Event OpE)} {o : Out Unit Err (Val × Val)},
+    env fr = .data (encEnv ph) →
+    SEval (hd (L.den c fuel)) ob ((ctorTerm fr cs t).toTm (L.den c fuel)) env () log o →
+    SEval (hd (L.den c fuel)) ob (t.toTm (L.den c fuel))
+      (upd env fr (.data (encEnv (phL ph cs)))) () log o
+  | [], _, _, _, _, _, he, hs => by
+    simp only [phL, ctorTerm] at hs ⊢
+    rwa [upd_self_eq he]
+  | (l, _) :: cs, ph, env, t, log, o, he, hs => by
+    simp only [ctorTerm, ITm.toTm] at hs
+    rcases seval_act_iff.1 hs with ⟨d, ha, hk⟩ | ⟨er, ha, -, rfl⟩
+    · rw [obs2 he he, run_put] at ha
+      cases Act.run_pure.1 ha
+      have := ctorTerm_bwd fr cs (Source.upd_same _ _ _) hk
+      rwa [Source.upd_upd] at this
+    · rw [obs2 he he, run_put] at ha
+      cases Act.run_pure.1 ha
 
 /-- **Successors of `init` are good runs.** A successor of a step before the constructor is a
 good run of the step's term from a handle the constructor makes. -/
 theorem pre_fwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
-    ∀ {hc : Var} {real : SpockIR.Env}, F.ctor = some hc → (∀ l, F.sh.get l = .data) →
+    ∀ {hc : Var} {real : SpockIR.Env}, F.ctor = some hc → F.live = hc → F.steps = [] →
+    (∀ l, F.sh.get l = .data) →
     ∀ {s' : Val}, Steps (sem c fuel) real s (.ok s') →
-    ∃ t₀, (actionProg c fuel L.ctor []).Run default (.ok () t₀) ∧
+    ∃ t₀, CtorRun L c fuel t₀ ∧
       ∀ {env : CEnv}, PreE F.fr k hc real env t₀ →
       ∃ log o, SEval (hd (L.den c fuel)) ob (t.toTm (L.den c fuel)) env () log o ∧ Good L o s' := by
   induction h with
-  | @yield F k e h x hy hx =>
-    intro hc real hC hD s' hst
+  | @yield F k e h x hsg hy hx =>
+    intro hc real hC hL hS hD s' hst
     obtain ⟨l0, hl0⟩ := hy.hvar
     rw [hD l0] at hl0; cases hl0
-  | stop => intro hc real hC hD s' hst; cases hst
+  | stop => intro hc real hC hL hS hD s' hst; cases hst
   | anyNil =>
-    intro hc real hC hD s' hst
+    intro hc real hC hL hS hD s' hst
     cases hst with
     | any hb _ => cases hb
   | @let_ F k l v ks shp t hl _ ih =>
-    intro hc real hC hD s' hst
+    intro hc real hC hL hS hD s' hst
     cases hst with
     | let_ hev hrest =>
     cases hl.data hD
-    obtain ⟨t₀, hct, hk⟩ := ih hC (allData_set hD l) hrest
+    obtain ⟨t₀, hct, hk⟩ := ih hC hL hS (allData_set hD l) hrest
     refine ⟨t₀, hct, fun {env} hE => ?_⟩
     obtain ⟨log, o, hk, hg⟩ := hk (hE.rebind _)
     refine ⟨log, o, ?_, hg⟩
@@ -126,10 +375,10 @@ theorem pre_fwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
     show ((sem c fuel).eval real v >>= fun y => pure (encEnv (real.put l y))) = _
     rw [hev]; rfl
   | @oneOf F k l d ks t hd _ ih =>
-    intro hc real hC hD s' hst
+    intro hc real hC hL hS hD s' hst
     cases hst with
     | oneOf hdom hx hrest =>
-    obtain ⟨t₀, hct, hk⟩ := ih hC (allData_set hD l) hrest
+    obtain ⟨t₀, hct, hk⟩ := ih hC hL hS (allData_set hD l) hrest
     refine ⟨t₀, hct, fun {env} hE => ?_⟩
     obtain ⟨log, o, hk, hg⟩ := hk (hE.rebind _)
     refine ⟨log, o, ?_, hg⟩
@@ -138,13 +387,13 @@ theorem pre_fwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
     rw [obs1 hE.fr]
     exact (run_oneOf_ok _ real l d hdom).2 ⟨_, hx, rfl⟩
   | @any F k cv bs ts hne hc' hlen hts ih =>
-    intro hc real hC hD s' hst
+    intro hc real hC hL hS hD s' hst
     cases hst with
     | any hb hrest =>
     obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hb
     have hit : i < ts.length := hlen ▸ hi
     obtain ⟨t₀, hct, hk⟩ := ih i bs[i] ts[i] (List.getElem?_eq_getElem hi)
-      (List.getElem?_eq_getElem hit) hC hD hrest
+      (List.getElem?_eq_getElem hit) hC hL hS hD hrest
     refine ⟨t₀, hct, fun {env} hE => ?_⟩
     obtain ⟨log, o, hk, hg⟩ := hk (hE.fresh hc' (.data (.int (Int.ofNat i))))
     refine ⟨log, o, ?_, hg⟩
@@ -153,7 +402,7 @@ theorem pre_fwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
     exact (seval_chain _ (i := i) (fun m => by rw [Source.upd_same]; exact idx_int m i) ts 0
       (Nat.zero_le _) (by simpa using hit)).2 ⟨ts[i], by simp, hk⟩
   | @ite F k cnd b st se t e hcl hb _ _ iht ihe =>
-    intro hc real hC hD s' hst
+    intro hc real hC hL hS hD s' hst
     cases hst with
     | ite hbv hrest =>
     rename_i bv
@@ -167,21 +416,21 @@ theorem pre_fwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
       rw [hbv]; rfl
     cases bv with
     | true =>
-      obtain ⟨t₀, hct, hk⟩ := iht hC hD hrest
+      obtain ⟨t₀, hct, hk⟩ := iht hC hL hS hD hrest
       refine ⟨t₀, hct, fun {env} hE => ?_⟩
       obtain ⟨log, o, hk, hg⟩ := hk (hE.fresh hb (.data (.bool true)))
       simp only [ITm.toTm]
       exact ⟨log, o, SEval.actOk (s' := ()) (hact hE.fr)
         (SEval.iteT (by rw [Source.upd_same]; rfl) hk), hg⟩
     | false =>
-      obtain ⟨t₀, hct, hk⟩ := ihe hC hD hrest
+      obtain ⟨t₀, hct, hk⟩ := ihe hC hL hS hD hrest
       refine ⟨t₀, hct, fun {env} hE => ?_⟩
       obtain ⟨log, o, hk, hg⟩ := hk (hE.fresh hb (.data (.bool false)))
       simp only [ITm.toTm]
       exact ⟨log, o, SEval.actOk (s' := ()) (hact hE.fr)
         (SEval.iteF (by rw [Source.upd_same]; rfl) hk), hg⟩
   | @match_ F k sc arms m ts hcl hm hlen hbinds hts ih =>
-    intro hc real hC hD s' hst
+    intro hc real hC hL hS hD s' hst
     cases hst with
     | match_ hev hfind hrest =>
     rename_i v real' kstep
@@ -195,7 +444,7 @@ theorem pre_fwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
       simp only [Nat.zero_add] at hidx
       have hil : i < arms.length := (List.getElem?_eq_some_iff.1 hi).1
       have hit : i < ts.length := hlen ▸ hil
-      obtain ⟨t₀, hct, hk⟩ := ih i p _ ts[i] hi (List.getElem?_eq_getElem hit) hC hD hrest
+      obtain ⟨t₀, hct, hk⟩ := ih i p _ ts[i] hi (List.getElem?_eq_getElem hit) hC hL hS hD hrest
       refine ⟨t₀, hct, fun {env} hE => ?_⟩
       obtain ⟨log, o, hk, hg⟩ := hk
         ((hE.fresh hm (.data (.tuple [.int (i : Int), encEnv real']))).rebind real')
@@ -212,75 +461,128 @@ theorem pre_fwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
         refine SEval.actOk (s' := ()) (d := encEnv real') ?_ hk
         rw [obs1 (Source.upd_same _ _ _)]
         exact Act.run_pure.2 rfl
-  | @op F k l a recv rest ks mk h av h' x kk t hm himpl hrecv hclean hav hh' hx hne hlt1 hlt2 _ ih =>
-    intro hc real hC hD s' hst
+  | @op F k l a recv rest ks mk h av h' x kk t hsg hm himpl hrecv hclean hav hh' hx hne hlt1 hlt2 _ ih =>
+    intro hc real hC hL hS hD s' hst
     obtain ⟨l0, hl0⟩ := hrecv.hvar
     rw [hD l0] at hl0; cases hl0
-  | opK _ _ hrecv =>
-    intro hc real hC hD s' hst
+  | opK _ _ _ hrecv =>
+    intro hc real hC hL hS hD s' hst
     obtain ⟨l0, hl0⟩ := hrecv.hvar
     rw [hD l0] at hl0; cases hl0
-  | opI _ _ hrecv =>
-    intro hc real hC hD s' hst
+  | opI _ _ _ hrecv =>
+    intro hc real hC hL hS hD s' hst
     obtain ⟨l0, hl0, -⟩ := hrecv.hvar
     rw [hD l0] at hl0; cases hl0
-  | keyed hky =>
-    intro hc real hC hD s' hst
+  | keyed hsg hky =>
+    intro hc real hC hL hS hD s' hst
     cases hky with
     | upd _ _ _ hsl => rw [hD] at hsl; cases hsl
     | fill _ hc' _ hb _ _ hy =>
+      rw [L.single hsg H.ne] at hy
       obtain ⟨hsh, -⟩ := fill_form hc' hb hy
       rw [hD] at hsh; cases hsh
-  | @call F k l a args s ks callee h av fr' h' x kb kk body t hargs hs hclean hcal hct hav hfr hkb
-      _ hh' hx hne hlt1 hlt2 _ ihb ihk =>
-    intro hc real hC hD s' hst
+  | call _ _ _ _ _ hct =>
+    intro hc real hC hL hS hD s' hst
     rw [hct] at hC; cases hC
-  | @ctor F k l a ks h t hct ha htr _ =>
-    intro hc real hC hD s' hst
+  | @ctor F k l a ks h t hsg hct ha htr _ =>
+    intro hc real hC hL hS hD s' hst
     rw [hct] at hC; cases hC
     subst ha
     cases hst with
     | bind hv hcall hmem hrest =>
     rename_i vals succs t₀
     cases evals_nil hv
-    refine ⟨t₀, (call_sem_ok hcall _).1 hmem, fun {env} hE => ?_⟩
-    obtain ⟨log, o, hk, hg⟩ := tr_fwd ob H htr (hE.inv hD l (Wrap.hnd.apply (encEnv real))) hrest
+    refine ⟨t₀, ⟨fun _ => (call_sem_ok hcall _).1 hmem, fun hm' => (by rw [hsg] at hm'; cases hm')⟩,
+      fun {env} hE => ?_⟩
+    obtain ⟨log, o, hk, hg⟩ :=
+      tr_fwd ob H htr (hE.inv hsg hD l (Wrap.hnd.apply (encEnv real))) hrest
     refine ⟨log, o, ?_, hg⟩
     simp only [ITm.toTm]
     refine SEval.actOk (s' := ()) ?_ hk
     rw [obs2 hE.fr hE.fr, run_put]
     exact Act.run_pure.2 rfl
+  | myLoc _ _ hs =>
+    intro hc real hC hL hS hD s' hst
+    rw [hD] at hs; cases hs
+  | myUpd _ _ hs =>
+    intro hc real hC hL hS hD s' hst
+    rw [hD] at hs; cases hs
+  | myStruct _ _ _ hct =>
+    intro hc real hC hL hS hD s' hst
+    rw [hct] at hC; cases hC
+  | mop _ _ _ _ hr =>
+    intro hc real hC hL hS hD s' hst
+    cases hr with
+    | st _ _ _ hs => rw [hD] at hs; cases hs
+    | stK _ _ _ hs => rw [hD] at hs; cases hs
+    | inst _ hs => rw [hD] at hs; cases hs
+  | @mctor F k l a args ks mk h cs rest t hm hmk hn hct hb hl hnd htr _ =>
+    intro hc real hC hL hS hD s' hst
+    rw [hct] at hC; cases hC
+    obtain ⟨ys, hys, hrest⟩ := ctorBlock_fwd _ _ hb hst
+    have hlt : ∀ x ∈ cs.map (·.2), x < L.cf.length := by
+      intro x hx
+      obtain ⟨lc, hlc, rfl⟩ := List.mem_map.1 hx
+      obtain ⟨a', ha'⟩ := ctorBlock_lt _ _ hb lc hlc
+      exact H.clen ▸ (List.getElem?_eq_some_iff.1 ha').1
+    have hts : ∀ x, x < L.cf.length →
+        ((List.range L.cf.length).map (pick cs ys)).getD x P = pick cs ys x := by
+      intro x hx
+      simp [List.getD_eq_getElem?_getD, hx]
+    have hys' : All2 (fun lc y => ((List.range L.cf.length).map (pick cs ys)).getD lc.2 P = y)
+        cs ys := forall₂_zip hys fun lc y hz _ => by
+      rw [hts _ (hlt _ (List.mem_map_of_mem (List.of_mem_zip hz).1))]
+      exact pick_zip hnd lc y hz
+    refine ⟨.tuple ((List.range L.cf.length).map (pick cs ys)),
+      ⟨fun hm' => (by rw [hm] at hm'; cases hm'), fun _ => ⟨_, rfl, by simp [H.clen], ?_⟩⟩,
+      fun {env} hE => ?_⟩
+    · intro i a' y ha' hy
+      simp only [List.getElem?_map] at hy
+      by_cases hi : i < L.cf.length
+      · rw [List.getElem?_range hi] at hy
+        cases hy
+        obtain ⟨lc, hlc, hlc2⟩ := List.mem_map.1 (mem_of_nodup_lt hnd hlt (by simp [hl]) hi)
+        obtain ⟨y', hz, a'', ha'', hrun⟩ := forall₂_zip_of hys lc hlc
+        rw [hlc2, ha'] at ha''
+        cases ha''
+        rw [← hlc2, pick_zip hnd lc y' hz]
+        exact hrun
+      · rw [List.getElem?_eq_none (by simpa using hi)] at hy
+        cases hy
+    · obtain ⟨log, o, hk, hg⟩ := tr_fwd ob H htr
+        (hE.minv hm hD hS hL rfl (by simp) hys') hrest
+      exact ⟨log, o, ctorTerm_fwd ob F.fr cs hE.fr hk, hg⟩
 
 /-- **Runs of `init` are successors, unless the step can fail.** A run of the term of a step
 before the constructor, from a handle the constructor makes, is good for a successor of the
 step, or the step has a failing run. -/
 theorem pre_bwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
-    ∀ {hc : Var} {real : SpockIR.Env} {env : CEnv} {t₀ : Val}, F.ctor = some hc →
-    (∀ l, F.sh.get l = .data) → (actionProg c fuel L.ctor []).Run default (.ok () t₀) →
+    ∀ {hc : Var} {real : SpockIR.Env} {env : CEnv} {t₀ : Val}, F.ctor = some hc → F.live = hc →
+    F.steps = [] → (∀ l, F.sh.get l = .data) → CtorRun L c fuel t₀ →
     PreE F.fr k hc real env t₀ →
     ∀ {log : List (Event OpE)} {o : Out Unit Err (Val × Val)},
     SEval (hd (L.den c fuel)) ob (t.toTm (L.den c fuel)) env () log o →
     (∃ e, Steps (sem c fuel) real s (.error e)) ∨
       ∃ s', Good L o s' ∧ Steps (sem c fuel) real s (.ok s') := by
   induction h with
-  | @yield F k e h x hy hx =>
-    intro hc real env t₀ hC hD hT hE log o hs
+  | @yield F k e h x hsg hy hx =>
+    intro hc real env t₀ hC hL hS hD hT hE log o hs
     obtain ⟨l0, hl0⟩ := hy.hvar
     rw [hD l0] at hl0; cases hl0
   | stop =>
-    intro hc real env t₀ hC hD hT hE log o hs
+    intro hc real env t₀ hC hL hS hD hT hE log o hs
     simp only [ITm.toTm] at hs
     rcases seval_act_iff.1 hs with ⟨d, ha, _⟩ | ⟨er, ha, _⟩
     · obtain ⟨i, hi, _⟩ := (run_choice _ _ _).1 ha; exact absurd hi (Nat.not_lt_zero _)
     · obtain ⟨i, hi, _⟩ := (run_choice _ _ _).1 ha; exact absurd hi (Nat.not_lt_zero _)
   | anyNil =>
-    intro hc real env t₀ hC hD hT hE log o hs
+    intro hc real env t₀ hC hL hS hD hT hE log o hs
     simp only [ITm.toTm] at hs
     rcases seval_act_iff.1 hs with ⟨d, ha, _⟩ | ⟨er, ha, _⟩
     · obtain ⟨i, hi, _⟩ := (run_choice _ _ _).1 ha; exact absurd hi (Nat.not_lt_zero _)
     · obtain ⟨i, hi, _⟩ := (run_choice _ _ _).1 ha; exact absurd hi (Nat.not_lt_zero _)
   | @let_ F k l v ks shp t hl _ ih =>
-    intro hc real env t₀ hC hD hT hE log o hs
+    intro hc real env t₀ hC hL hS hD hT hE log o hs
     cases hl.data hD
     simp only [ITm.toTm] at hs
     rcases seval_act_iff.1 hs with ⟨d, ha, hk⟩ | ⟨er, ha, -, rfl⟩
@@ -288,14 +590,14 @@ theorem pre_bwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
       obtain ⟨y, hp, hd⟩ := M.bind_ok (run_liftM_ok.1 ha)
       cases hd
       have hp' : (sem c fuel).eval real v = .ok y := hp
-      rcases ih hC (allData_set hD l) hT (hE.rebind _) hk with ⟨e, he⟩ | ⟨s', hg, hst⟩
+      rcases ih hC hL hS (allData_set hD l) hT (hE.rebind _) hk with ⟨e, he⟩ | ⟨s', hg, hst⟩
       · exact Or.inl ⟨e, .let_ hp' he⟩
       · exact Or.inr ⟨s', hg, .let_ hp' hst⟩
     · rw [obs1 hE.fr, run_letE] at ha
       have hp : (sem c fuel).eval real v = .error er := M.bind_pure_err (run_liftM_err.1 ha)
       exact Or.inl ⟨er, .letErr hp⟩
   | @oneOf F k l d ks t hd _ ih =>
-    intro hc real env t₀ hC hD hT hE log o hs
+    intro hc real env t₀ hC hL hS hD hT hE log o hs
     simp only [ITm.toTm] at hs
     cases hdm : (sem c fuel).domain real d with
     | error er => exact Or.inl ⟨er, .oneOfErr hdm⟩
@@ -304,14 +606,14 @@ theorem pre_bwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
       · rw [obs1 hE.fr] at ha
         obtain ⟨x, hx, hd'⟩ := (run_oneOf_ok _ real l d hdm).1 ha
         cases hd'
-        rcases ih hC (allData_set hD l) hT (hE.rebind _) hk with ⟨e, he⟩ | ⟨s', hg, hst⟩
+        rcases ih hC hL hS (allData_set hD l) hT (hE.rebind _) hk with ⟨e, he⟩ | ⟨s', hg, hst⟩
         · exact Or.inl ⟨e, .oneOf hdm hx he⟩
         · exact Or.inr ⟨s', hg, .oneOf hdm hx hst⟩
       · rw [obs1 hE.fr] at ha
         obtain ⟨x, hx, hd'⟩ := (run_oneOf_ok _ real l d hdm).1 ha
         cases hd'
   | @any F k cv bs ts hne hc' hlen hts ih =>
-    intro hc real env t₀ hC hD hT hE log o hs
+    intro hc real env t₀ hC hL hS hD hT hE log o hs
     simp only [ITm.toTm] at hs
     rcases seval_act_iff.1 hs with ⟨d, ha, hk⟩ | ⟨er, ha, -, rfl⟩
     · obtain ⟨i, hi, hd⟩ := (run_choice _ _ _).1 ha
@@ -321,14 +623,14 @@ theorem pre_bwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
         (fun m => by rw [Source.upd_same]; exact idx_int m i) ts 0 (Nat.zero_le _)
         (by simpa using hit)).1 hk
       rw [Nat.sub_zero] at ht'
-      rcases ih i bs[i] t' (List.getElem?_eq_getElem hi) ht' hC hD hT (hE.fresh hc' _) hk' with
+      rcases ih i bs[i] t' (List.getElem?_eq_getElem hi) ht' hC hL hS hD hT (hE.fresh hc' _) hk' with
         ⟨e, he⟩ | ⟨s', hg, hst⟩
       · exact Or.inl ⟨e, .any (List.getElem_mem hi) he⟩
       · exact Or.inr ⟨s', hg, .any (List.getElem_mem hi) hst⟩
     · obtain ⟨i, hi, hd⟩ := (run_choice _ _ _).1 ha
       cases hd
   | @ite F k cnd b st se t e hcl hb _ _ iht ihe =>
-    intro hc real env t₀ hC hD hT hE log o hs
+    intro hc real env t₀ hC hL hS hD hT hE log o hs
     simp only [ITm.toTm] at hs
     rcases seval_act_iff.1 hs with ⟨d, ha, hk⟩ | ⟨er, ha, -, rfl⟩
     · rw [obs1 hE.fr, run_cond'] at ha
@@ -339,20 +641,20 @@ theorem pre_bwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
       · rw [Source.upd_same] at hp
         have hbt : bv = true := hp
         subst hbt
-        rcases iht hC hD hT (hE.fresh hb _) he with ⟨e', he'⟩ | ⟨s', hg, hst⟩
+        rcases iht hC hL hS hD hT (hE.fresh hb _) he with ⟨e', he'⟩ | ⟨s', hg, hst⟩
         · exact Or.inl ⟨e', .ite hbv' he'⟩
         · exact Or.inr ⟨s', hg, .ite hbv' hst⟩
       · rw [Source.upd_same] at hp
         have hbf : bv = false := hp
         subst hbf
-        rcases ihe hC hD hT (hE.fresh hb _) he with ⟨e', he'⟩ | ⟨s', hg, hst⟩
+        rcases ihe hC hL hS hD hT (hE.fresh hb _) he with ⟨e', he'⟩ | ⟨s', hg, hst⟩
         · exact Or.inl ⟨e', .ite hbv' he'⟩
         · exact Or.inr ⟨s', hg, .ite hbv' hst⟩
     · rw [obs1 hE.fr, run_cond'] at ha
       have hbv := M.bind_pure_err (run_liftM_err.1 ha)
       exact Or.inl ⟨er, .iteErr hbv⟩
   | @match_ F k sc arms m ts hcl hm hlen hbinds hts ih =>
-    intro hc real env t₀ hC hD hT hE log o hs
+    intro hc real env t₀ hC hL hS hD hT hE log o hs
     simp only [ITm.toTm] at hs
     have harms := fun v => arms_rel (Q := fun r p => r = p) (B := fun _ => True)
       (fun l v r p _ hQ => by rw [hQ]) v arms 0 (fun _ _ _ _ _ => trivial) (rfl : real = real)
@@ -378,7 +680,7 @@ theorem pre_bwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
         rcases seval_act_iff.1 hk' with ⟨d2, ha2, hk2⟩ | ⟨er, ha2, -, rfl⟩
         · rw [obs1 (Source.upd_same _ _ _)] at ha2
           cases Act.run_pure.1 ha2
-          rcases ih i p b ts[i] hi (List.getElem?_eq_getElem hit) hC hD hT
+          rcases ih i p b ts[i] hi (List.getElem?_eq_getElem hit) hC hL hS hD hT
             ((hE.fresh hm _).rebind r') hk2 with ⟨e, he⟩ | ⟨s', hg, hst⟩
           · exact Or.inl ⟨e, .match_ hev' hf he⟩
           · exact Or.inr ⟨s', hg, .match_ hev' hf hst⟩
@@ -397,46 +699,82 @@ theorem pre_bwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
           have : armIdx v real 0 (arms.map (·.1)) = .error er := hm''
           rw [hidx'] at this
           cases this
-  | @op F k l a recv rest ks mk h av h' x kk t hm himpl hrecv hclean hav hh' hx hne hlt1 hlt2 _ ih =>
-    intro hc real env t₀ hC hD hT hE log o hs
+  | @op F k l a recv rest ks mk h av h' x kk t hsg hm himpl hrecv hclean hav hh' hx hne hlt1 hlt2 _ ih =>
+    intro hc real env t₀ hC hL hS hD hT hE log o hs
     obtain ⟨l0, hl0⟩ := hrecv.hvar
     rw [hD l0] at hl0; cases hl0
-  | opK _ _ hrecv =>
-    intro hc real env t₀ hC hD hT hE log o hs
+  | opK _ _ _ hrecv =>
+    intro hc real env t₀ hC hL hS hD hT hE log o hs
     obtain ⟨l0, hl0⟩ := hrecv.hvar
     rw [hD l0] at hl0; cases hl0
-  | opI _ _ hrecv =>
-    intro hc real env t₀ hC hD hT hE log o hs
+  | opI _ _ _ hrecv =>
+    intro hc real env t₀ hC hL hS hD hT hE log o hs
     obtain ⟨l0, hl0, -⟩ := hrecv.hvar
     rw [hD l0] at hl0; cases hl0
-  | keyed hky =>
-    intro hc real env t₀ hC hD hT hE log o hs
+  | keyed hsg hky =>
+    intro hc real env t₀ hC hL hS hD hT hE log o hs
     cases hky with
     | upd _ _ _ hsl => rw [hD] at hsl; cases hsl
     | fill _ hc' _ hb _ _ hy =>
+      rw [L.single hsg H.ne] at hy
       obtain ⟨hsh, -⟩ := fill_form hc' hb hy
       rw [hD] at hsh; cases hsh
-  | @call F k l a args s ks callee h av fr' h' x kb kk body t hargs hs hclean hcal hct hav hfr hkb
-      _ hh' hx hne hlt1 hlt2 _ ihb ihk =>
-    intro hc real env t₀ hC hD hT hE log o hs
+  | call _ _ _ _ _ hct =>
+    intro hc real env t₀ hC hL hS hD hT hE log o hs
     rw [hct] at hC; cases hC
-  | @ctor F k l a ks h t hct ha htr _ =>
-    intro hc real env t₀ hC hD hT hE log o hs
+  | @ctor F k l a ks h t hsg hct ha htr _ =>
+    intro hc real env t₀ hC hL hS hD hT hE log o hs
     rw [hct] at hC; cases hC
     subst ha
     have hv : (sem c fuel).evals real [] = .ok [] := by rw [sem_evals]; simp only [evalsF]; rfl
-    cases hcall : (sem c fuel).call L.ctor [] with
+    cases hcall : (sem c fuel).call L.ctor0 [] with
     | error e => exact Or.inl ⟨e, .bindCallErr hv hcall⟩
     | ok succs =>
-      have hmem : t₀ ∈ succs := (call_sem_ok hcall _).2 hT
+      have hmem : t₀ ∈ succs := (call_sem_ok hcall _).2 (hT.1 hsg)
       simp only [ITm.toTm] at hs
       rcases seval_act_iff.1 hs with ⟨d, ha, hk⟩ | ⟨er, ha, -, rfl⟩
       · rw [obs2 hE.fr hE.fr, run_put] at ha
         cases Act.run_pure.1 ha
-        rcases tr_bwd ob H htr (hE.inv hD l _) hk with ⟨e, he⟩ | ⟨s', hg, hst⟩
+        rcases tr_bwd ob H htr (hE.inv hsg hD l _) hk with ⟨e, he⟩ | ⟨s', hg, hst⟩
         · exact Or.inl ⟨e, .bind hv hcall hmem he⟩
         · exact Or.inr ⟨s', hg, .bind hv hcall hmem hst⟩
       · rw [obs2 hE.fr hE.fr, run_put] at ha
         cases Act.run_pure.1 ha
+  | myLoc _ _ hs =>
+    intro hc real env t₀ hC hL hS hD hT hE log o hs'
+    rw [hD] at hs; cases hs
+  | myUpd _ _ hs =>
+    intro hc real env t₀ hC hL hS hD hT hE log o hs'
+    rw [hD] at hs; cases hs
+  | myStruct _ _ _ hct =>
+    intro hc real env t₀ hC hL hS hD hT hE log o hs
+    rw [hct] at hC; cases hC
+  | mop _ _ _ _ hr =>
+    intro hc real env t₀ hC hL hS hD hT hE log o hs'
+    cases hr with
+    | st _ _ _ hs => rw [hD] at hs; cases hs
+    | stK _ _ _ hs => rw [hD] at hs; cases hs
+    | inst _ hs => rw [hD] at hs; cases hs
+  | @mctor F k l a args ks mk h cs rest t hm hmk hn hct hb hl hnd htr _ =>
+    intro hc real env t₀ hC hL hS hD hT hE log o hs
+    rw [hct] at hC; cases hC
+    obtain ⟨ts, rfl, htl, hruns⟩ := hT.2 hm
+    have hys : All2 (fun lc y => ts.getD lc.2 P = y) cs (cs.map fun lc => ts.getD lc.2 P) :=
+      forall₂_map fun _ _ => rfl
+    have hcr : All2 (CRun L c fuel) cs (cs.map fun lc => ts.getD lc.2 P) :=
+      forall₂_map fun lc hlc => by
+        obtain ⟨a', ha'⟩ := ctorBlock_lt _ _ hb lc hlc
+        have hi : lc.2 < ts.length := htl ▸ (List.getElem?_eq_some_iff.1 ha').1
+        exact ⟨a', ha', hruns _ a' _ ha'
+          (by simp [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hi])⟩
+    have hk := ctorTerm_bwd ob F.fr cs hE.fr hs
+    rcases tr_bwd ob H htr (hE.minv hm hD hS hL rfl (htl.trans H.clen) hys) hk with
+      ⟨e, he⟩ | ⟨s', hg, hst⟩
+    · rcases ctorBlock_bwd _ _ hb hcr he with h1 | h1
+      · exact Or.inl h1
+      · exact Or.inl ⟨e, h1⟩
+    · rcases ctorBlock_bwd _ _ hb hcr hst with h1 | h1
+      · exact Or.inl h1
+      · exact Or.inr ⟨s', hg, h1⟩
 
 end Discipline
