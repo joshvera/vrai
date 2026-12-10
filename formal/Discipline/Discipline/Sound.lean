@@ -2122,6 +2122,7 @@ structure Hyp (L : Layout) (c : Ctx) (fuel : Nat) (S : List FnReq) : Prop where
   fns : FnsOK c.prog L.cf S
   pair : OpsPair (L.den c fuel)
   ne : L.cf ≠ []
+  nodup : L.cf.Nodup
 
 /-- A good outcome of a term for the successor `s'`: the datum is a state, and `s'` is that
 state with the returned handle in the carrier field. -/
@@ -2142,6 +2143,548 @@ theorem hvar_callee {h hh : Var} {l : LocalId}
   cases l with
   | zero => simpa [Shapes.get, hvar] using hl
   | succ l => simp [Shapes.get, List.lookup] at hl; cases hl
+
+/-! ## Several carrier fields: tuples, `plugF`, and the yield of an update -/
+
+theorem part_multi {cf : List Nat} (hm : 1 < cf.length) (c : Nat) (xs : List Val) :
+    part cf c (.tuple xs) = xs.getD c P := by
+  match cf, hm with
+  | _ :: _ :: _, _ => rfl
+
+theorem Layout.pre_multi {L : Layout} (hm : L.multi = true) (c : Nat) :
+    L.pre c = [.component c] := by
+  simp [Layout.pre, hm]
+
+theorem readPath_comp {xs : List Val} {c : Nat} (hc : c < xs.length) (p : List PathV) :
+    readPath (.component c :: p) (.tuple xs) = readPath p xs[c] := by
+  simp only [readPath, compV, List.getElem?_eq_getElem hc, bind, Except.bind, pure, Except.pure]
+
+theorem updatePath_comp {xs : List Val} {c : Nat} (hc : c < xs.length) (p : List PathV)
+    (v : Val) : updatePath (.component c :: p) (.tuple xs) v =
+      (updatePath p xs[c] v).map fun y => .tuple (xs.set c y) := by
+  simp only [updatePath, setAt, List.getElem?_eq_getElem hc]
+  cases updatePath p xs[c] v <;> rfl
+
+/-- `part` of a tuple at a component within range. -/
+theorem part_multi_get {cf : List Nat} (hm : 1 < cf.length) {xs : List Val} {c : Nat}
+    (hc : c < xs.length) : part cf c (.tuple xs) = xs[c] := by
+  rw [part_multi hm]; simp [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hc]
+
+/-- Setting one component changes only its part. -/
+theorem part_set {cf : List Nat} (hm : 1 < cf.length) {xs : List Val} {c c' : Nat}
+    (hc : c < xs.length) (v : Val) :
+    part cf c' (.tuple (xs.set c v)) = if c' = c then v else part cf c' (.tuple xs) := by
+  rw [part_multi hm, part_multi hm]
+  by_cases h : c' = c
+  · subst h; simp [List.getD_eq_getElem?_getD, hc]
+  · simp [h, List.getD_eq_getElem?_getD, List.getElem?_set_ne (Ne.symm h)]
+
+
+theorem plugN_at (cf : List Nat) (t : Val) :
+    ∀ (is : List Nat) (c0 : Nat) (fs : List Val) (c : Nat) (hc : c < is.length), is.Nodup →
+      (plugN cf t is c0 fs)[is[c]]? = fs[is[c]]?.map (fun _ => part cf (c0 + c) t)
+  | [], _, _, c, hc, _ => absurd hc (Nat.not_lt_zero _)
+  | i :: is, c0, fs, 0, _, hn => by
+    have hi : i ∉ is := (List.nodup_cons.1 hn).1
+    simp only [plugN, List.getElem_cons_zero]
+    rw [plugN_off cf t is _ _ hi, List.getElem?_set_self']
+    cases fs[i]? <;> rfl
+  | i :: is, c0, fs, c + 1, hc, hn => by
+    have hn' := List.nodup_cons.1 hn
+    have hlt : c < is.length := by simpa using hc
+    simp only [plugN, List.getElem_cons_succ]
+    rw [plugN_at cf t is (c0 + 1) _ c hlt hn'.2]
+    have hne : i ≠ is[c] := fun h => hn'.1 (h ▸ List.getElem_mem hlt)
+    rw [List.getElem?_set_ne hne, Nat.add_right_comm, Nat.add_assoc]
+
+theorem plugF_multi {cf : List Nat} (hm : 1 < cf.length) (fs : List Val) (t : Val) :
+    plugF cf fs t = plugN cf t cf 0 fs := by
+  match cf, hm with
+  | _ :: _ :: _, _ => rfl
+
+theorem plugF_at {cf : List Nat} (hm : 1 < cf.length) (hn : cf.Nodup) (fs : List Val) (t : Val)
+    {c : Nat} (hc : c < cf.length) :
+    (plugF cf fs t)[cf[c]]? = fs[cf[c]]?.map (fun _ => part cf c t) := by
+  rw [plugF_multi hm, plugN_at cf t cf 0 fs c hc hn, Nat.zero_add]
+
+/-- Every index is a carrier field's or off them. -/
+theorem mem_or_off (cf : List Nat) (j : Nat) : (∃ c, ∃ hc : c < cf.length, cf[c] = j) ∨ j ∉ cf := by
+  by_cases h : j ∈ cf
+  · obtain ⟨c, hc, he⟩ := List.getElem_of_mem h
+    exact Or.inl ⟨c, hc, he⟩
+  · exact Or.inr h
+
+/-- `plugF` depends on the handle only through its parts. -/
+theorem plugF_parts {cf : List Nat} (hm : 1 < cf.length) (hn : cf.Nodup) (fs : List Val)
+    {t t' : Val} (hp : ∀ c, c < cf.length → part cf c t = part cf c t') :
+    plugF cf fs t = plugF cf fs t' := by
+  refine List.ext_getElem? fun j => ?_
+  rcases mem_or_off cf j with ⟨c, hc, rfl⟩ | hj
+  · rw [plugF_at hm hn _ _ hc, plugF_at hm hn _ _ hc, hp c hc]
+  · rw [plugF_off _ _ hj, plugF_off _ _ hj]
+
+/-- Setting a carrier field sets the handle's component. -/
+theorem plugF_set_car {cf : List Nat} (hm : 1 < cf.length) (hn : cf.Nodup) (fs : List Val)
+    {us : List Val} (hl : us.length = cf.length) {c : Nat} (hc : c < cf.length) (v : Val) :
+    (plugF cf fs (.tuple us)).set cf[c] v = plugF cf fs (.tuple (us.set c v)) := by
+  refine List.ext_getElem? fun j => ?_
+  rcases mem_or_off cf j with ⟨c', hc', rfl⟩ | hj
+  · rw [plugF_at hm hn _ _ hc', part_multi hm]
+    by_cases he : c' = c
+    · subst he
+      rw [List.getElem?_set_self', plugF_at hm hn _ _ hc']
+      have : c' < us.length := hl ▸ hc'
+      cases fs[cf[c']]? <;> simp [List.getD_eq_getElem?_getD, this]
+    · have hne : cf[c] ≠ cf[c'] := fun h => he ((List.Nodup.getElem_inj hn).1 h).symm
+      rw [List.getElem?_set_ne hne, plugF_at hm hn _ _ hc', part_multi hm]
+      simp [List.getD_eq_getElem?_getD, List.getElem?_set_ne (Ne.symm he)]
+  · have hne : cf[c] ≠ j := fun h => hj (h ▸ List.getElem_mem hc)
+    rw [List.getElem?_set_ne hne, plugF_off _ _ hj, plugF_off _ _ hj]
+
+/-- Setting a field off the carrier fields commutes with the handle. -/
+theorem plugF_set_off {cf : List Nat} (hm : 1 < cf.length) (hn : cf.Nodup) (fs : List Val)
+    (t : Val) {i : Nat} (hi : i ∉ cf) (y : Val) :
+    (plugF cf fs t).set i y = plugF cf (fs.set i y) t := by
+  refine List.ext_getElem? fun j => ?_
+  rcases mem_or_off cf j with ⟨c', hc', rfl⟩ | hj
+  · have hne : i ≠ cf[c'] := fun h => hi (h ▸ List.getElem_mem hc')
+    rw [List.getElem?_set_ne hne, plugF_at hm hn _ _ hc', plugF_at hm hn _ _ hc',
+      List.getElem?_set_ne hne]
+  · rw [plugF_off _ _ hj]
+    by_cases he : i = j
+    · subst he; simp [List.getElem?_set_self', plugF_off _ _ hj]
+    · rw [List.getElem?_set_ne he, List.getElem?_set_ne he, plugF_off _ _ hj]
+
+/-! ### The yield of an update on several carrier fields -/
+
+/-- The real run may fail where the placeholder's does not; where the real run succeeds, so
+does the placeholder's, with related values. -/
+def Sim {α : Type} (R : α → α → Prop) (ra pa : M α) : Prop :=
+  match ra with
+  | .error _ => True
+  | .ok a => match pa with
+    | .ok b => R a b
+    | .error _ => False
+
+theorem RelM.sim {α : Type} {R : α → α → Prop} {ra pa : M α} (h : RelM R ra pa) : Sim R ra pa := by
+  cases ra <;> cases pa <;> first | exact h.elim | exact trivial | exact h
+
+theorem Sim.bind {α β : Type} {R : α → α → Prop} {R' : β → β → Prop} {ra pa : M α}
+    {f g : α → M β} (h : Sim R ra pa) (hf : ∀ a b, R a b → Sim R' (f a) (g b)) :
+    Sim R' (ra >>= f) (pa >>= g) := by
+  cases ra with
+  | error e => trivial
+  | ok a =>
+    cases pa with
+    | error e => exact h.elim
+    | ok b => exact hf a b h
+
+/-- Steps of the real run alone. -/
+theorem Sim.left {α β : Type} {R' : β → β → Prop} {ra : M α} {f : α → M β} {pb : M β}
+    (hf : ∀ a, ra = .ok a → Sim R' (f a) pb) : Sim R' (ra >>= f) pb := by
+  cases ra with
+  | error e => trivial
+  | ok a => exact hf a rfl
+
+theorem fitsF_multi {cf : List Nat} (hm : 1 < cf.length) (n : Nat) :
+    fitsF cf n ↔ ∀ i ∈ cf, i < n := by
+  match cf, hm with
+  | _ :: _ :: _, _ => exact Iff.rfl
+
+theorem hndAt_multi {cf : List Nat} (hm : 1 < cf.length) (c : Nat) (x : Source.Val Val Val)
+    (m : Val) : hndAt cf c x m ↔ ∃ mh, x = .hnd mh ∧ part cf c mh = m := by
+  match cf, hm with
+  | _ :: _ :: _, _ => exact Iff.rfl
+
+theorem Layout.carOf_some {L : Layout} {i c : Nat} (h : L.carOf i = some c) :
+    ∃ hc : c < L.cf.length, L.cf[c] = i := by
+  obtain ⟨hc, he, -⟩ := List.idxOf?_eq_some_iff.1 h
+  exact ⟨hc, he⟩
+
+theorem Layout.carOf_none {L : Layout} {i : Nat} (h : L.carOf i = none) : i ∉ L.cf :=
+  List.idxOf?_eq_none_iff.1 h
+
+theorem updatePath_field {T : TypeId} {fs : List Val} {i : Nat} {x : Val} (hx : fs[i]? = some x)
+    (p : List PathV) (v : Val) : updatePath (.field i :: p) (.struct T fs) v =
+      (updatePath p x v).map fun y => .struct T (fs.set i y) := by
+  simp only [updatePath, setAt, hx]
+  cases updatePath p x v <;> rfl
+
+/-- A yield's state part-way through its updates, on a model with several carrier fields: the
+placeholder state, and the real state with a handle whose part on a carrier field is the live
+handle's `tl` once an update put it back (`done`), and the yielded state's handle's `t₀` before. -/
+def Mid (cf : List Nat) (tl t₀ : Val) (done : List Nat) (cr cp : Val) : Prop :=
+  ∃ T fs us, cp = .struct T fs ∧ fitsF cf fs.length ∧ us.length = cf.length ∧
+    cr = .struct T (plugF cf fs (.tuple us)) ∧
+    ∀ c (hc : c < us.length), us[c] = if c ∈ done then part cf c tl else part cf c t₀
+
+/-- Putting the live handle's part back into carrier field `c`. -/
+theorem Mid.put {cf : List Nat} (hm : 1 < cf.length) (hn : cf.Nodup) {tl t₀ : Val}
+    {done : List Nat} {T : TypeId} {fs us : List Val} (hf : fitsF cf fs.length)
+    (hl : us.length = cf.length)
+    (hu : ∀ c (hc : c < us.length), us[c] = if c ∈ done then part cf c tl else part cf c t₀)
+    {c : Nat} (hc : c < cf.length) :
+    Mid cf tl t₀ (c :: done) (.struct T ((plugF cf fs (.tuple us)).set cf[c] (part cf c tl)))
+      (.struct T fs) := by
+  refine ⟨T, fs, us.set c (part cf c tl), rfl, hf, by simpa using hl, ?_, fun c' hc' => ?_⟩
+  · rw [plugF_set_car hm hn fs hl hc]
+  · simp only [List.getElem_set, List.mem_cons]
+    by_cases he : c = c'
+    · subst he; simp
+    · have := hu c' (by simpa using hc')
+      simp only [he, ite_false, Ne.symm he, false_or]
+      exact this
+
+/-- An update off the carrier fields, in both runs. -/
+theorem updatePath_offM {cf : List Nat} (hm : 1 < cf.length) (hn : cf.Nodup) {tl t₀ : Val}
+    {done : List Nat} {T : TypeId} {fs us : List Val} (hf : fitsF cf fs.length)
+    (hl : us.length = cf.length)
+    (hu : ∀ c (hc : c < us.length), us[c] = if c ∈ done then part cf c tl else part cf c t₀)
+    {i : Nat} (hi : i ∉ cf) (pv : List PathV) (new : Val) :
+    RelM (Mid cf tl t₀ done) (updatePath (.field i :: pv) (.struct T (plugF cf fs (.tuple us))) new)
+      (updatePath (.field i :: pv) (.struct T fs) new) := by
+  simp only [updatePath, setAt]
+  rw [plugF_off _ _ hi]
+  cases hf' : fs[i]? with
+  | none => exact rfl
+  | some x =>
+    simp only []
+    cases hu' : updatePath pv x new with
+    | error e => exact rfl
+    | ok y =>
+      refine ⟨T, fs.set i y, us, rfl, by simpa using hf, hl, ?_, hu⟩
+      show Val.struct T ((plugF cf fs (.tuple us)).set i y) = _
+      rw [plugF_set_off hm hn _ _ hi]
+
+
+section mups
+
+theorem pathV_fk (n : Nat) (env' : SpockIR.Env) (i : Nat) (ke : Expr) :
+    pathV n c fuel env' [.field i, .index ke] =
+      (evalF n c fuel env' ke).map fun kv => [.field i, .index kv] := by
+  simp only [pathV, List.mapM_cons, List.mapM_nil]
+  cases evalF n c fuel env' ke <;> rfl
+
+theorem curI_val (hm : L.multi = true) (hcur : CurOK L F k env) {tl : Val}
+    (htl : env F.live = .hnd tl) (hloc : Loc L.cf env F.sh real ph) {cc : Nat} {v : Expr}
+    (hv : CurI F cc v) (n : Nat) {a : Val} (ha : evalF (n + 1) c fuel real v = .ok a) :
+    a = part L.cf cc tl := by
+  obtain ⟨l, h, h₀, hk, hs, hc⟩ := hv
+  obtain ⟨ty, rfl⟩ := exprKind_eq hk
+  have hr := local_rel (c := c) hloc n fuel l ty
+  rw [hs, ha] at hr
+  cases hp : evalF (n + 1) c fuel ph (.mk (.local_ l) ty) with
+  | error e => rw [hp] at hr; exact hr.elim
+  | ok b =>
+    rw [hp] at hr
+    obtain ⟨mh, hmh, rfl⟩ := (hndAt_multi (Layout.multi_iff.1 hm) _ _ _).1 hr
+    obtain ⟨-, -, m, m', hm1, hm2, hp'⟩ := (hcur hm).2 h cc hc
+    rw [hmh] at hm1; cases hm1
+    rw [htl] at hm2; cases hm2
+    exact hp'
+
+/-- Where the real run of a yield's update to a carrier field succeeds, the state keeps the
+`Mid` relation, with the field put back. -/
+theorem mup_car (hm : L.multi = true) (hn : L.cf.Nodup) (hcur : CurOK L F k env) {tl t₀ : Val}
+    (htl : env F.live = .hnd tl) (ht0 : env h₀ = .hnd t₀) (hloc : Loc L.cf env F.sh real ph)
+    (n : Nat) {d d' : List Nat} {u : List PathStep × Expr} (hu : MUp L S F h₀ d u d')
+    {i : Nat} {rest : List PathStep} (hp : u.1 = .field i :: rest) (hi : (L.carOf i).isSome)
+    {cr cp a : Val} (hmid : Mid L.cf tl t₀ d cr cp)
+    (ha : upStep (n + 1) c fuel real u cr = .ok a) : Mid L.cf tl t₀ d' a cp := by
+  have hm' := Layout.multi_iff.1 hm
+  obtain ⟨T, fs, us, rfl, hf, hl, rfl, hus⟩ := hmid
+  cases hu with
+  | @whole i' cc v hci hnd hk hcv =>
+    cases hp
+    obtain ⟨hc, rfl⟩ := Layout.carOf_some hci
+    have hpv : pathV (n + 1) c fuel real [PathStep.field L.cf[cc]] = .ok [PathV.field L.cf[cc]] := rfl
+    simp only [upStep, hpv] at ha
+    obtain ⟨val, hval, hup⟩ := M.bind_ok (m := evalF (n + 1) c fuel real v) ha
+    rw [curI_val hm hcur htl hloc hcv n hval] at hup
+    have hlt : L.cf[cc] < (plugF L.cf fs (.tuple us)).length := by
+      rw [plugF_length]; exact (fitsF_multi hm' _).1 hf _ (List.getElem_mem hc)
+    rw [updatePath_cf _ hlt] at hup
+    cases hup
+    exact Mid.put hm' hn hf hl hus hc
+  | @key i' cc ke v kl hl' h av hci hnd hk hke hv hsl hsk hcur' =>
+    cases hp
+    obtain ⟨hc, rfl⟩ := Layout.carOf_some hci
+    obtain ⟨tyk, rfl⟩ := exprKind_eq hke
+    obtain ⟨tyv, rfl⟩ := exprKind_eq hv
+    simp only [upStep] at ha
+    obtain ⟨pv, hpv, ha⟩ := M.bind_ok ha
+    obtain ⟨val, hval, hup⟩ := M.bind_ok ha
+    -- the key
+    have hrk := local_rel (c := c) hloc n fuel kl tyk
+    rw [hsk] at hrk
+    rw [pathV_fk] at hpv
+    cases hkv : evalF (n + 1) c fuel real (.mk (.local_ kl) tyk) with
+    | error e => rw [hkv] at hpv; cases hpv
+    | ok kv =>
+    rw [hkv] at hpv; cases hpv
+    rw [hkv] at hrk
+    cases hpk : evalF (n + 1) c fuel ph (.mk (.local_ kl) tyk) with
+    | error e => rw [hpk] at hrk; exact hrk.elim
+    | ok kw =>
+    rw [hpk] at hrk
+    obtain ⟨-, rest1, hav1⟩ := hrk
+    -- the instance
+    have hrv := local_rel (c := c) hloc n fuel hl' tyv
+    rw [hsl, hval] at hrv
+    cases hpv' : evalF (n + 1) c fuel ph (.mk (.local_ hl') tyv) with
+    | error e => rw [hpv'] at hrv; exact hrv.elim
+    | ok vw =>
+    rw [hpv'] at hrv
+    obtain ⟨m, kk, rest2, m', hm0, hav2, hupd, hnd'⟩ := hrv
+    rw [hav1] at hav2; cases hav2
+    rw [ht0] at hm0; cases hm0
+    obtain ⟨mh, hmh, hpm⟩ := (hndAt_multi hm' _ _ _).1 hnd'
+    obtain ⟨-, -, m1, m2, hm1, hm2, hp'⟩ := (hcur hm).2 h cc hcur'
+    rw [hmh] at hm1; cases hm1
+    rw [htl] at hm2; cases hm2
+    -- the update
+    have hlt : L.cf[cc] < fs.length := (fitsF_multi hm' _).1 hf _ (List.getElem_mem hc)
+    have hx : (plugF L.cf fs (.tuple us))[L.cf[cc]]? = some (part L.cf cc t₀) := by
+      rw [plugF_at hm' hn _ _ hc, List.getElem?_eq_getElem hlt]
+      have := hus cc (hl ▸ hc)
+      simp only [hnd, ite_false] at this
+      simp [part_multi_get hm' (hl ▸ hc), this]
+    rw [updatePath_field hx, hupd] at hup
+    cases hup
+    rw [← hpm, hp']
+    exact Mid.put hm' hn hf hl hus hc
+  | off hci _ _ =>
+    cases hp
+    rw [hci] at hi; cases hi
+
+/-- An update off the carrier fields keeps the `Mid` relation. -/
+theorem mup_off (hS : FnsOK c.prog L.cf S) (hm : L.multi = true) (hn : L.cf.Nodup) {tl t₀ : Val}
+    (hloc : Loc L.cf env F.sh real ph) (n : Nat) {d : List Nat} {i : Nat} {rest : List PathStep}
+    {v : Expr} (hi : L.carOf i = none)
+    (hix : ∀ ix, PathStep.index ix ∈ rest → Clean L.cf S F.sh.view ix)
+    (hv : Clean L.cf S F.sh.view v) {cr cp : Val} (hmid : Mid L.cf tl t₀ d cr cp) :
+    RelM (Mid L.cf tl t₀ d) (upStep (n + 1) c fuel real (.field i :: rest, v) cr)
+      (upStep (n + 1) c fuel ph (.field i :: rest, v) cp) := by
+  obtain ⟨T, fs, us, rfl, hf, hl, rfl, hus⟩ := hmid
+  have hveq : evalF (n + 1) c fuel real v = evalF (n + 1) c fuel ph v :=
+    evalF_clean c L.cf S hS _ fuel hv hloc.agE
+  have hpeq : pathV (n + 1) c fuel real (PathStep.field i :: rest) =
+      pathV (n + 1) c fuel ph (PathStep.field i :: rest) := by
+    refine mapM_congr_mem _ fun st hst => ?_
+    cases st with
+    | field i => rfl
+    | component i => rfl
+    | index k =>
+      have hk : evalF (n + 1) c fuel real k = evalF (n + 1) c fuel ph k :=
+        evalF_clean c L.cf S hS _ fuel (hix k (by simpa using hst)) hloc.agE
+      simp only [hk]
+  simp only [upStep, hveq, hpeq]
+  cases hpv : pathV (n + 1) c fuel ph (PathStep.field i :: rest) with
+  | error e => exact rfl
+  | ok pv =>
+    cases hvv : evalF (n + 1) c fuel ph v with
+    | error e => exact rfl
+    | ok new =>
+      have hshape : ∃ pv', pv = PathV.field i :: pv' := by
+        simp only [pathV, List.mapM_cons, bind, Except.bind, pure, Except.pure] at hpv
+        split at hpv
+        · cases hpv
+        · cases hpv; exact ⟨_, rfl⟩
+      obtain ⟨pv', rfl⟩ := hshape
+      exact updatePath_offM (Layout.multi_iff.1 hm) hn hf hl hus (Layout.carOf_none hi) pv' new
+
+/-- The updates of a yield on a model with several carrier fields: where the real run succeeds,
+the placeholder's run of the updates off the carrier fields does too, in the `Mid` relation. -/
+theorem mups_sim (hS : FnsOK c.prog L.cf S) (hm : L.multi = true) (hn : L.cf.Nodup)
+    (hcur : CurOK L F k env) {tl t₀ : Val} (htl : env F.live = .hnd tl)
+    (ht0 : env h₀ = .hnd t₀) (hloc : Loc L.cf env F.sh real ph) (n : Nat)
+    {d ups d'} (hu : MUps L S F h₀ d ups d') :
+    ∀ {cr cp : Val}, Mid L.cf tl t₀ d cr cp →
+      Sim (Mid L.cf tl t₀ d') (upLoop (n + 1) c fuel real ups cr)
+        (upLoop (n + 1) c fuel ph (offUps L ups) cp) := by
+  induction hu with
+  | nil => intro cr cp hmid; exact hmid
+  | @cons d1 d2 d3 u us h1 _ ih =>
+    intro cr cp hmid
+    simp only [upLoop]
+    cases h1 with
+    | @whole i cc v hci hnd hk hcv =>
+      have hoff : offUps L (([.field i], v) :: us) = offUps L us := by
+        simp [offUps, hci]
+      rw [hoff]
+      exact Sim.left fun a ha =>
+        ih (mup_car (S := S) hm hn hcur htl ht0 hloc n (.whole hci hnd hk hcv) rfl (by simp [hci]) hmid ha)
+    | @key i cc ke v kl hl h av hci hnd hk hke hv hsl hsk hcur' =>
+      have hoff : offUps L (([.field i, .index ke], v) :: us) = offUps L us := by
+        simp [offUps, hci]
+      rw [hoff]
+      exact Sim.left fun a ha =>
+        ih (mup_car (S := S) hm hn hcur htl ht0 hloc n (.key hci hnd hk hke hv hsl hsk hcur') rfl
+          (by simp [hci]) hmid ha)
+    | @off i rest v hci hix hv =>
+      have hoff : offUps L ((.field i :: rest, v) :: us) = (.field i :: rest, v) :: offUps L us := by
+        simp [offUps, hci]
+      rw [hoff]
+      simp only [upLoop]
+      exact Sim.bind (mup_off hS hm hn hloc n hci hix hv hmid).sim fun a b hab => ih hab
+
+/-- A yielded state: the placeholder state, and the real one with the handle `tl` in the carrier
+fields. -/
+def YRel (cf : List Nat) (tl : Val) (cr cp : Val) : Prop :=
+  ∃ T fs, cp = .struct T fs ∧ fitsF cf fs.length ∧ cr = .struct T (plugF cf fs tl)
+
+/-- Once every carrier field is put back or still current, the updates yield the live handle. -/
+theorem Mid.fin {cf : List Nat} (hm : 1 < cf.length) (hn : cf.Nodup) {tl t₀ : Val}
+    {done : List Nat} {cr cp : Val} (h : Mid cf tl t₀ done cr cp)
+    (hc : ∀ c, c < cf.length → c ∉ done → part cf c t₀ = part cf c tl) : YRel cf tl cr cp := by
+  obtain ⟨T, fs, us, rfl, hf, hl, rfl, hus⟩ := h
+  refine ⟨T, fs, rfl, hf, ?_⟩
+  rw [plugF_parts hm hn fs (t' := tl) fun c' hc' => ?_]
+  rw [part_multi_get hm (hl ▸ hc'), hus c' (hl ▸ hc')]
+  split
+  · rfl
+  · exact hc c' hc' ‹_›
+
+/-- The state a `Mid` run starts from. -/
+theorem Mid.start {cf : List Nat} (hm : 1 < cf.length) (hn : cf.Nodup) {tl t₀ : Val}
+    {T : TypeId} {fs : List Val} (hf : fitsF cf fs.length) :
+    Mid cf tl t₀ [] (.struct T (plugF cf fs t₀)) (.struct T fs) := by
+  refine ⟨T, fs, (List.range cf.length).map (part cf · t₀), rfl, hf, by simp, ?_, fun c hc => ?_⟩
+  · rw [plugF_parts hm hn fs fun c hc => ?_]
+    rw [part_multi_get hm (by simpa using hc)]
+    simp
+  · simp
+
+theorem current_of_since {F : Fr} {h : Var} {cs : List Nat} (hs : F.since h = some cs) {c : Nat}
+    (hc : c ∉ cs) : F.current h c = true := by
+  simp [Fr.current, hs, hc]
+
+/-- The yield of an update on a model with several carrier fields: where the real run succeeds,
+the placeholder's run of the updates off the carrier fields does too, with the live handle. -/
+theorem myUpd_sim (hS : FnsOK c.prog L.cf S) (hn : L.cf.Nodup) (hm : L.multi = true)
+    (hcur : CurOK L F k env) (hloc : Loc L.cf env F.sh real ph) {tl : Val}
+    (htl : env F.live = .hnd tl) {s : LocalId} {ty ty' : TyId}
+    {ups : List (List PathStep × Expr)} {h₀ : Var} {cs done : List Nat}
+    (hs : F.sh.get s = .st h₀) (hsi : F.since h₀ = some cs) (hu : MUps L S F h₀ [] ups done)
+    (hd : ∀ c ∈ cs, c ∈ done) :
+    Sim (YRel L.cf tl) ((sem c fuel).eval real (.mk (.update (.mk (.local_ s) ty) ups) ty'))
+      ((sem c fuel).eval ph (.mk (.update (.mk (.local_ s) ty) (offUps L ups)) ty')) := by
+  have hm' := Layout.multi_iff.1 hm
+  rw [sem_eval, sem_eval, evalF_update, evalF_update]
+  have hl := local_rel (c := c) hloc (budget - 4 + 1) fuel s ty
+  rw [hs] at hl
+  refine Sim.bind hl.sim fun a b hab => ?_
+  obtain ⟨t₀, T, fs, ht0, rfl, hf, rfl⟩ := hab
+  have hsim := mups_sim (fuel := fuel) hS hm hn hcur htl ht0 hloc (budget - 4 + 1) hu
+    (Mid.start hm' hn (tl := tl) (T := T) hf)
+  cases hr : upLoop (budget - 4 + 1 + 1) c fuel real ups (.struct T (plugF L.cf fs t₀)) with
+  | error e => trivial
+  | ok a =>
+    rw [hr] at hsim
+    cases hp : upLoop (budget - 4 + 1 + 1) c fuel ph (offUps L ups) (.struct T fs) with
+    | error e => rw [hp] at hsim; exact hsim.elim
+    | ok b =>
+      rw [hp] at hsim
+      refine Mid.fin hm' hn hsim fun c' hc' hnd => ?_
+      have hcs : c' ∉ cs := fun h => hnd (hd c' h)
+      obtain ⟨-, -, m, m', hm1, hm2, hp'⟩ := (hcur hm).2 h₀ c' (current_of_since hsi hcs)
+      rw [ht0] at hm1; cases hm1
+      rw [htl] at hm2; cases hm2
+      exact hp'
+
+variable (ob : Val → Val)
+
+/-- A yield term `x ← e'; return (x, hh)` on a model with several carrier fields, forward: a real
+successor is a good outcome. -/
+theorem yterm_fwd {fr hh x : Var} {e e' : Expr} {tl s' : Val}
+    (hfr : env fr = .data (encEnv ph)) (hhe : env hh = .hnd tl) (hhx : hh ≠ x)
+    (ht : TupOK L.cf tl)
+    (hsim : Sim (YRel L.cf tl) ((sem c fuel).eval real e) ((sem c fuel).eval ph e'))
+    (hev : (sem c fuel).eval real e = .ok s') :
+    ∃ log o, SEval (hd (L.den c fuel)) ob
+      ((ITm.act x (.val e') [fr] (.ret x hh)).toTm (L.den c fuel)) env () log o ∧ Good L o s' := by
+  rw [hev] at hsim
+  cases hp : (sem c fuel).eval ph e' with
+  | error er => rw [hp] at hsim; exact hsim.elim
+  | ok d =>
+    rw [hp] at hsim
+    obtain ⟨T, fs, rfl, hf, rfl⟩ := hsim
+    refine ⟨[], _, ?_, ⟨T, fs, tl, rfl, hf, rfl, ht⟩⟩
+    simp only [ITm.toTm]
+    refine SEval.actOk (d := .struct T fs) (s' := ()) ?_ ?_
+    · rw [obs1 hfr, run_val]; exact run_liftM_ok.2 hp
+    · have := SEval.ret (hd := hd (L.den c fuel)) (ob := ob) (x := x) (h := hh)
+        (env := upd env x (.data (.struct T fs))) (s := ()) (t := tl)
+        (by rw [Source.upd_other _ _ hhx]; exact hhe)
+      rw [Source.upd_same] at this
+      exact this
+
+/-- A yield term `x ← e'; return (x, hh)` on a model with several carrier fields, backward: an
+outcome of the term is a real error or a good outcome of a real successor. -/
+theorem yterm_bwd {fr hh x : Var} {e e' : Expr} {tl : Val}
+    (hfr : env fr = .data (encEnv ph)) (hhe : env hh = .hnd tl) (hhx : hh ≠ x)
+    (ht : TupOK L.cf tl)
+    (hsim : Sim (YRel L.cf tl) ((sem c fuel).eval real e) ((sem c fuel).eval ph e'))
+    {log : List (Event OpE)} {o : Out Unit Err (Val × Val)}
+    (hs : SEval (hd (L.den c fuel)) ob
+      ((ITm.act x (.val e') [fr] (.ret x hh)).toTm (L.den c fuel)) env () log o) :
+    (∃ er, (sem c fuel).eval real e = .error er) ∨
+      ∃ s', Good L o s' ∧ (sem c fuel).eval real e = .ok s' := by
+  simp only [ITm.toTm] at hs
+  cases hre : (sem c fuel).eval real e with
+  | error er => exact Or.inl ⟨er, rfl⟩
+  | ok v =>
+  rw [hre] at hsim
+  rcases seval_act_iff.1 hs with ⟨d, ha, hk⟩ | ⟨er, ha, -, rfl⟩
+  · rw [obs1 hfr, run_val] at ha
+    have hp : (sem c fuel).eval ph e' = .ok d := run_liftM_ok.1 ha
+    rw [hp] at hsim
+    obtain ⟨T, fs, rfl, hf, rfl⟩ := hsim
+    obtain ⟨t1, hh1, rfl⟩ := seval_ret_inv hk
+    rw [Source.upd_other _ _ hhx, hhe] at hh1
+    cases hh1
+    refine Or.inr ⟨_, ⟨T, fs, tl, ?_, hf, rfl, ht⟩, rfl⟩
+    rw [Source.upd_same]
+    rfl
+  · rw [obs1 hfr, run_val] at ha
+    have hp : (sem c fuel).eval ph e' = .error er := run_liftM_err.1 ha
+    rw [hp] at hsim
+    exact hsim.elim
+
+end mups
+
+
+/-- A state local related by its shape, with the live handle. -/
+theorem yrel_of_st {cf : List Nat} {env : CEnv} {h : Var} {tl : Val} {ra pa : M Val}
+    (hr : RelM (RelV cf env (.st h)) ra pa) (he : env h = .hnd tl) : Sim (YRel cf tl) ra pa := by
+  cases ra with
+  | error e => trivial
+  | ok a =>
+    cases pa with
+    | error e => exact hr.elim
+    | ok b =>
+      obtain ⟨t, T, fs, ht, rfl, hf, rfl⟩ := hr
+      rw [he] at ht; cases ht
+      exact ⟨T, fs, rfl, hf, rfl⟩
+
+/-- The yield of a state local on a model with several carrier fields. -/
+theorem myLoc_sim (hm : L.multi = true) (hI : Inv L F k real ph env) {s : LocalId} {h : Var}
+    {ty : TyId} (hs : F.sh.get s = .st h) (hl : h = F.live) :
+    ∃ xs, env h = .hnd (.tuple xs) ∧ xs.length = L.cf.length ∧
+      Sim (YRel L.cf (.tuple xs)) ((sem c fuel).eval real (.mk (.local_ s) ty))
+        ((sem c fuel).eval ph (.mk (.local_ s) ty)) := by
+  obtain ⟨xs, hxs, hlen⟩ := (hI.cur hm).1
+  rw [← hl] at hxs
+  refine ⟨xs, hxs, hlen, ?_⟩
+  have := local_rel (c := c) hI.loc (budget - 4 + 2) fuel s ty
+  rw [hs] at this
+  exact yrel_of_st this hxs
+
+/-- The live handle on a model with several carrier fields: a tuple, below `k`. -/
+theorem Inv.liveTup (hm : L.multi = true) (hI : Inv L F k real ph env) :
+    ∃ xs, env F.live = .hnd (.tuple xs) ∧ xs.length = L.cf.length ∧ F.live < k :=
+  let ⟨xs, h1, h2⟩ := (hI.cur hm).1
+  ⟨xs, h1, h2, ((hI.cur hm).2 F.live 0 (F.current_live 0)).1⟩
 
 variable (ob : Val → Val)
 
@@ -2662,8 +3205,22 @@ theorem tr_fwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
     intro real ph env hI
     rw [hI.ct] at hct
     cases hct
-  | myLoc hm he hs hl hx => sorry
-  | myUpd hm he hs hsi hu hd hx => sorry
+  | @myLoc F k e s h x hm he hs hl hx =>
+    intro real ph env hI s' hst
+    cases hst with
+    | yield hev =>
+    obtain ⟨ty, rfl⟩ := exprKind_eq he
+    obtain ⟨xs, hxs, hlen, hsim⟩ := myLoc_sim (c := c) (fuel := fuel) (ty := ty) hm hI hs hl
+    have hhx : h ≠ x := ne_of_lt_le (hI.ok.2 s h (by rw [hs]; simp [hvar])).1 hx
+    exact yterm_fwd ob hI.fr hxs hhx (TupOK.of_multi hlen) hsim hev
+  | @myUpd F k e s ty ups h₀ x cs done hm he hs hsi hu hd hx =>
+    intro real ph env hI s' hst
+    cases hst with
+    | yield hev =>
+    obtain ⟨ty', rfl⟩ := exprKind_eq he
+    obtain ⟨xs, htl, hlen, hlk⟩ := hI.liveTup hm
+    have hsim := myUpd_sim (fuel := fuel) (ty := ty) (ty' := ty') H.fns H.nodup hm hI.cur hI.loc htl hs hsi hu hd
+    exact yterm_fwd ob hI.fr htl (ne_of_lt_le hlk hx) (TupOK.of_multi hlen) hsim hev
   | myStruct hm he hT hct hf hl hx hfl => sorry
   | mop hm hmk hn hi hr hc h1 h2 h3 h4 _ ih => sorry
 
@@ -3383,8 +3940,23 @@ theorem tr_bwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
     intro real ph env hI
     rw [hI.ct] at hct
     cases hct
-  | myLoc hm he hs hl hx => sorry
-  | myUpd hm he hs hsi hu hd hx => sorry
+  | @myLoc F k e s h x hm he hs hl hx =>
+    intro real ph env hI log o hs'
+    obtain ⟨ty, rfl⟩ := exprKind_eq he
+    obtain ⟨xs, hxs, hlen, hsim⟩ := myLoc_sim (c := c) (fuel := fuel) (ty := ty) hm hI hs hl
+    have hhx : h ≠ x := ne_of_lt_le (hI.ok.2 s h (by rw [hs]; simp [hvar])).1 hx
+    rcases yterm_bwd ob hI.fr hxs hhx (TupOK.of_multi hlen) hsim hs' with ⟨er, her⟩ | ⟨s', hg, hok⟩
+    · exact Or.inl ⟨er, .yieldErr her⟩
+    · exact Or.inr ⟨s', hg, .yield hok⟩
+  | @myUpd F k e s ty ups h₀ x cs done hm he hs hsi hu hd hx =>
+    intro real ph env hI log o hs'
+    obtain ⟨ty', rfl⟩ := exprKind_eq he
+    obtain ⟨xs, htl, hlen, hlk⟩ := hI.liveTup hm
+    have hsim := myUpd_sim (fuel := fuel) (ty := ty) (ty' := ty') H.fns H.nodup hm hI.cur hI.loc htl hs hsi hu hd
+    rcases yterm_bwd ob hI.fr htl (ne_of_lt_le hlk hx) (TupOK.of_multi hlen) hsim hs' with
+      ⟨er, her⟩ | ⟨s', hg, hok⟩
+    · exact Or.inl ⟨er, .yieldErr her⟩
+    · exact Or.inr ⟨s', hg, .yield hok⟩
   | myStruct hm he hT hct hf hl hx hfl => sorry
   | mop hm hmk hn hi hr hc h1 h2 h3 h4 _ ih => sorry
 
