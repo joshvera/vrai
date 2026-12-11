@@ -56,6 +56,16 @@ node tree-sitter-spock/scripts/acceptance.mjs --spock /path/to/matching/spock
 bun run test:neovim -- --spock /path/to/matching/spock --lazy /path/to/lazy.nvim --treesitter /path/to/nvim-treesitter
 ```
 
+In vrai, [`.github/workflows/tree-sitter.yml`](../../.github/workflows/tree-sitter.yml) runs
+`bun test`, `tree-sitter test` and the acceptance gate on every change to the grammar, the
+parser or a `.spock` file, with `--root` set to the whole repository and `spock_syntax`'s
+`fmt_stdin` example standing in for `spock fmt -`:
+
+```sh
+cargo build --release -p spock_syntax --example fmt_stdin
+node editors/tree-sitter-spock/scripts/acceptance.mjs --spock target/release/examples/fmt_stdin --root ..
+```
+
 The Neovim acceptance test needs the real lazy.nvim and nvim-treesitter `main` plugins,
 Neovim 0.12+, the Tree-sitter CLI and a C compiler. It snapshots the candidate into a private
 Git repository, lets lazy.nvim fetch it using the README's spec, and runs with isolated
