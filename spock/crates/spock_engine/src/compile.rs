@@ -589,6 +589,10 @@ struct Compiler<'p, 'h, 's> {
     /// The key of the per-key instance each handler local holds (F0014 rev 2.9), by the
     /// depth of the action frame it is a local of: an operation on it ran at that key.
     op_keys: HashMap<(usize, LocalId), Reg>,
+    /// The carrier field, by index in the state struct, whose instance each handler local
+    /// holds, by frame depth as `op_keys`: an operation on it ran on that field. Only a trace
+    /// reads it (`CompileOptions::ops`).
+    op_fields: HashMap<(usize, LocalId), u32>,
     /// Each action's body with what can leave its loops moved out of them.
     bodies: Bodies,
     /// Where an error in the code emitted now is reported.
@@ -679,6 +683,7 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
             loops: Vec::new(),
             hoist: Hoist::new(p),
             op_keys: HashMap::new(),
+            op_fields: HashMap::new(),
             bodies: Bodies::default(),
             span: p.model.span,
             actions: Vec::new(),
@@ -1095,6 +1100,10 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
                     if let Some(key) = self.op_key_of(value) {
                         self.op_keys.insert((self.actions.len(), *local), key);
                     }
+                    // `let h = self.net`: h holds the field's instance.
+                    if let Some(field) = self.op_field_of(value).filter(|_| self.ops) {
+                        self.op_fields.insert((self.actions.len(), *local), field);
+                    }
                     s = then;
                 }
                 Step::If { cond, then, otherwise } => {
@@ -1390,6 +1399,15 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         if let Some(k) = key {
             self.op_keys.insert((self.actions.len(), local), k);
         }
+        // The carrier field it runs on (`self.left`, or a local an operation on it bound), so
+        // that a trace line may name it when two fields share an interface.
+        let field = match (&a.op, args.first()) {
+            (Some(_), Some(e)) if self.ops => self.op_field_of(e),
+            _ => None,
+        };
+        if let Some(f) = field {
+            self.op_fields.insert((self.actions.len(), local), f);
+        }
         // An operation's arguments after the handler, for `OpPush` (F0014 §3).
         let op_args: Vec<Option<Reg>> =
             binds.iter().map(|b| if let Bind::Reg(r) = b { Some(*r) } else { None }).collect();
@@ -1434,7 +1452,7 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
             && self.actions.last().is_none_or(|f| p.actions[f.action.index()].op.is_none());
         let recorded = a.op.as_ref().is_some_and(|op| !op.constructs() && at_boundary).then(|| {
             let site = self.code.op_sites.len() as u32;
-            self.code.op_sites.push(OpCode { action: action.0, args: op_args, res: reg, key });
+            self.code.op_sites.push(OpCode { action: action.0, args: op_args, res: reg, key, field });
             self.emit(Inst::OpPush { site });
         });
         if let Some(frame) = &noted {
@@ -2072,6 +2090,17 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         match &e.kind {
             ExprKind::Local(l) => self.op_keys.get(&(self.actions.len(), *l)).copied(),
             ExprKind::Component(b, _) => self.op_key_of(b),
+            _ => None,
+        }
+    }
+
+    /// The carrier field, by index in the state struct, whose instance `e` holds: `s.f`,
+    /// `s.f[k]`, a handler local or a part of one.
+    fn op_field_of(&self, e: &Expr) -> Option<u32> {
+        match &e.kind {
+            ExprKind::Local(l) => self.op_fields.get(&(self.actions.len(), *l)).copied(),
+            ExprKind::Component(b, _) | ExprKind::Index(b, _) => self.op_field_of(b),
+            ExprKind::Field(b, i) if *self.p.ty(b.ty) == Type::Def(self.p.state) => Some(*i),
             _ => None,
         }
     }
