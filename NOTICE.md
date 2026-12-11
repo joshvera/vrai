@@ -13,6 +13,7 @@ copyright.
 | `formal/Composed/Composed/Lentil.lean` (transcribed definitions) | [verse-lab/Lentil](https://github.com/verse-lab/Lentil) at `8626b0e` | Apache-2.0 |
 | `formal/Composed/Composed/Leslie/` (mirrored definitions) | [rupakm/leslie](https://github.com/rupakm/leslie) at `58e58b2` | Apache-2.0 |
 | `tlc/examples/` (wrapper modules only) | extend specs of [tlaplus/Examples](https://github.com/tlaplus/Examples), which are not copied here | MIT |
+| `tla2tools.jar` in the `tlc-*` releases (unmodified binary, used by CI; not in the repository) | [tlaplus/tlaplus](https://github.com/tlaplus/tlaplus) at the commit the release names; it bundles Jakarta Mail and Activation, JLine, Apache Commons Math and Gson | MIT (Microsoft Research); bundled code EPL-2.0, BSD-3-Clause, Apache-2.0, texts inside the jar |
 
 The transcribed Lean definitions are copies of a few definitions, made so that theorems can
 be stated about them without depending on those packages; `formal/Interop/` proves each
