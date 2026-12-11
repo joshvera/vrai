@@ -164,6 +164,9 @@ structure OpDecl where
   selfParam : Bool
   params : List Param
   ret : TypeExpr
+  /-- A read of the handler (`fn m(&self)`, `action m(&self)`, `spec fn`): it leaves the
+  handler as it is, so it is not an operation. -/
+  read : Bool := false
   deriving Repr
 
 inductive Item where

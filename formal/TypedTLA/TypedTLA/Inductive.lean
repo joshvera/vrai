@@ -95,6 +95,19 @@ noncomputable def sem (ρ : ValEnv) : Expr → Val
       match sem ρ e with
       | .bv s w a => .bv s w (~~~a)
       | _ => .bool false
+  | .bvCast s w e =>
+      match sem ρ e with
+      | .int n => match evalBvCast s w n with
+        | .ok v => v
+        | .err => .bool false
+      | .bv s' _ a => match evalBvCast s w (bvToIntVal s' a) with
+        | .ok v => v
+        | .err => .bool false
+      | _ => .bool false
+  | .bvToInt e =>
+      match sem ρ e with
+      | .bv s _ a => .int (bvToIntVal s a)
+      | _ => .bool false
   | .bvCmp strict e₁ e₂ =>
       match evalBvBin (fun s _ a b =>
         .ok (.bool (evalBvCmpVal strict s a b))) (sem ρ e₁) (sem ρ e₂) with
@@ -276,6 +289,12 @@ def wd (ρ : ValEnv) : Expr → Prop
               ∃ h : s₁ = s₂ ∧ w₁ = w₂, (h.2 ▸ b).toNat < w₁.bits
           | _, _ => False
   | .bvNot e => wd ρ e
+  | .bvCast s w e =>
+      wd ρ e ∧ match sem ρ e with
+        | .int n => inBvBounds s w n = true
+        | .bv s' _ a => inBvBounds s w (bvToIntVal s' a) = true
+        | _ => False
+  | .bvToInt e => wd ρ e
   | .bvCmp _ e₁ e₂ => wd ρ e₁ ∧ wd ρ e₂
   | .letIn x e₁ e₂ => wd ρ e₁ ∧ wd (ρ.extend x (sem ρ e₁)) e₂
   | .pair e₁ e₂ => wd ρ e₁ ∧ wd ρ e₂
@@ -617,6 +636,22 @@ theorem wd_adequacy {Γ : TyEnv} {e : Expr} {τ : Ty} {ρ : ValEnv}
       rcases hok with ⟨_, hlt⟩
       simp [eval, sem, he1, he2, ha, hb, evalBvBin, evalBvBitwiseVal, hlt]
   | bvNot h1 ih =>
+    have he1 := ih hEnv hwd
+    rcases val_of_bv (type_soundness h1 hEnv he1) with ⟨a, ha⟩
+    simp [eval, sem, he1, ha]
+  | bvCastInt h1 ih =>
+    rcases hwd with ⟨hwd1, hb⟩
+    have he1 := ih hEnv hwd1
+    rcases val_of_int (type_soundness h1 hEnv he1) with ⟨n, hn⟩
+    simp only [hn] at hb
+    simp [eval, sem, he1, hn, evalBvCast, hb]
+  | bvCastBv h1 ih =>
+    rcases hwd with ⟨hwd1, hb⟩
+    have he1 := ih hEnv hwd1
+    rcases val_of_bv (type_soundness h1 hEnv he1) with ⟨a, ha⟩
+    simp only [ha] at hb
+    simp [eval, sem, he1, ha, evalBvCast, hb]
+  | bvToInt h1 ih =>
     have he1 := ih hEnv hwd
     rcases val_of_bv (type_soundness h1 hEnv he1) with ⟨a, ha⟩
     simp [eval, sem, he1, ha]

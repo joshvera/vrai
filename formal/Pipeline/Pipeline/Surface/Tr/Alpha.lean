@@ -3,13 +3,12 @@ import Pipeline.Surface.Tr.Model
 /-!
 # Equality up to bound names, and why it keeps typing (F0019 S4e)
 
-`elab` names some binders by its fuel (`__b{fuel}`), which the translator does not mirror, so
-`pipeline trdiff` compares their terms up to the names of bound variables: `alphaEq`, with
-`fenv` pairing the functions `letRec` binds and `env` the variables, innermost first.
-`alphaEq_typed`: a term `alphaEq` relates to a well-typed term has its type, under contexts
-the pairs relate. `Model.typed_of_alpha`: a model related part by part to one the translator
-gives (`trModel`) has its typing. So wherever `trdiff` reports a model the same, `elab`'s own
-model is well typed.
+Two front ends may name bound variables differently, so terms are compared up to the names of
+bound variables: `alphaEq`, with `fenv` pairing the functions `letRec` binds and `env` the
+variables, innermost first. `alphaEq_typed`: a term `alphaEq` relates to a well-typed term has
+its type, under contexts the pairs relate. `Model.typed_of_alpha`: a model related part by part
+to one the translator gives (`trModel`) has its typing (`typed_of_tr_alpha`). The front end
+`elab` was compared with the translator this way until the translator replaced it.
 -/
 
 namespace Pipeline.Surface.Tr
@@ -142,6 +141,12 @@ def alphaEq : Nat → List (Var × Var) → List (Var × Var) → TypedTLA.Expr 
       | _ => false
     | .bvNot a1 => match b with
       | .bvNot a2 => alphaEq n fenv env a1 a2
+      | _ => false
+    | .bvCast s1 w1 a1 => match b with
+      | .bvCast s2 w2 a2 => s1 == s2 && w1 == w2 && alphaEq n fenv env a1 a2
+      | _ => false
+    | .bvToInt a1 => match b with
+      | .bvToInt a2 => alphaEq n fenv env a1 a2
       | _ => false
     | .bvCmp s1 a1 b1 => match b with
       | .bvCmp s2 a2 b2 => s1 == s2 && alphaEq n fenv env a1 a2 && alphaEq n fenv env b1 b2
@@ -509,6 +514,34 @@ theorem alphaEq_typed {Φ : FnTyEnv} {Γ : TyEnv} {a : TypedTLA.Expr} {τ : Ty} 
     split at h
     · try simp only [Bool.and_eq_true, beq_iff_eq] at h
       exact .bvNot (ih0 n fenv env Φ' Γ' _ hF hE h)
+    · simp at h
+  | bvCastInt _ ih0 =>
+    intro n fenv env Φ' Γ' b hF hE h
+    rcases n with _ | n
+    · simp [alphaEq] at h
+    simp only [alphaEq] at h
+    split at h
+    · simp only [Bool.and_eq_true, beq_iff_eq] at h
+      obtain ⟨⟨rfl, rfl⟩, h1⟩ := h
+      exact .bvCastInt (ih0 n fenv env Φ' Γ' _ hF hE h1)
+    · simp at h
+  | bvCastBv _ ih0 =>
+    intro n fenv env Φ' Γ' b hF hE h
+    rcases n with _ | n
+    · simp [alphaEq] at h
+    simp only [alphaEq] at h
+    split at h
+    · simp only [Bool.and_eq_true, beq_iff_eq] at h
+      obtain ⟨⟨rfl, rfl⟩, h1⟩ := h
+      exact .bvCastBv (ih0 n fenv env Φ' Γ' _ hF hE h1)
+    · simp at h
+  | bvToInt _ ih0 =>
+    intro n fenv env Φ' Γ' b hF hE h
+    rcases n with _ | n
+    · simp [alphaEq] at h
+    simp only [alphaEq] at h
+    split at h
+    · exact .bvToInt (ih0 n fenv env Φ' Γ' _ hF hE h)
     · simp at h
   | bvCmp _ _ ih0 ih1 =>
     intro n fenv env Φ' Γ' b hF hE h
@@ -989,10 +1022,10 @@ theorem _root_.Pipeline.Model.Typed.of_alpha {M N : Pipeline.Model} {S : Ty} (ht
       exact this φ (by simp [hφ])
     assumes := alphaList_typed ht.assumes hA }
 
-/-- **`elab`'s model is well typed wherever `trdiff` reports it the same** (F0019 S4e): if the
-translator gives `t` for what `check` accepted, and `elab`'s model `M` is `t.M` up to bound
-names, then `M` is well typed at the translator's state type. -/
-theorem elab_typed_of_tr {st : _root_.Surface.Check.St} {t : TModel} {M : Pipeline.Model}
+/-- **A model the translator's up to bound names is well typed** (F0019 S4e): if the translator
+gives `t` for what `check` accepted, and `M` is `t.M` up to bound names, then `M` is well typed
+at the translator's state type. -/
+theorem typed_of_tr_alpha {st : _root_.Surface.Check.St} {t : TModel} {M : Pipeline.Model}
     (ht : trModel st = .ok t) (h : t.M.alpha M = true) : M.Typed t.S :=
   (trModel_typed ht).of_alpha h
 

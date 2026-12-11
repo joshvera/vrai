@@ -57,7 +57,8 @@ TT+ model ─ TypedTLA.eval / evalAction ─────────────
 
 Trusted in phase A besides Lean: the Rust parser, module discovery (`spock_syntax/src/files.rs`,
 `SourceRoot`), and `ast_dump`. They are syntax and file lookup; name resolution and typing are
-in `check`.
+in `check`. `ast_dump` writes the parser's tree and nothing else: no Rust rewrite stands
+between what users write and the Lean semantics (see the rule under [Maintenance](#maintenance)).
 
 ### Why elaborate into Typed TLA
 
@@ -176,7 +177,7 @@ TLA definitions, `type_soundness`/`wd_adequacy` cases, an M3 case, and, for an a
 | `remove` (`mapOf` over `mapDom m` minus the key), `!=`, `>`, `>=`, `subset`, `has_key`, exclusive ranges, `elements`, `min`/`max` (only on `Set<Int>`, `lower.rs:2981`), multi-binder quantifiers, non-empty map literal (with `assert`) | elaborated | |
 | range-typed fields | elaborated to synthesized `type_ok` invariants checked before the model's own (RFD0001 "Types") | 113 |
 | `require let` | elaborated: `req (isCtor ..)` plus projections | 12 files |
-| fixed-width integers other than casts | Typed TLA `bv*` (no D1 or M3 route yet: `SpockIR.eval` and M3 `lowerE` refuse them) | 4 |
+| fixed-width integers other than casts | Typed TLA `bv*`; the typed translator diffs them against `SpockIR.eval` (M3 `lowerE` refuses them) | 4 |
 | user effects (`interface`, handlers; user-effects rev 9) | see "Effects" | 0 |
 | derived fields (F0012) | elaborated as the defining expression at each use | 0 |
 | `within(k)` | rejected in phase A | 4 files |
@@ -321,7 +322,7 @@ A syntactic IR diff is not a gate: M3 already emits guards `lower.rs` never does
 (`m3:Lower.lean:106-111`), and equality would force M3 to copy `lower.rs`'s choices. A normalized
 structural diff may help localize a D1 disagreement.
 
-Unchecked, by design or for now: CTL, past-time and probabilistic properties; `random`; bit-vector
+Unchecked for now (to be closed, see "Closing the refusals"): CTL, past-time and probabilistic properties; `random`; bit-vector
 models (until `SpockIR.eval` and M3 cover them); temporal verdicts (fairness and refinement's init
 and fairness parts included) and symmetric models until D1b; models where `SpockIR.eval` is not
 validated by the walk diff (D1 then compares two Lean evaluators; S4 reports how many of the 184
@@ -759,19 +760,37 @@ handles and reads the handler's fields from them, where the translator, correctl
 Not covered: two fields of one interface (`ok_same_iface`), which `FxModel` (one handler
 state) does not express.
 
-The decided next step (Dec 11) is to replace `elab` by the translator, with the verdicts that
-run `elab` in the kernel moved to compiled checking, since `check`'s string-keyed hash maps
-do not reduce in the kernel. What remains: switching `elab`'s callers to the translator, and
-(B), that the translation succeeds whenever `check` accepts, except at a stated fuel limit.
+Josh decided (Dec 11) to replace `elab` by the translator, with the verdicts that ran `elab` in
+the kernel moved to compiled checking, since `check`'s string-keyed hash maps do not reduce in
+the kernel. That cutover is done (below). What remains is (B): the translation succeeds
+whenever `check` accepts, except at a stated fuel limit.
+
+**The cutover (implemented, Dec 11).** The typed translator is the only front end; `Elab.lean`
+is deleted. A `Frontend` (`Surface/Meaning.lean`) carries what a verdict reads of a file (the
+model, effect form, refinements, the diff's reading, the symmetric model and refinements,
+rankings), and `Tr.Frontend.tr` fills it from a source graph. `Surface/Verify`'s statements
+take a `Frontend`. Every theorem that named a model of a `.spock` file (the showcase verdicts,
+`Proofs/ElabRefine*`, the symmetry verdicts, the F0017 certificates of ewd998 and lock_hs, the
+non-vacuity checks) states its input as a source graph (`Surface/GenG`, the exporter's JSON
+as a string) read by `Tr.Frontend.ofJson`, and is proved by `native_decide`;
+`scripts/axioms.lean` lists them as compiled. What `elab` shared with the lowering check moved
+out of it: the front end's limits (`Surface/Limits`), a model's entries (`Surface/Entries`)
+and the encoding's term builders (`Surface/Encode`). The CI tools (`ci/elabdiff.py`) read one
+source graph per file (`elabdiff.py graphs`); `pipeline frontdiff` and `pipeline trdiff`,
+which compared the translator with `elab`, are gone, and `typed_of_tr_alpha` /
+`fxTyped_of_tr_alpha` state their typing results for any model equal to the translator's up to
+bound names. The pointwise diff against spock's IR (`elabdiff.py diff`), the census, the
+refinement, effect, property and verdict checks, and the lowering check (F0020) run on the
+translator's models. Census: 288 of 288 corpus models (`elab` accepted 269).
 
 **S4d on the translator (implemented).** `pipeline trcensus` runs `trFull` on every model of
 the exporter's graphs: which models the translator accepts, its refusals by reason, the models
 `elab` refuses that it accepts, and the models spock refuses that it accepts (none allowed on
 the corpus). `pipeline trirdiff` is the pointwise diff of `Surface/Diff.lean` with the
 translator's model in `elab`'s place (`Tr/IRDiff.lean`; a `Reading` carries its predicates, so
-the diff does not depend on the front end). CI (`elabdiff.py trir`) runs the census and the
-diff of every model beyond `elab`, which must be the lists `ci/tr_beyond_expected.txt` and
-`ci/tr_beyond_cases_expected.txt`. Corpus (263 models spock lowers): the translator accepts
+the diff does not depend on the front end). Until the cutover, CI (`elabdiff.py trir`) ran the
+census and the diff of every model beyond `elab`; now `elabdiff.py diff` compares every model
+of the corpus, and `trir` every model of spock's check cases. Corpus (263 models spock lowers): the translator accepts
 259, `elab` 244; the 15 beyond `elab` agree with spock's IR at every compared point. Beyond
 `elab`:
 
@@ -797,7 +816,13 @@ diff of every model beyond `elab`, which must be the lists `ci/tr_beyond_expecte
   result over `Nat`.
 
 Refused: a constant whose value needs itself (spock refuses it; it was a `letRec` that never
-returns). Not yet translated: bit vectors (4 models; `Front.lay` has no layout for them). On `tools/surface/cases` the translator
+returns). Bit vectors: `u8`..`i64` lay out as Typed TLA's `Ty.bv`. An unsuffixed literal takes
+the expected fixed-width type; `+ - *` are checked `bvArith`, `/ %` `bvDivRem`, `& | ^ << >>`
+`bvBitwise`, `wrapping_*`/`saturating_*` their modes, `to_<ty>` the checked `bvCast` (from `Int`
+or another width) and `to_int` `bvToInt`. `SpockIR.eval` runs `spock_ir::bitvec`'s operations on
+`Val.int`, and the IR reading retypes an integer at a fixed-width position. `ci/bitvec/ops.spock`
+puts every `u8`/`i8` operation at the type's bounds; its 58,146 states agree with spock's IR,
+errors included. On `tools/surface/cases` the translator
 accepts 29 models that spock refuses, all by spock's effect checks, which `check` does not
 mirror. The plain translator reads a model with effects with its handler substituted, as
 `elab` does, and refuses it where the effect form's handle discipline (`Handles.check`) refuses
@@ -806,6 +831,54 @@ discipline: the plain model reads a handler's fields there, as spock does. The 2
 the commit rule (6; decided per reachable state, F0019 S3c), a handler per key (9), handles
 swapped between two handler fields (8), an operation the trait lacks (2), a handler built
 outside `init` (2), a handler read in a derived field (1), and an interface as a map key (1).
+
+### Closing the refusals: every feature spock accepts gets a Lean verdict (plan, Dec 11)
+
+Decision (Josh, Dec 11): Lean may not refuse a language feature that `lower.rs` accepts. This
+reverses "Unchecked, by design or for now" above for CTL, past-time and probabilistic
+properties. Lean's search limits (states, time) are a separate, scale gap: a model past them gets
+`unknown`, not a refusal.
+
+**Inventory.** The typed translator over 590 `.spock` files (corpus, `tools/surface/cases`, spock's
+`tests/` and `examples/`, `ci/`, `research/`): 554 models, 341 that spock accepts. It reads 537;
+of the models spock accepts it refuses 17. `pipeline props` on the 537: 434 searched, 93 past
+30 s or 10^6 states, 10 with an erring step (an `unsafe` verdict); 52 properties have no Lean
+meaning, 14 are read but not a shape the checker decides.
+
+| Gap | Models / properties | Close by | Owner |
+|---|---|---|---|
+| User generics: generic structs, aliases, variants, impls, turbofish, impls on built-in types | 3 cases (0236–0238) | Monomorphise in the translator from `check`'s instances (PR 110 records them) | F0019 |
+| Pure traits, laws, trait bounds | 3 (`garage` fixtures) | As generics; each law is an invariant of the generated `M_laws` model (the pure-trait desugar, PR 124) | F0019 |
+| An action called inside an expression | 5 | First-success call as in `enabled` (S8): the action's result, or no successor | F0019 |
+| `Nat` inside an option, tuple or collection | 1 | A `type_ok` check where spock rebuilds the value at a declared type | F0019 |
+| A recursive variant (`Chain`) in the state | 1 (case0072) | A recursive type in Typed TLA (open; the abstract type `Who` there already reads as atoms) | F0019 |
+| `sum` over a set that is not closed | 1 (`derived/lease`) | `sumOf` over any finite set value | F0019 |
+| A read action returning `-> (S, T)` (`check`) | 3 (`effect_cases/ok_r_*`) | Port spock's read-action rule into `check` | typed translator |
+| Past time: `once`, `historically`, `since`, `prev_distinct` | 17 properties | History fields added to the state (the standard compilation); the past formula becomes a state predicate | F0019 |
+| Branching: `possibly`, `inevitably`, `potentially_always`, `always_branch`, `possibly_fair` | 14 | Fixpoints over the finite reachable graph, each with a certificate (witness paths, SCC ranks) | F0019 |
+| Qualitative probability: `almost_surely`, `positively_all`, `positively_exists` | 13 | Graph algorithms on the Markov chain of `random` choices (almost-sure reachability via bottom SCCs); qualitative only, as spock | F0019 |
+| `within(k)` and other shapes the checker does not decide | 21 | A general LTL check: tableau product with the model, fair-SCC certificate (the Lasso plan, `engine-proof`) | F0019 |
+| `expect` | 44 models | Compare the verdict with the expected outcome | F0019 |
+| `rankings`, `inductive` (`spock prove`) | 25 | The obligations as `Pipeline` VCs (F0017) | later |
+| `hidden`, `log`, `view`, `inputs` | trace settings | No effect on `check`; recorded as such, not refused | — |
+
+Refinement, symmetry and effect forms are the typed translator thread's port (S4e).
+
+**Status (Dec 11, implemented).** The rows owned by F0019 down to `sum` are closed, as is the
+read-action rule (typed translator). Generic impls and pure-trait instances inline by instance
+key (`Cx.key`; `check`'s per-instance maps), so `Lww<Bool>::merge` and `Bool::merge` are distinct
+callees. `Nat` nested in an option, tuple, set or map's values reads as
+`let x = v in if natParts(x) then x else unreachable`, where `check` records the expected type
+(`wantAt`). `sum` over a set that is not closed is a `letRec` fold; a binder over a map type
+ranges over `UNION {[D -> V] : D \in SUBSET K}`. Over 609 files the translator reads 582 of 583
+models `check` accepts; the one left is case0072's recursive variant. `trdiff` agrees on every
+model `elab` also reads, and `trir` on the 59 case models beyond `elab` (121,570 comparisons).
+
+**Ledgers.** `elabdiff.py trir --refused LEDGER` holds the translator's refusals against a
+ledger (`ci/refusals.py`): `ci/tr_refused.txt` for the corpus (empty) and
+`ci/tr_refused_cases.txt` for `tools/surface/cases` (case0072). CI fails on a refusal not
+listed and on a listed model the translator now reads. Properties without a Lean meaning
+(the rows from past time down) are not yet in a ledger; `pipeline props` reports them.
 
 ## Status after S2
 
@@ -889,6 +962,14 @@ error.
 
 ## Maintenance
 
+- **Lean reads the parser's tree.** Every Rust rewrite or desugar that decides what is accepted
+  or what a program means is ported to Lean and runs there on the raw tree; `ast_dump` only
+  serializes the parse. Today that is the pure-trait desugar (`spock_types::pure` →
+  `Surface/Pure.lean`) and effect traits read as interfaces (`effects::traits::lift` →
+  `Surface/Effects.lean`). `ast_dump --rewritten` adds Rust's rewritten tree, and
+  `surface rewrite` fails CI unless Lean's equals it on the corpus, the check cases, and their
+  pure-trait mutants. A new rewrite in the Rust front end needs its Lean port in the same
+  change. Lean must not refuse a language feature spock accepts.
 - The spock pin moves deliberately. A CI job builds `ast_dump` at the pin and runs D0, D0.5 and
   D1. The number of models `check` accepts is a ratchet: it may not fall without an explicit
   change to the expected count. Any D1 disagreement fails the job.

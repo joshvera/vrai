@@ -1,6 +1,6 @@
 import Pipeline.Surface.Tr.Base
 import Pipeline.Surface.SeqOps
-import Pipeline.Surface.Elab
+import Pipeline.Surface.Limits
 
 /-!
 # The translator's context and term helpers (F0019 S4e)
@@ -42,6 +42,13 @@ structure Cx where
   /-- The constants whose values are being translated around the expression: a constant
   that needs itself has no value (spock: "constant C needs itself"). -/
   consts : List String := []
+  /-- The expression whose coercion to its expected type (`St.wantAt`) is being applied
+  around its translation: translated once more without it. -/
+  met : Option (Nat × Nat × Nat) := none
+  /-- The key of the function instance being translated (`check`'s `St.within`): inside a
+  generic item's instance or a pure-trait copy, `check` records types and resolutions by it
+  (`monoTy`, `monoRes`, `monoPat`, `monoWant`). -/
+  key : String := ""
 
 mutual
 /-- Whether a type mentions `Nat` other than through a named type. -/
@@ -64,11 +71,21 @@ def natNested (c : CTy) : Bool := c != .nat && mentionsNat c
 def natNestedErr {α : Type} : E α := throw "translator: not yet Nat inside an option, a tuple or a collection"
 
 /-- Whether a declared type is `Nat`: a value that meets it goes through `toNat`. A type
-with `Nat` inside is refused. -/
-def natDest (c : CTy) : E Bool :=
-  if natNested c then natNestedErr else pure (c == .nat)
+with `Nat` inside goes through `natMeet`. -/
+def natDest (c : CTy) : E Bool := pure (c == .nat)
 
 namespace Cx
+
+/-- What `check` recorded at `sp` of unit `u`: inside a function instance, by its key
+(`monoTy` and the rest), else by the span alone. -/
+def tyAtRec (cx : Cx) (u : Nat) (sp : SSpan) : Option CTy :=
+  (cx.st.monoTy.get? (cx.key, u, sp.lo, sp.hi)).orElse fun _ => cx.st.tyAt.get? (u, sp.lo, sp.hi)
+def resAtRec (cx : Cx) (u : Nat) (sp : SSpan) : Option _root_.Surface.Check.Res :=
+  (cx.st.monoRes.get? (cx.key, u, sp.lo, sp.hi)).orElse fun _ => cx.st.resAt.get? (u, sp.lo, sp.hi)
+def patTyRec (cx : Cx) (u : Nat) (sp : SSpan) : Option CTy :=
+  (cx.st.monoPat.get? (cx.key, u, sp.lo, sp.hi)).orElse fun _ => cx.st.patTy.get? (u, sp.lo, sp.hi)
+def wantAtRec (cx : Cx) (u : Nat) (sp : SSpan) : Option CTy :=
+  (cx.st.monoWant.get? (cx.key, u, sp.lo, sp.hi)).orElse fun _ => cx.st.wantAt.get? (u, sp.lo, sp.hi)
 
 def name (cx : Cx) (x : String) : Var := cx.fn ++ "." ++ x
 
@@ -91,14 +108,14 @@ def lay (cx : Cx) (c : CTy) : E Ty :=
 
 /-- `check`'s type of the node at `sp`. -/
 def checkTy (cx : Cx) (sp : SSpan) : E CTy :=
-  match cx.st.tyAt.get? (cx.unit, sp.lo, sp.hi) with
+  match cx.tyAtRec cx.unit sp with
   | some c => pure c
   | none => throw s!"translator: no type at {sp.lo}-{sp.hi}"
 
 def tyAt (cx : Cx) (sp : SSpan) : E Ty := do cx.lay (← cx.checkTy sp)
 
 def res (cx : Cx) (sp : SSpan) : E _root_.Surface.Check.Res :=
-  match cx.st.resAt.get? (cx.unit, sp.lo, sp.hi) with
+  match cx.resAtRec cx.unit sp with
   | some r => pure r
   | none => throw s!"translator: no resolution at {sp.lo}-{sp.hi}"
 
@@ -207,10 +224,16 @@ def quoteAt {Φ Γ} : (τ : Ty) → Val → Option (Tm Φ Γ τ)
   | .sum a b, .inl v => do return Tm.inl b (← quoteAt a v)
   | .sum a b, .inr v => do return Tm.inr a (← quoteAt b v)
   | .set t, .set vs => do return setLit t (← quoteAllAt t vs)
+  | .seq t, .seq vs => do return seqLit t (← quoteAllAt t vs)
+  | .map k v, .map es => quotePairsAt k v es
   | _, _ => none
 def quoteAllAt {Φ Γ} (τ : Ty) : List Val → Option (List (Tm Φ Γ τ))
   | [] => some []
   | v :: vs => do return (← quoteAt τ v) :: (← quoteAllAt τ vs)
+/-- A map's entries, as updates of the empty map. -/
+def quotePairsAt {Φ Γ} (k v : Ty) : List (Val × Val) → Option (Tm Φ Γ (.map k v))
+  | [] => some (Tm.mapEmpty k v)
+  | (x, y) :: es => do return Tm.mapUpdate (← quotePairsAt k v es) (← quoteAt k x) (← quoteAt v y)
 end
 
 /-- The elements of a closed set, as literals (`Elab.closedElems`). -/
@@ -298,6 +321,64 @@ def toNat {Φ Γ} (x : Var) (e : Tm Φ Γ .int) : E (Tm Φ Γ .int) := do
     if 0 ≤ n then return e
   let xv ← varAt (Φ := Φ) (Γ := Γ.extend x .int) x .int
   return Tm.letIn x e (Tm.ite (Tm.le (Tm.intLit 0) xv) xv (Tm.unreachable .int))
+
+/-- Where a value of `check`'s type `src` meets a declared type `dst` with `Nat` inside
+(`lower.rs`'s `needs_coerce` and `coerce_expr`, RFD0018): the condition that every `Int` it
+carries into a `Nat` is not negative, if it carries one. spock rebuilds an `Option`'s payload,
+a tuple's components, a set's elements and a map's values, converting each `Int` that meets a
+`Nat` with `ToNat`; it rebuilds neither a sequence's elements nor a map's keys, where `check`
+lets no `Int` meet a `Nat`. A rebuilt value equals the value whenever no part is negative, so
+the condition is all the conversion adds. -/
+def natParts {Φ : FnTyEnv} (cx : Cx) : Nat → (Γ : TyEnv) → CTy → CTy → STm Φ Γ → E (Option (Tm Φ Γ .bool))
+  | 0, _, _, _, _ => fuelErr
+  | n + 1, Γ, src, dst, v => do
+    if src == dst then return none
+    let x := cx.name s!"__c{n}"
+    match src, dst with
+    | .int, .nat | .range .., .nat =>
+      return some (Tm.le (Tm.intLit 0) (← v.tm.at? .int "an Int meeting a Nat"))
+    | .option a, .option b =>
+      let .sum l r := v.ty | throw "translator: an Option that is not a sum"
+      let Γy := Γ.extend x r
+      let some p ← natParts cx n Γy a b ⟨r, ← varAt (Φ := Φ) (Γ := Γy) x r⟩ | return none
+      return some (Tm.matchSum (← v.tm.at? (.sum l r) "an Option") (cx.name s!"__d{n}")
+        (Tm.boolLit true) x p)
+    | .set a, .set b =>
+      let .set t := v.ty | throw "translator: a set that is not a set"
+      let Γy := Γ.extend x t
+      let some p ← natParts cx n Γy a b ⟨t, ← varAt (Φ := Φ) (Γ := Γy) x t⟩ | return none
+      return some (Tm.forallIn x (← v.tm.at? (.set t) "a set") p)
+    | .map _ a, .map _ b =>
+      let .map k t := v.ty | throw "translator: a map that is not a map"
+      let m := cx.name s!"__m{n}"
+      let Γm := Γ.extend m (.map k t)
+      let Γy := Γm.extend x k
+      let mv ← varAt (Φ := Φ) (Γ := Γy) m (.map k t)
+      let some p ← natParts cx n Γy a b ⟨t, Tm.mapIdx mv (← varAt x k)⟩ | return none
+      let mv' ← varAt (Φ := Φ) (Γ := Γm) m (.map k t)
+      return some (Tm.letIn m (← v.tm.at? (.map k t) "a map") (Tm.forallIn x (Tm.mapDom mv') p))
+    | .tuple as, .tuple bs =>
+      if as.length != bs.length then return none
+      let ts ← bs.mapM cx.lay
+      let tv := cx.name s!"__t{n}"
+      let Γt := Γ.extend tv v.ty
+      let whole ← varAt (Φ := Φ) (Γ := Γt) tv (Front.tupTy ts)
+      let mut ps : List (Tm Φ Γt .bool) := []
+      for ((a, b), i) in (as.zip bs).zipIdx do
+        if let some p ← natParts cx n Γt a b (← Tm.field ts i whole) then ps := ps ++ [p]
+      match ps with
+      | [] => return none
+      | p :: rest => return some (Tm.letIn tv v.tm (rest.foldl Tm.and p))
+    | _, _ => return none
+
+/-- `v`, of `check`'s type `src`, where it meets the declared type `dst`: unchanged, or erring
+where a part it carries into a `Nat` is negative (`natParts`). -/
+def natMeet {Φ Γ} (cx : Cx) (src dst : CTy) (v : STm Φ Γ) : E (STm Φ Γ) := do
+  let x := cx.name "__nm"
+  let Γx := Γ.extend x v.ty
+  let some p ← natParts cx 64 Γx src dst ⟨v.ty, ← varAt (Φ := Φ) (Γ := Γx) x v.ty⟩
+    | return v
+  return ⟨v.ty, Tm.letIn x v.tm (Tm.ite p (← varAt x v.ty) (Tm.unreachable v.ty))⟩
 
 /-- `Seq.elems a i s`: the set of the elements of `s`, `s[i - 1]` for `i` in `1..=len(s)`. -/
 def seqElems {Φ Γ} {t : Ty} (a i : Var) (s : Tm Φ Γ (.seq t)) : E (Tm Φ Γ (.set t)) := do

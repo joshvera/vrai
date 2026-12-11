@@ -51,7 +51,10 @@ def lay (st : St) : Nat → CTy → Option TTy
   | 0, _ => none
   | _ + 1, .bool => some .bool
   | _ + 1, .int | _ + 1, .nat | _ + 1, .range .. => some .int
-  | _ + 1, .bv .. => none
+  | _ + 1, .bv s b => do
+    let w ← match b with
+      | 8 => some .w8 | 16 => some .w16 | 32 => some .w32 | 64 => some .w64 | _ => none
+    return .bv (if s then .signed else .unsigned) w
   | n + 1, .option t => do return .sum .bool (← lay st n t)
   | n + 1, .set t => do return .set (← lay st n t)
   | n + 1, .seq t => do return .seq (← lay st n t)

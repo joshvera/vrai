@@ -1,4 +1,5 @@
 import Surface.Effects
+import Surface.Pure
 import Pipeline.Surface.Ast
 
 /-!
@@ -8,7 +9,9 @@ import Pipeline.Surface.Ast
 `spock/crates/spock_types/examples/ast_dump.rs` writes it. `elab` reads
 `Pipeline.Surface.File`, the same tree without spans, which `tools/spock/ast_dump.rs` writes
 after `spock_types::lift_effect_traits`. `erase` is that second tree as a function of the
-first: `Surface.Effects.lift` (the Lean port of `lift_effect_traits`), then spans and the
+first: `Surface.Pure.read` and `Surface.Effects.lift` (the Lean ports of the two rewrites
+`lift_effect_traits` runs; where the pure-trait desugar errs, both leave the pure traits in
+place), then spans and the
 parts `elab` does not read dropped. Where `tools/spock/ast_dump.rs` writes `Unsupported`
 (`any T`, a turbofish path, a generic type binding, a trait, an interface with reads), `erase`
 errs, as `Pipeline.Surface.decodeFile` does on that tag.
@@ -201,13 +204,14 @@ def item : Surface.Item → E Pipeline.Surface.Item
   | .model m => return .model (ident m.name) (m.base.map ident) (← m.entries.mapM modelEntry)
   | .trait _ => throw "Unsupported: trait"
   | .interface i =>
-    if i.ops.any (fun o => o.read || o.spec) then throw "Unsupported: trait with reads"
-    else return .interface (ident i.name) (← i.ops.mapM fun o => return {
+    return .interface (ident i.name) (← i.ops.mapM fun o => return {
+      read := o.read || o.spec,
       name := ident o.name, selfParam := o.selfParam.isSome, params := ← params o.params,
       ret := ← typeExpr o.ret })
 
 /-- `elab`'s tree of a file: effect traits lifted, then spans dropped. -/
 def file (f : Surface.File) : E Pipeline.Surface.File := do
+  let f := (Surface.Pure.read f).toOption.getD f
   let f := (Surface.Effects.lift f).getD f
   return { items := ← f.items.mapM item }
 

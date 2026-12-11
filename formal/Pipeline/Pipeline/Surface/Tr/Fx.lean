@@ -1,5 +1,7 @@
 import Pipeline.Surface.Tr.Full
-import Pipeline.Surface.Elab
+import Pipeline.Surface.Limits
+import Pipeline.Surface.Entries
+import Pipeline.Surface.Handles
 import Pipeline.Surface.Erase
 
 /-!
@@ -127,7 +129,8 @@ def discipline (file : File) (model state carrier iface : String) (bs : List Bou
       | _ => none).getD []
   let hcx : Handles.Cx := {
     state, carrier, iface
-    ops := (opDecls.filter (·.selfParam)).map (·.name)
+    ops := (opDecls.filter fun o => o.selfParam && !o.read).map (·.name)
+    reads := (opDecls.filter (·.read)).map (·.name)
     handlerNames := bs.map (·.iface) ++ bs.map (·.handler)
     acts := (items.filterMap fun
       | .impl t fs => if t = state then some fs else none
@@ -169,7 +172,7 @@ def trFx (st0 : _root_.Surface.Check.St) (file : File) (model : String) : E TFx 
   let st := fxSt st0 bs none
   let some initRef := setting st "init" | throw "translator: the model has no init"
   let some nextRef := setting st "next" | throw "translator: the model has no next"
-  let (_, main) ← refFn st initRef
+  let (_, main, _) ← refFn st initRef
   let some c := st.stateTy | throw "translator: the model has no state type"
   let cx : Cx := { st, unit := main, fn := "type_ok" }
   let (carrier, b, fs) ← carrierOf cx bs c
@@ -211,7 +214,7 @@ def trFx (st0 : _root_.Surface.Check.St) (file : File) (model : String) : E TFx 
       | .ok fs => pure fs
       | .error _ => throw "the model's fairness is not modelled"
   let (props, propErrs) := propsOf st W
-  discipline file model (((pathSegs initRef).dropLast.getLast?).getD "") (fs[carrier]?.map (·.name) |>.getD "")
+  discipline file model (((refSegs st initRef).dropLast.getLast?).getD "") (fs[carrier]?.map (·.name) |>.getD "")
     b.iface bs
   let F : FxModel :=
     { ops := ops.map fun p => (p.n, p.act.a), assumes := assumes.map (·.e)
@@ -234,7 +237,7 @@ def trFx (st0 : _root_.Surface.Check.St) (file : File) (model : String) : E TFx 
       exact g.act.ok
     assumes := mem_map_e _ }
   return { F, W, H, O, ok
-           state := ((pathSegs initRef).dropLast.getLast?).getD ""
+           state := ((refSegs st initRef).dropLast.getLast?).getD ""
            carrier, fields := fs.length
            invNames := (typeOk.map fun _ => typesName) ++ (← (refs "invariants").mapM (refName st)) ++
              handlerOk.map fun _ => handlerTypesName
@@ -247,18 +250,19 @@ refuses it otherwise, whichever form is read. A state the effect form does not l
 handler per key, two fields of one interface) is not checked here. Only the steps are: the
 plain model reads a handler's fields in a state predicate, as spock does (an invariant reading
 `self.net.flight`), where the effect form has no handler to read. -/
-def disciplineOf (st0 : _root_.Surface.Check.St) (file : File) (model : String) : E Unit := do
+def disciplineOf (st0 : _root_.Surface.Check.St) (file : E File) (model : String) : E Unit := do
   let bs ← boundOf st0
   if bs.isEmpty then return
+  let file ← file
   let some initRef := setting st0 "init" | return
   let st := fxSt st0 bs none
-  let (_, main) ← refFn st initRef
+  let (_, main, _) ← refFn st initRef
   let some c := st.stateTy | return
   let cx : Cx := { st, unit := main, fn := "type_ok" }
   match carrierOf cx bs c with
   | .error _ => return
   | .ok (carrier, b, fs) =>
-    discipline file model (((pathSegs initRef).dropLast.getLast?).getD "")
+    discipline file model (((refSegs st initRef).dropLast.getLast?).getD "")
       (fs[carrier]?.map (·.name) |>.getD "") b.iface bs
       (fun k => k == "init" || k == "next" || k == "fairness")
 
@@ -268,7 +272,8 @@ def trGraph (g : _root_.Surface.Graph) (m : String) : E TFull := do
   let some entry := g.files.head? | throw "no entry file"
   let st ← Front.run g m
   let t ← trFull st
-  disciplineOf st (← SurfaceErase.file entry.ast) m
+  -- Erased only for a model with effects: the erased tree is what `Handles` reads.
+  disciplineOf st (SurfaceErase.file entry.ast) m
   return t
 
 /-- **Every effect form the translator gives is well typed** (F0019 S4e, part (A) for models

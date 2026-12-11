@@ -1,5 +1,7 @@
 import Pipeline.FxModel
 import Pipeline.Temp
+import Pipeline.SymModel
+import Pipeline.IR.RefineSymVerify
 
 /-!
 # What a front end makes of a model
@@ -8,11 +10,19 @@ import Pipeline.Temp
 the names of its invariants, its temporal properties, and the settings no verdict speaks about.
 `FxMeaning` is the same for the effect form, `Refined` and `FxRefined` for refinements, and
 `Reading` for the IR diff. `Frontend` is a front end: what it makes of each model of a file.
-`elab` (`Elab.lean`) and the typed translator (`Tr/*`) both give one, so the commands of
-`pipeline` and the verdict theorems (`Surface/Verify.lean`) read either.
+The typed translator gives one (`Tr.Frontend.tr`), and the commands of `pipeline` and the
+verdict theorems (`Surface/Verify.lean`) read it through this interface.
 -/
 
+-- Decidable equality of a front end's results: the certificates state by `native_decide` that
+-- a front end gives their model.
+deriving instance DecidableEq for Except
+
 namespace Pipeline.Surface
+
+abbrev TExpr := TypedTLA.Expr
+abbrev TAction := TypedTLA.Action
+abbrev E := Except String
 
 open TypedTLA
 
@@ -22,6 +32,35 @@ def typesName : String := "(declared types)"
 
 /-- The name of the invariant made from the declared types of the handler's state. -/
 def handlerTypesName : String := "(declared types of the handler)"
+
+/-! ### Rankings (F0017 ML-S)
+
+`rankings = [ranking(target, case, ..), ..]` (F0017 §7) names, for a spec the model refines or a
+property it has, the levels that a liveness proof descends: a case is `when(guard, [level,
+..])` or, last, `[level, ..]`; a level is `(rank, helper)`, with `rank` a function of the state
+to `Int` or an integer literal, and `helper` an action of the model's fairness or `none`. They
+do not change the model's meaning; the certificate generator reads them. -/
+
+/-- A level's rank. -/
+inductive RankD where
+  | fn (e : Expr)
+  | lit (n : Int)
+
+/-- A level: its rank, and its helper as an index into the model's fairness (`none` for
+`none`). -/
+structure LevelD where
+  rank : RankD
+  helper : Option Nat
+
+/-- A case: its guard (`none` for the last, unguarded case) and its levels. -/
+structure CaseD where
+  guard : Option Expr
+  levels : List LevelD
+
+/-- A ranking: what it is for (`spec` path or property name, as written) and its cases. -/
+structure RankingD where
+  target : String
+  cases : List CaseD
 
 /-- What a front end made of a model. -/
 structure Meaning where
@@ -52,6 +91,8 @@ structure Meaning where
   stepConstraintNames : List String := []
   stepPropNames : List String := []
   terminalName : Option String := none
+  /-- The model's `rankings`, or why they do not read. -/
+  rankings : Except String (List RankingD) := .ok []
 
 /-- What a front end made of a model's effect form. -/
 structure FxMeaning where
@@ -78,6 +119,7 @@ structure Refined where
   /-- The model's declared symmetry, when the front end reads it: the atom blocks it permutes,
   each with its number of atoms. -/
   sym : List (Nat × Nat) := []
+  deriving DecidableEq
 
 /-- What a front end made of one refinement of a model's effect form. -/
 structure FxRefined where
@@ -129,6 +171,11 @@ structure Frontend where
   fxRefined : String → Nat → Except String FxRefined
   /-- The diff's reading of the model, of its effect form with `true`. -/
   reading : Bool → String → Except String Reading
+  /-- The safety part of the model under its declared symmetry: each permuted type's atoms in
+  a block of their own, the literals that hold them as constants (`Surface/Hoist.lean`). -/
+  symModel : String → Except String SymModel
+  /-- Refinement `k` of the model under its declared symmetry, as `symModel`. -/
+  symRefined : String → Nat → Except String IR.SymRefine
 
 
 /-- A front end that refuses every model with `e` (an input that does not decode). -/
@@ -140,5 +187,7 @@ def Frontend.failing (e : String) : Frontend where
   refined _ _ := .error e
   fxRefined _ _ := .error e
   reading _ _ := .error e
+  symModel _ := .error e
+  symRefined _ _ := .error e
 
 end Pipeline.Surface

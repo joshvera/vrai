@@ -5,10 +5,8 @@ import Pipeline.Surface.Tr.Alpha
 # Renaming keeps the typing of models with effects (F0019 S4e)
 
 `alphaEqF` is `alphaEqA` for actions with operations (`FAct`), and `FxModel.alpha` relates two
-models with effects part by part, as `pipeline trdiff` compares `elab`'s effect form with the
-translator's. `FxModel.Typed.of_alpha`: a model with effects related to a well-typed one is
-well typed, so `elab`'s effect form is well typed wherever `trdiff` reports it the same
-(`elabFx_typed_of_tr`).
+models with effects part by part. `FxModel.Typed.of_alpha`: a model with effects related to a
+well-typed one is well typed (`fxTyped_of_tr_alpha`).
 -/
 
 namespace Pipeline.Surface.Tr
@@ -174,10 +172,9 @@ theorem _root_.Pipeline.FxModel.Typed.of_alpha {F G : FxModel} {W H : Ty} {O : O
     fairness := alphaFairF_typed ht.fairness hF
     assumes := alphaList_typed ht.assumes hA }
 
-/-- **`elab`'s effect form is well typed wherever `trdiff` reports it the same**: if the
-translator gives `t` and `elab`'s effect form `G` is `t.F` up to bound names, `G` is well
-typed at the translator's types. -/
-theorem elabFx_typed_of_tr {st : _root_.Surface.Check.St} {file : File} {m : String} {t : TFx}
+/-- **An effect form the translator's up to bound names is well typed**: if the translator gives
+`t` and `G` is `t.F` up to bound names, `G` is well typed at the translator's types. -/
+theorem fxTyped_of_tr_alpha {st : _root_.Surface.Check.St} {file : File} {m : String} {t : TFx}
     {G : FxModel} (ht : trFx st file m = .ok t) (h : t.F.alpha G = true) : G.Typed t.W t.H t.O :=
   (trFx_typed ht).of_alpha h
 
