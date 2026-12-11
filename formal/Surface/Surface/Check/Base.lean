@@ -77,7 +77,7 @@ inductive TypeName where
 
 instance : Inhabited File := ⟨⟨[]⟩⟩
 instance : Inhabited FnItem :=
-  ⟨{ kind := .fn, name := default, selfParam := none, params := [], ret := default,
+  ⟨{ isSpec := false, kind := .fn, name := default, selfParam := none, params := [], ret := default,
      body := default, span := default }⟩
 
 inductive Callable where
@@ -436,7 +436,7 @@ partial def namesIn (e : Expr) : List String :=
       | .setOf v bs f | .seqOf v bs f => ex v ++ bs.flatMap bd ++ (f.map ex).getD []
       | .map kvs => kvs.flatMap fun (k, v) => ex k ++ ex v
       | .mapOf k v bs => ex k ++ ex v ++ bs.flatMap bd
-      | .struct p fs b => [pathText p] ++ fs.flatMap (fun (n, v) => (v.map ex).getD [n.text]) ++ (b.map ex).getD []
+      | .struct p _ fs b => [pathText p] ++ fs.flatMap (fun (n, v) => (v.map ex).getD [n.text]) ++ (b.map ex).getD []
       | .call c args => ex c ++ args.flatMap fun (.mk _ v) => ex v
       | .method r _ args => ex r ++ args.flatMap fun (.mk _ v) => ex v
       | .field b _ | .component b _ _ => ex b
