@@ -342,3 +342,20 @@ def derived : List (Lean.Name × Lean.Name) := [
         | none => false)
       unless ok do throwError "{n} depends on {a}"
     IO.println s!"{n}: {axs.toList}"
+
+-- The non-vacuity checks (`Proofs/Nonvacuity*.lean`), read from the environment rather than
+-- listed: each theorem in `Pipeline.Proofs.Nonvacuity` may use Lean's three axioms and its own
+-- `native_decide` axiom, and there must be at least 50 of them.
+#eval show CoreM Unit from do
+  let env ← getEnv
+  let ns := `Pipeline.Proofs.Nonvacuity
+  let thms := env.constants.map₁.fold (init := #[]) fun acc n ci =>
+    match ci with
+    | .thmInfo _ => if ns.isPrefixOf n && !n.isInternal then acc.push n else acc
+    | _ => acc
+  if thms.size < 50 then throwError "only {thms.size} non-vacuity theorems"
+  for n in thms.qsort Lean.Name.lt do
+    for a in ← collectAxioms n do
+      unless std.contains a || a.toString.startsWith s!"{n}._native.native_decide.ax_" do
+        throwError "{n} depends on {a}"
+  IO.println s!"{thms.size} non-vacuity theorems: Lean's axioms and their own native_decide"

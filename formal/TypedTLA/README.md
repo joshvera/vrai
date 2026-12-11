@@ -25,9 +25,9 @@ Tested with Lean `v4.36.0` (builds and verifies all proofs + `#print axioms` aud
 | `WF` and `SF` are formulas of the logic | `TypedTLA/Temporal.lean` | `weakFair_iff_formula`, `strongFair_iff_formula` |
 | Lemma 4.1 (Adequacy of `wd`) | `TypedTLA/Inductive.lean` | `wd_adequacy` |
 | Thm. 4.2 (Soundness of `wd`-INV) | `TypedTLA/Inductive.lean` | `wd_inv_sound` |
-| Thm. 4.3 (Soundness of Two-Stage Premise Strengthening) | `TypedTLA/Inductive.lean` | `two_stage_strengthening_sound` |
+| Thm. 4.3 (Soundness of Two-Stage Premise Strengthening); premise weakening, true of any predicates | `TypedTLA/Inductive.lean` | `two_stage_strengthening_sound` |
 | Thm. 4.4 (Soundness of Inductive Total-Map & Interval Discharge) | `TypedTLA/Inductive.lean` | `total_map_interval_discharge_sound` |
-| Thm. 4.6 (Refinement of Overflow-Free `M_I64` by `M_Z`) | `TypedTLA/Inductive.lean` | `math_int_refines_i64` |
+| Thm. 4.6 (Refinement of Overflow-Free `M_I64` by `M_Z`), as a generic lemma: step agreement on overflow-free states (`hStepAgree`) is a hypothesis, not proved for `TypedTLA`'s i64 semantics | `TypedTLA/Inductive.lean` | `math_int_refines_i64` |
 | Thm. 5.1 (Soundness & Completeness of Frontier Conformance) | `TypedTLA/Trace.lean` | `frontier_sound_and_complete` |
 | Monotonicity of Frontier Emptiness | `TypedTLA/Trace.lean` | `frontier_empty_monotone` |
 | Unenabled Action Label Discipline | `TypedTLA/Trace.lean` | `unenabled_label_cannot_step` |

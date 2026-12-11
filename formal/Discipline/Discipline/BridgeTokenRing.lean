@@ -26,7 +26,9 @@ by hand, and nothing here proves that these labels' steps are the steps of `next
 * `ring_behaviour`: there is one, and it takes two steps that change the state.
 * `next_fair_subst_self`: `ir_fair_subst` with the IR's own handler as the driver, where
   `Reflects` holds (`reflects_self`); `next_fair_behaviour`: a fair behaviour that steps at
-  every index exists. No instance has `Reflects` for a driver other than the IR's handler.
+  every index exists. `SlotFair.lean` gives `Reflects` for a driver other than the IR's
+  handler (the one-slot network, `slot_fair_subst`) and a fair behaviour of it that delivers
+  infinitely often (`slotCycle_fair`).
 * `handle2_refuted`, `handleSpurious_refuted`: the two clauses of `IRConservative` each refute
   a wrong binding on `deliver`. `ring_unrefuted`: the three they do not.
 -/
