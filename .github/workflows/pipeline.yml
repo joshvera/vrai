@@ -1,9 +1,7 @@
 name: pipeline
 on:
-  push:
-    paths: ["formal/Pipeline/**", "formal/TypedTLA/**", "formal/Composed/**", "formal/SpockIR/**", "formal/Cert/**", ".github/workflows/pipeline.yml",
-            "tools/spock/ast_dump.rs", "tools/spock/ir_dump.rs", "ci/elabdiff.py", "ci/lowercheck.py", "ci/lowercheck_expected.txt", "ci/lowercheck_proved.txt", "ci/elab_mutants_expected.txt", "ci/refines_expected.txt", "ci/fair/**", "ci/vacuous/**", "ci/overflow/**", "ci/live/**", "ci/effects/**", "ci/effects_expected.txt",
-            "spock/specs/**", "spock/examples/**", "spock/crates/spock_syntax/**", "spock/crates/spock_types/**"]
+  # Pull requests and pushes to main run it through gate.yml, which holds its paths.
+  workflow_call:
   workflow_dispatch:
 jobs:
   build:
@@ -31,8 +29,8 @@ jobs:
     # M11: models with effects (Pipeline/Fx*.lean): the effect form elabFx gives, verdicts on
     # the handler-substituted model with the link to formal/Composed's handler substitution,
     # the commit rule per reachable state, and the diff of the effect form against spock's IR.
-    runs-on: ubuntu-latest  # 16 GB on public repositories: Proofs.ElabWider OOMs at 8 GB
-    timeout-minutes: 180  # ubuntu-latest: the elab diff alone takes about 50 minutes
+    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}  # 16 GB: Proofs.ElabWider OOMs at 8 GB
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
       - run: curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none && echo "$HOME/.elan/bin" >> $GITHUB_PATH
@@ -72,9 +70,9 @@ jobs:
       # ci/lowercheck_proved.txt lists.
       - name: lowering check, spock's IR lifted against elabModel (F0020)
         run: python3 ci/lowercheck.py formal/Pipeline/.lake/build/bin/pipeline ast ir spock work-lower/lowercheck.json --expected ci/lowercheck_expected.txt --proved ci/lowercheck_proved.txt
-      # game_of_life four_by_four enumerates 65,536 initial grids: 256 s locally, over 900 s on ubuntu-latest.
+      # game_of_life four_by_four enumerates 65,536 initial grids: 256 s locally, over 300 s on a 4-vCPU runner.
       - name: pointwise diff of every accepted model against spock's IR
-        run: python3 ci/elabdiff.py diff formal/Pipeline/.lake/build/bin/pipeline ast ir work-elab --max-states 300 --samples 200 --timeout 2400
+        run: python3 ci/elabdiff.py diff formal/Pipeline/.lake/build/bin/pipeline ast ir work-elab --max-states 300 --samples 200 --timeout 900
       - name: source mutants of six specs (three with sequences) the diff kills
         run: >
           python3 ci/elabdiff.py mutants formal/Pipeline/.lake/build/bin/pipeline

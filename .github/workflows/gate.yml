@@ -1,0 +1,175 @@
+# Every pull request into main, and every push to main, runs this workflow; its last job,
+# `required`, is the one status check the main ruleset requires. It calls each suite as a
+# reusable workflow when the change touches the suite's paths (listed here, the suites' only
+# copy), and `lean` always. `required` passes only when every suite passed or was skipped for
+# its paths, so a skipped suite never leaves the check pending and a failed one always blocks
+# the merge. A change to this file runs every suite.
+#
+# Runners: Jog by default (`jog`, `jog-4vcpu` for the 16 GB Lean builds). Set the repository
+# variables CI_RUNNER and CI_RUNNER_16GB (for example to ubuntu-latest) to move the gate's jobs
+# without a code change.
+#
+# Not gates, so not here: paper.yml (builds and commits draft PDFs), effects-eval.yml and
+# engine-perf.yml (measurements), which keep their own triggers.
+name: Gate
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+concurrency:
+  group: gate-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      discipline: ${{ steps.filter.outputs.discipline }}
+      parser-roundtrip: ${{ steps.filter.outputs.parser-roundtrip }}
+      pipeline: ${{ steps.filter.outputs.pipeline }}
+      spock: ${{ steps.filter.outputs.spock }}
+      spockir: ${{ steps.filter.outputs.spockir }}
+      surface: ${{ steps.filter.outputs.surface }}
+      tlc-certificates: ${{ steps.filter.outputs.tlc-certificates }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            discipline:
+              - "spock/**"
+              - "formal/Discipline/**"
+              - "formal/SpockIR/**"
+              - "formal/Composed/**"
+              - "tools/spock/**"
+              - "ci/discipline*"
+              - ".github/workflows/discipline.yml"
+              - ".github/actions/lean/**"
+              - ".github/workflows/gate.yml"
+            parser-roundtrip:
+              - "spock/crates/spock_syntax/**"
+              - "spock/**/*.spock"
+              - "ci/**/*.spock"
+              - "formal/**/*.spock"
+              - ".github/workflows/parser-roundtrip.yml"
+              - ".github/workflows/gate.yml"
+            pipeline:
+              - "formal/Pipeline/**"
+              - "formal/TypedTLA/**"
+              - "formal/Composed/**"
+              - "formal/SpockIR/**"
+              - "formal/Cert/**"
+              - ".github/workflows/pipeline.yml"
+              - "tools/spock/ast_dump.rs"
+              - "tools/spock/ir_dump.rs"
+              - "ci/elabdiff.py"
+              - "ci/lowercheck.py"
+              - "ci/lowercheck_expected.txt"
+              - "ci/lowercheck_proved.txt"
+              - "ci/elab_mutants_expected.txt"
+              - "ci/refines_expected.txt"
+              - "ci/fair/**"
+              - "ci/vacuous/**"
+              - "ci/overflow/**"
+              - "ci/live/**"
+              - "ci/effects/**"
+              - "ci/effects_expected.txt"
+              - "spock/specs/**"
+              - "spock/examples/**"
+              - "spock/crates/spock_syntax/**"
+              - "spock/crates/spock_types/**"
+              - ".github/workflows/gate.yml"
+            spock:
+              - "spock/**"
+              - "ci/proof_certs.sh"
+              - ".github/workflows/spock.yml"
+              - ".github/workflows/gate.yml"
+            spockir:
+              - "formal/SpockIR/**"
+              - "formal/Composed/**"
+              - "formal/Cert/**"
+              - "spock/**"
+              - "tools/spock/**"
+              - "ci/**"
+              - ".github/workflows/spockir.yml"
+              - ".github/actions/lean/**"
+              - ".github/workflows/gate.yml"
+            surface:
+              - "spock/crates/spock_syntax/**"
+              - "spock/crates/spock_types/**"
+              - "spock/specs/**"
+              - "spock/examples/**"
+              - "spock/bench/effects/**"
+              - "formal/Surface/**"
+              - "tools/surface/**"
+              - ".github/workflows/surface.yml"
+              - ".github/actions/lean/**"
+              - ".github/workflows/gate.yml"
+            tlc-certificates:
+              - "tlc/**"
+              - "formal/Cert/**"
+              - "formal/SpockIR/**"
+              - "spock/**"
+              - "ci/live_weak.spock.tail"
+              - ".github/workflows/tlc-certificates.yml"
+              - ".github/workflows/gate.yml"
+
+  discipline:
+    needs: changes
+    if: needs.changes.outputs.discipline == 'true'
+    uses: ./.github/workflows/discipline.yml
+
+  lean:
+    uses: ./.github/workflows/lean.yml
+
+  parser-roundtrip:
+    needs: changes
+    if: needs.changes.outputs.parser-roundtrip == 'true'
+    uses: ./.github/workflows/parser-roundtrip.yml
+
+  pipeline:
+    needs: changes
+    if: needs.changes.outputs.pipeline == 'true'
+    uses: ./.github/workflows/pipeline.yml
+
+  spock:
+    needs: changes
+    if: needs.changes.outputs.spock == 'true'
+    uses: ./.github/workflows/spock.yml
+
+  spockir:
+    needs: changes
+    if: needs.changes.outputs.spockir == 'true'
+    uses: ./.github/workflows/spockir.yml
+
+  surface:
+    needs: changes
+    if: needs.changes.outputs.surface == 'true'
+    uses: ./.github/workflows/surface.yml
+
+  tlc-certificates:
+    needs: changes
+    if: needs.changes.outputs.tlc-certificates == 'true'
+    uses: ./.github/workflows/tlc-certificates.yml
+
+  required:
+    if: always()
+    needs: [changes, discipline, lean, parser-roundtrip, pipeline, spock, spockir, surface, tlc-certificates]
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
+    steps:
+      - name: every suite passed or was skipped for its paths
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$NEEDS" | jq -e 'all(.[]; .result == "success" or .result == "skipped")' > /dev/null
