@@ -92,6 +92,11 @@ theorem noLoop_hd (K : Den) : ∀ β (c : OpE β), (hd K β c).NoLoop := by
           · trivial
           · exact ⟨trivial, fun _ => trivial⟩
     · trivial
+  | read n p args =>
+    simp only [hd]
+    refine ⟨trivial, fun m => ?_⟩
+    dsimp only
+    split <;> trivial
 
 /-- The steps of a translated term have no loop. -/
 theorem noLoop_adesc (K : Den) (d : ADesc) (ds : List Val) : (d.run K ds).NoLoop := by
@@ -105,6 +110,7 @@ theorem sNoLoop_toTm (K : Den) : ∀ t : ITm, Source.SNoLoop (t.toTm K)
   | .ite _ _ e₁ e₂ => ⟨sNoLoop_toTm K e₁, sNoLoop_toTm K e₂⟩
   | .bnd _ _ e₁ e₂ => ⟨sNoLoop_toTm K e₁, sNoLoop_toTm K e₂⟩
   | .fill _ _ _ _ _ k => sNoLoop_toTm K k
+  | .rd _ _ _ _ _ k => sNoLoop_toTm K k
 
 /-! ## A driver -/
 

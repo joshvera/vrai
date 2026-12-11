@@ -6,6 +6,7 @@ def usage : String :=
   "usage: pipeline census AST [MODULE=AST]...\n" ++
   "       pipeline diff AST MODEL IR MAX_STATES SAMPLES SEED [MODULE=AST]...\n" ++
   "       pipeline count AST MODEL [MODULE=AST]...\n" ++
+  "       pipeline verdict AST MODEL [MODULE=AST]...\n" ++
   "       pipeline lean AST NAME SOURCE\n" ++
   "       pipeline refine AST MODEL K [MODULE=AST]...\n" ++
   "       pipeline props AST MODEL [MODULE=AST]...\n" ++
@@ -66,6 +67,9 @@ def main (args : List String) : IO UInt32 := do
     match elabFull (← load ast) model defaultFuel (← loadDeps deps) >>= (Pipeline.countsC ·.model) with
     | .ok (d, g) => IO.println s!"{d} distinct, {g} generated"; return 0
     | .error e => IO.eprintln e; return 1
+  | "verdict" :: ast :: model :: deps =>
+    IO.println (verdictLine (← load ast) (← loadDeps deps) model).compress
+    return 0
   | "refine" :: ast :: model :: k :: deps =>
     let (line, ok) := refineLine (← load ast) (← loadDeps deps) model k.toNat!
     IO.println line
