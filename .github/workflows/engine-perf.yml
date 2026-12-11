@@ -7,13 +7,11 @@ on:
   workflow_dispatch:
     inputs:
       base:
-        description: the commit to compare against
-        default: 0d4ecfc
+        description: the commit to compare against (default where the branch left main; on main, the previous commit)
+        default: ""
       repeats:
         description: measured runs per variant
         default: "5"
-env:
-  BASE: ${{ inputs.base || '0d4ecfc' }}
 jobs:
   perf:
     runs-on: ubuntu-latest
@@ -29,6 +27,18 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: spock
+      - name: pick the base
+        run: |
+          # A fixed default goes stale: 0d4ecfc predates traits, so the base refused every
+          # trait model. Where the branch left main reads the same syntax as main.
+          base="${{ inputs.base }}"
+          if [ -z "$base" ]; then
+            base=$(git merge-base HEAD origin/main)
+            [ "$base" = "$(git rev-parse HEAD)" ] && base=$(git rev-parse HEAD^1)
+          fi
+          base=$(git rev-parse --short "$base^{commit}")
+          echo "BASE=$base" >> "$GITHUB_ENV"
+          echo "Base: $base ($(git log -1 --format=%s "$base"))" >> "$GITHUB_STEP_SUMMARY"
       - name: build spock, here and at the base
         run: |
           rustup toolchain install 1.97 --profile minimal
@@ -40,15 +50,18 @@ jobs:
       - name: RQ1, this engine and the base's
         working-directory: spock
         run: |
-          # Each side runs its own rq1.py, which reads its own bench/effects specs: the base
-          # can't parse syntax added since (such as `trait`).
+          # Both engines check this commit's programs, so the times compare the engines alone.
+          # The base skips what it refuses to load (syntax added since it) and lists it.
           for side in new base; do
-            root=.; [ $side = base ] && root=/tmp/base/spock
-            python3 $root/bench/effects/rq1.py --spock $root/target/release/spock --backends ${{ matrix.backend }} \
+            bin=target/release/spock; skip=""
+            [ $side = base ] && bin=/tmp/base/spock/target/release/spock && skip=--skip-refused
+            python3 bench/effects/rq1.py --spock $bin $skip --backends ${{ matrix.backend }} \
               --repeats ${{ inputs.repeats || '5' }} --workers 1 --out rq1-${{ matrix.backend }}/$side
             echo "### RQ1 ${{ matrix.backend }}, $side" >> "$GITHUB_STEP_SUMMARY"
             cat rq1-${{ matrix.backend }}/$side/rq1.md >> "$GITHUB_STEP_SUMMARY"
           done
+          n=$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["skipped"]))' rq1-${{ matrix.backend }}/base/rq1.json)
+          [ "$n" != 0 ] && echo "::warning title=RQ1 skipped::the base ($BASE) refused $n benchmark(s); see the summary" || true
       - name: perf corpus, base against this engine
         working-directory: spock
         run: |
