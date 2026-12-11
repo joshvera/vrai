@@ -33,8 +33,8 @@ pub use progress::{
     ProvePhase, TriageEvent, TriageObserver, TriageVerdict,
 };
 pub use prove::{
-    Cti, Failure, ProveOptions, ProveOutcome, ProveReport, UnknownObligation, prove,
-    prove_with_progress,
+    Agree, Cti, Failure, LivenessReport, ProveOptions, ProveOutcome, ProveReport, SubAction,
+    UnknownObligation, prove, prove_with_progress,
 };
 pub use solver::{Solver, z3_gives_up_on_arrays, z3_version};
 pub use symbolic::{
