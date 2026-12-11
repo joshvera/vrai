@@ -579,6 +579,44 @@ from a canonical state in this run is canonical (0 of 77,651 states with a value
 form among the state, its successors, images and views). That the evaluator keeps
 canonical form is tested here, not proved.
 
+### The walk diff on the VM
+
+spock has two backends: machine code (Cranelift) and a bytecode VM (`SPOCK_VM=1`, and always
+in wasm). Everything above runs on machine code. The VM is diffed against Lean through the
+machine code: `spockir.yml` dumps the same walks on the VM, twice, each in a fresh process,
+and `ci/backenddiff.py` requires every model's walk document to equal the machine code's
+exactly (the timing field `ms` aside; sets, maps and lists in their order). Equal documents
+make the same comparisons with Lean, so the table above holds for the VM as written, and the
+diff costs a dump, not a second Lean run. Where a model's documents differ, the script diffs
+both backends' walks against Lean (`walkdiff.diff_model`) and reports which one Lean agrees
+with. It follows Diffo's standard (pae-labs/Diffo):
+
+- every model is a counted cell: `same`, `differ`, `missing` (in one dump or the IR census
+  but not both dumps), or `refused` (every walk refused, or the run erred before one: the
+  documents must still be equal, but no state was compared). Floors: at least 205 `same`,
+  at most 56 `refused`;
+- the VM's second dump must equal its first (determinism);
+- seeded changes to copies of the VM's documents (a state value, a set reversed, a step
+  dropped, an offered count, a probe answer, the stop reason) must each be a `differ`, and
+  Lean must blame the VM for a changed state value;
+- `ci/backends_known.txt` lists expected differences; it is empty, and an entry that stops
+  differing fails.
+
+The symmetric walks (`symwalks`) get the same diff, without the Lean attribution, and
+`ci/symreach.py --vm` runs `spock check` on the VM for each symmetry-with-effects model,
+whose distinct states, verdict and warning must equal the machine code's.
+
+Result on main b8daae5 (local run): 214 of 267 models `same`, 53 `refused` (28 constraints,
+16 symmetry, 7 no initial state, 1 no walk, 1 run error), none `differ`; the VM's two dumps
+are equal; 36 of 36 seeded changes caught, Lean blamed the VM for 8 of 8 changed values.
+Symmetric walks: 173 `same`, 54 fuzz specs erring before a walk, none `differ`. Symmetry
+with effects: 11 of 11 models answer the same on both backends.
+
+Not covered: the 28 models with constraints and the 16 with a symmetry are refused by the
+plain walk on both backends (symmetric models are walked by `symwalks`); and a check's
+search (`spock check` verdicts and counts) on the VM is diffed against Lean by the verdict
+diff, not here.
+
 ### Results
 
 `ci/certs.sh` (`.github/workflows/certificates.yml`):
