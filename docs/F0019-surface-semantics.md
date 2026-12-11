@@ -760,19 +760,37 @@ handles and reads the handler's fields from them, where the translator, correctl
 Not covered: two fields of one interface (`ok_same_iface`), which `FxModel` (one handler
 state) does not express.
 
-The decided next step (Dec 11) is to replace `elab` by the translator, with the verdicts that
-run `elab` in the kernel moved to compiled checking, since `check`'s string-keyed hash maps
-do not reduce in the kernel. What remains: switching `elab`'s callers to the translator, and
-(B), that the translation succeeds whenever `check` accepts, except at a stated fuel limit.
+Josh decided (Dec 11) to replace `elab` by the translator, with the verdicts that ran `elab` in
+the kernel moved to compiled checking, since `check`'s string-keyed hash maps do not reduce in
+the kernel. That cutover is done (below). What remains is (B): the translation succeeds
+whenever `check` accepts, except at a stated fuel limit.
+
+**The cutover (implemented, Dec 11).** The typed translator is the only front end; `Elab.lean`
+is deleted. A `Frontend` (`Surface/Meaning.lean`) carries what a verdict reads of a file (the
+model, effect form, refinements, the diff's reading, the symmetric model and refinements,
+rankings), and `Tr.Frontend.tr` fills it from a source graph. `Surface/Verify`'s statements
+take a `Frontend`. Every theorem that named a model of a `.spock` file (the showcase verdicts,
+`Proofs/ElabRefine*`, the symmetry verdicts, the F0017 certificates of ewd998 and lock_hs, the
+non-vacuity checks) states its input as a source graph (`Surface/GenG`, the exporter's JSON
+as a string) read by `Tr.Frontend.ofJson`, and is proved by `native_decide`;
+`scripts/axioms.lean` lists them as compiled. What `elab` shared with the lowering check moved
+out of it: the front end's limits (`Surface/Limits`), a model's entries (`Surface/Entries`)
+and the encoding's term builders (`Surface/Encode`). The CI tools (`ci/elabdiff.py`) read one
+source graph per file (`elabdiff.py graphs`); `pipeline frontdiff` and `pipeline trdiff`,
+which compared the translator with `elab`, are gone, and `typed_of_tr_alpha` /
+`fxTyped_of_tr_alpha` state their typing results for any model equal to the translator's up to
+bound names. The pointwise diff against spock's IR (`elabdiff.py diff`), the census, the
+refinement, effect, property and verdict checks, and the lowering check (F0020) run on the
+translator's models. Census: 288 of 288 corpus models (`elab` accepted 269).
 
 **S4d on the translator (implemented).** `pipeline trcensus` runs `trFull` on every model of
 the exporter's graphs: which models the translator accepts, its refusals by reason, the models
 `elab` refuses that it accepts, and the models spock refuses that it accepts (none allowed on
 the corpus). `pipeline trirdiff` is the pointwise diff of `Surface/Diff.lean` with the
 translator's model in `elab`'s place (`Tr/IRDiff.lean`; a `Reading` carries its predicates, so
-the diff does not depend on the front end). CI (`elabdiff.py trir`) runs the census and the
-diff of every model beyond `elab`, which must be the lists `ci/tr_beyond_expected.txt` and
-`ci/tr_beyond_cases_expected.txt`. Corpus (263 models spock lowers): the translator accepts
+the diff does not depend on the front end). Until the cutover, CI (`elabdiff.py trir`) ran the
+census and the diff of every model beyond `elab`; now `elabdiff.py diff` compares every model
+of the corpus, and `trir` every model of spock's check cases. Corpus (263 models spock lowers): the translator accepts
 259, `elab` 244; the 15 beyond `elab` agree with spock's IR at every compared point. Beyond
 `elab`:
 

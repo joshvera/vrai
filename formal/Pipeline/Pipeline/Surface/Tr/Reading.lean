@@ -56,9 +56,14 @@ file: `check` records each model (`Front.run`) and the translator gives it, refu
 spock's handle discipline is (`disciplineOf`). -/
 def Frontend.tr (g : _root_.Surface.Graph) : Frontend where
   models := graphModels g
-  binds m := match Front.run g m with
-    | .ok st => !st.effects.isEmpty
-    | .error _ => false
+  -- Syntactic, as the model's `handler` entries: a model `check` refuses still has one.
+  binds m := match g.files.head? with
+    | some entry => match SurfaceErase.file entry.ast >>= fun f => Pipeline.Surface.entriesOf f.items Pipeline.Surface.defaultFuel m with
+      | .ok es => es.any fun
+        | .handler .. => true
+        | _ => false
+      | .error _ => false
+    | none => false
   meaning m := (·.meaning) <$> trGraph g m
   fxMeaning m := do
     let (st, file) ← front g m

@@ -10,8 +10,8 @@ import Pipeline.IR.RefineSymVerify
 the names of its invariants, its temporal properties, and the settings no verdict speaks about.
 `FxMeaning` is the same for the effect form, `Refined` and `FxRefined` for refinements, and
 `Reading` for the IR diff. `Frontend` is a front end: what it makes of each model of a file.
-`elab` (`Elab.lean`) and the typed translator (`Tr/*`) both give one, so the commands of
-`pipeline` and the verdict theorems (`Surface/Verify.lean`) read either.
+The typed translator gives one (`Tr.Frontend.tr`), and the commands of `pipeline` and the
+verdict theorems (`Surface/Verify.lean`) read it through this interface.
 -/
 
 -- Decidable equality of a front end's results: the certificates state by `native_decide` that

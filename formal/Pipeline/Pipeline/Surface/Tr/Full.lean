@@ -126,8 +126,9 @@ def trRankings (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) : E (List Rankin
       | _ => do return { guard := none, levels := ← levels c }
     return { target := "::".intercalate target, cases }
 
-/-- Settings no verdict speaks about (`Elab.ignoredKeys`), and after them those `elab`
-refuses a model for: the roles of actions in a trace (`hidden`, `inputs`, `environment`), a
+/-- Settings no verdict speaks about: liveness, refinement, symmetry (which does not change what
+is reachable up to renaming), the expected outcome, and what only `spock prove` reads (the
+inductive invariant and the rankings, F0017); and after them the roles of actions in a trace (`hidden`, `inputs`, `environment`), a
 trace's log mapping (`log`) and the view states are stored by (`view`). None changes the
 model's transition system; `check` has checked each. -/
 def ignoredKeys : List String :=
@@ -135,7 +136,7 @@ def ignoredKeys : List String :=
    "hidden", "inputs", "environment", "log", "view"]
 
 /-- The model's temporal properties the translator models, and the names of the others with
-its reasons (`Elab.elabParts`' `props` and `propErrs`). -/
+its reasons. -/
 def propsOf (st : _root_.Surface.Check.St) (S : Ty) :
     List (String × TT S (fun _ => none)) × List (String × String) :=
   (((setting st "properties").map listOf).getD []).foldl (fun (ok, errs) ref =>
@@ -144,7 +145,7 @@ def propsOf (st : _root_.Surface.Check.St) (S : Ty) :
     | .error e => (ok, errs ++ [(pathLast ref, e)]))
     ([], [])
 
-/-- The settings no verdict speaks about (`Elab.elabParts`' `ignored`): the fairness where it is
+/-- The settings no verdict speaks about: the fairness where it is
 not modelled, the properties where one of them or the fairness is not. -/
 def ignoredOf (st : _root_.Surface.Check.St) (fairOk : Bool) (propErrs : List (String × String)) :
     List String :=

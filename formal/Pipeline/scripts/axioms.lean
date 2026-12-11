@@ -22,9 +22,9 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.Model.Typed.reachableC, ``Pipeline.Model.Typed.inv_bool,
   ``Pipeline.Model.typeCheck_sound, ``Pipeline.Model.typeOf_sound,
   ``Pipeline.Surface.Tr.trModel_typed, ``Pipeline.Surface.Tr.alphaEq_typed,
-  ``Pipeline.Surface.Tr.alphaEqA_typed, ``Pipeline.Surface.Tr.elab_typed_of_tr,
+  ``Pipeline.Surface.Tr.alphaEqA_typed, ``Pipeline.Surface.Tr.typed_of_tr_alpha,
   ``Pipeline.Surface.Tr.refine_typed_of_tr, ``Pipeline.Surface.Tr.trFx_typed,
-  ``Pipeline.Surface.Tr.alphaEqF_typed, ``Pipeline.Surface.Tr.elabFx_typed_of_tr, ``Pipeline.Surface.Tr.refineFx_typed_of_tr,
+  ``Pipeline.Surface.Tr.alphaEqF_typed, ``Pipeline.Surface.Tr.fxTyped_of_tr_alpha, ``Pipeline.Surface.Tr.refineFx_typed_of_tr,
   ``Pipeline.Surface.Tr.trRefineFx,
   -- M3: the lowering to spock_ir and its adequacy, and the verdicts through the IR
   ``Pipeline.IR.cmp_enc, ``Pipeline.IR.enc_inj, ``Pipeline.IR.EnvRel.put_fresh,

@@ -1,5 +1,0 @@
-# The models spock's checker accepts that the typed translator refuses: features of the
-# language that have no Lean verdict yet (F0019, 'Closing the refusals'). CI fails on a
-# refusal not listed here and on a listed model the translator accepts now (ci/refusals.py).
-# Regenerate with `elabdiff.py trir ... --refused LEDGER --update-refusals`.
-# The corpus (graphs.jsonl): none.

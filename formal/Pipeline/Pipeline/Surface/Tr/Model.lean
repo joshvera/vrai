@@ -5,11 +5,11 @@ import Pipeline.Typing
 # The translator's models (F0019 S4e)
 
 `trModel` translates the model `check` accepted into a `Model` with its typing,
-`Model.Typed M S`, `S` the state type in `elab`'s layout. Every part is a `Tm` or a `Ta`, so
-the typing is assembled from their derivations and holds by construction. The parts are
-`elab`'s (`Elab.elabParts`, `elabEntries`): assumptions, `init`, `next`, the declared types of
-the state as the first invariant (`Elab.tyOk`), the invariants, fairness (`Elab.elabFair`),
-constraints, step constraints and properties, and the terminal predicate.
+`Model.Typed M S`, `S` the state type in the surface encoding's layout. Every part is a `Tm`
+or a `Ta`, so the typing is assembled from their derivations and holds by construction. The
+parts: assumptions, `init`, `next`, the declared types of the state as the first invariant,
+the invariants, fairness, constraints, step constraints and properties, and the terminal
+predicate.
 -/
 
 namespace Pipeline.Surface.Tr
@@ -137,7 +137,7 @@ structure TFairF (F : TyEnv → Type) (Γ : TyEnv) where
 
 abbrev TFair (Φ : FnTyEnv) (Γ : TyEnv) (S : Ty) := TFairF (fun Γ => Ta Φ Γ S) Γ
 
-/-- A fairness setting (`Elab.elabFair`): `weakly_fair(a)` and `strongly_fair(a)` of an action
+/-- A fairness setting: `weakly_fair(a)` and `strongly_fair(a)` of an action
 of the state or a closure over it, lists of them, `all x: D { .. }` over a closed domain, and
 functions without parameters that return them. -/
 def trFairIn (sp : Steps) : Nat → (Γ : TyEnv) → Cx → SExpr → E (List (TFairF sp.F Γ))
@@ -331,8 +331,7 @@ theorem mem_map_e {Γ : TyEnv} {τ : TypedTLA.Ty} (ts : List (Tm .empty Γ τ)) 
   obtain ⟨t, _, rfl⟩ := List.mem_map.1 h
   exact t.ok
 
-/-- **The model `check` accepted, translated, with its typing** (`Elab.elabEntries` for a
-model with a state). -/
+/-- **The model `check` accepted, translated, with its typing.** -/
 def trModel (st : _root_.Surface.Check.St) : E TModel := do
   let refs (k : String) : List SExpr := ((setting st k).map listOf).getD []
   if stateless st then
