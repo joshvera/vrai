@@ -91,7 +91,7 @@ theorem ir_fail_of_handle (hc : c.prog = L.prog) (hp : OpsPair (L.den c fuel)) {
   cases ht₂.symm.trans ht
   obtain ⟨tr, htr⟩ := (Prog.run_handle _ _ _ _).1 hr
   obtain ⟨⟨⟩, t'⟩ := w'
-  have hse := (Source.adequacy_err id (disciplineB_sound (L.den c fuel) hok).1
+  have hse := (Source.adequacy_err id (disciplineRB_sound (L.den c fuel) hok).1
     (Source.rel_initEnv (τ := Val) (fun _ => frame0 L l.1 s l.2) t₀ hnot) _ _ _ _).2 ⟨t', htr⟩
   rcases (ir_seval hc hp ht hl hs id).2 tr _ hse with he | ⟨_, _, ho, -⟩
   · exact he
@@ -105,7 +105,7 @@ theorem irConservative_handle (hc : c.prog = L.prog) (hp : OpsPair (L.den c fuel
   refine ⟨fun hsafe s' => ?_, fun e w' hr => ir_fail_of_handle hc hp ht hl hs hr⟩
   obtain ⟨t₂, ht₂, -, hok, -, hnot⟩ := labelB_spec hl
   cases ht₂.symm.trans ht
-  have hwt := (disciplineB_sound (L.den c fuel) hok).1
+  have hwt := (disciplineRB_sound (L.den c fuel) hok).1
   have hrel := Source.rel_initEnv (τ := Val) (fun _ => frame0 L l.1 s l.2) t₀ hnot
   constructor
   · intro hst

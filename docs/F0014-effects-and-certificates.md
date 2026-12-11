@@ -1,6 +1,6 @@
 # F0014 - Effects, certificates and effect traces in Spock
 
-- Status: Draft, rev 2.16 (several fields of one interface, §1 and §3; rev 2.15 effects are traits, §1; rev 2.14 the Lean discipline check covers several interfaces, §1; rev 2.13 the walk diff covers what a certificate reads, §2; rev 2.12 an exact machine-closure test, §2; rev 2.11 added binary certificates and chunk-local loading, rev 2.10 §4, the raft-rs case study). All three parts are built; this text describes what is built, and
+- Status: Draft, rev 2.17 (the Lean discipline check translates reads, §1; rev 2.16 several fields of one interface, §1 and §3; rev 2.15 effects are traits, §1; rev 2.14 the Lean discipline check covers several interfaces, §1; rev 2.13 the walk diff covers what a certificate reads, §2; rev 2.12 an exact machine-closure test, §2; rev 2.11 added binary certificates and chunk-local loading, rev 2.10 §4, the raft-rs case study). All three parts are built; this text describes what is built, and
   "Not yet" lists what isn't. Fork RFD; not proposed upstream.
 - Retired in part (F0018 M12): the certificate route of §2 is deleted. `spockcert`, `certify`
   and its theorems, the kernel-checked files, binary certificates, `certificates.yml` and
@@ -242,8 +242,10 @@ per field; the typed check now tags a held handler with its carrier field (`Inte
 (State.field)`), not the interface, so an instance goes back only into the field it came from
 (`typed_cases/f3_same_swap`, `f4_same_cross`, `ok_same_iface`). A trace line names the field as
 `left.advance` (§3). The Lean discipline check accepts such models (`docs/discipline.md`,
-"Several carrier fields"); it does not translate `&self` reads yet, so it refuses the dual
-benches' `left_publish` and `right_publish`, which `require self.left.is_ready()`. `dual_8/20/50` check with Leo's counts: 972, 5,292 and 31,212
+"Several carrier fields"). Since rev 2.17 it translates `&self` reads (`docs/discipline.md`,
+"Reads"): a read is an operation that leaves the handle as it was and is no commit point, so
+the dual benches' `left_publish` and `right_publish`, which `require self.left.is_ready()`
+before an operation, are accepted, and all 7 actions of `dual_8/20/50` pass. `dual_8/20/50` check with Leo's counts: 972, 5,292 and 31,212
 states. `examples/effects/two_counters.spock` has three fields of one interface, one per key.
 
 ### Not yet

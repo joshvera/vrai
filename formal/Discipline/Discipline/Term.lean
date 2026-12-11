@@ -1,5 +1,5 @@
 import SpockIR
-import Composed.EffectSourceCommit
+import Composed.EffectSourceReads
 
 /-!
 # Spock IR action bodies as terms of the linear source calculus
@@ -55,6 +55,18 @@ inductive OpE : Type → Type where
   (the IR's `{ k -> h for k: K }` on the constructor's handler `h`); `pre` is `[]` on a model
   with one carrier field and `[.component c]` for the carrier field `c` of several. -/
   | fill (pre : List PathV) (m : Val) : OpE Val
+  /-- A read (`fn r(&self, ..) -> T`, F0014 rev 2.14) of the live handle's part at `path`, with
+  the arguments `args` after the receiver: the read's value. A read leaves the handle as it was
+  (`hd_read_state`) and is not a commit point (`RdE`, `Source.SCommittedR`). -/
+  | read (n : OpName) (path : List PathV) (args : List Val) : OpE Val
+
+/-- The operations that are not commit points: the reads. -/
+def OpE.isRead {γ : Type} : OpE γ → Bool
+  | .read .. => true
+  | _ => false
+
+/-- The reads, as the set of operations that do not commit (`Source.SCommittedR`). -/
+def RdE {γ : Type} (c : OpE γ) : Prop := c.isRead = true
 
 /-- What a data position holds where the IR holds a handler. -/
 def P : Val := .tuple []
@@ -80,6 +92,8 @@ structure Den where
   impl : OpName → Option ActionId
   /-- `res o`: the operation `o` yields `(handler, result)`; otherwise it yields the handler. -/
   res : ActionId → Bool
+  /-- `rd n`: the function that implements the read `n` in this model. -/
+  rd : OpName → Option FnId := fun _ => none
 
 /-- A step program over no state: the instance's `Act`. -/
 abbrev A := Act Unit Err Val
@@ -158,8 +172,36 @@ def fillAt (pre : List PathV) (es : List (Val × Val)) : Act Val Err Val :=
     | .error e => Act.fail e
     | .ok m' => Act.bind (Act.set m') fun _ => Act.pure P
 
+/-- What `evalF` does for a call of `f` (whose definition is `fn`) once the arguments `vals`
+are evaluated, at the budget `n` (a copy of the `.call` case of `evalF`; `evalF_call` shows the
+two agree). -/
+def callTail (n : Nat) (c : Ctx) (fuel : Nat) (f : FnId) (fn : Function) (vals : List Val) :
+    M Val := do
+  let fuel' ← if fn.recursive then
+      (if fuel == 0 then throw (.limit s!"a recursion deeper than {maxDepth} calls")
+       else pure (fuel - 1))
+    else pure fuel
+  if vals.length != fn.params || fn.params > fn.locals.length then
+    unsup s!"function {f} takes {fn.params} arguments, given {vals.length}"
+  evalF n c fuel' (Env.ofArgs vals fn.locals.length) fn.body
+
+/-- The call of the function `f` on the values `vals`, as the evaluator makes it inside an
+expression evaluated at the top-level budget (`SpockIR.sem`): `evalF`'s `.call` once its
+arguments are evaluated (`Discipline.evalF_call`). -/
+def callFn (K : Den) (f : FnId) (vals : List Val) : M Val :=
+  match K.c.prog.fns[f]? with
+  | none => unsup s!"no function {f}"
+  | some fn => callTail (budget - 2) K.c K.fuel f fn vals
+
+/-- A read: the function that implements it, on the handle's part at `p` and the arguments. -/
+def readRun (K : Den) (n : OpName) (p : List PathV) (args : List Val) (m : Val) : M Val :=
+  match K.rd n with
+  | none => throw (.unsupported "a read no function implements")
+  | some f => do callFn K f ((← readPath p m) :: args)
+
 /-- The model's handler: each operation is the handler action that implements it, on the
-handle's part at its path; `fill` puts the instance at every key. -/
+handle's part at its path; `fill` puts the instance at every key; a read evaluates the
+function that implements it and leaves the handle as it was. -/
 def hd (K : Den) : Handler OpE Val Err := fun _ c =>
   match c with
   | .call n path args => match K.impl n with
@@ -172,6 +214,9 @@ def hd (K : Den) : Handler OpE Val Err := fun _ c =>
       | [] => Act.bind Act.get fun t => Act.bind (Act.set (fillMap es t)) fun _ => Act.pure P
       | p => fillAt p es
     | _ => Act.fail (.unsupported "a per-key carrier filled from a value that isn't a map")
+  | .read n p args => Act.bind Act.get fun m => match readRun K n p args m with
+    | .ok v => Act.pure v
+    | .error e => Act.fail e
 
 /-! ## What a step of a translated term computes -/
 
@@ -232,6 +277,11 @@ inductive ADesc where
   | arms (e : Expr) (pats : List Pattern)
   /-- `[(i, env')] ↦ env'`. -/
   | second
+  /-- `[env] ↦ [es]`, evaluated as the arguments of a call inside an expression (one budget
+  level below `args`): the arguments of a read after its receiver. -/
+  | rargs (es : List Expr)
+  /-- `[v] ↦` the Boolean `v`: a condition that is a read's value. -/
+  | asBool
   deriving Repr
 
 /-- The IR meaning of expressions that translated terms use: the top-level semantics. -/
@@ -273,6 +323,9 @@ def ADesc.run (K : Den) : ADesc → List Val → A
   | .second, ds => match arg0 ds with
       | .tuple [_, env'] => Act.pure env'
       | _ => Act.fail (.unsupported "no arm environment")
+  | .rargs es, ds => liftM do
+      return .seq (← evalsF (budget - 2) K.c K.fuel (decEnv (arg0 ds)) es)
+  | .asBool, ds => liftM do return .bool (← (arg0 ds).asBool)
 
 /-- Which steps are never guards: every one but a choice over a domain or over nothing. -/
 def ADesc.noGuardB : ADesc → Bool
@@ -327,6 +380,9 @@ inductive ITm where
   /-- `let (h', x) = h.fill(m)`, `ys = [m]`: a per-key carrier filled with the instance `h` (at
   `pre`, the carrier field of several). -/
   | fill (h' x : Var) (pre : List PathV) (h : Var) (ys : List Var) (k : ITm)
+  /-- `let x = h.n(args)`, `ys = [args]`: the read `n` of the handle's part at `pre`; the handle
+  `h` is rebound to itself (in the calculus, `let (h, x) = h.n(args)`). -/
+  | rd (x : Var) (n : OpName) (pre : List PathV) (h : Var) (ys : List Var) (k : ITm)
   deriving Repr
 
 /-- The operation a term performs, from the data it read. -/
@@ -342,6 +398,7 @@ def ITm.toTm (K : Den) : ITm → Source.Tm OpE Unit Err Val
   | .ite p x e₁ e₂ => .ite p.run x (e₁.toTm K) (e₂.toTm K)
   | .bnd h' x e₁ e₂ => .bnd h' x (e₁.toTm K) (e₂.toTm K)
   | .fill h' x pre h ys k => .op h' x (fun ds => OpE.fill pre (arg0 ds)) id h ys (k.toTm K)
+  | .rd x n pre h ys k => .op h x (fun ds => OpE.read n pre (opArgs ds)) id h ys (k.toTm K)
 
 /-- The size of a term, for reports. -/
 def ITm.size : ITm → Nat
@@ -351,6 +408,7 @@ def ITm.size : ITm → Nat
   | .ite _ _ e₁ e₂ => e₁.size + e₂.size + 1
   | .bnd _ _ e₁ e₂ => e₁.size + e₂.size + 1
   | .fill _ _ _ _ _ k => k.size + 1
+  | .rd _ _ _ _ _ k => k.size + 1
 
 /-- The number of operations a term contains. -/
 def ITm.ops : ITm → Nat
@@ -360,5 +418,16 @@ def ITm.ops : ITm → Nat
   | .ite _ _ e₁ e₂ => e₁.ops + e₂.ops
   | .bnd _ _ e₁ e₂ => e₁.ops + e₂.ops
   | .fill _ _ _ _ _ k => k.ops + 1
+  | .rd _ _ _ _ _ k => k.ops
+
+/-- The number of reads a term contains. -/
+def ITm.reads : ITm → Nat
+  | .ret _ _ => 0
+  | .act _ _ _ k => k.reads
+  | .op _ _ _ _ _ _ k => k.reads
+  | .ite _ _ e₁ e₂ => e₁.reads + e₂.reads
+  | .bnd _ _ e₁ e₂ => e₁.reads + e₂.reads
+  | .fill _ _ _ _ _ k => k.reads
+  | .rd _ _ _ _ _ k => k.reads + 1
 
 end Discipline
