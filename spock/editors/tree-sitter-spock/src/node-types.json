@@ -729,6 +729,21 @@
     "fields": {}
   },
   {
+    "type": "bounded_type_parameters",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "type_parameter",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "call_expression",
     "named": true,
     "fields": {
@@ -1385,7 +1400,7 @@
         "required": false,
         "types": [
           {
-            "type": "type_parameters",
+            "type": "bounded_type_parameters",
             "named": true
           }
         ]
@@ -1412,6 +1427,42 @@
         "types": [
           {
             "type": "_expression",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "law_declaration",
+    "named": true,
+    "fields": {
+      "body": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "block",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "parameters": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "parameters",
             "named": true
           }
         ]
@@ -2798,6 +2849,10 @@
         {
           "type": "function_signature",
           "named": true
+        },
+        {
+          "type": "law_declaration",
+          "named": true
         }
       ]
     }
@@ -3034,6 +3089,32 @@
         "types": [
           {
             "type": "_type",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "type_parameter",
+    "named": true,
+    "fields": {
+      "bound": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "type_identifier",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "type_identifier",
             "named": true
           }
         ]
@@ -3462,6 +3543,10 @@
   {
     "type": "integer_literal",
     "named": true
+  },
+  {
+    "type": "law",
+    "named": false
   },
   {
     "type": "let",

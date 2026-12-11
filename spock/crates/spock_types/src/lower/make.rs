@@ -213,6 +213,18 @@ impl Lowerer<'_> {
         self.add_action(name, taken.params.len() as u32, frame, body)
     }
 
+    /// An action `(self, args..)` that takes every step of `action(self, args..)`: `enabled`
+    /// of it, run in full, errs where the action errs.
+    pub(super) fn action_any(&mut self, make: Make, taken: &Taken) -> ActionId {
+        let mut frame = Frame::new(make);
+        let args: Vec<LocalId> = taken.params.iter().map(|ty| frame.add("arg", *ty)).collect();
+        let step = frame.add("step", taken.state);
+        let call = args.iter().map(|a| frame.get(*a)).collect();
+        let body = make.bind_if(step, taken.state, taken.action, call, make.bool(K::Bool(true)));
+        let name = format!("{} (any step)", self.program.actions[taken.action.index()].name);
+        self.add_action(name, taken.params.len() as u32, frame, body)
+    }
+
     /// An action `(self, args..)` that takes the steps of `moves(self, args..)` that `next_to`,
     /// an [`Self::action_to`] of the model's `next`, does not take: `enabled` of it says that
     /// `moves` is no sub-action of `next` (F0017 §7, VC 5).

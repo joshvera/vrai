@@ -142,6 +142,22 @@ noncomputable def sem (ρ : ValEnv) : Expr → Val
       match sem ρ e₁, sem ρ e₂ with
       | .set xs, .set ys => .set (canonSet (xs.filter fun x => decide (x ∉ ys)))
       | _, _ => .set []
+  | .setCard e =>
+      match sem ρ e with
+      | .set xs => .int ((canonSet xs).length : Int)
+      | _ => .int 0
+  | .bigUnion e =>
+      match sem ρ e with
+      | .set xs => .set (canonSet ((flattenSets xs).getD []))
+      | _ => .set []
+  | .powerset e =>
+      match sem ρ e with
+      | .set xs => .set (powersetVals (canonSet xs))
+      | _ => .set []
+  | .setMaps d r =>
+      match sem ρ d, sem ρ r with
+      | .set ks, .set vs => .set (mapsVals (canonSet ks) (canonSet vs))
+      | _, _ => .set []
   | .mapEmpty => .map []
   | .mapIdx em ek =>
       match sem ρ em with
@@ -274,6 +290,8 @@ def wd (ρ : ValEnv) : Expr → Prop
   | .setInsert e es => wd ρ e ∧ wd ρ es
   | .rangeSet lo hi => wd ρ lo ∧ wd ρ hi
   | .mem e₁ e₂ | .setUnion e₁ e₂ | .setInter e₁ e₂ | .setDiff e₁ e₂ => wd ρ e₁ ∧ wd ρ e₂
+  | .setCard e | .bigUnion e | .powerset e => wd ρ e
+  | .setMaps d r => wd ρ d ∧ wd ρ r
   | .mapIdx em ek =>
       wd ρ em ∧ wd ρ ek ∧
       match sem ρ em with
@@ -661,6 +679,28 @@ theorem wd_adequacy {Γ : TyEnv} {e : Expr} {τ : Ty} {ρ : ValEnv}
     rcases val_of_set (type_soundness h2 hEnv he2) with ⟨xs, hxs⟩
     simp [eval, sem, he1, he2, hxs]
   | setUnion h1 h2 ih1 ih2 | setInter h1 h2 ih1 ih2 | setDiff h1 h2 ih1 ih2 =>
+    rcases hwd with ⟨hwd1, hwd2⟩
+    have he1 := ih1 hEnv hwd1
+    have he2 := ih2 hEnv hwd2
+    rcases val_of_set (type_soundness h1 hEnv he1) with ⟨xs, hxs⟩
+    rcases val_of_set (type_soundness h2 hEnv he2) with ⟨ys, hys⟩
+    simp [eval, sem, he1, he2, hxs, hys]
+  | setCard h1 ih =>
+    have he := ih hEnv hwd
+    rcases val_of_set (type_soundness h1 hEnv he) with ⟨xs, hxs⟩
+    simp [eval, sem, he, hxs]
+  | bigUnion h1 ih =>
+    have he := ih hEnv hwd
+    have ht := type_soundness h1 hEnv he
+    rcases val_of_set ht with ⟨xs, hxs⟩
+    rw [hxs] at ht
+    obtain ⟨zs, hz⟩ := flattenSets_isSome (xs := xs) fun x hx => val_of_set (ht x hx)
+    simp [eval, sem, he, hxs, hz]
+  | powerset h1 ih =>
+    have he := ih hEnv hwd
+    rcases val_of_set (type_soundness h1 hEnv he) with ⟨xs, hxs⟩
+    simp [eval, sem, he, hxs]
+  | setMaps h1 h2 ih1 ih2 =>
     rcases hwd with ⟨hwd1, hwd2⟩
     have he1 := ih1 hEnv hwd1
     have he2 := ih2 hEnv hwd2

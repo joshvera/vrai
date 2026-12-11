@@ -253,6 +253,14 @@ inductive Expr where
   | setUnion (e₁ e₂ : Expr) : Expr
   | setInter (e₁ e₂ : Expr) : Expr
   | setDiff (e₁ e₂ : Expr) : Expr
+  /-- The number of elements of a set. -/
+  | setCard (e : Expr) : Expr
+  /-- The union of the sets in a set of sets. -/
+  | bigUnion (e : Expr) : Expr
+  /-- The set of the subsets of a set. -/
+  | powerset (e : Expr) : Expr
+  /-- The set of the maps whose keys are the set `d` and whose values are in the set `r`. -/
+  | setMaps (d r : Expr) : Expr
   | mapEmpty : Expr
   | mapIdx (em ek : Expr) : Expr
   | mapUpdate (em ek ev : Expr) : Expr
@@ -366,6 +374,11 @@ inductive HasType : TyEnv → Expr → Ty → Prop where
       HasType Γ e₁ (.set τ) → HasType Γ e₂ (.set τ) → HasType Γ (.setInter e₁ e₂) (.set τ)
   | setDiff {Γ e₁ e₂ τ} :
       HasType Γ e₁ (.set τ) → HasType Γ e₂ (.set τ) → HasType Γ (.setDiff e₁ e₂) (.set τ)
+  | setCard {Γ e τ} : HasType Γ e (.set τ) → HasType Γ (.setCard e) .int
+  | bigUnion {Γ e τ} : HasType Γ e (.set (.set τ)) → HasType Γ (.bigUnion e) (.set τ)
+  | powerset {Γ e τ} : HasType Γ e (.set τ) → HasType Γ (.powerset e) (.set (.set τ))
+  | setMaps {Γ d r tk tv} :
+      HasType Γ d (.set tk) → HasType Γ r (.set tv) → HasType Γ (.setMaps d r) (.set (.map tk tv))
   | mapEmpty {Γ tk tv} : HasType Γ .mapEmpty (.map tk tv)
   | mapIdx {Γ em ek tk tv} :
       HasType Γ em (.map tk tv) → HasType Γ ek tk → HasType Γ (.mapIdx em ek) tv

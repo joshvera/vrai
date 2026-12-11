@@ -183,7 +183,16 @@ fn item(i: &Item) -> R {
                     type_expr(&m.ret)?
                 ))
             })?;
-            format!("trait {}{} {{ {} }}", t.name.text, type_params(&t.type_params), methods)
+            let laws = join(&t.laws, " ", |l| {
+                Ok(format!("law {}({}) {}", l.name.text, params(None, &l.params)?, block(&l.body)?))
+            })?;
+            format!(
+                "trait {}{} {{ {} {} }}",
+                t.name.text,
+                type_params(&t.type_params),
+                methods,
+                laws
+            )
         }
         Item::Impl(i) => {
             let target = format!("{}{}", i.ty.text, type_args(&i.ty_args)?);
@@ -193,7 +202,7 @@ fn item(i: &Item) -> R {
             };
             format!(
                 "impl{} {} {{\n{}\n}}",
-                type_params(&i.type_params),
+                bounded_type_params(&i.type_params, &i.bounds),
                 head,
                 join(&i.items, "\n", fn_item)?
             )
@@ -276,6 +285,19 @@ fn type_params(ps: &[Ident]) -> String {
         return String::new();
     }
     format!("<{}>", ps.iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join(", "))
+}
+
+fn bounded_type_params(ps: &[Ident], bounds: &[Bound]) -> String {
+    if ps.is_empty() {
+        return String::new();
+    }
+    let one = |p: &Ident| match bounds.iter().find(|b| b.param.text == p.text) {
+        Some(b) => {
+            format!("{}: {}", p.text, b.traits.iter().map(path).collect::<Vec<_>>().join(" + "))
+        }
+        None => p.text.clone(),
+    };
+    format!("<{}>", ps.iter().map(one).collect::<Vec<_>>().join(", "))
 }
 
 fn type_args(ts: &[TypeExpr]) -> R {

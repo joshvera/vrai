@@ -379,11 +379,40 @@ def succs (M : Model) (a : Action) (s : Val) : List Val := (M.evA (Model.env s) 
 theorem mem_succs {M : Model} {a : Action} {s s' : Val} : s' ∈ succs M a s ↔ M.Act a s s' :=
   Iff.rfl
 
-/-- **A model as the checks read it**: Typed TLA values, which represent themselves. -/
+/-- `next`'s successors of `s`, or `none` where `next` errs, as the IR's view reads them. -/
+def nextOk (M : Model) (s : Val) : Option (List Val) :=
+  match M.evA (Model.env s) M.next with
+  | (l, false) => some l
+  | (_, true) => none
+
+theorem nextOk_some {M : Model} {s : Val} {l : List Val} (h : nextOk M s = some l) :
+    l = succs M M.next s ∧ (M.evA (Model.env s) M.next).2 = false := by
+  unfold nextOk at h
+  split at h
+  · next l' e => cases h; simp [succs, e]
+  · cases h
+
+/-- `init`'s states, or `none` where `init` errs. -/
+def initOk (M : Model) : Option (List Val) :=
+  match M.evA (fun _ => none) M.init with
+  | (l, false) => some l
+  | (_, true) => none
+
+theorem initOk_some {M : Model} {l : List Val} (h : initOk M = some l) :
+    l = (M.evA (fun _ => none) M.init).1 ∧ (M.evA (fun _ => none) M.init).2 = false := by
+  unfold initOk at h
+  split at h
+  · next l' e => cases h; simp [e]
+  · cases h
+
+/-- **A model as the checks read it**: Typed TLA values, which represent themselves. `init`
+and `next` answer only where they do not err (`initOk`, `nextOk`), as the IR's view, so a
+check that reads the spec's at an image fails where it errs (`ImagesOk`,
+`Pipeline/Refine.lean`). -/
 def Model.view (M : Model) : View Val where
   cmp := Val.cmp
-  init := some (M.evA (fun _ => none) M.init).1
-  next := fun s => some (succs M M.next s)
+  init := initOk M
+  next := nextOk M
   fair := M.fairness.map fun a => (a.strong, fun s => some (succs M a.act s))
 
 /-- The successors of the action `a`, read off `evA`, are its steps. -/
@@ -398,9 +427,11 @@ theorem Model.view_sound (M : Model) : M.view.Sound id (fun _ => True) M.Init M.
   inj := fun _ _ _ _ h => h
   init := by
     rintro l h
-    cases h
+    obtain ⟨rfl, -⟩ := initOk_some h
     exact ⟨fun s h => ⟨trivial, h⟩, fun w hw => ⟨w, hw, rfl⟩⟩
-  next := actSound_succs M M.next
+  next := fun s l hs h => by
+    obtain ⟨rfl, -⟩ := nextOk_some h
+    exact actSound_succs M M.next s _ hs rfl
 
 /-- `φ` evaluates to `true` at `s`. -/
 def holdsB (M : Model) (φ : Expr) (s : Val) : Bool := isTrue (M.ev (Model.env s) φ)

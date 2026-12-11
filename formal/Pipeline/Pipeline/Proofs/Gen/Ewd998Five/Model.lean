@@ -18,118 +18,20 @@ def mInit : Action :=
       (TypedTLA.Expr.var "init.n"))
     (TypedTLA.Action.oneOf
       "init.active"
-      (TypedTLA.Expr.letIn
-        "maps.r"
+      (TypedTLA.Expr.setMaps
+        (TypedTLA.Expr.var "init.nodes")
         (TypedTLA.Expr.setInsert
           (TypedTLA.Expr.boolLit false)
-          (TypedTLA.Expr.setInsert (TypedTLA.Expr.boolLit true) (TypedTLA.Expr.setEmpty)))
-        (TypedTLA.Expr.letRec
-          "maps"
-          "maps.s"
-          (TypedTLA.Expr.ite
-            (TypedTLA.Expr.eq (TypedTLA.Expr.var "maps.s") (TypedTLA.Expr.setEmpty))
-            (TypedTLA.Expr.setInsert (TypedTLA.Expr.mapEmpty) (TypedTLA.Expr.setEmpty))
-            (TypedTLA.Expr.letIn
-              "maps.x"
-              (TypedTLA.Expr.choose "maps.x" (TypedTLA.Expr.var "maps.s") (TypedTLA.Expr.boolLit true))
-              (TypedTLA.Expr.letIn
-                "maps.k"
-                (TypedTLA.Expr.var "maps.x")
-                (TypedTLA.Expr.letIn
-                  "maps.rest"
-                  (TypedTLA.Expr.call
-                    "maps"
-                    (TypedTLA.Expr.setDiff
-                      (TypedTLA.Expr.var "maps.s")
-                      (TypedTLA.Expr.setInsert (TypedTLA.Expr.var "maps.x") (TypedTLA.Expr.setEmpty))))
-                  (TypedTLA.Expr.letRec
-                    "maps.each"
-                    "maps.each.s"
-                    (TypedTLA.Expr.ite
-                      (TypedTLA.Expr.eq (TypedTLA.Expr.var "maps.each.s") (TypedTLA.Expr.setEmpty))
-                      (TypedTLA.Expr.setEmpty)
-                      (TypedTLA.Expr.letIn
-                        "maps.each.x"
-                        (TypedTLA.Expr.choose
-                          "maps.each.x"
-                          (TypedTLA.Expr.var "maps.each.s")
-                          (TypedTLA.Expr.boolLit true))
-                        (TypedTLA.Expr.setUnion
-                          (TypedTLA.Expr.comp
-                            "maps.m"
-                            (TypedTLA.Expr.var "maps.rest")
-                            (TypedTLA.Expr.boolLit true)
-                            (TypedTLA.Expr.mapUpdate
-                              (TypedTLA.Expr.var "maps.m")
-                              (TypedTLA.Expr.var "maps.k")
-                              (TypedTLA.Expr.var "maps.each.x")))
-                          (TypedTLA.Expr.call
-                            "maps.each"
-                            (TypedTLA.Expr.setDiff
-                              (TypedTLA.Expr.var "maps.each.s")
-                              (TypedTLA.Expr.setInsert
-                                (TypedTLA.Expr.var "maps.each.x")
-                                (TypedTLA.Expr.setEmpty)))))))
-                    (TypedTLA.Expr.call "maps.each" (TypedTLA.Expr.var "maps.r")))))))
-          (TypedTLA.Expr.call "maps" (TypedTLA.Expr.var "init.nodes"))))
+          (TypedTLA.Expr.setInsert (TypedTLA.Expr.boolLit true) (TypedTLA.Expr.setEmpty))))
       (TypedTLA.Action.oneOf
         "init.color"
-        (TypedTLA.Expr.letIn
-          "maps.r"
+        (TypedTLA.Expr.setMaps
+          (TypedTLA.Expr.var "init.nodes")
           (TypedTLA.Expr.setInsert
             (TypedTLA.Expr.inl (TypedTLA.Expr.boolLit false))
             (TypedTLA.Expr.setInsert
               (TypedTLA.Expr.inr (TypedTLA.Expr.boolLit false))
-              (TypedTLA.Expr.setEmpty)))
-          (TypedTLA.Expr.letRec
-            "maps"
-            "maps.s"
-            (TypedTLA.Expr.ite
-              (TypedTLA.Expr.eq (TypedTLA.Expr.var "maps.s") (TypedTLA.Expr.setEmpty))
-              (TypedTLA.Expr.setInsert (TypedTLA.Expr.mapEmpty) (TypedTLA.Expr.setEmpty))
-              (TypedTLA.Expr.letIn
-                "maps.x"
-                (TypedTLA.Expr.choose "maps.x" (TypedTLA.Expr.var "maps.s") (TypedTLA.Expr.boolLit true))
-                (TypedTLA.Expr.letIn
-                  "maps.k"
-                  (TypedTLA.Expr.var "maps.x")
-                  (TypedTLA.Expr.letIn
-                    "maps.rest"
-                    (TypedTLA.Expr.call
-                      "maps"
-                      (TypedTLA.Expr.setDiff
-                        (TypedTLA.Expr.var "maps.s")
-                        (TypedTLA.Expr.setInsert (TypedTLA.Expr.var "maps.x") (TypedTLA.Expr.setEmpty))))
-                    (TypedTLA.Expr.letRec
-                      "maps.each"
-                      "maps.each.s"
-                      (TypedTLA.Expr.ite
-                        (TypedTLA.Expr.eq (TypedTLA.Expr.var "maps.each.s") (TypedTLA.Expr.setEmpty))
-                        (TypedTLA.Expr.setEmpty)
-                        (TypedTLA.Expr.letIn
-                          "maps.each.x"
-                          (TypedTLA.Expr.choose
-                            "maps.each.x"
-                            (TypedTLA.Expr.var "maps.each.s")
-                            (TypedTLA.Expr.boolLit true))
-                          (TypedTLA.Expr.setUnion
-                            (TypedTLA.Expr.comp
-                              "maps.m"
-                              (TypedTLA.Expr.var "maps.rest")
-                              (TypedTLA.Expr.boolLit true)
-                              (TypedTLA.Expr.mapUpdate
-                                (TypedTLA.Expr.var "maps.m")
-                                (TypedTLA.Expr.var "maps.k")
-                                (TypedTLA.Expr.var "maps.each.x")))
-                            (TypedTLA.Expr.call
-                              "maps.each"
-                              (TypedTLA.Expr.setDiff
-                                (TypedTLA.Expr.var "maps.each.s")
-                                (TypedTLA.Expr.setInsert
-                                  (TypedTLA.Expr.var "maps.each.x")
-                                  (TypedTLA.Expr.setEmpty)))))))
-                      (TypedTLA.Expr.call "maps.each" (TypedTLA.Expr.var "maps.r")))))))
-            (TypedTLA.Expr.call "maps" (TypedTLA.Expr.var "init.nodes"))))
+              (TypedTLA.Expr.setEmpty))))
         (TypedTLA.Action.oneOf
           "init.pos"
           (TypedTLA.Expr.rangeSet (TypedTLA.Expr.intLit 0) (TypedTLA.Expr.intLit 4))
@@ -492,26 +394,29 @@ def mInv1 : Expr :=
               "sum.hi"
               (TypedTLA.Expr.sub (TypedTLA.Expr.intLit 5) (TypedTLA.Expr.intLit 1))
               (TypedTLA.Expr.add
-                (TypedTLA.Expr.letIn
-                  "sum.i"
-                  (TypedTLA.Expr.intLit 0)
-                  (TypedTLA.Expr.ite
-                    (TypedTLA.Expr.and
-                      (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
-                      (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
-                    (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
-                    (TypedTLA.Expr.intLit 0)))
                 (TypedTLA.Expr.add
-                  (TypedTLA.Expr.letIn
-                    "sum.i"
-                    (TypedTLA.Expr.intLit 1)
-                    (TypedTLA.Expr.ite
-                      (TypedTLA.Expr.and
-                        (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
-                        (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
-                      (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
-                      (TypedTLA.Expr.intLit 0)))
                   (TypedTLA.Expr.add
+                    (TypedTLA.Expr.add
+                      (TypedTLA.Expr.add
+                        (TypedTLA.Expr.intLit 0)
+                        (TypedTLA.Expr.letIn
+                          "sum.i"
+                          (TypedTLA.Expr.intLit 0)
+                          (TypedTLA.Expr.ite
+                            (TypedTLA.Expr.and
+                              (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
+                              (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
+                            (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
+                            (TypedTLA.Expr.intLit 0))))
+                      (TypedTLA.Expr.letIn
+                        "sum.i"
+                        (TypedTLA.Expr.intLit 1)
+                        (TypedTLA.Expr.ite
+                          (TypedTLA.Expr.and
+                            (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
+                            (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
+                          (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
+                          (TypedTLA.Expr.intLit 0))))
                     (TypedTLA.Expr.letIn
                       "sum.i"
                       (TypedTLA.Expr.intLit 2)
@@ -520,28 +425,25 @@ def mInv1 : Expr :=
                           (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
                           (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
                         (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
-                        (TypedTLA.Expr.intLit 0)))
-                    (TypedTLA.Expr.add
-                      (TypedTLA.Expr.letIn
-                        "sum.i"
-                        (TypedTLA.Expr.intLit 3)
-                        (TypedTLA.Expr.ite
-                          (TypedTLA.Expr.and
-                            (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
-                            (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
-                          (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
-                          (TypedTLA.Expr.intLit 0)))
-                      (TypedTLA.Expr.add
-                        (TypedTLA.Expr.letIn
-                          "sum.i"
-                          (TypedTLA.Expr.intLit 4)
-                          (TypedTLA.Expr.ite
-                            (TypedTLA.Expr.and
-                              (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
-                              (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
-                            (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
-                            (TypedTLA.Expr.intLit 0)))
-                        (TypedTLA.Expr.intLit 0)))))))))
+                        (TypedTLA.Expr.intLit 0))))
+                  (TypedTLA.Expr.letIn
+                    "sum.i"
+                    (TypedTLA.Expr.intLit 3)
+                    (TypedTLA.Expr.ite
+                      (TypedTLA.Expr.and
+                        (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
+                        (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
+                      (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
+                      (TypedTLA.Expr.intLit 0))))
+                (TypedTLA.Expr.letIn
+                  "sum.i"
+                  (TypedTLA.Expr.intLit 4)
+                  (TypedTLA.Expr.ite
+                    (TypedTLA.Expr.and
+                      (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
+                      (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
+                    (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
+                    (TypedTLA.Expr.intLit 0)))))))
         (TypedTLA.Expr.intLit 0)))
 
 set_option maxRecDepth 100000 in
@@ -580,26 +482,29 @@ def mInv2 : Expr :=
                   "sum.hi"
                   (TypedTLA.Expr.sub (TypedTLA.Expr.intLit 5) (TypedTLA.Expr.intLit 1))
                   (TypedTLA.Expr.add
-                    (TypedTLA.Expr.letIn
-                      "sum.i"
-                      (TypedTLA.Expr.intLit 0)
-                      (TypedTLA.Expr.ite
-                        (TypedTLA.Expr.and
-                          (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
-                          (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
-                        (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
-                        (TypedTLA.Expr.intLit 0)))
                     (TypedTLA.Expr.add
-                      (TypedTLA.Expr.letIn
-                        "sum.i"
-                        (TypedTLA.Expr.intLit 1)
-                        (TypedTLA.Expr.ite
-                          (TypedTLA.Expr.and
-                            (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
-                            (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
-                          (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
-                          (TypedTLA.Expr.intLit 0)))
                       (TypedTLA.Expr.add
+                        (TypedTLA.Expr.add
+                          (TypedTLA.Expr.add
+                            (TypedTLA.Expr.intLit 0)
+                            (TypedTLA.Expr.letIn
+                              "sum.i"
+                              (TypedTLA.Expr.intLit 0)
+                              (TypedTLA.Expr.ite
+                                (TypedTLA.Expr.and
+                                  (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
+                                  (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
+                                (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
+                                (TypedTLA.Expr.intLit 0))))
+                          (TypedTLA.Expr.letIn
+                            "sum.i"
+                            (TypedTLA.Expr.intLit 1)
+                            (TypedTLA.Expr.ite
+                              (TypedTLA.Expr.and
+                                (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
+                                (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
+                              (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
+                              (TypedTLA.Expr.intLit 0))))
                         (TypedTLA.Expr.letIn
                           "sum.i"
                           (TypedTLA.Expr.intLit 2)
@@ -608,28 +513,25 @@ def mInv2 : Expr :=
                               (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
                               (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
                             (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
-                            (TypedTLA.Expr.intLit 0)))
-                        (TypedTLA.Expr.add
-                          (TypedTLA.Expr.letIn
-                            "sum.i"
-                            (TypedTLA.Expr.intLit 3)
-                            (TypedTLA.Expr.ite
-                              (TypedTLA.Expr.and
-                                (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
-                                (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
-                              (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
-                              (TypedTLA.Expr.intLit 0)))
-                          (TypedTLA.Expr.add
-                            (TypedTLA.Expr.letIn
-                              "sum.i"
-                              (TypedTLA.Expr.intLit 4)
-                              (TypedTLA.Expr.ite
-                                (TypedTLA.Expr.and
-                                  (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
-                                  (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
-                                (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
-                                (TypedTLA.Expr.intLit 0)))
-                            (TypedTLA.Expr.intLit 0))))))))))))
+                            (TypedTLA.Expr.intLit 0))))
+                      (TypedTLA.Expr.letIn
+                        "sum.i"
+                        (TypedTLA.Expr.intLit 3)
+                        (TypedTLA.Expr.ite
+                          (TypedTLA.Expr.and
+                            (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
+                            (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
+                          (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
+                          (TypedTLA.Expr.intLit 0))))
+                    (TypedTLA.Expr.letIn
+                      "sum.i"
+                      (TypedTLA.Expr.intLit 4)
+                      (TypedTLA.Expr.ite
+                        (TypedTLA.Expr.and
+                          (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
+                          (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
+                        (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
+                        (TypedTLA.Expr.intLit 0))))))))))
       (TypedTLA.Expr.letIn
         "inv.p2"
         (TypedTLA.Expr.lt
@@ -645,26 +547,29 @@ def mInv2 : Expr :=
                   "sum.hi"
                   (TypedTLA.Expr.fst (TypedTLA.Expr.var "inv.t"))
                   (TypedTLA.Expr.add
-                    (TypedTLA.Expr.letIn
-                      "sum.i"
-                      (TypedTLA.Expr.intLit 0)
-                      (TypedTLA.Expr.ite
-                        (TypedTLA.Expr.and
-                          (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
-                          (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
-                        (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
-                        (TypedTLA.Expr.intLit 0)))
                     (TypedTLA.Expr.add
-                      (TypedTLA.Expr.letIn
-                        "sum.i"
-                        (TypedTLA.Expr.intLit 1)
-                        (TypedTLA.Expr.ite
-                          (TypedTLA.Expr.and
-                            (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
-                            (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
-                          (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
-                          (TypedTLA.Expr.intLit 0)))
                       (TypedTLA.Expr.add
+                        (TypedTLA.Expr.add
+                          (TypedTLA.Expr.add
+                            (TypedTLA.Expr.intLit 0)
+                            (TypedTLA.Expr.letIn
+                              "sum.i"
+                              (TypedTLA.Expr.intLit 0)
+                              (TypedTLA.Expr.ite
+                                (TypedTLA.Expr.and
+                                  (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
+                                  (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
+                                (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
+                                (TypedTLA.Expr.intLit 0))))
+                          (TypedTLA.Expr.letIn
+                            "sum.i"
+                            (TypedTLA.Expr.intLit 1)
+                            (TypedTLA.Expr.ite
+                              (TypedTLA.Expr.and
+                                (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
+                                (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
+                              (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
+                              (TypedTLA.Expr.intLit 0))))
                         (TypedTLA.Expr.letIn
                           "sum.i"
                           (TypedTLA.Expr.intLit 2)
@@ -673,28 +578,25 @@ def mInv2 : Expr :=
                               (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
                               (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
                             (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
-                            (TypedTLA.Expr.intLit 0)))
-                        (TypedTLA.Expr.add
-                          (TypedTLA.Expr.letIn
-                            "sum.i"
-                            (TypedTLA.Expr.intLit 3)
-                            (TypedTLA.Expr.ite
-                              (TypedTLA.Expr.and
-                                (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
-                                (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
-                              (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
-                              (TypedTLA.Expr.intLit 0)))
-                          (TypedTLA.Expr.add
-                            (TypedTLA.Expr.letIn
-                              "sum.i"
-                              (TypedTLA.Expr.intLit 4)
-                              (TypedTLA.Expr.ite
-                                (TypedTLA.Expr.and
-                                  (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
-                                  (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
-                                (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
-                                (TypedTLA.Expr.intLit 0)))
-                            (TypedTLA.Expr.intLit 0)))))))))
+                            (TypedTLA.Expr.intLit 0))))
+                      (TypedTLA.Expr.letIn
+                        "sum.i"
+                        (TypedTLA.Expr.intLit 3)
+                        (TypedTLA.Expr.ite
+                          (TypedTLA.Expr.and
+                            (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
+                            (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
+                          (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
+                          (TypedTLA.Expr.intLit 0))))
+                    (TypedTLA.Expr.letIn
+                      "sum.i"
+                      (TypedTLA.Expr.intLit 4)
+                      (TypedTLA.Expr.ite
+                        (TypedTLA.Expr.and
+                          (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
+                          (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
+                        (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
+                        (TypedTLA.Expr.intLit 0)))))))
             (TypedTLA.Expr.fst (TypedTLA.Expr.snd (TypedTLA.Expr.var "inv.t")))))
         (TypedTLA.Expr.letIn
           "inv.p3"
@@ -724,55 +626,14 @@ def mInv2 : Expr :=
                       "sum.hi"
                       (TypedTLA.Expr.sub (TypedTLA.Expr.intLit 5) (TypedTLA.Expr.intLit 1))
                       (TypedTLA.Expr.add
-                        (TypedTLA.Expr.letIn
-                          "sum.i"
-                          (TypedTLA.Expr.intLit 0)
-                          (TypedTLA.Expr.ite
-                            (TypedTLA.Expr.and
-                              (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
-                              (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
-                            (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
-                            (TypedTLA.Expr.intLit 0)))
                         (TypedTLA.Expr.add
-                          (TypedTLA.Expr.letIn
-                            "sum.i"
-                            (TypedTLA.Expr.intLit 1)
-                            (TypedTLA.Expr.ite
-                              (TypedTLA.Expr.and
-                                (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
-                                (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
-                              (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
-                              (TypedTLA.Expr.intLit 0)))
                           (TypedTLA.Expr.add
-                            (TypedTLA.Expr.letIn
-                              "sum.i"
-                              (TypedTLA.Expr.intLit 2)
-                              (TypedTLA.Expr.ite
-                                (TypedTLA.Expr.and
-                                  (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
-                                  (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
-                                (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
-                                (TypedTLA.Expr.intLit 0)))
                             (TypedTLA.Expr.add
-                              (TypedTLA.Expr.letIn
-                                "sum.i"
-                                (TypedTLA.Expr.intLit 3)
-                                (TypedTLA.Expr.ite
-                                  (TypedTLA.Expr.and
-                                    (TypedTLA.Expr.le
-                                      (TypedTLA.Expr.var "sum.lo")
-                                      (TypedTLA.Expr.var "sum.i"))
-                                    (TypedTLA.Expr.le
-                                      (TypedTLA.Expr.var "sum.i")
-                                      (TypedTLA.Expr.var "sum.hi")))
-                                  (TypedTLA.Expr.mapIdx
-                                    (TypedTLA.Expr.var "sum.f")
-                                    (TypedTLA.Expr.var "sum.i"))
-                                  (TypedTLA.Expr.intLit 0)))
                               (TypedTLA.Expr.add
+                                (TypedTLA.Expr.intLit 0)
                                 (TypedTLA.Expr.letIn
                                   "sum.i"
-                                  (TypedTLA.Expr.intLit 4)
+                                  (TypedTLA.Expr.intLit 0)
                                   (TypedTLA.Expr.ite
                                     (TypedTLA.Expr.and
                                       (TypedTLA.Expr.le
@@ -784,8 +645,49 @@ def mInv2 : Expr :=
                                     (TypedTLA.Expr.mapIdx
                                       (TypedTLA.Expr.var "sum.f")
                                       (TypedTLA.Expr.var "sum.i"))
-                                    (TypedTLA.Expr.intLit 0)))
-                                (TypedTLA.Expr.intLit 0)))))))))
+                                    (TypedTLA.Expr.intLit 0))))
+                              (TypedTLA.Expr.letIn
+                                "sum.i"
+                                (TypedTLA.Expr.intLit 1)
+                                (TypedTLA.Expr.ite
+                                  (TypedTLA.Expr.and
+                                    (TypedTLA.Expr.le
+                                      (TypedTLA.Expr.var "sum.lo")
+                                      (TypedTLA.Expr.var "sum.i"))
+                                    (TypedTLA.Expr.le
+                                      (TypedTLA.Expr.var "sum.i")
+                                      (TypedTLA.Expr.var "sum.hi")))
+                                  (TypedTLA.Expr.mapIdx
+                                    (TypedTLA.Expr.var "sum.f")
+                                    (TypedTLA.Expr.var "sum.i"))
+                                  (TypedTLA.Expr.intLit 0))))
+                            (TypedTLA.Expr.letIn
+                              "sum.i"
+                              (TypedTLA.Expr.intLit 2)
+                              (TypedTLA.Expr.ite
+                                (TypedTLA.Expr.and
+                                  (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
+                                  (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
+                                (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
+                                (TypedTLA.Expr.intLit 0))))
+                          (TypedTLA.Expr.letIn
+                            "sum.i"
+                            (TypedTLA.Expr.intLit 3)
+                            (TypedTLA.Expr.ite
+                              (TypedTLA.Expr.and
+                                (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
+                                (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
+                              (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
+                              (TypedTLA.Expr.intLit 0))))
+                        (TypedTLA.Expr.letIn
+                          "sum.i"
+                          (TypedTLA.Expr.intLit 4)
+                          (TypedTLA.Expr.ite
+                            (TypedTLA.Expr.and
+                              (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
+                              (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
+                            (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
+                            (TypedTLA.Expr.intLit 0)))))))
                 (TypedTLA.Expr.letIn
                   "sum.f"
                   (TypedTLA.Expr.fst (TypedTLA.Expr.snd (TypedTLA.Expr.snd (TypedTLA.Expr.var "self"))))
@@ -796,55 +698,14 @@ def mInv2 : Expr :=
                       "sum.hi"
                       (TypedTLA.Expr.sub (TypedTLA.Expr.intLit 5) (TypedTLA.Expr.intLit 1))
                       (TypedTLA.Expr.add
-                        (TypedTLA.Expr.letIn
-                          "sum.i"
-                          (TypedTLA.Expr.intLit 0)
-                          (TypedTLA.Expr.ite
-                            (TypedTLA.Expr.and
-                              (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
-                              (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
-                            (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
-                            (TypedTLA.Expr.intLit 0)))
                         (TypedTLA.Expr.add
-                          (TypedTLA.Expr.letIn
-                            "sum.i"
-                            (TypedTLA.Expr.intLit 1)
-                            (TypedTLA.Expr.ite
-                              (TypedTLA.Expr.and
-                                (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
-                                (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
-                              (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
-                              (TypedTLA.Expr.intLit 0)))
                           (TypedTLA.Expr.add
-                            (TypedTLA.Expr.letIn
-                              "sum.i"
-                              (TypedTLA.Expr.intLit 2)
-                              (TypedTLA.Expr.ite
-                                (TypedTLA.Expr.and
-                                  (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
-                                  (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
-                                (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
-                                (TypedTLA.Expr.intLit 0)))
                             (TypedTLA.Expr.add
-                              (TypedTLA.Expr.letIn
-                                "sum.i"
-                                (TypedTLA.Expr.intLit 3)
-                                (TypedTLA.Expr.ite
-                                  (TypedTLA.Expr.and
-                                    (TypedTLA.Expr.le
-                                      (TypedTLA.Expr.var "sum.lo")
-                                      (TypedTLA.Expr.var "sum.i"))
-                                    (TypedTLA.Expr.le
-                                      (TypedTLA.Expr.var "sum.i")
-                                      (TypedTLA.Expr.var "sum.hi")))
-                                  (TypedTLA.Expr.mapIdx
-                                    (TypedTLA.Expr.var "sum.f")
-                                    (TypedTLA.Expr.var "sum.i"))
-                                  (TypedTLA.Expr.intLit 0)))
                               (TypedTLA.Expr.add
+                                (TypedTLA.Expr.intLit 0)
                                 (TypedTLA.Expr.letIn
                                   "sum.i"
-                                  (TypedTLA.Expr.intLit 4)
+                                  (TypedTLA.Expr.intLit 0)
                                   (TypedTLA.Expr.ite
                                     (TypedTLA.Expr.and
                                       (TypedTLA.Expr.le
@@ -856,8 +717,49 @@ def mInv2 : Expr :=
                                     (TypedTLA.Expr.mapIdx
                                       (TypedTLA.Expr.var "sum.f")
                                       (TypedTLA.Expr.var "sum.i"))
-                                    (TypedTLA.Expr.intLit 0)))
-                                (TypedTLA.Expr.intLit 0))))))))))
+                                    (TypedTLA.Expr.intLit 0))))
+                              (TypedTLA.Expr.letIn
+                                "sum.i"
+                                (TypedTLA.Expr.intLit 1)
+                                (TypedTLA.Expr.ite
+                                  (TypedTLA.Expr.and
+                                    (TypedTLA.Expr.le
+                                      (TypedTLA.Expr.var "sum.lo")
+                                      (TypedTLA.Expr.var "sum.i"))
+                                    (TypedTLA.Expr.le
+                                      (TypedTLA.Expr.var "sum.i")
+                                      (TypedTLA.Expr.var "sum.hi")))
+                                  (TypedTLA.Expr.mapIdx
+                                    (TypedTLA.Expr.var "sum.f")
+                                    (TypedTLA.Expr.var "sum.i"))
+                                  (TypedTLA.Expr.intLit 0))))
+                            (TypedTLA.Expr.letIn
+                              "sum.i"
+                              (TypedTLA.Expr.intLit 2)
+                              (TypedTLA.Expr.ite
+                                (TypedTLA.Expr.and
+                                  (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
+                                  (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
+                                (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
+                                (TypedTLA.Expr.intLit 0))))
+                          (TypedTLA.Expr.letIn
+                            "sum.i"
+                            (TypedTLA.Expr.intLit 3)
+                            (TypedTLA.Expr.ite
+                              (TypedTLA.Expr.and
+                                (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
+                                (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
+                              (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
+                              (TypedTLA.Expr.intLit 0))))
+                        (TypedTLA.Expr.letIn
+                          "sum.i"
+                          (TypedTLA.Expr.intLit 4)
+                          (TypedTLA.Expr.ite
+                            (TypedTLA.Expr.and
+                              (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
+                              (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
+                            (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
+                            (TypedTLA.Expr.intLit 0))))))))
               (TypedTLA.Expr.or
                 (TypedTLA.Expr.or
                   (TypedTLA.Expr.or (TypedTLA.Expr.var "inv.p1") (TypedTLA.Expr.var "inv.p2"))

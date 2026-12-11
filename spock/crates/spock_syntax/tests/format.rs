@@ -354,3 +354,15 @@ fn a_parenthesized_multiline_tuple_takes_its_trailing_comma_inside_the_parenthes
         "type R = ((1_0u16, self, via))..=any 9223372036854775807: -9223372036854775808..=9223372036854775807, within() in x { require false; require let () = via::Some; s };",
     );
 }
+
+#[test]
+fn record_receiver_parentheses_stay_where_a_record_may_not_start() {
+    // Without them, `sum x in S { y }.f()` is a method call on the whole `sum`.
+    let source = "fn f(self) -> Int { sum x in (S { y: 1 }).f() { x } }";
+    assert!(stable(source).contains("sum x in (S { y: 1 }).f() {"));
+    let source = "fn f(self) -> Int { (S { y: 1 }).f() }";
+    assert!(stable(source).contains("    S { y: 1 }.f()\n"));
+    // Random tree 123/118489 of the parser round trip under seed 123.
+    let tree = "fn f(self) -> State { require let (true | false, -3i8, true) = match random State in any { sum } { require let 1_0u16 = 5u8; _ > sum } {  }; y { _a: 9223372036854775807 }(x: sum interface in (Some { y }).State(_..=0i64), s: _a<within, Some> { let 1_0u16: (Some::State, random, s) = false.0; (-9223372036854775808 >> _).1 }) }";
+    assert_eq!(parse(&stable(tree)).unwrap().shape(), parse(tree).unwrap().shape());
+}

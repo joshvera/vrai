@@ -906,6 +906,43 @@ theorem builtinVals_keys (h : builtinVals .keys [x] = .ok w) :
   cases x <;> simp [builtinVals, unsup_ok, pure_ok] at h
   exact ⟨_, rfl, h.symm⟩
 
+theorem builtinVals_unionAll (h : builtinVals .unionAll [x] = .ok w) :
+    ∃ xss parts, x = .set xss ∧ xss.mapM Val.asSet = .ok parts ∧ w = Val.mkSet parts.flatten := by
+  cases x with
+  | set xss =>
+    simp only [builtinVals] at h
+    obtain ⟨parts, hp, hw⟩ := bind_ok.1 h
+    exact ⟨xss, parts, rfl, hp, (pure_ok.1 hw).symm⟩
+  | _ => simp [builtinVals, unsup_ok] at h
+
+theorem builtinVals_subsets (h : builtinVals .subsets [x] = .ok w) :
+    ∃ xs, x = .set xs ∧
+      w = .set (((List.range (xs.length + 1)).flatMap (sublistsLen · xs)).map Val.set) := by
+  cases x with
+  | set xs =>
+    simp only [builtinVals] at h
+    obtain ⟨l, hl, hw⟩ := bind_ok.1 h
+    simp only [subsetsOf] at hl
+    split at hl
+    · exact (throw_ok.1 hl).elim
+    · cases pure_ok.1 hl
+      exact ⟨xs, rfl, (pure_ok.1 hw).symm⟩
+  | _ => simp [builtinVals, unsup_ok] at h
+
+theorem builtinVals_maps (h : builtinVals .maps [x, y] = .ok w) :
+    ∃ ks vs, x = .set ks ∧ y = .set vs ∧
+      w = Val.mkSet ((product (ks.map fun _ => vs)).map fun row => Val.map (ks.zip row)) := by
+  cases x with
+  | set ks =>
+    cases y with
+    | set vs =>
+      simp only [builtinVals] at h
+      split at h
+      · exact (throw_ok.1 h).elim
+      · exact ⟨ks, vs, rfl, rfl, (pure_ok.1 h).symm⟩
+    | _ => simp [builtinVals, unsup_ok] at h
+  | _ => simp [builtinVals, unsup_ok] at h
+
 theorem builtinVals_head (h : builtinVals .head [x] = .ok w) : ∃ ys, x = .seq (w :: ys) := by
   cases x with
   | seq xs => cases xs <;> simp [builtinVals, undef_ok, pure_ok] at h; exact ⟨_, by rw [h]⟩

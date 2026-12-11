@@ -1,0 +1,197 @@
+// Garage's bucket table, replicated as a state-based CRDT, written in today's Spock: no pure
+// traits, so every CRDT instantiation gets its own merge and its own copies of the laws.
+//
+// Source: Garage (Deuxfleurs, S3-compatible object store, Rust), garage_util::crdt and
+// garage_model::bucket_table. A bucket row is `Deletable<BucketParams>`; BucketParams is a
+// struct of CRDT fields (`Lww<T>`, `LwwMap<K, V>`, `Map<K, V>`) whose `merge` merges field by
+// field. `Lww<T: Crdt>` keeps the later write and, on a timestamp tie, merges the two values with
+// T's own merge; writes stamp `max(ts + 1, now)`, so two replicas writing in the same
+// millisecond tie. `bool` and `u64` merge by max (`AutoCrdt`), `Option<T: Eq>` becomes `None`
+// when the two differ, and `Deleted` absorbs everything.
+//
+// Slice modelled: three fields (an alias map, a quota and a website document), deletion, writes
+// at any replica, and pairwise gossip (anti-entropy) that merges one replica's row into another.
+
+type Replica;
+type Alias;
+type Doc;
+
+fn max(a: Int, b: Int) -> Int {
+    if a > b { a } else { b }
+}
+
+// ---- leaf merges (Garage: AutoCrdt for bool and u64, Option<T: Eq>) ----
+
+fn merge_bool(a: Bool, b: Bool) -> Bool { a || b }
+
+fn merge_int(a: Int, b: Int) -> Int { max(a, b) }
+
+fn merge_opt_doc(a: Option<Doc>, b: Option<Doc>) -> Option<Doc> {
+    if a == b { a } else { None }
+}
+
+// ---- Lww<T>: one struct and one merge per payload type (copy 1 of 3, 2 of 3, 3 of 3) ----
+
+struct LwwBool { ts: Int, v: Bool }
+struct LwwInt { ts: Int, v: Int }
+struct LwwDoc { ts: Int, v: Option<Doc> }
+
+fn merge_lww_bool(a: LwwBool, b: LwwBool) -> LwwBool {
+    if b.ts > a.ts { b } else { if b.ts < a.ts { a } else { LwwBool { ts: a.ts, v: merge_bool(a.v, b.v) } } }
+}
+
+fn merge_lww_int(a: LwwInt, b: LwwInt) -> LwwInt {
+    if b.ts > a.ts { b } else { if b.ts < a.ts { a } else { LwwInt { ts: a.ts, v: merge_int(a.v, b.v) } } }
+}
+
+fn merge_lww_doc(a: LwwDoc, b: LwwDoc) -> LwwDoc {
+    if b.ts > a.ts { b } else { if b.ts < a.ts { a } else { LwwDoc { ts: a.ts, v: merge_opt_doc(a.v, b.v) } } }
+}
+
+// ---- LwwMap<Alias, Bool>: pointwise Lww merge (would be one generic Map<K, V: Crdt>) ----
+
+fn merge_aliases(a: Map<Alias, LwwBool>, b: Map<Alias, LwwBool>) -> Map<Alias, LwwBool> {
+    { k -> merge_lww_bool(a[k], b[k]) for k: Alias }
+}
+
+// ---- BucketParams and Deletable<BucketParams> ----
+
+struct Params {
+    aliases: Map<Alias, LwwBool>,
+    quota: LwwInt,
+    website: LwwDoc,
+}
+
+fn merge_params(a: Params, b: Params) -> Params {
+    Params {
+        aliases: merge_aliases(a.aliases, b.aliases),
+        quota: merge_lww_int(a.quota, b.quota),
+        website: merge_lww_doc(a.website, b.website),
+    }
+}
+
+type Row = | Present(Params) | Deleted
+
+fn merge_row(a: Row, b: Row) -> Row {
+    match a {
+        Deleted => Deleted,
+        Present(p) => match b {
+            Deleted => Deleted,
+            Present(q) => Present(merge_params(p, q)),
+        },
+    }
+}
+
+struct State {
+    now: Int,
+    row: Map<Replica, Row>,
+}
+
+impl State {
+    action init() -> State {
+        let p = Params {
+            aliases: { k -> LwwBool { ts: 0, v: false } for k: Alias },
+            quota: LwwInt { ts: 0, v: 0 },
+            website: LwwDoc { ts: 0, v: None },
+        };
+        State { now: 0, row: { r -> Present(p) for r: Replica } }
+    }
+
+    // The node clock (now_msec) advances; writes in the same tick tie.
+    action tick(self) -> State {
+        Self { ..self, now: self.now + 1 }
+    }
+
+    // Lww::update: ts = max(ts + 1, now).
+    action set_quota(self, r: Replica, q: Int) -> State {
+        require let Present(p) = self.row[r];
+        let quota = LwwInt { ts: max(p.quota.ts + 1, self.now), v: q };
+        Self { ..self, row: self.row.update(r, Present(Params { ..p, quota: quota })) }
+    }
+
+    action set_website(self, r: Replica, d: Option<Doc>) -> State {
+        require let Present(p) = self.row[r];
+        let website = LwwDoc { ts: max(p.website.ts + 1, self.now), v: d };
+        Self { ..self, row: self.row.update(r, Present(Params { ..p, website: website })) }
+    }
+
+    action set_alias(self, r: Replica, k: Alias, on: Bool) -> State {
+        require let Present(p) = self.row[r];
+        let e = LwwBool { ts: max(p.aliases[k].ts + 1, self.now), v: on };
+        Self { ..self, row: self.row.update(r, Present(Params { ..p, aliases: p.aliases.update(k, e) })) }
+    }
+
+    action delete(self, r: Replica) -> State {
+        Self { ..self, row: self.row.update(r, Deleted) }
+    }
+
+    // Anti-entropy: `o` merges `r`'s row into its own.
+    action gossip(self, r: Replica, o: Replica) -> State {
+        Self { ..self, row: self.row.update(o, merge_row(self.row[o], self.row[r])) }
+    }
+
+    action next(self) -> State {
+        any {
+            self.tick(),
+            any r: Replica, q in {0, 1} { self.set_quota(r, q) },
+            any r: Replica, d: Doc { self.set_website(r, Some(d)) },
+            any r: Replica { self.set_website(r, None) },
+            any r: Replica, k: Alias, on: Bool { self.set_alias(r, k, on) },
+            any r: Replica { self.delete(r) },
+            any r: Replica, o: Replica { self.gossip(r, o) },
+        }
+    }
+
+    // ---- the CRDT laws, on the rows the replicas actually hold ----
+    // Only the top-level row is checked here; checking each component type's laws too would
+    // need another copy of these three functions per type (six types: 18 functions).
+
+    fn commutative(self) -> Bool {
+        all a: Replica, b: Replica { merge_row(self.row[a], self.row[b]) == merge_row(self.row[b], self.row[a]) }
+    }
+
+    fn associative(self) -> Bool {
+        all a: Replica, b: Replica, c: Replica {
+            merge_row(merge_row(self.row[a], self.row[b]), self.row[c])
+                == merge_row(self.row[a], merge_row(self.row[b], self.row[c]))
+        }
+    }
+
+    fn idempotent(self) -> Bool {
+        all a: Replica { merge_row(self.row[a], self.row[a]) == self.row[a] }
+    }
+
+    fn in_sync(self) -> Bool {
+        all a: Replica, b: Replica { self.row[a] == self.row[b] }
+    }
+
+    fn bounded(self) -> Bool {
+        self.now <= 1 && all r: Replica {
+            match self.row[r] {
+                Deleted => true,
+                Present(p) => p.quota.ts <= 2 && p.website.ts <= 2 && all k: Alias { p.aliases[k].ts <= 2 },
+            }
+        }
+    }
+
+    fn gossips(self, next: State) -> Bool {
+        next == self || exists r: Replica, o: Replica { steps_to(self.gossip(r, o), next) }
+    }
+
+    // Strong eventual consistency's liveness half: once writes stop, replicas converge.
+    fn convergence() -> Temporal {
+        eventually(always(State::gossips)) ==> always(eventually(State::in_sync))
+    }
+}
+
+model mc {
+    type Replica = {r1, r2};
+    type Alias = {a1};
+    type Doc = {d1, d2};
+    init = State::init;
+    next = State::next;
+    invariants = [State::commutative, State::associative, State::idempotent];
+    constraints = [State::bounded];
+    properties = [State::convergence];
+    fairness = [all r: Replica, o: Replica { weakly_fair(|s: State| s.gossip(r, o)) }];
+}

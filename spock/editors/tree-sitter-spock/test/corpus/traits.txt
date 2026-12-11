@@ -69,8 +69,9 @@ impl Pair<Int> {
 
 (source_file
   (impl_declaration
-    (type_parameters
-      (type_identifier))
+    (bounded_type_parameters
+      (type_parameter
+        (type_identifier)))
     (type_identifier)
     (type_arguments
       (type_identifier))
@@ -364,3 +365,81 @@ fn f(s: Seq<Int>) -> Int {
           (block
             (identifier)))
         (identifier)))))
+
+================================================================================
+Pure traits: laws and bounded impls
+================================================================================
+
+trait Crdt {
+    fn merge(self, o: Self) -> Self;
+    law commutative(a: Self, b: Self) { a.merge(b) == b.merge(a) }
+}
+
+impl<T: Crdt + Eq, K> Crdt for Lww<T> {
+    fn merge(self, o: Lww<T>) -> Lww<T> { self }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (trait_declaration
+    (type_identifier)
+    (trait_body
+      (function_signature
+        (identifier)
+        (parameters
+          (self_parameter)
+          (parameter
+            (identifier)
+            (type_identifier)))
+        (type_identifier))
+      (law_declaration
+        (identifier)
+        (parameters
+          (parameter
+            (identifier)
+            (type_identifier))
+          (parameter
+            (identifier)
+            (type_identifier)))
+        (block
+          (binary_expression
+            (method_call_expression
+              (identifier)
+              (field_identifier)
+              (arguments
+                (identifier)))
+            (method_call_expression
+              (identifier)
+              (field_identifier)
+              (arguments
+                (identifier))))))))
+  (impl_declaration
+    (bounded_type_parameters
+      (type_parameter
+        (type_identifier)
+        (type_identifier)
+        (type_identifier))
+      (type_parameter
+        (type_identifier)))
+    (type_identifier)
+    (type_identifier)
+    (type_arguments
+      (type_identifier))
+    (declaration_list
+      (function_declaration
+        (identifier)
+        (parameters
+          (self_parameter)
+          (parameter
+            (identifier)
+            (generic_type
+              (type_identifier)
+              (type_arguments
+                (type_identifier)))))
+        (generic_type
+          (type_identifier)
+          (type_arguments
+            (type_identifier)))
+        (block
+          (self))))))
