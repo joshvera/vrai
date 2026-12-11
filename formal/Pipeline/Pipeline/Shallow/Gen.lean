@@ -571,7 +571,25 @@ partial def evA (c : Ctx) : Action → G (List (List T × SV))
     let rs ← evA c a
     return if g == T.tt then rs else rs.map fun (gs, v) => (g :: gs, v)
   | .any bs => return (← bs.mapM (evA c)).flatten
-  | .oneOf x d a => do
+  | .oneOf x (.setInsert e₁ (.setInsert e₂ .setEmpty)) a => do
+    -- a choice from two Booleans that may not be known (`SymEval.evalOneOfList_bool2`)
+    match ← ev c e₁, ← ev c e₂ with
+    | .bool b, .bool b' =>
+      if (SV.bool b).toVal?.isSome && (SV.bool b').toVal?.isSome then
+        oneOfSet c x (.setInsert e₁ (.setInsert e₂ .setEmpty)) a
+      else
+        let eq := T.mkBeq b b'
+        let guard (g : T) (rs : List (List T × SV)) :=
+          if g == T.ff then [] else if g == T.tt then rs else rs.map fun (gs, w) => (g :: gs, w)
+        let same ← evA (c.bind x (.bool b)) a
+        let f ← evA (c.bind x (.bool T.ff)) a
+        let t ← evA (c.bind x (.bool T.tt)) a
+        return guard eq same ++ guard (T.mkNot eq) (f ++ t)
+    | _, _ => oneOfSet c x (.setInsert e₁ (.setInsert e₂ .setEmpty)) a
+  | .oneOf x d a => oneOfSet c x d a
+
+/-- A choice from a set whose elements are known. -/
+partial def oneOfSet (c : Ctx) (x : String) (d : Expr) (a : Action) : G (List (List T × SV)) := do
     let es ← asSet (← ev c d)
     return (← es.mapM fun (g, v) => do
       if g == T.ff then return []

@@ -124,26 +124,6 @@ instance (x : St) : Decidable (LP x) := by unfold LP; infer_instance
 def LQ (x : St) : Prop := (((((x.sbbbba = 0) ∧ x.sbbbbbb = false) ∧ ((x.sbbbbba + x.sbba_0) = 0)) ∧ x.sba_0 = false) ∧ x.sa_0 = false)
 instance (x : St) : Decidable (LQ x) := by unfold LQ; infer_instance
 
-/-- The ranking's rank. -/
-def rank (x : St) : Int := (((if (((((x.sba_0 = false ∧ x.sba_1 = false) ∧ x.sba_2 = false) ∧ x.sba_3 = false) ∧ x.sbbbbbb = false) ∧ (x.sbbbbba = ((if ((x.sbbbba + 1) ≤ 0) then x.sbba_0 else 0) + ((if ((x.sbbbba + 1) ≤ 1) then x.sbba_1 else 0) + ((if ((x.sbbbba + 1) ≤ 2) then x.sbba_2 else 0) + (if ((x.sbbbba + 1) ≤ 3) then x.sbba_3 else 0)))))) then 0 else (if (((((x.sbbbba + 1) ≤ 1) → x.sba_1 = false) ∧ (((x.sbbbba + 1) ≤ 2) → x.sba_2 = false)) ∧ (((x.sbbbba + 1) ≤ 3) → x.sba_3 = false)) then 1 else 2)) * 4) + x.sbbbba)
-
-/-- The successors by the helper, the fairness action `mFair0`. -/
-def hsuccs (x : St) : List St :=
-  (if (x.sbbbba = 0) then (if ((x.sbbbbbb = true ∨ x.sba_0 = true) ∨ (0 < (x.sbba_0 + x.sbbbbba))) then [{ sa_0 := x.sa_0, sa_1 := x.sa_1, sa_2 := x.sa_2, sa_3 := x.sa_3, sba_0 := false, sba_1 := x.sba_1, sba_2 := x.sba_2, sba_3 := x.sba_3, sbba_0 := x.sbba_0, sbba_1 := x.sbba_1, sbba_2 := x.sbba_2, sbba_3 := x.sbba_3, sbbba_0 := x.sbbba_0, sbbba_1 := x.sbbba_1, sbbba_2 := x.sbbba_2, sbbba_3 := x.sbbba_3, sbbbba := 3, sbbbbba := 0, sbbbbbb := false }] else []) else []) ++
-  (if (x.sa_1 = false ∧ (x.sbbbba = 1)) then [{ sa_0 := x.sa_0, sa_1 := x.sa_1, sa_2 := x.sa_2, sa_3 := x.sa_3, sba_0 := x.sba_0, sba_1 := false, sba_2 := x.sba_2, sba_3 := x.sba_3, sbba_0 := x.sbba_0, sbba_1 := x.sbba_1, sbba_2 := x.sbba_2, sbba_3 := x.sbba_3, sbbba_0 := x.sbbba_0, sbbba_1 := x.sbbba_1, sbbba_2 := x.sbbba_2, sbbba_3 := x.sbbba_3, sbbbba := 0, sbbbbba := (x.sbbbbba + x.sbba_1), sbbbbbb := (x.sba_1 || x.sbbbbbb) }] else []) ++
-  (if (x.sa_2 = false ∧ (x.sbbbba = 2)) then [{ sa_0 := x.sa_0, sa_1 := x.sa_1, sa_2 := x.sa_2, sa_3 := x.sa_3, sba_0 := x.sba_0, sba_1 := x.sba_1, sba_2 := false, sba_3 := x.sba_3, sbba_0 := x.sbba_0, sbba_1 := x.sbba_1, sbba_2 := x.sbba_2, sbba_3 := x.sbba_3, sbbba_0 := x.sbbba_0, sbbba_1 := x.sbbba_1, sbbba_2 := x.sbbba_2, sbbba_3 := x.sbbba_3, sbbbba := 1, sbbbbba := (x.sbbbbba + x.sbba_2), sbbbbbb := (x.sba_2 || x.sbbbbbb) }] else []) ++
-  (if (x.sa_3 = false ∧ (x.sbbbba = 3)) then [{ sa_0 := x.sa_0, sa_1 := x.sa_1, sa_2 := x.sa_2, sa_3 := x.sa_3, sba_0 := x.sba_0, sba_1 := x.sba_1, sba_2 := x.sba_2, sba_3 := false, sbba_0 := x.sbba_0, sbba_1 := x.sbba_1, sbba_2 := x.sbba_2, sbba_3 := x.sbba_3, sbbba_0 := x.sbbba_0, sbbba_1 := x.sbbba_1, sbbba_2 := x.sbbba_2, sbbba_3 := x.sbbba_3, sbbbba := 2, sbbbbba := (x.sbbbbba + x.sbba_3), sbbbbbb := (x.sba_3 || x.sbbbbbb) }] else [])
-
-/-- The state a value encodes. -/
-def dec (v : Val) : St :=
-  { sa_0 := (((((some v).bind Val.fst?).bind (Val.entry? 0)).bind Val.bool?).getD false), sa_1 := (((((some v).bind Val.fst?).bind (Val.entry? 1)).bind Val.bool?).getD false), sa_2 := (((((some v).bind Val.fst?).bind (Val.entry? 2)).bind Val.bool?).getD false), sa_3 := (((((some v).bind Val.fst?).bind (Val.entry? 3)).bind Val.bool?).getD false), sba_0 := ((((((some v).bind Val.snd?).bind Val.fst?).bind (Val.entry? 0)).bind Val.tag?).getD false), sba_1 := ((((((some v).bind Val.snd?).bind Val.fst?).bind (Val.entry? 1)).bind Val.tag?).getD false), sba_2 := ((((((some v).bind Val.snd?).bind Val.fst?).bind (Val.entry? 2)).bind Val.tag?).getD false), sba_3 := ((((((some v).bind Val.snd?).bind Val.fst?).bind (Val.entry? 3)).bind Val.tag?).getD false), sbba_0 := (((((((some v).bind Val.snd?).bind Val.snd?).bind Val.fst?).bind (Val.entry? 0)).bind Val.int?).getD 0), sbba_1 := (((((((some v).bind Val.snd?).bind Val.snd?).bind Val.fst?).bind (Val.entry? 1)).bind Val.int?).getD 0), sbba_2 := (((((((some v).bind Val.snd?).bind Val.snd?).bind Val.fst?).bind (Val.entry? 2)).bind Val.int?).getD 0), sbba_3 := (((((((some v).bind Val.snd?).bind Val.snd?).bind Val.fst?).bind (Val.entry? 3)).bind Val.int?).getD 0), sbbba_0 := ((((((((some v).bind Val.snd?).bind Val.snd?).bind Val.snd?).bind Val.fst?).bind (Val.entry? 0)).bind Val.int?).getD 0), sbbba_1 := ((((((((some v).bind Val.snd?).bind Val.snd?).bind Val.snd?).bind Val.fst?).bind (Val.entry? 1)).bind Val.int?).getD 0), sbbba_2 := ((((((((some v).bind Val.snd?).bind Val.snd?).bind Val.snd?).bind Val.fst?).bind (Val.entry? 2)).bind Val.int?).getD 0), sbbba_3 := ((((((((some v).bind Val.snd?).bind Val.snd?).bind Val.snd?).bind Val.fst?).bind (Val.entry? 3)).bind Val.int?).getD 0), sbbbba := ((((((((some v).bind Val.snd?).bind Val.snd?).bind Val.snd?).bind Val.snd?).bind Val.fst?).bind Val.int?).getD 0), sbbbbba := (((((((((some v).bind Val.snd?).bind Val.snd?).bind Val.snd?).bind Val.snd?).bind Val.snd?).bind Val.fst?).bind Val.int?).getD 0), sbbbbbb := (((((((((some v).bind Val.snd?).bind Val.snd?).bind Val.snd?).bind Val.snd?).bind Val.snd?).bind Val.snd?).bind Val.tag?).getD false) }
-
-theorem dec_enc (x : St) : dec (enc x) = x := by
-  cases x
-  simp only [dec, enc, Option.bind, Val.fst?, Val.snd?, Val.entry?, Val.left?, Val.right?,
-    Val.int?, Val.bool?, Val.tag?_ite, Option.getD, List.getElem?_cons_zero,
-    List.getElem?_cons_succ, Option.map]
-
 set_option maxHeartbeats 4000000 in
 set_option maxRecDepth 100000 in
 theorem lp_eq (x : St) (hC : C x) (hI : I x) :
@@ -178,6 +158,31 @@ theorem q_eq (x : St) (hC : C x) (hI : I x) :
 
 set_option maxHeartbeats 4000000 in
 set_option maxRecDepth 100000 in
+/-- **The region is closed**: a step from `p ∧ ¬q` stays in `p`. -/
+theorem stay (x : St) (hC : C x) (hI : I x) (hp : LP x) (hq : ¬ LQ x) :
+    ∀ y ∈ succs x, C y → LP y := by
+  unfold succs
+  simp only [List.forall_mem_append, forall_mem_ite_nil, List.forall_mem_cons,
+    List.not_mem_nil, false_imp_iff, implies_true, and_true]
+  obtain ⟨-, hI⟩ := hI
+  simp only [C, Ind, I, H, Good, C0, Ind0, Ind1, Ind2, Ind3, H0, H1, H2, H3, LP, LQ] at *
+  rcases x with ⟨sa_0, sa_1, sa_2, sa_3, sba_0, sba_1, sba_2, sba_3, sbba_0, sbba_1, sbba_2, sbba_3, sbbba_0, sbbba_1, sbbba_2, sbbba_3, sbbbba, sbbbbba, sbbbbbb⟩
+  simp only at *
+  all_goals (repeat' first | refine ⟨?_, ?_⟩ | intro _)
+  all_goals grind
+
+/-- The ranking's rank. -/
+def rank (x : St) : Int := (((if (((((x.sba_0 = false ∧ x.sba_1 = false) ∧ x.sba_2 = false) ∧ x.sba_3 = false) ∧ x.sbbbbbb = false) ∧ (x.sbbbbba = ((if ((x.sbbbba + 1) ≤ 0) then x.sbba_0 else 0) + ((if ((x.sbbbba + 1) ≤ 1) then x.sbba_1 else 0) + ((if ((x.sbbbba + 1) ≤ 2) then x.sbba_2 else 0) + (if ((x.sbbbba + 1) ≤ 3) then x.sbba_3 else 0)))))) then 0 else (if (((((x.sbbbba + 1) ≤ 1) → x.sba_1 = false) ∧ (((x.sbbbba + 1) ≤ 2) → x.sba_2 = false)) ∧ (((x.sbbbba + 1) ≤ 3) → x.sba_3 = false)) then 1 else 2)) * 4) + x.sbbbba)
+
+/-- The successors by the helper, the fairness action `mFair0`. -/
+def hsuccs (x : St) : List St :=
+  (if (x.sbbbba = 0) then (if ((x.sbbbbbb = true ∨ x.sba_0 = true) ∨ (0 < (x.sbba_0 + x.sbbbbba))) then [{ sa_0 := x.sa_0, sa_1 := x.sa_1, sa_2 := x.sa_2, sa_3 := x.sa_3, sba_0 := false, sba_1 := x.sba_1, sba_2 := x.sba_2, sba_3 := x.sba_3, sbba_0 := x.sbba_0, sbba_1 := x.sbba_1, sbba_2 := x.sbba_2, sbba_3 := x.sbba_3, sbbba_0 := x.sbbba_0, sbbba_1 := x.sbbba_1, sbbba_2 := x.sbbba_2, sbbba_3 := x.sbbba_3, sbbbba := 3, sbbbbba := 0, sbbbbbb := false }] else []) else []) ++
+  (if (x.sa_1 = false ∧ (x.sbbbba = 1)) then [{ sa_0 := x.sa_0, sa_1 := x.sa_1, sa_2 := x.sa_2, sa_3 := x.sa_3, sba_0 := x.sba_0, sba_1 := false, sba_2 := x.sba_2, sba_3 := x.sba_3, sbba_0 := x.sbba_0, sbba_1 := x.sbba_1, sbba_2 := x.sbba_2, sbba_3 := x.sbba_3, sbbba_0 := x.sbbba_0, sbbba_1 := x.sbbba_1, sbbba_2 := x.sbbba_2, sbbba_3 := x.sbbba_3, sbbbba := 0, sbbbbba := (x.sbbbbba + x.sbba_1), sbbbbbb := (x.sba_1 || x.sbbbbbb) }] else []) ++
+  (if (x.sa_2 = false ∧ (x.sbbbba = 2)) then [{ sa_0 := x.sa_0, sa_1 := x.sa_1, sa_2 := x.sa_2, sa_3 := x.sa_3, sba_0 := x.sba_0, sba_1 := x.sba_1, sba_2 := false, sba_3 := x.sba_3, sbba_0 := x.sbba_0, sbba_1 := x.sbba_1, sbba_2 := x.sbba_2, sbba_3 := x.sbba_3, sbbba_0 := x.sbbba_0, sbbba_1 := x.sbbba_1, sbbba_2 := x.sbbba_2, sbbba_3 := x.sbbba_3, sbbbba := 1, sbbbbba := (x.sbbbbba + x.sbba_2), sbbbbbb := (x.sba_2 || x.sbbbbbb) }] else []) ++
+  (if (x.sa_3 = false ∧ (x.sbbbba = 3)) then [{ sa_0 := x.sa_0, sa_1 := x.sa_1, sa_2 := x.sa_2, sa_3 := x.sa_3, sba_0 := x.sba_0, sba_1 := x.sba_1, sba_2 := x.sba_2, sba_3 := false, sbba_0 := x.sbba_0, sbba_1 := x.sbba_1, sbba_2 := x.sbba_2, sbba_3 := x.sbba_3, sbbba_0 := x.sbbba_0, sbbba_1 := x.sbbba_1, sbbba_2 := x.sbbba_2, sbbba_3 := x.sbbba_3, sbbbba := 2, sbbbbba := (x.sbbbbba + x.sbba_3), sbbbbbb := (x.sba_3 || x.sbbbbbb) }] else [])
+
+set_option maxHeartbeats 4000000 in
+set_option maxRecDepth 100000 in
 theorem helper_eq (x : St) (hC : C x) (hI : I x) :
     m.evA (Model.env (enc x)) mFair0 = ((hsuccs x).map enc, false) := by
   simp only [C, Small, Ind, I, H, Good, C0, Ind0, Ind1, Ind2, Ind3, H0, H1, H2, H3] at hC hI
@@ -190,23 +195,8 @@ theorem helper_succs (x : St) (hC : C x) (hI : I x) :
 
 set_option maxHeartbeats 4000000 in
 set_option maxRecDepth 100000 in
-/-- **The region is closed**: a step from `p ∧ ¬q` stays in `p`. -/
-theorem stay (x : St) (hC : C x) (hI : I x) (hp : LP x) (hq : ¬ LQ x) :
-    ∀ y ∈ succs x, C y → LP y := by
-  unfold succs
-  simp only [List.forall_mem_append, forall_mem_ite_nil, List.forall_mem_cons,
-    List.not_mem_nil, false_imp_iff, implies_true, and_true]
-  obtain ⟨-, hI⟩ := hI
-  simp only [C, Ind, I, H, Good, C0, Ind0, Ind1, Ind2, Ind3, H0, H1, H2, H3, LP, LQ, rank] at *
-  rcases x with ⟨sa_0, sa_1, sa_2, sa_3, sba_0, sba_1, sba_2, sba_3, sbba_0, sbba_1, sbba_2, sbba_3, sbbba_0, sbbba_1, sbbba_2, sbbba_3, sbbbba, sbbbbba, sbbbbbb⟩
-  simp only at *
-  all_goals (repeat' first | refine ⟨?_, ?_⟩ | intro _)
-  all_goals grind
-
-set_option maxHeartbeats 4000000 in
-set_option maxRecDepth 100000 in
-/-- **No step raises the rank** in the region. -/
-theorem edge_le (x : St) (hC : C x) (hI : I x) (hp : LP x) (hq : ¬ LQ x) :
+/-- **No step raises the rank** where `U` holds. -/
+theorem edge_le (x : St) (hC : C x) (hI : I x) (hu : LP x ∧ ¬ LQ x) :
     ∀ y ∈ succs x, C y → rank y ≤ rank x := by
   unfold succs
   simp only [List.forall_mem_append, forall_mem_ite_nil, List.forall_mem_cons,
@@ -221,7 +211,7 @@ theorem edge_le (x : St) (hC : C x) (hI : I x) (hp : LP x) (hq : ¬ LQ x) :
 set_option maxHeartbeats 4000000 in
 set_option maxRecDepth 100000 in
 /-- **A step of the helper lowers it.** -/
-theorem edge_lt (x : St) (hC : C x) (hI : I x) (hp : LP x) (hq : ¬ LQ x) :
+theorem edge_lt (x : St) (hC : C x) (hI : I x) (hu : LP x ∧ ¬ LQ x) :
     ∀ y ∈ hsuccs x, C y → rank y < rank x := by
   unfold hsuccs
   simp only [List.forall_mem_append, forall_mem_ite_nil, List.forall_mem_cons,
@@ -235,7 +225,7 @@ theorem edge_lt (x : St) (hC : C x) (hI : I x) (hp : LP x) (hq : ¬ LQ x) :
 
 set_option maxHeartbeats 4000000 in
 set_option maxRecDepth 100000 in
-theorem rank_nn (x : St) (hC : C x) (hI : I x) (hp : LP x) : 0 ≤ rank x := by
+theorem rank_nn (x : St) (hC : C x) (hI : I x) (hu : LP x ∧ ¬ LQ x) : 0 ≤ rank x := by
   obtain ⟨-, hI⟩ := hI
   simp only [C, Ind, I, H, Good, C0, Ind0, Ind1, Ind2, Ind3, H0, H1, H2, H3, LP, LQ, rank] at *
   rcases x with ⟨sa_0, sa_1, sa_2, sa_3, sba_0, sba_1, sba_2, sba_3, sbba_0, sbba_1, sbba_2, sbba_3, sbbba_0, sbbba_1, sbbba_2, sbbba_3, sbbbba, sbbbbba, sbbbbbb⟩
@@ -246,8 +236,8 @@ theorem rank_nn (x : St) (hC : C x) (hI : I x) (hp : LP x) : 0 ≤ rank x := by
 
 set_option maxHeartbeats 4000000 in
 set_option maxRecDepth 100000 in
-/-- **The helper is enabled** in the region, in the constrained system. -/
-theorem en (x : St) (hC : C x) (hI : I x) (hp : LP x) (hq : ¬ LQ x) :
+/-- **The helper is enabled**, in the constrained system. -/
+theorem en (x : St) (hC : C x) (hI : I x) (hu : LP x ∧ ¬ LQ x) :
     ∃ y ∈ hsuccs x, C y := by
   unfold hsuccs
   simp only [exists_mem_append, exists_mem_ite_nil, exists_mem_cons, exists_mem_nil,
@@ -260,12 +250,8 @@ theorem en (x : St) (hC : C x) (hI : I x) (hp : LP x) (hq : ¬ LQ x) :
   rcases hs_sbbbba with rfl | rfl | rfl | rfl
   all_goals grind
 
-/-- The leads-to's certificate: the shallow model, the rank and the helper. -/
-def leads : ShallowLeads shallow mLeadP mLeadQ where
-  Pp := LP
-  Qp := LQ
-  p_eq := p_eq
-  q_eq := q_eq
+/-- The ranked level. -/
+def exit : ShallowExit shallow fun x => LP x ∧ ¬ LQ x where
   dec := dec
   dec_enc := dec_enc
   rank := rank
@@ -274,11 +260,19 @@ def leads : ShallowLeads shallow mLeadP mLeadQ where
   ha := rfl
   hsuccs := hsuccs
   helper_eq := helper_succs
-  stay := stay
   rank_nn := rank_nn
   en := en
   edge_le := edge_le
   edge_lt := edge_lt
+
+/-- The leads-to's certificate: the shallow model, the rank and the helper. -/
+def leads : ShallowLeads shallow mLeadP mLeadQ where
+  Pp := LP
+  Qp := LQ
+  p_eq := p_eq
+  q_eq := q_eq
+  stay := stay
+  exit := exit
 
 /-- **`four` of `specs/ewd998.spock` has its property `liveness`** under its constraint and its
 fairness, by its `inductive` invariant and the ranking it names. -/

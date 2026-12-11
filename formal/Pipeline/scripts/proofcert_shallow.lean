@@ -3,6 +3,7 @@ import Pipeline.Shallow.InitGen
 import Pipeline.Shallow.Write
 import Pipeline.Surface.Rankings
 import Pipeline.Surface.Gen.Ewd998
+import Pipeline.Surface.Gen.AsyncTerminationDetection
 open Pipeline Pipeline.Surface Pipeline.Shallow TypedTLA
 
 /-! Writes the proof that a model is safe under its constraint, by its `inductive` invariant
@@ -29,7 +30,14 @@ def smallBound : Int := 2 ^ 31
 
 /-- The syntax trees the generator knows: the file's name, the tree's module and definition. -/
 def files : List (String × String × String × File) :=
-  [("ewd998", "Pipeline.Surface.Gen.Ewd998", "Gen.ewd998", Gen.ewd998)]
+  [("ewd998", "Pipeline.Surface.Gen.Ewd998", "Gen.ewd998", Gen.ewd998),
+   ("async_termination_detection", "Pipeline.Surface.Gen.AsyncTerminationDetection",
+     "Gen.asyncTerminationDetection", Gen.asyncTerminationDetection)]
+
+/-- The files each file uses, by name. -/
+def depsOf : String → List String
+  | "ewd998" => ["async_termination_detection"]
+  | _ => []
 
 /-- A structure literal of the fields. -/
 def stLit (as : List (String × String)) : String :=
@@ -127,6 +135,8 @@ structure Gen3 where
   safe : String
   /-- The proof of the model's `leads_to` property, if it has one and a ranking for it. -/
   leads : Option String := none
+  /-- The proof that the model refines its spec, if it has one. -/
+  ref : Option String := none
 
 /-- A `leads_to` property with the one level of its ranking: name, predicates, rank, helper. -/
 structure LeadD where
@@ -155,7 +165,85 @@ structure LeadT where
   rank : T
   hsuccs : List (List T × SV)
 
-def moduleOf (file : File) (treeMod tree fileName model dir : String) : Except String Gen3 := do
+/-- The evaluated parts of a refinement: the mapping, the spec's successors and those of its
+fairness actions at the image, the ranking's rank and helper, and the successors of the model's
+fairness actions. -/
+structure RefT where
+  mv : SV
+  next : List (List T × SV)
+  fair : List (List (List T × SV))
+  rank : T
+  helper : Nat
+  hsuccs : List (List T × SV)
+  mfair : List (List (List T × SV))
+
+/-- What the writer of a ranked level needs of the model's proof. -/
+structure W where
+  pre : String
+  /-- The predicates of `Safe.lean`, to unfold. -/
+  unfoldAll : String
+  fieldPat : String
+  /-- The split on the fields that bound ranges. -/
+  splitTac : String
+  lay : Lay
+
+def heavy : String := "set_option maxHeartbeats 4000000 in\nset_option maxRecDepth 100000 in\n"
+
+/-- Opens the state for a condition that evaluates nothing: `Small` is dropped, the other
+predicates and `more` unfolded, the fields named. -/
+def W.openV (w : W) (more : String) : String :=
+  s!"  obtain ⟨-, hI⟩ := hI\n  simp only [{w.unfoldAll.replace "Small, " ""}, {more}] at *\n" ++
+    s!"  rcases x with {w.fieldPat}\n  simp only at *"
+
+/-- A condition universal over the list `lst` of successors. -/
+def W.listTac (w : W) (lst more : String) : String :=
+  s!"  unfold {lst}\n  simp only [List.forall_mem_append, forall_mem_ite_nil, List.forall_mem_cons,\n" ++
+    "    List.not_mem_nil, false_imp_iff, implies_true, and_true]\n" ++ w.openV more ++
+    "\n  all_goals (repeat' first | refine ⟨?_, ?_⟩ | intro _)\n  all_goals grind\n\n"
+
+/-- One ranked level on the states of `U` (`ShallowExit`), named by `sfx`: the rank, the
+helper's successors and equation, the four conditions and the structure `exit{sfx}`. `u` is
+`U x` as Lean source, `uDefs` what unfolds it. -/
+def exitSrc (w : W) (M : Model) (sfx u uDefs : String) (rank : T) (helper : Nat)
+    (hsuccs : List (List T × SV)) : Except String String := do
+  let some f := M.fairness[helper]? | throw "the helper is not in the fairness"
+  let x := "x"
+  let items ← hsuccs.mapM fun (gs, v) => do return (gs, stLit (← w.lay.assign x v))
+  let fairN := s!"{w.pre}Fair{helper}"
+  let (rk, hs) := (s!"rank{sfx}", s!"hsuccs{sfx}")
+  let more := s!"{uDefs}, {rk}"
+  let hyps := s!"(x : St) (hC : C x) (hI : I x) (hu : {u})"
+  return s!"/-- The ranking's rank. -/\ndef {rk} (x : St) : Int := {T.int x rank}\n\n" ++
+    s!"/-- The successors by the helper, the fairness action `{fairN}`. -/\n" ++
+    s!"def {hs} (x : St) : List St :=\n  {listSrc x items}\n\n" ++
+    heavy ++ s!"theorem helper{sfx}_eq (x : St) (hC : C x) (hI : I x) :\n" ++
+    s!"    {w.pre}.evA (Model.env (enc x)) {fairN} = (({hs} x).map enc, false) := by\n" ++
+    s!"  simp only [{w.unfoldAll}] at hC hI\n  unfold {hs}\n  ev [{fairN}]\n\n" ++
+    s!"theorem helper{sfx}_succs (x : St) (hC : C x) (hI : I x) :\n" ++
+    s!"    ({w.pre}.evA (Model.env (enc x)) {fairN}).1 = ({hs} x).map enc := by\n" ++
+    s!"  rw [helper{sfx}_eq x hC hI]\n\n" ++
+    heavy ++ s!"/-- **No step raises the rank** where `U` holds. -/\n" ++
+    s!"theorem edge_le{sfx} {hyps} :\n    ∀ y ∈ succs x, C y → {rk} y ≤ {rk} x := by\n" ++
+    w.listTac "succs" more ++
+    heavy ++ s!"/-- **A step of the helper lowers it.** -/\n" ++
+    s!"theorem edge_lt{sfx} {hyps} :\n    ∀ y ∈ {hs} x, C y → {rk} y < {rk} x := by\n" ++
+    w.listTac hs more ++
+    heavy ++ s!"theorem rank_nn{sfx} {hyps} : 0 ≤ {rk} x := by\n" ++
+    w.openV more ++ w.splitTac ++ "\n  all_goals grind\n\n" ++
+    heavy ++ "/-- **The helper is enabled**, in the constrained system. -/\n" ++
+    s!"theorem en{sfx} {hyps} :\n    ∃ y ∈ {hs} x, C y := by\n" ++
+    s!"  unfold {hs}\n  simp only [exists_mem_append, exists_mem_ite_nil, exists_mem_cons, exists_mem_nil,\n" ++
+    "    or_false]\n" ++
+    -- the witness depends on the fields that bound ranges: split on them
+    w.openV more ++ w.splitTac ++ "\n  all_goals grind\n\n" ++
+    s!"/-- The ranked level. -/\ndef exit{sfx} : ShallowExit shallow fun x => {u} where\n" ++
+    s!"  dec := dec\n  dec_enc := dec_enc\n  rank := {rk}\n" ++
+    s!"  k := {helper}\n  a := \{ strong := {f.strong}, act := {fairN} }\n  ha := rfl\n" ++
+    s!"  hsuccs := {hs}\n  helper_eq := helper{sfx}_succs\n" ++
+    s!"  rank_nn := rank_nn{sfx}\n  en := en{sfx}\n  edge_le := edge_le{sfx}\n  edge_lt := edge_lt{sfx}\n\n"
+
+def moduleOf (file : File) (deps : List (String × String × String × File))
+    (treeMod tree fileName model dir : String) : Except String Gen3 := do
   let ns := "Pipeline.Proofs.Gen." ++ (dir.splitOn "/").getLast!
   let modBase := ".".intercalate (dir.splitOn "/")
   let M ← elabModel file model
@@ -177,7 +265,21 @@ def moduleOf (file : File) (treeMod tree fileName model dir : String) : Except S
     | none => pure T.tt
   let c : Ctx := { c0 with bounds := boundsOf tyB }
   let lead ← tag "rankings" <| leadOf d.leads (← elabRankings file model)
-  let ((cons, inds, invs, succs, leadT), facts) ← tag "evaluation" <| (do
+  let refd := (elabRefine file (deps.map fun (n, _, _, f) => (n, f)) model).toOption
+  -- the refinement's ranking: the one whose target is not a `leads_to` property
+  let refRank ← tag "rankings" <| do
+    let rs ← elabRankings file model
+    match rs.find? fun r => !(d.leads.any fun (n, _, _) => r.target.endsWith ("::" ++ n)) with
+    | some { cases := [{ guard := none, levels := [{ rank, helper := some k }] }], .. } =>
+      pure (some (rank, k))
+    | some _ => throw "a refinement ranking of more than one case or level, or without a helper"
+    | none => pure none
+  let refL ← tag "the spec's layout" <| refd.mapM fun r => do
+    let (avs, aerr) := r.spec.evA (fun _ => none) r.spec.init
+    if aerr then throw "the spec's init errs"
+    let some (a0 :: as) := some avs | throw "the spec's init gives no state"
+    as.foldlM (fun l v => do l.join (← Lay.ofVal "a" v)) (← Lay.ofVal "a" a0)
+  let ((cons, inds, invs, succs, leadT, refT), facts) ← tag "evaluation" <| (do
     let cons ← M.constraints.mapM fun e => do asBool (← ev c e)
     let inds ← ind.mapM fun e => do asBool (← ev c e)
     let invs ← M.invs.mapM fun e => do asBool (← ev c e)
@@ -189,7 +291,19 @@ def moduleOf (file : File) (treeMod tree fileName model dir : String) : Except S
                  | .fn e => do asInt (← ev c e)
                  | .lit n => pure (T.lit n) : G T),
                hsuccs := ← evA c f.act : LeadT }
-    return (cons, inds, invs, succs, leadT) : G _).run {}
+    let refT ← refd.mapM fun r => do
+      let mv ← ev c r.map
+      let cA : Ctx := { c with env := [("self", mv)] }
+      let some rd := refRank | throw "a refinement without a ranking of one level"
+      let some hf := M.fairness[rd.2]? | throw "the helper is not in the fairness"
+      return ({ mv, next := ← evA cA r.spec.next,
+                fair := ← r.spec.fairness.mapM fun f => evA cA f.act,
+                rank := ← (match rd.1 with
+                  | .fn e => do asInt (← ev c e)
+                  | .lit n => pure (T.lit n) : G T),
+                helper := rd.2, hsuccs := ← evA c hf.act,
+                mfair := ← M.fairness.mapM fun f => evA c f.act } : RefT)
+    return (cons, inds, invs, succs, leadT, refT) : G _).run {}
   let items ← succs.mapM fun (gs, v) => do return (gs, stLit (← l.assign x v))
   let intFlds := flds.filter (·.2) |>.map (·.1)
   let small := if intFlds.isEmpty then "True" else
@@ -207,8 +321,8 @@ def moduleOf (file : File) (treeMod tree fileName model dir : String) : Except S
     s!"namespace {ns}\n\nopen TypedTLA\n\n" ++
     (← modelDefs s!"The model `{model}`" pre M) ++ s!"end {ns}\n"
   let preds := ["C", "Small", "Ind", "I", "H", "Good"]
-  let shallowSrc := "import Pipeline.Model\n\n" ++ header "its shallow model" ++
-    s!"namespace {ns}\n\nopen TypedTLA\n\n" ++
+  let shallowSrc := "import Pipeline.Model\nimport Pipeline.Shallow.Init\n\n" ++ header "its shallow model" ++
+    s!"namespace {ns}\n\nopen TypedTLA Pipeline.Shallow\n\n" ++
     "/-- A state, laid out as the initial states are. -/\nstructure St where\n" ++
     String.join (flds.map fun (n, isInt) => s!"  ({n} : {if isInt then "Int" else "Bool"})\n") ++
     "  deriving DecidableEq\n\n" ++
@@ -224,6 +338,11 @@ def moduleOf (file : File) (treeMod tree fileName model dir : String) : Except S
     "@[irreducible] def Good (x : St) : Prop := I x\n" ++ decInst "Good" ++
     "\n/-- The successors, in `next`'s order. -/\ndef succs (x : St) : List St :=\n  " ++
     listSrc x items ++ "\n\n" ++
+    s!"/-- The state a value encodes. -/\ndef dec (v : Val) : St :=\n  {stLit (l.dec "some v")}\n\n" ++
+    "theorem dec_enc (x : St) : dec (enc x) = x := by\n  cases x\n" ++
+    "  simp only [dec, enc, Option.bind, Val.fst?, Val.snd?, Val.entry?, Val.left?, Val.right?,\n" ++
+    "    Val.int?, Val.bool?, Val.tag?_ite, Option.getD, List.getElem?_cons_zero,\n" ++
+    "    List.getElem?_cons_succ, Option.map]\n\n" ++
     "/-! The ranges and map updates evaluation meets. -/\n\n" ++
     String.join (lemmas.map (·.2)) ++ s!"\nend {ns}\n"
   let defs := preds ++ names "C" cons.length ++ names "Ind" inds.length ++ names "H" invs.length
@@ -316,27 +435,13 @@ def moduleOf (file : File) (treeMod tree fileName model dir : String) : Except S
     s!"/-- **`{model}` of `{fileName}` is safe under its constraint**, by its `inductive` invariant. -/\n" ++
     s!"theorem safe : ElabSafeC {tree} \"{model}\" := ⟨{pre}, model_elab, shallow.safeC⟩\n\n" ++
     s!"end {ns}\n\n#print axioms {ns}.safe\n"
+  let w : W := { pre, unfoldAll, fieldPat, splitTac, lay := l }
   let leadsSrc ← leadT.mapM fun lt => do
-    let hitems ← lt.hsuccs.mapM fun (gs, v) => do return (gs, stLit (← l.assign x v))
-    let some f := M.fairness[lt.d.helper]? | throw "the helper is not in the fairness"
-    let fairN := s!"{pre}Fair{lt.d.helper}"
-    let hyps := "(x : St) (hC : C x) (hI : I x) (hp : LP x) (hq : ¬ LQ x)"
-    -- one tactic for the conditions over a list of successors
-    -- The conditions evaluate nothing: no range needs a split, and `Small` is not needed.
-    let unfoldV := unfoldAll.replace "Small, " "" ++ ", LP, LQ, rank"
-    let openV0 := s!"  obtain ⟨-, hI⟩ := hI\n  simp only [{unfoldV}] at *\n" ++
-      s!"  rcases x with {fieldPat}\n  simp only at *"
-    let openV := openV0 ++ "\n"
-    let listTac (lst : String) :=
-      s!"  unfold {lst}\n  simp only [List.forall_mem_append, forall_mem_ite_nil, List.forall_mem_cons,\n" ++
-      "    List.not_mem_nil, false_imp_iff, implies_true, and_true]\n" ++ openV ++
-      "  all_goals (repeat' first | refine ⟨?_, ?_⟩ | intro _)\n  all_goals grind\n\n"
     let evEq (n e d : String) :=
-      s!"set_option maxHeartbeats 4000000 in\nset_option maxRecDepth 100000 in\n" ++
-      s!"theorem {n}_eq (x : St) (hC : C x) (hI : I x) :\n" ++
+      heavy ++ s!"theorem {n}_eq (x : St) (hC : C x) (hI : I x) :\n" ++
       s!"    {pre}.ev (Model.env (enc x)) {e} = .ok (.bool (decide ({d} x))) := by\n" ++
       s!"  simp only [{unfoldAll}] at hC hI\n  {openSt}\n  all_goals (ev [{e}, {d}]; try grind)\n\n"
-    let heavy := "set_option maxHeartbeats 4000000 in\nset_option maxRecDepth 100000 in\n"
+    let exitS ← exitSrc w M "" "LP x ∧ ¬ LQ x" "LP, LQ" lt.rank lt.d.helper lt.hsuccs
     return "import Pipeline.ShallowLeads\n" ++
       s!"import {modBase}.Safe\n\n" ++
       header s!"the proof of its property `{lt.d.name}`" ++
@@ -348,61 +453,177 @@ def moduleOf (file : File) (treeMod tree fileName model dir : String) : Except S
       s!"theorem leads_elab :\n    Except.map (fun r : Elabd => (r.model, r.leads.lookup \"{lt.d.name}\"))\n" ++
       s!"      (elabFull {tree} \"{model}\") = .ok ({pre}, some ({pre}LeadP, {pre}LeadQ)) := by\n  kernel_rfl\n\n" ++
       s!"/-- The leads-to's premise. -/\ndef LP (x : St) : Prop := {T.prop x lt.p}\n" ++ decInst "LP" ++
-      s!"\n/-- The leads-to's conclusion. -/\ndef LQ (x : St) : Prop := {T.prop x lt.q}\n" ++ decInst "LQ" ++
-      s!"\n/-- The ranking's rank. -/\ndef rank (x : St) : Int := {T.int x lt.rank}\n\n" ++
-      s!"/-- The successors by the helper, the fairness action `{fairN}`. -/\n" ++
-      s!"def hsuccs (x : St) : List St :=\n  {listSrc x hitems}\n\n" ++
-      s!"/-- The state a value encodes. -/\ndef dec (v : Val) : St :=\n  {stLit (l.dec "some v")}\n\n" ++
-      "theorem dec_enc (x : St) : dec (enc x) = x := by\n  cases x\n" ++
-      "  simp only [dec, enc, Option.bind, Val.fst?, Val.snd?, Val.entry?, Val.left?, Val.right?,\n" ++
-      "    Val.int?, Val.bool?, Val.tag?_ite, Option.getD, List.getElem?_cons_zero,\n" ++
-      "    List.getElem?_cons_succ, Option.map]\n\n" ++
+      s!"\n/-- The leads-to's conclusion. -/\ndef LQ (x : St) : Prop := {T.prop x lt.q}\n" ++ decInst "LQ" ++ "\n" ++
       evEq "lp" s!"{pre}LeadP" "LP" ++ evEq "lq" s!"{pre}LeadQ" "LQ" ++
       String.join (["p", "q"].map fun w =>
         s!"theorem {w}_eq (x : St) (hC : C x) (hI : I x) :\n" ++
         s!"    {pre}.ev (Model.env (enc x)) {pre}Lead{w.toUpper} = .ok (.bool true) ↔ L{w.toUpper} x := by\n" ++
         s!"  rw [l{w}_eq x hC hI]; simp\n\n") ++
-      heavy ++ s!"theorem helper_eq (x : St) (hC : C x) (hI : I x) :\n" ++
-      s!"    {pre}.evA (Model.env (enc x)) {fairN} = ((hsuccs x).map enc, false) := by\n" ++
-      s!"  simp only [{unfoldAll}] at hC hI\n  unfold hsuccs\n  ev [{fairN}]\n\n" ++
-      "theorem helper_succs (x : St) (hC : C x) (hI : I x) :\n" ++
-      s!"    ({pre}.evA (Model.env (enc x)) {fairN}).1 = (hsuccs x).map enc := by\n" ++
-      "  rw [helper_eq x hC hI]\n\n" ++
       heavy ++ s!"/-- **The region is closed**: a step from `p ∧ ¬q` stays in `p`. -/\n" ++
-      s!"theorem stay {hyps} :\n    ∀ y ∈ succs x, C y → LP y := by\n" ++ listTac "succs" ++
-      heavy ++ s!"/-- **No step raises the rank** in the region. -/\n" ++
-      s!"theorem edge_le {hyps} :\n    ∀ y ∈ succs x, C y → rank y ≤ rank x := by\n" ++ listTac "succs" ++
-      heavy ++ s!"/-- **A step of the helper lowers it.** -/\n" ++
-      s!"theorem edge_lt {hyps} :\n    ∀ y ∈ hsuccs x, C y → rank y < rank x := by\n" ++ listTac "hsuccs" ++
-      heavy ++ "theorem rank_nn (x : St) (hC : C x) (hI : I x) (hp : LP x) : 0 ≤ rank x := by\n" ++
-      openV0 ++ splitTac ++ "\n  all_goals grind\n\n" ++
-      heavy ++ "/-- **The helper is enabled** in the region, in the constrained system. -/\n" ++
-      s!"theorem en {hyps} :\n    ∃ y ∈ hsuccs x, C y := by\n" ++
-      "  unfold hsuccs\n  simp only [exists_mem_append, exists_mem_ite_nil, exists_mem_cons, exists_mem_nil,\n" ++
-      "    or_false]\n" ++
-      -- the witness depends on the fields that bound ranges: split on them
-      openV0 ++ splitTac ++ "\n  all_goals grind\n\n" ++
+      "theorem stay (x : St) (hC : C x) (hI : I x) (hp : LP x) (hq : ¬ LQ x) :\n" ++
+      "    ∀ y ∈ succs x, C y → LP y := by\n" ++ w.listTac "succs" "LP, LQ" ++
+      exitS ++
       s!"/-- The leads-to's certificate: the shallow model, the rank and the helper. -/\n" ++
       s!"def leads : ShallowLeads shallow {pre}LeadP {pre}LeadQ where\n" ++
-      "  Pp := LP\n  Qp := LQ\n" ++
-      "  p_eq := p_eq\n  q_eq := q_eq\n" ++
-      "  dec := dec\n  dec_enc := dec_enc\n  rank := rank\n" ++
-      s!"  k := {lt.d.helper}\n  a := \{ strong := {f.strong}, act := {fairN} }\n  ha := rfl\n" ++
-      "  hsuccs := hsuccs\n  helper_eq := helper_succs\n" ++
-      "  stay := stay\n  rank_nn := rank_nn\n  en := en\n  edge_le := edge_le\n  edge_lt := edge_lt\n\n" ++
+      "  Pp := LP\n  Qp := LQ\n  p_eq := p_eq\n  q_eq := q_eq\n  stay := stay\n  exit := exit\n\n" ++
       s!"/-- **`{model}` of `{fileName}` has its property `{lt.d.name}`** under its constraint and its\n" ++
       "fairness, by its `inductive` invariant and the ranking it names. -/\n" ++
       s!"theorem leadsTo : ElabLeadsToFC {tree} \"{model}\" \"{lt.d.name}\" :=\n" ++
       "  OfElabLeads.of_parts leads_elab leads.leadsToFC\n\n" ++
       s!"end {ns}\n\n#print axioms {ns}.leadsTo\n"
-  return { model := modelSrc, shallow := shallowSrc, safe := safeSrc, leads := leadsSrc }
+  let refSrc ← match refd, refL, refT with
+    | some r, some lA, some rt => tag "refinement" do
+      let aflds := lA.fields
+      let lit (v : SV) : Except String String := do return stLit (← lA.assign x v)
+      let aitems ← rt.next.mapM fun (gs, v) => do return (gs, ← lit v)
+      let fSrc ← lit rt.mv
+      let copied := (← lA.assign x rt.mv).filterMap fun (_, src) =>
+        if src.startsWith "x." && (src.drop 2).all (fun ch => ch.isAlphanum || ch == '_')
+        then some (src.drop 2).toString else none
+      let (avs, _) := r.spec.evA (fun _ => none) r.spec.init
+      let initsA ← avs.mapM fun v => lit (SV.ofVal v)
+      let nA := r.spec.fairness.length
+      if nA == 0 then throw "a spec without fairness"
+      unless r.spec.fairness.all (!·.strong) do throw "a spec with strong fairness"
+      let depsSrc := "[" ++ ", ".intercalate (deps.map fun (n, _, t, _) => s!"(\"{n}\", Surface.{t})") ++ "]"
+      let memSimp := "List.mem_append, mem_ite_nil, List.mem_cons, List.not_mem_nil, or_false"
+      -- the spec's fairness actions at the image, and a ranked level where each is enabled
+      let afairs ← (List.range nA).mapM fun i => do
+        let items ← (rt.fair[i]?.getD []).mapM fun (gs, v) => do return (gs, ← lit v)
+        let exitS ← exitSrc w M s!"A{i}" s!"∃ a ∈ afair{i} x, a ≠ F x"
+          s!"afair{i}, F, exists_mem_append, exists_mem_ite_nil, exists_mem_cons, exists_mem_nil, or_false, ne_eq, StA.mk.injEq"
+          rt.rank rt.helper rt.hsuccs
+        return s!"/-- The successors of the spec's fairness action `specFair{i}` at the image. -/\n" ++
+          s!"def afair{i} (x : St) : List StA :=\n  {listSrc x items}\n\n" ++
+          heavy ++ s!"theorem afair{i}_eq (x : St) (hC : C x) (hI : I x) :\n" ++
+          s!"    (spec.evA (Model.env (encA (F x))) specFair{i}).1 = (afair{i} x).map encA := by\n" ++
+          s!"  simp only [{unfoldAll}] at hC hI\n  unfold afair{i}\n" ++
+          s!"  ev [specFair{i}, encA, F, spec, evalOneOfList_bool2, ite_nil_append_not,\n" ++
+          "    ite_nil_append_not_assoc, map_nil_ite, map_ite, ite_nil_append_same,\n" ++
+          "    ite_nil_append_same_assoc, List.cons_append, List.nil_append]\n\n" ++ exitS
+      -- the model's fairness actions step as `next` does
+      let msubs ← (List.range M.fairness.length).mapM fun j => do
+        let items ← (rt.mfair[j]?.getD []).mapM fun (gs, v) => do return (gs, stLit (← l.assign x v))
+        return s!"/-- The successors of the model's fairness action `{pre}Fair{j}`. -/\n" ++
+          s!"def fsuccs{j} (x : St) : List St :=\n  {listSrc x items}\n\n" ++
+          heavy ++ s!"theorem mfair{j}_eq (x : St) (hC : C x) (hI : I x) :\n" ++
+          s!"    ({pre}.evA (Model.env (enc x)) {pre}Fair{j}).1 = (fsuccs{j} x).map enc := by\n" ++
+          s!"  simp only [{unfoldAll}] at hC hI\n  unfold fsuccs{j}\n  ev [{pre}Fair{j}]\n\n" ++
+          heavy ++ s!"/-- **The sub-action condition** of `{pre}Fair{j}`. -/\n" ++
+          s!"theorem msub{j} (x : St) : ∀ y ∈ fsuccs{j} x, y ∈ succs x := by\n" ++
+          s!"  unfold fsuccs{j} succs\n  simp only [List.forall_mem_append, forall_mem_ite_nil, List.forall_mem_cons,\n" ++
+          "    List.not_mem_nil, false_imp_iff, implies_true, and_true]\n" ++
+          "  all_goals (repeat' first | refine ⟨?_, ?_⟩ | intro _)\n" ++
+          s!"  all_goals (simp only [{memSimp}]; grind)\n\n"
+      let mfairLit := "[" ++ ", ".intercalate ((List.range M.fairness.length).zip M.fairness |>.map
+        fun (j, f) => s!"(\{ strong := {f.strong}, act := {pre}Fair{j} } : Fair)") ++ "]"
+      let afairLit := "[" ++ ", ".intercalate ((List.range nA).map
+        fun i => s!"(\{ strong := false, act := specFair{i} } : Fair)") ++ "]"
+      let rflsN (n : Nat) := " | ".intercalate ((List.range n).map fun _ => "rfl")
+      let (shapeDefs, initTacSrc) ← initProof
+        { cfg := M.cfg, lay := l, sym := { bounds := [] }, unfoldAll, pre := "r",
+          leaf := some fun as =>
+            -- split on the choices the mapping copies: then the spec's initial states that can
+            -- match are a few, and `simp` drops the others
+            let vs := as.filterMap fun (n, src) =>
+              if copied.contains n && src.all (fun ch => ch.isAlphanum || ch == '_') && !(src.all Char.isDigit)
+                && src != "true" && src != "false" then some src else none
+            let cases := String.join (vs.eraseDups.map fun v => s!"cases {v} <;> ")
+            s!"(by\n        refine (fun h => ⟨h, ?_⟩) (by simp only [{unfoldAll}]; grind)\n" ++
+            s!"        simp only [{unfoldAll}] at h\n" ++
+            s!"        {cases}(simp only [F, initsA, List.mem_cons, List.not_mem_nil, or_false, StA.mk.injEq,\n" ++
+            "          Bool.not_true, Bool.not_false, Bool.false_eq_true, false_and, and_false, false_or,\n" ++
+            "          or_false, true_and, and_true] at h ⊢ <;> grind))" } M.init
+      pure <| some <|
+        "import Pipeline.ShallowRef\n" ++
+        String.join (deps.map fun (_, md, _, _) => s!"import {md}\n") ++
+        s!"import {modBase}.Safe\n\n" ++
+        header "the proof that it refines its spec" ++
+        s!"namespace {ns}\n\nopen TypedTLA Pipeline.SymEval Pipeline.Shallow\n\n" ++
+        "set_option linter.unusedSimpArgs false\n\n" ++
+        (← modelDefs "The spec" "spec" r.spec) ++
+        defsOf "TypedTLA.Expr" [s!"{pre}Map"] [r.map] ++
+        s!"/-- The files `{fileName}` uses. -/\ndef deps : List (String × Surface.File) := {depsSrc}\n\n" ++
+        "set_option maxRecDepth 100000 in\n" ++
+        "/-- **The spec and the mapping are the ones `elabRefine` gives.** -/\n" ++
+        s!"theorem refine_elab :\n    Surface.elabRefine Surface.{tree} deps \"{model}\" = .ok \{ model := {pre}, spec := spec, map := {pre}Map } := by\n  kernel_rfl\n\n" ++
+        "/-- A state of the spec, laid out as its initial states are. -/\nstructure StA where\n" ++
+        String.join (aflds.map fun (n, isInt) => s!"  ({n} : {if isInt then "Int" else "Bool"})\n") ++
+        "  deriving DecidableEq\n\n" ++
+        s!"def encA (a : StA) : Val :=\n  {lA.enc "a"}\n\n" ++
+        s!"/-- The mapping. -/\ndef F (x : St) : StA :=\n  {fSrc}\n\n" ++
+        s!"/-- The spec's successors of the image, in its `next`'s order. -/\n" ++
+        s!"def asuccs (x : St) : List StA :=\n  {listSrc x aitems}\n\n" ++
+        "/-- The spec's initial states. -/\ndef initsA : List StA :=\n  [" ++ ",\n   ".intercalate initsA ++ "]\n\n" ++
+        heavy ++ "theorem map_eq (x : St) (h : Good x) :\n" ++
+        s!"    {pre}.ev (Model.env (enc x)) {pre}Map = .ok (encA (F x)) := by\n" ++
+        s!"  {openSt}\n  all_goals (ev [{pre}Map, encA, F]; try grind)\n\n" ++
+        heavy ++ "theorem next_eqA (x : St) (hC : C x) (hI : I x) :\n" ++
+        "    (spec.evA (Model.env (encA (F x))) spec.next).1 = (asuccs x).map encA := by\n" ++
+        s!"  simp only [{unfoldAll}] at hC hI\n  unfold asuccs\n" ++
+        "  ev [specNext, encA, F, spec, evalOneOfList_bool2, ite_nil_append_not,\n" ++
+        "    ite_nil_append_not_assoc, map_nil_ite, map_ite, ite_nil_append_same,\n" ++
+        "    ite_nil_append_same_assoc, List.cons_append, List.nil_append]\n\n" ++
+        heavy ++ "/-- **The step simulation**, also into the states the constraint excludes. -/\n" ++
+        "theorem sim (x : St) (hC : C x) (hI : I x) :\n    ∀ y ∈ succs x, I y → F y ∈ asuccs x ∨ F y = F x := by\n" ++
+        "  unfold succs F asuccs\n  simp only [List.forall_mem_append, forall_mem_ite_nil, List.forall_mem_cons,\n" ++
+        "    List.not_mem_nil, false_imp_iff, implies_true, and_true]\n" ++ w.openV "Small" ++ splitTac ++ "\n" ++
+        "  all_goals (repeat' first | refine ⟨?_, ?_⟩ | intro _)\n" ++
+        s!"  all_goals (simp only [{unfoldAll.replace "Small, " ""}, {memSimp}, StA.mk.injEq] at *; grind (splits := 100))\n\n" ++
+        "set_option maxRecDepth 100000 in\n" ++
+        "theorem specInit_eq : spec.evA (fun _ => none) spec.init = (initsA.map encA, false) := by\n  kernel_rfl\n\n" ++
+        shapeDefs ++ heavy ++
+        "/-- **The initial states map to the spec's**, by `init`'s choices. -/\n" ++
+        s!"theorem initA : AllOk (fun s => ∃ x, s = enc x ∧ (C x ∧ I x) ∧ F x ∈ initsA)\n" ++
+        s!"    ({pre}.evA (fun _ => none) {pre}.init) := by\n" ++
+        s!"  show AllOk _ (evalActionM {pre}.cfg _ {pre}Init)\n  unfold {pre}Init\n" ++ initTacSrc ++ "\n" ++
+        s!"theorem init_sim : ∀ s ∈ ({pre}.evA (fun _ => none) {pre}.init).1,\n" ++
+        "    ∃ x, s = enc x ∧ C x ∧ I x ∧ spec.Init (encA (F x)) := by\n" ++
+        "  intro s hs\n  obtain ⟨x, rfl, ⟨hC, hI⟩, hA⟩ := initA.2 s hs\n" ++
+        "  refine ⟨x, rfl, hC, hI, ?_⟩\n" ++
+        "  show encA (F x) ∈ (spec.evA (fun _ => none) spec.init).1\n" ++
+        "  rw [specInit_eq]\n  exact List.mem_map_of_mem hA\n\n" ++
+        String.join afairs ++ String.join msubs ++
+        "/-- The successors of the spec's fairness actions, by index. -/\n" ++
+        "def afair (i : Nat) (x : St) : List StA :=\n  match i with\n" ++
+        String.join ((List.range nA).map fun i => s!"  | {i} => afair{i} x\n") ++ "  | _ => []\n\n" ++
+        s!"/-- **`{model}` refines its spec**, over the shallow model. -/\n" ++
+        s!"def ref : ShallowRef shallow spec {pre}Map where\n" ++
+        "  StA := StA\n  encA := encA\n  F := F\n  map_eq := map_eq\n  asuccs := asuccs\n" ++
+        "  next_eqA := next_eqA\n  init_sim := init_sim\n  sim := sim\n" ++
+        s!"  weak := fun b hb => by\n    have hb : b ∈ {afairLit} := hb\n" ++
+        s!"    simp only [List.mem_cons, List.not_mem_nil, or_false] at hb\n    rcases hb with {rflsN nA} <;> rfl\n" ++
+        "  afair := afair\n" ++
+        "  fair_eq := fun i b hb x hC hI => by\n    match i with\n" ++
+        String.join ((List.range nA).map fun i =>
+          s!"    | {i} =>\n      have hb : (some (\{ strong := false, act := specFair{i} } : Fair)) = some b := hb\n" ++
+          s!"      cases hb\n      exact afair{i}_eq x hC hI\n") ++
+        s!"    | _ + {nA} => exact absurd hb (by simp [spec])\n" ++
+        "  exit := fun i => match i with\n" ++
+        String.join ((List.range nA).map fun i => s!"    | {i} => exitA{i}\n") ++
+        s!"    | _ + {nA} => exitA0.mono fun x h => by simp [afair] at h\n" ++
+        s!"  sub := fun a ha x hC hI s hs => by\n    have ha : a ∈ {mfairLit} := ha\n" ++
+        s!"    simp only [List.mem_cons, List.not_mem_nil, or_false] at ha\n    rcases ha with {rflsN M.fairness.length}\n" ++
+        String.join ((List.range M.fairness.length).map fun j =>
+          s!"    · have hs : s ∈ ({pre}.evA (Model.env (enc x)) {pre}Fair{j}).1 := hs\n" ++
+          s!"      rw [mfair{j}_eq x hC hI] at hs\n      obtain ⟨y, hy, rfl⟩ := List.mem_map.1 hs\n" ++
+          s!"      exact List.mem_map_of_mem (msub{j} x y hy)\n") ++ "\n" ++
+        s!"/-- **`{model}` of `{fileName}` refines its spec** under its constraint, its fairness and the\n" ++
+        "spec's, by its `inductive` invariant, the mapping and the ranking it names; the steps into the\n" ++
+        "states the constraint excludes simulate too. -/\n" ++
+        s!"theorem refines : Surface.ElabRefinesC Surface.{tree} deps \"{model}\" :=\n" ++
+        "  ⟨_, refine_elab, rfl, ref.constrainedRefines, ref.simOut⟩\n\n" ++
+        s!"end {ns}\n\n#print axioms {ns}.refines\n"
+    | _, _, _ => pure none
+  return { model := modelSrc, shallow := shallowSrc, safe := safeSrc, leads := leadsSrc, ref := refSrc }
 
 def main (args : List String) : IO UInt32 := do
   let [fileName, model, dir] := args
     | IO.eprintln "usage: proofcert_shallow FILE MODEL DIR"; return 2
   let some (treeMod, tree, file) := files.lookup fileName
     | IO.eprintln s!"no tree for {fileName}"; return 2
-  match moduleOf file treeMod tree s!"specs/{fileName}.spock" model dir with
+  let deps := (depsOf fileName).filterMap fun n => (files.lookup n).map fun (md, t, f) => (n, md, t, f)
+  match moduleOf file deps treeMod tree s!"specs/{fileName}.spock" model dir with
   | .error e => IO.eprintln e; return 1
   | .ok o =>
     IO.FS.createDirAll dir
@@ -410,4 +631,5 @@ def main (args : List String) : IO UInt32 := do
     IO.FS.writeFile s!"{dir}/Shallow.lean" o.shallow
     IO.FS.writeFile s!"{dir}/Safe.lean" o.safe
     if let some src := o.leads then IO.FS.writeFile s!"{dir}/Leads.lean" src
+    if let some src := o.ref then IO.FS.writeFile s!"{dir}/Ref.lean" src
     return 0
