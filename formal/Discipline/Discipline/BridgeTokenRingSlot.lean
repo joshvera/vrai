@@ -41,7 +41,7 @@ theorem slot_behaviour_subst_of (E : Emitted L c fuel labels t₀) (S : Safe c f
     {b₁ : Behavior (Val × Option Nat)}
     (hb : ((EModel.ofIR L c fuel labels).toSpec slot (· = none)).IsBehavior b₁) :
     ∃ e, IRBehavior c fuel labels e ∧
-      ∀ k, (b₁ k).1 = plug L.cf (e k) P ∧ carrier L.cf (e k) = some (encS (b₁ k).2) := by
+      ∀ k, (b₁ k).1 = plugL L.cf (e k) P ∧ carrierL L.cf (e k) = some (encS (b₁ k).2) := by
   obtain ⟨e, he, hk⟩ := ir_behaviour_subst E S slot_hsim (I₁ := (· = none))
     (fun _ h => h ▸ t₀_slot) hb
   exact ⟨e, he, fun k => let ⟨h₁, t, ht, hR⟩ := hk k; ⟨h₁, hR ▸ ht⟩⟩
@@ -52,14 +52,14 @@ with the same data state and a carrier that encodes the slot. -/
 theorem slot_behaviour_subst_next {b₁ : Behavior (Val × Option Nat)}
     (hb : ((EModel.ofIR L c fuel nextLabels).toSpec slot (· = none)).IsBehavior b₁) :
     ∃ e, IRBehavior c fuel nextLabels e ∧
-      ∀ k, (b₁ k).1 = plug L.cf (e k) P ∧ carrier L.cf (e k) = some (encS (b₁ k).2) :=
+      ∀ k, (b₁ k).1 = plugL L.cf (e k) P ∧ carrierL L.cf (e k) = some (encS (b₁ k).2) :=
   slot_behaviour_subst_of next_emitted next_safe hb
 
 /-- **Substitution, for the listed actions** `pass(0..2)` and `deliver`. -/
 theorem slot_behaviour_subst {b₁ : Behavior (Val × Option Nat)}
     (hb : ((EModel.ofIR L c fuel ringLabels).toSpec slot (· = none)).IsBehavior b₁) :
     ∃ e, IRBehavior c fuel ringLabels e ∧
-      ∀ k, (b₁ k).1 = plug L.cf (e k) P ∧ carrier L.cf (e k) = some (encS (b₁ k).2) :=
+      ∀ k, (b₁ k).1 = plugL L.cf (e k) P ∧ carrierL L.cf (e k) = some (encS (b₁ k).2) :=
   slot_behaviour_subst_of ring_emitted ring_safe hb
 
 theorem pass_label : labelB L (pass, [.int 0]) = true := by decide +kernel
@@ -68,12 +68,12 @@ theorem pass_label : labelB L (pass, [.int 0]) = true := by decide +kernel
 state and the empty slot, has a step to the data state of `s₁`. The substitution is not about
 a model that cannot move. -/
 theorem slot_step : ∃ x', (EModel.ofIR L c fuel labels).step slot (pass, [.int 0])
-    (plug L.cf s₀ P, none) (plug L.cf s₁ P, x') := by
+    (plugL L.cf s₀ P, none) (plugL L.cf s₁ P, x') := by
   obtain ⟨log, d, x', hrun, hs₁, -, -⟩ := slot_pass_good_run
   refine ⟨x', (step_seval slot encS _ _ _ _).2 ⟨T, translate_ok, pass_label, log, d, x', ?_, ?_⟩⟩
   · rw [frame0_plug]
     exact hrun
-  · rw [hs₁, plug_plug]
+  · rw [hs₁, plugL_plugL]
 
 /-! ## Attempts -/
 
@@ -84,14 +84,14 @@ theorem slot_fsim (keep : Err → Bool) : FSim keep (fun s t => t = encS s) Eq s
     cases cmd with
     | call n k args =>
       cases k with
-      | none =>
+      | nil =>
         simp only [tableOut] at ho
         split at ho <;> cases ho
         exact hR
-      | some _ => cases ho; exact hR
-    | fill _ => cases ho; exact hR) keep
+      | cons _ _ => cases ho; exact hR
+    | fill _ _ => cases ho; exact hR) keep
 
-theorem slot_world₀ : World (fun s t => t = encS s) (plug L.cf s₀ P, (none : Option Nat))
+theorem slot_world₀ : World (fun s t => t = encS s) (plugL L.cf s₀ P, (none : Option Nat))
     (split L.cf s₀) :=
   ⟨rfl, by simpa [split, carrier_s₀] using t₀_slot⟩
 
@@ -111,10 +111,10 @@ abbrev slotStep : AState (Val × Option Nat) → Attempt Label W Ob A →
 /-- The driver theorem over the one-slot network, for any labels the bridge covers. -/
 theorem slot_attempts_path_of (E : Emitted L c fuel labels t₀) (S : Safe c fuel labels)
     {w' : Val × Option Nat}
-    (hs : Steps (slotStep keep M N view) (.live (plug L.cf s₀ P, none)) atts (.live w'))
+    (hs : Steps (slotStep keep M N view) (.live (plugL L.cf s₀ P, none)) atts (.live w'))
     (hlab : ∀ ln ∈ linesOf atts, ln.lab ∈ labels) :
     ∃ s', Steps (IRLine L c fuel view) s₀ (linesOf atts) s' ∧
-      carrier L.cf s' = some (encS w'.2) ∧ w'.1 = plug L.cf s' P := by
+      carrierL L.cf s' = some (encS w'.2) ∧ w'.1 = plugL L.cf s' P := by
   obtain ⟨s', t', hp, hc, hd, hR⟩ := ir_attempts_path slot_hsim (slot_fsim keep) M N view
     E S (.init ring_init rfl) carrier_s₀ t₀_slot hs hlab
   exact ⟨s', hp, hR ▸ hc, hd⟩
@@ -124,18 +124,18 @@ network: the lines of every execution from the initial state that ends in a stat
 of `next` steps of the IR model from `s₀`, and the slot encodes the carrier of the path's
 end. -/
 theorem slot_attempts_path_next {w' : Val × Option Nat}
-    (hs : Steps (slotStep keep M N view) (.live (plug L.cf s₀ P, none)) atts (.live w'))
+    (hs : Steps (slotStep keep M N view) (.live (plugL L.cf s₀ P, none)) atts (.live w'))
     (hlab : ∀ ln ∈ linesOf atts, ln.lab ∈ nextLabels) :
     ∃ s', Steps (IRLine L c fuel view) s₀ (linesOf atts) s' ∧
-      carrier L.cf s' = some (encS w'.2) ∧ w'.1 = plug L.cf s' P :=
+      carrierL L.cf s' = some (encS w'.2) ∧ w'.1 = plugL L.cf s' P :=
   slot_attempts_path_of keep M N view next_emitted next_safe hs hlab
 
 /-- **The driver theorem on the ring, for the listed actions.** -/
 theorem slot_attempts_path {w' : Val × Option Nat}
-    (hs : Steps (slotStep keep M N view) (.live (plug L.cf s₀ P, none)) atts (.live w'))
+    (hs : Steps (slotStep keep M N view) (.live (plugL L.cf s₀ P, none)) atts (.live w'))
     (hlab : ∀ ln ∈ linesOf atts, ln.lab ∈ ringLabels) :
     ∃ s', Steps (IRLine L c fuel view) s₀ (linesOf atts) s' ∧
-      carrier L.cf s' = some (encS w'.2) ∧ w'.1 = plug L.cf s' P :=
+      carrierL L.cf s' = some (encS w'.2) ∧ w'.1 = plugL L.cf s' P :=
   slot_attempts_path_of keep M N view ring_emitted ring_safe hs hlab
 
 omit [DecidableEq W] in
@@ -143,7 +143,7 @@ omit [DecidableEq W] in
 the initial state. The hypothesis of `slot_attempts_path` is met with a log that is not
 empty. -/
 theorem slot_one_line : ∃ (atts : List (Attempt Label W Ob A)) (w' : Val × Option Nat)
-    (ops : List W), Steps (slotStep keep M N view) (.live (plug L.cf s₀ P, none)) atts (.live w') ∧
+    (ops : List W), Steps (slotStep keep M N view) (.live (plugL L.cf s₀ P, none)) atts (.live w') ∧
       linesOf atts = [{ lab := (pass, [.int 0]), ops := ops }] := by
   obtain ⟨x', hst⟩ := slot_step (labels := ringLabels)
   obtain ⟨a, tr, hr⟩ := (Prog.toTransition_handle _ _ _ _).1 hst
@@ -155,10 +155,10 @@ theorem slot_one_line : ∃ (atts : List (Attempt Label W Ob A)) (w' : Val × Op
 network writes one line, and that line is a step of the IR's `pass(0)` from `s₀` to a state
 whose carrier encodes the slot the network is left with. -/
 theorem slot_one_line_path : ∃ (atts : List (Attempt Label W Ob A)) (w' : Val × Option Nat),
-    Steps (slotStep keep M N view) (.live (plug L.cf s₀ P, none)) atts (.live w') ∧
+    Steps (slotStep keep M N view) (.live (plugL L.cf s₀ P, none)) atts (.live w') ∧
       (linesOf atts).length = 1 ∧
-      ∃ s', IRStep c fuel (pass, [.int 0]) s₀ s' ∧ carrier L.cf s' = some (encS w'.2) ∧
-        w'.1 = plug L.cf s' P := by
+      ∃ s', IRStep c fuel (pass, [.int 0]) s₀ s' ∧ carrierL L.cf s' = some (encS w'.2) ∧
+        w'.1 = plugL L.cf s' P := by
   obtain ⟨atts, w', ops, hs, hlines⟩ := slot_one_line keep M N view
   have hlab : ∀ ln ∈ linesOf atts, ln.lab ∈ ringLabels := by
     rw [hlines]
@@ -187,7 +187,7 @@ theorem ring_acheck_sound {entries : List (ALine Label W Ob A)}
 
 /-- **The validator answers on every log of the one-slot network and does not reject it.** -/
 theorem slot_attempts_answered {o₁ : AState (Val × Option Nat)}
-    (hs : Steps (slotStep keep M N view) (.live (plug L.cf s₀ P, none)) atts o₁) (n : Nat) :
+    (hs : Steps (slotStep keep M N view) (.live (plugL L.cf s₀ P, none)) atts o₁) (n : Nat) :
     ∃ res, acheck Closer.id n (irH L c fuel) M N (irActs L c fuel Val) (fun v => view v.1)
         [split L.cf s₀] (logOf atts) = some res ∧ res.isRejected = false :=
   let ⟨res, h, hr, _⟩ := ir_attempts_answered slot_hsim (slot_fsim keep) M N view slot_world₀ hs n
@@ -197,7 +197,7 @@ theorem slot_attempts_answered {o₁ : AState (Val × Option Nat)}
 ends (in a state or in a partial line): the validator does not reject it, so its lines are
 `IRLine` steps from `s₀`. -/
 theorem slot_log_path {o₁ : AState (Val × Option Nat)}
-    (hs : Steps (slotStep keep M N view) (.live (plug L.cf s₀ P, none)) atts o₁)
+    (hs : Steps (slotStep keep M N view) (.live (plugL L.cf s₀ P, none)) atts o₁)
     (hlab : ∀ ln ∈ linesOf atts, ln.lab ∈ ringLabels) :
     ∃ s', Steps (IRLine L c fuel view) s₀ (linesOf atts) s' := by
   obtain ⟨res, hv, hrej⟩ := slot_attempts_answered keep M N view hs 0
@@ -215,12 +215,12 @@ whose carrier encodes the slot. -/
 theorem slot_commit {tr : List (Event OpE)} {w₁ : Val × Option Nat}
     {y₁ : Prog OpE (Val × Option Nat) Err Unit}
     (hpre : PrefixL (worldH Val slot) (irActs L c fuel (Option Nat) (pass, [.int 0]))
-      (plug L.cf s₀ P, none) tr w₁ y₁) :
+      (plugL L.cf s₀ P, none) tr w₁ y₁) :
     ∃ tr' o₁, RunL (worldH Val slot) y₁ w₁ tr' o₁ ∧
       RunL (worldH Val slot) (irActs L c fuel (Option Nat) (pass, [.int 0]))
-        (plug L.cf s₀ P, none) (tr ++ tr') o₁ ∧
+        (plugL L.cf s₀ P, none) (tr ++ tr') o₁ ∧
       ∀ w₁', o₁ = .ok () w₁' → ∃ s', IRStep c fuel (pass, [.int 0]) s₀ s' ∧
-        carrier L.cf s' = some (encS w₁'.2) ∧ w₁'.1 = plug L.cf s' P := by
+        carrierL L.cf s' = some (encS w₁'.2) ∧ w₁'.1 = plugL L.cf s' P := by
   obtain ⟨tr', o₁, hy, hx, hgood⟩ := ir_driver_commit (l := (pass, [.int 0])) rfl
     ring_emitted.pair carrier_s₀
     (ring_safe s₀ (.init ring_init rfl) _ List.mem_cons_self) slot_hsim (total_table _) (noLoop_table _)

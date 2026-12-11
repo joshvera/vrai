@@ -168,6 +168,8 @@ structure St where
   /-- Derived fields: owner type, name, the method's key, and type. -/
   derived : List (Nat × String × Ty) := []
   body : Body := { ctx := .fn }
+  /-- `self_ty`: the type `Self` names, inside an `impl` (its signatures and bodies). -/
+  selfTy? : Option Ty := none
   /-- The callable whose body is being checked, for the recursive-action check. -/
   within : Option String := none
   /-- For each callable, the callables its body calls, asks `enabled` of, or steps. -/
@@ -406,6 +408,14 @@ def withBody {α} (b : Body) (f : M α) : M α := do
   modify fun s => { s with body := b }
   let r ← tryCatch f fun d => do modify (fun s => { s with body := outer }); throw d
   modify fun s => { s with body := outer }
+  return r
+
+/-- Runs `f` with `Self` naming `t`, restoring the outer one after. -/
+def withSelfTy {α} (t : Option Ty) (f : M α) : M α := do
+  let outer := (← get).selfTy?
+  modify fun s => { s with selfTy? := t }
+  let r ← tryCatch f fun d => do modify (fun s => { s with selfTy? := outer }); throw d
+  modify fun s => { s with selfTy? := outer }
   return r
 
 def freshBody (ctx : Ctx) : Body := { ctx }
