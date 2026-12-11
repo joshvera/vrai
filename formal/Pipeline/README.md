@@ -842,6 +842,37 @@ Not done:
 - `FxFair` is not part of `FxRefines`; a model whose fairness action is not a sub-action of
   `next` gets the safety part only.
 
+## Non-vacuity checks (`Proofs/Nonvacuity*.lean`)
+
+A positive verdict is vacuous if the model has nothing to check: one reachable state, an
+invariant that no state falsifies, a refinement mapping with one value, or a fairness condition
+that is never enabled. `Proofs/Nonvacuity.lean` decides, for each of the 45 positive verdicts on
+elaborated corpus models (`nonvacSafe`, `nonvacRefine`):
+
+* more than one reachable state (under the constraints);
+* every invariant, step property and the terminal predicate is false at some state near the
+  reachable set (a one-point mutant or a field crossover of a reachable state, typed or not);
+* every fairness action of the model takes a state-changing step at some reachable state;
+* for a refinement, the mapping takes at least two values on the reachable states, and every
+  fairness condition of the spec is enabled at some image.
+
+The checks are compiled (`native_decide`, 23 s); `scripts/axioms.lean` reads every theorem in
+`Pipeline.Proofs.Nonvacuity` from the environment and fails on fewer than 50. Two clauses fail
+where noted, and are pinned instead: `allocator_implementation` `three_clients` has 9 of its 43
+weak-fairness conditions never enabled (`allocatorDeadFairness`), and `phantom` `avoids`' one
+fairness action is never a step of `next`, by design (`phantomAvoids_untaken`).
+
+Negative controls, verdicts that hold but say less than their names suggest:
+
+* The hand-written token ring (`tokenRing33` ... `tokenRing66`, and the IR variants): `init` is
+  every typed state and `some_token` holds of every map (`someToken3_tautology`), so `Safe` says
+  only that `next` keeps the counters in range. A ring whose `next` jumps to any configuration
+  is `Safe` too (`havoc33_safe`, and `havocSix_safe` for the elaborated `six`) and fails the
+  liveness check (`havoc33_notStab`). The liveness theorems are the content.
+* `token_ring.spock` `lossy`: a lost send is a self-loop after substitution, so the model has
+  `bag`'s states and state-changing steps (`lossy_eq_bag`). `tokenRingLossy` and the `live`
+  refinement over `Lossy` exercise no loss.
+
 ## Theorems
 
 | Theorem | Model | States | Checked by | Time |

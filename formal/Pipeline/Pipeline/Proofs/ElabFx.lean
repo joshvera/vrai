@@ -38,7 +38,10 @@ theorem tokenRingBag : ElabSafeFx Gen.effectsTokenRing "bag" :=
 theorem tokenRingFifo : ElabSafeFx Gen.effectsTokenRing "fifo" :=
   elabSafeFxK (fuel := 100) (by decide +kernel)
 
-/-- Over a network that may lose the token, and says so. -/
+/-- Over the `lossy` network. Its lost send returns the network unchanged and `pass` then keeps
+the token, so a loss is a self-loop: the substituted model has `bag`'s 6 states and the same
+state-changing steps (`Proofs.Nonvacuity.Lossy.lossy_eq_bag`). No reachable behaviour loses a
+token, and this verdict says nothing `tokenRingBag` does not. -/
 theorem tokenRingLossy : ElabSafeFx Gen.effectsTokenRing "lossy" :=
   elabSafeFxK (fuel := 100) (by decide +kernel)
 

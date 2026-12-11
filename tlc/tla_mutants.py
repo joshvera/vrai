@@ -186,8 +186,10 @@ def check(tlccert, ex_path, examples, jar, d, name, files):
             f" instances, depth {depth.group(1) if depth else '?'}]")
     else:
         run([sys.executable, os.path.join(here, "emit.py"), "--force", world, cert])
-        forced = ": pass" in run([tlccert, "--world", world, cert]).stdout
-        outcome = "forced certificate passes" if forced else "refused"
+        out = run([tlccert, "--world", world, cert]).stdout
+        # A forced certificate tlccert cannot load was not refused by the check.
+        outcome = ("forced certificate passes" if ": pass" in out else
+                   "refused" if ": fail (" in out else f"tlccert error: {out.strip()[-160:]}")
     agree = (verdict, outcome.split(" [")[0]) in {("holds", "certified"), ("violated", "refused")}
     return ("agree" if agree else "DISAGREE"), f"TLC {verdict}; pipeline {outcome}"
 

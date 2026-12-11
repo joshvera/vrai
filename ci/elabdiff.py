@@ -14,7 +14,7 @@ usage: elabdiff.py gen     PIPELINE AST_DIR GEN_DIR [--check]
        elabdiff.py props   PIPELINE AST_DIR SPOCK_DIR EXPECTED [--spock-bin BIN]
        elabdiff.py verdicts PIPELINE AST_DIR SPOCK_BIN WORK --min-agree N [--timeout S]
                            [--allow FILE] [--spock DIR] [--only SUBSTR] [--jobs J]
-                           [--models FILE]
+                           [--models FILE] [--refused LEDGER]
        elabdiff.py trir    PIPELINE GRAPHS_JSONL IR_DIR WORK [--all] [--expected FILE]
                            [--max-states N] [--samples K] [--timeout S] [--max-wider N]
 
@@ -57,6 +57,8 @@ verdicts the binary users run against Lean, on every model `elabModel` accepts: 
          disagreement not listed in ALLOW (`spec model | why`), on a listed one that agrees,
          on an engine `internal` error, and on fewer than N agreeing models.
          `--models FILE` keeps only the listed `spec model` lines (the PR subset).
+         `--refused LEDGER` holds the census' refusals (the whole corpus, whatever
+         --models keeps) against LEDGER, as `diff` does.
 trir     F0019 S4d, the typed translator (`Pipeline/Surface/Tr`) beyond `elab`: `pipeline
          trcensus` (which models the translator accepts, its refusals by reason), then
          `pipeline trirdiff`, the pointwise diff against spock's IR, of every model the
@@ -486,10 +488,21 @@ def model_key(line):
 # What the diff does not compare: a refusal, counted against ci/elab_refused.txt.
 NOT_COMPARED = ("rejected", "no_ir")
 
+def census_refusals(every):
+    """The models of census lines `elabModel` refuses, as ci/elab_refused.txt names them."""
+    return {model_key(l): f"census: {reason(l['error'])}" for l in every if not l["ok"]}
+
+REFUSED_HEADER = [
+    "The corpus models `elabdiff.py diff` does not compare: elabModel refuses them",
+    "(census), the diff rejects them, or spock has no IR for them. CI fails on a refusal",
+    "not listed here and on a listed model that is compared now (ci/refusals.py).",
+    "`elabdiff.py verdicts --refused` holds its census refusals against the same list.",
+    "Regenerate with `elabdiff.py diff ... --refused ci/elab_refused.txt --update-refusals`."]
+
 def diff(a):
     every = census(a, quiet=True)
     lines = [l for l in every if l["ok"]]
-    refused = {model_key(l): f"census: {reason(l['error'])}" for l in every if not l["ok"]}
+    refused = census_refusals(every)
     specs = specs_by_ast(a.spock, a.ast)
     allow = set(open(a.allow).read().split()) if a.allow else set()
     results, c = [], collections.Counter()
@@ -534,11 +547,7 @@ def diff(a):
     compared = {r["model"] for r in results if r["class"] not in NOT_COMPARED}
     # A partial run (--only) sees a few models: the ledger is the whole corpus'.
     ledger_ok = a.only or not a.refused or refusals.check(
-        a.refused, refused, compared, a.update_refusals,
-        ["The corpus models `elabdiff.py diff` does not compare: elabModel refuses them",
-         "(census), the diff rejects them, or spock has no IR for them. CI fails on a refusal",
-         "not listed here and on a listed model that is compared now (ci/refusals.py).",
-         "Regenerate with `elabdiff.py diff ... --refused ci/elab_refused.txt --update-refusals`."])
+        a.refused, refused, compared, a.update_refusals, REFUSED_HEADER)
     if c["mismatch"] or c["crash"] or c["timeout"] or not ledger_ok:
         sys.exit(1)
 
@@ -795,6 +804,12 @@ def spock_class(rep):
 def verdicts(a):
     every = census_lines(a.pipeline, a.ast, a.spock)
     lines = [l for l in every if l["ok"]]
+    # The census covers the whole corpus whatever --models selects, so its refusals are held
+    # against the ledger on every run but --only's. A model Lean leaves `unknown` (over the
+    # time or state budget, which depends on the runner) is not in the ledger: --min-agree
+    # bounds those.
+    ledger_ok = a.only or not a.refused or refusals.check(
+        a.refused, census_refusals(every), {model_key(l) for l in lines})
     spec_of = specs_by_ast(a.spock, a.ast)
     subset = None
     if a.models:
@@ -912,7 +927,7 @@ def verdicts(a):
     print(json.dumps(summary))
     for r in stale:
         print(f"listed in {a.allow} but agrees now: {r['spec']} {r['model']}")
-    if fresh or stale or count["agree"] < a.min_agree:
+    if fresh or stale or count["agree"] < a.min_agree or not ledger_ok:
         sys.exit(1)
 
 def main():
@@ -952,6 +967,7 @@ def main():
     v.add_argument("--timeout", type=int, default=300); v.add_argument("--allow")
     v.add_argument("--spock", default="spock"); v.add_argument("--only")
     v.add_argument("--jobs", type=int, default=os.cpu_count()); v.add_argument("--models")
+    v.add_argument("--refused", help="the ledger of census refusals (ci/elab_refused.txt)")
     v.set_defaults(f=verdicts)
     x = sub.add_parser("trir"); x.add_argument("pipeline"); x.add_argument("graphs"); x.add_argument("ir")
     x.add_argument("work"); x.add_argument("--max-states", type=int, default=300)

@@ -132,7 +132,9 @@ theorem schedulingAllocatorSimple :
   elabRefinesN (by native_decide)
 
 /-- **`allocator_implementation.spock`, `three_clients`, refines `scheduling_allocator::main`**
-via `State::as_scheduling` (17,701 states; 43 weakly fair actions give the spec's 7). -/
+via `State::as_scheduling` (17,701 states; 43 weakly fair actions give the spec's 7). 9 of the 43 (`r_req`, `r_alloc`,
+`r_ret` on the empty resource set, per client) are never enabled, so 34 do any work
+(`Proofs.Nonvacuity.allocatorDeadFairness`). -/
 theorem allocatorImplementationScheduling :
     ElabRefines Gen.allocatorImplementation allocatorDeps "three_clients" 0 :=
   elabRefinesN (by native_decide)

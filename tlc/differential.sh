@@ -11,6 +11,7 @@ set -euo pipefail
 out=$(realpath "$1"); d="$out/differential"; mkdir -p "$d"
 spock=spock/target/release/spock
 bin=formal/Cert/.lake/build/bin
+source tlc/verdict.sh
 failed=0
 pairs=(
   "peterson two_procs peterson"
@@ -74,11 +75,7 @@ sys.exit(0 if ranked == len(pairs) and differ >= 2 else 1)
 PY
 for p in "ewd840 ewd840__ring_of_3" "cache write_through_cache__live" "allocator scheduling_allocator__refinement"; do
   read -r tlc b <<< "$p"
-  if "$bin/tlccert" --world "$out/$tlc.world.json" "$d/$b.flat.json" | grep -q ": pass:"; then
-    echo "$tlc: a flattened transported ranking passed"; failed=1
-  else
-    echo "$tlc: a flattened transported ranking fails"
-  fi
+  expect_refused "$tlc" "a flattened transported ranking" "$bin/tlccert" --world "$out/$tlc.world.json" "$d/$b.flat.json"
 done
 # The cache with its strong helper weakened: spock refuses it, so its World is the live
 # certificate carried with the weakened program.
@@ -107,9 +104,7 @@ elif ! grep -qF "$expect" <<< "$why"; then
   echo "cache_weak: no certificate from Spock's World, but not because \"$expect\": $why"; failed=1
 fi
 python3 tlc/emit.py --force "$d/weak.world.json" "$d/weak.forced.json" > /dev/null
-if "$bin/tlccert" --world "$d/weak.world.json" "$d/weak.forced.json" | grep -q ": pass:"; then
-  echo "cache_weak: the forced certificate of Spock's World passed tlccert"; failed=1
-fi
+expect_refused cache_weak "the forced certificate of Spock's World" "$bin/tlccert" --world "$d/weak.world.json" "$d/weak.forced.json"
 # Sensitivity: each seeded change to a Spock World must make it differ from TLC's.
 python3 - "$d" <<'PY' || failed=1
 import json, subprocess, sys
