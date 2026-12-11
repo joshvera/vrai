@@ -89,6 +89,7 @@ jobs:
             spock:
               - "spock/**"
               - "ci/proof_certs.sh"
+              - "ci/determinism.py"
               - ".github/workflows/spock.yml"
               - ".github/workflows/gate.yml"
             spockir:
