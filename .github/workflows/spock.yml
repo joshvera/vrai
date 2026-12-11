@@ -39,6 +39,13 @@ jobs:
           (cd spock/plugins/pypi/spock-trace && PYTHONPATH=src python3 -m pytest -q -p no:cacheprovider tests)
           (cd spock/plugins/npm/spock-trace && npm install --no-audit --no-fund && npm test)
           (cd spock/plugins/rubygems/spock-trace && ruby -Ilib -Itest -e 'Dir["test/*_test.rb"].each { |f| require_relative f }')
+      - name: quint-connect-ts and drive on the same cache, one test per difference (plugins/compare)
+        working-directory: spock/plugins/compare/quint-connect
+        env:
+          SPOCK_BIN: ${{ github.workspace }}/spock/target/debug/spock
+        run: |
+          npm install --no-audit --no-fund
+          PATH=$PWD/node_modules/.bin:$PATH npm test
       - name: drive in Rust, Python, TypeScript and Ruby makes the same runs (plugins/crosscheck.py)
         run: |
           SPOCK_BIN=spock/target/debug/spock CARGO="cargo +1.97" python3 spock/plugins/crosscheck.py

@@ -19,6 +19,8 @@ Upstream's (leostera/spock) per-language `spock-trace` packages, vendored from u
 - **`gate_failed`:** the fork's name for a failed coverage gate (exit 16), which the runners
   read as v1's `coverage`.
 
+[`compare/quint-connect`](compare/quint-connect) runs the same cache under quint-connect-ts and `drive`, one test per difference.
+
 [`crosscheck.py`](crosscheck.py) drives one system from Rust and from each package and checks
 that a seed gives the same run in all four. CI runs the packages' tests and it, in
 `spock / rust-tests`.

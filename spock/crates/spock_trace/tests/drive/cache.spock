@@ -2,6 +2,9 @@
 // back in memory; it reaches the disk when the cache writes it back. The cache writes back
 // on its own, a step no test gives and no log shows, or when a test calls `flush`.
 //
+// `bounded` holds at most two keys back and refuses a put of a third until a flush, a guard
+// of its own: `spock/plugins/compare` drives it to show what probing disabled inputs finds.
+//
 // `background` makes the cache's own write-backs hidden steps, which may come between any
 // two observations. `hook` drives them instead: the test calls `flush`, and the cache never
 // writes back by itself.
@@ -52,6 +55,12 @@ impl State {
         }
     }
 
+    // A put of a key not held back needs room: at most two keys are held back.
+    action put_bounded(self, k: Key, v: Val) -> State {
+        require self.pending[k] != None || { j for j: Key if self.pending[j] != None }.len() < 2;
+        self.put(k, v)
+    }
+
     action on_its_own(self) -> State {
         any {
             any k: Key, v: Val { self.put(k, v) },
@@ -62,6 +71,13 @@ impl State {
     action on_request(self) -> State {
         any {
             any k: Key, v: Val { self.put(k, v) },
+            self.flush(),
+        }
+    }
+
+    action bounded_request(self) -> State {
+        any {
+            any k: Key, v: Val { self.put_bounded(k, v) },
             self.flush(),
         }
     }
@@ -80,4 +96,11 @@ model hook {
     type Val = {x, y};
     init = State::init;
     next = State::on_request;
+}
+
+model bounded {
+    type Key = {a, b, c};
+    type Val = {x, y};
+    init = State::init;
+    next = State::bounded_request;
 }
