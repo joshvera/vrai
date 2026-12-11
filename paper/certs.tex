@@ -1,0 +1,504 @@
+\documentclass[acmsmall,nonacm,screen,acmthm=false]{acmart}
+
+% Draft. Do not distribute outside the project without asking the authors.
+% Placeholders are marked \placeholder{...}; they render as red boxes and must
+% all be filled from measured runs before any release. No number inside a
+% placeholder is a result.
+
+\usepackage{stmaryrd}
+\usepackage{tabularx}
+\usepackage{listings}
+\usepackage{enumitem}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\emergencystretch=1.5em
+
+\definecolor{vulcan}{HTML}{167282}
+\definecolor{vulcanbg}{HTML}{F5F8F8}
+\definecolor{codegray}{HTML}{556066}
+\definecolor{rulegray}{HTML}{D5DCDE}
+\definecolor{phred}{HTML}{B3261E}
+\hypersetup{colorlinks=true,linkcolor=vulcan,citecolor=vulcan,urlcolor=vulcan}
+
+\settopmatter{printacmref=false,printccs=false,printfolios=true}
+\renewcommand\footnotetextcopyrightpermission[1]{}
+\setlength{\abovecaptionskip}{6pt}
+\setlength{\textfloatsep}{14pt plus 2pt minus 4pt}
+\setlength{\floatsep}{12pt plus 2pt minus 2pt}
+
+\theoremstyle{definition}
+\newtheorem{definition}{Definition}[section]
+\theoremstyle{plain}
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{corollary}[theorem]{Corollary}
+\theoremstyle{remark}
+\newtheorem{remark}{Remark}[section]
+
+\lstdefinelanguage{Spock}{
+  morekeywords={type,struct,impl,action,fn,model,let,require,any,all,choose,in,if,else,match,for,self,Self,true,false,invariants,properties,inductive,fairness,deadlock,const,symmetry,init,next,interface,sum},
+  sensitive=true,
+  morecomment=[l]{//},
+  morestring=[b]"
+}
+\lstdefinelanguage{Lean4}{
+  morekeywords={inductive,structure,def,theorem,lemma,where,match,with,if,then,else,fun,let,in,by,Prop,Type,noncomputable,abbrev,deriving,namespace,end,exists,forall},
+  sensitive=true,
+  morecomment=[l]{--},
+  morestring=[b]"
+}
+\lstset{
+  basicstyle=\ttfamily\footnotesize,
+  keywordstyle=\bfseries\color{vulcan},
+  commentstyle=\color{codegray},
+  stringstyle=\color{teal!60!black},
+  backgroundcolor=\color{vulcanbg},
+  frame=single,
+  rulecolor=\color{rulegray},
+  framerule=0.4pt,
+  xleftmargin=6pt,
+  xrightmargin=6pt,
+  aboveskip=0pt,
+  belowskip=0pt,
+  columns=fullflexible,
+  keepspaces=true,
+  showstringspaces=false,
+  breaklines=true
+}
+
+\newcommand{\ttla}{\textsc{Typed TLA}}
+\newcommand{\tla}{\textsc{TLA+}}
+\newcommand{\spock}{Spock}
+\newcommand{\vrai}{\textsc{Vrai}}
+\newcommand{\sem}[1]{\llbracket #1 \rrbracket}
+\newcommand{\kw}[1]{\ensuremath{\mathsf{#1}}}
+\newcommand{\Act}{\kw{Act}}
+\newcommand{\Prog}{\kw{Prog}}
+\newcommand{\Run}{\kw{Run}}
+\newcommand{\Halts}{\kw{Halts}}
+\newcommand{\Diverges}{\kw{Diverges}}
+\newcommand{\wlp}{\kw{wlp}}
+\newcommand{\wpD}{\kw{wp}^{D}}
+\newcommand{\wpop}{\kw{wp}}
+\newcommand{\wpA}{\kw{wp}^{\exists}}
+\newcommand{\toT}{\kw{toTransition}}
+\newcommand{\WF}{\mathsf{WF}}
+\newcommand{\SF}{\mathsf{SF}}
+\newcommand{\idrel}{\mathrm{Id}}
+\newcommand{\leanid}[1]{\texttt{\small #1}}
+\newcommand{\ub}{\_\allowbreak}
+\newcommand{\placeholder}[1]{\par\smallskip\noindent\fcolorbox{phred}{phred!6}{\parbox{0.95\linewidth}{\small\color{phred}\textbf{PLACEHOLDER.} #1}}\par\smallskip}
+\newcommand{\ph}[1]{\fcolorbox{phred}{phred!6}{\small\color{phred}\textbf{[#1]}}}
+
+\begin{document}
+
+\title{Complete Certificates for Fair Stuttering Refinement}
+\subtitle{A Lean-checked format with weak and strong fairness and hidden state, independent of the specification language}
+
+\author{Josh Vera}
+\affiliation{%
+  \institution{Affiliation TBD}
+  \country{TBD}}
+\author{Co-authors to be decided}
+\affiliation{%
+  \institution{TBD}
+  \country{TBD}}
+\authorsaddresses{}
+
+\begin{abstract}
+A model checker that reports ``the implementation refines the specification under fairness'' asks to be trusted on the hardest verdict it gives: the abstract behaviour is existentially quantified, the mapping hides state, the two sides stutter differently, and fairness of the abstract actions must be derived from fairness of the concrete ones. We give a certificate format for this verdict and a checker for it in Lean~4.
+
+A certificate is the reachable graph of the concrete model, an abstract state per node, an abstract \emph{segment} per edge, and, per abstract fairness condition, a bit per node and a lexicographic ranking over the model's own fair actions. We prove three things. The checker is \emph{sound}: if it passes, every fair concrete behaviour maps, up to stuttering of observations, to an abstract behaviour that is weakly fair, and strongly fair where required. The ranking rule is \emph{complete}: on the labelled graph a passing ranking exists if and only if no fair path violates the progress property, for weakly and strongly fair helpers, and this lifts to concrete behaviours when the enumerations are exact. And the format is \emph{independent of the specification language}: the checker is written against an interface of enumerations and Boolean tests with stated directions, instantiated for the Spock model checker, whose engine emits the complete ranking, and for TLC through its state-graph dump.
+
+For Spock, every declared refinement of the corpus is certified, 24 refinements of 20 models, the largest corpus refinement at 29,279 states, and a storage model of the redb database at 3.8 million states; 55 of 55 seeded wrong certificates are rejected; a Lean evaluator of Spock's IR agrees with its Rust engine on every compared step of 199 of 255 corpus models. The proofs have no \texttt{sorry} and use Lean's three standard axioms. We state the trust base precisely: the IR evaluator is total and structural, action bodies denote programs of the step language of the companion paper, and soundness is stated over that denotation; small certificates are checked by Lean's kernel, giving a theorem about the model up to the front end, and larger ones run as compiled code; the engine is tested, not proved.
+\end{abstract}
+
+\keywords{refinement, stuttering, fairness, certifying model checking, proof certificates, ranking functions, Lean 4, TLA+, translation validation}
+
+\maketitle
+\raggedbottom
+
+\paragraph{Draft status and artifact scope.}
+This is a working draft, split from an earlier combined draft; the companion paper~\cite{vera2026vrai} covers the specification language and its semantics. Red boxes mark results that are not yet proved or measured; no statement or number in a red box is a result. The Lean development is in the private repository \texttt{joshvera/spock-composed-semantics}: the certificate checker (\texttt{formal/Cert}, 5,491 Lean lines), the IR evaluator (\texttt{formal/SpockIR}, 1,317 lines) and the Rust emitter on the branch of pull request~1 at \texttt{0e3dfa9}; the simulation theory is also on \texttt{main} at \texttt{d5f4622}. Two branches stacked on pull request~1 are not yet merged: forward-backward certificates (pull request~2, \texttt{dea45be}) and the TLC instance (pull request~5, \texttt{8b55707}). The total IR evaluator with its denotation is on \texttt{main} at \texttt{b534460}. \spock{} is the fork \texttt{joshvera/spock}, branch \texttt{test-generation}, at \texttt{ced3c59} for the implementation and \texttt{90e1827} for the IR diff. The kernel-scale measurements (Table~\ref{tab:kernel}) were taken in the separate leslie-sim development on synthetic certificates, not on \spock{} output. None of these proofs verifies the Rust engine, its JIT, or the front end from source to IR.
+
+% ============================================================================
+\section{Introduction}
+\label{sec:intro}
+
+Refinement is how a TLA-style development says that a detailed model implements an abstract one: every behaviour of the model, viewed through a mapping that hides its internal state, is a behaviour of the specification, up to stuttering, and satisfies the specification's fairness~\cite{lamport1994tla,abadi1991existence}. Explicit-state model checkers decide this for finite instances. A violation comes with a counterexample trace that anyone can replay. A pass comes with nothing.
+
+The asymmetry matters more for refinement than for invariants. An invariant pass can be re-derived from the reachable set by a few lines of code. A refinement pass depends on an abstract behaviour the checker constructed implicitly, on how it matched one concrete step to several abstract ones, and on a liveness argument, usually a search for fair cycles, whose correctness under strong fairness is easy to get wrong. A certifying model checker~\cite{namjoshi2001certifying} emits evidence instead, and a small checker validates it~\cite{necula1997pcc}.
+
+\paragraph{Thesis.}
+Stuttering refinement with weak and strong fairness and hidden state has a certificate format whose checker is proved sound in Lean and whose ranking rule is proved complete, independently of the specification language.
+
+\paragraph{Contributions.}
+\begin{itemize}[leftmargin=1.5em,itemsep=3pt,topsep=4pt]
+  \item \textbf{Fair observational simulation (Section~\ref{sec:refine}).} A forward simulation with observation functions and per-pair obligations in the shape of Lamport's WF2 and SF2 yields refinement up to stuttering of observations with transfer of weak and strong fairness (\leanid{FairObsSim.refines}). Simulations compose structurally (\leanid{FairObsSim.comp}), across layers with different fairness index types (\leanid{compVia}). The in-segment clause for strong fairness cannot be dropped (\leanid{gap\ub no\ub sf}).
+  \item \textbf{A certificate format and a sound checker (Section~\ref{sec:certs}).} The format is an indexed graph with segments and rankings; the checker is a Boolean function over a $\kw{LiveOracle}$, the executable side of a pair of specifications. If the check passes, refinement with fairness holds (\leanid{LiveOracle.refines}, \leanid{refines\ub spec}). Soundness alone can be vacuous: a model that never steps and declares fairness on an action outside its next-state relation has no fair behaviour, and its certificate used to pass. The checker therefore also decides machine closure of the model's fairness, exactly for weak and strong helpers (\leanid{LGraph.mcB\ub iff}), so every finite run extends to a fair behaviour and a pass is never vacuous (\leanid{certify\ub fair\ub extension}, \leanid{certify\ub nonvacuous}).
+  \item \textbf{Completeness of the ranking rule (Section~\ref{sec:complete}).} On the labelled graph, a ranking that passes exists iff no fair path violates progress (\leanid{LGraph.check\ub iff}). On concrete behaviours the same holds under an explicit exactness hypothesis on the oracle and reachability of every node (\leanid{live\ub iff}). So a model whose liveness holds and which the emitter cannot rank is a bug in the emitter or the engine, not a limit of the format.
+  \item \textbf{Two instantiations (Section~\ref{sec:inst}).} For Spock, the oracle is built from the model's IR alone and the whole check is one function, $\kw{certify}$, with a soundness theorem (\leanid{certify\ub sound}) and a totality theorem that rules out evaluator errors read as empty successor lists (\leanid{certify\ub total}). For TLC, the same unchanged \kw{LiveOracle.check} runs on an oracle over the explicit state graphs TLC dumps (\leanid{TlcCert.certify\ub sound}); nine refinements from \texttt{tlaplus/Examples} pass, and TLC's own refinement check agrees on each.
+  \item \textbf{Translation validation of the emitting engine (Section~\ref{sec:tv}).} The Lean evaluator that defines the oracle's specifications is diffed against Spock's Rust engine on random walks of 199 of 255 corpus models, with no disagreement.
+  \item \textbf{A precise trust base (Section~\ref{sec:trust}).} We say what a pass means today, measure where kernel checking of certificates stops, and state the result, in progress, that removes the evaluator from the trusted base.
+\end{itemize}
+
+\paragraph{What we do not claim.}
+Completeness is of the ranking rule, given the graph and the segments: it is not completeness of forward simulation for refinement, which fails without prophecy or backward simulation~\cite{abadi1991existence,lynch1995forward}; forward-backward certificates, with a completeness theorem for finite abstract specifications, are in Section~\ref{sec:backward}. The mathematics of ranking under fairness is classical (Section~\ref{sec:related}); what is new is the mechanized checker for refinement with hidden state, the mechanized completeness of its ranking rule, and the language-independent interface. Up to a few hundred nodes the check is a kernel-checked theorem about the model; beyond that it runs as compiled Lean code. The Rust engine is tested against the evaluator, not proved. Spock's front end, the JSON decoders, and the reading of its fairness declarations are trusted.
+
+% ============================================================================
+\section{Overview}
+\label{sec:overview}
+
+\paragraph{A two-phase counter.}
+The abstract specification is a ticker: a natural number that may increase by one, with weak fairness on the tick. The concrete model is a pair of a number and a phase bit; one action flips the bit from false to true, and another, enabled when the bit is true, increments the number and clears the bit. Observing only the number, the model refines the ticker: a flip is matched by an abstract stutter and an increment by a tick. Fairness needs an argument. The tick is always enabled abstractly, but concretely the increment is enabled only in the second phase, so weak fairness of the increment alone does not give a tick: the flip must be fair too. This is Lamport's WF2 situation~\cite{lamport1994tla}: the abstract action $A$ is implemented by a concrete action $C$ that is enabled later than $A$, and a \emph{helpful} action leads there.
+
+\paragraph{What the certificate says.}
+For the counter modulo a bound, the certificate lists the reachable nodes, each with the abstract number it maps to; for each edge, the abstract segment (a stutter or a tick); and for the one fairness pair, a bit $q$ per node (here true everywhere, since the tick is always enabled) and a ranking of one level per node: rank~1 with the flip as helper at a first-phase node, rank~0 with the increment as helper at a second-phase node. The $C$ edges are the increments, recognized from their segments, which show a tick. The checker confirms that each successor the oracle enumerates is an edge, that each segment is a path of the abstract specification changing the observation at most once, that the helper named at a node is enabled there, and that every non-$C$ edge either drops the rank or is not a step of the helper. Such certificates for small instances are checked by the Lean kernel directly (\leanid{tp3Live\ub check}, yielding \leanid{tp3\ub live\ub spec}; with a strongly fair helper, \leanid{sfLive\ub check}, which fails if the helper is made weak, \leanid{sfLive\ub needs\ub strong}).
+
+\paragraph{What the theorems add.}
+Soundness says the Boolean check implies the temporal statement, for every behaviour. Completeness says the emitter is never stuck for a ranking when the property holds on the graph, so the format loses nothing relative to the engine's own fair-cycle search. The interface says none of this mentions Spock.
+
+% ============================================================================
+\section{Fair Observational Simulation}
+\label{sec:refine}
+
+Behaviours are infinite sequences of states; a specification is an initial predicate and a next-state relation, and its behaviours are those of $\mathit{Init} \wedge \Box[\mathit{Next}]$, so the concrete side may stutter and terminating or quiescent models are covered. Weak and strong fairness of an action are TLA's~\cite{lamport1994tla}. Fairness is always stated on $\langle A\rangle_v$, the steps of $A$ that change $v$: raw weak fairness is vacuous on a reflexive action (\leanid{wf\ub reflexive\ub constant}).
+
+\begin{definition}[Fair observational simulation]
+A $\kw{FairObsSim}$ between a concrete and an abstract specification consists of a relation $R$, observation functions $\mathit{obs}_c$, $\mathit{obs}_a$ with $R\,s\,a \Rightarrow \mathit{obs}_c\,s = \mathit{obs}_a\,a$, and for each fairness pair $i$ a concrete action $C_i$, an abstract action $A_i$ and a condition $Q_i$, such that:
+\begin{enumerate}[leftmargin=1.5em,itemsep=1pt,topsep=2pt]
+  \item every concrete initial state is related to an abstract initial state;
+  \item every concrete step from a related state is matched by an abstract \emph{segment}: internal abstract steps that preserve the observation around at most one visible step, ending in a related state;
+  \item a $C_i$ step's segment contains an $A_i$ step;
+  \item at related states, $A_i$ enabled implies $Q_i$ (the WF2 reflection);
+  \item for pairs marked strong only, at each intermediate state of a segment where $A_i$ is enabled, $Q_i$ holds or an $A_i$ step follows within the segment.
+\end{enumerate}
+\end{definition}
+
+A segment, rather than a single step, is what hiding requires: one concrete step may correspond to several abstract steps of which at most one is visible. Clauses~3 and~4 are the premises of WF2: $A_i$ is implemented by $C_i$, and where $A_i$ is enabled the concrete condition $Q_i$ holds. Clause~5 is the additional premise of SF2 and concerns the interior of segments, where the abstract behaviour visits states that correspond to no concrete state.
+
+\begin{theorem}[Refinement and fairness transfer]
+\label{thm:refine}
+For every concrete behaviour $e$ there is an abstract behaviour $e_a$ of $\mathit{Init} \wedge \Box[\mathit{Next}]$ whose observations are a stuttering expansion of $e$'s, related at the matched points, such that for each $i$: if $Q_i$ holding from some point on forces a $C_i$ step in $e$ ($\kw{Progress}\;Q_i\;C_i$), then $e_a$ satisfies $\WF(A_i)$; and if $i$ is strong and $Q_i$ holding infinitely often forces a $C_i$ step ($\kw{SProgress}$), then $e_a$ satisfies $\SF(A_i)$ (\leanid{FairObsSim.refines}, \leanid{refines\ub stutter}).
+\end{theorem}
+
+Here $\kw{Progress}\;Q\;C$ on a behaviour $e$ is $\forall n.\;(\forall m.\;Q\,e_{n+m}) \Rightarrow \exists t.\;C\,e_{n+t}\,e_{n+t+1}$, and $\kw{SProgress}$ replaces ``$Q$ from $n$ on'' by ``$Q$ infinitely often after $n$''. With $Q_i = \mathrm{Enabled}(C_i)$ they are exactly $\WF(C_i)$ and $\SF(C_i)$ (\leanid{progress\ub of\ub wf}, \leanid{sprogress\ub of\ub sf}); any other $Q_i$ lets a separate liveness argument feed the rule, which is where rankings enter (Section~\ref{sec:certs}).
+
+\paragraph{The strong clause is needed.}
+A two-state toggling model whose abstract side passes through a state where $A$ is enabled, inside a segment, refines the abstract specification with $\WF(A)$, and a certificate for the weak pair passes (\leanid{gapLive\ub check}). $\SF(A)$ does not transfer: every abstract behaviour that shows the toggling visits the enabling state infinitely often and never takes $A$ (\leanid{gap\ub no\ub sf}), and the checker rejects the pair when it is marked strong (\leanid{gapLive\ub strong\ub rejected}).
+
+\paragraph{Composition.}
+Two simulations that share the middle observation compose into one, with $R\,s\,c \triangleq \exists b.\;R_1\,s\,b \wedge R_2\,b\,c$; each abstract step of a lower segment is replayed through the upper simulation and the pieces are concatenated (\leanid{FairObsSim.comp}). The hypotheses are inclusions between the middle specifications, and a pair is strong in the composition iff it is strong in both layers. Layers with different fairness index types compose by reindexing the lower layer (\leanid{FairObsSim.reindex}, \leanid{compVia}). The semantic statement, that refinement up to stuttering of observations is transitive, is proved separately (\leanid{FairObsSim.refines\ub trans}). Composition matters for certificates because a chain of refinements can be certified link by link and the links' theorems composed in Lean, without a certificate for the product.
+
+\begin{remark}[Leslie]
+\label{rem:leslie}
+These results began as proofs of the two \texttt{sorry}s in the refinement file of Leslie~\cite{leslie}, a Lean library for TLA-style reasoning. The forward-simulation theorem holds as stated (\leanid{SimulationRel.soundness}). The backward-simulation invariant theorem is false as stated: we give two counterexamples, the second of which refutes the repair suggested in the file's own comment (\leanid{leslie\ub backward\ub inv\ub false}, \leanid{leslie\ub backward\ub inv\ub false\ub total}). This is a bug fix, not a new theorem. The corrected statement is Lynch and Vaandrager's~\cite{lynch1995forward}: with their condition on initial states and totality, backward simulation preserves invariants (\leanid{BackwardSim.preserves\ub invariant}), and image-finite backward simulation is sound for behaviours by K\"onig's lemma (\leanid{BackwardSim.soundness}); a counterexample shows image-finiteness cannot be dropped (\leanid{backward\ub needs\ub image\ub finite}).
+\end{remark}
+
+% ============================================================================
+\section{Certificates and Their Checker}
+\label{sec:certs}
+
+Theorem~\ref{thm:refine} needs a simulation and, for each fairness pair whose $Q_i$ is not $\mathrm{Enabled}(C_i)$, a progress argument. For a finite model the model checker already has both: the reachable graph, the image of each state under the refinement mapping, and enough information to rank.
+
+\subsection{The oracle interface}
+
+A $\kw{LiveOracle}$ is the executable side of a pair of specifications. It is the only place a specification language appears, and it is written once per language. Table~\ref{tab:oracle} lists its fields; each executable field carries a proof in the direction soundness needs.
+
+\begin{table}[tbp]
+\caption{The $\kw{LiveOracle}$ interface (\leanid{Cert/NodeCert.lean}). ``Complete'' means every semantic element is produced or accepted; ``sound'' means every accepted element is semantic.}
+\label{tab:oracle}
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}l Y l@{}}
+\toprule
+\textbf{Field} & \textbf{Meaning} & \textbf{Direction proved} \\
+\midrule
+\texttt{concrete}, \texttt{abstract} & the two specifications, as predicates and relations & --- \\
+\texttt{obs\_c}, \texttt{obs\_a} & observation functions into a common type & --- \\
+\texttt{inits}, \texttt{succ} & lists of concrete initial states and successors & complete \\
+\texttt{initB}, \texttt{nextB} & tests for abstract initial states and steps & sound \\
+\texttt{A}, \texttt{AB} & abstract fair actions $A_i$ and a test for their steps & sound \\
+\texttt{enB} & test for enabledness of $A_i$ & complete \\
+\texttt{H}, \texttt{sf}, \texttt{HB} & concrete helper actions, their strength, a test for their steps & complete \\
+\texttt{HenB} & test for enabledness of a helper & sound \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The directions are those under which a wrong oracle can only make the check harder to pass. Successor enumeration must be complete, or an unlisted concrete step would go unchecked; the abstract step test must be sound, or a segment could use a step the specification lacks; $A_i$'s enabledness must be over-approximated, since it obliges $Q_i$; a helper's enabledness must be under-approximated and its steps over-approximated, since the ranking argument assumes a helper that is enabled and fair is eventually taken, and must see every step that might be the helper's.
+
+\subsection{The certificate}
+
+A certificate ($\kw{LCert}$) is an indexed graph: a size; per node a concrete state and an abstract representative; initial nodes and edge targets, addressed by position in the oracle's \texttt{inits} and \texttt{succ} lists; per edge an abstract segment; per fairness pair $i$ and edge, a position in the segment claimed to be an $A_i$ step; per pair and node a bit $q$; per pair a strength flag; and per pair and node a list of \emph{levels}, outermost first, each a rank and optionally a helper. A pair's $C_i$ is not a concrete action: it is the set of edges whose segment shows an $A_i$ step at the claimed position.
+
+The check has a safety part and a liveness part. For each initial state and node: the node's state is the enumerated one, the observation of the state equals that of its representative, $A_i$ enabled at the representative implies $q_i$, every enumerated successor is the target of the edge at its position, the segment is a path of abstract steps from the node's representative to the target's that changes the observation at most once, and for pairs marked strong the in-segment clause holds. For each pair, the labelled graph (nodes, edges, $q$, $C$ flags, helper enabledness and helper steps, including a possible helper step on a stutter) must pass the ranking check, which has a node rule and an edge rule. Each node that matters carries a non-empty list of levels, of length at most a declared depth, in which every level but the last names a strongly fair helper and the last names a helper enabled at the node, or no helper at a node where $q$ is false. Each non-$C$ edge that matters, and the stutter at each node, is compared from the outermost level in: while the levels of source and target agree, the step must not be a step of that level's helper; at the first disagreement the rank must drop strictly, and deeper levels are unconstrained. For a weak pair only nodes in $q$ and edges between them matter; for a strong pair all do.
+
+\subsection{Soundness}
+
+\begin{theorem}[Soundness of the check]
+\label{thm:cert}
+If $\kw{check}$ returns true on an oracle and a certificate, then for every concrete behaviour $e$ of $\mathit{Init} \wedge \Box[\mathit{Next}]$ in which every helper $k$ is weakly fair, or strongly fair when $\mathit{sf}\,k$, there is an abstract behaviour $e_a$ of the abstract specification whose observations are a stuttering expansion of those of $e$, with $\WF(A_i)$ for every $i$ and $\SF(A_i)$ for every $i$ the certificate marks strong (\leanid{LiveOracle.refines}).
+\end{theorem}
+
+The proof lifts $e$ to a behaviour over certificate nodes, shows the checked certificate is a $\kw{FairObsSim}$ from the lifted specification (\leanid{toSim}), obtains $\kw{Progress}$ or $\kw{SProgress}$ for each pair from the ranking, and applies Theorem~\ref{thm:refine}. When the helpers are among the concrete specification's fairness conditions and the $A_i$ cover the abstract ones, this is refinement of fair specifications (\leanid{refines\ub spec}). For an exact oracle and a reachable graph, every finite run extends to one in which the helpers are fair iff the machine-closure test passes (\leanid{LiveOracle.fair\ub extension\ub iff}, \leanid{fair\ub extension\ub iff\ub reachable}).
+
+% ============================================================================
+\section{Completeness of the Ranking Rule}
+\label{sec:complete}
+
+A certificate format is only useful if the producer can always fill it in. For the safety part this is immediate for a mapping-based refinement: the graph and the segments are what the model checker explored. For the liveness part it is a theorem.
+
+\begin{theorem}[The ranking rule is exact]
+\label{thm:complete}
+\begin{enumerate}[leftmargin=1.5em,itemsep=1pt,topsep=2pt]
+  \item On the graph. Let $G$ be a labelled graph whose edges stay inside it. For helper strengths $\mathit{sf}$ and either strength of the pair, some levels and depth pass the ranking check iff no path of $G$ that is fair for every helper is \emph{bad}: takes no $C$ edge, visits $q$ infinitely often and, for a weak pair, stays in $q$ (\leanid{LGraph.check\ub iff}).
+  \item On behaviours. Let the safety part of the check pass, let the oracle be \emph{exact}, and let every node be reachable in the certificate graph from an initial node. Then, for each pair $i$ and strength, a ranking that passes exists iff every behaviour of the lifted specification in which the helpers are fair satisfies $\kw{Progress}\;Q_i\;C_i$, or $\kw{SProgress}\;Q_i\;C_i$ for a strong pair (\leanid{live\ub iff}).
+\end{enumerate}
+\end{theorem}
+
+\paragraph{The exactness hypothesis.}
+Item~2 assumes $\kw{LiveOracle.Exact}$: the converse directions of four of the oracle's fields. Enumerated initial states and successors are semantic (\texttt{inits\_sound}, \texttt{succ\_sound}); the helper-step test is sound (\texttt{HB\_sound}); and the helper-enabledness test is complete (\texttt{HenB\_complete}). Soundness of the check needs none of these. Completeness needs them because a graph path must be a real behaviour for the absence of bad behaviours to say anything about the graph: with a successor list that over-approximates, a bad path through a spurious edge would block every ranking while no behaviour is bad. A model checker that evaluates actions exactly has all four. For Spock's oracle each holds by unfolding the definitions (Section~\ref{sec:inst}).
+
+\paragraph{The construction.}
+The proof builds a ranking by recursion on strongly connected components of the nodes still to rank, over non-$C$ edges. A helper that is enabled throughout a component and never taken inside it gives a weak level. For a strong pair, a component in which $q$ is false throughout gets a level with no helper. Otherwise a strongly fair helper that is enabled somewhere in the component and never taken inside gives a strong level, and the component is ranked again on the nodes where that helper is disabled. Ranks are positions in a reverse topological order of components. If none of the cases applies to some component, the proof constructs a periodic path inside it that is fair for every helper and bad (\leanid{scc\ub cycle}). The recursion is that of fair-cycle detection under strong fairness~\cite{emerson1987modalities}, read as a producer of ranks instead of a decision procedure, and the helpful-action levels are those of the classical proof rules for termination under justice and compassion~\cite{lehmann1981impartiality,manna1991completing}. On a finite graph natural-number ranks in a lexicographic list suffice.
+
+\paragraph{What completeness buys.}
+The emitter implements this construction with Tarjan's algorithm~\cite{tarjan1972scc}. A state from which no $C$ edge is reachable inside $q$ and which has no usable helper is a fairness violation, which the engine's own liveness check reports first. So a model the engine passes and the emitter cannot rank is a disagreement between engine and semantics; it is reported as an error and is one of the ways the certificate pipeline tests the engine.
+
+% ============================================================================
+\section{Instantiations}
+\label{sec:inst}
+
+\subsection{Spock}
+\label{sec:spock}
+
+Spock~\cite{ostera2026spock} is an explicit-state checker for a typed TLA dialect~\cite{ostera2026typedtla,vera2026vrai}. For a model declared to refine a specification via a mapping $f$, \texttt{spock check --certificate} writes the model's IR, the graph, a segment per edge, and per specification fairness instance the bits $q$ and the levels. The checker's \emph{world} is built from the IR alone, by a Lean evaluator of the IR: the model's initial states and successors (self-loops removed); $f$ as $\mathit{obs}_c$ and the identity as $\mathit{obs}_a$; the abstract specification's initial states and steps; one fairness pair per specification fairness condition and binder combination, with $A_i$ the steps of the action that change its view; enabledness by full enumeration; and the model's own fairness conditions as helpers, strong where declared so. The strength of a pair is read from the IR, never from the certificate file.
+
+\begin{theorem}[Spock certificates]
+\label{thm:spockcert}
+$\kw{certify}\;w\;F \triangleq \neg w.\mathit{refused} \wedge w.\kw{total}\;F \wedge w.\kw{oracle.check}\;(F.\kw{lcert}\;w) \wedge w.\kw{nonvacuousAt}\;F\;0$, where the last conjunct asks for an initial state and the machine-closure test $\kw{mcB}$.
+\begin{enumerate}[leftmargin=1.5em,itemsep=1pt,topsep=2pt]
+  \item If $\kw{certify}\;w\;F$, every fair behaviour of the model maps by $f$, up to stuttering, to a behaviour of the refined specification that is weakly fair in each instance and strongly fair where the specification says so (\leanid{certify\ub sound}).
+  \item If $\kw{certify}\;w\;F$, every reachable state of the model is a node, and at each the evaluator returned a value, never an error read as an empty list, for the successors, $f$, the abstract successors at the image, and every instance's and helper's steps (\leanid{reach\ub node}, \leanid{certify\ub total}).
+  \item If $\kw{certify}\;w\;F$, every finite run of the model extends to a behaviour in which each of its fairness conditions holds, and some fair behaviour exists together with the specification behaviour of item~1 (\leanid{certify\ub fair\ub extension}, \leanid{certify\ub nonvacuous}). The machine-closure test is exact: when the check and the reachability test pass, it fails iff some finite run has no fair extension (\leanid{certify\ub closure\ub iff\ub reachable}, \leanid{certify\ub not\ub closed}); no reachability hypothesis is needed, since the reachability test is proved sound and complete (\leanid{reachB\ub sound}, \leanid{LGraph.reachB\ub iff}), and a node it cannot reach is reported, not taken as a closure failure (\leanid{certify\ub unreachable\ub node}).
+\end{enumerate}
+Both depend only on \texttt{propext}, \texttt{Classical.choice} and \texttt{Quot.sound}.
+\end{theorem}
+
+Item~2 matters because the evaluator returns errors, and the world reads an error as an empty list or a default value. Without it, a model whose successor function fails on some reachable state would have fewer behaviours in the theorem than in reality. A model with state constraints, a symmetry reduction or a view is refused, since its explored graph is a quotient or a subgraph of the successor relation.
+
+\paragraph{Exactness for Spock.}
+In the world, the concrete specification's initial predicate and step relation are \emph{defined} as membership in the enumerated lists, a helper's action is defined as its Boolean step test being true, and helper enabledness is decided by full enumeration with a proved equivalence (\leanid{enabledB\ub iff}). So the four fields of $\kw{LiveOracle.Exact}$ hold by unfolding, and Theorem~\ref{thm:complete}(2) applies to every certificate whose nodes are all reachable, which the emitter guarantees by construction and \leanid{reach\ub node} complements in the other direction.
+The instance is a Lean theorem (\leanid{World.oracle\ub exact}); \leanid{certify\ub closure\ub iff\ub reachable} is one corollary of it for $\kw{certify}$. \placeholder{State the corollary of \leanid{live\ub iff} for $\kw{certify}$: a passing ranking exists iff the model's fair behaviours make progress.}
+
+\subsection{TLC}
+\label{sec:tlc}
+
+The interface of Table~\ref{tab:oracle} asks for enumerations and tests, not for an evaluator. A second instantiation needs no semantics of \tla{} in Lean if the state graph is taken as given: TLC~\cite{yu1999tlc} can dump the reachable graph of a model, and an \emph{explicit-graph} oracle reads the concrete specification, the abstract specification's graph, the mapping and the action labels from such dumps.
+
+The instance, \texttt{Cert/Explicit.lean}, defines the concrete and abstract specifications \emph{by} the dumped graphs: behaviours are paths, a fairness instance is the set of edges carrying its action label, and the mapping is the dumped node map. Each edge's segment is the two-state segment from the mapped source to the mapped target, and observations are abstract states, so the instance is the degenerate fragment of the interface. Everything after the dump (segments, $Q$ bits, rankings) is checked by the same $\kw{LiveOracle.check}$ that Section~\ref{sec:spock} runs, and \leanid{TlcCert.certify\ub sound} gives the theorem of Section~\ref{sec:spock} with these specifications. The dump is trusted: that the graphs are TLC's state graphs of the \tla{} specifications, that the labels mark the steps of the fairness actions (the fairness conditions themselves are read from the specification by SANY, not typed by hand), and that the node map is the refinement mapping as TLC prints it (\texttt{ALIAS} and the wrapper modules). That is the status the IR evaluator has for \spock{}. Fairness is proved of $A \land \Box[\mathit{Next}]_v$ as the dumped graph presents it. The claim is therefore that any explicit-state checker that dumps labelled graphs and a state mapping gets certificates, and no more. On the TLC instance (the unmerged branch of pull request~5), $\kw{certify}$ is the check together with \leanid{LiveOracle.nonvacuous}; on a dumped graph the closure test follows from the check, so this amounts to a non-empty initial set.
+
+The point of the second instantiation is the thesis's last clause. The checker, its soundness proof and its completeness proof are shared; only the oracle and the emitter differ.
+
+% ============================================================================
+\section{Translation Validation of Spock's Engine}
+\label{sec:tv}
+
+Theorem~\ref{thm:spockcert} is about Spock's IR as the Lean evaluator reads it. The engine that explored the model and emitted the certificate is a Cranelift JIT~\cite{cranelift}. A certificate that passes is already evidence about the engine: its graph was recomputed by the evaluator, node by node. Independently of certificates, we diff the two on random walks, in the manner of translation validation~\cite{pnueli1998tv}: the engine is not verified; its runs are checked.
+
+\paragraph{Why a mirror of the IR.}
+Against its constructors, 0 of 248 corpus models fit the Lean calculus of \ttla{}~\cite{ostera2026typedtla} without lowering: it has no structs, function calls, action calls, statement-level \texttt{if}/\texttt{match}, map comprehensions, type domains or \texttt{Nat}. A Lean mirror of \spock{}'s IR, constructor for constructor, covers 194 of 248 without recursion and 237 with fuelled recursion. So the diff, and the certificate world, run on the mirror.
+
+\paragraph{Setup.}
+\spock{}'s IR already derives serde, so export costs no Rust. \texttt{formal/SpockIR} (Lean 4.36) has the IR types, a JSON codec, the canonical value order and a reference evaluator. CI builds a dump tool into the pinned \spock{} (\spock{} itself unchanged) and compares, per model, 20 random walks of 40 steps from the engine's public walk API: initial states, each step's next state among Lean's successors, the number of offered moves per state against Lean's state-changing successors, and every invariant's value.
+
+\begin{table}[tbp]
+\caption{Engine versus Lean IR evaluator (\spock{} \texttt{90e1827}, composed-semantics branch \texttt{b4e664a}).}
+\label{tab:tv}
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}l Y@{}}
+\toprule
+\textbf{Check} & \textbf{Result} \\
+\midrule
+IR round trip (decode in Lean, re-encode, compare modulo spans) & 248/248 identical \\
+Models compared & 188 agree, 0 disagree \\
+Initial states / steps / move counts & 3,760 / 67,645 / 67,645 agree \\
+Invariant values & 71,155 agree, 180 violations agree \\
+Not compared & 52 refused by walks (28 constraints, 16 symmetry, 8 no initial state); 4 \texttt{BitVec}; 4 Lean timeouts at 60 s \\
+Sensitivity: one operator swapped in the IR Lean reads, up to 3 per model & 454 of 536 caught (85\%) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The sensitivity check seeds the Lean side, not the engine: it shows the diff would notice a one-operator divergence, and the misses are mostly \texttt{Eq}$\to$\texttt{Ne} and \texttt{And}$\to$\texttt{Or} swaps in code the walks do not reach or where the swap is equivalent. A first run caught 135 of 539 because move counts and invariants were reported but did not gate; both gate now. No engine-side disagreement has been found.
+
+\placeholder{Engine-side mutants (seeded in the Rust engine, not the IR); coverage of the 52 refused models (constraints, symmetry); hashed sets for the 4 timeouts; \texttt{BitVec}; re-run on the \spock{} commit used for the evaluation.}
+
+% ============================================================================
+\section{The Trust Base}
+\label{sec:trust}
+
+\subsection{What a pass means today}
+
+A pass of \texttt{spockcert} on a file means that $\kw{certify}$, a function proved to imply refinement with fairness, returned true when run as compiled code. The trusted base is:
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt,topsep=3pt]
+  \item \textbf{Expressions.} The evaluator is total, and actions denote step-language programs (Section~\ref{sec:denot}), but expressions have one semantics, their evaluator; it is connected to the engine by the tests of Section~\ref{sec:tv}, not by proof.
+  \item \textbf{Compiled execution, past kernel scale.} Above a few hundred nodes the checker runs through Lean's compiler and runtime, and no Lean theorem about the given file is produced. Below it, \texttt{spockcert --lean} emits a kernel-checked theorem, and the emitter is trusted only to state the theorem it emits.
+  \item \textbf{The front end.} Spock's translation from source to IR, including the lowering of refinement declarations and of effect handlers~\cite{vera2026vrai}, the JSON decoders, and the reading of Spock's fairness declarations as $A_i$, $Q_i$, helpers and strengths.
+  \item \textbf{Binding.} The IR embedded in a certificate must equal an IR made from the source on its own; a certificate checked without that comparison is reported as unbound and fails. Since CI makes the IR with the same binary, this catches an edited file, not an emitter fault.
+\end{itemize}
+What is \emph{not} trusted: the engine's exploration, its fair-cycle search, the emitter and its ranking. A wrong graph, segment, bit or rank fails the check.
+
+\subsection{Kernel checking and its scale}
+
+A certificate could instead be checked by the kernel: $\kw{check}\;c = \mathsf{true}$ by \texttt{decide}, giving a theorem with no compiler in the trusted base. Table~\ref{tab:kernel} measures the generic checker on synthetic certificates.
+
+\begin{table}[tbp]
+\caption{Kernel and compiled checking of the generic checker on synthetic certificates (mod-$N$ two-phase counters). Measured in the leslie-sim development, not on \spock{} output.}
+\label{tab:kernel}
+\centering
+\small
+\begin{tabular}{@{}l r r@{}}
+\toprule
+\textbf{Certificate tables} & \textbf{Nodes} & \textbf{Time} \\
+\midrule
+Closed form, \texttt{decide +kernel} & 1k / 5k & 4.6 s / 21 s \\
+Closed form, \texttt{native\_decide} & 100k / 1M & 2 s / 19 s \\
+Array literals, \texttt{decide +kernel} & 500 & out of memory \\
+Binary tries, \texttt{decide +kernel} & 5k & 94 s (81 s in 10 chunks) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+On synthetic certificates with closed-form tables, kernel checking reaches $10^3$ to $10^4$ nodes. On \spock{} certificates, whose oracle runs the IR evaluator inside the kernel, the reach is smaller: token\_ring (6 nodes) 3~s, increment\_locked (9) 2~s, lock\_hs (28) 6~s, peterson (42) 11~s, and ewd840 (302 nodes, 1,284 edges) about 870 to 906~s in 38 kernel declarations with a 5.1 to 5.3~GB peak, machine closure included. The closure test is checked in the kernel through a per-node sub-action condition proved to give the same $\kw{certify}$ (\leanid{certify\ub of\ub subParts}); in the original form the closure test alone exhausts 13.4~GB, and an earlier 853~s figure omitted it (the branch of pull request~47 at \texttt{79c9bec}, not yet merged). Kernel checking of \spock{} certificates is thus practical to roughly $10^2$ to $10^3$ nodes; beyond that a check is compiled code or \texttt{native\_decide}, which trusts the compiler. Nine certificates are kernel-checked, five of them safety-only; one, \texttt{Gate} (12 states), has two strongly and four weakly fair helpers and two strong and two weak specification instances, so strong fairness is exercised in the kernel.
+
+\subsection{Removing the evaluator from the trusted base}
+
+\label{sec:denot}
+The IR evaluator is now total and structural, with no \texttt{partial} definition. An action body denotes a program of the step language $\Act$ of the companion paper~\cite{vera2026vrai} (\leanid{stepD}), and the evaluator reads successors and enabledness off $\Act$'s fuelled evaluator (\leanid{runAction\ub ok}). An inductive big-step relation, written independently, equals the runs of the denotation from every start state (\leanid{run\ub stepD\ub iff}), and budget monotonicity makes a bound call mean the callee's own program. Soundness, fairness included, is restated over $\Act$'s runs (\leanid{certify\ub sound\ub act}); \leanid{certifyIR\ub sound} together with \texttt{spockcert --lean} yields, for a given certificate, a theorem checked by \texttt{decide +kernel} that depends on the three standard axioms only and on no \texttt{ofReduceBool}. Scope: expressions have no second semantics, so their evaluator is their definition; the front end and the \texttt{--lean} emitter are trusted; corner cases of enumeration order are covered by the walk diff of Section~\ref{sec:tv} (190 models agree, none disagree; 455 of 539 seeded Lean-side bugs detected). The engine stays tested, not proved. On \texttt{main} at \texttt{b534460}.
+
+% ============================================================================
+\section{Backward-Simulation Certificates}
+\label{sec:backward}
+
+Certificates in this paper are for refinement \emph{mappings}: the abstract representative of a node is a function of the node, and matching proceeds forward. Forward simulation is incomplete for refinement: a specification that makes a nondeterministic choice earlier than the implementation needs a prophecy variable or a backward simulation~\cite{abadi1991existence,lynch1995forward}. Finite models are image-finite, so the soundness theorem for image-finite backward simulation in Remark~\ref{rem:leslie} applies to them; a small prophecy example is checked that way (\leanid{prophecy\ub sound}).
+
+A forward-backward certificate (\leanid{BCert}, \texttt{Cert/Backward.lean}) is a graph whose nodes each carry a concrete state and a list of abstract images: several nodes for one concrete state record history, several images for one node record prophecy, and a forward certificate is the one-image case. The checker \leanid{SafeOracle.checkB} is proved sound for \tla{} behaviours $\mathit{Init} \land \Box[\mathit{Next}]$ with observations up to stuttering (\leanid{SafeOracle.refinesB}): a pass gives a forward observational simulation into the graph and an image-finite backward simulation out of it (\leanid{refines\ub fwd\ub bwd}), composed through K\H{o}nig's lemma (\leanid{back\ub koenig}). For the prophecy example no forward simulation exists under any fairness (\leanid{prophecy\ub no\ub forward}), while its certificate checks by \texttt{decide}; a history-and-prophecy example is rejected with one node per state and accepted with two, and three mutants are rejected. Completeness (\texttt{Complete.lean}): finite trace inclusion yields a forward simulation into the abstract specification determinized along the concrete histories, and a backward simulation out of it (\leanid{fwd\ub bwd\ub complete}); hence, for an abstract specification with finitely many reachable states, refinement up to stuttering holds iff finite trace inclusion does (\leanid{refines\ub iff\ub fin\ub trace}). This is Lynch and Vaandrager's forward-backward completeness~\cite{lynch1995forward}, over observed states with stuttering, under a stronger finiteness hypothesis than their finite invisible nondeterminism. Open: the theorem is for safety only, and fairness does not yet transfer through backward steps; \spock{} does not emit forward-backward certificates, since its refinements are mappings; and emitting the subset construction as a certificate is not implemented. On the branch of pull request~2 at \texttt{dea45be}.
+
+% ============================================================================
+\section{Evaluation}
+\label{sec:eval}
+
+Every number below that is not in a red box was measured at the commits in the artifact-scope paragraph; Table~\ref{tab:eval} summarizes.
+
+\paragraph{RQ1: Do real refinements pass, and how far does checking scale?}
+At \texttt{0e3dfa9}, 17 refinements of Spock's corpus pass, from 9 to 29,279 states; certifying every declared refinement index, not only the first, raises this to 24 refinements of 20 models (the branch of pull request~47 at \texttt{79c9bec}, not yet merged). The largest with fairness, \texttt{allocator\_implementation} (17,701 states, 7 specification instances, 43 helpers), loads in 11~s and checks in 20~s. \texttt{write\_through\_cache/\allowbreak live} (a strongly fair helper) and \texttt{scheduling\_allocator/\allowbreak refinement} (strong specification fairness) pass. Nine corpus refinements are refused with asserted reasons: constraints (3), symmetry or a view (5), and one model that does not refine. A certificate file currently stores data the checker could derive (21~MB for 5,196 states), and the check is single-threaded.
+With the derivable fields dropped from the format, the largest certificate checked so far is the redb storage model's refinement of an atomic store~\cite{vera2026vrai}: 3,786,132 states and 49,301,319 edges, explored by \spock{} in 112~s, a 221~MB certificate (58 bytes per state), checked by the Lean checker in 16 chunks of 25 to 32 minutes each after a 7.5 to 9.3 minute load, about 10 CPU-hours in all, with 5.7~GB peak per chunk. Two seeded wrong mappings fail.
+\placeholder{Corpus-wide sizes and times in the slimmed format; the corpus's largest refinement, \texttt{ewd998/four} (9.7M states).}
+
+\paragraph{RQ2: Does the checker reject wrong certificates?}
+55 of 55 seeded wrong certificates fail, on six models. A liveness-failing variant of \texttt{write\_through\_cache} (its strong helper made weak) is refused by \spock{}, which writes no certificate; its sibling's certificate checked against the weakened IR fails.
+\placeholder{Reversed-rank mutants; mutants per certificate field with a per-field kill table; mutants of the emitter in the Rust engine.}
+
+\paragraph{RQ3: Is the format independent of the checker?}
+Nine refinements from \texttt{tlaplus/Examples}~\cite{tlaplusexamples} are certified through TLC, and TLC's own refinement check passes on each: TwoPhase to TCommit (288 states), Paxos to Voting with ballots $0..1$ (3,921) and $0..2$ (185,369), Voting to Consensus (599), Peterson to Lock (42), Barriers to Barrier (29,279), EWD840 to SyncTerminationDetection (302, weak fairness on both sides), SchedulingAllocator to SimpleAllocator (1,690, strong fairness on the abstract side) and LiveWriteThroughCache to LiveInternalMemory (5,196, strongly fair helpers). Two failing refinements, a TwoPhase variant with a safety bug and the cache with strong fairness weakened to weak, get no certificate; TLC reports both as violated, and certificates forced for them fail the Lean check. 51 of 51 seeded wrong certificates are rejected. On the 185,369-state Paxos refinement, dump, emission and check take 26~s against 70~s for TLC's own refinement check; the Lean check is about 1.3~s of that. Measured in CI at TLC \texttt{ee917f6}, \texttt{tlaplus/Examples} \texttt{efba04f}, branch of pull request~5 at \texttt{8b55707} (differential at \texttt{ad09290}).
+For seven refinements ported to both checkers (Peterson to Lock, EWD840 to SyncTerminationDetection, Barriers to Barrier, the live cache with strongly fair helpers, SchedulingAllocator to SimpleAllocator, Paxos to Voting with ballots $0..1$, and Voting to Consensus with ballots $0..2$, 6,752 states), the world built from \spock{}'s states, with steps and images recomputed by the Lean IR evaluator, is isomorphic to the world dumped by TLC, by a bijection checked edge by edge; so is the cache with strong fairness weakened, which neither checker certifies. Each of 16 seeded changes to a world breaks the isomorphism. Seeded mutants of the \tla{} specifications give the pipeline's verdict equal to TLC's own refinement verdict on all 71 valid mutants: 38 hold, 21 of them with specification fairness and so with a ranking, and 33 are violated. The TLC instance is complete as a whole: some certificate passes $\kw{certify}$ exactly when the dumped refinement holds as fair stuttering refinement, that is, an initial node exists and every helper-fair concrete behaviour has a specification-fair abstract behaviour equal to its image up to stuttering (\leanid{TlcCert.certify\ub iff\ub behavioural}, via \leanid{certify\ub iff\ub refines}). Spock's own rankings, carried through the isomorphism, pass the TLC check on TLC's world for all seven pairs; for the three with fairness, flattened rankings fail. Spock's emitter and the TLC emitter implement the same construction, so this checks Spock's output and the transport, not an independent ranker. Branch of pull request~5 at \texttt{d2e3ceb}. Branch of pull request~5 at \texttt{ad09290}.
+
+\paragraph{RQ4: Does the engine agree with the evaluator that defines the theorem?}
+Table~\ref{tab:tv}: 188 models agree on 67,645 steps, with no disagreement found. A wider diff covers 199 of 255 corpus models and also compares maps, the specification's initial states and steps at images, fairness instances, enabledness, views and non-canonical values, again with no disagreement; on non-canonical input the Lean evaluator is order-sensitive, which the decoders never produce (the branch of pull request~47 at \texttt{79c9bec}, not yet merged).
+
+\begin{table}[tbp]
+\caption{Evaluation summary. Red cells are not yet measured.}
+\label{tab:eval}
+\centering
+\small
+\begin{tabular}{@{}l l l@{}}
+\toprule
+\textbf{Question} & \textbf{Measure} & \textbf{Result} \\
+\midrule
+RQ1 certificates pass & corpus refinements passing & 17 (9 refused with reasons) \\
+RQ1 scale & largest passing model & 3,786,132 states (redb); \ph{9.7M} \\
+RQ2 checker teeth & seeded wrong certificates & 55/55 rejected; \ph{TBD} \\
+RQ3 second checker & TLC refinements certified & 9 pass; 51/51 wrong rejected \\
+RQ4 engine vs.\ Lean & steps agreeing & 67,645 / 67,645 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ============================================================================
+\section{Mechanization}
+\label{sec:lean}
+
+The development is Lean~4.36 with the standard library only, no Mathlib and no \texttt{sorry}. CI builds each package, fails on a \texttt{sorry}, and prints the axioms of the listed theorems, which are \texttt{propext}, \texttt{Classical.choice} and \texttt{Quot.sound}. \texttt{formal/Cert} is 5,491 lines and \texttt{formal/SpockIR} 1,317 lines at \texttt{0e3dfa9}. The simulation and certificate files were first developed against Leslie on Lean~4.27 and ported to a standard-library-only form on 4.36; both build. Table~\ref{tab:lean} maps results to identifiers.
+\placeholder{Final line counts, axiom-audit count, and CI build times at the release commit.}
+
+\begin{table}[tbp]
+\caption{Correspondence between paper results and the Lean development (\texttt{formal/Cert/Cert}).}
+\label{tab:lean}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabularx}{\textwidth}{@{}l l Y@{}}
+\toprule
+\textbf{Paper result} & \textbf{Module} & \textbf{Theorem identifiers} \\
+\midrule
+Thm.~\ref{thm:refine} & \leanid{ObsFair}, \leanid{Compose} & \leanid{FairObsSim.refines}, \leanid{FairObsSim.refines\ub stutter}, \leanid{progress\ub of\ub wf}, \leanid{sprogress\ub of\ub sf} \\
+Composition & \leanid{Comp}, \leanid{Compose} & \leanid{FairObsSim.comp}, \leanid{FairObsSim.reindex}, \leanid{compVia}, \leanid{FairObsSim.refines\ub trans} \\
+Strong clause & \leanid{NodeCert} & \leanid{gap\ub no\ub sf}, \leanid{gapLive\ub strong\ub rejected}, \leanid{sfLive\ub needs\ub strong} \\
+Remark~\ref{rem:leslie} & \leanid{Sim} & \leanid{SimulationRel.soundness}, \leanid{leslie\ub backward\ub inv\ub false}, \leanid{BackwardSim.soundness}, \leanid{backward\ub needs\ub image\ub finite} \\
+Thm.~\ref{thm:cert} & \leanid{NodeCert} & \leanid{toSim}, \leanid{LiveOracle.refines}, \leanid{refines\ub spec} \\
+Thm.~\ref{thm:complete} & \leanid{Live}, \leanid{LiveComplete} & \leanid{LGraph.sound}, \leanid{LGraph.complete}, \leanid{LGraph.check\ub iff}, \leanid{scc\ub cycle}, \leanid{live\ub sound}, \leanid{live\ub complete}, \leanid{live\ub iff} \\
+Thm.~\ref{thm:spockcert} & \leanid{Spock}, \leanid{Closure}, \leanid{FairCore}, \leanid{ClosureTest}, \leanid{Marks}, \leanid{Kernel/Phantom} (\texttt{aa0e5e3}) & \leanid{certify\ub sound}, \leanid{certify\ub nonvacuous}, \leanid{certify\ub not\ub closed}, \leanid{LGraph.mcB\ub iff}, \leanid{Phantom.rejected}, \leanid{reach\ub node}, \leanid{certify\ub total}, \leanid{enabledB\ub iff} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ============================================================================
+\section{Related Work}
+\label{sec:related}
+
+\paragraph{Certifying model checkers.}
+\citet{namjoshi2001certifying} has a model checker for the mu-calculus emit a proof, with invariants and rank functions, that an independent checker validates; \citet{peled2001falsification} extract deductive proofs from successful LTL model-checking runs. Both certify that a system satisfies a temporal \emph{property}. We certify a \emph{refinement} between two specifications with different state spaces, where the evidence must also exhibit the abstract behaviour, segment by segment, under a mapping that hides state, and must transfer fairness and not only use it. Our checker and its completeness are mechanized; theirs are paper proofs about the proof system. Proof-carrying code~\cite{necula1997pcc} is the general pattern.
+
+\paragraph{Ranking under fairness and its completeness.}
+That termination and response under justice and compassion are provable with well-founded rankings and helpful directions, and that the rules are complete, is classical: \citet{lehmann1981impartiality} for fair termination, \citet{manna1991completing} for the response rules, and \citet{kesten2000augmented} for finitary abstraction with ranking augmentation. In general the ranks are ordinals; on a finite graph lexicographic lists of naturals suffice. \leanid{LGraph.check\ub iff} is the finite-graph instance of that completeness, mechanized, for a Boolean check with both weak and strong helpers. We claim the mechanization and the fit to a certificate format, not the mathematics.
+
+\paragraph{Fair-cycle detection.}
+Deciding emptiness under strong fairness by recursing on strongly connected components, removing the states where an unfulfilled strong constraint is disabled, is due to \citet{emerson1987modalities}; see also \citet{baier2008principles}. Our completeness construction is that recursion, producing a rank at each level. This is why the emitter costs the engine no new search: it reuses the decomposition the liveness check performs, with Tarjan's algorithm~\cite{tarjan1972scc}.
+
+\paragraph{Verified model checkers.}
+CAVA~\cite{esparza2013cava} is an LTL model checker verified in Isabelle/HOL, and Munta~\cite{wimmer2018munta} a verified model checker for timed automata, later complemented by a verified \emph{certificate} checker for an unverified one~\cite{wimmer2020certification}. Verifying the checker removes the engine from the trusted base at the cost of the engine's performance engineering; certifying keeps a fast, unverified engine (here a JIT) and verifies only the validator. We take the second route, and for a verdict, refinement with fairness and hiding, that these tools do not address. Our trust base differs from theirs in one respect, stated in Section~\ref{sec:trust}: expressions of the IR have a single semantics, their Lean evaluator, tested against the engine.
+
+\paragraph{Refinement.}
+Refinement mappings and their incompleteness without history and prophecy variables are due to \citet{abadi1991existence}; forward and backward simulations to \citet{lynch1995forward}; eternity variables to \citet{hesselink2002eternity}. The rules WF2 and SF2 are Lamport's~\cite{lamport1994tla}; Theorem~\ref{thm:refine} states their premises per edge of a simulation with segments. TLC~\cite{yu1999tlc} checks refinement by checking the abstract specification as a temporal property of the model under the mapping and reports no evidence on success; TLAPS~\cite{cousineau2012tlaps} proves refinement deductively, by hand. Leslie~\cite{leslie} states refinement in Lean; Remark~\ref{rem:leslie} says what we changed.
+
+\paragraph{Translation validation.}
+\citet{pnueli1998tv} validate each run of a translator instead of the translator. Section~\ref{sec:tv} applies the idea in its weakest form, random-walk agreement between an engine and a reference evaluator; the certificate check is the stronger form, since it recomputes the whole reachable graph.
+
+\placeholder{Related work to verify and extend: certifying LTL model checking via automata and ranks (Kupferman and Vardi; Griesmayer et al.); certificates for SAT/SMT-based checkers (IC3 invariants as certificates, Certifaiger); refinement checking in FDR and in Event-B/Rodin; Apalache. Check every citation in \texttt{references.bib} marked ``verify''.}
+
+% ============================================================================
+\section{Limitations}
+\label{sec:limits}
+
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt,topsep=3pt]
+  \item \textbf{Trusted evaluator and compiled checking} (Section~\ref{sec:trust}). The denotation that closes this is in progress.
+  \item \textbf{Forward simulation only} (Section~\ref{sec:backward}). A refinement that needs prophecy has no certificate in the present format.
+  \item \textbf{Refused models.} State constraints, symmetry reduction and views change the explored graph; certificates for a quotient need a theorem relating the quotient's behaviours to the model's, which we have not stated.
+  \item \textbf{Size.} Certificates are linear in the graph with a large constant today; nothing is compressed or checked in parallel.
+  \item \textbf{Finite instances.} A certificate is about one finite configuration. It says nothing about other parameter values.
+  \item \textbf{Degenerate second instance.} The TLC instance uses two-state segments and abstract states as observations, so it exercises the interface's simplest fragment; checker independence beyond explicit-state checkers that dump graphs is not shown.
+\end{itemize}
+
+% ============================================================================
+\section{Conclusion}
+\label{sec:conclusion}
+
+A refinement verdict with fairness can be made checkable: the evidence is the graph, a segment per edge and a ranking per fairness condition, the checker is a Boolean function proved sound in Lean, and the ranking it asks for always exists when the property holds. The format mentions no specification language. Within kernel scale a pass is a theorem about the model's denotation, up to the front end; a second producer, TLC, gets certificates through its graph dumps; and forward-backward certificates are complete for finite abstract specifications.
+
+\bibliographystyle{ACM-Reference-Format}
+\bibliography{references}
+
+\end{document}
