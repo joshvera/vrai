@@ -1,7 +1,8 @@
 import Pipeline.Surface.Cli
 import Pipeline.Surface.EraseDiff
 import Pipeline.Surface.FrontDiff
-import Pipeline.Surface.Tr.Diff
+import Pipeline.Surface.Tr.Census
+import Pipeline.Surface.Tr.IRDiff
 
 open Pipeline.Surface
 
@@ -20,7 +21,9 @@ def usage : String :=
   "       pipeline fxrefdiff AST MODEL K IR MAX_STATES [MODULE=AST]...\n" ++
   "       pipeline erasediff GRAPHS_JSONL AST_DIR\n" ++
   "       pipeline frontdiff GRAPHS_JSONL\n" ++
-  "       pipeline trdiff GRAPHS_JSONL"
+  "       pipeline trdiff GRAPHS_JSONL\n" ++
+  "       pipeline trcensus GRAPHS_JSONL\n" ++
+  "       pipeline trirdiff GRAPHS_JSONL SPEC MODEL IR MAX_STATES SAMPLES SEED"
 
 def load (path : String) : IO File := do
   match readFile (← IO.FS.readFile path) with
@@ -55,6 +58,10 @@ def main (args : List String) : IO UInt32 := do
   | ["erasediff", graphs, astDir] => SurfaceErase.erasediff graphs astDir
   | ["frontdiff", graphs] => Pipeline.Surface.Front.frontdiff graphs
   | ["trdiff", graphs] => Pipeline.Surface.Tr.trdiff graphs
+  | ["trcensus", graphs] => Pipeline.Surface.Tr.trcensus graphs
+  | ["trirdiff", graphs, spec, model, ir, maxStates, samples, seed] =>
+    report (Pipeline.Surface.Tr.trirdiff (← Pipeline.Surface.Tr.graphOf graphs spec) model
+      (← loadIR ir) maxStates.toNat! samples.toNat! seed.toNat!)
   | "census" :: ast :: deps =>
     for line in censusLines ast (← load ast) (← loadDeps deps) do IO.println line.compress
     return 0

@@ -59,9 +59,13 @@ def callArgs (op : String) : SExpr → Option (List SExpr)
     if f.text == op then args.mapM fun | .mk none a => some a | _ => none else none
   | _ => none
 
-/-- Settings no verdict speaks about (`Elab.ignoredKeys`). -/
+/-- Settings no verdict speaks about (`Elab.ignoredKeys`), and after them those `elab`
+refuses a model for: the roles of actions in a trace (`hidden`, `inputs`, `environment`), a
+trace's log mapping (`log`) and the view states are stored by (`view`). None changes the
+model's transition system; `check` has checked each. -/
 def ignoredKeys : List String :=
-  ["properties", "fairness", "symmetry", "expect", "inductive", "rankings"]
+  ["properties", "fairness", "symmetry", "expect", "inductive", "rankings",
+   "hidden", "inputs", "environment", "log", "view"]
 
 def trFull (st : _root_.Surface.Check.St) : E TFull := do
   let t ← trModel st

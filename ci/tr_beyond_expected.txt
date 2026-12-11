@@ -1,0 +1,5 @@
+# The models the typed translator accepts and elab refuses (F0019 S4d): each is compared
+# with spock's IR by `elabdiff.py trir`.
+examples/sensor_trace.spock hidden_samples
+examples/sensor_trace.spock stale_at_start
+specs/ewd998_chan.spock trace

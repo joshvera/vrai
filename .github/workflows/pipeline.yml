@@ -86,6 +86,10 @@ jobs:
         run: formal/Pipeline/.lake/build/bin/pipeline frontdiff graphs.jsonl
       - name: the typed translator (F0019 S4e) gives elab's model, with its typing, for every model elab accepts
         run: formal/Pipeline/.lake/build/bin/pipeline trdiff graphs.jsonl
+      - name: the typed translator beyond elab (F0019 S4d), its census, and each model it accepts that elab refuses against spock's IR
+        run: >
+          python3 ci/elabdiff.py trir formal/Pipeline/.lake/build/bin/pipeline graphs.jsonl ir work-tr
+          --expected ci/tr_beyond_expected.txt --max-states 300 --samples 200
       # game_of_life four_by_four enumerates 65,536 initial grids: 256 s locally, over 300 s on a 4-vCPU runner.
       - name: pointwise diff of every accepted model against spock's IR
         run: python3 ci/elabdiff.py diff formal/Pipeline/.lake/build/bin/pipeline ast ir work-elab --max-states 300 --samples 200 --timeout 900
