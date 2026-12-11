@@ -1289,6 +1289,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "spock_lia"
+version = "0.15.0"
+
+[[package]]
 name = "spock_lsp"
 version = "0.15.0"
 dependencies = [

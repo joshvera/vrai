@@ -1,0 +1,14 @@
+[package]
+name = "spock_lia"
+description = "In-house linear integer arithmetic: simplex, branch and bound, CDCL, Farkas and LRAT certificates (spike, no dependencies)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+
+[[bin]]
+name = "spock-lia"
+path = "src/bin/spock_lia.rs"
