@@ -85,6 +85,8 @@ jobs:
               - "tools/spock/ast_dump.rs"
               - "tools/spock/ir_dump.rs"
               - "ci/elabdiff.py"
+              - "ci/refusals.py"
+              - "ci/elab_refused.txt"
               - "ci/lowercheck.py"
               - "ci/lowercheck_expected.txt"
               - "ci/lowercheck_proved.txt"
