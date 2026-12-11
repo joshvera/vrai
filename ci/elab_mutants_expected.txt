@@ -14,23 +14,12 @@ specs/paxos.spock:160 == -> !=
 specs/token_ring.spock:60 0.. -> 1..
 specs/token_ring.spock:61 0.. -> 1..
 specs/scheduling_allocator.spock:111 0.. -> 1..
-# Temporal properties, which `elabModel` ignores (`properties`).
-specs/scheduling_allocator.spock:118 all -> exists
-specs/scheduling_allocator.spock:124 all -> exists
-specs/scheduling_allocator.spock:130 all -> exists
-# M10. Temporal properties, which `elabModel` ignores (`properties`): LiveHourClock's
-# AlwaysTick and AllTimes, history_idioms' past properties, tcp's `prop`, and the
-# `possibly` properties of reset_cause and snapshot_order.
-specs/hour_clock.spock:31 != -> ==
-specs/hour_clock.spock:31 && -> ||
-specs/hour_clock.spock:36 == -> !=
-specs/hour_clock.spock:36 all -> exists
+# Properties `elab` does not model (S3b): history_idioms' past properties and the `possibly`
+# properties of reset_cause and snapshot_order.
 specs/history_idioms.spock:101 ==> -> &&
 specs/history_idioms.spock:102 ==> -> &&
 specs/history_idioms.spock:103 ==> -> &&
 specs/history_idioms.spock:104 ==> -> &&
-specs/tcp.spock:325 == -> !=
-specs/tcp.spock:323 all -> exists
 examples/reset_cause.spock:46 && -> ||
 examples/snapshot_order.spock:33 && -> ||
 # Equivalent mutants in tcp's two_peers (Peer = {a, b}): these actions use `remote` only in

@@ -86,7 +86,7 @@ Instances:
 | Verdict | Theorem | Route |
 |---|---|---|
 | holds | `verify_sound : verify M = true → Safe M` (and the IR and symmetric variants) | all |
-| exact state count (also through the IR, via `enc_inj`) | `verifyCount M = some n → ∃ S, S.Nodup ∧ S.length = n ∧ ∀ s, s ∈ S ↔ Reachable M.Init M.Next s`: predecessor index per state, strict order checked on the tree's in-order list | Typed TLA; under symmetry the count is of orbits only with least-of-orbit representatives (`|G|` renamings per state), otherwise an upper bound |
+| exact state count (also through the IR, via `enc_inj`). Not implemented: no `verifyCount` exists, and the state counts in docstrings are unproved | `verifyCount M = some n → ∃ S, S.Nodup ∧ S.length = n ∧ ∀ s, s ∈ S ↔ Reachable M.Init M.Next s`: predecessor index per state, strict order checked on the tree's in-order list | Typed TLA; under symmetry the count is of orbits only with least-of-orbit representatives (`|G|` renamings per state), otherwise an upper bound |
 | invariant violated | `replay_violation`, with `IsTrace` (newest first) and `isTrace_reachable` | Typed TLA (`findViolation M`, or `findViolationSym M` under symmetry, in the term) |
 | evaluation error | `replay_error`, `init` error included | Typed TLA only: the IR errs where Typed TLA does not (i64, limits) |
 | deadlock | `replay_deadlock (h : replayDead M tr = true) : IsTrace M tr ∧ ∃ s, tr.head? = some s ∧ evalAction (Model.env s) M.next = ([], false)` | Typed TLA |

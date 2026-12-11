@@ -19,6 +19,9 @@ import TypedTLA.FairCycle
 import TypedTLA.EPR
 import TypedTLA.Tableau
 import TypedTLA.Structs
+import TypedTLA.TypingM
+import TypedTLA.TypeCheck
+import TypedTLA.TypeInfer
 
 /-!
 # Typed Temporal Logic of Actions — Lean 4 Mechanization
@@ -139,3 +142,7 @@ axiom usage across every main theorem to confirm zero `sorryAx` and zero custom 
 -- The evaluation mode (checked 64-bit integers) and recursive functions
 #print axioms TypedTLA.evalM_default
 #print axioms TypedTLA.evalActionM_default
+#print axioms TypedTLA.type_soundnessM
+#print axioms TypedTLA.action_type_soundnessM
+#print axioms TypedTLA.infer_sound
+#print axioms TypedTLA.checkAction_sound

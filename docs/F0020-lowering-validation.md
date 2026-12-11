@@ -2,7 +2,10 @@
 
 Status: implemented and proved end to end for a growing subset. The spike (unproved lift and
 normaliser) still runs for every model; the proved check (`checkLowering`, section "Proved
-check") passes for 140 corpus models, listed in `ci/lowercheck_proved.txt`.
+check") passes for 176 corpus models, listed in `ci/lowercheck_proved.txt`. Since the elab
+cutover, `E` is the typed translator's model (`Tr.Frontend.tr`, over the source graphs that
+`surface_ast_dump` writes); the text below names `elabModel` where the encodings are the ones
+the translator inherited from it.
 
 ## Purpose and scope
 
@@ -29,10 +32,11 @@ names:
 |---|---|
 | structs, field projections, `Update` with paths | right-nested pairs, `fst`/`snd` chains, rebuilt tuples |
 | variant constructors with type ids, `match` | `inl`/`inr` ladders, `matchSum` chains |
-| functions and actions called (`Call`, `Bind`) | inlined; a recursive function as a `letRec` at its first recursive call |
+| functions and actions called (`Call`, `Bind`) | inlined; a recursive function is inlined once, as `elabModel` does, and bound by a `letRec` at its first nested call (`SimRec`) |
 | constants as expressions over `Const` | evaluated, as literals |
 | `x in maps(D, R)` | one choice per key of `D` |
-| `Domain.type`, `len`, `is_empty` | literal sets, `cardOf`, `== {}` |
+| `Domain.type`, `len`, `is_empty` | literal sets, `setCard`, `== {}` |
+| `enabled(a(args))`, outcomes read up to the first | `enabledOf` of the inlined action: short-circuit `or`, `and`, `exists` |
 
 Making `lower.rs` emit the Lean layout would slow the engine (pairs for structs, inlined calls)
 and break parity with upstream spock. It is ruled out.
@@ -103,7 +107,8 @@ range-typed set expression (`self.s | {5}` with `s: Set<0..2>`) and counts them.
 because it copied `cardOf`. The proved lift will read `len` exactly, so `elabModel` has to
 count exactly too. 14 of the 218 count over a range type; 35 more count over Bool or atom
 types, where `cardOf` is exact because values cannot leave those types (a typing lemma on
-`SpockIR.Eval`). Reported to the F0019 thread.
+`SpockIR.Eval`). Reported to the F0019 thread. Fixed there: `elabModel` now writes `len` as Typed TLA's
+`setCard`, which counts exactly, and the lift follows.
 
 ## Proved check
 
@@ -128,31 +133,36 @@ checker right about the IR is right about `E`. Nothing is claimed when the IR ve
 | step | theorem | content |
 |---|---|---|
 | L2 | `VT`, `bk`, `VT.eqv` | IR values in `elabModel`'s layout (`bk`), value typing, int and range types as one type (`tyEqv`) |
-| L3 | `liftP_sound`, `liftU_sound`, `sim_minMax`, `sim_lenCard`, `sim_rangeSetExcl`, `sim_matchE` | expressions: an IR expression that evaluates to `w` lifts to a term evaluating to `bk w` under `elabCfg` (checked i64, fuel `recDepth`); consecutive updates at one map key (the same local, literal or constant, or a field or component of such) are one `mapUpdate` of the entry (`updsO_index_group`); `min`/`max` of a set of integers as `elabModel`'s `choose x \in s : \A y \in s : x <= y`; `len` of a set of `Bool`s or atoms, or of a map with such keys, as `elabModel`'s count over the type's values (`cardOf`), and `len(s) == 0` as `s == {}`; a map literal as `mapUpdate`s from the empty map (`sim_mapLit`); a `match` expression on a variant with flat constructor arms as `elabModel`'s chain of sum matches (`Pattern.lean`) |
-| L4 | `liftS_sound`, `simS_match`, `simS_maps` | steps with a continuation: `let`, `oneOf` (from `maps(D, R)` with closed keys: one choice per key, then a `mapUpdate` chain from `mapEmpty`, as `elabModel` writes it), `any`, `if`, inlined action calls (`bind`), and `match` on a variant whose patterns are wildcards or constructors of variables and wildcards (one `isCtor` branch per constructor, as `elabModel` writes it) |
+| L3 | `liftP_sound`, `liftU_sound`, `sim_minMax`, `sim_lenCard`, `sim_rangeSetExcl`, `sim_rangeExclDiff`, `sim_matchE` | expressions: an IR expression that evaluates to `w` lifts to a term evaluating to `bk w` under `elabCfg` (checked i64, fuel `recDepth`); consecutive updates at one map key (the same local, literal or constant, or a field or component of such) are one `mapUpdate` of the entry (`updsO_index_group`); `min`/`max` of a set of integers as `elabModel`'s `choose x \in s : \A y \in s : x <= y`; `len` of a set, or of a map's keys, as `setCard`, and `len(s) == 0` as `s == {}`; `lo..<hi` as `elabModel`'s `rangeExcl`; a map literal as `mapUpdate`s from the empty map (`sim_mapLit`); a `match` expression on a variant with flat constructor arms as `elabModel`'s chain of sum matches (`Pattern.lean`); a set comprehension over two binders, the first over a type, as `elabModel`'s union over the type's values (`sim_setOf2`); `enabled(a(args))` as `enabledOf` of the action's lift (`sim_enabled`, below) |
+| L4 | `liftS_sound`, `simS_match`, `simS_reqLet`, `simS_maps` | steps with a continuation: `let`, `oneOf` (from `maps(D, R)` with closed keys: one choice per key, then a `mapUpdate` chain from `mapEmpty`, as `elabModel` writes it), `any`, `if`, inlined action calls (`bind`), and `match` on a variant whose patterns are wildcards or constructors of variables and wildcards (one `isCtor` branch per constructor, as `elabModel` writes it); `require let K(..) = e` (a match of one constructor arm and a stopping wildcard) as that constructor's branch alone |
+| L4e | `liftSW_en_sound`, `sim_enabled` | `enabled`: the IR reads an action's outcomes in order up to the first successor (`firstOk`), `elabModel`'s `enabledOf` evaluates the action's lift left to right with short circuits. They agree (`EnS`) on the forms the restricted lift takes: `let`, `oneOf` over a domain in the IR's order (`SimD`'s increasing list), `any`, `if`, and calls of actions in tail position, whose rest `dropTail` drops as `elabModel` inlines them; the IR finds all of a callee's successors before continuing, so a non-tail call, `match` and a choice of a map are refused |
 | L6a | `lifted_safe` | `IRSafe c` gives `SafeC` of the lifted model, constraints, step properties and terminal predicate included; its first invariant is the state's declared types in `Surface.tyOk`'s shape (`tyOkT`, `tyOkT_sound`: ranges, sets, sequences, maps, tuples, structs, variants) |
 | L5 | `aeqE_sound`, `aeqA_sound`, `safeC_iff` | the lifted model and `E` are compared up to bound names, variables bound to a defined variable (`let p = self`), closed call-free subterms with equal values, and `let x = e; let y = x; … ret y` against `ret e` (`retsVar`); models equal part by part, constraints, step properties and terminal included, have the same `SafeC` (`safeC_iff`) |
 | L6 | `checkLowering_sound` | the above composed |
 
-**CI.** `ci/lowercheck.py --proved ci/lowercheck_proved.txt` fails unless the proved check
-passes for exactly the listed models.
+**CI.** `ci/lowercheck.py PIPELINE graphs.jsonl IR_DIR OUT --proved ci/lowercheck_proved.txt`
+lifts every model `pipeline trcensus` accepts (`pipeline lowercheck GRAPHS SPEC MODEL IR`) and
+fails unless the proved check passes for exactly the listed models. A recursive function's
+`letRec` is named by its IR path (`State::f`), as the translator names it.
 
-**Coverage today.** 140 of 244 models pass. Main added 6 models after the counts below were taken; 2 of them (`stock_ledger`) pass. Of the original 238, 138 pass; of their other 100, 5 lift and are compared: 3 differ in `next` (match steps with nested
-patterns, which the lift unfolds differently), 2 in normalisation. 95 are refused by the lift
-(`next` 38, `init` 32, invariants 19, assumptions 6). The refused code uses, most often: `len`
-on sets of integers, ranges, structs and tuples (by recursion in `elabModel`), `subsets`,
-`maps(D, R)` as a set, `match` with nested patterns, `lo..<hi` with a bound other than a
-literal or a `len`, `unionAll`, comprehensions over several binders, recursive
-calls.
+**Under the translator.** At `1e61fb2` the corpus has 264 models the translator accepts: 176
+pass the proved check: the 173 that passed under `elabModel`, plus `sensor_trace` (two models)
+and `ewd998_chan` trace. Of the models only the translator accepts, the rest are refused by the
+lift (`random`, bit vectors, `toNat`, nested patterns). `braf` now differs in a step property:
+the translator substitutes a tuple `let` that the lift keeps.
 
-**Caveats.** `elabModel` writes `lo..<hi` as `lo..=hi-1`, which under checked i64 errs at the
-least integer where the IR's range is empty. The lift takes it only where `hi - 1` cannot
-overflow (`SimRange`): `hi` a literal, or `hi` a `len` with `lo` a literal in `0..=2^62`;
-`lo..<n` with `n` a parameter stays refused.
-`elabModel` checks a sequence's elements over `0..=len-1`, which errs past `2^63` elements;
-`InTy` therefore also bounds a sequence's length below `2^62`, a bound no state in memory
+**Coverage today.** 173 of 245 models pass. Of the rest, 4 lift and are compared and differ
+in normalisation, and 68 are refused by the lift (`next` 26, `init` 23, invariants 14,
+assumptions 5). The refused code uses, most often: `subsets`, `maps(D, R)` and `unionAll` as
+sets (native in `elabModel`, not yet in the lift), `match` with nested patterns,
+comprehensions over several binders whose outer binder is not a type, `random`.
+
+**Caveats.** `elabModel` writes `lo..<hi` as `lo..=n-1` for a literal `n` above the least
+integer and otherwise as `lo..=hi` without `hi`, which cannot overflow under checked i64; the
+lift writes the same (`SimRange`).
+`elabModel` checks a sequence's elements as `t[i-1]` for `i` in `1..=len(t)`, which does not
+overflow; `InTy` still bounds a sequence's length below `2^62`, a bound no state in memory
 reaches.
-`len` waits for F0019's exact `len` on range types (`elabModel` must count exactly).
 
 ## Coordination
 

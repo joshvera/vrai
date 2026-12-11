@@ -2,9 +2,9 @@ import Cert.Spock
 import Pipeline.Surface.Diff
 
 /-!
-# The pointwise diff of a refinement: `elabRefine` against spock's own IR
+# The pointwise diff of a refinement: a front end's against spock's own IR
 
-`elabRefine` is a definition, tested as `elabModel` is. spock's IR of a model carries each
+A front end's refinement (`elabRefine`, or the translator's) is a definition, tested as its model is. spock's IR of a model carries each
 refinement: the mapping, the spec's `init` and `next`, and the spec's fairness; and the model's
 fairness. `SpockCert.World.ofIR` reads them (the fairness as instances, one per combination
 of a condition's binders, in the evaluator's order).
@@ -49,14 +49,14 @@ def Tally.fairs (t : Tally) (M : Model) (c : SpockIR.Ctx) (what : String) (insts
       (M.evA (Model.env s) a.act) place) t
 
 /-- The diff of refinement `k` of a model, over at most `maxStates` reachable states. -/
-def refineDiff (file : File) (deps : List (String × File)) (name : String) (k : Nat)
+def refineDiff (fe : Frontend) (name : String) (k : Nat)
     (prog : SpockIR.Program) (maxStates : Nat) (fx : Bool := false) : Except String Tally := do
   -- the effect form: the substituted model, on the paired state
   let (r, place) : Refined × (Val → Except String Val) ← if fx then do
-      let r ← elabRefineFx file deps name k
+      let r ← fe.fxRefined name k
       pure ({ model := r.model.subst, spec := r.spec, map := fxMap r.map },
             splitV r.carrier r.fields)
-    else do pure (← elabRefine file deps name k, pure)
+    else do pure (← fe.refined name k, pure)
   let w ← SpockCert.World.ofIR prog k
   let c := w.c
   if (w.spec ++ w.helpers).any (·.changes.isSome) then throw "a fairness condition with a view"

@@ -55,15 +55,18 @@ in `spock trace` logs. The full example is
 - **Proved in Lean,** with no `sorry`, for each model CI runs: safety, liveness under
   fairness, refinement, and violations, computed in Lean from the model's elaborated
   meaning ([`formal/Pipeline`](formal/Pipeline/README.md)). The search, the lowering to
-  spock's IR, and symmetry reduction are proved once for all models. Large models use
-  `native_decide`, which also trusts Lean's compiler.
+  spock's IR, and symmetry reduction are proved once for all models. A verdict about a
+  `.spock` file uses `native_decide`, which also trusts Lean's compiler: the front end's
+  checker keeps hash maps the kernel does not reduce.
 - **Trusted:** Lean's kernel, the Typed TLA semantics, spock's parser and syntax-tree
-  export, and `elabModel` as the definition of what a `.spock` file means.
+  export, and the typed translator (`formal/Surface`'s `check` and `Pipeline/Surface/Tr`) as
+  the definition of what a `.spock` file means. Each model it gives is well typed by
+  construction.
 - **Tested, not proved:** the `spock` binary itself. Its Rust search, compiler and cache are
   not verified. CI diffs Lean's elaboration against spock's IR state by state, and Lean's
   verdicts against spock's, on the corpus, the effect examples and source mutants. A pass
   from `spock check` is evidence that the two agree, not a theorem.
-- **Not covered:** language features `elabModel` does not accept yet, and anything about the
+- **Not covered:** language features the translator does not accept yet, and anything about the
   real system beyond the runs you log for `spock trace`.
 
 ## Build

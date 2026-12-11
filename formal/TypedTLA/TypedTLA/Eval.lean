@@ -171,6 +171,11 @@ def evalChooseSorted (fPred : Val → EvalRes) : List Val → EvalRes
 def inBvBounds (sign : Signedness) (width : IntWidth) (z : Int) : Bool :=
   decide (bvMin sign width ≤ z ∧ z ≤ bvMax sign width)
 
+/-- Checked conversion of `z` to the fixed-width type `(sign, width)`: an error outside its
+range (`BvOp::Cast`). -/
+def evalBvCast (sign : Signedness) (width : IntWidth) (z : Int) : EvalRes :=
+  if inBvBounds sign width z then .ok (.bv sign width (BitVec.ofInt width.bits z)) else .err
+
 /-- Clamp mathematical integer `z` to `[bvMin sign width, bvMax sign width]`. -/
 def clampBv (sign : Signedness) (width : IntWidth) (z : Int) : Int :=
   if z < bvMin sign width then bvMin sign width
@@ -235,6 +240,131 @@ def evalBvCmpVal (strict : Bool) (s : Signedness) {w : IntWidth}
 def makeRangeSet (lo hi : Int) : List Val :=
   if hi < lo then []
   else canonSet ((List.range (hi - lo + 1).toNat).map fun (i : Nat) => Val.int (lo + (i : Int)))
+
+/-- The elements of the sets in `xs`, in order; `none` when an element is not a set. -/
+def flattenSets : List Val → Option (List Val)
+  | [] => some []
+  | .set ys :: rest =>
+      match flattenSets rest with
+      | some zs => some (ys ++ zs)
+      | none => none
+  | _ :: _ => none
+
+/-- **`bigUnion` denotes the union**: the elements of `flattenSets xs` are the elements of
+the sets in `xs`. -/
+theorem mem_flattenSets {z : Val} : ∀ {xs zs : List Val}, flattenSets xs = some zs →
+    (z ∈ zs ↔ ∃ ys, Val.set ys ∈ xs ∧ z ∈ ys)
+  | [], zs, h => by simp only [flattenSets, Option.some.injEq] at h; subst h; simp
+  | x :: rest, zs, h => by
+    cases x with
+    | set ys =>
+      simp only [flattenSets] at h
+      cases hr : flattenSets rest with
+      | none => rw [hr] at h; cases h
+      | some zs' =>
+        rw [hr] at h
+        cases h
+        simp only [List.mem_append, List.mem_cons, Val.set.injEq, mem_flattenSets hr]
+        constructor
+        · rintro (h | ⟨ys', h1, h2⟩)
+          · exact ⟨ys, Or.inl rfl, h⟩
+          · exact ⟨ys', Or.inr h1, h2⟩
+        · rintro ⟨ys', (rfl | h1), h2⟩
+          · exact Or.inl h2
+          · exact Or.inr ⟨ys', h1, h2⟩
+    | _ => simp [flattenSets] at h
+
+/-- A list of sets has a union. -/
+theorem flattenSets_isSome : ∀ {xs : List Val}, (∀ x ∈ xs, ∃ ys, x = Val.set ys) →
+    ∃ zs, flattenSets xs = some zs
+  | [], _ => ⟨[], rfl⟩
+  | x :: rest, h => by
+    obtain ⟨ys, rfl⟩ := h x List.mem_cons_self
+    obtain ⟨zs, hz⟩ := flattenSets_isSome (xs := rest) fun y hy => h y (List.mem_cons_of_mem _ hy)
+    exact ⟨ys ++ zs, by simp [flattenSets, hz]⟩
+
+/-- The `k`-element sublists of `xs`, in the lexicographic order of `xs`'s positions. -/
+def sublistsLen : Nat → List Val → List (List Val)
+  | 0, _ => [[]]
+  | _ + 1, [] => []
+  | k + 1, x :: xs => (sublistsLen k xs).map (x :: ·) ++ sublistsLen (k + 1) xs
+
+theorem mem_sublistsLen {ys : List Val} : ∀ {k : Nat} {xs : List Val},
+    ys ∈ sublistsLen k xs ↔ ys.Sublist xs ∧ ys.length = k
+  | 0, xs => by
+    simp only [sublistsLen, List.mem_singleton]
+    constructor
+    · rintro rfl; exact ⟨List.nil_sublist _, rfl⟩
+    · rintro ⟨_, h⟩; exact List.length_eq_zero_iff.1 h
+  | k + 1, [] => by
+    simp only [sublistsLen, List.not_mem_nil, List.sublist_nil, false_iff]
+    rintro ⟨rfl, h⟩; cases h
+  | k + 1, x :: xs => by
+    simp only [sublistsLen, List.mem_append, List.mem_map, mem_sublistsLen (k := k) (xs := xs),
+      mem_sublistsLen (k := k + 1) (xs := xs)]
+    constructor
+    · rintro (⟨a, ⟨ha, hl⟩, rfl⟩ | ⟨h, hl⟩)
+      · exact ⟨ha.cons_cons x, by simp [hl]⟩
+      · exact ⟨h.cons x, hl⟩
+    · rintro ⟨h, hl⟩
+      cases h with
+      | cons _ h => exact Or.inr ⟨h, hl⟩
+      | cons_cons _ h => exact Or.inl ⟨_, ⟨h, by simpa using hl⟩, rfl⟩
+
+/-- The sublists of `xs`, shorter first. -/
+def sublistsBySize (xs : List Val) : List (List Val) :=
+  (List.range (xs.length + 1)).flatMap (sublistsLen · xs)
+
+theorem mem_sublistsBySize {ys xs : List Val} : ys ∈ sublistsBySize xs ↔ ys.Sublist xs := by
+  simp only [sublistsBySize, List.mem_flatMap, List.mem_range, mem_sublistsLen]
+  exact ⟨fun ⟨_, _, h, _⟩ => h, fun h => ⟨ys.length, Nat.lt_succ_of_le h.length_le, h, rfl⟩⟩
+
+/-- The subsets of the set `xs`, as a canonical set. -/
+def powersetVals (xs : List Val) : List Val := canonSet ((sublistsBySize xs).map Val.set)
+
+/-- **`powerset` denotes the powerset**: its elements are the sets of the sublists. -/
+theorem mem_powersetVals {s : Val} {xs : List Val} :
+    s ∈ powersetVals xs ↔ ∃ ys, s = Val.set ys ∧ ys.Sublist xs := by
+  simp only [powersetVals, mem_canonSet, List.mem_map, mem_sublistsBySize]
+  exact ⟨fun ⟨ys, h, e⟩ => ⟨ys, e.symm, h⟩, fun ⟨ys, e, h⟩ => ⟨ys, h, e.symm⟩⟩
+
+/-- The entries of every map with the keys `ks`, in order, and values in `vs`. -/
+def mapRows : List Val → List Val → List (List (Val × Val))
+  | [], _ => [[]]
+  | k :: ks, vs => vs.flatMap fun v => (mapRows ks vs).map ((k, v) :: ·)
+
+theorem mem_mapRows {vs : List Val} : ∀ {ks : List Val} {es : List (Val × Val)},
+    es ∈ mapRows ks vs ↔ es.map Prod.fst = ks ∧ ∀ p ∈ es, p.2 ∈ vs
+  | [], es => by
+    simp only [mapRows, List.mem_singleton, List.map_eq_nil_iff]
+    exact ⟨fun h => ⟨h, by simp [h]⟩, fun h => h.1⟩
+  | k :: ks, es => by
+    simp only [mapRows, List.mem_flatMap, List.mem_map, mem_mapRows (ks := ks)]
+    constructor
+    · rintro ⟨v, hv, a, ⟨ha, hr⟩, rfl⟩
+      exact ⟨by simp [ha], fun p hp => by
+        rcases List.mem_cons.1 hp with rfl | hp
+        · exact hv
+        · exact hr p hp⟩
+    · rintro ⟨hk, hr⟩
+      cases es with
+      | nil => simp at hk
+      | cons p rest =>
+        simp only [List.map_cons, List.cons.injEq] at hk
+        obtain ⟨k', v⟩ := p
+        obtain ⟨rfl, hk⟩ := hk
+        exact ⟨v, hr _ List.mem_cons_self, rest,
+          ⟨hk, fun q hq => hr q (List.mem_cons_of_mem _ hq)⟩, rfl⟩
+
+/-- The maps with the keys `ks` and values in `vs`, as a canonical set. -/
+def mapsVals (ks vs : List Val) : List Val := canonSet ((mapRows ks vs).map Val.map)
+
+/-- **`setMaps` denotes the set of maps**: its elements are the maps whose keys are `ks`, in
+order, and whose values are in `vs`. -/
+theorem mem_mapsVals {m : Val} {ks vs : List Val} :
+    m ∈ mapsVals ks vs ↔ ∃ es, m = Val.map es ∧ mapDomain es = ks ∧ ∀ p ∈ es, p.2 ∈ vs := by
+  simp only [mapsVals, mem_canonSet, List.mem_map, mem_mapRows, mapDomain]
+  exact ⟨fun ⟨es, h, e⟩ => ⟨es, e.symm, h⟩, fun ⟨es, e, h⟩ => ⟨es, h, e.symm⟩⟩
 
 /-- Canonical map update: insert/replace `(k, v)`, sorted by key under `Val.lt`. -/
 def insertSortedEntry (kv : Val × Val) : List (Val × Val) → List (Val × Val)
@@ -434,6 +564,15 @@ def eval (ρ : ValEnv) : Expr → EvalRes
       | .ok v₁, .ok v₂ =>
           evalBvBin (fun s _ a b => .ok (.bool (evalBvCmpVal strict s a b))) v₁ v₂
       | _, _ => .err
+  | .bvCast s w e =>
+      match eval ρ e with
+      | .ok (.int n) => evalBvCast s w n
+      | .ok (.bv s' _ a) => evalBvCast s w (bvToIntVal s' a)
+      | _ => .err
+  | .bvToInt e =>
+      match eval ρ e with
+      | .ok (.bv s _ a) => .ok (.int (bvToIntVal s a))
+      | _ => .err
   | .letIn x e₁ e₂ =>
       match eval ρ e₁ with
       | .ok v₁ => eval (ρ.extend x v₁) e₂
@@ -489,6 +628,25 @@ def eval (ρ : ValEnv) : Expr → EvalRes
       match eval ρ e₁, eval ρ e₂ with
       | .ok (.set xs), .ok (.set ys) =>
           .ok (.set (canonSet (xs.filter fun x => decide (x ∉ ys))))
+      | _, _ => .err
+  | .setCard e =>
+      match eval ρ e with
+      | .ok (.set xs) => .ok (.int ((canonSet xs).length : Int))
+      | _ => .err
+  | .bigUnion e =>
+      match eval ρ e with
+      | .ok (.set xs) =>
+          match flattenSets xs with
+          | some zs => .ok (.set (canonSet zs))
+          | none => .err
+      | _ => .err
+  | .powerset e =>
+      match eval ρ e with
+      | .ok (.set xs) => .ok (.set (powersetVals (canonSet xs)))
+      | _ => .err
+  | .setMaps d r =>
+      match eval ρ d, eval ρ r with
+      | .ok (.set ks), .ok (.set vs) => .ok (.set (mapsVals (canonSet ks) (canonSet vs)))
       | _, _ => .err
   | .mapEmpty => .ok (.map [])
   | .mapIdx em ek =>
@@ -573,7 +731,7 @@ def eval (ρ : ValEnv) : Expr → EvalRes
   | .letRec _ _ _ e => eval ρ e
 
 -- Helper typing lemmas for list-level evaluators
-private theorem evalForallList_bool {f : Val → EvalRes} {xs : List Val} {v : Val}
+theorem evalForallList_bool {f : Val → EvalRes} {xs : List Val} {v : Val}
     (h : evalForallList f xs = .ok v) : ∃ b, v = .bool b := by
   induction xs with
   | nil => simp [evalForallList] at h; exact ⟨true, h.symm⟩
@@ -590,7 +748,7 @@ private theorem evalForallList_bool {f : Val → EvalRes} {xs : List Val} {v : V
         · exact ih h
       | _ => cases h
 
-private theorem evalExistsList_bool {f : Val → EvalRes} {xs : List Val} {v : Val}
+theorem evalExistsList_bool {f : Val → EvalRes} {xs : List Val} {v : Val}
     (h : evalExistsList f xs = .ok v) : ∃ b, v = .bool b := by
   induction xs with
   | nil => simp [evalExistsList] at h; exact ⟨false, h.symm⟩
@@ -607,7 +765,7 @@ private theorem evalExistsList_bool {f : Val → EvalRes} {xs : List Val} {v : V
         · cases h; exact ⟨true, rfl⟩
       | _ => cases h
 
-private theorem evalCompList_mem {fPred fBody : Val → EvalRes} {xs ys : List Val}
+theorem evalCompList_mem {fPred fBody : Val → EvalRes} {xs ys : List Val}
     (h : evalCompList fPred fBody xs = some ys) :
     ∀ y ∈ ys, ∃ x ∈ xs, fBody x = .ok y := by
   induction xs generalizing ys with
@@ -640,7 +798,7 @@ private theorem evalCompList_mem {fPred fBody : Val → EvalRes} {xs ys : List V
                 exact ⟨x', List.mem_cons_of_mem x hx', hfb⟩
       | _ => cases h
 
-private theorem evalMapOfList_mem {fBody : Val → EvalRes} {xs : List Val}
+theorem evalMapOfList_mem {fBody : Val → EvalRes} {xs : List Val}
     {es : List (Val × Val)} (h : evalMapOfList fBody xs = some es) :
     ∀ p ∈ es, p.1 ∈ xs ∧ fBody p.1 = .ok p.2 := by
   induction xs generalizing es with
@@ -661,7 +819,7 @@ private theorem evalMapOfList_mem {fBody : Val → EvalRes} {xs : List Val}
         · exact ⟨List.mem_cons_self, hb⟩
         · exact ⟨List.mem_cons_of_mem x (ih hr p hp').1, (ih hr p hp').2⟩
 
-private theorem evalChooseSorted_mem {fPred : Val → EvalRes} {xs : List Val} {w : Val}
+theorem evalChooseSorted_mem {fPred : Val → EvalRes} {xs : List Val} {w : Val}
     (h : evalChooseSorted fPred xs = .ok w) : w ∈ xs := by
   induction xs with
   | nil => simp [evalChooseSorted] at h
@@ -901,6 +1059,33 @@ theorem type_soundness {Γ : TyEnv} {e : Expr} {τ : Ty} {ρ : ValEnv} {v : Val}
         rcases ht2 with ⟨hs, hw⟩; cases hs; cases hw
         simp only [evalBvBin, and_self, ↓reduceDIte] at hev
         cases hev; trivial
+  | bvCastInt _ ih =>
+    simp only [eval] at hev
+    cases h1 : eval ρ _ with
+    | err => rw [h1] at hev; cases hev
+    | ok v1 =>
+      rw [h1] at hev
+      have ht1 := ih hEnv h1
+      cases v1 <;> try (exact False.elim ht1)
+      all_goals (simp only [evalBvCast] at hev; split at hev <;> cases hev; exact ⟨rfl, rfl⟩)
+  | bvCastBv _ ih =>
+    simp only [eval] at hev
+    cases h1 : eval ρ _ with
+    | err => rw [h1] at hev; cases hev
+    | ok v1 =>
+      rw [h1] at hev
+      have ht1 := ih hEnv h1
+      cases v1 <;> try (exact False.elim ht1)
+      all_goals (simp only [evalBvCast] at hev; split at hev <;> cases hev; exact ⟨rfl, rfl⟩)
+  | bvToInt _ ih =>
+    simp only [eval] at hev
+    cases h1 : eval ρ _ with
+    | err => rw [h1] at hev; cases hev
+    | ok v1 =>
+      rw [h1] at hev
+      have ht1 := ih hEnv h1
+      cases v1 <;> try (exact False.elim ht1)
+      cases hev; trivial
   | letIn _ _ ih1 ih2 =>
     simp only [eval] at hev
     cases h1 : eval ρ _ with
@@ -1063,6 +1248,67 @@ theorem type_soundness {Γ : TyEnv} {e : Expr} {τ : Ty} {ρ : ValEnv} {v : Val}
             cases hev
             intro y hy
             exact ih1 hEnv h1 y (List.mem_filter.1 (mem_canonSet.1 hy)).1
+          | _ => cases hev
+        | _ => cases hev
+  | setCard _ _ =>
+    simp only [eval] at hev
+    cases hm : eval ρ _ with
+    | err => rw [hm] at hev; cases hev
+    | ok vm =>
+      rw [hm] at hev
+      cases vm with
+      | set xs => cases hev; trivial
+      | _ => cases hev
+  | bigUnion _ ih =>
+    simp only [eval] at hev
+    cases hm : eval ρ _ with
+    | err => rw [hm] at hev; cases hev
+    | ok vm =>
+      rw [hm] at hev
+      cases vm with
+      | set xs =>
+        simp only at hev
+        cases hf : flattenSets xs with
+        | none => rw [hf] at hev; cases hev
+        | some zs =>
+          rw [hf] at hev
+          cases hev
+          intro z hz
+          obtain ⟨ys, hys, hzy⟩ := (mem_flattenSets hf).1 (mem_canonSet.1 hz)
+          exact ih hEnv hm _ hys z hzy
+      | _ => cases hev
+  | powerset _ ih =>
+    simp only [eval] at hev
+    cases hm : eval ρ _ with
+    | err => rw [hm] at hev; cases hev
+    | ok vm =>
+      rw [hm] at hev
+      cases vm with
+      | set xs =>
+        cases hev
+        intro s hs
+        obtain ⟨ys, rfl, hsub⟩ := mem_powersetVals.1 hs
+        exact fun y hy => ih hEnv hm y (mem_canonSet.1 (hsub.subset hy))
+      | _ => cases hev
+  | setMaps _ _ ihd ihr =>
+    simp only [eval] at hev
+    cases hd : eval ρ _ with
+    | err => rw [hd] at hev; cases hev
+    | ok vd =>
+      cases hr : eval ρ _ with
+      | err => rw [hd, hr] at hev; cases vd <;> cases hev
+      | ok vr =>
+        rw [hd, hr] at hev
+        cases vd with
+        | set ks =>
+          cases vr with
+          | set vs =>
+            cases hev
+            intro m hm
+            obtain ⟨es, rfl, hk, hv⟩ := mem_mapsVals.1 hm
+            intro p hp
+            have hpk : p.1 ∈ canonSet ks := hk ▸ List.mem_map.2 ⟨p, hp, rfl⟩
+            exact ⟨ihd hEnv hd _ (mem_canonSet.1 hpk), ihr hEnv hr _ (mem_canonSet.1 (hv p hp))⟩
           | _ => cases hev
         | _ => cases hev
   | mapEmpty =>

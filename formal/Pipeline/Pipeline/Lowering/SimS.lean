@@ -1,4 +1,4 @@
-import Pipeline.Lowering.LiftP
+import Pipeline.Lowering.LiftBase
 import Pipeline.IR.SimA
 import SpockIR.Den
 
@@ -78,7 +78,7 @@ def Stable (Φ : ValEnv → Prop) (U : List Var) : Prop :=
 def SimS (C : Cx) (N : Nat) (sc : Scope) (U : List Var) (κ : Kont) (ty fty : TyId) (st : Step)
     (a : Action) : Prop :=
   ∀ (Φ : ValEnv → Prop) (KE : IVal → Prop) (K : IVal → IVal → Prop) (n fuel : Nat)
-    (ρ : ValEnv) (env : Env),
+    (ρ : ValEnv) (env : Env), Good C .empty fuel →
     Stable Φ U → Rel C N sc ρ env → Φ ρ → KSpec C Φ KE K κ ty fty →
     NoErr (stepD (semAt n C.c fuel) env st) default →
     (∀ w, Yields (stepD (semAt n C.c fuel) env st) w → KE w) →
@@ -159,31 +159,33 @@ theorem Stable.extendAll {Φ : ValEnv → Prop} {U : List Var} (h : Stable Φ U)
 
 /-- Arguments bound in order, as actions: each lift is read with the variables before it
 bound. -/
-theorem evalA_lets {N : Nat} {sc : Scope} : ∀ {es : List SpockIR.Expr} {ts : List TypedTLA.Expr}
-    {xs : List Var} {m fuel : Nat} {ρ : ValEnv} {env : Env} {vals : List IVal} (b : Action),
+theorem evalA_lets {N : Nat} {sc : Scope} {m fuel : Nat} (hG : Good C .empty fuel) :
+    ∀ {es : List SpockIR.Expr} {ts : List TypedTLA.Expr}
+    {xs : List Var} {ρ : ValEnv} {env : Env} {vals : List IVal} (b : Action),
     Sims C N sc es ts → xs.length = es.length → (∀ x ∈ xs, unused sc x = true) →
     Rel C N sc ρ env → es.mapM (evalF m C.c fuel env) = .ok vals →
     evalActionM cfgE ρ (letsA (xs.zip ts) b) =
       evalActionM cfgE (extendAll ρ xs (bkL C.c.prog vals)) b
-  | [], [], [], m, fuel, ρ, env, vals, b, _, _, _, _, h => by
+  | [], [], [], ρ, env, vals, b, _, _, _, _, h => by
     simp only [List.mapM_nil, pure_ok] at h; subst h
     rfl
-  | e :: es, t :: ts, x :: xs, m, fuel, ρ, env, vals, b, hs, hl, hu, hR, h => by
+  | e :: es, t :: ts, x :: xs, ρ, env, vals, b, hs, hl, hu, hR, h => by
     simp only [List.mapM_cons, bind_ok, pure_ok] at h
     obtain ⟨v, hv, vs, hvs, rfl⟩ := h
-    obtain ⟨e1, -⟩ := hs.1 m fuel .empty ρ env v hR hv
+    obtain ⟨e1, -⟩ := hs.1 m fuel ⟨.empty, hG⟩ ρ env v hR hv
     have hR' := hR.extend (hu x List.mem_cons_self) (bk C.c.prog v)
-    have e2 := evalA_lets (xs := xs) b hs.2 (by simpa using hl)
+    have e2 := evalA_lets hG (xs := xs) b hs.2 (by simpa using hl)
       (fun y hy => hu y (List.mem_cons_of_mem _ hy)) hR' hvs
     simp only [List.zip_cons_cons, letsA, evalActionM, e1, bkL, extendAll]
     exact e2
-  | [], _ :: _, _, _, _, _, _, _, _, hs, _, _, _, _
-  | _ :: _, [], _, _, _, _, _, _, _, hs, _, _, _, _ => hs.elim
-  | [], [], _ :: _, _, _, _, _, _, _, _, hl, _, _, _ => by simp at hl
-  | _ :: _, _ :: _, [], _, _, _, _, _, _, _, hl, _, _, _ => by simp at hl
+  | [], _ :: _, _, _, _, _, _, hs, _, _, _, _
+  | _ :: _, [], _, _, _, _, _, hs, _, _, _, _ => hs.elim
+  | [], [], _ :: _, _, _, _, _, _, hl, _, _, _ => by simp at hl
+  | _ :: _, _ :: _, [], _, _, _, _, _, hl, _, _, _ => by simp at hl
 
 /-- Each argument has its declared type. -/
-theorem sims_vtl {N : Nat} {sc : Scope} {m fuel : Nat} {ρ : ValEnv} {env : Env} :
+theorem sims_vtl {N : Nat} {sc : Scope} {m fuel : Nat} {ρ : ValEnv} {env : Env}
+    (hG : Good C .empty fuel) :
     ∀ {es : List SpockIR.Expr} {ts : List TypedTLA.Expr} {vals : List IVal},
     Sims C N sc es ts → Rel C N sc ρ env → es.mapM (evalF m C.c fuel env) = .ok vals →
     VTL C.c.prog (es.map tyOf) vals
@@ -192,7 +194,7 @@ theorem sims_vtl {N : Nat} {sc : Scope} {m fuel : Nat} {ρ : ValEnv} {env : Env}
   | e :: es, t :: ts, vals, hs, hR, h => by
     simp only [List.mapM_cons, bind_ok, pure_ok] at h
     obtain ⟨v, hv, vs, hvs, rfl⟩ := h
-    exact ⟨(hs.1 m fuel .empty ρ env v hR hv).2, sims_vtl hs.2 hR hvs⟩
+    exact ⟨(hs.1 m fuel ⟨.empty, hG⟩ ρ env v hR hv).2, sims_vtl hG hs.2 hR hvs⟩
   | [], _ :: _, _, hs, _, _ | _ :: _, [], _, hs, _, _ => hs.elim
 
 /-! ### The rules -/
@@ -201,12 +203,12 @@ variable {N : Nat} {sc : Scope} {U : List Var} {κ : Kont} {ty fty : TyId}
 
 theorem simS_yield {e : SpockIR.Expr} {t : TypedTLA.Expr} {f : Nat} (he : Sim C N sc e t)
     (hty : tyEqv C.c.prog f (tyOf e) ty = true) : SimS C N sc U κ ty fty (.yield e) (κ.ap t) := by
-  intro Φ KE K n fuel ρ env hst hR hΦ hK hne hke
+  intro Φ KE K n fuel ρ env hG hst hR hΦ hK hne hke
   have hp : stepD (semAt n C.c fuel) env (.yield e) =
       Prog.lift (evalF n C.c fuel env e) Act.set := by simp only [stepD, semAt]
   rw [hp] at hne hke ⊢
   obtain ⟨w, hw, -⟩ := noErr_lift hne
-  obtain ⟨e1, v1⟩ := he n fuel .empty ρ env w hR hw
+  obtain ⟨e1, v1⟩ := he n fuel ⟨.empty, hG⟩ ρ env w hR hw
   have hy : ∀ w', Yields (Prog.lift (evalF n C.c fuel env e) Act.set) w' ↔ w' = w := by
     intro w'; rw [hw]; simp [Yields, Prog.lift, Act.run_set]
   refine (hK ρ t w hΦ e1 (VT.eqv f hty v1) (hke w ((hy w).2 rfl))).congr fun u => ?_
@@ -215,7 +217,7 @@ theorem simS_yield {e : SpockIR.Expr} {t : TypedTLA.Expr} {f : Nat} (he : Sim C 
   · rintro ⟨w', h1, h2⟩; rw [(hy w').1 h1] at h2; exact h2
 
 theorem simS_stop : SimS C N sc U κ ty fty .stop (.any []) := by
-  intro Φ KE K n fuel ρ env _ _ _ _ _ _
+  intro Φ KE K n fuel ρ env _ _ _ _ _ _ _
   rw [Pipeline.evalActionM_any_nil]
   refine agreeV_nil fun u ⟨w, hw, _⟩ => ?_
   simp only [stepD] at hw
@@ -225,31 +227,31 @@ theorem simS_let {l : LocalId} {v : SpockIR.Expr} {s : Step} {x : Var} {tv : Typ
     {a : Action} (hl : l < N) (hf : freshFor sc l x = true) (hx : x ∉ U)
     (hv : Sim C N sc v tv) (ha : SimS C N ((l, x, tyOf v) :: sc) U κ ty fty s a) :
     SimS C N sc U κ ty fty (.let_ l v s) (.letAct x tv a) := by
-  intro Φ KE K n fuel ρ env hst hR hΦ hK hne hke
+  intro Φ KE K n fuel ρ env hG hst hR hΦ hK hne hke
   have hp : stepD (semAt n C.c fuel) env (.let_ l v s) =
       Prog.lift (evalF n C.c fuel env v) fun w => stepD (semAt n C.c fuel) (env.put l w) s := by
     simp only [stepD, semAt]
   rw [hp] at hne hke ⊢
   obtain ⟨w, hw, hne⟩ := noErr_lift hne
-  obtain ⟨e1, v1⟩ := hv n fuel .empty ρ env w hR hw
+  obtain ⟨e1, v1⟩ := hv n fuel ⟨.empty, hG⟩ ρ env w hR hw
   rw [hw] at hke ⊢
   have : evalActionM cfgE ρ (.letAct x tv a) = evalActionM cfgE (ρ.extend x (bk C.c.prog w)) a := by
     simp [evalActionM, e1]
   rw [this]
-  exact ha Φ KE K n fuel _ _ hst (hR.put hl hf v1) (hst ρ x _ hx hΦ) hK hne hke
+  exact ha Φ KE K n fuel _ _ hG hst (hR.put hl hf v1) (hst ρ x _ hx hΦ) hK hne hke
 
 theorem simS_oneOf {l : LocalId} {d : SpockIR.Domain} {s : Step} {x : Var} {el : TyId}
     {td : TypedTLA.Expr} {a : Action} (hl : l < N) (hf : freshFor sc l x = true) (hx : x ∉ U)
     (hd : SimD C N sc d el td) (ha : SimS C N ((l, x, el) :: sc) U κ ty fty s a) :
     SimS C N sc U κ ty fty (.oneOf l d s) (.oneOf x td a) := by
-  intro Φ KE K n fuel ρ env hst hR hΦ hK hne hke
+  intro Φ KE K n fuel ρ env hG hst hR hΦ hK hne hke
   have hp : stepD (semAt n C.c fuel) env (.oneOf l d s) =
       Prog.lift (domainF n C.c fuel env d) fun xs =>
         Prog.oneOf xs fun w => stepD (semAt n C.c fuel) (env.put l w) s := by
     simp only [stepD, semAt]
   rw [hp] at hne hke ⊢
   obtain ⟨xs, hxs, hne⟩ := noErr_lift hne
-  obtain ⟨e1, v1, i1⟩ := hd n fuel .empty ρ env xs hR hxs
+  obtain ⟨e1, v1, i1⟩ := hd n fuel ⟨.empty, hG⟩ ρ env xs hR hxs
   rw [hxs] at hke ⊢
   have : evalActionM cfgE ρ (.oneOf x td a) =
       TypedTLA.evalAction.evalOneOfList (fun v => evalActionM cfgE (ρ.extend x v) a)
@@ -262,7 +264,7 @@ theorem simS_oneOf {l : LocalId} {d : SpockIR.Domain} {s : Step} {x : Var} {el :
   refine (agreeV_oneOf (O := fun v u => ∃ w, Yields (stepD (semAt n C.c fuel) (env.put l v) s) w
       ∧ K w u) fun v hv => ?_).congr fun u => ?_
   · have hvt : VT C.c.prog el v := (VTE_iff.1 v1) v hv
-    exact ha Φ KE K n fuel _ _ hst (hR.put hl hf hvt) (hst ρ x _ hx hΦ) hK (noErr_oneOf hne hv)
+    exact ha Φ KE K n fuel _ _ hG hst (hR.put hl hf hvt) (hst ρ x _ hx hΦ) hK (noErr_oneOf hne hv)
       (fun w hw => hke w ((hy w).2 ⟨v, hv, hw⟩))
   · constructor
     · rintro ⟨v, hv, w, h1, h2⟩; exact ⟨w, (hy w).2 ⟨v, hv, h1⟩, h2⟩
@@ -272,8 +274,8 @@ theorem simS_oneOf {l : LocalId} {d : SpockIR.Domain} {s : Step} {x : Var} {el :
 
 /-- The branches `as` of an `any` are sound lifts of `bs`, one by one. -/
 theorem agree_any {Φ : ValEnv → Prop} {KE : IVal → Prop} {K : IVal → IVal → Prop} {n fuel : Nat}
-    {ρ : ValEnv} {env : Env} (hst : Stable Φ U) (hR : Rel C N sc ρ env) (hΦ : Φ ρ)
-    (hK : KSpec C Φ KE K κ ty fty) : ∀ {bs : List Step} {as : List Action},
+    {ρ : ValEnv} {env : Env} (hG : Good C .empty fuel) (hst : Stable Φ U) (hR : Rel C N sc ρ env)
+    (hΦ : Φ ρ) (hK : KSpec C Φ KE K κ ty fty) : ∀ {bs : List Step} {as : List Action},
     SimSs C N sc U κ ty fty bs as →
     NoErr (anyD (semAt n C.c fuel) env bs) default →
     (∀ w, Yields (anyD (semAt n C.c fuel) env bs) w → KE w) →
@@ -286,9 +288,9 @@ theorem agree_any {Φ : ValEnv → Prop} {KE : IVal → Prop} {K : IVal → IVal
   | b :: bs, a :: as, hs, hne, hke => by
     simp only [anyD, evalActionsM] at hne hke ⊢
     obtain ⟨h1, h2⟩ := noErr_or hne
-    refine (agreeV_app (hs.1 Φ KE K n fuel ρ env hst hR hΦ hK h1
+    refine (agreeV_app (hs.1 Φ KE K n fuel ρ env hG hst hR hΦ hK h1
       (fun w hw => hke w (yields_or.2 (Or.inl hw))))
-      (agree_any hst hR hΦ hK hs.2 h2 fun w hw => hke w (yields_or.2 (Or.inr hw)))).congr
+      (agree_any hG hst hR hΦ hK hs.2 h2 fun w hw => hke w (yields_or.2 (Or.inr hw)))).congr
       fun u => ?_
     simp only [yields_or]
     constructor
@@ -303,9 +305,9 @@ theorem agree_any {Φ : ValEnv → Prop} {KE : IVal → Prop} {K : IVal → IVal
 theorem simS_any {bs : List Step} {as : List Action}
     (hs : SimSs C N sc U κ ty fty bs as) :
     SimS C N sc U κ ty fty (.any bs) (.any as) := by
-  intro Φ KE K n fuel ρ env hst hR hΦ hK hne hke
+  intro Φ KE K n fuel ρ env hG hst hR hΦ hK hne hke
   simp only [stepD, evalActionM] at hne hke ⊢
-  exact agree_any hst hR hΦ hK hs hne hke
+  exact agree_any hG hst hR hΦ hK hs hne hke
 
 /-- `if c then t else e`, the condition read once. -/
 theorem simS_ite_gen {cnd : SpockIR.Expr} {t e : Step} {tc : TypedTLA.Expr} {aT ae : Action}
@@ -314,7 +316,7 @@ theorem simS_ite_gen {cnd : SpockIR.Expr} {t e : Step} {tc : TypedTLA.Expr} {aT 
     (hr : ∀ ρ b, evalM cfgE .empty ρ tc = .ok (.bool b) →
       evalActionM cfgE ρ r = if b then evalActionM cfgE ρ aT else evalActionM cfgE ρ ae) :
     SimS C N sc U κ ty fty (.ite cnd t e) r := by
-  intro Φ KE K n fuel ρ env hst hR hΦ hK hne hke
+  intro Φ KE K n fuel ρ env hG hst hR hΦ hK hne hke
   have hp : stepD (semAt n C.c fuel) env (.ite cnd t e) =
       Prog.lift (evalF n C.c fuel env cnd >>= SpockIR.Val.asBool) fun b =>
         if b then stepD (semAt n C.c fuel) env t else stepD (semAt n C.c fuel) env e := by
@@ -323,11 +325,11 @@ theorem simS_ite_gen {cnd : SpockIR.Expr} {t e : Step} {tc : TypedTLA.Expr} {aT 
   obtain ⟨b, hb', hne⟩ := noErr_lift hne
   rw [hb'] at hke ⊢
   obtain ⟨w, hw, hwb⟩ := bind_ok.1 hb'
-  have hv := hc.bool (δ := .empty) hR (by rw [hw, Pipeline.IR.asBool_ok.1 hwb])
+  have hv := hc.bool (δ := ⟨.empty, hG⟩) hR (by rw [hw, Pipeline.IR.asBool_ok.1 hwb])
   rw [hr ρ b hv]
   cases b with
-  | true => exact ht Φ KE K n fuel ρ env hst hR hΦ hK hne hke
-  | false => exact he Φ KE K n fuel ρ env hst hR hΦ hK hne hke
+  | true => exact ht Φ KE K n fuel ρ env hG hst hR hΦ hK hne hke
+  | false => exact he Φ KE K n fuel ρ env hG hst hR hΦ hK hne hke
 
 /-! ### Inlined calls of actions -/
 
@@ -348,7 +350,7 @@ theorem simS_bind {l : LocalId} {a : SpockIR.ActionId} {act : SpockIR.Action}
     (hbody : SimS C act.locals.length (paramScope 0 xs (args.map tyOf)) (U ++ sc.map (·.2.1))
       (.bind y ar) ly fty act.body body) :
     SimS C N sc U κ ty fty (.bind l a args s) (letsA (xs.zip targs) body) := by
-  intro Φ KE K n fuel ρ env hst hR hΦ hK hne hke
+  intro Φ KE K n fuel ρ env hG hst hR hΦ hK hne hke
   -- The IR side: arguments, then the callee's successors in full, then the rest for each.
   have hp : stepD (semAt n C.c fuel) env (.bind l a args s) =
       Prog.lift (evalsF n C.c fuel env args) fun vals =>
@@ -385,8 +387,8 @@ theorem simS_bind {l : LocalId} {a : SpockIR.ActionId} {act : SpockIR.Action}
   rw [hcall] at hcne hmem
   -- The TT side: the arguments bound, then the body.
   obtain ⟨m₀, hv'⟩ := inv_evalsF hvals
-  have heq := evalA_lets (ρ := ρ) body hs hxl hu hR hv'
-  have hvt := sims_vtl hs hR hv'
+  have heq := evalA_lets hG (ρ := ρ) body hs hxl hu hR hv'
+  have hvt := sims_vtl hG hs hR hv'
   have hvl : vals.length = args.length := by
     have := hvt.length; rw [List.length_map] at this; omega
   have hRc := rel_params (C := C) (ρ := ρ) hn (by omega) (by omega) hvt (n := act.locals.length)
@@ -411,11 +413,11 @@ theorem simS_bind {l : LocalId} {a : SpockIR.ActionId} {act : SpockIR.Action}
         evalActionM cfgE (ρ'.extend y (bk C.c.prog w)) ar := by
       simp [evalActionM, ht]
     rw [this]
-    exact har Φ KE K (n + 1) fuel _ _ hst (h2.put hl hf hw) (hst ρ' y _ hy h1) hK k1 k2
+    exact har Φ KE K (n + 1) fuel _ _ hG hst (h2.put hl hf hw) (hst ρ' y _ hy h1) hK k1 k2
   have hΦ' : Φ' (extendAll ρ xs (bkL C.c.prog vals)) := hst'.extendAll hxU ⟨hΦ, hR⟩
   have hin : ∀ w, Yields (stepD (semAt n C.c fuel) (Env.ofArgs vals act.locals.length) act.body) w →
       w ∈ succs := fun w hw => (hmem w).2 hw
-  have hb := hbody Φ' KE' K' n fuel _ _ hst' hRc hΦ' hK' hcne fun w hw =>
+  have hb := hbody Φ' KE' K' n fuel _ _ hG hst' hRc hΦ' hK' hcne fun w hw =>
     ⟨noErr_oneOf hne (hin w hw), fun u hu => hke u (SpockIR.run_oneOf.2 ⟨w, hin w hw, hu⟩)⟩
   refine hb.congr fun u => ?_
   constructor

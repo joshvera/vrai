@@ -1,0 +1,31 @@
+
+type Node;
+
+struct Ring<N> {
+    holder: N,
+}
+
+impl<N> Ring<N> {
+    action init() -> Self {
+        any n: N {
+            Ring { holder: n }
+        }
+    }
+
+    action next(self) -> Self {
+        any n: N {
+            Self { holder: n }
+        }
+    }
+
+    fn inv(self) -> Bool {
+        self.holder == self.holder
+    }
+}
+
+model m {
+    type Node = {a, b};
+    init = Ring::<Node>::init;
+    next = Ring::<Node>::next;
+    invariants = Ring::<Node>::inv;
+}

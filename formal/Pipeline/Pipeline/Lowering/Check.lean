@@ -62,12 +62,13 @@ theorem checkLowering_sound {c : SpockIR.Ctx} {E : Model} (h : checkLowering c E
   unfold checkLowering at h
   split at h
   · next C hC =>
-    have hc : C.c = c := by
-      unfold mkCx at hC; split at hC <;> cases hC; rfl
+    have hc : C.c = c ∧ C.recs = [] := by
+      unfold mkCx at hC; split at hC <;> cases hC; exact ⟨rfl, rfl⟩
+    obtain ⟨hc, hr⟩ := hc
     subst hc
     split at h
     · next L hL =>
-      exact (safeC_iff h).1 (lifted_safe hL hS)
+      exact (safeC_iff h).1 (lifted_safe hr hL hS)
     · cases h
   · cases h
 
@@ -87,8 +88,8 @@ def eqPartL (c : TypedTLA.Cfg) (D : List TypedTLA.Var) (name : String) (ls es : 
     [{ name, ok := false, diff := s!"{ls.length} lifted, {es.length} elaborated" }]
   else (ls.zip es).zipIdx.map fun ((a, b), i) => eqPartE c D s!"{name}[{i}]" a b
 
-/-- The proved lift's parts against `elabModel`'s. -/
-def provedParts (P : SpockIR.Program) (r : Pipeline.Surface.Elabd) :
+/-- The proved lift's parts against a front end's model. -/
+def provedParts (P : SpockIR.Program) (r : Pipeline.Surface.Meaning) :
     Except String (List Part) := do
   let c ← match SpockIR.Ctx.load P with
     | .ok c => pure c

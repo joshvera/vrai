@@ -1,0 +1,63 @@
+import Pipeline.Surface.Tr.Reading
+
+/-!
+# `pipeline trcensus`: the models the translator accepts (F0019 S4d)
+
+One line per model of the corpus that spock lowers: whether the translator gives it a model
+(`trFull`, typed by construction), the translator's reason where it does not, the settings no
+verdict speaks about. The summary counts the refusals by reason, most frequent first. A model
+spock refuses (the exporter's `lowered`) must be refused: the command fails if the translator
+accepts more than `MAX_WIDER` of them (default 0). `check` does not mirror the effect checks (`Surface/Check/Base.lean`); the
+translator runs the effect form's handle discipline on the steps (`trGraph`, `disciplineOf`), so
+it accepts a model with effects that spock refuses only where that discipline does not reach: the
+commit rule, a handler per key, two handler fields, a state the effect form does not lay out.
+`pipeline trirdiff` compares an accepted model with spock's IR.
+-/
+
+namespace Pipeline.Surface.Tr
+
+open Lean
+
+/-- A refusal without its position: what the summary counts. -/
+def reasonOf (err : String) : String := (err.splitOn " at ").head!
+
+def trcensus (graphs : String) (maxWider : Nat := 0) : IO UInt32 := do
+  let mut refused : Std.HashMap String Nat := {}
+  let mut models : Nat := 0
+  let mut accepted : Nat := 0
+  let mut refusedBySpock : Nat := 0
+  let mut invalid : Nat := 0
+  for line in (← IO.FS.readFile graphs).splitOn "\n" do
+    if line.all Char.isWhitespace then continue
+    if (Json.parse line >>= (·.getObjVal? "error")).toOption.isSome then continue
+    let g ← match Json.parse line >>= _root_.Surface.decodeGraph with
+      | .ok g => pure g
+      | .error e => throw (IO.userError s!"{graphs}: {e}")
+    let some entry := g.files.head? | continue
+    for (m, rust) in g.lowered do
+      if let some why := rust then
+        -- A model spock refuses: `check` refuses it before the translator sees it.
+        refusedBySpock := refusedBySpock + 1
+        if (trGraph g m).toOption.isSome then
+          invalid := invalid + 1
+          IO.println s!"accepted, and spock refuses it: {entry.path} {m}: {why}"
+        continue
+      models := models + 1
+      let res := trGraph g m
+      let fields := [("spec", toJson entry.path), ("model", toJson m)]
+      match res with
+      | .ok t =>
+        accepted := accepted + 1
+        IO.println (Json.mkObj (fields ++ [("ok", toJson true), ("ignored", toJson t.ignored)])).compress
+      | .error err =>
+        refused := refused.insert (reasonOf err) (refused.getD (reasonOf err) 0 + 1)
+        IO.println (Json.mkObj (fields ++ [("ok", toJson false), ("error", toJson err)])).compress
+  IO.println (Json.mkObj [("models", toJson models), ("accepted", toJson accepted),
+    ("spock_refuses", toJson refusedBySpock), ("accepted_spock_refuses", toJson invalid)]).compress
+  for (reason, n) in refused.toList.mergeSort (fun a b => a.2 ≥ b.2) do
+    IO.println s!"  {n} {reason}"
+  -- The translator accepts no model that spock refuses (beyond `maxWider`, for a corpus of
+  -- cases of the checks `check` does not mirror).
+  return if invalid ≤ maxWider && models > 0 then 0 else 1
+
+end Pipeline.Surface.Tr

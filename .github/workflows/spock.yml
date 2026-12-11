@@ -1,8 +1,19 @@
 name: spock
 on:
-  # Pull requests and pushes to main run it through gate.yml, which holds its paths.
+  # Pull requests and pushes to main run it through gate.yml, which holds its paths; the steps
+  # marked `inputs.full` run only from nightly.yml (or by hand with `full`).
   workflow_call:
+    inputs:
+      full:
+        description: also the checks of the checks (seeded bugs, mutants), nightly
+        type: boolean
+        default: false
   workflow_dispatch:
+    inputs:
+      full:
+        description: also the checks of the checks (seeded bugs, mutants), nightly
+        type: boolean
+        default: false
 jobs:
   # Until F0018's M12 these two jobs were part of `certificates`, with the emission and check
   # of spock's per-model certificates (retired: formal/Pipeline proves the verdicts).
@@ -77,7 +88,7 @@ jobs:
   # Determinism (the Diffo audit): every corpus file whose check takes under 2 s (134 of 151
   # locally) gives the same JSON report (verdict, counterexample, counts, levels, model order)
   # again, at 1, 2 and 3 workers, on the VM, from a cold and a warm cache; the same cover
-  # witnesses at 1 worker and on the VM; the same case files, byte for byte. About 15 minutes
+  # witnesses at 1 worker and on the VM; the same case files, byte for byte. About 9 minutes
   # on 4 cores. See ci/determinism.py.
   determinism:
     runs-on: ${{ vars.CI_RUNNER || 'jog' }}
@@ -94,5 +105,10 @@ jobs:
           cargo +1.97 build -q --release --bin spock
       - name: the check reports planted differences, and only those
         run: python3 ci/determinism.py planted spock/target/release/spock
+      # Pull requests: every 8th file of the corpus (20 files, 17 compared on Dec 11, about
+      # 2 minutes); nightly (`full`): all of them.
       - name: the same answers on every run, worker count, backend and cache state
-        run: python3 ci/determinism.py check spock/target/release/spock --max-reference 2 --min-compared 120
+        run: |
+          if [ "${{ inputs.full }}" = true ]; then subset="--min-compared 120"
+          else subset="--every 8 --min-compared 15"; fi
+          python3 ci/determinism.py check spock/target/release/spock --max-reference 2 $subset
