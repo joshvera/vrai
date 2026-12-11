@@ -248,9 +248,10 @@ refuses it otherwise, whichever form is read. A state the effect form does not l
 handler per key, two fields of one interface) is not checked here. Only the steps are: the
 plain model reads a handler's fields in a state predicate, as spock does (an invariant reading
 `self.net.flight`), where the effect form has no handler to read. -/
-def disciplineOf (st0 : _root_.Surface.Check.St) (file : File) (model : String) : E Unit := do
+def disciplineOf (st0 : _root_.Surface.Check.St) (file : E File) (model : String) : E Unit := do
   let bs ← boundOf st0
   if bs.isEmpty then return
+  let file ← file
   let some initRef := setting st0 "init" | return
   let st := fxSt st0 bs none
   let (_, main) ← refFn st initRef
@@ -269,7 +270,8 @@ def trGraph (g : _root_.Surface.Graph) (m : String) : E TFull := do
   let some entry := g.files.head? | throw "no entry file"
   let st ← Front.run g m
   let t ← trFull st
-  disciplineOf st (← SurfaceErase.file entry.ast) m
+  -- Erased only for a model with effects: the erased tree is what `Handles` reads.
+  disciplineOf st (SurfaceErase.file entry.ast) m
   return t
 
 /-- **Every effect form the translator gives is well typed** (F0019 S4e, part (A) for models

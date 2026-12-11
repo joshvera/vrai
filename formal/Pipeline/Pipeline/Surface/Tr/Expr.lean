@@ -74,7 +74,7 @@ def calledAction (cx : Cx) (v : SExpr) : Option (String × Option SExpr × List 
   | .mk (.method recv m args) _ => match cx.st.resAt.get? (cx.unit, m.span.lo, m.span.hi) with
     | some (.fn key) => if action key then some (key, some recv, args) else none
     | _ => none
-  | .mk (.call (.mk (.path p) _) args) _ =>
+  | .mk (.call (.mk (.path p) _) args) _ | .mk (.call (.mk (.genericPath p _ (some _)) _) args) _ =>
     match cx.st.resAt.get? (cx.unit, p.span.lo, p.span.hi) with
     | some (.fn key) => if action key then some (key, none, args) else none
     | _ => none
@@ -154,7 +154,7 @@ def tr : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → E (STm Φ 
     | .selfValue => match cx.self with
       | some v => Tm.var v
       | none => throw "translator: self outside a method"
-    | .path p => trPath fuel Φ Γ cx p.span
+    | .path p | .genericPath p _ (some _) => trPath fuel Φ Γ cx p.span
     | .tuple es =>
       let xs ← trList fuel Φ Γ cx es
       return ⟨Front.tupTy (xs.map (·.ty)), Tm.tup _ xs rfl⟩
@@ -893,7 +893,9 @@ def trMethod : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → _roo
 def trCall : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → List SArg → SSpan → E (STm Φ Γ)
   | 0, _, _, _, _, _, _ => fuelErr
   | fuel + 1, Φ, Γ, cx, callee, args, sp => do
-    let .mk (.path p) _ := callee | throw "translator: a call of an expression"
+    let p ← match callee with
+      | .mk (.path p) _ | .mk (.genericPath p _ (some _)) _ => pure p
+      | _ => throw "translator: a call of an expression"
     match cx.st.resAt.get? (cx.unit, p.span.lo, p.span.hi) with
     | some (.fn key) => inlineFn fuel Φ Γ cx key none none args
     | some (.ctor vt i) =>
@@ -1077,9 +1079,13 @@ def trA : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv → Type
                      alg.req (Tm.not c) (← trA fuel Φ Γ cx F alg out otherwise)]
     | .mk (.method recv m _) _ =>
       match calledAction cx e with
-      | some (key, _, args) =>
-        if stateRecv cx recv then inlineA fuel Φ Γ cx F alg key (some recv) args out else ret
+      | some (key, _, args) => inlineA fuel Φ Γ cx F alg key (some recv) args out
       | none => let _ := m; ret
+    | .mk (.call _ _) _ =>
+      -- An action called in the step's tail, `reset()`: its steps are the step's.
+      match calledAction cx e with
+      | some (key, _, args) => inlineA fuel Φ Γ cx F alg key none args out
+      | none => ret
     | .mk (.match_ scrut arms) _ => trMatchA fuel Φ Γ cx F alg out scrut arms
     | .mk (.random x s (.mk stmts tail _)) _ =>
       -- A draw (RFD0012): of the transition system, a choice of a member of the set, then

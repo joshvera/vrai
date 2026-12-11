@@ -19,8 +19,12 @@ tools/surface/cases/case0078.spock m
 tools/surface/cases/case0079.spock jobs
 tools/surface/cases/case0080.spock m
 tools/surface/cases/case0083.spock hiding
+tools/surface/cases/case0084.spock m
 tools/surface/cases/case0086.spock m
 tools/surface/cases/case0087.spock m
+tools/surface/cases/case0145_ok_helper_ctor.spock m
+tools/surface/cases/case0161_r_enabled_op_inv.spock m
 tools/surface/cases/case0234_bv_untyped_literals.spock m
+tools/surface/cases/case0236_g_generic_variant.spock m
 tools/surface/cases/case0253_p_inst_map.spock mc
 tools/surface/cases/case0255_p_inst_noturbo.spock mc

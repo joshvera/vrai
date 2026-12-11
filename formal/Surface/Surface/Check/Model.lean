@@ -892,6 +892,7 @@ def callable (e : Expr) (what : String) : M (String × Callable) := do
         ensureMono id
         let name := (← defOf id).name
         let key := s!"{name}::{m.text}"
+        noteRes p.span (.fn key)
         match (← get).callables.get? key with
         | some c => return (key, c)
         | none => err m.span s!"there's no function {name}::{m.text}"

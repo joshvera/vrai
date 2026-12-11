@@ -201,7 +201,9 @@ def listOf (e : SExpr) : List SExpr := match e with
 
 /-- The function a setting names, `Owner::f` or `f`, with its unit. -/
 def refFn (st : _root_.Surface.Check.St) (ref : SExpr) : E (_root_.Surface.FnItem × Nat) := do
-  let .mk (.path p) _ := ref | throw "translator: a reference that is not a name"
+  let p ← match ref with
+    | .mk (.path p) _ | .mk (.genericPath p _ (some _)) _ => pure p
+    | _ => throw "translator: a reference that is not a name"
   -- The model's settings are in the entry file, unit 0.
   let key := pathKey st 0 p
   let some r := st.fnDefs.get? key | throw s!"translator: no function {key}"
