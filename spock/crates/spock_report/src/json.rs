@@ -12,8 +12,8 @@ use spock_engine::{
 };
 use spock_ir::{ActionId, Field, Program, Role, Seen, Trace, Ty, Type, TypeDefKind, positional};
 use spock_smt::{
-    CtiReachability, DecodedState, Failure, ObligationKind, ProveOutcome, ProveReport,
-    SymbolicOutcome, SymbolicReport, UnknownObligation,
+    CtiReachability, DecodedState, Failure, LivenessReport, ObligationKind, ProveOutcome,
+    ProveReport, SymbolicOutcome, SymbolicReport, UnknownObligation,
 };
 
 /// Action, field, and stutter coverage observed on a conforming trace.
@@ -770,6 +770,12 @@ struct ProveJson<'a> {
     unknown: usize,
     seconds: f64,
     unchecked: Vec<String>,
+    /// The constraints the proof assumes: it is of the constrained model.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    assumed: Vec<String>,
+    /// For a model with rankings: what they certify, and machine closure (F0017 §7).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    liveness: Option<&'a LivenessReport>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     failures: Vec<JsonFailure<'a>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -860,6 +866,8 @@ pub fn prove_error_assessed(
         unknown: 0,
         seconds: 0.0,
         unchecked: Vec::new(),
+        assumed: Vec::new(),
+        liveness: None,
         failures: Vec::new(),
         unknowns: Vec::new(),
         assessment,
@@ -955,7 +963,9 @@ pub fn prove_report_assessed(
         failed: report.failed,
         unknown: report.unknown,
         seconds: report.elapsed.as_secs_f64(),
-        unchecked: crate::smt_unchecked(program),
+        unchecked: crate::prove_unchecked(program, report),
+        assumed: crate::smt_assumed(program),
+        liveness: report.liveness.as_deref(),
         failures,
         unknowns,
         assessment,
