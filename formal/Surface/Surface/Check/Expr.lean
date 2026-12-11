@@ -1848,12 +1848,15 @@ def ifExprAt (depth : Nat) (root : Expr) (want : Option Ty) : M V :=
     let step := stepAt depth
     do
       let mut branches : Array (Expr × Block) := #[]
+      -- The `else if`s of the chain: they have the chain's type.
+      let mut nested : Array Span := #[]
       let mut cur := root
       let mut loopDone := false
       for _ in [0:checkDepth] do
         match cur.k with
         | .if_ c t o =>
           let some o := o | err cur.sp "an `if` that has a value needs an `else`"
+          if !branches.isEmpty then nested := nested.push cur.sp
           branches := branches.push (c, t)
           cur := o
         | _ => do loopDone := true; break
@@ -1893,6 +1896,9 @@ def ifExprAt (depth : Nat) (root : Expr) (want : Option Ty) : M V :=
       let mut outTy := vs.head!.ty
       for b in vs ++ [acc] do
         if b.ty != outTy && isInt outTy && isInt b.ty then outTy := .int
+      if (← get).record then
+        for sp in nested do
+          modify fun s => { s with tyAt := s.tyAt.insert (s.cur, sp.lo, sp.hi) outTy }
       return { ty := outTy }
 
 /-- `block`: a block as an expression, in its own scope. -/
@@ -2268,11 +2274,12 @@ def mapOfAt (depth : Nat) (key value : Expr) (bs : List Binder) (want : Option T
     let step := stepAt depth
     do
       let (kw, vw) := match want with | some (.map k v) => (some k, some v) | _ => (none, none)
-      if let [.mk (.mk (.path bp) _) dom _] := bs then
+      if let [.mk (.mk (.path bp) psp) dom _] := bs then
         if let .path kp := key.k then
           if kp.segments.length == 1 && pathText kp == pathText bp then
             return ← scope do
               let kt ← domainWant dom kw
+              notePat psp kt
               bind (pathText kp) kt
               let v ← expr value vw
               return { ty := .map kt v.ty }

@@ -117,6 +117,7 @@ def trdiff (graphs : String) : IO UInt32 := do
             if (← IO.getEnv "TRDIFF_SHOW").isSome then
               IO.eprintln s!"translator: {repr t.e}\nelab: {repr ei}"
         | .error e =>
+          if (← IO.getEnv "TRDIFF_SHOW").isSome then IO.eprintln s!"refused {entry.path} {m}: {e}"
           let reason := (e.splitOn " at ").head!
           refused := refused.insert reason (refused.getD reason 0 + 1)
   IO.println (Json.mkObj [("invariants", toJson compared), ("same", toJson same),

@@ -1,0 +1,256 @@
+import Pipeline.Surface.Tr.Base
+import Pipeline.Surface.SeqOps
+import Pipeline.Surface.Elab
+
+/-!
+# The translator's context and term helpers (F0019 S4e)
+
+`Cx` is where an expression is translated: `check`'s state and the names in scope. The rest
+are small typed builders shared by the translator's parts, each in `elab`'s encoding.
+-/
+
+namespace Pipeline.Surface.Tr
+
+open TypedTLA
+open Pipeline.Surface.Front (CTy)
+
+/-- Typed TLA's types (not `elab`'s `Pipeline.Surface.Ty`). -/
+abbrev Ty := TypedTLA.Ty
+
+abbrev SExpr := _root_.Surface.Expr
+abbrev SBlock := _root_.Surface.Block
+abbrev SStmt := _root_.Surface.Stmt
+abbrev SBinder := _root_.Surface.Binder
+abbrev SArg := _root_.Surface.Arg
+abbrev SFn := _root_.Surface.FnItem
+abbrev SSpan := _root_.Surface.Span
+
+/-- Where an expression is translated: `check`'s state, the unit whose names the expression
+uses, the source locals by the variables they are, the function being
+inlined (the prefix of its locals, as `elab`'s `Cx.name`), `self`, and the functions being
+inlined around it. -/
+structure Cx where
+  st : _root_.Surface.Check.St
+  unit : Nat
+  locals : List (String × Var) := []
+  fn : String
+  self : Option Var := none
+  stack : List String := []
+  /-- The recursive functions being defined around the expression (`letRec`), with their
+  argument and result types: a call of one is a `call`. -/
+  recs : List (String × Ty × Ty) := []
+
+namespace Cx
+
+def name (cx : Cx) (x : String) : Var := cx.fn ++ "." ++ x
+
+/-- The source local `x` as the variable `v`. -/
+def bindVar (cx : Cx) (x : String) (v : Var) : Cx := { cx with locals := (x, v) :: cx.locals }
+
+def bind (cx : Cx) (x : String) : Cx := cx.bindVar x (cx.name x)
+
+/-- `check`'s type in `elab`'s layout. -/
+def lay (cx : Cx) (c : CTy) : E Ty :=
+  match Front.lay cx.st Front.layDepth c with
+  | some τ => pure τ
+  | none => throw "translator: a type elab does not lay out"
+
+/-- `check`'s type of the node at `sp`. -/
+def checkTy (cx : Cx) (sp : SSpan) : E CTy :=
+  match cx.st.tyAt.get? (cx.unit, sp.lo, sp.hi) with
+  | some c => pure c
+  | none => throw s!"translator: no type at {sp.lo}-{sp.hi}"
+
+def tyAt (cx : Cx) (sp : SSpan) : E Ty := do cx.lay (← cx.checkTy sp)
+
+def res (cx : Cx) (sp : SSpan) : E _root_.Surface.Check.Res :=
+  match cx.st.resAt.get? (cx.unit, sp.lo, sp.hi) with
+  | some r => pure r
+  | none => throw s!"translator: no resolution at {sp.lo}-{sp.hi}"
+
+/-- The fields of a struct `check` names by id, in order. -/
+def structFields (cx : Cx) (c : CTy) : E (List _root_.Surface.Check.Field) :=
+  match c with
+  | .def_ id => match cx.st.types[id]? with
+    | some { kind := .struct fs, .. } => pure fs
+    | _ => throw "translator: not a struct"
+  | _ => throw "translator: not a struct"
+
+/-- The constructors of a variant `check` names (an `Option` is `None | Some(T)`). -/
+def ctors (cx : Cx) (c : CTy) : E (List (List CTy)) :=
+  match c with
+  | .def_ id => match cx.st.types[id]? with
+    | some { kind := .variant cs, .. } => pure (cs.map fun k => k.fields.map (·.ty))
+    | _ => throw "translator: not a variant"
+  | .option t => pure [[], [t]]
+  | _ => throw "translator: not a variant"
+
+/-- The payload types of a variant's constructors, laid out. -/
+def payloadTys (cx : Cx) (c : CTy) : E (List Ty) := do
+  (← cx.ctors c).mapM fun fs => do return Front.payloadTy (← fs.mapM cx.lay)
+
+/-- The constructors of a variant or an option type: names and fields. -/
+def ctorInfo (cx : Cx) (c : CTy) : E (List (String × List _root_.Surface.Check.Field)) :=
+  match c with
+  | .def_ id => match cx.st.types[id]? with
+    | some { kind := .variant cs, .. } => pure (cs.map fun k => (k.name, k.fields))
+    | _ => throw "translator: not a variant"
+  | .option t => pure [("None", []), ("Some", [{ name := "0", ty := t }])]
+  | _ => throw "translator: not a variant"
+
+/-- `Elab.Ty.closedValues`: a type no expression's value leaves (booleans, atoms, and sets
+of these), so that its values may be enumerated in place of a set of it. -/
+def closedValues (cx : Cx) : CTy → Bool
+  | .bool => true
+  | .def_ id => match cx.st.types[id]? with
+    | some { kind := .atoms _, .. } => true
+    | _ => false
+  | .set t => cx.closedValues t
+  | _ => false
+
+end Cx
+
+def fuelErr {α : Type} : E α := throw "translator: out of fuel"
+
+/-- A term as a `Tm` of the type it has, or an error. -/
+def STm.at {Φ Γ} (t : STm Φ Γ) (τ : Ty) (what : String) : E (Tm Φ Γ τ) := t.tm.at? τ what
+
+/-- The type of a set's elements. -/
+def setElem (what : String) : Ty → E Ty
+  | .set t => pure t
+  | _ => throw s!"translator: {what} is not a set"
+
+/-- A set literal: `Layout.setOf`. -/
+def setLit {Φ Γ} (τ : Ty) : List (Tm Φ Γ τ) → Tm Φ Γ (.set τ)
+  | [] => Tm.setEmpty τ
+  | x :: xs => Tm.setInsert x (setLit τ xs)
+
+/-- A sequence literal: `Seq.lit`. -/
+def seqLit {Φ Γ} (τ : Ty) : List (Tm Φ Γ τ) → Tm Φ Γ (.seq τ)
+  | [] => Tm.seqEmpty τ
+  | x :: xs => Tm.seqAppend (Tm.seqSingle x) (seqLit τ xs)
+
+/-- `Elab.rangeExcl`: `lo..<hi`. -/
+def rangeExcl {Φ Γ} (lo hi : Tm Φ Γ .int) : Tm Φ Γ (.set .int) :=
+  match hi.e with
+  | .intLit n =>
+    if TypedTLA.inI64b (n - 1) then Tm.rangeSet lo (Tm.intLit (n - 1))
+    else Tm.setDiff (Tm.rangeSet lo hi) (setLit .int [hi])
+  | _ => Tm.setDiff (Tm.rangeSet lo hi) (setLit .int [hi])
+
+/-- The variant constructor `i` with no payload. -/
+def nullary {Φ Γ} (ts : List Ty) (i : Nat) : E (Tm Φ Γ (Front.sumTy ts)) :=
+  Tm.inject ts i ⟨.bool, Tm.boolLit false⟩
+
+mutual
+/-- A value as a literal of type `τ` (`Elab.quote`), typed. -/
+def quoteAt {Φ Γ} : (τ : Ty) → Val → Option (Tm Φ Γ τ)
+  | .bool, .bool b => some (Tm.boolLit b)
+  | .int, .int n => some (Tm.intLit n)
+  | .atom, .atom a => some (Tm.atomLit a)
+  | .pair a b, .pair x y => do return Tm.pair (← quoteAt a x) (← quoteAt b y)
+  | .sum a b, .inl v => do return Tm.inl b (← quoteAt a v)
+  | .sum a b, .inr v => do return Tm.inr a (← quoteAt b v)
+  | .set t, .set vs => do return setLit t (← quoteAllAt t vs)
+  | _, _ => none
+def quoteAllAt {Φ Γ} (τ : Ty) : List Val → Option (List (Tm Φ Γ τ))
+  | [] => some []
+  | v :: vs => do return (← quoteAt τ v) :: (← quoteAllAt τ vs)
+end
+
+/-- The elements of a closed set, as literals (`Elab.closedElems`). -/
+def closedElems {Φ Γ} (what : String) (τ : Ty) (d : TypedTLA.Expr) : E (List (Tm Φ Γ τ)) :=
+  match TypedTLA.evalM elabCfg .empty (fun _ => none) d with
+  | .ok (.set vs) => match quoteAllAt τ vs with
+    | some es => pure es
+    | none => throw s!"translator: {what}: elements that are not literals"
+  | _ => throw s!"translator: {what}: not a closed set"
+
+/-- `Elab.exclBounds`: the inclusive bounds of `lo..<hi`. -/
+def exclBounds {Φ Γ} (lo hi : Tm Φ Γ .int) : Tm Φ Γ .int × Tm Φ Γ .int :=
+  let decr (h : Tm Φ Γ .int) : Tm Φ Γ .int := match h with
+    | ⟨.intLit n, _⟩ => Tm.intLit (n - 1)
+    | h => Tm.sub h (Tm.intLit 1)
+  match TypedTLA.evalM elabCfg .empty (fun _ => none) hi.e with
+  | .ok (.int n) => if TypedTLA.inI64b (n - 1) then (lo, decr hi) else (Tm.intLit 1, Tm.intLit 0)
+  | _ => (lo, decr hi)
+
+/-- The terms of `xs` typed `ts`, as one record (`Layout.tup`). -/
+def tupOf {Φ Γ} (ts : List Ty) (xs : List (STm Φ Γ)) : E (Tm Φ Γ (Front.tupTy ts)) :=
+  if h : xs.map (·.ty) = ts then pure (Tm.tup ts xs h) else throw "translator: a record's fields"
+
+/-- `Elab.payloadOf`: a constructor's fields as its payload. -/
+def payloadOf {Φ Γ} (ts : List Ty) (xs : List (STm Φ Γ)) : E (STm Φ Γ) := do
+  if ts.isEmpty then return ⟨.bool, Tm.boolLit false⟩
+  return ⟨Front.tupTy ts, ← tupOf ts xs⟩
+
+/-- `Elab.tyVals`' product: one value per column, the first column outermost. -/
+def product {α : Type} (cols : List (List α)) : List (List α) :=
+  cols.foldr (fun col acc => col.flatMap fun v => acc.map (v :: ·)) [[]]
+
+/-- The name of an expression's form, for refusals. -/
+def kindName : _root_.Surface.ExprKind → String
+  | .setOf .. => "a set comprehension" | .mapOf .. => "a map comprehension"
+  | .seqOf .. => "a sequence comprehension" | .struct .. => "a struct literal"
+  | .match_ .. => "a match" | .any .. => "any" | .if_ _ _ none => "an if without else"
+  | .genericPath .. => "a generic path" | .within .. => "within" | .random .. => "random"
+  | .closure .. => "a closure" | .bitVec _ => "a bit vector" | .hole => "a hole"
+  | .quant .. => "this quantifier" | _ => "this expression"
+
+/-- `Elab.patBinds`: whether a pattern is for the constructor `name` with fields `fields`,
+and the fields it binds, by index, to variables. -/
+def patBinds (name : String) (fields : List String) : Nat → _root_.Surface.Pattern →
+    Option (E (List (Nat × String)))
+  | 0, _ => some (throw "translator: a pattern nested too deep")
+  | fuel + 1, .mk k _ =>
+    let isC (p : _root_.Surface.Path) := p.segments.getLast?.map (·.text) == some name
+    match k with
+    | .wild => some (pure [])
+    | .path p => if isC p then some (pure []) else none
+    | .positional p pats =>
+      if !isC p then none else some do
+        if pats.length != fields.length then throw s!"translator: pattern {name}: wrong number of fields"
+        let bs ← pats.zipIdx.mapM fun
+          | (.mk .wild _, _) => pure none
+          | (.mk (.path ⟨[v], _⟩) _, i) => pure (some (i, v.text))
+          | _ => throw "translator: not yet a nested pattern"
+        pure (bs.filterMap id)
+    | .named p fs _ =>
+      if !isC p then none else some do
+        let bs ← fs.mapM fun (f, pat) => do
+          let some (_, i) := fields.zipIdx.find? (·.1 == f.text)
+            | throw s!"translator: pattern {name}: no field {f.text}"
+          match pat with
+          | none => pure (some (i, f.text))
+          | some (.mk .wild _) => pure none
+          | some (.mk (.path ⟨[v], _⟩) _) => pure (some (i, v.text))
+          | some _ => throw "translator: not yet a nested pattern"
+        pure (bs.filterMap id)
+    | .or alts => alts.findSome? (patBinds name fields fuel)
+    | _ => some (throw "translator: not yet a match on a literal or tuple pattern")
+
+/-- The error of a call of `f` inside `f`, which makes `f` a `letRec`. -/
+def recErr (f : String) : String := s!"translator: {f} is recursive"
+
+/-- `Tm.var` at a type. -/
+def varAt {Φ Γ} (v : Var) (τ : Ty) : E (Tm Φ Γ τ) := do (← (Tm.var v : E (STm Φ Γ))).at τ "a variable"
+
+/-- `s.min()` or `s.max()` (`Elab`'s, with `once`): `CHOOSE x ∈ s : ∀ y ∈ s : x ≤ y`. -/
+def minMax (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx) (isMin : Bool) (r : Tm Φ Γ (.set .int)) :
+    E (Tm Φ Γ .int) := do
+  let (x, y) := (cx.name "__x", cx.name "__y")
+  let mk (Γ0 : TyEnv) (sv : Var) : E (Tm Φ Γ0 .int) := do
+    let s1 ← varAt (Φ := Φ) (Γ := Γ0) sv (.set .int)
+    let s2 ← varAt (Φ := Φ) (Γ := Γ0.extend x .int) sv (.set .int)
+    let Γxy := (Γ0.extend x .int).extend y .int
+    let xv ← varAt (Φ := Φ) (Γ := Γxy) x .int
+    let yv ← varAt (Φ := Φ) (Γ := Γxy) y .int
+    return Tm.choose x s1 (Tm.forallIn y s2 (if isMin then Tm.le xv yv else Tm.le yv xv))
+  match r.e with
+  | .var z => mk Γ z
+  | _ =>
+    let sn := cx.name "__s"
+    return Tm.letIn sn r (← mk (Γ.extend sn (.set .int)) sn)
+
+
+end Pipeline.Surface.Tr
