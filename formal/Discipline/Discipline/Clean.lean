@@ -194,7 +194,8 @@ theorem matchPat_ag : ∀ (p : Pattern) (v : Val) {real ph : SpockIR.Env},
       | (split <;> first | exact matchAll_ag ps _ (by simpa [patBinds] using hf) hag | trivial)
   | .or ps, v, _, _, hf, hag => by
     simpa only [matchPat] using matchAny_ag ps v (by simpa [patBinds] using hf) hag
-  | .bitvec _, v, _, _, _, _ => by simp only [matchPat]; trivial
+  | .bitvec _, v, _, _, _, hag => by
+    cases v <;> simp only [matchPat] <;> first | trivial | (split <;> first | exact hag | trivial)
 
 /-- `matchPat_ag` for a list of patterns against a list of values. -/
 theorem matchAll_ag : ∀ (ps : List Pattern) (vs : List Val) {real ph : SpockIR.Env},

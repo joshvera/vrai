@@ -1,0 +1,42 @@
+
+struct Bag<K, V> {
+    items: Map<K, V>,
+}
+
+impl<K, V> Bag<K, V> {
+    fn empty() -> Self {
+        Bag { items: {} }
+    }
+
+    fn put(self, k: K, v: V) -> Self {
+        Self { items: self.items.update(k, v) }
+    }
+
+    fn count(self) -> Int {
+        self.items.len()
+    }
+}
+
+struct S {
+    bag: Bag<0..=1, Bool>,
+}
+
+impl S {
+    action init() -> S {
+        S { bag: Bag::<0..=1, Bool>::empty() }
+    }
+
+    action next(self) -> S {
+        S { bag: self.bag.put(0, true) }
+    }
+
+    fn ok(self) -> Bool {
+        self.bag.count() <= 2
+    }
+}
+
+model m {
+    init = S::init;
+    next = S::next;
+    invariants = S::ok;
+}

@@ -661,7 +661,11 @@ states `I`; the result is an ordinary `Spec` over the world `ρ × τ`.
   simulates every handler (`Forced.failing_driver_simulates`). With `ESimW` (the driver fails
   only where the model can), freedom from errors of the model transfers to the driver
   (`runL_sim_w`); `ESim` additionally keeps the error value and the log (`runL_sim_all`). Divergence of a driver's
-  operation is out of scope: it ends no line.
+  operation is out of scope: it ends no line. No pair of handlers in the repository is proved
+  to satisfy `ESimW`. It is asked at every related state, reachable or not, so the one-slot
+  table driver of the token ring does not satisfy it (`Discipline.ESimWScope.slot_not_esimW`),
+  and against a model handler that never fails it says only that the driver never fails
+  (`esimW_iff_of_errFree`). Restricting it to reachable states is open.
 - **Scope.** A handler owns no actions, so the match is lockstep. A driver with background steps
   (retransmission, asynchronous `fsync`) is a model with a hidden action; see "Handlers that
   take steps of their own" below.

@@ -18,7 +18,7 @@ open TypedTLA
 def free : Expr → List Var
   | .var x => [x]
   | .boolLit _ | .intLit _ | .bvLit .. | .atomLit _ | .setEmpty | .mapEmpty | .seqEmpty => []
-  | .not e | .bvNot e | .fst e | .snd e | .inl e | .inr e | .mapDom e | .head e | .tail e
+  | .not e | .bvNot e | .bvCast _ _ e | .bvToInt e | .fst e | .snd e | .inl e | .inr e | .mapDom e | .head e | .tail e
   | .seqLen e | .seqSingle e | .call _ e | .setCard e | .bigUnion e | .powerset e => free e
   | .and a b | .or a b | .imp a b | .eq a b | .add a b | .sub a b | .mul a b | .div a b
   | .mod a b | .lt a b | .le a b | .bvArith _ _ a b | .bvDivRem _ a b | .bvBitwise _ a b
@@ -49,7 +49,7 @@ theorem eval_congr {c : Cfg} : ∀ (e : Expr) {δ : FnEnv} {ρ ρ' : ValEnv},
   induction e with
   | var x => intro δ ρ ρ' h; simp only [evalM, h x (by simp [free])]
   | boolLit | intLit | bvLit | atomLit | setEmpty | mapEmpty | seqEmpty => intros; rfl
-  | not e ih | bvNot e ih | fst e ih | snd e ih | inl e ih | inr e ih | mapDom e ih | head e ih
+  | not e ih | bvNot e ih | bvCast _ _ e ih | bvToInt e ih | fst e ih | snd e ih | inl e ih | inr e ih | mapDom e ih | head e ih
   | tail e ih | seqLen e ih | seqSingle e ih | call _ e ih | setCard e ih | bigUnion e ih
   | powerset e ih =>
     intro δ ρ ρ' h; simp only [evalM, ih (δ := δ) h]

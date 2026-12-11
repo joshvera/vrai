@@ -1,0 +1,64 @@
+// Sockets in rooms, kept in two indexes that must agree, driven by tests/drive_rooms.rs
+// (F0022). The adapter of the system under test emits an event per room a socket leaves, as
+// socket.io's adapter emits `leave-room`; a hook on that event sees the state in the middle
+// of `leave_all`, which an observation after the call doesn't.
+
+type Sock;
+
+type Room;
+
+struct State {
+    rooms: Map<Room, Set<Sock>>,
+    sids: Map<Sock, Set<Room>>,
+}
+
+impl State {
+    action init() -> State {
+        State { rooms: { r -> {} for r: Room }, sids: { s -> {} for s: Sock } }
+    }
+
+    action join(self, s: Sock, r: Room) -> State {
+        require !(s in self.rooms[r]);
+        State {
+            rooms: self.rooms.update(r, self.rooms[r] | {s}),
+            sids: self.sids.update(s, self.sids[s] | {r}),
+        }
+    }
+
+    action leave(self, s: Sock, r: Room) -> State {
+        require s in self.rooms[r];
+        State {
+            rooms: self.rooms.update(r, self.rooms[r] - {s}),
+            sids: self.sids.update(s, self.sids[s] - {r}),
+        }
+    }
+
+    // One call, a leave of each room in turn.
+    action leave_all(self, s: Sock) -> State {
+        require !self.sids[s].is_empty();
+        State {
+            rooms: { r -> self.rooms[r] - {s} for r: Room },
+            sids: self.sids.update(s, {}),
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            any s: Sock, r: Room { self.join(s, r) },
+            any s: Sock, r: Room { self.leave(s, r) },
+            any s: Sock { self.leave_all(s) },
+        }
+    }
+
+    fn agree(self) -> Bool {
+        all s: Sock { all r: Room { (s in self.rooms[r]) == (r in self.sids[s]) } }
+    }
+}
+
+model small {
+    type Sock = {s1, s2};
+    type Room = {r1, r2, r3};
+    init = State::init;
+    next = State::next;
+    invariants = [State::agree];
+}

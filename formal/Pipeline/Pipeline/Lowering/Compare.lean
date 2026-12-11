@@ -243,8 +243,8 @@ def liftFn (c : LCx) (f : SpockIR.FnId) (params : List Var) : L TE := do
     (Array.replicate fn.locals.length none)
   liftE c σ fn.body
 
-/-- The lifted model's parts against `elabModel`'s, in the order of `Model`'s fields. -/
-def compareModel (P : SpockIR.Program) (r : Pipeline.Surface.Elabd) : Except String (List Part) := do
+/-- The lifted model's parts against a front end's model, in the order of `Model`'s fields. -/
+def compareModel (P : SpockIR.Program) (r : Pipeline.Surface.Meaning) : Except String (List Part) := do
   let ctx ← match SpockIR.Ctx.load P with
     | .ok c => pure c
     | .error e => throw s!"constants: {e.msg}"

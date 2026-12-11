@@ -2,7 +2,10 @@
 
 Status: implemented and proved end to end for a growing subset. The spike (unproved lift and
 normaliser) still runs for every model; the proved check (`checkLowering`, section "Proved
-check") passes for 185 corpus models, listed in `ci/lowercheck_proved.txt`.
+check") passes for 188 corpus models, listed in `ci/lowercheck_proved.txt`. Since the elab
+cutover, `E` is the typed translator's model (`Tr.Frontend.tr`, over the source graphs that
+`surface_ast_dump` writes); the text below names `elabModel` where the encodings are the ones
+the translator inherited from it.
 
 ## Purpose and scope
 
@@ -137,15 +140,23 @@ checker right about the IR is right about `E`. Nothing is claimed when the IR ve
 | L5 | `aeqE_sound`, `aeqA_sound`, `safeC_iff` | the lifted model and `E` are compared up to bound names, variables bound to a defined variable (`let p = self`), closed call-free subterms with equal values, and `let x = e; let y = x; … ret y` against `ret e` (`retsVar`); models equal part by part, constraints, step properties and terminal included, have the same `SafeC` (`safeC_iff`) |
 | L6 | `checkLowering_sound` | the above composed |
 
-**CI.** `ci/lowercheck.py --proved ci/lowercheck_proved.txt` fails unless the proved check
-passes for exactly the listed models.
+**CI.** `ci/lowercheck.py PIPELINE graphs.jsonl IR_DIR OUT --proved ci/lowercheck_proved.txt`
+lifts every model `pipeline trcensus` accepts (`pipeline lowercheck GRAPHS SPEC MODEL IR`) and
+fails unless the proved check passes for exactly the listed models. A recursive function's
+`letRec` is named by its IR path (`State::f`), as the translator names it.
 
-**Coverage today.** 185 of 245 models pass. Of the rest, 8 lift and are compared and differ
+**Under the translator.** At `1e61fb2` the corpus has 264 models the translator accepts: 176
+pass the proved check: the 173 that passed under `elabModel`, plus `sensor_trace` (two models)
+and `ewd998_chan` trace. Of the models only the translator accepts, the rest are refused by the
+lift (`random`, bit vectors, `toNat`, nested patterns). `braf` now differs in a step property:
+the translator substitutes a tuple `let` that the lift keeps.
+
+**Coverage today.** 188 of the 264 models the translator accepts pass. Of the rest, 8 lift and are compared and differ
 (normalisation, and two whose comprehension or tuple destructuring `aeq` does not match), and
-52 are refused by the lift (`next` 18, `init` 16, invariants 16, assumptions 2). The refused
+68 are refused by the lift (`next` 28, `init` 20, invariants 16, declared types 2, assumptions 2). The refused
 code uses, most often: `enabled` with forms the restricted lift refuses, a sequence's
 `elements`, `sum`, comprehensions over several binders whose outer binder is not a type,
-`toNat`, bit vectors.
+`toNat`, bit vectors, `random`.
 
 **Caveats.** `elabModel` writes `lo..<hi` as `lo..=n-1` for a literal `n` above the least
 integer and otherwise as `lo..=hi` without `hi`, which cannot overflow under checked i64; the

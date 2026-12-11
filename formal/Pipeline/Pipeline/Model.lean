@@ -38,6 +38,7 @@ need not be `next` (spock's `weakly_fair(a)`, `strongly_fair(a)`). -/
 structure Fair where
   strong : Bool
   act : Action
+  deriving DecidableEq
 
 structure Model where
   assumes : List Expr := []
@@ -60,6 +61,7 @@ structure Model where
   /-- When set, a state without successors is a failure only where this is not `true`
   (spock's `terminal`). -/
   terminal : Option Expr := none
+  deriving DecidableEq
 
 namespace Model
 

@@ -1,4 +1,4 @@
-# F0020: models the proved check accepts (checkLowering_sound: the IR's verdict is elabModel's).
+# F0020: models the proved check accepts (checkLowering_sound: the IR's verdict is the typed translator's).
 # ci/lowercheck.py --proved fails when this list and the check disagree.
 examples_lease_deadline__one_change
 examples_lease_deadline__two_changes
@@ -13,6 +13,8 @@ examples_reset_cause__seek_completion
 examples_reset_cause__seek_withdrawal
 examples_seat_reservations__booking_overwritten
 examples_seat_reservations__first_booking_wins
+examples_sensor_trace__hidden_samples
+examples_sensor_trace__stale_at_start
 examples_signed_release__reviewed_release
 examples_signed_release__unsigned_release
 examples_snapshot_order__both_orders_reachable
@@ -82,6 +84,7 @@ specs_elevator__safety_medium
 specs_elevator__safety_small
 specs_ewd840__json
 specs_ewd840__ring_of_3
+specs_ewd998_chan__trace
 specs_fast_paxos__four_replicas
 specs_fifo__three_messages
 specs_flash_with_mutex__live

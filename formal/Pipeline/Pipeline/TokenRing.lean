@@ -9,10 +9,14 @@ import Pipeline.Model
 `create_token` or some node `i ≥ 1`'s `pass_token`.
 
 Invariants: `type_ok` (the declared types: the map's domain is the nodes and every counter
-is in range) and `some_token`, Dijkstra's lemma that some node always holds the token (node 0
-when `c[0] = c[n-1]`, node `i ≥ 1` when `c[i] ≠ c[i-1]`). spock's model checks only the
-liveness property `◇□unique_token` under `WF(next)` (`Proofs.tokenRingStab33`); `some_token` is the
-safety half it rests on.
+is in range) and `some_token`, that some node holds the token (node 0 when `c[0] = c[n-1]`,
+node `i ≥ 1` when `c[i] ≠ c[i-1]`). `some_token` holds of every map on the nodes, whatever its
+counters (`Proofs.Nonvacuity.TokenRing.someToken3_tautology`), and `init` is every typed
+state, so the safety verdicts (`Proofs.tokenRing33` ...) say only that `next` keeps the
+counters in range: a ring whose `next` jumps anywhere passes them too
+(`Proofs.Nonvacuity.TokenRing.havoc33_safe`). The content is the liveness property
+`◇□unique_token` under `WF(next)` (`Proofs.tokenRingStab33`), which that ring fails
+(`havoc33_notStab`).
 -/
 
 namespace Pipeline.TokenRing

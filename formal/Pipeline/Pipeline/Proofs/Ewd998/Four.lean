@@ -3,23 +3,26 @@ import Pipeline.ShallowCert
 import Pipeline.Proofs.Ewd998.Model
 import Pipeline.Proofs.Ewd998.Shallow
 import Pipeline.Surface.Verify
-import Pipeline.Surface.Gen.Ewd998
+import Pipeline.Surface.Tr.Reading
+import Pipeline.Surface.GenG.Ewd998
 
 /-!
 # `ewd998.spock`'s `four` is safe under its constraint, by an inductive invariant (F0017 M2a)
 
-`ewd998Four : ElabSafeC Gen.ewd998 "four"`: `SafeC` (`Pipeline/Constrained.lean`) of the model
-`elabModel` makes of the tree `ast_dump` wrote, under checked 64-bit integers. The model has
+`ewd998Four : ElabSafeC (Tr.Frontend.ofJson GenG.ewd998) "four"`: `SafeC`
+(`Pipeline/Constrained.lean`) of the model the typed translator makes of the source graph
+`surface_ast_dump` wrote, under checked 64-bit integers. The model has
 219 million states by TLC's count. Nothing is enumerated but the 1,024 initial states: the
 proof is a `SafeCertC` (`Pipeline/ProofCert.lean`) whose invariant is
 `Inv s := ∃ x, s = enc x ∧ C x ∧ I x`, with `C` the model's constraint and `I` its
 `inductive` list (`type_ok`, `inv`, `qb`) and the declared type of the token's position.
-Axioms: Lean's three. No `native_decide`.
+Axioms: Lean's three and `four_elab`'s `native_decide` axiom: the translator's `check` keeps
+`String` hash maps, which the kernel does not reduce.
 
 The parts:
 
-* `four_elab`: the model `four` (`Model.lean`, generated) is what `elabModel` gives. The
-  kernel evaluates `elabModel`.
+* `four_elab`: the model `four` (`Model.lean`, generated) is what the translator gives, by
+  `native_decide`.
 * **Evaluation equations**, by `sym_eval` (`Pipeline/SymEval.lean`) at `enc x` for a variable
   `x`: the constraint is `C x` (`con_eq`); `next` gives the encodings of `succs x` and does
   not err (`next_eq`, from `C x` and `I x`, which bound every sum); each invariant is `true`
@@ -44,9 +47,9 @@ open TypedTLA Pipeline.SymEval Pipeline.Surface
 
 set_option linter.unusedSimpArgs false
 
-set_option maxRecDepth 100000 in
-/-- **The model of the proof is the one `elabModel` gives.** -/
-theorem four_elab : elabModel Gen.ewd998 "four" = .ok four := by kernel_rfl
+/-- **The model of the proof is the one the typed translator gives.** -/
+theorem four_elab : ((Tr.Frontend.ofJson GenG.ewd998).meaning "four").map (·.model) = .ok four := by
+  native_decide
 
 /-! ### Evaluation at an encoded state -/
 
@@ -229,7 +232,8 @@ TLC's count), by an inductive invariant and no enumeration: at every state reach
 constrained system, `next` does not err under checked 64-bit integers, the invariants
 `termination_detection`, `inv`, `type_ok` and the declared types hold, and every successor
 `next` gives, in the model or not, has a constraint that evaluates and holds the invariants. -/
-theorem ewd998Four : ElabSafeC Gen.ewd998 "four" := ⟨four, four_elab, cert.safeC⟩
+theorem ewd998Four : ElabSafeC (Tr.Frontend.ofJson GenG.ewd998) "four" :=
+  ofElab_model four_elab cert.safeC
 
 /-! ### Negative test: the invariant without `qb` -/
 

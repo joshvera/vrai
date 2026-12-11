@@ -1,50 +1,58 @@
 #!/usr/bin/env python3
-"""M5: `.spock` files through `elabModel` (formal/Pipeline/Pipeline/Surface), tested against
-spock's own IR.
+"""M5: `.spock` files through the typed translator (formal/Pipeline/Pipeline/Surface/Tr),
+tested against spock's own IR.
 
-usage: elabdiff.py gen     PIPELINE AST_DIR GEN_DIR [--check]
-       elabdiff.py census  PIPELINE AST_DIR WORK [--spock DIR]
-       elabdiff.py diff    PIPELINE AST_DIR IR_DIR WORK [--max-states N] [--samples K]
+usage: elabdiff.py graphs  GRAPHS_JSONL... SRC_DIR
+       elabdiff.py geng    PIPELINE GRAPHS_JSONL GENG_DIR [--check]
+       elabdiff.py census  PIPELINE SRC_DIR WORK [--spock DIR]
+       elabdiff.py diff    PIPELINE SRC_DIR IR_DIR WORK [--max-states N] [--samples K]
                            [--timeout S] [--only SUBSTR] [--allow FILE] [--spock DIR]
                            [--refused LEDGER [--update-refusals]]
-       elabdiff.py mutants PIPELINE AST_DUMP IR_DUMP SPECS_DIR IR_DIR WORK [--samples K]
-       elabdiff.py refines PIPELINE AST_DIR IR_DIR SPOCK_DIR EXPECTED [--max-states N]
-       elabdiff.py effects PIPELINE AST_DIR IR_DIR SPOCK_DIR EXPECTED [--max-states N]
+       elabdiff.py mutants PIPELINE GRAPH_DUMP IR_DUMP SPECS_DIR IR_DIR WORK [--samples K]
+       elabdiff.py refines PIPELINE SRC_DIR IR_DIR SPOCK_DIR EXPECTED [--max-states N]
+       elabdiff.py effects PIPELINE SRC_DIR IR_DIR SPOCK_DIR EXPECTED [--max-states N]
                            [--samples K]
-       elabdiff.py props   PIPELINE AST_DIR SPOCK_DIR EXPECTED [--spock-bin BIN]
-       elabdiff.py verdicts PIPELINE AST_DIR SPOCK_BIN WORK --min-agree N [--timeout S]
+       elabdiff.py props   PIPELINE SRC_DIR SPOCK_DIR EXPECTED [--spock-bin BIN]
+       elabdiff.py verdicts PIPELINE SRC_DIR SPOCK_BIN WORK --min-agree N [--timeout S]
                            [--allow FILE] [--spock DIR] [--only SUBSTR] [--jobs J]
-                           [--models FILE]
+                           [--models FILE] [--refused LEDGER]
+       elabdiff.py trir    PIPELINE GRAPHS_JSONL IR_DIR WORK [--max-states N] [--samples K]
+                           [--timeout S] [--max-wider N] [--refused LEDGER]
 
-AST_DIR and IR_DIR are what tools/spock/ast_dump.rs and ir_dump.rs wrote for the same spock
-tree. PIPELINE is formal/Pipeline's executable.
+SRC_DIR holds one source graph per file (`graphs` splits `surface_ast_dump`'s lines into it),
+and IR_DIR what tools/spock/ir_dump.rs wrote for the same spock tree. GRAPH_DUMP is
+`surface_ast_dump`. PIPELINE is formal/Pipeline's executable.
 
-gen      the syntax trees the Lean theorems mention (GEN below), as Lean modules; with
-         --check, fails unless the committed modules are what the exporter gives now.
-census   which models `elabModel` accepts, with the trees of the files each file uses (found
-         under the spock tree, `--spock`), and the reasons it rejects the rest.
+graphs   each line of GRAPHS_JSONL into SRC_DIR/<file>.json, named as ir_dump names the file.
+
+geng     the source graphs the Lean theorems mention (GEN below; GRAPHS_JSONL:
+         `surface_ast_dump`'s lines, one per entry), as JSON strings in Lean modules, which the
+         theorems read through `Tr.Frontend.ofJson`; with --check, fails unless the committed
+         modules are what the exporter gives now.
+census   which models the translator accepts (each file's source graph holds the files it
+         uses), and the reasons it rejects the rest.
 diff     the pointwise diff (`pipeline diff`) of every accepted model; fails on a mismatch.
          With --refused LEDGER, also on a model it does not compare (census refusal, diff
          rejection, no IR) that LEDGER does not list, and on a listed model it compares now.
 refines  every corpus refinement of EXPECTED (`spec model k | outcome`): `pipeline refine`
-         must print the listed outcome (`refines`, or the reason `elabRefine` rejects the
+         must print the listed outcome (`refines`, or the reason the translator rejects the
          model), and where it refines, `pipeline refdiff` (the mapping, the spec's steps and
          both sides' fairness against spock's IR) must find no mismatch.
-effects  M11, the effect form (`elabFx`: operations kept, the handler apart) of every model
+effects  M11, the effect form (`Tr.trFx`: operations kept, the handler apart) of every model
          of the files EXPECTED names (`spec model | verdict [| K refines] [| no ir]`):
          `pipeline fxcheck` must give the verdict (`safe`; `unsafe`, the handler-substituted
          model is not; `stranded`, a reachable state breaks the commit rule; or the reason
-         `elabFx` rejects the model), `pipeline fxrefine` the outcome of refinement K, and
+         the translator rejects the model), `pipeline fxrefine` the outcome of refinement K, and
          `pipeline fxdiff` / `fxrefdiff` (the effect form with its handler substituted, against
          spock's IR) must find no mismatch. `no ir`: spock refuses the file. Fails on a model
          of these files, or a file of examples/effects, that EXPECTED does not list.
 props    S3b, temporal properties: for each model of EXPECTED (`spec model | name: verdict, ..`),
          `pipeline props` must give each property the listed verdict (`holds`, `not shown`,
          `not a checked shape`, or `not modelled: REASON`). With --spock-bin, `spock check
-         --ignore-expect` runs the same model, and a property `elab` proves that spock reports
+         --ignore-expect` runs the same model, and a property Lean proves that spock reports
          violated (or a model whose properties all hold, which spock fails) is a failure; a
          property spock passes and the checker does not show is reported.
-verdicts the binary users run against Lean, on every model `elabModel` accepts: `spock check
+verdicts the binary users run against Lean, on every model the translator accepts: `spock check
          --json` (the JIT, the VM, and the JIT with `--reduce`) and `pipeline verdict`, which is `SafeC` by
          `checkTreeC_sound` or `¬ SafeC` by `refuteCB_sound`. The verdicts must agree, and
          where both are safe and nothing is reduced, so must the distinct states, generated
@@ -55,6 +63,16 @@ verdicts the binary users run against Lean, on every model `elabModel` accepts: 
          disagreement not listed in ALLOW (`spec model | why`), on a listed one that agrees,
          on an engine `internal` error, and on fewer than N agreeing models.
          `--models FILE` keeps only the listed `spec model` lines (the PR subset).
+         `--refused LEDGER` holds the census' refusals (the whole corpus, whatever
+         --models keeps) against LEDGER, as `diff` does.
+trir     the typed translator on a corpus given as one GRAPHS_JSONL (spock's check cases):
+         `pipeline trcensus` (which models the translator accepts, its refusals by reason),
+         then `pipeline trirdiff`, the pointwise diff against spock's IR, of every model it
+         accepts. Fails on more than --max-wider models (default 0) that spock refuses and the
+         translator accepts, and on a diff that does not agree. `--refused LEDGER` holds the
+         translator's refusals against LEDGER as `diff` does (ci/refusals.py): every model
+         check accepts and the translator refuses is a feature of the language without a Lean
+         verdict.
 mutants  one-token mutants of the functions and actions of MUTATED specs: the mutant's tree
          against the original's IR. Reports those the diff kills, and of those, how many
          leave the state and transition counts unchanged (count matching misses them).
@@ -63,7 +81,7 @@ import argparse, collections, concurrent.futures, glob, json, os, re, shutil, su
 
 import refusals
 
-# (spec under the spock tree, Lean definition, module under Surface/Gen)
+# (spec under the spock tree, Lean definition, module under Surface/GenG)
 GEN = [("specs/token_ring.spock", "tokenRing", "TokenRing"),
        ("specs/paxos.spock", "paxos", "Paxos"),
        ("specs/lost_update.spock", "lostUpdate", "LostUpdate")] + [
@@ -133,25 +151,59 @@ def stem(spec):
 def run(cmd, timeout=None):
     return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
 
-def gen(a):
-    stale = []
-    for spec, name, module in GEN:
-        r = run([a.pipeline, "lean", os.path.join(a.ast, stem(spec) + ".json"), name, spec])
-        if r.returncode != 0:
-            sys.exit(f"{spec}: {r.stderr}")
-        path = os.path.join(a.gen, module + ".lean")
-        if a.check:
-            if not os.path.exists(path) or open(path).read() != r.stdout:
-                stale.append(path)
-        else:
-            open(path, "w").write(r.stdout)
+def geng(a):
+    """`gen` for the translator: each GEN spec's source graph (`surface_ast_dump`'s line whose
+    entry is the spec) as a JSON string in a module under Surface/GenG."""
+    graphs = {}
+    for line in open(a.graphs):
+        if line.strip():
+            graphs[json.loads(line)["entry"]] = line
+    stale, missing = [], []
+    with tempfile.TemporaryDirectory() as tmp:
+        for spec, name, module in GEN:
+            if spec not in graphs:
+                missing.append(spec)
+                continue
+            g = os.path.join(tmp, module + ".json")
+            open(g, "w").write(graphs[spec])
+            r = run([a.pipeline, "leangraph", g, name, spec])
+            if r.returncode != 0:
+                sys.exit(f"{spec}: {r.stderr}")
+            path = os.path.join(a.gen, module + ".lean")
+            if a.check:
+                if not os.path.exists(path) or open(path).read() != r.stdout:
+                    stale.append(path)
+            else:
+                open(path, "w").write(r.stdout)
+    if missing:
+        sys.exit("no source graph for: " + ", ".join(missing))
     if stale:
-        sys.exit("not what the exporter gives now (run `elabdiff.py gen`): " + ", ".join(stale))
-    print(f"{len(GEN)} syntax trees {'are current' if a.check else 'written'}")
+        sys.exit("not what the exporter gives now (run `elabdiff.py geng`): " + ", ".join(stale))
+    print(f"{len(GEN)} source graphs {'are current' if a.check else 'written'}")
 
-def deps_args(spock_dir, spec, ast_dir):
-    """The files `spec` uses, as `pipeline`'s MODULE=AST arguments."""
-    return [f"{m}={os.path.join(ast_dir, stem(d) + '.json')}" for m, d in uses(spock_dir, spec)]
+def split_graphs(lines, out):
+    """Each source graph (one line of `surface_ast_dump`) into OUT/<stem of its entry>.json, the
+    name `ast_dump` gave a file's tree. Returns the entries written."""
+    os.makedirs(out, exist_ok=True)
+    entries = []
+    for line in lines:
+        if not line.strip():
+            continue
+        j = json.loads(line)
+        if "error" in j:
+            continue
+        open(os.path.join(out, stem(j["entry"]) + ".json"), "w").write(line.rstrip("\n") + "\n")
+        entries.append(j["entry"])
+    return entries
+
+def dump_graphs(tool, out, files, cwd=None):
+    """`surface_ast_dump` (TOOL) of FILES, split into OUT."""
+    r = subprocess.run([os.path.abspath(tool)] + files, cwd=cwd, capture_output=True, text=True)
+    return split_graphs(r.stdout.splitlines(), out)
+
+def graphs(a):
+    n = len(split_graphs([l for f in a.graphs for l in open(f)], a.out))
+    print(f"{n} source graphs in {a.out}")
 
 def specs_by_ast(spock_dir, ast_dir):
     """AST file -> the spec it is the tree of, for the files under the spock tree and ci/."""
@@ -168,8 +220,7 @@ def census_lines(pipeline, ast_dir, spock_dir):
     specs = specs_by_ast(spock_dir, ast_dir)
     lines = []
     for f in sorted(os.path.join(ast_dir, f) for f in os.listdir(ast_dir) if f.endswith(".json")):
-        deps = deps_args(spock_dir, specs[f], ast_dir) if f in specs else []
-        r = run([pipeline, "census", f] + deps)
+        r = run([pipeline, "census", f])
         if r.returncode != 0:
             sys.exit(r.stderr)
         lines += [json.loads(l) for l in r.stdout.splitlines()]
@@ -208,7 +259,9 @@ def census(a, quiet=False):
     files = collections.defaultdict(list)
     for l in lines:
         files[l["spec"]].append(l["ok"])
+    untyped = [l for l in ok if not l.get("typed", {}).get("ok")]
     summary = {"files": len(files), "models": len(lines), "models_accepted": len(ok),
+               "models_accepted_untyped": len(untyped),
                "models_accepted_nothing_ignored": len(full),
                "files_all_models_accepted": sum(all(v) for v in files.values()),
                "files_some_model_accepted": sum(any(v) for v in files.values()),
@@ -220,6 +273,11 @@ def census(a, quiet=False):
         print(json.dumps({k: v for k, v in summary.items() if k != "rejections"}))
         for r, n in reasons.most_common(15):
             print(f"  {n:4} {r}")
+        # Every model the translator gives is well typed (`Model.typeOf`, sound by `typeOf_sound`).
+        for l in untyped:
+            print(f"not well typed: {l['spec']} {l['model']}: {l['typed']['error']}")
+        if untyped:
+            sys.exit(1)
     return lines
 
 def uses(spock_dir, spec):
@@ -242,14 +300,13 @@ def refines(a):
         sm, want = (x.strip() for x in line.split("|", 1))
         spec, model, k = sm.split()
         ast = os.path.join(a.ast, stem(spec) + ".json")
-        deps = deps_args(a.spock, spec, a.ast)
         t0 = time.time()
-        got = run([a.pipeline, "refine", ast, model, k] + deps).stdout.strip()
+        got = run([a.pipeline, "refine", ast, model, k]).stdout.strip()
         outcome = got.split(":", 1)[0] if got.startswith("refines") else got
         note = ""
         if outcome == "refines":
             ir = os.path.join(a.ir, f"{stem(spec)}__{model}.json")
-            r = run([a.pipeline, "refdiff", ast, model, k, ir, str(a.max_states)] + deps)
+            r = run([a.pipeline, "refdiff", ast, model, k, ir, str(a.max_states)])
             try:
                 d = json.loads(r.stdout.splitlines()[-1])
             except (IndexError, ValueError):
@@ -274,9 +331,8 @@ def props(a):
         sm, want = (x.strip() for x in line.split("|", 1))
         spec, model = sm.split()
         ast = os.path.join(a.ast, stem(spec) + ".json")
-        deps = deps_args(a.spock, spec, a.ast)
         t0 = time.time()
-        r = run([a.pipeline, "props", ast, model] + deps)
+        r = run([a.pipeline, "props", ast, model])
         try:
             out = json.loads(r.stdout.strip().splitlines()[-1])
         except (IndexError, ValueError):
@@ -330,7 +386,7 @@ def discipline(a):
             want[tuple(cm.split())] = verdict
     work = tempfile.mkdtemp()
     files = sorted(glob.glob(os.path.join(tests, "*_cases", "*.spock")))
-    run([os.path.abspath(a.ast_dump), work] + [os.path.abspath(f) for f in files])
+    dump_graphs(a.graph_dump, work, [os.path.abspath(f) for f in files])
     bad, seen = 0, set()
     for f in files:
         case = os.path.basename(f)[:-6]
@@ -398,8 +454,7 @@ def effects(a):
                 print(f"{spec}{fail('not in ' + a.expected)}")
     for spec in specs:
         ast = os.path.join(a.ast, stem(spec) + ".json")
-        deps = deps_args(a.spock, spec, a.ast)
-        r = run([a.pipeline, "fxcensus", ast] + deps)
+        r = run([a.pipeline, "fxcensus", ast])
         if r.returncode != 0:
             sys.exit(f"{spec}: {r.stderr}")
         for l in (json.loads(x) for x in r.stdout.splitlines()):
@@ -409,7 +464,7 @@ def effects(a):
                 print(f"{spec} {model}{fail('not in ' + a.expected)}")
                 continue
             verdict, rest = want[(spec, model)]
-            got = run([a.pipeline, "fxcheck", ast, model] + deps).stdout.strip()
+            got = run([a.pipeline, "fxcheck", ast, model]).stdout.strip()
             if fx_verdict(got) != verdict:
                 note += fail(f"expected {verdict}")
             if l["ok"]:
@@ -418,19 +473,19 @@ def effects(a):
                     note += fail("there is an IR") if os.path.exists(ir) else "; no IR to diff against"
                 else:
                     d = last_json(run([a.pipeline, "fxdiff", ast, model, ir, str(a.max_states),
-                                       str(a.samples), "1"] + deps))
+                                       str(a.samples), "1"]))
                     if d.get("rejected") or d.get("mismatched"):
                         note += fail(f"diff against spock's IR: {d.get('rejected') or d['mismatches'][:3]}")
                     else:
                         note += (f"; diff agrees ({d['agree']} comparisons at {d['states']} states and "
                                  f"{d['sampled']} samples, {d['inconclusive']} inconclusive)")
                 for k, outcome in (x.split(None, 1) for x in rest if x != "no ir"):
-                    rgot = run([a.pipeline, "fxrefine", ast, model, k] + deps).stdout.strip()
+                    rgot = run([a.pipeline, "fxrefine", ast, model, k]).stdout.strip()
                     note += f"; refinement {k}: {rgot}"
                     if rgot.split(":", 1)[0] != outcome:
                         note += fail(f"expected {outcome}")
                     if "no ir" not in rest:
-                        d = last_json(run([a.pipeline, "fxrefdiff", ast, model, k, ir, str(a.max_states)] + deps))
+                        d = last_json(run([a.pipeline, "fxrefdiff", ast, model, k, ir, str(a.max_states)]))
                         if d.get("rejected") or d.get("mismatched"):
                             note += fail(f"refinement diff: {d.get('rejected') or d['mismatches'][:3]}")
                         else:
@@ -442,10 +497,14 @@ def effects(a):
     print(f"{len(seen)} models of {len(specs)} files in the effect form; {bad} failures")
     sys.exit(1 if bad else 0)
 
-def diff_one(pipeline, ast, model, ir, max_states, samples, timeout, deps, seed=1):
+def diff_one(pipeline, ast, model, ir, max_states, samples, timeout, seed=1):
+    return diff_cmd([pipeline, "diff", ast, model, ir, str(max_states), str(samples), str(seed)],
+                    timeout)
+
+def diff_cmd(cmd, timeout):
+    """One run of a diff command (`pipeline diff`, `pipeline trirdiff`), classified."""
     try:
-        r = run([pipeline, "diff", ast, model, ir, str(max_states), str(samples), str(seed)] + deps,
-                timeout)
+        r = run(cmd, timeout)
     except subprocess.TimeoutExpired:
         return {"class": "timeout"}
     try:
@@ -464,10 +523,21 @@ def model_key(line):
 # What the diff does not compare: a refusal, counted against ci/elab_refused.txt.
 NOT_COMPARED = ("rejected", "no_ir")
 
+def census_refusals(every):
+    """The models of census lines the translator refuses, as ci/elab_refused.txt names them."""
+    return {model_key(l): f"census: {reason(l['error'])}" for l in every if not l["ok"]}
+
+REFUSED_HEADER = [
+    "The corpus models `elabdiff.py diff` does not compare: the translator refuses them",
+    "(census), the diff rejects them, or spock has no IR for them. CI fails on a refusal",
+    "not listed here and on a listed model that is compared now (ci/refusals.py).",
+    "`elabdiff.py verdicts --refused` holds its census refusals against the same list.",
+    "Regenerate with `elabdiff.py diff ... --refused ci/elab_refused.txt --update-refusals`."]
+
 def diff(a):
     every = census(a, quiet=True)
     lines = [l for l in every if l["ok"]]
-    refused = {model_key(l): f"census: {reason(l['error'])}" for l in every if not l["ok"]}
+    refused = census_refusals(every)
     specs = specs_by_ast(a.spock, a.ast)
     allow = set(open(a.allow).read().split()) if a.allow else set()
     results, c = [], collections.Counter()
@@ -480,12 +550,11 @@ def diff(a):
             res = {"class": "no_ir"}
         else:
             t0 = time.time()
-            deps = deps_args(a.spock, specs[l["spec"]], a.ast) if l["spec"] in specs else []
-            res = diff_one(a.pipeline, l["spec"], l["model"], ir, a.max_states, a.samples, a.timeout, deps)
+            res = diff_one(a.pipeline, l["spec"], l["model"], ir, a.max_states, a.samples, a.timeout)
             if res["class"] == "timeout" and a.samples:
                 # A step may cost too much at a random typed state (the subsets of a large
                 # set, say): the states of the model alone.
-                res = diff_one(a.pipeline, l["spec"], l["model"], ir, a.max_states, 0, a.timeout, deps)
+                res = diff_one(a.pipeline, l["spec"], l["model"], ir, a.max_states, 0, a.timeout)
                 res["reachable_only"] = True
             res["secs"] = round(time.time() - t0, 2)
         res["model"] = name
@@ -512,12 +581,56 @@ def diff(a):
     compared = {r["model"] for r in results if r["class"] not in NOT_COMPARED}
     # A partial run (--only) sees a few models: the ledger is the whole corpus'.
     ledger_ok = a.only or not a.refused or refusals.check(
-        a.refused, refused, compared, a.update_refusals,
-        ["The corpus models `elabdiff.py diff` does not compare: elabModel refuses them",
-         "(census), the diff rejects them, or spock has no IR for them. CI fails on a refusal",
-         "not listed here and on a listed model that is compared now (ci/refusals.py).",
-         "Regenerate with `elabdiff.py diff ... --refused ci/elab_refused.txt --update-refusals`."])
+        a.refused, refused, compared, a.update_refusals, REFUSED_HEADER)
     if c["mismatch"] or c["crash"] or c["timeout"] or not ledger_ok:
+        sys.exit(1)
+
+TR_REFUSED_HEADER = [
+    "The models spock's checker accepts that the typed translator refuses: features of the",
+    "language that have no Lean verdict yet (F0019, 'Closing the refusals'). CI fails on a",
+    "refusal not listed here and on a listed model the translator accepts now (ci/refusals.py).",
+    "Regenerate with `elabdiff.py trir ... --refused LEDGER --update-refusals`."]
+
+def trir(a):
+    r = run([a.pipeline, "trcensus", a.graphs, str(a.max_wider)])
+    lines = [json.loads(l) for l in r.stdout.splitlines() if l.startswith('{"') and '"spec"' in l]
+    print("\n".join(l for l in r.stdout.splitlines() if not (l.startswith('{"') and '"spec"' in l)))
+    if r.returncode != 0:
+        sys.exit("the translator accepts a model spock refuses" + r.stderr[-300:])
+    ledger_ok = not a.refused or refusals.check(
+        a.refused, {f"{stem(l['spec'])}__{l['model']}": l["error"] for l in lines if not l["ok"]},
+        {f"{stem(l['spec'])}__{l['model']}" for l in lines if l["ok"]}, a.update_refusals,
+        TR_REFUSED_HEADER)
+    results, c = [], collections.Counter()
+    for l in lines:
+        if not l["ok"]:
+            continue
+        name = f"{stem(l['spec'])}__{l['model']}"
+        ir = os.path.join(a.ir, name + ".json")
+        if not os.path.exists(ir):
+            res = {"class": "no_ir"}
+        else:
+            cmd = [a.pipeline, "trirdiff", a.graphs, l["spec"], l["model"], ir, str(a.max_states)]
+            res = diff_cmd(cmd + [str(a.samples), "1"], a.timeout)
+            if res["class"] == "timeout" and a.samples:
+                res = diff_cmd(cmd + ["0", "1"], a.timeout)
+                res["reachable_only"] = True
+        res["model"] = name
+        c[res["class"]] += 1
+        results.append(res)
+        extra = res.get("mismatches", [res.get("error", res.get("stderr", ""))])[:1] if res["class"] != "agree" else ""
+        if res.get("reachable_only"):
+            extra = "the states of the model only: the samples timed out"
+        print(f"{res['class']:9} {name} states={res.get('states', '-')} sampled={res.get('sampled', '-')} "
+              f"agree={res.get('agree', '-')} skipped={res.get('skipped', '-')} {extra}", flush=True)
+    totals = {"models": len(results), **c,
+              "comparisons_agreeing": sum(r.get("agree", 0) for r in results),
+              "inconclusive": sum(r.get("inconclusive", 0) for r in results)}
+    os.makedirs(a.work, exist_ok=True)
+    json.dump({"totals": totals, "models": results}, open(os.path.join(a.work, "trir.json"), "w"), indent=1)
+    print(json.dumps(totals))
+    # Every model compared must agree: the translator has no other evidence for these.
+    if c["agree"] != len(results) or not ledger_ok:
         sys.exit(1)
 
 # One-token mutations: (pattern, replacement).
@@ -604,22 +717,18 @@ def mutants(a):
             for f in os.listdir(out):
                 if f != "orig.json":
                     os.remove(os.path.join(out, f))
+            if tool == a.graph_dump:
+                dump_graphs(tool, out, [mut_path], cwd)
+                return ""
             r = subprocess.run([os.path.abspath(tool), os.path.abspath(out), mut_path], cwd=cwd,
                                capture_output=True, text=True)
             return r.stdout
-        export(a.ast_dump, src)
+        export(a.graph_dump, src)
         os.rename(os.path.join(out, stem(spec) + ".json"), orig_ast)
-        # The trees of the files the spec uses, which no mutant changes.
-        used = os.path.join(a.work, "used")
-        os.makedirs(used, exist_ok=True)
-        for _, d in uses(cwd, mut_path):
-            subprocess.run([os.path.abspath(a.ast_dump), os.path.abspath(used), d], cwd=cwd,
-                           capture_output=True, text=True)
-        deps = deps_args(cwd, mut_path, used)
         def counts(ast, model):
             # A mutant without a constraint may have no finite count.
             try:
-                r = run([a.pipeline, "count", ast, model] + deps, 30)
+                r = run([a.pipeline, "count", ast, model], 30)
             except subprocess.TimeoutExpired:
                 return None
             return r.stdout.strip() if r.returncode == 0 else None
@@ -630,7 +739,7 @@ def mutants(a):
             if '"error"' in export(a.ir_dump, text) or not any(f != "orig.json" for f in os.listdir(out)):
                 entry["class"] = "invalid"
             else:
-                export(a.ast_dump, text)
+                export(a.graph_dump, text)
                 ast = os.path.join(out, stem(spec) + ".json")
                 entry["class"] = "survived"
                 # A mutant of a model's settings is diffed on that model.
@@ -639,7 +748,7 @@ def mutants(a):
                 for model, max_states in on:
                     ir = os.path.join(a.ir, f"{stem(spec)}__{model}.json")
                     full = max_states or (5000 if fn == "init" else 0)
-                    res = diff_one(a.pipeline, ast, model, ir, full, a.samples, 600, deps)
+                    res = diff_one(a.pipeline, ast, model, ir, full, a.samples, 600)
                     if res["class"] == "mismatch":
                         entry.update({"class": "killed", "by": model, "evidence": res["mismatches"][:1]})
                         break
@@ -728,13 +837,19 @@ def spock_class(rep):
 def verdicts(a):
     every = census_lines(a.pipeline, a.ast, a.spock)
     lines = [l for l in every if l["ok"]]
+    # The census covers the whole corpus whatever --models selects, so its refusals are held
+    # against the ledger on every run but --only's. A model Lean leaves `unknown` (over the
+    # time or state budget, which depends on the runner) is not in the ledger: --min-agree
+    # bounds those.
+    ledger_ok = a.only or not a.refused or refusals.check(
+        a.refused, census_refusals(every), {model_key(l) for l in lines})
     spec_of = specs_by_ast(a.spock, a.ast)
     subset = None
     if a.models:
         subset = {l.strip() for l in open(a.models) if l.strip() and not l.startswith("#")}
         accepted = {f"{spec_of.get(l['spec'], l['spec'])} {l['model']}" for l in lines}
         if subset - accepted:
-            sys.exit(f"in {a.models} but not accepted by elabModel: {sorted(subset - accepted)}")
+            sys.exit(f"in {a.models} but not accepted by the translator: {sorted(subset - accepted)}")
     by_spec = collections.defaultdict(list)
     for l in lines:
         spec = spec_of.get(l["spec"], l["spec"])
@@ -760,8 +875,8 @@ def verdicts(a):
         spec, model = job
         t0 = time.time()
         try:
-            r = run([a.pipeline, "verdict", os.path.join(a.ast, stem(spec) + ".json"), model]
-                    + deps_args(a.spock, spec, a.ast), timeout=a.timeout)
+            r = run([a.pipeline, "verdict", os.path.join(a.ast, stem(spec) + ".json"), model],
+                    timeout=a.timeout)
             lean = last_json(r)
         except subprocess.TimeoutExpired:
             lean = {"verdict": "unknown", "why": f"over {a.timeout} s"}
@@ -845,14 +960,16 @@ def verdicts(a):
     print(json.dumps(summary))
     for r in stale:
         print(f"listed in {a.allow} but agrees now: {r['spec']} {r['model']}")
-    if fresh or stale or count["agree"] < a.min_agree:
+    if fresh or stale or count["agree"] < a.min_agree or not ledger_ok:
         sys.exit(1)
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
-    g = sub.add_parser("gen"); g.add_argument("pipeline"); g.add_argument("ast"); g.add_argument("gen")
-    g.add_argument("--check", action="store_true"); g.set_defaults(f=gen)
+    sp = sub.add_parser("graphs"); sp.add_argument("graphs", nargs="+"); sp.add_argument("out")
+    sp.set_defaults(f=graphs)
+    gg = sub.add_parser("geng"); gg.add_argument("pipeline"); gg.add_argument("graphs")
+    gg.add_argument("gen"); gg.add_argument("--check", action="store_true"); gg.set_defaults(f=geng)
     s = sub.add_parser("census"); s.add_argument("pipeline"); s.add_argument("ast"); s.add_argument("work")
     s.add_argument("--spock", default="spock")
     s.set_defaults(f=census)
@@ -863,7 +980,7 @@ def main():
     d.add_argument("--refused", help="the ledger of models not compared (ci/elab_refused.txt)")
     d.add_argument("--update-refusals", action="store_true", help="rewrite --refused from this run")
     d.set_defaults(f=diff)
-    m = sub.add_parser("mutants"); m.add_argument("pipeline"); m.add_argument("ast_dump")
+    m = sub.add_parser("mutants"); m.add_argument("pipeline"); m.add_argument("graph_dump")
     m.add_argument("ir_dump"); m.add_argument("specs"); m.add_argument("ir"); m.add_argument("work")
     m.add_argument("--samples", type=int, default=2000); m.add_argument("--expected")
     m.add_argument("--only")
@@ -878,14 +995,22 @@ def main():
     t = sub.add_parser("props"); t.add_argument("pipeline"); t.add_argument("ast")
     t.add_argument("spock"); t.add_argument("expected"); t.add_argument("--spock-bin")
     t.set_defaults(f=props)
-    h = sub.add_parser("discipline"); h.add_argument("pipeline"); h.add_argument("ast_dump")
+    h = sub.add_parser("discipline"); h.add_argument("pipeline"); h.add_argument("graph_dump")
     h.add_argument("spock"); h.add_argument("expected"); h.set_defaults(f=discipline)
     v = sub.add_parser("verdicts"); v.add_argument("pipeline"); v.add_argument("ast")
     v.add_argument("spock_bin"); v.add_argument("work"); v.add_argument("--min-agree", type=int, required=True)
     v.add_argument("--timeout", type=int, default=300); v.add_argument("--allow")
     v.add_argument("--spock", default="spock"); v.add_argument("--only")
     v.add_argument("--jobs", type=int, default=os.cpu_count()); v.add_argument("--models")
+    v.add_argument("--refused", help="the ledger of census refusals (ci/elab_refused.txt)")
     v.set_defaults(f=verdicts)
+    x = sub.add_parser("trir"); x.add_argument("pipeline"); x.add_argument("graphs"); x.add_argument("ir")
+    x.add_argument("work"); x.add_argument("--max-states", type=int, default=300)
+    x.add_argument("--samples", type=int, default=200); x.add_argument("--timeout", type=int, default=300)
+    x.add_argument("--max-wider", type=int, default=0)
+    x.add_argument("--refused", help="the ledger of the translator's refusals (ci/tr_refused*.txt)")
+    x.add_argument("--update-refusals", action="store_true", help="rewrite --refused from this run")
+    x.set_defaults(f=trir)
     a = p.parse_args()
     a.f(a)
 

@@ -1,3 +1,4 @@
+import Pipeline.Typing
 import Pipeline.Model
 import Pipeline.View
 import Pipeline.SymModel
@@ -24,7 +25,6 @@ import Pipeline.ShallowRef
 import Pipeline.Shallow.Init
 import Pipeline.Shallow.InitGen
 import Pipeline.Shallow.Write
-import Pipeline.Surface.Rankings
 import Pipeline.SymEval
 import Pipeline.Proofs.Refine
 import Pipeline.Proofs.ConstrainedRefine
@@ -63,6 +63,9 @@ import Pipeline.Proofs.ElabConstrainedNative
 import Pipeline.Proofs.ElabWider
 import Pipeline.Proofs.ElabWiderNative
 import Pipeline.Proofs.ElabFx
+import Pipeline.Proofs.Nonvacuity
+import Pipeline.Proofs.NonvacuityTokenRing
+import Pipeline.Proofs.NonvacuityLossy
 import Pipeline.Props
 import Pipeline.Proofs.ElabPropsNative
 import Pipeline.FxLive

@@ -1,0 +1,78 @@
+// F0019 S4d: `Nat` inside an option, a tuple, a set and a map's values (RFD0018). spock
+// rebuilds such a value part by part where it meets its declared type (`coerce_expr`), and the
+// part that crosses into a `Nat` errs where it is negative. Each model below has one such
+// crossing, reached with `d` negative at some states; `elabdiff.py trir` compares the
+// translator's model with spock's IR, errors included.
+struct State {
+    d: -2..=2,
+    o: Option<Nat>,
+    t: (Nat, Int),
+    s: Set<Nat>,
+    m: Map<Int, Nat>,
+    q: Seq<Nat>,
+}
+
+fn some_of(i: Int) -> Option<Nat> { Some(i) }
+fn pair_of(i: Int) -> (Nat, Int) { (i, i) }
+fn count(s: Set<Nat>) -> Int { s.len() }
+fn wide(i: Int) -> Set<Int> { {i, i + 1} }
+
+impl State {
+    action init() -> State {
+        State { d: 0, o: None, t: (0, 0), s: {}, m: {}, q: [] }
+    }
+    action drift(self) -> State {
+        any d in -2..=2 { Self { ..self, d } }
+    }
+
+    // an option's payload: a constructor, a function's result
+    action opt(self) -> State { Self { ..self, o: Some(self.d) } }
+    action opt_fn(self) -> State { Self { ..self, o: some_of(self.d + 1) } }
+    // a tuple's component
+    action tup(self) -> State { Self { ..self, t: (self.d, self.d) } }
+    action tup_fn(self) -> State { Self { ..self, t: pair_of(self.d + 1) } }
+    // a set's elements: a literal, a union, a set of Int as a whole
+    action set_lit(self) -> State { Self { ..self, s: {self.d, 1} } }
+    action set_union(self) -> State { Self { ..self, s: self.s | {self.d} } }
+    action set_whole(self) -> State { Self { ..self, s: wide(self.d) } }
+    // a map's value: an update, a literal
+    action map_upd(self) -> State { Self { ..self, m: self.m.update(1, self.d) } }
+    action map_lit(self) -> State { Self { ..self, m: {self.d -> self.d} } }
+    // a sequence's element
+    action seq_push(self) -> State { Self { ..self, q: self.q.push(self.d) } }
+    // a function's parameter
+    action param(self) -> State { require count(wide(self.d)) > 0; self }
+
+    // One unguarded step each, with the drift, so that each conversion fails on its own.
+    action loose_opt(self) -> State { any { self.opt(), self.drift() } }
+    action loose_opt_fn(self) -> State { any { self.opt_fn(), self.drift() } }
+    action loose_tup(self) -> State { any { self.tup(), self.drift() } }
+    action loose_tup_fn(self) -> State { any { self.tup_fn(), self.drift() } }
+    action loose_set_lit(self) -> State { any { self.set_lit(), self.drift() } }
+    action loose_set_union(self) -> State { any { self.set_union(), self.drift() } }
+    action loose_set_whole(self) -> State { any { self.set_whole(), self.drift() } }
+    action loose_map_upd(self) -> State { any { self.map_upd(), self.drift() } }
+    action loose_map_lit(self) -> State { any { self.map_lit(), self.drift() } }
+    action loose_seq_push(self) -> State { any { self.seq_push(), self.drift() } }
+    action loose_param(self) -> State { any { self.param(), self.drift() } }
+
+    fn small(self) -> Bool { self.s.len() <= 4 && self.q.len() <= 3 }
+}
+
+model m {
+    init = State::init;
+    next = State::drift;
+    constraints = [State::small];
+    deadlock = false;
+}
+model opt { ..m; next = State::loose_opt; }
+model opt_fn { ..m; next = State::loose_opt_fn; }
+model tup { ..m; next = State::loose_tup; }
+model tup_fn { ..m; next = State::loose_tup_fn; }
+model set_lit { ..m; next = State::loose_set_lit; }
+model set_union { ..m; next = State::loose_set_union; }
+model set_whole { ..m; next = State::loose_set_whole; }
+model map_upd { ..m; next = State::loose_map_upd; }
+model map_lit { ..m; next = State::loose_map_lit; }
+model seq_push { ..m; next = State::loose_seq_push; }
+model param { ..m; next = State::loose_param; }

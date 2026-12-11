@@ -8,7 +8,7 @@ person can read them against the claim. The sign-offs are recorded in
 
 **What a sign-off means.** "I read these declarations, and under the stated trust base they say
 what the claim says." It is not a check of the proofs (the kernel does that), and it does not
-cover `TypedTLA.eval` or the rest of `elabModel`, which stay trusted definitions.
+cover `TypedTLA.eval` or the rest of the typed translator, which stay trusted definitions.
 
 **How to read.** One section per claim: the claim as stated, a gloss, the excerpts, then
 questions to answer while reading. The questions point at places where I think the statement
@@ -35,7 +35,7 @@ or when a declaration under a signed-off claim has changed since the commit it w
 **Not in this packet.** The effect discipline (opacity, linearity, commit rule): the Rust check
 users run is a first pass "nothing relies on" (`docs/discipline.md`), and the proved checker
 (`formal/Discipline`) deserves its own packet. `TypedTLA.eval` and the expression half of
-`elabModel` (`elabE`, about 440 lines): trusted, too large for this pass.
+the translator (`Tr/Expr.lean`): trusted, too large for this pass.
 
 ---
 
@@ -44,7 +44,7 @@ users run is a first pass "nothing relies on" (`docs/discipline.md`), and the pr
 **Claim.** "Proved in Lean, with no `sorry`, for each model CI runs: safety, ..., and
 violations, computed in Lean from the model's elaborated meaning." (`README.md`)
 
-**Gloss.** `ElabSafe file m` says: `elabModel` accepts model `m` of the file, the result has no
+**Gloss.** `ElabSafe fe m` says: the front end `fe` (C4) accepts model `m`, the result has no
 constraints, step properties or terminal predicate, and it is `Safe`. `Safe` says: the
 assumptions hold, `init` does not err and yields at least one state, and every reachable state
 (from `init`, by `next` or stutter) steps without error, has every invariant evaluate to
@@ -53,7 +53,7 @@ assumptions hold, `init` does not err and yields at least one state, and every r
 is the one soundness theorem every search instantiates.
 
 <!-- item: model -->
-[`formal/Pipeline/Pipeline/Model.lean:42-62`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/Model.lean#L42-L62)
+[`formal/Pipeline/Pipeline/Model.lean:43-64`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/Model.lean#L43-L64)
 
 ```lean
 structure Model where
@@ -77,11 +77,12 @@ structure Model where
   /-- When set, a state without successors is a failure only where this is not `true`
   (spock's `terminal`). -/
   terminal : Option Expr := none
+  deriving DecidableEq
 ```
 <!-- /item -->
 
 <!-- item: model.Init -->
-[`formal/Pipeline/Pipeline/Model.lean:88-88`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/Model.lean#L88-L88)
+[`formal/Pipeline/Pipeline/Model.lean:90-90`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/Model.lean#L90-L90)
 
 ```lean
 def Init (M : Model) (s : Val) : Prop := s ∈ (M.evA (fun _ => none) M.init).1
@@ -89,7 +90,7 @@ def Init (M : Model) (s : Val) : Prop := s ∈ (M.evA (fun _ => none) M.init).1
 <!-- /item -->
 
 <!-- item: model.Next -->
-[`formal/Pipeline/Pipeline/Model.lean:93-93`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/Model.lean#L93-L93)
+[`formal/Pipeline/Pipeline/Model.lean:95-95`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/Model.lean#L95-L95)
 
 ```lean
 def Next (M : Model) (s s' : Val) : Prop := s' ∈ (M.evA (env s) M.next).1
@@ -97,7 +98,7 @@ def Next (M : Model) (s s' : Val) : Prop := s' ∈ (M.evA (env s) M.next).1
 <!-- /item -->
 
 <!-- item: model.Holds -->
-[`formal/Pipeline/Pipeline/Model.lean:95-96`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/Model.lean#L95-L96)
+[`formal/Pipeline/Pipeline/Model.lean:97-98`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/Model.lean#L97-L98)
 
 ```lean
 /-- Every invariant evaluates to `true` at `s`. -/
@@ -106,7 +107,7 @@ def Holds (M : Model) (s : Val) : Prop := ∀ φ ∈ M.invs, M.ev (env s) φ = .
 <!-- /item -->
 
 <!-- item: model.NotDead -->
-[`formal/Pipeline/Pipeline/Model.lean:98-99`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/Model.lean#L98-L99)
+[`formal/Pipeline/Pipeline/Model.lean:100-101`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/Model.lean#L100-L101)
 
 ```lean
 /-- `s` has a successor, when the model checks deadlock. -/
@@ -115,7 +116,7 @@ def NotDead (M : Model) (s : Val) : Prop := M.deadlock = true → (M.evA (env s)
 <!-- /item -->
 
 <!-- item: model.Global -->
-[`formal/Pipeline/Pipeline/Model.lean:101-104`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/Model.lean#L101-L104)
+[`formal/Pipeline/Pipeline/Model.lean:103-106`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/Model.lean#L103-L106)
 
 ```lean
 /-- The facts about a model that no state carries. -/
@@ -126,7 +127,7 @@ def Global (M : Model) : Prop :=
 <!-- /item -->
 
 <!-- item: model.Local -->
-[`formal/Pipeline/Pipeline/Model.lean:106-108`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/Model.lean#L106-L108)
+[`formal/Pipeline/Pipeline/Model.lean:108-110`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/Model.lean#L108-L110)
 
 ```lean
 /-- What holds at a reachable state. -/
@@ -136,7 +137,7 @@ def Local (M : Model) (s : Val) : Prop :=
 <!-- /item -->
 
 <!-- item: model.Safe -->
-[`formal/Pipeline/Pipeline/Model.lean:112-116`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/Model.lean#L112-L116)
+[`formal/Pipeline/Pipeline/Model.lean:114-118`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/Model.lean#L114-L118)
 
 ```lean
 /-- **The verdict "holds"**: the assumptions hold, `init` does not err and has a state, and
@@ -148,7 +149,7 @@ def Safe (M : Model) : Prop :=
 <!-- /item -->
 
 <!-- item: tt.reachable -->
-[`formal/TypedTLA/TypedTLA/Inductive.lean:896-899`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/TypedTLA/TypedTLA/Inductive.lean#L896-L899)
+[`formal/TypedTLA/TypedTLA/Inductive.lean:931-934`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/TypedTLA/TypedTLA/Inductive.lean#L931-L934)
 
 ```lean
 /-- Reachability in a transition system with stuttering (`R ∪ Id`). -/
@@ -159,49 +160,49 @@ inductive Reachable {S : Type} (I : S → Prop) (R : S → S → Prop) : S → P
 <!-- /item -->
 
 <!-- item: OfElab -->
-[`formal/Pipeline/Pipeline/Surface/Verify.lean:37-39`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/Surface/Verify.lean#L37-L39)
+[`formal/Pipeline/Pipeline/Surface/Verify.lean:39-41`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/Surface/Verify.lean#L39-L41)
 
 ```lean
-/-- `elabModel` accepts model `name` of `file`, and `P` holds of what it gives. -/
-def OfElab (file : File) (name : String) (P : Model → Prop) : Prop :=
-  ∃ M, elabModel file name = .ok M ∧ P M
+/-- The front end accepts model `name`, and `P` holds of the model it gives. -/
+def OfElab (fe : Frontend) (name : String) (P : Model → Prop) : Prop :=
+  ∃ r, fe.meaning name = .ok r ∧ P r.model
 ```
 <!-- /item -->
 
 <!-- item: ElabSafe -->
-[`formal/Pipeline/Pipeline/Surface/Verify.lean:41-44`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/Surface/Verify.lean#L41-L44)
+[`formal/Pipeline/Pipeline/Surface/Verify.lean:43-46`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/Surface/Verify.lean#L43-L46)
 
 ```lean
 /-- **A spock model without constraints, step properties or a terminal predicate is safe**:
 its elaboration is `Model.plain` and `Safe`. -/
-abbrev ElabSafe (file : File) (name : String) : Prop :=
-  OfElab file name fun M => M.plain = true ∧ Safe M
+abbrev ElabSafe (fe : Frontend) (name : String) : Prop :=
+  OfElab fe name fun M => M.plain = true ∧ Safe M
 ```
 <!-- /item -->
 
 <!-- item: ElabUnsafe -->
-[`formal/Pipeline/Pipeline/Surface/Verify.lean:50-53`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/Surface/Verify.lean#L50-L53)
+[`formal/Pipeline/Pipeline/Surface/Verify.lean:52-55`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/Surface/Verify.lean#L52-L55)
 
 ```lean
 /-- **A spock model without constraints, step properties or a terminal predicate is not
 safe**: a violation, an error or a deadlock is reachable. -/
-abbrev ElabUnsafe (file : File) (name : String) : Prop :=
-  OfElab file name fun M => M.plain = true ∧ ¬ Safe M
+abbrev ElabUnsafe (fe : Frontend) (name : String) : Prop :=
+  OfElab fe name fun M => M.plain = true ∧ ¬ Safe M
 ```
 <!-- /item -->
 
 <!-- item: ElabSafeC -->
-[`formal/Pipeline/Pipeline/Surface/Verify.lean:46-48`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/Surface/Verify.lean#L46-L48)
+[`formal/Pipeline/Pipeline/Surface/Verify.lean:48-50`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/Surface/Verify.lean#L48-L50)
 
 ```lean
 /-- **A spock model is safe**, under its constraints, with its step properties and its
 terminal predicate: `SafeC` of its elaboration. -/
-abbrev ElabSafeC (file : File) (name : String) : Prop := OfElab file name SafeC
+abbrev ElabSafeC (fe : Frontend) (name : String) : Prop := OfElab fe name SafeC
 ```
 <!-- /item -->
 
 <!-- item: Rep -->
-[`formal/Pipeline/Pipeline/Rep.lean:21-28`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/Rep.lean#L21-L28)
+[`formal/Pipeline/Pipeline/Rep.lean:21-28`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/Rep.lean#L21-L28)
 
 ```lean
 structure Rep (M : Model) (X : Type) where
@@ -216,7 +217,7 @@ structure Rep (M : Model) (X : Type) where
 <!-- /item -->
 
 <!-- item: rep_sound -->
-[`formal/Pipeline/Pipeline/Rep.lean:42-43`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/Rep.lean#L42-L43)
+[`formal/Pipeline/Pipeline/Rep.lean:42-43`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/Rep.lean#L42-L43)
 
 ```lean
 theorem rep_sound {M : Model} {X : Type} (r : Rep M X) (hc : ∀ x, r.T x → r.checks x) :
@@ -225,7 +226,7 @@ theorem rep_sound {M : Model} {X : Type} (r : Rep M X) (hc : ∀ x, r.T x → r.
 <!-- /item -->
 
 <!-- item: refuteB_sound -->
-[`formal/Pipeline/Pipeline/Replay.lean:216-216`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/Replay.lean#L216-L216)
+[`formal/Pipeline/Pipeline/Replay.lean:216-216`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/Replay.lean#L216-L216)
 
 ```lean
 theorem refuteB_sound {M : Model} {fuel : Nat} (h : refuteB M fuel = true) : ¬ Safe M :=
@@ -236,7 +237,7 @@ theorem refuteB_sound {M : Model} {fuel : Nat} (h : refuteB M fuel = true) : ¬ 
 verdict.
 
 <!-- item: safe_default -->
-[`formal/Pipeline/Pipeline/Model.lean:118-128`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/Model.lean#L118-L128)
+[`formal/Pipeline/Pipeline/Model.lean:120-130`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/Model.lean#L120-L130)
 
 ```lean
 /-- **`Safe` at the default mode, in `TypedTLA.eval` and `evalAction` alone.** -/
@@ -254,7 +255,7 @@ theorem safe_default {M : Model} (h : M.cfg = {}) :
 <!-- /item -->
 
 <!-- item: tt.evalAction -->
-[`formal/TypedTLA/TypedTLA/Actions.lean:50-80`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/TypedTLA/TypedTLA/Actions.lean#L50-L80)
+[`formal/TypedTLA/TypedTLA/Actions.lean:93-123`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/TypedTLA/TypedTLA/Actions.lean#L93-L123)
 
 ```lean
 /-- Operational action evaluation `evalAction ρ a = (candidates, hasErr)`. -/
@@ -292,7 +293,7 @@ where
 <!-- /item -->
 
 <!-- item: SafeC -->
-[`formal/Pipeline/Pipeline/Constrained.lean:123-132`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/Constrained.lean#L123-L132)
+[`formal/Pipeline/Pipeline/Constrained.lean:123-132`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/Constrained.lean#L123-L132)
 
 ```lean
 /-- **The verdict "holds" of a model with constraints, step properties and a terminal
@@ -309,7 +310,7 @@ def SafeC (M : Model) : Prop :=
 <!-- /item -->
 
 <!-- item: LocalC -->
-[`formal/Pipeline/Pipeline/Constrained.lean:117-119`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/Constrained.lean#L117-L119)
+[`formal/Pipeline/Pipeline/Constrained.lean:117-119`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/Constrained.lean#L117-L119)
 
 ```lean
 /-- What holds at a state of the model. -/
@@ -319,7 +320,7 @@ def LocalC (M : Model) (s : Val) : Prop :=
 <!-- /item -->
 
 <!-- item: Quiet -->
-[`formal/Pipeline/Pipeline/Constrained.lean:109-113`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/Constrained.lean#L109-L113)
+[`formal/Pipeline/Pipeline/Constrained.lean:109-113`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/Constrained.lean#L109-L113)
 
 ```lean
 /-- When the model checks deadlock, a state without successors holds the terminal
@@ -338,12 +339,12 @@ def Quiet (M : Model) (s : Val) : Prop :=
    failure, not a pass. Same question for `next` erring (`Local`'s first conjunct).
 3. `NotDead` applies only when `deadlock = true`. A model with `deadlock = false` that stops is
    `Safe`. C8's redb `cert` model sets `deadlock = false`.
-4. `elabEntries` (C4) puts the declared types first in `invs`, as "(declared types)". So "every
+4. `trModel` (C4) puts the declared types first in `invs`, as "(declared types)". So "every
    invariant" includes the type ranges. Is that spock's semantics (RFD0001)?
 5. `refuteB_sound` gives `¬ Safe M`. That is also true when an assumption fails or `init` is
    empty, so a "violation" theorem does not name the invariant that failed. Is that enough for
    the claim "violations ... become Lean theorems"?
-6. `Safe` is about the unreduced state space: `symmetry` is ignored by `elabModel` (C4). A
+6. `Safe` is about the unreduced state space: `symmetry` is ignored by the translator (C4). A
    theorem never depends on spock's symmetry, POR, COI or SROA. The claim does not say so.
 7. `rep_sound`: do the fields of `Rep` (init covered, local facts at checked elements, steps
    covered) suffice for `Safe` without further hypotheses? This is the one place a weak
@@ -363,7 +364,7 @@ must be literally `eventually(always(q))`, holds on every behaviour that starts 
 is defined but no file-level verdict uses it.
 
 <!-- item: tt.NextOrStutter -->
-[`formal/TypedTLA/TypedTLA/Temporal.lean:32-34`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/TypedTLA/TypedTLA/Temporal.lean#L32-L34)
+[`formal/TypedTLA/TypedTLA/Temporal.lean:32-34`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/TypedTLA/TypedTLA/Temporal.lean#L32-L34)
 
 ```lean
 /-- Every step is either a transition in `R` or a stuttering step (`s_{i+1} = s_i`). -/
@@ -373,7 +374,7 @@ def NextOrStutter {S : Type} (R : S → S → Prop) (σ : Behavior S) : Prop :=
 <!-- /item -->
 
 <!-- item: tt.NonStutterStep -->
-[`formal/TypedTLA/TypedTLA/Temporal.lean:36-38`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/TypedTLA/TypedTLA/Temporal.lean#L36-L38)
+[`formal/TypedTLA/TypedTLA/Temporal.lean:36-38`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/TypedTLA/TypedTLA/Temporal.lean#L36-L38)
 
 ```lean
 /-- Non-stuttering action step: `R s s' ∧ s' ≠ s`. -/
@@ -383,7 +384,7 @@ def NonStutterStep {S : Type} (A : S → S → Prop) (s s' : S) : Prop :=
 <!-- /item -->
 
 <!-- item: tt.Enabled -->
-[`formal/TypedTLA/TypedTLA/Temporal.lean:40-42`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/TypedTLA/TypedTLA/Temporal.lean#L40-L42)
+[`formal/TypedTLA/TypedTLA/Temporal.lean:40-42`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/TypedTLA/TypedTLA/Temporal.lean#L40-L42)
 
 ```lean
 /-- An action `A` is enabled in state `s` iff some distinct `A`-successor exists. -/
@@ -393,7 +394,7 @@ def Enabled {S : Type} (A : S → S → Prop) (s : S) : Prop :=
 <!-- /item -->
 
 <!-- item: tt.WeakFair -->
-[`formal/TypedTLA/TypedTLA/Temporal.lean:85-88`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/TypedTLA/TypedTLA/Temporal.lean#L85-L88)
+[`formal/TypedTLA/TypedTLA/Temporal.lean:85-88`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/TypedTLA/TypedTLA/Temporal.lean#L85-L88)
 
 ```lean
 /-- Weak fairness `WF(A)`: `□◇(¬Enabled(A)) ∨ □◇⟨A⟩`. -/
@@ -404,7 +405,7 @@ def WeakFair {S : Type} (A : S → S → Prop) (σ : Behavior S) : Prop :=
 <!-- /item -->
 
 <!-- item: Stab -->
-[`formal/Pipeline/Pipeline/Live.lean:362-365`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/Live.lean#L362-L365)
+[`formal/Pipeline/Pipeline/Live.lean:362-365`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/Live.lean#L362-L365)
 
 ```lean
 /-- **`◇□P` under `WF(next)`**: every fair behaviour of `M` has a suffix on which `P` is `true`. -/
@@ -415,7 +416,7 @@ def Stab (M : Model) (P : Expr) : Prop :=
 <!-- /item -->
 
 <!-- item: LeadsTo -->
-[`formal/Pipeline/Pipeline/Live.lean:367-372`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/Live.lean#L367-L372)
+[`formal/Pipeline/Pipeline/Live.lean:367-372`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/Live.lean#L367-L372)
 
 ```lean
 /-- **`P ~> Q` under `WF(next)`**: on every fair behaviour of `M`, a point where `P` is `true`
@@ -428,43 +429,43 @@ def LeadsTo (M : Model) (P Q : Expr) : Prop :=
 <!-- /item -->
 
 <!-- item: OfElabStab -->
-[`formal/Pipeline/Pipeline/Surface/Verify.lean:61-64`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/Surface/Verify.lean#L61-L64)
+[`formal/Pipeline/Pipeline/Surface/Verify.lean:73-76`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/Surface/Verify.lean#L73-L76)
 
 ```lean
-/-- `elabFull` accepts model `name` of `file`, whose fairness is `weakly_fair(next)` and whose
+/-- The front end accepts model `name`, whose fairness is `weakly_fair(next)` and whose
 property `prop` is `eventually(always(p))`, and `Q` holds of the model and `p`. -/
-def OfElabStab (file : File) (name prop : String) (Q : Model → TExpr → Prop) : Prop :=
-  ∃ r P, elabFull file name = .ok r ∧ r.stabs.lookup prop = some P ∧ Q r.model P
+def OfElabStab (fe : Frontend) (name prop : String) (Q : Model → TExpr → Prop) : Prop :=
+  ∃ r P, fe.meaning name = .ok r ∧ r.stabs.lookup prop = some P ∧ Q r.model P
 ```
 <!-- /item -->
 
 <!-- item: ElabStab -->
-[`formal/Pipeline/Pipeline/Surface/Verify.lean:66-69`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/Surface/Verify.lean#L66-L69)
+[`formal/Pipeline/Pipeline/Surface/Verify.lean:78-81`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/Surface/Verify.lean#L78-L81)
 
 ```lean
 /-- **A spock model's property `prop`, an `eventually(always(p))`, holds under its fairness
 `weakly_fair(next)`**, and the model is safe. -/
-def ElabStab (file : File) (name prop : String) : Prop :=
-  OfElabStab file name prop fun M P => M.plain = true ∧ Safe M ∧ Stab M P
+def ElabStab (fe : Frontend) (name prop : String) : Prop :=
+  OfElabStab fe name prop fun M P => M.plain = true ∧ Safe M ∧ Stab M P
 ```
 <!-- /item -->
 
 <!-- item: ElabNotStab -->
-[`formal/Pipeline/Pipeline/Surface/Verify.lean:71-75`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/Surface/Verify.lean#L71-L75)
+[`formal/Pipeline/Pipeline/Surface/Verify.lean:83-87`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/Surface/Verify.lean#L83-L87)
 
 ```lean
 /-- **A spock model's property `prop`, an `eventually(always(p))`, is violated under its
 fairness `weakly_fair(next)`**, a model without constraints, step properties or a terminal
 predicate. -/
-def ElabNotStab (file : File) (name prop : String) : Prop :=
-  OfElabStab file name prop fun M P => M.plain = true ∧ ¬ Stab M P
+def ElabNotStab (fe : Frontend) (name prop : String) : Prop :=
+  OfElabStab fe name prop fun M P => M.plain = true ∧ ¬ Stab M P
 ```
 <!-- /item -->
 
 **Check.**
 
 1. The file-level liveness verdict covers one shape: fairness exactly `[weakly_fair(next)]` and
-   a property whose whole body is `eventually(always(q))` (see `elabParts`, C4). Other
+   a property whose whole body is `eventually(always(q))` (see `trFull`, C4). Other
    properties and other fairness are dropped and listed in `ignored`, and no theorem says so.
    Is "liveness under fairness" in the README accurate for this scope?
 2. `WeakFair` counts only state-changing steps (`NonStutterStep`), and `Enabled` means a
@@ -481,14 +482,14 @@ def ElabNotStab (file : File) (name prop : String) : Prop :=
 vacuously when a fairness action no behaviour can satisfy leaves the model with no fair
 behaviour. `ClosedRefines` is the fix.
 
-**Gloss.** `ElabRefines file deps m k` says: `elabRefine` accepts refinement `k` of model `m`,
+**Gloss.** `ElabRefines fe m k` says: the front end `fe` accepts refinement `k` of model `m`,
 model and spec are plain, and `ClosedRefines` holds: the model is `Safe`, its fairness is
 machine closed, and every fair behaviour of the model, read through the mapping, is a fair
 behaviour of the spec (the mapping must evaluate at every state). `ClosedRefines.nonvacuous`
 derives a fair behaviour of the model and its image.
 
 <!-- item: tt.StrongFair -->
-[`formal/TypedTLA/TypedTLA/Temporal.lean:90-93`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/TypedTLA/TypedTLA/Temporal.lean#L90-L93)
+[`formal/TypedTLA/TypedTLA/Temporal.lean:90-93`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/TypedTLA/TypedTLA/Temporal.lean#L90-L93)
 
 ```lean
 /-- Strong fairness `SF(A)`: `◇□(¬Enabled(A)) ∨ □◇⟨A⟩`. -/
@@ -499,7 +500,7 @@ def StrongFair {S : Type} (A : S → S → Prop) (σ : Behavior S) : Prop :=
 <!-- /item -->
 
 <!-- item: FairOn -->
-[`formal/Pipeline/Pipeline/Fair.lean:37-40`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/Fair.lean#L37-L40)
+[`formal/Pipeline/Pipeline/Fair.lean:37-40`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/Fair.lean#L37-L40)
 
 ```lean
 /-- A fairness condition on an action: weak or strong. -/
@@ -510,7 +511,7 @@ structure FairOn (S : Type) where
 <!-- /item -->
 
 <!-- item: FairOn.Holds -->
-[`formal/Pipeline/Pipeline/Fair.lean:42-44`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/Fair.lean#L42-L44)
+[`formal/Pipeline/Pipeline/Fair.lean:42-44`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/Fair.lean#L42-L44)
 
 ```lean
 /-- The condition holds on a behaviour: `SF(act)` or `WF(act)`. -/
@@ -520,7 +521,7 @@ def FairOn.Holds {S : Type} (a : FairOn S) (σ : Behavior S) : Prop :=
 <!-- /item -->
 
 <!-- item: FairBehavior -->
-[`formal/Pipeline/Pipeline/Closure.lean:29-32`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/Closure.lean#L29-L32)
+[`formal/Pipeline/Pipeline/Closure.lean:29-32`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/Closure.lean#L29-L32)
 
 ```lean
 /-- `Init`, then `Next` steps or stutters, with every fairness condition. -/
@@ -531,7 +532,7 @@ def FairBehavior {S : Type} (I : S → Prop) (N : S → S → Prop) (fair : List
 <!-- /item -->
 
 <!-- item: Fair.on -->
-[`formal/Pipeline/Pipeline/MachineClosure.lean:33-34`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/MachineClosure.lean#L33-L34)
+[`formal/Pipeline/Pipeline/MachineClosure.lean:33-34`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/MachineClosure.lean#L33-L34)
 
 ```lean
 /-- A model's fairness condition, on its states. -/
@@ -540,7 +541,7 @@ def Fair.on (a : Fair) (M : Model) : FairOn Val := ⟨a.strong, M.Act a.act⟩
 <!-- /item -->
 
 <!-- item: Model.Fairness -->
-[`formal/Pipeline/Pipeline/MachineClosure.lean:36-36`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/MachineClosure.lean#L36-L36)
+[`formal/Pipeline/Pipeline/MachineClosure.lean:36-36`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/MachineClosure.lean#L36-L36)
 
 ```lean
 def Model.Fairness (M : Model) : List (FairOn Val) := M.fairness.map (·.on M)
@@ -548,7 +549,7 @@ def Model.Fairness (M : Model) : List (FairOn Val) := M.fairness.map (·.on M)
 <!-- /item -->
 
 <!-- item: Model.FairBehavior -->
-[`formal/Pipeline/Pipeline/MachineClosure.lean:38-40`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/MachineClosure.lean#L38-L40)
+[`formal/Pipeline/Pipeline/MachineClosure.lean:38-40`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/MachineClosure.lean#L38-L40)
 
 ```lean
 /-- The fair behaviours of a model. -/
@@ -558,7 +559,7 @@ def Model.FairBehavior (M : Model) (σ : Behavior Val) : Prop :=
 <!-- /item -->
 
 <!-- item: MachineClosed -->
-[`formal/Pipeline/Pipeline/MachineClosure.lean:42-47`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/MachineClosure.lean#L42-L47)
+[`formal/Pipeline/Pipeline/MachineClosure.lean:42-47`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/MachineClosure.lean#L42-L47)
 
 ```lean
 /-- **Machine closure**: every finite prefix of a behaviour of `M` (`Init`, then `Next` steps
@@ -571,7 +572,7 @@ def MachineClosed (M : Model) : Prop :=
 <!-- /item -->
 
 <!-- item: Refines -->
-[`formal/Pipeline/Pipeline/Refine.lean:37-41`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/Refine.lean#L37-L41)
+[`formal/Pipeline/Pipeline/Refine.lean:37-41`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/Refine.lean#L37-L41)
 
 ```lean
 /-- **The verdict "refines"**: on every fair behaviour of `M`, the mapping `f` evaluates at
@@ -583,7 +584,7 @@ def Refines (M A : Model) (f : Expr) : Prop :=
 <!-- /item -->
 
 <!-- item: ClosedRefines -->
-[`formal/Pipeline/Pipeline/Refine.lean:50-53`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/Refine.lean#L50-L53)
+[`formal/Pipeline/Pipeline/Refine.lean:50-53`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/Refine.lean#L50-L53)
 
 ```lean
 /-- **What a passing refinement check proves**: the model is safe, its fairness is machine
@@ -594,7 +595,7 @@ def ClosedRefines (M A : Model) (f : Expr) : Prop :=
 <!-- /item -->
 
 <!-- item: ClosedRefines.nonvacuous -->
-[`formal/Pipeline/Pipeline/Refine.lean:55-59`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/Refine.lean#L55-L59)
+[`formal/Pipeline/Pipeline/Refine.lean:55-59`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/Refine.lean#L55-L59)
 
 ```lean
 /-- **A proved refinement is not vacuous**: the model has a fair behaviour, and its image is a
@@ -606,7 +607,7 @@ theorem ClosedRefines.nonvacuous {M A : Model} {f : Expr} (h : ClosedRefines M A
 <!-- /item -->
 
 <!-- item: checkRefine_sound -->
-[`formal/Pipeline/Pipeline/Refine.lean:698-699`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/Refine.lean#L698-L699)
+[`formal/Pipeline/Pipeline/Refine.lean:698-699`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/Refine.lean#L698-L699)
 
 ```lean
 theorem checkRefine_sound {M A : Model} {f : Expr} {t : VTree} {h : Hints Val Val}
@@ -615,48 +616,48 @@ theorem checkRefine_sound {M A : Model} {f : Expr} {t : VTree} {h : Hints Val Va
 <!-- /item -->
 
 <!-- item: OfElabRefine -->
-[`formal/Pipeline/Pipeline/Surface/Verify.lean:114-118`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/Surface/Verify.lean#L114-L118)
+[`formal/Pipeline/Pipeline/Surface/Verify.lean:126-130`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/Surface/Verify.lean#L126-L130)
 
 ```lean
-/-- `P` holds of what `elabRefine` gives for refinement `k` of a spock model: the model, the
+/-- `P` holds of what the front end gives for refinement `k` of a spock model: the model, the
 spec and the mapping, with the files the model's file uses in `deps`. -/
-def OfElabRefine (file : File) (deps : List (String × File)) (name : String) (k : Nat)
+def OfElabRefine (fe : Frontend) (name : String) (k : Nat)
     (P : Model → Model → TExpr → Prop) : Prop :=
-  ∃ r, elabRefine file deps name k = .ok r ∧ P r.model r.spec r.map
+  ∃ r, fe.refined name k = .ok r ∧ P r.model r.spec r.map
 ```
 <!-- /item -->
 
 <!-- item: ElabRefines -->
-[`formal/Pipeline/Pipeline/Surface/Verify.lean:120-127`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/Surface/Verify.lean#L120-L127)
+[`formal/Pipeline/Pipeline/Surface/Verify.lean:132-139`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/Surface/Verify.lean#L132-L139)
 
 ```lean
 /-- **Refinement `k` of a spock model holds**, the model is safe and its fairness is machine
-closed: `ClosedRefines` of what `elabRefine` gives, a model and a spec without constraints,
+closed: `ClosedRefines` of what the front end gives, a model and a spec without constraints,
 step properties or a terminal predicate; and the spec's `next` errs at no image of a
 reachable state (`ImagesOk`, so a step that matches one branch while another errs is
 rejected). -/
-def ElabRefines (file : File) (deps : List (String × File)) (name : String) (k : Nat := 0) : Prop :=
-  OfElabRefine file deps name k fun M A f =>
+def ElabRefines (fe : Frontend) (name : String) (k : Nat := 0) : Prop :=
+  OfElabRefine fe name k fun M A f =>
     M.plain = true ∧ A.plain = true ∧ ClosedRefines M A f ∧ ImagesOk M A f
 ```
 <!-- /item -->
 
 <!-- item: ElabNotRefines -->
-[`formal/Pipeline/Pipeline/Surface/Verify.lean:317-321`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/Surface/Verify.lean#L317-L321)
+[`formal/Pipeline/Pipeline/Surface/Verify.lean:329-333`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/Surface/Verify.lean#L329-L333)
 
 ```lean
-/-- **Refinement `k` of a spock model is violated**: `¬ Refines` of what `elabRefine` gives, a
+/-- **Refinement `k` of a spock model is violated**: `¬ Refines` of what the front end gives, a
 model and a spec without constraints, step properties or a terminal predicate. -/
-def ElabNotRefines (file : File) (deps : List (String × File)) (name : String) (k : Nat := 0) :
+def ElabNotRefines (fe : Frontend) (name : String) (k : Nat := 0) :
     Prop :=
-  OfElabRefine file deps name k fun M A f => M.plain = true ∧ A.plain = true ∧ ¬ Refines M A f
+  OfElabRefine fe name k fun M A f => M.plain = true ∧ A.plain = true ∧ ¬ Refines M A f
 ```
 <!-- /item -->
 
 *Optional:* the sufficient condition `checkRefine` tries first.
 
 <!-- item: SubAction -->
-[`formal/Pipeline/Pipeline/Closure.lean:34-38`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/Closure.lean#L34-L38)
+[`formal/Pipeline/Pipeline/Closure.lean:34-38`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/Closure.lean#L34-L38)
 
 ```lean
 /-- **The sub-action condition** on the states `P`: wherever a fairness action is enabled, one
@@ -674,7 +675,7 @@ def SubAction {S : Type} (N : S → S → Prop) (fair : List (FairOn S)) (P : S 
 2. `Refines` asks for the image of each fair behaviour of `M` to be a fair behaviour of `A`,
    which includes `A.Init (τ 0)`. Is a per-behaviour image, with no hiding beyond the mapping
    expression, the refinement you mean?
-3. `elabRefine` (C4) refuses a model or spec whose fairness `elabFair` cannot read, and one with
+3. `trRefine` (C4) refuses a model or spec whose fairness `trFair` cannot read, and one with
    constraints. Confirm that no refinement theorem can be about a model with fairness dropped.
 4. The fix lives in Lean only: `spock check ci/vacuous/phantom.spock` still reports `stuck: ok`
    on Dec 10. The claim should say whether "refinement" means the Lean verdict or spock's.
@@ -683,407 +684,316 @@ def SubAction {S : Type} (N : S → S → Prop) (fair : List (FairOn S)) (P : S 
 
 ## C4. What a `.spock` file means
 
-**Claim.** "Trusted: ... `elabModel` as the definition of what a `.spock` file means."
+**Claim.** "Trusted: ... the typed translator (`formal/Surface`'s `check` and
+`Pipeline/Surface/Tr`) as the definition of what a `.spock` file means. Each model it gives is
+well typed by construction."
 (`README.md`) Every theorem above is relative to it.
 
-**Gloss.** `elabModel` reads a model's settings, refuses unknown ones, drops `properties`,
-`fairness`, `symmetry` and `expect` for the safety verdict, inlines `init` and `next` into a
-Typed TLA action, adds the declared types as an invariant, and evaluates in `checked64`
-integer mode. The core excerpts are the top level. The optional ones show how `require`, `any`,
-`let` and fairness become Typed TLA.
+**Gloss.** The front end is the typed translator (`Pipeline/Surface/Tr`). `Frontend.tr` reads a
+source graph (the parser's tree of the file and the files it uses, as spock's exporter writes
+it): `check` (`formal/Surface`) types it and resolves its names, and `trGraph` then translates
+the checked model (`trFull`) and refuses it where spock's handle discipline does. `trModel`
+builds every part of the Typed TLA model as a term with its typing derivation, so
+`trModel_typed` gives `Model.Typed` by construction: the model is well typed, and no error it
+reaches is a type error. It reads the model's settings and ignores those no verdict speaks
+about (`ignoredKeys`), drops `properties` and `fairness` where it does not model them
+(`ignoredOf`), inlines `init` and `next` into a Typed TLA action, adds the declared types as
+the first invariant, and evaluates in `checked64` integer mode. `trRefine` gives a
+refinement, and refuses one whose fairness it does not model. The optional excerpts show how
+fairness and a model's entries are read.
 
-<!-- item: elabModel -->
-[`formal/Pipeline/Pipeline/Surface/Elab.lean:2047-2049`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/Surface/Elab.lean#L2047-L2049)
+<!-- item: Frontend.tr -->
+[`formal/Pipeline/Pipeline/Surface/Tr/Reading.lean:54-89`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/Surface/Tr/Reading.lean#L54-L89)
 
 ```lean
-/-- **The meaning of the safety part of model `name` of a `.spock` file.** -/
-def elabModel (file : File) (name : String) (fuel : Nat := defaultFuel) : E Model :=
-  (·.model) <$> elabFull file name fuel
+/-- **The typed translator as a front end**, over the exporter's source graph of the entry
+file: `check` records each model (`Front.run`) and the translator gives it, refused where
+spock's handle discipline is (`disciplineOf`). -/
+def Frontend.tr (g : _root_.Surface.Graph) : Frontend where
+  models := graphModels g
+  -- Syntactic, as the model's `handler` entries: a model `check` refuses still has one.
+  binds m := match g.files.head? with
+    | some entry => match SurfaceErase.file entry.ast >>= fun f => Pipeline.Surface.entriesOf f.items Pipeline.Surface.defaultFuel m with
+      | .ok es => es.any fun
+        | .handler .. => true
+        | _ => false
+      | .error _ => false
+    | none => false
+  meaning m := (·.meaning) <$> trGraph g m
+  fxMeaning m := do
+    let (st, file) ← front g m
+    return (← trFx st (← file) m).meaning
+  refined m k := do
+    let (st, file) ← front g m
+    disciplineOf st file m
+    let t ← trRefine st k
+    return { model := t.model.M, spec := t.spec, map := t.map.e }
+  fxRefined m k := do
+    let (st, file) ← front g m
+    let t ← trRefineFx st (← file) m k
+    return { model := t.fx.F, spec := t.spec, map := t.map.e, carrier := t.fx.carrier
+             fields := t.fx.fields }
+  reading fx m := trReading fx g m
+  symModel m := do
+    let (st, file) ← front g m
+    disciplineOf st file m
+    trModelSym st
+  symRefined m k := do
+    let (st, file) ← front g m
+    disciplineOf st file m
+    trRefineSym st k
 ```
 <!-- /item -->
 
-<!-- item: elabFull -->
-[`formal/Pipeline/Pipeline/Surface/Elab.lean:2043-2045`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/Surface/Elab.lean#L2043-L2045)
+<!-- item: trGraph -->
+[`formal/Pipeline/Pipeline/Surface/Tr/Fx.lean:269-277`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/Surface/Tr/Fx.lean#L269-L277)
 
 ```lean
-def elabFull (file : File) (name : String) (fuel : Nat := defaultFuel)
-    (deps : List (String × File) := []) : E Elabd := do
-  elabEntries file.items (← entriesOf file.items fuel name) deps fuel
+/-- **The translator's model of `m`, read from a source graph** (`trFull` after `check`), refused
+where spock's handle discipline is. -/
+def trGraph (g : _root_.Surface.Graph) (m : String) : E TFull := do
+  let some entry := g.files.head? | throw "no entry file"
+  let st ← Front.run g m
+  let t ← trFull st
+  -- Erased only for a model with effects: the erased tree is what `Handles` reads.
+  disciplineOf st (SurfaceErase.file entry.ast) m
+  return t
 ```
 <!-- /item -->
 
-<!-- item: elabEntries -->
-[`formal/Pipeline/Pipeline/Surface/Elab.lean:1905-1925`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/Surface/Elab.lean#L1905-L1925)
+<!-- item: trFull -->
+[`formal/Pipeline/Pipeline/Surface/Tr/Full.lean:162-213`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/Surface/Tr/Full.lean#L162-L213)
 
 ```lean
-/-- A model from a file's items and a model's (or a spec's) entries: a handler's actions are
-inlined where they are called. -/
-def elabEntries (items : List Item) (entries : List ModelEntry) (deps : List (String × File) := [])
-    (fuel : Nat := defaultFuel) (bases : List (List String × Nat) := []) : E Elabd := do
-  let c ← elabParts items entries deps fuel false bases
-  let typeOk ← if c.stateless then pure none else
-    tyOk { sig := c.sig, fn := "type_ok" } fuel (.struct c.state) (.var "self")
-  let fairness ← (c.fair.getD []).mapM fun (strong, a) => do
-    return (⟨strong, ← plainOf "a fairness action" a⟩ : Fair)
-  return {
-    model := { assumes := c.assumes, init := ← plainOf "init" c.init
-               next := ← plainOf "next" c.next, deadlock := c.deadlock
-               invs := typeOk.toList ++ c.invs, fairness, cfg := elabCfg
-               constraints := c.constraints, stepConstraints := c.stepConstraints
-               stepProps := c.stepProps, terminal := c.terminal }
-    state := c.state, sig := c.sig, stabs := c.stabs, ignored := c.ignored, leads := c.leads
-    props := c.props, propErrs := c.propErrs
-    inductiveInv := c.inductiveInv.map fun (l : List TExpr) => typeOk.toList ++ l
-    constraintNames := c.constraintNames, stepConstraintNames := c.stepConstraintNames
-    stepPropNames := c.stepPropNames, terminalName := c.terminalName
-    invNames := (typeOk.map fun _ => typesName).toList ++ c.invNames }
+def trFull (st : _root_.Surface.Check.St) : E TFull := do
+  let t ← trModel st
+  let S := t.S
+  let refs (k : String) : List SExpr := ((setting st k).map listOf).getD []
+  let names (k : String) : E (List String) := (refs k).mapM (refName st)
+  if stateless st then
+    return { model := t, state := "", invNames := [], stabs := [], props := [], propErrs := []
+             ignored := if (setting st "expect").isSome then ["expect"] else [], leads := []
+             constraintNames := [], stepConstraintNames := [], stepPropNames := []
+             terminalName := none }
+  let some initRef := setting st "init" | throw "translator: the model has no init"
+  let some nextRef := setting st "next" | throw "translator: the model has no next"
+  let state := ((refSegs st initRef).dropLast.getLast?).getD ""
+  let main := (← refFn st initRef).2.1
+  let (c, _) ← stateOf st
+  let typeOk ← typeOkOf st c S main
+  let invNames := (typeOk.map fun _ => typesName).toList ++ (← names "invariants")
+  let propRefs := refs "properties"
+  -- `eventually(always(p))` under exactly `[weakly_fair(next)]`
+  let wfNext := match setting st "fairness" with
+    | some (.mk (.seq [a]) _) => match callArgs "weakly_fair" a with
+      | some [b] => refSegs st b == refSegs st nextRef && !(refSegs st b).isEmpty
+      | _ => false
+    | _ => false
+  let stabs := if !wfNext then [] else propRefs.filterMap fun ref => do
+    let body ← propBody st ref
+    let [e] ← callArgs "eventually" body | none
+    let [p] ← callArgs "always" e | none
+    let φ ← (statePred st S p).toOption
+    return ((← (refName st ref).toOption), φ)
+  let (props, propErrs) := propsOf st S
+  let plain := (refs "constraints").isEmpty && (refs "step_constraints").isEmpty &&
+    (refs "step_properties").isEmpty && (setting st "terminal").isNone
+  let stabs := if plain then stabs else []
+  let fairOk := match setting st "fairness" with
+    | none => true
+    | some e =>
+      let cx : Cx := { st, unit := main, fn := "fair", self := some "self" }
+      (trFair S 1000 (Pipeline.Model.selfTy S) cx e).toOption.isSome
+  let leads := if !fairOk then [] else propRefs.filterMap fun ref => do
+    let body ← propBody st ref
+    let [p, q] ← callArgs "leads_to" body | none
+    let φ ← (statePred st S p).toOption
+    let ψ ← (statePred st S q).toOption
+    return ((← (refName st ref).toOption), φ, ψ)
+  let inductiveInv := ((refs "inductive").mapM (statePred st S)).toOption.map (typeOk.toList ++ ·)
+  return { model := t, state, invNames, stabs, props, propErrs, ignored := ignoredOf st fairOk propErrs, leads
+           inductiveInv, rankings := trRankings st S
+           constraintNames := ← names "constraints"
+           stepConstraintNames := ← names "step_constraints"
+           stepPropNames := ← names "step_properties"
+           terminalName := ← (setting st "terminal").mapM (refName st) }
 ```
 <!-- /item -->
 
-<!-- item: modelKeys -->
-[`formal/Pipeline/Pipeline/Surface/Elab.lean:1630-1632`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/Surface/Elab.lean#L1630-L1632)
+<!-- item: trModel -->
+[`formal/Pipeline/Pipeline/Surface/Tr/Model.lean:334-386`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L334-L386)
 
 ```lean
-def modelKeys : List String :=
-  ["init", "next", "invariants", "assumptions", "deadlock", "constraints", "step_constraints",
-   "step_properties", "terminal"]
+/-- **The model `check` accepted, translated, with its typing.** -/
+def trModel (st : _root_.Surface.Check.St) : E TModel := do
+  let refs (k : String) : List SExpr := ((setting st k).map listOf).getD []
+  if stateless st then
+    -- `check` refused any other setting of a model without `init` and `next`.
+    let assumes ← (refs "assumptions").mapM (assumption st)
+    let deadlock ← deadlockOf st
+    return ⟨{ assumes := assumes.map (·.e), init := .any [], next := .any [], invs := []
+              deadlock, cfg := elabCfg }, .bool, {
+      init := (Ta.any (Φ := .empty) (Γ := fun _ => none) (τ := .bool) []).ok
+      next := (Ta.any (Φ := .empty) (Γ := Pipeline.Model.selfTy .bool) (τ := .bool) []).ok
+      invs := by intro φ h; cases h
+      fairness := by intro f h; cases h
+      constraints := by intro φ h; cases h
+      stepConstraints := by intro φ h; cases h
+      stepProps := by intro φ h; cases h
+      terminal := by intro φ h; cases h
+      assumes := mem_map_e _ }⟩
+  let (c, S) ← stateOf st
+  let some initRef := setting st "init" | throw "translator: the model has no init"
+  let some nextRef := setting st "next" | throw "translator: the model has no next"
+  let (_, main, _) ← refFn st initRef
+  let assumes ← (refs "assumptions").mapM (assumption st)
+  let init ← stepAct st S initRef (fun _ => none) false
+  let next ← stepAct st S nextRef (Pipeline.Model.selfTy S) true
+  let typeOk ← typeOkOf st c S main
+  let invs ← (refs "invariants").mapM (statePred st S)
+  let fair := fairOf st S main
+  let constraints ← (refs "constraints").mapM (statePred st S)
+  let stepConstraints ← (refs "step_constraints").mapM (stepPred st S)
+  let stepProps ← (refs "step_properties").mapM (stepPred st S)
+  let terminal ← (setting st "terminal").mapM (statePred st S)
+  let deadlock ← deadlockOf st
+  let M : Pipeline.Model :=
+    { assumes := assumes.map (·.e), init := init.a, next := next.a, deadlock
+      invs := (typeOk.toList ++ invs).map (·.e)
+      fairness := fair.map fun f => ⟨f.strong, f.act.a⟩, cfg := elabCfg
+      constraints := constraints.map (·.e), stepConstraints := stepConstraints.map (·.e)
+      stepProps := stepProps.map (·.e), terminal := terminal.map (·.e) }
+  return ⟨M, S, {
+    init := init.ok, next := next.ok
+    invs := mem_map_e _
+    fairness := by
+      intro f h
+      obtain ⟨g, _, rfl⟩ := List.mem_map.1 h
+      exact g.act.ok
+    constraints := mem_map_e _, stepConstraints := mem_map_e _, stepProps := mem_map_e _
+    terminal := by
+      intro φ h
+      cases terminal with
+      | none => cases h
+      | some t => cases h; exact t.ok
+    assumes := mem_map_e _ }⟩
+```
+<!-- /item -->
+
+<!-- item: trModel_typed -->
+[`formal/Pipeline/Pipeline/Surface/Tr/Model.lean:392-396`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L392-L396)
+
+```lean
+/-- **Every model the translator gives is well typed** (F0019 S4e, part (A)): its `init`,
+`next`, invariants, fairness, constraints and assumptions have the types `Model.Typed`
+asks, under the state type `t.S`. The derivations are built with the terms. -/
+theorem trModel_typed {st : _root_.Surface.Check.St} {t : TModel} (_ : trModel st = .ok t) :
+    t.M.Typed t.S :=
 ```
 <!-- /item -->
 
 <!-- item: ignoredKeys -->
-[`formal/Pipeline/Pipeline/Surface/Elab.lean:1624-1628`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/Surface/Elab.lean#L1624-L1628)
+[`formal/Pipeline/Pipeline/Surface/Tr/Full.lean:129-136`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/Surface/Tr/Full.lean#L129-L136)
 
 ```lean
-/-- Settings `elab` drops: liveness, refinement, symmetry (which does not change what is
-reachable up to renaming), the expected outcome, and what only `spock prove` reads: the
-inductive invariant and the rankings (F0017), which do not change the model's meaning. -/
+/-- Settings no verdict speaks about: liveness, refinement, symmetry (which does not change what
+is reachable up to renaming), the expected outcome, and what only `spock prove` reads (the
+inductive invariant and the rankings, F0017); and after them the roles of actions in a trace (`hidden`, `inputs`, `environment`), a
+trace's log mapping (`log`) and the view states are stored by (`view`). None changes the
+model's transition system; `check` has checked each. -/
 def ignoredKeys : List String :=
-  ["properties", "fairness", "symmetry", "expect", "inductive", "rankings"]
+  ["properties", "fairness", "symmetry", "expect", "inductive", "rankings",
+   "hidden", "inputs", "environment", "log", "view"]
 ```
 <!-- /item -->
 
-<!-- item: elabRefine -->
-[`formal/Pipeline/Pipeline/Surface/Elab.lean:2086-2123`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/Surface/Elab.lean#L2086-L2123)
+<!-- item: trRefine -->
+[`formal/Pipeline/Pipeline/Surface/Tr/Refine.lean:66-78`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/Surface/Tr/Refine.lean#L66-L78)
 
 ```lean
-/-- **The meaning of refinement `k` of model `name`**: `refines = [.., m::spec via State::f, ..]`.
-`deps` are the files the model's file uses, by module name. A fairness setting that `elab`
-does not model, on either side, is an error here, not ignored.
-
-The model may have constraints, step properties or a terminal predicate; the spec may not.
-`ElabRefines` and the checkers of `Surface/Verify.lean` are about a `Model.plain` model and
-say so; `ElabRefinesC` is refinement of the constrained system (`ConstrainedRefines`).
-
-With `blockSize > 0` it reads the model's `symmetry`: type `i` of the setting gets the atoms
-from `(i + 1) * blockSize` on, in the model and in the spec, so that a renaming of one type's
-atoms is a permutation of one block, and `Refined.sym` lists the blocks. The reachable states
-are the same up to that numbering. With `blockSize = 0` the setting is not read. -/
-def elabRefine (file : File) (deps : List (String × File)) (name : String) (k : Nat := 0)
-    (fuel : Nat := defaultFuel) (blockSize : Nat := 0) : E Refined := do
-  let entries ← entriesOf file.items fuel name
-  let (bases, sym) ← symBlocks entries blockSize
-  let c ← elabEntries file.items entries deps fuel bases
-  if c.ignored.contains "fairness" then throw "the model's fairness is not modelled"
-  let refs := (entries.reverse.findSome? fun
-    | .refines rs => some rs
-    | _ => none).getD []
-  let some r := refs[k]? | throw s!"{name} has no refinement {k}"
-  let [m, specName] := r.spec | throw s!"the spec {"::".intercalate r.spec} is not m::spec"
-  let some used := deps.lookup m | throw s!"the file {m} is not given"
-  let some specEntries := used.items.findSome? fun
-      | .spec n es => if n = specName then some es else none
-      | _ => none
-    | throw s!"{m} has no spec {specName}"
-  let a ← elabEntries used.items ((← givenEntries c.sig m) ++ specEntries) deps fuel bases
-  if a.ignored.contains "fairness" then throw "the spec's fairness is not modelled"
-  if !a.model.plain then throw "refinement to a spec with constraints or step properties"
-  let (owner, f) ← implFn c.sig "refines" (.path r.map)
-  if !f.selfParam || !f.params.isEmpty then throw s!"{f.name}: not a function of the state"
-  let cx : Cx := { sig := c.sig, fn := f.name, selfTy := some owner,
-                   self := some (.var "self", .struct owner), stack := [f.name] }
-  let .mk stmts tail := f.body
-  return { model := c.model, spec := a.model, map := (← elabBlockE fuel cx .any stmts tail).1
-           sym }
+/-- **Refinement `k` of the model, with its typing.** -/
+def trRefine (st : _root_.Surface.Check.St) (k : Nat) : E TRefined := do
+  let full ← trFull st
+  if full.ignored.contains "fairness" then throw "translator: the model's fairness is not modelled"
+  let some r := st.refined[k]? | throw s!"translator: no refinement {k}"
+  let ⟨S', spec, specOk⟩ ← trSpec st r
+  let (f, u, key) ← fnByKey st r.map
+  if f.selfParam.isNone || !f.params.isEmpty then
+    throw s!"translator: {f.name.text}: not a function of the state"
+  let cx : Cx := { st, unit := u, key, fn := f.name.text, self := some "self", stack := [f.name.text] }
+  let .mk stmts tail _ := f.body
+  let map ← trBlockAt 1000 .empty (Pipeline.Model.selfTy full.model.S) cx S' stmts tail
+  return { model := full.model, S', spec, specOk, map }
 ```
 <!-- /item -->
 
-*Optional:* the settings, fairness, and statements of an action.
+*Optional:* the settings, fairness and the model's entries.
 
-<!-- item: elabParts -->
-[`formal/Pipeline/Pipeline/Surface/Elab.lean:1777-1903`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/Surface/Elab.lean#L1777-L1903)
+<!-- item: ignoredOf -->
+[`formal/Pipeline/Pipeline/Surface/Tr/Full.lean:148-160`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/Surface/Tr/Full.lean#L148-L160)
 
 ```lean
-/-- The parts of a model, from a file's items and a model's (or a spec's) entries. -/
-def elabParts (items : List Item) (entries : List ModelEntry) (deps : List (String × File))
-    (fuel : Nat) (fx : Bool) (bases : List (List String × Nat) := []) : E Parts := do
-  let setting (k : String) : Option Expr := entries.reverse.findSome? fun
-    | .set key v => if key = k then some v else none
-    | _ => none
-  for e in entries do
-    match e with
-    | .set key _ =>
-      unless modelKeys.contains key || ignoredKeys.contains key do
-        throw s!"the model setting {key}"
-    | _ => pure ()
-  let sig := Sig.ofEntries items (modsOf items deps) entries bases fx
-  -- assumptions: closed predicates
-  let assumes ← (← refsOf "assumptions" (setting "assumptions")).mapM fun ref => do
-    let f ← match ref with
-      | .path [f] => match sig.fn none f with
-        | some fn => pure fn
-        | none => throw s!"assumptions: no function {f}"
-      | r => (·.2) <$> implFn sig "assumptions" r
-    if f.selfParam || !f.params.isEmpty then throw s!"the assumption {f.name} takes parameters"
-    let .mk stmts tail := f.body
-    return (← elabBlockE fuel { sig, fn := f.name, stack := [f.name] } .bool stmts tail).1
-  let deadlock ← match setting "deadlock" with
-    | none => pure true
-    | some (.bool b) => pure b
-    | some _ => throw "deadlock: not a Boolean"
-  -- A model without `init` and `next` has no states: spock checks its assumptions only, and
-  -- refuses a setting that would check nothing. Its verdict is `Assumed`, not `Safe`.
-  if (setting "init").isNone && (setting "next").isNone &&
-      entries.all (fun
-        | .set key _ => key == "assumptions" || key == "deadlock" || key == "expect"
-        | .refines _ => false
-        | _ => true) then
-    return { sig, state := "", init := .any [], next := .any [], assumes, invs := []
-             invNames := [], deadlock, stabs := [], fair := some [], stateless := true
-             ignored := if (setting "expect").isSome then ["expect"] else [] }
-  -- init
-  let some initRef := setting "init" | throw "the model has no init"
-  let (state, initFn) ← implFn sig "init" initRef
-  if initFn.selfParam || !initFn.params.isEmpty then throw "init takes parameters"
-  let st : Ty := .struct state
-  let .mk stmts tail := initFn.body
-  let initCx : Cx := { sig, fn := initFn.name, selfTy := some state, stack := [initFn.name] }
-  let init ← elabBlockA fuel initCx { ty := st } stmts tail
-  -- next
-  let some nextRef := setting "next" | throw "the model has no next"
-  let (owner, nextFn) ← implFn sig "next" nextRef
-  if owner != state then throw "next is not an action of the state"
-  if !nextFn.selfParam || !nextFn.params.isEmpty then throw "next takes parameters"
-  let .mk stmts tail := nextFn.body
-  let nextCx : Cx :=
-    { initCx with fn := nextFn.name, self := some (.var "self", st), stack := [nextFn.name] }
-  let next ← elabBlockA fuel nextCx { ty := st } stmts tail
-  -- invariants
-  let invRefs ← refsOf "invariants" (setting "invariants")
-  let invs ← invRefs.mapM (elabPred sig fuel)
-  let invNames ← invRefs.mapM fun r => do return (← implFn sig "invariants" r).2.name
-  -- the inductive invariant (F0017): read, not part of the model's meaning
-  let inductiveInv := (do (← refsOf "inductive" (setting "inductive")).mapM (elabPred sig fuel)
-    : E (List TExpr)).toOption
-  -- liveness: `eventually(always(p))` under weak fairness of `next`
-  let wfNext := match setting "fairness", nextRef with
-    | some (.seq [.call (.path ["weakly_fair"]) [.mk none (.path a)]]), .path b => a == b
-    | _, _ => false
-  let propRefs ← refsOf "properties" (setting "properties")
-  let stabs := if !wfNext then [] else propRefs.filterMap fun ref =>
-    match implFn sig "properties" ref with
-    | .ok (_, f) => match f.body with
-      | .mk [] (.call (.path ["eventually"]) [.mk none (.call (.path ["always"]) [.mk none p])]) =>
-        match elabPred sig fuel p with
-        | .ok φ => some (f.name, φ)
-        | .error _ => none
-      | _ => none
-    | .error _ => none
-  -- temporal properties (`Pipeline/Props.lean`), each on its own: one that is not modelled
-  -- leaves the others
-  let (props, propErrs) := propRefs.foldl (fun (ok, errs) ref =>
-    let name := match ref with
-      | .path p => p.getLastD "?"
-      | _ => "?"
-    match elabProp sig fuel state ref with
-    | .ok p => (ok ++ [p], errs)
-    | .error e => (ok, errs ++ [(name, e)])) (([] : List (String × Temp)), ([] : List (String × String)))
-  -- constraints, step properties and the terminal predicate (`Pipeline/Constrained.lean`)
-  let constraints ← (← refsOf "constraints" (setting "constraints")).mapM (elabPred sig fuel)
-  let stepConstraints ←
-    (← refsOf "step_constraints" (setting "step_constraints")).mapM (elabStepPred sig fuel)
-  let stepProps ←
-    (← refsOf "step_properties" (setting "step_properties")).mapM (elabStepPred sig fuel)
-  let terminal ← (setting "terminal").mapM (elabPred sig fuel)
-  let names (key : String) : E (List String) := do
-    (← refsOf key (setting key)).mapM fun r => (·.2.name) <$> implFn sig key r
-  let plain := constraints.isEmpty && stepConstraints.isEmpty && stepProps.isEmpty &&
-    terminal.isNone
-  -- `Stab` is about the model without constraints: none is stated of a model that has them.
-  let stabs := if plain then stabs else []
-  -- fairness: per action, weak or strong; dropped (and listed in `ignored`) where not modelled
-  let fair : Option (List (Bool × FAct)) := match setting "fairness" with
-    | none => some []
-    | some e => (elabFair fuel { nextCx with fn := "fair", stack := [] } st e).toOption
-  -- liveness: `leads_to(p, q)` of two predicates of the state, under the model's fairness
-  let leads := if fair.isNone then [] else propRefs.filterMap fun ref =>
-    match implFn sig "properties" ref with
-    | .ok (_, f) => match f.body with
-      | .mk [] (.call (.path ["leads_to"]) [.mk none p, .mk none q]) =>
-        match elabPred sig fuel p, elabPred sig fuel q with
-        | .ok φ, .ok ψ => some (f.name, φ, ψ)
-        | _, _ => none
-      | _ => none
-    | .error _ => none
-  let ignored := (entries.filterMap fun
-    | .set key _ =>
-      if key == "fairness" then (if fair.isSome then none else some key)
-      else if key == "properties" then (if propErrs.isEmpty && fair.isSome then none else some key)
+/-- The settings no verdict speaks about: the fairness where it is
+not modelled, the properties where one of them or the fairness is not. -/
+def ignoredOf (st : _root_.Surface.Check.St) (fairOk : Bool) (propErrs : List (String × String)) :
+    List String :=
+  ((entriesOf st).filterMap fun
+    | .set k _ _ =>
+      let key := k.text
+      if key == "fairness" then (if fairOk then none else some key)
+      else if key == "properties" then (if propErrs.isEmpty && fairOk then none else some key)
       else if ignoredKeys.contains key then some key
       else none
-    | .refines _ => some "refines"
+    | .refines .. => some "refines"
     | _ => none).eraseDups
-  return { sig, state, init, next, assumes, invs, invNames, deadlock, stabs, fair, ignored, leads
-           props, propErrs
-           inductiveInv, constraints, stepConstraints, stepProps, terminal
-           constraintNames := ← names "constraints"
-           stepConstraintNames := ← names "step_constraints"
-           stepPropNames := ← names "step_properties"
-           terminalName := ← (setting "terminal").mapM fun r =>
-             (·.2.name) <$> implFn sig "terminal" r }
 ```
 <!-- /item -->
 
-<!-- item: elabFair -->
-[`formal/Pipeline/Pipeline/Surface/Elab.lean:1488-1527`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/Surface/Elab.lean#L1488-L1527)
+<!-- item: trFair -->
+[`formal/Pipeline/Pipeline/Surface/Tr/Model.lean:183-184`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L183-L184)
 
 ```lean
-/-- A fairness setting: a list of `weakly_fair(a)` and `strongly_fair(a)`, where `a` is an
-action of the state or a closure over the state, each possibly under `all x: D { .. }` (one
-condition per element of the closed domain `D`), or a function that returns such a list. -/
-def elabFair : Nat → Cx → Ty → Expr → E (List (Bool × FAct))
-  | 0, _, _, _ => fuelErr
-  | fuel + 1, cx, st, e => do
-    match e with
-    | .seq es => return (← es.mapM (elabFair fuel cx st)).flatten
-    | .block (.mk [] tail) => elabFair fuel cx st tail
-    | .call (.path [kind]) [.mk none a] =>
-      let strong ← match kind with
-        | "weakly_fair" => pure false
-        | "strongly_fair" => pure true
-        | k => throw s!"fairness: {k}"
-      let self : TExpr × Ty := (.var "self", st)
-      match a, st with
-      | .path [owner, f], _ => match cx.sig.fn (some owner) f with
-        | some fn =>
-          if fn.kind != .action || !fn.selfParam || !fn.params.isEmpty then
-            throw s!"fairness: {f} is not an action of the state without parameters"
-          return [⟨strong, ← inlineA fuel cx owner fn (some (.var "self", .struct owner)) [] .ret⟩]
-        | none => throw s!"fairness: no action {owner}::{f}"
-      | .closure [.mk x _] body, _ =>
-        return [⟨strong, ← elabA fuel { cx with vars := (x, self) :: cx.vars } { ty := st } body⟩]
-      | _, _ => throw "fairness: not an action or a closure over the state"
-    | .quant .all [] (.mk [] body) => elabFair fuel cx st body
-    | .quant .all (b :: bs) body =>
-      let b ← bindOne fuel cx b
-      let elems ← closedElems "fairness" b.dom
-      let inner ← elabFair fuel b.cx st (.quant .all bs body)
-      return (elems.map fun v => inner.map fun c =>
-        (c.1, .letAct b.var v (letsF b.lets c.2))).flatten
-    | .path [owner, f] => match cx.sig.fn (some owner) f with
-      | some fn =>
-        if fn.selfParam || !fn.params.isEmpty then throw s!"fairness: {f} takes parameters"
-        let .mk stmts tail := fn.body
-        if !stmts.isEmpty then throw s!"fairness: {f} has statements"
-        elabFair fuel { cx with fn := fn.name, selfTy := some owner } st tail
-      | none => throw s!"fairness: no function {owner}::{f}"
-    | _ => throw "fairness: not a list of fairness conditions"
+def trFair (S : Ty) (fuel : Nat) (Γ : TyEnv) (cx : Cx) (e : SExpr) : E (List (TFair .empty Γ S)) :=
+  trFairIn (Steps.act S) fuel Γ cx e
 ```
 <!-- /item -->
 
-<!-- item: elabBlockA -->
-[`formal/Pipeline/Pipeline/Surface/Elab.lean:1389-1434`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/Surface/Elab.lean#L1389-L1434)
+<!-- item: entriesOf -->
+[`formal/Pipeline/Pipeline/Surface/Tr/Model.lean:186-192`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L186-L192)
 
 ```lean
-def elabBlockA : Nat → Cx → Out → List Stmt → Expr → E FAct
-  | 0, _, _, _, _ => fuelErr
-  | fuel + 1, cx, st, stmts, tail => do
-    match stmts with
-    | [] => elabA fuel cx st tail
-    | .let_ (.path [x]) _ (.call (.path ["one_of"]) [.mk _ (.call (.path ["maps"]) [.mk _ d, .mk _ r])])
-        :: rest =>
-      -- One choice from `r` for each element of the closed set `d`, then the map.
-      let (d, dt) ← elabE fuel cx .any d
-      let (r, rt) ← elabE fuel cx .any r
-      let (kt, vt) : Ty × Ty := match dt, rt with
-        | .set k, .set v => (k, v)
-        | _, _ => (.any, .any)
-      -- Keys that depend on the state: a choice from the set of the maps.
-      let .ok keys := closedElems "maps" d
-        | return .oneOf (cx.name x) (.setMaps d r)
-            (← elabBlockA fuel (cx.bind x (.map kt vt)) st rest tail)
-      let pick (i : Nat) : String := cx.name s!"{x}#{i}"
-      let m := keys.zipIdx.foldl (fun m (k, i) => .mapUpdate m k (.var (pick i))) .mapEmpty
-      let body ← elabBlockA fuel (cx.bind x (.map kt vt)) st rest tail
-      return keys.zipIdx.foldr (fun (_, i) acc => .oneOf (pick i) r acc) (.letAct (cx.name x) m body)
-    | .let_ (.path [x]) _ (.call (.path ["one_of"]) [.mk _ s]) :: rest =>
-      let (s, t) ← elabE fuel cx .any s
-      match t with
-      | .set t => return .oneOf (cx.name x) s (← elabBlockA fuel (cx.bind x t) st rest tail)
-      | t => throw s!"one_of over {t.describe}"
-    | .let_ pat ty v :: rest =>
-      if let some a ← elabLetCall fuel cx st pat v rest tail then return a
-      let hint ← match ty with
-        | some t => resolveTy fuel cx t
-        | none => pure .any
-      let (e, t) ← elabE fuel cx hint v
-      if let .path [x] := pat then
-        return .letAct (cx.name x) e (← elabBlockA fuel (cx.bind x (hint.pick t)) st rest tail)
-      let tmp := cx.name s!"__l{fuel}"
-      let (cond, lets, cx') ← matchPat fuel cx pat (.var tmp) (hint.pick t)
-      if !isTrueLit cond then throw "a let with a pattern that may not match"
-      return .letAct tmp e (letsF lets (← elabBlockA fuel cx' st rest tail))
-    | .require c :: rest =>
-      return .req (← elabE fuel cx .bool c).1 (← elabBlockA fuel cx st rest tail)
-    | .requireLet pat v :: rest =>
-      -- The step is disabled where the pattern does not match.
-      let (e, t) ← elabE fuel cx .any v
-      let tmp := cx.name s!"__l{fuel}"
-      let (cond, lets, cx') ← matchPat fuel cx pat (.var tmp) t
-      return .letAct tmp e (.req cond (letsF lets (← elabBlockA fuel cx' st rest tail)))
-```
-<!-- /item -->
-
-<!-- item: elabAny -->
-[`formal/Pipeline/Pipeline/Surface/Elab.lean:1373-1387`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/Surface/Elab.lean#L1373-L1387)
-
-```lean
-/-- `any binders { arms }` or `any binders { block }`. -/
-def elabAny : Nat → Cx → Out → List Binder → AnyBody → E FAct
-  | 0, _, _, _, _ => fuelErr
-  | fuel + 1, cx, st, binders, body => do
-    match binders, body with
-    | [], .arms arms => return .any (← arms.mapM (elabA fuel cx st))
-    | [], .block (.mk stmts tail) => elabBlockA fuel cx st stmts tail
-    | .mk (.path [x]) (.in_ (.call (.path ["maps"]) args)) :: bs, body =>
-      -- `any x in maps(D, R)` is `let x = one_of(maps(D, R))`.
-      elabBlockA fuel cx st
-        [.let_ (.path [x]) none (.call (.path ["one_of"]) [.mk none (.call (.path ["maps"]) args)])]
-        (.any bs body)
-    | b :: bs, body =>
-      let b ← bindOne fuel cx b
-      return .oneOf b.var b.dom (letsF b.lets (← elabAny fuel b.cx st bs body))
+/-- The model's entries, with a `spec` entry replaced by the spec's (`Elab.entriesOf`). -/
+def entriesOf (st : _root_.Surface.Check.St) : List _root_.Surface.ModelEntry :=
+  st.model.entries.flatMap fun
+    | .spec p _ => match st.specs.get? ("::".intercalate (p.segments.map (·.text))) with
+      | some (sp, _) => sp.entries
+      | none => []
+    | e => [e]
 ```
 <!-- /item -->
 
 **Check.**
 
-1. In `elabParts`, `fair` is `(elabFair ...).toOption`: a fairness setting that `elabFair`
-   cannot read is dropped and only listed in `ignored`. `elabRefine` refuses such a model, so
+1. In `ignoredOf`, a fairness setting the translator cannot read is listed in `ignored`, and
+   the model's liveness verdicts are then not stated. `trRefine` refuses such a model, so
    refinement is safe. Is there any other verdict that could be read as covering fairness?
 2. The liveness shape is detected syntactically (`wfNext`, the `eventually(always(p))`
-   match). A property written another way is skipped without error.
+   match). A property written another way is listed as not modelled, without error.
 3. `require c` becomes `.req c`: false disables the step, an error is an error. Matches spock?
 4. A `match` step takes, per constructor, the first arm whose pattern fits it. Matches spock?
-5. `elabModel` does not type-check; it resolves names and infers types itself. A wrong verdict
-   from it (`len` on range-typed sets, `range_len.spock`) was found by a diff on Dec 10, not by
-   reading. Is "trusted, validated by sampled diffs" acceptable as the base for C1 to C3?
+5. `trModel_typed` makes the model well typed, but not right: the translator could still give
+   a well-typed term that means something other than spock's reading. That is tested, not
+   proved: the pointwise diff against spock's IR (`ci/elabdiff.py diff`, every corpus model)
+   and the lowering check (C5). An earlier front end's wrong verdict (`len` on range-typed
+   sets, `range_len.spock`) was found by that diff on Dec 10, not by reading. Is "typed by
+   construction, validated by sampled diffs" acceptable as the base for C1 to C3?
 
 ---
 
-## C5. spock's lowering agrees with `elabModel` (F0020, PR 67)
+## C5. spock's lowering agrees with the typed translator (F0020, PR 67)
 
 **Claim.** F0020: for each model the check accepts, spock's own IR (from `ir_dump`) has the same
-safety meaning as `elabModel`'s reading.
+safety meaning as the typed translator's model.
 
 **Gloss.** `checkLowering c E` lifts spock's IR program `c` into Typed TLA and compares it with
 `E` structurally. `checkLowering_sound`: if the check passes and the IR program is safe in the
@@ -1171,8 +1081,8 @@ structure IRSafe : Prop where
 
 **Check.**
 
-1. Direction: IR safe implies `elabModel`'s reading safe. Nothing says an IR violation implies
-   an `elabModel` violation. Is one direction enough for the claim?
+1. Direction: IR safe implies the translator's model safe. Nothing says an IR violation implies
+   a violation of the translator's model. Is one direction enough for the claim?
 2. `IRSafe` is a Lean statement about `SpockIR.Ctx` (`successors`, `predicate`), not a run of
    the Rust engine. The link from `spock check` printing `ok` to `IRSafe c` is the walk diff,
    which samples. Is this stated wherever C5 is cited?
@@ -1195,7 +1105,7 @@ every invariant holds at every state of every behaviour under `h`. `FxRefines.tr
 finite prefix of such a behaviour maps to a prefix of a fair behaviour of the spec.
 
 <!-- item: FxSafe -->
-[`formal/Pipeline/Pipeline/FxVerify.lean:25-30`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/FxVerify.lean#L25-L30)
+[`formal/Pipeline/Pipeline/FxVerify.lean:25-30`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/FxVerify.lean#L25-L30)
 
 ```lean
 /-- **A model with effects is safe**: its handler-substituted model is, the link's syntactic
@@ -1208,7 +1118,7 @@ structure FxSafe (F : FxModel) : Prop where
 <!-- /item -->
 
 <!-- item: FxRefines -->
-[`formal/Pipeline/Pipeline/FxVerify.lean:32-36`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/FxVerify.lean#L32-L36)
+[`formal/Pipeline/Pipeline/FxVerify.lean:32-36`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/FxVerify.lean#L32-L36)
 
 ```lean
 /-- **A model with effects refines `A` through `f`**, a mapping of the workload's state. -/
@@ -1220,7 +1130,7 @@ structure FxRefines (F : FxModel) (A : Model) (f : Expr) : Prop where
 <!-- /item -->
 
 <!-- item: FxModel.Committed -->
-[`formal/Pipeline/Pipeline/FxCommit.lean:276-280`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/FxCommit.lean#L276-L280)
+[`formal/Pipeline/Pipeline/FxCommit.lean:276-280`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/FxCommit.lean#L276-L280)
 
 ```lean
 /-- **The commit rule at the reachable states**: from no reachable world does a run of
@@ -1232,7 +1142,7 @@ def Committed (F : FxModel) : Prop :=
 <!-- /item -->
 
 <!-- item: FxModel.Behavior -->
-[`formal/Pipeline/Pipeline/FxModel.lean:137-142`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/FxModel.lean#L137-L142)
+[`formal/Pipeline/Pipeline/FxModel.lean:137-142`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/FxModel.lean#L137-L142)
 
 ```lean
 /-- The behaviours of the model with its interface bound to `h`, from the handler state
@@ -1245,7 +1155,7 @@ def Behavior (F : FxModel) {τ : Type} (h : Handler FxOp τ Unit) (t₀ : τ)
 <!-- /item -->
 
 <!-- item: HSim -->
-[`formal/Composed/Composed/Effects.lean:411-417`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Composed/Composed/Effects.lean#L411-L417)
+[`formal/Composed/Composed/Effects.lean:411-417`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Composed/Composed/Effects.lean#L411-L417)
 
 ```lean
 /-- `h₁` (say, a driver's) simulates `h₂` (the model's) through `R`, on good outcomes. Lines end
@@ -1259,7 +1169,7 @@ def HSim (R : σ₁ → σ₂ → Prop) (h₁ : Handler E σ₁ ε) (h₂ : Hand
 <!-- /item -->
 
 <!-- item: FxModel.Conforms -->
-[`formal/Pipeline/Pipeline/FxModel.lean:428-433`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/FxModel.lean#L428-L433)
+[`formal/Pipeline/Pipeline/FxModel.lean:428-433`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/FxModel.lean#L428-L433)
 
 ```lean
 /-- A handler that conforms to the model's: the model's handler simulates it on good
@@ -1272,7 +1182,7 @@ structure Conforms (F : FxModel) {τ : Type} (R : τ → Val → Prop) (h : Hand
 <!-- /item -->
 
 <!-- item: FxModel.conforms_self -->
-[`formal/Pipeline/Pipeline/FxModel.lean:435-436`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/FxModel.lean#L435-L436)
+[`formal/Pipeline/Pipeline/FxModel.lean:435-436`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/FxModel.lean#L435-L436)
 
 ```lean
 /-- The model's handler conforms to itself. -/
@@ -1281,7 +1191,7 @@ theorem conforms_self (F : FxModel) : F.Conforms Eq (hdOf F.cfg F.ops) pre :=
 <!-- /item -->
 
 <!-- item: FxSafe.transfers -->
-[`formal/Pipeline/Pipeline/FxVerify.lean:93-100`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/FxVerify.lean#L93-L100)
+[`formal/Pipeline/Pipeline/FxVerify.lean:93-100`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/FxVerify.lean#L93-L100)
 
 ```lean
 /-- **What a safety verdict gives for another handler.** For every handler `h`, over any
@@ -1296,7 +1206,7 @@ theorem FxSafe.transfers {F : FxModel} (hF : FxSafe F) {τ : Type} {R : τ → V
 <!-- /item -->
 
 <!-- item: FxSafe.nonvacuous -->
-[`formal/Pipeline/Pipeline/FxVerify.lean:103-106`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/FxVerify.lean#L103-L106)
+[`formal/Pipeline/Pipeline/FxVerify.lean:103-106`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/FxVerify.lean#L103-L106)
 
 ```lean
 /-- The verdict is about something: the model has a behaviour under its own handler, and
@@ -1307,7 +1217,7 @@ theorem FxSafe.nonvacuous {F : FxModel} (hF : FxSafe F) :
 <!-- /item -->
 
 <!-- item: FxRefines.transfers -->
-[`formal/Pipeline/Pipeline/FxVerify.lean:112-119`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Pipeline/Pipeline/FxVerify.lean#L112-L119)
+[`formal/Pipeline/Pipeline/FxVerify.lean:112-119`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/FxVerify.lean#L112-L119)
 
 ```lean
 /-- **What a refinement verdict gives for another handler**: its safety part. Every finite
@@ -1351,7 +1261,7 @@ validator answers it lists a state related to the driver's. That is "no false al
 "an accepted log means something" direction is `verdict_exact`.
 
 <!-- item: Matcher -->
-[`formal/Composed/Composed/EffectReplay.lean:41-45`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Composed/Composed/EffectReplay.lean#L41-L45)
+[`formal/Composed/Composed/EffectReplay.lean:41-45`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Composed/Composed/EffectReplay.lean#L41-L45)
 
 ```lean
 /-- How events are written to the wire. -/
@@ -1363,7 +1273,7 @@ structure Matcher (E : Type → Type) (W : Type) where
 <!-- /item -->
 
 <!-- item: Line -->
-[`formal/Composed/Composed/EffectReplay.lean:282-290`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Composed/Composed/EffectReplay.lean#L282-L290)
+[`formal/Composed/Composed/EffectReplay.lean:282-290`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Composed/Composed/EffectReplay.lean#L282-L290)
 
 ```lean
 /-- One line of a wire log: the action, its operations as written to the wire, and optionally
@@ -1379,7 +1289,7 @@ structure Line (Lab W Ob : Type) where
 <!-- /item -->
 
 <!-- item: WStep -->
-[`formal/Composed/Composed/EffectReplay.lean:304-309`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Composed/Composed/EffectReplay.lean#L304-L309)
+[`formal/Composed/Composed/EffectReplay.lean:304-309`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Composed/Composed/EffectReplay.lean#L304-L309)
 
 ```lean
 /-- What a line means: action `ln.lab` ran from `s`, performed operations whose encoding is
@@ -1392,7 +1302,7 @@ def WStep (h : Handler E σ ε) (M : Matcher E W) (acts : Lab → Prog E σ ε �
 <!-- /item -->
 
 <!-- item: verdict -->
-[`formal/Composed/Composed/EffectReplay.lean:583-588`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Composed/Composed/EffectReplay.lean#L583-L588)
+[`formal/Composed/Composed/EffectReplay.lean:583-588`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Composed/Composed/EffectReplay.lean#L583-L588)
 
 ```lean
 /-- The validator's answer: `none` if a search gave up (more fuel may help), else the end
@@ -1405,7 +1315,7 @@ def verdict (n : Nat) (h : Handler E σ ε) (M : Matcher E W) (acts : Lab → Pr
 <!-- /item -->
 
 <!-- item: verdict_exact -->
-[`formal/Composed/Composed/EffectReplay.lean:590-592`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Composed/Composed/EffectReplay.lean#L590-L592)
+[`formal/Composed/Composed/EffectReplay.lean:590-592`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Composed/Composed/EffectReplay.lean#L590-L592)
 
 ```lean
 theorem verdict_exact {front : List σ} {lines : List (Line Lab W Ob)} {ends : List σ}
@@ -1415,7 +1325,7 @@ theorem verdict_exact {front : List σ} {lines : List (Line Lab W Ob)} {ends : L
 <!-- /item -->
 
 <!-- item: GapSim -->
-[`formal/Composed/Composed/EffectHidden.lean:185-187`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Composed/Composed/EffectHidden.lean#L185-L187)
+[`formal/Composed/Composed/EffectHidden.lean:185-187`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Composed/Composed/EffectHidden.lean#L185-L187)
 
 ```lean
 /-- Every gap on the left is matched by a gap on the right, from related states. -/
@@ -1425,7 +1335,7 @@ def GapSim (R : S₁ → S₂ → Prop) (G₁ : S₁ → S₁ → Prop) (G₂ : 
 <!-- /item -->
 
 <!-- item: SkipAt -->
-[`formal/Composed/Composed/EffectAttempt.lean:85-90`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Composed/Composed/EffectAttempt.lean#L85-L90)
+[`formal/Composed/Composed/EffectAttempt.lean:85-90`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Composed/Composed/EffectAttempt.lean#L85-L90)
 
 ```lean
 /-- A failed attempt at `lab` that the harness goes on after: the run failed, after the
@@ -1438,7 +1348,7 @@ def SkipAt (rc : Recover E σ ε) (h : Handler E σ ε) (acts : Lab → Prog E �
 <!-- /item -->
 
 <!-- item: Skip -->
-[`formal/Composed/Composed/EffectAttempt.lean:92-94`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Composed/Composed/EffectAttempt.lean#L92-L94)
+[`formal/Composed/Composed/EffectAttempt.lean:92-94`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Composed/Composed/EffectAttempt.lean#L92-L94)
 
 ```lean
 /-- **A failed attempt, as a hidden step of the driver.** -/
@@ -1448,7 +1358,7 @@ def Skip (rc : Recover E σ ε) (h : Handler E σ ε) (acts : Lab → Prog E σ 
 <!-- /item -->
 
 <!-- item: verdict_skips -->
-[`formal/Composed/Composed/EffectAttemptDriver.lean:65-71`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Composed/Composed/EffectAttemptDriver.lean#L65-L71)
+[`formal/Composed/Composed/EffectAttemptDriver.lean:65-71`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Composed/Composed/EffectAttemptDriver.lean#L65-L71)
 
 ```lean
 /-- **Atomic failures, lines with failed attempts between them.** The plain verdict does not
@@ -1462,7 +1372,7 @@ theorem verdict_skips (hF : GapSim R (Skip rc h₁ acts₁) Eq) (hR : R s₁ s�
 <!-- /item -->
 
 <!-- item: verdict_accepts_of_skips -->
-[`formal/Composed/Composed/EffectAttemptDriver.lean:75-79`](https://github.com/joshvera/vrai/blob/f6d3dca/formal/Composed/Composed/EffectAttemptDriver.lean#L75-L79)
+[`formal/Composed/Composed/EffectAttemptDriver.lean:75-79`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Composed/Composed/EffectAttemptDriver.lean#L75-L79)
 
 ```lean
 /-- **`verdict_accepts` is the case of no failed attempt**: a harness that goes on after no

@@ -11,12 +11,14 @@ depth of recursive functions. `M.ev` and `M.evA` are `TypedTLA.evalM` and `evalA
 it, and every statement here is in terms of them. At the default mode (`math`, depth 0) they
 are `eval` and `evalAction`: `evalM_default : evalM {} .empty ρ e = eval ρ e`,
 `Model.ev_default`, `Model.evA_default`, `safe_default`. The hand translations use the default;
-`elabModel` uses `checked64` at depth `SpockIR.maxDepth`.
+The typed translator (`Surface/Tr`) uses `checked64` at depth `SpockIR.maxDepth`.
 
 Trusted: Lean's kernel and Typed TLA's semantics. Then, for a verdict about a hand translation
 (`TokenRing.lean`, `Paxos.lean`, `LostUpdate.lean`), that translation; and for a verdict about a
-`.spock` file (`Surface/`, below), spock's parser, the exporter `tools/spock/ast_dump.rs`, the
-decoder, and `elabModel` (for a model with effects, `elabFx`) as the definition of the file's meaning. A declared symmetry is checked, not trusted.
+`.spock` file (`Surface/`, below), spock's parser, its source-graph exporter (`spock_types`'
+`ast_dump` example), the decoder, and the typed translator (`formal/Surface`'s `check`, then
+`Surface/Tr`; for a model with effects, `trFx`) as the definition of the file's meaning. Each
+model the translator gives is well typed by construction (`trModel_typed`). A declared symmetry is checked, not trusted.
 
 
 - `Rep.lean`: `rep_sound`, the one safety theorem, over a representation relation. Its instances
@@ -60,10 +62,10 @@ decoder, and `elabModel` (for a model with effects, `elabFx`) as the definition 
 - `IR/`: the lowering to the Lean mirror of `spock_ir` (`formal/SpockIR`), proved once for all
   models. See below.
 - `Layout.lean`: records as right-nested pairs (`tup`, `fld`), shared by the hand translations
-  and `elabModel`.
+  and the surface encoding (`Surface/Encode.lean`).
 - `Surface/`: models from `.spock` files, not hand translations. See below.
 - `Lowering/`: F0020 spike, unproved. `Lift.lean` reads spock's own IR as a Typed TLA model in
-  `elabModel`'s layout; `Compare.lean` normalises both and compares them part by part
+  the typed translator's layout; `Compare.lean` normalises both and compares them part by part
   (`pipeline lowercheck`, `ci/lowercheck.py`). See `docs/F0020-lowering-validation.md`.
 - `SymModel.lean`, `IR/Sym.lean`, `IR/CheckSym.lean`: symmetry reduction, proved once. See below.
 - `IR/SymParts.lean`, `IR/LiveSym.lean`, `IR/RefineSym.lean`, `IR/RefineSymVerify.lean`,
@@ -400,24 +402,34 @@ counterexample; completeness of the search.
 
 ## Verdicts about `.spock` files (`Surface/`)
 
-Implemented (plan M5). `tools/spock/ast_dump.rs` writes the syntax tree `spock_syntax::parse`
-returns, as JSON. `elabModel file model : Except String Model` turns one model of that tree
-into a Typed TLA `Model`. A verdict is `OfElab file model P := ∃ M, elabModel file model = .ok M
-∧ P M`, with the tree in the statement: the checker runs `elabModel` inside the closed term, so
-the kernel (or the compiler) computes the model.
+Implemented (plan M5; front end replaced Dec 11, F0019 S4e). spock's exporter writes a file's
+source graph (the parser's trees of it and of the files it uses) as JSON. A `Frontend`
+(`Meaning.lean`) is what a front end makes of each model; the typed translator gives one,
+`Tr.Frontend.tr` (`formal/Surface`'s `check` types the graph and resolves its names, then
+`Tr/*` translates each part as a term with its typing derivation). A verdict is
+`OfElab fe model P := ∃ r, fe.meaning model = .ok r ∧ P r.model`; a theorem names the graph as a
+JSON string (`Surface/GenG`) read by `Tr.Frontend.ofJson`, and is proved by `native_decide`.
+
+The rest of this section was written for `elab`, the earlier front end (`Elab.lean`, deleted):
+it read the parser's tree alone and inferred types itself. The encoding it describes is the
+translator's, which was compared with `elab` on every corpus model up to bound names before
+`elab` was removed; the names `elabModel`, `elabRefine`, `elabFx` stand for the `Frontend`'s
+`meaning`, `refined` and `fxMeaning`.
 
 | File | Content |
 |---|---|
 | `Ast.lean` | `spock_syntax::ast`, constructor for constructor, without spans |
 | `Decode.lean` | `decodeFile : Json → Except String File` |
-| `Elab.lean` | `elabModel`, `elabFull` (the model, its temporal properties, those it does not model and why, and the settings it ignored), `elabPred`, `elabTemp`, `elabRefine`, `elabFx` |
-| `Handles.lean` | the handle discipline `elabFx` checks (F0019 S3c) |
+| `Meaning.lean` | `Meaning`, `FxMeaning`, `Refined`, `Reading`, `Frontend`: what a front end gives |
+| `Tr/*.lean` | the typed translator: `trModel` (with `trModel_typed`), `trFull`, `trRefine`, `trFx`, `Tr/Sym`, `Frontend.tr` |
+| `Limits.lean`, `Entries.lean`, `Encode.lean` | the mode and binder bounds, a model's entries, the encoding's term builders |
+| `Handles.lean` | the handle discipline of the effect form (F0019 S3c) |
 | `SeqOps.lean` | the operations on sequences, in Typed TLA's sequence constructors |
 | `Verify.lean` | `OfElab`, `ElabSafe`, `ElabStab`, `ElabProps`, `OfElabRefine`, `ElabRefines`, `ElabRefinesC` (`ConstrainedRefines` and `SimOut` of a model with constraints), `ElabLeadsToFC` (a `leads_to` property under the model's fairness and constraints); `checkElabProps_sound`, `checkElab_sound`, `elabSafeK`, `elabSafeN`, `elabUnsafeK`, `elabStabN`, `elabRefinesK`, `elabRefinesN` |
-| `Gen/*.lean` | the trees of `token_ring.spock`, `paxos.spock`, `lost_update.spock` the 37 other files of the refinement theorems and the 2 of `ci/effects` as Lean terms, written by `pipeline lean`; CI fails if they are not what the exporter gives |
-| `Diff.lean` | the pointwise diff of `elabModel` against spock's IR, temporal properties included |
-| `RefineDiff.lean` | the same for `elabRefine`: mapping, abstract model and both sides' fairness |
-| `Cli.lean`, `Main.lean` | the `pipeline` executable: `census`, `diff`, `count`, `lean`, `refine`, `refdiff`, `props` |
+| `GenG/*.lean` | the source graphs of the files the theorems name, as JSON strings, written by `pipeline leangraph`; CI fails if they are not what the exporter gives |
+| `Diff.lean` | the pointwise diff of a front end's model against spock's IR, temporal properties included |
+| `RefineDiff.lean` | the same for a refinement: mapping, abstract model and both sides' fairness |
+| `Cli.lean`, `Main.lean` | the `pipeline` executable: `census`, `diff`, `count`, `verdict`, `refine`, `refdiff`, `props`, `trcensus`, `trirdiff`, `leangraph` |
 
 spock has no resolved or typed tree: `spock_types` goes from the parser's tree to `spock_ir`
 in one pass. So `ast_dump` exports the parser's tree and `elabModel` resolves names and infers
@@ -612,7 +624,7 @@ in-tree `spock/`, whose syntax tree is newer); verdicts through the IR (`verifyI
 the plain IR route for elaborated models; a type check in `elabModel`; `Stab` on representatives
 for an elaborated model (`verifyStabSym` is not wired to `elabFull`'s `stabs`).
 
-## Models with effects (`Fx*.lean`, `Surface/Elab.lean` `elabFx`)
+## Models with effects (`Fx*.lean`, `Surface/Tr/Fx.lean` `trFx`)
 
 Implemented (plan M11), for a state with one field of a bound interface.
 
@@ -841,6 +853,37 @@ Not done:
   liveness under constraints, liveness on symmetry representatives.
 - `FxFair` is not part of `FxRefines`; a model whose fairness action is not a sub-action of
   `next` gets the safety part only.
+
+## Non-vacuity checks (`Proofs/Nonvacuity*.lean`)
+
+A positive verdict is vacuous if the model has nothing to check: one reachable state, an
+invariant that no state falsifies, a refinement mapping with one value, or a fairness condition
+that is never enabled. `Proofs/Nonvacuity.lean` decides, for each of the 45 positive verdicts on
+elaborated corpus models (`nonvacSafe`, `nonvacRefine`):
+
+* more than one reachable state (under the constraints);
+* every invariant, step property and the terminal predicate is false at some state near the
+  reachable set (a one-point mutant or a field crossover of a reachable state, typed or not);
+* every fairness action of the model takes a state-changing step at some reachable state;
+* for a refinement, the mapping takes at least two values on the reachable states, and every
+  fairness condition of the spec is enabled at some image.
+
+The checks are compiled (`native_decide`, 23 s); `scripts/axioms.lean` reads every theorem in
+`Pipeline.Proofs.Nonvacuity` from the environment and fails on fewer than 50. Two clauses fail
+where noted, and are pinned instead: `allocator_implementation` `three_clients` has 9 of its 43
+weak-fairness conditions never enabled (`allocatorDeadFairness`), and `phantom` `avoids`' one
+fairness action is never a step of `next`, by design (`phantomAvoids_untaken`).
+
+Negative controls, verdicts that hold but say less than their names suggest:
+
+* The hand-written token ring (`tokenRing33` ... `tokenRing66`, and the IR variants): `init` is
+  every typed state and `some_token` holds of every map (`someToken3_tautology`), so `Safe` says
+  only that `next` keeps the counters in range. A ring whose `next` jumps to any configuration
+  is `Safe` too (`havoc33_safe`, and `havocSix_safe` for the elaborated `six`) and fails the
+  liveness check (`havoc33_notStab`). The liveness theorems are the content.
+* `token_ring.spock` `lossy`: a lost send is a self-loop after substitution, so the model has
+  `bag`'s states and state-changing steps (`lossy_eq_bag`). `tokenRingLossy` and the `live`
+  refinement over `Lossy` exercise no loss.
 
 ## Theorems
 

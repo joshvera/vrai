@@ -1,8 +1,9 @@
 import Pipeline.IR.Check
+import Pipeline.Surface.Tr.Reading
 import Pipeline.IR.SimInt
 import Pipeline.Replay
 import Pipeline.Surface.Verify
-import Pipeline.Surface.Gen.Overflow
+import Pipeline.Surface.GenG.Overflow
 
 /-!
 # Recursion and the integer mode, in the kernel
@@ -16,15 +17,15 @@ Integer mode: `wide m` doubles a counter past `i64`. Under `math` it is safe; un
 `checked64` the step errs. `ci/overflow/overflow.spock` is the same model in spock's syntax:
 spock reports `integer overflow` on `doubling`, and here its elaborated model is proved unsafe.
 `below_least`, `partial_sums` and `set_sizes` of that file are safe: spock answers on each, and
-`elab` erred on the first two before F0019's change of `lo..n` and `sum`.
-Axioms: Lean's three.
+`elab` erred on the first two before F0019's change of `lo..n` and `sum`. These verdicts run
+the typed translator under `native_decide` and carry its axiom; the others use Lean's three.
 -/
 
 namespace Pipeline.Proofs
 
 open TypedTLA
 open Pipeline.IR
-open Pipeline.Surface (OfElab ElabSafe ElabUnsafe elabUnsafeK elabSafeK Gen.overflow)
+open Pipeline.Surface (OfElab ElabSafe ElabUnsafe elabUnsafeK elabSafeK)
 
 /-! ### Recursion -/
 
@@ -86,14 +87,14 @@ theorem wideChecked_unsafe : ¬ Safe (wide .checked64) :=
 /-- The IR route rejects it too: the IR's `chk` is the same check (`same_chk`). -/
 example : verifyIR (wide .checked64) 32 100 = false := by decide +kernel
 
-/-- **spock's `integer overflow` on `doubling`, as a Lean verdict** on the model `elabModel`
-makes of `ci/overflow/overflow.spock`. -/
-theorem overflowDoubling : ElabUnsafe Gen.overflow "doubling" :=
-  elabUnsafeK (fuel := 100) (by decide +kernel)
+/-- **spock's `integer overflow` on `doubling`, as a Lean verdict** on the model
+the typed translator makes of `ci/overflow/overflow.spock`. -/
+theorem overflowDoubling : ElabUnsafe (Surface.Tr.Frontend.ofJson Surface.GenG.overflow) "doubling" :=
+  elabUnsafeK (fuel := 100) (by native_decide)
 
 /-- `bounded` stops below `2^62`: spock's `ok`. -/
-theorem overflowBounded : ElabSafe Gen.overflow "bounded" :=
-  elabSafeK (fuel := 100) (by decide +kernel)
+theorem overflowBounded : ElabSafe (Surface.Tr.Frontend.ofJson Surface.GenG.overflow) "bounded" :=
+  elabSafeK (fuel := 100) (by native_decide)
 
 /-! ### Where spock answers and a first reading of the construct overflows (F0019)
 
@@ -101,17 +102,17 @@ Each model is `ok` in spock, and the diff of its tree against spock's IR agrees.
 
 /-- **`0..n` at the least 64-bit integer is the empty set**: `elab` writes `lo..n` as `lo..=n`
 without `n` (`rangeExcl`), so the bound `n - 1` is not computed. -/
-theorem overflowBelowLeast : ElabSafe Gen.overflow "below_least" :=
-  elabSafeK (fuel := 100) (by decide +kernel)
+theorem overflowBelowLeast : ElabSafe (Surface.Tr.Frontend.ofJson Surface.GenG.overflow) "below_least" :=
+  elabSafeK (fuel := 100) (by native_decide)
 
 /-- **A sum adds in the order of the values and checks each partial sum**: -1, 0,
 `i64::MAX`. From the right, `1 + i64::MAX` overflows. -/
-theorem overflowPartialSums : ElabSafe Gen.overflow "partial_sums" :=
-  elabSafeK (fuel := 100) (by decide +kernel)
+theorem overflowPartialSums : ElabSafe (Surface.Tr.Frontend.ofJson Surface.GenG.overflow) "partial_sums" :=
+  elabSafeK (fuel := 100) (by native_decide)
 
 /-- `len`, `subsets`, `flatten` and `maps` as Typed TLA's `setCard`, `powerset`, `bigUnion`
 and `setMaps`. -/
-theorem overflowSetSizes : ElabSafe Gen.overflow "set_sizes" :=
-  elabSafeK (fuel := 100) (by decide +kernel)
+theorem overflowSetSizes : ElabSafe (Surface.Tr.Frontend.ofJson Surface.GenG.overflow) "set_sizes" :=
+  elabSafeK (fuel := 100) (by native_decide)
 
 end Pipeline.Proofs

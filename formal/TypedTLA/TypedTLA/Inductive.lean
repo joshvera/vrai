@@ -95,6 +95,19 @@ noncomputable def sem (ρ : ValEnv) : Expr → Val
       match sem ρ e with
       | .bv s w a => .bv s w (~~~a)
       | _ => .bool false
+  | .bvCast s w e =>
+      match sem ρ e with
+      | .int n => match evalBvCast s w n with
+        | .ok v => v
+        | .err => .bool false
+      | .bv s' _ a => match evalBvCast s w (bvToIntVal s' a) with
+        | .ok v => v
+        | .err => .bool false
+      | _ => .bool false
+  | .bvToInt e =>
+      match sem ρ e with
+      | .bv s _ a => .int (bvToIntVal s a)
+      | _ => .bool false
   | .bvCmp strict e₁ e₂ =>
       match evalBvBin (fun s _ a b =>
         .ok (.bool (evalBvCmpVal strict s a b))) (sem ρ e₁) (sem ρ e₂) with
@@ -276,6 +289,12 @@ def wd (ρ : ValEnv) : Expr → Prop
               ∃ h : s₁ = s₂ ∧ w₁ = w₂, (h.2 ▸ b).toNat < w₁.bits
           | _, _ => False
   | .bvNot e => wd ρ e
+  | .bvCast s w e =>
+      wd ρ e ∧ match sem ρ e with
+        | .int n => inBvBounds s w n = true
+        | .bv s' _ a => inBvBounds s w (bvToIntVal s' a) = true
+        | _ => False
+  | .bvToInt e => wd ρ e
   | .bvCmp _ e₁ e₂ => wd ρ e₁ ∧ wd ρ e₂
   | .letIn x e₁ e₂ => wd ρ e₁ ∧ wd (ρ.extend x (sem ρ e₁)) e₂
   | .pair e₁ e₂ => wd ρ e₁ ∧ wd ρ e₂
@@ -620,6 +639,22 @@ theorem wd_adequacy {Γ : TyEnv} {e : Expr} {τ : Ty} {ρ : ValEnv}
     have he1 := ih hEnv hwd
     rcases val_of_bv (type_soundness h1 hEnv he1) with ⟨a, ha⟩
     simp [eval, sem, he1, ha]
+  | bvCastInt h1 ih =>
+    rcases hwd with ⟨hwd1, hb⟩
+    have he1 := ih hEnv hwd1
+    rcases val_of_int (type_soundness h1 hEnv he1) with ⟨n, hn⟩
+    simp only [hn] at hb
+    simp [eval, sem, he1, hn, evalBvCast, hb]
+  | bvCastBv h1 ih =>
+    rcases hwd with ⟨hwd1, hb⟩
+    have he1 := ih hEnv hwd1
+    rcases val_of_bv (type_soundness h1 hEnv he1) with ⟨a, ha⟩
+    simp only [ha] at hb
+    simp [eval, sem, he1, ha, evalBvCast, hb]
+  | bvToInt h1 ih =>
+    have he1 := ih hEnv hwd
+    rcases val_of_bv (type_soundness h1 hEnv he1) with ⟨a, ha⟩
+    simp [eval, sem, he1, ha]
   | bvCmp h1 h2 ih1 ih2 =>
     rcases hwd with ⟨hwd1, hwd2⟩
     have he1 := ih1 hEnv hwd1
@@ -935,8 +970,9 @@ theorem wd_inv_sound {S : Type}
   exact ⟨hti.1, hti.2, ob.stepWd s hti, hwi.1, hwi.2, ob.safe s hti⟩
 
 /-- **Theorem 4.3 (Soundness of Two-Stage Premise Strengthening):**
-Discharging a verification condition without the `wd(Ind)(s)` premise strictly implies
-the full `wd(Ind)(s)`-guarded obligation. -/
+Discharging a verification condition without the `wd(Ind)(s)` premise implies
+the full `wd(Ind)(s)`-guarded obligation. This is weakening of a premise and holds for any
+three predicates; nothing about `wd` is used. -/
 theorem two_stage_strengthening_sound {S : Type}
     (TypeOK Ind wdInd : S → Prop) (ψ : S → S → Prop)
     (hStrong : ∀ s s', TypeOK s ∧ Ind s → ψ s s') :
@@ -974,7 +1010,13 @@ def inI64 (n : Int) : Prop := -(2 ^ 63 : Int) ≤ n ∧ n ≤ (2 ^ 63 : Int) - 1
 /-- **Theorem 4.6 (Refinement of Overflow-Free `M_I64` by `M_Z`):**
 Whenever an `I64` transition system coincides with `M_Z` on all overflow-free states
 (`NoOverflow`), every overflow-free `I64` execution is reachable in `M_Z`; hence any
-safety invariant proved over `M_Z` holds on every overflow-free `I64` execution. -/
+safety invariant proved over `M_Z` holds on every overflow-free `I64` execution.
+
+Generic lemma: `I_64`, `R_64` and `NoOverflow` are arbitrary, and no machine integer occurs
+in the statement. The content of the paper's claim, that `TypedTLA`'s i64 steps agree with
+the `Int` steps where nothing overflows, is the hypothesis `hStepAgree`, which no theorem
+discharges for `TypedTLA`'s semantics. With `NoOverflow := fun _ => False` every hypothesis
+holds of any machine system. -/
 theorem math_int_refines_i64 {S : Type}
     {I_Z I_64 Inv NoOverflow : S → Prop} {R_Z R_64 : S → S → Prop}
     (hInitAgree : ∀ s, I_64 s → NoOverflow s → I_Z s)

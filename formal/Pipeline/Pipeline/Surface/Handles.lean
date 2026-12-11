@@ -57,6 +57,8 @@ structure Cx where
   /-- the interface the carrier holds, and its operations with a receiver -/
   iface : String
   ops : List String
+  /-- the reads of the handler (`&self`): they leave it as it is, so they take it anywhere -/
+  reads : List String := []
   /-- the names a handler is called by: the bound interfaces and their handler structs -/
   handlerNames : List String
   /-- the state's actions and functions -/
@@ -196,9 +198,15 @@ def data (cx : Cx) : Nat → Env → Expr → C Unit
           if (cx.act? m).isSome then
             throw s!"the action {m} of a state in an expression: call it in a `let` or as the result"
           for a in argExprs as do data cx n env a
+        | some .handle =>
+          if cx.reads.contains m then for a in argExprs as do data cx n env a
+          else for x in r :: argExprs as do data cx n env x
         | _ => for x in r :: argExprs as do data cx n env x
       | none =>
         if (cx.recv? env r).isSome then
+          if cx.reads.contains m then
+            for a in argExprs as do data cx n env a
+            return ()
           throw s!"an operation on the {cx.iface} outside a `let`"
         for x in r :: argExprs as do data cx n env x
     | .call (.path [t, f]) as =>
@@ -250,6 +258,11 @@ def letB (cx : Cx) (mayMake : Bool) (n : Nat) (st : St) (p : Pattern) (v : Expr)
   | .method r m as =>
     match cx.recv? env r with
     | some rk =>
+      if cx.reads.contains m then
+        -- a read: the handle stays live where it was
+        for a in argExprs as do data cx n env a
+        bindData n st p
+      else
       if !cx.ops.contains m then throw s!"{cx.iface} has no operation {m}"
       afterOp env rk (argExprs as)
     | none =>

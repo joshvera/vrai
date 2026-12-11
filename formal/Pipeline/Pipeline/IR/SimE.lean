@@ -957,7 +957,7 @@ theorem sim_e {cfg : Cfg} {T : RecTable} {N : Nat} : ∀ (e : Expr) {φ : FnScop
   | boolLit b => intro φ σ x h; cases h; exact sim_boolLit
   | intLit k => intro φ σ x h; cases h; exact sim_intLit
   | atomLit a => intro φ σ x h; cases h; exact sim_atomLit
-  | bvLit | bvArith | bvDivRem | bvBitwise | bvNot | bvCmp =>
+  | bvLit | bvArith | bvDivRem | bvBitwise | bvNot | bvCmp | bvCast | bvToInt =>
     intro φ σ x h; simp [lowerE] at h
   | not e ih =>
     intro φ σ x h
