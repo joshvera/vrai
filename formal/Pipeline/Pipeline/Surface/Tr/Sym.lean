@@ -1,5 +1,5 @@
 import Pipeline.Surface.Tr.Refine
-import Pipeline.Surface.ElabSym
+import Pipeline.Surface.Hoist
 
 /-!
 # The translator under a model's symmetry (F0019 S4e)

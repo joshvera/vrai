@@ -99,9 +99,6 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.Proofs.lostUpdateTwoSym_violation, ``Pipeline.Proofs.lostUpdateThreeSym_unsafe,
   ``Pipeline.Proofs.symCx_inconclusive,
   ``Pipeline.Surface.elabRefinesSym, ``Pipeline.Surface.elabSafeSym,
-  ``Pipeline.Proofs.ElabRefineSym.paxosOneAcceptorSafe,
-  ``Pipeline.Proofs.ElabRefineSym.paxosOneAcceptorVoting,
-  ``Pipeline.Proofs.ElabRefineSym.paxosIdentity_rejected,
   -- M9: the mode (integers, recursion depth), recursion through the IR, checked integers
   ``TypedTLA.evalM_default, ``TypedTLA.evalActionM_default, ``Pipeline.Model.ev_default,
   ``Pipeline.Model.evA_default, ``Pipeline.safe_default, ``Pipeline.IR.sim_letRec,
@@ -122,10 +119,12 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.Proofs.tokenRing33_notLeads, ``Pipeline.Proofs.flip_weakFire_notRefines,
   ``Pipeline.Proofs.flip_noToggle_notRefines, ``Pipeline.Proofs.flip_wrongMap_notRefines,
   ``Pipeline.Proofs.ElabLasso.notRefinesN,
+  -- M10: constraints, step properties and a terminal predicate (`SafeC`); a model without
   -- states (`Assumed`); and verdicts about models with the constructs `elab` gained
   ``Pipeline.safeC_iff_safe, ``Pipeline.checkTreeC_sound, ``Pipeline.checkTreeC_reach,
   ``Pipeline.verifyCK_sound, ``Pipeline.verifyCN_sound, ``Pipeline.localCB_complete,
   ``Pipeline.replayC_refutes, ``Pipeline.refuteCB_sound, ``Pipeline.verifyAssumed_sound,
+  -- F0017: refinement under constraints (`ConstrainedRefines`), its certificates, and the
   -- vacuous pass it rejects
   ``Pipeline.Model.inModel_plain, ``Pipeline.constrainedRefines_iff_closedRefines,
   ``Pipeline.ConstrainedRefines.nonvacuous, ``Pipeline.machineClosedC_of_subActionC,
@@ -138,8 +137,10 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.Proofs.Ewd998.four_elab, ``Pipeline.Proofs.Ewd998.next_eq,
   ``Pipeline.Proofs.Ewd998.step_inv, ``Pipeline.Proofs.Ewd998.init_eq,
   ``Pipeline.Proofs.Ewd998.ewd998Four, ``Pipeline.Proofs.Ewd998.cti_not_local,
+  -- F0017 ML-L: `SimOut` and `LeadsToFC`, their certificates, and `four`'s refinement of
   -- AsyncTerminationDetection and its leads-to, under its constraint and its fairness
   ``Pipeline.ExitRep.single, ``Pipeline.SafeCertC.leadsToFC, ``Pipeline.RefCertC.simOut,
+  -- F0017 M2b: the safety certificate of a shallow model, and the generated proofs of
   -- ewd998 at 3 to 6 nodes
   ``Pipeline.ShallowCert.safeC, ``Pipeline.Shallow.allOk_oneOf_shape,
   ``Pipeline.Proofs.Gen.Ewd998Small.safe, ``Pipeline.Proofs.Gen.Ewd998Four.safe,
@@ -166,6 +167,7 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.Surface.ElabSafe.safeC, ``Pipeline.Surface.plainly_sound, ``Pipeline.Surface.plainly2_sound,
   ``Pipeline.Surface.elabSafeCK, ``Pipeline.Surface.elabSafeCN,
   ``Pipeline.Surface.elabUnsafeCK, ``Pipeline.Surface.elabAssumed,
+  -- M11: effects. The link to formal/Composed's handler semantics, the commit rule, the
   -- verdicts about models with effects and what they give for a conforming handler
   ``Pipeline.eval_congr, ``Pipeline.evalAction_congr, ``Pipeline.inline_sim,
   ``Pipeline.FxModel.behavior_iff, ``Pipeline.FxModel.subst_behavior_split,
@@ -182,6 +184,7 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.Surface.elabSafeFxN, ``Pipeline.Surface.ElabSafeFx.transfers,
   ``Pipeline.Surface.checkElabRefineFx_sound, ``Pipeline.Surface.elabRefinesFxK,
   ``Pipeline.Surface.elabRefinesFxN, ``Pipeline.Surface.ElabRefinesFx.transfers,
+  -- S4c: liveness across handlers. Fairness labels, stuttering, the served driver's match,
   -- what a liveness verdict transfers, and the behaviour that is not served
   ``Pipeline.fair_map, ``Pipeline.FxModel.step_fair_iff, ``Pipeline.FxModel.fair_iff,
   ``Pipeline.FxModel.fairOn_iff, ``Pipeline.Temp.sat_stutter, ``Pipeline.Temp.sat_guarded,
@@ -200,6 +203,8 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.Lowering.checkLowering_sound]
 def native : List Lean.Name := [
   -- F0019 S4e: verdicts through the typed translator over source graphs (`Surface/GenG`)
+  ``Pipeline.Proofs.ElabRefineSym.paxosOneAcceptorSafe, ``Pipeline.Proofs.ElabRefineSym.paxosOneAcceptorVoting,
+  ``Pipeline.Proofs.ElabRefineSym.paxosIdentity_rejected,
   ``Pipeline.Proofs.Elab.paxosOneAcceptor, ``Pipeline.Proofs.Elab.lostUpdateOneProc,
   ``Pipeline.Proofs.Elab.lostUpdateTwoProcs, ``Pipeline.Proofs.ElabRefine.incrementLockedAbstract,
   ``Pipeline.Proofs.ElabRefine.incrementLockedRacy, ``Pipeline.Proofs.ElabRefine.petersonLock,

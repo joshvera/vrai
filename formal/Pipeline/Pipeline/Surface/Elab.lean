@@ -57,9 +57,6 @@ What `elab` does not model it rejects with a message, except the settings in
 
 namespace Pipeline.Surface
 
-abbrev TExpr := TypedTLA.Expr
-abbrev TAction := TypedTLA.Action
-abbrev E := Except String
 
 /-- The types `elab` tells apart. A range keeps its bounds (inclusive, closed expressions). -/
 inductive Ty where

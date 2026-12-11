@@ -1,5 +1,7 @@
 import Pipeline.FxModel
 import Pipeline.Temp
+import Pipeline.SymModel
+import Pipeline.IR.RefineSymVerify
 
 /-!
 # What a front end makes of a model
@@ -13,6 +15,10 @@ the names of its invariants, its temporal properties, and the settings no verdic
 -/
 
 namespace Pipeline.Surface
+
+abbrev TExpr := TypedTLA.Expr
+abbrev TAction := TypedTLA.Action
+abbrev E := Except String
 
 open TypedTLA
 
@@ -129,6 +135,11 @@ structure Frontend where
   fxRefined : String → Nat → Except String FxRefined
   /-- The diff's reading of the model, of its effect form with `true`. -/
   reading : Bool → String → Except String Reading
+  /-- The safety part of the model under its declared symmetry: each permuted type's atoms in
+  a block of their own, the literals that hold them as constants (`Surface/Hoist.lean`). -/
+  symModel : String → Except String SymModel
+  /-- Refinement `k` of the model under its declared symmetry, as `symModel`. -/
+  symRefined : String → Nat → Except String IR.SymRefine
 
 
 /-- A front end that refuses every model with `e` (an input that does not decode). -/
@@ -140,5 +151,7 @@ def Frontend.failing (e : String) : Frontend where
   refined _ _ := .error e
   fxRefined _ _ := .error e
   reading _ _ := .error e
+  symModel _ := .error e
+  symRefined _ _ := .error e
 
 end Pipeline.Surface

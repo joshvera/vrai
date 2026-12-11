@@ -3,6 +3,7 @@ import Pipeline.Surface.Erase
 import Pipeline.Surface.Tr.FxAlpha
 import Pipeline.Surface.Tr.IRDiff
 import Pipeline.Surface.Tr.FxRefine
+import Pipeline.Surface.Tr.Sym
 
 /-!
 # The translator's reading of a model, for the IR diff (F0019 S4e)
@@ -73,6 +74,14 @@ def Frontend.tr (g : _root_.Surface.Graph) : Frontend where
     return { model := t.fx.F, spec := t.spec, map := t.map.e, carrier := t.fx.carrier
              fields := t.fx.fields }
   reading fx m := trReading fx g m
+  symModel m := do
+    let (st, file) ← front g m
+    disciplineOf st file m
+    trModelSym st
+  symRefined m k := do
+    let (st, file) ← front g m
+    disciplineOf st file m
+    trRefineSym st k
 
 /-- **The translator as a front end over a source graph given as JSON text**, what
 `pipeline leangraph` writes into a Lean module: the verdict theorems state their input this

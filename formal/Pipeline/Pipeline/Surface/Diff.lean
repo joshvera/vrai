@@ -4,6 +4,7 @@ import SpockIR.Constraint
 import SpockIR.Json
 import Pipeline.Constrained
 import Pipeline.Surface.Elab
+import Pipeline.Surface.Hoist
 import Pipeline.Props
 
 /-!
@@ -421,6 +422,26 @@ def readingOf (fx : Bool) (file : File) (deps : List (String × File)) (name : S
   if fx then Reading.fx <$> elabFxFull file name defaultFuel deps
   else Reading.plain <$> elabFull file name defaultFuel deps
 
+/-- **Refinement `k` of model `name` with the model's declared symmetry**: `elabRefine` with
+each permuted type in a block of its own, and the literals that hold their atoms as
+constants. -/
+def elabRefineSym (file : File) (deps : List (String × File)) (name : String) (k : Nat := 0)
+    (fuel : Nat := defaultFuel) : E IR.SymRefine := do
+  let r ← elabRefine file deps name k fuel blockSize
+  let m := hoistModel blockSize r.model []
+  let a := hoistModel blockSize r.spec m.2
+  let f := hoistE blockSize r.map a.2
+  return { model := m.1, spec := a.1, map := f.1, consts := f.2.map (·.2), sym := r.sym }
+
+/-- **The safety part of model `name` with its declared symmetry**: `elabModel` with each
+permuted type in a block of its own, and the literals that hold their atoms as constants. -/
+def elabModelSym (file : File) (name : String) (fuel : Nat := defaultFuel) : E SymModel := do
+  let entries ← entriesOf file.items fuel name
+  let (bases, sym) ← symBlocks entries blockSize
+  let c ← elabEntries file.items entries [] fuel bases
+  let m := hoistModel blockSize c.model []
+  return ⟨m.1, m.2.map (·.2), sym⟩
+
 /-- `elab` as a front end, over a file's tree and the trees of the files it uses. -/
 def Frontend.elab (file : File) (deps : List (String × File)) : Frontend where
   models := modelNames file
@@ -434,6 +455,8 @@ def Frontend.elab (file : File) (deps : List (String × File)) : Frontend where
   refined m k := elabRefine file deps m k
   fxRefined m k := elabRefineFx file deps m k
   reading fx m := readingOf fx file deps m
+  symModel m := elabModelSym file m
+  symRefined m k := elabRefineSym file deps m k
 
 /-- Both sides of a model, and the predicates they share. -/
 structure Sides where
