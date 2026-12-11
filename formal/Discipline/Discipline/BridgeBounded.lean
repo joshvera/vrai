@@ -220,7 +220,7 @@ def marks : Array (Option OpMark) :=
 /-- The layout of the model (the decoder's, `Layout.of`). -/
 def L : Layout := match Layout.of prog marks with
   | .ok L => L
-  | .error _ => { prog, marks, handlers := [], cf := 0, inner := [], ctor := 0 }
+  | .error _ => { prog, marks, handlers := [], cf := [0], inner := [], ctor := [0] }
 
 /-- The evaluation context: the program and its constants. -/
 def c : Ctx :=
@@ -239,7 +239,7 @@ def s₀ : Val := match succs c fuel c.prog.model.init [] with
   | s :: _ => s
   | [] => .bool false
 
-def t₀ : Val := (carrier L.cf s₀).getD (.bool false)
+def t₀ : Val := (carrierL L.cf s₀).getD (.bool false)
 
 /-- The states the engine expands, as the corpus check finds them. -/
 def states : List Val := match bridgeInput L c 16 with

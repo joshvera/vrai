@@ -13,6 +13,8 @@ examples/effects/token_ring.spock live | safe | 0 refines
 # One handler per key: outside the effect form. elabModel accepts both (handler inlined).
 examples/effects/keyed_log.spock mem | rejected: the field logs holds a handler per key
 examples/effects/keyed_log.spock tail | rejected: the field logs holds a handler per key
+# Three fields of one interface, one of them per key (F0014 rev 2.16): outside the effect form.
+examples/effects/two_counters.spock m | rejected: the field cells holds a handler per key
 # Negatives.
 ../ci/effects/ring_mutants.spock bag | safe
 ../ci/effects/ring_mutants.spock dup | unsafe

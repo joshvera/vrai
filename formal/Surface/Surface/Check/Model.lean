@@ -390,14 +390,15 @@ def declareCallables : M Unit := do
           let cur := (← get).cur
           modify fun s => { s with callables := s.callables.insert key (.formula f fair cur) }
           continue
+        let ownerTy ← owner.mapM namedType
         let mut params : List Ty := []
         if let some sp := f.selfParam then
-          let some o := owner | err sp.span "`self` is a parameter of a method, in an `impl`"
-          params := [← namedType o]
+          let some o := ownerTy | err sp.span "`self` is a parameter of a method, in an `impl`"
+          params := [o]
         for p in f.params do
           let .mk _ pt _ := p
-          params := params ++ [← ty pt]
-        let ret ← ty f.ret
+          params := params ++ [← withSelfTy ownerTy (ty pt)]
+        let ret ← withSelfTy ownerTy (ty f.ret)
         match f.kind with
         | .fn => modify fun s => { s with callables := s.callables.insert key (.fn params ret) }
         | .action =>
@@ -438,7 +439,7 @@ def defineCallable (owner : Option Ident) (f : FnItem) : M Unit := do
     if (b.scopes.head!.lookup n.text).isSome then err n.span s!"parameter {n.text} is declared twice"
     b := { b with scopes := [(n.text, t) :: b.scopes.head!] }
   modify fun s => { s with within := some key }
-  withBody b do
+  withSelfTy ownerTy <| withBody b do
     if isFn then let _ ← block f.body (some ret)
     else stepBlock f.body ret
   modify fun s => { s with within := none }
