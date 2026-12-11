@@ -1,9 +1,12 @@
-//! `Nat` is an unbounded nonnegative SMT integer, not `0..=i64::MAX` (RFD0018).
+//! `Nat` is a nonnegative integer whose type states no upper bound (RFD0018). Its arithmetic is
+//! checked 64-bit like `Int`'s, in SMT as in the engine (F0017 M1c): a sum past `i64::MAX` is an
+//! error both report, not a value of the type.
 
 use spock_engine::{Backend, Options, Outcome, Value, check_on};
 use spock_ir::Program;
 use spock_smt::{
-    ProveOptions, ProveOutcome, SymbolicOptions, SymbolicOutcome, check_symbolic, prove,
+    ObligationKind, ProveOptions, ProveOutcome, SymbolicOptions, SymbolicOutcome, check_symbolic,
+    prove,
 };
 
 fn load(source: &str, abstract_constants: bool) -> Program {
@@ -36,17 +39,38 @@ const COUNTER: &str = r#"
 "#;
 
 #[test]
-fn natural_counter_proves_for_every_start_and_has_no_machine_upper_bound() {
+fn natural_counter_owes_the_bounds_vc_of_its_increment_and_proves_under_a_constraint() {
+    // An unbounded counter overflows: the only obligation not proved is the bounds VC of
+    // `n + 1`, whose counterexample is the state the engine errs in.
     let p = load(COUNTER, true);
     let report = prove(&p, &ProveOptions::default());
+    let ProveOutcome::Failed { failures } = &report.outcome else { panic!("{report:#?}") };
+    let [failure] = failures.as_slice() else { panic!("{report:#?}") };
+    assert_eq!(failure.kind, ObligationKind::WellDefined, "{report:#?}");
+    assert_eq!(failure.label, "State::next evaluation well-defined: integer overflow");
+    let pre = failure.cti.pre.as_ref().expect("a pre-state");
+    assert_eq!(pre.fields, [Value::Int(i64::MAX)], "{report:#?}");
+    // Under a constraint the counter proves for every start: the type states no upper bound,
+    // and the model does.
+    let bounded = COUNTER
+        .replace(
+            "fn nonnegative",
+            "fn small(self) -> Bool { self.n <= 1000 }\n        fn nonnegative",
+        )
+        .replace("deadlock = false;", "deadlock = false; constraints = [State::small];");
+    let report = prove(&load(&bounded, true), &ProveOptions::default());
     assert_eq!(report.outcome, ProveOutcome::Proved, "{report:#?}");
     assert_eq!(report.proved, report.obligations);
-    // Starting at the native maximum and taking one more step is legal symbolically. No
-    // counterexample needs decoding: we check the nonnegative invariant, not a machine bound.
+    // Starting at the native maximum and taking one more step overflows, symbolically as in
+    // the engine.
     let max = COUNTER.replace("const START: Nat;", "const START: Nat = 9223372036854775807;");
     let p = load(&max, false);
     let report = check_symbolic(&p, &SymbolicOptions { depth: 2, ..SymbolicOptions::default() });
-    assert_eq!(report.outcome, SymbolicOutcome::Ok, "{report:#?}");
+    assert!(
+        matches!(report.outcome, SymbolicOutcome::Error { ref message, .. }
+        if message.contains("integer overflow")),
+        "{report:#?}"
+    );
     for backend in [Backend::Vm, Backend::MachineCode] {
         let native =
             check_on(&p, &Options { workers: 1, progress: false, max_distinct: None, ..Options::default() }, backend);

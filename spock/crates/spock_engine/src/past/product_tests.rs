@@ -25,6 +25,8 @@ fn model() -> Model {
         deadlock: false,
         terminal: None,
         refinements: Vec::new(),
+        rankings: Vec::new(),
+        closure: Vec::new(),
         span: Span { file: 0, lo: 10, hi: 20 },
     }
 }
