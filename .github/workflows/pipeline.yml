@@ -84,7 +84,7 @@ jobs:
           formal/Pipeline/.lake/build/bin/pipeline erasediff graphs.jsonl ast
       - name: check's state types in elab's layout (F0019 S4e) are elab's, on every model both accept
         run: formal/Pipeline/.lake/build/bin/pipeline frontdiff graphs.jsonl
-      - name: the typed translator's invariants (F0019 S4e) are elab's, up to bound names
+      - name: the typed translator (F0019 S4e) gives elab's model, with its typing, for every model elab accepts
         run: formal/Pipeline/.lake/build/bin/pipeline trdiff graphs.jsonl
       # game_of_life four_by_four enumerates 65,536 initial grids: 256 s locally, over 300 s on a 4-vCPU runner.
       - name: pointwise diff of every accepted model against spock's IR

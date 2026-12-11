@@ -175,6 +175,8 @@ structure St where
   cur : Nat := 0
   model : ResolvedModel
   types : Array TypeDef := #[]
+  /-- The unit that declares each type of `types`, by id. -/
+  typeUnits : Array Nat := #[]
   names : Std.HashMap String TypeName := {}
   aliasStack : List String := []
   aliasTys : Std.HashMap String Ty := {}

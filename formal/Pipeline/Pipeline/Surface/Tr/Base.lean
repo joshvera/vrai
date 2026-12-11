@@ -170,3 +170,67 @@ def inject : (ts : List Ty) → (i : Nat) → STm Φ Γ → E (Tm Φ Γ (Front.s
 end Tm
 
 end Pipeline.Surface.Tr
+
+namespace Pipeline.Surface.Tr
+
+open TypedTLA
+
+/-- An action with its typing: every state it yields has type `τ`. -/
+structure Ta (Φ : FnTyEnv) (Γ : TyEnv) (τ : Ty) where
+  a : Action
+  ok : HasActionTypeM Φ Γ a τ
+
+namespace Ta
+
+variable {Φ : FnTyEnv} {Γ : TyEnv} {τ : Ty}
+
+def ret (e : Tm Φ Γ τ) : Ta Φ Γ τ := ⟨.ret e.e, .ret e.ok⟩
+def letAct {t} (x : Var) (e : Tm Φ Γ t) (a : Ta Φ (Γ.extend x t) τ) : Ta Φ Γ τ :=
+  ⟨.letAct x e.e a.a, .letAct e.ok a.ok⟩
+def req (c : Tm Φ Γ .bool) (a : Ta Φ Γ τ) : Ta Φ Γ τ := ⟨.req c.e a.a, .req c.ok a.ok⟩
+def oneOf {t} (x : Var) (d : Tm Φ Γ (.set t)) (a : Ta Φ (Γ.extend x t) τ) : Ta Φ Γ τ :=
+  ⟨.oneOf x d.e a.a, .oneOf d.ok a.ok⟩
+/-- The branches of an `any`, with the typing of the `any`. -/
+def branches : List (Ta Φ Γ τ) → { bs : List Action // HasActionTypeM Φ Γ (.any bs) τ }
+  | [] => ⟨[], .anyNil⟩
+  | a :: rest => let r := branches rest; ⟨a.a :: r.1, .anyCons a.ok r.2⟩
+def any (as : List (Ta Φ Γ τ)) : Ta Φ Γ τ := let r := branches as; ⟨.any r.1, r.2⟩
+
+end Ta
+
+end Pipeline.Surface.Tr
+
+namespace Pipeline.Surface.Tr
+
+open TypedTLA
+
+/-- What a step is read as: an action (`Ta`), or the predicate that it has a step
+(`Elab.enabledOf`). The translator of steps builds one of these by these operations. -/
+structure Alg (Φ : FnTyEnv) (F : TyEnv → Type) where
+  letAct : {Γ : TyEnv} → {t : Ty} → (x : Var) → Tm Φ Γ t → F (Γ.extend x t) → F Γ
+  req : {Γ : TyEnv} → Tm Φ Γ .bool → F Γ → F Γ
+  any : {Γ : TyEnv} → List (F Γ) → F Γ
+  oneOf : {Γ : TyEnv} → {t : Ty} → (x : Var) → Tm Φ Γ (.set t) → F (Γ.extend x t) → F Γ
+
+/-- Steps as actions yielding values of type `τ`. -/
+def Alg.act (Φ : FnTyEnv) (τ : Ty) : Alg Φ (fun Γ => Ta Φ Γ τ) where
+  letAct := Ta.letAct
+  req := Ta.req
+  any := Ta.any
+  oneOf := Ta.oneOf
+
+/-- `Elab.enabledAny`: a disjunction, `false` for none. -/
+def enabledAny {Φ Γ} : List (Tm Φ Γ .bool) → Tm Φ Γ .bool
+  | [] => Tm.boolLit false
+  | [a] => a
+  | a :: as => Tm.or a (enabledAny as)
+
+/-- Steps as the predicate that there is one (`Elab.enabledOf`): `any` a disjunction, a
+choice an `exists`, a guard a conjunction. -/
+def Alg.enabled (Φ : FnTyEnv) : Alg Φ (fun Γ => Tm Φ Γ .bool) where
+  letAct := Tm.letIn
+  req := Tm.and
+  any := enabledAny
+  oneOf := Tm.existsIn
+
+end Pipeline.Surface.Tr

@@ -1,7 +1,7 @@
 import Pipeline.Surface.Tr.Pattern
 
 /-!
-# The translator's expressions (F0019 S4e)
+# The translator's expressions and steps (F0019 S4e)
 
 `tr` translates an expression of `check`'s tree into a `Tm`, a Typed TLA term with its typing,
 in `elab`'s encoding (`Pipeline/Surface/Elab.lean`, `elabE`): the same terms, so that the two
@@ -9,7 +9,17 @@ can be compared term by term (`pipeline trdiff`). It reads the type `check` give
 (`St.tyAt`) and what each name resolves to (`St.resAt`) instead of resolving and inferring
 on its own.
 
-What it does not translate yet it refuses with `translator: not yet ..`.
+`trA` translates a step into an action (`Elab.elabA`, `elabBlockA`, `elabAny`, `inlineA`,
+`elabLetCall`), built by an `Alg`: as a `Ta`, a Typed TLA action with its typing
+(`HasActionTypeM`), or as the predicate that it has a step (`enabled`). A choice is `oneOf`, a
+guard `req`, a branch of `any` or of an `if` an `any` branch, and the value of a step goes to
+the step's `Out`. An action called inside a step is inlined, and its value goes on with the
+rest of the caller's block: the rest is translated again at each step of the callee, in that
+step's typing context. Expressions and steps are one mutual block because `enabled(a)` is an
+expression over the step `a`.
+
+What it does not translate yet it refuses with `translator: not yet ..`; operations of an
+effect's handler (the effect form) are refused.
 -/
 
 namespace Pipeline.Surface.Tr
@@ -17,6 +27,62 @@ namespace Pipeline.Surface.Tr
 open TypedTLA
 open Pipeline.Surface.Front (CTy)
 
+/-- Where a step's value goes (`Elab.Out`): what it becomes. -/
+structure Out (Φ : FnTyEnv) (F : TyEnv → Type) where
+  k : (Γ : TyEnv) → STm Φ Γ → E (F Γ)
+
+/-- The next state itself, of type `τ`. -/
+def Out.top {Φ} (τ : Ty) : Out Φ (fun Γ => Ta Φ Γ τ) := ⟨fun _ v => do return Ta.ret (← v.at τ "a step's value")⟩
+
+/-- Whether there is a step: its value is evaluated (`Elab.enabledOf`'s `ret`). -/
+def Out.enabled {Φ} : Out Φ (fun Γ => Tm Φ Γ .bool) :=
+  ⟨fun _ v => pure (Tm.letIn "_" v.tm (Tm.boolLit true))⟩
+
+/-- `Elab.letsF`: a pattern's bindings around an action built under them. -/
+def wrapLetsA {Φ} {F : TyEnv → Type} (alg : Alg Φ F) : List (PLet Φ) → (Γ : TyEnv) →
+    ((Γ' : TyEnv) → E (F Γ')) → E (F Γ)
+  | [], Γ, body => body Γ
+  | l :: ls, Γ, body => do
+    return alg.letAct l.x (← l.v Γ) (← wrapLetsA alg ls (Γ.extend l.x l.ty) body)
+
+/-- The action that `key` names, with its parameter and result types in `check`'s terms. -/
+def actionOf (cx : Cx) (key : String) :
+    E (_root_.Surface.FnItem × Nat × List CTy × CTy) := do
+  let some (f, u) := cx.st.fnDefs.get? key | throw s!"translator: no action {key}"
+  let some (.action params ret) := cx.st.callables.get? key
+    | throw s!"translator: {key} is not an action"
+  return (f, u, params, ret)
+
+/-- The action a call in a `let` names, if the value is one (`Elab.elabLetCall`). -/
+def calledAction (cx : Cx) (v : SExpr) : Option (String × Option SExpr × List SArg) :=
+  let action (key : String) : Bool := match cx.st.fnDefs.get? key with
+    | some (f, _) => f.kind == .action
+    | none => false
+  match v with
+  | .mk (.method recv m args) _ => match cx.st.resAt.get? (cx.unit, m.span.lo, m.span.hi) with
+    | some (.fn key) => if action key then some (key, some recv, args) else none
+    | _ => none
+  | .mk (.call (.mk (.path p) _) args) _ =>
+    match cx.st.resAt.get? (cx.unit, p.span.lo, p.span.hi) with
+    | some (.fn key) => if action key then some (key, none, args) else none
+    | _ => none
+  | _ => none
+
+/-- `x in maps(d, r)`, a binder that `any` reads as `let x = one_of(maps(d, r))`. -/
+def mapsBinder : SBinder → Option (String × SExpr × SExpr)
+  | .mk (.mk (.path ⟨[x], _⟩) _)
+      (.in_ (.mk (.call (.mk (.path ⟨[maps], _⟩) _) [.mk _ d, .mk _ r]) _)) _ =>
+    if maps.text == "maps" then some (x.text, d, r) else none
+  | _ => none
+
+/-- Whether a receiver is the state: `self` or a local (`Elab.elabA`'s `state`). -/
+def stateRecv (cx : Cx) : SExpr → Bool
+  | .mk .selfValue _ => cx.self.isSome
+  | .mk (.path ⟨[x], _⟩) _ => (cx.locals.lookup x.text).isSome
+  | _ => false
+
+-- One command for the whole block: its match compilation outgrows the default budget.
+set_option maxHeartbeats 1000000 in
 mutual
 
 /-- An expression, translated. -/
@@ -177,6 +243,9 @@ def tr : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → E (STm Φ 
           value
         return ⟨.map kt vt, Tm.mapOf pk dom body⟩
       | _, _ => throw "translator: a map comprehension whose key is not its binder"
+    | .seqOf value binders filter =>
+      let .seq te ← cx.tyAt sp | throw "translator: a sequence comprehension not of a sequence type"
+      return ⟨.seq te, ← trSeqOf fuel Φ Γ cx te value binders filter (fun _ => pure (Tm.seqEmpty te))⟩
     | .setOf value binders filter =>
       match ← cx.tyAt sp with
       | .set te => return ⟨.set te, ← trUnion fuel Φ Γ cx te binders value filter⟩
@@ -478,6 +547,48 @@ def trBinds : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (τ : Ty) → (
       let b ← trBinds fuel Φ (Γ.extend x f.ty) (cx.bind v) τ ts pv rest body
       return Tm.letIn x f.tm b
 
+/-- A sequence comprehension appended to `acc` (`Elab.elabSeqOf`): each binder ranges over a
+sequence literal, in order, or over a closed set, in the order of its values. -/
+def trSeqOf : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (te : Ty) → SExpr → List SBinder →
+    Option SExpr → Open Φ (.seq te) → E (Tm Φ Γ (.seq te))
+  | 0, _, _, _, _, _, _, _, _ => fuelErr
+  | fuel + 1, Φ, Γ, cx, te, value, binders, filter, acc => do
+    let a := cx.name s!"__q{fuel}"
+    let Γa := Γ.extend a (.seq te)
+    let av ← varAt (Φ := Φ) (Γ := Γa) a (.seq te)
+    match binders with
+    | [] =>
+      let v ← trAt fuel Φ Γa cx te value
+      let pushed := Tm.seqAppend av (Tm.seqSingle v)
+      match filter with
+      | some f => return Tm.letIn a (← acc Γ) (Tm.ite (← trAt fuel Φ Γa cx .bool f) pushed av)
+      | none => return Tm.letIn a (← acc Γ) pushed
+    | .mk (.mk (.path ⟨[x], _⟩) psp) dom _ :: bs =>
+      let some c := cx.st.patTy.get? (cx.unit, psp.lo, psp.hi)
+        | throw "translator: no type for a binder"
+      let t ← cx.lay c
+      -- The elements, in the context where each is bound.
+      let elems : List ((Γ' : TyEnv) → E (Tm Φ Γ' t)) ← match dom with
+        | .in_ (.mk (.seq es) _) => pure (es.map fun e Γ' => trAt fuel Φ Γ' cx t e)
+        | dom => do
+          let (d, _, _) ← binderDom fuel Φ Γ cx psp dom
+          let d ← d.at (.set t) "a sequence comprehension's domain"
+          let n := (← (closedElems "a sequence comprehension" t d.e : E (List (Tm Φ Γ t)))).length
+          pure ((List.range n).map fun i Γ' => do
+            let es : List (Tm Φ Γ' t) ← closedElems "a sequence comprehension" t d.e
+            match es[i]? with
+            | some e => pure e
+            | none => throw "translator: a sequence comprehension's elements")
+      let xv := cx.name x.text
+      let cx' := cx.bind x.text
+      let step (acc : Open Φ (.seq te)) (e : (Γ' : TyEnv) → E (Tm Φ Γ' t)) : Open Φ (.seq te) :=
+        fun Γ' => do
+          let r ← trSeqOf fuel Φ ((Γ'.extend a (.seq te)).extend xv t) cx' te value bs filter
+            (fun Γ'' => varAt a (.seq te))
+          return Tm.letIn a (← acc Γ') (Tm.letIn xv (← e (Γ'.extend a (.seq te))) r)
+      (elems.foldl step acc) Γ
+    | _ => throw "translator: a sequence comprehension with a pattern"
+
 /-- A binder's domain (`Elab.bindOne`): the set, `check`'s type of the binder, and whether
 the binder ranges over a type. -/
 def binderDom : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SSpan → _root_.Surface.Domain →
@@ -590,15 +701,7 @@ def trMethod : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → _roo
     | .set .int, "min" => return ⟨.int, ← minMax Φ Γ cx true (← r.at (.set .int) "a set")⟩
     | .set .int, "max" => return ⟨.int, ← minMax Φ Γ cx false (← r.at (.set .int) "a set")⟩
     | .seq t, "elements" =>
-      let (a, i) := (cx.name "__a", cx.name "__i")
-      let Γa := Γ.extend a (.seq t)
-      let Γi := Γa.extend i .int
-      let av ← varAt (Φ := Φ) (Γ := Γa) a (.seq t)
-      let av' ← varAt (Φ := Φ) (Γ := Γi) a (.seq t)
-      let iv ← varAt (Φ := Φ) (Γ := Γi) i .int
-      return ⟨.set t, Tm.letIn a (← r.at (.seq t) "a sequence")
-        (Tm.comp i (Tm.rangeSet (Tm.intLit 1) (Tm.seqLen av)) (Tm.boolLit true)
-          (Tm.seqIdx av' (Tm.sub iv (Tm.intLit 1))))⟩
+      return ⟨.set t, ← seqElems (cx.name "__a") (cx.name "__i") (← r.at (.seq t) "a sequence")⟩
     | .map kt vt, "remove" =>
       let (x, mv) := (cx.name "__x", cx.name "__m")
       let Γm := Γ.extend mv (.map kt vt)
@@ -648,6 +751,9 @@ def trCall : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → List S
         match ← cx.tyAt sp with
         | .sum l t => return ⟨.sum l t, Tm.inr l (← trAt fuel Φ Γ cx t a)⟩
         | _ => throw "translator: Some not of an Option type"
+      | ["enabled"], [.mk _ a] =>
+        -- Whether the action has a step: the step read as a predicate.
+        return ⟨.bool, ← trA fuel Φ Γ cx _ (Alg.enabled Φ) Out.enabled a⟩
       | ["maps"], [.mk _ d, .mk _ r] =>
         -- The set of the maps from `d` to `r`.
         let d ← tr fuel Φ Γ cx d
@@ -776,6 +882,229 @@ def bindParams : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → Cx → List 
       let b ← bindParams fuel Φ (Γ.extend x t) cx (callee.bind p.text) ps ts as body
       return ⟨b.ty, Tm.letIn x v b.tm⟩
     | _, _, _ => throw "translator: wrong number of arguments"
+
+/-- A step. -/
+def trA : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv → Type) → Alg Φ F → Out Φ F → SExpr → E (F Γ)
+  | 0, _, _, _, _, _, _, _ => fuelErr
+  | fuel + 1, Φ, Γ, cx, F, alg, out, e => do
+    let ret : E (F Γ) := do out.k Γ (← tr fuel Φ Γ cx e)
+    match e with
+    | .mk (.any binders body) _ => trAny fuel Φ Γ cx F alg out binders body
+    | .mk (.block (.mk stmts tail _)) _ => trBlockA fuel Φ Γ cx F alg out stmts tail
+    | .mk (.if_ c (.mk stmts tail _) (some otherwise)) _ =>
+      let c ← trAt fuel Φ Γ cx .bool c
+      return alg.any [alg.req c (← trBlockA fuel Φ Γ cx F alg out stmts tail),
+                     alg.req (Tm.not c) (← trA fuel Φ Γ cx F alg out otherwise)]
+    | .mk (.method recv m _) _ =>
+      match calledAction cx e with
+      | some (key, _, args) =>
+        if stateRecv cx recv then inlineA fuel Φ Γ cx F alg key (some recv) args out else ret
+      | none => let _ := m; ret
+    | .mk (.match_ scrut arms) _ => trMatchA fuel Φ Γ cx F alg out scrut arms
+    | .mk (.random ..) _ => throw "translator: random"
+    | _ => ret
+
+/-- A block of a step: `let`s, choices and guards, then the step. -/
+def trBlockA : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv → Type) → Alg Φ F → Out Φ F → List SStmt →
+    SExpr → E (F Γ)
+  | 0, _, _, _, _, _, _, _, _ => fuelErr
+  | fuel + 1, Φ, Γ, cx, F, alg, out, stmts, tail => do
+    match stmts with
+    | [] => trA fuel Φ Γ cx F alg out tail
+    | .let_ (.mk (.path ⟨[x], _⟩) _) _
+        (.mk (.call (.mk (.path ⟨[oneOf], _⟩) _) [.mk _ (.mk (.call (.mk (.path ⟨[maps], _⟩) _)
+          [.mk _ d, .mk _ r]) _)]) _) _ :: rest =>
+      if oneOf.text == "one_of" && maps.text == "maps" then
+        trOneOfMaps fuel Φ Γ cx F alg x.text d r fun Γ' cx' => trBlockA fuel Φ Γ' cx' F alg out rest tail
+      else trLet fuel Φ Γ cx F alg out stmts tail
+    | .let_ (.mk (.path ⟨[x], _⟩) _) _
+        (.mk (.call (.mk (.path ⟨[oneOf], _⟩) _) [.mk _ s]) _) _ :: rest =>
+      if oneOf.text == "one_of" then
+        let s ← tr fuel Φ Γ cx s
+        let t ← setElem "one_of" s.ty
+        let v := cx.name x.text
+        return alg.oneOf v (← s.at (.set t) "one_of's set")
+          (← trBlockA fuel Φ (Γ.extend v t) (cx.bind x.text) F alg out rest tail)
+      else trLet fuel Φ Γ cx F alg out stmts tail
+    | .let_ .. :: _ => trLet fuel Φ Γ cx F alg out stmts tail
+    | .require c _ :: rest =>
+      return alg.req (← trAt fuel Φ Γ cx .bool c) (← trBlockA fuel Φ Γ cx F alg out rest tail)
+    | .requireLet pat v _ :: rest =>
+      -- The step is disabled where the pattern does not match.
+      let c ← cx.checkTy v.sp
+      let e ← tr fuel Φ Γ cx v
+      let tmp := cx.name s!"__l{fuel}"
+      let r ← matchPat fuel cx pat c e.ty (fun _ => varAt tmp e.ty)
+      let Γt := Γ.extend tmp e.ty
+      return alg.letAct tmp e.tm (alg.req (← r.cond Γt)
+        (← wrapLetsA alg r.lets Γt fun Γ' => trBlockA fuel Φ Γ' r.cx F alg out rest tail))
+
+/-- A `let` that is not a choice: a call of an action, or a value bound to a pattern. -/
+def trLet : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv → Type) → Alg Φ F → Out Φ F → List SStmt →
+    SExpr → E (F Γ)
+  | 0, _, _, _, _, _, _, _, _ => fuelErr
+  | fuel + 1, Φ, Γ, cx, F, alg, out, stmts, tail => do
+    let .let_ pat _ v _ :: rest := stmts | throw "translator: not a let"
+    let tmp := cx.name s!"__l{fuel}"
+    match calledAction cx v with
+    | some (key, recv, args) =>
+      -- Each step of the action, its value bound to the pattern, then the rest of the block.
+      let (_, _, _, retC) ← actionOf cx key
+      let ret ← cx.lay retC
+      let r ← matchPat fuel cx pat retC ret (fun _ => varAt tmp ret)
+      if !r.isTrue then throw "translator: a let with a pattern that may not match"
+      let k : (Γ' : TyEnv) → STm Φ Γ' → E (F Γ') := fun Γ' w => do
+        return alg.letAct tmp (← w.at ret "an action's value") (← wrapLetsA alg r.lets (Γ'.extend tmp ret) fun Γ'' =>
+          trBlockA fuel Φ Γ'' r.cx F alg out rest tail)
+      inlineA fuel Φ Γ cx F alg key recv args ⟨k⟩
+    | none =>
+      let e ← tr fuel Φ Γ cx v
+      match pat with
+      | .mk (.path ⟨[x], _⟩) _ =>
+        let xv := cx.name x.text
+        return alg.letAct xv e.tm (← trBlockA fuel Φ (Γ.extend xv e.ty) (cx.bind x.text) F alg out rest tail)
+      | pat =>
+        let c ← cx.checkTy v.sp
+        let r ← matchPat fuel cx pat c e.ty (fun _ => varAt tmp e.ty)
+        if !r.isTrue then throw "translator: a let with a pattern that may not match"
+        return alg.letAct tmp e.tm (← wrapLetsA alg r.lets (Γ.extend tmp e.ty) fun Γ' =>
+          trBlockA fuel Φ Γ' r.cx F alg out rest tail)
+
+/-- `let x = one_of(maps(d, r))`: one choice from `r` for each element of the closed set
+`d`, then the map; a choice from the set of the maps where the keys depend on the state. -/
+def trOneOfMaps : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv → Type) → Alg Φ F → String → SExpr → SExpr →
+    ((Γ' : TyEnv) → Cx → E (F Γ')) → E (F Γ)
+  | 0, _, _, _, _, _, _, _, _, _ => fuelErr
+  | fuel + 1, Φ, Γ, cx, F, alg, x, d, r, rest => do
+    let dT ← tr fuel Φ Γ cx d
+    let rT ← tr fuel Φ Γ cx r
+    let kt ← setElem "maps" dT.ty
+    let vt ← setElem "maps" rT.ty
+    let xv := cx.name x
+    let cx' := cx.bind x
+    let keys? : E (List (Tm Φ Γ kt)) := closedElems "maps" kt dT.tm.e
+    match keys? with
+    | .error _ =>
+      return alg.oneOf xv (Tm.setMaps (← dT.at (.set kt) "a set") (← rT.at (.set vt) "a set"))
+        (← rest (Γ.extend xv (.map kt vt)) cx')
+    | .ok keys =>
+      trPicks fuel Φ Γ cx F alg x dT.tm.e kt vt r (List.range keys.length) rest
+
+/-- The choices of `trOneOfMaps`, one per key, innermost the map and the rest. -/
+def trPicks : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv → Type) → Alg Φ F → String →
+    TypedTLA.Expr → (kt vt : Ty) → SExpr → List Nat → ((Γ' : TyEnv) → Cx → E (F Γ')) → E (F Γ)
+  | 0, _, _, _, _, _, _, _, _, _, _, _, _ => fuelErr
+  | fuel + 1, Φ, Γ, cx, F, alg, x, d, kt, vt, r, is, rest => do
+    let pick (i : Nat) : Var := cx.name s!"{x}#{i}"
+    match is with
+    | [] =>
+      let ks : List (Tm Φ Γ kt) ← closedElems "maps" kt d
+      let m ← ks.zipIdx.foldlM (fun m (k, i) => do
+        return Tm.mapUpdate m k (← varAt (pick i) vt)) (Tm.mapEmpty kt vt)
+      return alg.letAct (cx.name x) m (← rest (Γ.extend (cx.name x) (.map kt vt)) (cx.bind x))
+    | i :: is =>
+      let r' ← trAt fuel Φ Γ cx (.set vt) r
+      return alg.oneOf (pick i) r' (← trPicks fuel Φ (Γ.extend (pick i) vt) cx F alg x d kt vt r is rest)
+
+/-- `any binders { .. }`: a choice per binder, then the arms or the block. -/
+def trAny : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv → Type) → Alg Φ F → Out Φ F → List SBinder →
+    _root_.Surface.AnyBody → E (F Γ)
+  | 0, _, _, _, _, _, _, _, _ => fuelErr
+  | fuel + 1, Φ, Γ, cx, F, alg, out, binders, body => do
+    match binders, body with
+    | [], .arms arms => return alg.any (← arms.mapM (trA fuel Φ Γ cx F alg out))
+    | [], .block (.mk stmts tail _) => trBlockA fuel Φ Γ cx F alg out stmts tail
+    | b@(.mk pat dom _) :: bs, body =>
+      if let some (x, d, r) := mapsBinder b then
+        return ← trOneOfMaps fuel Φ Γ cx F alg x d r fun Γ' cx' => trAny fuel Φ Γ' cx' F alg out bs body
+      let (d, c, _) ← binderDom fuel Φ Γ cx pat.sp dom
+      let t ← setElem "a choice's domain" d.ty
+      let d ← d.at (.set t) "a choice's domain"
+      let (v, lets, cx') ← bindPat fuel cx pat c t
+      return alg.oneOf v d (← wrapLetsA alg lets (Γ.extend v t) fun Γ' =>
+        trAny fuel Φ Γ' cx' F alg out bs body)
+
+/-- A match as a step (`Elab.elabA`): one guarded branch per constructor, its first arm. -/
+def trMatchA : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv → Type) → Alg Φ F → Out Φ F → SExpr →
+    List _root_.Surface.Arm → E (F Γ)
+  | 0, _, _, _, _, _, _, _, _ => fuelErr
+  | fuel + 1, Φ, Γ, cx, F, alg, out, scrut, arms => do
+    let c ← cx.checkTy scrut.sp
+    let s ← tr fuel Φ Γ cx scrut
+    let ctors ← cx.ctorInfo c
+    let pts ← cx.payloadTys c
+    let (sv, pv, tmp) := (cx.name "__s", cx.name "__p", cx.name "__m")
+    let sty := Front.sumTy pts
+    let Γs := Γ.extend sv s.ty
+    let svO : Open Φ sty := fun Γ' => varAt sv sty
+    let branches ← ctors.zipIdx.mapM fun ((name, fs), i) => do
+      let some (binds, body) := arms.findSome? fun (.mk pat body _) =>
+          (patBinds name (fs.map (·.name)) fuel pat).map (·, body)
+        | throw s!"translator: a match without an arm for {name}"
+      let binds ← binds
+      let ts ← fs.mapM (cx.lay ·.ty)
+      let P := pts.getD i .bool
+      let b ← if binds.isEmpty then trA fuel Φ Γs cx F alg out body else do
+        let Γp := Γs.extend pv P
+        pure (alg.letAct pv (← payloadAt tmp pv pts i svO P Γs)
+          (← trBindsA fuel Φ Γp cx F alg out ts pv binds body))
+      return alg.req (← isCtor tmp pts i svO Γs) b
+    return alg.letAct sv s.tm (alg.any branches)
+
+/-- An arm's step under its bound fields: `let v = fld i n pv` for each, in order. -/
+def trBindsA : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv → Type) → Alg Φ F → Out Φ F → (ts : List Ty) →
+    Var → List (Nat × String) → SExpr → E (F Γ)
+  | 0, _, _, _, _, _, _, _, _, _, _ => fuelErr
+  | fuel + 1, Φ, Γ, cx, F, alg, out, ts, pv, binds, body => do
+    match binds with
+    | [] => trA fuel Φ Γ cx F alg out body
+    | (i, v) :: rest =>
+      let f ← Tm.field ts i (← varAt (Φ := Φ) (Γ := Γ) pv (Front.tupTy ts))
+      let x := cx.name v
+      return alg.letAct x f.tm (← trBindsA fuel Φ (Γ.extend x f.ty) (cx.bind v) F alg out ts pv rest body)
+
+/-- A call of an action, inlined (`Elab.inlineA`): `self` bound if it is not a variable, then
+each argument, then the action's body, each of whose steps goes on with `out`. -/
+def inlineA : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv → Type) → Alg Φ F → String → Option SExpr →
+    List SArg → Out Φ F → E (F Γ)
+  | 0, _, _, _, _, _, _, _, _, _ => fuelErr
+  | fuel + 1, Φ, Γ, cx, F, alg, key, recv, args, out => do
+    let (f, u, params, retC) ← actionOf cx key
+    let fname := f.name.text
+    if cx.stack.contains fname then throw (recErr fname)
+    let ptys ← params.mapM cx.lay
+    let ret ← cx.lay retC
+    let callee : Cx := { st := cx.st, unit := u, fn := fname, stack := fname :: cx.stack,
+                         recs := cx.recs }
+    let .mk stmts tail _ := f.body
+    match f.selfParam, recv, ptys with
+    | some _, some recv, _ :: pts =>
+      let r ← tr fuel Φ Γ cx recv
+      match r.tm.e with
+      | .var v =>
+        bindParamsA fuel Φ Γ cx { callee with self := some v } F alg f.params pts args out stmts tail
+      | _ =>
+        let sv := callee.name "self"
+        return alg.letAct sv r.tm (← bindParamsA fuel Φ (Γ.extend sv r.ty) cx
+          { callee with self := some sv } F alg f.params pts args out stmts tail)
+    | none, none, pts => bindParamsA fuel Φ Γ cx callee F alg f.params pts args out stmts tail
+    | _, _, _ => throw s!"translator: {fname}: self and the receiver do not match"
+
+/-- An action's parameters bound to the arguments in order (`letAct`), then its body. -/
+def bindParamsA : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → Cx → (F : TyEnv → Type) → Alg Φ F →
+    List _root_.Surface.Param → List Ty → List SArg → Out Φ F → List SStmt → SExpr →
+    E (F Γ)
+  | 0, _, _, _, _, _, _, _, _, _, _, _, _ => fuelErr
+  | fuel + 1, Φ, Γ, cx, callee, F, alg, params, ptys, args, out, stmts, tail => do
+    match params, ptys, args with
+    | [], [], [] => trBlockA fuel Φ Γ callee F alg out stmts tail
+    | .mk p _ _ :: ps, t :: ts, .mk _ a :: as =>
+      let v ← trAt fuel Φ Γ cx t a
+      let x := callee.name p.text
+      return alg.letAct x v (← bindParamsA fuel Φ (Γ.extend x t) cx (callee.bind p.text) F alg ps ts
+        as out stmts tail)
+    | _, _, _ => throw "translator: wrong number of arguments"
+
 end
 
 end Pipeline.Surface.Tr

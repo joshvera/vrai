@@ -720,11 +720,19 @@ Implemented form: a translator `Pipeline/Surface/Tr/*` beside `elab`, over `Surf
 `check` also records what each name resolves to (`St.resAt`: local, constant, atom, constructor,
 function), each binder pattern's type (`St.patTy`), each function with its unit (`St.fnDefs`)
 and each range bound's expression (`St.boundExprs`). Each translation step returns a `Tm Φ Γ τ`,
-a Typed TLA term with its `HasTypeM` derivation, so (A) holds by construction for whatever the
-translator accepts. `pipeline trdiff` (CI) compares its state invariants with `elab`'s up to
-the names of bound variables: 366 of 371 corpus invariants are the same term, none differ, and
-the rest are refused (`translator: not yet ..`). Atoms are numbered from 0 per type, as `elab`
-without symmetry blocks. The translator replaces `elab` when it covers what `elab` accepts.
+a Typed TLA term with its `HasTypeM` derivation, and each step of an action a `Ta Φ Γ τ`, an
+action with its `HasActionTypeM` derivation, so (A) holds by construction for whatever the
+translator accepts. `trModel` assembles whole models (assumptions, `init`, `next`, the
+declared-types invariant, invariants, fairness, constraints, step constraints and properties,
+the terminal predicate, and models without states) with `Model.Typed` built from the parts'
+derivations; `trModel_typed` states it, on the standard axioms. `check` also records the unit
+that declares each type (`St.typeUnits`), since `elab` reads a struct of a used file as opaque.
+`pipeline trdiff` (CI) compares every part of every model `elab` accepts with `elab`'s, up to
+the names of bound variables, and fails unless each model is translated, typed and equal:
+on the corpus 290 models (1,769 parts), and 244 on the exporter's graphs, all equal. Atoms are
+numbered from 0 per type, as `elab` without symmetry blocks. What remains: the translator
+replaces `elab` (whose effect-form and refinement routes it does not yet cover), and (B),
+that the translation succeeds whenever `check` accepts, except at a stated fuel limit.
 
 ## Status after S2
 
