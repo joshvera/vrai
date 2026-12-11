@@ -3,6 +3,8 @@
 //! effect: Vrai's effect checks and handler substitution decide it (`effects::traits`), so the
 //! messages are theirs.
 
+use std::collections::HashMap;
+
 const TOKEN_RING: &str = "
 const N: Int;
 type Node = 0..N;
@@ -395,23 +397,20 @@ fn commit_rule_forbids_require_after_consuming_trait_action() {
     assert!(msg.contains("`require` after an operation"), "got: {msg}");
 }
 
-#[test]
-fn cross_module_traits_expand_and_pin_cleanly() {
-    use std::collections::HashMap;
-    struct MemFiles(HashMap<&'static str, &'static str>);
-    impl spock_types::Files for MemFiles {
-        fn read(&self, path: &str) -> Result<String, String> {
-            self.0.get(path).map(|s| (*s).to_owned()).ok_or_else(|| "missing".into())
-        }
-        fn identity(
-            &self,
-            path: &str,
-        ) -> Result<spock_types::FileIdentity, spock_types::FileIdentityError> {
-            Ok(spock_types::FileIdentity::lexical(path))
-        }
+struct MemFiles(HashMap<&'static str, &'static str>);
+impl spock_types::Files for MemFiles {
+    fn read(&self, path: &str) -> Result<String, String> {
+        self.0.get(path).map(|s| (*s).to_owned()).ok_or_else(|| "missing".into())
     }
+    fn identity(
+        &self,
+        path: &str,
+    ) -> Result<spock_types::FileIdentity, spock_types::FileIdentityError> {
+        Ok(spock_types::FileIdentity::lexical(path))
+    }
+}
 
-    let db_mod = "
+const DB_MOD: &str = "
         type Key = 0..2;
         type Ack = | Ok | Failed;
         trait Db {
@@ -438,7 +437,7 @@ fn cross_module_traits_expand_and_pin_cleanly() {
         }
     ";
 
-    let app_src = "
+const APP_SRC: &str = "
         use db;
         struct App { db: any db::Db }
         impl App {
@@ -453,10 +452,13 @@ fn cross_module_traits_expand_and_pin_cleanly() {
         model pinned { ..app; type db::Db = db::Mem; }
     ";
 
-    let files = MemFiles(HashMap::from([("mem/db.spock", db_mod)]));
+#[test]
+fn cross_module_traits_expand_and_pin_cleanly() {
+    let files = MemFiles(HashMap::from([("mem/db.spock", DB_MOD)]));
     let root = spock_types::SourceRoot::infer("mem/app.spock");
-    let entry = spock_types::Entry { path: "mem/app.spock", source: app_src, root: &root, files: &files };
-    let parsed = spock_syntax::parse(app_src).expect("parses");
+    let entry =
+        spock_types::Entry { path: "mem/app.spock", source: APP_SRC, root: &root, files: &files };
+    let parsed = spock_syntax::parse(APP_SRC).expect("parses");
 
     let expanded = spock_types::models_in_entry(&parsed, entry);
     assert_eq!(expanded, vec!["app[db::Db=db::Mem]", "app[db::Db=db::Flaky]", "pinned"]);
@@ -482,9 +484,16 @@ fn cross_module_traits_expand_and_pin_cleanly() {
             "{m}"
         );
     }
+}
 
-    // Vrai's checks hold for it: an action reads no handler state.
-    let peek = app_src.replace(
+/// Vrai's typed checks hold for another module's trait (the walk sees the entry file only).
+#[test]
+fn cross_module_trait_actions_read_no_handler_state() {
+    let files = MemFiles(HashMap::from([("mem/db.spock", DB_MOD)]));
+    let root = spock_types::SourceRoot::infer("mem/app.spock");
+    let entry =
+        spock_types::Entry { path: "mem/app.spock", source: APP_SRC, root: &root, files: &files };
+    let peek = APP_SRC.replace(
         "let (d, _) = self.db.put(k);",
         "require self.db.keys == {}; let (d, _) = self.db.put(k);",
     );

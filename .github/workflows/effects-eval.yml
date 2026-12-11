@@ -91,7 +91,8 @@ jobs:
                   files=(-f crates/spock_types/src/effects/walk.rs -f crates/spock_types/src/effects/mod.rs -f crates/spock_types/src/effects/visit.rs)
                   skip=(-- -- --skip effects::typed::tests --skip effects::cases
                         --skip generic_trait_enforces_opacity_linearity_and_commit_rule
-                        --skip generic_trait_instances_are_effects_with_per_key_instances) ;;
+                        --skip generic_trait_instances_are_effects_with_per_key_instances
+                        --skip cross_module_trait_actions_read_no_handler_state) ;;
             typed) python3 bench/effects/patch_typed_only.py .
                   files=(-f crates/spock_types/src/effects/typed.rs)
                   skip=(-- -- --skip a_handler_is_not_dropped --skip an_operation_takes_the_handler_the_last_one_returned
