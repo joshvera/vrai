@@ -1,0 +1,92 @@
+// Effect models the reductions (SROA, --coi, --por) must leave the commit check in: an action
+// that did an operation and then took no step is an error (F0014's commit rule). The handler
+// has a dead counter (`sends`) for COI, and `tick` is independent of `deliver` for POR.
+
+type Node = 0..2;
+type Gap = 0..0;
+
+trait Net {
+    action new() -> Self;
+    action send(self, to: Node) -> Self;
+    action recv(self) -> (Self, Node);
+}
+
+struct Bag {
+    buf: Set<Node>,
+    sends: 0..=3,
+}
+
+impl Net for Bag {
+    action new() -> Self { Bag { buf: {}, sends: 0 } }
+    action send(self, to: Node) -> Self {
+        let n = if self.sends < 3 { self.sends + 1 } else { 3 };
+        Self { buf: self.buf | {to}, sends: n }
+    }
+    action recv(self) -> (Self, Node) {
+        let to = one_of(self.buf);
+        (Self { ..self, buf: self.buf - {to} }, to)
+    }
+}
+
+struct State {
+    got: Map<Node, Bool>,
+    clock: 0..=2,
+    net: any Net,
+}
+
+impl State {
+    action init() -> State {
+        let net = Net::new();
+        State { got: { n -> false for n: Node }, clock: 0, net }
+    }
+
+    action post(self, to: Node) -> State {
+        let n2 = self.net.send(to);
+        Self { ..self, net: n2 }
+    }
+
+    action deliver(self) -> State {
+        let (n2, to) = self.net.recv();
+        Self { ..self, got: self.got.update(to, true), net: n2 }
+    }
+
+    // After the receive, a node that already got one takes no step: a commit-rule error once
+    // a node is posted twice.
+    action deliver_once(self) -> State {
+        let (n2, to) = self.net.recv();
+        if self.got[to] {
+            any k: Gap { Self { ..self, net: n2 } }
+        } else {
+            Self { ..self, got: self.got.update(to, true), net: n2 }
+        }
+    }
+
+    // After the receive, a choice from an empty type: always an error once anything is sent.
+    action deliver_gap(self) -> State {
+        let (n2, to) = self.net.recv();
+        any k: Gap { Self { ..self, got: self.got.update(to, true), net: n2 } }
+    }
+
+    action tick(self) -> State {
+        require self.clock < 2;
+        Self { ..self, clock: self.clock + 1 }
+    }
+
+    action next(self) -> State {
+        any { any n: Node { self.post(n) }, self.deliver(), self.tick() }
+    }
+
+    action next_once(self) -> State {
+        any { any n: Node { self.post(n) }, self.deliver_once(), self.tick() }
+    }
+
+    action next_gap(self) -> State {
+        any { any n: Node { self.post(n) }, self.deliver_gap(), self.tick() }
+    }
+
+    fn some_left(self) -> Bool { true }
+}
+
+model ok { type Net = Bag; init = State::init; next = State::next; invariants = [State::some_left]; deadlock = false; }
+model once { ..ok; next = State::next_once; }
+model gap { ..ok; next = State::next_gap; }

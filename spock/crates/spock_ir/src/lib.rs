@@ -333,12 +333,25 @@ pub struct OpSite {
     /// calls and which commits nothing.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ctor: bool,
+    /// Whether this is a commit point that [`crate::sroa`] leaves where it inlines the
+    /// operation: an action with no parameters that yields `true` once, named and spanned
+    /// for the action that did the operation. A bind of it runs what a bind of the operation
+    /// runs after each result, the commit check, and nothing else. No program the front end
+    /// lowers has one, so the IR a certificate or `--ir-json` carries never does.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub inlined: bool,
 }
 
 impl OpSite {
     /// Whether the operation is the interface's constructor.
     pub fn constructs(&self) -> bool {
         self.ctor
+    }
+
+    /// Whether the operation commits its caller (F0014's commit rule): every operation but
+    /// a constructor, and every commit point [`crate::sroa`] leaves.
+    pub fn commits(&self) -> bool {
+        !self.ctor
     }
 }
 
@@ -1086,8 +1099,9 @@ impl Expr {
 impl Program {
     /// Whether the model uses a hook that the state-space reductions (`coi`, `sroa`, the
     /// engine's `por`) don't model: refinements (F0014), a log action (RFD0008), inputs or an
-    /// environment, derived fields (F0012), or interface operations (F0014). They leave such a
-    /// program as it is rather than guess what the hook reads.
+    /// environment, or derived fields (F0012). They leave such a program as it is rather than
+    /// guess what the hook reads. Interface operations (F0014) are not such a hook: each
+    /// reduction keeps their binds, or commit points in their place, and so the commit check.
     pub fn has_unreduced_hooks(&self) -> bool {
         let m = &self.model;
         !m.refinements.is_empty()
@@ -1095,7 +1109,12 @@ impl Program {
             || m.inputs.is_some()
             || m.environment.is_some()
             || self.derived.is_some()
-            || self.actions.iter().any(|a| a.op.is_some())
+    }
+
+    /// Whether binding `action` runs the commit check after each of its results (F0014's
+    /// commit rule): an interface operation other than a constructor, or a commit point.
+    pub fn commits(&self, action: ActionId) -> bool {
+        self.actions[action.index()].op.as_ref().is_some_and(OpSite::commits)
     }
 
     /// The carrier fields of the state that `op`, an interface operation of the handler `H`,
@@ -1142,7 +1161,7 @@ impl Program {
             }
             for step in self.actions[a.index()].body.nodes() {
                 if let Step::Bind { action: b, .. } = step {
-                    if self.actions[b.index()].op.as_ref().is_some_and(|op| !op.constructs()) {
+                    if self.commits(*b) {
                         return true;
                     }
                     todo.push(*b);
@@ -1150,6 +1169,27 @@ impl Program {
             }
         }
         false
+    }
+
+    /// Whether F0014's commit check can fire in `step`, an action's body whose states go
+    /// straight to the search: some bind of an operation, in it or in an action it binds, has
+    /// a continuation that may yield no state. The reductions that drop or reorder steps
+    /// (the engine's `por`) count such a step as one that can fail.
+    pub fn commit_may_fail(&self, step: &Step) -> bool {
+        self.commit_may_fail_in(step, true)
+    }
+
+    /// [`Program::commit_may_fail`] of `body`, whose yields go to a continuation that yields
+    /// at least one state each time when `total` holds.
+    fn commit_may_fail_in(&self, body: &Step, total: bool) -> bool {
+        body.nodes().any(|node| match node {
+            Step::Bind { action, then, .. } => {
+                let rest = total && self.step_is_total(then);
+                (self.commits(*action) && !rest)
+                    || self.commit_may_fail_in(&self.actions[action.index()].body, rest)
+            }
+            _ => false,
+        })
     }
 
     /// Whether some action implements an interface operation (F0014).

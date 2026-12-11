@@ -671,14 +671,19 @@ fn checked(
 ) -> (Report, Option<Coverage>) {
     // Flattening opaque trait fields renames the state's fields, which a walk's, a replay's
     // or a certificate's caller reads, so only a check and a cover's search get it. The
-    // reductions answer safety and deadlock only: a plain check.
-    let flattens = matches!(mode, Mode::Check | Mode::Cover);
+    // reductions answer safety and deadlock only: a plain check. `SPOCK_SROA=0` turns the
+    // flattening off and `SPOCK_SROA=handlers` flattens effect handlers in every check and
+    // cover, so a test can show it changes no answer.
+    let sroa = std::env::var("SPOCK_SROA").ok();
+    let flattens = matches!(mode, Mode::Check | Mode::Cover) && sroa.as_deref() != Some("0");
     let reduces = matches!(mode, Mode::Check) && arms.is_none();
-    let flat = flattens.then(|| spock_ir::sroa::flatten_opaque_fields(program)).flatten();
+    let options = &Options { coi: options.coi && reduces, por: options.por && reduces, ..*options };
+    let (flat, coi) = match flattens {
+        true => flattened(program, options, sroa.as_deref() == Some("handlers")),
+        false => (None, None),
+    };
     let active = flat.as_ref().map_or(program, |f| &f.program);
-    let coi = if options.coi && reduces { spock_ir::coi::project_dead_fields(active) } else { None };
     let search_prog = coi.as_ref().map_or(active, |c| &c.program);
-    let options = &Options { por: options.por && reduces, ..*options };
     let (mut report, mut coverage) = checked_inner(search_prog, options, backend, mode, arms);
     if let Some(c) = &coi {
         replay_coi_trace(active, &c.live_fields, &mut report, backend);
@@ -694,6 +699,34 @@ fn checked(
         }
     }
     (report, coverage)
+}
+
+/// `program` with its opaque trait fields flattened (`spock_ir::sroa`), and its dead fields
+/// projected out when `options` asks for COI. With a reduction asked for, an effect handler's
+/// field is flattened too, if that lets COI project a field or POR find an ample set: the
+/// engine already lays a handler out as its fields, so flattening it pays only through them
+/// (`spock_ir::sroa::flatten_with_handlers`). `handlers` flattens them in any case.
+fn flattened(
+    program: &Program,
+    options: &Options,
+    handlers: bool,
+) -> (Option<spock_ir::sroa::FlattenedProgram>, Option<spock_ir::coi::CoiProgram>) {
+    let coi = |p: &Program| options.coi.then(|| spock_ir::coi::project_dead_fields(p)).flatten();
+    if (handlers || options.coi || options.por)
+        && let Some(flat) = spock_ir::sroa::flatten_with_handlers(program)
+    {
+        let projected = coi(&flat.program);
+        if handlers
+            || !flat.handlers
+            || projected.is_some()
+            || (options.por && !crate::por::plan(&flat.program).is_empty())
+        {
+            return (Some(flat), projected);
+        }
+    }
+    let flat = spock_ir::sroa::flatten_opaque_fields(program);
+    let projected = coi(flat.as_ref().map_or(program, |f| &f.program));
+    (flat, projected)
 }
 
 /// Replays a counterexample trace found on a COI-projected program back onto `original` so that
@@ -1158,13 +1191,20 @@ fn run(
         }
         _ => None,
     };
+    // POR preserves unbounded safety & deadlock reachability (TypedTLA/POR.lean),
+    // not bounded exploration budgets because delaying an independent action can lengthen paths.
     let mut compiled = match compile(
         program,
         initial,
         &fns,
         &mut heap,
         backend,
-        CompileOptions { arms: arms.is_some(), gates, ops: false, por: options.por },
+        CompileOptions {
+            arms: arms.is_some(),
+            gates,
+            ops: false,
+            por: options.por && options.max_distinct.is_none(),
+        },
     ) {
         Ok(compiled) => compiled,
         Err(err) => {

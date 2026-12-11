@@ -1313,6 +1313,9 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
     ) -> R<()> {
         let p = self.p;
         let a = &p.actions[action.index()];
+        if let Some(op) = a.op.as_ref().filter(|op| op.inlined) {
+            return self.commit_point(a, op, local, then, scope, y);
+        }
         if self.actions.iter().any(|f| f.action == action) {
             return Err(Error::new(format!("the action {} calls itself", a.name)).at(a.span));
         }
@@ -1427,9 +1430,7 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         // Inside a fairness filter (`properties::is_fair_filter`), a continuation that yields
         // nothing may be the filter dropping a step the action did take, not the action
         // failing to finish: the search checks the action itself.
-        let filtered = self.actions.iter().any(|f| crate::properties::is_fair_filter(&p.actions[f.action.index()]));
-        let checked = !filtered && (matches!(y, Yield::Cont { .. }) || !self.yields_always(then));
-        let committed = a.op.as_ref().filter(|op| !op.constructs() && checked).map(|op| {
+        let committed = a.op.as_ref().filter(|op| op.commits() && self.commit_checked(then, y)).map(|op| {
             let before = self.reg();
             self.emit(Inst::Emitted { dst: before });
             (before, format!("{}.{}", op.interface, op.op))
@@ -1471,23 +1472,8 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
             self.emit(Inst::OpPop);
         }
         if let Some((before, op)) = committed {
-            let after = self.reg();
-            self.emit(Inst::Emitted { dst: after });
-            let same = self.op2(Op2::Eq, before, after);
-            let fine = self.label();
-            self.emit(Inst::Test { cond: same, when: false, to: fine });
             let caller = &p.actions[self.actions.last().map_or(action, |f| f.action).index()];
-            let saved = std::mem::replace(&mut self.span, caller.span);
-            self.fail(
-                &format!(
-                    "{} did {op} and then took no step: an action that has done an operation \
-                     must finish (F0014's commit rule)",
-                    caller.name
-                ),
-                ErrorKind::Undefined,
-            );
-            self.span = saved;
-            self.place(fine);
+            self.commit_check(before, &op, caller);
         }
         self.emit(Inst::Ret);
         self.place(over);
@@ -1600,6 +1586,66 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
     /// in no step: no `Stop`, no choice over a domain that may be empty, and a bind only of an
     /// action whose body does the same, into a continuation that does. Conservative: `false`
     /// leaves F0014's run-time commit check in place.
+    /// Whether the commit check after an operation whose continuation is `then`, yielding by
+    /// `y`, could fire, and so is compiled (F0014's commit rule). A continuation that yields at
+    /// least one state on every path, straight to the search or to `enabled`, needs no count.
+    /// Inside a fairness filter (`properties::is_fair_filter`), a continuation that yields
+    /// nothing may be the filter dropping a step the action did take, not the action failing
+    /// to finish: the search checks the action itself.
+    fn commit_checked(&self, then: &Step, y: Yield) -> bool {
+        let p = self.p;
+        let filtered =
+            self.actions.iter().any(|f| crate::properties::is_fair_filter(&p.actions[f.action.index()]));
+        !filtered && (matches!(y, Yield::Cont { .. }) || !self.yields_always(then))
+    }
+
+    /// Fails unless the count of states emitted since `before` grew: `caller` did `op` and
+    /// then took no step (F0014's commit rule).
+    fn commit_check(&mut self, before: Reg, op: &str, caller: &spock_ir::Action) {
+        let after = self.reg();
+        self.emit(Inst::Emitted { dst: after });
+        let same = self.op2(Op2::Eq, before, after);
+        let fine = self.label();
+        self.emit(Inst::Test { cond: same, when: false, to: fine });
+        let saved = std::mem::replace(&mut self.span, caller.span);
+        self.fail(
+            &format!(
+                "{} did {op} and then took no step: an action that has done an operation \
+                 must finish (F0014's commit rule)",
+                caller.name
+            ),
+            ErrorKind::Undefined,
+        );
+        self.span = saved;
+        self.place(fine);
+    }
+
+    /// `then` after a commit point `point` that SROA left where it inlined `op`
+    /// (`spock_ir::sroa`): the commit check of a bind of `op` around `then`, with `local`
+    /// bound to the point's one result, `true`. The point yields once, so `then` is compiled
+    /// in place, not as a continuation; the point is named and spanned for the action that did
+    /// the operation, which the check names.
+    fn commit_point(
+        &mut self,
+        point: &spock_ir::Action,
+        op: &spock_ir::OpSite,
+        local: LocalId,
+        then: &Step,
+        scope: &mut Scope,
+        y: Yield,
+    ) -> R<()> {
+        let one = self.konst(Word::bool(true));
+        scope.set(local, Bind::Reg(one));
+        if !self.commit_checked(then, y) {
+            return self.step(then, scope, y);
+        }
+        let before = self.reg();
+        self.emit(Inst::Emitted { dst: before });
+        self.step(then, scope, y)?;
+        self.commit_check(before, &format!("{}.{}", op.interface, op.op), point);
+        Ok(())
+    }
+
     fn yields_always(&self, step: &Step) -> bool {
         match step {
             Step::Yield(_) => true,
