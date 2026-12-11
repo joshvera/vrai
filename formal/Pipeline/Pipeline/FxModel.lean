@@ -33,10 +33,14 @@ Proved here, for every `FxModel` that passes the syntactic check `F.wfB`:
   of the workload's states. `refines_subst_fair`: the whole image is a fair behaviour of `A`
   when the matched behaviour of the model is fair.
 
-Not proved: that the matched behaviour is fair when the driver's is (`Composed`'s
-`EModel.fair_subst` asks `Reflects` and states fairness on `EModel.WF`, which is not
-connected to `Model.FairBehavior` here); deadlock freedom under another handler, which
-needs coverage, not simulation.
+* `step_fair_iff`, `fair_iff`, `fairOn_iff` (**fairness**, needs `F.fwfB` too): the label
+  `fair i` of `F.emodel` is the `i`-th fairness action, and `WF`/`SF` of it under the model's
+  handler is the `i`-th fairness condition of `F.subst`.
+
+That the matched behaviour is fair when the driver serves the fairness actions is
+`Pipeline/FxLive.lean` (`FxModel.served_subst`, `FxRefines.transfers_fair`,
+`FxProps.transfers`). Not proved: deadlock freedom under another handler, which needs
+coverage, not simulation.
 -/
 
 namespace Pipeline
@@ -510,8 +514,9 @@ theorem refines_subst (F : FxModel) (hw : F.wfB = true) {A : Model} {f : Expr}
   exact (fxMap_eval f _ c).symm
 
 /-- **The liveness part, conditionally**: if a behaviour of the substituted model with the
-same workload states is fair, the whole image is a fair behaviour of the spec. That such a
-behaviour exists when the handler's own behaviour is fair is not proved here. -/
+same workload states is fair, the whole image is a fair behaviour of the spec.
+`FxRefines.transfers_fair` (`Pipeline/FxLive.lean`) gives such a behaviour, up to stuttering,
+for a driver that serves the fairness actions. -/
 theorem refines_subst_fair (F : FxModel) {A : Model} {f : Expr}
     (hr : ClosedRefines F.subst A (fxMap f)) {τ : Type} {b : TypedTLA.Behavior (Val × τ)}
     {σ : TypedTLA.Behavior Val} (hσ : F.subst.FairBehavior σ)

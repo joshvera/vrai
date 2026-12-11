@@ -172,7 +172,24 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.Proofs.ElabFx.tokenRingLiveSafe, ``Pipeline.Proofs.ElabFx.tokenRingBag_transfers,
   ``Pipeline.Proofs.ElabFx.mutantsBag, ``Pipeline.Proofs.ElabFx.dupUnsafe,
   ``Pipeline.Proofs.ElabFx.dupNotFxSafe, ``Pipeline.Proofs.ElabFx.dupNotConforming,
-  ``Pipeline.Proofs.ElabFx.strictBag, ``Pipeline.Proofs.ElabFx.strictLossyStrands]
+  ``Pipeline.Proofs.ElabFx.strictBag, ``Pipeline.Proofs.ElabFx.strictLossyStrands,
+  -- S4c: liveness across handlers. Fairness labels, stuttering, the served driver's match,
+  -- what a liveness verdict transfers, and the behaviour that is not served
+  ``Pipeline.fair_map, ``Pipeline.FxModel.step_fair_iff, ``Pipeline.FxModel.fair_iff,
+  ``Pipeline.FxModel.fairOn_iff, ``Pipeline.Temp.sat_stutter, ``Pipeline.Temp.sat_guarded,
+  ``Pipeline.Temp.sat_stutterRefines, ``Pipeline.fx_sat, ``Pipeline.fairSubOn_sound,
+  ``Pipeline.FxModel.served_subst, ``Pipeline.verifyFxFairK_sound,
+  ``Pipeline.FxRefines.transfers_fair, ``Pipeline.FxProps.model, ``Pipeline.FxProps.transfers,
+  ``Pipeline.verifyFxPropsK_sound, ``Pipeline.verifyFxPropsN_sound,
+  ``Pipeline.FxModel.idle_not_served, ``Pipeline.FxModel.idle_unmatched,
+  ``Pipeline.starvesB_sound, ``Pipeline.Surface.elabRefinesFxFairK,
+  ``Pipeline.Surface.ElabRefinesFxFair.transfers_fair,
+  ``Pipeline.Surface.checkElabPropsFx_sound, ``Pipeline.Surface.ElabPropsFx.transfers,
+  ``Pipeline.Proofs.ElabFx.tokenRingLiveFair,
+  ``Pipeline.Proofs.ElabFx.tokenRingLive_transfers_fair,
+  ``Pipeline.Proofs.ElabFx.tokenRingLive_needs_served,
+  ``Pipeline.Proofs.ElabFx.tokenRingLive_arrives,
+  ``Pipeline.Proofs.ElabFx.tokenRingLive_arrives_transfers]
 
 def native : List Lean.Name := [``Pipeline.Proofs.tokenRing55, ``Pipeline.Proofs.tokenRing66,
   ``Pipeline.Proofs.paxosThree, ``Pipeline.Proofs.paxosThreeBallots,

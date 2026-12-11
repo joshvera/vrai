@@ -1916,6 +1916,9 @@ structure FxElabd where
   sig : Sig
   /-- The names of `model.invs`, then of `model.hinvs`. -/
   invNames : List String
+  /-- The names of `model.props`, and why each of the other properties is not modelled. -/
+  propNames : List String := []
+  propErrs : List (String × String) := []
   ignored : List String
 
 /-- The carrier: the one field of the state whose type is a bound interface. A field of type
@@ -1956,8 +1959,8 @@ def elabOp (sig : Sig) (fuel : Nat) (owner : String) (f : FnItem) : E TAction :=
 
 /-- **The effect form of a model**: the workload with its operations (`FxModel.init`,
 `next`, `fairness`), the model's handler (`FxModel.ops`: per operation of each bound
-interface, the action of the struct it is bound to), the invariants over the workload's
-state, and the declared types of the handler's state. In the workload's state the carrier
+interface, the action of the struct it is bound to), the invariants and the temporal
+properties over the workload's state, and the declared types of the handler's state. In the workload's state the carrier
 field holds `preE`; so does every local the source binds to a handle. -/
 def elabFxEntries (items : List Item) (entries : List ModelEntry) (deps : List (String × File) := [])
     (fuel : Nat := defaultFuel) : E FxElabd := do
@@ -2010,8 +2013,9 @@ def elabFxEntries (items : List Item) (entries : List ModelEntry) (deps : List (
   return {
     model := { ops := ops.flatten, assumes := c.assumes, init := c.init, next := c.next
                invs := typeOk ++ c.invs, hinvs := handlerOk.toList
-               deadlock := c.deadlock, fairness, cfg := elabCfg }
+               deadlock := c.deadlock, fairness, props := c.props.map (·.2), cfg := elabCfg }
     state := c.state, carrier, fields := n, sig := c.sig, ignored := c.ignored
+    propNames := c.props.map (·.1), propErrs := c.propErrs
     invNames := typeOk.map (fun _ => typesName) ++ c.invNames ++
       handlerOk.toList.map fun _ => handlerTypesName }
 

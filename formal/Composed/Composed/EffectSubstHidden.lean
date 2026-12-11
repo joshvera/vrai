@@ -43,7 +43,10 @@ conclusion: the match here is up to stuttering, in `EffectSubst.lean` index by i
   labels plus `Reflects`, the hypotheses of `fair_subst`. `hidden_fair_subst_model` is that
   instance for a model without hidden steps, which lands in `M.Fair` of `M.toSpec`;
   `hidden_obs_subst` its transfer of stutter-invariant properties. Both theorems are instances
-  of `hidden_served_subst_seg`.
+  of `hidden_served_subst_seg`, which asks less of the views: they may have different types,
+  and a step the driver's view sees must be seen by the model's between related worlds
+  (`views_agree` gives that from views that agree). `formal/Pipeline`'s `FxModel.served_subst`
+  uses it with the model's view the whole world.
 * Nothing is asked of the hidden steps themselves. They need not terminate
   (`hidden_fair_not_needs_terminates`), and no fairness of `H₁` is assumed. Termination of hidden
   steps (`HiddenTerminates`) is neither needed nor enough. For a behaviour that does not idle it

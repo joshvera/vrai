@@ -51,6 +51,9 @@ decoder, and `elabModel` (for a model with effects, `elabFx`) as the definition 
   models with effects. The workload keeps its operations, the handler is apart, and a verdict
   about the handler-substituted model is linked to `formal/Composed`'s handler substitution.
   See "Models with effects" below.
+- `FxLive.lean`: liveness across handlers (S4c of F0019). What a liveness verdict about a
+  model with effects gives for a driver, under another handler, that serves the model's
+  fairness actions. See "Liveness across handlers" below.
 - `Search.lean`: untrusted search, used by `verifyN` and `scripts/counts.lean`.
 - `Tree.lean`: the state tree and breadth-first search, generic in the element type and its order;
   used at `Val` (`verifyK`) and at `SpockIR.Val` (`verifyIR`).
@@ -692,9 +695,8 @@ Not proved, and not claimed:
 - The link is to `formal/Composed`. It does not go through `formal/Discipline`, whose theorems
   are about `EModel.ofIR` of a well-typed, syntactically committed IR; `elabFx`'s output is
   tested against spock's IR (the diff below), not shown to be that translation.
-- Liveness under another handler. `FxRefines.transfers` is the safety part.
-  `FxModel.refines_subst_fair` gives the whole refinement from a fair behaviour of `F.subst`
-  with the same workload states; `Composed`'s `fair_subst` (with `Reflects`) is not connected.
+- Liveness under another handler without `Served` ("Liveness across handlers" below); it is
+  false (`tokenRingLive_needs_served`).
 - Deadlock freedom and `Committed` under another handler.
 - Errors under `HSim` alone: a handler that always fails conforms.
 - Invariants or mappings that read the handler's state: `elabFx` rejects them.
@@ -717,6 +719,108 @@ the state's record.
 | `ci/effects/ring_mutants.spock` `dup` | unsafe, 15 states | 648 |
 | `ring_mutants.spock` `dup_refines`, `sink` | safe; refinement not shown | 648, 609; refinement 48, 11 |
 | `ci/effects/ring_strict.spock` `strict_bag`, `strict_lossy` | safe; stranded at 3 of 6 states | no IR: spock refuses the file |
+
+### Liveness across handlers (`FxLive.lean`, F0019 S4c)
+
+Implemented. Purpose: a liveness verdict is about `F.subst`, the model with its own handler;
+this states what it gives for a behaviour `b` of the workload under another handler `h`.
+Scope: handlers without steps of their own, no constraints, no symmetry.
+
+`FxModel.emodel` has a label `fair i` per fairness action (`FxModel.lean`), and
+
+```lean
+theorem FxModel.fair_iff (hw : F.wfB = true) (hf : F.fwfB = true) (i : Nat) (b : Behavior (Val × Val)) :
+    (F.emodel.WF (hdOf F.cfg F.ops) id (.fair i) b ↔
+        WeakFair (F.subst.Act (F.fairSubst i)) fun k => pairOf (b k)) ∧
+      (F.emodel.SF (hdOf F.cfg F.ops) id (.fair i) b ↔
+        StrongFair (F.subst.Act (F.fairSubst i)) fun k => pairOf (b k))
+```
+
+`F.fwfB` is the link's syntactic check on the fairness actions; `F.wfB` does not include it.
+
+The assumption on the driver, relative to what the model's handler can do (`Q := ModelCan`,
+so nothing is asked of `h` beyond `Conforms`):
+
+```lean
+def FxModel.Can (F) (R : τ → Val → Prop) (i : Nat) : Val × τ → Prop :=
+  F.emodel.ModelCan R (hdOf F.cfg F.ops) id (.fair i)
+
+def FxModel.Served (F) (R) (h : Handler FxOp τ Unit) (v : Val × τ → V) (b) : Prop :=
+  ∀ i p, F.fairness[i]? = some p →
+    if p.1 = true then F.emodel.SServed h v (F.Can R i) (.fair i) b
+    else F.emodel.Served h v (F.Can R i) (.fair i) b
+
+def FxModel.Sees (R : τ → Val → Prop) (v : Val × τ → V) : Prop :=
+  ∀ (w w' : Val × τ) (c : Val), R w.2 c → R w'.2 c → w'.1 = w.1 → v w' = v w
+```
+
+`Served` reads: if from some point on (weak; infinitely often, strong) the model's handler
+could take `fair i`, changing its world, from a world related to the driver's, then the
+driver takes a step of `fair i` that its view `v` sees. `Sees R v` makes such a step one the
+model cannot match by a stutter; `Prod.fst` qualifies for every `R` (`sees_fst`), and `id`
+when `R` determines the model's handler state (`sees_id`).
+
+```lean
+structure FxFair (F : FxModel) : Prop where
+  fwf : F.fwfB = true
+  sub : F.subst.FairSub     -- at reachable states, each step of a fairness action is a `next` step
+
+theorem FxRefines.transfers_fair (hF : FxRefines F A f) (hL : FxFair F) (hc : F.Conforms R h t₀)
+    (hv : FxModel.Sees R v) (hb : F.Behavior h t₀ b) (hS : F.Served R h v b) :
+    ∃ (α : Behavior Val) (g : Nat → Nat), A.FairBehavior α ∧ StutterMap g ∧
+      ∀ n, evalM F.cfg .empty (Model.env (b (g n)).1) f = .ok (α n)
+
+structure FxProps (F : FxModel) : Prop where
+  wf : F.wfB = true
+  fair : FxFair F
+  guarded : ∀ φ ∈ F.props, φ.guarded = true
+  holds : ∀ φ ∈ F.props, (φ.fx true).Holds F.subst
+
+theorem FxProps.transfers (hF : FxProps F) (hc : F.Conforms R h t₀) (hv : FxModel.Sees R v)
+    (hb : F.Behavior h t₀ b) (hS : F.Served R h v b) : ∀ φ ∈ F.props, φ.SatOn F b
+-- φ.SatOn F b := φ.Sat F.subst (fun k => (b k).1) (fun _ => none) true 0
+```
+
+How:
+
+- `FxModel.served_subst`: a served behaviour has a fair behaviour of `F.subst` with the same
+  workload states up to stuttering (`Leslie.StutterExpands`). It is the instance without
+  hidden steps of `Composed`'s `EModel.hidden_served_subst_seg`, whose hypothesis on the views
+  was weakened for it (views of two types; a step the driver's view sees is seen by the
+  model's). The model's view is the whole world, so that fairness of `fair i` is the fairness
+  condition of `F.subst` (`fair_iff`).
+- `Temp.sat_stutter`, `Temp.sat_stutterRefines`: `Temp.Sat` does not tell a behaviour from a
+  stuttering expansion of it, for a formula whose step predicates all stand under a temporal
+  operator (`Temp.guarded`). A step predicate at the top of a formula is not invariant.
+- `Temp.fx`, `fx_sat`: a property of the workload's state as a property of `F.subst`'s pairs.
+  A step predicate is guarded by a change of the workload's state, so a step of the handler
+  alone is a stutter of the property on both sides.
+- `verifyFxFairK`, `verifyFxPropsK`/`N` decide `FxFair` and `FxProps` (`checkPropIn` on the
+  lifted property); `Surface.ElabRefinesFxFair`, `Surface.ElabPropsFx` state them of a file.
+  `elabFx` fills `FxModel.props` from the model's `properties`.
+
+Why `FairSub`: the matched behaviour takes the model's `fair i` where the driver took a step
+of `fair i`, and a simulation matches each run on its own, so that step is a `next` step
+only if the fairness action is a sub-action of `next`. It is decided per reachable state.
+
+Evidence (`Proofs/ElabFx.lean`, `decide +kernel`, Lean's three axioms):
+
+| Theorem | Statement |
+|---|---|
+| `tokenRingLive_transfers_fair` | `token_ring.spock` `live`: under every handler conforming to `Lossy`, every behaviour that serves `deliver` maps, up to stuttering, onto a fair behaviour of `ring_spec::main` |
+| `tokenRingLive_needs_served` | the negative: under `Lossy` itself, the behaviour that sends the token and then never delivers is not served and maps onto no fair behaviour of the spec (`starvesB_sound`) |
+| `tokenRingLive_arrives`, `tokenRingLive_arrives_transfers` | `FxProps` of `live` with the property "no holder leads to one holder", and that property for every served behaviour under a conforming handler; not shown of `lossy`, which lacks the fairness |
+
+Not done:
+
+- No corpus model with effects declares a temporal property: `tokenRingLive_arrives` builds
+  its property in Lean from the model's invariant. `ElabPropsFx` is proved of no file, and
+  `pipeline` has no command for it. `fxdiff` does not compare `FxModel.props`.
+- `Served` is assumed. Nothing here establishes it of a driver, and no finite log refutes it.
+- Handlers with hidden steps (`hidden_served_substH` applies when `FxModel` has them),
+  liveness under constraints, liveness on symmetry representatives.
+- `FxFair` is not part of `FxRefines`; a model whose fairness action is not a sub-action of
+  `next` gets the safety part only.
 
 ## Theorems
 

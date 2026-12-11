@@ -481,4 +481,252 @@ theorem served_subst (F : FxModel) (hw : F.wfB = true) (hf : F.fwfB = true)
 
 end FxModel
 
+/-! ## What a liveness verdict gives for a served driver -/
+
+/-- **The fairness hypotheses of the link**: the fairness actions pass the link's syntactic
+check, and each is a sub-action of `next` at the reachable states of the substituted model. -/
+structure FxFair (F : FxModel) : Prop where
+  fwf : F.fwfB = true
+  sub : F.subst.FairSub
+
+/-- `FxFair` on a tree that holds every reachable state of the substituted model. -/
+def fxFairOn (F : FxModel) (t : VTree) : Bool := F.fwfB && fairSubOn F.subst t
+
+theorem fxFairOn_sound {F : FxModel} {t : VTree}
+    (ht : ∀ s, Reachable F.subst.Init F.subst.Next s → s ∈ t.toList)
+    (h : fxFairOn F t = true) : FxFair F := by
+  simp only [fxFairOn, Bool.and_eq_true] at h
+  exact ⟨h.1, fairSubOn_sound ht h.2⟩
+
+/-- `FxFair`, for the kernel. -/
+def verifyFxFairK (F : FxModel) (fuel : Nat := 1000) : Bool :=
+  let t := SearchK.search F.subst fuel
+  coversB F.subst t && fxFairOn F t
+
+theorem verifyFxFairK_sound {F : FxModel} {fuel : Nat} (h : verifyFxFairK F fuel = true) :
+    FxFair F := by
+  simp only [verifyFxFairK, Bool.and_eq_true] at h
+  exact fxFairOn_sound (coversB_sound h.1) h.2
+
+/-- **The liveness part of a refinement verdict, for a served driver.** Under a handler that
+conforms, a behaviour that serves the model's fairness actions maps, through the mapping of
+the workload's state and up to stuttering, onto a fair behaviour `α` of the spec: `α n` is
+the image of the driver's state `g n`, for a stuttering map `g` (monotone, onto, steps of at
+most one). -/
+theorem FxRefines.transfers_fair {F : FxModel} {A : Model} {f : Expr} (hF : FxRefines F A f)
+    (hL : FxFair F) {τ V : Type} {R : τ → Val → Prop} {h : Handler FxOp τ Unit} {t₀ : τ}
+    (hc : F.Conforms R h t₀) {v : Val × τ → V} (hv : FxModel.Sees R v)
+    {b : Behavior (Val × τ)} (hb : F.Behavior h t₀ b) (hS : F.Served R h v b) :
+    ∃ (α : Behavior Val) (g : Nat → Nat), A.FairBehavior α ∧ StutterMap g ∧
+      ∀ n, evalM F.cfg .empty (Model.env (b (g n)).1) f = .ok (α n) := by
+  obtain ⟨b₂, hσ, g, hx, -⟩ := F.served_subst hF.wf hL.fwf hL.sub hc hv hb hS
+  obtain ⟨α, hα, hA⟩ := hF.refines.2.2 _ hσ
+  obtain ⟨g', hg', hb₂⟩ := hx.stutterRefines
+  refine ⟨α, g', hA, hg', fun n => ?_⟩
+  have h1 : (b (g' n)).1 = (b₂ n).1 := (hb₂ n).symm
+  rw [h1, ← hα n]
+  exact (FxModel.fxMap_eval f _ _).symm
+
+/-- A property of the workload's state holds of a behaviour of worlds: of its workload
+states, from the start. -/
+def Temp.SatOn {τ : Type} (φ : Temp) (F : FxModel) (b : Behavior (Val × τ)) : Prop :=
+  φ.Sat F.subst (fun k => (b k).1) (fun _ => none) true 0
+
+/-- **The temporal properties of a model with effects hold**: the link's hypotheses, on the
+fairness actions too; every property is guarded; and each, lifted to paired states
+(`Temp.fx`), holds of every fair behaviour of the substituted model. -/
+structure FxProps (F : FxModel) : Prop where
+  wf : F.wfB = true
+  fair : FxFair F
+  guarded : ∀ φ ∈ F.props, φ.guarded = true
+  holds : ∀ φ ∈ F.props, (φ.fx true).Holds F.subst
+
+/-- The properties hold of the model's own fair behaviours, on the workload's states. -/
+theorem FxProps.model {F : FxModel} (hF : FxProps F) {b : Behavior (Val × Val)}
+    (hb : F.subst.FairBehavior fun k => pairOf (b k)) : ∀ φ ∈ F.props, φ.SatOn F b :=
+  fun φ hφ => (fx_sat (ds := fun n => (b n).1) (cs := fun n => (b n).2) (fun _ => rfl)
+    φ _ true 0).1 (hF.holds φ hφ _ hb)
+
+/-- **Liveness transfers to every conforming handler, for a served driver.** If the
+properties hold of the model (`FxProps`), they hold of the workload's states of every
+behaviour, under a handler that conforms to the model's, that serves the model's fairness
+actions (`Served`, relative to what the model's handler can do). Nothing is asked of the
+handler beyond conformance. -/
+theorem FxProps.transfers {F : FxModel} (hF : FxProps F) {τ V : Type} {R : τ → Val → Prop}
+    {h : Handler FxOp τ Unit} {t₀ : τ} (hc : F.Conforms R h t₀) {v : Val × τ → V}
+    (hv : FxModel.Sees R v) {b : Behavior (Val × τ)} (hb : F.Behavior h t₀ b)
+    (hS : F.Served R h v b) : ∀ φ ∈ F.props, φ.SatOn F b := by
+  obtain ⟨b₂, hσ, g, hx, -⟩ := F.served_subst hF.wf hF.fair.fwf hF.fair.sub hc hv hb hS
+  intro φ hφ
+  exact (Temp.sat_stutterRefines hx.stutterRefines (hF.guarded φ hφ) _ true).1
+    (hF.model hσ φ hφ)
+
+/-- What `FxProps` asks, on a tree that holds every reachable state. -/
+def fxPropsOn (F : FxModel) (t : VTree) (fuel : Nat) : Bool :=
+  F.wfB && fxFairOn F t &&
+    F.props.all fun φ => φ.guarded && checkPropIn F.subst t fuel (φ.fx true)
+
+theorem fxPropsOn_sound {F : FxModel} {t : VTree} {fuel : Nat}
+    (ht : ∀ s, Reachable F.subst.Init F.subst.Next s → s ∈ t.toList)
+    (h : fxPropsOn F t fuel = true) : FxProps F := by
+  simp only [fxPropsOn, Bool.and_eq_true, List.all_eq_true] at h
+  exact ⟨h.1.1, fxFairOn_sound ht h.1.2, fun φ hφ => (h.2 φ hφ).1,
+    fun φ hφ => checkPropIn_sound ht (h.2 φ hφ).2⟩
+
+/-- `FxProps`, for the kernel. -/
+def verifyFxPropsK (F : FxModel) (fuel : Nat := 1000) : Bool :=
+  let t := SearchK.search F.subst fuel
+  coversB F.subst t && fxPropsOn F t fuel
+
+/-- `FxProps`, for the compiler. -/
+def verifyFxPropsN (F : FxModel) : Bool :=
+  match searchSorted F.subst with
+  | .ok S => coversB F.subst (Tree.ofList S) && fxPropsOn F (Tree.ofList S) (S.length + 1)
+  | .error _ => false
+
+theorem verifyFxPropsK_sound {F : FxModel} {fuel : Nat} (h : verifyFxPropsK F fuel = true) :
+    FxProps F := by
+  simp only [verifyFxPropsK, Bool.and_eq_true] at h
+  exact fxPropsOn_sound (coversB_sound h.1) h.2
+
+theorem verifyFxPropsN_sound {F : FxModel} (h : verifyFxPropsN F = true) : FxProps F := by
+  unfold verifyFxPropsN at h
+  split at h
+  · simp only [Bool.and_eq_true] at h
+    exact fxPropsOn_sound (coversB_sound h.1) h.2
+  · cases h
+
+/-! ## `Served` cannot be dropped -/
+
+/-- A trace is a prefix of the behaviour that idles at its last state. -/
+theorem isTrace_idle {M : Model} : ∀ {tr : List Val}, IsTrace M tr →
+    ∃ (σ : Behavior Val) (k : Nat) (s : Val), M.Init (σ 0) ∧ NextOrStutter M.Next σ ∧
+      tr.head? = some s ∧ ∀ i, k ≤ i → σ i = s
+  | [], h => h.elim
+  | [s], h => ⟨fun _ => s, 0, s, h, fun _ => .inr rfl, rfl, fun _ _ => rfl⟩
+  | s :: t :: rest, h => by
+    obtain ⟨σ, k, t', h0, hN, hk, hi⟩ := isTrace_idle h.1
+    have ht : t' = t := by simpa using hk.symm
+    subst ht
+    refine ⟨fun i => if i ≤ k then σ i else s, k + 1, s, by simpa using h0, fun i => ?_, rfl,
+      fun i hi' => by simp only [show ¬ i ≤ k by omega, ↓reduceIte]⟩
+    by_cases h1 : i + 1 ≤ k
+    · have h2 : i ≤ k := by omega
+      simp only [h1, h2, ↓reduceIte]
+      exact hN i
+    · by_cases h2 : i ≤ k
+      · have : i = k := by omega
+        subst this
+        simp only [h1, h2, ↓reduceIte]
+        exact .inl (hi i (Nat.le_refl _) ▸ h.2)
+      · simp only [h1, h2, ↓reduceIte]
+        exact .inr trivial
+
+/-- **A starved behaviour.** From a reachable state of the substituted model where fairness
+action `i` is enabled, the behaviour that idles there is a behaviour under the model's own
+handler (which conforms, `FxModel.conforms_self`) and does not serve `i`. -/
+theorem FxModel.idle_not_served (F : FxModel) (hw : F.wfB = true) (hf : F.fwfB = true)
+    {b : TypedTLA.Behavior (Val × Val)} {k i : Nat} {p : Bool × FAct} {w : Val × Val}
+    (hk : ∀ j, k ≤ j → b j = w) (hp : F.fairness[i]? = some p)
+    (hen : Enabled (F.subst.Act (F.fairSubst i)) (pairOf w)) :
+    ¬ F.Served Eq (hdOf F.cfg F.ops) id b := by
+  intro hS
+  have hQ : ∀ j, k ≤ j → F.Can Eq i (b j) := fun j hj =>
+    ⟨w, ⟨by rw [hk j hj], by rw [hk j hj]⟩, (F.fair_enabled_iff hw hf i w).2 hen⟩
+  have hno : ∀ t, ¬ Lentil.angle id (F.emodel.step (hdOf F.cfg F.ops) (.fair i))
+      (b (k + t)) (b (k + t + 1)) := fun t hs =>
+    hs.2 (by rw [hk (k + t) (by omega), hk (k + t + 1) (by omega)])
+  have := hS i p hp
+  by_cases hs : p.1 = true
+  · simp only [hs, ↓reduceIte] at this
+    obtain ⟨t, ht⟩ := this k fun m => ⟨0, hQ _ (by omega)⟩
+    exact hno t ht
+  · simp only [hs] at this
+    obtain ⟨t, ht⟩ := this k fun m => hQ _ (by omega)
+    exact hno t ht
+
+/-- **And no fair behaviour of the spec matches it**, where a fairness action of the spec is
+enabled at the image of the state it idles in. -/
+theorem FxModel.idle_unmatched (F : FxModel) {A : Model} {f : Expr} {τ : Type}
+    {b : TypedTLA.Behavior (Val × τ)} {k : Nat} {d a₀ : Val} (hk : ∀ j, k ≤ j → (b j).1 = d)
+    (hev : evalM F.cfg .empty (Model.env d) f = .ok a₀) {fa : Fair} (hfa : fa ∈ A.fairness)
+    (hen : Enabled (A.Act fa.act) a₀) :
+    ¬ ∃ (α : TypedTLA.Behavior Val) (g : Nat → Nat), A.FairBehavior α ∧ StutterMap g ∧
+      ∀ n, evalM F.cfg .empty (Model.env (b (g n)).1) f = .ok (α n) := by
+  rintro ⟨α, g, hA, hg, hα⟩
+  obtain ⟨N, hN⟩ := hg.unbounded k
+  have hc : ∀ n, N ≤ n → α n = a₀ := fun n hn => by
+    have := hα n
+    rw [hk (g n) (Nat.le_trans hN (hg.mono hn)), hev] at this
+    injection this with this
+    exact this.symm
+  have hno : ∀ m, N ≤ m → ¬ NonStutterStep (A.Act fa.act) (α m) (α (m + 1)) := fun m hm hs =>
+    hs.2 (by rw [hc m hm, hc (m + 1) (by omega)])
+  have hfair := hA.2.2 (fa.on A) (List.mem_map_of_mem hfa)
+  have hstep : ¬ ∀ j, ∃ m, m ≥ j ∧ NonStutterStep (A.Act fa.act) (α m) (α (m + 1)) := fun hh => by
+    obtain ⟨m, hm, hs⟩ := hh N
+    exact hno m hm hs
+  unfold FairOn.Holds at hfair
+  simp only [Fair.on] at hfair
+  by_cases hst : fa.strong = true
+  · simp only [hst, ↓reduceIte] at hfair
+    rcases hfair with ⟨j, hj⟩ | hh
+    · exact hj (max j N) (Nat.le_max_left _ _) (by rw [hc _ (Nat.le_max_right _ _)]; exact hen)
+    · exact hstep hh
+  · simp only [hst] at hfair
+    rcases hfair with hh | hh
+    · obtain ⟨m, hm, hd⟩ := hh N
+      exact hd (by rw [hc m hm]; exact hen)
+    · exact hstep hh
+
+/-- A state where a fairness action of the model is enabled and, at its image, one of the
+spec's. -/
+def starvedAt (F : FxModel) (A : Model) (f : Expr) : Val → Bool
+  | .pair d c =>
+    ((List.range F.fairness.length).any fun i =>
+      enabledIn (succs F.subst (F.fairSubst i) (.pair d c)) (.pair d c)) &&
+    match evalM F.cfg .empty (Model.env d) f with
+    | .ok a₀ => A.fairness.any fun fa => enabledIn (succs A fa.act a₀) a₀
+    | .err => false
+  | _ => false
+
+/-- A trace of the substituted model to such a state. -/
+def starvesB (F : FxModel) (A : Model) (f : Expr) (fuel : Nat := 1000) : Bool :=
+  let tr := findWhere F.subst (starvedAt F A f) fuel
+  F.wfB && F.fwfB && isTraceB F.subst tr && match tr.head? with
+    | some s => starvedAt F A f s
+    | none => false
+
+/-- **`Served` cannot be dropped**: the model's own handler conforms, and under it some
+behaviour (a replayed trace, then idling) does not serve the fairness actions and maps onto
+no fair behaviour of the spec, up to stuttering. -/
+theorem starvesB_sound {F : FxModel} {A : Model} {f : Expr} {fuel : Nat}
+    (h : starvesB F A f fuel = true) :
+    F.Conforms Eq (hdOf F.cfg F.ops) pre ∧ ∃ b, F.Behavior (hdOf F.cfg F.ops) pre b ∧
+      ¬ F.Served Eq (hdOf F.cfg F.ops) id b ∧
+      ¬ ∃ (α : Behavior Val) (g : Nat → Nat), A.FairBehavior α ∧ StutterMap g ∧
+        ∀ n, evalM F.cfg .empty (Model.env (b (g n)).1) f = .ok (α n) := by
+  simp only [starvesB, Bool.and_eq_true] at h
+  obtain ⟨⟨⟨hw, hf⟩, ht⟩, hs⟩ := h
+  refine ⟨F.conforms_self, ?_⟩
+  obtain ⟨σ, k, s, h0, hN, hhd, hi⟩ := isTrace_idle (isTraceB_sound ht)
+  rw [hhd] at hs
+  obtain ⟨b, hb, hσ⟩ := F.subst_behavior_split hw h0 hN
+  cases s with
+  | pair d c =>
+    simp only [starvedAt, Bool.and_eq_true, List.any_eq_true, List.mem_range] at hs
+    obtain ⟨⟨i, hil, hen⟩, hs2⟩ := hs
+    have hk : ∀ j, k ≤ j → b j = (d, c) := fun j hj => by
+      have h1 : Val.pair (b j).1 (b j).2 = Val.pair d c := (hσ j).symm.trans (hi j hj)
+      injection h1 with h1 h2
+      exact Prod.ext h1 h2
+    refine ⟨b, hb, F.idle_not_served hw hf hk (List.getElem?_eq_getElem hil)
+      (enabledIn_succs.1 hen), ?_⟩
+    split at hs2
+    · next a₀ hev =>
+      obtain ⟨fa, hfa, hen'⟩ := List.any_eq_true.1 hs2
+      exact F.idle_unmatched (fun j hj => by rw [hk j hj]) hev hfa (enabledIn_succs.1 hen')
+    · cases hs2
+  | _ => simp [starvedAt] at hs
+
 end Pipeline
