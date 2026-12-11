@@ -24,7 +24,7 @@ and a label is an action id with its arguments other than the state.
   carrier. `split L.cf s = (plug L.cf s P, t)` and `join` are inverse on states with a carrier
   (`join_split`).
 * Action of label `l`: `translate L l.1` if `labelB L l` holds (the discipline checker accepts
-  the term, the action is not `init`, the call is well-formed), run on the frame of the data
+  the term with reads, `disciplineRB`; the action is not `init`; the call is well-formed), run on the frame of the data
   state; a label the check refuses has no run. Nothing in the definition mentions the IR's
   denotation: the action is the translator's output.
 * The IR side is the denotation alone: `IRInit`, `IRStep c fuel l s s'` (a good run of
@@ -75,7 +75,8 @@ with effects the translator builds.
 | `EModel.behaviour_subst`, up to the bound | `ir_within_prefix`, `ir_behaviour_subst_within`, `ir_behaviour_subst_data` (Constraints) | yes | `Emitted`, `SafeG` | `HSim`, initial handler states related to `t₀`; the prefix is within the guard |
 | `Prog.attempts_sim`, `Prog.acheck_exact`, up to the bound | `ir_linesG`, `ir_attempts_pathG`, `ir_explains_pathG`, `ir_acheck_soundG`: a path within the guard, or `LeavesAt` | yes | `Emitted`, `SafeG`, start or frontier reached within the guard | as the unguarded rows |
 | `Source.source_handle`, `Source.source_fail` | `irConservative_handle`: successors of the IR action = good outcomes of `Prog.handle` on the translated term; a failing run of the handled term is a failing run of the IR action (`ir_fail_of_handle`, one direction) | yes | `c.prog = L.prog`, `OpsPair`; per label and state as `ofIR_step_iff` | none |
-| `Prog.driver_commit` | `ir_driver_commit` | yes | `c.prog = L.prog`, `OpsPair`, carrier at `s`, no failing run at `s` | `HSim R h₁ hd`, `Total h₁`, `h₁` without loops |
+| `Prog.driver_commitR` | `ir_driver_commitR`: as below, or every operation of the prefix is a read | yes | `c.prog = L.prog`, `OpsPair`, carrier at `s`, no failing run at `s` | `HSim R h₁ hd`, `Total h₁`, `h₁` without loops |
+| `Prog.driver_commit` | `ir_driver_commit` | yes | as above, and the label passes the strict check (`strictB`: a read counts as an operation) | as above |
 | `Prog.attempts_sim` | `ir_attempts_path`: the lines of an execution are a path of `IRStep`s | yes | `Emitted`, `Safe`, lines' labels in `labels` | `HSim`, `FSim keep R Eq h₁` |
 | `Prog.acheck_exact` | `ir_acheck_sound`: an end the validator's answer allows is reached by an `IRLine` path of the log's lines from a state of the frontier; a live end is `split` of the path's end. `ir_not_rejected_path`: a log that is not rejected is an IR path | yes | `Emitted`, `Safe`, frontier = `split` of reachable states, lines' labels in `labels` | none (no driver) |
 | `Prog.checkLines_sound`, `Prog.verdict_exact` | `ir_checkLines_sound`, `ir_verdict_sound`: the same for logs of lines. `ir_lines_complete`, `ir_verdict_complete`: an IR path is accepted on the log with its actions, its observations and the operations its terms perform | yes | `Emitted`; soundness also `Safe` | none |
@@ -88,9 +89,10 @@ with effects the translator builds.
 | `Prog.soundness` | `ir_soundness`: a `wlp` postcondition holds of every `IRStep` successor | yes | `c.prog = L.prog`, `OpsPair`, `labelB l`, carrier at `s` | none; `Refines hd sp` for the contract |
 
 The shape hypotheses of the originals (`Committed`, `NoLoop`, `Listed`, `Searchable`) are not
-hypotheses here: they hold of every `EModel.ofIR` (`committed_irAct`, `noLoop_irAct`,
+hypotheses here: they hold of every `EModel.ofIR` (`committedR_irAct`, `noLoop_irAct`,
 `listed_irAct`, `searchable_ofIR`), because the translator emits no loop and `labelB` decided
-the commit rule.
+the commit rule with reads; `Committed` itself holds of a label that passes `strictB`
+(`committed_irAct`).
 
 ### What "never rejected" says of the IR
 

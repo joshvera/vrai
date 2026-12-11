@@ -46,3 +46,25 @@ jobs:
           cargo +1.97 build -q --release --bin spock
       - name: prove ewd998 and kill the mutants
         run: ci/proof_certs.sh
+  # Determinism (the Diffo audit): every corpus file whose check takes under 2 s (134 of 151
+  # locally) gives the same JSON report (verdict, counterexample, counts, levels, model order)
+  # again, at 1, 2 and 3 workers, on the VM, from a cold and a warm cache; the same cover
+  # witnesses at 1 worker and on the VM; the same case files, byte for byte. About 15 minutes
+  # on 4 cores. See ci/determinism.py.
+  determinism:
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: spock
+      - name: build spock
+        working-directory: spock
+        run: |
+          rustup toolchain install 1.97 --profile minimal
+          cargo +1.97 build -q --release --bin spock
+      - name: the check reports planted differences, and only those
+        run: python3 ci/determinism.py planted spock/target/release/spock
+      - name: the same answers on every run, worker count, backend and cache state
+        run: python3 ci/determinism.py check spock/target/release/spock --max-reference 2 --min-compared 120

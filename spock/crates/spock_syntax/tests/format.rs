@@ -342,3 +342,15 @@ fn diverse_whitespace_and_comments_preserve_the_valid_stream() {
         assert!(variants.insert(source), "duplicate whitespace variant");
     }
 }
+
+#[test]
+fn a_parenthesized_multiline_tuple_takes_its_trailing_comma_inside_the_parentheses() {
+    // The tuple's span covers the outer parentheses; a comma after them would make `(t,)`.
+    let source = "const C: (Int, Int, Int) = ((aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, cccccccccccccccccccccccccc));";
+    let expected = "const C: (Int, Int, Int) = (\n    (\n        aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,\n        bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,\n        cccccccccccccccccccccccccc,\n    )\n);\n";
+    assert_eq!(stable(source), expected);
+    // Random tree 44/252518 of the parser round trip under seed 44.
+    stable(
+        "type R = ((1_0u16, self, via))..=any 9223372036854775807: -9223372036854775808..=9223372036854775807, within() in x { require false; require let () = via::Some; s };",
+    );
+}
