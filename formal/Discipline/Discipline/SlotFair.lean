@@ -27,14 +27,14 @@ theorem deliverL_mem : deliverL ∈ ringLabels := by simp [ringLabels, deliverL]
 
 /-- The worlds of the slot driver that stand for a state the IR model reaches. -/
 def SlotInv (w : Val × Option Nat) : Prop :=
-  ∃ s, IRReach c fuel ringLabels s ∧ w.1 = plug L.cf s P ∧ carrier L.cf s = some (encS w.2)
+  ∃ s, IRReach c fuel ringLabels s ∧ w.1 = plugL L.cf s P ∧ carrierL L.cf s = some (encS w.2)
 
 /-- `deliver_good_slot`, from membership in the listed states instead of `Reachable`. -/
 theorem deliver_good_upTo {s : Val} (hs : s ∈ upTo c fuel K) {x : Option Nat}
-    (ht : carrier L.cf s = some (encS x)) {s' : Val} (hs' : IRStep c fuel deliverL s s') :
+    (ht : carrierL L.cf s = some (encS x)) {s' : Val} (hs' : IRStep c fuel deliverL s s') :
     ∃ log d x', SEval slot encS (Td.term.toTm (L.den c fuel))
         (env0 Td (frame0 L deliver s []) x) () log (.ok (d, x') ()) ∧
-      s' = plug L.cf d (encS x') := by
+      s' = plugL L.cf d (encS x') := by
   have h := List.all_eq_true.1 slot_checks s hs
   have hk := List.all_eq_true.1 checks s hs
   simp only [Bool.and_eq_true] at hk
@@ -59,15 +59,15 @@ theorem slot_reflects_deliver :
   rintro ⟨d₁, x⟩ ⟨d₂, t₂⟩ ⟨s, hr, h1, hc⟩ ⟨hW1, hW2⟩ ⟨w₂', ⟨⟨hst, hne⟩, -⟩⟩
   simp only at h1 hc hW1 hW2
   subst h1 hW1 hW2
-  have hsplit : ((plug L.cf s P, encS x) : Val × Val) = split L.cf s := (split_fst hc).symm
+  have hsplit : ((plugL L.cf s P, encS x) : Val × Val) = split L.cf s := (split_fst hc).symm
   rw [hsplit] at hst hne
   obtain ⟨s', ⟨hst', hne'⟩, rfl⟩ :=
     (angle_step_iff ring_emitted ring_safe (fun w => w.1) deliverL_mem hr w₂').1 ⟨hst, hne⟩
   have hmem : s ∈ upTo c fuel K := reach_of_check ring_invariant_check hr
   obtain ⟨log, d, x', hse, rfl⟩ := deliver_good_upTo hmem hc hst'
-  have hne'' : plug L.cf d P ≠ plug L.cf s P := by
-    simp only [split, plug_plug] at hne'; exact hne'
-  refine ⟨(plug L.cf d P, x'), ⟨⟨?_, hne''⟩, fun h => hne'' (congrArg Prod.fst h)⟩⟩
+  have hne'' : plugL L.cf d P ≠ plugL L.cf s P := by
+    simp only [split, plugL_plugL] at hne'; exact hne'
+  refine ⟨(plugL L.cf d P, x'), ⟨⟨?_, hne''⟩, fun h => hne'' (congrArg Prod.fst h)⟩⟩
   refine (step_seval slot encS deliverL _ x _).2
       ⟨Td, translateD_ok, ring_emitted.labels _ deliverL_mem, log, d, x', ?_, rfl⟩
   rw [frame0_plug]; exact hse
@@ -88,8 +88,8 @@ theorem slot_fair_subst {b₁ : Behavior (Val × Option Nat)}
       (· = deliverL) (fun _ => False) b₁) :
     ∃ e, IRBehavior c fuel ringLabels e ∧
       WeakFair (Lentil.angle (fun s => (split L.cf s).1) (IRStep c fuel deliverL)) e ∧
-      ∀ k, (b₁ k).1 = plug L.cf (e k) P ∧
-        ∃ t, carrier L.cf (e k) = some t ∧ t = encS (b₁ k).2 := by
+      ∀ k, (b₁ k).1 = plugL L.cf (e k) P ∧
+        ∃ t, carrierL L.cf (e k) = some t ∧ t = encS (b₁ k).2 := by
   obtain ⟨e, he, hwf, -, hk⟩ := ir_fair_subst ring_emitted ring_safe slot_hsim
     (I₁ := (· = none)) (fun _ h => h ▸ t₀_slot) (v₁ := fun w => w.1) (v₂ := fun w => w.1)
     (wf := (· = deliverL)) (sf := fun _ => False) (Inv := SlotInv)
@@ -126,7 +126,7 @@ def pick (s : Val) : Val := (ringSuccs s).headD s
 /-- The kernel's check: at each listed state `pick` is a successor that changes the data
 state, stays among the listed states, and `deliver` is enabled here or after the pick. -/
 theorem cycle_check : ((upTo c fuel K).all fun s =>
-    !(ringSuccs s).isEmpty && !valEq (plug L.cf (pick s) P) (plug L.cf s P) &&
+    !(ringSuccs s).isEmpty && !valEq (plugL L.cf (pick s) P) (plugL L.cf s P) &&
       (upTo c fuel K).any (valEq (pick s)) && (isDel s || isDel (pick s))) = true := by
   decide +kernel
 
@@ -138,7 +138,7 @@ def cyc : Nat → Val
   | k + 1 => pick (cyc k)
 
 theorem check_at {s : Val} (hs : s ∈ upTo c fuel K) :
-    (ringSuccs s).isEmpty = false ∧ valEq (plug L.cf (pick s) P) (plug L.cf s P) = false ∧
+    (ringSuccs s).isEmpty = false ∧ valEq (plugL L.cf (pick s) P) (plugL L.cf s P) = false ∧
       pick s ∈ upTo c fuel K ∧ (isDel s = true ∨ isDel (pick s) = true) := by
   have h := List.all_eq_true.1 cycle_check s hs
   simp only [Bool.and_eq_true, Bool.not_eq_true', Bool.or_eq_true] at h
@@ -152,9 +152,9 @@ theorem cyc_upTo (k : Nat) : cyc k ∈ upTo c fuel K := by
   | succ k ih => exact (check_at ih).2.2.1
 
 /-- The slot a listed state's carrier encodes. -/
-theorem slot_of_upTo {s : Val} (hs : s ∈ upTo c fuel K) : ∃ x, carrier L.cf s = some (encS x) := by
+theorem slot_of_upTo {s : Val} (hs : s ∈ upTo c fuel K) : ∃ x, carrierL L.cf s = some (encS x) := by
   have h := List.all_eq_true.1 slot_checks s hs
-  cases hc : carrier L.cf s with
+  cases hc : carrierL L.cf s with
   | none => rw [hc] at h; cases h
   | some t =>
     rw [hc] at h
@@ -166,29 +166,31 @@ theorem slot_of_upTo {s : Val} (hs : s ∈ upTo c fuel K) : ∃ x, carrier L.cf 
 /-- The slot along the path. -/
 noncomputable def cycSlot (k : Nat) : Option Nat := Classical.choose (slot_of_upTo (cyc_upTo k))
 
-theorem cycSlot_spec (k : Nat) : carrier L.cf (cyc k) = some (encS (cycSlot k)) :=
+theorem cycSlot_spec (k : Nat) : carrierL L.cf (cyc k) = some (encS (cycSlot k)) :=
   Classical.choose_spec (slot_of_upTo (cyc_upTo k))
 
 /-- The behaviour over the one-slot network. -/
-noncomputable def slotCycle : Behavior (Val × Option Nat) := fun k => (plug L.cf (cyc k) P, cycSlot k)
+noncomputable def slotCycle : Behavior (Val × Option Nat) := fun k => (plugL L.cf (cyc k) P, cycSlot k)
 
 /-- The slot after a good run is the slot the successor's carrier encodes. -/
-theorem slot_after {d s' : Val} {x' y : Option Nat} (h : s' = plug L.cf d (encS x'))
-    (hc : carrier L.cf s' = some (encS y)) : y = x' := by
+theorem slot_after {d s' : Val} {x' y : Option Nat} (h : s' = plugL L.cf d (encS x'))
+    (hc : carrierL L.cf s' = some (encS y)) : y = x' := by
   subst h
+  have hcf : L.cf = [L.cf.head!] := by decide +kernel
+  rw [hcf, carrierL_one, plugL_one] at hc
   exact encS_inj (carrier_plug hc)
 
 /-- A `deliver` successor at a listed state is a step of the slot-bound `deliver`. -/
 theorem slot_step_deliver {s s' : Val} (hs : s ∈ upTo c fuel K) {x y : Option Nat}
-    (hc : carrier L.cf s = some (encS x)) (hc' : carrier L.cf s' = some (encS y))
+    (hc : carrierL L.cf s = some (encS x)) (hc' : carrierL L.cf s' = some (encS y))
     (hst : IRStep c fuel deliverL s s') :
-    (EModel.ofIR L c fuel ringLabels).step slot deliverL (plug L.cf s P, x) (plug L.cf s' P, y) := by
+    (EModel.ofIR L c fuel ringLabels).step slot deliverL (plugL L.cf s P, x) (plugL L.cf s' P, y) := by
   obtain ⟨log, d, x', hse, hs'⟩ := deliver_good_upTo hs hc hst
   cases slot_after hs' hc'
   refine (step_seval slot encS deliverL _ x _).2
     ⟨Td, translateD_ok, ring_emitted.labels _ deliverL_mem, log, d, y, ?_, ?_⟩
   · rw [frame0_plug]; exact hse
-  · rw [hs', plug_plug]
+  · rw [hs', plugL_plugL]
 
 theorem passL_mem {i : Nat} (hi : i < 3) : ((pass, argsAt i) : Label) ∈ ringLabels := by
   rcases i with _ | _ | _ | i
@@ -199,10 +201,10 @@ theorem passL_mem {i : Nat} (hi : i < 3) : ((pass, argsAt i) : Label) ∈ ringLa
 
 /-- A `pass(i)` successor at a listed state is a step of the slot-bound `pass(i)`. -/
 theorem slot_step_pass {s s' : Val} (hs : s ∈ upTo c fuel K) {i : Nat} (hi : i < 3)
-    {x y : Option Nat} (hc : carrier L.cf s = some (encS x))
-    (hc' : carrier L.cf s' = some (encS y)) (hmem : s' ∈ succs c fuel pass (s :: argsAt i)) :
-    (EModel.ofIR L c fuel ringLabels).step slot (pass, argsAt i) (plug L.cf s P, x)
-      (plug L.cf s' P, y) := by
+    {x y : Option Nat} (hc : carrierL L.cf s = some (encS x))
+    (hc' : carrierL L.cf s' = some (encS y)) (hmem : s' ∈ succs c fuel pass (s :: argsAt i)) :
+    (EModel.ofIR L c fuel ringLabels).step slot (pass, argsAt i) (plugL L.cf s P, x)
+      (plugL L.cf s' P, y) := by
   have h := List.all_eq_true.1 slot_checks s hs
   rw [hc] at h
   simp only [Option.bind_some] at h
@@ -218,7 +220,7 @@ theorem slot_step_pass {s s' : Val} (hs : s ∈ upTo c fuel K) {i : Nat} (hi : i
     refine (step_seval slot encS (pass, argsAt i) _ x _).2
       ⟨T, translate_ok, ring_emitted.labels _ (passL_mem hi), log, d, y, ?_, ?_⟩
     · rw [frame0_plug]; exact hse
-    · rw [hs', plug_plug]
+    · rw [hs', plugL_plugL]
 
 /-- Each step of `slotCycle` is a step of a ring label over the slot, and a `deliver` step
 where `deliver` is enabled. -/

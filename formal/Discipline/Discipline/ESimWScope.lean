@@ -85,9 +85,9 @@ operation `fill`, which the slot answers with a harness failure and the IR's han
 result. -/
 theorem slot_not_esimW : ¬ ESimW (fun s t => t = encS s) slot (hd (L.den c fuel)) := by
   intro hE
-  have hr : (slot Val (.fill (.map []))).Run none (.err (.unsupported
+  have hr : (slot Val (.fill [] (.map []))).Run none (.err (.unsupported
       "the driver has no per-key carrier") none) := Act.run_det.2 rfl
-  obtain ⟨e', s₂', h⟩ := hE Val (.fill (.map [])) none (encS none) _ none rfl hr
+  obtain ⟨e', s₂', h⟩ := hE Val (.fill [] (.map [])) none (encS none) _ none rfl hr
   change (Act.bind Act.get fun t =>
     Act.bind (Act.set (fillMap [] t)) fun _ => Act.pure P).Run (encS none) (.err e' s₂') at h
   rw [Act.run_get_bind, Act.run_bind] at h
