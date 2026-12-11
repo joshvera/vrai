@@ -1,0 +1,757 @@
+\documentclass[acmsmall,nonacm,screen,acmthm=false]{acmart}
+
+% Draft. Do not distribute outside the project without asking the authors.
+% Placeholders are marked \placeholder{...}; they render as red boxes and must
+% all be filled from measured runs before any release. No number inside a
+% placeholder is a result.
+
+\usepackage{stmaryrd}
+\usepackage{tabularx}
+\usepackage{listings}
+\usepackage{enumitem}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\emergencystretch=1.5em
+
+\definecolor{vulcan}{HTML}{167282}
+\definecolor{vulcanbg}{HTML}{F5F8F8}
+\definecolor{codegray}{HTML}{556066}
+\definecolor{rulegray}{HTML}{D5DCDE}
+\definecolor{phred}{HTML}{B3261E}
+\hypersetup{colorlinks=true,linkcolor=vulcan,citecolor=vulcan,urlcolor=vulcan}
+
+\settopmatter{printacmref=false,printccs=false,printfolios=true}
+\renewcommand\footnotetextcopyrightpermission[1]{}
+\setlength{\abovecaptionskip}{6pt}
+\setlength{\textfloatsep}{14pt plus 2pt minus 4pt}
+\setlength{\floatsep}{12pt plus 2pt minus 2pt}
+
+\theoremstyle{definition}
+\newtheorem{definition}{Definition}[section]
+\theoremstyle{plain}
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{corollary}[theorem]{Corollary}
+\theoremstyle{remark}
+\newtheorem{remark}{Remark}[section]
+
+\lstdefinelanguage{Spock}{
+  morekeywords={type,struct,impl,action,fn,model,let,require,any,all,choose,in,if,else,match,for,self,Self,true,false,invariants,properties,inductive,fairness,deadlock,const,symmetry,init,next,interface,sum},
+  sensitive=true,
+  morecomment=[l]{//},
+  morestring=[b]"
+}
+\lstdefinelanguage{Lean4}{
+  morekeywords={inductive,structure,def,theorem,lemma,where,match,with,if,then,else,fun,let,in,by,Prop,Type,noncomputable,abbrev,deriving,namespace,end,exists,forall},
+  sensitive=true,
+  morecomment=[l]{--},
+  morestring=[b]"
+}
+\lstset{
+  basicstyle=\ttfamily\footnotesize,
+  keywordstyle=\bfseries\color{vulcan},
+  commentstyle=\color{codegray},
+  stringstyle=\color{teal!60!black},
+  backgroundcolor=\color{vulcanbg},
+  frame=single,
+  rulecolor=\color{rulegray},
+  framerule=0.4pt,
+  xleftmargin=6pt,
+  xrightmargin=6pt,
+  aboveskip=0pt,
+  belowskip=0pt,
+  columns=fullflexible,
+  keepspaces=true,
+  showstringspaces=false,
+  breaklines=true
+}
+
+\newcommand{\ttla}{\textsc{Typed TLA}}
+\newcommand{\tla}{\textsc{TLA+}}
+\newcommand{\spock}{Spock}
+\newcommand{\vrai}{\textsc{Vrai}}
+\newcommand{\sem}[1]{\llbracket #1 \rrbracket}
+\newcommand{\kw}[1]{\ensuremath{\mathsf{#1}}}
+\newcommand{\Act}{\kw{Act}}
+\newcommand{\Prog}{\kw{Prog}}
+\newcommand{\Run}{\kw{Run}}
+\newcommand{\Halts}{\kw{Halts}}
+\newcommand{\Diverges}{\kw{Diverges}}
+\newcommand{\wlp}{\kw{wlp}}
+\newcommand{\wpD}{\kw{wp}^{D}}
+\newcommand{\wpop}{\kw{wp}}
+\newcommand{\wpA}{\kw{wp}^{\exists}}
+\newcommand{\toT}{\kw{toTransition}}
+\newcommand{\WF}{\mathsf{WF}}
+\newcommand{\SF}{\mathsf{SF}}
+\newcommand{\idrel}{\mathrm{Id}}
+\newcommand{\leanid}[1]{\texttt{\small #1}}
+\newcommand{\ub}{\_\allowbreak}
+\newcommand{\placeholder}[1]{\par\smallskip\noindent\fcolorbox{phred}{phred!6}{\parbox{0.95\linewidth}{\small\color{phred}\textbf{PLACEHOLDER.} #1}}\par\smallskip}
+\newcommand{\ph}[1]{\fcolorbox{phred}{phred!6}{\small\color{phred}\textbf{[#1]}}}
+
+\begin{document}
+
+\title{\textsc{Vrai}: Typed TLA with Effects}
+\subtitle{One handler, three proved readings}
+
+\author{Josh Vera}
+\affiliation{%
+  \institution{Affiliation TBD}
+  \country{TBD}}
+\author{Co-authors to be decided}
+\affiliation{%
+  \institution{TBD}
+  \country{TBD}}
+\authorsaddresses{}
+
+\begin{abstract}
+A model of a distributed system calls operations on a network or a disk whose meaning differs from model to model, and whose real implementation is the thing under test. \ttla{} gives one transition system to a specification's model checker, prover and trace validator, but only for a closed action calculus with no such parameter.
+
+We present \vrai{}, \ttla{} with effects, and its semantics in Lean~4. An effect is a signature of operations and a handler gives each operation a program in a small \emph{step layer} (atomic step, bind, loop) whose meaning is two inductive predicates, $\Run$ and $\Halts$, so that failing, blocking and diverging stay three outcomes. Our thesis is that \emph{a handler is one object with three proved readings}. To the checker it is successor enumeration: the transitions of a handled program are exactly its logged runs. To the prover it is a contract: a triple proved against an operation specification holds under every handler that refines it, and refining the specification a handler defines is inclusion of outcomes. To the trace validator it is the boundary an implementation is tested at: a validator verdict is exact whenever it did not give up, and a log written by a driver that forward-simulates the model's handler on good outcomes, and whose failed attempts the model matches, is never rejected, failed attempts included. The temporal layer is \ttla{}'s, unchanged, reached through a proved bridge. Handlers are first-order and have no \texttt{resume}, so effects are definable by substitution, as with \tla{}'s \texttt{INSTANCE}; what \vrai{} contributes is the discipline that makes the three readings agree (opacity, linearity, errors as results, commit) and the theorems it buys. Each of three design decisions is forced, in the sense that the named alternative provably loses something a checker needs; the step layer is related to \ttla{}, Veil and Velvet by embedding theorems with stated boundaries; and its quotient is a lawful monad.
+
+The Lean development has no \texttt{sorry} and uses Lean's three standard axioms. It is a semantics, not a verified tool: the Rust engine of Spock, \vrai{}'s checker, is tested against it and not proved, and the front end is trusted. The Veil and Velvet theorems are proved on Lean~4.36 transcriptions, and a Lean~4.35 interop package proves those transcriptions equal to the originals. A case study checks the embedded database redb against a \vrai{} model of its storage protocol under power loss.
+\end{abstract}
+
+\keywords{TLA+, Typed TLA, algebraic effects, handlers, Lean 4, weakest preconditions, trace validation, model-based testing, refinement}
+
+\maketitle
+\raggedbottom
+
+\paragraph{Draft status and artifact scope.}
+This is a working draft, split from an earlier combined draft; the companion paper~\cite{vera2026certs} covers refinement certificates and translation validation. Red boxes mark results that are not yet proved or measured; no statement or number in a red box is a result. The Lean development is in the private repository \texttt{joshvera/spock-composed-semantics}: the step layer, embeddings, effects and temporal bridge on \texttt{main} at \texttt{d5f4622} (\texttt{formal/Composed}, 7,272 Lean lines at that commit), and the lawful-monad quotient of Section~\ref{sec:lawful} on \texttt{main} at \texttt{af3b832}, and the token ring of Figure~\ref{fig:intro-spec} on \texttt{main} at \texttt{e61c7cf}. The Rust implementation of effects and effect traces is on the branch of pull request~1 at \texttt{0e3dfa9}. \spock{} is the fork \texttt{joshvera/spock}, branch \texttt{test-generation}, at \texttt{ced3c59}; \ttla{}'s mechanization is copied from \texttt{07d728b}. Velvet, Veil, Loom and Lentil pin Lean~4.35 and the development is on Lean~4.36, so their definitions are \emph{transcribed} at pinned commits with a citation per definition; theorems about them are theorems about the transcriptions (Section~\ref{sec:embed}). None of these proofs verifies the Rust engine, its JIT, the front end, or an application.
+
+% ============================================================================
+\section{Introduction}
+\label{sec:intro}
+
+Figure~\ref{fig:intro-spec} is a token ring whose network is a parameter. The ring's actions use an interface, \texttt{Net}, and each model binds the interface to a handler: an unordered bag, a FIFO queue, or a network that may lose the token and say so. Three engines read this file. The model checker explores each model. The prover should establish the ring's invariant, at most one holder, once, against what all three networks promise. The trace validator gets logs from a real system in which a network library \emph{is} the handler, and must decide whether the library's \texttt{send} and \texttt{recv} results are ones the model allows.
+
+\begin{figure}[tbp]
+\begin{lstlisting}[language=Spock]
+interface Net {
+    action new() -> Net;
+    action send(self, to: Node, m: Msg) -> (Net, Sent);
+    action recv(self) -> (Net, (Node, Msg));
+}
+struct Bag { flight: Set<(Node, Msg)> }
+impl Bag {
+    action send(self, to: Node, m: Msg) -> (Bag, Sent) {
+        (Bag { flight: self.flight | {(to, m)} }, Sent::Delivered)
+    }
+    action recv(self) -> (Bag, (Node, Msg)) {
+        any p in self.flight { (Bag { flight: self.flight - {p} }, p) }
+    }
+}
+struct State { has: Map<Node, Bool>, net: Net }
+impl State {
+    action pass(self, n: Node) -> State {
+        require self.has[n];
+        let (net, sent) = self.net.send((n + 1) % N, Msg::Token);
+        match sent {
+            Sent::Delivered => State { ..self, has: self.has.update(n, false), net },
+            Sent::Lost => State { ..self, net },     // a lost send is a result
+        }
+    }
+    action deliver(self) -> State {
+        let (net, (to, m)) = self.net.recv();      // committed: no guard after this
+        match m { Msg::Token => State { ..self, has: self.has.update(to, true), net } }
+    }
+}
+model bag  { type Net = Bag;  const N = 3; init = State::init; next = State::next;
+             invariants = [State::at_most_one]; }
+model fifo { ..bag; type Net = Fifo; }
+model lossy { ..bag; type Net = Lossy; }
+\end{lstlisting}
+\caption{A token ring over a network effect, abridged from \texttt{spock/examples/effects/token\_ring.spock} (\texttt{Fifo}, \texttt{Lossy}, \texttt{init} and \texttt{next} elided).}
+\label{fig:intro-spec}
+\end{figure}
+
+\ttla{}~\cite{ostera2026typedtla} gives one transition system to these engines for a closed calculus: guards, choice over finite sets, and the next state as a value. It has no way to say that \texttt{send} is a parameter, and so no way to say that the invariant holds for every network satisfying a contract, or that an implementation's network conforms to the model's.
+
+\paragraph{Thesis.}
+\emph{A handler is one object with three proved readings}, one per engine:
+\begin{enumerate}[leftmargin=1.5em,itemsep=2pt,topsep=3pt]
+  \item \textbf{Checker: successors.} The transitions of a program run under a handler are exactly its logged runs that end well (\leanid{toTransition\ub handle}), so enumerating successors of \texttt{deliver} is enumerating the outcomes of \texttt{Bag.recv}, once per message.
+  \item \textbf{Prover: contract.} A partial-correctness precondition proved against an operation specification holds under every handler that refines it (total correctness does not transfer: a handler with no outcomes refines everything) (\leanid{soundness}), and refining the specification a handler defines is inclusion of outcomes (\leanid{refines\ub specOf\ub iff}); a contract \emph{is} a handler.
+  \item \textbf{Validator: trace boundary.} A validator's verdict on a log of operations is exact whenever it did not give up (\leanid{verdict\ub exact}), and a log written by a driver that simulates the model's handler on good outcomes ($\kw{HSim}$) and on failed attempts ($\kw{FSim}$) is never rejected, failed attempts included (\leanid{acheck\ub attempts}, \leanid{attempts\ub not\ub rejected}); never-rejection is characterised exactly over frontiers (\leanid{safeF\ub iff\ub never\ub rejected}).
+\end{enumerate}
+The three are theorems about one Lean term of type $\kw{Handler}\;E\;\sigma\;\varepsilon$, so the engines cannot disagree about what \texttt{recv} means without one of them disagreeing with the semantics.
+
+\paragraph{Is this not \texttt{INSTANCE}?}
+A \tla{} user will object that a specification can already declare \texttt{CONSTANT Send(\_, \_), Recv(\_)} and be instantiated with operator definitions~\cite{lamport2002specifying}. The objection is right about expressiveness, and we answer it at once. \vrai{}'s handlers are first-order: an operation is a call that returns, possibly several times, and there is no \texttt{resume}, no captured continuation and no effect polymorphism. A model with every interface bound is therefore definable by substituting the handler's actions for the operations, and Spock's front end does exactly that. We prove this as a conservativity result, and prove that safety substitution is unconditional where a higher-order \texttt{INSTANCE} parameter is not (Section~\ref{sec:subst}). The contribution is not a new binding mechanism. It is (i)~a \emph{discipline} under which substitution has the three readings above: the model cannot inspect a handler's state (opacity), cannot duplicate or drop it (linearity), receives failures as values (errors as results), and cannot block after its first operation (commit); and (ii)~the \emph{theorems} that discipline buys, none of which \texttt{INSTANCE} states: a proof against a contract transfers to every refining handler, coverage is the precise obligation for liveness and deadlock, and a driver's conformance obligation is a forward simulation. \texttt{INSTANCE} enforces none of the four rules: an instantiated operator's state is ordinary variables, which the specification may read, copy, or guard on after the fact, and then a log of operation results need not determine what the model did.
+
+\paragraph{Each decision is forced.}
+Three semantic decisions underlie the readings: failing, blocking and diverging are three outcomes; handlers are interpreted into the step language and not into an executable monad that returns one witness; and the temporal layer is \ttla{}'s, unchanged. We do not argue these by taste. For each, we prove in Lean that the alternative loses something a checker needs: merging any two outcomes loses total correctness or reachable errors; no finitely branching, stream or deterministic interpreter has every outcome of a predicate choice; and a temporal layer over operation events would observe inside an atomic step and is not invariant under inlining (Section~\ref{sec:forced}). These refute the named alternatives, not every conceivable semantics.
+
+\paragraph{Contributions.}
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt,topsep=3pt]
+  \item \textbf{The step layer (Section~\ref{sec:step}).} $\Act$ has an atomic step, bind and a Kleisli loop; its meaning is $\Run$ and $\Halts$. Demonic, angelic and divergence-parametric preconditions are derived, and a fuelled evaluator is sound at every fuel and exact whenever it did not give up (Theorem~\ref{thm:eval}).
+  \item \textbf{Effects, contracts and coverage (Section~\ref{sec:effects}).} Handlers into $\Act$; successors as logged runs (Theorem~\ref{thm:succ}); soundness against operation specifications, contracts as handlers, coverage as the angelic obligation (Theorem~\ref{thm:effects}); the frame property by construction.
+  \item \textbf{Testing at the effect boundary (Section~\ref{sec:testing}).} An exact validator (Theorem~\ref{thm:validator}) and the driver theorem (Theorem~\ref{thm:driver}), instantiated for network drivers that simulate the bag.
+  \item \textbf{Substitution and conservativity (Section~\ref{sec:subst}).} Simulation between handlers carries finite logged runs (\leanid{steps\ub sim}). The behaviour-level theorem with fairness, and conservativity over \ttla{}, are stated and are being proved.
+  \item \textbf{The bridge (Section~\ref{sec:temporal}).} Programs become relations by a proved bridge into \ttla{}'s behaviours, $\Box$, $\WF$ and $\SF$, which are imported and not copied.
+  \item \textbf{Relating \ttla{}, Veil and Velvet (Section~\ref{sec:embed}).} \ttla{}'s actions embed exactly; Veil's \texttt{VeilM} embeds exactly under its four readings; Velvet's demonic programs embed soundly, and exactly for partial correctness or loop-free programs. Table~\ref{tab:boundary} states each boundary with its theorem.
+  \item \textbf{A lawful monad (Section~\ref{sec:lawful}).} Equivalence of programs is a congruence and is exactly what the divergence-parametric preconditions observe; the quotient is a \texttt{LawfulMonad} with the loop equation and instances for both of Lean's weakest-precondition frameworks.
+\end{itemize}
+
+\paragraph{Certifiable verdicts.}
+After binding, a model that uses effects is an ordinary transition system, so a verdict about it can be certified like any other. The companion paper~\cite{vera2026certs} gives a certificate format for stuttering refinement with weak and strong fairness and hidden state, a checker proved sound in Lean, and a ranking rule proved complete; Spock emits such certificates, and handler state is ordinary state in them. Spock's IR denotes step-language programs of this paper, so for certificates of up to a few hundred nodes a pass is a kernel-checked theorem about the model, up to the front end; larger ones run as compiled code.
+
+\paragraph{What we do not claim.}
+The temporal layer adds no operator to \ttla{}'s. The Rust engine is tested against the Lean semantics, not proved; the front end from source to IR, including the four discipline checks and handler substitution, is trusted and tested. The Veil and Velvet theorems are proved on transcriptions of their definitions, which an interop package proves equal to the originals. Several results restate folklore in this setting, attributed in Section~\ref{sec:related}: contracts as weakest liberal preconditions, the driver theorem as forward simulation implying trace inclusion, and coverage as may/must.
+
+% ============================================================================
+\section{What Effects Add, by Example}
+\label{sec:overview}
+
+\subsection{One ring, three networks}
+
+In Figure~\ref{fig:intro-spec}, \texttt{State} has a field of interface type \texttt{Net}. The ring can call an operation on it and put the handler the operation returns back into the state, and nothing else. \texttt{Bag.recv} chooses any message in flight; \texttt{Fifo.recv} returns the oldest; \texttt{Lossy.send} may return \texttt{Sent::Lost} and leave the network unchanged.
+
+\paragraph{The checker.}
+After binding, \texttt{self.net.recv()} is a call of \texttt{Bag.recv}, whose \texttt{any} branches once per message; the successors of \texttt{deliver} are the end states of those branches. When the bag is empty \texttt{recv} has no outcome and \texttt{deliver} is disabled, which is not an error. A handler loop that never exits is neither.
+
+\paragraph{The prover.}
+The invariant is proved against a \emph{contract}: \texttt{send} adds the message, or reports it lost and changes nothing; \texttt{recv} returns a message that was in flight and removes it. For the ring of Figure~\ref{fig:intro-spec} with any number of nodes (\texttt{Examples/TokenRing.lean}), the bag, the FIFO and the lossy network each refine it (\leanid{bag\ub refines}, \leanid{fifo\ub refines}, \leanid{lossy\ub refines}), so one proof that exactly one token is held or in flight covers the three models (\leanid{mutex}), and a network that delivers each send twice reaches two holders and does not refine the contract (\leanid{dup\ub breaks\ub mutex}, \leanid{dup\ub not\ub refines}). The lossy network is why \texttt{pass} matches on \texttt{Sent}: a lost send is a result the model handles.
+
+\paragraph{The validator.}
+An implementation logs one line per action with the operations it performed and their results. The validator never asks what the real network's state is; it asks whether a run of the model's action under the model's handler performs the same operations with the same results. A real FIFO network produces only logs the bag accepts, because FIFO's outcomes are among the bag's (\leanid{fifo\ub within\ub bag}); the converse fails (\leanid{fifo\ub not\ub covers\ub bag}), so a deadlock of the FIFO model must be checked on the FIFO model.
+
+\subsection{The discipline}
+\label{sec:discipline}
+
+Four rules, checked by Spock's front end on the file as written, before any handler is substituted, make the model a client of the interface and nothing more.
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt,topsep=3pt]
+  \item \textbf{Opacity.} An interface-typed value is only the receiver of an operation or the value put back into the state. The model cannot read, compare or match on it. Invariants, properties and refinement mappings are checked after substitution and may read handler state: each is a property of one model.
+  \item \textbf{Linearity.} Along each path, the handler an operation returns is the receiver of the next operation on that field, and the last one is put back; none is dropped or duplicated. So a state has one handler, and a log of operations is a log of everything that happened to it.
+  \item \textbf{Errors are results.} A fallible operation returns $(\mathit{Self}, \mathit{Result})$ and the model handles the error as a value. A failure inside a handler is a model error, a safety violation, and not a way to signal the caller.
+  \item \textbf{Commit.} After an action's first operation it cannot block: no guard, no refutable binding, no choice over a possibly empty set. The implementation has already performed the operation; an action that then turns out to be disabled would leave a logged operation with no step. The front end rejects the syntactic cases; the engine counts the states an operation's continuation yields and reports an action that did an operation and then took no step, which covers what syntax cannot see, such as a guarded action called after the operation.
+\end{itemize}
+
+In the Lean semantics the first two rules are not checks but types. A workload is a program over its own state $\rho$; a handler is over its own state $\tau$; they run together in $\rho \times \tau$, and the workload cannot name $\tau$ (Section~\ref{sec:worlds}). The front-end rules make Spock's source language a rendering of that typing. A source calculus with first-class handles in the environment and a linear type system (\texttt{EffectSource.lean}, \texttt{main} at \texttt{4d2cb17}) makes the correspondence precise. Its translation into the world $\rho \times \tau$ is adequate in both directions (\leanid{adequacy}) and satisfies a frame property (\leanid{frame}) and representation independence (\leanid{representation\ub independence}). Opacity, linearity and commit are then one statement on terms (\leanid{discipline}). For a well-typed, committed, halting term run by a driver whose calls return and which simulates the model, the run that performed a logged prefix goes on to an end, and a good end has the model's line, with the frame. Each rule is needed: reading a handle (\leanid{peek\ub breaks}), forging one (\leanid{forge\ub breaks}) and restoring an old one (\leanid{restore\ub not\ub adequate}) each break the statement. Linear handles that thread state are the reading of Chen and Hudak~\cite{chen1997rolling} and of uniqueness types~\cite{barendsen1996uniqueness}. Scope: the calculus has one live handle per action, with several interfaces combined by a sum, and per-key instances are not covered. The front end's checks are not trusted. For each exported IR action of the state, and for initialisation, a Lean translator produces a source-calculus term, and a decision procedure checks its typing and commit judgements (\leanid{disciplineB\ub sound}; \texttt{formal/Discipline}, \texttt{main} at \texttt{21f8484}). When the IR action does not fail, the term's good runs under the model's handler are exactly the action's successors, with the returned handle placed back in the carrier field (\leanid{faithful}, \leanid{faithful\ub init}); a failing term implies a failing IR action (\leanid{faithful\ub err}), though not conversely, so we do not claim the term reports every model error. Hence the discipline theorem holds of the IR action itself for every total driver that simulates the model's handler (\leanid{accepted\ub discipline}, \leanid{accepted\ub discipline\ub init}). All 23 effect models pass for every action. Models with one handler per key are included by treating the whole map of handlers as the one handle: an operation on the entry at key $k$ runs the handler's action on that entry and writes it back, and the calculus is unchanged (\texttt{docs/discipline.md}, ``Operations and per-key carriers''; \texttt{main} at \texttt{21f8484}). The result is per action and excludes invariants, temporal properties, fairness and refinement mappings, which may read handler state (three benchmarks do). Trusted: the JSON decoder and operation marks, the Lean IR evaluator as Spock's semantics, and that the exported IR is what the engine runs. The Rust check is an untrusted first pass.
+
+\subsection{Each decision is forced}
+\label{sec:forced}
+
+Each decision is backed by theorems that the alternative loses something a checker needs (\texttt{EffectForced.lean}, \texttt{main} \texttt{3e553a7}). They refute the alternatives named; they do not rule out every conceivable semantics (an interaction-tree semantics, for instance, could keep the same distinctions less directly).
+
+\paragraph{1. Failing, blocking and diverging stay apart.}
+Three one-operation handlers that fail, block and diverge give models with no transition, hence the same TLA behaviours (\leanid{three\ub same\ub transitions}); yet each pair differs on something a checker reports. Fail and block agree under $\wlp$ with $E = \top$ and differ on reachable errors (\leanid{fail\ub block\ub forced}); block and diverge have the same runs and differ only on $\Halts$ (\leanid{block\ub diverge\ub forced}); fail and diverge agree under $\wpop$ with $E = \bot$ and differ on errors and termination (\leanid{fail\ub diverge\ub forced}). Merging block and diverge is wrong, not only lossy: a blocked branch is the unit of choice and a divergent one is not (\leanid{block\ub unit\ub of\ub choice}). In congruence form, no observation from which total correctness or reachable errors can be read merges any pair (\leanid{no\ub merge\ub block\ub diverge}, \leanid{no\ub merge\ub fail\ub block}, \leanid{no\ub merge\ub fail\ub diverge}). Velvet's one-slot precondition is one such merge (Section~\ref{sec:embed}). Nor can a bounded measure stand for termination: a loop that first picks any $n : \mathbb{N}$ and then counts down halts on every run, yet has no $\mathbb{N}$-valued measure from its initial state (\leanid{Velvet.loop\ub var\ub incomplete}); so $\Halts$ is inductive, and fuel appears only in the evaluator.
+
+\paragraph{2. Handlers are step-layer programs with every outcome.}
+Contracts choose from predicates. No finitely branching interpreter has every outcome of such a choice (\leanid{list\ub misses}), nor does any stream of outcomes, by diagonalisation (\leanid{stream\ub misses}), and a deterministic interpreter, which returns one witness as Velvet's executable interpretation does, misses even a coin (\leanid{det\ub misses}). The checker's evaluator is sound always and complete exactly on listed programs (Theorem~\ref{thm:eval}). And a relation on good outcomes alone cannot see errors: two handlers can cover each other and differ on errors (\leanid{relation\ub loses\ub errors}). So a handler maps each operation to an $\Act$ program, whose $\Run$ keeps every outcome, error included.
+
+\paragraph{3. The temporal layer stays over states.}
+Under commuting handlers, \texttt{a; b} and \texttt{b; a} have the same transitions but opposite event orders inside one atomic step (\leanid{order\ub inside\ub step}), so a temporal operator over operation events would observe inside an action. Binding and inlining give the same specification with different logs (\leanid{events\ub not\ub invariant}), so no reading of the bound program recovers its log (\leanid{no\ub log\ub of\ub act}). Event properties remain expressible over state, through a log kept in handler state. At the level of specifications, TLA's fairness counts only steps that change the state: a fairness that counts stutters is satisfied by a constant behaviour whenever the action is reflexive (\leanid{wf\ub reflexive\ub constant}), and a specification without stuttering steps is strictly smaller than TLA's even after closure (\leanid{spec\ub not\ub le\ub veil\ub closure}). So we import \ttla{}'s behaviours and fairness and prove a bridge to them.
+
+% ============================================================================
+\section{The Step Layer}
+\label{sec:step}
+
+\subsection{Syntax}
+
+A domain of choice is a list or a predicate; an outcome ends well with a result and a state, or fails with an error in the state it was raised in.
+
+\begin{definition}[Programs]
+For a state type $\sigma$ and an error type $\varepsilon$, $\Act\;\sigma\;\varepsilon\;\alpha$ is the inductive type in Figure~\ref{fig:act}.
+\end{definition}
+
+\begin{figure}[tbp]
+\begin{lstlisting}[language=Lean4]
+inductive Dom (t : Type) | list (xs : List t) | pred (p : t -> Prop)
+inductive Out (s e a : Type) | ok (x : a) (st : s) | err (x : e) (st : s)
+
+inductive Act (s e : Type) : Type -> Type 1 where
+  | step (f : s -> Dom (Out s e a)) : Act s e a          -- any outcome in f st
+  | bind (x : Act s e a) (f : a -> Act s e b) : Act s e b
+  | loop (k : a -> Act s e (Sum a b)) (x : a) : Act s e b -- inl: again; inr: done
+\end{lstlisting}
+\caption{The step language (\leanid{Composed/Act.lean}; Greek letters transliterated).}
+\label{fig:act}
+\end{figure}
+
+\texttt{pure}, \texttt{get}, \texttt{set}, \texttt{modify} and \texttt{fail} are deterministic steps. \texttt{pick d} chooses any candidate of \texttt{d}; \texttt{assume c} is \texttt{pick} over \texttt{[()]} or \texttt{[]}. \texttt{loop} is Kleisli iteration, the interaction trees' \texttt{iter}~\cite{xia2020itrees}; \texttt{while}, \texttt{break} and \texttt{return} desugar to it.
+
+\subsection{Runs and termination}
+
+\begin{definition}[Runs and termination]
+$\Run\;x\;s\;o$ holds when some finite run of $x$ from $s$ ends in outcome $o$; $\Halts\;x\;s$ holds when $x$ terminates from $s$. Both are inductive, with one rule per constructor and two for bind:
+\[
+\frac{o \in f\,s}{\Run\;(\kw{step}\,f)\;s\;o}
+\quad
+\frac{\Run\;x\;s\;(\kw{ok}\,a\,s') \quad \Run\;(f\,a)\;s'\;o}{\Run\;(\kw{bind}\,x\,f)\;s\;o}
+\]
+\[
+\frac{\Run\;x\;s\;(\kw{err}\,e\,s')}{\Run\;(\kw{bind}\,x\,f)\;s\;(\kw{err}\,e\,s')}
+\quad
+\frac{\Run\;(\kw{bind}\,(k\,a)\,(\kw{again}\,k))\;s\;o}{\Run\;(\kw{loop}\,k\,a)\;s\;o}
+\]
+\[
+\frac{}{\Halts\;(\kw{step}\,f)\;s}
+\quad
+\frac{\Halts\;x\;s \quad \forall a\,s'.\;\Run\;x\;s\;(\kw{ok}\,a\,s') \Rightarrow \Halts\;(f\,a)\;s'}{\Halts\;(\kw{bind}\,x\,f)\;s}
+\]
+\[
+\frac{\Halts\;(\kw{bind}\,(k\,a)\,(\kw{again}\,k))\;s}{\Halts\;(\kw{loop}\,k\,a)\;s}
+\]
+and $\Diverges\;x\;s \triangleq \neg\Halts\;x\;s$.
+\end{definition}
+
+A blocked program needs no rule: it simply has no outcome, and it halts. ``Some run is infinite'' is the intended reading of $\Diverges$, not a theorem; infinite runs are not defined.
+
+\subsection{Readings}
+
+\begin{definition}[Preconditions]
+With $\mathrm{post}\;Q\;E\;(\kw{ok}\,a\,s) = Q\,a\,s$ and $\mathrm{post}\;Q\;E\;(\kw{err}\,e\,s) = E\,e\,s$:
+\begin{align*}
+\wlp\;x\;Q\;E\;s &\triangleq \forall o.\; \Run\;x\;s\;o \Rightarrow \mathrm{post}\;Q\;E\;o, \\
+\wpD\;x\;Q\;E\;s &\triangleq (D \vee \Halts\;x\;s) \wedge \wlp\;x\;Q\;E\;s, \qquad \wpop \triangleq \kw{wp}^{\bot}, \\
+\wpA\;x\;Q\;E\;s &\triangleq \exists o.\; \Run\;x\;s\;o \wedge \mathrm{post}\;Q\;E\;o.
+\end{align*}
+\end{definition}
+
+Table~\ref{tab:readings} lists what each reading asks of each way a program can end.
+
+\begin{table}[tbp]
+\caption{What each reading asks of each way a program can end.}
+\label{tab:readings}
+\centering
+\small
+\begin{tabular}{@{}l l l l l@{}}
+\toprule
+\textbf{Reading} & \textbf{ends well} & \textbf{\texttt{fail e}} & \textbf{blocked} & \textbf{diverges} \\
+\midrule
+$\wlp$ & $Q$ & $E\,e$ & true & true \\
+$\wpD$ & $Q$ & $E\,e$ & true & $D$ \\
+$\wpop$ & $Q$ & $E\,e$ & true & false \\
+$\wpA$ & some $Q$ & some $E\,e$ & false & false \\
+$\kw{eval}\;n$ & listed & listed & nothing listed & \texttt{none} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The parameter $D$ is the postcondition of divergence. $\kw{wp}^{\top}$ is $\wlp$; Loom's partial and total algebras of its divergence monad, and Velvet's \texttt{div\_pre}, are instances of $D$, which is why the embeddings of Section~\ref{sec:embed} are stated with it.
+
+\begin{theorem}[Rules]
+\label{thm:rules}
+The following hold for every $D$ and are proved from $\Run$ and $\Halts$; none mentions fuel.
+\begin{enumerate}[leftmargin=1.5em,itemsep=1pt,topsep=2pt]
+  \item Compositionality: $\wlp$, $\wpD$ and $\wpA$ of \kw{bind} are the composition of the readings (\leanid{wlp\ub bind}, \leanid{wpD\ub bind}, \leanid{wpA\ub bind}).
+  \item Loops: $\wpD$ of a loop satisfies its fixpoint equation (\leanid{wpD\ub loop}); an invariant gives partial correctness (\leanid{wlp\ub loop\ub inv}); an invariant and a measure in $\mathbb{N}$ on the loop variable and the state give $\wpD$, hence total correctness at $D = \bot$ (\leanid{wpD\ub loop\ub var}); a recurrent set gives divergence (\leanid{diverges\ub loop}).
+  \item Duality: $\wlp\;x\;Q\;E\;s \iff \neg\wpA\;x\;\neg Q\;\neg E\;s$ (\leanid{wlp\ub iff\ub not\ub wpA}).
+\end{enumerate}
+\end{theorem}
+
+The variant rule is sound and not complete: \leanid{Velvet.loop\ub var\ub incomplete} is a loop that halts on every run and has no $\mathbb{N}$-valued measure from its initial state, because its first round picks any $n : \mathbb{N}$. That loop is proved total with the fixpoint equation instead.
+
+\subsection{An evaluator that knows when it gave up}
+
+$\kw{eval}\;n\;x\;s$ returns a list of $\kw{Option}\,(\kw{Out}\;\sigma\;\varepsilon\;\alpha)$: \texttt{some o} is an outcome, \texttt{none} marks a search that gave up, because a loop ran out of fuel $n$ or a choice ranged over a predicate, which is never enumerated.
+
+\begin{theorem}[Evaluator]
+\label{thm:eval}
+For every fuel $n$:
+\begin{enumerate}[leftmargin=1.5em,itemsep=1pt,topsep=2pt]
+  \item every \texttt{some o} in $\kw{eval}\;n\;x\;s$ satisfies $\Run\;x\;s\;o$ (\leanid{eval\ub sound});
+  \item if $\texttt{none} \notin \kw{eval}\;n\;x\;s$ then $\Halts\;x\;s$ and the list is exactly the outcomes of $\Run$ (\leanid{halts\ub of\ub eval}, \leanid{eval\ub exact}); hence $\wpop$ is a check of the listed outcomes (\leanid{wp\ub iff\ub eval});
+  \item more fuel never loses an outcome (\leanid{eval\ub mono}), and if every atomic step of $x$ chooses from a list, every outcome is found with some fuel (\leanid{eval\ub complete}). This evaluator never enumerates a predicate choice, so without the list condition it can miss outcomes (\leanid{eval\ub incomplete\ub pred}).
+\end{enumerate}
+\end{theorem}
+
+Item~2 is the statement trace validation relies on: an evaluator answer without \texttt{none} is exact, so an empty answer is a rejection and not a timeout. The converse also holds: for list programs, $\Halts\;x\;s$ iff some fuel gives a list without \texttt{none} (\leanid{halts\ub iff\ub eval}, the K\"onig step), and once a fuel gives such a list every larger fuel gives the same one (\leanid{eval\ub stable}).
+
+\paragraph{Deciding finite programs.} Fuel semi-decides halting; for finite programs a second evaluator decides it. A \emph{finitary} program (\leanid{Act.Finitary}) has decidable equality on states and, for each loop, on its variable, together with a list covering the loop configurations reachable from the start (any finite type supplies one; only those reachable from the given start state are needed, \leanid{Act.FinitaryOn}, \leanid{evalFOn\ub exact}). $\kw{evalFin}$ explores loop configurations with a visited set and is at most cubic in their number. It is exact (\leanid{evalF\ub exact}); it returns \texttt{none} iff the program may diverge, that is, iff some run is infinite (\leanid{evalFin\ub eq\ub none}); and it decides total correctness (\leanid{wp\ub iff\ub evalFin}). Independently of any evaluator, a loop may diverge iff some reachable configuration's body may diverge or the configuration lies on a cycle (\leanid{diverges\ub loop\ub iff\ub lasso}). Kernel \texttt{decide} handles examples of up to 200 configurations in about 9~s. The search is the classical lasso check, as in verified model checkers~\cite{esparza2013cava,lasso}; what is new is its proof against $\Run$ and $\Halts$ and its transfer to Velvet's image (\leanid{wp\ub ofVelvet\ub iff\ub evalFin}). (\texttt{main} \texttt{e18724d}.)
+
+% ============================================================================
+\section{Effects, Contracts and Coverage}
+\label{sec:effects}
+
+\subsection{Programs with operations and their handlers}
+
+An effect is a signature $E : \mathsf{Type} \to \mathsf{Type}$; $E\,\beta$ is the type of operations returning $\beta$. Programs with operations add one constructor to the step layer's shape (Figure~\ref{fig:prog}). A handler gives every operation a step-layer program, and $\kw{handle}\;h$ maps \texttt{op c} to $h\;c$ and is the identity on structure, so a handled program is an ordinary $\Act$. There is no continuation argument: an operation is a generic effect~\cite{plotkin2003generic} in a calculus that already has choice, so \texttt{Bag.recv} ``returns once per message'' simply because its body is a choice.
+
+\begin{figure}[tbp]
+\begin{lstlisting}[language=Lean4]
+inductive Prog (E : Type -> Type) (s e : Type) : Type -> Type 1 where
+  | act (x : Act s e a) : Prog E s e a
+  | op  (c : E a)       : Prog E s e a
+  | bind (x : Prog E s e a) (f : a -> Prog E s e b) : Prog E s e b
+  | loop (k : a -> Prog E s e (Sum a b)) (x : a) : Prog E s e b
+
+abbrev Handler (E : Type -> Type) (s e : Type) := (b : Type) -> E b -> Act s e b
+abbrev OpSpec  (E : Type -> Type) (s e : Type) :=
+  (b : Type) -> E b -> (b -> s -> Prop) -> (e -> s -> Prop) -> s -> Prop
+
+def Refines (h : Handler E s e) (sp : OpSpec E s e) : Prop :=
+  forall b (c : E b) Q Er st, sp b c Q Er st -> (h b c).wlp Q Er st
+\end{lstlisting}
+\caption{Programs with operations, handlers and specifications (\leanid{Composed/Effects.lean}).}
+\label{fig:prog}
+\end{figure}
+
+This is Velvet's free monad over a signature~\cite{velvet} with two changes. Handlers target $\Act$, not an executable monad (decision~2 of Section~\ref{sec:forced}). And \texttt{Prog.wlp} reads an operation up to consequence, so specifications need no monotonicity field.
+
+\subsection{The first reading: successors}
+
+$\kw{RunL}\;h\;x\;s\;\mathit{log}\;o$ is a run of $x$ from $s$ under $h$ that performs the operations in $\mathit{log}$, each with the result it returned, and ends in $o$; a failing operation ends the run and logs nothing.
+
+\begin{theorem}[Successors are logged runs]
+\label{thm:succ}
+For every handler $h$, program $x$ and states $s$, $s'$:
+\begin{enumerate}[leftmargin=1.5em,itemsep=1pt,topsep=2pt]
+  \item $\Run\;(\kw{handle}\;h\;x)\;s\;o \iff \exists\,\mathit{log}.\;\kw{RunL}\;h\;x\;s\;\mathit{log}\;o$ (\leanid{run\ub handle});
+  \item $\toT\;(\kw{handle}\;h\;x)\;s\;s' \iff \exists\,a\;\mathit{log}.\;\kw{RunL}\;h\;x\;s\;\mathit{log}\;(\kw{ok}\,a\,s')$ (\leanid{toTransition\ub handle}), where $\toT$ is the transition relation of Section~\ref{sec:temporal};
+  \item the logged behaviours of a labelled family of actions are the handled system's reachability (\leanid{steps\ub iff}).
+\end{enumerate}
+\end{theorem}
+
+So the relation the checker explores after substitution and the runs the validator replays are the same runs, with and without their logs.
+
+\subsection{The second reading: contracts}
+
+\begin{theorem}[Effects]
+\label{thm:effects}
+\begin{enumerate}[leftmargin=1.5em,itemsep=1pt,topsep=2pt]
+  \item Soundness (partial correctness): if $\kw{Refines}\;h\;sp$, then a $\wlp$ precondition proved against $sp$ (loops by invariant) holds as a $\wlp$ of $\kw{handle}\;h\;x$ (\leanid{soundness}).
+  \item Contracts are handlers: $\kw{Refines}\;h_1\;(\kw{specOf}\;h_2) \iff \kw{Within}\;h_1\;h_2$, where $\kw{Within}$ is inclusion of every operation's outcomes (\leanid{refines\ub specOf\ub iff}); and $\kw{Prog.wlp}$ against $\kw{specOf}\;h$ is exactly $\wlp$ of the handled program (\leanid{wlp\ub specOf}).
+  \item Refinement is safety only: a handler with no outcomes refines every specification (\leanid{stuck\ub refines}). Coverage, $\kw{Covers}\;h_1\;h_2$ (every good outcome of $h_2$ is one of $h_1$), transfers enabledness (\leanid{runL\ub ok\ub covers}), is exactly the angelic obligation (\leanid{covers\ub iff\ub wpA}), and per-operation liveness plus $\kw{Within}$ does not suffice (\leanid{live\ub within\ub not\ub enough}).
+\end{enumerate}
+\end{theorem}
+
+Item~2 is the sense in which a handler is a contract: $\kw{specOf}\;h$ is $h$'s own weakest liberal precondition, and refining it is inclusion. In the Lean token ring (\texttt{Examples/NetEffect.lean}: two nodes, a \texttt{pending} operation and a \texttt{drain} loop, simpler than Figure~\ref{fig:intro-spec}) a range invariant (the token holder and every in-flight destination are nodes) is proved once against the network contract and holds for the bag, the FIFO and the lossy network. For the ring of Figure~\ref{fig:intro-spec} itself (\texttt{Examples/TokenRing.lean}, any number of nodes), mutual exclusion is proved once against that file's contract: exactly one token is held or in flight in every behaviour under every handler that refines the contract (\leanid{mutex}, \leanid{mutex\ub all}), hence at most one holder over the bag, the FIFO and the lossy network (\leanid{bag\ub mutex}, \leanid{fifo\ub mutex}, \leanid{lossy\ub mutex}), while a network that delivers each send twice reaches two holders and so does not refine it (\leanid{dup\ub breaks\ub mutex}, \leanid{dup\ub not\ub refines}). The token moves under every network for every $N \geq 1$ (\leanid{bag\ub moves}, \leanid{fifo\ub moves}, \leanid{lossy\ub moves}), and a full lap is checked by kernel evaluation for $N = 3$. Mutual exclusion also holds for drivers over any state type that simulate the model's network on good outcomes and on \texttt{new} (\leanid{mutex\ub driver}); the \texttt{new} condition is needed (\leanid{stale\ub breaks}), and bit-level, lossy bit-level and two-stack drivers are instances (\leanid{bits\ub moves}, \leanid{lossyBits\ub moves}, \leanid{twoStack\ub moves}). The Lean ring is a hand port of Figure~\ref{fig:intro-spec}; the discipline check of Section~\ref{sec:discipline} covers every reachable state of the \spock{} ring (\leanid{layers\ub closed}), with an independent driver (\leanid{slot\ub hsim}). Back in \texttt{NetEffect.lean}, FIFO is within the bag (\leanid{fifo\ub within\ub bag}), so every invariant of the bag model is one of the FIFO model, and the bag covers FIFO (\leanid{bag\ub covers\ub fifo}) but not conversely (\leanid{fifo\ub not\ub covers\ub bag}), so the FIFO model's deadlocks and liveness are its own. $\kw{Covers}\;h_1\;h_2$ is exactly $\kw{HSim}\;(=)\;h_2\;h_1$, the simulation of Section~\ref{sec:testing} read the other way (\leanid{covers\ub iff\ub hsim}), and it transfers transitions of every program (\leanid{toTransition\ub covers}).
+
+\subsection{Workload and handler in separate worlds}
+\label{sec:worlds}
+
+A workload is a program over its own state $\rho$; a handler is over its own state $\tau$; they run together in $\rho \times \tau$ through lawful lenses (\leanid{inWorld}, \leanid{Handler.at}). The workload cannot name $\tau$, so the frame property holds by construction: a workload simulates itself across worlds whose handler parts are related (\leanid{psim\ub world}), and simulating handlers simulate in any world (\leanid{hsim\ub world}). A handler written over its own state runs inside the world through its lens with the same runs (\leanid{run\ub zoom}), and its contracts move with it (\leanid{refines\ub at}, \leanid{within\ub at}, \leanid{covers\ub at}). Handlers of two signatures combine as Velvet's \texttt{EffSum}, with refinement and simulation componentwise (\leanid{refines\ub sum}, \leanid{hsim\ub sum}, \leanid{hsim\ub pair}), so two drivers with their own states and relations combine.
+
+Opacity and linearity (Section~\ref{sec:discipline}) are this typing at the surface.
+
+% ============================================================================
+\section{Testing at the Effect Boundary}
+\label{sec:testing}
+
+Algebraic-effect languages swap handlers to test the handled program~\cite{plotkin2009handlers,leijen2017koka}. Here the handled program is the model, and the thing under test is the \emph{handler}: a driver wraps the real network or disk and is another handler of the same signature. That reverses which side a simulation goes, and it makes the handler's results, not the model's states, what a log must justify.
+
+\subsection{Logs and the validator}
+
+A wire log is a list of lines $\{\mathit{lab}, \mathit{ops}, \mathit{obs}\}$: the action taken, its operations as written, and optionally an observation of the workload state. Replay runs the action under a handler that also pops the next wire record and blocks unless it matches (\leanid{run\ub replay}); a line is accepted from $s$ to $s'$ ($\kw{WStep}$) when the replayed run consumes the whole line and $s'$ passes the observation. The executable validator folds a frontier of states over the lines with the evaluator of Section~\ref{sec:step}.
+
+\begin{theorem}[Validator]
+\label{thm:validator}
+Let $\kw{verdict}\;n\;h\;\ldots\;\mathit{front}\;\mathit{lines}$ be the validator's answer at fuel $n$: \texttt{none} if some search gave up, otherwise a list of end states.
+\begin{enumerate}[leftmargin=1.5em,itemsep=1pt,topsep=2pt]
+  \item Exactness: if the answer is $\kw{some}\;\mathit{ends}$, then $s' \in \mathit{ends}$ iff some $s \in \mathit{front}$ reaches $s'$ by accepted lines (\leanid{verdict\ub exact}). In particular $\kw{some}\;[\,]$ is a rejection, not a timeout.
+  \item Soundness at every fuel, without the give-up test (\leanid{checkLines\ub sound}); completeness for list handlers and list actions with some fuel (\leanid{checkLines\ub complete}).
+  \item Every accepted line is a step of the model, so an accepted log ends in a state the model checker explores (\leanid{steps\ub reach}).
+\end{enumerate}
+\end{theorem}
+
+\subsection{The third reading: the driver theorem}
+
+\begin{definition}[Simulation on good and failed outcomes]
+$\kw{HSim}\;R\;h_1\;h_2$ holds when every good outcome of an operation under $h_1$ from $s_1$ is a good outcome of the same operation under $h_2$ from some $s_2$ with $R\,s_1\,s_2$, ending in related states. $\kw{FSim}\;R\;G_2\;h_1$ holds when every failed operation of $h_1$ after which the harness goes on leaves $h_1$ related to a state the model's \emph{gap} $G_2$ reaches: with $G_2$ equality the failure is atomic and the model stays put; with $G_2$ the reachability of hidden handler steps, the model may take hidden steps. A failure after which the harness does not go on needs no match: the log ends there, with a partial line.
+\end{definition}
+
+An \emph{execution} of the driver is a sequence of attempts, each a line, a failed attempt, or an abort carrying the attempted operation (\leanid{Attempt}, \texttt{EffectAttempt.lean}).
+
+\begin{theorem}[Driver theorem]
+\label{thm:driver}
+Let a driver's handler $h_1$ over $\sigma_1$ satisfy $\kw{HSim}\;R\;h_1\;h_2$ against the model's handler $h_2$ over $\sigma_2$ and $\kw{FSim}\;R\;G_2\;h_1$ for a reflexive, transitive gap $G_2$ of the model; let the actions be related by $\kw{PSim}\;R$ (which holds when both sides run the same workload in two worlds, by \leanid{psim\ub world}), and let observations agree on related states. Suppose an execution of the driver from $s_1$ with $R\,s_1\,s_2$ writes a log and ends in $s_1'$.
+\begin{enumerate}[leftmargin=1.5em,itemsep=1pt,topsep=2pt]
+  \item Never rejected: wherever the validator for $h_2$ from $[s_2]$, closing the frontier under $G_2$, answers $\kw{some}\;\mathit{ends}$, some $s_2' \in \mathit{ends}$ has $R\,s_1'\,s_2'$ (\leanid{acheck\ub attempts}, \leanid{attempts\ub not\ub rejected}). An execution with no failed attempt is the earlier statement (\leanid{verdict\ub accepts\ub of\ub skips}).
+  \item Exactness over frontiers: the validator keeps a frontier, not one model state. A driver state is \emph{safe} for a frontier when some relation between driver states and frontiers is kept by every attempt (\leanid{safeF\ub iff}); a simulation gives one. Where the validator answers on every log, a driver is safe exactly when none of its logs is rejected (\leanid{safeF\ub iff\ub never\ub rejected}); for searchable models without hidden steps the validator does answer (\leanid{safeF\ub iff\ub never\ub rejected\ub id}, \leanid{acheck\ub answers}). For models with loops a second validator over the finite-program evaluator answers, exactly, relative to an invariant of the frontier under which the model is finitary (\leanid{acheckF\ub exact}, \leanid{acheckF\ub attempts}); it is not a fuel bound for the first. It is not proved that a safe driver has a relation meeting $\kw{HSim}$ and $\kw{FSim}$.
+  \item Accepted: if $h_2$'s operations and the actions choose only from lists, then \emph{there exists} a fuel $n$ at which the frontier computed by \kw{checkLines} for $h_2$ contains some $s_2'$ with $R\,s_1'\,s_2'$ (\leanid{driver\ub accepted}).
+\end{enumerate}
+\end{theorem}
+
+Three points about the statement. First, item~3 is existential in the fuel. It gives no bound, and a validator run at a fixed fuel may answer \texttt{none}; that answer is reported as inconclusive, and item~1 says the only conclusive answer such a driver can get is acceptance. Fuel bounds loop iterations only, so for handlers and actions without loops the answer does not depend on it and the distinction disappears. Second, failures are where the earlier statement, with $\kw{HSim}$ alone, was wrong: it assumed a failed attempt changes nothing. A driver whose \texttt{send} times out after the message has gone out (\texttt{leaky}) meets $\kw{HSim}$, and some of its logs are rejected (\leanid{leaky\ub log\ub rejected}, \leanid{leaky\ub some\ub log\ub rejected}); it does not meet $\kw{FSim}$ with an atomic gap (\leanid{leaky\ub not\ub fsim}). $\kw{FSim}$ has three cases: the model stays put, the model takes hidden steps, or the log ends with a partial line. With hidden steps the validator result holds for bounded runs of failures, at most $k$ in a row each matched by at most $m$ hidden steps (\leanid{acheck\ub attemptsK}, instance \leanid{leaky\ub bounded}); whenever hidden reach is finite the validator answers exactly, with a hand-supplied list covering it (\leanid{closerFin\ub ok}, \leanid{acheck\ub answers\ub closerFinOn}); a closer that answers exists iff the reach is finite (\leanid{closer\ub ok\ub iff\ub finite}, \leanid{no\ub closer\ub of\ub infinite}, \leanid{appears\ub no\ub closer}), so under infinite reach the result is about the semantic relation only. Third, the theorem holds of the null driver, whose every call fails; what excludes it is coverage, a simulation of the model by the driver (\leanid{covering\ub attempts}, \leanid{null\ub not\ub covers}).
+
+The proof is the standard one that forward simulation implies trace inclusion~\cite{lynch1995forward}, with the log of operation results as the trace. What is specific is where the boundary sits: the trace is of handler results, so the obligation falls on the component under test, and the frame property makes $\kw{PSim}$ free \emph{when the implementation runs the model's own workload over a real handler}. That is the effect-boundary setting (model logic over a real storage engine or network layer). When the workload is itself implemented code, as in raft-rs's consensus logic driven through \texttt{RawNode}, $\kw{PSim}$ is a further obligation the theorem does not discharge; in the redb case study (Section~\ref{sec:redb}) it is tested by comparing the observed state on every line. Item~3 is about membership in the frontier, not about $\kw{verdict}$ answering \texttt{some}: $\kw{verdict}$ can still be \texttt{none} when another branch of a line never stops.
+
+\paragraph{Instances.}
+The theorem is instantiated for any network driver, over any state, that simulates the bag (\leanid{bag\ub driver}, \leanid{bag\ub driver\ub accepted}): a FIFO network, from \leanid{fifo\ub within\ub bag} alone (\leanid{fifo\ub driver}); a FIFO whose harness may also fail a \texttt{recv} (\leanid{flakyFifo\ub hsim}); and a driver that keeps its own count of deliveries, over a different state type (\leanid{countFifo\ub hsim}). Each also meets $\kw{FSim}$ (\leanid{fifo\ub fsim}, \leanid{flakyFifo\ub fsim}, \leanid{totalFifo\ub fsim}, \leanid{countFifo\ub fsim}); the bag's frontier condition holds (\leanid{bag\ub safeF\ub iff}), and a total FIFO driver is never rejected (\leanid{totalFifo\ub never\ub rejected}). A three-line log is replayed by kernel evaluation (\leanid{wire\ub log}), and a line that claims one receive where the action does two gets the exact verdict $\kw{some}\;[\,]$ (\leanid{recv2\ub rejected}).
+
+\subsection{Why commit}
+
+Without the commit rule an action could perform an operation and then block: the model has no step, yet the implementation has consumed a message. The example \texttt{recv2} does two receives; with one message in flight the first runs (\leanid{first\ub op\ub runs}) and no line describes what happened (\leanid{no\ub line}). A failure after an operation, if it is not a result, likewise leaves a logged operation and no line (\leanid{stranded}). With the rule, a failed first operation that changed nothing logs nothing and leaves the world unchanged (\leanid{failed\ub first\ub op}, for one example; in general a failed attempt is matched by $\kw{FSim}$ and \leanid{Recover}), the driver retries from the same state and writes a line (\leanid{retry\ub line}), and the log goes on (\leanid{log\ub continues}). A retry after operations have already returned leaves those operations in no line, so the model must match them by its gap too (\leanid{Recover.worldOps}, $\kw{OSim}$, \leanid{run\ub classified}); the validator result holds for bounded retries (\leanid{acheck\ub attempts\ub world\ub opsK}). With that closure a log with no failure can be wrongly accepted when hidden churn explains it (\leanid{phantom\ub accepted\ub churn}); logs that mark failed attempts fix this (\leanid{mcheck\ub exact}, \leanid{phantom\ub rejected\ub marked}), though a mark says where a failure happened, not what it did (\leanid{phantom\ub accepted\ub marked}).
+
+On the model side, the run that reached a logged prefix goes on to a line when the action is committed, later operations do not block, the action halts and it cannot fail (\leanid{committed\ub extends}); each hypothesis is needed (\texttt{recv2}, a guard after a send, a spinning send, a failing send). For one operation per run the front end's half suffices (\leanid{oneOp\ub extends}). For a total driver that simulates the model, a committed prefix ends in a failure or in an accepted line, never in a silent block (\leanid{driver\ub commit}, \leanid{driver\ub commit\ub verdict}); total means a call that would block becomes a failure, such as a timeout. This does not say that every operation gets a line. That later operations do not block is a hypothesis, not something the checker derives. Commit has a cost: a delivery that guards after its \texttt{recv} is not committed (\leanid{deliverGuardS\ub not\ub committed}), and the committed rewrite that receives first and handles the result covers it (\leanid{deliverTotalS\ub covers}). An action with two operations on two interfaces satisfies the discipline with total drivers (\leanid{deliverLogS\ub discipline}).
+
+% ============================================================================
+\section{Substitution and Conservativity}
+\label{sec:subst}
+
+The driver theorem is about finite logs. This section lifts it to behaviours and states what binding a handler means. A model with effects is a workload over $\rho$ (initial states and labelled actions); $M[h]$ binds its interface to a handler $h$ over $\tau$ with initial handler states $I$, giving an ordinary specification over the world $\rho \times \tau$ (\leanid{toSpec}). The results below are proved in \texttt{EffectSubst.lean} (\texttt{main} \texttt{3e553a7}).
+
+\paragraph{Finite runs and logs.}
+If $\kw{HSim}\;R\;h_1\;h_2$ and the programs are related by $\kw{PSim}\;R$, every good logged run under $h_1$ is matched by one under $h_2$ with the same log, ending in a related state (\leanid{runL\ub sim}); lifted to sequences of accepted lines this is \leanid{steps\ub sim}.
+
+\begin{theorem}[Handler substitution for behaviours]
+\label{thm:subst}
+Let $\kw{HSim}\;R\;h_1\;h_2$, with $R$ relating the initial handler states.
+\begin{enumerate}[leftmargin=1.5em,itemsep=1pt,topsep=2pt]
+  \item Lockstep safety: every behaviour of $M[h_1]$ has a behaviour of $M[h_2]$ related to it at every index, with the workload states equal index by index (\leanid{behaviour\ub subst}). So every property of the workload's behaviours proved of the model holds of the driver, with no further condition (\leanid{obs\ub subst\ub safety}); with a simulation each way the observed behaviour sets are equal (\leanid{obs\ub eq}).
+  \item Fairness: $\WF_v(\ell)$ and $\SF_v(\ell)$ transfer, for views that agree on related worlds, under two conditions (\leanid{fair\ub subst}, \leanid{obs\ub subst}). The fair labels must be the model's own labels, and the condition is needed (\leanid{fair\ub subst\ub needs\ub labels}). And $M[h_1]$ must reflect enabledness of $M[h_2]$ on an invariant of $M[h_1]$ ($\kw{Reflects}$), which cannot be dropped: a blocked handler simulates every handler (\leanid{fair\ub subst\ub needs\ub reflect}). $\kw{Reflects}$ follows from a simulation the other way (\leanid{reflect\ub of\ub hsim}), which holds when the driver answers wherever the model can and the model handler is deterministic on good outcomes (\leanid{hsim\ub conv\ub of\ub det\ub total}); for a nondeterministic model handler, such as a lossy network, it must be proved by hand and can fail. $R$ need not be a function.
+  \item Errors: $\kw{HSim}$ constrains good outcomes only, so a driver that always fails simulates every handler (\leanid{failing\ub driver\ub simulates}). If the driver fails only where the model can ($\kw{ESimW}$), freedom from errors transfers (\leanid{errFree\ub subst}).
+\end{enumerate}
+\end{theorem}
+
+The match is lockstep because a handler owns no actions. A driver with background steps of its own (retransmission, an asynchronous \texttt{fsync}) is a model with a hidden action and needs the fair observational simulation of the companion paper~\cite{vera2026certs}.
+
+\begin{theorem}[Conservativity]
+\label{thm:conserv}
+The bound model's behaviours are exactly those whose steps are logged lines of the model's actions, and its errors are the logged runs that fail (\leanid{toSpec\ub isBehavior}, \leanid{toSpec\ub errFree}). Binding is syntactic substitution of $h\;c$ for $\kw{op}\;c$ into a program with no operations (\leanid{handle\ub inline}), such a program means the same under every handler (\leanid{closed\ub handle}), and the bound model is that specification (\leanid{toSpec\ub inline}). A \ttla{} specification read as a model with no interface has \ttla{}'s successors, error flag and behaviours under every handler (\leanid{ttla\ub step}, \leanid{ttla\ub errs}, \leanid{ttla\ub isBehavior}).
+\end{theorem}
+
+So effects are definable by substitution, and binding lands in $\Act$, not in \ttla{}'s action calculus, which has no sequential composition. A handler that loops or chooses from a predicate has no \ttla{} counterpart.
+
+\paragraph{What substitution gives that \texttt{INSTANCE} does not.}
+\texttt{INSTANCE} with substitution also makes a bound model a closed specification. Three things differ. A higher-order operator parameter can take an action, but with no polarity discipline: under $\neg\mathrm{ENABLED}$ a stronger action gives a weaker specification (\leanid{negative\ub context\ub not\ub monotone}). A $\Prog$ only runs its operations, so safety substitution is unconditional (Theorem~\ref{thm:subst}(1)), and $\mathrm{ENABLED}$ returns negatively only through fairness, which is exactly the $\kw{Reflects}$ obligation. TLA+ has no distinction between failing, blocking and diverging, and no logs.
+Moreover, \texttt{INSTANCE} does not distribute over $\mathrm{ENABLED}$ (\emph{Specifying Systems} \S 17.8~\cite{lamport2002specifying}): with $A \triangleq u' = u \land v' \neq v$, $B(d) \triangleq \mathrm{ENABLED}\;d$, $C \triangleq B(A)$ and both $u$ and $v$ instantiated by $x$, \texttt{I!C} holds while \texttt{I!B(I!A)} does not (\leanid{instance\ub enabled\ub not\ub distributive}), so inlining and instantiating do not commute in \tla{}, and neither do $\WF$ and $\SF$. In \vrai{} the workload cannot alias the handler's state, binding is inlining on the nose (\leanid{toSpec\ub inline}), and $\mathrm{ENABLED}$ is computed on the bound specification.
+
+% ============================================================================
+\section{The Bridge into Typed TLA's Temporal Layer}
+\label{sec:temporal}
+
+\subsection{From programs to relations}
+
+\begin{definition}[Transitions]
+$\toT\;x\;s\;s' \triangleq \exists a.\;\Run\;x\;s\;(\kw{ok}\,a\,s')$ and $\kw{Errs}\;x\;s \triangleq \exists e\,s'.\;\Run\;x\;s\;(\kw{err}\,e\,s')$.
+\end{definition}
+
+A run that fails, blocks or diverges contributes no transition. $\toT\;x\;s\;s'$ is the angelic precondition $\wpA\;x\;(\lambda\_\,t.\;t = s')\;\bot\;s$ (\leanid{toTransition\ub iff\ub wpA}); enabledness is angelic (\leanid{enabled\ub iff\ub wpA}); and a demonic triple is a fact about the relation: if $\wlp\;x\;Q\;E$ holds on $P$, then $P\,s \wedge \toT\;x\;s\;s' \Rightarrow Q\,s'$, and with $E = \bot$ no run from $P$ fails (\leanid{triple\ub preserves}, \leanid{triple\ub noErr}). This is the theorem Veil states as a definition (its \texttt{toTransition}) and leaves the soundness of commented out.
+
+\subsection{Specifications}
+
+A specification is an initial predicate and a list of actions; $\mathit{Next}\;s\;s' \triangleq \exists a \in \mathit{actions}.\;\toT\;a\;s\;s'$. Its behaviours are those of $\mathit{Init} \wedge \Box[\mathit{Next}]_v$ in \ttla{}'s \leanid{Behavior}, \leanid{NextOrStutter} and \leanid{Satisfies}, imported from \texttt{formal/TypedTLA}, not redefined. So \ttla{}'s stuttering invariance, tableau and fair-cycle theorems apply to the composed semantics as they stand.
+
+\begin{theorem}[Invariants]
+\label{thm:inv}
+If $\mathit{Init} \subseteq \mathit{Inv}$ and every action satisfies $\{\mathit{Inv}\}\;a\;\{\mathit{Inv} \mid \bot\}$ with $\wlp$, then every behaviour satisfies $\Box(\mathit{Inv} \wedge \mathit{ErrFree})$ (\leanid{inv\ub rule}). Behaviours are closed under stuttering equivalence (\leanid{isBehavior\ub stutter}).
+\end{theorem}
+
+Errors are a state predicate under $\Box$, as in \ttla{}; partial correctness suffices for safety.
+
+\subsection{Blocked and divergent steps}
+
+A blocked or divergent step contributes no pair to $\mathit{Next}$. One could instead read divergence as a stutter, $\mathit{Next}_{\mathrm{div}} \triangleq \mathit{Next} \cup \{(s,s) \mid \exists a.\;\Diverges\;a\;s\}$.
+
+\begin{proposition}[What the choice changes]
+\label{prop:stutter}
+\begin{enumerate}[leftmargin=1.5em,itemsep=1pt,topsep=2pt]
+  \item In \ttla{}'s logic the two readings have the same behaviours and the same $\WF$, $\SF$ and $\mathrm{Enabled}$, with no side condition (\leanid{Spec.isBehavior\ub nextDiv}, \leanid{weakFair\ub stutterAt}, \leanid{strongFair\ub stutterAt}).
+  \item They differ on deadlock: a state where an action diverges and none steps is deadlocked over $\mathit{Next}$ and not over $\mathit{Next}_{\mathrm{div}}$ (\leanid{Spec.deadlocked\ub divergent\ub counterexample}).
+\end{enumerate}
+\end{proposition}
+
+The same comparison for Lentil's fairness and Veil's executions is in Section~\ref{sec:embed}. Item~1 is why the semantics need not decide whether a divergent handler step is a stutter for \ttla{}'s properties, and item~2 is why it must decide for deadlock: we take $\mathit{Next}$, so a state whose only action diverges is a deadlock. Refinement with hidden state and transfer of fairness (\leanid{FairObsSim.refines}) is stated over the same behaviours; its definition, composition and certificates are the subject of the companion paper~\cite{vera2026certs}.
+
+% ============================================================================
+\section{Relating Typed TLA, Veil and Velvet}
+\label{sec:embed}
+
+This section checks the step layer against three existing semantics. A caveat governs every theorem in it. \ttla{}'s definitions are imported from its mechanization. Velvet's, Veil's, Loom's and Lentil's are \emph{transcribed}: these frameworks pin Lean~4.35, our development is on 4.36, and the definitions are copied at one universe instance, each cited by file, line and commit (Velvet \texttt{ce0dc5c}; Veil \texttt{b1128cc5} with Loom \texttt{dc269f2}; Lentil \texttt{8626b0e}). The theorems below are proved on the transcriptions, and an interop package on Lean~4.35 (\texttt{formal/Interop}, pull request~6 at \texttt{7191217}, not yet merged) imports the pinned originals and proves each transcription equal to its original: Velvet's \texttt{NonDetT.wp} at its demonic instance is the transcribed $\wpop$ (\leanid{InteropVelvet.wp\ub iff\ub trans}), Loom's demonic and angelic $\wpop$ are $\wpD$ and the angelic reading with $D$ the divergence postcondition (\leanid{demonic\ub wp\ub eq}, \leanid{angelic\ub wp\ub eq}), and Lentil's operators are equal by \texttt{rfl}. The headline theorems are restated on the originals' definitions there. One boundary remains: the step-layer image of a Velvet program is not related to Velvet's \texttt{NonDetT.run}, so the incompleteness of Velvet's total-correctness loop rule is relative to that image.
+
+Each relation is a function from the source semantics into $\Act$ and a theorem about the readings. Table~\ref{tab:boundary} summarizes where each is exact and where it stops.
+
+\begin{table}[tbp]
+\caption{Conformance boundaries. Every entry is a Lean theorem; ``transcription'' means the theorem is proved on definitions copied to Lean~4.36 at the commit given in the text, and the interop package proves them equal to the originals.}
+\label{tab:boundary}
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}l Y Y Y l@{}}
+\toprule
+\textbf{Source} & \textbf{Relation proved} & \textbf{Exact when} & \textbf{Boundary (counterexample)} & \textbf{Object} \\
+\midrule
+\ttla{} actions & same successors and error flag (\leanid{toTransition\ub ofAction}, \leanid{errs\ub ofAction}) & always; equals $\kw{semAction}$ under typing & none; image halts and is listed & original \\
+Veil \texttt{VeilM} & $\wpD$, angelic, transition, operational readings equal (\leanid{Veil.wpD\ub iff}, \leanid{wpAng\ub iff}) & every handler $hd$ and $D$ & Veil specifications admit no stutter (\leanid{spec\ub not\ub le\ub veil\ub closure}) & transcription \\
+Velvet demonic $\wpop$ & sound at every $E$ (\leanid{wp\ub sound}) & $E$ holds, or loop-free (\leanid{wp\ub iff}) & total correctness of loops (\leanid{wp\ub false\ub incomplete\ub state}, \leanid{wp\ub false\ub incomplete}) & transcription \\
+Lentil $\WF$, $\SF$ & \ttla{}'s on non-stuttering steps (\leanid{weak\ub fairness\ub iff}) & action irreflexive (\leanid{weak\ub fairness\ub iff\ub of\ub irrefl}) & divergent step read as stutter (\leanid{weak\ub fairness\ub divStutter\ub counterexample}) & transcription \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{\ttla{}: exact.}
+\label{thm:ttla}
+$\kw{ofAction}\;\mathit{envOf}\;a$ maps \ttla{}'s \texttt{ret}, \texttt{let}, \texttt{require}, \texttt{any} and \texttt{one\_of} to a write of the next state, a let, a guard, a binary choice and a list choice over the canonically sorted domain, and every evaluation error to \texttt{fail ()}. Its transitions are $\kw{evalAction}$'s successors and its errors are $\kw{evalAction}$'s error flag (\leanid{toTransition\ub ofAction}, \leanid{errs\ub ofAction}); the image halts and is listed (\leanid{halts\ub ofAction}, \leanid{listed\ub ofAction}); and under \ttla{}'s typing and $\mathsf{wd}_{\mathrm{act}}$ the relation is \ttla{}'s denotation with no reachable error (\leanid{toTransition\ub ofAction\ub sem}). The containment is strict: $\Act$ also has divergent programs and predicate choices.
+
+\paragraph{Velvet: sound, exact for partial correctness or loop-free programs.}
+\label{thm:velvet}
+Velvet's demonic $\wpop$ with exception postcondition $E$ implies $\kw{wp}^{E}$ of the image at every $E$ (\leanid{wp\ub sound}), with equality when $E$ holds or the program is loop-free (\leanid{wp\ub iff}). At $E = \bot$ with loops the converse fails for two independent reasons, both in Velvet's loop rule rather than its semantics: its measure cannot read the state (\leanid{wp\ub false\ub incomplete\ub state}) and is $\mathbb{N}$-valued (\leanid{wp\ub false\ub incomplete}). This is textbook incompleteness of a state-blind natural-number variant rule; we state it because it locates exactly where the two semantics part.
+
+\paragraph{Veil: exact.}
+\label{thm:veil}
+For every exception handler $hd$ and divergence postcondition $D$, Loom's demonic precondition on \texttt{VeilM} is $\wpD$ of the image (\leanid{Veil.wpD\ub iff}); \texttt{AngelFail} is $\wpA$ (\leanid{wpAng\ub iff}); and Veil's transition, enabledness and operational readings are the image's (\leanid{toTransition\ub iff}, \leanid{enabled\ub iff}, \leanid{operational\ub iff}). No rollback condition is needed, because no reading observes the state of an exception. Veil's specifications admit no stutter; they are strictly included in TLA's (\leanid{veil\ub spec\ub le}, \leanid{spec\ub not\ub le\ub veil\ub closure}), and adding a \texttt{skip} action, whose relation in the step layer is $[a]_{\mathrm{id}}$ (\leanid{Act.toTransition\ub orSkip}), gives a Veil specification TLA's semantics. Lentil's fairness of $\langle a\rangle_v$ is \ttla{}'s $\WF_v(a)$ (\leanid{wf\ub iff}).
+
+\paragraph{Lawful quotient.}
+\label{sec:lawful}\label{thm:lawful}
+$\Act$ is syntax, so no monad law holds as an equation. Same-$\Run$-same-$\Halts$ equivalence is a congruence for bind and loop (\leanid{Equiv.bind}, \leanid{Equiv.loop}) and is exactly $\wpD$-extensionality over all $D$ (\leanid{Act.equiv\ub iff\ub wpD}), while total $\wpop$ alone does not determine it (\leanid{Sem.wp\ub not\ub injective}). The quotient $\kw{Sem}$ is a lawful monad with the loop's unfolding as an equation (\leanid{Sem.loop\ub unfold}) and carries \texttt{Std.Do} and \texttt{Std.WP} instances reading $\wpop$ (\leanid{Sem.triple\ub iff}, \leanid{stdWP\ub wp\ub iff}), so Lean's verification-condition generators apply to \vrai{} actions up to loops, which use the lifted invariant and variant rules (\leanid{Sem.wlp\ub loop\ub inv}). Quotient bind and loop are noncomputable, and the evaluator stays on $\Act$, since it tells apart a predicate choice from a list choice with the same members.
+
+% ============================================================================
+\section{Implementation in Spock}
+\label{sec:impl}
+
+\paragraph{Lowering and traces.}
+The front end checks a bound handler's actions against the interface, runs the discipline checks on the file as written, and lowers the file with the interface replaced by the handler. After lowering, an operation is an action call on a struct field, which the IR already has, and handler state is part of the state vector. For traces, the compiler records each bound operation with its arguments and result along the path to every emitted state, and \texttt{spock trace} matches the records against a line's operations. An action that performs an operation may not be declared hidden.
+
+\paragraph{What is trusted.}
+The correspondence between this implementation and Section~\ref{sec:effects} is by construction and by test. The lowering, the four checks and the trace matcher are Rust code with no proof. The engine's agreement with a Lean evaluator of the IR is measured by translation validation in the companion paper~\cite{vera2026certs}; that evaluator is not yet connected by proof to $\Act$.
+
+% ============================================================================
+\section{Evaluation}
+\label{sec:eval}
+
+We ask three questions. Every number below that is not in a red box was measured at the commits in the artifact-scope paragraph.
+
+\paragraph{RQ1: Do effects cost the engine anything?}
+By conservativity, a bound model is an effect-free model, so the expected overhead is the commit check and, for traces, an operation record per bind.
+We compare 14 benchmarks in three variants each. The benchmarks are \texttt{token\_ring} with bag, FIFO and lossy networks at a small and a large size, and an effect version of each of \texttt{two\_phase} (3 and 8 resource managers), \texttt{chang\_roberts} (3 and 7 nodes), \texttt{echo}, \texttt{huang}, \texttt{lamport\_mutex} and \texttt{voucher\_transaction}. The variants are \emph{effect}, \emph{wrapped} (the same handler code with the interface removed), and \emph{inline} (a hand-inlined model or the existing corpus port). All 42 runs agree on verdict, distinct states and depth, on both the JIT and the VM, at sizes up to 2,446,655 states (the large FIFO ring). The effect IR equals the wrapped IR up to operation marks in all 14, as conservativity predicts, so the effect/wrapped ratio measures only the run-time commit check. The engine compiles the run-time commit check only where a continuation might yield no successor, and records operations only under \texttt{spock trace}. For the seven models whose search takes more than a second, the effect/wrapped ratio is 0.980 to 1.007 on the JIT and 0.986 to 1.002 on the VM, within 5\% on all seven (before this change, 1.013 to 1.094 and 1.005 to 1.084 on the same runner). The effect/inline ratio compares modelling styles rather than the mechanism: 0.80 to 2.01 on the JIT and 0.89 to 1.54 on the VM. It is highest for \texttt{lamport\_mutex} (1.80 on the JIT, 1.47 on the VM) and the FIFO ring (1.42), and lowest for the bag ring and \texttt{chang\_roberts} with 7 nodes (0.80), where the hand-inlined model does more work per step. Times are search seconds, medians of 7 after a warm-up, one worker on a 2-vCPU GitHub runner (CI runs 48102445531 and 48118972519, branch of pull request~8 at \texttt{8eedc07}, against pull request~1's \texttt{644a87d}).
+
+\paragraph{RQ2: Do the front-end checks implement the discipline?}
+Opacity, linearity and commit are checked on the file before substitution; the commit rule is checked again at run time. 13 front-end tests (each counterexample from design review among them) and 9 engine tests on both backends pass at \texttt{0e3dfa9}.
+All six corpus models rewritten with effects pass the checks with state counts equal to their originals. Two rewrites needed a change of style that the discipline forces. \texttt{voucher\_transaction} needed a \texttt{recv} that returns a set, because two blocking \texttt{recv}s in one action break the commit rule. \texttt{echo} needed a state that had been used in place of a value to be written out. Of 571 mutants of the effects front end (\texttt{cargo-mutants} over \texttt{spock\_types/src/effects}), 143 do not compile and the tests kill 338 of the remaining 428 (79\%), after a test that pins the verdicts of both checks, and of each alone, on 120 programs. Killed over viable, per check: opacity 19/30, linearity 85/120, commit 15/17, constructors 5/5, syntactic types 38/48, binding 45/51, typed opacity 39/46, typed linearity 83/95, driver 8/14 (CI run 48126908719, \texttt{e7bbf4c}). The syntactic walk and the typed check barely overlap: of 156 mutants an earlier full run missed, only 4 were caught with the other check switched off. The commit rule is the walk's alone; the typed check accepts every commit violation by design. Pinning verdicts found three deviations from the design, all on the side of refusal: the walk refuses an alias of a bound state (\texttt{let s3 = s2}) and a carrier that is also another interface's handler, and its refutable-binding rule lags the language's, in which \texttt{let} binds only names and tuples.
+
+\paragraph{RQ3: Does validation at the effect boundary find faults, and does it reject correct implementations?}
+It is answered by the redb case study (Section~\ref{sec:redb}): 576,000 trace lines at two cache sizes validate with no false rejection; every seeded storage fault is caught by the trace or has no observable effect under the configuration (22 of 22 with a small cache, 21 of 22 with the default cache, where stale reads touch no unsynced bytes); and both known bugs of redb~4.1.0 show when only observable state is checked.
+
+\begin{table}[tbp]
+\caption{Evaluation summary. Red cells are not yet measured.}
+\label{tab:eval}
+\centering
+\small
+\begin{tabular}{@{}l l l@{}}
+\toprule
+\textbf{Question} & \textbf{Measure} & \textbf{Result} \\
+\midrule
+RQ1 effects overhead & states equal; effect/wrapped time, $>$1~s & 14/14 equal; 0.98--1.01 (JIT) \\
+RQ2 front-end checks & corpus rewrites pass; mutants killed & 6/6; 338/428 (79\%) \\
+RQ3 boundary validation & lines validated; false rejections & 576,000; 0 \\
+RQ3 seeded storage faults & caught by trace / seeded & 22/22 (16~KiB), 21/22 (default) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ============================================================================
+\section{Case Study: redb}
+\label{sec:redb}
+
+redb~\cite{redb} is an embedded key-value store in Rust that isolates its file behind a \texttt{StorageBackend} trait. We make that trait an effect and check real redb against a \vrai{} model of its storage protocol, operation by operation, under power loss.
+
+\paragraph{The effect and its handlers.} \texttt{interface Disk \{ new; io(self, w: W, fail: Bool) -> (Disk, Power) \}}: one \texttt{io} is one storage call (a page write, a header write, a sync, a grow or a trim); \texttt{fail} asks the handler to lose power at that call, and the result is \texttt{On} or \texttt{Off(img)}, the image that survives. Power loss is a result, not a failure, as the discipline requires (Section~\ref{sec:discipline}), so the driver's obligation is $\kw{HSim}$ on results and $\kw{FSim}$ is trivial. Two handlers bind it. \texttt{Reorder} keeps unsynced writes pending and lets power loss keep any subset of them, the POSIX contract redb assumes; \texttt{Strict} makes every write durable at once. The model holds two keys, the version history, the two-slot header with its primary bit, the two-phase and recovery flags and the pending pages; its actions are \texttt{commit} (durable or not), \texttt{abort}, \texttt{check} (\texttt{check\_integrity}) and \texttt{reopen} (recovery). The workload is redb itself, so $\kw{PSim}$ is not free (Section~\ref{sec:testing}); the trace tests it by comparing the observed state on every line.
+
+\paragraph{Reads and cache eviction.} Every step ends with an operation \texttt{Disk.reads() -> Bool}; the handlers say that each read and each length query returns what the disk holds, and the driver compares the bytes redb read against a fault-free copy. A step that redb refused or panicked in is audited the same way. redb's page cache may write a version's pages back before the commit's header; the model has an operation for such an eviction run, and whether a partly lost version is still whole is decided by redb's own checksums, which the driver consults by opening a copy.
+
+\paragraph{Validation.} Walks of the model drive real redb through a driver that implements \texttt{Disk} over an in-memory file and logs each call. On redb \texttt{5f36b26}, 4,800 walks of 60 steps under \texttt{Reorder} validate with no rejection at each of two cache sizes: with the default cache, 288,000 lines, 1,183,663 operations and 14,067 power losses; with a 16~KiB cache, 288,000 lines, 1,470,718 operations and 18,557 power losses. Logging reads adds one operation per line. Substituting \texttt{Strict} for \texttt{Reorder} rejects 242 of 400 walks: \texttt{Strict} refines the disk, but redb's logs are not all among its outcomes, so it is not a contract redb can be validated against.
+
+\paragraph{Seeded faults.} 22 faults at the effect boundary (sync semantics, lost or misdirected writes, stale reads, grow, trim and length, header bits and slots, write and sync ordering), 100 walks each. With the 16~KiB cache, the trace catches all 22: by operations, by state or by reads, including the three faults that redb's own refusal used to be the only witness of (a lost write, a misdirected page, a wrong length); the stale read is caught by reads in 92 of 100 walks. With the default cache the trace catches 21; the stale read is equivalent there, since across 200 walks none of 23,559 reads touched unsynced bytes. So every seeded fault is caught or shown to have no observable effect under the configuration. Under the misdirected-page fault with the small cache, redb panics on an out-of-range slice and panics again in a destructor during commit, which aborts the process rather than returning a corruption error; this robustness issue cost 33 of the 100 walks.
+
+\paragraph{An older release.} On redb~4.1.0 (\texttt{6ed1f98}), with operations checked, all 400 walks diverge early (253 at the initial open, 74 at abort, 61 at commit), because 4.1.0 lays out the one-phase header differently, writing the root into the primary slot without flipping it. This is a protocol difference between versions, not a bug, and the operation log finds it before any bug can show. Checking observable state only, both known bugs of 4.1.0 show after steps that match the model. \texttt{check\_integrity} drops a pending non-durable commit (fixed in 4.2.0): of 400 walks of 25 steps, 201 are rejected, all at \texttt{check} or \texttt{reopen}, 188 because redb refuses its own image and 13 on state. A crash after growing the file without a sync leaves a header longer than the file: of 650 walks of 60 steps with 200~KB values and no integrity check, 20 are refused at reopen by a length assertion, with no earlier divergence.
+
+\paragraph{Model gaps.} The walks found five facts of redb's protocol that its documentation does not state, now in the model: a durable commit that frees pages is followed by a non-durable epilogue commit; \texttt{check\_integrity} writes a pending non-durable commit durably; open finalizes a one-phase header from the newer slot and falls back when its pages are missing; a repair commit carries its base version's roots; and transaction identifiers are reused.
+
+\paragraph{Certificate.} The model refines an atomic store (commits are atomic; a crash keeps the last durable commit or a later one) under a mapping, and the refinement is certified~\cite{vera2026certs}. With up to five versions and two values per key, \spock{} explores 3,786,132 states and 49,301,319 edges in 112~s; the certificate is 221~MB (58 bytes per state), and all 16 chunks pass the Lean checker, at about 10 CPU-hours in all. Smaller bounds pass for both handlers (243,022 states under \texttt{Reorder}, 111,811 under \texttt{Strict}). Two seeded wrong mappings fail. The certificates are for the model before reads and eviction were added.
+
+Versions: redb \texttt{5f36b26} and 4.1.0 \texttt{6ed1f98}; \vrai{} at \texttt{9053281} with driver and harness at \texttt{8ccdb07} for validation and faults, and \texttt{80189d3} for the largest certificate.
+\placeholder{raft-rs, a second case study with a network effect and per-node keyed handlers, is in progress.}
+
+% ============================================================================
+\section{Portability and Limitations}
+\label{sec:limits}
+
+\paragraph{What carries to other TLA tools.}
+The step layer and the effect layer are about $\Act$ and $\kw{Prog}$, not about Spock. Because handlers are first-order, a \tla{} specification with \texttt{CONSTANT} operators instantiated per model is the same construction, and the three readings apply to it provided the specification obeys the discipline. What does not carry without work: opacity and linearity are type-level properties, which Spock checks with its type system and an untyped \tla{} tool would need a separate analysis for; the commit rule needs either the syntactic check or engine support for the run-time half; and the line format with operations is Spock's. We have not instantiated the readings for another tool and do not claim to.
+
+\paragraph{Open theory.}
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt,topsep=3pt]
+  \item \textbf{Behaviour-level substitution and conservativity (closed, \texttt{main} \texttt{3e553a7}).} Proved (Section~\ref{sec:subst}), with three extensions. A handler that keeps a log in its state has exactly the logged runs (\leanid{runL\ub logged}, \leanid{run\ub logged\ub exact}), so a property of event histories is an invariant of the logged system (\leanid{event\ub invariant\ub logged}, \leanid{event\ub always\ub logged\ub iff}). A two-sided relation between the two worlds replaces the one-sided invariant of $\kw{Reflects}$ (\leanid{fair\ub subst$_2$}), of which the one-sided theorem is a special case (\leanid{fair\ub subst\ub of$_2$}); a driver/model pair separates the two (\leanid{sync\ub fair\ub subst\ub inapplicable}, \leanid{sync\ub fair\ub subst$_2$}). And handlers with hidden steps substitute up to stuttering with no new condition for safety (\leanid{hidden\ub subst}), while fairness needs the hidden steps to serve the visible ones.
+  \item \textbf{Per-key instances (closed, \texttt{main} \texttt{caf0ad7}).} A map of handlers is a handler state $K \to \tau$, one instance per key; the obligation on a driver is the unkeyed simulation (\leanid{hsim\ub keyed}), the frame holds per key for steps and programs (\leanid{keyed\ub frame}, \leanid{keyed\ub frame\ub prog}), and the driver theorem lifts (\leanid{keyed\ub driver\ub accepted}). This is what a per-node \texttt{Net} needs.
+  \item \textbf{Hidden steps (closed, \texttt{caf0ad7}).} The validator closes the frontier under unlogged handler steps before every operation and before the observation. The verdict is exact (\leanid{gverdict\ub exact\ub in}); a bounded closure with at most $k$ hidden steps per gap is exact for that bound (\leanid{hverdictK\ub exact}), so under unbounded hidden reach it may reject, and model errors it reports are relative to $k$. A conforming driver's log is accepted (\leanid{hdriverIn\ub accepted}), and accepted logs are exactly \ttla{}'s frontier and witness paths with hidden steps as unlabelled steps (\leanid{hsteps\ub iff\ub frontier}, \leanid{hsteps\ub iff\ub witness}).
+  \item \textbf{Aborts (closed, \texttt{main} \texttt{4881bad}).} A log may end in a partial line, the operations that returned plus the attempted one, meaning the harness died (\leanid{abort\ub ends}); its check is exact (\leanid{acheck\ub exact}, \leanid{acheck\ub exact\ub in}), a partial line is attributed to the harness (\leanid{acheck\ub harness}, \leanid{acheck\ub harness\ub in}), and a conforming driver's log, partial last line included, is accepted (\leanid{adriver\ub accepted}). An action that is not enabled after an operation, and a model failure, are errors reported outside the log: under errors as results and the commit rule they are bugs.
+  \item \textbf{Predicate choice in the evaluator (closed where it can be).} A pick whose witnesses can be listed (an \texttt{Enum} instance, or a listing of finitely many witnesses per pick) is a list choice: \leanid{ofVelvetL} and \leanid{ofVeilL} are list-choice images equivalent to the original images in the lawful quotient, so Veil's readings and transitions are decided by evaluation at any fuel (\leanid{wpD\ub ofVeil\ub iff\ub eval}) and Velvet's $\wpop$ for some fuel (\leanid{wp\ub ofVelvet\ub iff\ub eval}). Two limits are inherent. A pick with infinitely many witnesses has no listing, and the evaluator gives up at every fuel (\leanid{eval\ub pickThenCount}). For finitary programs the image's total correctness is decided (\leanid{wp\ub ofVelvet\ub iff\ub evalFin}), while Velvet's own $\wpop$ at $E = \bot$ stays incomplete for loops (\leanid{wp\ub false\ub incomplete\ub fin}). (\texttt{main} \texttt{ded4232}.)
+\end{itemize}
+
+\paragraph{Engineering.}
+Interfaces in a used module, a built-in result type and nested carriers are not implemented.
+
+\paragraph{Larger questions.}
+Probabilistic choice needs an expectation-transformer reading of $\Act$. Properties over operation events (``every \texttt{send} is eventually \texttt{recv}ed'') would add a temporal layer over logged runs; we do not claim one.
+
+% ============================================================================
+\section{Mechanization}
+\label{sec:lean}
+
+All development is Lean~4.36 with no Mathlib and no \texttt{sorry}. CI builds each package, fails on a \texttt{sorry} anywhere in it, and checks with \texttt{\#print axioms} that the listed theorems depend on no axiom beyond \texttt{propext}, \texttt{Classical.choice} and \texttt{Quot.sound}. \texttt{formal/Composed} is 7,272 lines on \texttt{main} at \texttt{d5f4622}, before the lawful-monad files; it depends on \texttt{formal/TypedTLA} (copied, 12,087 lines) by path. Table~\ref{tab:lean} maps results to identifiers.
+\placeholder{Line counts including \texttt{Lawful.lean} and \texttt{SemWP.lean} at \texttt{af3b832}; axiom-audit count; CI build times at the release commit.}
+
+\begin{table}[tbp]
+\caption{Correspondence between paper results and the Lean development (\texttt{formal/Composed/Composed}).}
+\label{tab:lean}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabularx}{\textwidth}{@{}l l Y@{}}
+\toprule
+\textbf{Paper result} & \textbf{Module} & \textbf{Theorem identifiers} \\
+\midrule
+Thm.~\ref{thm:rules} (rules) & \leanid{Composed/Act} & \leanid{wpD\ub bind}, \leanid{wpD\ub loop}, \leanid{wlp\ub loop\ub inv}, \leanid{wpD\ub loop\ub var}, \leanid{diverges\ub loop}, \leanid{wlp\ub iff\ub not\ub wpA} \\
+Thm.~\ref{thm:eval} (evaluator) & \leanid{Composed/Act} & \leanid{eval\ub lists}, \leanid{eval\ub exact}, \leanid{wp\ub iff\ub eval}, \leanid{eval\ub complete}, \leanid{eval\ub incomplete\ub pred} \\
+Bridge, Thm.~\ref{thm:inv} & \leanid{Act}, \leanid{System} & \leanid{triple\ub preserves}, \leanid{inv\ub rule}, \leanid{isBehavior\ub stutter} \\
+Prop.~\ref{prop:stutter} & \leanid{Stutter}, \leanid{Lentil}, \leanid{LentilTLA} & \leanid{weakFair\ub stutterAt}, \leanid{Spec.deadlocked\ub divergent\ub counterexample}, \leanid{wf\ub iff}, \leanid{spec\ub stutter}, \leanid{spec\ub not\ub le\ub veil\ub closure} \\
+Thm.~\ref{thm:succ} & \leanid{Effects} & \leanid{run\ub handle}, \leanid{toTransition\ub handle}, \leanid{steps\ub iff} \\
+Thm.~\ref{thm:effects} & \leanid{Effects}, \leanid{EffectLift} & \leanid{soundness}, \leanid{refines\ub specOf\ub iff}, \leanid{stuck\ub refines}, \leanid{covers\ub iff\ub wpA}; frame: \leanid{psim\ub world}, \leanid{hsim\ub sum} \\
+Thm.~\ref{thm:validator} & \leanid{EffectReplay} & \leanid{verdict\ub exact}, \leanid{checkLines\ub sound}, \leanid{checkLines\ub complete}, \leanid{steps\ub reach} \\
+Thm.~\ref{thm:driver} & \leanid{EffectReplay}, \leanid{EffectAttempt}, \leanid{EffectAttemptDriver}, \leanid{EffectFrontier}, \leanid{EffectAnswer}, \leanid{EffectAdequacy}, \leanid{Examples/NetEffect}, \leanid{Examples/NetAttempt*} (\texttt{aa0e5e3}) & \leanid{acheck\ub attempts}, \leanid{attempts\ub not\ub rejected}, \leanid{acheck\ub attemptsK}, \leanid{safeF\ub iff\ub never\ub rejected}, \leanid{covering\ub attempts}, \leanid{steps\ub sim}, \leanid{verdict\ub accepts}, \leanid{driver\ub accepted}, \leanid{bag\ub driver}, \leanid{bag\ub driver\ub accepted} \\
+\S\ref{sec:discipline} & \leanid{EffectSource}, \leanid{EffectSourceCommit}, \leanid{EffectCommit} (\texttt{4d2cb17}) & \leanid{adequacy}, \leanid{discipline}, \leanid{committed\ub extends}, \leanid{driver\ub commit} \\
+Fig.~\ref{fig:intro-spec} & \leanid{Examples/TokenRing} (\texttt{e61c7cf}) & \leanid{mutex}, \leanid{mutex\ub all}, \leanid{bag\ub mutex}, \leanid{fifo\ub mutex}, \leanid{lossy\ub mutex}, \leanid{dup\ub not\ub refines} \\
+\S\ref{sec:embed} (Typed TLA) & \leanid{Composed/TypedTLA} & \leanid{toTransition\ub ofAction}, \leanid{errs\ub ofAction}, \leanid{halts\ub ofAction}, \leanid{listed\ub ofAction}, \leanid{toTransition\ub ofAction\ub sem} \\
+\S\ref{sec:embed} (Velvet) & \leanid{Composed/Velvet} & \leanid{wp\ub sound}, \leanid{wp\ub iff}, \leanid{wp\ub false\ub incomplete\ub state}, \leanid{wp\ub false\ub incomplete}, \leanid{loop\ub var\ub incomplete} \\
+\S\ref{sec:embed} (Veil) & \leanid{Composed/Veil} & \leanid{wpD\ub iff}, \leanid{wpAng\ub iff}, \leanid{toTransition\ub iff}, \leanid{operational\ub iff} \\
+\S\ref{sec:embed} (lawful quotient) & \leanid{Lawful}, \leanid{SemWP} & \leanid{Equiv.bind}, \leanid{Equiv.loop}, \leanid{Act.equiv\ub iff\ub wpD}, \leanid{Sem.wp\ub not\ub injective}, \leanid{Sem.loop\ub unfold}, \leanid{Sem.triple\ub iff}, \leanid{stdWP\ub wp\ub iff} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ============================================================================
+\section{Related Work}
+\label{sec:related}
+
+\paragraph{TLA and \ttla{}.}
+We take TLA~\cite{lamport1994tla,lamport2002specifying} through \ttla{}~\cite{ostera2026typedtla}, whose temporal layer, stuttering invariance and trace calculus we import unchanged. \tla{} parameterizes specifications with \texttt{CONSTANT} operators and \texttt{INSTANCE}; our handlers are that mechanism restricted by the discipline of Section~\ref{sec:discipline}, and the paper's results are what the restriction buys. TLC~\cite{yu1999tlc} and Apalache~\cite{konnov2019apalache} check instantiated specifications; neither states a contract or a conformance obligation for the operators.
+
+\paragraph{Algebraic effects.}
+Handlers~\cite{plotkin2009handlers} and row-typed effects~\cite{leijen2017koka} motivate the surface. We adopt no \texttt{resume}, deep or shallow handlers, or effect polymorphism, since each adds something the checker must enumerate. Operations are generic effects~\cite{plotkin2003generic} in a calculus that already has choice, so no continuation is captured.
+
+\paragraph{Contracts as predicate transformers (folklore we use).}
+That a program is the strongest specification it satisfies, and that refinement of such specifications is inclusion of outcomes, is the refinement calculus~\cite{dijkstra1976discipline,morgan1988specification,back1998refinement}. \leanid{wlp\ub specOf} and \leanid{refines\ub specOf\ub iff} are that fact for handlers; the contribution is that the same object is also what the checker enumerates and the validator replays. Velvet~\cite{velvet} has per-operation specifications with one soundness obligation, in the demonic direction; we add the angelic one. \citet{swierstra2019predicate} give free-monad effects a predicate-transformer semantics with handler refinement, and Dijkstra monads for all~\cite{maillard2019dijkstra} derive specification monads from effect observations; our handlers are interpreted into a step language whose outcomes a model checker enumerates, which neither targets.
+
+\paragraph{Coverage as may and must (folklore we use).}
+$\kw{Within}$ bounds what a handler may do and $\kw{Covers}$ says what it must be able to do: the may/must pair of modal transition systems~\cite{larsen1988modal}. \leanid{live\ub within\ub not\ub enough} is the usual observation that may-inclusion does not preserve liveness.
+
+\paragraph{The driver theorem as forward simulation (folklore we use).}
+Forward simulation implies trace inclusion~\cite{lynch1995forward}; Theorem~\ref{thm:driver} is that theorem with logs of operation results as traces and an exact validator. Trace validation against \tla{} specifications~\cite{cirstea2024trace}, used at scale on CCF~\cite{howard2025ccf}, checks a log of states or actions against the model; \ttla{} proves its frontier calculus sound and complete. We move the boundary to the effect, which puts the obligation on the component under test, and state which implementations can never produce a rejected log. Conformance testing in the \emph{ioco} tradition~\cite{tretmans2008ioco} relates implementation and specification by traces; ours is a simulation on handler outcomes whose consequence for the validator is proved.
+
+\paragraph{Swappable environments and layers.}
+Verdi~\cite{wilcox2015verdi} verifies a system once against an idealized network semantics and transfers it to weaker ones by verified system transformers; certified abstraction layers~\cite{gu2015deep} make a layer's specification the interface its clients are proved against, with contextual refinement as the substitution theorem. Theorem~\ref{thm:subst} plays that role for handlers, at the level of TLA behaviours and with fairness, and the driver theorem replaces a proof about the implementation by a simulation tested through its logs.
+
+\paragraph{Monadic verification in Lean.}
+Loom~\cite{loom2026} derives multi-modal verifiers from monad-transformer algebras; Velvet~\cite{velvet} is a program verifier with a free-monad effect core; Veil~\cite{pirlea2025veil} verifies transition systems with Loom actions and Lentil's LTL~\cite{lentil}. Our step layer is one inductive meaning from which their readings are derived and to which their programs embed, with each boundary proved against a transcription.
+
+\paragraph{Divergence and iteration.}
+Interaction trees~\cite{xia2020itrees} give \texttt{iter} coinductively; Dijkstra monads forever~\cite{silver2021dmf} give termination-sensitive specifications for them. We use inductive $\Run$ and $\Halts$ instead, because a model checker needs finite runs and a termination predicate, and because fuel-based termination is wrong under infinite choice.
+
+\placeholder{Still to add: Quint, TLAPS, Ivy (in the bibliography); VCVio's oracle-handler free monad; P and PObserve-style runtime checking; Jepsen-style history checking. Every citation marked ``verify'' in \texttt{references.bib} is checked against Crossref by \texttt{tools/check\_bib.py} in CI; resolve its report before release.}
+
+% ============================================================================
+\section{Conclusion}
+\label{sec:conclusion}
+
+\ttla{} wrote the meaning of a small action calculus once for several engines. \vrai{} adds the one thing real models need that the calculus lacks, operations whose meaning is a parameter, and keeps the property: a handler is one Lean object, and the checker's successors, the prover's contract and the validator's boundary are theorems about it. Effects add no expressive power over substitution. They add a discipline, and with it a proof that transfers across handlers, a precise obligation for liveness, and a conformance theorem for the implementation.
+
+On redb, the effect boundary validated 576,000 lines of a real store under power loss with no false rejection, caught every seeded storage fault that can change behaviour and both known bugs of an older release, and the same model's refinement of an atomic store was certified in Lean at 3.8 million states.
+
+\bibliographystyle{ACM-Reference-Format}
+\bibliography{references}
+
+\end{document}
