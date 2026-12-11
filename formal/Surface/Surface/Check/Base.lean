@@ -247,6 +247,10 @@ structure St where
   boundExprs : Std.HashMap String (Expr × Nat × Bool) := {}
   /-- The type of each binder's pattern, by (unit, span), when `record`. -/
   patTy : Std.HashMap (Nat × Nat × Nat) Ty := {}
+  /-- Where a value meets an expected type it is coerced to (`coerce_expr`), by (unit, span):
+  that type, when `record`. A literal `>= 0` meeting a `Nat` is retyped instead (`tyAt`).
+  What the translator reads to put spock's `ToNat` where spock does (RFD0018). -/
+  wantAt : Std.HashMap (Nat × Nat × Nat) Ty := {}
   /-- What the model's `expect` setting says, as text. -/
   expect : String := "ok"
   /-- The type parameters' types, inside a generic item's instance (`ty_subst`). -/

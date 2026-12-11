@@ -137,8 +137,8 @@ jobs:
         shell: bash
         run: |
           mkdir -p ir-cases
-          spock/target/release/examples/surface_ast_dump tools/surface/cases/*.spock ci/nat/boundaries.spock > cases.jsonl
-          spock/target/release/examples/ir_dump ir-cases tools/surface/cases/*.spock ci/nat/boundaries.spock > ir-cases.log
+          spock/target/release/examples/surface_ast_dump tools/surface/cases/*.spock ci/nat/boundaries.spock ci/nat/nested.spock > cases.jsonl
+          spock/target/release/examples/ir_dump ir-cases tools/surface/cases/*.spock ci/nat/boundaries.spock ci/nat/nested.spock > ir-cases.log
           formal/Pipeline/.lake/build/bin/pipeline trdiff cases.jsonl
           python3 ci/elabdiff.py trir formal/Pipeline/.lake/build/bin/pipeline cases.jsonl ir-cases work-tr-cases --expected ci/tr_beyond_cases_expected.txt --max-wider 29
       # F0020: spock's IR lifted to Typed TLA against elabModel's model. The spike (unproved)

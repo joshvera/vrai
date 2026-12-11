@@ -140,8 +140,16 @@ mutual
 def tr : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → E (STm Φ Γ)
   | 0, _, _, _, _ => fuelErr
   | fuel + 1, Φ, Γ, cx, .mk k sp => do
-    if let some c := cx.st.tyAt.get? (cx.unit, sp.lo, sp.hi) then
-      if natNested c then natNestedErr
+    -- A value spock coerces to the type it meets (`coerce_expr`): where an `Int` it carries
+    -- meets a `Nat`, `ToNat` (RFD0018), here `toNat` or `natMeet`.
+    let key := (cx.unit, sp.lo, sp.hi)
+    if let some w := cx.st.wantAt.get? key then
+      if cx.met != some key then
+        let some src := cx.st.tyAt.get? key | throw "translator: no type where a value is coerced"
+        let r ← tr fuel Φ Γ { cx with met := some key } (.mk k sp)
+        if w == .nat then
+          return ⟨.int, ← toNat (cx.name s!"__n{fuel}") (← r.tm.at? .int "an Int meeting a Nat")⟩
+        return ← natMeet cx src w r
     match k with
     | .bool b => return ⟨.bool, Tm.boolLit b⟩
     | .int n =>
@@ -346,6 +354,12 @@ def trAt : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (τ : Ty) → SExp
 def trDest : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → CTy → (τ : Ty) → SExpr → E (Tm Φ Γ τ)
   | 0, _, _, _, _, _, _ => fuelErr
   | fuel + 1, Φ, Γ, cx, c, τ, e => do
+    -- Where `check` recorded the coercion, `tr` applies it.
+    if (cx.st.wantAt.get? (cx.unit, e.sp.lo, e.sp.hi)).isSome then return ← trAt fuel Φ Γ cx τ e
+    if natNested c then
+      -- `Nat` inside (`coerce_expr`): the value, erring where a part meeting a `Nat` is negative.
+      let some src := cx.st.tyAt.get? (cx.unit, e.sp.lo, e.sp.hi) | natNestedErr
+      return ← (← natMeet cx src c ⟨τ, ← trAt fuel Φ Γ cx τ e⟩).tm.at? τ "a value with Nat inside"
     if !(← natDest c) then return ← trAt fuel Φ Γ cx τ e
     (← toNat (cx.name s!"__n{fuel}") (← trAt fuel Φ Γ cx .int e)).at? τ "a Nat"
 
@@ -512,6 +526,9 @@ def trLetValue : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → Option _root
   | fuel + 1, Φ, Γ, cx, ann, v => do
     let some te := ann | tr fuel Φ Γ cx v
     let c ← cx.annTy te
+    if natNested c then
+      let τ ← cx.lay c
+      return ⟨τ, ← trDest fuel Φ Γ cx c τ v⟩
     if !(← natDest c) then return ← tr fuel Φ Γ cx v
     return ⟨.int, ← trDest fuel Φ Γ cx c .int v⟩
 
@@ -618,6 +635,10 @@ def trFields : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → List _root_.Su
       | some (_, some v) => return ⟨t, ← trDest fuel Φ Γ cx f.ty t v⟩
       | some (_, none) => match cx.locals.lookup f.name with
         | some v =>
+          if natNested f.ty then
+            let (id, _) := given.find? (·.1.text == f.name) |>.getD (default, none)
+            let some src := cx.st.tyAt.get? (cx.unit, id.span.lo, id.span.hi) | natNestedErr
+            return ⟨t, ← (← natMeet cx src f.ty ⟨t, ← varAt v t⟩).tm.at? t "a field with Nat inside"⟩
           if ← natDest f.ty then
             return ⟨t, ← (← toNat (cx.name s!"__n{fuel}") (← varAt v .int)).at? t "a Nat"⟩
           return ⟨t, ← varAt v t⟩
@@ -965,6 +986,11 @@ def inlineFn : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → String → Opt
     let anyNat := (← params.mapM natDest).any id || (← natDest retC)
     let argCs := match f.selfParam with | some _ => params.drop 1 | none => params
     let result (r : STm Φ Γ) : E (STm Φ Γ) := do
+      let .mk _ tail _ := f.body
+      if (cx.st.wantAt.get? (u, tail.sp.lo, tail.sp.hi)).isSome then return r
+      if natNested retC then
+        let some src := cx.st.tyAt.get? (u, tail.sp.lo, tail.sp.hi) | natNestedErr
+        return ← natMeet cx src retC r
       if !(← natDest retC) then return r
       return ⟨.int, ← toNat (cx.name s!"__r{fuel}") (← r.at .int "a Nat")⟩
     -- The arguments as one tuple, evaluated where the call is (`Elab.inlineE`'s `packed`).

@@ -209,6 +209,8 @@ def expectedV (e : Expr) (v : V) (want : Option Ty) : M V := do
     modify fun s =>
       let t := if (s.typed.back?.map (·.2.1 == e.sp)).getD false then s.typed.pop else s.typed
       { s with typed := t.push (path, e.sp, .nat), tyAt := s.tyAt.insert (s.cur, e.sp.lo, e.sp.hi) .nat }
+  else if (← get).record && !(← get).inMono && !(← get).synthetic && needsCoerce v.ty w then
+    modify fun s => { s with wantAt := s.wantAt.insert (s.cur, e.sp.lo, e.sp.hi) w }
   return coerce v w
 
 /-- `pair_checked`: a lowered pair's right operand against its left's type, both coerced. -/

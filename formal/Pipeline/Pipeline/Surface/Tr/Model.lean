@@ -51,7 +51,9 @@ def tyOk {Φ} (cx : Cx) (main : Nat) : Nat → CTy → SOpen Φ → E (Option (O
       match ps.filterMap id with
       | [] => pure none
       | ps => pure (some (andsO ps))
-    if natNested c then natNestedErr
+    -- `Nat` inside an option, a tuple or a collection: every value spock stores there crossed
+    -- the boundary part by part (`natMeet`), so the parts hold no negative; spock checks none.
+    if natNested c then return none
     match c with
     | .bool | .int => return none
     -- `Nat` (S4d): never negative.

@@ -1,4 +1,4 @@
-# tools/surface/cases and ci/nat: the models the typed translator accepts and elab refuses
+# tools/surface/cases and ci/nat (boundaries, nested): the models the typed translator accepts and elab refuses
 # (F0019 S4d).
 ci/nat/boundaries.spock down
 ci/nat/boundaries.spock m
@@ -7,6 +7,19 @@ ci/nat/boundaries.spock set
 ci/nat/boundaries.spock shift
 ci/nat/boundaries.spock tag
 ci/nat/boundaries.spock through
+ci/nat/nested.spock m
+ci/nat/nested.spock map_lit
+ci/nat/nested.spock map_upd
+ci/nat/nested.spock opt
+ci/nat/nested.spock opt_fn
+ci/nat/nested.spock param
+ci/nat/nested.spock seq_push
+ci/nat/nested.spock set_lit
+ci/nat/nested.spock set_union
+ci/nat/nested.spock set_whole
+ci/nat/nested.spock tup
+ci/nat/nested.spock tup_fn
+tools/surface/cases/case0001.spock m
 tools/surface/cases/case0002.spock m
 tools/surface/cases/case0010.spock m
 tools/surface/cases/case0011.spock sample
