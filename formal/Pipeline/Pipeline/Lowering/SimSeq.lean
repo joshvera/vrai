@@ -31,7 +31,7 @@ theorem seqElem_mk {t e : TyId} {xs : List IVal} (h : seqElem C t = some e)
 
 /-- A sequence operand. -/
 theorem Sim.seq {e : SpockIR.Expr} {t : TypedTLA.Expr} {el : TyId} (h : Sim C N sc e t)
-    (he : seqElem C (tyOf e) = some el) {m fuel : Nat} {δ : FnEnv} {ρ : ValEnv} {env : Env}
+    (he : seqElem C (tyOf e) = some el) {m fuel : Nat} {δ : GEnv C fuel} {ρ : ValEnv} {env : Env}
     {w : IVal} (hR : Rel C N sc ρ env) (hw : evalF m C.c fuel env e = .ok w) :
     ∃ xs, w = .seq xs ∧ evalM Pipeline.Surface.elabCfg δ ρ t = .ok (.seq (bkL C.c.prog xs)) ∧
       VTE C.c.prog el xs := by
@@ -121,7 +121,7 @@ theorem sim_concat {a b : SpockIR.Expr} {ta tb : TypedTLA.Expr} {ty el : TyId}
 /-- `push(s, x)` as `s ++ [x]`. -/
 theorem sim_push {a b : SpockIR.Expr} {ta tb : TypedTLA.Expr} {ty el : TyId}
     (ha : Sim C N sc a ta) (hb : Sim C N sc b tb) (he : seqElem C ty = some el)
-    (hta : tyOf a = ty) (htb : tyOf b = el) :
+    (hta : tyOf a = ty) (htb : tyEqv C.c.prog tyFuel (tyOf b) el = true) :
     Sim C N sc (.mk (.builtin .push [a, b]) ty) (.seqAppend ta (.seqSingle tb)) := by
   intro n fuel δ ρ env w hR h
   untype h
@@ -132,7 +132,7 @@ theorem sim_push {a b : SpockIR.Expr} {ta tb : TypedTLA.Expr} {ty el : TyId}
   simp only [SpockIR.builtinVals, pure_ok] at h
   subst h
   exact ⟨by simp [evalM, ex, ey, bk, bkL_eq_map],
-    seqElem_mk he (vx.append (show VTE C.c.prog el [y] from ⟨htb ▸ vy, trivial⟩))⟩
+    seqElem_mk he (vx.append (show VTE C.c.prog el [y] from ⟨VT.eqv _ htb vy, trivial⟩))⟩
 
 /-- `head(s)`. -/
 theorem sim_head {a : SpockIR.Expr} {ta : TypedTLA.Expr} {ty : TyId}

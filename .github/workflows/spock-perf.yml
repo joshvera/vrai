@@ -1,0 +1,99 @@
+# Rust performance is a hard requirement: spock must never be slower than the upstream it
+# was merged from. This times this commit's spock against upstream leostera/spock at
+# UPSTREAM_REF, a fixed reference that does not move when a slowdown is accepted, on the
+# perf corpus (spock/bench/perf/models.txt, 14 models) at 1 and 4 workers, medians of 3
+# with the builds taking turns run by run on one runner. Each build reads its own specs.
+#
+# `perf.py --check --gate head` fails the run when head answers differently from upstream, or
+# - is slower on a model by more than 15% and 0.25 s, or peaks higher by more than 10% and
+#   16 MB, or
+# - is slower over all models (geomean of the runs of at least 0.25 s) by more than 5%,
+#   so slowdowns under the per-model bar can't add up.
+# `head-unpacked` (SPOCK_PACK=0) is timed too, so packing's own cost stays visible; only its
+# answers are checked.
+#
+# Pull requests and pushes to main run it through gate.yml, whose `spock-perf` filter holds
+# its paths (the engine, the front end, the corpus, the harness). Move UPSTREAM_REF only when
+# spock/ merges a newer upstream, in that merge.
+name: spock-perf
+on:
+  workflow_call:
+  workflow_dispatch:
+defaults:
+  run:
+    shell: bash
+env:
+  CARGO_TERM_COLOR: never
+  # leostera/spock main as spock/ last merged it (114f17f, "merge leostera/spock main e8cf703").
+  UPSTREAM_REF: e8cf7034b34d8b755793f15f5ba43c8313d893c9
+jobs:
+  build:
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
+    strategy:
+      matrix:
+        build: [head, upstream]
+    steps:
+      - uses: actions/checkout@v5
+        if: matrix.build == 'head'
+      - uses: actions/checkout@v5
+        if: matrix.build == 'upstream'
+        with:
+          repository: leostera/spock
+          ref: ${{ env.UPSTREAM_REF }}
+          fetch-depth: 0
+          path: spock
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: spock
+          key: spock-perf-${{ matrix.build }}
+      - working-directory: spock
+        run: |
+          rustup toolchain install 1.97 --profile minimal
+          cargo +1.97 build -q --release --locked -p spock-cli
+          git rev-parse HEAD > target/release/COMMIT
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spock-perf-bin-${{ matrix.build }}
+          path: |
+            spock/target/release/spock
+            spock/target/release/COMMIT
+          retention-days: 7
+  perf:
+    needs: build
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      # Upstream reads the corpus's specs in its own syntax.
+      - uses: actions/checkout@v5
+        with:
+          repository: leostera/spock
+          ref: ${{ env.UPSTREAM_REF }}
+          path: upstream-src
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: spock-perf-bin-*
+          path: bin
+      - name: machine
+        run: |
+          chmod +x bin/*/spock
+          nproc; lscpu | grep -E "Model name|^CPU\(s\)"; free -g | head -2
+          echo "upstream $(cat bin/spock-perf-bin-upstream/COMMIT), head $(cat bin/spock-perf-bin-head/COMMIT)"
+      - name: time the corpus against upstream
+        working-directory: spock
+        run: |
+          set -o pipefail
+          python3 bench/perf/perf.py --models bench/perf/models.txt --workers 1,4 --repeats 3 \
+            --engine upstream=../bin/spock-perf-bin-upstream/spock --engine-root upstream=../upstream-src \
+            --engine head=../bin/spock-perf-bin-head/spock \
+            --engine head-unpacked=../bin/spock-perf-bin-head/spock,SPOCK_PACK=0 \
+            --out perf.json --table --check --gate head | tee perf.md
+      - if: always() && hashFiles('spock/perf.md') != ''
+        run: |
+          { echo "## spock vs upstream leostera/spock $UPSTREAM_REF"; cat spock/perf.md; } \
+            >> "$GITHUB_STEP_SUMMARY"
+      - if: always() && hashFiles('spock/perf.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: spock-perf-runs
+          path: spock/perf.json

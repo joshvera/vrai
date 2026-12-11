@@ -14,7 +14,7 @@ def run(wall, rss, answer="a"):
 
 def args(gate=None):
     return argparse.Namespace(max_time=0.15, min_seconds=0.25, max_rss=0.10, min_mb=16,
-                              gate=gate)
+                              max_geomean_time=0.05, gate=gate)
 
 
 POINT = {"model": "m", "workers": 1, "engines": {
@@ -38,6 +38,19 @@ class Compare(unittest.TestCase):
 
     def test_no_engine_is_gated_when_the_gate_is_empty(self):
         self.assertEqual(perf.compare([POINT], "reference", args([])), [])
+
+    def test_small_slowdowns_that_add_up_fail_the_geomean(self):
+        points = [{"model": f"m{i}", "workers": 1,
+                   "engines": {"reference": run(10.0, 100.0), "head": run(10.8, 100.0)}}
+                  for i in range(4)]
+        problems = perf.compare(points, "reference", args(["head"]))
+        self.assertEqual(len(problems), 1)
+        self.assertIn("geomean +8.0%", problems[0])
+
+    def test_the_geomean_skips_runs_too_short_to_time(self):
+        point = {"model": "m", "workers": 1,
+                 "engines": {"reference": run(0.1, 100.0), "head": run(0.2, 100.0)}}
+        self.assertEqual(perf.compare([point], "reference", args(["head"])), [])
 
 
 def crossed(distinct):

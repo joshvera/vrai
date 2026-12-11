@@ -503,6 +503,14 @@ def rangeSV (c : Ctx) (lo hi : T) : G SV := do
       let g := T.mkAnd (T.mkLe lo v) (T.mkLe v hi)
       if g == T.ff then none else some (g, .int n))
 
+/-- A choice from the empty set (the front ends' `unreachable`): the branch of a match or a
+conditional that a well-typed term never evaluates. Where the guard is symbolic, the other
+branch stands for the whole term: at a state where this branch would be taken the deep model
+errs, and the generated proof that the shallow model agrees with it fails there. -/
+def isUnreachable : Expr → Bool
+  | .choose _ .setEmpty _ => true
+  | _ => false
+
 mutual
 partial def ev (c : Ctx) : Expr → G SV
   | .var x => match c.env.lookup x with
@@ -519,7 +527,10 @@ partial def ev (c : Ctx) : Expr → G SV
     match g with
     | .blit true => ev c a
     | .blit false => ev c b
-    | _ => merge g (← ev c a) (← ev c b)
+    | _ =>
+      if isUnreachable a then ev c b
+      else if isUnreachable b then ev c a
+      else merge g (← ev c a) (← ev c b)
   | .eq a b => return .bool (← svEq (← ev c a) (← ev c b))
   | .add a b => return .int (T.mkAdd (← asInt (← ev c a)) (← asInt (← ev c b)))
   | .sub a b => return .int (T.mkSub (← asInt (← ev c a)) (← asInt (← ev c b)))
@@ -539,7 +550,10 @@ partial def ev (c : Ctx) : Expr → G SV
   | .matchSum s x eL y eR => do match ← ev c s with
     | .inl u => ev (c.bind x u) eL
     | .inr v => ev (c.bind y v) eR
-    | .tag b u v => merge b (← ev (c.bind y v) eR) (← ev (c.bind x u) eL)
+    | .tag b u v =>
+      if isUnreachable eL then ev (c.bind y v) eR
+      else if isUnreachable eR then ev (c.bind x u) eL
+      else merge b (← ev (c.bind y v) eR) (← ev (c.bind x u) eL)
     | _ => throw "a match on a non-sum"
   | .setEmpty => pure (.set [])
   | .setInsert e s => do

@@ -220,8 +220,15 @@ structure StructItem where
   derived : List FnItem
   span : Span
 
+/-- `T: A + B` in an impl's type parameters: `T` must implement the pure traits `A` and `B`. -/
+structure Bound where
+  param : Ident
+  traits : List Path
+
 structure ImplItem where
   typeParams : List Ident
+  /-- The bounds written on `typeParams` (`impl<T: Crdt> ..`), in order. -/
+  bounds : List Bound := []
   /-- `impl Trait<A> for T`, if implementing a trait. -/
   traitPath : Option Path
   traitArgs : List TypeExpr
@@ -272,6 +279,8 @@ structure TraitItem where
   name : Ident
   typeParams : List Ident
   items : List TraitMethod
+  /-- A pure trait's laws, `law name(a: Self, ..) { cond }`, in order (`Surface.Pure`). -/
+  laws : List FnItem := []
   span : Span
 
 inductive Item where
@@ -310,5 +319,10 @@ structure Graph where
   models : List String
   lowered : List (String × Option String)
   files : List SourceFile
+
+/-- The recursion depth of `check`'s functions (and the effect rewrite before it) on a tree or a
+type: far beyond any written model, and a bound that makes every function total (F0019 S4e).
+Reaching it is an error in `check`; the effect rewrite leaves a deeper subtree as it is. -/
+def checkDepth : Nat := 100000
 
 end Surface

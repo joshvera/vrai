@@ -16,8 +16,9 @@ import re
 
 KEYWORDS = {"action", "all", "any", "as", "choose", "const", "else", "exists", "false", "fn",
             "for", "if", "impl", "in", "let", "match", "model", "require", "self", "spec",
-            "struct", "true", "type", "use"}
-ITEM_KEYWORDS = {"use", "const", "type", "struct", "impl", "fn", "action", "spec", "model"}
+            "struct", "trait", "true", "type", "use"}
+ITEM_KEYWORDS = {"use", "const", "type", "struct", "trait", "impl", "fn", "action", "spec",
+                 "model"}
 PUNCTS = sorted(["{", "}", "(", ")", "[", "]", "<", ">", ",", ";", ":", "::", ".", "..", "..=",
                  "->", "=>", "==>", "==", "!=", "<=", ">=", "=", "!", "&&", "||", "|", "&",
                  "^", "+", "++", "-", "*", "/", "%", "_"], key=len, reverse=True)
@@ -1198,11 +1199,98 @@ def r15_call_form(closure, rng, ctx):
                    touched=touched) if n[0] else None
 
 
+def type_binders(code):
+    """Items that bind type parameters (`struct S<T>`, `type P<T> =`, `trait Show<T>`,
+    `impl<T> ..`): (first sig index, last sig index, [sig indices of the parameters])."""
+    out = []
+    for kw, name, s, e in code.items():
+        lt = s + 1 if kw == "impl" else s + 2
+        if kw not in ("struct", "type", "trait", "impl") or code.t(lt) != "<":
+            continue
+        ps, i = [], lt + 1
+        while code.is_word(i) and code.t(i + 1) in (",", ">"):
+            ps.append(i)
+            i += 2
+            if code.t(i - 1) == ">":
+                break
+        if ps and code.t(ps[-1] + 1) == ">":
+            out.append((s, e, ps))
+    return out
+
+
+# A use of a type parameter is a type: never a field, a call, a path's head, a literal's
+# name, a binding or a member.
+_NOT_A_TYPE_AFTER = {":", "(", "{", "::", "=", "."}
+_NOT_A_TYPE_BEFORE = {".", "let", "|", "{", "::"}
+
+
+def _alpha_rename(closure, rng, items):
+    """Mode 1 of R16: a bound parameter renamed, in its item, to one of `items`."""
+    sites = []
+    for f, code in closure.codes().items():
+        for s, e, ps in type_binders(code):
+            words = {code.t(i) for i in range(s, e + 1) if code.sig[i].kind == "word"}
+            names = {code.t(i) for i in ps}
+            for b in ps:
+                p = code.t(b)
+                uses = [i for i in range(s, e + 1) if code.t(i) == p and i != b]
+                if any(code.t(i + 1) in _NOT_A_TYPE_AFTER or code.t(i - 1) in _NOT_A_TYPE_BEFORE
+                       for i in uses):
+                    continue  # a use the tool can't tell is a type
+                targets = sorted(items - words - names)
+                if targets:
+                    sites.append((f, code, b, uses, targets))
+    if not sites:
+        return None
+    f, code, b, uses, targets = rng.choice(sites)
+    new = rng.choice(targets)
+    files = dict(closure.files)
+    files[f] = apply_edits(code.src, [(code.sig[i].pos, code.sig[i].end, new) for i in [b] + uses])
+    return Rewrite("R16", Closure(files, closure.main), KEEP_ALL | {"ir"},
+                   f"type parameter {code.t(b)} renamed to the item name {new}")
+
+
+GENERIC_DECLS = """
+struct Zq<P> { zq_a: P, zq_b: Set<P>, zq_c: Map<Int, P>, zq_d: (P, Int), zq_e: Option<P> }
+impl<P> Zq<P> { fn zq_get(self) -> P { let zq_x: P = self.zq_a; zq_x } }
+type ZqPair<P> = (P, Bool);
+type ZqOpt<P> = | ZqNone | ZqSome(P) | ZqNamed { zq_it: P };
+"""
+
+
+def r16_alpha(closure, rng, ctx):
+    """Alpha-equivalence of type parameters, against capture: renames a bound type parameter,
+    within its item, to a spelling an item of the closure has (a trait, a handler, a carrier,
+    any struct or type) and the item does not mention; where the closure binds none, adds
+    dead generic declarations whose parameter is so spelled. A parameter shadows the item it
+    spells, so the program is the same."""
+    d = decls(closure)
+    traits = {name for c in closure.codes().values()
+              for kw, name, *_ in c.items() if kw == "trait" and name}
+    items = (set(d["structs"]) | d["types"] | traits) - ctx["reserved"]
+    if not items:
+        return None
+    if rng.random() < 0.7:
+        out = _alpha_rename(closure, rng, items)
+        if out is not None:
+            return out
+    if any(w.startswith(("Zq", "zq_")) for w in closure.words()):
+        return None
+    # The names the effect rewrite matches by text: traits, handlers and carriers (structs).
+    pool = sorted(traits | set(d["structs"])) or sorted(items)
+    new = rng.choice(pool)
+    decl = re.sub(r"\bP\b", new, GENERIC_DECLS)
+    files = dict(closure.files)
+    files[closure.main] = closure.files[closure.main].rstrip("\n") + "\n" + decl
+    return Rewrite("R16", Closure(files, closure.main), KEEP_ALL | {"ir"},
+                   f"dead generic declarations with a type parameter spelled {new}")
+
+
 RULES = {"R1": r1_rename, "R2": r2_reorder_items, "R3": r3_reorder_literal_fields,
          "R4": r4_dead_action, "R5": r5_constant_field, "R6": r6_require_true,
          "R7": r7_extract_guard, "R8": r8_inline_fn, "R9": r9_reorder_next,
          "R10": r10_layout, "R12": r12_qualify, "R13": r13_shorthand, "R14": r14_self,
-         "R15": r15_call_form}
+         "R15": r15_call_form, "R16": r16_alpha}
 
 
 def compose(closure, rng, ctx, rules, k):

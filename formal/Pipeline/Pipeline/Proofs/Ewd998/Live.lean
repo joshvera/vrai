@@ -1,19 +1,18 @@
 import Pipeline.Proofs.Ewd998.Four
-import Pipeline.Surface.Gen.AsyncTerminationDetection
 
 /-!
 # `ewd998.spock`'s `four` refines `AsyncTerminationDetection` and detects termination, under its constraint and its fairness (F0017 ML-L)
 
-Two theorems about the model `elabRefine` and `elabFull` make of the trees `ast_dump` wrote,
-under checked 64-bit integers, with nothing enumerated but the initial states. Axioms: Lean's
-three. No `native_decide`.
+Two theorems about the model the typed translator makes of the source graph `surface_ast_dump`
+wrote, under checked 64-bit integers, with nothing enumerated but the initial states. Axioms:
+Lean's three and the `native_decide` axioms of `refine_elab` and `leads_elab`.
 
-* `ewd998FourRefines : ElabRefinesC Gen.ewd998 deps "four"`: `ConstrainedRefines`
+* `ewd998FourRefines : ElabRefinesC (Tr.Frontend.ofJson GenG.ewd998) "four"`: `ConstrainedRefines`
   (`Pipeline/Constrained.lean`) of `four`, the spec `async_termination_detection::main` and
   the mapping `as_td`, and `SimOut`: the steps into the states the constraint excludes are
   simulated too. Fairness is `weakly_fair(system)` in the model, with `system` enabled where
   it has a step into the model, and `weakly_fair(detect_termination)` in the spec.
-* `ewd998FourLeadsTo : ElabLeadsToFC Gen.ewd998 "four" "liveness"`: `LeadsToFC` of
+* `ewd998FourLeadsTo : ElabLeadsToFC (Tr.Frontend.ofJson GenG.ewd998) "four" "liveness"`: `LeadsToFC` of
   `termination` and `termination_detected`, on the same fair behaviours.
 
 Neither is vacuous: the constrained system has a fair behaviour (`fourNonvacuous`).
@@ -22,8 +21,7 @@ The proof is a `LiveCertC` (`Pipeline/ProofCert.lean`) over M2a's safety certifi
 (`Four.lean`), and `SafeCertC.leadsToFC`. Its parts:
 
 * `refine_elab`, `leads_elab`: the spec `td`, the mapping `fourMap` and the two predicates
-  (`Model.lean`, generated) are what `elabRefine` and `elabFull` give. The kernel evaluates
-  both.
+  (`Model.lean`, generated) are what the translator gives, by `native_decide`.
 * **Evaluation equations**, by `sym_eval` at an encoded state: the mapping is `encA (F x)`
   (`map_eq`); the two predicates are `term x` and `tdet x` (`leadP_eq`, `leadQ_eq`); the
   model's fairness action `system` gives the encodings of `sys x` (`fair_eq`); the spec's
@@ -34,7 +32,7 @@ The proof is a `LiveCertC` (`Pipeline/ProofCert.lean`) over M2a's safety certifi
   of the spec from the image of the state, or the same. One goal for each successor.
 * **The ranking** is the one `specs/ewd998.spock` declares for both properties
   (`rankings`): one level, the rank `rank = round() * N + token.pos`, the helper `system`.
-  `elab` does not read `rankings`, so `rank`, `round`, `clean` here are written after the
+  This proof does not read `rankings`, so `rank`, `round`, `clean` here are written after the
   source and are not stated equal to it; the proof needs only that they are a ranking.
   - Node rule (`sys_enabled`): where the nodes have terminated and termination is not
     detected, `system` has a state-changing step into the model. The witness depends on the
@@ -56,24 +54,19 @@ open TypedTLA Pipeline.SymEval Pipeline.Surface
 
 set_option linter.unusedSimpArgs false
 
-/-- The file `ewd998.spock` uses. -/
-def deps : List (String × File) :=
-  [("async_termination_detection", Gen.asyncTerminationDetection)]
-
-set_option maxRecDepth 100000 in
-/-- **The spec and the mapping of the proof are the ones `elabRefine` gives**, with the model
-of M2a. -/
+/-- **The spec and the mapping of the proof are the ones the typed translator gives**, with the
+model of M2a. -/
 theorem refine_elab :
-    elabRefine Gen.ewd998 deps "four" = .ok { model := four, spec := td, map := fourMap } := by
-  kernel_rfl
+    (Tr.Frontend.ofJson GenG.ewd998).refined "four" 0 =
+      .ok { model := four, spec := td, map := fourMap } := by
+  native_decide
 
-set_option maxRecDepth 100000 in
-/-- **The predicates of the leads-to are the ones `elabFull` gives** for the property
+/-- **The predicates of the leads-to are the ones the translator gives** for the property
 `liveness`. -/
 theorem leads_elab :
-    Except.map (fun r : Elabd => (r.model, r.leads.lookup "liveness"))
-        (elabFull Gen.ewd998 "four") = .ok (four, some (fourLeadP, fourLeadQ)) := by
-  kernel_rfl
+    Except.map (fun r : Meaning => (r.model, r.leads.lookup "liveness"))
+        ((Tr.Frontend.ofJson GenG.ewd998).meaning "four") = .ok (four, some (fourLeadP, fourLeadQ)) := by
+  native_decide
 
 /-! ### The shallow spec and the mapping -/
 
@@ -619,13 +612,13 @@ system is safe, its fairness `weakly_fair(system)` is machine closed, every fair
 of it maps to a fair behaviour of the spec, with `weakly_fair(detect_termination)`; and
 every step from a state of the model, also into a state the constraint excludes, maps to a
 step of the spec or to no change. -/
-theorem ewd998FourRefines : ElabRefinesC Gen.ewd998 deps "four" :=
+theorem ewd998FourRefines : ElabRefinesC (Tr.Frontend.ofJson GenG.ewd998) "four" :=
   ⟨_, refine_elab, rfl, fourRefines, fourSimOut⟩
 
 /-- **`ewd998.spock`'s `four` satisfies its property `liveness`,
 `leads_to(termination, termination_detected)`, under its constraint and its fairness
 `weakly_fair(system)`**, by the same invariant and ranking. -/
-theorem ewd998FourLeadsTo : ElabLeadsToFC Gen.ewd998 "four" "liveness" :=
+theorem ewd998FourLeadsTo : ElabLeadsToFC (Tr.Frontend.ofJson GenG.ewd998) "four" "liveness" :=
   OfElabLeads.of_parts leads_elab fourLeadsTo
 
 end Pipeline.Proofs.Ewd998

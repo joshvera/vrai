@@ -54,8 +54,8 @@ variable {C : Cx} {N : Nat} {U : List Var} {κ : Kont} {ty fty : TyId}
 
 theorem agree_fields {Φ : ValEnv → Prop} {KE : IVal → Prop} {K : IVal → IVal → Prop}
     {n fuel k m : Nat} {ftys : List TyId} {fs : List IVal} {pv : Var} {body : Step} {b : Action}
-    (hst : Stable Φ U) (hK : KSpec C Φ KE K κ ty fty) (hm : fs.length = m)
-    (hfs : VTL C.c.prog ftys fs) :
+    (hG : Good C .empty fuel) (hst : Stable Φ U) (hK : KSpec C Φ KE K κ ty fty)
+    (hm : fs.length = m) (hfs : VTL C.c.prog ftys fs) :
     ∀ (bs : List (Nat × LocalId)) (sc : Scope) (ρ : ValEnv) (env : Env),
       bindsOk N k pv U ftys sc bs = true → Rel C N sc ρ env → Φ ρ →
       ρ pv = some (tupV (bkL C.c.prog fs)) →
@@ -64,7 +64,7 @@ theorem agree_fields {Φ : ValEnv → Prop} {KE : IVal → Prop} {K : IVal → I
       (∀ w, Yields (stepD (semAt n C.c fuel) (putFields fs env bs) body) w → KE w) →
       AgreeV C (fun u => ∃ w, Yields (stepD (semAt n C.c fuel) (putFields fs env bs) body) w ∧
         K w u) (evalActionM cfgE ρ (letFields m pv (fieldVars k bs) b)) fty
-  | [], sc, ρ, env, _, hR, hΦ, _, hb, hne, hke => hb Φ KE K n fuel ρ env hst hR hΦ hK hne hke
+  | [], sc, ρ, env, _, hR, hΦ, _, hb, hne, hke => hb Φ KE K n fuel ρ env hG hst hR hΦ hK hne hke
   | (j, l) :: bs, sc, ρ, env, hok, hR, hΦ, hpv, hb, hne, hke => by
     simp only [bindsOk, Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true',
       bne_iff_ne, ne_eq] at hok
@@ -80,7 +80,7 @@ theorem agree_fields {Φ : ValEnv → Prop} {KE : IVal → Prop} {K : IVal → I
       eval_fld (vs := bkL C.c.prog fs) j (by simp [evalM, hpv]) (by simp [bkL_eq_map, hm])
         (by rw [bkL_eq_map, List.getElem?_map, hget]; rfl)
     simp only [fieldVars, List.map_cons, letFields, evalActionM, he]
-    exact agree_fields hst hK hm hfs bs _ _ _ hrest (hR.put hl hf hvt)
+    exact agree_fields hG hst hK hm hfs bs _ _ _ hrest (hR.put hl hf hvt)
       (hst ρ _ _ (not_mem_of_contains hU) hΦ) (by simp [ValEnv.extend, Ne.symm hpx, hpv]) hb
       hne hke
 
@@ -128,14 +128,14 @@ theorem simS_match {sc : Scope} {k : Nat} {scrut : SpockIR.Expr} {arms : List (P
       brs[i]? = some (matchBranch tmp sv pv cs.length i c.fields.length (fieldVars k bs) b))
     (hlen : brs.length = cs.length) :
     SimS C N sc U κ ty fty (.match_ scrut arms) (.letAct sv ts (.any brs)) := by
-  intro Φ KE K n fuel ρ env hst hR hΦ hK hne hke
+  intro Φ KE K n fuel ρ env hG hst hR hΦ hK hne hke
   have hp : stepD (semAt n C.c fuel) env (.match_ scrut arms) =
       Prog.lift (SpockIR.evalF n C.c fuel env scrut) fun v =>
         SpockIR.armsD (semAt n C.c fuel) env v arms := by
     simp only [stepD, semAt]
   rw [hp] at hne hke ⊢
   obtain ⟨v, hv, hne⟩ := noErr_lift hne
-  obtain ⟨e1, v1⟩ := hs n fuel .empty ρ env v hR hv
+  obtain ⟨e1, v1⟩ := hs n fuel ⟨.empty, hG⟩ ρ env v hR hv
   rw [hv, lift_ok] at hke ⊢
   obtain ⟨i, c, fs, rfl, hci, hfs⟩ := VT.ctor_inv ht hk v1
   obtain ⟨bs, body, b, harm, hok, hb, hbri⟩ := hbr i c hci
@@ -168,7 +168,7 @@ theorem simS_match {sc : Scope} {k : Nat} {scrut : SpockIR.Expr} {arms : List (P
   cases bs with
   | nil =>
     simpa [fieldVars, letFields, bindScope, putFields] using
-      hb Φ KE K n fuel _ env hst hR1 hΦ1 hK hne hke
+      hb Φ KE K n fuel _ env hG hst hR1 hΦ1 hK hne hke
   | cons jl bs' =>
     obtain ⟨j, l⟩ := jl
     have hj : j < fs.length := by
@@ -183,14 +183,121 @@ theorem simS_match {sc : Scope} {k : Nat} {scrut : SpockIR.Expr} {arms : List (P
         .ok (tupV (bkL C.c.prog fs)) := by
       unfold Pipeline.Surface.payloadAt
       refine eval_matchChain (r := tupV (bkL C.c.prog fs)) (x := pv) (b := .var pv) ((List.range cs.length).map fun k =>
-          if k = i then (pv, TypedTLA.Expr.var pv) else ("_", TypedTLA.Expr.boolLit false)) i
+          if k = i then (pv, TypedTLA.Expr.var pv) else ("_", Pipeline.Surface.unreachable)) i
         (by rw [List.length_map, List.length_range]; exact hs1) (by simp [hi]) fun ρ' h => ?_
       cases hfs' : bkL C.c.prog fs with
       | nil => exact absurd hfs' hne0
       | cons => simp [evalM, h, payloadV, hfs']
     simp only [fieldVars, List.map_cons, List.isEmpty_cons, Bool.false_eq_true, ite_false,
       evalActionM, hpay]
-    exact agree_fields hst hK hm hfs ((j, l) :: bs') sc _ env hok (hR1.extend hpv _)
+    exact agree_fields hG hst hK hm hfs ((j, l) :: bs') sc _ env hok (hR1.extend hpv _)
       (hst _ pv _ hpvU hΦ1) (by simp [ValEnv.extend]) hb hne hke
+
+/-! ### `require let` -/
+
+/-- A match step that goes on for constructor `i` only (spock's `require let K(..) = e`): its
+arm for `i`, and a wildcard arm that stops. -/
+def reqLetOf : List (Pattern × Step) → Option (Nat × Step)
+  | [(.ctor _ i _, body), (.wild, .stop)] => some (i, body)
+  | _ => none
+
+theorem reqLetOf_other {arms : List (Pattern × Step)} {i j m : Nat} {body : Step}
+    (h : reqLetOf arms = some (i, body)) (hj : j ≠ i) : armFor j m arms = some (some [], .stop) := by
+  unfold reqLetOf at h
+  split at h
+  · next t i' args body' =>
+    simp only [Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    simp [armFor, ctorPat, Ne.symm hj, List.findSome?_cons]
+  · cases h
+
+/-- **`require let`**, as `elabModel` writes it: the scrutinee in `sv`, then constructor `i`'s
+branch (`matchBranch`) alone; another constructor fails the guard and has no step. -/
+theorem simS_reqLet {sc : Scope} {k : Nat} {scrut : SpockIR.Expr} {arms : List (Pattern × Step)}
+    {ts : TypedTLA.Expr} {d : SpockIR.TypeId} {cs : List SpockIR.Ctor} {sv pv tmp : Var}
+    {i : Nat} {c : SpockIR.Ctor} {bs : List (Nat × LocalId)} {body : Step} {b : Action}
+    (hs : Sim C N sc scrut ts)
+    (ht : C.c.prog.tys[tyOf scrut]? = some (.defn d))
+    (hk : kindOf C.c.prog d = some (.variant cs))
+    (hsv : unused sc sv = true) (hsvU : sv ∉ U) (hpv : unused sc pv = true) (hpvU : pv ∉ U)
+    (hrl : reqLetOf arms = some (i, body)) (hci : cs[i]? = some c)
+    (harm : armFor i c.fields.length arms = some (some bs, body))
+    (hok : bindsOk N k pv U (c.fields.map (·.ty)) sc bs = true)
+    (hb : SimS C N (bindScope k (c.fields.map (·.ty)) sc bs) U κ ty fty body b) :
+    SimS C N sc U κ ty fty (.match_ scrut arms)
+      (.letAct sv ts (matchBranch tmp sv pv cs.length i c.fields.length (fieldVars k bs) b)) := by
+  intro Φ KE K n fuel ρ env hG hst hR hΦ hK hne hke
+  have hp : stepD (semAt n C.c fuel) env (.match_ scrut arms) =
+      Prog.lift (SpockIR.evalF n C.c fuel env scrut) fun v =>
+        SpockIR.armsD (semAt n C.c fuel) env v arms := by
+    simp only [stepD, semAt]
+  rw [hp] at hne hke ⊢
+  obtain ⟨v, hv, hne⟩ := noErr_lift hne
+  obtain ⟨e1, v1⟩ := hs n fuel ⟨.empty, hG⟩ ρ env v hR hv
+  rw [hv, lift_ok] at hke ⊢
+  obtain ⟨i', c', fs, rfl, hci', hfs⟩ := VT.ctor_inv ht hk v1
+  have hm : fs.length = c'.fields.length := by simpa using (VTL.length hfs).symm
+  have hi' : i' < cs.length := (List.getElem?_eq_some_iff.1 hci').1
+  have hR1 := hR.extend hsv (bk C.c.prog (.ctor d i' fs))
+  have hΦ1 := hst ρ sv (bk C.c.prog (.ctor d i' fs)) hsvU hΦ
+  have hs1 : evalM cfgE .empty (ρ.extend sv (bk C.c.prog (.ctor d i' fs))) (.var sv) =
+      .ok (injectV i' cs.length (payloadV (bkL C.c.prog fs))) := by
+    simp [evalM, ValEnv.extend, bk, nCtors, hk]
+  have hguard : ∀ j, evalM cfgE .empty (ρ.extend sv (bk C.c.prog (.ctor d i' fs)))
+      (Pipeline.Surface.isCtor tmp cs.length j (.var sv)) = .ok (.bool (decide (i' = j))) :=
+    fun j => by
+      unfold Pipeline.Surface.isCtor
+      exact eval_matchChain (r := .bool (decide (i' = j))) (x := "_") (b := .boolLit (decide (i' = j))) ((List.range cs.length).map fun k =>
+          ("_", TypedTLA.Expr.boolLit (decide (k = j)))) i'
+        (by rw [List.length_map, List.length_range]; exact hs1)
+        (by rw [List.getElem?_map, List.getElem?_range hi']; rfl) fun _ _ => by simp [evalM]
+  have hlet : evalActionM cfgE ρ (.letAct sv ts
+      (matchBranch tmp sv pv cs.length i c.fields.length (fieldVars k bs) b)) =
+      evalActionM cfgE (ρ.extend sv (bk C.c.prog (.ctor d i' fs)))
+        (matchBranch tmp sv pv cs.length i c.fields.length (fieldVars k bs) b) := by
+    simp [evalActionM, e1]
+  rw [hlet]
+  by_cases hii : i' = i
+  · subst hii
+    rw [hci, Option.some.injEq] at hci'
+    subst hci'
+    rw [armsD_ctor hm harm] at hne hke ⊢
+    simp only [matchBranch, evalActionM, hguard i', decide_true]
+    cases bs with
+    | nil =>
+      simpa [fieldVars, letFields, bindScope, putFields] using
+        hb Φ KE K n fuel _ env hG hst hR1 hΦ1 hK hne hke
+    | cons jl bs' =>
+      obtain ⟨j, l⟩ := jl
+      have hj : j < fs.length := by
+        simp only [bindsOk, Bool.and_eq_true, decide_eq_true_eq] at hok
+        simpa [hm] using hok.1.1.1.1.2
+      have hne0 : bkL C.c.prog fs ≠ [] := by
+        cases fs with
+        | nil => simp at hj
+        | cons => simp [bkL]
+      have hpay : evalM cfgE .empty (ρ.extend sv (bk C.c.prog (.ctor d i' fs)))
+          (Pipeline.Surface.payloadAt tmp pv cs.length i' (.var sv)) =
+          .ok (tupV (bkL C.c.prog fs)) := by
+        unfold Pipeline.Surface.payloadAt
+        refine eval_matchChain (r := tupV (bkL C.c.prog fs)) (x := pv) (b := .var pv) ((List.range cs.length).map fun k =>
+            if k = i' then (pv, TypedTLA.Expr.var pv) else ("_", Pipeline.Surface.unreachable)) i'
+          (by rw [List.length_map, List.length_range]; exact hs1) (by simp [hi']) fun ρ' h => ?_
+        cases hfs' : bkL C.c.prog fs with
+        | nil => exact absurd hfs' hne0
+        | cons => simp [evalM, h, payloadV, hfs']
+      simp only [fieldVars, List.map_cons, List.isEmpty_cons, Bool.false_eq_true, ite_false,
+        evalActionM, hpay]
+      exact agree_fields hG hst hK hm hfs ((j, l) :: bs') sc _ env hok (hR1.extend hpv _)
+        (hst _ pv _ hpvU hΦ1) (by simp [ValEnv.extend]) hb hne hke
+  · rw [armsD_ctor (bs := []) (b := .stop) hm (reqLetOf_other hrl hii)] at hne hke ⊢
+    have hz : evalActionM cfgE (ρ.extend sv (bk C.c.prog (.ctor d i' fs)))
+        (matchBranch tmp sv pv cs.length i c.fields.length (fieldVars k bs) b) =
+        evalActionM cfgE ρ (.any []) := by
+      simp [matchBranch, evalActionM, hguard i, hii]; rfl
+    rw [hz]
+    simpa [putFields] using simS_stop (C := C) (N := N) (sc := sc) (U := U) (κ := κ) (ty := ty)
+      (fty := fty) Φ KE K n fuel ρ env hG hst hR hΦ hK (by simpa [putFields] using hne)
+      (by simpa [putFields] using hke)
 
 end Pipeline.Lowering

@@ -1,8 +1,19 @@
 name: tlc-certificates
 on:
-  # Pull requests and pushes to main run it through gate.yml, which holds its paths.
+  # Pull requests and pushes to main run it through gate.yml, which holds its paths; the steps
+  # marked `inputs.full` run only from nightly.yml (or by hand with `full`).
   workflow_call:
+    inputs:
+      full:
+        description: also the checks of the checks (seeded bugs, mutants), nightly
+        type: boolean
+        default: false
   workflow_dispatch:
+    inputs:
+      full:
+        description: also the checks of the checks (seeded bugs, mutants), nightly
+        type: boolean
+        default: false
 jobs:
   # TLC dumps the state graphs of refinements from tlaplus/Examples, their fairness derived
   # from the Spec formulas (tlc/fairness.py, with its negative tests); tlc/emit.py writes their
@@ -53,6 +64,8 @@ jobs:
           if grep -nE "declaration uses .sorry.|sorryAx" build.log; then exit 1; fi
           grep -o "depends on axioms: \[.*\]" build.log | sort | uniq -c
           if grep -o "depends on axioms: \[.*\]" build.log | grep -vE "^depends on axioms: \[(propext|Classical.choice|Quot.sound)(, (propext|Classical.choice|Quot.sound))*\]$"; then exit 1; fi
+          # a log with no axiom lines checked nothing
+          grep -q "depends on axioms" build.log
       - name: fetch TLC, tlaplus/Examples, tlapm's library, CommunityModules
         run: |
           mkdir -p deps && cd deps
@@ -70,6 +83,7 @@ jobs:
           tlc/run.sh certs deps/Examples deps/tla2tools.jar
           cat certs/results.md >> "$GITHUB_STEP_SUMMARY"
       - name: TLA+-level mutants (pipeline verdict = TLC's verdict)
+        if: inputs.full
         env:
           TLA_LIBRARY: ${{ github.workspace }}/deps/tlapm/library:${{ github.workspace }}/deps/CommunityModules/modules
         run: |

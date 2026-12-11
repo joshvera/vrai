@@ -217,6 +217,21 @@ ok_same_iface	typed	ok
 ok_t_action_pair	both	ok
 ok_t_action_pair	walk	ok
 ok_t_action_pair	typed	ok
+ok_t_const_set_iface	both	ok
+ok_t_const_set_iface	walk	ok
+ok_t_const_set_iface	typed	ok
+ok_t_fn_param_iface	both	ok
+ok_t_fn_param_iface	walk	ok
+ok_t_fn_param_iface	typed	ok
+ok_t_fn_ret_carrier	both	ok
+ok_t_fn_ret_carrier	walk	ok
+ok_t_fn_ret_carrier	typed	ok
+ok_t_other_action_returns_carrier	both	ok
+ok_t_other_action_returns_carrier	walk	ok
+ok_t_other_action_returns_carrier	typed	ok
+ok_t_variant_payload_carrier	both	ok
+ok_t_variant_payload_carrier	walk	ok
+ok_t_variant_payload_carrier	typed	ok
 ok_two_ifaces	both	ok
 ok_two_ifaces	walk	ok
 ok_two_ifaces	typed	ok
@@ -373,9 +388,6 @@ s_twice	typed	this handler was already used on this path: an interface's handler
 t_action_triple	both	State holds a Net in net, so it can't be a result type: a State is only the state its own actions take as `self` and yield
 t_action_triple	walk	State holds a Net in net, so it can't be a result type: a State is only the state its own actions take as `self` and yield
 t_action_triple	typed	State holds a Net in net, so it can't be a result type: a State is only the state its own actions take as `self` and yield
-t_const_set_iface	both	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
-t_const_set_iface	walk	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
-t_const_set_iface	typed	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
 t_dup	both	Net has no operation dup
 t_dup	walk	Net has no operation dup
 t_dup	typed	Bag::dup is a handler's action but no operation: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
@@ -385,15 +397,12 @@ t_field_map_key_iface	typed	an interface type is only a struct field's type: int
 t_field_tuple_iface	both	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
 t_field_tuple_iface	walk	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
 t_field_tuple_iface	typed	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
-t_fn_param_iface	both	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
-t_fn_param_iface	walk	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
-t_fn_param_iface	typed	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
-t_fn_ret_carrier	both	State holds a Net in net, so it can't be a result type: a State is only the state its own actions take as `self` and yield
-t_fn_ret_carrier	walk	State holds a Net in net, so it can't be a result type: a State is only the state its own actions take as `self` and yield
-t_fn_ret_carrier	typed	State holds a Net in net, so it can't be a result type: a State is only the state its own actions take as `self` and yield
-t_other_action_returns_carrier	both	State holds a Net in net, so it can't be a result type: a State is only the state its own actions take as `self` and yield
-t_other_action_returns_carrier	walk	State holds a Net in net, so it can't be a result type: a State is only the state its own actions take as `self` and yield
-t_other_action_returns_carrier	typed	State holds a Net in net, so it can't be a result type: a State is only the state its own actions take as `self` and yield
-t_variant_payload_carrier	both	State holds a Net in net, so it can't be a payload's type: a State is only the state its own actions take as `self` and yield
-t_variant_payload_carrier	walk	State holds a Net in net, so it can't be a payload's type: a State is only the state its own actions take as `self` and yield
-t_variant_payload_carrier	typed	State holds a Net in net, so it can't be a payload's type: a State is only the state its own actions take as `self` and yield
+t_reached_const_set_iface	both	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
+t_reached_const_set_iface	walk	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
+t_reached_const_set_iface	typed	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
+t_reached_fn_ret_carrier	both	State holds a Net in net, so it can't be a result type: a State is only the state its own actions take as `self` and yield
+t_reached_fn_ret_carrier	walk	State holds a Net in net, so it can't be a result type: a State is only the state its own actions take as `self` and yield
+t_reached_fn_ret_carrier	typed	State holds a Net in net, so it can't be a result type: a State is only the state its own actions take as `self` and yield
+t_reached_variant_payload_carrier	both	State holds a Net in net, so it can't be a payload's type: a State is only the state its own actions take as `self` and yield
+t_reached_variant_payload_carrier	walk	State holds a Net in net, so it can't be a payload's type: a State is only the state its own actions take as `self` and yield
+t_reached_variant_payload_carrier	typed	State holds a Net in net, so it can't be a payload's type: a State is only the state its own actions take as `self` and yield

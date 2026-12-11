@@ -198,6 +198,15 @@ def evalM (m : Cfg) (δ : FnEnv) (ρ : ValEnv) : Expr → EvalRes
       | .ok v₁, .ok v₂ =>
           evalBvBin (fun s _ a b => .ok (.bool (evalBvCmpVal strict s a b))) v₁ v₂
       | _, _ => .err
+  | .bvCast s w e =>
+      match evalM m δ ρ e with
+      | .ok (.int n) => evalBvCast s w n
+      | .ok (.bv s' _ a) => evalBvCast s w (bvToIntVal s' a)
+      | _ => .err
+  | .bvToInt e =>
+      match evalM m δ ρ e with
+      | .ok (.bv s _ a) => m.ints.chk (bvToIntVal s a)
+      | _ => .err
   | .letIn x e₁ e₂ =>
       match evalM m δ ρ e₁ with
       | .ok v₁ => evalM m δ (ρ.extend x v₁) e₂
@@ -253,6 +262,25 @@ def evalM (m : Cfg) (δ : FnEnv) (ρ : ValEnv) : Expr → EvalRes
       match evalM m δ ρ e₁, evalM m δ ρ e₂ with
       | .ok (.set xs), .ok (.set ys) =>
           .ok (.set (canonSet (xs.filter fun x => decide (x ∉ ys))))
+      | _, _ => .err
+  | .setCard e =>
+      match evalM m δ ρ e with
+      | .ok (.set xs) => .ok (.int ((canonSet xs).length : Int))
+      | _ => .err
+  | .bigUnion e =>
+      match evalM m δ ρ e with
+      | .ok (.set xs) =>
+          match flattenSets xs with
+          | some zs => .ok (.set (canonSet zs))
+          | none => .err
+      | _ => .err
+  | .powerset e =>
+      match evalM m δ ρ e with
+      | .ok (.set xs) => .ok (.set (powersetVals (canonSet xs)))
+      | _ => .err
+  | .setMaps d r =>
+      match evalM m δ ρ d, evalM m δ ρ r with
+      | .ok (.set ks), .ok (.set vs) => .ok (.set (mapsVals (canonSet ks) (canonSet vs)))
       | _, _ => .err
   | .mapEmpty => .ok (.map [])
   | .mapIdx em ek =>

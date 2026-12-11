@@ -1,0 +1,120 @@
+// A spec that errs at an image errs the refinement, whichever branch the model's step
+// matches (F0019 S4b). `matched`: each step matches the spec's first branch while the second
+// errs. `stutters`: the second branch errs only at x = 3, where the model only stutters.
+// `clean`: it never errs.
+
+struct Matched {
+    x: Int,
+}
+
+impl Matched {
+    action init() -> Matched {
+        Matched { x: 0 }
+    }
+
+    action next(self) -> Matched {
+        any {
+            Matched { x: self.x + 1 },
+            Matched { x: 10 / (self.x - self.x) },
+        }
+    }
+}
+
+spec matched {
+    init = Matched::init;
+    next = Matched::next;
+}
+
+struct Stutters {
+    x: Int,
+}
+
+impl Stutters {
+    action init() -> Stutters {
+        Stutters { x: 0 }
+    }
+
+    action next(self) -> Stutters {
+        any {
+            Stutters { x: self.x + 1 },
+            Stutters { x: 10 / (self.x - 3) },
+        }
+    }
+}
+
+spec stutters {
+    init = Stutters::init;
+    next = Stutters::next;
+}
+
+struct Clean {
+    x: Int,
+}
+
+impl Clean {
+    action init() -> Clean {
+        Clean { x: 0 }
+    }
+
+    action next(self) -> Clean {
+        any {
+            Clean { x: self.x + 1 },
+            Clean { x: 10 / (self.x - 4) },
+        }
+    }
+}
+
+spec clean {
+    init = Clean::init;
+    next = Clean::next;
+}
+
+struct State {
+    n: Int,
+}
+
+impl State {
+    action init() -> State {
+        State { n: 0 }
+    }
+
+    action next(self) -> State {
+        require self.n < 3;
+        State { n: self.n + 1 }
+    }
+
+    fn as_matched(self) -> Matched {
+        Matched { x: self.n }
+    }
+
+    fn as_stutters(self) -> Stutters {
+        Stutters { x: self.n }
+    }
+
+    fn as_clean(self) -> Clean {
+        Clean { x: self.n }
+    }
+}
+
+spec main {
+    init = State::init;
+    next = State::next;
+}
+
+model matched {
+    spec = main;
+    deadlock = false;
+    refines = [matched via State::as_matched];
+}
+
+model stutters {
+    spec = main;
+    deadlock = false;
+    refines = [stutters via State::as_stutters];
+}
+
+model clean {
+    spec = main;
+    deadlock = false;
+    refines = [clean via State::as_clean];
+}

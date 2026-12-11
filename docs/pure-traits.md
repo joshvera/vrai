@@ -1,7 +1,7 @@
 # Pure traits
 
-Status: implemented in the Rust front end (`spock_types::pure`, `lower/pure_impls.rs`).
-The Lean surface checker does not accept these files yet (see [Lean](#lean)).
+Status: implemented in the Rust front end (`spock_types::pure`, `lower/pure_impls.rs`) and
+in the Lean surface checker (`formal/Surface/Surface/Pure.lean`, see [Lean](#lean)).
 
 ## Purpose
 
@@ -112,7 +112,13 @@ fails `mc_laws` on commutativity.
 
 ## Lean
 
-`ast_dump` emits the desugared file, so the Lean mirror never sees `trait`/`law`/bounds; it
-does need the constructs they desugar to, which it refuses today: user generics (generic
-structs and impls, turbofish) and inherent impls on built-in types. That work stacks on
-the surface-checker typing branch.
+`ast_dump` emits the parser's tree, laws and bounds included. The Lean surface checker runs
+its own port of the desugar (`Surface/Pure.lean`) before the effect rewrite, with the same
+errors, the same law methods, and the same generated `Laws` items and `M_laws` models,
+span for span. CI compares Lean's rewritten tree with Rust's (`ast_dump --rewritten`,
+`surface rewrite`) on the corpus, the check cases (`tools/surface/cases/case*_p_*`), and
+single-edit mutants of those cases. `check` then handles the desugared items as it handles
+any user generics and impls on built-in types. Bounds are not checked in Lean: an impl
+applies to every instance, so `check` accepts a superset of what `lower.rs` accepts, as
+for the other checks it leaves out. Rust's warning for a (law, instance) left out of a laws
+model is not mirrored; it changes neither acceptance nor meaning.

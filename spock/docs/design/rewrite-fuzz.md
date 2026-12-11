@@ -81,6 +81,7 @@ anything in a `match` arm pattern (pattern shorthand `Ctor { rm }` binds `rm`).
 | R13 | **literal shorthand**: `S { x }` to `S { x: x }` and back, in expressions | grammar | IR equal modulo spans |
 | R14 | **`Self` and the struct name**: `Self {` to `State {` and back inside `impl State` | N1 | IR equal modulo spans |
 | R15 | **method call forms**: `self.f(a)` to `State::f(self, a)` and back for `f` of the enclosing `impl` | N1 | IR equal modulo spans |
+| R16 | **alpha-rename a type parameter** against capture: a parameter of `struct S<T>`, `type P<T>`, `trait Show<T>` or `impl<T>`, with its uses in that item, renamed to a spelling some trait, struct or type of the closure already has and the item does not mention (ineligible when a use of `T` may be a value: before `:`, `(`, `{`, `::`, `=`, `.` or after `.`, `let`, `\|`, `{`, `::`). Where the closure binds no parameter (the whole corpus today), adds dead generic declarations `Zq<P>` (fields `P`, `Set<P>`, `Map<Int, P>`, `(P, Int)`, `Option<P>`), `impl<P> Zq<P>`, `ZqPair<P>` and `ZqOpt<P>` with `P` spelled as a trait or struct of the closure | a type parameter shadows the item it spells (`lower/generics.rs` binds it first); dead declarations add nothing to a program | all; IR equal modulo spans |
 
 R11 (parenthesize) is dropped: it reaches only the parser, and its one interesting effect,
 goal ids, was issue #71, fixed by digesting the syntax tree, which keeps no parentheses

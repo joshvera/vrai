@@ -633,7 +633,7 @@ variable {C : Cx} {N : Nat} {sc : Scope}
 theorem liftU_sound {x : Var} (hx : unused sc x = true) : ∀ (d : Nat) {cur : TypedTLA.Expr}
     {t : TyId} {ups : List Up} {r : TypedTLA.Expr}, liftU C x d cur t ups = some r →
     (∀ u ∈ ups, u.Ok C N sc) →
-    ∀ {n fuel : Nat} {δ : FnEnv} {ρ : ValEnv} {env : Env} {uo : Option IVal} {w : IVal},
+    ∀ {n fuel : Nat} {δ : GEnv C fuel} {ρ : ValEnv} {env : Env} {uo : Option IVal} {w : IVal},
       Rel C N sc ρ env →
       (∀ u, uo = some u → evalM Pipeline.Surface.elabCfg δ ρ cur = .ok (bk C.c.prog u) ∧
         VT C.c.prog t u) →

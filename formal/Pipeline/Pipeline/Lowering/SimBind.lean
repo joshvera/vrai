@@ -29,7 +29,7 @@ variable {p : Program}
 /-- The lift `t` of the binder domain `d`, whose elements have the type `el`. -/
 def SimD (C : Cx) (N : Nat) (sc : Scope) (d : SpockIR.Domain) (el : TyId) (t : TypedTLA.Expr) :
     Prop :=
-  ∀ (m fuel : Nat) (δ : FnEnv) (ρ : ValEnv) (env : Env) (xs : List IVal),
+  ∀ (m fuel : Nat) (δ : GEnv C fuel) (ρ : ValEnv) (env : Env) (xs : List IVal),
     Rel C N sc ρ env → domainF m C.c fuel env d = .ok xs →
     evalM Pipeline.Surface.elabCfg δ ρ t = .ok (.set (bkL C.c.prog xs)) ∧
       VTE C.c.prog el xs ∧ IInc xs
@@ -83,7 +83,7 @@ theorem simD_type {t : TyId} {vs : List IVal} {e : TypedTLA.Expr}
 /-- The body of a binder at one element of the domain. -/
 theorem Sim.atElem {l : LocalId} {x : Var} {el : TyId} {body : SpockIR.Expr} {tb : TypedTLA.Expr}
     (hl : l < N) (hf : freshFor sc l x = true) (hb : Sim C N ((l, x, el) :: sc) body tb)
-    {m fuel : Nat} {δ : FnEnv} {ρ : ValEnv} {env : Env} (hR : Rel C N sc ρ env) {v : IVal}
+    {m fuel : Nat} {δ : GEnv C fuel} {ρ : ValEnv} {env : Env} (hR : Rel C N sc ρ env) {v : IVal}
     (hv : VT C.c.prog el v) {w : IVal} (h : evalF m C.c fuel (env.put l v) body = .ok w) :
     evalM Pipeline.Surface.elabCfg δ (ρ.extend x (bk C.c.prog v)) tb = .ok (bk C.c.prog w) ∧
       VT C.c.prog (tyOf body) w :=
@@ -91,7 +91,7 @@ theorem Sim.atElem {l : LocalId} {x : Var} {el : TyId} {body : SpockIR.Expr} {tb
 
 theorem Sim.atElemBool {l : LocalId} {x : Var} {el : TyId} {body : SpockIR.Expr}
     {tb : TypedTLA.Expr} (hl : l < N) (hf : freshFor sc l x = true)
-    (hb : Sim C N ((l, x, el) :: sc) body tb) {m fuel : Nat} {δ : FnEnv} {ρ : ValEnv} {env : Env}
+    (hb : Sim C N ((l, x, el) :: sc) body tb) {m fuel : Nat} {δ : GEnv C fuel} {ρ : ValEnv} {env : Env}
     (hR : Rel C N sc ρ env) {v : IVal} (hv : VT C.c.prog el v) {s : Bool}
     (h : (evalF m C.c fuel (env.put l v) body >>= SpockIR.Val.asBool) = .ok s) :
     evalM Pipeline.Surface.elabCfg δ (ρ.extend x (bk C.c.prog v)) tb = .ok (.bool s) := by
@@ -157,17 +157,24 @@ def SimFilt (C : Cx) (N : Nat) (sc : Scope) : Option SpockIR.Expr → TypedTLA.E
   | some p, t => Sim C N sc p t
   | none, t => t = .boolLit true
 
-/-- `{v : x in d, p}` (or `{v : x in d}`) over one binder, as a Typed TLA comprehension. -/
-theorem sim_setOf {l : LocalId} {d : SpockIR.Domain} {filt : Option SpockIR.Expr}
-    {v : SpockIR.Expr} {td tp tv : TypedTLA.Expr} {x : Var} {el ty vt : TyId}
+/-- A comprehension's body over the elements of its domain: Typed TLA's comprehension is the
+canonical set of the images of the IR's values. -/
+theorem comp_core {l : LocalId} {d : SpockIR.Domain} {filt : Option SpockIR.Expr}
+    {v : SpockIR.Expr} {td tp tv : TypedTLA.Expr} {x : Var} {el vt : TyId}
     (hd : SimD C N sc d el td) (hl : l < N)
     (hf : freshFor sc l x = true) (hp : SimFilt C N ((l, x, el) :: sc) filt tp)
-    (hv : Sim C N ((l, x, el) :: sc) v tv) (he : setElem C ty = some vt)
-    (hvt : tyEqv C.c.prog tyFuel (tyOf v) vt = true) :
-    Sim C N sc (.mk (.setOf [(l, d)] filt v) ty) (.comp x td tp tv) := by
-  intro n fuel δ ρ env w hR h
-  untype h
-  obtain ⟨m, m', xs, vals, h1, h2, rfl⟩ := Pipeline.IR.inv_setOfD h
+    (hv : Sim C N ((l, x, el) :: sc) v tv)
+    (hvt : tyEqv C.c.prog tyFuel (tyOf v) vt = true)
+    {m m' fuel : Nat} {δ : GEnv C fuel} {ρ : ValEnv} {env : Env} {xs vals : List IVal}
+    (hR : Rel C N sc ρ env) (h1 : domainF m C.c fuel env d = .ok xs)
+    (h2 : flatM (fun x => match (generalizing := false) filt with
+        | some p => do
+          if ← (← evalF m' C.c fuel (env.put l x) p).asBool then
+            return [← evalF m' C.c fuel (env.put l x) v]
+          else return []
+        | none => do return [← evalF m' C.c fuel (env.put l x) v]) xs = .ok vals) :
+    evalM Pipeline.Surface.elabCfg δ ρ (.comp x td tp tv) =
+        .ok (.set (canonSet (bkL C.c.prog vals))) ∧ VTE C.c.prog vt vals := by
   obtain ⟨e1, v1, i1⟩ := hd m fuel δ ρ env xs hR h1
   obtain ⟨hc, hvv⟩ := flatM_bk (vt := vt)
     (gp := fun u => evalM Pipeline.Surface.elabCfg δ (ρ.extend x u) tp)
@@ -196,8 +203,22 @@ theorem sim_setOf {l : LocalId} {d : SpockIR.Domain} {filt : Option SpockIR.Expr
           simp only [↓reduceIte] at hr
           obtain ⟨bw, hbw, hr⟩ := bind_ok.1 hr
           exact Or.inr (yes bw hbw (pure_ok.1 hr).symm hpred)) h2
+  exact ⟨by simp [evalM, e1, hc], hvv⟩
+
+/-- `{v : x in d, p}` (or `{v : x in d}`) over one binder, as a Typed TLA comprehension. -/
+theorem sim_setOf {l : LocalId} {d : SpockIR.Domain} {filt : Option SpockIR.Expr}
+    {v : SpockIR.Expr} {td tp tv : TypedTLA.Expr} {x : Var} {el ty vt : TyId}
+    (hd : SimD C N sc d el td) (hl : l < N)
+    (hf : freshFor sc l x = true) (hp : SimFilt C N ((l, x, el) :: sc) filt tp)
+    (hv : Sim C N ((l, x, el) :: sc) v tv) (he : setElem C ty = some vt)
+    (hvt : tyEqv C.c.prog tyFuel (tyOf v) vt = true) :
+    Sim C N sc (.mk (.setOf [(l, d)] filt v) ty) (.comp x td tp tv) := by
+  intro n fuel δ ρ env w hR h
+  untype h
+  obtain ⟨m, m', xs, vals, h1, h2, rfl⟩ := Pipeline.IR.inv_setOfD h
+  obtain ⟨hc, hvv⟩ := comp_core (δ := δ) hd hl hf hp hv hvt hR h1 h2
   obtain ⟨hb', hv', hi'⟩ := bk_normSet hvv
-  exact ⟨by simp [evalM, e1, hc, bk, hb'], setElem_mk he hv' hi'⟩
+  exact ⟨by simp [hc, bk, hb'], setElem_mk he hv' hi'⟩
 
 /-! ### Map comprehensions -/
 
