@@ -149,6 +149,10 @@ theorem evalM_sub (a b : Expr) :
     evalM c δ ρ (.sub a b) =
       intR (fun x y => c.ints.chk (x - y)) (evalM c δ ρ a) (evalM c δ ρ b) := by
   simp only [evalM, intR] <;> ev_close
+theorem evalM_mul (a b : Expr) :
+    evalM c δ ρ (.mul a b) =
+      intR (fun x y => c.ints.chk (x * y)) (evalM c δ ρ a) (evalM c δ ρ b) := by
+  simp only [evalM, intR] <;> ev_close
 theorem evalM_lt (a b : Expr) :
     evalM c δ ρ (.lt a b) =
       intR (fun x y => .ok (.bool (decide (x < y)))) (evalM c δ ρ a) (evalM c δ ρ b) := by
@@ -376,9 +380,9 @@ syntax "sym_eval" " [" Lean.Parser.Tactic.simpLemma,* "]" : tactic
 
 macro_rules
   | `(tactic| sym_eval [$ls,*]) => `(tactic|
-      simp (disch := omega) [evalM_var, evalM_boolLit, evalM_intLit, evalM_not, evalM_and,
-        evalM_or, evalM_imp, evalM_ite, evalM_eq, evalM_add, evalM_sub, evalM_lt, evalM_le,
-        evalM_letIn, evalM_pair, evalM_fst, evalM_snd, evalM_inl, evalM_inr, evalM_rangeSet,
+      simp (config := { maxSteps := 4000000 }) (disch := omega) [evalM_var, evalM_boolLit, evalM_intLit, evalM_not, evalM_and,
+        evalM_or, evalM_imp, evalM_ite, evalM_eq, evalM_add, evalM_sub, evalM_mul, evalM_lt,
+        evalM_le, evalM_letIn, evalM_pair, evalM_fst, evalM_snd, evalM_inl, evalM_inr, evalM_rangeSet,
         evalM_setEmpty, evalM_setInsert, evalM_mem, evalM_mapIdx, evalM_mapUpdate, evalM_mapDom, evalM_forallIn, evalM_existsIn,
         evalForallList_cons, evalExistsList_cons, evalForallList_nil, evalExistsList_nil,
         evalActionM_ret, evalActionM_letAct, evalActionM_req, evalActionM_any,
