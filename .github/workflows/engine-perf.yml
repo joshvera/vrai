@@ -2,9 +2,8 @@
 # and the weekly perf corpus (spock/bench/perf/models.txt), on the JIT and the VM, one worker.
 # For engine changes such as laying out struct fields of the state as their fields.
 name: engine-perf
+# Started by hand only (workflow_dispatch), on GitHub-hosted runners, never Jog.
 on:
-  push:
-    paths: [".github/workflows/engine-perf.yml"]
   workflow_dispatch:
     inputs:
       base:
@@ -41,9 +40,11 @@ jobs:
       - name: RQ1, this engine and the base's
         working-directory: spock
         run: |
+          # Each side runs its own rq1.py, which reads its own bench/effects specs: the base
+          # can't parse syntax added since (such as `trait`).
           for side in new base; do
-            bin=target/release/spock; [ $side = base ] && bin=/tmp/base/spock/target/release/spock
-            python3 bench/effects/rq1.py --spock $bin --backends ${{ matrix.backend }} \
+            root=.; [ $side = base ] && root=/tmp/base/spock
+            python3 $root/bench/effects/rq1.py --spock $root/target/release/spock --backends ${{ matrix.backend }} \
               --repeats ${{ inputs.repeats || '5' }} --workers 1 --out rq1-${{ matrix.backend }}/$side
             echo "### RQ1 ${{ matrix.backend }}, $side" >> "$GITHUB_STEP_SUMMARY"
             cat rq1-${{ matrix.backend }}/$side/rq1.md >> "$GITHUB_STEP_SUMMARY"
@@ -55,6 +56,7 @@ jobs:
           python3 bench/perf/perf.py --models bench/perf/models.txt --workers 1 \
             --repeats ${{ inputs.repeats || '5' }} \
             --engine "base=/tmp/base/spock/target/release/spock$vm" \
+            --engine-root base=/tmp/base/spock \
             --engine "new=target/release/spock$vm" \
             --out perf-${{ matrix.backend }}.json --table | tee perf-${{ matrix.backend }}.md
           echo "### perf corpus ${{ matrix.backend }}" >> "$GITHUB_STEP_SUMMARY"

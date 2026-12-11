@@ -1,0 +1,21 @@
+name: review
+on:
+  push:
+    paths: ["formal/**", "docs/review/**", "REVIEW.md", "tools/review/**", ".github/workflows/review.yml"]
+  workflow_dispatch:
+jobs:
+  # The reading packet's excerpts equal the code, and no declaration under a signed-off claim
+  # (REVIEW.md) has changed since the commit it was signed at.
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/checkout@v5
+        with:
+          repository: joshvera/conformance-testbed
+          path: testbed
+          fetch-depth: 0
+      - run: python3 tools/review/review.py check --testbed testbed
