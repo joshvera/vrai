@@ -1,11 +1,12 @@
 name: lean
 on:
-  push:
+  # Pull requests and pushes to main run it through gate.yml, which holds its paths.
+  workflow_call:
   workflow_dispatch:
 jobs:
   build:
     # An 8 GB runner killed a process for lack of memory on Dec 9 at a 7.5 GB peak; this needs 16 GB.
-    runs-on: ubuntu-latest  # 16 GB on public repositories: Proofs.ElabWider OOMs at 8 GB
+    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}  # 16 GB: Proofs.ElabWider OOMs at 8 GB
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
@@ -25,7 +26,7 @@ jobs:
   interop:
     # Lean 4.35 packages that import the originals (Velvet, Veil/Loom, Lentil) at their pinned
     # commits and prove the transcriptions in formal/Composed equal to them.
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
