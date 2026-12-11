@@ -1,0 +1,14 @@
+// An unsuffixed literal takes the fixed-width type expected where it stands.
+struct State { x: u8, y: i8, ys: Seq<u8>, m: Map<u8, i8> }
+impl State {
+    action init() -> State { State { x: 5, y: -128, ys: [1, 2], m: {0 -> -1} } }
+    action step(self) -> State {
+        require 0 != self.x;
+        require self.x < 9 && self.x in {1, 4, 7};
+        State { ..self, x: self.x.wrapping_add(1) + 1, y: -self.y.saturating_add(1) }
+    }
+    fn small(self) -> Bool {
+        self.x <= 12 && 1 <= self.x && self.ys[0] == 1 && match self.y { -128 => true, _ => true }
+    }
+}
+model m { init = State::init; next = State::step; invariants = [State::small]; deadlock = false; }
