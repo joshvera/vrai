@@ -12,20 +12,26 @@ distinct states and verdict. A row is BAD when the engine answers `ok` or a viol
 that answer differs from the plain search's verdict, or when the engine's count differs from
 the orbits of a model that is closed under its group. --expect FILE lists `model verdict`
 pairs (`bad`: a wrong verdict, `unsound`: an answer with no warning on a model that is not
-symmetric, `good`) the run must reproduce; exits 1 otherwise."""
+symmetric, `good`) the run must reproduce; exits 1 otherwise. --vm runs `spock check` a second
+time on the VM (`SPOCK_VM=1`) and exits 1 unless its count, verdict and warning are the
+machine code's, exactly."""
 import argparse, json, os, re, subprocess, sys
 
 ap = argparse.ArgumentParser()
 ap.add_argument("spock"); ap.add_argument("spockir"); ap.add_argument("ir"); ap.add_argument("specs")
 ap.add_argument("--timeout", type=int, default=600)
 ap.add_argument("--expect")
+ap.add_argument("--vm", action="store_true", help="also run the engine on the VM; it must answer the same")
 ap.add_argument("--cap", type=int, default=100000,
                 help="skip a model whose plain search passes this many states")
 a = ap.parse_args()
 
-def engine(spec, model):
+def engine(spec, model, vm=False):
+    env = {k: v for k, v in os.environ.items() if k != "SPOCK_VM"}
+    if vm:
+        env["SPOCK_VM"] = "1"
     p = subprocess.run([a.spock, "check", "--no-cache", spec, "--model", model],
-                       capture_output=True, text=True, timeout=a.timeout)
+                       capture_output=True, text=True, timeout=a.timeout, env=env)
     out = p.stdout + p.stderr
     m = re.search(rf"^{re.escape(model)}: (ok, )?([\d,]+) distinct", out, re.M)
     n = int(m.group(2).replace(",", "")) if m else None
@@ -39,6 +45,7 @@ def engine(spec, model):
     return n, v, warn
 
 bad = {}
+backends = {}  # model -> (machine code, VM) answers, where they differ
 for f in sorted(os.listdir(a.ir)):
     if not f.endswith(".json"):
         continue
@@ -58,6 +65,11 @@ for f in sorted(os.listdir(a.ir)):
     if "load" in d:
         print(f"{model}: Lean load error {d['load']}"); continue
     n, v, warn = engine(spec, model)
+    if a.vm:
+        on_vm = engine(spec, model, vm=True)
+        if on_vm != (n, v, warn):
+            backends[model] = {"machine": (n, v, warn), "vm": on_vm}
+            print(f"{model}: BACKENDS DIFFER machine={(n, v, warn)} vm={on_vm}")
     plain_v = "violated" if d["plain"]["invariant"] else "ok"
     closed = d["closure"]["open"] == 0
     r = d["reduced"]
@@ -73,6 +85,12 @@ for f in sorted(os.listdir(a.ir)):
           f"open={d['closure']['open']:<4} evalS={evals:8} lean_reduction={d['reduced_plain_steps']['states']:<5} "
           f"engine={n} {v}{' (warns)' if warn else ''} -> {verdict}"
           + (f" [missed {d['reduced_plain_steps']['plain_states_missed']} reachable states]" if not closed else ""))
+if a.vm:
+    print(f"VM: {len(bad) - len(backends)} models answered the same on both backends, {len(backends)} differ")
+    if backends:
+        sys.exit(f"the backends differ: {backends}")
+    if not bad:
+        sys.exit("--vm: no model compared")
 if a.expect:
     want = dict(l.split() for l in open(a.expect) if l.strip() and not l.startswith("#"))
     diff = {m: (want[m], bad.get(m)) for m in want if bad.get(m) != want[m]}
