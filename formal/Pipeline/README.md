@@ -421,8 +421,8 @@ What `elabModel` does: records are right-nested pairs; constructor `i` of an `n`
 variant is `inr^i (inl payload)`, the last `inr^(n-1) payload` (`Option` is `None | Some`);
 atoms are `atomLit` by index; calls are inlined, a parameter `p` of `f` bound as `f.p`;
 constants are inlined; the ranges in the state's declared type become the first invariant;
-`let x = one_of(maps(D, R))` is one `oneOf` per element of the closed set `D`; `len` of a set
-or map over an enumerable type is a sum of membership tests; `min` and `max` are `choose`.
+`let x = one_of(maps(D, R))` is one `oneOf` per element of the closed set `D`; `min` and `max`
+are `choose`.
 Names of files the file `use`s resolve in the trees passed as `deps` (types `m::T`, their
 constructors, functions and constants); `match` in an action, or-patterns and binders over a
 variant's constructors are elaborated. `fairness` becomes `Model.fairness`: `weakly_fair` and
@@ -448,10 +448,17 @@ Added for the refinements of `ci/refines_expected.txt` (each is a trusted clause
   `ok` and `overflowBounded` proves it safe.
 - **Patterns** in `require let` (the step is disabled where the pattern does not match), in
   `let`, and in binders; constructor, tuple and literal patterns nest.
-- **Comprehensions with several binders** and `flatten` of sets over a type that cannot be
-  enumerated: the outer binders range over a type whose values are written out, and the
-  result is a union. Binders over `Set<T>` for `T` of at most 8 values range over the subsets,
-  written out. `<=` on sets is inclusion. `sum` over a closed set is written out.
+- **Set operations of the core** (F0019, Dec 11; before it, recursive functions over the set,
+  which erred on a set of more than `recDepth` elements, where spock holds 2^24). `len` of a
+  set or map, `subsets`, `flatten` and `maps(D, R)` are Typed TLA's `setCard`, `powerset`,
+  `bigUnion` and `setMaps` (`TypedTLA/Eval.lean`), which spend no recursion depth. Each has a
+  typing rule, cases in `type_soundness` and `wd_adequacy`, a membership theorem
+  (`mem_flattenSets`, `mem_powersetVals`, `mem_mapsVals`), an IR lowering (the builtins `len`
+  on a value checked to be a set, `subsets`, `unionAll`, `maps`) and a case in `sim_e`.
+- **Comprehensions with several binders**: an outer binder over a type whose values can be
+  written out is unrolled, and the result is a union; over any other set it is the
+  `bigUnion` of a comprehension. Binders over `Set<T>` for `T` of at most 8 values range over
+  the subsets, written out. `<=` on sets is inclusion. `sum` over a closed set is written out.
 - **A used file's struct**: its fields, and its functions without arguments that return
   `Bool` or `Int`, elaborated with the types and constants the `use` gives that file.
 - **Effects**: `type Net = Bag;` binds the interface `Net` to the struct `Bag`; a `let` whose

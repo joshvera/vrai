@@ -609,6 +609,25 @@ Not done:
 Base: vrai 9ca873a, branch `s4c`; Lean 4.36.0. spock, TLC and Apalache are
 not involved: the statements are about `elabFx`'s output and are checked by Lean's kernel.
 
+### Elab encodings the lowering check needed (implemented, Dec 11)
+
+Purpose: the lowering check (F0020) proves that where spock's IR answers, `elabModel` agrees.
+Three encodings of `elabModel` erred where the IR answers; each is changed so that an IR
+answer is an answer of `elab` with the same value. The corpus census (258 of 285 models) and
+the diff do not change: no corpus model reaches the cases.
+
+- **Set operations.** `len` of a set or map, `subsets`, `flatten` and `maps(D, R)` were
+  recursive functions over the set (`Surface/SetOps.lean`, removed), one call per element, so
+  a set of more than `recDepth` (100,000) elements erred; spock's sets hold 2^24. They are now
+  constructors of Typed TLA, `setCard`, `powerset`, `bigUnion` and `setMaps`, evaluated on the
+  set's list of elements (`TypedTLA/Eval.lean`: `flattenSets`, `powersetVals`, `mapsVals`),
+  with no bound of their own. `len` no longer enumerates a closed element type. Each has a
+  typing rule, cases in `type_soundness` and `wd_adequacy`, a theorem that states its members
+  (`mem_flattenSets`, `mem_powersetVals`, `mem_mapsVals`), an IR lowering (the builtins `len`
+  behind a check that the value is a set, `subsets`, `unionAll`, `maps`) and a case in `sim_e`
+  (`sim_setCard`, `sim_powerset`, `sim_bigUnion`, `sim_setMaps`). `recDepth` bounds only the
+  model's own recursive functions, as before.
+
 ## Status after S2
 
 Built against the `spock/` copy in this repository (it carries the effects front end), not spock
