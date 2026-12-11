@@ -610,6 +610,44 @@ theorem View.refines {X Xa : Type} {V : View X} {W : View Xa} {M A : Model} {f :
   obtain ⟨_, _, _, _, hf⟩ := View.refineAt_facts hW.cmp (Tree.all_sound hc.2 _ ht)
   exact (hF' _ _ hk hf.map).1
 
+/-- **Every image steps in the spec without error**: at each reachable state of `M` the spec's
+`next`, at the mapping's value, does not err. `Refines` reads the spec's `next` as the
+successors it lists and is silent on an error; spock's engine takes the first branch of the
+spec that matches a step. The verdict rejects a step whose image matches one branch while
+another errs, and an image where the spec's `next` errs at all (F0019 S4b). The spec's `init`
+does not err either: the initial states' check reads it the same way. -/
+def ImagesOk (M A : Model) (f : Expr) : Prop :=
+  (A.evA (fun _ => none) A.init).2 = false ∧
+  ∀ s, Reachable M.Init M.Next s → ∀ u, M.ev (Model.env s) f = .ok u →
+    (A.evA (Model.env u) A.next).2 = false
+
+/-- A view of `A` whose `init` and `next` answer only where `A`'s do not err. -/
+def NextOk {Xa : Type} (W : View Xa) (encA : Val → Xa) (Ca : Val → Prop) (A : Model) : Prop :=
+  (∀ l, W.init = some l → (A.evA (fun _ => none) A.init).2 = false) ∧
+  ∀ u l, Ca u → W.next (encA u) = some l → (A.evA (Model.env u) A.next).2 = false
+
+/-- **`ImagesOk` from the refinement check on any views of the two models**: the check reads
+the spec's `next` at the image of every state of the tree. -/
+theorem View.imagesOk {X Xa : Type} {V : View X} {W : View Xa} {M A : Model} {f : Expr}
+    {enc : Val → X} {encA : Val → Xa} {C Ca : Val → Prop} {mapv : X → Option Xa} {t : Tree X}
+    {h : Hints X Xa} {sub : Bool} (hWc : Exact W.cmp) (hWok : NextOk W encA Ca A)
+    (hF : ∀ s u, C s → mapv (enc s) = some u →
+      ∃ v, M.ev (Model.env s) f = .ok v ∧ Ca v ∧ encA v = u)
+    (hT : Closed enc C M.Init M.Next (· ∈ t.toList)) (hc : V.refineOK W mapv t h sub = true) :
+    ImagesOk M A f := by
+  simp only [View.refineOK, Bool.and_eq_true] at hc
+  refine ⟨?_, fun s hs u hu => ?_⟩
+  · have h1 := hc.1
+    split at h1
+    · next ai _ hai => exact hWok.1 ai hai
+    · cases h1
+  obtain ⟨hk, ht⟩ := hT.reach hs
+  obtain ⟨_, _, an, _, hf⟩ := View.refineAt_facts hWc (Tree.all_sound hc.2 _ ht)
+  obtain ⟨v, hv, hcv, he⟩ := hF s _ hk hf.map
+  rw [hu] at hv
+  cases hv
+  exact hWok.2 u an hcv (he ▸ hf.nextA)
+
 /-- **`ClosedRefines` from the refinement check on any views of the two models.** `mapv`
 computes the mapping `f` on representations; `hSafe` and `hT` are the closure check's. -/
 theorem View.closedRefines {X Xa : Type} {V : View X} {W : View Xa} {M A : Model} {f : Expr}
@@ -668,6 +706,21 @@ theorem checkRefine_sound {M A : Model} {f : Expr} {t : VTree} {h : Hints Val Va
   rcases hc with hc | ⟨hc, hcl⟩
   · exact ⟨checkTree_sound M t hT, machineClosed_of_subAction ((hr hc).1 rfl), (hr hc).2⟩
   · exact ⟨checkTree_sound M t hT, closedB_sound (checkTree_reach hT) hcl, (hr hc).2⟩
+
+theorem Model.view_nextOk (A : Model) : NextOk A.view id (fun _ => True) A :=
+  ⟨fun _ h => (initOk_some h).2, fun _ _ _ h => (nextOk_some h).2⟩
+
+/-- **A passing refinement check also proves `ImagesOk`.** -/
+theorem checkRefine_imagesOk {M A : Model} {f : Expr} {t : VTree} {h : Hints Val Val}
+    (hc : checkRefine M A f t h = true) : ImagesOk M A f := by
+  simp only [checkRefine, Bool.and_eq_true, Bool.or_eq_true] at hc
+  obtain ⟨hT, hc⟩ := hc
+  have hF : ∀ s u, (fun _ => True) s → mapOf M f (id s) = some u →
+      ∃ v, M.ev (Model.env s) f = .ok v ∧ (fun _ => True) v ∧ id v = u :=
+    fun s u _ hu => ⟨u, mapOf_some hu, trivial, rfl⟩
+  rcases hc with hc | ⟨hc, -⟩
+  · exact View.imagesOk Val.cmp_exact A.view_nextOk hF (checkTree_closed hT) hc
+  · exact View.imagesOk Val.cmp_exact A.view_nextOk hF (checkTree_closed hT) hc
 
 /-! ## What the sub-action condition excludes
 

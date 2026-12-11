@@ -4,6 +4,9 @@
 [
   (use_givens)
   (field_declaration_list)
+  (struct_field_declaration_list)
+  (trait_body)
+  (use_list)
   (ordered_field_declaration_list)
   (declaration_list)
   (spec_body)
@@ -16,6 +19,7 @@
   (set_expression)
   (map_expression)
   (set_comprehension)
+  (sequence_comprehension)
   (map_comprehension)
   (sequence_expression)
   (tuple_expression)
@@ -24,6 +28,7 @@
   (parameters)
   (closure_parameters)
   (type_arguments)
+  (type_parameters)
   (tuple_type)
   (refines_entry)
 ] @indent.begin

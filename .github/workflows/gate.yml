@@ -33,6 +33,7 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
+      diffo: ${{ steps.filter.outputs.diffo }}
       discipline: ${{ steps.filter.outputs.discipline }}
       parser-roundtrip: ${{ steps.filter.outputs.parser-roundtrip }}
       pipeline: ${{ steps.filter.outputs.pipeline }}
@@ -40,12 +41,23 @@ jobs:
       spockir: ${{ steps.filter.outputs.spockir }}
       surface: ${{ steps.filter.outputs.surface }}
       tlc-certificates: ${{ steps.filter.outputs.tlc-certificates }}
+      verdicts: ${{ steps.filter.outputs.verdicts }}
+      tree-sitter: ${{ steps.filter.outputs.tree-sitter }}
     steps:
       - uses: actions/checkout@v5
       - uses: dorny/paths-filter@v3
         id: filter
         with:
           filters: |
+            diffo:
+              - "spock/**"
+              - "formal/SpockIR/**"
+              - "formal/Composed/**"
+              - "formal/TypedTLA/**"
+              - "ci/diffo/**"
+              - ".github/workflows/diffo.yml"
+              - ".github/actions/lean/**"
+              - ".github/workflows/gate.yml"
             discipline:
               - "spock/**"
               - "formal/Discipline/**"
@@ -73,6 +85,11 @@ jobs:
               - "tools/spock/ast_dump.rs"
               - "tools/spock/ir_dump.rs"
               - "ci/elabdiff.py"
+              - "ci/refusals.py"
+              - "ci/elab_refused.txt"
+              - "ci/lowercheck.py"
+              - "ci/lowercheck_expected.txt"
+              - "ci/lowercheck_proved.txt"
               - "ci/elab_mutants_expected.txt"
               - "ci/refines_expected.txt"
               - "ci/fair/**"
@@ -81,14 +98,25 @@ jobs:
               - "ci/live/**"
               - "ci/effects/**"
               - "ci/effects_expected.txt"
+              - "ci/errs/**"
+              - "ci/range/**"
+              - "ci/props_expected.txt"
+              - "ci/discipline_expected.txt"
               - "spock/specs/**"
               - "spock/examples/**"
               - "spock/crates/spock_syntax/**"
               - "spock/crates/spock_types/**"
+              - "spock/crates/spock_engine/**"
+              - "spock/crates/spock/**"
+              - "spock/crates/spock_ir/**"
               - ".github/workflows/gate.yml"
             spock:
               - "spock/**"
               - "ci/proof_certs.sh"
+              - "ci/wrong_answers.sh"
+              - "ci/range/**"
+              - "ci/vacuous/**"
+              - "ci/determinism.py"
               - ".github/workflows/spock.yml"
               - ".github/workflows/gate.yml"
             spockir:
@@ -120,6 +148,37 @@ jobs:
               - "ci/live_weak.spock.tail"
               - ".github/workflows/tlc-certificates.yml"
               - ".github/workflows/gate.yml"
+            tree-sitter:
+              - "spock/editors/**"
+              - "spock/crates/spock_syntax/**"
+              - "spock/crates/spock_types/src/lower.rs"
+              - "spock/redteam/frontend/deep_nesting.py"
+              - "**/*.spock"
+              - ".github/workflows/tree-sitter.yml"
+              - ".github/workflows/gate.yml"
+            verdicts:
+              - "spock/crates/**"
+              - "spock/specs/**"
+              - "spock/examples/**"
+              - "spock/Cargo.lock"
+              - "formal/Pipeline/**"
+              - "formal/TypedTLA/**"
+              - "formal/Composed/**"
+              - "formal/SpockIR/**"
+              - "formal/Cert/**"
+              - "tools/spock/ast_dump.rs"
+              - "ci/elabdiff.py"
+              - "ci/counts_spock.py"
+              - "ci/verdicts_allow.txt"
+              - "ci/verdicts_quick.txt"
+              - ".github/workflows/verdicts.yml"
+              - ".github/actions/lean/**"
+              - ".github/workflows/gate.yml"
+
+  diffo:
+    needs: changes
+    if: needs.changes.outputs.diffo == 'true'
+    uses: ./.github/workflows/diffo.yml
 
   discipline:
     needs: changes
@@ -159,9 +218,20 @@ jobs:
     if: needs.changes.outputs.tlc-certificates == 'true'
     uses: ./.github/workflows/tlc-certificates.yml
 
+  tree-sitter:
+    needs: changes
+    if: needs.changes.outputs.tree-sitter == 'true'
+    uses: ./.github/workflows/tree-sitter.yml
+
+  # The 62-model subset; the full set runs from verdicts.yml itself.
+  verdicts:
+    needs: changes
+    if: needs.changes.outputs.verdicts == 'true'
+    uses: ./.github/workflows/verdicts.yml
+
   required:
     if: always()
-    needs: [changes, discipline, lean, parser-roundtrip, pipeline, spock, spockir, surface, tlc-certificates]
+    needs: [changes, diffo, discipline, lean, parser-roundtrip, pipeline, spock, spockir, surface, tlc-certificates, tree-sitter, verdicts]
     runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     steps:
       - name: every suite passed or was skipped for its paths

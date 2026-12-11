@@ -64,6 +64,8 @@ theorem slot_behaviour_subst {b₁ : Behavior (Val × Option Nat)}
 
 theorem pass_label : labelB L (pass, [.int 0]) = true := by decide +kernel
 
+theorem pass_strict : strictB L (pass, [.int 0]) = true := by decide +kernel
+
 /-- **The network takes a step**: `pass(0)` over the one-slot network, from the initial data
 state and the empty slot, has a step to the data state of `s₁`. The substitution is not about
 a model that cannot move. -/
@@ -89,7 +91,8 @@ theorem slot_fsim (keep : Err → Bool) : FSim keep (fun s t => t = encS s) Eq s
         split at ho <;> cases ho
         exact hR
       | cons _ _ => cases ho; exact hR
-    | fill _ _ => cases ho; exact hR) keep
+    | fill _ _ => cases ho; exact hR
+    | read _ _ _ => cases ho; exact hR) keep
 
 theorem slot_world₀ : World (fun s t => t = encS s) (plugL L.cf s₀ P, (none : Option Nat))
     (split L.cf s₀) :=
@@ -222,7 +225,7 @@ theorem slot_commit {tr : List (Event OpE)} {w₁ : Val × Option Nat}
       ∀ w₁', o₁ = .ok () w₁' → ∃ s', IRStep c fuel (pass, [.int 0]) s₀ s' ∧
         carrierL L.cf s' = some (encS w₁'.2) ∧ w₁'.1 = plugL L.cf s' P := by
   obtain ⟨tr', o₁, hy, hx, hgood⟩ := ir_driver_commit (l := (pass, [.int 0])) rfl
-    ring_emitted.pair carrier_s₀
+    ring_emitted.pair pass_strict carrier_s₀
     (ring_safe s₀ (.init ring_init rfl) _ List.mem_cons_self) slot_hsim (total_table _) (noLoop_table _)
     t₀_slot hpre
   exact ⟨tr', o₁, hy, hx, fun w₁' ho =>

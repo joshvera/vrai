@@ -3,6 +3,7 @@ import Pipeline.Verify
 import Pipeline.Paxos
 import Pipeline.Surface.Verify
 import Pipeline.Surface.Gen.Paxos
+import Pipeline.Proofs.Gen
 
 /-! Long compiled runs, outside the default build: `lake build Pipeline.Proofs.Big`. -/
 

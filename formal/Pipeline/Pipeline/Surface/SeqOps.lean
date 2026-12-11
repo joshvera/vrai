@@ -36,10 +36,11 @@ def concat (a b : Expr) : Expr := .seqAppend a b
 /-- `s.slice(lo, hi)`: the elements `lo, .., hi - 1`; an error unless `0 ≤ lo ≤ hi ≤ len`. -/
 def slice (s lo hi : Expr) : Expr := .seqSlice s lo hi
 
-/-- The set of the sequence's elements. -/
+/-- The set of the sequence's elements: `t[i - 1]` for `i` in `1..=len(t)`. Neither `len(t)`
+nor `i - 1 ≥ 0` overflows, whatever the sequence's length (`len(t) - 1` would past `2^63`). -/
 def elems (t i : Var) (s : Expr) : Expr :=
-  .letIn t s (.comp i (.rangeSet (.intLit 0) (.sub (len (.var t)) (.intLit 1))) (.boolLit true)
-    (idx (.var t) (.var i)))
+  .letIn t s (.comp i (.rangeSet (.intLit 1) (len (.var t))) (.boolLit true)
+    (idx (.var t) (.sub (.var i) (.intLit 1))))
 
 /-- `lit`, on values. -/
 def val (vs : List Val) : Val := .seq vs

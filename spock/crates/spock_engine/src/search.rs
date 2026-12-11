@@ -33,7 +33,7 @@ mod probability_check;
 use crate::{
     Backend, branch,
     clock::Instant,
-    code::{Arg, Compiled, Fields, Predicate, Src},
+    code::{Arg, Compiled, Fields, ImageCheck, Predicate, Src},
     compile::{CompileOptions, compile},
     live,
     pack::Codec,
@@ -465,6 +465,28 @@ fn failing_among<'s>(
     Ok(None)
 }
 
+/// Each refinement's spec steps without error from the image of `state`: checked once per
+/// image a machine meets, since the check reads the image alone.
+fn spec_images<'s>(
+    vm: &mut Vm<'_, 's>,
+    heap: &mut Heap<'s>,
+    images: &[ImageCheck],
+    state: &[Word],
+) -> Result<(), Error> {
+    for (i, image) in images.iter().enumerate() {
+        let value = vm
+            .value_with(heap, &image.map, &[], state, None)
+            .map_err(|e| e.context(&image.name))?;
+        let key = (i as u32, value);
+        if !vm.images.contains(&key) {
+            vm.value_with(heap, &image.check, &[value], state, None)
+                .map_err(|e| e.context(&image.name))?;
+            vm.images.insert(key);
+        }
+    }
+    Ok(())
+}
+
 /// A check a state fails.
 #[derive(Debug)]
 enum Violation {
@@ -503,6 +525,7 @@ fn violated<'s>(
     if let Some(name) = failing(vm, heap, &compiled.invariants, state, None, changed)? {
         return Ok(Some(Violation::Invariant(name)));
     }
+    spec_images(vm, heap, &compiled.images, state)?;
     if parent.is_none()
         && let Some(name) = failing(vm, heap, &compiled.initial, state, None, Fields::ALL)?
     {
@@ -671,14 +694,19 @@ fn checked(
 ) -> (Report, Option<Coverage>) {
     // Flattening opaque trait fields renames the state's fields, which a walk's, a replay's
     // or a certificate's caller reads, so only a check and a cover's search get it. The
-    // reductions answer safety and deadlock only: a plain check.
-    let flattens = matches!(mode, Mode::Check | Mode::Cover);
+    // reductions answer safety and deadlock only: a plain check. `SPOCK_SROA=0` turns the
+    // flattening off and `SPOCK_SROA=handlers` flattens effect handlers in every check and
+    // cover, so a test can show it changes no answer.
+    let sroa = std::env::var("SPOCK_SROA").ok();
+    let flattens = matches!(mode, Mode::Check | Mode::Cover) && sroa.as_deref() != Some("0");
     let reduces = matches!(mode, Mode::Check) && arms.is_none();
-    let flat = flattens.then(|| spock_ir::sroa::flatten_opaque_fields(program)).flatten();
+    let options = &Options { coi: options.coi && reduces, por: options.por && reduces, ..*options };
+    let (flat, coi) = match flattens {
+        true => flattened(program, options, sroa.as_deref() == Some("handlers")),
+        false => (None, None),
+    };
     let active = flat.as_ref().map_or(program, |f| &f.program);
-    let coi = if options.coi && reduces { spock_ir::coi::project_dead_fields(active) } else { None };
     let search_prog = coi.as_ref().map_or(active, |c| &c.program);
-    let options = &Options { por: options.por && reduces, ..*options };
     let (mut report, mut coverage) = checked_inner(search_prog, options, backend, mode, arms);
     if let Some(c) = &coi {
         replay_coi_trace(active, &c.live_fields, &mut report, backend);
@@ -694,6 +722,34 @@ fn checked(
         }
     }
     (report, coverage)
+}
+
+/// `program` with its opaque trait fields flattened (`spock_ir::sroa`), and its dead fields
+/// projected out when `options` asks for COI. With a reduction asked for, an effect handler's
+/// field is flattened too, if that lets COI project a field or POR find an ample set: the
+/// engine already lays a handler out as its fields, so flattening it pays only through them
+/// (`spock_ir::sroa::flatten_with_handlers`). `handlers` flattens them in any case.
+fn flattened(
+    program: &Program,
+    options: &Options,
+    handlers: bool,
+) -> (Option<spock_ir::sroa::FlattenedProgram>, Option<spock_ir::coi::CoiProgram>) {
+    let coi = |p: &Program| options.coi.then(|| spock_ir::coi::project_dead_fields(p)).flatten();
+    if (handlers || options.coi || options.por)
+        && let Some(flat) = spock_ir::sroa::flatten_with_handlers(program)
+    {
+        let projected = coi(&flat.program);
+        if handlers
+            || !flat.handlers
+            || projected.is_some()
+            || (options.por && !crate::por::plan(&flat.program).is_empty())
+        {
+            return (Some(flat), projected);
+        }
+    }
+    let flat = spock_ir::sroa::flatten_opaque_fields(program);
+    let projected = coi(flat.as_ref().map_or(program, |f| &f.program));
+    (flat, projected)
 }
 
 /// Replays a counterexample trace found on a COI-projected program back onto `original` so that
@@ -1158,13 +1214,20 @@ fn run(
         }
         _ => None,
     };
+    // POR preserves unbounded safety & deadlock reachability (TypedTLA/POR.lean),
+    // not bounded exploration budgets because delaying an independent action can lengthen paths.
     let mut compiled = match compile(
         program,
         initial,
         &fns,
         &mut heap,
         backend,
-        CompileOptions { arms: arms.is_some(), gates, ops: false, por: options.por },
+        CompileOptions {
+            arms: arms.is_some(),
+            gates,
+            ops: false,
+            por: options.por && options.max_distinct.is_none(),
+        },
     ) {
         Ok(compiled) => compiled,
         Err(err) => {
@@ -1806,6 +1869,35 @@ impl<'a> Search<'a, '_> {
                 return (outcome, unchecked);
             }
         }
+        // A violation found above is a fair behavior, whatever else the fairness rules out.
+        // That every fair behavior satisfies a property needs fair behaviors through every
+        // reachable state, or the fairness rules out finite behaviors of the model and the
+        // answer is vacuous there: the fairness must be machine closed (RFD0006).
+        // `possibly_fair` asks for a fair path, which a state without one has not, so it can't
+        // hold vacuously and isn't checked here.
+        // Most fairness is of steps `next` takes, which the program shows: then no state needs
+        // looking at (`live::all_sub_actions`).
+        if !live.properties.is_empty()
+            && !live.fairness.is_empty()
+            && !live::all_sub_actions(self.shared.program)
+        {
+            let unfair = self.unfair_state(&live.fairness, &ids, &graph);
+            let outcome = match unfair {
+                Ok(None) => Outcome::Ok,
+                Ok(Some(s)) => self.not_machine_closed(s),
+                Err(err) => temporal_error(err),
+            };
+            if outcome != Outcome::Ok {
+                let unchecked = live
+                    .properties
+                    .iter()
+                    .map(|p| p.name.clone())
+                    .chain(branch.formulas.iter().map(|(name, _)| (*name).to_owned()))
+                    .chain(past.names.iter().cloned())
+                    .collect();
+                return (outcome, unchecked);
+            }
+        }
         if !branch.formulas.is_empty() {
             let (outcome, mut unchecked) =
                 self.branching(branch, &live.fairness, &ids, graph.clone(), &initial, witnesses);
@@ -2176,6 +2268,54 @@ impl<'a> Search<'a, '_> {
             trace.push(step);
         }
         Ok(trace)
+    }
+
+    /// The first state of `graph` no fair behavior goes through, if any ([`live::Closure`]).
+    fn unfair_state(
+        &mut self,
+        fairness: &[properties::Fair],
+        ids: &[StateId],
+        graph: &live::Graph,
+    ) -> Result<Option<u32>, Error> {
+        let closure = self.temporal_plan(ids[0], |env| live::Closure::new(fairness, env))?;
+        let shared = self.shared;
+        let vars = shared.compiled.vars;
+        let params = &shared.compiled.params;
+        let words = |n: u32| -> Vec<Word> {
+            // SAFETY: every id here came from this set, and the workers wait.
+            as_words(&unsafe { shared.seen.state(ids[n as usize]) })[..vars].to_vec()
+        };
+        let (walk, heap) = (&mut self.walk, &mut self.heap);
+        let mut holds = |pred: &live::Pred, s: u32, t: Option<u32>| -> Result<bool, Error> {
+            let param = params.get(&pred.f).expect("fairness is compiled");
+            let cur = words(s);
+            let next = t.map(words);
+            let v = walk.value_with(heap, param, &pred.args, &cur, next.as_deref())?;
+            Ok(heap.as_bool(v))
+        };
+        closure.unfair_state(graph, &mut holds)
+    }
+
+    /// The error for a fairness that isn't machine closed: no fair behavior goes through
+    /// graph state `s`, shown by a shortest behavior to it.
+    fn not_machine_closed(&mut self, s: u32) -> Outcome {
+        let (mut level, mut at) = (0, s as usize);
+        while at >= self.frontiers[level].len() {
+            at -= self.frontiers[level].len();
+            level += 1;
+        }
+        let id = self.frontiers[level][at];
+        let trace = self.trace(level, id);
+        let span = self.shared.program.model.fairness.first().map(|f| f.span);
+        Outcome::Error {
+            message: "the fairness is not machine closed: no fair behavior goes through the last \
+                      state of this trace, so every temporal property would hold of the behaviors \
+                      through it vacuously"
+                .to_owned(),
+            span,
+            trace,
+            kind: crate::rt::ErrorKind::Fairness,
+        }
     }
 
     fn fair_cycle_seeds(

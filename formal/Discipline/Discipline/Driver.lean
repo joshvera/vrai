@@ -57,6 +57,7 @@ def tableOut [DecidableEq σ] (tb : List (Row σ)) : {β : Type} → OpE β → 
     | none => .err (.unsupported "an operation the driver's table has no row for") s
   | _, .call _ (_ :: _) _, s => .err (.unsupported "the driver has no per-key carrier") s
   | _, .fill _ _, s => .err (.unsupported "the driver has no per-key carrier") s
+  | _, .read _ _ _, s => .err (.unsupported "the driver's table has no reads") s
 
 /-- The table driver: one deterministic step per operation. -/
 def tableH [DecidableEq σ] (tb : List (Row σ)) : Handler OpE σ Err := fun _ c =>
@@ -123,6 +124,7 @@ theorem hsim_table [DecidableEq σ] {L : Layout} {c : Ctx} {fuel : Nat} {enc : �
   have ho := Act.run_det.1 hr
   cases cmd with
   | fill pre m => cases ho
+  | read n p args => cases ho
   | call n key args =>
     cases key with
     | cons k ks => cases ho

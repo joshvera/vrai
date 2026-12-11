@@ -77,3 +77,36 @@ fn the_operands_are_still_evaluated_in_order() {
     assert_eq!(error("(0..=self.n) | {10 / self.z}"), many);
     assert_eq!(error("(0..=self.n) - {10 / self.z}"), many);
 }
+
+/// `range_len` (the theater review's divergence, also `ci/range/range_len.spock`): a range is
+/// checked only on the state's fields (RFD0001, Ranges), so in a `let` a `Set<Small>` is a
+/// set of `Int` and may hold 5, and `len` counts it. Stored in a field, the same set puts the
+/// state outside its types.
+#[test]
+fn a_range_typed_set_outside_the_state_holds_and_counts_values_outside_the_range() {
+    let model = |field: &str| {
+        let source = format!(
+            "type Small = 0..2;
+            struct State {{ s: Set<Small>, n: Int }}
+            impl State {{
+                action init() -> State {{ State {{ s: {{0, 1}}, n: 0 }} }}
+                action next(self) -> State {{
+                    require self.n == 0;
+                    let t: Set<Small> = self.s | {{ 5 }};
+                    State {{ s: {field}, n: t.len() }}
+                }}
+                fn n_ok(self) -> Bool {{ self.n <= 2 }}
+            }}
+            model m {{
+                init = State::init; next = State::next; invariants = [State::n_ok];
+                deadlock = false;
+            }}"
+        );
+        check_both(&load(&source, "m")).outcome
+    };
+    let Outcome::InvariantViolated { name, trace } = model("self.s") else { panic!() };
+    assert_eq!(name, "State::n_ok");
+    assert_eq!(trace[1].fields[1], Value::Int(3));
+    let Outcome::InvariantViolated { name, .. } = model("t") else { panic!() };
+    assert_eq!(name, "State.s: Set<0..=1>");
+}

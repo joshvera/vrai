@@ -185,6 +185,23 @@ impl<'a> Annotator<'a> {
         Ok(())
     }
 
+    /// A tuple's span also covers parentheses around it, as in `((a, b))`, so its own `(` is
+    /// the token right before its first element, not the first `(` in the span.
+    fn tuple(&mut self, span: Span, es: &[Expr]) -> Result<(), Diagnostic> {
+        let open = es
+            .first()
+            .and_then(|first| self.index(first.span.lo))
+            .and_then(|first| first.checked_sub(1))
+            .filter(|&open| self.tokens[open].tok == Tok::Punct(Punct::LParen))
+            .ok_or_else(|| {
+                Diagnostic::new(span, "formatter could not locate a parsed delimiter")
+            })?;
+        if let Some(container) = self.layout.tokens[open].container.as_mut() {
+            container.trailing_comma = es.len() > 1;
+        }
+        Ok(())
+    }
+
     fn delimiters(&mut self) -> Result<(), Diagnostic> {
         let mut opens: Vec<Open> = Vec::new();
         for (i, token) in self.tokens.iter().enumerate() {
@@ -389,6 +406,12 @@ impl<'a> Annotator<'a> {
                     self.work.push(Visit::Type(&m.ret));
                     self.work.extend(m.params.iter().map(|p| Visit::Type(&p.ty)));
                 }
+                // Laws (`law name(..) { .. }`): a body and parameter types, no result type.
+                for l in &t.laws {
+                    self.boundary(l.span.lo, Break::Blank);
+                    self.work.push(Visit::Block(&l.body));
+                    self.work.extend(l.params.iter().map(|p| Visit::Type(&p.ty)));
+                }
             }
             Item::Impl(i) => {
                 let brace = self.punct(i.span, Punct::LBrace)?;
@@ -575,7 +598,7 @@ impl<'a> Annotator<'a> {
             }
             ExprKind::Tuple(es) => {
                 // Parenthesized expressions are not singleton tuples.
-                self.collection(e.span, Punct::LParen, es.len() > 1)?;
+                self.tuple(e.span, es)?;
                 self.work.extend(es.iter().map(Visit::Expr));
             }
             ExprKind::Seq(es) => {

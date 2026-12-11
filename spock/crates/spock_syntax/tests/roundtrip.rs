@@ -11,26 +11,11 @@ mod generate;
 #[path = "roundtrip/unparse.rs"]
 mod unparse;
 
-use spock_syntax::{ast::File, format, parse};
+use spock_syntax::{format, parse};
 use std::{
     env, fs,
     path::{Path, PathBuf},
 };
-
-/// The tree, as `Debug` prints it, without spans.
-fn shape(f: &File) -> String {
-    let debug = format!("{f:?}");
-    let mut out = String::with_capacity(debug.len());
-    let mut rest = debug.as_str();
-    while let Some(i) = rest.find("Span { lo: ") {
-        out.push_str(&rest[..i]);
-        let end = rest[i..].find('}').expect("a span closes");
-        out.push_str("Span");
-        rest = &rest[i + end + 1..];
-    }
-    out.push_str(rest);
-    out
-}
 
 /// The first place two shapes differ, with some context.
 fn first_difference(a: &str, b: &str) -> String {
@@ -58,7 +43,7 @@ impl Tally {
         self.files += 1;
         let Ok(tree) = parse(source) else { return };
         self.parsed += 1;
-        let before = shape(&tree);
+        let before = tree.shape();
         match unparse::file(&tree) {
             Err(unparse::Unprintable(why)) => self.unprintable.push(format!("{name}: {why}")),
             Ok(printed) => match parse(&printed) {
@@ -69,7 +54,7 @@ impl Tally {
                     excerpt(&printed, e.span.lo as usize)
                 )),
                 Ok(again) => {
-                    let after = shape(&again);
+                    let after = again.shape();
                     if after == before {
                         self.printed += 1;
                     } else {
@@ -88,7 +73,7 @@ impl Tally {
                     .mismatches
                     .push(format!("{name}: formatted source doesn't parse: {}", e.message)),
                 Ok(again) => {
-                    let after = shape(&again);
+                    let after = again.shape();
                     if after == before || flattened_choice(&before, &after) {
                         self.formatted += 1;
                     } else {
@@ -391,21 +376,21 @@ fn generated_trees_round_trip() {
                 }
             };
             printed += 1;
-            let before = shape(&tree);
+            let before = tree.shape();
             match parse(&source) {
                 Err(e) => mismatches.push(format!(
                     "tree {seed}/{i}: printed source doesn't parse: {}\n{}",
                     e.message,
                     excerpt(&source, e.span.lo as usize)
                 )),
-                Ok(again) if shape(&again) != before => mismatches.push(format!(
+                Ok(again) if again.shape() != before => mismatches.push(format!(
                     "tree {seed}/{i}: parsed back to another tree\n{source}\n{}",
-                    first_difference(&before, &shape(&again))
+                    first_difference(&before, &again.shape())
                 )),
                 Ok(_) => {}
             }
             // The formatter lays the printed source out again; the tree stays.
-            match format(&source).map(|f| parse(&f).map(|t| shape(&t))) {
+            match format(&source).map(|f| parse(&f).map(|t| t.shape())) {
                 Ok(Ok(after)) if after == before || flattened_choice(&before, &after) => {
                     formatted += 1
                 }

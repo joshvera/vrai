@@ -49,6 +49,8 @@ import Composed.EffectSourceRuns
 import Composed.Examples.NetSource
 import Composed.EffectSourcePrefix
 import Composed.EffectSourceCommit
+import Composed.EffectCommitReads
+import Composed.EffectSourceReads
 import Composed.Examples.NetTerms
 import Composed.Examples.TokenRing
 import Composed.Examples.TokenRingDrivers
@@ -599,6 +601,12 @@ in the package fails the build through its warning.
 #print axioms Composed.Source.source_commit
 #print axioms Composed.Source.source_commit_oneOp
 #print axioms Composed.Source.discipline
+#print axioms Composed.Prog.committedR_completes
+#print axioms Composed.Prog.driver_commitR
+#print axioms Composed.Prog.prefixL_pure_state
+#print axioms Composed.Source.source_commitR
+#print axioms Composed.Source.sprefix_reads_state
+#print axioms Composed.Source.disciplineR
 #print axioms Composed.Examples.NetSource.passS_wt
 #print axioms Composed.Examples.NetSource.passS_committed
 #print axioms Composed.Examples.NetSource.deliverS_wt

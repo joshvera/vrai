@@ -235,4 +235,11 @@ structure Program where
   model : Model
   deriving Repr
 
+/-- The model's own step properties. spock's front end also lists one synthesized function per
+refinement (`refines m::spec via State::f`), which refinement checking owns. -/
+def Program.ownStepProps (p : Program) : List FnId :=
+  p.model.stepProperties.filter fun f => match p.fns[f]? with
+    | some fn => !fn.name.startsWith "refines "
+    | none => true
+
 end SpockIR
