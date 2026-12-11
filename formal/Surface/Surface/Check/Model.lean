@@ -604,7 +604,10 @@ def fairnessInAt (fuel : Nat) (e : Expr) (state : Ty) (depth : Nat) : M Unit := 
     unless stmts.isEmpty do bad bsp "a fairness's quantifier has no `let`s"
     let _ ← names bs "a fairness's"
     fairnessIn tail state depth
-  | .path p => match (← get).callables.get? (← qualify p) with
+  | .path p =>
+    let key ← qualify p
+    noteRes p.span (.fn key)
+    match (← get).callables.get? key with
     | some (.formula item true u) => inUnit u (fairnessIn (blockTail item.body) state (depth + 1))
     | _ => err e.sp s!"{pathText p} isn't a function to `Fairness`"
   | .call (.mk (.path p) _) args =>
@@ -621,7 +624,10 @@ def fairnessInAt (fuel : Nat) (e : Expr) (state : Ty) (depth : Nat) : M Unit := 
         | _ => err v.sp "a fairness takes an action and, optionally, `changes: |s: State| ..`"
       let some a := actionArg | err e.sp "a fairness takes an action"
       match a.k with
-      | .path ap => match (← get).callables.get? (← qualify ap) with
+      | .path ap =>
+        let key ← qualify ap
+        noteRes ap.span (.fn key)
+        match (← get).callables.get? key with
         | some (.action ps _) => if ps == [state] then pure () else
             err a.sp s!"{pathText ap} isn't an action of `self` alone"
         | _ => err a.sp s!"{pathText ap} isn't an action of `self` alone"
@@ -795,6 +801,7 @@ def listOf (e : Expr) : List Expr := match e.k with
 def callable (e : Expr) (what : String) : M (String × Callable) := do
   let .path p := e.k | err e.sp s!"{what} names a function: `State::{what}`"
   let key ← qualify p
+  noteRes p.span (.fn key)
   match (← get).callables.get? key with
   | some c => return (key, c)
   | none => err p.span s!"there's no function {pathText p}"
@@ -914,7 +921,11 @@ def expectSetting (value : Expr) (m : ModelInfo) : M String := do
 def refinement (r : Refinement) (state : Ty) : M (List String × String) := do
   let (sp, u) ← findSpec r.spec
   let settings ← specSettings sp u
-  let (_, _, high) ← inUnit u (behavior settings "spec" sp.name)
+  let (ik, nk, high) ← inUnit u (behavior settings "spec" sp.name)
+  if (← get).record then
+    let mk ← qualify r.map
+    let rec_ : RefineRec := { settings, unit := u, state := high, init := ik, next := nk, map := mk }
+    modify fun s => { s with refined := s.refined.push rec_ }
   let nf ← inUnit u do
     let fs := (settings.lookup "fairness").map listOf |>.getD []
     let mut n := 0

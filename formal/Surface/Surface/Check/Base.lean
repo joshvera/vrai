@@ -160,6 +160,17 @@ inductive Res where
   | fn (key : String)
   deriving Inhabited, Repr
 
+/-- A refinement `refines Spec via map` as `check` resolved it: the spec's settings, its unit,
+its state type, the keys of its `init` and `next`, and the mapping's key. -/
+structure RefineRec where
+  settings : List (String × Expr)
+  unit : Nat
+  state : Ty
+  init : String
+  next : String
+  map : String
+  deriving Inhabited
+
 structure St where
   units : Array SrcUnit
   cur : Nat := 0
@@ -167,6 +178,8 @@ structure St where
   types : Array TypeDef := #[]
   /-- The unit that declares each type of `types`, by id. -/
   typeUnits : Array Nat := #[]
+  /-- The model's refinements, in order (recorded only). -/
+  refined : Array RefineRec := #[]
   names : Std.HashMap String TypeName := {}
   aliasStack : List String := []
   aliasTys : Std.HashMap String Ty := {}

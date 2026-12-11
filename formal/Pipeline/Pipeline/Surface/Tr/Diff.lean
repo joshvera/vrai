@@ -1,7 +1,7 @@
 import Surface.Json
 import Pipeline.Surface.Cli
 import Pipeline.Surface.Erase
-import Pipeline.Surface.Tr.Full
+import Pipeline.Surface.Tr.Refine
 import Pipeline.Typing
 
 /-!
@@ -27,6 +27,8 @@ inductive Part where
   | expr (name : String) (tr : E TypedTLA.Expr) (ref : TypedTLA.Expr)
   | act (name : String) (tr : E TypedTLA.Action) (ref : TypedTLA.Action)
   | temp (name : String) (tr : E (String × Temp)) (ref : String × Temp)
+  /-- A part compared by its own test: whether equal, and both sides shown. -/
+  | cmp (name : String) (res : E (Bool × String × String))
 
 /-- The assumptions of a model, translated and `elab`'s. -/
 def assumptionParts (st : _root_.Surface.Check.St) (M : Pipeline.Model) : List Part :=
@@ -43,6 +45,25 @@ def propParts (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (elabd : Elabd) :
       | _ => "?"
     (elabd.props.find? (·.1 == name)).map fun e =>
       .temp s!"property {name}" ((fun (n, t) => (n, t.φ)) <$> trProp st S r) e
+
+/-- Each refinement `elab` models (`Elab.elabRefine`, without symmetry blocks), against the
+translator's: the spec, as a model, and the mapping. -/
+def refineParts (st : _root_.Surface.Check.St) (file : File) (deps : List (String × File))
+    (m : String) : List Part :=
+  (List.range st.refined.size).filterMap fun k =>
+    match elabRefine file deps m k with
+    | .error _ => none
+    | .ok e => some (.cmp s!"refinement {k}" do
+        let t ← trRefine st k
+        let fields := [("init", alphaEqA alphaFuel [] [] t.spec.init e.spec.init),
+          ("next", alphaEqA alphaFuel [] [] t.spec.next e.spec.next),
+          ("invs", alphaList t.spec.invs e.spec.invs),
+          ("fairness", alphaFair t.spec.fairness e.spec.fairness),
+          ("map", alphaEq alphaFuel [] [] t.map.e e.map)]
+        let bad := fields.filter (!·.2)
+        return (t.spec.alpha e.spec && bad.isEmpty,
+          s!"{bad.map (·.1)}: {repr t.spec.invs} {repr t.spec.fairness.length}",
+          s!"{repr e.spec.invs} {repr e.spec.fairness.length}"))
 
 /-- The parts of a model to compare: each of `elab`'s, with the translator's in its place. -/
 def parts (st : _root_.Surface.Check.St) (c : CTy) (S : TypedTLA.Ty) (main : Nat)
@@ -141,7 +162,7 @@ def trdiff (graphs : String) : IO UInt32 := do
           | .ok r => pure r
           | .error e => skip e; notCompared := notCompared + 1; continue
         let .ok (_, main) := refFn st initRef | skip "init"; notCompared := notCompared + 1; continue
-        pure (parts st c S main r)
+        pure (parts st c S main r ++ refineParts st f deps m)
       models := models + 1
       let mut whole := true
       for p in ps do
@@ -149,6 +170,7 @@ def trdiff (graphs : String) : IO UInt32 := do
         let (name, res) := match p with
           | .expr n t e => (n, t.map fun t => (alphaEq alphaFuel [] [] t e, s!"{repr t}", s!"{repr e}"))
           | .act n t e => (n, t.map fun t => (alphaEqA alphaFuel [] [] t e, s!"{repr t}", s!"{repr e}"))
+          | .cmp n r => (n, r)
           | .temp n t e => (n, t.map fun (t : String × Temp) =>
               (t.1 == e.1 && alphaTemp [] t.2 e.2, s!"{repr t}", s!"{repr e}"))
         match res with

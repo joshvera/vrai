@@ -20,6 +20,13 @@ open Pipeline.Surface.Front (CTy)
 /-- An open term of some type. -/
 abbrev SOpen (Φ : FnTyEnv) := (Γ : TyEnv) → E (STm Φ Γ)
 
+/-- The key of the function the path `p` of unit `u` names, as `check` resolved it, or its
+segments joined. -/
+def pathKey (st : _root_.Surface.Check.St) (u : Nat) (p : _root_.Surface.Path) : String :=
+  match st.resAt.get? (u, p.span.lo, p.span.hi) with
+  | some (.fn key) => key
+  | _ => "::".intercalate (p.segments.map (·.text))
+
 /-- `Layout.ands` on open terms. -/
 def andsO {Φ} : List (Open Φ .bool) → Open Φ .bool
   | [] => trueO
@@ -49,8 +56,6 @@ def tyOk {Φ} (cx : Cx) (main : Nat) : Nat → CTy → SOpen Φ → E (Option (O
     | .nat => throw "translator: Nat in a declared type"
     | .bv .. => throw "translator: a bit vector in a declared type"
     | .range lo hi =>
-      let some (_, u, _) := cx.st.boundExprs.get? hi | throw s!"translator: no bound {hi}"
-      if u != main then return none
       return some fun Γ => do
         let (l, _) ← trBound 1000 Φ Γ cx lo
         let (h, excl) ← trBound 1000 Φ Γ cx hi
@@ -129,7 +134,7 @@ def trFair (S : Ty) : Nat → (Γ : TyEnv) → Cx → SExpr → E (List (TFair .
         | k => throw s!"translator: fairness: {k}"
       match a with
       | .mk (.path p) _ =>
-        let key := "::".intercalate (p.segments.map (·.text))
+        let key := pathKey cx.st cx.unit p
         let act ← inlineA 1000 .empty Γ cx _ (Alg.act .empty S) key (some (.mk .selfValue sp)) []
           (Out.top S)
         return [⟨strong, act⟩]
@@ -147,7 +152,7 @@ def trFair (S : Ty) : Nat → (Γ : TyEnv) → Cx → SExpr → E (List (TFair .
       let inner ← trFair S fuel (Γ.extend v t) cx' (.mk (.quant .all bs body) sp)
       return (elems.map fun e => inner.map fun f => (⟨f.strong, Ta.letAct v e f.act⟩ : TFair _ _ _)).flatten
     | .mk (.path p) _ =>
-      let key := "::".intercalate (p.segments.map (·.text))
+      let key := pathKey cx.st cx.unit p
       let some (f, u) := cx.st.fnDefs.get? key | throw s!"translator: fairness: no function {key}"
       if f.selfParam.isSome || !f.params.isEmpty then
         throw s!"translator: fairness: {key} takes parameters"
@@ -177,7 +182,8 @@ def listOf (e : SExpr) : List SExpr := match e with
 /-- The function a setting names, `Owner::f` or `f`, with its unit. -/
 def refFn (st : _root_.Surface.Check.St) (ref : SExpr) : E (_root_.Surface.FnItem × Nat) := do
   let .mk (.path p) _ := ref | throw "translator: a reference that is not a name"
-  let key := "::".intercalate (p.segments.map (·.text))
+  -- The model's settings are in the entry file, unit 0.
+  let key := pathKey st 0 p
   let some r := st.fnDefs.get? key | throw s!"translator: no function {key}"
   return r
 
@@ -195,16 +201,21 @@ def statePred (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (ref : SExpr) :
     E (Tm .empty (Pipeline.Model.selfTy S) .bool) :=
   statePredIn st S (fun _ => none) ref
 
-/-- The action `init` (over no variables) or `next` (over `self`) of a model
-(`Elab.elabParts`). -/
-def stepAct (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (ref : SExpr) (Γ : TyEnv)
-    (withSelf : Bool) : E (Ta .empty Γ S) := do
-  let (f, u) ← refFn st ref
+/-- `stepAct` of a function `check` resolved. -/
+def stepActOf (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (fu : _root_.Surface.FnItem × Nat)
+    (Γ : TyEnv) (withSelf : Bool) : E (Ta .empty Γ S) := do
+  let (f, u) := fu
   let fname := f.name.text
   let cx : Cx := { st, unit := u, fn := fname, self := if withSelf then some "self" else none,
                    stack := [fname] }
   let .mk stmts tail _ := f.body
   trBlockA 1000 .empty Γ cx _ (Alg.act .empty S) (Out.top S) stmts tail
+
+/-- The action `init` (over no variables) or `next` (over `self`) of a model
+(`Elab.elabParts`). -/
+def stepAct (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (ref : SExpr) (Γ : TyEnv)
+    (withSelf : Bool) : E (Ta .empty Γ S) := do
+  stepActOf st S (← refFn st ref) Γ withSelf
 
 /-- A predicate of a step, `Owner::f` with `fn f(self, next: State) -> Bool`, over `self` and
 `next` (`elabStepPred`). -/
