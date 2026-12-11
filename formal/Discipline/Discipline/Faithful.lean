@@ -525,4 +525,85 @@ theorem accepted_discipline_init (hc : c.prog = L.prog) {t : Translated}
   exact ⟨hrep, t₂', (faithful_init hc ht hp (fun v => v) hIR _).2
     ⟨t₀, _, d, t₂', hct, hse, rfl⟩, hr⟩
 
+/-- The model's handler changes no handle on a read. -/
+theorem hd_pure (K : Den) : Prog.PureOn RdE id (hd K) := by
+  intro γ c s b t hr hrun
+  cases c with
+  | read n p args =>
+    change (Act.bind Act.get fun m => match readRun K n p args m with
+      | .ok v => Act.pure v | .error e => Act.fail e).Run s (.ok b t) at hrun
+    rw [Act.run_get_bind] at hrun
+    cases h : readRun K n p args s with
+    | ok v => rw [h] at hrun; cases Act.run_pure.1 hrun; rfl
+    | error e => rw [h] at hrun; cases Act.run_fail.1 hrun
+  | call => simp [RdE, OpE.isRead] at hr
+  | fill => simp [RdE, OpE.isRead] at hr
+
+/-- **The discipline with reads, on an IR action the checker accepts.** As
+`accepted_discipline`, for a term whose reads (`fn r(&self)`) are not commit points
+(`disciplineRB`): the run goes on to an end, or every operation of the prefix is a read; then,
+if the driver's reads change no handle, the prefix leaves the driver's handle as it started. -/
+theorem accepted_disciplineR (hc : c.prog = L.prog) {a : ActionId} {t : Translated}
+    (ht : translate L a = .ok t) (hi : t.init = false)
+    (hok : disciplineRB [t.fr] t.ℓ t.term = true) (hp : OpsPair (L.den c fuel))
+    {self t₀ : Val} {args : List Val} (hs : carrierL L.cf self = some t₀)
+    (ha : WellCalled L.prog a (args.length + 1))
+    (hIR : ∀ e s', ¬ (actionProg c fuel a (self :: args)).Run default (.err e s'))
+    {τ₁ : Type} {R : τ₁ → Val → Prop} {h₁ : Handler OpE τ₁ Err}
+    (hh : Prog.HSim R h₁ (hd (L.den c fuel))) (htot : Prog.Total h₁) (ob₁ : τ₁ → Val) {t₁ : τ₁}
+    (hR : R t₁ t₀)
+    (hhalt : SHalts h₁ ob₁ (t.term.toTm (L.den c fuel)) (env0 t (frame0 L a self args) t₁) ())
+    {log : List (Event OpE)} {w : Unit × τ₁}
+    (hpre : SPrefix h₁ ob₁ (t.term.toTm (L.den c fuel)) (env0 t (frame0 L a self args) t₁) ()
+      log w) :
+    (∃ log' o, SVia h₁ ob₁ (t.term.toTm (L.den c fuel)) (env0 t (frame0 L a self args) t₁) ()
+        log w log' o ∧
+      ∀ d t₁', o = .ok (d, t₁') () → Prog.Replay h₁ (log ++ log') t₁ t₁' ∧
+        ∃ t₂', (actionProg c fuel a (self :: args)).Run default (.ok () (plugL L.cf d t₂')) ∧
+          R t₁' t₂') ∨
+    ((∀ ev ∈ log, Prog.RdEv RdE ev) ∧ (Prog.PureOn RdE id h₁ → w.2 = t₁)) := by
+  obtain ⟨_, _, hfr, hl, _, _⟩ := translate_spec ht hi
+  have hnot : t.ℓ ∉ [t.fr] := by rw [hfr, hl]; decide
+  have hwt := disciplineRB_sound (L.den c fuel) hok
+  rcases Source.disciplineR hh htot ob₁ (fun v => v) hwt.1 hwt.2
+    (Source.rel_initEnv (fun _ => frame0 L a self args) t₁ hnot)
+    (Source.rel_initEnv (fun _ => frame0 L a self args) t₀ hnot) hR hhalt hpre with
+    ⟨log', o, hv, hgood⟩ | hrd
+  · refine Or.inl ⟨log', o, hv, fun d t₁' ho => ?_⟩
+    obtain ⟨hrep, t₂', hse, hr⟩ := hgood d t₁' () ho
+    exact ⟨hrep, t₂', (faithful hc ht hi hp hs ha (fun v => v) hIR _).2 ⟨_, d, t₂', hse, rfl⟩, hr⟩
+  · exact Or.inr hrd
+
+/-- **The discipline with reads, on `init`.** As `accepted_discipline_init`, for a term whose
+reads are not commit points. -/
+theorem accepted_disciplineR_init (hc : c.prog = L.prog) {t : Translated}
+    (ht : translate L L.prog.model.init = .ok t)
+    (hok : disciplineRB [t.fr] t.ℓ t.term = true) (hp : OpsPair (L.den c fuel))
+    (hIR : ∀ e s', ¬ (actionProg c fuel L.prog.model.init []).Run default (.err e s'))
+    {t₀ : Val} (hct : CtorRun L c fuel t₀)
+    {τ₁ : Type} {R : τ₁ → Val → Prop} {h₁ : Handler OpE τ₁ Err}
+    (hh : Prog.HSim R h₁ (hd (L.den c fuel))) (htot : Prog.Total h₁) (ob₁ : τ₁ → Val) {t₁ : τ₁}
+    (hR : R t₁ t₀)
+    (hhalt : SHalts h₁ ob₁ (t.term.toTm (L.den c fuel)) (env0 t (frameInit L) t₁) ())
+    {log : List (Event OpE)} {w : Unit × τ₁}
+    (hpre : SPrefix h₁ ob₁ (t.term.toTm (L.den c fuel)) (env0 t (frameInit L) t₁) () log w) :
+    (∃ log' o, SVia h₁ ob₁ (t.term.toTm (L.den c fuel)) (env0 t (frameInit L) t₁) ()
+        log w log' o ∧
+      ∀ d t₁', o = .ok (d, t₁') () → Prog.Replay h₁ (log ++ log') t₁ t₁' ∧
+        ∃ t₂', (actionProg c fuel L.prog.model.init []).Run default (.ok () (plugL L.cf d t₂')) ∧
+          R t₁' t₂') ∨
+    ((∀ ev ∈ log, Prog.RdEv RdE ev) ∧ (Prog.PureOn RdE id h₁ → w.2 = t₁)) := by
+  obtain ⟨_, _, _, hfr, hl, _, _⟩ := translate_spec_init ht
+  have hnot : t.ℓ ∉ [t.fr] := by rw [hfr, hl]; decide
+  have hwt := disciplineRB_sound (L.den c fuel) hok
+  rcases Source.disciplineR hh htot ob₁ (fun v => v) hwt.1 hwt.2
+    (Source.rel_initEnv (fun _ => frameInit L) t₁ hnot)
+    (Source.rel_initEnv (fun _ => frameInit L) t₀ hnot) hR hhalt hpre with
+    ⟨log', o, hv, hgood⟩ | hrd
+  · refine Or.inl ⟨log', o, hv, fun d t₁' ho => ?_⟩
+    obtain ⟨hrep, t₂', hse, hr⟩ := hgood d t₁' () ho
+    exact ⟨hrep, t₂', (faithful_init hc ht hp (fun v => v) hIR _).2
+      ⟨t₀, _, d, t₂', hct, hse, rfl⟩, hr⟩
+  · exact Or.inr hrd
+
 end Discipline

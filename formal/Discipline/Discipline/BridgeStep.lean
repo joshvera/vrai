@@ -124,7 +124,7 @@ theorem ir_errs_of_ofIR (hc : c.prog = L.prog) (hp : OpsPair (L.den c fuel))
   obtain ⟨t, ht, hl, t', hr', -⟩ := runL_irAct_err.1 hrl
   obtain ⟨t₂, ht₂, -, hok, -, hnot⟩ := labelB_spec hl
   cases ht₂.symm.trans ht
-  have hse := (Source.adequacy_err (hd := hd (L.den c fuel)) id (disciplineB_sound _ hok).1
+  have hse := (Source.adequacy_err (hd := hd (L.den c fuel)) id (disciplineRB_sound _ hok).1
     (Source.rel_initEnv _ t₀ hnot) () () tr e).2 ⟨t', hr'⟩
   rw [frame0_plug] at hse
   rcases (ir_seval hc hp ht hl hs id).2 tr _ hse with he | ⟨_, _, ho, -⟩

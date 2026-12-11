@@ -10,9 +10,9 @@ const grammar: unknown = JSON.parse(readFileSync(resolve(grammarDir, 'src/gramma
 const highlights = readFileSync(resolve(grammarDir, 'queries/highlights.scm'), 'utf8');
 
 // Words the grammar reads only in one place, which the lexer leaves as names: `refines = [..]`
-// and `via` in a model, and `random x in S { .. }` (parser.rs `model_item`, `refinement`,
-// `primary`).
-const contextual = ['random', 'refines', 'via'];
+// and `via` in a model, `random x in S { .. }` and `sum x in S { .. }` (parser.rs
+// `model_item`, `refinement`, `primary`).
+const contextual = ['random', 'refines', 'sum', 'via'];
 // Tokens the lexer makes of two: adjacent `<` `<` and `>` `>` shift (parser.rs `infix`).
 // `//` starts a line comment, which the lexer skips.
 const composed = ['<<', '>>', '//'];
@@ -52,6 +52,13 @@ describe('Tree-sitter grammar', () => {
   test("it reserves the lexer's keywords and no other word", () => {
     const reserved = isRule(grammar) && isRule(grammar.reserved) ? grammar.reserved.global : undefined;
     expect(sorted(literals(reserved))).toEqual(sorted(keywords));
+  });
+
+  test("its scanner's keywords, which never name a sum's binder, are the lexer's", () => {
+    const scanner = readFileSync(resolve(grammarDir, 'src/scanner.c'), 'utf8');
+    const table = /static const char \*const keywords\[\] = \{([^}]*)\}/.exec(scanner)?.[1];
+    expect(table).toBeDefined();
+    expect(sorted([...(table ?? '').matchAll(/"([^"]+)"/g)].map(m => m[1]))).toEqual(sorted(keywords));
   });
 
   test("its punctuation is the lexer's", () => {

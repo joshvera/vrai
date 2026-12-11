@@ -8,12 +8,15 @@
 [
   (function_declaration)
   (action_declaration)
+  (function_signature)
+  (action_signature)
   (block)
   (closure_expression)
   (quantifier_expression)
   (any_expression)
   (random_expression)
   (set_comprehension)
+  (sequence_comprehension)
   (map_comprehension)
   (match_arm)
 ] @local.scope

@@ -16,6 +16,9 @@
 // of stack on very deep files) leaves the file undecided: listed, not counted.
 //
 // Usage: node scripts/acceptance.mjs [--spock BIN] [--tree-sitter BIN] [--root DIR]
+//
+// `--root` is the directory whose `.spock` files step 4 parses: Spock's checkout by default,
+// the whole repository in vrai's CI (.github/workflows/tree-sitter.yml).
 
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, statSync } from 'node:fs';
@@ -35,6 +38,8 @@ function option(name, fallback) {
 const spock = option('--spock', process.env.SPOCK ?? 'spock');
 const treeSitter = option('--tree-sitter', process.env.TREE_SITTER ?? 'tree-sitter');
 const root = resolve(option('--root', resolve(grammarDir, '../..')));
+// Spock's red-team scripts sit beside the grammar's parent, whatever `--root` scans.
+const redteam = resolve(grammarDir, '../../redteam/frontend');
 const DEEP_GATED = 3000;
 const DEEP_STRESS = 20000;
 // redteam/frontend/deep_nesting.py's default shapes.
@@ -161,7 +166,7 @@ function deepFixtures(size) {
   const dir = join(work, `deep-${size}`);
   const script = [
     'import sys',
-    `sys.path.insert(0, ${JSON.stringify(join(root, 'redteam/frontend'))})`,
+    `sys.path.insert(0, ${JSON.stringify(redteam)})`,
     'import deep_nesting as d',
     `for shape in ${JSON.stringify(DEEP_SHAPES)}:`,
     `    open(f"${dir}/{shape}_${size}.spock", "w").write(d.HEAD + d.body(shape, ${size}) + d.TAIL)`,

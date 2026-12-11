@@ -1,0 +1,47 @@
+trait Net<M> {
+// <- keyword.type
+//    ^ type
+//        ^ type
+    action send(self, m: M) -> Self;
+//  ^ keyword.function
+//         ^ function
+//              ^ variable.builtin
+    spec fn sent(&self, m: M) -> Bool;
+//  ^ keyword
+//       ^ keyword.function
+//          ^ function
+//               ^ operator
+//                ^ variable.builtin
+}
+
+impl<M> Net<M> for Bag<M> {
+// <- keyword.type
+//      ^ type
+//             ^ keyword
+//                 ^ type
+    action send(self, m: M) -> Self { Self { msgs: self.msgs | {m} } }
+    spec fn sent(&self, m: M) -> Bool { m in self.msgs }
+}
+
+struct Node {
+    net: any Net<Int>,
+//  ^ variable.member
+//       ^ keyword.operator
+//           ^ type
+    peers: Set<Int>,
+    quorum: Int = self.peers.len() / 2 + 1,
+//  ^ variable.member
+}
+
+fn total(s: Seq<Int>) -> Int {
+    let none = Option::<Int>::None;
+//             ^ type
+//                      ^ type.builtin
+//                            ^ constant.builtin
+    let sum = [x * 2 for x in s if x > 0];
+//      ^ variable
+//                   ^ keyword.repeat
+    sum x in s.elems() { x } + sum
+//  ^ keyword.operator
+//                             ^ variable
+}
