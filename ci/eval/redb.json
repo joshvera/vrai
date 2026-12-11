@@ -1,0 +1,21 @@
+{
+  "testbed_ref": "890601b2a231481ed7331ac272c8feaec3bfbf9e",
+  "label": "redb",
+  "campaigns": [
+    {
+      "name": "clean-1",
+      "mode": "clean",
+      "args": "--walks 1200 --steps 60 --seed0 0"
+    },
+    {
+      "name": "strict",
+      "mode": "clean",
+      "args": "--walks 400 --steps 60 --model strict"
+    },
+    {
+      "name": "faults",
+      "mode": "faults",
+      "args": "--walks 100 --steps 60"
+    }
+  ]
+}
