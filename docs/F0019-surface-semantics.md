@@ -57,7 +57,8 @@ TT+ model ─ TypedTLA.eval / evalAction ─────────────
 
 Trusted in phase A besides Lean: the Rust parser, module discovery (`spock_syntax/src/files.rs`,
 `SourceRoot`), and `ast_dump`. They are syntax and file lookup; name resolution and typing are
-in `check`.
+in `check`. `ast_dump` writes the parser's tree and nothing else: no Rust rewrite stands
+between what users write and the Lean semantics (see the rule under [Maintenance](#maintenance)).
 
 ### Why elaborate into Typed TLA
 
@@ -895,6 +896,14 @@ error.
 
 ## Maintenance
 
+- **Lean reads the parser's tree.** Every Rust rewrite or desugar that decides what is accepted
+  or what a program means is ported to Lean and runs there on the raw tree; `ast_dump` only
+  serializes the parse. Today that is the pure-trait desugar (`spock_types::pure` →
+  `Surface/Pure.lean`) and effect traits read as interfaces (`effects::traits::lift` →
+  `Surface/Effects.lean`). `ast_dump --rewritten` adds Rust's rewritten tree, and
+  `surface rewrite` fails CI unless Lean's equals it on the corpus, the check cases, and their
+  pure-trait mutants. A new rewrite in the Rust front end needs its Lean port in the same
+  change. Lean must not refuse a language feature spock accepts.
 - The spock pin moves deliberately. A CI job builds `ast_dump` at the pin and runs D0, D0.5 and
   D1. The number of models `check` accepts is a ratchet: it may not fall without an explicit
   change to the expected count. Any D1 disagreement fails the job.

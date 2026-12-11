@@ -161,6 +161,17 @@ def givenConst (name : Ident) : M (Expr × Nat) := do
   throw { file := some (← get).units[parent]!.path, span := u.span,
           msg := s!"use {u.name.text} needs `const {name.text} = ..;`: {u.module.text}.spock leaves the constant to a model" }
 
+/-- A generic struct or type's name and type parameters, each declared once. -/
+def declareGeneric (name : Ident) (params : List Ident) : M Unit := do
+  let key ← q name.text
+  let s ← get
+  if s.names.contains key || s.genericStructs.contains key || s.genericTypes.contains key then
+    err name.span s!"{key} is declared twice"
+  let mut seen : List String := []
+  for p in params do
+    if seen.contains p.text then err p.span s!"type parameter {p.text} is declared twice"
+    seen := p.text :: seen
+
 /-- `declare_types` and `declare_unit_types`. -/
 def declareTypes : M Unit := do
   let mut given : List (String × ModelEntry) := []
@@ -174,9 +185,20 @@ def declareTypes : M Unit := do
       for item in (← unit).file.items do
         match item with
         | .struct s =>
+          if !s.typeParams.isEmpty then
+            declareGeneric s.name s.typeParams
+            let cur := (← get).cur
+            modify fun st => { st with genericStructs := st.genericStructs.insert (st.units[cur]!.pre ++ s.name.text) (s, cur) }
+            continue
           let id ← pushType ⟨← q s.name.text, .struct []⟩
           declareTypeName s.name (.def_ id)
-        | .type t => match t.def_ with
+        | .type t =>
+          if !t.typeParams.isEmpty then
+            declareGeneric t.name t.typeParams
+            let cur := (← get).cur
+            modify fun st => { st with genericTypes := st.genericTypes.insert (st.units[cur]!.pre ++ t.name.text) (t, cur) }
+            continue
+          match t.def_ with
           | .alias target => declareTypeName t.name (.alias target (← get).cur)
           | .variant _ =>
             let id ← pushType ⟨← q t.name.text, .variant []⟩
@@ -254,7 +276,7 @@ def defineTypes : M Unit := do
         | .struct s =>
           let some (.def_ id) := (← get).names.get? (← q s.name.text) | continue
           setKind id (.struct (← fields s.fields))
-        | .type t => match t.def_ with
+        | .type t => if !t.typeParams.isEmpty then continue else match t.def_ with
           | .variant decls =>
             let some (.def_ id) := (← get).names.get? (← q t.name.text) | continue
             let mut ctors : List Ctor := []
@@ -369,13 +391,31 @@ def defineConsts : M (List Diag) := do
         errors := errors ++ [e]
   return errors
 
+/-- `builtin_head`: an inherent impl on a built-in type or an alias (pure traits). -/
+def builtinHead (i : ImplItem) : M Bool := do
+  if i.traitPath.isSome then return false
+  if implBuiltins.contains i.ty.text then return true
+  match (← get).names.get? (← q i.ty.text) with
+  | some (.alias ..) => return true
+  | _ => return false
+
+/-- An impl stamped out per instance, not declared as written: on a built-in type or an alias,
+generic, or of a generic struct. -/
+def monoImpl (i : ImplItem) : M Bool := do
+  return (← builtinHead i) || !i.typeParams.isEmpty || !i.tyArgs.isEmpty || !i.traitArgs.isEmpty
+    || (← get).genericStructs.contains (← q i.ty.text)
+
 /-- `fn_items`: the current unit's functions and actions, with their `impl`'s type. -/
 def fnItems : M (List (Option Ident × FnItem)) := do
-  return (← unit).file.items.flatMap fun
-    | .fn f => [(none, f)]
-    | .impl i => i.items.map (some i.ty, ·)
-    | .struct s => s.derived.map (some s.name, ·)
-    | _ => []
+  let mut out := []
+  for item in (← unit).file.items do
+    match item with
+    | .fn f => out := out ++ [(none, f)]
+    | .impl i =>
+      unless ← monoImpl i do out := out ++ i.items.map (some i.ty, ·)
+    | .struct s => if s.typeParams.isEmpty then out := out ++ s.derived.map (some s.name, ·)
+    | _ => pure ()
+  return out
 
 def callableKey (owner : Option Ident) (f : FnItem) : M String :=
   match owner with
@@ -385,6 +425,13 @@ def callableKey (owner : Option Ident) (f : FnItem) : M String :=
 def declareCallables : M Unit := do
   for u in List.range (← get).units.size do
     inUnit u do
+      for item in (← unit).file.items do
+        let .impl i := item | continue
+        if ← builtinHead i then
+          modify fun s => { s with builtinImpls := s.builtinImpls ++ [(u, i)] }
+        else if i.traitPath.isNone && (← monoImpl i) then
+          let key ← q i.ty.text
+          modify fun s => { s with genericImpls := s.genericImpls.insert key ((s.genericImpls.getD key []) ++ [(u, i)]) }
       for (owner, f) in ← fnItems do
         let key ← callableKey owner f
         if (← get).callables.contains key then err f.name.span s!"{key} is defined twice"
@@ -451,11 +498,47 @@ def defineCallable (owner : Option Ident) (f : FnItem) : M Unit := do
   for (.mk n _ _, t) in f.params.zip types do
     if (b.scopes.head!.lookup n.text).isSome then err n.span s!"parameter {n.text} is declared twice"
     b := { b with scopes := [(n.text, t) :: b.scopes.head!] }
-  modify fun s => { s with within := some key }
+  modify fun s => { s with within := some key, synthetic := lawCopy owner f }
   withSelfTy ownerTy <| withBody b do
     if isFn then let _ ← block f.body (some ret)
     else stepBlock f.body ret
-  modify fun s => { s with within := none }
+  modify fun s => { s with within := none, synthetic := false }
+
+/-- A monomorphised method's body (`drain_pending_mono_bodies`, one body). -/
+def defineMono (mb : Pending) : M Unit := do
+  let (params, ctx, isFn, ret) ← match (← get).callables.get? mb.key with
+    | some (.fn ps r) => pure (ps, Ctx.fn, true, r)
+    | some (.action ps r) => pure (ps, Ctx.action, false, r)
+    | _ => return
+  let f := mb.item
+  let mut b : Body := { ctx, owner := some mb.owner }
+  let mut types := params
+  if f.selfParam.isSome then
+    b := { b with hasSelf := true, selfTy := types.head!, scopes := [[("self", types.head!)]] }
+    types := types.tail
+  for (.mk n _ _, t) in f.params.zip types do
+    if (b.scopes.head!.lookup n.text).isSome then err n.span s!"parameter {n.text} is declared twice"
+    b := { b with scopes := [(n.text, t) :: b.scopes.head!] }
+  modify fun s => { s with within := some mb.key, inMono := true, synthetic := lawCopy none f }
+  withSelfTy (some mb.owner) <| withBody b do
+    if isFn then let _ ← block f.body (some ret)
+    else stepBlock f.body ret
+  modify fun s => { s with within := none, inMono := false, synthetic := false }
+
+/-- Checks every queued monomorphised body, and those they queue; their errors. -/
+def drainPending : M (List Diag) := do
+  let mut errors : List Diag := []
+  let mut loopDone := false
+  for _ in [0:checkDepth] do
+    match (← get).pending with
+    | [] => loopDone := true; break
+    | mb :: rest =>
+      modify fun s => { s with pending := rest }
+      if let some e ← collect (inUnit mb.unit (withSubst mb.subst (defineMono mb))) then
+        modify fun s => { s with within := none, inMono := false, synthetic := false }
+        errors := errors ++ [e]
+  unless loopDone do throw { span := default, msg := "check: a loop ran past checkDepth rounds" }
+  return errors
 
 def defineCallables : M (List Diag) := do
   let mut errors : List Diag := []
@@ -463,9 +546,9 @@ def defineCallables : M (List Diag) := do
     let items ← inUnit u fnItems
     for (owner, f) in items do
       if let some e ← collect (inUnit u (defineCallable owner f)) then
-        modify fun s => { s with within := none }
+        modify fun s => { s with within := none, inMono := false, synthetic := false }
         errors := errors ++ [e]
-  return errors
+  return errors ++ (← drainPending)
 
 /-- The first of `errors` in the order `lower.rs` sorts them: by file, then position. -/
 def firstError (errors : List Diag) : M (Option Diag) := do
@@ -802,6 +885,16 @@ def listOf (e : Expr) : List Expr := match e.k with
   | _ => [e]
 
 def callable (e : Expr) (what : String) : M (String × Callable) := do
+  if let .genericPath p targs (some m) := e.k then
+    let base ← qualify p
+    if (← get).genericStructs.contains base then
+      if let .def_ id ← instGeneric base targs e.sp then
+        ensureMono id
+        let name := (← defOf id).name
+        let key := s!"{name}::{m.text}"
+        match (← get).callables.get? key with
+        | some c => return (key, c)
+        | none => err m.span s!"there's no function {name}::{m.text}"
   let .path p := e.k | err e.sp s!"{what} names a function: `State::{what}`"
   let key ← qualify p
   noteRes p.span (.fn key)
@@ -1128,21 +1221,25 @@ def run : M Unit := do
   let errors := (← defineConsts) ++ (← defineCallables)
   if let some d ← firstError errors then throw d
   inUnit 0 lowerModel
+  if let some d ← firstError (← drainPending) then throw d
   markRecursion
 
 /-- Whether `lower.rs` accepts `model` of the graph's entry, every constant bound: `ok`, or the
 first error `check` finds. -/
 def checkModel (g : Graph) (model : String) (record : Bool := false) : Except Diag St := do
   let some entry := g.files.head? | throw { span := default, msg := "no entry file" }
-  let resolved ← (Effects.resolve entry.ast (some model)).mapError fun d =>
-    ({ file := d.file, span := d.span, msg := d.msg } : Diag)
+  let diag := fun (d : Effects.Diag) => ({ file := d.file, span := d.span, msg := d.msg } : Diag)
+  -- The dump is the parser's tree: pure traits are read away here, and effect traits lifted
+  -- inside `resolve`, as `effects::resolve` does.
+  let ast ← (Pure.read entry.ast).mapError diag
+  let resolved ← (Effects.resolve ast (some model)).mapError diag
   let rm ← resolveModel resolved model
   let units ← mkUnits resolved g
   let (_, st) ← run.run { units, model := rm, record }
   if !record then return st
   -- The bound interfaces, for the effect form: `resolve` has replaced them by their handlers.
   -- Their operations: a read (`&self`) or `spec fn` leaves the handler as it is.
-  let lifted := (Effects.lift entry.ast).getD entry.ast
+  let lifted := (Effects.lift ast).getD ast
   let ifaces := lifted.items.filterMap fun | .interface i => some i | _ => none
   let effects := (Effects.bindings lifted (some model)).filterMap fun (i, h) =>
     (ifaces.find? (·.name.text == i.text)).map fun d => (i.text, h.text,
