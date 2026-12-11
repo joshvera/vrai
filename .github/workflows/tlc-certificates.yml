@@ -1,8 +1,19 @@
 name: tlc-certificates
 on:
-  # Pull requests and pushes to main run it through gate.yml, which holds its paths.
+  # Pull requests and pushes to main run it through gate.yml, which holds its paths; the steps
+  # marked `inputs.full` run only from nightly.yml (or by hand with `full`).
   workflow_call:
+    inputs:
+      full:
+        description: also the checks of the checks (seeded bugs, mutants), nightly
+        type: boolean
+        default: false
   workflow_dispatch:
+    inputs:
+      full:
+        description: also the checks of the checks (seeded bugs, mutants), nightly
+        type: boolean
+        default: false
 jobs:
   # TLC dumps the state graphs of refinements from tlaplus/Examples, their fairness derived
   # from the Spec formulas (tlc/fairness.py, with its negative tests); tlc/emit.py writes their
@@ -72,6 +83,7 @@ jobs:
           tlc/run.sh certs deps/Examples deps/tla2tools.jar
           cat certs/results.md >> "$GITHUB_STEP_SUMMARY"
       - name: TLA+-level mutants (pipeline verdict = TLC's verdict)
+        if: inputs.full
         env:
           TLA_LIBRARY: ${{ github.workspace }}/deps/tlapm/library:${{ github.workspace }}/deps/CommunityModules/modules
         run: |

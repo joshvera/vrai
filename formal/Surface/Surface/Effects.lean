@@ -158,6 +158,67 @@ def subst (m : Sub) (f : File) : File :=
       | .const c => .const { c with ty := ty m c.ty }
       | it => it }
 
+/-! ## Hygiene (`effects/hygiene.rs`)
+
+`subst` matches type names by their text. A type parameter that spells an item's name
+(`struct Cell<Net> { v: Net }` beside `trait Net`) would be captured, so `renameBound` first
+renames such parameters apart, to the name with a prime (`Net'`), which no identifier spells.
+A parameter shadows the item it spells, so the renaming keeps the file's meaning. -/
+
+/-- The name an item declares among types and traits. -/
+def typeName : Item → Option String
+  | .struct s => some s.name.text
+  | .type t => some t.name.text
+  | .trait t => some t.name.text
+  | .interface i => some i.name.text
+  | _ => none
+
+/-- Each parameter of `ps` that spells one of `names`, to its fresh name. -/
+def clash (names : List String) (ps : List Ident) : Subst :=
+  ps.filterMap fun p => if names.contains p.text then some (p.text, p.text ++ "'") else none
+
+def renameParams (s : Subst) (ps : List Ident) : List Ident :=
+  ps.map fun p => match s.lookup p.text with
+    | some n => { p with text := n }
+    | none => p
+
+def payload (m : Sub) : Payload → Payload
+  | .none => .none
+  | .positional ts => .positional (ts.map (ty m))
+  | .named fs => .named (fs.map fun fd => { fd with ty := ty m fd.ty })
+
+def substItem (m : Sub) (it : Item) : Item :=
+  match (subst m { items := [it] }).items with
+  | [it'] => it'
+  | _ => it
+
+/-- `it` with the parameters it binds that spell one of `names` renamed apart. -/
+def renameItem (names : List String) : Item → Item
+  | .struct s =>
+    let m : Sub := { map := clash names s.typeParams }
+    substItem m (.struct { s with typeParams := renameParams m.map s.typeParams })
+  | .trait t =>
+    let m : Sub := { map := clash names t.typeParams }
+    substItem m (.trait { t with typeParams := renameParams m.map t.typeParams })
+  | .impl i =>
+    let m : Sub := { map := clash names i.typeParams }
+    substItem m (.impl { i with typeParams := renameParams m.map i.typeParams,
+                                traitArgs := i.traitArgs.map (ty m), tyArgs := i.tyArgs.map (ty m) })
+  | .type t =>
+    let m : Sub := { map := clash names t.typeParams }
+    .type { t with
+      typeParams := renameParams m.map t.typeParams
+      def_ := match t.def_ with
+        | .atoms => .atoms
+        | .alias a => .alias (ty m a)
+        | .variant cs => .variant (cs.map fun c => { c with payload := payload m c.payload }) }
+  | it => it
+
+/-- `hygiene::rename_bound`: every type parameter that spells an item's name renamed apart. -/
+def renameBound (f : File) : File :=
+  let names := f.items.filterMap typeName
+  { items := f.items.map (renameItem names) }
+
 /-- Replaces `Self` in a trait method's signature by the trait's name (`traits::self_to`). -/
 def selfToAt (name : String) : Nat → TypeExpr → TypeExpr
   | 0, t => t
@@ -174,12 +235,13 @@ def selfTo (name : String) : TypeExpr → TypeExpr := selfToAt name checkDepth
 
 /-- `traits::lift`: each trait of the file with no type parameters read as the interface of its
 actions, `any T` as `T`, `impl T for H` as `impl H`; `none` when the file declares no such
-trait. -/
+trait. Type parameters are first renamed apart from the items they spell (`renameBound`). -/
 def lift (f : File) : Option File :=
   let effects := f.items.filterMap fun
     | .trait t => if t.typeParams.isEmpty then some t.name.text else none
     | _ => none
   if effects.isEmpty then none else
+  let f := renameBound f
   let items := f.items.map fun
     | .trait t =>
       if effects.contains t.name.text then
@@ -244,7 +306,8 @@ def fieldIface (ifaces : List String) : TypeExpr → Option String
 traits are first read as interfaces (`lift`). Only `type I = H;` entries whose `I` is an
 interface bind a handler; any other is a trait pin, which lowering handles. -/
 def resolve (f0 : File) (model : Option String) : Except Diag File := do
-  let f := (lift f0).getD f0
+  -- Trees arrive lifted (ast_dump), so rename here too: `renameBound` is idempotent.
+  let f := renameBound ((lift f0).getD f0)
   let ifaces := f.items.filterMap fun | .interface i => some i.name.text | _ => none
   if ifaces.isEmpty then return f0
   let hs := (bindings f model).filter fun (i, _) => ifaces.contains i.text

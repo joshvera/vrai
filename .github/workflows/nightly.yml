@@ -1,0 +1,30 @@
+# The checks of the checks, once a day on main: seeded bugs the walk diffs must catch
+# (spockir walks and symwalks), TLA+-level mutants (tlc-certificates), and determinism on the
+# whole corpus (spock). Pull requests run the same suites through gate.yml without them, so a
+# pull request waits for the differential checks alone. pipeline.yml has its own schedule.
+# A failure shows on the Actions tab, and GitHub notifies whoever last changed the schedule.
+name: nightly
+
+on:
+  schedule:
+    - cron: "30 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  spock:
+    uses: ./.github/workflows/spock.yml
+    with:
+      full: true
+
+  spockir:
+    uses: ./.github/workflows/spockir.yml
+    with:
+      full: true
+
+  tlc-certificates:
+    uses: ./.github/workflows/tlc-certificates.yml
+    with:
+      full: true
