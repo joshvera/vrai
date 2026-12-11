@@ -148,6 +148,18 @@ structure Body where
   ctx : Ctx
   deriving Inhabited
 
+/-- What a name in an expression is (F0019 S4e: the translator reads `check`'s resolution). -/
+inductive Res where
+  | local_ (name : String)
+  | const (key : String)
+  /-- Atom `idx` of the type `tid`. -/
+  | atom (tid idx : Nat)
+  /-- Constructor `idx` of the variant `vt`. -/
+  | ctor (vt : Ty) (idx : Nat)
+  /-- A function or action, by its key. -/
+  | fn (key : String)
+  deriving Inhabited, Repr
+
 structure St where
   units : Array SrcUnit
   cur : Nat := 0
@@ -187,6 +199,15 @@ structure St where
   tyAt : Std.HashMap (Nat × Nat × Nat) Ty := {}
   /-- The model's state type. -/
   stateTy : Option Ty := none
+  /-- Every name's resolution by its unit and span, when `record`. -/
+  resAt : Std.HashMap (Nat × Nat × Nat) Res := {}
+  /-- Every function and action, by its key, with its unit. -/
+  fnDefs : Std.HashMap String (FnItem × Nat) := {}
+  /-- Each range bound (a key of `Ty.range`): its expression, the unit whose names it uses,
+  and whether the bound is that expression minus one (an exclusive upper bound). -/
+  boundExprs : Std.HashMap String (Expr × Nat × Bool) := {}
+  /-- The type of each binder's pattern, by (unit, span), when `record`. -/
+  patTy : Std.HashMap (Nat × Nat × Nat) Ty := {}
   /-- What the model's `expect` setting says, as text. -/
   expect : String := "ok"
 
@@ -199,6 +220,16 @@ def err {α} (span : Span) (msg : String) : M α := throw { span, msg }
 def bad (span : Span) (msg : String) : M Unit := err span msg
 
 def unit : M SrcUnit := do let s ← get; return s.units[s.cur]!
+
+/-- Records what the name at `sp` resolves to, when `record`. -/
+def noteRes (sp : Span) (r : Res) : M Unit := do
+  if (← get).record then
+    modify fun s => { s with resAt := s.resAt.insert (s.cur, sp.lo, sp.hi) r }
+
+/-- Records the type of the pattern at `sp`, when `record`. -/
+def notePat (sp : Span) (t : Ty) : M Unit := do
+  if (← get).record then
+    modify fun s => { s with patTy := s.patTy.insert (s.cur, sp.lo, sp.hi) t }
 
 def q (name : String) : M String := return (← unit).pre ++ name
 

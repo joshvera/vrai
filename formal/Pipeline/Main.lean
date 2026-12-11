@@ -1,6 +1,7 @@
 import Pipeline.Surface.Cli
 import Pipeline.Surface.EraseDiff
 import Pipeline.Surface.FrontDiff
+import Pipeline.Surface.Tr.Diff
 
 open Pipeline.Surface
 
@@ -18,7 +19,8 @@ def usage : String :=
   "       pipeline fxrefine AST MODEL K [MODULE=AST]...\n" ++
   "       pipeline fxrefdiff AST MODEL K IR MAX_STATES [MODULE=AST]...\n" ++
   "       pipeline erasediff GRAPHS_JSONL AST_DIR\n" ++
-  "       pipeline frontdiff GRAPHS_JSONL"
+  "       pipeline frontdiff GRAPHS_JSONL\n" ++
+  "       pipeline trdiff GRAPHS_JSONL"
 
 def load (path : String) : IO File := do
   match readFile (← IO.FS.readFile path) with
@@ -52,6 +54,7 @@ def main (args : List String) : IO UInt32 := do
   match args with
   | ["erasediff", graphs, astDir] => SurfaceErase.erasediff graphs astDir
   | ["frontdiff", graphs] => Pipeline.Surface.Front.frontdiff graphs
+  | ["trdiff", graphs] => Pipeline.Surface.Tr.trdiff graphs
   | "census" :: ast :: deps =>
     for line in censusLines ast (← load ast) (← loadDeps deps) do IO.println line.compress
     return 0

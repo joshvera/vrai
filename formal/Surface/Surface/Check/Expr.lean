@@ -493,7 +493,9 @@ def boundConstAt (depth : Nat) (e : Expr) (minusOne : Bool) : M String :=
         | some n, true => toString (n - 1)
         | _, _ => boundText e minusOne
       modify fun s => { s with boundNames := if s.boundNames.contains key then s.boundNames
-                                              else s.boundNames.insert key name }
+                                              else s.boundNames.insert key name,
+                               boundExprs := if s.boundExprs.contains key then s.boundExprs
+                                              else s.boundExprs.insert key (e, s.cur, minusOne) }
       return key
 
 /-- `const_ty`: a constant's type, checked when first asked for. -/
@@ -966,22 +968,29 @@ def pathExprAt (depth : Nat) (p : Path) (want : Option Ty) : M V :=
     do
       let span := p.span
       if let [n] := p.segments then
-        if let some t ← lookup n.text then return { ty := t }
+        if let some t ← lookup n.text then
+          noteRes span (.local_ n.text)
+          return { ty := t }
       let (u, rest) ← scopedPath p
       if let [n] := rest then
         let key := (← get).units[u]!.pre ++ n.text
-        if (← get).consts.contains key then return { ty := ← constTy key n.span }
+        if (← get).consts.contains key then
+          noteRes span (.const key)
+          return { ty := ← constTy key n.span }
       if let [n] := p.segments then
         if ctxIsModelConst (← get).body.ctx then
           if let some as_ := (← get).atoms.get? n.text then
             let atom : Option (Nat × Nat) := match want with
               | some (.def_ id) => as_.find? (fun (a : Nat × Nat) => a.1 == id)
               | _ => if as_.length == 1 then as_.head? else none
-            if let some (tid, _) := atom then return { ty := .def_ tid }
+            if let some (tid, i) := atom then
+              noteRes span (.atom tid i)
+              return { ty := .def_ tid }
       if let some (vt, i) ← resolveCtor p want then
         let cs := (← variantCtors vt).getD []
         let c := cs[i]!
         unless c.fields.isEmpty do bad span s!"{c.name} takes fields: `{c.name}(..)` or `{c.name} \{ .. }`"
+        noteRes span (.ctor vt i)
         return { ty := vt }
       let text := pathText p
       if (← get).callables.contains (← qualify p) then err span s!"{text} is a function; call it: `{text}(..)`"
@@ -1289,11 +1298,13 @@ def callExprAt (depth : Nat) (callee : Expr) (args : List Arg) (want : Option Ty
         if let some (vt, i) ← resolveCtor p want then
           let c := ((← variantCtors vt).getD [])[i]!
           let _ ← callArgs args (c.fields.map (·.ty)) c.name span
+          noteRes p.span (.ctor vt i)
           return { ty := vt }
       match (← get).callables.get? key with
       | some (.fn params ret) =>
         let _ ← callArgs args params text span
         addRef key
+        noteRes p.span (.fn key)
         return { ty := ret }
       | some (.action ..) => err span s!"{text} is an action: it takes a step, in an action"
       | some (.formula ..) => err span s!"{text} is a formula, for a model's properties or fairness"
@@ -1399,6 +1410,7 @@ def methodExprAt (depth : Nat) (recv : Expr) (m : Ident) (args : List Arg) (span
           if params.head? == some r.ty then
             let _ ← callArgs args params.tail key span
             addRef key
+            noteRes m.span (.fn key)
             return { ty := ret }
           err m.span s!"{← showQ r.ty} has no method {name}"
         | some (.action ..) =>
@@ -2146,6 +2158,7 @@ def bindersAt (depth : Nat) (bs : List Binder) (seq : Bool) : M (List Ty × List
         let t ← match dom with
           | .in_ s => valueDomain s none seq
           | d => domainWant d none
+        notePat pat.sp t
         if let .in_ s := dom then
           if (namesIn s).any parts.contains then
             err pat.sp "this binder's domain uses a part of a tuple an earlier binder takes apart; bind that tuple by name"

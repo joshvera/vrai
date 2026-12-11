@@ -716,6 +716,16 @@ from this table instead of inferring it, and checks every typing step locally, s
 by induction without a hypothesis about `check`; (B) is then that `check`'s table passes those
 local checks.
 
+Implemented form: a translator `Pipeline/Surface/Tr/*` beside `elab`, over `Surface.Syntax`.
+`check` also records what each name resolves to (`St.resAt`: local, constant, atom, constructor,
+function), each binder pattern's type (`St.patTy`), each function with its unit (`St.fnDefs`)
+and each range bound's expression (`St.boundExprs`). Each translation step returns a `Tm Φ Γ τ`,
+a Typed TLA term with its `HasTypeM` derivation, so (A) holds by construction for whatever the
+translator accepts. `pipeline trdiff` (CI) compares its state invariants with `elab`'s up to
+the names of bound variables: 234 of 371 corpus invariants are the same term, none differ, and
+the rest are refused (`translator: not yet ..`). Atoms are numbered from 0 per type, as `elab`
+without symmetry blocks. The translator replaces `elab` when it covers what `elab` accepts.
+
 ## Status after S2
 
 Built against the `spock/` copy in this repository (it carries the effects front end), not spock

@@ -1,0 +1,160 @@
+import Pipeline.Layout
+import Pipeline.Surface.Front
+
+/-!
+# The translator's terms: Typed TLA with their typing (F0019 S4e)
+
+The translator (`Pipeline/Surface/Tr`) reads `check`'s tree with the types and name resolution
+`check` records, and gives Typed TLA terms in `elab`'s layout. Every term it builds is a `Tm`:
+the term with a derivation of `HasTypeM` at the type it is built at. So a model the translator
+gives is well typed by construction (part (A) of S4e); no proof about the translator is needed
+for that, only the constructors here.
+
+`Tm Φ Γ τ` is a term of type `τ` under functions `Φ` and locals `Γ`. The smart constructors
+below build the term and its derivation together, and check what the typing rule needs of
+the parts' types, failing otherwise: the failure is the translator's, never a wrong term.
+-/
+
+namespace Pipeline.Surface.Tr
+
+open TypedTLA
+
+/-- A term with its typing. -/
+structure Tm (Φ : FnTyEnv) (Γ : TyEnv) (τ : Ty) where
+  e : Expr
+  ok : HasTypeM Φ Γ e τ
+
+/-- A term of some type. -/
+structure STm (Φ : FnTyEnv) (Γ : TyEnv) where
+  ty : Ty
+  tm : Tm Φ Γ ty
+
+abbrev E := Except String
+
+namespace Tm
+
+variable {Φ : FnTyEnv} {Γ : TyEnv}
+
+/-- A term at a type equal to its own. -/
+def cast {τ τ' : Ty} (t : Tm Φ Γ τ) (h : τ = τ') : Tm Φ Γ τ' := ⟨t.e, h ▸ t.ok⟩
+
+/-- `t` at type `τ'`, or an error naming what was built. -/
+def at? {τ : Ty} (t : Tm Φ Γ τ) (τ' : Ty) (what : String) : E (Tm Φ Γ τ') :=
+  if h : τ = τ' then pure (t.cast h) else throw s!"translator: {what} has the wrong type"
+
+def boolLit (b : Bool) : Tm Φ Γ .bool := ⟨.boolLit b, .boolLit⟩
+def intLit (n : Int) : Tm Φ Γ .int := ⟨.intLit n, .intLit⟩
+def atomLit (a : Nat) : Tm Φ Γ .atom := ⟨.atomLit a, .atomLit⟩
+
+def var (x : Var) : E (STm Φ Γ) :=
+  match h : Γ x with
+  | some τ => pure ⟨τ, ⟨.var x, .var h⟩⟩
+  | none => throw s!"translator: unbound {x}"
+
+def not (a : Tm Φ Γ .bool) : Tm Φ Γ .bool := ⟨.not a.e, .not a.ok⟩
+def and (a b : Tm Φ Γ .bool) : Tm Φ Γ .bool := ⟨.and a.e b.e, .and a.ok b.ok⟩
+def or (a b : Tm Φ Γ .bool) : Tm Φ Γ .bool := ⟨.or a.e b.e, .or a.ok b.ok⟩
+def imp (a b : Tm Φ Γ .bool) : Tm Φ Γ .bool := ⟨.imp a.e b.e, .imp a.ok b.ok⟩
+def eq {τ} (a b : Tm Φ Γ τ) : Tm Φ Γ .bool := ⟨.eq a.e b.e, .eq a.ok b.ok⟩
+def ite {τ} (c : Tm Φ Γ .bool) (a b : Tm Φ Γ τ) : Tm Φ Γ τ := ⟨.ite c.e a.e b.e, .ite c.ok a.ok b.ok⟩
+def add (a b : Tm Φ Γ .int) : Tm Φ Γ .int := ⟨.add a.e b.e, .add a.ok b.ok⟩
+def sub (a b : Tm Φ Γ .int) : Tm Φ Γ .int := ⟨.sub a.e b.e, .subOp a.ok b.ok⟩
+def mul (a b : Tm Φ Γ .int) : Tm Φ Γ .int := ⟨.mul a.e b.e, .mul a.ok b.ok⟩
+def div (a b : Tm Φ Γ .int) : Tm Φ Γ .int := ⟨.div a.e b.e, .div a.ok b.ok⟩
+def mod (a b : Tm Φ Γ .int) : Tm Φ Γ .int := ⟨.mod a.e b.e, .mod a.ok b.ok⟩
+def lt (a b : Tm Φ Γ .int) : Tm Φ Γ .bool := ⟨.lt a.e b.e, .lt a.ok b.ok⟩
+def le (a b : Tm Φ Γ .int) : Tm Φ Γ .bool := ⟨.le a.e b.e, .le a.ok b.ok⟩
+def pair {a b} (x : Tm Φ Γ a) (y : Tm Φ Γ b) : Tm Φ Γ (.pair a b) := ⟨.pair x.e y.e, .pair x.ok y.ok⟩
+def fst {a b} (x : Tm Φ Γ (.pair a b)) : Tm Φ Γ a := ⟨.fst x.e, .fst x.ok⟩
+def snd {a b} (x : Tm Φ Γ (.pair a b)) : Tm Φ Γ b := ⟨.snd x.e, .snd x.ok⟩
+def inl {a} (b : Ty) (x : Tm Φ Γ a) : Tm Φ Γ (.sum a b) := ⟨.inl x.e, .inl x.ok⟩
+def inr {b} (a : Ty) (x : Tm Φ Γ b) : Tm Φ Γ (.sum a b) := ⟨.inr x.e, .inr x.ok⟩
+def setEmpty (τ : Ty) : Tm Φ Γ (.set τ) := ⟨.setEmpty, .setEmpty⟩
+def setInsert {τ} (x : Tm Φ Γ τ) (s : Tm Φ Γ (.set τ)) : Tm Φ Γ (.set τ) :=
+  ⟨.setInsert x.e s.e, .setInsert x.ok s.ok⟩
+def rangeSet (lo hi : Tm Φ Γ .int) : Tm Φ Γ (.set .int) := ⟨.rangeSet lo.e hi.e, .rangeSet lo.ok hi.ok⟩
+def mem {τ} (x : Tm Φ Γ τ) (s : Tm Φ Γ (.set τ)) : Tm Φ Γ .bool := ⟨.mem x.e s.e, .mem x.ok s.ok⟩
+def setUnion {τ} (a b : Tm Φ Γ (.set τ)) : Tm Φ Γ (.set τ) := ⟨.setUnion a.e b.e, .setUnion a.ok b.ok⟩
+def setInter {τ} (a b : Tm Φ Γ (.set τ)) : Tm Φ Γ (.set τ) := ⟨.setInter a.e b.e, .setInter a.ok b.ok⟩
+def setDiff {τ} (a b : Tm Φ Γ (.set τ)) : Tm Φ Γ (.set τ) := ⟨.setDiff a.e b.e, .setDiff a.ok b.ok⟩
+def setCard {τ} (a : Tm Φ Γ (.set τ)) : Tm Φ Γ .int := ⟨.setCard a.e, .setCard a.ok⟩
+def bigUnion {τ} (a : Tm Φ Γ (.set (.set τ))) : Tm Φ Γ (.set τ) := ⟨.bigUnion a.e, .bigUnion a.ok⟩
+def powerset {τ} (a : Tm Φ Γ (.set τ)) : Tm Φ Γ (.set (.set τ)) := ⟨.powerset a.e, .powerset a.ok⟩
+def setMaps {k v} (d : Tm Φ Γ (.set k)) (r : Tm Φ Γ (.set v)) : Tm Φ Γ (.set (.map k v)) :=
+  ⟨.setMaps d.e r.e, .setMaps d.ok r.ok⟩
+def mapEmpty (k v : Ty) : Tm Φ Γ (.map k v) := ⟨.mapEmpty, .mapEmpty⟩
+def mapIdx {k v} (m : Tm Φ Γ (.map k v)) (x : Tm Φ Γ k) : Tm Φ Γ v := ⟨.mapIdx m.e x.e, .mapIdx m.ok x.ok⟩
+def mapUpdate {k v} (m : Tm Φ Γ (.map k v)) (x : Tm Φ Γ k) (y : Tm Φ Γ v) : Tm Φ Γ (.map k v) :=
+  ⟨.mapUpdate m.e x.e y.e, .mapUpdate m.ok x.ok y.ok⟩
+def mapDom {k v} (m : Tm Φ Γ (.map k v)) : Tm Φ Γ (.set k) := ⟨.mapDom m.e, .mapDom m.ok⟩
+def seqEmpty (τ : Ty) : Tm Φ Γ (.seq τ) := ⟨.seqEmpty, .seqEmpty⟩
+def seqSingle {τ} (x : Tm Φ Γ τ) : Tm Φ Γ (.seq τ) := ⟨.seqSingle x.e, .seqSingle x.ok⟩
+def head {τ} (s : Tm Φ Γ (.seq τ)) : Tm Φ Γ τ := ⟨.head s.e, .head s.ok⟩
+def tail {τ} (s : Tm Φ Γ (.seq τ)) : Tm Φ Γ (.seq τ) := ⟨.tail s.e, .tail s.ok⟩
+def seqAppend {τ} (a b : Tm Φ Γ (.seq τ)) : Tm Φ Γ (.seq τ) := ⟨.seqAppend a.e b.e, .seqAppend a.ok b.ok⟩
+def seqLen {τ} (s : Tm Φ Γ (.seq τ)) : Tm Φ Γ .int := ⟨.seqLen s.e, .seqLen s.ok⟩
+def seqIdx {τ} (s : Tm Φ Γ (.seq τ)) (i : Tm Φ Γ .int) : Tm Φ Γ τ := ⟨.seqIdx s.e i.e, .seqIdx s.ok i.ok⟩
+def seqSlice {τ} (s : Tm Φ Γ (.seq τ)) (lo hi : Tm Φ Γ .int) : Tm Φ Γ (.seq τ) :=
+  ⟨.seqSlice s.e lo.e hi.e, .seqSlice s.ok lo.ok hi.ok⟩
+
+def letIn {a b} (x : Var) (v : Tm Φ Γ a) (body : Tm Φ (Γ.extend x a) b) : Tm Φ Γ b :=
+  ⟨.letIn x v.e body.e, .letIn v.ok body.ok⟩
+def forallIn {τ} (x : Var) (d : Tm Φ Γ (.set τ)) (body : Tm Φ (Γ.extend x τ) .bool) : Tm Φ Γ .bool :=
+  ⟨.forallIn x d.e body.e, .forallIn d.ok body.ok⟩
+def existsIn {τ} (x : Var) (d : Tm Φ Γ (.set τ)) (body : Tm Φ (Γ.extend x τ) .bool) : Tm Φ Γ .bool :=
+  ⟨.existsIn x d.e body.e, .existsIn d.ok body.ok⟩
+def comp {a b} (x : Var) (d : Tm Φ Γ (.set a)) (p : Tm Φ (Γ.extend x a) .bool)
+    (body : Tm Φ (Γ.extend x a) b) : Tm Φ Γ (.set b) :=
+  ⟨.comp x d.e p.e body.e, .comp d.ok p.ok body.ok⟩
+def mapOf {a b} (x : Var) (d : Tm Φ Γ (.set a)) (body : Tm Φ (Γ.extend x a) b) : Tm Φ Γ (.map a b) :=
+  ⟨.mapOf x d.e body.e, .mapOf d.ok body.ok⟩
+def choose {τ} (x : Var) (d : Tm Φ Γ (.set τ)) (p : Tm Φ (Γ.extend x τ) .bool) : Tm Φ Γ τ :=
+  ⟨.choose x d.e p.e, .choose d.ok p.ok⟩
+def matchSum {a b τ} (s : Tm Φ Γ (.sum a b)) (x : Var) (l : Tm Φ (Γ.extend x a) τ) (y : Var)
+    (r : Tm Φ (Γ.extend y b) τ) : Tm Φ Γ τ :=
+  ⟨.matchSum s.e x l.e y r.e, .matchSum s.ok l.ok r.ok⟩
+
+/-- `CHOOSE x ∈ {} : TRUE`, of every type: errs where evaluated (`Elab.unreachable`). -/
+def unreachable (τ : Ty) : Tm Φ Γ τ :=
+  ⟨.choose "_" .setEmpty (.boolLit true), .choose .setEmpty .boolLit⟩
+
+/-! ## Records and variants in `elab`'s layout (`Front.tupTy`, `Front.sumTy`) -/
+
+/-- `Layout.tup`, typed. -/
+def tup : (ts : List Ty) → (xs : List (STm Φ Γ)) → xs.map (·.ty) = ts → Tm Φ Γ (Front.tupTy ts)
+  | [], [], _ => ⟨.boolLit true, .boolLit⟩
+  | [t], [x], h => by simp at h; exact ⟨x.tm.e, h ▸ x.tm.ok⟩
+  | t :: t' :: ts, x :: x' :: xs, h => by
+    simp only [List.map_cons, List.cons.injEq] at h
+    obtain ⟨h1, h2⟩ := h
+    let rest := tup (t' :: ts) (x' :: xs) (by simp [h2])
+    exact ⟨.pair x.tm.e rest.e, .pair (h1 ▸ x.tm.ok) rest.ok⟩
+  | [], _ :: _, h | _ :: _, [], h => by simp at h
+
+theorem tup_e : (ts : List Ty) → (xs : List (STm Φ Γ)) → (h : xs.map (·.ty) = ts) →
+    (tup ts xs h).e = Pipeline.tup (xs.map (·.tm.e))
+  | [], [], _ => rfl
+  | [_], [_], _ => rfl
+  | _ :: _ :: _, _ :: _ :: _, h => by
+    simp only [List.map_cons, List.cons.injEq] at h
+    simp only [tup, List.map_cons, Pipeline.tup]
+    exact congrArg _ (tup_e _ (_ :: _) (by simp [h.2]))
+  | [], _ :: _, h | _ :: _, [], h => by simp at h
+
+/-- Field `i` of a record (`Layout.fld i ts.length`), typed. -/
+def field : (ts : List Ty) → (i : Nat) → Tm Φ Γ (Front.tupTy ts) → E (STm Φ Γ)
+  | [t], 0, x => pure ⟨t, x⟩
+  | t :: _ :: _, 0, x => pure ⟨t, fst x⟩
+  | _ :: t' :: ts, i + 1, x => field (t' :: ts) i (snd x)
+  | _, _, _ => throw "translator: no such field"
+
+/-- Constructor `i` of a variant whose payload types are `ts` (`Elab.inject`), typed. -/
+def inject : (ts : List Ty) → (i : Nat) → STm Φ Γ → E (Tm Φ Γ (Front.sumTy ts))
+  | [t], 0, p => p.tm.at? t "a constructor's payload"
+  | t :: t' :: ts, 0, p => do return inl (Front.sumTy (t' :: ts)) (← p.tm.at? t "a constructor's payload")
+  | t :: t' :: ts, i + 1, p => do return inr t (← inject (t' :: ts) i p)
+  | _, _, _ => throw "translator: no such constructor"
+
+end Tm
+
+end Pipeline.Surface.Tr

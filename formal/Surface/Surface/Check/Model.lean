@@ -388,6 +388,7 @@ def declareCallables : M Unit := do
       for (owner, f) in ← fnItems do
         let key ← callableKey owner f
         if (← get).callables.contains key then err f.name.span s!"{key} is defined twice"
+        modify fun s => { s with fnDefs := s.fnDefs.insert key (f, u) }
         let formula : Option Bool := match f.ret with
           | .mk (.path p []) _ => match p.segments with
             | [n] => if n.text == "Temporal" then some false else if n.text == "Fairness" then some true else none
