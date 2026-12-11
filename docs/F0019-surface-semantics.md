@@ -442,7 +442,7 @@ reaches is not refused.
 | S3a | Rust: refuse interface and carrier types only in reached code (decision 7). |
 | S3b | Temporal properties: elaborate every `properties` entry into `TypedTLA.Temporal`; verdicts for the shapes the checker decides (`always`, `eventually(always)`, leads-to, under the model's weak and strong fairness); past-time and branching properties listed as unsupported, not ignored. Exit: the 9 in-scope temporal survivors of `ci/elab_mutants_expected.txt` are killed. |
 | S3c | Effects: the discipline as a hypothesis of `FxSafe` and `FxRefines`, decided on `elabFx`'s output (a translation of `FAct` into `formal/Discipline`'s terms, or `FAct` lowered to IR with operation marks and the existing translator), so a verdict about a model that breaks the discipline proves nothing. Operation marks are then computed in Lean, not read from spock's IR. |
-| S4a | `check` gates the elaborator: `OfElab` requires `Surface.check` to accept the model, and the two AST mirrors (`formal/Surface` with spans, `Pipeline/Surface/Ast` without) become one. Coordinated with the thread merging Leo's syntax changes. |
+| S4a | `check` gates the elaborator: `OfElab` requires `Surface.check` to accept the model, and the two AST mirrors (`formal/Surface` with spans, `Pipeline/Surface/Ast` without) become one. Coordinated with the thread merging Leo's syntax changes. Owned by the `elab_typed` work (S4e, below); `Elab.lean` stays with S4d. |
 | S4b | Refinement: reject an abstract step that matches and then errs, in Pipeline's `Refines` and in spock (decision 6). |
 | S4c | Liveness across handlers. Liveness transfers to a conforming handler for a driver that serves the model's fairness actions (`Served` relative to `ModelCan`, `EffectSubstHidden.lean`); implemented, see below. |
 | S4d | Widen the elaborator by census: bit-vector casts, the remaining scope limits. |
@@ -649,6 +649,52 @@ answers on each. Before the change the diff reported `elab errs, spock does not`
 two; now it agrees on all three, and `overflowBelowLeast`, `overflowPartialSums` and
 `overflowSetSizes` (`Proofs/Mode.lean`, kernel) prove them safe. A set of 200,000 elements,
 more than `recDepth`, has its `len` (checked by the diff on a model outside the corpus).
+
+### S4e: `check` accepts ⇒ `elab` is well typed (in progress, Dec 11)
+
+Purpose: the exit criterion of S4 ("Typing: the algorithm is the definition"), so that the
+documented front-end semantics is one object: a model `check` accepts elaborates to a
+well-typed Typed TLA model, and `elab` fails on it only at a stated limit. Josh chose the
+universal theorem (Dec 11) over a per-model check of `elab`'s output.
+
+**The target (implemented).** `HasType` has no rule for `call`/`letRec`, and the Pipeline
+evaluates with `evalM`, so the judgment is `HasTypeM Φ Γ e τ` (`TypedTLA/TypingM.lean`):
+`HasType` with a function context. `type_soundnessM`/`action_type_soundnessM`: at every
+integer mode and recursion depth, a value of a well-typed term has its (widened) type.
+`Model.Typed M S` (`Pipeline/Typing.lean`) types every part of a model with states of type `S`;
+`Typed.reachable`/`reachableC`: every reachable state has type `S`; `Typed.inv_bool` and
+friends: a predicate evaluates to a Boolean or errs. So on a well-typed model no error is a
+type error.
+
+**A proved checker (implemented).** `infer`/`checkAction` (`TypedTLA/TypeCheck.lean`) are
+structural, with hints for the nodes whose operands do not fix their type (empty literals,
+`inl`/`inr`, `letRec`); `infer_sound`, `checkAction_sound`, `Model.typeCheck_sound`. Hints come
+from untrusted unification (`TypedTLA/TypeInfer.lean`); `Model.typeOf_sound`. The census runs it
+on every model `elab` accepts and fails on one that does not check: 244 of 244.
+
+**Finding.** `payloadAt` (a constructor's payload, used only under `isCtor`) returned `false` in
+the other constructors' branches, so 26 corpus models were ill typed in dead code. It now
+returns `unreachable` (`CHOOSE x ∈ {} : TRUE`, of every type; it errs if evaluated). The
+pointwise diff agrees on all 26. Rule for `elab`: a dead branch is `unreachable`, never a
+literal of another type.
+
+**The theorem, in two parts.**
+
+- (A) `elab_typed`: `elabModel f m = ok M → ∃ S, M.Typed S`. A statement about `elab` alone:
+  `elabE` returns its `Ty`, and the invariant is `HasTypeM ⟦Φ⟧ ⟦cx⟧ t ⟦ty⟧` with `⟦·⟧` the
+  layout (records → pairs, variants → sums, atoms → `atom`, ranges → `int`). Where `elab` today
+  combines operands whose types it has not checked (it trusts `check`), the clause gets the
+  check and a refusal; part (B) shows the refusal never fires on accepted input.
+- (B) `elab_total`: `check f m = ok → elabModel f m = ok _ ∨ elab's error ∈ Limits`, where
+  `Limits` is fuel and the constructs `elab` does not model (the census's rejection reasons, a
+  closed list). This relates the two algorithms and needs both on one AST (S4a) and `check`
+  total (its definitions are `partial`, opaque to proofs).
+
+**Order.** S4a first: `Surface.File` (with spans) becomes the only tree; Pipeline's tree is
+`erase` of it (a total function), so `Elab.lean` does not change and the census compares
+`erase ∘ Surface.decode` with Pipeline's decoder on the corpus until the latter is removed.
+Then `check` fuelled and structural, D0 unchanged. Then (A) by induction on `elab`'s fuel, then
+(B) by induction on `check`'s.
 
 ## Status after S2
 
