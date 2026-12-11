@@ -42,6 +42,7 @@ specs_acp_sb__ac5
 specs_acp_sb__decision_reached_no_fault
 specs_acp_sb__three_participants
 specs_acp_sb__valid
+specs_alternating_bit__two_data
 specs_async_termination_detection__four
 specs_asynch_interface__three_data
 specs_barrier__six

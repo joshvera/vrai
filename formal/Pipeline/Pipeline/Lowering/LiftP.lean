@@ -380,7 +380,7 @@ def liftBuiltin (C : Cx) (ty : TyId) (b : Builtin) (args : List SpockIR.Expr)
     if (seqElem C (tyOf a)).isSome && isIntB C.c.prog ty then some (.seqLen ta)
     else liftLenSet C ty a ta
   | .push, [a, b], [ta, tb] => match seqElem C ty with
-    | some el => if tyOf a == ty && tyOf b == el then some (.seqAppend ta (.seqSingle tb)) else none
+    | some el => if tyOf a == ty && tyEqv C.c.prog tyFuel (tyOf b) el then some (.seqAppend ta (.seqSingle tb)) else none
     | none => none
   | .head, [a], [ta] => if seqElem C (tyOf a) == some ty then some (.head ta) else none
   | .tail, [a], [ta] =>
