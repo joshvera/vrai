@@ -1,6 +1,7 @@
 //! Translation of `spock_ir::Program` into typed SMT-LIB2 declarations, predicates, and
 //! branch transitions (RFD0009).
 
+use crate::commit::CommitObligation;
 use crate::source::Source;
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -275,16 +276,11 @@ impl Encoded<'_> {
 /// emitting standard SMT-LIB2 Skolem arrays with pointwise `forall` axioms.
 pub fn encode_for(program: &Program, solver: crate::Solver) -> Result<Encoded<'_>, EncodeError> {
     bitvec_eligibility(program)?;
-    if program.has_ops() {
-        return Err(EncodeError::new(
-            "SMT does not support interface operations (F0014) yet",
-            None,
-        ));
-    }
+    let commits = crate::commit::commit_obligations(program)?;
     probability_eligibility(program)?;
     fold_eligibility(program)?;
     let enc = Encoder::new(program, matches!(solver, crate::Solver::Cvc5));
-    enc.run()
+    enc.run(commits)
 }
 
 const BITVEC_UNSUPPORTED: &str = "SMT does not support fixed-width integers";
@@ -435,7 +431,7 @@ impl<'p> Encoder<'p> {
         format!("__{prefix}_{id}")
     }
 
-    fn run(mut self) -> Result<Encoded<'p>, EncodeError> {
+    fn run(mut self, commits: Vec<CommitObligation>) -> Result<Encoded<'p>, EncodeError> {
         self.preamble.push_str("(set-logic ALL)\n");
         // Helper for Rust-semantics truncating division & remainder (toward zero).
         self.preamble.push_str(
@@ -584,6 +580,20 @@ impl<'p> Encoder<'p> {
                     state_field_typeoks.push((fi, f.name.clone(), format!("typeok_{}", f.ty.0)));
                 }
             }
+        }
+
+        // F0014's commit rule: each type an action chooses from after an operation has a
+        // value, checked with the constants like their own definitions.
+        let preamble_end = self.preamble.len();
+        for c in commits {
+            self.const_checks.push(ConstCheck {
+                name: c.action,
+                message: c.message,
+                smt: c.smt,
+                span: c.span,
+                preamble_end,
+                uncertain_order: false,
+            });
         }
 
         let abstract_sorts: Vec<usize> = self

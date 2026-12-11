@@ -1,7 +1,7 @@
 name: tlc-certificates
 on:
-  push:
-    paths: ["tlc/**", "formal/Cert/**", "formal/SpockIR/**", "spock/**", "ci/live_weak.spock.tail", ".github/workflows/tlc-certificates.yml"]
+  # Pull requests and pushes to main run it through gate.yml, which holds its paths.
+  workflow_call:
   workflow_dispatch:
 jobs:
   # TLC dumps the state graphs of refinements from tlaplus/Examples, their fairness derived
@@ -9,12 +9,18 @@ jobs:
   # certificates; the Lean checker (formal/Cert, tlccert) checks them, rejects seeded wrong
   # ones, and no certificate is made for a refinement whose liveness fails (F0016).
   end-to-end:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     timeout-minutes: 60
     env:
-      # Pinned inputs. TLC's v1.8.0 release is rolling, so the jar's digest is checked: when the
-      # release moves, update TLC_SHA256 deliberately (and the numbers in F0016).
-      TLC_SHA256: 28db9aefb82351b746c3d87cfab58a9c82ae704ebcc9ee7544b79e68462d6f1b
+      # Pinned inputs. TLC's v1.8.0 release is rolling (rebuilt from tlaplus master), so CI
+      # takes its own copy, a vrai release made by tlc-mirror.yml, and checks the digest. To
+      # take a new TLC, run tlc-mirror and set TLC_TAG and TLC_SHA256 from its summary (and the
+      # numbers in F0016 if they move). Until the tag exists the same jar is fetched from
+      # upstream; the digest decides either way. This is the build of tlaplus 6926ea7
+      # (2026-12-11T00:53Z). The stable v1.7.4 jar can't replace it: its SANY XML export has
+      # no `originalOperator`, which tlc/fairness.py reads.
+      TLC_TAG: tlc-6926ea7
+      TLC_SHA256: 774754af3f523cc7c33185fe54af8db09323031c838aa04f27722340254a9017
       EXAMPLES_COMMIT: efba04f0a2b0bafea3959d7564c0a3d4019b1cea
       TLAPM_COMMIT: b16145321187c954de9e7415f414db333088fbcd
       COMMUNITY_COMMIT: debd73dfc00836b85ce6691ca6a1273c4308f68c
@@ -50,7 +56,8 @@ jobs:
       - name: fetch TLC, tlaplus/Examples, tlapm's library, CommunityModules
         run: |
           mkdir -p deps && cd deps
-          curl -fsSL -o tla2tools.jar https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
+          curl -fsSL -o tla2tools.jar "https://github.com/$GITHUB_REPOSITORY/releases/download/$TLC_TAG/tla2tools.jar" \
+            || curl -fsSL -o tla2tools.jar https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
           echo "$TLC_SHA256  tla2tools.jar" | sha256sum -c -
           for r in "Examples $EXAMPLES_COMMIT" "tlapm $TLAPM_COMMIT" "CommunityModules $COMMUNITY_COMMIT"; do
             set -- $r
