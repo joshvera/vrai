@@ -1,23 +1,95 @@
-# spock-composed-semantics
+# vrai
 
-Build-only home for the composed Lean semantics of Spock (design note: `docs/F0013-composed-semantics.md`).
-`formal/TypedTLA` is a copy of `joshvera/spock` `formal/TypedTLA` at 07d728b; `formal/Composed` is new.
-CI (`.github/workflows/lean.yml`) runs `lake build` in `formal/Composed`.
-`formal/Interop/{Velvet,Veil,Lentil}` are Lean 4.35 packages that import the originals at their
-pinned commits (Velvet ce0dc5c, Veil b1128cc5 with Loom dc269f2, Lentil 8626b0e) and prove the
-transcriptions in `formal/Composed` equal to them; CI builds each in the `interop` job.
+**Spock with effects, and a Lean meaning you can check its answers against.**
 
-`spock/` is Spock's source: a copy of `joshvera/spock` branch `test-generation` at ced3c59
-(the fork's trunk on 2026-12-08), imported so that Spock's Rust and the Lean proofs change
-together. Work here is never pushed to `joshvera/spock` or upstream. Changes on top of
-ced3c59 are listed in `docs/F0014-effects-and-certificates.md`. Since then it has merged
-the fork's trunk at 767c7de (2026-12-10) and upstream `leostera/spock` main at e8cf703
-(0.15: traits, generics, Leo's commit rule, COI/SROA/POR reductions). Effects are written as
-traits (`trait Net`, `net: any Net`, `impl Net for Bag`, `type Net = Bag;`) and checked by Vrai's
-effect rules (`spock_types/src/effects/traits.rs`).
+Vrai is a fork of [spock](https://github.com/leostera/spock). It adds two things:
 
-Verdicts on a model are Lean theorems about its elaborated meaning (`formal/Pipeline`, CI
-`pipeline.yml`; `docs/F0018-verified-pipeline-plan.md`). The older route, in which spock wrote a
-certificate per model and `formal/Cert`'s `spockcert` checked it (F0014 §2, F0015), was retired
-in F0018's M12. `formal/Cert` keeps the IR's reading of a refinement (`Cert/Spock.lean`) and the
-checker of TLC's refinements (`tlccert`, F0016).
+1. **Effects.** A model talks to its environment (a network, a disk, a log) through a trait,
+   and each model binds that trait to one implementation. Vrai checks that the model only
+   reaches the environment through the trait, uses each value once, and commits before it
+   can fail, so swapping the network does not change what the rest of the model means.
+2. **A meaning in Lean.** The `.spock` language and the effects are given a semantics in
+   Lean 4, and Lean computes verdicts for `.spock` files from that semantics and proves them.
+
+The goal: you can rely on spock's answers up to the documented semantics of the language
+it reads and the language it checks. [What is proved](#what-is-proved-and-what-is-not)
+says how far that goal is met today.
+
+## Effects
+
+One token ring, checked over three networks. The ring only sees the trait `Net` (abridged):
+
+```rust
+trait Net {
+    action new() -> Self;
+    action send(self, to: Node, m: Msg) -> (Self, Sent);
+    action recv(self) -> (Self, (Node, Msg));
+}
+
+struct State { has: Map<Node, Bool>, net: any Net }
+
+model bag {
+    type Net = Bag;
+    const N = 3;
+    init = State::init;
+    next = State::next;
+    invariants = [State::at_most_one];
+}
+
+model fifo  { ..bag; type Net = Fifo; }
+model lossy { ..bag; type Net = Lossy; }
+```
+
+```console
+$ spock check spock/examples/effects/token_ring.spock
+```
+
+The trait syntax is upstream spock 0.15's. Vrai adds stricter checks on top (opacity,
+linearity, a commit rule), per-key instances (`Map<Node, any Log>`), and `field.op` lines
+in `spock trace` logs. The full example is
+[`token_ring.spock`](spock/examples/effects/token_ring.spock); the design is
+[F0014](docs/F0014-effects-and-certificates.md).
+
+## What is proved, and what is not
+
+- **Proved in Lean,** with no `sorry`, for each model CI runs: safety, liveness under
+  fairness, refinement, and violations, computed in Lean from the model's elaborated
+  meaning ([`formal/Pipeline`](formal/Pipeline/README.md)). The search, the lowering to
+  spock's IR, and symmetry reduction are proved once for all models. Large models use
+  `native_decide`, which also trusts Lean's compiler.
+- **Trusted:** Lean's kernel, the Typed TLA semantics, spock's parser and syntax-tree
+  export, and `elabModel` as the definition of what a `.spock` file means.
+- **Tested, not proved:** the `spock` binary itself. Its Rust search, compiler and cache are
+  not verified. CI diffs Lean's elaboration against spock's IR state by state, and Lean's
+  verdicts against spock's, on the corpus, the effect examples and source mutants. A pass
+  from `spock check` is evidence that the two agree, not a theorem.
+- **Not covered:** language features `elabModel` does not accept yet, and anything about the
+  real system beyond the runs you log for `spock trace`.
+
+## Build
+
+```sh
+cd spock && cargo build --release --bin spock
+./target/release/spock check examples/effects/token_ring.spock
+
+cd formal/Pipeline && lake build
+```
+
+The Lean packages each pin their toolchain in `lean-toolchain`.
+
+## Layout
+
+- [`spock/`](spock/README.md): spock's source. A copy of the fork's trunk, merged with upstream
+  0.15, so the Rust and the proofs change in one commit. Never pushed back to either.
+- [`formal/`](formal/): the Lean side. `TypedTLA` (the core semantics), `Surface` (the `.spock`
+  language), `Composed` (effects and handler substitution), `Pipeline` (verified verdicts),
+  `SpockIR` (spock's IR), `Discipline` (the effect rules), `Cert` (TLC refinements).
+- [`docs/`](docs/): design notes, F0013 to F0019. Start with
+  [F0018](docs/F0018-verified-pipeline-plan.md) for what is proved and
+  [F0014](docs/F0014-effects-and-certificates.md) for effects.
+- [`ci/`](ci/), [`tlc/`](tlc/), [`tools/`](tools/): the diffs against spock's IR, the TLC
+  differential, and the exporters.
+
+## License
+
+spock is MIT, in [`spock/LICENSE`](spock/LICENSE).
