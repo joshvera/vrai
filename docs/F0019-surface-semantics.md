@@ -751,7 +751,7 @@ translator's model in `elab`'s place (`Tr/IRDiff.lean`; a `Reading` carries its 
 the diff does not depend on the front end). CI (`elabdiff.py trir`) runs the census and the
 diff of every model beyond `elab`, which must be the lists `ci/tr_beyond_expected.txt` and
 `ci/tr_beyond_cases_expected.txt`. Corpus (263 models spock lowers): the translator accepts
-257, `elab` 244; the 13 beyond `elab` agree with spock's IR at every compared point. Beyond
+259, `elab` 244; the 15 beyond `elab` agree with spock's IR at every compared point. Beyond
 `elab`:
 
 - settings that do not change the transition system are listed as ignored, not refused:
@@ -763,12 +763,20 @@ diff of every model beyond `elab`, which must be the lists `ci/tr_beyond_expecte
   negation (4 models);
 - `steps_to(a, t)` is `t`'s value, then `enabled`'s reading of `a` with each step's value
   compared with it (1 model);
-- a derived field is its method, as in `elab`.
+- a derived field is its method, as in `elab`;
+- `Nat` as a scalar (RFD0018; 2 models, and `ci/nat/boundaries.spock`, which makes each
+  conversion fail on its own). `Nat` is laid out as `int`, and its declared-types invariant
+  is `0 <= x`. A value that meets a declared `Nat` (a struct's or a constructor's field, a
+  parameter, a function's result, a constant, an annotated `let`, `to_nat()`) goes through
+  spock's checked conversion: `let x = e in if 0 <= x then x else` an error. The translator
+  converts at every such place whatever the value's own type, which is spock's answer
+  because a `Nat`-typed value is never negative. `Nat` inside an option, a tuple or a
+  collection is refused (spock rebuilds such a value part by part where it meets a declared
+  type, and `check` does not record where), as are a recursive function and an action's
+  result over `Nat`.
 
 Refused: a constant whose value needs itself (spock refuses it; it was a `letRec` that never
-returns). Not yet translated: `Nat` (2 models; every `Int`-to-`Nat` crossing is a checked
-conversion in spock, RFD0018, and `check` does not record where they are) and bit vectors
-(4 models; `Front.lay` has no layout for them). On `tools/surface/cases` the translator
+returns). Not yet translated: bit vectors (4 models; `Front.lay` has no layout for them). On `tools/surface/cases` the translator
 accepts 68 models that spock refuses, all by spock's effect checks, which `check` does not
 mirror: the plain translator reads a model with effects with its handler substituted, as
 `elab` does, whether or not the source keeps the handle discipline.
