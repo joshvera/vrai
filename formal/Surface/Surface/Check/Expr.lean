@@ -203,13 +203,22 @@ def expectedV (e : Expr) (v : V) (want : Option Ty) : M V := do
   expectTy v.ty w e.sp
   if w == .nat then
     if let some n := v.negative then err e.sp s!"expected `Nat`, found {n}: a `Nat` is never negative"
-  -- `nat_boundary` retypes a literal `>= 0` in place.
-  if (← get).record && narrowsToNat v.ty w && ((v.lit.map fun n => decide (n ≥ 0)).getD false) then
+  -- `nat_boundary` retypes a literal `>= 0` in place; any other coercion is recorded where
+  -- it happens (`wantAt`, or `monoWant` inside a function instance).
+  let lit := narrowsToNat v.ty w && ((v.lit.map fun n => decide (n ≥ 0)).getD false)
+  let s ← get
+  if !s.record then return coerce v w
+  if s.inMono || s.synthetic then
+    if let some k := s.within then
+      let key := (k, s.cur, e.sp.lo, e.sp.hi)
+      if lit then set { s with monoTy := s.monoTy.insert key .nat }
+      else if needsCoerce v.ty w then set { s with monoWant := s.monoWant.insertIfNew key w }
+  else if lit then
     let path := (← unit).path
     modify fun s =>
       let t := if (s.typed.back?.map (·.2.1 == e.sp)).getD false then s.typed.pop else s.typed
       { s with typed := t.push (path, e.sp, .nat), tyAt := s.tyAt.insert (s.cur, e.sp.lo, e.sp.hi) .nat }
-  else if (← get).record && !(← get).inMono && !(← get).synthetic && needsCoerce v.ty w then
+  else if needsCoerce v.ty w then
     modify fun s => { s with wantAt := s.wantAt.insert (s.cur, e.sp.lo, e.sp.hi) w }
   return coerce v w
 

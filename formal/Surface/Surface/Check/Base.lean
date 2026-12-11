@@ -282,6 +282,8 @@ structure St where
   monoTy : Std.HashMap (String × Nat × Nat × Nat) Ty := {}
   monoRes : Std.HashMap (String × Nat × Nat × Nat) Res := {}
   monoPat : Std.HashMap (String × Nat × Nat × Nat) Ty := {}
+  /-- `wantAt` inside a function instance, by (instance key, unit, lo, hi). -/
+  monoWant : Std.HashMap (String × Nat × Nat × Nat) Ty := {}
   monoClash : Std.HashSet (String × Nat × Nat × Nat) := {}
 
 abbrev M := StateT St (Except Diag)

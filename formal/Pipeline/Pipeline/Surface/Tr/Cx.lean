@@ -45,6 +45,10 @@ structure Cx where
   /-- The expression whose coercion to its expected type (`St.wantAt`) is being applied
   around its translation: translated once more without it. -/
   met : Option (Nat × Nat × Nat) := none
+  /-- The key of the function instance being translated (`check`'s `St.within`): inside a
+  generic item's instance or a pure-trait copy, `check` records types and resolutions by it
+  (`monoTy`, `monoRes`, `monoPat`, `monoWant`). -/
+  key : String := ""
 
 mutual
 /-- Whether a type mentions `Nat` other than through a named type. -/
@@ -72,6 +76,17 @@ def natDest (c : CTy) : E Bool := pure (c == .nat)
 
 namespace Cx
 
+/-- What `check` recorded at `sp` of unit `u`: inside a function instance, by its key
+(`monoTy` and the rest), else by the span alone. -/
+def tyAtRec (cx : Cx) (u : Nat) (sp : SSpan) : Option CTy :=
+  (cx.st.monoTy.get? (cx.key, u, sp.lo, sp.hi)).orElse fun _ => cx.st.tyAt.get? (u, sp.lo, sp.hi)
+def resAtRec (cx : Cx) (u : Nat) (sp : SSpan) : Option _root_.Surface.Check.Res :=
+  (cx.st.monoRes.get? (cx.key, u, sp.lo, sp.hi)).orElse fun _ => cx.st.resAt.get? (u, sp.lo, sp.hi)
+def patTyRec (cx : Cx) (u : Nat) (sp : SSpan) : Option CTy :=
+  (cx.st.monoPat.get? (cx.key, u, sp.lo, sp.hi)).orElse fun _ => cx.st.patTy.get? (u, sp.lo, sp.hi)
+def wantAtRec (cx : Cx) (u : Nat) (sp : SSpan) : Option CTy :=
+  (cx.st.monoWant.get? (cx.key, u, sp.lo, sp.hi)).orElse fun _ => cx.st.wantAt.get? (u, sp.lo, sp.hi)
+
 def name (cx : Cx) (x : String) : Var := cx.fn ++ "." ++ x
 
 /-- The source local `x` as the variable `v`. -/
@@ -93,14 +108,14 @@ def lay (cx : Cx) (c : CTy) : E Ty :=
 
 /-- `check`'s type of the node at `sp`. -/
 def checkTy (cx : Cx) (sp : SSpan) : E CTy :=
-  match cx.st.tyAt.get? (cx.unit, sp.lo, sp.hi) with
+  match cx.tyAtRec cx.unit sp with
   | some c => pure c
   | none => throw s!"translator: no type at {sp.lo}-{sp.hi}"
 
 def tyAt (cx : Cx) (sp : SSpan) : E Ty := do cx.lay (← cx.checkTy sp)
 
 def res (cx : Cx) (sp : SSpan) : E _root_.Surface.Check.Res :=
-  match cx.st.resAt.get? (cx.unit, sp.lo, sp.hi) with
+  match cx.resAtRec cx.unit sp with
   | some r => pure r
   | none => throw s!"translator: no resolution at {sp.lo}-{sp.hi}"
 

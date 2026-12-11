@@ -26,7 +26,7 @@ every `fn f(self) -> Bool`, and every `fn f(self, next: State) -> Bool`. -/
 def predsOf (st : _root_.Surface.Check.St) (S : Ty) :
     List (String × Except String TExpr) × List (String × Except String TExpr) :=
   let owner := match setting st "init" with
-    | some ref => (pathSegs ref).dropLast
+    | some ref => (refSegs st ref).dropLast
     | none => []
   let stateC := st.stateTy
   -- The functions of the state's `impl`, by the shape of their signature.

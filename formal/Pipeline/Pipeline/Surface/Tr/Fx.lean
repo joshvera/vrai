@@ -170,7 +170,7 @@ def trFx (st0 : _root_.Surface.Check.St) (file : File) (model : String) : E TFx 
   let st := fxSt st0 bs none
   let some initRef := setting st "init" | throw "translator: the model has no init"
   let some nextRef := setting st "next" | throw "translator: the model has no next"
-  let (_, main) ← refFn st initRef
+  let (_, main, _) ← refFn st initRef
   let some c := st.stateTy | throw "translator: the model has no state type"
   let cx : Cx := { st, unit := main, fn := "type_ok" }
   let (carrier, b, fs) ← carrierOf cx bs c
@@ -212,7 +212,7 @@ def trFx (st0 : _root_.Surface.Check.St) (file : File) (model : String) : E TFx 
       | .ok fs => pure fs
       | .error _ => throw "the model's fairness is not modelled"
   let (props, propErrs) := propsOf st W
-  discipline file model (((pathSegs initRef).dropLast.getLast?).getD "") (fs[carrier]?.map (·.name) |>.getD "")
+  discipline file model (((refSegs st initRef).dropLast.getLast?).getD "") (fs[carrier]?.map (·.name) |>.getD "")
     b.iface bs
   let F : FxModel :=
     { ops := ops.map fun p => (p.n, p.act.a), assumes := assumes.map (·.e)
@@ -235,7 +235,7 @@ def trFx (st0 : _root_.Surface.Check.St) (file : File) (model : String) : E TFx 
       exact g.act.ok
     assumes := mem_map_e _ }
   return { F, W, H, O, ok
-           state := ((pathSegs initRef).dropLast.getLast?).getD ""
+           state := ((refSegs st initRef).dropLast.getLast?).getD ""
            carrier, fields := fs.length
            invNames := (typeOk.map fun _ => typesName) ++ (← (refs "invariants").mapM (refName st)) ++
              handlerOk.map fun _ => handlerTypesName
@@ -254,13 +254,13 @@ def disciplineOf (st0 : _root_.Surface.Check.St) (file : E File) (model : String
   let file ← file
   let some initRef := setting st0 "init" | return
   let st := fxSt st0 bs none
-  let (_, main) ← refFn st initRef
+  let (_, main, _) ← refFn st initRef
   let some c := st.stateTy | return
   let cx : Cx := { st, unit := main, fn := "type_ok" }
   match carrierOf cx bs c with
   | .error _ => return
   | .ok (carrier, b, fs) =>
-    discipline file model (((pathSegs initRef).dropLast.getLast?).getD "")
+    discipline file model (((refSegs st initRef).dropLast.getLast?).getD "")
       (fs[carrier]?.map (·.name) |>.getD "") b.iface bs
       (fun k => k == "init" || k == "next" || k == "fairness")
 

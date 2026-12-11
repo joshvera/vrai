@@ -39,5 +39,14 @@ tools/surface/cases/case0145_ok_helper_ctor.spock m
 tools/surface/cases/case0161_r_enabled_op_inv.spock m
 tools/surface/cases/case0234_bv_untyped_literals.spock m
 tools/surface/cases/case0236_g_generic_variant.spock m
+tools/surface/cases/case0237_g_generic_struct_impl.spock m
+tools/surface/cases/case0238_g_generic_state_root.spock m
+tools/surface/cases/case0242_p_garage.spock mc
+tools/surface/cases/case0243_p_garage_tie.spock mc
+tools/surface/cases/case0244_p_infinite.spock mc
+tools/surface/cases/case0247_p_meets.spock mc
+tools/surface/cases/case0250_p_inst_alias.spock mc
 tools/surface/cases/case0253_p_inst_map.spock mc
+tools/surface/cases/case0254_p_inst_meets.spock mc
 tools/surface/cases/case0255_p_inst_noturbo.spock mc
+tools/surface/cases/case0256_p_inst_opt.spock mc
