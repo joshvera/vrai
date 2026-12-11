@@ -43,66 +43,103 @@ def renameHead (m : Sub) (p : Path) : Path :=
     | none => p
   | [] => p
 
+set_option linter.unusedVariables false in
 mutual
-  partial def ty (m : Sub) : TypeExpr → TypeExpr
-    | .mk (.path p args) sp =>
-      let p := if args.isEmpty && p.segments.length == 1 then renameHead m p else p
-      .mk (.path p (args.map (ty m))) sp
-    | .mk (.anyTrait p []) sp =>
-      match p.segments with
-      | [n] => if m.unwrapAny && (m.map.lookup n.text).isSome then .mk (.path (renameHead m p) []) sp
-               else .mk (.anyTrait p []) sp
-      | _ => .mk (.anyTrait p []) sp
-    | .mk (.anyTrait p ts) sp => .mk (.anyTrait p (ts.map (ty m))) sp
-    | .mk (.tuple ts) sp => .mk (.tuple (ts.map (ty m))) sp
-    | t@(.mk (.range ..) _) => t
+  def tyAt (fuel : Nat) (m : Sub) : TypeExpr → TypeExpr :=
+    match fuel with
+    | 0 => id
+    | fuel + 1 =>
+      let ty := tyAt fuel; let block := blockAt fuel; let stmt := stmtAt fuel; let binder := binderAt fuel; let expr := exprAt fuel; let kind := kindAt fuel
+      fun
+        | .mk (.path p args) sp =>
+          let p := if args.isEmpty && p.segments.length == 1 then renameHead m p else p
+          .mk (.path p (args.map (ty m))) sp
+        | .mk (.anyTrait p []) sp =>
+          match p.segments with
+          | [n] => if m.unwrapAny && (m.map.lookup n.text).isSome then .mk (.path (renameHead m p) []) sp
+                   else .mk (.anyTrait p []) sp
+          | _ => .mk (.anyTrait p []) sp
+        | .mk (.anyTrait p ts) sp => .mk (.anyTrait p (ts.map (ty m))) sp
+        | .mk (.tuple ts) sp => .mk (.tuple (ts.map (ty m))) sp
+        | t@(.mk (.range ..) _) => t
 
-  partial def block (m : Sub) : Block → Block
-    | .mk stmts tail sp => .mk (stmts.map (stmt m)) (expr m tail) sp
+  def blockAt (fuel : Nat) (m : Sub) : Block → Block :=
+    match fuel with
+    | 0 => id
+    | fuel + 1 =>
+      let ty := tyAt fuel; let block := blockAt fuel; let stmt := stmtAt fuel; let binder := binderAt fuel; let expr := exprAt fuel; let kind := kindAt fuel
+      fun
+        | .mk stmts tail sp => .mk (stmts.map (stmt m)) (expr m tail) sp
 
-  partial def stmt (m : Sub) : Stmt → Stmt
-    | .let_ p t v sp => .let_ p (t.map (ty m)) (expr m v) sp
-    | .require c sp => .require (expr m c) sp
-    | .requireLet p v sp => .requireLet p (expr m v) sp
+  def stmtAt (fuel : Nat) (m : Sub) : Stmt → Stmt :=
+    match fuel with
+    | 0 => id
+    | fuel + 1 =>
+      let ty := tyAt fuel; let block := blockAt fuel; let stmt := stmtAt fuel; let binder := binderAt fuel; let expr := exprAt fuel; let kind := kindAt fuel
+      fun
+        | .let_ p t v sp => .let_ p (t.map (ty m)) (expr m v) sp
+        | .require c sp => .require (expr m c) sp
+        | .requireLet p v sp => .requireLet p (expr m v) sp
 
-  partial def binder (m : Sub) : Binder → Binder
-    | .mk p (.in_ e) sp => .mk p (.in_ (expr m e)) sp
-    | .mk p (.type t) sp => .mk p (.type (ty m t)) sp
+  def binderAt (fuel : Nat) (m : Sub) : Binder → Binder :=
+    match fuel with
+    | 0 => id
+    | fuel + 1 =>
+      let ty := tyAt fuel; let block := blockAt fuel; let stmt := stmtAt fuel; let binder := binderAt fuel; let expr := exprAt fuel; let kind := kindAt fuel
+      fun
+        | .mk p (.in_ e) sp => .mk p (.in_ (expr m e)) sp
+        | .mk p (.type t) sp => .mk p (.type (ty m t)) sp
 
-  partial def expr (m : Sub) : Expr → Expr
-    | .mk k sp => .mk (kind m k) sp
+  def exprAt (fuel : Nat) (m : Sub) : Expr → Expr :=
+    match fuel with
+    | 0 => id
+    | fuel + 1 =>
+      let ty := tyAt fuel; let block := blockAt fuel; let stmt := stmtAt fuel; let binder := binderAt fuel; let expr := exprAt fuel; let kind := kindAt fuel
+      fun
+        | .mk k sp => .mk (kind m k) sp
 
-  partial def kind (m : Sub) : ExprKind → ExprKind
-    | .path p => if p.segments.length == 2 then .path (renameHead m p) else .path p
-    | .genericPath p ts mem =>
-      .genericPath (if p.segments.length == 1 && mem.isSome then renameHead m p else p) (ts.map (ty m)) mem
-    | .tuple xs => .tuple (xs.map (expr m))
-    | .set xs => .set (xs.map (expr m))
-    | .seq xs => .seq (xs.map (expr m))
-    | .setOf v bs f => .setOf (expr m v) (bs.map (binder m)) (f.map (expr m))
-    | .seqOf v bs f => .seqOf (expr m v) (bs.map (binder m)) (f.map (expr m))
-    | .map kvs => .map (kvs.map fun (k, v) => (expr m k, expr m v))
-    | .mapOf k v bs => .mapOf (expr m k) (expr m v) (bs.map (binder m))
-    | .struct p ts fs b => .struct p ts (fs.map fun (n, v) => (n, v.map (expr m))) (b.map (expr m))
-    | .call c args => .call (expr m c) (args.map fun (.mk n v) => .mk n (expr m v))
-    | .method r n args => .method (expr m r) n (args.map fun (.mk n v) => .mk n (expr m v))
-    | .field b f => .field (expr m b) f
-    | .component b i s => .component (expr m b) i s
-    | .index b i => .index (expr m b) (expr m i)
-    | .unary op e => .unary op (expr m e)
-    | .binary op l r => .binary op (expr m l) (expr m r)
-    | .range lo hi inc => .range (expr m lo) (expr m hi) inc
-    | .if_ c t o => .if_ (expr m c) (block m t) (o.map (expr m))
-    | .match_ s arms => .match_ (expr m s) (arms.map fun (.mk p b sp) => .mk p (expr m b) sp)
-    | .block b => .block (block m b)
-    | .within k b => .within k (block m b)
-    | .quant q bs b => .quant q (bs.map (binder m)) (block m b)
-    | .any bs (.arms xs) => .any (bs.map (binder m)) (.arms (xs.map (expr m)))
-    | .any bs (.block b) => .any (bs.map (binder m)) (.block (block m b))
-    | .random n s o => .random n (expr m s) (block m o)
-    | .closure ps b => .closure (ps.map fun (.mk n t sp) => .mk n (ty m t) sp) (expr m b)
-    | k => k
+  def kindAt (fuel : Nat) (m : Sub) : ExprKind → ExprKind :=
+    match fuel with
+    | 0 => id
+    | fuel + 1 =>
+      let ty := tyAt fuel; let block := blockAt fuel; let stmt := stmtAt fuel; let binder := binderAt fuel; let expr := exprAt fuel; let kind := kindAt fuel
+      fun
+        | .path p => if p.segments.length == 2 then .path (renameHead m p) else .path p
+        | .genericPath p ts mem =>
+          .genericPath (if p.segments.length == 1 && mem.isSome then renameHead m p else p) (ts.map (ty m)) mem
+        | .tuple xs => .tuple (xs.map (expr m))
+        | .set xs => .set (xs.map (expr m))
+        | .seq xs => .seq (xs.map (expr m))
+        | .setOf v bs f => .setOf (expr m v) (bs.map (binder m)) (f.map (expr m))
+        | .seqOf v bs f => .seqOf (expr m v) (bs.map (binder m)) (f.map (expr m))
+        | .map kvs => .map (kvs.map fun (k, v) => (expr m k, expr m v))
+        | .mapOf k v bs => .mapOf (expr m k) (expr m v) (bs.map (binder m))
+        | .struct p ts fs b => .struct p ts (fs.map fun (n, v) => (n, v.map (expr m))) (b.map (expr m))
+        | .call c args => .call (expr m c) (args.map fun (.mk n v) => .mk n (expr m v))
+        | .method r n args => .method (expr m r) n (args.map fun (.mk n v) => .mk n (expr m v))
+        | .field b f => .field (expr m b) f
+        | .component b i s => .component (expr m b) i s
+        | .index b i => .index (expr m b) (expr m i)
+        | .unary op e => .unary op (expr m e)
+        | .binary op l r => .binary op (expr m l) (expr m r)
+        | .range lo hi inc => .range (expr m lo) (expr m hi) inc
+        | .if_ c t o => .if_ (expr m c) (block m t) (o.map (expr m))
+        | .match_ s arms => .match_ (expr m s) (arms.map fun (.mk p b sp) => .mk p (expr m b) sp)
+        | .block b => .block (block m b)
+        | .within k b => .within k (block m b)
+        | .quant q bs b => .quant q (bs.map (binder m)) (block m b)
+        | .any bs (.arms xs) => .any (bs.map (binder m)) (.arms (xs.map (expr m)))
+        | .any bs (.block b) => .any (bs.map (binder m)) (.block (block m b))
+        | .random n s o => .random n (expr m s) (block m o)
+        | .closure ps b => .closure (ps.map fun (.mk n t sp) => .mk n (ty m t) sp) (expr m b)
+        | k => k
 end
+def ty (m : Sub) := tyAt checkDepth m
+def block (m : Sub) := blockAt checkDepth m
+def stmt (m : Sub) := stmtAt checkDepth m
+def binder (m : Sub) := binderAt checkDepth m
+def expr (m : Sub) := exprAt checkDepth m
+def kind (m : Sub) := kindAt checkDepth m
 
 def func (m : Sub) (f : FnItem) : FnItem :=
   { f with params := f.params.map (fun (.mk n t sp) => .mk n (ty m t) sp), ret := ty m f.ret,
@@ -122,15 +159,18 @@ def subst (m : Sub) (f : File) : File :=
       | it => it }
 
 /-- Replaces `Self` in a trait method's signature by the trait's name (`traits::self_to`). -/
-partial def selfTo (name : String) : TypeExpr → TypeExpr
-  | .mk (.path p args) sp =>
+def selfToAt (name : String) : Nat → TypeExpr → TypeExpr
+  | 0, t => t
+  | n + 1, .mk (.path p args) sp =>
     let p := match args, p.segments with
       | [], [h] => if h.text == "Self" then { p with segments := [{ h with text := name }] } else p
       | _, _ => p
-    .mk (.path p (args.map (selfTo name))) sp
-  | .mk (.anyTrait p ts) sp => .mk (.anyTrait p (ts.map (selfTo name))) sp
-  | .mk (.tuple ts) sp => .mk (.tuple (ts.map (selfTo name))) sp
-  | t => t
+    .mk (.path p (args.map (selfToAt name n))) sp
+  | n + 1, .mk (.anyTrait p ts) sp => .mk (.anyTrait p (ts.map (selfToAt name n))) sp
+  | n + 1, .mk (.tuple ts) sp => .mk (.tuple (ts.map (selfToAt name n))) sp
+  | _ + 1, t => t
+
+def selfTo (name : String) : TypeExpr → TypeExpr := selfToAt name checkDepth
 
 /-- `traits::lift`: each trait of the file with no type parameters read as the interface of its
 actions, `any T` as `T`, `impl T for H` as `impl H`; `none` when the file declares no such
@@ -173,22 +213,22 @@ def models (f : File) : List ModelItem :=
 
 /-- The `type I = H;` entries of `model` (or the only model) and the models it starts from, the
 child's winning. -/
-partial def bindings (f : File) (model : Option String) : List (Ident × Ident) :=
+def bindings (f : File) (model : Option String) : List (Ident × Ident) :=
   let ms := models f
   let target := match model with
     | some n => ms.find? (·.name.text == n)
     | none => if ms.length == 1 then ms.head? else none
-  let rec go (cur : Option ModelItem) (seen : List String) (out : List (Ident × Ident)) :=
-    match cur with
-    | none => out
-    | some m =>
+  let rec go (fuel : Nat) (cur : Option ModelItem) (seen : List String) (out : List (Ident × Ident)) :=
+    match fuel, cur with
+    | 0, _ | _, none => out
+    | fuel + 1, some m =>
       if seen.contains m.name.text then out else
       let out := m.entries.foldl (fun out e => match e with
         | e => match e.handler? with
           | some (i, h) => if out.any (·.1.text == i.text) then out else out ++ [(i, h)]
           | none => out) out
-      go (m.base.bind fun b => ms.find? (·.name.text == b.text)) (m.name.text :: seen) out
-  go target [] []
+      go fuel (m.base.bind fun b => ms.find? (·.name.text == b.text)) (m.name.text :: seen) out
+  go (ms.length + 1) target [] []
 
 /-- `I` or `Map<K, I>` for an interface `I`. -/
 def fieldIface (ifaces : List String) : TypeExpr → Option String

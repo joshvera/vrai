@@ -311,4 +311,9 @@ structure Graph where
   lowered : List (String × Option String)
   files : List SourceFile
 
+/-- The recursion depth of `check`'s functions (and the effect rewrite before it) on a tree or a
+type: far beyond any written model, and a bound that makes every function total (F0019 S4e).
+Reaching it is an error in `check`; the effect rewrite leaves a deeper subtree as it is. -/
+def checkDepth : Nat := 100000
+
 end Surface

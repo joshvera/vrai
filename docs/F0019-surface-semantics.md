@@ -696,6 +696,15 @@ literal of another type.
 Then `check` fuelled and structural, D0 unchanged. Then (A) by induction on `elab`'s fuel, then
 (B) by induction on `check`'s.
 
+**Progress.** S4a (implemented): `SurfaceErase.file` (`Pipeline/Surface/Erase.lean`, total)
+maps `Surface.File` to Pipeline's tree after the effect rewrite; `pipeline erasediff` finds it
+equal to the decoded dump on 152/152 corpus files and 203/203 `tools/surface/cases` (CI step in
+`pipeline.yml`). `check` total (implemented): no `partial` remains in `Surface` outside the
+JSON decoder. Every recursive function takes fuel `checkDepth` (100,000, in `Syntax.lean`) and
+errs at zero; `repeat`/`while` loops run at most `checkDepth` rounds and err if they do not
+finish; the effect rewrite returns a subtree deeper than `checkDepth` unchanged. D0, D0.5 and
+D0 on the cases print byte-identical reports before and after.
+
 ## Status after S2
 
 Built against the `spock/` copy in this repository (it carries the effects front end), not spock
