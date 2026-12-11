@@ -13,6 +13,11 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.verifyK_sound, ``Pipeline.verifyN_sound, ``Pipeline.replay_refutes,
   ``Pipeline.refuteB_sound, ``Pipeline.Proofs.tokenRing33, ``Pipeline.Proofs.tokenRing44,
   ``Pipeline.Proofs.paxosOne, ``Pipeline.Proofs.lostUpdateOne, ``Pipeline.Proofs.lostUpdateTwo,
+  -- F0019: well-typed models (`elab`'s output is checked in CI)
+  ``TypedTLA.type_soundnessM, ``TypedTLA.action_type_soundnessM, ``TypedTLA.infer_sound,
+  ``TypedTLA.checkAction_sound, ``Pipeline.Model.Typed.reachable,
+  ``Pipeline.Model.Typed.reachableC, ``Pipeline.Model.Typed.inv_bool,
+  ``Pipeline.Model.typeCheck_sound, ``Pipeline.Model.typeOf_sound,
   -- M3: the lowering to spock_ir and its adequacy, and the verdicts through the IR
   ``Pipeline.IR.cmp_enc, ``Pipeline.IR.enc_inj, ``Pipeline.IR.EnvRel.put_fresh,
   ``Pipeline.IR.sim_e, ``Pipeline.IR.sim_a, ``Pipeline.IR.lowerModel_lowers,

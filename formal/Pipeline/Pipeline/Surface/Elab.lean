@@ -367,10 +367,15 @@ def Ty.closedValues : Ty → Bool
 def isCtor (tmp : String) (n i : Nat) (v : TExpr) : TExpr :=
   matchChain tmp v ((List.range n).map fun k => ("_", .boolLit (k = i)))
 
-/-- The payload of `v` if it is constructor `i` of `n` (`false` otherwise). -/
+/-- An expression of every type that errs when evaluated: `CHOOSE x ∈ {} : TRUE`. -/
+def unreachable : TExpr := .choose "_" .setEmpty (.boolLit true)
+
+/-- The payload of `v` if it is constructor `i` of `n`. Every use is guarded by `isCtor`, so
+the other constructors' branch is never evaluated; it is `unreachable`, which has the
+payload's type, so that the term is well typed (`Model.Typed`). -/
 def payloadAt (tmp pv : String) (n i : Nat) (v : TExpr) : TExpr :=
   matchChain tmp v ((List.range n).map fun k =>
-    if k = i then (pv, .var pv) else ("_", .boolLit false))
+    if k = i then (pv, .var pv) else ("_", unreachable))
 
 def isTrueLit : TExpr → Bool
   | .boolLit true => true

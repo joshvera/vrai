@@ -189,7 +189,9 @@ def census(a, quiet=False):
     files = collections.defaultdict(list)
     for l in lines:
         files[l["spec"]].append(l["ok"])
+    untyped = [l for l in ok if not l.get("typed", {}).get("ok")]
     summary = {"files": len(files), "models": len(lines), "models_accepted": len(ok),
+               "models_accepted_untyped": len(untyped),
                "models_accepted_nothing_ignored": len(full),
                "files_all_models_accepted": sum(all(v) for v in files.values()),
                "files_some_model_accepted": sum(any(v) for v in files.values()),
@@ -201,6 +203,11 @@ def census(a, quiet=False):
         print(json.dumps({k: v for k, v in summary.items() if k != "rejections"}))
         for r, n in reasons.most_common(15):
             print(f"  {n:4} {r}")
+        # Every model elab accepts is well typed (`Model.typeOf`, sound by `typeOf_sound`).
+        for l in untyped:
+            print(f"not well typed: {l['spec']} {l['model']}: {l['typed']['error']}")
+        if untyped:
+            sys.exit(1)
     return lines
 
 def uses(spock_dir, spec):

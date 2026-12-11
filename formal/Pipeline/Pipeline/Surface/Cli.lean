@@ -5,6 +5,7 @@ import Pipeline.Surface.RefineDiff
 import Pipeline.RefineVerify
 import Pipeline.FxVerify
 import Pipeline.Surface.Verify
+import Pipeline.Typing
 
 /-!
 # What the `pipeline` executable prints
@@ -19,13 +20,20 @@ open Lean (Json toJson)
 
 def readFile (text : String) : Except String File := do decodeFile (← Json.parse text)
 
+/-- Whether the elaborated model is well typed (`Model.typeOf`, sound by `typeOf_sound`): its
+state type, or why not. -/
+def typedJson (M : Model) : Json :=
+  match M.typeOf with
+  | .ok S => Json.mkObj [("ok", true), ("state", toString (repr S))]
+  | .error e => Json.mkObj [("ok", false), ("error", e)]
+
 /-- One line per model of a file: whether `elab` accepts it, with the files it uses in `deps`,
 and what it ignored. -/
 def censusLines (spec : String) (file : File) (deps : List (String × File)) : List Json :=
   (modelNames file).map fun m =>
     match elabFull file m defaultFuel deps with
     | .ok r => Json.mkObj [("spec", spec), ("model", m), ("ok", true), ("ignored", toJson r.ignored),
-        ("stabs", toJson (r.stabs.map (·.1)))]
+        ("stabs", toJson (r.stabs.map (·.1))), ("typed", typedJson r.model)]
     | .error e => Json.mkObj [("spec", spec), ("model", m), ("ok", false), ("error", e)]
 
 /-- One line per model of a file that binds an interface: whether `elabFx` accepts it. -/

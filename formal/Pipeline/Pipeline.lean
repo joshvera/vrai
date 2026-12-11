@@ -1,3 +1,4 @@
+import Pipeline.Typing
 import Pipeline.Model
 import Pipeline.View
 import Pipeline.SymModel

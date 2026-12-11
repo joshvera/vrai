@@ -21,6 +21,7 @@ import TypedTLA.Tableau
 import TypedTLA.Structs
 import TypedTLA.TypingM
 import TypedTLA.TypeCheck
+import TypedTLA.TypeInfer
 
 /-!
 # Typed Temporal Logic of Actions — Lean 4 Mechanization
