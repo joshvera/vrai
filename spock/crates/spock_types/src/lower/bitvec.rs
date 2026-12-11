@@ -8,6 +8,23 @@ pub(super) fn literal(raw: &str, span: Span) -> R<BitVec> {
     raw.parse::<BitVec>().map_err(|why| spock_syntax::Diagnostic::new(span, why.to_string()))
 }
 
+/// An integer literal without a suffix, or one negated: it takes a fixed-width type from
+/// where it stands.
+pub(super) fn untyped_literal(e: &ast::Expr) -> bool {
+    match &e.kind {
+        ast::ExprKind::Int(_) => true,
+        ast::ExprKind::Unary { op: ast::UnaryOp::Neg, operand } => {
+            matches!(operand.kind, ast::ExprKind::Int(_))
+        }
+        _ => false,
+    }
+}
+
+/// A set literal of untyped literals, `{1, 8}`: an `in` gives it its element type.
+pub(super) fn literal_set(e: &ast::Expr) -> bool {
+    matches!(&e.kind, ast::ExprKind::Set(items) if !items.is_empty() && items.iter().all(untyped_literal))
+}
+
 pub(super) fn binary(op: BinaryOp) -> Option<(BvOp, bool)> {
     use ArithMode::Checked;
     let arithmetic = |op| BvOp::Arith(op, Checked);
@@ -49,6 +66,22 @@ fn modifier(name: &str) -> Option<BvOp> {
 }
 
 impl Lowerer<'_> {
+    /// The literal `value` at the fixed-width type `want`, if `want` is one. A value outside
+    /// the type's range is an error, as `300u8` is.
+    pub(super) fn fixed_width_literal(
+        &self,
+        value: i128,
+        want: Option<Ty>,
+        span: Span,
+    ) -> R<Option<BitVec>> {
+        let Some(&Type::BitVec(ty)) = want.map(|w| self.program.ty(w)) else {
+            return Ok(None);
+        };
+        BitVec::from_int(ty, value)
+            .map(Some)
+            .map_err(|why| spock_syntax::Diagnostic::new(span, why.to_string()))
+    }
+
     pub(super) fn bv(&self, op: BvOp, args: Vec<ir::Expr>, result: Ty, span: Span) -> ir::Expr {
         self.mk(ir::ExprKind::Builtin(ir::Builtin::BitVec(op), args), result, span)
     }
