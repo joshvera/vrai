@@ -28,10 +28,10 @@ namespace Discipline
 open SpockIR
 
 /-- Agreement of one local's two values, by its shape. -/
-def AgV (cf : Nat) : Shape → Val → Val → Prop
+def AgV (cf : List Nat) : Shape → Val → Val → Prop
   | .data, v, w => v = w
   | .st _, v, w => ∃ t fs gs, v = .struct t fs ∧ w = .struct t gs ∧ fs.length = gs.length ∧
-      ∀ i, i ≠ cf → fs[i]? = gs[i]?
+      ∀ i, i ∉ cf → fs[i]? = gs[i]?
   | .pair _, v, w => ∃ a b r, v = .tuple [a, r] ∧ w = .tuple [b, r]
   | .hnd _, _, _ => True
   | .key _, v, w => v = w
@@ -40,7 +40,7 @@ def AgV (cf : Nat) : Shape → Val → Val → Prop
 
 /-- Two environments that agree up to handlers: the same size, and each local agrees by its
 shape. -/
-def AgE (cf : Nat) (sh : Shapes) (real ph : SpockIR.Env) : Prop :=
+def AgE (cf : List Nat) (sh : Shapes) (real ph : SpockIR.Env) : Prop :=
   real.size = ph.size ∧ ∀ l (h₁ : l < real.size) (h₂ : l < ph.size), AgV cf (sh.get l) real[l] ph[l]
 
 /-- The shapes of a function's frame: its masked parameters are states. -/
@@ -48,16 +48,16 @@ def maskShapes (mask : List Bool) : Shapes :=
   (mask.zipIdx.filter (·.1)).map fun (_, i) => (i, .st 0)
 
 /-- Every function in `S` is clean with its mask, and needs only functions in `S`. -/
-def FnsOK (prog : Program) (cf : Nat) (S : List FnReq) : Prop :=
+def FnsOK (prog : Program) (cf : List Nat) (S : List FnReq) : Prop :=
   ∀ f mask, (f, mask) ∈ S → ∃ fn rs m, prog.fns[f]? = some fn ∧
     cleanE cf (maskShapes mask) m fn.body = some rs ∧ ∀ r ∈ rs, r ∈ S
 
 /-- `e` is clean in `sh`, needing functions of `S` only. -/
-def Clean (cf : Nat) (S : List FnReq) (sh : Shapes) (e : Expr) : Prop :=
+def Clean (cf : List Nat) (S : List FnReq) (sh : Shapes) (e : Expr) : Prop :=
   ∃ m rs, cleanE cf sh m e = some rs ∧ ∀ r ∈ rs, r ∈ S
 
 /-- `d` is clean in `sh`, needing functions of `S` only. -/
-def CleanD (cf : Nat) (S : List FnReq) (sh : Shapes) (d : Domain) : Prop :=
+def CleanD (cf : List Nat) (S : List FnReq) (sh : Shapes) (d : Domain) : Prop :=
   ∃ m rs, cleanD cf sh m d = some rs ∧ ∀ r ∈ rs, r ∈ S
 
 /-- The invariant of `fnsClean`: once every function done is clean with requirements done or
@@ -119,7 +119,7 @@ theorem fnsClean_ok {L : Layout} {n k : Nat} {todo S : List FnReq}
   let ⟨h₁, h₂, _⟩ := fnsClean_inv k todo [] S h (fun _ _ hm => absurd hm List.not_mem_nil)
   ⟨h₁, h₂⟩
 
-variable {cf : Nat} {S : List FnReq} {sh : Shapes}
+variable {cf : List Nat} {S : List FnReq} {sh : Shapes}
 
 /-- `Shapes.get` tested against `data`, as a proposition. -/
 theorem get_data_iff {l : LocalId} : (sh.get l == Shape.data) = true ↔ sh.get l = .data := by
@@ -164,7 +164,7 @@ theorem AgE.get_data {real ph : SpockIR.Env} (h : AgE cf sh real ph) {l : LocalI
     simp [hlt, hlt']
 
 /-- Two optional environments agree: both absent, or both present and agreeing. -/
-def AgO (cf : Nat) (sh : Shapes) : Option SpockIR.Env → Option SpockIR.Env → Prop
+def AgO (cf : List Nat) (sh : Shapes) : Option SpockIR.Env → Option SpockIR.Env → Prop
   | some a, some b => AgE cf sh a b
   | none, none => True
   | _, _ => False
@@ -389,7 +389,7 @@ theorem clean_call_inv {m : Nat} {f : FnId} {args : List Expr} {info : TyId} {rs
   · funext e; obtain ⟨k, _⟩ := e; cases k <;> rfl
 
 /-- Binders a clean expression may have: each binds a data local over a clean domain. -/
-def Binders (cf : Nat) (S : List FnReq) (sh : Shapes) (bs : List (LocalId × Domain)) : Prop :=
+def Binders (cf : List Nat) (S : List FnReq) (sh : Shapes) (bs : List (LocalId × Domain)) : Prop :=
   ∀ b ∈ bs, sh.get b.1 = .data ∧ CleanD cf S sh b.2
 
 /-- The binders of a clean quantifier or comprehension, and what it leaves of its body. -/
@@ -464,7 +464,7 @@ theorem evalF_local_rel (c : Ctx) {real ph : SpockIR.Env} (hag : AgE cf sh real 
 
 /-- The values of a call's arguments agree: a state passed whole as states do, the rest as
 data. -/
-def AgArgs (cf : Nat) (sh : Shapes) (args : List Expr) (vs ws : List Val) : Prop :=
+def AgArgs (cf : List Nat) (sh : Shapes) (args : List Expr) (vs ws : List Val) : Prop :=
   vs.length = args.length ∧ ws.length = args.length ∧
     ∀ (i : Nat) (a : Expr) (v w : Val), args[i]? = some a → vs[i]? = some v → ws[i]? = some w →
       AgV cf (if argSt sh a then .st 0 else .data) v w
@@ -545,7 +545,7 @@ theorem bind_congr_right {α β : Type} (m : M α) {k k' : α → M β} (h : ∀
 
 /-- Everything the evaluator computes at budget `n` agrees in environments that agree up to
 handlers. -/
-structure CleanAt (c : Ctx) (cf : Nat) (S : List FnReq) (n : Nat) : Prop where
+structure CleanAt (c : Ctx) (cf : List Nat) (S : List FnReq) (n : Nat) : Prop where
   eval : ∀ (fuel : Nat) {sh : Shapes} {real ph : SpockIR.Env} {e : Expr},
     Clean cf S sh e → AgE cf sh real ph → evalF n c fuel real e = evalF n c fuel ph e
   evals : ∀ (fuel : Nat) {sh : Shapes} {real ph : SpockIR.Env} {es : List Expr},
@@ -565,7 +565,7 @@ structure CleanAt (c : Ctx) (cf : Nat) (S : List FnReq) (n : Nat) : Prop where
     combosF n c fuel real bs f = combosF n c fuel ph bs f'
 
 /-- At budget `0` every answer is the budget error. -/
-theorem cleanAt_zero (c : Ctx) (cf : Nat) (S : List FnReq) : CleanAt c cf S 0 := by
+theorem cleanAt_zero (c : Ctx) (cf : List Nat) (S : List FnReq) : CleanAt c cf S 0 := by
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
   · intros; rw [evalF, evalF]
   · intros; rw [evalsF, evalsF]
@@ -575,7 +575,7 @@ theorem cleanAt_zero (c : Ctx) (cf : Nat) (S : List FnReq) : CleanAt c cf S 0 :=
   · intros; rw [combosF, combosF]
 
 /-- One budget step: by cases on the expression, each subexpression one budget down. -/
-theorem cleanAt_succ {c : Ctx} {cf : Nat} {S : List FnReq} (hS : FnsOK c.prog cf S) {n : Nat}
+theorem cleanAt_succ {c : Ctx} {cf : List Nat} {S : List FnReq} (hS : FnsOK c.prog cf S) {n : Nat}
     (ih : CleanAt c cf S n) : CleanAt c cf S (n + 1) := by
   have ihE := @ih.eval
   have ihEs := @ih.evals
@@ -620,7 +620,7 @@ theorem cleanAt_succ {c : Ctx} {cf : Nat} {S : List FnReq} (hS : FnsOK c.prog cf
           rw [this]
         | st x =>
           rw [hs] at h hloc
-          have hi : i ≠ cf := by simpa using (of_ite_none h).1
+          have hi : i ∉ cf := by simpa using (of_ite_none h).1
           cases hr : evalF n c fuel real (.mk (.local_ l) ty) <;>
             cases hp : evalF n c fuel ph (.mk (.local_ l) ty) <;> rw [hr, hp] at hloc
           · cases hloc; rfl
@@ -857,26 +857,26 @@ theorem cleanAt_succ {c : Ctx} {cf : Nat} {S : List FnReq} (hS : FnsOK c.prog cf
       simp only [hq]
 
 /-- The agreement at every budget, by induction on it. -/
-theorem cleanAt (c : Ctx) (cf : Nat) (S : List FnReq) (hS : FnsOK c.prog cf S) :
+theorem cleanAt (c : Ctx) (cf : List Nat) (S : List FnReq) (hS : FnsOK c.prog cf S) :
     ∀ n, CleanAt c cf S n
   | 0 => cleanAt_zero c cf S
   | n + 1 => cleanAt_succ hS (cleanAt c cf S hS n)
 
 /-- **A clean expression has one value in environments that agree up to handlers.** -/
-theorem evalF_clean (c : Ctx) (cf : Nat) (S : List FnReq) (hS : FnsOK c.prog cf S) :
+theorem evalF_clean (c : Ctx) (cf : List Nat) (S : List FnReq) (hS : FnsOK c.prog cf S) :
     ∀ (n fuel : Nat) {sh : Shapes} {real ph : SpockIR.Env} {e : Expr},
       Clean cf S sh e → AgE cf sh real ph → evalF n c fuel real e = evalF n c fuel ph e :=
   fun n fuel => (cleanAt c cf S hS n).eval fuel
 
 /-- Clean expressions have the same values, as a list. -/
-theorem evalsF_clean (c : Ctx) (cf : Nat) (S : List FnReq) (hS : FnsOK c.prog cf S) :
+theorem evalsF_clean (c : Ctx) (cf : List Nat) (S : List FnReq) (hS : FnsOK c.prog cf S) :
     ∀ (n fuel : Nat) {sh : Shapes} {real ph : SpockIR.Env} {es : List Expr},
       (∀ e ∈ es, Clean cf S sh e) → AgE cf sh real ph →
       evalsF n c fuel real es = evalsF n c fuel ph es :=
   fun n fuel => (cleanAt c cf S hS n).evals fuel
 
 /-- A clean domain ranges over the same values. -/
-theorem domainF_clean (c : Ctx) (cf : Nat) (S : List FnReq) (hS : FnsOK c.prog cf S) :
+theorem domainF_clean (c : Ctx) (cf : List Nat) (S : List FnReq) (hS : FnsOK c.prog cf S) :
     ∀ (n fuel : Nat) {sh : Shapes} {real ph : SpockIR.Env} {d : Domain},
       CleanD cf S sh d → AgE cf sh real ph → domainF n c fuel real d = domainF n c fuel ph d :=
   fun n fuel => (cleanAt c cf S hS n).domain fuel
