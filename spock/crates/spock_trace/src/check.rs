@@ -356,6 +356,7 @@ impl DirReport {
 /// Why a trace doesn't check: no behavior of the model matches it, or the spec or the trace
 /// has an error. It prints what `spock trace` would, so a test that unwraps the check fails
 /// with it.
+#[derive(Clone)]
 pub struct Rejected {
     /// The line, from 1, that no behavior explains, or that has an error.
     pub line: Option<u32>,

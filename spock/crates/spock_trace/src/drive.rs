@@ -35,7 +35,7 @@ use spock_engine::{
 };
 use spock_ir::{Event, Program};
 
-use crate::check::{check_str, resolve_spec_path};
+use crate::check::{Coverage, CoverageSuite, Rejected, check_str, resolve_spec_path};
 
 /// One input: an action's name and its arguments after `self`, as a trace line writes them.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,6 +93,14 @@ pub trait Adapter {
     fn apply(&mut self, input: &Input) -> Result<Applied, DriverError>;
     /// The system's state now, as a trace line's `state`.
     fn observe(&self) -> Result<Value, DriverError>;
+    /// The states the system was seen in during the last `apply`, oldest first, from hooks
+    /// inside it (a log or event bridge, as a `spock_trace` collector records them): a state
+    /// the call passes through that only an observation during it sees. Each must be the one
+    /// before it, the state before the call first, or steps of the model from it; the call's
+    /// own line is checked as before. None by default.
+    fn saw(&mut self) -> Result<Vec<Value>, DriverError> {
+        Ok(Vec::new())
+    }
 }
 
 /// An [`Adapter`] for a type that implements the `Driver` trait that `spock types --lang
@@ -164,6 +172,7 @@ pub struct Drive<'a> {
     steps: u32,
     disabled_every: Option<u32>,
     max_states: usize,
+    coverage: Option<Coverage>,
 }
 
 /// The environment variable that replaces [`Drive::seeds`] with one seed, to replay a failure.
@@ -184,6 +193,7 @@ impl<'a> Drive<'a> {
             steps: 20,
             disabled_every: None,
             max_states: Options::default().max_states,
+            coverage: None,
         }
     }
 
@@ -205,6 +215,25 @@ impl<'a> Drive<'a> {
         self
     }
 
+    /// The coverage the runs must reach together, as [`CoverageSuite::check_coverage`] judges
+    /// it once every seed ran. A refusal's stutter line doesn't count against `max_stutters`.
+    pub fn coverage(mut self, coverage: Coverage) -> Self {
+        self.coverage = Some(coverage);
+        self
+    }
+
+    /// [`Drive::run`], panicking with the failure.
+    #[track_caller]
+    pub fn assert_conforms<A: Adapter>(
+        &self,
+        start: impl FnMut() -> Result<A, DriverError>,
+    ) -> DriveReport {
+        match self.run(start) {
+            Ok(report) => report,
+            Err(failed) => panic!("spock drive failed:\n{failed}"),
+        }
+    }
+
     /// The most states a run may be in at once before the session gives up (`--max-states`).
     pub fn max_states(mut self, n: usize) -> Self {
         self.max_states = n;
@@ -215,23 +244,23 @@ impl<'a> Drive<'a> {
     pub fn run<A: Adapter>(
         &self,
         mut start: impl FnMut() -> Result<A, DriverError>,
-    ) -> Result<Driven, Box<Failed>> {
+    ) -> Result<DriveReport, Box<Failed>> {
         let seeds = match std::env::var(SEED_ENV).ok().and_then(|s| s.parse::<u64>().ok()) {
             Some(seed) => seed..seed + 1,
             None => self.seeds.clone(),
         };
         let seed = seeds.start;
-        let program = self.load().map_err(|message| self.failed(seed, Why::Spec, message))?;
+        let program = self.load().map_err(|message| self.failed(seed, Failure::Spec, message))?;
         let options = Options { max_states: self.max_states };
         let mut session = Session::open(&program, &options).map_err(|outcome| {
-            self.failed(seed, Why::Spec, format!("the model can't be driven: {outcome:?}"))
+            self.failed(seed, Failure::Spec, format!("the model can't be driven: {outcome:?}"))
         })?;
         // A refusal of an input the model enables fails only when every step is observed.
         let strict = program.model.hidden.is_empty();
-        let mut driven = Driven::default();
+        let mut driven = DriveReport::default();
         for run_seed in seeds {
             let system = start()
-                .map_err(|e| self.failed(run_seed, Why::Driver(e.clone()), e.to_string()))?;
+                .map_err(|e| self.failed(run_seed, Failure::Runtime(e.clone()), e.to_string()))?;
             let mut run = Run {
                 drive: self,
                 program: &program,
@@ -241,10 +270,20 @@ impl<'a> Drive<'a> {
                 strict,
                 lines: Vec::new(),
                 inputs: Vec::new(),
+                refusals: 0,
             };
             run.go(system, &mut driven)?;
+            if self.coverage.is_some() {
+                run.cover(&mut driven.coverage)?;
+            }
             session.reset();
             driven.seeds_run += 1;
+        }
+        if let Some(required) = &self.coverage {
+            driven.coverage.check_coverage(required).map_err(|e| {
+                // Coverage is of every run together: the failure names the first seed.
+                self.failed(seed, Failure::Coverage, e.to_string())
+            })?;
         }
         Ok(driven)
     }
@@ -258,14 +297,23 @@ impl<'a> Drive<'a> {
             .map_err(|errors| spock_report::diagnostics(&errors, &path, &source, false))
     }
 
-    fn failed(&self, seed: u64, why: Why, message: String) -> Box<Failed> {
-        Box::new(Failed { seed, step: 0, why, inputs: Vec::new(), trace: String::new(), message })
+    fn failed(&self, seed: u64, failure: Failure, message: String) -> Box<Failed> {
+        Box::new(Failed {
+            seed,
+            step: 0,
+            failure,
+            inputs: Vec::new(),
+            trace: String::new(),
+            rejected: None,
+            message,
+        })
     }
 }
 
-/// What a drive did.
+/// What a drive did, as `turmoil()`'s `SimulationReport` says it: the seeds run and the
+/// coverage they reached together (empty unless [`Drive::coverage`] asked for it).
 #[derive(Debug, Clone, Default)]
-pub struct Driven {
+pub struct DriveReport {
     /// How many seeds ran, a run each.
     pub seeds_run: u32,
     /// Steps the systems took.
@@ -276,19 +324,23 @@ pub struct Driven {
     pub unsupported: u64,
     /// How many times each action was taken.
     pub taken: BTreeMap<String, u64>,
+    pub coverage: CoverageSuite,
 }
 
-/// Why a drive failed.
+/// Why a drive failed, in the turmoil runner's terms, and the refusal check it lacks.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Why {
+pub enum Failure {
     /// The spec doesn't load, or its model can't be driven.
     Spec,
-    /// No behavior of the model matches what the system was seen to do.
-    Diverged,
+    /// The adapter failed, or the system did what the model's types exclude.
+    Runtime(DriverError),
+    /// No behavior of the model matches what the system was seen to do: [`Failed::rejected`]
+    /// is `spock trace`'s report on [`Failed::trace`].
+    Conformance,
     /// The system refused an input the model enables in every state the run could be in.
     RefusedEnabled,
-    /// The adapter failed.
-    Driver(DriverError),
+    /// The runs together missed the coverage [`Drive::coverage`] asked for.
+    Coverage,
 }
 
 /// A failed run: enough to replay it (`SPOCK_DRIVE_SEED`), and its trace for `spock trace`.
@@ -298,11 +350,13 @@ pub struct Failed {
     pub seed: u64,
     /// The step it failed at, from 1; 0 for the initial state.
     pub step: u32,
-    pub why: Why,
+    pub failure: Failure,
     /// The inputs the run gave, the last the one that failed.
     pub inputs: Vec<Input>,
-    /// The run as a JSON-lines trace, the failing line last.
+    /// The run as a JSON-lines trace, the failing line last: `spock trace SPEC -` reads it.
     pub trace: String,
+    /// `spock trace`'s verdict on [`Failed::trace`], for a [`Failure::Conformance`].
+    pub rejected: Option<Rejected>,
     /// `spock trace`'s report, or why the run stopped.
     pub message: String,
 }
@@ -312,7 +366,7 @@ impl fmt::Display for Failed {
         writeln!(
             f,
             "seed {} (replay with {SEED_ENV}={}) failed at step {}: {:?}",
-            self.seed, self.seed, self.step, self.why
+            self.seed, self.seed, self.step, self.failure
         )?;
         let inputs: Vec<String> = self.inputs.iter().map(Input::to_string).collect();
         writeln!(f, "inputs: {}", inputs.join(", "))?;
@@ -333,10 +387,16 @@ struct Run<'r, 'a> {
     /// The trace so far, a JSON line each.
     lines: Vec<String>,
     inputs: Vec<Input>,
+    /// The stutter lines refusals pushed, which coverage doesn't count as stutters.
+    refusals: usize,
 }
 
 impl Run<'_, '_> {
-    fn go<A: Adapter>(&mut self, mut system: A, driven: &mut Driven) -> Result<(), Box<Failed>> {
+    fn go<A: Adapter>(
+        &mut self,
+        mut system: A,
+        driven: &mut DriveReport,
+    ) -> Result<(), Box<Failed>> {
         let observed = system.observe().map_err(|e| self.driver(0, e))?;
         self.push(0, json!({ "state": observed }))?;
         let inputs = system.inputs();
@@ -353,13 +413,13 @@ impl Run<'_, '_> {
             let enabled = self.session.enabled_many(&probes).map_err(|outcome| {
                 self.diverged(
                     step,
-                    Report {
+                    Some(Report {
                         matched: 0,
                         most: 0,
                         generated: 0,
                         elapsed: Default::default(),
                         outcome,
-                    },
+                    }),
                 )
             })?;
             let pick = |holds: &dyn Fn(Holds) -> bool| -> Vec<usize> {
@@ -376,7 +436,10 @@ impl Run<'_, '_> {
             let i = from[self.rng.below(from.len())];
             let input = &inputs[i];
             self.inputs.push(input.clone());
-            match system.apply(input).map_err(|e| self.driver(step, e))? {
+            let applied = system.apply(input).map_err(|e| self.driver(step, e))?;
+            let seen = system.saw().map_err(|e| self.driver(step, e))?;
+            self.inside(step, input, seen)?;
+            match applied {
                 Applied::Took => {
                     let observed = system.observe().map_err(|e| self.driver(step, e))?;
                     self.push(
@@ -392,11 +455,12 @@ impl Run<'_, '_> {
                             "the system refused {input} ({why}), which the model enables in \
                              every state the run could be in"
                         );
-                        return Err(self.fail(step, Why::RefusedEnabled, message));
+                        return Err(self.fail(step, Failure::RefusedEnabled, message));
                     }
                     // A refusal changes nothing: the state after is the state before.
                     let observed = system.observe().map_err(|e| self.driver(step, e))?;
                     self.push(step, json!({ "stutter": true, "state": observed }))?;
+                    self.refusals += 1;
                     driven.refused += 1;
                 }
                 Applied::Unsupported(_) => {
@@ -408,9 +472,52 @@ impl Run<'_, '_> {
         let report = self.session.finish();
         self.dump();
         if !matches!(report.outcome, Outcome::Matches { .. }) {
-            return Err(self.diverged(self.drive.steps, report));
+            return Err(self.diverged(self.drive.steps, Some(report)));
         }
         Ok(())
+    }
+
+    /// Checks `seen`, the states the system was in during `input`'s call, in order: each one
+    /// the one before it (the state before the call, first) or steps of the model from it.
+    /// The session is as it was after, and the call's own line is checked from the state
+    /// before it, as without hooks.
+    fn inside(&mut self, step: u32, input: &Input, seen: Vec<Value>) -> Result<(), Box<Failed>> {
+        if seen.is_empty() {
+            return Ok(());
+        }
+        let mark = self.session.mark();
+        let mut lines = Vec::new();
+        for state in seen {
+            let line = json!({ "state": state });
+            let event = self.event(line.clone(), (self.lines.len() + lines.len()) as u32 + 1)?;
+            lines.push(line.to_string());
+            if self.session.push(&event).is_err() {
+                self.session.rewind(mark);
+                // The failing trace ends with those states, unnamed: `spock trace` rejects
+                // it too.
+                self.lines.extend(lines);
+                let mut failed = self.diverged(step, None);
+                failed.message = format!("a state seen during {input}:\n{}", failed.message);
+                return Err(failed);
+            }
+        }
+        self.session.rewind(mark);
+        Ok(())
+    }
+
+    /// Adds the run's coverage, checked whole, to `suite`, not counting refusals as stutters.
+    fn cover(&self, suite: &mut CoverageSuite) -> Result<(), Box<Failed>> {
+        match check_str(self.drive.spec, self.drive.model, &self.lines.join("\n")) {
+            Ok(mut matched) => {
+                matched.stutters = matched.stutters.saturating_sub(self.refusals);
+                suite.record(&matched);
+                Ok(())
+            }
+            Err(rejected) => {
+                let message = rejected.to_string();
+                Err(self.fail(self.drive.steps, Failure::Conformance, message))
+            }
+        }
     }
 
     /// Writes the run's trace to [`DUMP_ENV`]'s folder, if it names one.
@@ -430,7 +537,7 @@ impl Run<'_, '_> {
     /// Reads `line` as the trace's line `number`, the initial state's when 1.
     fn event(&self, line: Value, number: u32) -> Result<Event, Box<Failed>> {
         spock_types::trace_line(self.program, &line.to_string(), number, number == 1)
-            .map_err(|d| self.fail(0, Why::Spec, format!("line {number}: {}", d.message)))
+            .map_err(|d| self.fail(0, Failure::Spec, format!("line {number}: {}", d.message)))
     }
 
     /// Pushes `line`, the run's next.
@@ -440,32 +547,39 @@ impl Run<'_, '_> {
         self.lines.push(line.to_string());
         match self.session.push(&event) {
             Ok(_) => Ok(()),
-            Err(report) => Err(self.diverged(step, report)),
+            Err(report) => Err(self.diverged(step, Some(report))),
         }
     }
 
-    /// The failure at `step` that `report` gives: `spock trace`'s own words on the run.
-    fn diverged(&self, step: u32, report: Report) -> Box<Failed> {
+    /// The failure at `step` that the session's `report` gives: `spock trace`'s own verdict
+    /// on the run's trace.
+    fn diverged(&self, step: u32, report: Option<Report>) -> Box<Failed> {
         let text = self.lines.join("\n");
-        let message = match check_str(self.drive.spec, self.drive.model, &text) {
-            Err(rejected) => rejected.to_string(),
-            Ok(_) => format!("{:?}", report.outcome),
+        let (rejected, message) = match check_str(self.drive.spec, self.drive.model, &text) {
+            Err(rejected) => {
+                let message = rejected.to_string();
+                (Some(rejected), message)
+            }
+            Ok(_) => (None, format!("{:?}", report.map(|r| r.outcome))),
         };
-        self.fail(step, Why::Diverged, message)
+        let mut failed = self.fail(step, Failure::Conformance, message);
+        failed.rejected = rejected;
+        failed
     }
 
     fn driver(&self, step: u32, error: DriverError) -> Box<Failed> {
         let message = error.to_string();
-        self.fail(step, Why::Driver(error), message)
+        self.fail(step, Failure::Runtime(error), message)
     }
 
-    fn fail(&self, step: u32, why: Why, message: String) -> Box<Failed> {
+    fn fail(&self, step: u32, failure: Failure, message: String) -> Box<Failed> {
         Box::new(Failed {
             seed: self.seed,
             step,
-            why,
+            failure,
             inputs: self.inputs.clone(),
             trace: self.lines.join("\n"),
+            rejected: None,
             message,
         })
     }

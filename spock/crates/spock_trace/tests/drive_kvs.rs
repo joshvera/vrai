@@ -9,7 +9,7 @@ mod generated;
 mod store;
 
 use generated::{Applied, DriverError, Key, Map, Observation, SpockOption, State, TxId, Val};
-use spock_trace::{Spec, drive::Why};
+use spock_trace::{Spec, drive::Failure};
 use store::{Fault, Store};
 
 const SPEC: &str = "tests/drive/kvs.spock";
@@ -75,7 +75,7 @@ spock_trace::adapter!(Adapted, Kvs, generated);
 
 fn drive(
     fault: Option<Fault>,
-) -> Result<spock_trace::drive::Driven, Box<spock_trace::drive::Failed>> {
+) -> Result<spock_trace::drive::DriveReport, Box<spock_trace::drive::Failed>> {
     Spec::new(SPEC, Some("small")).drive().seeds(0..200).steps(30).disabled_every(4).run(|| {
         let mut store = Store::default();
         store.fault = fault;
@@ -102,7 +102,7 @@ fn the_store_conforms() {
 fn a_commit_without_conflict_check_diverges() {
     let failed = drive(Some(Fault::NoConflictCheck)).expect_err("the fault is caught");
     eprintln!("{failed}");
-    assert_eq!(failed.why, Why::Diverged);
+    assert_eq!(failed.failure, Failure::Conformance);
     assert_eq!(failed.inputs.last().map(|i| i.action.as_str()), Some("State::close_tx"));
 }
 
@@ -110,7 +110,7 @@ fn a_commit_without_conflict_check_diverges() {
 fn a_rollback_that_leaves_the_transaction_open_diverges() {
     let failed = drive(Some(Fault::RollbackKeepsOpen)).expect_err("the fault is caught");
     eprintln!("{failed}");
-    assert_eq!(failed.why, Why::Diverged);
+    assert_eq!(failed.failure, Failure::Conformance);
     assert_eq!(failed.inputs.last().map(|i| i.action.as_str()), Some("State::rollback_tx"));
 }
 
@@ -118,7 +118,7 @@ fn a_rollback_that_leaves_the_transaction_open_diverges() {
 fn refusing_an_enabled_open_fails() {
     let failed = drive(Some(Fault::TwoOpenAtMost)).expect_err("the fault is caught");
     eprintln!("{failed}");
-    assert_eq!(failed.why, Why::RefusedEnabled);
+    assert_eq!(failed.failure, Failure::RefusedEnabled);
     assert_eq!(failed.inputs.last().map(|i| i.action.as_str()), Some("State::open_tx"));
 }
 

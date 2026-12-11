@@ -52,24 +52,43 @@ states avoids that.
 
 ## The interface (implemented)
 
+The shape follows upstream 0.16's turmoil runner (`LEDGER.turmoil().seeds(..).coverage(..)
+.assert_conforms(..)`), so drive is a third way to produce a trace beside recording and
+simulating, under the same names:
+
 ```rust
 pub trait Adapter {
     fn inputs(&self) -> Vec<Input>;            // Action::all()
     fn apply(&mut self, input: &Input) -> Result<Applied, DriverError>;
     fn observe(&self) -> Result<Value, DriverError>;
+    fn saw(&mut self) -> Result<Vec<Value>, DriverError> { Ok(vec![]) }  // states seen mid-call
 }
 
 spock_trace::adapter!(Store, MyDriver, generated);   // from the generated Driver
 
-let driven = Spec::new("specs/kvs.spock", Some("small")).drive()
+let report = Spec::new("specs/kvs.spock", Some("small"))
+    .drive()
     .seeds(0..200).steps(30).disabled_every(4)
-    .run(|| Ok(Store(MyDriver::new())))?;
+    .coverage(Coverage::new().require_all_actions().require_all_fields().max_stutters(0))
+    .assert_conforms(|| Ok(Store(MyDriver::new())));
+// report: DriveReport { seeds_run, steps, refused, unsupported, taken, coverage: CoverageSuite }
 ```
 
 `Applied` and `DriverError` mirror driver contract v2: `Took | Refused | Unsupported` and
 `Broken | Unmodelled`. The user writes the generated `Driver` trait and nothing else. The
 `adapter!` macro bridges it to `Adapter`, so generated code keeps no dependency on
-`spock_trace`.
+`spock_trace`. `run` returns the failure instead of panicking. A failure is one of the
+turmoil runner's kinds, plus the refusal check it lacks:
+
+- `Runtime(DriverError)`
+- `Conformance`, with `spock trace`'s `Rejected` on the failing trace
+- `Coverage`
+- `RefusedEnabled`
+- `Spec`
+
+`Coverage` and `CoverageSuite` are the crate's own. Coverage is checked over all seeds
+together. A refusal's stutter line does not count against `max_stutters`, so the strict
+default (`max_stutters(0)`) works with refusal probes.
 
 ### One run
 
@@ -87,10 +106,30 @@ let driven = Spec::new("specs/kvs.spock", Some("small")).drive()
      `RefusedEnabled`. Otherwise observe and push a stutter line, which checks that the
      refusal changed nothing.
    - `Unsupported`: drop the input for the rest of the run.
-6. After the last step, call `finish` for the final closure under hidden steps.
+6. After the last step, call `finish` for the final closure under hidden steps. With
+   `coverage`, check the run's trace whole and add it to the suite.
 
 A failure carries the seed (`SPOCK_DRIVE_SEED` replays it), the inputs, the JSON-lines trace
 for `spock trace`, and the same report `spock trace` prints.
+
+### States seen during a call
+
+Observing after `apply` returns misses a state the system passes through inside one call.
+Upstream's socket.io finding is such a state: `delAll` emits `leave-room` while the socket's
+own index still lists the room. Upstream's cores observe at each event because they record
+from the target's own hooks. `Adapter::saw` gives drive the same reach. The adapter listens
+on the system's hooks (an event, a log record, a `spock_trace` collector) and returns the
+states it saw during the call, in order.
+
+Drive checks the states as a chain. It marks the session, then pushes each state as an
+unnamed line, which matches a stutter or steps of the model from the line before. Then it
+rewinds. The call's own named line is then checked from the state before the call, as
+without hooks.
+
+A state no chain of model steps explains fails the run. The failing trace ends with those
+unnamed lines, so `spock trace` rejects it too. `tests/drive_rooms.rs` shows this on a
+socket.io-like adapter: the stale event conforms when observed only after the call, and
+fails once the hook reports it.
 
 ### Nondeterminism
 
@@ -130,6 +169,8 @@ These are release builds in the cloud container.
 | cache `WriteBackLoses` | `background` | | | diverges |
 | cache, flush only | `hook` | 100 x 20 (301 flushes) | | conforms |
 | cache `FlushSkipsLast` | `hook` | | | diverges at `flush` |
+| rooms, events after both indexes change | `small` | 100 x 20, all actions, all fields, `max_stutters(0)` | | conforms; refusals don't count as stutters |
+| rooms, stale `leave-room` (as socket.io's `delAll`) | `small` | | | conforms when observed only after the call; fails at `leave_all` with the hook |
 
 The kvs driver has the same method bodies as the testbed's `drivers/kvs`. The generated code
 from this build is byte-identical to the testbed's `drivers/kvs/src/generated.rs`.
