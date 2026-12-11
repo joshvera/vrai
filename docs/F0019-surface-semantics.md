@@ -176,7 +176,7 @@ TLA definitions, `type_soundness`/`wd_adequacy` cases, an M3 case, and, for an a
 | `remove` (`mapOf` over `mapDom m` minus the key), `!=`, `>`, `>=`, `subset`, `has_key`, exclusive ranges, `elements`, `min`/`max` (only on `Set<Int>`, `lower.rs:2981`), multi-binder quantifiers, non-empty map literal (with `assert`) | elaborated | |
 | range-typed fields | elaborated to synthesized `type_ok` invariants checked before the model's own (RFD0001 "Types") | 113 |
 | `require let` | elaborated: `req (isCtor ..)` plus projections | 12 files |
-| fixed-width integers other than casts | Typed TLA `bv*` (no D1 or M3 route yet: `SpockIR.eval` and M3 `lowerE` refuse them) | 4 |
+| fixed-width integers other than casts | Typed TLA `bv*`; the typed translator diffs them against `SpockIR.eval` (M3 `lowerE` refuses them) | 4 |
 | user effects (`interface`, handlers; user-effects rev 9) | see "Effects" | 0 |
 | derived fields (F0012) | elaborated as the defining expression at each use | 0 |
 | `within(k)` | rejected in phase A | 4 files |
@@ -797,7 +797,13 @@ diff of every model beyond `elab`, which must be the lists `ci/tr_beyond_expecte
   result over `Nat`.
 
 Refused: a constant whose value needs itself (spock refuses it; it was a `letRec` that never
-returns). Not yet translated: bit vectors (4 models; `Front.lay` has no layout for them). On `tools/surface/cases` the translator
+returns). Bit vectors: `u8`..`i64` lay out as Typed TLA's `Ty.bv`. An unsuffixed literal takes
+the expected fixed-width type; `+ - *` are checked `bvArith`, `/ %` `bvDivRem`, `& | ^ << >>`
+`bvBitwise`, `wrapping_*`/`saturating_*` their modes, `to_<ty>` the checked `bvCast` (from `Int`
+or another width) and `to_int` `bvToInt`. `SpockIR.eval` runs `spock_ir::bitvec`'s operations on
+`Val.int`, and the IR reading retypes an integer at a fixed-width position. `ci/bitvec/ops.spock`
+puts every `u8`/`i8` operation at the type's bounds; its 58,146 states agree with spock's IR,
+errors included. On `tools/surface/cases` the translator
 accepts 29 models that spock refuses, all by spock's effect checks, which `check` does not
 mirror. The plain translator reads a model with effects with its handler substituted, as
 `elab` does, and refuses it where the effect form's handle discipline (`Handles.check`) refuses

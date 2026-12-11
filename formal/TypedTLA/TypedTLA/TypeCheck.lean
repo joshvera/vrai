@@ -98,6 +98,15 @@ def infer (Φ : FnTyEnv) (Γ : TyEnv) : Expr → Ann → Option Ty
       match infer Φ Γ e (a.kid 0) with
       | some (.bv s w) => some (.bv s w)
       | _ => none
+  | .bvCast s w e, a =>
+      match infer Φ Γ e (a.kid 0) with
+      | some .int => some (.bv s w)
+      | some (.bv _ _) => some (.bv s w)
+      | _ => none
+  | .bvToInt e, a =>
+      match infer Φ Γ e (a.kid 0) with
+      | some (.bv _ _) => some .int
+      | _ => none
   | .bvCmp _ e₁ e₂, a =>
       match infer Φ Γ e₁ (a.kid 0) with
       | some (.bv s w) => if infer Φ Γ e₂ (a.kid 1) = some (.bv s w) then some .bool else none
@@ -359,6 +368,15 @@ theorem infer_sound {e : Expr} : ∀ {Φ : FnTyEnv} {Γ : TyEnv} {a : Ann} {τ :
   | bvNot e ih =>
     intro Φ Γ a τ h; simp only [infer] at h; split at h
     · rename_i h₁; cases h; exact .bvNot (ih h₁)
+    · cases h
+  | bvCast s w e ih =>
+    intro Φ Γ a τ h; simp only [infer] at h; split at h
+    · rename_i h₁; cases h; exact .bvCastInt (ih h₁)
+    · rename_i h₁; cases h; exact .bvCastBv (ih h₁)
+    · cases h
+  | bvToInt e ih =>
+    intro Φ Γ a τ h; simp only [infer] at h; split at h
+    · rename_i h₁; cases h; exact .bvToInt (ih h₁)
     · cases h
   | bvCmp _ e₁ e₂ ih₁ ih₂ =>
     intro Φ Γ a τ h; simp only [infer] at h; split at h

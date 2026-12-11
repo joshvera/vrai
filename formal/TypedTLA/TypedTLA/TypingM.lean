@@ -61,6 +61,10 @@ inductive HasTypeM : FnTyEnv → TyEnv → Expr → Ty → Prop where
   | bvCmp {Φ Γ strict e₁ e₂ s w} :
       HasTypeM Φ Γ e₁ (.bv s w) → HasTypeM Φ Γ e₂ (.bv s w) →
       HasTypeM Φ Γ (.bvCmp strict e₁ e₂) .bool
+  | bvCastInt {Φ Γ s w e} : HasTypeM Φ Γ e .int → HasTypeM Φ Γ (.bvCast s w e) (.bv s w)
+  | bvCastBv {Φ Γ s w s' w' e} :
+      HasTypeM Φ Γ e (.bv s' w') → HasTypeM Φ Γ (.bvCast s w e) (.bv s w)
+  | bvToInt {Φ Γ e s w} : HasTypeM Φ Γ e (.bv s w) → HasTypeM Φ Γ (.bvToInt e) .int
   | letIn {Φ Γ x e₁ e₂ t₁ t₂} :
       HasTypeM Φ Γ e₁ t₁ → HasTypeM Φ (Γ.extend x t₁) e₂ t₂ → HasTypeM Φ Γ (.letIn x e₁ e₂) t₂
   | pair {Φ Γ e₁ e₂ t₁ t₂} :
@@ -385,6 +389,33 @@ theorem type_soundnessM {Φ : FnTyEnv} {Γ : TyEnv} {e : Expr} {τ : Ty} {δ : F
         rcases ht2 with ⟨hs, hw⟩; cases hs; cases hw
         simp only [evalBvBin, and_self, ↓reduceDIte] at hev
         cases hev; trivial
+  | bvCastInt _ ih =>
+    simp only [evalM] at hev
+    cases h1 : evalM m δ ρ _ with
+    | err => rw [h1] at hev; cases hev
+    | ok v1 =>
+      rw [h1] at hev
+      have ht1 := ih hEnv hFn h1
+      cases v1 <;> try (exact False.elim ht1)
+      all_goals (simp only [evalBvCast] at hev; split at hev <;> cases hev; exact ⟨rfl, rfl⟩)
+  | bvCastBv _ ih =>
+    simp only [evalM] at hev
+    cases h1 : evalM m δ ρ _ with
+    | err => rw [h1] at hev; cases hev
+    | ok v1 =>
+      rw [h1] at hev
+      have ht1 := ih hEnv hFn h1
+      cases v1 <;> try (exact False.elim ht1)
+      all_goals (simp only [evalBvCast] at hev; split at hev <;> cases hev; exact ⟨rfl, rfl⟩)
+  | bvToInt _ ih =>
+    simp only [evalM] at hev
+    cases h1 : evalM m δ ρ _ with
+    | err => rw [h1] at hev; cases hev
+    | ok v1 =>
+      rw [h1] at hev
+      have ht1 := ih hEnv hFn h1
+      cases v1 <;> try (exact False.elim ht1)
+      exact chk_typed hev
   | letIn _ _ ih1 ih2 =>
     simp only [evalM] at hev
     cases h1 : evalM m δ ρ _ with

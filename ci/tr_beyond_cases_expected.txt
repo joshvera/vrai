@@ -8,7 +8,9 @@ ci/nat/boundaries.spock shift
 ci/nat/boundaries.spock tag
 ci/nat/boundaries.spock through
 tools/surface/cases/case0002.spock m
+tools/surface/cases/case0010.spock m
 tools/surface/cases/case0011.spock sample
+tools/surface/cases/case0048.spock m
 tools/surface/cases/case0062.spock unlogged_losses
 tools/surface/cases/case0075.spock m
 tools/surface/cases/case0077.spock lossy
@@ -17,4 +19,6 @@ tools/surface/cases/case0078.spock m
 tools/surface/cases/case0079.spock jobs
 tools/surface/cases/case0080.spock m
 tools/surface/cases/case0083.spock hiding
+tools/surface/cases/case0086.spock m
 tools/surface/cases/case0087.spock m
+tools/surface/cases/case0234_bv_untyped_literals.spock m

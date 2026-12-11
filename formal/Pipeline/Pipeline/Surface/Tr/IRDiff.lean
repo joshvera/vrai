@@ -44,10 +44,25 @@ def predsOf (st : _root_.Surface.Check.St) (S : Ty) :
    (fns fun ps => ps.length == 2 && ps.all isState).map fun f =>
      (f, (·.e) <$> stepPred st S (fnRef owner f)))
 
+/-- An IR value read back (`back`) at the translator's layout `τ`: a fixed-width value, which
+the IR evaluator holds as the `Int` it denotes, is the bit vector at its type. The order of
+values is unchanged (a bit vector orders by the `Int` it denotes), so sets and maps stay
+canonical. -/
+partial def retype : TypedTLA.Ty → TypedTLA.Val → TypedTLA.Val
+  | .bv s w, .int n => .bv s w (BitVec.ofInt w.bits n)
+  | .pair a b, .pair x y => .pair (retype a x) (retype b y)
+  | .sum a _, .inl x => .inl (retype a x)
+  | .sum _ b, .inr y => .inr (retype b y)
+  | .set t, .set xs => .set (xs.map (retype t))
+  | .map k v, .map es => .map (es.map fun (x, y) => (retype k x, retype v y))
+  | .seq t, .seq xs => .seq (xs.map (retype t))
+  | _, v => v
+
 /-- The translator's reading of a model, for the diff against the IR. -/
 def reading (st : _root_.Surface.Check.St) (t : TFull) : Reading :=
   let (preds, stepPreds) := predsOf st t.model.S
   { model := t.model.M, state := t.state
+    place := fun v => pure (retype t.model.S v)
     invNames := t.invNames.filter (· != typesName)
     types := ((t.invNames.zip t.model.M.invs).lookup typesName).toList
     preds, stepPreds
