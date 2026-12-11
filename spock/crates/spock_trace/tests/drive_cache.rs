@@ -12,7 +12,10 @@ mod hook;
 #[path = "drive/cache_store.rs"]
 mod store;
 
-use spock_trace::drive::{Drive, DriveReport, Failed, Failure};
+use serde_json::json;
+use spock_trace::drive::{
+    Adapter, Applied, Drive, DriveReport, DriverError, Failed, Failure, Input, Value,
+};
 use store::{Cache, Fault};
 
 const SPEC: &str = "tests/drive/cache.spock";
@@ -124,4 +127,56 @@ fn a_flush_that_skips_a_key_diverges() {
     eprintln!("{failed}");
     assert_eq!(failed.failure, Failure::Conformance);
     assert_eq!(failed.inputs.last().map(|i| i.action.as_str()), Some("State::flush"));
+}
+
+/// A cache whose listeners see a put publish every held-back write to disk, which the put
+/// then takes back: each state is a state of the model (a flush, then the put from before
+/// it), but the run can't go from the first to the second, as durable writes stay durable.
+struct Retracts {
+    hook: Hook,
+    seen: Vec<Value>,
+}
+
+impl Adapter for Retracts {
+    fn inputs(&self) -> Vec<Input> {
+        self.hook.inputs()
+    }
+
+    fn apply(&mut self, input: &Input) -> Result<Applied, DriverError> {
+        if input.action == "State::put" {
+            // What a listener sees mid-call: every held-back key on disk, none held back.
+            let mut published = self.hook.observe()?;
+            let pending = published["pending"].clone();
+            for (k, entry) in pending.as_array().into_iter().flatten().enumerate() {
+                if entry[1] != json!("None") {
+                    published["durable"][k][1] = entry[1].clone();
+                }
+                published["pending"][k][1] = json!("None");
+            }
+            self.seen.push(published);
+        }
+        self.hook.apply(input)
+    }
+
+    fn observe(&self) -> Result<Value, DriverError> {
+        self.hook.observe()
+    }
+
+    fn saw(&mut self) -> Result<Vec<Value>, DriverError> {
+        Ok(std::mem::take(&mut self.seen))
+    }
+}
+
+/// Each state seen during a call is a state some behavior passes through, and so is the state
+/// after it: the run fails because the second doesn't follow from the first.
+#[test]
+fn a_state_after_the_call_that_does_not_follow_from_those_seen_during_it_fails() {
+    let failed = Drive::new(SPEC, Some("hook"))
+        .seeds(0..100)
+        .steps(20)
+        .run(|| Ok(Retracts { hook: Hook(OnRequest(Cache::on_flush())), seen: Vec::new() }))
+        .expect_err("the retraction is caught");
+    eprintln!("{failed}");
+    assert_eq!(failed.failure, Failure::Conformance);
+    assert!(failed.message.contains("doesn't follow from those seen during"), "{failed}");
 }

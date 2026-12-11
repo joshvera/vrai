@@ -121,12 +121,19 @@ from the target's own hooks. `Adapter::saw` gives drive the same reach. The adap
 on the system's hooks (an event, a log record, a `spock_trace` collector) and returns the
 states it saw during the call, in order.
 
-Drive checks the states as a chain. It marks the session, then pushes each state as an
-unnamed line, which matches a stutter or steps of the model from the line before. Then it
-rewinds. The call's own named line is then checked from the state before the call, as
-without hooks.
+Drive checks the states as a chain that ends at the state after the call. It marks the
+session, then pushes each state seen and then the state after the call as unnamed lines; an
+unnamed line matches a stutter or steps of the model from the line before. Then it rewinds.
+The call's own named line is then checked from the state before the call, as without hooks.
+So the run passes through every state seen, in order, ends where the call left the system,
+and the model takes the input from the state before to the state after.
 
-A state no chain of model steps explains fails the run. The failing trace ends with those
+A state no chain of model steps explains fails the run, and so does a state after the call
+that doesn't follow from the last state seen. The second was a gap in the first version,
+which checked only the states seen: `tests/drive_cache.rs` has a put whose listener sees
+every held-back write published to disk, which the put then takes back. Each state is the
+model's (after a flush, and after the put), but durable writes stay durable, so the second
+can't follow the first. The failing trace ends with those
 unnamed lines, so `spock trace` rejects it too. `tests/drive_rooms.rs` shows this on a
 socket.io-like adapter: the stale event conforms when observed only after the call, and
 fails once the hook reports it.

@@ -438,13 +438,16 @@ impl Run<'_, '_> {
             self.inputs.push(input.clone());
             let applied = system.apply(input).map_err(|e| self.driver(step, e))?;
             let seen = system.saw().map_err(|e| self.driver(step, e))?;
-            self.inside(step, input, seen)?;
+            let end = match applied {
+                Applied::Unsupported(_) if seen.is_empty() => Value::Null,
+                _ => system.observe().map_err(|e| self.driver(step, e))?,
+            };
+            self.inside(step, input, seen, &end)?;
             match applied {
                 Applied::Took => {
-                    let observed = system.observe().map_err(|e| self.driver(step, e))?;
                     self.push(
                         step,
-                        json!({ "action": input.action, "args": input.args, "state": observed }),
+                        json!({ "action": input.action, "args": input.args, "state": end }),
                     )?;
                     driven.steps += 1;
                     *driven.taken.entry(input.action.clone()).or_default() += 1;
@@ -458,8 +461,7 @@ impl Run<'_, '_> {
                         return Err(self.fail(step, Failure::RefusedEnabled, message));
                     }
                     // A refusal changes nothing: the state after is the state before.
-                    let observed = system.observe().map_err(|e| self.driver(step, e))?;
-                    self.push(step, json!({ "stutter": true, "state": observed }))?;
+                    self.push(step, json!({ "stutter": true, "state": end }))?;
                     self.refusals += 1;
                     driven.refused += 1;
                 }
@@ -477,17 +479,25 @@ impl Run<'_, '_> {
         Ok(())
     }
 
-    /// Checks `seen`, the states the system was in during `input`'s call, in order: each one
-    /// the one before it (the state before the call, first) or steps of the model from it.
-    /// The session is as it was after, and the call's own line is checked from the state
-    /// before it, as without hooks.
-    fn inside(&mut self, step: u32, input: &Input, seen: Vec<Value>) -> Result<(), Box<Failed>> {
+    /// Checks `seen`, the states the system was in during `input`'s call, in order, and then
+    /// `end`, the state after it: each one the one before it (the state before the call, first)
+    /// or steps of the model from it, so the run goes through every state seen and ends where
+    /// the call left it. The session is as it was after, and the call's own line is checked
+    /// from the state before it, as without hooks: the model takes `input` to `end`.
+    fn inside(
+        &mut self,
+        step: u32,
+        input: &Input,
+        seen: Vec<Value>,
+        end: &Value,
+    ) -> Result<(), Box<Failed>> {
         if seen.is_empty() {
             return Ok(());
         }
         let mark = self.session.mark();
         let mut lines = Vec::new();
-        for state in seen {
+        let last = seen.len();
+        for (k, state) in seen.into_iter().chain([end.clone()]).enumerate() {
             let line = json!({ "state": state });
             let event = self.event(line.clone(), (self.lines.len() + lines.len()) as u32 + 1)?;
             lines.push(line.to_string());
@@ -497,7 +507,12 @@ impl Run<'_, '_> {
                 // it too.
                 self.lines.extend(lines);
                 let mut failed = self.diverged(step, None);
-                failed.message = format!("a state seen during {input}:\n{}", failed.message);
+                let what = if k < last {
+                    format!("a state seen during {input}")
+                } else {
+                    format!("the state after {input} doesn't follow from those seen during it")
+                };
+                failed.message = format!("{what}:\n{}", failed.message);
                 return Err(failed);
             }
         }
