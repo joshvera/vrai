@@ -1,6 +1,7 @@
 name: lean
 on:
-  push:
+  # Pull requests and pushes to main run it through gate.yml, which holds its paths.
+  workflow_call:
   workflow_dispatch:
 jobs:
   build:

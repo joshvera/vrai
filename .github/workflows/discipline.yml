@@ -1,7 +1,7 @@
 name: discipline
 on:
-  push:
-    paths: ["spock/**", "formal/Discipline/**", "formal/SpockIR/**", "formal/Composed/**", "tools/spock/**", "ci/discipline*", ".github/workflows/discipline.yml", ".github/actions/lean/**"]
+  # Pull requests and pushes to main run it through gate.yml, which holds its paths.
+  workflow_call:
   workflow_dispatch:
 jobs:
   # The effects discipline (opacity, linearity, commit) checked in Lean on every effect model:

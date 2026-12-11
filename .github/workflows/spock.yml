@@ -1,7 +1,7 @@
 name: spock
 on:
-  push:
-    paths: ["spock/**", "ci/proof_certs.sh", ".github/workflows/spock.yml"]
+  # Pull requests and pushes to main run it through gate.yml, which holds its paths.
+  workflow_call:
   workflow_dispatch:
 jobs:
   # Until F0018's M12 these two jobs were part of `certificates`, with the emission and check

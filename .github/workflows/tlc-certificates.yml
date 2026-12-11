@@ -1,7 +1,7 @@
 name: tlc-certificates
 on:
-  push:
-    paths: ["tlc/**", "formal/Cert/**", "formal/SpockIR/**", "spock/**", "ci/live_weak.spock.tail", ".github/workflows/tlc-certificates.yml"]
+  # Pull requests and pushes to main run it through gate.yml, which holds its paths.
+  workflow_call:
   workflow_dispatch:
 jobs:
   # TLC dumps the state graphs of refinements from tlaplus/Examples, their fairness derived

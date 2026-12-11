@@ -4,8 +4,8 @@ name: parser-roundtrip
 # after the formatter and after an independent printer of the tree. `cargo test` runs a few
 # thousand of each; this job runs more, under a fresh seed per run, and logs the seed.
 on:
-  push:
-    paths: ["spock/crates/spock_syntax/**", "spock/**/*.spock", "ci/**/*.spock", "formal/**/*.spock", ".github/workflows/parser-roundtrip.yml"]
+  # Pull requests and pushes to main run it through gate.yml, which holds its paths.
+  workflow_call:
   workflow_dispatch:
     inputs:
       seed:

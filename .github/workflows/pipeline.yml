@@ -1,9 +1,7 @@
 name: pipeline
 on:
-  push:
-    paths: ["formal/Pipeline/**", "formal/TypedTLA/**", "formal/Composed/**", "formal/SpockIR/**", "formal/Cert/**", ".github/workflows/pipeline.yml",
-            "tools/spock/ast_dump.rs", "tools/spock/ir_dump.rs", "ci/elabdiff.py", "ci/elab_mutants_expected.txt", "ci/refines_expected.txt", "ci/fair/**", "ci/vacuous/**", "ci/overflow/**", "ci/live/**", "ci/effects/**", "ci/effects_expected.txt",
-            "spock/specs/**", "spock/examples/**", "spock/crates/spock_syntax/**", "spock/crates/spock_types/**"]
+  # Pull requests and pushes to main run it through gate.yml, which holds its paths.
+  workflow_call:
   workflow_dispatch:
 jobs:
   build:

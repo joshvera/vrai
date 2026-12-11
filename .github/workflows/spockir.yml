@@ -1,7 +1,7 @@
 name: spockir
 on:
-  push:
-    paths: ["formal/SpockIR/**", "formal/Composed/**", "formal/Cert/**", "spock/**", "tools/spock/**", "ci/**", ".github/workflows/spockir.yml", ".github/actions/lean/**"]
+  # Pull requests and pushes to main run it through gate.yml, which holds its paths.
+  workflow_call:
   workflow_dispatch:
 env:
   # The spock fork commit whose IR the Lean mirror's encoder follows (the round trip). The

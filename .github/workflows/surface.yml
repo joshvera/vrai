@@ -1,7 +1,7 @@
 name: surface
 on:
-  push:
-    paths: ["spock/crates/spock_syntax/**", "spock/crates/spock_types/**", "spock/specs/**", "spock/examples/**", "spock/bench/effects/**", "formal/Surface/**", "tools/surface/**", ".github/workflows/surface.yml", ".github/actions/lean/**"]
+  # Pull requests and pushes to main run it through gate.yml, which holds its paths.
+  workflow_call:
   workflow_dispatch:
 jobs:
   # F0019: the Lean surface semantics reads the parser's trees as ast_dump writes them; its
