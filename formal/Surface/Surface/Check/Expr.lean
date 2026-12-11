@@ -2471,11 +2471,13 @@ def actionCallAt (depth : Nat) (e : Expr) : M (Option ActionCall) :=
         if params.head? != some r.ty then
           err m.span s!"{key} doesn't take `self`; call it as `{key}(..)`"
         let _ ← callArgs args params.tail key e.sp
+        noteRes m.span (.fn key)
         return some ⟨key, params, ret⟩
       | .call (.mk (.path p) _) args =>
         let key ← qualify p
         let some (.action params ret) := (← get).callables.get? key | return none
         let _ ← callArgs args params key e.sp
+        noteRes p.span (.fn key)
         return some ⟨key, params, ret⟩
       | _ => return none
 

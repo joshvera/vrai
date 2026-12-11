@@ -170,3 +170,32 @@ def inject : (ts : List Ty) → (i : Nat) → STm Φ Γ → E (Tm Φ Γ (Front.s
 end Tm
 
 end Pipeline.Surface.Tr
+
+namespace Pipeline.Surface.Tr
+
+open TypedTLA
+
+/-- An action with its typing: every state it yields has type `τ`. -/
+structure Ta (Φ : FnTyEnv) (Γ : TyEnv) (τ : Ty) where
+  a : Action
+  ok : HasActionTypeM Φ Γ a τ
+
+namespace Ta
+
+variable {Φ : FnTyEnv} {Γ : TyEnv} {τ : Ty}
+
+def ret (e : Tm Φ Γ τ) : Ta Φ Γ τ := ⟨.ret e.e, .ret e.ok⟩
+def letAct {t} (x : Var) (e : Tm Φ Γ t) (a : Ta Φ (Γ.extend x t) τ) : Ta Φ Γ τ :=
+  ⟨.letAct x e.e a.a, .letAct e.ok a.ok⟩
+def req (c : Tm Φ Γ .bool) (a : Ta Φ Γ τ) : Ta Φ Γ τ := ⟨.req c.e a.a, .req c.ok a.ok⟩
+def oneOf {t} (x : Var) (d : Tm Φ Γ (.set t)) (a : Ta Φ (Γ.extend x t) τ) : Ta Φ Γ τ :=
+  ⟨.oneOf x d.e a.a, .oneOf d.ok a.ok⟩
+/-- The branches of an `any`, with the typing of the `any`. -/
+def branches : List (Ta Φ Γ τ) → { bs : List Action // HasActionTypeM Φ Γ (.any bs) τ }
+  | [] => ⟨[], .anyNil⟩
+  | a :: rest => let r := branches rest; ⟨a.a :: r.1, .anyCons a.ok r.2⟩
+def any (as : List (Ta Φ Γ τ)) : Ta Φ Γ τ := let r := branches as; ⟨.any r.1, r.2⟩
+
+end Ta
+
+end Pipeline.Surface.Tr

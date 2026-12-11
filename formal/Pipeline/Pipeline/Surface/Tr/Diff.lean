@@ -1,7 +1,7 @@
 import Surface.Json
 import Pipeline.Surface.Cli
 import Pipeline.Surface.Erase
-import Pipeline.Surface.Tr.Expr
+import Pipeline.Surface.Tr.Action
 import Pipeline.Typing
 
 /-!
@@ -84,6 +84,34 @@ def statePred (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (ref : SExpr) :
   let .mk stmts tail _ := f.body
   trBlockAt 1000 .empty (Pipeline.Model.selfTy S) cx .bool stmts tail
 
+/-- `alphaEq` on actions. -/
+def alphaEqA (n : Nat) (env : List (TypedTLA.Var × TypedTLA.Var)) :
+    TypedTLA.Action → TypedTLA.Action → Bool
+  | .ret a, .ret b => alphaEq n env a b
+  | .letAct x a p, .letAct y b q => alphaEq n env a b && alphaEqA n ((x, y) :: env) p q
+  | .req a p, .req b q => alphaEq n env a b && alphaEqA n env p q
+  | .oneOf x a p, .oneOf y b q => alphaEq n env a b && alphaEqA n ((x, y) :: env) p q
+  | .any ps, .any qs => ps.length == qs.length && alphasA n env ps qs
+  | _, _ => false
+where
+  alphasA (n : Nat) (env : List (TypedTLA.Var × TypedTLA.Var)) :
+      List TypedTLA.Action → List TypedTLA.Action → Bool
+    | p :: ps, q :: qs => alphaEqA n env p q && alphasA n env ps qs
+    | _, _ => true
+
+/-- The action `init` or `next` of a model (`Elab.elabParts`), with or without `self`. -/
+def stepAct (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (ref : SExpr) (withSelf : Bool) :
+    E (Σ Γ, Ta .empty Γ S) := do
+  let .mk (.path p) _ := ref | throw "translator: an action that is not a name"
+  let key := "::".intercalate (p.segments.map (·.text))
+  let some (f, u) := st.fnDefs.get? key | throw s!"translator: no action {key}"
+  let fname := f.name.text
+  let cx : Cx := { st, unit := u, fn := fname, self := if withSelf then some "self" else none,
+                   stack := [fname] }
+  let .mk stmts tail _ := f.body
+  let Γ : TypedTLA.TyEnv := if withSelf then Pipeline.Model.selfTy S else fun _ => none
+  return ⟨Γ, ← trBlockA 1000 .empty Γ cx S (Out.top S) stmts tail⟩
+
 def trdiff (graphs : String) : IO UInt32 := do
   let mut same : Nat := 0
   let mut differ : List String := []
@@ -105,6 +133,20 @@ def trdiff (graphs : String) : IO UInt32 := do
       let .ok st := Front.run g m | continue
       let .ok r := elabFull f m defaultFuel deps | continue
       let some S := st.stateTy.bind (Front.lay st Front.layDepth) | continue
+      for (k, withSelf, ea) in [("init", false, r.model.init), ("next", true, r.model.next)] do
+        let some ref := setting st k | continue
+        compared := compared + 1
+        match stepAct st S ref withSelf with
+        | .ok ⟨_, t⟩ =>
+          if alphaEqA 100000 [] t.a ea then same := same + 1
+          else
+            differ := s!"{entry.path} {m}: {k}" :: differ
+            if (← IO.getEnv "TRDIFF_SHOW").isSome then
+              IO.eprintln s!"translator: {repr t.a}\nelab: {repr ea}"
+        | .error e =>
+          if (← IO.getEnv "TRDIFF_SHOW").isSome then IO.eprintln s!"refused {entry.path} {m} {k}: {e}"
+          let reason := (e.splitOn " at ").head!
+          refused := refused.insert reason (refused.getD reason 0 + 1)
       let refs := ((setting st "invariants").map listOf).getD []
       let elabInvs := r.model.invs.drop (r.model.invs.length - refs.length)
       for (ref, ei) in refs.zip elabInvs do
@@ -120,7 +162,7 @@ def trdiff (graphs : String) : IO UInt32 := do
           if (← IO.getEnv "TRDIFF_SHOW").isSome then IO.eprintln s!"refused {entry.path} {m}: {e}"
           let reason := (e.splitOn " at ").head!
           refused := refused.insert reason (refused.getD reason 0 + 1)
-  IO.println (Json.mkObj [("invariants", toJson compared), ("same", toJson same),
+  IO.println (Json.mkObj [("compared", toJson compared), ("same", toJson same),
     ("differ", toJson differ.length),
     ("refused", toJson (refused.fold (fun n _ k => n + k) 0))]).compress
   for (reason, n) in refused.toList.mergeSort (fun a b => a.2 ≥ b.2) do

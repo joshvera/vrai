@@ -720,10 +720,11 @@ Implemented form: a translator `Pipeline/Surface/Tr/*` beside `elab`, over `Surf
 `check` also records what each name resolves to (`St.resAt`: local, constant, atom, constructor,
 function), each binder pattern's type (`St.patTy`), each function with its unit (`St.fnDefs`)
 and each range bound's expression (`St.boundExprs`). Each translation step returns a `Tm Φ Γ τ`,
-a Typed TLA term with its `HasTypeM` derivation, so (A) holds by construction for whatever the
-translator accepts. `pipeline trdiff` (CI) compares its state invariants with `elab`'s up to
-the names of bound variables: 366 of 371 corpus invariants are the same term, none differ, and
-the rest are refused (`translator: not yet ..`). Atoms are numbered from 0 per type, as `elab`
+a Typed TLA term with its `HasTypeM` derivation, and each step of an action a `Ta Φ Γ τ`, an
+action with its `HasActionTypeM` derivation, so (A) holds by construction for whatever the
+translator accepts. `pipeline trdiff` (CI) compares its `init`, `next` and state invariants
+with `elab`'s up to the names of bound variables: on the corpus 824 of 839 are the same term,
+none differ, and the rest are refused (`translator: not yet ..`). Atoms are numbered from 0 per type, as `elab`
 without symmetry blocks. The translator replaces `elab` when it covers what `elab` accepts.
 
 ## Status after S2
