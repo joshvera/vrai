@@ -12,7 +12,7 @@ mod hook;
 #[path = "drive/cache_store.rs"]
 mod store;
 
-use spock_trace::drive::{Drive, Driven, Failed, Why};
+use spock_trace::drive::{Drive, DriveReport, Failed, Failure};
 use store::{Cache, Fault};
 
 const SPEC: &str = "tests/drive/cache.spock";
@@ -80,7 +80,7 @@ impl hook::Driver for OnRequest {
 spock_trace::adapter!(Background, OnItsOwn, background);
 spock_trace::adapter!(Hook, OnRequest, hook);
 
-fn background(fault: Option<Fault>) -> Result<Driven, Box<Failed>> {
+fn background(fault: Option<Fault>) -> Result<DriveReport, Box<Failed>> {
     Drive::new(SPEC, Some("background")).seeds(0..100).steps(20).run(|| {
         let mut cache = Cache::write_behind(2);
         cache.fault = fault;
@@ -88,7 +88,7 @@ fn background(fault: Option<Fault>) -> Result<Driven, Box<Failed>> {
     })
 }
 
-fn hook(fault: Option<Fault>) -> Result<Driven, Box<Failed>> {
+fn hook(fault: Option<Fault>) -> Result<DriveReport, Box<Failed>> {
     Drive::new(SPEC, Some("hook")).seeds(0..100).steps(20).run(|| {
         let mut cache = Cache::on_flush();
         cache.fault = fault;
@@ -108,7 +108,7 @@ fn write_backs_on_its_own_match_hidden_steps() {
 fn a_write_back_that_loses_the_value_diverges() {
     let failed = background(Some(Fault::WriteBackLoses)).expect_err("the fault is caught");
     eprintln!("{failed}");
-    assert_eq!(failed.why, Why::Diverged);
+    assert_eq!(failed.failure, Failure::Conformance);
 }
 
 #[test]
@@ -122,6 +122,6 @@ fn write_backs_on_flush_match_the_hook() {
 fn a_flush_that_skips_a_key_diverges() {
     let failed = hook(Some(Fault::FlushSkipsLast)).expect_err("the fault is caught");
     eprintln!("{failed}");
-    assert_eq!(failed.why, Why::Diverged);
+    assert_eq!(failed.failure, Failure::Conformance);
     assert_eq!(failed.inputs.last().map(|i| i.action.as_str()), Some("State::flush"));
 }
