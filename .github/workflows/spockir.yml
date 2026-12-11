@@ -1,7 +1,7 @@
 name: spockir
 on:
-  push:
-    paths: ["formal/SpockIR/**", "formal/Composed/**", "formal/Cert/**", "spock/**", "tools/spock/**", "ci/**", ".github/workflows/spockir.yml", ".github/actions/lean/**"]
+  # Pull requests and pushes to main run it through gate.yml, which holds its paths.
+  workflow_call:
   workflow_dispatch:
 env:
   # The spock fork commit whose IR the Lean mirror's encoder follows (the round trip). The
@@ -13,7 +13,7 @@ env:
   SPOCK_SYM_REV: 6dbf6807e95bbb515c136c15ec57952db9a9864d
 jobs:
   roundtrip:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
@@ -52,7 +52,7 @@ jobs:
   # (Cert.Spock's World: the mapping, the spec's steps, the fairness instances; F0014, "The
   # walk diff"). formal/Pipeline diffs elabRefine against the same World.
   walks:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
@@ -148,7 +148,7 @@ jobs:
   # this copy only. Walks of every corpus model with a symmetry, spock's symmetry corpus and
   # 300 specs of its symmetry fuzz.
   symwalks:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
@@ -209,7 +209,7 @@ jobs:
   # checks each model on spock's VM too, which must answer exactly as the machine code. A few
   # minutes, most of it the vouchers' 216 renamings in Lean.
   symeffects:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
