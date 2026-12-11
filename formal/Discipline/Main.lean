@@ -5,9 +5,10 @@ open SpockIR Discipline
 
 /-!
 `discipline IR.json…`: for each exported model, translate `init` and every action of the state
-into the source calculus and decide `WT` and `SCommitted` of each term (`disciplineB`). Prints
-one JSON line per model: its verdict, and per action `ok` with the term's size and operations,
-or the reason it was refused. Exit status 1 if any model with interface operations has a refused
+into the source calculus and decide `WT` and `SCommittedR` of each term (`disciplineRB`: a read
+is not a commit point). Prints one JSON line per model: its verdict, and per action `ok` with
+the term's size and operations (and, with reads, their number and whether the term is also
+`SCommitted` with reads counted as operations), or the reason it was refused. Exit status 1 if any model with interface operations has a refused
 action; a model outside the calculus (`layout`) is reported, not failed, unless `--strict`
 (`ci/discipline.sh` pins which models may be outside). Each line also lists the model's
 invariants, constraints and view that read the handler's state: properties are not checked.
@@ -24,11 +25,15 @@ def readJson (path : String) : IO Json := do
   | .error e => throw (IO.userError s!"{path}: {e}")
 
 inductive Verdict where
-  | ok (size ops : Nat)
+  /-- Accepted: well typed and committed with reads (`disciplineRB`); `strict` when also
+  committed with every read counted as an operation (`disciplineB`). -/
+  | ok (size ops reads : Nat) (strict : Bool)
   | refused (why : String)
 
 def Verdict.json : Verdict → Json
-  | .ok size ops => Json.mkObj [("ok", Json.bool true), ("size", toJson size), ("ops", toJson ops)]
+  | .ok size ops reads strict =>
+    Json.mkObj ([("ok", Json.bool true), ("size", toJson size), ("ops", toJson ops)] ++
+      if reads = 0 then [] else [("reads", toJson reads), ("strict", Json.bool strict)])
   | .refused why => Json.mkObj [("ok", Json.bool false), ("why", Json.str why)]
 
 def Discipline.BridgeVerdict.json : BridgeVerdict → Json
@@ -47,8 +52,8 @@ def checkAction (L : Layout) (a : ActionId) : Verdict :=
   | .error why => .refused why
   | .ok t =>
     if !wtB [t.fr] t.ℓ t.term then .refused "the term is not well typed (WT)"
-    else if !committedB t.term then .refused "the term is not committed (SCommitted)"
-    else .ok t.term.size t.term.ops
+    else if !committedRB t.term then .refused "the term is not committed (SCommittedR)"
+    else .ok t.term.size t.term.ops t.term.reads (committedB t.term)
 
 /-- One model: `(line, failed)`. -/
 def checkModel (path : String) (strict : Bool) (cap : Nat) : IO (Json × Bool) := do
