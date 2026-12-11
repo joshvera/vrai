@@ -89,15 +89,17 @@ pub struct TraceArgs {
     /// --max-inconclusive).
     #[arg(long)]
     strict: bool,
-    /// Check a run a line at a time, as a driver walks it: read requests on stdin, one JSON
-    /// object per line (`push`, `peek`, `enabled`, `finish`, `reset`), and answer each with
-    /// a line of JSON on stdout. The model is compiled once, and a `peek` judges a probe
-    /// without replaying the run before it. The coverage gates apply at `finish`.
-    #[arg(long, conflicts_with_all = ["trace", "log", "strict", "depth_first"])]
+    /// Plumbing for drive libraries (F0022), not for users, so it is left out of --help:
+    /// check a run a line at a time, as a driver walks it. It reads requests on stdin, one
+    /// JSON object per line, and answers each with a line of JSON on stdout; the protocol and
+    /// its version are documented in `trace/session.rs`. The model is compiled once, and a
+    /// `peek` judges a probe without replaying the run before it. The coverage gates apply at
+    /// `finish`.
+    #[arg(long, hide = true, conflicts_with_all = ["trace", "log", "strict", "depth_first"])]
     session: bool,
     /// With --session, how many values its runs may intern before a `reset` opens a new
     /// session, recompiling the model, to release them: `reset` alone keeps them.
-    #[arg(long, value_name = "N", default_value_t = 1 << 20, requires = "session")]
+    #[arg(long, value_name = "N", default_value_t = 1 << 20, requires = "session", hide = true)]
     session_values: usize,
     /// With --strict, how many refusals may be inconclusive before the check fails.
     #[arg(long, value_name = "N", default_value_t = 0, requires = "strict")]

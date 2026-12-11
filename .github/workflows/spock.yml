@@ -30,12 +30,36 @@ jobs:
         run: |
           sudo apt-get install -y -q z3
           rustup toolchain install 1.97 --profile minimal
-          cargo +1.97 test -q --no-fail-fast -p spock_ir -p spock_types -p spock_engine -p spock-cli
+          cargo +1.97 test -q --no-fail-fast -p spock_ir -p spock_types -p spock_engine -p spock-cli -p spock_trace
           cargo +1.97 test -q -p spock_smt --test sum_expansion --test constrained --test ranking
       - name: the theater review's wrong answers, answered by spock (ci/wrong_answers.sh)
         run: |
           (cd spock && cargo +1.97 build -q --bin spock)
           ci/wrong_answers.sh spock/target/debug/spock
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+      - name: the spock-trace packages, Python, TypeScript and Ruby (plugins, F0022 drive)
+        env:
+          SPOCK_BIN: ${{ github.workspace }}/spock/target/debug/spock
+        run: |
+          python3 -m pip install -q pytest
+          (cd spock/plugins/pypi/spock-trace && PYTHONPATH=src python3 -m pytest -q -p no:cacheprovider tests)
+          (cd spock/plugins/npm/spock-trace && npm install --no-audit --no-fund && npm test)
+          (cd spock/plugins/rubygems/spock-trace && ruby -Ilib -Itest -e 'Dir["test/*_test.rb"].each { |f| require_relative f }')
+      - name: quint-connect-ts and drive on the same cache, one test per difference (plugins/compare)
+        working-directory: spock/plugins/compare/quint-connect
+        env:
+          SPOCK_BIN: ${{ github.workspace }}/spock/target/debug/spock
+        run: |
+          npm install --no-audit --no-fund
+          PATH=$PWD/node_modules/.bin:$PATH npm test
+      - name: drive in Rust, Python, TypeScript and Ruby makes the same runs (plugins/crosscheck.py)
+        run: |
+          SPOCK_BIN=spock/target/debug/spock CARGO="cargo +1.97" python3 spock/plugins/crosscheck.py
   # F0017 M1c: `spock prove` proves ewd998's `small`, `four`, `five` and `six` as constrained
   # models under checked 64-bit integers, each in under 5 s; `four` without `qb`, `four`
   # without its constraint and two more seeded mutants must fail.

@@ -187,6 +187,30 @@ step costs one `enabled_many` and one `push` on the in-process session: about 50
 on kvs, including JSON-to-`Event` reading. The testbed spends that time on a pipe round trip
 to a subprocess.
 
+## Other languages (implemented)
+
+Python, TypeScript and Ruby drive from upstream's per-language `spock-trace` packages,
+vendored under `spock/plugins/` (see its README for the fork's changes). Each gains a `drive`
+beside the recorder: Python `spock_trace.drive`, npm `drive`, Ruby `Spock::Trace.drive`. They
+reuse the packages' report, error, binary lookup and coverage types: a failure is a
+`SpockConformanceError` (Ruby `ConformanceError`) carrying the seed, the inputs and the run,
+and the result carries `seeds_run` and a `CoverageTracker`, as the turmoil runner reports.
+States seen during a call come from the packages' own hooks: whatever the system records on
+the active recorder during `apply` (`emit_observe`, `getActiveRecorder()`), plus an optional
+adapter `saw()`.
+
+They speak `spock trace SPEC --model M --session`, the stdio wrapper over the same `Session`.
+The session is plumbing for these libraries, not a user interface: `--session` is hidden
+from `--help`, and the protocol is documented in `crates/spock/src/trace/session.rs` with a
+version, `{"protocol": true}` → `{"kind": "protocol", "version": 1}`, which each package checks
+first. A change that breaks a library raises it; a new request does not. This change adds two
+requests: `protocol`, and `inputs`, which returns `Action::all()` as `{action, args}` objects
+from the same code the Rust generator uses, so a package needs no generated code.
+
+Every package draws from the same SplitMix64, so a seed gives the same run in every
+language. `spock/plugins/crosscheck.py` drives the write-behind cache from all four and
+compares every seed's trace: 100 seeds on each of the two models are identical.
+
 ## Next (proposal)
 
 1. **Codegen emits the bridge.** `spock types --lang rust --drive` writes the `Adapter` impl

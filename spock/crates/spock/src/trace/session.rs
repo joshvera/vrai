@@ -3,6 +3,12 @@
 //! whether the model would take it, without replaying the run so far: the model is loaded and
 //! compiled once, and each answer costs one step of the check.
 //!
+//! This is plumbing for drive libraries, not a user interface (F0022). Users write an adapter
+//! and call `drive` in their language (`spock_trace::drive` in Rust, the `spock-trace`
+//! packages under `plugins/` elsewhere); those libraries speak this protocol. Its version is
+//! [`PROTOCOL`]: a library asks `{"protocol": true}` first and refuses a version it doesn't
+//! know. A change that breaks a library raises it; a new request does not.
+//!
 //! It reads one request per line on stdin and writes one answer per line on stdout, in the
 //! order asked. A request is a JSON object with one key:
 //!
@@ -34,13 +40,16 @@
 //! - `{"mark": true}` and `{"rewind": true}`: remember where the run is, and go back to the
 //!   last mark not rewound to, forgetting the lines pushed since: a branch of several lines
 //!   tried on a copy of the system, as a wait for its own steps.
+//! - `{"inputs": true}`: every input a driver may give, as the generated `Action::all()` lists
+//!   them, `{"action": .., "args": [..]}` each, and the step actions left out with why
+//!   (`omitted`): a driver in a language without generated code asks for them (F0022).
+//! - `{"protocol": true}`: `{"outcome": {"kind": "protocol", "version": N}}`.
 //! - `{"roles": true}`: each step action's role (F0011), by name, `{"giver": "test" |
 //!   "system" | "environment", "seen": "logged" | "hidden"}`: which a driver gives, and which
 //!   it waits for.
 //!
-//! The answers `took`, `enabled`, `answers`, `owes`, `mark`, `rewind`, `roles` and `reset` are
-//! `{"outcome": {"kind": .., ..}}`; the rest
-//! are trace reports, whose `outcome.kind` says what they are. A request the session can't
+//! The answers `took`, `enabled`, `answers`, `owes`, `mark`, `rewind`, `roles`, `inputs`,
+//! `protocol` and `reset` are `{"outcome": {"kind": .., ..}}`; the rest are trace reports, whose `outcome.kind` says what they are. A request the session can't
 //! read is answered with an `error` and changes nothing. Lines are numbered from 1 by the
 //! order pushed, the line a request asks about the next.
 
@@ -59,6 +68,9 @@ use crate::{SPEC_ERROR, load};
 
 /// What the reports name as the trace's path.
 const PATH: &str = "<session>";
+
+/// The version of this protocol (see the module docs). Version 1 is the requests listed there.
+pub const PROTOCOL: u32 = 1;
 
 pub(super) fn run(args: &TraceArgs) -> ExitCode {
     let (spec, model) = (args.spec.as_str(), args.model.as_deref());
@@ -160,6 +172,10 @@ enum Op {
     Rewind,
     /// Each step action's role (F0011).
     Roles,
+    /// Every input a driver may give (F0022).
+    Inputs,
+    /// The protocol's version, which a drive library checks first.
+    Protocol,
     /// `peek` of each line of a list, probes tried from the same state.
     Peeks,
     /// `enabled` of each line of a list.
@@ -167,7 +183,7 @@ enum Op {
 }
 
 impl Op {
-    const ALL: [(&str, Op); 11] = [
+    const ALL: [(&str, Op); 13] = [
         ("push", Op::Push),
         ("peek", Op::Peek),
         ("enabled", Op::Enabled),
@@ -177,6 +193,8 @@ impl Op {
         ("mark", Op::Mark),
         ("rewind", Op::Rewind),
         ("roles", Op::Roles),
+        ("inputs", Op::Inputs),
+        ("protocol", Op::Protocol),
         ("peeks", Op::Peeks),
         ("enableds", Op::Enableds),
     ];
@@ -264,7 +282,10 @@ impl Run<'_> {
                 other => Err(format!("owes is true or \"idle\", not {other}")),
             };
         }
-        if matches!(op, Op::Finish | Op::Reset | Op::Mark | Op::Rewind | Op::Roles) {
+        if matches!(
+            op,
+            Op::Finish | Op::Reset | Op::Mark | Op::Rewind | Op::Roles | Op::Inputs | Op::Protocol
+        ) {
             return Ok((op, Lines::None));
         }
         let first = self.events.is_empty();
@@ -410,6 +431,16 @@ impl Run<'_> {
             (Op::Roles, _) => {
                 outcome(json!({"kind": "roles", "roles": json::roles_json(self.program)}))
             }
+            (Op::Inputs, _) => {
+                let (inputs, omitted) = crate::inputs::all(self.program);
+                let omitted: Vec<Json> = omitted
+                    .iter()
+                    .map(|(action, why)| json!({"action": action, "why": why}))
+                    .collect();
+                json!({"outcome": {"kind": "inputs"}, "inputs": inputs, "omitted": omitted})
+                    .to_string()
+            }
+            (Op::Protocol, _) => outcome(json!({"kind": "protocol", "version": PROTOCOL})),
             (Op::Push | Op::Peek | Op::Enabled, None) => unreachable!("read gives it a line"),
             (Op::Peeks | Op::Enableds, _) => unreachable!("ask_many answers them"),
         }
