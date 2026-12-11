@@ -2,9 +2,8 @@
 # and the weekly perf corpus (spock/bench/perf/models.txt), on the JIT and the VM, one worker.
 # For engine changes such as laying out struct fields of the state as their fields.
 name: engine-perf
+# Started by hand only (workflow_dispatch), on GitHub-hosted runners, never Jog.
 on:
-  push:
-    paths: [".github/workflows/engine-perf.yml"]
   workflow_dispatch:
     inputs:
       base:
