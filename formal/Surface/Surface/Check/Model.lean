@@ -753,9 +753,11 @@ end
 
 /-! ## The model -/
 
+/-- The settings of a model, in `lower.rs`'s order. `rankings` (F0017) is accepted and not
+checked here: only `spock prove` reads it. -/
 def settingKeys : List String :=
   ["init", "next", "assumptions", "invariants", "inductive", "step_properties", "constraints",
-   "step_constraints", "properties", "fairness", "symmetry", "view", "deadlock", "terminal",
+   "step_constraints", "properties", "fairness", "rankings", "symmetry", "view", "deadlock", "terminal",
    "hidden", "inputs", "environment", "log", "expect"]
 
 def listOf (e : Expr) : List Expr := match e.k with

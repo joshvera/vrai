@@ -29,8 +29,7 @@ fn labels(report: &ProveReport) -> Vec<&str> {
 
 /// What `spock check` answers of the same model.
 fn engine(source: &str, model: &str) -> Outcome {
-    let options =
-        Options { workers: 1, progress: false, max_distinct: None, expected_distinct: None };
+    let options = Options { workers: 1, progress: false, ..Options::default() };
     check(&load(source, model), &options).outcome
 }
 
