@@ -4,9 +4,9 @@
 # RQ2: cargo-mutants over the effects front end (spock_types/src/effects), killed by
 # spock_types' tests, sorted into a per-check table.
 name: effects-eval
+# Started by hand only (workflow_dispatch), on GitHub-hosted runners: RQ2 alone is 24 mutant
+# shards. Keep it off Jog and off push triggers, so no branch push starts a mutant campaign.
 on:
-  push:
-    paths: ["spock/bench/effects/**", ".github/workflows/effects-eval.yml"]
   workflow_dispatch:
     inputs:
       repeats:
@@ -110,6 +110,7 @@ jobs:
     needs: rq2-mutants
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
