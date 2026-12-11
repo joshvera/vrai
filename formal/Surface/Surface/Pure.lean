@@ -574,6 +574,84 @@ def lawItems (d : Desugar) (cases : Array Case) (models : List ModelItem) : List
                               tyArgs := [], items := fns.toList, span }
   return [tyItem, stItem, implItem] ++ lawsModels.toList
 
+/-! ## Fresh spans for the generated code
+
+In the generated `Laws` methods every node carries its law's span, as Rust writes them, so one
+span has several types. `check` reads the tree with each such node given a span of its own,
+past any file's end (`freshBase` and up); the comparison with Rust (`surface rewrite`) keeps the
+law's spans. Copied law bodies (`__law_*` methods) keep their spans: each is one body per
+instance. -/
+
+def freshBase : Nat := 2 ^ 40
+
+abbrev F := StateM Nat
+
+def freshSpan : F Span := modifyGet fun n => (⟨freshBase + 2 * n, freshBase + 2 * n + 1⟩, n + 1)
+
+def freshIdent (i : Ident) : F Ident := return { i with span := ← freshSpan }
+
+def freshPath (p : Path) : F Path := do
+  let segments ← p.segments.mapM freshIdent
+  return { segments, span := (segments.head?.map (·.span)).getD (← freshSpan) }
+
+set_option linter.unusedVariables false in
+mutual
+  def freshPat (fuel : Nat) : Pattern → F Pattern :=
+    match fuel with
+    | 0 => pure
+    | fuel + 1 => fun (.mk k _) => do
+      let k ← match k with
+        | .path p => pure (.path (← freshPath p))
+        | .positional p ps => pure (.positional (← freshPath p) (← ps.mapM (freshPat fuel)))
+        | k => pure k
+      return .mk k (← freshSpan)
+
+  def freshBlock (fuel : Nat) : Block → F Block :=
+    match fuel with
+    | 0 => pure
+    | fuel + 1 => fun (.mk stmts tail _) => do
+      return .mk stmts (← freshExpr fuel tail) (← freshSpan)
+
+  def freshExpr (fuel : Nat) : Expr → F Expr :=
+    match fuel with
+    | 0 => pure
+    | fuel + 1 => fun (.mk k _) => do
+      let e := freshExpr fuel
+      let k ← match k with
+        | .path p => pure (.path (← freshPath p))
+        | .call c as => pure (.call (← e c) (← as.mapM fun (.mk n v) => return .mk n (← e v)))
+        | .method r m as => pure (.method (← e r) m (← as.mapM fun (.mk n v) => return .mk n (← e v)))
+        | .struct p ts fs b => pure (.struct p ts (← fs.mapM fun (n, v) => return (n, ← v.mapM e)) (← b.mapM e))
+        | .field b f => pure (.field (← e b) f)
+        | .seq xs => pure (.seq (← xs.mapM e))
+        | .block b => pure (.block (← freshBlock fuel b))
+        | .match_ sc arms => pure (.match_ (← e sc) (← arms.mapM fun (.mk p b _) => do
+            return .mk (← freshPat fuel p) (← e b) (← freshSpan)))
+        | .any bs body =>
+          let bs ← bs.mapM fun (.mk p d _) => do return .mk (← freshPat fuel p) d (← freshSpan)
+          match body with
+          | .arms xs => pure (.any bs (.arms (← xs.mapM e)))
+          | .block b => pure (.any bs (.block (← freshBlock fuel b)))
+        | k => pure k
+      return .mk k (← freshSpan)
+end
+
+/-- `items` (what `lawItems` writes) with fresh spans in the `Laws` methods' bodies and the laws
+models' settings. -/
+def freshen (items : List Item) : List Item :=
+  (items.mapM (m := F) fun (it : Item) => match it with
+    | .impl i => do
+      let fs ← i.items.mapM fun f => do
+        if f.name.text.startsWith lawPrefix then return f
+        return { f with body := ← freshBlock checkDepth f.body }
+      return Item.impl { i with items := fs }
+    | .model m => do
+      let es ← m.entries.mapM fun
+        | .set k v sp => do return .set k (← freshExpr checkDepth v) sp
+        | e => pure e
+      return Item.model { m with entries := es }
+    | it => pure it).run' 0
+
 /-! ## The desugar -/
 
 /-- Refuses `any P` and `type P = ..` for a pure trait `P`: it is a bound, never a value. -/
@@ -593,8 +671,9 @@ def checkUses (d : Desugar) : R Unit := do
 
 def boundsHint : String := "bounds go on an impl of a pure trait: `impl<T: Crdt> Crdt for Lww<T>`"
 
-/-- `file` with its pure traits read away, or `none` when it declares none. -/
-def desugar (file : File) : R (Option File) := do
+/-- `file` with its pure traits read away, or `none` when it declares none. With `fresh`, the
+generated `Laws` code has spans of its own (`freshen`); without, Rust's. -/
+def desugar (file : File) (fresh : Bool := false) : R (Option File) := do
   -- Rust collects the pure traits into a map: a later trait of the same name wins.
   let traits := file.items.foldl (fun acc it => match it with
     | .trait t => if isPure t then (t.name.text, t) :: acc.filter (·.1 != t.name.text) else acc
@@ -649,10 +728,11 @@ def desugar (file : File) : R (Option File) := do
     let name := s!"{m.name.text}_laws"
     if names.contains name then
       err m.name.span s!"{name} is the model that checks {m.name.text}'s laws: rename it"
-  return some ⟨kept.toList ++ lawItems d cs models⟩
+  let laws := lawItems d cs models
+  return some ⟨kept.toList ++ (if fresh then freshen laws else laws)⟩
 
-/-- `file` as lowering reads it: pure traits read away (`desugar`), the file itself when it
-declares none. -/
-def read (file : File) : R File := return (← desugar file).getD file
+/-- `file` as `check` reads it: pure traits read away (`desugar`, with fresh spans in the
+generated code), the file itself when it declares none. -/
+def read (file : File) : R File := return (← desugar file (fresh := true)).getD file
 
 end Surface.Pure

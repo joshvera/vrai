@@ -138,7 +138,7 @@ def rewrite (path : String) (min : Nat) : IO UInt32 := do
     let .ok g := Surface.decodeGraph j | IO.println "decode error"; bad := bad + 1
     let some entry := g.files.head? | bad := bad + 1
     let .ok rust := j.getObjVal? "rewritten" | IO.println s!"{g.entry}: no `rewritten` (ast_dump --rewritten)"; bad := bad + 1
-    let pure := (Surface.Pure.read entry.ast).toOption.getD entry.ast
+    let pure := ((Surface.Pure.desugar entry.ast).toOption.bind id).getD entry.ast
     let lean := match Surface.Pure.desugar entry.ast, Surface.Effects.lift pure with
       | .ok none, none | .error _, none => Json.null
       | _, some f => Surface.encFile f
