@@ -558,9 +558,8 @@ def Sides.at (d : Sides) (t : Tally) (what : String) (x : IVal) : Tally × List 
          else t.bad s!"{what} step: spock has {(TypedTLA.canonSet ys).length} successors, elab {(TypedTLA.canonSet succs).length}", kept)
 
 /-- Pair the two sides, or say why they cannot be compared. -/
-def Sides.make (file : File) (deps : List (String × File)) (name : String)
-    (prog : SpockIR.Program) (fx : Bool := false) : Except String (Sides × Tally) := do
-  let elabd ← readingOf fx file deps name
+def Sides.make (elabd : Reading) (prog : SpockIR.Program) (fx : Bool := false) :
+    Except String (Sides × Tally) := do
   let ctx ← match SpockIR.Ctx.load prog with
     | .ok c => pure c
     | .error e => throw s!"spock's constants: {e.msg}"
@@ -645,9 +644,9 @@ def Sides.make (file : File) (deps : List (String × File)) (name : String)
 `samples` random typed states. With `maxStates = 0` the initial states are not computed
 (the reference evaluator sorts them quadratically), only the samples compared. `deps` are
 the files the model's file uses, by module name. -/
-def diff (file : File) (deps : List (String × File)) (name : String) (prog : SpockIR.Program)
+def diff (reading : Except String Reading) (prog : SpockIR.Program)
     (maxStates samples seed : Nat) (fx : Bool := false) : Except String Tally := do
-  let (d, t0) ← Sides.make file deps name prog fx
+  let (d, t0) ← Sides.make (← reading) prog fx
   let mut t := t0
   -- initial states
   let (inits, initErr) := d.model.evA (fun _ => none) d.model.init

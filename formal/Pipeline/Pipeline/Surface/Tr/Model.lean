@@ -204,15 +204,21 @@ def refFn (st : _root_.Surface.Check.St) (ref : SExpr) : E (_root_.Surface.FnIte
   let some r := st.fnDefs.get? key | throw s!"translator: no function {key}"
   return r
 
-/-- A predicate of the state, `Owner::f` with `fn f(self) -> Bool`, over `self` (`elabPred`). -/
-def statePredIn (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (Γ : TyEnv) (ref : SExpr) :
-    E (Tm .empty (Γ.extend "self" S) .bool) := do
-  let (f, u) ← refFn st ref
+/-- A predicate of the state, `fn f(self) -> Bool` of a function `check` resolved, over `self`
+(`elabPred`). -/
+def statePredFn (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (Γ : TyEnv)
+    (fu : _root_.Surface.FnItem × Nat) : E (Tm .empty (Γ.extend "self" S) .bool) := do
+  let (f, u) := fu
   if f.selfParam.isNone || !f.params.isEmpty then throw s!"translator: {f.name.text} is not a predicate"
   let fname := f.name.text
   let cx : Cx := { st, unit := u, fn := fname, self := some "self", stack := [fname] }
   let .mk stmts tail _ := f.body
   trBlockAt 1000 .empty (Γ.extend "self" S) cx .bool stmts tail
+
+/-- The predicate a setting names, `Owner::f`. -/
+def statePredIn (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (Γ : TyEnv) (ref : SExpr) :
+    E (Tm .empty (Γ.extend "self" S) .bool) := do
+  statePredFn st S Γ (← refFn st ref)
 
 def statePred (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (ref : SExpr) :
     E (Tm .empty (Pipeline.Model.selfTy S) .bool) :=
@@ -239,11 +245,11 @@ def stepAct (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (ref : SExpr) (Γ :
     (withSelf : Bool) : E (Ta .empty Γ S) := do
   stepActOf st S (← refFn st ref) Γ withSelf
 
-/-- A predicate of a step, `Owner::f` with `fn f(self, next: State) -> Bool`, over `self` and
-`next` (`elabStepPred`). -/
-def stepPredIn (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (Γ : TyEnv) (ref : SExpr) :
-    E (Tm .empty ((Γ.extend "self" S).extend "next" S) .bool) := do
-  let (f, u) ← refFn st ref
+/-- A predicate of a step, `fn f(self, next: State) -> Bool` of a function `check` resolved,
+over `self` and `next` (`elabStepPred`). -/
+def stepPredFn (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (Γ : TyEnv)
+    (fu : _root_.Surface.FnItem × Nat) : E (Tm .empty ((Γ.extend "self" S).extend "next" S) .bool) := do
+  let (f, u) := fu
   let [.mk x _ _] := f.params | throw s!"translator: {f.name.text} is not a predicate of a step"
   if f.selfParam.isNone then throw s!"translator: {f.name.text} is not a predicate of a step"
   let fname := f.name.text
@@ -251,6 +257,11 @@ def stepPredIn (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (Γ : TyEnv) (re
   let .mk stmts tail _ := f.body
   trBlockAt 1000 .empty ((Γ.extend "self" S).extend "next" S) (cx.bindVar x.text "next") .bool
     stmts tail
+
+/-- The predicate of a step a setting names, `Owner::f`. -/
+def stepPredIn (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (Γ : TyEnv) (ref : SExpr) :
+    E (Tm .empty ((Γ.extend "self" S).extend "next" S) .bool) := do
+  stepPredFn st S Γ (← refFn st ref)
 
 def stepPred (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (ref : SExpr) :
     E (Tm .empty (Pipeline.Model.stepTy S) .bool) :=
