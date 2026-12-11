@@ -1,0 +1,657 @@
+// Noninterference for an S3-style bucket namespace with per-key local aliases (Garage).
+//
+// Two access keys share one store: `A` (the observer, "low") and `V` (everyone else, "high").
+// A bucket name is either a global alias, one namespace shared by every key (S3's model, where
+// CreateBucket answers BucketAlreadyExists and HeadBucket answers 403 for a name someone else
+// holds), or a local alias that only its key resolves (Garage's per-key aliases). The property:
+// what A observes (the answer to each of A's requests) does not depend on what V does.
+//
+// That is a 2-safety property: it compares two runs that agree on A's requests and may differ
+// in V's. No invariant of one run states it. This file checks it three ways, with no engine
+// change, by building the pair of runs as one model:
+//
+//   naive    self-composition: two copies interleave freely; each records A's requests and
+//            answers, and the invariant compares the common prefix (needs a bound K on A's
+//            requests, because the logs grow).
+//   lockstep product program (Barthe et al.): an A request steps both copies at once with the
+//            same argument; V steps either copy alone. The invariant is `l.obs == r.obs`. No logs.
+//   purge    Goguen-Meseguer purge: as lockstep, but the right copy never takes V steps. Exact for
+//            deterministic systems, which this one is.
+//
+// Constants: HIGH_GLOBAL lets V use global names; BUG is a seeded fault in which creating a
+// local alias also claims the global name when it is free.
+
+type Name;
+
+const HIGH_GLOBAL: Bool;
+const BUG: Bool;
+const K: Int;
+
+type Owner = | Free | ByA | ByV
+
+type Resp = | Idle | Created | OwnedByYou | AlreadyExists | Ok200 | Forbidden | NotFound | Listed(Set<Name>)
+
+type LowIn = | Create(Name) | Head(Name) | List
+
+type HighIn = | VGlobal(Name) | VLocal(Name) | VDelete(Name)
+
+struct Sys {
+    global: Map<Name, Owner>,
+    local_a: Set<Name>,
+    local_v: Set<Name>,
+    obs: Resp,
+}
+
+fn sys0() -> Sys {
+    Sys { global: { n -> Free for n: Name }, local_a: {}, local_v: {}, obs: Idle }
+}
+
+impl Sys {
+    // A resolves its own local aliases first, then the global namespace.
+    fn mine(self, n: Name) -> Bool {
+        n in self.local_a || self.global[n] == ByA
+    }
+
+    // One request from A, answered deterministically.
+    fn low(self, i: LowIn) -> Sys {
+        match i {
+            Create(n) => if self.mine(n) {
+                Sys { ..self, obs: OwnedByYou }
+            } else { if self.global[n] == ByV {
+                Sys { ..self, obs: AlreadyExists }
+            } else {
+                Sys { ..self, global: self.global.update(n, ByA), obs: Created }
+            } },
+            Head(n) => if self.mine(n) {
+                Sys { ..self, obs: Ok200 }
+            } else { if self.global[n] == ByV {
+                Sys { ..self, obs: Forbidden }
+            } else {
+                Sys { ..self, obs: NotFound }
+            } },
+            List => Sys { ..self, obs: Listed({ n for n: Name if self.mine(n) }) },
+        }
+    }
+
+    fn high_ok(self, h: HighIn) -> Bool {
+        match h {
+            VGlobal(n) => HIGH_GLOBAL && self.global[n] == Free,
+            VLocal(n) => !(n in self.local_v),
+            VDelete(n) => n in self.local_v || self.global[n] == ByV,
+        }
+    }
+
+    // One step by V. V's answers are not observed.
+    fn high(self, h: HighIn) -> Sys {
+        match h {
+            VGlobal(n) => Sys { ..self, global: self.global.update(n, ByV) },
+            VLocal(n) => if BUG && self.global[n] == Free {
+                Sys { ..self, local_v: self.local_v | {n}, global: self.global.update(n, ByV) }
+            } else {
+                Sys { ..self, local_v: self.local_v | {n} }
+            },
+            VDelete(n) => if self.global[n] == ByV {
+                Sys { ..self, local_v: self.local_v - {n}, global: self.global.update(n, Free) }
+            } else {
+                Sys { ..self, local_v: self.local_v - {n} }
+            },
+        }
+    }
+}
+
+// ---- one copy: the reference state count ----
+
+struct One { s: Sys, n: Int }
+
+impl One {
+    action init() -> One { One { s: sys0(), n: 0 } }
+
+    action next(self) -> One {
+        any {
+            any i: LowIn {
+                require self.n < K;
+                One { s: self.s.low(i), n: self.n + 1 }
+            },
+            any h: HighIn {
+                require self.s.high_ok(h);
+                One { ..self, s: self.s.high(h) }
+            },
+        }
+    }
+}
+
+// ---- naive self-composition: two independent copies, logs, prefix comparison ----
+
+struct Naive {
+    l: Sys,
+    r: Sys,
+    l_in: Seq<LowIn>,
+    l_out: Seq<Resp>,
+    r_in: Seq<LowIn>,
+    r_out: Seq<Resp>,
+}
+
+fn min(a: Int, b: Int) -> Int {
+    if a < b { a } else { b }
+}
+
+impl Naive {
+    action init() -> Naive {
+        Naive { l: sys0(), r: sys0(), l_in: [], l_out: [], r_in: [], r_out: [] }
+    }
+
+    action next(self) -> Naive {
+        any {
+            any i: LowIn {
+                require self.l_in.len() < K;
+                let l = self.l.low(i);
+                Self { ..self, l: l, l_in: self.l_in.push(i), l_out: self.l_out.push(l.obs) }
+            },
+            any i: LowIn {
+                require self.r_in.len() < K;
+                let r = self.r.low(i);
+                Self { ..self, r: r, r_in: self.r_in.push(i), r_out: self.r_out.push(r.obs) }
+            },
+            any h: HighIn {
+                require self.l.high_ok(h);
+                Self { ..self, l: self.l.high(h) }
+            },
+            any h: HighIn {
+                require self.r.high_ok(h);
+                Self { ..self, r: self.r.high(h) }
+            },
+        }
+    }
+
+    // If both runs made the same first k requests, they got the same first k answers.
+    fn ni(self) -> Bool {
+        let k = min(self.l_in.len(), self.r_in.len());
+        self.l_in.slice(0, k) != self.r_in.slice(0, k) || self.l_out.slice(0, k) == self.r_out.slice(0, k)
+    }
+}
+
+// ---- lockstep product: A's requests step both copies together ----
+
+struct Lock { l: Sys, r: Sys, n: Int }
+
+impl Lock {
+    action init() -> Lock { Lock { l: sys0(), r: sys0(), n: 0 } }
+
+    action next(self) -> Lock {
+        any {
+            any i: LowIn {
+                require self.n < K;
+                Lock { l: self.l.low(i), r: self.r.low(i), n: self.n + 1 }
+            },
+            any h: HighIn {
+                require self.l.high_ok(h);
+                Self { ..self, l: self.l.high(h) }
+            },
+            any h: HighIn {
+                require self.r.high_ok(h);
+                Self { ..self, r: self.r.high(h) }
+            },
+        }
+    }
+
+    fn ni(self) -> Bool { self.l.obs == self.r.obs }
+}
+
+// ---- purge: the right copy never sees V ----
+
+impl Lock {
+    action next_purge(self) -> Lock {
+        any {
+            any i: LowIn {
+                require self.n < K;
+                Lock { l: self.l.low(i), r: self.r.low(i), n: self.n + 1 }
+            },
+            any h: HighIn {
+                require self.l.high_ok(h);
+                Self { ..self, l: self.l.high(h) }
+            },
+        }
+    }
+}
+
+// ---- models: variant_case_names_bound ----
+
+model one_global_n2_k3 {
+    type Name = {n1, n2};
+    const HIGH_GLOBAL = true;
+    const BUG = false;
+    const K = 3;
+    init = One::init;
+    next = One::next;
+    invariants = [];
+}
+
+model naive_global_n2_k3 {
+    type Name = {n1, n2};
+    const HIGH_GLOBAL = true;
+    const BUG = false;
+    const K = 3;
+    init = Naive::init;
+    next = Naive::next;
+    invariants = [Naive::ni];
+}
+
+model lock_global_n2_k3 {
+    type Name = {n1, n2};
+    const HIGH_GLOBAL = true;
+    const BUG = false;
+    const K = 3;
+    init = Lock::init;
+    next = Lock::next;
+    invariants = [Lock::ni];
+}
+
+model purge_global_n2_k3 {
+    type Name = {n1, n2};
+    const HIGH_GLOBAL = true;
+    const BUG = false;
+    const K = 3;
+    init = Lock::init;
+    next = Lock::next_purge;
+    invariants = [Lock::ni];
+}
+
+model one_local_n2_k3 {
+    type Name = {n1, n2};
+    const HIGH_GLOBAL = false;
+    const BUG = false;
+    const K = 3;
+    init = One::init;
+    next = One::next;
+    invariants = [];
+}
+
+model naive_local_n2_k3 {
+    type Name = {n1, n2};
+    const HIGH_GLOBAL = false;
+    const BUG = false;
+    const K = 3;
+    init = Naive::init;
+    next = Naive::next;
+    invariants = [Naive::ni];
+}
+
+model lock_local_n2_k3 {
+    type Name = {n1, n2};
+    const HIGH_GLOBAL = false;
+    const BUG = false;
+    const K = 3;
+    init = Lock::init;
+    next = Lock::next;
+    invariants = [Lock::ni];
+}
+
+model purge_local_n2_k3 {
+    type Name = {n1, n2};
+    const HIGH_GLOBAL = false;
+    const BUG = false;
+    const K = 3;
+    init = Lock::init;
+    next = Lock::next_purge;
+    invariants = [Lock::ni];
+}
+
+model naive_bug_n2_k3 {
+    type Name = {n1, n2};
+    const HIGH_GLOBAL = false;
+    const BUG = true;
+    const K = 3;
+    init = Naive::init;
+    next = Naive::next;
+    invariants = [Naive::ni];
+}
+
+model lock_bug_n2_k3 {
+    type Name = {n1, n2};
+    const HIGH_GLOBAL = false;
+    const BUG = true;
+    const K = 3;
+    init = Lock::init;
+    next = Lock::next;
+    invariants = [Lock::ni];
+}
+
+model purge_bug_n2_k3 {
+    type Name = {n1, n2};
+    const HIGH_GLOBAL = false;
+    const BUG = true;
+    const K = 3;
+    init = Lock::init;
+    next = Lock::next_purge;
+    invariants = [Lock::ni];
+}
+
+model one_global_n2_k4 {
+    type Name = {n1, n2};
+    const HIGH_GLOBAL = true;
+    const BUG = false;
+    const K = 4;
+    init = One::init;
+    next = One::next;
+    invariants = [];
+}
+
+model naive_global_n2_k4 {
+    type Name = {n1, n2};
+    const HIGH_GLOBAL = true;
+    const BUG = false;
+    const K = 4;
+    init = Naive::init;
+    next = Naive::next;
+    invariants = [Naive::ni];
+}
+
+model lock_global_n2_k4 {
+    type Name = {n1, n2};
+    const HIGH_GLOBAL = true;
+    const BUG = false;
+    const K = 4;
+    init = Lock::init;
+    next = Lock::next;
+    invariants = [Lock::ni];
+}
+
+model purge_global_n2_k4 {
+    type Name = {n1, n2};
+    const HIGH_GLOBAL = true;
+    const BUG = false;
+    const K = 4;
+    init = Lock::init;
+    next = Lock::next_purge;
+    invariants = [Lock::ni];
+}
+
+model one_local_n2_k4 {
+    type Name = {n1, n2};
+    const HIGH_GLOBAL = false;
+    const BUG = false;
+    const K = 4;
+    init = One::init;
+    next = One::next;
+    invariants = [];
+}
+
+model naive_local_n2_k4 {
+    type Name = {n1, n2};
+    const HIGH_GLOBAL = false;
+    const BUG = false;
+    const K = 4;
+    init = Naive::init;
+    next = Naive::next;
+    invariants = [Naive::ni];
+}
+
+model lock_local_n2_k4 {
+    type Name = {n1, n2};
+    const HIGH_GLOBAL = false;
+    const BUG = false;
+    const K = 4;
+    init = Lock::init;
+    next = Lock::next;
+    invariants = [Lock::ni];
+}
+
+model purge_local_n2_k4 {
+    type Name = {n1, n2};
+    const HIGH_GLOBAL = false;
+    const BUG = false;
+    const K = 4;
+    init = Lock::init;
+    next = Lock::next_purge;
+    invariants = [Lock::ni];
+}
+
+model naive_bug_n2_k4 {
+    type Name = {n1, n2};
+    const HIGH_GLOBAL = false;
+    const BUG = true;
+    const K = 4;
+    init = Naive::init;
+    next = Naive::next;
+    invariants = [Naive::ni];
+}
+
+model lock_bug_n2_k4 {
+    type Name = {n1, n2};
+    const HIGH_GLOBAL = false;
+    const BUG = true;
+    const K = 4;
+    init = Lock::init;
+    next = Lock::next;
+    invariants = [Lock::ni];
+}
+
+model purge_bug_n2_k4 {
+    type Name = {n1, n2};
+    const HIGH_GLOBAL = false;
+    const BUG = true;
+    const K = 4;
+    init = Lock::init;
+    next = Lock::next_purge;
+    invariants = [Lock::ni];
+}
+
+model one_global_n3_k3 {
+    type Name = {n1, n2, n3};
+    const HIGH_GLOBAL = true;
+    const BUG = false;
+    const K = 3;
+    init = One::init;
+    next = One::next;
+    invariants = [];
+}
+
+model naive_global_n3_k3 {
+    type Name = {n1, n2, n3};
+    const HIGH_GLOBAL = true;
+    const BUG = false;
+    const K = 3;
+    init = Naive::init;
+    next = Naive::next;
+    invariants = [Naive::ni];
+}
+
+model lock_global_n3_k3 {
+    type Name = {n1, n2, n3};
+    const HIGH_GLOBAL = true;
+    const BUG = false;
+    const K = 3;
+    init = Lock::init;
+    next = Lock::next;
+    invariants = [Lock::ni];
+}
+
+model purge_global_n3_k3 {
+    type Name = {n1, n2, n3};
+    const HIGH_GLOBAL = true;
+    const BUG = false;
+    const K = 3;
+    init = Lock::init;
+    next = Lock::next_purge;
+    invariants = [Lock::ni];
+}
+
+model one_local_n3_k3 {
+    type Name = {n1, n2, n3};
+    const HIGH_GLOBAL = false;
+    const BUG = false;
+    const K = 3;
+    init = One::init;
+    next = One::next;
+    invariants = [];
+}
+
+model naive_local_n3_k3 {
+    type Name = {n1, n2, n3};
+    const HIGH_GLOBAL = false;
+    const BUG = false;
+    const K = 3;
+    init = Naive::init;
+    next = Naive::next;
+    invariants = [Naive::ni];
+}
+
+model lock_local_n3_k3 {
+    type Name = {n1, n2, n3};
+    const HIGH_GLOBAL = false;
+    const BUG = false;
+    const K = 3;
+    init = Lock::init;
+    next = Lock::next;
+    invariants = [Lock::ni];
+}
+
+model purge_local_n3_k3 {
+    type Name = {n1, n2, n3};
+    const HIGH_GLOBAL = false;
+    const BUG = false;
+    const K = 3;
+    init = Lock::init;
+    next = Lock::next_purge;
+    invariants = [Lock::ni];
+}
+
+model naive_bug_n3_k3 {
+    type Name = {n1, n2, n3};
+    const HIGH_GLOBAL = false;
+    const BUG = true;
+    const K = 3;
+    init = Naive::init;
+    next = Naive::next;
+    invariants = [Naive::ni];
+}
+
+model lock_bug_n3_k3 {
+    type Name = {n1, n2, n3};
+    const HIGH_GLOBAL = false;
+    const BUG = true;
+    const K = 3;
+    init = Lock::init;
+    next = Lock::next;
+    invariants = [Lock::ni];
+}
+
+model purge_bug_n3_k3 {
+    type Name = {n1, n2, n3};
+    const HIGH_GLOBAL = false;
+    const BUG = true;
+    const K = 3;
+    init = Lock::init;
+    next = Lock::next_purge;
+    invariants = [Lock::ni];
+}
+
+model one_global_n3_k4 {
+    type Name = {n1, n2, n3};
+    const HIGH_GLOBAL = true;
+    const BUG = false;
+    const K = 4;
+    init = One::init;
+    next = One::next;
+    invariants = [];
+}
+
+model naive_global_n3_k4 {
+    type Name = {n1, n2, n3};
+    const HIGH_GLOBAL = true;
+    const BUG = false;
+    const K = 4;
+    init = Naive::init;
+    next = Naive::next;
+    invariants = [Naive::ni];
+}
+
+model lock_global_n3_k4 {
+    type Name = {n1, n2, n3};
+    const HIGH_GLOBAL = true;
+    const BUG = false;
+    const K = 4;
+    init = Lock::init;
+    next = Lock::next;
+    invariants = [Lock::ni];
+}
+
+model purge_global_n3_k4 {
+    type Name = {n1, n2, n3};
+    const HIGH_GLOBAL = true;
+    const BUG = false;
+    const K = 4;
+    init = Lock::init;
+    next = Lock::next_purge;
+    invariants = [Lock::ni];
+}
+
+model one_local_n3_k4 {
+    type Name = {n1, n2, n3};
+    const HIGH_GLOBAL = false;
+    const BUG = false;
+    const K = 4;
+    init = One::init;
+    next = One::next;
+    invariants = [];
+}
+
+model naive_local_n3_k4 {
+    type Name = {n1, n2, n3};
+    const HIGH_GLOBAL = false;
+    const BUG = false;
+    const K = 4;
+    init = Naive::init;
+    next = Naive::next;
+    invariants = [Naive::ni];
+}
+
+model lock_local_n3_k4 {
+    type Name = {n1, n2, n3};
+    const HIGH_GLOBAL = false;
+    const BUG = false;
+    const K = 4;
+    init = Lock::init;
+    next = Lock::next;
+    invariants = [Lock::ni];
+}
+
+model purge_local_n3_k4 {
+    type Name = {n1, n2, n3};
+    const HIGH_GLOBAL = false;
+    const BUG = false;
+    const K = 4;
+    init = Lock::init;
+    next = Lock::next_purge;
+    invariants = [Lock::ni];
+}
+
+model naive_bug_n3_k4 {
+    type Name = {n1, n2, n3};
+    const HIGH_GLOBAL = false;
+    const BUG = true;
+    const K = 4;
+    init = Naive::init;
+    next = Naive::next;
+    invariants = [Naive::ni];
+}
+
+model lock_bug_n3_k4 {
+    type Name = {n1, n2, n3};
+    const HIGH_GLOBAL = false;
+    const BUG = true;
+    const K = 4;
+    init = Lock::init;
+    next = Lock::next;
+    invariants = [Lock::ni];
+}
+
+model purge_bug_n3_k4 {
+    type Name = {n1, n2, n3};
+    const HIGH_GLOBAL = false;
+    const BUG = true;
+    const K = 4;
+    init = Lock::init;
+    next = Lock::next_purge;
+    invariants = [Lock::ni];
+}

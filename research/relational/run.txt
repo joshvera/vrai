@@ -1,0 +1,44 @@
+one_global_n2_k3 | one_global_n2_k3: ok, 468 distinct states, depth 8 (2,809 generated in 0.04 s) 🖖
+naive_global_n2_k3 | naive_global_n2_k3: 366 distinct states, depth 4 (563 generated in 0.04 s)
+lock_global_n2_k3 | lock_global_n2_k3: 55 distinct states, depth 3 (63 generated in 0.03 s)
+purge_global_n2_k3 | purge_global_n2_k3: 37 distinct states, depth 3 (45 generated in 0.02 s)
+one_local_n2_k3 | one_local_n2_k3: ok, 136 distinct states, depth 6 (633 generated in 0.02 s) 🖖
+naive_local_n2_k3 | naive_local_n2_k3: ok, 389,376 distinct states, depth 11 (2,331,265 generated in 0.66 s) 🖖
+lock_local_n2_k3 | lock_local_n2_k3: ok, 544 distinct states, depth 8 (3,617 generated in 0.04 s) 🖖
+purge_local_n2_k3 | purge_local_n2_k3: ok, 136 distinct states, depth 6 (633 generated in 0.03 s) 🖖
+naive_bug_n2_k3 | naive_bug_n2_k3: 267 distinct states, depth 4 (385 generated in 0.04 s)
+lock_bug_n2_k3 | lock_bug_n2_k3: 39 distinct states, depth 3 (47 generated in 0.04 s)
+purge_bug_n2_k3 | purge_bug_n2_k3: 29 distinct states, depth 3 (37 generated in 0.02 s)
+one_global_n2_k4 | one_global_n2_k4: ok, 660 distinct states, depth 9 (4,333 generated in 0.03 s) 🖖
+naive_global_n2_k4 | naive_global_n2_k4: 366 distinct states, depth 4 (563 generated in 0.04 s)
+lock_global_n2_k4 | lock_global_n2_k4: 55 distinct states, depth 3 (63 generated in 0.03 s)
+purge_global_n2_k4 | purge_global_n2_k4: 37 distinct states, depth 3 (45 generated in 0.02 s)
+one_local_n2_k4 | one_local_n2_k4: ok, 200 distinct states, depth 7 (1,081 generated in 0.02 s) 🖖
+naive_local_n2_k4 | naive_local_n2_k4: ok, 9,759,376 distinct states, depth 13 (58,531,265 generated in 14.72 s) 🖖
+lock_local_n2_k4 | lock_local_n2_k4: ok, 800 distinct states, depth 9 (5,921 generated in 0.04 s) 🖖
+purge_local_n2_k4 | purge_local_n2_k4: ok, 200 distinct states, depth 7 (1,081 generated in 0.02 s) 🖖
+naive_bug_n2_k4 | naive_bug_n2_k4: 267 distinct states, depth 4 (385 generated in 0.03 s)
+lock_bug_n2_k4 | lock_bug_n2_k4: 39 distinct states, depth 3 (47 generated in 0.03 s)
+purge_bug_n2_k4 | purge_bug_n2_k4: 29 distinct states, depth 3 (37 generated in 0.02 s)
+one_global_n3_k3 | one_global_n3_k3: ok, 2,664 distinct states, depth 10 (22,057 generated in 0.05 s) 🖖
+naive_global_n3_k3 | naive_global_n3_k3: 755 distinct states, depth 4 (1,175 generated in 0.04 s)
+lock_global_n3_k3 | lock_global_n3_k3: 93 distinct states, depth 3 (110 generated in 0.03 s)
+purge_global_n3_k3 | purge_global_n3_k3: 60 distinct states, depth 3 (77 generated in 0.02 s)
+one_local_n3_k3 | one_local_n3_k3: ok, 472 distinct states, depth 7 (2,873 generated in 0.02 s) 🖖
+naive_local_n3_k3 | naive_local_n3_k3: ok, 10,240,000 distinct states, depth 13 (81,868,801 generated in 9.88 s) 🖖
+lock_local_n3_k3 | lock_local_n3_k3: ok, 3,776 distinct states, depth 10 (34,305 generated in 0.07 s) 🖖
+purge_local_n3_k3 | purge_local_n3_k3: ok, 472 distinct states, depth 7 (2,873 generated in 0.03 s) 🖖
+naive_bug_n3_k3 | naive_bug_n3_k3: 527 distinct states, depth 4 (769 generated in 0.04 s)
+lock_bug_n3_k3 | lock_bug_n3_k3: 63 distinct states, depth 3 (80 generated in 0.03 s)
+purge_bug_n3_k3 | purge_bug_n3_k3: 45 distinct states, depth 3 (62 generated in 0.03 s)
+one_global_n3_k4 | one_global_n3_k4: ok, 3,960 distinct states, depth 11 (36,685 generated in 0.05 s) 🖖
+naive_global_n3_k4 | naive_global_n3_k4: 755 distinct states, depth 4 (1,175 generated in 0.04 s)
+lock_global_n3_k4 | lock_global_n3_k4: 93 distinct states, depth 3 (110 generated in 0.03 s)
+purge_global_n3_k4 | purge_global_n3_k4: 60 distinct states, depth 3 (77 generated in 0.02 s)
+one_local_n3_k4 | one_local_n3_k4: ok, 760 distinct states, depth 8 (5,585 generated in 0.03 s) 🖖
+naive_local_n3_k4 | naive_local_n3_k4: 28,663,902 distinct states, depth 0 (94,139,773 generated in 39.62 s)
+lock_local_n3_k4 | lock_local_n3_k4: ok, 6,080 distinct states, depth 11 (62,913 generated in 0.07 s) 🖖
+purge_local_n3_k4 | purge_local_n3_k4: ok, 760 distinct states, depth 8 (5,585 generated in 0.03 s) 🖖
+naive_bug_n3_k4 | naive_bug_n3_k4: 527 distinct states, depth 4 (769 generated in 0.04 s)
+lock_bug_n3_k4 | lock_bug_n3_k4: 63 distinct states, depth 3 (80 generated in 0.03 s)
+purge_bug_n3_k4 | purge_bug_n3_k4: 45 distinct states, depth 3 (62 generated in 0.02 s)
