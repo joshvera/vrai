@@ -50,6 +50,9 @@ structure Cx where
   /-- The recursive functions whose bodies enclose the code being lifted, each with the name
   its `letRec` binds. -/
   recs : List (SpockIR.FnId × String) := []
+  /-- The functions whose bodies are being inlined around the code being lifted, as `elab`'s
+  stack: a call of one of them is not inlined again. It does not change what a lift means. -/
+  stack : List SpockIR.FnId := []
 
 /-- The locals in scope, each with its variable and type; the first entry of a local counts. -/
 abbrev Scope := List (LocalId × Var × TyId)
@@ -107,6 +110,11 @@ def Sim (C : Cx) (N : Nat) (sc : Scope) (e : SpockIR.Expr) (t : TypedTLA.Expr) :
   ∀ (n fuel : Nat) (δ : GEnv C fuel) (ρ : ValEnv) (env : Env) (w : IVal),
     Rel C N sc ρ env → evalF n C.c fuel env e = .ok w →
     evalM Pipeline.Surface.elabCfg δ ρ t = .ok (bk C.c.prog w) ∧ VT C.c.prog (tyOf e) w
+
+/-- The inline stack does not change what a lift means. -/
+theorem Sim.unstack {C : Cx} {s : List SpockIR.FnId} {N : Nat} {sc : Scope} {e : SpockIR.Expr}
+    {t : TypedTLA.Expr} (h : Sim { C with stack := s } N sc e t) : Sim C N sc e t :=
+  fun n fuel δ ρ env w hR he => h n fuel ⟨δ.1, δ.2⟩ ρ env w ⟨hR.size, hR.get⟩ he
 
 /-- The variable `x` is no other local's in the scope (`l` may have it). -/
 def freshFor (sc : Scope) (l : LocalId) (x : Var) : Bool :=

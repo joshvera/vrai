@@ -7,9 +7,10 @@ A call is inlined: its arguments are bound to fresh variables, in order, around 
 callee's body. The body is lifted on a frame of its own, whose scope holds only the parameters
 (`paramScope`), each at the type of its argument expression. The argument variables must be
 distinct and unused by the caller's scope, so each argument's lift still reads the caller's
-locals (`Rel.extend`). Recursion fuel is not tracked: a `Sim` holds at every fuel, so a call
-whose body's lift is sound is sound whether or not the callee is marked recursive; the lift
-stops recursive calls by its own inlining depth.
+locals (`Rel.extend`). A recursive callee runs its body with one call fewer; the body's lift
+reads the enclosing recursive functions through a good environment, which stays good at less
+fuel (`GEnv.anti`). The lift inlines a recursive function once, as `elab` does; its nested calls
+are `letRec`s (`SimRec`).
 -/
 
 namespace Pipeline.Lowering
@@ -169,18 +170,17 @@ theorem sim_call {f : SpockIR.FnId} {fn : SpockIR.Function} {args : List SpockIR
     (hf : C.c.prog.fns[f]? = some fn) (hs : Sims C N sc args targs)
     (hl : xs.length = args.length) (hn : xs.Nodup) (hu : ∀ x ∈ xs, unused sc x = true)
     (hb : Sim C fn.locals.length (paramScope 0 xs (args.map tyOf)) fn.body tb)
-    (hty : tyOf fn.body = ty) (hr : fn.recursive = false) :
+    (hty : tyOf fn.body = ty) :
     Sim C N sc (.mk (.call f args) ty) (letsE (xs.zip targs) tb) := by
   intro n fuel δ ρ env w hR h
   untype h
   obtain ⟨m, m', vals, hv, hlen, hle, -, hbody⟩ := Pipeline.IR.inv_callF hf h
-  simp only [hr, Bool.false_eq_true, ↓reduceIte] at hbody
   obtain ⟨m₀, hv'⟩ := inv_evalsF hv
   obtain ⟨e1, v1⟩ := eval_lets rfl (δ := δ) tb hs hl hu hR hv'
   have hvl : vals.length = args.length := by
     have := v1.length; rw [List.length_map] at this; omega
   have hR' := rel_params (ρ := ρ) hn (by omega) (by omega) v1 (n := fn.locals.length)
-  obtain ⟨e2, v2⟩ := hb m' fuel δ _ _ w hR' hbody
+  obtain ⟨e2, v2⟩ := hb m' _ (δ.anti (by split <;> omega)) _ _ w hR' hbody
   exact ⟨by rw [e1]; exact e2, hty ▸ v2⟩
 
 end Pipeline.Lowering

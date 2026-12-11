@@ -2,7 +2,7 @@
 
 Status: implemented and proved end to end for a growing subset. The spike (unproved lift and
 normaliser) still runs for every model; the proved check (`checkLowering`, section "Proved
-check") passes for 146 corpus models, listed in `ci/lowercheck_proved.txt`.
+check") passes for 149 corpus models, listed in `ci/lowercheck_proved.txt`.
 
 ## Purpose and scope
 
@@ -29,7 +29,7 @@ names:
 |---|---|
 | structs, field projections, `Update` with paths | right-nested pairs, `fst`/`snd` chains, rebuilt tuples |
 | variant constructors with type ids, `match` | `inl`/`inr` ladders, `matchSum` chains |
-| functions and actions called (`Call`, `Bind`) | inlined; a recursive function as a `letRec` at its first recursive call |
+| functions and actions called (`Call`, `Bind`) | inlined; a recursive function is inlined once, as `elabModel` does, and bound by a `letRec` at its first nested call (`SimRec`) |
 | constants as expressions over `Const` | evaluated, as literals |
 | `x in maps(D, R)` | one choice per key of `D` |
 | `Domain.type`, `len`, `is_empty` | literal sets, `cardOf`, `== {}` |
@@ -137,12 +137,12 @@ checker right about the IR is right about `E`. Nothing is claimed when the IR ve
 **CI.** `ci/lowercheck.py --proved ci/lowercheck_proved.txt` fails unless the proved check
 passes for exactly the listed models.
 
-**Coverage today.** 146 of 238 models pass. Of the rest, 2 lift and are compared and differ in normalisation. 90 are refused by the lift
-(`next` 42, `init` 23, invariants 19, assumptions 6). The refused code uses, most often: `len`
+**Coverage today.** 149 of 238 models pass. Of the rest, 2 lift and are compared and differ in normalisation. 87 are refused by the lift
+(`next` 43, `init` 20, invariants 19, assumptions 5). The refused code uses, most often: `len`
 on sets of integers, ranges, structs and tuples (by recursion in `elabModel`), `subsets`,
 `maps(D, R)` as a set, `match` with nested patterns, `lo..<hi` with a bound other than a
 literal or a `len`, `unionAll`, comprehensions over several binders whose outer binder is not
-a type, recursive calls.
+a type, some recursive calls.
 
 **Caveats.** `elabModel` writes `lo..<hi` as `lo..=hi-1`, which under checked i64 errs at the
 least integer where the IR's range is empty. The lift takes it only where `hi - 1` cannot

@@ -1,6 +1,7 @@
 import Pipeline.Lowering.SimSeq
 import Pipeline.Lowering.SimBind
 import Pipeline.Lowering.SimUnion
+import Pipeline.Lowering.SimRec
 import Pipeline.Lowering.SimCall
 import Pipeline.Lowering.SimUpd
 import Pipeline.Lowering.SimMinMax
@@ -29,6 +30,9 @@ open SpockIR (Ctx Env LocalId evalF evalsF TyId Program BinOp Builtin PathStep)
 /-! ### Names and checks -/
 
 def paramVars (k n : Nat) : List Var := (List.range n).map fun i => nm k s!"p{i}"
+
+/-- The name `elab` binds a recursive function by: its own, without the path before it. -/
+def recName (fn : SpockIR.Function) : Var := (fn.name.splitOn "::").getLast?.getD fn.name
 
 variable {C : Cx} {N : Nat} {sc : Scope}
 
@@ -654,6 +658,30 @@ def liftP (C : Cx) : Nat → Nat → Nat → Scope → SpockIR.Expr → Option T
     | .call fid args => do
       let fn ← C.c.prog.fns[fid]?
       let targs ← args.mapM r
+      if fn.recursive then
+        let okTys := tyEqvL C.c.prog tyFuel (args.map tyOf) (paramTys fn) &&
+          tyEqv C.c.prog tyFuel (tyOf fn.body) ty
+        match C.recs.lookup fid with
+        | some g => if okTys then some (.call g (Pipeline.tup targs)) else none
+        | none =>
+          if !C.stack.contains fid then
+            -- As `elab`: the outermost call is inlined, with the function on the stack.
+            let xs := paramVars (k + 1) args.length
+            let body ← liftP { C with stack := fid :: C.stack } f (k + 1) fn.locals.length
+              (paramScope 0 xs (args.map tyOf)) fn.body
+            if tyEqv C.c.prog tyFuel (tyOf fn.body) ty && decide xs.Nodup && xs.all (unused sc) then
+              some (letsE (xs.zip targs) body)
+            else none
+          else
+          let g := recName fn
+          let x := nm (k + 1) "args"
+          let xs := paramVars (k + 1) fn.params
+          let B ← liftP (withRec C fid g) f (k + 1) fn.locals.length
+            (paramScope 0 xs (paramTys fn)) fn.body
+          if okTys && decide xs.Nodup && !xs.contains x && C.recs.all (·.2 != g) then
+            some (.letRec g x (letsE (unpackE x xs) B) (.call g (Pipeline.tup targs)))
+          else none
+      else
       let xs := paramVars (k + 1) args.length
       let body ← liftP C f (k + 1) fn.locals.length (paramScope 0 xs (args.map tyOf)) fn.body
       if !fn.recursive && tyEqv C.c.prog tyFuel (tyOf fn.body) ty && decide xs.Nodup && xs.all (unused sc) then
@@ -758,10 +786,12 @@ macro "peel" h:ident : tactic =>
   `(tactic| simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def] at $h:ident)
 
 /-- **The proved lift is sound.** -/
-theorem liftP_sound : ∀ (f k N : Nat) (sc : Scope) (e : SpockIR.Expr) (t : TypedTLA.Expr),
+theorem liftP_sound : ∀ {C : Cx} (f k N : Nat) (sc : Scope) (e : SpockIR.Expr) (t : TypedTLA.Expr),
     liftP C f k N sc e = some t → Sim C N sc e t
-  | 0, _, _, _, _, _, h => by simp [liftP] at h
-  | f + 1, k, N, sc, .mk kind ty, t, h => by
+  | _, 0, _, _, _, _, _, h => by simp [liftP] at h
+  | C, f + 1, k, N, sc, .mk kind ty, t, h => by
+    have ihC : ∀ {C' : Cx} {k N sc e t}, liftP C' f k N sc e = some t → Sim C' N sc e t :=
+      fun {C' k N sc e t} h => liftP_sound f k N sc e t h
     have ih : ∀ {k N sc e t}, liftP C f k N sc e = some t → Sim C N sc e t :=
       fun {k N sc e t} h => liftP_sound f k N sc e t h
     have r : ∀ e t, liftP C f k N sc e = some t → Sim C N sc e t := fun e t h => ih h
@@ -878,16 +908,55 @@ theorem liftP_sound : ∀ (f k N : Nat) (sc : Scope) (e : SpockIR.Expr) (t : Typ
     | call fid args =>
       simp only [liftP] at h
       peel h
-      obtain ⟨fn, hfn, targs, hargs, body, hbody, h⟩ := h
-      split at h
-      · next hc =>
-        cases h
-        simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, decide_eq_true_eq,
-          List.all_eq_true] at hc
-        obtain ⟨⟨⟨hrec, hty⟩, hnd⟩, hu⟩ := hc
-        exact (sim_call hfn (sims_of_mapM r hargs) (by simp [paramVars]) hnd hu (ih hbody) rfl
-          hrec).retype hty
-      · cases h
+      obtain ⟨fn, hfn, targs, hargs, h⟩ := h
+      have hs := simL_of_sims (sims_of_mapM r hargs)
+      cases hrec : fn.recursive
+      · simp only [hrec, Bool.false_eq_true, ↓reduceIte] at h
+        peel h
+        obtain ⟨body, hbody, h⟩ := h
+        split at h
+        · next hc =>
+          cases h
+          simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq,
+            List.all_eq_true] at hc
+          obtain ⟨⟨⟨-, hty⟩, hnd⟩, hu⟩ := hc
+          exact (sim_call hfn (sims_of_mapM r hargs) (by simp [paramVars]) hnd hu (ih hbody)
+            rfl).retype hty
+        · cases h
+      · simp only [hrec, ↓reduceIte] at h
+        split at h
+        · next g hg =>
+          split at h
+          · next hc =>
+            cases h
+            simp only [Bool.and_eq_true] at hc
+            exact sim_recCall hfn hrec (mem_of_lookup₂ hg) hs hc.1 hc.2
+          · cases h
+        · next hg =>
+          split at h
+          · next hst =>
+            peel h
+            obtain ⟨body, hbody, h⟩ := h
+            split at h
+            · next hc =>
+              cases h
+              simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at hc
+              obtain ⟨⟨hty, hnd⟩, hu⟩ := hc
+              have hb := ihC hbody
+              exact (sim_call (C := C) hfn (sims_of_mapM r hargs) (by simp [paramVars]) hnd hu
+                hb.unstack rfl).retype hty
+            · cases h
+          peel h
+          obtain ⟨B, hB, h⟩ := h
+          split at h
+          · next hc =>
+            cases h
+            simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true',
+              List.all_eq_true, bne_iff_ne, ne_eq] at hc
+            obtain ⟨⟨⟨⟨hpt, hty⟩, hnd⟩, hx⟩, hfr⟩ := hc
+            exact sim_letRec hfn hrec hs hpt (ihC hB) hnd (by simp [paramVars])
+              (by simpa using hx) (fun h y hy e => hfr (h, y) hy e) hty
+          · cases h
     | match_ scrut arms =>
       simp only [liftP] at h
       peel h
