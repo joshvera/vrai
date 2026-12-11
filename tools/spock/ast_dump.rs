@@ -1,4 +1,4 @@
-//! Dev-only (lives in joshvera/spock-composed-semantics tools/spock, copied in by CI): each
+//! Dev-only (lives in joshvera/vrai tools/spock, copied in by CI): each
 //! `.spock` file's syntax tree, as `spock_syntax::parse` returns it, written as JSON for the
 //! Lean decoder (`formal/Pipeline/Pipeline/Surface/Decode.lean`). The tree is the parser's:
 //! names are unresolved and nothing is typed. Spans are dropped. Enums are tagged as serde
