@@ -52,6 +52,8 @@ pub use event::{CapturedRecord, CapturedSpan, Level, TargetFilter, TraceEvent};
 #[cfg(feature = "check")]
 mod check;
 #[cfg(feature = "check")]
+pub mod drive;
+#[cfg(feature = "check")]
 pub use check::{
     Coverage, CoverageError, CoverageSuite, DirReport, Matched, Rejected, Spec, assert_conforms,
     assert_diverges, assert_model_ok, check, check_dir, check_file, check_model, check_str,
