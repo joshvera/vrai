@@ -33,7 +33,7 @@ mod probability_check;
 use crate::{
     Backend, branch,
     clock::Instant,
-    code::{Arg, Compiled, Fields, Predicate, Src},
+    code::{Arg, Compiled, Fields, ImageCheck, Predicate, Src},
     compile::{CompileOptions, compile},
     live,
     pack::Codec,
@@ -465,6 +465,28 @@ fn failing_among<'s>(
     Ok(None)
 }
 
+/// Each refinement's spec steps without error from the image of `state`: checked once per
+/// image a machine meets, since the check reads the image alone.
+fn spec_images<'s>(
+    vm: &mut Vm<'_, 's>,
+    heap: &mut Heap<'s>,
+    images: &[ImageCheck],
+    state: &[Word],
+) -> Result<(), Error> {
+    for (i, image) in images.iter().enumerate() {
+        let value = vm
+            .value_with(heap, &image.map, &[], state, None)
+            .map_err(|e| e.context(&image.name))?;
+        let key = (i as u32, value);
+        if !vm.images.contains(&key) {
+            vm.value_with(heap, &image.check, &[value], state, None)
+                .map_err(|e| e.context(&image.name))?;
+            vm.images.insert(key);
+        }
+    }
+    Ok(())
+}
+
 /// A check a state fails.
 #[derive(Debug)]
 enum Violation {
@@ -503,6 +525,7 @@ fn violated<'s>(
     if let Some(name) = failing(vm, heap, &compiled.invariants, state, None, changed)? {
         return Ok(Some(Violation::Invariant(name)));
     }
+    spec_images(vm, heap, &compiled.images, state)?;
     if parent.is_none()
         && let Some(name) = failing(vm, heap, &compiled.initial, state, None, Fields::ALL)?
     {

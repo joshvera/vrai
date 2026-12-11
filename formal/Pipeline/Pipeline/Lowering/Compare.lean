@@ -85,6 +85,10 @@ partial def ren (θ : Ren) : TE → N TE
   | .tail e => .tail <$> ren θ e
   | .seqAppend a b => return .seqAppend (← ren θ a) (← ren θ b)
   | .seqLen e => .seqLen <$> ren θ e
+  | .setCard e => .setCard <$> ren θ e
+  | .bigUnion e => .bigUnion <$> ren θ e
+  | .powerset e => .powerset <$> ren θ e
+  | .setMaps a b => return .setMaps (← ren θ a) (← ren θ b)
   | .seqIdx a b => return .seqIdx (← ren θ a) (← ren θ b)
   | .seqSlice a b c => return .seqSlice (← ren θ a) (← ren θ b) (← ren θ c)
   | e => pure e
@@ -142,6 +146,10 @@ partial def mapSub (f : TE → TE) : TE → TE
   | .tail e => .tail (f e)
   | .seqAppend a b => .seqAppend (f a) (f b)
   | .seqLen e => .seqLen (f e)
+  | .setCard e => .setCard (f e)
+  | .bigUnion e => .bigUnion (f e)
+  | .powerset e => .powerset (f e)
+  | .setMaps a b => .setMaps (f a) (f b)
   | .seqIdx a b => .seqIdx (f a) (f b)
   | .seqSlice a b c => .seqSlice (f a) (f b) (f c)
   | .forallIn x d b => .forallIn x (f d) (f b)

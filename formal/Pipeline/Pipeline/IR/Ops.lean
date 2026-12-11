@@ -287,4 +287,110 @@ theorem canon_mapLookup {es : List (Val × Val)} {k v : Val} (h : CanonP es)
     (hl : mapLookup es k = some v) : Canon v :=
   (canonP_iff.1 h _ (mapLookup_some_mem hl)).2
 
+/-! ### Union of all, subsets, maps -/
+
+theorem sublistsLen_enc : ∀ (k : Nat) (xs : List Val),
+    SpockIR.sublistsLen k (encL xs) = (sublistsLen k xs).map encL
+  | 0, _ => by simp [SpockIR.sublistsLen, sublistsLen, encL]
+  | _ + 1, [] => by simp [SpockIR.sublistsLen, sublistsLen, encL]
+  | k + 1, x :: xs => by
+    simp [SpockIR.sublistsLen, sublistsLen, encL, sublistsLen_enc k xs, sublistsLen_enc (k + 1) xs,
+      Function.comp_def]
+
+/-- The IR's subsets of an encoded set are the encoded sublists, in the same order. -/
+theorem subsets_enc (xs : List Val) :
+    ((List.range ((encL xs).length + 1)).flatMap (SpockIR.sublistsLen · (encL xs))).map
+      SpockIR.Val.set = encL ((sublistsBySize xs).map Val.set) := by
+  simp only [length_encL, sublistsLen_enc]
+  rw [encL_eq_map]
+  simp [sublistsBySize, List.map_flatMap, enc, Function.comp_def]
+
+/-- The sublists of one length of an increasing list are increasing, element by element. -/
+theorem inc_sublistsLen : ∀ (k : Nat) {xs : List Val}, Inc xs →
+    (sublistsLen k xs).Pairwise fun a b => Val.cmpList a b = .lt
+  | 0, _, _ => by simp [sublistsLen]
+  | _ + 1, [], _ => by simp [sublistsLen]
+  | k + 1, x :: xs, h => by
+    obtain ⟨hx, hi⟩ := List.pairwise_cons.1 h
+    simp only [sublistsLen]
+    refine List.pairwise_append.2 ⟨List.pairwise_map.2 ((inc_sublistsLen k hi).imp ?_),
+      inc_sublistsLen (k + 1) hi, ?_⟩
+    · intro a b hab
+      simp [Val.cmpList, (Val.cmp_eq_iff x x).2 rfl, hab]
+    · intro a ha b hb
+      obtain ⟨a', -, rfl⟩ := List.mem_map.1 ha
+      obtain ⟨hs, hl⟩ := mem_sublistsLen.1 hb
+      cases b with
+      | nil => simp at hl
+      | cons y b' =>
+        have hy : y ∈ xs := hs.subset List.mem_cons_self
+        simp [Val.cmpList, hx y hy]
+
+/-- The subsets of an increasing list, shorter first, are increasing. -/
+theorem inc_sublistsBySize {xs : List Val} (h : Inc xs) :
+    Inc ((sublistsBySize xs).map Val.set) := by
+  refine List.pairwise_map.2 (List.pairwise_flatMap.2 ⟨fun k _ => ?_, ?_⟩)
+  · refine (inc_sublistsLen k h).imp_of_mem ?_
+    intro a b ha hb hab
+    have hla := (mem_sublistsLen.1 ha).2
+    have hlb := (mem_sublistsLen.1 hb).2
+    simp [Val.cmp, hla, hlb, hab]
+  · refine List.pairwise_lt_range.imp ?_
+    intro i j hij a ha b hb
+    have hla := (mem_sublistsLen.1 ha).2
+    have hlb := (mem_sublistsLen.1 hb).2
+    simp [Val.cmp, hla, hlb, Nat.compare_eq_lt.2 hij]
+
+theorem canonL_sublistsBySize {xs : List Val} (hc : CanonL xs) (hi : Inc xs) :
+    CanonL ((sublistsBySize xs).map Val.set) :=
+  canonL_iff.2 fun s hs => by
+    obtain ⟨ys, hy, rfl⟩ := List.mem_map.1 hs
+    have hsub := mem_sublistsBySize.1 hy
+    exact ⟨canonL_iff.2 fun y hy' => canonL_iff.1 hc y (hsub.subset hy'), hi.sublist hsub⟩
+
+/-- The powerset of a canonical set is the sublists, shorter first. -/
+theorem powersetVals_inc {xs : List Val} (hi : Inc xs) :
+    powersetVals xs = (sublistsBySize xs).map Val.set :=
+  canonSet_inc (inc_sublistsBySize hi)
+
+theorem flatMap_encL {β : Type} (f : SpockIR.Val → List β) (vs : List Val) :
+    (encL vs).flatMap f = vs.flatMap fun v => f (enc v) := by
+  simp [encL_eq_map, List.flatMap_map]
+
+/-- The IR's rows of the maps between two encoded sets are the encoded rows. -/
+theorem mapRows_enc (vs : List Val) : ∀ ks : List Val,
+    (SpockIR.product ((encL ks).map fun _ => encL vs)).map (fun row => (encL ks).zip row) =
+      (mapRows ks vs).map encP
+  | [] => by simp [SpockIR.product, mapRows, encL, encP]
+  | k :: ks => by
+    have ih := mapRows_enc vs ks
+    rw [show encL (k :: ks) = enc k :: encL ks from rfl]
+    simp only [List.map_cons, SpockIR.product, mapRows, List.map_flatMap, List.map_map]
+    rw [flatMap_encL]
+    congr 1
+    funext v
+    rw [show ((fun row => (enc k :: encL ks).zip row) ∘ fun x => enc v :: x) =
+      (fun r => (enc k, enc v) :: r) ∘ fun row => (encL ks).zip row from rfl,
+      ← List.map_map, ih, List.map_map]
+    exact List.map_congr_left fun r _ => by simp [encP]
+
+theorem canonL_mapRows {ks vs : List Val} (hk : CanonL ks) (hi : Inc ks) (hv : CanonL vs) :
+    CanonL ((mapRows ks vs).map Val.map) :=
+  canonL_iff.2 fun m hm => by
+    obtain ⟨es, he, rfl⟩ := List.mem_map.1 hm
+    obtain ⟨hd, hr⟩ := mem_mapRows.1 he
+    refine ⟨canonP_iff.2 fun p hp => ⟨canonL_iff.1 hk _ (hd ▸ List.mem_map.2 ⟨p, hp, rfl⟩),
+      canonL_iff.1 hv _ (hr p hp)⟩, ?_⟩
+    have : Inc (es.map Prod.fst) := hd ▸ hi
+    exact List.pairwise_map.1 this
+
+/-- The IR's set of the maps between two encoded sets is the encoded set of maps. -/
+theorem maps_enc {ks vs : List Val} (hk : CanonL ks) (hi : Inc ks) (hv : CanonL vs) :
+    SpockIR.Val.normSet ((SpockIR.product ((encL ks).map fun _ => encL vs)).map
+      fun row => SpockIR.Val.map ((encL ks).zip row)) = encL (mapsVals ks vs) := by
+  rw [mapsVals, ← normSet_enc (canonL_mapRows hk hi hv)]
+  congr 1
+  have := congrArg (List.map SpockIR.Val.map) (mapRows_enc vs ks)
+  simpa [encL_eq_map, enc, Function.comp_def] using this
+
 end Pipeline.IR

@@ -205,19 +205,14 @@ theorem liftBin_sound {ty : TyId} {op : BinOp} {a b : SpockIR.Expr} {ta tb t : T
 
 /-! ### Built-ins -/
 
-/-- `len` of a set of `Bool`s or atoms, counted over the type's values as `elab` does. -/
+/-- `len` of a set or a map: Typed TLA's `setCard`, of the map's keys for a map. -/
 def liftLenSet (C : Cx) (ty : TyId) (a : SpockIR.Expr) (ta : TypedTLA.Expr) :
     Option TypedTLA.Expr :=
+  if !isIntB C.c.prog ty then none else
   match setElem C (tyOf a) with
-  | some el => match closedVals C.c.prog el with
-    | some vs => if decide (vs.length < 2 ^ 62) && isIntB C.c.prog ty
-        then some (onceE ta (Pipeline.Surface.cardOf (vs.map litE))) else none
-    | none => none
+  | some _ => some (.setCard ta)
   | none => match mapTys C (tyOf a) with
-    | some (kt, _) => match closedVals C.c.prog kt with
-      | some vs => if decide (vs.length < 2 ^ 62) && isIntB C.c.prog ty
-          then some (onceE (.mapDom ta) (Pipeline.Surface.cardOf (vs.map litE))) else none
-      | none => none
+    | some _ => some (.setCard (.mapDom ta))
     | none => none
 
 theorem liftLenSet_sound {ty : TyId} {a : SpockIR.Expr} {ta t : TypedTLA.Expr}
@@ -225,26 +220,14 @@ theorem liftLenSet_sound {ty : TyId} {a : SpockIR.Expr} {ta t : TypedTLA.Expr}
     Sim C N sc (.mk (.builtin .len [a]) ty) t := by
   unfold liftLenSet at h
   split at h
-  · next el he =>
+  · cases h
+  · next hi =>
+    simp only [Bool.not_eq_true', Bool.not_eq_false] at hi
     split at h
-    · next vs hv =>
-      split at h
-      · next hc =>
-        cases h; simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
-        exact sim_lenCard ha he hv hc.1 (isInt_of hc.2)
+    · next el he => cases h; exact sim_lenCard ha he (isInt_of (by simpa using hi))
+    · split at h
+      · next kt vt he => cases h; exact sim_lenCardMap ha he (isInt_of (by simpa using hi))
       · cases h
-    · cases h
-  · split at h
-    · next kt vt he =>
-      split at h
-      · next vs hv =>
-        split at h
-        · next hc =>
-          cases h; simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
-          exact sim_lenCardMap ha he hv hc.1 (isInt_of hc.2)
-        · cases h
-      · cases h
-    · cases h
 
 /-- `s.is_empty()` (`len(s) == 0` in the IR) on a set or a map, as `elab` writes it. -/
 def liftEmpty (C : Cx) (ty : TyId) (s : SpockIR.Expr) (ts : TypedTLA.Expr) :
@@ -270,20 +253,13 @@ theorem liftEmpty_sound {ty ti tz : TyId} {s : SpockIR.Expr} {ts t : TypedTLA.Ex
       · cases h
   · cases h
 
-/-- `lo..<hi` as `lo..=hi-1` where `hi - 1` cannot overflow (`SimRange`). -/
+/-- `lo..<hi` as `elab` writes it (`Elab.rangeExcl`, `SimRange`). -/
 def liftRangeExcl (C : Cx) (ty : TyId) (a b : SpockIR.Expr) (ta tb : TypedTLA.Expr) :
     Option TypedTLA.Expr :=
   match setElem C ty with
   | some el =>
-    if isIntB C.c.prog el && isIntB C.c.prog (tyOf a) then
-      match tb with
-      | .intLit n =>
-        if TypedTLA.inI64b (n - 1) then some (.rangeSet ta (.intLit (n - 1))) else none
-      | _ => match b, ta with
-        | .mk (.builtin .len [_]) _, .intLit l0 =>
-          if decide (0 ≤ l0 ∧ l0 ≤ 2 ^ 62) then some (.rangeSet ta (.sub tb (.intLit 1)))
-          else none
-        | _, _ => none
+    if isIntB C.c.prog el && isIntB C.c.prog (tyOf a) && isIntB C.c.prog (tyOf b) then
+      some (Pipeline.Surface.rangeExcl ta tb)
     else none
   | none => none
 
@@ -296,24 +272,16 @@ theorem liftRangeExcl_sound {ty : TyId} {a b : SpockIR.Expr} {ta tb t : TypedTLA
     split at h
     · next hc =>
       simp only [Bool.and_eq_true] at hc
-      split at h
+      cases h
+      unfold Pipeline.Surface.rangeExcl
+      split
       · next n =>
-        split at h
+        split
         · next hn =>
-          cases h
           exact sim_rangeSetExcl ha (dec_lit hb (TypedTLA.inI64b_iff.1 hn)) he
-            (isInt_of hc.1) (isInt_of hc.2)
-        · cases h
-      · split at h
-        · next s ti l0 =>
-          split at h
-          · next hl =>
-            cases h
-            simp only [decide_eq_true_eq] at hl
-            exact sim_rangeSetExcl ha (dec_len ha hb rfl hl.1 hl.2) he
-              (isInt_of hc.1) (isInt_of hc.2)
-          · cases h
-        · cases h
+            (isInt_of hc.1.1) (isInt_of hc.1.2)
+        · exact sim_rangeExclDiff ha hb he (isInt_of hc.1.1) (isInt_of hc.1.2) (isInt_of hc.2)
+      · exact sim_rangeExclDiff ha hb he (isInt_of hc.1.1) (isInt_of hc.1.2) (isInt_of hc.2)
     · cases h
   · cases h
 

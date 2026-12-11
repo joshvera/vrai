@@ -278,10 +278,10 @@ partial def liftE (c : LCx) (σ : Frame) : IE → L TE
     | .keys, [m] => pure (.mapDom m)
     | .hasKey, [m, k] => pure (.mem k (.mapDom m))
     | .rangeSet, [a, b] => pure (.rangeSet a b)
-    | .rangeSetExcl, [a, b] => pure (.rangeSet a (decr b))
-    | .maps, [d, r] => pure (Pipeline.Surface.Sets.maps d r)
-    | .subsets, [s] => pure (Pipeline.Surface.Sets.powerset s)
-    | .unionAll, [s] => pure (Pipeline.Surface.Sets.bigUnion s)
+    | .rangeSetExcl, [a, b] => pure (Pipeline.Surface.rangeExcl a b)
+    | .maps, [d, r] => pure (.setMaps d r)
+    | .subsets, [s] => pure (.powerset s)
+    | .unionAll, [s] => pure (.bigUnion s)
     | .push, [s, x] => pure (Pipeline.Surface.Seq.push s x)
     | .head, [s] => pure (.head s)
     | .elements, [s] => do
@@ -292,11 +292,7 @@ partial def liftE (c : LCx) (σ : Frame) : IE → L TE
       let t := (args.head?.map tyOf).getD 0
       if isSeqTy c t then pure (.seqLen s)
       else
-        let (s, et) := if isMapTy c t then (TypedTLA.Expr.mapDom s, mapKey c t) else (s, setElem c t)
-        if enumerable c et then do
-          let elems ← typeElems c et
-          once s (Pipeline.Surface.cardOf elems)
-        else pure (Pipeline.Surface.Sets.card s)
+        pure (.setCard (if isMapTy c t then TypedTLA.Expr.mapDom s else s))
     | .min, [s] => do
       let x ← fresh "__x"; let y ← fresh "__y"
       once s fun s => .choose x s (.forallIn y s (.le (.var x) (.var y)))
@@ -379,7 +375,7 @@ partial def liftE (c : LCx) (σ : Frame) : IE → L TE
         let [(x, dom)] := binds | fail "lift: setOf"
         let inner ← go σ' rest
         if !enumerable c et then
-          return Pipeline.Surface.Sets.bigUnion (.comp x dom (.boolLit true) inner)
+          return .bigUnion (.comp x dom (.boolLit true) inner)
         let elems ← typeElems c et
         let dv ← fresh "__d"
         let parts := elems.map fun e =>
@@ -393,7 +389,7 @@ partial def liftE (c : LCx) (σ : Frame) : IE → L TE
     let [(x, dom)] := binds | fail "lift: mapOf"
     return .mapOf x dom (← liftE c σ' v)
   | .sumOf [(l, d)] v => do
-    -- `elab`: a sum over a closed set, written out.
+    -- `elab`: a sum over a closed set, written out as a left fold from 0 in the set's order.
     let dv ← match d with
       | .set e => pure (SpockIR.eval c.ctx SpockIR.maxDepth (SpockIR.Env.new 256) e)
       | .type t => pure (SpockIR.typeVals c.ctx 64 t >>= fun vs => pure (.set vs))
@@ -402,7 +398,7 @@ partial def liftE (c : LCx) (σ : Frame) : IE → L TE
     let elems ← vs.mapM (lit c)
     let x ← fresh "sum"
     let body ← liftE c (Frame.put σ l (.var x)) v
-    return elems.foldr (fun e acc => .add (.letIn x e body) acc) (.intLit 0)
+    return elems.foldl (fun acc e => .add acc (.letIn x e body)) (.intLit 0)
   | .sumOf .. => fail "lift: sum with several binders"
   | .seqOf .. => fail "lift: seq comprehension"
   | .enabled a args => do
@@ -482,7 +478,7 @@ partial def liftS (c : LCx) (σ : Frame) (k : TE → TA) : SpockIR.Step → L TA
       return picks.foldr (fun p acc => .oneOf p r acc) (.letAct x m rest)
     | _ =>
       let _ := mt
-      return .oneOf x (Pipeline.Surface.Sets.maps d r) rest
+      return .oneOf x (.setMaps d r) rest
   | .oneOf l d s => do
     let (σ', binds) ← liftBinders c σ [(l, d)]
     let [(x, dom)] := binds | fail "lift: oneOf"
