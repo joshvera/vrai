@@ -126,6 +126,43 @@ def ElabRefines (file : File) (deps : List (String × File)) (name : String) (k 
   OfElabRefine file deps name k fun M A f =>
     M.plain = true ∧ A.plain = true ∧ ClosedRefines M A f ∧ ImagesOk M A f
 
+/-- **Refinement `k` of a spock model holds under its constraints**, the model is safe and
+its fairness is machine closed: `ConstrainedRefines` of what `elabRefine` gives, the
+refinement of the constrained system by a spec without constraints, step properties or a
+terminal predicate, and `SimOut`: the steps into the states the constraints exclude are
+simulated too, as spock's engine checks them. No checker here concludes it; a proof
+certificate does (`Pipeline/ProofCert.lean`, F0017). -/
+def ElabRefinesC (file : File) (deps : List (String × File)) (name : String) (k : Nat := 0) :
+    Prop :=
+  OfElabRefine file deps name k fun M A f =>
+    A.plain = true ∧ ConstrainedRefines M A f ∧ SimOut M A f
+
+/-- `elabFull` accepts model `name` of `file`, whose property `prop` is `leads_to(p, q)` and
+whose fairness is modelled, and `Q` holds of the model, `p` and `q`. -/
+def OfElabLeads (file : File) (name prop : String) (Q : Model → TExpr → TExpr → Prop) : Prop :=
+  ∃ r P R, elabFull file name = .ok r ∧ r.leads.lookup prop = some (P, R) ∧ Q r.model P R
+
+/-- **A spock model's property `prop`, a `leads_to(p, q)`, holds under its fairness and its
+constraints**: `LeadsToFC` of its elaboration, on the fair behaviours of the constrained
+system, each fairness condition weak or strong on its own action. -/
+def ElabLeadsToFC (file : File) (name prop : String) : Prop :=
+  OfElabLeads file name prop LeadsToFC
+
+/-- `OfElabLeads` from the two parts of `elabFull`'s answer it reads, which is how a proof
+about a given model states that the model is what `elabFull` gives: the kernel evaluates the
+left side, and no term for the rest of the answer is needed. -/
+theorem OfElabLeads.of_parts {file : File} {name prop : String}
+    {Q : Model → TExpr → TExpr → Prop} {M : Model} {P R : TExpr}
+    (h : Except.map (fun r : Elabd => (r.model, r.leads.lookup prop)) (elabFull file name) =
+      .ok (M, some (P, R)))
+    (hQ : Q M P R) : OfElabLeads file name prop Q := by
+  generalize he : elabFull file name = e at h
+  cases e with
+  | error _ => cases h
+  | ok r =>
+    obtain ⟨h1, h2⟩ := Prod.mk.inj (Except.ok.inj h)
+    exact ⟨r, P, R, he, h2, h1 ▸ hQ⟩
+
 /-- A checker for plain models only. -/
 def plainly (check : Model → Bool) (M : Model) : Bool := M.plain && check M
 

@@ -252,12 +252,17 @@ behaviour of `A`; `fairBehavior_through` puts every reachable state on a fair be
 
 | File | Content |
 |---|---|
-| `Fair.lean` | `FairOn`, `ExitRep`, `fair_exit`: a fair behaviour cannot stay in a region. The one liveness argument, over a representation relation as `rep_sound` is |
+| `Fair.lean` | `FairOn`, `ExitRep`, `fair_exit`: a fair behaviour cannot stay in a region. The one liveness argument, over a representation relation as `rep_sound` is. `ExitRep.single`: the criterion with one level and one helper |
 | `Closure.lean` | `SubAction`, `fair_from`, `fair_extends`: machine closure from the sub-action condition, for any state space |
 | `MachineClosure.lean` | `MachineClosed`, `fairBehavior_through`, and the exact test: `closureGraph`, `closedB`, `closedB_sound`, `closedB_complete`, `closedB_iff` |
 | `Refine.lean` | `Refines`, `ClosedRefines`, `refines_rep` (safety half by simulation, one `ExitRep` per fairness condition of `A`), `checkRefine`, `checkRefine_sound`, `phantomB_sound` |
 | `Scc.lean` | untrusted: Tarjan's components and the ranks, structural so that the kernel runs them |
 | `RefineVerify.lean` | `verifyRefineK`, `verifyRefineN` and their soundness |
+| `Constrained.lean` | `ConstrainedRefines`: `ClosedRefines` of the constrained system (`InitC`, `NextC`, `Fair.onC`), equal to it on a plain model (`constrainedRefines_iff_closedRefines`); `machineClosedC_of_steps`; `engineBehavior_fairC` for the engine's reading of fairness. `SimOut`: the steps into excluded states are simulated. `LeadsToFC`: `P ~> Q` on the fair behaviours of the constrained system, under the model's own fairness conditions |
+| `ProofCert.lean` | `SafeCertC`, `RefCertC`, `LiveCertC`: what a deductive proof supplies, with `SafeCertC.safeC`, `LiveCertC.constrainedRefines`, `RefCertC.simOut` and `SafeCertC.leadsToFC`. No checker concludes `ConstrainedRefines`; `Proofs/Ewd998/Live.lean` is a proof that does |
+| `SymEval.lean` | evaluation at a symbolic state: each evaluator case as a total function with `simp` rules at its answers (`sym_eval`), and `kernel_rfl`. Covers the constructors `ewd998` and `async_termination_detection` use |
+| `Proofs/Ewd998/` | `ewd998Four : ElabSafeC Gen.ewd998 "four"` by `SafeCertC`, with no enumeration of the 219 million states (F0017 M2a, `Four.lean`). `ewd998FourRefines : ElabRefinesC Gen.ewd998 deps "four"` and `ewd998FourLeadsTo : ElabLeadsToFC Gen.ewd998 "four" "liveness"` by `LiveCertC` and `SafeCertC.leadsToFC`, with the ranking the model declares (F0017 ML-L, `Live.lean`). `Model.lean` and `Shallow.lean` are generated (`scripts/proofcert_model.lean`, `scripts/proofcert_ewd998.py`) |
+| `Proofs/ConstrainedRefine.lean` | negative test: a model whose constraint prunes its fair action has no fair behaviour in the engine's reading, and is rejected by `ConstrainedRefines` (`pruned_rejected`) |
 
 **Safety half.** The mapping evaluates at every state of the tree, initial states map to
 initial states of `A`, and every step maps to a step of `A` or to a stutter.
@@ -405,7 +410,7 @@ the kernel (or the compiler) computes the model.
 | `Elab.lean` | `elabModel`, `elabFull` (the model, its temporal properties, those it does not model and why, and the settings it ignored), `elabPred`, `elabTemp`, `elabRefine`, `elabFx` |
 | `Handles.lean` | the handle discipline `elabFx` checks (F0019 S3c) |
 | `SeqOps.lean` | the operations on sequences, in Typed TLA's sequence constructors |
-| `Verify.lean` | `OfElab`, `ElabSafe`, `ElabStab`, `ElabProps`, `OfElabRefine`, `ElabRefines`; `checkElabProps_sound`, `checkElab_sound`, `elabSafeK`, `elabSafeN`, `elabUnsafeK`, `elabStabN`, `elabRefinesK`, `elabRefinesN` |
+| `Verify.lean` | `OfElab`, `ElabSafe`, `ElabStab`, `ElabProps`, `OfElabRefine`, `ElabRefines`, `ElabRefinesC` (`ConstrainedRefines` and `SimOut` of a model with constraints), `ElabLeadsToFC` (a `leads_to` property under the model's fairness and constraints); `checkElabProps_sound`, `checkElab_sound`, `elabSafeK`, `elabSafeN`, `elabUnsafeK`, `elabStabN`, `elabRefinesK`, `elabRefinesN` |
 | `Gen/*.lean` | the trees of `token_ring.spock`, `paxos.spock`, `lost_update.spock` the 37 other files of the refinement theorems and the 2 of `ci/effects` as Lean terms, written by `pipeline lean`; CI fails if they are not what the exporter gives |
 | `Diff.lean` | the pointwise diff of `elabModel` against spock's IR, temporal properties included |
 | `RefineDiff.lean` | the same for `elabRefine`: mapping, abstract model and both sides' fairness |
@@ -470,8 +475,8 @@ Added for the refinements of `ci/refines_expected.txt` (each is a trusted clause
 
 It rejects, with a message, everything else: `subsets`, bit vectors, `random`, a binder over a
 set of values that are not scalars, and the settings `constraints`, `step_properties`,
-`terminal`, `inductive`, `hidden` and `log`. `elabModel` accepts and ignores `refines`,
-`symmetry` and `expect`: `Elabd.ignored` lists them. `properties` are elaborated one by one
+`terminal`, `hidden` and `log`. `elabModel` accepts and ignores `refines`, `symmetry`,
+`expect`, `inductive` and `rankings` (read by `spock prove` only): `Elabd.ignored` lists them. `properties` are elaborated one by one
 (`elabTemp`); one that is not modelled (past, branching and probabilistic operators, `within`)
 is listed with its reason in `Elabd.propErrs`, and `ignored` then names `properties`.
 
@@ -546,7 +551,11 @@ returns `{model, spec, map}`. `ElabRefines file deps name k := ∃ r, elabRefine
 ClosedRefines r.model r.spec r.map ∧ ImagesOk r.model r.spec r.map`, the trees of the file
 and of every file it uses in the statement. `ImagesOk` (F0019 S4b): the spec's `init` does not
 err, nor its `next` at the image of any reachable state, whichever branch a step matches;
-spock checks the same once per distinct image (`Refinement::images`). `pipeline refdiff` tests `elabRefine` against the IR's refinement entry: the
+spock checks the same once per distinct image (`Refinement::images`). `elabRefine` accepts a
+model with constraints (the spec must be `Model.plain`): `ElabRefines` requires `plain` of the
+model and is about the model without them, `ElabRefinesC` is `ConstrainedRefines` and `SimOut`
+of the constrained system (without `ImagesOk`), and `pipeline refine` rejects a model with
+constraints, as before. `pipeline refdiff` tests `elabRefine` against the IR's refinement entry: the
 mapping's value, the abstract initial states, the abstract successors of each image, and the
 successors by each fairness action of both sides, at every reachable state (at most
 `--max-states`).

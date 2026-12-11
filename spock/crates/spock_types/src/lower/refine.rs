@@ -240,3 +240,43 @@ impl<'a> Lowerer<'a> {
             })
     }
 }
+
+/// A fairness condition as [`Lowerer::fairness_formula`] writes it, taken apart: a ranking's
+/// obligations are over its two predicates (F0017 §7).
+pub(super) struct FairParts<'t> {
+    pub(super) strong: bool,
+    pub(super) binders: Vec<(LocalId, &'t ir::Domain)>,
+    /// `!enabled <a>`, of a state and the arguments.
+    pub(super) disabled: FnId,
+    /// `<a>`, of a step and the arguments.
+    pub(super) taken: FnId,
+    pub(super) args: &'t [ir::Expr],
+}
+
+/// The parts of a formula that [`Lowerer::fairness_formula`] made, or none for any other.
+pub(super) fn fair_parts(formula: &Temporal) -> Option<FairParts<'_>> {
+    let mut binders = Vec::new();
+    let mut inner = formula;
+    while let Temporal::All(local, domain, body) = inner {
+        binders.push((*local, domain));
+        inner = body;
+    }
+    let Temporal::Or(either) = inner else { return None };
+    let [disabled, taken] = either.as_slice() else { return None };
+    let (strong, disabled) = match disabled {
+        Temporal::Eventually(t) => match &**t {
+            Temporal::Always(t) => (true, &**t),
+            _ => return None,
+        },
+        Temporal::Always(t) => match &**t {
+            Temporal::Eventually(t) => (false, &**t),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let Temporal::State(disabled, args) = disabled else { return None };
+    let Temporal::Always(taken) = taken else { return None };
+    let Temporal::Eventually(taken) = &**taken else { return None };
+    let Temporal::Step(taken, _) = &**taken else { return None };
+    Some(FairParts { strong, binders, disabled: *disabled, taken: *taken, args })
+}

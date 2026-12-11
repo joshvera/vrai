@@ -1607,6 +1607,10 @@ structure Elabd where
   propErrs : List (String × String) := []
   /-- Settings the model has that no verdict speaks about. -/
   ignored : List String
+  /-- The model's properties of the form `leads_to(State::p, State::q)`, as `(name, p, q)`,
+  when its fairness is modelled: what `LeadsToFC` (`Pipeline/Constrained.lean`) states, under
+  that fairness and the model's constraints. -/
+  leads : List (String × TExpr × TExpr) := []
   /-- The names of the model's `constraints`, `step_constraints` and `step_properties`, in
   the order of `Model`'s lists, and of its `terminal`. -/
   constraintNames : List String := []
@@ -1615,8 +1619,10 @@ structure Elabd where
   terminalName : Option String := none
 
 /-- Settings `elab` drops: liveness, refinement, symmetry (which does not change what is
-reachable up to renaming) and the expected outcome. -/
-def ignoredKeys : List String := ["properties", "fairness", "symmetry", "expect"]
+reachable up to renaming), the expected outcome, and what only `spock prove` reads: the
+inductive invariant and the rankings (F0017), which do not change the model's meaning. -/
+def ignoredKeys : List String :=
+  ["properties", "fairness", "symmetry", "expect", "inductive", "rankings"]
 
 def modelKeys : List String :=
   ["init", "next", "invariants", "assumptions", "deadlock", "constraints", "step_constraints",
@@ -1746,6 +1752,7 @@ structure Parts where
   /-- The fairness conditions, or `none` where they are not modelled. -/
   fair : Option (List (Bool × FAct))
   ignored : List String
+  leads : List (String × TExpr × TExpr) := []
   /-- A model without `init` and `next`: it has no states, and no declared types to check. -/
   stateless : Bool := false
   /-- Constraints, step properties and the terminal predicate (M10), and their names. -/
@@ -1856,6 +1863,16 @@ def elabParts (items : List Item) (entries : List ModelEntry) (deps : List (Stri
   let fair : Option (List (Bool × FAct)) := match setting "fairness" with
     | none => some []
     | some e => (elabFair fuel { nextCx with fn := "fair", stack := [] } st e).toOption
+  -- liveness: `leads_to(p, q)` of two predicates of the state, under the model's fairness
+  let leads := if fair.isNone then [] else propRefs.filterMap fun ref =>
+    match implFn sig "properties" ref with
+    | .ok (_, f) => match f.body with
+      | .mk [] (.call (.path ["leads_to"]) [.mk none p, .mk none q]) =>
+        match elabPred sig fuel p, elabPred sig fuel q with
+        | .ok φ, .ok ψ => some (f.name, φ, ψ)
+        | _, _ => none
+      | _ => none
+    | .error _ => none
   let ignored := (entries.filterMap fun
     | .set key _ =>
       if key == "fairness" then (if fair.isSome then none else some key)
@@ -1864,7 +1881,7 @@ def elabParts (items : List Item) (entries : List ModelEntry) (deps : List (Stri
       else none
     | .refines _ => some "refines"
     | _ => none).eraseDups
-  return { sig, state, init, next, assumes, invs, invNames, deadlock, stabs, fair, ignored
+  return { sig, state, init, next, assumes, invs, invNames, deadlock, stabs, fair, ignored, leads
            props, propErrs
            constraints, stepConstraints, stepProps, terminal
            constraintNames := ← names "constraints"
@@ -1888,7 +1905,7 @@ def elabEntries (items : List Item) (entries : List ModelEntry) (deps : List (St
                invs := typeOk.toList ++ c.invs, fairness, cfg := elabCfg
                constraints := c.constraints, stepConstraints := c.stepConstraints
                stepProps := c.stepProps, terminal := c.terminal }
-    state := c.state, sig := c.sig, stabs := c.stabs, ignored := c.ignored
+    state := c.state, sig := c.sig, stabs := c.stabs, ignored := c.ignored, leads := c.leads
     props := c.props, propErrs := c.propErrs
     constraintNames := c.constraintNames, stepConstraintNames := c.stepConstraintNames
     stepPropNames := c.stepPropNames, terminalName := c.terminalName
@@ -2057,6 +2074,10 @@ def symBlocks (entries : List ModelEntry) (blockSize : Nat) :
 `deps` are the files the model's file uses, by module name. A fairness setting that `elab`
 does not model, on either side, is an error here, not ignored.
 
+The model may have constraints, step properties or a terminal predicate; the spec may not.
+`ElabRefines` and the checkers of `Surface/Verify.lean` are about a `Model.plain` model and
+say so; `ElabRefinesC` is refinement of the constrained system (`ConstrainedRefines`).
+
 With `blockSize > 0` it reads the model's `symmetry`: type `i` of the setting gets the atoms
 from `(i + 1) * blockSize` on, in the model and in the spec, so that a renaming of one type's
 atoms is a permutation of one block, and `Refined.sym` lists the blocks. The reachable states
@@ -2067,8 +2088,6 @@ def elabRefine (file : File) (deps : List (String × File)) (name : String) (k :
   let (bases, sym) ← symBlocks entries blockSize
   let c ← elabEntries file.items entries deps fuel bases
   if c.ignored.contains "fairness" then throw "the model's fairness is not modelled"
-  -- `Refines` is about the model without constraints.
-  if !c.model.plain then throw "refinement of a model with constraints or step properties"
   let refs := (entries.reverse.findSome? fun
     | .refines rs => some rs
     | _ => none).getD []

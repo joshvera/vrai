@@ -78,6 +78,9 @@ def refineLine (file : File) (deps : List (String × File)) (model : String) (k 
   match elabRefine file deps model k with
   | .error e => (s!"rejected: {e}", false)
   | .ok r =>
+    -- `verifyRefineN` is about the model without constraints (`ClosedRefines`).
+    if !r.model.plain then
+      ("rejected: refinement of a model with constraints or step properties", false) else
     let (states, closed) := match Pipeline.search r.model with
       | .ok S => (s!"{S.length} states", (S.all fun s => r.model.view.subB
           (Pipeline.succs r.model r.model.next s) (r.model.fairness.map fun (a : Pipeline.Fair) => Pipeline.succs r.model a.act s) s) ||
