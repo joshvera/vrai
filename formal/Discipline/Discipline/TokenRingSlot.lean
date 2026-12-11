@@ -77,7 +77,7 @@ theorem slotOf_sound {t : Val} {x : Option Nat} (h : slotOf t = some x) : t = en
 /-- At every state within `K` steps: the carrier encodes a slot, and from that slot every
 successor of `pass` at every node and of `deliver` is the end of a listed run under `slot`. -/
 theorem slot_checks : ((upTo c fuel K).all fun s =>
-    match (carrier L.cf s).bind slotOf with
+    match (carrierL L.cf s).bind slotOf with
     | some x =>
       ((List.range 3).all fun i => goodB slot encS L c fuel T pass s (argsAt i) x) &&
         goodB slot encS L c fuel Td deliver s [] x
@@ -85,12 +85,12 @@ theorem slot_checks : ((upTo c fuel K).all fun s =>
   decide +kernel
 
 /-- **The checks hold at every state the model reaches.** -/
-theorem slot_at {s : Val} (hr : Reachable s) : ∃ x, carrier L.cf s = some (encS x) ∧
+theorem slot_at {s : Val} (hr : Reachable s) : ∃ x, carrierL L.cf s = some (encS x) ∧
     (∀ i, i < 3 → goodB slot encS L c fuel T pass s (argsAt i) x = true) ∧
     goodB slot encS L c fuel Td deliver s [] x = true := by
   obtain ⟨k, hr⟩ := hr
   have h := List.all_eq_true.1 slot_checks s (reach_upTo layers_ok layers_closed hr)
-  cases hc : carrier L.cf s with
+  cases hc : carrierL L.cf s with
   | none => rw [hc] at h; cases h
   | some t =>
     rw [hc] at h
@@ -104,20 +104,20 @@ theorem slot_at {s : Val} (hr : Reachable s) : ∃ x, carrier L.cf s = some (enc
 
 /-- A state the model reaches carries the encoding of a slot: the hypothesis `ht` below is
 met. -/
-theorem carrier_slot {s : Val} (hr : Reachable s) : ∃ x, carrier L.cf s = some (encS x) :=
+theorem carrier_slot {s : Val} (hr : Reachable s) : ∃ x, carrierL L.cf s = some (encS x) :=
   let ⟨x, h, _⟩ := slot_at hr
   ⟨x, h⟩
 
 /-- **The discipline on `pass(s, i)` under the one-slot network**, at every state `s` the model
 reaches and every node `i`. -/
 theorem pass_discipline_slot {s : Val} (hr : Reachable s) {i : Nat} (hi : i < 3) {x : Option Nat}
-    (ht : carrier L.cf s = some (encS x)) {log : List (Event OpE)} {w : Unit × Option Nat}
+    (ht : carrierL L.cf s = some (encS x)) {log : List (Event OpE)} {w : Unit × Option Nat}
     (hpre : SPrefix slot encS (T.term.toTm (L.den c fuel))
       (env0 T (frame0 L pass s (argsAt i)) x) () log w) :
     ∃ log' o, SVia slot encS (T.term.toTm (L.den c fuel))
         (env0 T (frame0 L pass s (argsAt i)) x) () log w log' o ∧
       ∀ d x', o = .ok (d, x') () → Prog.Replay slot (log ++ log') x x' ∧
-        (actionProg c fuel pass (s :: argsAt i)).Run default (.ok () (plug L.cf d (encS x'))) := by
+        (actionProg c fuel pass (s :: argsAt i)).Run default (.ok () (plugL L.cf d (encS x'))) := by
   obtain ⟨log', o, hv, hgood⟩ := accepted_discipline_driver (args := argsAt i) rfl translate_ok
     T_init T_accepted ops_pair ht pass_called ((checks_at hr).2.1 i hi) slot_hsim
     (total_table _) (noLoop_table _) encS rfl hpre
@@ -128,11 +128,11 @@ theorem pass_discipline_slot {s : Val} (hr : Reachable s) {i : Nat} (hi : i < 3)
 /-- **Each successor of `pass(s, i)` there is the end of a good run under the one-slot
 network**, with a log that is not empty. -/
 theorem pass_good_slot {s : Val} (hr : Reachable s) {i : Nat} (hi : i < 3) {x : Option Nat}
-    (ht : carrier L.cf s = some (encS x)) {s' : Val}
+    (ht : carrierL L.cf s = some (encS x)) {s' : Val}
     (hs' : (actionProg c fuel pass (s :: argsAt i)).Run default (.ok () s')) :
     ∃ log d x', SEval slot encS (T.term.toTm (L.den c fuel))
         (env0 T (frame0 L pass s (argsAt i)) x) () log (.ok (d, x') ()) ∧
-      s' = plug L.cf d (encS x') ∧ log ≠ [] ∧ Prog.Replay slot log x x' := by
+      s' = plugL L.cf d (encS x') ∧ log ≠ [] ∧ Prog.Replay slot log x x' := by
   obtain ⟨y, hy, hg, _⟩ := slot_at hr
   cases encS_inj (Option.some.inj (ht.symm.trans hy))
   exact driver_good_run translate_ok T_init T_accepted (hg i hi)
@@ -141,13 +141,13 @@ theorem pass_good_slot {s : Val} (hr : Reachable s) {i : Nat} (hi : i < 3) {x : 
 /-- **The discipline on `deliver(s)` under the one-slot network**, at every state `s` the model
 reaches. -/
 theorem deliver_discipline_slot {s : Val} (hr : Reachable s) {x : Option Nat}
-    (ht : carrier L.cf s = some (encS x)) {log : List (Event OpE)} {w : Unit × Option Nat}
+    (ht : carrierL L.cf s = some (encS x)) {log : List (Event OpE)} {w : Unit × Option Nat}
     (hpre : SPrefix slot encS (Td.term.toTm (L.den c fuel))
       (env0 Td (frame0 L deliver s []) x) () log w) :
     ∃ log' o, SVia slot encS (Td.term.toTm (L.den c fuel))
         (env0 Td (frame0 L deliver s []) x) () log w log' o ∧
       ∀ d x', o = .ok (d, x') () → Prog.Replay slot (log ++ log') x x' ∧
-        (actionProg c fuel deliver [s]).Run default (.ok () (plug L.cf d (encS x'))) := by
+        (actionProg c fuel deliver [s]).Run default (.ok () (plugL L.cf d (encS x'))) := by
   obtain ⟨log', o, hv, hgood⟩ := accepted_discipline_driver (args := []) rfl translateD_ok
     Td_init Td_accepted ops_pair ht deliver_called (checks_at hr).2.2 slot_hsim
     (total_table _) (noLoop_table _) encS rfl hpre
@@ -158,11 +158,11 @@ theorem deliver_discipline_slot {s : Val} (hr : Reachable s) {x : Option Nat}
 /-- **Each successor of `deliver(s)` there is the end of a good run under the one-slot
 network**, with a log that is not empty. -/
 theorem deliver_good_slot {s : Val} (hr : Reachable s) {x : Option Nat}
-    (ht : carrier L.cf s = some (encS x)) {s' : Val}
+    (ht : carrierL L.cf s = some (encS x)) {s' : Val}
     (hs' : (actionProg c fuel deliver [s]).Run default (.ok () s')) :
     ∃ log d x', SEval slot encS (Td.term.toTm (L.den c fuel))
         (env0 Td (frame0 L deliver s []) x) () log (.ok (d, x') ()) ∧
-      s' = plug L.cf d (encS x') ∧ log ≠ [] ∧ Prog.Replay slot log x x' := by
+      s' = plugL L.cf d (encS x') ∧ log ≠ [] ∧ Prog.Replay slot log x x' := by
   obtain ⟨y, hy, _, hg⟩ := slot_at hr
   cases encS_inj (Option.some.inj (ht.symm.trans hy))
   exact driver_good_run translateD_ok Td_init Td_accepted hg (mem_succs (checks_at hr).2.2 hs')
@@ -178,12 +178,12 @@ it performs an operation, and the slot it ends with encodes `s₁`'s carrier. -/
 theorem slot_pass_good_run : ∃ log d x',
     SEval slot encS (T.term.toTm (L.den c fuel)) (env0 T (frame0 L pass s₀ args) none) () log
       (.ok (d, x') ()) ∧
-    s₁ = plug L.cf d (encS x') ∧ log ≠ [] ∧ Prog.Replay slot log none x' :=
+    s₁ = plugL L.cf d (encS x') ∧ log ≠ [] ∧ Prog.Replay slot log none x' :=
   driver_good_run translate_ok T_init T_accepted slot_pass_s₀ s₁_mem
 
 /-- The driver is not the model's handler in disguise: a second send into a full slot is a
 harness failure, where the model's `Bag` accepts it. -/
-theorem slot_refuses : ∃ e, (slot Val (.call ("Net", "send") none [.int 1, token])).Run (some 1)
+theorem slot_refuses : ∃ e, (slot Val (.call ("Net", "send") [] [.int 1, token])).Run (some 1)
     (.err e (some 1)) :=
   ⟨_, Act.run_det.2 rfl⟩
 
@@ -209,8 +209,8 @@ theorem translateI_ok : translate L L.prog.model.init = .ok Ti := by
 theorem Ti_accepted : disciplineB [Ti.fr] Ti.ℓ Ti.term = true := by decide +kernel
 theorem init_runs : (runAction c fuel init []).isOk = true := by decide +kernel
 
-theorem ctor_makes : encS none ∈ succs c fuel L.ctor [] := by
-  have h : ((succs c fuel L.ctor []).any fun y => valEq y (encS none)) = true := by decide +kernel
+theorem ctor_makes : encS none ∈ succs c fuel L.ctor0 [] := by
+  have h : ((succs c fuel L.ctor0 []).any fun y => valEq y (encS none)) = true := by decide +kernel
   obtain ⟨y, hy, he⟩ := List.any_eq_true.1 h
   exact valEq_sound he ▸ hy
 
@@ -223,13 +223,14 @@ theorem init_discipline_slot {log : List (Event OpE)} {w : Unit × Option Nat}
     ∃ log' o, SVia slot encS (Ti.term.toTm (L.den c fuel)) (env0 Ti (frameInit L) none) ()
         log w log' o ∧
       ∀ d x', o = .ok (d, x') () → Prog.Replay slot (log ++ log') none x' ∧
-        (actionProg c fuel init []).Run default (.ok () (plug L.cf d (encS x'))) := by
+        (actionProg c fuel init []).Run default (.ok () (plugL L.cf d (encS x'))) := by
   obtain ⟨_, _, _, hfr, hl, _, _⟩ := translate_spec_init translateI_ok
   have hnot : Ti.ℓ ∉ [Ti.fr] := by rw [hfr, hl]; decide
   have hwt := disciplineB_sound (L.den c fuel) Ti_accepted
   obtain ⟨log', o, hv, hgood⟩ := accepted_discipline_init (c := c) (fuel := fuel) rfl
     translateI_ok Ti_accepted (opsPair_of_check rfl ops_pair)
-    (init_is ▸ hIR_of_runAction init_runs) (run_of_mem_succs ctor_makes) slot_hsim
+    (init_is ▸ hIR_of_runAction init_runs)
+    (CtorRun.one (by decide +kernel) (run_of_mem_succs ctor_makes)) slot_hsim
     (total_table _) encS rfl
     (Source.shalts_of_noLoop encS (noLoop_table _) hwt.1 (sNoLoop_toTm _ _) ()
       (Source.rel_initEnv (fun _ => frameInit L) none hnot)) hpre
@@ -241,9 +242,9 @@ theorem init_discipline_slot {log : List (Event OpE)} {w : Unit × Option Nat}
 `s₀`. `init` performs no operation, so the log may be empty here. -/
 theorem slot_init_good_run : ∃ log d x',
     SEval slot encS (Ti.term.toTm (L.den c fuel)) (env0 Ti (frameInit L) none) () log
-      (.ok (d, x') ()) ∧ s₀ = plug L.cf d (encS x') := by
+      (.ok (d, x') ()) ∧ s₀ = plugL L.cf d (encS x') := by
   have h : ((Source.runs slot encS (Ti.term.toTm (L.den c fuel)) (env0 Ti (frameInit L) none)
-      ()).any fun r => valEq s₀ (plug L.cf r.2.1 (encS r.2.2.1))) = true := by decide +kernel
+      ()).any fun r => valEq s₀ (plugL L.cf r.2.1 (encS r.2.2.1))) = true := by decide +kernel
   obtain ⟨r, hr, hv⟩ := List.any_eq_true.1 h
   exact ⟨r.1, r.2.1, r.2.2.1, Source.seval_of_runs hr, valEq_sound hv⟩
 

@@ -47,7 +47,7 @@ theorem ir_behaviour_subst (E : Emitted L c fuel labels t₀) (S : Safe c fuel l
     {b₁ : Behavior (Val × τ₁)}
     (hb : ((EModel.ofIR L c fuel labels).toSpec h₁ I₁).IsBehavior b₁) :
     ∃ e, IRBehavior c fuel labels e ∧
-      ∀ k, (b₁ k).1 = plug L.cf (e k) P ∧ ∃ t, carrier L.cf (e k) = some t ∧ R (b₁ k).2 t := by
+      ∀ k, (b₁ k).1 = plugL L.cf (e k) P ∧ ∃ t, carrierL L.cf (e k) = some t ∧ R (b₁ k).2 t := by
   obtain ⟨b₂, hb₂, hW⟩ := EModel.behaviour_subst (I₂ := (· = t₀)) _ hh
     (fun t₁ h => ⟨t₀, rfl, hI t₁ h⟩) hb
   obtain ⟨e, he, rfl⟩ := ir_of_ofIR_behaviour E S hb₂
@@ -57,11 +57,11 @@ theorem ir_behaviour_subst (E : Emitted L c fuel labels t₀) (S : Safe c fuel l
 theorem ir_obs_subst (E : Emitted L c fuel labels t₀) (S : Safe c fuel labels)
     (hh : HSim R h₁ (hd (L.den c fuel))) {I₁ : τ₁ → Prop} (hI : ∀ t₁, I₁ t₁ → R t₁ t₀)
     {Pr : (Nat → Val) → Prop}
-    (hP : ∀ e, IRBehavior c fuel labels e → Pr fun k => plug L.cf (e k) P)
+    (hP : ∀ e, IRBehavior c fuel labels e → Pr fun k => plugL L.cf (e k) P)
     {b₁ : Behavior (Val × τ₁)}
     (hb : ((EModel.ofIR L c fuel labels).toSpec h₁ I₁).IsBehavior b₁) : Pr fun k => (b₁ k).1 := by
   obtain ⟨e, he, hk⟩ := ir_behaviour_subst E S hh hI hb
-  have : (fun k => (b₁ k).1) = fun k => plug L.cf (e k) P := funext fun k => (hk k).1
+  have : (fun k => (b₁ k).1) = fun k => plugL L.cf (e k) P := funext fun k => (hk k).1
   rw [this]
   exact hP e he
 
@@ -82,8 +82,8 @@ theorem ir_errFree_subst (E : Emitted L c fuel labels t₀) (S : Safe c fuel lab
 /-! ## Fairness -/
 
 /-- The world of a state with a carrier determines the state. -/
-theorem split_inj {cf : Nat} {s s' t t' : Val} (hs : carrier cf s = some t)
-    (hs' : carrier cf s' = some t') (h : split cf s = split cf s') : s = s' := by
+theorem split_inj {cf : List Nat} {s s' t t' : Val} (hs : carrierL cf s = some t)
+    (hs' : carrierL cf s' = some t') (h : split cf s = split cf s') : s = s' := by
   rw [← join_split hs, ← join_split hs', h]
 
 /-- An angle step of the bound model from the world of a reachable state is an angle step of
@@ -170,7 +170,7 @@ theorem ir_fair_subst {V : Type} (E : Emitted L c fuel labels t₀) (S : Safe c 
     ∃ e, IRBehavior c fuel labels e ∧
       (∀ l, wf l → WeakFair (Lentil.angle (fun s => v₂ (split L.cf s)) (IRStep c fuel l)) e) ∧
       (∀ l, sf l → StrongFair (Lentil.angle (fun s => v₂ (split L.cf s)) (IRStep c fuel l)) e) ∧
-      ∀ k, (b₁ k).1 = plug L.cf (e k) P ∧ ∃ t, carrier L.cf (e k) = some t ∧ R (b₁ k).2 t := by
+      ∀ k, (b₁ k).1 = plugL L.cf (e k) P ∧ ∃ t, carrierL L.cf (e k) = some t ∧ R (b₁ k).2 t := by
   obtain ⟨b₂, hfair, hW⟩ := EModel.fair_subst (I₂ := (· = t₀)) _ hh hl
     (fun t₁ h => ⟨t₀, rfl, hI t₁ h⟩) hv hr hb hinv
   obtain ⟨e, he, rfl, hwf, hsf⟩ := ofIR_fair E S hl hfair
@@ -192,7 +192,7 @@ the handler's state that the IR's handler refines (`Prog.Refines`; for the speci
 another handler defines, `Prog.Within`). A postcondition proved of the action against `sp`
 (`Prog.wlp`) holds of the world of every successor of the IR action. -/
 theorem ir_soundness (hc : c.prog = L.prog) (hp : OpsPair (L.den c fuel)) {l : Label}
-    (hl : labelB L l = true) {s t₀ : Val} (hs : carrier L.cf s = some t₀)
+    (hl : labelB L l = true) {s t₀ : Val} (hs : carrierL L.cf s = some t₀)
     {sp : OpSpec OpE Val Err} (href : Prog.Refines (hd (L.den c fuel)) sp)
     {Q : Unit → Val × Val → Prop} {Er : Err → Val × Val → Prop}
     (hw : Prog.wlp (OpSpec.at (Lens.snd Val Val) sp) (inWorld Val (irAct L (L.den c fuel) l)) Q Er

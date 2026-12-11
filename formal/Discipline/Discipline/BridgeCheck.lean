@@ -38,22 +38,22 @@ variable {L : Layout} {c : Ctx} {fuel : Nat} {labels : List Label} {t₀ : Val}
 
 /-- The check that the evaluator lists the initial states and each holds `t₀` in its carrier
 field. -/
-def initsB (c : Ctx) (fuel : Nat) (cf : Nat) (t₀ : Val) : Bool :=
+def initsB (c : Ctx) (fuel : Nat) (cf : List Nat) (t₀ : Val) : Bool :=
   match runAction c fuel c.prog.model.init [] with
-  | .ok ss => ss.all fun s => match carrier cf s with
+  | .ok ss => ss.all fun s => match carrierL cf s with
     | some t => valEq t t₀
     | none => false
   | .error _ => false
 
-theorem inits_of_check {cf : Nat} (h : initsB c fuel cf t₀ = true) {s : Val}
-    (hs : IRInit c fuel s) : carrier cf s = some t₀ := by
+theorem inits_of_check {cf : List Nat} (h : initsB c fuel cf t₀ = true) {s : Val}
+    (hs : IRInit c fuel s) : carrierL cf s = some t₀ := by
   unfold initsB at h
   cases hr : runAction c fuel c.prog.model.init [] with
   | error e => rw [hr] at h; cases h
   | ok ss =>
     rw [hr] at h
     have := List.all_eq_true.1 h s (((runAction_ok hr).2.2 s).2 hs)
-    cases hcar : carrier cf s with
+    cases hcar : carrierL cf s with
     | none => rw [hcar] at this; cases this
     | some t => rw [hcar] at this; rw [valEq_sound this]
 

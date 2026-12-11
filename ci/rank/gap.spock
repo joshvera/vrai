@@ -1,0 +1,31 @@
+// F0017 ML-S, the enabledness gap: `nop` requires `!done` and changes nothing, so it is never
+// enabled as fairness reads it, by a step that changes the state. `ok` ranks with `finish`,
+// which the model's fairness lists, and is proved. `nop` ranks with `nop` under
+// `weakly_fair(nop)`: the node rule (VC 2) fails, as `spock check` refutes its refinement.
+use fin_spec { }
+
+struct State { done: Bool }
+
+impl State {
+    action init() -> State { State { done: false } }
+    action nop(self) -> State { require !self.done; Self { ..self, done: self.done } }
+    action finish(self) -> State { require !self.done; Self { ..self, done: true } }
+    action next(self) -> State { any { self.nop(), self.finish() } }
+
+    fn as_spec(self) -> fin_spec::State { fin_spec::State { done: self.done } }
+}
+
+model ok {
+    init = State::init;
+    next = State::next;
+    deadlock = false;
+    fairness = [weakly_fair(State::finish)];
+    refines = [fin_spec::main via State::as_spec];
+    rankings = [ranking(fin_spec::main, [(0, State::finish)])];
+}
+
+model nop {
+    ..ok;
+    fairness = [weakly_fair(State::nop)];
+    rankings = [ranking(fin_spec::main, [(0, State::nop)])];
+}

@@ -14,17 +14,19 @@ The instance:
 
 * data `D := SpockIR.Val`; failures `ε := SpockIR.Err`; the workload state `ρ := Unit` (an IR
   action yields its successor as a value and changes no state on the way);
-* the signature `OpE`: `call n key args` is the interface operation `n = (interface, op)`,
+* the signature `OpE`: `call n path args` is the interface operation `n = (interface, op)`,
   named as the interface declares it and not by the handler action that implements it, so two
   models that bind the interface to different handlers translate an action to the same term.
-  `key` is `none` on a model whose carrier field holds one handler, and `some k` on a model
-  whose carrier field is a map from keys to handlers (`Map<K, H>`, a per-key carrier): there
-  the handle is the whole map and the operation runs on the instance at `k`;
+  `path` says where in the handle the instance the operation runs on is: `[]` on a model whose
+  one carrier field holds one handler; `[.index k]` on a model whose one carrier field is a map
+  from keys to handlers (`Map<K, H>`, a per-key carrier), where the handle is the whole map;
+  and on a model with several carrier fields, where the handle is the tuple of the fields,
+  `[.component c]` or `[.component c, .index k]` for the carrier field `c`;
 * the handler `hd K`: an operation runs the program of the handler action that implements it
   (`SpockIR.actionProg`, the IR denotation; `K.impl n`) with the handle's state as `self`, and
-  splits what it yields into the next handle state and the result (`opProg`); at a key, it does
-  so on the map's entry at the key and puts the entry back (`opAt`), reading and updating the
-  map with the IR's own index and update (`idxV`, `SpockIR.updatePath`).
+  splits what it yields into the next handle state and the result (`opProg`); at a path, it
+  does so on the handle's part at the path and puts the part back (`opAt`), reading and updating
+  with the IR's own index and update (`readPath`, `SpockIR.updatePath`).
 
 A translated term carries the IR environment of each action frame as one datum, `encEnv env`.
 That environment is the **placeholder environment**: every value that would hold the handler
@@ -43,14 +45,16 @@ open Composed
 /-- An interface operation's name: the interface and the operation, as declared. -/
 abbrev OpName := String × String
 
-/-- The operations: `call n key args` performs the interface operation `n` on the live handle,
-at the key `key` of a per-key carrier, with the arguments `args` after the receiver. Its result
-is a value. -/
+/-- The operations: `call n path args` performs the interface operation `n` on the live
+handle's part at `path` (the whole handle, an instance of a per-key carrier, a carrier field of
+several, or an instance in one), with the arguments `args` after the receiver. Its result is a
+value. -/
 inductive OpE : Type → Type where
-  | call (n : OpName) (key : Option Val) (args : List Val) : OpE Val
-  /-- On a per-key carrier, in `init`: make the map `m`'s keys each hold the handle's instance
-  (the IR's `{ k -> h for k: K }` on the constructor's handler `h`). -/
-  | fill (m : Val) : OpE Val
+  | call (n : OpName) (path : List PathV) (args : List Val) : OpE Val
+  /-- On a per-key carrier, in `init`: make the map `m`'s keys each hold the instance at `pre`
+  (the IR's `{ k -> h for k: K }` on the constructor's handler `h`); `pre` is `[]` on a model
+  with one carrier field and `[.component c]` for the carrier field `c` of several. -/
+  | fill (pre : List PathV) (m : Val) : OpE Val
 
 /-- What a data position holds where the IR holds a handler. -/
 def P : Val := .tuple []
@@ -111,35 +115,62 @@ def idxV (m k : Val) : M Val :=
   | .seq xs => do let i ← seqPos xs k; pure (xs[i]?.getD default)
   | _ => throw (.unsupported "an index into a value that isn't a map or a sequence")
 
-/-- The handler action `o`'s program on the entry at `k` of the handle's map: read the entry
-(`idxV`), run `opProg` on it, put the entry it ends in back at `k` (`updatePath`, as the IR's
-`m.update(k, h)`), and return the result. -/
-def opAt (K : Den) (o : ActionId) (k : Val) (args : List Val) : Act Val Err Val :=
+/-- A tuple's component `i`. -/
+def compV (m : Val) (i : Nat) : M Val :=
+  match m with
+  | .tuple xs => match xs[i]? with
+    | some v => pure v
+    | none => throw (.unsupported "no such component")
+  | _ => throw (.unsupported "a component of a value that isn't a tuple")
+
+/-- The part of a value at a path, as `updatePath` would replace it: the entry at a key, a
+tuple's component, a struct's field. -/
+def readPath : List PathV → Val → M Val
+  | [], m => pure m
+  | .index k :: rest, m => do readPath rest (← idxV m k)
+  | .component i :: rest, m => do readPath rest (← compV m i)
+  | .field i :: rest, m => do readPath rest (← fieldVals m i)
+
+/-- The handler action `o`'s program on the handle's part at `p`: read the part (`readPath`),
+run `opProg` on it, put the part it ends in back at `p` (`updatePath`, as the IR's
+`m.update(k, h)` or a field update), and return the result. -/
+def opAt (K : Den) (o : ActionId) (p : List PathV) (args : List Val) : Act Val Err Val :=
   Act.bind Act.get fun m =>
-  match idxV m k with
+  match readPath p m with
   | .error e => Act.fail e
   | .ok t =>
     Act.bind (Act.set t) fun _ =>
     Act.bind (opProg K o args) fun r =>
     Act.bind Act.get fun t' =>
-    match updatePath [.index k] m t' with
+    match updatePath p m t' with
     | .error e => Act.fail e
     | .ok m' => Act.bind (Act.set m') fun _ => Act.pure r
 
 /-- The map with the keys of `es`, each holding `t`. -/
 def fillMap (es : List (Val × Val)) (t : Val) : Val := .map (es.map fun kv => (kv.1, t))
 
-/-- The model's handler: each operation is the handler action that implements it, at a key on a
-per-key carrier; `fill` puts the handle's instance at every key. -/
+/-- Fill the part at `pre` of the handle with the map with `es`'s keys, each holding that part. -/
+def fillAt (pre : List PathV) (es : List (Val × Val)) : Act Val Err Val :=
+  Act.bind Act.get fun m =>
+  match readPath pre m with
+  | .error e => Act.fail e
+  | .ok t => match updatePath pre m (fillMap es t) with
+    | .error e => Act.fail e
+    | .ok m' => Act.bind (Act.set m') fun _ => Act.pure P
+
+/-- The model's handler: each operation is the handler action that implements it, on the
+handle's part at its path; `fill` puts the instance at every key. -/
 def hd (K : Den) : Handler OpE Val Err := fun _ c =>
   match c with
-  | .call n key args => match K.impl n with
+  | .call n path args => match K.impl n with
     | none => Act.fail (.unsupported "an operation no handler action implements")
-    | some o => match key with
-      | none => opProg K o args
-      | some k => opAt K o k args
-  | .fill m => Act.bind Act.get fun t => match m with
-    | .map es => Act.bind (Act.set (fillMap es t)) fun _ => Act.pure P
+    | some o => match path with
+      | [] => opProg K o args
+      | p => opAt K o p args
+  | .fill pre m => match m with
+    | .map es => match pre with
+      | [] => Act.bind Act.get fun t => Act.bind (Act.set (fillMap es t)) fun _ => Act.pure P
+      | p => fillAt p es
     | _ => Act.fail (.unsupported "a per-key carrier filled from a value that isn't a map")
 
 /-! ## What a step of a translated term computes -/
@@ -266,6 +297,20 @@ def PDesc.run : PDesc → Val → Bool
 
 /-! ## Translated terms -/
 
+/-- Where an operation runs in the handle: `pre`, the carrier field's component (`[]` on a model
+with one carrier field), then the key, if `keyed`, that the operation's argument sequence
+starts with. -/
+structure OpLoc where
+  pre : List PathV := []
+  keyed : Bool := false
+
+instance : Repr PathV := ⟨fun p _ => match p with
+  | .field i => s!".field {i}"
+  | .component i => s!".component {i}"
+  | .index _ => ".index _"⟩
+
+instance : Repr OpLoc := ⟨fun b _ => s!"OpLoc(pre := {repr b.pre}, keyed := {b.keyed})"⟩
+
 open Composed.Source (Var)
 
 /-- The terms the translation builds: the fragment of `Source.Tm` it needs, with every step and
@@ -273,19 +318,21 @@ test described first-order, so that `WT` and `SCommitted` of them are decidable.
 inductive ITm where
   | ret (x h : Var)
   | act (x : Var) (d : ADesc) (ys : List Var) (k : ITm)
-  /-- `let (h', x) = h.n(args)`, `ys = [args]` a sequence; on a per-key carrier (`keyed`) the
-  sequence is `key :: args`. -/
-  | op (h' x : Var) (n : OpName) (keyed : Bool) (h : Var) (ys : List Var) (k : ITm)
+  /-- `let (h', x) = h.n(args)`, `ys = [args]` a sequence; at a key (`b.keyed`) the sequence
+  is `key :: args`; on a model with several carrier fields the operation runs on the carrier
+  field `b.pre` names (`[.component c]`). -/
+  | op (h' x : Var) (n : OpName) (b : OpLoc) (h : Var) (ys : List Var) (k : ITm)
   | ite (p : PDesc) (x : Var) (e₁ e₂ : ITm)
   | bnd (h' x : Var) (e₁ e₂ : ITm)
-  /-- `let (h', x) = h.fill(m)`, `ys = [m]`: a per-key carrier filled with the instance `h`. -/
-  | fill (h' x : Var) (h : Var) (ys : List Var) (k : ITm)
+  /-- `let (h', x) = h.fill(m)`, `ys = [m]`: a per-key carrier filled with the instance `h` (at
+  `pre`, the carrier field of several). -/
+  | fill (h' x : Var) (pre : List PathV) (h : Var) (ys : List Var) (k : ITm)
   deriving Repr
 
 /-- The operation a term performs, from the data it read. -/
-def opCmd (n : OpName) (keyed : Bool) (ds : List Val) : OpE Val :=
-  if keyed then OpE.call n (some ((opArgs ds).headD default)) (opArgs ds).tail
-  else OpE.call n none (opArgs ds)
+def opCmd (n : OpName) (b : OpLoc) (ds : List Val) : OpE Val :=
+  if b.keyed then OpE.call n (b.pre ++ [.index ((opArgs ds).headD default)]) (opArgs ds).tail
+  else OpE.call n b.pre (opArgs ds)
 
 /-- The term of the calculus. -/
 def ITm.toTm (K : Den) : ITm → Source.Tm OpE Unit Err Val
@@ -294,7 +341,7 @@ def ITm.toTm (K : Den) : ITm → Source.Tm OpE Unit Err Val
   | .op h' x n b h ys k => .op h' x (opCmd n b) id h ys (k.toTm K)
   | .ite p x e₁ e₂ => .ite p.run x (e₁.toTm K) (e₂.toTm K)
   | .bnd h' x e₁ e₂ => .bnd h' x (e₁.toTm K) (e₂.toTm K)
-  | .fill h' x h ys k => .op h' x (fun ds => OpE.fill (arg0 ds)) id h ys (k.toTm K)
+  | .fill h' x pre h ys k => .op h' x (fun ds => OpE.fill pre (arg0 ds)) id h ys (k.toTm K)
 
 /-- The size of a term, for reports. -/
 def ITm.size : ITm → Nat
@@ -303,7 +350,7 @@ def ITm.size : ITm → Nat
   | .op _ _ _ _ _ _ k => k.size + 1
   | .ite _ _ e₁ e₂ => e₁.size + e₂.size + 1
   | .bnd _ _ e₁ e₂ => e₁.size + e₂.size + 1
-  | .fill _ _ _ _ k => k.size + 1
+  | .fill _ _ _ _ _ k => k.size + 1
 
 /-- The number of operations a term contains. -/
 def ITm.ops : ITm → Nat
@@ -312,6 +359,6 @@ def ITm.ops : ITm → Nat
   | .op _ _ _ _ _ _ k => k.ops + 1
   | .ite _ _ e₁ e₂ => e₁.ops + e₂.ops
   | .bnd _ _ e₁ e₂ => e₁.ops + e₂.ops
-  | .fill _ _ _ _ k => k.ops + 1
+  | .fill _ _ _ _ _ k => k.ops + 1
 
 end Discipline
