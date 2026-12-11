@@ -1,0 +1,13 @@
+{
+  "testbed_ref": "3c672a881c9f5ded920aeb90b56f5dba8e2634f0",
+  "protocol": "raft-rs-ready",
+  "label": "raftrs-ready",
+  "seeds": 20,
+  "walk_args": "--weight campaign=1 --weight drop=1 --weight deliver=20 --weight beat=3 --weight propose=4 --weight transfer=1 --weight tick=2 --weight restart=1 --weight read=3 --weight propose_cc=3 --weight compact=2 --weight request_snapshot=1 --weight report_snapshot=2 --weight report_unreachable=1 --weight enable_group_commit=2 --weight assign_group=3 --weight clear_groups=1 --weight adjust_inflight=2 --weight free_buffers=1 --weight set_check_quorum=1 --weight set_skip_bcast=1 --weight set_priority=1 --weight apply_entries=3 --weight persist=3 --weight set_batch_append=1 --weight set_unavailable=1 --weight fetched=2 --weight snap_unavailable=1 --weight propose_pair=2 --weight ready=3 --weight set_policy=2 --weight set_timeout=1 --weight set_apply_limit=2 --weight restart_corrupt=1",
+  "env": {
+    "RAFTRS_MODELS": "wide_restart,wide_forward,wide_no_pre_vote,wide_skip_bcast,wide_defer,wide_lease,wide_conf,wide_snap,wide_defer,wide_group,wide_inflight,wide_config,wide_defer,wide_async,wide_batch,wide_fetch,wide_defer,wide_persist,wide_multi",
+    "RAFTRS_VIEWS": "1"
+  },
+  "mutants": [],
+  "jobs": 20
+}
