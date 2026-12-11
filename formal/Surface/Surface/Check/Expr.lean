@@ -190,6 +190,10 @@ partial def ty (t : TypeExpr) : M Ty := do
     let name := rest.head!
     let arity (n : Nat) : M Unit := do
       unless args.length == n do bad sp s!"{name.text} takes {n} type arguments"
+    if name.text == "Self" && args.isEmpty then
+      match (← get).selfTy? with
+      | some t => return t
+      | none => err name.span "`Self` is the type of a `trait` or `impl`, and this isn't in one"
     if let some b := bvType? name.text then
       arity 0; return b
     match name.text with

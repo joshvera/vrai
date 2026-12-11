@@ -355,12 +355,14 @@ model m { init = State::init; next = State::next; invariants = [State::ok]; dead
         base_dead.distinct
     );
 
-    // 3. Two fields of one effect trait (`left` and `right: any Pipeline`) are refused for
-    //    now: a trace line's op names the trait, not the field.
+    // 3. Two fields of one effect trait (`left` and `right: any Pipeline`, F0014 rev 2.15)
+    //    check, with Leo's state counts.
     let dual_src = include_str!("../../../bench/traits/dual_pipeline_traits.spock");
-    let refused = spock_types::load("dual.spock", dual_src, Some("dual_20"))
-        .expect_err("two fields of one effect trait are refused");
-    assert!(refused.message.contains("a second field of the interface Pipeline"));
+    for (model, states) in [("dual_8", 972), ("dual_20", 5_292), ("dual_50", 31_212)] {
+        let dual = load(dual_src, model);
+        let r = check_on(&dual, &Options { workers: 1, ..Options::default() }, Backend::MachineCode);
+        assert_eq!((r.outcome, r.distinct), (Outcome::Ok, states), "{model}");
+    }
 }
 
 #[test]
