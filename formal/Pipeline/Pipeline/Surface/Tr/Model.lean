@@ -51,7 +51,9 @@ def tyOk {Φ} (cx : Cx) (main : Nat) : Nat → CTy → SOpen Φ → E (Option (O
       match ps.filterMap id with
       | [] => pure none
       | ps => pure (some (andsO ps))
-    if natNested c then natNestedErr
+    -- `Nat` inside an option, a tuple or a collection: every value spock stores there crossed
+    -- the boundary part by part (`natMeet`), so the parts hold no negative; spock checks none.
+    if natNested c then return none
     match c with
     | .bool | .int => return none
     -- `Nat` (S4d): never negative.
@@ -175,7 +177,7 @@ def trFairIn (sp : Steps) : Nat → (Γ : TyEnv) → Cx → SExpr → E (List (T
         throw s!"translator: fairness: {key} takes parameters"
       let .mk stmts tail _ := f.body
       if !stmts.isEmpty then throw s!"translator: fairness: {key} has statements"
-      trFairIn sp fuel Γ { cx with unit := u, fn := f.name.text } tail
+      trFairIn sp fuel Γ { cx with unit := u, key, fn := f.name.text } tail
     | _ => throw "translator: fairness: not a list of fairness conditions"
 
 def trFair (S : Ty) (fuel : Nat) (Γ : TyEnv) (cx : Cx) (e : SExpr) : E (List (TFair .empty Γ S)) :=
@@ -200,21 +202,23 @@ def listOf (e : SExpr) : List SExpr := match e with
   | e => [e]
 
 /-- The function a setting names, `Owner::f` or `f`, with its unit. -/
-def refFn (st : _root_.Surface.Check.St) (ref : SExpr) : E (_root_.Surface.FnItem × Nat) := do
-  let .mk (.path p) _ := ref | throw "translator: a reference that is not a name"
+def refFn (st : _root_.Surface.Check.St) (ref : SExpr) : E (_root_.Surface.FnItem × Nat × String) := do
+  let p ← match ref with
+    | .mk (.path p) _ | .mk (.genericPath p _ (some _)) _ => pure p
+    | _ => throw "translator: a reference that is not a name"
   -- The model's settings are in the entry file, unit 0.
   let key := pathKey st 0 p
-  let some r := st.fnDefs.get? key | throw s!"translator: no function {key}"
-  return r
+  let some (f, u) := st.fnDefs.get? key | throw s!"translator: no function {key}"
+  return (f, u, key)
 
 /-- A predicate of the state, `fn f(self) -> Bool` of a function `check` resolved, over `self`
 (`elabPred`). -/
 def statePredFn (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (Γ : TyEnv)
-    (fu : _root_.Surface.FnItem × Nat) : E (Tm .empty (Γ.extend "self" S) .bool) := do
-  let (f, u) := fu
+    (fu : _root_.Surface.FnItem × Nat × String) : E (Tm .empty (Γ.extend "self" S) .bool) := do
+  let (f, u, key) := fu
   if f.selfParam.isNone || !f.params.isEmpty then throw s!"translator: {f.name.text} is not a predicate"
   let fname := f.name.text
-  let cx : Cx := { st, unit := u, fn := fname, self := some "self", stack := [fname] }
+  let cx : Cx := { st, unit := u, key, fn := fname, self := some "self", stack := [fname] }
   let .mk stmts tail _ := f.body
   trBlockAt 1000 .empty (Γ.extend "self" S) cx .bool stmts tail
 
@@ -228,17 +232,17 @@ def statePred (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (ref : SExpr) :
   statePredIn st S (fun _ => none) ref
 
 /-- The step a function `check` resolved takes, read by `sp`. -/
-def stepIn (sp : Steps) (st : _root_.Surface.Check.St) (fu : _root_.Surface.FnItem × Nat)
+def stepIn (sp : Steps) (st : _root_.Surface.Check.St) (fu : _root_.Surface.FnItem × Nat × String)
     (Γ : TyEnv) (withSelf : Bool) : E (sp.F Γ) := do
-  let (f, u) := fu
+  let (f, u, key) := fu
   let fname := f.name.text
-  let cx : Cx := { st, unit := u, fn := fname, self := if withSelf then some "self" else none,
+  let cx : Cx := { st, unit := u, key, fn := fname, self := if withSelf then some "self" else none,
                    stack := [fname] }
   let .mk stmts tail _ := f.body
   trBlockA 1000 .empty Γ cx _ sp.alg sp.out stmts tail
 
 /-- `stepAct` of a function `check` resolved. -/
-def stepActOf (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (fu : _root_.Surface.FnItem × Nat)
+def stepActOf (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (fu : _root_.Surface.FnItem × Nat × String)
     (Γ : TyEnv) (withSelf : Bool) : E (Ta .empty Γ S) :=
   stepIn (Steps.act S) st fu Γ withSelf
 
@@ -251,12 +255,12 @@ def stepAct (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (ref : SExpr) (Γ :
 /-- A predicate of a step, `fn f(self, next: State) -> Bool` of a function `check` resolved,
 over `self` and `next` (`elabStepPred`). -/
 def stepPredFn (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (Γ : TyEnv)
-    (fu : _root_.Surface.FnItem × Nat) : E (Tm .empty ((Γ.extend "self" S).extend "next" S) .bool) := do
-  let (f, u) := fu
+    (fu : _root_.Surface.FnItem × Nat × String) : E (Tm .empty ((Γ.extend "self" S).extend "next" S) .bool) := do
+  let (f, u, key) := fu
   let [.mk x _ _] := f.params | throw s!"translator: {f.name.text} is not a predicate of a step"
   if f.selfParam.isNone then throw s!"translator: {f.name.text} is not a predicate of a step"
   let fname := f.name.text
-  let cx : Cx := { st, unit := u, fn := fname, self := some "self", stack := [fname] }
+  let cx : Cx := { st, unit := u, key, fn := fname, self := some "self", stack := [fname] }
   let .mk stmts tail _ := f.body
   trBlockAt 1000 .empty ((Γ.extend "self" S).extend "next" S) (cx.bindVar x.text "next") .bool
     stmts tail
@@ -273,11 +277,11 @@ def stepPred (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (ref : SExpr) :
 /-- An assumption: a closed predicate. -/
 def assumption (st : _root_.Surface.Check.St) (ref : SExpr) :
     E (Tm .empty (fun _ => none) .bool) := do
-  let (f, u) ← refFn st ref
+  let (f, u, key) ← refFn st ref
   if f.selfParam.isSome || !f.params.isEmpty then
     throw s!"translator: the assumption {f.name.text} takes parameters"
   let fname := f.name.text
-  let cx : Cx := { st, unit := u, fn := fname, stack := [fname] }
+  let cx : Cx := { st, unit := u, key, fn := fname, stack := [fname] }
   let .mk stmts tail _ := f.body
   trBlockAt 1000 .empty (fun _ => none) cx .bool stmts tail
 
@@ -349,7 +353,7 @@ def trModel (st : _root_.Surface.Check.St) : E TModel := do
   let (c, S) ← stateOf st
   let some initRef := setting st "init" | throw "translator: the model has no init"
   let some nextRef := setting st "next" | throw "translator: the model has no next"
-  let (_, main) ← refFn st initRef
+  let (_, main, _) ← refFn st initRef
   let assumes ← (refs "assumptions").mapM (assumption st)
   let init ← stepAct st S initRef (fun _ => none) false
   let next ← stepAct st S nextRef (Pipeline.Model.selfTy S) true

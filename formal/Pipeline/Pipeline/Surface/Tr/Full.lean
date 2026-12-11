@@ -48,6 +48,14 @@ def pathSegs : SExpr → List String
   | .mk (.path p) _ => p.segments.map (·.text)
   | _ => []
 
+/-- The segments of a setting's path, a generic instance's (`Ring::<Node>::init`) as its
+owner instance and member (`Ring<Node>`, `init`), the names spock gives them. -/
+def refSegs (st : _root_.Surface.Check.St) : SExpr → List String
+  | .mk (.genericPath p _ (some m)) _ => match st.resAt.get? (0, p.span.lo, p.span.hi) with
+    | some (.fn k) => [(k.dropEnd (m.text.length + 2)).toString, m.text]
+    | _ => []
+  | e => pathSegs e
+
 /-- A property's body, when it has no statements. -/
 def propBody (st : _root_.Surface.Check.St) (ref : SExpr) : Option SExpr :=
   match refFn st ref with
@@ -106,8 +114,8 @@ def trFull (st : _root_.Surface.Check.St) : E TFull := do
              terminalName := none }
   let some initRef := setting st "init" | throw "translator: the model has no init"
   let some nextRef := setting st "next" | throw "translator: the model has no next"
-  let state := ((pathSegs initRef).dropLast.getLast?).getD ""
-  let main := (← refFn st initRef).2
+  let state := ((refSegs st initRef).dropLast.getLast?).getD ""
+  let main := (← refFn st initRef).2.1
   let (c, _) ← stateOf st
   let typeOk ← typeOkOf st c S main
   let invNames := (typeOk.map fun _ => typesName).toList ++ (← names "invariants")
@@ -115,7 +123,7 @@ def trFull (st : _root_.Surface.Check.St) : E TFull := do
   -- `eventually(always(p))` under exactly `[weakly_fair(next)]`
   let wfNext := match setting st "fairness" with
     | some (.mk (.seq [a]) _) => match callArgs "weakly_fair" a with
-      | some [b] => pathSegs b == pathSegs nextRef && !(pathSegs b).isEmpty
+      | some [b] => refSegs st b == refSegs st nextRef && !(refSegs st b).isEmpty
       | _ => false
     | _ => false
   let stabs := if !wfNext then [] else propRefs.filterMap fun ref => do

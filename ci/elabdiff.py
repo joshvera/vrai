@@ -71,7 +71,9 @@ trir     F0019 S4d, the typed translator (`Pipeline/Surface/Tr`) beyond `elab`: 
          model `elab` accepts that the translator refuses, on more than --max-wider models
          (default 0) that spock refuses and the translator accepts, on a diff that does not agree, and,
          with --expected, unless the models beyond `elab` are exactly the file's
-         (`spec model` lines).
+         (`spec model` lines). `--refused LEDGER` holds the translator's refusals against
+         LEDGER as `diff` does (ci/refusals.py): every model check accepts and the
+         translator refuses is a feature of the language without a Lean verdict.
 mutants  one-token mutants of the functions and actions of MUTATED specs: the mutant's tree
          against the original's IR. Reports those the diff kills, and of those, how many
          leave the state and transition counts unchanged (count matching misses them).
@@ -585,6 +587,12 @@ def diff(a):
     if c["mismatch"] or c["crash"] or c["timeout"] or not ledger_ok:
         sys.exit(1)
 
+TR_REFUSED_HEADER = [
+    "The models spock's checker accepts that the typed translator refuses: features of the",
+    "language that have no Lean verdict yet (F0019, 'Closing the refusals'). CI fails on a",
+    "refusal not listed here and on a listed model the translator accepts now (ci/refusals.py).",
+    "Regenerate with `elabdiff.py trir ... --refused LEDGER --update-refusals`."]
+
 def trir(a):
     r = run([a.pipeline, "trcensus", a.graphs, str(a.max_wider)])
     lines = [json.loads(l) for l in r.stdout.splitlines() if l.startswith('{"') and '"spec"' in l]
@@ -592,6 +600,10 @@ def trir(a):
     if r.returncode != 0:
         sys.exit("the translator refuses a model elab accepts, or accepts one spock refuses" + r.stderr[-300:])
     beyond = sorted(f"{l['spec']} {l['model']}" for l in lines if l["ok"] and not l["elab"])
+    ledger_ok = not a.refused or refusals.check(
+        a.refused, {f"{stem(l['spec'])}__{l['model']}": l["error"] for l in lines if not l["ok"]},
+        {f"{stem(l['spec'])}__{l['model']}" for l in lines if l["ok"]}, a.update_refusals,
+        TR_REFUSED_HEADER)
     if a.expected:
         want = sorted(l.strip() for l in open(a.expected) if l.strip() and not l.startswith("#"))
         if beyond != want:
@@ -627,7 +639,7 @@ def trir(a):
     json.dump({"totals": totals, "models": results}, open(os.path.join(a.work, "trir.json"), "w"), indent=1)
     print(json.dumps(totals))
     # Every model compared must agree: the translator has no other evidence for these.
-    if c["agree"] != len(results):
+    if c["agree"] != len(results) or not ledger_ok:
         sys.exit(1)
 
 # One-token mutations: (pattern, replacement).
@@ -1009,7 +1021,10 @@ def main():
     x.add_argument("work"); x.add_argument("--max-states", type=int, default=300)
     x.add_argument("--samples", type=int, default=200); x.add_argument("--timeout", type=int, default=300)
     x.add_argument("--all", action="store_true"); x.add_argument("--expected")
-    x.add_argument("--max-wider", type=int, default=0); x.set_defaults(f=trir)
+    x.add_argument("--max-wider", type=int, default=0)
+    x.add_argument("--refused", help="the ledger of the translator's refusals (ci/tr_refused*.txt)")
+    x.add_argument("--update-refusals", action="store_true", help="rewrite --refused from this run")
+    x.set_defaults(f=trir)
     a = p.parse_args()
     a.f(a)
 

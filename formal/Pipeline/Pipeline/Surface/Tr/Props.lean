@@ -60,7 +60,7 @@ def trTemp (st : _root_.Surface.Check.St) (S : Ty) : Nat → (Γ : TyEnv) → Cx
       let a ← sub a; let b ← sub b; return ⟨.imp a.φ b.φ, .imp a.ok b.ok⟩
     | .block (.mk [] a _) => sub a
     | .path p =>
-      let (f, _) ← refFn st (.mk k sp)
+      let (f, _, _) ← refFn st (.mk k sp)
       match f.params with
       | [] => let t ← statePredIn st S Γ (.mk k sp); return ⟨.state t.e, .state t.ok⟩
       | [_] => let t ← stepPredIn st S Γ (.mk k sp); return ⟨.step t.e, .step t.ok⟩
@@ -95,12 +95,12 @@ def trTemp (st : _root_.Surface.Check.St) (S : Ty) : Nat → (Γ : TyEnv) → Cx
 (`Elab.elabProp`). -/
 def trProp (st : _root_.Surface.Check.St) (S : Ty) (ref : SExpr) :
     E (String × TT S (fun _ => none)) := do
-  let (f, u) ← refFn st ref
+  let (f, u, key) ← refFn st ref
   if f.selfParam.isSome || !f.params.isEmpty then
     throw s!"translator: {f.name.text}: a property with parameters"
   let .mk stmts tail _ := f.body
   if !stmts.isEmpty then throw s!"translator: {f.name.text}: a property with statements"
-  let cx : Cx := { st, unit := u, fn := f.name.text, stack := [f.name.text] }
+  let cx : Cx := { st, unit := u, key, fn := f.name.text, stack := [f.name.text] }
   return (f.name.text, ← trTemp st S 400 (fun _ => none) cx tail)
 
 /-- `alphaEq` on temporal formulas: `env` pairs the binders. -/

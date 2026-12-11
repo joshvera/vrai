@@ -25,9 +25,9 @@ structure TRefined where
   map : Tm .empty (Pipeline.Model.selfTy model.S) S'
 
 /-- A function by the key `check` resolved it to. -/
-def fnByKey (st : _root_.Surface.Check.St) (key : String) : E (_root_.Surface.FnItem × Nat) :=
+def fnByKey (st : _root_.Surface.Check.St) (key : String) : E (_root_.Surface.FnItem × Nat × String) :=
   match st.fnDefs.get? key with
-  | some r => pure r
+  | some (f, u) => pure (f, u, key)
   | none => throw s!"translator: no function {key}"
 
 /-- The spec of a refinement as a model of its file (`Elab.elabRefine`'s `a.model`): `init`,
@@ -69,10 +69,10 @@ def trRefine (st : _root_.Surface.Check.St) (k : Nat) : E TRefined := do
   if full.ignored.contains "fairness" then throw "translator: the model's fairness is not modelled"
   let some r := st.refined[k]? | throw s!"translator: no refinement {k}"
   let ⟨S', spec, specOk⟩ ← trSpec st r
-  let (f, u) ← fnByKey st r.map
+  let (f, u, key) ← fnByKey st r.map
   if f.selfParam.isNone || !f.params.isEmpty then
     throw s!"translator: {f.name.text}: not a function of the state"
-  let cx : Cx := { st, unit := u, fn := f.name.text, self := some "self", stack := [f.name.text] }
+  let cx : Cx := { st, unit := u, key, fn := f.name.text, self := some "self", stack := [f.name.text] }
   let .mk stmts tail _ := f.body
   let map ← trBlockAt 1000 .empty (Pipeline.Model.selfTy full.model.S) cx S' stmts tail
   return { model := full.model, S', spec, specOk, map }

@@ -236,7 +236,7 @@ def trdiff (graphs : String) : IO UInt32 := do
         let (c, S) ← match stateOf st with
           | .ok r => pure r
           | .error e => skip e; notCompared := notCompared + 1; continue
-        let .ok (_, main) := refFn st initRef | skip "init"; notCompared := notCompared + 1; continue
+        let .ok (_, main, _) := refFn st initRef | skip "init"; notCompared := notCompared + 1; continue
         pure (parts st c S main r ++ refineParts st f deps m ++ symParts st f deps m ++
           fxParts st f deps m)
       models := models + 1

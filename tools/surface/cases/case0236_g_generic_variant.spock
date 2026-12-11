@@ -1,0 +1,45 @@
+
+type Result<T, E> =
+    | Ok(T)
+    | Err(E)
+
+type Pair<A, B> = (A, B);
+
+struct S {
+    a: Result<0..=2, Bool>,
+    b: Result<Bool, 0..=2>,
+    p: Pair<0..=2, Bool>,
+}
+
+impl S {
+    action init() -> S {
+        S {
+            a: Result::<0..=2, Bool>::Ok(0),
+            b: Err(1),
+            p: (0, true),
+        }
+    }
+
+    action next(self) -> S {
+        match self.a {
+            Ok(n) => {
+                require n < 2;
+                S { ..self, a: Result::Ok(n + 1), b: Ok(true) }
+            }
+            Err(_) => S { ..self, a: Ok(0) },
+        }
+    }
+
+    fn inv(self) -> Bool {
+        match self.b {
+            Ok(flag) => flag || self.p.1,
+            Err(code) => code <= 2,
+        }
+    }
+}
+
+model m {
+    init = S::init;
+    next = S::next;
+    invariants = S::inv;
+}

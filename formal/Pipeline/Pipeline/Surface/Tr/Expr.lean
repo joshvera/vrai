@@ -71,11 +71,11 @@ def calledAction (cx : Cx) (v : SExpr) : Option (String × Option SExpr × List 
     | some (f, _) => f.kind == .action
     | none => false
   match v with
-  | .mk (.method recv m args) _ => match cx.st.resAt.get? (cx.unit, m.span.lo, m.span.hi) with
+  | .mk (.method recv m args) _ => match cx.resAtRec cx.unit m.span with
     | some (.fn key) => if action key then some (key, some recv, args) else none
     | _ => none
-  | .mk (.call (.mk (.path p) _) args) _ =>
-    match cx.st.resAt.get? (cx.unit, p.span.lo, p.span.hi) with
+  | .mk (.call (.mk (.path p) _) args) _ | .mk (.call (.mk (.genericPath p _ (some _)) _) args) _ =>
+    match cx.resAtRec cx.unit p.span with
     | some (.fn key) => if action key then some (key, none, args) else none
     | _ => none
   | _ => none
@@ -96,7 +96,7 @@ def stateRecv (cx : Cx) : SExpr → Bool
 /-- The fixed-width integer type (`u8..u64`, `i8..i64`) `check` gives the node at `sp`, if it
 gives one. -/
 def bvAt (cx : Cx) (sp : SSpan) : Option (Signedness × IntWidth) :=
-  match cx.st.tyAt.get? (cx.unit, sp.lo, sp.hi) >>= Front.lay cx.st Front.layDepth with
+  match cx.tyAtRec cx.unit sp >>= Front.lay cx.st Front.layDepth with
   | some (.bv s w) => some (s, w)
   | _ => none
 
@@ -140,8 +140,16 @@ mutual
 def tr : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → E (STm Φ Γ)
   | 0, _, _, _, _ => fuelErr
   | fuel + 1, Φ, Γ, cx, .mk k sp => do
-    if let some c := cx.st.tyAt.get? (cx.unit, sp.lo, sp.hi) then
-      if natNested c then natNestedErr
+    -- A value spock coerces to the type it meets (`coerce_expr`): where an `Int` it carries
+    -- meets a `Nat`, `ToNat` (RFD0018), here `toNat` or `natMeet`.
+    let here := (cx.unit, sp.lo, sp.hi)
+    if let some w := cx.wantAtRec cx.unit sp then
+      if cx.met != some here then
+        let some src := cx.tyAtRec cx.unit sp | throw "translator: no type where a value is coerced"
+        let r ← tr fuel Φ Γ { cx with met := some here } (.mk k sp)
+        if w == .nat then
+          return ⟨.int, ← toNat (cx.name s!"__n{fuel}") (← r.tm.at? .int "an Int meeting a Nat")⟩
+        return ← natMeet cx src w r
     match k with
     | .bool b => return ⟨.bool, Tm.boolLit b⟩
     | .int n =>
@@ -154,7 +162,7 @@ def tr : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → E (STm Φ 
     | .selfValue => match cx.self with
       | some v => Tm.var v
       | none => throw "translator: self outside a method"
-    | .path p => trPath fuel Φ Γ cx p.span
+    | .path p | .genericPath p _ (some _) => trPath fuel Φ Γ cx p.span
     | .tuple es =>
       let xs ← trList fuel Φ Γ cx es
       return ⟨Front.tupTy (xs.map (·.ty)), Tm.tup _ xs rfl⟩
@@ -237,10 +245,32 @@ def tr : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → E (STm Φ 
       -- `elab`'s sum: from 0, one summand at a time in the order of the set's values.
       let (d, _, _) ← binderDom fuel Φ Γ cx psp dom
       let τ ← setElem "a sum's domain" d.ty
-      let elems : List (Tm Φ Γ τ) ← closedElems "sum" τ d.tm.e
       let v := cx.name x.text
-      let body ← trBlockAt fuel Φ (Γ.extend v τ) (cx.bind x.text) .int stmts tail
-      return ⟨.int, elems.foldl (fun acc c => Tm.add acc (Tm.letIn v c body)) (Tm.intLit 0)⟩
+      match (closedElems "sum" τ d.tm.e : E (List (Tm Φ Γ τ))) with
+      | .ok elems =>
+        let body ← trBlockAt fuel Φ (Γ.extend v τ) (cx.bind x.text) .int stmts tail
+        return ⟨.int, elems.foldl (fun acc c => Tm.add acc (Tm.letIn v c body)) (Tm.intLit 0)⟩
+      | .error _ =>
+        -- A set known only when evaluated: the same left fold in the order of the set's
+        -- values, as a recursion on (sum so far, values left),
+        -- `f((a, s)) = if s = {} then a else LET x = CHOOSE x ∈ s : TRUE IN f((a + e, s \ {x}))`.
+        let f := cx.name s!"__sum{fuel}"
+        let a := cx.name s!"__sa{fuel}"
+        let argT : Ty := .pair .int (.set τ)
+        let Φ' := Φ.extend f argT .int
+        let Γa := Γ.extend a argT
+        let Γv := Γa.extend v τ
+        let av ← varAt (Φ := Φ') (Γ := Γa) a argT
+        let av' ← varAt (Φ := Φ') (Γ := Γv) a argT
+        let xv ← varAt (Φ := Φ') (Γ := Γv) v τ
+        let body ← trBlockAt fuel Φ' Γv (cx.bind x.text) .int stmts tail
+        let rest := Tm.setDiff (Tm.snd av') (Tm.setInsert xv (Tm.setEmpty τ))
+        let again ← Tm.call f (Tm.pair (Tm.add (Tm.fst av') body) rest) .int
+        let pick := Tm.choose (cx.name "__c") (Tm.snd av) (Tm.boolLit true)
+        let step := Tm.ite (Tm.eq (Tm.snd av) (Tm.setEmpty τ)) (Tm.fst av) (Tm.letIn v pick again)
+        let (d', _, _) ← binderDom fuel Φ' Γ cx psp dom
+        let start ← Tm.call f (Tm.pair (Tm.intLit 0) (← d'.at (.set τ) "a sum's domain")) .int
+        return ⟨.int, Tm.letRec f a step start⟩
     | .match_ scrut arms =>
       let τ ← cx.tyAt sp
       let c ← cx.checkTy scrut.sp
@@ -346,6 +376,12 @@ def trAt : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (τ : Ty) → SExp
 def trDest : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → CTy → (τ : Ty) → SExpr → E (Tm Φ Γ τ)
   | 0, _, _, _, _, _, _ => fuelErr
   | fuel + 1, Φ, Γ, cx, c, τ, e => do
+    -- Where `check` recorded the coercion, `tr` applies it.
+    if (cx.wantAtRec cx.unit e.sp).isSome then return ← trAt fuel Φ Γ cx τ e
+    if natNested c then
+      -- `Nat` inside (`coerce_expr`): the value, erring where a part meeting a `Nat` is negative.
+      let some src := cx.tyAtRec cx.unit e.sp | natNestedErr
+      return ← (← natMeet cx src c ⟨τ, ← trAt fuel Φ Γ cx τ e⟩).tm.at? τ "a value with Nat inside"
     if !(← natDest c) then return ← trAt fuel Φ Γ cx τ e
     (← toNat (cx.name s!"__n{fuel}") (← trAt fuel Φ Γ cx .int e)).at? τ "a Nat"
 
@@ -512,6 +548,9 @@ def trLetValue : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → Option _root
   | fuel + 1, Φ, Γ, cx, ann, v => do
     let some te := ann | tr fuel Φ Γ cx v
     let c ← cx.annTy te
+    if natNested c then
+      let τ ← cx.lay c
+      return ⟨τ, ← trDest fuel Φ Γ cx c τ v⟩
     if !(← natDest c) then return ← tr fuel Φ Γ cx v
     return ⟨.int, ← trDest fuel Φ Γ cx c .int v⟩
 
@@ -545,11 +584,27 @@ def tyDom : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → CTy → E (STm Φ
         return ⟨.set .atom, setLit .atom ((List.range as.length).map (Tm.atomLit <| b + ·))⟩
       | _ => throw "translator: a binder over this type"
     | .set t =>
-      let d ← tyDom fuel Φ Γ cx t
+      let d ← typeDom fuel Φ Γ cx t
       let τ ← setElem "a type's values" d.ty
-      let elems : List (Tm Φ Γ τ) ← closedElems "a binder over sets" τ d.tm.e
-      if elems.length > maxPowerset then throw "translator: a binder over the subsets of a large type"
-      return ⟨.set (.set τ), setLit (.set τ) ((Pipeline.Surface.subsets elems).map (setLit τ))⟩
+      let dτ ← d.at (.set τ) "a type's values"
+      match (closedElems "a binder over sets" τ d.tm.e : E (List (Tm Φ Γ τ))) with
+      | .ok elems =>
+        if elems.length > maxPowerset then return ⟨.set (.set τ), Tm.powerset dτ⟩
+        return ⟨.set (.set τ), setLit (.set τ) ((Pipeline.Surface.subsets elems).map (setLit τ))⟩
+      -- Elements that are not literals (a struct's or a variant's values): `SUBSET`.
+      | .error _ => return ⟨.set (.set τ), Tm.powerset dτ⟩
+    | .map k v =>
+      -- RFD0001: a map has any set of keys, `UNION { [D -> V] : D \in SUBSET K }`.
+      let dk ← typeDom fuel Φ Γ cx k
+      let dv ← typeDom fuel Φ Γ cx v
+      let κ ← setElem "a map type's keys" dk.ty
+      let ν ← setElem "a map type's values" dv.ty
+      let ks ← dk.at (.set κ) "a map type's keys"
+      let D := cx.name s!"__keys{fuel}"
+      let Γd := Γ.extend D (.set κ)
+      let dD ← varAt (Φ := Φ) (Γ := Γd) D (.set κ)
+      let vs ← (← typeDom fuel Φ Γd cx v).at (.set ν) "a map type's values"
+      return ⟨.set (.map κ ν), Tm.bigUnion (Tm.comp D (Tm.powerset ks) (Tm.boolLit true) (Tm.setMaps dD vs))⟩
     | _ => throw "translator: a binder over this type"
 
 /-- The values of a finite type, as literals (`Elab.tyVals`), at its layout `τ`. -/
@@ -618,6 +673,10 @@ def trFields : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → List _root_.Su
       | some (_, some v) => return ⟨t, ← trDest fuel Φ Γ cx f.ty t v⟩
       | some (_, none) => match cx.locals.lookup f.name with
         | some v =>
+          if natNested f.ty then
+            let (id, _) := given.find? (·.1.text == f.name) |>.getD (default, none)
+            let some src := cx.tyAtRec cx.unit id.span | natNestedErr
+            return ⟨t, ← (← natMeet cx src f.ty ⟨t, ← varAt v t⟩).tm.at? t "a field with Nat inside"⟩
           if ← natDest f.ty then
             return ⟨t, ← (← toNat (cx.name s!"__n{fuel}") (← varAt v .int)).at? t "a Nat"⟩
           return ⟨t, ← varAt v t⟩
@@ -704,7 +763,7 @@ def trSeqOf : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (te : Ty) → S
       | some f => return Tm.letIn a (← acc Γ) (Tm.ite (← trAt fuel Φ Γa cx .bool f) pushed av)
       | none => return Tm.letIn a (← acc Γ) pushed
     | .mk (.mk (.path ⟨[x], _⟩) psp) dom _ :: bs =>
-      let some c := cx.st.patTy.get? (cx.unit, psp.lo, psp.hi)
+      let some c := cx.patTyRec cx.unit psp
         | throw "translator: no type for a binder"
       let t ← cx.lay c
       -- The elements, in the context where each is bound.
@@ -735,7 +794,7 @@ def binderDom : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SSpan → _ro
     E (STm Φ Γ × CTy × Bool)
   | 0, _, _, _, _, _ => fuelErr
   | fuel + 1, Φ, Γ, cx, psp, dom => do
-    let some c := cx.st.patTy.get? (cx.unit, psp.lo, psp.hi)
+    let some c := cx.patTyRec cx.unit psp
       | throw "translator: no type for a binder"
     match dom with
     | .in_ e => return (← tr fuel Φ Γ cx e, c, false)
@@ -812,7 +871,7 @@ def trMethod : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → _roo
   | fuel + 1, Φ, Γ, cx, recv, m, args => do
     readsHandler cx (← cx.checkTy recv.sp)
     let r ← tr fuel Φ Γ cx recv
-    if let some (.fn key) := cx.st.resAt.get? (cx.unit, m.span.lo, m.span.hi) then
+    if let some (.fn key) := cx.resAtRec cx.unit m.span then
       return ← inlineFn fuel Φ Γ cx key (some r) (some recv) args
     let arg (i : Nat) (τ : Ty) : E (Tm Φ Γ τ) := match args[i]? with
       | some (.mk _ a) => trAt fuel Φ Γ cx τ a
@@ -893,8 +952,10 @@ def trMethod : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → _roo
 def trCall : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → List SArg → SSpan → E (STm Φ Γ)
   | 0, _, _, _, _, _, _ => fuelErr
   | fuel + 1, Φ, Γ, cx, callee, args, sp => do
-    let .mk (.path p) _ := callee | throw "translator: a call of an expression"
-    match cx.st.resAt.get? (cx.unit, p.span.lo, p.span.hi) with
+    let p ← match callee with
+      | .mk (.path p) _ | .mk (.genericPath p _ (some _)) _ => pure p
+      | _ => throw "translator: a call of an expression"
+    match cx.resAtRec cx.unit p.span with
     | some (.fn key) => inlineFn fuel Φ Γ cx key none none args
     | some (.ctor vt i) =>
       let ts ← cx.payloadTys vt
@@ -956,13 +1017,22 @@ def inlineFn : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → String → Opt
     let some (f, u) := cx.st.fnDefs.get? key | throw s!"translator: no function {key}"
     if f.kind == .action then throw s!"translator: the action {f.name.text} called in an expression"
     let fname := f.name.text
+    -- The function instance's identity: its key, which tells apart two instances of one
+    -- generic method and two methods of one name (a pure trait's `merge` on each type).
+    let rid := key
     let some (.fn params retC) := cx.st.callables.get? key | throw s!"translator: {key} is no function"
     let ptys ← params.mapM cx.lay
     let ret ← cx.lay retC
     -- Parameters and a result declared `Nat` (S4d): a checked conversion of each.
     let anyNat := (← params.mapM natDest).any id || (← natDest retC)
     let argCs := match f.selfParam with | some _ => params.drop 1 | none => params
+    let callee0 : Cx := { cx with key }
     let result (r : STm Φ Γ) : E (STm Φ Γ) := do
+      let .mk _ tail _ := f.body
+      if (callee0.wantAtRec u tail.sp).isSome then return r
+      if natNested retC then
+        let some src := callee0.tyAtRec u tail.sp | natNestedErr
+        return ← natMeet cx src retC r
       if !(← natDest retC) then return r
       return ⟨.int, ← toNat (cx.name s!"__r{fuel}") (← r.at .int "a Nat")⟩
     -- The arguments as one tuple, evaluated where the call is (`Elab.inlineE`'s `packed`).
@@ -982,16 +1052,16 @@ def inlineFn : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → String → Opt
     if foreign && (!args.isEmpty || !(ret == .bool || ret == .int)) then
       throw s!"translator: {fname}: a method of a used file with arguments or a compound result"
     let (stack, recs) := if foreign then ([], []) else (cx.stack, cx.recs)
-    if let some (a, r) := recs.lookup fname then
+    if let some (a, r) := recs.lookup rid then
       let ⟨a', arg⟩ ← packed Φ self
       if a' != a then throw s!"translator: the call of {fname} at another type"
-      return ⟨r, ← Tm.call fname arg r⟩
-    let callee : Cx := { st := cx.st, unit := u, fn := fname, stack := fname :: stack, recs,
+      return ⟨r, ← Tm.call rid arg r⟩
+    let callee : Cx := { st := cx.st, unit := u, key, fn := rid, stack := rid :: stack, recs,
                          consts := cx.consts }
     -- Inlined, unless `fname` is being inlined around this call (`Elab.calleeCx`); then a
     -- `letRec` here, which the outer inlining holds once.
     let once : E (STm Φ Γ) := do
-      if stack.contains fname then throw (recErr fname)
+      if stack.contains rid then throw (recErr rid)
       match f.selfParam, self, ptys with
       | some _, some r, _ :: pts =>
         match r.tm.e with
@@ -1007,12 +1077,12 @@ def inlineFn : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → String → Opt
     match once with
     | .ok r => result r
     | .error e =>
-      if e != recErr fname then throw e
+      if e != recErr rid then throw e
       if anyNat then throw s!"translator: not yet the recursive function {fname} over Nat"
       -- A recursive call: `letRec` of the function's body, which takes one tuple and names
       -- its components as `self` and the parameters, around this call.
       let a := Front.tupTy ptys
-      let Φ' := Φ.extend fname a ret
+      let Φ' := Φ.extend rid a ret
       -- The receiver again, where `fname` is in scope.
       let self' : Option (STm Φ' Γ) ← match recv with
         | some e => some <$> tr fuel Φ' Γ cx e
@@ -1023,10 +1093,10 @@ def inlineFn : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → String → Opt
         let names : List (Var × Option String) :=
           (match f.selfParam with | some _ => [(callee.name "self", none)] | none => []) ++
           f.params.map fun (.mk p _ _) => (callee.name p.text, some p.text)
-        let own : Cx := { callee with recs := (fname, a, ret) :: recs,
+        let own : Cx := { callee with recs := (rid, a, ret) :: recs,
                                       self := f.selfParam.map fun _ => callee.name "self" }
         let body ← unpack fuel Φ' (Γ.extend xa a) own ptys xa names 0 ret f.body
-        return ⟨ret, Tm.letRec fname xa body (← Tm.call fname (h ▸ arg) ret)⟩
+        return ⟨ret, Tm.letRec rid xa body (← Tm.call rid (h ▸ arg) ret)⟩
       else throw s!"translator: {fname}'s arguments"
 
 /-- A recursive function's body under its parameters, each a component of the argument
@@ -1077,9 +1147,13 @@ def trA : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv → Type
                      alg.req (Tm.not c) (← trA fuel Φ Γ cx F alg out otherwise)]
     | .mk (.method recv m _) _ =>
       match calledAction cx e with
-      | some (key, _, args) =>
-        if stateRecv cx recv then inlineA fuel Φ Γ cx F alg key (some recv) args out else ret
+      | some (key, _, args) => inlineA fuel Φ Γ cx F alg key (some recv) args out
       | none => let _ := m; ret
+    | .mk (.call _ _) _ =>
+      -- An action called in the step's tail, `reset()`: its steps are the step's.
+      match calledAction cx e with
+      | some (key, _, args) => inlineA fuel Φ Γ cx F alg key none args out
+      | none => ret
     | .mk (.match_ scrut arms) _ => trMatchA fuel Φ Γ cx F alg out scrut arms
     | .mk (.random x s (.mk stmts tail _)) _ =>
       -- A draw (RFD0012): of the transition system, a choice of a member of the set, then
@@ -1310,16 +1384,18 @@ def inlineA : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv → 
   | fuel + 1, Φ, Γ, cx, F, alg, key, recv, args, out => do
     let (f, u, params, retC) ← actionOf cx key
     let fname := f.name.text
+    let rid := key
     if (cx.st.fxOps.lookup key).isSome then
       throw s!"translator: the operation {key} where its result is not bound by a let"
-    -- Actions are told apart by key: `Net::init` inside `State::init` is not a recursion. The
-    -- name goes on the stack too, for a function of that name the action calls (`Elab.inlineA`).
-    if cx.stack.contains key then throw (recErr fname)
+    -- Actions, like functions, are told apart by key: `Net::init` inside `State::init` is not
+    -- a recursion. The name goes on the stack too, for a function of that name the action
+    -- calls (`Elab.inlineA`).
+    if cx.stack.contains rid then throw (recErr rid)
     let ptys ← params.mapM cx.lay
     let ret ← cx.lay retC
     if ← natDest retC then throw s!"translator: not yet the action {fname} to Nat"
     let argCs := match f.selfParam with | some _ => params.drop 1 | none => params
-    let callee : Cx := { st := cx.st, unit := u, fn := fname, stack := key :: fname :: cx.stack,
+    let callee : Cx := { st := cx.st, unit := u, key, fn := rid, stack := rid :: fname :: cx.stack,
                          recs := cx.recs, consts := cx.consts }
     let .mk stmts tail _ := f.body
     match f.selfParam, recv, ptys with

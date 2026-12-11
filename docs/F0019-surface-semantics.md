@@ -57,7 +57,8 @@ TT+ model ─ TypedTLA.eval / evalAction ─────────────
 
 Trusted in phase A besides Lean: the Rust parser, module discovery (`spock_syntax/src/files.rs`,
 `SourceRoot`), and `ast_dump`. They are syntax and file lookup; name resolution and typing are
-in `check`.
+in `check`. `ast_dump` writes the parser's tree and nothing else: no Rust rewrite stands
+between what users write and the Lean semantics (see the rule under [Maintenance](#maintenance)).
 
 ### Why elaborate into Typed TLA
 
@@ -321,7 +322,7 @@ A syntactic IR diff is not a gate: M3 already emits guards `lower.rs` never does
 (`m3:Lower.lean:106-111`), and equality would force M3 to copy `lower.rs`'s choices. A normalized
 structural diff may help localize a D1 disagreement.
 
-Unchecked, by design or for now: CTL, past-time and probabilistic properties; `random`; bit-vector
+Unchecked for now (to be closed, see "Closing the refusals"): CTL, past-time and probabilistic properties; `random`; bit-vector
 models (until `SpockIR.eval` and M3 cover them); temporal verdicts (fairness and refinement's init
 and fairness parts included) and symmetric models until D1b; models where `SpockIR.eval` is not
 validated by the walk diff (D1 then compares two Lean evaluators; S4 reports how many of the 184
@@ -813,6 +814,54 @@ the commit rule (6; decided per reachable state, F0019 S3c), a handler per key (
 swapped between two handler fields (8), an operation the trait lacks (2), a handler built
 outside `init` (2), a handler read in a derived field (1), and an interface as a map key (1).
 
+### Closing the refusals: every feature spock accepts gets a Lean verdict (plan, Dec 11)
+
+Decision (Josh, Dec 11): Lean may not refuse a language feature that `lower.rs` accepts. This
+reverses "Unchecked, by design or for now" above for CTL, past-time and probabilistic
+properties. Lean's search limits (states, time) are a separate, scale gap: a model past them gets
+`unknown`, not a refusal.
+
+**Inventory.** The typed translator over 590 `.spock` files (corpus, `tools/surface/cases`, spock's
+`tests/` and `examples/`, `ci/`, `research/`): 554 models, 341 that spock accepts. It reads 537;
+of the models spock accepts it refuses 17. `pipeline props` on the 537: 434 searched, 93 past
+30 s or 10^6 states, 10 with an erring step (an `unsafe` verdict); 52 properties have no Lean
+meaning, 14 are read but not a shape the checker decides.
+
+| Gap | Models / properties | Close by | Owner |
+|---|---|---|---|
+| User generics: generic structs, aliases, variants, impls, turbofish, impls on built-in types | 3 cases (0236–0238) | Monomorphise in the translator from `check`'s instances (PR 110 records them) | F0019 |
+| Pure traits, laws, trait bounds | 3 (`garage` fixtures) | As generics; each law is an invariant of the generated `M_laws` model (the pure-trait desugar, PR 124) | F0019 |
+| An action called inside an expression | 5 | First-success call as in `enabled` (S8): the action's result, or no successor | F0019 |
+| `Nat` inside an option, tuple or collection | 1 | A `type_ok` check where spock rebuilds the value at a declared type | F0019 |
+| A recursive variant (`Chain`) in the state | 1 (case0072) | A recursive type in Typed TLA (open; the abstract type `Who` there already reads as atoms) | F0019 |
+| `sum` over a set that is not closed | 1 (`derived/lease`) | `sumOf` over any finite set value | F0019 |
+| A read action returning `-> (S, T)` (`check`) | 3 (`effect_cases/ok_r_*`) | Port spock's read-action rule into `check` | typed translator |
+| Past time: `once`, `historically`, `since`, `prev_distinct` | 17 properties | History fields added to the state (the standard compilation); the past formula becomes a state predicate | F0019 |
+| Branching: `possibly`, `inevitably`, `potentially_always`, `always_branch`, `possibly_fair` | 14 | Fixpoints over the finite reachable graph, each with a certificate (witness paths, SCC ranks) | F0019 |
+| Qualitative probability: `almost_surely`, `positively_all`, `positively_exists` | 13 | Graph algorithms on the Markov chain of `random` choices (almost-sure reachability via bottom SCCs); qualitative only, as spock | F0019 |
+| `within(k)` and other shapes the checker does not decide | 21 | A general LTL check: tableau product with the model, fair-SCC certificate (the Lasso plan, `engine-proof`) | F0019 |
+| `expect` | 44 models | Compare the verdict with the expected outcome | F0019 |
+| `rankings`, `inductive` (`spock prove`) | 25 | The obligations as `Pipeline` VCs (F0017) | later |
+| `hidden`, `log`, `view`, `inputs` | trace settings | No effect on `check`; recorded as such, not refused | — |
+
+Refinement, symmetry and effect forms are the typed translator thread's port (S4e).
+
+**Status (Dec 11, implemented).** The rows owned by F0019 down to `sum` are closed, as is the
+read-action rule (typed translator). Generic impls and pure-trait instances inline by instance
+key (`Cx.key`; `check`'s per-instance maps), so `Lww<Bool>::merge` and `Bool::merge` are distinct
+callees. `Nat` nested in an option, tuple, set or map's values reads as
+`let x = v in if natParts(x) then x else unreachable`, where `check` records the expected type
+(`wantAt`). `sum` over a set that is not closed is a `letRec` fold; a binder over a map type
+ranges over `UNION {[D -> V] : D \in SUBSET K}`. Over 609 files the translator reads 582 of 583
+models `check` accepts; the one left is case0072's recursive variant. `trdiff` agrees on every
+model `elab` also reads, and `trir` on the 59 case models beyond `elab` (121,570 comparisons).
+
+**Ledgers.** `elabdiff.py trir --refused LEDGER` holds the translator's refusals against a
+ledger (`ci/refusals.py`): `ci/tr_refused.txt` for the corpus (empty) and
+`ci/tr_refused_cases.txt` for `tools/surface/cases` (case0072). CI fails on a refusal not
+listed and on a listed model the translator now reads. Properties without a Lean meaning
+(the rows from past time down) are not yet in a ledger; `pipeline props` reports them.
+
 ## Status after S2
 
 Built against the `spock/` copy in this repository (it carries the effects front end), not spock
@@ -895,6 +944,14 @@ error.
 
 ## Maintenance
 
+- **Lean reads the parser's tree.** Every Rust rewrite or desugar that decides what is accepted
+  or what a program means is ported to Lean and runs there on the raw tree; `ast_dump` only
+  serializes the parse. Today that is the pure-trait desugar (`spock_types::pure` →
+  `Surface/Pure.lean`) and effect traits read as interfaces (`effects::traits::lift` →
+  `Surface/Effects.lean`). `ast_dump --rewritten` adds Rust's rewritten tree, and
+  `surface rewrite` fails CI unless Lean's equals it on the corpus, the check cases, and their
+  pure-trait mutants. A new rewrite in the Rust front end needs its Lean port in the same
+  change. Lean must not refuse a language feature spock accepts.
 - The spock pin moves deliberately. A CI job builds `ast_dump` at the pin and runs D0, D0.5 and
   D1. The number of models `check` accepts is a ratchet: it may not fall without an explicit
   change to the expected count. Any D1 disagreement fails the job.
