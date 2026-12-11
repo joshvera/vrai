@@ -16,7 +16,7 @@ def usage : String :=
   "usage: pipeline census AST|GRAPH [MODULE=AST]...\n" ++
   "       pipeline diff AST|GRAPH MODEL IR MAX_STATES SAMPLES SEED [MODULE=AST]...\n" ++
   "       pipeline count AST|GRAPH MODEL [MODULE=AST]...\n" ++
-  "       pipeline lowercheck AST MODEL IR [MODULE=AST]...\n" ++
+  "       pipeline lowercheck GRAPHS_JSONL SPEC MODEL IR\n" ++
   "       pipeline verdict AST|GRAPH MODEL [MODULE=AST]...\n" ++
   "       pipeline leangraph GRAPH NAME SOURCE\n" ++
   "       pipeline refine AST|GRAPH MODEL K [MODULE=AST]...\n" ++
@@ -105,13 +105,12 @@ def main (args : List String) : IO UInt32 := do
   | "fxdiff" :: ast :: model :: ir :: maxStates :: samples :: seed :: deps =>
     report (diff (← loadFrontend ast deps) model (← loadIR ir) maxStates.toNat! samples.toNat!
       seed.toNat! (fx := true))
-  | "lowercheck" :: ast :: model :: ir :: deps =>
+  | ["lowercheck", graphs, spec, model, ir] =>
     let t0 ← IO.monoMsNow
-    let file ← load ast
-    let deps ← loadDeps deps
+    let g ← Pipeline.Surface.Tr.graphOf graphs spec
     let P ← loadIR ir
     let t1 ← IO.monoMsNow
-    match elabFull file model defaultFuel deps with
+    match (Pipeline.Surface.Tr.Frontend.tr g).meaning model with
     | .error e => IO.println (Lean.Json.mkObj [("rejected", e)]).compress; return 2
     | .ok r =>
       let t2 ← IO.monoMsNow

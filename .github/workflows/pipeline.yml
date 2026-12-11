@@ -141,12 +141,12 @@ jobs:
           spock/target/release/examples/ir_dump ir-cases tools/surface/cases/*.spock ci/nat/boundaries.spock ci/nat/nested.spock ci/sum/open.spock > ir-cases.log
           formal/Pipeline/.lake/build/bin/pipeline trdiff cases.jsonl
           python3 ci/elabdiff.py trir formal/Pipeline/.lake/build/bin/pipeline cases.jsonl ir-cases work-tr-cases --expected ci/tr_beyond_cases_expected.txt --max-wider 29 --refused ci/tr_refused_cases.txt
-      # F0020: spock's IR lifted to Typed TLA against elabModel's model. The spike (unproved)
+      # F0020: spock's IR lifted to Typed TLA against the typed translator's model. The spike (unproved)
       # must match after normalisation for every model but those ci/lowercheck_expected.txt
       # lists; the proved check (checkLowering_sound) must pass for exactly the models
       # ci/lowercheck_proved.txt lists.
-      - name: lowering check, spock's IR lifted against elabModel (F0020)
-        run: python3 ci/lowercheck.py formal/Pipeline/.lake/build/bin/pipeline ast ir spock work-lower/lowercheck.json --expected ci/lowercheck_expected.txt --proved ci/lowercheck_proved.txt
+      - name: lowering check, spock's IR lifted against the typed translator (F0020)
+        run: python3 ci/lowercheck.py formal/Pipeline/.lake/build/bin/pipeline graphs.jsonl ir work-lower/lowercheck.json --expected ci/lowercheck_expected.txt --proved ci/lowercheck_proved.txt
       # Every u8/i8 operation at the type's bounds (ci/bitvec/ops.spock): 58,146 states, ~1 s.
       - name: the typed translator's fixed-width operations against spock's IR, errors included
         shell: bash
