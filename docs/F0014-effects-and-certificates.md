@@ -185,8 +185,28 @@ same) needs none. The operation record a trace line's `ops` is matched against
 
 `Action::op: Option<OpSite{interface, op, res}>` marks a handler's action as the operation it
 implements, so every `Step::Bind` of it is a call of that operation; `Step::Bind` and its
-consumers are unchanged. GPU and SMT checking refuse a program with operations; guard and
-write coverage goals skip actions that do operations.
+consumers are unchanged. GPU checking refuses a program with operations; guard and write
+coverage goals skip actions that do operations.
+
+### SMT (`spock prove`, `spock check --symbolic`)
+
+The SMT backends do not search reachable states, so they cannot count what an operation's
+continuation yields. They rely instead on the static half of the commit rule and close its
+one gap. After an operation the front end refuses every step that may fail (`Stop`, a
+choice from a set that is not a nonempty literal, an empty `any`, a bind of an action that
+can do any of these), except a choice over a type (`any k: K`, `one_of`, `random`), which
+yields nothing exactly when the type is empty. `spock_ir::commit::commit_hazards` finds
+every step after an operation (or a bind of an action that does one) that may yield no
+state; `Program::inhabited` turns a chosen type into a condition on the constants (a
+range `lo..=hi` needs `lo <= hi`; atoms need one; an unbound abstract type is an SMT sort
+and nonempty, RFD0009). The encoder adds each condition that is not trivially true as a
+constant check, proved under the model's assumptions before any obligation, and fails with
+"A chooses from `K`, which is empty, after I.op" otherwise; any other hazard, which no
+program from the front end has, is refused. Once no obligation remains, `prove` erases the
+operation marks (`Program::without_ops`) and records each handler-carrying state field as a
+linear opaque field, as an `any Trait` field is, so SROA, COI and the EPR prover apply
+(`two_phase_traits` `prove_setnet`/`prove_audited`: 41/41 obligations by EPR, as before the
+trait merge). The engine is unchanged. Tests: `spock_smt/tests/effects.rs`.
 
 ### Per-key instances (rev 2.9)
 
