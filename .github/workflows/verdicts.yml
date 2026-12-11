@@ -14,7 +14,7 @@ on:
     branches: [main]
     paths: ["spock/crates/**", "spock/specs/**", "spock/examples/**", "spock/Cargo.lock",
             "formal/Pipeline/**", "formal/TypedTLA/**", "formal/Composed/**", "formal/SpockIR/**", "formal/Cert/**",
-            "tools/spock/ast_dump.rs", "ci/elabdiff.py", "ci/counts_spock.py", "ci/verdicts_allow.txt",
+            "tools/spock/ast_dump.rs", "ci/elabdiff.py", "ci/counts_spock.py", "ci/verdicts_allow.txt", "ci/refusals.py", "ci/elab_refused.txt",
             ".github/workflows/verdicts.yml", ".github/actions/lean/**"]
   workflow_dispatch:
   workflow_call:
@@ -62,7 +62,7 @@ jobs:
           else subset="--models ci/verdicts_quick.txt --min-agree $(grep -vc '^#' ci/verdicts_quick.txt)"; fi
           python3 ci/elabdiff.py verdicts formal/Pipeline/.lake/build/bin/pipeline ast \
             spock/target/release/spock work-verdicts --timeout 120 --jobs 4 \
-            --allow ci/verdicts_allow.txt $subset
+            --allow ci/verdicts_allow.txt --refused ci/elab_refused.txt $subset
       - uses: actions/upload-artifact@v4
         if: always()
         with:

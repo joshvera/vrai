@@ -851,6 +851,16 @@ measurement in a cloud container gave "3 to 4% more time": that was the geomean,
 these. `SPOCK_PACK=0` turns packing off, for
 tests and benchmarks only; the JSON report says which seen set a check used (`seen_set`).
 
+Since packing a successor from its parent's packed entry (`Codec::pack_near`), that cost is
+gone. On the same 14 models at 1 and 4 workers (cloud container, 4 cores, medians of 3,
+Dec 11, vrai's spock/ at 3921fb5), packing changes time by +0.1% in geometric mean over the
+runs of at least 0.25 s (worst LamportMutex 4 workers, +14% of 0.5 s; best Bakery, -12%), and
+against upstream leostera/spock e8cf703 the packed build is 8% faster and 20% smaller in
+geometric mean (Boulanger -16% time, -70% RSS). So packing stays on by default. Rust
+performance is a hard requirement, so the `spock-perf` workflow times every engine change
+against that fixed upstream commit and fails on a slower model or a slower geomean
+(`perf.py --check`); the reference moves only when spock/ merges a newer upstream.
+
 ### Other alternatives considered
 
 - **Caching transitions**, as LTSmin's PINS does. It remembers each action's result for
