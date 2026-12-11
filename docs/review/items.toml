@@ -1,0 +1,604 @@
+# The declarations each headline claim rests on. `tools/review/review.py` reads this file;
+# the packet is docs/review/headline-claims.md and the sign-offs are in REVIEW.md.
+# `rev` pins an item to a commit (of a branch not yet on main, or of another repo).
+
+[[claim]]
+id = "C1"
+title = "Safety verdicts: ok, invariant violation, deadlock"
+items = ["tt.reachable", "tt.evalAction", "model", "model.Init", "model.Next", "model.Holds", "model.NotDead", "model.Global", "model.Local", "model.Safe", "safe_default", "OfElab", "ElabSafe", "ElabUnsafe", "ElabSafeC", "SafeC", "LocalC", "Quiet", "Rep", "rep_sound", "refuteB_sound"]
+
+[[claim]]
+id = "C2"
+title = "Liveness under weak fairness of next"
+items = ["tt.NextOrStutter", "tt.NonStutterStep", "tt.Enabled", "tt.WeakFair", "Stab", "LeadsTo", "OfElabStab", "ElabStab", "ElabNotStab"]
+
+[[claim]]
+id = "C3"
+title = "Refinement under fairness, not vacuous"
+items = ["tt.StrongFair", "FairOn", "FairOn.Holds", "FairBehavior", "SubAction", "Fair.on", "Model.Fairness", "Model.FairBehavior", "MachineClosed", "Refines", "ClosedRefines", "ClosedRefines.nonvacuous", "checkRefine_sound", "OfElabRefine", "ElabRefines", "ElabNotRefines"]
+
+[[claim]]
+id = "C4"
+title = "What a .spock file means (elabModel)"
+items = ["elabModel", "elabFull", "elabEntries", "modelKeys", "ignoredKeys", "elabRefine", "elabParts", "elabFair", "elabBlockA", "elabAny"]
+
+[[claim]]
+id = "C5"
+title = "spock's lowering agrees with elabModel (F0020)"
+items = ["checkLowering", "checkLowering_sound", "IRHolds", "IRReach", "IRLocal", "IRSafe"]
+
+[[claim]]
+id = "C6"
+title = "Effect verdicts transfer to conforming handlers"
+items = ["FxSafe", "FxRefines", "FxModel.Committed", "FxModel.Behavior", "HSim", "FxModel.Conforms", "FxModel.conforms_self", "FxSafe.transfers", "FxSafe.nonvacuous", "FxRefines.transfers"]
+
+[[claim]]
+id = "C7"
+title = "The trace validator never rejects a conforming driver's log"
+items = ["Matcher", "Line", "WStep", "verdict", "verdict_exact", "GapSim", "SkipAt", "Skip", "verdict_skips", "verdict_accepts_of_skips"]
+
+[[claim]]
+id = "C8"
+title = "redb: the store spec states crash safety"
+items = ["redb.store", "redb.as_store", "redb.cert"]
+
+[[claim]]
+id = "C9"
+title = "raft-rs: the committed-log spec"
+items = ["raftrs.commit", "raftrs.as_commit", "raftrs.cert3", "raftrs.cert3_small"]
+
+[[claim]]
+id = "C10"
+title = "Paxos: the consensus spec the chain ends in"
+items = ["paxos.consensus"]
+
+[[item]]
+id = "tt.reachable"
+repo = "vrai"
+file = "formal/TypedTLA/TypedTLA/Inductive.lean"
+decl = "Reachable"
+
+[[item]]
+id = "tt.evalAction"
+repo = "vrai"
+file = "formal/TypedTLA/TypedTLA/Actions.lean"
+decl = "evalAction"
+
+[[item]]
+id = "model"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Model.lean"
+decl = "Model"
+
+[[item]]
+id = "model.Init"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Model.lean"
+decl = "Init"
+
+[[item]]
+id = "model.Next"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Model.lean"
+decl = "Next"
+
+[[item]]
+id = "model.Holds"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Model.lean"
+decl = "Holds"
+
+[[item]]
+id = "model.NotDead"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Model.lean"
+decl = "NotDead"
+
+[[item]]
+id = "model.Global"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Model.lean"
+decl = "Global"
+
+[[item]]
+id = "model.Local"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Model.lean"
+decl = "Local"
+
+[[item]]
+id = "model.Safe"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Model.lean"
+decl = "Safe"
+
+[[item]]
+id = "safe_default"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Model.lean"
+decl = "safe_default"
+
+[[item]]
+id = "OfElab"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Surface/Verify.lean"
+decl = "OfElab"
+
+[[item]]
+id = "ElabSafe"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Surface/Verify.lean"
+decl = "ElabSafe"
+
+[[item]]
+id = "ElabUnsafe"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Surface/Verify.lean"
+decl = "ElabUnsafe"
+
+[[item]]
+id = "ElabSafeC"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Surface/Verify.lean"
+decl = "ElabSafeC"
+
+[[item]]
+id = "Rep"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Rep.lean"
+decl = "Rep"
+
+[[item]]
+id = "rep_sound"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Rep.lean"
+decl = "rep_sound"
+
+[[item]]
+id = "refuteB_sound"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Replay.lean"
+decl = "refuteB_sound"
+
+[[item]]
+id = "SafeC"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Constrained.lean"
+decl = "SafeC"
+
+[[item]]
+id = "LocalC"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Constrained.lean"
+decl = "LocalC"
+
+[[item]]
+id = "Quiet"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Constrained.lean"
+decl = "Quiet"
+
+[[item]]
+id = "tt.NextOrStutter"
+repo = "vrai"
+file = "formal/TypedTLA/TypedTLA/Temporal.lean"
+decl = "NextOrStutter"
+
+[[item]]
+id = "tt.NonStutterStep"
+repo = "vrai"
+file = "formal/TypedTLA/TypedTLA/Temporal.lean"
+decl = "NonStutterStep"
+
+[[item]]
+id = "tt.Enabled"
+repo = "vrai"
+file = "formal/TypedTLA/TypedTLA/Temporal.lean"
+decl = "Enabled"
+
+[[item]]
+id = "tt.WeakFair"
+repo = "vrai"
+file = "formal/TypedTLA/TypedTLA/Temporal.lean"
+decl = "WeakFair"
+
+[[item]]
+id = "tt.StrongFair"
+repo = "vrai"
+file = "formal/TypedTLA/TypedTLA/Temporal.lean"
+decl = "StrongFair"
+
+[[item]]
+id = "Stab"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Live.lean"
+decl = "Stab"
+
+[[item]]
+id = "LeadsTo"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Live.lean"
+decl = "LeadsTo"
+
+[[item]]
+id = "OfElabStab"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Surface/Verify.lean"
+decl = "OfElabStab"
+
+[[item]]
+id = "ElabStab"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Surface/Verify.lean"
+decl = "ElabStab"
+
+[[item]]
+id = "ElabNotStab"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Surface/Verify.lean"
+decl = "ElabNotStab"
+
+[[item]]
+id = "FairOn"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Fair.lean"
+decl = "FairOn"
+
+[[item]]
+id = "FairOn.Holds"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Fair.lean"
+decl = "FairOn.Holds"
+
+[[item]]
+id = "FairBehavior"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Closure.lean"
+decl = "FairBehavior"
+
+[[item]]
+id = "SubAction"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Closure.lean"
+decl = "SubAction"
+
+[[item]]
+id = "Fair.on"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/MachineClosure.lean"
+decl = "Fair.on"
+
+[[item]]
+id = "Model.Fairness"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/MachineClosure.lean"
+decl = "Model.Fairness"
+
+[[item]]
+id = "Model.FairBehavior"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/MachineClosure.lean"
+decl = "Model.FairBehavior"
+
+[[item]]
+id = "MachineClosed"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/MachineClosure.lean"
+decl = "MachineClosed"
+
+[[item]]
+id = "Refines"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Refine.lean"
+decl = "Refines"
+
+[[item]]
+id = "ClosedRefines"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Refine.lean"
+decl = "ClosedRefines"
+
+[[item]]
+id = "ClosedRefines.nonvacuous"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Refine.lean"
+decl = "ClosedRefines.nonvacuous"
+
+[[item]]
+id = "checkRefine_sound"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Refine.lean"
+decl = "checkRefine_sound"
+
+[[item]]
+id = "OfElabRefine"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Surface/Verify.lean"
+decl = "OfElabRefine"
+
+[[item]]
+id = "ElabRefines"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Surface/Verify.lean"
+decl = "ElabRefines"
+
+[[item]]
+id = "ElabNotRefines"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Surface/Verify.lean"
+decl = "ElabNotRefines"
+
+[[item]]
+id = "elabModel"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Surface/Elab.lean"
+decl = "elabModel"
+
+[[item]]
+id = "elabFull"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Surface/Elab.lean"
+decl = "elabFull"
+
+[[item]]
+id = "elabEntries"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Surface/Elab.lean"
+decl = "elabEntries"
+
+[[item]]
+id = "ignoredKeys"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Surface/Elab.lean"
+decl = "ignoredKeys"
+
+[[item]]
+id = "modelKeys"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Surface/Elab.lean"
+decl = "modelKeys"
+
+[[item]]
+id = "elabRefine"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Surface/Elab.lean"
+decl = "elabRefine"
+
+[[item]]
+id = "elabParts"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Surface/Elab.lean"
+decl = "elabParts"
+
+[[item]]
+id = "elabFair"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Surface/Elab.lean"
+decl = "elabFair"
+
+[[item]]
+id = "elabBlockA"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Surface/Elab.lean"
+decl = "elabBlockA"
+
+[[item]]
+id = "elabAny"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Surface/Elab.lean"
+decl = "elabAny"
+
+[[item]]
+id = "checkLowering"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Lowering/Check.lean"
+decl = "checkLowering"
+rev = "9a8f65c"
+
+[[item]]
+id = "checkLowering_sound"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Lowering/Check.lean"
+decl = "checkLowering_sound"
+rev = "9a8f65c"
+
+[[item]]
+id = "IRHolds"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Lowering/Verdict.lean"
+decl = "IRHolds"
+rev = "9a8f65c"
+
+[[item]]
+id = "IRReach"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Lowering/Verdict.lean"
+decl = "IRReach"
+rev = "9a8f65c"
+
+[[item]]
+id = "IRLocal"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Lowering/Verdict.lean"
+decl = "IRLocal"
+rev = "9a8f65c"
+
+[[item]]
+id = "IRSafe"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Lowering/Verdict.lean"
+decl = "IRSafe"
+rev = "9a8f65c"
+
+[[item]]
+id = "FxSafe"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/FxVerify.lean"
+decl = "FxSafe"
+
+[[item]]
+id = "FxRefines"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/FxVerify.lean"
+decl = "FxRefines"
+
+[[item]]
+id = "FxModel.Behavior"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/FxModel.lean"
+decl = "Behavior"
+
+[[item]]
+id = "FxModel.Conforms"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/FxModel.lean"
+decl = "Conforms"
+
+[[item]]
+id = "FxModel.conforms_self"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/FxModel.lean"
+decl = "conforms_self"
+
+[[item]]
+id = "FxModel.Committed"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/FxCommit.lean"
+decl = "Committed"
+
+[[item]]
+id = "FxSafe.transfers"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/FxVerify.lean"
+decl = "FxSafe.transfers"
+
+[[item]]
+id = "FxSafe.nonvacuous"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/FxVerify.lean"
+decl = "FxSafe.nonvacuous"
+
+[[item]]
+id = "FxRefines.transfers"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/FxVerify.lean"
+decl = "FxRefines.transfers"
+
+[[item]]
+id = "HSim"
+repo = "vrai"
+file = "formal/Composed/Composed/Effects.lean"
+decl = "HSim"
+
+[[item]]
+id = "Matcher"
+repo = "vrai"
+file = "formal/Composed/Composed/EffectReplay.lean"
+decl = "Matcher"
+
+[[item]]
+id = "Line"
+repo = "vrai"
+file = "formal/Composed/Composed/EffectReplay.lean"
+decl = "Line"
+
+[[item]]
+id = "WStep"
+repo = "vrai"
+file = "formal/Composed/Composed/EffectReplay.lean"
+decl = "WStep"
+
+[[item]]
+id = "verdict"
+repo = "vrai"
+file = "formal/Composed/Composed/EffectReplay.lean"
+decl = "verdict"
+
+[[item]]
+id = "verdict_exact"
+repo = "vrai"
+file = "formal/Composed/Composed/EffectReplay.lean"
+decl = "verdict_exact"
+
+[[item]]
+id = "GapSim"
+repo = "vrai"
+file = "formal/Composed/Composed/EffectHidden.lean"
+decl = "GapSim"
+
+[[item]]
+id = "SkipAt"
+repo = "vrai"
+file = "formal/Composed/Composed/EffectAttempt.lean"
+decl = "SkipAt"
+
+[[item]]
+id = "Skip"
+repo = "vrai"
+file = "formal/Composed/Composed/EffectAttempt.lean"
+decl = "Skip"
+
+[[item]]
+id = "verdict_skips"
+repo = "vrai"
+file = "formal/Composed/Composed/EffectAttemptDriver.lean"
+decl = "verdict_skips"
+
+[[item]]
+id = "verdict_accepts_of_skips"
+repo = "vrai"
+file = "formal/Composed/Composed/EffectAttemptDriver.lean"
+decl = "verdict_accepts_of_skips"
+
+[[item]]
+id = "redb.store"
+repo = "testbed"
+file = "specs/redb/store.spock"
+rev = "4fe6f53"
+
+[[item]]
+id = "redb.as_store"
+repo = "testbed"
+file = "specs/redb/redb.spock"
+decl = "fn as_store"
+rev = "4fe6f53"
+
+[[item]]
+id = "redb.cert"
+repo = "testbed"
+file = "specs/redb/redb.spock"
+decl = "model cert"
+rev = "4fe6f53"
+
+[[item]]
+id = "raftrs.commit"
+repo = "testbed"
+file = "specs/raftrs/raftrs_commit.spock"
+rev = "21f8d8c"
+
+[[item]]
+id = "raftrs.as_commit"
+repo = "testbed"
+file = "specs/raftrs/raftrs.spock"
+decl = "fn as_commit"
+rev = "21f8d8c"
+
+[[item]]
+id = "raftrs.cert3"
+repo = "testbed"
+file = "specs/raftrs/raftrs.spock"
+decl = "model cert3"
+rev = "21f8d8c"
+
+[[item]]
+id = "raftrs.cert3_small"
+repo = "testbed"
+file = "specs/raftrs/raftrs.spock"
+decl = "model cert3_small"
+rev = "21f8d8c"
+
+[[item]]
+id = "paxos.consensus"
+repo = "testbed"
+file = "specs/paxos/consensus.spock"
+rev = "4fe6f53"
