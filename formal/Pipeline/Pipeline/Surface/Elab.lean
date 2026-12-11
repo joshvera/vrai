@@ -1603,6 +1603,9 @@ structure Elabd where
   when its fairness is modelled: what `LeadsToFC` (`Pipeline/Constrained.lean`) states, under
   that fairness and the model's constraints. -/
   leads : List (String × TExpr × TExpr) := []
+  /-- The conjuncts of the model's `inductive` invariant (F0017), which only `spock prove`
+  reads: the declared types first, as in `invs`. `none` where one does not elaborate. -/
+  inductiveInv : Option (List TExpr) := none
   /-- The names of the model's `constraints`, `step_constraints` and `step_properties`, in
   the order of `Model`'s lists, and of its `terminal`. -/
   constraintNames : List String := []
@@ -1679,6 +1682,9 @@ structure Parts where
   fair : Option (List (Bool × FAct))
   ignored : List String
   leads : List (String × TExpr × TExpr) := []
+  /-- The model's `inductive` list (F0017), or `none` where one of its predicates does not
+  elaborate. -/
+  inductiveInv : Option (List TExpr) := none
   /-- A model without `init` and `next`: it has no states, and no declared types to check. -/
   stateless : Bool := false
   /-- Constraints, step properties and the terminal predicate (M10), and their names. -/
@@ -1749,6 +1755,9 @@ def elabParts (items : List Item) (entries : List ModelEntry) (deps : List (Stri
   let invRefs ← refsOf "invariants" (setting "invariants")
   let invs ← invRefs.mapM (elabPred sig fuel)
   let invNames ← invRefs.mapM fun r => do return (← implFn sig "invariants" r).2.name
+  -- the inductive invariant (F0017): read, not part of the model's meaning
+  let inductiveInv := (do (← refsOf "inductive" (setting "inductive")).mapM (elabPred sig fuel)
+    : E (List TExpr)).toOption
   -- liveness: `eventually(always(p))` under weak fairness of `next`
   let wfNext := match setting "fairness", nextRef with
     | some (.seq [.call (.path ["weakly_fair"]) [.mk none (.path a)]]), .path b => a == b
@@ -1799,7 +1808,7 @@ def elabParts (items : List Item) (entries : List ModelEntry) (deps : List (Stri
     | .refines _ => some "refines"
     | _ => none).eraseDups
   return { sig, state, init, next, assumes, invs, invNames, deadlock, stabs, fair, ignored, leads
-           constraints, stepConstraints, stepProps, terminal
+           inductiveInv, constraints, stepConstraints, stepProps, terminal
            constraintNames := ← names "constraints"
            stepConstraintNames := ← names "step_constraints"
            stepPropNames := ← names "step_properties"
@@ -1822,6 +1831,7 @@ def elabEntries (items : List Item) (entries : List ModelEntry) (deps : List (St
                constraints := c.constraints, stepConstraints := c.stepConstraints
                stepProps := c.stepProps, terminal := c.terminal }
     state := c.state, sig := c.sig, stabs := c.stabs, ignored := c.ignored, leads := c.leads
+    inductiveInv := c.inductiveInv.map fun (l : List TExpr) => typeOk.toList ++ l
     constraintNames := c.constraintNames, stepConstraintNames := c.stepConstraintNames
     stepPropNames := c.stepPropNames, terminalName := c.terminalName
     invNames := (typeOk.map fun _ => typesName).toList ++ c.invNames }
