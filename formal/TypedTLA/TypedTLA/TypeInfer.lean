@@ -149,6 +149,8 @@ partial def exprAt (φ : FEnv) (env : Env) : Expr → M (UTy × UAnn)
       unify ta tb
       return (ta, node ta [na, nb])
   | .bvNot e => do let (t, n) ← expr φ env e; return (t, node t [n])
+  | .bvCast s w e => do let (_, n) ← expr φ env e; return (.bv s w, node (.bv s w) [n])
+  | .bvToInt e => do let (_, n) ← expr φ env e; return (.int, node .int [n])
   | .bvCmp _ a b => do
       let (ta, na) ← expr φ env a
       let (tb, nb) ← expr φ env b

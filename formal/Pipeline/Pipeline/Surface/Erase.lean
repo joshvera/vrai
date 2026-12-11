@@ -201,8 +201,8 @@ def item : Surface.Item → E Pipeline.Surface.Item
   | .model m => return .model (ident m.name) (m.base.map ident) (← m.entries.mapM modelEntry)
   | .trait _ => throw "Unsupported: trait"
   | .interface i =>
-    if i.ops.any (fun o => o.read || o.spec) then throw "Unsupported: trait with reads"
-    else return .interface (ident i.name) (← i.ops.mapM fun o => return {
+    return .interface (ident i.name) (← i.ops.mapM fun o => return {
+      read := o.read || o.spec,
       name := ident o.name, selfParam := o.selfParam.isSome, params := ← params o.params,
       ret := ← typeExpr o.ret })
 

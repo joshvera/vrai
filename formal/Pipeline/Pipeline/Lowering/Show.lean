@@ -30,7 +30,8 @@ partial def showE : Expr → String
   | .mod a b => s!"({showE a} % {showE b})"
   | .lt a b => s!"({showE a} < {showE b})"
   | .le a b => s!"({showE a} <= {showE b})"
-  | .bvArith .. | .bvDivRem .. | .bvBitwise .. | .bvNot .. | .bvCmp .. => "bvop"
+  | .bvArith .. | .bvDivRem .. | .bvBitwise .. | .bvNot .. | .bvCmp .. | .bvCast .. | .bvToInt .. =>
+    "bvop"
   | .letIn x a b => s!"(let {x} = {showE a} in {showE b})"
   | .pair a b => s!"<{showE a}, {showE b}>"
   | .fst e => s!"{showE e}.1"

@@ -823,7 +823,12 @@ theorem matchPat_rel : ∀ (p : Pattern) {v : Val} {env env' : Env}, p.noAtom = 
     · exact Or.inr ⟨_, _, rfl, rfl, he⟩
     · exact Or.inl ⟨rfl, rfl⟩
   | .atom _ _, _, _, _, hp, _, _ => by cases hp
-  | .bitvec _, v, _, _, _, _, _ => by cases v <;> exact Or.inl ⟨rfl, rfl⟩
+  | .bitvec _, v, _, _, _, _, he => by
+    cases v <;> try exact Or.inl ⟨rfl, rfl⟩
+    show (ite _ _ _ = none ∧ ite _ _ _ = none) ∨ ∃ e e', ite _ _ _ = some e ∧ ite _ _ _ = some e' ∧ _
+    split
+    · exact Or.inr ⟨_, _, rfl, rfl, he⟩
+    · exact Or.inl ⟨rfl, rfl⟩
   | .ctor t i ps, v, env, env', hp, hv, he => by
     cases v <;> try exact Or.inl ⟨rfl, rfl⟩
     rename_i t' j vs

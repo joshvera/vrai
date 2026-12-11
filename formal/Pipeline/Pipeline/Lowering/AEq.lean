@@ -92,7 +92,7 @@ end agree
 /-- `e` calls no function: its value does not read the function environment. -/
 def noCall : Expr → Bool
   | .var _ | .boolLit _ | .intLit _ | .bvLit .. | .atomLit _ | .setEmpty | .mapEmpty | .seqEmpty => true
-  | .not a | .bvNot a | .fst a | .snd a | .inl a | .inr a | .mapDom a | .head a | .tail a | .seqLen a | .seqSingle a | .setCard a | .bigUnion a | .powerset a => noCall a
+  | .not a | .bvNot a | .bvCast _ _ a | .bvToInt a | .fst a | .snd a | .inl a | .inr a | .mapDom a | .head a | .tail a | .seqLen a | .seqSingle a | .setCard a | .bigUnion a | .powerset a => noCall a
   | .and a b | .or a b | .imp a b | .eq a b | .add a b | .sub a b | .mul a b | .div a b | .mod a b | .lt a b | .le a b | .pair a b | .setInsert a b | .rangeSet a b | .mem a b | .setUnion a b | .setInter a b | .setDiff a b | .mapIdx a b | .seqAppend a b | .seqIdx a b | .setMaps a b
   | .bvArith _ _ a b | .bvDivRem _ a b | .bvBitwise _ a b | .bvCmp _ a b
   | .letIn _ a b | .forallIn _ a b | .existsIn _ a b | .mapOf _ a b | .choose _ a b => noCall a && noCall b
@@ -114,7 +114,7 @@ theorem eval_noCall {c : Cfg} : ∀ (e : Expr) {δ δ' : FnEnv} {ρ : ValEnv}, n
   intro e
   induction e with
   | var | boolLit | intLit | bvLit | atomLit | setEmpty | mapEmpty | seqEmpty => intros; rfl
-  | not a ih | bvNot a ih | fst a ih | snd a ih | inl a ih | inr a ih | mapDom a ih | head a ih | tail a ih | seqLen a ih | seqSingle a ih | setCard a ih | bigUnion a ih | powerset a ih =>
+  | not a ih | bvNot a ih | bvCast _ _ a ih | bvToInt a ih | fst a ih | snd a ih | inl a ih | inr a ih | mapDom a ih | head a ih | tail a ih | seqLen a ih | seqSingle a ih | setCard a ih | bigUnion a ih | powerset a ih =>
     intro δ δ' ρ h
     simp only [noCall] at h
     simp only [evalM, ih (δ := δ) (δ' := δ') h]
@@ -183,6 +183,10 @@ def aeqE (c : Cfg) (D : List Var) (Γ : Ren) : Expr → Expr → Bool
   | .seqEmpty, b => match b with | .seqEmpty => true | _ => false
   | .not a, b => match b with | .not b => (aeqE c D Γ a b || ceq c a b) | _ => false
   | .bvNot a, b => match b with | .bvNot b => (aeqE c D Γ a b || ceq c a b) | _ => false
+  | .bvCast s w a, b => match b with
+    | .bvCast s' w' b => s == s' && w == w' && (aeqE c D Γ a b || ceq c a b)
+    | _ => false
+  | .bvToInt a, b => match b with | .bvToInt b => (aeqE c D Γ a b || ceq c a b) | _ => false
   | .fst a, b => match b with | .fst b => (aeqE c D Γ a b || ceq c a b) | _ => false
   | .snd a, b => match b with | .snd b => (aeqE c D Γ a b || ceq c a b) | _ => false
   | .inl a, b => match b with | .inl b => (aeqE c D Γ a b || ceq c a b) | _ => false
@@ -350,6 +354,15 @@ theorem aeqE_sound : ∀ (a b : Expr) {Γ : Ren} {δ : FnEnv} {ρ ρ' : ValEnv},
     intro b Γ δ ρ ρ' h hA
     cases b <;> simp only [aeqE, Bool.false_eq_true] at h
     rfl
+  | bvCast _ _ a ih =>
+    intro b Γ δ ρ ρ' h hA
+    cases b <;> simp only [aeqE, Bool.false_eq_true, Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨⟨rfl, rfl⟩, h₁⟩ := h
+    simp only [evalM, or_sound (δ := δ) (ih _) h₁ hA]
+  | bvToInt a ih =>
+    intro b Γ δ ρ ρ' h hA
+    cases b <;> simp only [aeqE, Bool.false_eq_true] at h
+    simp only [evalM, or_sound (δ := δ) (ih _) h hA]
   | not a ih | bvNot a ih | fst a ih | snd a ih | inl a ih | inr a ih | mapDom a ih | head a ih | tail a ih | seqLen a ih | seqSingle a ih | setCard a ih | bigUnion a ih | powerset a ih =>
     intro b Γ δ ρ ρ' h hA
     cases b <;> simp only [aeqE, Bool.false_eq_true] at h

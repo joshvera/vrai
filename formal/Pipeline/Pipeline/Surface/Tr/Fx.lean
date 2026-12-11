@@ -127,7 +127,8 @@ def discipline (file : File) (model state carrier iface : String) (bs : List Bou
       | _ => none).getD []
   let hcx : Handles.Cx := {
     state, carrier, iface
-    ops := (opDecls.filter (·.selfParam)).map (·.name)
+    ops := (opDecls.filter fun o => o.selfParam && !o.read).map (·.name)
+    reads := (opDecls.filter (·.read)).map (·.name)
     handlerNames := bs.map (·.iface) ++ bs.map (·.handler)
     acts := (items.filterMap fun
       | .impl t fs => if t = state then some fs else none

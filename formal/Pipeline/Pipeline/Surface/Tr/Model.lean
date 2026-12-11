@@ -57,7 +57,7 @@ def tyOk {Φ} (cx : Cx) (main : Nat) : Nat → CTy → SOpen Φ → E (Option (O
     -- `Nat` (S4d): never negative.
     | .nat => return some fun Γ => do
       return Tm.le (Tm.intLit 0) (← (← v Γ).at .int "an integer")
-    | .bv .. => throw "translator: a bit vector in a declared type"
+    | .bv .. => return none
     | .range lo hi =>
       return some fun Γ => do
         let (l, _) ← trBound 1000 Φ Γ cx lo

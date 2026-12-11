@@ -171,6 +171,11 @@ def evalChooseSorted (fPred : Val → EvalRes) : List Val → EvalRes
 def inBvBounds (sign : Signedness) (width : IntWidth) (z : Int) : Bool :=
   decide (bvMin sign width ≤ z ∧ z ≤ bvMax sign width)
 
+/-- Checked conversion of `z` to the fixed-width type `(sign, width)`: an error outside its
+range (`BvOp::Cast`). -/
+def evalBvCast (sign : Signedness) (width : IntWidth) (z : Int) : EvalRes :=
+  if inBvBounds sign width z then .ok (.bv sign width (BitVec.ofInt width.bits z)) else .err
+
 /-- Clamp mathematical integer `z` to `[bvMin sign width, bvMax sign width]`. -/
 def clampBv (sign : Signedness) (width : IntWidth) (z : Int) : Int :=
   if z < bvMin sign width then bvMin sign width
@@ -559,6 +564,15 @@ def eval (ρ : ValEnv) : Expr → EvalRes
       | .ok v₁, .ok v₂ =>
           evalBvBin (fun s _ a b => .ok (.bool (evalBvCmpVal strict s a b))) v₁ v₂
       | _, _ => .err
+  | .bvCast s w e =>
+      match eval ρ e with
+      | .ok (.int n) => evalBvCast s w n
+      | .ok (.bv s' _ a) => evalBvCast s w (bvToIntVal s' a)
+      | _ => .err
+  | .bvToInt e =>
+      match eval ρ e with
+      | .ok (.bv s _ a) => .ok (.int (bvToIntVal s a))
+      | _ => .err
   | .letIn x e₁ e₂ =>
       match eval ρ e₁ with
       | .ok v₁ => eval (ρ.extend x v₁) e₂
@@ -1045,6 +1059,33 @@ theorem type_soundness {Γ : TyEnv} {e : Expr} {τ : Ty} {ρ : ValEnv} {v : Val}
         rcases ht2 with ⟨hs, hw⟩; cases hs; cases hw
         simp only [evalBvBin, and_self, ↓reduceDIte] at hev
         cases hev; trivial
+  | bvCastInt _ ih =>
+    simp only [eval] at hev
+    cases h1 : eval ρ _ with
+    | err => rw [h1] at hev; cases hev
+    | ok v1 =>
+      rw [h1] at hev
+      have ht1 := ih hEnv h1
+      cases v1 <;> try (exact False.elim ht1)
+      all_goals (simp only [evalBvCast] at hev; split at hev <;> cases hev; exact ⟨rfl, rfl⟩)
+  | bvCastBv _ ih =>
+    simp only [eval] at hev
+    cases h1 : eval ρ _ with
+    | err => rw [h1] at hev; cases hev
+    | ok v1 =>
+      rw [h1] at hev
+      have ht1 := ih hEnv h1
+      cases v1 <;> try (exact False.elim ht1)
+      all_goals (simp only [evalBvCast] at hev; split at hev <;> cases hev; exact ⟨rfl, rfl⟩)
+  | bvToInt _ ih =>
+    simp only [eval] at hev
+    cases h1 : eval ρ _ with
+    | err => rw [h1] at hev; cases hev
+    | ok v1 =>
+      rw [h1] at hev
+      have ht1 := ih hEnv h1
+      cases v1 <;> try (exact False.elim ht1)
+      cases hev; trivial
   | letIn _ _ ih1 ih2 =>
     simp only [eval] at hev
     cases h1 : eval ρ _ with

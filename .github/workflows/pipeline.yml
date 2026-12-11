@@ -147,6 +147,15 @@ jobs:
       # ci/lowercheck_proved.txt lists.
       - name: lowering check, spock's IR lifted against elabModel (F0020)
         run: python3 ci/lowercheck.py formal/Pipeline/.lake/build/bin/pipeline ast ir spock work-lower/lowercheck.json --expected ci/lowercheck_expected.txt --proved ci/lowercheck_proved.txt
+      # Every u8/i8 operation at the type's bounds (ci/bitvec/ops.spock): 58,146 states, ~1 s.
+      - name: the typed translator's fixed-width operations against spock's IR, errors included
+        shell: bash
+        run: |
+          mkdir -p ir-bitvec
+          spock/target/release/examples/surface_ast_dump ci/bitvec/ops.spock > bitvec.jsonl
+          spock/target/release/examples/ir_dump ir-bitvec ci/bitvec/ops.spock > ir-bitvec.log
+          formal/Pipeline/.lake/build/bin/pipeline trirdiff bitvec.jsonl ci/bitvec/ops.spock ops ir-bitvec/*ops.json 100000 0 1 | tail -1 > bitvec.json
+          python3 -c 'import json,sys; r=json.load(open("bitvec.json")); print(r["agree"], "agree,", r["mismatched"], "mismatched,", r["states"], "states"); sys.exit(0 if r["mismatched"]==0 and r["inconclusive"]==0 and not r["truncated"] and r["agree"]>100000 else 1)'
       # game_of_life four_by_four enumerates 65,536 initial grids: 256 s locally, over 300 s on a 4-vCPU runner.
       # Every corpus model the diff does not compare (elabModel refuses it, the diff rejects
       # it, or spock has no IR) is listed in ci/elab_refused.txt: a new refusal fails, and so

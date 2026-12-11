@@ -413,7 +413,10 @@ def declareCallables : M Unit := do
         | .fn => modify fun s => { s with callables := s.callables.insert key (.fn params ret) }
         | .action =>
           let state := match ret with | .tuple [a, _] => a | t => t
-          if (← structFields state).isNone then
+          -- `action m(&self) -> T`: a nondeterministic read of the handler, which leaves it as
+          -- it is, so its result is any value (spock's `read` operations).
+          let read := f.selfParam.any (·.mode == .borrow)
+          if !read && (← structFields state).isNone then
             err f.ret.sp s!"action {f.name.text} must return a state, a struct, or a state and a result: `-> (S, T)`"
           modify fun s => { s with callables := s.callables.insert key (.action params ret) }
 
@@ -1138,10 +1141,12 @@ def checkModel (g : Graph) (model : String) (record : Bool := false) : Except Di
   let (_, st) ← run.run { units, model := rm, record }
   if !record then return st
   -- The bound interfaces, for the effect form: `resolve` has replaced them by their handlers.
+  -- Their operations: a read (`&self`) or `spec fn` leaves the handler as it is.
   let lifted := (Effects.lift entry.ast).getD entry.ast
   let ifaces := lifted.items.filterMap fun | .interface i => some i | _ => none
   let effects := (Effects.bindings lifted (some model)).filterMap fun (i, h) =>
-    (ifaces.find? (·.name.text == i.text)).map fun d => (i.text, h.text, d.ops.map (·.name.text))
+    (ifaces.find? (·.name.text == i.text)).map fun d => (i.text, h.text,
+      (d.ops.filter fun o => !o.read && !o.spec).map (·.name.text))
   return { st with effects }
 
 /-- Every recorded expression's file, span and type, shown as `lower.rs` shows types. -/
