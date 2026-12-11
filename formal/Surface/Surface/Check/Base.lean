@@ -181,6 +181,12 @@ structure St where
   /-- Every expression's type, with its file and span, when `record` (D0.5). -/
   record : Bool := false
   typed : Array (String × Span × Ty) := #[]
+  /-- Every expression's type by its unit and span, when `record`: what `elab` reads (S4e).
+  Two expressions of one unit at one span with different types are an error, so this is a
+  function of the tree. -/
+  tyAt : Std.HashMap (Nat × Nat × Nat) Ty := {}
+  /-- The model's state type. -/
+  stateTy : Option Ty := none
   /-- What the model's `expect` setting says, as text. -/
   expect : String := "ok"
 

@@ -605,7 +605,7 @@ def exprAt (depth : Nat) (e : Expr) (want : Option Ty) : M V :=
         let path := (← unit).path
         modify fun s =>
           let t := if (s.typed.back?.map (·.2.1 == e.sp)).getD false then s.typed.pop else s.typed
-          { s with typed := t.push (path, e.sp, .nat) }
+          { s with typed := t.push (path, e.sp, .nat), tyAt := s.tyAt.insert (s.cur, e.sp.lo, e.sp.hi) .nat }
       return coerce v w
 
 /-- `expr_inner`: an expression's own type, recorded for D0.5. -/
@@ -654,7 +654,10 @@ def exprInnerAt (depth : Nat) (e : Expr) (want : Option Ty) : M V :=
       let v ← exprBody e want
       if (← get).record then
         let path := (← unit).path
-        modify fun s => { s with typed := s.typed.push (path, e.sp, v.ty) }
+        let s ← get
+        if let some t := s.tyAt.get? (s.cur, e.sp.lo, e.sp.hi) then
+          if t != v.ty then err e.sp "check: two expressions at this span have different types"
+        set { s with typed := s.typed.push (path, e.sp, v.ty), tyAt := s.tyAt.insert (s.cur, e.sp.lo, e.sp.hi) v.ty }
       return v
 
 /-- `expr_inner_body`. -/

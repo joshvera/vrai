@@ -979,6 +979,7 @@ def lowerModel : M Unit := do
   let (init, next, ret) ← match behaviorOf with
     | some (ss, u, sp) => inUnit u (behavior ss "spec" sp.name)
     | none => if noSt then noStates settings refinements else behavior settings "model" model.name
+  modify fun s => { s with stateTy := some ret }
   let mut hidden : List String := []
   if let some v := settings.lookup "hidden" then hidden ← actionsOf v "hidden" init next ret
   let mut hasInputs := false

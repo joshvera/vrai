@@ -82,6 +82,8 @@ jobs:
           ./target/release/examples/surface_ast_dump $(cat ../specs.txt) > ../graphs.jsonl
           cd ..
           formal/Pipeline/.lake/build/bin/pipeline erasediff graphs.jsonl ast
+      - name: check's state types in elab's layout (F0019 S4e) are elab's, on every model both accept
+        run: formal/Pipeline/.lake/build/bin/pipeline frontdiff graphs.jsonl
       # game_of_life four_by_four enumerates 65,536 initial grids: 256 s locally, over 300 s on a 4-vCPU runner.
       - name: pointwise diff of every accepted model against spock's IR
         run: python3 ci/elabdiff.py diff formal/Pipeline/.lake/build/bin/pipeline ast ir work-elab --max-states 300 --samples 200 --timeout 900

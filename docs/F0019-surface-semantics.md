@@ -705,6 +705,17 @@ errs at zero; `repeat`/`while` loops run at most `checkDepth` rounds and err if 
 finish; the effect rewrite returns a subtree deeper than `checkDepth` unchanged. D0, D0.5 and
 D0 on the cases print byte-identical reports before and after.
 
+**Decision (Josh, Dec 11): `elab` reads `check`'s types.** `check` with `record` keeps one type
+per expression, keyed by unit and span (`St.tyAt`; two expressions of a unit at one span with
+different types are an error, never seen: 91,306 typed spans in 317 corpus models, and no two
+expressions of a parser tree share a span). `Pipeline/Surface/Front.lean`'s `lay` is a `check`
+type in `elab`'s layout; `pipeline frontdiff` (CI) finds it equal to the state type of `elab`'s
+model on 282 of 290 corpus models both accept, and on the other 8 `elab`'s type is `lay`'s with
+parts no term fixes read as `bool` by `typeOf`'s defaulting. Next: `elab` takes each node's type
+from this table instead of inferring it, and checks every typing step locally, so that (A) holds
+by induction without a hypothesis about `check`; (B) is then that `check`'s table passes those
+local checks.
+
 ## Status after S2
 
 Built against the `spock/` copy in this repository (it carries the effects front end), not spock
