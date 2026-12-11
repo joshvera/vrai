@@ -71,4 +71,10 @@ theorem mem_ite_nil (p : Prop) [Decidable p] (y : α) : y ∈ (if p then l else 
 
 end
 
+/-- An equation with a value under a condition, as a case split: for a variant's value
+compared with a constructor. -/
+theorem ite_eq_iff {β : Type} (p : Prop) [Decidable p] (a b c : β) :
+    (if p then a else b) = c ↔ (p ∧ a = c) ∨ (¬ p ∧ b = c) := by
+  split <;> simp [*]
+
 end Pipeline.Shallow

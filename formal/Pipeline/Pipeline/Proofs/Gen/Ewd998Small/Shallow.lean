@@ -89,16 +89,6 @@ def succs (x : St) : List St :=
   (if (0 < x.sbbba_2) then [{ sa_0 := x.sa_0, sa_1 := x.sa_1, sa_2 := true, sba_0 := x.sba_0, sba_1 := x.sba_1, sba_2 := true, sbba_0 := x.sbba_0, sbba_1 := x.sbba_1, sbba_2 := (x.sbba_2 - 1), sbbba_0 := x.sbbba_0, sbbba_1 := x.sbbba_1, sbbba_2 := (x.sbbba_2 - 1), sbbbba := x.sbbbba, sbbbbba := x.sbbbbba, sbbbbbb := x.sbbbbbb }] else []) ++
   (if x.sa_2 = true then [{ sa_0 := x.sa_0, sa_1 := x.sa_1, sa_2 := false, sba_0 := x.sba_0, sba_1 := x.sba_1, sba_2 := x.sba_2, sbba_0 := x.sbba_0, sbba_1 := x.sbba_1, sbba_2 := x.sbba_2, sbbba_0 := x.sbbba_0, sbbba_1 := x.sbbba_1, sbbba_2 := x.sbbba_2, sbbbba := x.sbbbba, sbbbbba := x.sbbbbba, sbbbbbb := x.sbbbbbb }] else [])
 
-/-- The state a value encodes. -/
-def dec (v : Val) : St :=
-  { sa_0 := (((((some v).bind Val.fst?).bind (Val.entry? 0)).bind Val.bool?).getD false), sa_1 := (((((some v).bind Val.fst?).bind (Val.entry? 1)).bind Val.bool?).getD false), sa_2 := (((((some v).bind Val.fst?).bind (Val.entry? 2)).bind Val.bool?).getD false), sba_0 := ((((((some v).bind Val.snd?).bind Val.fst?).bind (Val.entry? 0)).bind Val.tag?).getD false), sba_1 := ((((((some v).bind Val.snd?).bind Val.fst?).bind (Val.entry? 1)).bind Val.tag?).getD false), sba_2 := ((((((some v).bind Val.snd?).bind Val.fst?).bind (Val.entry? 2)).bind Val.tag?).getD false), sbba_0 := (((((((some v).bind Val.snd?).bind Val.snd?).bind Val.fst?).bind (Val.entry? 0)).bind Val.int?).getD 0), sbba_1 := (((((((some v).bind Val.snd?).bind Val.snd?).bind Val.fst?).bind (Val.entry? 1)).bind Val.int?).getD 0), sbba_2 := (((((((some v).bind Val.snd?).bind Val.snd?).bind Val.fst?).bind (Val.entry? 2)).bind Val.int?).getD 0), sbbba_0 := ((((((((some v).bind Val.snd?).bind Val.snd?).bind Val.snd?).bind Val.fst?).bind (Val.entry? 0)).bind Val.int?).getD 0), sbbba_1 := ((((((((some v).bind Val.snd?).bind Val.snd?).bind Val.snd?).bind Val.fst?).bind (Val.entry? 1)).bind Val.int?).getD 0), sbbba_2 := ((((((((some v).bind Val.snd?).bind Val.snd?).bind Val.snd?).bind Val.fst?).bind (Val.entry? 2)).bind Val.int?).getD 0), sbbbba := ((((((((some v).bind Val.snd?).bind Val.snd?).bind Val.snd?).bind Val.snd?).bind Val.fst?).bind Val.int?).getD 0), sbbbbba := (((((((((some v).bind Val.snd?).bind Val.snd?).bind Val.snd?).bind Val.snd?).bind Val.snd?).bind Val.fst?).bind Val.int?).getD 0), sbbbbbb := (((((((((some v).bind Val.snd?).bind Val.snd?).bind Val.snd?).bind Val.snd?).bind Val.snd?).bind Val.snd?).bind Val.tag?).getD false) }
-
-theorem dec_enc (x : St) : dec (enc x) = x := by
-  cases x
-  simp only [dec, enc, Option.bind, Val.fst?, Val.snd?, Val.entry?, Val.left?, Val.right?,
-    Val.int?, Val.bool?, Val.tag?_ite, Option.getD, List.getElem?_cons_zero,
-    List.getElem?_cons_succ, Option.map]
-
 /-! The ranges and map updates evaluation meets. -/
 
 theorem range_0_2 : makeRangeSet 0 2 = [.int 0, .int 1, .int 2] := by decide
@@ -119,6 +109,9 @@ theorem canon_2_2 : canonSet [.int 2] = [.int 2] := by decide
 theorem range_3_2 : makeRangeSet 3 2 = [] := by decide
 theorem sorted_3_2 : sortVals [] = [] := by decide
 theorem canon_3_2 : canonSet [] = [] := by decide
+theorem entries_0 (v0 v1 v2 : Val) :
+    sortEntries [(TypedTLA.Val.int 0, v0), (TypedTLA.Val.int 1, v1), (TypedTLA.Val.int 2, v2)] = [(TypedTLA.Val.int 0, v0), (TypedTLA.Val.int 1, v1), (TypedTLA.Val.int 2, v2)] := by
+  simp [sortEntries, insertSortedEntry, Val.lt, Val.cmp, compare, compareOfLessAndEq]
 theorem update_0_0 (v0 v1 v2 v : Val) :
     updateMapEntries [(TypedTLA.Val.int 0, v0), (TypedTLA.Val.int 1, v1), (TypedTLA.Val.int 2, v2)] (TypedTLA.Val.int 0) v =
       [(TypedTLA.Val.int 0, v), (TypedTLA.Val.int 1, v1), (TypedTLA.Val.int 2, v2)] := by
