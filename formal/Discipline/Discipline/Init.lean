@@ -117,16 +117,23 @@ def phL (ph : SpockIR.Env) : List (LocalId × Nat) → SpockIR.Env
   | [] => ph
   | (l, _) :: cs => phL (ph.put l (Wrap.hnd.apply (encEnv ph))) cs
 
-theorem Layout.ctorAt_some {a : ActionId} {used : List Nat} {cc : Nat}
-    (h : L.ctorAt a used = some cc) : L.ctor[cc]? = some a := by
-  have := List.find?_some h
-  simp only [Bool.and_eq_true, beq_iff_eq] at this
-  exact this.1
+theorem Layout.ctorAt_some {a : ActionId} {used : List Nat} {want : Option Nat} {cc : Nat}
+    (h : L.ctorAt a used want = some cc) : L.ctor[cc]? = some a := by
+  unfold Layout.ctorAt at h
+  split at h
+  · rename_i i hi
+    cases h
+    have := (Option.filter_eq_some_iff.1 hi).2
+    simp only [Bool.and_eq_true, beq_iff_eq] at this
+    exact this.1
+  · have := List.find?_some h
+    simp only [Bool.and_eq_true, beq_iff_eq] at this
+    exact this.1
 
 theorem ctorBlock_cases {n : Nat} {used : List Nat} {s : Step} {cs : List (LocalId × Nat)}
     {rest : Step} (h : ctorBlock L n used s = (cs, rest)) :
     (cs = [] ∧ rest = s) ∨ ∃ n' l a k mk cc cs', n = n' + 1 ∧ s = .bind l a [] k ∧
-      L.mark a = some mk ∧ L.ctorAt a used = some cc ∧ cs = (l, cc) :: cs' ∧
+      L.mark a = some mk ∧ L.ctorAt a used (Step.want L [l] k) = some cc ∧ cs = (l, cc) :: cs' ∧
       ctorBlock L n' (cc :: used) k = (cs', rest) := by
   unfold ctorBlock at h
   split at h

@@ -100,10 +100,16 @@ part there (`opAt`, `fillAt`). The IR forms and their terms:
 
 * `init` starts with a row of `n` constructor binds, one per carrier field in any order
   (`ctorBlock`); each local gets the shape `inst h h c none`, the component `c` of the handle
-  to come. Fields of one interface share a constructor action, so the row assigns its calls to
-  those fields in field order (`Layout.ctorAt`): the first call makes the first such field. A
-  literal that puts the second call's instance into the first field is refused here, though
-  the Rust front end accepts it (both are fresh instances of one constructor). The theorems take the handle from `CtorRun`: with one field, a run of its
+  to come. Fields of one interface share a constructor action, so a call makes the field that
+  the state literal after the row puts its local into (`Step.want`), or an instance an
+  operation on it returns (`let (h, r) = l.op(..)`); `Layout.ctorAt` takes that field if the
+  call's constructor is its and the row has not made it, and otherwise the first such field
+  not yet made. The row and the literal may therefore list the fields in any order, as in the
+  Rust front end, for which the calls are fresh instances of one constructor
+  (`examples/effects/init_order.spock`). The choice is only a preference: the literal is
+  checked as before, the proofs use only that the field's constructor is the call's
+  (`Layout.ctorAt_some`), and `translate` still refuses a row that does not make each field
+  once. The theorems take the handle from `CtorRun`: with one field, a run of its
   constructor; with several, a tuple whose component `c` is a run of field `c`'s constructor.
 * An operation names its receiver by field: `self.f.op(..)`, `self.f[k].op(..)`, or an
   instance an earlier operation on the same field returned (`multiRecv`). Its result is an
@@ -125,8 +131,11 @@ F0014 rev 2.15). Nothing above names a field by its interface: an operation's fi
 receiver's, and an instance goes back only into the field it came from. `translate` refuses a
 handler type that implements two interfaces when two carrier fields hold it, since a field's
 interface would then be unknown, and a row of constructors that does not make each field once.
-`ci/discipline.sh` checks `two_counters` (three fields of one interface, one per key), and `ci/discipline_mutants.py` refuses a swapped field, an operation on
-the other field of the interface, a stale receiver and a missing constructor. With one field the theorems are unchanged; `faithful`, `faithful_init` and
+`ci/discipline.sh` checks `two_counters` (three fields of one interface, one per key) and
+`init_order` (the same with its init out of field order), and `ci/discipline_mutants.py`
+refuses a swapped field, an operation on the other field of the interface, a stale receiver,
+a missing constructor, and in `init_order` one instance in two fields and an instance an
+operation in `init` consumed. With one field the theorems are unchanged; `faithful`, `faithful_init` and
 `accepted_discipline` are stated with `plugL`/`carrierL`, which are `plug`/`carrier` on a
 one-field layout (`plugL_one`, `carrierL_one`).
 
