@@ -1214,6 +1214,7 @@ dependencies = [
  "spock_report",
  "spock_smt",
  "spock_syntax",
+ "spock_trace",
  "spock_types",
  "tempfile",
  "toml",

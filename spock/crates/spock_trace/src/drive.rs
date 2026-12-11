@@ -25,7 +25,7 @@
 //! The code `spock types --lang rust` generates for a model (a `Driver` trait, `Action`,
 //! `dispatch`) becomes an adapter with [`crate::adapter!`].
 
-use std::{collections::BTreeMap, fmt, path::Path};
+use std::{collections::BTreeMap, fmt, ops::Range, path::Path};
 
 pub use serde_json::Value;
 use serde_json::json;
@@ -168,7 +168,7 @@ pub fn to_value<T: serde::Serialize>(observed: &T) -> Result<Value, DriverError>
 pub struct Drive<'a> {
     spec: &'a str,
     model: Option<&'a str>,
-    seeds: std::ops::Range<u64>,
+    seeds: Range<u64>,
     steps: u32,
     disabled_every: Option<u32>,
     max_states: usize,
@@ -181,6 +181,14 @@ pub const SEED_ENV: &str = "SPOCK_DRIVE_SEED";
 /// The environment variable naming a folder where each run's trace is written, as
 /// `<seed>.jsonl`, once it ends: input for `spock trace`, and for comparing drivers.
 pub const DUMP_ENV: &str = "SPOCK_DRIVE_DUMP";
+
+/// The seeds a drive runs: [`SEED_ENV`]'s alone when it names one, else `seeds`.
+pub fn replayed(seeds: Range<u64>) -> Range<u64> {
+    match std::env::var(SEED_ENV).ok().and_then(|s| s.parse::<u64>().ok()) {
+        Some(seed) => seed..seed + 1,
+        None => seeds,
+    }
+}
 
 impl<'a> Drive<'a> {
     /// Drives `model` of the spec at `spec` (or its only model): seeds `0..20`, 20 steps each,
@@ -198,7 +206,7 @@ impl<'a> Drive<'a> {
     }
 
     /// One run per seed; a run's picks depend on its seed alone.
-    pub fn seeds(mut self, seeds: std::ops::Range<u64>) -> Self {
+    pub fn seeds(mut self, seeds: Range<u64>) -> Self {
         self.seeds = seeds;
         self
     }
@@ -245,10 +253,7 @@ impl<'a> Drive<'a> {
         &self,
         mut start: impl FnMut() -> Result<A, DriverError>,
     ) -> Result<DriveReport, Box<Failed>> {
-        let seeds = match std::env::var(SEED_ENV).ok().and_then(|s| s.parse::<u64>().ok()) {
-            Some(seed) => seed..seed + 1,
-            None => self.seeds.clone(),
-        };
+        let seeds = replayed(self.seeds.clone());
         let seed = seeds.start;
         let program = self.load().map_err(|message| self.failed(seed, Failure::Spec, message))?;
         let options = Options { max_states: self.max_states };

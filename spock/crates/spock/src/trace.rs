@@ -13,6 +13,7 @@ use spock_report::{
 
 use crate::{SPEC_ERROR, in_color, load, load_with_root, location};
 
+mod drive;
 mod session;
 
 /// What `spock trace` exits with: one meaning a code, the table in RFD0008 (the report).
@@ -60,13 +61,47 @@ impl From<Exit> for ExitCode {
     }
 }
 
+/// `spock trace`: `check` (the default, `spock trace SPEC TRACE`) or `drive`.
+#[derive(clap::Args)]
+#[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
+pub struct TraceCommand {
+    #[command(subcommand)]
+    verb: Option<Verb>,
+    #[command(flatten)]
+    check: Option<TraceArgs>,
+}
+
+/// The two sides of a trace: judging a run a system made, and making one.
+#[derive(clap::Subcommand)]
+enum Verb {
+    /// Check a trace of a system's run against a model, from a file or stdin, or as it
+    /// happens (`--stream`). `spock trace SPEC TRACE` is the same.
+    Check(TraceArgs),
+    /// Drive a system from a model: pick each input from those the model enables, and check
+    /// the run as it goes, with a test library on stdin and stdout; or print each seed's
+    /// inputs (`--plans`) for `check` to judge the runs afterwards.
+    Drive(drive::DriveArgs),
+}
+
+/// Runs `spock trace`'s verb.
+pub fn command(command: TraceCommand) -> ExitCode {
+    match (command.verb, command.check) {
+        (Some(Verb::Check(args)), _) | (None, Some(args)) => run(args),
+        (Some(Verb::Drive(args)), _) => drive::run(args),
+        (None, None) => {
+            eprintln!("error: spock trace needs a spec: spock trace check SPEC TRACE");
+            ExitCode::from(SPEC_ERROR)
+        }
+    }
+}
+
 #[derive(clap::Args)]
 pub struct TraceArgs {
     /// The `.spock` file.
     spec: String,
     /// The trace: JSON lines, a behavior as `spock check` prints one, or `-` for stdin. Leave
     /// it out to check `--log`s instead.
-    #[arg(required_unless_present_any = ["log", "session"], conflicts_with = "log")]
+    #[arg(required_unless_present_any = ["log", "session", "stream"], conflicts_with = "log")]
     trace: Option<String>,
     /// A log of the run, as `NAME=PATH`, one of several that each keep their own order: a
     /// process's, a node's, a service's (RFD0008, slice 3). Every order of their lines that
@@ -97,6 +132,12 @@ pub struct TraceArgs {
     /// `finish`.
     #[arg(long, hide = true, conflicts_with_all = ["trace", "log", "strict", "depth_first"])]
     session: bool,
+    /// Check the run as it happens: read its lines on stdin as the system writes them, and
+    /// answer each with a line of JSON on stdout, `{"outcome": {"kind": "took", ..}}` or the
+    /// report that ends the check. At the end of stdin, the run's report (with the coverage
+    /// gates) and its exit code.
+    #[arg(long, conflicts_with_all = ["trace", "log", "strict", "depth_first", "session"])]
+    stream: bool,
     /// With --session, how many values its runs may intern before a `reset` opens a new
     /// session, recompiling the model, to release them: `reset` alone keeps them.
     #[arg(long, value_name = "N", default_value_t = 1 << 20, requires = "session", hide = true)]
@@ -140,7 +181,7 @@ pub struct TraceArgs {
 }
 
 pub fn run(args: TraceArgs) -> ExitCode {
-    if args.session {
+    if args.session || args.stream {
         return session::run(&args);
     }
     if args.trace.is_none() || args.depth_first {

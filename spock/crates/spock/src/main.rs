@@ -85,7 +85,7 @@ enum Command {
     /// the trace, 12 or 13 when one does and an invariant or a property fails on it, 14 when
     /// none does, 16 when it matches but misses a coverage gate, and 150 for an error in the
     /// spec or the trace, or while checking it.
-    Trace(trace::TraceArgs),
+    Trace(trace::TraceCommand),
     /// Emit TypeScript types for the JSON trace of a model of a `.spock` file.
     Types(types_cmd::TypesArgs),
     /// Walk a model of a `.spock` file at random: from an initial state, at most `--steps`
@@ -279,7 +279,7 @@ fn main() -> ExitCode {
         Some(Command::Check(args)) => check(args),
         Some(Command::Fmt(args)) => fmt_cmd::run(args),
         Some(Command::Prove(args)) => prove::run(args),
-        Some(Command::Trace(args)) => trace::run(args),
+        Some(Command::Trace(args)) => trace::command(args),
         Some(Command::Types(args)) => types_cmd::run(args),
         Some(Command::Walk(args)) => walk_cmd::run(args),
         Some(Command::Reach(args)) => reach_cmd::run(args),

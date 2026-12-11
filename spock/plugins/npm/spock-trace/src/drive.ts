@@ -12,41 +12,38 @@
  * - `observe()` reads the state, in the shape of the model's `State`.
  * - `saw()`, if present, returns states the adapter saw during the last `apply` (from a
  *   listener, say). States recorded on `getActiveRecorder()` during `apply` are collected too.
- *   Each must be a state some behavior passes through between the states before and after.
+ *   Some behavior must go through each, in order, and end at the state after the call.
  *
  * One run per seed, each on a fresh system from `start()`. A failure rejects with a
  * {@link DriveFailure}, a `SpockConformanceError`, with the seed (`SPOCK_DRIVE_SEED=<seed>`
  * replays it alone), the inputs given, and the run as JSON lines. `SPOCK_DRIVE_DUMP=<dir>`
  * writes each run's lines to `<dir>/<seed>.jsonl`.
  *
- * The picks match `spock_trace::drive` in Rust for the same seed. The session it speaks to
- * (`spock trace SPEC --session`) is plumbing for this module, with a version of its own
- * ({@link PROTOCOL}); tests use `drive`.
+ * `spock trace drive` runs the loop: it picks the inputs, checks each step and keeps the
+ * coverage. This module only runs the system for it, over the protocol documented in
+ * `crates/spock/src/trace/drive.rs` (version {@link PROTOCOL}).
  */
 
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createInterface, type Interface } from "node:readline";
+import { createInterface } from "node:readline";
 
 import { findSpockBinary } from "./binary.js";
-import { createCoverageTracker } from "./coverage.js";
 import { createRecorder, withRecorder } from "./recorder.js";
-import { formatReportSummary } from "./runner.js";
+import { checkTrace } from "./runner.js";
 import { sanitizeState } from "./sanitize.js";
 import {
   SpockConformanceError,
   SpockProtocolError,
   type CoverageRequirement,
-  type CoverageTracker,
-  type TraceOutcome,
   type TraceReport,
   type TraceState,
 } from "./types.js";
 
 export const SEED_ENV = "SPOCK_DRIVE_SEED";
 export const DUMP_ENV = "SPOCK_DRIVE_DUMP";
-/** The version of `spock trace --session` this module speaks. */
+/** The version of `spock trace drive`'s protocol this module speaks. */
 export const PROTOCOL = 1;
 
 export type Applied =
@@ -82,7 +79,7 @@ export type DriveOptions = Readonly<{
 /** What the runs did: `seedsRun` and `coverage` as the turmoil runner reports them. */
 export interface DriveReport {
   seedsRun: number;
-  coverage: CoverageTracker;
+  coverage: Readonly<Record<string, unknown>>;
   steps: number;
   refused: number;
   unsupported: number;
@@ -90,15 +87,6 @@ export interface DriveReport {
 }
 
 export type DriveFailureKind = "spec" | "runtime" | "conformance" | "refused_enabled" | "coverage";
-
-const EXIT_FOR_KIND: Readonly<Record<string, number>> = {
-  matches: 0,
-  invariant: 12,
-  step_property: 13,
-  diverges: 14,
-  coverage: 16,
-  error: 150,
-};
 
 const NO_REPORT: TraceReport = {
   version: 0,
@@ -114,7 +102,32 @@ const NO_REPORT: TraceReport = {
   behavior: [],
 };
 
-/** A failed run. `report` is spock's verdict when there is one (`hasReport`). */
+const EXIT_FOR_FAILURE: Readonly<Record<DriveFailureKind, number>> = {
+  spec: 150,
+  runtime: 150,
+  conformance: 14,
+  refused_enabled: 14,
+  coverage: 16,
+};
+
+/** `spock trace drive`'s last message. */
+type Done = {
+  failure?: string;
+  seed?: number;
+  step?: number;
+  inputs?: DriveInput[];
+  trace?: string;
+  message?: string;
+  seeds_run?: number;
+  steps?: number;
+  refused?: number;
+  unsupported?: number;
+  taken?: Record<string, number>;
+  coverage?: Record<string, unknown>;
+};
+
+/** A failed run. For `conformance`, `report` is `checkTrace`'s report on `trace`
+ * (`hasReport`). */
 export class DriveFailure extends SpockConformanceError {
   readonly seed: number;
   readonly step: number;
@@ -123,291 +136,157 @@ export class DriveFailure extends SpockConformanceError {
   readonly trace: string;
   readonly hasReport: boolean;
 
-  constructor(
-    fields: {
-      seed: number;
-      step: number;
-      failure: DriveFailureKind;
-      inputs: readonly DriveInput[];
-      trace: string;
-      report?: TraceReport | undefined;
-      message?: string | undefined;
-    },
-  ) {
-    const shown = fields.inputs.map((i) => `${i.action}${JSON.stringify(i.args)}`).join(", ");
-    const detail = fields.message ?? (fields.report ? formatReportSummary(fields.report) : "");
-    const report = fields.report ?? NO_REPORT;
+  constructor(done: Done, report?: TraceReport | undefined) {
+    const inputs = done.inputs ?? [];
+    const seed = done.seed ?? 0;
+    const failure = done.failure as DriveFailureKind;
+    const shown = inputs.map((i) => `${i.action}${JSON.stringify(i.args)}`).join(", ");
     super(
-      `seed ${fields.seed} (replay with ${SEED_ENV}=${fields.seed}) failed at step ${fields.step}: ` +
-        `${fields.failure}\ninputs: ${shown}\n${detail}`,
-      report,
-      EXIT_FOR_KIND[report.outcome.kind] ?? 150,
+      `seed ${seed} (replay with ${SEED_ENV}=${seed}) failed at step ${done.step ?? 0}: ` +
+        `${failure}\ninputs: ${shown}\n${done.message ?? ""}`,
+      report ?? NO_REPORT,
+      EXIT_FOR_FAILURE[failure] ?? 150,
     );
     this.name = "DriveFailure";
-    this.seed = fields.seed;
-    this.step = fields.step;
-    this.failure = fields.failure;
-    this.inputs = [...fields.inputs];
-    this.trace = fields.trace;
-    this.hasReport = fields.report !== undefined;
+    this.seed = seed;
+    this.step = done.step ?? 0;
+    this.failure = failure;
+    this.inputs = inputs;
+    this.trace = done.trace ?? "";
+    this.hasReport = report !== undefined;
   }
 }
 
-const MASK = (1n << 64n) - 1n;
+type Request = {
+  protocol?: number;
+  start?: { seed: number };
+  apply?: DriveInput;
+  done?: Done;
+};
 
-/** The walk's generator (`spock_engine::walk::Rng`), the same in every language. */
-export class SplitMix64 {
-  #state: bigint;
-  constructor(seed: number) {
-    this.#state = BigInt(seed) & MASK;
-  }
-  next(): bigint {
-    this.#state = (this.#state + 0x9e3779b97f4a7c15n) & MASK;
-    let z = this.#state;
-    z = ((z ^ (z >> 30n)) * 0xbf58476d1ce4e5b9n) & MASK;
-    z = ((z ^ (z >> 27n)) * 0x94d049bb133111ebn) & MASK;
-    return z ^ (z >> 31n);
-  }
-  below(n: number): number {
-    const big = BigInt(n);
-    const zone = MASK - (MASK % big);
-    for (;;) {
-      const x = this.next();
-      if (x < zone) return Number(x % big);
-    }
-  }
+type Reply = { applied?: string; why?: string; state?: TraceState; saw?: TraceState[]; error?: string };
+
+/** The `spock trace drive` arguments for `options`. */
+function flags(spec: string, options: DriveOptions): string[] {
+  const seeds = options.seeds ?? { start: 0, end: 20 };
+  const out = ["trace", "drive", spec, "--seeds", `${seeds.start}..${seeds.end}`];
+  out.push("--steps", String(options.steps ?? 20));
+  if (options.model) out.push("--model", options.model);
+  if (options.disabledEvery) out.push("--disabled-every", String(options.disabledEvery));
+  const c = options.coverage;
+  if (c?.requireAllActions) out.push("--require-all-actions");
+  if (c?.requireActions?.length) out.push("--require-actions", c.requireActions.join(","));
+  if (c?.requireAllFields) out.push("--require-all-fields");
+  if (c?.requireFields?.length) out.push("--require-fields", c.requireFields.join(","));
+  if (typeof c?.maxStutters === "number") out.push("--max-stutters", String(c.maxStutters));
+  return out;
 }
 
-type Answer = {
-  outcome: { kind: string; holds?: string; version?: number; roles?: Record<string, { seen: string }> };
-  inputs?: DriveInput[];
-  answers?: Answer[];
-} & Record<string, unknown>;
-
-/** A session's report as a `TraceReport`, its outcome in v1's kinds. */
-function toReport(doc: Answer): TraceReport {
-  const raw = doc as unknown as TraceReport;
-  const outcome = (doc.outcome.kind === "gate_failed"
-    ? { ...doc.outcome, kind: "coverage" }
-    : doc.outcome) as unknown as TraceOutcome;
-  return { ...raw, outcome };
-}
-
-/** `spock trace SPEC --model MODEL --session`: one request per line, one answer each. */
-class Session {
-  readonly #proc: ChildProcessWithoutNullStreams;
-  readonly #lines: AsyncIterator<string>;
-  readonly #reader: Interface;
-
-  constructor(spec: string, model: string | undefined, spockBin: string | undefined) {
-    const binary = findSpockBinary({ spockBin });
-    if (binary === null) {
-      throw new SpockProtocolError("spock binary not found (put `spock` on PATH or set SPOCK_BIN)");
-    }
-    const args = ["trace", spec, "--session", ...(model ? ["--model", model] : [])];
-    this.#proc = spawn(binary, args);
-    this.#reader = createInterface({ input: this.#proc.stdout });
-    this.#lines = this.#reader[Symbol.asyncIterator]();
-  }
-
-  async ask(request: unknown): Promise<Answer> {
-    this.#proc.stdin.write(JSON.stringify(request) + "\n");
-    const { value, done } = await this.#lines.next();
-    if (done) throw new SpockProtocolError("spock trace --session exited", this.#proc.exitCode);
-    return JSON.parse(value as string) as Answer;
-  }
-
-  close(): void {
-    this.#reader.close();
-    this.#proc.stdin.end();
-  }
-}
-
-/** Run one fresh system per seed and check each run against the model as it goes. */
+/** Run one fresh system per seed, as `spock trace drive` asks, and check each run. */
 export async function drive(
   spec: string,
   start: () => Adapter | Promise<Adapter>,
   options: DriveOptions = {},
 ): Promise<DriveReport> {
-  let seeds = options.seeds ?? { start: 0, end: 20 };
-  const fixed = process.env[SEED_ENV];
-  if (fixed) seeds = { start: Number(fixed), end: Number(fixed) + 1 };
-  const session = new Session(spec, options.model, options.spockBin);
+  const binary = findSpockBinary({ spockBin: options.spockBin });
+  if (binary === null) {
+    throw new SpockProtocolError("spock binary not found (put `spock` on PATH or set SPOCK_BIN)");
+  }
+  const proc = spawn(binary, flags(spec, options), { stdio: ["pipe", "pipe", "inherit"] });
+  const reader = createInterface({ input: proc.stdout });
+  const answer = (message: Reply) => proc.stdin.write(JSON.stringify(message) + "\n");
+  let system: Adapter | undefined;
+  let seed = 0;
+  let lines: unknown[] = [];
   try {
-    const version = (await session.ask({ protocol: true })).outcome.version;
-    if (version !== PROTOCOL) {
-      throw new SpockProtocolError(
-        `spock trace --session speaks protocol ${String(version)}; this spock-trace speaks ${PROTOCOL}`,
-      );
-    }
-    const listed = await session.ask({ inputs: true });
-    if (listed.outcome.kind !== "inputs") {
-      throw new DriveFailure({
-        seed: seeds.start, step: 0, failure: "spec", inputs: [], trace: "", report: toReport(listed),
-      });
-    }
-    const roles = (await session.ask({ roles: true })).outcome.roles ?? {};
-    const strict = Object.values(roles).every((r) => r.seen !== "hidden");
-    const run = new Run(session, listed.inputs ?? [], strict, options);
-    const report: DriveReport = {
-      seedsRun: 0, coverage: createCoverageTracker(), steps: 0, refused: 0, unsupported: 0, taken: {},
-    };
-    for (let seed = seeds.start; seed < seeds.end; seed++) {
-      await run.one(await start(), seed, report);
-      await session.ask({ reset: true });
-      report.seedsRun++;
-    }
-    if (options.coverage) {
-      const result = report.coverage.check({ maxStutters: null, ...options.coverage });
-      if (!result.ok) {
-        throw new DriveFailure({
-          seed: seeds.start, step: 0, failure: "coverage", inputs: [], trace: "", message: result.message,
+    for await (const raw of reader) {
+      const request = JSON.parse(raw) as Request;
+      if (request.protocol !== undefined) {
+        if (request.protocol !== PROTOCOL) {
+          throw new SpockProtocolError(
+            `spock trace drive speaks protocol ${request.protocol}; this spock-trace speaks ${PROTOCOL}`,
+          );
+        }
+      } else if (request.start) {
+        dump(seed, lines);
+        seed = request.start.seed;
+        lines = [];
+        const reply = await guarded(async () => {
+          system = await start();
+          return { state: sanitizeState(await system.observe()) };
         });
+        if (reply.state !== undefined) lines.push({ state: reply.state });
+        answer(reply);
+      } else if (request.apply) {
+        const { action, args } = request.apply;
+        const reply = await guarded(() => apply(system, action, args));
+        if (reply.applied === "took") lines.push({ action, args, state: reply.state });
+        if (reply.applied === "refused") lines.push({ stutter: true, state: reply.state });
+        answer(reply);
+      } else if (request.done) {
+        dump(seed, lines);
+        return await done(request.done, spec, options.model, binary);
       }
     }
-    return report;
+    throw new SpockProtocolError("spock trace drive exited before it was done", proc.exitCode);
   } finally {
-    session.close();
+    reader.close();
+    proc.stdin.end();
   }
 }
 
-class Run {
-  readonly #session: Session;
-  readonly #inputs: readonly DriveInput[];
-  readonly #strict: boolean;
-  readonly #options: DriveOptions;
-  readonly #probes: DriveInput[];
-
-  constructor(session: Session, inputs: readonly DriveInput[], strict: boolean, options: DriveOptions) {
-    this.#session = session;
-    this.#inputs = inputs;
-    this.#strict = strict;
-    this.#options = options;
-    this.#probes = inputs.map((i) => ({ action: i.action, args: i.args }));
-  }
-
-  async one(system: Adapter, seed: number, report: DriveReport): Promise<void> {
-    const rng = new SplitMix64(seed);
-    const lines: unknown[] = [];
-    const given: DriveInput[] = [];
-    let refusals = 0;
-    const fail = (step: number, failure: DriveFailureKind, doc?: Answer, message?: string) =>
-      new DriveFailure({
-        seed, step, failure, inputs: given, trace: lines.map((l) => JSON.stringify(l) + "\n").join(""),
-        report: doc ? toReport(doc) : undefined, message,
-      });
-    const call = async <T>(step: number, f: () => T | Promise<T>): Promise<T> => {
-      try {
-        return await f();
-      } catch (err) {
-        const failed = fail(step, "runtime", undefined, String(err));
-        (failed as { cause?: unknown }).cause = err;
-        throw failed;
-      }
+/** The report in `spock trace drive`'s last message, or its failure. */
+async function done(done: Done, spec: string, model: string | undefined, spockBin: string): Promise<DriveReport> {
+  if (done.failure === undefined) {
+    return {
+      seedsRun: done.seeds_run ?? 0,
+      coverage: done.coverage ?? {},
+      steps: done.steps ?? 0,
+      refused: done.refused ?? 0,
+      unsupported: done.unsupported ?? 0,
+      taken: done.taken ?? {},
     };
-    const observe = async (step: number) => sanitizeState(await call(step, () => system.observe()));
-    const push = async (step: number, line: unknown) => {
-      lines.push(line);
-      const answer = await this.#session.ask({ push: line });
-      if (answer.outcome.kind !== "took") throw fail(step, "conformance", answer);
-    };
-
-    await push(0, { state: await observe(0) });
-    const live = this.#inputs.map(() => true);
-    const steps = this.#options.steps ?? 20;
-    for (let step = 1; step <= steps; step++) {
-      const answers = await this.#session.ask({ enableds: this.#probes });
-      if (answers.outcome.kind !== "answers") throw fail(step, "conformance", answers);
-      const holds = (answers.answers ?? []).map((a) => a.outcome.holds);
-      const indices = this.#inputs.map((_, i) => i).filter((i) => live[i]);
-      const on = indices.filter((i) => holds[i] !== "none");
-      const off = indices.filter((i) => holds[i] === "none");
-      const every = this.#options.disabledEvery;
-      const probeOff = off.length > 0 && every !== undefined && rng.below(every) === 0;
-      const pool = probeOff || on.length === 0 ? off : on;
-      if (pool.length === 0) break;
-      const i = pool[rng.below(pool.length)]!;
-      const input = this.#inputs[i]!;
-      const { action, args } = input;
-      given.push(input);
-      const hooks = createRecorder({ isolateAsync: "strict" });
-      const applied = await call(step, () => withRecorder(hooks, () => system.apply(action, args)));
-      hooks.close();
-      const seen: TraceState[] = hooks.trace.lines().flatMap((l) => (l.state ? [l.state] : []));
-      if (system.saw) {
-        const saw = system.saw.bind(system);
-        seen.push(...(await call(step, saw)).map((s) => sanitizeState(s)));
-      }
-      const end = seen.length > 0 || applied.kind !== "unsupported" ? await observe(step) : {};
-      if (seen.length > 0) await this.#inside(step, seen, end, lines, fail, action);
-      switch (applied.kind) {
-        case "took":
-          await push(step, { action, args, state: end });
-          report.steps++;
-          report.taken[action] = (report.taken[action] ?? 0) + 1;
-          break;
-        case "refused":
-          if (this.#strict && holds[i] === "all") {
-            throw fail(step, "refused_enabled", undefined,
-              `the system refused ${action}${JSON.stringify(args)} (${applied.why}), ` +
-                "which the model enables in every state the run could be in");
-          }
-          // A refusal changes nothing: the state after is the state before.
-          await push(step, { stutter: true, state: end });
-          report.refused++;
-          refusals++;
-          break;
-        case "unsupported":
-          live[i] = false;
-          report.unsupported++;
-          break;
-      }
-    }
-    const finish = await this.#session.ask({ finish: true });
-    dump(seed, lines);
-    if (finish.outcome.kind !== "matches") throw fail(steps, "conformance", finish);
-    const done = toReport(finish);
-    const coverage = done.coverage
-      ? { ...done.coverage, stutters: Math.max(0, done.coverage.stutters - refusals) }
-      : undefined;
-    report.coverage.record({ ...done, coverage });
   }
+  let report: TraceReport | undefined;
+  if (done.failure === "conformance" && done.trace) {
+    report = (await checkTrace(done.trace, spec, { model, spockBin })).report;
+  }
+  throw new DriveFailure(done, report);
+}
 
-  /** Check the states seen during a call, in order, and then the state after it, on a branch
-   * forgotten afterwards: some behavior goes through each, from the state before the call,
-   * and ends where the call left the system. The call's own line then follows the state
-   * before it: the model takes the input to the state after. */
-  async #inside(
-    step: number,
-    seen: readonly TraceState[],
-    end: TraceState,
-    lines: unknown[],
-    fail: (step: number, failure: DriveFailureKind, doc?: Answer, message?: string) => DriveFailure,
-    action: string,
-  ): Promise<void> {
-    await this.#session.ask({ mark: true });
-    try {
-      const states = [...seen, end];
-      for (const [k, state] of states.entries()) {
-        const line = { state };
-        const answer = await this.#session.ask({ push: line });
-        if (answer.outcome.kind !== "took") {
-          lines.push(line);
-          const what = k < seen.length
-            ? `a state seen during ${action} is in no behavior of the model`
-            : `the state after ${action} doesn't follow from those seen during it`;
-          throw fail(step, "conformance", answer, `${what}:\n` + formatReportSummary(toReport(answer)));
-        }
-      }
-    } finally {
-      await this.#session.ask({ rewind: true });
-    }
+/** `f`'s answer, or the system's failure as `{"error": ..}`, which spock reports. */
+async function guarded(f: () => Promise<Reply>): Promise<Reply> {
+  try {
+    return await f();
+  } catch (err) {
+    return { error: String(err) };
+  }
+}
+
+async function apply(system: Adapter | undefined, action: string, args: unknown[]): Promise<Reply> {
+  if (system === undefined) throw new Error("spock trace drive asked to apply before start");
+  const hooks = createRecorder({ isolateAsync: "strict" });
+  let applied: Applied;
+  try {
+    applied = await withRecorder(hooks, () => system.apply(action, args));
+  } finally {
+    hooks.close();
+  }
+  const saw: TraceState[] = hooks.trace.lines().flatMap((l) => (l.state ? [l.state] : []));
+  if (system.saw) saw.push(...(await system.saw()).map((s) => sanitizeState(s)));
+  switch (applied.kind) {
+    case "took":
+      return { applied: "took", state: sanitizeState(await system.observe()), saw };
+    case "refused":
+      return { applied: "refused", why: applied.why, state: sanitizeState(await system.observe()), saw };
+    case "unsupported":
+      return { applied: "unsupported", why: applied.why, saw };
   }
 }
 
 function dump(seed: number, lines: readonly unknown[]): void {
   const folder = process.env[DUMP_ENV];
-  if (!folder) return;
+  if (!folder || lines.length === 0) return;
   mkdirSync(folder, { recursive: true });
   writeFileSync(join(folder, `${seed}.jsonl`), lines.map((l) => JSON.stringify(l) + "\n").join(""));
 }

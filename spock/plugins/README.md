@@ -10,10 +10,11 @@ Upstream's (leostera/spock) per-language `spock-trace` packages, vendored from u
 | [`rubygems/spock-trace`](rubygems/spock-trace) | `plugins/rubygems/spock-trace` | `Spock::Trace.drive` (`lib/spock/trace/drive.rb`), report versions, `gate_failed` |
 
 - **`drive`** (F0022): the model picks each input, an adapter gives it to the system and
-  observes it, and each step is checked as it happens, with no logs in the system. It speaks
-  `spock trace SPEC --session`, plumbing whose protocol has a version (`{"protocol": true}`,
-  documented in `crates/spock/src/trace/session.rs`); each package checks it first. The tests
-  are `drive` tests beside upstream's.
+  observes it, and each step is checked as it happens, with no logs in the system. The package
+  is a thin client of `spock trace drive SPEC`, which picks the inputs, checks each step and
+  keeps the coverage; the protocol has a version (documented in
+  `crates/spock/src/trace/drive.rs`), which each package checks first. The tests are `drive`
+  tests beside upstream's.
 - **Report versions:** the fork's `spock trace --json` writes version 3 (with `mode` and
   `search`); upstream's runners read only version 1. They read both.
 - **`gate_failed`:** the fork's name for a failed coverage gate (exit 16), which the runners
