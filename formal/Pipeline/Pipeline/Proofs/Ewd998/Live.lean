@@ -465,6 +465,7 @@ theorem td_next (x y : St) (hC : C x) (hI : I x) (h : F y ∈ succsA (F x)) :
 not. -/
 theorem out_sim (s s' : Val) (hs : Inv s) (hN : four.Next s s') :
     td.Next (Fval s) (Fval s') ∨ Fval s' = Fval s := by
+  have hs : Inv s := hs
   obtain ⟨x, rfl, hC, hI⟩ := hs
   obtain ⟨y, hy, rfl⟩ := next_enc hC hI hN
   obtain ⟨hIy, hNy⟩ := good_parts (step_inv x hC hI y hy)
@@ -478,6 +479,7 @@ def refCert : RefCertC four td fourMap where
   toSafeCertC := cert
   F := Fval
   mapOk := fun s hs => by
+    have hs : Inv s := hs
     obtain ⟨x, rfl, hC, hI⟩ := hs
     have hN := (good_parts (good_of x hC hI)).2
     rw [Fval_enc x hI hN]
@@ -512,6 +514,7 @@ def exitCert {U Rec : Val → Prop} {Edge : Val → Val → Prop}
     ExitRep four.NextC four.FairnessC U Rec Edge (fun s x => x = s) Inv :=
   ExitRep.single 0 ((⟨false, fourFair0⟩ : Fair).onC four) rfl rankV
     (fun s hs hUs => by
+      have hs : Inv s := hs
       obtain ⟨x, rfl, hC, hI⟩ := hs
       obtain ⟨ht, hd⟩ := hU x hC hI hUs
       obtain ⟨y, hy, hCy, hne⟩ := sys_enabled x hC hI ht hd
@@ -522,6 +525,7 @@ def exitCert {U Rec : Val → Prop} {Edge : Val → Val → Prop}
       · rw [inModel_enc]; simp [hCy])
     (fun s s' hs hUs _ hN _ _ => by
       have hs' := cert.step s s' hs hN
+      have hs : Inv s := hs
       obtain ⟨x, rfl, hC, hI⟩ := hs
       obtain ⟨ht, hd⟩ := hU x hC hI hUs
       obtain ⟨y, hy, rfl⟩ := next_enc hC hI hN.1
@@ -547,6 +551,7 @@ def liveCert : LiveCertC four td fourMap where
     have ha : a ∈ [(⟨false, fourFair0⟩ : Fair)] := ha
     rw [List.mem_singleton] at ha
     subst ha
+    have hs : Inv s := hs
     obtain ⟨x, rfl, hC, hI⟩ := hs
     have hact : s' ∈ (four.evA (Model.env (enc x)) fourFair0).1 := hact
     rw [fair_eq x hC hI] at hact
@@ -564,6 +569,7 @@ theorem fourRefines : ConstrainedRefines four td fourMap := liveCert.constrained
 theorem fourSimOut : SimOut four td fourMap :=
   refCert.simOut
     (fun s s' hs hN => by
+      have hs : Inv s := hs
       obtain ⟨x, rfl, hC, hI⟩ := hs
       obtain ⟨y, hy, rfl⟩ := next_enc hC hI hN
       obtain ⟨hIy, hNy⟩ := good_parts (step_inv x hC hI y hy)
@@ -576,10 +582,12 @@ theorem fourSimOut : SimOut four td fourMap :=
 theorem fourLeadsTo : LeadsToFC four fourLeadP fourLeadQ :=
   cert.leadsToFC (fun s => ∃ x, s = enc x ∧ term x)
     (fun s hs hP => by
+      have hs : Inv s := hs
       obtain ⟨x, rfl, hC, hI⟩ := hs
       rw [leadP_eq x hC hI] at hP
       exact ⟨x, rfl, by simpa using hP⟩)
     (fun s s' hs hR _ hN => by
+      have hs : Inv s := hs
       obtain ⟨x, rfl, hC, hI⟩ := hs
       obtain ⟨x', hx', ht⟩ := hR
       cases enc_inj hx'
