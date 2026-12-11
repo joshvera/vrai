@@ -1,0 +1,83 @@
+// A write-behind cache, driven in process by tests/drive_cache.rs (F0022). A put is held
+// back in memory; it reaches the disk when the cache writes it back. The cache writes back
+// on its own, a step no test gives and no log shows, or when a test calls `flush`.
+//
+// `background` makes the cache's own write-backs hidden steps, which may come between any
+// two observations. `hook` drives them instead: the test calls `flush`, and the cache never
+// writes back by itself.
+
+type Key;
+
+type Val;
+
+struct State {
+    // What a restart would find.
+    durable: Map<Key, Option<Val>>,
+    // The writes held back, the newest per key.
+    pending: Map<Key, Option<Val>>,
+}
+
+fn nothing() -> Map<Key, Option<Val>> {
+    { k -> None for k: Key }
+}
+
+impl State {
+    action init() -> State {
+        State { durable: nothing(), pending: nothing() }
+    }
+
+    action put(self, k: Key, v: Val) -> State {
+        Self { ..self, pending: self.pending.update(k, Some(v)) }
+    }
+
+    // The cache writes one held-back key to disk, whenever it likes.
+    action write_back(self, k: Key) -> State {
+        require self.pending[k] != None;
+        Self {
+            ..self,
+            durable: self.durable.update(k, self.pending[k]),
+            pending: self.pending.update(k, None),
+        }
+    }
+
+    // The test asks for every held-back key to be written.
+    action flush(self) -> State {
+        Self {
+            ..self,
+            durable: {
+                k -> if self.pending[k] != None { self.pending[k] } else { self.durable[k] }
+                for k: Key
+            },
+            pending: nothing(),
+        }
+    }
+
+    action on_its_own(self) -> State {
+        any {
+            any k: Key, v: Val { self.put(k, v) },
+            any k: Key { self.write_back(k) },
+        }
+    }
+
+    action on_request(self) -> State {
+        any {
+            any k: Key, v: Val { self.put(k, v) },
+            self.flush(),
+        }
+    }
+}
+
+model background {
+    type Key = {a, b, c};
+    type Val = {x, y};
+    init = State::init;
+    next = State::on_its_own;
+    hidden = [State::write_back];
+}
+
+model hook {
+    type Key = {a, b, c};
+    type Val = {x, y};
+    init = State::init;
+    next = State::on_request;
+}

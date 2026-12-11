@@ -1,0 +1,468 @@
+//! Drive a system from its spec, in process, a step at a time, with nothing logged inside the
+//! system (F0022).
+//!
+//! An [`Adapter`] is the system under test seen from the spec: one call per input the model
+//! gives (`Action::all()`), and an observation of the state the spec names. A [`Drive`] opens
+//! the model once, and for each run starts a fresh system, then repeats: ask the model which
+//! inputs are enabled in the states the run could be in, pick one, apply it, observe, and push
+//! the step to the trace session. The oracle is `spock trace`'s, a behavior of the model that
+//! matches every observation, never equality with a predicted state: the system may resolve
+//! the model's nondeterminism any way the model allows, and hidden steps may come between
+//! observations.
+//!
+//! ```no_run
+//! # use spock_trace::drive::{Adapter, Drive, DriverError};
+//! fn conforms<A: Adapter>(store: impl FnMut() -> Result<A, DriverError>) {
+//!     let driven = Drive::new("specs/kvs.spock", Some("small"))
+//!         .runs(50)
+//!         .steps(30)
+//!         .run(store)
+//!         .unwrap_or_else(|failed| panic!("{failed}"));
+//!     assert!(driven.steps > 0);
+//! }
+//! ```
+//!
+//! The code `spock types --lang rust` generates for a model (a `Driver` trait, `Action`,
+//! `dispatch`) becomes an adapter with [`crate::adapter!`].
+
+use std::{collections::BTreeMap, fmt, path::Path};
+
+pub use serde_json::Value;
+use serde_json::json;
+use spock_engine::{
+    trace::{Holds, Options, Outcome, Report, Session},
+    walk::Rng,
+};
+use spock_ir::{Event, Program};
+
+use crate::check::{check_str, resolve_spec_path};
+
+/// One input: an action's name and its arguments after `self`, as a trace line writes them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Input {
+    pub action: String,
+    pub args: Value,
+}
+
+impl fmt::Display for Input {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}{}", self.action, self.args)
+    }
+}
+
+/// What the system did with an input.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Applied {
+    /// It took the step: its effects are in the next observation.
+    Took,
+    /// It refused the input and changed nothing, as a guard of its own.
+    Refused(String),
+    /// The adapter can't give this input; the run goes on without it.
+    Unsupported(String),
+}
+
+/// A failure of the adapter, not of the system: the run stops.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DriverError {
+    /// The adapter or its harness broke.
+    Broken(String),
+    /// The system did something the model's types have no value for.
+    Unmodelled(String),
+}
+
+impl fmt::Display for DriverError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            DriverError::Broken(why) => f.write_str(why),
+            DriverError::Unmodelled(what) => write!(f, "outside the model: {what}"),
+        }
+    }
+}
+
+/// The system under test, as the spec sees it. Each run gets a fresh one.
+///
+/// It logs nothing: `apply` calls the system's own API, and `observe` reads its state through
+/// its getters into the shape of the model's `State`, as a trace line's `state` (fields left
+/// out are unknown). A step the system takes by itself is either an input here (a `tick`,
+/// `flush` or `deliver` hook the adapter calls, so the model picks when it happens) or a
+/// hidden action of the model, which may come between any two observations.
+pub trait Adapter {
+    /// Every input the model may give, as the generated `Action::all()` lists them.
+    fn inputs(&self) -> Vec<Input>;
+    /// Gives the system `input`.
+    fn apply(&mut self, input: &Input) -> Result<Applied, DriverError>;
+    /// The system's state now, as a trace line's `state`.
+    fn observe(&self) -> Result<Value, DriverError>;
+}
+
+/// An [`Adapter`] for a type that implements the `Driver` trait that `spock types --lang
+/// rust` generated in module `$generated`: `adapter!(pub Store, kvs::Kvs, kvs::generated)`
+/// declares `pub struct Store(pub kvs::Kvs)`.
+#[macro_export]
+macro_rules! adapter {
+    ($vis:vis $name:ident, $driver:ty, $($generated:ident)::+) => {
+        $vis struct $name(pub $driver);
+
+        impl $crate::drive::Adapter for $name {
+            fn inputs(&self) -> Vec<$crate::drive::Input> {
+                $($generated)::+::Action::all()
+                    .iter()
+                    .map(|a| $crate::drive::Input { action: a.name().to_string(), args: a.args() })
+                    .collect()
+            }
+
+            fn apply(
+                &mut self,
+                input: &$crate::drive::Input,
+            ) -> Result<$crate::drive::Applied, $crate::drive::DriverError> {
+                use $($generated)::+ as generated;
+                let action = generated::Action::from_step(&input.action, &input.args)
+                    .map_err($crate::drive::DriverError::Broken)?;
+                match generated::dispatch(&mut self.0, &action) {
+                    Ok(generated::Applied::Took) => Ok($crate::drive::Applied::Took),
+                    Ok(generated::Applied::Refused(why)) => Ok($crate::drive::Applied::Refused(why)),
+                    Ok(generated::Applied::Unsupported(why)) => {
+                        Ok($crate::drive::Applied::Unsupported(why))
+                    }
+                    Err(generated::DriverError::Broken(why)) => {
+                        Err($crate::drive::DriverError::Broken(why))
+                    }
+                    Err(generated::DriverError::Unmodelled(what)) => {
+                        Err($crate::drive::DriverError::Unmodelled(what.to_string()))
+                    }
+                }
+            }
+
+            fn observe(&self) -> Result<$crate::drive::Value, $crate::drive::DriverError> {
+                use $($generated)::+::Driver as _;
+                let observed = self.0.observe().map_err(|e| match e {
+                    $($generated)::+::DriverError::Broken(why) => {
+                        $crate::drive::DriverError::Broken(why)
+                    }
+                    $($generated)::+::DriverError::Unmodelled(what) => {
+                        $crate::drive::DriverError::Unmodelled(what.to_string())
+                    }
+                })?;
+                $crate::drive::to_value(&observed)
+            }
+        }
+    };
+}
+
+#[doc(hidden)]
+pub fn to_value<T: serde::Serialize>(observed: &T) -> Result<Value, DriverError> {
+    serde_json::to_value(observed).map_err(|e| DriverError::Broken(e.to_string()))
+}
+
+/// How a model is driven: how many runs, how long each, from which seed, and how often to
+/// try an input the model disables.
+#[derive(Debug, Clone)]
+pub struct Drive<'a> {
+    spec: &'a str,
+    model: Option<&'a str>,
+    seed: u64,
+    runs: u32,
+    steps: u32,
+    disabled_every: Option<u32>,
+    max_states: usize,
+}
+
+/// The environment variable that overrides [`Drive::seed`], to replay a failure.
+pub const SEED_ENV: &str = "SPOCK_DRIVE_SEED";
+
+impl<'a> Drive<'a> {
+    /// Drives `model` of the spec at `spec` (or its only model): 20 runs of 20 steps, seed 0,
+    /// no disabled inputs.
+    pub fn new(spec: &'a str, model: Option<&'a str>) -> Self {
+        Drive {
+            spec,
+            model,
+            seed: 0,
+            runs: 20,
+            steps: 20,
+            disabled_every: None,
+            max_states: Options::default().max_states,
+        }
+    }
+
+    pub fn seed(mut self, seed: u64) -> Self {
+        self.seed = seed;
+        self
+    }
+
+    pub fn runs(mut self, runs: u32) -> Self {
+        self.runs = runs;
+        self
+    }
+
+    pub fn steps(mut self, steps: u32) -> Self {
+        self.steps = steps;
+        self
+    }
+
+    /// About once every `n` steps, give an input the model disables in every state the run
+    /// could be in: the system must refuse it.
+    pub fn disabled_every(mut self, n: u32) -> Self {
+        self.disabled_every = (n > 0).then_some(n);
+        self
+    }
+
+    /// The most states a run may be in at once before the session gives up (`--max-states`).
+    pub fn max_states(mut self, n: usize) -> Self {
+        self.max_states = n;
+        self
+    }
+
+    /// Runs the drive, `start` making each run's fresh system. The first failure stops it.
+    pub fn run<A: Adapter>(
+        &self,
+        mut start: impl FnMut() -> Result<A, DriverError>,
+    ) -> Result<Driven, Box<Failed>> {
+        let seed = std::env::var(SEED_ENV).ok().and_then(|s| s.parse().ok()).unwrap_or(self.seed);
+        let program = self.load().map_err(|message| self.failed(seed, 0, Why::Spec, message))?;
+        let options = Options { max_states: self.max_states };
+        let mut session = Session::open(&program, &options).map_err(|outcome| {
+            self.failed(seed, 0, Why::Spec, format!("the model can't be driven: {outcome:?}"))
+        })?;
+        // A refusal of an input the model enables fails only when every step is observed.
+        let strict = program.model.hidden.is_empty();
+        let mut driven = Driven::default();
+        for k in 0..self.runs {
+            let run_seed = seed.wrapping_add(u64::from(k));
+            let system = start()
+                .map_err(|e| self.failed(run_seed, k, Why::Driver(e.clone()), e.to_string()))?;
+            let mut run = Run {
+                drive: self,
+                program: &program,
+                session: &mut session,
+                rng: Rng::new(run_seed),
+                seed: run_seed,
+                index: k,
+                strict,
+                lines: Vec::new(),
+                inputs: Vec::new(),
+            };
+            run.go(system, &mut driven)?;
+            session.reset();
+            driven.runs += 1;
+        }
+        Ok(driven)
+    }
+
+    fn load(&self) -> Result<Program, String> {
+        let resolved = resolve_spec_path(Path::new(self.spec));
+        let path = resolved.display().to_string();
+        let source =
+            std::fs::read_to_string(&resolved).map_err(|e| format!("can't read {path}: {e}"))?;
+        spock_types::load_all(&path, &source, self.model)
+            .map_err(|errors| spock_report::diagnostics(&errors, &path, &source, false))
+    }
+
+    fn failed(&self, seed: u64, run: u32, why: Why, message: String) -> Box<Failed> {
+        Box::new(Failed {
+            seed,
+            run,
+            step: 0,
+            why,
+            inputs: Vec::new(),
+            trace: String::new(),
+            message,
+        })
+    }
+}
+
+/// What a drive did.
+#[derive(Debug, Clone, Default)]
+pub struct Driven {
+    pub runs: u32,
+    /// Steps the systems took.
+    pub steps: u64,
+    /// Inputs the systems refused: disabled ones, or enabled in only some of the states a run
+    /// could be in.
+    pub refused: u64,
+    pub unsupported: u64,
+    /// How many times each action was taken.
+    pub taken: BTreeMap<String, u64>,
+}
+
+/// Why a drive failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Why {
+    /// The spec doesn't load, or its model can't be driven.
+    Spec,
+    /// No behavior of the model matches what the system was seen to do.
+    Diverged,
+    /// The system refused an input the model enables in every state the run could be in.
+    RefusedEnabled,
+    /// The adapter failed.
+    Driver(DriverError),
+}
+
+/// A failed run: enough to replay it (`SPOCK_DRIVE_SEED`), and its trace for `spock trace`.
+#[derive(Debug, Clone)]
+pub struct Failed {
+    /// The seed of the failed run; setting [`SEED_ENV`] to it makes it the first.
+    pub seed: u64,
+    /// Which run, from 0.
+    pub run: u32,
+    /// The step it failed at, from 1; 0 for the initial state.
+    pub step: u32,
+    pub why: Why,
+    /// The inputs the run gave, the last the one that failed.
+    pub inputs: Vec<Input>,
+    /// The run as a JSON-lines trace, the failing line last.
+    pub trace: String,
+    /// `spock trace`'s report, or why the run stopped.
+    pub message: String,
+}
+
+impl fmt::Display for Failed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(
+            f,
+            "run {} (seed {}, replay with {SEED_ENV}={}) failed at step {}: {:?}",
+            self.run, self.seed, self.seed, self.step, self.why
+        )?;
+        let inputs: Vec<String> = self.inputs.iter().map(Input::to_string).collect();
+        writeln!(f, "inputs: {}", inputs.join(", "))?;
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for Failed {}
+
+/// One run: a fresh system, driven until `steps` or until no input is left.
+struct Run<'r, 'a> {
+    drive: &'r Drive<'a>,
+    program: &'r Program,
+    session: &'r mut Session,
+    rng: Rng,
+    seed: u64,
+    index: u32,
+    strict: bool,
+    /// The trace so far, a JSON line each.
+    lines: Vec<String>,
+    inputs: Vec<Input>,
+}
+
+impl Run<'_, '_> {
+    fn go<A: Adapter>(&mut self, mut system: A, driven: &mut Driven) -> Result<(), Box<Failed>> {
+        let observed = system.observe().map_err(|e| self.driver(0, e))?;
+        self.push(0, json!({ "state": observed }))?;
+        let inputs = system.inputs();
+        let mut probes = inputs
+            .iter()
+            .map(|i| self.event(json!({ "action": i.action, "args": i.args }), 2))
+            .collect::<Result<Vec<Event>, _>>()?;
+        let mut live: Vec<bool> = vec![true; inputs.len()];
+        for step in 1..=self.drive.steps {
+            let number = self.lines.len() as u32 + 1;
+            for probe in &mut probes {
+                probe.line = number;
+            }
+            let enabled = self.session.enabled_many(&probes).map_err(|outcome| {
+                self.diverged(
+                    step,
+                    Report {
+                        matched: 0,
+                        most: 0,
+                        generated: 0,
+                        elapsed: Default::default(),
+                        outcome,
+                    },
+                )
+            })?;
+            let pick = |holds: &dyn Fn(Holds) -> bool| -> Vec<usize> {
+                (0..inputs.len()).filter(|&i| live[i] && holds(enabled[i].holds)).collect()
+            };
+            let on = pick(&|h| h != Holds::None);
+            let off = pick(&|h| h == Holds::None);
+            let probe_off = !off.is_empty()
+                && self.drive.disabled_every.is_some_and(|n| self.rng.below(n as usize) == 0);
+            let from = if probe_off || on.is_empty() { &off } else { &on };
+            if from.is_empty() {
+                break;
+            }
+            let i = from[self.rng.below(from.len())];
+            let input = &inputs[i];
+            self.inputs.push(input.clone());
+            match system.apply(input).map_err(|e| self.driver(step, e))? {
+                Applied::Took => {
+                    let observed = system.observe().map_err(|e| self.driver(step, e))?;
+                    self.push(
+                        step,
+                        json!({ "action": input.action, "args": input.args, "state": observed }),
+                    )?;
+                    driven.steps += 1;
+                    *driven.taken.entry(input.action.clone()).or_default() += 1;
+                }
+                Applied::Refused(why) => {
+                    if self.strict && enabled[i].holds == Holds::All {
+                        let message = format!(
+                            "the system refused {input} ({why}), which the model enables in \
+                             every state the run could be in"
+                        );
+                        return Err(self.fail(step, Why::RefusedEnabled, message));
+                    }
+                    // A refusal changes nothing: the state after is the state before.
+                    let observed = system.observe().map_err(|e| self.driver(step, e))?;
+                    self.push(step, json!({ "stutter": true, "state": observed }))?;
+                    driven.refused += 1;
+                }
+                Applied::Unsupported(_) => {
+                    live[i] = false;
+                    driven.unsupported += 1;
+                }
+            }
+        }
+        let report = self.session.finish();
+        if !matches!(report.outcome, Outcome::Matches { .. }) {
+            return Err(self.diverged(self.drive.steps, report));
+        }
+        Ok(())
+    }
+
+    /// Reads `line` as the trace's line `number`, the initial state's when 1.
+    fn event(&self, line: Value, number: u32) -> Result<Event, Box<Failed>> {
+        spock_types::trace_line(self.program, &line.to_string(), number, number == 1)
+            .map_err(|d| self.fail(0, Why::Spec, format!("line {number}: {}", d.message)))
+    }
+
+    /// Pushes `line`, the run's next.
+    fn push(&mut self, step: u32, line: Value) -> Result<(), Box<Failed>> {
+        let number = self.lines.len() as u32 + 1;
+        let event = self.event(line.clone(), number)?;
+        self.lines.push(line.to_string());
+        match self.session.push(&event) {
+            Ok(_) => Ok(()),
+            Err(report) => Err(self.diverged(step, report)),
+        }
+    }
+
+    /// The failure at `step` that `report` gives: `spock trace`'s own words on the run.
+    fn diverged(&self, step: u32, report: Report) -> Box<Failed> {
+        let text = self.lines.join("\n");
+        let message = match check_str(self.drive.spec, self.drive.model, &text) {
+            Err(rejected) => rejected.to_string(),
+            Ok(_) => format!("{:?}", report.outcome),
+        };
+        self.fail(step, Why::Diverged, message)
+    }
+
+    fn driver(&self, step: u32, error: DriverError) -> Box<Failed> {
+        let message = error.to_string();
+        self.fail(step, Why::Driver(error), message)
+    }
+
+    fn fail(&self, step: u32, why: Why, message: String) -> Box<Failed> {
+        Box::new(Failed {
+            seed: self.seed,
+            run: self.index,
+            step,
+            why,
+            inputs: self.inputs.clone(),
+            trace: self.lines.join("\n"),
+            message,
+        })
+    }
+}
