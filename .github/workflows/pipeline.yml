@@ -131,7 +131,7 @@ jobs:
       - name: the typed translator beyond elab (F0019 S4d), its census, and each model it accepts that elab refuses against spock's IR
         run: >
           python3 ci/elabdiff.py trir formal/Pipeline/.lake/build/bin/pipeline graphs.jsonl ir work-tr
-          --expected ci/tr_beyond_expected.txt --max-states 300 --samples 200
+          --expected ci/tr_beyond_expected.txt --max-states 300 --samples 200 --refused ci/tr_refused.txt
       # `check` does not mirror spock's effect checks; past the handle discipline on the steps, the translator accepts 29 cases only those refuse.
       - name: the typed translator on spock's check cases (tools/surface/cases), elab's model where elab has one, spock's IR where it has none, and no model spock refuses but for the effect checks
         shell: bash
@@ -140,7 +140,7 @@ jobs:
           spock/target/release/examples/surface_ast_dump tools/surface/cases/*.spock ci/nat/boundaries.spock ci/nat/nested.spock ci/sum/open.spock > cases.jsonl
           spock/target/release/examples/ir_dump ir-cases tools/surface/cases/*.spock ci/nat/boundaries.spock ci/nat/nested.spock ci/sum/open.spock > ir-cases.log
           formal/Pipeline/.lake/build/bin/pipeline trdiff cases.jsonl
-          python3 ci/elabdiff.py trir formal/Pipeline/.lake/build/bin/pipeline cases.jsonl ir-cases work-tr-cases --expected ci/tr_beyond_cases_expected.txt --max-wider 29
+          python3 ci/elabdiff.py trir formal/Pipeline/.lake/build/bin/pipeline cases.jsonl ir-cases work-tr-cases --expected ci/tr_beyond_cases_expected.txt --max-wider 29 --refused ci/tr_refused_cases.txt
       # F0020: spock's IR lifted to Typed TLA against elabModel's model. The spike (unproved)
       # must match after normalisation for every model but those ci/lowercheck_expected.txt
       # lists; the proved check (checkLowering_sound) must pass for exactly the models

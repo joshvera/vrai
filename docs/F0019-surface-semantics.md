@@ -830,10 +830,10 @@ meaning, 14 are read but not a shape the checker decides.
 | Gap | Models / properties | Close by | Owner |
 |---|---|---|---|
 | User generics: generic structs, aliases, variants, impls, turbofish, impls on built-in types | 3 cases (0236–0238) | Monomorphise in the translator from `check`'s instances (PR 110 records them) | F0019 |
-| Pure traits, laws, trait bounds | 3 (`garage` fixtures) | As generics, plus each law an assumption over the instance's type domain | F0019 |
+| Pure traits, laws, trait bounds | 3 (`garage` fixtures) | As generics; each law is an invariant of the generated `M_laws` model (the pure-trait desugar, PR 124) | F0019 |
 | An action called inside an expression | 5 | First-success call as in `enabled` (S8): the action's result, or no successor | F0019 |
 | `Nat` inside an option, tuple or collection | 1 | A `type_ok` check where spock rebuilds the value at a declared type | F0019 |
-| An abstract type (`type Who;`) in the state | 1 (case0072) | Atoms, as spock's lowering does | F0019 |
+| A recursive variant (`Chain`) in the state | 1 (case0072) | A recursive type in Typed TLA (open; the abstract type `Who` there already reads as atoms) | F0019 |
 | `sum` over a set that is not closed | 1 (`derived/lease`) | `sumOf` over any finite set value | F0019 |
 | A read action returning `-> (S, T)` (`check`) | 3 (`effect_cases/ok_r_*`) | Port spock's read-action rule into `check` | typed translator |
 | Past time: `once`, `historically`, `since`, `prev_distinct` | 17 properties | History fields added to the state (the standard compilation); the past formula becomes a state predicate | F0019 |
@@ -844,10 +844,23 @@ meaning, 14 are read but not a shape the checker decides.
 | `rankings`, `inductive` (`spock prove`) | 25 | The obligations as `Pipeline` VCs (F0017) | later |
 | `hidden`, `log`, `view`, `inputs` | trace settings | No effect on `check`; recorded as such, not refused | — |
 
-Refinement, symmetry and effect forms are the typed translator thread's port (S4e). A ledger,
-`ci/tr_refused.txt`, lists every model spock accepts that the translator refuses or whose
-property has no Lean meaning, with the reason; CI fails on a new line and on a line that no
-longer applies, as `ci/elab_refused.txt` does for elab.
+Refinement, symmetry and effect forms are the typed translator thread's port (S4e).
+
+**Status (Dec 11, implemented).** The rows owned by F0019 down to `sum` are closed, as is the
+read-action rule (typed translator). Generic impls and pure-trait instances inline by instance
+key (`Cx.key`; `check`'s per-instance maps), so `Lww<Bool>::merge` and `Bool::merge` are distinct
+callees. `Nat` nested in an option, tuple, set or map's values reads as
+`let x = v in if natParts(x) then x else unreachable`, where `check` records the expected type
+(`wantAt`). `sum` over a set that is not closed is a `letRec` fold; a binder over a map type
+ranges over `UNION {[D -> V] : D \in SUBSET K}`. Over 609 files the translator reads 582 of 583
+models `check` accepts; the one left is case0072's recursive variant. `trdiff` agrees on every
+model `elab` also reads, and `trir` on the 59 case models beyond `elab` (121,570 comparisons).
+
+**Ledgers.** `elabdiff.py trir --refused LEDGER` holds the translator's refusals against a
+ledger (`ci/refusals.py`): `ci/tr_refused.txt` for the corpus (empty) and
+`ci/tr_refused_cases.txt` for `tools/surface/cases` (case0072). CI fails on a refusal not
+listed and on a listed model the translator now reads. Properties without a Lean meaning
+(the rows from past time down) are not yet in a ledger; `pipeline props` reports them.
 
 ## Status after S2
 
