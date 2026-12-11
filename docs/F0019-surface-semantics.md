@@ -798,9 +798,14 @@ diff of every model beyond `elab`, which must be the lists `ci/tr_beyond_expecte
 
 Refused: a constant whose value needs itself (spock refuses it; it was a `letRec` that never
 returns). Not yet translated: bit vectors (4 models; `Front.lay` has no layout for them). On `tools/surface/cases` the translator
-accepts 68 models that spock refuses, all by spock's effect checks, which `check` does not
-mirror: the plain translator reads a model with effects with its handler substituted, as
-`elab` does, whether or not the source keeps the handle discipline.
+accepts 29 models that spock refuses, all by spock's effect checks, which `check` does not
+mirror. The plain translator reads a model with effects with its handler substituted, as
+`elab` does, and refuses it where the effect form's handle discipline (`Handles.check`) refuses
+its steps (`Tr.disciplineOf`; 68 accepted before). State predicates are not held to the
+discipline: the plain model reads a handler's fields there, as spock does. The 29 left are
+the commit rule (6; decided per reachable state, F0019 S3c), a handler per key (9), handles
+swapped between two handler fields (8), an operation the trait lacks (2), a handler built
+outside `init` (2), a handler read in a derived field (1), and an interface as a map key (1).
 
 ## Status after S2
 

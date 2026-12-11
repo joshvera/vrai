@@ -37,6 +37,9 @@ def front (g : _root_.Surface.Graph) (m : String) : E (_root_.Surface.Check.St �
 def trReading (fx : Bool) (g : _root_.Surface.Graph) (m : String) : E Reading := do
   let (st, file) ← front g m
   if fx then Reading.ofTrFx st (← trFx st file m)
-  else return reading st (← trFull st)
+  else
+    let t ← trFull st
+    disciplineOf st file m
+    return reading st t
 
 end Pipeline.Surface.Tr
