@@ -78,6 +78,28 @@ def mem {τ} (x : Tm Φ Γ τ) (s : Tm Φ Γ (.set τ)) : Tm Φ Γ .bool := ⟨.
 def setUnion {τ} (a b : Tm Φ Γ (.set τ)) : Tm Φ Γ (.set τ) := ⟨.setUnion a.e b.e, .setUnion a.ok b.ok⟩
 def setInter {τ} (a b : Tm Φ Γ (.set τ)) : Tm Φ Γ (.set τ) := ⟨.setInter a.e b.e, .setInter a.ok b.ok⟩
 def setDiff {τ} (a b : Tm Φ Γ (.set τ)) : Tm Φ Γ (.set τ) := ⟨.setDiff a.e b.e, .setDiff a.ok b.ok⟩
+/-! Fixed-width integers (`u8..u64`, `i8..i64`): Typed TLA's own bit vectors (`Ty.bv`). -/
+def bvLit (s : Signedness) (w : IntWidth) (n : Int) : Tm Φ Γ (.bv s w) :=
+  ⟨.bvLit s w (BitVec.ofInt w.bits n), .bvLit⟩
+def bvArith {s w} (mode : ArithMode) (op : BvArithOp) (a b : Tm Φ Γ (.bv s w)) : Tm Φ Γ (.bv s w) :=
+  ⟨.bvArith mode op a.e b.e, .bvArith a.ok b.ok⟩
+def bvDivRem {s w} (isRem : Bool) (a b : Tm Φ Γ (.bv s w)) : Tm Φ Γ (.bv s w) :=
+  ⟨.bvDivRem isRem a.e b.e, .bvDivRem a.ok b.ok⟩
+def bvBitwise {s w} (op : BvBitOp) (a b : Tm Φ Γ (.bv s w)) : Tm Φ Γ (.bv s w) :=
+  ⟨.bvBitwise op a.e b.e, .bvBitwise a.ok b.ok⟩
+def bvNot {s w} (a : Tm Φ Γ (.bv s w)) : Tm Φ Γ (.bv s w) := ⟨.bvNot a.e, .bvNot a.ok⟩
+/-- Checked conversion of an integer to a fixed-width type (`to_u8`). -/
+def bvCastInt (s : Signedness) (w : IntWidth) (a : Tm Φ Γ .int) : Tm Φ Γ (.bv s w) :=
+  ⟨.bvCast s w a.e, .bvCastInt a.ok⟩
+/-- Checked conversion between fixed-width types (`to_u16` of a `u8`). -/
+def bvCastBv {s' w'} (s : Signedness) (w : IntWidth) (a : Tm Φ Γ (.bv s' w')) : Tm Φ Γ (.bv s w) :=
+  ⟨.bvCast s w a.e, .bvCastBv a.ok⟩
+/-- A fixed-width integer's value (`to_int`). -/
+def bvToInt {s w} (a : Tm Φ Γ (.bv s w)) : Tm Φ Γ .int := ⟨.bvToInt a.e, .bvToInt a.ok⟩
+/-- `a < b` (`strict`) or `a ≤ b`, by the type's signedness. -/
+def bvCmp {s w} (strict : Bool) (a b : Tm Φ Γ (.bv s w)) : Tm Φ Γ .bool :=
+  ⟨.bvCmp strict a.e b.e, .bvCmp a.ok b.ok⟩
+
 def setCard {τ} (a : Tm Φ Γ (.set τ)) : Tm Φ Γ .int := ⟨.setCard a.e, .setCard a.ok⟩
 def bigUnion {τ} (a : Tm Φ Γ (.set (.set τ))) : Tm Φ Γ (.set τ) := ⟨.bigUnion a.e, .bigUnion a.ok⟩
 def powerset {τ} (a : Tm Φ Γ (.set τ)) : Tm Φ Γ (.set (.set τ)) := ⟨.powerset a.e, .powerset a.ok⟩

@@ -255,7 +255,7 @@ def lowerE (N : Nat) (T : RecTable) : FnScope → Scope → Expr → Option Spoc
     let k ← T.find (f, x, body)
     lowerE N T ((f, fnBase + k) :: φ) σ e
   | _, _, .bvLit .. | _, _, .bvArith .. | _, _, .bvDivRem .. | _, _, .bvBitwise .. | _, _, .bvNot _
-  | _, _, .bvCmp .. => none
+  | _, _, .bvCmp .. | _, _, .bvCast .. | _, _, .bvToInt _ => none
 
 mutual
 /-- **The lowering of actions.** `req` is an `ite` whose other branch is `stop`. -/
@@ -281,7 +281,8 @@ def recsE : Expr → RecTable
   | .var _ | .boolLit _ | .intLit _ | .bvLit .. | .atomLit _ | .setEmpty | .mapEmpty
   | .seqEmpty => []
   | .not a | .bvNot a | .fst a | .snd a | .inl a | .inr a | .mapDom a | .seqSingle a | .head a
-  | .tail a | .seqLen a | .call _ a | .setCard a | .bigUnion a | .powerset a => recsE a
+  | .tail a | .seqLen a | .call _ a | .setCard a | .bigUnion a | .powerset a | .bvCast _ _ a
+  | .bvToInt a => recsE a
   | .and a b | .or a b | .imp a b | .eq a b | .add a b | .sub a b | .mul a b | .div a b
   | .mod a b | .lt a b | .le a b | .bvArith _ _ a b | .bvDivRem _ a b | .bvBitwise _ a b
   | .bvCmp _ a b | .letIn _ a b | .pair a b | .setInsert a b | .rangeSet a b | .mem a b
@@ -316,7 +317,7 @@ def spendE : Expr → Nat → Option Nat
   | .not e, b + 1 | .bvNot e, b + 1 | .fst e, b + 1 | .snd e, b + 1 | .inl e, b + 1
   | .inr e, b + 1 | .mapDom e, b + 1 | .head e, b + 1 | .tail e, b + 1 | .seqLen e, b + 1
   | .seqSingle e, b + 1 | .call _ e, b + 1 | .setCard e, b + 1 | .bigUnion e, b + 1
-  | .powerset e, b + 1 =>
+  | .powerset e, b + 1 | .bvCast _ _ e, b + 1 | .bvToInt e, b + 1 =>
     spendE e b
   | .and e₁ e₂, b + 1 | .or e₁ e₂, b + 1 | .imp e₁ e₂, b + 1 | .eq e₁ e₂, b + 1
   | .add e₁ e₂, b + 1 | .sub e₁ e₂, b + 1 | .mul e₁ e₂, b + 1 | .div e₁ e₂, b + 1

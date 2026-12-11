@@ -198,6 +198,15 @@ def evalM (m : Cfg) (δ : FnEnv) (ρ : ValEnv) : Expr → EvalRes
       | .ok v₁, .ok v₂ =>
           evalBvBin (fun s _ a b => .ok (.bool (evalBvCmpVal strict s a b))) v₁ v₂
       | _, _ => .err
+  | .bvCast s w e =>
+      match evalM m δ ρ e with
+      | .ok (.int n) => evalBvCast s w n
+      | .ok (.bv s' _ a) => evalBvCast s w (bvToIntVal s' a)
+      | _ => .err
+  | .bvToInt e =>
+      match evalM m δ ρ e with
+      | .ok (.bv s _ a) => m.ints.chk (bvToIntVal s a)
+      | _ => .err
   | .letIn x e₁ e₂ =>
       match evalM m δ ρ e₁ with
       | .ok v₁ => evalM m δ (ρ.extend x v₁) e₂

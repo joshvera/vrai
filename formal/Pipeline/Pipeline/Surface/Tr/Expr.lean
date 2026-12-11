@@ -93,6 +93,45 @@ def stateRecv (cx : Cx) : SExpr → Bool
   | .mk (.path ⟨[x], _⟩) _ => (cx.locals.lookup x.text).isSome
   | _ => false
 
+/-- The fixed-width integer type (`u8..u64`, `i8..i64`) `check` gives the node at `sp`, if it
+gives one. -/
+def bvAt (cx : Cx) (sp : SSpan) : Option (Signedness × IntWidth) :=
+  match cx.st.tyAt.get? (cx.unit, sp.lo, sp.hi) >>= Front.lay cx.st Front.layDepth with
+  | some (.bv s w) => some (s, w)
+  | _ => none
+
+/-- The fixed-width type a cast names (`u8` of `to_u8`). -/
+def castTy (name : String) : Option (Signedness × IntWidth) := do
+  let s ← match name.front with
+    | 'u' => some Signedness.unsigned | 'i' => some .signed | _ => none
+  let w ← match (name.drop 1).toString with
+    | "8" => some IntWidth.w8 | "16" => some .w16 | "32" => some .w32 | "64" => some .w64
+    | _ => none
+  return (s, w)
+
+/-- spock's checked casts (`to_u8` of an integer or a fixed-width integer, `to_int` of a
+fixed-width integer), if `name` is one that applies to `r`. -/
+def castMethod {Φ : FnTyEnv} {Γ : TyEnv} (r : STm Φ Γ) (name : String) : Option (STm Φ Γ) :=
+  match r with
+  | ⟨.int, t⟩ => (castTy (name.drop 3).toString).bind fun (s, w) =>
+    if name.startsWith "to_" then some ⟨.bv s w, Tm.bvCastInt s w t⟩ else none
+  | ⟨.bv s' w', t⟩ =>
+    if name == "to_int" then some ⟨.int, Tm.bvToInt t⟩
+    else (castTy (name.drop 3).toString).bind fun (s, w) =>
+      if name.startsWith "to_" then some ⟨.bv s w, Tm.bvCastBv s w t⟩ else none
+  | _ => none
+
+/-- The value of a suffixed literal (`254u8`, `1_000i32`): its digits. -/
+def bvLitValue (raw : String) : Option Int :=
+  let (neg, body) := if raw.startsWith "-" then (true, raw.drop 1) else (false, raw)
+  let digits := (body.takeWhile fun c => c.isDigit || c == '_').replace "_" ""
+  digits.toNat?.map fun n => if neg then -Int.ofNat n else Int.ofNat n
+
+/-- A literal at a fixed-width type: spock's `BitVec::from_int`, which `check` has already
+held to the type's range. -/
+def bvLitAt {Φ : FnTyEnv} {Γ : TyEnv} (s : Signedness) (w : IntWidth) (n : Int) : STm Φ Γ :=
+  ⟨.bv s w, Tm.bvLit s w n⟩
+
 -- One command for the whole block: its match compilation outgrows the default budget.
 set_option maxHeartbeats 1000000 in
 mutual
@@ -105,7 +144,13 @@ def tr : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → E (STm Φ 
       if natNested c then natNestedErr
     match k with
     | .bool b => return ⟨.bool, Tm.boolLit b⟩
-    | .int n => return ⟨.int, Tm.intLit n⟩
+    | .int n =>
+      if let some (s, w) := bvAt cx sp then return bvLitAt s w n
+      return ⟨.int, Tm.intLit n⟩
+    | .bitVec raw =>
+      match bvAt cx sp, bvLitValue raw with
+      | some (s, w), some n => return bvLitAt s w n
+      | _, _ => throw s!"translator: the literal {raw}"
     | .selfValue => match cx.self with
       | some v => Tm.var v
       | none => throw "translator: self outside a method"
@@ -129,8 +174,18 @@ def tr : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → E (STm Φ 
       | .map kt vt => return ⟨.map kt vt, ← trEntries fuel Φ Γ cx kt vt entries (Tm.mapEmpty kt vt)⟩
       | _ => throw "translator: a map literal not of a map type"
     | .unary .not a => return ⟨.bool, Tm.not (← trAt fuel Φ Γ cx .bool a)⟩
-    | .unary .neg (.mk (.int n) _) => return ⟨.int, Tm.intLit (-n)⟩
-    | .unary .neg a => return ⟨.int, Tm.sub (Tm.intLit 0) (← trAt fuel Φ Γ cx .int a)⟩
+    | .unary .neg a =>
+      if let some (s, w) := bvAt cx sp then
+        match a with
+        | .mk (.int n) _ => return bvLitAt s w (-n)
+        | .mk (.bitVec raw) _ => match bvLitValue raw with
+          | some n => return bvLitAt s w (-n)
+          | none => throw s!"translator: the literal {raw}"
+        | _ =>
+          return ⟨.bv s w, Tm.bvArith .checked .sub (Tm.bvLit s w 0) (← trAt fuel Φ Γ cx (.bv s w) a)⟩
+      match a with
+      | .mk (.int n) _ => return ⟨.int, Tm.intLit (-n)⟩
+      | _ => return ⟨.int, Tm.sub (Tm.intLit 0) (← trAt fuel Φ Γ cx .int a)⟩
     | .binary op l r => trBinary fuel Φ Γ cx op l r
     | .range lo hi inclusive =>
       let l ← trAt fuel Φ Γ cx .int lo
@@ -274,7 +329,17 @@ def tr : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → E (STm Φ 
 /-- An expression at a type. -/
 def trAt : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (τ : Ty) → SExpr → E (Tm Φ Γ τ)
   | 0, _, _, _, _, _ => fuelErr
-  | fuel + 1, Φ, Γ, cx, τ, e => do (← tr fuel Φ Γ cx e).at τ "an expression"
+  | fuel + 1, Φ, Γ, cx, τ, e => do
+    -- An unsuffixed literal takes the fixed-width type expected where it stands (spock's
+    -- `untyped_literal`, `literal_set`), whichever side `check` met it on.
+    let lit : STm Φ Γ ← match τ, e with
+      | .bv s w, .mk (.int n) _ => pure (bvLitAt s w n)
+      | .bv s w, .mk (.unary .neg (.mk (.int n) _)) _ => pure (bvLitAt s w (-n))
+      | .set (.bv s w), .mk (.set es) _ =>
+        if es.isEmpty then tr fuel Φ Γ cx e
+        else pure ⟨.set (.bv s w), setLit (.bv s w) (← trListAt fuel Φ Γ cx (.bv s w) es)⟩
+      | _, _ => tr fuel Φ Γ cx e
+    lit.at τ "an expression"
 
 /-- An expression where it meets a declared type `c`, at the type's layout `τ` (S4d): where
 `c` is `Nat`, spock's checked conversion (`toNat`, RFD0018) of the expression. -/
@@ -336,6 +401,36 @@ def trBinary : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → _root_.Surface
       return (← trAt fuel Φ Γ cx .bool l, ← trAt fuel Φ Γ cx .bool r)
     let ints : E (Tm Φ Γ .int × Tm Φ Γ .int) := do
       return (← trAt fuel Φ Γ cx .int l, ← trAt fuel Φ Γ cx .int r)
+    -- Fixed-width integers: spock's `bitvec::binary`, checked arithmetic. An unsuffixed
+    -- literal on one side takes the other side's type.
+    if let some (s, w) := bvAt cx l.sp <|> bvAt cx r.sp then
+      let bvs : E (Tm Φ Γ (.bv s w) × Tm Φ Γ (.bv s w)) := do
+        return (← trAt fuel Φ Γ cx (.bv s w) l, ← trAt fuel Φ Γ cx (.bv s w) r)
+      let arith (o : BvArithOp) : E (STm Φ Γ) := do
+        let (a, b) ← bvs; return ⟨.bv s w, Tm.bvArith .checked o a b⟩
+      let bits (o : BvBitOp) : E (STm Φ Γ) := do
+        let (a, b) ← bvs; return ⟨.bv s w, Tm.bvBitwise o a b⟩
+      match op with
+      | .add => return ← arith .add
+      | .sub => return ← arith .sub
+      | .mul => return ← arith .mul
+      | .div => let (a, b) ← bvs; return ⟨.bv s w, Tm.bvDivRem false a b⟩
+      | .rem => let (a, b) ← bvs; return ⟨.bv s w, Tm.bvDivRem true a b⟩
+      | .intersect => return ← bits .band
+      | .union => return ← bits .bor
+      | .xor => return ← bits .bxor
+      | .shl => return ← bits .shl
+      | .shr => return ← bits .shr
+      | .lt => let (a, b) ← bvs; return ⟨.bool, Tm.bvCmp true a b⟩
+      | .le => let (a, b) ← bvs; return ⟨.bool, Tm.bvCmp false a b⟩
+      | .gt => let (a, b) ← bvs; return ⟨.bool, Tm.bvCmp true b a⟩
+      | .ge => let (a, b) ← bvs; return ⟨.bool, Tm.bvCmp false b a⟩
+      | .eq | .ne =>
+        let (a, b) ← bvs
+        return ⟨.bool, if op == .eq then Tm.eq a b else Tm.not (Tm.eq a b)⟩
+      | .in_ =>
+        return ⟨.bool, Tm.mem (← trAt fuel Φ Γ cx (.bv s w) l) (← trAt fuel Φ Γ cx (.set (.bv s w)) r)⟩
+      | _ => pure ()
     match op with
     | .and => let (a, b) ← bools; return ⟨.bool, Tm.and a b⟩
     | .or => let (a, b) ← bools; return ⟨.bool, Tm.or a b⟩
@@ -722,6 +817,22 @@ def trMethod : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → _roo
     let arg (i : Nat) (τ : Ty) : E (Tm Φ Γ τ) := match args[i]? with
       | some (.mk _ a) => trAt fuel Φ Γ cx τ a
       | none => throw s!"translator: {m.text}: missing argument"
+    if let some t := castMethod r m.text then return t
+    -- Fixed-width integers: spock's `bitvec::modifier`, `wrapping_*` and `saturating_*`.
+    if let .bv s w := r.ty then
+      let mode? := if m.text.startsWith "wrapping_" then some ArithMode.wrapping
+        else if m.text.startsWith "saturating_" then some ArithMode.saturating else none
+      if let some mode := mode? then
+        let a ← r.at (.bv s w) "a fixed-width integer"
+        let b ← arg 0 (.bv s w)
+        match (m.text.splitOn "_").getLast?, mode with
+        | some "add", _ => return ⟨.bv s w, Tm.bvArith mode .add a b⟩
+        | some "sub", _ => return ⟨.bv s w, Tm.bvArith mode .sub a b⟩
+        | some "mul", _ => return ⟨.bv s w, Tm.bvArith mode .mul a b⟩
+        | some "shl", .wrapping => return ⟨.bv s w, Tm.bvBitwise .wrappingShl a b⟩
+        | some "shr", .wrapping => return ⟨.bv s w, Tm.bvBitwise .wrappingShr a b⟩
+        | _, _ => throw s!"translator: the fixed-width method {m.text}"
+      throw s!"translator: not yet the fixed-width method {m.text}"
     match r.ty, m.text with
     | .set t, "len" => return ⟨.int, Tm.setCard (← r.at (.set t) "a set")⟩
     | .set t, "is_empty" => return ⟨.bool, Tm.eq (← r.at (.set t) "a set") (Tm.setEmpty t)⟩

@@ -115,6 +115,15 @@ jobs:
           spock/target/release/examples/ir_dump ir-cases tools/surface/cases/*.spock ci/nat/boundaries.spock > ir-cases.log
           formal/Pipeline/.lake/build/bin/pipeline trdiff cases.jsonl
           python3 ci/elabdiff.py trir formal/Pipeline/.lake/build/bin/pipeline cases.jsonl ir-cases work-tr-cases --expected ci/tr_beyond_cases_expected.txt --max-wider 29
+      # Every u8/i8 operation at the type's bounds (ci/bitvec/ops.spock): 58,146 states, ~1 s.
+      - name: the typed translator's fixed-width operations against spock's IR, errors included
+        shell: bash
+        run: |
+          mkdir -p ir-bitvec
+          spock/target/release/examples/surface_ast_dump ci/bitvec/ops.spock > bitvec.jsonl
+          spock/target/release/examples/ir_dump ir-bitvec ci/bitvec/ops.spock > ir-bitvec.log
+          formal/Pipeline/.lake/build/bin/pipeline trirdiff bitvec.jsonl ci/bitvec/ops.spock ops ir-bitvec/*ops.json 100000 0 1 | tail -1 > bitvec.json
+          python3 -c 'import json,sys; r=json.load(open("bitvec.json")); print(r["agree"], "agree,", r["mismatched"], "mismatched,", r["states"], "states"); sys.exit(0 if r["mismatched"]==0 and r["inconclusive"]==0 and not r["truncated"] and r["agree"]>100000 else 1)'
       # game_of_life four_by_four enumerates 65,536 initial grids: 256 s locally, over 300 s on a 4-vCPU runner.
       - name: pointwise diff of every accepted model against spock's IR
         run: python3 ci/elabdiff.py diff formal/Pipeline/.lake/build/bin/pipeline ast ir work-elab --max-states 300 --samples 200 --timeout 900

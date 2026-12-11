@@ -239,6 +239,11 @@ inductive Expr where
   | bvBitwise (op : BvBitOp) (e₁ e₂ : Expr) : Expr
   | bvNot (e : Expr) : Expr
   | bvCmp (strict : Bool) (e₁ e₂ : Expr) : Expr
+  /-- Checked conversion to a fixed-width type, from `Int` or another fixed-width type:
+  an error outside the type's range (spock's `to_u8`, `BvOp::Cast`). -/
+  | bvCast (sign : Signedness) (width : IntWidth) (e : Expr) : Expr
+  /-- A fixed-width integer's value as an `Int` (spock's `to_int`, `BvOp::ToInt`). -/
+  | bvToInt (e : Expr) : Expr
   | letIn (x : Var) (e₁ e₂ : Expr) : Expr
   | pair (e₁ e₂ : Expr) : Expr
   | fst (e : Expr) : Expr
@@ -349,6 +354,9 @@ inductive HasType : TyEnv → Expr → Ty → Prop where
   | bvCmp {Γ strict e₁ e₂ s w} :
       HasType Γ e₁ (.bv s w) → HasType Γ e₂ (.bv s w) →
       HasType Γ (.bvCmp strict e₁ e₂) .bool
+  | bvCastInt {Γ s w e} : HasType Γ e .int → HasType Γ (.bvCast s w e) (.bv s w)
+  | bvCastBv {Γ s w s' w' e} : HasType Γ e (.bv s' w') → HasType Γ (.bvCast s w e) (.bv s w)
+  | bvToInt {Γ e s w} : HasType Γ e (.bv s w) → HasType Γ (.bvToInt e) .int
   | letIn {Γ x e₁ e₂ t₁ t₂} :
       HasType Γ e₁ t₁ → HasType (Γ.extend x t₁) e₂ t₂ → HasType Γ (.letIn x e₁ e₂) t₂
   | pair {Γ e₁ e₂ t₁ t₂} :
