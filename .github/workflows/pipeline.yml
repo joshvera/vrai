@@ -106,7 +106,7 @@ jobs:
         run: >
           python3 ci/elabdiff.py trir formal/Pipeline/.lake/build/bin/pipeline graphs.jsonl ir work-tr
           --expected ci/tr_beyond_expected.txt --max-states 300 --samples 200
-      # `check` does not mirror spock's effect checks, so the translator accepts the cases only those refuse (68).
+      # `check` does not mirror spock's effect checks; past the handle discipline on the steps, the translator accepts 29 cases only those refuse.
       - name: the typed translator on spock's check cases (tools/surface/cases), elab's model where elab has one, spock's IR where it has none, and no model spock refuses but for the effect checks
         shell: bash
         run: |
@@ -114,7 +114,7 @@ jobs:
           spock/target/release/examples/surface_ast_dump tools/surface/cases/*.spock ci/nat/boundaries.spock > cases.jsonl
           spock/target/release/examples/ir_dump ir-cases tools/surface/cases/*.spock ci/nat/boundaries.spock > ir-cases.log
           formal/Pipeline/.lake/build/bin/pipeline trdiff cases.jsonl
-          python3 ci/elabdiff.py trir formal/Pipeline/.lake/build/bin/pipeline cases.jsonl ir-cases work-tr-cases --expected ci/tr_beyond_cases_expected.txt --max-wider 68
+          python3 ci/elabdiff.py trir formal/Pipeline/.lake/build/bin/pipeline cases.jsonl ir-cases work-tr-cases --expected ci/tr_beyond_cases_expected.txt --max-wider 29
       # game_of_life four_by_four enumerates 65,536 initial grids: 256 s locally, over 300 s on a 4-vCPU runner.
       - name: pointwise diff of every accepted model against spock's IR
         run: python3 ci/elabdiff.py diff formal/Pipeline/.lake/build/bin/pipeline ast ir work-elab --max-states 300 --samples 200 --timeout 900

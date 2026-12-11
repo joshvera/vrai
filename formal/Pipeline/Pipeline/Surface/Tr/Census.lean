@@ -8,8 +8,11 @@ One line per model of the corpus that spock lowers: whether the translator gives
 verdict speaks about, and whether `elab` accepts it. The summary counts the refusals by reason,
 most frequent first. A model spock refuses (the exporter's `lowered`) must be refused: the
 command fails if the translator accepts more than `MAX_WIDER` of them (default 0), or refuses
-one `elab` accepts. `check` does not mirror the effect checks (`Surface/Check/Base.lean`), so
-the translator accepts a model with effects whose handles spock's discipline refuses. A model the translator accepts and `elab` refuses is not covered by
+one `elab` accepts. `check` does not mirror the effect checks (`Surface/Check/Base.lean`); the
+translator runs the effect form's handle discipline on the steps (`trGraph`, `disciplineOf`), so
+it accepts a model with effects that spock refuses only where that discipline does not reach: the
+commit rule, a handler per key, two handler fields, a state the effect form does not lay out.
+A model the translator accepts and `elab` refuses is not covered by
 `pipeline trdiff`; `pipeline trirdiff` compares it with spock's IR.
 -/
 
@@ -43,7 +46,7 @@ def trcensus (graphs : String) (maxWider : Nat := 0) : IO UInt32 := do
       if let some why := rust then
         -- A model spock refuses: `check` refuses it before the translator sees it.
         refusedBySpock := refusedBySpock + 1
-        if (Front.run g m >>= trFull).toOption.isSome then
+        if (trGraph g m).toOption.isSome then
           invalid := invalid + 1
           IO.println s!"accepted, and spock refuses it: {entry.path} {m}: {why}"
         continue
@@ -51,7 +54,7 @@ def trcensus (graphs : String) (maxWider : Nat := 0) : IO UInt32 := do
       let elabOk := match erased with
         | some f => (elabFull f m defaultFuel deps).toOption.isSome
         | none => false
-      let res := Front.run g m >>= trFull
+      let res := trGraph g m
       let fields := [("spec", toJson entry.path), ("model", toJson m), ("elab", toJson elabOk)]
       match res with
       | .ok t =>
