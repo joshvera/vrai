@@ -643,6 +643,13 @@ the diff do not change: no corpus model reaches the cases.
   their values (`closedElems`), with spock's partial sums. Not done: a sum over a set that is
   not closed, or with several binders, is rejected as before.
 
+Evidence: `ci/overflow/overflow.spock` has the models `below_least` (`0..n` at the least
+64-bit integer), `partial_sums` (the summands -1, 1, `i64::MAX`) and `set_sizes`. spock's IR
+answers on each. Before the change the diff reported `elab errs, spock does not` on the first
+two; now it agrees on all three, and `overflowBelowLeast`, `overflowPartialSums` and
+`overflowSetSizes` (`Proofs/Mode.lean`, kernel) prove them safe. A set of 200,000 elements,
+more than `recDepth`, has its `len` (checked by the diff on a model outside the corpus).
+
 ## Status after S2
 
 Built against the `spock/` copy in this repository (it carries the effects front end), not spock

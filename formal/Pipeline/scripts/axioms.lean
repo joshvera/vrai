@@ -16,6 +16,10 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   -- M3: the lowering to spock_ir and its adequacy, and the verdicts through the IR
   ``Pipeline.IR.cmp_enc, ``Pipeline.IR.enc_inj, ``Pipeline.IR.EnvRel.put_fresh,
   ``Pipeline.IR.sim_e, ``Pipeline.IR.sim_a, ``Pipeline.IR.lowerModel_lowers,
+  -- F0019: set cardinality, union of all, powerset and maps as operations of the core
+  ``TypedTLA.mem_flattenSets, ``TypedTLA.mem_powersetVals, ``TypedTLA.mem_mapsVals,
+  ``Pipeline.IR.sim_setCard, ``Pipeline.IR.sim_bigUnion, ``Pipeline.IR.sim_powerset,
+  ``Pipeline.IR.sim_setMaps,
   ``Pipeline.IR.checkIR_sound, ``Pipeline.IR.verifyIR_sound,
   ``Pipeline.Proofs.tokenRing33IR, ``Pipeline.Proofs.paxosOneIR,
   ``Pipeline.Proofs.lostUpdateOneIR, ``Pipeline.Proofs.lostUpdateTwo_ir,
@@ -113,6 +117,8 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.Proofs.gaussShallow_unsafe, ``Pipeline.Proofs.gaussFour,
   ``Pipeline.Proofs.wideMath, ``Pipeline.Proofs.wideChecked_unsafe,
   ``Pipeline.Proofs.overflowDoubling, ``Pipeline.Proofs.overflowBounded,
+  ``Pipeline.Proofs.overflowBelowLeast, ``Pipeline.Proofs.overflowPartialSums,
+  ``Pipeline.Proofs.overflowSetSizes,
   -- M9: the exact machine-closure test
   ``Pipeline.holds_of_fairT, ``Pipeline.closedB_sound, ``Pipeline.fairT_of_holds,
   ``Pipeline.closedB_complete, ``Pipeline.closedB_iff,
