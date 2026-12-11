@@ -1,4 +1,4 @@
-// One log per node over a generic trait (F0014 rev 2.15): `Log<V>` has a type parameter, so
+// One log per node over a generic trait (F0014 rev 2.17): `Log<V>` has a type parameter, so
 // lowering, not the lift, binds it; its instance `Log<Val>` is an effect all the same. Not a
 // corpus model: a fixture of ci/discipline.sh, which checks it as it checks keyed_log.spock.
 

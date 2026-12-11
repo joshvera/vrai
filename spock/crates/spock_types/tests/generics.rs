@@ -580,6 +580,48 @@ model m { type Log = Mem; init = State::init; next = State::next; invariants = S
     assert!(fail_model(&dropped, "m").contains("handler"));
 }
 
+/// Two fields of one generic trait (F0014 rev 2.16 for lifted ones): each instance goes back
+/// only into the field it came from.
+#[test]
+fn two_fields_of_one_generic_trait_keep_their_instances_apart() {
+    let src = r#"
+type Val = 0..2;
+
+trait Log<V> {
+    action new() -> Self;
+    action append(self, x: V) -> Self;
+}
+
+struct Mem<V> { entries: Seq<V> }
+
+impl<V> Log<V> for Mem<V> {
+    action new() -> Self { Mem { entries: [] } }
+    action append(self, x: V) -> Self { Mem { entries: self.entries ++ [x] } }
+}
+
+struct State { n: Int, left: any Log<Val>, right: any Log<Val> }
+
+impl State {
+    action init() -> State {
+        let a = Log::<Val>::new();
+        let b = Log::<Val>::new();
+        State { n: 0, left: a, right: b }
+    }
+    action next(self) -> State {
+        require self.n < 2;
+        let l = self.left.append(1);
+        State { n: self.n + 1, left: l, right: self.right }
+    }
+}
+
+model m { type Log = Mem; init = State::init; next = State::next; }
+"#;
+    ok_model(src, "m");
+    let swapped = src.replace("left: l, right: self.right", "left: self.right, right: l");
+    let message = fail_model(&swapped, "m");
+    assert!(message.contains("(State.left)") && message.contains("(State.right)"), "{message}");
+}
+
 /// A model binds one implementation of a trait: `spock prove` and `spock check --symbolic`,
 /// which leave abstract types abstract, don't pick the first of several either.
 #[test]

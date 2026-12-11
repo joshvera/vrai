@@ -44,34 +44,34 @@ open TypedTLA (Behavior NextOrStutter)
 variable {L : Layout} {c : Ctx} {fuel : Nat}
 
 theorem frame0_plug (L : Layout) (a : ActionId) (s : Val) (args : List Val) :
-    frame0 L a (plug L.cf s P) args = frame0 L a s args := by
-  simp [frame0, plug_plug]
+    frame0 L a (plugL L.cf s P) args = frame0 L a s args := by
+  simp [frame0, plugL_plugL]
 
 /-- **`faithful`, with the successor's world.** For an accepted label and a state with a
 carrier: each IR successor is the end of a good source run of the term under the model's
 handler, and each source run is a failing IR run or ends in an IR successor. -/
 theorem ir_seval (hc : c.prog = L.prog) (hp : OpsPair (L.den c fuel)) {l : Label}
     {t : Translated} (ht : translate L l.1 = .ok t) (hl : labelB L l = true) {s t₀ : Val}
-    (hs : carrier L.cf s = some t₀) (ob : Val → Val) :
+    (hs : carrierL L.cf s = some t₀) (ob : Val → Val) :
     (∀ s', IRStep c fuel l s s' → ∃ log d t',
       SEval (hd (L.den c fuel)) ob (t.term.toTm (L.den c fuel))
         (env0 t (frame0 L l.1 s l.2) t₀) () log (.ok (d, t') ()) ∧
-      s' = plug L.cf d t' ∧ carrier L.cf s' = some t' ∧ split L.cf s' = (plug L.cf d P, t')) ∧
+      s' = plugL L.cf d t' ∧ carrierL L.cf s' = some t' ∧ split L.cf s' = (plugL L.cf d P, t')) ∧
     (∀ log o, SEval (hd (L.den c fuel)) ob (t.term.toTm (L.den c fuel))
         (env0 t (frame0 L l.1 s l.2) t₀) () log o →
-      IRErrs c fuel l s ∨ ∃ d t', o = .ok (d, t') () ∧ IRStep c fuel l s (plug L.cf d t') ∧
-        carrier L.cf (plug L.cf d t') = some t' ∧
-        split L.cf (plug L.cf d t') = (plug L.cf d P, t')) := by
+      IRErrs c fuel l s ∨ ∃ d t', o = .ok (d, t') () ∧ IRStep c fuel l s (plugL L.cf d t') ∧
+        carrierL L.cf (plugL L.cf d t') = some t' ∧
+        split L.cf (plugL L.cf d t') = (plugL L.cf d P, t')) := by
   obtain ⟨t₂, ht₂, hi, -, ha, -⟩ := labelB_spec hl
   cases ht₂.symm.trans ht
   obtain ⟨act, real, H, htr, hI, hokr, herr⟩ := start hc ht hi hp hs ha
   refine ⟨fun s' hst => ?_, fun log o hse => ?_⟩
   · obtain ⟨log, o, hse, hg⟩ := tr_fwd ob H htr hI ((hokr s').1 hst)
-    obtain ⟨d, t', rfl, he, hc', hsp⟩ := good_split hg
+    obtain ⟨d, t', rfl, he, hc', hsp⟩ := good_split H.nodup hg
     exact ⟨log, d, t', hse, he, hc', hsp⟩
   · rcases tr_bwd ob H htr hI hse with he | ⟨s', hg, hst⟩
     · exact Or.inl (herr.2 he)
-    · obtain ⟨d, t', rfl, rfl, hc', hsp⟩ := good_split hg
+    · obtain ⟨d, t', rfl, rfl, hc', hsp⟩ := good_split H.nodup hg
       exact Or.inr ⟨d, t', rfl, (hokr _).2 hst, hc', hsp⟩
 
 /-! ## Steps -/
@@ -79,9 +79,9 @@ theorem ir_seval (hc : c.prog = L.prog) (hp : OpsPair (L.den c fuel)) {l : Label
 /-- **An IR step is a step of the bound model.** -/
 theorem ofIR_step_of_ir (hc : c.prog = L.prog) (hp : OpsPair (L.den c fuel))
     (labels : List Label) {l : Label} (hl : labelB L l = true) {s t₀ : Val}
-    (hs : carrier L.cf s = some t₀) {s' : Val} (h : IRStep c fuel l s s') :
+    (hs : carrierL L.cf s = some t₀) {s' : Val} (h : IRStep c fuel l s s') :
     (EModel.ofIR L c fuel labels).step (hd (L.den c fuel)) l (split L.cf s) (split L.cf s') ∧
-      ∃ t', carrier L.cf s' = some t' := by
+      ∃ t', carrierL L.cf s' = some t' := by
   obtain ⟨t, ht, -⟩ := labelB_spec hl
   obtain ⟨log, d, t', hse, -, hc', hsp⟩ := (ir_seval hc hp ht hl hs id).1 s' h
   rw [split_fst hs]
@@ -91,10 +91,10 @@ theorem ofIR_step_of_ir (hc : c.prog = L.prog) (hp : OpsPair (L.den c fuel))
 /-- **A step of the bound model is an IR step**, from a state from which the IR action has no
 failing run. -/
 theorem ir_of_ofIR_step (hc : c.prog = L.prog) (hp : OpsPair (L.den c fuel))
-    {labels : List Label} {l : Label} {s t₀ : Val} (hs : carrier L.cf s = some t₀)
+    {labels : List Label} {l : Label} {s t₀ : Val} (hs : carrierL L.cf s = some t₀)
     (hsafe : ¬ IRErrs c fuel l s) {w' : Val × Val}
     (h : (EModel.ofIR L c fuel labels).step (hd (L.den c fuel)) l (split L.cf s) w') :
-    ∃ s', IRStep c fuel l s s' ∧ w' = split L.cf s' ∧ ∃ t', carrier L.cf s' = some t' := by
+    ∃ s', IRStep c fuel l s s' ∧ w' = split L.cf s' ∧ ∃ t', carrierL L.cf s' = some t' := by
   rw [split_fst hs] at h
   obtain ⟨t, ht, hl, log, d, t', hse, rfl⟩ := (step_seval _ id l _ _ _).1 h
   rw [frame0_plug] at hse
@@ -107,7 +107,7 @@ theorem ir_of_ofIR_step (hc : c.prog = L.prog) (hp : OpsPair (L.den c fuel))
 carrier from which the IR action has no failing run. -/
 theorem ofIR_step_iff (hc : c.prog = L.prog) (hp : OpsPair (L.den c fuel))
     (labels : List Label) {l : Label} (hl : labelB L l = true) {s t₀ : Val}
-    (hs : carrier L.cf s = some t₀) (hsafe : ¬ IRErrs c fuel l s) (w' : Val × Val) :
+    (hs : carrierL L.cf s = some t₀) (hsafe : ¬ IRErrs c fuel l s) (w' : Val × Val) :
     (EModel.ofIR L c fuel labels).step (hd (L.den c fuel)) l (split L.cf s) w' ↔
       ∃ s', IRStep c fuel l s s' ∧ w' = split L.cf s' :=
   ⟨fun h => let ⟨s', hst, he, _⟩ := ir_of_ofIR_step hc hp hs hsafe h; ⟨s', hst, he⟩,
@@ -115,7 +115,7 @@ theorem ofIR_step_iff (hc : c.prog = L.prog) (hp : OpsPair (L.den c fuel))
 
 /-- **A failing run of the bound action is a failing run of the IR action.** -/
 theorem ir_errs_of_ofIR (hc : c.prog = L.prog) (hp : OpsPair (L.den c fuel))
-    {labels : List Label} {l : Label} {s t₀ : Val} (hs : carrier L.cf s = some t₀)
+    {labels : List Label} {l : Label} {s t₀ : Val} (hs : carrierL L.cf s = some t₀)
     (h : ((EModel.ofIR L c fuel labels).bound (hd (L.den c fuel)) l).Errs (split L.cf s)) :
     IRErrs c fuel l s := by
   obtain ⟨e, w', hr⟩ := h
@@ -174,7 +174,7 @@ structure Emitted (L : Layout) (c : Ctx) (fuel : Nat) (labels : List Label) (t�
   prog : c.prog = L.prog
   pair : OpsPair (L.den c fuel)
   labels : ∀ l ∈ labels, labelB L l = true
-  init : ∀ s, IRInit c fuel s → carrier L.cf s = some t₀
+  init : ∀ s, IRInit c fuel s → carrierL L.cf s = some t₀
 
 variable {labels : List Label} {t₀ : Val} {G : Guard}
 
@@ -186,7 +186,7 @@ theorem IRReachG.reach {s : Val} (hr : IRReachG c fuel labels G s) : IRReach c f
 
 /-- Every state the IR reaches has a carrier. -/
 theorem Emitted.carrier_reach (E : Emitted L c fuel labels t₀) {s : Val}
-    (hr : IRReachG c fuel labels G s) : ∃ t, carrier L.cf s = some t := by
+    (hr : IRReachG c fuel labels G s) : ∃ t, carrierL L.cf s = some t := by
   induction hr with
   | init h _ => exact ⟨t₀, E.init _ h⟩
   | step _ hl hst _ ih =>
@@ -198,7 +198,7 @@ related to the state's carrier. -/
 theorem Emitted.world_reach (E : Emitted L c fuel labels t₀) {τ₁ : Type} {R : τ₁ → Val → Prop}
     {s : Val} (hr : IRReachG c fuel labels G s) {w : Val × τ₁}
     (hW : Prog.World R w (split L.cf s)) :
-    w.1 = plug L.cf s P ∧ ∃ t, carrier L.cf s = some t ∧ R w.2 t := by
+    w.1 = plugL L.cf s P ∧ ∃ t, carrierL L.cf s = some t ∧ R w.2 t := by
   obtain ⟨t, ht⟩ := E.carrier_reach hr
   exact ⟨hW.1, t, ht, by simpa [split, ht] using hW.2⟩
 

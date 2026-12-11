@@ -1283,8 +1283,8 @@ impl<'a> Lowerer<'a> {
     /// field is tagged with the trait it holds. The typed checks of [`crate::effects::typed`],
     /// the commit rule and the Lean discipline then see these traits as they see lifted ones.
     ///
-    /// As for a lifted trait, one field holds each trait instance, so that a trace line's op,
-    /// which names the trait, names the field too (F0014 §3).
+    /// Several fields may hold one trait; the typed checks tag each by its field, and a trace
+    /// line names the field (F0014 rev 2.16, §3).
     pub(super) fn trait_effects(&self) -> R<TraitEffects> {
         let mut out = TraitEffects::default();
         for (st, fields) in &self.carrier_fields {
@@ -1296,26 +1296,7 @@ impl<'a> Lowerer<'a> {
             out.fields.push((*st, *idx, tr.clone()));
         }
         out.fields.sort();
-        let mut used: HashSet<&str> = HashSet::new();
-        for (st, idx, tr) in &out.fields {
-            if !used.insert(tr.as_str()) {
-                let span = match &self.program.def(*st).kind {
-                    TypeDefKind::Struct(fs) => fs[*idx as usize].span,
-                    _ => ir::Span::default(),
-                };
-                let mut d = Diagnostic::new(
-                    Span { lo: span.lo, hi: span.hi },
-                    format!(
-                        "a second field of the trait {tr}: one field per trait for now, so that \
-                         a trace line's op names it"
-                    ),
-                );
-                if let Some(path) = self.program.files.get(span.file as usize) {
-                    d = d.in_file(path);
-                }
-                return Err(d);
-            }
-        }
+        let used: HashSet<&str> = out.fields.iter().map(|(_, _, tr)| tr.as_str()).collect();
         let mut keys: Vec<&String> =
             self.traits.keys().filter(|k| used.contains(k.as_str())).collect();
         keys.sort();

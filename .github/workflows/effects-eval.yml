@@ -92,7 +92,8 @@ jobs:
                   skip=(-- -- --skip effects::typed::tests --skip effects::cases
                         --skip generic_trait_enforces_opacity_linearity_and_commit_rule
                         --skip generic_trait_instances_are_effects_with_per_key_instances
-                        --skip cross_module_trait_actions_read_no_handler_state) ;;
+                        --skip cross_module_trait_actions_read_no_handler_state
+                        --skip two_fields_of_one_generic_trait_keep_their_instances_apart) ;;
             typed) python3 bench/effects/patch_typed_only.py .
                   files=(-f crates/spock_types/src/effects/typed.rs)
                   skip=(-- -- --skip a_handler_is_not_dropped --skip an_operation_takes_the_handler_the_last_one_returned

@@ -285,7 +285,9 @@ fn lower_prepared(
     }
     let mut tags = crate::effects::typed::Tags::new();
     for (st, field, tr) in bound.fields {
-        tags.insert((st, field), tr);
+        let def = lowerer.program.def(st);
+        let TypeDefKind::Struct(fs) = &def.kind else { continue };
+        tags.insert((st, field), format!("{tr} ({}.{})", def.name, fs[field as usize].name));
     }
     for (st, field, iface) in &resolved.fields {
         for (id, def) in lowerer.program.types.iter().enumerate() {
@@ -293,7 +295,7 @@ fn lower_prepared(
                 && def.name == *st
                 && let Some(i) = fs.iter().position(|f| f.name == *field)
             {
-                tags.insert((TypeId(id as u32), i as u32), iface.clone());
+                tags.insert((TypeId(id as u32), i as u32), format!("{iface} ({st}.{field})"));
             }
         }
     }

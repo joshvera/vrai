@@ -1,4 +1,4 @@
-// The network of imported_ring.spock, in a module of its own (F0014 rev 2.15): a trait another
+// The network of imported_ring.spock, in a module of its own (F0014 rev 2.17): a trait another
 // file declares, with its implementations. Not a corpus model; it has no model of its own.
 
 type Msg = | Token;
