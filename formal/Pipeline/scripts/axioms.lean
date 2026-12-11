@@ -170,6 +170,8 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.ShallowRef.constrainedRefines, ``Pipeline.ShallowRef.simOut,
   ``Pipeline.Proofs.Gen.Ewd998Four.refines, ``Pipeline.Proofs.Gen.Ewd998Five.refines,
   ``Pipeline.Proofs.Gen.Ewd998Six.refines,
+  ``Pipeline.Proofs.Gen.LockHsTwoProcs.safe, ``Pipeline.Proofs.Gen.LockHsTwoProcs.Ref0.refines,
+  ``Pipeline.Proofs.Gen.LockHsTwoProcs.Ref1.refines,
   ``Pipeline.Surface.OfElabLeads.of_parts,
   ``Pipeline.Proofs.Ewd998.refine_elab, ``Pipeline.Proofs.Ewd998.leads_elab,
   ``Pipeline.Proofs.Ewd998.fair_eq, ``Pipeline.Proofs.Ewd998.tdnext_eq,

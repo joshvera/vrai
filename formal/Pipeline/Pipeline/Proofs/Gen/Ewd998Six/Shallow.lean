@@ -161,6 +161,9 @@ theorem canon_0_3 : canonSet [.int 0, .int 1, .int 2, .int 3] = [.int 0, .int 1,
 theorem range_0_4 : makeRangeSet 0 4 = [.int 0, .int 1, .int 2, .int 3, .int 4] := by decide
 theorem sorted_0_4 : sortVals [.int 0, .int 1, .int 2, .int 3, .int 4] = [.int 0, .int 1, .int 2, .int 3, .int 4] := by decide
 theorem canon_0_4 : canonSet [.int 0, .int 1, .int 2, .int 3, .int 4] = [.int 0, .int 1, .int 2, .int 3, .int 4] := by decide
+theorem entries_0 (v0 v1 v2 v3 v4 v5 : Val) :
+    sortEntries [(TypedTLA.Val.int 0, v0), (TypedTLA.Val.int 1, v1), (TypedTLA.Val.int 2, v2), (TypedTLA.Val.int 3, v3), (TypedTLA.Val.int 4, v4), (TypedTLA.Val.int 5, v5)] = [(TypedTLA.Val.int 0, v0), (TypedTLA.Val.int 1, v1), (TypedTLA.Val.int 2, v2), (TypedTLA.Val.int 3, v3), (TypedTLA.Val.int 4, v4), (TypedTLA.Val.int 5, v5)] := by
+  simp [sortEntries, insertSortedEntry, Val.lt, Val.cmp, compare, compareOfLessAndEq]
 theorem update_0_0 (v0 v1 v2 v3 v4 v5 v : Val) :
     updateMapEntries [(TypedTLA.Val.int 0, v0), (TypedTLA.Val.int 1, v1), (TypedTLA.Val.int 2, v2), (TypedTLA.Val.int 3, v3), (TypedTLA.Val.int 4, v4), (TypedTLA.Val.int 5, v5)] (TypedTLA.Val.int 0) v =
       [(TypedTLA.Val.int 0, v), (TypedTLA.Val.int 1, v1), (TypedTLA.Val.int 2, v2), (TypedTLA.Val.int 3, v3), (TypedTLA.Val.int 4, v4), (TypedTLA.Val.int 5, v5)] := by

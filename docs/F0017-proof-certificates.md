@@ -467,7 +467,7 @@ Design [prop]. Everything specific to `four` in M2a and ML-L is of three kinds: 
 
 Slices, each a commit with its measurement: S1 assembly for safety; S2 layout; S3 derivation command and `four` safety regenerated, then N = 3 and 5; S4 liveness assembly and `elab` reading `rankings`; S5 `four`'s refinement and leads-to regenerated, and `sfr`; S6 `lock_hs/two_procs`.
 
-Implemented so far (S1 to S4c, 2026-12-11):
+Implemented (S1 to S4c and S6, 2026-12-11; S5's `sfr` is not done):
 
 - **S1.** `Pipeline/ShallowCert.lean`: `ShallowCert M` and `safeC`, proved once. The initial states are not a field: `ShallowCert` asks that `init` does not err, gives a state, and gives only states `enc x` with `C x ∧ I x` (`init_err`, `init_ne`, `init_inv`). `ShallowCert.InitList` derives these from a list, as M2a's hand-written `Four.lean` does.
 - **Deviation from 3.** The shallow model comes from a partial evaluator in the generator (`Pipeline/Shallow/Gen.lean`), not from a `sym_eval` command: it writes `succs`, `C`, `I` and `H` as Lean source, and the proof still rewrites with `sym_eval`, so the kernel checks that the model evaluates to the generated terms. The generator is not trusted; it is a second evaluator only in the sense that a mistake in it makes a proof fail.
@@ -502,7 +502,25 @@ Implemented so far (S1 to S4c, 2026-12-11):
   | `five` | 16 s | 45 s |
   | `six` | 35 s | 100 s |
 
-  With S1 to S4c, M2a's and ML-L's theorems are regenerated from the model with nothing written per model. The hand-written `Proofs/Ewd998/Four.lean` and `Live.lean` (N = 4 only) stay as the reference. The remaining part of the M2b exit is `lock_hs/two_procs` (S6).
+  With S1 to S4c, M2a's and ML-L's theorems are regenerated from the model with nothing written per model. The hand-written `Proofs/Ewd998/Four.lean` and `Live.lean` (N = 4 only) stay as the reference.
+- **`lock_hs/two_procs` (S6).** The generator writes `Pipeline/Proofs/Gen/LockHsTwoProcs`. Its `Ref0.lean` and `Ref1.lean` conclude `ElabRefinesC Gen.lockHs deps "two_procs" k` for refinement 0 (`lock::main`) and refinement 1 (`peterson::main`). Its `Safe.lean` concludes `SafeC` of the model that `elabFull` gives with the used files, including the absence of deadlock. All three use standard axioms. The model gained `inductive = [inv_hs, lock_inv, lock_held]`. `lock_held` (the lock is taken only by a process in `Cs` or `L2`) was added because `inv_hs ∧ lock_inv` is inductive but admits a deadlocked state: both processes at `L1` with the lock taken. `spock prove` proves the list (140 obligations, 0.3 s), but it does not check deadlock; the Lean proof does (`succs_ne`).
+
+  | file | lines | one core |
+  |---|---|---|
+  | `Safe.lean` | 167 | 7 s |
+  | `Ref0.lean` (to lock) | 294 | 4 s |
+  | `Ref1.lean` (to Peterson) | 595 | 17 s |
+
+  What `ewd998` did not need, all in the generator or proved once:
+  - **Used files.** The state's types come from `lock`, so the model elaborates only with its used files. `Safe.lean` states its model through `elabFull` with `deps`, and `ElabSafeC`, which takes none, is not concluded. `elabRankings` takes `deps` too.
+  - **Layout beyond the initial states.** The initial state shows one constructor of each variant (`L0`, `Top`). The layout joins the initial states' with those of up to 500 states that a breadth-first run of `next` reaches. Only the layout is read off them, and a wrong layout fails the proof, not its soundness. An enumeration of more than two constructors is nested sums, one tag field each. A payload is laid out under its tag. Where a tag is not known, `guardSV` sets the other constructor's fields to their defaults, so that equal values have equal states: without it, `F y ∈ asuccs x` failed on states that differ only in fields no constructor reads.
+  - **Matches and map comprehensions in `sym_eval`.** `evalM_matchSum` (`caseR`, with `caseR_ite` for a constructor that is not known) and `evalM_mapOf` (`mapOfR`, `evalMapOfList_cons`). `elab` reads a payload through a match whose other arms give `false`, under a guard that the constructor is the one. `sym_eval_ctx` is `sym_eval` with `simp`'s `contextual` switch, so the guard reduces the match; the generator uses it where a variant has fields. Membership in a set literal goes through `mem_canonSet`.
+  - **One proof per refinement index**, in its own namespace `…Ref{k}`. A spec without fairness needs no ranking: `ShallowRef.exit` now ranges over the spec's fairness conditions, so `exit`, `fair_eq` and `weak` are vacuous, and so is `sub` for a model without fairness.
+  - **Deadlock.** For a model that checks it, `succs_ne` (every state of `C ∧ I` has a successor) gives `ShallowCert.quiet`. A model with a terminal predicate is refused.
+  - `dec` and `dec_enc` are written only where a ranked level needs them. They do not hold where a payload's fields are free.
+  - **A generator bug, found here.** The evaluator built a set literal `{a, b}` as an `if true` merge and dropped `b`. `ewd998` never met a set literal outside the two-Boolean choice. The kernel rejected the resulting invariant, as designed.
+
+  M2b's exit holds: M2a's and ML-L's theorems and `lock_hs/two_procs` at both indices are generated with nothing written per model. Regenerating `ewd998` after S6 changed only tactic lines and lemma lists, not its shallow model.
 
 **Dropped.** Rev 5's M1b (guarded models). M2e and X1, as in rev 5.
 

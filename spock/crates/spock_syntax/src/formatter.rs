@@ -27,7 +27,7 @@ pub fn format(source: &str) -> Result<String, Diagnostic> {
     }
     let layout = layout::Layout::new(&file, &stream.tokens)?;
     // Simplification only removes wrappers, so it converges before layout.
-    if let Some(flat) = canonical::simplify(&stream, &layout)? {
+    if let Some(flat) = canonical::simplify(&stream, &file, &layout)? {
         return format(&flat);
     }
     let arena = Arena::new();

@@ -32,26 +32,29 @@ def mLeadP : TypedTLA.Expr :=
             "sum.hi"
             (TypedTLA.Expr.sub (TypedTLA.Expr.intLit 5) (TypedTLA.Expr.intLit 1))
             (TypedTLA.Expr.add
-              (TypedTLA.Expr.letIn
-                "sum.i"
-                (TypedTLA.Expr.intLit 0)
-                (TypedTLA.Expr.ite
-                  (TypedTLA.Expr.and
-                    (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
-                    (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
-                  (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
-                  (TypedTLA.Expr.intLit 0)))
               (TypedTLA.Expr.add
-                (TypedTLA.Expr.letIn
-                  "sum.i"
-                  (TypedTLA.Expr.intLit 1)
-                  (TypedTLA.Expr.ite
-                    (TypedTLA.Expr.and
-                      (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
-                      (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
-                    (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
-                    (TypedTLA.Expr.intLit 0)))
                 (TypedTLA.Expr.add
+                  (TypedTLA.Expr.add
+                    (TypedTLA.Expr.add
+                      (TypedTLA.Expr.intLit 0)
+                      (TypedTLA.Expr.letIn
+                        "sum.i"
+                        (TypedTLA.Expr.intLit 0)
+                        (TypedTLA.Expr.ite
+                          (TypedTLA.Expr.and
+                            (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
+                            (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
+                          (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
+                          (TypedTLA.Expr.intLit 0))))
+                    (TypedTLA.Expr.letIn
+                      "sum.i"
+                      (TypedTLA.Expr.intLit 1)
+                      (TypedTLA.Expr.ite
+                        (TypedTLA.Expr.and
+                          (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
+                          (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
+                        (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
+                        (TypedTLA.Expr.intLit 0))))
                   (TypedTLA.Expr.letIn
                     "sum.i"
                     (TypedTLA.Expr.intLit 2)
@@ -60,28 +63,25 @@ def mLeadP : TypedTLA.Expr :=
                         (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
                         (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
                       (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
-                      (TypedTLA.Expr.intLit 0)))
-                  (TypedTLA.Expr.add
-                    (TypedTLA.Expr.letIn
-                      "sum.i"
-                      (TypedTLA.Expr.intLit 3)
-                      (TypedTLA.Expr.ite
-                        (TypedTLA.Expr.and
-                          (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
-                          (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
-                        (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
-                        (TypedTLA.Expr.intLit 0)))
-                    (TypedTLA.Expr.add
-                      (TypedTLA.Expr.letIn
-                        "sum.i"
-                        (TypedTLA.Expr.intLit 4)
-                        (TypedTLA.Expr.ite
-                          (TypedTLA.Expr.and
-                            (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
-                            (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
-                          (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
-                          (TypedTLA.Expr.intLit 0)))
-                      (TypedTLA.Expr.intLit 0)))))))))
+                      (TypedTLA.Expr.intLit 0))))
+                (TypedTLA.Expr.letIn
+                  "sum.i"
+                  (TypedTLA.Expr.intLit 3)
+                  (TypedTLA.Expr.ite
+                    (TypedTLA.Expr.and
+                      (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
+                      (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
+                    (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
+                    (TypedTLA.Expr.intLit 0))))
+              (TypedTLA.Expr.letIn
+                "sum.i"
+                (TypedTLA.Expr.intLit 4)
+                (TypedTLA.Expr.ite
+                  (TypedTLA.Expr.and
+                    (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.lo") (TypedTLA.Expr.var "sum.i"))
+                    (TypedTLA.Expr.le (TypedTLA.Expr.var "sum.i") (TypedTLA.Expr.var "sum.hi")))
+                  (TypedTLA.Expr.mapIdx (TypedTLA.Expr.var "sum.f") (TypedTLA.Expr.var "sum.i"))
+                  (TypedTLA.Expr.intLit 0)))))))
       (TypedTLA.Expr.intLit 0))
 
 set_option maxRecDepth 100000 in
@@ -127,7 +127,7 @@ theorem leads_elab :
   kernel_rfl
 
 /-- The leads-to's premise. -/
-def LP (x : St) : Prop := (((((x.sa_0 = false ∧ x.sa_1 = false) ∧ x.sa_2 = false) ∧ x.sa_3 = false) ∧ x.sa_4 = false) ∧ ((x.sbbba_0 + (x.sbbba_1 + (x.sbbba_2 + (x.sbbba_3 + x.sbbba_4)))) = 0))
+def LP (x : St) : Prop := (((((x.sa_0 = false ∧ x.sa_1 = false) ∧ x.sa_2 = false) ∧ x.sa_3 = false) ∧ x.sa_4 = false) ∧ (((((x.sbbba_0 + x.sbbba_1) + x.sbbba_2) + x.sbbba_3) + x.sbbba_4) = 0))
 instance (x : St) : Decidable (LP x) := by unfold LP; infer_instance
 
 /-- The leads-to's conclusion. -/
@@ -182,7 +182,7 @@ theorem stay (x : St) (hC : C x) (hI : I x) (hp : LP x) (hq : ¬ LQ x) :
   all_goals grind
 
 /-- The ranking's rank. -/
-def rank (x : St) : Int := (((if ((((((x.sba_0 = false ∧ x.sba_1 = false) ∧ x.sba_2 = false) ∧ x.sba_3 = false) ∧ x.sba_4 = false) ∧ x.sbbbbbb = false) ∧ (x.sbbbbba = ((if ((x.sbbbba + 1) ≤ 0) then x.sbba_0 else 0) + ((if ((x.sbbbba + 1) ≤ 1) then x.sbba_1 else 0) + ((if ((x.sbbbba + 1) ≤ 2) then x.sbba_2 else 0) + ((if ((x.sbbbba + 1) ≤ 3) then x.sbba_3 else 0) + (if ((x.sbbbba + 1) ≤ 4) then x.sbba_4 else 0))))))) then 0 else (if ((((((x.sbbbba + 1) ≤ 1) → x.sba_1 = false) ∧ (((x.sbbbba + 1) ≤ 2) → x.sba_2 = false)) ∧ (((x.sbbbba + 1) ≤ 3) → x.sba_3 = false)) ∧ (((x.sbbbba + 1) ≤ 4) → x.sba_4 = false)) then 1 else 2)) * 5) + x.sbbbba)
+def rank (x : St) : Int := (((if ((((((x.sba_0 = false ∧ x.sba_1 = false) ∧ x.sba_2 = false) ∧ x.sba_3 = false) ∧ x.sba_4 = false) ∧ x.sbbbbbb = false) ∧ (x.sbbbbba = (((((if ((x.sbbbba + 1) ≤ 0) then x.sbba_0 else 0) + (if ((x.sbbbba + 1) ≤ 1) then x.sbba_1 else 0)) + (if ((x.sbbbba + 1) ≤ 2) then x.sbba_2 else 0)) + (if ((x.sbbbba + 1) ≤ 3) then x.sbba_3 else 0)) + (if ((x.sbbbba + 1) ≤ 4) then x.sbba_4 else 0)))) then 0 else (if ((((((x.sbbbba + 1) ≤ 1) → x.sba_1 = false) ∧ (((x.sbbbba + 1) ≤ 2) → x.sba_2 = false)) ∧ (((x.sbbbba + 1) ≤ 3) → x.sba_3 = false)) ∧ (((x.sbbbba + 1) ≤ 4) → x.sba_4 = false)) then 1 else 2)) * 5) + x.sbbbba)
 
 /-- The successors by the helper, the fairness action `mFair0`. -/
 def hsuccs (x : St) : List St :=

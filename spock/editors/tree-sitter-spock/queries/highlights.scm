@@ -42,6 +42,7 @@
   "require"
   "refines"
   "via"
+  "law"
 ] @keyword
 
 [
