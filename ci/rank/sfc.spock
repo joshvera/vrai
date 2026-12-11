@@ -1,0 +1,38 @@
+// F0017 ML-S: `toggle` flips b until `finish`, enabled only where b holds, ends the run. The
+// run finishes under strong fairness of `finish`; weak fairness is not enough. The levels:
+// [(0, finish)] where b, and [(0, finish), (0, toggle)] elsewhere, where `finish` is not
+// enabled. `weak` is the mutant with `toggle` as its one helper: a `toggle` step leaves its
+// level as it was, and the edge rule fails.
+use fin_spec { }
+
+struct State { b: Bool, done: Bool }
+
+impl State {
+    action init() -> State { State { b: false, done: false } }
+    action toggle(self) -> State { require !self.done; Self { ..self, b: !self.b } }
+    action finish(self) -> State { require self.b && !self.done; Self { ..self, done: true } }
+    action next(self) -> State { any { self.toggle(), self.finish() } }
+
+    fn as_spec(self) -> fin_spec::State { fin_spec::State { done: self.done } }
+    fn set(self) -> Bool { self.b }
+}
+
+model live {
+    init = State::init;
+    next = State::next;
+    deadlock = false;
+    fairness = [weakly_fair(State::toggle), strongly_fair(State::finish)];
+    refines = [fin_spec::main via State::as_spec];
+    rankings = [
+        ranking(
+            fin_spec::main,
+            when(State::set, [(0, State::finish)]),
+            [(0, State::finish), (0, State::toggle)]
+        ),
+    ];
+}
+
+model weak {
+    ..live;
+    rankings = [ranking(fin_spec::main, [(0, State::toggle)])];
+}

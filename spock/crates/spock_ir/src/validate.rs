@@ -806,6 +806,15 @@ impl<'p> Validator<'p> {
         for id in &m.step_constraints {
             predicate(*id, 2, "step constraint")?;
         }
+        for vc in m.rankings.iter().flat_map(|r| &r.obligations) {
+            predicate(vc.pred, if vc.vc.of_step() { 2 } else { 1 }, "ranking obligation")?;
+        }
+        for c in &m.closure {
+            predicate(c.sub_action, 1, "sub-action obligation")?;
+            if let Some(agree) = c.agree {
+                predicate(agree, 1, "enabledness agreement")?;
+            }
+        }
         if let Some(view) = m.view {
             let f = self.fn_id(view, m.span)?;
             if f.params != 1 || !is_state(f.locals.first()) {
