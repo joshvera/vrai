@@ -1,0 +1,48 @@
+name: tlc-mirror
+# Copies the current tla2tools.jar of TLC's rolling v1.8.0 release into a vrai release tagged
+# tlc-<tlaplus commit>, so CI pins a jar that upstream rebuilds can't change. Run it by hand to
+# take a new TLC on purpose; it prints the digest. Then open a PR that sets TLC_TAG and
+# TLC_SHA256 in tlc-certificates.yml: that PR's end-to-end job checks F0016's numbers against
+# the new jar before it can merge.
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    steps:
+      - name: fetch the jar and read its tlaplus commit
+        id: jar
+        run: |
+          curl -fsSL -o tla2tools.jar https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
+          unzip -p tla2tools.jar META-INF/MANIFEST.MF | tr -d '\r' > manifest.txt
+          rev=$(sed -n 's/^X-Git-Revision: //p' manifest.txt)
+          built=$(sed -n 's/^Build-TimeStamp: //p' manifest.txt)
+          test -n "$rev"
+          echo "rev=$rev" >> "$GITHUB_OUTPUT"
+          echo "tag=tlc-${rev:0:7}" >> "$GITHUB_OUTPUT"
+          echo "built=$built" >> "$GITHUB_OUTPUT"
+          echo "sha=$(sha256sum tla2tools.jar | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: publish it as a vrai release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.jar.outputs.tag }}
+          REV: ${{ steps.jar.outputs.rev }}
+          BUILT: ${{ steps.jar.outputs.built }}
+          SHA: ${{ steps.jar.outputs.sha }}
+        run: |
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "$TAG exists already"
+          else
+            cat > notes.md <<NOTES
+          Unmodified copy of \`tla2tools.jar\` from TLC's rolling release [v1.8.0](https://github.com/tlaplus/tlaplus/releases/tag/v1.8.0), built from tlaplus [\`$REV\`](https://github.com/tlaplus/tlaplus/tree/$REV) at $BUILT. CI downloads TLC from here, pinned by its digest.
+
+          sha256: \`$SHA\`
+
+          TLC is MIT licensed (Copyright (c) 2019 Microsoft Research). The jar bundles Jakarta Mail and Activation (EPL-2.0), JLine (BSD-3-Clause), and Apache Commons Math and Gson (Apache-2.0); their licence texts are inside the jar.
+          NOTES
+            gh release create "$TAG" tla2tools.jar -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "TLC ${REV:0:7} (mirror for CI)" --notes-file notes.md --prerelease --latest=false
+          fi
+          { echo "TLC_TAG: $TAG"; echo; echo "TLC_SHA256: $SHA"; } >> "$GITHUB_STEP_SUMMARY"
