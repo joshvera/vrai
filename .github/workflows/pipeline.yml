@@ -94,6 +94,14 @@ jobs:
         run: formal/Pipeline/.lake/build/bin/pipeline frontdiff graphs.jsonl
       - name: the typed translator (F0019 S4e) gives elab's model, with its typing, for every model elab accepts
         run: formal/Pipeline/.lake/build/bin/pipeline trdiff graphs.jsonl
+      - name: the typed translator gives elab's effect form on spock's effect test cases
+        run: |
+          cd spock
+          ./target/release/examples/surface_ast_dump crates/spock_types/tests/effect_cases/*.spock \
+            crates/spock_types/tests/typed_cases/*.spock ../ci/effects/ring_mutants.spock \
+            ../ci/effects/ring_strict.spock > ../fx-graphs.jsonl
+          cd ..
+          formal/Pipeline/.lake/build/bin/pipeline trdiff fx-graphs.jsonl
       # game_of_life four_by_four enumerates 65,536 initial grids: 256 s locally, over 300 s on a 4-vCPU runner.
       - name: pointwise diff of every accepted model against spock's IR
         run: python3 ci/elabdiff.py diff formal/Pipeline/.lake/build/bin/pipeline ast ir work-elab --max-states 300 --samples 200 --timeout 900

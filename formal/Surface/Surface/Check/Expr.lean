@@ -176,8 +176,8 @@ def positional (args : List Arg) : M Unit := do
   for a in args do
     if let .mk (some n) _ := a then bad n.span "this call takes no named arguments"
 
-def derivedField (owner : Nat) (name : String) : M (Option Ty) := do
-  return (← get).derived.findSome? fun (o, n, t) => if o == owner && n == name then some t else none
+def derivedField (owner : Nat) (name : String) : M (Option (String × Ty)) := do
+  return (← get).derived.findSome? fun (o, n, k, t) => if o == owner && n == name then some (k, t) else none
 
 def tupleTys? : Ty → Option (List Ty)
   | .tuple ts => some ts
@@ -798,7 +798,9 @@ def exprBodyAt (depth : Nat) (e : Expr) (want : Option Ty) : M V :=
         match fs.find? (·.name == f.text) with
         | some fd => return { ty := fd.ty }
         | none =>
-          if let some t ← derivedField owner f.text then return { ty := t }
+          if let some (k, t) ← derivedField owner f.text then
+            noteRes f.span (.fn k)
+            return { ty := t }
           err f.span s!"{← showQ bv.ty} has no field {f.text}"
       | .component base i isp =>
         let bv ← expr base none

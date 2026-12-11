@@ -58,6 +58,7 @@ def lay (st : St) : Nat → CTy → Option TTy
   | n + 1, .map k v => do return .map (← lay st n k) (← lay st n v)
   | n + 1, .tuple ts => do return tupTy (← layAll st n ts)
   | n + 1, .def_ id => do
+    if st.opaqueTys.contains id then return .bool
     let d ← st.types[id]?
     match d.kind with
     | .atoms _ => return .atom

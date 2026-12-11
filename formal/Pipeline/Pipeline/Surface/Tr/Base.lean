@@ -1,4 +1,5 @@
 import Pipeline.Layout
+import Pipeline.FxTyping
 import Pipeline.Surface.Front
 
 /-!
@@ -204,6 +205,33 @@ namespace Pipeline.Surface.Tr
 
 open TypedTLA
 
+/-- An action that may perform operations, with its typing (`FActTyped`). -/
+structure Tf (O : OpTys) (Φ : FnTyEnv) (Γ : TyEnv) (τ : Ty) where
+  a : FAct
+  ok : FActTyped O Φ Γ a τ
+
+namespace Tf
+
+variable {O : OpTys} {Φ : FnTyEnv} {Γ : TyEnv} {τ : Ty}
+
+def ret (e : Tm Φ Γ τ) : Tf O Φ Γ τ := ⟨.ret e.e, .ret e.ok⟩
+def letAct {t} (x : Var) (e : Tm Φ Γ t) (a : Tf O Φ (Γ.extend x t) τ) : Tf O Φ Γ τ :=
+  ⟨.letAct x e.e a.a, .letAct e.ok a.ok⟩
+def req (c : Tm Φ Γ .bool) (a : Tf O Φ Γ τ) : Tf O Φ Γ τ := ⟨.req c.e a.a, .req c.ok a.ok⟩
+def oneOf {t} (x : Var) (d : Tm Φ Γ (.set t)) (a : Tf O Φ (Γ.extend x t) τ) : Tf O Φ Γ τ :=
+  ⟨.oneOf x d.e a.a, .oneOf d.ok a.ok⟩
+def branches : List (Tf O Φ Γ τ) → { bs : List FAct // FActTyped O Φ Γ (.any bs) τ }
+  | [] => ⟨[], .anyNil⟩
+  | a :: rest => let r := branches rest; ⟨a.a :: r.1, .anyCons a.ok r.2⟩
+def any (as : List (Tf O Φ Γ τ)) : Tf O Φ Γ τ := let r := branches as; ⟨.any r.1, r.2⟩
+/-- `op n arg x k`, if `O` gives `n` the argument and result types the source does. -/
+def op (n : OpName) (a r : Ty) (arg : Tm Φ Γ a) (x : Var) (k : Tf O Φ (Γ.extend x r) τ) :
+    E (Tf O Φ Γ τ) :=
+  if h : O n = some (a, r) then pure ⟨.op n arg.e x k.a, .op h arg.ok k.ok⟩
+  else throw s!"translator: the operation {n} at types the handler does not have"
+
+end Tf
+
 /-- What a step is read as: an action (`Ta`), or the predicate that it has a step
 (`Elab.enabledOf`). The translator of steps builds one of these by these operations. -/
 structure Alg (Φ : FnTyEnv) (F : TyEnv → Type) where
@@ -211,6 +239,15 @@ structure Alg (Φ : FnTyEnv) (F : TyEnv → Type) where
   req : {Γ : TyEnv} → Tm Φ Γ .bool → F Γ → F Γ
   any : {Γ : TyEnv} → List (F Γ) → F Γ
   oneOf : {Γ : TyEnv} → {t : Ty} → (x : Var) → Tm Φ Γ (.set t) → F (Γ.extend x t) → F Γ
+  /-- Perform operation `n` (argument type `a`, result type `r`) and go on with its result as
+  `x`: the effect form's operations. A reading without operations refuses it. -/
+  op : {Γ : TyEnv} → (n : OpName) → (a r : Ty) → Tm Φ Γ a → (x : Var) → F (Γ.extend x r) →
+    E (F Γ)
+
+/-- `Alg.op` of a reading without operations. -/
+def noOp {Φ : FnTyEnv} {F : TyEnv → Type} {Γ : TyEnv} (n : OpName) (a r : Ty) (_ : Tm Φ Γ a)
+    (x : Var) (_ : F (Γ.extend x r)) : E (F Γ) :=
+  throw s!"translator: the operation {n} outside the effect form"
 
 /-- Steps as actions yielding values of type `τ`. -/
 def Alg.act (Φ : FnTyEnv) (τ : Ty) : Alg Φ (fun Γ => Ta Φ Γ τ) where
@@ -218,6 +255,15 @@ def Alg.act (Φ : FnTyEnv) (τ : Ty) : Alg Φ (fun Γ => Ta Φ Γ τ) where
   req := Ta.req
   any := Ta.any
   oneOf := Ta.oneOf
+  op := noOp (F := fun Γ => Ta Φ Γ τ)
+
+/-- Steps of the effect form, with operations typed by `O`. -/
+def Alg.fx (O : OpTys) (Φ : FnTyEnv) (τ : Ty) : Alg Φ (fun Γ => Tf O Φ Γ τ) where
+  letAct := Tf.letAct
+  req := Tf.req
+  any := Tf.any
+  oneOf := Tf.oneOf
+  op := Tf.op
 
 /-- `Elab.enabledAny`: a disjunction, `false` for none. -/
 def enabledAny {Φ Γ} : List (Tm Φ Γ .bool) → Tm Φ Γ .bool
@@ -232,5 +278,6 @@ def Alg.enabled (Φ : FnTyEnv) : Alg Φ (fun Γ => Tm Φ Γ .bool) where
   req := Tm.and
   any := enabledAny
   oneOf := Tm.existsIn
+  op := noOp (F := fun Γ => Tm Φ Γ .bool)
 
 end Pipeline.Surface.Tr

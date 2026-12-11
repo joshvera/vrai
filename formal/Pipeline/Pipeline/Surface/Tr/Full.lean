@@ -63,6 +63,30 @@ def callArgs (op : String) : SExpr → Option (List SExpr)
 def ignoredKeys : List String :=
   ["properties", "fairness", "symmetry", "expect", "inductive", "rankings"]
 
+/-- The model's temporal properties the translator models, and the names of the others with
+its reasons (`Elab.elabParts`' `props` and `propErrs`). -/
+def propsOf (st : _root_.Surface.Check.St) (S : Ty) :
+    List (String × TT S (fun _ => none)) × List (String × String) :=
+  (((setting st "properties").map listOf).getD []).foldl (fun (ok, errs) ref =>
+    match trProp st S ref with
+    | .ok p => (ok ++ [p], errs)
+    | .error e => (ok, errs ++ [(pathLast ref, e)]))
+    ([], [])
+
+/-- The settings no verdict speaks about (`Elab.elabParts`' `ignored`): the fairness where it is
+not modelled, the properties where one of them or the fairness is not. -/
+def ignoredOf (st : _root_.Surface.Check.St) (fairOk : Bool) (propErrs : List (String × String)) :
+    List String :=
+  ((entriesOf st).filterMap fun
+    | .set k _ _ =>
+      let key := k.text
+      if key == "fairness" then (if fairOk then none else some key)
+      else if key == "properties" then (if propErrs.isEmpty && fairOk then none else some key)
+      else if ignoredKeys.contains key then some key
+      else none
+    | .refines .. => some "refines"
+    | _ => none).eraseDups
+
 def trFull (st : _root_.Surface.Check.St) : E TFull := do
   let t ← trModel st
   let S := t.S
@@ -93,11 +117,7 @@ def trFull (st : _root_.Surface.Check.St) : E TFull := do
     let [p] ← callArgs "always" e | none
     let φ ← (statePred st S p).toOption
     return ((← (refName st ref).toOption), φ)
-  let (props, propErrs) := propRefs.foldl (fun (ok, errs) ref =>
-    match trProp st S ref with
-    | .ok p => (ok ++ [p], errs)
-    | .error e => (ok, errs ++ [(pathLast ref, e)]))
-    (([] : List (String × TT S (fun _ => none))), ([] : List (String × String)))
+  let (props, propErrs) := propsOf st S
   let plain := (refs "constraints").isEmpty && (refs "step_constraints").isEmpty &&
     (refs "step_properties").isEmpty && (setting st "terminal").isNone
   let stabs := if plain then stabs else []
@@ -112,16 +132,7 @@ def trFull (st : _root_.Surface.Check.St) : E TFull := do
     let φ ← (statePred st S p).toOption
     let ψ ← (statePred st S q).toOption
     return ((← (refName st ref).toOption), φ, ψ)
-  let ignored := ((entriesOf st).filterMap fun
-    | .set k _ _ =>
-      let key := k.text
-      if key == "fairness" then (if fairOk then none else some key)
-      else if key == "properties" then (if propErrs.isEmpty && fairOk then none else some key)
-      else if ignoredKeys.contains key then some key
-      else none
-    | .refines .. => some "refines"
-    | _ => none).eraseDups
-  return { model := t, state, invNames, stabs, props, propErrs, ignored, leads
+  return { model := t, state, invNames, stabs, props, propErrs, ignored := ignoredOf st fairOk propErrs, leads
            constraintNames := ← names "constraints"
            stepConstraintNames := ← names "step_constraints"
            stepPropNames := ← names "step_properties"

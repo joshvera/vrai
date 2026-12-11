@@ -181,6 +181,15 @@ structure St where
   /-- How a reader numbers each type of atoms, by its atoms: from the base given, else from 0
   (the translator under a symmetry, as `Elab.symBlocks`). `check` leaves it empty. -/
   atomBases : List (List String × Nat) := []
+  /-- The model's bound interfaces, as `elab`'s effect form reads them: each interface, its
+  handler struct, and the interface's operations in order (recorded only). -/
+  effects : List (String × String × List String) := []
+  /-- Types a reader lays out as a Boolean: in the effect form, the handlers' structs outside
+  their own actions, whose values are handles (`FxModel.preE`). `check` leaves it empty. -/
+  opaqueTys : List Nat := []
+  /-- Actions a reader keeps as operations, by key, with the operation's name: in the effect
+  form, the bound handlers' actions called from outside them. `check` leaves it empty. -/
+  fxOps : List (String × String) := []
   /-- The model's refinements, in order (recorded only). -/
   refined : Array RefineRec := #[]
   names : Std.HashMap String TypeName := {}
@@ -196,7 +205,7 @@ structure St where
   callableOrder : List String := []
   specs : Std.HashMap String (SpecItem × Nat) := {}
   /-- Derived fields: owner type, name, the method's key, and type. -/
-  derived : List (Nat × String × Ty) := []
+  derived : List (Nat × String × String × Ty) := []
   body : Body := { ctx := .fn }
   /-- `self_ty`: the type `Self` names, inside an `impl` (its signatures and bodies). -/
   selfTy? : Option Ty := none

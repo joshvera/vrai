@@ -2,6 +2,7 @@ import Lean
 import Pipeline
 import Pipeline.Proofs.Big
 import Pipeline.Surface.Tr.Refine
+import Pipeline.Surface.Tr.FxAlpha
 open Lean Core
 
 /-! Fails unless every theorem uses only Lean's three axioms, plus, for the compiled verdicts
@@ -21,7 +22,8 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.Model.typeCheck_sound, ``Pipeline.Model.typeOf_sound,
   ``Pipeline.Surface.Tr.trModel_typed, ``Pipeline.Surface.Tr.alphaEq_typed,
   ``Pipeline.Surface.Tr.alphaEqA_typed, ``Pipeline.Surface.Tr.elab_typed_of_tr,
-  ``Pipeline.Surface.Tr.refine_typed_of_tr,
+  ``Pipeline.Surface.Tr.refine_typed_of_tr, ``Pipeline.Surface.Tr.trFx_typed,
+  ``Pipeline.Surface.Tr.alphaEqF_typed, ``Pipeline.Surface.Tr.elabFx_typed_of_tr,
   -- M3: the lowering to spock_ir and its adequacy, and the verdicts through the IR
   ``Pipeline.IR.cmp_enc, ``Pipeline.IR.enc_inj, ``Pipeline.IR.EnvRel.put_fresh,
   ``Pipeline.IR.sim_e, ``Pipeline.IR.sim_a, ``Pipeline.IR.lowerModel_lowers,

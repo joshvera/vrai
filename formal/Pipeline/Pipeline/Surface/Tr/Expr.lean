@@ -18,8 +18,9 @@ rest of the caller's block: the rest is translated again at each step of the cal
 step's typing context. Expressions and steps are one mutual block because `enabled(a)` is an
 expression over the step `a`.
 
-What it does not translate yet it refuses with `translator: not yet ..`; operations of an
-effect's handler (the effect form) are refused.
+What it does not translate yet it refuses with `translator: not yet ..`. In the effect form
+(`Tr/Fx.lean`) a call of a bound handler's action from outside the handler, in a `let`, is an
+operation (`Alg.op`), and a handle is a Boolean (`St.opaqueTys`).
 -/
 
 namespace Pipeline.Surface.Tr
@@ -44,6 +45,13 @@ def wrapLetsA {Φ} {F : TyEnv → Type} (alg : Alg Φ F) : List (PLet Φ) → (�
   | [], Γ, body => body Γ
   | l :: ls, Γ, body => do
     return alg.letAct l.x (← l.v Γ) (← wrapLetsA alg ls (Γ.extend l.x l.ty) body)
+
+/-- In the effect form a handle is not the handler's state: a field or a function of a handler
+read outside its own actions is refused (`Elab.readsHandler`). -/
+def readsHandler (cx : Cx) : CTy → E Unit
+  | .def_ id => if cx.st.opaqueTys.contains id then
+      throw s!"translator: {cx.fn} reads the handler's state" else pure ()
+  | _ => pure ()
 
 /-- The action that `key` names, with its parameter and result types in `check`'s terms. -/
 def actionOf (cx : Cx) (key : String) :
@@ -130,9 +138,14 @@ def tr : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → E (STm Φ 
       return ⟨τ, Tm.ite c a b⟩
     | .block (.mk stmts tail _) => trBlock fuel Φ Γ cx stmts tail
     | .field base f =>
-      let fs ← cx.structFields (← cx.checkTy base.sp)
+      let c ← cx.checkTy base.sp
+      readsHandler cx c
+      let fs ← cx.structFields c
       let some i := fs.findIdx? (·.name == f.text)
-        | throw s!"translator: not yet a derived field {f.text}"
+        | match cx.st.resAt.get? (cx.unit, f.span.lo, f.span.hi) with
+          -- A derived field: its function of the struct, inlined (`Elab.inlineE`).
+          | some (.fn key) => inlineFn fuel Φ Γ cx key (some (← tr fuel Φ Γ cx base)) (some base) []
+          | _ => throw s!"translator: no field {f.text}"
       let ts ← fs.mapM fun fd => cx.lay fd.ty
       Tm.field ts i (← trAt fuel Φ Γ cx (Front.tupTy ts) base)
     | .component base i _ =>
@@ -671,6 +684,7 @@ def trMethod : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → _roo
     E (STm Φ Γ)
   | 0, _, _, _, _, _, _ => fuelErr
   | fuel + 1, Φ, Γ, cx, recv, m, args => do
+    readsHandler cx (← cx.checkTy recv.sp)
     let r ← tr fuel Φ Γ cx recv
     if let some (.fn key) := cx.st.resAt.get? (cx.unit, m.span.lo, m.span.hi) then
       return ← inlineFn fuel Φ Γ cx key (some r) (some recv) args
@@ -957,7 +971,28 @@ def trLet : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv → Ty
       let k : (Γ' : TyEnv) → STm Φ Γ' → E (F Γ') := fun Γ' w => do
         return alg.letAct tmp (← w.at ret "an action's value") (← wrapLetsA alg r.lets (Γ'.extend tmp ret) fun Γ'' =>
           trBlockA fuel Φ Γ'' r.cx F alg out rest tail)
-      inlineA fuel Φ Γ cx F alg key recv args ⟨k⟩
+      match cx.st.fxOps.lookup key with
+      | none => inlineA fuel Φ Γ cx F alg key recv args ⟨k⟩
+      | some opn =>
+        -- An operation of the effect form (`Elab.elabLetCall`): its arguments, its result
+        -- bound, and a handle (`preE`) where the source has the handler. The receiver is not
+        -- evaluated: the handler's state is not a value of the workload.
+        let (f, _, params, _) ← actionOf cx key
+        let pts ← (if f.selfParam.isSome then params.drop 1 else params).mapM cx.lay
+        if args.length != pts.length then throw "translator: wrong number of arguments"
+        let xs ← (pts.zip args).mapM fun (t, .mk _ a) => do
+          return (⟨t, ← trAt fuel Φ Γ cx t a⟩ : STm Φ Γ)
+        let arg ← tupOf pts xs
+        let res := cx.name s!"__r{fuel}"
+        let rTy ← match retC with
+          | .def_ _ => pure .bool
+          | .tuple (_ :: rest@(_ :: _)) => do pure (Front.tupTy (← rest.mapM cx.lay))
+          | _ => throw s!"translator: the operation {opn} returns neither its handler nor a pair with it"
+        let Γr := Γ.extend res rTy
+        let value : STm Φ Γr ← match retC with
+          | .def_ _ => pure ⟨.bool, Tm.boolLit false⟩
+          | _ => do pure ⟨.pair .bool rTy, Tm.pair (Tm.boolLit false) (← varAt res rTy)⟩
+        alg.op opn (Front.tupTy pts) rTy arg res (← k Γr value)
     | none =>
       let e ← tr fuel Φ Γ cx v
       match pat with
@@ -1072,6 +1107,8 @@ def inlineA : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv → 
   | fuel + 1, Φ, Γ, cx, F, alg, key, recv, args, out => do
     let (f, u, params, retC) ← actionOf cx key
     let fname := f.name.text
+    if (cx.st.fxOps.lookup key).isSome then
+      throw s!"translator: the operation {key} where its result is not bound by a let"
     if cx.stack.contains fname then throw (recErr fname)
     let ptys ← params.mapM cx.lay
     let ret ← cx.lay retC

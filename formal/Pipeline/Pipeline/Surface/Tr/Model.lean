@@ -91,6 +91,8 @@ def tyOk {Φ} (cx : Cx) (main : Nat) : Nat → CTy → SOpen Φ → E (Option (O
         let s ← seqElems s!"type_ok.s{fuel}" s!"type_ok.i{fuel}" (← (← v Γ).at (.seq τt) "a sequence")
         return Tm.forallIn x s (← p (Γ.extend x τt))
     | .def_ id =>
+      -- A handle of the effect form is no value with ranges.
+      if cx.st.opaqueTys.contains id then return none
       match cx.st.types[id]?, cx.st.typeUnits[id]? with
       | some { kind := .atoms _, .. }, _ | some { kind := .abstract, .. }, _ => return none
       | some { kind := .struct fs, .. }, some u =>
@@ -113,21 +115,33 @@ def tyOk {Φ} (cx : Cx) (main : Nat) : Nat → CTy → SOpen Φ → E (Option (O
             pts 0 Γ (← (← v Γ).at (Front.sumTy pts) "a variant")
       | _, _ => throw "translator: an unknown type"
 
+/-- How a model's steps are read: as actions (`Steps.act`), or in the effect form as actions
+with operations (`Tr/Fx.lean`). -/
+structure Steps where
+  F : TyEnv → Type
+  alg : Alg .empty F
+  out : Out .empty F
+
+/-- Steps as actions yielding states of type `S`. -/
+def Steps.act (S : Ty) : Steps := ⟨_, Alg.act .empty S, Out.top S⟩
+
 /-- A fairness condition: whether it is strong, and its action. -/
-structure TFair (Φ : FnTyEnv) (Γ : TyEnv) (S : Ty) where
+structure TFairF (F : TyEnv → Type) (Γ : TyEnv) where
   strong : Bool
-  act : Ta Φ Γ S
+  act : F Γ
+
+abbrev TFair (Φ : FnTyEnv) (Γ : TyEnv) (S : Ty) := TFairF (fun Γ => Ta Φ Γ S) Γ
 
 /-- A fairness setting (`Elab.elabFair`): `weakly_fair(a)` and `strongly_fair(a)` of an action
 of the state or a closure over it, lists of them, `all x: D { .. }` over a closed domain, and
 functions without parameters that return them. -/
-def trFair (S : Ty) : Nat → (Γ : TyEnv) → Cx → SExpr → E (List (TFair .empty Γ S))
+def trFairIn (sp : Steps) : Nat → (Γ : TyEnv) → Cx → SExpr → E (List (TFairF sp.F Γ))
   | 0, _, _, _ => fuelErr
   | fuel + 1, Γ, cx, e => do
     match e with
-    | .mk (.seq es) _ => return (← es.mapM (trFair S fuel Γ cx)).flatten
-    | .mk (.block (.mk [] tail _)) _ => trFair S fuel Γ cx tail
-    | .mk (.call (.mk (.path ⟨[kind], _⟩) _) [.mk none a]) sp =>
+    | .mk (.seq es) _ => return (← es.mapM (trFairIn sp fuel Γ cx)).flatten
+    | .mk (.block (.mk [] tail _)) _ => trFairIn sp fuel Γ cx tail
+    | .mk (.call (.mk (.path ⟨[kind], _⟩) _) [.mk none a]) sp' =>
       let strong ← match kind.text with
         | "weakly_fair" => pure false
         | "strongly_fair" => pure true
@@ -135,22 +149,22 @@ def trFair (S : Ty) : Nat → (Γ : TyEnv) → Cx → SExpr → E (List (TFair .
       match a with
       | .mk (.path p) _ =>
         let key := pathKey cx.st cx.unit p
-        let act ← inlineA 1000 .empty Γ cx _ (Alg.act .empty S) key (some (.mk .selfValue sp)) []
-          (Out.top S)
+        let act ← inlineA 1000 .empty Γ cx _ sp.alg key (some (.mk .selfValue sp')) [] sp.out
         return [⟨strong, act⟩]
       | .mk (.closure [.mk x _ _] body) _ =>
-        let act ← trA 1000 .empty Γ (cx.bindVar x.text "self") _ (Alg.act .empty S) (Out.top S) body
+        let act ← trA 1000 .empty Γ (cx.bindVar x.text "self") _ sp.alg sp.out body
         return [⟨strong, act⟩]
       | _ => throw "translator: fairness: not an action or a closure over the state"
-    | .mk (.quant .all [] (.mk [] body _)) _ => trFair S fuel Γ cx body
-    | .mk (.quant .all (.mk pat dom _ :: bs) body) sp =>
+    | .mk (.quant .all [] (.mk [] body _)) _ => trFairIn sp fuel Γ cx body
+    | .mk (.quant .all (.mk pat dom _ :: bs) body) sp' =>
       let (d, c, _) ← binderDom 1000 .empty Γ cx pat.sp dom
       let t ← setElem "fairness" d.ty
       let (v, lets, cx') ← bindPat (Φ := .empty) 1000 cx pat c t
       if !lets.isEmpty then throw "translator: fairness over a pattern"
       let elems : List (Tm .empty Γ t) ← closedElems "fairness" t d.tm.e
-      let inner ← trFair S fuel (Γ.extend v t) cx' (.mk (.quant .all bs body) sp)
-      return (elems.map fun e => inner.map fun f => (⟨f.strong, Ta.letAct v e f.act⟩ : TFair _ _ _)).flatten
+      let inner ← trFairIn sp fuel (Γ.extend v t) cx' (.mk (.quant .all bs body) sp')
+      return (elems.map fun e => inner.map fun f =>
+        (⟨f.strong, sp.alg.letAct v e f.act⟩ : TFairF _ _)).flatten
     | .mk (.path p) _ =>
       let key := pathKey cx.st cx.unit p
       let some (f, u) := cx.st.fnDefs.get? key | throw s!"translator: fairness: no function {key}"
@@ -158,8 +172,11 @@ def trFair (S : Ty) : Nat → (Γ : TyEnv) → Cx → SExpr → E (List (TFair .
         throw s!"translator: fairness: {key} takes parameters"
       let .mk stmts tail _ := f.body
       if !stmts.isEmpty then throw s!"translator: fairness: {key} has statements"
-      trFair S fuel Γ { cx with unit := u, fn := f.name.text } tail
+      trFairIn sp fuel Γ { cx with unit := u, fn := f.name.text } tail
     | _ => throw "translator: fairness: not a list of fairness conditions"
+
+def trFair (S : Ty) (fuel : Nat) (Γ : TyEnv) (cx : Cx) (e : SExpr) : E (List (TFair .empty Γ S)) :=
+  trFairIn (Steps.act S) fuel Γ cx e
 
 /-- The model's entries, with a `spec` entry replaced by the spec's (`Elab.entriesOf`). -/
 def entriesOf (st : _root_.Surface.Check.St) : List _root_.Surface.ModelEntry :=
@@ -201,15 +218,20 @@ def statePred (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (ref : SExpr) :
     E (Tm .empty (Pipeline.Model.selfTy S) .bool) :=
   statePredIn st S (fun _ => none) ref
 
-/-- `stepAct` of a function `check` resolved. -/
-def stepActOf (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (fu : _root_.Surface.FnItem × Nat)
-    (Γ : TyEnv) (withSelf : Bool) : E (Ta .empty Γ S) := do
+/-- The step a function `check` resolved takes, read by `sp`. -/
+def stepIn (sp : Steps) (st : _root_.Surface.Check.St) (fu : _root_.Surface.FnItem × Nat)
+    (Γ : TyEnv) (withSelf : Bool) : E (sp.F Γ) := do
   let (f, u) := fu
   let fname := f.name.text
   let cx : Cx := { st, unit := u, fn := fname, self := if withSelf then some "self" else none,
                    stack := [fname] }
   let .mk stmts tail _ := f.body
-  trBlockA 1000 .empty Γ cx _ (Alg.act .empty S) (Out.top S) stmts tail
+  trBlockA 1000 .empty Γ cx _ sp.alg sp.out stmts tail
+
+/-- `stepAct` of a function `check` resolved. -/
+def stepActOf (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (fu : _root_.Surface.FnItem × Nat)
+    (Γ : TyEnv) (withSelf : Bool) : E (Ta .empty Γ S) :=
+  stepIn (Steps.act S) st fu Γ withSelf
 
 /-- The action `init` (over no variables) or `next` (over `self`) of a model
 (`Elab.elabParts`). -/

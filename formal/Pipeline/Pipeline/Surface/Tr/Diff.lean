@@ -2,6 +2,7 @@ import Surface.Json
 import Pipeline.Surface.Cli
 import Pipeline.Surface.Erase
 import Pipeline.Surface.Tr.Sym
+import Pipeline.Surface.Tr.FxAlpha
 import Pipeline.Typing
 
 /-!
@@ -91,6 +92,34 @@ def symParts (st : _root_.Surface.Check.St) (file : File) (deps : List (String �
           s!"{t.consts.length} {repr t.sym}", s!"{e.consts.length} {repr e.sym}"))
   model ++ refines
 
+/-- The effect form `elab` gives (`Elab.elabFxFull`), against the translator's (`trFx`). -/
+def fxParts (st : _root_.Surface.Check.St) (file : File) (deps : List (String × File))
+    (m : String) : List Part :=
+  if st.effects.isEmpty then [] else
+  match elabFxFull file m defaultFuel deps with
+  | .error _ => []
+  | .ok e => [.cmp "effect form" do
+      let t ← trFx st file m
+      let F := t.F
+      let G := e.model
+      let fields := [("ops", alphaOps F.ops G.ops), ("assumes", alphaList F.assumes G.assumes),
+        ("init", alphaEqF alphaFuel [] [] F.init G.init),
+        ("next", alphaEqF alphaFuel [] [] F.next G.next),
+        ("invs", alphaList F.invs G.invs), ("hinvs", alphaList F.hinvs G.hinvs),
+        ("fairness", alphaFairF F.fairness G.fairness), ("deadlock", F.deadlock == G.deadlock),
+        ("props", F.props.length == G.props.length &&
+          (F.props.zip G.props).all fun (a, b) => alphaTemp [] a b),
+        ("state", t.state == e.state), ("carrier", t.carrier == e.carrier),
+        ("fields", t.fields == e.fields), ("invNames", t.invNames == e.invNames),
+        ("propNames", t.propNames == e.propNames),
+        ("propErrs", t.propErrs.map (·.1) == e.propErrs.map (·.1)),
+        ("ignored", t.ignored == e.ignored)]
+      let bad := (fields.filter (!·.2)).map (·.1)
+      -- `alpha` is the hypothesis of `elabFx_typed_of_tr`: `elab`'s effect form is then typed
+      return (bad.isEmpty && F.alpha G,
+        s!"{bad}: {repr F.ops.length} ops {repr F.init} {t.invNames} {t.ignored}",
+        s!"{repr G.ops.length} ops {repr G.init} {e.invNames} {e.ignored}")]
+
 /-- The parts of a model to compare: each of `elab`'s, with the translator's in its place. -/
 def parts (st : _root_.Surface.Check.St) (c : CTy) (S : TypedTLA.Ty) (main : Nat)
     (elabd : Elabd) : List Part :=
@@ -156,6 +185,10 @@ def fullDiffs (t : TFull) (r : Elabd) : List String :=
 
 def trdiff (graphs : String) : IO UInt32 := do
   let show_ := (← IO.getEnv "TRDIFF_SHOW").isSome
+  -- Also the models `lower.rs` rejects, where `elab` accepts them (`check` may too: it does not
+  -- mirror every effect check).
+  let all := (← IO.getEnv "TRDIFF_ALL").isSome
+  let mut fxForms : Nat := 0
   let mut same : Nat := 0
   let mut differ : List String := []
   let mut refused : Std.HashMap String Nat := {}
@@ -175,7 +208,7 @@ def trdiff (graphs : String) : IO UInt32 := do
       | .ok a => some ((sf.module.getD "").replace "/" "::", a)
       | .error _ => none
     for (m, rust) in g.lowered do
-      if rust.isSome then continue
+      if rust.isSome && !all then continue
       let .ok r := elabFull f m defaultFuel deps | continue
       let skip (why : String) : IO Unit := do
         if show_ then IO.eprintln s!"not compared {entry.path} {m}: {why}"
@@ -188,7 +221,8 @@ def trdiff (graphs : String) : IO UInt32 := do
           | .ok r => pure r
           | .error e => skip e; notCompared := notCompared + 1; continue
         let .ok (_, main) := refFn st initRef | skip "init"; notCompared := notCompared + 1; continue
-        pure (parts st c S main r ++ refineParts st f deps m ++ symParts st f deps m)
+        pure (parts st c S main r ++ refineParts st f deps m ++ symParts st f deps m ++
+          fxParts st f deps m)
       models := models + 1
       let mut whole := true
       for p in ps do
@@ -199,6 +233,7 @@ def trdiff (graphs : String) : IO UInt32 := do
           | .cmp n r => (n, r)
           | .temp n t e => (n, t.map fun (t : String × Temp) =>
               (t.1 == e.1 && alphaTemp [] t.2 e.2, s!"{repr t}", s!"{repr e}"))
+        if name == "effect form" then fxForms := fxForms + 1
         match res with
         | .ok (true, _, _) => same := same + 1
         | .ok (false, t, e) =>
@@ -221,7 +256,7 @@ def trdiff (graphs : String) : IO UInt32 := do
         | .error err =>
           differ := s!"{entry.path} {m}: the model ({err})" :: differ
   IO.println (Json.mkObj [("models", toJson models), ("typed", toJson typed), ("not_compared", toJson notCompared),
-    ("compared", toJson compared), ("same", toJson same),
+    ("compared", toJson compared), ("effect_forms", toJson fxForms), ("same", toJson same),
     ("differ", toJson differ.length),
     ("refused", toJson (refused.fold (fun n _ k => n + k) 0))]).compress
   for (reason, n) in refused.toList.mergeSort (fun a b => a.2 ≥ b.2) do

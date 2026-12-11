@@ -736,12 +736,33 @@ equality up to bound names keeps typing (`alphaEq_typed`, `alphaEqA_typed`), so
 translator's (`Model.alpha`, the check `trdiff` runs): today every model `elab` accepts. `trFull` (`Tr/Full.lean`) gives the rest of `elab`'s result: temporal properties as `Temp`
 with a typing (`TempTyped`, `Tr/Props.lean`), the `Stab` and leads-to predicates, the names
 lists and the ignored settings; `trdiff` compares all of it (corpus: 115 properties, all
-equal). The
-decided next step (Dec 11) is to replace `elab` by the translator, with the verdicts that
+equal). `trRefine` (`Tr/Refine.lean`) gives each refinement with its spec and mapping, typed
+(`refine_typed_of_tr`), and `Tr/Sym.lean` the model and refinements under a `symmetry`
+setting; `check` records the refinements (`St.refined`), and the translator numbers atoms by
+block (`St.atomBases`).
+
+The effect form: `FActTyped O Φ Γ a τ` (`Pipeline/FxTyping.lean`) types an action with
+operations, an operation `n` by `O n = some (a, r)`, its argument and result types, and
+`FxModel.Typed F W H O` a model with effects: the workload at state type `W`, in which a handle
+is `preE`, a Boolean; each operation's handler action from `hV : H, aV : a` to `H × r`. It is
+stated per operation, not as `Model.Typed` of `F.subst`, since the handler's state is `preE`
+before `init`. `trFx` (`Tr/Fx.lean`) translates the effect form from `check`'s tree: `check`
+records the bound interfaces (`St.effects`); the workload is read with the handlers' structs
+laid out as Booleans (`St.opaqueTys`) and their actions as operations (`St.fxOps`), which the
+step algebra builds as `FAct.op` (`Alg.op`); each handler action is read with its own struct
+in the clear. The handle discipline is `elab`'s (`Handles.check`). `trFx_typed` holds by
+construction, and `elabFx_typed_of_tr` (`Tr/FxAlpha.lean`) types `elab`'s effect form where
+`trdiff` finds it equal: 34 corpus effect forms and 41 of spock's effect test cases (CI), all
+equal. Where Rust rejects, the translator differs from `elab` on one case,
+`t_field_map_key_iface`: `elab`'s declared-types invariant ranges over a map's keys that are
+handles and reads the handler's fields from them, where the translator, correctly, has none.
+Not covered: two fields of one interface (`ok_same_iface`), which `FxModel` (one handler
+state) does not express.
+
+The decided next step (Dec 11) is to replace `elab` by the translator, with the verdicts that
 run `elab` in the kernel moved to compiled checking, since `check`'s string-keyed hash maps
-do not reduce in the kernel. What remains: the translator
-replaces `elab` (whose effect-form and refinement routes it does not yet cover), and (B),
-that the translation succeeds whenever `check` accepts, except at a stated fuel limit.
+do not reduce in the kernel. What remains: switching `elab`'s callers to the translator, and
+(B), that the translation succeeds whenever `check` accepts, except at a stated fuel limit.
 
 ## Status after S2
 
