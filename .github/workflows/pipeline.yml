@@ -106,6 +106,7 @@ jobs:
         run: |
           extra="../ci/fair/gate.spock ../ci/fair/gate_spec.spock ../ci/vacuous/phantom.spock ../ci/vacuous/tick_spec.spock ../ci/overflow/overflow.spock ../ci/live/token_ring_bump.spock"
           extra="$extra ../ci/effects/ring_mutants.spock ../ci/effects/ring_spec.spock ../ci/effects/ring_strict.spock"
+          extra="$extra ../ci/errs/abs_specs.spock ../ci/errs/counter.spock"
           mkdir -p ../ast-again ../ir-again
           ./target/release/examples/ast_dump ../ast-again $(cat ../specs.txt) $extra > /dev/null
           ./target/release/examples/ir_dump ../ir-again $(cat ../specs.txt) $extra > /dev/null
