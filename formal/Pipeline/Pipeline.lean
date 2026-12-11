@@ -17,6 +17,7 @@ import Pipeline.Refine
 import Pipeline.Scc
 import Pipeline.RefineVerify
 import Pipeline.ProofCert
+import Pipeline.ShallowCert
 import Pipeline.SymEval
 import Pipeline.Proofs.Refine
 import Pipeline.Proofs.ConstrainedRefine

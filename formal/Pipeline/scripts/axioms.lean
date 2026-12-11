@@ -154,6 +154,8 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   -- F0017 ML-L: `SimOut` and `LeadsToFC`, their certificates, and `four`'s refinement of
   -- AsyncTerminationDetection and its leads-to, under its constraint and its fairness
   ``Pipeline.ExitRep.single, ``Pipeline.SafeCertC.leadsToFC, ``Pipeline.RefCertC.simOut,
+  -- F0017 M2b: the safety certificate of a shallow model
+  ``Pipeline.ShallowCert.safeC,
   ``Pipeline.Surface.OfElabLeads.of_parts,
   ``Pipeline.Proofs.Ewd998.refine_elab, ``Pipeline.Proofs.Ewd998.leads_elab,
   ``Pipeline.Proofs.Ewd998.fair_eq, ``Pipeline.Proofs.Ewd998.tdnext_eq,

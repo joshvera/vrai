@@ -1,5 +1,5 @@
 import Pipeline.SymEval
-import Pipeline.ProofCert
+import Pipeline.ShallowCert
 import Pipeline.Proofs.Ewd998.Model
 import Pipeline.Proofs.Ewd998.Shallow
 import Pipeline.Surface.Verify
@@ -189,39 +189,38 @@ theorem init_enc {s : Val} (h : four.Init s) : ∃ x ∈ inits, s = enc x := by
   obtain ⟨x, hx, rfl⟩ := List.mem_map.1 h
   exact ⟨x, hx, rfl⟩
 
+/-- **The shallow model of `four`** with its equations and verification conditions. -/
+def shallow : ShallowCert four where
+  St := St
+  enc := enc
+  C := C
+  decC := inferInstance
+  I := I
+  Good := Good
+  inits := inits
+  succs := succs
+  noStepCons := rfl
+  noStepProps := rfl
+  assumes := fun φ hφ => by
+    have hφ : φ ∈ [fourAssume0] := hφ
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hφ
+    subst hφ
+    ev_four [fourAssume0]
+  init_eq := init_eq
+  inits_ne := by decide
+  stateIn_eq := stateIn_enc
+  next_eq := next_eq
+  holds := holds_enc
+  quiet := fun _ _ _ => ShallowCert.quiet_of_deadlock rfl _
+  init_inv := init_inv
+  good_of := good_of
+  step_inv := fun x hC hI y hy => by
+    have h := step_inv x hC hI y hy
+    exact ⟨by unfold Good at h; exact h.1, h⟩
+
 /-- **The safety certificate of `four`**: the constraint and the inductive invariant
 `type_ok`, `inv`, `qb`, at encoded states. -/
-def cert : SafeCertC four where
-  Inv := Inv
-  global := by
-    refine ⟨⟨fun φ hφ => ?_, by rw [init_eq], ?_⟩, fun s hs => ?_⟩
-    · have hφ : φ ∈ [fourAssume0] := hφ
-      simp only [List.mem_cons, List.not_mem_nil, or_false] at hφ
-      subst hφ
-      ev_four [fourAssume0]
-    · refine ⟨enc (inits.head (by decide)), ?_⟩
-      rw [Model.Init, init_eq]
-      exact List.mem_map_of_mem (List.head_mem _)
-    · obtain ⟨x, hx, rfl⟩ := init_enc hs
-      simp [Model.InitOk, stateIn_enc, (init_inv x hx).1]
-  init := fun s hs => by
-    obtain ⟨x, hx, rfl⟩ := init_enc hs.1
-    exact ⟨x, rfl, init_inv x hx⟩
-  step := fun s s' hs hN => by
-    obtain ⟨x, rfl, hC, hI⟩ := hs
-    obtain ⟨y, hy, rfl⟩ := next_enc hC hI hN.1
-    have hG := step_inv x hC hI y hy
-    unfold Good at hG
-    have hM := hN.2
-    rw [inModel_enc] at hM
-    exact ⟨y, rfl, by simpa using hM, hG.1⟩
-  local_ := fun s hs => by
-    obtain ⟨x, rfl, hC, hI⟩ := hs
-    refine ⟨congrArg Prod.snd (next_eq x hC hI),
-      holds_enc x (good_of x hC hI), fun h => absurd h (by decide), fun s' hN => ?_⟩
-    obtain ⟨y, hy, rfl⟩ := next_enc hC hI hN
-    refine ⟨by rw [inModel_enc]; simp, fun _ => holds_enc y (step_inv x hC hI y hy),
-      fun _ φ hφ => absurd hφ List.not_mem_nil⟩
+def cert : SafeCertC four := shallow.safeCertC
 
 /-- **`ewd998.spock`'s `four` is safe under its constraint** (N = 4, 219 million states by
 TLC's count), by an inductive invariant and no enumeration: at every state reachable in the

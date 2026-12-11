@@ -456,7 +456,16 @@ Done: the first exit [impl, measured; Lean 4.36, 4 cores, on `205fbae`]. Not don
 - **Not run**: the whole package and `scripts/axioms.lean` (which imports it); the new names were audited by the same check on `Live.lean` alone. The CI steps that regenerate `Model.lean` and the syntax trees were run by hand and agree.
 - **Left.** The strong instance (`sfr`) and `subActB` with its negative (`phantom` `stuck`). `Live.lean` is for N = 4, as `Four.lean` is. `ElabRefines → ElabRefinesC` on a plain model is not proved (`SimOut` there follows from machine closure). No enumerating checker concludes `ConstrainedRefines`, `SimOut` or `LeadsToFC`.
 
-**M2b. Generic generator (about 3 months).** Gate: Josh reviews M2a's report. Exit: M2a's and ML-L's theorems regenerated with no per-spec proof, and `lock_hs/two_procs` at both indices.
+**M2b. Generic generator (about 3 months).** Gate lifted by Josh on 2026-12-11 ("Start M2b now"). Exit: M2a's and ML-L's theorems regenerated with no per-spec proof, and `lock_hs/two_procs` at both indices.
+
+Design [prop]. Everything specific to `four` in M2a and ML-L is of three kinds: the shallow model (`St`, `enc`, `C`, `I`, `inits`, `succs`, 147 generated lines by an ewd998-only script), the lemma lists and case splits that `sym_eval` and `grind` need (`ev_four`, `open_state`, the range and update lemmas), and the assembly of the certificate from the equations (`cert`, `holds_enc`, `next_enc`, `init_enc`, about 100 lines). M2b removes each kind:
+
+1. **Assembly once.** A structure `ShallowCert M` holds `St`, `enc`, `C`, `I`, `Good`, `succs`, `inits` and the equations (`con_eq`, `next_eq`, `inv_eq` per invariant, `init_eq`) and VCs (`step_inv`, `init_inv`, `good_of`); `ShallowCert.safeCertC : SafeCertC M` is proved once. The same for `LiveCertC` with the mapping, the spec's shallow model and the ranking.
+2. **The layout from the initial states.** `enc` is read off `init`'s values, which the kernel already computes: a Boolean or an integer is a field, a pair is two, a map keeps its keys and makes each value a field, and a variant whose payloads are all the same constant is an enumeration (a Boolean for two constructors). No type information from `elab` is needed, and nothing about the layout is trusted: `next_eq` proves that every successor is `enc` of something. Sets, sequences and maps whose keys change are refused.
+3. **The shallow model from `sym_eval`, not from a second evaluator.** A command runs `sym_eval` on `evalActionM next (env (enc x))` under the hypotheses `C x`, `I x` and the bounds of one more step, and defines `succs` as the list it reaches, with `next_eq` as the proof `simp` produced. The same for the constraint, the invariants and `inductive` (each a Boolean term `b x`, so `C x := b x = true`). Where `simp` stops at a range or a sum with a bound that depends on the state, the command splits on the field's values, which `I` bounds (`open_state` today). There is one evaluator; the generated terms are whatever it reaches.
+4. **The VCs by one tactic**: open the state, split as in 3, `simp only` on the definitions, `grind`. M2a closed 96 of 96 and ML-L all of its VCs this way.
+
+Slices, each a commit with its measurement: S1 assembly for safety; S2 layout; S3 derivation command and `four` safety regenerated, then N = 3 and 5; S4 liveness assembly and `elab` reading `rankings`; S5 `four`'s refinement and leads-to regenerated, and `sfr`; S6 `lock_hs/two_procs`.
 
 **Dropped.** Rev 5's M1b (guarded models). M2e and X1, as in rev 5.
 
