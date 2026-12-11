@@ -1,5 +1,7 @@
 import Pipeline.Surface.Tr.Full
-import Pipeline.Surface.Elab
+import Pipeline.Surface.Limits
+import Pipeline.Surface.Entries
+import Pipeline.Surface.Handles
 import Pipeline.Surface.Erase
 
 /-!

@@ -3,21 +3,14 @@ import Pipeline.Surface.Tr.Reading
 import Pipeline.Surface.GenG.Ewd840
 import Pipeline.Surface.GenG.PcrProduct
 import Pipeline.Surface.GenG.PcrStages
-import Pipeline.Surface.Gen.PcrStages
-import Pipeline.Surface.Gen.PcrClean
 import Pipeline.Surface.GenG.Paxos
 import Pipeline.Surface.GenG.Voting
 import Pipeline.Surface.GenG.VoucherTransaction
 import Pipeline.Surface.GenG.Barriers
 import Pipeline.Surface.GenG.GermanControl
-import Pipeline.Surface.Gen.GermanControl
-import Pipeline.Surface.Gen.GermanCmpWithMutex
 import Pipeline.Surface.GenG.GermanData
 import Pipeline.Surface.GenG.WriteThroughCache
-import Pipeline.Surface.Gen.InternalMemory
 import Pipeline.Surface.GenG.SchedulingAllocator
-import Pipeline.Surface.Gen.SchedulingAllocator
-import Pipeline.Surface.Gen.SimpleAllocator
 import Pipeline.Surface.GenG.AllocatorImplementation
 import Pipeline.Surface.GenG.Tlcmc
 import Pipeline.Surface.GenG.VoteProof
@@ -35,11 +28,6 @@ representatives.
 namespace Pipeline.Proofs.ElabRefine
 
 open Pipeline.Surface
-
-def pcrDeps : List (String × File) := [("pcr_stages", Gen.pcrStages), ("pcr_clean", Gen.pcrClean)]
-
-def germanDeps : List (String × File) :=
-  [("german_control", Gen.germanControl), ("german_cmp_with_mutex", Gen.germanCmpWithMutex)]
 
 /-- **`ewd840.spock`, `ring_of_3`, refines `sync_termination_detection::main`** via
 `State::as_td` (302 states): under `weakly_fair(State::system)`, the spec's
@@ -96,11 +84,6 @@ theorem germanDataControl : ElabRefines (Tr.Frontend.ofJson GenG.germanData) "tw
   elabRefinesN (by native_decide)
 
 /-! ## Sequences, recursive functions and patterns -/
-
-def memoryDeps : List (String × File) := [("internal_memory", Gen.internalMemory)]
-
-def allocatorDeps : List (String × File) :=
-  [("scheduling_allocator", Gen.schedulingAllocator), ("simple_allocator", Gen.simpleAllocator)]
 
 /-- **`write_through_cache.spock`, `two_procs`, refines `internal_memory::main`** via
 `State::as_internal` (5,196 states). The queue to memory is a sequence, and `vmem` folds it

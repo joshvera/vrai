@@ -64,17 +64,6 @@ theorem ofElab_model {fe : Frontend} {name : String} {P : Model → Prop} {M : M
     have hm : r.model = M := Except.ok.inj h
     exact ⟨r, he, hm ▸ hP⟩
 
-/-- A model that `elabModel` gives is the one `Frontend.elab` means. -/
-theorem ofElab_elab {file : File} {name : String} {P : Model → Prop} {M : Model}
-    (h : elabModel file name = .ok M) (hP : P M) : OfElab (.elab file []) name P := by
-  unfold elabModel at h
-  simp only [Frontend.elab]
-  cases hf : elabFull file name defaultFuel [] with
-  | error e => simp [hf, Functor.map, Except.map] at h
-  | ok e =>
-    simp only [hf, Functor.map, Except.map, Except.ok.injEq] at h
-    exact ⟨e.toMeaning, by simp [hf, Functor.map, Except.map], h ▸ hP⟩
-
 /-- `ElabSafe` is `ElabSafeC` of a model that has no constraints. -/
 theorem ElabSafe.safeC {fe : Frontend} {name : String} (h : ElabSafe fe name) :
     ElabSafeC fe name :=

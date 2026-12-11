@@ -14,36 +14,22 @@ import Pipeline.Surface.GenG.SeatReservations
 import Pipeline.Surface.GenG.Fifo
 import Pipeline.Surface.GenG.Tcp
 import Pipeline.Surface.GenG.IncrementLocked
-import Pipeline.Surface.Gen.IncrementAbstract
-import Pipeline.Surface.Gen.IncrementRacy
 import Pipeline.Surface.GenG.IncrementSeq
 import Pipeline.Surface.GenG.Peterson
-import Pipeline.Surface.Gen.Peterson
-import Pipeline.Surface.Gen.Lock
 import Pipeline.Surface.GenG.LockHs
 import Pipeline.Surface.GenG.Voting
 import Pipeline.Surface.GenG.EffectsTokenRing
 import Pipeline.Surface.GenG.Gate
-import Pipeline.Surface.Gen.GateSpec
 import Pipeline.Surface.GenG.Phantom
-import Pipeline.Surface.Gen.TickSpec
 import Pipeline.Surface.GenG.Ewd840
-import Pipeline.Surface.Gen.SyncTerminationDetection
 import Pipeline.Surface.GenG.PcrProduct
 import Pipeline.Surface.GenG.PcrStages
-import Pipeline.Surface.Gen.PcrStages
-import Pipeline.Surface.Gen.PcrClean
 import Pipeline.Surface.GenG.VoucherTransaction
 import Pipeline.Surface.GenG.Barriers
 import Pipeline.Surface.GenG.GermanControl
-import Pipeline.Surface.Gen.GermanControl
 import Pipeline.Surface.GenG.GermanData
-import Pipeline.Surface.Gen.GermanCmpWithMutex
 import Pipeline.Surface.GenG.WriteThroughCache
-import Pipeline.Surface.Gen.InternalMemory
 import Pipeline.Surface.GenG.SchedulingAllocator
-import Pipeline.Surface.Gen.SchedulingAllocator
-import Pipeline.Surface.Gen.SimpleAllocator
 import Pipeline.Surface.GenG.AllocatorImplementation
 import Pipeline.Surface.GenG.Tlcmc
 import Pipeline.Surface.GenG.VoteProof
@@ -151,7 +137,6 @@ partial def restrict : Action → List Nat → Action
 def moves (M : Model) (a : Action) (s : Val) : Bool :=
   (M.evA (Model.env s) a).1.any fun t => !veq t s
 
-
 def isFalseR (r : EvalRes) : Bool := match r with
   | .ok (.bool false) => true
   | _ => false
@@ -217,19 +202,6 @@ theorem overflowBounded_nonvac : checkElab (Tr.Frontend.ofJson GenG.overflow) "b
 theorem tokenRingBumpThree_nonvac : checkElab (Tr.Frontend.ofJson GenG.tokenRingBump) "three" nonvacSafe = true := by native_decide
 
 /-! ## The refinement verdicts -/
-
-def gateDeps : List (String × File) := [("gate_spec", Gen.gateSpec)]
-def tickDeps : List (String × File) := [("tick_spec", Gen.tickSpec)]
-def incrementDeps : List (String × File) :=
-  [("increment_abstract", Gen.incrementAbstract), ("increment_racy", Gen.incrementRacy)]
-def lockHsDeps : List (String × File) := [("lock", Gen.lock), ("peterson", Gen.peterson)]
-def pcrDeps : List (String × File) := [("pcr_stages", Gen.pcrStages), ("pcr_clean", Gen.pcrClean)]
-def germanDeps : List (String × File) :=
-  [("german_control", Gen.germanControl), ("german_cmp_with_mutex", Gen.germanCmpWithMutex)]
-def memoryDeps : List (String × File) := [("internal_memory", Gen.internalMemory)]
-def allocatorDeps : List (String × File) :=
-  [("scheduling_allocator", Gen.schedulingAllocator), ("simple_allocator", Gen.simpleAllocator)]
-def ewdDeps : List (String × File) := [("sync_termination_detection", Gen.syncTerminationDetection)]
 
 theorem incrementLocked0_nonvac : checkElabRefine (Tr.Frontend.ofJson GenG.incrementLocked) "two_threads" 0 nonvacRefine = true := by native_decide
 theorem incrementLocked1_nonvac : checkElabRefine (Tr.Frontend.ofJson GenG.incrementLocked) "two_threads" 1 nonvacRefine = true := by native_decide

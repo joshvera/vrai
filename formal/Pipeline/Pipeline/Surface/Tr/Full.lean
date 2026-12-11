@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Props
+import Pipeline.Surface.Meaning
 
 /-!
 # Everything `elab` makes of a model, from the translator (F0019 S4e)

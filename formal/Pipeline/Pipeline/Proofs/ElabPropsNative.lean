@@ -15,7 +15,6 @@ fairness is machine closed. By `native_decide`: each theorem carries the one axi
 namespace Pipeline.Proofs.ElabProps
 
 open Pipeline.Surface
-open Pipeline.Proofs.ElabRefine (allocatorDeps)
 
 /-- **`hour_clock.spock`, `live`** (LiveHourClock, 12 states): under `weakly_fair(next)`,
 infinitely many steps are `hc_nxt` steps that change the hour (`always_tick`, a step predicate

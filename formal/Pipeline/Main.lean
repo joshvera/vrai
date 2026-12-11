@@ -18,7 +18,6 @@ def usage : String :=
   "       pipeline count AST|GRAPH MODEL [MODULE=AST]...\n" ++
   "       pipeline lowercheck AST MODEL IR [MODULE=AST]...\n" ++
   "       pipeline verdict AST|GRAPH MODEL [MODULE=AST]...\n" ++
-  "       pipeline lean AST NAME SOURCE\n" ++
   "       pipeline leangraph GRAPH NAME SOURCE\n" ++
   "       pipeline refine AST|GRAPH MODEL K [MODULE=AST]...\n" ++
   "       pipeline props AST|GRAPH MODEL [MODULE=AST]...\n" ++
@@ -164,8 +163,5 @@ def main (args : List String) : IO UInt32 := do
       (fx := true))
   | ["leangraph", graph, name, source] =>
     IO.print (leanGraphModule source name (← IO.FS.readFile graph))
-    return 0
-  | ["lean", ast, name, source] =>
-    IO.print (leanModule source name (← load ast))
     return 0
   | _ => IO.eprintln usage; return 2

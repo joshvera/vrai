@@ -5,6 +5,9 @@ import Pipeline.Surface.SeqOps
 import Pipeline.Temp
 import Pipeline.Surface.Handles
 import Pipeline.Surface.Meaning
+import Pipeline.Surface.Limits
+import Pipeline.Surface.Entries
+import Pipeline.Surface.Encode
 
 /-!
 # `elabModel`: a `.spock` file's syntax tree to a Typed TLA model
@@ -167,9 +170,6 @@ it (a field or a function of the handler's struct, outside the handler) is refus
 def readsHandler (fn owner member : String) : String :=
   s!"{fn} reads the handler's state ({owner}.{member})"
 
-/-- An operation's name. -/
-def opName (iface op : String) : OpName := iface ++ "." ++ op
-
 /-- What `use m { .. }` gives the used file, as entries of a model of it: a type it leaves
 open gets the atoms the user's type has, and a constant the user's value. -/
 def givenEntries (sig : Sig) (m : String) : E (List ModelEntry) := do
@@ -260,61 +260,6 @@ def Cx.bind (cx : Cx) (x : String) (t : Ty) : Cx :=
 /-- The context of a constant's value: no locals. -/
 def Cx.top (cx : Cx) : Cx := { sig := cx.sig, fn := "const" }
 
-/-- Constructor `i` of `n`. -/
-def inject : Nat → Nat → TExpr → TExpr
-  | 0, 1, p => p
-  | 0, _, p => .inl p
-  | i + 1, n + 1, p => .inr (inject i n p)
-  | _, 0, p => p
-
-def payloadOf : List TExpr → TExpr
-  | [] => .boolLit false
-  | es => tup es
-
-/-- A match on a variant: one `(payload variable, body)` per constructor, in order. -/
-def matchChain (tmp : String) : TExpr → List (String × TExpr) → TExpr
-  | _, [] => .boolLit false
-  | s, [(x, b)] => .letIn x s b
-  | s, (x, b) :: rest => .matchSum s x b tmp (matchChain tmp (.var tmp) rest)
-
-def decr : TExpr → TExpr
-  | .intLit n => .intLit (n - 1)
-  | e => .sub e (.intLit 1)
-
-/-- The set `lo..<hi`: `lo..=hi-1` where `hi` is a literal and `hi - 1` a 64-bit integer, and
-otherwise `lo..=hi` without `hi`. Under checked integers `hi - 1` errs at the least 64-bit
-integer, where spock's `RangeSetExcl` is the empty set. -/
-def rangeExcl (lo hi : TExpr) : TExpr :=
-  match hi with
-  | .intLit n =>
-    if TypedTLA.inI64b (n - 1) then .rangeSet lo (.intLit (n - 1))
-    else .setDiff (.rangeSet lo hi) (setOf [hi])
-  | _ => .setDiff (.rangeSet lo hi) (setOf [hi])
-
-mutual
-/-- A value as a literal. -/
-def quote : TypedTLA.Val → Option TExpr
-  | .bool b => some (.boolLit b)
-  | .int n => some (.intLit n)
-  | .atom a => some (.atomLit a)
-  | .pair a b => do return .pair (← quote a) (← quote b)
-  | .inl v => .inl <$> quote v
-  | .inr v => .inr <$> quote v
-  | .set vs => setOf <$> quoteAll vs
-  | _ => none
-def quoteAll : List TypedTLA.Val → Option (List TExpr)
-  | [] => some []
-  | v :: vs => do return (← quote v) :: (← quoteAll vs)
-end
-
-/-- The depth of recursive functions: spock's (`SpockIR.maxDepth`; `Surface/Diff.lean` checks
-that the two are equal). A deeper call errs, so a verdict about the model excludes it. -/
-def recDepth : Nat := 100000
-
-/-- The mode of an elaborated model: checked 64-bit integers, as spock's engine, and spock's
-recursion depth. -/
-def elabCfg : TypedTLA.Cfg := { ints := .checked64, fuel := recDepth }
-
 /-- The inclusive bounds of the range type `lo..<hi`, whose bounds are closed. Where `hi` is
 the least 64-bit integer the type has no value (`1..=0`): `hi - 1` would err. -/
 def exclBounds (lo hi : TExpr) : TExpr × TExpr :=
@@ -329,17 +274,6 @@ def closedElems (what : String) (e : TExpr) : E (List TExpr) :=
     | some es => pure es
     | none => throw s!"{what}: elements that are not literals"
   | _ => throw s!"{what}: not a closed set"
-
-/-- The sublists of a list. -/
-def subsets {α : Type} : List α → List (List α)
-  | [] => [[]]
-  | x :: xs => let r := subsets xs; r ++ r.map (x :: ·)
-
-/-- The most elements of a type whose subsets a binder may range over. -/
-def maxPowerset : Nat := 8
-
-/-- The most values of a tuple, struct or variant type a binder may range over. -/
-def maxTyVals : Nat := 4096
 
 /-- The values of a type a binder ranges over. The subsets of a small closed type are written
 out. -/
@@ -360,20 +294,6 @@ def Ty.closedValues : Ty → Bool
   | .bool | .atoms .. => true
   | .set t => t.closedValues
   | _ => false
-
-/-- Whether a variant value `v` of `n` constructors is constructor `i`. -/
-def isCtor (tmp : String) (n i : Nat) (v : TExpr) : TExpr :=
-  matchChain tmp v ((List.range n).map fun k => ("_", .boolLit (k = i)))
-
-/-- An expression of every type that errs when evaluated: `CHOOSE x ∈ {} : TRUE`. -/
-def unreachable : TExpr := .choose "_" .setEmpty (.boolLit true)
-
-/-- The payload of `v` if it is constructor `i` of `n`. Every use is guarded by `isCtor`, so
-the other constructors' branch is never evaluated; it is `unreachable`, which has the
-payload's type, so that the term is well typed (`Model.Typed`). -/
-def payloadAt (tmp pv : String) (n i : Nat) (v : TExpr) : TExpr :=
-  matchChain tmp v ((List.range n).map fun k =>
-    if k = i then (pv, .var pv) else ("_", unreachable))
 
 def isTrueLit : TExpr → Bool
   | .boolLit true => true
@@ -473,7 +393,6 @@ def qualify (m : String) (items : List Item) : Nat → TypeExpr → TypeExpr
     | .tuple ts => .tuple (ts.map (qualify m items fuel))
     | .range .. => .path ["Int"] []
 
-def fuelErr {α : Type} : E α := throw "elaboration ran out of fuel (a recursive definition?)"
 
 /-- Where a step's value goes: its expected type, and what is done with it. A step of the
 model returns it (`ret`); a step of an action called in a `let` goes on with the block. -/
@@ -486,23 +405,6 @@ def plainOf (what : String) (a : FAct) : E TAction :=
   match a.plain with
   | some a => pure a
   | none => throw s!"{what} performs an operation"
-
-mutual
-/-- Whether an action has a step, as a predicate: spock's `enabled(a)`. The parts are read in
-the action's order and the reading stops at the first step found, as the IR's `enabled`
-does: `any` is a disjunction and a choice an `exists`. The step's value is evaluated, so an
-error in it is an error of the predicate. -/
-def enabledOf : TAction → TExpr
-  | .ret e => .letIn "_" e (.boolLit true)
-  | .letAct x e a => .letIn x e (enabledOf a)
-  | .req c a => .and c (enabledOf a)
-  | .any bs => enabledAny bs
-  | .oneOf x d a => .existsIn x d (enabledOf a)
-def enabledAny : List TAction → TExpr
-  | [] => .boolLit false
-  | [a] => enabledOf a
-  | a :: as => .or (enabledOf a) (enabledAny as)
-end
 
 mutual
 
@@ -1568,27 +1470,6 @@ def tyOk (cx : Cx) : Nat → Ty → TExpr → E (Option TExpr)
       return some (matchChain s!"type_ok.m{fuel}" v (ps.map fun fs =>
         if fs.isEmpty then ("_", .boolLit true) else (pv, ands fs)))
 
-/-- The model's entries, after its base's and with a `spec` entry replaced by the spec's. -/
-def entriesOf (items : List Item) : Nat → String → E (List ModelEntry)
-  | 0, _ => fuelErr
-  | fuel + 1, name => do
-    let some (base, entries) := items.findSome? fun
-        | .model n b es => if n = name then some (b, es) else none
-        | _ => none
-      | throw s!"no model {name}"
-    let inherited ← match base with
-      | some b => entriesOf items fuel b
-      | none => pure []
-    let own ← entries.mapM fun
-      | .spec [s] => match items.findSome? fun
-          | .spec n es => if n = s then some es else none
-          | _ => none with
-        | some es => pure es
-        | none => throw s!"no spec {s}"
-      | .spec p => throw s!"the spec {"::".intercalate p} of another file"
-      | e => pure [e]
-    return inherited ++ own.flatten
-
 /-- What `elab` made of a model: its `Meaning`, and the file's signature. -/
 structure Elabd extends Meaning where
   sig : Sig
@@ -1602,8 +1483,6 @@ def ignoredKeys : List String :=
 def modelKeys : List String :=
   ["init", "next", "invariants", "assumptions", "deadlock", "constraints", "step_constraints",
    "step_properties", "terminal"]
-
-def defaultFuel : Nat := 400
 
 /-- `Owner::f`, a function of the state's `impl`. -/
 def implFn (sig : Sig) (what : String) : Expr → E (String × FnItem)
@@ -2103,11 +1982,5 @@ def elabRefineFx (file : File) (deps : List (String × File)) (name : String) (k
   let .mk stmts tail := f.body
   return { model := c.model, spec := a.model, map := (← elabBlockE fuel cx .any stmts tail).1
            carrier := c.carrier, fields := c.fields }
-
-/-- The models a file declares. -/
-def modelNames (file : File) : List String :=
-  file.items.filterMap fun
-    | .model n _ _ => some n
-    | _ => none
 
 end Pipeline.Surface

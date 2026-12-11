@@ -2,8 +2,7 @@
 """M5: `.spock` files through `elabModel` (formal/Pipeline/Pipeline/Surface), tested against
 spock's own IR.
 
-usage: elabdiff.py gen     PIPELINE AST_DIR GEN_DIR [--check]
-       elabdiff.py geng    PIPELINE GRAPHS_JSONL GENG_DIR [--check]
+usage: elabdiff.py geng    PIPELINE GRAPHS_JSONL GENG_DIR [--check]
        elabdiff.py census  PIPELINE AST_DIR WORK [--spock DIR]
        elabdiff.py diff    PIPELINE AST_DIR IR_DIR WORK [--max-states N] [--samples K]
                            [--timeout S] [--only SUBSTR] [--allow FILE] [--spock DIR]
@@ -22,11 +21,10 @@ usage: elabdiff.py gen     PIPELINE AST_DIR GEN_DIR [--check]
 AST_DIR and IR_DIR are what tools/spock/ast_dump.rs and ir_dump.rs wrote for the same spock
 tree. PIPELINE is formal/Pipeline's executable.
 
-gen      the syntax trees the Lean theorems mention (GEN below), as Lean modules; with
-         --check, fails unless the committed modules are what the exporter gives now.
-geng     the same specs' source graphs (GRAPHS_JSONL: `surface_ast_dump`'s lines, one per
-         entry), as JSON strings in Lean modules, which the translator's theorems read
-         through `Tr.Frontend.ofJson`; --check as for gen.
+geng     the source graphs the Lean theorems mention (GEN below; GRAPHS_JSONL:
+         `surface_ast_dump`'s lines, one per entry), as JSON strings in Lean modules, which the
+         theorems read through `Tr.Frontend.ofJson`; with --check, fails unless the committed
+         modules are what the exporter gives now.
 census   which models `elabModel` accepts, with the trees of the files each file uses (found
          under the spock tree, `--spock`), and the reasons it rejects the rest.
 diff     the pointwise diff (`pipeline diff`) of every accepted model; fails on a mismatch.
@@ -82,7 +80,7 @@ import argparse, collections, concurrent.futures, glob, json, os, re, shutil, su
 
 import refusals
 
-# (spec under the spock tree, Lean definition, module under Surface/Gen)
+# (spec under the spock tree, Lean definition, module under Surface/GenG)
 GEN = [("specs/token_ring.spock", "tokenRing", "TokenRing"),
        ("specs/paxos.spock", "paxos", "Paxos"),
        ("specs/lost_update.spock", "lostUpdate", "LostUpdate")] + [
@@ -151,22 +149,6 @@ def stem(spec):
 
 def run(cmd, timeout=None):
     return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
-
-def gen(a):
-    stale = []
-    for spec, name, module in GEN:
-        r = run([a.pipeline, "lean", os.path.join(a.ast, stem(spec) + ".json"), name, spec])
-        if r.returncode != 0:
-            sys.exit(f"{spec}: {r.stderr}")
-        path = os.path.join(a.gen, module + ".lean")
-        if a.check:
-            if not os.path.exists(path) or open(path).read() != r.stdout:
-                stale.append(path)
-        else:
-            open(path, "w").write(r.stdout)
-    if stale:
-        sys.exit("not what the exporter gives now (run `elabdiff.py gen`): " + ", ".join(stale))
-    print(f"{len(GEN)} syntax trees {'are current' if a.check else 'written'}")
 
 def geng(a):
     """`gen` for the translator: each GEN spec's source graph (`surface_ast_dump`'s line whose
@@ -979,8 +961,6 @@ def verdicts(a):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
-    g = sub.add_parser("gen"); g.add_argument("pipeline"); g.add_argument("ast"); g.add_argument("gen")
-    g.add_argument("--check", action="store_true"); g.set_defaults(f=gen)
     gg = sub.add_parser("geng"); gg.add_argument("pipeline"); gg.add_argument("graphs")
     gg.add_argument("gen"); gg.add_argument("--check", action="store_true"); gg.set_defaults(f=geng)
     s = sub.add_parser("census"); s.add_argument("pipeline"); s.add_argument("ast"); s.add_argument("work")

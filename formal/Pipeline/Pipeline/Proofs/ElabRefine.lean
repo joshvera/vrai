@@ -1,20 +1,13 @@
 import Pipeline.Surface.Verify
 import Pipeline.Surface.Tr.Reading
 import Pipeline.Surface.GenG.IncrementLocked
-import Pipeline.Surface.Gen.IncrementLocked
-import Pipeline.Surface.Gen.IncrementAbstract
-import Pipeline.Surface.Gen.IncrementRacy
 import Pipeline.Surface.GenG.Peterson
-import Pipeline.Surface.Gen.Peterson
-import Pipeline.Surface.Gen.Lock
 import Pipeline.Surface.GenG.Paxos
 import Pipeline.Surface.GenG.IncrementSeq
 import Pipeline.Surface.GenG.LockHs
 import Pipeline.Surface.GenG.EffectsTokenRing
 import Pipeline.Surface.GenG.Gate
-import Pipeline.Surface.Gen.GateSpec
 import Pipeline.Surface.GenG.Phantom
-import Pipeline.Surface.Gen.TickSpec
 
 /-!
 # Compiled refinements of `.spock` files
@@ -28,9 +21,6 @@ refinement (`Frontend.refined`), the search, the ranks and `checkRefine` in one 
 namespace Pipeline.Proofs.ElabRefine
 
 open Pipeline.Surface
-
-def incrementDeps : List (String × File) :=
-  [("increment_abstract", Gen.incrementAbstract), ("increment_racy", Gen.incrementRacy)]
 
 /-- **`increment_locked.spock`, `two_threads`, refines `increment_abstract::main`** via
 `State::as_abstract` (9 states). -/
@@ -61,8 +51,6 @@ theorem incrementSeqAbstract : ElabRefines (Tr.Frontend.ofJson GenG.incrementSeq
 theorem incrementSeqRacy : ElabRefines (Tr.Frontend.ofJson GenG.incrementSeq) "seq_threads" 1 :=
   elabRefinesK (fuel := 100) (by native_decide)
 
-def lockHsDeps : List (String × File) := [("lock", Gen.lock), ("peterson", Gen.peterson)]
-
 /-- **`lock_hs.spock`, `two_procs`, refines `lock::main`** via `State::as_lock` (28 states).
 Its invariant `lock_inv` is `lock::State`'s, on the mapped state. -/
 theorem lockHsLock : ElabRefines (Tr.Frontend.ofJson GenG.lockHs) "two_procs" 0 :=
@@ -78,8 +66,6 @@ under `weakly_fair(State::deliver)`. -/
 theorem effectsTokenRingLive :
     ElabRefines (Tr.Frontend.ofJson GenG.effectsTokenRing) "live" 0 :=
   elabRefinesK (fuel := 100) (by native_decide)
-
-def gateDeps : List (String × File) := [("gate_spec", Gen.gateSpec)]
 
 /-- **`ci/fair/gate.spock`, `fair`, refines `gate_spec::main`** (12 states; not corpus): weak
 and strong fairness on both sides. -/
@@ -97,8 +83,6 @@ example : checkElabRefine (Tr.Frontend.ofJson GenG.gate) "held" 0 (fun M A f => 
 /-! ## Machine closure
 
 `ci/vacuous/phantom.spock`: fairness of an action that is not a step of `next`. -/
-
-def tickDeps : List (String × File) := [("tick_spec", Gen.tickSpec)]
 
 /-- The control: `toggle` weakly fair and `next`. The verdict includes machine closure. -/
 theorem phantomToggles : ElabRefines (Tr.Frontend.ofJson GenG.phantom) "toggles" 0 :=

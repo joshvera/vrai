@@ -1,6 +1,6 @@
 import Pipeline.Surface.Tr.Base
 import Pipeline.Surface.SeqOps
-import Pipeline.Surface.Elab
+import Pipeline.Surface.Limits
 
 /-!
 # The translator's context and term helpers (F0019 S4e)

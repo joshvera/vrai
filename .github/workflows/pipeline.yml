@@ -197,8 +197,6 @@ jobs:
           $p diff ast/.._ci_range_range_len.json main ir/.._ci_range_range_len__main.json 300 200 1 | tee range_len.json
           python3 -c 'import json,sys; d=json.load(open("range_len.json")); sys.exit(0 if d["mismatched"] == 0 and d["agree"] > 0 else 1)'
           $p verdict ast/.._ci_range_range_len.json main | grep -q '"verdict":"unsafe"'
-      - name: the syntax trees in the theorems are the exporter's
-        run: python3 ci/elabdiff.py gen formal/Pipeline/.lake/build/bin/pipeline ast formal/Pipeline/Pipeline/Surface/Gen --check
       - name: the source graphs in the theorems are the exporter's
         run: |
           specs=$(python3 -c 'import sys; sys.path.insert(0, "ci"); import elabdiff; print(" ".join(s for s, _, _ in elabdiff.GEN))')

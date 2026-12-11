@@ -1,5 +1,6 @@
 import Pipeline.Lowering.Lift
 import Pipeline.FreeVars
+import Pipeline.Surface.Elab
 
 /-!
 # Spike: normalising and comparing the lifted model with `elabModel`'s
