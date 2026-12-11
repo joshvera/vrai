@@ -925,9 +925,19 @@ but its `◇□unique_token` is rejected; `◇□(c[0] = 0)` and `unique_token ~
 (`<thm>._native.native_decide.ax_1_1`). `scripts/axioms.lean` fails on any other axiom.
 `precompileModules = true` makes the compiled verdicts run natively, not interpreted.
 
-`lake env lean --run scripts/counts.lean` checks that the hand translations and the elaborated
-models produce `spock check`'s distinct and generated counts, without symmetry and on representatives. Matching counts are weak evidence:
-they missed 9 of 13 invariant mutants of the hand translations, and miss 104 of the 174 source
-mutants the diff kills.
+`lake env lean --run scripts/counts.lean SPOCK_COUNTS.jsonl` checks that the hand translations
+and the elaborated models produce `spock check`'s distinct and generated counts, without
+symmetry and on representatives. spock's counts come from the in-tree binary in the same CI
+run (`ci/counts_spock.py`), not from the file. Matching counts are weak evidence: they missed
+9 of 13 invariant mutants of the hand translations, and miss 104 of the 174 source mutants the
+diff kills.
+
+`pipeline verdict AST MODEL` gives the safety verdict of an elaborated model: `safe` when
+`checkTreeC` passes on the searched states (`SafeC` by `checkTreeC_sound`), with their count,
+the transitions generated and the depth; `unsafe` when `refuteCB` replays a run to a failing
+state (`¬ SafeC` by `refuteCB_sound`); otherwise `unknown`. `ci/elabdiff.py verdicts`
+(`.github/workflows/verdicts.yml`) compares it with `spock check --json`, plain and with
+`--reduce`, on every corpus model `elabModel` accepts. The search behind the counts is
+untrusted; the verdicts are not.
 
 Plan: `docs/F0018-verified-pipeline-plan.md`.

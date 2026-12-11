@@ -288,6 +288,32 @@ def isBv : Ty → Bool
   | .bv .. => true
   | _ => false
 
+/-- Whether the integer `n` is a value of the fixed-width type `t`. -/
+def bvFits : Ty → Int → Bool
+  | .bv false w, n => decide (0 ≤ n ∧ n < 2 ^ w)
+  | .bv true w, n => decide (-(2 ^ (w - 1) : Int) ≤ n ∧ n < 2 ^ (w - 1))
+  | _, _ => false
+
+/-- `fixed_width_literal`: the fixed-width type an unsuffixed literal `n` takes from `want`,
+if `want` is one. A value outside the type is an error, as `300u8` is. -/
+def bvWant (n : Int) (want : Option Ty) (span : Span) : M (Option Ty) := do
+  match want with
+  | some t@(.bv ..) =>
+    unless bvFits t n do bad span s!"integer {n} does not fit in {← showTy t}"
+    return some t
+  | _ => return none
+
+/-- `untyped_literal`: an integer literal without a suffix, or one negated. -/
+def untypedLiteral : Expr → Bool
+  | .mk (.int _) _ => true
+  | .mk (.unary .neg (.mk (.int _) _)) _ => true
+  | _ => false
+
+/-- `literal_set`: a set literal of untyped literals, `{1, 8}`. -/
+def literalSet : Expr → Bool
+  | .mk (.set items) _ => !items.isEmpty && items.all untypedLiteral
+  | _ => false
+
 def structFields (t : Ty) : M (Option (Nat × List Field)) := do
   match t with
   | .def_ id => match (← defOf id).kind with

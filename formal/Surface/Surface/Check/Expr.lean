@@ -194,6 +194,32 @@ def chain (op : BinaryOp) (lhs rhs : Expr) (span : Span) : Expr × List (Expr ×
 
 
 set_option linter.unusedVariables false in
+/-- `expected`: `e`, checked against `want` already, checked against `want` and coerced. -/
+def expectedV (e : Expr) (v : V) (want : Option Ty) : M V := do
+  let some w := want | return v
+  if let .set [_] := e.k then
+    if !compatible v.ty w && !(match w with | .set _ => true | _ => false) then
+      err e.sp s!"expected {← showQ w}, found {← showQ v.ty}: braces around one value make a set; group with parentheses"
+  expectTy v.ty w e.sp
+  if w == .nat then
+    if let some n := v.negative then err e.sp s!"expected `Nat`, found {n}: a `Nat` is never negative"
+  -- `nat_boundary` retypes a literal `>= 0` in place.
+  if (← get).record && narrowsToNat v.ty w && ((v.lit.map fun n => decide (n ≥ 0)).getD false) then
+    let path := (← unit).path
+    modify fun s =>
+      let t := if (s.typed.back?.map (·.2.1 == e.sp)).getD false then s.typed.pop else s.typed
+      { s with typed := t.push (path, e.sp, .nat), tyAt := s.tyAt.insert (s.cur, e.sp.lo, e.sp.hi) .nat }
+  return coerce v w
+
+/-- `pair_checked`: a lowered pair's right operand against its left's type, both coerced. -/
+def pairCheckedV (l r : V) (rhsSp : Span) : M (V × V) := do
+  let context := siblingTy l.ty
+  expectTy r.ty context rhsSp
+  if needsCoerce r.ty l.ty || needsCoerce l.ty r.ty then
+    let common := erase l.ty
+    return (coerce l common, coerce r common)
+  return (l, r)
+
 mutual
 
 -- ### Types
@@ -594,21 +620,7 @@ def exprAt (depth : Nat) (e : Expr) (want : Option Ty) : M V :=
     let stepBranch := stepBranchAt depth
     let step := stepAt depth
     do
-      let v ← exprInner e want
-      let some w := want | return v
-      if let .set [_] := e.k then
-        if !compatible v.ty w && !(match w with | .set _ => true | _ => false) then
-          err e.sp s!"expected {← showQ w}, found {← showQ v.ty}: braces around one value make a set; group with parentheses"
-      expectTy v.ty w e.sp
-      if w == .nat then
-        if let some n := v.negative then err e.sp s!"expected `Nat`, found {n}: a `Nat` is never negative"
-      -- `nat_boundary` retypes a literal `>= 0` in place.
-      if (← get).record && narrowsToNat v.ty w && ((v.lit.map fun n => decide (n ≥ 0)).getD false) then
-        let path := (← unit).path
-        modify fun s =>
-          let t := if (s.typed.back?.map (·.2.1 == e.sp)).getD false then s.typed.pop else s.typed
-          { s with typed := t.push (path, e.sp, .nat), tyAt := s.tyAt.insert (s.cur, e.sp.lo, e.sp.hi) .nat }
-      return coerce v w
+      expectedV e (← exprInner e want) want
 
 /-- `expr_inner`: an expression's own type, recorded for D0.5. -/
 def exprInnerAt (depth : Nat) (e : Expr) (want : Option Ty) : M V :=
@@ -708,7 +720,9 @@ def exprBodyAt (depth : Nat) (e : Expr) (want : Option Ty) : M V :=
       let span := e.sp
       match e.k with
       | .bool _ => return { ty := .bool }
-      | .int n => return { ty := .int, lit := some n }
+      | .int n =>
+        if let some t ← bvWant n want span then return { ty := t }
+        return { ty := .int, lit := some n }
       | .bitVec raw => match bvLiteral? raw with
         | some t => return { ty := t }
         | none => err span "expected a fixed-width integer type (u8..u64 or i8..i64)"
@@ -799,6 +813,10 @@ def exprBodyAt (depth : Nat) (e : Expr) (want : Option Ty) : M V :=
         | .seq t => let _ ← expr idx (some .int); return { ty := t }
         | t => err base.sp s!"a {← showQ t} can't be indexed"
       | .unary op x =>
+        -- `-128` where an `i8` is expected is the literal `-128i8`, which `128i8` isn't.
+        if op == .neg then
+          if let .int n := x.k then
+            if let some t ← bvWant (-n) want span then return { ty := t }
         let want := match op with | .not => Ty.bool | .neg => Ty.int
         let ov ← expr x none
         if isBv ov.ty then return { ty := ov.ty }
@@ -1520,7 +1538,14 @@ def binaryAt (depth : Nat) (op : BinaryOp) (lhs rhs : Expr) (want : Option Ty) (
         let _ ← expr rhs (some .bool)
         return { ty := .bool }
       | .in_ =>
-        if ← needsContext rhs then
+        if literalSet rhs then
+          -- `x in {1, 8}`: literals take `x`'s fixed-width type, else they are `Int`s.
+          let l ← exprInner lhs (some (probeTy .int))
+          let elem ← if isBv l.ty then pure l.ty else do
+            let _ ← expectedV lhs l (some (probeTy .int))
+            pure Ty.int
+          let _ ← expr rhs (some (.set elem))
+        else if ← needsContext rhs then
           let l ← expr lhs none
           let _ ← expr rhs (some (.set l.ty))
         else
@@ -1746,6 +1771,12 @@ def pairAt (depth : Nat) (lhs rhs : Expr) : M (V × V) :=
     let stepBranch := stepBranchAt depth
     let step := stepAt depth
     do
+      if untypedLiteral lhs && !untypedLiteral rhs && !(← needsContext rhs) then
+        -- `0 == x`: a literal on the left takes a fixed-width type from the right.
+        let r ← expr rhs none
+        if isBv r.ty then return (← expr lhs (some r.ty), r)
+        let l ← expr lhs none
+        return ← pairCheckedV l r rhs.sp
       if (← needsContext lhs) && !(← needsContext rhs) then
         let r ← expr rhs none
         let l ← expr lhs (some r.ty)
@@ -1798,11 +1829,7 @@ def pairRhsAt (depth : Nat) (l : V) (rhs : Expr) : M (V × V) :=
     do
       let context := siblingTy l.ty
       let r ← exprInner rhs (some context)
-      expectTy r.ty context rhs.sp
-      if needsCoerce r.ty l.ty || needsCoerce l.ty r.ty then
-        let common := erase l.ty
-        return (coerce l common, coerce r common)
-      return (l, r)
+      pairCheckedV l r rhs.sp
 
 /-- `if_expr` and `lower_if_branches`. -/
 def ifExprAt (depth : Nat) (root : Expr) (want : Option Ty) : M V :=
@@ -2358,7 +2385,8 @@ def patternAt (depth : Nat) (p : Pattern) (t : Ty) (bound : Option (List (String
         | none => bind name t; return .bind
       match p with
       | .mk .wild _ => return .wild
-      | .mk (.int _) _ =>
+      | .mk (.int n) _ =>
+        if (← bvWant n (some t) span).isSome then return .bv
         unless isInt t do bad span s!"expected a {← showQ t} pattern, found a number"
         return .int
       | .mk (.bitVec raw) _ =>

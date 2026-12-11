@@ -148,7 +148,8 @@ def hndAt : List Nat → Nat → Source.Val Val Val → Val → Prop
 
 /-- The model's `Den`. -/
 def Layout.den (L : Layout) (c : Ctx) (fuel : Nat) : Den :=
-  { c, fuel, impl := L.impl, res := fun o => ((L.mark o).map (·.res)).getD false }
+  { c, fuel, impl := L.impl, res := fun o => ((L.mark o).map (·.res)).getD false,
+    rd := L.rimpl }
 
 /-- An operation with a result yields a `(handler, result)` pair: the typing of `-> (H, T)`. -/
 def OpsPair (K : Den) : Prop :=
@@ -3572,6 +3573,118 @@ theorem myStruct_setup (hS : FnsOK c.prog L.cf S) (hn : L.cf.Nodup) (hm : L.mult
 
 end ks
 
+/-! ## Reads -/
+
+/-- A call of a function the program has, at a budget written as a successor. -/
+theorem evalF_call_some {f : FnId} {fn : Function} (hf : c.prog.fns[f]? = some fn) (n : Nat)
+    (env' : SpockIR.Env) (args : List Expr) (ty : TyId) :
+    evalF (n + 1) c fuel env' (.mk (.call f args) ty) =
+      (evalsF n c fuel env' args >>= fun vals => callTail n c fuel f fn vals) := by
+  simp only [evalF, hf]; rfl
+
+/-- The function a read names is one the program has. -/
+theorem rdOf_fn {f : FnId} {n : OpName} (h : L.rdOf f = some n) :
+    ∃ fn, L.prog.fns[f]? = some fn := by
+  unfold Layout.rdOf at h
+  cases hf : L.prog.fns[f]? with
+  | none => simp [hf] at h
+  | some fn => exact ⟨fn, rfl⟩
+
+/-- A read call: a call of the function that implements the read. -/
+theorem readCall_fn (H : Hyp L c fuel S) {e : Expr} {nm : OpName} {recv : Expr}
+    {rest : List Expr} (h : L.readCall e = some (nm, recv, rest)) :
+    ∃ f fn ty, e = .mk (.call f (recv :: rest)) ty ∧ c.prog.fns[f]? = some fn ∧
+      L.rimpl nm = some f := by
+  unfold Layout.readCall at h
+  split at h
+  · rename_i f recv' rest' ty
+    split at h
+    · rename_i n hn
+      split at h
+      · rename_i hi
+        cases h
+        obtain ⟨fn, hf⟩ := rdOf_fn hn
+        exact ⟨f, fn, ty, rfl, by rw [H.prog]; exact hf, by simpa using hi⟩
+      · cases h
+    · cases h
+  · cases h
+
+theorem budget_sem : budget - 4 + 3 = budget - 2 + 1 := by decide
+theorem budget_args : budget - 2 = budget - 3 + 1 := by decide
+theorem budget_recv : budget - 3 = budget - 5 + 2 := by decide
+
+/-- The handle a read reads is an old variable. -/
+theorem RdAt.lt {recv : Expr} {hv : Var} {pre : List PathV} (hI : Inv L F k real ph env)
+    (h : RdAt L F recv hv pre) : hv < k := by
+  cases h with
+  | one _ hr => obtain ⟨l0, hl0⟩ := hr.hvar; exact (hI.ok.2 l0 _ hl0).1
+  | many hm _ => obtain ⟨_, _, _, h⟩ := hI.liveTup hm; exact h
+
+/-- **A read the IR evaluates.** The term reads the same handle, computes the same arguments,
+and its read evaluates to the same value. -/
+theorem read_ok (H : Hyp L c fuel S) (hI : Inv L F k real ph env) {e : Expr} {nm : OpName}
+    {recv : Expr} {rest : List Expr} {hv : Var} {pre : List PathV}
+    (hrc : L.readCall e = some (nm, recv, rest)) (hrd : RdAt L F recv hv pre)
+    (hcl : ∀ e ∈ rest, Clean L.cf S F.sh.view e) {v : Val}
+    (he : (sem c fuel).eval real e = .ok v) :
+    ∃ m vs, env hv = .hnd m ∧ evalsF (budget - 2) c fuel ph rest = .ok vs ∧
+      readRun (L.den c fuel) nm pre vs m = .ok v := by
+  obtain ⟨f, fn, ty, rfl, hf, hri⟩ := readCall_fn H hrc
+  rw [sem_eval, budget_sem, evalF_call_some hf] at he
+  obtain ⟨vals, hvals, hcall⟩ := M.bind_ok he
+  rw [budget_args, evalsF_cons] at hvals
+  obtain ⟨r, hr, hvals⟩ := M.bind_ok hvals
+  obtain ⟨vs, hvs, hv'⟩ := M.bind_ok hvals
+  cases hv'
+  have hvs' : evalsF (budget - 2) c fuel ph rest = .ok vs := by
+    rw [budget_args, ← evalsF_clean c L.cf S H.fns _ fuel hcl hI.loc.agE]; exact hvs
+  have hread : ∀ m, readPath pre m = .ok r → readRun (L.den c fuel) nm pre vs m = .ok v := by
+    intro m hm
+    simp only [readRun, Layout.den, hri, callFn, hf, hm, bind, Except.bind]
+    exact hcall
+  rw [budget_recv] at hr
+  cases hrd with
+  | one hm hrv =>
+    have hloc1 : Loc [L.cf0] env F.sh real ph := L.single hm H.ne ▸ hI.loc
+    exact ⟨r, vs, recv_rel hrv hloc1 (budget - 5) fuel hr, hvs', hread r rfl⟩
+  | many hm hmr =>
+    cases hmr with
+    | st hk hci hkd hs hcur =>
+      obtain ⟨ty', rfl⟩ := exprKind_eq hk
+      obtain ⟨xs, hlv, hlen, -⟩ := hI.liveTup hm
+      obtain ⟨hcc, rfl, -⟩ := mrecv_st H.nodup hm hI hlv hlen hci hs hcur (budget - 5) hr
+      refine ⟨.tuple xs, vs, hlv, hvs', hread _ ?_⟩
+      rw [Layout.pre_multi hm, readPath_comp hcc]; rfl
+
+/-- A read whose function evaluates runs, and leaves the handle as it was. -/
+theorem hd_read_ok (K : Den) {n : OpName} {p : List PathV} {args : List Val} {m v : Val}
+    (h : readRun K n p args m = .ok v) :
+    ((hd K) Val (OpE.read n p args)).Run m (.ok v m) := by
+  show (Act.bind Act.get fun m => match readRun K n p args m with
+    | .ok v => Act.pure v | .error e => Act.fail e).Run m _
+  rw [Act.run_get_bind, h]; exact Act.run_pure.2 rfl
+
+/-- That is the read's only run. -/
+theorem hd_read_inv (K : Den) {n : OpName} {p : List PathV} {args : List Val} {m v : Val}
+    (h : readRun K n p args m = .ok v) {o : Out Val Err Val}
+    (hr : ((hd K) Val (OpE.read n p args)).Run m o) : o = .ok v m := by
+  change (Act.bind Act.get fun m => match readRun K n p args m with
+    | .ok v => Act.pure v | .error e => Act.fail e).Run m o at hr
+  rw [Act.run_get_bind, h] at hr
+  exact Act.run_pure.1 hr
+
+/-- The step that evaluates a read's arguments. -/
+theorem run_rargs (K : Den) (ph : SpockIR.Env) (es : List Expr) :
+    ADesc.run K (.rargs es) [encEnv ph] =
+      liftM (evalsF (budget - 2) K.c K.fuel ph es >>= fun vs => pure (.seq vs)) := by
+  simp [ADesc.run, arg0]
+
+/-- The step that reads a value as a condition. -/
+theorem run_asBool (K : Den) (v : Val) :
+    ADesc.run K .asBool [v] = liftM (v.asBool >>= fun b => pure (.bool b)) := by
+  simp [ADesc.run, arg0]
+
+
 variable (ob : Val → Val)
 
 /-- **Successors are good runs.** A successor of a step, from a frame under the invariant, is a
@@ -3581,6 +3694,86 @@ theorem tr_fwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
     ∀ {s' : Val}, Steps (sem c fuel) real s (.ok s') →
     ∃ log o, SEval (hd (L.den c fuel)) ob (t.toTm (L.den c fuel)) env () log o ∧ Good L o s' := by
   induction h with
+  | @rdIte F k cnd nm recv rest hv pre av x b st se t e hrc hrd hcl hav hx hb _ _ iht ihe =>
+    intro real ph env hI s' hst
+    cases hst with
+    | ite hbv hrest =>
+    rename_i bv
+    obtain ⟨v, hev, hab⟩ := M.bind_ok hbv
+    obtain ⟨m, vs, hm, hvs, hrr⟩ := read_ok H hI hrc hrd hcl hev
+    have hm1 : upd env av (.data (.seq vs)) hv = .hnd m := by
+      rw [Source.upd_other _ _ (ne_of_lt_le (hrd.lt hI) hav)]; exact hm
+    have hX : upd (upd env av (.data (.seq vs))) hv (.hnd m) = upd env av (.data (.seq vs)) := by
+      rw [← hm1]; exact Source.upd_self _ _
+    have hxk : k ≤ x := Nat.le_of_lt (Nat.lt_of_le_of_lt hav hx)
+    have hIX : Inv L F k real ph (upd (upd env av (.data (.seq vs))) x (.data v)) :=
+      (hI.fresh hav _).fresh hxk _
+    have hact : (ADesc.run (L.den c fuel) (.rargs rest) (Source.obsArgs ob env [F.fr])).Run ()
+        (.ok (.seq vs) ()) := by
+      rw [obs1 hI.fr, run_rargs]
+      refine run_liftM_ok.2 ?_
+      show (evalsF (budget - 2) c fuel ph rest >>= fun vs => pure (Val.seq vs)) = _
+      rw [hvs]; rfl
+    have hop : ((hd (L.den c fuel)) Val
+        (OpE.read nm pre (opArgs (Source.obsArgs ob (upd env av (.data (.seq vs))) [av])))).Run m
+        (.ok v m) := by
+      rw [obs1 (Source.upd_same _ _ _), opArgs_seq]; exact hd_read_ok _ hrr
+    have hI' : Inv L F (b + 1) real ph
+        (upd (upd (upd env av (.data (.seq vs))) x (.data v)) b (.data (.bool bv))) :=
+      (hIX.fresh (Nat.le_of_lt (Nat.lt_of_le_of_lt hxk hb)) _).mono
+        (Nat.le_succ_of_le (Nat.le_of_lt (Nat.lt_of_le_of_lt hxk hb)))
+    have hasb : (ADesc.run (L.den c fuel) .asBool
+        (Source.obsArgs ob (upd (upd env av (.data (.seq vs))) x (.data v)) [x])).Run ()
+        (.ok (.bool bv) ()) := by
+      rw [obs1 (Source.upd_same _ _ _), run_asBool]
+      refine run_liftM_ok.2 ?_
+      rw [hab]; rfl
+    simp only [ITm.toTm]
+    cases bv with
+    | true =>
+      obtain ⟨log, o, hk, hg⟩ := iht hI' hrest
+      refine ⟨_, o, SEval.actOk (s' := ()) hact (SEval.opOk hm1 hop (by
+        rw [hX]
+        exact SEval.actOk (s' := ()) hasb (SEval.iteT (by rw [Source.upd_same]; rfl) hk))), hg⟩
+    | false =>
+      obtain ⟨log, o, hk, hg⟩ := ihe hI' hrest
+      refine ⟨_, o, SEval.actOk (s' := ()) hact (SEval.opOk hm1 hop (by
+        rw [hX]
+        exact SEval.actOk (s' := ()) hasb (SEval.iteF (by rw [Source.upd_same]; rfl) hk))), hg⟩
+  | @rdLet F k l v nm recv rest hv pre av x ks t hrc hrd hcl hav hx _ ih =>
+    intro real ph env hI s' hst
+    cases hst with
+    | let_ hev hrest =>
+    rename_i y
+    obtain ⟨m, vs, hm, hvs, hrr⟩ := read_ok H hI hrc hrd hcl hev
+    have hm1 : upd env av (.data (.seq vs)) hv = .hnd m := by
+      rw [Source.upd_other _ _ (ne_of_lt_le (hrd.lt hI) hav)]; exact hm
+    have hX : upd (upd env av (.data (.seq vs))) hv (.hnd m) = upd env av (.data (.seq vs)) := by
+      rw [← hm1]; exact Source.upd_self _ _
+    have hxk : k ≤ x := Nat.le_of_lt (Nat.lt_of_le_of_lt hav hx)
+    have hIX : Inv L F k real ph (upd (upd env av (.data (.seq vs))) x (.data y)) :=
+      (hI.fresh hav _).fresh hxk _
+    have hact : (ADesc.run (L.den c fuel) (.rargs rest) (Source.obsArgs ob env [F.fr])).Run ()
+        (.ok (.seq vs) ()) := by
+      rw [obs1 hI.fr, run_rargs]
+      refine run_liftM_ok.2 ?_
+      show (evalsF (budget - 2) c fuel ph rest >>= fun vs => pure (Val.seq vs)) = _
+      rw [hvs]; rfl
+    have hop : ((hd (L.den c fuel)) Val
+        (OpE.read nm pre (opArgs (Source.obsArgs ob (upd env av (.data (.seq vs))) [av])))).Run m
+        (.ok y m) := by
+      rw [obs1 (Source.upd_same _ _ _), opArgs_seq]; exact hd_read_ok _ hrr
+    have hI' := (hIX.put l (shp := .data) (v := y) (w := y) rfl
+      (fun hh hhv => by simp [Discipline.hvar] at hhv)).mono (Nat.le_succ_of_le hxk)
+    obtain ⟨log, o, hk, hg⟩ := ih hI' hrest
+    have hput : (ADesc.run (L.den c fuel) (.put l .data)
+        (Source.obsArgs ob (upd (upd env av (.data (.seq vs))) x (.data y)) [F.fr, x])).Run ()
+        (.ok (encEnv (ph.put l y)) ()) := by
+      rw [obs2 hIX.fr (Source.upd_same _ _ _), run_put]
+      exact Act.run_pure.2 rfl
+    simp only [ITm.toTm]
+    exact ⟨_, o, SEval.actOk (s' := ()) hact (SEval.opOk hm1 hop (by
+      rw [hX]; exact SEval.actOk (s' := ()) hput hk)), hg⟩
   | @keyed F k e0 t0 hsg hky =>
     intro real ph env hI s' hst
     have hS1 : FnsOK c.prog [L.cf0] S := L.single hsg H.ne ▸ H.fns
@@ -4165,6 +4358,110 @@ theorem tr_bwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
     (∃ e, Steps (sem c fuel) real s (.error e)) ∨
       ∃ s', Good L o s' ∧ Steps (sem c fuel) real s (.ok s') := by
   induction h with
+  | @rdIte F k cnd nm recv rest hv pre av x b st se t e hrc hrd hcl hav hx hb _ _ iht ihe =>
+    intro real ph env hI log o hs
+    cases hev : (sem c fuel).eval real cnd with
+    | error er => exact Or.inl ⟨er, .iteErr (by rw [hev]; rfl)⟩
+    | ok v =>
+    obtain ⟨m, vs, hm, hvs, hrr⟩ := read_ok H hI hrc hrd hcl hev
+    have hm1 : upd env av (.data (.seq vs)) hv = .hnd m := by
+      rw [Source.upd_other _ _ (ne_of_lt_le (hrd.lt hI) hav)]; exact hm
+    have hX : upd (upd env av (.data (.seq vs))) hv (.hnd m) = upd env av (.data (.seq vs)) := by
+      rw [← hm1]; exact Source.upd_self _ _
+    have hxk : k ≤ x := Nat.le_of_lt (Nat.lt_of_le_of_lt hav hx)
+    have hIX : Inv L F k real ph (upd (upd env av (.data (.seq vs))) x (.data v)) :=
+      (hI.fresh hav _).fresh hxk _
+    simp only [ITm.toTm] at hs
+    rcases seval_act_iff.1 hs with ⟨d, ha, hk⟩ | ⟨er, ha, -, rfl⟩
+    rotate_left
+    · rw [obs1 hI.fr, run_rargs] at ha
+      have h0 := M.bind_pure_err (run_liftM_err.1 ha)
+      change evalsF (budget - 2) c fuel ph rest = .error er at h0
+      rw [hvs] at h0; cases h0
+    rw [obs1 hI.fr, run_rargs] at ha
+    obtain ⟨vs', hvs', hd0⟩ := M.bind_ok (run_liftM_ok.1 ha)
+    change evalsF (budget - 2) c fuel ph rest = .ok vs' at hvs'
+    rw [hvs] at hvs'; cases hvs'; cases hd0
+    obtain ⟨t0, ht0, hrun⟩ := seval_op_inv hk
+    rw [hm1] at ht0; cases ht0
+    rcases hrun with ⟨r, t', tr', hop, hk2⟩ | ⟨er, t', hop, -⟩
+    rotate_left
+    · rw [obs1 (Source.upd_same _ _ _), opArgs_seq] at hop
+      cases hd_read_inv _ hrr hop
+    rw [obs1 (Source.upd_same _ _ _), opArgs_seq] at hop
+    cases hd_read_inv _ hrr hop
+    rw [hX] at hk2
+    simp only [id_eq] at hk2
+    rcases seval_act_iff.1 hk2 with ⟨d2, ha2, hk3⟩ | ⟨er, ha2, -, rfl⟩
+    · rw [obs1 (Source.upd_same _ _ _), run_asBool] at ha2
+      obtain ⟨bv, hbv, hd2⟩ := M.bind_ok (run_liftM_ok.1 ha2)
+      cases hd2
+      have hbv' : (do (← (sem c fuel).eval real cnd).asBool) = .ok bv := by
+        rw [hev]; exact hbv
+      have hI' : Inv L F (b + 1) real ph
+          (upd (upd (upd env av (.data (.seq vs))) x (.data v)) b (.data (.bool bv))) :=
+        (hIX.fresh (Nat.le_of_lt (Nat.lt_of_le_of_lt hxk hb)) _).mono
+          (Nat.le_succ_of_le (Nat.le_of_lt (Nat.lt_of_le_of_lt hxk hb)))
+      rcases seval_ite_inv hk3 with ⟨hp, he⟩ | ⟨hp, he⟩
+      · rw [Source.upd_same] at hp
+        have hbt : bv = true := hp
+        subst hbt
+        rcases iht hI' he with ⟨e', he'⟩ | ⟨s', hg, hst⟩
+        · exact Or.inl ⟨e', .ite hbv' he'⟩
+        · exact Or.inr ⟨s', hg, .ite hbv' hst⟩
+      · rw [Source.upd_same] at hp
+        have hbf : bv = false := hp
+        subst hbf
+        rcases ihe hI' he with ⟨e', he'⟩ | ⟨s', hg, hst⟩
+        · exact Or.inl ⟨e', .ite hbv' he'⟩
+        · exact Or.inr ⟨s', hg, .ite hbv' hst⟩
+    · rw [obs1 (Source.upd_same _ _ _), run_asBool] at ha2
+      have hbv := M.bind_pure_err (run_liftM_err.1 ha2)
+      exact Or.inl ⟨er, .iteErr (by rw [hev]; exact hbv)⟩
+  | @rdLet F k l v nm recv rest hv pre av x ks t hrc hrd hcl hav hx _ ih =>
+    intro real ph env hI log o hs
+    cases hev : (sem c fuel).eval real v with
+    | error er => exact Or.inl ⟨er, .letErr hev⟩
+    | ok y =>
+    obtain ⟨m, vs, hm, hvs, hrr⟩ := read_ok H hI hrc hrd hcl hev
+    have hm1 : upd env av (.data (.seq vs)) hv = .hnd m := by
+      rw [Source.upd_other _ _ (ne_of_lt_le (hrd.lt hI) hav)]; exact hm
+    have hX : upd (upd env av (.data (.seq vs))) hv (.hnd m) = upd env av (.data (.seq vs)) := by
+      rw [← hm1]; exact Source.upd_self _ _
+    have hxk : k ≤ x := Nat.le_of_lt (Nat.lt_of_le_of_lt hav hx)
+    have hIX : Inv L F k real ph (upd (upd env av (.data (.seq vs))) x (.data y)) :=
+      (hI.fresh hav _).fresh hxk _
+    simp only [ITm.toTm] at hs
+    rcases seval_act_iff.1 hs with ⟨d, ha, hk⟩ | ⟨er, ha, -, rfl⟩
+    rotate_left
+    · rw [obs1 hI.fr, run_rargs] at ha
+      have h0 := M.bind_pure_err (run_liftM_err.1 ha)
+      change evalsF (budget - 2) c fuel ph rest = .error er at h0
+      rw [hvs] at h0; cases h0
+    rw [obs1 hI.fr, run_rargs] at ha
+    obtain ⟨vs', hvs', hd0⟩ := M.bind_ok (run_liftM_ok.1 ha)
+    change evalsF (budget - 2) c fuel ph rest = .ok vs' at hvs'
+    rw [hvs] at hvs'; cases hvs'; cases hd0
+    obtain ⟨t0, ht0, hrun⟩ := seval_op_inv hk
+    rw [hm1] at ht0; cases ht0
+    rcases hrun with ⟨r, t', tr', hop, hk2⟩ | ⟨er, t', hop, -⟩
+    rotate_left
+    · rw [obs1 (Source.upd_same _ _ _), opArgs_seq] at hop
+      cases hd_read_inv _ hrr hop
+    rw [obs1 (Source.upd_same _ _ _), opArgs_seq] at hop
+    cases hd_read_inv _ hrr hop
+    rw [hX] at hk2
+    simp only [id_eq] at hk2
+    have hI' := (hIX.put l (shp := .data) (v := y) (w := y) rfl
+      (fun hh hhv => by simp [Discipline.hvar] at hhv)).mono (Nat.le_succ_of_le hxk)
+    rcases seval_act_iff.1 hk2 with ⟨d2, ha2, hk3⟩ | ⟨er, ha2, -, rfl⟩
+    · rw [obs2 hIX.fr (Source.upd_same _ _ _), run_put] at ha2
+      cases Act.run_pure.1 ha2
+      rcases ih hI' hk3 with ⟨e', he'⟩ | ⟨s', hg, hst⟩
+      · exact Or.inl ⟨e', .let_ hev he'⟩
+      · exact Or.inr ⟨s', hg, .let_ hev hst⟩
+    · rw [obs2 hIX.fr (Source.upd_same _ _ _), run_put] at ha2
+      cases Act.run_pure.1 ha2
   | @keyed F k e0 t0 hsg hky =>
     intro real ph env hI log o hs
     have hS1 : FnsOK c.prog [L.cf0] S := L.single hsg H.ne ▸ H.fns

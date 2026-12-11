@@ -149,11 +149,16 @@ def Layout.carOf (L : Layout) (i : Nat) : Option Nat := L.cf.idxOf? i
 /-- Whether the carrier field `c` is a per-key carrier. -/
 def Layout.keyed (L : Layout) (c : Nat) : Bool := ((L.key[c]?).getD none).isSome
 
-/-- The carrier field the constructor `a` makes after the fields `used` were made: the first
-whose constructor is `a`. Fields of one interface share their constructor, so a row of
-constructors makes them in field order. -/
-def Layout.ctorAt (L : Layout) (a : ActionId) (used : List Nat) : Option Nat :=
-  (List.range L.ctor.length).find? fun i => L.ctor[i]? == some a && !used.contains i
+/-- The carrier field the constructor `a` makes after the fields `used` were made: `want`, the
+field the state literal puts the call's local into, if `a` constructs it and it is not made
+yet; otherwise the first whose constructor is `a`. Fields of one interface share their
+constructor, so the calls of one constructor may make them in any order: the literal decides
+(as the Rust front end, which reads them as fresh instances of one constructor). -/
+def Layout.ctorAt (L : Layout) (a : ActionId) (used : List Nat) (want : Option Nat) :
+    Option Nat :=
+  match want.filter fun i => L.ctor[i]? == some a && !used.contains i with
+  | some i => some i
+  | none => (List.range L.ctor.length).find? fun i => L.ctor[i]? == some a && !used.contains i
 
 def Layout.mark (L : Layout) (a : ActionId) : Option OpMark := (L.marks[a]?).getD none
 
@@ -166,6 +171,40 @@ def Layout.impl (L : Layout) (n : OpName) : Option ActionId :=
 def tyDef (p : Program) (t : TyId) : Option TypeId :=
   match p.tys[t]? with
   | some (.defn d) => some d
+  | _ => none
+
+/-- The interface the handler type `d` implements: that of the first operation on it. -/
+def Layout.ifaceOfTy (L : Layout) (d : TypeId) : Option String :=
+  ((List.range L.marks.size).find? fun a => match L.mark a, L.prog.actions[a]? with
+    | some _, some act => act.params > 0 &&
+        (act.locals[0]?.map fun l => tyDef L.prog l.ty == some d).getD false
+    | _, _ => false).bind fun a => (L.mark a).map (·.iface)
+
+/-- The last segment of a qualified name (`StagedPipeline::is_ready` ↦ `is_ready`). -/
+def shortName (s : String) : String := (s.splitOn "::").getLast?.getD s
+
+/-- The read the function `f` is, if any: its first parameter is a handler (`&self` of a read,
+F0014 rev 2.14), named by the handler's interface and the function's own name. -/
+def Layout.rdOf (L : Layout) (f : FnId) : Option OpName := do
+  let fn ← L.prog.fns[f]?
+  if fn.params = 0 then none
+  let l ← fn.locals[0]?
+  let d ← tyDef L.prog l.ty
+  if !L.handlers.contains d then none
+  let i ← L.ifaceOfTy d
+  return (i, shortName fn.name)
+
+/-- The function that implements the read `n`: the first that is that read. -/
+def Layout.rimpl (L : Layout) (n : OpName) : Option FnId :=
+  (List.range L.prog.fns.size).find? fun f => L.rdOf f == some n
+
+/-- A read call, `f(recv, rest..)` with `f` a read that no other function also implements:
+the read, the receiver and the arguments after it. -/
+def Layout.readCall (L : Layout) (e : Expr) : Option (OpName × Expr × List Expr) :=
+  match e with
+  | .mk (.call f (recv :: rest)) _ => match L.rdOf f with
+    | some n => if L.rimpl n == some f then some (n, recv, rest) else none
+    | none => none
   | _ => none
 
 /-- Every action a step binds. -/
@@ -671,6 +710,29 @@ def multiRecv (L : Layout) (F : Fr) (e : Expr) : StateT (List FnReq) TM (Nat × 
     | _ => throw "an operation on a local that is not a handler"
   | _ => throw "an operation on an expression that is not a handler"
 
+/-- The receiver of a read: the handle the read runs on and the path of its part. With one
+carrier field, the receiver of an operation not at a key (`receiver`); with several, a carrier
+field of a state, current (`multiRecv`, `.inl none`), read on the live handle at the field's
+component. A read of an instance or at a key is outside the translation. -/
+def readRecv (L : Layout) (F : Fr) (e : Expr) : StateT (List FnReq) TM (Var × List PathV) := do
+  if L.multi then
+    let (c, _, how) ← multiRecv L F e
+    match how with
+    | .inl none => pure (F.live, L.pre c)
+    | _ => throw "a read of an instance, or at a key"
+  else
+    let (h, key) ← receiver L F e
+    match key with
+    | none => pure (h, [])
+    | some _ => throw "a read at a key"
+
+/-- A read's receiver and its clean arguments. -/
+def readPre (L : Layout) (F : Fr) (recv : Expr) (rest : List Expr) :
+    StateT (List FnReq) TM (Var × List PathV) := do
+  let r ← readRecv L F recv
+  for a in rest do needClean L F a "a read argument"
+  return r
+
 /-- An expression's type. -/
 def exprTy : Expr → TyId
   | .mk _ ty => ty
@@ -864,11 +926,60 @@ def multiYield (L : Layout) (F : Fr) (e : Expr) : StateT (List FnReq) TM ITm := 
     mFills L F e x F.live fills
   | _ => throw "a yield of an unrecognised form"
 
+/-- The carrier field a state literal `e` puts one of the locals `ls` into: `cf: l`, or on a
+per-key carrier `cf: { x -> l for x: D }`. -/
+def litWant (L : Layout) (ls : List LocalId) (e : Expr) : Option Nat :=
+  match exprKind e with
+  | .struct t fs =>
+    if t != L.prog.state then none
+    else fs.zipIdx.findSome? fun (f, i) => (L.carOf i).bind fun c =>
+      match exprKind f with
+      | .local_ l => if ls.contains l then some c else none
+      | .mapOf _ _ body => match exprKind body with
+        | .local_ l => if ls.contains l && L.keyed c then some c else none
+        | _ => none
+      | _ => none
+  | _ => none
+
+/-- Whether `e` is one of the locals `ls`, or the first component of one (the instance of an
+operation's `(instance, result)` pair). -/
+def isAlias (ls : List LocalId) (e : Expr) : Bool :=
+  match exprKind e with
+  | .local_ l => ls.contains l
+  | .component b 0 => match exprKind b with
+    | .local_ l => ls.contains l
+    | _ => false
+  | _ => false
+
+/-- The carrier field the first state literal yielded in `s` puts an instance into that comes
+from the locals `ls` (`litWant`): one of them, or what an operation on one returns
+(`let (h, r) = l.op(..)`, followed through `isAlias`). Only a preference for `ctorAt`: the
+literal is checked as before, so a wrong guess refuses and never accepts. -/
+def Step.want (L : Layout) (ls : List LocalId) : Step → Option Nat
+  | .yield e => litWant L ls e
+  | .stop | .random .. => none
+  | .let_ x v k => Step.want L (if isAlias ls v then x :: ls else ls) k
+  | .oneOf _ _ k => Step.want L ls k
+  | .bind x _ args k =>
+    Step.want L (if (args.head?.map (isAlias ls)).getD false then x :: ls else ls) k
+  | .any bs => wantL ls bs
+  | .ite _ t e => (Step.want L ls t).orElse fun _ => Step.want L ls e
+  | .match_ _ arms => wantA ls arms
+where
+  wantL (ls : List LocalId) : List Step → Option Nat
+    | [] => none
+    | b :: bs => (Step.want L ls b).orElse fun _ => wantL ls bs
+  wantA (ls : List LocalId) : List (Pattern × Step) → Option Nat
+    | [] => none
+    | (_, b) :: bs => (Step.want L ls b).orElse fun _ => wantA ls bs
+
 /-- The constructors that start `init` on a model with several carrier fields: binds
 `let l = I::new()` in a row, each with the carrier field `c` it makes, and the step after them
-(at most `n`). -/
+(at most `n`). A call makes the field the state literal after it puts `l` into, where its
+constructor is that field's (`Step.want`, `Layout.ctorAt`), so the row and the literal may
+list the fields in any order. -/
 def ctorBlock (L : Layout) : Nat → List Nat → Step → List (LocalId × Nat) × Step
-  | n + 1, used, s@(.bind l a [] k) => match L.mark a, L.ctorAt a used with
+  | n + 1, used, s@(.bind l a [] k) => match L.mark a, L.ctorAt a used (Step.want L [l] k) with
     | some mk, some c =>
       if mk.ctor then let r := ctorBlock L n (c :: used) k; ((l, c) :: r.1, r.2) else ([], s)
     | _, _ => ([], s)
@@ -962,10 +1073,19 @@ def trStep (L : Layout) : Nat → Fr → Step → StateT (List FnReq) TM ITm
     | .stop => do
       let x ← fresh
       return .act x (.choice 0) [] (.ret x F.live)
-    | .let_ l v k => do
-      let shp ← letShape L F v
-      let k' ← trStep L n { F with sh := F.sh.set l shp } k
-      return .act F.fr (.letE l v) [F.fr] k'
+    | .let_ l v k =>
+      match L.readCall v with
+      | some (nm, recv, rest) => do
+        let (hv, pre) ← readPre L F recv rest
+        let av ← fresh
+        let x ← fresh
+        let k' ← trStep L n { F with sh := F.sh.set l .data } k
+        return .act av (.rargs rest) [F.fr]
+          (.rd x nm pre hv [av] (.act F.fr (.put l .data) [F.fr, x] k'))
+      | none => do
+        let shp ← letShape L F v
+        let k' ← trStep L n { F with sh := F.sh.set l shp } k
+        return .act F.fr (.letE l v) [F.fr] k'
     | .oneOf l d k => do
       needCleanD L F d "a one_of domain"
       let k' ← trStep L n { F with sh := F.sh.set l .data } k
@@ -977,12 +1097,23 @@ def trStep (L : Layout) : Nat → Fr → Step → StateT (List FnReq) TM ITm
       let c ← fresh
       let ts ← trAnyWith (trStep L n F) bs
       return .act c (.choice bs.length) [] (chain c 0 ts)
-    | .ite c t e => do
-      needClean L F c "a condition"
-      let b ← fresh
-      let t' ← trStep L n F t
-      let e' ← trStep L n F e
-      return .act b (.cond c) [F.fr] (.ite .isTrue b t' e')
+    | .ite c t e =>
+      match L.readCall c with
+      | some (nm, recv, rest) => do
+        let (hv, pre) ← readPre L F recv rest
+        let av ← fresh
+        let x ← fresh
+        let b ← fresh
+        let t' ← trStep L n F t
+        let e' ← trStep L n F e
+        return .act av (.rargs rest) [F.fr]
+          (.rd x nm pre hv [av] (.act b .asBool [x] (.ite .isTrue b t' e')))
+      | none => do
+        needClean L F c "a condition"
+        let b ← fresh
+        let t' ← trStep L n F t
+        let e' ← trStep L n F e
+        return .act b (.cond c) [F.fr] (.ite .isTrue b t' e')
     | .match_ sc arms => do
       needClean L F sc "a match scrutinee"
       let m ← fresh
