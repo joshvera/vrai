@@ -458,7 +458,8 @@ Added for the refinements of `ci/refines_expected.txt` (each is a trusted clause
 - **Comprehensions with several binders**: an outer binder over a type whose values can be
   written out is unrolled, and the result is a union; over any other set it is the
   `bigUnion` of a comprehension. Binders over `Set<T>` for `T` of at most 8 values range over
-  the subsets, written out. `<=` on sets is inclusion. `sum` over a closed set is written out.
+  the subsets, written out. `<=` on sets is inclusion. `sum` over a closed set is written out
+  as a left fold from 0 in the order of the set's values, with spock's partial sums.
 - **A used file's struct**: its fields, and its functions without arguments that return
   `Bool` or `Int`, elaborated with the types and constants the `use` gives that file.
 - **Effects**: `type Net = Bag;` binds the interface `Net` to the struct `Bag`; a `let` whose

@@ -635,6 +635,14 @@ the diff do not change: no corpus model reaches the cases.
   place). As a type, whose bounds are closed, `lo..<n` has no value when `n` evaluates to the
   least 64-bit integer (`exclBounds`); spock errs there, on the constant `n - 1` of the type.
 
+- **`sum x in S { e }`** over a closed set was the right fold `e1 + (e2 + (.. + 0))`. spock
+  adds from 0, one summand at a time in the order of the set's values, and checks each
+  partial sum (`compile.rs`, `SumOf`; `SpockIR.evalF`, `sumOf`), so under checked integers
+  the two differed: on the summands -1, `i64::MAX`, 1 spock answers `i64::MAX` and the right
+  fold errs. It is now the left fold `((0 + e1) + e2) + ..` over the elements in the order of
+  their values (`closedElems`), with spock's partial sums. Not done: a sum over a set that is
+  not closed, or with several binders, is rejected as before.
+
 ## Status after S2
 
 Built against the `spock/` copy in this repository (it carries the effects front end), not spock

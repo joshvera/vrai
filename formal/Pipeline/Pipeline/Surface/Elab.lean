@@ -1291,11 +1291,13 @@ def elabE : Nat → Cx → Ty → Expr → E (TExpr × Ty)
       return (.choose b.var b.dom (letsE b.lets p), b.ty)
     | .quant .choose _ _ => throw "choose with several binders"
     | .quant .sum [b] (.mk stmts tail) =>
-      -- A sum over a closed set, written out.
+      -- A sum over a closed set, written out as spock's engine adds: from 0, one summand at a
+      -- time in the order of the set's values (`closedElems` gives them in that order), so
+      -- that each partial sum is checked where the engine checks it.
       let b ← bindOne fuel cx b
       let elems ← closedElems "sum" b.dom
       let (v, _) ← elabBlockE fuel b.cx .int stmts tail
-      return (elems.foldr (fun c acc => .add (.letIn b.var c (letsE b.lets v)) acc) (.intLit 0), .int)
+      return (elems.foldl (fun acc c => .add acc (.letIn b.var c (letsE b.lets v))) (.intLit 0), .int)
     | .quant .sum _ _ => throw "sum with several binders"
     | .seq es =>
       let hint : Ty := match exp with
