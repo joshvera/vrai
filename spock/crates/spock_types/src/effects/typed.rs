@@ -57,11 +57,15 @@ pub(crate) fn check(program: &Program, reads: &HashSet<String>) -> Result<(), Di
     Ok(())
 }
 
-/// The actions the model's behaviours take or ask about: its `init`, `next`, hidden, input,
-/// environment and log actions, the actions fairness names, every action a function asks
-/// `enabled` of, and the actions those take steps of or ask about.
+/// The actions the model's behaviours take or ask about: its own and its refinements' `init`
+/// and `next`, its hidden, input, environment and log actions, the actions fairness names,
+/// every action a function asks `enabled` of, and the actions those take steps of or ask
+/// about (F0014 rev 2.12). An action outside is in no behaviour, so the checks skip it.
 fn reached(p: &Program) -> HashSet<usize> {
     let m = &p.model;
+    let refinements = m.refinements.iter().flat_map(|r| {
+        [r.init, r.next].into_iter().chain(r.fairness.iter().map(|f| f.action))
+    });
     let mut todo: Vec<usize> = [m.init, m.next]
         .into_iter()
         .chain(m.hidden.iter().copied())
@@ -69,6 +73,7 @@ fn reached(p: &Program) -> HashSet<usize> {
         .chain(m.environment.iter().flatten().copied())
         .chain(m.log)
         .chain(m.fairness.iter().map(|f| f.action))
+        .chain(refinements)
         .map(|a| a.index())
         .collect();
     let enabled = |e: &Expr, out: &mut Vec<usize>| {

@@ -13,6 +13,8 @@ mod native;
 #[cfg(not(target_family = "wasm"))]
 pub(crate) use native::Native;
 
+use std::collections::HashSet;
+
 use crate::{
     code::*,
     layout::Domain,
@@ -297,6 +299,9 @@ pub(crate) struct Vm<'c, 's> {
     tries: Vec<Try>,
     /// How many of `tries` are a run's that this run is inside: this run catches none of them.
     try_base: usize,
+    /// The images, by refinement, whose spec this machine has checked (`ImageCheck`): words of
+    /// interned values, equal for equal values. A new machine starts with none.
+    pub(crate) images: HashSet<(u32, Word)>,
 }
 
 /// A `Try` region the code is in: where an undefined error in it goes on, and how deep the
@@ -353,6 +358,7 @@ impl<'c, 's> Vm<'c, 's> {
             fuel: u64::MAX,
             tries: Vec::new(),
             try_base: 0,
+            images: HashSet::new(),
         }
     }
 
@@ -398,6 +404,7 @@ impl<'c, 's> Vm<'c, 's> {
             tries,
             try_base: 0,
             emitted: 0,
+            images: HashSet::new(),
         }
     }
 

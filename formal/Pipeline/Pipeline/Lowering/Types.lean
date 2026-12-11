@@ -400,18 +400,15 @@ theorem eval_seqElems {ρ : ValEnv} {v : TypedTLA.Expr} {sv iv : Var} {ys : List
     (hne : iv ≠ sv) (hv : evalM cfg δ ρ v = .ok (.seq ys)) (hl : ys.length < 2 ^ 62) :
     ∃ zs, evalM cfg δ ρ (Pipeline.Surface.Seq.elems sv iv v) = .ok (.set (canonSet zs)) ∧
       ∀ u ∈ zs, u ∈ ys := by
-  have c0 := TypedTLA.IntMode.chk_of cfg.ints (n := 0) (by unfold TypedTLA.inI64; omega)
   have c1 := TypedTLA.IntMode.chk_of cfg.ints (n := 1) (by unfold TypedTLA.inI64; omega)
-  have cl := TypedTLA.IntMode.chk_of cfg.ints (n := (ys.length : Int) - 1)
-    (by unfold TypedTLA.inI64; omega)
   let g : Val → Val := fun u => match u with
-    | .int i => if h : 0 ≤ i ∧ i.toNat < ys.length then ys[i.toNat] else u
+    | .int i => if h : 0 ≤ i - 1 ∧ (i - 1).toNat < ys.length then ys[(i - 1).toNat] else u
     | _ => u
-  have hall : ∀ u ∈ TypedTLA.makeRangeSet 0 ((ys.length : Int) - 1),
+  have hall : ∀ u ∈ TypedTLA.makeRangeSet 1 (ys.length : Int),
       (fun _ => evalM cfg δ ((ρ.extend sv (.seq ys)).extend iv u) (.boolLit true)) u =
         .ok (.bool true) ∧
       (fun u => evalM cfg δ ((ρ.extend sv (.seq ys)).extend iv u)
-        (Pipeline.Surface.Seq.idx (.var sv) (.var iv))) u = .ok (g u) := by
+        (Pipeline.Surface.Seq.idx (.var sv) (.sub (.var iv) (.intLit 1)))) u = .ok (g u) := by
     intro u hu
     rw [Pipeline.IR.makeRangeSet_eq] at hu
     split at hu
@@ -421,10 +418,13 @@ theorem eval_seqElems {ρ : ValEnv} {v : TypedTLA.Expr} {sv iv : Var} {ys : List
       have hb : i < ys.length := by omega
       refine ⟨by simp [evalM], ?_⟩
       have hne' : sv ≠ iv := Ne.symm hne
-      simp [evalM, Pipeline.Surface.Seq.idx, ValEnv.extend, hne', g, hb]
-  refine ⟨(TypedTLA.makeRangeSet 0 ((ys.length : Int) - 1)).map g, ?_, ?_⟩
+      have ci := TypedTLA.IntMode.chk_of cfg.ints (n := 1 + (i : Int) - 1)
+        (by unfold TypedTLA.inI64; omega)
+      have hb' : 1 ≤ 1 + (i : Int) ∧ (1 + (i : Int)).toNat - 1 < ys.length := by omega
+      simp [evalM, Pipeline.Surface.Seq.idx, ValEnv.extend, hne', g, ci, c1, hb']
+  refine ⟨(TypedTLA.makeRangeSet 1 (ys.length : Int)).map g, ?_, ?_⟩
   · simp only [Pipeline.Surface.Seq.elems, Pipeline.Surface.Seq.len, evalM, hv]
-    simp only [ValEnv.extend, ↓reduceIte, c0, c1, cl]
+    simp only [ValEnv.extend, ↓reduceIte, c1]
     rw [evalCompList_all (fP := fun _ => .ok (.bool true)) fun u hu => ⟨rfl, (hall u hu).2⟩]
   · intro u hu
     obtain ⟨w, hw, rfl⟩ := List.mem_map.1 hu
@@ -433,7 +433,7 @@ theorem eval_seqElems {ρ : ValEnv} {v : TypedTLA.Expr} {sv iv : Var} {ys : List
     · simp at hw
     · simp only [Pipeline.IR.ints, List.mem_map, List.mem_range] at hw
       obtain ⟨i, hi, rfl⟩ := hw
-      have hb : 0 ≤ (0 : Int) + i ∧ ((0 : Int) + i).toNat < ys.length := by omega
+      have hb : 0 ≤ (1 : Int) + i - 1 ∧ ((1 : Int) + i - 1).toNat < ys.length := by omega
       simp only [g, hb, and_self, ↓reduceDIte]
       exact List.getElem_mem _
 

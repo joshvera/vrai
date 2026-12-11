@@ -15,7 +15,7 @@ open Pipeline.Surface
 /-- **`majority.spock`, `three_values`** (2,733 states): `type_ok`, `correct` and `inv`. The
 initial states range over `seqs(BOUND)`, a recursive function whose step is
 `{ s.push(v) for s in shorter, v: Value }`: the union, over the sequences `s`, of a
-comprehension (`Sets.bigUnion`). -/
+comprehension (`bigUnion`). -/
 theorem majorityThreeValues : ElabSafe Gen.majority "three_values" := elabSafeN (by native_decide)
 
 end Pipeline.Proofs.ElabWider

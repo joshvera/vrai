@@ -7,6 +7,8 @@ import Pipeline.IR.Refine
 import Pipeline.FindLasso
 import Pipeline.Surface.Elab
 import Pipeline.FxVerify
+import Pipeline.Props
+import Pipeline.FxLive
 
 /-!
 # Verdicts about a `.spock` file's syntax tree
@@ -117,10 +119,12 @@ def OfElabRefine (file : File) (deps : List (String × File)) (name : String) (k
 
 /-- **Refinement `k` of a spock model holds**, the model is safe and its fairness is machine
 closed: `ClosedRefines` of what `elabRefine` gives, a model and a spec without constraints,
-step properties or a terminal predicate. -/
+step properties or a terminal predicate; and the spec's `next` errs at no image of a
+reachable state (`ImagesOk`, so a step that matches one branch while another errs is
+rejected). -/
 def ElabRefines (file : File) (deps : List (String × File)) (name : String) (k : Nat := 0) : Prop :=
   OfElabRefine file deps name k fun M A f =>
-    M.plain = true ∧ A.plain = true ∧ ClosedRefines M A f
+    M.plain = true ∧ A.plain = true ∧ ClosedRefines M A f ∧ ImagesOk M A f
 
 /-- **Refinement `k` of a spock model holds under its constraints**, the model is safe and
 its fairness is machine closed: `ConstrainedRefines` of what `elabRefine` gives, the
@@ -197,20 +201,23 @@ theorem checkElabRefine_sound {file : File} {deps : List (String × File)} {name
 theorem elabRefinesK {file : File} {deps : List (String × File)} {name : String} {k fuel : Nat}
     (h : checkElabRefine file deps name k (plainly2 (verifyRefineK · · · fuel)) = true) :
     ElabRefines file deps name k :=
-  checkElabRefine_sound (plainly2_sound fun _ _ _ => verifyRefineK_sound) h
+  checkElabRefine_sound (plainly2_sound fun _ _ _ h => ⟨verifyRefineK_sound h,
+    verifyRefineK_imagesOk h⟩) h
 
 /-- The compiler's refinement verdict. -/
 theorem elabRefinesN {file : File} {deps : List (String × File)} {name : String} {k : Nat}
     (h : checkElabRefine file deps name k (plainly2 verifyRefineN) = true) :
     ElabRefines file deps name k :=
-  checkElabRefine_sound (plainly2_sound fun _ _ _ => verifyRefineN_sound) h
+  checkElabRefine_sound (plainly2_sound fun _ _ _ h => ⟨verifyRefineN_sound h,
+    verifyRefineN_imagesOk h⟩) h
 
 /-- The IR route's refinement verdict: `elabRefine`, the lowering, and the check on IR values. -/
 theorem elabRefinesIR {file : File} {deps : List (String × File)} {name : String}
     {k frame fuel : Nat}
     (h : checkElabRefine file deps name k (plainly2 (IR.verifyRefineIR · · · frame fuel)) = true) :
     ElabRefines file deps name k :=
-  checkElabRefine_sound (plainly2_sound fun _ _ _ => IR.verifyRefineIR_sound) h
+  checkElabRefine_sound (plainly2_sound fun _ _ _ h => ⟨IR.verifyRefineIR_sound h,
+    IR.verifyRefineIR_imagesOk h⟩) h
 
 /-- Both routes accept: the IR route and the Typed TLA route. -/
 def bothRoutes (frame fuel : Nat) (M A : Model) (f : TExpr) : Bool :=
@@ -223,7 +230,8 @@ def ElabRefinesAgree (file : File) (deps : List (String × File)) (name : String
     Prop :=
   OfElabRefine file deps name k fun M A f =>
     M.plain = true ∧ A.plain = true ∧
-      IR.verifyRefineIR M A f frame fuel = verifyRefineN M A f ∧ ClosedRefines M A f
+      IR.verifyRefineIR M A f frame fuel = verifyRefineN M A f ∧ ClosedRefines M A f ∧
+        ImagesOk M A f
 
 /-- One compiled run of both routes. `ClosedRefines` is proved by the IR route. -/
 theorem elabRefinesAgree {file : File} {deps : List (String × File)} {name : String}
@@ -232,7 +240,7 @@ theorem elabRefinesAgree {file : File} {deps : List (String × File)} {name : St
     ElabRefinesAgree file deps name k frame fuel :=
   checkElabRefine_sound (plainly2_sound fun M A f h => by
     simp only [bothRoutes, Bool.and_eq_true] at h
-    exact ⟨h.1.trans h.2.symm, IR.verifyRefineIR_sound h.1⟩) h
+    exact ⟨h.1.trans h.2.symm, IR.verifyRefineIR_sound h.1, IR.verifyRefineIR_imagesOk h.1⟩) h
 
 theorem ElabRefinesAgree.refines {file : File} {deps : List (String × File)} {name : String}
     {k frame fuel : Nat} (h : ElabRefinesAgree file deps name k frame fuel) :
@@ -425,5 +433,121 @@ theorem ElabRefinesFx.transfers {file : File} {deps : List (String × File)} {na
               TypedTLA.evalM r.model.cfg .empty (Model.env (b i).1) r.map = .ok (α i) := by
   obtain ⟨r, hr, -, hs⟩ := h
   exact ⟨r, hr, hs.refines, fun _ _ _ _ hc _ hb n => hs.transfers hc hb n⟩
+
+/-- **Refinement `k` of a spock model with effects holds, with the fairness hypotheses of the
+link** (`FxFair`): what `ElabRefinesFxFair.transfers_fair` needs for the liveness part. -/
+def ElabRefinesFxFair (file : File) (deps : List (String × File)) (name : String) (k : Nat := 0) :
+    Prop :=
+  OfElabRefineFx file deps name k fun F A f => A.plain = true ∧ FxRefines F A f ∧ FxFair F
+
+/-- The kernel's verdict. -/
+theorem elabRefinesFxFairK {file : File} {deps : List (String × File)} {name : String}
+    {k fuel : Nat}
+    (h : checkElabRefineFx file deps name k (fun F A f =>
+      A.plain && verifyFxRefineK F A f fuel && verifyFxFairK F fuel) = true) :
+    ElabRefinesFxFair file deps name k :=
+  checkElabRefineFx_sound (fun _ _ _ h => by
+    simp only [Bool.and_eq_true] at h
+    exact ⟨h.1.1, verifyFxRefineK_sound h.1.2, verifyFxFairK_sound h.2⟩) h
+
+/-- **The link's liveness part, on a file's refinement** (F0019 S4c): under every conforming
+handler, every behaviour that serves the model's fairness actions (`FxModel.Served`) maps,
+up to stuttering, onto a fair behaviour of the spec. -/
+theorem ElabRefinesFxFair.transfers_fair {file : File} {deps : List (String × File)}
+    {name : String} {k : Nat} (h : ElabRefinesFxFair file deps name k) :
+    ∃ r, elabRefineFx file deps name k = .ok r ∧
+      ∀ (τ V : Type) (R : τ → TypedTLA.Val → Prop) (hd : Composed.Handler FxOp τ Unit) (t₀ : τ)
+        (v : TypedTLA.Val × τ → V), r.model.Conforms R hd t₀ → FxModel.Sees R v →
+        ∀ b : TypedTLA.Behavior (TypedTLA.Val × τ), r.model.Behavior hd t₀ b →
+          r.model.Served R hd v b →
+          ∃ (α : TypedTLA.Behavior TypedTLA.Val) (g : Nat → Nat), r.spec.FairBehavior α ∧
+            TypedTLA.StutterMap g ∧ ∀ n,
+              TypedTLA.evalM r.model.cfg .empty (Model.env (b (g n)).1) r.map = .ok (α n) := by
+  obtain ⟨r, hr, -, hs, hl⟩ := h
+  exact ⟨r, hr, fun _ _ _ _ _ _ hc hv _ hb hS => hs.transfers_fair hl hc hv hb hS⟩
+
+/-- **The temporal properties of a spock model with effects hold**: `elabFx` reads every
+property, and `FxProps` of its effect form. -/
+def ElabPropsFx (file : File) (name : String) : Prop :=
+  ∃ r, elabFxFull file name = .ok r ∧ r.propErrs = [] ∧ FxProps r.model
+
+/-- `ElabPropsFx`, for the compiler. -/
+def checkElabPropsFx (file : File) (name : String) : Bool :=
+  match elabFxFull file name with
+  | .ok r => r.propErrs.isEmpty && verifyFxPropsN r.model
+  | .error _ => false
+
+theorem checkElabPropsFx_sound {file : File} {name : String}
+    (h : checkElabPropsFx file name = true) : ElabPropsFx file name := by
+  unfold checkElabPropsFx at h
+  split at h
+  · next r hr =>
+    simp only [Bool.and_eq_true, List.isEmpty_iff] at h
+    exact ⟨r, hr, h.1, verifyFxPropsN_sound h.2⟩
+  · cases h
+
+/-- **Liveness across handlers, on a file** (F0019 S4c): the properties hold of the
+workload's states of every behaviour, under every conforming handler, that serves the
+model's fairness actions. -/
+theorem ElabPropsFx.transfers {file : File} {name : String} (h : ElabPropsFx file name) :
+    ∃ r, elabFxFull file name = .ok r ∧
+      ∀ (τ V : Type) (R : τ → TypedTLA.Val → Prop) (hd : Composed.Handler FxOp τ Unit) (t₀ : τ)
+        (v : TypedTLA.Val × τ → V), r.model.Conforms R hd t₀ → FxModel.Sees R v →
+        ∀ b : TypedTLA.Behavior (TypedTLA.Val × τ), r.model.Behavior hd t₀ b →
+          r.model.Served R hd v b → ∀ φ ∈ r.model.props, φ.SatOn r.model b := by
+  obtain ⟨r, hr, -, hs⟩ := h
+  exact ⟨r, hr, fun _ _ _ _ _ _ hc hv _ hb hS => hs.transfers hc hv hb hS⟩
+
+/-! ## Temporal properties under the model's fairness -/
+
+/-- **A spock model's temporal properties hold** (`Pipeline/Props.lean`): `elabFull` models
+each of them, and every fair behaviour satisfies each; the model is safe (`SafeC`, with its
+step properties and terminal predicate), has no state or step constraints (which would change
+its behaviours), and its fairness is machine closed, so the fair behaviours are not vacuous. -/
+def ElabProps (file : File) (deps : List (String × File)) (name : String) : Prop :=
+  ∃ r, elabFull file name defaultFuel deps = .ok r ∧ r.propErrs = [] ∧
+    r.model.constraints = [] ∧ r.model.stepConstraints = [] ∧
+    SafeC r.model ∧ MachineClosed r.model ∧ ∀ p ∈ r.props, p.2.Holds r.model
+
+/-- What `checkElabProps` checks of an elaborated model, on the reachable states `S` from any
+search. -/
+def propsOn (r : Elabd) (S : List TypedTLA.Val) : Bool :=
+  let M := r.model
+  let t : VTree := Tree.ofList S
+  let L := t.toList
+  r.propErrs.isEmpty && M.constraints.isEmpty && M.stepConstraints.isEmpty &&
+    checkTreeC M t && coversB M t &&
+    (subOn M t || closedB M L (indexIn TypedTLA.Val.cmp (indexTree L) L.length)) &&
+    r.props.all fun p => checkPropIn M t (S.length + 1) p.2
+
+theorem propsOn_sound {r : Elabd} {S : List TypedTLA.Val} (h : propsOn r S = true) :
+    r.propErrs = [] ∧ r.model.constraints = [] ∧ r.model.stepConstraints = [] ∧
+      SafeC r.model ∧ MachineClosed r.model ∧ ∀ p ∈ r.props, p.2.Holds r.model := by
+  simp only [propsOn, Bool.and_eq_true, List.isEmpty_iff, List.all_eq_true] at h
+  obtain ⟨⟨⟨⟨⟨⟨he, hc⟩, hsc⟩, ht⟩, hcov⟩, hcl⟩, hp⟩ := h
+  have hmc : MachineClosed r.model := by
+    rcases Bool.or_eq_true _ _ ▸ hcl with hs | hcl
+    · exact machineClosed_of_subAction (subOn_sound (coversB_sound hcov) hs)
+    · exact closedB_sound (coversB_sound hcov) hcl
+  exact ⟨he, hc, hsc, checkTreeC_sound _ _ ht, hmc,
+    fun p hp' => checkPropIn_sound (coversB_sound hcov) (hp p hp')⟩
+
+/-- `ElabProps`, for the compiler. -/
+def checkElabProps (file : File) (deps : List (String × File)) (name : String) : Bool :=
+  match elabFull file name defaultFuel deps with
+  | .ok r => match searchSorted r.model with
+    | .ok S => propsOn r S
+    | .error _ => false
+  | .error _ => false
+
+theorem checkElabProps_sound {file : File} {deps : List (String × File)} {name : String}
+    (h : checkElabProps file deps name = true) : ElabProps file deps name := by
+  unfold checkElabProps at h
+  split at h
+  · next r hr =>
+    split at h
+    · exact ⟨r, hr, propsOn_sound h⟩
+    · cases h
+  · cases h
 
 end Pipeline.Surface

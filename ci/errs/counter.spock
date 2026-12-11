@@ -1,0 +1,53 @@
+// A counter to 3 that refines each spec of abs_specs.spock: `matched` and `stutters` are
+// refused because the spec errs at an image (F0019 S4b, `ImagesOk`), `clean` refines.
+use abs_specs;
+
+struct State {
+    n: Int,
+}
+
+impl State {
+    action init() -> State {
+        State { n: 0 }
+    }
+
+    action next(self) -> State {
+        require self.n < 3;
+        State { n: self.n + 1 }
+    }
+
+    fn as_matched(self) -> abs_specs::Matched {
+        abs_specs::Matched { x: self.n }
+    }
+
+    fn as_stutters(self) -> abs_specs::Stutters {
+        abs_specs::Stutters { x: self.n }
+    }
+
+    fn as_clean(self) -> abs_specs::Clean {
+        abs_specs::Clean { x: self.n }
+    }
+}
+
+spec main {
+    init = State::init;
+    next = State::next;
+}
+
+model matched {
+    spec = main;
+    deadlock = false;
+    refines = [abs_specs::matched via State::as_matched];
+}
+
+model stutters {
+    spec = main;
+    deadlock = false;
+    refines = [abs_specs::stutters via State::as_stutters];
+}
+
+model clean {
+    spec = main;
+    deadlock = false;
+    refines = [abs_specs::clean via State::as_clean];
+}
