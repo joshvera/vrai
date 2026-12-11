@@ -11,6 +11,7 @@ usage: elabdiff.py gen     PIPELINE AST_DIR GEN_DIR [--check]
        elabdiff.py refines PIPELINE AST_DIR IR_DIR SPOCK_DIR EXPECTED [--max-states N]
        elabdiff.py effects PIPELINE AST_DIR IR_DIR SPOCK_DIR EXPECTED [--max-states N]
                            [--samples K]
+       elabdiff.py props   PIPELINE AST_DIR SPOCK_DIR EXPECTED [--spock-bin BIN]
        elabdiff.py verdicts PIPELINE AST_DIR SPOCK_BIN WORK --min-agree N [--timeout S]
                            [--allow FILE] [--spock DIR] [--only SUBSTR] [--jobs J]
                            [--models FILE] [--refused LEDGER]
@@ -37,6 +38,12 @@ effects  M11, the effect form (`elabFx`: operations kept, the handler apart) of 
          `pipeline fxdiff` / `fxrefdiff` (the effect form with its handler substituted, against
          spock's IR) must find no mismatch. `no ir`: spock refuses the file. Fails on a model
          of these files, or a file of examples/effects, that EXPECTED does not list.
+props    S3b, temporal properties: for each model of EXPECTED (`spec model | name: verdict, ..`),
+         `pipeline props` must give each property the listed verdict (`holds`, `not shown`,
+         `not a checked shape`, or `not modelled: REASON`). With --spock-bin, `spock check
+         --ignore-expect` runs the same model, and a property `elab` proves that spock reports
+         violated (or a model whose properties all hold, which spock fails) is a failure; a
+         property spock passes and the checker does not show is reported.
 verdicts the binary users run against Lean, on every model `elabModel` accepts: `spock check
          --json` (the JIT, the VM, and the JIT with `--reduce`) and `pipeline verdict`, which is `SafeC` by
          `checkTreeC_sound` or `¬ SafeC` by `refuteCB_sound`. The verdicts must agree, and
@@ -54,7 +61,7 @@ mutants  one-token mutants of the functions and actions of MUTATED specs: the mu
          against the original's IR. Reports those the diff kills, and of those, how many
          leave the state and transition counts unchanged (count matching misses them).
 """
-import argparse, collections, concurrent.futures, json, os, re, shutil, subprocess, sys, time
+import argparse, collections, concurrent.futures, glob, json, os, re, shutil, subprocess, sys, tempfile, time
 
 import refusals
 
@@ -109,10 +116,10 @@ MUTATED = {"specs/token_ring.spock": [("six", 0)],
            "specs/lost_update.spock": [("two_procs", 500)],
            # Sequences (`elab` lays them out itself), a recursive function and patterns.
            "specs/write_through_cache.spock": [("two_procs", 300)],
-           "specs/scheduling_allocator.spock": [("refinement", 300)],
+           "specs/scheduling_allocator.spock": [("refinement", 300), ("three_clients", 300)],
            "specs/increment_seq.spock": [("seq_threads", 500)],
            # M10: step properties, state and step constraints, a terminal predicate.
-           "specs/hour_clock.spock": [("hc2", 100)],
+           "specs/hour_clock.spock": [("hc2", 100), ("live", 100)],
            "specs/history_idioms.spock": [("clean", 300), ("skip_step", 300),
                                           ("revise_ready_step", 300), ("ship_held_step", 300),
                                           ("unhold_ship_step", 300)],
@@ -258,6 +265,102 @@ def refines(a):
             bad += 1
             note += f"; EXPECTED {want}"
         print(f"{spec} {model} #{k}: {got}{note} [{time.time() - t0:.1f} s]", flush=True)
+    sys.exit(1 if bad else 0)
+
+def props(a):
+    bad = 0
+    for line in open(a.expected):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        sm, want = (x.strip() for x in line.split("|", 1))
+        spec, model = sm.split()
+        ast = os.path.join(a.ast, stem(spec) + ".json")
+        deps = deps_args(a.spock, spec, a.ast)
+        t0 = time.time()
+        r = run([a.pipeline, "props", ast, model] + deps)
+        try:
+            out = json.loads(r.stdout.strip().splitlines()[-1])
+        except (IndexError, ValueError):
+            out = {"rejected": r.stderr[-300:]}
+        got = ", ".join(f"{q['property']}: {q['verdict']}" for q in out.get("properties", [])) \
+            if "properties" in out else json.dumps(out)
+        note = ""
+        if got != want:
+            bad += 1
+            note = f"; EXPECTED {want}"
+        if a.spock_bin and "properties" in out:
+            sr = subprocess.run(
+                [os.path.abspath(a.spock_bin), "check", spec, "--model", model, "--json",
+                 "--ignore-expect", "--no-cache"], capture_output=True, text=True, cwd=a.spock)
+            outs = [json.loads(l) for l in sr.stdout.splitlines() if l.startswith("{")]
+            o = [x["outcome"] for x in outs if x.get("model") == model]
+            kind = o[0].get("kind") if o else "?"
+            name = o[0].get("name", "") if o else ""
+            violated = name.split("::")[-1] if kind == "property" else None
+            held = [q["property"] for q in out["properties"] if q["verdict"] == "holds"]
+            if name.startswith("refines "):
+                # a refinement's synthesized property: `pipeline refine` decides it, not `props`
+                note += f"; spock: {kind} {name} (a refinement, not compared)"
+            elif violated in held or (out.get("ok") and kind != "ok"):
+                bad += 1
+                note += f"; DISAGREES with spock: {kind} {violated or ''}"
+            elif kind == "ok" and any(q["verdict"] == "not shown" for q in out["properties"]):
+                note += "; spock: ok (the checker is not complete)"
+            else:
+                note += f"; spock: {kind} {violated or ''}".rstrip()
+        print(f"{spec} {model}: {got}{note} [{time.time() - t0:.1f} s]", flush=True)
+    sys.exit(1 if bad else 0)
+
+def discipline(a):
+    """The handle discipline of the effect form (F0019 S3c): spock's effect test cases through
+    `pipeline fxcensus`. EXPECTED lines are `CASE MODEL | ok`, `CASE MODEL | refused`, or
+    `CASE MODEL | ok, spock refuses` (Lean accepts more than Rust: the commit rule is decided
+    per reachable state, and a type named where no handle moves is not refused). Each line is
+    also checked against spock's own verdict in effect_cases/VERDICTS."""
+    tests = os.path.join(a.spock, "crates", "spock_types", "tests")
+    rust = {}
+    for line in open(os.path.join(tests, "effect_cases", "VERDICTS")):
+        f = line.rstrip("\n").split("\t")
+        if len(f) >= 3 and f[1] == "both":
+            rust[f[0]] = f[2]
+    want = collections.OrderedDict()
+    for line in open(a.expected):
+        line = line.strip()
+        if line and not line.startswith("#"):
+            cm, verdict = (x.strip() for x in line.split("|", 1))
+            want[tuple(cm.split())] = verdict
+    work = tempfile.mkdtemp()
+    files = sorted(glob.glob(os.path.join(tests, "*_cases", "*.spock")))
+    run([os.path.abspath(a.ast_dump), work] + [os.path.abspath(f) for f in files])
+    bad, seen = 0, set()
+    for f in files:
+        case = os.path.basename(f)[:-6]
+        dumped = [j for j in glob.glob(os.path.join(work, "*.json")) if j.endswith("_cases_" + case + ".json")]
+        if not dumped:
+            continue
+        for line in run([a.pipeline, "fxcensus", dumped[0]]).stdout.splitlines():
+            j = json.loads(line)
+            key = (case, j["model"])
+            seen.add(key)
+            r = rust.get(case)
+            got = "ok" if j["ok"] else "refused"
+            if got == "ok" and r is not None and r != "ok":
+                got = "ok, spock refuses"
+            note = "" if j["ok"] else f" ({j['error']})"
+            if key not in want:
+                bad += 1
+                note += f"; NOT IN {a.expected}"
+            elif want[key] != got:
+                bad += 1
+                note += f"; EXPECTED {want[key]}"
+            print(f"{case} {j['model']}: {got}{note}", flush=True)
+    for key in want:
+        if key not in seen:
+            bad += 1
+            print(f"{key[0]} {key[1]}: MISSING")
+    lean_more = sum(1 for k in seen if want.get(k) == "ok, spock refuses")
+    print(f"{len(seen)} models; {lean_more} that spock refuses and the effect form accepts")
     sys.exit(1 if bad else 0)
 
 def fx_verdict(line):
@@ -787,6 +890,11 @@ def main():
     e.add_argument("spock"); e.add_argument("expected")
     e.add_argument("--max-states", type=int, default=300); e.add_argument("--samples", type=int, default=200)
     e.set_defaults(f=effects)
+    t = sub.add_parser("props"); t.add_argument("pipeline"); t.add_argument("ast")
+    t.add_argument("spock"); t.add_argument("expected"); t.add_argument("--spock-bin")
+    t.set_defaults(f=props)
+    h = sub.add_parser("discipline"); h.add_argument("pipeline"); h.add_argument("ast_dump")
+    h.add_argument("spock"); h.add_argument("expected"); h.set_defaults(f=discipline)
     v = sub.add_parser("verdicts"); v.add_argument("pipeline"); v.add_argument("ast")
     v.add_argument("spock_bin"); v.add_argument("work"); v.add_argument("--min-agree", type=int, required=True)
     v.add_argument("--timeout", type=int, default=300); v.add_argument("--allow")

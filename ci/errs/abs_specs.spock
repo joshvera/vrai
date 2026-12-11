@@ -1,0 +1,69 @@
+// Three specs for ci/errs/counter.spock, the same as spock's fixture
+// crates/spock/tests/fixtures/refine_spec_errs.spock (F0019 S4b). Each spec's second branch
+// divides: by zero at every image (`matched`), at x = 3 only (`stutters`), or never (`clean`).
+
+struct Matched {
+    x: Int,
+}
+
+impl Matched {
+    action init() -> Matched {
+        Matched { x: 0 }
+    }
+
+    action next(self) -> Matched {
+        any {
+            Matched { x: self.x + 1 },
+            Matched { x: 10 / (self.x - self.x) },
+        }
+    }
+}
+
+spec matched {
+    init = Matched::init;
+    next = Matched::next;
+}
+
+struct Stutters {
+    x: Int,
+}
+
+impl Stutters {
+    action init() -> Stutters {
+        Stutters { x: 0 }
+    }
+
+    action next(self) -> Stutters {
+        any {
+            Stutters { x: self.x + 1 },
+            Stutters { x: 10 / (self.x - 3) },
+        }
+    }
+}
+
+spec stutters {
+    init = Stutters::init;
+    next = Stutters::next;
+}
+
+struct Clean {
+    x: Int,
+}
+
+impl Clean {
+    action init() -> Clean {
+        Clean { x: 0 }
+    }
+
+    action next(self) -> Clean {
+        any {
+            Clean { x: self.x + 1 },
+            Clean { x: 10 / (self.x - 4) },
+        }
+    }
+}
+
+spec clean {
+    init = Clean::init;
+    next = Clean::next;
+}

@@ -115,6 +115,9 @@ def guardMap (d : LocalId) (m e : SpockIR.Expr) : SpockIR.Expr :=
 /-- `e`, after checking that it is a sequence. -/
 def guardSeq (e : SpockIR.Expr) : SpockIR.Expr := mk (.binary .concat e (mk (.seq [])))
 
+/-- `e`, after checking that it is a set. -/
+def guardSet (e : SpockIR.Expr) : SpockIR.Expr := mk (.binary .diff e (mk (.set [])))
+
 /-- A strict binary operator on two lowered operands. -/
 def bin (op : BinOp) (a b : Option SpockIR.Expr) : Option SpockIR.Expr := do
   pure (mk (.binary op (← a) (← b)))
@@ -205,6 +208,11 @@ def lowerE (N : Nat) (T : RecTable) : FnScope → Scope → Expr → Option Spoc
   | φ, σ, .setUnion a b => bin .union (lowerE N T φ σ a) (lowerE N T φ σ b)
   | φ, σ, .setInter a b => bin .intersect (lowerE N T φ σ a) (lowerE N T φ σ b)
   | φ, σ, .setDiff a b => bin .diff (lowerE N T φ σ a) (lowerE N T φ σ b)
+  | φ, σ, .setCard e => un .len ((lowerE N T φ σ e).map guardSet)
+  | φ, σ, .bigUnion e => un .unionAll (lowerE N T φ σ e)
+  | φ, σ, .powerset e => un .subsets (lowerE N T φ σ e)
+  | φ, σ, .setMaps d r => do
+    pure (mk (.builtin .maps [← lowerE N T φ σ d, ← lowerE N T φ σ r]))
   | _, _, .mapEmpty => some (mk (.map []))
   | φ, σ, .mapIdx m k => do
     let d ← σ.fresh N
@@ -273,12 +281,13 @@ def recsE : Expr → RecTable
   | .var _ | .boolLit _ | .intLit _ | .bvLit .. | .atomLit _ | .setEmpty | .mapEmpty
   | .seqEmpty => []
   | .not a | .bvNot a | .fst a | .snd a | .inl a | .inr a | .mapDom a | .seqSingle a | .head a
-  | .tail a | .seqLen a | .call _ a => recsE a
+  | .tail a | .seqLen a | .call _ a | .setCard a | .bigUnion a | .powerset a => recsE a
   | .and a b | .or a b | .imp a b | .eq a b | .add a b | .sub a b | .mul a b | .div a b
   | .mod a b | .lt a b | .le a b | .bvArith _ _ a b | .bvDivRem _ a b | .bvBitwise _ a b
   | .bvCmp _ a b | .letIn _ a b | .pair a b | .setInsert a b | .rangeSet a b | .mem a b
   | .setUnion a b | .setInter a b | .setDiff a b | .mapIdx a b | .seqAppend a b | .seqIdx a b
-  | .forallIn _ a b | .existsIn _ a b | .mapOf _ a b | .choose _ a b => recsE a ++ recsE b
+  | .forallIn _ a b | .existsIn _ a b | .mapOf _ a b | .choose _ a b | .setMaps a b =>
+    recsE a ++ recsE b
   | .ite a b c | .mapUpdate a b c | .seqSlice a b c | .comp _ a b c
   | .matchSum a _ b _ c => recsE a ++ recsE b ++ recsE c
 
@@ -306,7 +315,8 @@ def spendE : Expr → Nat → Option Nat
   | .setEmpty, b + 1 | .mapEmpty, b + 1 | .seqEmpty, b + 1 => some b
   | .not e, b + 1 | .bvNot e, b + 1 | .fst e, b + 1 | .snd e, b + 1 | .inl e, b + 1
   | .inr e, b + 1 | .mapDom e, b + 1 | .head e, b + 1 | .tail e, b + 1 | .seqLen e, b + 1
-  | .seqSingle e, b + 1 | .call _ e, b + 1 =>
+  | .seqSingle e, b + 1 | .call _ e, b + 1 | .setCard e, b + 1 | .bigUnion e, b + 1
+  | .powerset e, b + 1 =>
     spendE e b
   | .and e₁ e₂, b + 1 | .or e₁ e₂, b + 1 | .imp e₁ e₂, b + 1 | .eq e₁ e₂, b + 1
   | .add e₁ e₂, b + 1 | .sub e₁ e₂, b + 1 | .mul e₁ e₂, b + 1 | .div e₁ e₂, b + 1
@@ -317,7 +327,7 @@ def spendE : Expr → Nat → Option Nat
   | .setInter e₁ e₂, b + 1 | .setDiff e₁ e₂, b + 1 | .mapIdx e₁ e₂, b + 1
   | .seqAppend e₁ e₂, b + 1 | .seqIdx e₁ e₂, b + 1 | .forallIn _ e₁ e₂, b + 1
   | .existsIn _ e₁ e₂, b + 1 | .mapOf _ e₁ e₂, b + 1 | .choose _ e₁ e₂, b + 1
-  | .letRec _ _ e₁ e₂, b + 1 =>
+  | .letRec _ _ e₁ e₂, b + 1 | .setMaps e₁ e₂, b + 1 =>
     (spendE e₁ b).bind (spendE e₂)
   | .ite e₁ e₂ e₃, b + 1 | .matchSum e₁ _ e₂ _ e₃, b + 1 | .mapUpdate e₁ e₂ e₃, b + 1
   | .comp _ e₁ e₂ e₃, b + 1 | .seqSlice e₁ e₂ e₃, b + 1 =>

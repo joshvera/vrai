@@ -13,7 +13,9 @@ states (`F.Committed`). `verifyFxK`/`verifyFxN` and `verifyFxRefineK`/`verifyFxR
 decide them in one closed term, with the search inside, as `verifyK` does.
 
 `FxSafe.transfers` and `FxRefines.transfers` state what the verdict gives for another
-handler; the theorems are `FxModel.safe_subst` and `FxModel.refines_subst`.
+handler; the theorems are `FxModel.safe_subst` and `FxModel.refines_subst`. They are the
+safety part. The liveness part, for a driver that serves the model's fairness actions, is
+`Pipeline/FxLive.lean`.
 -/
 
 namespace Pipeline

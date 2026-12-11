@@ -1,0 +1,88 @@
+# F0019 S3b: temporal properties of corpus models through `pipeline props` (elabdiff.py props).
+# `spec model | name: verdict, ...`; an empty verdict list means the model has no temporal property.
+# Models whose search takes over 30 s on a 4-core runner are left out (bcast_byz, coffee_can
+# thousand_beans, dijkstra_mutex, elevator liveness_large, paxos three_ballots, readers_writers,
+# yo_yo_pruning all_graphs). CI also runs spock check on each and fails on a disagreement.
+examples/effects/token_ring.spock live |
+examples/lease_deadline.spock one_change | respond_in_one: not modelled: a temporal formula of another form
+examples/lease_deadline.spock two_changes | respond_in_time: not modelled: a temporal formula of another form
+examples/recovery_routes.spock can_wait_forever | can_wait: not modelled: the temporal operator potentially_always
+examples/recovery_routes.spock every_site_recoverable | routes_exist: not modelled: the temporal operator always_branch
+examples/recovery_routes.spock recovery_not_inevitable | must_recover: not modelled: the temporal operator inevitably
+examples/reset_cause.spock same_open_reader | two_ways_to_close: not modelled: the temporal operator possibly
+examples/signed_release.spock reviewed_release | review_precedes_release: not modelled: the temporal operator once
+examples/signed_release.spock unsigned_release | review_precedes_release: not modelled: the temporal operator once
+examples/snapshot_order.spock both_orders_reachable | both_orders: not modelled: a temporal formula of another form
+examples/tide_ferry.spock recurring_windows | eventually_across: holds
+examples/tide_ferry.spock windows_missed | eventually_across: not shown
+specs/acp_nb.spock all_abort | all_abort: not shown
+specs/acp_nb.spock all_commit | all_commit: not shown
+specs/acp_nb.spock decision_reached_no_fault | decision_reached_no_fault: not shown
+specs/acp_nb.spock two_participants | ac3_2: holds, ac5: holds
+specs/acp_sb.spock ac5 | ac5: not shown
+specs/acp_sb.spock decision_reached_no_fault | decision_reached_no_fault: not shown
+specs/acp_sb.spock valid | ac3_2: holds
+specs/allocator_implementation.spock three_clients |
+specs/barriers.spock six |
+specs/binary_search.spock five_values | termination: holds
+specs/cat.spock even_boxes | victory: holds
+specs/cat.spock odd_boxes | victory: holds
+specs/chang_roberts.spock three | liveness: holds
+specs/coffee_can.spock hundred_beans | eventually_terminates: holds, termination_hypothesis: not a checked shape
+specs/consensus.spock live | success: holds
+specs/dining_philosophers.spock five | no_livelock: holds, no_starvation: holds
+specs/dining_philosophers_pcal.spock five | nobody_starves: holds
+specs/elevator.spock liveness_medium | calls_are_served: holds, people_arrive: holds
+specs/ewd840.spock ring_of_3 | liveness: holds
+specs/flash_with_mutex.spock live | req_progress: holds, dir_progress: holds, uni_progress: holds, inv_progress: holds, rp_progress: holds, wb_progress: holds, sh_wb_progress: holds, nakc_progress: holds
+specs/german_control.spock two_nodes |
+specs/german_data.spock two_nodes |
+specs/history_idioms.spock clean_native | p_once: not modelled: the temporal operator once, p_hist: not modelled: the temporal operator historically, p_since: not modelled: the temporal operator since, p_pd: not modelled: the temporal operator prev_distinct
+specs/history_idioms.spock revise_ready_native | p_hist: not modelled: the temporal operator historically
+specs/history_idioms.spock ship_held_native | p_pd: not modelled: the temporal operator prev_distinct
+specs/history_idioms.spock skip_native | p_since: not modelled: the temporal operator since
+specs/history_idioms.spock unhold_ship_native | p_pd: not modelled: the temporal operator prev_distinct
+specs/hour_clock.spock live | always_tick: holds, all_times: holds
+specs/increment_locked.spock two_threads |
+specs/increment_racy.spock two_threads |
+specs/increment_seq.spock seq_threads |
+specs/internal_memory.spock live | liveness_property: holds, liveness: not modelled: a temporal formula of another form
+specs/lock_hs.spock two_procs |
+specs/nbacg_guer01.spock three | abort_validity_ltl: holds, commit_validity_ltl: holds, termination_ltl: not a checked shape
+specs/par_reach.spock mc |
+specs/paxos.spock one_acceptor |
+specs/paxos.spock three_acceptors |
+specs/pcr_product.spock five | primer_depleted: holds
+specs/pcr_stages.spock five | primer_depleted: holds
+specs/peterson.spock two_procs |
+specs/prisoner.spock solo | terminating: holds
+specs/prisoner.spock solo_light_unknown | terminating: holds
+specs/prisoner.spock three | terminating: holds
+specs/prisoner.spock three_light_unknown | terminating: holds
+specs/prisoners.spock four | liveness: holds
+specs/queens_pluscal.spock four | termination: holds
+specs/quicksort.spock three_values | termination: holds
+specs/reachable.spock mc | termination: holds
+specs/real_time_hour_clock.spock mc | error_temporal: not a checked shape
+specs/recovery_choices.spock may_retry_forever | must_settle: not modelled: the temporal operator inevitably
+specs/recovery_choices.spock no_rollback | both_exits: not modelled: the temporal operator possibly, can_settle_in_one: not modelled: a temporal formula of another form
+specs/recovery_choices.spock recoverable | both_exits: not modelled: the temporal operator possibly, can_settle_in_one: not modelled: a temporal formula of another form
+specs/scheduling_allocator.spock refinement |
+specs/scheduling_allocator.spock three_clients | clients_will_return: holds, inf_often_satisfied: holds, clients_will_obtain: holds
+specs/shipping_history.spock missing_signoff | signed_before_shipping: not modelled: the temporal operator once
+specs/shipping_history.spock signed_orders | signed_before_shipping: not modelled: the temporal operator once
+specs/simple_allocator.spock three_clients | clients_will_return: holds, clients_will_obtain: holds, inf_often_satisfied: holds
+specs/single_lane_bridge.spock two_each_way | cars_in_bridge_exit_bridge: holds, cars_enter_bridge: holds
+specs/span_tree.spock five_nodes | liveness: holds
+specs/span_tree_test.spock four_nodes | liveness: holds
+specs/sync_termination_detection.spock seven | quiescence: not a checked shape, liveness: holds
+specs/tlcmc.spock graph_7 | termination: holds, live: holds
+specs/token_ring.spock six | stab: holds
+specs/vote_proof.spock three_acceptors |
+specs/voting.spock three_acceptors |
+specs/voting.spock three_ballots |
+specs/voucher_transaction.spock issue |
+specs/write_through_cache.spock live |
+specs/write_through_cache.spock two_procs |
+specs/yo_yo.spock five_nodes | liveness: holds
+specs/yo_yo_pruning.spock five_nodes | liveness: holds

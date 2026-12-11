@@ -353,8 +353,9 @@ enum Yield {
     /// Into `reg`, then into the rest of the calling action, the subroutine at `at`. With
     /// `place`, an operation's handler is written into the next state instead (`place_mode`).
     Cont { reg: Reg, at: Label, place: Option<PlaceOut> },
-    /// For `enabled`: set `reg` to true, unwind to `mark` and jump to `done`.
-    Flag { reg: Reg, mark: Reg, done: Label },
+    /// For `enabled`: set `reg` to true, unwind to `mark` and jump to `done`. With `all`, go
+    /// on to the action's other choices instead, so that an error in any of them is one.
+    Flag { reg: Reg, mark: Reg, done: Label, all: bool },
 }
 
 /// Where an operation that writes its handler in place (`place_mode`) puts what it yields.
@@ -518,6 +519,17 @@ pub(crate) fn compile(
             Ok(Predicate { name: program.fns[f.index()].name.clone(), entry, reads })
         })
         .transpose()?;
+    // Each refinement's spec steps without error from the image of every state found.
+    let mut images = Vec::new();
+    for r in &model.refinements {
+        if let Some(check) = r.images {
+            images.push(ImageCheck {
+                name: program.fns[check.index()].name.clone(),
+                map: c.parametric(r.map, &[Src::Cur], 0)?,
+                check: c.parametric(check, &[], 1)?,
+            });
+        }
+    }
     let mut params = HashMap::new();
     for &(f, states, extra) in live {
         let param = c.parametric(f, &[Src::Cur, Src::Next][..states], extra)?;
@@ -540,6 +552,7 @@ pub(crate) fn compile(
         .chain(predicates.into_iter().flatten().map(|p| p.entry))
         .chain(terminal.iter().map(|p| p.entry))
         .chain(params.values().map(|p| p.entry))
+        .chain(images.iter().flat_map(|i| [i.map.entry, i.check.entry]))
         .map(|e| c.code.pos(e.at))
         .collect::<Vec<_>>();
     c.code.native = machine_code(c.backend, &c.code, &entries, c.heap.store)?;
@@ -553,6 +566,7 @@ pub(crate) fn compile(
         assumptions,
         types,
         invariants,
+        images,
         initial,
         step_properties,
         constraints,
@@ -1065,13 +1079,14 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
             // Pre-commit `enabled()` slicing: under `Yield::Flag` (enabledness / fairness /
             // guard coverage), once we reach a step proved total (cannot stop) and error-free,
             // it is guaranteed to yield a successor without executing its post-commit body.
-            if let Yield::Flag { reg, mark, done } = y
+            if let Yield::Flag { reg, mark, done, all } = y
                 && self.p.step_is_total(s)
                 && !self.hoist.step_can_fail(s)
             {
                 self.emit(Inst::Const { dst: reg, w: Word::TRUE });
-                // Under a symmetry the other choices still run, as `Yield::Flag` does below.
-                if self.permuted.is_none() {
+                // Under a symmetry, or when every branch must run (`all`), the other choices
+                // still run, as `Yield::Flag` does below.
+                if self.permuted.is_none() && !all {
                     self.emit(Inst::StackReset { src: mark });
                     self.emit(Inst::Jump { to: done });
                 }
@@ -1730,7 +1745,7 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
                 }
                 self.emit(Inst::Call { to: at });
             }
-            Yield::Flag { reg, mark, done } => {
+            Yield::Flag { reg, mark, done, all } => {
                 // The successor must exist, so it is computed: an error in it is an error. It
                 // is built as a value, since `enabled` can run while a state is being built.
                 // The current state exists already: an action that yields its `self`
@@ -1743,7 +1758,9 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
                 // Under a symmetry the action's other choices run too, as `all` and `any`
                 // do (`atom_ordered`): stopping at the first successor, in an order that
                 // compares atoms, would make whether a state errors depend on their names.
-                if self.permuted.is_none() {
+                // So do a refinement's checks of the spec (`Refinement::exhaustive`): a spec
+                // that errs at an image is an error, whatever branch a step matches.
+                if !all {
                     self.emit(Inst::StackReset { src: mark });
                     self.emit(Inst::Jump { to: done });
                 }
@@ -3027,7 +3044,9 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         let body = self.body(action);
         let outer = std::mem::replace(&mut self.lenient, lenient);
         self.flagging += 1;
-        let stepped = self.step(&body, &mut inner, Yield::Flag { reg, mark, done });
+        let all = self.permuted.is_some()
+            || p.model.refinements.iter().any(|r| r.exhaustive.contains(&action));
+        let stepped = self.step(&body, &mut inner, Yield::Flag { reg, mark, done, all });
         self.flagging -= 1;
         self.lenient = outer;
         self.gates = gates;
