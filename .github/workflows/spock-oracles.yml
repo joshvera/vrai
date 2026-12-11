@@ -1,0 +1,91 @@
+name: spock-oracles
+# spock judged by checkers that share no code with it.
+#
+#   tlc-verdicts  spock_oracle --answers: spock's verdict, distinct states, depth and shortest
+#                 counterexample length on every pair in spock/specs/pairs.json, held to TLC's
+#                 answers in spock/specs/tlc_answers.json by RFD0003's parity rule. The file
+#                 names the TLC build and the tlaplus/Examples commit it was recorded with
+#                 (`spock_oracle --examples DIR --record FILE`); this job needs neither.
+#   oracles       spock/redteam/oracles.sh: the Python liveness checker, the chain and
+#                 expression evaluators, the trace and walk oracles, and symmetry with and
+#                 without, on fixed seeds per push (about 2 minutes) and fresh ones nightly.
+on:
+  push:
+    paths: ["spock/**", ".github/workflows/spock-oracles.yml"]
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+    inputs:
+      offset:
+        description: "seed offset for the oracles (0: the fixed seeds a push checks)"
+        required: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: spock
+      - name: build spock and spock_oracle
+        working-directory: spock
+        run: |
+          rustup toolchain install 1.97 --profile minimal
+          cargo +1.97 build -q --release --locked -p spock-cli -p spock_oracle
+          mkdir -p ../bin && cp target/release/spock target/release/spock_oracle ../bin/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spock-oracles-bin
+          path: bin
+          retention-days: 3
+
+  tlc-verdicts:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: spock-oracles-bin
+          path: bin
+      - name: spock against TLC's recorded answers, every pair
+        working-directory: spock
+        run: |
+          set -o pipefail
+          chmod +x ../bin/*
+          ../bin/spock_oracle --answers specs/tlc_answers.json --spock ../bin/spock \
+            | tee ../verdicts.txt
+      - if: always() && hashFiles('verdicts.txt') != ''
+        run: |
+          { echo '### spock vs TLC'; grep -E '^(FAIL|SKIP)|pairs:' verdicts.txt | head -100; } \
+            >> "$GITHUB_STEP_SUMMARY"
+
+  oracles:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: spock-oracles-bin
+          path: bin
+      - name: independent oracles
+        env:
+          OFFSET: ${{ inputs.offset || (github.event_name == 'schedule' && github.run_number) || 0 }}
+        run: |
+          chmod +x bin/*
+          echo "seed offset $OFFSET"
+          spock/redteam/oracles.sh bin/spock "$OFFSET"
+      - if: always() && hashFiles('oracles-out/summary.txt') != ''
+        run: |
+          { echo '### independent oracles'; echo '```'; cat oracles-out/summary.txt; echo '```'; } \
+            >> "$GITHUB_STEP_SUMMARY"
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: oracles-findings
+          path: oracles-out
+          retention-days: 14
