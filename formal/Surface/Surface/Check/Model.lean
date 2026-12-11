@@ -19,30 +19,51 @@ def _root_.Surface.UseItem.name (u : UseItem) : Ident := u.alias.getD u.module.f
 
 def uses (f : File) : List UseItem := f.items.filterMap fun | .use u => some u | _ => none
 
-/-- `units`: the entry, and a unit for each `use`, in its file and in the files it uses. -/
+/-- `file_has_unbound_params`: a file leaves a type or a constant to a model. -/
+def hasUnboundParams (f : File) : Bool :=
+  f.items.any fun
+    | .type t => match t.def_ with | .atoms => true | _ => false
+    | .const c => c.value.isNone
+    | _ => false
+
+/-- `units`: the entry, and a unit for each `use`, in its file and in the files it uses. A
+`use` without givens of a file that leaves nothing to a model is shared across the graph, named
+by its module (`lock::`); any other is named by the path of `use`s to it. Only `use m;` and
+`use m as n;` are mirrored: item, list and glob imports are outside the Lean surface checker. -/
 partial def mkUnits (entry : File) (g : Graph) : Except Diag (Array SrcUnit) := do
   let mut units : Array SrcUnit := #[⟨entry, g.entry, "", none, []⟩]
+  let mut shared : List (String × Nat) := []
   let mut next := 0
   while next < units.size do
     let parent := next
     next := next + 1
     for u in uses units[parent]!.file do
+      let some src := g.files.tail.find? (·.module == some u.module.text)
+        | throw { file := some units[parent]!.path, span := u.module.span,
+                  msg := s!"internal error: `use {u.module.text}` wasn't read with the file using it" }
+      unless u.imports matches .path do
+        throw { file := some units[parent]!.path, span := u.span,
+                msg := "item, list and glob imports are outside the Lean surface checker" }
+      let shareable := u.givens.isEmpty && !hasUnboundParams src.ast
+      let child ← match shareable, shared.lookup src.path with
+        | true, some c => pure c
+        | _, _ =>
+          let c := units.size
+          let pre := if shareable then "::".intercalate ((u.module.dirs ++ [u.module.file]).map (·.text)) ++ "::"
+                     else units[parent]!.pre ++ u.name.text ++ "::"
+          if shareable then shared := (src.path, c) :: shared
+          units := units.push ⟨src.ast, src.path, pre, some (u, parent), []⟩
+          pure c
       let name := u.name
       if (units[parent]!.uses.lookup name.text).isSome then
         throw { file := some units[parent]!.path, span := name.span,
                 msg := s!"this file uses a file as {name.text} twice; name one `as` another" }
-      let some src := g.files.tail.find? (·.module == some u.module.text)
-        | throw { file := some units[parent]!.path, span := u.module.span,
-                  msg := s!"internal error: `use {u.module.text}` wasn't read with the file using it" }
-      let child := units.size
-      let pre := units[parent]!.pre ++ name.text ++ "::"
       units := units.modify parent fun p => { p with uses := p.uses ++ [(name.text, child)] }
-      units := units.push ⟨src.ast, src.path, pre, some (u, parent), []⟩
   return units
 
 def modelKey : ModelEntry → String
   | .atoms ty _ _ => s!"atoms {ty.text}"
-  | .handler i _ _ => s!"atoms {i.text}"
+  | .type t _ _ _ => s!"type {pathText t}"
   | .const n _ _ => s!"const {n.text}"
   | .set k _ _ => s!"set {k.text}"
   | .spec .. => "spec"
@@ -50,7 +71,7 @@ def modelKey : ModelEntry → String
 
 def duplicateEntry : ModelEntry → Diag
   | .atoms ty _ _ => { span := ty.span, msg := s!"the model gives {ty.text} atoms twice" }
-  | .handler i _ _ => { span := i.span, msg := s!"the model gives {i.text} twice" }
+  | .type t _ _ _ => { span := t.span, msg := s!"the model binds {pathText t} twice" }
   | .const n _ _ => { span := n.span, msg := s!"the model gives {n.text} twice" }
   | .set k _ _ => { span := k.span, msg := s!"{k.text} is set twice" }
   | .spec _ sp => { span := sp, msg := "spec is set twice" }
@@ -371,7 +392,7 @@ def declareCallables : M Unit := do
           continue
         let mut params : List Ty := []
         if let some sp := f.selfParam then
-          let some o := owner | err sp "`self` is a parameter of a method, in an `impl`"
+          let some o := owner | err sp.span "`self` is a parameter of a method, in an `impl`"
           params := [← namedType o]
         for p in f.params do
           let .mk _ pt _ := p
@@ -507,7 +528,7 @@ partial def historyPredicate (t : T) (span : Span) : M Unit := do
 
 def branchingOp (name : String) (changes : Option Nat) (span : Span) : M Bool := do
   match name with
-  | "possibly" | "always_branch" | "inevitably" => return true
+  | "possibly" | "possibly_fair" | "always_branch" | "inevitably" => return true
   | "always" => return changes.isSome
   | "potentially_always" | "possibly_next" =>
     if changes.isSome then err span s!"within(k) does not bound {name}"

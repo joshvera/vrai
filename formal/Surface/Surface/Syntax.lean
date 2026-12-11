@@ -46,6 +46,7 @@ mutual
     | mk (kind : TypeExprKind) (span : Span)
   inductive TypeExprKind where
     | path (p : Path) (args : List TypeExpr)
+    | anyTrait (p : Path) (args : List TypeExpr)
     | tuple (elems : List TypeExpr)
     | range (lo hi : Expr) (inclusive : Bool)
   inductive Expr where
@@ -55,6 +56,7 @@ mutual
     | int (n : Int)
     | bitVec (lit : String)
     | path (p : Path)
+    | genericPath (path : Path) (typeArgs : List TypeExpr) (member : Option Ident)
     | selfValue
     | hole
     | tuple (elems : List Expr)
@@ -64,7 +66,7 @@ mutual
     | mapOf (key value : Expr) (binders : List Binder)
     | seq (elems : List Expr)
     | seqOf (value : Expr) (binders : List Binder) (filter : Option Expr)
-    | struct (path : Path) (fields : List (Ident × Option Expr)) (base : Option Expr)
+    | struct (path : Path) (typeArgs : List TypeExpr) (fields : List (Ident × Option Expr)) (base : Option Expr)
     | call (callee : Expr) (args : List Arg)
     | method (receiver : Expr) (method : Ident) (args : List Arg)
     | field (base : Expr) (field : Ident)
@@ -140,10 +142,19 @@ inductive TypeDef where
   | variant (ctors : List CtorDecl)
   | alias (ty : TypeExpr)
 
+inductive SelfMode | move | borrow
+  deriving Repr, BEq, Inhabited
+
+/-- `self` or `&self`, where written. -/
+structure SelfParam where
+  mode : SelfMode
+  span : Span
+
 structure FnItem where
+  isSpec : Bool
   kind : FnKind
   name : Ident
-  selfParam : Option Span
+  selfParam : Option SelfParam
   params : List Param
   ret : TypeExpr
   body : Block
@@ -160,7 +171,9 @@ inductive ModelEntry where
   | set (key : Ident) (value : Expr) (span : Span)
   | spec (spec : Path) (span : Span)
   | refines (refinements : List Refinement) (span : Span)
-  | handler (iface handler : Ident) (span : Span)
+  /-- `type Net = Bag;` or `type Net<N> = Bag<N>;`: pins a trait's implementation, or binds an
+  interface to its handler struct (F0014). -/
+  | type (ty : Path) (tyArgs : List TypeExpr) (target : TypeExpr) (span : Span)
 
 inductive Given where
   | type (name : Ident) (ty : TypeExpr) (span : Span)
@@ -171,9 +184,20 @@ structure ModulePath where
   file : Ident
   span : Span
 
+structure UseSelect where
+  name : Ident
+  alias : Option Ident
+  span : Span
+
+inductive UseImports where
+  | path
+  | glob
+  | list (items : List UseSelect)
+
 structure UseItem where
   module : ModulePath
   alias : Option Ident
+  imports : UseImports
   givens : List Given
   span : Span
 
@@ -185,17 +209,24 @@ structure ConstItem where
 
 structure TypeItem where
   name : Ident
+  typeParams : List Ident
   def_ : TypeDef
   span : Span
 
 structure StructItem where
   name : Ident
+  typeParams : List Ident
   fields : List FieldDecl
   derived : List FnItem
   span : Span
 
 structure ImplItem where
+  typeParams : List Ident
+  /-- `impl Trait<A> for T`, if implementing a trait. -/
+  traitPath : Option Path
+  traitArgs : List TypeExpr
   ty : Ident
+  tyArgs : List TypeExpr
   items : List FnItem
   span : Span
 
@@ -212,7 +243,12 @@ structure ModelItem where
 
 structure OpDecl where
   name : Ident
+  kind : FnKind
   selfParam : Option Span
+  /-- `fn m(&self) -> T`: a read of the handler. -/
+  read : Bool
+  /-- `spec fn m(&self) -> T`. -/
+  spec : Bool
   params : List Param
   ret : TypeExpr
   span : Span
@@ -222,16 +258,39 @@ structure InterfaceItem where
   ops : List OpDecl
   span : Span
 
+structure TraitMethod where
+  isSpec : Bool
+  kind : FnKind
+  name : Ident
+  selfParam : Option SelfParam
+  params : List Param
+  ret : TypeExpr
+  span : Span
+
+/-- `trait Net<Node, Msg> { action init() -> Self; ... }`. -/
+structure TraitItem where
+  name : Ident
+  typeParams : List Ident
+  items : List TraitMethod
+  span : Span
+
 inductive Item where
   | use (u : UseItem)
   | const (c : ConstItem)
   | type (t : TypeItem)
   | struct (s : StructItem)
+  | trait (t : TraitItem)
   | impl (i : ImplItem)
   | fn (f : FnItem)
   | spec (s : SpecItem)
   | model (m : ModelItem)
   | interface (i : InterfaceItem)
+
+/-- `(interface, handler)` if this is `type I = H;` with plain names on both sides
+(`spock_syntax::ast::ModelEntry::handler`). -/
+def ModelEntry.handler? : ModelEntry → Option (Ident × Ident)
+  | .type ⟨[i], _⟩ [] (.mk (.path ⟨[h], _⟩ []) _) _ => some (i, h)
+  | _ => none
 
 structure File where
   items : List Item
