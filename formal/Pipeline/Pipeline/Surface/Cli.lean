@@ -124,7 +124,8 @@ def levelsC (M : Pipeline.Model) (limit : Nat := 1000000) : Except String (List 
 `pipeline verdict` prints. `safe` is `SafeC` by `checkTreeC_sound` on the searched states, with
 their count, the transitions generated from them and the depth; `unsafe` is `¬ SafeC` by
 `refuteCB_sound` (an invariant, an assumption, a step property, a deadlock or an erring
-step); `unknown` is neither within the search's limits. `ignored` lists what `SafeC` does
+step); `unknown` is neither within the search's limits; `no_states`, with whether the
+assumptions hold, for a model without initial states. `ignored` lists what `SafeC` does
 not speak about (liveness, refinement, symmetry, `expect`). -/
 def verdictLine (file : File) (deps : List (String × File)) (model : String) : Json :=
   match elabFull file model defaultFuel deps with
@@ -135,6 +136,13 @@ def verdictLine (file : File) (deps : List (String × File)) (model : String) : 
     let refuted := fun (why : String) =>
       if Pipeline.refuteCB M then Json.mkObj (base ++ [("verdict", Json.str "unsafe")])
       else Json.mkObj (base ++ [("verdict", Json.str "unknown"), ("why", Json.str why)])
+    let i := M.evA (fun _ => none) M.init
+    -- A model without states (only assumptions): `SafeC` needs an initial state, so the
+    -- verdict is the assumptions' values, what spock checks of such a model.
+    if !i.2 && i.1.isEmpty then
+      Json.mkObj (base ++ [("verdict", Json.str "no_states"),
+        ("assumptions", toJson (M.assumes.all fun φ => Pipeline.isTrue (M.ev (fun _ => none) φ)))])
+    else
     match levelsC M with
     | .error e => refuted e
     | .ok (S, depth) =>

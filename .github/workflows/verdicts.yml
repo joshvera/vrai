@@ -1,8 +1,10 @@
 name: verdicts
-# The binary users run against Lean. `spock check --json`, plain and with `--reduce`, on every
-# corpus model `elabModel` accepts, against `pipeline verdict`: `SafeC` by `checkTreeC_sound`
-# or `¬ SafeC` by `refuteCB_sound` on the elaborated model. Verdicts must agree, and where both
-# are safe and the check is plain, so must distinct states, generated transitions and depth.
+# The binary users run against Lean. `spock check --json` (the JIT, the VM with SPOCK_VM=1, and
+# the JIT with `--reduce`) on every corpus model `elabModel` accepts, against `pipeline
+# verdict`: `SafeC` by `checkTreeC_sound` or `¬ SafeC` by `refuteCB_sound` on the elaborated
+# model. Verdicts must agree, and where both are safe and nothing is reduced, so must distinct
+# states, generated transitions and depth. Lean's timeouts (120 s) are counted, not agreement;
+# the floor is on agreeing models (208 of 238 locally on Dec 11).
 # Runs on any change to the engine, the front end, the corpus or the Lean side.
 on:
   push:
@@ -44,7 +46,7 @@ jobs:
       - name: spock check's verdicts and counts against Lean's on every model elabModel accepts
         run: >
           python3 ci/elabdiff.py verdicts formal/Pipeline/.lake/build/bin/pipeline ast
-          spock/target/release/spock work-verdicts --min-agree 1 --timeout 180
+          spock/target/release/spock work-verdicts --min-agree 195 --timeout 180
           --allow ci/verdicts_allow.txt
       - uses: actions/upload-artifact@v4
         if: always()
