@@ -147,4 +147,14 @@ def trFull (st : _root_.Surface.Check.St) : E TFull := do
            stepPropNames := ← names "step_properties"
            terminalName := ← (setting st "terminal").mapM (refName st) }
 
+/-- The model as the commands read it (`Meaning`), its typing dropped. -/
+def TFull.meaning (t : TFull) : Meaning :=
+  { model := t.model.M, state := t.state, invNames := t.invNames
+    stabs := t.stabs.map fun (n, p) => (n, p.e)
+    props := t.props.map fun (n, p) => (n, p.φ), propErrs := t.propErrs, ignored := t.ignored
+    leads := t.leads.map fun (n, p, q) => (n, p.e, q.e)
+    inductiveInv := t.inductiveInv.map (·.map (·.e))
+    constraintNames := t.constraintNames, stepConstraintNames := t.stepConstraintNames
+    stepPropNames := t.stepPropNames, terminalName := t.terminalName }
+
 end Pipeline.Surface.Tr

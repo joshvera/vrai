@@ -276,4 +276,10 @@ with effects). -/
 theorem trFx_typed {st : _root_.Surface.Check.St} {file : File} {m : String} {t : TFx}
     (_ : trFx st file m = .ok t) : t.F.Typed t.W t.H t.O := t.ok
 
+/-- The effect form as the commands read it (`FxMeaning`), its typing dropped. -/
+def TFx.meaning (t : TFx) : FxMeaning :=
+  { model := t.F, state := t.state, carrier := t.carrier, fields := t.fields
+    invNames := t.invNames, propNames := t.propNames, propErrs := t.propErrs
+    ignored := t.ignored }
+
 end Pipeline.Surface.Tr

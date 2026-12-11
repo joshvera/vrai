@@ -370,32 +370,6 @@ def splitV (carrier fields : Nat) (s : Val) : Except String Val :=
   | some d, some h => pure (.pair d h)
   | _, _ => throw "a state without its carrier field"
 
-/-- One reading of a model, as the diff compares it with the IR: `elabModel`'s, the effect
-form's handler-substituted model, or the typed translator's (`Tr/IRDiff.lean`). -/
-structure Reading where
-  model : Model
-  state : String
-  /-- The model's invariants, by name. -/
-  invNames : List String
-  /-- The invariants made from the declared types; all hold where the IR's value is typed. -/
-  types : List TExpr
-  /-- A state in `elabModel`'s layout, in this reading's. -/
-  place : Val → Except String Val := pure
-  /-- Every `fn f(self) -> Bool` of the state's `impl`, by name, over `self` on this
-  reading's state: the predicate, or why the reading has none. -/
-  preds : List (String × Except String TExpr)
-  /-- Every `fn f(self, next: State) -> Bool` of the state's `impl`, over `self` and `next`. -/
-  stepPreds : List (String × Except String TExpr) := []
-  /-- The names of the model's constraints, step properties and terminal predicate (M10); the
-  effect form has none. -/
-  constraintNames : List String := []
-  stepConstraintNames : List String := []
-  stepPropNames : List String := []
-  terminalName : Option String := none
-  /-- The temporal properties, and those not modelled; `none` in the effect form, whose
-  properties the diff does not compare. -/
-  props : Option (List (String × Temp) × List (String × String)) := none
-
 /-- The functions of the state's `impl` in `elab`'s signature. -/
 def stateFns (sig : Sig) (state : String) : List FnItem :=
   (sig.items.findSome? fun
@@ -446,6 +420,20 @@ def readingOf (fx : Bool) (file : File) (deps : List (String × File)) (name : S
     Except String Reading :=
   if fx then Reading.fx <$> elabFxFull file name defaultFuel deps
   else Reading.plain <$> elabFull file name defaultFuel deps
+
+/-- `elab` as a front end, over a file's tree and the trees of the files it uses. -/
+def Frontend.elab (file : File) (deps : List (String × File)) : Frontend where
+  models := modelNames file
+  binds m := match entriesOf file.items defaultFuel m with
+    | .ok es => es.any fun
+      | .handler .. => true
+      | _ => false
+    | .error _ => false
+  meaning m := (·.toMeaning) <$> elabFull file m defaultFuel deps
+  fxMeaning m := (·.toFxMeaning) <$> elabFxFull file m defaultFuel deps
+  refined m k := elabRefine file deps m k
+  fxRefined m k := elabRefineFx file deps m k
+  reading fx m := readingOf fx file deps m
 
 /-- Both sides of a model, and the predicates they share. -/
 structure Sides where
@@ -704,9 +692,9 @@ def diffReading (r : Reading) (prog : SpockIR.Program) (maxStates samples seed :
         t := { t with sampled := t.sampled + 1 }
   return t
 
-/-- The diff of `elab`'s reading of a model (the effect form's with `fx`). -/
-def diff (file : File) (deps : List (String × File)) (name : String) (prog : SpockIR.Program)
+/-- The diff of a front end's reading of a model (the effect form's with `fx`). -/
+def diff (fe : Frontend) (name : String) (prog : SpockIR.Program)
     (maxStates samples seed : Nat) (fx : Bool := false) : Except String Tally := do
-  diffReading (← readingOf fx file deps name) prog maxStates samples seed
+  diffReading (← fe.reading fx name) prog maxStates samples seed
 
 end Pipeline.Surface

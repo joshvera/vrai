@@ -2009,18 +2009,6 @@ def elabFull (file : File) (name : String) (fuel : Nat := defaultFuel)
 def elabModel (file : File) (name : String) (fuel : Nat := defaultFuel) : E Model :=
   (·.model) <$> elabFull file name fuel
 
-/-- What `elabRefine` made of one refinement of a model. -/
-structure Refined where
-  /-- The model, with its fairness. -/
-  model : Model
-  /-- The spec it refines, with its fairness, as a model of the used file. -/
-  spec : Model
-  /-- The mapping, over `self`: a state of `spec` in the used file's layout. -/
-  map : TExpr
-  /-- The model's declared symmetry, when `elabRefine` reads it: the atom blocks it permutes,
-  each with its number of atoms. -/
-  sym : List (Nat × Nat) := []
-
 /-- The atoms of the types that a model's `symmetry` setting names, in its order. -/
 def symmetryOf (entries : List ModelEntry) : E (List (List String)) := do
   let atoms := entries.reverse.filterMap fun
@@ -2090,16 +2078,6 @@ def elabFxFull (file : File) (name : String) (fuel : Nat := defaultFuel)
 /-- **The meaning of model `name` of a `.spock` file as a model with effects.** -/
 def elabFx (file : File) (name : String) (fuel : Nat := defaultFuel) : E FxModel :=
   (·.model) <$> elabFxFull file name fuel
-
-/-- What `elabRefineFx` made of one refinement of a model with effects. -/
-structure FxRefined where
-  model : FxModel
-  spec : Model
-  /-- The mapping, over the workload's state. The verdict is about `fxMap map`. -/
-  map : TExpr
-  /-- The carrier field's index and the state's number of fields. -/
-  carrier : Nat
-  fields : Nat
 
 /-- **Refinement `k` of model `name`, in the effect form.** The spec is elaborated as by
 `elabRefine`; the mapping is a function of the workload's state. -/

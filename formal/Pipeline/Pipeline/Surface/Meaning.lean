@@ -6,8 +6,10 @@ import Pipeline.Temp
 
 `Meaning` is the model of a `.spock` file with what the verdicts and the IR diff read beside it:
 the names of its invariants, its temporal properties, and the settings no verdict speaks about.
-`FxMeaning` is the same for the effect form. `elab` (`Elab.lean`) and the typed translator
-(`Tr/*`) both give these, so the commands of `pipeline` read either.
+`FxMeaning` is the same for the effect form, `Refined` and `FxRefined` for refinements, and
+`Reading` for the IR diff. `Frontend` is a front end: what it makes of each model of a file.
+`elab` (`Elab.lean`) and the typed translator (`Tr/*`) both give one, so the commands of
+`pipeline` and the verdict theorems (`Surface/Verify.lean`) read either.
 -/
 
 namespace Pipeline.Surface
@@ -64,5 +66,79 @@ structure FxMeaning where
   propNames : List String := []
   propErrs : List (String × String) := []
   ignored : List String
+
+/-- What a front end made of one refinement of a model. -/
+structure Refined where
+  /-- The model, with its fairness. -/
+  model : Model
+  /-- The spec it refines, with its fairness, as a model of the used file. -/
+  spec : Model
+  /-- The mapping, over `self`: a state of `spec` in the used file's layout. -/
+  map : Expr
+  /-- The model's declared symmetry, when the front end reads it: the atom blocks it permutes,
+  each with its number of atoms. -/
+  sym : List (Nat × Nat) := []
+
+/-- What a front end made of one refinement of a model's effect form. -/
+structure FxRefined where
+  model : FxModel
+  spec : Model
+  /-- The mapping, over the workload's state. The verdict is about `fxMap map`. -/
+  map : Expr
+  /-- The carrier field's index and the state's number of fields. -/
+  carrier : Nat
+  fields : Nat
+
+/-- One reading of a model, as the diff compares it with the IR: `elabModel`'s, the effect
+form's handler-substituted model, or the typed translator's (`Tr/IRDiff.lean`). -/
+structure Reading where
+  model : Model
+  state : String
+  /-- The model's invariants, by name. -/
+  invNames : List String
+  /-- The invariants made from the declared types; all hold where the IR's value is typed. -/
+  types : List Expr
+  /-- A state in `elabModel`'s layout, in this reading's. -/
+  place : Val → Except String Val := pure
+  /-- Every `fn f(self) -> Bool` of the state's `impl`, by name, over `self` on this
+  reading's state: the predicate, or why the reading has none. -/
+  preds : List (String × Except String Expr)
+  /-- Every `fn f(self, next: State) -> Bool` of the state's `impl`, over `self` and `next`. -/
+  stepPreds : List (String × Except String Expr) := []
+  /-- The names of the model's constraints, step properties and terminal predicate (M10); the
+  effect form has none. -/
+  constraintNames : List String := []
+  stepConstraintNames : List String := []
+  stepPropNames : List String := []
+  terminalName : Option String := none
+  /-- The temporal properties, and those not modelled; `none` in the effect form, whose
+  properties the diff does not compare. -/
+  props : Option (List (String × Temp) × List (String × String)) := none
+
+/-- **A front end, as the commands of `pipeline` read it**: the models of a file and what it
+makes of each, the plain model, its effect form, their refinements and the diff's reading.
+`elab` over a file's tree (`Frontend.elab`) and the typed translator over a source graph
+(`Tr.Frontend.tr`) both give one. -/
+structure Frontend where
+  models : List String
+  /-- Whether the model binds a handler, so that it has an effect form. -/
+  binds : String → Bool
+  meaning : String → Except String Meaning
+  fxMeaning : String → Except String FxMeaning
+  refined : String → Nat → Except String Refined
+  fxRefined : String → Nat → Except String FxRefined
+  /-- The diff's reading of the model, of its effect form with `true`. -/
+  reading : Bool → String → Except String Reading
+
+
+/-- A front end that refuses every model with `e` (an input that does not decode). -/
+def Frontend.failing (e : String) : Frontend where
+  models := []
+  binds _ := false
+  meaning _ := .error e
+  fxMeaning _ := .error e
+  refined _ _ := .error e
+  fxRefined _ _ := .error e
+  reading _ _ := .error e
 
 end Pipeline.Surface

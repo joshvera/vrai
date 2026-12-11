@@ -2,6 +2,7 @@ import Pipeline.Surface.Diff
 import Pipeline.Surface.Erase
 import Pipeline.Surface.Tr.FxAlpha
 import Pipeline.Surface.Tr.IRDiff
+import Pipeline.Surface.Tr.FxRefine
 
 /-!
 # The translator's reading of a model, for the IR diff (F0019 S4e)
@@ -41,5 +42,39 @@ def trReading (fx : Bool) (g : _root_.Surface.Graph) (m : String) : E Reading :=
     let t ← trFull st
     disciplineOf st file m
     return reading st t
+
+/-- **The typed translator as a front end**, over the exporter's source graph of the entry
+file: `check` records each model (`Front.run`) and the translator gives it, refused where
+spock's handle discipline is (`disciplineOf`). -/
+def Frontend.tr (g : _root_.Surface.Graph) : Frontend where
+  models := match g.files.head?.map (SurfaceErase.file ·.ast) with
+    | some (.ok f) => modelNames f
+    | _ => []
+  binds m := match Front.run g m with
+    | .ok st => !st.effects.isEmpty
+    | .error _ => false
+  meaning m := (·.meaning) <$> trGraph g m
+  fxMeaning m := do
+    let (st, file) ← front g m
+    return (← trFx st file m).meaning
+  refined m k := do
+    let (st, file) ← front g m
+    disciplineOf st file m
+    let t ← trRefine st k
+    return { model := t.model.M, spec := t.spec, map := t.map.e }
+  fxRefined m k := do
+    let (st, file) ← front g m
+    let t ← trRefineFx st file m k
+    return { model := t.fx.F, spec := t.spec, map := t.map.e, carrier := t.fx.carrier
+             fields := t.fx.fields }
+  reading fx m := trReading fx g m
+
+/-- **The translator as a front end over a source graph given as JSON text**, what
+`pipeline leangraph` writes into a Lean module: the verdict theorems state their input this
+way, and the checker decodes it in the closed term. -/
+def Frontend.ofJson (text : String) : Frontend :=
+  match Lean.Json.parse text >>= _root_.Surface.decodeGraph with
+  | .ok g => Frontend.tr g
+  | .error e => Frontend.failing s!"not a source graph: {e}"
 
 end Pipeline.Surface.Tr

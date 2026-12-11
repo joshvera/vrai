@@ -28,32 +28,27 @@ def typedJson (M : Model) : Json :=
   | .ok S => Json.mkObj [("ok", true), ("state", toString (repr S))]
   | .error e => Json.mkObj [("ok", false), ("error", e)]
 
-/-- One line per model of a file: whether `elab` accepts it, with the files it uses in `deps`,
-and what it ignored. -/
-def censusLines (spec : String) (file : File) (deps : List (String × File)) : List Json :=
-  (modelNames file).map fun m =>
-    match elabFull file m defaultFuel deps with
+/-- One line per model of a file: whether the front end accepts it, and what it ignored. -/
+def censusLines (spec : String) (fe : Frontend) : List Json :=
+  fe.models.map fun m =>
+    match fe.meaning m with
     | .ok r => Json.mkObj [("spec", spec), ("model", m), ("ok", true), ("ignored", toJson r.ignored),
         ("stabs", toJson (r.stabs.map (·.1))), ("typed", typedJson r.model)]
     | .error e => Json.mkObj [("spec", spec), ("model", m), ("ok", false), ("error", e)]
 
-/-- One line per model of a file that binds an interface: whether `elabFx` accepts it. -/
-def fxCensusLines (spec : String) (file : File) (deps : List (String × File)) : List Json :=
-  (modelNames file).filterMap fun m =>
-    let binds := match entriesOf file.items defaultFuel m with
-      | .ok es => es.any fun
-        | .handler .. => true
-        | _ => false
-      | .error _ => false
-    if !binds then none else some <|
-      match elabFxFull file m defaultFuel deps with
+/-- One line per model of a file that binds a handler: whether the front end gives its effect
+form. -/
+def fxCensusLines (spec : String) (fe : Frontend) : List Json :=
+  fe.models.filterMap fun m =>
+    if !fe.binds m then none else some <|
+      match fe.fxMeaning m with
       | .ok r => Json.mkObj [("spec", spec), ("model", m), ("ok", true), ("ignored", toJson r.ignored),
           ("ops", toJson (r.model.ops.map (·.1))), ("wf", r.model.wfB)]
       | .error e => Json.mkObj [("spec", spec), ("model", m), ("ok", false), ("error", e)]
 
 /-- The safety verdict of a model's effect form: what `pipeline fxcheck` prints. -/
-def fxCheckLine (file : File) (deps : List (String × File)) (model : String) : String × Bool :=
-  match elabFxFull file model defaultFuel deps with
+def fxCheckLine (fe : Frontend) (model : String) : String × Bool :=
+  match fe.fxMeaning model with
   | .error e => (s!"rejected: {e}", false)
   | .ok r =>
     let F := r.model
@@ -69,9 +64,8 @@ def fxCheckLine (file : File) (deps : List (String × File)) (model : String) : 
         s!"{strands} states break the commit rule", ok)
 
 /-- Refinement `k` of a model's effect form: what `pipeline fxrefine` prints. -/
-def fxRefineLine (file : File) (deps : List (String × File)) (model : String) (k : Nat) :
-    String × Bool :=
-  match elabRefineFx file deps model k with
+def fxRefineLine (fe : Frontend) (model : String) (k : Nat) : String × Bool :=
+  match fe.fxRefined model k with
   | .error e => (s!"rejected: {e}", false)
   | .ok r =>
     let ok := Pipeline.verifyFxRefineN r.model r.spec r.map
@@ -82,9 +76,8 @@ def fxRefineLine (file : File) (deps : List (String × File)) (model : String) (
       s!"{r.model.fairness.length} (model) {r.spec.fairness.length} (spec)", ok)
 
 /-- Refinement `k` of a model, checked: what `pipeline refine` prints, and whether it passed. -/
-def refineLine (file : File) (deps : List (String × File)) (model : String) (k : Nat) :
-    String × Bool :=
-  match elabRefine file deps model k with
+def refineLine (fe : Frontend) (model : String) (k : Nat) : String × Bool :=
+  match fe.refined model k with
   | .error e => (s!"rejected: {e}", false)
   | .ok r =>
     -- `verifyRefineN` is about the model without constraints (`ClosedRefines`).
@@ -105,8 +98,8 @@ def refineLine (file : File) (deps : List (String × File)) (model : String) (k 
 /-- `pipeline props`: each temporal property of a model, checked under its fairness
 (`ElabProps`): `holds`, `not shown` (the checker answered no; no counterexample is claimed),
 `not a checked shape`, or why it is not modelled. `ok` is `checkElabProps`. -/
-def propsLine (file : File) (deps : List (String × File)) (model : String) : String × Bool :=
-  match elabFull file model defaultFuel deps with
+def propsLine (fe : Frontend) (model : String) : String × Bool :=
+  match fe.meaning model with
   | .error e => ((Json.mkObj [("rejected", e)]).compress, false)
   | .ok r => match Pipeline.searchSorted r.model with
     | .error e => ((Json.mkObj [("search", e)]).compress, false)
@@ -161,8 +154,8 @@ their count, the transitions generated from them and the depth; `unsafe` is `¬ 
 step); `unknown` is neither within the search's limits; `no_states`, with whether the
 assumptions hold, for a model without initial states. `ignored` lists what `SafeC` does
 not speak about (liveness, refinement, symmetry, `expect`). -/
-def verdictLine (file : File) (deps : List (String × File)) (model : String) : Json :=
-  match elabFull file model defaultFuel deps with
+def verdictLine (fe : Frontend) (model : String) : Json :=
+  match fe.meaning model with
   | .error e => Json.mkObj [("model", Json.str model), ("rejected", Json.str e)]
   | .ok r =>
     let M := r.model
@@ -192,5 +185,11 @@ def leanModule (source name : String) (file : File) : String :=
   s!"import Pipeline.Surface.Ast\n\n/-! Generated by `pipeline lean` from `ast_dump`'s tree of `{source}`. Do not edit. -/\n\n" ++
   s!"namespace Pipeline.Surface.Gen\n\nset_option maxRecDepth 100000 in\ndef {name} : File :=\n" ++
   (Std.Format.pretty (Std.Format.nest 2 (repr file)) 110) ++ "\n\nend Pipeline.Surface.Gen\n"
+
+/-- A source graph as a Lean module that defines `name`, its JSON text (`Tr.Frontend.ofJson`). -/
+def leanGraphModule (source name json : String) : String :=
+  s!"/-! Generated by `pipeline leangraph` from `surface_ast_dump`'s source graph of `{source}`. " ++
+  "Do not edit. -/\n\nnamespace Pipeline.Surface.GenG\n\n" ++
+  s!"def {name} : String :=\n  {(json.trimAscii.toString).quote}\n\nend Pipeline.Surface.GenG\n"
 
 end Pipeline.Surface

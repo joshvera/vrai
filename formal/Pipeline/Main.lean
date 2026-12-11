@@ -8,20 +8,24 @@ import Pipeline.Surface.Tr.IRDiff
 
 open Pipeline.Surface
 
+/-- AST is a file's tree (`ast_dump` of one file), read by `elab` with the trees of the files it
+uses (`MODULE=AST`); GRAPH is a source graph (`surface_ast_dump`), read by the typed
+translator. -/
 def usage : String :=
-  "usage: pipeline census AST [MODULE=AST]...\n" ++
+  "usage: pipeline census AST|GRAPH [MODULE=AST]...\n" ++
   "       pipeline diff AST|GRAPH MODEL IR MAX_STATES SAMPLES SEED [MODULE=AST]...\n" ++
-  "       pipeline count AST MODEL [MODULE=AST]...\n" ++
-  "       pipeline verdict AST MODEL [MODULE=AST]...\n" ++
+  "       pipeline count AST|GRAPH MODEL [MODULE=AST]...\n" ++
+  "       pipeline verdict AST|GRAPH MODEL [MODULE=AST]...\n" ++
   "       pipeline lean AST NAME SOURCE\n" ++
-  "       pipeline refine AST MODEL K [MODULE=AST]...\n" ++
-  "       pipeline props AST MODEL [MODULE=AST]...\n" ++
-  "       pipeline refdiff AST MODEL K IR MAX_STATES [MODULE=AST]...\n" ++
-  "       pipeline fxcensus AST [MODULE=AST]...\n" ++
-  "       pipeline fxcheck AST MODEL [MODULE=AST]...\n" ++
+  "       pipeline leangraph GRAPH NAME SOURCE\n" ++
+  "       pipeline refine AST|GRAPH MODEL K [MODULE=AST]...\n" ++
+  "       pipeline props AST|GRAPH MODEL [MODULE=AST]...\n" ++
+  "       pipeline refdiff AST|GRAPH MODEL K IR MAX_STATES [MODULE=AST]...\n" ++
+  "       pipeline fxcensus AST|GRAPH [MODULE=AST]...\n" ++
+  "       pipeline fxcheck AST|GRAPH MODEL [MODULE=AST]...\n" ++
   "       pipeline fxdiff AST|GRAPH MODEL IR MAX_STATES SAMPLES SEED [MODULE=AST]...\n" ++
-  "       pipeline fxrefine AST MODEL K [MODULE=AST]...\n" ++
-  "       pipeline fxrefdiff AST MODEL K IR MAX_STATES [MODULE=AST]...\n" ++
+  "       pipeline fxrefine AST|GRAPH MODEL K [MODULE=AST]...\n" ++
+  "       pipeline fxrefdiff AST|GRAPH MODEL K IR MAX_STATES [MODULE=AST]...\n" ++
   "       pipeline erasediff GRAPHS_JSONL AST_DIR\n" ++
   "       pipeline frontdiff GRAPHS_JSONL\n" ++
   "       pipeline trdiff GRAPHS_JSONL\n" ++
@@ -51,13 +55,12 @@ def loadGraph? (path : String) : IO (Option Surface.Graph) := do
     | .error e => throw (IO.userError s!"{path}: {e}")
   | .error _ => return none
 
-/-- The model's reading for the diff: the translator's from a source graph, `elab`'s from a
-file's tree and the trees it uses. -/
-def readingFrom (fx : Bool) (ast model : String) (deps : List String) :
-    IO (Except String Reading) := do
+/-- The front end for `ast`: the typed translator over a source graph, `elab` over a file's
+tree and the trees of the files it uses (`deps`). -/
+def loadFrontend (ast : String) (deps : List String) : IO Frontend := do
   match ← loadGraph? ast with
-  | some g => return Pipeline.Surface.Tr.trReading fx g model
-  | none => return readingOf fx (← load ast) (← loadDeps deps) model
+  | some g => return Pipeline.Surface.Tr.Frontend.tr g
+  | none => return Frontend.elab (← load ast) (← loadDeps deps)
 
 def loadIR (ir : String) : IO SpockIR.Program := do
   match Lean.Json.parse (← IO.FS.readFile ir) >>= SpockIR.decodeProgram with
@@ -86,45 +89,48 @@ def main (args : List String) : IO UInt32 := do
     report (Pipeline.Surface.Tr.trirdiff (← Pipeline.Surface.Tr.graphOf graphs spec) model
       (← loadIR ir) maxStates.toNat! samples.toNat! seed.toNat!)
   | "census" :: ast :: deps =>
-    for line in censusLines ast (← load ast) (← loadDeps deps) do IO.println line.compress
+    for line in censusLines ast (← loadFrontend ast deps) do IO.println line.compress
     return 0
   | "fxcensus" :: ast :: deps =>
-    for line in fxCensusLines ast (← load ast) (← loadDeps deps) do IO.println line.compress
+    for line in fxCensusLines ast (← loadFrontend ast deps) do IO.println line.compress
     return 0
   | "fxcheck" :: ast :: model :: deps =>
-    let (line, ok) := fxCheckLine (← load ast) (← loadDeps deps) model
+    let (line, ok) := fxCheckLine (← loadFrontend ast deps) model
     IO.println line
     return if ok then 0 else 1
   | "diff" :: ast :: model :: ir :: maxStates :: samples :: seed :: deps =>
-    report ((← readingFrom false ast model deps) >>= (diffReading · (← loadIR ir)
-      maxStates.toNat! samples.toNat! seed.toNat!))
+    report (diff (← loadFrontend ast deps) model (← loadIR ir) maxStates.toNat! samples.toNat!
+      seed.toNat!)
   | "fxdiff" :: ast :: model :: ir :: maxStates :: samples :: seed :: deps =>
-    report ((← readingFrom true ast model deps) >>= (diffReading · (← loadIR ir)
-      maxStates.toNat! samples.toNat! seed.toNat!))
+    report (diff (← loadFrontend ast deps) model (← loadIR ir) maxStates.toNat! samples.toNat!
+      seed.toNat! (fx := true))
   | "count" :: ast :: model :: deps =>
-    match elabFull (← load ast) model defaultFuel (← loadDeps deps) >>= (Pipeline.countsC ·.model) with
+    match (← loadFrontend ast deps).meaning model >>= (Pipeline.countsC ·.model) with
     | .ok (d, g) => IO.println s!"{d} distinct, {g} generated"; return 0
     | .error e => IO.eprintln e; return 1
   | "verdict" :: ast :: model :: deps =>
-    IO.println (verdictLine (← load ast) (← loadDeps deps) model).compress
+    IO.println (verdictLine (← loadFrontend ast deps) model).compress
     return 0
   | "refine" :: ast :: model :: k :: deps =>
-    let (line, ok) := refineLine (← load ast) (← loadDeps deps) model k.toNat!
+    let (line, ok) := refineLine (← loadFrontend ast deps) model k.toNat!
     IO.println line
     return if ok then 0 else 1
   | "props" :: ast :: model :: deps =>
-    let (line, ok) := propsLine (← load ast) (← loadDeps deps) model
+    let (line, ok) := propsLine (← loadFrontend ast deps) model
     IO.println line
     return if ok then 0 else 1
   | "fxrefine" :: ast :: model :: k :: deps =>
-    let (line, ok) := fxRefineLine (← load ast) (← loadDeps deps) model k.toNat!
+    let (line, ok) := fxRefineLine (← loadFrontend ast deps) model k.toNat!
     IO.println line
     return if ok then 0 else 1
   | "refdiff" :: ast :: model :: k :: ir :: maxStates :: deps =>
-    report (refineDiff (← load ast) (← loadDeps deps) model k.toNat! (← loadIR ir) maxStates.toNat!)
+    report (refineDiff (← loadFrontend ast deps) model k.toNat! (← loadIR ir) maxStates.toNat!)
   | "fxrefdiff" :: ast :: model :: k :: ir :: maxStates :: deps =>
-    report (refineDiff (← load ast) (← loadDeps deps) model k.toNat! (← loadIR ir) maxStates.toNat!
+    report (refineDiff (← loadFrontend ast deps) model k.toNat! (← loadIR ir) maxStates.toNat!
       (fx := true))
+  | ["leangraph", graph, name, source] =>
+    IO.print (leanGraphModule source name (← IO.FS.readFile graph))
+    return 0
   | ["lean", ast, name, source] =>
     IO.print (leanModule source name (← load ast))
     return 0
