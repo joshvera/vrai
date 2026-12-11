@@ -235,6 +235,16 @@ def recErr (f : String) : String := s!"translator: {f} is recursive"
 /-- `Tm.var` at a type. -/
 def varAt {Φ Γ} (v : Var) (τ : Ty) : E (Tm Φ Γ τ) := do (← (Tm.var v : E (STm Φ Γ))).at τ "a variable"
 
+/-- `Seq.elems a i s`: the set of the elements of `s`, `s[i - 1]` for `i` in `1..=len(s)`. -/
+def seqElems {Φ Γ} {t : Ty} (a i : Var) (s : Tm Φ Γ (.seq t)) : E (Tm Φ Γ (.set t)) := do
+  let Γa := Γ.extend a (.seq t)
+  let Γi := Γa.extend i .int
+  let av ← varAt (Φ := Φ) (Γ := Γa) a (.seq t)
+  let av' ← varAt (Φ := Φ) (Γ := Γi) a (.seq t)
+  let iv ← varAt (Φ := Φ) (Γ := Γi) i .int
+  return Tm.letIn a s (Tm.comp i (Tm.rangeSet (Tm.intLit 1) (Tm.seqLen av)) (Tm.boolLit true)
+    (Tm.seqIdx av' (Tm.sub iv (Tm.intLit 1))))
+
 /-- `s.min()` or `s.max()` (`Elab`'s, with `once`): `CHOOSE x ∈ s : ∀ y ∈ s : x ≤ y`. -/
 def minMax (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx) (isMin : Bool) (r : Tm Φ Γ (.set .int)) :
     E (Tm Φ Γ .int) := do

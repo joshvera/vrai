@@ -141,7 +141,7 @@ def declareTypeName (name : Ident) (d : TypeName) : M Unit := do
 
 def pushType (d : TypeDef) : M Nat := do
   let id := (← get).types.size
-  modify fun s => { s with types := s.types.push d }
+  modify fun s => { s with types := s.types.push d, typeUnits := s.typeUnits.push s.cur }
   return id
 
 /-- `given_type`: the type the current unit's `use` gives for its abstract type. -/

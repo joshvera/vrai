@@ -701,15 +701,7 @@ def trMethod : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → _roo
     | .set .int, "min" => return ⟨.int, ← minMax Φ Γ cx true (← r.at (.set .int) "a set")⟩
     | .set .int, "max" => return ⟨.int, ← minMax Φ Γ cx false (← r.at (.set .int) "a set")⟩
     | .seq t, "elements" =>
-      let (a, i) := (cx.name "__a", cx.name "__i")
-      let Γa := Γ.extend a (.seq t)
-      let Γi := Γa.extend i .int
-      let av ← varAt (Φ := Φ) (Γ := Γa) a (.seq t)
-      let av' ← varAt (Φ := Φ) (Γ := Γi) a (.seq t)
-      let iv ← varAt (Φ := Φ) (Γ := Γi) i .int
-      return ⟨.set t, Tm.letIn a (← r.at (.seq t) "a sequence")
-        (Tm.comp i (Tm.rangeSet (Tm.intLit 1) (Tm.seqLen av)) (Tm.boolLit true)
-          (Tm.seqIdx av' (Tm.sub iv (Tm.intLit 1))))⟩
+      return ⟨.set t, ← seqElems (cx.name "__a") (cx.name "__i") (← r.at (.seq t) "a sequence")⟩
     | .map kt vt, "remove" =>
       let (x, mv) := (cx.name "__x", cx.name "__m")
       let Γm := Γ.extend mv (.map kt vt)
