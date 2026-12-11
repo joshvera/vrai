@@ -93,6 +93,7 @@ jobs:
               - "ci/wrong_answers.sh"
               - "ci/range/**"
               - "ci/vacuous/**"
+              - "ci/determinism.py"
               - ".github/workflows/spock.yml"
               - ".github/workflows/gate.yml"
             spockir:
