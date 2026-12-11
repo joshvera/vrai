@@ -19,12 +19,12 @@ items = ["tt.StrongFair", "FairOn", "FairOn.Holds", "FairBehavior", "SubAction",
 
 [[claim]]
 id = "C4"
-title = "What a .spock file means (elabModel)"
-items = ["elabModel", "elabFull", "elabEntries", "modelKeys", "ignoredKeys", "elabRefine", "elabParts", "elabFair", "elabBlockA", "elabAny"]
+title = "What a .spock file means (the typed translator)"
+items = ["Frontend.tr", "trGraph", "trFull", "trModel", "trModel_typed", "ignoredKeys", "trRefine", "ignoredOf", "trFair", "entriesOf"]
 
 [[claim]]
 id = "C5"
-title = "spock's lowering agrees with elabModel (F0020)"
+title = "spock's lowering agrees with the typed translator (F0020)"
 items = ["checkLowering", "checkLowering_sound", "IRHolds", "IRReach", "IRLocal", "IRSafe"]
 
 [[claim]]
@@ -329,64 +329,64 @@ file = "formal/Pipeline/Pipeline/Surface/Verify.lean"
 decl = "ElabNotRefines"
 
 [[item]]
-id = "elabModel"
+id = "Frontend.tr"
 repo = "vrai"
-file = "formal/Pipeline/Pipeline/Surface/Elab.lean"
-decl = "elabModel"
+file = "formal/Pipeline/Pipeline/Surface/Tr/Reading.lean"
+decl = "Frontend.tr"
 
 [[item]]
-id = "elabFull"
+id = "trGraph"
 repo = "vrai"
-file = "formal/Pipeline/Pipeline/Surface/Elab.lean"
-decl = "elabFull"
+file = "formal/Pipeline/Pipeline/Surface/Tr/Fx.lean"
+decl = "trGraph"
 
 [[item]]
-id = "elabEntries"
+id = "trFull"
 repo = "vrai"
-file = "formal/Pipeline/Pipeline/Surface/Elab.lean"
-decl = "elabEntries"
+file = "formal/Pipeline/Pipeline/Surface/Tr/Full.lean"
+decl = "trFull"
+
+[[item]]
+id = "trModel"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Surface/Tr/Model.lean"
+decl = "trModel"
+
+[[item]]
+id = "trModel_typed"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Surface/Tr/Model.lean"
+decl = "trModel_typed"
 
 [[item]]
 id = "ignoredKeys"
 repo = "vrai"
-file = "formal/Pipeline/Pipeline/Surface/Elab.lean"
+file = "formal/Pipeline/Pipeline/Surface/Tr/Full.lean"
 decl = "ignoredKeys"
 
 [[item]]
-id = "modelKeys"
+id = "trRefine"
 repo = "vrai"
-file = "formal/Pipeline/Pipeline/Surface/Elab.lean"
-decl = "modelKeys"
+file = "formal/Pipeline/Pipeline/Surface/Tr/Refine.lean"
+decl = "trRefine"
 
 [[item]]
-id = "elabRefine"
+id = "ignoredOf"
 repo = "vrai"
-file = "formal/Pipeline/Pipeline/Surface/Elab.lean"
-decl = "elabRefine"
+file = "formal/Pipeline/Pipeline/Surface/Tr/Full.lean"
+decl = "ignoredOf"
 
 [[item]]
-id = "elabParts"
+id = "trFair"
 repo = "vrai"
-file = "formal/Pipeline/Pipeline/Surface/Elab.lean"
-decl = "elabParts"
+file = "formal/Pipeline/Pipeline/Surface/Tr/Model.lean"
+decl = "trFair"
 
 [[item]]
-id = "elabFair"
+id = "entriesOf"
 repo = "vrai"
-file = "formal/Pipeline/Pipeline/Surface/Elab.lean"
-decl = "elabFair"
-
-[[item]]
-id = "elabBlockA"
-repo = "vrai"
-file = "formal/Pipeline/Pipeline/Surface/Elab.lean"
-decl = "elabBlockA"
-
-[[item]]
-id = "elabAny"
-repo = "vrai"
-file = "formal/Pipeline/Pipeline/Surface/Elab.lean"
-decl = "elabAny"
+file = "formal/Pipeline/Pipeline/Surface/Tr/Model.lean"
+decl = "entriesOf"
 
 [[item]]
 id = "checkLowering"

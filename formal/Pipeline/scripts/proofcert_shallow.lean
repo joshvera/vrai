@@ -1,18 +1,15 @@
-import Pipeline.Surface.Elab
+import Pipeline.Surface.Tr.Reading
 import Pipeline.Shallow.InitGen
 import Pipeline.Shallow.Write
-import Pipeline.Surface.Rankings
-import Pipeline.Surface.Gen.Ewd998
-import Pipeline.Surface.Gen.AsyncTerminationDetection
-import Pipeline.Surface.Gen.LockHs
-import Pipeline.Surface.Gen.Lock
-import Pipeline.Surface.Gen.Peterson
+import Pipeline.Surface.GenG.Ewd998
+import Pipeline.Surface.GenG.LockHs
 open Pipeline Pipeline.Surface Pipeline.Shallow TypedTLA
 
 /-! Writes the proof that a model is safe under its constraint, by its `inductive` invariant
 (F0017 M2b), as three Lean modules in a directory:
 
-* `Model.lean`: the model `elab` makes, one definition for each part (`Pipeline/Shallow/Write`).
+* `Model.lean`: the model the typed translator makes of the file's source graph
+  (`Surface/GenG`), one definition for each part (`Pipeline/Shallow/Write`).
 * `Shallow.lean`: its shallow model (`Pipeline/Shallow/Gen`): `St`, `enc`, the
   constraint `C` (conjuncts `C0`, …), `Small`, the `inductive` list `Ind` (`Ind0`, …),
   `I := Small ∧ Ind`, the invariants `H` (`H0`, …), `succs`, and the facts about the ranges and
@@ -21,8 +18,8 @@ open Pipeline Pipeline.Surface Pipeline.Shallow TypedTLA
   states by `init`'s choices (`Pipeline/Shallow/InitGen`), the `ShallowCert` and the theorem
   `ElabSafeC`. Every proof is one of a few tactics; nothing in it is specific to the model.
 
-None of it is trusted: the kernel checks that `Model.lean` is what `elab` gives and that the
-model evaluates to `Shallow.lean`'s terms.
+None of it is trusted: `native_decide` checks that `Model.lean` is what the translator gives,
+and the kernel that the model evaluates to `Shallow.lean`'s terms.
 
     lake env lean --run scripts/proofcert_shallow.lean ewd998 four Pipeline/Proofs/Gen/Ewd998Four
 -/
@@ -31,21 +28,11 @@ model evaluates to `Shallow.lean`'s terms.
 a few, stays within 64 bits. -/
 def smallBound : Int := 2 ^ 31
 
-/-- The syntax trees the generator knows: the file's name, the tree's module and definition. -/
-def files : List (String × String × String × File) :=
-  [("ewd998", "Pipeline.Surface.Gen.Ewd998", "Gen.ewd998", Gen.ewd998),
-   ("async_termination_detection", "Pipeline.Surface.Gen.AsyncTerminationDetection",
-     "Gen.asyncTerminationDetection", Gen.asyncTerminationDetection),
-   ("lock_hs", "Pipeline.Surface.Gen.LockHs", "Gen.lockHs", Gen.lockHs),
-   ("lock", "Pipeline.Surface.Gen.Lock", "Gen.lock", Gen.lock),
-   ("peterson", "Pipeline.Surface.Gen.Peterson", "Gen.peterson", Gen.peterson)]
-
-/-- The files each file uses, by name. -/
-def depsOf : String → List String
-  | "ewd998" => ["async_termination_detection"]
-  | "lock_hs" => ["lock", "peterson"]
-  | "peterson" => ["lock"]
-  | _ => []
+/-- The source graphs the generator knows: the file's name, the graph's module and
+definition, and the graph (which holds the files the file uses). -/
+def files : List (String × String × String × String) :=
+  [("ewd998", "Pipeline.Surface.GenG.Ewd998", "GenG.ewd998", GenG.ewd998),
+   ("lock_hs", "Pipeline.Surface.GenG.LockHs", "GenG.lockHs", GenG.lockHs)]
 
 /-- A structure literal of the fields. -/
 def stLit (as : List (String × String)) : String :=
@@ -279,14 +266,11 @@ def layOf (M : Model) (pre : String) (inits : List Val) (budget : Nat := 500) : 
         l ← l.join (← Lay.ofVal pre t)
   return l
 
-def moduleOf (file : File) (deps : List (String × String × String × File))
-    (treeMod tree fileName model dir : String) (refIndices : List Nat) : Except String Gen3 := do
+def moduleOf (fe : Frontend) (treeMod tree fileName model dir : String) (refIndices : List Nat) :
+    Except String Gen3 := do
   let ns := "Pipeline.Proofs.Gen." ++ (dir.splitOn "/").getLast!
   let modBase := ".".intercalate (dir.splitOn "/")
-  let depFiles := deps.map fun (n, _, _, f) => (n, f)
-  -- a model whose state uses a type of another file elaborates only with that file
-  let safeDeps := (elabModel file model).toOption.isNone
-  let d ← elabFull file model (deps := if safeDeps then depFiles else [])
+  let d ← fe.meaning model
   let M := d.model
   let pre := "m"
   if M.deadlock && M.terminal.isSome then throw "a model that checks deadlock with a terminal predicate"
@@ -303,13 +287,12 @@ def moduleOf (file : File) (deps : List (String × String × String × File))
     | some ty => (do asBool (← ev c0 ty) : G T).run' {}
     | none => pure T.tt
   let c : Ctx := { c0 with bounds := boundsOf tyB }
-  let rankDeps := if safeDeps then depFiles else []
-  let lead ← tag "rankings" <| do leadOf d.leads (← elabRankings file model (deps := rankDeps))
+  let lead ← tag "rankings" <| do leadOf d.leads (← d.rankings)
   -- every refinement of the model, by index
-  let refds := refIndices.filterMap fun k => ((elabRefine file depFiles model k).toOption).map (k, ·)
+  let refds := refIndices.filterMap fun k => ((fe.refined model k).toOption).map (k, ·)
   -- the refinement's ranking: the one whose target is not a `leads_to` property
   let refRank ← tag "rankings" <| do
-    let rs ← elabRankings file model (deps := rankDeps)
+    let rs ← d.rankings
     match rs.find? fun r => !(d.leads.any fun (n, _, _) => r.target.endsWith ("::" ++ n)) with
     | some { cases := [{ guard := none, levels := [{ rank, helper := some k }] }], .. } =>
       pure (some (rank, k))
@@ -360,7 +343,7 @@ def moduleOf (file : File) (deps : List (String × String × String × File))
     return (f, ints lo hi)
   let lemmas := rangeLemmas (rangeFacts c.bounds facts) ++ updateLemmas (mapsOf l ++ refLs.flatMap mapsOf)
   let header (what : String) : String :=
-    s!"/-! Generated by `scripts/proofcert_shallow.lean` from `elab`'s model `{model}` of\n" ++
+    s!"/-! Generated by `scripts/proofcert_shallow.lean` from the typed translator's model `{model}` of\n" ++
     s!"`{fileName}`: {what}. Do not edit. -/\n\n"
   let modelSrc := "import Pipeline.Model\n\n" ++ header "the model" ++
     s!"namespace {ns}\n\nopen TypedTLA\n\n" ++
@@ -423,8 +406,8 @@ def moduleOf (file : File) (deps : List (String × String × String × File))
   let safeSrc :=
     "import Pipeline.ShallowCert\nimport Pipeline.Shallow.Lemmas\nimport Pipeline.Shallow.Init\n" ++
     "import Pipeline.Surface.Verify\n" ++
+    "import Pipeline.Surface.Tr.Reading\n" ++
     s!"import {treeMod}\n" ++
-    (if safeDeps then String.join (deps.map fun (_, md, _, _) => s!"import {md}\n") else "") ++
     s!"import {modBase}.Model\nimport {modBase}.Shallow\n\n" ++
     header "the proof that it is safe under its constraint" ++
     s!"namespace {ns}\n\nopen TypedTLA Pipeline.SymEval Pipeline.Surface Pipeline.Shallow\n\n" ++
@@ -436,14 +419,8 @@ def moduleOf (file : File) (deps : List (String × String × String × File))
     ", ".intercalate (lemmas.map (·.1)) ++
     ",\n        Bool.and_assoc, Bool.or_assoc, and_assoc, or_assoc, Pipeline.Shallow.tag_or,\n" ++
     "        Pipeline.Shallow.tag_andNot, Pipeline.Shallow.tag_orNot, Pipeline.Shallow.tag_and])\n\n" ++
-    (if safeDeps then
-      s!"/-- The files `{fileName}` uses, which its state's types are from. -/\n" ++
-      "def deps : List (String × File) := [" ++
-        ", ".intercalate (deps.map fun (n, _, t, _) => s!"(\"{n}\", {t})") ++ "]\n\n" ++
-      "set_option maxRecDepth 100000 in\n" ++
-      s!"theorem model_elab : (elabFull {tree} \"{model}\" (deps := deps)).map (·.model) = .ok {pre} := by\n  kernel_rfl\n\n"
-    else "set_option maxRecDepth 100000 in\n" ++
-      s!"theorem model_elab : elabModel {tree} \"{model}\" = .ok {pre} := by kernel_rfl\n\n") ++
+    "/-- **The model is the one the typed translator gives.** -/\n" ++
+    s!"theorem model_elab :\n    ((Tr.Frontend.ofJson {tree}).meaning \"{model}\").map (·.model) = .ok {pre} := by\n  native_decide\n\n" ++
     conEqs ++
     s!"theorem stateIn_eq (x : St) : {pre}.stateIn (enc x) = some (decide (C x)) := by\n" ++
     s!"  show Model.allOf {pre} (Model.env (enc x)) {memList "Con" cons.length} = _\n" ++
@@ -499,10 +476,7 @@ def moduleOf (file : File) (deps : List (String × String × String × File))
     (if M.deadlock then "  quiet := quiet\n" else "  quiet := fun _ _ _ => ShallowCert.quiet_of_deadlock rfl _\n") ++
     "  init_inv := initOk.2\n  good_of := good_of\n  step_inv := step_inv\n\n" ++
     s!"/-- **`{model}` of `{fileName}` is safe under its constraint**, by its `inductive` invariant. -/\n" ++
-    (if safeDeps then
-      s!"theorem safe : ∃ M, (elabFull {tree} \"{model}\" (deps := deps)).map (·.model) = .ok M ∧ SafeC M :=\n" ++
-      s!"  ⟨{pre}, model_elab, shallow.safeC⟩\n\n"
-    else s!"theorem safe : ElabSafeC {tree} \"{model}\" := ⟨{pre}, model_elab, shallow.safeC⟩\n\n") ++
+    s!"theorem safe : ElabSafeC (Tr.Frontend.ofJson {tree}) \"{model}\" :=\n  ofElab_model model_elab shallow.safeC\n\n" ++
     s!"end {ns}\n\n#print axioms {ns}.safe\n"
   let w : W := { pre, unfoldAll, fieldPat, splitTac, lay := l }
   let leadsSrc ← leadT.mapM fun lt => do
@@ -518,9 +492,9 @@ def moduleOf (file : File) (deps : List (String × String × String × File))
       "set_option linter.unusedSimpArgs false\n\n" ++
       defsOf "TypedTLA.Expr" [s!"{pre}LeadP", s!"{pre}LeadQ"] [lt.d.p, lt.d.q] ++
       "set_option maxRecDepth 100000 in\n" ++
-      s!"/-- **The predicates of the leads-to are the ones `elabFull` gives** for `{lt.d.name}`. -/\n" ++
-      s!"theorem leads_elab :\n    Except.map (fun r : Elabd => (r.model, r.leads.lookup \"{lt.d.name}\"))\n" ++
-      s!"      (elabFull {tree} \"{model}\") = .ok ({pre}, some ({pre}LeadP, {pre}LeadQ)) := by\n  kernel_rfl\n\n" ++
+      s!"/-- **The predicates of the leads-to are the ones the translator gives** for `{lt.d.name}`. -/\n" ++
+      s!"theorem leads_elab :\n    Except.map (fun r : Meaning => (r.model, r.leads.lookup \"{lt.d.name}\"))\n" ++
+      s!"      ((Tr.Frontend.ofJson {tree}).meaning \"{model}\") = .ok ({pre}, some ({pre}LeadP, {pre}LeadQ)) := by\n  native_decide\n\n" ++
       s!"/-- The leads-to's premise. -/\ndef LP (x : St) : Prop := {T.prop x lt.p}\n" ++ decInst "LP" ++
       s!"\n/-- The leads-to's conclusion. -/\ndef LQ (x : St) : Prop := {T.prop x lt.q}\n" ++ decInst "LQ" ++ "\n" ++
       evEq "lp" s!"{pre}LeadP" "LP" ++ evEq "lq" s!"{pre}LeadQ" "LQ" ++
@@ -537,7 +511,7 @@ def moduleOf (file : File) (deps : List (String × String × String × File))
       "  Pp := LP\n  Qp := LQ\n  p_eq := p_eq\n  q_eq := q_eq\n  stay := stay\n  exit := exit\n\n" ++
       s!"/-- **`{model}` of `{fileName}` has its property `{lt.d.name}`** under its constraint and its\n" ++
       "fairness, by its `inductive` invariant and the ranking it names. -/\n" ++
-      s!"theorem leadsTo : ElabLeadsToFC {tree} \"{model}\" \"{lt.d.name}\" :=\n" ++
+      s!"theorem leadsTo : ElabLeadsToFC (Tr.Frontend.ofJson {tree}) \"{model}\" \"{lt.d.name}\" :=\n" ++
       "  OfElabLeads.of_parts leads_elab leads.leadsToFC\n\n" ++
       s!"end {ns}\n\n#print axioms {ns}.leadsTo\n"
   let multi := refIndices.length > 1
@@ -557,7 +531,6 @@ def moduleOf (file : File) (deps : List (String × String × String × File))
       -- with variants, the guards meet negated conjunctions from both sides: one normal form
       let normA := if l.hasPayload || lA.hasPayload then ", Decidable.imp_iff_not_or, Bool.not_eq_true" else ""
       unless r.spec.fairness.all (!·.strong) do throw "a spec with strong fairness"
-      let depsSrc := "[" ++ ", ".intercalate (deps.map fun (n, _, t, _) => s!"(\"{n}\", Surface.{t})") ++ "]"
       let memSimp := "List.mem_append, mem_ite_nil, List.mem_cons, List.not_mem_nil, or_false"
       -- the spec's fairness actions at the image, and a ranked level where each is enabled
       let afairs ← (List.range nA).mapM fun i => do
@@ -611,18 +584,14 @@ def moduleOf (file : File) (deps : List (String × String × String × File))
       let sfx := if multi then toString k else ""
       pure <| (sfx, ·) <|
         "import Pipeline.ShallowRef\n" ++
-        String.join (deps.map fun (_, md, _, _) => s!"import {md}\n") ++
         s!"import {modBase}.Safe\n\n" ++
         header s!"the proof that it refines its spec{if multi then s!" of refinement {k}" else ""}" ++
         s!"namespace {nsR}\n\nopen TypedTLA Pipeline.SymEval Pipeline.Shallow\n\n" ++
         "set_option linter.unusedSimpArgs false\n\n" ++
         (← modelDefs "The spec" "spec" r.spec) ++
         defsOf "TypedTLA.Expr" [s!"{pre}Map"] [r.map] ++
-        (if safeDeps then "" else
-          s!"/-- The files `{fileName}` uses. -/\ndef deps : List (String × Surface.File) := {depsSrc}\n\n") ++
-        "set_option maxRecDepth 100000 in\n" ++
-        "/-- **The spec and the mapping are the ones `elabRefine` gives.** -/\n" ++
-        s!"theorem refine_elab :\n    Surface.elabRefine Surface.{tree} deps \"{model}\"{kArg} = .ok \{ model := {pre}, spec := spec, map := {pre}Map } := by\n  kernel_rfl\n\n" ++
+        "/-- **The spec and the mapping are the ones the translator gives.** -/\n" ++
+        s!"theorem refine_elab :\n    (Surface.Tr.Frontend.ofJson Surface.{tree}).refined \"{model}\" {k} = .ok \{ model := {pre}, spec := spec, map := {pre}Map } := by\n  native_decide\n\n" ++
         "/-- A state of the spec, laid out as its initial states are. -/\nstructure StA where\n" ++
         String.join (aflds.map fun (n, isInt) => s!"  ({n} : {if isInt then "Int" else "Bool"})\n") ++
         "  deriving DecidableEq\n\n" ++
@@ -694,7 +663,7 @@ def moduleOf (file : File) (deps : List (String × String × String × File))
         s!"/-- **`{model}` of `{fileName}` refines its spec** under its constraint, its fairness and the\n" ++
         "spec's, by its `inductive` invariant, the mapping and the ranking it names; the steps into the\n" ++
         "states the constraint excludes simulate too. -/\n" ++
-        s!"theorem refines : Surface.ElabRefinesC Surface.{tree} deps \"{model}\"{kArg} :=\n" ++
+        s!"theorem refines : Surface.ElabRefinesC (Surface.Tr.Frontend.ofJson Surface.{tree}) \"{model}\"{kArg} :=\n" ++
         "  ⟨_, refine_elab, rfl, ref.constrainedRefines, ref.simOut⟩\n\n" ++
         s!"end {nsR}\n\n#print axioms {nsR}.refines\n"
   return { model := modelSrc, shallow := shallowSrc, safe := safeSrc, leads := leadsSrc, refs := refSrcs }
@@ -702,13 +671,12 @@ def moduleOf (file : File) (deps : List (String × String × String × File))
 def main (args : List String) : IO UInt32 := do
   let [fileName, model, dir] := args
     | IO.eprintln "usage: proofcert_shallow FILE MODEL DIR"; return 2
-  let some (treeMod, tree, file) := files.lookup fileName
-    | IO.eprintln s!"no tree for {fileName}"; return 2
-  let deps := (depsOf fileName).filterMap fun n => (files.lookup n).map fun (md, t, f) => (n, md, t, f)
-  -- the model's refinements: as many indices as `elabRefine` accepts
-  let ks := (List.range 8).takeWhile fun k =>
-    ((elabRefine file (deps.map fun (n, _, _, f) => (n, f)) model k).toOption).isSome
-  match moduleOf file deps treeMod tree s!"specs/{fileName}.spock" model dir ks with
+  let some (treeMod, tree, graph) := files.lookup fileName
+    | IO.eprintln s!"no source graph for {fileName}"; return 2
+  let fe := Tr.Frontend.ofJson graph
+  -- the model's refinements: as many indices as the translator accepts
+  let ks := (List.range 8).takeWhile fun k => ((fe.refined model k).toOption).isSome
+  match moduleOf fe treeMod tree s!"specs/{fileName}.spock" model dir ks with
   | .error e => IO.eprintln e; return 1
   | .ok o =>
     IO.FS.createDirAll dir

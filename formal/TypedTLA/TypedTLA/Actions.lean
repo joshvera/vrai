@@ -30,6 +30,49 @@ inductive Action where
   | oneOf (x : Var) (dom : Expr) (a : Action) : Action
   deriving Repr
 
+mutual
+/-- Equality of actions is decidable (the derive handler does not cover the nested list). -/
+def Action.decEq : (a b : Action) → Decidable (a = b)
+  | .ret e, .ret e' => if h : e = e' then isTrue (h ▸ rfl) else isFalse (by intro h'; cases h'; exact h rfl)
+  | .letAct x e a, .letAct x' e' a' =>
+    if hx : x = x' then if he : e = e' then match Action.decEq a a' with
+      | isTrue ha => isTrue (hx ▸ he ▸ ha ▸ rfl)
+      | isFalse ha => isFalse (by intro h; cases h; exact ha rfl)
+    else isFalse (by intro h; cases h; exact he rfl) else isFalse (by intro h; cases h; exact hx rfl)
+  | .req c a, .req c' a' =>
+    if hc : c = c' then match Action.decEq a a' with
+      | isTrue ha => isTrue (hc ▸ ha ▸ rfl)
+      | isFalse ha => isFalse (by intro h; cases h; exact ha rfl)
+    else isFalse (by intro h; cases h; exact hc rfl)
+  | .any bs, .any bs' => match Action.decEqList bs bs' with
+    | isTrue h => isTrue (h ▸ rfl)
+    | isFalse h => isFalse (by intro h'; cases h'; exact h rfl)
+  | .oneOf x d a, .oneOf x' d' a' =>
+    if hx : x = x' then if hd : d = d' then match Action.decEq a a' with
+      | isTrue ha => isTrue (hx ▸ hd ▸ ha ▸ rfl)
+      | isFalse ha => isFalse (by intro h; cases h; exact ha rfl)
+    else isFalse (by intro h; cases h; exact hd rfl) else isFalse (by intro h; cases h; exact hx rfl)
+  | .ret _, .letAct .. | .ret _, .req .. | .ret _, .any _ | .ret _, .oneOf .. => isFalse (by intro h; cases h)
+  | .letAct .., .ret _ | .letAct .., .req .. | .letAct .., .any _ | .letAct .., .oneOf .. =>
+    isFalse (by intro h; cases h)
+  | .req .., .ret _ | .req .., .letAct .. | .req .., .any _ | .req .., .oneOf .. =>
+    isFalse (by intro h; cases h)
+  | .any _, .ret _ | .any _, .letAct .. | .any _, .req .. | .any _, .oneOf .. =>
+    isFalse (by intro h; cases h)
+  | .oneOf .., .ret _ | .oneOf .., .letAct .. | .oneOf .., .req .. | .oneOf .., .any _ =>
+    isFalse (by intro h; cases h)
+
+def Action.decEqList : (as bs : List Action) → Decidable (as = bs)
+  | [], [] => isTrue rfl
+  | [], _ :: _ | _ :: _, [] => isFalse (by intro h; cases h)
+  | a :: as, b :: bs => match Action.decEq a b, Action.decEqList as bs with
+    | isTrue h, isTrue h' => isTrue (h ▸ h' ▸ rfl)
+    | isFalse h, _ => isFalse (by intro h'; cases h'; exact h rfl)
+    | _, isFalse h => isFalse (by intro h'; cases h'; exact h rfl)
+end
+
+instance : DecidableEq Action := Action.decEq
+
 /-- Static typing judgment `Γ ⊢ a : τ` for nondeterministic actions. -/
 inductive HasActionType : TyEnv → Action → Ty → Prop where
   | ret {Γ e τ} : HasType Γ e τ → HasActionType Γ (.ret e) τ

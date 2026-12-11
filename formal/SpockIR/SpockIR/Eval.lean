@@ -71,6 +71,40 @@ def Env.new (n : Nat) : Env := Array.replicate n default
 
 def Env.put (env : Env) (l : LocalId) (v : Val) : Env := env.set! l v
 
+/-! ## Fixed-width integers (`u8..u64`, `i8..i64`)
+
+A fixed-width value is the `Int` it denotes (`BitVec::to_int`), so values compare and order as
+spock's do. Each operation reads its width and signedness from its operand's IR type and follows
+`spock_ir::bitvec`: checked arithmetic and casts are `undefined` outside the type's range,
+wrapping arithmetic reduces modulo `2^w`, saturating arithmetic clamps, division truncates
+toward zero, checked shifts are `undefined` at a count of `w` or more. -/
+
+/-- A fixed-width type, from its name (`u8`, `i64`): signed, and its width. -/
+def bvKind (name : String) : Option (Bool × Nat) := do
+  let signed ← match name.front with
+    | 'u' => some false | 'i' => some true | _ => none
+  let w ← match (name.drop 1).toString with
+    | "8" => some 8 | "16" => some 16 | "32" => some 32 | "64" => some 64 | _ => none
+  return (signed, w)
+
+def bvLo (k : Bool × Nat) : Int := if k.1 then -(2 ^ (k.2 - 1) : Int) else 0
+def bvHi (k : Bool × Nat) : Int := if k.1 then (2 ^ (k.2 - 1) : Int) - 1 else (2 ^ k.2 : Int) - 1
+
+/-- The value of the type `k` with the low `w` bits of `n`. -/
+def bvWrap (k : Bool × Nat) (n : Int) : Int :=
+  let m := n % (2 ^ k.2 : Int)
+  if m > bvHi k then m - (2 ^ k.2 : Int) else m
+
+/-- `n` at the type `k`, `undefined` outside its range (`BitVec::from_int`). -/
+def bvFrom (k : Bool × Nat) (n : Int) : M Val :=
+  if bvLo k ≤ n ∧ n ≤ bvHi k then pure (.int n) else undef s!"fixed-width overflow: {n}"
+
+/-- The value of a fixed-width literal (`{"type": "u8", "value": "254"}`). -/
+def bvLitVal (raw : Lean.Json) : Option Int := do
+  let v ← (raw.getObjValAs? String "value").toOption
+  if v.startsWith "-" then return -(Int.ofNat (← (v.drop 1).toString.toNat?)) else
+    return Int.ofNat (← v.toNat?)
+
 namespace Val
 def asBool : Val → M Bool
   | .bool b => pure b
@@ -140,6 +174,66 @@ def typeVals (c : Ctx) : Nat → TyId → M (List Val)
   | some (.set e) => do subsetsOf (← typeVals c n e)
   | some _ => unsup "a type domain over an infinite or unsupported type"
 
+
+/-- The fixed-width type of an operand, from its IR type. -/
+def bvTyOf (c : Ctx) : Expr → M (Bool × Nat)
+  | .mk _ t => match c.prog.tys[t]? with
+    | some (.bitvec raw) => match raw.getStr?.toOption.bind bvKind with
+      | some k => pure k
+      | none => unsup "a fixed-width type"
+    | _ => unsup "a fixed-width operand of another type"
+
+/-- The unsigned bits of a fixed-width value. -/
+def bvBits (k : Bool × Nat) (a : Int) : Nat := (a % (2 ^ k.2 : Int)).toNat
+
+/-- A fixed-width operation (`spock_ir::bitvec::BvOp`) on evaluated operands. -/
+def bvOp (c : Ctx) (op : Lean.Json) (args : List Expr) (vals : List Val) : M Val := do
+  let ints ← vals.mapM Val.asInt
+  match op, args, ints with
+  | .str "ToInt", _, [a] => chk a
+  | .str "Not", [x], [a] => return .int (bvWrap (← bvTyOf c x) (-a - 1))
+  | .str "Neg", [x], [a] => bvFrom (← bvTyOf c x) (-a)
+  | .str "Lt", _, [a, b] => return .bool (decide (a < b))
+  | .str "Le", _, [a, b] => return .bool (decide (a ≤ b))
+  | .str "Gt", _, [a, b] => return .bool (decide (b < a))
+  | .str "Ge", _, [a, b] => return .bool (decide (b ≤ a))
+  | _, _, [a] => match op.getObjValAs? String "Cast" with
+    | .ok name => match bvKind name with
+      | some k => bvFrom k a
+      | none => unsup "a fixed-width cast"
+    | .error _ => unsup s!"the fixed-width operation {op.compress}"
+  | _, x :: _, [a, b] => do
+    let k ← bvTyOf c x
+    if let .ok ps := op.getObjValAs? (List String) "Arith" then
+      let r ← match ps.head? with
+        | some "Add" => pure (a + b) | some "Sub" => pure (a - b) | some "Mul" => pure (a * b)
+        | _ => unsup "a fixed-width arithmetic operation"
+      return ← match ps[1]? with
+        | some "Checked" => bvFrom k r
+        | some "Wrapping" => pure (.int (bvWrap k r))
+        | some "Saturating" => pure (.int (max (bvLo k) (min (bvHi k) r)))
+        | _ => unsup "a fixed-width arithmetic mode"
+    if let .ok o := op.getObjValAs? String "DivRem" then
+      if b == 0 then return ← undef "division by zero"
+      let q := Int.tdiv a b
+      let _ ← bvFrom k q
+      return .int (if o == "Rem" then Int.tmod a b else q)
+    if let .ok o := op.getObjValAs? String "Bits" then
+      let (ua, ub) := (bvBits k a, bvBits k b)
+      match o with
+      | "And" => return .int (bvWrap k (Nat.land ua ub))
+      | "Or" => return .int (bvWrap k (Nat.lor ua ub))
+      | "Xor" => return .int (bvWrap k (Nat.xor ua ub))
+      | _ => pure ()
+      -- Only shifts check the count (`BitVec::bitwise`).
+      let shift ← if o == "WrappingShl" || o == "WrappingShr" then pure (ub % k.2)
+        else if ub < k.2 then pure ub else undef s!"shift by {b} at width {k.2}"
+      return .int <| match o with
+        | "Shl" | "WrappingShl" => bvWrap k (Int.ofNat (ua <<< shift))
+        | _ => if k.1 then Int.fdiv a (2 ^ shift : Int) else Int.ofNat (ua >>> shift)
+    unsup s!"the fixed-width operation {op.compress}"
+  | _, _, _ => unsup s!"the fixed-width operation {op.compress}"
+
 mutual
 /-- Match a pattern, binding its locals. -/
 def matchPat : Pattern → Val → Env → Option Env
@@ -147,6 +241,7 @@ def matchPat : Pattern → Val → Env → Option Env
   | .bind l, v, env => some (env.put l v)
   | .bool b, .bool b', env => if b == b' then some env else none
   | .int n, .int n', env => if n == n' then some env else none
+  | .bitvec raw, .int n', env => if bvLitVal raw == some n' then some env else none
   | .atom _ i, .atom _ j, env => if i == j then some env else none
   | .ctor _ i ps, .ctor _ j vs, env =>
     if i == j && ps.length == vs.length then matchAll ps vs env else none
@@ -459,7 +554,7 @@ def evalF : Nat → Ctx → Nat → Env → Expr → M Val
     | .error (.undefined _) => pure (.bool false)
     | .error e => throw e
   | .builtin .defined _ => unsup "Defined takes one argument"
-  | .builtin (.bitvec _) _ => unsup "BitVec"
+  | .builtin (.bitvec op) args => do bvOp c op args (← evalsF n c fuel env args)
   | .builtin b args => do builtinVals b (← evalsF n c fuel env args)
   | .call f args => do
     let some fn := c.prog.fns[f]? | unsup s!"no function {f}"
@@ -540,7 +635,9 @@ def evalF : Nat → Ctx → Nat → Env → Expr → M Val
   | .enabled a args => do
     let vals ← evalsF n c fuel env args
     return .bool (← firstOk (outsF n c fuel a vals))
-  | .bitvec _ => unsup "BitVec"
+  | .bitvec raw => match bvLitVal raw with
+    | some k => pure (.int k)
+    | none => unsup "a fixed-width literal"
 
 /-- Evaluate a list of expressions, left to right. -/
 def evalsF : Nat → Ctx → Nat → Env → List Expr → M (List Val)

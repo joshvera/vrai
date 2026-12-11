@@ -1,0 +1,25 @@
+// F0019 S4d: `sum` over a set known only when evaluated (a field, a map's keys), whose
+// left fold in the order of the set's values overflows at some states and not at others
+// (spock's checked `Int`). `pipeline trirdiff` compares the translator's model with spock's
+// IR, errors included.
+const BIG: Int = 9223372036854775806;
+
+struct State { s: Set<Int>, m: Map<Int, Int>, total: Int }
+
+impl State {
+    action init() -> State {
+        any a in {-5, 1, BIG}, b in {-5, 1, BIG, -BIG} {
+            State { s: {a, b}, m: {a -> b}, total: 0 }
+        }
+    }
+    action fold(self) -> State {
+        Self { ..self, total: sum x in self.s { x } + sum k in self.m.keys() { self.m[k] - k } }
+    }
+    action grow(self) -> State {
+        require self.s.len() < 3;
+        any c in {2, -BIG} { Self { ..self, s: self.s | {c}, m: self.m.update(c, c) } }
+    }
+    action next(self) -> State { any { self.fold(), self.grow() } }
+}
+
+model m { init = State::init; next = State::next; deadlock = false; }
