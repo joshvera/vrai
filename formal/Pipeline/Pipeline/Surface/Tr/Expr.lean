@@ -41,6 +41,9 @@ structure Cx where
   fn : String
   self : Option Var := none
   stack : List String := []
+  /-- The recursive functions being defined around the expression (`letRec`), with their
+  argument and result types: a call of one is a `call`. -/
+  recs : List (String × Ty × Ty) := []
 
 namespace Cx
 
@@ -231,8 +234,28 @@ def patBinds (name : String) (fields : List String) : Nat → _root_.Surface.Pat
     | .or alts => alts.findSome? (patBinds name fields fuel)
     | _ => some (throw "translator: not yet a match on a literal or tuple pattern")
 
+/-- The error of a call of `f` inside `f`, which makes `f` a `letRec`. -/
+def recErr (f : String) : String := s!"translator: {f} is recursive"
+
 /-- `Tm.var` at a type. -/
 def varAt {Φ Γ} (v : Var) (τ : Ty) : E (Tm Φ Γ τ) := do (← (Tm.var v : E (STm Φ Γ))).at τ "a variable"
+
+/-- `s.min()` or `s.max()` (`Elab`'s, with `once`): `CHOOSE x ∈ s : ∀ y ∈ s : x ≤ y`. -/
+def minMax (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx) (isMin : Bool) (r : Tm Φ Γ (.set .int)) :
+    E (Tm Φ Γ .int) := do
+  let (x, y) := (cx.name "__x", cx.name "__y")
+  let mk (Γ0 : TyEnv) (sv : Var) : E (Tm Φ Γ0 .int) := do
+    let s1 ← varAt (Φ := Φ) (Γ := Γ0) sv (.set .int)
+    let s2 ← varAt (Φ := Φ) (Γ := Γ0.extend x .int) sv (.set .int)
+    let Γxy := (Γ0.extend x .int).extend y .int
+    let xv ← varAt (Φ := Φ) (Γ := Γxy) x .int
+    let yv ← varAt (Φ := Φ) (Γ := Γxy) y .int
+    return Tm.choose x s1 (Tm.forallIn y s2 (if isMin then Tm.le xv yv else Tm.le yv xv))
+  match r.e with
+  | .var z => mk Γ z
+  | _ =>
+    let sn := cx.name "__s"
+    return Tm.letIn sn r (← mk (Γ.extend sn (.set .int)) sn)
 
 mutual
 
@@ -716,7 +739,7 @@ def trMethod : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → _roo
   | fuel + 1, Φ, Γ, cx, recv, m, args => do
     let r ← tr fuel Φ Γ cx recv
     if let some (.fn key) := cx.st.resAt.get? (cx.unit, m.span.lo, m.span.hi) then
-      return ← inlineFn fuel Φ Γ cx key (some r) args
+      return ← inlineFn fuel Φ Γ cx key (some r) (some recv) args
     let arg (i : Nat) (τ : Ty) : E (Tm Φ Γ τ) := match args[i]? with
       | some (.mk _ a) => trAt fuel Φ Γ cx τ a
       | none => throw s!"translator: {m.text}: missing argument"
@@ -742,6 +765,44 @@ def trMethod : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → _roo
       return ⟨.seq t, Tm.seqAppend (← r.at (.seq t) "a sequence") (Tm.seqSingle (← arg 0 t))⟩
     | .seq t, "slice" =>
       return ⟨.seq t, Tm.seqSlice (← r.at (.seq t) "a sequence") (← arg 0 .int) (← arg 1 .int)⟩
+    | .set .int, "min" => return ⟨.int, ← minMax Φ Γ cx true (← r.at (.set .int) "a set")⟩
+    | .set .int, "max" => return ⟨.int, ← minMax Φ Γ cx false (← r.at (.set .int) "a set")⟩
+    | .seq t, "elements" =>
+      let (a, i) := (cx.name "__a", cx.name "__i")
+      let Γa := Γ.extend a (.seq t)
+      let Γi := Γa.extend i .int
+      let av ← varAt (Φ := Φ) (Γ := Γa) a (.seq t)
+      let av' ← varAt (Φ := Φ) (Γ := Γi) a (.seq t)
+      let iv ← varAt (Φ := Φ) (Γ := Γi) i .int
+      return ⟨.set t, Tm.letIn a (← r.at (.seq t) "a sequence")
+        (Tm.comp i (Tm.rangeSet (Tm.intLit 1) (Tm.seqLen av)) (Tm.boolLit true)
+          (Tm.seqIdx av' (Tm.sub iv (Tm.intLit 1))))⟩
+    | .map kt vt, "remove" =>
+      let (x, mv) := (cx.name "__x", cx.name "__m")
+      let Γm := Γ.extend mv (.map kt vt)
+      let k ← match args with
+        | [.mk _ a] => trAt fuel Φ Γm cx kt a
+        | _ => throw "translator: remove: wrong number of arguments"
+      let m1 ← varAt (Φ := Φ) (Γ := Γm) mv (.map kt vt)
+      let m2 ← varAt (Φ := Φ) (Γ := Γm.extend x kt) mv (.map kt vt)
+      let xv ← varAt (Φ := Φ) (Γ := Γm.extend x kt) x kt
+      return ⟨.map kt vt, Tm.letIn mv (← r.at (.map kt vt) "a map")
+        (Tm.mapOf x (Tm.setDiff (Tm.mapDom m1) (setLit kt [k])) (Tm.mapIdx m2 xv))⟩
+    | .seq t, "update" =>
+      let (q, i) := (cx.name "__q", cx.name "__i")
+      let Γq := Γ.extend q (.seq t)
+      let Γi := Γq.extend i .int
+      let (a0, a1) ← match args with
+        | [.mk _ a0, .mk _ a1] => pure (a0, a1)
+        | _ => throw "translator: update: wrong number of arguments"
+      let iv ← trAt fuel Φ Γq cx .int a0
+      let x ← trAt fuel Φ Γi cx t a1
+      let qv ← varAt (Φ := Φ) (Γ := Γi) q (.seq t)
+      let iv' ← varAt (Φ := Φ) (Γ := Γi) i .int
+      return ⟨.seq t, Tm.letIn q (← r.at (.seq t) "a sequence") (Tm.letIn i iv
+        (Tm.seqAppend (Tm.seqSlice qv (Tm.intLit 0) iv')
+          (Tm.seqAppend (seqLit t [x])
+            (Tm.seqSlice qv (Tm.add iv' (Tm.intLit 1)) (Tm.seqLen qv)))))⟩
     | _, name => throw s!"translator: not yet the method {name}"
 
 /-- A call: a function, inlined; a constructor with positional fields; or `Some`. -/
@@ -750,7 +811,7 @@ def trCall : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → List S
   | fuel + 1, Φ, Γ, cx, callee, args, sp => do
     let .mk (.path p) _ := callee | throw "translator: a call of an expression"
     match cx.st.resAt.get? (cx.unit, p.span.lo, p.span.hi) with
-    | some (.fn key) => inlineFn fuel Φ Γ cx key none args
+    | some (.fn key) => inlineFn fuel Φ Γ cx key none none args
     | some (.ctor vt i) =>
       let ts ← cx.payloadTys vt
       let some fs := (← cx.ctors vt)[i]? | throw "translator: no such constructor"
@@ -780,28 +841,93 @@ def trArgs : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (ts : List Ty) �
 
 /-- A function `key`, inlined (`elab`'s `inlineE`): `self` bound if it is not a variable, then
 each argument, in order, then its body under its own locals. -/
-def inlineFn : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → String → Option (STm Φ Γ) → List SArg →
+def inlineFn : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → String → Option (STm Φ Γ) →
+    Option SExpr → List SArg →
     E (STm Φ Γ)
-  | 0, _, _, _, _, _, _ => fuelErr
-  | fuel + 1, Φ, Γ, cx, key, self, args => do
+  | 0, _, _, _, _, _, _, _ => fuelErr
+  | fuel + 1, Φ, Γ, cx, key, self, recv, args => do
     let some (f, u) := cx.st.fnDefs.get? key | throw s!"translator: no function {key}"
     if f.kind == .action then throw s!"translator: the action {f.name.text} called in an expression"
     let fname := f.name.text
-    if cx.stack.contains fname then throw s!"translator: not yet the recursive {fname}"
-    let some (.fn params _) := cx.st.callables.get? key | throw s!"translator: {key} is no function"
+    let some (.fn params ret) := cx.st.callables.get? key | throw s!"translator: {key} is no function"
     let ptys ← params.mapM cx.lay
-    let callee : Cx := { st := cx.st, unit := u, fn := fname, stack := fname :: cx.stack }
-    match f.selfParam, self, ptys with
-    | some _, some r, _ :: pts =>
-      match r.tm.e with
-      | .var v => bindParams fuel Φ Γ cx { callee with self := some v } f.params pts args f.body
-      | _ =>
-        let sv := callee.name "self"
-        let b ← bindParams fuel Φ (Γ.extend sv r.ty) cx { callee with self := some sv } f.params pts
-          args f.body
-        return ⟨b.ty, Tm.letIn sv r.tm b.tm⟩
-    | none, none, pts => bindParams fuel Φ Γ cx callee f.params pts args f.body
-    | _, _, _ => throw s!"translator: {fname}: self and the receiver do not match"
+    let ret ← cx.lay ret
+    -- The arguments as one tuple, evaluated where the call is (`Elab.inlineE`'s `packed`).
+    let packed (Φ' : FnTyEnv) (self : Option (STm Φ' Γ)) : E ((a : Ty) × Tm Φ' Γ a) := do
+      let pts := match f.selfParam with | some _ => ptys.drop 1 | none => ptys
+      let vs ← (pts.zip args).mapM fun (t, .mk _ a) => do return (⟨t, ← trAt fuel Φ' Γ cx t a⟩ : STm Φ' Γ)
+      if pts.length != args.length then throw "translator: wrong number of arguments"
+      let vs ← match f.selfParam, self with
+        | some _, some r => pure (r :: vs)
+        | some _, none => throw s!"translator: {fname} needs a receiver"
+        | none, _ => pure vs
+      let ts := vs.map (·.ty)
+      return ⟨Front.tupTy ts, ← tupOf ts vs⟩
+    -- A method of a used file's struct is inlined as that file's (`Elab`'s `modStruct`
+    -- case): with no function around it, and only without arguments and to `Bool` or `Int`.
+    let foreign := f.selfParam.isSome && u != cx.unit
+    if foreign && (!args.isEmpty || !(ret == .bool || ret == .int)) then
+      throw s!"translator: {fname}: a method of a used file with arguments or a compound result"
+    let (stack, recs) := if foreign then ([], []) else (cx.stack, cx.recs)
+    if let some (a, r) := recs.lookup fname then
+      let ⟨a', arg⟩ ← packed Φ self
+      if a' != a then throw s!"translator: the call of {fname} at another type"
+      return ⟨r, ← Tm.call fname arg r⟩
+    let callee : Cx := { st := cx.st, unit := u, fn := fname, stack := fname :: stack, recs }
+    -- Inlined, unless `fname` is being inlined around this call (`Elab.calleeCx`); then a
+    -- `letRec` here, which the outer inlining holds once.
+    let once : E (STm Φ Γ) := do
+      if stack.contains fname then throw (recErr fname)
+      match f.selfParam, self, ptys with
+      | some _, some r, _ :: pts =>
+        match r.tm.e with
+        | .var v => bindParams fuel Φ Γ cx { callee with self := some v } f.params pts args f.body
+        | _ =>
+          let sv := callee.name "self"
+          let b ← bindParams fuel Φ (Γ.extend sv r.ty) cx { callee with self := some sv } f.params
+            pts args f.body
+          return ⟨b.ty, Tm.letIn sv r.tm b.tm⟩
+      | none, none, pts => bindParams fuel Φ Γ cx callee f.params pts args f.body
+      | _, _, _ => throw s!"translator: {fname}: self and the receiver do not match"
+    match once with
+    | .ok r => return r
+    | .error e =>
+      if e != recErr fname then throw e
+      -- A recursive call: `letRec` of the function's body, which takes one tuple and names
+      -- its components as `self` and the parameters, around this call.
+      let a := Front.tupTy ptys
+      let Φ' := Φ.extend fname a ret
+      -- The receiver again, where `fname` is in scope.
+      let self' : Option (STm Φ' Γ) ← match recv with
+        | some e => some <$> tr fuel Φ' Γ cx e
+        | none => pure none
+      let ⟨a', arg⟩ ← packed Φ' self'
+      if h : a' = a then
+        let xa := callee.name "__args"
+        let names : List (Var × Option String) :=
+          (match f.selfParam with | some _ => [(callee.name "self", none)] | none => []) ++
+          f.params.map fun (.mk p _ _) => (callee.name p.text, some p.text)
+        let own : Cx := { callee with recs := (fname, a, ret) :: recs,
+                                      self := f.selfParam.map fun _ => callee.name "self" }
+        let body ← unpack fuel Φ' (Γ.extend xa a) own ptys xa names 0 ret f.body
+        return ⟨ret, Tm.letRec fname xa body (← Tm.call fname (h ▸ arg) ret)⟩
+      else throw s!"translator: {fname}'s arguments"
+
+/-- A recursive function's body under its parameters, each a component of the argument
+tuple `xa` (`Elab.inlineE`'s `unpack`). -/
+def unpack : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (ts : List Ty) → Var →
+    List (Var × Option String) → Nat → (ret : Ty) → SBlock → E (Tm Φ Γ ret)
+  | 0, _, _, _, _, _, _, _, _, _ => fuelErr
+  | fuel + 1, Φ, Γ, cx, ts, xa, names, i, ret, body => do
+    match names with
+    | [] =>
+      let .mk stmts tail _ := body
+      trBlockAt fuel Φ Γ cx ret stmts tail
+    | (y, src) :: rest =>
+      let f ← Tm.field ts i (← varAt (Φ := Φ) (Γ := Γ) xa (Front.tupTy ts))
+      let cx' := match src with | some p => cx.bindVar p y | none => cx
+      let b ← unpack fuel Φ (Γ.extend y f.ty) cx' ts xa rest (i + 1) ret body
+      return Tm.letIn y f.tm b
 
 /-- Parameters bound to arguments in order, each argument translated where the call is
 (`cx`'s locals; the typing context has the parameters bound so far, as the term does), then

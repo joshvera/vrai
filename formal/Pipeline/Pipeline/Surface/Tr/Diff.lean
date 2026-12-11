@@ -112,7 +112,10 @@ def trdiff (graphs : String) : IO UInt32 := do
         match statePred st S ref with
         | .ok t =>
           if alphaEq 100000 [] t.e ei then same := same + 1
-          else differ := s!"{entry.path} {m}: {repr ref.sp}" :: differ
+          else
+            differ := s!"{entry.path} {m}: {repr ref.sp}" :: differ
+            if (← IO.getEnv "TRDIFF_SHOW").isSome then
+              IO.eprintln s!"translator: {repr t.e}\nelab: {repr ei}"
         | .error e =>
           let reason := (e.splitOn " at ").head!
           refused := refused.insert reason (refused.getD reason 0 + 1)

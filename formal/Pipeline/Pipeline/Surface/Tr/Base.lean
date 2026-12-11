@@ -114,6 +114,18 @@ def matchSum {a b τ} (s : Tm Φ Γ (.sum a b)) (x : Var) (l : Tm Φ (Γ.extend 
     (r : Tm Φ (Γ.extend y b) τ) : Tm Φ Γ τ :=
   ⟨.matchSum s.e x l.e y r.e, .matchSum s.ok l.ok r.ok⟩
 
+/-- `f arg`, where `Φ` gives `f` the argument type of `arg` and the result type `r`. -/
+def call {a} (f : Var) (arg : Tm Φ Γ a) (r : Ty) : E (Tm Φ Γ r) :=
+  match h : Φ f with
+  | some (a', r') =>
+    if ha : a' = a ∧ r' = r then pure ⟨.call f arg.e, .call (by rw [h, ha.1, ha.2]) arg.ok⟩
+    else throw s!"translator: the call of {f} at another type"
+  | none => throw s!"translator: no recursive function {f} in scope"
+/-- `e` with `f` the recursive function `fun x => body`. -/
+def letRec {a r τ} (f x : Var) (body : Tm (Φ.extend f a r) (Γ.extend x a) r)
+    (e : Tm (Φ.extend f a r) Γ τ) : Tm Φ Γ τ :=
+  ⟨.letRec f x body.e e.e, .letRec body.ok e.ok⟩
+
 /-- `CHOOSE x ∈ {} : TRUE`, of every type: errs where evaluated (`Elab.unreachable`). -/
 def unreachable (τ : Ty) : Tm Φ Γ τ :=
   ⟨.choose "_" .setEmpty (.boolLit true), .choose .setEmpty .boolLit⟩
