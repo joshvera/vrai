@@ -267,6 +267,7 @@ pub struct TraitItem {
     pub items: Vec<TraitMethod>,
     /// A pure trait's laws, `law name(a: Self, ..) { cond }`, in order: each is a `fn` that
     /// returns `Bool`, an obligation on every implementation. An effect trait has none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub laws: Vec<FnItem>,
     pub span: Span,
 }
@@ -307,6 +308,7 @@ pub struct SelfParam {
 pub struct ImplItem {
     pub type_params: Vec<Ident>,
     /// The bounds written on `type_params` (`impl<T: Crdt> ..`), in order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub bounds: Vec<Bound>,
     /// `impl<T> Trait<T> for Type<T> { .. }`, if implementing a trait.
     pub trait_path: Option<Path>,
