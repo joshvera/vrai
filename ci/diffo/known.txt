@@ -1,0 +1,4 @@
+# Discrepancies the gate expects (ci/diffo/gate.py): backend unit finding-class a b.
+# Each must still reproduce with this reduced witness; drop the line with the fix.
+#
+# None today. i64::MIN % -1 (spock errs, Lean gives 0) was the first, fixed in PR 93.

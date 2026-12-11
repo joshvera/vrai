@@ -33,6 +33,7 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
+      diffo: ${{ steps.filter.outputs.diffo }}
       discipline: ${{ steps.filter.outputs.discipline }}
       parser-roundtrip: ${{ steps.filter.outputs.parser-roundtrip }}
       pipeline: ${{ steps.filter.outputs.pipeline }}
@@ -48,6 +49,15 @@ jobs:
         id: filter
         with:
           filters: |
+            diffo:
+              - "spock/**"
+              - "formal/SpockIR/**"
+              - "formal/Composed/**"
+              - "formal/TypedTLA/**"
+              - "ci/diffo/**"
+              - ".github/workflows/diffo.yml"
+              - ".github/actions/lean/**"
+              - ".github/workflows/gate.yml"
             discipline:
               - "spock/**"
               - "formal/Discipline/**"
@@ -156,6 +166,11 @@ jobs:
               - ".github/actions/lean/**"
               - ".github/workflows/gate.yml"
 
+  diffo:
+    needs: changes
+    if: needs.changes.outputs.diffo == 'true'
+    uses: ./.github/workflows/diffo.yml
+
   discipline:
     needs: changes
     if: needs.changes.outputs.discipline == 'true'
@@ -207,7 +222,7 @@ jobs:
 
   required:
     if: always()
-    needs: [changes, discipline, lean, parser-roundtrip, pipeline, spock, spockir, surface, tlc-certificates, tree-sitter, verdicts]
+    needs: [changes, diffo, discipline, lean, parser-roundtrip, pipeline, spock, spockir, surface, tlc-certificates, tree-sitter, verdicts]
     runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     steps:
       - name: every suite passed or was skipped for its paths

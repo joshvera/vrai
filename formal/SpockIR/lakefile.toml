@@ -12,3 +12,7 @@ root = "Main"
 [[require]]
 name = "Composed"
 path = "../Composed"
+
+[[lean_exe]]
+name = "diffoops"
+root = "DiffoOps"
