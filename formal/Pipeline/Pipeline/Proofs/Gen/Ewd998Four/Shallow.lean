@@ -74,11 +74,12 @@ instance (x : St) : Decidable (H x) := by unfold H; infer_instance
 
 /-- What every successor holds, also one the constraint excludes: the invariant, from which
 the invariants evaluate to `true`. -/
-def Good (x : St) : Prop := I x
+@[irreducible] def Good (x : St) : Prop := I x
 instance (x : St) : Decidable (Good x) := by unfold Good; infer_instance
 
-/-- The initial states, in `init`'s order. -/
-def inits : List St := [
+set_option maxRecDepth 100000 in
+/-- Initial states 0 to 255. -/
+def inits0 : List St := [
   { sa_0 := false, sa_1 := false, sa_2 := false, sa_3 := false, sba_0 := false, sba_1 := false, sba_2 := false, sba_3 := false, sbba_0 := 0, sbba_1 := 0, sbba_2 := 0, sbba_3 := 0, sbbba_0 := 0, sbbba_1 := 0, sbbba_2 := 0, sbbba_3 := 0, sbbbba := 0, sbbbbba := 0, sbbbbbb := true },
   { sa_0 := false, sa_1 := false, sa_2 := false, sa_3 := false, sba_0 := false, sba_1 := false, sba_2 := false, sba_3 := false, sbba_0 := 0, sbba_1 := 0, sbba_2 := 0, sbba_3 := 0, sbbba_0 := 0, sbbba_1 := 0, sbbba_2 := 0, sbbba_3 := 0, sbbbba := 1, sbbbbba := 0, sbbbbbb := true },
   { sa_0 := false, sa_1 := false, sa_2 := false, sa_3 := false, sba_0 := false, sba_1 := false, sba_2 := false, sba_3 := false, sbba_0 := 0, sbba_1 := 0, sbba_2 := 0, sbba_3 := 0, sbbba_0 := 0, sbbba_1 := 0, sbbba_2 := 0, sbbba_3 := 0, sbbbba := 2, sbbbbba := 0, sbbbbbb := true },
@@ -334,7 +335,11 @@ def inits : List St := [
   { sa_0 := false, sa_1 := false, sa_2 := true, sa_3 := true, sba_0 := true, sba_1 := true, sba_2 := true, sba_3 := true, sbba_0 := 0, sbba_1 := 0, sbba_2 := 0, sbba_3 := 0, sbbba_0 := 0, sbbba_1 := 0, sbbba_2 := 0, sbbba_3 := 0, sbbbba := 0, sbbbbba := 0, sbbbbbb := true },
   { sa_0 := false, sa_1 := false, sa_2 := true, sa_3 := true, sba_0 := true, sba_1 := true, sba_2 := true, sba_3 := true, sbba_0 := 0, sbba_1 := 0, sbba_2 := 0, sbba_3 := 0, sbbba_0 := 0, sbbba_1 := 0, sbbba_2 := 0, sbbba_3 := 0, sbbbba := 1, sbbbbba := 0, sbbbbbb := true },
   { sa_0 := false, sa_1 := false, sa_2 := true, sa_3 := true, sba_0 := true, sba_1 := true, sba_2 := true, sba_3 := true, sbba_0 := 0, sbba_1 := 0, sbba_2 := 0, sbba_3 := 0, sbbba_0 := 0, sbbba_1 := 0, sbbba_2 := 0, sbbba_3 := 0, sbbbba := 2, sbbbbba := 0, sbbbbbb := true },
-  { sa_0 := false, sa_1 := false, sa_2 := true, sa_3 := true, sba_0 := true, sba_1 := true, sba_2 := true, sba_3 := true, sbba_0 := 0, sbba_1 := 0, sbba_2 := 0, sbba_3 := 0, sbbba_0 := 0, sbbba_1 := 0, sbbba_2 := 0, sbbba_3 := 0, sbbbba := 3, sbbbbba := 0, sbbbbbb := true },
+  { sa_0 := false, sa_1 := false, sa_2 := true, sa_3 := true, sba_0 := true, sba_1 := true, sba_2 := true, sba_3 := true, sbba_0 := 0, sbba_1 := 0, sbba_2 := 0, sbba_3 := 0, sbbba_0 := 0, sbbba_1 := 0, sbbba_2 := 0, sbbba_3 := 0, sbbbba := 3, sbbbbba := 0, sbbbbbb := true }]
+
+set_option maxRecDepth 100000 in
+/-- Initial states 256 to 511. -/
+def inits1 : List St := [
   { sa_0 := false, sa_1 := true, sa_2 := false, sa_3 := false, sba_0 := false, sba_1 := false, sba_2 := false, sba_3 := false, sbba_0 := 0, sbba_1 := 0, sbba_2 := 0, sbba_3 := 0, sbbba_0 := 0, sbbba_1 := 0, sbbba_2 := 0, sbbba_3 := 0, sbbbba := 0, sbbbbba := 0, sbbbbbb := true },
   { sa_0 := false, sa_1 := true, sa_2 := false, sa_3 := false, sba_0 := false, sba_1 := false, sba_2 := false, sba_3 := false, sbba_0 := 0, sbba_1 := 0, sbba_2 := 0, sbba_3 := 0, sbbba_0 := 0, sbbba_1 := 0, sbbba_2 := 0, sbbba_3 := 0, sbbbba := 1, sbbbbba := 0, sbbbbbb := true },
   { sa_0 := false, sa_1 := true, sa_2 := false, sa_3 := false, sba_0 := false, sba_1 := false, sba_2 := false, sba_3 := false, sbba_0 := 0, sbba_1 := 0, sbba_2 := 0, sbba_3 := 0, sbbba_0 := 0, sbbba_1 := 0, sbbba_2 := 0, sbbba_3 := 0, sbbbba := 2, sbbbbba := 0, sbbbbbb := true },
@@ -590,7 +595,11 @@ def inits : List St := [
   { sa_0 := false, sa_1 := true, sa_2 := true, sa_3 := true, sba_0 := true, sba_1 := true, sba_2 := true, sba_3 := true, sbba_0 := 0, sbba_1 := 0, sbba_2 := 0, sbba_3 := 0, sbbba_0 := 0, sbbba_1 := 0, sbbba_2 := 0, sbbba_3 := 0, sbbbba := 0, sbbbbba := 0, sbbbbbb := true },
   { sa_0 := false, sa_1 := true, sa_2 := true, sa_3 := true, sba_0 := true, sba_1 := true, sba_2 := true, sba_3 := true, sbba_0 := 0, sbba_1 := 0, sbba_2 := 0, sbba_3 := 0, sbbba_0 := 0, sbbba_1 := 0, sbbba_2 := 0, sbbba_3 := 0, sbbbba := 1, sbbbbba := 0, sbbbbbb := true },
   { sa_0 := false, sa_1 := true, sa_2 := true, sa_3 := true, sba_0 := true, sba_1 := true, sba_2 := true, sba_3 := true, sbba_0 := 0, sbba_1 := 0, sbba_2 := 0, sbba_3 := 0, sbbba_0 := 0, sbbba_1 := 0, sbbba_2 := 0, sbbba_3 := 0, sbbbba := 2, sbbbbba := 0, sbbbbbb := true },
-  { sa_0 := false, sa_1 := true, sa_2 := true, sa_3 := true, sba_0 := true, sba_1 := true, sba_2 := true, sba_3 := true, sbba_0 := 0, sbba_1 := 0, sbba_2 := 0, sbba_3 := 0, sbbba_0 := 0, sbbba_1 := 0, sbbba_2 := 0, sbbba_3 := 0, sbbbba := 3, sbbbbba := 0, sbbbbbb := true },
+  { sa_0 := false, sa_1 := true, sa_2 := true, sa_3 := true, sba_0 := true, sba_1 := true, sba_2 := true, sba_3 := true, sbba_0 := 0, sbba_1 := 0, sbba_2 := 0, sbba_3 := 0, sbbba_0 := 0, sbbba_1 := 0, sbbba_2 := 0, sbbba_3 := 0, sbbbba := 3, sbbbbba := 0, sbbbbbb := true }]
+
+set_option maxRecDepth 100000 in
+/-- Initial states 512 to 767. -/
+def inits2 : List St := [
   { sa_0 := true, sa_1 := false, sa_2 := false, sa_3 := false, sba_0 := false, sba_1 := false, sba_2 := false, sba_3 := false, sbba_0 := 0, sbba_1 := 0, sbba_2 := 0, sbba_3 := 0, sbbba_0 := 0, sbbba_1 := 0, sbbba_2 := 0, sbbba_3 := 0, sbbbba := 0, sbbbbba := 0, sbbbbbb := true },
   { sa_0 := true, sa_1 := false, sa_2 := false, sa_3 := false, sba_0 := false, sba_1 := false, sba_2 := false, sba_3 := false, sbba_0 := 0, sbba_1 := 0, sbba_2 := 0, sbba_3 := 0, sbbba_0 := 0, sbbba_1 := 0, sbbba_2 := 0, sbbba_3 := 0, sbbbba := 1, sbbbbba := 0, sbbbbbb := true },
   { sa_0 := true, sa_1 := false, sa_2 := false, sa_3 := false, sba_0 := false, sba_1 := false, sba_2 := false, sba_3 := false, sbba_0 := 0, sbba_1 := 0, sbba_2 := 0, sbba_3 := 0, sbbba_0 := 0, sbbba_1 := 0, sbbba_2 := 0, sbbba_3 := 0, sbbbba := 2, sbbbbba := 0, sbbbbbb := true },
@@ -846,7 +855,11 @@ def inits : List St := [
   { sa_0 := true, sa_1 := false, sa_2 := true, sa_3 := true, sba_0 := true, sba_1 := true, sba_2 := true, sba_3 := true, sbba_0 := 0, sbba_1 := 0, sbba_2 := 0, sbba_3 := 0, sbbba_0 := 0, sbbba_1 := 0, sbbba_2 := 0, sbbba_3 := 0, sbbbba := 0, sbbbbba := 0, sbbbbbb := true },
   { sa_0 := true, sa_1 := false, sa_2 := true, sa_3 := true, sba_0 := true, sba_1 := true, sba_2 := true, sba_3 := true, sbba_0 := 0, sbba_1 := 0, sbba_2 := 0, sbba_3 := 0, sbbba_0 := 0, sbbba_1 := 0, sbbba_2 := 0, sbbba_3 := 0, sbbbba := 1, sbbbbba := 0, sbbbbbb := true },
   { sa_0 := true, sa_1 := false, sa_2 := true, sa_3 := true, sba_0 := true, sba_1 := true, sba_2 := true, sba_3 := true, sbba_0 := 0, sbba_1 := 0, sbba_2 := 0, sbba_3 := 0, sbbba_0 := 0, sbbba_1 := 0, sbbba_2 := 0, sbbba_3 := 0, sbbbba := 2, sbbbbba := 0, sbbbbbb := true },
-  { sa_0 := true, sa_1 := false, sa_2 := true, sa_3 := true, sba_0 := true, sba_1 := true, sba_2 := true, sba_3 := true, sbba_0 := 0, sbba_1 := 0, sbba_2 := 0, sbba_3 := 0, sbbba_0 := 0, sbbba_1 := 0, sbbba_2 := 0, sbbba_3 := 0, sbbbba := 3, sbbbbba := 0, sbbbbbb := true },
+  { sa_0 := true, sa_1 := false, sa_2 := true, sa_3 := true, sba_0 := true, sba_1 := true, sba_2 := true, sba_3 := true, sbba_0 := 0, sbba_1 := 0, sbba_2 := 0, sbba_3 := 0, sbbba_0 := 0, sbbba_1 := 0, sbbba_2 := 0, sbbba_3 := 0, sbbbba := 3, sbbbbba := 0, sbbbbbb := true }]
+
+set_option maxRecDepth 100000 in
+/-- Initial states 768 to 1023. -/
+def inits3 : List St := [
   { sa_0 := true, sa_1 := true, sa_2 := false, sa_3 := false, sba_0 := false, sba_1 := false, sba_2 := false, sba_3 := false, sbba_0 := 0, sbba_1 := 0, sbba_2 := 0, sbba_3 := 0, sbbba_0 := 0, sbbba_1 := 0, sbbba_2 := 0, sbbba_3 := 0, sbbbba := 0, sbbbbba := 0, sbbbbbb := true },
   { sa_0 := true, sa_1 := true, sa_2 := false, sa_3 := false, sba_0 := false, sba_1 := false, sba_2 := false, sba_3 := false, sbba_0 := 0, sbba_1 := 0, sbba_2 := 0, sbba_3 := 0, sbbba_0 := 0, sbbba_1 := 0, sbbba_2 := 0, sbbba_3 := 0, sbbbba := 1, sbbbbba := 0, sbbbbbb := true },
   { sa_0 := true, sa_1 := true, sa_2 := false, sa_3 := false, sba_0 := false, sba_1 := false, sba_2 := false, sba_3 := false, sbba_0 := 0, sbba_1 := 0, sbba_2 := 0, sbba_3 := 0, sbbba_0 := 0, sbbba_1 := 0, sbbba_2 := 0, sbbba_3 := 0, sbbbba := 2, sbbbbba := 0, sbbbbbb := true },
@@ -1103,6 +1116,9 @@ def inits : List St := [
   { sa_0 := true, sa_1 := true, sa_2 := true, sa_3 := true, sba_0 := true, sba_1 := true, sba_2 := true, sba_3 := true, sbba_0 := 0, sbba_1 := 0, sbba_2 := 0, sbba_3 := 0, sbbba_0 := 0, sbbba_1 := 0, sbbba_2 := 0, sbbba_3 := 0, sbbbba := 1, sbbbbba := 0, sbbbbbb := true },
   { sa_0 := true, sa_1 := true, sa_2 := true, sa_3 := true, sba_0 := true, sba_1 := true, sba_2 := true, sba_3 := true, sbba_0 := 0, sbba_1 := 0, sbba_2 := 0, sbba_3 := 0, sbbba_0 := 0, sbbba_1 := 0, sbbba_2 := 0, sbbba_3 := 0, sbbbba := 2, sbbbbba := 0, sbbbbbb := true },
   { sa_0 := true, sa_1 := true, sa_2 := true, sa_3 := true, sba_0 := true, sba_1 := true, sba_2 := true, sba_3 := true, sbba_0 := 0, sbba_1 := 0, sbba_2 := 0, sbba_3 := 0, sbbba_0 := 0, sbbba_1 := 0, sbbba_2 := 0, sbbba_3 := 0, sbbbba := 3, sbbbbba := 0, sbbbbbb := true }]
+
+/-- The initial states, in `init`'s order. -/
+def inits : List St := inits0 ++ inits1 ++ inits2 ++ inits3
 
 /-- The successors, in `next`'s order. -/
 def succs (x : St) : List St :=

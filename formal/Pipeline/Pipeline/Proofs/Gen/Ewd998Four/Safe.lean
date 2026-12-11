@@ -98,7 +98,7 @@ set_option maxHeartbeats 4000000 in
 set_option maxRecDepth 100000 in
 /-- **Consecution**, also for the successors the constraint excludes. One goal for each
 successor and each value of the fields that bound ranges. -/
-theorem step_I (x : St) (hC : C x) (hI : I x) : ∀ y ∈ succs x, I y := by
+theorem step_good (x : St) (hC : C x) (hI : I x) : ∀ y ∈ succs x, Good y := by
   unfold succs
   simp only [List.forall_mem_append, forall_mem_ite_nil, List.forall_mem_cons,
     List.not_mem_nil, false_imp_iff, implies_true, and_true]
@@ -108,10 +108,13 @@ theorem step_I (x : St) (hC : C x) (hI : I x) : ∀ y ∈ succs x, I y := by
   have hs_sbbbba : sbbbba = 0 ∨ sbbbba = 1 ∨ sbbbba = 2 ∨ sbbbba = 3 := by omega
   rcases hs_sbbbba with rfl | rfl | rfl | rfl
   all_goals (repeat' first | refine ⟨?_, ?_⟩ | intro _)
-  all_goals (simp only [C, Small, Ind, I, H, Good, C0, Ind0, Ind1, Ind2, Ind3, H0, H1, H2, H3]; grind)
+  all_goals (unfold Good I; refine ⟨?small, ?ind⟩
+             case small => simp only [Small]; omega
+             case ind => simp only [C, Small, Ind, I, H, Good, C0, Ind0, Ind1, Ind2, Ind3, H0, H1, H2, H3]; grind)
 
 theorem step_inv (x : St) (hC : C x) (hI : I x) : ∀ y ∈ succs x, I y ∧ Good y :=
-  fun y hy => ⟨step_I x hC hI y hy, step_I x hC hI y hy⟩
+  fun y hy => ⟨by have h := step_good x hC hI y hy; unfold Good at h; exact h,
+    step_good x hC hI y hy⟩
 
 theorem good_of (x : St) (hC : C x) (hI : I x) : Good x := by
   try simp only [C, Small, Ind, I, H, Good, C0, Ind0, Ind1, Ind2, Ind3, H0, H1, H2, H3] at *
@@ -124,7 +127,21 @@ theorem good_of (x : St) (hC : C x) (hI : I x) : Good x := by
 set_option maxRecDepth 1000000 in
 theorem init_eq : m.evA (fun _ => none) m.init = (inits.map enc, false) := by kernel_rfl
 
-theorem init_inv : ∀ x ∈ inits, C x ∧ I x := by decide +kernel
+set_option maxRecDepth 100000 in
+theorem init_inv0 : ∀ x ∈ inits0, C x ∧ I x := by decide +kernel
+
+set_option maxRecDepth 100000 in
+theorem init_inv1 : ∀ x ∈ inits1, C x ∧ I x := by decide +kernel
+
+set_option maxRecDepth 100000 in
+theorem init_inv2 : ∀ x ∈ inits2, C x ∧ I x := by decide +kernel
+
+set_option maxRecDepth 100000 in
+theorem init_inv3 : ∀ x ∈ inits3, C x ∧ I x := by decide +kernel
+
+theorem init_inv : ∀ x ∈ inits, C x ∧ I x := by
+  simp only [inits, List.append_assoc, List.forall_mem_append]
+  exact ⟨init_inv0, init_inv1, init_inv2, init_inv3⟩
 
 /-- **The shallow model** with its equations and verification conditions. -/
 def shallow : ShallowCert m where

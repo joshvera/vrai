@@ -25,6 +25,13 @@ model evaluates to `Shallow.lean`'s terms.
 a few, stays within 64 bits. -/
 def smallBound : Int := 2 ^ 31
 
+/-- Initial states for each definition `initsK` and its `init_invK`. -/
+def initChunk : Nat := 256
+
+/-- The proofs `ps` of `p₀ ∧ (p₁ ∧ …)`. -/
+def andTree (ps : List String) : String :=
+  if ps.length == 1 then ps.headD "" else "⟨" ++ ", ".intercalate ps ++ "⟩"
+
 /-- The syntax trees the generator knows: the file's name, the tree's module and definition. -/
 def files : List (String × String × String × File) :=
   [("ewd998", "Pipeline.Surface.Gen.Ewd998", "Gen.ewd998", Gen.ewd998)]
@@ -153,6 +160,11 @@ def moduleOf (file : File) (treeMod tree fileName model dir : String) : Except S
     return (cons, inds, invs, succs) : G _).run {}
   let items ← succs.mapM fun (gs, v) => do return (gs, stLit (← l.assign x v))
   let initSrc ← initVals.mapM fun v => do return stLit (← l.assign x (SV.ofVal v))
+  -- Chunks of `initChunk` states: the kernel decides each chunk's `init_inv` in time
+  -- linear in its length, and one long literal it does not.
+  let chunks := (List.range ((initSrc.length + initChunk - 1) / initChunk)).map fun k =>
+    (initSrc.drop (k * initChunk)).take initChunk
+  let chunkIdx := List.range chunks.length
   let intFlds := flds.filter (·.2) |>.map (·.1)
   let small := if intFlds.isEmpty then "True" else
     " ∧ ".intercalate (intFlds.map fun f => s!"-{smallBound} ≤ x.{f} ∧ x.{f} ≤ {smallBound}")
@@ -183,9 +195,13 @@ def moduleOf (file : File) (treeMod tree fileName model dir : String) : Except S
     conjDefs "H" "The model's invariants, the declared types first." invs ++
     "/-- What every successor holds, also one the constraint excludes: the invariant, from which\n" ++
     "the invariants evaluate to `true`. -/\n" ++
-    "def Good (x : St) : Prop := I x\n" ++ decInst "Good" ++
-    "\n/-- The initial states, in `init`'s order. -/\ndef inits : List St := [\n  " ++
-    ",\n  ".intercalate initSrc ++ "]\n\n" ++
+    "@[irreducible] def Good (x : St) : Prop := I x\n" ++ decInst "Good" ++
+    String.join ((chunks.zip chunkIdx).map fun (ch, k) =>
+      s!"\nset_option maxRecDepth 100000 in\n/-- Initial states {k * initChunk} to " ++
+      s!"{k * initChunk + ch.length - 1}. -/\ndef inits{k} : List St := [\n  " ++
+      ",\n  ".intercalate ch ++ "]\n") ++
+    "\n/-- The initial states, in `init`'s order. -/\n" ++
+    s!"def inits : List St := {" ++ ".intercalate (chunkIdx.map (s!"inits{·}"))}\n\n" ++
     "/-- The successors, in `next`'s order. -/\ndef succs (x : St) : List St :=\n  " ++
     listSrc x items ++ "\n\n" ++
     "/-! The ranges and map updates evaluation meets. -/\n\n" ++
@@ -248,18 +264,25 @@ def moduleOf (file : File) (treeMod tree fileName model dir : String) : Except S
     "set_option maxHeartbeats 4000000 in\nset_option maxRecDepth 100000 in\n" ++
     "/-- **Consecution**, also for the successors the constraint excludes. One goal for each\n" ++
     "successor and each value of the fields that bound ranges. -/\n" ++
-    "theorem step_I (x : St) (hC : C x) (hI : I x) : ∀ y ∈ succs x, I y := by\n" ++
+    "theorem step_good (x : St) (hC : C x) (hI : I x) : ∀ y ∈ succs x, Good y := by\n" ++
     "  unfold succs\n  simp only [List.forall_mem_append, forall_mem_ite_nil, List.forall_mem_cons,\n" ++
     "    List.not_mem_nil, false_imp_iff, implies_true, and_true]\n" ++
     s!"  simp only [{unfoldAll}] at hC hI\n  rcases x with {fieldPat}\n  simp only at *{splitTac}\n" ++
     "  all_goals (repeat' first | refine ⟨?_, ?_⟩ | intro _)\n" ++
-    s!"  all_goals (simp only [{unfoldAll}]; grind)\n\n" ++
+    "  all_goals (unfold Good I; refine ⟨?small, ?ind⟩\n" ++
+    "             case small => simp only [Small]; omega\n" ++
+    s!"             case ind => simp only [{unfoldAll}]; grind)\n\n" ++
     "theorem step_inv (x : St) (hC : C x) (hI : I x) : ∀ y ∈ succs x, I y ∧ Good y :=\n" ++
-    "  fun y hy => ⟨step_I x hC hI y hy, step_I x hC hI y hy⟩\n\n" ++
+    "  fun y hy => ⟨by have h := step_good x hC hI y hy; unfold Good at h; exact h,\n" ++
+    "    step_good x hC hI y hy⟩\n\n" ++
     s!"theorem good_of (x : St) (hC : C x) (hI : I x) : Good x := by\n  {openSt}\n  all_goals grind\n\n" ++
     "set_option maxRecDepth 1000000 in\n" ++
     s!"theorem init_eq : {pre}.evA (fun _ => none) {pre}.init = (inits.map enc, false) := by kernel_rfl\n\n" ++
-    "theorem init_inv : ∀ x ∈ inits, C x ∧ I x := by decide +kernel\n\n" ++
+    String.join (chunkIdx.map fun k =>
+      s!"set_option maxRecDepth 100000 in\ntheorem init_inv{k} : ∀ x ∈ inits{k}, C x ∧ I x := by decide +kernel\n\n") ++
+    "theorem init_inv : ∀ x ∈ inits, C x ∧ I x := by\n" ++
+    "  simp only [inits, List.append_assoc, List.forall_mem_append]\n" ++
+    s!"  exact {andTree (chunkIdx.map (s!"init_inv{·}"))}\n\n" ++
     s!"/-- **The shallow model** with its equations and verification conditions. -/\n" ++
     s!"def shallow : ShallowCert {pre} where\n" ++
     "  St := St\n  enc := enc\n  C := C\n  decC := inferInstance\n  I := I\n  Good := Good\n" ++
