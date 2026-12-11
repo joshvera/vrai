@@ -1,6 +1,7 @@
 import Pipeline.FxLink
 import Pipeline.Refine
 import Pipeline.Live
+import Pipeline.Temp
 
 /-!
 # Models with effects, their handler-substituted model, and what a verdict transfers to
@@ -56,6 +57,9 @@ structure FxModel where
   hinvs : List Expr := []
   deadlock : Bool := true
   fairness : List (Bool × FAct) := []
+  /-- Temporal properties of the workload's state, over `self` (and `next`): what
+  `Pipeline/FxLive.lean` states of the model's fair behaviours and of a served driver's. -/
+  props : List Temp := []
   /-- The evaluation mode (`Model.cfg`), of the workload and of the handler's actions. -/
   cfg : Cfg := {}
 
@@ -90,21 +94,40 @@ def subst (F : FxModel) : Model where
 def wfB (F : FxModel) : Bool :=
   F.ops.okB && F.init.wf F.ops.hidden && F.next.wf F.ops.hidden
 
+/-- The link's hypothesis on the fairness actions, which `wfB` does not ask: only the
+theorems about fairness (`step_fair_iff`, `fair_iff`, `Pipeline/FxLive.lean`) need it. -/
+def fwfB (F : FxModel) : Bool := F.fairness.all fun p => p.2.wf F.ops.hidden
+
 /-- The labels of the model with effects. -/
 inductive _root_.Pipeline.FxLab where
   | init
   | next
+  /-- The `i`-th fairness action of the model. -/
+  | fair (i : Nat)
   deriving DecidableEq
 
-/-- The workload's programs. `init` runs from the empty environment, `next` over `self`. -/
+/-- The `i`-th fairness action; where the model has none, an action without steps. -/
+def fairAct (F : FxModel) (i : Nat) : FAct := (F.fairness[i]?.map (·.2)).getD (.any [])
+
+/-- An action of the workload over `self`, as a program. -/
+def stepProg (F : FxModel) (a : FAct) : FProg :=
+  .bind (.act Act.get) fun d => a.den F.cfg (Model.env d)
+
+/-- The workload's programs. `init` runs from the empty environment, `next` and the fairness
+actions over `self`. -/
 def prog (F : FxModel) : FxLab → FProg
   | .init => F.init.den F.cfg (fun _ => none)
-  | .next => .bind (.act Act.get) fun d => F.next.den F.cfg (Model.env d)
+  | .next => F.stepProg F.next
+  | .fair i => F.stepProg (F.fairAct i)
 
-/-- **The model with effects**, in `formal/Composed`'s terms: no handler is part of it. -/
+/-- The labels of the fairness actions. -/
+def fairLabels (F : FxModel) : List FxLab := (List.range F.fairness.length).map .fair
+
+/-- **The model with effects**, in `formal/Composed`'s terms: no handler is part of it. Its
+labels are `next` and one per fairness action; `init` is a program, not a label of a step. -/
 def emodel (F : FxModel) : EModel FxOp Val Unit FxLab where
   init := fun d => d = pre
-  labels := [.next]
+  labels := .next :: F.fairLabels
   acts := F.prog
 
 /-- The behaviours of the model with its interface bound to `h`, from the handler state
@@ -141,19 +164,26 @@ theorem wrap_eval (a : Action) (d c : Val) :
       evalActionM cf (((Model.env (.pair d c)).extend hV c).extend "self" d) a := by
   simp [fxWrap, evalActionM, evalM, Model.env, ValEnv.extend, hV]
 
+/-- A substituted action over `self`, from a paired state, agrees with the workload's action
+under the model's handler. -/
+theorem act_sim (F : FxModel) (hH : F.ops.okB = true) (a : FAct)
+    (ha : a.wf F.ops.hidden = true) (d c : Val) :
+    Sim (wrld (hdOf F.cfg F.ops) (a.den F.cfg (Model.env d))) (d, c)
+      (evalActionM F.cfg (Model.env (.pair d c)) (fxWrap (a.inline F.ops))) := by
+  rw [wrap_eval]
+  refine inline_sim F.ops hH a ha _ _ d c (fun y hy => ?_) ?_
+  · have h1 : y ≠ hV := fun h => hy (h ▸ by simp [Ops.hidden])
+    simp only [ValEnv.extend, Model.env, h1, ite_false]
+    by_cases hs : y = "self" <;> simp [hs]
+  · simp [ValEnv.extend, hV]
+
 /-- The substituted `next`, from a paired state, agrees with the workload's `next` under the
 model's handler. -/
 theorem next_sim (F : FxModel) (hw : F.wfB = true) (d c : Val) :
     Sim (wrld (hdOf F.cfg F.ops) (F.next.den F.cfg (Model.env d))) (d, c)
       (evalActionM F.cfg (Model.env (.pair d c)) F.subst.next) := by
   simp only [wfB, Bool.and_eq_true] at hw
-  show Sim _ _ (evalActionM _ _ (fxWrap _))
-  rw [wrap_eval]
-  refine inline_sim F.ops hw.1.1 F.next hw.2 _ _ d c (fun y hy => ?_) ?_
-  · have h1 : y ≠ hV := fun h => hy (h ▸ by simp [Ops.hidden])
-    simp only [ValEnv.extend, Model.env, h1, ite_false]
-    by_cases hs : y = "self" <;> simp [hs]
-  · simp [ValEnv.extend, hV]
+  exact F.act_sim hw.1.1 F.next hw.2 d c
 
 /-- The substituted `init` agrees with the workload's `init` under the model's handler, from
 the handler state `pre`. -/
@@ -172,10 +202,15 @@ theorem init_sim (F : FxModel) (hw : F.wfB = true) (d : Val) :
 
 /-! ## Conservativity -/
 
+theorem stepProg_run (F : FxModel) (a : FAct) {τ : Type} (h : Handler FxOp τ Unit)
+    (w : Val × τ) (o : Out (Val × τ) Unit Unit) :
+    (wrld h (F.stepProg a)).Run w o ↔ (wrld h (a.den F.cfg (Model.env w.1))).Run w o :=
+  run_get_w
+
 theorem next_run (F : FxModel) {τ : Type} (h : Handler FxOp τ Unit) (w : Val × τ)
     (o : Out (Val × τ) Unit Unit) :
     (wrld h (F.prog .next)).Run w o ↔ (wrld h (F.next.den F.cfg (Model.env w.1))).Run w o :=
-  run_get_w
+  F.stepProg_run F.next h w o
 
 /-- **A step of the substituted model is a step of the model with effects** under its own
 handler. -/
@@ -250,6 +285,118 @@ theorem subst_behavior_split (F : FxModel) (hw : F.wfB = true) {σ : TypedTLA.Be
   show F.subst.Next (pairOf (b k)) (pairOf (b (k + 1))) ∨ pairOf (b (k + 1)) = pairOf (b k)
   rw [← hb k, ← hb (k + 1)]
   exact hN k
+
+/-! ## Fairness: the labels `fair i` and the substituted model's conditions -/
+
+theorem fairAct_wf (F : FxModel) (hf : F.fwfB = true) (i : Nat) :
+    (F.fairAct i).wf F.ops.hidden = true := by
+  unfold fairAct
+  cases hi : F.fairness[i]? with
+  | none => rfl
+  | some p => exact List.all_eq_true.1 hf p (List.mem_of_getElem? hi)
+
+/-- The substituted `i`-th fairness action. -/
+def fairSubst (F : FxModel) (i : Nat) : Action := fxWrap ((F.fairAct i).inline F.ops)
+
+/-- The `i`-th fairness condition of the substituted model is on the substituted `i`-th
+fairness action. -/
+theorem subst_fairness_get (F : FxModel) {i : Nat} {p : Bool × FAct}
+    (hp : F.fairness[i]? = some p) :
+    F.subst.Fairness[i]? = some ⟨p.1, F.subst.Act (F.fairSubst i)⟩ := by
+  simp [Model.Fairness, subst, hp, Fair.on, fairSubst, fairAct]
+
+/-- **A step of a substituted fairness action is a step of the label `fair i`** under the
+model's handler. -/
+theorem step_fair_iff (F : FxModel) (hw : F.wfB = true) (hf : F.fwfB = true) (i : Nat)
+    (d c d' c' : Val) :
+    F.emodel.step (hdOf F.cfg F.ops) (.fair i) (d, c) (d', c') ↔
+      F.subst.Act (F.fairSubst i) (.pair d c) (.pair d' c') := by
+  simp only [wfB, Bool.and_eq_true] at hw
+  rw [step_def]
+  show _ ↔ Val.pair d' c' ∈
+    (evalActionM F.cfg (Model.env (.pair d c)) (fxWrap ((F.fairAct i).inline F.ops))).1
+  rw [← (F.act_sim hw.1.1 _ (F.fairAct_wf hf i) d c).ok d' c']
+  exact ⟨fun ⟨_, h⟩ => (F.stepProg_run _ _ _ _).1 h, fun h => ⟨(), (F.stepProg_run _ _ _ _).2 h⟩⟩
+
+/-- Every successor of a paired state by a substituted fairness action is a pair. -/
+theorem fair_pair (F : FxModel) (hw : F.wfB = true) (hf : F.fwfB = true) (i : Nat)
+    {d c s' : Val} (h : F.subst.Act (F.fairSubst i) (.pair d c) s') :
+    ∃ d' c', s' = .pair d' c' := by
+  simp only [wfB, Bool.and_eq_true] at hw
+  exact (F.act_sim hw.1.1 _ (F.fairAct_wf hf i) d c).pairs s' h
+
+/-- Enabledness of an action is enabledness of its image under an injection whose range the
+image's steps do not leave. -/
+theorem _root_.Pipeline.enabled_map {X Y : Type} {A : X → X → Prop} {B : Y → Y → Prop}
+    {g : X → Y} (hns : ∀ w w', NonStutterStep A w w' ↔ NonStutterStep B (g w) (g w'))
+    (hcl : ∀ w s', B (g w) s' → ∃ w', s' = g w') (w : X) : Enabled A w ↔ Enabled B (g w) :=
+  ⟨fun ⟨w', h⟩ => ⟨g w', (hns w w').1 h⟩, fun ⟨s', h⟩ => by
+    obtain ⟨w', rfl⟩ := hcl w s' h.1
+    exact ⟨w', (hns w w').2 h⟩⟩
+
+/-- And so is its fairness. -/
+theorem _root_.Pipeline.fair_map {X Y : Type} {A : X → X → Prop} {B : Y → Y → Prop} {g : X → Y}
+    (hns : ∀ w w', NonStutterStep A w w' ↔ NonStutterStep B (g w) (g w'))
+    (hcl : ∀ w s', B (g w) s' → ∃ w', s' = g w') (b : TypedTLA.Behavior X) :
+    (WeakFair A b ↔ WeakFair B fun k => g (b k)) ∧
+      (StrongFair A b ↔ StrongFair B fun k => g (b k)) := by
+  constructor <;> simp only [WeakFair, StrongFair, enabled_map hns hcl, hns]
+
+theorem pairOf_ne {w w' : Val × Val} : pairOf w' ≠ pairOf w ↔ w' ≠ w := by
+  refine not_congr ⟨fun h => ?_, fun h => h ▸ rfl⟩
+  have h' : Val.pair w'.1 w'.2 = Val.pair w.1 w.2 := h
+  injection h' with h1 h2
+  exact Prod.ext h1 h2
+
+/-- A step of `fair i` that changes the world is a state-changing step of the substituted
+action. -/
+theorem fair_nonStutter (F : FxModel) (hw : F.wfB = true) (hf : F.fwfB = true) (i : Nat)
+    (w w' : Val × Val) :
+    NonStutterStep (Lentil.angle id (F.emodel.step (hdOf F.cfg F.ops) (.fair i))) w w' ↔
+      NonStutterStep (F.subst.Act (F.fairSubst i)) (pairOf w) (pairOf w') := by
+  simp only [NonStutterStep, Lentil.angle, id, pairOf_ne]
+  rw [F.step_fair_iff hw hf i w.1 w.2 w'.1 w'.2]
+  exact ⟨fun h => ⟨h.1.1, h.2⟩, fun h => ⟨⟨h.1, h.2⟩, h.2⟩⟩
+
+theorem fair_closed (F : FxModel) (hw : F.wfB = true) (hf : F.fwfB = true) (i : Nat)
+    (w : Val × Val) (s' : Val) (h : F.subst.Act (F.fairSubst i) (pairOf w) s') :
+    ∃ w', s' = pairOf w' := by
+  obtain ⟨d', c', rfl⟩ := F.fair_pair hw hf i (d := w.1) (c := w.2) h
+  exact ⟨(d', c'), rfl⟩
+
+/-- The label `fair i` is enabled, by a step that changes the world, where the substituted
+action is. -/
+theorem fair_enabled_iff (F : FxModel) (hw : F.wfB = true) (hf : F.fwfB = true) (i : Nat)
+    (w : Val × Val) :
+    Enabled (Lentil.angle id (F.emodel.step (hdOf F.cfg F.ops) (.fair i))) w ↔
+      Enabled (F.subst.Act (F.fairSubst i)) (pairOf w) :=
+  enabled_map (F.fair_nonStutter hw hf i) (F.fair_closed hw hf i) w
+
+/-- **Fairness of the label `fair i` is the substituted model's `i`-th fairness condition**:
+`WF` and `SF` of `fair i` (a step that changes the world) on a behaviour of worlds under the
+model's own handler are `WeakFair` and `StrongFair` of the substituted action on the paired
+states, as `behavior_iff` says of `next`. -/
+theorem fair_iff (F : FxModel) (hw : F.wfB = true) (hf : F.fwfB = true) (i : Nat)
+    (b : TypedTLA.Behavior (Val × Val)) :
+    (F.emodel.WF (hdOf F.cfg F.ops) id (.fair i) b ↔
+        WeakFair (F.subst.Act (F.fairSubst i)) fun k => pairOf (b k)) ∧
+      (F.emodel.SF (hdOf F.cfg F.ops) id (.fair i) b ↔
+        StrongFair (F.subst.Act (F.fairSubst i)) fun k => pairOf (b k)) :=
+  fair_map (F.fair_nonStutter hw hf i) (F.fair_closed hw hf i) b
+
+/-- The same, per fairness condition of the model: weak or strong as it is declared. -/
+theorem fairOn_iff (F : FxModel) (hw : F.wfB = true) (hf : F.fwfB = true) {i : Nat}
+    {p : Bool × FAct} (hp : F.fairness[i]? = some p) (b : TypedTLA.Behavior (Val × Val)) :
+    ∃ a, F.subst.Fairness[i]? = some a ∧
+      (a.Holds (fun k => pairOf (b k)) ↔
+        if p.1 = true then F.emodel.SF (hdOf F.cfg F.ops) id (.fair i) b
+        else F.emodel.WF (hdOf F.cfg F.ops) id (.fair i) b) := by
+  refine ⟨_, F.subst_fairness_get hp, ?_⟩
+  obtain ⟨h1, h2⟩ := F.fair_iff hw hf i b
+  unfold FairOn.Holds
+  by_cases hs : p.1 = true
+  · simp only [hs, ↓reduceIte]; exact h2.symm
+  · simp only [hs]; exact h1.symm
 
 /-! ## Substitution -/
 
