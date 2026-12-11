@@ -160,6 +160,16 @@ inductive Res where
   | fn (key : String)
   deriving Inhabited, Repr
 
+/-- A monomorphised method whose body is checked after its signature is declared
+(`generics::MonoBody`): an inherent method of a generic struct's instance, or of a built-in
+type or alias (pure traits). -/
+structure Pending where
+  unit : Nat
+  owner : Ty
+  key : String
+  item : FnItem
+  subst : List (String × Ty)
+
 structure St where
   units : Array SrcUnit
   cur : Nat := 0
@@ -210,6 +220,27 @@ structure St where
   patTy : Std.HashMap (Nat × Nat × Nat) Ty := {}
   /-- What the model's `expect` setting says, as text. -/
   expect : String := "ok"
+  /-- The type parameters' types, inside a generic item's instance (`ty_subst`). -/
+  tySubst : List (String × Ty) := []
+  /-- Generic `type` items and `struct`s by key, with their unit; their instances by key and
+  type arguments, each instance's origin, and the instances whose impls are declared. -/
+  genericTypes : Std.HashMap String (TypeItem × Nat) := {}
+  genericStructs : Std.HashMap String (StructItem × Nat) := {}
+  /-- Inherent impls of generic structs by the struct's key, with their unit. -/
+  genericImpls : Std.HashMap String (List (Nat × ImplItem)) := {}
+  /-- Inherent impls on a built-in type or an alias (pure traits), with their unit. -/
+  builtinImpls : List (Nat × ImplItem) := []
+  monoTypes : List ((String × List Ty) × Ty) := []
+  monoStack : List (String × List Ty) := []
+  monoOrigin : Std.HashMap Nat (String × List Ty) := {}
+  monoDone : List Nat := []
+  pending : List Pending := []
+  /-- Inside a monomorphised body: it is checked once per instance, so one span can have
+  several types, and `tyAt`, `resAt` and `patTy` (one entry per span) skip it. -/
+  inMono : Bool := false
+  /-- Inside a body the pure-trait desugar wrote (`lawCopy`): its spans are its law's, so
+  nothing in it is recorded. -/
+  synthetic : Bool := false
 
 abbrev M := StateT St (Except Diag)
 
@@ -223,12 +254,12 @@ def unit : M SrcUnit := do let s ← get; return s.units[s.cur]!
 
 /-- Records what the name at `sp` resolves to, when `record`. -/
 def noteRes (sp : Span) (r : Res) : M Unit := do
-  if (← get).record then
+  if (← get).record && !(← get).inMono && !(← get).synthetic then
     modify fun s => { s with resAt := s.resAt.insert (s.cur, sp.lo, sp.hi) r }
 
 /-- Records the type of the pattern at `sp`, when `record`. -/
 def notePat (sp : Span) (t : Ty) : M Unit := do
-  if (← get).record then
+  if (← get).record && !(← get).inMono && !(← get).synthetic then
     modify fun s => { s with patTy := s.patTy.insert (s.cur, sp.lo, sp.hi) t }
 
 def q (name : String) : M String := return (← unit).pre ++ name
@@ -470,6 +501,31 @@ def withSelfTy {α} (t : Option Ty) (f : M α) : M α := do
   let r ← tryCatch f fun d => do modify (fun s => { s with selfTy? := outer }); throw d
   modify fun s => { s with selfTy? := outer }
   return r
+
+/-- Runs `f` with the type parameters bound to `sub`, and no others (`with_subst`). -/
+def withSubst {α} (sub : List (String × Ty)) (f : M α) : M α := do
+  let outer := (← get).tySubst
+  modify fun s => { s with tySubst := sub }
+  let r ← tryCatch f fun d => do modify (fun s => { s with tySubst := outer }); throw d
+  modify fun s => { s with tySubst := outer }
+  return r
+
+/-- Whether `t` names one of `params` (fuel `n`). -/
+def mentions (params : List String) : Nat → TypeExpr → Bool
+  | 0, _ => false
+  | n + 1, .mk (.path p args) _ =>
+    (match p.segments with | [h] => params.contains h.text | _ => false) || args.any (mentions params n)
+  | n + 1, .mk (.tuple ts) _ => ts.any (mentions params n)
+  | _, _ => false
+
+/-- Whether a function is a copy the pure-trait desugar makes (`spock_types::pure`): a law
+as a method `__law_<name>` of each impl, and the generated `Laws` model's functions. They share
+their law's spans, and none of their expressions is recorded. -/
+def lawCopy (owner : Option Ident) (f : FnItem) : Bool :=
+  f.name.text.startsWith "__law_" || owner.any (·.text == "Laws")
+
+/-- The built-in types an inherent impl may name (pure traits). -/
+def implBuiltins : List String := ["Bool", "Int", "Nat", "Option", "Set", "Seq", "Map"]
 
 def freshBody (ctx : Ctx) : Body := { ctx }
 

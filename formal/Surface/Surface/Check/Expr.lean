@@ -250,6 +250,11 @@ def tyAt (depth : Nat) (t : TypeExpr) : M Ty :=
       | .mk (.path p args) sp =>
         let (u, rest) ← scopedPath p
         if rest.length != 1 then err p.span s!"there's no type {pathText p}"
+        let qkey := (← get).units[u]!.pre ++ rest.head!.text
+        if u == (← get).cur && args.isEmpty then
+          if let some t := (← get).tySubst.lookup rest.head!.text then return t
+        if (← get).genericStructs.contains qkey || (← get).genericTypes.contains qkey then
+          return ← instGenericAt depth qkey args sp
         if u != (← get).cur then
           unless args.isEmpty do bad sp s!"{pathText p} takes no type arguments"
           return ← typeNamed (← qualify p) ⟨pathText p, p.span⟩
@@ -654,12 +659,14 @@ def exprInnerAt (depth : Nat) (e : Expr) (want : Option Ty) : M V :=
     let step := stepAt depth
     do
       let v ← exprBody e want
-      if (← get).record then
+      if (← get).record && !(← get).synthetic then
         let path := (← unit).path
         let s ← get
-        if let some t := s.tyAt.get? (s.cur, e.sp.lo, e.sp.hi) then
-          if t != v.ty then err e.sp "check: two expressions at this span have different types"
-        set { s with typed := s.typed.push (path, e.sp, v.ty), tyAt := s.tyAt.insert (s.cur, e.sp.lo, e.sp.hi) v.ty }
+        if s.inMono then set { s with typed := s.typed.push (path, e.sp, v.ty) }
+        else
+          if let some t := s.tyAt.get? (s.cur, e.sp.lo, e.sp.hi) then
+            if t != v.ty then err e.sp "check: two expressions at this span have different types"
+          set { s with typed := s.typed.push (path, e.sp, v.ty), tyAt := s.tyAt.insert (s.cur, e.sp.lo, e.sp.hi) v.ty }
       return v
 
 /-- `expr_inner_body`. -/
@@ -713,7 +720,16 @@ def exprBodyAt (depth : Nat) (e : Expr) (want : Option Ty) : M V :=
         | some t => return { ty := t }
         | none => err span "expected a fixed-width integer type (u8..u64 or i8..i64)"
       | .hole => err span "`_` isn't a value: it stands for one a trace doesn't know, in traces"
-      | .genericPath p _ _ =>
+      | .genericPath p targs mem =>
+        let key ← qualify p
+        if let some m := mem then
+          if (← get).genericTypes.contains key then
+            let vt ← instGenericAt depth key targs span
+            let some cs ← variantCtors vt | err span s!"{pathText p} is not a variant type"
+            let some i := cs.findIdx? (·.name == m.text) | err m.span s!"{pathText p} has no constructor {m.text}"
+            unless cs[i]!.fields.isEmpty do bad span s!"{m.text} takes fields: `{m.text}(..)` or `{m.text} \{ .. }`"
+            noteRes p.span (.ctor vt i)
+            return { ty := vt }
         err span s!"`{pathText p}::<..>` is outside the Lean surface checker (generic traits)"
       | .selfValue =>
         let b := (← get).body
@@ -773,9 +789,7 @@ def exprBodyAt (depth : Nat) (e : Expr) (want : Option Ty) : M V :=
         let v ← expr value elem
         return { ty := .seq v.ty }
       | .mapOf key value bs => mapOf key value bs want span
-      | .struct p targs fields base =>
-        unless targs.isEmpty do err span "type arguments on a struct literal are outside the Lean surface checker"
-        structExpr p fields base want span
+      | .struct p targs fields base => structExpr p targs fields base want span
       | .call callee args => callExpr callee args want span
       | .method recv m args => methodExpr recv m args span
       | .field base f =>
@@ -1058,6 +1072,13 @@ def resolveCtorAt (depth : Nat) (p : Path) (want : Option Ty) : M (Option (Ty ×
         | _ => return none
       | [tn, name] =>
         let key := pre ++ tn.text
+        if (← get).genericTypes.contains key then
+          if let some (.def_ id) := want then
+            if ((← get).monoOrigin.get? id).map (·.1) == some key then
+              if let some cs ← variantCtors (.def_ id) then
+                match cs.findIdx? (·.name == name.text) with
+                | some i => return some (.def_ id, i)
+                | none => err name.span s!"{tn.text} has no constructor {name.text}"
         let vt? : Option Ty ← match (← get).names.get? key with
           | some (.def_ id) => pure (some (.def_ id))
           | some (.alias ..) => pure (some (← typeNamed key tn))
@@ -1070,7 +1091,7 @@ def resolveCtorAt (depth : Nat) (p : Path) (want : Option Ty) : M (Option (Ty ×
       | _ => return none
 
 /-- `struct_expr`: a struct, a struct update, or a constructor with named fields. -/
-def structExprAt (depth : Nat) (p : Path) (fields : List (Ident × Option Expr)) (base : Option Expr)
+def structExprAt (depth : Nat) (p : Path) (targs : List TypeExpr) (fields : List (Ident × Option Expr)) (base : Option Expr)
     (want : Option Ty) (span : Span) : M V :=
   match depth with
   | 0 => throw { span := default, msg := "check: recursion deeper than checkDepth" }
@@ -1133,9 +1154,25 @@ def structExprAt (depth : Nat) (p : Path) (fields : List (Ident × Option Expr))
         | some f => pure (some f)
         | none => do
           match ← scopedPath p with
-          | (u, [n]) => match (← get).names.get? ((← get).units[u]!.pre ++ n.text) with
-            | some (.def_ id) => pure (some (id, n))
-            | _ => pure none
+          | (u, [n]) =>
+            let key := (← get).units[u]!.pre ++ n.text
+            if (← get).genericStructs.contains key then
+              if !targs.isEmpty then
+                match ← instGenericAt depth key targs p.span with
+                | .def_ id => pure (some (id, n))
+                | _ => pure none
+              else
+                let origin : Option Nat ← match want with
+                  | some (.def_ id) => pure (if ((← get).monoOrigin.get? id).map (·.1) == some key then some id else none)
+                  | _ => pure none
+                match origin with
+                | some id => pure (some (id, n))
+                | none => err p.span s!"{pathText p} needs type arguments here: write `{pathText p}::<..> \{ .. }`"
+            else
+              unless targs.isEmpty do err span "type arguments on a struct literal are outside the Lean surface checker"
+              match (← get).names.get? key with
+              | some (.def_ id) => pure (some (id, n))
+              | _ => pure none
           | _ => pure none
       if let some (id, name) := named then
         if let .struct decls := (← defOf id).kind then
@@ -1258,6 +1295,29 @@ def callExprAt (depth : Nat) (callee : Expr) (args : List Arg) (want : Option Ty
     let stepBranch := stepBranchAt depth
     let step := stepAt depth
     do
+      if let .genericPath p targs (some mem) := callee.k then
+        let key ← qualify p
+        let label := s!"{pathText p}::<..>::{mem.text}"
+        if (← get).genericTypes.contains key then
+          let vt ← instGenericAt depth key targs callee.sp
+          let some cs ← variantCtors vt | err callee.sp s!"{pathText p} is not a variant type"
+          let some i := cs.findIdx? (·.name == mem.text) | err mem.span s!"{pathText p} has no constructor {mem.text}"
+          let _ ← callArgs args (cs[i]!.fields.map (·.ty)) cs[i]!.name span
+          noteRes p.span (.ctor vt i)
+          return { ty := vt }
+        if (← get).genericStructs.contains key then
+          let .def_ id ← instGenericAt depth key targs callee.sp | err callee.sp s!"there's no function {label}"
+          ensureMonoAt depth id
+          let k := s!"{(← defOf id).name}::{mem.text}"
+          match (← get).callables.get? k with
+          | some (.fn params ret) =>
+            let _ ← callArgs args params label span
+            addRef k
+            noteRes p.span (.fn k)
+            return { ty := ret }
+          | some (.action ..) => err span s!"{label} is an action: it takes a step, in an action"
+          | _ => err callee.sp s!"there's no function {label}"
+        err callee.sp s!"there's no generic type or trait {pathText p}"
       let .path p := callee.k | err callee.sp "only a named function can be called"
       let text := pathText p
       match text with
@@ -1404,6 +1464,7 @@ def methodExprAt (depth : Nat) (recv : Expr) (m : Ident) (args : List Arg) (span
       let r ← expr recv none
       let name := m.text
       if let some dn ← defKey? r.ty then
+        if let .def_ id := r.ty then ensureMonoAt depth id
         let key := s!"{dn}::{name}"
         match (← get).callables.get? key with
         | some (.fn params ret) =>
@@ -1415,7 +1476,10 @@ def methodExprAt (depth : Nat) (recv : Expr) (m : Ident) (args : List Arg) (span
           err m.span s!"{← showQ r.ty} has no method {name}"
         | some (.action ..) =>
           err span s!"{key} is an action: it takes a step, in an action, `enabled(..)` or `steps_to(..)`"
-        | _ => err m.span s!"{← showQ r.ty} has no method {name}"
+        | _ =>
+          if let some k ← pureMethodAt depth r.ty name then
+            if let some v ← selfCallAt depth r m k args span then return v
+          err m.span s!"{← showQ r.ty} has no method {name}"
       let builtin (params : List Ty) (ret : Ty) : M V := do
         let _ ← callArgs args params name span
         return { ty := ret }
@@ -1448,7 +1512,10 @@ def methodExprAt (depth : Nat) (recv : Expr) (m : Ident) (args : List Arg) (span
       | .seq _, "tail" => builtin [] r.ty
       | .seq _, "slice" => builtin [.int, .int] r.ty
       | .seq t, "elements" => builtin [] (.set t)
-      | _, _ => err m.span s!"{← showQ r.ty} has no method {name}"
+      | _, _ =>
+        if let some k ← pureMethodAt depth r.ty name then
+          if let some v ← selfCallAt depth r m k args span then return v
+        err m.span s!"{← showQ r.ty} has no method {name}"
 
 /-- `binary`. -/
 def binaryAt (depth : Nat) (op : BinaryOp) (lhs rhs : Expr) (want : Option Ty) (span : Span) : M V :=
@@ -2466,6 +2533,7 @@ def actionCallAt (depth : Nat) (e : Expr) : M (Option ActionCall) :=
       | .method recv m args =>
         let r ← expr recv none
         let some dn ← defKey? r.ty | return none
+        if let .def_ id := r.ty then ensureMonoAt depth id
         let key := s!"{dn}::{m.text}"
         let some (.action params ret) := (← get).callables.get? key | return none
         if params.head? != some r.ty then
@@ -2476,6 +2544,15 @@ def actionCallAt (depth : Nat) (e : Expr) : M (Option ActionCall) :=
         let key ← qualify p
         let some (.action params ret) := (← get).callables.get? key | return none
         let _ ← callArgs args params key e.sp
+        return some ⟨key, params, ret⟩
+      | .call (.mk (.genericPath p targs (some mem)) csp) args =>
+        let base ← qualify p
+        unless (← get).genericStructs.contains base do return none
+        let .def_ id ← instGenericAt depth base targs csp | return none
+        ensureMonoAt depth id
+        let key := s!"{(← defOf id).name}::{mem.text}"
+        let some (.action params ret) := (← get).callables.get? key | return none
+        let _ ← callArgs args params s!"{pathText p}::<..>::{mem.text}" e.sp
         return some ⟨key, params, ret⟩
       | _ => return none
 
@@ -2733,6 +2810,200 @@ def stepAt (depth : Nat) (e : Expr) (state : Ty) : M Unit :=
           return
         let _ ← expr e (some state)
 
+-- ### Generics (`lower/generics.rs`) and impls on built-in types (`lower/pure_impls.rs`)
+
+/-- `instantiate_generic_struct` and `instantiate_generic_type`: the instance of the generic
+item `key` at the written type arguments. -/
+def instGenericAt (depth : Nat) (key : String) (args : List TypeExpr) (span : Span) : M Ty :=
+  match depth with
+  | 0 => throw { span := default, msg := "check: recursion deeper than checkDepth" }
+  | depth + 1 => do
+    let s ← get
+    let (name, params) ← match s.genericStructs.get? key, s.genericTypes.get? key with
+      | some (i, _), _ => pure (i.name.text, i.typeParams)
+      | none, some (i, _) => pure (i.name.text, i.typeParams)
+      | none, none => err span s!"there's no type {key}"
+    if args.length != params.length then
+      err span s!"{name} takes {params.length} type arguments, not {args.length}"
+    let tys ← args.mapM (tyAt depth)
+    instTysAt depth key tys span
+
+/-- An instance at type arguments already lowered: cached, named as `lower.rs` mangles it
+(`Lww<Bool>`), a new `def_` for a struct or a variant, the target's type for an alias. -/
+def instTysAt (depth : Nat) (key : String) (tys : List Ty) (span : Span) : M Ty :=
+  match depth with
+  | 0 => throw { span := default, msg := "check: recursion deeper than checkDepth" }
+  | depth + 1 => do
+    if let some t := (← get).monoTypes.lookup (key, tys) then return t
+    let shown ← tys.mapM showTy
+    let mangled := if tys.isEmpty then key else s!"{key}<{", ".intercalate shown}>"
+    let newDef (kind : DefKind) : M Nat := do
+      let id := (← get).types.size
+      modify fun s => { s with
+        types := s.types.push ⟨mangled, kind⟩
+        monoTypes := ((key, tys), .def_ id) :: s.monoTypes
+        monoOrigin := s.monoOrigin.insert id (key, tys) }
+      return id
+    let setKind (id : Nat) (k : DefKind) : M Unit :=
+      modify fun s => { s with types := s.types.modify id fun d => { d with kind := k } }
+    let fieldsOf (decls : List FieldDecl) : M (List Field) := do
+      let mut out : List Field := []
+      for d in decls do
+        if out.any (·.name == d.name.text) then err d.name.span s!"field {d.name.text} is declared twice"
+        out := out ++ [⟨d.name.text, ← tyAt depth d.ty⟩]
+      return out
+    if let some (item, u) := (← get).genericStructs.get? key then
+      let sub := (item.typeParams.map (·.text)).zip tys
+      let id ← newDef (.struct [])
+      let fs ← inUnit u (withSubst sub (fieldsOf item.fields))
+      setKind id (.struct fs)
+      return .def_ id
+    let some (item, u) := (← get).genericTypes.get? key | err span s!"there's no type {key}"
+    let sub := (item.typeParams.map (·.text)).zip tys
+    match item.def_ with
+    | .alias target =>
+      if (← get).monoStack.contains (key, tys) then
+        err span s!"type {item.name.text} is defined in terms of itself"
+      modify fun s => { s with monoStack := (key, tys) :: s.monoStack }
+      let t ← inUnit u (withSubst sub (tyAt depth target))
+      modify fun s => { s with
+        monoStack := s.monoStack.erase (key, tys)
+        monoTypes := ((key, tys), t) :: s.monoTypes }
+      return t
+    | .variant decls =>
+      let id ← newDef (.variant [])
+      let ctors ← inUnit u <| withSubst sub do
+        let mut ctors : List Ctor := []
+        for d in decls do
+          if ctors.any (·.name == d.name.text) then
+            err d.name.span s!"{item.name.text} has two constructors {d.name.text}"
+          let fs ← match d.payload with
+            | .none => pure []
+            | .named fs => fieldsOf fs
+            | .positional ts => (ts.zip (List.range ts.length)).mapM fun (te, j) => do
+                return (⟨toString j, ← tyAt depth te⟩ : Field)
+          ctors := ctors ++ [⟨d.name.text, fs⟩]
+        return ctors
+      setKind id (.variant ctors)
+      return .def_ id
+    | .atoms => err item.span "abstract types cannot have type parameters"
+
+/-- `match_impl_head`'s pattern match: binds `params` so that the type `pat` is `t`, structurally
+through `Set`, `Seq`, `Map`, `Option` and generic instances; a pattern without parameters is
+lowered and compared. -/
+def matchPatAt (depth : Nat) (u : Nat) (params : List String) (pat : TypeExpr) (t : Ty)
+    (sub : List (String × Ty)) : M (Option (List (String × Ty))) :=
+  match depth with
+  | 0 => throw { span := default, msg := "check: recursion deeper than checkDepth" }
+  | depth + 1 => do
+    if let .mk (.path p args) _ := pat then
+      if let [h] := p.segments then
+        if args.isEmpty && params.contains h.text then
+          match sub.lookup h.text with
+          | some prev => return if prev == t then some sub else none
+          | none => return some (sub ++ [(h.text, t)])
+        if mentions params checkDepth pat then
+          let parts? : Option (List Ty) ← match h.text, t with
+            | "Set", .set a => pure (some [a])
+            | "Seq", .seq a => pure (some [a])
+            | "Map", .map k v => pure (some [k, v])
+            | "Option", .option a => pure (some [a])
+            | _, .def_ id => do
+              match (← get).monoOrigin.get? id with
+              | some (base, tys) => pure (if base == (← inUnit u (q h.text)) then some tys else none)
+              | none => pure none
+            | _, _ => pure none
+          let some parts := parts? | return none
+          if parts.length != args.length then return none
+          let mut s := sub
+          for (a, pt) in args.zip parts do
+            match ← matchPatAt depth u params a pt s with
+            | some s' => s := s'
+            | none => return none
+          return some s
+    let lowered ← inUnit u (tyAt depth pat)
+    return if lowered == t then some sub else none
+
+/-- `declare_mono_callable`: an instance method's signature, under the current substitution. -/
+def declareMonoAt (depth : Nat) (key : String) (owner : Ty) (f : FnItem) : M Unit :=
+  match depth with
+  | 0 => throw { span := default, msg := "check: recursion deeper than checkDepth" }
+  | depth + 1 => do
+    let mut params : List Ty := []
+    if f.selfParam.isSome then params := [owner]
+    for p in f.params do
+      let .mk _ pt _ := p
+      params := params ++ [← tyAt depth pt]
+    let ret ← tyAt depth f.ret
+    let c : Callable := match f.kind with
+      | .fn => .fn params ret
+      | .action => .action params ret
+    let cur := (← get).cur
+    modify fun s => { s with callables := s.callables.insert key c, fnDefs := s.fnDefs.insert key (f, cur) }
+
+/-- Declares `imp`'s methods for `owner` under `sub` and queues their bodies (`stamp_impl`). -/
+def stampImplAt (depth : Nat) (u : Nat) (imp : ImplItem) (owner : Ty) (sub : List (String × Ty)) : M Unit :=
+  match depth with
+  | 0 => throw { span := default, msg := "check: recursion deeper than checkDepth" }
+  | depth + 1 => do
+    let ownerName ← showTy owner
+    inUnit u <| withSubst sub <| withSelfTy (some owner) do
+      for f in imp.items do
+        let key := s!"{ownerName}::{f.name.text}"
+        if (← get).callables.contains key then err f.name.span s!"{key} is defined twice"
+        declareMonoAt depth key owner f
+        modify fun s => { s with pending := s.pending ++ [⟨u, owner, key, f, sub⟩] }
+
+/-- `ensure_mono_impl`: the inherent impls of a generic struct's instance `id`, once. -/
+def ensureMonoAt (depth : Nat) (id : Nat) : M Unit :=
+  match depth with
+  | 0 => throw { span := default, msg := "check: recursion deeper than checkDepth" }
+  | depth + 1 => do
+    if (← get).monoDone.contains id then return
+    modify fun s => { s with monoDone := id :: s.monoDone }
+    let some (base, tys) := (← get).monoOrigin.get? id | return
+    let some impls := (← get).genericImpls.get? base | return
+    for (u, imp) in impls do
+      let params := imp.typeParams.map (·.text)
+      if imp.tyArgs.length != tys.length then continue
+      let mut sub : Option (List (String × Ty)) := some []
+      for (pat, t) in imp.tyArgs.zip tys do
+        if let some s := sub then sub ← matchPatAt depth u params pat t s
+      let some s := sub | continue
+      if s.length != params.length then continue
+      stampImplAt depth u imp (.def_ id) s
+
+/-- `pure_method`'s lookup: the key of `t`'s method `name` from an impl on a built-in type or
+an alias, stamped out for `t` on first use, or `none`. Bounds are not mirrored: an impl whose
+bounds `t` misses applies here, so `check` accepts a superset. -/
+def pureMethodAt (depth : Nat) (t : Ty) (name : String) : M (Option String) :=
+  match depth with
+  | 0 => throw { span := default, msg := "check: recursion deeper than checkDepth" }
+  | depth + 1 => do
+    let key := s!"{← showTy t}::{name}"
+    if (← get).callables.contains key then return some key
+    for (u, imp) in (← get).builtinImpls do
+      unless imp.items.any (·.name.text == name) do continue
+      let params := imp.typeParams.map (·.text)
+      let head : TypeExpr := .mk (.path ⟨[imp.ty], imp.ty.span⟩ imp.tyArgs) imp.ty.span
+      let some s ← matchPatAt depth u params head t [] | continue
+      if s.length != params.length then continue
+      stampImplAt depth u imp t s
+      return some key
+    return none
+
+/-- A method call `recv.name(args)` on `key`, a `fn` taking `self`. -/
+def selfCallAt (depth : Nat) (r : V) (m : Ident) (key : String) (args : List Arg) (span : Span) : M (Option V) :=
+  match depth with
+  | 0 => throw { span := default, msg := "check: recursion deeper than checkDepth" }
+  | depth + 1 => do
+    let some (.fn params ret) := (← get).callables.get? key | return none
+    if params.head? != some r.ty then return none
+    let _ ← callArgsAt depth args params.tail key span
+    addRef key
+    noteRes m.span (.fn key)
+    return some { ty := ret }
+
 end
 
 /-! The functions above at depth `checkDepth`. -/
@@ -2773,5 +3044,7 @@ def stepBlock := stepBlockAt checkDepth
 def stepStmt := stepStmtAt checkDepth
 def stepBranch := stepBranchAt checkDepth
 def step := stepAt checkDepth
+def instGeneric := instGenericAt checkDepth
+def ensureMono := ensureMonoAt checkDepth
 
 end Surface.Check
