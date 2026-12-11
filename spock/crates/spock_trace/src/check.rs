@@ -433,6 +433,11 @@ impl<'a> Spec<'a> {
         check_dir(self.path, self.model, dir)
     }
 
+    /// Drives a system from this spec/model in process, a step at a time ([`crate::drive`]).
+    pub fn drive(&self) -> crate::drive::Drive<'a> {
+        crate::drive::Drive::new(self.path, self.model)
+    }
+
     /// Runs spock's explicit-state model checker on this spec/model inside `cargo test`.
     pub fn check_model(&self) -> Result<spock_engine::Report, Rejected> {
         check_model(self.path, self.model)

@@ -61,8 +61,8 @@ pub trait Adapter {
 
 spock_trace::adapter!(Store, MyDriver, generated);   // from the generated Driver
 
-let driven = Drive::new("specs/kvs.spock", Some("small"))
-    .runs(200).steps(30).disabled_every(4)
+let driven = Spec::new("specs/kvs.spock", Some("small")).drive()
+    .seeds(0..200).steps(30).disabled_every(4)
     .run(|| Ok(Store(MyDriver::new())))?;
 ```
 
@@ -73,8 +73,8 @@ let driven = Drive::new("specs/kvs.spock", Some("small"))
 
 ### One run
 
-1. Open a `Session` on the model once. Each run calls `Session::reset` and starts a fresh
-   system.
+1. Open a `Session` on the model once. Each seed is one run: `Session::reset`, a fresh
+   system, and picks drawn from that seed alone.
 2. Push the initial observation as line 1.
 3. At each step, ask `enabled_many` about every input from `Action::all()`, all at once
    against the current state set. Each answer is `all`, `some` or `none`.

@@ -81,7 +81,7 @@ spock_trace::adapter!(Background, OnItsOwn, background);
 spock_trace::adapter!(Hook, OnRequest, hook);
 
 fn background(fault: Option<Fault>) -> Result<Driven, Box<Failed>> {
-    Drive::new(SPEC, Some("background")).runs(100).steps(20).run(|| {
+    Drive::new(SPEC, Some("background")).seeds(0..100).steps(20).run(|| {
         let mut cache = Cache::write_behind(2);
         cache.fault = fault;
         Ok(Background(OnItsOwn(cache)))
@@ -89,7 +89,7 @@ fn background(fault: Option<Fault>) -> Result<Driven, Box<Failed>> {
 }
 
 fn hook(fault: Option<Fault>) -> Result<Driven, Box<Failed>> {
-    Drive::new(SPEC, Some("hook")).runs(100).steps(20).run(|| {
+    Drive::new(SPEC, Some("hook")).seeds(0..100).steps(20).run(|| {
         let mut cache = Cache::on_flush();
         cache.fault = fault;
         Ok(Hook(OnRequest(cache)))
@@ -100,7 +100,7 @@ fn hook(fault: Option<Fault>) -> Result<Driven, Box<Failed>> {
 fn write_backs_on_its_own_match_hidden_steps() {
     let driven = background(None).unwrap_or_else(|f| panic!("{f}"));
     eprintln!("{driven:?}");
-    assert_eq!(driven.runs, 100);
+    assert_eq!(driven.seeds_run, 100);
     assert!(driven.taken.contains_key("State::put"));
 }
 

@@ -14,7 +14,7 @@
 //! # use spock_trace::drive::{Adapter, Drive, DriverError};
 //! fn conforms<A: Adapter>(store: impl FnMut() -> Result<A, DriverError>) {
 //!     let driven = Drive::new("specs/kvs.spock", Some("small"))
-//!         .runs(50)
+//!         .seeds(0..50)
 //!         .steps(30)
 //!         .run(store)
 //!         .unwrap_or_else(|failed| panic!("{failed}"));
@@ -154,44 +154,38 @@ pub fn to_value<T: serde::Serialize>(observed: &T) -> Result<Value, DriverError>
     serde_json::to_value(observed).map_err(|e| DriverError::Broken(e.to_string()))
 }
 
-/// How a model is driven: how many runs, how long each, from which seed, and how often to
-/// try an input the model disables.
+/// How a model is driven: one run per seed, how long each, and how often to try an input the
+/// model disables.
 #[derive(Debug, Clone)]
 pub struct Drive<'a> {
     spec: &'a str,
     model: Option<&'a str>,
-    seed: u64,
-    runs: u32,
+    seeds: std::ops::Range<u64>,
     steps: u32,
     disabled_every: Option<u32>,
     max_states: usize,
 }
 
-/// The environment variable that overrides [`Drive::seed`], to replay a failure.
+/// The environment variable that replaces [`Drive::seeds`] with one seed, to replay a failure.
 pub const SEED_ENV: &str = "SPOCK_DRIVE_SEED";
 
 impl<'a> Drive<'a> {
-    /// Drives `model` of the spec at `spec` (or its only model): 20 runs of 20 steps, seed 0,
+    /// Drives `model` of the spec at `spec` (or its only model): seeds `0..20`, 20 steps each,
     /// no disabled inputs.
     pub fn new(spec: &'a str, model: Option<&'a str>) -> Self {
         Drive {
             spec,
             model,
-            seed: 0,
-            runs: 20,
+            seeds: 0..20,
             steps: 20,
             disabled_every: None,
             max_states: Options::default().max_states,
         }
     }
 
-    pub fn seed(mut self, seed: u64) -> Self {
-        self.seed = seed;
-        self
-    }
-
-    pub fn runs(mut self, runs: u32) -> Self {
-        self.runs = runs;
+    /// One run per seed; a run's picks depend on its seed alone.
+    pub fn seeds(mut self, seeds: std::ops::Range<u64>) -> Self {
+        self.seeds = seeds;
         self
     }
 
@@ -218,33 +212,35 @@ impl<'a> Drive<'a> {
         &self,
         mut start: impl FnMut() -> Result<A, DriverError>,
     ) -> Result<Driven, Box<Failed>> {
-        let seed = std::env::var(SEED_ENV).ok().and_then(|s| s.parse().ok()).unwrap_or(self.seed);
-        let program = self.load().map_err(|message| self.failed(seed, 0, Why::Spec, message))?;
+        let seeds = match std::env::var(SEED_ENV).ok().and_then(|s| s.parse::<u64>().ok()) {
+            Some(seed) => seed..seed + 1,
+            None => self.seeds.clone(),
+        };
+        let seed = seeds.start;
+        let program = self.load().map_err(|message| self.failed(seed, Why::Spec, message))?;
         let options = Options { max_states: self.max_states };
         let mut session = Session::open(&program, &options).map_err(|outcome| {
-            self.failed(seed, 0, Why::Spec, format!("the model can't be driven: {outcome:?}"))
+            self.failed(seed, Why::Spec, format!("the model can't be driven: {outcome:?}"))
         })?;
         // A refusal of an input the model enables fails only when every step is observed.
         let strict = program.model.hidden.is_empty();
         let mut driven = Driven::default();
-        for k in 0..self.runs {
-            let run_seed = seed.wrapping_add(u64::from(k));
+        for run_seed in seeds {
             let system = start()
-                .map_err(|e| self.failed(run_seed, k, Why::Driver(e.clone()), e.to_string()))?;
+                .map_err(|e| self.failed(run_seed, Why::Driver(e.clone()), e.to_string()))?;
             let mut run = Run {
                 drive: self,
                 program: &program,
                 session: &mut session,
                 rng: Rng::new(run_seed),
                 seed: run_seed,
-                index: k,
                 strict,
                 lines: Vec::new(),
                 inputs: Vec::new(),
             };
             run.go(system, &mut driven)?;
             session.reset();
-            driven.runs += 1;
+            driven.seeds_run += 1;
         }
         Ok(driven)
     }
@@ -258,23 +254,16 @@ impl<'a> Drive<'a> {
             .map_err(|errors| spock_report::diagnostics(&errors, &path, &source, false))
     }
 
-    fn failed(&self, seed: u64, run: u32, why: Why, message: String) -> Box<Failed> {
-        Box::new(Failed {
-            seed,
-            run,
-            step: 0,
-            why,
-            inputs: Vec::new(),
-            trace: String::new(),
-            message,
-        })
+    fn failed(&self, seed: u64, why: Why, message: String) -> Box<Failed> {
+        Box::new(Failed { seed, step: 0, why, inputs: Vec::new(), trace: String::new(), message })
     }
 }
 
 /// What a drive did.
 #[derive(Debug, Clone, Default)]
 pub struct Driven {
-    pub runs: u32,
+    /// How many seeds ran, a run each.
+    pub seeds_run: u32,
     /// Steps the systems took.
     pub steps: u64,
     /// Inputs the systems refused: disabled ones, or enabled in only some of the states a run
@@ -301,10 +290,8 @@ pub enum Why {
 /// A failed run: enough to replay it (`SPOCK_DRIVE_SEED`), and its trace for `spock trace`.
 #[derive(Debug, Clone)]
 pub struct Failed {
-    /// The seed of the failed run; setting [`SEED_ENV`] to it makes it the first.
+    /// The seed of the failed run; setting [`SEED_ENV`] to it runs that seed alone.
     pub seed: u64,
-    /// Which run, from 0.
-    pub run: u32,
     /// The step it failed at, from 1; 0 for the initial state.
     pub step: u32,
     pub why: Why,
@@ -320,8 +307,8 @@ impl fmt::Display for Failed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(
             f,
-            "run {} (seed {}, replay with {SEED_ENV}={}) failed at step {}: {:?}",
-            self.run, self.seed, self.seed, self.step, self.why
+            "seed {} (replay with {SEED_ENV}={}) failed at step {}: {:?}",
+            self.seed, self.seed, self.step, self.why
         )?;
         let inputs: Vec<String> = self.inputs.iter().map(Input::to_string).collect();
         writeln!(f, "inputs: {}", inputs.join(", "))?;
@@ -338,7 +325,6 @@ struct Run<'r, 'a> {
     session: &'r mut Session,
     rng: Rng,
     seed: u64,
-    index: u32,
     strict: bool,
     /// The trace so far, a JSON line each.
     lines: Vec<String>,
@@ -457,7 +443,6 @@ impl Run<'_, '_> {
     fn fail(&self, step: u32, why: Why, message: String) -> Box<Failed> {
         Box::new(Failed {
             seed: self.seed,
-            run: self.index,
             step,
             why,
             inputs: self.inputs.clone(),

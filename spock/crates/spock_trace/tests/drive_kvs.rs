@@ -9,7 +9,7 @@ mod generated;
 mod store;
 
 use generated::{Applied, DriverError, Key, Map, Observation, SpockOption, State, TxId, Val};
-use spock_trace::drive::{Drive, Why};
+use spock_trace::{Spec, drive::Why};
 use store::{Fault, Store};
 
 const SPEC: &str = "tests/drive/kvs.spock";
@@ -76,7 +76,7 @@ spock_trace::adapter!(Adapted, Kvs, generated);
 fn drive(
     fault: Option<Fault>,
 ) -> Result<spock_trace::drive::Driven, Box<spock_trace::drive::Failed>> {
-    Drive::new(SPEC, Some("small")).runs(200).steps(30).disabled_every(4).run(|| {
+    Spec::new(SPEC, Some("small")).drive().seeds(0..200).steps(30).disabled_every(4).run(|| {
         let mut store = Store::default();
         store.fault = fault;
         Ok(Adapted(Kvs(store)))
@@ -87,7 +87,7 @@ fn drive(
 fn the_store_conforms() {
     let driven = drive(None).unwrap_or_else(|f| panic!("{f}"));
     eprintln!("{driven:?}");
-    assert_eq!(driven.runs, 200);
+    assert_eq!(driven.seeds_run, 200);
     // Every input the model gives was taken somewhere, and some were refused.
     for action in ["open_tx", "add", "update", "remove", "rollback_tx", "close_tx"] {
         assert!(
@@ -125,9 +125,9 @@ fn refusing_an_enabled_open_fails() {
 #[test]
 fn a_failed_run_replays_from_its_seed() {
     let failed = drive(Some(Fault::NoConflictCheck)).expect_err("the fault is caught");
-    let again = Drive::new(SPEC, Some("small"))
-        .seed(failed.seed)
-        .runs(1)
+    let again = Spec::new(SPEC, Some("small"))
+        .drive()
+        .seeds(failed.seed..failed.seed + 1)
         .steps(30)
         .disabled_every(4)
         .run(|| {
