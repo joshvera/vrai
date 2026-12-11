@@ -6,7 +6,29 @@ on:
     - cron: "0 6 * * *"
   workflow_dispatch:
 jobs:
+  # Skips the build when a run on the same repository files (outside docs and the paths below,
+  # which no step reads) already passed: ci/memo.py. The nightly run after a day with no
+  # relevant change, or a dispatch of a tree that main already passed, costs seconds.
+  memo:
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      hit: ${{ steps.memo.outputs.hit }}
+      artifact: ${{ steps.memo.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: memo
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          python3 ci/memo.py lookup --suite pipeline
+          --exclude tlc --exclude tools/surface
+          --exclude formal/Discipline --exclude formal/Interop --exclude formal/Surface
   build:
+    needs: memo
+    if: needs.memo.outputs.hit != 'true'
     # Verified verdicts on Typed TLA models (formal/Pipeline): the checker, its soundness, and
     # kernel-checked verdicts (token ring, Paxos one_acceptor, lost update refuted) and
     # compiled ones (native_decide: token ring 6x6, Paxos three_acceptors and three_ballots).
@@ -144,3 +166,10 @@ jobs:
         run: |
           (cd spock && cargo +1.97 build -q --release -p spock-cli)
           python3 ci/elabdiff.py props formal/Pipeline/.lake/build/bin/pipeline ast spock ci/props_expected.txt --spock-bin spock/target/release/spock
+      - name: remember that these inputs passed (ci/memo.py)
+        run: echo "${{ github.repository }} run ${{ github.run_id }} ${{ github.sha }}" > memo.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ needs.memo.outputs.artifact }}
+          path: memo.txt
+          retention-days: 90
