@@ -444,14 +444,6 @@ the state has a predicate of a step. -/
 def Sides.steps (s : Sides) : Bool :=
   !s.model.plain || !s.stepPreds.isEmpty || !s.stepLeaves.isEmpty
 
-/-- The model's own step properties in the IR. spock's front end also lists one synthesized
-function per refinement (`refines m::spec via State::f`), which `elab` reports under `refines`
-and `Surface/RefineDiff.lean` compares. -/
-def ownStepProps (p : SpockIR.Program) : List SpockIR.FnId :=
-  p.model.stepProperties.filter fun f => match p.fns[f]? with
-    | some fn => !fn.name.startsWith "refines "
-    | none => true
-
 /-- The IR's functions `fs`, by position against the model's predicates `φs`, in `ρ`. -/
 def Sides.each (d : Sides) (t : Tally) (what : String) (fs : List SpockIR.FnId)
     (φs : List TExpr) (ir : SpockIR.FnId → SpockIR.M Bool) (ρ : TypedTLA.ValEnv) : Tally :=
@@ -466,7 +458,7 @@ def Sides.pair (d : Sides) (t : Tally) (what : String) (x y : IVal) (s s' : Val)
   let ρ := Model.env2 s s'
   let t := d.each t s!"{what} step constraint" m.stepConstraints d.model.stepConstraints
     (d.ctx.stepPredicate · x y) ρ
-  let t := d.each t s!"{what} step property" (ownStepProps d.ctx.prog) d.model.stepProps
+  let t := d.each t s!"{what} step property" d.ctx.prog.ownStepProps d.model.stepProps
     (d.ctx.stepPredicate · x y) ρ
   let t := d.stepPreds.foldl (fun t (name, f, φ) =>
     t.answers s!"{what} {name}" (.ofIR (d.ctx.stepPredicate f x y)) (.ofTT (d.model.ev ρ φ))) t
@@ -589,7 +581,7 @@ def Sides.make (file : File) (deps : List (String × File)) (name : String)
   for (what, ir, el) in [
       ("constraints", named prog.model.constraints, ours elabd.constraintNames),
       ("step_constraints", named prog.model.stepConstraints, ours elabd.stepConstraintNames),
-      ("step_properties", named (ownStepProps prog), ours elabd.stepPropNames),
+      ("step_properties", named (prog.ownStepProps), ours elabd.stepPropNames),
       ("terminal", named prog.model.terminal.toList, ours elabd.terminalName.toList)] do
     t := if ir == el then t.ok else t.bad s!"{what}: spock {ir}, elab {el}"
   if prog.model.assumptions.length != d.model.assumes.length then

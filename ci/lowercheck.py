@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""F0020 spike: spock's IR (ir_dump.rs) lifted to Typed TLA and compared with elabModel's model,
+for every model elabModel accepts.
+
+usage: lowercheck.py PIPELINE AST_DIR IR_DIR SPOCK_DIR OUT_JSON [--only SUBSTR] [--expected FILE]
+                    [--proved FILE]
+
+Every model `pipeline census` accepts is lifted (`pipeline lowercheck`). Its class is `match`
+(every part equal after normalisation), `differ`, or `lift_refused`. With --expected, the
+classes must be those FILE lists (`model | class`, one per line; unlisted models must match),
+and a listed model that now matches fails too, so the file stays current.
+
+With --proved, the models the proved check accepts (`proved.checked`, `checkLowering_sound`:
+the IR's verdict is elabModel's) must be exactly those FILE lists, one per line.
+"""
+import argparse, collections, json, os, re, subprocess, sys, time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import elabdiff
+
+def read_list(path):
+    """The non-comment lines of `path`, stripped."""
+    return [l.split("#")[0].strip() for l in open(path) if l.split("#")[0].strip()]
+
+def main():
+    ap = argparse.ArgumentParser()
+    for a in ["pipeline", "ast", "ir", "spock", "out"]:
+        ap.add_argument(a)
+    ap.add_argument("--only")
+    ap.add_argument("--expected")
+    ap.add_argument("--proved")
+    a = ap.parse_args()
+    specs = elabdiff.specs_by_ast(a.spock, a.ast)
+    lines = elabdiff.census_lines(a.pipeline, a.ast, a.spock)
+    res, c, why = [], collections.Counter(), collections.Counter()
+    for l in lines:
+        if not l["ok"]:
+            continue
+        name = os.path.basename(l["spec"])[: -len(".json")] + "__" + l["model"]
+        if a.only and a.only not in name:
+            continue
+        ir = os.path.join(a.ir, name + ".json")
+        if not os.path.exists(ir):
+            c["no_ir"] += 1
+            continue
+        deps = elabdiff.deps_args(a.spock, specs[l["spec"]], a.ast) if l["spec"] in specs else []
+        t0 = time.time()
+        try:
+            r = subprocess.run([a.pipeline, "lowercheck", l["spec"], l["model"], ir] + deps,
+                               capture_output=True, text=True, timeout=300)
+            out = json.loads(r.stdout.splitlines()[-1])
+        except Exception as e:
+            out = {"crash": str(e)[:200]}
+        out["model"], out["secs"] = name, round(time.time() - t0, 2)
+        if "lift" in out:
+            cls = "lift_refused"; why["lift: " + re.sub(r"\d+", "N", out["lift"])] += 1
+        elif out.get("ok"):
+            cls = "match"
+        elif "diffs" in out:
+            only_types = all(d["part"] == "types" for d in out["diffs"])
+            cls = "match_but_types" if only_types else "differ"
+            for d in out["diffs"]:
+                why["part " + re.sub(r"\[\d+\]", "", d["part"])] += 1
+        else:
+            cls = "other"
+        out["class"] = cls
+        c[cls] += 1
+        res.append(out)
+    os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
+    json.dump({"summary": dict(c), "reasons": dict(why.most_common()), "models": res},
+              open(a.out, "w"), indent=1)
+    checked = sorted(r["model"] for r in res if r.get("proved", {}).get("checked"))
+    print(json.dumps(dict(c, proved=len(checked))))
+    for k, v in why.most_common(30):
+        print(f"  {v:4} {k}")
+    failed = False
+    if a.expected:
+        want = dict((x.strip() for x in l.split("|")) for l in read_list(a.expected))
+        bad = [(r["model"], r["class"], want.get(r["model"], "match")) for r in res
+               if r["class"] != want.get(r["model"], "match")]
+        for m, got, exp in bad:
+            print(f"UNEXPECTED {m}: {got}, expected {exp}")
+        failed |= bool(bad)
+    if a.proved:
+        want = set(read_list(a.proved))
+        ran = {r["model"] for r in res}
+        for m in sorted((want & ran) - set(checked)):
+            print(f"UNEXPECTED {m}: proved check fails")
+        for m in sorted(set(checked) - want):
+            print(f"UNEXPECTED {m}: proved check passes, add it to {a.proved}")
+        failed |= (want & ran) != set(checked)
+    if failed:
+        sys.exit(1)
+
+if __name__ == "__main__":
+    main()
