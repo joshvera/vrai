@@ -56,9 +56,7 @@ jobs:
             lake env lean --run scripts/proofcert_shallow.lean ewd998 "${m%%:*}" "Pipeline/Proofs/Gen/Ewd998${m##*:}"
           done
           git diff --exit-code -- Pipeline/Proofs/Gen
-      - name: hand translations and elaborated models reach spock check's counts, also on representatives
-        working-directory: formal/Pipeline
-        run: lake env lean --run scripts/counts.lean
+      # The hand translations' and elaborated models' counts against spock check: verdicts.yml.
       - name: export the corpus' syntax trees and IR with the in-tree spock
         shell: bash
         run: |
