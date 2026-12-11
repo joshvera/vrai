@@ -44,6 +44,11 @@ jobs:
           if grep -nE "declaration uses .sorry.|sorryAx" build.log; then exit 1; fi
           lake build Pipeline.Proofs.Big
           lake env lean scripts/axioms.lean
+      - name: the generated modules of the proof certificate (F0017 M2a) are what their scripts write
+        working-directory: formal/Pipeline
+        run: |
+          python3 scripts/proofcert_ewd998.py 4 | cmp - Pipeline/Proofs/Ewd998/Shallow.lean
+          lake env lean --run scripts/proofcert_model.lean | cmp - Pipeline/Proofs/Ewd998/Model.lean
       - name: hand translations and elaborated models reach spock check's counts, also on representatives
         working-directory: formal/Pipeline
         run: lake env lean --run scripts/counts.lean

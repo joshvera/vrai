@@ -356,6 +356,12 @@ standard axioms plus one `native_decide` axiom per compiled verdict):
   satisfies `A`'s fairness. `MachineClosed M`: every finite prefix of a behaviour of `M`
   extends to a fair behaviour of `M`. `ClosedRefines M A f := Safe M ∧ MachineClosed M ∧
   Refines M A f`.
+  These are about a model without constraints. For one with constraints,
+  `ConstrainedRefines M A f := SafeC M ∧ MachineClosedC M ∧ RefinesC M A f`
+  (`Constrained.lean`, F0017) is the same statement of the constrained system, with a fairness
+  action enabled where it has a step into the model; it equals `ClosedRefines` on a plain
+  model (`constrainedRefines_iff_closedRefines`), and only a certificate (`ProofCert.lean`)
+  concludes it: no checker or `elabRefine` route does.
 - **Proved once.** `fair_exit` (`Fair.lean`) is the liveness argument on the `Rep` pattern;
   `stab_rep` and `leadsTo_rep` are its case of one weak condition. `refines_rep` gives
   refinement from a simulation and one `ExitRep` per fairness condition of `A`.
