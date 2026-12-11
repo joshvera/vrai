@@ -2,7 +2,7 @@
 
 Status: implemented and proved end to end for a growing subset. The spike (unproved lift and
 normaliser) still runs for every model; the proved check (`checkLowering`, section "Proved
-check") passes for 141 corpus models, listed in `ci/lowercheck_proved.txt`.
+check") passes for 145 corpus models, listed in `ci/lowercheck_proved.txt`.
 
 ## Purpose and scope
 
@@ -128,7 +128,7 @@ checker right about the IR is right about `E`. Nothing is claimed when the IR ve
 | step | theorem | content |
 |---|---|---|
 | L2 | `VT`, `bk`, `VT.eqv` | IR values in `elabModel`'s layout (`bk`), value typing, int and range types as one type (`tyEqv`) |
-| L3 | `liftP_sound`, `liftU_sound`, `sim_minMax`, `sim_lenCard`, `sim_rangeSetExcl`, `sim_matchE` | expressions: an IR expression that evaluates to `w` lifts to a term evaluating to `bk w` under `elabCfg` (checked i64, fuel `recDepth`); consecutive updates at one map key (the same local, literal or constant, or a field or component of such) are one `mapUpdate` of the entry (`updsO_index_group`); `min`/`max` of a set of integers as `elabModel`'s `choose x \in s : \A y \in s : x <= y`; `len` of a set of `Bool`s or atoms, or of a map with such keys, as `elabModel`'s count over the type's values (`cardOf`), and `len(s) == 0` as `s == {}`; a map literal as `mapUpdate`s from the empty map (`sim_mapLit`); a `match` expression on a variant with flat constructor arms as `elabModel`'s chain of sum matches (`Pattern.lean`) |
+| L3 | `liftP_sound`, `liftU_sound`, `sim_minMax`, `sim_lenCard`, `sim_rangeSetExcl`, `sim_matchE` | expressions: an IR expression that evaluates to `w` lifts to a term evaluating to `bk w` under `elabCfg` (checked i64, fuel `recDepth`); consecutive updates at one map key (the same local, literal or constant, or a field or component of such) are one `mapUpdate` of the entry (`updsO_index_group`); `min`/`max` of a set of integers as `elabModel`'s `choose x \in s : \A y \in s : x <= y`; `len` of a set of `Bool`s or atoms, or of a map with such keys, as `elabModel`'s count over the type's values (`cardOf`), and `len(s) == 0` as `s == {}`; a map literal as `mapUpdate`s from the empty map (`sim_mapLit`); a `match` expression on a variant with flat constructor arms as `elabModel`'s chain of sum matches (`Pattern.lean`); a set comprehension over two binders, the first over a type, as `elabModel`'s union over the type's values (`sim_setOf2`) |
 | L4 | `liftS_sound`, `simS_match`, `simS_reqLet`, `simS_maps` | steps with a continuation: `let`, `oneOf` (from `maps(D, R)` with closed keys: one choice per key, then a `mapUpdate` chain from `mapEmpty`, as `elabModel` writes it), `any`, `if`, inlined action calls (`bind`), and `match` on a variant whose patterns are wildcards or constructors of variables and wildcards (one `isCtor` branch per constructor, as `elabModel` writes it); `require let K(..) = e` (a match of one constructor arm and a stopping wildcard) as that constructor's branch alone |
 | L6a | `lifted_safe` | `IRSafe c` gives `SafeC` of the lifted model, constraints, step properties and terminal predicate included; its first invariant is the state's declared types in `Surface.tyOk`'s shape (`tyOkT`, `tyOkT_sound`: ranges, sets, sequences, maps, tuples, structs, variants) |
 | L5 | `aeqE_sound`, `aeqA_sound`, `safeC_iff` | the lifted model and `E` are compared up to bound names, variables bound to a defined variable (`let p = self`), closed call-free subterms with equal values, and `let x = e; let y = x; … ret y` against `ret e` (`retsVar`); models equal part by part, constraints, step properties and terminal included, have the same `SafeC` (`safeC_iff`) |
@@ -137,12 +137,12 @@ checker right about the IR is right about `E`. Nothing is claimed when the IR ve
 **CI.** `ci/lowercheck.py --proved ci/lowercheck_proved.txt` fails unless the proved check
 passes for exactly the listed models.
 
-**Coverage today.** 141 of 238 models pass. Of the rest, 2 lift and are compared and differ in normalisation. 95 are refused by the lift
-(`next` 38, `init` 32, invariants 19, assumptions 6). The refused code uses, most often: `len`
+**Coverage today.** 145 of 238 models pass. Of the rest, 2 lift and are compared and differ in normalisation. 91 are refused by the lift
+(`next` 43, `init` 23, invariants 19, assumptions 6). The refused code uses, most often: `len`
 on sets of integers, ranges, structs and tuples (by recursion in `elabModel`), `subsets`,
 `maps(D, R)` as a set, `match` with nested patterns, `lo..<hi` with a bound other than a
-literal or a `len`, `unionAll`, comprehensions over several binders, recursive
-calls.
+literal or a `len`, `unionAll`, comprehensions over several binders whose outer binder is not
+a type, recursive calls.
 
 **Caveats.** `elabModel` writes `lo..<hi` as `lo..=hi-1`, which under checked i64 errs at the
 least integer where the IR's range is empty. The lift takes it only where `hi - 1` cannot

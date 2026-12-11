@@ -56,6 +56,7 @@ specs_coffee_can__thousand_beans
 specs_coffee_can__three_thousand_beans
 specs_consensus__live
 specs_consensus__three_values
+specs_crdt__mc
 specs_die_hard__die_hard
 specs_die_harder__three_and_five
 specs_dijkstra_mutex__four
@@ -64,6 +65,7 @@ specs_dining_philosophers__anim
 specs_dining_philosophers_pcal__five
 specs_ewd840__json
 specs_ewd840__ring_of_3
+specs_fifo__three_messages
 specs_flash_with_mutex__live
 specs_flash_with_mutex__mc
 specs_german_cmp_with_mutex__two_nodes
@@ -92,6 +94,8 @@ specs_hour_clock__live
 specs_increment_abstract__two_threads
 specs_increment_locked__two_threads
 specs_increment_racy__two_threads
+specs_internal_memory__live
+specs_internal_memory__two_procs
 specs_key_value_store__medium
 specs_key_value_store__small
 specs_lamport_mutex__three_procs

@@ -131,18 +131,19 @@ theorem quantF_one {ex : Bool} {l : LocalId} {d : Domain} {body : Expr} :
       (domainF n c fuel env d >>= quantL ex fun x => quantF n c fuel (env.put l x) ex [] body) :=
   quantF_cons
 
-theorem combosF_one {l : LocalId} {d : Domain} {f : Env → M (List Val)} :
-    combosF (n + 1) c fuel env [(l, d)] f =
-      (domainF n c fuel env d >>= flatM fun x => combosF n c fuel (env.put l x) [] f) := by
+theorem combosF_cons {l : LocalId} {d : Domain} {rest : List (LocalId × Domain)}
+    {f : Env → M (List Val)} :
+    combosF (n + 1) c fuel env ((l, d) :: rest) f =
+      (domainF n c fuel env d >>= flatM fun x => combosF n c fuel (env.put l x) rest f) := by
   rw [combosF]
   congr 1
   funext xs
   suffices h : ∀ acc : List Val,
       (do let s ← forIn xs acc (fun x s => do
-            let r ← combosF n c fuel (env.put l x) [] f
+            let r ← combosF n c fuel (env.put l x) rest f
             pure (ForInStep.yield (s ++ r)))
           pure s) =
-        (do let rest ← flatM (fun x => combosF n c fuel (env.put l x) [] f) xs
+        (do let rest ← flatM (fun x => combosF n c fuel (env.put l x) rest f) xs
             pure (acc ++ rest)) by
     have := h []
     simpa using this
@@ -151,13 +152,30 @@ theorem combosF_one {l : LocalId} {d : Domain} {f : Env → M (List Val)} :
   | cons x xs ih =>
     intro acc
     simp only [List.forIn_cons, flatM, bind_assoc]
-    cases combosF n c fuel (env.put l x) [] f with
+    cases combosF n c fuel (env.put l x) rest f with
     | error e => rfl
     | ok r =>
       have := ih (acc ++ r)
       simp only [bind, Except.bind, pure, Except.pure] at this ⊢
       rw [this]
-      cases flatM (fun x => combosF n c fuel (env.put l x) [] f) xs <;> simp
+      cases flatM (fun x => combosF n c fuel (env.put l x) rest f) xs <;> simp
+
+theorem combosF_one {l : LocalId} {d : Domain} {f : Env → M (List Val)} :
+    combosF (n + 1) c fuel env [(l, d)] f =
+      (domainF n c fuel env d >>= flatM fun x => combosF n c fuel (env.put l x) [] f) :=
+  combosF_cons
+
+/-- `flatM` succeeds with the same answer under a function that succeeds wherever the first
+does, with the same answer. -/
+theorem flatM_congr_ok {f g : Val → M (List Val)} (hfg : ∀ x r, f x = .ok r → g x = .ok r) :
+    ∀ {xs : List Val} {vals : List Val}, flatM f xs = .ok vals → flatM g xs = .ok vals
+  | [], _, h => h
+  | x :: xs, vals, h => by
+    simp only [flatM] at h ⊢
+    obtain ⟨r, hr, h⟩ := bind_ok.1 h
+    obtain ⟨rest, hrest, h⟩ := bind_ok.1 h
+    rw [hfg x r hr, flatM_congr_ok hfg hrest]
+    exact h
 
 /-! ### One lemma per form -/
 
@@ -726,6 +744,46 @@ theorem inv_setOfD {l : LocalId} {d : Domain} {filter : Option Expr} {v : Expr}
       | succ n =>
         simp only [combosF_nil] at h
         exact ⟨_, n + 1 + 1, xs, vals, hd, h, hw⟩
+
+/-- A set comprehension over two domains: for each element of the first, the flattened values
+over the second, at budgets the evaluation chose. -/
+theorem inv_setOf2 {l₁ l₂ : LocalId} {d₁ d₂ : Domain} {filter : Option Expr} {v : Expr}
+    (h : evalF n c fuel env (mk (.setOf [(l₁, d₁), (l₂, d₂)] filter v)) = .ok w) :
+    ∃ m m₂ m' xs vals, domainF m c fuel env d₁ = .ok xs ∧
+      flatM (fun x => domainF m₂ c fuel (env.put l₁ x) d₂ >>= flatM fun y =>
+        match filter with
+        | some p => do
+          if ← (← evalF m' c fuel ((env.put l₁ x).put l₂ y) p).asBool then
+            return [← evalF m' c fuel ((env.put l₁ x).put l₂ y) v]
+          else return []
+        | none => do return [← evalF m' c fuel ((env.put l₁ x).put l₂ y) v]) xs = .ok vals ∧
+      w = .set (Val.normSet vals) := by
+  cases n with
+  | zero => exact (evalF_zero.1 h).elim
+  | succ n =>
+    rw [evalF] at h
+    msimp at h
+    obtain ⟨vals, h, hw⟩ := h
+    have hw : w = .set (Val.normSet vals) := by
+      split at hw
+      · exact (throw_ok.1 hw).elim
+      · exact (pure_ok.1 hw).symm
+    cases n with
+    | zero => rw [combosF] at h; exact (throw_ok.1 h).elim
+    | succ j =>
+      rw [combosF_cons] at h
+      obtain ⟨xs, hd, h⟩ := bind_ok.1 h
+      refine ⟨_, j - 1, j + 1, xs, vals, hd, flatM_congr_ok (fun x r hx => ?_) h, hw⟩
+      cases j with
+      | zero => rw [combosF] at hx; exact (throw_ok.1 hx).elim
+      | succ i =>
+        rw [combosF_one] at hx
+        obtain ⟨ys, hy, hx⟩ := bind_ok.1 hx
+        simp only [Nat.add_sub_cancel, hy, bind, Except.bind]
+        refine flatM_congr_ok (fun y r hr => ?_) hx
+        cases i with
+        | zero => rw [combosF] at hr; exact (throw_ok.1 hr).elim
+        | succ i => rw [combosF_nil] at hr; exact hr
 
 /-- A filtered set comprehension over one set. -/
 theorem inv_setOf1 {l : LocalId} {d p v : Expr}

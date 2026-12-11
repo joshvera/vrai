@@ -1,5 +1,6 @@
 import Pipeline.Lowering.SimSeq
 import Pipeline.Lowering.SimBind
+import Pipeline.Lowering.SimUnion
 import Pipeline.Lowering.SimCall
 import Pipeline.Lowering.SimUpd
 import Pipeline.Lowering.SimMinMax
@@ -714,6 +715,20 @@ def liftP (C : Cx) : Nat → Nat → Nat → Scope → SpockIR.Expr → Option T
       if decide (l < N) && freshFor sc l x && isBoolB C ty then
         some (if ex then .existsIn x td tb else .forallIn x td tb)
       else none
+    | .setOf [(l₁, .type t), (l₂, d)] filt v => match SpockIR.typeVals C.c typeBudget t with
+      | .ok vs => do
+        let cs ← qvL (bkL C.c.prog vs)
+        let x₁ := localVar k l₁
+        let (el, td) ← liftDom C (liftP C f k N ((l₁, x₁, t) :: sc)) d
+        let x₂ := localVar k l₂
+        let tp ← filt.elim (some (.boolLit true)) (liftP C f k N ((l₂, x₂, el) :: (l₁, x₁, t) :: sc))
+        let tv ← liftP C f k N ((l₂, x₂, el) :: (l₁, x₁, t) :: sc) v
+        let vt ← setElem C ty
+        if vtBE C.c.prog t vs && decide (l₁ < N) && freshFor sc l₁ x₁ && decide (l₂ < N) &&
+            freshFor ((l₁, x₁, t) :: sc) l₂ x₂ && tyEqv C.c.prog tyFuel (tyOf v) vt then
+          some (unionE x₁ cs (.comp x₂ td tp tv))
+        else none
+      | .error _ => none
     | .setOf [(l, d)] filt v => do
       let (el, td) ← liftDom C r d
       let x := localVar k l
@@ -986,9 +1001,9 @@ theorem liftP_sound : ∀ (f k N : Nat) (sc : Scope) (e : SpockIR.Expr) (t : Typ
         have := ih h (n + 2) fuel δ ρ env w hR (by rw [evalF_ty]; exact Pipeline.IR.quant_split hw)
         simpa [tyOf] using this
     | setOf bs filt v =>
-      simp only [liftP] at h
       match bs, h with
       | [(l, d)], h =>
+        simp only [liftP] at h
         peel h
         obtain ⟨⟨el, td⟩, hd, tp, hp, tv, hv, vt, hvt, h⟩ := h
         have hp : SimFilt C N ((l, localVar k l, el) :: sc) filt tp := by
@@ -1001,8 +1016,31 @@ theorem liftP_sound : ∀ (f k N : Nat) (sc : Scope) (e : SpockIR.Expr) (t : Typ
           obtain ⟨⟨hl, hf⟩, he⟩ := hc
           exact sim_setOf (liftDom_sound r hd) hl hf hp (ih hv) hvt he
         · cases h
-      | [], h => cases h
-      | _ :: _ :: _, h => cases h
+      | [(l₁, d₁), (l₂, d)], h =>
+        cases d₁ with
+        | type t =>
+          simp only [liftP] at h
+          split at h
+          · next vs htv =>
+            peel h
+            obtain ⟨cs, hq, ⟨el, td⟩, hd, tp, hp, tv, hv, vt, he, h⟩ := h
+            have hp : SimFilt C N ((l₂, localVar k l₂, el) :: (l₁, localVar k l₁, t) :: sc)
+                filt tp := by
+              cases filt with
+              | some p => exact ih hp
+              | none => exact (Option.some.inj hp).symm
+            split at h
+            · next hc =>
+              cases h; simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+              obtain ⟨⟨⟨⟨⟨hb, hl₁⟩, hf₁⟩, hl⟩, hf⟩, hvt⟩ := hc
+              exact sim_setOf2 htv hb hq hl₁ hf₁ (liftDom_sound (fun e t h => ih h) hd) hl hf hp
+                (ih hv) he hvt
+            · cases h
+          · cases h
+        | set _ => simp [liftP] at h
+        | seq _ => simp [liftP] at h
+      | [], h => simp [liftP] at h
+      | _ :: _ :: _ :: _, h => simp [liftP] at h
     | mapOf l d v =>
       simp only [liftP] at h
       peel h
