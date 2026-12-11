@@ -35,7 +35,7 @@ defaults:
 env:
   CARGO_TERM_COLOR: never
   # leostera/spock main as spock/ last merged it (114f17f, "merge leostera/spock main e8cf703").
-  UPSTREAM_REF: e8cf703
+  UPSTREAM_REF: e8cf7034b34d8b755793f15f5ba43c8313d893c9
 jobs:
   build:
     runs-on: ubuntu-latest
