@@ -16,22 +16,22 @@ open Pipeline.Surface
 
 /-- **`paxos.spock`, `one_acceptor`** (25 states): `quorum_assumption` holds, nothing errs, no
 deadlock, the declared types and `inv2`, `inv3`, `inv4` hold everywhere. -/
-theorem paxosOneAcceptor : ElabSafe Gen.paxos "one_acceptor" :=
+theorem paxosOneAcceptor : ElabSafe (.elab Gen.paxos []) "one_acceptor" :=
   elabSafeK (fuel := 100) (by decide +kernel)
 
 /-- **`lost_update.spock`, `one_proc`** (3 states): `no_lost_update` holds. -/
-theorem lostUpdateOneProc : ElabSafe Gen.lostUpdate "one_proc" :=
+theorem lostUpdateOneProc : ElabSafe (.elab Gen.lostUpdate []) "one_proc" :=
   elabSafeK (fuel := 100) (by decide +kernel)
 
 /-- **`lost_update.spock`, `two_procs`**: `no_lost_update` is violated, as spock reports. -/
-theorem lostUpdateTwoProcs : ElabUnsafe Gen.lostUpdate "two_procs" :=
+theorem lostUpdateTwoProcs : ElabUnsafe (.elab Gen.lostUpdate []) "two_procs" :=
   elabUnsafeK (fuel := 100) (by decide +kernel)
 
 /-- Negative test: a model the file does not have is not verified. -/
-example : checkElab Gen.paxos "no_such_model" (verifyK · 100) = false := by decide +kernel
+example : checkElab (.elab Gen.paxos []) "no_such_model" (verifyK · 100) = false := by decide +kernel
 
 /-- Negative test: `two_procs` is not verified. -/
-example : checkElab Gen.lostUpdate "two_procs" (verifyK · 100) = false := by decide +kernel
+example : checkElab (.elab Gen.lostUpdate []) "two_procs" (verifyK · 100) = false := by decide +kernel
 
 end Pipeline.Proofs.Elab
 

@@ -8,12 +8,12 @@ Two theorems about the model `elabRefine` and `elabFull` make of the trees `ast_
 under checked 64-bit integers, with nothing enumerated but the initial states. Axioms: Lean's
 three. No `native_decide`.
 
-* `ewd998FourRefines : ElabRefinesC Gen.ewd998 deps "four"`: `ConstrainedRefines`
+* `ewd998FourRefines : ElabRefinesC (.elab Gen.ewd998 deps) "four"`: `ConstrainedRefines`
   (`Pipeline/Constrained.lean`) of `four`, the spec `async_termination_detection::main` and
   the mapping `as_td`, and `SimOut`: the steps into the states the constraint excludes are
   simulated too. Fairness is `weakly_fair(system)` in the model, with `system` enabled where
   it has a step into the model, and `weakly_fair(detect_termination)` in the spec.
-* `ewd998FourLeadsTo : ElabLeadsToFC Gen.ewd998 "four" "liveness"`: `LeadsToFC` of
+* `ewd998FourLeadsTo : ElabLeadsToFC (.elab Gen.ewd998 []) "four" "liveness"`: `LeadsToFC` of
   `termination` and `termination_detected`, on the same fair behaviours.
 
 Neither is vacuous: the constrained system has a fair behaviour (`fourNonvacuous`).
@@ -71,8 +71,8 @@ set_option maxRecDepth 100000 in
 /-- **The predicates of the leads-to are the ones `elabFull` gives** for the property
 `liveness`. -/
 theorem leads_elab :
-    Except.map (fun r : Elabd => (r.model, r.leads.lookup "liveness"))
-        (elabFull Gen.ewd998 "four") = .ok (four, some (fourLeadP, fourLeadQ)) := by
+    Except.map (fun r : Meaning => (r.model, r.leads.lookup "liveness"))
+        ((Frontend.elab Gen.ewd998 []).meaning "four") = .ok (four, some (fourLeadP, fourLeadQ)) := by
   kernel_rfl
 
 /-! ### The shallow spec and the mapping -/
@@ -619,13 +619,13 @@ system is safe, its fairness `weakly_fair(system)` is machine closed, every fair
 of it maps to a fair behaviour of the spec, with `weakly_fair(detect_termination)`; and
 every step from a state of the model, also into a state the constraint excludes, maps to a
 step of the spec or to no change. -/
-theorem ewd998FourRefines : ElabRefinesC Gen.ewd998 deps "four" :=
+theorem ewd998FourRefines : ElabRefinesC (.elab Gen.ewd998 deps) "four" :=
   ⟨_, refine_elab, rfl, fourRefines, fourSimOut⟩
 
 /-- **`ewd998.spock`'s `four` satisfies its property `liveness`,
 `leads_to(termination, termination_detected)`, under its constraint and its fairness
 `weakly_fair(system)`**, by the same invariant and ranking. -/
-theorem ewd998FourLeadsTo : ElabLeadsToFC Gen.ewd998 "four" "liveness" :=
+theorem ewd998FourLeadsTo : ElabLeadsToFC (.elab Gen.ewd998 []) "four" "liveness" :=
   OfElabLeads.of_parts leads_elab fourLeadsTo
 
 end Pipeline.Proofs.Ewd998

@@ -8,7 +8,7 @@ import Pipeline.Surface.Gen.Ewd998
 /-!
 # `ewd998.spock`'s `four` is safe under its constraint, by an inductive invariant (F0017 M2a)
 
-`ewd998Four : ElabSafeC Gen.ewd998 "four"`: `SafeC` (`Pipeline/Constrained.lean`) of the model
+`ewd998Four : ElabSafeC (.elab Gen.ewd998 []) "four"`: `SafeC` (`Pipeline/Constrained.lean`) of the model
 `elabModel` makes of the tree `ast_dump` wrote, under checked 64-bit integers. The model has
 219 million states by TLC's count. Nothing is enumerated but the 1,024 initial states: the
 proof is a `SafeCertC` (`Pipeline/ProofCert.lean`) whose invariant is
@@ -229,7 +229,7 @@ TLC's count), by an inductive invariant and no enumeration: at every state reach
 constrained system, `next` does not err under checked 64-bit integers, the invariants
 `termination_detection`, `inv`, `type_ok` and the declared types hold, and every successor
 `next` gives, in the model or not, has a constraint that evaluates and holds the invariants. -/
-theorem ewd998Four : ElabSafeC Gen.ewd998 "four" := ⟨four, four_elab, cert.safeC⟩
+theorem ewd998Four : ElabSafeC (.elab Gen.ewd998 []) "four" := ofElab_elab four_elab cert.safeC
 
 /-! ### Negative test: the invariant without `qb` -/
 

@@ -17,35 +17,35 @@ open Pipeline.Surface Pipeline.Proofs.ElabRefine
 the token ring where node 0 may inject a value without holding the token has a behaviour,
 weakly fair for its `next`, with more than one token infinitely often. spock reports the
 property violated, with a lasso of 9 states. -/
-theorem tokenRingBumped_notStab : ElabNotStab Gen.tokenRingBump "bumped" "stab" :=
+theorem tokenRingBumped_notStab : ElabNotStab (.elab Gen.tokenRingBump []) "bumped" "stab" :=
   elabNotStabK (fuel := 100) (by decide +kernel)
 
 /-- The control: the same file's ring without `bump` stabilizes. -/
-theorem tokenRingThree_stab : ElabStab Gen.tokenRingBump "three" "stab" :=
+theorem tokenRingThree_stab : ElabStab (.elab Gen.tokenRingBump []) "three" "stab" :=
   elabStabK (fuel := 100) (by decide +kernel)
 
 /-- Negative tests: neither verdict is given for the other model. -/
-example : checkElabStab Gen.tokenRingBump "three" "stab" (refuteStabK · · 100) = false := by
+example : checkElabStab (.elab Gen.tokenRingBump []) "three" "stab" (refuteStabK · · 100) = false := by
   decide +kernel
 
-example : checkElabStab Gen.tokenRingBump "bumped" "stab" (verifyStabK · · 100) = false := by
+example : checkElabStab (.elab Gen.tokenRingBump []) "bumped" "stab" (verifyStabK · · 100) = false := by
   decide +kernel
 
 /-- **`ci/fair/gate.spock`, `starved`, does not refine `gate_spec::main`** (12 states): with
 `take` only weakly fair, a process can wait for ever while the other takes and frees the lock,
 and the spec's strong fairness of `enter` fails on the image. spock's check fails
 (`ci/refines_expected.txt`, `gate` `starved`), and `verifyRefineK` only rejects the model (`Proofs/ElabRefine`). -/
-theorem gateStarved_notRefines : ElabNotRefines Gen.gate gateDeps "starved" 0 :=
+theorem gateStarved_notRefines : ElabNotRefines (.elab Gen.gate gateDeps) "starved" 0 :=
   elabNotRefinesK (fuel := 100) (by decide +kernel)
 
 /-- **`ci/fair/gate.spock`, `held`, does not refine `gate_spec::main`**: without the fairness
 of `unlock`, a process can keep the lock for ever, and the spec's weak fairness of `leave`
 fails on the image. -/
-theorem gateHeld_notRefines : ElabNotRefines Gen.gate gateDeps "held" 0 :=
+theorem gateHeld_notRefines : ElabNotRefines (.elab Gen.gate gateDeps) "held" 0 :=
   elabNotRefinesK (fuel := 100) (by decide +kernel)
 
 /-- Negative test: no lasso is found against `gateFair`. -/
-example : checkElabRefine Gen.gate gateDeps "fair" 0 (refuteRefineK · · · 100) = false := by
+example : checkElabRefine (.elab Gen.gate gateDeps) "fair" 0 (refuteRefineK · · · 100) = false := by
   decide +kernel
 
 end Pipeline.Proofs.ElabLasso

@@ -65,7 +65,7 @@ def havocNext : Action :=
 /-- **The elaborated `six` with `havocNext` passes `ElabSafe`'s check**, as `Elab.tokenRingSix`
 does: the safety verdict on `token_ring.spock` `six` says only that counters stay in range. -/
 theorem havocSix_safe :
-    checkElab Gen.tokenRing "six" (plainly fun M => verifyN { M with next := havocNext }) = true := by
+    checkElab (.elab Gen.tokenRing []) "six" (plainly fun M => verifyN { M with next := havocNext }) = true := by
   native_decide
 
 end Pipeline.Proofs.Nonvacuity.TokenRing

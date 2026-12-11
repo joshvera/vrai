@@ -197,24 +197,24 @@ def invCount (M : Model) : Nat := M.invs.length + M.stepProps.length + M.termina
 
 /-! ## The safety verdicts -/
 
-theorem paxosOneAcceptor_nonvac : checkElab Gen.paxos "one_acceptor" nonvacSafe = true := by native_decide
-theorem paxosThreeAcceptors_nonvac : checkElab Gen.paxos "three_acceptors" nonvacSafe = true := by native_decide
-theorem lostUpdateOneProc_nonvac : checkElab Gen.lostUpdate "one_proc" nonvacSafe = true := by native_decide
-theorem consensusInductive_nonvac : checkElab Gen.consensus "inductive" nonvacSafe = true := by native_decide
-theorem diningPhilosophersFive_nonvac : checkElab Gen.diningPhilosophers "five" nonvacSafe = true := by native_decide
-theorem tokenRingSix_nonvac : checkElab Gen.tokenRing "six" nonvacSafe = true := by native_decide
-theorem majorityThreeValues_nonvac : checkElab Gen.majority "three_values" nonvacSafe = true := by native_decide
-theorem hourClockHc2_nonvac : checkElab Gen.hourClock "hc2" nonvacSafe = true := by native_decide
+theorem paxosOneAcceptor_nonvac : checkElab (.elab Gen.paxos []) "one_acceptor" nonvacSafe = true := by native_decide
+theorem paxosThreeAcceptors_nonvac : checkElab (.elab Gen.paxos []) "three_acceptors" nonvacSafe = true := by native_decide
+theorem lostUpdateOneProc_nonvac : checkElab (.elab Gen.lostUpdate []) "one_proc" nonvacSafe = true := by native_decide
+theorem consensusInductive_nonvac : checkElab (.elab Gen.consensus []) "inductive" nonvacSafe = true := by native_decide
+theorem diningPhilosophersFive_nonvac : checkElab (.elab Gen.diningPhilosophers []) "five" nonvacSafe = true := by native_decide
+theorem tokenRingSix_nonvac : checkElab (.elab Gen.tokenRing []) "six" nonvacSafe = true := by native_decide
+theorem majorityThreeValues_nonvac : checkElab (.elab Gen.majority []) "three_values" nonvacSafe = true := by native_decide
+theorem hourClockHc2_nonvac : checkElab (.elab Gen.hourClock []) "hc2" nonvacSafe = true := by native_decide
 theorem resetCauseOneReader_nonvac :
-    checkElab Gen.resetCause "one_reader" (fun M => nonvacSafe M && invCount M == 1) = true := by native_decide
-theorem snapshotOrderTwoViews_nonvac : checkElab Gen.snapshotOrder "two_views" nonvacSafe = true := by native_decide
+    checkElab (.elab Gen.resetCause []) "one_reader" (fun M => nonvacSafe M && invCount M == 1) = true := by native_decide
+theorem snapshotOrderTwoViews_nonvac : checkElab (.elab Gen.snapshotOrder []) "two_views" nonvacSafe = true := by native_decide
 theorem seatReservations_nonvac :
-    checkElab Gen.seatReservations "first_booking_wins" (fun M => nonvacSafe M && invCount M == 1) = true := by
+    checkElab (.elab Gen.seatReservations []) "first_booking_wins" (fun M => nonvacSafe M && invCount M == 1) = true := by
   native_decide
-theorem fifoThreeMessages_nonvac : checkElab Gen.fifo "three_messages" nonvacSafe = true := by native_decide
-theorem tcpTwoPeers_nonvac : checkElab Gen.tcp "two_peers" nonvacSafe = true := by native_decide
-theorem overflowBounded_nonvac : checkElab Gen.overflow "bounded" nonvacSafe = true := by native_decide
-theorem tokenRingBumpThree_nonvac : checkElab Gen.tokenRingBump "three" nonvacSafe = true := by native_decide
+theorem fifoThreeMessages_nonvac : checkElab (.elab Gen.fifo []) "three_messages" nonvacSafe = true := by native_decide
+theorem tcpTwoPeers_nonvac : checkElab (.elab Gen.tcp []) "two_peers" nonvacSafe = true := by native_decide
+theorem overflowBounded_nonvac : checkElab (.elab Gen.overflow []) "bounded" nonvacSafe = true := by native_decide
+theorem tokenRingBumpThree_nonvac : checkElab (.elab Gen.tokenRingBump []) "three" nonvacSafe = true := by native_decide
 
 /-! ## The refinement verdicts -/
 
@@ -231,34 +231,34 @@ def allocatorDeps : List (String × File) :=
   [("scheduling_allocator", Gen.schedulingAllocator), ("simple_allocator", Gen.simpleAllocator)]
 def ewdDeps : List (String × File) := [("sync_termination_detection", Gen.syncTerminationDetection)]
 
-theorem incrementLocked0_nonvac : checkElabRefine Gen.incrementLocked incrementDeps "two_threads" 0 nonvacRefine = true := by native_decide
-theorem incrementLocked1_nonvac : checkElabRefine Gen.incrementLocked incrementDeps "two_threads" 1 nonvacRefine = true := by native_decide
-theorem incrementSeq0_nonvac : checkElabRefine Gen.incrementSeq incrementDeps "seq_threads" 0 nonvacRefine = true := by native_decide
-theorem incrementSeq1_nonvac : checkElabRefine Gen.incrementSeq incrementDeps "seq_threads" 1 nonvacRefine = true := by native_decide
-theorem peterson_nonvac : checkElabRefine Gen.peterson [("lock", Gen.lock)] "two_procs" 0 nonvacRefine = true := by native_decide
-theorem lockHs0_nonvac : checkElabRefine Gen.lockHs lockHsDeps "two_procs" 0 nonvacRefine = true := by native_decide
-theorem lockHs1_nonvac : checkElabRefine Gen.lockHs lockHsDeps "two_procs" 1 nonvacRefine = true := by native_decide
-theorem paxosOneVoting_nonvac : checkElabRefine Gen.paxos [("voting", Gen.voting)] "one_acceptor" 0 nonvacRefine = true := by native_decide
-theorem effectsTokenRingLive_nonvac : checkElabRefine Gen.effectsTokenRing [("ring_spec", Gen.ringSpec)] "live" 0 nonvacRefine = true := by native_decide
-theorem gateFair_nonvac : checkElabRefine Gen.gate gateDeps "fair" 0 nonvacRefine = true := by native_decide
-theorem phantomToggles_nonvac : checkElabRefine Gen.phantom tickDeps "toggles" 0 nonvacRefine = true := by native_decide
-theorem ewd840_nonvac : checkElabRefine Gen.ewd840 ewdDeps "ring_of_3" 0 nonvacRefine = true := by native_decide
-theorem pcrProduct_nonvac : checkElabRefine Gen.pcrProduct pcrDeps "five" 0 nonvacRefine = true := by native_decide
-theorem pcrStages_nonvac : checkElabRefine Gen.pcrStages pcrDeps "five" 0 nonvacRefine = true := by native_decide
-theorem paxosThreeVoting_nonvac : checkElabRefine Gen.paxos [("voting", Gen.voting)] "three_acceptors" 0 nonvacRefine = true := by native_decide
-theorem votingThreeBallots_nonvac : checkElabRefine Gen.voting [("consensus", Gen.consensus)] "three_ballots" 0 nonvacRefine = true := by native_decide
-theorem votingThreeAcceptors_nonvac : checkElabRefine Gen.voting [("consensus", Gen.consensus)] "three_acceptors" 0 nonvacRefine = true := by native_decide
-theorem voucherIssue_nonvac : checkElabRefine Gen.voucherTransaction [("voucher_life_cycle", Gen.voucherLifeCycle)] "issue" 0 nonvacRefine = true := by native_decide
-theorem barriersSix_nonvac : checkElabRefine Gen.barriers [("barrier", Gen.barrier)] "six" 0 nonvacRefine = true := by native_decide
-theorem germanControl_nonvac : checkElabRefine Gen.germanControl germanDeps "two_nodes" 0 nonvacRefine = true := by native_decide
-theorem germanData_nonvac : checkElabRefine Gen.germanData germanDeps "two_nodes" 0 nonvacRefine = true := by native_decide
-theorem writeThroughTwo_nonvac : checkElabRefine Gen.writeThroughCache memoryDeps "two_procs" 0 nonvacRefine = true := by native_decide
-theorem writeThroughLive0_nonvac : checkElabRefine Gen.writeThroughCache memoryDeps "live" 0 nonvacRefine = true := by native_decide
-theorem writeThroughLive1_nonvac : checkElabRefine Gen.writeThroughCache memoryDeps "live" 1 nonvacRefine = true := by native_decide
-theorem schedulingAllocator_nonvac : checkElabRefine Gen.schedulingAllocator allocatorDeps "refinement" 0 nonvacRefine = true := by native_decide
-theorem tlcmc_nonvac : checkElabRefine Gen.tlcmc [("mc_reachability", Gen.mcReachability)] "graph_7" 0 nonvacRefine = true := by native_decide
-theorem voteProof_nonvac : checkElabRefine Gen.voteProof [("consensus", Gen.consensus)] "three_acceptors" 0 nonvacRefine = true := by native_decide
-theorem parReach_nonvac : checkElabRefine Gen.parReach [("reachable", Gen.reachable)] "mc" 0 nonvacRefine = true := by native_decide
+theorem incrementLocked0_nonvac : checkElabRefine (.elab Gen.incrementLocked incrementDeps) "two_threads" 0 nonvacRefine = true := by native_decide
+theorem incrementLocked1_nonvac : checkElabRefine (.elab Gen.incrementLocked incrementDeps) "two_threads" 1 nonvacRefine = true := by native_decide
+theorem incrementSeq0_nonvac : checkElabRefine (.elab Gen.incrementSeq incrementDeps) "seq_threads" 0 nonvacRefine = true := by native_decide
+theorem incrementSeq1_nonvac : checkElabRefine (.elab Gen.incrementSeq incrementDeps) "seq_threads" 1 nonvacRefine = true := by native_decide
+theorem peterson_nonvac : checkElabRefine (.elab Gen.peterson [("lock", Gen.lock)]) "two_procs" 0 nonvacRefine = true := by native_decide
+theorem lockHs0_nonvac : checkElabRefine (.elab Gen.lockHs lockHsDeps) "two_procs" 0 nonvacRefine = true := by native_decide
+theorem lockHs1_nonvac : checkElabRefine (.elab Gen.lockHs lockHsDeps) "two_procs" 1 nonvacRefine = true := by native_decide
+theorem paxosOneVoting_nonvac : checkElabRefine (.elab Gen.paxos [("voting", Gen.voting)]) "one_acceptor" 0 nonvacRefine = true := by native_decide
+theorem effectsTokenRingLive_nonvac : checkElabRefine (.elab Gen.effectsTokenRing [("ring_spec", Gen.ringSpec)]) "live" 0 nonvacRefine = true := by native_decide
+theorem gateFair_nonvac : checkElabRefine (.elab Gen.gate gateDeps) "fair" 0 nonvacRefine = true := by native_decide
+theorem phantomToggles_nonvac : checkElabRefine (.elab Gen.phantom tickDeps) "toggles" 0 nonvacRefine = true := by native_decide
+theorem ewd840_nonvac : checkElabRefine (.elab Gen.ewd840 ewdDeps) "ring_of_3" 0 nonvacRefine = true := by native_decide
+theorem pcrProduct_nonvac : checkElabRefine (.elab Gen.pcrProduct pcrDeps) "five" 0 nonvacRefine = true := by native_decide
+theorem pcrStages_nonvac : checkElabRefine (.elab Gen.pcrStages pcrDeps) "five" 0 nonvacRefine = true := by native_decide
+theorem paxosThreeVoting_nonvac : checkElabRefine (.elab Gen.paxos [("voting", Gen.voting)]) "three_acceptors" 0 nonvacRefine = true := by native_decide
+theorem votingThreeBallots_nonvac : checkElabRefine (.elab Gen.voting [("consensus", Gen.consensus)]) "three_ballots" 0 nonvacRefine = true := by native_decide
+theorem votingThreeAcceptors_nonvac : checkElabRefine (.elab Gen.voting [("consensus", Gen.consensus)]) "three_acceptors" 0 nonvacRefine = true := by native_decide
+theorem voucherIssue_nonvac : checkElabRefine (.elab Gen.voucherTransaction [("voucher_life_cycle", Gen.voucherLifeCycle)]) "issue" 0 nonvacRefine = true := by native_decide
+theorem barriersSix_nonvac : checkElabRefine (.elab Gen.barriers [("barrier", Gen.barrier)]) "six" 0 nonvacRefine = true := by native_decide
+theorem germanControl_nonvac : checkElabRefine (.elab Gen.germanControl germanDeps) "two_nodes" 0 nonvacRefine = true := by native_decide
+theorem germanData_nonvac : checkElabRefine (.elab Gen.germanData germanDeps) "two_nodes" 0 nonvacRefine = true := by native_decide
+theorem writeThroughTwo_nonvac : checkElabRefine (.elab Gen.writeThroughCache memoryDeps) "two_procs" 0 nonvacRefine = true := by native_decide
+theorem writeThroughLive0_nonvac : checkElabRefine (.elab Gen.writeThroughCache memoryDeps) "live" 0 nonvacRefine = true := by native_decide
+theorem writeThroughLive1_nonvac : checkElabRefine (.elab Gen.writeThroughCache memoryDeps) "live" 1 nonvacRefine = true := by native_decide
+theorem schedulingAllocator_nonvac : checkElabRefine (.elab Gen.schedulingAllocator allocatorDeps) "refinement" 0 nonvacRefine = true := by native_decide
+theorem tlcmc_nonvac : checkElabRefine (.elab Gen.tlcmc [("mc_reachability", Gen.mcReachability)]) "graph_7" 0 nonvacRefine = true := by native_decide
+theorem voteProof_nonvac : checkElabRefine (.elab Gen.voteProof [("consensus", Gen.consensus)]) "three_acceptors" 0 nonvacRefine = true := by native_decide
+theorem parReach_nonvac : checkElabRefine (.elab Gen.parReach [("reachable", Gen.reachable)]) "mc" 0 nonvacRefine = true := by native_decide
 
 /-! ## Where a clause fails -/
 
@@ -266,13 +266,13 @@ theorem parReach_nonvac : checkElabRefine Gen.parReach [("reachable", Gen.reacha
 enabled**: `r_req`, `r_alloc` and `r_ret` of a message with the empty resource set, for each of
 the 3 clients. Their `WF` holds of every behaviour. The other 34 take a step somewhere. -/
 theorem allocatorDeadFairness :
-    checkElabRefine Gen.allocatorImplementation allocatorDeps "three_clients" 0
+    checkElabRefine (.elab Gen.allocatorImplementation allocatorDeps) "three_clients" 0
       (fun M _ _ => M.fairness.length == 43 &&
         deadFair M (statesOf M) == [7, 11, 15, 19, 23, 27, 31, 35, 39]) = true := by native_decide
 
 /-- The rest of `nonvacRefine` holds of it. -/
 theorem allocatorRest_nonvac :
-    checkElabRefine Gen.allocatorImplementation allocatorDeps "three_clients" 0
+    checkElabRefine (.elab Gen.allocatorImplementation allocatorDeps) "three_clients" 0
       (fun M A f => nonvacRefine { M with fairness := [] } A f) = true := by native_decide
 
 /-- The fairness conditions none of whose steps is a step of `next` at any reachable state. -/
@@ -285,7 +285,7 @@ def untaken (M : Model) (S : List Val) : List Nat :=
 reachable state and is never a step of `next`, by design (`phantomAvoids` is the exact
 machine-closure test's positive example). Every other refinement verdict has `untaken = []`. -/
 theorem phantomAvoids_untaken :
-    checkElabRefine Gen.phantom tickDeps "avoids" 0
+    checkElabRefine (.elab Gen.phantom tickDeps) "avoids" 0
       (fun M _ _ => deadFair M (statesOf M) == [] && untaken M (statesOf M) == [0]) = true := by
   native_decide
 

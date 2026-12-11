@@ -88,11 +88,11 @@ example : verifyIR (wide .checked64) 32 100 = false := by decide +kernel
 
 /-- **spock's `integer overflow` on `doubling`, as a Lean verdict** on the model `elabModel`
 makes of `ci/overflow/overflow.spock`. -/
-theorem overflowDoubling : ElabUnsafe Gen.overflow "doubling" :=
+theorem overflowDoubling : ElabUnsafe (.elab Gen.overflow []) "doubling" :=
   elabUnsafeK (fuel := 100) (by decide +kernel)
 
 /-- `bounded` stops below `2^62`: spock's `ok`. -/
-theorem overflowBounded : ElabSafe Gen.overflow "bounded" :=
+theorem overflowBounded : ElabSafe (.elab Gen.overflow []) "bounded" :=
   elabSafeK (fuel := 100) (by decide +kernel)
 
 /-! ### Where spock answers and a first reading of the construct overflows (F0019)
@@ -101,17 +101,17 @@ Each model is `ok` in spock, and the diff of its tree against spock's IR agrees.
 
 /-- **`0..n` at the least 64-bit integer is the empty set**: `elab` writes `lo..n` as `lo..=n`
 without `n` (`rangeExcl`), so the bound `n - 1` is not computed. -/
-theorem overflowBelowLeast : ElabSafe Gen.overflow "below_least" :=
+theorem overflowBelowLeast : ElabSafe (.elab Gen.overflow []) "below_least" :=
   elabSafeK (fuel := 100) (by decide +kernel)
 
 /-- **A sum adds in the order of the values and checks each partial sum**: -1, 0,
 `i64::MAX`. From the right, `1 + i64::MAX` overflows. -/
-theorem overflowPartialSums : ElabSafe Gen.overflow "partial_sums" :=
+theorem overflowPartialSums : ElabSafe (.elab Gen.overflow []) "partial_sums" :=
   elabSafeK (fuel := 100) (by decide +kernel)
 
 /-- `len`, `subsets`, `flatten` and `maps` as Typed TLA's `setCard`, `powerset`, `bigUnion`
 and `setMaps`. -/
-theorem overflowSetSizes : ElabSafe Gen.overflow "set_sizes" :=
+theorem overflowSetSizes : ElabSafe (.elab Gen.overflow []) "set_sizes" :=
   elabSafeK (fuel := 100) (by decide +kernel)
 
 end Pipeline.Proofs

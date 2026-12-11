@@ -31,56 +31,56 @@ open Pipeline.Surface
 def ringDeps : List (String × File) := [("ring_spec", Gen.ringSpec)]
 
 /-- The token ring over an unordered network: 6 states of the substituted model. -/
-theorem tokenRingBag : ElabSafeFx Gen.effectsTokenRing "bag" :=
+theorem tokenRingBag : ElabSafeFx (.elab Gen.effectsTokenRing []) "bag" :=
   elabSafeFxK (fuel := 100) (by decide +kernel)
 
 /-- Over a FIFO network. -/
-theorem tokenRingFifo : ElabSafeFx Gen.effectsTokenRing "fifo" :=
+theorem tokenRingFifo : ElabSafeFx (.elab Gen.effectsTokenRing []) "fifo" :=
   elabSafeFxK (fuel := 100) (by decide +kernel)
 
 /-- Over the `lossy` network. Its lost send returns the network unchanged and `pass` then keeps
 the token, so a loss is a self-loop: the substituted model has `bag`'s 6 states and the same
 state-changing steps (`Proofs.Nonvacuity.Lossy.lossy_eq_bag`). No reachable behaviour loses a
 token, and this verdict says nothing `tokenRingBag` does not. -/
-theorem tokenRingLossy : ElabSafeFx Gen.effectsTokenRing "lossy" :=
+theorem tokenRingLossy : ElabSafeFx (.elab Gen.effectsTokenRing []) "lossy" :=
   elabSafeFxK (fuel := 100) (by decide +kernel)
 
 /-- `live`: the lossy ring with its deliveries weakly fair refines `ring_spec::main`, liveness
 included, as a statement about the substituted model; and it is safe. -/
-theorem tokenRingLive : ElabRefinesFx Gen.effectsTokenRing ringDeps "live" 0 :=
+theorem tokenRingLive : ElabRefinesFx (.elab Gen.effectsTokenRing ringDeps) "live" 0 :=
   elabRefinesFxK (fuel := 100) (by decide +kernel)
 
-theorem tokenRingLiveSafe : ElabSafeFx Gen.effectsTokenRing "live" :=
+theorem tokenRingLiveSafe : ElabSafeFx (.elab Gen.effectsTokenRing []) "live" :=
   elabSafeFxK (fuel := 100) (by decide +kernel)
 
 /-- **The link on `bag`**: under every handler that conforms to `Bag`, over any state type,
 `at_most_one` holds at every state of every behaviour of the ring. -/
 theorem tokenRingBag_transfers :
-    ∃ F, elabFx Gen.effectsTokenRing "bag" = .ok F ∧ Safe F.subst ∧
+    ∃ r, (Frontend.elab Gen.effectsTokenRing []).fxMeaning "bag" = .ok r ∧ Safe r.model.subst ∧
       ∀ (τ : Type) (R : τ → TypedTLA.Val → Prop) (hd : Composed.Handler FxOp τ Unit) (t₀ : τ),
-        F.Conforms R hd t₀ → ∀ b : TypedTLA.Behavior (TypedTLA.Val × τ), F.Behavior hd t₀ b →
-          ∀ k, ∀ φ ∈ F.invs,
-            TypedTLA.evalM F.cfg .empty (Model.env (b k).1) φ = .ok (.bool true) :=
+        r.model.Conforms R hd t₀ → ∀ b : TypedTLA.Behavior (TypedTLA.Val × τ),
+          r.model.Behavior hd t₀ b → ∀ k, ∀ φ ∈ r.model.invs,
+            TypedTLA.evalM r.model.cfg .empty (Model.env (b k).1) φ = .ok (.bool true) :=
   tokenRingBag.transfers
 
 /-- The statement is about something: the workload's two invariants (its data fields' type
 invariant and `at_most_one`), the handler's type invariant, and the three operations. -/
-example : checkElabFx Gen.effectsTokenRing "bag" (fun F => F.invs.length == 2 && F.hinvs.length == 1
+example : checkElabFx (.elab Gen.effectsTokenRing []) "bag" (fun F => F.invs.length == 2 && F.hinvs.length == 1
     && F.ops.map (·.1) == ["Net.new", "Net.send", "Net.recv"]) = true := by decide +kernel
 
 /-! ## Negatives -/
 
 /-- The fixture's own `bag` is the corpus one. -/
-theorem mutantsBag : ElabSafeFx Gen.ringMutants "bag" :=
+theorem mutantsBag : ElabSafeFx (.elab Gen.ringMutants []) "bag" :=
   elabSafeFxK (fuel := 100) (by decide +kernel)
 
 /-- **A mutant handler breaks the invariant**: over `Dup`, whose `recv` hands the token over
 and keeps it, the substituted model is not safe (a replayed trace to two holders). -/
-theorem dupUnsafe : OfElabFx Gen.ringMutants "dup" (fun F => ¬ Safe F.subst) :=
+theorem dupUnsafe : OfElabFx (.elab Gen.ringMutants []) "dup" (fun F => ¬ Safe F.subst) :=
   checkElabFx_sound (check := fun F => refuteB F.subst 100) (fun _ => refuteB_sound)
     (by decide +kernel)
 
-theorem dupNotFxSafe : OfElabFx Gen.ringMutants "dup" (¬ FxSafe ·) :=
+theorem dupNotFxSafe : OfElabFx (.elab Gen.ringMutants []) "dup" (¬ FxSafe ·) :=
   dupUnsafe.imp fun _ h => ⟨h.1, fun hs => h.2 hs.safe⟩
 
 /-- The two models of a file, with a property of the pair. -/
@@ -105,20 +105,20 @@ theorem dupNotConforming :
 
 /-- **A mutant handler breaks the refinement's step**: over `Dup` the refinement is not
 verified. A rejection, not a refutation: the pipeline has no refuter for refinements. -/
-example : checkElabRefineFx Gen.ringMutants ringDeps "dup_refines" 0
+example : checkElabRefineFx (.elab Gen.ringMutants ringDeps) "dup_refines" 0
     (verifyFxRefineK · · · 100) = false := by decide +kernel
 
 /-- **A mutant handler breaks the refinement's liveness only**: `Sink` says Delivered and
 drops the token. The model is safe, the commit rule holds, and every step is a step of the
 abstract ring (the refinement against the spec without its fairness is verified); with the
 spec's `weakly_fair(arrive)` it is not. -/
-example : checkElabRefineFx Gen.ringMutants ringDeps "sink" 0
+example : checkElabRefineFx (.elab Gen.ringMutants ringDeps) "sink" 0
     (fun F A f => verifyFxK F 100 && verifyFxRefineK F { A with fairness := [] } f 100 &&
       !verifyFxRefineK F A f 100) = true := by decide +kernel
 
 /-- The strict workload over `Bag`, which never answers Lost: safe, and the commit rule
 holds. -/
-theorem strictBag : ElabSafeFx Gen.ringStrict "strict_bag" :=
+theorem strictBag : ElabSafeFx (.elab Gen.ringStrict []) "strict_bag" :=
   elabSafeFxK (fuel := 100) (by decide +kernel)
 
 /-- **The commit rule refuted**: over `Lossy`, a lost send has changed the network and the
@@ -126,21 +126,21 @@ guard on its result then refuses the step. The substituted model is safe as a tr
 system (the stranded run is no step of it), and it is not committed, so it is not `FxSafe`.
 spock refuses this file on its syntax; here the rule is decided per reachable state. -/
 theorem strictLossyStrands :
-    OfElabFx Gen.ringStrict "strict_lossy" (fun F => Safe F.subst ∧ ¬ F.Committed) :=
+    OfElabFx (.elab Gen.ringStrict []) "strict_lossy" (fun F => Safe F.subst ∧ ¬ F.Committed) :=
   checkElabFx_sound (check := fun F => verifyK F.subst 100 && strandedB F 100)
     (fun _ h => by
       simp only [Bool.and_eq_true] at h
       exact ⟨verifyK_sound h.1, strandedB_sound h.2⟩)
     (by decide +kernel)
 
-example : checkElabFx Gen.ringStrict "strict_lossy" (verifyFxK · 100) = false := by
+example : checkElabFx (.elab Gen.ringStrict []) "strict_lossy" (verifyFxK · 100) = false := by
   decide +kernel
 
 /-! ## Liveness across handlers (F0019 S4c) -/
 
 /-- `live` refines `ring_spec::main`, and the link's fairness hypotheses hold: `deliver`
 passes the syntactic check and is a sub-action of `next` at the 6 reachable states. -/
-theorem tokenRingLiveFair : ElabRefinesFxFair Gen.effectsTokenRing ringDeps "live" 0 :=
+theorem tokenRingLiveFair : ElabRefinesFxFair (.elab Gen.effectsTokenRing ringDeps) "live" 0 :=
   elabRefinesFxFairK (fuel := 100) (by decide +kernel)
 
 /-- **The ring's liveness over every served handler.** Under every handler that conforms to
@@ -164,7 +164,7 @@ under it the ring has a behaviour (a token sent, then nothing: every later send 
 no delivery happens) that does not serve `deliver` and maps onto no fair behaviour of the
 abstract ring. So `Served` cannot be dropped from `tokenRingLive_transfers_fair`. -/
 theorem tokenRingLive_needs_served :
-    OfElabRefineFx Gen.effectsTokenRing ringDeps "live" 0 fun F A f =>
+    OfElabRefineFx (.elab Gen.effectsTokenRing ringDeps) "live" 0 fun F A f =>
       F.Conforms Eq (hdOf F.cfg F.ops) pre ∧ ∃ b, F.Behavior (hdOf F.cfg F.ops) pre b ∧
         ¬ F.Served Eq (hdOf F.cfg F.ops) id b ∧
         ¬ ∃ (α : TypedTLA.Behavior TypedTLA.Val) (g : Nat → Nat), A.FairBehavior α ∧
@@ -185,7 +185,7 @@ def withArrives (F : FxModel) : FxModel :=
 /-- `FxProps` of `live` with that property: a token in flight arrives, on the substituted
 model, by a `fair_exit` certificate the kernel checks. -/
 theorem tokenRingLive_arrives :
-    OfElabFx Gen.effectsTokenRing "live" fun F =>
+    OfElabFx (.elab Gen.effectsTokenRing []) "live" fun F =>
       (withArrives F).props.length = 1 ∧ FxProps (withArrives F) :=
   checkElabFx_sound
     (check := fun F => (withArrives F).props.length == 1 && verifyFxPropsK (withArrives F) 100)
@@ -197,18 +197,19 @@ theorem tokenRingLive_arrives :
 /-- **And over every served handler** (`FxProps.transfers`): a token in flight arrives, on
 the workload's states of every behaviour under a conforming handler that serves `deliver`. -/
 theorem tokenRingLive_arrives_transfers :
-    ∃ F, elabFx Gen.effectsTokenRing "live" = .ok F ∧ (withArrives F).props.length = 1 ∧
+    ∃ r, (Frontend.elab Gen.effectsTokenRing []).fxMeaning "live" = .ok r ∧
+      (withArrives r.model).props.length = 1 ∧
       ∀ (τ V : Type) (R : τ → TypedTLA.Val → Prop) (hd : Composed.Handler FxOp τ Unit) (t₀ : τ)
-        (v : TypedTLA.Val × τ → V), (withArrives F).Conforms R hd t₀ → FxModel.Sees R v →
-        ∀ b : TypedTLA.Behavior (TypedTLA.Val × τ), (withArrives F).Behavior hd t₀ b →
-          (withArrives F).Served R hd v b →
-          ∀ φ ∈ (withArrives F).props, φ.SatOn (withArrives F) b := by
+        (v : TypedTLA.Val × τ → V), (withArrives r.model).Conforms R hd t₀ → FxModel.Sees R v →
+        ∀ b : TypedTLA.Behavior (TypedTLA.Val × τ), (withArrives r.model).Behavior hd t₀ b →
+          (withArrives r.model).Served R hd v b →
+          ∀ φ ∈ (withArrives r.model).props, φ.SatOn (withArrives r.model) b := by
   obtain ⟨F, hF, hn, hp⟩ := tokenRingLive_arrives
   exact ⟨F, hF, hn, fun _ _ _ _ _ _ hc hv _ hb hS => hp.transfers hc hv hb hS⟩
 
 /-- Without the fairness of `deliver` the property is not shown: `lossy` is `live` without
 it. -/
-example : checkElabFx Gen.effectsTokenRing "lossy"
+example : checkElabFx (.elab Gen.effectsTokenRing []) "lossy"
     (fun F => (withArrives F).props.length == 1 && !verifyFxPropsK (withArrives F) 100) = true := by
   decide +kernel
 

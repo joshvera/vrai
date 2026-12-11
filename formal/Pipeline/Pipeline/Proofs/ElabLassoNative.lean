@@ -14,31 +14,30 @@ namespace Pipeline.Proofs.ElabLasso
 open Pipeline.Surface Pipeline.Proofs.ElabRefine
 
 /-- A refuted mutant of refinement `k`: `mutant` of what `elabRefine` gives does not refine. -/
-theorem notRefinesN {file : File} {deps : List (String × File)} {name : String} {k : Nat}
+theorem notRefinesN {fe : Frontend} {name : String} {k : Nat}
     (mutant : Model → Model → Model × Model)
-    (h : checkElabRefine file deps name k
+    (h : checkElabRefine fe name k
       (fun M A f => refuteRefineN (mutant M A).1 (mutant M A).2 f) = true) :
-    OfElabRefine file deps name k (fun M A f => ¬ Refines (mutant M A).1 (mutant M A).2 f) :=
+    OfElabRefine fe name k (fun M A f => ¬ Refines (mutant M A).1 (mutant M A).2 f) :=
   checkElabRefine_sound (fun _ _ _ => refuteRefineN_sound) h
 
 /-- **`ewd840.spock`, `ring_of_3`, without its `weakly_fair(State::system)`, does not refine
 `sync_termination_detection::main`** (302 states; with it, `ewd840Sync`): the model may stop
 before the spec's `detect_termination`, which is weakly fair. -/
-theorem ewd840Unfair_notRefines : OfElabRefine Gen.ewd840
-    [("sync_termination_detection", Gen.syncTerminationDetection)] "ring_of_3" 0
+theorem ewd840Unfair_notRefines : OfElabRefine (.elab Gen.ewd840 [("sync_termination_detection", Gen.syncTerminationDetection)]) "ring_of_3" 0
     (fun M A f => ¬ Refines { M with fairness := [] } A f) :=
   notRefinesN (fun M A => ({ M with fairness := [] }, A)) (by native_decide)
 
 /-- **`pcr_product.spock`, `five`, without the last of its four fairness conditions
 (`extend`), does not refine `pcr_stages::main`** (305 states; with it, `pcrProductStages`). -/
-theorem pcrProductDropped_notRefines : OfElabRefine Gen.pcrProduct pcrDeps "five" 0
+theorem pcrProductDropped_notRefines : OfElabRefine (.elab Gen.pcrProduct pcrDeps) "five" 0
     (fun M A f => ¬ Refines { M with fairness := M.fairness.dropLast } A f) :=
   notRefinesN (fun M A => ({ M with fairness := M.fairness.dropLast }, A)) (by native_decide)
 
 /-- **Strong fairness is needed on a corpus model**: `write_through_cache.spock`, `live`, with
 its two strongly fair actions made weakly fair, does not refine `internal_memory`'s spec. The
 cycle is fair only because those actions are disabled somewhere on it. -/
-theorem writeThroughCacheWeak_notRefines : OfElabRefine Gen.writeThroughCache memoryDeps "live" 0
+theorem writeThroughCacheWeak_notRefines : OfElabRefine (.elab Gen.writeThroughCache memoryDeps) "live" 0
     (fun M A f =>
       ¬ Refines { M with fairness := M.fairness.map fun a => { a with strong := false } } A f) :=
   notRefinesN
@@ -48,27 +47,26 @@ theorem writeThroughCacheWeak_notRefines : OfElabRefine Gen.writeThroughCache me
 /-- **`write_through_cache.spock`, `live`, without `weakly_fair(State::serve_mem_q)`, does
 not refine.** -/
 theorem writeThroughCacheDropped_notRefines :
-    OfElabRefine Gen.writeThroughCache memoryDeps "live" 0
+    OfElabRefine (.elab Gen.writeThroughCache memoryDeps) "live" 0
       (fun M A f => ¬ Refines { M with fairness := M.fairness.dropLast } A f) :=
   notRefinesN (fun M A => ({ M with fairness := M.fairness.dropLast }, A)) (by native_decide)
 
 /-- **A spec the model does not refine**: `paxos.spock`, `three_acceptors`, against
 `voting::main` with `next` weakly fair. `paxos` declares no fairness, so it may stop. -/
-theorem paxosSpecStronger_notRefines : OfElabRefine Gen.paxos [("voting", Gen.voting)]
+theorem paxosSpecStronger_notRefines : OfElabRefine (.elab Gen.paxos [("voting", Gen.voting)])
     "three_acceptors" 0
     (fun M A f => ¬ Refines M { A with fairness := [⟨false, A.next⟩] } f) :=
   notRefinesN (fun M A => (M, { A with fairness := [⟨false, A.next⟩] })) (by native_decide)
 
 /-- Negative tests: no lasso is found against `ewd840Sync`, `pcrProductStages` and
 `writeThroughCacheLive`. -/
-example : checkElabRefine Gen.ewd840
-    [("sync_termination_detection", Gen.syncTerminationDetection)] "ring_of_3" 0 refuteRefineN =
+example : checkElabRefine (.elab Gen.ewd840 [("sync_termination_detection", Gen.syncTerminationDetection)]) "ring_of_3" 0 refuteRefineN =
     false := by native_decide
 
-example : checkElabRefine Gen.pcrProduct pcrDeps "five" 0 refuteRefineN = false := by
+example : checkElabRefine (.elab Gen.pcrProduct pcrDeps) "five" 0 refuteRefineN = false := by
   native_decide
 
-example : checkElabRefine Gen.writeThroughCache memoryDeps "live" 0 refuteRefineN = false := by
+example : checkElabRefine (.elab Gen.writeThroughCache memoryDeps) "live" 0 refuteRefineN = false := by
   native_decide
 
 end Pipeline.Proofs.ElabLasso

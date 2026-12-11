@@ -17,27 +17,27 @@ open Pipeline.Surface
 
 /-- **`missionaries_and_cannibals.spock`, `three_each`: the invariant `solution` is violated**,
 as spock reports: the puzzle has a solution. A step takes `any s in bank.subsets()`. -/
-theorem missionariesThreeEach : ElabUnsafe Gen.missionariesAndCannibals "three_each" :=
+theorem missionariesThreeEach : ElabUnsafe (.elab Gen.missionariesAndCannibals []) "three_each" :=
   elabUnsafeK (fuel := 100) (by decide +kernel)
 
 /-- **`consensus.spock`, `inductive`** (4 states): `inv` holds; a step chooses
 `any chosen in { v for v: Value }.subsets()`. -/
-theorem consensusInductive : ElabSafe Gen.consensus "inductive" :=
+theorem consensusInductive : ElabSafe (.elab Gen.consensus []) "inductive" :=
   elabSafeK (fuel := 100) (by decide +kernel)
 
 /-- **`dining_philosophers.spock`, `five`** (58 states): the three assumptions and the
 invariant `no_deadlock`, which is `enabled(self.next())`. -/
-theorem diningPhilosophersFive : ElabSafe Gen.diningPhilosophers "five" :=
+theorem diningPhilosophersFive : ElabSafe (.elab Gen.diningPhilosophers []) "five" :=
   elabSafeK (fuel := 100) (by decide +kernel)
 
 /-- **`simple_math.spock`, `seven_values`**: the model has no `init` and no `next`, so no
 states; its eight assumptions hold. -/
-theorem simpleMathSevenValues : ElabAssumed Gen.simpleMath "seven_values" :=
+theorem simpleMathSevenValues : ElabAssumed (.elab Gen.simpleMath []) "seven_values" :=
   elabAssumed (by decide +kernel)
 
 /-- A model without states is not `Safe`, which asks for an initial state: its verdict is
 `Assumed`. -/
-example : checkElab Gen.simpleMath "seven_values" (verifyK · 100) = false := by decide +kernel
+example : checkElab (.elab Gen.simpleMath []) "seven_values" (verifyK · 100) = false := by decide +kernel
 
 end Pipeline.Proofs.ElabWider
 

@@ -16,7 +16,7 @@ open Pipeline.Surface
 initial states range over `seqs(BOUND)`, a recursive function whose step is
 `{ s.push(v) for s in shorter, v: Value }`: the union, over the sequences `s`, of a
 comprehension (`bigUnion`). -/
-theorem majorityThreeValues : ElabSafe Gen.majority "three_values" := elabSafeN (by native_decide)
+theorem majorityThreeValues : ElabSafe (.elab Gen.majority []) "three_values" := elabSafeN (by native_decide)
 
 end Pipeline.Proofs.ElabWider
 

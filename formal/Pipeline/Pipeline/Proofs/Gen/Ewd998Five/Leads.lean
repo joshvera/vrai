@@ -122,8 +122,8 @@ def mLeadQ : TypedTLA.Expr :=
 set_option maxRecDepth 100000 in
 /-- **The predicates of the leads-to are the ones `elabFull` gives** for `liveness`. -/
 theorem leads_elab :
-    Except.map (fun r : Elabd => (r.model, r.leads.lookup "liveness"))
-      (elabFull Gen.ewd998 "five") = .ok (m, some (mLeadP, mLeadQ)) := by
+    Except.map (fun r : Meaning => (r.model, r.leads.lookup "liveness"))
+      ((Frontend.elab Gen.ewd998 []).meaning "five") = .ok (m, some (mLeadP, mLeadQ)) := by
   kernel_rfl
 
 /-- The leads-to's premise. -/
@@ -287,7 +287,7 @@ def leads : ShallowLeads shallow mLeadP mLeadQ where
 
 /-- **`five` of `specs/ewd998.spock` has its property `liveness`** under its constraint and its
 fairness, by its `inductive` invariant and the ranking it names. -/
-theorem leadsTo : ElabLeadsToFC Gen.ewd998 "five" "liveness" :=
+theorem leadsTo : ElabLeadsToFC (.elab Gen.ewd998 []) "five" "liveness" :=
   OfElabLeads.of_parts leads_elab leads.leadsToFC
 
 end Pipeline.Proofs.Gen.Ewd998Five

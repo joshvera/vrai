@@ -189,7 +189,7 @@ def shallow : ShallowCert m where
   step_inv := step_inv
 
 /-- **`five` of `specs/ewd998.spock` is safe under its constraint**, by its `inductive` invariant. -/
-theorem safe : ElabSafeC Gen.ewd998 "five" := ⟨m, model_elab, shallow.safeC⟩
+theorem safe : ElabSafeC (.elab Gen.ewd998 []) "five" := ofElab_elab model_elab shallow.safeC
 
 end Pipeline.Proofs.Gen.Ewd998Five
 

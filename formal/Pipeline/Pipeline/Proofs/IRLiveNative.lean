@@ -25,7 +25,7 @@ theorem tokenRingStab55IR : Safe (TokenRing.model 5 5) ∧
 
 /-- **`token_ring.spock`, `six`, stabilizes, through the IR** (46,656 states): the property
 `stab` of `Proofs.Elab.tokenRingSixStab`, from the file's syntax tree, lowered. -/
-theorem Elab.tokenRingSixStabIR : ElabStab Gen.tokenRing "six" "stab" :=
+theorem Elab.tokenRingSixStabIR : ElabStab (.elab Gen.tokenRing []) "six" "stab" :=
   elabStabIR (frame := 32) (fuel := 1000) (by native_decide)
 
 end Pipeline.Proofs

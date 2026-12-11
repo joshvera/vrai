@@ -19,18 +19,18 @@ open Pipeline.Proofs.ElabRefine (allocatorDeps)
 /-- **`hour_clock.spock`, `live`** (LiveHourClock, 12 states): under `weakly_fair(next)`,
 infinitely many steps are `hc_nxt` steps that change the hour (`always_tick`, a step predicate
 under `always(eventually(..))`), and every hour is shown infinitely often (`all_times`). -/
-theorem hourClockLive : ElabProps Gen.hourClock [] "live" := checkElabProps_sound (by native_decide)
+theorem hourClockLive : ElabProps (.elab Gen.hourClock []) "live" := checkElabProps_sound (by native_decide)
 
 /-- **`scheduling_allocator.spock`, `three_clients`** (1,690 states; seven weakly fair
 actions, some under `all` binders): `clients_will_return` and `clients_will_obtain`
 (`leads_to` under `all c` and `all c, r`) and `inf_often_satisfied`. -/
-theorem schedulingAllocatorThree : ElabProps Gen.schedulingAllocator allocatorDeps "three_clients" :=
+theorem schedulingAllocatorThree : ElabProps (.elab Gen.schedulingAllocator allocatorDeps) "three_clients" :=
   checkElabProps_sound (by native_decide)
 
 /-- **`token_ring.spock`, `six`** (46,656 states): `stab`, `eventually(always(unique_token))`,
 which `Proofs/ElabNative`'s `tokenRingSixStab` proves through `Stab`; here through the general
 checker. -/
-theorem tokenRingSixProps : ElabProps Gen.tokenRing [] "six" := checkElabProps_sound (by native_decide)
+theorem tokenRingSixProps : ElabProps (.elab Gen.tokenRing []) "six" := checkElabProps_sound (by native_decide)
 
 end Pipeline.Proofs.ElabProps
 
