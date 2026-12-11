@@ -3,6 +3,7 @@ import Pipeline.Surface.Cli
 import Pipeline.Surface.Erase
 import Pipeline.Surface.Tr.Sym
 import Pipeline.Surface.Tr.FxAlpha
+import Pipeline.Surface.Tr.FxRefine
 import Pipeline.Typing
 
 /-!
@@ -118,7 +119,18 @@ def fxParts (st : _root_.Surface.Check.St) (file : File) (deps : List (String ×
       -- `alpha` is the hypothesis of `elabFx_typed_of_tr`: `elab`'s effect form is then typed
       return (bad.isEmpty && F.alpha G,
         s!"{bad}: {repr F.ops.length} ops {repr F.init} {t.invNames} {t.ignored}",
-        s!"{repr G.ops.length} ops {repr G.init} {e.invNames} {e.ignored}")]
+        s!"{repr G.ops.length} ops {repr G.init} {e.invNames} {e.ignored}")] ++
+    -- Each refinement of the effect form `elab` models (`Elab.elabRefineFx`).
+    (List.range st.refined.size).filterMap fun k =>
+      match elabRefineFx file deps m k with
+      | .error _ => none
+      | .ok e => some (.cmp s!"effect form: refinement {k}" do
+          let t ← trRefineFx st file m k
+          let fields := [("spec", t.spec.alpha e.spec),
+            ("map", alphaEq alphaFuel [] [] t.map.e e.map),
+            ("carrier", t.fx.carrier == e.carrier), ("fields", t.fx.fields == e.fields)]
+          let bad := (fields.filter (!·.2)).map (·.1)
+          return (bad.isEmpty, s!"{bad}: {repr t.map.e}", s!"{repr e.map}"))
 
 /-- The parts of a model to compare: each of `elab`'s, with the translator's in its place. -/
 def parts (st : _root_.Surface.Check.St) (c : CTy) (S : TypedTLA.Ty) (main : Nat)
