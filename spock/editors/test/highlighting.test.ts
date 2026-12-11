@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { Registry, parseRawGrammar, INITIAL, type StateStack } from 'vscode-textmate';
 import { loadWASM, createOnigScanner, createOnigString } from 'vscode-oniguruma';
-import { generatedFiles, root, keywords, punctuation, settings } from '../scripts/generate';
+import { declarations, generatedFiles, root, keywords, punctuation, settings } from '../scripts/generate';
 
 interface Probe {
   line: number;
@@ -27,9 +27,9 @@ probe(lines[0], 'require', 'comment.line.double-slash.spock', 'spockLineComment'
 probe(lines[1], 'model', 'comment.block.spock', 'spockBlockComment');
 probe(lines[2], 'require', 'comment.block.spock', 'spockBlockComment');
 probe(lines[2], 'true', 'comment.block.spock', 'spockBlockComment');
-probe('use lib/queue as q;', 'use', 'keyword.declaration.spock', 'spockDeclaration');
-probe('use lib/queue as q;', 'lib/queue', 'entity.name.namespace.spock', 'spockModuleName');
-probe('use lib/queue as q;', 'queue', 'entity.name.namespace.spock', 'spockModuleName');
+probe('use lib::queue as q;', 'use', 'keyword.declaration.spock', 'spockDeclaration');
+probe('use lib::queue as q;', 'lib::queue', 'entity.name.namespace.spock', 'spockModuleName');
+probe('use lib::queue as q;', 'queue', 'entity.name.namespace.spock', 'spockModuleName');
 probe('const CAPACITY: Int = 2;', 'const', 'keyword.declaration.spock', 'spockDeclaration');
 probe('const CAPACITY: Int = 2;', 'CAPACITY', 'entity.name.constant.spock', 'spockConstantName');
 probe('const CAPACITY: Int = 2;', 'Int', 'support.type.spock', 'spockType');
@@ -48,7 +48,7 @@ function append(token: string, scope: string, group: string) {
   probes.push({ line: lines.length, column: 0, scope, group });
 }
 for (const keyword of keywords) {
-  const declaration = ['action', 'const', 'fn', 'impl', 'model', 'spec', 'struct', 'type', 'use'].includes(keyword);
+  const declaration = declarations.includes(keyword);
   if (['true', 'false'].includes(keyword)) append(keyword, 'constant.language.boolean.spock', 'spockBoolean');
   else if (keyword === 'self') append(keyword, 'variable.language.spock', 'spockSelf');
   else append(keyword, declaration ? 'keyword.declaration.spock' : 'keyword.control.spock', declaration ? 'spockDeclaration' : 'spockControl');
