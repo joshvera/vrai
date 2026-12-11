@@ -15,27 +15,6 @@ namespace Pipeline.Surface
 
 open TypedTLA
 
-/-- A level's rank. -/
-inductive RankD where
-  | fn (e : TExpr)
-  | lit (n : Int)
-
-/-- A level: its rank, and its helper as an index into the model's fairness (`none` for
-`none`). -/
-structure LevelD where
-  rank : RankD
-  helper : Option Nat
-
-/-- A case: its guard (`none` for the last, unguarded case) and its levels. -/
-structure CaseD where
-  guard : Option TExpr
-  levels : List LevelD
-
-/-- A ranking: what it is for (`spec` path or property name, as written) and its cases. -/
-structure RankingD where
-  target : String
-  cases : List CaseD
-
 private def argVal : Arg → Expr
   | .mk _ e => e
 

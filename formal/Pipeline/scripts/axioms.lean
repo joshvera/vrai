@@ -134,33 +134,24 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.LiveCertC.refinesC, ``Pipeline.LiveCertC.machineClosedC,
   ``Pipeline.LiveCertC.constrainedRefines,
   -- F0017 M2a: `four` of ewd998.spock by an inductive invariant, and its negative test
-  ``Pipeline.Proofs.Ewd998.four_elab, ``Pipeline.Proofs.Ewd998.next_eq,
+  ``Pipeline.Proofs.Ewd998.next_eq,
   ``Pipeline.Proofs.Ewd998.step_inv, ``Pipeline.Proofs.Ewd998.init_eq,
-  ``Pipeline.Proofs.Ewd998.ewd998Four, ``Pipeline.Proofs.Ewd998.cti_not_local,
+  ``Pipeline.Proofs.Ewd998.cti_not_local,
   -- F0017 ML-L: `SimOut` and `LeadsToFC`, their certificates, and `four`'s refinement of
   -- AsyncTerminationDetection and its leads-to, under its constraint and its fairness
   ``Pipeline.ExitRep.single, ``Pipeline.SafeCertC.leadsToFC, ``Pipeline.RefCertC.simOut,
   -- F0017 M2b: the safety certificate of a shallow model, and the generated proofs of
   -- ewd998 at 3 to 6 nodes
   ``Pipeline.ShallowCert.safeC, ``Pipeline.Shallow.allOk_oneOf_shape,
-  ``Pipeline.Proofs.Gen.Ewd998Small.safe, ``Pipeline.Proofs.Gen.Ewd998Four.safe,
-  ``Pipeline.Proofs.Gen.Ewd998Five.safe, ``Pipeline.Proofs.Gen.Ewd998Six.safe,
-  ``Pipeline.ShallowLeads.leadsToFC, ``Pipeline.Proofs.Gen.Ewd998Four.leadsTo,
-  ``Pipeline.Proofs.Gen.Ewd998Five.leadsTo, ``Pipeline.Proofs.Gen.Ewd998Six.leadsTo,
+  ``Pipeline.ShallowLeads.leadsToFC,
   ``Pipeline.ShallowRef.constrainedRefines, ``Pipeline.ShallowRef.simOut,
-  ``Pipeline.Proofs.Gen.Ewd998Four.refines, ``Pipeline.Proofs.Gen.Ewd998Five.refines,
-  ``Pipeline.Proofs.Gen.Ewd998Six.refines,
-  ``Pipeline.Proofs.Gen.LockHsTwoProcs.safe, ``Pipeline.Proofs.Gen.LockHsTwoProcs.Ref0.refines,
-  ``Pipeline.Proofs.Gen.LockHsTwoProcs.Ref1.refines,
   ``Pipeline.Surface.OfElabLeads.of_parts,
-  ``Pipeline.Proofs.Ewd998.refine_elab, ``Pipeline.Proofs.Ewd998.leads_elab,
   ``Pipeline.Proofs.Ewd998.fair_eq, ``Pipeline.Proofs.Ewd998.tdnext_eq,
   ``Pipeline.Proofs.Ewd998.tdinit_eq, ``Pipeline.Proofs.Ewd998.sim_flag,
   ``Pipeline.Proofs.Ewd998.live_step, ``Pipeline.Proofs.Ewd998.sys_enabled,
   ``Pipeline.Proofs.Ewd998.sys_sub, ``Pipeline.Proofs.Ewd998.fourRefines,
   ``Pipeline.Proofs.Ewd998.fourSimOut, ``Pipeline.Proofs.Ewd998.fourLeadsTo,
   ``Pipeline.Proofs.Ewd998.fourNonvacuous,
-  ``Pipeline.Proofs.Ewd998.ewd998FourRefines, ``Pipeline.Proofs.Ewd998.ewd998FourLeadsTo,
   ``Pipeline.Proofs.pruned_engine_none, ``Pipeline.Proofs.pruned_engine_vacuous,
   ``Pipeline.Proofs.pruned_fairC, ``Pipeline.Proofs.pruned_rejected,
   ``Pipeline.Proofs.pruned_safeC, ``Pipeline.Proofs.pruned_machineClosedC,
@@ -203,6 +194,7 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.Lowering.checkLowering_sound]
 def native : List Lean.Name := [
   -- F0019 S4e: verdicts through the typed translator over source graphs (`Surface/GenG`)
+  ``Pipeline.Proofs.Ewd998.four_elab, ``Pipeline.Proofs.Ewd998.refine_elab, ``Pipeline.Proofs.Ewd998.leads_elab,
   ``Pipeline.Proofs.ElabRefineSym.paxosOneAcceptorSafe, ``Pipeline.Proofs.ElabRefineSym.paxosOneAcceptorVoting,
   ``Pipeline.Proofs.ElabRefineSym.paxosIdentity_rejected,
   ``Pipeline.Proofs.Elab.paxosOneAcceptor, ``Pipeline.Proofs.Elab.lostUpdateOneProc,
@@ -331,6 +323,22 @@ def native : List Lean.Name := [
 
 /-- Theorems that follow from a compiled verdict: they carry that verdict's axiom. -/
 def derived : List (Lean.Name × Lean.Name) := [
+  (``Pipeline.Proofs.Ewd998.ewd998Four, ``Pipeline.Proofs.Ewd998.four_elab),
+  (``Pipeline.Proofs.Gen.Ewd998Small.safe, ``Pipeline.Proofs.Gen.Ewd998Small.model_elab),
+  (``Pipeline.Proofs.Gen.Ewd998Four.safe, ``Pipeline.Proofs.Gen.Ewd998Four.model_elab),
+  (``Pipeline.Proofs.Gen.Ewd998Five.safe, ``Pipeline.Proofs.Gen.Ewd998Five.model_elab),
+  (``Pipeline.Proofs.Gen.Ewd998Six.safe, ``Pipeline.Proofs.Gen.Ewd998Six.model_elab),
+  (``Pipeline.Proofs.Gen.Ewd998Four.leadsTo, ``Pipeline.Proofs.Gen.Ewd998Four.leads_elab),
+  (``Pipeline.Proofs.Gen.Ewd998Five.leadsTo, ``Pipeline.Proofs.Gen.Ewd998Five.leads_elab),
+  (``Pipeline.Proofs.Gen.Ewd998Six.leadsTo, ``Pipeline.Proofs.Gen.Ewd998Six.leads_elab),
+  (``Pipeline.Proofs.Gen.Ewd998Four.refines, ``Pipeline.Proofs.Gen.Ewd998Four.refine_elab),
+  (``Pipeline.Proofs.Gen.Ewd998Five.refines, ``Pipeline.Proofs.Gen.Ewd998Five.refine_elab),
+  (``Pipeline.Proofs.Gen.Ewd998Six.refines, ``Pipeline.Proofs.Gen.Ewd998Six.refine_elab),
+  (``Pipeline.Proofs.Gen.LockHsTwoProcs.safe, ``Pipeline.Proofs.Gen.LockHsTwoProcs.model_elab),
+  (``Pipeline.Proofs.Gen.LockHsTwoProcs.Ref0.refines, ``Pipeline.Proofs.Gen.LockHsTwoProcs.Ref0.refine_elab),
+  (``Pipeline.Proofs.Gen.LockHsTwoProcs.Ref1.refines, ``Pipeline.Proofs.Gen.LockHsTwoProcs.Ref1.refine_elab),
+  (``Pipeline.Proofs.Ewd998.ewd998FourRefines, ``Pipeline.Proofs.Ewd998.refine_elab),
+  (``Pipeline.Proofs.Ewd998.ewd998FourLeadsTo, ``Pipeline.Proofs.Ewd998.leads_elab),
   (``Pipeline.Proofs.ElabFx.tokenRingBag_transfers, ``Pipeline.Proofs.ElabFx.tokenRingBag),
   (``Pipeline.Proofs.ElabFx.dupNotFxSafe, ``Pipeline.Proofs.ElabFx.dupUnsafe),
   (``Pipeline.Proofs.ElabFx.tokenRingLive_transfers_fair, ``Pipeline.Proofs.ElabFx.tokenRingLiveFair),

@@ -54,6 +54,16 @@ safe**: a violation, an error or a deadlock is reachable. -/
 abbrev ElabUnsafe (fe : Frontend) (name : String) : Prop :=
   OfElab fe name fun M => M.plain = true ∧ ¬ Safe M
 
+/-- `P` of the model a front end gives, as `OfElab`. -/
+theorem ofElab_model {fe : Frontend} {name : String} {P : Model → Prop} {M : Model}
+    (h : (fe.meaning name).map (·.model) = .ok M) (hP : P M) : OfElab fe name P := by
+  generalize he : fe.meaning name = e at h
+  cases e with
+  | error _ => cases h
+  | ok r =>
+    have hm : r.model = M := Except.ok.inj h
+    exact ⟨r, he, hm ▸ hP⟩
+
 /-- A model that `elabModel` gives is the one `Frontend.elab` means. -/
 theorem ofElab_elab {file : File} {name : String} {P : Model → Prop} {M : Model}
     (h : elabModel file name = .ok M) (hP : P M) : OfElab (.elab file []) name P := by

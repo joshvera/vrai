@@ -14,6 +14,10 @@ the names of its invariants, its temporal properties, and the settings no verdic
 `pipeline` and the verdict theorems (`Surface/Verify.lean`) read either.
 -/
 
+-- Decidable equality of a front end's results: the certificates state by `native_decide` that
+-- a front end gives their model.
+deriving instance DecidableEq for Except
+
 namespace Pipeline.Surface
 
 abbrev TExpr := TypedTLA.Expr
@@ -28,6 +32,35 @@ def typesName : String := "(declared types)"
 
 /-- The name of the invariant made from the declared types of the handler's state. -/
 def handlerTypesName : String := "(declared types of the handler)"
+
+/-! ### Rankings (F0017 ML-S)
+
+`rankings = [ranking(target, case, ..), ..]` (F0017 §7) names, for a spec the model refines or a
+property it has, the levels that a liveness proof descends: a case is `when(guard, [level,
+..])` or, last, `[level, ..]`; a level is `(rank, helper)`, with `rank` a function of the state
+to `Int` or an integer literal, and `helper` an action of the model's fairness or `none`. They
+do not change the model's meaning; the certificate generator reads them. -/
+
+/-- A level's rank. -/
+inductive RankD where
+  | fn (e : Expr)
+  | lit (n : Int)
+
+/-- A level: its rank, and its helper as an index into the model's fairness (`none` for
+`none`). -/
+structure LevelD where
+  rank : RankD
+  helper : Option Nat
+
+/-- A case: its guard (`none` for the last, unguarded case) and its levels. -/
+structure CaseD where
+  guard : Option Expr
+  levels : List LevelD
+
+/-- A ranking: what it is for (`spec` path or property name, as written) and its cases. -/
+structure RankingD where
+  target : String
+  cases : List CaseD
 
 /-- What a front end made of a model. -/
 structure Meaning where
@@ -58,6 +91,8 @@ structure Meaning where
   stepConstraintNames : List String := []
   stepPropNames : List String := []
   terminalName : Option String := none
+  /-- The model's `rankings`, or why they do not read. -/
+  rankings : Except String (List RankingD) := .ok []
 
 /-- What a front end made of a model's effect form. -/
 structure FxMeaning where
@@ -84,6 +119,7 @@ structure Refined where
   /-- The model's declared symmetry, when the front end reads it: the atom blocks it permutes,
   each with its number of atoms. -/
   sym : List (Nat × Nat) := []
+  deriving DecidableEq
 
 /-- What a front end made of one refinement of a model's effect form. -/
 structure FxRefined where
