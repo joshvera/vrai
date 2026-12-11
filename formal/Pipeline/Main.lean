@@ -1,4 +1,5 @@
 import Pipeline.Surface.Cli
+import Pipeline.Lowering.Check
 
 open Pipeline.Surface
 
@@ -6,6 +7,7 @@ def usage : String :=
   "usage: pipeline census AST [MODULE=AST]...\n" ++
   "       pipeline diff AST MODEL IR MAX_STATES SAMPLES SEED [MODULE=AST]...\n" ++
   "       pipeline count AST MODEL [MODULE=AST]...\n" ++
+  "       pipeline lowercheck AST MODEL IR [MODULE=AST]...\n" ++
   "       pipeline verdict AST MODEL [MODULE=AST]...\n" ++
   "       pipeline lean AST NAME SOURCE\n" ++
   "       pipeline refine AST MODEL K [MODULE=AST]...\n" ++
@@ -62,6 +64,38 @@ def main (args : List String) : IO UInt32 := do
   | "fxdiff" :: ast :: model :: ir :: maxStates :: samples :: seed :: deps =>
     report (diff (← load ast) (← loadDeps deps) model (← loadIR ir) maxStates.toNat!
       samples.toNat! seed.toNat! (fx := true))
+  | "lowercheck" :: ast :: model :: ir :: deps =>
+    let t0 ← IO.monoMsNow
+    let file ← load ast
+    let deps ← loadDeps deps
+    let P ← loadIR ir
+    let t1 ← IO.monoMsNow
+    match elabFull file model defaultFuel deps with
+    | .error e => IO.println (Lean.Json.mkObj [("rejected", e)]).compress; return 2
+    | .ok r =>
+      let t2 ← IO.monoMsNow
+      -- `checked` is the proved check (`checkLowering_sound`); the parts only explain a `false`.
+      let checked := match SpockIR.Ctx.load P with
+        | .ok c => Pipeline.Lowering.checkLowering c r.model
+        | .error _ => false
+      let proved : Lean.Json := match Pipeline.Lowering.provedParts P r with
+        | .error e => Lean.Json.mkObj [("checked", checked), ("refused", e)]
+        | .ok parts =>
+          let bad := parts.filter (!·.ok)
+          Lean.Json.mkObj [("checked", checked), ("diffs", Lean.toJson (bad.map fun p =>
+            Lean.Json.mkObj [("part", p.name), ("diff", p.diff)]))]
+      match Pipeline.Lowering.Spike.compareModel P r with
+      | .error e =>
+        IO.println (Lean.Json.mkObj [("lift", e), ("proved", proved), ("load_ms", t1 - t0),
+          ("elab_ms", t2 - t1)]).compress
+        return 3
+      | .ok parts =>
+        let bad := parts.filter (!·.ok)
+        let t3 ← IO.monoMsNow
+        IO.println (Lean.Json.mkObj [("parts", parts.length), ("ok", bad.isEmpty), ("proved", proved),
+          ("load_ms", t1 - t0), ("elab_ms", t2 - t1), ("check_ms", t3 - t2),
+          ("diffs", Lean.toJson (bad.map fun p => Lean.Json.mkObj [("part", p.name), ("diff", p.diff)]))]).compress
+        return if bad.isEmpty then 0 else 1
   | "count" :: ast :: model :: deps =>
     match elabFull (← load ast) model defaultFuel (← loadDeps deps) >>= (Pipeline.countsC ·.model) with
     | .ok (d, g) => IO.println s!"{d} distinct, {g} generated"; return 0

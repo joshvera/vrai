@@ -182,6 +182,7 @@ fn resolve_lifted<'f>(
                     op: op.name.text.clone(),
                     res: None,
                     ctor: op.self_param.is_none(),
+                    inlined: false,
                 };
                 (format!("{}::{}", handler.text, op.name.text), site)
             })

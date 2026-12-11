@@ -1007,6 +1007,7 @@ impl<'p> Encoder<'p> {
                     BinOp::Sub => a.checked_sub(b),
                     BinOp::Mul => a.checked_mul(b),
                     BinOp::Div if b != 0 => a.checked_div(b),
+                    BinOp::Rem if b == -1 => Some(0),
                     BinOp::Rem if b != 0 => a.checked_rem(b),
                     _ => None,
                 }

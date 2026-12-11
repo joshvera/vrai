@@ -159,6 +159,11 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.ShallowCert.safeC, ``Pipeline.Shallow.allOk_oneOf_shape,
   ``Pipeline.Proofs.Gen.Ewd998Small.safe, ``Pipeline.Proofs.Gen.Ewd998Four.safe,
   ``Pipeline.Proofs.Gen.Ewd998Five.safe, ``Pipeline.Proofs.Gen.Ewd998Six.safe,
+  ``Pipeline.ShallowLeads.leadsToFC, ``Pipeline.Proofs.Gen.Ewd998Four.leadsTo,
+  ``Pipeline.Proofs.Gen.Ewd998Five.leadsTo, ``Pipeline.Proofs.Gen.Ewd998Six.leadsTo,
+  ``Pipeline.ShallowRef.constrainedRefines, ``Pipeline.ShallowRef.simOut,
+  ``Pipeline.Proofs.Gen.Ewd998Four.refines, ``Pipeline.Proofs.Gen.Ewd998Five.refines,
+  ``Pipeline.Proofs.Gen.Ewd998Six.refines,
   ``Pipeline.Surface.OfElabLeads.of_parts,
   ``Pipeline.Proofs.Ewd998.refine_elab, ``Pipeline.Proofs.Ewd998.leads_elab,
   ``Pipeline.Proofs.Ewd998.fair_eq, ``Pipeline.Proofs.Ewd998.tdnext_eq,
@@ -205,7 +210,12 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.Proofs.ElabFx.tokenRingLiveSafe, ``Pipeline.Proofs.ElabFx.tokenRingBag_transfers,
   ``Pipeline.Proofs.ElabFx.mutantsBag, ``Pipeline.Proofs.ElabFx.dupUnsafe,
   ``Pipeline.Proofs.ElabFx.dupNotFxSafe, ``Pipeline.Proofs.ElabFx.dupNotConforming,
-  ``Pipeline.Proofs.ElabFx.strictBag, ``Pipeline.Proofs.ElabFx.strictLossyStrands]
+  ``Pipeline.Proofs.ElabFx.strictBag, ``Pipeline.Proofs.ElabFx.strictLossyStrands,
+  -- F0020: spock's IR lifted and checked against elabModel, end to end
+  ``Pipeline.Lowering.liftP_sound, ``Pipeline.Lowering.liftS_sound,
+  ``Pipeline.Lowering.lifted_safe, ``Pipeline.Lowering.aeqE_sound,
+  ``Pipeline.Lowering.aeqA_sound, ``Pipeline.Lowering.safeC_iff,
+  ``Pipeline.Lowering.checkLowering_sound]
 
 def native : List Lean.Name := [``Pipeline.Proofs.tokenRing55, ``Pipeline.Proofs.tokenRing66,
   ``Pipeline.Proofs.paxosThree, ``Pipeline.Proofs.paxosThreeBallots,
