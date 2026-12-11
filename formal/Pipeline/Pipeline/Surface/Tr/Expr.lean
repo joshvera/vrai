@@ -245,10 +245,32 @@ def tr : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → E (STm Φ 
       -- `elab`'s sum: from 0, one summand at a time in the order of the set's values.
       let (d, _, _) ← binderDom fuel Φ Γ cx psp dom
       let τ ← setElem "a sum's domain" d.ty
-      let elems : List (Tm Φ Γ τ) ← closedElems "sum" τ d.tm.e
       let v := cx.name x.text
-      let body ← trBlockAt fuel Φ (Γ.extend v τ) (cx.bind x.text) .int stmts tail
-      return ⟨.int, elems.foldl (fun acc c => Tm.add acc (Tm.letIn v c body)) (Tm.intLit 0)⟩
+      match (closedElems "sum" τ d.tm.e : E (List (Tm Φ Γ τ))) with
+      | .ok elems =>
+        let body ← trBlockAt fuel Φ (Γ.extend v τ) (cx.bind x.text) .int stmts tail
+        return ⟨.int, elems.foldl (fun acc c => Tm.add acc (Tm.letIn v c body)) (Tm.intLit 0)⟩
+      | .error _ =>
+        -- A set known only when evaluated: the same left fold in the order of the set's
+        -- values, as a recursion on (sum so far, values left),
+        -- `f((a, s)) = if s = {} then a else LET x = CHOOSE x ∈ s : TRUE IN f((a + e, s \ {x}))`.
+        let f := cx.name s!"__sum{fuel}"
+        let a := cx.name s!"__sa{fuel}"
+        let argT : Ty := .pair .int (.set τ)
+        let Φ' := Φ.extend f argT .int
+        let Γa := Γ.extend a argT
+        let Γv := Γa.extend v τ
+        let av ← varAt (Φ := Φ') (Γ := Γa) a argT
+        let av' ← varAt (Φ := Φ') (Γ := Γv) a argT
+        let xv ← varAt (Φ := Φ') (Γ := Γv) v τ
+        let body ← trBlockAt fuel Φ' Γv (cx.bind x.text) .int stmts tail
+        let rest := Tm.setDiff (Tm.snd av') (Tm.setInsert xv (Tm.setEmpty τ))
+        let again ← Tm.call f (Tm.pair (Tm.add (Tm.fst av') body) rest) .int
+        let pick := Tm.choose (cx.name "__c") (Tm.snd av) (Tm.boolLit true)
+        let step := Tm.ite (Tm.eq (Tm.snd av) (Tm.setEmpty τ)) (Tm.fst av) (Tm.letIn v pick again)
+        let (d', _, _) ← binderDom fuel Φ' Γ cx psp dom
+        let start ← Tm.call f (Tm.pair (Tm.intLit 0) (← d'.at (.set τ) "a sum's domain")) .int
+        return ⟨.int, Tm.letRec f a step start⟩
     | .match_ scrut arms =>
       let τ ← cx.tyAt sp
       let c ← cx.checkTy scrut.sp
@@ -562,11 +584,27 @@ def tyDom : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → CTy → E (STm Φ
         return ⟨.set .atom, setLit .atom ((List.range as.length).map (Tm.atomLit <| b + ·))⟩
       | _ => throw "translator: a binder over this type"
     | .set t =>
-      let d ← tyDom fuel Φ Γ cx t
+      let d ← typeDom fuel Φ Γ cx t
       let τ ← setElem "a type's values" d.ty
-      let elems : List (Tm Φ Γ τ) ← closedElems "a binder over sets" τ d.tm.e
-      if elems.length > maxPowerset then throw "translator: a binder over the subsets of a large type"
-      return ⟨.set (.set τ), setLit (.set τ) ((Pipeline.Surface.subsets elems).map (setLit τ))⟩
+      let dτ ← d.at (.set τ) "a type's values"
+      match (closedElems "a binder over sets" τ d.tm.e : E (List (Tm Φ Γ τ))) with
+      | .ok elems =>
+        if elems.length > maxPowerset then return ⟨.set (.set τ), Tm.powerset dτ⟩
+        return ⟨.set (.set τ), setLit (.set τ) ((Pipeline.Surface.subsets elems).map (setLit τ))⟩
+      -- Elements that are not literals (a struct's or a variant's values): `SUBSET`.
+      | .error _ => return ⟨.set (.set τ), Tm.powerset dτ⟩
+    | .map k v =>
+      -- RFD0001: a map has any set of keys, `UNION { [D -> V] : D \in SUBSET K }`.
+      let dk ← typeDom fuel Φ Γ cx k
+      let dv ← typeDom fuel Φ Γ cx v
+      let κ ← setElem "a map type's keys" dk.ty
+      let ν ← setElem "a map type's values" dv.ty
+      let ks ← dk.at (.set κ) "a map type's keys"
+      let D := cx.name s!"__keys{fuel}"
+      let Γd := Γ.extend D (.set κ)
+      let dD ← varAt (Φ := Φ) (Γ := Γd) D (.set κ)
+      let vs ← (← typeDom fuel Φ Γd cx v).at (.set ν) "a map type's values"
+      return ⟨.set (.map κ ν), Tm.bigUnion (Tm.comp D (Tm.powerset ks) (Tm.boolLit true) (Tm.setMaps dD vs))⟩
     | _ => throw "translator: a binder over this type"
 
 /-- The values of a finite type, as literals (`Elab.tyVals`), at its layout `τ`. -/

@@ -224,10 +224,16 @@ def quoteAt {Φ Γ} : (τ : Ty) → Val → Option (Tm Φ Γ τ)
   | .sum a b, .inl v => do return Tm.inl b (← quoteAt a v)
   | .sum a b, .inr v => do return Tm.inr a (← quoteAt b v)
   | .set t, .set vs => do return setLit t (← quoteAllAt t vs)
+  | .seq t, .seq vs => do return seqLit t (← quoteAllAt t vs)
+  | .map k v, .map es => quotePairsAt k v es
   | _, _ => none
 def quoteAllAt {Φ Γ} (τ : Ty) : List Val → Option (List (Tm Φ Γ τ))
   | [] => some []
   | v :: vs => do return (← quoteAt τ v) :: (← quoteAllAt τ vs)
+/-- A map's entries, as updates of the empty map. -/
+def quotePairsAt {Φ Γ} (k v : Ty) : List (Val × Val) → Option (Tm Φ Γ (.map k v))
+  | [] => some (Tm.mapEmpty k v)
+  | (x, y) :: es => do return Tm.mapUpdate (← quotePairsAt k v es) (← quoteAt k x) (← quoteAt v y)
 end
 
 /-- The elements of a closed set, as literals (`Elab.closedElems`). -/

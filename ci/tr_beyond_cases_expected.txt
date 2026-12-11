@@ -1,4 +1,4 @@
-# tools/surface/cases and ci/nat (boundaries, nested): the models the typed translator accepts and elab refuses
+# tools/surface/cases and ci/nat (boundaries, nested), ci/sum: the models the typed translator accepts and elab refuses
 # (F0019 S4d).
 ci/nat/boundaries.spock down
 ci/nat/boundaries.spock m
@@ -19,6 +19,7 @@ ci/nat/nested.spock set_union
 ci/nat/nested.spock set_whole
 ci/nat/nested.spock tup
 ci/nat/nested.spock tup_fn
+ci/sum/open.spock m
 tools/surface/cases/case0001.spock m
 tools/surface/cases/case0002.spock m
 tools/surface/cases/case0010.spock m
@@ -42,11 +43,19 @@ tools/surface/cases/case0236_g_generic_variant.spock m
 tools/surface/cases/case0237_g_generic_struct_impl.spock m
 tools/surface/cases/case0238_g_generic_state_root.spock m
 tools/surface/cases/case0242_p_garage.spock mc
+tools/surface/cases/case0242_p_garage.spock mc_laws
 tools/surface/cases/case0243_p_garage_tie.spock mc
+tools/surface/cases/case0243_p_garage_tie.spock mc_laws
 tools/surface/cases/case0244_p_infinite.spock mc
+tools/surface/cases/case0244_p_infinite.spock mc_laws
 tools/surface/cases/case0247_p_meets.spock mc
 tools/surface/cases/case0250_p_inst_alias.spock mc
+tools/surface/cases/case0250_p_inst_alias.spock mc_laws
 tools/surface/cases/case0253_p_inst_map.spock mc
+tools/surface/cases/case0253_p_inst_map.spock mc_laws
 tools/surface/cases/case0254_p_inst_meets.spock mc
+tools/surface/cases/case0254_p_inst_meets.spock mc_laws
 tools/surface/cases/case0255_p_inst_noturbo.spock mc
+tools/surface/cases/case0255_p_inst_noturbo.spock mc_laws
 tools/surface/cases/case0256_p_inst_opt.spock mc
+tools/surface/cases/case0256_p_inst_opt.spock mc_laws
