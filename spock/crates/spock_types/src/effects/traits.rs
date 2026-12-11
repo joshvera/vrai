@@ -27,6 +27,10 @@ pub fn lift(file: &File) -> Option<File> {
     if effects.is_empty() {
         return None;
     }
+    // Rename type parameters apart from the items they spell, so that the substitutions
+    // below and in `resolve`, which match names by text, capture none of them.
+    let renamed = super::hygiene::rename_bound(file);
+    let file = renamed.as_ref().unwrap_or(file);
     let map: HashMap<String, String> =
         effects.iter().map(|t| (t.to_string(), t.to_string())).collect();
     let mut out = file.clone();

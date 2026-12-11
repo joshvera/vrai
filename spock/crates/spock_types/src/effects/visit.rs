@@ -4,8 +4,8 @@
 use std::collections::HashMap;
 
 use spock_syntax::ast::{
-    AnyBody, Binder, Block, Domain, Expr, ExprKind, File, FnItem, Item, Path, Stmt, TypeExpr,
-    TypeExprKind,
+    AnyBody, Binder, Block, Domain, Expr, ExprKind, File, FnItem, Item, Path, Payload, Stmt,
+    TypeExpr, TypeExprKind,
 };
 
 /// Calls `f` on `e` and every expression inside it, outermost first.
@@ -130,31 +130,30 @@ pub(super) struct Subst<'m> {
 
 impl Subst<'_> {
     pub(super) fn file(&self, file: &mut File) {
-        for item in &mut file.items {
-            match item {
-                Item::Struct(s) => {
-                    for f in &mut s.fields {
-                        self.ty(&mut f.ty);
-                    }
-                    for d in &mut s.derived {
-                        self.func(d);
-                    }
+        file.items.iter_mut().for_each(|item| self.item(item));
+    }
+
+    /// Substitutes in the types and bodies of `item`, a type declaration's definition aside.
+    pub(super) fn item(&self, item: &mut Item) {
+        match item {
+            Item::Struct(s) => {
+                for f in &mut s.fields {
+                    self.ty(&mut f.ty);
                 }
-                Item::Impl(i) => i.items.iter_mut().for_each(|f| self.func(f)),
-                Item::Trait(t) => {
-                    for m in &mut t.items {
-                        m.params.iter_mut().for_each(|p| self.ty(&mut p.ty));
-                        self.ty(&mut m.ret);
-                    }
+                for d in &mut s.derived {
+                    self.func(d);
                 }
-                Item::Fn(f) => self.func(f),
-                Item::Const(c) => self.ty(&mut c.ty),
-                Item::Type(_)
-                | Item::Use(_)
-                | Item::Spec(_)
-                | Item::Model(_)
-                | Item::Interface(_) => {}
             }
+            Item::Impl(i) => i.items.iter_mut().for_each(|f| self.func(f)),
+            Item::Trait(t) => {
+                for m in &mut t.items {
+                    m.params.iter_mut().for_each(|p| self.ty(&mut p.ty));
+                    self.ty(&mut m.ret);
+                }
+            }
+            Item::Fn(f) => self.func(f),
+            Item::Const(c) => self.ty(&mut c.ty),
+            Item::Type(_) | Item::Use(_) | Item::Spec(_) | Item::Model(_) | Item::Interface(_) => {}
         }
     }
 
@@ -189,6 +188,15 @@ impl Subst<'_> {
                 ts.iter_mut().for_each(|a| self.ty(a))
             }
             TypeExprKind::Range { .. } => {}
+        }
+    }
+
+    /// Substitutes in the types of a constructor's payload.
+    pub(super) fn payload(&self, p: &mut Payload) {
+        match p {
+            Payload::None => {}
+            Payload::Positional(ts) => ts.iter_mut().for_each(|t| self.ty(t)),
+            Payload::Named(fs) => fs.iter_mut().for_each(|f| self.ty(&mut f.ty)),
         }
     }
 
