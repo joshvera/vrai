@@ -7,6 +7,7 @@
 set -euo pipefail
 out=$(realpath -m "$1"); examples=$(realpath "$2"); jar=$(realpath "$3")
 tlccert=formal/Cert/.lake/build/bin/tlccert
+source tlc/verdict.sh
 mkdir -p "$out"
 failed=0
 results=()
@@ -29,11 +30,7 @@ for ex in tlc/examples/*/*.json; do
     fi
     # The certificate emitted anyway must fail the Lean check.
     python3 tlc/emit.py --force "$out/$b.world.json" "$out/$b.forced.json" > /dev/null
-    if "$tlccert" --world "$out/$b.world.json" "$out/$b.forced.json" | grep -q ": pass"; then
-      echo "$b: a forced certificate passed tlccert"; failed=1
-    else
-      echo "$b: the forced certificate fails tlccert"
-    fi
+    expect_refused "$b" "the forced certificate" "$tlccert" --world "$out/$b.world.json" "$out/$b.forced.json"
     continue
   fi
   [[ "$verdict" == holds ]] || { echo "$b: TLC's own check says $verdict"; failed=1; continue; }
@@ -50,11 +47,7 @@ import json, sys
 d = json.load(open(sys.argv[1])); d["world"] = json.load(open(sys.argv[2]))
 json.dump(d, open(sys.argv[3], "w"))
 PY
-if "$tlccert" "$out/forged.json" | grep -q ": pass"; then
-  echo "cache_weak: the cache certificate passed against the weakened world"; failed=1
-else
-  echo "cache_weak: no certificate, and the cache certificate fails against its world"
-fi
+expect_refused cache_weak "the cache certificate against the weakened world" "$tlccert" "$out/forged.json"
 # Changed example JSONs, specs, wrappers and configs: the fairness derivation refuses each.
 python3 tlc/fairness_negatives.py "$examples" "$jar" "$out/fairness-negatives" || failed=1
 for b in cache allocator ewd840 paxos_voting twophase; do

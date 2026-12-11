@@ -49,3 +49,6 @@ import Pipeline.Proofs.ElabConstrainedNative
 import Pipeline.Proofs.ElabWider
 import Pipeline.Proofs.ElabWiderNative
 import Pipeline.Proofs.ElabFx
+import Pipeline.Proofs.Nonvacuity
+import Pipeline.Proofs.NonvacuityTokenRing
+import Pipeline.Proofs.NonvacuityLossy

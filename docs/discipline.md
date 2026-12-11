@@ -29,7 +29,9 @@ that nothing relies on.
 | `TokenRingBag.pass_discipline_reach`, `deliver_discipline_reach`, `pass_good_reach`, `deliver_good_reach` | TokenRing.lean | the conclusion for `pass` at every node and for `deliver`, at every state the ring reaches (six states; the layer fixpoint is `layers_closed`), and a good run for each successor there |
 | `accepted_discipline_driver` | Instance.lean | `accepted_discipline` from boolean checks for any driver with `HSim`, `Total` and no loop; `accepted_discipline_checked` is its instance |
 | `hsim_table`, `driver_good_run` | Driver.lean | a table driver over its own state type simulates the model's handler when the kernel checks each row against the evaluator; each successor is the end of a good run under the driver where `Composed.Source.runs` lists one |
-| `TokenRingBag.pass_discipline_slot`, `deliver_discipline_slot`, `init_discipline_slot`, `pass_good_slot`, `deliver_good_slot`, `slot_pass_good_run`, `slot_init_good_run` | TokenRingSlot.lean | the conclusion and the good runs under a one-slot network with state `Option Nat` (six table rows), independent of the model's handler, for `pass`, `deliver` and `init` |
+| `TokenRingBag.pass_discipline_slot`, `deliver_discipline_slot`, `init_discipline_slot`, `pass_good_slot`, `deliver_good_slot`, `slot_pass_good_run`, `slot_init_good_run` | TokenRingSlot.lean | the conclusion and the good runs under a one-slot network with state `Option Nat` (six table rows), a state type and table separate from the model's handler, though each row is checked against the model's own evaluator, for `pass`, `deliver` and `init` |
+| `TokenRingBag.slot_reflects_deliver`, `slot_fair_subst`, `slotCycle_fair` | SlotFair.lean | `ir_fair_subst` with the slot network as the driver: `Reflects` on `deliver`, and a fair behaviour of it that delivers infinitely often |
+| `ESimWScope.esimW_iff_of_errFree`, `bag_esimW_iff`, `slot_not_esimW` | ESimWScope.lean | the scope of `ESimW`: against an error-free model handler it means "the driver never fails"; the slot network does not satisfy it |
 
 No `sorry`; the axioms are Lean's three (CI checks both, the token-ring instance included).
 

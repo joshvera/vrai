@@ -895,8 +895,9 @@ theorem wd_inv_sound {S : Type}
   exact ⟨hti.1, hti.2, ob.stepWd s hti, hwi.1, hwi.2, ob.safe s hti⟩
 
 /-- **Theorem 4.3 (Soundness of Two-Stage Premise Strengthening):**
-Discharging a verification condition without the `wd(Ind)(s)` premise strictly implies
-the full `wd(Ind)(s)`-guarded obligation. -/
+Discharging a verification condition without the `wd(Ind)(s)` premise implies
+the full `wd(Ind)(s)`-guarded obligation. This is weakening of a premise and holds for any
+three predicates; nothing about `wd` is used. -/
 theorem two_stage_strengthening_sound {S : Type}
     (TypeOK Ind wdInd : S → Prop) (ψ : S → S → Prop)
     (hStrong : ∀ s s', TypeOK s ∧ Ind s → ψ s s') :
@@ -934,7 +935,13 @@ def inI64 (n : Int) : Prop := -(2 ^ 63 : Int) ≤ n ∧ n ≤ (2 ^ 63 : Int) - 1
 /-- **Theorem 4.6 (Refinement of Overflow-Free `M_I64` by `M_Z`):**
 Whenever an `I64` transition system coincides with `M_Z` on all overflow-free states
 (`NoOverflow`), every overflow-free `I64` execution is reachable in `M_Z`; hence any
-safety invariant proved over `M_Z` holds on every overflow-free `I64` execution. -/
+safety invariant proved over `M_Z` holds on every overflow-free `I64` execution.
+
+Generic lemma: `I_64`, `R_64` and `NoOverflow` are arbitrary, and no machine integer occurs
+in the statement. The content of the paper's claim, that `TypedTLA`'s i64 steps agree with
+the `Int` steps where nothing overflows, is the hypothesis `hStepAgree`, which no theorem
+discharges for `TypedTLA`'s semantics. With `NoOverflow := fun _ => False` every hypothesis
+holds of any machine system. -/
 theorem math_int_refines_i64 {S : Type}
     {I_Z I_64 Inv NoOverflow : S → Prop} {R_Z R_64 : S → S → Prop}
     (hInitAgree : ∀ s, I_64 s → NoOverflow s → I_Z s)
