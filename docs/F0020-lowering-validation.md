@@ -137,7 +137,7 @@ checker right about the IR is right about `E`. Nothing is claimed when the IR ve
 **CI.** `ci/lowercheck.py --proved ci/lowercheck_proved.txt` fails unless the proved check
 passes for exactly the listed models.
 
-**Coverage today.** 140 of 244 models pass. Main added 6 models after the counts below were taken; 2 of them (`stock_ledger`) pass. Of the other 238, 5 lift and are compared: 3 differ in `next` (match steps with nested
+**Coverage today.** 140 of 244 models pass. Main added 6 models after the counts below were taken; 2 of them (`stock_ledger`) pass. Of the original 238, 138 pass; of their other 100, 5 lift and are compared: 3 differ in `next` (match steps with nested
 patterns, which the lift unfolds differently), 2 in normalisation. 95 are refused by the lift
 (`next` 38, `init` 32, invariants 19, assumptions 6). The refused code uses, most often: `len`
 on sets of integers, ranges, structs and tuples (by recursion in `elabModel`), `subsets`,
