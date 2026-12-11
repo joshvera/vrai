@@ -2839,10 +2839,11 @@ def instTysAt (depth : Nat) (key : String) (tys : List Ty) (span : Span) : M Ty 
     if let some t := (← get).monoTypes.lookup (key, tys) then return t
     let shown ← tys.mapM showTy
     let mangled := if tys.isEmpty then key else s!"{key}<{", ".intercalate shown}>"
-    let newDef (kind : DefKind) : M Nat := do
+    let newDef (unit : Nat) (kind : DefKind) : M Nat := do
       let id := (← get).types.size
       modify fun s => { s with
         types := s.types.push ⟨mangled, kind⟩
+        typeUnits := s.typeUnits.push unit
         monoTypes := ((key, tys), .def_ id) :: s.monoTypes
         monoOrigin := s.monoOrigin.insert id (key, tys) }
       return id
@@ -2856,7 +2857,7 @@ def instTysAt (depth : Nat) (key : String) (tys : List Ty) (span : Span) : M Ty 
       return out
     if let some (item, u) := (← get).genericStructs.get? key then
       let sub := (item.typeParams.map (·.text)).zip tys
-      let id ← newDef (.struct [])
+      let id ← newDef u (.struct [])
       let fs ← inUnit u (withSubst sub (fieldsOf item.fields))
       setKind id (.struct fs)
       return .def_ id
@@ -2873,7 +2874,7 @@ def instTysAt (depth : Nat) (key : String) (tys : List Ty) (span : Span) : M Ty 
         monoTypes := ((key, tys), t) :: s.monoTypes }
       return t
     | .variant decls =>
-      let id ← newDef (.variant [])
+      let id ← newDef u (.variant [])
       let ctors ← inUnit u <| withSubst sub do
         let mut ctors : List Ctor := []
         for d in decls do
