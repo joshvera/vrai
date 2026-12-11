@@ -87,6 +87,9 @@ mutual
       | "Path" => do
         let xs ← arr v
         pure (.path (← decodePath (← at_ xs 0)) (← list decodeTypeExpr (← at_ xs 1)))
+      | "AnyTrait" => do
+        let xs ← arr v
+        pure (.anyTrait (← decodePath (← at_ xs 0)) (← list decodeTypeExpr (← at_ xs 1)))
       | "Tuple" => return .tuple (← list decodeTypeExpr v)
       | "Range" => return .range (← decodeExpr (← fld v "lo")) (← decodeExpr (← fld v "hi")) (← bool (← fld v "inclusive"))
       | _ => throw s!"unknown TypeExprKind {k}"
@@ -155,6 +158,7 @@ mutual
       | "Int" => ExprKind.int <$> int v
       | "BitVec" => ExprKind.bitVec <$> str v
       | "Path" => ExprKind.path <$> decodePath v
+      | "GenericPath" => return .genericPath (← decodePath (← fld v "path")) (← list decodeTypeExpr (← fld v "type_args")) (← opt decodeIdent (← fld v "member"))
       | "SelfValue" => pure .selfValue
       | "Hole" => pure .hole
       | "Tuple" => ExprKind.tuple <$> list e v
@@ -164,7 +168,7 @@ mutual
       | "MapOf" => return .mapOf (← e (← fld v "key")) (← e (← fld v "value")) (← binders v)
       | "Seq" => ExprKind.seq <$> list e v
       | "SeqOf" => return .seqOf (← e (← fld v "value")) (← binders v) (← opt e (← fld v "filter"))
-      | "Struct" => return .struct (← decodePath (← fld v "path")) (← list (pair decodeIdent (opt e)) (← fld v "fields")) (← opt e (← fld v "base"))
+      | "Struct" => return .struct (← decodePath (← fld v "path")) (← list decodeTypeExpr (← fld v "type_args")) (← list (pair decodeIdent (opt e)) (← fld v "fields")) (← opt e (← fld v "base"))
       | "Call" => return .call (← e (← fld v "callee")) (← list decodeArg (← fld v "args"))
       | "Method" => return .method (← e (← fld v "receiver")) (← decodeIdent (← fld v "method")) (← list decodeArg (← fld v "args"))
       | "Field" => return .field (← e (← fld v "base")) (← decodeIdent (← fld v "field"))
@@ -204,8 +208,14 @@ def decodeFnKind (j : Json) : D FnKind := do
   | "Fn" => pure .fn | "Action" => pure .action
   | k => throw s!"unknown FnKind {k}"
 
+def decodeSelfParam (j : Json) : D SelfParam := do
+  let mode ← match ← str (← fld j "mode") with
+    | "Move" => pure SelfMode.move | "Borrow" => pure .borrow
+    | k => throw s!"unknown SelfMode {k}"
+  return { mode, span := ← decodeSpan (← fld j "span") }
+
 def decodeFnItem (j : Json) : D FnItem :=
-  return { kind := ← decodeFnKind (← fld j "kind"), name := ← decodeIdent (← fld j "name"), selfParam := ← opt decodeSpan (← fld j "self_param"), params := ← list decodeParam (← fld j "params"), ret := ← decodeTypeExpr (← fld j "ret"), body := ← decodeBlock (← fld j "body"), span := ← decodeSpan (← fld j "span") }
+  return { isSpec := ← bool (← fld j "is_spec"), kind := ← decodeFnKind (← fld j "kind"), name := ← decodeIdent (← fld j "name"), selfParam := ← opt decodeSelfParam (← fld j "self_param"), params := ← list decodeParam (← fld j "params"), ret := ← decodeTypeExpr (← fld j "ret"), body := ← decodeBlock (← fld j "body"), span := ← decodeSpan (← fld j "span") }
 
 def decodeModelEntry (j : Json) : D ModelEntry := do
   let (k, v) ← variant j
@@ -218,7 +228,7 @@ def decodeModelEntry (j : Json) : D ModelEntry := do
   | "Refines" =>
     let r := fun x => return ({ spec := ← decodePath (← fld x "spec"), map := ← decodePath (← fld x "map"), span := ← decodeSpan (← fld x "span") } : Refinement)
     return .refines (← list r (← fld v "refinements")) span
-  | "Handler" => return .handler (← decodeIdent (← fld v "iface")) (← decodeIdent (← fld v "handler")) span
+  | "Type" => return .type (← decodePath (← fld v "ty")) (← list decodeTypeExpr (← fld v "ty_args")) (← decodeTypeExpr (← fld v "target")) span
   | _ => throw s!"unknown ModelEntry {k}"
 
 def decodeItem (j : Json) : D Item := do
@@ -235,7 +245,14 @@ def decodeItem (j : Json) : D Item := do
       | "Type" => return Given.type (← decodeIdent (← fld gv "name")) (← decodeTypeExpr (← fld gv "ty")) gs
       | "Const" => return Given.const (← decodeIdent (← fld gv "name")) (← decodeExpr (← fld gv "value")) gs
       | _ => throw s!"unknown Given {gk}"
-    return .use { module, alias := ← opt decodeIdent (← fld v "alias"), givens := ← list given (← fld v "givens"), span }
+    let sel := fun x => return ({ name := ← decodeIdent (← fld x "name"), alias := ← opt decodeIdent (← fld x "alias"), span := ← decodeSpan (← fld x "span") } : UseSelect)
+    let (ik, iv) ← variant (← fld v "imports")
+    let imports ← match ik with
+      | "Path" => pure UseImports.path
+      | "Glob" => pure UseImports.glob
+      | "List" => UseImports.list <$> list sel iv
+      | _ => throw s!"unknown UseImports {ik}"
+    return .use { module, alias := ← opt decodeIdent (← fld v "alias"), imports, givens := ← list given (← fld v "givens"), span }
   | "Const" => return .const { name := ← decodeIdent (← fld v "name"), ty := ← decodeTypeExpr (← fld v "ty"), value := ← opt decodeExpr (← fld v "value"), span }
   | "Type" =>
     let (dk, dv) ← variant (← fld v "def")
@@ -252,14 +269,17 @@ def decodeItem (j : Json) : D Item := do
       | "Variant" => TypeDef.variant <$> list ctor dv
       | "Alias" => TypeDef.alias <$> decodeTypeExpr dv
       | _ => throw s!"unknown TypeDef {dk}"
-    return .type { name := ← decodeIdent (← fld v "name"), def_, span }
-  | "Struct" => return .struct { name := ← decodeIdent (← fld v "name"), fields := ← list decodeFieldDecl (← fld v "fields"), derived := ← list decodeFnItem (← fld v "derived"), span }
-  | "Impl" => return .impl { ty := ← decodeIdent (← fld v "ty"), items := ← list decodeFnItem (← fld v "items"), span }
+    return .type { name := ← decodeIdent (← fld v "name"), typeParams := ← list decodeIdent (← fld v "type_params"), def_, span }
+  | "Struct" => return .struct { name := ← decodeIdent (← fld v "name"), typeParams := ← list decodeIdent (← fld v "type_params"), fields := ← list decodeFieldDecl (← fld v "fields"), derived := ← list decodeFnItem (← fld v "derived"), span }
+  | "Trait" =>
+    let m := fun x => return ({ isSpec := ← bool (← fld x "is_spec"), kind := ← decodeFnKind (← fld x "kind"), name := ← decodeIdent (← fld x "name"), selfParam := ← opt decodeSelfParam (← fld x "self_param"), params := ← list decodeParam (← fld x "params"), ret := ← decodeTypeExpr (← fld x "ret"), span := ← decodeSpan (← fld x "span") } : TraitMethod)
+    return .trait { name := ← decodeIdent (← fld v "name"), typeParams := ← list decodeIdent (← fld v "type_params"), items := ← list m (← fld v "items"), span }
+  | "Impl" => return .impl { typeParams := ← list decodeIdent (← fld v "type_params"), traitPath := ← opt decodePath (← fld v "trait_path"), traitArgs := ← list decodeTypeExpr (← fld v "trait_args"), ty := ← decodeIdent (← fld v "ty"), tyArgs := ← list decodeTypeExpr (← fld v "ty_args"), items := ← list decodeFnItem (← fld v "items"), span }
   | "Fn" => Item.fn <$> decodeFnItem v
   | "Spec" => return .spec { name := ← decodeIdent (← fld v "name"), entries := ← list decodeModelEntry (← fld v "entries"), span }
   | "Model" => return .model { name := ← decodeIdent (← fld v "name"), base := ← opt decodeIdent (← fld v "base"), entries := ← list decodeModelEntry (← fld v "entries"), span }
   | "Interface" =>
-    let op := fun o => return ({ name := ← decodeIdent (← fld o "name"), selfParam := ← opt decodeSpan (← fld o "self_param"), params := ← list decodeParam (← fld o "params"), ret := ← decodeTypeExpr (← fld o "ret"), span := ← decodeSpan (← fld o "span") } : OpDecl)
+    let op := fun o => return ({ name := ← decodeIdent (← fld o "name"), kind := ← decodeFnKind (← fld o "kind"), selfParam := ← opt decodeSpan (← fld o "self_param"), read := ← bool (← fld o "read"), spec := ← bool (← fld o "spec"), params := ← list decodeParam (← fld o "params"), ret := ← decodeTypeExpr (← fld o "ret"), span := ← decodeSpan (← fld o "span") } : OpDecl)
     return .interface { name := ← decodeIdent (← fld v "name"), ops := ← list op (← fld v "ops"), span }
   | _ => throw s!"unknown Item {k}"
 
@@ -298,6 +318,7 @@ mutual
     | .mk k s =>
       let kind := match k with
         | .path p args => tag "Path" (.arr #[encPath p, jlist encTypeExpr args])
+        | .anyTrait p args => tag "AnyTrait" (.arr #[encPath p, jlist encTypeExpr args])
         | .tuple xs => tag "Tuple" (jlist encTypeExpr xs)
         | .range lo hi inc => tag "Range" (obj [("lo", encExpr lo), ("hi", encExpr hi), ("inclusive", .bool inc)])
       obj [("kind", kind), ("span", encSpan s)]
@@ -352,6 +373,7 @@ mutual
         | .int n => tag "Int" (jint n)
         | .bitVec l => tag "BitVec" (.str l)
         | .path p => tag "Path" (encPath p)
+        | .genericPath p ts m => tag "GenericPath" (obj [("path", encPath p), ("type_args", jlist encTypeExpr ts), ("member", jopt encIdent m)])
         | .selfValue => "SelfValue"
         | .hole => "Hole"
         | .tuple xs => tag "Tuple" (jlist e xs)
@@ -361,7 +383,7 @@ mutual
         | .mapOf k v b => tag "MapOf" (obj [("key", e k), ("value", e v), ("binders", bs b)])
         | .seq xs => tag "Seq" (jlist e xs)
         | .seqOf v b f => tag "SeqOf" (obj [("value", e v), ("binders", bs b), ("filter", jopt e f)])
-        | .struct p fs b => tag "Struct" (obj [("path", encPath p),
+        | .struct p ts fs b => tag "Struct" (obj [("path", encPath p), ("type_args", jlist encTypeExpr ts),
             ("fields", jlist (fun (i, x) => .arr #[encIdent i, jopt e x]) fs), ("base", jopt e b)])
         | .call c a => tag "Call" (obj [("callee", e c), ("args", jlist encArg a)])
         | .method r m a => tag "Method" (obj [("receiver", e r), ("method", encIdent m), ("args", jlist encArg a)])
@@ -389,9 +411,14 @@ end
 def encFieldDecl (f : FieldDecl) : Json :=
   obj [("name", encIdent f.name), ("ty", encTypeExpr f.ty), ("span", encSpan f.span)]
 
+def encFnKind : FnKind → Json | .fn => "Fn" | .action => "Action"
+
+def encSelfParam (p : SelfParam) : Json :=
+  obj [("mode", match p.mode with | .move => "Move" | .borrow => "Borrow"), ("span", encSpan p.span)]
+
 def encFnItem (f : FnItem) : Json :=
-  obj [("kind", .str (match f.kind with | .fn => "Fn" | .action => "Action")), ("name", encIdent f.name),
-       ("self_param", jopt encSpan f.selfParam), ("params", jlist encParam f.params),
+  obj [("is_spec", .bool f.isSpec), ("kind", encFnKind f.kind), ("name", encIdent f.name),
+       ("self_param", jopt encSelfParam f.selfParam), ("params", jlist encParam f.params),
        ("ret", encTypeExpr f.ret), ("body", encBlock f.body), ("span", encSpan f.span)]
 
 def encModelEntry : ModelEntry → Json
@@ -401,12 +428,18 @@ def encModelEntry : ModelEntry → Json
   | .spec p s => tag "Spec" (obj [("spec", encPath p), ("span", encSpan s)])
   | .refines rs s => tag "Refines" (obj [("refinements", jlist (fun r =>
       obj [("spec", encPath r.spec), ("map", encPath r.map), ("span", encSpan r.span)]) rs), ("span", encSpan s)])
-  | .handler i h s => tag "Handler" (obj [("iface", encIdent i), ("handler", encIdent h), ("span", encSpan s)])
+  | .type t args target s => tag "Type" (obj [("ty", encPath t), ("ty_args", jlist encTypeExpr args),
+      ("target", encTypeExpr target), ("span", encSpan s)])
 
 def encItem : Item → Json
   | .use u => tag "Use" (obj [("module", obj [("dirs", jlist encIdent u.module.dirs),
         ("file", encIdent u.module.file), ("span", encSpan u.module.span)]),
       ("alias", jopt encIdent u.alias),
+      ("imports", match u.imports with
+        | .path => "Path"
+        | .glob => "Glob"
+        | .list xs => tag "List" (jlist (fun x => obj [("name", encIdent x.name), ("alias", jopt encIdent x.alias),
+            ("span", encSpan x.span)]) xs)),
       ("givens", jlist (fun
         | .type n t s => tag "Type" (obj [("name", encIdent n), ("ty", encTypeExpr t), ("span", encSpan s)])
         | .const n v s => tag "Const" (obj [("name", encIdent n), ("value", encExpr v), ("span", encSpan s)])) u.givens),
@@ -423,17 +456,23 @@ def encItem : Item → Json
             | .named fs => tag "Named" (jlist encFieldDecl fs)
           obj [("name", encIdent c.name), ("payload", p), ("span", encSpan c.span)]) cs)
       | .alias ty => tag "Alias" (encTypeExpr ty)
-    tag "Type" (obj [("name", encIdent t.name), ("def", def_), ("span", encSpan t.span)])
-  | .struct s => tag "Struct" (obj [("name", encIdent s.name), ("fields", jlist encFieldDecl s.fields),
+    tag "Type" (obj [("name", encIdent t.name), ("type_params", jlist encIdent t.typeParams), ("def", def_), ("span", encSpan t.span)])
+  | .struct s => tag "Struct" (obj [("name", encIdent s.name), ("type_params", jlist encIdent s.typeParams), ("fields", jlist encFieldDecl s.fields),
       ("derived", jlist encFnItem s.derived), ("span", encSpan s.span)])
-  | .impl i => tag "Impl" (obj [("ty", encIdent i.ty), ("items", jlist encFnItem i.items), ("span", encSpan i.span)])
+  | .trait t => tag "Trait" (obj [("name", encIdent t.name), ("type_params", jlist encIdent t.typeParams),
+      ("items", jlist (fun m => obj [("is_spec", .bool m.isSpec), ("kind", encFnKind m.kind), ("name", encIdent m.name),
+        ("self_param", jopt encSelfParam m.selfParam), ("params", jlist encParam m.params), ("ret", encTypeExpr m.ret),
+        ("span", encSpan m.span)]) t.items), ("span", encSpan t.span)])
+  | .impl i => tag "Impl" (obj [("type_params", jlist encIdent i.typeParams), ("trait_path", jopt encPath i.traitPath),
+      ("trait_args", jlist encTypeExpr i.traitArgs), ("ty", encIdent i.ty), ("ty_args", jlist encTypeExpr i.tyArgs), ("items", jlist encFnItem i.items), ("span", encSpan i.span)])
   | .fn f => tag "Fn" (encFnItem f)
   | .spec s => tag "Spec" (obj [("name", encIdent s.name), ("entries", jlist encModelEntry s.entries),
       ("span", encSpan s.span)])
   | .model m => tag "Model" (obj [("name", encIdent m.name), ("base", jopt encIdent m.base),
       ("entries", jlist encModelEntry m.entries), ("span", encSpan m.span)])
   | .interface i => tag "Interface" (obj [("name", encIdent i.name), ("ops", jlist (fun o =>
-      obj [("name", encIdent o.name), ("self_param", jopt encSpan o.selfParam), ("params", jlist encParam o.params),
+      obj [("name", encIdent o.name), ("kind", encFnKind o.kind), ("self_param", jopt encSpan o.selfParam),
+           ("read", .bool o.read), ("spec", .bool o.spec), ("params", jlist encParam o.params),
            ("ret", encTypeExpr o.ret), ("span", encSpan o.span)]) i.ops), ("span", encSpan i.span)])
 
 def encFile (f : File) : Json := obj [("items", jlist encItem f.items)]
