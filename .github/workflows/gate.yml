@@ -193,9 +193,12 @@ jobs:
     if: needs.changes.outputs.parser-roundtrip == 'true'
     uses: ./.github/workflows/parser-roundtrip.yml
 
+  # Not a gate for now: about 75 minutes, so it runs only on pushes to main (or by hand,
+  # workflow_dispatch on pipeline.yml), and `required` does not wait for it. A failure still
+  # marks the push's Gate run failed. Back into `required` once the job is fast.
   pipeline:
     needs: changes
-    if: needs.changes.outputs.pipeline == 'true'
+    if: needs.changes.outputs.pipeline == 'true' && github.event_name == 'push'
     uses: ./.github/workflows/pipeline.yml
 
   spock:
@@ -231,7 +234,7 @@ jobs:
 
   required:
     if: always()
-    needs: [changes, diffo, discipline, lean, parser-roundtrip, pipeline, spock, spockir, surface, tlc-certificates, tree-sitter, verdicts]
+    needs: [changes, diffo, discipline, lean, parser-roundtrip, spock, spockir, surface, tlc-certificates, tree-sitter, verdicts]
     runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     steps:
       - name: every suite passed or was skipped for its paths
