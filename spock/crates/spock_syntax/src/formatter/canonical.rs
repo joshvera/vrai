@@ -11,45 +11,30 @@
 //!
 //! Parentheses around a literal record receiver are likewise redundant in `S { ... }.f()`.
 //! Only those pairs are candidates; comment-adjacent or context-required parentheses stay.
+//! A context requires them where a record may not start, as in an `if` condition or a binder
+//! domain: `sum x in (S { y }).f()` without them is `sum x in S { y }` called with `.f()`.
+//! Rather than track those contexts, the rewrite must parse back to the same tree as the
+//! source with only its choices flattened.
 
 use super::{layout::Layout, trivia::Stream};
-use crate::{Diagnostic, Span, parse};
+use crate::{Diagnostic, Span, ast::File, parse};
 
 /// Remove redundant wrappers, keeping any record parentheses needed to parse the context.
-pub(super) fn simplify(stream: &Stream<'_>, layout: &Layout) -> Result<Option<String>, Diagnostic> {
-    let mut removed: Vec<usize> = layout
+pub(super) fn simplify(
+    stream: &Stream<'_>,
+    file: &File,
+    layout: &Layout,
+) -> Result<Option<String>, Diagnostic> {
+    let free = |tokens: &[usize]| !tokens.iter().any(|&token| stream.comment_beside(token));
+    let choices: Vec<usize> = layout
         .redundant_choices
         .iter()
         .map(|choice| [choice.any, choice.open, choice.close])
-        .filter(|tokens| !tokens.iter().any(|&token| stream.comment_beside(token)))
+        .filter(|tokens| free(tokens))
         .flatten()
         .collect();
-    let choices = removed.clone();
-    removed.extend(
-        layout
-            .record_parens
-            .iter()
-            .filter(|pair| !pair.iter().any(|&token| stream.comment_beside(token)))
-            .flatten()
-            .copied(),
-    );
-    if removed.is_empty() {
-        return Ok(None);
-    }
-    removed.sort_unstable();
-    removed.dedup();
-    let mut flat = without_tokens(stream, &removed);
-    // A record in an if condition needs parentheses to distinguish it from the then block.
-    // Keep all record parentheses in that case, rather than refusing a valid source file.
-    if parse(&flat).is_err() {
-        removed = choices;
-        if removed.is_empty() {
-            return Ok(None);
-        }
-        removed.sort_unstable();
-        removed.dedup();
-        flat = without_tokens(stream, &removed);
-    }
+    let parens: Vec<usize> =
+        layout.record_parens.iter().filter(|pair| free(*pair)).flatten().copied().collect();
     let refused = || {
         Diagnostic::new(
             Span::default(),
@@ -57,11 +42,38 @@ pub(super) fn simplify(stream: &Stream<'_>, layout: &Layout) -> Result<Option<St
              or comments; source left unchanged",
         )
     };
+    let shape = |source: &str| parse(source).ok().map(|tree| tree.shape());
+    // Flattening a choice changes the tree on purpose; removing record parentheses must not.
+    let (mut removed, mut flat, expected) = if choices.is_empty() {
+        (Vec::new(), None, file.shape())
+    } else {
+        let removed = sorted(choices);
+        let flat = without_tokens(stream, &removed);
+        let expected = shape(&flat).ok_or_else(refused)?;
+        (removed, Some(flat), expected)
+    };
+    if !parens.is_empty() {
+        let all = sorted(removed.iter().chain(&parens).copied().collect());
+        let candidate = without_tokens(stream, &all);
+        // Where a record may not start, as in an `if` condition or a binder domain, the
+        // parentheses are needed: without them the source fails to parse or parses to another
+        // tree. Keep all record parentheses then, rather than refusing a valid source file.
+        if shape(&candidate).is_some_and(|got| got == expected) {
+            (removed, flat) = (all, Some(candidate));
+        }
+    }
+    let Some(flat) = flat else { return Ok(None) };
     let after = Stream::new(&flat).map_err(|_| refused())?;
-    if !stream.same_source_without(&removed, &after) || parse(&flat).is_err() {
+    if !stream.same_source_without(&removed, &after) {
         return Err(refused());
     }
     Ok(Some(flat))
+}
+
+fn sorted(mut tokens: Vec<usize>) -> Vec<usize> {
+    tokens.sort_unstable();
+    tokens.dedup();
+    tokens
 }
 
 /// The source with each of the sorted tokens `removed` replaced by a space, which keeps the

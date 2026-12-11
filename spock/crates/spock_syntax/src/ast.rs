@@ -8,6 +8,24 @@ pub struct File {
     pub items: Vec<Item>,
 }
 
+impl File {
+    /// The tree as `Debug` prints it, with every span printed as `Span`: two parses of the
+    /// same tokens at different offsets have the same shape. Names and literals hold no `{`.
+    pub fn shape(&self) -> String {
+        let debug = format!("{self:?}");
+        let mut out = String::with_capacity(debug.len());
+        let mut rest = debug.as_str();
+        while let Some(i) = rest.find("Span { lo: ") {
+            out.push_str(&rest[..i]);
+            let end = rest[i..].find('}').expect("a span closes");
+            out.push_str("Span");
+            rest = &rest[i + end + 1..];
+        }
+        out.push_str(rest);
+        out
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Ident {
     pub text: String,
