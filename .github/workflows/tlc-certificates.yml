@@ -12,9 +12,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      # Pinned inputs. TLC's v1.8.0 release is rolling, so the jar's digest is checked: when the
-      # release moves, update TLC_SHA256 deliberately (and the numbers in F0016).
-      TLC_SHA256: 28db9aefb82351b746c3d87cfab58a9c82ae704ebcc9ee7544b79e68462d6f1b
+      # Pinned inputs. TLC's v1.8.0 release is rolling (rebuilt from tlaplus master), so the jar's
+      # digest is checked: when the release moves, update TLC_SHA256 deliberately (and the
+      # numbers in F0016). This digest is the build of tlaplus 6926ea7 (2026-12-11T00:53Z). The
+      # stable v1.7.4 jar can't replace it: its SANY XML export has no `originalOperator`,
+      # which tlc/fairness.py reads.
+      TLC_SHA256: 774754af3f523cc7c33185fe54af8db09323031c838aa04f27722340254a9017
       EXAMPLES_COMMIT: efba04f0a2b0bafea3959d7564c0a3d4019b1cea
       TLAPM_COMMIT: b16145321187c954de9e7415f414db333088fbcd
       COMMUNITY_COMMIT: debd73dfc00836b85ce6691ca6a1273c4308f68c
