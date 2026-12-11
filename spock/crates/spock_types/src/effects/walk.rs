@@ -197,6 +197,32 @@ impl<'e, 'f> Walk<'e, 'f> {
         }
     }
 
+    /// Whether `receiver`, the value of slot `i`, is the handler in hand now, so that a read
+    /// may take it; the name it was used up under if not.
+    fn in_hand(&self, i: usize, receiver: &Expr) -> Result<(), String> {
+        let slot = &self.slots[i];
+        let ok = match &receiver.kind {
+            ExprKind::Index { .. } | ExprKind::Field { .. } => slot.holder == Holder::Field,
+            ExprKind::Path(p) => slot.holder == Holder::Local(p.text()),
+            _ => false,
+        };
+        ok.then_some(()).ok_or_else(|| match &receiver.kind {
+            ExprKind::Field { field, .. } => field.text.clone(),
+            ExprKind::Path(p) => p.text(),
+            _ => format!("{}[..]", slot.field.unwrap_or("this")),
+        })
+    }
+
+    fn used_up<T>(&self, span: Span, name: &str, iface: &str) -> R<T> {
+        err(
+            span,
+            format!(
+                "{name} is a {iface} that an operation already used: the next operation \
+                 takes the {iface} the last one returned"
+            ),
+        )
+    }
+
     fn opaque<T>(&self, span: Span, iface: &str) -> R<T> {
         err(
             span,
@@ -213,13 +239,47 @@ impl<'e, 'f> Walk<'e, 'f> {
         // The state values seen in a place that may hold one, by address.
         let mut allowed: HashSet<*const Expr> = HashSet::new();
         let in_handler = self.owner.is_some_and(|o| self.e.handlers.contains(o));
+        // Handler values in hand that receive a read (`self.net.pending()`), by address.
+        let mut read: HashSet<*const Expr> = HashSet::new();
         let mut v = |x: &'f Expr| {
             if found.is_some() {
                 return;
             }
             if let Some(i) = self.slot_of(x) {
-                found = Some(self.opaque(x.span, self.slots[i].iface));
+                if !read.contains(&(x as *const Expr)) {
+                    found = Some(self.opaque(x.span, self.slots[i].iface));
+                }
                 return;
+            }
+            if let ExprKind::Method { receiver, method, .. } = &x.kind
+                && let Some(i) = self.slot_of(receiver)
+                && let Some(op) = self.e.op(self.slots[i].iface, &method.text)
+                && op.read
+            {
+                if op.spec {
+                    found = Some(err(
+                        method.span,
+                        format!(
+                            "{} is a `spec fn`: only invariants, properties and refinement \
+                             mappings read it",
+                            method.text
+                        ),
+                    ));
+                    return;
+                }
+                if let Err(name) = self.in_hand(i, receiver) {
+                    found = Some(self.used_up(receiver.span, &name, self.slots[i].iface));
+                    return;
+                }
+                read.insert(&**receiver as *const Expr);
+                // `self.net.pending()` reads `self` only through its handler.
+                let field = match &receiver.kind {
+                    ExprKind::Index { base, .. } => base,
+                    _ => receiver,
+                };
+                if let ExprKind::Field { base, .. } = &field.kind {
+                    allowed.insert(&**base as *const Expr);
+                }
             }
             match &x.kind {
                 ExprKind::Field { base, field } if self.is_state(base) => {
@@ -458,8 +518,11 @@ impl<'e, 'f> Walk<'e, 'f> {
             && let Some(iface) =
                 self.e.ifaces.get_key_value(p.segments[0].text.as_str()).map(|(k, _)| *k)
         {
-            if p.segments[1].text != "new" {
-                return err(p.span, format!("{}'s operations other than `new` take `self`", iface));
+            if self.e.op(iface, &p.segments[1].text).is_none_or(|op| op.self_param.is_some()) {
+                return err(
+                    p.span,
+                    format!("{iface}'s operations other than its constructor take `self`"),
+                );
             }
             if !self.init {
                 return err(value.span, format!("only the model's `init` makes a {iface}"));
@@ -525,6 +588,7 @@ impl<'e, 'f> Walk<'e, 'f> {
         // `let (h, r) = recv.op(..);`
         if let ExprKind::Method { receiver, method, args } = &value.kind
             && let Some(slot) = self.slot_of(receiver)
+            && !self.e.op(self.slots[slot].iface, &method.text).is_some_and(|op| op.read)
         {
             let iface = self.slots[slot].iface;
             let Some(op) = self.e.op(iface, &method.text) else {
@@ -665,7 +729,7 @@ impl<'e, 'f> Walk<'e, 'f> {
                 self.step(&parts[0])?;
                 parts[1..].iter().try_for_each(|p| self.expr(p))
             }
-            ExprKind::Struct { path, fields, base } if self.yields(path) => {
+            ExprKind::Struct { path, fields, base, .. } if self.yields(path) => {
                 self.put_back(e.span, fields, base.as_deref())
             }
             ExprKind::Method { receiver, method, args } if self.slot_of(receiver).is_some() => {

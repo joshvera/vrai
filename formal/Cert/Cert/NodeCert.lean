@@ -32,6 +32,16 @@ theorem allIdx_get {α : Type u} {p : Nat → α → Bool} :
       have := allIdx_get h.2 j (by simpa using hj)
       simpa [Nat.add_assoc, Nat.add_comm 1 j] using this
 
+theorem allIdx_of_get {α : Type u} {p : Nat → α → Bool} :
+    ∀ {L : List α} {k : Nat}, (∀ j (h : j < L.length), p (k + j) L[j] = true) → allIdx p L k = true
+  | [], _, _ => rfl
+  | a :: L, k, h => by
+    simp only [allIdx, Bool.and_eq_true]
+    refine ⟨by have := h 0 (by simp); rwa [Nat.add_zero, List.getElem_cons_zero] at this,
+      allIdx_of_get fun j hj => ?_⟩
+    have := h (j + 1) (by simpa using hj)
+    simpa [Nat.add_assoc, Nat.add_comm 1 j] using this
+
 /-- Executable side of a pair of fair specs. Directions: enumerations complete, abstract
     tests sound, `A`-enabledness complete, helper steps complete, helper enabledness sound. -/
 structure LiveOracle (σ : Type u) (τ : Type v) (O : Type w) (ι : Type x) (κ : Type y) where

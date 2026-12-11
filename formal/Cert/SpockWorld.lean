@@ -6,7 +6,7 @@ import Std.Data.HashMap
 that `spock check --certificate` wrote, for the Spock/TLC differential (`tlc/differential.py`).
 
 The concrete graph is the certificate's states with the model's steps (`World.succL`), as
-`spockcert` aligns them. Each state's image is `World.f`, evaluated here by the Lean IR
+`load` aligns them (`Cert/SpockLoad.lean`). Each state's image is `World.f`, evaluated here by the Lean IR
 evaluator; the abstract graph is every state reachable from the spec's initial states
 (`absInits`, `absSucc`), plus a fresh node with no steps for an image that is none of them,
 as `tlc/dump.py` does. Edge labels: 0 for a step, and one label per fairness instance on
@@ -70,24 +70,21 @@ def main (args : List String) : IO UInt32 := do
   let [inp, outp] := args | do IO.eprintln "usage: spockworld CERT.json OUT.json"; return 2
   let l ← load inp
   let w := l.w
-  let st := l.F.st
+  let st := l.st
   -- The translation must be of exactly Spock's graph: every model step the evaluator
   -- generates is a certificate edge (`load` marks a missing one with `st.size`), every
   -- certificate edge between distinct states is a model step (`load` drops others), every
   -- initial state is a certificate node, and no evaluator call the World reads failed
   -- (`World.total`; an error would read as "no steps").
-  let doc ← readJson inp
-  let ejs := (← liftD "edges" (do arr (← field (← field doc "certificate") "edges"))).toArray
   let fail (msg : String) : IO UInt32 := do IO.eprintln s!"{inp}: {msg}"; return 1
   for h : n in [0:st.size] do
-    let tgt := l.F.tgt.getD n #[]
+    let tgt := l.tgt.getD n #[]
     if tgt.contains st.size then return ← fail s!"state {n}: a model step that is no certificate node"
-    let raw ← liftD "edges" (do (← arr (ejs.getD n Json.null)).mapM nat)
-    let raw := (raw.filter (· ≠ n)).eraseDups
+    let raw := (((l.edges.getD n #[]).toList).filter (· ≠ n)).eraseDups
     unless raw.length == tgt.toList.eraseDups.length && raw.all tgt.contains do
       return ← fail s!"state {n}: the certificate's edges are not the model's steps"
-  if l.F.ini.contains st.size then return ← fail "an initial state that is no certificate node"
-  unless w.total l.F do return ← fail "an evaluator call failed (World.total)"
+  if l.ini.contains st.size then return ← fail "an initial state that is no certificate node"
+  unless w.total st do return ← fail "an evaluator call failed (World.total)"
   -- Abstract nodes: the reachable abstract states, then the unreached images.
   let mut a := abstractStates w
   let reachable := a.vals.size
@@ -100,7 +97,7 @@ def main (args : List String) : IO UInt32 := do
   let labels := #["step"] ++ w.spec.map (instName "spec") ++ w.helpers.map (instName "helper")
   let mut csucc := #[]
   for h : n in [0:st.size] do
-    let targets := (l.F.tgt.getD n #[]).toList
+    let targets := (l.tgt.getD n #[]).toList
     let succ := targets.map fun t => (st.getD t default, t)
     match row w w.helpers (1 + ns) st[n] succ with
     | .ok r => csucc := csucc.push (Json.arr r)
@@ -114,7 +111,7 @@ def main (args : List String) : IO UInt32 := do
     | .ok r => asucc := asucc.push (Json.arr r)
     | .error e => do IO.eprintln s!"abstract state {n}: {e}"; return 1
   let ainit := (w.absInits.filterMap a.get).eraseDups
-  let cinit := l.F.ini.toList.filter (· < st.size)
+  let cinit := l.ini.toList.filter (· < st.size)
   let insts (kind : String) (xs : Array Inst) (base : Nat) := Json.arr <| xs.mapIdx fun k i =>
     Json.mkObj [("name", instName kind i), ("labels", Json.arr #[base + k]), ("strong", i.strong),
       ("fairness", i.fairness), ("binders", Json.arr (i.binders.toArray.map encodeVal))]

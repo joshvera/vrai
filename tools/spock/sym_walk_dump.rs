@@ -1,4 +1,4 @@
-//! Dev-only (lives in joshvera/spock-composed-semantics tools/spock, copied in by CI): random
+//! Dev-only (lives in joshvera/vrai tools/spock, copied in by CI): random
 //! walks of the models that declare a symmetry, run by the engine's code compiled for that
 //! symmetry, for `ci/symdiff.py`. The engine refuses to walk such a model (`Refused::Symmetry`:
 //! a walk would not visit the states a check keeps), so CI deletes that refusal in its copy of
@@ -25,7 +25,7 @@ fn main() {
             if program.model.symmetry.is_empty() {
                 continue;
             }
-            let options = spock_engine::report::Options { workers: 1, progress: false, max_distinct: Some(2_000_000), expected_distinct: None };
+            let options = spock_engine::report::Options { workers: 1, progress: false, max_distinct: Some(2_000_000), ..Default::default() };
             let walks: Vec<Walk> = (0..nwalks).map(|seed| Walk { seed, steps, ..Default::default() }).collect();
             let out = Mutex::new(Vec::new());
             let each = |_i: usize, report: spock_engine::report::Report, walked: spock_engine::walk::Walked| {

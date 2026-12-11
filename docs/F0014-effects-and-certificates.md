@@ -1,7 +1,13 @@
 # F0014 - Effects, certificates and effect traces in Spock
 
-- Status: Draft, rev 2.13 (the walk diff covers what a certificate reads, §2; rev 2.12 an exact machine-closure test, §2; rev 2.11 added binary certificates and chunk-local loading, rev 2.10 §4, the raft-rs case study). All three parts are built; this text describes what is built, and
+- Status: Draft, rev 2.14 (effects are traits, §1; rev 2.13 the walk diff covers what a certificate reads, §2; rev 2.12 an exact machine-closure test, §2; rev 2.11 added binary certificates and chunk-local loading, rev 2.10 §4, the raft-rs case study). All three parts are built; this text describes what is built, and
   "Not yet" lists what isn't. Fork RFD; not proposed upstream.
+- Retired in part (F0018 M12): the certificate route of §2 is deleted. `spockcert`, `certify`
+  and its theorems, the kernel-checked files, binary certificates, `certificates.yml` and
+  `ci/certs*` are gone; a refinement is a theorem of `formal/Pipeline`
+  (`docs/F0018-verified-pipeline-plan.md`, "M12 status"). §2 is kept as the record. Still
+  current: effects (§1), effect traces (§3), the walk diff, and `spock check --certificate`
+  (version 3, JSON), which F0016's Spock/TLC differential reads.
 - Reviews (Fable, `research/effects-certs/` in the project files): rev 1 3/5; rev 2 3.5/5;
   rev 2.4 3.5/5 (§1 2.5, §2 4.5, §3 3.5). Rev 2.5 applies rev 2.4's changes 1 to 5: opacity
   and linearity close over every name of the state, §3's rules are enforced, §2 is one text,
@@ -47,23 +53,39 @@ how Spock implements them.
 
 ### Syntax
 
+Rev 2.14 (Dec 10, Josh: unify on Leo's trait syntax): an effect is a trait of the model's file
+with no type parameters. `interface` is gone; the parser points at `trait`.
+
 ```rust
-interface Net {
-    action new() -> Net;
-    action send(self, to: Node, m: Msg) -> (Net, Sent);
-    action recv(self) -> (Net, (Node, Msg));
+trait Net {
+    action new() -> Self;
+    action send(self, to: Node, m: Msg) -> (Self, Sent);
+    action recv(self) -> (Self, (Node, Msg));
+    fn pending(&self) -> Int;
+    spec fn flight(&self) -> Set<(Node, Msg)>;
 }
 struct Bag { flight: Set<(Node, Msg)> }
-impl Bag { action new() -> Bag { .. } action send(self, ..) -> (Bag, Sent) { .. } .. }
-struct State { has: Map<Node, Bool>, net: Net }
+impl Net for Bag { action new() -> Self { .. } action send(self, ..) -> (Self, Sent) { .. } .. }
+struct State { has: Map<Node, Bool>, net: any Net }
 model bag { type Net = Bag; .. }
+model each { ..bag; type Net = any Net; }   // checks `each[Net=Bag]`, `each[Net=Fifo]`, ..
 ```
 
-- `interface I { action op(self, ..) -> R; .. }` is an item. `R` is `I` or `(I, T)`. The
-  constructor has no `self`: `action new(..) -> I;`.
+- `trait I { .. }` declares the operations, `action op(self, ..) -> R` with `R` `Self` or
+  `(Self, T)`. The constructor has no `self` and any name: `action new(..) -> Self;`. Its op
+  mark says so (`OpSite::ctor`).
+- A read, `fn r(&self, ..) -> T` or a nondeterministic `action r(&self, ..) -> T`, gives a value
+  and leaves the handler in hand. It is neither a step nor an operation (no op mark, no
+  commit). `spec fn r(&self, ..) -> T` is a read only invariants, properties and refinement
+  mappings make.
 - `type I = H;` in a model binds `I`. The front end checks that `H` is a struct with an
-  action per operation whose signature is the operation's with `I` read as `H`, then lowers
-  the file with `I` replaced by `H`. A model that leaves a used interface unbound is an error.
+  action per operation and a function per read, with the declared signatures, `Self` and `I`
+  read as `H`, then lowers the file with `I` replaced by `H`. A model that leaves a used
+  effect unbound is an error. `type I = any I;` asks for one model per implementation in the
+  file, named `m[I=H]` (Leo's expansion, opt-in here: a model binds one handler unless it asks).
+- `effects::traits::lift` reads the trait form as the interface form the checks below were
+  written for (`any I` as `I`, `impl I for H` as `impl H`); a trait with type parameters, or
+  one a file imports, lowers as a trait with Leo's checks (`lower/traits.rs`).
 - An action may return `(S, T)`, `S` its own struct; `let (net, r) = self.net.send(..)` takes
   it apart. `next`, `init` and every action a model setting names still return the state.
 - Spock has no generic variants, so a result type is a variant the spec declares
@@ -103,7 +125,16 @@ handler. A **carrier** is a struct with an interface field.
 - **Commit.** After the first operation on a path: no `require`, no refutable `let`, no
   `one_of` or `any` over a set or a range that may be empty. An `any` over a named type is
   left to the run-time check. Failures after it are results.
-- **Constructors.** `I::new` only in the action the model's `init` names.
+- **Constructors.** `I::new` (the operation without `self`) only in the action the model's
+  `init` names.
+- **Reads (rev 2.14).** A read's receiver is the handler in hand: the current state's field
+  or the local the last operation bound, not one an operation used up. A handler may hold
+  another handler (`Flaky { inner: Mem }`): its fields are its own state.
+- **Commit across actions (rev 2.14).** Leo's check runs on the lowered program with the op
+  marks as its seeds: after an operation, a step may not call an action, an operation or a
+  read included, that can stop (`require`, `one_of` over a set that is not a non-empty
+  literal, an empty `any`). It closes what the walk leaves to the run-time check, a second
+  operation that may fail.
 - **Reach (rev 2.11).** The checks run on the actions a model or spec of the file reaches: its
   entries, then the actions those call (by `(owner, name)`; a method call or bare name matches
   any owner, an interface's path each handler a model binds). An action nothing reaches is in

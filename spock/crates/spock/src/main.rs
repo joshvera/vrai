@@ -1,15 +1,17 @@
-//! The `spock` command. `check`, `prove`, `test` and bare `spock` run the same model suite
+//! The `spock` command. `check` (also bare `spock`) and `prove` run the same model suite
 //! (RFD0021): recursive `./spec` discovery or explicit paths, selection, one worker budget,
 //! and typed expectation assessment. `--ignore-expect` gives raw actual-outcome exits.
-//! `check`/`prove --json` keep each engine's actual report as JSON lines; `test --json` keeps
-//! the version-1 aggregate contract. `trace` never grades conformance by model expectations.
+//! `--json` keeps each engine's actual report as JSON lines. `trace` never grades
+//! conformance by model expectations.
 
 mod arms;
 mod cases;
 mod certificate;
+mod config;
 mod cover_walks;
 mod fmt_cmd;
 mod generate;
+mod init_cmd;
 mod inputs;
 mod lint_arms;
 mod lint_cmd;
@@ -20,15 +22,15 @@ mod reach_cmd;
 mod source;
 mod specs;
 mod suite;
-mod test_cmd;
 mod trace;
 mod types_cmd;
 mod types_rust;
+mod w60;
 mod walk_cmd;
 
 use std::{path::PathBuf, process::ExitCode};
 
-use clap::Parser as _;
+use clap::{CommandFactory as _, Parser as _};
 use spock_engine::{Options, Outcome};
 use spock_ir::Program;
 use spock_report::{Sources, json};
@@ -42,9 +44,8 @@ const SKILL: &str = include_str!("../SKILL.md");
 
 /// 🖖 Spock: a modern, statically typed, natively compiled model checking and proof language.
 ///
-/// With no subcommand, runs `spock test` across `.spock` files under `./spec`
-/// (or any paths and test options passed directly, as `spock`, `spock specs/`, or
-/// `spock --filter foo`).
+/// With no subcommand, runs `spock check` with the same arguments: every model under `./spec`,
+/// or the paths and options passed directly, as `spock`, `spock specs/`, or `spock --filter foo`.
 #[derive(clap::Parser)]
 #[command(
     name = "spock",
@@ -55,11 +56,13 @@ struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
     #[command(flatten)]
-    test: test_cmd::TestArgs,
+    check: CheckArgs,
 }
 
 #[derive(clap::Subcommand)]
 enum Command {
+    /// Create a commented spock.toml without replacing an existing file.
+    Init(init_cmd::Args),
     /// Check every selected model against its expectation; defaults to recursive ./spec.
     ///
     /// --ignore-expect gives raw actual-outcome exits. --symbolic runs bounded symbolic
@@ -98,35 +101,44 @@ enum Command {
     Cases(cases::CasesArgs),
     /// Discover model-derived test opportunities; search explicitly or select one ID.
     Generate(generate::Args),
-    /// Check every model in `.spock` files and directories against its `expect` setting.
-    ///
-    /// Models run in parallel, with the cache. Without `expect = ..;`, a model expects `ok`;
-    /// bug models can declare `expect = invariant(State::safe);`, `expect = property;`,
-    /// `expect = deadlock;`, and so on. Exits 0 when every model matches and 1 when any fails.
-    Test(test_cmd::TestArgs),
     /// List what in a model may make its answers wrong or its search needlessly large, each
     /// with a fix, how to verify it, and what it breaks. `--measure N` checks each suggested
     /// change against the model, both stopped at N distinct states. Exits 0 unless the spec
     /// doesn't load.
     Lint(lint_cmd::LintArgs),
+    /// Removed: `spock check` runs a suite. Parsed only so that `spock test ..` is a usage
+    /// error naming its replacement, not a suite path named `test`.
+    #[command(hide = true, disable_help_flag = true)]
+    Test {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<std::ffi::OsString>,
+    },
     /// Print spock's skill for coding agents: how to write, check and trace specs.
     ///
     /// It is a SKILL.md, whose name and description tell an agent when to read it. To install
     /// it: mkdir -p ~/.agents/skills/spock && spock skill > ~/.agents/skills/spock/SKILL.md
     Skill,
+    /// Serve the language server on standard input and output (RFD0023).
+    ///
+    /// Speaks the Language Server Protocol for editing `.spock` files: the compiler's syntax
+    /// and type diagnostics, hover, inlay hints, formatting, symbols and go to definition.
+    /// It does not model-check or prove. Standard output is the protocol, and nothing else.
+    Lsp,
 }
 
 /// What `spock check --cover` covers.
 #[derive(clap::ValueEnum, Clone, Copy)]
 enum Cover {
-    /// Every action of `next`.
-    Actions,
-    /// Every action of `next`, and each of its guards (`require`s, a conjunction's parts
-    /// apart): a state where that guard alone disables an input (RFD0016).
+    /// Each guard of each action of `next` (`require`s, a conjunction's parts apart): a
+    /// state where that guard alone disables an input (RFD0016). Unproven: the testbed eval
+    /// (3c and its addendum) had too few targets to show its witnesses find bugs sooner than
+    /// walks.
     Guards,
-    /// Every action of `next`, and each plausible wrong version of what it writes (a bound
-    /// off by one, max for min, a condition or update left out): a state where the action
-    /// takes an input and the wrong version would write something else (RFD0016).
+    /// Each plausible wrong version of what an action of `next` writes (a bound off by one,
+    /// max for min, a condition or update left out): a state where the action takes an input
+    /// and the wrong version would write something else (RFD0016). The testbed eval's
+    /// addendum found its witnesses find bugs sooner than walks; which wrong versions matter,
+    /// one operator at a time, is unproven.
     Writes,
 }
 
@@ -136,17 +148,19 @@ struct CheckArgs {
     suite: suite::SuiteArgs,
     /// After a check that passes, write a certificate that the model refines one of its
     /// `refines` specs to FILE (F0014): the reachable graph, each state's image, and a ranking
-    /// per fairness condition of the spec, with the model's IR, for the Lean checker
-    /// (`formal/Cert`, `spockcert`). One model of one file.
+    /// per fairness condition of the spec, with the model's IR, as JSON. One model of one
+    /// file, without constraints, symmetry or view.
     #[arg(long, value_name = "FILE", conflicts_with_all = ["symbolic", "gpu", "cover", "ir"])]
     certificate: Option<std::path::PathBuf>,
     /// Write the model's IR to FILE as JSON (`spock_ir::Program`'s serde form) and check
-    /// nothing: what `spockcert --ir` compares a certificate's embedded program to (F0014).
+    /// nothing: the program a certificate embeds (F0014).
     #[arg(long, value_name = "FILE", conflicts_with_all = ["symbolic", "gpu", "cover", "ir", "certificate"])]
     ir_json: Option<std::path::PathBuf>,
     /// With `--certificate`, which of the model's `refines` to certify, from 0.
     #[arg(long, value_name = "N", default_value_t = 0, requires = "certificate")]
     refinement: usize,
+    #[command(flatten)]
+    config: config::Args,
     /// Stop with an error once N distinct states are found.
     #[arg(long, value_name = "N")]
     max_distinct: Option<u64>,
@@ -155,8 +169,11 @@ struct CheckArgs {
     ir: bool,
     /// Run GPU-accelerated bit-packed exact-state model checking when eligible (RFD0010),
     /// falling back to the CPU engine otherwise.
-    #[arg(long, conflicts_with = "symbolic")]
+    #[arg(long, conflicts_with_all = ["symbolic", "no_gpu"])]
     gpu: bool,
+    /// Use CPU checking even when spock.toml requests GPU acceleration.
+    #[arg(long)]
+    no_gpu: bool,
     /// Run bounded symbolic model checking via SMT instead of explicit-state search (RFD0009).
     #[arg(long)]
     symbolic: bool,
@@ -172,12 +189,13 @@ struct CheckArgs {
     /// Print the SMT-LIB2 transcript when running `--symbolic`.
     #[arg(long)]
     dump_smt: bool,
-    /// After a check that passes, find a shortest behavior ending in a step of each action of
-    /// `next`, and list the actions no reachable state takes: inputs for implementation tests
-    /// (RFD0008, slice 4). Runs on the CPU engine, without the cache. Under a symmetry each
-    /// witness is a real behavior; under constraints, what isn't reached is unreachable within
-    /// them, not unreachable. A comma-separated list (`--cover guards,writes`) finds
-    /// every family's goals in one search.
+    /// After a check that passes, find a shortest behavior to each goal of the families
+    /// listed, inputs for implementation tests (RFD0016), and list the actions no reachable
+    /// state takes. Runs on the CPU engine, without the cache. Under a symmetry each witness
+    /// is a real behavior; under constraints, what isn't reached is unreachable within them,
+    /// not unreachable. A comma-separated list (`--cover guards,writes`) finds every family's
+    /// goals in one search. (Action goals, `--cover actions`, left the trunk on Dec 8: branch
+    /// `exp/actions`.)
     #[arg(
         long,
         value_enum,
@@ -242,11 +260,22 @@ struct CheckArgs {
     /// step takes it. Runs without the cache. A report of reach, not a test goal.
     #[arg(long, conflicts_with_all = ["cover", "symbolic", "gpu"])]
     arms: bool,
+    /// Project provably dead State fields (including dead trait subfields) out of explicit-state
+    /// BFS for safety + deadlock models, replaying genuine concrete traces on violation.
+    #[arg(long, conflicts_with = "symbolic")]
+    coi: bool,
+    /// Enable safety + deadlock BFS Ample-Set Partial-Order Reduction (C0/C1/C2/C3-BFS proviso).
+    #[arg(long, conflicts_with = "symbolic")]
+    por: bool,
+    /// Shorthand enabling both `--coi` and `--por` state-space reductions.
+    #[arg(long, conflicts_with = "symbolic")]
+    reduce: bool,
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
+        Some(Command::Init(args)) => init_cmd::run(args),
         Some(Command::Check(args)) => check(args),
         Some(Command::Fmt(args)) => fmt_cmd::run(args),
         Some(Command::Prove(args)) => prove::run(args),
@@ -257,13 +286,24 @@ fn main() -> ExitCode {
         Some(Command::Lint(args)) => lint_cmd::run(args),
         Some(Command::Cases(args)) => cases::run(args),
         Some(Command::Generate(args)) => generate::run(args),
-        Some(Command::Test(args)) => test_cmd::run(args),
+        Some(Command::Test { .. }) => removed_test(),
         Some(Command::Skill) => {
             print!("{SKILL}");
             ExitCode::SUCCESS
         }
-        None => test_cmd::run(cli.test),
+        Some(Command::Lsp) => spock_lsp::serve_stdio(),
+        None => check(cli.check),
     }
+}
+
+/// `spock test` is gone (docs/migration.md): exit 2 with a usage error naming `spock check`.
+fn removed_test() -> ExitCode {
+    Cli::command()
+        .error(
+            clap::error::ErrorKind::InvalidSubcommand,
+            "`spock test` was removed; run `spock check` with the same arguments",
+        )
+        .exit()
 }
 
 /// A spec that didn't load: what to print for people, and the first error, for a report.
@@ -373,8 +413,16 @@ fn load_with(
 }
 
 fn check(args: CheckArgs) -> ExitCode {
+    let defaults = match config::load(&args.config) {
+        Ok(defaults) => defaults,
+        Err(error) => {
+            eprintln!("error: {error}");
+            return ExitCode::from(SPEC_ERROR);
+        }
+    };
     if !args.cover.is_empty() || args.arms || args.certificate.is_some() || args.ir_json.is_some() {
-        return check_one(args);
+        let max_distinct = args.max_distinct.or(defaults.max_distinct);
+        return check_one(args, max_distinct);
     }
     if args.ir {
         return suite::inspect(args.suite, args.symbolic);
@@ -388,8 +436,10 @@ fn check(args: CheckArgs) -> ExitCode {
         })
     } else {
         suite::run::Engine::Explicit {
-            gpu: args.gpu,
-            max_distinct: args.max_distinct,
+            gpu: defaults.gpu(args.gpu, args.no_gpu, args.symbolic),
+            max_distinct: args.max_distinct.or(defaults.max_distinct),
+            coi: args.coi || args.reduce,
+            por: args.por || args.reduce,
             proof: suite::run::ProofSettings::default(),
         }
     };
@@ -399,7 +449,7 @@ fn check(args: CheckArgs) -> ExitCode {
 /// `spock check --cover` and `--arms`: one model of one file, with raw exit codes. These
 /// modes report coverage, not an answer to grade against `expect` (RFD0021 suites don't run
 /// them).
-fn check_one(args: CheckArgs) -> ExitCode {
+fn check_one(args: CheckArgs, max_distinct: Option<u64>) -> ExitCode {
     let suite = args.suite;
     let [spec] = suite.paths.as_slice() else {
         eprintln!("spock check: --cover and --arms check one .spock file");
@@ -413,8 +463,11 @@ fn check_one(args: CheckArgs) -> ExitCode {
     let options = Options {
         workers: suite.workers.map_or(defaults.workers, |n| n as usize),
         progress: true,
-        max_distinct: args.max_distinct,
+        max_distinct,
         expected_distinct: None,
+        // `--cover`, `--arms` and `--certificate` search the model whole.
+        coi: false,
+        por: false,
     };
     let loaded = load_with(
         spec,
@@ -543,9 +596,8 @@ fn check_cover(
     };
     let mut written = None;
     if let (Some(dir), Some(c)) = (cases, &covered) {
-        // Every run covers the actions.
-        let names: Vec<&str> = std::iter::once(&Family::Actions)
-            .chain(&families)
+        let names: Vec<&str> = families
+            .iter()
             .map(|f| match f {
                 Family::Actions => "action",
                 Family::Guards => "guard",
@@ -595,7 +647,6 @@ fn families(cover: &[Cover]) -> Vec<spock_engine::cover::Family> {
     let mut families: Vec<Family> = cover
         .iter()
         .map(|c| match c {
-            Cover::Actions => Family::Actions,
             Cover::Guards => Family::Guards,
             Cover::Writes => Family::Writes,
         })
@@ -787,8 +838,8 @@ fn writes_text(
     text
 }
 
-/// `--cover actions` for a terminal: each action with the length of its shortest behavior,
-/// then the actions no reachable state takes. `--json` has the behaviors.
+/// `--cover` for a terminal: how many actions a reachable state takes, and those no
+/// reachable state takes.
 fn coverage_text(program: &Program, coverage: &spock_engine::Coverage) -> String {
     use std::fmt::Write as _;
     let name = |id: spock_ir::ActionId| program.actions[id.index()].name.as_str();
@@ -796,11 +847,6 @@ fn coverage_text(program: &Program, coverage: &spock_engine::Coverage) -> String
     let covered = coverage.witnesses.len();
     let total = covered + coverage.unreachable.len();
     let _ = writeln!(text, "coverage: {covered} of {total} actions have a step");
-    for (id, trace) in &coverage.witnesses {
-        let steps = trace.len().saturating_sub(1);
-        let _ =
-            writeln!(text, "  {}: {steps} step{}", name(*id), if steps == 1 { "" } else { "s" });
-    }
     let missed =
         spock_engine::Status::of(false, coverage.complete, coverage.constrained, coverage.depth)
             .missed("unreachable");

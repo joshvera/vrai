@@ -2,6 +2,10 @@
 
 - Status: Draft, rev 5. Built; this text describes what is built, and "Not yet" lists what
   isn't. Fork RFD; not proposed upstream.
+- F0018 M12 retired the checker of spock's own certificates (`spockcert`, `ci/certs.sh`,
+  `ci/cert_mutants.py`), which this text names for comparison. Nothing here changes:
+  `tlccert`, `spockworld` and the differential stay, and `spock check --certificate` still
+  writes the version 3 file that the differential reads.
 - Review (Fable, `research/tlc-certs/` in the project files): rev 1 3/5. It found no false
   pass, verified the wrappers against upstream and TLC's labels against `ENABLED`, and found
   that a fairness condition matching no label was dropped silently. Rev 2 applies its fixes

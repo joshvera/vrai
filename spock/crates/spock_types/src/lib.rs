@@ -9,6 +9,7 @@
 //! to check (RFD0008).
 
 mod effects;
+mod author;
 mod files;
 mod logs;
 mod lower;
@@ -20,6 +21,7 @@ use std::fmt;
 
 use spock_syntax::{Diagnostic, ast};
 
+pub use author::{Authored, View, author};
 pub use files::used_files;
 pub use logs::{LogFile, Sends, Unmatched, logs, strict_logs};
 pub use lower::{
@@ -40,7 +42,7 @@ pub(crate) fn grow_stack<R>(f: impl FnOnce() -> R) -> R {
     }
 }
 
-/// What outcome `spock test` expects a model to produce. Without `expect = ..;`, a model
+/// What outcome a suite (`spock check`, `spock prove`) expects a model to produce. Without `expect = ..;`, a model
 /// expects [`Expect::Ok`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Expect {
@@ -74,7 +76,7 @@ impl fmt::Display for Expect {
     }
 }
 
-/// A lowered model and what `spock test` expects of it.
+/// A lowered model and what a suite expects of it.
 #[derive(Clone, Debug)]
 pub struct Loaded {
     pub program: spock_ir::Program,
@@ -97,15 +99,23 @@ pub struct Warning {
     pub verify: String,
 }
 
-/// The names of the file's models, in order.
+/// `file` with its effect traits read as the interfaces the effect checks know (`trait Net`
+/// as `interface Net`, `any Net` as `Net`, `impl Net for Bag` as `impl Bag`), or `None` when
+/// it declares none. For tools that read the syntax tree in that form (the Lean mirrors).
+pub fn lift_effect_traits(file: &ast::File) -> Option<ast::File> {
+    effects::traits::lift(file)
+}
+
+/// The names of the file's models, in order. A model that says `type Net = any Net;` expands
+/// across all implementations of `Net` in the file (e.g. `ring[Net=GoodNet]`).
 pub fn models(file: &ast::File) -> Vec<String> {
-    file.items
-        .iter()
-        .filter_map(|item| match item {
-            ast::Item::Model(m) => Some(m.name.text.clone()),
-            _ => None,
-        })
-        .collect()
+    lower::traits::expand_models(file)
+}
+
+/// As [`models`], also resolving `use`d modules under `entry.root` so traits and
+/// implementations declared in imported modules expand automatically.
+pub fn models_in_entry(file: &ast::File, entry: Entry<'_>) -> Vec<String> {
+    lower::traits::expand_models_graph(file, entry.path, entry.root, entry.files)
 }
 
 /// Parses `source` and lowers `model` (or its only model) to a program, or gives the first

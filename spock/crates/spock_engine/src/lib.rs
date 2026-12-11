@@ -24,6 +24,7 @@ pub(crate) mod live;
 pub(crate) mod order;
 pub(crate) mod pack;
 pub(crate) mod past;
+pub(crate) mod por;
 pub(crate) mod properties;
 pub(crate) mod rt;
 pub(crate) mod search;
@@ -37,6 +38,7 @@ pub mod walk;
 
 pub use report::{
     Arm, ArmKind, Coverage, Ending, Options, Outcome, Report, SearchStats, State, Status, Value,
+    Witness, WitnessKind,
 };
 pub use rt::{ErrorKind, MAX_ELEMENTS};
 pub use search::Seed;

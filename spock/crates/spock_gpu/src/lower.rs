@@ -1418,6 +1418,19 @@ impl<'a> LowerCtx<'a> {
                         self.lower_step(otherwise, env, action_name, guards, out)
                     };
                 }
+                // Commit-rule totality folding: a deterministic-total `if` tree (no `Stop`,
+                // `OneOf`, `Any`, `Bind`, `Match`) folds into conditional writes on a single
+                // `FlatAction`, avoiding multiplicative `FlatAction` growth and duplicate guards.
+                if step_is_gpu_det_total_if(step) {
+                    let mut writes = Vec::new();
+                    self.lower_det_total_writes(step, env, &mut writes)?;
+                    out.push(FlatAction {
+                        name: action_name.to_owned(),
+                        pre: guards.clone(),
+                        writes,
+                    });
+                    return Ok(());
+                }
                 let c_expr = self.sym_to_expr(&c_sym)?;
                 let out_before = out.len();
                 if !matches!(then.as_ref(), Step::Stop) {
@@ -1841,6 +1854,97 @@ impl<'a> LowerCtx<'a> {
                 Ok(())
             }
         }
+    }
+
+    /// Lowers a deterministic-total `If`/`Let`/`Yield` step tree into `FieldWrite::Cond` and
+    /// `FieldWrite::Let` on a single `FlatAction` without duplicating outer pre-commit guards.
+    fn lower_det_total_writes(
+        &mut self,
+        step: &Step,
+        env: &[Binding],
+        writes: &mut Vec<FieldWrite>,
+    ) -> Result<(), Ineligible> {
+        self.nested(|this| match step {
+            Step::Yield(expr) => {
+                let yielded = this.lower_expr(expr, env, 0)?;
+                this.collect_state_writes(&yielded, writes)
+            }
+            Step::Let { local, value, then } => {
+                let v = this.lower_expr(value, env, 0)?;
+                let bound_v = match v {
+                    Sym::Expr(pe, ty) if !is_cheap_pexpr(&pe) => {
+                        let tmp = this.alloc_var();
+                        writes.push(FieldWrite::Let {
+                            var: tmp,
+                            val: pe,
+                            field_name: String::new(),
+                        });
+                        Sym::Expr(PExpr::Var(tmp), ty)
+                    }
+                    Sym::WideSet { elem_ty, domain, chunks, possible, ir_ty } => {
+                        let mut new_chunks = Vec::with_capacity(chunks.len());
+                        for c in chunks {
+                            if is_cheap_pexpr(&c) {
+                                new_chunks.push(c);
+                            } else {
+                                let tmp = this.alloc_var();
+                                writes.push(FieldWrite::Let {
+                                    var: tmp,
+                                    val: c,
+                                    field_name: String::new(),
+                                });
+                                new_chunks.push(PExpr::Var(tmp));
+                            }
+                        }
+                        Sym::WideSet { elem_ty, domain, chunks: new_chunks, possible, ir_ty }
+                    }
+                    Sym::Seq { elem_ty, len, elems } if !is_cheap_pexpr(&len) => {
+                        let tmp = this.alloc_var();
+                        writes.push(FieldWrite::Let {
+                            var: tmp,
+                            val: len,
+                            field_name: String::new(),
+                        });
+                        Sym::Seq { elem_ty, len: PExpr::Var(tmp), elems }
+                    }
+                    other => {
+                        let mut fallible = Vec::new();
+                        collect_fallible_sym_exprs(&other, &mut fallible);
+                        for fe in fallible {
+                            let tmp = this.alloc_var();
+                            writes.push(FieldWrite::Let {
+                                var: tmp,
+                                val: fe,
+                                field_name: String::new(),
+                            });
+                        }
+                        other
+                    }
+                };
+                let mut env2 = env.to_vec();
+                env2[local.index()] = Some(Rc::new(bound_v));
+                this.lower_det_total_writes(then, &env2, writes)
+            }
+            Step::If { cond, then, otherwise } => {
+                let c_sym = this.lower_expr(cond, env, 0)?;
+                if let Sym::Const(Value::Bool(b)) = c_sym {
+                    return if b {
+                        this.lower_det_total_writes(then, env, writes)
+                    } else {
+                        this.lower_det_total_writes(otherwise, env, writes)
+                    };
+                }
+                let c_expr = this.sym_to_expr(&c_sym)?;
+                let mut tw = Vec::new();
+                let mut ow = Vec::new();
+                this.lower_det_total_writes(then, env, &mut tw)?;
+                this.lower_det_total_writes(otherwise, env, &mut ow)?;
+                writes.push(FieldWrite::Cond { cond: c_expr, then: tw, otherwise: ow });
+                Ok(())
+            }
+            Step::Any(bs) if bs.len() == 1 => this.lower_det_total_writes(&bs[0], env, writes),
+            _ => Err(Ineligible::new("non-foldable step in deterministic total write path")),
+        })
     }
 
     fn collect_state_writes(
@@ -8003,6 +8107,20 @@ fn pre_step_is_total(step: &PreStep) -> bool {
 
 fn has_fallible_pre(guards: &[PreStep]) -> bool {
     guards.iter().any(|s| !pre_step_is_total(s))
+}
+
+/// Whether `step` is a deterministic-total `If`/`Let`/`Yield` tree that can be folded directly
+/// into `FieldWrite::Cond` / `FieldWrite::Let` on a single `FlatAction`.
+fn step_is_gpu_det_total_if(step: &Step) -> bool {
+    match step {
+        Step::Yield(_) => true,
+        Step::Let { then, .. } => step_is_gpu_det_total_if(then),
+        Step::If { then, otherwise, .. } => {
+            step_is_gpu_det_total_if(then) && step_is_gpu_det_total_if(otherwise)
+        }
+        Step::Any(bs) if bs.len() == 1 => step_is_gpu_det_total_if(&bs[0]),
+        _ => false,
+    }
 }
 
 /// Soundness (P2-AK): if a dead-end (`Step::Stop`, folded-false `require`, empty `OneOf`) is

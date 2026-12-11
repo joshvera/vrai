@@ -1,7 +1,7 @@
 
-// CI negative (F0014): `live` with its strongly fair helper made weak. The refinement's
-// fairness fails, so spock writes no certificate, and `live`'s certificate with this
-// program embedded must fail spockcert.
+// CI negative (F0016, tlc/differential.sh): `live` with its strongly fair helper made weak.
+// The refinement's fairness fails, so spock writes no certificate; `live`'s certificate with
+// this program embedded gives the World that is compared with TLC's.
 model live_weak {
     ..live;
     fairness = [

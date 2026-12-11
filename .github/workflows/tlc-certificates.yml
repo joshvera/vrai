@@ -9,7 +9,7 @@ jobs:
   # certificates; the Lean checker (formal/Cert, tlccert) checks them, rejects seeded wrong
   # ones, and no certificate is made for a refinement whose liveness fails (F0016).
   end-to-end:
-    runs-on: jog
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
       # Pinned inputs. TLC's v1.8.0 release is rolling, so the jar's digest is checked: when the
@@ -33,7 +33,8 @@ jobs:
           rustup toolchain install 1.97 --profile minimal
           cargo +1.97 build -q --release --bin spock
       - run: curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none && echo "$HOME/.elan/bin" >> $GITHUB_PATH
-      # At most two modules at once, as in certificates.yml: a cold build peaks at 2.8 GB.
+      # At most two modules at once: LEAN_NUM_THREADS bounds how many modules Lake elaborates
+      # (Lake 5.0 of Lean 4.36 has no --jobs), and two is this runner's vCPU count.
       - name: build the Lean checker
         working-directory: formal/Cert
         shell: bash

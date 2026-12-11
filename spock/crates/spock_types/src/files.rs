@@ -14,21 +14,44 @@ pub(crate) struct Source {
     pub file: ast::File,
 }
 
-/// Every module of a source graph, read once each, and which one each module path names.
+/// How a `use` item resolved against the source root.
+#[derive(Clone, Debug)]
+pub(crate) enum ResolvedUse {
+    /// Whole-module target (`use base::net;`, `use base::net::*;`, `use base::net::{..};`, or with givens).
+    Module { source: usize, module_name: String },
+    /// Single-item import (`use base::net::Rpc;` resolved to `base/net.spock` + item `Rpc`).
+    Item { source: usize, module_name: String, item: String },
+}
+
+impl ResolvedUse {
+    pub fn source(&self) -> usize {
+        match self {
+            ResolvedUse::Module { source, .. } | ResolvedUse::Item { source, .. } => *source,
+        }
+    }
+
+    pub fn module_name(&self) -> &str {
+        match self {
+            ResolvedUse::Module { module_name, .. } | ResolvedUse::Item { module_name, .. } => {
+                module_name
+            }
+        }
+    }
+}
+
+/// Every module of a source graph, read once each, and how each `use` resolved.
 pub(crate) struct Graph<'a> {
-    root: &'a SourceRoot,
     sources: Vec<Source>,
-    /// The file each module path reached names ([`SourceRoot::module_file`]), to its source.
-    /// Two paths name one source when they reach one identity, as through a link.
-    by_path: HashMap<String, usize>,
+    /// `(containing_file_path, use_item.span)` -> resolved target.
+    by_use: HashMap<(String, spock_syntax::Span), ResolvedUse>,
+    _root: std::marker::PhantomData<&'a SourceRoot>,
 }
 
 impl Graph<'_> {
-    /// The module `u` names. [`read_graph`] resolved every `use` of every file it read, so
-    /// `None` means `u` isn't in the graph.
-    pub fn used(&self, u: &ast::UseItem) -> Option<&Source> {
-        let index = *self.by_path.get(&self.root.module_file(&u.module))?;
-        self.sources.get(index)
+    /// How `u` in `parent_path` resolved.
+    pub fn resolve(&self, parent_path: &str, u: &ast::UseItem) -> Option<(&Source, &ResolvedUse)> {
+        let resolved = self.by_use.get(&(parent_path.to_owned(), u.span))?;
+        Some((self.sources.get(resolved.source())?, resolved))
     }
 }
 
@@ -60,7 +83,11 @@ pub(crate) fn read_graph<'a>(
             identity: files.identity(path).ok(),
         }],
         read: HashMap::new(),
-        graph: Graph { root, sources: Vec::new(), by_path: HashMap::new() },
+        graph: Graph {
+            sources: Vec::new(),
+            by_use: HashMap::new(),
+            _root: std::marker::PhantomData,
+        },
     };
     reader.read_uses(file, path)?;
     Ok(reader.graph)
@@ -88,17 +115,87 @@ struct Reader<'r, 'a> {
 impl Reader<'_, '_> {
     fn read_uses(&mut self, file: &ast::File, path: &str) -> Result<(), Diagnostic> {
         for u in uses(file) {
-            self.read_use(u).map_err(|d| d.in_file(path))?;
+            self.read_use(path, u).map_err(|d| d.in_file(path))?;
         }
         Ok(())
     }
 
-    /// Reads the module `u` names, and what it uses, unless the graph has it already. An
-    /// error is at `u`, in the file that has it, unless it is in the module itself.
-    fn read_use(&mut self, u: &ast::UseItem) -> Result<(), Diagnostic> {
-        let module = u.module.text();
-        let path = self.root.module_file(&u.module);
-        let at_use = |message: String| Diagnostic::new(u.module.span, message);
+    /// Reads the module `u` names (or its parent module for `use base::net::Item;`), and what it
+    /// uses, unless the graph has it already.
+    fn read_use(&mut self, parent_file_path: &str, u: &ast::UseItem) -> Result<(), Diagnostic> {
+        let can_be_item = u.imports == ast::UseImports::Path && u.givens.is_empty();
+        if can_be_item && let Some(parent_mod) = u.module.parent() {
+            let full_path = self.root.module_file(&u.module);
+            match self.try_load_module(&u.module, u.module.span)? {
+                Some(source) => {
+                    self.graph.by_use.insert(
+                        (parent_file_path.to_owned(), u.span),
+                        ResolvedUse::Module { source, module_name: u.module.text() },
+                    );
+                    return Ok(());
+                }
+                None => {
+                    if let Some(source) = self.try_load_module(&parent_mod, u.module.span)? {
+                        self.graph.by_use.insert(
+                            (parent_file_path.to_owned(), u.span),
+                            ResolvedUse::Item {
+                                source,
+                                module_name: parent_mod.text(),
+                                item: u.module.file.text.clone(),
+                            },
+                        );
+                        return Ok(());
+                    }
+                    let _ = full_path;
+                }
+            }
+        }
+        let source = self.load_module(&u.module, u.module.span)?;
+        self.graph.by_use.insert(
+            (parent_file_path.to_owned(), u.span),
+            ResolvedUse::Module { source, module_name: u.module.text() },
+        );
+        Ok(())
+    }
+
+    /// Tries to load `mod_path`, returning `Ok(None)` if the file does not exist / cannot be read,
+    /// while still propagating real errors (cycles, link escapes, parse errors).
+    fn try_load_module(
+        &mut self,
+        mod_path: &ast::ModulePath,
+        span: spock_syntax::Span,
+    ) -> Result<Option<usize>, Diagnostic> {
+        let module = mod_path.text();
+        let path = self.root.module_file(mod_path);
+        let at_use = |message: String| Diagnostic::new(span, message);
+        let Ok(identity) = self.files.identity(&path) else {
+            return Ok(None);
+        };
+        if let Some(&index) = self.read.get(&identity) {
+            self.check_within_root(&identity, &module, &path).map_err(at_use)?;
+            if let Some(cycle) = self.cycle_to(&identity, &module) {
+                return Err(at_use(format!("`use {module}` closes a cycle: {cycle}")));
+            }
+            return Ok(Some(index));
+        }
+        let Ok(text) = self.files.read(&path) else {
+            return Ok(None);
+        };
+        self.check_within_root(&identity, &module, &path).map_err(at_use)?;
+        if let Some(cycle) = self.cycle_to(&identity, &module) {
+            return Err(at_use(format!("`use {module}` closes a cycle: {cycle}")));
+        }
+        self.parse_and_register(module, path, identity, text).map(Some)
+    }
+
+    fn load_module(
+        &mut self,
+        mod_path: &ast::ModulePath,
+        span: spock_syntax::Span,
+    ) -> Result<usize, Diagnostic> {
+        let module = mod_path.text();
+        let path = self.root.module_file(mod_path);
+        let at_use = |message: String| Diagnostic::new(span, message);
         let identity = self.files.identity(&path).map_err(|e| {
             at_use(format!("`use {module}` names {path}, which can't be read: {e}"))
         })?;
@@ -107,22 +204,30 @@ impl Reader<'_, '_> {
             return Err(at_use(format!("`use {module}` closes a cycle: {cycle}")));
         }
         if let Some(&index) = self.read.get(&identity) {
-            self.graph.by_path.insert(path, index);
-            return Ok(());
+            return Ok(index);
         }
         let text = self.files.read(&path).map_err(|e| {
             at_use(format!("`use {module}` names {path}, which can't be read: {e}"))
         })?;
+        self.parse_and_register(module, path, identity, text)
+    }
+
+    fn parse_and_register(
+        &mut self,
+        module: String,
+        path: String,
+        identity: FileIdentity,
+        text: String,
+    ) -> Result<usize, Diagnostic> {
         let parsed = spock_syntax::parse(&text).map_err(|d| d.in_file(&path))?;
         self.chain.push(Link { module, identity: Some(identity.clone()) });
         let read = crate::grow_stack(|| self.read_uses(&parsed, &path));
         self.chain.pop();
         read?;
         let index = self.graph.sources.len();
-        self.graph.sources.push(Source { path: path.clone(), file: parsed });
+        self.graph.sources.push(Source { path, file: parsed });
         self.read.insert(identity, index);
-        self.graph.by_path.insert(path, index);
-        Ok(())
+        Ok(index)
     }
 
     /// A module path can't leave the root lexically, but a link under the root can point

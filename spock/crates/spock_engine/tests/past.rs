@@ -70,8 +70,7 @@ const SOURCE: &str = r#"
 fn compare(model: &str, max_distinct: Option<u64>) -> Report {
     let program = load(SOURCE, model);
     assert_eq!(program.validate(), Ok(()));
-    let options =
-        |workers| Options { workers, progress: false, max_distinct, expected_distinct: None };
+    let options = |workers| Options { workers, progress: false, max_distinct, ..Options::default() };
     let vm = check_on(&program, &options(1), Backend::Vm);
     let native = check_on(&program, &options(4), Backend::MachineCode);
     assert_eq!(vm.outcome, native.outcome);

@@ -88,6 +88,9 @@ structure OpMark where
   res : Bool
   /-- The result type, `T` of `-> (H, T)`. -/
   resTy : Option TyId := none
+  /-- Whether it is the interface's constructor (`spock_ir::OpSite::ctor`: it takes no
+  `self`). -/
+  ctor : Bool := false
   deriving Repr
 
 /-- The `op` marks of a program's actions, read from its JSON (the mirror `SpockIR.Action`
@@ -102,7 +105,11 @@ def decodeOpMarks (j : Lean.Json) : Except String (Array (Option OpMark)) := do
       let r ← match fieldOpt m "res" with
         | some t => some <$> nat t
         | none => pure none
-      pure (some { iface := i, op := o, res := r.isSome, resTy := r })
+      let c ← match fieldOpt m "ctor" with
+        | some (.bool b) => pure b
+        | some _ => throw "op.ctor is not a Bool"
+        | none => pure false
+      pure (some { iface := i, op := o, res := r.isSome, resTy := r, ctor := c })
   return marks.toArray
 
 /-! ## The model's handler layout -/
@@ -282,7 +289,7 @@ def Layout.of (p : Program) (marks : Array (Option OpMark)) : Except String Layo
           throw s!"{act.name} builds a handler value"
   for fn in p.fns do
     if Expr.any builds 100000 fn.body then throw s!"{fn.name} builds a handler value"
-  let ctor ← match ops.filter fun a => (((marks[a]?).getD none).map (·.op == "new")).getD false with
+  let ctor ← match ops.filter fun a => (((marks[a]?).getD none).map (·.ctor)).getD false with
     | [a] => pure a
     | cs => throw s!"{cs.length} interface constructors"
   let key := (fields[cf]?).bind fun f => keyOf f.ty
@@ -678,7 +685,7 @@ def trStep (L : Layout) : Nat → Fr → Step → StateT (List FnReq) TM ITm
     | .bind l a args k => do
       match L.mark a with
       | some mk =>
-        if mk.op == "new" then
+        if mk.ctor then
           if a != L.ctor then throw "a constructor of another interface"
           match F.ctor, args with
           | some h, [] =>

@@ -277,7 +277,8 @@ states the three passes at the instance.
 `examples/token-ring-bag`, every check by `decide +kernel`, at `fuel = maxDepth`:
 
 * `next_emitted`, `next_safe`, `next_behaviours` for the single action `next`;
-  `next_behaviours_cert` states the equation in the shape of `formal/Cert`'s `RunBehavior`.
+  `next_behaviours_cert` states the equation in the shape `formal/Cert`'s `RunBehavior` had
+  (deleted with the checker of spock's certificates, F0018 M12).
 * `ring_emitted`, `ring_safe`, `ring_behaviours` for the labels `pass(0..2)`, `deliver`;
   `ring_behaviour` (a behaviour with two state-changing steps exists).
 * Fairness: `next_fair_subst_self` is `ir_fair_subst` with the IR's own handler as the driver,
@@ -355,7 +356,9 @@ and `invariantGB` compare states in lists, quadratic in their number.
   other than `Closer.id`. They apply to `EModel.ofIR` as to any `EModel`, with the shape facts
   above, but have no corollary read on `IRStep`.
 * **Contracts.** `ir_soundness` has no instance: no corpus model carries an `OpSpec`.
-* **Certificates.** `irBehavior_next_iff` puts `IRBehavior c fuel [next]` in the form of
+* **Certificates.** Retired: F0018's M12 deleted the checker of spock's certificates and
+  `World.RunBehavior` with it, so the step below has no target. As written before M12:
+  `irBehavior_next_iff` puts `IRBehavior c fuel [next]` in the form of
   `formal/Cert`'s `World.RunBehavior` (`RunInit`, and `RunNext` with `s' ≠ s`), and the right
   side at `maxDepth` is that definition's body for a world with context `c`. It is not a
   theorem about `World.RunBehavior`: `Discipline` does not import `Cert`. `Cert.Spock` sits on
