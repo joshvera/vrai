@@ -93,6 +93,16 @@ def liftS (C : Cx) : Nat → Nat → List SpockIR.Local → Scope → List Var �
       let ts ← r scrut
       let (_, cs) ← variantOf C (tyOf scrut)
       let (sv, pv, tmp) := (nm k "s", nm k "p", nm k "m")
+      match reqLetOf arms with
+      | some (i, _) =>
+        let c ← cs[i]?
+        let (some bs, body) ← armFor i c.fields.length arms | none
+        let b ← liftS C f k ls (bindScope k (c.fields.map (·.ty)) sc bs) U κ ty body
+        if decide (1 < cs.length) && bindsOk ls.length k pv U (c.fields.map (·.ty)) sc bs &&
+            unused sc sv && !U.contains sv && unused sc pv && !U.contains pv then
+          some (.letAct sv ts (matchBranch tmp sv pv cs.length i c.fields.length (fieldVars k bs) b))
+        else none
+      | none =>
       let brs ← cs.zipIdx.mapM fun (c, i) => do
         let ftys := c.fields.map (·.ty)
         let (some bs, body) ← armFor i c.fields.length arms | none
@@ -210,30 +220,56 @@ theorem liftS_sound : ∀ (f k : Nat) (ls : List SpockIR.Local) (sc : Scope) (U 
       · cases h
     | match_ scrut arms =>
       simp only [liftS] at h; peel h
-      obtain ⟨ts, hts, ⟨d, cs⟩, hv, brs, hbrs, h⟩ := h
+      obtain ⟨ts, hts, ⟨d, cs⟩, hv, h⟩ := h
+      obtain ⟨ht, hk⟩ := variantOf_some hv
       split at h
-      · next hc =>
-        cases h
-        simp only [Bool.and_eq_true, Bool.not_eq_true'] at hc
-        obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := hc
-        obtain ⟨ht, hk⟩ := variantOf_some hv
-        refine simS_match (k := k) (tmp := nm k "m") (hr hts) ht hk h1 (not_mem_of_contains h2) h3
-          (not_mem_of_contains h4) (fun i c hci => ?_) (by simpa using mapM_length hbrs)
-        obtain ⟨y, hy, hg⟩ := mapM_getElem? (i := i) (x := (c, i)) hbrs
-          (by simp [List.getElem?_zipIdx, hci])
-        simp only [Option.bind_eq_some_iff] at hg
-        obtain ⟨⟨ob, body⟩, harm, hg⟩ := hg
+      · next i body0 hrl =>
+        simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+        obtain ⟨c, hci, ⟨ob, body⟩, harm, h⟩ := h
         cases ob with
-        | none => simp at hg
+        | none => simp at h
         | some bs =>
+        simp only [Option.bind_eq_some_iff] at h
+        obtain ⟨b, hb, h⟩ := h
+        split at h
+        · next hc =>
+          cases h
+          simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hc
+          obtain ⟨⟨⟨⟨⟨-, hok⟩, h1⟩, h2⟩, h3⟩, h4⟩ := hc
+          have hb0 : body = body0 := by
+            unfold reqLetOf at hrl; split at hrl
+            · simp only [Option.some.injEq, Prod.mk.injEq] at hrl; obtain ⟨rfl, rfl⟩ := hrl
+              simp [armFor, ctorPat, List.findSome?_cons] at harm
+              obtain ⟨-, rfl⟩ := harm; rfl
+            · cases hrl
+          subst hb0
+          exact simS_reqLet (hr hts) ht hk h1 (not_mem_of_contains h2) h3
+            (not_mem_of_contains h4) hrl hci harm hok (ih hb)
+        · cases h
+      · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+        obtain ⟨brs, hbrs, h⟩ := h
+        split at h
+        · next hc =>
+          cases h
+          simp only [Bool.and_eq_true, Bool.not_eq_true'] at hc
+          obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := hc
+          refine simS_match (k := k) (tmp := nm k "m") (hr hts) ht hk h1 (not_mem_of_contains h2) h3
+            (not_mem_of_contains h4) (fun i c hci => ?_) (by simpa using mapM_length hbrs)
+          obtain ⟨y, hy, hg⟩ := mapM_getElem? (i := i) (x := (c, i)) hbrs
+            (by simp [List.getElem?_zipIdx, hci])
           simp only [Option.bind_eq_some_iff] at hg
-          obtain ⟨b, hb, hg⟩ := hg
-          split at hg
-          · next hok =>
-            cases hg
-            exact ⟨bs, body, b, harm, hok, ih hb, hy⟩
-          · cases hg
-      · cases h
+          obtain ⟨⟨ob, body⟩, harm, hg⟩ := hg
+          cases ob with
+          | none => simp at hg
+          | some bs =>
+            simp only [Option.bind_eq_some_iff] at hg
+            obtain ⟨b, hb, hg⟩ := hg
+            split at hg
+            · next hok =>
+              cases hg
+              exact ⟨bs, body, b, harm, hok, ih hb, hy⟩
+            · cases hg
+        · cases h
     | random _ _ _ => simp [liftS] at h
 
 end Pipeline.Lowering
