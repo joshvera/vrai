@@ -1,6 +1,8 @@
 import Std.Data.HashMap
+import Std.Data.HashSet
 import Surface.Syntax
 import Surface.Effects
+import Surface.Pure
 
 /-!
 # `check`: names and types of the `.spock` surface (F0019 S2)
@@ -268,6 +270,15 @@ structure St where
   /-- Inside a body the pure-trait desugar wrote (`lawCopy`): its spans are its law's, so
   nothing in it is recorded. -/
   synthetic : Bool := false
+  /-- Inside those bodies (`inMono` or `synthetic`), when `record`: each expression's type, name
+  resolution and pattern type by the enclosing function instance's key (`within`), unit and
+  span, for the typed translator. The first record of a key wins; `monoClash` lists the keys
+  where a later expression's type differed (the generated `Laws` methods, whose expressions
+  all carry their law's span). -/
+  monoTy : Std.HashMap (String × Nat × Nat × Nat) Ty := {}
+  monoRes : Std.HashMap (String × Nat × Nat × Nat) Res := {}
+  monoPat : Std.HashMap (String × Nat × Nat × Nat) Ty := {}
+  monoClash : Std.HashSet (String × Nat × Nat × Nat) := {}
 
 abbrev M := StateT St (Except Diag)
 
@@ -281,13 +292,21 @@ def unit : M SrcUnit := do let s ← get; return s.units[s.cur]!
 
 /-- Records what the name at `sp` resolves to, when `record`. -/
 def noteRes (sp : Span) (r : Res) : M Unit := do
-  if (← get).record && !(← get).inMono && !(← get).synthetic then
-    modify fun s => { s with resAt := s.resAt.insert (s.cur, sp.lo, sp.hi) r }
+  let s ← get
+  if !s.record then return
+  if s.inMono || s.synthetic then
+    if let some k := s.within then
+      set { s with monoRes := s.monoRes.insertIfNew (k, s.cur, sp.lo, sp.hi) r }
+  else set { s with resAt := s.resAt.insert (s.cur, sp.lo, sp.hi) r }
 
 /-- Records the type of the pattern at `sp`, when `record`. -/
 def notePat (sp : Span) (t : Ty) : M Unit := do
-  if (← get).record && !(← get).inMono && !(← get).synthetic then
-    modify fun s => { s with patTy := s.patTy.insert (s.cur, sp.lo, sp.hi) t }
+  let s ← get
+  if !s.record then return
+  if s.inMono || s.synthetic then
+    if let some k := s.within then
+      set { s with monoPat := s.monoPat.insertIfNew (k, s.cur, sp.lo, sp.hi) t }
+  else set { s with patTy := s.patTy.insert (s.cur, sp.lo, sp.hi) t }
 
 def q (name : String) : M String := return (← unit).pre ++ name
 

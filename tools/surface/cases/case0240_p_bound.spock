@@ -1,0 +1,23 @@
+
+trait Crdt {
+    fn merge(self, o: Self) -> Self;
+}
+
+impl Crdt for Bool {
+    fn merge(self, o: Bool) -> Bool { self || o }
+}
+
+struct Lww<T> { ts: 0..=1, v: T }
+
+impl<T: Crdt> Crdt for Lww<T> {
+    fn merge(self, o: Lww<T>) -> Lww<T> {
+        if o.ts > self.ts { o } else { if o.ts < self.ts { self } else { Lww { ts: self.ts, v: self.v.merge(o.v) } } }
+    }
+}
+
+struct State { x: Lww<Int> }
+impl State {
+    action init() -> State { State { x: Lww::<Int> { ts: 0, v: 0 } } }
+    action next(self) -> State { State { x: self.x.merge(self.x) } }
+}
+model mc { init = State::init; next = State::next; }

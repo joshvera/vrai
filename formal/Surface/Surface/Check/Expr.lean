@@ -671,6 +671,13 @@ def exprInnerAt (depth : Nat) (e : Expr) (want : Option Ty) : M V :=
     let step := stepAt depth
     do
       let v ← exprBody e want
+      if (← get).record && ((← get).inMono || (← get).synthetic) then
+        let s ← get
+        if let some k := s.within then
+          let key := (k, s.cur, e.sp.lo, e.sp.hi)
+          match s.monoTy.get? key with
+          | some t => if t != v.ty then set { s with monoClash := s.monoClash.insert key }
+          | none => set { s with monoTy := s.monoTy.insert key v.ty }
       if (← get).record && !(← get).synthetic then
         let path := (← unit).path
         let s ← get

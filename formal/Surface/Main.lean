@@ -123,7 +123,56 @@ def d05 (path : String) (min : Nat) : IO UInt32 := do
     IO.println s!"FAIL: {same} matched expressions, expected at least {min}"
   return if differ == 0 && broken == 0 && same ≥ min then 0 else 1
 
+/-- `surface rewrite FILE` (from `ast_dump --rewritten`): for every entry, Lean's rewrites of
+the parser's tree (`Pure.desugar`, then `Effects.lift`) against Rust's (`lift_effect_traits`),
+encoded and compared as JSON. Where Rust's desugar errs, it lifts the file as written, and so
+does this. Fails on any difference, on an entry that doesn't decode, or on fewer than `min`
+entries that some rewrite changes. -/
+def rewrite (path : String) (min : Nat) : IO UInt32 := do
+  let mut same := 0
+  let mut changed := 0
+  let mut bad := 0
+  for line in (← IO.FS.lines path).filter (· ≠ "") do
+    let .ok j := Json.parse line | bad := bad + 1
+    if (j.getObjVal? "error").isOk then continue
+    let .ok g := Surface.decodeGraph j | IO.println "decode error"; bad := bad + 1
+    let some entry := g.files.head? | bad := bad + 1
+    let .ok rust := j.getObjVal? "rewritten" | IO.println s!"{g.entry}: no `rewritten` (ast_dump --rewritten)"; bad := bad + 1
+    let pure := (Surface.Pure.read entry.ast).toOption.getD entry.ast
+    let lean := match Surface.Pure.desugar entry.ast, Surface.Effects.lift pure with
+      | .ok none, none | .error _, none => Json.null
+      | _, some f => Surface.encFile f
+      | _, none => Surface.encFile pure
+    if rust.compress == lean.compress then
+      same := same + 1
+      if !rust.isNull then changed := changed + 1
+    else
+      bad := bad + 1
+      IO.println s!"rewrite {g.entry}: Lean's tree differs from Rust's"
+  IO.println s!"entries: {same} same ({changed} rewritten), {bad} differ or not compared"
+  if changed < min then IO.println s!"FAIL: {changed} rewritten entries, expected at least {min}"
+  return if bad == 0 && changed ≥ min then 0 else 1
+
+/-- `surface mono FILE`: for every model `check` accepts, what it records inside monomorphised
+and desugar-written bodies (`St.monoTy`): the function instances, how many types, and the keys
+where two expressions at one span have different types. A diagnostic for the typed translator. -/
+def mono (path : String) : IO UInt32 := do
+  for line in (← IO.FS.lines path).filter (· ≠ "") do
+    let .ok j := Json.parse line | continue
+    let .ok g := Surface.decodeGraph j | continue
+    for (m, _) in g.lowered do
+      let .ok st := Surface.Check.checkModel g m (record := true) | continue
+      if st.monoTy.isEmpty then continue
+      let fns := (st.monoTy.toList.map (·.1.1)).eraseDups
+      IO.println s!"{g.entry} {m}: {st.monoTy.size} types, {st.monoRes.size} names, {st.monoPat.size} patterns, {st.monoClash.size} clashes in {fns.length} instances"
+      for f in fns do IO.println s!"  {f}"
+      for (k, u, lo, hi) in st.monoClash.toList do IO.println s!"  clash {k} unit {u} {lo}-{hi}"
+  return 0
+
 def main : List String → IO UInt32
+  | ["mono", path] => mono path
+  | ["rewrite", path] => rewrite path 0
+  | ["rewrite", path, min] => rewrite path min.toNat!
   | ["roundtrip", path] => roundtrip path
   | ["d0", path] => d0 path 1
   | ["d0", path, min] => d0 path min.toNat!

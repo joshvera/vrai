@@ -1225,14 +1225,17 @@ def run : M Unit := do
 first error `check` finds. -/
 def checkModel (g : Graph) (model : String) (record : Bool := false) : Except Diag St := do
   let some entry := g.files.head? | throw { span := default, msg := "no entry file" }
-  let resolved ← (Effects.resolve entry.ast (some model)).mapError fun d =>
-    ({ file := d.file, span := d.span, msg := d.msg } : Diag)
+  let diag := fun (d : Effects.Diag) => ({ file := d.file, span := d.span, msg := d.msg } : Diag)
+  -- The dump is the parser's tree: pure traits are read away here, and effect traits lifted
+  -- inside `resolve`, as `effects::resolve` does.
+  let ast ← (Pure.read entry.ast).mapError diag
+  let resolved ← (Effects.resolve ast (some model)).mapError diag
   let rm ← resolveModel resolved model
   let units ← mkUnits resolved g
   let (_, st) ← run.run { units, model := rm, record }
   if !record then return st
   -- The bound interfaces, for the effect form: `resolve` has replaced them by their handlers.
-  let lifted := (Effects.lift entry.ast).getD entry.ast
+  let lifted := (Effects.lift ast).getD ast
   let ifaces := lifted.items.filterMap fun | .interface i => some i | _ => none
   let effects := (Effects.bindings lifted (some model)).filterMap fun (i, h) =>
     (ifaces.find? (·.name.text == i.text)).map fun d => (i.text, h.text, d.ops.map (·.name.text))
