@@ -17,6 +17,11 @@ import Pipeline.Refine
 import Pipeline.Scc
 import Pipeline.RefineVerify
 import Pipeline.ProofCert
+import Pipeline.ShallowCert
+import Pipeline.Shallow.Init
+import Pipeline.Shallow.InitGen
+import Pipeline.Shallow.Write
+import Pipeline.Surface.Rankings
 import Pipeline.SymEval
 import Pipeline.Proofs.Refine
 import Pipeline.Proofs.ConstrainedRefine

@@ -456,7 +456,32 @@ Done: the first exit [impl, measured; Lean 4.36, 4 cores, on `205fbae`]. Not don
 - **Not run**: the whole package and `scripts/axioms.lean` (which imports it); the new names were audited by the same check on `Live.lean` alone. The CI steps that regenerate `Model.lean` and the syntax trees were run by hand and agree.
 - **Left.** The strong instance (`sfr`) and `subActB` with its negative (`phantom` `stuck`). `Live.lean` is for N = 4, as `Four.lean` is. `ElabRefines → ElabRefinesC` on a plain model is not proved (`SimOut` there follows from machine closure). No enumerating checker concludes `ConstrainedRefines`, `SimOut` or `LeadsToFC`.
 
-**M2b. Generic generator (about 3 months).** Gate: Josh reviews M2a's report. Exit: M2a's and ML-L's theorems regenerated with no per-spec proof, and `lock_hs/two_procs` at both indices.
+**M2b. Generic generator (about 3 months).** Gate lifted by Josh on 2026-12-11 ("Start M2b now"). Exit: M2a's and ML-L's theorems regenerated with no per-spec proof, and `lock_hs/two_procs` at both indices.
+
+Design [prop]. Everything specific to `four` in M2a and ML-L is of three kinds: the shallow model (`St`, `enc`, `C`, `I`, `inits`, `succs`, 147 generated lines by an ewd998-only script), the lemma lists and case splits that `sym_eval` and `grind` need (`ev_four`, `open_state`, the range and update lemmas), and the assembly of the certificate from the equations (`cert`, `holds_enc`, `next_enc`, `init_enc`, about 100 lines). M2b removes each kind:
+
+1. **Assembly once.** A structure `ShallowCert M` holds `St`, `enc`, `C`, `I`, `Good`, `succs`, `inits` and the equations (`con_eq`, `next_eq`, `inv_eq` per invariant, `init_eq`) and VCs (`step_inv`, `init_inv`, `good_of`); `ShallowCert.safeCertC : SafeCertC M` is proved once. The same for `LiveCertC` with the mapping, the spec's shallow model and the ranking.
+2. **The layout from the initial states.** `enc` is read off `init`'s values, which the kernel already computes: a Boolean or an integer is a field, a pair is two, a map keeps its keys and makes each value a field, and a variant whose payloads are all the same constant is an enumeration (a Boolean for two constructors). No type information from `elab` is needed, and nothing about the layout is trusted: `next_eq` proves that every successor is `enc` of something. Sets, sequences and maps whose keys change are refused.
+3. **The shallow model from `sym_eval`, not from a second evaluator.** A command runs `sym_eval` on `evalActionM next (env (enc x))` under the hypotheses `C x`, `I x` and the bounds of one more step, and defines `succs` as the list it reaches, with `next_eq` as the proof `simp` produced. The same for the constraint, the invariants and `inductive` (each a Boolean term `b x`, so `C x := b x = true`). Where `simp` stops at a range or a sum with a bound that depends on the state, the command splits on the field's values, which `I` bounds (`open_state` today). There is one evaluator; the generated terms are whatever it reaches.
+4. **The VCs by one tactic**: open the state, split as in 3, `simp only` on the definitions, `grind`. M2a closed 96 of 96 and ML-L all of its VCs this way.
+
+Slices, each a commit with its measurement: S1 assembly for safety; S2 layout; S3 derivation command and `four` safety regenerated, then N = 3 and 5; S4 liveness assembly and `elab` reading `rankings`; S5 `four`'s refinement and leads-to regenerated, and `sfr`; S6 `lock_hs/two_procs`.
+
+Implemented so far (S1 to S3, 2026-12-11):
+
+- **S1.** `Pipeline/ShallowCert.lean`: `ShallowCert M` and `safeC`, proved once. The initial states are not a field: `ShallowCert` asks that `init` does not err, gives a state, and gives only states `enc x` with `C x ∧ I x` (`init_err`, `init_ne`, `init_inv`). `ShallowCert.InitList` derives these from a list, as M2a's hand-written `Four.lean` does.
+- **Deviation from 3.** The shallow model comes from a partial evaluator in the generator (`Pipeline/Shallow/Gen.lean`), not from a `sym_eval` command: it writes `succs`, `C`, `I` and `H` as Lean source, and the proof still rewrites with `sym_eval`, so the kernel checks that the model evaluates to the generated terms. The generator is not trusted; it is a second evaluator only in the sense that a mistake in it makes a proof fail.
+- **The initial states by `init`'s choices (S3c).** Listing the initial states costs their number: ewd998 has `N · 4^N` (24,576 at `six`), and `six`'s `init_eq` ran out of memory at 15 GB. `Pipeline/Shallow/Init.lean` proves `AllOk` (no error, every state holds `Q`) by `init`'s action: a `letAct` value and a choice's domain are evaluated by the kernel; a domain whose values are one exact shape (Boolean variables where they differ, `2^k` values for `k` variables) is proved once for the shape's variables (`allOk_oneOf_shape`); any other domain is a case per value. The writer is `Pipeline/Shallow/InitGen.lean`. The proof's cost is the sum of the domains' sizes (`2·2^N + N` for ewd998), not their product.
+- **Generated** (`scripts/proofcert_shallow.lean`, `Pipeline/Proofs/Gen/Ewd998{Small,Four,Five,Six}`, in `Pipeline.Proofs.Big`; CI regenerates them and fails on a difference): `ElabSafeC Gen.ewd998 m` for `m` in `small`, `four`, `five`, `six`, standard axioms, no `native_decide`:
+
+  | model | nodes | initial states | `Safe.lean` (one core) |
+  |---|---|---|---|
+  | `small` | 3 | 192 | 10 s |
+  | `four` | 4 | 1,024 | 23 s |
+  | `five` | 5 | 5,120 | 47 s |
+  | `six` | 6 | 24,576 | 89 s |
+
+  Each file is about 200 lines with no proof specific to the model. Time roughly doubles per node: the consecution goals grow with the successors and the token position's values. Before S3c (initial states listed) the times were 12, 33 and 118 s, and `six` did not fit in memory.
 
 **Dropped.** Rev 5's M1b (guarded models). M2e and X1, as in rev 5.
 
