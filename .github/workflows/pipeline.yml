@@ -90,13 +90,13 @@ jobs:
           python3 ci/elabdiff.py mutants formal/Pipeline/.lake/build/bin/pipeline
           spock/target/release/examples/ast_dump spock/target/release/examples/ir_dump
           spock/specs ir work-mutants --samples 2000 --expected ci/elab_mutants_expected.txt
-      - name: export the examples that are not corpus (ci/fair, ci/vacuous, ci/overflow, ci/live, ci/effects, ci/errs)
+      - name: export the examples that are not corpus (ci/fair, ci/vacuous, ci/overflow, ci/live, ci/effects, ci/errs, ci/range)
         working-directory: spock
         run: |
           cmp ../ci/effects/ring_spec.spock examples/effects/ring_spec.spock
           extra="../ci/fair/gate.spock ../ci/fair/gate_spec.spock ../ci/vacuous/phantom.spock ../ci/vacuous/tick_spec.spock ../ci/overflow/overflow.spock ../ci/live/token_ring_bump.spock"
           extra="$extra ../ci/effects/ring_mutants.spock ../ci/effects/ring_spec.spock ../ci/effects/ring_strict.spock"
-          extra="$extra ../ci/errs/abs_specs.spock ../ci/errs/counter.spock"
+          extra="$extra ../ci/errs/abs_specs.spock ../ci/errs/counter.spock ../ci/range/range_len.spock"
           ./target/release/examples/ast_dump ../ast $extra >> ../ast.log
           ./target/release/examples/ir_dump ../ir $extra >> ../ir.log
       # Determinism (the Diffo audit): what the Lean side reads must not depend on the run.
@@ -107,13 +107,19 @@ jobs:
         run: |
           extra="../ci/fair/gate.spock ../ci/fair/gate_spec.spock ../ci/vacuous/phantom.spock ../ci/vacuous/tick_spec.spock ../ci/overflow/overflow.spock ../ci/live/token_ring_bump.spock"
           extra="$extra ../ci/effects/ring_mutants.spock ../ci/effects/ring_spec.spock ../ci/effects/ring_strict.spock"
-          extra="$extra ../ci/errs/abs_specs.spock ../ci/errs/counter.spock"
+          extra="$extra ../ci/errs/abs_specs.spock ../ci/errs/counter.spock ../ci/range/range_len.spock"
           mkdir -p ../ast-again ../ir-again
           ./target/release/examples/ast_dump ../ast-again $(cat ../specs.txt) $extra > /dev/null
           ./target/release/examples/ir_dump ../ir-again $(cat ../specs.txt) $extra > /dev/null
           diff -rq ../ast ../ast-again
           diff -rq ../ir ../ir-again
           echo "same bytes: $(ls ../ast | wc -l) syntax trees, $(ls ../ir | wc -l) IR models"
+      - name: range_len (ci/range), a range checked only on state fields, agrees with spock's IR and is unsafe as spock says
+        run: |
+          p=formal/Pipeline/.lake/build/bin/pipeline
+          $p diff ast/.._ci_range_range_len.json main ir/.._ci_range_range_len__main.json 300 200 1 | tee range_len.json
+          python3 -c 'import json,sys; d=json.load(open("range_len.json")); sys.exit(0 if d["mismatched"] == 0 and d["agree"] > 0 else 1)'
+          $p verdict ast/.._ci_range_range_len.json main | grep -q '"verdict":"unsafe"'
       - name: the syntax trees in the theorems are the exporter's
         run: python3 ci/elabdiff.py gen formal/Pipeline/.lake/build/bin/pipeline ast formal/Pipeline/Pipeline/Surface/Gen --check
       - name: every refinement of ci/refines_expected.txt through elabRefine, the machine-closure negatives, and their diff against spock's IR

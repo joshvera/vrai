@@ -84,6 +84,7 @@ jobs:
               - "ci/effects/**"
               - "ci/effects_expected.txt"
               - "ci/errs/**"
+              - "ci/range/**"
               - "ci/props_expected.txt"
               - "ci/discipline_expected.txt"
               - "spock/specs/**"
