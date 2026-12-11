@@ -10,6 +10,8 @@ usage: elabdiff.py gen     PIPELINE AST_DIR GEN_DIR [--check]
        elabdiff.py refines PIPELINE AST_DIR IR_DIR SPOCK_DIR EXPECTED [--max-states N]
        elabdiff.py effects PIPELINE AST_DIR IR_DIR SPOCK_DIR EXPECTED [--max-states N]
                            [--samples K]
+       elabdiff.py verdicts PIPELINE AST_DIR SPOCK_BIN WORK --min-agree N [--timeout S]
+                           [--allow FILE] [--spock DIR] [--only SUBSTR] [--jobs J]
 
 AST_DIR and IR_DIR are what tools/spock/ast_dump.rs and ir_dump.rs wrote for the same spock
 tree. PIPELINE is formal/Pipeline's executable.
@@ -31,11 +33,19 @@ effects  M11, the effect form (`elabFx`: operations kept, the handler apart) of 
          `pipeline fxdiff` / `fxrefdiff` (the effect form with its handler substituted, against
          spock's IR) must find no mismatch. `no ir`: spock refuses the file. Fails on a model
          of these files, or a file of examples/effects, that EXPECTED does not list.
+verdicts the binary users run against Lean, on every model `elabModel` accepts: `spock check
+         --json` (plain, and with `--reduce`) and `pipeline verdict`, which is `SafeC` by
+         `checkTreeC_sound` or `¬ SafeC` by `refuteCB_sound`. The verdicts must agree, and
+         where both are safe and the check is plain, so must the distinct states, generated
+         transitions and depth (not under a symmetry, which spock counts by representatives).
+         Lean's `unknown` (search limits, timeout) is skipped and counted. Fails on any
+         disagreement not listed in ALLOW (`spec model | why`), on a listed one that agrees,
+         on an engine `internal` error, and on fewer than N agreeing models.
 mutants  one-token mutants of the functions and actions of MUTATED specs: the mutant's tree
          against the original's IR. Reports those the diff kills, and of those, how many
          leave the state and transition counts unchanged (count matching misses them).
 """
-import argparse, collections, json, os, re, shutil, subprocess, sys, time
+import argparse, collections, concurrent.futures, json, os, re, shutil, subprocess, sys, time
 
 # (spec under the spock tree, Lean definition, module under Surface/Gen)
 GEN = [("specs/token_ring.spock", "tokenRing", "TokenRing"),
@@ -526,6 +536,136 @@ def mutants(a):
     if fresh or not report:
         sys.exit(1)
 
+# spock check's outcome kinds against Lean's `SafeC`: a temporal property or a refinement is
+# checked after the safety search, so its violation leaves the safety verdict safe.
+SAFE_KINDS = {"ok", "property"}
+UNSAFE_KINDS = {"invariant", "assumption", "step_property", "deadlock"}
+
+def spock_report(spock_bin, spock_dir, spec, model, flags, timeout):
+    """`spock check --json` on one model: its report; None when it ran out of time, {} when
+    spock printed none."""
+    cmd = [os.path.abspath(spock_bin), "check", "--json", "--no-cache", "--ignore-expect",
+           "--model", model] + flags + [spec]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, cwd=spock_dir)
+    except subprocess.TimeoutExpired:
+        return None
+    out = {}
+    for l in r.stdout.splitlines():
+        try:
+            j = json.loads(l)
+        except ValueError:
+            continue
+        if isinstance(j, dict) and j.get("model") == model:
+            out = j
+    return out
+
+def spock_class(rep):
+    """safe, unsafe, or the reason the report is no verdict (`internal` fails the run)."""
+    o = rep["outcome"]
+    k = o["kind"]
+    if k in SAFE_KINDS:
+        return "safe"
+    if k in UNSAFE_KINDS:
+        return "unsafe"
+    if k == "error":
+        # An erring step or a 64-bit overflow is a failing state of `SafeC`.
+        cause = o.get("cause")
+        if cause == "undefined" or (cause == "limit" and "overflow" in o.get("message", "")):
+            return "unsafe"
+        return f"error {cause}: {o.get('message', '')[:120]}"
+    return f"unknown kind {k}"
+
+def verdicts(a):
+    lines = [l for l in census_lines(a.pipeline, a.ast, a.spock) if l["ok"]]
+    spec_of = specs_by_ast(a.spock, a.ast)
+    by_spec = collections.defaultdict(list)
+    for l in lines:
+        spec = spec_of.get(l["spec"], l["spec"])
+        if a.only and a.only not in f"{spec} {l['model']}":
+            continue
+        by_spec[spec].append(l["model"])
+    allow = {}
+    if a.allow:
+        for line in open(a.allow):
+            line = line.strip()
+            if line and not line.startswith("#"):
+                sm, why = (x.strip() for x in line.split("|", 1))
+                allow[sm] = why
+    t_start = time.time()
+    # spock first, one model at a time (it uses every core); then Lean, `--jobs` models at once.
+    engine = {(spec, model): {mode: spock_report(a.spock_bin, a.spock, spec, model, flags, a.timeout)
+                              for mode, flags in [("plain", []), ("reduce", ["--reduce"])]}
+              for spec in sorted(by_spec) for model in by_spec[spec]}
+    print(f"spock: {len(engine)} models in {time.time() - t_start:.0f} s", flush=True)
+
+    def lean_verdict(job):
+        spec, model = job
+        t0 = time.time()
+        try:
+            r = run([a.pipeline, "verdict", os.path.join(a.ast, stem(spec) + ".json"), model]
+                    + deps_args(a.spock, spec, a.ast), timeout=a.timeout)
+            lean = last_json(r)
+        except subprocess.TimeoutExpired:
+            lean = {"verdict": "unknown", "why": f"over {a.timeout} s"}
+        return spec, model, lean, round(time.time() - t0, 1)
+
+    jobs = [(spec, model) for spec in sorted(by_spec) for model in by_spec[spec]]
+    rows = []
+    with concurrent.futures.ThreadPoolExecutor(a.jobs) as pool:
+        for spec, model, lean, seconds in pool.map(lean_verdict, jobs):
+            row = {"spec": spec, "model": model, "lean": lean, "seconds": seconds}
+            problems = []
+            if "rejected" in lean or lean.get("verdict") not in ("safe", "unsafe"):
+                row["class"] = "lean_unknown"
+            elif None in engine[(spec, model)].values():
+                row["class"] = "spock_timeout"
+            else:
+                for mode in ("plain", "reduce"):
+                    rep = engine[(spec, model)][mode]
+                    if not rep:
+                        problems.append(f"{mode}: spock gave no report")
+                        continue
+                    got = spock_class(rep)
+                    row[mode] = {k: rep[k] for k in ("outcome", "distinct", "generated", "depth")}
+                    if got not in ("safe", "unsafe"):
+                        problems.append(f"{mode}: spock {got}")
+                    elif got != lean["verdict"]:
+                        problems.append(f"{mode}: spock {got} ({rep['outcome']['kind']}), Lean {lean['verdict']}")
+                    elif (mode == "plain" and got == "safe" and "symmetry" not in lean.get("ignored", [])
+                          and (rep["distinct"], rep["generated"], rep["depth"]) !=
+                              (lean["distinct"], lean["generated"], lean["depth"])):
+                        problems.append(f"{mode}: spock {rep['distinct']}/{rep['generated']}/{rep['depth']}, "
+                                        f"Lean {lean['distinct']}/{lean['generated']}/{lean['depth']} "
+                                        "(distinct/generated/depth)")
+                row["class"] = "disagree" if problems else "agree"
+                row["problems"] = problems
+            key = f"{spec} {model}"
+            if key in allow:
+                row["allowed"] = allow[key]
+            rows.append(row)
+            tag = row["class"] + (" (allowed)" if key in allow else "")
+            print(f"{key}: {tag}" + "".join(f"; {p}" for p in problems)
+                  + ("" if row["class"] != "lean_unknown" else f"; {lean.get('rejected') or lean.get('why')}")
+                  + f" [{seconds} s]", flush=True)
+    count = collections.Counter(r["class"] for r in rows)
+    fresh = [r for r in rows if r["class"] == "disagree" and "allowed" not in r]
+    stale = [r for r in rows if r["class"] != "disagree" and "allowed" in r]
+    summary = {"models": len(rows), "agree": count["agree"], "disagree": count["disagree"],
+               "lean_unknown": count["lean_unknown"], "spock_timeout": count["spock_timeout"],
+               "counts_compared":
+               sum(1 for r in rows if r["class"] == "agree" and r["lean"]["verdict"] == "safe"
+                   and "symmetry" not in r["lean"].get("ignored", [])),
+               "unsafe_agree": sum(1 for r in rows if r["class"] == "agree" and r["lean"]["verdict"] == "unsafe"),
+               "seconds": round(time.time() - t_start)}
+    os.makedirs(a.work, exist_ok=True)
+    json.dump({"summary": summary, "models": rows}, open(os.path.join(a.work, "verdicts.json"), "w"), indent=1)
+    print(json.dumps(summary))
+    for r in stale:
+        print(f"listed in {a.allow} but agrees now: {r['spec']} {r['model']}")
+    if fresh or stale or count["agree"] < a.min_agree:
+        sys.exit(1)
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -551,6 +691,12 @@ def main():
     e.add_argument("spock"); e.add_argument("expected")
     e.add_argument("--max-states", type=int, default=300); e.add_argument("--samples", type=int, default=200)
     e.set_defaults(f=effects)
+    v = sub.add_parser("verdicts"); v.add_argument("pipeline"); v.add_argument("ast")
+    v.add_argument("spock_bin"); v.add_argument("work"); v.add_argument("--min-agree", type=int, required=True)
+    v.add_argument("--timeout", type=int, default=300); v.add_argument("--allow")
+    v.add_argument("--spock", default="spock"); v.add_argument("--only")
+    v.add_argument("--jobs", type=int, default=os.cpu_count())
+    v.set_defaults(f=verdicts)
     a = p.parse_args()
     a.f(a)
 

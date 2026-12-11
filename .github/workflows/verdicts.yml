@@ -1,0 +1,55 @@
+name: verdicts
+# The binary users run against Lean. `spock check --json`, plain and with `--reduce`, on every
+# corpus model `elabModel` accepts, against `pipeline verdict`: `SafeC` by `checkTreeC_sound`
+# or `¬ SafeC` by `refuteCB_sound` on the elaborated model. Verdicts must agree, and where both
+# are safe and the check is plain, so must distinct states, generated transitions and depth.
+# Runs on any change to the engine, the front end, the corpus or the Lean side.
+on:
+  push:
+    paths: ["spock/crates/**", "spock/specs/**", "spock/examples/**", "spock/Cargo.lock",
+            "formal/Pipeline/**", "formal/TypedTLA/**", "formal/Composed/**", "formal/SpockIR/**", "formal/Cert/**",
+            "tools/spock/ast_dump.rs", "ci/elabdiff.py", "ci/counts_spock.py", "ci/verdicts_allow.txt",
+            ".github/workflows/verdicts.yml", ".github/actions/lean/**"]
+  workflow_dispatch:
+jobs:
+  verdicts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: spock
+      - uses: ./.github/actions/lean
+        with:
+          key: verdicts
+      - name: build spock and the syntax tree exporter
+        working-directory: spock
+        run: |
+          rustup toolchain install 1.97 --profile minimal
+          mkdir -p crates/spock_types/examples
+          cp ../tools/spock/ast_dump.rs crates/spock_types/examples/
+          cargo +1.97 build -q --release --locked --bin spock
+          cargo +1.97 build -q --release --locked -p spock_types --example ast_dump
+          mkdir -p ../ast
+          ./target/release/examples/ast_dump ../ast $(find specs examples -name '*.spock' | sort) > ../ast.log
+          echo "syntax trees: $(ls ../ast | wc -l)"
+      - name: build the pipeline executable
+        working-directory: formal/Pipeline
+        run: lake build pipeline
+      - name: hand translations and elaborated models reach spock check's counts, also on representatives
+        run: |
+          python3 ci/counts_spock.py spock/target/release/spock spock spock-counts.jsonl
+          (cd formal/Pipeline && lake env lean --run scripts/counts.lean ../../spock-counts.jsonl)
+      - name: spock check's verdicts and counts against Lean's on every model elabModel accepts
+        run: >
+          python3 ci/elabdiff.py verdicts formal/Pipeline/.lake/build/bin/pipeline ast
+          spock/target/release/spock work-verdicts --min-agree 1 --timeout 180
+          --allow ci/verdicts_allow.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: verdicts
+          path: |
+            work-verdicts/verdicts.json
+            spock-counts.jsonl
