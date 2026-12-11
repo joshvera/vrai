@@ -1,7 +1,12 @@
 import Surface.Syntax
 
 /-!
-# Interfaces resolved to handlers (F0019 S2)
+# Effect traits and interfaces resolved to handlers (F0019 S2)
+
+Effects are written as traits (`trait Net { action new() -> Self; .. }`, fields `net: any Net`,
+`impl Net for Bag`, a model's `type Net = Bag;`). `lift` first reads each trait of the file
+with no type parameters as an interface, as `effects/traits.rs` does; a generic or imported
+trait is not an effect and is outside the Lean surface checker.
 
 `lower.rs` first replaces each interface of the entry file by the handler the model binds it to
 (`spock_types::effects::resolve`), so that checking sees an ordinary file. This is that
@@ -25,38 +30,52 @@ structure Diag where
 
 abbrev Subst := List (String × String)
 
-def renameHead (m : Subst) (p : Path) : Path :=
+/-- `visit.rs`'s `Subst`: `unwrapAny` also reads `any T` as `T` for each trait `T` of the map
+(`traits::lift`). -/
+structure Sub where
+  map : Subst
+  unwrapAny : Bool := false
+
+def renameHead (m : Sub) (p : Path) : Path :=
   match p.segments with
-  | h :: t => match m.lookup h.text with
+  | h :: t => match m.map.lookup h.text with
     | some n => { p with segments := { h with text := n } :: t }
     | none => p
   | [] => p
 
 mutual
-  partial def ty (m : Subst) : TypeExpr → TypeExpr
+  partial def ty (m : Sub) : TypeExpr → TypeExpr
     | .mk (.path p args) sp =>
       let p := if args.isEmpty && p.segments.length == 1 then renameHead m p else p
       .mk (.path p (args.map (ty m))) sp
+    | .mk (.anyTrait p []) sp =>
+      match p.segments with
+      | [n] => if m.unwrapAny && (m.map.lookup n.text).isSome then .mk (.path (renameHead m p) []) sp
+               else .mk (.anyTrait p []) sp
+      | _ => .mk (.anyTrait p []) sp
+    | .mk (.anyTrait p ts) sp => .mk (.anyTrait p (ts.map (ty m))) sp
     | .mk (.tuple ts) sp => .mk (.tuple (ts.map (ty m))) sp
     | t@(.mk (.range ..) _) => t
 
-  partial def block (m : Subst) : Block → Block
+  partial def block (m : Sub) : Block → Block
     | .mk stmts tail sp => .mk (stmts.map (stmt m)) (expr m tail) sp
 
-  partial def stmt (m : Subst) : Stmt → Stmt
+  partial def stmt (m : Sub) : Stmt → Stmt
     | .let_ p t v sp => .let_ p (t.map (ty m)) (expr m v) sp
     | .require c sp => .require (expr m c) sp
     | .requireLet p v sp => .requireLet p (expr m v) sp
 
-  partial def binder (m : Subst) : Binder → Binder
+  partial def binder (m : Sub) : Binder → Binder
     | .mk p (.in_ e) sp => .mk p (.in_ (expr m e)) sp
     | .mk p (.type t) sp => .mk p (.type (ty m t)) sp
 
-  partial def expr (m : Subst) : Expr → Expr
+  partial def expr (m : Sub) : Expr → Expr
     | .mk k sp => .mk (kind m k) sp
 
-  partial def kind (m : Subst) : ExprKind → ExprKind
+  partial def kind (m : Sub) : ExprKind → ExprKind
     | .path p => if p.segments.length == 2 then .path (renameHead m p) else .path p
+    | .genericPath p ts mem =>
+      .genericPath (if p.segments.length == 1 && mem.isSome then renameHead m p else p) (ts.map (ty m)) mem
     | .tuple xs => .tuple (xs.map (expr m))
     | .set xs => .set (xs.map (expr m))
     | .seq xs => .seq (xs.map (expr m))
@@ -64,7 +83,7 @@ mutual
     | .seqOf v bs f => .seqOf (expr m v) (bs.map (binder m)) (f.map (expr m))
     | .map kvs => .map (kvs.map fun (k, v) => (expr m k, expr m v))
     | .mapOf k v bs => .mapOf (expr m k) (expr m v) (bs.map (binder m))
-    | .struct p fs b => .struct p (fs.map fun (n, v) => (n, v.map (expr m))) (b.map (expr m))
+    | .struct p ts fs b => .struct p ts (fs.map fun (n, v) => (n, v.map (expr m))) (b.map (expr m))
     | .call c args => .call (expr m c) (args.map fun (.mk n v) => .mk n (expr m v))
     | .method r n args => .method (expr m r) n (args.map fun (.mk n v) => .mk n (expr m v))
     | .field b f => .field (expr m b) f
@@ -85,22 +104,68 @@ mutual
     | k => k
 end
 
-def func (m : Subst) (f : FnItem) : FnItem :=
+def func (m : Sub) (f : FnItem) : FnItem :=
   { f with params := f.params.map (fun (.mk n t sp) => .mk n (ty m t) sp), ret := ty m f.ret,
            body := block m f.body }
 
-def file (m : Subst) (f : File) : File :=
-  { items := f.items.filterMap fun
+/-- `visit.rs`'s `Subst::file`. -/
+def subst (m : Sub) (f : File) : File :=
+  { items := f.items.map fun
+      | .struct s => .struct { s with
+          fields := s.fields.map fun fd => { fd with ty := ty m fd.ty },
+          derived := s.derived.map (func m) }
+      | .impl i => .impl { i with items := i.items.map (func m) }
+      | .trait t => .trait { t with items := t.items.map fun mt =>
+          { mt with params := mt.params.map (fun (.mk n t sp) => .mk n (ty m t) sp), ret := ty m mt.ret } }
+      | .fn f => .fn (func m f)
+      | .const c => .const { c with ty := ty m c.ty }
+      | it => it }
+
+/-- Replaces `Self` in a trait method's signature by the trait's name (`traits::self_to`). -/
+partial def selfTo (name : String) : TypeExpr → TypeExpr
+  | .mk (.path p args) sp =>
+    let p := match args, p.segments with
+      | [], [h] => if h.text == "Self" then { p with segments := [{ h with text := name }] } else p
+      | _, _ => p
+    .mk (.path p (args.map (selfTo name))) sp
+  | .mk (.anyTrait p ts) sp => .mk (.anyTrait p (ts.map (selfTo name))) sp
+  | .mk (.tuple ts) sp => .mk (.tuple (ts.map (selfTo name))) sp
+  | t => t
+
+/-- `traits::lift`: each trait of the file with no type parameters read as the interface of its
+actions, `any T` as `T`, `impl T for H` as `impl H`; `none` when the file declares no such
+trait. -/
+def lift (f : File) : Option File :=
+  let effects := f.items.filterMap fun
+    | .trait t => if t.typeParams.isEmpty then some t.name.text else none
+    | _ => none
+  if effects.isEmpty then none else
+  let items := f.items.map fun
+    | .trait t =>
+      if effects.contains t.name.text then
+        let own := selfTo t.name.text
+        .interface { name := t.name, span := t.span, ops := t.items.map fun mt =>
+          { name := mt.name, kind := mt.kind, selfParam := mt.selfParam.map (·.span),
+            read := mt.selfParam.any (·.mode == .borrow), spec := mt.isSpec,
+            params := mt.params.map (fun (.mk n t sp) => .mk n (own t) sp), ret := own mt.ret,
+            span := mt.span } }
+      else .trait t
+    | .impl i =>
+      match i.traitArgs, i.traitPath with
+      | [], some p => match p.segments with
+        | [n] => if effects.contains n.text then .impl { i with traitPath := none } else .impl i
+        | _ => .impl i
+      | _, _ => .impl i
+    | it => it
+  some (subst { map := effects.map fun e => (e, e), unwrapAny := true } { items })
+
+def file (m : Sub) (f : File) : File :=
+  let ifaces := f.items.filterMap fun | .interface i => some i.name.text | _ => none
+  subst m { items := f.items.filterMap fun
       | .interface _ => none
       | .model mo => some (.model { mo with entries := mo.entries.filter fun
-          | .handler .. => false
+          | .type t _ _ _ => !(ifaces.contains ("::".intercalate (t.segments.map (·.text))))
           | _ => true })
-      | .struct s => some (.struct { s with
-          fields := s.fields.map fun fd => { fd with ty := ty m fd.ty },
-          derived := s.derived.map (func m) })
-      | .impl i => some (.impl { i with items := i.items.map (func m) })
-      | .fn f => some (.fn (func m f))
-      | .const c => some (.const { c with ty := ty m c.ty })
       | it => some it }
 
 def models (f : File) : List ModelItem :=
@@ -119,8 +184,9 @@ partial def bindings (f : File) (model : Option String) : List (Ident × Ident) 
     | some m =>
       if seen.contains m.name.text then out else
       let out := m.entries.foldl (fun out e => match e with
-        | .handler i h _ => if out.any (·.1.text == i.text) then out else out ++ [(i, h)]
-        | _ => out) out
+        | e => match e.handler? with
+          | some (i, h) => if out.any (·.1.text == i.text) then out else out ++ [(i, h)]
+          | none => out) out
       go (m.base.bind fun b => ms.find? (·.name.text == b.text)) (m.name.text :: seen) out
   go target [] []
 
@@ -134,17 +200,14 @@ def fieldIface (ifaces : List String) : TypeExpr → Option String
     | _, _ => none
   | _ => none
 
-/-- The entry file with each interface replaced by its handler. -/
-def resolve (f : File) (model : Option String) : Except Diag File := do
+/-- The entry file with each interface replaced by its handler (`effects::resolve`): effect
+traits are first read as interfaces (`lift`). Only `type I = H;` entries whose `I` is an
+interface bind a handler; any other is a trait pin, which lowering handles. -/
+def resolve (f0 : File) (model : Option String) : Except Diag File := do
+  let f := (lift f0).getD f0
   let ifaces := f.items.filterMap fun | .interface i => some i.name.text | _ => none
-  let hs := bindings f model
-  if ifaces.isEmpty then
-    match hs.head? with
-    | some (i, _) => throw { span := i.span, msg := s!"{i.text} is not an interface" }
-    | none => return f
-  for (i, _) in hs do
-    unless ifaces.contains i.text do
-      throw { span := i.span, msg := s!"{i.text} is not an interface" }
+  if ifaces.isEmpty then return f0
+  let hs := (bindings f model).filter fun (i, _) => ifaces.contains i.text
   let used := f.items.foldl (fun acc it => match it with
     | .struct s => acc ++ s.fields.filterMap (fun fd => fieldIface ifaces fd.ty)
     | _ => acc) []
@@ -154,6 +217,6 @@ def resolve (f : File) (model : Option String) : Except Diag File := do
         let mo := (model.map (s!"model {·}")).getD "the model"
         throw { span := d.name.span,
                 msg := s!"{mo} gives no handler for {d.name.text}: write `type {d.name.text} = Handler;`" }
-  return file (hs.map fun (i, h) => (i.text, h.text)) f
+  return file { map := hs.map fun (i, h) => (i.text, h.text) } f
 
 end Surface.Effects

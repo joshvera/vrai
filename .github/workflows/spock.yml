@@ -1,13 +1,13 @@
 name: spock
 on:
-  push:
-    paths: ["spock/**", "ci/proof_certs.sh", "ci/wrong_answers.sh", "ci/range/**", "ci/vacuous/**", ".github/workflows/spock.yml"]
+  # Pull requests and pushes to main run it through gate.yml, which holds its paths.
+  workflow_call:
   workflow_dispatch:
 jobs:
   # Until F0018's M12 these two jobs were part of `certificates`, with the emission and check
   # of spock's per-model certificates (retired: formal/Pipeline proves the verdicts).
   rust-tests:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
@@ -28,7 +28,7 @@ jobs:
   # F0017 M1: `spock prove` proves ewd998's invariant and refinement without the state
   # constraint (N = 3..6 gate, 7..8 reported); two seeded mutants must fail.
   proof-certs:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
