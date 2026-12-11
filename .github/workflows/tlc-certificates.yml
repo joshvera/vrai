@@ -9,7 +9,7 @@ jobs:
   # certificates; the Lean checker (formal/Cert, tlccert) checks them, rejects seeded wrong
   # ones, and no certificate is made for a refinement whose liveness fails (F0016).
   end-to-end:
-    runs-on: jog
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
       # Pinned inputs. TLC's v1.8.0 release is rolling, so the jar's digest is checked: when the
