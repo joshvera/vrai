@@ -92,8 +92,8 @@ end agree
 /-- `e` calls no function: its value does not read the function environment. -/
 def noCall : Expr → Bool
   | .var _ | .boolLit _ | .intLit _ | .bvLit .. | .atomLit _ | .setEmpty | .mapEmpty | .seqEmpty => true
-  | .not a | .bvNot a | .fst a | .snd a | .inl a | .inr a | .mapDom a | .head a | .tail a | .seqLen a | .seqSingle a => noCall a
-  | .and a b | .or a b | .imp a b | .eq a b | .add a b | .sub a b | .mul a b | .div a b | .mod a b | .lt a b | .le a b | .pair a b | .setInsert a b | .rangeSet a b | .mem a b | .setUnion a b | .setInter a b | .setDiff a b | .mapIdx a b | .seqAppend a b | .seqIdx a b
+  | .not a | .bvNot a | .fst a | .snd a | .inl a | .inr a | .mapDom a | .head a | .tail a | .seqLen a | .seqSingle a | .setCard a | .bigUnion a | .powerset a => noCall a
+  | .and a b | .or a b | .imp a b | .eq a b | .add a b | .sub a b | .mul a b | .div a b | .mod a b | .lt a b | .le a b | .pair a b | .setInsert a b | .rangeSet a b | .mem a b | .setUnion a b | .setInter a b | .setDiff a b | .mapIdx a b | .seqAppend a b | .seqIdx a b | .setMaps a b
   | .bvArith _ _ a b | .bvDivRem _ a b | .bvBitwise _ a b | .bvCmp _ a b
   | .letIn _ a b | .forallIn _ a b | .existsIn _ a b | .mapOf _ a b | .choose _ a b => noCall a && noCall b
   | .ite a b d | .mapUpdate a b d | .seqSlice a b d | .matchSum a _ b _ d | .comp _ a b d =>
@@ -114,7 +114,7 @@ theorem eval_noCall {c : Cfg} : ∀ (e : Expr) {δ δ' : FnEnv} {ρ : ValEnv}, n
   intro e
   induction e with
   | var | boolLit | intLit | bvLit | atomLit | setEmpty | mapEmpty | seqEmpty => intros; rfl
-  | not a ih | bvNot a ih | fst a ih | snd a ih | inl a ih | inr a ih | mapDom a ih | head a ih | tail a ih | seqLen a ih | seqSingle a ih =>
+  | not a ih | bvNot a ih | fst a ih | snd a ih | inl a ih | inr a ih | mapDom a ih | head a ih | tail a ih | seqLen a ih | seqSingle a ih | setCard a ih | bigUnion a ih | powerset a ih =>
     intro δ δ' ρ h
     simp only [noCall] at h
     simp only [evalM, ih (δ := δ) (δ' := δ') h]
@@ -123,7 +123,7 @@ theorem eval_noCall {c : Cfg} : ∀ (e : Expr) {δ δ' : FnEnv} {ρ : ValEnv}, n
   | mod a₁ a₂ ih₁ ih₂ | lt a₁ a₂ ih₁ ih₂ | le a₁ a₂ ih₁ ih₂ | pair a₁ a₂ ih₁ ih₂
   | setInsert a₁ a₂ ih₁ ih₂ | rangeSet a₁ a₂ ih₁ ih₂ | mem a₁ a₂ ih₁ ih₂ | setUnion a₁ a₂ ih₁ ih₂
   | setInter a₁ a₂ ih₁ ih₂ | setDiff a₁ a₂ ih₁ ih₂ | mapIdx a₁ a₂ ih₁ ih₂ | seqAppend a₁ a₂ ih₁ ih₂
-  | seqIdx a₁ a₂ ih₁ ih₂ =>
+  | seqIdx a₁ a₂ ih₁ ih₂ | setMaps a₁ a₂ ih₁ ih₂ =>
     intro δ δ' ρ h
     simp only [noCall, Bool.and_eq_true] at h
     simp only [evalM, ih₁ (δ := δ) (δ' := δ') h.1, ih₂ (δ := δ) (δ' := δ') h.2]
@@ -191,6 +191,9 @@ def aeqE (c : Cfg) (D : List Var) (Γ : Ren) : Expr → Expr → Bool
   | .head a, b => match b with | .head b => (aeqE c D Γ a b || ceq c a b) | _ => false
   | .tail a, b => match b with | .tail b => (aeqE c D Γ a b || ceq c a b) | _ => false
   | .seqLen a, b => match b with | .seqLen b => (aeqE c D Γ a b || ceq c a b) | _ => false
+  | .setCard a, b => match b with | .setCard b => (aeqE c D Γ a b || ceq c a b) | _ => false
+  | .bigUnion a, b => match b with | .bigUnion b => (aeqE c D Γ a b || ceq c a b) | _ => false
+  | .powerset a, b => match b with | .powerset b => (aeqE c D Γ a b || ceq c a b) | _ => false
   | .seqSingle a, b => match b with | .seqSingle b => (aeqE c D Γ a b || ceq c a b) | _ => false
   | .and a₁ a₂, b => match b with
     | .and b₁ b₂ => (aeqE c D Γ a₁ b₁ || ceq c a₁ b₁) && (aeqE c D Γ a₂ b₂ || ceq c a₂ b₂)
@@ -251,6 +254,9 @@ def aeqE (c : Cfg) (D : List Var) (Γ : Ren) : Expr → Expr → Bool
     | _ => false
   | .seqAppend a₁ a₂, b => match b with
     | .seqAppend b₁ b₂ => (aeqE c D Γ a₁ b₁ || ceq c a₁ b₁) && (aeqE c D Γ a₂ b₂ || ceq c a₂ b₂)
+    | _ => false
+  | .setMaps a₁ a₂, b => match b with
+    | .setMaps b₁ b₂ => (aeqE c D Γ a₁ b₁ || ceq c a₁ b₁) && (aeqE c D Γ a₂ b₂ || ceq c a₂ b₂)
     | _ => false
   | .seqIdx a₁ a₂, b => match b with
     | .seqIdx b₁ b₂ => (aeqE c D Γ a₁ b₁ || ceq c a₁ b₁) && (aeqE c D Γ a₂ b₂ || ceq c a₂ b₂)
@@ -344,7 +350,7 @@ theorem aeqE_sound : ∀ (a b : Expr) {Γ : Ren} {δ : FnEnv} {ρ ρ' : ValEnv},
     intro b Γ δ ρ ρ' h hA
     cases b <;> simp only [aeqE, Bool.false_eq_true] at h
     rfl
-  | not a ih | bvNot a ih | fst a ih | snd a ih | inl a ih | inr a ih | mapDom a ih | head a ih | tail a ih | seqLen a ih | seqSingle a ih =>
+  | not a ih | bvNot a ih | fst a ih | snd a ih | inl a ih | inr a ih | mapDom a ih | head a ih | tail a ih | seqLen a ih | seqSingle a ih | setCard a ih | bigUnion a ih | powerset a ih =>
     intro b Γ δ ρ ρ' h hA
     cases b <;> simp only [aeqE, Bool.false_eq_true] at h
     simp only [evalM, or_sound (δ := δ) (ih _) h hA]
@@ -353,7 +359,7 @@ theorem aeqE_sound : ∀ (a b : Expr) {Γ : Ren} {δ : FnEnv} {ρ ρ' : ValEnv},
   | mod a₁ a₂ ih₁ ih₂ | lt a₁ a₂ ih₁ ih₂ | le a₁ a₂ ih₁ ih₂ | pair a₁ a₂ ih₁ ih₂
   | setInsert a₁ a₂ ih₁ ih₂ | rangeSet a₁ a₂ ih₁ ih₂ | mem a₁ a₂ ih₁ ih₂ | setUnion a₁ a₂ ih₁ ih₂
   | setInter a₁ a₂ ih₁ ih₂ | setDiff a₁ a₂ ih₁ ih₂ | mapIdx a₁ a₂ ih₁ ih₂ | seqAppend a₁ a₂ ih₁ ih₂
-  | seqIdx a₁ a₂ ih₁ ih₂ =>
+  | seqIdx a₁ a₂ ih₁ ih₂ | setMaps a₁ a₂ ih₁ ih₂ =>
     intro b Γ δ ρ ρ' h hA
     cases b <;> simp only [aeqE, Bool.false_eq_true, Bool.and_eq_true] at h
     simp only [evalM, or_sound (δ := δ) (ih₁ _) h.1 hA, or_sound (δ := δ) (ih₂ _) h.2 hA]
