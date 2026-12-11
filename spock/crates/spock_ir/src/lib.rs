@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod bitvec;
 mod branching;
+pub mod commit;
 mod past;
 mod probability;
 pub mod coi;
