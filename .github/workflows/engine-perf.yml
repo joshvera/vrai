@@ -8,12 +8,12 @@ on:
     inputs:
       base:
         description: the commit to compare against
-        default: 5a659dd
+        default: 0d4ecfc
       repeats:
         description: measured runs per variant
         default: "5"
 env:
-  BASE: ${{ inputs.base || '5a659dd' }}
+  BASE: ${{ inputs.base || '0d4ecfc' }}
 jobs:
   perf:
     runs-on: ubuntu-latest
