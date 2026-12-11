@@ -50,6 +50,20 @@ class DriveTest < Minitest::Test
     end
   end
 
+  # Its listeners see a put publish every held-back write to disk, which the put then takes
+  # back: each state is the model's (a flush, then the put from before it), but the second
+  # doesn't follow from the first, as durable writes stay durable.
+  class Retracts < CacheAdapter
+    def apply(action, args)
+      if action == "State::put"
+        now = observe
+        durable = KEYS.to_h { |k| [k, now["pending"][k] || now["durable"][k]] }
+        Spock::Trace.emit_observe({ "durable" => durable, "pending" => KEYS.to_h { |k| [k, nil] } })
+      end
+      super
+    end
+  end
+
   def background(fault = nil, seeds: 0...100, adapter: CacheAdapter)
     Spock::Trace.drive(SPEC, model: "background", seeds: seeds) { adapter.new(Cache.new(2, fault)) }
   end
@@ -105,5 +119,11 @@ class DriveTest < Minitest::Test
     failed = assert_raises(Drive::Failure) { hook(seeds: 0...20, adapter: Reporting) }
     assert_equal "conformance", failed.failure
     assert_includes failed.message, "seen during State::flush"
+  end
+
+  def test_a_state_after_the_call_that_does_not_follow_from_those_seen_during_it_fails
+    failed = assert_raises(Drive::Failure) { hook(adapter: Retracts) }
+    assert_equal "conformance", failed.failure
+    assert_includes failed.message, "doesn't follow from those seen during"
   end
 end

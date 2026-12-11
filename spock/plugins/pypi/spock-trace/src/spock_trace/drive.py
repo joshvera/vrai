@@ -329,11 +329,13 @@ class _Run:
             seen = [line["state"] for line in hooks.trace.lines()]
             if hasattr(system, "saw"):
                 seen += [sanitize_state(s) for s in call(step, system.saw)]
+            end = None
+            if seen or not isinstance(applied, Unsupported):
+                end = sanitize_state(call(step, system.observe))
             if seen:
-                self._inside(step, seen, lines, fail, action)
+                self._inside(step, seen, end, lines, fail, action)
             if applied == TOOK:
-                state = sanitize_state(call(step, system.observe))
-                push(step, {"action": action, "args": args, "state": state})
+                push(step, {"action": action, "args": args, "state": end})
                 report.steps += 1
                 report.taken[action] = report.taken.get(action, 0) + 1
             elif isinstance(applied, Refused):
@@ -345,7 +347,7 @@ class _Run:
                         "which the model enables in every state the run could be in",
                     )
                 # A refusal changes nothing: the state after is the state before.
-                push(step, {"stutter": True, "state": sanitize_state(call(step, system.observe))})
+                push(step, {"stutter": True, "state": end})
                 report.refused += 1
                 refusals += 1
             elif isinstance(applied, Unsupported):
@@ -365,22 +367,24 @@ class _Run:
             )
         report.coverage.record(done)
 
-    def _inside(self, step, seen, lines, fail, action) -> None:
-        """Check the states seen during a call: some behavior passes through each of them,
-        in order, between the state before and the state after. They are checked on a branch
-        and forgotten, so the call's own line follows the state before it."""
+    def _inside(self, step, seen, end, lines, fail, action) -> None:
+        """Check the states seen during a call, in order, and then the state after it: some
+        behavior goes through each, from the state before the call, and ends where the call
+        left the system. They are checked on a branch and forgotten, so the call's own line
+        follows the state before it: the model takes the input to the state after."""
         self.session.ask({"mark": True})
         try:
-            for state in seen:
+            for k, state in enumerate([*seen, end]):
                 line = {"state": state}
                 answer = self.session.ask({"push": line})
                 if answer["outcome"]["kind"] != "took":
                     lines.append(line)
-                    raise fail(
-                        step, "conformance", answer,
-                        message=f"a state seen during {action} is in no behavior of the model:\n"
-                        + _report(answer).summary(),
+                    what = (
+                        f"a state seen during {action} is in no behavior of the model"
+                        if k < len(seen)
+                        else f"the state after {action} doesn't follow from those seen during it"
                     )
+                    raise fail(step, "conformance", answer, message=f"{what}:\n" + _report(answer).summary())
         finally:
             self.session.ask({"rewind": True})
 

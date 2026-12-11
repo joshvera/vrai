@@ -213,10 +213,11 @@ module Spock
             @given << @inputs[i]
             action, args = @inputs[i].values_at("action", "args")
             applied, seen = apply(step, action, args)
-            inside(step, seen, action) unless seen.empty?
+            ending = observe(step) unless seen.empty? && applied.is_a?(Unsupported)
+            inside(step, seen, ending, action) unless seen.empty?
             case applied
             when TOOK
-              push(step, { "action" => action, "args" => args, "state" => observe(step) })
+              push(step, { "action" => action, "args" => args, "state" => ending })
               report.steps += 1
               report.taken[action] += 1
             when Refused
@@ -226,7 +227,7 @@ module Spock
                              "which the model enables in every state the run could be in")
               end
               # A refusal changes nothing: the state after is the state before.
-              push(step, { "stutter" => true, "state" => observe(step) })
+              push(step, { "stutter" => true, "state" => ending })
               report.refused += 1
               refusals += 1
             when Unsupported
@@ -283,20 +284,25 @@ module Spock
           raise failed(step, "conformance", answer) unless answer.dig("outcome", "kind") == "took"
         end
 
-        # Check the states seen during a call on a branch, then forget them: some behavior
-        # passes through each, in order, between the state before the call and after it.
-        def inside(step, seen, action)
+        # Check the states seen during a call, in order, and then the state after it, on a
+        # branch forgotten afterwards: some behavior goes through each, from the state before
+        # the call, and ends where the call left the system. The call's own line then follows
+        # the state before it: the model takes the input to the state after.
+        def inside(step, seen, ending, action)
           @session.ask({ "mark" => true })
           begin
-            seen.each do |state|
+            (seen + [ending]).each_with_index do |state, k|
               line = { "state" => state }
               answer = @session.ask({ "push" => line })
               next if answer.dig("outcome", "kind") == "took"
 
               @lines << line
-              raise failed(step, "conformance", answer,
-                           "a state seen during #{action} is in no behavior of the model:\n" \
-                           "#{Drive.report_from(answer).summary}")
+              what = if k < seen.size
+                       "a state seen during #{action} is in no behavior of the model"
+                     else
+                       "the state after #{action} doesn't follow from those seen during it"
+                     end
+              raise failed(step, "conformance", answer, "#{what}:\n#{Drive.report_from(answer).summary}")
             end
           ensure
             @session.ask({ "rewind" => true })

@@ -338,10 +338,11 @@ class Run {
         const saw = system.saw.bind(system);
         seen.push(...(await call(step, saw)).map((s) => sanitizeState(s)));
       }
-      if (seen.length > 0) await this.#inside(step, seen, lines, fail, action);
+      const end = seen.length > 0 || applied.kind !== "unsupported" ? await observe(step) : {};
+      if (seen.length > 0) await this.#inside(step, seen, end, lines, fail, action);
       switch (applied.kind) {
         case "took":
-          await push(step, { action, args, state: await observe(step) });
+          await push(step, { action, args, state: end });
           report.steps++;
           report.taken[action] = (report.taken[action] ?? 0) + 1;
           break;
@@ -352,7 +353,7 @@ class Run {
                 "which the model enables in every state the run could be in");
           }
           // A refusal changes nothing: the state after is the state before.
-          await push(step, { stutter: true, state: await observe(step) });
+          await push(step, { stutter: true, state: end });
           report.refused++;
           refusals++;
           break;
@@ -372,25 +373,30 @@ class Run {
     report.coverage.record({ ...done, coverage });
   }
 
-  /** Check the states seen during a call on a branch, then forget them: some behavior passes
-   * through each, in order, between the state before the call and the state after it. */
+  /** Check the states seen during a call, in order, and then the state after it, on a branch
+   * forgotten afterwards: some behavior goes through each, from the state before the call,
+   * and ends where the call left the system. The call's own line then follows the state
+   * before it: the model takes the input to the state after. */
   async #inside(
     step: number,
     seen: readonly TraceState[],
+    end: TraceState,
     lines: unknown[],
     fail: (step: number, failure: DriveFailureKind, doc?: Answer, message?: string) => DriveFailure,
     action: string,
   ): Promise<void> {
     await this.#session.ask({ mark: true });
     try {
-      for (const state of seen) {
+      const states = [...seen, end];
+      for (const [k, state] of states.entries()) {
         const line = { state };
         const answer = await this.#session.ask({ push: line });
         if (answer.outcome.kind !== "took") {
           lines.push(line);
-          throw fail(step, "conformance", answer,
-            `a state seen during ${action} is in no behavior of the model:\n` +
-              formatReportSummary(toReport(answer)));
+          const what = k < seen.length
+            ? `a state seen during ${action} is in no behavior of the model`
+            : `the state after ${action} doesn't follow from those seen during it`;
+          throw fail(step, "conformance", answer, `${what}:\n` + formatReportSummary(toReport(answer)));
         }
       }
     } finally {

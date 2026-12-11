@@ -118,3 +118,27 @@ def test_a_state_seen_during_a_call_that_no_behavior_passes_through_fails():
     assert failed.value.failure == "conformance"
     assert failed.value.inputs[-1]["action"] == "State::flush"
     assert "seen during State::flush" in str(failed.value)
+
+
+class Retracts(CacheAdapter):
+    """Its listeners see a put publish every held-back write to disk, which the put then
+    takes back: each state is the model's (a flush, then the put from before it), but the
+    second doesn't follow from the first, as durable writes stay durable."""
+
+    def __init__(self, cache):
+        super().__init__(cache)
+        self.seen = []
+
+    def apply(self, action, args):
+        if action == "State::put":
+            now = self.observe()
+            durable = {k: now["pending"][k] or now["durable"][k] for k in KEYS}
+            emit_observe({"durable": durable, "pending": dict.fromkeys(KEYS)})
+        return super().apply(action, args)
+
+
+def test_a_state_after_the_call_that_does_not_follow_from_those_seen_during_it_fails():
+    with pytest.raises(DriveFailure) as failed:
+        drive(SPEC, lambda: Retracts(Cache(None)), model="hook", seeds=range(100))
+    assert failed.value.failure == "conformance"
+    assert "doesn't follow from those seen during" in str(failed.value)

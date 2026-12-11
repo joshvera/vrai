@@ -104,3 +104,28 @@ test("a state seen during a call that no behavior passes through fails", async (
     (e) => e instanceof DriveFailure && e.failure === "conformance" &&
       e.message.includes("seen during State::flush"));
 });
+
+/** Its listeners see a put publish every held-back write to disk, which the put then takes
+ * back: each state is the model's (a flush, then the put from before it), but the second
+ * doesn't follow from the first, as durable writes stay durable. */
+function retracts(cache) {
+  const inner = adapter(cache);
+  return {
+    ...inner,
+    apply(action, args) {
+      if (action === "State::put") {
+        const now = inner.observe();
+        const durable = Object.fromEntries(KEYS.map((k) => [k, now.pending[k] ?? now.durable[k]]));
+        getActiveRecorder()?.observe({ durable, pending: Object.fromEntries(KEYS.map((k) => [k, null])) });
+      }
+      return inner.apply(action, args);
+    },
+  };
+}
+
+test("a state after the call that doesn't follow from those seen during it fails", async () => {
+  await assert.rejects(
+    drive(SPEC, () => retracts(new Cache()), { model: "hook", seeds }),
+    (e) => e instanceof DriveFailure && e.failure === "conformance" &&
+      e.message.includes("doesn't follow from those seen during"));
+});
