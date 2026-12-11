@@ -1637,14 +1637,17 @@ def refsOf (what : String) : Option Expr → E (List Expr)
   | some (.seq es) => pure es
   | some _ => throw s!"{what}: not a list"
 
-/-- A predicate of the state, `Owner::f` with `fn f(self) -> Bool`, over `self`. -/
-def elabPred (sig : Sig) (fuel : Nat) (ref : Expr) : E TExpr := do
+/-- A function of the state, `Owner::f` with `fn f(self) -> ty`, over `self`. -/
+def elabStateFn (sig : Sig) (fuel : Nat) (ty : Ty) (ref : Expr) : E TExpr := do
   let (owner, f) ← implFn sig "predicate" ref
-  if !f.selfParam || !f.params.isEmpty then throw s!"{f.name}: not a predicate of the state"
+  if !f.selfParam || !f.params.isEmpty then throw s!"{f.name}: not a function of the state"
   let cx : Cx := { sig, fn := f.name, selfTy := some owner,
                    self := some (.var "self", .struct owner), stack := [f.name] }
   let .mk stmts tail := f.body
-  return (← elabBlockE fuel cx .bool stmts tail).1
+  return (← elabBlockE fuel cx ty stmts tail).1
+
+/-- A predicate of the state, `Owner::f` with `fn f(self) -> Bool`, over `self`. -/
+def elabPred (sig : Sig) (fuel : Nat) (ref : Expr) : E TExpr := elabStateFn sig fuel .bool ref
 
 /-- A predicate of a step, `Owner::f` with `fn f(self, next: State) -> Bool`, over `self` and
 `next` (`Model.env2`). Its parameter may have any name. -/
