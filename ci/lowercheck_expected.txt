@@ -1,16 +1,32 @@
-# F0020: models whose lifted IR does not equal elabModel (yet). See docs/F0020-lowering-validation.md.
+# F0020: models whose lifted IR does not equal the typed translator's model (yet). See docs/F0020-lowering-validation.md.
 examples_effects_token_ring__bag | differ
 examples_effects_token_ring__fifo | differ
 examples_effects_token_ring__live | differ
 examples_effects_token_ring__lossy | differ
+examples_natural_stock__lost_unit | lift_refused
+examples_natural_stock__two_units | lift_refused
+examples_retry_delivery__fair_coin | lift_refused
+examples_retry_delivery__scheduler_can_refuse | lift_refused
+examples_sequence_window__clamped_sequence | lift_refused
+examples_sequence_window__wrap_safe | lift_refused
 specs_bosco__four | differ
+specs_braf__braf | differ
 specs_ewd687a__mc | lift_refused
 specs_ewd998_pcal__three | lift_refused
+specs_fair_recovery__fair | lift_refused
+specs_fair_recovery__ordinary | lift_refused
+specs_fair_recovery__plant | lift_refused
+specs_fair_recovery__unfair_parking | lift_refused
 specs_increment_seq__seq_threads | lift_refused
 specs_inner_serial__mc | lift_refused
 specs_kvstore__three_keys | lift_refused
 specs_multi_paxos__mc | lift_refused
 specs_multi_paxos__small | lift_refused
+specs_packet_sequence__no_reuse | lift_refused
+specs_packet_sequence__wrapped | lift_refused
+specs_retrying_delivery__may_lose | lift_refused
+specs_retrying_delivery__may_park | lift_refused
+specs_retrying_delivery__retry | lift_refused
 specs_sliding_puzzles__klotski | differ
 specs_write_through_cache__live | lift_refused
 specs_write_through_cache__two_procs | lift_refused

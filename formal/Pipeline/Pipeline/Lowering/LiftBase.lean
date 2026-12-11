@@ -24,8 +24,8 @@ open SpockIR (Ctx Env LocalId evalF evalsF TyId Program)
 /-- The variables of the parameters of a callee inlined at depth `k`. -/
 def paramVars (k n : Nat) : List Var := (List.range n).map fun i => nm k s!"p{i}"
 
-/-- The name `elab` binds a recursive function by: its own, without the path before it. -/
-def recName (fn : SpockIR.Function) : Var := (fn.name.splitOn "::").getLast?.getD fn.name
+/-- The name the typed translator binds a recursive function by: its path, `State::f` for a method. -/
+def recName (fn : SpockIR.Function) : Var := fn.name
 
 /-- Peel the `do` blocks of a lift into hypotheses. -/
 macro "peel" h:ident : tactic =>
