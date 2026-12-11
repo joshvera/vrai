@@ -1,4 +1,5 @@
 import Pipeline.Surface.Cli
+import Pipeline.Surface.EraseDiff
 
 open Pipeline.Surface
 
@@ -14,7 +15,8 @@ def usage : String :=
   "       pipeline fxcheck AST MODEL [MODULE=AST]...\n" ++
   "       pipeline fxdiff AST MODEL IR MAX_STATES SAMPLES SEED [MODULE=AST]...\n" ++
   "       pipeline fxrefine AST MODEL K [MODULE=AST]...\n" ++
-  "       pipeline fxrefdiff AST MODEL K IR MAX_STATES [MODULE=AST]..."
+  "       pipeline fxrefdiff AST MODEL K IR MAX_STATES [MODULE=AST]...\n" ++
+  "       pipeline erasediff GRAPHS_JSONL AST_DIR"
 
 def load (path : String) : IO File := do
   match readFile (← IO.FS.readFile path) with
@@ -46,6 +48,7 @@ def report (r : Except String Tally) : IO UInt32 := do
 /-- The commands of the effect form (`fx`-prefixed) run the same code with `fx := true`. -/
 def main (args : List String) : IO UInt32 := do
   match args with
+  | ["erasediff", graphs, astDir] => SurfaceErase.erasediff graphs astDir
   | "census" :: ast :: deps =>
     for line in censusLines ast (← load ast) (← loadDeps deps) do IO.println line.compress
     return 0
