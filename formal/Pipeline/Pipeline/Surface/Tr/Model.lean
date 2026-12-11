@@ -51,9 +51,12 @@ def tyOk {Φ} (cx : Cx) (main : Nat) : Nat → CTy → SOpen Φ → E (Option (O
       match ps.filterMap id with
       | [] => pure none
       | ps => pure (some (andsO ps))
+    if natNested c then natNestedErr
     match c with
     | .bool | .int => return none
-    | .nat => throw "translator: Nat in a declared type"
+    -- `Nat` (S4d): never negative.
+    | .nat => return some fun Γ => do
+      return Tm.le (Tm.intLit 0) (← (← v Γ).at .int "an integer")
     | .bv .. => throw "translator: a bit vector in a declared type"
     | .range lo hi =>
       return some fun Γ => do

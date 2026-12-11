@@ -3,6 +3,8 @@ import Pipeline.Surface.EraseDiff
 import Pipeline.Surface.FrontDiff
 import Pipeline.Surface.Tr.Diff
 import Pipeline.Surface.Tr.Reading
+import Pipeline.Surface.Tr.Census
+import Pipeline.Surface.Tr.IRDiff
 
 open Pipeline.Surface
 
@@ -22,7 +24,9 @@ def usage : String :=
   "       pipeline fxrefdiff AST MODEL K IR MAX_STATES [MODULE=AST]...\n" ++
   "       pipeline erasediff GRAPHS_JSONL AST_DIR\n" ++
   "       pipeline frontdiff GRAPHS_JSONL\n" ++
-  "       pipeline trdiff GRAPHS_JSONL"
+  "       pipeline trdiff GRAPHS_JSONL\n" ++
+  "       pipeline trcensus GRAPHS_JSONL [MAX_WIDER]\n" ++
+  "       pipeline trirdiff GRAPHS_JSONL SPEC MODEL IR MAX_STATES SAMPLES SEED"
 
 def load (path : String) : IO File := do
   match readFile (← IO.FS.readFile path) with
@@ -76,6 +80,11 @@ def main (args : List String) : IO UInt32 := do
   | ["erasediff", graphs, astDir] => SurfaceErase.erasediff graphs astDir
   | ["frontdiff", graphs] => Pipeline.Surface.Front.frontdiff graphs
   | ["trdiff", graphs] => Pipeline.Surface.Tr.trdiff graphs
+  | ["trcensus", graphs] => Pipeline.Surface.Tr.trcensus graphs
+  | ["trcensus", graphs, maxWider] => Pipeline.Surface.Tr.trcensus graphs maxWider.toNat!
+  | ["trirdiff", graphs, spec, model, ir, maxStates, samples, seed] =>
+    report (Pipeline.Surface.Tr.trirdiff (← Pipeline.Surface.Tr.graphOf graphs spec) model
+      (← loadIR ir) maxStates.toNat! samples.toNat! seed.toNat!)
   | "census" :: ast :: deps =>
     for line in censusLines ast (← load ast) (← loadDeps deps) do IO.println line.compress
     return 0
@@ -87,11 +96,11 @@ def main (args : List String) : IO UInt32 := do
     IO.println line
     return if ok then 0 else 1
   | "diff" :: ast :: model :: ir :: maxStates :: samples :: seed :: deps =>
-    report (diff (← readingFrom false ast model deps) (← loadIR ir)
-      maxStates.toNat! samples.toNat! seed.toNat!)
+    report ((← readingFrom false ast model deps) >>= (diffReading · (← loadIR ir)
+      maxStates.toNat! samples.toNat! seed.toNat!))
   | "fxdiff" :: ast :: model :: ir :: maxStates :: samples :: seed :: deps =>
-    report (diff (← readingFrom true ast model deps) (← loadIR ir)
-      maxStates.toNat! samples.toNat! seed.toNat! (fx := true))
+    report ((← readingFrom true ast model deps) >>= (diffReading · (← loadIR ir)
+      maxStates.toNat! samples.toNat! seed.toNat!))
   | "count" :: ast :: model :: deps =>
     match elabFull (← load ast) model defaultFuel (← loadDeps deps) >>= (Pipeline.countsC ·.model) with
     | .ok (d, g) => IO.println s!"{d} distinct, {g} generated"; return 0

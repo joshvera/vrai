@@ -1,0 +1,17 @@
+# The models the typed translator accepts and elab refuses (F0019 S4d): each is compared
+# with spock's IR by `elabdiff.py trir`.
+examples/natural_stock.spock lost_unit
+examples/natural_stock.spock two_units
+examples/retry_delivery.spock fair_coin
+examples/retry_delivery.spock scheduler_can_refuse
+examples/sensor_trace.spock hidden_samples
+examples/sensor_trace.spock stale_at_start
+specs/braf.spock braf
+specs/ewd998_chan.spock trace
+specs/fair_recovery.spock fair
+specs/fair_recovery.spock ordinary
+specs/fair_recovery.spock plant
+specs/fair_recovery.spock unfair_parking
+specs/retrying_delivery.spock may_lose
+specs/retrying_delivery.spock may_park
+specs/retrying_delivery.spock retry

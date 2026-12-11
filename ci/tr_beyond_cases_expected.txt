@@ -1,0 +1,20 @@
+# tools/surface/cases and ci/nat: the models the typed translator accepts and elab refuses
+# (F0019 S4d).
+ci/nat/boundaries.spock down
+ci/nat/boundaries.spock m
+ci/nat/boundaries.spock name
+ci/nat/boundaries.spock set
+ci/nat/boundaries.spock shift
+ci/nat/boundaries.spock tag
+ci/nat/boundaries.spock through
+tools/surface/cases/case0002.spock m
+tools/surface/cases/case0011.spock sample
+tools/surface/cases/case0062.spock unlogged_losses
+tools/surface/cases/case0075.spock m
+tools/surface/cases/case0077.spock lossy
+tools/surface/cases/case0077.spock two
+tools/surface/cases/case0078.spock m
+tools/surface/cases/case0079.spock jobs
+tools/surface/cases/case0080.spock m
+tools/surface/cases/case0083.spock hiding
+tools/surface/cases/case0087.spock m

@@ -14,6 +14,8 @@ usage: elabdiff.py gen     PIPELINE AST_DIR GEN_DIR [--check]
        elabdiff.py verdicts PIPELINE AST_DIR SPOCK_BIN WORK --min-agree N [--timeout S]
                            [--allow FILE] [--spock DIR] [--only SUBSTR] [--jobs J]
                            [--models FILE]
+       elabdiff.py trir    PIPELINE GRAPHS_JSONL IR_DIR WORK [--all] [--expected FILE]
+                           [--max-states N] [--samples K] [--timeout S] [--max-wider N]
 
 AST_DIR and IR_DIR are what tools/spock/ast_dump.rs and ir_dump.rs wrote for the same spock
 tree. PIPELINE is formal/Pipeline's executable.
@@ -52,6 +54,15 @@ verdicts the binary users run against Lean, on every model `elabModel` accepts: 
          disagreement not listed in ALLOW (`spec model | why`), on a listed one that agrees,
          on an engine `internal` error, and on fewer than N agreeing models.
          `--models FILE` keeps only the listed `spec model` lines (the PR subset).
+trir     F0019 S4d, the typed translator (`Pipeline/Surface/Tr`) beyond `elab`: `pipeline
+         trcensus` (which models the translator accepts, its refusals by reason), then
+         `pipeline trirdiff`, the pointwise diff against spock's IR, of every model the
+         translator accepts and `elab` refuses (`pipeline trdiff` covers the others; --all
+         diffs them too). GRAPHS_JSONL is `ast_dump`'s output for the corpus. Fails on a
+         model `elab` accepts that the translator refuses, on more than --max-wider models
+         (default 0) that spock refuses and the translator accepts, on a diff that does not agree, and,
+         with --expected, unless the models beyond `elab` are exactly the file's
+         (`spec model` lines).
 mutants  one-token mutants of the functions and actions of MUTATED specs: the mutant's tree
          against the original's IR. Reports those the diff kills, and of those, how many
          leave the state and transition counts unchanged (count matching misses them).
@@ -445,9 +456,13 @@ def effects(a):
     sys.exit(1 if bad else 0)
 
 def diff_one(pipeline, ast, model, ir, max_states, samples, timeout, deps, seed=1):
+    return diff_cmd([pipeline, "diff", ast, model, ir, str(max_states), str(samples), str(seed)] + deps,
+                    timeout)
+
+def diff_cmd(cmd, timeout):
+    """One run of a diff command (`pipeline diff`, `pipeline trirdiff`), classified."""
     try:
-        r = run([pipeline, "diff", ast, model, ir, str(max_states), str(samples), str(seed)] + deps,
-                timeout)
+        r = run(cmd, timeout)
     except subprocess.TimeoutExpired:
         return {"class": "timeout"}
     try:
@@ -501,6 +516,51 @@ def diff(a):
     json.dump({"totals": totals, "models": results}, open(os.path.join(a.work, "diff.json"), "w"), indent=1)
     print(json.dumps(totals))
     if c["mismatch"] or c["crash"] or c["timeout"]:
+        sys.exit(1)
+
+def trir(a):
+    r = run([a.pipeline, "trcensus", a.graphs, str(a.max_wider)])
+    lines = [json.loads(l) for l in r.stdout.splitlines() if l.startswith('{"') and '"spec"' in l]
+    print("\n".join(l for l in r.stdout.splitlines() if not (l.startswith('{"') and '"spec"' in l)))
+    if r.returncode != 0:
+        sys.exit("the translator refuses a model elab accepts, or accepts one spock refuses" + r.stderr[-300:])
+    beyond = sorted(f"{l['spec']} {l['model']}" for l in lines if l["ok"] and not l["elab"])
+    if a.expected:
+        want = sorted(l.strip() for l in open(a.expected) if l.strip() and not l.startswith("#"))
+        if beyond != want:
+            sys.exit(f"the models the translator accepts and elab refuses are not {a.expected}'s:\n"
+                     + "\n".join(f"  only translated: {m}" for m in beyond if m not in want)
+                     + "\n".join(f"  only expected: {m}" for m in want if m not in beyond))
+    results, c = [], collections.Counter()
+    for l in lines:
+        if not l["ok"] or (l["elab"] and not a.all):
+            continue
+        name = f"{stem(l['spec'])}__{l['model']}"
+        ir = os.path.join(a.ir, name + ".json")
+        if not os.path.exists(ir):
+            res = {"class": "no_ir"}
+        else:
+            cmd = [a.pipeline, "trirdiff", a.graphs, l["spec"], l["model"], ir, str(a.max_states)]
+            res = diff_cmd(cmd + [str(a.samples), "1"], a.timeout)
+            if res["class"] == "timeout" and a.samples:
+                res = diff_cmd(cmd + ["0", "1"], a.timeout)
+                res["reachable_only"] = True
+        res["model"] = name
+        c[res["class"]] += 1
+        results.append(res)
+        extra = res.get("mismatches", [res.get("error", res.get("stderr", ""))])[:1] if res["class"] != "agree" else ""
+        if res.get("reachable_only"):
+            extra = "the states of the model only: the samples timed out"
+        print(f"{res['class']:9} {name} states={res.get('states', '-')} sampled={res.get('sampled', '-')} "
+              f"agree={res.get('agree', '-')} skipped={res.get('skipped', '-')} {extra}", flush=True)
+    totals = {"models": len(results), **c,
+              "comparisons_agreeing": sum(r.get("agree", 0) for r in results),
+              "inconclusive": sum(r.get("inconclusive", 0) for r in results)}
+    os.makedirs(a.work, exist_ok=True)
+    json.dump({"totals": totals, "models": results}, open(os.path.join(a.work, "trir.json"), "w"), indent=1)
+    print(json.dumps(totals))
+    # Every model compared must agree: the translator has no other evidence for these.
+    if c["agree"] != len(results):
         sys.exit(1)
 
 # One-token mutations: (pattern, replacement).
@@ -867,6 +927,11 @@ def main():
     v.add_argument("--spock", default="spock"); v.add_argument("--only")
     v.add_argument("--jobs", type=int, default=os.cpu_count()); v.add_argument("--models")
     v.set_defaults(f=verdicts)
+    x = sub.add_parser("trir"); x.add_argument("pipeline"); x.add_argument("graphs"); x.add_argument("ir")
+    x.add_argument("work"); x.add_argument("--max-states", type=int, default=300)
+    x.add_argument("--samples", type=int, default=200); x.add_argument("--timeout", type=int, default=300)
+    x.add_argument("--all", action="store_true"); x.add_argument("--expected")
+    x.add_argument("--max-wider", type=int, default=0); x.set_defaults(f=trir)
     a = p.parse_args()
     a.f(a)
 
