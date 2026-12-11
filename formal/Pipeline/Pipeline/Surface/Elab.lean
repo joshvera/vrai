@@ -4,6 +4,7 @@ import Pipeline.Surface.Ast
 import Pipeline.Surface.SeqOps
 import Pipeline.Temp
 import Pipeline.Surface.Handles
+import Pipeline.Surface.Meaning
 
 /-!
 # `elabModel`: a `.spock` file's syntax tree to a Typed TLA model
@@ -367,10 +368,15 @@ def Ty.closedValues : Ty → Bool
 def isCtor (tmp : String) (n i : Nat) (v : TExpr) : TExpr :=
   matchChain tmp v ((List.range n).map fun k => ("_", .boolLit (k = i)))
 
-/-- The payload of `v` if it is constructor `i` of `n` (`false` otherwise). -/
+/-- An expression of every type that errs when evaluated: `CHOOSE x ∈ {} : TRUE`. -/
+def unreachable : TExpr := .choose "_" .setEmpty (.boolLit true)
+
+/-- The payload of `v` if it is constructor `i` of `n`. Every use is guarded by `isCtor`, so
+the other constructors' branch is never evaluated; it is `unreachable`, which has the
+payload's type, so that the term is well typed (`Model.Typed`). -/
 def payloadAt (tmp pv : String) (n i : Nat) (v : TExpr) : TExpr :=
   matchChain tmp v ((List.range n).map fun k =>
-    if k = i then (pv, .var pv) else ("_", .boolLit false))
+    if k = i then (pv, .var pv) else ("_", unreachable))
 
 def isTrueLit : TExpr → Bool
   | .boolLit true => true
@@ -1586,40 +1592,9 @@ def entriesOf (items : List Item) : Nat → String → E (List ModelEntry)
       | e => pure [e]
     return inherited ++ own.flatten
 
-/-- The name of the invariant made from the declared types; not an identifier, so no function
-of the file has it. -/
-def typesName : String := "(declared types)"
-
-/-- What `elab` made of a model. -/
-structure Elabd where
-  model : Model
-  /-- The state struct's name. -/
-  state : String
+/-- What `elab` made of a model: its `Meaning`, and the file's signature. -/
+structure Elabd extends Meaning where
   sig : Sig
-  /-- The model's invariants by name, `typesName` first if the state's type has ranges. -/
-  invNames : List String
-  /-- The model's properties of the form `eventually(always(State::p))`, as `(name, p)`, when
-  its fairness is exactly `[weakly_fair(next)]`: what `Stab` states. -/
-  stabs : List (String × TExpr)
-  /-- The model's temporal properties, by name (`Pipeline/Props.lean`), and why each of the
-  others is not modelled. -/
-  props : List (String × Temp) := []
-  propErrs : List (String × String) := []
-  /-- Settings the model has that no verdict speaks about. -/
-  ignored : List String
-  /-- The model's properties of the form `leads_to(State::p, State::q)`, as `(name, p, q)`,
-  when its fairness is modelled: what `LeadsToFC` (`Pipeline/Constrained.lean`) states, under
-  that fairness and the model's constraints. -/
-  leads : List (String × TExpr × TExpr) := []
-  /-- The conjuncts of the model's `inductive` invariant (F0017), which only `spock prove`
-  reads: the declared types first, as in `invs`. `none` where one does not elaborate. -/
-  inductiveInv : Option (List TExpr) := none
-  /-- The names of the model's `constraints`, `step_constraints` and `step_properties`, in
-  the order of `Model`'s lists, and of its `terminal`. -/
-  constraintNames : List String := []
-  stepConstraintNames : List String := []
-  stepPropNames : List String := []
-  terminalName : Option String := none
 
 /-- Settings `elab` drops: liveness, refinement, symmetry (which does not change what is
 reachable up to renaming), the expected outcome, and what only `spock prove` reads: the
@@ -1924,23 +1899,9 @@ def elabEntries (items : List Item) (entries : List ModelEntry) (deps : List (St
     stepPropNames := c.stepPropNames, terminalName := c.terminalName
     invNames := (typeOk.map fun _ => typesName).toList ++ c.invNames }
 
-/-- The name of the invariant made from the declared types of the handler's state. -/
-def handlerTypesName : String := "(declared types of the handler)"
-
-/-- What `elabFx` made of a model. -/
-structure FxElabd where
-  model : FxModel
-  /-- The state struct's name, its carrier field's index, and its number of fields. -/
-  state : String
-  carrier : Nat
-  fields : Nat
+/-- What `elabFx` made of a model: its `FxMeaning`, and the file's signature. -/
+structure FxElabd extends FxMeaning where
   sig : Sig
-  /-- The names of `model.invs`, then of `model.hinvs`. -/
-  invNames : List String
-  /-- The names of `model.props`, and why each of the other properties is not modelled. -/
-  propNames : List String := []
-  propErrs : List (String × String) := []
-  ignored : List String
 
 /-- The carrier: the one field of the state whose type is a bound interface. A field of type
 `Map<K, I>` (one handler per key) is not in the effect form. -/
@@ -2048,18 +2009,6 @@ def elabFull (file : File) (name : String) (fuel : Nat := defaultFuel)
 def elabModel (file : File) (name : String) (fuel : Nat := defaultFuel) : E Model :=
   (·.model) <$> elabFull file name fuel
 
-/-- What `elabRefine` made of one refinement of a model. -/
-structure Refined where
-  /-- The model, with its fairness. -/
-  model : Model
-  /-- The spec it refines, with its fairness, as a model of the used file. -/
-  spec : Model
-  /-- The mapping, over `self`: a state of `spec` in the used file's layout. -/
-  map : TExpr
-  /-- The model's declared symmetry, when `elabRefine` reads it: the atom blocks it permutes,
-  each with its number of atoms. -/
-  sym : List (Nat × Nat) := []
-
 /-- The atoms of the types that a model's `symmetry` setting names, in its order. -/
 def symmetryOf (entries : List ModelEntry) : E (List (List String)) := do
   let atoms := entries.reverse.filterMap fun
@@ -2129,16 +2078,6 @@ def elabFxFull (file : File) (name : String) (fuel : Nat := defaultFuel)
 /-- **The meaning of model `name` of a `.spock` file as a model with effects.** -/
 def elabFx (file : File) (name : String) (fuel : Nat := defaultFuel) : E FxModel :=
   (·.model) <$> elabFxFull file name fuel
-
-/-- What `elabRefineFx` made of one refinement of a model with effects. -/
-structure FxRefined where
-  model : FxModel
-  spec : Model
-  /-- The mapping, over the workload's state. The verdict is about `fxMap map`. -/
-  map : TExpr
-  /-- The carrier field's index and the state's number of fields. -/
-  carrier : Nat
-  fields : Nat
 
 /-- **Refinement `k` of model `name`, in the effect form.** The spec is elaborated as by
 `elabRefine`; the mapping is a function of the workload's state. -/

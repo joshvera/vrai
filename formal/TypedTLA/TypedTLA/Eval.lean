@@ -717,7 +717,7 @@ def eval (ρ : ValEnv) : Expr → EvalRes
   | .letRec _ _ _ e => eval ρ e
 
 -- Helper typing lemmas for list-level evaluators
-private theorem evalForallList_bool {f : Val → EvalRes} {xs : List Val} {v : Val}
+theorem evalForallList_bool {f : Val → EvalRes} {xs : List Val} {v : Val}
     (h : evalForallList f xs = .ok v) : ∃ b, v = .bool b := by
   induction xs with
   | nil => simp [evalForallList] at h; exact ⟨true, h.symm⟩
@@ -734,7 +734,7 @@ private theorem evalForallList_bool {f : Val → EvalRes} {xs : List Val} {v : V
         · exact ih h
       | _ => cases h
 
-private theorem evalExistsList_bool {f : Val → EvalRes} {xs : List Val} {v : Val}
+theorem evalExistsList_bool {f : Val → EvalRes} {xs : List Val} {v : Val}
     (h : evalExistsList f xs = .ok v) : ∃ b, v = .bool b := by
   induction xs with
   | nil => simp [evalExistsList] at h; exact ⟨false, h.symm⟩
@@ -751,7 +751,7 @@ private theorem evalExistsList_bool {f : Val → EvalRes} {xs : List Val} {v : V
         · cases h; exact ⟨true, rfl⟩
       | _ => cases h
 
-private theorem evalCompList_mem {fPred fBody : Val → EvalRes} {xs ys : List Val}
+theorem evalCompList_mem {fPred fBody : Val → EvalRes} {xs ys : List Val}
     (h : evalCompList fPred fBody xs = some ys) :
     ∀ y ∈ ys, ∃ x ∈ xs, fBody x = .ok y := by
   induction xs generalizing ys with
@@ -784,7 +784,7 @@ private theorem evalCompList_mem {fPred fBody : Val → EvalRes} {xs ys : List V
                 exact ⟨x', List.mem_cons_of_mem x hx', hfb⟩
       | _ => cases h
 
-private theorem evalMapOfList_mem {fBody : Val → EvalRes} {xs : List Val}
+theorem evalMapOfList_mem {fBody : Val → EvalRes} {xs : List Val}
     {es : List (Val × Val)} (h : evalMapOfList fBody xs = some es) :
     ∀ p ∈ es, p.1 ∈ xs ∧ fBody p.1 = .ok p.2 := by
   induction xs generalizing es with
@@ -805,7 +805,7 @@ private theorem evalMapOfList_mem {fBody : Val → EvalRes} {xs : List Val}
         · exact ⟨List.mem_cons_self, hb⟩
         · exact ⟨List.mem_cons_of_mem x (ih hr p hp').1, (ih hr p hp').2⟩
 
-private theorem evalChooseSorted_mem {fPred : Val → EvalRes} {xs : List Val} {w : Val}
+theorem evalChooseSorted_mem {fPred : Val → EvalRes} {xs : List Val} {w : Val}
     (h : evalChooseSorted fPred xs = .ok w) : w ∈ xs := by
   induction xs with
   | nil => simp [evalChooseSorted] at h

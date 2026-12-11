@@ -442,7 +442,7 @@ reaches is not refused.
 | S3a | Rust: refuse interface and carrier types only in reached code (decision 7). |
 | S3b | Temporal properties: elaborate every `properties` entry into `TypedTLA.Temporal`; verdicts for the shapes the checker decides (`always`, `eventually(always)`, leads-to, under the model's weak and strong fairness); past-time and branching properties listed as unsupported, not ignored. Exit: the 9 in-scope temporal survivors of `ci/elab_mutants_expected.txt` are killed. |
 | S3c | Effects: the discipline as a hypothesis of `FxSafe` and `FxRefines`, decided on `elabFx`'s output (a translation of `FAct` into `formal/Discipline`'s terms, or `FAct` lowered to IR with operation marks and the existing translator), so a verdict about a model that breaks the discipline proves nothing. Operation marks are then computed in Lean, not read from spock's IR. |
-| S4a | `check` gates the elaborator: `OfElab` requires `Surface.check` to accept the model, and the two AST mirrors (`formal/Surface` with spans, `Pipeline/Surface/Ast` without) become one. Coordinated with the thread merging Leo's syntax changes. |
+| S4a | `check` gates the elaborator: `OfElab` requires `Surface.check` to accept the model, and the two AST mirrors (`formal/Surface` with spans, `Pipeline/Surface/Ast` without) become one. Coordinated with the thread merging Leo's syntax changes. Owned by the `elab_typed` work (S4e, below); `Elab.lean` stays with S4d. |
 | S4b | Refinement: reject an abstract step that matches and then errs, in Pipeline's `Refines` and in spock (decision 6). |
 | S4c | Liveness across handlers. Liveness transfers to a conforming handler for a driver that serves the model's fairness actions (`Served` relative to `ModelCan`, `EffectSubstHidden.lean`); implemented, see below. |
 | S4d | Widen the elaborator by census: bit-vector casts, the remaining scope limits. |
@@ -649,6 +649,163 @@ answers on each. Before the change the diff reported `elab errs, spock does not`
 two; now it agrees on all three, and `overflowBelowLeast`, `overflowPartialSums` and
 `overflowSetSizes` (`Proofs/Mode.lean`, kernel) prove them safe. A set of 200,000 elements,
 more than `recDepth`, has its `len` (checked by the diff on a model outside the corpus).
+
+### S4e: `check` accepts ⇒ `elab` is well typed (in progress, Dec 11)
+
+Purpose: the exit criterion of S4 ("Typing: the algorithm is the definition"), so that the
+documented front-end semantics is one object: a model `check` accepts elaborates to a
+well-typed Typed TLA model, and `elab` fails on it only at a stated limit. Josh chose the
+universal theorem (Dec 11) over a per-model check of `elab`'s output.
+
+**The target (implemented).** `HasType` has no rule for `call`/`letRec`, and the Pipeline
+evaluates with `evalM`, so the judgment is `HasTypeM Φ Γ e τ` (`TypedTLA/TypingM.lean`):
+`HasType` with a function context. `type_soundnessM`/`action_type_soundnessM`: at every
+integer mode and recursion depth, a value of a well-typed term has its (widened) type.
+`Model.Typed M S` (`Pipeline/Typing.lean`) types every part of a model with states of type `S`;
+`Typed.reachable`/`reachableC`: every reachable state has type `S`; `Typed.inv_bool` and
+friends: a predicate evaluates to a Boolean or errs. So on a well-typed model no error is a
+type error.
+
+**A proved checker (implemented).** `infer`/`checkAction` (`TypedTLA/TypeCheck.lean`) are
+structural, with hints for the nodes whose operands do not fix their type (empty literals,
+`inl`/`inr`, `letRec`); `infer_sound`, `checkAction_sound`, `Model.typeCheck_sound`. Hints come
+from untrusted unification (`TypedTLA/TypeInfer.lean`); `Model.typeOf_sound`. The census runs it
+on every model `elab` accepts and fails on one that does not check: 244 of 244.
+
+**Finding.** `payloadAt` (a constructor's payload, used only under `isCtor`) returned `false` in
+the other constructors' branches, so 26 corpus models were ill typed in dead code. It now
+returns `unreachable` (`CHOOSE x ∈ {} : TRUE`, of every type; it errs if evaluated). The
+pointwise diff agrees on all 26. Rule for `elab`: a dead branch is `unreachable`, never a
+literal of another type.
+
+**The theorem, in two parts.**
+
+- (A) `elab_typed`: `elabModel f m = ok M → ∃ S, M.Typed S`. A statement about `elab` alone:
+  `elabE` returns its `Ty`, and the invariant is `HasTypeM ⟦Φ⟧ ⟦cx⟧ t ⟦ty⟧` with `⟦·⟧` the
+  layout (records → pairs, variants → sums, atoms → `atom`, ranges → `int`). Where `elab` today
+  combines operands whose types it has not checked (it trusts `check`), the clause gets the
+  check and a refusal; part (B) shows the refusal never fires on accepted input.
+- (B) `elab_total`: `check f m = ok → elabModel f m = ok _ ∨ elab's error ∈ Limits`, where
+  `Limits` is fuel and the constructs `elab` does not model (the census's rejection reasons, a
+  closed list). This relates the two algorithms and needs both on one AST (S4a) and `check`
+  total (its definitions are `partial`, opaque to proofs).
+
+**Order.** S4a first: `Surface.File` (with spans) becomes the only tree; Pipeline's tree is
+`erase` of it (a total function), so `Elab.lean` does not change and the census compares
+`erase ∘ Surface.decode` with Pipeline's decoder on the corpus until the latter is removed.
+Then `check` fuelled and structural, D0 unchanged. Then (A) by induction on `elab`'s fuel, then
+(B) by induction on `check`'s.
+
+**Progress.** S4a (implemented): `SurfaceErase.file` (`Pipeline/Surface/Erase.lean`, total)
+maps `Surface.File` to Pipeline's tree after the effect rewrite; `pipeline erasediff` finds it
+equal to the decoded dump on 152/152 corpus files and 203/203 `tools/surface/cases` (CI step in
+`pipeline.yml`). `check` total (implemented): no `partial` remains in `Surface` outside the
+JSON decoder. Every recursive function takes fuel `checkDepth` (100,000, in `Syntax.lean`) and
+errs at zero; `repeat`/`while` loops run at most `checkDepth` rounds and err if they do not
+finish; the effect rewrite returns a subtree deeper than `checkDepth` unchanged. D0, D0.5 and
+D0 on the cases print byte-identical reports before and after.
+
+**Decision (Josh, Dec 11): `elab` reads `check`'s types.** `check` with `record` keeps one type
+per expression, keyed by unit and span (`St.tyAt`; two expressions of a unit at one span with
+different types are an error, never seen: 91,306 typed spans in 317 corpus models, and no two
+expressions of a parser tree share a span). `Pipeline/Surface/Front.lean`'s `lay` is a `check`
+type in `elab`'s layout; `pipeline frontdiff` (CI) finds it equal to the state type of `elab`'s
+model on 282 of 290 corpus models both accept, and on the other 8 `elab`'s type is `lay`'s with
+parts no term fixes read as `bool` by `typeOf`'s defaulting. Next: `elab` takes each node's type
+from this table instead of inferring it, and checks every typing step locally, so that (A) holds
+by induction without a hypothesis about `check`; (B) is then that `check`'s table passes those
+local checks.
+
+Implemented form: a translator `Pipeline/Surface/Tr/*` beside `elab`, over `Surface.Syntax`.
+`check` also records what each name resolves to (`St.resAt`: local, constant, atom, constructor,
+function), each binder pattern's type (`St.patTy`), each function with its unit (`St.fnDefs`)
+and each range bound's expression (`St.boundExprs`). Each translation step returns a `Tm Φ Γ τ`,
+a Typed TLA term with its `HasTypeM` derivation, and each step of an action a `Ta Φ Γ τ`, an
+action with its `HasActionTypeM` derivation, so (A) holds by construction for whatever the
+translator accepts. `trModel` assembles whole models (assumptions, `init`, `next`, the
+declared-types invariant, invariants, fairness, constraints, step constraints and properties,
+the terminal predicate, and models without states) with `Model.Typed` built from the parts'
+derivations; `trModel_typed` states it, on the standard axioms. `check` also records the unit
+that declares each type (`St.typeUnits`), since `elab` reads a struct of a used file as opaque.
+`pipeline trdiff` (CI) compares every part of every model `elab` accepts with `elab`'s, up to
+the names of bound variables, and fails unless each model is translated, typed and equal:
+on the corpus 290 models (1,769 parts), and 244 on the exporter's graphs, all equal. Atoms are
+numbered from 0 per type, as `elab` without symmetry blocks. `Tr/Alpha.lean` proves that
+equality up to bound names keeps typing (`alphaEq_typed`, `alphaEqA_typed`), so
+`elab_typed_of_tr` makes `elab`'s own model well typed wherever `trdiff` finds it equal to the
+translator's (`Model.alpha`, the check `trdiff` runs): today every model `elab` accepts. `trFull` (`Tr/Full.lean`) gives the rest of `elab`'s result: temporal properties as `Temp`
+with a typing (`TempTyped`, `Tr/Props.lean`), the `Stab` and leads-to predicates, the names
+lists and the ignored settings; `trdiff` compares all of it (corpus: 115 properties, all
+equal). `trRefine` (`Tr/Refine.lean`) gives each refinement with its spec and mapping, typed
+(`refine_typed_of_tr`), and `Tr/Sym.lean` the model and refinements under a `symmetry`
+setting; `check` records the refinements (`St.refined`), and the translator numbers atoms by
+block (`St.atomBases`).
+
+The effect form: `FActTyped O Φ Γ a τ` (`Pipeline/FxTyping.lean`) types an action with
+operations, an operation `n` by `O n = some (a, r)`, its argument and result types, and
+`FxModel.Typed F W H O` a model with effects: the workload at state type `W`, in which a handle
+is `preE`, a Boolean; each operation's handler action from `hV : H, aV : a` to `H × r`. It is
+stated per operation, not as `Model.Typed` of `F.subst`, since the handler's state is `preE`
+before `init`. `trFx` (`Tr/Fx.lean`) translates the effect form from `check`'s tree: `check`
+records the bound interfaces (`St.effects`); the workload is read with the handlers' structs
+laid out as Booleans (`St.opaqueTys`) and their actions as operations (`St.fxOps`), which the
+step algebra builds as `FAct.op` (`Alg.op`); each handler action is read with its own struct
+in the clear. The handle discipline is `elab`'s (`Handles.check`). `trFx_typed` holds by
+construction, and `elabFx_typed_of_tr` (`Tr/FxAlpha.lean`) types `elab`'s effect form where
+`trdiff` finds it equal: 34 corpus effect forms and 41 of spock's effect test cases (CI), all
+equal. Where Rust rejects, the translator differs from `elab` on one case,
+`t_field_map_key_iface`: `elab`'s declared-types invariant ranges over a map's keys that are
+handles and reads the handler's fields from them, where the translator, correctly, has none.
+Not covered: two fields of one interface (`ok_same_iface`), which `FxModel` (one handler
+state) does not express.
+
+The decided next step (Dec 11) is to replace `elab` by the translator, with the verdicts that
+run `elab` in the kernel moved to compiled checking, since `check`'s string-keyed hash maps
+do not reduce in the kernel. What remains: switching `elab`'s callers to the translator, and
+(B), that the translation succeeds whenever `check` accepts, except at a stated fuel limit.
+
+**S4d on the translator (implemented).** `pipeline trcensus` runs `trFull` on every model of
+the exporter's graphs: which models the translator accepts, its refusals by reason, the models
+`elab` refuses that it accepts, and the models spock refuses that it accepts (none allowed on
+the corpus). `pipeline trirdiff` is the pointwise diff of `Surface/Diff.lean` with the
+translator's model in `elab`'s place (`Tr/IRDiff.lean`; a `Reading` carries its predicates, so
+the diff does not depend on the front end). CI (`elabdiff.py trir`) runs the census and the
+diff of every model beyond `elab`, which must be the lists `ci/tr_beyond_expected.txt` and
+`ci/tr_beyond_cases_expected.txt`. Corpus (263 models spock lowers): the translator accepts
+259, `elab` 244; the 15 beyond `elab` agree with spock's IR at every compared point. Beyond
+`elab`:
+
+- settings that do not change the transition system are listed as ignored, not refused:
+  `hidden`, `inputs`, `environment`, `log`, `view` (5 models with the cases);
+- `random x in s { e }` is the choice `oneOf x s`, then the outcome; the probability
+  properties are not modelled (5 models);
+- a `match` as a step on a value that is not a variant, or with literal or nested patterns,
+  is read arm by arm, each arm under its pattern's condition and the later arms under its
+  negation (4 models);
+- `steps_to(a, t)` is `t`'s value, then `enabled`'s reading of `a` with each step's value
+  compared with it (1 model);
+- a derived field is its method, as in `elab`;
+- `Nat` as a scalar (RFD0018; 2 models, and `ci/nat/boundaries.spock`, which makes each
+  conversion fail on its own). `Nat` is laid out as `int`, and its declared-types invariant
+  is `0 <= x`. A value that meets a declared `Nat` (a struct's or a constructor's field, a
+  parameter, a function's result, a constant, an annotated `let`, `to_nat()`) goes through
+  spock's checked conversion: `let x = e in if 0 <= x then x else` an error. The translator
+  converts at every such place whatever the value's own type, which is spock's answer
+  because a `Nat`-typed value is never negative. `Nat` inside an option, a tuple or a
+  collection is refused (spock rebuilds such a value part by part where it meets a declared
+  type, and `check` does not record where), as are a recursive function and an action's
+  result over `Nat`.
+
+Refused: a constant whose value needs itself (spock refuses it; it was a `letRec` that never
+returns). Not yet translated: bit vectors (4 models; `Front.lay` has no layout for them). On `tools/surface/cases` the translator
+accepts 29 models that spock refuses, all by spock's effect checks, which `check` does not
+mirror. The plain translator reads a model with effects with its handler substituted, as
+`elab` does, and refuses it where the effect form's handle discipline (`Handles.check`) refuses
+its steps (`Tr.disciplineOf`; 68 accepted before). State predicates are not held to the
+discipline: the plain model reads a handler's fields there, as spock does. The 29 left are
+the commit rule (6; decided per reachable state, F0019 S3c), a handler per key (9), handles
+swapped between two handler fields (8), an operation the trait lacks (2), a handler built
+outside `init` (2), a handler read in a derived field (1), and an interface as a map key (1).
 
 ## Status after S2
 

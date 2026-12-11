@@ -509,9 +509,9 @@ def ElabProps (file : File) (deps : List (String × File)) (name : String) : Pro
     r.model.constraints = [] ∧ r.model.stepConstraints = [] ∧
     SafeC r.model ∧ MachineClosed r.model ∧ ∀ p ∈ r.props, p.2.Holds r.model
 
-/-- What `checkElabProps` checks of an elaborated model, on the reachable states `S` from any
+/-- What `checkElabProps` checks of a model a front end made, on the reachable states `S` from any
 search. -/
-def propsOn (r : Elabd) (S : List TypedTLA.Val) : Bool :=
+def propsOn (r : Meaning) (S : List TypedTLA.Val) : Bool :=
   let M := r.model
   let t : VTree := Tree.ofList S
   let L := t.toList
@@ -520,7 +520,7 @@ def propsOn (r : Elabd) (S : List TypedTLA.Val) : Bool :=
     (subOn M t || closedB M L (indexIn TypedTLA.Val.cmp (indexTree L) L.length)) &&
     r.props.all fun p => checkPropIn M t (S.length + 1) p.2
 
-theorem propsOn_sound {r : Elabd} {S : List TypedTLA.Val} (h : propsOn r S = true) :
+theorem propsOn_sound {r : Meaning} {S : List TypedTLA.Val} (h : propsOn r S = true) :
     r.propErrs = [] ∧ r.model.constraints = [] ∧ r.model.stepConstraints = [] ∧
       SafeC r.model ∧ MachineClosed r.model ∧ ∀ p ∈ r.props, p.2.Holds r.model := by
   simp only [propsOn, Bool.and_eq_true, List.isEmpty_iff, List.all_eq_true] at h
@@ -536,7 +536,7 @@ theorem propsOn_sound {r : Elabd} {S : List TypedTLA.Val} (h : propsOn r S = tru
 def checkElabProps (file : File) (deps : List (String × File)) (name : String) : Bool :=
   match elabFull file name defaultFuel deps with
   | .ok r => match searchSorted r.model with
-    | .ok S => propsOn r S
+    | .ok S => propsOn r.toMeaning S
     | .error _ => false
   | .error _ => false
 

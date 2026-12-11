@@ -1,0 +1,73 @@
+// F0019 S4d: every place a value meets a declared `Nat` (RFD0018), with values that are
+// negative at some states, so that spock's checked conversion fails there. `elabdiff.py trir`
+// compares the translator's model with spock's IR at reachable and at sampled states: a step
+// or a predicate errs on one side exactly when it errs on the other.
+const BASE: Nat = 1 + 1;
+type Mark = | Plain | Tagged(Nat) | Named { n: Nat };
+
+struct State { n: Nat, d: -3..=3, m: Mark }
+
+fn pred(n: Nat) -> Int { n - 1 }
+fn as_nat(i: Int) -> Nat { i }
+fn explicit(i: Int) -> Nat { i.to_nat() }
+fn annotated(i: Int) -> Int { let k: Nat = i; k + 1 }
+
+impl State {
+    action init() -> State { State { n: BASE, d: 0, m: Plain } }
+
+    // a struct's field
+    action down(self) -> State { Self { ..self, n: self.n - 1 } }
+    // a field given by a local of its name
+    action shift(self) -> State { let n = self.n + self.d; Self { ..self, n } }
+    // a function's parameter and its result
+    action through(self) -> State { Self { ..self, n: as_nat(pred(self.n) + self.d) } }
+    // a constructor's fields, positional and named
+    action tag(self) -> State { Self { ..self, m: Tagged(self.d) } }
+    action name(self) -> State { Self { ..self, m: Named { n: self.d + 1 } } }
+    // an action's parameter
+    action set(self, k: Nat) -> State { Self { ..self, n: k } }
+    action drift(self) -> State {
+        any d in -3..=3 { Self { ..self, d } }
+    }
+    action next(self) -> State {
+        any {
+            { require self.n > 0; self.down() },
+            { require self.n + self.d >= 0 && self.n < 4; self.shift() },
+            { require self.d >= 0; self.tag() },
+            { require self.d >= -1; self.name() },
+            { require self.d > 0; self.set(self.d - 1) },
+            self.drift(),
+        }
+    }
+
+    // One unguarded step each, so that each conversion fails on its own.
+    action loose_down(self) -> State { any { self.down(), self.drift() } }
+    action loose_shift(self) -> State { any { self.shift(), self.drift() } }
+    action loose_through(self) -> State { any { self.through(), self.drift() } }
+    action loose_tag(self) -> State { any { self.tag(), self.drift() } }
+    action loose_name(self) -> State { any { self.name(), self.drift() } }
+    action loose_set(self) -> State { any { self.set(self.d), self.drift() } }
+
+    // Each errs where its value is negative.
+    fn down_ok(self) -> Bool { as_nat(self.n - 1) >= 0 }
+    fn shift_ok(self) -> Bool { explicit(self.n + self.d) >= 0 }
+    fn let_ok(self) -> Bool { annotated(self.d) > 0 }
+    fn pred_ok(self) -> Bool { pred(self.d + 1) >= -1 }
+    fn enabled_ok(self) -> Bool { enabled(self.set(self.d)) }
+    fn bounded(self) -> Bool { self.n <= 9 }
+}
+
+model m {
+    init = State::init;
+    next = State::next;
+    invariants = [State::bounded];
+    deadlock = false;
+}
+
+// The guards dropped: the step itself errs at some reachable states.
+model down { ..m; next = State::loose_down; }
+model shift { ..m; next = State::loose_shift; invariants = []; }
+model through { ..m; next = State::loose_through; }
+model tag { ..m; next = State::loose_tag; }
+model name { ..m; next = State::loose_name; }
+model set { ..m; next = State::loose_set; }

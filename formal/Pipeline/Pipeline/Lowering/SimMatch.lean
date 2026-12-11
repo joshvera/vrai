@@ -183,7 +183,7 @@ theorem simS_match {sc : Scope} {k : Nat} {scrut : SpockIR.Expr} {arms : List (P
         .ok (tupV (bkL C.c.prog fs)) := by
       unfold Pipeline.Surface.payloadAt
       refine eval_matchChain (r := tupV (bkL C.c.prog fs)) (x := pv) (b := .var pv) ((List.range cs.length).map fun k =>
-          if k = i then (pv, TypedTLA.Expr.var pv) else ("_", TypedTLA.Expr.boolLit false)) i
+          if k = i then (pv, TypedTLA.Expr.var pv) else ("_", Pipeline.Surface.unreachable)) i
         (by rw [List.length_map, List.length_range]; exact hs1) (by simp [hi]) fun ρ' h => ?_
       cases hfs' : bkL C.c.prog fs with
       | nil => exact absurd hfs' hne0
@@ -281,7 +281,7 @@ theorem simS_reqLet {sc : Scope} {k : Nat} {scrut : SpockIR.Expr} {arms : List (
           .ok (tupV (bkL C.c.prog fs)) := by
         unfold Pipeline.Surface.payloadAt
         refine eval_matchChain (r := tupV (bkL C.c.prog fs)) (x := pv) (b := .var pv) ((List.range cs.length).map fun k =>
-            if k = i' then (pv, TypedTLA.Expr.var pv) else ("_", TypedTLA.Expr.boolLit false)) i'
+            if k = i' then (pv, TypedTLA.Expr.var pv) else ("_", Pipeline.Surface.unreachable)) i'
           (by rw [List.length_map, List.length_range]; exact hs1) (by simp [hi']) fun ρ' h => ?_
         cases hfs' : bkL C.c.prog fs with
         | nil => exact absurd hfs' hne0

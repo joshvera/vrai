@@ -107,6 +107,40 @@ jobs:
           # Determinism: a second census gives the same models, verdicts and reasons.
           python3 ci/elabdiff.py census formal/Pipeline/.lake/build/bin/pipeline ast work-elab-again > /dev/null
           cmp work-elab/census.json work-elab-again/census.json
+      - name: one syntax tree (F0019 S4a), erase of check's tree is the tree elab reads, on every file
+        shell: bash
+        run: |
+          git show HEAD:spock/crates/spock_types/examples/ast_dump.rs > spock/crates/spock_types/examples/surface_ast_dump.rs
+          cd spock
+          cargo +1.97 build -q --release -p spock_types --example surface_ast_dump
+          ./target/release/examples/surface_ast_dump $(cat ../specs.txt) > ../graphs.jsonl
+          cd ..
+          formal/Pipeline/.lake/build/bin/pipeline erasediff graphs.jsonl ast
+      - name: check's state types in elab's layout (F0019 S4e) are elab's, on every model both accept
+        run: formal/Pipeline/.lake/build/bin/pipeline frontdiff graphs.jsonl
+      - name: the typed translator (F0019 S4e) gives elab's model, with its typing, for every model elab accepts
+        run: formal/Pipeline/.lake/build/bin/pipeline trdiff graphs.jsonl
+      - name: the typed translator gives elab's effect form on spock's effect test cases
+        run: |
+          cd spock
+          ./target/release/examples/surface_ast_dump crates/spock_types/tests/effect_cases/*.spock \
+            crates/spock_types/tests/typed_cases/*.spock ../ci/effects/ring_mutants.spock \
+            ../ci/effects/ring_strict.spock > ../fx-graphs.jsonl
+          cd ..
+          formal/Pipeline/.lake/build/bin/pipeline trdiff fx-graphs.jsonl
+      - name: the typed translator beyond elab (F0019 S4d), its census, and each model it accepts that elab refuses against spock's IR
+        run: >
+          python3 ci/elabdiff.py trir formal/Pipeline/.lake/build/bin/pipeline graphs.jsonl ir work-tr
+          --expected ci/tr_beyond_expected.txt --max-states 300 --samples 200
+      # `check` does not mirror spock's effect checks; past the handle discipline on the steps, the translator accepts 29 cases only those refuse.
+      - name: the typed translator on spock's check cases (tools/surface/cases), elab's model where elab has one, spock's IR where it has none, and no model spock refuses but for the effect checks
+        shell: bash
+        run: |
+          mkdir -p ir-cases
+          spock/target/release/examples/surface_ast_dump tools/surface/cases/*.spock ci/nat/boundaries.spock > cases.jsonl
+          spock/target/release/examples/ir_dump ir-cases tools/surface/cases/*.spock ci/nat/boundaries.spock > ir-cases.log
+          formal/Pipeline/.lake/build/bin/pipeline trdiff cases.jsonl
+          python3 ci/elabdiff.py trir formal/Pipeline/.lake/build/bin/pipeline cases.jsonl ir-cases work-tr-cases --expected ci/tr_beyond_cases_expected.txt --max-wider 29
       # F0020: spock's IR lifted to Typed TLA against elabModel's model. The spike (unproved)
       # must match after normalisation for every model but those ci/lowercheck_expected.txt
       # lists; the proved check (checkLowering_sound) must pass for exactly the models

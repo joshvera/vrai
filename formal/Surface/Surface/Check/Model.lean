@@ -30,11 +30,14 @@ def hasUnboundParams (f : File) : Bool :=
 `use` without givens of a file that leaves nothing to a model is shared across the graph, named
 by its module (`lock::`); any other is named by the path of `use`s to it. Only `use m;` and
 `use m as n;` are mirrored: item, list and glob imports are outside the Lean surface checker. -/
-partial def mkUnits (entry : File) (g : Graph) : Except Diag (Array SrcUnit) := do
+def mkUnits (entry : File) (g : Graph) : Except Diag (Array SrcUnit) := do
   let mut units : Array SrcUnit := #[⟨entry, g.entry, "", none, []⟩]
   let mut shared : List (String × Nat) := []
   let mut next := 0
-  while next < units.size do
+  -- One round per unit; a unit is pushed for a `use` of a file not yet shared, so the rounds
+  -- end within `checkDepth` for any model (a deeper chain of unshared uses is an error).
+  for _ in [0:checkDepth] do
+    if next ≥ units.size then break
     let parent := next
     next := next + 1
     for u in uses units[parent]!.file do
@@ -59,6 +62,8 @@ partial def mkUnits (entry : File) (g : Graph) : Except Diag (Array SrcUnit) := 
         throw { file := some units[parent]!.path, span := name.span,
                 msg := s!"this file uses a file as {name.text} twice; name one `as` another" }
       units := units.modify parent fun p => { p with uses := p.uses ++ [(name.text, child)] }
+  if next < units.size then
+    throw { span := default, msg := "check: more than checkDepth units of files" }
   return units
 
 def modelKey : ModelEntry → String
@@ -89,9 +94,10 @@ def resolveModel (f : File) (model : String) : Except Diag ResolvedModel := do
     | throw { span := default, msg := s!"no model named {model}" }
   let mut chain := [target]
   let mut cur := target
-  repeat
+  let mut loopDone := false
+  for _ in [0:checkDepth] do
     match cur.base with
-    | none => break
+    | none => do loopDone := true; break
     | some b =>
       let some parent := models.find? (·.name.text == b.text)
         | throw { span := b.span, msg := s!"there's no model named {b.text}" }
@@ -100,6 +106,7 @@ def resolveModel (f : File) (model : String) : Except Diag ResolvedModel := do
         throw { span := b.span, msg := s!"models can't inherit in a cycle: {names}" }
       chain := chain ++ [parent]
       cur := parent
+  unless loopDone do throw { span := default, msg := "check: a loop ran past checkDepth rounds" }
   let mut entries : Array ModelEntry := #[]
   let mut slots : List (String × Nat) := []
   for item in chain.reverse do
@@ -134,7 +141,7 @@ def declareTypeName (name : Ident) (d : TypeName) : M Unit := do
 
 def pushType (d : TypeDef) : M Nat := do
   let id := (← get).types.size
-  modify fun s => { s with types := s.types.push d }
+  modify fun s => { s with types := s.types.push d, typeUnits := s.typeUnits.push s.cur }
   return id
 
 /-- `given_type`: the type the current unit's `use` gives for its abstract type. -/
@@ -316,9 +323,10 @@ def declareConsts : M Unit := do
   for i in List.range defs.size do
     -- An iterative depth-first search.
     let mut stack : List (Nat × Bool) := [(i, false)]
-    repeat
+    let mut loopDone := false
+    for _ in [0:checkDepth] do
       match stack with
-      | [] => break
+      | [] => do loopDone := true; break
       | (j, done) :: rest =>
         stack := rest
         if done then
@@ -333,6 +341,7 @@ def declareConsts : M Unit := do
         | none =>
           state := state.set! j (some false)
           stack := (j, true) :: (deps[j]!.map (·, false)) ++ stack
+    unless loopDone do throw { span := default, msg := "check: a loop ran past checkDepth rounds" }
   for i in order do
     let (k, d) := defs[i]!
     modify fun s => { s with consts := s.consts.insert k d, constOrder := s.constOrder ++ [k] }
@@ -379,6 +388,7 @@ def declareCallables : M Unit := do
       for (owner, f) in ← fnItems do
         let key ← callableKey owner f
         if (← get).callables.contains key then err f.name.span s!"{key} is defined twice"
+        modify fun s => { s with fnDefs := s.fnDefs.insert key (f, u) }
         let formula : Option Bool := match f.ret with
           | .mk (.path p []) _ => match p.segments with
             | [n] => if n.text == "Temporal" then some false else if n.text == "Fairness" then some true else none
@@ -420,7 +430,7 @@ def declareDerived : M Unit := do
             err d.name.span s!"{s.name.text} has a stored and a derived field {d.name.text}"
           let key ← callableKey (some s.name) d
           let some (.fn _ ret) := (← get).callables.get? key | err d.name.span s!"{key} is not a function"
-          modify fun st => { st with derived := st.derived ++ [(owner, d.name.text, ret)] }
+          modify fun st => { st with derived := st.derived ++ [(owner, d.name.text, key, ret)] }
 
 /-- `define_callable`: a function's body against its result, an action's steps. -/
 def defineCallable (owner : Option Ident) (f : FnItem) : M Unit := do
@@ -498,34 +508,40 @@ def blockTail : Block → Expr | .mk _ t _ => t
 def T.isBranch : T → Bool | .branch => true | _ => false
 def T.isPast : T → Bool | .past => true | _ => false
 
-partial def T.subformulas : T → List T
+def T.subformulas : T → List T
   | t@(.always p) | t@(.eventually p) | t@(.not p) | t@(.all p) | t@(.any p) => t :: p.subformulas
   | t@(.leadsTo p q) | t@(.implies p q) => t :: p.subformulas ++ q.subformulas
   | t@(.and ps) | t@(.or ps) => t :: ps.flatMap T.subformulas
   | t => [t]
 
 /-- `branching::state_formula`. -/
-partial def stateFormula (t : T) (span : Span) : M Unit := do
+def stateFormulaAt (fuel : Nat) (t : T) (span : Span) : M Unit := do
+  let fuel + 1 := fuel | err span "check: formula nests deeper than checkDepth"
   match t with
   | .branch | .state true => pure ()
-  | .not p | .always p => stateFormula p span
-  | .implies p q => stateFormula p span; stateFormula q span
+  | .not p | .always p => stateFormulaAt fuel p span
+  | .implies p q => stateFormulaAt fuel p span; stateFormulaAt fuel q span
   | .and ps | .or ps =>
     if ps.isEmpty then err span "expected a nonempty branching-time formula"
-    for p in ps do stateFormula p span
+    for p in ps do stateFormulaAt fuel p span
   | .step => err span "a branching-time formula takes a predicate of one state, not a step"
   | _ => err span "a branching-time operator needs a state predicate or a branching-time formula"
 
+def stateFormula (t : T) (span : Span) : M Unit := stateFormulaAt checkDepth t span
+
 /-- `history::predicate`. -/
-partial def historyPredicate (t : T) (span : Span) : M Unit := do
+def historyPredicateAt (fuel : Nat) (t : T) (span : Span) : M Unit := do
+  let fuel + 1 := fuel | err span "check: formula nests deeper than checkDepth"
   match t with
   | .past | .state true => pure ()
-  | .not p => historyPredicate p span
-  | .implies p q => historyPredicate p span; historyPredicate q span
+  | .not p => historyPredicateAt fuel p span
+  | .implies p q => historyPredicateAt fuel p span; historyPredicateAt fuel q span
   | .and ps | .or ps =>
     if ps.isEmpty then err span "expected a history predicate"
-    for p in ps do historyPredicate p span
+    for p in ps do historyPredicateAt fuel p span
   | _ => err span "a history predicate takes only closed state predicates and past-time operators"
+
+def historyPredicate (t : T) (span : Span) : M Unit := historyPredicateAt checkDepth t span
 
 def branchingOp (name : String) (changes : Option Nat) (span : Span) : M Bool := do
   match name with
@@ -574,10 +590,13 @@ def liftAction (params : List Param) (body : Expr) (state : Ty) : M Unit := do
   for (cn, ct) in caps do inner := { inner with scopes := [(cn, ct) :: inner.scopes.head!] }
   withBody inner (stepBranch body state)
 
+set_option linter.unusedVariables false in
 mutual
 
 /-- `fairness_in`. -/
-partial def fairnessIn (e : Expr) (state : Ty) (depth : Nat) : M Unit := do
+def fairnessInAt (fuel : Nat) (e : Expr) (state : Ty) (depth : Nat) : M Unit := do
+  let fuel + 1 := fuel | err e.sp "check: formula nests deeper than checkDepth"
+  let fairnessIn := fairnessInAt fuel; let temporal := temporalAt fuel; let fair := fairAt fuel
   if depth > 32 then err e.sp "this fairness refers to itself"
   match e.k with
   | .seq items => for i in items do fairnessIn i state depth
@@ -585,7 +604,10 @@ partial def fairnessIn (e : Expr) (state : Ty) (depth : Nat) : M Unit := do
     unless stmts.isEmpty do bad bsp "a fairness's quantifier has no `let`s"
     let _ ← names bs "a fairness's"
     fairnessIn tail state depth
-  | .path p => match (← get).callables.get? (← qualify p) with
+  | .path p =>
+    let key ← qualify p
+    noteRes p.span (.fn key)
+    match (← get).callables.get? key with
     | some (.formula item true u) => inUnit u (fairnessIn (blockTail item.body) state (depth + 1))
     | _ => err e.sp s!"{pathText p} isn't a function to `Fairness`"
   | .call (.mk (.path p) _) args =>
@@ -602,7 +624,10 @@ partial def fairnessIn (e : Expr) (state : Ty) (depth : Nat) : M Unit := do
         | _ => err v.sp "a fairness takes an action and, optionally, `changes: |s: State| ..`"
       let some a := actionArg | err e.sp "a fairness takes an action"
       match a.k with
-      | .path ap => match (← get).callables.get? (← qualify ap) with
+      | .path ap =>
+        let key ← qualify ap
+        noteRes ap.span (.fn key)
+        match (← get).callables.get? key with
         | some (.action ps _) => if ps == [state] then pure () else
             err a.sp s!"{pathText ap} isn't an action of `self` alone"
         | _ => err a.sp s!"{pathText ap} isn't an action of `self` alone"
@@ -622,7 +647,9 @@ partial def fairnessIn (e : Expr) (state : Ty) (depth : Nat) : M Unit := do
 
 /-- `temporal_expr`: a temporal formula; `around` says whether an operator encloses it, and
 `changes` is the nearest enclosing `within(k)`. -/
-partial def temporal (e : Expr) (state : Ty) (depth : Nat) (around : Bool) (changes : Option Nat) : M T := do
+def temporalAt (fuel : Nat) (e : Expr) (state : Ty) (depth : Nat) (around : Bool) (changes : Option Nat) : M T := do
+  let fuel + 1 := fuel | err e.sp "check: formula nests deeper than checkDepth"
+  let fairnessIn := fairnessInAt fuel; let temporal := temporalAt fuel; let fair := fairAt fuel
   if depth > 32 then err e.sp "this formula refers to itself"
   match e.k with
   | .within k (.mk stmts tail bsp) =>
@@ -746,11 +773,17 @@ partial def temporal (e : Expr) (state : Ty) (depth : Nat) (around : Bool) (chan
   | _ => err e.sp "a temporal formula is always, eventually, leads_to, weakly_fair, strongly_fair, a predicate, or these combined"
 
 /-- `fair`: a fairness in a temporal formula. -/
-partial def fair (e : Expr) (state : Ty) (depth : Nat) : M T := do
+def fairAt (fuel : Nat) (e : Expr) (state : Ty) (depth : Nat) : M T := do
+  let fuel + 1 := fuel | err e.sp "check: formula nests deeper than checkDepth"
+  let fairnessIn := fairnessInAt fuel; let temporal := temporalAt fuel; let fair := fairAt fuel
   fairnessIn e state depth
   return .fair
 
 end
+
+def fairnessIn (e : Expr) (state : Ty) (depth : Nat) : M Unit := fairnessInAt checkDepth e state depth
+def temporal (e : Expr) (state : Ty) (depth : Nat) (around : Bool) (changes : Option Nat) : M T := temporalAt checkDepth e state depth around changes
+def fair (e : Expr) (state : Ty) (depth : Nat) : M T := fairAt checkDepth e state depth
 
 /-! ## The model -/
 
@@ -768,6 +801,7 @@ def listOf (e : Expr) : List Expr := match e.k with
 def callable (e : Expr) (what : String) : M (String × Callable) := do
   let .path p := e.k | err e.sp s!"{what} names a function: `State::{what}`"
   let key ← qualify p
+  noteRes p.span (.fn key)
   match (← get).callables.get? key with
   | some c => return (key, c)
   | none => err p.span s!"there's no function {pathText p}"
@@ -800,20 +834,16 @@ def behavior (settings : List (String × Expr)) (owner : String) (name : Ident) 
   return (ik, nk, ret)
 
 /-- The actions `next` takes steps of, directly or through other actions. -/
-partial def reached (next : String) : M (List String) := do
+def reached (next : String) : M (List String) := do
   let stepped := (← get).stepped
-  let mut seen : List String := []
-  let mut todo := [next]
-  repeat
-    match todo with
-    | [] => break
-    | a :: rest =>
-      todo := rest
-      for c in stepped.getD a [] do
-        if !seen.contains c then
-          seen := c :: seen
-          todo := c :: todo
-  return seen
+  -- Each round pops one action; an action is pushed once, when first seen.
+  let rec go : Nat → List String → List String → List String
+    | 0, _, seen | _, [], seen => seen
+    | n + 1, a :: rest, seen =>
+      let (seen, todo) := (stepped.getD a []).foldl (fun (seen, todo) c =>
+        if !seen.contains c then (c :: seen, c :: todo) else (seen, todo)) (seen, rest)
+      go n todo seen
+  return go (stepped.fold (fun k _ cs => k + cs.length) 1) [next] []
 
 /-- `actions_of`: the actions `hidden`, `inputs` or `environment` lists. -/
 def actionsOf (value : Expr) (key init next : String) (state : Ty) : M (List String) := do
@@ -891,7 +921,11 @@ def expectSetting (value : Expr) (m : ModelInfo) : M String := do
 def refinement (r : Refinement) (state : Ty) : M (List String × String) := do
   let (sp, u) ← findSpec r.spec
   let settings ← specSettings sp u
-  let (_, _, high) ← inUnit u (behavior settings "spec" sp.name)
+  let (ik, nk, high) ← inUnit u (behavior settings "spec" sp.name)
+  if (← get).record then
+    let mk ← qualify r.map
+    let rec_ : RefineRec := { settings, unit := u, state := high, init := ik, next := nk, map := mk }
+    modify fun s => { s with refined := s.refined.push rec_ }
   let nf ← inUnit u do
     let fs := (settings.lookup "fairness").map listOf |>.getD []
     let mut n := 0
@@ -957,6 +991,7 @@ def lowerModel : M Unit := do
   let (init, next, ret) ← match behaviorOf with
     | some (ss, u, sp) => inUnit u (behavior ss "spec" sp.name)
     | none => if noSt then noStates settings refinements else behavior settings "model" model.name
+  modify fun s => { s with stateTy := some ret }
   let mut hidden : List String := []
   if let some v := settings.lookup "hidden" then hidden ← actionsOf v "hidden" init next ret
   let mut hasInputs := false
@@ -1065,9 +1100,10 @@ def markRecursion : M Unit := do
     let .action .. := c | continue
     let mut seen : List String := []
     let mut todo := s.refs.getD a []
-    repeat
+    let mut loopDone := false
+    for _ in [0:checkDepth] do
       match todo with
-      | [] => break
+      | [] => do loopDone := true; break
       | n :: rest =>
         todo := rest
         if n == a then
@@ -1075,6 +1111,7 @@ def markRecursion : M Unit := do
         if !seen.contains n then
           seen := n :: seen
           todo := s.refs.getD n [] ++ todo
+    unless loopDone do throw { span := default, msg := "check: a loop ran past checkDepth rounds" }
 
 /-- `Lowerer::run`, after `resolve_model` and the units. -/
 def run : M Unit := do
@@ -1099,7 +1136,13 @@ def checkModel (g : Graph) (model : String) (record : Bool := false) : Except Di
   let rm ← resolveModel resolved model
   let units ← mkUnits resolved g
   let (_, st) ← run.run { units, model := rm, record }
-  return st
+  if !record then return st
+  -- The bound interfaces, for the effect form: `resolve` has replaced them by their handlers.
+  let lifted := (Effects.lift entry.ast).getD entry.ast
+  let ifaces := lifted.items.filterMap fun | .interface i => some i | _ => none
+  let effects := (Effects.bindings lifted (some model)).filterMap fun (i, h) =>
+    (ifaces.find? (·.name.text == i.text)).map fun d => (i.text, h.text, d.ops.map (·.name.text))
+  return { st with effects }
 
 /-- Every recorded expression's file, span and type, shown as `lower.rs` shows types. -/
 def typedText (st : St) : Array (String × Nat × Nat × String) :=

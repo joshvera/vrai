@@ -148,11 +148,50 @@ structure Body where
   ctx : Ctx
   deriving Inhabited
 
+/-- What a name in an expression is (F0019 S4e: the translator reads `check`'s resolution). -/
+inductive Res where
+  | local_ (name : String)
+  | const (key : String)
+  /-- Atom `idx` of the type `tid`. -/
+  | atom (tid idx : Nat)
+  /-- Constructor `idx` of the variant `vt`. -/
+  | ctor (vt : Ty) (idx : Nat)
+  /-- A function or action, by its key. -/
+  | fn (key : String)
+  deriving Inhabited, Repr
+
+/-- A refinement `refines Spec via map` as `check` resolved it: the spec's settings, its unit,
+its state type, the keys of its `init` and `next`, and the mapping's key. -/
+structure RefineRec where
+  settings : List (String × Expr)
+  unit : Nat
+  state : Ty
+  init : String
+  next : String
+  map : String
+  deriving Inhabited
+
 structure St where
   units : Array SrcUnit
   cur : Nat := 0
   model : ResolvedModel
   types : Array TypeDef := #[]
+  /-- The unit that declares each type of `types`, by id. -/
+  typeUnits : Array Nat := #[]
+  /-- How a reader numbers each type of atoms, by its atoms: from the base given, else from 0
+  (the translator under a symmetry, as `Elab.symBlocks`). `check` leaves it empty. -/
+  atomBases : List (List String × Nat) := []
+  /-- The model's bound interfaces, as `elab`'s effect form reads them: each interface, its
+  handler struct, and the interface's operations in order (recorded only). -/
+  effects : List (String × String × List String) := []
+  /-- Types a reader lays out as a Boolean: in the effect form, the handlers' structs outside
+  their own actions, whose values are handles (`FxModel.preE`). `check` leaves it empty. -/
+  opaqueTys : List Nat := []
+  /-- Actions a reader keeps as operations, by key, with the operation's name: in the effect
+  form, the bound handlers' actions called from outside them. `check` leaves it empty. -/
+  fxOps : List (String × String) := []
+  /-- The model's refinements, in order (recorded only). -/
+  refined : Array RefineRec := #[]
   names : Std.HashMap String TypeName := {}
   aliasStack : List String := []
   aliasTys : Std.HashMap String Ty := {}
@@ -166,7 +205,7 @@ structure St where
   callableOrder : List String := []
   specs : Std.HashMap String (SpecItem × Nat) := {}
   /-- Derived fields: owner type, name, the method's key, and type. -/
-  derived : List (Nat × String × Ty) := []
+  derived : List (Nat × String × String × Ty) := []
   body : Body := { ctx := .fn }
   /-- `self_ty`: the type `Self` names, inside an `impl` (its signatures and bodies). -/
   selfTy? : Option Ty := none
@@ -181,10 +220,26 @@ structure St where
   /-- Every expression's type, with its file and span, when `record` (D0.5). -/
   record : Bool := false
   typed : Array (String × Span × Ty) := #[]
+  /-- Every expression's type by its unit and span, when `record`: what `elab` reads (S4e).
+  Two expressions of one unit at one span with different types are an error, so this is a
+  function of the tree. -/
+  tyAt : Std.HashMap (Nat × Nat × Nat) Ty := {}
+  /-- The model's state type. -/
+  stateTy : Option Ty := none
+  /-- Every name's resolution by its unit and span, when `record`. -/
+  resAt : Std.HashMap (Nat × Nat × Nat) Res := {}
+  /-- Every function and action, by its key, with its unit. -/
+  fnDefs : Std.HashMap String (FnItem × Nat) := {}
+  /-- Each range bound (a key of `Ty.range`): its expression, the unit whose names it uses,
+  and whether the bound is that expression minus one (an exclusive upper bound). -/
+  boundExprs : Std.HashMap String (Expr × Nat × Bool) := {}
+  /-- The type of each binder's pattern, by (unit, span), when `record`. -/
+  patTy : Std.HashMap (Nat × Nat × Nat) Ty := {}
   /-- What the model's `expect` setting says, as text. -/
   expect : String := "ok"
 
 abbrev M := StateT St (Except Diag)
+
 
 def err {α} (span : Span) (msg : String) : M α := throw { span, msg }
 
@@ -192,6 +247,16 @@ def err {α} (span : Span) (msg : String) : M α := throw { span, msg }
 def bad (span : Span) (msg : String) : M Unit := err span msg
 
 def unit : M SrcUnit := do let s ← get; return s.units[s.cur]!
+
+/-- Records what the name at `sp` resolves to, when `record`. -/
+def noteRes (sp : Span) (r : Res) : M Unit := do
+  if (← get).record then
+    modify fun s => { s with resAt := s.resAt.insert (s.cur, sp.lo, sp.hi) r }
+
+/-- Records the type of the pattern at `sp`, when `record`. -/
+def notePat (sp : Span) (t : Ty) : M Unit := do
+  if (← get).record then
+    modify fun s => { s with patTy := s.patTy.insert (s.cur, sp.lo, sp.hi) t }
 
 def q (name : String) : M String := return (← unit).pre ++ name
 
@@ -224,7 +289,7 @@ def qualify (p : Path) : M String := do
 
 def defOf (id : Nat) : M TypeDef := return (← get).types[id]!
 
-partial def showTy (t : Ty) : M String := do
+def showTy (t : Ty) : M String := do
   match t with
   | .bool => return "Bool" | .int => return "Int" | .nat => return "Nat"
   | .bv s b => return s!"{if s then "i" else "u"}{b}"
@@ -301,15 +366,21 @@ def defName? (t : Ty) : M (Option String) := do
 def narrowsToNat (from_ to : Ty) : Bool :=
   (match from_ with | .int | .range .. => true | _ => false) && to == .nat
 
-partial def needsCoerce (from_ to : Ty) : Bool :=
+mutual
+def needsCoerce (from_ to : Ty) : Bool :=
   if from_ == to then false
   else if narrowsToNat from_ to then true
   else match from_, to with
     | .option _, .option _ => true
     | .set a, .set b | .seq a, .seq b => needsCoerce a b
     | .map k1 v1, .map k2 v2 => needsCoerce k1 k2 || needsCoerce v1 v2
-    | .tuple as_, .tuple bs => as_.length == bs.length && (as_.zip bs).any fun (a, b) => needsCoerce a b
+    | .tuple as_, .tuple bs => as_.length == bs.length && needsCoerceAny as_ bs
     | _, _ => false
+/-- Some pair of the two lists, zipped, needs a coercion. -/
+def needsCoerceAny : List Ty → List Ty → Bool
+  | a :: as_, b :: bs => needsCoerce a b || needsCoerceAny as_ bs
+  | _, _ => false
+end
 
 /-- The type of `coerce_expr(e, want)` when `e` has type `from_`. -/
 def coerceTy (from_ want : Ty) : Ty :=
@@ -319,7 +390,8 @@ def coerceTy (from_ want : Ty) : Ty :=
     | .option _, .option _ | .tuple _, .tuple _ | .set _, .set _ | .map .., .map .. => want
     | _, _ => from_
 
-partial def compatible (from_ to : Ty) : Bool :=
+mutual
+def compatible (from_ to : Ty) : Bool :=
   if from_ == to then true
   else match from_, to with
     | a, b => if isInt a && isInt b then true else match a, b with
@@ -327,11 +399,16 @@ partial def compatible (from_ to : Ty) : Bool :=
       | .set a, .set b => compatible a b
       | .seq a, .seq b => compatible a b && !needsCoerce a b
       | .map ka va, .map kb vb => compatible ka kb && !needsCoerce ka kb && compatible va vb
-      | .tuple as_, .tuple bs => as_.length == bs.length && (as_.zip bs).all fun (x, y) => compatible x y
+      | .tuple as_, .tuple bs => as_.length == bs.length && compatibleAll as_ bs
       | _, _ => false
+/-- Every pair of the two lists, zipped, is compatible. -/
+def compatibleAll : List Ty → List Ty → Bool
+  | a :: as_, b :: bs => compatible a b && compatibleAll as_ bs
+  | _, _ => true
+end
 
 /-- `Nat` read as `Int`, everywhere (nat.rs `sibling_ty`). -/
-partial def siblingTy : Ty → Ty
+def siblingTy : Ty → Ty
   | .nat => .int
   | .option i => .option (siblingTy i)
   | .set t => .set (siblingTy t)
@@ -341,7 +418,7 @@ partial def siblingTy : Ty → Ty
   | t => t
 
 /-- Ranges and `Nat` read as `Int` (lower.rs `erase`). -/
-partial def erase : Ty → Ty
+def erase : Ty → Ty
   | .range .. | .nat => .int
   | .option i => .option (erase i)
   | .set t => .set (erase t)
@@ -389,8 +466,11 @@ def coerce (v : V) (want : Ty) : V :=
   else { ty := coerceTy v.ty want }
 
 /-- `program.finite(ty)`. -/
-partial def finite (t : Ty) : M Bool := do
-  let rec go (t : Ty) (open_ : List Nat) : M Bool := do
+def finite (t : Ty) : M Bool := do
+  let rec go (t : Ty) (open_ : List Nat) : Nat → M Bool
+  | 0 => throw { span := default, msg := "type nests too deeply" }
+  | n + 1 => do
+    let go (t : Ty) (open_ : List Nat) := go t open_ n
     match t with
     | .bool | .range .. => return true
     | .int | .nat | .seq _ | .bv .. => return false
@@ -405,7 +485,7 @@ partial def finite (t : Ty) : M Bool := do
         | .struct fs => fs.map (·.ty)
         | .variant cs => cs.flatMap (·.fields.map (·.ty))
       fs.allM (go · (id :: open_))
-  go t []
+  go t [] checkDepth
 
 /-! ## Bodies -/
 
@@ -464,9 +544,14 @@ def isUpper (c : Char) : Bool := c.isUpper
 
 /-- Every name `e` mentions (lower.rs `names_in`): the text of each path, and the names of
 calls and struct literals. -/
-partial def namesIn (e : Expr) : List String :=
-  let rec ex : Expr → List String
-    | .mk k _ => match k with
+def namesIn (e : Expr) : List String :=
+  let rec ex : Nat → Expr → List String
+    | 0, _ => []
+    | n + 1, .mk k _ =>
+      let ex := ex n
+      let bl := bl n
+      let bd := bd n
+      match k with
       | .path p => [pathText p]
       | .tuple xs | .set xs | .seq xs => xs.flatMap ex
       | .setOf v bs f | .seqOf v bs f => ex v ++ bs.flatMap bd ++ (f.map ex).getD []
@@ -489,17 +574,21 @@ partial def namesIn (e : Expr) : List String :=
       | .random _ s o => ex s ++ bl o
       | .closure _ b => ex b
       | _ => []
-  ,  bl : Block → List String
-    | .mk stmts tail _ => stmts.flatMap (fun
+  ,  bl : Nat → Block → List String
+    | 0, _ => []
+    | n + 1, .mk stmts tail _ =>
+      let ex := ex n
+      stmts.flatMap (fun
         | .let_ _ _ v _ => ex v
         | .require c _ => ex c
         | .requireLet _ v _ => ex v) ++ ex tail
-  ,  bd : Binder → List String
-    | .mk _ (.in_ e) _ => ex e
-    | .mk _ (.type _) _ => []
-  ex e
+  ,  bd : Nat → Binder → List String
+    | 0, _ => []
+    | n + 1, .mk _ (.in_ e) _ => ex n e
+    | _, .mk _ (.type _) _ => []
+  ex checkDepth e
 
-partial def patternNames : Pattern → List String
+def patternNames : Pattern → List String
   | .mk (.path p) _ => [pathText p]
   | .mk (.tuple ps) _ => ps.flatMap patternNames
   | _ => []
@@ -513,17 +602,19 @@ def V.negative (v : V) : Option Int :=
   | none, none => none
 
 /-- `bound_text`: a range bound's name, as `lower.rs` writes it in types it shows. -/
-partial def boundText (e : Expr) (minusOne : Bool) : String :=
-  let rec text : Expr → String
-    | .mk (.int n) _ => toString n
-    | .mk (.path p) _ => pathText p
-    | .mk (.unary .neg x) _ => s!"-{text x}"
-    | .mk (.binary op l r) _ =>
+def boundText (e : Expr) (minusOne : Bool) : String :=
+  let rec text : Nat → Expr → String
+    | 0, _ => ".."
+    | _ + 1, .mk (.int n) _ => toString n
+    | _ + 1, .mk (.path p) _ => pathText p
+    | d + 1, .mk (.unary .neg x) _ => s!"-{text d x}"
+    | d + 1, .mk (.binary op l r) _ =>
       let side (e : Expr) : String := match e with
-        | .mk (.binary ..) _ => s!"({text e})"
-        | _ => text e
+        | .mk (.binary ..) _ => s!"({text d e})"
+        | _ => text d e
       s!"{side l} {opSym op} {side r}"
-    | _ => ".."
+    | _ + 1, _ => ".."
+  let text := text checkDepth
   match e, minusOne with
   | .mk (.int n) _, true => toString (n - 1)
   | .mk (.binary ..) _, true => s!"({text e}) - 1"
@@ -538,9 +629,13 @@ where
 
 /-- The canonical text of a range bound, as `lower.rs` shares one constant per lowered
 expression: paths qualified, spans dropped. -/
-partial def canon (e : Expr) : M String := do
-  match e with
-  | .mk k _ => match k with
+def canon (e : Expr) : M String := go checkDepth e
+where
+  go : Nat → Expr → M String
+  | 0, .mk _ sp => return s!"<expression at {sp.lo}>"
+  | d + 1, e@(.mk k _) =>
+    let canon := go d
+    match k with
     | .int n => return toString n
     | .bool b => return toString b
     | .path p => qualify p
