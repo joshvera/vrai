@@ -149,11 +149,16 @@ def Layout.carOf (L : Layout) (i : Nat) : Option Nat := L.cf.idxOf? i
 /-- Whether the carrier field `c` is a per-key carrier. -/
 def Layout.keyed (L : Layout) (c : Nat) : Bool := ((L.key[c]?).getD none).isSome
 
-/-- The carrier field the constructor `a` makes after the fields `used` were made: the first
-whose constructor is `a`. Fields of one interface share their constructor, so a row of
-constructors makes them in field order. -/
-def Layout.ctorAt (L : Layout) (a : ActionId) (used : List Nat) : Option Nat :=
-  (List.range L.ctor.length).find? fun i => L.ctor[i]? == some a && !used.contains i
+/-- The carrier field the constructor `a` makes after the fields `used` were made: `want`, the
+field the state literal puts the call's local into, if `a` constructs it and it is not made
+yet; otherwise the first whose constructor is `a`. Fields of one interface share their
+constructor, so the calls of one constructor may make them in any order: the literal decides
+(as the Rust front end, which reads them as fresh instances of one constructor). -/
+def Layout.ctorAt (L : Layout) (a : ActionId) (used : List Nat) (want : Option Nat) :
+    Option Nat :=
+  match want.filter fun i => L.ctor[i]? == some a && !used.contains i with
+  | some i => some i
+  | none => (List.range L.ctor.length).find? fun i => L.ctor[i]? == some a && !used.contains i
 
 def Layout.mark (L : Layout) (a : ActionId) : Option OpMark := (L.marks[a]?).getD none
 
@@ -921,11 +926,60 @@ def multiYield (L : Layout) (F : Fr) (e : Expr) : StateT (List FnReq) TM ITm := 
     mFills L F e x F.live fills
   | _ => throw "a yield of an unrecognised form"
 
+/-- The carrier field a state literal `e` puts one of the locals `ls` into: `cf: l`, or on a
+per-key carrier `cf: { x -> l for x: D }`. -/
+def litWant (L : Layout) (ls : List LocalId) (e : Expr) : Option Nat :=
+  match exprKind e with
+  | .struct t fs =>
+    if t != L.prog.state then none
+    else fs.zipIdx.findSome? fun (f, i) => (L.carOf i).bind fun c =>
+      match exprKind f with
+      | .local_ l => if ls.contains l then some c else none
+      | .mapOf _ _ body => match exprKind body with
+        | .local_ l => if ls.contains l && L.keyed c then some c else none
+        | _ => none
+      | _ => none
+  | _ => none
+
+/-- Whether `e` is one of the locals `ls`, or the first component of one (the instance of an
+operation's `(instance, result)` pair). -/
+def isAlias (ls : List LocalId) (e : Expr) : Bool :=
+  match exprKind e with
+  | .local_ l => ls.contains l
+  | .component b 0 => match exprKind b with
+    | .local_ l => ls.contains l
+    | _ => false
+  | _ => false
+
+/-- The carrier field the first state literal yielded in `s` puts an instance into that comes
+from the locals `ls` (`litWant`): one of them, or what an operation on one returns
+(`let (h, r) = l.op(..)`, followed through `isAlias`). Only a preference for `ctorAt`: the
+literal is checked as before, so a wrong guess refuses and never accepts. -/
+def Step.want (L : Layout) (ls : List LocalId) : Step → Option Nat
+  | .yield e => litWant L ls e
+  | .stop | .random .. => none
+  | .let_ x v k => Step.want L (if isAlias ls v then x :: ls else ls) k
+  | .oneOf _ _ k => Step.want L ls k
+  | .bind x _ args k =>
+    Step.want L (if (args.head?.map (isAlias ls)).getD false then x :: ls else ls) k
+  | .any bs => wantL ls bs
+  | .ite _ t e => (Step.want L ls t).orElse fun _ => Step.want L ls e
+  | .match_ _ arms => wantA ls arms
+where
+  wantL (ls : List LocalId) : List Step → Option Nat
+    | [] => none
+    | b :: bs => (Step.want L ls b).orElse fun _ => wantL ls bs
+  wantA (ls : List LocalId) : List (Pattern × Step) → Option Nat
+    | [] => none
+    | (_, b) :: bs => (Step.want L ls b).orElse fun _ => wantA ls bs
+
 /-- The constructors that start `init` on a model with several carrier fields: binds
 `let l = I::new()` in a row, each with the carrier field `c` it makes, and the step after them
-(at most `n`). -/
+(at most `n`). A call makes the field the state literal after it puts `l` into, where its
+constructor is that field's (`Step.want`, `Layout.ctorAt`), so the row and the literal may
+list the fields in any order. -/
 def ctorBlock (L : Layout) : Nat → List Nat → Step → List (LocalId × Nat) × Step
-  | n + 1, used, s@(.bind l a [] k) => match L.mark a, L.ctorAt a used with
+  | n + 1, used, s@(.bind l a [] k) => match L.mark a, L.ctorAt a used (Step.want L [l] k) with
     | some mk, some c =>
       if mk.ctor then let r := ctorBlock L n (c :: used) k; ((l, c) :: r.1, r.2) else ([], s)
     | _, _ => ([], s)

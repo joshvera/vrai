@@ -421,6 +421,37 @@ def mutants_read(p):
     return out
 
 
+def mutants_order(p):
+    """`init_order`: two_counters with its init out of field order. The constructors make `c`,
+    `b`, `a`; `a2` is what `add` on `a` returns; the literal is `cells: {k -> c}, right: a2,
+    left: b`. A call makes the field the literal puts its instance into (`Step.want`); these
+    literals are still refused."""
+    fields = [f["name"] for f in p["types"][p["state"]]["kind"]["Struct"]]
+    left, right = fields.index("left"), fields.index("right")
+    out = {}
+
+    def literal(m):
+        _, a = find_action(m, "State::init")
+        return first(a["body"], "Yield")["Yield"]["kind"]["Struct"][1]
+
+    # One instance in two fields: `right: b` too, so `a2` goes nowhere.
+    m = copy.deepcopy(p)
+    fs = literal(m)
+    fs[right] = copy.deepcopy(fs[left])
+    out["order-one-instance-twice"] = (m, "State::init")
+
+    # `right: a`, the instance the operation consumed, in place of the `a2` it returned.
+    m = copy.deepcopy(p)
+    _, a = find_action(m, "State::init")
+    op = first(a["body"], "Bind")["Bind"]
+    while not op["args"]:
+        op = first(op["then"], "Bind")["Bind"]
+    fs = literal(m)
+    fs[right] = copy.deepcopy(op["args"][0])
+    out["order-consumed-instance"] = (m, "State::init")
+    return out
+
+
 def run(binary, path):
     r = subprocess.run([binary, path], capture_output=True, text=True)
     if r.returncode not in (0, 1):
@@ -448,6 +479,9 @@ def main():
     tc = json.load(open(os.path.join(ir_dir, "examples_effects_two_counters__m.json")))
     cases.append(("control-same", tc, None))
     cases += [(k, m, a) for k, (m, a) in mutants_same(tc).items()]
+    io = json.load(open(os.path.join(ir_dir, "examples_effects_init_order__m.json")))
+    cases.append(("control-order", io, None))
+    cases += [(k, m, a) for k, (m, a) in mutants_order(io).items()]
     du = json.load(open(os.path.join(ir_dir, "bench_traits_dual_pipeline_traits__dual_8.json")))
     cases.append(("control-read", du, None))
     cases += [(k, m, a) for k, (m, a) in mutants_read(du).items()]
