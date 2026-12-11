@@ -1,0 +1,782 @@
+\documentclass[acmsmall,nonacm,screen,acmthm=false]{acmart}
+
+% Draft. Do not distribute outside the project without asking the authors.
+% Placeholders are marked \placeholder{...}; they render as red boxes and must
+% all be filled from measured runs before any release. No number inside a
+% placeholder is a result.
+
+\usepackage{stmaryrd}
+\usepackage{tabularx}
+\usepackage{listings}
+\usepackage{enumitem}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\emergencystretch=1.5em
+
+\definecolor{vulcan}{HTML}{167282}
+\definecolor{vulcanbg}{HTML}{F5F8F8}
+\definecolor{codegray}{HTML}{556066}
+\definecolor{rulegray}{HTML}{D5DCDE}
+\definecolor{phred}{HTML}{B3261E}
+\hypersetup{colorlinks=true,linkcolor=vulcan,citecolor=vulcan,urlcolor=vulcan}
+
+\settopmatter{printacmref=false,printccs=false,printfolios=true}
+\renewcommand\footnotetextcopyrightpermission[1]{}
+\setlength{\abovecaptionskip}{6pt}
+\setlength{\textfloatsep}{14pt plus 2pt minus 4pt}
+\setlength{\floatsep}{12pt plus 2pt minus 2pt}
+
+\theoremstyle{definition}
+\newtheorem{definition}{Definition}[section]
+\theoremstyle{plain}
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{corollary}[theorem]{Corollary}
+\theoremstyle{remark}
+\newtheorem{remark}{Remark}[section]
+
+\lstdefinelanguage{Spock}{
+  morekeywords={type,struct,impl,action,fn,model,let,require,any,all,choose,in,if,else,match,for,self,Self,true,false,invariants,properties,inductive,fairness,deadlock,const,symmetry,init,next,interface,sum},
+  sensitive=true,
+  morecomment=[l]{//},
+  morestring=[b]"
+}
+\lstdefinelanguage{Lean4}{
+  morekeywords={inductive,structure,def,theorem,lemma,where,match,with,if,then,else,fun,let,in,by,Prop,Type,noncomputable,abbrev,deriving,namespace,end,exists,forall},
+  sensitive=true,
+  morecomment=[l]{--},
+  morestring=[b]"
+}
+\lstset{
+  basicstyle=\ttfamily\footnotesize,
+  keywordstyle=\bfseries\color{vulcan},
+  commentstyle=\color{codegray},
+  stringstyle=\color{teal!60!black},
+  backgroundcolor=\color{vulcanbg},
+  frame=single,
+  rulecolor=\color{rulegray},
+  framerule=0.4pt,
+  xleftmargin=6pt,
+  xrightmargin=6pt,
+  aboveskip=0pt,
+  belowskip=0pt,
+  columns=fullflexible,
+  keepspaces=true,
+  showstringspaces=false,
+  breaklines=true
+}
+
+\newcommand{\ttla}{\textsc{Typed TLA}}
+\newcommand{\tla}{\textsc{TLA+}}
+\newcommand{\spock}{Spock}
+\newcommand{\vrai}{\textsc{Vrai}}
+\newcommand{\sem}[1]{\llbracket #1 \rrbracket}
+\newcommand{\kw}[1]{\ensuremath{\mathsf{#1}}}
+\newcommand{\Act}{\kw{Act}}
+\newcommand{\Prog}{\kw{Prog}}
+\newcommand{\Run}{\kw{Run}}
+\newcommand{\Halts}{\kw{Halts}}
+\newcommand{\Diverges}{\kw{Diverges}}
+\newcommand{\wlp}{\kw{wlp}}
+\newcommand{\wpD}{\kw{wp}^{D}}
+\newcommand{\wpop}{\kw{wp}}
+\newcommand{\wpA}{\kw{wp}^{\exists}}
+\newcommand{\toT}{\kw{toTransition}}
+\newcommand{\WF}{\mathsf{WF}}
+\newcommand{\SF}{\mathsf{SF}}
+\newcommand{\idrel}{\mathrm{Id}}
+\newcommand{\leanid}[1]{\texttt{\small #1}}
+\newcommand{\ub}{\_\allowbreak}
+\newcommand{\placeholder}[1]{\par\smallskip\noindent\fcolorbox{phred}{phred!6}{\parbox{0.95\linewidth}{\small\color{phred}\textbf{PLACEHOLDER.} #1}}\par\smallskip}
+\newcommand{\ph}[1]{\fcolorbox{phred}{phred!6}{\small\color{phred}\textbf{[#1]}}}
+
+\begin{document}
+
+\title{\textsc{Vrai}: Typed TLA with Effects}
+\subtitle{One Lean semantics for model checking, proof, trace validation and certified refinement}
+
+\author{Josh Vera}
+\affiliation{%
+  \institution{Affiliation TBD}
+  \country{TBD}}
+\author{Co-authors to be decided}
+\affiliation{%
+  \institution{TBD}
+  \country{TBD}}
+\authorsaddresses{}
+
+\begin{abstract}
+\ttla{} gives one transition system to the explicit-state checker, the inductive prover and the trace validator of a specification language, for a small action calculus: guards, choice, and the next state as a value. Real models outgrow it. They call operations on a network or a disk whose behaviour differs from model to model and whose real implementation is the thing under test; handlers of those operations loop and choose from predicates; and models are refined into specifications with hidden state and fairness. Lean has a semantics for each piece, but the frameworks disagree exactly where a model checker cannot: whether a disabled guard, a failure and a divergent loop are one outcome, and whether a specification admits stuttering.
+
+We present \vrai{}, \ttla{} with effects, and its Lean semantics. An effect is a signature of operations; a handler gives it meaning as a program in a \emph{step layer} with an atomic step, bind and loop, whose meaning is two inductive predicates, $\Run$ and $\Halts$, so failure, blocking and divergence stay three things. Demonic, angelic and divergence-parametric weakest preconditions are defined from them, and an executable evaluator is sound at every fuel and exact whenever it did not give up. A contract is itself a handler, and a forward simulation on good outcomes between a driver and the model's handler yields the \emph{driver theorem}: every log the driver writes is accepted. The temporal layer is \ttla{}'s, unchanged, reached through a proved bridge, with refinement under hidden state and transfer of weak and strong fairness in the shape of Lamport's WF2/SF2.
+
+\ttla{}'s actions embed exactly, so \vrai{} strictly contains \ttla{}; Veil's \texttt{VeilM} embeds exactly and Velvet's demonic programs soundly, exactly for partial correctness and loop-free programs, and we prove where Velvet's total-correctness loop rule is incomplete. Spock, \vrai{}'s checker, emits refinement certificates (a reachable graph, a segment per edge and a lexicographic ranking per fairness instance) that a Lean checker, proved sound and complete for the ranking rule, validates; a Lean evaluator of Spock's IR agrees with the Rust engine on every compared step of 188 corpus models. The development has no \texttt{sorry} and uses only Lean's three standard axioms.
+\end{abstract}
+
+\keywords{TLA+, Typed TLA, algebraic effects, Lean 4, weakest preconditions, algebraic effects, refinement mappings, fairness, proof certificates, translation validation, trace validation}
+
+\maketitle
+\raggedbottom
+
+\paragraph{Draft status and artifact scope.}
+This is a working draft. Red boxes mark material that depends on work in progress (the typed carrier check, certificate scale, and the raft-rs case study) and must be filled from measured runs; no number in a red box is a result. The Lean development is in the private repository \texttt{joshvera/spock-composed-semantics}: the step layer, embeddings, effects and temporal bridge on \texttt{main} at \texttt{d5f4622} (\texttt{formal/Composed}, 7,272 Lean lines); the certificate checker (\texttt{formal/Cert}, 5,491 lines), the IR evaluator (\texttt{formal/SpockIR}, 1,317 lines) and the Rust implementation on the branch of pull request~1 at \texttt{0e3dfa9}. \spock{} is the fork \texttt{joshvera/spock}, branch \texttt{test-generation}, at \texttt{ced3c59} for the implementation and \texttt{90e1827} for the IR diff; \ttla{}'s mechanization is copied from \texttt{07d728b}. Velvet, Veil, Loom and Lentil pin Lean~4.35 and the development is on Lean~4.36, so their definitions are \emph{transcribed} at pinned commits with a citation per definition; theorems about them are theorems about the transcriptions (Section~\ref{sec:lean}). None of these proofs verifies the Rust engine, its JIT, or an application.
+
+% ============================================================================
+\section{Introduction}
+\label{sec:intro}
+
+Figure~\ref{fig:intro-spec} is a token ring whose network is a parameter. The ring's actions use an interface, \texttt{Net}, and each model binds the interface to a handler: an unordered bag, a FIFO queue, or a network that may lose the token and say so. The ring's invariant, at most one holder, should be proved once against what all three networks promise, model checked against each, and checked against logs from a real network layer. And the ring should refine an abstract ``the token moves'' specification with weak fairness, under a refinement mapping that hides the messages in flight.
+
+\begin{figure}[tbp]
+\begin{lstlisting}[language=Spock]
+interface Net {
+    action new() -> Net;
+    action send(self, to: Node, m: Msg) -> (Net, Sent);
+    action recv(self) -> (Net, (Node, Msg));
+}
+struct Bag { flight: Set<(Node, Msg)> }
+impl Bag {
+    action send(self, to: Node, m: Msg) -> (Bag, Sent) {
+        (Bag { flight: self.flight | {(to, m)} }, Sent::Delivered)
+    }
+    action recv(self) -> (Bag, (Node, Msg)) {
+        any p in self.flight { (Bag { flight: self.flight - {p} }, p) }
+    }
+}
+struct State { has: Map<Node, Bool>, net: Net }
+impl State {
+    action pass(self, n: Node) -> State {
+        require self.has[n];
+        let (net, sent) = self.net.send((n + 1) % N, Msg::Token);
+        match sent {
+            Sent::Delivered => State { ..self, has: self.has.update(n, false), net },
+            Sent::Lost => State { ..self, net },     // a lost send is a result
+        }
+    }
+    action deliver(self) -> State {
+        let (net, (to, m)) = self.net.recv();      // committed: no guard after this
+        match m { Msg::Token => State { ..self, has: self.has.update(to, true), net } }
+    }
+}
+model bag  { type Net = Bag;  const N = 3; init = State::init; next = State::next;
+             invariants = [State::at_most_one]; }
+model fifo { ..bag; type Net = Fifo; }
+model lossy { ..bag; type Net = Lossy; }
+\end{lstlisting}
+\caption{A token ring over a network effect, abridged from \texttt{spock/examples/effects/token\_ring.spock} (\texttt{Fifo}, \texttt{Lossy}, \texttt{init} and \texttt{next} elided).}
+\label{fig:intro-spec}
+\end{figure}
+
+Four engines read this file, and each needs a semantics for something \ttla{}'s calculus does not have:
+\begin{enumerate}[leftmargin=1.5em,itemsep=3pt,topsep=4pt]
+  \item \textbf{The model checker} needs every successor of \texttt{deliver}, which means enumerating the outcomes of an action call on another struct, \texttt{self.net.recv()}, whose \texttt{any} branches once per message. It must tell a disabled action (empty bag: no successor, nothing happened) from a model error, and both from a handler loop that never returns.
+  \item \textbf{The prover} wants a Hoare triple per action against the \emph{contract} of \texttt{Net}, discharged once for every handler that satisfies the contract. That needs a weakest precondition for programs with operations, and a notion of ``satisfies''.
+  \item \textbf{The trace validator} gets lines from an implementation in which the network layer \emph{is} the handler. Its question is not whether a log matches the model's states but whether the implementation's \texttt{send} and \texttt{recv} results are ones the model's handler allows. A theorem should say which drivers never produce a rejected log.
+  \item \textbf{The refinement checker} must show that every fair behaviour of the ring, with messages hidden, is a fair behaviour of the abstract specification up to stuttering, and it should leave behind evidence that something smaller than the checker can validate.
+\end{enumerate}
+
+Lean already has a semantics for each piece. Velvet~\cite{velvet} and Loom~\cite{loom2026} give demonic and angelic weakest preconditions to nondeterministic monadic programs with loops; Velvet's free monad gives user effects with per-operation specifications. Veil~\cite{pirlea2025veil} turns monadic actions into transition relations and checks temporal properties through Lentil~\cite{lentil}. Leslie~\cite{leslie} states TLA-style refinement mappings with stuttering. \ttla{}~\cite{ostera2026typedtla} gives \spock{}'s action calculus, temporal logic and trace calculus. But these semantics disagree where a model checker cannot afford disagreement. Velvet sends a failed base computation, an empty choice and a possibly divergent loop to one postcondition slot. Veil's specifications admit no stutter. Lentil's weak fairness counts stuttering steps, so it differs from TLA's on reflexive actions. And the composition of the step semantics with the temporal one is, in each, a definition rather than a theorem.
+
+\paragraph{\vrai{}: \ttla{} with effects.}
+We call the language \vrai{}. It is \ttla{} with one addition at the surface, the \texttt{interface} declaration and its handlers, and one addition in the semantics, the step layer those handlers need. Everything else is \ttla{}'s: values, types, the canonical order, the temporal logic, stuttering, fairness and the trace calculus. Spock is \vrai{}'s checker; the surface syntax in this paper is the syntax Spock implements.
+
+\paragraph{The central claim.}
+Adding effects to \ttla{} forces exactly three semantic decisions, and once they are made one Lean semantics serves all four engines, contains \ttla{}, and relates to Velvet and Veil by theorems. The decisions: keep failure, blocking and divergence apart (handlers loop and choose, so all three occur); interpret effects into the step language rather than an executable monad (a checker needs every outcome); and leave \ttla{}'s temporal layer unchanged (so its theorems apply as they stand). The implementation then needs to be trusted only where it is cheap to check: a reference evaluator diffed against the engine, and certificates checked by a checker whose soundness is kernel-proved.
+
+\paragraph{Contributions.}
+\begin{itemize}[leftmargin=1.5em,itemsep=3pt,topsep=4pt]
+  \item \textbf{A step layer with three outcomes kept apart (Section~\ref{sec:step}).} $\Act$ has an atomic step, bind and a Kleisli loop. Its meaning is two inductive predicates, $\Run$ and $\Halts$; $\wlp$, a divergence-parametric $\wpD$, total $\wpop$ and angelic $\wpA$ are defined from them, with their rules derived. A fuelled evaluator is sound for every fuel, exact when its result contains no give-up marker, and complete for programs whose choices are lists (Theorem~\ref{thm:eval}).
+  \item \textbf{Exact and bounded embeddings (Section~\ref{sec:embed}).} \ttla{}'s action evaluator embeds exactly, errors included (Theorem~\ref{thm:ttla}), so the step layer strictly contains \ttla{}'s actions. Veil's \texttt{VeilM} embeds exactly under all four of Veil's readings (Theorem~\ref{thm:veil}). Velvet's demonic $\wpop$ embeds soundly at every exception postcondition, exactly when that postcondition holds or the program is loop-free, and we give two machine-checked counterexamples to exactness for total correctness of loops (Theorem~\ref{thm:velvet}).
+  \item \textbf{User-defined effects whose handlers are contracts (Section~\ref{sec:effects}).} Programs with operations are interpreted by handlers that are step-layer programs. A precondition proved against an operation specification holds under every refining handler; refining the specification another handler defines is outcome inclusion, so a contract is a handler; and a forward simulation on good outcomes between a driver's handler and the model's yields the \emph{driver theorem}: every log the driver writes is accepted (Theorem~\ref{thm:driver}).
+  \item \textbf{A bridge to \ttla{}'s temporal layer (Section~\ref{sec:temporal}).} Actions become relations by a proved bridge; behaviours, $\Box$, $\Diamond$, $\leadsto$, $\WF$ and $\SF$ are \ttla{}'s definitions, not copies. We prove what blocked and divergent steps do to fairness and deadlock, and where Lentil's and Veil's temporal readings agree with TLA's.
+  \item \textbf{Refinement with hidden state and fairness transfer (Section~\ref{sec:refine}).} A forward simulation with an observation function yields refinement up to stuttering of observations; per-pair obligations in the shape of WF2/SF2 transfer weak and strong fairness; simulations compose structurally.
+  \item \textbf{Certificates (Section~\ref{sec:certs}).} \spock{} emits, for a refinement, a reachable graph, a segment per edge and a lexicographic ranking per fairness instance. A Boolean checker is proved sound and, for the ranking rule, complete; \spock{}'s implementation passes it on 17 corpus refinements and rejects 55 of 55 seeded wrong certificates.
+  \item \textbf{Translation validation (Section~\ref{sec:tv}).} A Lean evaluator of \spock{}'s IR round-trips all 248 corpus models and agrees with the Rust engine on every compared initial state, step, move count and invariant value of 188 models (67,645 steps).
+\end{itemize}
+
+What we do not claim: the temporal layer adds no operator to \ttla{}'s; the Rust engine is tested against Lean, not proved; and the certificate checker runs as compiled code over a \texttt{partial} evaluator, so a pass is a run of a proved-sound program, not a kernel-checked theorem about one file (Section~\ref{sec:trust}).
+
+% ============================================================================
+\section{Design Motivation: Where Existing Semantics Disagree}
+\label{sec:motivation}
+
+Each design choice below answers a disagreement we found by proving it in Lean, not by reading documentation.
+
+\paragraph{1. Three ways not to return, one slot.}
+An action can fail (a model error, which is a safety violation), be blocked (a guard is false or a choice is empty, so the action did not happen), or diverge (a loop never exits). A model checker reports the first, skips the second, and must not silently skip the third. Velvet's demonic $\wpop$ asks one exception postcondition $E$ of all three: a base computation returning \texttt{none}, a pick with no witness, and a loop that may not terminate (\texttt{div\_pre}). At $E = \top$ this is partial correctness; at $E = \bot$ a disabled guard becomes a failure. We keep three outcomes apart without a third constructor: an error is an outcome \texttt{err e s}, blocking is the absence of outcomes, and divergence is $\neg\Halts$.
+
+\paragraph{2. Fuel is not divergence.}
+``Times out at every fuel'' and ``has an infinite run'' differ as soon as a choice ranges over an infinite type: a loop that picks any $n : \mathbb{N}$ and then counts down halts on every run, yet no fuel bounds them all. So $\Halts$ is an inductive (well-founded) predicate, and fuel appears only in the evaluator, never in a proof rule.
+
+\paragraph{3. Stuttering.}
+TLA's behaviours are closed under stuttering, and its fairness counts only steps that change the state. Veil's specification is $\ulcorner\mathit{Init}\urcorner \wedge \Box\langle\mathit{Next}\rangle$ with no stutter, so a specification whose only action is blocked has a TLA behaviour and no Veil execution; Lentil's $\WF$ counts stuttering steps, so it is vacuous on a reflexive action. Neither is wrong; both are different logics, and a semantics that composes them must say exactly where they meet.
+
+\paragraph{4. The implementation is sometimes the handler.}
+Algebraic-effect languages~\cite{plotkin2009handlers,leijen2017koka} swap handlers to test the handled program. In \spock{} the handled program is the model; swapping in a driver tests the \emph{handler}. That reverses which side a simulation goes, and it makes the handler's results, not the model's states, the thing a log must justify.
+
+\paragraph{5. Proofs about the semantics are not proofs about the checker.}
+\ttla{}'s mechanization says nothing about \spock{}'s Cranelift engine. Verifying a JIT is out of reach; two cheaper links are not. A reference evaluator diffed against the engine catches drift, and a certificate the engine emits can be checked by a program whose soundness is proved.
+
+\begin{table}[tbp]
+\caption{What each semantics provides. ``Exact'' and ``sound'' refer to the embedding theorems of Section~\ref{sec:embed}.}
+\label{tab:compare}
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}l Y Y Y Y@{}}
+\toprule
+ & \textbf{\ttla{} actions} & \textbf{Velvet} & \textbf{Veil} & \textbf{This work} \\
+\midrule
+Loops & no & \texttt{repeat} (invariant + $\mathbb{N}$ measure) & no constructor; divergence in base monad & Kleisli loop; fixpoint equation, invariant and variant rules \\
+Choice & list, set & predicate & predicate & list or predicate \\
+Fail / block / diverge & error flag / empty set / n.a. & one slot $E$ & exception / miracle / \texttt{DivM.div} & \texttt{err} / no outcome / $\neg\Halts$ \\
+Readings & set of successors & demonic & demonic, angelic, partial, total & $\wlp$, $\wpD$, $\wpop$, $\wpA$, $\Run$, eval \\
+User effects & no & free monad, demonic soundness & no & handlers into $\Act$; simulation; driver theorem \\
+Temporal & $\Box,\Diamond,\leadsto,\WF,\SF$ with stutter & n.a. & Lentil, no stutter & \ttla{}'s, plus proved relation to Lentil \\
+Refinement & mappings, no hiding & n.a. & n.a. & hidden state, WF/SF transfer, composition, certificates \\
+Embedding & exact & sound; exact for partial correctness or loop-free & exact (transcription) & --- \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ============================================================================
+\section{The Step Layer}
+\label{sec:step}
+
+\subsection{Syntax}
+
+A domain of choice is a list or a predicate; an outcome ends well with a result and a state, or fails with an error in the state it was raised in.
+
+\begin{definition}[Programs]
+For a state type $\sigma$ and an error type $\varepsilon$, $\Act\;\sigma\;\varepsilon\;\alpha$ is the inductive type in Figure~\ref{fig:act}.
+\end{definition}
+
+\begin{figure}[tbp]
+\begin{lstlisting}[language=Lean4]
+inductive Dom (t : Type) | list (xs : List t) | pred (p : t -> Prop)
+inductive Out (s e a : Type) | ok (x : a) (st : s) | err (x : e) (st : s)
+
+inductive Act (s e : Type) : Type -> Type 1 where
+  | step (f : s -> Dom (Out s e a)) : Act s e a          -- any outcome in f st
+  | bind (x : Act s e a) (f : a -> Act s e b) : Act s e b
+  | loop (k : a -> Act s e (Sum a b)) (x : a) : Act s e b -- inl: again; inr: done
+\end{lstlisting}
+\caption{The step language (\leanid{Composed/Act.lean}; Greek letters transliterated).}
+\label{fig:act}
+\end{figure}
+
+\texttt{pure}, \texttt{get}, \texttt{set}, \texttt{modify} and \texttt{fail} are deterministic steps. \texttt{pick d} chooses any candidate of \texttt{d}; \texttt{assume c} is \texttt{pick} over \texttt{[()]} or \texttt{[]}. \texttt{loop} is Kleisli iteration, the interaction trees' \texttt{iter}~\cite{xia2020itrees}; \texttt{while}, \texttt{break} and \texttt{return} desugar to it.
+
+\subsection{Semantics: runs and termination}
+
+\begin{definition}[Runs and termination]
+$\Run\;x\;s\;o$ holds when some finite run of $x$ from $s$ ends in outcome $o$; $\Halts\;x\;s$ holds when $x$ terminates from $s$. Both are inductive, with one rule per constructor and two for bind:
+\[
+\frac{o \in f\,s}{\Run\;(\kw{step}\,f)\;s\;o}
+\quad
+\frac{\Run\;x\;s\;(\kw{ok}\,a\,s') \quad \Run\;(f\,a)\;s'\;o}{\Run\;(\kw{bind}\,x\,f)\;s\;o}
+\]
+\[
+\frac{\Run\;x\;s\;(\kw{err}\,e\,s')}{\Run\;(\kw{bind}\,x\,f)\;s\;(\kw{err}\,e\,s')}
+\quad
+\frac{\Run\;(\kw{bind}\,(k\,a)\,(\kw{again}\,k))\;s\;o}{\Run\;(\kw{loop}\,k\,a)\;s\;o}
+\]
+\[
+\frac{}{\Halts\;(\kw{step}\,f)\;s}
+\quad
+\frac{\Halts\;x\;s \quad \forall a\,s'.\;\Run\;x\;s\;(\kw{ok}\,a\,s') \Rightarrow \Halts\;(f\,a)\;s'}{\Halts\;(\kw{bind}\,x\,f)\;s}
+\]
+\[
+\frac{\Halts\;(\kw{bind}\,(k\,a)\,(\kw{again}\,k))\;s}{\Halts\;(\kw{loop}\,k\,a)\;s}
+\]
+and $\Diverges\;x\;s \triangleq \neg\Halts\;x\;s$.
+\end{definition}
+
+A blocked program needs no rule: it simply has no outcome, and it halts. ``Some run is infinite'' is the intended reading of $\Diverges$, not a theorem; infinite runs are not defined.
+
+\subsection{Readings}
+
+\begin{definition}[Preconditions]
+With $\mathrm{post}\;Q\;E\;(\kw{ok}\,a\,s) = Q\,a\,s$ and $\mathrm{post}\;Q\;E\;(\kw{err}\,e\,s) = E\,e\,s$:
+\begin{align*}
+\wlp\;x\;Q\;E\;s &\triangleq \forall o.\; \Run\;x\;s\;o \Rightarrow \mathrm{post}\;Q\;E\;o, \\
+\wpD\;x\;Q\;E\;s &\triangleq (D \vee \Halts\;x\;s) \wedge \wlp\;x\;Q\;E\;s, \qquad \wpop \triangleq \kw{wp}^{\bot}, \\
+\wpA\;x\;Q\;E\;s &\triangleq \exists o.\; \Run\;x\;s\;o \wedge \mathrm{post}\;Q\;E\;o.
+\end{align*}
+\end{definition}
+
+\begin{table}[tbp]
+\caption{What each reading asks of each way a program can end.}
+\label{tab:readings}
+\centering
+\small
+\begin{tabular}{@{}l l l l l@{}}
+\toprule
+\textbf{Reading} & \textbf{ends well} & \textbf{\texttt{fail e}} & \textbf{blocked} & \textbf{diverges} \\
+\midrule
+$\wlp$ & $Q$ & $E\,e$ & true & true \\
+$\wpD$ & $Q$ & $E\,e$ & true & $D$ \\
+$\wpop$ & $Q$ & $E\,e$ & true & false \\
+$\wpA$ & some $Q$ & some $E\,e$ & false & false \\
+$\kw{eval}\;n$ & listed & listed & nothing listed & \texttt{none} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The parameter $D$ is the postcondition of divergence. $\kw{wp}^{\top}$ is $\wlp$; Loom's partial and total algebras of its divergence monad, and Velvet's \texttt{div\_pre}, are instances of $D$, which is why the embeddings of Section~\ref{sec:embed} are stated with it.
+
+\begin{theorem}[Rules]
+\label{thm:rules}
+The following hold for every $D$ and are proved from $\Run$ and $\Halts$; none mentions fuel.
+\begin{enumerate}[leftmargin=1.5em,itemsep=1pt,topsep=2pt]
+  \item Compositionality: $\wlp$, $\wpD$ and $\wpA$ of \kw{bind} are the composition of the readings (\leanid{wlp\ub bind}, \leanid{wpD\ub bind}, \leanid{wpA\ub bind}).
+  \item Loops: $\wpD$ of a loop satisfies its fixpoint equation (\leanid{wpD\ub loop}); an invariant gives partial correctness (\leanid{wlp\ub loop\ub inv}); an invariant and a measure in $\mathbb{N}$ on the loop variable and the state give $\wpD$, hence total correctness at $D = \bot$ (\leanid{wpD\ub loop\ub var}); a recurrent set gives divergence (\leanid{diverges\ub loop}).
+  \item Duality: $\wlp\;x\;Q\;E\;s \iff \neg\wpA\;x\;\neg Q\;\neg E\;s$ (\leanid{wlp\ub iff\ub not\ub wpA}).
+\end{enumerate}
+\end{theorem}
+
+The variant rule is sound and not complete: \leanid{Velvet.loop\ub var\ub incomplete} is a loop that halts from every state and has no $\mathbb{N}$-valued measure, because its first round picks any $n : \mathbb{N}$. That loop is proved total with the fixpoint equation instead.
+
+\subsection{An evaluator that knows when it gave up}
+
+$\kw{eval}\;n\;x\;s$ returns a list of $\kw{Option}\,(\kw{Out}\;\sigma\;\varepsilon\;\alpha)$: \texttt{some o} is an outcome, \texttt{none} marks a search that gave up, because a loop ran out of fuel $n$ or a choice ranged over a predicate, which is never enumerated.
+
+\begin{theorem}[Evaluator]
+\label{thm:eval}
+For every fuel $n$:
+\begin{enumerate}[leftmargin=1.5em,itemsep=1pt,topsep=2pt]
+  \item every \texttt{some o} in $\kw{eval}\;n\;x\;s$ satisfies $\Run\;x\;s\;o$ (\leanid{eval\ub sound});
+  \item if $\texttt{none} \notin \kw{eval}\;n\;x\;s$ then $\Halts\;x\;s$ and the list is exactly the outcomes of $\Run$ (\leanid{halts\ub of\ub eval}, \leanid{eval\ub exact}); hence $\wpop$ is a check of the listed outcomes (\leanid{wp\ub iff\ub eval});
+  \item more fuel never loses an outcome (\leanid{eval\ub mono}), and if every atomic step of $x$ chooses from a list, every outcome is found with some fuel (\leanid{eval\ub complete}). The list condition is necessary (\leanid{eval\ub incomplete\ub pred}).
+\end{enumerate}
+\end{theorem}
+
+Item~2 is the statement translation validation and trace validation rely on: an evaluator answer without \texttt{none} is exact, so an empty answer is a rejection and not a timeout. The converse of \leanid{halts\ub of\ub eval} for list programs (K\"onig's lemma) is not proved, and nothing below needs it.
+
+% ============================================================================
+\section{From Programs to Behaviours}
+\label{sec:temporal}
+
+\subsection{The bridge}
+
+\begin{definition}[Transitions]
+$\toT\;x\;s\;s' \triangleq \exists a.\;\Run\;x\;s\;(\kw{ok}\,a\,s')$ and $\kw{Errs}\;x\;s \triangleq \exists e\,s'.\;\Run\;x\;s\;(\kw{err}\,e\,s')$.
+\end{definition}
+
+A run that fails, blocks or diverges contributes no transition. $\toT\;x\;s\;s'$ is the angelic precondition $\wpA\;x\;(\lambda\_\,t.\;t = s')\;\bot\;s$ (\leanid{toTransition\ub iff\ub wpA}); enabledness is angelic (\leanid{enabled\ub iff\ub wpA}); and a demonic triple is a fact about the relation: if $\wlp\;x\;Q\;E$ holds on $P$, then $P\,s \wedge \toT\;x\;s\;s' \Rightarrow Q\,s'$, and with $E = \bot$ no run from $P$ fails (\leanid{triple\ub preserves}, \leanid{triple\ub noErr}). This is the theorem Veil states as a definition (its \texttt{toTransition}) and leaves the soundness of commented out.
+
+\subsection{Specifications and \ttla{}'s temporal layer}
+
+A specification is an initial predicate and a list of actions; $\mathit{Next}\;s\;s' \triangleq \exists a \in \mathit{actions}.\;\toT\;a\;s\;s'$. Its behaviours are those of $\mathit{Init} \wedge \Box[\mathit{Next}]_v$ in \ttla{}'s \leanid{Behavior}, \leanid{NextOrStutter} and \leanid{Satisfies}, imported from \texttt{formal/TypedTLA}, not redefined. So \ttla{}'s stuttering invariance, tableau and fair-cycle theorems apply to the composed semantics as they stand.
+
+\begin{theorem}[Invariants]
+\label{thm:inv}
+If $\mathit{Init} \subseteq \mathit{Inv}$ and every action satisfies $\{\mathit{Inv}\}\;a\;\{\mathit{Inv} \mid \bot\}$ with $\wlp$, then every behaviour satisfies $\Box(\mathit{Inv} \wedge \mathit{ErrFree})$ (\leanid{inv\ub rule}). Behaviours are closed under stuttering equivalence (\leanid{isBehavior\ub stutter}).
+\end{theorem}
+
+Errors are a state predicate under $\Box$, as in \ttla{}; partial correctness suffices for safety.
+
+\subsection{Blocked and divergent steps}
+
+A blocked or divergent step contributes no pair to $\mathit{Next}$. One could instead read divergence as a stutter, $\mathit{Next}_{\mathrm{div}} \triangleq \mathit{Next} \cup \{(s,s) \mid \exists a.\;\Diverges\;a\;s\}$.
+
+\begin{proposition}[What the choice changes]
+\label{prop:stutter}
+\begin{enumerate}[leftmargin=1.5em,itemsep=1pt,topsep=2pt]
+  \item In \ttla{}'s logic the two readings have the same behaviours and the same $\WF$, $\SF$ and $\mathrm{Enabled}$, with no side condition (\leanid{Spec.isBehavior\ub nextDiv}, \leanid{weakFair\ub stutterAt}, \leanid{strongFair\ub stutterAt}).
+  \item They differ on deadlock: a state where an action diverges and none steps is deadlocked over $\mathit{Next}$ and not over $\mathit{Next}_{\mathrm{div}}$ (\leanid{Spec.deadlocked\ub divergent\ub counterexample}).
+  \item Lentil's $\WF(A)$ and $\SF(A)$ are \ttla{}'s on the non-stuttering steps of $A$, and on $A$ itself when $A$ is irreflexive (\leanid{weak\ub fairness\ub iff}, \leanid{weak\ub fairness\ub iff\ub of\ub irrefl}); reading a divergent step as a stutter makes Lentil's $\WF$ hold where it failed and leaves \ttla{}'s unchanged (\leanid{weak\ub fairness\ub divStutter\ub counterexample}).
+  \item Veil's executions are behaviours, so safety transfers (\leanid{Spec.inv\ub rule\ub exec}); the converse needs $\mathit{Next}$ stutter-closed (\leanid{Spec.isExec\ub iff\ub of\ub refl}), and a blocked-only and a divergent-only specification separate them.
+\end{enumerate}
+\end{proposition}
+
+\paragraph{TLA's step operators in Lentil.}
+With $[a]_v \triangleq a \vee v' = v$ and $\langle a\rangle_v \triangleq a \wedge v' \neq v$, Lentil's own \texttt{weak\_fairness} of $\langle a\rangle_v$ is \ttla{}'s $\WF_v(a)$ (\leanid{wf\ub iff}, \leanid{sf\ub iff}); the specification $\ulcorner\mathit{init}\urcorner \wedge \Box[\mathit{next}]_{\mathrm{id}}$ is stutter-invariant (\leanid{spec\ub stutter}); a Veil specification is included in it, strictly, and stuttering closure does not repair the gap (\leanid{veil\ub spec\ub le}, \leanid{spec\ub not\ub le\ub veil\ub closure}). In the step layer, ``$a$ or \texttt{pure ()}'' has relation $[a]_{\mathrm{id}}$ (\leanid{Act.toTransition\ub orSkip}), so Veil gets TLA's semantics by adding a \texttt{skip} action and needs no new effect. Refinement under a \ttla{} refinement mapping transfers every Lentil property of the fair abstract specification (\leanid{refines}, \leanid{wf\ub refine}). The temporal layer is \ttla{}'s; we add these relations to it and no operator.
+
+% ============================================================================
+\section{Embeddings}
+\label{sec:embed}
+
+Each embedding is a function from a source semantics into $\Act$ and a theorem relating the readings.
+
+\subsection{\ttla{}: exact}
+
+$\kw{ofAction}\;\mathit{envOf}\;a : \Act\;\mathit{Val}\;\mathit{Unit}\;\mathit{Unit}$ reads the state, builds the environment, and maps \ttla{}'s \texttt{ret}, \texttt{let}, \texttt{require}, \texttt{any} and \texttt{one\_of} to a write of the next state, a let, a guard, a binary choice per branch, and a list choice over the canonically sorted domain. Every evaluation error, a non-Boolean guard and a non-set domain included, is \texttt{fail ()}. The successor is the state: \ttla{}'s actions return the next state as a value, and the embedding writes it.
+
+\begin{theorem}[\ttla{} embeds exactly]
+\label{thm:ttla}
+For every action $a$ and state $s$:
+\begin{enumerate}[leftmargin=1.5em,itemsep=1pt,topsep=2pt]
+  \item $\toT\;(\kw{ofAction}\;\mathit{envOf}\;a)\;s\;s' \iff s' \in (\kw{evalAction}\;(\mathit{envOf}\;s)\;a).1$ (\leanid{toTransition\ub ofAction});
+  \item $\kw{Errs}\;(\kw{ofAction}\;\mathit{envOf}\;a)\;s \iff (\kw{evalAction}\;(\mathit{envOf}\;s)\;a).2 = \mathsf{true}$ (\leanid{errs\ub ofAction});
+  \item the image halts and chooses only from lists (\leanid{halts\ub ofAction}, \leanid{listed\ub ofAction}), so Theorem~\ref{thm:eval}(3) applies;
+  \item under \ttla{}'s action typing, environment typing and $\mathsf{wd}_{\mathrm{act}}$, the relation is \ttla{}'s denotation $\kw{semAction}$ and no error is reachable (\leanid{toTransition\ub ofAction\ub sem}).
+\end{enumerate}
+\end{theorem}
+
+\begin{corollary}[Strict containment]
+Every \ttla{} action has an image with the same successors and the same error flag, and that image halts. $\Act$ also has programs that diverge (\texttt{loop} with a recurrent set, Theorem~\ref{thm:rules}) and programs that choose from a predicate, neither of which is the image of a \ttla{} action.
+\end{corollary}
+
+\subsection{Velvet: sound, and exact under a condition}
+
+Velvet's programs are $\kw{NonDetT}\;\kw{demonic}\;(\kw{StateT}\;\sigma\;\kw{Option})\;\alpha$ and its $\wpop$ takes an exception postcondition $E : \mathsf{Prop}$. The image $\kw{ofVelvet}$ maps a base \texttt{none} and an empty pick to \texttt{fail ()} and a loop to a loop. Velvet's $\wpop$ of a loop is a rule, not a fixpoint: an invariant, and either $E$ or a measure $\beta \to \mathbb{N}$ on the loop variable alone.
+
+\begin{theorem}[Velvet]
+\label{thm:velvet}
+\begin{enumerate}[leftmargin=1.5em,itemsep=1pt,topsep=2pt]
+  \item Soundness, for every $E$: $\kw{Velvet.wp}\;E\;x\;Q\;s \Rightarrow \kw{wp}^{E}\;(\kw{ofVelvet}\;x)\;Q\;(\lambda\_\,\_.\;E)\;s$ (\leanid{wp\ub sound}).
+  \item Exactness when $E$ holds or $x$ is loop-free: the two sides are equal (\leanid{wp\ub iff}).
+  \item At $E = \bot$ with loops the converse fails, for two independent reasons. The measure cannot read the state: \texttt{while state != 0 do state := state - 1} with loop variable \texttt{Unit} halts from every state and Velvet's rule fails from state~1 (\leanid{wp\ub false\ub incomplete\ub state}). The measure is in $\mathbb{N}$: a loop whose first round picks any $n$ and then counts down halts on every run, and Velvet's rule needs $n \le \mu(\kw{some}\,n) < \mu(\kw{none})$ for all $n$ (\leanid{wp\ub false\ub incomplete}).
+  \item Both naive alternatives are wrong: leaving an empty pick as a miracle makes $\wpop$ hold of \texttt{assume False} where Velvet's does not (\leanid{naive\ub false\ub assume}), and dropping the termination conjunct makes $\wpop$ hold of \texttt{while true do skip} (\leanid{naive\ub false\ub spin}).
+\end{enumerate}
+\end{theorem}
+
+So Velvet's demonic $\wpop$ is the step layer's for partial correctness and for loop-free programs, and only implies it for total correctness of loops. The gap is Velvet's loop rule, not its semantics.
+
+\subsection{Veil: exact}
+
+Veil's actions are \texttt{VeilM}: $\kw{NonDetT}\;(\kw{ReaderT}\;\rho\;(\kw{ExceptT}\;\kw{Int}\;(\kw{StateT}\;\sigma\;\kw{DivM})))\;\alpha$, with Loom's demonic and angelic $\wpop$ parameterized by an exception handler $hd$ and a divergence postcondition $D$ (true under partial correctness, false under total). The image fixes the theory $r$, maps an exception to \texttt{err e s'} in the state the computation left, maps \texttt{DivM.div} to divergence, and leaves an empty choice a miracle, since Loom's demonic $\wpop$ has no fallback.
+
+\begin{theorem}[Veil embeds exactly]
+\label{thm:veil}
+For every $hd$ and $D$: $\kw{Veil.wpD}\;hd\;D\;x\;Q\;r\;s \iff \wpD\;(\kw{ofVeil}\;r\;x)\;Q\;hd\;s$ (\leanid{Veil.wpD\ub iff}); Veil's angelic total reading \texttt{AngelFail} is $\wpA$ (\leanid{wpAng\ub iff}); \texttt{VeilM.toTransition}, \texttt{VeilM.enabled} and Veil's derived transition are $\toT$ and enabledness of the image (\leanid{toTransition\ub iff}, \leanid{enabled\ub iff}, \leanid{toTransitionDerived\ub iff}); and \texttt{VeilExecM.operational} is $\Run$ on the image (\leanid{operational\ub iff}).
+\end{theorem}
+
+So Veil's \texttt{DemonSucc}, \texttt{DemonFail} and \texttt{IgnoreEx} are $\wlp$, its demonic total reading is $\wpop$, and no rollback condition is needed, because no reading observes the state of an exception. Two reading aids follow by unfolding: \texttt{DemonFail} is partial correctness (\leanid{demonFail\ub partial}), and an exception keeps the state in \texttt{operational} although it is no transition (\leanid{exception\ub keeps\ub state}).
+
+\begin{remark}[What ``transcription'' means]
+Velvet, Veil, Loom and Lentil pin Lean~4.35. Theorems~\ref{thm:velvet} and~\ref{thm:veil} are about definitions copied into \texttt{formal/Composed} at one universe instance, each cited by file, line and commit (Velvet \texttt{ce0dc5c}; Veil \texttt{b1128cc5} with Loom \texttt{dc269f2}; Lentil \texttt{8626b0e}). An interop package on 4.35 that proves the transcriptions equal to the originals is planned, not built.
+\end{remark}
+
+% ============================================================================
+\section{User-Defined Effects}
+\label{sec:effects}
+
+\subsection{Programs with operations and their handlers}
+
+An effect is a signature $E : \mathsf{Type} \to \mathsf{Type}$; $E\,\beta$ is the type of operations returning $\beta$. Programs with operations add one constructor to the step layer's shape (Figure~\ref{fig:prog}). A handler gives every operation a step-layer program, and $\kw{handle}\;h$ maps \texttt{op c} to $h\;c$ and is the identity on structure, so a handled program is an ordinary $\Act$.
+
+\begin{figure}[tbp]
+\begin{lstlisting}[language=Lean4]
+inductive Prog (E : Type -> Type) (s e : Type) : Type -> Type 1 where
+  | act (x : Act s e a) : Prog E s e a
+  | op  (c : E a)       : Prog E s e a
+  | bind (x : Prog E s e a) (f : a -> Prog E s e b) : Prog E s e b
+  | loop (k : a -> Prog E s e (Sum a b)) (x : a) : Prog E s e b
+
+abbrev Handler (E : Type -> Type) (s e : Type) := (b : Type) -> E b -> Act s e b
+abbrev OpSpec  (E : Type -> Type) (s e : Type) :=
+  (b : Type) -> E b -> (b -> s -> Prop) -> (e -> s -> Prop) -> s -> Prop
+
+def Refines (h : Handler E s e) (sp : OpSpec E s e) : Prop :=
+  forall b (c : E b) Q Er st, sp b c Q Er st -> (h b c).wlp Q Er st
+\end{lstlisting}
+\caption{Programs with operations, handlers and specifications (\leanid{Composed/Effects.lean}).}
+\label{fig:prog}
+\end{figure}
+
+This is Velvet's free monad over a signature~\cite{velvet} with two changes. Handlers target $\Act$, not an executable monad that returns one witness per choice, because a model checker needs every outcome and trace validation the angelic reading. And \texttt{Prog.wlp} reads an operation up to consequence, so specifications need no monotonicity field.
+
+\begin{theorem}[Effects]
+\label{thm:effects}
+\begin{enumerate}[leftmargin=1.5em,itemsep=1pt,topsep=2pt]
+  \item Soundness: if $\kw{Refines}\;h\;sp$, then a precondition proved against $sp$ (loops by invariant) holds of $\kw{handle}\;h\;x$ (\leanid{soundness}).
+  \item Contracts are handlers: $\kw{Refines}\;h_1\;(\kw{specOf}\;h_2) \iff \kw{Within}\;h_1\;h_2$, where $\kw{Within}$ is inclusion of every operation's outcomes (\leanid{refines\ub specOf\ub iff}); and $\kw{Prog.wlp}$ against $\kw{specOf}\;h$ is exactly $\wlp$ of the handled program (\leanid{wlp\ub specOf}).
+  \item Refinement is safety only: a handler with no outcomes refines every specification (\leanid{stuck\ub refines}). Coverage, $\kw{Covers}\;h_1\;h_2$ (every good outcome of $h_2$ is one of $h_1$), transfers enabledness (\leanid{runL\ub ok\ub covers}), is exactly the angelic obligation (\leanid{covers\ub iff\ub wpA}), and per-operation liveness plus $\kw{Within}$ does not suffice (\leanid{live\ub within\ub not\ub enough}).
+\end{enumerate}
+\end{theorem}
+
+In the token ring, the invariant is proved once against the bag's contract, including for a \texttt{drain} loop, and holds for the bag, the FIFO and the lossy network (\leanid{lossy\ub refines}); FIFO is within the bag, so invariants transfer, but the bag does not cover FIFO, so FIFO's deadlocks are checked on the FIFO model itself.
+
+\subsection{Workload and handler in separate worlds}
+
+A workload is a program over its own state $\rho$; a handler is over its own state $\tau$; they run together in $\rho \times \tau$ through lawful lenses (\leanid{inWorld}, \leanid{Handler.at}). The workload cannot name $\tau$, so the frame property holds by construction: a workload simulates itself across worlds whose handler parts are related (\leanid{psim\ub world}), and simulating handlers simulate in any world (\leanid{hsim\ub world}). Handlers of two signatures combine as Velvet's \texttt{EffSum}, with refinement and simulation componentwise (\leanid{refines\ub sum}, \leanid{hsim\ub sum}, \leanid{hsim\ub pair}).
+
+\paragraph{Surface rules.}
+The Lean world is what four front-end rules buy in \spock{}. \emph{Opacity}: an interface-typed value is only the receiver of an operation or the value put back into the state. \emph{Linearity}: the handler an operation returns is the receiver of the next operation on that field, and none is dropped or duplicated. \emph{Errors are results}: a fallible operation returns $(\mathit{Self}, \mathit{Result})$, and the model handles the error as a value. \emph{Commit}: after an action's first operation it cannot block, because the implementation has already performed the operation; the front end rejects guards after an operation and the engine reports a branch that performed one and then has no successor. Section~\ref{sec:impl} describes the implementation.
+
+\subsection{Logged runs, replay and the driver theorem}
+
+$\kw{RunL}\;h\;x\;s\;\mathit{log}\;o$ is a run that logs each operation with the result it returned; a failure ends the run and logs nothing. The handled program's runs are exactly the logged runs (\leanid{run\ub handle}). A wire log is a list of lines $\{\mathit{lab}, \mathit{ops}, \mathit{obs}\}$: the action, its operations as written, and optionally an observation of the workload state. A validator folds a frontier over the lines with the evaluator of Section~\ref{sec:step}; its verdict is \texttt{none} if some search gave up and otherwise exactly the end states (\leanid{verdict\ub exact}), it is sound (\leanid{checkLines\ub sound}) and, for list handlers and enough fuel, complete (\leanid{checkLines\ub complete}); every accepted line is a step of the model, so accepted logs end in states the model checker explores (\leanid{steps\ub reach}).
+
+\begin{definition}[Simulation on good outcomes]
+$\kw{HSim}\;R\;h_1\;h_2$ holds when every good outcome of an operation under $h_1$ from $s_1$ is a good outcome of the same operation under $h_2$ from some $s_2$ with $R\,s_1\,s_2$, ending in related states. Failures of $h_1$ need no counterpart.
+\end{definition}
+
+\begin{theorem}[Driver theorem]
+\label{thm:driver}
+Let a driver's handler $h_1$ satisfy $\kw{HSim}\;R\;h_1\;h_2$ against the model's handler $h_2$, with the workload's views agreeing on related states. Then every log the driver writes is never rejected: whenever the validator for $h_2$ answers, some end state it lists is related to the driver's (\leanid{verdict\ub accepts}). If $h_2$'s choices are lists and the fuel suffices, the validator answers and lists such a state (\leanid{driver\ub accepted}).
+\end{theorem}
+
+The theorem is instantiated for any network driver, over any state, that simulates the bag (\leanid{bag\ub driver}): a FIFO network, a FIFO whose harness may also fail a \texttt{recv}, and a driver that keeps its own count of deliveries. A three-line log is replayed by kernel evaluation (\leanid{wire\ub log}).
+
+% ============================================================================
+\section{Refinement with Hidden State and Fairness Transfer}
+\label{sec:refine}
+
+\ttla{}'s refinement mappings send each concrete state to an abstract state and transfer temporal properties, but they hide nothing: the abstract behaviour must match step for step up to stutter. A refinement of the token ring onto ``the token moves'' must hide the messages in flight, and its fairness must come from the ring's.
+
+\begin{definition}[Fair observational simulation]
+A $\kw{FairObsSim}$ between a concrete and an abstract specification consists of a relation $R$, observation functions $\mathit{obs}_c$, $\mathit{obs}_a$ with $R\,s\,a \Rightarrow \mathit{obs}_c\,s = \mathit{obs}_a\,a$, and for each fairness pair $i$ a concrete action $C_i$, an abstract action $A_i$ and a condition $Q_i$, such that:
+\begin{enumerate}[leftmargin=1.5em,itemsep=1pt,topsep=2pt]
+  \item every concrete initial state is related to an abstract initial state;
+  \item every concrete step from a related state is matched by an abstract \emph{segment}: internal abstract steps that preserve the observation around at most one visible step, ending in a related state;
+  \item a $C_i$ step's segment contains an $A_i$ step;
+  \item at related states, $A_i$ enabled implies $Q_i$ (the WF2 reflection);
+  \item for pairs marked strong only, at each intermediate state of a segment where $A_i$ is enabled, $Q_i$ holds or an $A_i$ step follows within the segment.
+\end{enumerate}
+\end{definition}
+
+\begin{theorem}[Refinement and fairness transfer]
+\label{thm:refine}
+For every concrete behaviour $e$ there is an abstract behaviour $e_a$ of $\mathit{Init} \wedge \Box[\mathit{Next}]$ whose observations are a stuttering expansion of $e$'s, related at the matched points, such that for each $i$: if $Q_i$ holding from some point on forces a $C_i$ step in $e$ ($\kw{Progress}\;Q_i\;C_i$), then $e_a$ satisfies $\WF(A_i)$; and if $i$ is strong and $Q_i$ holding infinitely often forces a $C_i$ step ($\kw{SProgress}$), then $e_a$ satisfies $\SF(A_i)$ (\leanid{FairObsSim.refines}, \leanid{refines\ub stutter}).
+\end{theorem}
+
+With $Q_i = \mathrm{Enabled}(C_i)$, $\kw{Progress}$ and $\kw{SProgress}$ are exactly $\WF(C_i)$ and $\SF(C_i)$ (\leanid{progress\ub of\ub wf}, \leanid{sprogress\ub of\ub sf}); any other $Q_i$ lets a separate liveness argument, such as a ranking (Section~\ref{sec:certs}), feed the rule. This is the shape of Lamport's WF2 and SF2. Fairness is stated on $\langle A\rangle_v$, since Leslie's raw weak fairness is vacuous on reflexive actions (\leanid{wf\ub reflexive\ub constant}). Simulations compose structurally by concatenating segments (\leanid{FairObsSim.comp}), with strong fairness the conjunction of both layers, and layers with different fairness index types compose by reindexing (\leanid{compVia}). The concrete side may stutter, so terminating and quiescent models are covered.
+
+\begin{remark}[Leslie]
+These results started as proofs of the two \texttt{sorry}s in Leslie's \texttt{Refinement.lean}~\cite{leslie}. The forward theorem holds as stated. Leslie's backward-simulation invariant theorem is false as stated, with two Lean counterexamples, one of which refutes the fix suggested in its own comment; with Lynch and Vaandrager's initial condition and totality it holds, and image-finite backward simulation is sound by K\"onig's lemma~\cite{lynch1995forward}, with a counterexample showing image-finiteness cannot be dropped. Certificates (Section~\ref{sec:certs}) use forward simulations only; prophecy is deferred until a model needs it.
+\end{remark}
+
+% ============================================================================
+\section{Certificates}
+\label{sec:certs}
+
+Theorem~\ref{thm:refine} needs a simulation and, for fairness beyond $\mathrm{Enabled}(C_i)$, a progress argument. For a finite model the model checker already has both: the reachable graph, the image of each state under the refinement mapping, and enough information to rank. So \spock{} emits them, and a checker validates them~\cite{necula1997pcc,namjoshi2001certifying}.
+
+\subsection{The certificate and its checker}
+
+A certificate is an indexed graph: per node a concrete state and an abstract representative; per edge, addressed by position in the model's successor list, the abstract segment; per fairness pair and node a bit $q$ and a list of $(\mathit{rank}, \mathit{helper})$ levels, outermost first. A pair's $C_i$ is not a concrete action: it is the set of edges whose segment shows an $A_i$ step. A $\kw{LiveOracle}$ is the executable side of a pair of specifications, written once per specification language: complete enumerations of initial states and successors and sound tests for the abstract steps, $A_i$, its enabledness and the helpers, each with its proof.
+
+\begin{theorem}[Certificate checker]
+\label{thm:cert}
+\begin{enumerate}[leftmargin=1.5em,itemsep=1pt,topsep=2pt]
+  \item Soundness: if the Boolean check passes, every concrete behaviour of $\mathit{Init} \wedge \Box[\mathit{Next}]$ in which each helper is weakly or strongly fair, as marked, maps up to stuttering of observations to an abstract behaviour that is weakly fair in every $A_i$ and strongly fair in every strong $A_i$ (\leanid{LiveOracle.refines}, \leanid{refines\ub spec}).
+  \item Completeness of the ranking rule: on the labelled graph, a ranking that passes exists iff no fair path violates the progress property, for weakly and strongly fair helpers, for $\kw{Progress}$ and $\kw{SProgress}$ (\leanid{LGraph.check\ub iff}); on concrete behaviours this lifts under exact enumerations and reachability (\leanid{live\ub iff}).
+\end{enumerate}
+\end{theorem}
+
+The completeness construction ranks strongly connected components: a helper enabled throughout and never taken inside gives a weak level; a component without $Q$ gets an empty level, for strong pairs only; otherwise a strongly fair helper enabled somewhere and never taken inside gives a strong level, and the component is ranked again where that helper is disabled. If none applies, the proof builds a periodic fair path that violates the property (\leanid{scc\ub cycle}). \spock{} emits exactly this ranking, with Tarjan's algorithm~\cite{tarjan1972scc}, so a model the engine passes and the emitter cannot rank is a disagreement between engine and semantics, reported as an error.
+
+\subsection{Spock's certificates}
+\label{sec:impl}
+
+For a model declared to refine a specification via a mapping $f$, \texttt{spock check --certificate} writes the IR, the graph, a segment per edge, and per specification fairness instance $q$ and the levels. The checker's world is built from the IR alone by the Lean IR evaluator of Section~\ref{sec:tv}: the model's initial states and successors, $f$, the abstract specification's steps, one fairness pair per specification fairness condition and binder combination, and the model's fairness conditions as helpers.
+
+\begin{theorem}[Spock certificates]
+\label{thm:spockcert}
+$\kw{certify}\;w\;F \triangleq \neg w.\mathit{refused} \wedge w.\kw{total}\;F \wedge w.\kw{oracle.check}\;(F.\kw{lcert}\;w)$.
+\begin{enumerate}[leftmargin=1.5em,itemsep=1pt,topsep=2pt]
+  \item If $\kw{certify}\;w\;F$, every fair behaviour of the model maps by $f$, up to stuttering, to a behaviour of the refined specification that is weakly fair in each instance and strongly fair where the specification says so (\leanid{certify\ub sound}).
+  \item If $\kw{certify}\;w\;F$, every reachable state of the model is a node, and at each the evaluator returned a value, never an error read as an empty list, for the successors, $f$, the abstract successors at the image, and every instance's and helper's steps (\leanid{reach\ub node}, \leanid{certify\ub total}).
+\end{enumerate}
+Both depend only on \texttt{propext}, \texttt{Classical.choice} and \texttt{Quot.sound}.
+\end{theorem}
+
+A model with constraints, a symmetry or a view is refused, since its graph is a quotient or a subgraph of the successor relation.
+
+\subsection{What a pass means}
+\label{sec:trust}
+
+The trusted base of a pass is: the Lean IR evaluator as a rendering of \spock{}'s semantics (it is \texttt{partial}, so the specifications are defined by it, and it is tested against the engine, Section~\ref{sec:tv}, not proved); \spock{}'s front end from source to IR, including handler substitution and the lowering of refinement; the JSON decoders; and the reading of \spock{}'s fairness declarations as $A$, $Q$, helpers and strength. \texttt{spockcert} runs \kw{certify} as compiled code: no Lean theorem about a given file is produced. Kernel checking of a given certificate is possible for small graphs (Table~\ref{tab:kernel}) and needs a non-\texttt{partial} evaluator for \spock{} models. The IR embedded in a certificate must equal an IR made from the source on its own; this catches an edited file, not an emitter fault.
+
+\begin{table}[tbp]
+\caption{Kernel and compiled checking of the generic checker on synthetic certificates (mod-$N$ two-phase counters). Measured in the leslie-sim development, not on \spock{} output.}
+\label{tab:kernel}
+\centering
+\small
+\begin{tabular}{@{}l r r@{}}
+\toprule
+\textbf{Certificate tables} & \textbf{Nodes} & \textbf{Time} \\
+\midrule
+Closed form, \texttt{decide +kernel} & 1k / 5k & 4.6 s / 21 s \\
+Closed form, \texttt{native\_decide} & 100k / 1M & 2 s / 19 s \\
+Array literals, \texttt{decide +kernel} & 500 & out of memory \\
+Binary tries, \texttt{decide +kernel} & 5k & 94 s (81 s in 10 chunks) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ============================================================================
+\section{Translation Validation of the Engine}
+\label{sec:tv}
+
+The semantics above is about $\Act$ and about \spock{}'s IR as the Lean evaluator reads it. The engine is a Cranelift JIT. We diff the two~\cite{pnueli1998tv}.
+
+\paragraph{Why not \ttla{}'s calculus.}
+Against its constructors, 0 of 248 corpus models fit \ttla{}'s Lean calculus without lowering: it has no structs, function calls, action calls, statement-level \texttt{if}/\texttt{match}, map comprehensions, type domains or \texttt{Nat}. A Lean mirror of \spock{}'s IR, constructor for constructor, covers 194 of 248 without recursion and 237 with fuelled recursion. So the diff runs on the mirror, and \ttla{} joins it by proof on the shared fragment (Theorem~\ref{thm:ttla}).
+
+\paragraph{Setup.}
+\spock{}'s IR already derives serde, so export costs no Rust. \texttt{formal/SpockIR} (Lean 4.36) has the IR types, a JSON codec, the canonical value order and a reference evaluator. CI builds a dump tool into the pinned \spock{} (\spock{} itself unchanged) and compares, per model, 20 random walks of 40 steps from the engine's public walk API: initial states, each step's next state among Lean's successors, the number of offered moves per state against Lean's state-changing successors, and every invariant's value.
+
+\begin{table}[tbp]
+\caption{Engine versus Lean IR evaluator (\spock{} \texttt{90e1827}, composed-semantics branch \texttt{b4e664a}).}
+\label{tab:tv}
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}l Y@{}}
+\toprule
+\textbf{Check} & \textbf{Result} \\
+\midrule
+IR round trip (decode in Lean, re-encode, compare modulo spans) & 248/248 identical \\
+Models compared & 188 agree, 0 disagree \\
+Initial states / steps / move counts & 3,760 / 67,645 / 67,645 agree \\
+Invariant values & 71,155 agree, 180 violations agree \\
+Not compared & 52 refused by walks (28 constraints, 16 symmetry, 8 no initial state); 4 \texttt{BitVec}; 4 Lean timeouts at 60 s \\
+Sensitivity: one operator swapped in the IR Lean reads, up to 3 per model & 454 of 536 caught (85\%) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The sensitivity check seeds the Lean side, not the engine: it shows the diff would notice a one-operator divergence, and the misses are mostly \texttt{Eq}$\to$\texttt{Ne} and \texttt{And}$\to$\texttt{Or} swaps in code the walks do not reach or where the swap is equivalent. A first run caught 135 of 539 because move counts and invariants were reported but did not gate; both gate now. No engine-side disagreement has been found.
+
+\placeholder{Engine-side mutants (seeded in the Rust engine, not the IR); coverage of the 52 refused models (constraints, symmetry); hashed sets for the 4 timeouts; \texttt{BitVec}; re-run on the \spock{} commit used for the evaluation.}
+
+% ============================================================================
+\section{Evaluation}
+\label{sec:eval}
+
+We ask four questions. Every number below that is not in a red box was measured at the commits in the artifact-scope paragraph.
+
+\paragraph{RQ1: Do effects cost the engine anything?}
+After the model binds an interface, an operation call is an action call on a struct field, which the IR already has; handler state is part of the state vector. The only new run-time work is the commit check and, for traces, an operation record per bind.
+\placeholder{State counts and check times of \texttt{token\_ring} (bag, FIFO, lossy) and of one corpus model rewritten with an effect, against the same model written without one; JIT and VM.}
+
+\paragraph{RQ2: Are the front-end checks sound and complete enough?}
+Opacity, linearity and commit are checked on the file before substitution; the commit rule is checked again at run time. 13 front-end tests (each counterexample from design review among them) and 9 engine tests on both backends pass at \texttt{0e3dfa9}.
+\placeholder{Typed carrier check (fail closed) results; count of corpus models that pass the checks after rewriting with effects; any check that refused a correct model.}
+
+\paragraph{RQ3: How far do certificates scale?}
+At \texttt{0e3dfa9}, 17 corpus refinements pass, from 9 to 29,279 states; the largest with fairness, \texttt{allocator\_implementation} (17,701 states, 7 specification instances, 43 helpers), loads in 11 s and checks in 20 s. \texttt{write\_through\_cache/live} (a strongly fair helper) and \texttt{scheduling\_allocator/refinement} (strong specification fairness) pass. Nine corpus refinements are refused with asserted reasons: constraints (3), symmetry or a view (5), and one model that does not refine. A file stores derivable data (21 MB for 5,196 states).
+\placeholder{Certificate sizes and check times after dropping derivable fields and parallel checking; the target is \texttt{ewd998/four} (9.7M states). Certificate for an effect model in CI.}
+
+\paragraph{RQ4: Does the checker reject wrong certificates?}
+55 of 55 seeded wrong certificates fail on six models. A liveness-failing variant of \texttt{write\_through\_cache} (its strong helper made weak) is refused by \spock{}, writes no certificate, and its sibling's certificate checked against the weakened IR fails.
+\placeholder{Reversed-rank mutants; mutants per certificate field; engine-emitter mutants.}
+
+\begin{table}[tbp]
+\caption{Evaluation summary. Red cells are not yet measured.}
+\label{tab:eval}
+\centering
+\small
+\begin{tabular}{@{}l l l@{}}
+\toprule
+\textbf{Question} & \textbf{Measure} & \textbf{Result} \\
+\midrule
+RQ1 effects overhead & time, states vs.\ effect-free model & \ph{TBD} \\
+RQ2 front-end checks & tests; corpus models rewritten & 13 + 9 tests pass; \ph{TBD} \\
+RQ3 certificate scale & largest passing model & 29,279 states; \ph{target 9.7M} \\
+RQ4 checker teeth & seeded wrong certificates & 55/55 rejected; \ph{TBD} \\
+TV engine vs Lean & steps agreeing & 67,645 / 67,645 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ============================================================================
+\section{Case Study: raft-rs}
+\label{sec:raftrs}
+
+\placeholder{raft-rs case study, in progress. Planned structure: (1) the effect boundary is raft-rs's \texttt{Storage} trait, so the implementation is the handler and a \texttt{Storage} interface with an in-memory model handler is the contract; the Raft logic is driven through \texttt{RawNode} at the action boundary. (2) The driver theorem's obligation for the storage driver, and how it is discharged or tested. (3) A validated effect trace from a real run, with the line format of Section~\ref{sec:effects}. (4) A Lean-checked refinement certificate for a bounded configuration, with state count and check time. (5) What the case study found (bugs, model gaps), with raft-rs, \spock{} and Lean commit hashes. Per-node \texttt{Net} instances need per-key handlers, which are not yet built.}
+
+% ============================================================================
+\section{Mechanization}
+\label{sec:lean}
+
+All development is Lean~4.36 with no Mathlib and no \texttt{sorry}. CI builds each package, fails on a \texttt{sorry} anywhere in it, and checks with \texttt{\#print axioms} that the listed theorems depend on no axiom beyond \texttt{propext}, \texttt{Classical.choice} and \texttt{Quot.sound}.
+
+\begin{table}[tbp]
+\caption{Correspondence between paper results and the Lean development.}
+\label{tab:lean}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabularx}{\textwidth}{@{}l l Y@{}}
+\toprule
+\textbf{Paper result} & \textbf{Module} & \textbf{Theorem identifiers} \\
+\midrule
+Thm.~\ref{thm:rules} (rules) & \leanid{Composed/Act} & \leanid{wpD\ub bind}, \leanid{wpD\ub loop}, \leanid{wlp\ub loop\ub inv}, \leanid{wpD\ub loop\ub var}, \leanid{diverges\ub loop}, \leanid{wlp\ub iff\ub not\ub wpA} \\
+Thm.~\ref{thm:eval} (evaluator) & \leanid{Composed/Act} & \leanid{eval\ub lists}, \leanid{eval\ub exact}, \leanid{wp\ub iff\ub eval}, \leanid{eval\ub complete}, \leanid{eval\ub incomplete\ub pred} \\
+Bridge, Thm.~\ref{thm:inv} & \leanid{Act}, \leanid{System} & \leanid{triple\ub preserves}, \leanid{inv\ub rule}, \leanid{isBehavior\ub stutter} \\
+Prop.~\ref{prop:stutter} & \leanid{Stutter}, \leanid{Lentil}, \leanid{LentilTLA} & \leanid{weakFair\ub stutterAt}, \leanid{Spec.deadlocked\ub divergent\ub counterexample}, \leanid{wf\ub iff}, \leanid{spec\ub stutter}, \leanid{spec\ub not\ub le\ub veil\ub closure} \\
+Thm.~\ref{thm:ttla} & \leanid{Composed/TypedTLA} & \leanid{toTransition\ub ofAction}, \leanid{errs\ub ofAction}, \leanid{halts\ub ofAction}, \leanid{listed\ub ofAction}, \leanid{toTransition\ub ofAction\ub sem} \\
+Thm.~\ref{thm:velvet} & \leanid{Composed/Velvet} & \leanid{wp\ub sound}, \leanid{wp\ub iff}, \leanid{wp\ub false\ub incomplete\ub state}, \leanid{wp\ub false\ub incomplete}, \leanid{loop\ub var\ub incomplete} \\
+Thm.~\ref{thm:veil} & \leanid{Composed/Veil} & \leanid{wpD\ub iff}, \leanid{wpAng\ub iff}, \leanid{toTransition\ub iff}, \leanid{operational\ub iff} \\
+Thm.~\ref{thm:effects} & \leanid{Effects}, \leanid{EffectLift} & \leanid{soundness}, \leanid{refines\ub specOf\ub iff}, \leanid{stuck\ub refines}, \leanid{covers\ub iff\ub wpA}, \leanid{psim\ub world}, \leanid{hsim\ub sum} \\
+Thm.~\ref{thm:driver} & \leanid{EffectReplay}, \leanid{Examples/NetEffect} & \leanid{verdict\ub exact}, \leanid{checkLines\ub sound}, \leanid{verdict\ub accepts}, \leanid{driver\ub accepted}, \leanid{bag\ub driver} \\
+Thm.~\ref{thm:refine} & \leanid{Leslie/ObsFair}, \leanid{Cert/Comp} & \leanid{FairObsSim.refines}, \leanid{progress\ub of\ub wf}, \leanid{FairObsSim.comp} \\
+Thm.~\ref{thm:cert} & \leanid{Cert/NodeCert}, \leanid{Cert/Live}, \leanid{Cert/LiveComplete} & \leanid{LiveOracle.refines}, \leanid{LGraph.check\ub iff}, \leanid{live\ub iff} \\
+Thm.~\ref{thm:spockcert} & \leanid{Cert/Spock} & \leanid{certify\ub sound}, \leanid{reach\ub node}, \leanid{certify\ub total} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Sizes.}
+\texttt{formal/Composed} is 7,272 lines on \texttt{main} (\texttt{d5f4622}), including the effect layer and the bridge to Leslie's simulation definitions; it depends on \texttt{formal/TypedTLA} (copied, 12,087 lines) by path. \texttt{formal/Cert} is 5,491 lines and \texttt{formal/SpockIR} 1,317 lines at \texttt{0e3dfa9}.
+\placeholder{Final line counts, axiom-audit count, and CI build times at the release commit.}
+
+\paragraph{Transcriptions and versions.}
+Velvet, Veil, Loom and Lentil require Lean~4.35. Theorems about them concern transcriptions, cited per definition. The refinement and certificate files were first developed against Leslie on Lean~4.27 (Leslie's core needs only Aesop and Batteries) and ported to a standard-library-only form on 4.36; both build.
+
+% ============================================================================
+\section{Related Work}
+\label{sec:related}
+
+\paragraph{TLA and its typed reformulation.}
+We take TLA~\cite{lamport1994tla,lamport2002specifying} through \ttla{}~\cite{ostera2026typedtla}, whose temporal layer, stuttering invariance and trace calculus we import unchanged. \ttla{} gives one transition system to the engines of its calculus; we extend that calculus's action side with loops, predicate choice, a separate notion of divergence and effects, and prove the original embeds exactly. Refinement mappings with hidden state go back to \citet{abadi1991existence}; forward and backward simulations to \citet{lynch1995forward}; eternity variables to \citet{hesselink2002eternity}.
+
+\paragraph{Monadic verification in Lean.}
+Loom~\cite{loom2026} derives multi-modal verifiers from monad-transformer algebras; Velvet~\cite{velvet} is a program verifier with a free-monad effect core; Veil~\cite{pirlea2025veil} verifies transition systems with Loom actions and Lentil's LTL~\cite{lentil}. Our step layer is a semantic counterpart: one inductive meaning from which their demonic, angelic, partial and total readings are derived and to which their programs embed, with the boundaries of each embedding proved. Leslie~\cite{leslie} states TLA refinement in Lean; we prove its two open theorems, correct one, and add hiding, fairness transfer and certificates.
+
+\paragraph{Divergence and iteration.}
+Interaction trees~\cite{xia2020itrees} give \texttt{iter} coinductively; Dijkstra monads forever~\cite{silver2021dmf} give termination-sensitive specifications for them. We use inductive $\Run$ and $\Halts$ instead, because a model checker needs finite runs and a termination predicate, not infinite traces, and because fuel-based termination is wrong under infinite choice. Weakest preconditions follow \citet{dijkstra1976discipline}.
+
+\paragraph{Algebraic effects.}
+Handlers~\cite{plotkin2009handlers} and row-typed effects~\cite{leijen2017koka} motivate the surface; we adopt no \texttt{resume}, deep or shallow handlers, or effect polymorphism, since each adds something the checker must enumerate. Operations are generic effects in a monad that already has choice, so no continuation is captured: \texttt{Bag.recv} returns once per message, which is multi-shot, and the engine enumerates it as it does \texttt{one\_of}.
+
+\paragraph{Trace validation.}
+\citet{cirstea2024trace} validate traces against TLA+ specifications; \ttla{} proves frontier simulation sound and complete. We add operations to lines and a driver theorem that says which implementations never produce a rejected log.
+
+\paragraph{Certificates and translation validation.}
+Proof-carrying code~\cite{necula1997pcc} and certifying model checkers~\cite{namjoshi2001certifying} check evidence instead of the producer; translation validation~\cite{pnueli1998tv} checks each run of a translator. Our certificates are for refinement with fairness, with a ranking rule proved complete, so a missing ranking is a disagreement and not a limitation of the format.
+
+\placeholder{Related work to verify and extend: Apalache, Quint, TLAPS, Ivy (already in the bibliography); Verus and Aeneas for Rust; CSLib; Iris-Lean; VCVio's oracle-handler free monad; LTL-in-Lean efforts; certified LTL-to-automata translations. Check every citation added to \texttt{references.bib} marked ``verify''.}
+
+% ============================================================================
+\section{Limitations and How They Close}
+\label{sec:limits}
+
+We separate limitations that are open theory, which this paper's method can close in Lean, from those that are engineering or inherent.
+
+\paragraph{Open theory, closable in Lean.}
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt,topsep=3pt]
+  \item \textbf{Lawful monad (closed).} $\Act$'s monad instance is syntax, but $x \approx y$ (same $\Run$, same $\Halts$) is a congruence for bind and loop (\leanid{Equiv.bind}, \leanid{Equiv.loop}) and is exactly $\wpD$-extensionality over all $D$ (\leanid{Act.equiv\ub iff\ub wpD}); total $\wpop$ alone does not determine it (\leanid{Sem.wp\ub not\ub injective}). The quotient $\kw{Sem} = \Act/{\approx}$ is a lawful monad in which the loop's fixpoint equation holds as an equation (\leanid{loop\ub unfold}), with a \texttt{Std.Do.WPMonad} instance reading $\wpop$, a partial-correctness synonym reading $\wlp$, and a \texttt{Std.WP} instance (\leanid{stdWP\ub wp\ub iff}). Caveats: bind and loop on the quotient choose representatives (noncomputable); $\kw{eval}$ does not descend to $\kw{Sem}$, so translation validation stays on $\Act$; core's VC generators stop at loops, which use \leanid{Sem.wlp\ub loop\ub inv} or \leanid{wpD\ub loop\ub var}. (\texttt{main} \texttt{af3b832}.)
+  \item \textbf{Trusted IR evaluator.} The certificate checker reads models through a \texttt{partial} Lean evaluator of Spock's IR. Giving that IR a denotation into $\Act$, defining the evaluator as $\kw{eval}$ on the image, and proving the two agree removes the evaluator from the trusted base and makes a certificate a kernel-checkable theorem about the model, up to the front end. The engine stays tested, not proved: verifying a Cranelift JIT is out of scope. \placeholder{Not yet proved.}
+  \item \textbf{Forward simulation only.} Finite models are image-finite, so the image-finite backward-simulation theorem we already prove applies to every certificate; what is missing is the certificate format and checker for it (a relation instead of a mapping), and a completeness statement: for finite-state specifications, forward plus backward simulation is complete~\cite{lynch1995forward}. Segments longer than one visible step make the $Q/C$ fairness reduction incomplete in the usual way; history and prophecy variables close it for finite internal nondeterminism~\cite{abadi1991existence}. \placeholder{Not yet proved.}
+  \item \textbf{Effects.} Per-key instances are a handler state $K \to \tau$ with a lawful lens per key, for which \leanid{run\ub zoom} and \leanid{psim\ub world} already give the frame; hidden steps at the effect boundary are a closure of the frontier under unlogged actions, as in \ttla{}'s trace calculus; an action aborted after an operation needs an abort line and a theorem that the log ends there. All three are extensions of existing proofs. \placeholder{Not yet proved.}
+  \item \textbf{Predicate choice in the evaluator.} A choice over a decidable predicate on a finite type is a list choice, so the Velvet and Veil images of finite models become evaluable (a \texttt{Fintype} instance and a lemma). Over an infinite type no evaluator can be exact; that part is inherent.
+\end{itemize}
+
+\paragraph{Engineering, not theory.}
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt,topsep=3pt]
+  \item \textbf{Transcriptions.} The Velvet and Veil theorems are about copies on Lean~4.36; equality with the 4.35 originals needs an interop package or the frameworks moving to 4.36.
+  \item \textbf{Kernel scale.} Kernel checking of certificates tops out around $10^4$--$10^5$ nodes (Table~\ref{tab:kernel}); past that a check is compiled code or \texttt{native\_decide}, a different trust base.
+\end{itemize}
+
+\paragraph{Larger questions.}
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt,topsep=3pt]
+  \item \textbf{Probability.} \texttt{Random}'s specification is a distribution, not a predicate transformer. Moving \ttla{}'s qualitative MDP results onto the step layer needs an expectation-transformer reading of $\Act$; it is research, not an extension.
+  \item \textbf{Temporal layer.} It is \ttla{}'s by design. Properties over operation events (``every \texttt{send} is eventually \texttt{recv}ed'') would add a temporal layer over logged runs; we do not claim one.
+\end{itemize}
+
+% ============================================================================
+\section{Conclusion}
+\label{sec:conclusion}
+
+A specification language with several engines needs its meaning written once. \ttla{} did that for a small action calculus. \vrai{} is \ttla{} with effects, and we have shown that its meaning, too, can be written once: effects whose handlers loop and choose, refined into specifications with hidden state and fairness. The price was keeping three ways not to return apart and interpreting effects into the step language rather than into an executable monad; the return is that \ttla{}, Veil and, for partial correctness, Velvet embed by theorem, that a contract is a handler, that a driver's obligation is a simulation, and that the engine's answers can be checked by a diff and by certificates instead of being trusted.
+
+\placeholder{Final sentence on the raft-rs case study once it is done.}
+
+\bibliographystyle{ACM-Reference-Format}
+\bibliography{references}
+
+\end{document}

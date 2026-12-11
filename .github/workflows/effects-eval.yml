@@ -14,7 +14,7 @@ on:
         default: "7"
 jobs:
   rq1:
-    runs-on: jog
+    runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -61,7 +61,7 @@ jobs:
           name: rq1-${{ matrix.backend }}
           path: spock/rq1-${{ matrix.backend }}
   rq2-mutants:
-    runs-on: jog
+    runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -109,7 +109,7 @@ jobs:
   rq2-table:
     needs: rq2-mutants
     if: always()
-    runs-on: jog
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
