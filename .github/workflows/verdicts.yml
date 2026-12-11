@@ -5,22 +5,17 @@ name: verdicts
 # model. Verdicts must agree, and where both are safe and nothing is reduced, so must distinct
 # states, generated transitions and depth. Lean's timeouts (120 s) are counted, not agreement;
 # the floor is on agreeing models (208 of 238 locally on Dec 11).
-# Runs on any change to the engine, the front end, the corpus or the Lean side.
-# The full set takes about an hour: it runs on pushes to main and by hand, on a GitHub-hosted
-# runner. A pull request runs the subset of ci/verdicts_quick.txt (62 models, under a minute
-# of checking) on the CI runner.
+# Pull requests and pushes to main run the 62-model subset of ci/verdicts_quick.txt through
+# gate.yml, which holds its paths, on the gate's runner. The full set (about 40 minutes of Lean)
+# is not a gate: it runs here on pushes to main that touch these paths, and by hand, on a
+# GitHub-hosted runner.
 on:
   push:
     branches: [main]
     paths: ["spock/crates/**", "spock/specs/**", "spock/examples/**", "spock/Cargo.lock",
             "formal/Pipeline/**", "formal/TypedTLA/**", "formal/Composed/**", "formal/SpockIR/**", "formal/Cert/**",
             "tools/spock/ast_dump.rs", "ci/elabdiff.py", "ci/counts_spock.py", "ci/verdicts_allow.txt",
-            "ci/verdicts_quick.txt", ".github/workflows/verdicts.yml", ".github/actions/lean/**"]
-  pull_request:
-    paths: ["spock/crates/**", "spock/specs/**", "spock/examples/**", "spock/Cargo.lock",
-            "formal/Pipeline/**", "formal/TypedTLA/**", "formal/Composed/**", "formal/SpockIR/**", "formal/Cert/**",
-            "tools/spock/ast_dump.rs", "ci/elabdiff.py", "ci/counts_spock.py", "ci/verdicts_allow.txt",
-            "ci/verdicts_quick.txt", ".github/workflows/verdicts.yml", ".github/actions/lean/**"]
+            ".github/workflows/verdicts.yml", ".github/actions/lean/**"]
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -31,8 +26,9 @@ on:
 jobs:
   verdicts:
     env:
-      FULL: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' || inputs.full }}
-    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || inputs.full) && 'ubuntu-latest' || (vars.CI_RUNNER_16GB || 'jog-4vcpu') }}
+      FULL: ${{ github.workflow != 'Gate' || inputs.full }}
+    # The gate's runner (16 GB for the Lean build, as pipeline.yml), or GitHub's for the full set.
+    runs-on: ${{ (github.workflow != 'Gate' || inputs.full) && 'ubuntu-latest' || (vars.CI_RUNNER_16GB || 'jog-4vcpu') }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v5
