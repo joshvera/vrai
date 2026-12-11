@@ -76,15 +76,15 @@ abbrev irTerm (L : Layout) (c : Ctx) (fuel : Nat) (l : Label) (t : Translated) (
 def IRConservative (L : Layout) (c : Ctx) (fuel : Nat)
     (H : Prog OpE (Unit × Val) Err Val → Act (Unit × Val) Err Val) : Prop :=
   ∀ (l : Label) (t : Translated) (s t₀ : Val), translate L l.1 = .ok t → labelB L l = true →
-    carrier L.cf s = some t₀ →
+    carrierL L.cf s = some t₀ →
     (¬ IRErrs c fuel l s → ∀ s', IRStep c fuel l s s' ↔ ∃ d t',
-      (H (irTerm L c fuel l t s)).Run ((), t₀) (.ok d ((), t')) ∧ s' = plug L.cf d t') ∧
+      (H (irTerm L c fuel l t s)).Run ((), t₀) (.ok d ((), t')) ∧ s' = plugL L.cf d t') ∧
     ∀ e w', (H (irTerm L c fuel l t s)).Run ((), t₀) (.err e w') → IRErrs c fuel l s
 
 /-- **A failing run of the handled translation is a failing run of the IR action.** -/
 theorem ir_fail_of_handle (hc : c.prog = L.prog) (hp : OpsPair (L.den c fuel)) {l : Label}
     {t : Translated} (ht : translate L l.1 = .ok t) (hl : labelB L l = true) {s t₀ : Val}
-    (hs : carrier L.cf s = some t₀) {e : Err} {w' : Unit × Val}
+    (hs : carrierL L.cf s = some t₀) {e : Err} {w' : Unit × Val}
     (hr : (handle (worldH Unit (hd (L.den c fuel))) (irTerm L c fuel l t s)).Run
         ((), t₀) (.err e w')) : IRErrs c fuel l s := by
   obtain ⟨t₂, ht₂, -, hok, -, hnot⟩ := labelB_spec hl

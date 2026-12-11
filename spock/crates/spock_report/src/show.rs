@@ -190,9 +190,11 @@ pub fn call(program: &Program, name: &str, args: &[Value]) -> String {
 /// An interface operation a step did (F0014 §3): `Net.send(1, Token) -> Delivered`.
 pub fn op(program: &Program, op: &spock_engine::trace::Op) -> String {
     let action = &program.actions[op.action.index()];
-    let name = match &action.op {
-        Some(site) => format!("{}.{}", site.interface, site.op),
-        None => action.name.clone(),
+    // A trace line's `op`: `field.op` where several fields share the interface.
+    let name = match (&action.op, &op.field) {
+        (Some(site), Some(field)) => format!("{field}.{}", site.op),
+        (Some(site), None) => format!("{}.{}", site.interface, site.op),
+        (None, _) => action.name.clone(),
     };
     let args: Vec<String> = op.args.iter().map(|a| value(program, a)).collect();
     let call = format!("{name}({})", args.join(", "));

@@ -288,6 +288,9 @@ pub struct Op {
     /// The key of the per-key instance it ran on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on: Option<Value>,
+    /// The carrier field it ran on, where several fields share its interface.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
 }
 
 /// A place where a state differs from what an event saw of it.
@@ -1546,6 +1549,8 @@ struct OpPat {
     args: Vec<Pat>,
     res: Pat,
     on: Pat,
+    /// The carrier field, by index in the state struct, if the line names it.
+    field: Option<u32>,
 }
 
 /// Reads events into lines, interning the values they saw.
@@ -1622,12 +1627,12 @@ impl Reader<'_, '_, '_> {
             (Some(ty), seen) => Pat::Fields(vec![Pat::Any, self.pat(seen, ty)?]),
             (None, _) => return Err(format!("{}.{} gives no result", site.interface, site.op)),
         };
-        let on = match (program.op_key_ty(op.action), &op.on) {
+        let on = match (program.op_key_ty(op.action, op.field), &op.on) {
             (_, Seen::Unknown) => Pat::Any,
             (Some(ty), seen) => self.pat(seen, ty)?,
             (None, _) => return Err(format!("{}.{} has no `on`", site.interface, site.op)),
         };
-        Ok(OpPat { action: op.action.0, args, res, on })
+        Ok(OpPat { action: op.action.0, args, res, on, field: op.field })
     }
 
     /// What an event saw of the derived fields (F0012), as a pattern of the state's observed
@@ -2089,7 +2094,9 @@ impl Matcher<'_, '_> {
         let code = &self.compiled.code;
         pats.len() == ops.len()
             && pats.iter().zip(ops).all(|(pat, rec)| {
-                code.op_sites[rec.site as usize].action == pat.action
+                let site = &code.op_sites[rec.site as usize];
+                site.action == pat.action
+                    && pat.field.is_none_or(|f| site.field == Some(f))
                     && rec.args.iter().zip(&pat.args).all(|(w, p)| word_matches(self.store, *w, p))
                     && word_matches(self.store, rec.res, &pat.res)
                     && (matches!(pat.on, Pat::Any)
@@ -2102,7 +2109,8 @@ impl Matcher<'_, '_> {
         let program = self.program;
         ops.iter()
             .map(|rec| {
-                let at = self.compiled.code.op_sites[rec.site as usize].action;
+                let site = &self.compiled.code.op_sites[rec.site as usize];
+                let at = site.action;
                 let action = &program.actions[at as usize];
                 let params = params(action);
                 let args = rec.args.iter().zip(params);
@@ -2112,10 +2120,15 @@ impl Matcher<'_, '_> {
                     decode(program, self.store, w, ty)
                 });
                 let on = (rec.key != Word::ABSENT)
-                    .then(|| program.op_key_ty(ActionId(at)))
+                    .then(|| program.op_key_ty(ActionId(at), site.field))
                     .flatten()
                     .map(|ty| decode(program, self.store, rec.key, ty));
-                Op { action: ActionId(at), args, res, on }
+                // Name the field only where the interface alone doesn't.
+                let field = site
+                    .field
+                    .filter(|_| program.op_fields(ActionId(at)).len() > 1)
+                    .map(|f| field_name(program, f));
+                Op { action: ActionId(at), args, res, on, field }
             })
             .collect()
     }
@@ -3375,5 +3388,13 @@ model m { init = State::init; next = State::tick; deadlock = false; }
         assert_eq!(session.matched(), next as usize);
         assert_eq!(session.push(&event(next)), Ok(1));
         assert_eq!(session.matched(), next as usize + 1);
+    }
+}
+
+/// The name of the state's field `i`.
+fn field_name(program: &Program, i: u32) -> String {
+    match &program.types[program.state.index()].kind {
+        spock_ir::TypeDefKind::Struct(fields) => fields[i as usize].name.clone(),
+        _ => i.to_string(),
     }
 }
