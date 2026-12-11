@@ -1,7 +1,7 @@
 name: spock
 on:
   push:
-    paths: ["spock/**", "ci/proof_certs.sh", ".github/workflows/spock.yml"]
+    paths: ["spock/**", "ci/proof_certs.sh", "ci/wrong_answers.sh", "ci/range/**", "ci/vacuous/**", ".github/workflows/spock.yml"]
   workflow_dispatch:
 jobs:
   # Until F0018's M12 these two jobs were part of `certificates`, with the emission and check
@@ -21,6 +21,10 @@ jobs:
           rustup toolchain install 1.97 --profile minimal
           cargo +1.97 test -q --no-fail-fast -p spock_ir -p spock_types -p spock_engine -p spock-cli
           cargo +1.97 test -q -p spock_smt --test sum_expansion
+      - name: the theater review's wrong answers, answered by spock (ci/wrong_answers.sh)
+        run: |
+          (cd spock && cargo +1.97 build -q --bin spock)
+          ci/wrong_answers.sh spock/target/debug/spock
   # F0017 M1: `spock prove` proves ewd998's invariant and refinement without the state
   # constraint (N = 3..6 gate, 7..8 reported); two seeded mutants must fail.
   proof-certs:

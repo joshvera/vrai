@@ -1806,6 +1806,35 @@ impl<'a> Search<'a, '_> {
                 return (outcome, unchecked);
             }
         }
+        // A violation found above is a fair behavior, whatever else the fairness rules out.
+        // That every fair behavior satisfies a property needs fair behaviors through every
+        // reachable state, or the fairness rules out finite behaviors of the model and the
+        // answer is vacuous there: the fairness must be machine closed (RFD0006).
+        // `possibly_fair` asks for a fair path, which a state without one has not, so it can't
+        // hold vacuously and isn't checked here.
+        // Most fairness is of steps `next` takes, which the program shows: then no state needs
+        // looking at (`live::all_sub_actions`).
+        if !live.properties.is_empty()
+            && !live.fairness.is_empty()
+            && !live::all_sub_actions(self.shared.program)
+        {
+            let unfair = self.unfair_state(&live.fairness, &ids, &graph);
+            let outcome = match unfair {
+                Ok(None) => Outcome::Ok,
+                Ok(Some(s)) => self.not_machine_closed(s),
+                Err(err) => temporal_error(err),
+            };
+            if outcome != Outcome::Ok {
+                let unchecked = live
+                    .properties
+                    .iter()
+                    .map(|p| p.name.clone())
+                    .chain(branch.formulas.iter().map(|(name, _)| (*name).to_owned()))
+                    .chain(past.names.iter().cloned())
+                    .collect();
+                return (outcome, unchecked);
+            }
+        }
         if !branch.formulas.is_empty() {
             let (outcome, mut unchecked) =
                 self.branching(branch, &live.fairness, &ids, graph.clone(), &initial, witnesses);
@@ -2176,6 +2205,54 @@ impl<'a> Search<'a, '_> {
             trace.push(step);
         }
         Ok(trace)
+    }
+
+    /// The first state of `graph` no fair behavior goes through, if any ([`live::Closure`]).
+    fn unfair_state(
+        &mut self,
+        fairness: &[properties::Fair],
+        ids: &[StateId],
+        graph: &live::Graph,
+    ) -> Result<Option<u32>, Error> {
+        let closure = self.temporal_plan(ids[0], |env| live::Closure::new(fairness, env))?;
+        let shared = self.shared;
+        let vars = shared.compiled.vars;
+        let params = &shared.compiled.params;
+        let words = |n: u32| -> Vec<Word> {
+            // SAFETY: every id here came from this set, and the workers wait.
+            as_words(&unsafe { shared.seen.state(ids[n as usize]) })[..vars].to_vec()
+        };
+        let (walk, heap) = (&mut self.walk, &mut self.heap);
+        let mut holds = |pred: &live::Pred, s: u32, t: Option<u32>| -> Result<bool, Error> {
+            let param = params.get(&pred.f).expect("fairness is compiled");
+            let cur = words(s);
+            let next = t.map(words);
+            let v = walk.value_with(heap, param, &pred.args, &cur, next.as_deref())?;
+            Ok(heap.as_bool(v))
+        };
+        closure.unfair_state(graph, &mut holds)
+    }
+
+    /// The error for a fairness that isn't machine closed: no fair behavior goes through
+    /// graph state `s`, shown by a shortest behavior to it.
+    fn not_machine_closed(&mut self, s: u32) -> Outcome {
+        let (mut level, mut at) = (0, s as usize);
+        while at >= self.frontiers[level].len() {
+            at -= self.frontiers[level].len();
+            level += 1;
+        }
+        let id = self.frontiers[level][at];
+        let trace = self.trace(level, id);
+        let span = self.shared.program.model.fairness.first().map(|f| f.span);
+        Outcome::Error {
+            message: "the fairness is not machine closed: no fair behavior goes through the last \
+                      state of this trace, so every temporal property would hold of the behaviors \
+                      through it vacuously"
+                .to_owned(),
+            span,
+            trace,
+            kind: crate::rt::ErrorKind::Fairness,
+        }
     }
 
     fn fair_cycle_seeds(
