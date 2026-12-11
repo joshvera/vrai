@@ -1,7 +1,7 @@
 import Surface.Json
 import Pipeline.Surface.Cli
 import Pipeline.Surface.Erase
-import Pipeline.Surface.Tr.Action
+import Pipeline.Surface.Tr.Expr
 import Pipeline.Typing
 
 /-!
@@ -110,7 +110,7 @@ def stepAct (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (ref : SExpr) (with
                    stack := [fname] }
   let .mk stmts tail _ := f.body
   let Γ : TypedTLA.TyEnv := if withSelf then Pipeline.Model.selfTy S else fun _ => none
-  return ⟨Γ, ← trBlockA 1000 .empty Γ cx S (Out.top S) stmts tail⟩
+  return ⟨Γ, ← trBlockA 1000 .empty Γ cx _ (Alg.act .empty S) (Out.top S) stmts tail⟩
 
 def trdiff (graphs : String) : IO UInt32 := do
   let mut same : Nat := 0
