@@ -12,23 +12,13 @@
 # `head-unpacked` (SPOCK_PACK=0) is timed too, so packing's own cost stays visible; only its
 # answers are checked.
 #
-# It runs on every push that changes the engine, the front end, the corpus or the harness,
-# so an engine PR shows the result. Move UPSTREAM_REF only when spock/ merges a newer
-# upstream, in that merge.
+# Pull requests and pushes to main run it through gate.yml, whose `spock-perf` filter holds
+# its paths (the engine, the front end, the corpus, the harness). Move UPSTREAM_REF only when
+# spock/ merges a newer upstream, in that merge.
 name: spock-perf
 on:
-  push:
-    paths:
-      - "spock/crates/**"
-      - "spock/Cargo.toml"
-      - "spock/Cargo.lock"
-      - "spock/specs/**"
-      - "spock/bench/perf/**"
-      - ".github/workflows/spock-perf.yml"
+  workflow_call:
   workflow_dispatch:
-concurrency:
-  group: spock-perf-${{ github.ref }}
-  cancel-in-progress: true
 defaults:
   run:
     shell: bash
@@ -38,7 +28,7 @@ env:
   UPSTREAM_REF: e8cf7034b34d8b755793f15f5ba43c8313d893c9
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     strategy:
       matrix:
         build: [head, upstream]
@@ -63,14 +53,14 @@ jobs:
           git rev-parse HEAD > target/release/COMMIT
       - uses: actions/upload-artifact@v4
         with:
-          name: spock-${{ matrix.build }}
+          name: spock-perf-bin-${{ matrix.build }}
           path: |
             spock/target/release/spock
             spock/target/release/COMMIT
           retention-days: 7
   perf:
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
@@ -82,21 +72,21 @@ jobs:
           path: upstream-src
       - uses: actions/download-artifact@v4
         with:
-          pattern: spock-*
+          pattern: spock-perf-bin-*
           path: bin
       - name: machine
         run: |
           chmod +x bin/*/spock
           nproc; lscpu | grep -E "Model name|^CPU\(s\)"; free -g | head -2
-          echo "upstream $(cat bin/spock-upstream/COMMIT), head $(cat bin/spock-head/COMMIT)"
+          echo "upstream $(cat bin/spock-perf-bin-upstream/COMMIT), head $(cat bin/spock-perf-bin-head/COMMIT)"
       - name: time the corpus against upstream
         working-directory: spock
         run: |
           set -o pipefail
           python3 bench/perf/perf.py --models bench/perf/models.txt --workers 1,4 --repeats 3 \
-            --engine upstream=../bin/spock-upstream/spock --engine-root upstream=../upstream-src \
-            --engine head=../bin/spock-head/spock \
-            --engine head-unpacked=../bin/spock-head/spock,SPOCK_PACK=0 \
+            --engine upstream=../bin/spock-perf-bin-upstream/spock --engine-root upstream=../upstream-src \
+            --engine head=../bin/spock-perf-bin-head/spock \
+            --engine head-unpacked=../bin/spock-perf-bin-head/spock,SPOCK_PACK=0 \
             --out perf.json --table --check --gate head | tee perf.md
       - if: always() && hashFiles('spock/perf.md') != ''
         run: |

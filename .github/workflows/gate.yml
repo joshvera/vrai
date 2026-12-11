@@ -37,6 +37,7 @@ jobs:
       parser-roundtrip: ${{ steps.filter.outputs.parser-roundtrip }}
       pipeline: ${{ steps.filter.outputs.pipeline }}
       spock: ${{ steps.filter.outputs.spock }}
+      spock-perf: ${{ steps.filter.outputs.spock-perf }}
       spockir: ${{ steps.filter.outputs.spockir }}
       surface: ${{ steps.filter.outputs.surface }}
       tlc-certificates: ${{ steps.filter.outputs.tlc-certificates }}
@@ -91,6 +92,14 @@ jobs:
               - "ci/proof_certs.sh"
               - ".github/workflows/spock.yml"
               - ".github/workflows/gate.yml"
+            spock-perf:
+              - "spock/crates/**"
+              - "spock/Cargo.toml"
+              - "spock/Cargo.lock"
+              - "spock/specs/**"
+              - "spock/bench/perf/**"
+              - ".github/workflows/spock-perf.yml"
+              - ".github/workflows/gate.yml"
             spockir:
               - "formal/SpockIR/**"
               - "formal/Composed/**"
@@ -144,6 +153,11 @@ jobs:
     if: needs.changes.outputs.spock == 'true'
     uses: ./.github/workflows/spock.yml
 
+  spock-perf:
+    needs: changes
+    if: needs.changes.outputs.spock-perf == 'true'
+    uses: ./.github/workflows/spock-perf.yml
+
   spockir:
     needs: changes
     if: needs.changes.outputs.spockir == 'true'
@@ -161,7 +175,7 @@ jobs:
 
   required:
     if: always()
-    needs: [changes, discipline, lean, parser-roundtrip, pipeline, spock, spockir, surface, tlc-certificates]
+    needs: [changes, discipline, lean, parser-roundtrip, pipeline, spock, spock-perf, spockir, surface, tlc-certificates]
     runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     steps:
       - name: every suite passed or was skipped for its paths
