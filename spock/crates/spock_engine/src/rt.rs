@@ -39,6 +39,9 @@ pub enum ErrorKind {
     Limit,
     /// The search stopped at the budget it was given (`--max-distinct`).
     Budget,
+    /// The model's fairness is not machine closed: some reachable state starts no fair
+    /// behavior, so a temporal property would hold of it vacuously (RFD0006).
+    Fairness,
     /// Anything else: what the engine doesn't check, or a broken invariant of its own.
     #[default]
     Internal,
@@ -50,6 +53,7 @@ impl ErrorKind {
             ErrorKind::Undefined => "undefined",
             ErrorKind::Limit => "limit",
             ErrorKind::Budget => "budget",
+            ErrorKind::Fairness => "fairness",
             ErrorKind::Internal => "internal",
         }
     }
@@ -287,6 +291,8 @@ impl<'s> Heap<'s> {
             Arith::Sub => x.checked_sub(y),
             Arith::Mul => x.checked_mul(y),
             Arith::Div => x.checked_div(y),
+            // `i64::MIN % -1` is 0, in range; `checked_rem` calls it an overflow.
+            Arith::Rem if y == -1 => Some(0),
             Arith::Rem => x.checked_rem(y),
         };
         match n {

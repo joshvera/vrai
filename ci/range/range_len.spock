@@ -1,0 +1,34 @@
+// The theater review's range_len divergence. A range is checked only on the state's fields
+// (RFD0001, Ranges): in a `let`, `Set<Small>` is a set of `Int`, so `t` holds 5 and its `len`
+// is 3. spock reports `n_ok` violated; an elaborator that counts only `Small`'s values says
+// safe. Pinned in spock by crates/spock_engine/tests/sets.rs.
+type Small = 0..2;
+
+struct State {
+    s: Set<Small>,
+    n: Int,
+}
+
+impl State {
+    action init() -> State {
+        State { s: {0, 1}, n: 0 }
+    }
+
+    action next(self) -> State {
+        require self.n == 0;
+        let t: Set<Small> = self.s | { 5 };
+        State { s: self.s, n: t.len() }
+    }
+
+    fn n_ok(self) -> Bool {
+        self.n <= 2
+    }
+}
+
+model main {
+    init = State::init;
+    next = State::next;
+    invariants = [State::n_ok];
+    deadlock = false;
+    expect = invariant(State::n_ok);
+}

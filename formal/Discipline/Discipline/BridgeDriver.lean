@@ -16,11 +16,13 @@ What is asked of the IR model is `Emitted` and `Safe`, both decided by
 `formal/Composed` ask: it simulates the model's handler on good outcomes (`HSim`), and for the
 theorems over attempts its failed operations leave it related (`FSim`).
 
-* `ir_driver_commit` (`Prog.driver_commit`): a total driver without loops that simulates the
+* `ir_driver_commitR` (`Prog.driver_commitR`): a total driver without loops that simulates the
   IR's handler, running an action of an IR model from a state with a carrier where the IR
-  action cannot fail: from every prefix its run goes on to an end, and a good end is a
-  successor of the IR action with a related handle. The commit rule is not a hypothesis: the
-  discipline checker decided it (`committed_irAct`).
+  action cannot fail: from every prefix that is not reads only its run goes on to an end, and a
+  good end is a successor of the IR action with a related handle. The commit rule is not a
+  hypothesis: the discipline checker decided it (`committedR_irAct`). `ir_driver_commit`
+  (`Prog.driver_commit`) drops the reads-only case for an action that passes the strict check
+  (`strictB`, `committed_irAct`).
 * `ir_attempts_path` (`Prog.attempts_sim`, read on the IR): for every execution of a harness
   over such a driver that ends in a state, the lines it wrote are a path of the IR model, action
   by action and observation by observation, to a state related to the driver's.
@@ -69,8 +71,44 @@ abbrev irH (L : Layout) (c : Ctx) (fuel : Nat) : Handler OpE (Val × Val) Err :=
 
 /-! ## Commit -/
 
-/-- **Commit, for a driver of an IR model.** -/
+/-- **Commit with reads, for a driver of an IR model.** As `ir_driver_commit`, for any action
+the check accepts: a read (`fn r(&self)`) is not a commit point, so the run goes on to an end
+unless every operation of the prefix is a read. -/
+theorem ir_driver_commitR (hc : c.prog = L.prog) (hp : OpsPair (L.den c fuel)) {l : Label}
+    {s t₀ : Val} (hs : carrierL L.cf s = some t₀) (hsafe : ¬ IRErrs c fuel l s) {τ₁ : Type}
+    {R : τ₁ → Val → Prop} {h₁ : Handler OpE τ₁ Err} (hh : HSim R h₁ (hd (L.den c fuel)))
+    (htot : Total h₁) (hnl : ∀ β (cmd : OpE β), (h₁ β cmd).NoLoop) {t₁ : τ₁} (hR : R t₁ t₀)
+    {tr : List (Event OpE)} {w₁ : Val × τ₁} {y₁ : Prog OpE (Val × τ₁) Err Unit}
+    (hpre : PrefixL (worldH Val h₁) (irActs L c fuel τ₁ l) (plugL L.cf s P, t₁) tr w₁ y₁) :
+    (∃ tr' o₁, RunL (worldH Val h₁) y₁ w₁ tr' o₁ ∧
+      RunL (worldH Val h₁) (irActs L c fuel τ₁ l) (plugL L.cf s P, t₁) (tr ++ tr') o₁ ∧
+      ∀ w₁', o₁ = .ok () w₁' → ∃ s' t', IRStep c fuel l s s' ∧ carrierL L.cf s' = some t' ∧
+        w₁'.1 = plugL L.cf s' P ∧ R w₁'.2 t') ∨
+    ∀ ev ∈ tr, RdEv RdE ev := by
+  have hhalt : (handle (worldH Val h₁) (irActs L c fuel τ₁ l)).Halts (plugL L.cf s P, t₁) :=
+    Act.NoLoop.halts (noLoop_handle (fun β cmd => Act.noLoop_zoom _ _ (hnl β cmd)) _
+      (noLoop_lift _ _ (noLoop_irAct L _ l))) _
+  rcases driver_commitR (hsim_world hh) (total_at _ htot)
+    (psim_world R (irAct L (L.den c fuel) l)) (committedR_lift _ _ (committedR_irAct L _ l))
+    (show World R (plugL L.cf s P, t₁) (split L.cf s) from ⟨rfl, by simpa [split, hs] using hR⟩)
+    hhalt hpre with ⟨tr', o₁, hy, hx, hgood⟩ | hrd
+  rotate_left
+  · exact Or.inr hrd
+  refine Or.inl ⟨tr', o₁, hy, hx, fun w₁' ho => ?_⟩
+  subst ho
+  obtain ⟨o₂, ho₂, he, hW⟩ := hgood trivial
+  cases o₂ with
+  | err _ _ => cases he
+  | ok u w₂' =>
+    obtain ⟨s', hst, rfl, t', hc'⟩ := ir_of_ofIR_step (labels := []) hc hp hs hsafe
+      ((toTransition_handle _ _ _ _).2 ⟨u, _, ho₂⟩)
+    have hW' : World R w₁' (split L.cf s') := hW
+    exact ⟨s', t', hst, hc', hW'.1, by simpa [split, hc'] using hW'.2⟩
+
+/-- **Commit, for a driver of an IR model** whose action passes the strict check (no reads, or
+reads that count as commit points). -/
 theorem ir_driver_commit (hc : c.prog = L.prog) (hp : OpsPair (L.den c fuel)) {l : Label}
+    (hst : strictB L l = true)
     {s t₀ : Val} (hs : carrierL L.cf s = some t₀) (hsafe : ¬ IRErrs c fuel l s) {τ₁ : Type}
     {R : τ₁ → Val → Prop} {h₁ : Handler OpE τ₁ Err} (hh : HSim R h₁ (hd (L.den c fuel)))
     (htot : Total h₁) (hnl : ∀ β (cmd : OpE β), (h₁ β cmd).NoLoop) {t₁ : τ₁} (hR : R t₁ t₀)
@@ -84,7 +122,7 @@ theorem ir_driver_commit (hc : c.prog = L.prog) (hp : OpsPair (L.den c fuel)) {l
     Act.NoLoop.halts (noLoop_handle (fun β cmd => Act.noLoop_zoom _ _ (hnl β cmd)) _
       (noLoop_lift _ _ (noLoop_irAct L _ l))) _
   obtain ⟨tr', o₁, hy, hx, hgood⟩ := driver_commit (hsim_world hh) (total_at _ htot)
-    (psim_world R (irAct L (L.den c fuel) l)) (committed_lift _ _ (committed_irAct L _ l))
+    (psim_world R (irAct L (L.den c fuel) l)) (committed_lift _ _ (committed_irAct L _ hst))
     (show World R (plugL L.cf s P, t₁) (split L.cf s) from ⟨rfl, by simpa [split, hs] using hR⟩)
     hhalt hpre
   refine ⟨tr', o₁, hy, hx, fun w₁' ho => ?_⟩

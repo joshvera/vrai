@@ -117,16 +117,23 @@ def phL (ph : SpockIR.Env) : List (LocalId × Nat) → SpockIR.Env
   | [] => ph
   | (l, _) :: cs => phL (ph.put l (Wrap.hnd.apply (encEnv ph))) cs
 
-theorem Layout.ctorAt_some {a : ActionId} {used : List Nat} {cc : Nat}
-    (h : L.ctorAt a used = some cc) : L.ctor[cc]? = some a := by
-  have := List.find?_some h
-  simp only [Bool.and_eq_true, beq_iff_eq] at this
-  exact this.1
+theorem Layout.ctorAt_some {a : ActionId} {used : List Nat} {want : Option Nat} {cc : Nat}
+    (h : L.ctorAt a used want = some cc) : L.ctor[cc]? = some a := by
+  unfold Layout.ctorAt at h
+  split at h
+  · rename_i i hi
+    cases h
+    have := (Option.filter_eq_some_iff.1 hi).2
+    simp only [Bool.and_eq_true, beq_iff_eq] at this
+    exact this.1
+  · have := List.find?_some h
+    simp only [Bool.and_eq_true, beq_iff_eq] at this
+    exact this.1
 
 theorem ctorBlock_cases {n : Nat} {used : List Nat} {s : Step} {cs : List (LocalId × Nat)}
     {rest : Step} (h : ctorBlock L n used s = (cs, rest)) :
     (cs = [] ∧ rest = s) ∨ ∃ n' l a k mk cc cs', n = n' + 1 ∧ s = .bind l a [] k ∧
-      L.mark a = some mk ∧ L.ctorAt a used = some cc ∧ cs = (l, cc) :: cs' ∧
+      L.mark a = some mk ∧ L.ctorAt a used (Step.want L [l] k) = some cc ∧ cs = (l, cc) :: cs' ∧
       ctorBlock L n' (cc :: used) k = (cs', rest) := by
   unfold ctorBlock at h
   split at h
@@ -341,6 +348,17 @@ theorem ctorTerm_bwd (fr : Var) : ∀ (cs : List (LocalId × Nat)) {ph : SpockIR
     · rw [obs2 he he, run_put] at ha
       cases Act.run_pure.1 ha
 
+/-- A frame whose locals are all data has no handle to read. -/
+theorem RdAt.not_data {recv : Expr} {hv : Var} {pre : List PathV}
+    (hD : ∀ l, F.sh.get l = .data) (h : RdAt L F recv hv pre) : False := by
+  cases h with
+  | one _ hr =>
+    obtain ⟨l0, hl0⟩ := hr.hvar
+    rw [hD l0] at hl0; cases hl0
+  | many _ hmr =>
+    cases hmr with
+    | st _ _ _ hs _ => rw [hD _] at hs; cases hs
+
 /-- **Successors of `init` are good runs.** A successor of a step before the constructor is a
 good run of the step's term from a handle the constructor makes. -/
 theorem pre_fwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
@@ -351,6 +369,12 @@ theorem pre_fwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
       ∀ {env : CEnv}, PreE F.fr k hc real env t₀ →
       ∃ log o, SEval (hd (L.den c fuel)) ob (t.toTm (L.den c fuel)) env () log o ∧ Good L o s' := by
   induction h with
+  | @rdIte F k cnd nm recv rest hv pre av x b st se t e hrc hrd =>
+    intro hc real hC hL hS hD s' hst
+    exact (hrd.not_data hD).elim
+  | @rdLet F k l v nm recv rest hv pre av x ks t hrc hrd =>
+    intro hc real hC hL hS hD s' hst
+    exact (hrd.not_data hD).elim
   | @yield F k e h x hsg hy hx =>
     intro hc real hC hL hS hD s' hst
     obtain ⟨l0, hl0⟩ := hy.hvar
@@ -566,6 +590,12 @@ theorem pre_bwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
     (∃ e, Steps (sem c fuel) real s (.error e)) ∨
       ∃ s', Good L o s' ∧ Steps (sem c fuel) real s (.ok s') := by
   induction h with
+  | @rdIte F k cnd nm recv rest hv pre av x b st se t e hrc hrd =>
+    intro hc real env t₀ hC hL hS hD hT hE log o hs
+    exact (hrd.not_data hD).elim
+  | @rdLet F k l v nm recv rest hv pre av x ks t hrc hrd =>
+    intro hc real env t₀ hC hL hS hD hT hE log o hs
+    exact (hrd.not_data hD).elim
   | @yield F k e h x hsg hy hx =>
     intro hc real env t₀ hC hL hS hD hT hE log o hs
     obtain ⟨l0, hl0⟩ := hy.hvar

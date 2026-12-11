@@ -1,6 +1,6 @@
 # F0014 - Effects, certificates and effect traces in Spock
 
-- Status: Draft, rev 2.18 (type parameters renamed apart before the effect checks, §1; rev 2.16 several fields of one interface, §1 and §3; rev 2.15 effects are traits, §1; rev 2.14 the Lean discipline check covers several interfaces, §1; rev 2.13 the walk diff covers what a certificate reads, §2; rev 2.12 an exact machine-closure test, §2; rev 2.11 added binary certificates and chunk-local loading, rev 2.10 §4, the raft-rs case study). All three parts are built; this text describes what is built, and
+- Status: Draft, rev 2.18 (type parameters renamed apart before the effect checks, §1; rev 2.17 the Lean discipline check translates reads, §1; rev 2.16 several fields of one interface, §1 and §3; rev 2.15 effects are traits, §1; rev 2.14 the Lean discipline check covers several interfaces, §1; rev 2.13 the walk diff covers what a certificate reads, §2; rev 2.12 an exact machine-closure test, §2; rev 2.11 added binary certificates and chunk-local loading, rev 2.10 §4, the raft-rs case study). All three parts are built; this text describes what is built, and
   "Not yet" lists what isn't. Fork RFD; not proposed upstream.
 - Retired in part (F0018 M12): the certificate route of §2 is deleted. `spockcert`, `certify`
   and its theorems, the kernel-checked files, binary certificates, `certificates.yml` and
@@ -116,7 +116,7 @@ a carrier, and a valid model was refused (rev 2.18).
   called by path (`State::init()`, `Self::act(..)`) is refused anywhere (rev 2.6): it would
   make a second state with its own handler; the model's `init` setting is the only way in.
 - **Types.** No field, parameter, constant, alias, variant payload, function result, local
-  annotation or binder domain names a carrier, except an action of the carrier that returns
+  annotation or binder domain that a model reaches names a carrier, except an action of the carrier that returns
   it (or it and a value). An interface type is only a struct field's type; several fields may
   hold one interface (rev 2.16, below). Nothing but the binding and the handler's own actions names a handler, so
   a handler literal (`Bag { .. }`) or `Bag::new()` in the model is refused.
@@ -146,7 +146,11 @@ a carrier, and a valid model was refused (rev 2.18).
 - **Reach (rev 2.11).** The checks run on the actions a model or spec of the file reaches: its
   entries, then the actions those call (by `(owner, name)`; a method call or bare name matches
   any owner, an interface's path each handler a model binds). An action nothing reaches is in
-  no behaviour and is not checked; the typed check sees only lowered, reached actions too.
+  no behaviour and is not checked. Since rev 2.12 the typed check skips the same actions on
+  the IR (`typed::reached_actions`: the model's and its refinements' actions, those it names,
+  those an `enabled(..)` asks about, and what they bind), and the type rules below look only
+  at declarations a model reaches by name (`effects/reach.rs`): a carrier or interface type
+  named only in an unused function, constant, variant or action is not refused (Josh, Dec 10).
 
 **Typed check (rev 2.7, `effects/typed.rs`).** The rules above are a walk over syntax, and a
 walk only refuses the forms it knows. Lowering then runs a second check on the IR, by type,
@@ -250,8 +254,10 @@ per field; the typed check now tags a held handler with its carrier field (`Inte
 (State.field)`), not the interface, so an instance goes back only into the field it came from
 (`typed_cases/f3_same_swap`, `f4_same_cross`, `ok_same_iface`). A trace line names the field as
 `left.advance` (§3). The Lean discipline check accepts such models (`docs/discipline.md`,
-"Several carrier fields"); it does not translate `&self` reads yet, so it refuses the dual
-benches' `left_publish` and `right_publish`, which `require self.left.is_ready()`. `dual_8/20/50` check with Leo's counts: 972, 5,292 and 31,212
+"Several carrier fields"). Since rev 2.17 it translates `&self` reads (`docs/discipline.md`,
+"Reads"): a read is an operation that leaves the handle as it was and is no commit point, so
+the dual benches' `left_publish` and `right_publish`, which `require self.left.is_ready()`
+before an operation, are accepted, and all 7 actions of `dual_8/20/50` pass. `dual_8/20/50` check with Leo's counts: 972, 5,292 and 31,212
 states. `examples/effects/two_counters.spock` has three fields of one interface, one per key.
 
 ### Not yet

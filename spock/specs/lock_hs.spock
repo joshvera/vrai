@@ -84,6 +84,12 @@ impl State {
         self.as_lock().lock_inv()
     }
 
+    // The lock is taken only by a process in its critical section or leaving it: with
+    // `lock_inv`, an inductive invariant without deadlock (F0017).
+    fn lock_held(self) -> Bool {
+        self.lock == 1 || exists p: Proc { self.pc[p] == Cs || self.pc[p] == L2 }
+    }
+
     fn as_lock(self) -> lock::State {
         lock::State { pc: self.pc, lock: self.lock }
     }
@@ -132,5 +138,6 @@ model two_procs {
     init = State::init;
     next = State::next;
     invariants = [State::inv_hs, State::lock_inv];
+    inductive = [State::inv_hs, State::lock_inv, State::lock_held];
     refines = [lock::main via State::as_lock, peterson::main via State::as_peterson];
 }

@@ -21,6 +21,10 @@ jobs:
           rustup toolchain install 1.97 --profile minimal
           cargo +1.97 test -q --no-fail-fast -p spock_ir -p spock_types -p spock_engine -p spock-cli
           cargo +1.97 test -q -p spock_smt --test sum_expansion --test constrained --test ranking
+      - name: the theater review's wrong answers, answered by spock (ci/wrong_answers.sh)
+        run: |
+          (cd spock && cargo +1.97 build -q --bin spock)
+          ci/wrong_answers.sh spock/target/debug/spock
   # F0017 M1c: `spock prove` proves ewd998's `small`, `four`, `five` and `six` as constrained
   # models under checked 64-bit integers, each in under 5 s; `four` without `qb`, `four`
   # without its constraint and two more seeded mutants must fail.
@@ -46,3 +50,25 @@ jobs:
           cargo +1.97 build -q --release --bin spock
       - name: prove ewd998 and kill the mutants
         run: ci/proof_certs.sh
+  # Determinism (the Diffo audit): every corpus file whose check takes under 2 s (134 of 151
+  # locally) gives the same JSON report (verdict, counterexample, counts, levels, model order)
+  # again, at 1, 2 and 3 workers, on the VM, from a cold and a warm cache; the same cover
+  # witnesses at 1 worker and on the VM; the same case files, byte for byte. About 15 minutes
+  # on 4 cores. See ci/determinism.py.
+  determinism:
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: spock
+      - name: build spock
+        working-directory: spock
+        run: |
+          rustup toolchain install 1.97 --profile minimal
+          cargo +1.97 build -q --release --bin spock
+      - name: the check reports planted differences, and only those
+        run: python3 ci/determinism.py planted spock/target/release/spock
+      - name: the same answers on every run, worker count, backend and cache state
+        run: python3 ci/determinism.py check spock/target/release/spock --max-reference 2 --min-compared 120

@@ -1,6 +1,9 @@
 [
   (use_givens)
   (field_declaration_list)
+  (struct_field_declaration_list)
+  (trait_body)
+  (use_list)
   (ordered_field_declaration_list)
   (variant_list)
   (declaration_list)
@@ -14,6 +17,7 @@
   (set_expression)
   (map_expression)
   (set_comprehension)
+  (sequence_comprehension)
   (map_comprehension)
   (sequence_expression)
   (tuple_expression)

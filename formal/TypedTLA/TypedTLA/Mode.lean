@@ -254,6 +254,25 @@ def evalM (m : Cfg) (δ : FnEnv) (ρ : ValEnv) : Expr → EvalRes
       | .ok (.set xs), .ok (.set ys) =>
           .ok (.set (canonSet (xs.filter fun x => decide (x ∉ ys))))
       | _, _ => .err
+  | .setCard e =>
+      match evalM m δ ρ e with
+      | .ok (.set xs) => .ok (.int ((canonSet xs).length : Int))
+      | _ => .err
+  | .bigUnion e =>
+      match evalM m δ ρ e with
+      | .ok (.set xs) =>
+          match flattenSets xs with
+          | some zs => .ok (.set (canonSet zs))
+          | none => .err
+      | _ => .err
+  | .powerset e =>
+      match evalM m δ ρ e with
+      | .ok (.set xs) => .ok (.set (powersetVals (canonSet xs)))
+      | _ => .err
+  | .setMaps d r =>
+      match evalM m δ ρ d, evalM m δ ρ r with
+      | .ok (.set ks), .ok (.set vs) => .ok (.set (mapsVals (canonSet ks) (canonSet vs)))
+      | _, _ => .err
   | .mapEmpty => .ok (.map [])
   | .mapIdx em ek =>
       match evalM m δ ρ em, evalM m δ ρ ek with

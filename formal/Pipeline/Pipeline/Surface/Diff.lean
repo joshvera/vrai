@@ -1,8 +1,10 @@
 import Std.Data.TreeSet
 import SpockIR.Eval
 import SpockIR.Constraint
+import SpockIR.Json
 import Pipeline.Constrained
 import Pipeline.Surface.Elab
+import Pipeline.Props
 
 /-!
 # The pointwise diff: `elabModel` against spock's own IR
@@ -28,6 +30,11 @@ random (reachable or not), with `back x` the same state in `elabModel`'s layout:
   `fn f(self, next: State) -> Bool` of the state's `impl`, in the model's settings or not;
   and the same step predicates on pairs of consecutive sampled states, which need not be
   steps.
+* **temporal properties** (S3b): each of spock's properties (`Temporal`) against the formula
+  `elabTemp` gives it: the same operators in the same places, the same domain under each
+  `all` and `exists` (as sets of values), and below each binder, for each of its values, every
+  predicate of a state at each state and every predicate of a step at each step, as above.
+  A property `elab` does not model (past, branching, probability) is listed as skipped.
 
 Once per model: the initial states, the assumptions, the deadlock setting, and the names of the
 invariants, constraints, step constraints, step properties and the terminal predicate. The
@@ -197,6 +204,145 @@ def Tally.answers (t : Tally) (what : String) (ir tt : Ans) : Tally :=
   else if ir == tt then t.ok
   else t.bad s!"{what}: spock {ir.show}, elab {tt.show}"
 
+/-! ## Temporal properties -/
+
+/-- spock's `Temporal`, decoded as far as the diff compares it with `Temp`. -/
+inductive ITemp where
+  | state (f : SpockIR.FnId) (args : List SpockIR.Expr)
+  | step (f : SpockIR.FnId) (args : List SpockIR.Expr)
+  | not (φ : ITemp)
+  | and (φs : List ITemp)
+  | or (φs : List ITemp)
+  | imp (φ ψ : ITemp)
+  | always (φ : ITemp)
+  | eventually (φ : ITemp)
+  | leadsTo (φ ψ : ITemp)
+  | all (l : SpockIR.LocalId) (d : SpockIR.Domain) (φ : ITemp)
+  | any (l : SpockIR.LocalId) (d : SpockIR.Domain) (φ : ITemp)
+  /-- Past, branching or probabilistic: not compared. -/
+  | other (what : String)
+  deriving Inhabited
+
+open Lean (Json) in
+partial def decodeTemp (j : Json) : SpockIR.D ITemp := do
+  let (k, v) ← SpockIR.variant j
+  let two : SpockIR.D (Json × Json) := do
+    let xs ← SpockIR.arr v
+    return (← SpockIR.at_ xs 0, ← SpockIR.at_ xs 1)
+  match k with
+  | "State" | "Step" =>
+    let (f, a) ← two
+    let f ← SpockIR.nat f
+    let args ← SpockIR.decodeExprs a
+    return if k == "State" then .state f args else .step f args
+  | "Not" => return .not (← decodeTemp v)
+  | "And" => return .and (← (← SpockIR.arr v).mapM decodeTemp)
+  | "Or" => return .or (← (← SpockIR.arr v).mapM decodeTemp)
+  | "Implies" => let (a, b) ← two; return .imp (← decodeTemp a) (← decodeTemp b)
+  | "Always" => return .always (← decodeTemp v)
+  | "Eventually" => return .eventually (← decodeTemp v)
+  | "LeadsTo" => let (a, b) ← two; return .leadsTo (← decodeTemp a) (← decodeTemp b)
+  | "All" | "Any" =>
+    let xs ← SpockIR.arr v
+    let l ← SpockIR.nat (← SpockIR.at_ xs 0)
+    let d ← SpockIR.decodeDomain (← SpockIR.at_ xs 1)
+    let φ ← decodeTemp (← SpockIR.at_ xs 2)
+    return if k == "All" then .all l d φ else .any l d φ
+  | k => return .other k
+
+open Lean (Json) in
+/-- A property of the IR: its name, its number of locals, and its formula. -/
+def decodeProps (j : Json) : SpockIR.D (List (String × Nat × ITemp)) := do
+  (← SpockIR.arr j).mapM fun p => do
+    let name ← (← SpockIR.field p "name").getStr?
+    let locals ← SpockIR.arr (← SpockIR.field p "locals")
+    return (name, locals.length, ← decodeTemp (← SpockIR.field p "formula"))
+
+/-- One predicate of a property under one valuation of its binders: spock's function `f`
+with the binders' values `args` after the state (or the step), and `elab`'s expression `e`
+in `ρ`. -/
+structure Leaf where
+  what : String
+  f : SpockIR.FnId
+  args : List IVal
+  e : TExpr
+  ρ : TypedTLA.ValEnv
+
+def flatAnd : Temp → List Temp
+  | .and a b => flatAnd a ++ flatAnd b
+  | t => [t]
+
+def flatOr : Temp → List Temp
+  | .or a b => flatOr a ++ flatOr b
+  | t => [t]
+
+def flatIAnd : ITemp → List ITemp
+  | .and φs => (φs.attach.map fun ⟨φ, _⟩ => flatIAnd φ).flatten
+  | t => [t]
+
+def flatIOr : ITemp → List ITemp
+  | .or φs => (φs.attach.map fun ⟨φ, _⟩ => flatIOr φ).flatten
+  | t => [t]
+
+/-- Pair spock's formula with `elab`'s: the state predicates and the step predicates, each
+under every valuation of the binders above it, or why the two differ. -/
+partial def pairTemp (c : SpockIR.Ctx) (M : Model) (back : IVal → Except String Val)
+    (what : String) (env : SpockIR.Env) (ρ : TypedTLA.ValEnv) :
+    ITemp → Temp → Except String (List Leaf × List Leaf)
+  | .state f args, .state e => do
+    let vs ← match args.mapM (SpockIR.eval c SpockIR.maxDepth env ·) with
+      | .ok vs => pure vs
+      | .error err => throw s!"{what}: spock's arguments: {err.msg}"
+    return ([{ what, f, args := vs, e, ρ }], [])
+  | .step f args, .step e => do
+    let vs ← match args.mapM (SpockIR.eval c SpockIR.maxDepth env ·) with
+      | .ok vs => pure vs
+      | .error err => throw s!"{what}: spock's arguments: {err.msg}"
+    return ([], [{ what, f, args := vs, e, ρ }])
+  | .not a, .not b => pairTemp c M back s!"{what}.not" env ρ a b
+  | .always a, .always b => pairTemp c M back s!"{what}.always" env ρ a b
+  | .eventually a, .eventually b => pairTemp c M back s!"{what}.eventually" env ρ a b
+  | .imp a1 a2, .imp b1 b2 => do
+    let (s1, t1) ← pairTemp c M back s!"{what}.lhs" env ρ a1 b1
+    let (s2, t2) ← pairTemp c M back s!"{what}.rhs" env ρ a2 b2
+    return (s1 ++ s2, t1 ++ t2)
+  | .leadsTo a1 a2, .leadsTo b1 b2 => do
+    let (s1, t1) ← pairTemp c M back s!"{what}.from" env ρ a1 b1
+    let (s2, t2) ← pairTemp c M back s!"{what}.to" env ρ a2 b2
+    return (s1 ++ s2, t1 ++ t2)
+  | a@(.and _), b@(.and _ _) => pairAll s!"{what}.and" (flatIAnd a) (flatAnd b)
+  | a@(.or _), b@(.or _ _) => pairAll s!"{what}.or" (flatIOr a) (flatOr b)
+  | .all l d a, .all x dom b => binder true l d a x dom b
+  | .any l d a, .any x dom b => binder false l d a x dom b
+  | _, _ => throw s!"{what}: spock's formula has another shape"
+where
+  pairAll (what : String) (as : List ITemp) (bs : List Temp) :
+      Except String (List Leaf × List Leaf) := do
+    if as.length != bs.length then throw s!"{what}: {as.length} parts in spock, {bs.length} in elab"
+    let ps ← (as.zip bs).zipIdx.mapM fun ((a, b), i) => pairTemp c M back s!"{what}#{i}" env ρ a b
+    return (ps.flatMap (·.1), ps.flatMap (·.2))
+  binder (isAll : Bool) (l : SpockIR.LocalId) (d : SpockIR.Domain) (a : ITemp) (x : TypedTLA.Var)
+      (dom : TExpr) (b : Temp) : Except String (List Leaf × List Leaf) := do
+    let q := if isAll then "all" else "exists"
+    let xs ← match SpockIR.domain c SpockIR.maxDepth env d with
+      | .ok xs => pure xs
+      | .error err => throw s!"{what}.{q}: spock's domain: {err.msg}"
+    let some vs := domOf M ρ dom | throw s!"{what}.{q}: elab's domain is not a set"
+    let ys ← xs.mapM back
+    if !sameSet ys vs then
+      throw s!"{what}.{q}: spock's domain has {(TypedTLA.canonSet ys).length} values, elab's {(TypedTLA.canonSet vs).length}"
+    let ps ← (xs.zip ys).mapM fun (xi, y) =>
+      pairTemp c M back s!"{what}.{q}" (env.put l xi) (ρ.extend x y) a b
+    return (ps.flatMap (·.1), ps.flatMap (·.2))
+
+/-- spock's value of a property's predicate: its function with the state (or the step) first,
+then the binders' values. -/
+def Leaf.ir (c : SpockIR.Ctx) (l : Leaf) (states : List IVal) : SpockIR.M Bool := do
+  let some fn := c.prog.fns[l.f]? | SpockIR.unsup s!"no function {l.f}"
+  let env := ((states ++ l.args).zipIdx).foldl (fun env (v, i) => env.put i v)
+    (SpockIR.Env.new fn.locals.length)
+  (← SpockIR.eval c SpockIR.maxDepth env fn.body).asBool
+
 /-- The type id of the state struct: the `defn` of `prog.state`. -/
 def stateTyOf (p : SpockIR.Program) : Option SpockIR.TyId :=
   (List.range p.tys.size).find? fun i => match p.tys[i]? with
@@ -244,13 +390,17 @@ structure Reading where
   stepConstraintNames : List String := []
   stepPropNames : List String := []
   terminalName : Option String := none
+  /-- The temporal properties, and those not modelled; `none` in the effect form, whose
+  properties the diff does not compare. -/
+  props : Option (List (String × Temp) × List (String × String)) := none
 
 def Reading.plain (e : Elabd) : Reading :=
   { model := e.model, state := e.state, sig := e.sig
     invNames := e.invNames.filter (· != typesName)
     types := ((e.invNames.zip e.model.invs).lookup typesName).toList
     constraintNames := e.constraintNames, stepConstraintNames := e.stepConstraintNames
-    stepPropNames := e.stepPropNames, terminalName := e.terminalName }
+    stepPropNames := e.stepPropNames, terminalName := e.terminalName
+    props := some (e.props, e.propErrs) }
 
 def Reading.fx (e : FxElabd) : Reading :=
   let isTypes (n : String) : Bool := n == typesName || n == handlerTypesName
@@ -275,6 +425,9 @@ structure Sides where
   stepPreds : List (String × SpockIR.FnId × TExpr) := []
   /-- The state's type in the IR. -/
   stateTy : Option SpockIR.TyId
+  /-- The predicates of the temporal properties, of a state and of a step. -/
+  stateLeaves : List Leaf := []
+  stepLeaves : List Leaf := []
 
 def Sides.model (s : Sides) : Model := s.r.model
 
@@ -288,15 +441,8 @@ def Ans.all (as : List Ans) : Ans :=
 
 /-- Whether steps are compared one by one: the model has constraints or step properties, or
 the state has a predicate of a step. -/
-def Sides.steps (s : Sides) : Bool := !s.model.plain || !s.stepPreds.isEmpty
-
-/-- The model's own step properties in the IR. spock's front end also lists one synthesized
-function per refinement (`refines m::spec via State::f`), which `elab` reports under `refines`
-and `Surface/RefineDiff.lean` compares. -/
-def ownStepProps (p : SpockIR.Program) : List SpockIR.FnId :=
-  p.model.stepProperties.filter fun f => match p.fns[f]? with
-    | some fn => !fn.name.startsWith "refines "
-    | none => true
+def Sides.steps (s : Sides) : Bool :=
+  !s.model.plain || !s.stepPreds.isEmpty || !s.stepLeaves.isEmpty
 
 /-- The IR's functions `fs`, by position against the model's predicates `φs`, in `ρ`. -/
 def Sides.each (d : Sides) (t : Tally) (what : String) (fs : List SpockIR.FnId)
@@ -312,10 +458,13 @@ def Sides.pair (d : Sides) (t : Tally) (what : String) (x y : IVal) (s s' : Val)
   let ρ := Model.env2 s s'
   let t := d.each t s!"{what} step constraint" m.stepConstraints d.model.stepConstraints
     (d.ctx.stepPredicate · x y) ρ
-  let t := d.each t s!"{what} step property" (ownStepProps d.ctx.prog) d.model.stepProps
+  let t := d.each t s!"{what} step property" d.ctx.prog.ownStepProps d.model.stepProps
     (d.ctx.stepPredicate · x y) ρ
-  d.stepPreds.foldl (fun t (name, f, φ) =>
+  let t := d.stepPreds.foldl (fun t (name, f, φ) =>
     t.answers s!"{what} {name}" (.ofIR (d.ctx.stepPredicate f x y)) (.ofTT (d.model.ev ρ φ))) t
+  d.stepLeaves.foldl (fun t l =>
+    t.answers s!"{what} {l.what}" (.ofIR (l.ir d.ctx [x, y]))
+      (.ofTT (d.model.ev (spEnv l.ρ s s') l.e))) t
 
 /-- Compare one successor `y` of `x`: whether the step is in the model, and its predicates.
 Returns whether the IR lets it in. -/
@@ -351,6 +500,8 @@ def Sides.at (d : Sides) (t : Tally) (what : String) (x : IVal) : Tally × List 
         (t, if k then keep ++ [y] else keep)) (t, [])
     let t := d.preds.foldl (fun t (name, f, φ) =>
       t.answers s!"{what} {name}" (.ofIR (d.ctx.predicate f x)) (.ofTT (d.model.ev ρ φ))) t
+    let t := d.stateLeaves.foldl (fun t l =>
+      t.answers s!"{what} {l.what}" (.ofIR (l.ir d.ctx [x])) (.ofTT (d.model.ev (stEnv l.ρ s) l.e))) t
     let t := match d.r.types, d.stateTy with
       | [], _ | _, none => t
       | φs, some st =>
@@ -430,7 +581,7 @@ def Sides.make (file : File) (deps : List (String × File)) (name : String)
   for (what, ir, el) in [
       ("constraints", named prog.model.constraints, ours elabd.constraintNames),
       ("step_constraints", named prog.model.stepConstraints, ours elabd.stepConstraintNames),
-      ("step_properties", named (ownStepProps prog), ours elabd.stepPropNames),
+      ("step_properties", named (prog.ownStepProps), ours elabd.stepPropNames),
       ("terminal", named prog.model.terminal.toList, ours elabd.terminalName.toList)] do
     t := if ir == el then t.ok else t.bad s!"{what}: spock {ir}, elab {el}"
   if prog.model.assumptions.length != d.model.assumes.length then
@@ -441,6 +592,30 @@ def Sides.make (file : File) (deps : List (String × File)) (name : String)
         let some fn := prog.fns[f]? | throw (.unsupported "no function")
         (← SpockIR.eval ctx SpockIR.maxDepth (SpockIR.Env.new fn.locals.length) fn.body).asBool
       t := t.answers "assumption" (.ofIR ir) (.ofTT (d.model.ev (fun _ => none) φ))
+  -- temporal properties, by name
+  let mut d := d
+  if let some (props, propErrs) := elabd.props then
+    match decodeProps prog.model.properties with
+    | .error e => t := t.bad s!"properties: {e}"
+    | .ok ps =>
+      -- spock lowers each `refines` to properties of its own, which `elab` reports under
+      -- `refines` and `Surface/RefineDiff.lean` compares
+      for (name, n, φ) in ps.filter (!·.1.startsWith "refines ") do
+        let short := ((name.dropPrefix? (elabd.state ++ "::")).map (·.toString)).getD name
+        match props.lookup short with
+        | some ψ =>
+          match pairTemp ctx d.model d.toState s!"property {short}" (SpockIR.Env.new n)
+              (fun _ => none) φ ψ with
+          | .ok (a, b) =>
+            d := { d with stateLeaves := d.stateLeaves ++ a, stepLeaves := d.stepLeaves ++ b }
+            t := t.ok
+          | .error e => t := t.bad e
+        | none => match propErrs.lookup short with
+          | some e => t := { t with skipped := t.skipped ++ [s!"property {short}: {e}"] }
+          | none => t := t.bad s!"property {short}: spock has it, elab does not"
+      for (short, _) in props do
+        unless ps.any (fun (name, _, _) => name == elabd.state ++ "::" ++ short || name == short) do
+          t := t.bad s!"property {short}: elab has it, spock does not"
   return (d, t)
 
 /-- The diff of one model: at most `maxStates` reachable states, breadth-first, and

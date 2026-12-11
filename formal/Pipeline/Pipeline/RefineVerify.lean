@@ -146,4 +146,14 @@ theorem verifyRefineN_sound {M A : Model} {f : Expr} (h : verifyRefineN M A f = 
   · exact checkRefine_sound h
   · cases h
 
+theorem verifyRefineK_imagesOk {M A : Model} {f : Expr} {fuel : Nat}
+    (h : verifyRefineK M A f fuel = true) : ImagesOk M A f := checkRefine_imagesOk h
+
+theorem verifyRefineN_imagesOk {M A : Model} {f : Expr} (h : verifyRefineN M A f = true) :
+    ImagesOk M A f := by
+  unfold verifyRefineN at h
+  split at h
+  · exact checkRefine_imagesOk h
+  · cases h
+
 end Pipeline

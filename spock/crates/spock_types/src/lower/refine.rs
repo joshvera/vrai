@@ -69,6 +69,9 @@ impl<'a> Lowerer<'a> {
             high,
             make: Make { bool_ty: self.bool_ty(), at: self.sp(r.span) },
         };
+        let steps = self.refined_steps(&refined, next);
+        let (init_property, init_to) = self.refined_init(&refined, init);
+        let (images, next_any) = self.refined_images(&refined, next);
         m.refinements.push(ir::Refinement {
             name: refined.name.clone(),
             map,
@@ -76,11 +79,11 @@ impl<'a> Lowerer<'a> {
             init,
             next,
             fairness: fairness.clone(),
+            images: Some(images),
+            exhaustive: vec![init_to, next_any],
         });
-        let steps = self.refined_steps(&refined, next);
         m.step_properties.push(steps);
-        let init = self.refined_init(&refined, init);
-        m.properties.push(init);
+        m.properties.push(init_property);
         for (k, f) in fairness.iter().enumerate() {
             let name = match fairness.len() {
                 1 => format!("{}: fairness", refined.name),
@@ -105,7 +108,9 @@ impl<'a> Lowerer<'a> {
     }
 
     /// `f(self) == f(next) || enabled(next_to(f(self), f(next)))`: each step leaves the
-    /// mapped state unchanged or is a step of the spec's next-state relation.
+    /// mapped state unchanged or is a step of the spec's next-state relation. The engine
+    /// stops at the first branch that matches; `refined_images` has checked, in the state,
+    /// that no branch errs.
     fn refined_steps(&mut self, r: &Refined, next: ActionId) -> FnId {
         let next = self.spec_action(r, next);
         let to = self.action_to(r.make, &next, None);
@@ -120,21 +125,38 @@ impl<'a> Lowerer<'a> {
         self.add_fn(r.make, r.name.clone(), 2, frame, body)
     }
 
+    /// `fn(image) = enabled(next_any(image)) || true`: the spec's `next` steps from an image
+    /// without error, every branch of it (F0019 S4b). The engine checks it once per distinct
+    /// image of the states found, so the step check can stop at its first match. Returns it
+    /// and `next_any`.
+    fn refined_images(&mut self, r: &Refined, next: ActionId) -> (FnId, ActionId) {
+        let next = self.spec_action(r, next);
+        let any = self.action_any(r.make, &next);
+        let mut frame = Frame::new(r.make);
+        let x = frame.add("image", r.high);
+        let steps = r.make.bool(K::Enabled(any, vec![frame.get(x)]));
+        let body = r.make.binary(BinOp::Or, steps, r.make.bool(K::Bool(true)));
+        let name = format!("{}: the spec steps without error", r.name);
+        (self.add_fn(r.make, name, 1, frame, body), any)
+    }
+
     /// `enabled(init_to(f(self)))`, a state predicate, which holds of a behavior when it holds
-    /// of its first state: each initial state maps to an initial state of the spec.
-    fn refined_init(&mut self, r: &Refined, init: ActionId) -> ir::Property {
+    /// of its first state: each initial state maps to an initial state of the spec. Returns
+    /// the property and `init_to`.
+    fn refined_init(&mut self, r: &Refined, init: ActionId) -> (ir::Property, ActionId) {
         let init = self.spec_action(r, init);
         let to = self.action_to(r.make, &init, None);
         let mut frame = Frame::new(r.make);
         let x = frame.add("self", r.low);
         let body = r.make.bool(K::Enabled(to, vec![r.mapped(frame.get(x))]));
         let check = self.add_fn(r.make, format!("{} (initial states)", r.name), 1, frame, body);
-        ir::Property {
+        let property = ir::Property {
             name: format!("{}: initial states", r.name),
             locals: Vec::new(),
             formula: Temporal::State(check, Vec::new()),
             span: r.make.at,
-        }
+        };
+        (property, to)
     }
 
     /// A fairness written in a model's property, as TLA+ allows `WF_vars(A)` there: each
