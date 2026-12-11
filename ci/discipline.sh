@@ -18,7 +18,7 @@ models=(examples/effects/token_ring.spock examples/effects/keyed_log.spock
   bench/effects/token_ring.spock bench/effects/two_phase.spock bench/effects/chang_roberts.spock
   bench/effects/echo.spock bench/effects/huang.spock bench/effects/lamport_mutex.spock
   bench/effects/voucher_transaction.spock bench/effects/replicated_log.spock
-  examples/effects/two_counters.spock)
+  examples/effects/two_counters.spock bench/traits/dual_pipeline_traits.spock)
 (cd spock && ./target/release/examples/ir_dump "$work/ir" "${models[@]}" > "$work/census.jsonl")
 (cd formal/Discipline/examples &&
   "$root/spock/target/release/examples/ir_dump" "$work/ir" bounded.spock >> "$work/census.jsonl")
@@ -30,11 +30,11 @@ import json, sys
 rows = [json.loads(l) for l in open(sys.argv[1])]
 # Pinned scope: every model is inside the calculus (per-key carriers included) and checked.
 OUTSIDE = set()
-# 38: the six `*_sym` models (symmetry with effects, spock/bench/effects/symmetry/README.md)
-# are the same models with a symmetry, so they are checked as their originals are. 35:
-# two_counters has three carrier fields of one interface (F0014 rev 2.16). Leo's dual_8/20/50
-# are not here: their `is_ready(&self)` read is outside the calculus (docs/discipline.md, Scope).
-EXPECTED_MODELS = 35
+# The six `*_sym` models (symmetry with effects, spock/bench/effects/symmetry/README.md) are
+# the same models with a symmetry, so they are checked as their originals are. two_counters has
+# three carrier fields of one interface (F0014 rev 2.16). Leo's dual_8/20/50 read a handler
+# before an operation (`is_ready(&self)`, F0014 rev 2.17, docs/discipline.md "Reads").
+EXPECTED_MODELS = 38
 # The IR bridge's hypotheses for `next`, within the model's constraints (Discipline.BridgeCorpus).
 # Pinned: a model listed here is known not to pass, and every other model must. Too big: the
 # engine expands more states than the cap, so SafeC is not decided (huang: its state constraint
@@ -53,7 +53,9 @@ BRIDGE_TOO_BIG = {
     "bench_effects_voucher_transaction__cancel_sym.json",
     "bench_effects_voucher_transaction__issue_sym.json",
     "bench_effects_voucher_transaction__redeem_sym.json",
-    "bench_effects_voucher_transaction__transfer_sym.json"}
+    "bench_effects_voucher_transaction__transfer_sym.json",
+    "bench_traits_dual_pipeline_traits__dual_20.json",
+    "bench_traits_dual_pipeline_traits__dual_50.json"}
 BRIDGE_FAIL = set()
 
 

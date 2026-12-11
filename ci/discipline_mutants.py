@@ -9,7 +9,8 @@ of a `Map<K, H>` carrier, and the carrier filled from the constructor's handler)
 `State::write` / `State::deliver` / `State::init` of the replicated log (two carrier fields, one
 of them per key, and an operation on an instance after an operation on the other field), and
 `State::bump_left` / `State::bump_right` / `State::init` of the two counters (three carrier fields
-of one interface). Each mutant breaks one rule; the checker must refuse the mutated action (and
+of one interface), and `State::left_publish` of Leo's dual pipeline (a read, `fn is_ready(&self)`,
+in a condition before an operation). Each mutant breaks one rule; the checker must refuse the mutated action (and
 `next`, which inlines it) and nothing else. The unmutated program is the control and must be accepted.
 
 usage: discipline_mutants.py DISCIPLINE_BIN IR_DIR WORK_DIR
@@ -381,6 +382,45 @@ def mutants_same(p):
     return out
 
 
+def mutants_read(p):
+    """Leo's dual pipeline, two carrier fields of one trait with a read: `left_publish` is
+    `if is_ready(self.left) { bind left = reset(self.left); yield .. }`, a read
+    (`fn is_ready(&self)`) in the condition, then an operation."""
+    out = {}
+
+    def publish(m):
+        i, a = find_action(m, "State::left_publish")
+        return a["body"]["If"]
+
+    # A read of `self.left` after `reset` consumed it.
+    m = copy.deepcopy(p)
+    f = publish(m)
+    b = f["then"]["Bind"]
+    b["then"] = {"If": {"cond": copy.deepcopy(f["cond"]), "then": b["then"], "otherwise": "Stop"}}
+    out["read-stale-receiver"] = (m, "State::left_publish")
+
+    # A read is no commit point, but an operation still is: `reset(self.left)` first, then the
+    # read of `self.right` guards the yield (its `else` stops after the operation).
+    m = copy.deepcopy(p)
+    f = publish(m)
+    b = f["then"]["Bind"]
+    cond = copy.deepcopy(f["cond"])
+    cond["kind"]["Call"][1][0]["kind"]["Field"][1] = 1
+    i, a = find_action(m, "State::left_publish")
+    b["then"] = {"If": {"cond": cond, "then": b["then"], "otherwise": "Stop"}}
+    a["body"] = {"Bind": b}
+    out["read-guard-after-op"] = (m, "State::left_publish")
+
+    # A handler passed to a read as a further argument.
+    m = copy.deepcopy(p)
+    f = publish(m)
+    extra = copy.deepcopy(f["cond"]["kind"]["Call"][1][0])
+    extra["kind"]["Field"][1] = 1
+    f["cond"]["kind"]["Call"][1].append(extra)
+    out["read-handler-argument"] = (m, "State::left_publish")
+    return out
+
+
 def run(binary, path):
     r = subprocess.run([binary, path], capture_output=True, text=True)
     if r.returncode not in (0, 1):
@@ -408,6 +448,9 @@ def main():
     tc = json.load(open(os.path.join(ir_dir, "examples_effects_two_counters__m.json")))
     cases.append(("control-same", tc, None))
     cases += [(k, m, a) for k, (m, a) in mutants_same(tc).items()]
+    du = json.load(open(os.path.join(ir_dir, "bench_traits_dual_pipeline_traits__dual_8.json")))
+    cases.append(("control-read", du, None))
+    cases += [(k, m, a) for k, (m, a) in mutants_read(du).items()]
     bad = 0
     for name, (prog, why) in layouts.items():
         path = os.path.join(work, f"{name}.json")

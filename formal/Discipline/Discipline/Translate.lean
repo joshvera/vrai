@@ -168,6 +168,40 @@ def tyDef (p : Program) (t : TyId) : Option TypeId :=
   | some (.defn d) => some d
   | _ => none
 
+/-- The interface the handler type `d` implements: that of the first operation on it. -/
+def Layout.ifaceOfTy (L : Layout) (d : TypeId) : Option String :=
+  ((List.range L.marks.size).find? fun a => match L.mark a, L.prog.actions[a]? with
+    | some _, some act => act.params > 0 &&
+        (act.locals[0]?.map fun l => tyDef L.prog l.ty == some d).getD false
+    | _, _ => false).bind fun a => (L.mark a).map (·.iface)
+
+/-- The last segment of a qualified name (`StagedPipeline::is_ready` ↦ `is_ready`). -/
+def shortName (s : String) : String := (s.splitOn "::").getLast?.getD s
+
+/-- The read the function `f` is, if any: its first parameter is a handler (`&self` of a read,
+F0014 rev 2.14), named by the handler's interface and the function's own name. -/
+def Layout.rdOf (L : Layout) (f : FnId) : Option OpName := do
+  let fn ← L.prog.fns[f]?
+  if fn.params = 0 then none
+  let l ← fn.locals[0]?
+  let d ← tyDef L.prog l.ty
+  if !L.handlers.contains d then none
+  let i ← L.ifaceOfTy d
+  return (i, shortName fn.name)
+
+/-- The function that implements the read `n`: the first that is that read. -/
+def Layout.rimpl (L : Layout) (n : OpName) : Option FnId :=
+  (List.range L.prog.fns.size).find? fun f => L.rdOf f == some n
+
+/-- A read call, `f(recv, rest..)` with `f` a read that no other function also implements:
+the read, the receiver and the arguments after it. -/
+def Layout.readCall (L : Layout) (e : Expr) : Option (OpName × Expr × List Expr) :=
+  match e with
+  | .mk (.call f (recv :: rest)) _ => match L.rdOf f with
+    | some n => if L.rimpl n == some f then some (n, recv, rest) else none
+    | none => none
+  | _ => none
+
 /-- Every action a step binds. -/
 def Step.binds : Step → List ActionId
   | .yield _ | .stop | .random .. => []
@@ -671,6 +705,29 @@ def multiRecv (L : Layout) (F : Fr) (e : Expr) : StateT (List FnReq) TM (Nat × 
     | _ => throw "an operation on a local that is not a handler"
   | _ => throw "an operation on an expression that is not a handler"
 
+/-- The receiver of a read: the handle the read runs on and the path of its part. With one
+carrier field, the receiver of an operation not at a key (`receiver`); with several, a carrier
+field of a state, current (`multiRecv`, `.inl none`), read on the live handle at the field's
+component. A read of an instance or at a key is outside the translation. -/
+def readRecv (L : Layout) (F : Fr) (e : Expr) : StateT (List FnReq) TM (Var × List PathV) := do
+  if L.multi then
+    let (c, _, how) ← multiRecv L F e
+    match how with
+    | .inl none => pure (F.live, L.pre c)
+    | _ => throw "a read of an instance, or at a key"
+  else
+    let (h, key) ← receiver L F e
+    match key with
+    | none => pure (h, [])
+    | some _ => throw "a read at a key"
+
+/-- A read's receiver and its clean arguments. -/
+def readPre (L : Layout) (F : Fr) (recv : Expr) (rest : List Expr) :
+    StateT (List FnReq) TM (Var × List PathV) := do
+  let r ← readRecv L F recv
+  for a in rest do needClean L F a "a read argument"
+  return r
+
 /-- An expression's type. -/
 def exprTy : Expr → TyId
   | .mk _ ty => ty
@@ -962,10 +1019,19 @@ def trStep (L : Layout) : Nat → Fr → Step → StateT (List FnReq) TM ITm
     | .stop => do
       let x ← fresh
       return .act x (.choice 0) [] (.ret x F.live)
-    | .let_ l v k => do
-      let shp ← letShape L F v
-      let k' ← trStep L n { F with sh := F.sh.set l shp } k
-      return .act F.fr (.letE l v) [F.fr] k'
+    | .let_ l v k =>
+      match L.readCall v with
+      | some (nm, recv, rest) => do
+        let (hv, pre) ← readPre L F recv rest
+        let av ← fresh
+        let x ← fresh
+        let k' ← trStep L n { F with sh := F.sh.set l .data } k
+        return .act av (.rargs rest) [F.fr]
+          (.rd x nm pre hv [av] (.act F.fr (.put l .data) [F.fr, x] k'))
+      | none => do
+        let shp ← letShape L F v
+        let k' ← trStep L n { F with sh := F.sh.set l shp } k
+        return .act F.fr (.letE l v) [F.fr] k'
     | .oneOf l d k => do
       needCleanD L F d "a one_of domain"
       let k' ← trStep L n { F with sh := F.sh.set l .data } k
@@ -977,12 +1043,23 @@ def trStep (L : Layout) : Nat → Fr → Step → StateT (List FnReq) TM ITm
       let c ← fresh
       let ts ← trAnyWith (trStep L n F) bs
       return .act c (.choice bs.length) [] (chain c 0 ts)
-    | .ite c t e => do
-      needClean L F c "a condition"
-      let b ← fresh
-      let t' ← trStep L n F t
-      let e' ← trStep L n F e
-      return .act b (.cond c) [F.fr] (.ite .isTrue b t' e')
+    | .ite c t e =>
+      match L.readCall c with
+      | some (nm, recv, rest) => do
+        let (hv, pre) ← readPre L F recv rest
+        let av ← fresh
+        let x ← fresh
+        let b ← fresh
+        let t' ← trStep L n F t
+        let e' ← trStep L n F e
+        return .act av (.rargs rest) [F.fr]
+          (.rd x nm pre hv [av] (.act b .asBool [x] (.ite .isTrue b t' e')))
+      | none => do
+        needClean L F c "a condition"
+        let b ← fresh
+        let t' ← trStep L n F t
+        let e' ← trStep L n F e
+        return .act b (.cond c) [F.fr] (.ite .isTrue b t' e')
     | .match_ sc arms => do
       needClean L F sc "a match scrutinee"
       let m ← fresh
