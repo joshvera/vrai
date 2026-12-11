@@ -53,13 +53,14 @@ jobs:
         run: |
           python3 scripts/proofcert_ewd998.py 4 | cmp - Pipeline/Proofs/Ewd998/Shallow.lean
           lake env lean --run scripts/proofcert_model.lean | cmp - Pipeline/Proofs/Ewd998/Model.lean
-      - name: the generated proofs of ewd998 at 3 to 6 nodes (F0017 M2b) are what the generator writes
+      - name: the generated safety and liveness proofs of ewd998 at 3 to 6 nodes (F0017 M2b) are what the generator writes
         working-directory: formal/Pipeline
         run: |
           for m in small:Small four:Four five:Five six:Six; do
             lake env lean --run scripts/proofcert_shallow.lean ewd998 "${m%%:*}" "Pipeline/Proofs/Gen/Ewd998${m##*:}"
           done
           git diff --exit-code -- Pipeline/Proofs/Gen
+          test -z "$(git status --porcelain -- Pipeline/Proofs/Gen)"
       # The hand translations' and elaborated models' counts against spock check: verdicts.yml.
       - name: export the corpus' syntax trees and IR with the in-tree spock
         shell: bash

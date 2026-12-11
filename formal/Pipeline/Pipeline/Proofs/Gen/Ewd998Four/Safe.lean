@@ -21,7 +21,7 @@ syntax "ev" " [" Lean.Parser.Tactic.simpLemma,* "]" : tactic
 macro_rules
   | `(tactic| ev [$ls,*]) => `(tactic|
       sym_eval [$ls,*, Model.ev, Model.evA, Model.env, m, enc, map_ite_nil,
-        range_0_3, sorted_0_3, canon_0_3, range_0_0, sorted_0_0, canon_0_0, range_0_1, sorted_0_1, canon_0_1, range_0_2, sorted_0_2, canon_0_2, range_1_3, sorted_1_3, canon_1_3, range_2_3, sorted_2_3, canon_2_3, range_3_3, sorted_3_3, canon_3_3, range_4_3, sorted_4_3, canon_4_3, update_0_0, update_0_1, update_0_2, update_0_3,
+        range_0_3, sorted_0_3, canon_0_3, range_1_3, sorted_1_3, canon_1_3, range_2_3, sorted_2_3, canon_2_3, range_3_3, sorted_3_3, canon_3_3, range_4_3, sorted_4_3, canon_4_3, range_0_0, sorted_0_0, canon_0_0, range_0_1, sorted_0_1, canon_0_1, range_0_2, sorted_0_2, canon_0_2, update_0_0, update_0_1, update_0_2, update_0_3,
         Bool.and_assoc, Bool.or_assoc, and_assoc, or_assoc, Pipeline.Shallow.tag_or,
         Pipeline.Shallow.tag_andNot, Pipeline.Shallow.tag_orNot, Pipeline.Shallow.tag_and])
 

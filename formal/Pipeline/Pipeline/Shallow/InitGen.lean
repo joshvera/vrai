@@ -93,6 +93,11 @@ structure InitCtx where
   vals : List (String × Val) := []
   /-- The definitions `C`, `I` and theirs, which the last step unfolds. -/
   unfoldAll : String
+  /-- The proof, at a state `enc lit` with the fields of `lit` as given, of what the predicate
+  asks of `lit`; by default `C lit ∧ I lit`. -/
+  leaf : Option (List (String × String) → String) := none
+  /-- The prefix of the names of the shape definitions. -/
+  pre : String := ""
 
 def InitCtx.bind (c : InitCtx) (x : String) (sv : SV) (v : Option Val) : InitCtx :=
   { c with sym := c.sym.bind x sv, vals := match v with | some v => (x, v) :: c.vals | none => c.vals }
@@ -131,13 +136,13 @@ partial def initTac (c : InitCtx) (ind : String) : Action → IG String
       let proj := if ns.length == 1 then (sh.vars.headD ("", "")).2 else
         "(" ++ ", ".intercalate (sh.vars.map (·.2)) ++ ")"
       let defsK := s!"/-- The values of `init`'s choice `{x}`. -/\n" ++
-        s!"def shape{k} : {ty} → Val := fun {pat} => {sh.src}\n\n" ++
+        s!"def {c.pre}shape{k} : {ty} → Val := fun {pat} => {sh.src}\n\n" ++
         s!"/-- Reads a value of `init`'s choice `{x}` off. -/\n" ++
-        s!"def proj{k} (v : Val) : {ty} := {proj}\n\n"
+        s!"def {c.pre}proj{k} (v : Val) : {ty} := {proj}\n\n"
       modify fun (ds, n) => (ds ++ [defsK], n)
       let fpat := if ns.length == 1 then ns.headD "" else "⟨" ++ ", ".intercalate ns ++ "⟩"
       let rest ← initTac (c.bind x sh.sv none) ind a
-      return s!"{ind}refine allOk_oneOf_shape shape{k} proj{k} (by kernel_rfl) fun {fpat} => ?_\n" ++
+      return s!"{ind}refine allOk_oneOf_shape {c.pre}shape{k} {c.pre}proj{k} (by kernel_rfl) fun {fpat} => ?_\n" ++
         rest
     | none =>
       let rfls := " | ".intercalate (vs.map fun _ => "rfl")
@@ -159,10 +164,13 @@ partial def initTac (c : InitCtx) (ind : String) : Action → IG String
     let sv ← match (ev c.sym e).run' {} with
       | .ok sv => pure sv
       | .error m => throw s!"init: {m}"
-    let lit ← c.lay.assign "x" sv
-    let lit := "{ " ++ ", ".intercalate (lit.map fun (n, s) => s!"{n} := {s}") ++ " }"
+    let as ← c.lay.assign "x" sv
+    let lit := "{ " ++ ", ".intercalate (as.map fun (n, s) => s!"{n} := {s}") ++ " }"
+    let leaf := match c.leaf with
+      | some f => f as
+      | none => s!"by simp only [{c.unfoldAll}]; grind"
     return s!"{ind}exact allOk_ret (s := enc {lit}) (by kernel_rfl)\n" ++
-      s!"{ind}  ⟨_, rfl, by simp only [{c.unfoldAll}]; grind⟩\n"
+      s!"{ind}  ⟨_, rfl, {leaf}⟩\n"
   | .any _ => throw "init: a disjunction of actions"
 
 /-- The shape definitions and the tactic proof about `init`. -/

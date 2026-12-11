@@ -1,7 +1,8 @@
 // CI negative (F0014 §2, machine closure): `stuck` never steps and declares weak fairness of
 // `toggle`, an action outside its `next`. No behavior of `stuck` is fair, so "every fair
-// behavior refines tick_spec::main" holds of nothing: spock passes the refinement, and the
-// pipeline must not show it (ci/refines_expected.txt). `toggles` is the control: the same
+// behavior refines tick_spec::main" holds of nothing. The fairness is not machine closed: spock
+// reports it as an error (cause `fairness`, ci/wrong_answers.sh), and the pipeline must not
+// show the refinement (ci/refines_expected.txt). `toggles` is the control: the same
 // fairness with `toggle` as `next`, which the pipeline proves.
 //
 // `avoids` is a positive for strong fairness: `ghost` is strongly fair, enabled when `b` is

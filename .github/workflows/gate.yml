@@ -97,6 +97,9 @@ jobs:
             spock:
               - "spock/**"
               - "ci/proof_certs.sh"
+              - "ci/wrong_answers.sh"
+              - "ci/range/**"
+              - "ci/vacuous/**"
               - "ci/determinism.py"
               - ".github/workflows/spock.yml"
               - ".github/workflows/gate.yml"

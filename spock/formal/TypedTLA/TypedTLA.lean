@@ -18,6 +18,8 @@ import TypedTLA.FairCycle
 import TypedTLA.EPR
 import TypedTLA.Tableau
 import TypedTLA.Structs
+import TypedTLA.COI
+import TypedTLA.POR
 
 /-!
 # Typed Temporal Logic of Actions — Lean 4 Mechanization
@@ -135,3 +137,25 @@ axiom usage across every main theorem to confirm zero `sorryAx` and zero custom 
 #print axioms TypedTLA.injectVariantExpr_hasType
 #print axioms TypedTLA.eval_injectVariantExpr
 #print axioms TypedTLA.eval_matchArmsExpr
+-- Cone-of-Influence (COI) dead-field projection & concrete trace replay
+#print axioms TypedTLA.coi_k_step_reach_iff
+#print axioms TypedTLA.coi_safety_sound_and_complete
+#print axioms TypedTLA.coi_shortest_violation_depth
+#print axioms TypedTLA.coi_deadlock_sound_and_complete
+#print axioms TypedTLA.coi_deadlock_at_depth_iff
+#print axioms TypedTLA.coi_trace_replay_complete
+#print axioms TypedTLA.coi_inductive_sound_and_complete
+#print axioms TypedTLA.coi_stutter_liveness_counterexample
+#print axioms TypedTLA.coi_nonvacuous_witness
+#print axioms TypedTLA.coi_dead_guard_violation_counterexample
+-- Safety & deadlock BFS Ample-Set Partial-Order Reduction (C0/C1/C2/C3-BFS)
+#print axioms TypedTLA.disjoint_rw_implies_indep
+#print axioms TypedTLA.disjoint_writes_obs_implies_invisible
+#print axioms TypedTLA.disabled_dependent_implies_peled_C1
+#print axioms TypedTLA.por_reach_subset_full
+#print axioms TypedTLA.por_safety_sound_and_complete
+#print axioms TypedTLA.por_deadlock_sound_and_complete
+#print axioms TypedTLA.por_without_c3_unsound_counterexample
+#print axioms TypedTLA.por_nonvacuous_witness
+#print axioms TypedTLA.por_disabled_dependent_nonvacuous_witness
+#print axioms TypedTLA.por_bounded_depth_unsound_counterexample

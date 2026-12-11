@@ -102,6 +102,9 @@ pub(crate) fn plan(program: &Program) -> Vec<PorStepPlan> {
         let mut can_err = false;
         let mut seen_a = HashSet::new();
         analyzer.step_rw(arm, &state_locals, &mut r, &mut w, &mut can_err, &mut seen_a);
+        // An arm that does an operation fails when it then takes no step (F0014's commit
+        // rule), unless every continuation after it always yields.
+        can_err |= program.commit_may_fail(arm);
         // Any write to a Range or Nat field could raise a TypeViolation at runtime unless
         // excluded; conservatively mark as error-capable unless proven in-bounds (Range writes
         // that aren't simple constants/saturating increments set can_err in step_rw).
@@ -323,10 +326,14 @@ impl<'p> MaskAnalyzer<'p> {
                     self.expr_reads(body, state_locals, reads, can_err, seen_fns);
                 }
             }
+            ExprKind::Const(cid) => {
+                if let Some(val) = &self.p.consts[cid.index()].value {
+                    self.expr_reads(val, state_locals, reads, can_err, seen_fns);
+                }
+            }
             ExprKind::Bool(_)
             | ExprKind::Int(_)
             | ExprKind::Atom(_, _)
-            | ExprKind::Const(_)
             | ExprKind::Local(_)
             | ExprKind::BitVec(_) => {}
             ExprKind::Unary(op, e) => {
@@ -365,6 +372,10 @@ impl<'p> MaskAnalyzer<'p> {
                         | Builtin::Min
                         | Builtin::Max
                         | Builtin::ToNat
+                        | Builtin::RangeSet
+                        | Builtin::RangeSetExcl
+                        | Builtin::Subsets
+                        | Builtin::Maps
                         | Builtin::BitVec(_)
                 ) {
                     *can_err = true;
@@ -405,6 +416,7 @@ impl<'p> MaskAnalyzer<'p> {
                 for (path, v) in updates {
                     for ps in path {
                         if let PathStep::Index(ix) = ps {
+                            *can_err = true;
                             self.expr_reads(ix, state_locals, reads, can_err, seen_fns);
                         }
                     }
