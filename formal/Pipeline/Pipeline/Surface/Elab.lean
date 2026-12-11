@@ -1968,6 +1968,7 @@ def elabFxEntries (items : List Item) (entries : List ModelEntry) (deps : List (
         | .interface m ops => if m = iface then some ops else none
         | _ => none
       | throw s!"no interface {iface}"
+    if opDecls.any (·.read) then throw "a read of the handler in the effect form"
     opDecls.mapM fun o => do
       let some f := c.sig.fn (some owner) o.name | throw s!"{owner} has no action {o.name}"
       return (opName iface o.name, ← elabOp c.sig fuel owner f))

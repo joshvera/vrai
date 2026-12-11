@@ -1312,12 +1312,14 @@ def inlineA : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv → 
     let fname := f.name.text
     if (cx.st.fxOps.lookup key).isSome then
       throw s!"translator: the operation {key} where its result is not bound by a let"
-    if cx.stack.contains fname then throw (recErr fname)
+    -- Actions are told apart by key: `Net::init` inside `State::init` is not a recursion. The
+    -- name goes on the stack too, for a function of that name the action calls (`Elab.inlineA`).
+    if cx.stack.contains key then throw (recErr fname)
     let ptys ← params.mapM cx.lay
     let ret ← cx.lay retC
     if ← natDest retC then throw s!"translator: not yet the action {fname} to Nat"
     let argCs := match f.selfParam with | some _ => params.drop 1 | none => params
-    let callee : Cx := { st := cx.st, unit := u, fn := fname, stack := fname :: cx.stack,
+    let callee : Cx := { st := cx.st, unit := u, fn := fname, stack := key :: fname :: cx.stack,
                          recs := cx.recs, consts := cx.consts }
     let .mk stmts tail _ := f.body
     match f.selfParam, recv, ptys with
