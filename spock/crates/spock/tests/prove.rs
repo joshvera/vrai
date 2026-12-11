@@ -31,11 +31,13 @@ impl State {
     action init() -> State { State { x: 0 } }
     action inc(self) -> State { Self { ..self, x: self.x + 1 } }
     fn nonneg(self) -> Bool { self.x >= 0 }
+    fn small(self) -> Bool { self.x <= 1000 }
 }
 model m {
     init = State::init;
     next = State::inc;
     invariants = [State::nonneg];
+    constraints = [State::small];
 }
 "#,
     );
@@ -45,11 +47,17 @@ model m {
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert!(stdout.contains("m: proved "), "stdout: {stdout}");
     assert!(stdout.contains('🖖'), "stdout: {stdout}");
+    // The proof is of the constrained model, and says so.
+    assert!(
+        stdout.contains("note: assumed by `spock prove`: constraints State::small"),
+        "stdout: {stdout}"
+    );
 
     let out = spock().args(["prove", "--ignore-expect", &spec, "--json"]).output().unwrap();
     assert_eq!(out.status.code(), Some(0));
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(v["outcome"]["kind"], "proved");
+    assert_eq!(v["assumed"], serde_json::json!(["State::small"]));
     assert_eq!(v["failed"], 0);
     assert!(v["proved"].as_u64().unwrap() > 0);
 }
@@ -205,6 +213,7 @@ impl State {
             && self.count >= 0
             && (all r: RM { self.rm[r] == Committed ==> all o: RM { self.rm[o] != Working } })
     }
+    fn countable(self) -> Bool { self.count <= 1000000 }
 }
 
 model unbounded {
@@ -213,6 +222,7 @@ model unbounded {
     assumptions = [n_pos];
     invariants = [State::consistent];
     inductive = [State::ind_inv];
+    constraints = [State::countable];
 }
 "#,
     );
@@ -252,12 +262,14 @@ impl State {
     action init() -> State { State { x: 0 } }
     action next(self) -> State { Self { ..self, x: self.x + 1 } }
     fn nonneg(self) -> Bool { self.x >= 0 }
+    fn small(self) -> Bool { self.x <= 1000 }
     fn reaches_five() -> Temporal { eventually(|s: State| s.x == 5) }
 }
 model m {
     init = State::init;
     next = State::next;
     invariants = [State::nonneg];
+    constraints = [State::small];
     properties = [State::reaches_five];
 }
 "#,
@@ -322,7 +334,7 @@ model m {
 struct State { x: Int }
 impl State {
     action init() -> State { State { x: 0 } }
-    action step(self) -> State { Self { ..self, x: self.x + 1 } }
+    action step(self) -> State { Self { ..self, x: 5 } }
     fn reaches_five() -> Temporal { eventually(|s: State| s.x == 5) }
 }
 model m {
@@ -463,4 +475,77 @@ model m {
     assert_eq!(v["failures"][0]["reachability"]["kind"], "reachable");
     assert_eq!(v["failures"][0]["reachability"]["steps"], 1);
     assert_eq!(v["failures"][0]["reachability"]["witness"].as_array().unwrap().len(), 2);
+}
+
+/// F0017 ML-S: a liveness property stops being reported as not checked only for a model whose
+/// ranking's obligations are all proved.
+#[test]
+fn prove_reports_a_liveness_property_as_checked_only_with_a_proved_ranking() {
+    if !has_z3() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let spec = write_spec(
+        &dir,
+        "ranked.spock",
+        r#"
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action inc(self) -> State { require self.x < 5; Self { x: self.x + 1 } }
+    fn bounded(self) -> Bool { self.x >= 0 && self.x <= 5 }
+    fn done(self) -> Bool { self.x == 5 }
+    fn left(self) -> Int { 5 - self.x }
+    fn up(self) -> Int { self.x }
+    fn live() -> Temporal { eventually(State::done) }
+}
+model unranked {
+    init = State::init;
+    next = State::inc;
+    deadlock = false;
+    fairness = [weakly_fair(State::inc)];
+    invariants = [State::bounded];
+    properties = [State::live];
+}
+model ranked {
+    ..unranked;
+    rankings = [ranking(State::live, [(State::left, State::inc)])];
+}
+model misranked {
+    ..unranked;
+    rankings = [ranking(State::live, [(State::up, State::inc)])];
+}
+"#,
+    );
+    let prove = |model: &str| {
+        let out = spock()
+            .args(["prove", "--ignore-expect", &spec, "--model", model, "--json"])
+            .output()
+            .unwrap();
+        let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+        (out.status.code(), v)
+    };
+    let live = serde_json::json!(["State::live"]);
+    let (_, unranked) = prove("unranked");
+    assert_eq!(unranked["unchecked"], live);
+    assert!(unranked.get("liveness").is_none(), "{unranked}");
+
+    let (code, ranked) = prove("ranked");
+    assert_eq!(code, Some(0), "{ranked}");
+    assert_eq!(ranked["unchecked"], serde_json::json!([]));
+    assert_eq!(ranked["liveness"]["certified"], live);
+    assert_eq!(ranked["liveness"]["agree"], "yes");
+    assert_eq!(ranked["liveness"]["sub_actions"][0]["by"], "next itself");
+
+    let (code, misranked) = prove("misranked");
+    assert_ne!(code, Some(0), "{misranked}");
+    assert_eq!(misranked["outcome"]["kind"], "failed");
+    assert_eq!(misranked["unchecked"], live);
+    assert_eq!(misranked["liveness"]["certified"], serde_json::json!([]));
+
+    let out =
+        spock().args(["prove", "--ignore-expect", &spec, "--model", "ranked"]).output().unwrap();
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.contains("note: rankings certify State::live"), "stdout: {stdout}");
+    assert!(!stdout.contains("not checked by `spock prove`"), "stdout: {stdout}");
 }
