@@ -1,8 +1,19 @@
 name: spockir
 on:
-  # Pull requests and pushes to main run it through gate.yml, which holds its paths.
+  # Pull requests and pushes to main run it through gate.yml, which holds its paths; the steps
+  # marked `inputs.full` run only from nightly.yml (or by hand with `full`).
   workflow_call:
+    inputs:
+      full:
+        description: also the checks of the checks (seeded bugs, mutants), nightly
+        type: boolean
+        default: false
   workflow_dispatch:
+    inputs:
+      full:
+        description: also the checks of the checks (seeded bugs, mutants), nightly
+        type: boolean
+        default: false
 env:
   # The spock fork commit whose IR the Lean mirror's encoder follows (the round trip). The
   # walk diff runs the tree's own spock/ instead, whose IR adds F0014's `refinements` and
@@ -120,13 +131,13 @@ jobs:
       # Operator swaps in the IR Lean reads. Some are equivalent or never evaluated by the
       # walks, so the gate is a floor on the number caught (474 of 563 today).
       - name: seeded Lean-side bugs the walk diff catches
-        if: always()
+        if: always() && inputs.full
         run: python3 ci/walkdiff.py formal/SpockIR/.lake/build/bin/spockir ir walks work-mutants --timeout 20 --base --mutants 3 --min-caught 440
       # A wrong mapping, instance list and strong flag, a fairness action with another guard
       # (which only the evaluator's enabledness and steps of the instance see), and a set
       # out of canonical order: each must be caught on some model.
       - name: seeded bugs in what a refinement reads
-        if: always()
+        if: always() && inputs.full
         run: python3 ci/walkdiff.py formal/Cert/.lake/build/bin/spockwalk ir walks work-seeded --timeout 20 --seeded
       # The VM against the machine code (docs/F0014, "The walk diff on the VM"): every model's walk document
       # must be the same, exactly, so that the walk diff against Lean above holds for the VM
@@ -200,7 +211,7 @@ jobs:
           --known ci/backends_known.txt --min-compared 165 --max-refused 60 --planted 8
       # Operator swaps in the IR Lean reads (101 of 321 caught today).
       - name: seeded Lean-side bugs the symmetric walk diff catches
-        if: always()
+        if: always() && inputs.full
         run: python3 ci/symdiff.py formal/SpockIR/.lake/build/bin/spockir sym-ir sym-walks work-sym-mutants --timeout 20 --mutants 3 --min-caught 90
   # Symmetry with effects (spock/bench/effects/symmetry/README.md): for every effect model with
   # a symmetry, the engine in spock/ against Lean's exhaustive oracle (`spockir symreach`): the
