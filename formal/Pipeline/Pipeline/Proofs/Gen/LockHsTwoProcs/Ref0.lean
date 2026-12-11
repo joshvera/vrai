@@ -286,7 +286,7 @@ def ref : ShallowRef shallow spec mMap where
 /-- **`two_procs` of `specs/lock_hs.spock` refines its spec** under its constraint, its fairness and the
 spec's, by its `inductive` invariant, the mapping and the ranking it names; the steps into the
 states the constraint excludes simulate too. -/
-theorem refines : Surface.ElabRefinesC Surface.Gen.lockHs deps "two_procs" :=
+theorem refines : Surface.ElabRefinesC (.elab Surface.Gen.lockHs deps) "two_procs" :=
   ⟨_, refine_elab, rfl, ref.constrainedRefines, ref.simOut⟩
 
 end Pipeline.Proofs.Gen.LockHsTwoProcs.Ref0

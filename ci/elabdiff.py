@@ -3,6 +3,7 @@
 spock's own IR.
 
 usage: elabdiff.py gen     PIPELINE AST_DIR GEN_DIR [--check]
+       elabdiff.py geng    PIPELINE GRAPHS_JSONL GENG_DIR [--check]
        elabdiff.py census  PIPELINE AST_DIR WORK [--spock DIR]
        elabdiff.py diff    PIPELINE AST_DIR IR_DIR WORK [--max-states N] [--samples K]
                            [--timeout S] [--only SUBSTR] [--allow FILE] [--spock DIR]
@@ -23,6 +24,9 @@ tree. PIPELINE is formal/Pipeline's executable.
 
 gen      the syntax trees the Lean theorems mention (GEN below), as Lean modules; with
          --check, fails unless the committed modules are what the exporter gives now.
+geng     the same specs' source graphs (GRAPHS_JSONL: `surface_ast_dump`'s lines, one per
+         entry), as JSON strings in Lean modules, which the translator's theorems read
+         through `Tr.Frontend.ofJson`; --check as for gen.
 census   which models `elabModel` accepts, with the trees of the files each file uses (found
          under the spock tree, `--spock`), and the reasons it rejects the rest.
 diff     the pointwise diff (`pipeline diff`) of every accepted model; fails on a mismatch.
@@ -161,6 +165,36 @@ def gen(a):
     if stale:
         sys.exit("not what the exporter gives now (run `elabdiff.py gen`): " + ", ".join(stale))
     print(f"{len(GEN)} syntax trees {'are current' if a.check else 'written'}")
+
+def geng(a):
+    """`gen` for the translator: each GEN spec's source graph (`surface_ast_dump`'s line whose
+    entry is the spec) as a JSON string in a module under Surface/GenG."""
+    graphs = {}
+    for line in open(a.graphs):
+        if line.strip():
+            graphs[json.loads(line)["entry"]] = line
+    stale, missing = [], []
+    with tempfile.TemporaryDirectory() as tmp:
+        for spec, name, module in GEN:
+            if spec not in graphs:
+                missing.append(spec)
+                continue
+            g = os.path.join(tmp, module + ".json")
+            open(g, "w").write(graphs[spec])
+            r = run([a.pipeline, "leangraph", g, name, spec])
+            if r.returncode != 0:
+                sys.exit(f"{spec}: {r.stderr}")
+            path = os.path.join(a.gen, module + ".lean")
+            if a.check:
+                if not os.path.exists(path) or open(path).read() != r.stdout:
+                    stale.append(path)
+            else:
+                open(path, "w").write(r.stdout)
+    if missing:
+        sys.exit("no source graph for: " + ", ".join(missing))
+    if stale:
+        sys.exit("not what the exporter gives now (run `elabdiff.py geng`): " + ", ".join(stale))
+    print(f"{len(GEN)} source graphs {'are current' if a.check else 'written'}")
 
 def deps_args(spock_dir, spec, ast_dir):
     """The files `spec` uses, as `pipeline`'s MODULE=AST arguments."""
@@ -935,6 +969,8 @@ def main():
     sub = p.add_subparsers(dest="cmd", required=True)
     g = sub.add_parser("gen"); g.add_argument("pipeline"); g.add_argument("ast"); g.add_argument("gen")
     g.add_argument("--check", action="store_true"); g.set_defaults(f=gen)
+    gg = sub.add_parser("geng"); gg.add_argument("pipeline"); gg.add_argument("graphs")
+    gg.add_argument("gen"); gg.add_argument("--check", action="store_true"); gg.set_defaults(f=geng)
     s = sub.add_parser("census"); s.add_argument("pipeline"); s.add_argument("ast"); s.add_argument("work")
     s.add_argument("--spock", default="spock")
     s.set_defaults(f=census)

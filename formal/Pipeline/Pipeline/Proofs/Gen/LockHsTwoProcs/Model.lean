@@ -196,7 +196,7 @@ def mNext : Action :=
                (TypedTLA.Expr.matchSum
                  (TypedTLA.Expr.var "step.__s")
                  "_"
-                 (TypedTLA.Expr.boolLit false)
+                 (TypedTLA.Expr.choose "_" (TypedTLA.Expr.setEmpty) (TypedTLA.Expr.boolLit true))
                  "step.__m"
                  (TypedTLA.Expr.letIn
                    "step.__p"

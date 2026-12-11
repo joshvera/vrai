@@ -1,7 +1,8 @@
 import Pipeline.Verify
+import Pipeline.Surface.Tr.Reading
 import Pipeline.TokenRing
 import Pipeline.Surface.Verify
-import Pipeline.Surface.Gen.TokenRing
+import Pipeline.Surface.GenG.TokenRing
 
 /-!
 # Negative controls: the token ring's safety verdicts
@@ -65,7 +66,7 @@ def havocNext : Action :=
 /-- **The elaborated `six` with `havocNext` passes `ElabSafe`'s check**, as `Elab.tokenRingSix`
 does: the safety verdict on `token_ring.spock` `six` says only that counters stay in range. -/
 theorem havocSix_safe :
-    checkElab (.elab Gen.tokenRing []) "six" (plainly fun M => verifyN { M with next := havocNext }) = true := by
+    checkElab (Tr.Frontend.ofJson GenG.tokenRing) "six" (plainly fun M => verifyN { M with next := havocNext }) = true := by
   native_decide
 
 end Pipeline.Proofs.Nonvacuity.TokenRing

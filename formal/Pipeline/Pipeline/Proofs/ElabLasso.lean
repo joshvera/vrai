@@ -1,12 +1,14 @@
 import Pipeline.Proofs.ElabRefine
-import Pipeline.Surface.Gen.TokenRingBump
+import Pipeline.Surface.Tr.Reading
+import Pipeline.Surface.GenG.TokenRingBump
 
 /-!
-# Kernel-checked liveness violations of `.spock` files
+# Compiled liveness violations of `.spock` files
 
 As `Proofs/Elab` and `Proofs/ElabRefine`, for the verdicts spock reports as violated: each
-theorem runs `elabFull` or `elabRefine`, the search for a fair lasso and its check in one
-closed term that `decide +kernel` evaluates. Axioms: Lean's three.
+theorem runs the typed translator, the search for a fair lasso and its check in one closed
+term that `native_decide` evaluates. Axioms: Lean's three and that theorem's `native_decide`
+axiom.
 -/
 
 namespace Pipeline.Proofs.ElabLasso
@@ -17,36 +19,36 @@ open Pipeline.Surface Pipeline.Proofs.ElabRefine
 the token ring where node 0 may inject a value without holding the token has a behaviour,
 weakly fair for its `next`, with more than one token infinitely often. spock reports the
 property violated, with a lasso of 9 states. -/
-theorem tokenRingBumped_notStab : ElabNotStab (.elab Gen.tokenRingBump []) "bumped" "stab" :=
-  elabNotStabK (fuel := 100) (by decide +kernel)
+theorem tokenRingBumped_notStab : ElabNotStab (Tr.Frontend.ofJson GenG.tokenRingBump) "bumped" "stab" :=
+  elabNotStabK (fuel := 100) (by native_decide)
 
 /-- The control: the same file's ring without `bump` stabilizes. -/
-theorem tokenRingThree_stab : ElabStab (.elab Gen.tokenRingBump []) "three" "stab" :=
-  elabStabK (fuel := 100) (by decide +kernel)
+theorem tokenRingThree_stab : ElabStab (Tr.Frontend.ofJson GenG.tokenRingBump) "three" "stab" :=
+  elabStabK (fuel := 100) (by native_decide)
 
 /-- Negative tests: neither verdict is given for the other model. -/
-example : checkElabStab (.elab Gen.tokenRingBump []) "three" "stab" (refuteStabK · · 100) = false := by
-  decide +kernel
+example : checkElabStab (Tr.Frontend.ofJson GenG.tokenRingBump) "three" "stab" (refuteStabK · · 100) = false := by
+  native_decide
 
-example : checkElabStab (.elab Gen.tokenRingBump []) "bumped" "stab" (verifyStabK · · 100) = false := by
-  decide +kernel
+example : checkElabStab (Tr.Frontend.ofJson GenG.tokenRingBump) "bumped" "stab" (verifyStabK · · 100) = false := by
+  native_decide
 
 /-- **`ci/fair/gate.spock`, `starved`, does not refine `gate_spec::main`** (12 states): with
 `take` only weakly fair, a process can wait for ever while the other takes and frees the lock,
 and the spec's strong fairness of `enter` fails on the image. spock's check fails
 (`ci/refines_expected.txt`, `gate` `starved`), and `verifyRefineK` only rejects the model (`Proofs/ElabRefine`). -/
-theorem gateStarved_notRefines : ElabNotRefines (.elab Gen.gate gateDeps) "starved" 0 :=
-  elabNotRefinesK (fuel := 100) (by decide +kernel)
+theorem gateStarved_notRefines : ElabNotRefines (Tr.Frontend.ofJson GenG.gate) "starved" 0 :=
+  elabNotRefinesK (fuel := 100) (by native_decide)
 
 /-- **`ci/fair/gate.spock`, `held`, does not refine `gate_spec::main`**: without the fairness
 of `unlock`, a process can keep the lock for ever, and the spec's weak fairness of `leave`
 fails on the image. -/
-theorem gateHeld_notRefines : ElabNotRefines (.elab Gen.gate gateDeps) "held" 0 :=
-  elabNotRefinesK (fuel := 100) (by decide +kernel)
+theorem gateHeld_notRefines : ElabNotRefines (Tr.Frontend.ofJson GenG.gate) "held" 0 :=
+  elabNotRefinesK (fuel := 100) (by native_decide)
 
 /-- Negative test: no lasso is found against `gateFair`. -/
-example : checkElabRefine (.elab Gen.gate gateDeps) "fair" 0 (refuteRefineK · · · 100) = false := by
-  decide +kernel
+example : checkElabRefine (Tr.Frontend.ofJson GenG.gate) "fair" 0 (refuteRefineK · · · 100) = false := by
+  native_decide
 
 end Pipeline.Proofs.ElabLasso
 

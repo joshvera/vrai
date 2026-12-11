@@ -199,6 +199,11 @@ jobs:
           $p verdict ast/.._ci_range_range_len.json main | grep -q '"verdict":"unsafe"'
       - name: the syntax trees in the theorems are the exporter's
         run: python3 ci/elabdiff.py gen formal/Pipeline/.lake/build/bin/pipeline ast formal/Pipeline/Pipeline/Surface/Gen --check
+      - name: the source graphs in the theorems are the exporter's
+        run: |
+          specs=$(python3 -c 'import sys; sys.path.insert(0, "ci"); import elabdiff; print(" ".join(s for s, _, _ in elabdiff.GEN))')
+          (cd spock && ./target/release/examples/surface_ast_dump $specs) > gen-graphs.jsonl
+          python3 ci/elabdiff.py geng formal/Pipeline/.lake/build/bin/pipeline gen-graphs.jsonl formal/Pipeline/Pipeline/Surface/GenG --check
       - name: every refinement of ci/refines_expected.txt through elabRefine, the machine-closure negatives, and their diff against spock's IR
         run: python3 ci/elabdiff.py refines formal/Pipeline/.lake/build/bin/pipeline ast ir spock ci/refines_expected.txt --max-states 300
       - name: models with effects in the effect form, their verdicts, the negatives, and their diff against spock's IR

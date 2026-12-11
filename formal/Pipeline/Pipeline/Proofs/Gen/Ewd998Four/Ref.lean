@@ -648,7 +648,7 @@ def ref : ShallowRef shallow spec mMap where
 /-- **`four` of `specs/ewd998.spock` refines its spec** under its constraint, its fairness and the
 spec's, by its `inductive` invariant, the mapping and the ranking it names; the steps into the
 states the constraint excludes simulate too. -/
-theorem refines : Surface.ElabRefinesC Surface.Gen.ewd998 deps "four" :=
+theorem refines : Surface.ElabRefinesC (.elab Surface.Gen.ewd998 deps) "four" :=
   ⟨_, refine_elab, rfl, ref.constrainedRefines, ref.simOut⟩
 
 end Pipeline.Proofs.Gen.Ewd998Four

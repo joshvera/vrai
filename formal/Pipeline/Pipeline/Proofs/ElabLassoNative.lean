@@ -1,4 +1,5 @@
 import Pipeline.Proofs.ElabRefineNative
+import Pipeline.Surface.Tr.Reading
 
 /-!
 # Compiled liveness violations of `.spock` files
@@ -24,20 +25,20 @@ theorem notRefinesN {fe : Frontend} {name : String} {k : Nat}
 /-- **`ewd840.spock`, `ring_of_3`, without its `weakly_fair(State::system)`, does not refine
 `sync_termination_detection::main`** (302 states; with it, `ewd840Sync`): the model may stop
 before the spec's `detect_termination`, which is weakly fair. -/
-theorem ewd840Unfair_notRefines : OfElabRefine (.elab Gen.ewd840 [("sync_termination_detection", Gen.syncTerminationDetection)]) "ring_of_3" 0
+theorem ewd840Unfair_notRefines : OfElabRefine (Tr.Frontend.ofJson GenG.ewd840) "ring_of_3" 0
     (fun M A f => ¬ Refines { M with fairness := [] } A f) :=
   notRefinesN (fun M A => ({ M with fairness := [] }, A)) (by native_decide)
 
 /-- **`pcr_product.spock`, `five`, without the last of its four fairness conditions
 (`extend`), does not refine `pcr_stages::main`** (305 states; with it, `pcrProductStages`). -/
-theorem pcrProductDropped_notRefines : OfElabRefine (.elab Gen.pcrProduct pcrDeps) "five" 0
+theorem pcrProductDropped_notRefines : OfElabRefine (Tr.Frontend.ofJson GenG.pcrProduct) "five" 0
     (fun M A f => ¬ Refines { M with fairness := M.fairness.dropLast } A f) :=
   notRefinesN (fun M A => ({ M with fairness := M.fairness.dropLast }, A)) (by native_decide)
 
 /-- **Strong fairness is needed on a corpus model**: `write_through_cache.spock`, `live`, with
 its two strongly fair actions made weakly fair, does not refine `internal_memory`'s spec. The
 cycle is fair only because those actions are disabled somewhere on it. -/
-theorem writeThroughCacheWeak_notRefines : OfElabRefine (.elab Gen.writeThroughCache memoryDeps) "live" 0
+theorem writeThroughCacheWeak_notRefines : OfElabRefine (Tr.Frontend.ofJson GenG.writeThroughCache) "live" 0
     (fun M A f =>
       ¬ Refines { M with fairness := M.fairness.map fun a => { a with strong := false } } A f) :=
   notRefinesN
@@ -47,26 +48,26 @@ theorem writeThroughCacheWeak_notRefines : OfElabRefine (.elab Gen.writeThroughC
 /-- **`write_through_cache.spock`, `live`, without `weakly_fair(State::serve_mem_q)`, does
 not refine.** -/
 theorem writeThroughCacheDropped_notRefines :
-    OfElabRefine (.elab Gen.writeThroughCache memoryDeps) "live" 0
+    OfElabRefine (Tr.Frontend.ofJson GenG.writeThroughCache) "live" 0
       (fun M A f => ¬ Refines { M with fairness := M.fairness.dropLast } A f) :=
   notRefinesN (fun M A => ({ M with fairness := M.fairness.dropLast }, A)) (by native_decide)
 
 /-- **A spec the model does not refine**: `paxos.spock`, `three_acceptors`, against
 `voting::main` with `next` weakly fair. `paxos` declares no fairness, so it may stop. -/
-theorem paxosSpecStronger_notRefines : OfElabRefine (.elab Gen.paxos [("voting", Gen.voting)])
+theorem paxosSpecStronger_notRefines : OfElabRefine (Tr.Frontend.ofJson GenG.paxos)
     "three_acceptors" 0
     (fun M A f => ¬ Refines M { A with fairness := [⟨false, A.next⟩] } f) :=
   notRefinesN (fun M A => (M, { A with fairness := [⟨false, A.next⟩] })) (by native_decide)
 
 /-- Negative tests: no lasso is found against `ewd840Sync`, `pcrProductStages` and
 `writeThroughCacheLive`. -/
-example : checkElabRefine (.elab Gen.ewd840 [("sync_termination_detection", Gen.syncTerminationDetection)]) "ring_of_3" 0 refuteRefineN =
+example : checkElabRefine (Tr.Frontend.ofJson GenG.ewd840) "ring_of_3" 0 refuteRefineN =
     false := by native_decide
 
-example : checkElabRefine (.elab Gen.pcrProduct pcrDeps) "five" 0 refuteRefineN = false := by
+example : checkElabRefine (Tr.Frontend.ofJson GenG.pcrProduct) "five" 0 refuteRefineN = false := by
   native_decide
 
-example : checkElabRefine (.elab Gen.writeThroughCache memoryDeps) "live" 0 refuteRefineN = false := by
+example : checkElabRefine (Tr.Frontend.ofJson GenG.writeThroughCache) "live" 0 refuteRefineN = false := by
   native_decide
 
 end Pipeline.Proofs.ElabLasso

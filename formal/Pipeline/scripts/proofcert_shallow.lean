@@ -502,7 +502,7 @@ def moduleOf (file : File) (deps : List (String × String × String × File))
     (if safeDeps then
       s!"theorem safe : ∃ M, (elabFull {tree} \"{model}\" (deps := deps)).map (·.model) = .ok M ∧ SafeC M :=\n" ++
       s!"  ⟨{pre}, model_elab, shallow.safeC⟩\n\n"
-    else s!"theorem safe : ElabSafeC {tree} \"{model}\" := ⟨{pre}, model_elab, shallow.safeC⟩\n\n") ++
+    else s!"theorem safe : ElabSafeC (.elab {tree} []) \"{model}\" := ofElab_elab model_elab shallow.safeC\n\n") ++
     s!"end {ns}\n\n#print axioms {ns}.safe\n"
   let w : W := { pre, unfoldAll, fieldPat, splitTac, lay := l }
   let leadsSrc ← leadT.mapM fun lt => do
@@ -519,8 +519,8 @@ def moduleOf (file : File) (deps : List (String × String × String × File))
       defsOf "TypedTLA.Expr" [s!"{pre}LeadP", s!"{pre}LeadQ"] [lt.d.p, lt.d.q] ++
       "set_option maxRecDepth 100000 in\n" ++
       s!"/-- **The predicates of the leads-to are the ones `elabFull` gives** for `{lt.d.name}`. -/\n" ++
-      s!"theorem leads_elab :\n    Except.map (fun r : Elabd => (r.model, r.leads.lookup \"{lt.d.name}\"))\n" ++
-      s!"      (elabFull {tree} \"{model}\") = .ok ({pre}, some ({pre}LeadP, {pre}LeadQ)) := by\n  kernel_rfl\n\n" ++
+      s!"theorem leads_elab :\n    Except.map (fun r : Meaning => (r.model, r.leads.lookup \"{lt.d.name}\"))\n" ++
+      s!"      ((Frontend.elab {tree} []).meaning \"{model}\") = .ok ({pre}, some ({pre}LeadP, {pre}LeadQ)) := by\n  kernel_rfl\n\n" ++
       s!"/-- The leads-to's premise. -/\ndef LP (x : St) : Prop := {T.prop x lt.p}\n" ++ decInst "LP" ++
       s!"\n/-- The leads-to's conclusion. -/\ndef LQ (x : St) : Prop := {T.prop x lt.q}\n" ++ decInst "LQ" ++ "\n" ++
       evEq "lp" s!"{pre}LeadP" "LP" ++ evEq "lq" s!"{pre}LeadQ" "LQ" ++
@@ -537,7 +537,7 @@ def moduleOf (file : File) (deps : List (String × String × String × File))
       "  Pp := LP\n  Qp := LQ\n  p_eq := p_eq\n  q_eq := q_eq\n  stay := stay\n  exit := exit\n\n" ++
       s!"/-- **`{model}` of `{fileName}` has its property `{lt.d.name}`** under its constraint and its\n" ++
       "fairness, by its `inductive` invariant and the ranking it names. -/\n" ++
-      s!"theorem leadsTo : ElabLeadsToFC {tree} \"{model}\" \"{lt.d.name}\" :=\n" ++
+      s!"theorem leadsTo : ElabLeadsToFC (.elab {tree} []) \"{model}\" \"{lt.d.name}\" :=\n" ++
       "  OfElabLeads.of_parts leads_elab leads.leadsToFC\n\n" ++
       s!"end {ns}\n\n#print axioms {ns}.leadsTo\n"
   let multi := refIndices.length > 1
@@ -694,7 +694,7 @@ def moduleOf (file : File) (deps : List (String × String × String × File))
         s!"/-- **`{model}` of `{fileName}` refines its spec** under its constraint, its fairness and the\n" ++
         "spec's, by its `inductive` invariant, the mapping and the ranking it names; the steps into the\n" ++
         "states the constraint excludes simulate too. -/\n" ++
-        s!"theorem refines : Surface.ElabRefinesC Surface.{tree} deps \"{model}\"{kArg} :=\n" ++
+        s!"theorem refines : Surface.ElabRefinesC (.elab Surface.{tree} deps) \"{model}\"{kArg} :=\n" ++
         "  ⟨_, refine_elab, rfl, ref.constrainedRefines, ref.simOut⟩\n\n" ++
         s!"end {nsR}\n\n#print axioms {nsR}.refines\n"
   return { model := modelSrc, shallow := shallowSrc, safe := safeSrc, leads := leadsSrc, refs := refSrcs }
