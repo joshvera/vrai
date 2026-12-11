@@ -43,7 +43,10 @@ conclusion: the match here is up to stuttering, in `EffectSubst.lean` index by i
   labels plus `Reflects`, the hypotheses of `fair_subst`. `hidden_fair_subst_model` is that
   instance for a model without hidden steps, which lands in `M.Fair` of `M.toSpec`;
   `hidden_obs_subst` its transfer of stutter-invariant properties. Both theorems are instances
-  of `hidden_served_subst_seg`.
+  of `hidden_served_subst_seg`, which asks less of the views: they may have different types,
+  and a step the driver's view sees must be seen by the model's between related worlds
+  (`views_agree` gives that from views that agree). `formal/Pipeline`'s `FxModel.served_subst`
+  uses it with the model's view the whole world.
 * Nothing is asked of the hidden steps themselves. They need not terminate
   (`hidden_fair_not_needs_terminates`), and no fairness of `H₁` is assumed. Termination of hidden
   steps (`HiddenTerminates`) is neither needed nor enough. For a behaviour that does not idle it
@@ -331,16 +334,27 @@ theorem SServed.modelCanH {V : Type} {M : EModel E ρ ε Lab} {R : τ₁ → τ�
     M.SServed h₁ v₁ (M.ModelCanH R h₂ H₂ v₂ l) l b :=
   hs.mono fun _ ⟨w₂, t, hR, hreach, hen⟩ => hr _ w₂ t hR hreach hen
 
+/-- Views that agree on related worlds see the same steps. -/
+theorem views_agree {V : Type} {R : τ₁ → τ₂ → Prop} {v₁ : ρ × τ₁ → V} {v₂ : ρ × τ₂ → V}
+    (hv : ∀ w₁ w₂, Prog.World R w₁ w₂ → v₁ w₁ = v₂ w₂) (w₁ w₁' : ρ × τ₁) (w₂ w₂' : ρ × τ₂)
+    (hR : Prog.World R w₁ w₂) (hR' : Prog.World R w₁' w₂') (hne : v₁ w₁' ≠ v₁ w₁) :
+    v₂ w₂' ≠ v₂ w₂ := by
+  rw [← hv _ _ hR', ← hv _ _ hR]
+  exact hne
+
 /-- **Fair substitution, for any match of the hidden steps.** The common proof of
 `hidden_served_subst` and `hidden_served_substH`. `hseg` matches a hidden step of `h₁` by a
 segment of steps of `M[h₂]` that keep the workload state, and gives `Q l` of the driver's world
-wherever the model can take `l` at a state of the segment before its last. -/
-theorem hidden_served_subst_seg {V : Type} {R : τ₁ → τ₂ → Prop} {h₁ : Handler E τ₁ ε}
+wherever the model can take `l` at a state of the segment before its last. The views need not
+have one type: `hv` asks only that a step the driver's view sees is seen by the model's between
+related worlds (views that agree on related worlds, `views_agree`, are the usual case). -/
+theorem hidden_served_subst_seg {V₁ V₂ : Type} {R : τ₁ → τ₂ → Prop} {h₁ : Handler E τ₁ ε}
     {h₂ : Handler E τ₂ ε} {I₁ : τ₁ → Prop} {I₂ : τ₂ → Prop} {H₁ : τ₁ → τ₁ → Prop}
-    {H₂ : τ₂ → τ₂ → Prop} {v₁ : ρ × τ₁ → V} {v₂ : ρ × τ₂ → V} {wf sf : Lab → Prop}
+    {H₂ : τ₂ → τ₂ → Prop} {v₁ : ρ × τ₁ → V₁} {v₂ : ρ × τ₂ → V₂} {wf sf : Lab → Prop}
     {Q : Lab → ρ × τ₁ → Prop} (M : EModel E ρ ε Lab) (hh : Prog.HSim R h₁ h₂)
     (hl : ∀ l, wf l ∨ sf l → l ∈ M.labels) (hI : ∀ t₁, I₁ t₁ → ∃ t₂, I₂ t₂ ∧ R t₁ t₂)
-    (hv : ∀ w₁ w₂, Prog.World R w₁ w₂ → v₁ w₁ = v₂ w₂)
+    (hv : ∀ w₁ w₁' w₂ w₂', Prog.World R w₁ w₂ → Prog.World R w₁' w₂' →
+      v₁ w₁' ≠ v₁ w₁ → v₂ w₂' ≠ v₂ w₂)
     (hr : ∀ l, wf l ∨ sf l → M.ReflectsInto R h₂ v₂ (Q l) l)
     (hseg : ∀ w₁ w₁' w₂, Prog.World R w₁ w₂ → hiddenStep H₁ w₁ w₁' →
       ∃ w₂' m g, Prog.World R w₁' w₂' ∧
@@ -386,9 +400,7 @@ theorem hidden_served_subst_seg {V : Type} {R : τ₁ → τ₂ → Prop} {h₁ 
             (P := fun i : {l : Lab // wf l ∨ sf l} => some l = some i.1)
             (Or.inl (Or.inl ⟨l, hlm, hs₂⟩)) (fun i hi => by
               cases hi
-              refine ⟨hs₂, ?_⟩
-              rw [← hv _ _ hR', ← hv _ _ hR]
-              exact hne) hQ
+              exact ⟨hs₂, hv _ _ _ _ hR hR' hne⟩) hQ
           exact ⟨a', m, g, hR', hseg, h1, h2⟩
         | none =>
           have noC : ∀ {a' : ρ × τ₂} (i : {l : Lab // wf l ∨ sf l}),
@@ -449,7 +461,7 @@ theorem hidden_served_substH {V : Type} {R : τ₁ → τ₂ → Prop} {h₁ : H
     ∃ b₂ : Behavior (ρ × τ₂), M.HFair h₂ I₂ H₂ v₂ wf sf b₂ ∧
       ∃ f, Leslie.StutterExpands f (fun n => (b₂ n).1) (fun k => (b₁ k).1) ∧
         ∀ k, Prog.World R (b₁ k) (b₂ (f k)) := by
-  refine hidden_served_subst_seg M hh hl hI hv (fun l h => (hr l h).reflectsInto)
+  refine hidden_served_subst_seg M hh hl hI (views_agree hv) (fun l h => (hr l h).reflectsInto)
     (fun w₁ w₁' w₂ hR hhid => ?_) hb hwf hsf
   obtain ⟨t₂', hs₂, hR'⟩ := hH _ _ _ hR.2 hhid.2
   obtain ⟨n, c, h0, hcn, hc⟩ := Prog.reach_chain hs₂
@@ -488,7 +500,7 @@ theorem hidden_served_subst {V : Type} {R : τ₁ → τ₂ → Prop} {h₁ : Ha
     ∃ b₂ : Behavior (ρ × τ₂), M.HFair h₂ I₂ H₂ v₂ wf sf b₂ ∧
       ∃ f, Leslie.StutterExpands f (fun n => (b₂ n).1) (fun k => (b₁ k).1) ∧
         ∀ k, Prog.World R (b₁ k) (b₂ (f k)) := by
-  refine hidden_served_subst_seg M hh hl hI hv hr (fun w₁ w₁' w₂ hR hhid => ?_) hb hwf hsf
+  refine hidden_served_subst_seg M hh hl hI (views_agree hv) hr (fun w₁ w₁' w₂ hR hhid => ?_) hb hwf hsf
   obtain ⟨t₂', hs₂, hR'⟩ := hH _ _ _ hR.2 hhid.2
   have hstep : (M.hspec h₂ I₂ H₂).next w₂ (w₂.1, t₂') ∨ w₂ = (w₂.1, t₂') := by
     rcases hs₂ with hs₂ | rfl

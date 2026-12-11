@@ -444,7 +444,7 @@ reaches is not refused.
 | S3c | Effects: the discipline as a hypothesis of `FxSafe` and `FxRefines`, decided on `elabFx`'s output (a translation of `FAct` into `formal/Discipline`'s terms, or `FAct` lowered to IR with operation marks and the existing translator), so a verdict about a model that breaks the discipline proves nothing. Operation marks are then computed in Lean, not read from spock's IR. |
 | S4a | `check` gates the elaborator: `OfElab` requires `Surface.check` to accept the model, and the two AST mirrors (`formal/Surface` with spans, `Pipeline/Surface/Ast` without) become one. Coordinated with the thread merging Leo's syntax changes. |
 | S4b | Refinement: reject an abstract step that matches and then errs, in Pipeline's `Refines` and in spock (decision 6). |
-| S4c | Liveness across handlers: a scoping proposal only. Liveness transfers only to handlers that eventually serve every operation (`Served`, `EffectSubstHidden.lean`). |
+| S4c | Liveness across handlers. Liveness transfers to a conforming handler for a driver that serves the model's fairness actions (`Served` relative to `ModelCan`, `EffectSubstHidden.lean`); implemented, see below. |
 | S4d | Widen the elaborator by census: bit-vector casts, the remaining scope limits. |
 
 ### Status of S3 (Dec 10)
@@ -515,48 +515,140 @@ about 10% on ewd998 N=3 with its refinement (1,520,618 states, 8.1 s against 7.3
 image (Josh's choice, Dec 10) it takes 7.0 s against 7.0 s, and the other refinements show no
 change. Not covered: `spock prove` and the GPU backend do not check `images`.
 
-### S4c: liveness across handlers (proposal, not built)
+### S4c: liveness across handlers (implemented, Dec 11)
 
 Purpose: say what a liveness verdict about a model with effects gives for a handler other than
-the model's own. Today `FxRefines.transfers` gives the safety part of a refinement only, and no
-temporal property is stated of the effect form. The proof checks liveness on `F.subst` (the
-model with its own handler substituted); spock does the same.
+the model's own. The proof checks liveness on `F.subst` (the model with its own handler
+substituted); spock does the same. Before S4c, `FxRefines.transfers` gave the safety part of a
+refinement only, and no temporal property was stated of the effect form. Code:
+`formal/Pipeline/Pipeline/FxLive.lean`, `FxModel.lean` (labels), `Surface/Verify.lean`,
+`Proofs/ElabFx.lean`; one hypothesis weakened in `formal/Composed/Composed/EffectSubstHidden.lean`.
 
-Target statement, for a driver behaviour `b` under a handler `h` that conforms to the model's
-(`F.Conforms R h t₀`):
+Decision (Josh, Dec 11): `Q := ModelCan`. The driver's obligation is stated relative to what
+the *model's* handler can do, so no `Reflects` obligation falls on the handler; the driver's
+own `WF`/`SF` with `Reflects` per handler (the TLA reading) is not built.
 
-    FxProps.transfers : FxProps F → F.Conforms R h t₀ → F.Behavior h t₀ b →
-      (∀ i, Served F.emodel h v (ModelCan R (hdOf F.cfg F.ops) v (.fair i)) (.fair i) b) →
-      ∀ φ ∈ F.props, φ.SatOn b        -- on the workload's states, up to stuttering
+Proved, for a driver behaviour `b` under a handler `h` over any state type that conforms to
+the model's (`F.Conforms R h t₀`), and a view `v` of the driver's worlds:
 
-`Served Q l b` (`formal/Composed/EffectSubstHidden.lean`): if `Q` holds from some point on, a
-step of label `l` follows. With `Q := ModelCan` (the model's handler, from a related world, can
-take `l`) no `Reflects` obligation is needed (`hidden_modelCan_subst`). With `Q` the driver's
-own enabledness it is the driver's `WF(l)`, but then `Reflects` must be shown of the handler,
-and it fails for handlers that enable a label by a hidden step (`hidden_fair_needs_reflect`).
-`Served` cannot be dropped: a lossy handler that conforms and never delivers starves the ring
-(`hidden_fair_needs_served`). It is an assumption about the driver and its scheduler that no
-finite log refutes; spock can at most report starvation in a trace as a warning.
+    FxProps.transfers : FxProps F → F.Conforms R h t₀ → FxModel.Sees R v → F.Behavior h t₀ b →
+      F.Served R h v b → ∀ φ ∈ F.props, φ.SatOn F b
 
-Work, in order (about 7–8 days):
+    FxRefines.transfers_fair : FxRefines F A f → FxFair F → F.Conforms R h t₀ →
+      FxModel.Sees R v → F.Behavior h t₀ b → F.Served R h v b →
+      ∃ α g, A.FairBehavior α ∧ StutterMap g ∧
+        ∀ n, evalM F.cfg .empty (Model.env (b (g n)).1) f = .ok (α n)
 
-1. Labels per fairness action. `FxModel.emodel` has the labels `init` and `next`; add
-   `fair i` with the `i`-th fairness `FAct`, and prove `fair_iff`: `WF`/`SF` of `fair i` on the
-   worlds of `F.Behavior (hdOf F.cfg F.ops)` is the `i`-th `FairOn` of `F.subst`, as
-   `behavior_iff` does for `next` (2 days).
-2. The lockstep instance of `hidden_served_subst` (`H := ⊥`): a driver behaviour that serves
-   every fair label has a fair behaviour of `F.subst` with the same workload states up to
-   stuttering (1–2 days).
-3. `Temp.Sat` is invariant under stuttering (`Temp` has no next operator, `<<A>>` asks a
-   state change), so the properties `Props.lean` proves of `F.subst` hold of the driver (2 days).
-4. The whole refinement: `FxRefines.transfers_fair` from 2 and `refines_subst_fair` (1 day).
-5. Evidence: token ring `live` over every `Served` handler, kernel-checked; the lossy ring
-   that never delivers as the negative (1 day).
+- `F.Served R h v b`: for each fairness action `i` of the model, `Served` (weak) or `SServed`
+  (strong) of the label `fair i`, relative to `ModelCan R (hdOf F.cfg F.ops) id (.fair i)`: if
+  the model's handler could take `fair i`, changing its world, from a world related to the
+  driver's from some point on (infinitely often, for strong fairness), a step of `fair i` that
+  `v` sees follows.
+- `φ.SatOn F b`: `Temp.Sat` of `φ` on the workload's states of `b`. The conclusion is exact,
+  not up to stuttering, because the properties are stutter-invariant; the refinement's image
+  is a fair behaviour of the spec up to stuttering (`StutterMap g`: monotone, onto, steps of
+  at most one).
+- `FxProps F`: the link's hypotheses, `FxFair F`, every property guarded, and each property
+  lifted to the paired states (`Temp.fx`) holds of every fair behaviour of `F.subst`.
+  `verifyFxPropsK`/`N` decide it with S3b's checker.
 
-Not in scope: handlers with hidden steps (`FxModel` has none; `hidden_served_substH` applies
-when it gets them), liveness under constraints, liveness on symmetry representatives.
-Decision needed: `Q := ModelCan` (recommended: no handler obligation beyond `Served`) or the
-driver's own `WF`/`SF` plus `Reflects` (the TLA reading, with an obligation per handler).
+The work list, as built:
+
+1. Labels. `FxModel.emodel` has `fair i` per fairness action. `FxModel.fair_iff`: `WF`/`SF` of
+   `fair i` (a step that changes the world) under the model's handler is `WeakFair`/`StrongFair`
+   of the `i`-th fairness action of `F.subst`; `fairOn_iff` per declared condition.
+2. Lockstep instance. `FxModel.served_subst`: a served behaviour has a fair behaviour of
+   `F.subst` with the same workload states up to stuttering and related handler states.
+3. Stuttering. `Temp.sat_stutter`, `Temp.sat_stutterRefines`: `Temp.Sat` is invariant under
+   stuttering for formulas whose step predicates all stand under a temporal operator
+   (`Temp.guarded`). `Temp.fx`, `fx_sat`: the property on `F.subst`'s pairs is the property on
+   the workload's states.
+4. `FxRefines.transfers_fair`, from 2 and `Refines`.
+5. Evidence, kernel-checked (`decide +kernel`, Lean's three axioms): `token_ring.spock` `live`
+   over every served handler (`tokenRingLive_transfers_fair`); the negative
+   `tokenRingLive_needs_served`: under `Lossy` itself, which conforms, the behaviour that sends
+   the token and then never delivers is not served and maps onto no fair behaviour of
+   `ring_spec::main`. `tokenRingLive_arrives_transfers`: `FxProps.transfers` on `live` with the
+   property "no holder leads to one holder".
+
+Deviations from the proposal:
+
+- **Sub-action hypothesis** (`FxFair.sub`, `Model.FairSub`): at the reachable states of
+  `F.subst`, every step of a fairness action is a step of `next`. The matched behaviour takes
+  the model's `fair i` where the driver took a step of `fair i`; a simulation matches each run
+  on its own, so without the hypothesis that step need not be a `next` step. Decided per
+  reachable state (`fairSubOn`); it holds of `live`. The proposal did not have it.
+- **The view.** The proposal wrote one `v` for both sides. The model's view must be the whole
+  world, or fairness of `fair i` is not `F.subst`'s condition (a fairness action that changes
+  only the handler's state is the counterexample). The driver's view is any `v` with
+  `Sees R v`: worlds with the same workload state whose handler states relate to one handler
+  state of the model look the same. `Prod.fst` always qualifies. For this,
+  `hidden_served_subst_seg`'s hypothesis that the views agree on related worlds became: a
+  step the driver's view sees is seen by the model's. `hidden_served_subst` and
+  `hidden_served_substH` are unchanged.
+- **Guarded formulas.** `Temp.Sat` is not stutter-invariant for a step predicate at the top
+  of a formula (it reads the first step). `FxProps` asks `Temp.guarded`; every shape S3b's
+  checker decides is guarded.
+- **Strong fairness** is `SServed`, weak `Served`; the proposal wrote `Served` for both.
+- **The fairness actions' syntactic check** is a separate `F.fwfB`, not part of `F.wfB`, so
+  `FxSafe` and `FxRefines` are unchanged.
+
+Not done:
+
+- No corpus model with effects declares a temporal property. `elabFx` fills `FxModel.props`
+  and `Surface.ElabPropsFx` states `FxProps` of a file, but it is proved of none; the
+  `arrives` property is built in Lean from `live`'s invariant. No `pipeline` command, no CI
+  row, and `fxdiff` does not compare the properties.
+- `Served` is an assumption about the driver and its scheduler that no finite log refutes;
+  nothing establishes it. spock can at most report starvation in a trace as a warning (not
+  built).
+- Handlers with hidden steps (`FxModel` has none; `hidden_served_substH` applies when it gets
+  them), liveness under constraints, liveness on symmetry representatives.
+- The driver's own `WF`/`SF` plus `Reflects` (`hidden_fair_subst`) is not instantiated.
+
+Base: vrai 9ca873a, branch `s4c`; Lean 4.36.0. spock, TLC and Apalache are
+not involved: the statements are about `elabFx`'s output and are checked by Lean's kernel.
+
+### Elab encodings the lowering check needed (implemented, Dec 11)
+
+Purpose: the lowering check (F0020) proves that where spock's IR answers, `elabModel` agrees.
+Three encodings of `elabModel` erred where the IR answers; each is changed so that an IR
+answer is an answer of `elab` with the same value. The corpus census (258 of 285 models) and
+the diff do not change: no corpus model reaches the cases.
+
+- **Set operations.** `len` of a set or map, `subsets`, `flatten` and `maps(D, R)` were
+  recursive functions over the set (`Surface/SetOps.lean`, removed), one call per element, so
+  a set of more than `recDepth` (100,000) elements erred; spock's sets hold 2^24. They are now
+  constructors of Typed TLA, `setCard`, `powerset`, `bigUnion` and `setMaps`, evaluated on the
+  set's list of elements (`TypedTLA/Eval.lean`: `flattenSets`, `powersetVals`, `mapsVals`),
+  with no bound of their own. `len` no longer enumerates a closed element type. Each has a
+  typing rule, cases in `type_soundness` and `wd_adequacy`, a theorem that states its members
+  (`mem_flattenSets`, `mem_powersetVals`, `mem_mapsVals`), an IR lowering (the builtins `len`
+  behind a check that the value is a set, `subsets`, `unionAll`, `maps`) and a case in `sim_e`
+  (`sim_setCard`, `sim_powerset`, `sim_bigUnion`, `sim_setMaps`). `recDepth` bounds only the
+  model's own recursive functions, as before.
+
+- **`lo..<n`.** It was `lo..=n-1`, and for an `n` that is not a literal `n - 1` is a checked
+  subtraction, which errs at the least 64-bit integer, where spock's `RangeSetExcl` is the
+  empty set. As a set it is now `lo..=n` without `n` (`rangeExcl`: `setDiff` of the `rangeSet`
+  and `{n}`; a literal `n` whose predecessor is a 64-bit integer is still decremented in
+  place). As a type, whose bounds are closed, `lo..<n` has no value when `n` evaluates to the
+  least 64-bit integer (`exclBounds`); spock errs there, on the constant `n - 1` of the type.
+
+- **`sum x in S { e }`** over a closed set was the right fold `e1 + (e2 + (.. + 0))`. spock
+  adds from 0, one summand at a time in the order of the set's values, and checks each
+  partial sum (`compile.rs`, `SumOf`; `SpockIR.evalF`, `sumOf`), so under checked integers
+  the two differed: on the summands -1, `i64::MAX`, 1 spock answers `i64::MAX` and the right
+  fold errs. It is now the left fold `((0 + e1) + e2) + ..` over the elements in the order of
+  their values (`closedElems`), with spock's partial sums. Not done: a sum over a set that is
+  not closed, or with several binders, is rejected as before.
+
+Evidence: `ci/overflow/overflow.spock` has the models `below_least` (`0..n` at the least
+64-bit integer), `partial_sums` (the summands -1, 1, `i64::MAX`) and `set_sizes`. spock's IR
+answers on each. Before the change the diff reported `elab errs, spock does not` on the first
+two; now it agrees on all three, and `overflowBelowLeast`, `overflowPartialSums` and
+`overflowSetSizes` (`Proofs/Mode.lean`, kernel) prove them safe. A set of 200,000 elements,
+more than `recDepth`, has its `len` (checked by the diff on a model outside the corpus).
 
 ## Status after S2
 

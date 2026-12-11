@@ -23,6 +23,49 @@ impl State {
     fn positive(self) -> Bool {
         self.x > 0
     }
+
+    // F0019: where spock answers and a first reading of the construct overflows.
+
+    action init_above_least() -> State {
+        State { x: -9223372036854775807 }
+    }
+
+    // `0..n` with `n` the least 64-bit integer is the empty set; `0..=n-1` would compute
+    // `n - 1`.
+    action below_least(self) -> State {
+        let n = self.x - 1;
+        require (0..n).is_empty();
+        State { x: self.x }
+    }
+
+    action init_zero() -> State {
+        State { x: 0 }
+    }
+
+    // spock adds in the order of the values and checks each partial sum: -1, 0, i64::MAX.
+    // From the right, `1 + i64::MAX` overflows.
+    action partial_sums(self) -> State {
+        require self.x == 0;
+        State { x: sum v in {9223372036854775807, -1, 1} { v } }
+    }
+
+    // `len`, `subsets`, `flatten` and `maps`: 3 + 4.
+    action set_sizes(self) -> State {
+        require self.x == 0;
+        State { x: {1, 2, 3}.subsets().flatten().len() + maps({1, 2}, {false, true}).len() }
+    }
+
+    fn negative(self) -> Bool {
+        self.x < 0
+    }
+
+    fn zero_or_greatest(self) -> Bool {
+        self.x == 0 || self.x == 9223372036854775807
+    }
+
+    fn zero_or_seven(self) -> Bool {
+        self.x == 0 || self.x == 7
+    }
 }
 
 model doubling {
@@ -36,5 +79,26 @@ model bounded {
     init = State::init;
     next = State::double_below;
     invariants = [State::positive];
+    deadlock = false;
+}
+
+model below_least {
+    init = State::init_above_least;
+    next = State::below_least;
+    invariants = [State::negative];
+    deadlock = false;
+}
+
+model partial_sums {
+    init = State::init_zero;
+    next = State::partial_sums;
+    invariants = [State::zero_or_greatest];
+    deadlock = false;
+}
+
+model set_sizes {
+    init = State::init_zero;
+    next = State::set_sizes;
+    invariants = [State::zero_or_seven];
     deadlock = false;
 }

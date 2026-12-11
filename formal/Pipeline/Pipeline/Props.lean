@@ -14,8 +14,11 @@ and the binders of `all` and `exists`, and `Temp.Sat` its meaning on a behaviour
 `[A]_state` (a stutter satisfies it) where the nearest temporal operator above it, once
 negations are pushed to the predicates, is `always`, and `<<A>>_state` (a stutter does not)
 where it is `eventually`. `Temp.Sat` carries that polarity: `true` under `always`, `false`
-under `eventually`, flipped by a negation and by the left of an implication. Every formula is
-then insensitive to stuttering.
+under `eventually`, flipped by a negation and by the left of an implication. A formula whose
+step predicates all stand under a temporal operator is then insensitive to stuttering
+(`Temp.sat_stutterRefines`, `Pipeline/FxLive.lean`); a step predicate at the top of a formula
+reads the behaviour's first step and is not. Every shape the checker decides is of the
+first kind.
 
 **Errors.** A predicate that errs is not `true`. The checker below asks for no more: it
 proves `Holds` from what evaluates to `true`. (spock stops at an error; `SafeC` and the

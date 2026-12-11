@@ -2,7 +2,6 @@ import Pipeline.Layout
 import Pipeline.FxModel
 import Pipeline.Surface.Ast
 import Pipeline.Surface.SeqOps
-import Pipeline.Surface.SetOps
 import Pipeline.Temp
 import Pipeline.Surface.Handles
 
@@ -28,15 +27,16 @@ it needs to choose a layout. It does not type-check: it is meant for files spock
 * **Constants** are inlined where they are used.
 * **Declared types**: the ranges in the state's type become the first invariant.
 * **`let x = one_of(maps(D, R))`** is one `oneOf` over `R` per element of a closed `D`, and a
-  choice from `Sets.maps D R` otherwise; **`s.len()`** is a sum over the values of an
-  enumerable element type, and `Sets.card` otherwise.
+  choice from `setMaps D R` otherwise.
 * **Constraints, step properties, the terminal predicate** (M10) go to `Model.constraints`,
   `stepConstraints`, `stepProps` and `terminal`, whose meaning is `SafeC`
   (`Pipeline/Constrained.lean`). A predicate of a step is over `self` and `next`.
-* **`subsets`, `flatten`, `maps(D, R)` as a set, a comprehension whose outer binder ranges
-  over a set that cannot be written out** are recursive functions over the set
-  (`Surface/SetOps.lean`). **`enabled(a)`** is the action `a` read as a predicate
-  (`enabledOf`). **A match** with nested, literal or tuple patterns is read arm by arm.
+* **`len`, `subsets`, `flatten`, `maps(D, R)` as a set** are Typed TLA's `setCard`,
+  `powerset`, `bigUnion` and `setMaps`: operations of the core on a set of any size, which
+  spend no recursion depth. **A comprehension whose outer binder ranges over a set that
+  cannot be written out** is the `bigUnion` of a comprehension. **`enabled(a)`** is the
+  action `a` read as a predicate (`enabledOf`). **A match** with nested, literal or tuple
+  patterns is read arm by arm.
 * **A model without `init` and `next`** has no states; its verdict is `Assumed`.
 
 * **Effects** (M11). `elabModel` inlines a bound interface's handler: an operation is a call
@@ -283,6 +283,16 @@ def decr : TExpr → TExpr
   | .intLit n => .intLit (n - 1)
   | e => .sub e (.intLit 1)
 
+/-- The set `lo..<hi`: `lo..=hi-1` where `hi` is a literal and `hi - 1` a 64-bit integer, and
+otherwise `lo..=hi` without `hi`. Under checked integers `hi - 1` errs at the least 64-bit
+integer, where spock's `RangeSetExcl` is the empty set. -/
+def rangeExcl (lo hi : TExpr) : TExpr :=
+  match hi with
+  | .intLit n =>
+    if TypedTLA.inI64b (n - 1) then .rangeSet lo (.intLit (n - 1))
+    else .setDiff (.rangeSet lo hi) (setOf [hi])
+  | _ => .setDiff (.rangeSet lo hi) (setOf [hi])
+
 mutual
 /-- A value as a literal. -/
 def quote : TypedTLA.Val → Option TExpr
@@ -306,6 +316,13 @@ def recDepth : Nat := 100000
 /-- The mode of an elaborated model: checked 64-bit integers, as spock's engine, and spock's
 recursion depth. -/
 def elabCfg : TypedTLA.Cfg := { ints := .checked64, fuel := recDepth }
+
+/-- The inclusive bounds of the range type `lo..<hi`, whose bounds are closed. Where `hi` is
+the least 64-bit integer the type has no value (`1..=0`): `hi - 1` would err. -/
+def exclBounds (lo hi : TExpr) : TExpr × TExpr :=
+  match TypedTLA.evalM elabCfg .empty (fun _ => none) hi with
+  | .ok (.int n) => if TypedTLA.inI64b (n - 1) then (lo, decr hi) else (.intLit 1, .intLit 0)
+  | _ => (lo, decr hi)
 
 /-- The elements of a closed set expression, as literals. -/
 def closedElems (what : String) (e : TExpr) : E (List TExpr) :=
@@ -385,10 +402,6 @@ structure Bound where
   cx : Cx
   lets : List (String × TExpr) := []
   typed : Bool := false
-
-/-- The number of elements of the set `s`, all of them among `elems`. -/
-def cardOf (elems : List TExpr) (s : TExpr) : TExpr :=
-  elems.foldr (fun e acc => .add (.ite (.mem e s) (.intLit 1) (.intLit 0)) acc) (.intLit 0)
 
 structure CtorInfo where
   name : String
@@ -498,7 +511,9 @@ def resolveTy : Nat → Cx → TypeExpr → E Ty
     | .range lo hi inclusive =>
       let (l, _) ← elabE fuel cx.top .int lo
       let (h, _) ← elabE fuel cx.top .int hi
-      return .range l (if inclusive then h else decr h)
+      if inclusive then return .range l h
+      let (l, h) := exclBounds l h
+      return .range l h
     | .path ["Bool"] [] => return .bool
     | .path ["Int"] [] => return .int
     | .path ["Set"] [a] => return .set (← resolveTy fuel cx a)
@@ -781,7 +796,7 @@ def elabQuant : Nat → Cx → Bool → List Binder → Block → E TExpr
 
 /-- The union of `leaf` over binders. A binder over a type whose values can be written out is
 unrolled, and its set, if it has one, is tested for each value; over any other set it is
-`Sets.bigUnion` of a comprehension. -/
+`bigUnion` of a comprehension. -/
 def elabUnion : Nat → Cx → List Binder → (Cx → E (TExpr × Ty)) → E (TExpr × Ty)
   | 0, _, _, _ => fuelErr
   | fuel + 1, cx, binders, leaf => do
@@ -796,7 +811,7 @@ def elabUnion : Nat → Cx → List Binder → (Cx → E (TExpr × Ty)) → E (T
           closedElems "a comprehension's outer binder" with
       | .error _ =>
         -- A type that is not enumerable: the union of the inner sets, one per element.
-        return (Sets.bigUnion (.comp b.var b.dom (.boolLit true) (letsE b.lets inner)), t)
+        return (.bigUnion (.comp b.var b.dom (.boolLit true) (letsE b.lets inner)), t)
       | .ok elems =>
       let d := cx.name s!"__d{fuel}"
       let parts := elems.map fun c =>
@@ -1058,7 +1073,7 @@ def elabE : Nat → Cx → Ty → Expr → E (TExpr × Ty)
       let (d, dt) ← elabE fuel cx .any d
       let (r, rt) ← elabE fuel cx .any r
       match dt, rt with
-      | .set k, .set v => return (Sets.maps d r, .set (.map k v))
+      | .set k, .set v => return (.setMaps d r, .set (.map k v))
       | _, _ => throw "maps of something that is not two sets"
     | .call (.path ["enabled"]) [.mk _ a] =>
       -- Whether the action has a step: `elabA`'s action, read as a predicate.
@@ -1124,19 +1139,9 @@ def elabE : Nat → Cx → Ty → Expr → E (TExpr × Ty)
       | .map _ _, "is_empty" => arity 0; return (.eq r .mapEmpty, .bool)
       | .set _, "is_empty" => arity 0; return (.eq r .setEmpty, .bool)
       | .set t, "contains" => arity 1; return (.mem (← arg 0 t) r, .bool)
-      | .set t, "len" =>
-        arity 0
-        -- Over the values of an enumerable type no value leaves, written out; otherwise by
-        -- recursion.
-        match (if t.closedValues then tyDom t else throw "") >>= closedElems "len" with
-        | .ok elems => return (once r (cardOf elems), .int)
-        | .error _ => return (Sets.card r, .int)
-      | .map k _, "len" =>
-        arity 0
-        match (if k.closedValues then tyDom k else throw "") >>= closedElems "len" with
-        | .ok elems => return (once (.mapDom r) (cardOf elems), .int)
-        | .error _ => return (Sets.card (.mapDom r), .int)
-      | .set _, "subsets" => arity 0; return (Sets.powerset r, .set rt)
+      | .set _, "len" => arity 0; return (.setCard r, .int)
+      | .map _ _, "len" => arity 0; return (.setCard (.mapDom r), .int)
+      | .set _, "subsets" => arity 0; return (.powerset r, .set rt)
       | .map k _, "remove" =>
         arity 1
         let (x, m) := (cx.name "__x", cx.name "__m")
@@ -1150,23 +1155,7 @@ def elabE : Nat → Cx → Ty → Expr → E (TExpr × Ty)
         arity 0
         let (x, y) := (cx.name "__x", cx.name "__y")
         return (once r fun s => .choose x s (.forallIn y s (.le (.var y) (.var x))), t)
-      | .set (.set t), "flatten" =>
-        arity 0
-        match (if t.closedValues then tyDom t else throw "") >>= closedElems "flatten" with
-        | .ok elems =>
-          let (x, y) := (cx.name "__x", cx.name "__y")
-          return (once r fun s =>
-            .comp x (setOf elems) (.existsIn y s (.mem (.var x) (.var y))) (.var x), .set t)
-        | .error _ =>
-          -- Sets of a type that is not enumerable: the comprehension itself, unrolled.
-          match recv with
-          | .setOf value binders filter =>
-            elabUnion fuel cx binders fun cx => do
-              let (v, vt) ← elabE fuel cx (.set t) value
-              match filter with
-              | some f => return (.ite (← elabE fuel cx .bool f).1 v .setEmpty, vt)
-              | none => return (v, vt)
-          | _ => return (Sets.bigUnion r, .set t)
+      | .set (.set t), "flatten" => arity 0; return (.bigUnion r, .set t)
       | .seq _, "len" => arity 0; return (Seq.len r, .int)
       | .seq _, "is_empty" => arity 0; return (Seq.isEmpty r, .bool)
       | .seq t, "head" => arity 0; return (Seq.head r, t)
@@ -1285,7 +1274,7 @@ def elabE : Nat → Cx → Ty → Expr → E (TExpr × Ty)
     | .range lo hi inclusive =>
       let (l, _) ← elabE fuel cx .int lo
       let (h, _) ← elabE fuel cx .int hi
-      return (.rangeSet l (if inclusive then h else decr h), .set .int)
+      return (if inclusive then .rangeSet l h else rangeExcl l h, .set .int)
     | .if_ c (.mk stmts tail) (some otherwise) =>
       let (c, _) ← elabE fuel cx .bool c
       let (a, ta) ← elabBlockE fuel cx exp stmts tail
@@ -1302,11 +1291,13 @@ def elabE : Nat → Cx → Ty → Expr → E (TExpr × Ty)
       return (.choose b.var b.dom (letsE b.lets p), b.ty)
     | .quant .choose _ _ => throw "choose with several binders"
     | .quant .sum [b] (.mk stmts tail) =>
-      -- A sum over a closed set, written out.
+      -- A sum over a closed set, written out as spock's engine adds: from 0, one summand at a
+      -- time in the order of the set's values (`closedElems` gives them in that order), so
+      -- that each partial sum is checked where the engine checks it.
       let b ← bindOne fuel cx b
       let elems ← closedElems "sum" b.dom
       let (v, _) ← elabBlockE fuel b.cx .int stmts tail
-      return (elems.foldr (fun c acc => .add (.letIn b.var c (letsE b.lets v)) acc) (.intLit 0), .int)
+      return (elems.foldl (fun acc c => .add acc (.letIn b.var c (letsE b.lets v))) (.intLit 0), .int)
     | .quant .sum _ _ => throw "sum with several binders"
     | .seq es =>
       let hint : Ty := match exp with
@@ -1410,7 +1401,7 @@ def elabBlockA : Nat → Cx → Out → List Stmt → Expr → E FAct
         | _, _ => (.any, .any)
       -- Keys that depend on the state: a choice from the set of the maps.
       let .ok keys := closedElems "maps" d
-        | return .oneOf (cx.name x) (Sets.maps d r)
+        | return .oneOf (cx.name x) (.setMaps d r)
             (← elabBlockA fuel (cx.bind x (.map kt vt)) st rest tail)
       let pick (i : Nat) : String := cx.name s!"{x}#{i}"
       let m := keys.zipIdx.foldl (fun m (k, i) => .mapUpdate m k (.var (pick i))) .mapEmpty
@@ -1916,6 +1907,9 @@ structure FxElabd where
   sig : Sig
   /-- The names of `model.invs`, then of `model.hinvs`. -/
   invNames : List String
+  /-- The names of `model.props`, and why each of the other properties is not modelled. -/
+  propNames : List String := []
+  propErrs : List (String × String) := []
   ignored : List String
 
 /-- The carrier: the one field of the state whose type is a bound interface. A field of type
@@ -1956,8 +1950,8 @@ def elabOp (sig : Sig) (fuel : Nat) (owner : String) (f : FnItem) : E TAction :=
 
 /-- **The effect form of a model**: the workload with its operations (`FxModel.init`,
 `next`, `fairness`), the model's handler (`FxModel.ops`: per operation of each bound
-interface, the action of the struct it is bound to), the invariants over the workload's
-state, and the declared types of the handler's state. In the workload's state the carrier
+interface, the action of the struct it is bound to), the invariants and the temporal
+properties over the workload's state, and the declared types of the handler's state. In the workload's state the carrier
 field holds `preE`; so does every local the source binds to a handle. -/
 def elabFxEntries (items : List Item) (entries : List ModelEntry) (deps : List (String × File) := [])
     (fuel : Nat := defaultFuel) : E FxElabd := do
@@ -2010,8 +2004,9 @@ def elabFxEntries (items : List Item) (entries : List ModelEntry) (deps : List (
   return {
     model := { ops := ops.flatten, assumes := c.assumes, init := c.init, next := c.next
                invs := typeOk ++ c.invs, hinvs := handlerOk.toList
-               deadlock := c.deadlock, fairness, cfg := elabCfg }
+               deadlock := c.deadlock, fairness, props := c.props.map (·.2), cfg := elabCfg }
     state := c.state, carrier, fields := n, sig := c.sig, ignored := c.ignored
+    propNames := c.props.map (·.1), propErrs := c.propErrs
     invNames := typeOk.map (fun _ => typesName) ++ c.invNames ++
       handlerOk.toList.map fun _ => handlerTypesName }
 

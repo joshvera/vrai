@@ -16,6 +16,10 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   -- M3: the lowering to spock_ir and its adequacy, and the verdicts through the IR
   ``Pipeline.IR.cmp_enc, ``Pipeline.IR.enc_inj, ``Pipeline.IR.EnvRel.put_fresh,
   ``Pipeline.IR.sim_e, ``Pipeline.IR.sim_a, ``Pipeline.IR.lowerModel_lowers,
+  -- F0019: set cardinality, union of all, powerset and maps as operations of the core
+  ``TypedTLA.mem_flattenSets, ``TypedTLA.mem_powersetVals, ``TypedTLA.mem_mapsVals,
+  ``Pipeline.IR.sim_setCard, ``Pipeline.IR.sim_bigUnion, ``Pipeline.IR.sim_powerset,
+  ``Pipeline.IR.sim_setMaps,
   ``Pipeline.IR.checkIR_sound, ``Pipeline.IR.verifyIR_sound,
   ``Pipeline.Proofs.tokenRing33IR, ``Pipeline.Proofs.paxosOneIR,
   ``Pipeline.Proofs.lostUpdateOneIR, ``Pipeline.Proofs.lostUpdateTwo_ir,
@@ -113,6 +117,8 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.Proofs.gaussShallow_unsafe, ``Pipeline.Proofs.gaussFour,
   ``Pipeline.Proofs.wideMath, ``Pipeline.Proofs.wideChecked_unsafe,
   ``Pipeline.Proofs.overflowDoubling, ``Pipeline.Proofs.overflowBounded,
+  ``Pipeline.Proofs.overflowBelowLeast, ``Pipeline.Proofs.overflowPartialSums,
+  ``Pipeline.Proofs.overflowSetSizes,
   -- M9: the exact machine-closure test
   ``Pipeline.holds_of_fairT, ``Pipeline.closedB_sound, ``Pipeline.fairT_of_holds,
   ``Pipeline.closedB_complete, ``Pipeline.closedB_iff,
@@ -172,7 +178,24 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.Proofs.ElabFx.tokenRingLiveSafe, ``Pipeline.Proofs.ElabFx.tokenRingBag_transfers,
   ``Pipeline.Proofs.ElabFx.mutantsBag, ``Pipeline.Proofs.ElabFx.dupUnsafe,
   ``Pipeline.Proofs.ElabFx.dupNotFxSafe, ``Pipeline.Proofs.ElabFx.dupNotConforming,
-  ``Pipeline.Proofs.ElabFx.strictBag, ``Pipeline.Proofs.ElabFx.strictLossyStrands]
+  ``Pipeline.Proofs.ElabFx.strictBag, ``Pipeline.Proofs.ElabFx.strictLossyStrands,
+  -- S4c: liveness across handlers. Fairness labels, stuttering, the served driver's match,
+  -- what a liveness verdict transfers, and the behaviour that is not served
+  ``Pipeline.fair_map, ``Pipeline.FxModel.step_fair_iff, ``Pipeline.FxModel.fair_iff,
+  ``Pipeline.FxModel.fairOn_iff, ``Pipeline.Temp.sat_stutter, ``Pipeline.Temp.sat_guarded,
+  ``Pipeline.Temp.sat_stutterRefines, ``Pipeline.fx_sat, ``Pipeline.fairSubOn_sound,
+  ``Pipeline.FxModel.served_subst, ``Pipeline.verifyFxFairK_sound,
+  ``Pipeline.FxRefines.transfers_fair, ``Pipeline.FxProps.model, ``Pipeline.FxProps.transfers,
+  ``Pipeline.verifyFxPropsK_sound, ``Pipeline.verifyFxPropsN_sound,
+  ``Pipeline.FxModel.idle_not_served, ``Pipeline.FxModel.idle_unmatched,
+  ``Pipeline.starvesB_sound, ``Pipeline.Surface.elabRefinesFxFairK,
+  ``Pipeline.Surface.ElabRefinesFxFair.transfers_fair,
+  ``Pipeline.Surface.checkElabPropsFx_sound, ``Pipeline.Surface.ElabPropsFx.transfers,
+  ``Pipeline.Proofs.ElabFx.tokenRingLiveFair,
+  ``Pipeline.Proofs.ElabFx.tokenRingLive_transfers_fair,
+  ``Pipeline.Proofs.ElabFx.tokenRingLive_needs_served,
+  ``Pipeline.Proofs.ElabFx.tokenRingLive_arrives,
+  ``Pipeline.Proofs.ElabFx.tokenRingLive_arrives_transfers]
 
 def native : List Lean.Name := [``Pipeline.Proofs.tokenRing55, ``Pipeline.Proofs.tokenRing66,
   ``Pipeline.Proofs.paxosThree, ``Pipeline.Proofs.paxosThreeBallots,

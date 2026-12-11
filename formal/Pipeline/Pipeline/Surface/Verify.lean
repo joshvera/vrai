@@ -8,6 +8,7 @@ import Pipeline.FindLasso
 import Pipeline.Surface.Elab
 import Pipeline.FxVerify
 import Pipeline.Props
+import Pipeline.FxLive
 
 /-!
 # Verdicts about a `.spock` file's syntax tree
@@ -395,6 +396,70 @@ theorem ElabRefinesFx.transfers {file : File} {deps : List (String × File)} {na
               TypedTLA.evalM r.model.cfg .empty (Model.env (b i).1) r.map = .ok (α i) := by
   obtain ⟨r, hr, -, hs⟩ := h
   exact ⟨r, hr, hs.refines, fun _ _ _ _ hc _ hb n => hs.transfers hc hb n⟩
+
+/-- **Refinement `k` of a spock model with effects holds, with the fairness hypotheses of the
+link** (`FxFair`): what `ElabRefinesFxFair.transfers_fair` needs for the liveness part. -/
+def ElabRefinesFxFair (file : File) (deps : List (String × File)) (name : String) (k : Nat := 0) :
+    Prop :=
+  OfElabRefineFx file deps name k fun F A f => A.plain = true ∧ FxRefines F A f ∧ FxFair F
+
+/-- The kernel's verdict. -/
+theorem elabRefinesFxFairK {file : File} {deps : List (String × File)} {name : String}
+    {k fuel : Nat}
+    (h : checkElabRefineFx file deps name k (fun F A f =>
+      A.plain && verifyFxRefineK F A f fuel && verifyFxFairK F fuel) = true) :
+    ElabRefinesFxFair file deps name k :=
+  checkElabRefineFx_sound (fun _ _ _ h => by
+    simp only [Bool.and_eq_true] at h
+    exact ⟨h.1.1, verifyFxRefineK_sound h.1.2, verifyFxFairK_sound h.2⟩) h
+
+/-- **The link's liveness part, on a file's refinement** (F0019 S4c): under every conforming
+handler, every behaviour that serves the model's fairness actions (`FxModel.Served`) maps,
+up to stuttering, onto a fair behaviour of the spec. -/
+theorem ElabRefinesFxFair.transfers_fair {file : File} {deps : List (String × File)}
+    {name : String} {k : Nat} (h : ElabRefinesFxFair file deps name k) :
+    ∃ r, elabRefineFx file deps name k = .ok r ∧
+      ∀ (τ V : Type) (R : τ → TypedTLA.Val → Prop) (hd : Composed.Handler FxOp τ Unit) (t₀ : τ)
+        (v : TypedTLA.Val × τ → V), r.model.Conforms R hd t₀ → FxModel.Sees R v →
+        ∀ b : TypedTLA.Behavior (TypedTLA.Val × τ), r.model.Behavior hd t₀ b →
+          r.model.Served R hd v b →
+          ∃ (α : TypedTLA.Behavior TypedTLA.Val) (g : Nat → Nat), r.spec.FairBehavior α ∧
+            TypedTLA.StutterMap g ∧ ∀ n,
+              TypedTLA.evalM r.model.cfg .empty (Model.env (b (g n)).1) r.map = .ok (α n) := by
+  obtain ⟨r, hr, -, hs, hl⟩ := h
+  exact ⟨r, hr, fun _ _ _ _ _ _ hc hv _ hb hS => hs.transfers_fair hl hc hv hb hS⟩
+
+/-- **The temporal properties of a spock model with effects hold**: `elabFx` reads every
+property, and `FxProps` of its effect form. -/
+def ElabPropsFx (file : File) (name : String) : Prop :=
+  ∃ r, elabFxFull file name = .ok r ∧ r.propErrs = [] ∧ FxProps r.model
+
+/-- `ElabPropsFx`, for the compiler. -/
+def checkElabPropsFx (file : File) (name : String) : Bool :=
+  match elabFxFull file name with
+  | .ok r => r.propErrs.isEmpty && verifyFxPropsN r.model
+  | .error _ => false
+
+theorem checkElabPropsFx_sound {file : File} {name : String}
+    (h : checkElabPropsFx file name = true) : ElabPropsFx file name := by
+  unfold checkElabPropsFx at h
+  split at h
+  · next r hr =>
+    simp only [Bool.and_eq_true, List.isEmpty_iff] at h
+    exact ⟨r, hr, h.1, verifyFxPropsN_sound h.2⟩
+  · cases h
+
+/-- **Liveness across handlers, on a file** (F0019 S4c): the properties hold of the
+workload's states of every behaviour, under every conforming handler, that serves the
+model's fairness actions. -/
+theorem ElabPropsFx.transfers {file : File} {name : String} (h : ElabPropsFx file name) :
+    ∃ r, elabFxFull file name = .ok r ∧
+      ∀ (τ V : Type) (R : τ → TypedTLA.Val → Prop) (hd : Composed.Handler FxOp τ Unit) (t₀ : τ)
+        (v : TypedTLA.Val × τ → V), r.model.Conforms R hd t₀ → FxModel.Sees R v →
+        ∀ b : TypedTLA.Behavior (TypedTLA.Val × τ), r.model.Behavior hd t₀ b →
+          r.model.Served R hd v b → ∀ φ ∈ r.model.props, φ.SatOn r.model b := by
+  obtain ⟨r, hr, -, hs⟩ := h
+  exact ⟨r, hr, fun _ _ _ _ _ _ hc hv _ hb hS => hs.transfers hc hv hb hS⟩
 
 /-! ## Temporal properties under the model's fairness -/
 
