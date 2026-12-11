@@ -118,7 +118,11 @@ jobs:
           path: shards
       - name: per-check kill table
         run: |
-          python3 spock/bench/effects/rq2_mutants.py shards/mutants-all-* --md rq2.md --json rq2.json
+          # The full run gates: 115 of 528 viable mutants survived at 5a659dd. A test that stops
+          # killing a mutant fails the job; lower --max-missed when the count falls.
+          rc=0
+          python3 spock/bench/effects/rq2_mutants.py shards/mutants-all-* --md rq2.md --json rq2.json \
+            --max-missed 115 --min-viable 500 || rc=$?
           cat rq2.md >> "$GITHUB_STEP_SUMMARY"
           echo "## Each half alone" >> "$GITHUB_STEP_SUMMARY"
           python3 spock/bench/effects/rq2_mutants.py shards/mutants-walk-* shards/mutants-typed-* --md rq2-alone.md
@@ -127,7 +131,9 @@ jobs:
           python3 spock/bench/effects/rq2_mutants.py shards/mutants-all-* --alone shards/mutants-walk-* shards/mutants-typed-* \
             --md rq2-split.md --json rq2-split.json
           cat rq2-split.md >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: rq2
           path: rq2.*

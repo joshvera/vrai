@@ -374,8 +374,13 @@ def diff(a):
               "reachable_only": [r["model"] for r in results if r.get("reachable_only")]}
     json.dump({"totals": totals, "models": results}, open(os.path.join(a.work, "diff.json"), "w"), indent=1)
     print(json.dumps(totals))
-    if c["mismatch"] or c["crash"] or c["timeout"]:
-        sys.exit(1)
+    problems = [f"{k}: {c[k]}" for k in ("mismatch", "crash", "timeout") if c[k]]
+    if c["agree"] < a.min_agree:
+        # Every model rejected, an empty AST or IR directory, or a census that accepts nothing
+        # would otherwise pass with nothing compared.
+        problems.append(f"{c['agree']} models agree, fewer than --min-agree {a.min_agree}")
+    if problems:
+        sys.exit("elabdiff diff: " + "; ".join(problems))
 
 # One-token mutations: (pattern, replacement).
 OPS = [(r">=", ">"), (r"<=", "<"), (r"(?<![=!<>-])>(?![=>])", ">="), (r"(?<![=!<>-])<(?![=<])", "<="),
@@ -538,6 +543,8 @@ def main():
     d.add_argument("work"); d.add_argument("--max-states", type=int, default=300)
     d.add_argument("--samples", type=int, default=200); d.add_argument("--timeout", type=int, default=120)
     d.add_argument("--only"); d.add_argument("--allow"); d.add_argument("--spock", default="spock")
+    d.add_argument("--min-agree", type=int, default=1,
+                   help="exit 1 unless at least this many models agree (default 1: never pass on nothing)")
     d.set_defaults(f=diff)
     m = sub.add_parser("mutants"); m.add_argument("pipeline"); m.add_argument("ast_dump")
     m.add_argument("ir_dump"); m.add_argument("specs"); m.add_argument("ir"); m.add_argument("work")

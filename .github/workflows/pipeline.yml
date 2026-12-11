@@ -67,8 +67,9 @@ jobs:
           (cd formal/Pipeline && lake build pipeline)
           python3 ci/elabdiff.py census formal/Pipeline/.lake/build/bin/pipeline ast work-elab
       # game_of_life four_by_four enumerates 65,536 initial grids: 256 s locally, over 300 s on a 4-vCPU runner.
+      # 238 models agree at 5a659dd; the floor catches a run that compares nothing.
       - name: pointwise diff of every accepted model against spock's IR
-        run: python3 ci/elabdiff.py diff formal/Pipeline/.lake/build/bin/pipeline ast ir work-elab --max-states 300 --samples 200 --timeout 900
+        run: python3 ci/elabdiff.py diff formal/Pipeline/.lake/build/bin/pipeline ast ir work-elab --max-states 300 --samples 200 --timeout 900 --min-agree 230
       - name: source mutants of six specs (three with sequences) the diff kills
         run: >
           python3 ci/elabdiff.py mutants formal/Pipeline/.lake/build/bin/pipeline
