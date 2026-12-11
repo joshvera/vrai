@@ -2,23 +2,15 @@
 # (census), the diff rejects them, or spock has no IR for them. CI fails on a refusal
 # not listed here and on a listed model that is compared now (ci/refusals.py).
 # Regenerate with `elabdiff.py diff ... --refused ci/elab_refused.txt --update-refusals`.
-examples_natural_stock__lost_unit  # census: the model setting inductive
-examples_natural_stock__two_units  # census: the model setting inductive
+examples_natural_stock__lost_unit  # census: a type of another file, Nat or a bit vector
+examples_natural_stock__two_units  # census: a type of another file, Nat or a bit vector
 examples_retry_delivery__fair_coin  # census: random
 examples_retry_delivery__scheduler_can_refuse  # census: random
 examples_sensor_trace__hidden_samples  # census: the model setting hidden
 examples_sensor_trace__stale_at_start  # census: the model setting hidden
 examples_sequence_window__clamped_sequence  # census: a type of another file, Nat or a bit vector
 examples_sequence_window__wrap_safe  # census: a type of another file, Nat or a bit vector
-examples_stock_ledger__conserved  # census: the model setting inductive
-examples_stock_ledger__lost_unit  # census: the model setting inductive
 specs_braf__braf  # census: unsupported call (another file's, or a builtin)
-specs_ewd998__proof3  # census: the model setting inductive
-specs_ewd998__proof4  # census: the model setting inductive
-specs_ewd998__proof5  # census: the model setting inductive
-specs_ewd998__proof6  # census: the model setting inductive
-specs_ewd998__proof7  # census: the model setting inductive
-specs_ewd998__proof8  # census: the model setting inductive
 specs_ewd998_chan__trace  # census: the model setting log
 specs_fair_recovery__fair  # census: a match on a value that is not a variant
 specs_fair_recovery__ordinary  # census: a match on a value that is not a variant
