@@ -20,6 +20,10 @@ expression over the step `a`.
 
 What it does not translate yet it refuses with `translator: not yet ..`; operations of an
 effect's handler (the effect form) are refused.
+
+Beyond `elab` (F0019 S4d), each compared with spock's IR by `pipeline trirdiff`: `random`
+(a choice), a `match` as a step on a value that is not a variant or with nested patterns
+(`trArmsSeqA`), and `steps_to`.
 -/
 
 namespace Pipeline.Surface.Tr
@@ -754,6 +758,17 @@ def trCall : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → List S
       | ["enabled"], [.mk _ a] =>
         -- Whether the action has a step: the step read as a predicate.
         return ⟨.bool, ← trA fuel Φ Γ cx _ (Alg.enabled Φ) Out.enabled a⟩
+      | ["steps_to"], [.mk _ a, .mk _ t] =>
+        -- Whether the state `t` is a successor of the action call `a` (S4d; `elab` refuses
+        -- it): `t`'s value, then the predicate that `a` has a step whose value it is.
+        let some (key, recv, args) := calledAction cx a
+          | throw "translator: steps_to of something that is not an action call"
+        let t ← tr fuel Φ Γ cx t
+        let tv := cx.name s!"__t{fuel}"
+        let out : Out Φ (fun Γ => Tm Φ Γ .bool) :=
+          ⟨fun _ v => do return Tm.eq (← v.at t.ty "a step's value") (← varAt tv t.ty)⟩
+        return ⟨.bool, Tm.letIn tv t.tm
+          (← inlineA fuel Φ (Γ.extend tv t.ty) cx _ (Alg.enabled Φ) key recv args out)⟩
       | ["maps"], [.mk _ d, .mk _ r] =>
         -- The set of the maps from `d` to `r`.
         let d ← tr fuel Φ Γ cx d
@@ -901,7 +916,15 @@ def trA : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv → Type
         if stateRecv cx recv then inlineA fuel Φ Γ cx F alg key (some recv) args out else ret
       | none => let _ := m; ret
     | .mk (.match_ scrut arms) _ => trMatchA fuel Φ Γ cx F alg out scrut arms
-    | .mk (.random ..) _ => throw "translator: random"
+    | .mk (.random x s (.mk stmts tail _)) _ =>
+      -- A draw (RFD0012): of the transition system, a choice of a member of the set, then
+      -- the outcome's state. The probabilities are of the probability properties only.
+      let s ← tr fuel Φ Γ cx s
+      let t ← setElem "random" s.ty
+      let v := cx.name x.text
+      let Γv := Γ.extend v t
+      return alg.oneOf v (← s.at (.set t) "random's set")
+        (← out.k Γv (← trBlock fuel Φ Γv (cx.bind x.text) stmts tail))
     | _ => ret
 
 /-- A block of a step: `let`s, choices and guards, then the step. -/
@@ -1031,25 +1054,52 @@ def trMatchA : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv →
   | fuel + 1, Φ, Γ, cx, F, alg, out, scrut, arms => do
     let c ← cx.checkTy scrut.sp
     let s ← tr fuel Φ Γ cx scrut
-    let ctors ← cx.ctorInfo c
-    let pts ← cx.payloadTys c
     let (sv, pv, tmp) := (cx.name "__s", cx.name "__p", cx.name "__m")
-    let sty := Front.sumTy pts
     let Γs := Γ.extend sv s.ty
-    let svO : Open Φ sty := fun Γ' => varAt sv sty
-    let branches ← ctors.zipIdx.mapM fun ((name, fs), i) => do
-      let some (binds, body) := arms.findSome? fun (.mk pat body _) =>
-          (patBinds name (fs.map (·.name)) fuel pat).map (·, body)
-        | throw s!"translator: a match without an arm for {name}"
-      let binds ← binds
-      let ts ← fs.mapM (cx.lay ·.ty)
-      let P := pts.getD i .bool
-      let b ← if binds.isEmpty then trA fuel Φ Γs cx F alg out body else do
-        let Γp := Γs.extend pv P
-        pure (alg.letAct pv (← payloadAt tmp pv pts i svO P Γs)
-          (← trBindsA fuel Φ Γp cx F alg out ts pv binds body))
-      return alg.req (← isCtor tmp pts i svO Γs) b
-    return alg.letAct sv s.tm (alg.any branches)
+    -- A match whose arms are constructors with variables; otherwise arm by arm.
+    let flat : E (F Γ) := do
+      let ctors ← cx.ctorInfo c
+      let pts ← cx.payloadTys c
+      let sty := Front.sumTy pts
+      let svO : Open Φ sty := fun Γ' => varAt sv sty
+      let branches ← ctors.zipIdx.mapM fun ((name, fs), i) => do
+        let some (binds, body) := arms.findSome? fun (.mk pat body _) =>
+            (patBinds name (fs.map (·.name)) fuel pat).map (·, body)
+          | throw s!"translator: a match without an arm for {name}"
+        let binds ← binds
+        let ts ← fs.mapM (cx.lay ·.ty)
+        let P := pts.getD i .bool
+        let b ← if binds.isEmpty then trA fuel Φ Γs cx F alg out body else do
+          let Γp := Γs.extend pv P
+          pure (alg.letAct pv (← payloadAt tmp pv pts i svO P Γs)
+            (← trBindsA fuel Φ Γp cx F alg out ts pv binds body))
+        return alg.req (← isCtor tmp pts i svO Γs) b
+      return alg.letAct sv s.tm (alg.any branches)
+    match flat with
+    | .ok r => return r
+    | .error _ =>
+      return alg.letAct sv s.tm
+        (← trArmsSeqA fuel Φ Γs cx F alg out c s.ty (fun _ => varAt sv s.ty) arms)
+
+/-- A match as a step, arm by arm (S4d; `elab` refuses it): the step of the first arm whose
+pattern matches the value `v` of `check`'s type `c`, as an `if` is: the arm under its
+pattern's condition, the later arms under its negation. After the last arm there is no
+value (spock's matches are exhaustive): the step errs. -/
+def trArmsSeqA : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv → Type) → Alg Φ F → Out Φ F →
+    CTy → (sty : Ty) → Open Φ sty → List _root_.Surface.Arm → E (F Γ)
+  | 0, _, _, _, _, _, _, _, _, _, _ => fuelErr
+  | fuel + 1, Φ, Γ, cx, F, alg, out, c, sty, v, arms => do
+    match arms with
+    | [] => return alg.req (Tm.unreachable .bool) (alg.any [])
+    | .mk (.mk (.or alts) _) body asp :: rest =>
+      trArmsSeqA fuel Φ Γ cx F alg out c sty v (alts.map (_root_.Surface.Arm.mk · body asp) ++ rest)
+    | .mk pat body _ :: rest =>
+      let r ← matchPat fuel cx pat c sty v
+      let b ← wrapLetsA alg r.lets Γ fun Γ' => trA fuel Φ Γ' r.cx F alg out body
+      if r.isTrue then return b
+      let cond ← r.cond Γ
+      return alg.any [alg.req cond b,
+                      alg.req (Tm.not cond) (← trArmsSeqA fuel Φ Γ cx F alg out c sty v rest)]
 
 /-- An arm's step under its bound fields: `let v = fld i n pv` for each, in order. -/
 def trBindsA : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv → Type) → Alg Φ F → Out Φ F → (ts : List Ty) →
