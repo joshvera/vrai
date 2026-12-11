@@ -22,7 +22,7 @@ variable {C : Cx} {N : Nat} {sc : Scope}
 defined. -/
 theorem sim_rangeSetExcl {a b : SpockIR.Expr} {ta tb' : TypedTLA.Expr} {ty el : TyId}
     (ha : Sim C N sc a ta)
-    (hdec : ∀ {m fuel : Nat} {δ : FnEnv} {ρ : ValEnv} {env : Env} {lo k : Int} {l : List IVal},
+    (hdec : ∀ {m fuel : Nat} {δ : GEnv C fuel} {ρ : ValEnv} {env : Env} {lo k : Int} {l : List IVal},
       Rel C N sc ρ env → evalF m C.c fuel env a = .ok (.int lo) →
       evalF m C.c fuel env b = .ok (.int k) → SpockIR.rangeVals lo (k - 1) = .ok l →
       evalM Pipeline.Surface.elabCfg δ ρ tb' = .ok (.int (k - 1)))
@@ -66,7 +66,7 @@ theorem chk_elab_inv {n k : Int} (h : Pipeline.Surface.elabCfg.ints.chk n = .ok 
 /-- `hi` a literal `n` above the least integer: `hi - 1` is the literal `n - 1`. -/
 theorem dec_lit {a b : SpockIR.Expr} {n : Int} (hb : Sim C N sc b (.intLit n))
     (hn : TypedTLA.inI64 (n - 1)) :
-    ∀ {m fuel : Nat} {δ : FnEnv} {ρ : ValEnv} {env : Env} {lo k : Int} {l : List IVal},
+    ∀ {m fuel : Nat} {δ : GEnv C fuel} {ρ : ValEnv} {env : Env} {lo k : Int} {l : List IVal},
       Rel C N sc ρ env → evalF m C.c fuel env a = .ok (.int lo) →
       evalF m C.c fuel env b = .ok (.int k) → SpockIR.rangeVals lo (k - 1) = .ok l →
       evalM Pipeline.Surface.elabCfg δ ρ (.intLit (n - 1)) = .ok (.int (k - 1)) := by
@@ -80,7 +80,7 @@ range being defined, at most `lo` plus the IR's element limit. -/
 theorem dec_len {a b s : SpockIR.Expr} {ti : TyId} {tb : TypedTLA.Expr} {l0 : Int}
     (ha : Sim C N sc a (.intLit l0)) (hb : Sim C N sc b tb) (hbl : b = .mk (.builtin .len [s]) ti)
     (h0 : 0 ≤ l0) (h1 : l0 ≤ 2 ^ 62) :
-    ∀ {m fuel : Nat} {δ : FnEnv} {ρ : ValEnv} {env : Env} {lo k : Int} {l : List IVal},
+    ∀ {m fuel : Nat} {δ : GEnv C fuel} {ρ : ValEnv} {env : Env} {lo k : Int} {l : List IVal},
       Rel C N sc ρ env → evalF m C.c fuel env a = .ok (.int lo) →
       evalF m C.c fuel env b = .ok (.int k) → SpockIR.rangeVals lo (k - 1) = .ok l →
       evalM Pipeline.Surface.elabCfg δ ρ (.sub tb (.intLit 1)) = .ok (.int (k - 1)) := by

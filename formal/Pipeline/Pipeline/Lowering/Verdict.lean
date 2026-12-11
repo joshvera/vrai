@@ -47,7 +47,7 @@ theorem constsOk_of {c : Ctx} (h : constsOkB c = true) :
 
 /-- The lift's context for a loaded program, when its constants are typed. -/
 def mkCx (c : Ctx) : Option Cx :=
-  if h : constsOkB c = true then some ⟨c, constsOk_of h⟩ else none
+  if h : constsOkB c = true then some { c := c, consts := constsOk_of h } else none
 
 /-! ### The lifted model -/
 
@@ -155,10 +155,14 @@ theorem kspec_ret {Φ : ValEnv → Prop} {KE : IVal → Prop} {ty : TyId} :
   subst hu
   exact ⟨hw, List.mem_singleton_self _⟩
 
+/-- spock's depth of recursion is `elab`'s. -/
+theorem maxDepth_le : SpockIR.maxDepth ≤ Pipeline.Surface.recDepth := by decide
+
 /-- An action's successors, read through its lift: `ls` is its frame and `sc` its arguments'
 scope. -/
 theorem agree_action {a : SpockIR.ActionId} {act : SpockIR.Action} {args : List IVal}
     {sc : Scope} {sty : TyId} {f : Nat} {ta : Action} {ρ : ValEnv} {l : List IVal}
+    (hC : C.recs = [])
     (hact : C.c.prog.actions[a]? = some act)
     (hl : liftS C f 0 act.locals sc [] .ret sty act.body = some ta)
     (hR : args.length = act.params → act.params ≤ act.locals.length →
@@ -183,7 +187,7 @@ theorem agree_action {a : SpockIR.ActionId} {act : SpockIR.Action} {args : List 
   obtain ⟨hp, h1, h2⟩ := hp
   rw [hp] at hne hmem
   have := liftS_sound _ _ _ _ _ _ _ sty _ _ hl (fun _ => True) (fun _ => True) (fun w u => u = w)
-    _ _ ρ _ (fun _ _ _ _ _ => trivial) (hR h1 h2) trivial kspec_ret hne (fun _ _ => trivial)
+    _ _ ρ _ (good_empty hC maxDepth_le) (fun _ _ _ _ _ => trivial) (hR h1 h2) trivial kspec_ret hne (fun _ _ => trivial)
   refine this.congr fun u => ?_
   constructor
   · rintro ⟨w, hw, e⟩; subst e; exact (hmem _).2 hw
@@ -228,7 +232,7 @@ theorem rel_step {sty : TyId} {x y : IVal} {n : Nat} (hx : VT C.c.prog sty x)
       simp [List.lookup, h0, h1] at hl
 
 /-- A function of one state, read through its lift. -/
-theorem pred_lift {sty : TyId} {f : Nat} {g : FnId} {t : TypedTLA.Expr} {x : IVal} {b : Bool}
+theorem pred_lift (hC : C.recs = []) {sty : TyId} {f : Nat} {g : FnId} {t : TypedTLA.Expr} {x : IVal} {b : Bool}
     (hl : liftFnP C f (stateScope sty) g = some t) (hx : VT C.c.prog sty x)
     (hn : hasFrame C 1 g = true)
     (h : C.c.predicate g x = .ok b) :
@@ -243,12 +247,12 @@ theorem pred_lift {sty : TyId} {f : Nat} {g : FnId} {t : TypedTLA.Expr} {x : IVa
     rel_self hx (by simp [SpockIR.Env.put, SpockIR.Env.new])
       (by have : 0 < fn.locals.length := hn
           simp [SpockIR.Env.put, SpockIR.Env.new, Array.set!, this])
-  obtain ⟨e1, -⟩ := liftP_sound _ _ _ _ _ _ hl _ _ .empty _ _ w hR hw
-  rw [e1, Pipeline.IR.asBool_ok.1 hb]
+  obtain ⟨e1, -⟩ := liftP_sound _ _ _ _ _ _ hl _ _ (GEnv.empty hC maxDepth_le) _ _ w hR hw
+  rw [show evalM cfgE .empty _ t = _ from e1, Pipeline.IR.asBool_ok.1 hb]
   rfl
 
 /-- A function of a step, read through its lift. -/
-theorem step_lift {sty : TyId} {f : Nat} {g : FnId} {t : TypedTLA.Expr} {x y : IVal} {b : Bool}
+theorem step_lift (hC : C.recs = []) {sty : TyId} {f : Nat} {g : FnId} {t : TypedTLA.Expr} {x y : IVal} {b : Bool}
     (hl : liftFnP C f (stepScope sty) g = some t) (hx : VT C.c.prog sty x)
     (hy : VT C.c.prog sty y) (hn : hasFrame C 2 g = true)
     (h : C.c.stepPredicate g x y = .ok b) :
@@ -258,12 +262,12 @@ theorem step_lift {sty : TyId} {f : Nat} {g : FnId} {t : TypedTLA.Expr} {x y : I
   simp only [hasFrame, hfn, decide_eq_true_eq] at hn
   simp only [SpockIR.Ctx.stepPredicate, hfn, bind_ok] at h
   obtain ⟨w, hw, hb⟩ := h
-  obtain ⟨e1, -⟩ := liftP_sound _ _ _ _ _ _ hl _ _ .empty _ _ w (rel_step hx hy hn) hw
-  rw [e1, Pipeline.IR.asBool_ok.1 hb]
+  obtain ⟨e1, -⟩ := liftP_sound _ _ _ _ _ _ hl _ _ (GEnv.empty hC maxDepth_le) _ _ w (rel_step hx hy hn) hw
+  rw [show evalM cfgE .empty _ t = _ from e1, Pipeline.IR.asBool_ok.1 hb]
   rfl
 
 /-- A closed function, read through its lift. -/
-theorem closed_lift {f : Nat} {g : FnId} {t : TypedTLA.Expr}
+theorem closed_lift (hC : C.recs = []) {f : Nat} {g : FnId} {t : TypedTLA.Expr}
     (hl : liftFnP C f [] g = some t) (h : closedPred C.c g = .ok true) :
     evalM cfgE .empty (fun _ => none) t = .ok (.bool true) := by
   simp only [liftFnP, Option.bind_eq_bind, Option.bind_eq_some_iff] at hl
@@ -272,8 +276,8 @@ theorem closed_lift {f : Nat} {g : FnId} {t : TypedTLA.Expr}
   obtain ⟨w, hw, hb⟩ := h
   have hR : Rel C fn.locals.length [] (fun _ => none) (Env.new fn.locals.length) :=
     ⟨by simp [SpockIR.Env.new], fun _ _ _ h => by simp at h⟩
-  obtain ⟨e1, -⟩ := liftP_sound _ _ _ _ _ _ hl _ _ .empty _ _ w hR hw
-  rw [e1, Pipeline.IR.asBool_ok.1 hb]
+  obtain ⟨e1, -⟩ := liftP_sound _ _ _ _ _ _ hl _ _ (GEnv.empty hC maxDepth_le) _ _ w hR hw
+  rw [show evalM cfgE .empty _ t = _ from e1, Pipeline.IR.asBool_ok.1 hb]
   rfl
 
 /-- A list of checks, evaluated in order (`holdAll`), read through their lifts. -/
@@ -301,7 +305,7 @@ theorem allOf_lift {M : Model} (hM : M.cfg = cfgE) {ρ : ValEnv} {P : FnId → S
 
 /-- **When the lift answers, the IR program's verdict is the lifted model's**, constraints,
 step properties and terminal predicate included. -/
-theorem lifted_safe {f : Nat} {M : Model} (hM : liftModel C f = some M)
+theorem lifted_safe (hC : C.recs = []) {f : Nat} {M : Model} (hM : liftModel C f = some M)
     (hS : IRSafe C.c) : SafeC M := by
   simp only [liftModel, Option.bind_eq_bind, Option.bind_eq_some_iff] at hM
   obtain ⟨types, htypes, ia, hia, na, hna, init, hinit, next, hnext, invs, hinvs, assumes,
@@ -322,14 +326,14 @@ theorem lifted_safe {f : Nat} {M : Model} (hM : liftModel C f = some M)
     have hI : ∀ {l}, C.c.initStates = .ok l →
         AgreeV C (· ∈ l) (M.evA (fun _ => none) M.init) sty := fun h => by
       rw [heva, hMinit]
-      exact agree_action hia hinit (fun h1 _ => ⟨by
+      exact agree_action hC hia hinit (fun h1 _ => ⟨by
         simp [(ofArgs_rel (vals := ([] : List IVal)) (n := ia.locals.length) (by simp)).1],
         fun _ _ _ h => by simp at h⟩) h
     have hN : ∀ {x l}, VT C.c.prog sty x → C.c.successors x = .ok l →
         AgreeV C (· ∈ l) (M.evA (Model.env (bk C.c.prog x)) M.next) sty := by
       intro x l hx h
       rw [heva, hMnext]
-      refine agree_action hna hnext (fun _ _ => ?_) h
+      refine agree_action hC hna hnext (fun _ _ => ?_) h
       obtain ⟨h1, h2⟩ := ofArgs_rel (vals := [x]) (n := na.locals.length) (by simp; omega)
       exact rel_self hx h1 (by simpa using h2 0 (by simp))
     -- The constraints.
@@ -337,13 +341,13 @@ theorem lifted_safe {f : Nat} {M : Model} (hM : liftModel C f = some M)
         M.stateIn (bk C.c.prog x) = some b := fun hx h => by
       simp only [Model.stateIn, show M.constraints = cons by rw [← hMe]]
       exact allOf_lift hcfg (fun g hg t b ht hb =>
-        pred_lift ht hx (hf1 g (Or.inl (Or.inr hg))) hb) hcons h
+        pred_lift hC ht hx (hf1 g (Or.inl (Or.inr hg))) hb) hcons h
     have hStepIn : ∀ {x y b}, VT C.c.prog sty x → VT C.c.prog sty y →
         C.c.stepIn x y = .ok b → M.stepIn (bk C.c.prog x) (bk C.c.prog y) = some b :=
       fun hx hy h => by
         simp only [Model.stepIn, show M.stepConstraints = scons by rw [← hMe]]
         exact allOf_lift hcfg (fun g hg t b ht hb =>
-          step_lift ht hx hy (hf2 g (Or.inl hg)) hb) hscons h
+          step_lift hC ht hx hy (hf2 g (Or.inl hg)) hb) hscons h
     have hInModel : ∀ {x y b}, VT C.c.prog sty x → VT C.c.prog sty y →
         C.c.inModel x y = .ok b → M.inModel (bk C.c.prog x) (bk C.c.prog y) = some b :=
       fun hx hy h => by
@@ -366,7 +370,7 @@ theorem lifted_safe {f : Nat} {M : Model} (hM : liftModel C f = some M)
           exact tyOkT_sound f htypes hx (hsty ▸ hty)
             (by simp [evalM, Model.env, TypedTLA.ValEnv.extend, selfVar])
       · obtain ⟨g, hg, e⟩ := mapM_get hinvs φ hφ
-        exact pred_lift e hx (hf1 g (Or.inl (Or.inl hg))) (hinv g hg)
+        exact pred_lift hC e hx (hf1 g (Or.inl (Or.inl hg))) (hinv g hg)
     -- The terminal predicate and the step properties.
     have hTerm : ∀ {x g}, VT C.c.prog sty x → C.c.prog.model.terminal = some g →
         C.c.predicate g x = .ok true →
@@ -378,7 +382,7 @@ theorem lifted_safe {f : Nat} {M : Model} (hM : liftModel C f = some M)
       obtain ⟨t, ht, _, rfl, rfl⟩ := hterm
       refine ⟨t, by rw [← hMe]; rfl, ?_⟩
       rw [hev]
-      exact pred_lift ht hx (hf1 g (Or.inr (by simp))) h
+      exact pred_lift hC ht hx (hf1 g (Or.inr (by simp))) h
     have hProps : ∀ {x y}, VT C.c.prog sty x → VT C.c.prog sty y →
         (∀ g ∈ C.c.prog.ownStepProps, C.c.stepPredicate g x y = .ok true) →
         M.StepHolds (bk C.c.prog x) (bk C.c.prog y) := by
@@ -386,7 +390,7 @@ theorem lifted_safe {f : Nat} {M : Model} (hM : liftModel C f = some M)
       rw [show M.stepProps = sprops by rw [← hMe]] at hφ
       obtain ⟨g, hg, e⟩ := mapM_get hsprops φ hφ
       rw [hev]
-      exact step_lift e hx hy (hf2 g (Or.inr hg)) (h g hg)
+      exact step_lift hC e hx hy (hf2 g (Or.inr hg)) (h g hg)
     -- The states of the lifted model are images of the IR program's.
     obtain ⟨l0, hl0, hne0, hinit0⟩ := hS.init
     have hA0 := hI hl0
@@ -418,7 +422,7 @@ theorem lifted_safe {f : Nat} {M : Model} (hM : liftModel C f = some M)
     · rw [show M.assumes = assumes by rw [← hMe]] at hφ
       obtain ⟨g, hg, e⟩ := mapM_get hassumes φ hφ
       rw [hev]
-      exact closed_lift e (hS.assumes g hg)
+      exact closed_lift hC e (hS.assumes g hg)
     · obtain ⟨x, hx⟩ := List.exists_mem_of_ne_nil _ hne0
       exact ⟨_, (hA0.2.2 x hx).2⟩
     · obtain ⟨x, hx, rfl⟩ := hA0.2.1 _ hs

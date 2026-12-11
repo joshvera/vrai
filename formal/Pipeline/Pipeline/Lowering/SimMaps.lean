@@ -187,7 +187,7 @@ theorem simS_maps {l : LocalId} {dk dr : SpockIR.Expr} {mty mt kt vt : TyId} {s 
     (ha : SimS C N ((l, x, mt) :: sc) U κ ty fty s a) :
     SimS C N sc U κ ty fty (.oneOf l (.set (.mk (.builtin .maps [dk, dr]) mty)) s)
       (pickAll tr ps (.letAct x (mapChain kes ps) a)) := by
-  intro Φ KE K n fuel ρ env hst hR hΦ hK hne hke
+  intro Φ KE K n fuel ρ env hG hst hR hΦ hK hne hke
   have hp : stepD (semAt n C.c fuel) env (.oneOf l (.set (.mk (.builtin .maps [dk, dr]) mty)) s) =
       Prog.lift (SpockIR.domainF n C.c fuel env (.set (.mk (.builtin .maps [dk, dr]) mty)))
         fun xs => Prog.oneOf xs fun w => stepD (semAt n C.c fuel) (env.put l w) s := by
@@ -201,9 +201,9 @@ theorem simS_maps {l : LocalId} {dk dr : SpockIR.Expr} {mty mt kt vt : TyId} {s 
   obtain ⟨m', x0, y0, hx0, hy0, hb⟩ := Pipeline.IR.inv_builtin2 (b := .maps)
     (fun h => nomatch h) (fun _ h => nomatch h) hm'
   obtain ⟨ks, vs, rfl, rfl, hw⟩ := builtinVals_maps hb
-  obtain ⟨ks', hks, ek, vk, ik⟩ := hk.set (δ := .empty) hkt hR hx0
+  obtain ⟨ks', hks, ek, vk, ik⟩ := hk.set (δ := ⟨.empty, hG⟩) hkt hR hx0
   cases hks
-  obtain ⟨vs', hvs, -, vv, iv⟩ := hr.set (δ := .empty) hvt hR hy0
+  obtain ⟨vs', hvs, -, vv, iv⟩ := hr.set (δ := ⟨.empty, hG⟩) hvt hR hy0
   cases hvs
   have hxs' : xs = SpockIR.Val.normSet
       ((SpockIR.product (ks.map fun _ => vs)).map fun row => .map (ks.zip row)) := by
@@ -239,7 +239,7 @@ theorem simS_maps {l : LocalId} {dk dr : SpockIR.Expr} {mty mt kt vt : TyId} {s 
   have hQ : ∀ ρ' p v, p ∈ ps → Q ρ' → Q (ρ'.extend p v) := fun ρ' p v hp hq =>
     ⟨hq.1.extend (hpu p hp).1 v, hst ρ' p v (hpu p hp).2.1 hq.2⟩
   have htr : ∀ ρ', Q ρ' → evalM cfgE .empty ρ' tr = .ok (.set (bkL C.c.prog vs)) := fun ρ' hq => by
-    obtain ⟨_, h, e, -⟩ := hr.set (δ := .empty) hvt hq.1 hy0
+    obtain ⟨_, h, e, -⟩ := hr.set (δ := ⟨.empty, hG⟩) hvt hq.1 hy0
     cases h; exact e
   refine (agree_pickAll htr (inc_bkL vv iv) hQ ps ρ
     (fun row u => ∃ w, Yields (stepD (semAt n C.c fuel) (env.put l (.map (ks.zip row))) s) w ∧
@@ -262,7 +262,7 @@ theorem simS_maps {l : LocalId} {dk dr : SpockIR.Expr} {mty mt kt vt : TyId} {s 
       simpa [mapChain, bk] using this
     simp only [TypedTLA.evalActionM, hM]
     have hmr : .map (ks.zip row) ∈ xs := (hmem _).2 ⟨row, by omega, hrow, rfl⟩
-    exact ha Φ KE K n fuel _ _ hst (hq.1.put hl hf (hvtm row hrow)) (hst _ x _ hx hq.2) hK
+    exact ha Φ KE K n fuel _ _ hG hst (hq.1.put hl hf (hvtm row hrow)) (hst _ x _ hx hq.2) hK
       (noErr_oneOf hne hmr) fun w hw => hke w (SpockIR.run_oneOf.2 ⟨_, hmr, hw⟩)
   · -- the rows are the maps
     constructor

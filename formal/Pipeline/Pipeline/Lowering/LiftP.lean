@@ -884,8 +884,9 @@ theorem liftP_sound : ∀ (f k N : Nat) (sc : Scope) (e : SpockIR.Expr) (t : Typ
         cases h
         simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, decide_eq_true_eq,
           List.all_eq_true] at hc
-        obtain ⟨⟨⟨-, hty⟩, hnd⟩, hu⟩ := hc
-        exact (sim_call hfn (sims_of_mapM r hargs) (by simp [paramVars]) hnd hu (ih hbody) rfl).retype hty
+        obtain ⟨⟨⟨hrec, hty⟩, hnd⟩, hu⟩ := hc
+        exact (sim_call hfn (sims_of_mapM r hargs) (by simp [paramVars]) hnd hu (ih hbody) rfl
+          hrec).retype hty
       · cases h
     | match_ scrut arms =>
       simp only [liftP] at h

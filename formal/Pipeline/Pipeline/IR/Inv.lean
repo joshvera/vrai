@@ -412,6 +412,48 @@ theorem inv_call {f : FnId} {fn : Function} {args : List Expr} (hf : c.prog.fns[
       obtain ⟨vals, hv, fuel', hfu, h⟩ := h
       exact tail hv h
 
+/-- A call of a function, with the recursion fuel its body runs at: the same for a function
+that is not recursive, one less (and some left) for a recursive one. -/
+theorem inv_callF {f : FnId} {fn : Function} {args : List Expr} (hf : c.prog.fns[f]? = some fn)
+    (h : evalF n c fuel env (mk (.call f args)) = .ok w) :
+    ∃ m m' vals, evalsF m c fuel env args = .ok vals ∧ vals.length = fn.params ∧
+      fn.params ≤ fn.locals.length ∧ (fn.recursive = true → 0 < fuel) ∧
+      evalF m' c (if fn.recursive then fuel - 1 else fuel)
+        (Env.ofArgs vals fn.locals.length) fn.body = .ok w := by
+  cases n with
+  | zero => exact (evalF_zero.1 h).elim
+  | succ n =>
+    rw [evalF] at h
+    simp only [hf] at h
+    have tail : ∀ {vals : List Val} {fuel' : Nat}, evalsF n c fuel env args = .ok vals →
+        (if (vals.length != fn.params || decide (fn.params > fn.locals.length)) = true then do
+            unsup s!"function {f} takes {fn.params} arguments, given {vals.length}"
+            evalF n c fuel' (Env.ofArgs vals fn.locals.length) fn.body
+          else evalF n c fuel' (Env.ofArgs vals fn.locals.length) fn.body) = .ok w →
+        vals.length = fn.params ∧ fn.params ≤ fn.locals.length ∧
+          evalF n c fuel' (Env.ofArgs vals fn.locals.length) fn.body = .ok w := by
+      intro vals fuel' hv h
+      split at h
+      · exact (unsup_ok.1 (bind_ok.1 h).choose_spec.1).elim
+      · next hb =>
+        simp only [Bool.or_eq_true, bne_iff_ne, ne_eq, decide_eq_true_eq, not_or,
+          Classical.not_not, Nat.not_lt] at hb
+        exact ⟨hb.1, hb.2, h⟩
+    cases hr : fn.recursive <;> simp only [hr, Bool.false_eq_true, ↓reduceIte] at h
+    · msimp at h
+      obtain ⟨vals, hv, h⟩ := h
+      obtain ⟨h1, h2, h3⟩ := tail hv h
+      exact ⟨n, n, vals, hv, h1, h2, ⟨fun h => Bool.noConfusion h, by simpa using h3⟩⟩
+    · msimp at h
+      obtain ⟨vals, hv, fuel', hfu, h⟩ := h
+      split at hfu
+      · exact (throw_ok.1 hfu).elim
+      · next h0 =>
+        cases pure_ok.1 hfu
+        obtain ⟨h1, h2, h3⟩ := tail hv h
+        exact ⟨n, n, vals, hv, h1, h2, ⟨fun _ => Nat.pos_of_ne_zero (by simpa using h0),
+          by simpa using h3⟩⟩
+
 theorem inv_tuple2 {a b : Expr} (h : evalF n c fuel env (mk (.tuple [a, b])) = .ok w) :
     ∃ m x y, evalF m c fuel env a = .ok x ∧ evalF m c fuel env b = .ok y ∧
       w = .tuple [x, y] := by

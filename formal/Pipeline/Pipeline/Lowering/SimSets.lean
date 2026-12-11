@@ -94,7 +94,7 @@ theorem setElem_mk {t e : TyId} {xs : List IVal} (h : setElem C t = some e)
 
 /-- A set operand: a set of the element type `e`. -/
 theorem Sim.set {e : SpockIR.Expr} {t : TypedTLA.Expr} {el : TyId} (h : Sim C N sc e t)
-    (he : setElem C (tyOf e) = some el) {m fuel : Nat} {δ : FnEnv} {ρ : ValEnv} {env : Env}
+    (he : setElem C (tyOf e) = some el) {m fuel : Nat} {δ : GEnv C fuel} {ρ : ValEnv} {env : Env}
     {w : IVal} (hR : Rel C N sc ρ env) (hw : evalF m C.c fuel env e = .ok w) :
     ∃ xs, w = .set xs ∧ evalM Pipeline.Surface.elabCfg δ ρ t = .ok (.set (bkL C.c.prog xs)) ∧
       VTE C.c.prog el xs ∧ IInc xs := by
@@ -154,7 +154,7 @@ theorem sim_setLit {es : List SpockIR.Expr} {ts : List TypedTLA.Expr} {ty el : T
 theorem Sim.binarySet {op : SpockIR.BinOp} {a b : SpockIR.Expr} {ta tb : TypedTLA.Expr} {ty el : TyId}
     (ha : Sim C N sc a ta) (hb : Sim C N sc b tb) (he : setElem C ty = some el)
     (hta : tyOf a = ty) (htb : tyOf b = ty) (h1 : op ≠ .and) (h2 : op ≠ .or) (h3 : op ≠ .implies)
-    {n fuel : Nat} {δ : FnEnv} {ρ : ValEnv} {env : Env} {w : IVal} (hR : Rel C N sc ρ env)
+    {n fuel : Nat} {δ : GEnv C fuel} {ρ : ValEnv} {env : Env} {w : IVal} (hR : Rel C N sc ρ env)
     (h : evalF n C.c fuel env (.mk (.binary op a b) ty) = .ok w) :
     ∃ xs ys, evalM Pipeline.Surface.elabCfg δ ρ ta = .ok (.set (bkL C.c.prog xs)) ∧
       evalM Pipeline.Surface.elabCfg δ ρ tb = .ok (.set (bkL C.c.prog ys)) ∧
@@ -328,7 +328,7 @@ theorem mapTys_mk {t kt vt : TyId} {es : List (IVal × IVal)} (h : mapTys C t = 
 
 /-- A map operand. -/
 theorem Sim.map {e : SpockIR.Expr} {t : TypedTLA.Expr} {kt vt : TyId} (h : Sim C N sc e t)
-    (he : mapTys C (tyOf e) = some (kt, vt)) {m fuel : Nat} {δ : FnEnv} {ρ : ValEnv} {env : Env}
+    (he : mapTys C (tyOf e) = some (kt, vt)) {m fuel : Nat} {δ : GEnv C fuel} {ρ : ValEnv} {env : Env}
     {w : IVal} (hR : Rel C N sc ρ env) (hw : evalF m C.c fuel env e = .ok w) :
     ∃ es, w = .map es ∧ evalM Pipeline.Surface.elabCfg δ ρ t = .ok (.map (bkP C.c.prog es)) ∧
       VTM C.c.prog kt vt es ∧ IIncK es := by

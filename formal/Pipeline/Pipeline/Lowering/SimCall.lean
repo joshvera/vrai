@@ -121,7 +121,7 @@ theorem ofArgs_rel {vals : List IVal} {n : Nat} (hl : vals.length ≤ n) :
 
 /-- Arguments bound in order: each lift is read with the variables before it bound. -/
 theorem eval_lets {cfg : Cfg} (hc : cfg = Pipeline.Surface.elabCfg) : ∀ {es : List SpockIR.Expr}
-    {ts : List TypedTLA.Expr} {xs : List Var} {m fuel : Nat} {δ : FnEnv} {ρ : ValEnv} {env : Env}
+    {ts : List TypedTLA.Expr} {xs : List Var} {m fuel : Nat} {δ : GEnv C fuel} {ρ : ValEnv} {env : Env}
     {vals : List IVal} (b : TypedTLA.Expr), Sims C N sc es ts → xs.length = es.length →
     (∀ x ∈ xs, unused sc x = true) → Rel C N sc ρ env →
     es.mapM (evalF m C.c fuel env) = .ok vals →
@@ -169,17 +169,18 @@ theorem sim_call {f : SpockIR.FnId} {fn : SpockIR.Function} {args : List SpockIR
     (hf : C.c.prog.fns[f]? = some fn) (hs : Sims C N sc args targs)
     (hl : xs.length = args.length) (hn : xs.Nodup) (hu : ∀ x ∈ xs, unused sc x = true)
     (hb : Sim C fn.locals.length (paramScope 0 xs (args.map tyOf)) fn.body tb)
-    (hty : tyOf fn.body = ty) :
+    (hty : tyOf fn.body = ty) (hr : fn.recursive = false) :
     Sim C N sc (.mk (.call f args) ty) (letsE (xs.zip targs) tb) := by
   intro n fuel δ ρ env w hR h
   untype h
-  obtain ⟨m, m', fuel', vals, hv, hlen, hle, hbody⟩ := Pipeline.IR.inv_call hf h
+  obtain ⟨m, m', vals, hv, hlen, hle, -, hbody⟩ := Pipeline.IR.inv_callF hf h
+  simp only [hr, Bool.false_eq_true, ↓reduceIte] at hbody
   obtain ⟨m₀, hv'⟩ := inv_evalsF hv
   obtain ⟨e1, v1⟩ := eval_lets rfl (δ := δ) tb hs hl hu hR hv'
   have hvl : vals.length = args.length := by
     have := v1.length; rw [List.length_map] at this; omega
   have hR' := rel_params (ρ := ρ) hn (by omega) (by omega) v1 (n := fn.locals.length)
-  obtain ⟨e2, v2⟩ := hb m' fuel' δ _ _ w hR' hbody
+  obtain ⟨e2, v2⟩ := hb m' fuel δ _ _ w hR' hbody
   exact ⟨by rw [e1]; exact e2, hty ▸ v2⟩
 
 end Pipeline.Lowering

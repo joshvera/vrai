@@ -29,7 +29,7 @@ variable {p : Program}
 /-- The lift `t` of the binder domain `d`, whose elements have the type `el`. -/
 def SimD (C : Cx) (N : Nat) (sc : Scope) (d : SpockIR.Domain) (el : TyId) (t : TypedTLA.Expr) :
     Prop :=
-  ∀ (m fuel : Nat) (δ : FnEnv) (ρ : ValEnv) (env : Env) (xs : List IVal),
+  ∀ (m fuel : Nat) (δ : GEnv C fuel) (ρ : ValEnv) (env : Env) (xs : List IVal),
     Rel C N sc ρ env → domainF m C.c fuel env d = .ok xs →
     evalM Pipeline.Surface.elabCfg δ ρ t = .ok (.set (bkL C.c.prog xs)) ∧
       VTE C.c.prog el xs ∧ IInc xs
@@ -83,7 +83,7 @@ theorem simD_type {t : TyId} {vs : List IVal} {e : TypedTLA.Expr}
 /-- The body of a binder at one element of the domain. -/
 theorem Sim.atElem {l : LocalId} {x : Var} {el : TyId} {body : SpockIR.Expr} {tb : TypedTLA.Expr}
     (hl : l < N) (hf : freshFor sc l x = true) (hb : Sim C N ((l, x, el) :: sc) body tb)
-    {m fuel : Nat} {δ : FnEnv} {ρ : ValEnv} {env : Env} (hR : Rel C N sc ρ env) {v : IVal}
+    {m fuel : Nat} {δ : GEnv C fuel} {ρ : ValEnv} {env : Env} (hR : Rel C N sc ρ env) {v : IVal}
     (hv : VT C.c.prog el v) {w : IVal} (h : evalF m C.c fuel (env.put l v) body = .ok w) :
     evalM Pipeline.Surface.elabCfg δ (ρ.extend x (bk C.c.prog v)) tb = .ok (bk C.c.prog w) ∧
       VT C.c.prog (tyOf body) w :=
@@ -91,7 +91,7 @@ theorem Sim.atElem {l : LocalId} {x : Var} {el : TyId} {body : SpockIR.Expr} {tb
 
 theorem Sim.atElemBool {l : LocalId} {x : Var} {el : TyId} {body : SpockIR.Expr}
     {tb : TypedTLA.Expr} (hl : l < N) (hf : freshFor sc l x = true)
-    (hb : Sim C N ((l, x, el) :: sc) body tb) {m fuel : Nat} {δ : FnEnv} {ρ : ValEnv} {env : Env}
+    (hb : Sim C N ((l, x, el) :: sc) body tb) {m fuel : Nat} {δ : GEnv C fuel} {ρ : ValEnv} {env : Env}
     (hR : Rel C N sc ρ env) {v : IVal} (hv : VT C.c.prog el v) {s : Bool}
     (h : (evalF m C.c fuel (env.put l v) body >>= SpockIR.Val.asBool) = .ok s) :
     evalM Pipeline.Surface.elabCfg δ (ρ.extend x (bk C.c.prog v)) tb = .ok (.bool s) := by
@@ -165,7 +165,7 @@ theorem comp_core {l : LocalId} {d : SpockIR.Domain} {filt : Option SpockIR.Expr
     (hf : freshFor sc l x = true) (hp : SimFilt C N ((l, x, el) :: sc) filt tp)
     (hv : Sim C N ((l, x, el) :: sc) v tv)
     (hvt : tyEqv C.c.prog tyFuel (tyOf v) vt = true)
-    {m m' fuel : Nat} {δ : FnEnv} {ρ : ValEnv} {env : Env} {xs vals : List IVal}
+    {m m' fuel : Nat} {δ : GEnv C fuel} {ρ : ValEnv} {env : Env} {xs vals : List IVal}
     (hR : Rel C N sc ρ env) (h1 : domainF m C.c fuel env d = .ok xs)
     (h2 : flatM (fun x => match (generalizing := false) filt with
         | some p => do

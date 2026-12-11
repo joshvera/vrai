@@ -31,7 +31,7 @@ theorem seqElem_mk {t e : TyId} {xs : List IVal} (h : seqElem C t = some e)
 
 /-- A sequence operand. -/
 theorem Sim.seq {e : SpockIR.Expr} {t : TypedTLA.Expr} {el : TyId} (h : Sim C N sc e t)
-    (he : seqElem C (tyOf e) = some el) {m fuel : Nat} {δ : FnEnv} {ρ : ValEnv} {env : Env}
+    (he : seqElem C (tyOf e) = some el) {m fuel : Nat} {δ : GEnv C fuel} {ρ : ValEnv} {env : Env}
     {w : IVal} (hR : Rel C N sc ρ env) (hw : evalF m C.c fuel env e = .ok w) :
     ∃ xs, w = .seq xs ∧ evalM Pipeline.Surface.elabCfg δ ρ t = .ok (.seq (bkL C.c.prog xs)) ∧
       VTE C.c.prog el xs := by

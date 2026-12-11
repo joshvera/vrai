@@ -33,7 +33,7 @@ theorem union_parts {l₁ l₂ : LocalId} {t : TyId} {d : SpockIR.Domain}
     (hp : SimFilt C N ((l₂, x₂, el) :: (l₁, x₁, t) :: sc) filt tp)
     (hv : Sim C N ((l₂, x₂, el) :: (l₁, x₁, t) :: sc) v tv)
     (hvt : tyEqv C.c.prog tyFuel (tyOf v) vt = true)
-    {m₂ m' fuel : Nat} {δ : FnEnv} {ρ : ValEnv} {env : Env} (hR : Rel C N sc ρ env) :
+    {m₂ m' fuel : Nat} {δ : GEnv C fuel} {ρ : ValEnv} {env : Env} (hR : Rel C N sc ρ env) :
     ∀ {xs : List IVal} {cs : List TypedTLA.Expr} {vals : List IVal}, VTE C.c.prog t xs →
       qvL (bkL C.c.prog xs) = some cs →
       flatM (fun x => domainF m₂ C.c fuel (env.put l₁ x) d >>= flatM fun y =>

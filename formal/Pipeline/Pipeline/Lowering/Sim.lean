@@ -47,6 +47,9 @@ structure Cx where
   /-- Each constant has the type declared for it. -/
   consts : ∀ (k : Nat) (v : IVal) (k' : SpockIR.Const), c.consts[k]? = some v → c.prog.consts[k]? = some k' →
     VT c.prog k'.ty v
+  /-- The recursive functions whose bodies enclose the code being lifted, each with the name
+  its `letRec` binds. -/
+  recs : List (SpockIR.FnId × String) := []
 
 /-- The locals in scope, each with its variable and type; the first entry of a local counts. -/
 abbrev Scope := List (LocalId × Var × TyId)
@@ -57,9 +60,51 @@ structure Rel (C : Cx) (N : Nat) (sc : Scope) (ρ : ValEnv) (env : Env) : Prop w
   get : ∀ l x t, sc.lookup l = some (x, t) →
     ∃ w, env[l]? = some w ∧ ρ x = some (bk C.c.prog w) ∧ VT C.c.prog t w
 
+/-- The types of a function's parameters. -/
+def paramTys (fn : SpockIR.Function) : List TyId := (fn.locals.take fn.params).map (·.ty)
+
+/-- `G` reads the recursive function `fn` soundly for IR calls with `fuel` calls left: where the
+IR runs the body on `vals`, with one call fewer, `G` takes the tuple of their images to the
+image of the IR's value. -/
+def SoundAt (C : Cx) (fn : SpockIR.Function) (G : Val → TypedTLA.EvalRes) (fuel : Nat) : Prop :=
+  ∀ (fuel' n : Nat) (vals : List IVal) (w : IVal), fuel' ≤ fuel → 0 < fuel' →
+    vals.length = fn.params → fn.params ≤ fn.locals.length → VTL C.c.prog (paramTys fn) vals →
+    evalF n C.c (fuel' - 1) (SpockIR.Env.ofArgs vals fn.locals.length) fn.body = .ok w →
+    G (tupV (bkL C.c.prog vals)) = .ok (bk C.c.prog w) ∧ VT C.c.prog (tyOf fn.body) w
+
+/-- The functions `δ` reads the enclosing recursive functions by, sound at `fuel`, which is at
+most `elab`'s depth of recursion. -/
+def Good (C : Cx) (δ : FnEnv) (fuel : Nat) : Prop :=
+  fuel ≤ Pipeline.Surface.recDepth ∧ ∀ g x, (g, x) ∈ C.recs →
+    ∃ fn G, C.c.prog.fns[g]? = some fn ∧ δ x = some G ∧ SoundAt C fn G fuel
+
+/-- A function environment good at `fuel`. -/
+def GEnv (C : Cx) (fuel : Nat) : Type := {δ : FnEnv // Good C δ fuel}
+
+instance {C : Cx} {fuel : Nat} : CoeOut (GEnv C fuel) FnEnv := ⟨Subtype.val⟩
+
+theorem SoundAt.anti {C : Cx} {fn : SpockIR.Function} {G : Val → TypedTLA.EvalRes} {a b : Nat}
+    (h : SoundAt C fn G b) (hab : a ≤ b) : SoundAt C fn G a :=
+  fun f' n vals w hf => h f' n vals w (Nat.le_trans hf hab)
+
+/-- A good environment at fewer calls left. -/
+def GEnv.anti {C : Cx} {a b : Nat} (δ : GEnv C b) (hab : a ≤ b) : GEnv C a :=
+  ⟨δ.1, Nat.le_trans hab δ.2.1, fun g x hg => by
+    obtain ⟨fn, G, hf, hd, hs⟩ := δ.2.2 g x hg
+    exact ⟨fn, G, hf, hd, hs.anti hab⟩⟩
+
+theorem good_empty {C : Cx} {fuel : Nat} (hC : C.recs = [])
+    (hf : fuel ≤ Pipeline.Surface.recDepth) : Good C .empty fuel :=
+  ⟨hf, fun g x hg => by rw [hC] at hg; cases hg⟩
+
+/-- With no recursive function around, the empty environment is good. -/
+def GEnv.empty {C : Cx} {fuel : Nat} (hC : C.recs = []) (hf : fuel ≤ Pipeline.Surface.recDepth) :
+    GEnv C fuel :=
+  ⟨.empty, hf, fun g x hg => by rw [hC] at hg; cases hg⟩
+
 /-- **The lift `t` of `e` is sound.** -/
 def Sim (C : Cx) (N : Nat) (sc : Scope) (e : SpockIR.Expr) (t : TypedTLA.Expr) : Prop :=
-  ∀ (n fuel : Nat) (δ : FnEnv) (ρ : ValEnv) (env : Env) (w : IVal),
+  ∀ (n fuel : Nat) (δ : GEnv C fuel) (ρ : ValEnv) (env : Env) (w : IVal),
     Rel C N sc ρ env → evalF n C.c fuel env e = .ok w →
     evalM Pipeline.Surface.elabCfg δ ρ t = .ok (bk C.c.prog w) ∧ VT C.c.prog (tyOf e) w
 
@@ -170,7 +215,7 @@ theorem sim_const {k : Nat} {ty : TyId} {v : IVal} {e : TypedTLA.Expr}
 
 /-- An operand the IR evaluated. -/
 theorem Sim.ap {e : SpockIR.Expr} {t : TypedTLA.Expr} (h : Sim C N sc e t) {m fuel : Nat}
-    {δ : FnEnv} {ρ : ValEnv} {env : Env} {w : IVal} (hR : Rel C N sc ρ env)
+    {δ : GEnv C fuel} {ρ : ValEnv} {env : Env} {w : IVal} (hR : Rel C N sc ρ env)
     (he : evalF m C.c fuel env (Pipeline.IR.mk (match e with | .mk k _ => k)) = .ok w) :
     evalM Pipeline.Surface.elabCfg δ ρ t = .ok (bk C.c.prog w) ∧ VT C.c.prog (tyOf e) w := by
   obtain ⟨k, ty⟩ := e
@@ -178,14 +223,14 @@ theorem Sim.ap {e : SpockIR.Expr} {t : TypedTLA.Expr} (h : Sim C N sc e t) {m fu
 
 /-- An operand the IR found to be a Boolean. -/
 theorem Sim.bool {e : SpockIR.Expr} {t : TypedTLA.Expr} (h : Sim C N sc e t) {m fuel : Nat}
-    {δ : FnEnv} {ρ : ValEnv} {env : Env} {b : Bool} (hR : Rel C N sc ρ env)
+    {δ : GEnv C fuel} {ρ : ValEnv} {env : Env} {b : Bool} (hR : Rel C N sc ρ env)
     (he : evalF m C.c fuel env e = .ok (.bool b)) :
     evalM Pipeline.Surface.elabCfg δ ρ t = .ok (.bool b) :=
   (h m fuel δ ρ env _ hR he).1
 
 /-- An integer operand. -/
 theorem Sim.int {e : SpockIR.Expr} {t : TypedTLA.Expr} (h : Sim C N sc e t) {m fuel : Nat}
-    {δ : FnEnv} {ρ : ValEnv} {env : Env} {k : Int} (hR : Rel C N sc ρ env)
+    {δ : GEnv C fuel} {ρ : ValEnv} {env : Env} {k : Int} (hR : Rel C N sc ρ env)
     (he : evalF m C.c fuel env e = .ok (.int k)) :
     evalM Pipeline.Surface.elabCfg δ ρ t = .ok (.int k) :=
   (h m fuel δ ρ env _ hR he).1
@@ -420,7 +465,7 @@ end ops
 /-- The lifts `ts` of the expressions `es`, in order. -/
 def SimL (C : Cx) (N : Nat) (sc : Scope) (es : List SpockIR.Expr) (ts : List TypedTLA.Expr) :
     Prop :=
-  ∀ (m fuel : Nat) (δ : FnEnv) (ρ : ValEnv) (env : Env) (ws : List IVal),
+  ∀ (m fuel : Nat) (δ : GEnv C fuel) (ρ : ValEnv) (env : Env) (ws : List IVal),
     Rel C N sc ρ env → es.mapM (evalF m C.c fuel env) = .ok ws →
     Evals Pipeline.Surface.elabCfg δ ρ ts (bkL C.c.prog ws) ∧ VTL C.c.prog (es.map tyOf) ws
 
