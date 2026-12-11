@@ -21,9 +21,9 @@ short-circuits: both operands must be answers. `sym_eval` is `simp` with these l
 `omega` for the bounds of checked integers (`chk_ok`).
 
 Covered: the constructors `elabModel` gives a model without sequences, sets of sets, recursive
-functions or bit vectors; of set literals, the choice from two Booleans
-(`evalOneOfList_bool2`). A term with another constructor is left as it is, and the proof
-that uses `sym_eval` fails.
+functions or bit vectors, including matches on sums (`caseR`) and map comprehensions
+(`mapOfR`); of set literals, the choice from two Booleans (`evalOneOfList_bool2`). A term with
+another constructor is left as it is, and the proof that uses `sym_eval` fails.
 -/
 
 namespace Pipeline.SymEval
@@ -100,6 +100,25 @@ def updR : EvalRes → EvalRes → EvalRes → EvalRes
 def domR : EvalRes → EvalRes
   | .ok (.map es) => .ok (.set (canonSet (mapDomain es)))
   | _ => .err
+
+/-- A map comprehension over a set: the body at each element, in the canonical order. -/
+def mapOfR : EvalRes → (Val → EvalRes) → EvalRes
+  | .ok (.set xs), f =>
+    match evalMapOfList f (canonSet xs) with
+    | some es => .ok (.map (sortEntries es))
+    | none => .err
+  | _, _ => .err
+
+/-- One entry of a map comprehension: the key with the body's answer, before the rest. -/
+def mapConsR (x : Val) : EvalRes → Option (List (Val × Val)) → Option (List (Val × Val))
+  | .ok v, some rest => some ((x, v) :: rest)
+  | _, _ => none
+
+/-- A match on a sum: the left arm at an `inl`'s payload, the right at an `inr`'s. -/
+def caseR : EvalRes → (Val → EvalRes) → (Val → EvalRes) → EvalRes
+  | .ok (.inl v), f, _ => f v
+  | .ok (.inr v), _, g => g v
+  | _, _, _ => .err
 
 /-- A quantifier `q` over a set, in the canonical order. -/
 def quantR (q : (Val → EvalRes) → List Val → EvalRes) :
@@ -178,6 +197,14 @@ theorem evalM_inl (a : Expr) :
 theorem evalM_inr (a : Expr) :
     evalM c δ ρ (.inr a) = bindR (evalM c δ ρ a) (fun v => .ok (.inr v)) := by
   simp only [evalM, bindR] <;> ev_close
+theorem evalM_matchSum (s : Expr) (x : Var) (eL : Expr) (y : Var) (eR : Expr) :
+    evalM c δ ρ (.matchSum s x eL y eR) =
+      caseR (evalM c δ ρ s) (fun v => evalM c δ (ρ.extend x v) eL)
+        (fun v => evalM c δ (ρ.extend y v) eR) := by
+  simp only [evalM, caseR] <;> ev_close
+theorem evalM_mapOf (x : Var) (d b : Expr) :
+    evalM c δ ρ (.mapOf x d b) = mapOfR (evalM c δ ρ d) (fun v => evalM c δ (ρ.extend x v) b) := by
+  simp only [evalM, mapOfR] <;> ev_close
 theorem evalM_rangeSet (a b : Expr) :
     evalM c δ ρ (.rangeSet a b) =
       intR (fun x y => .ok (.set (makeRangeSet x y))) (evalM c δ ρ a) (evalM c δ ρ b) := by
@@ -239,6 +266,30 @@ variable (v w : Val) (p q : Bool)
 @[simp] theorem eqR_ok : eqR (.ok v) (.ok w) = .ok (.bool (decide (v = w))) := rfl
 @[simp] theorem intR_ok (f : Int → Int → EvalRes) (a b : Int) :
     intR f (.ok (.int a)) (.ok (.int b)) = f a b := rfl
+@[simp] theorem mapOfR_ok (xs : List Val) (f : Val → EvalRes) :
+    mapOfR (.ok (.set xs)) f =
+      match evalMapOfList f (canonSet xs) with
+      | some es => .ok (.map (sortEntries es))
+      | none => .err := rfl
+theorem evalMapOfList_nil (f : Val → EvalRes) : evalMapOfList f [] = some [] := rfl
+theorem evalMapOfList_cons (f : Val → EvalRes) (x : Val) (xs : List Val) :
+    evalMapOfList f (x :: xs) = mapConsR x (f x) (evalMapOfList f xs) := by
+  simp only [evalMapOfList, mapConsR] <;> split <;> simp_all
+@[simp] theorem mapConsR_ok (x v : Val) (rest : List (Val × Val)) :
+    mapConsR x (.ok v) (some rest) = some ((x, v) :: rest) := rfl
+@[simp] theorem caseR_inl (f g : Val → EvalRes) : caseR (.ok (.inl v)) f g = f v := rfl
+@[simp] theorem caseR_inr (f g : Val → EvalRes) : caseR (.ok (.inr v)) f g = g v := rfl
+/-- A match on a sum whose constructor is not known: both arms, under the condition. -/
+@[simp] theorem caseR_ite (p : Prop) [Decidable p] (v w : Val) (f g : Val → EvalRes) :
+    caseR (.ok (if p then v else w)) f g = if p then caseR (.ok v) f g else caseR (.ok w) f g := by
+  split <;> rfl
+/-- Two answers under a condition, as one answer: what the arms of a match give. -/
+theorem ok_ite (p : Prop) [Decidable p] (v w : Val) :
+    (if p then EvalRes.ok v else .ok w) = .ok (if p then v else w) := by
+  split <;> rfl
+theorem bool_ite (p : Prop) [Decidable p] (a b : Bool) :
+    (if p then Val.bool a else .bool b) = .bool (if p then a else b) := by
+  split <;> rfl
 @[simp] theorem bindR_ok (f : Val → EvalRes) : bindR (.ok v) f = f v := rfl
 @[simp] theorem pairR_ok : pairR (.ok v) (.ok w) = .ok (.pair v w) := rfl
 @[simp] theorem fstR_ok : fstR (.ok (.pair v w)) = .ok v := rfl
@@ -378,15 +429,27 @@ integers, from the hypotheses. The arguments are the definitions to unfold and t
 the model at hand: its ranges, its map updates and its encoding. -/
 syntax "sym_eval" " [" Lean.Parser.Tactic.simpLemma,* "]" : tactic
 
+/-- `sym_eval` that also uses the conditions of the `if`s it is under: for a match on a sum
+whose constructor is not known (`caseR_ite`), where `elab` reads a constructor's payload under a
+guard that the constructor is the one, and its other arms give `false`. -/
+syntax "sym_eval_ctx" " [" Lean.Parser.Tactic.simpLemma,* "]" : tactic
+
+/-- `sym_eval`, with `simp`'s `contextual` switch. -/
+syntax "sym_eval_with " term:max " [" Lean.Parser.Tactic.simpLemma,* "]" : tactic
+
 macro_rules
-  | `(tactic| sym_eval [$ls,*]) => `(tactic|
-      simp (config := { maxSteps := 4000000 }) (disch := omega) [evalM_var, evalM_boolLit, evalM_intLit, evalM_not, evalM_and,
+  | `(tactic| sym_eval [$ls,*]) => `(tactic| sym_eval_with false [$ls,*])
+  | `(tactic| sym_eval_ctx [$ls,*]) => `(tactic| sym_eval_with true [ok_ite, bool_ite, $ls,*])
+
+macro_rules
+  | `(tactic| sym_eval_with $ctx [$ls,*]) => `(tactic|
+      simp (config := { maxSteps := 4000000, contextual := $ctx }) (disch := omega) [evalM_var, evalM_boolLit, evalM_intLit, evalM_not, evalM_and,
         evalM_or, evalM_imp, evalM_ite, evalM_eq, evalM_add, evalM_sub, evalM_mul, evalM_lt,
-        evalM_le, evalM_letIn, evalM_pair, evalM_fst, evalM_snd, evalM_inl, evalM_inr, evalM_rangeSet,
+        evalM_le, evalM_letIn, evalM_pair, evalM_fst, evalM_snd, evalM_inl, evalM_inr, evalM_matchSum, evalM_mapOf, evalM_rangeSet,
         evalM_setEmpty, evalM_setInsert, evalM_mem, evalM_mapIdx, evalM_mapUpdate, evalM_mapDom, evalM_forallIn, evalM_existsIn,
         evalForallList_cons, evalExistsList_cons, evalForallList_nil, evalExistsList_nil,
         evalActionM_ret, evalActionM_letAct, evalActionM_req, evalActionM_any,
         evalActionM_oneOf, evalActionsM_nil, evalActionsM_cons, evalOneOfList_nil,
-        evalOneOfList_cons, chk_ok, ValEnv.extend, mapLookup, mapDomain, $ls,*])
+        evalOneOfList_cons, evalMapOfList_nil, evalMapOfList_cons, chk_ok, ValEnv.extend, mapLookup, mapDomain, mem_canonSet, $ls,*])
 
 end Pipeline.SymEval

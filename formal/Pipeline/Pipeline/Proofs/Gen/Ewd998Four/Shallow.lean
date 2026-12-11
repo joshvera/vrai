@@ -133,6 +133,9 @@ theorem canon_0_1 : canonSet [.int 0, .int 1] = [.int 0, .int 1] := by decide
 theorem range_0_2 : makeRangeSet 0 2 = [.int 0, .int 1, .int 2] := by decide
 theorem sorted_0_2 : sortVals [.int 0, .int 1, .int 2] = [.int 0, .int 1, .int 2] := by decide
 theorem canon_0_2 : canonSet [.int 0, .int 1, .int 2] = [.int 0, .int 1, .int 2] := by decide
+theorem entries_0 (v0 v1 v2 v3 : Val) :
+    sortEntries [(TypedTLA.Val.int 0, v0), (TypedTLA.Val.int 1, v1), (TypedTLA.Val.int 2, v2), (TypedTLA.Val.int 3, v3)] = [(TypedTLA.Val.int 0, v0), (TypedTLA.Val.int 1, v1), (TypedTLA.Val.int 2, v2), (TypedTLA.Val.int 3, v3)] := by
+  simp [sortEntries, insertSortedEntry, Val.lt, Val.cmp, compare, compareOfLessAndEq]
 theorem update_0_0 (v0 v1 v2 v3 v : Val) :
     updateMapEntries [(TypedTLA.Val.int 0, v0), (TypedTLA.Val.int 1, v1), (TypedTLA.Val.int 2, v2), (TypedTLA.Val.int 3, v3)] (TypedTLA.Val.int 0) v =
       [(TypedTLA.Val.int 0, v), (TypedTLA.Val.int 1, v1), (TypedTLA.Val.int 2, v2), (TypedTLA.Val.int 3, v3)] := by

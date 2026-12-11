@@ -412,6 +412,7 @@ theorem next_eqA (x : St) (hC : C x) (hI : I x) :
     (spec.evA (Model.env (encA (F x))) spec.next).1 = (asuccs x).map encA := by
   simp only [C, Small, Ind, I, H, Good, C0, Ind0, Ind1, Ind2, Ind3, H0, H1, H2, H3] at hC hI
   unfold asuccs
+  dsimp only [F, encA]
   ev [specNext, encA, F, spec, evalOneOfList_bool2, ite_nil_append_not,
     ite_nil_append_not_assoc, map_nil_ite, map_ite, ite_nil_append_same,
     ite_nil_append_same_assoc, List.cons_append, List.nil_append]
@@ -517,6 +518,7 @@ theorem afair0_eq (x : St) (hC : C x) (hI : I x) :
     (spec.evA (Model.env (encA (F x))) specFair0).1 = (afair0 x).map encA := by
   simp only [C, Small, Ind, I, H, Good, C0, Ind0, Ind1, Ind2, Ind3, H0, H1, H2, H3] at hC hI
   unfold afair0
+  dsimp only [F, encA]
   ev [specFair0, encA, F, spec, evalOneOfList_bool2, ite_nil_append_not,
     ite_nil_append_not_assoc, map_nil_ite, map_ite, ite_nil_append_same,
     ite_nil_append_same_assoc, List.cons_append, List.nil_append]
@@ -670,9 +672,9 @@ def ref : ShallowRef shallow spec mMap where
       cases hb
       exact afair0_eq x hC hI
     | _ + 1 => exact absurd hb (by simp [spec])
-  exit := fun i => match i with
+  exit := fun i b hb => match i with
     | 0 => exitA0
-    | _ + 1 => exitA0.mono fun x h => by simp [afair] at h
+    | _ + 1 => absurd hb (by simp [spec])
   sub := fun a ha x hC hI s hs => by
     have ha : a ∈ [({ strong := false, act := mFair0 } : Fair)] := ha
     simp only [List.mem_cons, List.not_mem_nil, or_false] at ha

@@ -42,7 +42,8 @@ structure ShallowRef {M : Model} (P : ShallowCert M) (A : Model) (f : Expr) wher
   afair : Nat → P.St → List StA
   fair_eq : ∀ i b, A.fairness[i]? = some b → ∀ x, P.C x → P.I x →
     (A.evA (Model.env (encA (F x))) b.act).1 = (afair i x).map encA
-  exit : ∀ i, ShallowExit P fun x => ∃ a ∈ afair i x, a ≠ F x
+  /-- A ranked level for each fairness condition of the spec: none for a spec without. -/
+  exit : ∀ i b, A.fairness[i]? = some b → ShallowExit P fun x => ∃ a ∈ afair i x, a ≠ F x
   sub : ∀ a ∈ M.fairness, ∀ x, P.C x → P.I x →
     ∀ s ∈ (M.evA (Model.env (P.enc x)) a.act).1, s ∈ (P.succs x).map P.enc
 
@@ -110,7 +111,7 @@ def liveCert (R : ShallowRef P A f) : LiveCertC M A f where
     obtain ⟨a, ha, rfl⟩ := List.mem_map.1 hb
     obtain ⟨i, hi, hai⟩ := List.getElem_of_mem ha
     have hi' : A.fairness[i]? = some a := by simp [hi, hai]
-    refine ⟨(R.exit i).exitRep fun x hC hI h => ?_⟩
+    refine ⟨(R.exit i a hi').exitRep fun x hC hI h => ?_⟩
     rcases h with h | h
     · have := R.weak a ha
       simp [Fair.on, this] at h
