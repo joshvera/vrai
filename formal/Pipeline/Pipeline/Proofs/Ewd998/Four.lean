@@ -189,6 +189,9 @@ theorem init_enc {s : Val} (h : four.Init s) : ∃ x ∈ inits, s = enc x := by
   obtain ⟨x, hx, rfl⟩ := List.mem_map.1 h
   exact ⟨x, hx, rfl⟩
 
+/-- The initial states, listed. -/
+def initList : ShallowCert.InitList four enc C I := ⟨inits, init_eq, by decide, init_inv⟩
+
 /-- **The shallow model of `four`** with its equations and verification conditions. -/
 def shallow : ShallowCert four where
   St := St
@@ -197,7 +200,6 @@ def shallow : ShallowCert four where
   decC := inferInstance
   I := I
   Good := Good
-  inits := inits
   succs := succs
   noStepCons := rfl
   noStepProps := rfl
@@ -206,13 +208,13 @@ def shallow : ShallowCert four where
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hφ
     subst hφ
     ev_four [fourAssume0]
-  init_eq := init_eq
-  inits_ne := by decide
+  init_err := initList.init_err
+  init_ne := initList.init_ne
   stateIn_eq := stateIn_enc
   next_eq := next_eq
   holds := holds_enc
   quiet := fun _ _ _ => ShallowCert.quiet_of_deadlock rfl _
-  init_inv := init_inv
+  init_inv := initList.init_cover
   good_of := good_of
   step_inv := fun x hC hI y hy => by
     have h := step_inv x hC hI y hy

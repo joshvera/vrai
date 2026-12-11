@@ -1,5 +1,5 @@
 import Pipeline.Surface.Elab
-import Pipeline.Shallow.Gen
+import Pipeline.Shallow.InitGen
 import Pipeline.Shallow.Write
 import Pipeline.Surface.Gen.Ewd998
 open Pipeline Pipeline.Surface Pipeline.Shallow TypedTLA
@@ -8,11 +8,12 @@ open Pipeline Pipeline.Surface Pipeline.Shallow TypedTLA
 (F0017 M2b), as three Lean modules in a directory:
 
 * `Model.lean`: the model `elab` makes, one definition for each part (`Pipeline/Shallow/Write`).
-* `Shallow.lean`: its shallow model (`Pipeline/Shallow/Gen`): `St`, `enc`, `inits`, the
+* `Shallow.lean`: its shallow model (`Pipeline/Shallow/Gen`): `St`, `enc`, the
   constraint `C` (conjuncts `C0`, …), `Small`, the `inductive` list `Ind` (`Ind0`, …),
   `I := Small ∧ Ind`, the invariants `H` (`H0`, …), `succs`, and the facts about the ranges and
   map updates that evaluation meets.
-* `Safe.lean`: the equations, the verification conditions, the `ShallowCert` and the theorem
+* `Safe.lean`: the equations, the verification conditions, the proof about the initial
+  states by `init`'s choices (`Pipeline/Shallow/InitGen`), the `ShallowCert` and the theorem
   `ElabSafeC`. Every proof is one of a few tactics; nothing in it is specific to the model.
 
 None of it is trusted: the kernel checks that `Model.lean` is what `elab` gives and that the
@@ -24,13 +25,6 @@ model evaluates to `Shallow.lean`'s terms.
 /-- The bound `Small` puts on every integer field: a product of two such fields, and a sum of
 a few, stays within 64 bits. -/
 def smallBound : Int := 2 ^ 31
-
-/-- Initial states for each definition `initsK` and its `init_invK`. -/
-def initChunk : Nat := 256
-
-/-- The proofs `ps` of `p₀ ∧ (p₁ ∧ …)`. -/
-def andTree (ps : List String) : String :=
-  if ps.length == 1 then ps.headD "" else "⟨" ++ ", ".intercalate ps ++ "⟩"
 
 /-- The syntax trees the generator knows: the file's name, the tree's module and definition. -/
 def files : List (String × String × String × File) :=
@@ -159,12 +153,6 @@ def moduleOf (file : File) (treeMod tree fileName model dir : String) : Except S
     let succs ← evA c M.next
     return (cons, inds, invs, succs) : G _).run {}
   let items ← succs.mapM fun (gs, v) => do return (gs, stLit (← l.assign x v))
-  let initSrc ← initVals.mapM fun v => do return stLit (← l.assign x (SV.ofVal v))
-  -- Chunks of `initChunk` states: the kernel decides each chunk's `init_inv` in time
-  -- linear in its length, and one long literal it does not.
-  let chunks := (List.range ((initSrc.length + initChunk - 1) / initChunk)).map fun k =>
-    (initSrc.drop (k * initChunk)).take initChunk
-  let chunkIdx := List.range chunks.length
   let intFlds := flds.filter (·.2) |>.map (·.1)
   let small := if intFlds.isEmpty then "True" else
     " ∧ ".intercalate (intFlds.map fun f => s!"-{smallBound} ≤ x.{f} ∧ x.{f} ≤ {smallBound}")
@@ -196,18 +184,14 @@ def moduleOf (file : File) (treeMod tree fileName model dir : String) : Except S
     "/-- What every successor holds, also one the constraint excludes: the invariant, from which\n" ++
     "the invariants evaluate to `true`. -/\n" ++
     "@[irreducible] def Good (x : St) : Prop := I x\n" ++ decInst "Good" ++
-    String.join ((chunks.zip chunkIdx).map fun (ch, k) =>
-      s!"\nset_option maxRecDepth 100000 in\n/-- Initial states {k * initChunk} to " ++
-      s!"{k * initChunk + ch.length - 1}. -/\ndef inits{k} : List St := [\n  " ++
-      ",\n  ".intercalate ch ++ "]\n") ++
-    "\n/-- The initial states, in `init`'s order. -/\n" ++
-    s!"def inits : List St := {" ++ ".intercalate (chunkIdx.map (s!"inits{·}"))}\n\n" ++
-    "/-- The successors, in `next`'s order. -/\ndef succs (x : St) : List St :=\n  " ++
+    "\n/-- The successors, in `next`'s order. -/\ndef succs (x : St) : List St :=\n  " ++
     listSrc x items ++ "\n\n" ++
     "/-! The ranges and map updates evaluation meets. -/\n\n" ++
     String.join (lemmas.map (·.2)) ++ s!"\nend {ns}\n"
   let defs := preds ++ names "C" cons.length ++ names "Ind" inds.length ++ names "H" invs.length
   let unfoldAll := ", ".intercalate defs
+  let (shapeDefs, initTacSrc) ← tag "init" <| initProof
+    { cfg := M.cfg, lay := l, sym := { bounds := [] }, unfoldAll } M.init
   let splitTac := String.join (splitSrc.map fun (f, vs) =>
     let alts := " ∨ ".intercalate (vs.map fun v => s!"{f} = {T.intLit v}")
     let pats := " | ".intercalate (vs.map fun _ => "rfl")
@@ -219,7 +203,7 @@ def moduleOf (file : File) (treeMod tree fileName model dir : String) : Except S
     s!"theorem con{i}_eq (x : St) :\n    {pre}.ev (Model.env (enc x)) {pre}Con{i} = .ok (.bool (decide (C{i} x))) := by\n" ++
     s!"  ev [{pre}Con{i}, C{i}]\n\n")
   let invEqs := String.join ((List.range invs.length).map fun i =>
-    s!"set_option maxRecDepth 100000 in\ntheorem inv{i}_eq (x : St) (h : Good x) :\n" ++
+    s!"set_option maxHeartbeats 4000000 in\nset_option maxRecDepth 100000 in\ntheorem inv{i}_eq (x : St) (h : Good x) :\n" ++
     s!"    {pre}.ev (Model.env (enc x)) {pre}Inv{i} = .ok (.bool true) := by\n" ++
     s!"  {openSt}\n  all_goals (ev [{pre}Inv{i}]; try grind)\n\n")
   let consSplit := String.join ((List.range cons.length).map fun i =>
@@ -233,10 +217,11 @@ def moduleOf (file : File) (treeMod tree fileName model dir : String) : Except S
       s!"    rcases hφ with {rfls M.assumes.length}" ++
       String.join ((List.range M.assumes.length).map fun i => s!"\n    · ev [{pre}Assume{i}]") ++ "\n"
   let safeSrc :=
-    "import Pipeline.ShallowCert\nimport Pipeline.Shallow.Lemmas\nimport Pipeline.Surface.Verify\n" ++
+    "import Pipeline.ShallowCert\nimport Pipeline.Shallow.Lemmas\nimport Pipeline.Shallow.Init\n" ++
+    "import Pipeline.Surface.Verify\n" ++
     s!"import {treeMod}\nimport {modBase}.Model\nimport {modBase}.Shallow\n\n" ++
     header "the proof that it is safe under its constraint" ++
-    s!"namespace {ns}\n\nopen TypedTLA Pipeline.SymEval Pipeline.Surface\n\n" ++
+    s!"namespace {ns}\n\nopen TypedTLA Pipeline.SymEval Pipeline.Surface Pipeline.Shallow\n\n" ++
     "set_option linter.unusedSimpArgs false\n\n" ++
     "/-- `sym_eval` with the facts of this model. -/\n" ++
     "syntax \"ev\" \" [\" Lean.Parser.Tactic.simpLemma,* \"]\" : tactic\n\n" ++
@@ -276,20 +261,20 @@ def moduleOf (file : File) (treeMod tree fileName model dir : String) : Except S
     "  fun y hy => ⟨by have h := step_good x hC hI y hy; unfold Good at h; exact h,\n" ++
     "    step_good x hC hI y hy⟩\n\n" ++
     s!"theorem good_of (x : St) (hC : C x) (hI : I x) : Good x := by\n  {openSt}\n  all_goals grind\n\n" ++
-    "set_option maxRecDepth 1000000 in\n" ++
-    s!"theorem init_eq : {pre}.evA (fun _ => none) {pre}.init = (inits.map enc, false) := by kernel_rfl\n\n" ++
-    String.join (chunkIdx.map fun k =>
-      s!"set_option maxRecDepth 100000 in\ntheorem init_inv{k} : ∀ x ∈ inits{k}, C x ∧ I x := by decide +kernel\n\n") ++
-    "theorem init_inv : ∀ x ∈ inits, C x ∧ I x := by\n" ++
-    "  simp only [inits, List.append_assoc, List.forall_mem_append]\n" ++
-    s!"  exact {andTree (chunkIdx.map (s!"init_inv{·}"))}\n\n" ++
+    shapeDefs ++
+    "set_option maxRecDepth 100000 in\n" ++
+    "/-- **The initial states**, by `init`'s choices: none errs, each is a state of `C` and `I`. -/\n" ++
+    s!"theorem initOk : AllOk (fun s => ∃ x, s = enc x ∧ C x ∧ I x) ({pre}.evA (fun _ => none) {pre}.init) := by\n" ++
+    s!"  show AllOk _ (evalActionM {pre}.cfg _ {pre}Init)\n  unfold {pre}Init\n" ++ initTacSrc ++ "\n" ++
+    "set_option maxRecDepth 100000 in\n" ++
+    s!"theorem init_ne : ({pre}.evA (fun _ => none) {pre}.init).1 ≠ [] := by decide +kernel\n\n" ++
     s!"/-- **The shallow model** with its equations and verification conditions. -/\n" ++
     s!"def shallow : ShallowCert {pre} where\n" ++
     "  St := St\n  enc := enc\n  C := C\n  decC := inferInstance\n  I := I\n  Good := Good\n" ++
-    "  inits := inits\n  succs := succs\n  noStepCons := rfl\n  noStepProps := rfl\n" ++ assumes ++
-    "  init_eq := init_eq\n  inits_ne := by decide\n  stateIn_eq := stateIn_eq\n  next_eq := next_eq\n" ++
+    "  succs := succs\n  noStepCons := rfl\n  noStepProps := rfl\n" ++ assumes ++
+    "  init_err := initOk.1\n  init_ne := init_ne\n  stateIn_eq := stateIn_eq\n  next_eq := next_eq\n" ++
     "  holds := holds\n  quiet := fun _ _ _ => ShallowCert.quiet_of_deadlock rfl _\n" ++
-    "  init_inv := init_inv\n  good_of := good_of\n  step_inv := step_inv\n\n" ++
+    "  init_inv := initOk.2\n  good_of := good_of\n  step_inv := step_inv\n\n" ++
     s!"/-- **`{model}` of `{fileName}` is safe under its constraint**, by its `inductive` invariant. -/\n" ++
     s!"theorem safe : ElabSafeC {tree} \"{model}\" := ⟨{pre}, model_elab, shallow.safeC⟩\n\n" ++
     s!"end {ns}\n\n#print axioms {ns}.safe\n"

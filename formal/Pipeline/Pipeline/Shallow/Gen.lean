@@ -36,6 +36,8 @@ inductive T where
   | blit (b : Bool)
   | ifld (name : String)
   | bfld (name : String)
+  /-- A Boolean variable of an initial choice (`Pipeline.Shallow.allOk_oneOf_shape`). -/
+  | bvar (name : String)
   | add (a b : T)
   | sub (a b : T)
   | mul (a b : T)
@@ -137,6 +139,7 @@ partial def int (x : String) : T → String
 partial def bool (x : String) : T → String
   | .blit b => s!"{b}"
   | .bfld f => s!"{x}.{f}"
+  | .bvar v => v
   | .not a => s!"(!{bool x a})"
   | .and a b => s!"({bool x a} && {bool x b})"
   | .or a b => s!"({bool x a} || {bool x b})"
@@ -148,7 +151,9 @@ partial def prop (x : String) : T → String
   | .blit true => "True"
   | .blit false => "False"
   | .bfld f => s!"{x}.{f} = true"
+  | .bvar v => s!"{v} = true"
   | .not (.bfld f) => s!"{x}.{f} = false"
+  | .not (.bvar v) => s!"{v} = false"
   | .not a => s!"¬{prop x a}"
   | .and a b => s!"({prop x a} ∧ {prop x b})"
   | .or (.not a) b => s!"({prop x a} → {prop x b})"
@@ -164,7 +169,7 @@ end
 /-- The integer fields a term mentions. -/
 partial def ifields : T → List String
   | .ifld f => [f]
-  | .lit _ | .blit _ | .bfld _ => []
+  | .lit _ | .blit _ | .bfld _ | .bvar _ => []
   | .add a b | .sub a b | .mul a b | .and a b | .or a b | .ieq a b | .beq a b | .le a b
   | .lt a b => ifields a ++ ifields b
   | .ite c a b => ifields c ++ ifields a ++ ifields b

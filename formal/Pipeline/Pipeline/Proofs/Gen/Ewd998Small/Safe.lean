@@ -1,5 +1,6 @@
 import Pipeline.ShallowCert
 import Pipeline.Shallow.Lemmas
+import Pipeline.Shallow.Init
 import Pipeline.Surface.Verify
 import Pipeline.Surface.Gen.Ewd998
 import Pipeline.Proofs.Gen.Ewd998Small.Model
@@ -10,7 +11,7 @@ import Pipeline.Proofs.Gen.Ewd998Small.Shallow
 
 namespace Pipeline.Proofs.Gen.Ewd998Small
 
-open TypedTLA Pipeline.SymEval Pipeline.Surface
+open TypedTLA Pipeline.SymEval Pipeline.Surface Pipeline.Shallow
 
 set_option linter.unusedSimpArgs false
 
@@ -44,6 +45,7 @@ theorem next_eq (x : St) (hC : C x) (hI : I x) :
   unfold succs
   ev [mNext]
 
+set_option maxHeartbeats 4000000 in
 set_option maxRecDepth 100000 in
 theorem inv0_eq (x : St) (h : Good x) :
     m.ev (Model.env (enc x)) mInv0 = .ok (.bool true) := by
@@ -54,6 +56,7 @@ theorem inv0_eq (x : St) (h : Good x) :
   rcases hs_sbbbba with rfl | rfl | rfl
   all_goals (ev [mInv0]; try grind)
 
+set_option maxHeartbeats 4000000 in
 set_option maxRecDepth 100000 in
 theorem inv1_eq (x : St) (h : Good x) :
     m.ev (Model.env (enc x)) mInv1 = .ok (.bool true) := by
@@ -64,6 +67,7 @@ theorem inv1_eq (x : St) (h : Good x) :
   rcases hs_sbbbba with rfl | rfl | rfl
   all_goals (ev [mInv1]; try grind)
 
+set_option maxHeartbeats 4000000 in
 set_option maxRecDepth 100000 in
 theorem inv2_eq (x : St) (h : Good x) :
     m.ev (Model.env (enc x)) mInv2 = .ok (.bool true) := by
@@ -74,6 +78,7 @@ theorem inv2_eq (x : St) (h : Good x) :
   rcases hs_sbbbba with rfl | rfl | rfl
   all_goals (ev [mInv2]; try grind)
 
+set_option maxHeartbeats 4000000 in
 set_option maxRecDepth 100000 in
 theorem inv3_eq (x : St) (h : Good x) :
     m.ev (Model.env (enc x)) mInv3 = .ok (.bool true) := by
@@ -124,15 +129,38 @@ theorem good_of (x : St) (hC : C x) (hI : I x) : Good x := by
   rcases hs_sbbbba with rfl | rfl | rfl
   all_goals grind
 
-set_option maxRecDepth 1000000 in
-theorem init_eq : m.evA (fun _ => none) m.init = (inits.map enc, false) := by kernel_rfl
+/-- The values of `init`'s choice `init.active`. -/
+def shape0 : Bool × Bool × Bool → Val := fun (c0_0, c0_1, c0_2) => (.map [(TypedTLA.Val.int 0, (.bool c0_0)), (TypedTLA.Val.int 1, (.bool c0_1)), (TypedTLA.Val.int 2, (.bool c0_2))])
+
+/-- Reads a value of `init`'s choice `init.active` off. -/
+def proj0 (v : Val) : Bool × Bool × Bool := (((((some v).bind (Val.entry? 0)).bind Val.bool?).getD false), ((((some v).bind (Val.entry? 1)).bind Val.bool?).getD false), ((((some v).bind (Val.entry? 2)).bind Val.bool?).getD false))
+
+/-- The values of `init`'s choice `init.color`. -/
+def shape1 : Bool × Bool × Bool → Val := fun (c1_0, c1_1, c1_2) => (.map [(TypedTLA.Val.int 0, (if c1_0 then .inr (TypedTLA.Val.bool false) else .inl (TypedTLA.Val.bool false))), (TypedTLA.Val.int 1, (if c1_1 then .inr (TypedTLA.Val.bool false) else .inl (TypedTLA.Val.bool false))), (TypedTLA.Val.int 2, (if c1_2 then .inr (TypedTLA.Val.bool false) else .inl (TypedTLA.Val.bool false)))])
+
+/-- Reads a value of `init`'s choice `init.color` off. -/
+def proj1 (v : Val) : Bool × Bool × Bool := (((((some v).bind (Val.entry? 0)).bind Val.tag?).getD false), ((((some v).bind (Val.entry? 1)).bind Val.tag?).getD false), ((((some v).bind (Val.entry? 2)).bind Val.tag?).getD false))
 
 set_option maxRecDepth 100000 in
-theorem init_inv0 : ∀ x ∈ inits0, C x ∧ I x := by decide +kernel
+/-- **The initial states**, by `init`'s choices: none errs, each is a state of `C` and `I`. -/
+theorem initOk : AllOk (fun s => ∃ x, s = enc x ∧ C x ∧ I x) (m.evA (fun _ => none) m.init) := by
+  show AllOk _ (evalActionM m.cfg _ mInit)
+  unfold mInit
+  refine allOk_letAct (v := TypedTLA.Val.set [TypedTLA.Val.int 0, TypedTLA.Val.int 1, TypedTLA.Val.int 2]) (by kernel_rfl) ?_
+  refine allOk_oneOf_shape shape0 proj0 (by kernel_rfl) fun ⟨c0_0, c0_1, c0_2⟩ => ?_
+  refine allOk_oneOf_shape shape1 proj1 (by kernel_rfl) fun ⟨c1_0, c1_1, c1_2⟩ => ?_
+  refine allOk_oneOf (xs := [TypedTLA.Val.int 0, TypedTLA.Val.int 1, TypedTLA.Val.int 2]) (by kernel_rfl) fun v hv => ?_
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
+  rcases hv with rfl | rfl | rfl
+  · exact allOk_ret (s := enc { sa_0 := c0_0, sa_1 := c0_1, sa_2 := c0_2, sba_0 := c1_0, sba_1 := c1_1, sba_2 := c1_2, sbba_0 := 0, sbba_1 := 0, sbba_2 := 0, sbbba_0 := 0, sbbba_1 := 0, sbbba_2 := 0, sbbbba := 0, sbbbbba := 0, sbbbbbb := true }) (by kernel_rfl)
+      ⟨_, rfl, by simp only [C, Small, Ind, I, H, Good, C0, Ind0, Ind1, Ind2, Ind3, H0, H1, H2, H3]; grind⟩
+  · exact allOk_ret (s := enc { sa_0 := c0_0, sa_1 := c0_1, sa_2 := c0_2, sba_0 := c1_0, sba_1 := c1_1, sba_2 := c1_2, sbba_0 := 0, sbba_1 := 0, sbba_2 := 0, sbbba_0 := 0, sbbba_1 := 0, sbbba_2 := 0, sbbbba := 1, sbbbbba := 0, sbbbbbb := true }) (by kernel_rfl)
+      ⟨_, rfl, by simp only [C, Small, Ind, I, H, Good, C0, Ind0, Ind1, Ind2, Ind3, H0, H1, H2, H3]; grind⟩
+  · exact allOk_ret (s := enc { sa_0 := c0_0, sa_1 := c0_1, sa_2 := c0_2, sba_0 := c1_0, sba_1 := c1_1, sba_2 := c1_2, sbba_0 := 0, sbba_1 := 0, sbba_2 := 0, sbbba_0 := 0, sbbba_1 := 0, sbbba_2 := 0, sbbbba := 2, sbbbbba := 0, sbbbbbb := true }) (by kernel_rfl)
+      ⟨_, rfl, by simp only [C, Small, Ind, I, H, Good, C0, Ind0, Ind1, Ind2, Ind3, H0, H1, H2, H3]; grind⟩
 
-theorem init_inv : ∀ x ∈ inits, C x ∧ I x := by
-  simp only [inits, List.append_assoc, List.forall_mem_append]
-  exact init_inv0
+set_option maxRecDepth 100000 in
+theorem init_ne : (m.evA (fun _ => none) m.init).1 ≠ [] := by decide +kernel
 
 /-- **The shallow model** with its equations and verification conditions. -/
 def shallow : ShallowCert m where
@@ -142,7 +170,6 @@ def shallow : ShallowCert m where
   decC := inferInstance
   I := I
   Good := Good
-  inits := inits
   succs := succs
   noStepCons := rfl
   noStepProps := rfl
@@ -151,13 +178,13 @@ def shallow : ShallowCert m where
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hφ
     rcases hφ with rfl
     · ev [mAssume0]
-  init_eq := init_eq
-  inits_ne := by decide
+  init_err := initOk.1
+  init_ne := init_ne
   stateIn_eq := stateIn_eq
   next_eq := next_eq
   holds := holds
   quiet := fun _ _ _ => ShallowCert.quiet_of_deadlock rfl _
-  init_inv := init_inv
+  init_inv := initOk.2
   good_of := good_of
   step_inv := step_inv
 

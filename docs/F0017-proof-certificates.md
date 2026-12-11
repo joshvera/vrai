@@ -467,6 +467,22 @@ Design [prop]. Everything specific to `four` in M2a and ML-L is of three kinds: 
 
 Slices, each a commit with its measurement: S1 assembly for safety; S2 layout; S3 derivation command and `four` safety regenerated, then N = 3 and 5; S4 liveness assembly and `elab` reading `rankings`; S5 `four`'s refinement and leads-to regenerated, and `sfr`; S6 `lock_hs/two_procs`.
 
+Implemented so far (S1 to S3, 2026-12-11):
+
+- **S1.** `Pipeline/ShallowCert.lean`: `ShallowCert M` and `safeC`, proved once. The initial states are not a field: `ShallowCert` asks that `init` does not err, gives a state, and gives only states `enc x` with `C x ∧ I x` (`init_err`, `init_ne`, `init_inv`). `ShallowCert.InitList` derives these from a list, as M2a's hand-written `Four.lean` does.
+- **Deviation from 3.** The shallow model comes from a partial evaluator in the generator (`Pipeline/Shallow/Gen.lean`), not from a `sym_eval` command: it writes `succs`, `C`, `I` and `H` as Lean source, and the proof still rewrites with `sym_eval`, so the kernel checks that the model evaluates to the generated terms. The generator is not trusted; it is a second evaluator only in the sense that a mistake in it makes a proof fail.
+- **The initial states by `init`'s choices (S3c).** Listing the initial states costs their number: ewd998 has `N · 4^N` (24,576 at `six`), and `six`'s `init_eq` ran out of memory at 15 GB. `Pipeline/Shallow/Init.lean` proves `AllOk` (no error, every state holds `Q`) by `init`'s action: a `letAct` value and a choice's domain are evaluated by the kernel; a domain whose values are one exact shape (Boolean variables where they differ, `2^k` values for `k` variables) is proved once for the shape's variables (`allOk_oneOf_shape`); any other domain is a case per value. The writer is `Pipeline/Shallow/InitGen.lean`. The proof's cost is the sum of the domains' sizes (`2·2^N + N` for ewd998), not their product.
+- **Generated** (`scripts/proofcert_shallow.lean`, `Pipeline/Proofs/Gen/Ewd998{Small,Four,Five,Six}`, in `Pipeline.Proofs.Big`; CI regenerates them and fails on a difference): `ElabSafeC Gen.ewd998 m` for `m` in `small`, `four`, `five`, `six`, standard axioms, no `native_decide`:
+
+  | model | nodes | initial states | `Safe.lean` (one core) |
+  |---|---|---|---|
+  | `small` | 3 | 192 | 10 s |
+  | `four` | 4 | 1,024 | 23 s |
+  | `five` | 5 | 5,120 | 47 s |
+  | `six` | 6 | 24,576 | 89 s |
+
+  Each file is about 200 lines with no proof specific to the model. Time roughly doubles per node: the consecution goals grow with the successors and the token position's values. Before S3c (initial states listed) the times were 12, 33 and 118 s, and `six` did not fit in memory.
+
 **Dropped.** Rev 5's M1b (guarded models). M2e and X1, as in rev 5.
 
 **M3, every N, and M5, corpus**: no exit, as in rev 4.
