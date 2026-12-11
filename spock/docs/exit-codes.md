@@ -20,7 +20,7 @@ without reading the output. `--json` says the same in `outcome.kind`, and an err
 | 21 | cases check, check `--cases` | A case conflicts: `cases check` found an input the spec now takes or refuses against the case's `expect`, or a `--cases` run gave a goal other inputs than its case already there (kept) | `conflicts` |
 | 150 | generate | The model check or a goal search failed (`search.model_check`, `search.failures`), or an unknown `--test` id. A goal the budget didn't reach is a status (`budget_exhausted`), not an exit code: `generate` exits 0 | none: the inventory's statuses |
 | 150 | walk, reach | A model or inputs they refuse: symmetry, state or step constraints, no initial state, an input the model doesn't take or takes to two states (reach) | `refused.kind` |
-| 150 | all | An error: the spec, its loading, or a value it asked for | `error`, cause `undefined`, `limit` or `internal` |
+| 150 | all | An error: the spec, its loading, or a value it asked for | `error`, cause `undefined`, `limit`, `fairness` or `internal` |
 
 An error's cause:
 
@@ -29,6 +29,9 @@ An error's cause:
 - `limit`: more than spock builds or searches, such as a recursion past 100,000 calls or a
   set past 2^24 elements. It says nothing about the spec's values.
 - `budget`: the search stopped at the budget it was given (exit 20).
+- `fairness`: the model's fairness is not machine closed: a reachable state starts no fair
+  behavior, so a temporal property would hold of it vacuously (RFD0006). The trace leads to
+  such a state.
 - `internal`: anything else, such as what the engine doesn't check yet.
 
 Trace's codes 14 to 18 belong to the trace cleanup (W1); they land with its PRs.

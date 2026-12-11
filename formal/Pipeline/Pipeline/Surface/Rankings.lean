@@ -47,11 +47,12 @@ private def fairPaths : Option Expr → List (Option (List String))
     | _ => none
   | _ => []
 
-/-- **The rankings of model `name`**, read and elaborated. -/
-def elabRankings (file : File) (name : String) (fuel : Nat := defaultFuel) :
-    E (List RankingD) := do
+/-- **The rankings of model `name`**, read and elaborated, with the files the model's file uses
+in `deps`. -/
+def elabRankings (file : File) (name : String) (fuel : Nat := defaultFuel)
+    (deps : List (String × File) := []) : E (List RankingD) := do
   let entries ← entriesOf file.items fuel name
-  let d ← elabEntries file.items entries [] fuel
+  let d ← elabEntries file.items entries deps fuel
   let setting (k : String) : Option Expr := entries.findSome? fun
     | .set key v => if key == k then some v else none
     | _ => none

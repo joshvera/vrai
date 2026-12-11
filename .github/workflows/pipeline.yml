@@ -49,13 +49,15 @@ jobs:
         run: |
           python3 scripts/proofcert_ewd998.py 4 | cmp - Pipeline/Proofs/Ewd998/Shallow.lean
           lake env lean --run scripts/proofcert_model.lean | cmp - Pipeline/Proofs/Ewd998/Model.lean
-      - name: the generated proofs of ewd998 at 3 to 6 nodes (F0017 M2b) are what the generator writes
+      - name: the generated proofs of ewd998 at 3 to 6 nodes and lock_hs (F0017 M2b) are what the generator writes
         working-directory: formal/Pipeline
         run: |
           for m in small:Small four:Four five:Five six:Six; do
             lake env lean --run scripts/proofcert_shallow.lean ewd998 "${m%%:*}" "Pipeline/Proofs/Gen/Ewd998${m##*:}"
           done
+          lake env lean --run scripts/proofcert_shallow.lean lock_hs two_procs Pipeline/Proofs/Gen/LockHsTwoProcs
           git diff --exit-code -- Pipeline/Proofs/Gen
+          test -z "$(git status --porcelain -- Pipeline/Proofs/Gen)"
       # The hand translations' and elaborated models' counts against spock check: verdicts.yml.
       - name: export the corpus' syntax trees and IR with the in-tree spock
         shell: bash
@@ -77,6 +79,12 @@ jobs:
           # Determinism: a second census gives the same models, verdicts and reasons.
           python3 ci/elabdiff.py census formal/Pipeline/.lake/build/bin/pipeline ast work-elab-again > /dev/null
           cmp work-elab/census.json work-elab-again/census.json
+      # F0020: spock's IR lifted to Typed TLA against elabModel's model. The spike (unproved)
+      # must match after normalisation for every model but those ci/lowercheck_expected.txt
+      # lists; the proved check (checkLowering_sound) must pass for exactly the models
+      # ci/lowercheck_proved.txt lists.
+      - name: lowering check, spock's IR lifted against elabModel (F0020)
+        run: python3 ci/lowercheck.py formal/Pipeline/.lake/build/bin/pipeline ast ir spock work-lower/lowercheck.json --expected ci/lowercheck_expected.txt --proved ci/lowercheck_proved.txt
       # game_of_life four_by_four enumerates 65,536 initial grids: 256 s locally, over 300 s on a 4-vCPU runner.
       - name: pointwise diff of every accepted model against spock's IR
         run: python3 ci/elabdiff.py diff formal/Pipeline/.lake/build/bin/pipeline ast ir work-elab --max-states 300 --samples 200 --timeout 900

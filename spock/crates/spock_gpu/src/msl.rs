@@ -369,8 +369,12 @@ QFN Val safe_div(Val a, Val b, QTHR uint& flags) {
 }
 
 QFN Val safe_rem(Val a, Val b, QTHR uint& flags) {
-    if (b == Val(0) || (sizeof(Val) == 8u && int64_t(a) == (-9223372036854775807LL - 1LL) && int64_t(b) == -1LL)) {
+    if (b == Val(0)) {
         flags |= FLAG_EVAL_ERR;
+        return Val(0);
+    }
+    // x % -1 is 0 for every x; the least value % -1 is undefined in C, so it is not computed.
+    if (b == Val(-1)) {
         return Val(0);
     }
     return a % b;
