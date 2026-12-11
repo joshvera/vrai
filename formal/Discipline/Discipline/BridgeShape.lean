@@ -43,32 +43,48 @@ theorem listed_opProg (K : Den) (o : ActionId) (args : List Val) : (opProg K o a
     · exact Act.listed_det
   · exact ⟨Act.listed_det, fun _ => Act.listed_det⟩
 
+theorem listed_opAt (K : Den) (o : ActionId) (p : List PathV) (args : List Val) :
+    (opAt K o p args).Listed := by
+  refine ⟨Act.listed_det, fun m => ?_⟩
+  dsimp only
+  split
+  · exact Act.listed_det
+  · refine ⟨Act.listed_det, fun _ => ⟨listed_opProg _ _ _, fun _ =>
+      ⟨Act.listed_det, fun t' => ?_⟩⟩⟩
+    dsimp only
+    split
+    · exact Act.listed_det
+    · exact ⟨Act.listed_det, fun _ => Act.listed_det⟩
+
 /-- **The model's handler lists its outcomes.** -/
 theorem listed_hd (K : Den) : ∀ β (c : OpE β), (hd K β c).Listed := by
   intro β c
   cases c with
-  | call n key args =>
+  | call n path args =>
     simp only [hd]
     split
     · exact Act.listed_det
     · split
       · exact listed_opProg _ _ _
+      · exact listed_opAt _ _ _ _
+  | fill pre m =>
+    simp only [hd]
+    split
+    · split
+      · exact ⟨Act.listed_det, fun t => ⟨Act.listed_det, fun _ => Act.listed_det⟩⟩
       · refine ⟨Act.listed_det, fun m => ?_⟩
         dsimp only
         split
         · exact Act.listed_det
-        · refine ⟨Act.listed_det, fun _ => ⟨listed_opProg _ _ _, fun _ =>
-            ⟨Act.listed_det, fun t' => ?_⟩⟩⟩
-          dsimp only
-          split
+        · split
           · exact Act.listed_det
           · exact ⟨Act.listed_det, fun _ => Act.listed_det⟩
-  | fill m =>
-    refine ⟨Act.listed_det, fun t => ?_⟩
-    dsimp only
-    split
-    · exact ⟨Act.listed_det, fun _ => Act.listed_det⟩
     · exact Act.listed_det
+  | read n p args =>
+    simp only [hd]
+    refine ⟨Act.listed_det, fun m => ?_⟩
+    dsimp only
+    split <;> exact Act.listed_det
 
 /-! ## Terms -/
 
@@ -99,7 +115,8 @@ theorem noLoop_trans (K : Den) : ∀ (t : ITm) (δ : Source.Var → Val),
     · exact ih₁ _
     · exact ih₂ _
   | bnd h' x e₁ e₂ ih₁ ih₂ => intro δ; exact ⟨ih₁ _, fun _ => ih₂ _⟩
-  | fill h' x h ys k ih => intro δ; exact ⟨True.intro, fun _ => ih _⟩
+  | fill h' x pre h ys k ih => intro δ; exact ⟨True.intro, fun _ => ih _⟩
+  | rd x n pre h ys k ih => intro δ; exact ⟨True.intro, fun _ => ih _⟩
 
 /-- **The translation of a translated term lists its outcomes.** -/
 theorem listed_trans (K : Den) : ∀ (t : ITm) (δ : Source.Var → Val),
@@ -116,7 +133,8 @@ theorem listed_trans (K : Den) : ∀ (t : ITm) (δ : Source.Var → Val),
     · exact ih₁ _
     · exact ih₂ _
   | bnd h' x e₁ e₂ ih₁ ih₂ => intro δ; exact ⟨ih₁ _, fun _ => ih₂ _⟩
-  | fill h' x h ys k ih => intro δ; exact ⟨True.intro, fun _ => ih _⟩
+  | fill h' x pre h ys k ih => intro δ; exact ⟨True.intro, fun _ => ih _⟩
+  | rd x n pre h ys k ih => intro δ; exact ⟨True.intro, fun _ => ih _⟩
 
 /-! ## Actions -/
 
@@ -129,6 +147,12 @@ theorem noLoop_wrap (hx : ∀ d, Prog.NoLoop (x d)) : Prog.NoLoop (wrap x g) :=
 
 theorem listed_wrap (hx : ∀ d, Prog.Listed (x d)) : Prog.Listed (wrap x g) :=
   ⟨Act.listed_det, fun d => ⟨Prog.listed_lift _ _ (hx d), fun _ => Act.listed_det⟩⟩
+
+/-- As `committed_wrap`, with reads. -/
+theorem committedR_wrap {Rd : ∀ {γ : Type}, E γ → Prop} (hx : ∀ d, Prog.CommittedR Rd (x d)) :
+    Prog.CommittedR Rd (wrap x g) :=
+  Or.inl ⟨True.intro, fun d =>
+    Or.inr ⟨Prog.committedR_lift _ _ (hx d), fun _ => Act.noGuard_det⟩⟩
 
 /-- Reading the state is before any operation, and storing the result is no guard. -/
 theorem committed_wrap (hx : ∀ d, (x d).Committed) : (wrap x g).Committed :=
@@ -165,16 +189,29 @@ theorem listed_irAct (l : Label) : Prog.Listed (irAct L K l) := by
   · exact listed_wrap (listed_termOf L K l)
   · exact Act.listed_pick
 
-/-- **An action of an IR model is committed**: the discipline checker decided it of the
-term. -/
-theorem committed_irAct (l : Label) : (irAct L K l).Committed := by
+/-- **An action of an IR model is committed, reads aside**: the discipline checker decided
+it of the term. -/
+theorem committedR_irAct (l : Label) : Prog.CommittedR RdE (irAct L K l) := by
   unfold irAct
   split
   · next hl =>
     obtain ⟨t, ht, -, hok, -⟩ := labelB_spec hl
-    refine committed_wrap fun d => ?_
+    refine committedR_wrap fun d => ?_
     simp only [termOf, ht]
-    exact Source.committed_trans _ _ (disciplineB_sound K hok).2
+    exact Source.committedR_trans _ _ (disciplineRB_sound K hok).2
+  · exact True.intro
+
+/-- **An action of an IR model whose term passes the strict check is committed.** -/
+theorem committed_irAct {l : Label} (hs : strictB L l = true) : (irAct L K l).Committed := by
+  unfold irAct
+  split
+  · unfold strictB at hs
+    split at hs
+    · next t ht =>
+      refine committed_wrap fun d => ?_
+      simp only [termOf, ht]
+      exact Source.committed_trans _ _ (disciplineB_sound K hs).2
+    · cases hs
   · exact True.intro
 
 /-- **The model of an IR model is searchable**, whatever the model: the validator answers on

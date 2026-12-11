@@ -1,0 +1,96 @@
+# redb case study (F0014 §4): conformance-testbed's crates/drivers/redb drives redb, its
+# StorageBackend the model's Disk effect (specs/redb/redb.spock), and eval/redb/run.py checks
+# the walks with this repository's Spock (effects).
+#
+# Started by hand only (workflow_dispatch), on GitHub-hosted runners, never by a push or a PR,
+# and not part of gate.yml. ci/eval/redb.json holds testbed_ref, label and campaigns, each
+# {name, mode: clean|faults, args (run.py's), features ("v4": redb 4.1.0), env}. The old
+# workflow's refinement-certificate jobs are not restored: spockcert was retired in F0018 M12,
+# and cert4/cert5 needed 64 GB runners. Each campaign is one job; it prints run.py's summary, and
+# its output JSON as a base64 tar.gz between =====BEGIN-TGZ===== and =====END-TGZ=====, and
+# uploads it.
+#
+# Replaces redb.yml (issue 33), whose workflow stays disabled.
+name: eval redb
+
+on:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: never
+  CONFIG: ci/eval/redb.json
+
+jobs:
+  spock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      testbed_ref: ${{ steps.c.outputs.testbed_ref }}
+      campaigns: ${{ steps.c.outputs.campaigns }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: c
+        run: |
+          echo "testbed_ref=$(jq -r .testbed_ref $CONFIG)" >> "$GITHUB_OUTPUT"
+          echo "campaigns=$(jq -c .campaigns $CONFIG)" >> "$GITHUB_OUTPUT"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: spock
+      - working-directory: spock
+        run: |
+          rustup toolchain install 1.97 --profile minimal
+          cargo +1.97 build -q --release --locked -p spock-cli
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spock
+          path: spock/target/release/spock
+          retention-days: 7
+
+  campaign:
+    needs: spock
+    if: needs.spock.outputs.campaigns != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        c: ${{ fromJSON(needs.spock.outputs.campaigns) }}
+    name: ${{ matrix.c.name }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: joshvera/conformance-testbed
+          ref: ${{ needs.spock.outputs.testbed_ref }}
+          path: testbed
+      - uses: actions/download-artifact@v4
+        with:
+          name: spock
+          path: bin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: testbed
+          key: redb-${{ matrix.c.features || 'v5' }}
+      - name: ${{ matrix.c.name }}
+        working-directory: testbed
+        env:
+          C: ${{ toJSON(matrix.c) }}
+        run: |
+          rustup toolchain install 1.97 --profile minimal && rustup default 1.97
+          chmod +x ../bin/spock && export SPOCK_BIN=$PWD/../bin/spock
+          features=$(jq -r '.features // ""' <<<"$C")
+          flags=""; [ -n "$features" ] && flags="--no-default-features --features $features"
+          export REDB_REPLAY_BIN=$(cargo test -q --release -p redb-driver --test replay --no-run $flags \
+            --message-format=json | jq -r 'select(.executable != null) | .executable' | tail -1)
+          eval "$(jq -r '(.env // {}) | to_entries[] | "export \(.key)=\(.value | @sh)"' <<<"$C")"
+          mkdir -p out
+          python3 eval/redb/run.py $(jq -r .mode <<<"$C") out/${{ matrix.c.name }}.json $(jq -r .args <<<"$C") --jobs $(nproc)
+      - if: always()
+        working-directory: testbed
+        run: |
+          echo "=====BEGIN-TGZ====="; tar czf - out 2>/dev/null | base64 -w0; echo; echo "=====END-TGZ====="
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.c.name }}
+          path: testbed/out
+

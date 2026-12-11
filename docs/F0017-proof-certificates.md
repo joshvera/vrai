@@ -1,363 +1,533 @@
-# Proof certificates for Spock refinements: implementation plan (rev 4)
+# Proof certificates for Spock refinements: implementation plan (rev 6)
 
-- Status: plan, rev 4, 2026-12-09. Proposed RFD number: **F0017**. Rev 3 was graded 3.5/5 (`plan-review-3.md`).
-- Repo: `joshvera/vrai`, `origin/main` = `efdf93b`. The `spock` binary reports `0.13.0 (6454956)`, the branch head, an ancestor of `efdf93b`; `git diff origin/main HEAD -- spock` is empty, so it is the same spock. `formal/` differs between the two (11 files), so all Lean here ran against a `git archive` of `efdf93b` (`/tmp/rv3/main`, the reviewer's clean build). z3 5.5.0, Lean 4.36.0, 4 cores.
-- Note (F0018 M12): `spockcert`, `certifyIR` and `ci/kernel_certs.sh`, which route **L** and step X1 build on, are deleted; verdicts on a finite model are theorems of `formal/Pipeline` (`docs/F0018-verified-pipeline-plan.md`, "M12 status"). `spock prove` and `ci/proof_certs.sh` (M1) are unaffected; the gate runs in `spock.yml`.
-- Decisions taken (Josh): mathematical `Int` in one **spec mode**; `sum` ported to the F0012 fold; M2b starts only after M2a's report is reviewed; liveness under weak and strong fairness after the safety prototype.
-- Marking: **[impl]** in the tree at `efdf93b`. **[measured]** run for this revision; scratch is in `/tmp/r4/`, and nothing in the repo was edited. **[measured r3]** run for rev 3 and reproduced by its reviewer. **[prop]** proposed. **[guess]** an estimate with no measurement behind it.
+- Status: plan, rev 6, 2026-12-10. RFD **F0017**. Rev 5 is the previous version of this file.
+- Note (F0018 M12): `spockcert`, `certifyIR` and `ci/kernel_certs.sh` are deleted; verdicts on a finite model are theorems of `formal/Pipeline`. This plan does not depend on them. `spock prove` and `ci/proof_certs.sh` (M1) are unaffected; the gate runs in `spock.yml`.
+- Repo: `joshvera/vrai`, `origin/main` = `c40087f` (unchanged since rev 5). Lean ran against a worktree of `c40087f`. The `spock` binary is `0.13.0 (96b0761)`; `spock_smt` and `spock_ir` do not differ between `96b0761` and `c40087f`. z3 5.5.0, Lean 4.36.0, 4 cores.
+- Purpose: an inductive invariant, a refinement mapping and a lexicographic ranking, discharged by SMT (**mode S**) and then in Lean (**mode L**), so that the cost of a check does not depend on the number of states. Target: `ewd998` model `four` (N = 4, `constraints = [State::state_constraint]`, 219 million states), certified as a constrained model.
+- Marking: **[impl]** in the tree at `c40087f`. **[measured]** run for this revision; scratch is in `/tmp/r5/rev6/`, and nothing in the repo was edited. **[measured r5]** run for rev 5 (`/tmp/r5/`). **[prop]** proposed. **[guess]** an estimate with no measurement behind it.
 
-## Changes from rev 3
+## Changes from rev 5
 
-1. **Enabledness is of the view-changing step everywhere** (review issue 1). VC 2, `Q`, `C` and the sub-action VC are lowered through `action_moves`/`action_to` (`lower/make.rs:123`, `:92`), which the front end already uses for `spock check`'s fairness [impl]. `gap.spock` is now rejected at VC 2; ewd998 still passes (§7.5, §7.6).
-2. **`Q` is generated, not written** (issue 2). It is the IR's own `(…, disabled)` function, negated. ewd998 re-measured with the generated `Q` and `C`: N = 3..16 all proved, at most 0.87 s. The guard-enabledness `Q` is kept as a required-failure mutant.
-3. **Strong spec instances** (issue 3). The ranking declaration has `none` levels and a length, so it is prefix-closed by construction. New example `sfr` refines a spec with `strongly_fair`; it and three mutants are measured in mode S, and its level lists are kernel-checked on a shallow model. It is in both ML exits.
-4. **`liveness` has a Lean semantics** (issue 4): `TForm.holds`, and `LiveCert.leadsTo`, proved with standard axioms. ML-L's exit states that formula.
-5. **The syntactic sub-action rule is specified and counted** (issue 5): rules A and B, 86 of 92 fair corpus models, 11 of 12 among the models with `refines`; the SMT form covers the rest.
-6. Liveness is scoped to spec mode (issue 6). Exits, estimates and §9 are corrected (issues 7 to 10). `rk` for `initiate_probe` is discharged in Lean.
-7. §11: the reviewer's recommendations on the four decisions are adopted, with their conditions.
+1. **The target is refinement under constraints** (Josh). `send_msg` is not guarded. The certified system has `Init ∧ C` and `Next ∧ C(s')`. Rev 5's guarded models and its conjunct `bounds` are dropped.
+2. **New statement `ConstrainedRefines`** (§3), proposed for `formal/Pipeline` beside `ClosedRefines`: `SafeC`, machine closure and fair refinement of the constrained system. Now in `formal/Pipeline/Pipeline/Constrained.lean` (`ConstrainedRefines`, its collapse to `ClosedRefines` on plain models, machine closure from the sub-action rule) and `Pipeline/ProofCert.lean` (`SafeCertC`, `LiveCertC`), standard axioms. Constrained enabledness is Josh's decision (Dec 10).
+3. **Finding: the engine's enabledness ignores the constraints.** `ConstrainedRefines` uses the constrained system's enabledness and is proved to imply the engine's statement. The two agree on `four`; they differ at N = 5 and 6 with `q <= 9`, where the engine's liveness verdict is about fewer behaviours (§3).
+4. **The sub-action VC is unchanged by constraints**, proved (§3).
+5. **`four`'s obligations prove with the constraint and the checked-integer bounds VCs**, at N = 3..6, with one new inductive conjunct `qb`. Liveness VCs included. At N = 4: 315 safety and refinement obligations in 0.6 s, 443 fair-refinement, 523 leads-to (§5).
+6. **`spock prove` ignores constraints today**: it proves `four` as the unconstrained model and does not say so (§6).
+7. Milestones redone around `four`: M1c, ML-S, P1 (pipeline statement), M2a, ML-L, M2b gated (§9).
 
-## 1. Integer semantics (decided: spec mode)
+## 1. Scope
 
-`Ctx.load` and `World.ofIR` take a `Mode := engine | spec`, fixed at load [prop]. Spec mode skips the i64 check (`Eval.lean:62`) and the `2^24` element limits (`:110`, `:280`, `:517`). Both certificate kinds are theorems about `World.ofIR prog k .spec`.
+A proof certificate is an inductive invariant plus per-step obligations. Its cost depends on the spec and the invariant, not on the reachable graph, which every verdict of the pipeline enumerates today (22.6 min for Paxos at 185,369 states; F0018).
 
-- Prototype [measured r2]: 25 changed lines in `Eval.lean`; not re-applied to `efdf93b`.
-- **Spec mode is not purely mathematical.** It keeps `maxDepth`, the 20-element `Subsets` limit and the nesting budgets (`Eval.lean:44-56`), so a mode-S "proved" does not imply that a certificate exists.
-- Engine link, **safety only**: `engine_le_spec : definedFree prog → eval_engine = .ok v → eval_spec = .ok v`, lifted to `Run` [prop, unproved], milestone M2e. 0 of 52 corpus IRs contain `Defined` [measured r2].
-- **Liveness is a theorem about spec mode only.** Fairness is not monotone in the set of runs, so `engine_le_spec` does not carry it. The engine-mode statement would need agreement of `enabled (HRun k)` in both modes at states where the engine's evaluation is `.ok`; it is not planned.
+In scope: safety, refinement up to stuttering, fair refinement under weak and strong fairness with machine closure, and leads-to, each for a model with state and step constraints. Out of scope: inference of invariants and rankings, non-functional mappings, effects, symmetry.
 
-## 2. Purpose and scope
+## 2. What exists
 
-A proof certificate is an inductive invariant plus per-step obligations. Its cost depends on the spec and the invariant, not on the reachable graph as an explicit certificate's does (F0014 §2).
+- **ML-S is implemented [impl]** (§9): `rankings`, and `spock prove` certifies the fair refinement and the leads-to of `small_live`, `four`, `five` and `six`.
+- **M1 is merged [impl].** `spock prove` proves `ewd998` `proof3`..`proof8`, which have no constraint, over mathematical integers (`ci/proof_certs.sh`). It reports the refinement's fairness as not checked.
+- **`spock prove` integers are mathematical [impl].** `emit_int_overflow_check` (`spock_smt/src/encode.rs:2709`) records the i64 check only for constant definitions (`:2710`).
+- **The pipeline is merged [impl]** (F0018). A model's meaning is `elabModel`/`elabRefine` of the parsed file under `checked64`. Its verdicts are `Safe`, `SafeC`, `Stab`, `LeadsTo`, `Refines` and `ClosedRefines`.
+- **`SafeC` is the pipeline's safety verdict under constraints [impl]** (`Pipeline/Constrained.lean:117`). `InitC` and `NextC` (`:74`, `:77`) are the constrained system; `inModel` (`:68`) covers state and step constraints. At every state reachable by `InitC` and `NextC`: `next` does not err, the invariants hold, and every successor that `next` gives, excluded or not, has constraints that evaluate and holds the invariants. `ElabSafeC` (`Surface/Verify.lean:46`) is `SafeC` of the elaborated model.
+- **Refinement under constraints [impl, ML-L].** `elabRefine` accepts a model with constraints and still rejects such a spec. `ElabRefines` requires `plain` of both; `ElabRefinesC` (`Surface/Verify.lean`) is `ConstrainedRefines` and `SimOut`. Before ML-L `elabRefine` rejected a model that was not `plain`.
+- **The unconstrained `proofN` are not `Safe` under checked integers** [argument, rev 5]: 2^63 − 1 sends overflow `counter[i] + 1`. Re-measured: the prototype without the constraint fails at every N with a counterexample to induction (`free*`).
 
-Target: `ewd998` at N = 4 refines `async_termination_detection::main` **without the state constraint**, first for safety and then with fairness, so that `ewd998`'s `liveness` follows.
+## 3. Refinement under constraints
 
-In scope: safety refinement up to stuttering; fair refinement by lexicographic ranking, for weak and strong spec instances and helpers; machine closure. Out of scope: invariant and ranking inference, non-functional mappings, effects.
+### How the engine treats constraints [impl]
 
-## 3. What exists
+- **Graph.** A successor that fails a state constraint is checked for the invariants and then neither stored nor expanded (`spock_engine/src/search.rs:3254-3268`). Liveness runs on the graph of the stored states (RFD0006:109-110).
+- **Refinement steps.** The step simulation is checked on every step the engine takes, "including steps into states the constraints exclude" (RFD0005:246-249).
+- **Enabledness ignores the constraints.** `enabled(a)` compiles to "the action has a successor" and does not consult the constraints (`spock_engine/src/compile.rs:2856-2892`; `:2873`: "`enabled` asks of every step the action can make"). Fairness evaluates it as a state predicate (`live.rs:1615-1617`), on the action that `action_moves` builds, "TLA+'s `ENABLED <<A>>_vars`" (`spock_types/src/lower/make.rs:121-123`). "Taken" is evaluated on the steps of the constrained graph (`live.rs:1608-1610`). This is TLC's behaviour.
+- **Consequence [measured, `toy/en.spock`].** One state `x = 0`, `inc` fair, constraint `x <= 0`, property `eventually(x == 5)`: `spock check` answers **ok** with 1 state. `inc` counts as enabled by a step the constraint prunes, so the only behaviour (stuttering) is unfair, and the property holds of no behaviour. The constrained model has no fair behaviour: it is not machine closed in the engine's sense.
 
-- **`spock prove` proves safety refinement [impl]**, with well-definedness obligations. It reports `refines …: fairness` and `deadlock` as not checked. **It keeps doing so until ML-S's exit passes** (§11.2).
-- **`enabled(a)` in `spock_smt` is guard enabledness** (`encode.rs:4041-4070`): `enabled(self.nop())` is provable for a no-op [measured r3]. `steps_to(a, t)` is "`a` can produce `t`", with no change clause.
-- **The front end already makes the view-changing step [impl].** For each spec fairness instance, `fairness_formula` (`lower/refine.rs:167`) adds the action `a (a change)` (`action_moves`), the function `(…, disabled)` = `!enabled(<a>)` at the image, and `(…, taken)`. In the IR of `ewd998` `four` these are action 17 and functions 16 and 17 [measured, `--ir-json`]. `spock prove` does not read them today.
-- **ewd998 safety** (hand-unrolled `sum`, `inductive = [type_ok, inv]`, `--timeout 10`) [measured r3]: 176 to 248 obligations at N = 3..6, all proved in 0.38 to 0.89 s; N = 7 takes 3.4 to 4.1 s; N = 8 is `unknown` at 10 s. One VC dominates, `pass_token satisfies refines`, and its time is not stable.
-- **Lean [impl].** `certify_sound_act` (`Spock.lean:872`), `certifyIR_sound` (`:948`); `RunInit`/`RunNext`/`AbsNext` (`:694-707`); `HRun`/`ARun` (`:810-817`), runs that change the instance's view; `lex_core'` (`Live.lean:165`); `edgeLex`/`lvOKl` (`ProgressLex.lean:45-64`). Temporal properties are raw JSON (`SpockIR/Syntax.lean:203`).
-
-## 4. The safety theorem and the trust story
-
-### Statement [measured r3: `L.lean`; standard axioms]
+### The definition [prop; measured: `ConstrainedCert.lean`, 302 lines, 0.6 s, standard axioms]
 
 ```lean
-structure SafeCert (w : World) where
-  Inv     : Val → Prop
-  initNe  : ∃ s, w.RunInit s
-  init    : ∀ s, w.RunInit s → Inv s
-  step    : ∀ s s', Inv s → w.RunNext s s' → Inv s'
-  absInit : ∀ s, w.RunInit s → w.AbsInit (w.f s)
-  sim     : ∀ s s', Inv s → w.RunNext s s' → w.AbsNext (w.f s) (w.f s') ∨ w.f s = w.f s'
-  initOk  : okB w.c.initStates = true
-  fOk     : ∀ s, Inv s → okB (callFn w.c w.map [s]) = true
-  nextOk  : ∀ s, Inv s → okB (w.c.successors s) = true
+def Fair.onC (a : Fair) (M : Model) : FairOn Val :=
+  ⟨a.strong, fun s s' => M.Act a.act s s' ∧ M.inModel s s' = some true⟩
+def Model.FairnessC (M : Model) : List (FairOn Val) := M.fairness.map (·.onC M)
 
-theorem SafeCert.sound (P : SafeCert w) : okB w.c.initStates = true ∧ (∃ e, w.RunBehavior e) ∧
-    ∀ e, w.RunBehavior e → (∀ t, fOk and nextOk at e t) ∧
-      ∃ ea, w.AbsBehavior ea ∧ ∃ g, StutterExpands g ea (fun k => w.f (e k))
+def Model.FairBehaviorC (M : Model) (σ : Behavior Val) : Prop :=
+  Pipeline.FairBehavior M.InitC M.NextC M.FairnessC σ
+
+def MachineClosedC (M : Model) : Prop :=
+  ∀ σ0, M.InitC (σ0 0) → NextOrStutter M.NextC σ0 → ∀ n,
+    ∃ σ, (∀ k, k ≤ n → σ k = σ0 k) ∧ M.FairBehaviorC σ
+
+def RefinesC (M A : Model) (f : Expr) : Prop :=
+  ∀ σ, M.FairBehaviorC σ →
+    ∃ τ, (∀ k, M.ev (Model.env (σ k)) f = .ok (τ k)) ∧ A.FairBehavior τ
+
+def ConstrainedRefines (M A : Model) (f : Expr) : Prop :=
+  SafeC M ∧ MachineClosedC M ∧ RefinesC M A f
+
+/-- Optional fourth conjunct (decision 2): the engine's check of steps into excluded states. -/
+def SimOut (M A : Model) (f : Expr) : Prop :=
+  ∀ s, Reachable M.InitC M.NextC s → ∀ s', M.Next s s' →
+    ∃ v v', M.ev (Model.env s) f = .ok v ∧ M.ev (Model.env s') f = .ok v' ∧ (A.Next v v' ∨ v' = v)
 ```
 
-- **Erring evaluation.** With `initOk` and `nextOk`, a model that `spock check` rejects for an evaluation error in `init` or `next` gets no certificate.
-- **Not covered, compared with `certify`**: the spec's `init` (`Spock.lean:326`), a ground check that can be a field [prop], and totality of the spec's `next` at `f s`.
-- **Views.** `w.view` falls back to `default` when the view function errs (`Spock.lean:194-197`), which silently disables the helper. `LiveCert` gains `viewOk : ∀ k s, Inv s → okB (view fn of k at s)` [prop].
-- **Constraints.** `SafeCert` ignores `World.refused`: sound for safety, and the theorem is named `…_unconstrained_refines`. For liveness the generator refuses a model with `w.refused` [prop].
+- It is the pipeline's `FairBehavior`, `WeakFair`, `StrongFair` and `Enabled` at three new arguments. A fairness action of the constrained system is the action's steps that the constraints let in, so **enabled means: has a state-changing step into the model**.
+- The spec `A` is unconstrained (`A.plain`, as `ElabRefines` requires today).
+- `constrainedRefines_plain`: on a `plain` model, `ConstrainedRefines M A f ↔ ClosedRefines M A f`.
+- `ConstrainedRefines.nonvacuous`: with an initial state in the constraints, a fair behaviour exists and its image is a fair behaviour of the spec.
 
-### Every refinement index [prop]
+### Against the engine's fairness [measured, same file]
 
-The generator emits one certificate per index and `theorem all : ∀ k < prog.model.refinements.length, Certified prog k`; `spockcert --all` fails unless every index passes. Explicit certificates for index 1 of `lock_hs/two_procs` and `increment_locked/two_threads` pass `spockcert` today [measured, `/tmp/r4/x1/`, with the branch-head `spockcert`]. `spock prove` covers both refinements of `lock_hs` [measured r3].
+`EngineBehavior M σ`: `InitC`, `NextC` steps or stutters, and for each fairness action `WeakFair`/`StrongFair` of the **unconstrained** `M.Act a.act`.
+
+- `engineBehavior_fairC`: every `EngineBehavior` is a `FairBehaviorC`. An action enabled in the constrained system is enabled without the constraints, and a non-stuttering step of a behaviour is a `NextC` step, hence in the model.
+- `RefinesC.engine`: so `RefinesC` implies the engine's refinement statement. The converse fails (the toy above).
+- `fairC_engineBehavior`: where no fairness action is enabled only by pruned steps (VC `agree`: `Enabled a s → Enabled a_C s` on the invariant), the two notions coincide.
+- For `four`, `agree` proves (§5). So on `four` the theorem and the engine speak of the same behaviours.
+
+### Machine closure [measured, same file]
+
+- `machineClosedC_of_subActionC`: `SubAction M.NextC M.FairnessC` on the reachable states of the constrained system gives `MachineClosedC`. It is `fair_extends` (`Closure.lean:231`), which is generic in the system.
+- `subActionC_of_steps`: **if on `P` every step of every fairness action is a step of `next`, then `SubAction M.NextC M.FairnessC P`.** The constraint appears on both sides and cancels: a constrained step of the action is a step of `next` into the model. So rev 5's VC 5 and its syntactic rules A and B certify machine closure of the constrained system unchanged.
+- `subActionC_iff`: the exact condition is weaker: wherever the action has a state-changing step into the model, one such step is a step of `next`.
+- Under the engine's enabledness the rule is not sound: the toy satisfies VC 5 and has no fair behaviour. There machine closure also needs `agree`.
+
+### What the theorem does not say
+
+- **Nothing about a behaviour that reaches a state outside `C`.** For `four`: any run in which a node's `counter` or `pending` exceeds 3, or `q` exceeds 9. It is not a theorem about EWD998 with unbounded message counts. Under checked integers no such theorem exists for this spec (§2).
+- **It neither implies nor follows from refinement of the unconstrained model.** Pruning removes steps, so it can disable a fair action. A behaviour that fairness would force onward in the unconstrained model may stutter forever in the constrained one. Measured: at N = 5 with `q <= 9` the liveness VCs fail (§5), though the unconstrained ranking proved in rev 5.
+- **Excluded successors** are covered by `SafeC` (their invariants hold, the step to them does not err) and by `SimOut` if it is included. `RefinesC` alone says nothing of the step into them.
+- **A constraint that excludes every initial state** makes `RefinesC` and `MachineClosedC` vacuous. `nonvacuous` takes `∃ s, M.InitC s` as a hypothesis; the certificate should carry it [prop].
+
+## 4. The certificates
+
+### Statements [measured, `ConstrainedCert.lean`]
+
+```lean
+structure SafeCertC (M : Model) where
+  Inv    : Val → Prop                       -- includes the constraints
+  global : M.GlobalC
+  init   : ∀ s, M.InitC s → Inv s
+  step   : ∀ s s', Inv s → M.NextC s s' → Inv s'
+  local_ : ∀ s, Inv s → M.LocalC s
+
+theorem SafeCertC.safeC (P : SafeCertC M) : SafeC M
+
+structure RefCertC (M A : Model) (f : Expr) extends SafeCertC M where
+  F       : Val → Val
+  mapOk   : ∀ s, Inv s → M.ev (Model.env s) f = .ok (F s)
+  absInit : ∀ s, M.InitC s → A.Init (F s)
+  sim     : ∀ s s', Inv s → M.NextC s s' → A.Next (F s) (F s') ∨ F s' = F s
+
+structure LiveCertC (M A : Model) (f : Expr) extends RefCertC M A f where
+  exit : ∀ b ∈ A.Fairness, Nonempty
+    (ExitRep M.NextC M.FairnessC (ObU b F) (ObRec b F) (ObEdge b F) (fun s x => x = s) Inv)
+  sub  : Pipeline.SubAction M.NextC M.FairnessC Inv
+
+theorem LiveCertC.constrainedRefines (P : LiveCertC M A f) : ConstrainedRefines M A f
+
+theorem RefCertC.simOut (P : RefCertC M A f)
+    (mapOut : ∀ s s', P.Inv s → M.Next s s' → M.ev (Model.env s') f = .ok (P.F s'))
+    (out : ∀ s s', P.Inv s → M.Next s s' → A.Next (P.F s) (P.F s') ∨ P.F s' = P.F s) :
+    SimOut M A f
+
+def LeadsToFC (M : Model) (P Q : Expr) : Prop :=   -- rev 5's LeadsToF over FairBehaviorC
+theorem SafeCertC.leadsToFC (C : SafeCertC M) (Reg : Val → Prop) (enter …) (stay …)
+    (E : ExitRep M.NextC M.FairnessC (fun s => Reg s ∧ ¬ Q true at s) (fun _ => True)
+           (fun _ _ => True) (fun s x => x = s) C.Inv) : LeadsToFC M P Q
+```
+
+- `LocalC` (`Constrained.lean:104`) carries what `SafeC` asks at a state: `next` does not err, the invariants hold, `Quiet`, and `StepOk` of every successor that `next` gives. `StepOk` is where an excluded successor's invariants enter.
+- The proofs are rev 5's with `InitC`, `NextC`, `FairnessC` for `Init`, `Next`, `Fairness`: `refines_rep`, `fair_exit` and `fair_extends` are generic.
+- `LeadsToFC` needed a statement the pipeline lacked, as `LeadsToF` did in rev 5: `elab` read only `eventually(always(p))` under `weakly_fair(next)`. Since ML-L [impl] `elab` also reads `leads_to(p, q)` of two predicates of the state (`Elabd.leads`), and `ElabLeadsToFC` states `LeadsToFC` of them. `ignored` still lists `properties`.
+- Rev 5's `SafeCert`, `LiveCert` and `LeadsToF` remain the plain case; by `constrainedRefines_plain` one family suffices [prop].
+
+### Pipeline lemmas reused [impl]
+
+| what | where |
+|---|---|
+| `Model`, `Init`, `Next`, `Safe` | `Pipeline/Model.lean:42`, `:88`, `:93`, `:115` |
+| `allOf`, `stateIn`, `inModel`, `InitC`, `NextC`, `StepOk`, `GlobalC`, `LocalC`, `SafeC`, `safeC_iff_safe` | `Pipeline/Constrained.lean:53`, `:61`, `:68`, `:74`, `:77`, `:91`, `:101`, `:104`, `:117`, `:138` |
+| `FairOn`, `LevelOK`, `ExitRep`, `fair_exit` | `Pipeline/Fair.lean:38`, `:57`, `:65`, `:103` |
+| `SubAction`, `fair_extends` | `Pipeline/Closure.lean:37`, `:231` |
+| `Refines`, `ClosedRefines`, `ObU`/`ObRec`/`ObEdge`, `refines_rep` | `Pipeline/Refine.lean:39`, `:52`, `:67-76`, `:79` |
+| `ElabSafeC`, `OfElabRefine`, `ElabRefines` | `Pipeline/Surface/Verify.lean:46`, `:114`, `:121` |
+| `NonStutterStep`, `Enabled`, `WeakFair`, `StrongFair` | `TypedTLA/Temporal.lean:37`, `:41`, `:86`, `:91` |
 
 ### Trusted base
 
 | mode | trusted | not trusted |
 |---|---|---|
-| **S** `spock prove` [impl] | front end, lowering (including `action_moves`), `spock_smt` (`encode.rs`, 6,991 lines), z3 | — |
-| **L** Lean certificate [prop] | front end and lowering; that the IR literal is the source's IR (`spockcert --ir` [impl]); the IR decoder, **and `TForm.ofJson` for the property**; `SpockIR.Eval` in spec mode, `Den.actionD`, `Composed.Act.Run`; the Lean kernel | `spock_smt`, the solver, hints, the shallow model, rankings |
+| **S** `spock prove` | front end, lowering, `spock_smt`, z3 | — |
+| **L** Lean [prop] | `elab` as the definition of the model; that the `File` literal is the source's tree; `TypedTLA.evalM`; the kernel | the lowering, the IR, `spock_smt`, the solver, the shallow model, rankings |
 
-## 5. How Lean gets the obligations
+## 5. Obligations for `four`, with constraints and checked integers
 
-**The obligations are Lean propositions over `World.ofIR`; spock's SMT-LIB is never an input to Lean; solver output is untrusted hints.** M2a does this by a generated shallow model; M2b by a verified generator, `vcs_sound`.
+### The obligations [prop]
 
-Hand-generated VCs over `Int` and `Bool` variables; tactic: case split on `i` and `pos`, then `grind (splits := 40)`. Wall time of `lean`, standard axioms:
+`C` is the conjunction of the state constraints; `I` is the model's `inductive` list; `Inv := C ∧ I`. Integers are checked 64-bit (`IntMode.chk`, `Mode.lean:50`), and overflow is an error.
 
-| shape | N = 4 | N = 6 | N = 8 | N = 12 | source |
-|---|---|---|---|---|---|
-| `recv` (consecution), `grind` | 2.2 s | 5.8 s | 13.6 s | 54 s | [measured r3] |
-| `pass` (consecution), `grind` | 1.6 s | 4.2 s | 9.8 s | — | [measured r3] |
-| `sim` (refinement step of `pass_token`) | — | 2.5 to 3.5 s | 6.2 s | 29 s | [measured r3] |
-| `rk` (rank decrease, `pass_token`) | 2.4 s | 6.1 s | — | — | [measured] |
-| `rki` (rank decrease, `initiate_probe`) | 2.2 s | 5.5 s | 10.6 s | — | [measured], new |
+1. **Initiation.** For `Init s`: `C` evaluates; `C s ⇒ I s`; `¬C s ⇒` the invariants hold of `s`.
+2. **Consecution.** `I s ∧ C s ∧ Next s s' ∧ C s' ⇒ I s'`.
+3. **Invariants.** `I s ∧ C s ⇒` every invariant holds of `s`.
+4. **Excluded successors.** `I s ∧ C s ∧ Next s s' ∧ ¬C s' ⇒` every invariant holds of `s'`.
+5. **Bounds VCs.** For each arithmetic node `e` with path condition `π`: `I s ∧ C s ∧ π ⇒ −2^63 ≤ e ≤ 2^63 − 1`. Owed by `next` at `s`; by the constraints at `s'`; by the invariants and the mapping at `s` and at every `s'`, excluded or not.
+6. **Simulation.** `I s ∧ C s ∧ Next s s' ∧ C s' ⇒` the image steps or stutters. Without `C s'` it is `SimOut`.
+7. **Liveness** (§7), on the steps of 2 and on enabledness in the constrained system.
 
-- `grind` at the default `splits := 9` fails `sim` at N ≥ 6; the generator emits `splits := 40`.
-- `rki` is the branch where `round` changes and where all mode-S mutants fail. Its mutant (rank `pos` alone, goal `pos' < pos`) fails in Lean too [measured].
-- Rev 3's `rk` with goal `r' < r` is a different, false goal, not a weaker one; its failure shows only that the hypotheses are consistent.
+- **`C s'` cannot be assumed in a bounds VC of `next`.** The engine computes the successor and then filters it; an overflow while computing it is an error (`SafeC`: `(evA next).2 = false` at every state of the model). The pre-state's `C s` is what bounds the operands: with `counter[i] ≤ 3`, `counter[i] + 1` cannot overflow.
+- In Lean these are the fields of `SafeCertC` and `RefCertC`: 1 is `init` and `global`; 2 is `step`; 3, 4 and 5 are `local_`; 6 is `sim`.
+- The VCs are encoded over mathematical `Int`. Where the bounds VCs hold, every checked result equals the mathematical one, so the encoded `next` is the checked `next` (rev 5 §4).
 
-## 6. Theories
+### The invariant
 
-Unchanged from rev 3. Mode S encodes `Int`, ranges, enums and finite-key maps [impl]; mode L uses Lean `Int`, case splits and one variable per key [prop]. F0012 `sum` is an encoder error today (`encode.rs:3901`); M1 expands it at fixed N. Unbounded maps, sets and abstract types are M3 and after.
+`I` = `type_ok`, `inv` (as M1), and one new conjunct:
 
-## 7. Liveness
-
-### 7.1 Statement [measured r3: `L.lean`, `MC.lean`; reviewer's `Asm.lean`; standard axioms]
-
-`K` indexes the model's fairness instances (helpers, `w.HRun k`, strong where `w.sf k`), `I` the spec's (`w.ARun i`). Both are runs that **change the instance's view**. For spec instance `i`, `Q` and `C` are fixed, not supplied:
-
-- `Q i s := enabled (w.ARun i) (w.f s)`; `C i s s' := w.ARun i (w.f s) (w.f s')`.
-
-```lean
-structure LiveCert (w : World) extends SafeCert w where
-  depth : Nat
-  lv    : w.I → Val → List (Level w.K)          -- Level κ = Nat × Option κ
-  len   : ∀ i s, Inv s → (lv i s).length ≤ depth
-  node  : ∀ i s, Inv s → (w.spec[i].strong = true ∨ Q i s) →
-    ∃ en q, lvOKl w.sf en q (lv i s) = true ∧
-      (∀ k, en k = true → enabled (w.HRun k) s) ∧ (Q i s → q = true)
-  edge  : ∀ i s s', Inv s → w.RunNext s s' → ¬ C i s s' →
-    (w.spec[i].strong = true ∨ (Q i s ∧ Q i s')) →
-    ∃ hb, (∀ k, w.HRun k s s' → hb k = true) ∧ edgeLex hb (lv i s) (lv i s') = true
-
-theorem LiveCert.sound (P : LiveCert w) (e) (he : w.RunBehavior e)
-    (hfair : ∀ k, fairness (w.sf k) (w.HRun k) e) :
-    ∃ ea, w.AbsBehavior ea ∧ (∃ g, StutterExpands g ea (fun k => w.f (e k))) ∧
-      ∀ i, weak_fairness (w.ARun i) ea ∧ (w.spec[i].strong = true → strong_fairness (w.ARun i) ea)
-
-def SubAction (w : World) (Inv : Val → Prop) : Prop :=
-  ∀ k s, Inv s → enabled (w.HRun k) s → ∃ s', w.RunNext s s' ∧ w.HRun k s s'
-
-theorem machineClosed_of_sub … (sub : SubAction w Inv) (e₀) (he₀ : w.RunBehavior e₀) (N) :
-    ∃ e, (∀ t, t ≤ N → e t = e₀ t) ∧ w.RunBehavior e ∧ ∀ k, fairness (w.sf k) (w.HRun k) e
-
-theorem LiveCert.three (P : LiveCert w) (sub : SubAction w P.Inv) : …   -- certifyIR_sound's three conjuncts
+```
+fn qb(self) -> Bool {
+    let t = self.token;
+    t.q <= (N - 1 - t.pos) * K && t.q >= 0 - (N - 1 - t.pos) * (N - 1) * K     // K = 3
+}
 ```
 
-`LiveCert.three` is the reviewer's 13-line assembly, re-checked here [measured]. The `FairSpec.behaviors` form of `refines_spec` is still [prop].
+- The bounds on `counter` and `pending` that rev 5 put in `bounds` now come from `C s`. `counter[i] ≥ −(N−1)·K` follows from `C`, `type_ok` and `inv`'s `sum(pending) == sum(counter)`.
+- `qb`'s lower half bounds `q + counter[i]` from below; without `qb` the bounds VCs fail at every N (`noqb*`).
+- `qb`'s upper half gives `q + counter[i] ≤ (N−1)·K`. At N ≤ 4 that is at most 9, so `pass_token` never leaves `four`'s constraint, which is what liveness needs.
 
-### 7.2 The ranking declaration [prop]
+### Measurement [measured, `/tmp/r5/rev6/con/con.spock`]
 
-Per spec fairness instance, a ranking gives a depth `d`, a length `len(s)` in `1..d`, and for each position `j < d` a rank term `rank_j(s) : Int` and a tag `helper_j(s)`, which is a model fairness instance or `none`. The level list at `s` is `[(rank_j s, helper_j s) | j < len s]`. A length, not per-level guards, makes the list **prefix-closed by construction**. `none` marks a region with no `Q` state. Surface syntax is the front-end session's choice; the IR form is the three functions.
+`spock prove` has neither the constraint assumption nor the bounds VCs, so both are prototyped in the spec:
 
-### 7.3 The obligations, as SMT [prop; measured by hand, §7.6 and §7.7]
+- **Constraint.** `next_c` is `let t = self.next(); require t.state_constraint(); t`, and `state_constraint` is the first entry of `inductive`. So every VC has `C s` and `C s'`. `system_c` likewise.
+- **Excluded successors.** `next_pre` is `require self.state_constraint(); self.next()`, with `inductive = [type_ok, inv, qb, near]` and no `C s'`; `near` is `counter[i] ≤ K + 1 ∧ pending[i] ≤ K + 1`.
+- **Bounds.** Two hand-written predicates: `ovf_next` (five range checks per node and one more, each under its guard) and `ovf_inv` (every partial sum of `sum`, and the two additions with `q`).
+- The constraint is `counter[i] ≤ 3 ∧ pending[i] ≤ 3 ∧ q ≤ Q`. `Q = 9` is `small`'s and `four`'s. At N = 5 and 6 there is no model in the tree; `Q = 3(N−1)` is the bound that `qb` implies.
 
-`<a>` is the view-changing step of instance `a`. Each VC is under `Inv s`; for a **weak** spec instance also under `Q` (VC 3: `Q s ∧ Q s'`); for a **strong** one under nothing more.
+`spock prove --no-cache --workers 4 --timeout 10 --solver z3`; obligations proved / total, wall time:
+
+| model | N = 3, Q = 9 | **N = 4, Q = 9 (`four`)** | N = 5, Q = 12 | N = 6, Q = 15 | N = 5, Q = 9 | N = 6, Q = 9 |
+|---|---|---|---|---|---|---|
+| `safe`: obligations 2, 3, 5, 6 | 278/278, 0.5 s | **315/315, 0.55 to 0.64 s** | 352/352, 0.9 s | 389/389, 1.6 to 1.9 s | 352/352, 0.7 s | 389/389, **5.8 to 7.0 s** |
+| `out`: 4, 5 at `s'`, `SimOut` | 274/274, 0.4 s | **311/311, 0.5 s** | 348/348, 0.7 s | 385/385, 1.5 s | 348/348, 0.7 s | 385/385, 1.5 s |
+| `live`: fair refinement | 390/390, 0.6 s | **443/443, 0.6 s** | 496/496, 0.6 s | 549/549, 0.7 s | **fails** VC 2 | **fails** VC 2 |
+| `direct`: leads-to | 449/449, 0.7 s | **523/523, 0.6 s** | 597/597, 0.7 s | 671/671, 0.7 s | **fails** VC 2 | **fails** VC 2 |
+| `sub`: VC 5, unconstrained helper | 166/166 | **190/190** | 214/214 | 238/238 | 214/214 | 238/238 |
+| `agree` | 172/172 | **196/196** | 220/220 | 244/244 | **fails** | **fails** |
+| `noqb`: `safe` without `qb` | fails | fails | fails | fails | fails | fails |
+| `free`: no constraint | fails | fails | fails | fails | fails | fails |
+
+- **`four`'s obligations all prove**, each set in under 1 s: safety, refinement, excluded successors, the bounds VCs, fair refinement, leads-to, the sub-action VC and `agree`.
+- `sub` and `agree` take under 0.6 s where they prove.
+- **N = 5 and 6 with `q <= 9` fail liveness, and should.** With the token at node 1, `q = 9`, `counter[1] = 1` and every node passive, `pass_token` leaves `C`, so `system` is disabled in the constrained system. That state can be terminated and undetected, and the behaviour that stutters there is fair [argument; the solver's counterexample is not checked reachable]. The engine counts `system` as enabled there and discards the behaviour.
+- `safe` at N = 6, Q = 9 takes 5.8 to 7.0 s in three runs: one refinement VC, as in rev 5. It is over M1's 5 s gate; `Q = 15` is not.
+- Mutant: rank `pos` alone fails VC 3 at N = 4.
+- **Engine cross-check at N = 3** (`chk3`): `spock check` under the constraint finds `small`'s 1,520,618 states, and `qb`, `near`, `ovf_inv`, and `C ⇒ ovf_next ∧ agree` hold on all of them and on the excluded successors (3.6 s). At N = 4 the same is [guess].
+- Not measured: the prototype's pruning against the engine's on `four` itself (219 million states).
+
+## 6. Changes needed in `spock prove`
+
+**Today [measured, `toy/ign.spock`; impl].** `spock prove` neither refuses nor assumes constraints. The VCs are those of the unconstrained model, and the report does not list the constraint as unchecked.
+
+- `spock prove --model four` proves 259/259 obligations in 0.6 s: the unconstrained statement over mathematical integers, with the invariants as the inductive set. It is not what `spock check` checks of `four`, and under checked integers it is false of the model (§2).
+- A model whose invariant holds only under its constraint passes `spock check` and fails `spock prove` with a counterexample outside the constraint (`ign.spock`).
+- The encoder already has the constraints (`encode.rs:556-560`, for `--symbolic`), and `--symbolic` asserts them (`symbolic.rs:516`). `prove.rs` uses them only for their own well-definedness (`:1466-1524`).
+
+**Changes [prop].**
+
+1. Assert the state constraints at `s_cur` in the VC prefix (`prove.rs:762-788`), and the state and step constraints at `s_next` in consecution, step properties of in-model steps, and refinement (`:1045`, `:1164`).
+2. Add obligation 4 and `SimOut`: the same step VCs with the negated constraint at `s_next`, for the declared invariants only.
+3. Initiation as obligation 1 (`:843`).
+4. Emit the overflow check in every mode (`encode.rs:2709-2710`); `prove.rs` already turns `eval_checks` into obligations (`:866`, `:1084`, `:1366`).
+5. Fairness helpers and enabledness VCs of ML-S use the constrained action.
+6. Report: name the constraints as assumed.
+
+Estimate: 1 to 2 weeks [guess]. The encodings exist; the prototype's obligations are the target.
+
+## 7. Liveness obligations and machine closure
+
+Rev 5 §6's VCs stand, on the constrained system. Enabledness is of the state-changing step **into the model**.
+
+A ranking for one fairness condition `b` of the spec is a depth `d`, a length `len(s)` in `1..d`, and per position a rank term and a tag (a helper of the model, or `none`). The VCs are the fields of `ExitRep M.NextC M.FairnessC`, each under `Inv s`; for weak `b` also under `Q s := Enabled b (f s)`.
 
 0. **Shape**: `1 ≤ len(s) ≤ d`.
-1. **Rank is natural**: `rank_j(s) ≥ 0` for `j < len(s)`.
-2. **Node rule.** (a) For `j < len(s) − 1`, `helper_j(s)` is a strong helper, not `none`. (b) If the last tag is helper `k`, then `enabled(<H_k>)(s)`. This is the one existential goal.
-3. **Edge rule**, per branch of `next`, for a step that is not a `C` step: `edgeLex` unfolded to depth `d`. Walking positions from 0: while `(rank_j, helper_j)` agree on both sides, the step is not an `<H_{helper_j}>` step; at the first disagreement `rank_j(s') < rank_j(s)`; if either list ends, nothing more.
-4. **No-`Q` regions**: if the last tag is `none`, then `¬Q(s)`.
-5. **Sub-action**: `Inv s ∧ <H_k>(s, s') ⇒ Next(s, s')` (§7.4).
+1. **Rank is natural.**
+2. **Node rule** (`LevelOK`, `Fair.lean:57`). Last position: a helper tag is enabled at `s` in the constrained system; `none` requires that `b` is strong and `¬Q s`. Earlier positions: the helper is strong and not enabled.
+3. **Edge rule** (`ExitRep.step`, `Fair.lean:74-77`), for a state-changing `NextC` step that is not a `b` step at the image: no position rises below an equal prefix, and a constrained step of the helper at position `j` changes the prefix of length `j + 1`.
+4. **Bounds VCs** (§5).
+5. **Sub-action**: every state-changing step of each helper from an `Inv` state is a step of `next`. By `subActionC_of_steps` this is rev 5's VC, with no constraint in it. Rules A and B imply it as before (rev 5 §7); `subActB` is unchanged.
+6. **`agree`** [prop, optional]: reported, not required. It says whether the theorem and the engine speak of the same behaviours.
 
-**Lowering.** Every enabledness and every step predicate goes through the front end's own constructions, never through `enabled(a)` on the raw action:
+- For `four`: helper `system`, rank `round·N + pos`, as rev 4. `live` is VCs 1 to 5 for the fair refinement; `direct` is the leads-to with `Reg := termination`, `Q := termination_detected`, plus `stay` (§5).
+- Leads-to uses `U := Reg ∧ ¬Q` and no `Rec` or `Edge` condition (`SafeCertC.leadsToFC`).
+- Rev 4's strong-fairness example `sfr` and its mutants were checked against `lvOKl` [measured r4]; they are re-run against `LevelOK` in ML-S.
+- Not exact: `phantom` `avoids` is machine closed and fails VC 5 [measured r4]. Such models stay with the pipeline's enumeration.
 
-| term | generated IR | exists today |
-|---|---|---|
-| `Q(s)` | `!disabled_i(s)`, i.e. `Enabled(action_moves(A_i, changes_i), [f s, args])` | yes, in the refinement's fairness property |
-| `C(s, s')` | `taken_i(s, s')`, i.e. `Enabled(action_to(A_i, Some(changes_i)), [f s, args, f s'])` | yes |
-| `enabled(<H_k>)(s)` | `Enabled(action_moves(H_k, changes_k), [s, args])` | `fairness_property` builds it for the model's own fairness |
-| `<H_k>(s, s')` | `Enabled(action_to(H_k, Some(changes_k)), [s, args, s'])` | same |
-| VC 5 | `!Enabled(M_k, [s, args])`, where `M_k` binds `t` from `action_moves(H_k)` and requires `!steps_to(next, t)` | new; same shape as `action_to` |
+### The ranking declaration [impl, ML-S]
 
-The encoder needs no new primitive: `Enabled` of a `Bind`/`If`/`Stop` action is what `steps_to` already is. `Q` in a hypothesis is skolemized; `enabled(<H_k>)` in a goal is a finite disjunction over branches and bounded binders. Tested in both polarities [measured, `/tmp/r4/en/exact.spock`, 18/18]: for an action with a self-loop branch and a changing branch, `enabled(<a>)` is proved, where the reviewer's sufficient form `enabled(a) ∧ ¬steps_to(a, self)` fails; `!enabled(<a>)` is proved for a no-op, and for a step that changes the state but not the declared view.
+A model setting, written with the expression grammar the other settings use, so the parser, the AST and the formatter are unchanged:
 
-Measurements below write `action_moves` as a surface action, `let t = self.a(); require t != self; t`. Its IR equals the front end's `(a change)` action up to the operand order of `!=` [measured, `--ir-json` diff].
+```
+rankings = [ranking(target, case, ..), ..];
 
-### 7.4 Machine closure: the sub-action obligation
-
-- **It implies machine closure** for finitely many weak and strong helpers on any state space [measured r3: `machineClosed_of_sub`]. VC 5 implies `SubAction`, because a view change gives `s' ≠ s`.
-- **It is not exact.** `ci/vacuous/phantom.spock`'s `avoids` is machine closed and fails VC 5. Models like it keep the explicit certificate.
-- **Vacuous models** [measured, `/tmp/r4/en/phantom4.spock`, SMT form]: `stuck` fails VC 5, `toggles` passes, `avoids` fails.
-
-**The syntactic rule.** Stated on the IR. A helper instance is `(a, args)` after following wrapper actions (a closure `|s| s.step(p)` is an action whose body is one tail call). A *tail call* is `Bind { action, args, then: Yield(local) }`.
-
-- **Rule A (tail call in `next`).** `next` reaches a tail call of `a` by a path through `Any`, `OneOf` over a whole type or over a closed set expression, and inlined tail calls, and nothing else. No `If` (so no `require`), `Let`, `Match`, non-tail `Bind`, state-dependent `OneOf` or `Random` on the path. The call's arguments cover the instance's: `self` for `self`; a path binder, each used once, for an argument, where a type binder covers any argument and a set binder covers only a fairness binder over the same closed set; equal constants otherwise. `a = next` passes.
-- **Rule B (restriction or union).** Every yielding leaf of `a`'s body is a tail call that passes A or B. Guards, lets and choices on the helper's side are allowed: they only shrink it. This covers `require g; self.process(p)` and `any { self.rsp(p), self.do_rd(p) }`.
-- Otherwise VC 5 goes to the solver. Lean side: `run_stepD_any` (`Den.lean:293`) for `Any`, and one lemma each for `OneOf` and inlining [prop].
-
-ewd998's `require i != 0` is inside `system`, not on the path from `next`: rule A.
-
-**Count** [measured, `/tmp/r4/corpus/subaction.py` over `--ir-json` of all 213 corpus models]:
-
-| | models declaring fairness | pass A | pass A or B | instances: A / B / fail |
-|---|---|---|---|---|
-| all of `spock/specs` | 92 | 68 | 86 | 148 / 26 / 10 |
-| the 29 with `refines` | 12 | 9 | 11 | 20 / 7 / 3 |
-| … whose spec has fairness | 10 | 7 | 9 | |
-
-- The six failing models: `allocator_implementation/three_clients` (a `next` binder over a state-dependent set; the only one with `refines`), `bcast_folklore` (a non-tail bind under a state-dependent set), and `aba_asyn_byz`, `bcast_byz`, `inner_sequential`, `inner_serial` ("no tail call"; not inspected).
-- **The SMT form covers a failure**: VC 5 for `bcast_folklore/four` is proved in 0.45 s; for `dijkstra_mutex/three` (rule B) in 0.39 s [measured, `/tmp/r4/corpus/vc5/`].
-- Until ML-L, rules A and B are trusted in mode S.
-- Also rejected: an `Inv` too weak to exclude an unreachable state where the helper leaves `next`; and a fairness action that `next` wraps with a frame update, correctly for `HRun`.
-
-### 7.5 The enabledness gap is closed [measured, `/tmp/r4/en/`]
-
-`gap.spock` (reviewer): `nop` requires `!done` and changes nothing; `fairness = [weakly_fair(nop)]`; ranking: one level, helper `nop`, rank 0. `spock check` refutes the fair refinement.
-
-| file | lowering | `spock prove` | `spock check` |
-|---|---|---|---|
-| `gap.spock` | rev 3: `enabled(self.nop())` | 13/13 proved (**unsound**) | fairness violated |
-| `gap4.spock` | rev 4: `enabled(<nop>)` | **16/17: `init` doesn't establish VC 2** | fairness violated |
-| `gap4ok.spock` | rev 4, helper `finish`, model `weakly_fair(finish)` | 13/13 proved | ok |
-
-VC 2b is now the SMT image of `enabled (w.HRun k) s`, clause for clause (a run of the action, and a changed view), by the construction `spock check` uses for fairness. Lean agrees: `noop_never_enabled` (`Asm.lean:297`).
-
-### 7.6 Worked target: ewd998 → AsyncTerminationDetection [measured, `/tmp/r4/live/`]
-
-- **Fairness.** Model: `weakly_fair(State::system)`. Spec: `weakly_fair(State::detect_termination)`. Both weak; views are the whole state.
-- **Ranking** (user-written): depth 1, helper `system`, rank `round(s) · N + token.pos`. `clean` := all nodes white, token white, `token.q = sum(counter, pos+1, N-1)`; `round = 0` if clean, `1` if no node above `pos` is black, else `2`.
-- **Generated** (`gen4.py`): `Q` = `enabled(<detect_termination>)` at `as_td(s)`; `C` = `<detect_termination>` from `as_td(s)` to `as_td(s')`; VC 1; VC 2b with `<system>`; VC 3 with `<system>`; VC 5 in SMT form (rule A also passes). Rev 3's hand-written `lq` and `live_reflect` are gone.
-
-`spock prove gN.spock --model live --no-cache --workers 4 --timeout 10`, `inductive = [type_ok, inv]`, no constraint:
-
-| N | 3 | 4 | 5 | 6 | 7 | 8 | 10 | 12 | 16 |
-|---|---|---|---|---|---|---|---|---|---|
-| obligations | 313 | 358 | 403 | 448 | 493 | 538 | 628 | 718 | 898 |
-| wall, s | 0.49 | 0.52 | 0.51 | 0.51 | 0.52 | 0.60 | 0.68 | 0.69 | 0.87 |
-
-All proved. At N = 4, 161 are consecution and well-definedness, 197 are liveness. All nine files come from one generator run.
-
-Mutants at N = 4, all rejected:
-
-| mutant | fails |
-|---|---|
-| `guardq`: `Q` lowered by `enabled(detect_termination)` (rev 3's reading) | VC 2 (357/358), at a state where termination is already detected |
-| `rankpos`: rank `pos` alone | VC 3 at `initiate_probe` |
-| `noq`: `clean` without the `q` clause | VC 3 at `initiate_probe` |
-| `noinv`: `inductive` without `inv` | VC 2 and VC 3 |
-
-`guardq` is the reviewer's 421/422 failure, now a regression test: the generated `Q` passes where the guard reading fails.
-
-**From fairness to the property.** `LiveCert.leadsTo` (§7.8) needs three spec-side facts and two pull-backs. In mode S: `terminated` is stable, `terminated ∧ ¬termination_detected` enables `<detect_termination>`, and its step sets `termination_detected` (56/56, 0.18 s); `termination(s) = terminated(as_td(s))` under `Inv` (172/172, 0.32 s). `termination_detected` is a field of the image.
-
-### 7.7 Strong fairness
-
-No SMT obligation mentions "infinitely often"; `lex_core'` consumes it once, in Lean. A strong helper sits at an outer level and need not be enabled there (VC 2a, 2b). A strong spec instance owes VCs 0 to 4 at every `Inv` state.
-
-**New example `sfr`** [measured, `/tmp/r4/sf/`]: a refinement **with a strong spec instance**.
-
-- Spec `sf_spec::main`: `toggle` flips `b`; `fin` needs `b`; `fairness = [strongly_fair(fin)]`.
-- Model: adds a counter `n` and a flag `off`. `tick` counts `n` down; `toggle` (at `n = 0`) flips `b` and resets `n`; `finish` needs `b`; `halt` (at `¬b`) sets `off` for good. Fairness: `weakly_fair(tick)`, `weakly_fair(toggle)`, `strongly_fair(finish)`. `Inv`: `off ⇒ ¬b`, `0 ≤ n ≤ 2`.
-- Levels: `[(0, none)]` where `done ∨ off`; `[(1, finish)]` where live and `b`; `[(1, finish), (n, tick or toggle)]` where live and `¬b`.
-
-Unlike `sfc`, it exercises a strong spec instance, a `none` region with VC 4, and an inner rank that decreases.
-
-| variant | `spock prove` (VCs 1 to 5, generated `Q`, `C`; VC 0 is immediate) | `spock check` |
-|---|---|---|
-| `sfr` | 29/29 proved, 0.09 s | ok |
-| `haltany`: `halt` also where `b` | VC 4 fails | fairness violated |
-| `weakfinish`: `finish` weakly fair | VC 2a fails | fairness violated |
-| `norank`: inner rank constant | VC 3 fails at `tick` | ok (the ranking is wrong, not the model) |
-
-**Lean** [measured, `/tmp/r4/lean/Sfr.lean`, 0.9 s, standard axioms]: on a shallow model of `sfr` (24 states), `lvOKl` holds at every `Inv` state and `edgeLex` on every non-`C` step, by `decide`; with `finish` weak, `lvOKl` fails. This checks the level lists against the Lean rule; it is not yet a `LiveCert` over `World.ofIR`.
-
-### 7.8 `liveness` in Lean [measured, `/tmp/r4/lean/T.lean`: 120 lines added to `Asm.lean`, 1.8 s, standard axioms]
-
-```lean
-inductive TForm | state (f : FnId) | step (f : FnId) | not (p) | and (p q) | or (p q)
-  | implies (p q) | always (p) | eventually (p) | leadsTo (p q)
-
-def atomS (c : Ctx) (f : FnId) (s : Val) : Prop := callFn c f [s] = .ok (.bool true)
-def TForm.holds (c : Ctx) : TForm → pred Val       -- over LeslieSim.always / eventually
-  | .state f => state_pred (atomS c f) | … 
-  | .leadsTo p q => always (tla_implies (p.holds c) (eventually (q.holds c)))
-
-theorem LiveCert.leadsTo (P : LiveCert w) (i : w.I) (tf df : FnId) (T D : Val → Prop)
-    (stable : ∀ a b, T a → w.AbsNext a b → T b)
-    (en : ∀ a, T a → ¬ D a → enabled (w.ARun i) a)
-    (st : ∀ a b, w.ARun i a b → D b)
-    (pullT : ∀ s, P.Inv s → atomS w.c tf s → T (w.f s))
-    (pullD : ∀ s, P.Inv s → D (w.f s) → atomS w.c df s)
-    (e) (he : w.RunBehavior e) (hfair : ∀ k, fairness (w.sf k) (w.HRun k) e) :
-    (TForm.leadsTo (.state tf) (.state df)).holds w.c e
+target := a spec that `refines` names     every fairness condition of that spec
+        | a property in `properties`      leads_to(p, q) or eventually(q), p and q predicates
+case   := when(guard, [level, ..])        where guard, a fn(self) -> Bool, holds
+        | [level, ..]                     everywhere; only as the last case
+level  := (rank, helper)
+rank   := a fn(self) -> Int | an integer literal
+helper := an action the model's fairness lists | none
 ```
 
-- `TForm` is the linear fragment of `spock_ir::Temporal` (`lib.rs:763`) with closed atoms. `All`, `Any`, `Branch`, `Past`, `Probability` and atoms with arguments are outside it and are refused.
-- An erring atom is false. `spock check` reports an error instead; ML-L adds `okB` obligations for the property's atoms under `Inv` [prop].
-- `TForm.ofJson` decodes the IR's JSON. On `ewd998` `four`, `State::liveness` ↦ `leadsTo (state 5) (state 4)`: functions `termination` and `termination_detected` [measured]. Like the IR decoder it is `partial` and outside the kernel, so the generator emits the `TForm` term and `spockcert --ir` compares it [prop]. That comparison is trusted (§4).
-- The five hypotheses are Lean facts over the evaluation equations of M2a (the spec's actions included), not `spock prove` results.
+For `four`: `ranking(async_termination_detection::main, [(State::rank, State::system)])` and `ranking(State::liveness, [(State::rank, State::system)])`.
 
-### 7.9 Lifting to Lean
+- **Cases, not a length.** The first case whose guard holds gives the state's level list. This replaces rev 4's `len(s)` and state-dependent `helper_j(s)`: the helper of a position is fixed within a case. VC 0 is then that some case applies; it is not emitted when the last case has no guard. The depth is the longest list.
+- **Position `j` is the pair of its rank and its helper**, compared rank first, as `tagOf`'s encoding `rank · (n + 1) + code` orders it, with code 0 for `none` and `k + 1` for the model's `k`-th fairness condition. No product is formed, so the encoding owes no bounds VC.
+- **`none`** is a case's last level. Its obligation is that the property waits in no state of the case: `¬Q` for a fairness condition, weak or strong, and `¬(p ∧ ¬q)` for a leads-to. For a strong condition this is `LevelOK`'s `dead` clause; for a weak one it lets a ranking say where the condition is not enabled.
+- **A helper before a case's last level must be strongly fair.** The front end refuses the ranking otherwise, so a model such as `sfr` with `finish` weakly fair does not load.
+- **A helper is a fairness condition without binders**, named by its action. A fairness over binders still owes VC 5 and VC 6, for every value of the binders.
+- **A property of the model that has the shape of a fairness condition**, `always(eventually(d)) || always(eventually(t))` or `eventually(always(d)) || ..`, is ranked as one, with `¬d` as its `Q` and `t` as its step. `ExitRep` is generic in both.
+- **Leads-to** uses `Reg := p`. `eventually(q)` is `leads_to(true, q)`.
+- The lowering is `spock_types/src/lower/ranking.rs`; the IR is `Model.rankings` and `Model.closure` (`spock_ir`), which the engine does not read.
 
-The obligations *are* the fields of `LiveCert (World.ofIR prog k .spec)`. Mode S proves SMT versions first, as a fast check. Mode L discharges the fields by the safety pipeline: hypothesis side by M2a's evaluation equations; goal side (enabledness, sub-action) by a run of the helper's program from a supplied witness, which depends on the state (`initiate_probe` at `pos = 0`, else `pass_token(pos)`); arithmetic by §5's tactic (`rk`, `rki`).
+## 8. `elab` on `four` [measured, `ProbeC.lean`]
 
-## 8. Milestones
+| model | `elabFull` | `elabRefine … 0` |
+|---|---|---|
+| `small` | accepted, nothing ignored, not `plain`, 1 constraint | rejected: "refinement of a model with constraints or step properties" (`Elab.lean:1962`) |
+| `four` | accepted; ignores `properties`, `refines`; not `plain`, 1 constraint | rejected, same |
+
+- **Sizes at N = 4** (constructors of `TypedTLA.Expr` and `Action`): `next` 331, the constraint 32, the four invariants 570 together (`termination_detection`, `inv`, `type_ok`, declared types), `init` 148, mapping 60, fairness action 166 [last three measured r5].
+- **Safety needs no change to the pipeline's statements**: `ElabSafeC ewd998 "four"` exists. `inductive` and `rankings`, which only `spock prove` reads, are in `ignoredKeys` [impl, M2a].
+- **Refinement needs P1** (§9). Since ML-L `elabRefine` accepts both models, and the table's second column is what it answered before.
+- **Symbolic evaluation** [measured r5]: `simp` unfolds a checked addition at a symbolic integer from its bound; the elaborated `termination_detection` (137 constructors) evaluates at the symbolic N = 4 state in 19 s; `next` unfolds in 5 s to a 49 KB goal that is **not closed**. The route is one equation per branch. The constraint adds a 32-constructor term per successor, smaller than the invariant that closes [guess that it closes likewise].
+
+## 9. Milestones
 
 Estimates are [guess] unless a measurement is cited.
 
-**M1. ewd998 safety, mode S (about 1 week).**
+**M1. ewd998 safety, mode S, unconstrained. Done [impl].**
 
-- Encode F0012 `sum` at fixed N by expansion, with a range VC; port `ewd998.spock`'s `sum`; add models `proof3`..`proof8` without the constraint.
-- Split each refinement VC on `f s = f s'`. At N = 8 the non-stutter half takes 0.26 s to over 60 s by z3 seed (rev 3), 2.3 to 7.1 s for the reviewer's seeds [measured r3], so N = 8 does not gate.
-- **Exit.** `spock prove specs/ewd998.spock --model proofN --no-cache --workers 4 --timeout 10 --solver z3`: N = 3..6 all proved, each under 5 s wall. N = 7 and 8 reported with the slowest VC. Mutants: `inv` without `p3` yields a CTI; `as_td` with `token.pos == 0` fails init.
+**M1c. Constraints and bounds VCs in `spock prove` (1 to 2 weeks).**
 
-**M2a. Shallow Lean pipeline for ewd998 safety, N = 4 and 6 (2 to 3 weeks).**
+- §6's changes 1 to 4 and 6. Add `qb` and `inductive = [State::type_ok, State::inv, State::qb]` to `small` and `four`; add N = 5 and 6 models with `q <= 3(N−1)`.
+- **Exit.** `ci/proof_certs.sh`: `small`, `four` and N = 5, 6 all proved with emitted bounds VCs and obligation 4, under 5 s each (prototype: at most 1.9 s). Required failures: `four` without `qb`; `four` without its constraint.
+- `proof3`..`proof8` fail once bounds VCs are emitted (decision 3).
+- Corpus effect unknown: report how many `inductive` models change verdict.
 
-- `Mode` at load; commit `SafeCert.sound`. A script generates the shallow state, `enc`, and `Inv s := ∃ x, s = enc x ∧ InvSh x`.
-- **Proof route**: evaluation equations, by unfolding the evaluator on the IR literal (`initStates`, `successors (enc x)`, `callFn map [enc x]`, and the spec's actions). They give `initNe`, `initOk`, `fOk`, `nextOk` and both directions for `RunNext` and `AbsNext`.
-- **Largest unknown, week 1:** whether the `successors` equation goes through by `simp` on a symbolic `x`. Unmeasured. If it fails, M2b's representation layer comes first.
-- **Differential run**: `ci/walkdiff.py` in engine mode and `--mode spec`, as in rev 3.
-- **Negative test**: `theorem : InvNoP3 x₀ ∧ y₀ ∈ nextSh x₀ ∧ ¬ InvNoP3 y₀` by `decide`, with `x₀`, `y₀` the literal states of the mode-S CTI. `decide` does not search `Int`.
-- **Exit.** `lake build` yields `ewd998_n4_unconstrained_refines` with the three standard axioms. Report: generated and hand-written lines, time per equation, per-VC time, total build at N = 4 and 6, **and the share of VCs closed by the default tactic**.
+**M1c as landed** (on `8c8fade`, z3 5.5.0, 4 workers, 10 s per obligation).
 
-**M2e. `engine_le_spec` (1 to 2 weeks; ungated).** Exit: the lemma and its lift to `RunBehavior`, for the safety conclusion only (§1), and the generator's `definedFree` check.
+- [impl] Changes 1 to 4 and 6 of §6 are in `spock_smt/src/prove.rs` and `encode.rs`. Every obligation assumes the state constraints at `s_cur`. Consecution, in-model step properties and refinement assume the state and step constraints at `s_next`. Initiation is obligation 1. Obligation 4 and `SimOut` are separate obligations, labelled `... at a successor the constraints exclude` and `... at an initial state the constraints exclude`. The report names the constraints: a `note: assumed by spock prove` line, `assumed` in the JSON, and `assumed constraints: ...` in the verdict line.
+- [impl] Constraints are evaluated in declaration order and the first false one ends evaluation, as the engine does: constraint `k` owes its bounds and other evaluation VCs at `s'` only where constraints `0..k` hold. Step constraints are evaluated only where the state constraints hold.
+- [impl] **Deviation from §5 obligation 5.** A bounds VC is `operands in i64 ⇒ result in i64`, not `π ⇒ result in i64`. Every value the engine holds is an i64, so the hypothesis is sound, and without it a VC such as that of `x + 1` fails on a pre-state outside i64 that no invariant mentions. Scalar `Int`/`Nat` fields of `s_cur` (through structs) and unbound scalar constants are assumed in i64. Elements of maps, sets and sequences are not: a model must bound them by an invariant or a constraint.
+- [impl] The EPR fast path declines a model with constraints. Each constrained step obligation is first put without its constraint hypotheses for 1 s (`unsat` there proves it), then restarted under two other z3 seeds (1 s, 2 s) before the full timeout. The restarts answer z3's seed variance: one refinement VC of `six` took from 0.2 s to over 15 s across ten seeds.
+- [measured] `ci/proof_certs.sh`, required passes:
 
-**ML-S. Liveness, mode S (2 to 3 weeks, after M1).** Rev 3 said 1 to 2; this adds the ranking declaration in the front end, lowering through `action_moves`/`action_to` in both polarities, the VC 5 action, rules A and B, and work on both sides of the ownership split.
+  | model | N | obligations | wall, 5 runs |
+  |---|---|---|---|
+  | `small` | 3 | 585/585 | 1.0 to 1.2 s |
+  | `four` | 4 | 759/759 | 1.3 to 1.6 s |
+  | `five` | 5 | 889/889 | 1.5 to 1.8 s |
+  | `six` | 6 | 1007/1007 | 2.3 to 2.7 s |
 
-- **Exit, required passes**: ewd998 `proofN` with the **generated** `Q` and `C`, N = 3..8, all liveness obligations under 5 s wall each (hand-lowered: at most 0.60 s); `sfr`; the `sfc` port; `gap4ok`; `phantom` `toggles`.
-- **Exit, required failures**: `gap.spock`'s ranking (VC 2); the four ewd998 mutants of §7.6, `guardq` included; `sfr`'s three mutants; `sfc`'s weak-only mutant; `phantom` `stuck` (VC 5).
-- **Exit, report**: rules A and B over the corpus reproduce §7.4's counts from the implementation, and every model failing both is listed with its VC 5 result.
-- Only then does `spock prove` stop reporting `refines …: fairness` as not checked, and only for models with a ranking.
+  Required failures, all killed: `four` without `qb` (`State::pass_token`: integer overflow); `four` without its constraint (`State::send_msg`: integer overflow); `inv` without its third disjunct; `as_td` with `pos == 0`. The script allows one retry of a model over 5 s.
+- [impl] `ewd998.spock`: `qb`, `ring_constraint`, `inductive` on `small` and `four`, models `five` and `six`; `proof3`..`proof8` removed.
+- [measured] Corpus (`specs`, `examples`, `redteam/repros/smt`; 600 models, 5 s per obligation), against the prover before this change. Models with `inductive`: only `ewd998` changes (`small`, `four` failed → proved; `five`, `six` new and proved). `natural_stock`, `stock_ledger`, `p2s`, `p3_inductive` keep their verdicts; `p2ab_triage_safety_target_constrained` still fails, now at the excluded-successor obligation.
+- [measured] Other verdict changes. Proved → failed, each a bounds VC that no invariant or constraint of the model discharges, so a correct failure of the checked-integer statement and not an overflow the bounded model reaches: `p2t_int_overflow_unchecked` (4 models, the repro's point), `ewd998_chan` `trace`, `increment_abstract` `two_threads`, `pcr_stages` `five`, `real_time_hour_clock` `mc`, `reset_cause` `one_reader` and `same_open_reader`. Failed → proved, constraints now honoured: `ok_symbolic_constraints` `beyond`, `p1r_triage_false_real_bug_constraint` `m`. Unknown → proved: `barriers` `six`. Unknown → failed on an overflow VC: `p2_prove_drops_unknowns` `fermat`, `span_tree_test` `four_nodes`. `stale_shrink` `tie_break_cascade` unknown → failed (index out of range, as the prior prover reports for `patient_too_short`).
+- [measured] Cost: `examples/write_options.spock` (no constraints, many `unknown` obligations) takes 320 s against 243 s, from the restarts and the added VCs. z3 crashed once (SIGSEGV) on `stale_shrink` `patient_too_short` in the corpus run and not in nine reruns.
+- [impl] Tests: `spock_smt/tests/constrained.rs` (new, in CI); `nat.rs`, `sum_expansion.rs`, `prove_and_symbolic.rs` and the CLI's `prove.rs`, `proof_progress.rs` updated for the bounds VCs. `spock_smt` `progress::triage_reports_each_failure_and_every_depth_it_searches` fails before and after this change.
+- **Left.** i64 typing of collection elements. A constraint that excludes every initial state leaves the proof vacuous and unreported. RFD 0018's wording on `Nat` predates checked integers.
 
-**ML-L. Liveness, mode L (3 to 4 weeks, after M2a).** Rev 3 said 2 to 3; it rests on M2a's unmeasured unfolding and needs the state-dependent witness.
+**ML-S. Liveness, mode S, against `four` (2 to 3 weeks, after M1c).**
 
-- Commit `L.lean`, `MC.lean`, `LiveCert.three`, `TForm` and `LiveCert.leadsTo` (all exist in scratch).
-- **Exit.** `lake build` yields `ewd998_n4_live` with standard axioms, stating: (a) `LiveCert.three`'s conclusion; (b) `(TForm.leadsTo (.state tf) (.state df)).holds c e` for every fair behavior `e`, with `tf`, `df` the IR ids of `termination` and `termination_detected`, and the term checked against the IR property by `spockcert --ir`.
-- **Exit, strong instance**: `sfr_live`, a `LiveCert` over `World.ofIR` for `sfr`, concluding `strong_fairness (w.ARun fin)`. It needs a second shallow model and the spec's equations: about 1 week of the estimate. `Sfr.lean` is its ranking half.
-- **Exit, negative**: a Lean theorem that `stuck` has no `SubAction`.
-- Report per-VC time at N = 4 and 6.
+- Ranking declaration in the front end; lowering through `action_moves`/`action_to` with the constraint; VCs 0 to 6; the leads-to VCs; rules A and B.
+- **Exit, required passes**: `small`, `four`, N = 5 and 6 with `q <= 3(N−1)`: fair refinement and leads-to, each under 5 s (hand-lowered: at most 0.7 s); `agree` reported true for each; `sfr`; the `sfc` port; `gap4ok`; `phantom` `toggles`.
+- **Exit, required failures**: N = 5 with `q <= 9` (VC 2); rank `pos` alone; rev 4's other three `ewd998` mutants; `sfr`'s three mutants and one with an enabled outer strong helper; `phantom` `stuck`; `toy/en.spock`'s `eventually` (VC 2, with `agree` false).
+- Only then does `spock prove` stop reporting fairness as not checked, and only for models with a ranking.
 
-**Stretch, not gating.** `scheduling_allocator/refinement`, the one corpus refinement whose spec has a strong instance [measured, §7.4 script]; `alternating_bit/two_data`, whose safety is `unknown` in mode S [measured r2].
+**ML-S as landed** (on `5dbb157`, z3 5.5.0, 4 workers, 10 s per obligation).
 
-**X1. Every refinement index (days; ungated).** `spockcert --all`, the index loop in `ci/kernel_certs.sh`, kernel files for index 1 of `lock_hs` and `increment_locked` (their certificates pass today, §4).
+- [impl] The declaration is §7's. Each ranking lowers to predicates of a state or of a step, which `spock prove` proves under `Inv = C ∧ I`; a step's, on the steps into the model that change the state. They are the fields of `ExitRep M.NextC M.FairnessC` with the invariant as the representation (`LiveCertC.exit`, and `SafeCertC.leadsToFC`'s `stay` and `E`).
+- [impl] **Lowering.** `Q` and the spec's step are the predicates the refinement's fairness property already has (`action_moves`, `action_to` at the image). A helper's enabledness is `enabled` of `action_moves_within`: the action's steps that change what its fairness watches and satisfy the state and step constraints (`Fair.onC`). A helper's step is `action_to` with the same change; the VC it appears in assumes the step is in the model.
+- [impl] **VCs.** 0 shape; 1 rank is natural; 2 node rule, one obligation per position (last helper enabled, earlier helper not enabled, `none`); 3 edge rule, one predicate per source case, per branch of `next`; 4 bounds, which each predicate owes as any other does, and here also for the arithmetic evaluated inside `enabled`; 5 sub-action, per fairness condition of the model, required of every model with a ranking; 6 `agree`, per fairness condition, asked and reported as `agree: true | false | unknown`, counted in no verdict. Leads-to adds `stay`.
+- [impl] **Rules A and B** are `spock_ir::sub_action` (`spock_ir/src/subaction.rs`), a port of rev 4's `subaction.py`. Where one applies VC 5 is proved without the solver and the report names the rule; otherwise it is `¬enabled` of the action's changing steps that `next` does not take, put to the solver. The rules are trusted in mode S.
+- [impl] **Report.** A property a ranking certifies leaves the `not checked` list only when every obligation of the model is proved. The report adds one line: what the rankings certify, how each fairness condition is a sub-action, and `agree`. `--json` has it under `liveness`.
+- [impl] **Deviations.** Cases replace the length function (§7). The pair order admits a step that keeps a rank and lowers the helper's code, which rev 4's edge rule did not. The evaluation checks of one ranking predicate under one prefix are one obligation, not one per operation: 2001 obligations and 3.1 s for `four` before, 1335 and 1.6 s after. `small` is unchanged; the N = 3 liveness is on **`small_live`**, which is `small` with `four`'s property, refinement and rankings. Adding them to `small` takes `spock check` on it from 1.2 s to 9.2 s [measured], and by `spock_gpu/src/lower.rs:574` makes it ineligible for the GPU's parity test, which lists it (not run: no GPU here).
+- [measured] `ci/proof_certs.sh`, required passes. The fair refinement and the leads-to are proved in one run with safety, so each is under the time of its row.
 
-**M2b. Generic `vcs_sound` and generator (about 3 months).** Gate: Josh reviews M2a's five numbers. Exit: M2a's and ML-L's theorems regenerated with no per-spec proof, and `lock_hs/two_procs` at both indices.
+  | model | N | obligations | wall, 5 runs | `agree` |
+  |---|---|---|---|---|
+  | `small_live` | 3 | 1133/1133 | 1.2 to 1.4 s | true |
+  | `four` | 4 | 1335/1335 | 1.5 to 1.7 s | true |
+  | `five` | 5 | 1549/1549 | 1.7 to 2.0 s | true |
+  | `six` | 6 | 1751/1751 | 2.1 to 2.4 s | true |
+  | `ci/rank/sfr` `live` | | 54/54 | 0.13 s | true |
+  | `ci/rank/sfc` `live` | | 12/12 | 0.05 s | true |
+  | `ci/rank/gap` `ok` (`gap4ok`) | | 7/7 | 0.03 s | true |
+  | `ci/rank/phantom` `toggles` | | 5/5 | 0.03 s | true |
+  | `ci/rank/en` `free` | | 13/13 | 0.06 s | true |
 
-**M3. Every N** and **M5. Corpus**: no exit, by design. M5 reports mode S and mode L outcomes over the 29 models with `refines`, of which 10 refine a fair spec.
+- [measured] Required failures, all killed.
 
-## 9. Coverage of finding H2
+  | mutant | fails |
+  |---|---|
+  | N = 5 with `q <= 9` | VC 2, `State::system is enabled`; `agree: false` |
+  | rank `pos` alone | VC 3 at `initiate_probe` |
+  | `clean` without the `q` clause | VC 3 at `initiate_probe` |
+  | `inductive` without `inv` | VC 2, among others |
+  | guard reading of `Q` | VC 2 of the hand-written property, 1 obligation |
+  | `sfr`, `halt` also where `b` | VC 2, the `none` case |
+  | `sfr`, `finish` weakly fair | refused by the front end |
+  | `sfr`, inner rank constant | VC 3 at `tick` |
+  | `sfr`, outer strong helper enabled | VC 2, `State::finish is not enabled` |
+  | `phantom` `stuck` | VC 5, by the solver |
+  | `en` `cut`, `eventually` | VC 2; `agree: false` |
+  | `sfc` `weak`; `gap` `nop` (extra) | VC 3 at `toggle`; VC 2 |
 
-Rows 2 and 4 are forecasts about unbuilt milestones.
+- **The guard reading** was a mutant of rev 4's generator. Here the lowering is fixed, so it is a property written out with `enabled(detect_termination)` at the image as its `Q` and ranked as `four`'s fairness is: it fails where the generated one passes.
+- [measured] `spock check` agrees where it can: it passes `sfr` `live`, refutes `gap` `nop`, and passes `phantom` `stuck` and `en` `cut`, the two vacuous models that VC 5 and VC 2 reject.
+- [impl] Tests: `spock_smt/tests/ranking.rs` (each VC and its mutant, rules A and B and the solver's VC 5, binders, bounds inside `enabled`, `agree`), `spock_types/tests/lower.rs` (what the declaration refuses), the CLI's `prove.rs` (the `not checked` list).
+- **Left.** A ranking cannot depend on the binders of a spec's fairness condition, and a helper cannot have binders. Inside `enabled`, only overflow is owed, and only in ranking and closure predicates: the refinement's step simulation, M1c's, still owes nothing for the spec's `next` at the image. No corpus run: no model outside `ewd998` and `ci/rank` declares `rankings`, and a model without them is encoded as before. The Lean side of rules A and B (`subActB`) is ML-L's.
 
-| H2 part | status |
-|---|---|
-| Theorem about an opaque evaluator | Closed on `main` by the PR 7 merge, not by this plan |
-| Kernel evidence has one weak helper and no strong one | **Would be partly closed by ML-L**, which is behind M2a's largest unknown: a kernel-checked fair refinement with a real weak helper on an infinite-state model. Strong fairness would be covered only by `sfr`, a toy; that is not H2's "real WF and SF". An explicit `Kernel/*.lean` certificate with `strong := true` is still missing |
-| No ewd840 kernel artifact | **Not covered** |
-| Only refinement index 0 | **Would be closed by X1** for explicit certificates; for proof certificates once `theorem all` exists |
+**P1. The pipeline's statement (pipeline thread; days for the statement).**
 
-H1 (vacuous pass) is covered for proof certificates by §7.4, more strictly than for explicit ones.
+- `ConstrainedRefines`, `FairnessC`, `MachineClosedC`, `RefinesC`, `SimOut` per decision 2, `LeadsToFC`, and the lemmas of §3: 302 lines in scratch, compiled [measured]. `elabRefine` accepts a constrained model (drop the check at `Elab.lean:1962` for the model, keep it for the spec) and `ElabRefinesC` concludes `ConstrainedRefines`.
+- Landed [impl]: `ConstrainedRefines` and the certificates by the pipeline thread; `SimOut`, `LeadsToFC`, the change to `elabRefine` and `ElabRefinesC` with ML-L.
+- Not estimated: the pipeline's enumerating checkers for `ConstrainedRefines` on the corpus. This plan does not need them.
 
-## 10. Spike status and risks
+**M2a. Lean safety for `four` against `elab` (2 to 3 weeks; needs no P1).**
 
-- Done [measured]: the Lean meta-theory for safety, liveness, machine closure and the property; ewd998's liveness VCs with generated `Q` and `C`, N = 3..16; a strong spec instance in mode S and on a shallow Lean model; the sub-action rules over the corpus; five VC shapes in Lean.
-- Not run: the lowering inside `spock` (measured through surface actions with the same IR); evaluator unfolding on a symbolic state; spec mode on `efdf93b`; `engine_le_spec`; a `LiveCert` over `World.ofIR` for any model.
+- Commit `SafeCertC`. A script generates the shallow state, `enc`, and `Inv s := ∃ x, s = enc x ∧ C x ∧ I x`.
+- Proof route: evaluation equations for `init`, each branch of `next`, the constraint, the invariants, by `simp` on `evalM`/`evalActionM` at `enc x` (§8). Arithmetic by rev 4's tactic (`grind (splits := 40)`, 1.6 to 6.1 s per VC shape [measured r3, r4]); bounds by `omega`.
+- **Largest unknown, week 1**: closing the per-branch `next` equations.
+- Negative test: the CTI of the invariant without `qb`, as two literal states, by `decide`.
+- **Exit.** `lake build` yields `ElabSafeC ewd998 "four"` (`Verify.lean:46`), standard axioms, no `native_decide`. Report: generated and hand-written lines, time per equation and per VC, total build, and the share of VCs closed by the default tactic.
 
-Risks: one z3 VC decides safety at N ≥ 7. M2a's unfolding. Ranking syntax and lowering cross the front-end ownership in `spock/AGENTS.md`. The `Q` existential in hypotheses was cheap on three specs only.
+Done [impl, measured; Lean 4.36, 4 cores]:
+
+- **Theorem.** `Pipeline.Proofs.Ewd998.ewd998Four : ElabSafeC Gen.ewd998 "four"` (`Proofs/Ewd998/Four.lean`), axioms `propext`, `Classical.choice`, `Quot.sound`; no `native_decide`. `scripts/axioms.lean` audits it with `four_elab`, `next_eq`, `step_inv`, `init_eq`, `cti_not_local`.
+- **The spike closed, and without splitting `next`.** One equation gives the whole of `next` at a symbolic state: `evalActionM next (env (enc x)) = ((succs x).map enc, false)` under `C x`, `I x` and `Near x` (every counter and `pending` at most 4, which `C` and `typeOk` imply). Rev 5's unfolding did not close because `simp` split on every evaluator `match`. `Pipeline/SymEval.lean` restates each evaluator case as a total function with rewrite rules at its answers, so `simp` computes and never splits; `omega` discharges each checked-integer bound as a side condition. It covers the constructors `four` uses, not all of `Expr` and `Action`.
+- **`elab` is evaluated by the kernel**: `four_elab : elabModel Gen.ewd998 "four" = .ok four` is `Eq.refl`, 1.5 s. `init` is likewise the kernel's evaluation to the 1,024 initial states (`init_eq`, 13 s), and their invariant is `decide` (4 s).
+- **`ignoredKeys` gained `inductive` and `rankings`.** Neither is read by `elab` or by the engine, so no model's meaning changes. Seven more corpus models elaborate (260 of 275); the pointwise comparison with the engine's IR agrees on all five `ewd998` models (`four`: 10,099 agreements, no mismatch) and on `stock_ledger`. `natural_stock` is still rejected, for `Nat`.
+- **Report.**
+
+  | measure | value |
+  |---|---|
+  | generated lines | 1,110: `Model.lean` 963 (the elaborated model, by `scripts/proofcert_model.lean`), `Shallow.lean` 147 (`St`, `enc`, `C`, `I`, `inits`, `succs`, by `scripts/proofcert_ewd998.py 4`). The syntax tree `Surface/Gen/Ewd998.lean`, 1,365 lines, is the corpus generator's |
+  | hand-written lines | 258 specific to `four` (`Four.lean`), 355 generic (`SymEval.lean`), 226 of generators |
+  | time per equation | constraint 0.13 s; `next` 3.2 s; invariants 0.04 s, 1.6 s, 4.7 s, 0.07 s (`inv` and `type_ok` are evaluated once per token position); `init` 13 s |
+  | time per VC | 0.10 s (96 VCs, 9.9 s: `grind` 31 ms, kernel 52 ms each) |
+  | total build | 36 s for `Model.lean` and `Four.lean`; 11 min 16 s for the package from its dependencies' caches, with the corpus proofs |
+  | default tactic | 96 of 96 VCs by `simp only` on the definitions, then `grind` with no options; `splits := 40` was not needed. The 8 side goals of the invariant equations close by `grind` too |
+
+- **Negative test, changed.** No two literal states show the CTI by `decide`: `pass_token` keeps the sum that `inv` bounds, so the counterexample to induction without `qb` is an overflow, not a broken invariant. The test is the state `cti` (`C` and `I` without `qb` hold by `decide`; `q = −2^63`), at which `next` evaluates to an error, so `¬ four.LocalC (enc cti)` (`cti_not_local`); its mathematical successor has `q` outside 64 bits (`ctiNext_out`).
+- **Left.** `Four.lean` is written for N = 4: the generator takes N, but the proof's case split over the token position and the `init` evaluation were run at 4 only. The CI step that compares the two generated files with their generators has not run in CI. M2b's question, whether `Four.lean`'s 258 lines can be generated, is open.
+
+**ML-L. Liveness in Lean (3 to 4 weeks, after M2a, ML-S and P1).**
+
+- Commit `RefCertC`, `LiveCertC` and their theorems; `subActB` and its lemma.
+- Goal side: enabledness of `system` in the constrained system by a state-dependent witness (`initiate_probe` at `pos = 0`, else `pass_token(pos)`), with `qb` showing that the witness is in the model.
+- **Exit.** `ElabRefinesC ewd998 deps "four"`, `SimOut` per decision 2, and `LeadsToFC M termination termination_detected`, standard axioms.
+- **Exit, strong instance**: `ClosedRefines` for `sfr` from a `LiveCertC` through `constrainedRefines_plain`. About 1 week of the estimate.
+- **Exit, negative**: `subActB` rejects `phantom` `stuck`.
+
+Done: the first exit [impl, measured; Lean 4.36, 4 cores, on `205fbae`]. Not done: the strong instance, `subActB` and its negative.
+
+- **Theorems** (`Proofs/Ewd998/Live.lean`), axioms `propext`, `Classical.choice`, `Quot.sound`; no `native_decide`. `scripts/axioms.lean` lists them with their parts.
+  - `ewd998FourRefines : ElabRefinesC Gen.ewd998 deps "four"`, with `deps` the tree of `async_termination_detection.spock`. `ElabRefinesC` is: `elabRefine` accepts, the spec is `plain`, `ConstrainedRefines M A f` and `SimOut M A f` (decision 2). The model's fairness is `weakly_fair(system)` with constrained enabledness; the spec's is `weakly_fair(detect_termination)`.
+  - `ewd998FourLeadsTo : ElabLeadsToFC Gen.ewd998 "four" "liveness"`: `LeadsToFC M termination termination_detected`, with `M` and the two predicates those `elabFull` gives.
+  - `fourNonvacuous`: the constrained system has a fair behaviour, and its image is a fair behaviour of the spec.
+- **Statements added to `formal/Pipeline`** (P1's remainder; the pipeline thread had `ConstrainedRefines` and the certificates). `SimOut` and `LeadsToFC` (`Constrained.lean`), as §3 and §4 give them. `RefCertC.simOut` and `SafeCertC.leadsToFC` (`ProofCert.lean`). `ExitRep.single` (`Fair.lean`): `ExitRep` with one level and one helper. `ElabRefinesC`, `ElabLeadsToFC` (`Surface/Verify.lean`).
+- **`elab` changed in two places.** `elabRefine` no longer rejects a model with constraints; the spec's check stays. Every statement and checker that was about a plain model says so itself (`ElabRefines`, `plainly2`), and `pipeline refine` rejects such a model with the old message, so `ci/refines_expected.txt` is unaffected [not run]. `elabParts` reads `leads_to(p, q)` into `Elabd.leads` where the model's fairness is modelled; `ignored` is unchanged.
+- **The certificate.** `LiveCertC four td fourMap` over M2a's `cert`, so the invariant is `C ∧ type_ok ∧ inv ∧ qb`. Mapping: `as_td`. Ranking, for the refinement's fairness condition and for the leads-to alike: one level, rank `round() * N + token.pos`, helper `system`, as `rankings` declares. `elab` does not read `rankings`, so the Lean `rank` is written after the source and is not stated equal to it. The theorems do not depend on that: they need only that it is a ranking.
+- **Node rule** (`sys_enabled`): where `termination` holds and `termination_detected` does not, `system` has a state-changing step into the model. The witness is `initiate_probe` at `pos = 0`, whose guard follows from `inv`, and `pass_token(pos)` elsewhere, whose sum `qb` keeps at most 9.
+- **Sub-action, deviation.** VC 5 is proved semantically: `system`'s successors are the first four of `next`'s (`sys_sub`, from the two evaluation equations), and `subActionC_of_steps` gives machine closure. No syntactic rule is used, so rule B is not exercised and `subActB` is not written.
+- **The spec is evaluated symbolically too.** `tdnext_eq`: the spec's `next` at a symbolic state is the encodings of 29 guarded successors. `terminate` chooses from the set `{termination_detected, terminated()}` of two unknown Booleans; `SymEval` gained `setInsert`, `setEmpty` and that choice (`evalOneOfList_bool2`). The spec's `init` and the 1,024 initial images are the kernel's evaluation.
+- **Generated**: `Model.lean` now also has the spec `td`, the mapping and the two predicates (`scripts/proofcert_model.lean`; 1,347 lines, 963 before), each stated equal to `elabRefine`'s or `elabFull`'s answer by `kernel_rfl`. `Surface/Gen/AsyncTerminationDetection.lean` (447 lines) is the exporter's tree, in `ci/elabdiff.py`'s `GEN`.
+- **Report.**
+
+  | measure | value |
+  |---|---|
+  | hand-written lines | 626 specific to `four` (`Live.lean`): the shallow spec, its 29 successors and the ranking are written for N = 4. Generic: 206 added to `Constrained.lean`, `ProofCert.lean`, `Fair.lean`, `SymEval.lean`, `Verify.lean`, `Elab.lean` |
+  | `elabRefine`, `elabFull` in the kernel | 2.9 s, 1.5 s |
+  | evaluation equations | mapping, the two predicates, `system`: under 1 s together; the spec's `next` 1.5 s |
+  | simulation | 24 VCs, 2.1 s (`simp only`, then `grind` with no options); that a step of the spec is among `next`'s successors, 3.5 s |
+  | initial states | 1,024 images in the spec's `init`, `decide`, 5.8 s |
+  | edge rule and `stay` | 96 VCs (24 successors, 4 token positions), 27 s, 0.28 s each; needs `maxHeartbeats` raised |
+  | node rule | 4 cases, 0.5 s |
+  | build | `Live.lean` 38 to 42 s wall (its theorems are elaborated in parallel; the times above are each alone); with `Model.lean` and `Four.lean` 76 s |
+
+- **Not run**: the whole package and `scripts/axioms.lean` (which imports it); the new names were audited by the same check on `Live.lean` alone. The CI steps that regenerate `Model.lean` and the syntax trees were run by hand and agree.
+- **Left.** The strong instance (`sfr`) and `subActB` with its negative (`phantom` `stuck`). `Live.lean` is for N = 4, as `Four.lean` is. `ElabRefines → ElabRefinesC` on a plain model is not proved (`SimOut` there follows from machine closure). No enumerating checker concludes `ConstrainedRefines`, `SimOut` or `LeadsToFC`.
+
+**M2b. Generic generator (about 3 months).** Gate lifted by Josh on 2026-12-11 ("Start M2b now"). Exit: M2a's and ML-L's theorems regenerated with no per-spec proof, and `lock_hs/two_procs` at both indices.
+
+Design [prop]. Everything specific to `four` in M2a and ML-L is of three kinds: the shallow model (`St`, `enc`, `C`, `I`, `inits`, `succs`, 147 generated lines by an ewd998-only script), the lemma lists and case splits that `sym_eval` and `grind` need (`ev_four`, `open_state`, the range and update lemmas), and the assembly of the certificate from the equations (`cert`, `holds_enc`, `next_enc`, `init_enc`, about 100 lines). M2b removes each kind:
+
+1. **Assembly once.** A structure `ShallowCert M` holds `St`, `enc`, `C`, `I`, `Good`, `succs`, `inits` and the equations (`con_eq`, `next_eq`, `inv_eq` per invariant, `init_eq`) and VCs (`step_inv`, `init_inv`, `good_of`); `ShallowCert.safeCertC : SafeCertC M` is proved once. The same for `LiveCertC` with the mapping, the spec's shallow model and the ranking.
+2. **The layout from the initial states.** `enc` is read off `init`'s values, which the kernel already computes: a Boolean or an integer is a field, a pair is two, a map keeps its keys and makes each value a field, and a variant whose payloads are all the same constant is an enumeration (a Boolean for two constructors). No type information from `elab` is needed, and nothing about the layout is trusted: `next_eq` proves that every successor is `enc` of something. Sets, sequences and maps whose keys change are refused.
+3. **The shallow model from `sym_eval`, not from a second evaluator.** A command runs `sym_eval` on `evalActionM next (env (enc x))` under the hypotheses `C x`, `I x` and the bounds of one more step, and defines `succs` as the list it reaches, with `next_eq` as the proof `simp` produced. The same for the constraint, the invariants and `inductive` (each a Boolean term `b x`, so `C x := b x = true`). Where `simp` stops at a range or a sum with a bound that depends on the state, the command splits on the field's values, which `I` bounds (`open_state` today). There is one evaluator; the generated terms are whatever it reaches.
+4. **The VCs by one tactic**: open the state, split as in 3, `simp only` on the definitions, `grind`. M2a closed 96 of 96 and ML-L all of its VCs this way.
+
+Slices, each a commit with its measurement: S1 assembly for safety; S2 layout; S3 derivation command and `four` safety regenerated, then N = 3 and 5; S4 liveness assembly and `elab` reading `rankings`; S5 `four`'s refinement and leads-to regenerated, and `sfr`; S6 `lock_hs/two_procs`.
+
+Implemented so far (S1 to S4c, 2026-12-11):
+
+- **S1.** `Pipeline/ShallowCert.lean`: `ShallowCert M` and `safeC`, proved once. The initial states are not a field: `ShallowCert` asks that `init` does not err, gives a state, and gives only states `enc x` with `C x ∧ I x` (`init_err`, `init_ne`, `init_inv`). `ShallowCert.InitList` derives these from a list, as M2a's hand-written `Four.lean` does.
+- **Deviation from 3.** The shallow model comes from a partial evaluator in the generator (`Pipeline/Shallow/Gen.lean`), not from a `sym_eval` command: it writes `succs`, `C`, `I` and `H` as Lean source, and the proof still rewrites with `sym_eval`, so the kernel checks that the model evaluates to the generated terms. The generator is not trusted; it is a second evaluator only in the sense that a mistake in it makes a proof fail.
+- **The initial states by `init`'s choices (S3c).** Listing the initial states costs their number: ewd998 has `N · 4^N` (24,576 at `six`), and `six`'s `init_eq` ran out of memory at 15 GB. `Pipeline/Shallow/Init.lean` proves `AllOk` (no error, every state holds `Q`) by `init`'s action: a `letAct` value and a choice's domain are evaluated by the kernel; a domain whose values are one exact shape (Boolean variables where they differ, `2^k` values for `k` variables) is proved once for the shape's variables (`allOk_oneOf_shape`); any other domain is a case per value. The writer is `Pipeline/Shallow/InitGen.lean`. The proof's cost is the sum of the domains' sizes (`2·2^N + N` for ewd998), not their product.
+- **Generated** (`scripts/proofcert_shallow.lean`, `Pipeline/Proofs/Gen/Ewd998{Small,Four,Five,Six}`, in `Pipeline.Proofs.Big`; CI regenerates them and fails on a difference): `ElabSafeC Gen.ewd998 m` for `m` in `small`, `four`, `five`, `six`, standard axioms, no `native_decide`:
+
+  | model | nodes | initial states | `Safe.lean` (one core) |
+  |---|---|---|---|
+  | `small` | 3 | 192 | 10 s |
+  | `four` | 4 | 1,024 | 23 s |
+  | `five` | 5 | 5,120 | 47 s |
+  | `six` | 6 | 24,576 | 89 s |
+
+  Each file is about 200 lines with no proof specific to the model. Time roughly doubles per node: the consecution goals grow with the successors and the token position's values. Before S3c (initial states listed) the times were 12, 33 and 118 s, and `six` did not fit in memory.
+- **Leads-to (S4b).** `Pipeline/ShallowExit.lean`: one level of a ranking (§7) over a shallow model, on the states of a predicate `U`. It consists of a rank, the helper's successors (`helper_eq`), `dec` with `dec_enc`, and four conditions. The rank is not negative. The helper has a successor in the constraint (`en`). No step raises the rank (`edge_le`), and a helper step lowers it (`edge_lt`). All but `en` are universal over a list of successors. `en` need not exclude a stutter, since `edge_lt` does. `ShallowExit.exitRep` gives the `ExitRep` of `ExitRep.single`, proved once. `Pipeline/ShallowLeads.lean`: `ShallowLeads` adds the premise and conclusion as predicates of `St` (`p_eq`, `q_eq`) and `stay` (the region `p ∧ ¬q` steps only into `p`), with one exit on `p ∧ ¬q`. `leadsToFC` gives `LeadsToFC`. `Pipeline/Surface/Rankings.lean` reads the model's `rankings`. The generator writes `Leads.lean` where a `leads_to` property has a ranking of one case and one level with a helper. It concludes `ElabLeadsToFC Gen.ewd998 m "liveness"` for `m` in `four`, `five`, `six`, with standard axioms. `small` has no liveness property. The conditions evaluate nothing, so their tactic drops `Small` and does not split on the token's position. The exceptions are `en` and `rank_nn`, where `grind` otherwise reaches its case-split limit at six nodes.
+- **Refinement (S4c).** `Pipeline/ShallowRef.lean`: `ShallowRef P A f` gives `ConstrainedRefines` and `SimOut`, proved once through `LiveCertC`. It has these parts:
+  - a shallow image of the spec: `StA`, `encA`, the mapping `F` as a function of `St` that `f` evaluates to (`map_eq`), and the spec's successors at the image (`next_eqA`);
+  - `init_sim`;
+  - `sim`, which takes the successor's invariant;
+  - for each fairness condition of the spec (weak only): its successors at the image (`fair_eq`), and a `ShallowExit` on the states where it is enabled at the image;
+  - `sub`, which says each fairness action of the model steps only as `next` does.
+
+  The generator evaluates the spec's actions at the mapped symbolic state, so the spec's successors are a function of `St`. Two generator changes were needed:
+  - a choice from two Booleans that may not be known (`{td, terminated'}`) is written as `SymEval.evalOneOfList_bool2` evaluates it;
+  - consecutive successors under one guard are merged by rewrite rules (`Shallow/Lemmas.lean`).
+
+  The initial states map to the spec's by `init`'s choices (`InitGen` with another leaf). It splits on the choices the mapping copies, here the nodes' `active`, so the spec's matching initial states are a few. Without that split, `grind` searched all 2^N combinations and six nodes took 15 minutes. The generated theorem is `ElabRefinesC Gen.ewd998 deps m` for `four`, `five`, `six`, with standard axioms. That is `ConstrainedRefines` and `SimOut` of `async_termination_detection::main` under `weakly_fair(detect_termination)`, the ranking `rank` with helper `system`. The refinement ranking is the one whose target is not a `leads_to` property.
+
+  | model | `Leads.lean` | `Ref.lean` |
+  |---|---|---|
+  | `four` | 8 s | 23 s |
+  | `five` | 16 s | 45 s |
+  | `six` | 35 s | 100 s |
+
+  With S1 to S4c, M2a's and ML-L's theorems are regenerated from the model with nothing written per model. The hand-written `Proofs/Ewd998/Four.lean` and `Live.lean` (N = 4 only) stay as the reference. The remaining part of the M2b exit is `lock_hs/two_procs` (S6).
+
+**Dropped.** Rev 5's M1b (guarded models). M2e and X1, as in rev 5.
+
+**M3, every N, and M5, corpus**: no exit, as in rev 4.
+
+## 10. Risks
+
+- **The statement differs from the engine's on enabledness** (§3). It is the stronger of the two, and equal on `four`. A reader may still take the engine's `ok` on a constrained model with fairness for more than it is.
+- **M2a's closing step** closed (§9, M2a). Unmeasured: the same route at another N or another spec.
+- **Constraints and bounds VCs over the corpus**: unmeasured. Models that `spock prove` proves today as unconstrained may need new conjuncts.
+- **z3 variance**: one refinement VC takes 6 to 7 s at N = 6 with `q <= 9`.
+- **Statement ownership**: P1, `LeadsToFC` and `inductive` in `ignoredKeys` are changes to `formal/Pipeline`. The ranking syntax crosses the front-end ownership in `spock/AGENTS.md`.
+- **H2** (kernel evidence for real fairness on an infinite-state model): the constrained `four` is finite-state. Its certificate still does not enumerate, and `qb`, `inv` and the ranking are those of the unbounded protocol, but the theorem is about a bounded system.
 
 ## 11. Decisions
 
-The reviewer's recommendations are adopted:
+Decided since rev 5 (Josh): the target is refinement under constraints. Earlier decisions stand: checked 64-bit integers; `formal/Cert` retires; sub-action as the machine-closure obligation; the order; the strong-fairness exits.
 
-1. **Sub-action as the machine-closure obligation: accepted.** Conditions met in this revision: the rule is written down and counted (§7.4). The explicit certificate remains the route for `avoids`.
-2. **Order: accepted.** ML-S after M1, ML-L after M2a, both before M2b. `spock prove` reports fairness as not checked until ML-S's exit passes with `gap.spock` rejected.
-3. **Strong-fairness exit: accepted.** `sfc` gates a strong helper; `sfr` adds the strong spec instance; `alternating_bit` is not awaited. Neither toy is cited for H2.
-4. **M1's gate is N = 3..6.**
+For Josh:
 
-Still for Josh:
-
-- **Rule B** (helper-side unfolding): accept it as part of the syntactic rule, or send those 18 models to the solver. Recommended: accept; it is the same containment argument.
-- **Liveness in spec mode only** (§1): accept, or add the enabledness-agreement lemma to M2e (not estimated).
-- **`scheduling_allocator/refinement`** as the first real strong-spec target after ML-S: stretch (recommended) or gate.
+1. **Enabledness in `ConstrainedRefines`.**
+   - **A (recommended): the constrained system's**, as in §3. It implies the engine's statement, the sub-action rule gives machine closure, and `agree` reports where the two differ.
+   - **B: the engine's (TLC's).** Then machine closure needs `agree` as a required VC, and models such as the toy have no certificate, although `spock check` passes them.
+   - Either way, that `spock check` passes `toy/en.spock` is a finding for the engine's owners: a liveness verdict under constraints can be about no behaviour.
+2. **`SimOut` as a fourth conjunct** of what `ElabRefinesC` concludes (recommended). With it the theorem implies every check the engine makes of `four`. It proves for `four` (`out`).
+3. **The proof models.** Put `inductive` and `qb` on `small` and `four`, add N = 5, 6 with `q <= 3(N−1)`, and retire `proof3`..`proof8`, which cannot pass the bounds VCs (recommended). Or keep `proofN` until M1c lands.
+4. **`LeadsToFC`**: accept it as the meaning of `leads_to` under per-action fairness and constraints, in `formal/Pipeline`. Without it ML-L's exit is `ElabRefinesC` alone. Open since rev 5.
+5. **Rule B** as part of the syntactic rule (recommended), or send those models to VC 5 in SMT form. Open since rev 4.

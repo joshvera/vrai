@@ -49,11 +49,13 @@ pub(crate) enum Answer {
     Checked { report: Report, cached: bool, warnings: Vec<spock_types::Warning> },
     /// Bounded symbolic search, and what it doesn't check.
     Symbolic { report: SymbolicReport, unchecked: Vec<String> },
-    /// An inductive proof, with what it doesn't check and any reachability triage of its CTIs.
+    /// An inductive proof, with what it doesn't check, the constraints it assumes, and any
+    /// reachability triage of its CTIs.
     Proved {
         report: ProveReport,
         triage: Vec<Option<CtiReachability>>,
         unchecked: Vec<String>,
+        assumed: Vec<String>,
         checked_vacuity: bool,
     },
 }
@@ -168,7 +170,13 @@ impl Answer {
             Answer::Symbolic { report, unchecked } => {
                 describe_unchecked(describe_symbolic(report), unchecked)
             }
-            Answer::Proved { report, unchecked, .. } => describe_proof(report, unchecked, expect),
+            Answer::Proved { report, unchecked, assumed, .. } => {
+                let proof = describe_assumed(describe_proof(report, unchecked, expect), assumed);
+                match &report.liveness {
+                    Some(liveness) => format!("{proof}; {}", spock_report::liveness_note(liveness)),
+                    None => proof,
+                }
+            }
         }
     }
 }
@@ -194,7 +202,11 @@ pub(crate) fn is_abstract(program: &Program) -> bool {
 /// Whether `program`'s model asks for anything a proof checks.
 pub(crate) fn has_proof_obligations(program: &Program) -> bool {
     let m = &program.model;
-    if !m.invariants.is_empty() || !m.inductive.is_empty() || !m.step_properties.is_empty() {
+    if !m.invariants.is_empty()
+        || !m.inductive.is_empty()
+        || !m.step_properties.is_empty()
+        || !m.rankings.is_empty()
+    {
         return true;
     }
     let unchecked = spock_report::smt_unchecked(program);
@@ -206,6 +218,16 @@ fn describe_unchecked(actual: String, unchecked: &[String]) -> String {
         actual
     } else {
         format!("{actual}; unchecked: {}", unchecked.join(", "))
+    }
+}
+
+/// A proof's description, naming the constraints it assumes: the proof is of the constrained
+/// model.
+fn describe_assumed(actual: String, assumed: &[String]) -> String {
+    if assumed.is_empty() {
+        actual
+    } else {
+        format!("{actual}; assumed constraints: {}", assumed.join(", "))
     }
 }
 
@@ -453,6 +475,7 @@ mod tests {
             unknown: usize::from(matches!(outcome, ProveOutcome::Unknown { .. })),
             unknowns: Vec::new(),
             proved_total_maps: Vec::new(),
+            liveness: None,
             elapsed: Duration::ZERO,
             outcome,
         }

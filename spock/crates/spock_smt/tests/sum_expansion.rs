@@ -24,12 +24,15 @@ fn spec(sum_body: &str, inv: &str) -> String {
             }}
             fn s(self) -> Int {{ {sum_body} }}
             fn inv(self) -> Bool {{ {inv} }}
+            // Bounds the counts, and so each partial sum: integers are checked 64-bit.
+            fn small(self) -> Bool {{ all n: Node {{ 0 <= self.c[n] && self.c[n] <= 100 }} }}
         }}
         model m {{
             init = State::init;
             next = State::next;
             deadlock = false;
             inductive = [State::inv];
+            constraints = [State::small];
         }}
         "#
     )
@@ -52,6 +55,22 @@ fn two_binders_expand_to_every_pair() {
         "self.c.keys() == { n for n: Node } && self.s() == 3 * self.total",
     );
     assert!(matches!(outcome(&src), ProveOutcome::Proved), "{:?}", outcome(&src));
+}
+
+#[test]
+fn an_unbounded_sum_owes_a_bounds_vc_per_partial_sum() {
+    let src = spec(
+        "sum n: Node { self.c[n] }",
+        "self.c.keys() == { n for n: Node } && self.s() == self.total",
+    )
+    .replace("constraints = [State::small];", "");
+    let ProveOutcome::Failed { failures } = outcome(&src) else { panic!("{:?}", outcome(&src)) };
+    assert!(
+        failures
+            .iter()
+            .any(|f| f.label.ends_with("State::inv#2 evaluation well-defined: integer overflow")),
+        "{failures:?}"
+    );
 }
 
 #[test]

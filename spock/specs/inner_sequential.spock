@@ -178,6 +178,11 @@ model mc {
     properties = [State::always_responds];
     fairness = [
         all p: Proc, r: Reg { weakly_fair(|s: State| s.respond(p, r)) },
-        all p: Proc { weakly_fair(|s: State| s.remove_op(p)) },
+        // The original is WF(RemoveOp(proc)), but Next removes through Internal(proc), which
+        // also needs a read's value in memory. After a read returns a value no write
+        // supplies, RemoveOp stays enabled and Next can never take it, so no behavior from
+        // there is fair: that fairness is not machine closed, and spock refuses it (RFD0006).
+        // Fairness of the step Next takes is machine closed.
+        all p: Proc { weakly_fair(|s: State| s.internal(p)) },
     ];
 }

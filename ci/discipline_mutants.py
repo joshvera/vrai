@@ -5,7 +5,12 @@ The Rust front end refuses these programs before any IR exists, so each mutant i
 exported IR of a model that passes: `State::pass` of the token ring (an operation with a
 result, then a match that yields), `State::tm_commit` of two-phase commit (an operation
 without a result), and `State::write` / `State::init` of the keyed log (an operation at a key
-of a `Map<K, H>` carrier, and the carrier filled from the constructor's handler). Each mutant breaks one rule; the checker must refuse the mutated action (and
+of a `Map<K, H>` carrier, and the carrier filled from the constructor's handler), and
+`State::write` / `State::deliver` / `State::init` of the replicated log (two carrier fields, one
+of them per key, and an operation on an instance after an operation on the other field), and
+`State::bump_left` / `State::bump_right` / `State::init` of the two counters (three carrier fields
+of one interface), and `State::left_publish` of Leo's dual pipeline (a read, `fn is_ready(&self)`,
+in a condition before an operation). Each mutant breaks one rule; the checker must refuse the mutated action (and
 `next`, which inlines it) and nothing else. The unmutated program is the control and must be accepted.
 
 usage: discipline_mutants.py DISCIPLINE_BIN IR_DIR WORK_DIR
@@ -251,6 +256,202 @@ def mutants_keyed(p):
     return out
 
 
+def mutants_multi(p):
+    """Replicated log, two carrier fields: `net: Net` and `disk: Map<Node, Disk>`. `write`
+    binds `save(self.disk[p], v)` then `send(self.net, ..)` and puts both back; `deliver`
+    binds `recv(self.net)`, then `save(self.disk[b], v)`, then `send(n, ..)` on the instance
+    `recv` returned, and puts the last back."""
+    i, a = find_action(p, "State::write")
+    b1 = first(a["body"], "Bind")["Bind"]
+    b2 = first(b1["then"], "Bind")["Bind"]
+    disk = b1["args"][0]["kind"]["Index"][0]["kind"]["Field"][1]
+    net = b2["args"][0]["kind"]["Field"][1]
+    sty = state_ty(p)
+    netty = b2["args"][0]["ty"]
+    out = {}
+
+    # Linearity: a second operation on self.disk[p], which the first consumed.
+    m = copy.deepcopy(p)
+    b = first(m["actions"][i]["body"], "Bind")["Bind"]
+    again = copy.deepcopy(b)
+    again["then"] = b["then"]
+    b["then"] = {"Bind": dict(again, local=b["local"])}
+    out["multi-op-twice"] = (m, "State::write")
+
+    # Linearity: the network the operation took is not put back.
+    m = copy.deepcopy(p)
+    y = first(m["actions"][i]["body"], "Yield")["Yield"]
+    ups = y["kind"]["Update"]["updates"]
+    y["kind"]["Update"]["updates"] = [u for u in ups if u[0] != [{"Field": net}]]
+    out["multi-not-put-back"] = (m, "State::write")
+
+    # The network's instance put into the disk field, at the key.
+    m = copy.deepcopy(p)
+    y = first(m["actions"][i]["body"], "Yield")["Yield"]
+    netl = [u for u in y["kind"]["Update"]["updates"] if u[0] == [{"Field": net}]][0][1]
+    for u in y["kind"]["Update"]["updates"]:
+        if u[0][0] == {"Field": disk}:
+            u[1] = copy.deepcopy(netl)
+    out["multi-wrong-field"] = (m, "State::write")
+
+    # Opacity: a condition that reads the other carrier field (self.net == self.net).
+    m = copy.deepcopy(p)
+    body = first(m["actions"][i]["body"], "If")
+    rd = expr({"Field": [expr({"Local": 0}, sty), net]}, netty)
+    body["If"]["cond"] = expr({"Binary": ["Eq", rd, copy.deepcopy(rd)]})
+    out["multi-read-other-carrier"] = (m, "State::write")
+
+    # `deliver`: recv on self.net, save on self.disk[b], send on the instance recv returned.
+    i, a = find_action(p, "State::deliver")
+    r = first(a["body"], "Bind")["Bind"]
+
+    def deliver_send(body):
+        arm = body["Bind"]["then"]
+        mt = first(arm, "Match")["Match"]
+        sv = mt["arms"][0][1]["If"]["then"]["Bind"]
+        return sv, sv["then"]["Bind"]
+
+    # Linearity: the send on self.net, which recv consumed, not on recv's instance.
+    m = copy.deepcopy(p)
+    _, snd = deliver_send(m["actions"][i]["body"])
+    snd["args"][0] = copy.deepcopy(r["args"][0])
+    out["multi-stale-receiver"] = (m, "State::deliver")
+
+    # Linearity: recv's instance put back, not send's.
+    m = copy.deepcopy(p)
+    _, snd = deliver_send(m["actions"][i]["body"])
+    y = first(snd["then"], "Yield")["Yield"]
+    for u in y["kind"]["Update"]["updates"]:
+        if u[0] == [{"Field": net}]:
+            u[1] = copy.deepcopy(snd["args"][0])
+    out["multi-old-instance"] = (m, "State::deliver")
+
+    # A constructor twice in init.
+    m = copy.deepcopy(p)
+    j, a = find_action(m, "State::init")
+    b = first(a["body"], "Bind")["Bind"]
+    again = copy.deepcopy(b)
+    again["then"] = b["then"]
+    b["then"] = {"Bind": again}
+    out["multi-ctor-twice"] = (m, "State::init")
+    return out
+
+
+def mutants_same(p):
+    """Two counters, three carrier fields of one interface: `left`, `right: Counter` and
+    `cells: Map<Node, Counter>`, made by one constructor three times. `bump_left` binds
+    `add(self.left, by)` and puts it back; `bump_right` binds `add(self.right, by)`, then `add`
+    on the instance that returned, and puts the second back."""
+    fields = [f["name"] for f in p["types"][p["state"]]["kind"]["Struct"]]
+    left, right = fields.index("left"), fields.index("right")
+    out = {}
+
+    # The left instance put back into `right`.
+    m = copy.deepcopy(p)
+    i, a = find_action(m, "State::bump_left")
+    y = first(a["body"], "Yield")["Yield"]
+    for u in y["kind"]["Update"]["updates"]:
+        if u[0] == [{"Field": left}]:
+            u[0] = [{"Field": right}]
+    out["same-wrong-field"] = (m, "State::bump_left")
+
+    # The second operation on `self.left`, a field of the same interface the step never took.
+    m = copy.deepcopy(p)
+    i, a = find_action(m, "State::bump_right")
+    b1 = first(a["body"], "Bind")["Bind"]
+    b2 = first(b1["then"], "Bind")["Bind"]
+    recv = copy.deepcopy(b1["args"][0])
+    recv["kind"]["Field"][1] = left
+    b2["args"][0] = recv
+    out["same-other-field"] = (m, "State::bump_right")
+
+    # The second operation on `self.right` again, which the first consumed.
+    m = copy.deepcopy(p)
+    i, a = find_action(m, "State::bump_right")
+    b1 = first(a["body"], "Bind")["Bind"]
+    b2 = first(b1["then"], "Bind")["Bind"]
+    b2["args"][0] = copy.deepcopy(b1["args"][0])
+    out["same-stale-receiver"] = (m, "State::bump_right")
+
+    # One constructor too few: `right` is never made.
+    m = copy.deepcopy(p)
+    j, a = find_action(m, "State::init")
+    b = first(a["body"], "Bind")["Bind"]
+    b.update(b["then"]["Bind"] | {"local": b["local"]})
+    out["same-ctor-missing"] = (m, "State::init")
+    return out
+
+
+def mutants_read(p):
+    """Leo's dual pipeline, two carrier fields of one trait with a read: `left_publish` is
+    `if is_ready(self.left) { bind left = reset(self.left); yield .. }`, a read
+    (`fn is_ready(&self)`) in the condition, then an operation."""
+    out = {}
+
+    def publish(m):
+        i, a = find_action(m, "State::left_publish")
+        return a["body"]["If"]
+
+    # A read of `self.left` after `reset` consumed it.
+    m = copy.deepcopy(p)
+    f = publish(m)
+    b = f["then"]["Bind"]
+    b["then"] = {"If": {"cond": copy.deepcopy(f["cond"]), "then": b["then"], "otherwise": "Stop"}}
+    out["read-stale-receiver"] = (m, "State::left_publish")
+
+    # A read is no commit point, but an operation still is: `reset(self.left)` first, then the
+    # read of `self.right` guards the yield (its `else` stops after the operation).
+    m = copy.deepcopy(p)
+    f = publish(m)
+    b = f["then"]["Bind"]
+    cond = copy.deepcopy(f["cond"])
+    cond["kind"]["Call"][1][0]["kind"]["Field"][1] = 1
+    i, a = find_action(m, "State::left_publish")
+    b["then"] = {"If": {"cond": cond, "then": b["then"], "otherwise": "Stop"}}
+    a["body"] = {"Bind": b}
+    out["read-guard-after-op"] = (m, "State::left_publish")
+
+    # A handler passed to a read as a further argument.
+    m = copy.deepcopy(p)
+    f = publish(m)
+    extra = copy.deepcopy(f["cond"]["kind"]["Call"][1][0])
+    extra["kind"]["Field"][1] = 1
+    f["cond"]["kind"]["Call"][1].append(extra)
+    out["read-handler-argument"] = (m, "State::left_publish")
+    return out
+
+
+def mutants_order(p):
+    """`init_order`: two_counters with its init out of field order. The constructors make `c`,
+    `b`, `a`; `a2` is what `add` on `a` returns; the literal is `cells: {k -> c}, right: a2,
+    left: b`. A call makes the field the literal puts its instance into (`Step.want`); these
+    literals are still refused."""
+    fields = [f["name"] for f in p["types"][p["state"]]["kind"]["Struct"]]
+    left, right = fields.index("left"), fields.index("right")
+    out = {}
+
+    def literal(m):
+        _, a = find_action(m, "State::init")
+        return first(a["body"], "Yield")["Yield"]["kind"]["Struct"][1]
+
+    # One instance in two fields: `right: b` too, so `a2` goes nowhere.
+    m = copy.deepcopy(p)
+    fs = literal(m)
+    fs[right] = copy.deepcopy(fs[left])
+    out["order-one-instance-twice"] = (m, "State::init")
+
+    # `right: a`, the instance the operation consumed, in place of the `a2` it returned.
+    m = copy.deepcopy(p)
+    _, a = find_action(m, "State::init")
+    op = first(a["body"], "Bind")["Bind"]
+    while not op["args"]:
+        op = first(op["then"], "Bind")["Bind"]
+    fs = literal(m)
+    fs[right] = copy.deepcopy(op["args"][0])
+    out["order-consumed-instance"] = (m, "State::init")
+    return out
+
+
 def run(binary, path):
     r = subprocess.run([binary, path], capture_output=True, text=True)
     if r.returncode not in (0, 1):
@@ -272,6 +473,18 @@ def main():
     kl = json.load(open(os.path.join(ir_dir, "examples_effects_keyed_log__mem.json")))
     cases.append(("control-keyed", kl, None))
     cases += [(k, m, a) for k, (m, a) in mutants_keyed(kl).items()]
+    rl = json.load(open(os.path.join(ir_dir, "bench_effects_replicated_log__reliable_durable.json")))
+    cases.append(("control-multi", rl, None))
+    cases += [(k, m, a) for k, (m, a) in mutants_multi(rl).items()]
+    tc = json.load(open(os.path.join(ir_dir, "examples_effects_two_counters__m.json")))
+    cases.append(("control-same", tc, None))
+    cases += [(k, m, a) for k, (m, a) in mutants_same(tc).items()]
+    io = json.load(open(os.path.join(ir_dir, "examples_effects_init_order__m.json")))
+    cases.append(("control-order", io, None))
+    cases += [(k, m, a) for k, (m, a) in mutants_order(io).items()]
+    du = json.load(open(os.path.join(ir_dir, "bench_traits_dual_pipeline_traits__dual_8.json")))
+    cases.append(("control-read", du, None))
+    cases += [(k, m, a) for k, (m, a) in mutants_read(du).items()]
     bad = 0
     for name, (prog, why) in layouts.items():
         path = os.path.join(work, f"{name}.json")

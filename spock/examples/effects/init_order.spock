@@ -1,0 +1,50 @@
+// `two_counters` with its init written out of field order: the constructors run in the reverse
+// of the fields' order, the literal lists the fields in another order, `left` gets the second
+// instance made, and `right` the instance an operation on the third returned. The Rust front end
+// and the Lean checks (surface check, elab, Discipline) read it as two_counters: same states.
+
+type Node = 0..2;
+trait Counter {
+    action new() -> Self;
+    action add(self, by: Node) -> (Self, Int);
+}
+struct Cell { n: 0..=4 }
+impl Counter for Cell {
+    action new() -> Self { Cell { n: 0 } }
+    action add(self, by: Node) -> (Self, Int) {
+        let m = (self.n + by) % 5;
+        (Cell { n: m }, m)
+    }
+}
+struct State { left: any Counter, right: any Counter, cells: Map<Node, any Counter> }
+impl State {
+    action init() -> State {
+        let c = Counter::new();
+        let b = Counter::new();
+        let a = Counter::new();
+        let (a2, z) = a.add(0);
+        State { cells: { k -> c for k: Node }, right: a2, left: b }
+    }
+    action bump_left(self, by: Node) -> State {
+        let (l, r) = self.left.add(by);
+        Self { ..self, left: l }
+    }
+    action bump_right(self, by: Node) -> State {
+        let (h, r) = self.right.add(by);
+        let (h2, r2) = h.add(by);
+        let k = h2;
+        Self { ..self, right: k }
+    }
+    action bump_cell(self, k: Node) -> State {
+        let (h, r) = self.cells[k].add(1);
+        Self { ..self, cells: self.cells.update(k, h) }
+    }
+    action next(self) -> State {
+        any {
+            any by: Node { self.bump_left(by) },
+            any by: Node { self.bump_right(by) },
+            any k: Node { self.bump_cell(k) },
+        }
+    }
+}
+model m { type Counter = Cell; init = State::init; next = State::next; deadlock = false; }

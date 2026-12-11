@@ -1,8 +1,10 @@
 import Pipeline
 
 /-! Distinct states and generated transitions of each hand-translated model, and of each model
-`elabModel` makes from a `.spock` file's syntax tree, to compare with `spock check` on the
-source spec, and the same on orbit representatives. Exits non-zero on any difference. -/
+`elabModel` makes from a `.spock` file's syntax tree, against `spock check` on the source spec,
+and the same on orbit representatives. spock's counts are not in this file: `ci/counts_spock.py`
+runs the in-tree `spock check --json` and writes them to the JSON-lines file given as the
+argument, keyed by the names below. Exits non-zero on any difference or missing key. -/
 
 open Pipeline TypedTLA
 
@@ -12,25 +14,25 @@ def elabd (file : Surface.File) (name : String) : Model :=
   | .ok M => M
   | .error _ => { init := .any [], next := .any [], invs := [] }
 
-def expected : List (String × Model × Nat × Nat) :=
-  [("token_ring 3x3", TokenRing.model 3 3, 27, 72),
-   ("token_ring 4x4", TokenRing.model 4 4, 256, 896),
-   ("token_ring 5x5", TokenRing.model 5 5, 3125, 13750),
-   ("paxos one_acceptor", Paxos.model Paxos.oneAcceptor, 25, 82),
-   ("paxos three_acceptors", Paxos.model Paxos.threeAcceptors, 3921, 23467),
-   ("token_ring.spock six", elabd Surface.Gen.tokenRing "six", 46656, 248832),
-   ("paxos.spock one_acceptor", elabd Surface.Gen.paxos "one_acceptor", 25, 82),
-   ("paxos.spock three_acceptors", elabd Surface.Gen.paxos "three_acceptors", 3921, 23467),
-   ("lost_update.spock one_proc", elabd Surface.Gen.lostUpdate "one_proc", 3, 3)]
+def expected : List (String × Model) :=
+  [("token_ring 3x3", TokenRing.model 3 3),
+   ("token_ring 4x4", TokenRing.model 4 4),
+   ("token_ring 5x5", TokenRing.model 5 5),
+   ("paxos one_acceptor", Paxos.model Paxos.oneAcceptor),
+   ("paxos three_acceptors", Paxos.model Paxos.threeAcceptors),
+   ("token_ring.spock six", elabd Surface.Gen.tokenRing "six"),
+   ("paxos.spock one_acceptor", elabd Surface.Gen.paxos "one_acceptor"),
+   ("paxos.spock three_acceptors", elabd Surface.Gen.paxos "three_acceptors"),
+   ("lost_update.spock one_proc", elabd Surface.Gen.lostUpdate "one_proc")]
 
 /-- Models with constraints: the states of the model and the generated transitions, those the
 constraints exclude among them, as `spock check` counts them (`countsC`). -/
-def expectedC : List (String × Model × Nat × Nat) :=
-  [("fifo.spock three_messages", elabd Surface.Gen.fifo "three_messages", 3864, 9660),
-   ("tcp.spock two_peers", elabd Surface.Gen.tcp "two_peers", 1182, 6322),
-   ("hour_clock.spock hc2", elabd Surface.Gen.hourClock "hc2", 12, 24),
-   ("dining_philosophers.spock five", elabd Surface.Gen.diningPhilosophers "five", 58, 174),
-   ("majority.spock three_values", elabd Surface.Gen.majority "three_values", 2733, 3459)]
+def expectedC : List (String × Model) :=
+  [("fifo.spock three_messages", elabd Surface.Gen.fifo "three_messages"),
+   ("tcp.spock two_peers", elabd Surface.Gen.tcp "two_peers"),
+   ("hour_clock.spock hc2", elabd Surface.Gen.hourClock "hc2"),
+   ("dining_philosophers.spock five", elabd Surface.Gen.diningPhilosophers "five"),
+   ("majority.spock three_values", elabd Surface.Gen.majority "three_values")]
 
 /-- Representatives and generated transitions of a model under its symmetry. -/
 def symCounts (S : SymModel) : Option (Nat × Nat) := do
@@ -41,50 +43,65 @@ def symCounts (S : SymModel) : Option (Nat × Nat) := do
   return (reps.length, gen + (c.initStatesS.toOption.getD []).length)
 
 /-- `spock check` with `symmetry = [Acceptor, Value]`: `one_acceptor` declares it;
-`three_acceptors` does not, and its counts are those of the spec with that line added. -/
-def expectedSym : List (String × SymModel × Nat × Nat) :=
-  [("paxos one_acceptor, symmetry", Paxos.symModel Paxos.oneAcceptor, 25, 82),
-   ("paxos three_acceptors, symmetry added", Paxos.symModel Paxos.threeAcceptors, 443, 2682)]
+`three_acceptors` does not, and `ci/counts_spock.py` checks a copy of the spec with that line
+added. -/
+def expectedSym : List (String × SymModel) :=
+  [("paxos one_acceptor, symmetry", Paxos.symModel Paxos.oneAcceptor),
+   ("paxos three_acceptors, symmetry added", Paxos.symModel Paxos.threeAcceptors)]
 
 /-- Representatives of a `.spock` refinement's model under its declared symmetry
-(the last four lines of `ci/refines_expected.txt`), with spock's count of the quotient's representatives. -/
-def expectedRefineSym : List (String × Surface.E IR.SymRefine × Nat) :=
+(the last four lines of `ci/refines_expected.txt`), against spock's count of the quotient's
+representatives. -/
+def expectedRefineSym : List (String × Surface.E IR.SymRefine) :=
   let german := [("german_control", Surface.Gen.germanControl),
     ("german_cmp_with_mutex", Surface.Gen.germanCmpWithMutex)]
-  [("paxos.spock one_acceptor", Surface.elabRefineSym Surface.Gen.paxos
-      [("voting", Surface.Gen.voting)] "one_acceptor", 25),
-   ("voting.spock three_acceptors", Surface.elabRefineSym Surface.Gen.voting
-      [("consensus", Surface.Gen.consensus)] "three_acceptors", 77),
-   ("german_control.spock two_nodes",
-      Surface.elabRefineSym Surface.Gen.germanControl german "two_nodes", 735),
-   ("german_data.spock two_nodes",
-      Surface.elabRefineSym Surface.Gen.germanData german "two_nodes", 852)]
+  [("paxos.spock one_acceptor, symmetry", Surface.elabRefineSym Surface.Gen.paxos
+      [("voting", Surface.Gen.voting)] "one_acceptor"),
+   ("voting.spock three_acceptors, symmetry", Surface.elabRefineSym Surface.Gen.voting
+      [("consensus", Surface.Gen.consensus)] "three_acceptors"),
+   ("german_control.spock two_nodes, symmetry",
+      Surface.elabRefineSym Surface.Gen.germanControl german "two_nodes"),
+   ("german_data.spock two_nodes, symmetry",
+      Surface.elabRefineSym Surface.Gen.germanData german "two_nodes")]
 
-def main : IO UInt32 := do
+/-- spock's distinct states and generated transitions by key, from `ci/counts_spock.py`. -/
+def readSpock (path : System.FilePath) : IO (List (String × Nat × Nat)) := do
+  let lines := (← IO.FS.lines path).toList.filter (· ≠ "")
+  lines.mapM fun l => do
+    match Lean.Json.parse l >>= fun j => do
+        return (← j.getObjValAs? String "key", ← j.getObjValAs? Nat "distinct",
+          ← j.getObjValAs? Nat "generated") with
+    | .ok e => pure e
+    | .error e => throw (IO.userError s!"{path}: {e}")
+
+def main (args : List String) : IO UInt32 := do
+  let [path] := args | IO.eprintln "usage: counts.lean SPOCK_COUNTS.jsonl"; return 2
+  let spock ← readSpock path
   let mut bad := 0
-  for (name, M, d, g) in expected do
-    match counts M with
-    | .error e => IO.println s!"{name}: {e}"; bad := bad + 1
-    | .ok (d', g') =>
-      IO.println s!"{name}: {d'} distinct, {g'} generated (spock {d}/{g})"
-      if d ≠ d' || g ≠ g' then bad := bad + 1
-  for (name, M, d, g) in expectedC do
-    match countsC M with
-    | .error e => IO.println s!"{name}: {e}"; bad := bad + 1
-    | .ok (d', g') =>
-      IO.println s!"{name}: {d'} states of the model, {g'} generated (spock {d}/{g})"
-      if d ≠ d' || g ≠ g' then bad := bad + 1
-  for (name, S, d, g) in expectedSym do
-    match symCounts S with
-    | none => IO.println s!"{name}: not lowered"; bad := bad + 1
-    | some (d', g') =>
-      IO.println s!"{name}: {d'} representatives, {g'} generated (spock {d}/{g})"
-      if d ≠ d' || g ≠ g' then bad := bad + 1
-  for (name, r, d) in expectedRefineSym do
-    match r with
-    | .error e => IO.println s!"{name}: {e}"; bad := bad + 1
-    | .ok S =>
-      let d' := IR.refineRepCount S (frame := Surface.symFrame)
-      IO.println s!"{name}: {d'} representatives (spock {d})"
-      if d ≠ d' then bad := bad + 1
+  -- Each comparison: Lean's counts (or why there are none) against spock's for the key.
+  let mut rows : List (String × String × Except String (Nat × Option Nat)) := []
+  for (name, M) in expected do
+    rows := rows ++ [(name, "distinct", (counts M).map fun (d, g) => (d, some g))]
+  for (name, M) in expectedC do
+    rows := rows ++ [(name, "states of the model", (countsC M).map fun (d, g) => (d, some g))]
+  for (name, S) in expectedSym do
+    rows := rows ++ [(name, "representatives",
+      match symCounts S with
+      | none => .error "not lowered"
+      | some (d, g) => .ok (d, some g))]
+  for (name, r) in expectedRefineSym do
+    rows := rows ++ [(name, "representatives",
+      r.map fun S => (IR.refineRepCount S (frame := Surface.symFrame), none))]
+  for (name, what, lean) in rows do
+    match spock.lookup name, lean with
+    | none, _ => IO.println s!"{name}: no spock count"; bad := bad + 1
+    | _, .error e => IO.println s!"{name}: {e}"; bad := bad + 1
+    | some (d, g), .ok (d', g') =>
+      let gen := match g' with
+        | some g' => s!", {g'} generated (spock {d}/{g})"
+        | none => s!" (spock {d})"
+      IO.println s!"{name}: {d'} {what}{gen}"
+      if d ≠ d' || g'.any (· ≠ g) then bad := bad + 1
+  if rows.length ≠ spock.length then
+    IO.println s!"{spock.length} spock counts for {rows.length} comparisons"; bad := bad + 1
   return bad

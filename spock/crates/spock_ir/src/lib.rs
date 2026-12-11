@@ -26,10 +26,12 @@ use serde::{Deserialize, Serialize};
 
 pub mod bitvec;
 mod branching;
+pub mod commit;
 mod past;
 mod probability;
 pub mod coi;
 pub mod sroa;
+mod subaction;
 mod trace;
 mod validate;
 mod value;
@@ -38,6 +40,7 @@ pub mod value_bytes;
 pub use branching::{BranchFormula, BranchOp};
 pub use past::PastFormula;
 pub use probability::ProbabilityOp;
+pub use subaction::{SubActionRule, sub_action};
 pub use trace::{Edge, Event, Log, LogProbe, Logs, OpSeen, Order, Place, Seen, Trace};
 pub use validate::Invalid;
 pub use value::{Value, abstract_atom, positional};
@@ -330,12 +333,25 @@ pub struct OpSite {
     /// calls and which commits nothing.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ctor: bool,
+    /// Whether this is a commit point that [`crate::sroa`] leaves where it inlines the
+    /// operation: an action with no parameters that yields `true` once, named and spanned
+    /// for the action that did the operation. A bind of it runs what a bind of the operation
+    /// runs after each result, the commit check, and nothing else. No program the front end
+    /// lowers has one, so the IR a certificate or `--ir-json` carries never does.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub inlined: bool,
 }
 
 impl OpSite {
     /// Whether the operation is the interface's constructor.
     pub fn constructs(&self) -> bool {
         self.ctor
+    }
+
+    /// Whether the operation commits its caller (F0014's commit rule): every operation but
+    /// a constructor, and every commit point [`crate::sroa`] leaves.
+    pub fn commits(&self) -> bool {
+        !self.ctor
     }
 }
 
@@ -710,7 +726,85 @@ pub struct Model {
     /// mapping and the spec's own init, next and fairness.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub refinements: Vec<Refinement>,
+    /// What `rankings` owes `spock prove` (F0017 §7): a ranking's obligations for each liveness
+    /// property it certifies. The engine ignores them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rankings: Vec<Ranking>,
+    /// With `rankings`, machine closure of each of the model's fairness conditions, in the
+    /// order of `fairness`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub closure: Vec<Closure>,
     pub span: Span,
+}
+
+/// One entry of `rankings` (F0017 §7): the obligations under which every fair behavior of the
+/// constrained model satisfies `property`, a fairness condition of a spec the model refines,
+/// or a `leads_to` or `eventually` of the model.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct Ranking {
+    /// The name of the property in [`Model::properties`] this certifies.
+    pub property: String,
+    pub obligations: Vec<RankingVc>,
+}
+
+/// One obligation of a ranking: a predicate that holds of every state of the inductive
+/// invariant, or of every step between two of them that changes the state.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct RankingVc {
+    pub vc: Vc,
+    /// What it says, for a report: `case 2, position 1: State::tick is enabled`.
+    pub name: String,
+    /// `fn(self) -> Bool`, or `fn(self, next) -> Bool` where [`Vc::of_step`].
+    pub pred: FnId,
+}
+
+/// Which of F0017 §7's obligations a predicate is.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum Vc {
+    /// VC 0: some case of the ranking applies.
+    Shape,
+    /// VC 1: a rank is not negative.
+    Natural,
+    /// VC 2: the last helper is enabled in the constrained model, an earlier one is not, and
+    /// a case without a helper has no state the property waits in.
+    Node,
+    /// VC 3: no step raises the rank, and a helper's step lowers it.
+    Edge,
+    /// Of a `leads_to`: a step from its region stays in it or reaches its goal.
+    Stay,
+}
+
+impl Vc {
+    /// Whether the predicate is of a step, not of a state.
+    pub fn of_step(self) -> bool {
+        matches!(self, Vc::Edge | Vc::Stay)
+    }
+
+    /// How a report names it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Vc::Shape => "VC 0, shape",
+            Vc::Natural => "VC 1, rank is natural",
+            Vc::Node => "VC 2, node rule",
+            Vc::Edge => "VC 3, edge rule",
+            Vc::Stay => "leads-to, stay",
+        }
+    }
+}
+
+/// Machine closure of one fairness condition of the model (F0017 §7, VC 5 and VC 6).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct Closure {
+    /// The fairness condition, as a report names it: `weakly_fair(State::system)`.
+    pub name: String,
+    /// VC 5, `fn(self) -> Bool`: every step of the action that changes what the fairness
+    /// watches is a step of `next`. [`sub_action`] decides it without a solver where it can.
+    pub sub_action: FnId,
+    /// VC 6, `fn(self) -> Bool`: where the action is enabled, it is enabled by a step into the
+    /// constrained model. None for a model without constraints, where the two are one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agree: Option<FnId>,
 }
 
 /// `refines = [s via f]` (RFD0005), kept for certificates (F0014).
@@ -1005,8 +1099,9 @@ impl Expr {
 impl Program {
     /// Whether the model uses a hook that the state-space reductions (`coi`, `sroa`, the
     /// engine's `por`) don't model: refinements (F0014), a log action (RFD0008), inputs or an
-    /// environment, derived fields (F0012), or interface operations (F0014). They leave such a
-    /// program as it is rather than guess what the hook reads.
+    /// environment, or derived fields (F0012). They leave such a program as it is rather than
+    /// guess what the hook reads. Interface operations (F0014) are not such a hook: each
+    /// reduction keeps their binds, or commit points in their place, and so the commit check.
     pub fn has_unreduced_hooks(&self) -> bool {
         let m = &self.model;
         !m.refinements.is_empty()
@@ -1014,22 +1109,45 @@ impl Program {
             || m.inputs.is_some()
             || m.environment.is_some()
             || self.derived.is_some()
-            || self.actions.iter().any(|a| a.op.is_some())
+    }
+
+    /// Whether binding `action` runs the commit check after each of its results (F0014's
+    /// commit rule): an interface operation other than a constructor, or a commit point.
+    pub fn commits(&self, action: ActionId) -> bool {
+        self.actions[action.index()].op.as_ref().is_some_and(OpSite::commits)
+    }
+
+    /// The carrier fields of the state that `op`, an interface operation of the handler `H`,
+    /// may run on: each field of type `H` or `Map<K, H>`, by index, with `K` for a per-key one
+    /// (F0014 rev 2.9, rev 2.15: several fields may share an interface).
+    pub fn op_fields(&self, op: ActionId) -> Vec<(u32, Option<Ty>)> {
+        let Some(a) = self.actions.get(op.index()).filter(|a| a.op.is_some()) else {
+            return Vec::new();
+        };
+        let Some(h) = a.locals.first().map(|l| l.ty) else { return Vec::new() };
+        let TypeDefKind::Struct(fields) = &self.types[self.state.index()].kind else {
+            return Vec::new();
+        };
+        let carrier = |(i, f): (usize, &Field)| match self.ty(f.ty) {
+            _ if f.ty == h => Some((i as u32, None)),
+            Type::Map(k, v) if *v == h => Some((i as u32, Some(*k))),
+            _ => None,
+        };
+        fields.iter().enumerate().filter_map(carrier).collect()
     }
 
     /// The key type of the per-key field (`Map<K, H>`) whose instances `op`, an interface
-    /// operation of the handler `H`, runs on; none if no struct has one (F0014 rev 2.9).
-    pub fn op_key_ty(&self, op: ActionId) -> Option<Ty> {
-        let a = self.actions.get(op.index())?;
-        a.op.as_ref()?;
-        let h = a.locals.first()?.ty;
-        self.types.iter().find_map(|t| match &t.kind {
-            TypeDefKind::Struct(fields) => fields.iter().find_map(|f| match self.ty(f.ty) {
-                Type::Map(k, v) if *v == h => Some(*k),
-                _ => None,
-            }),
-            _ => None,
-        })
+    /// operation of the handler `H`, runs on: on `field` if given, else on every carrier field
+    /// of `H`, which must agree; none for a field with one instance (F0014 rev 2.9).
+    pub fn op_key_ty(&self, op: ActionId, field: Option<u32>) -> Option<Ty> {
+        let fields = self.op_fields(op);
+        match field {
+            Some(f) => fields.iter().find(|(i, _)| *i == f)?.1,
+            None => {
+                let (_, first) = *fields.first()?;
+                fields.iter().all(|(_, k)| *k == first).then_some(first).flatten()
+            }
+        }
     }
 
     /// Whether `action`, or an action it binds, transitively, calls an interface operation
@@ -1043,7 +1161,7 @@ impl Program {
             }
             for step in self.actions[a.index()].body.nodes() {
                 if let Step::Bind { action: b, .. } = step {
-                    if self.actions[b.index()].op.as_ref().is_some_and(|op| !op.constructs()) {
+                    if self.commits(*b) {
                         return true;
                     }
                     todo.push(*b);
@@ -1051,6 +1169,27 @@ impl Program {
             }
         }
         false
+    }
+
+    /// Whether F0014's commit check can fire in `step`, an action's body whose states go
+    /// straight to the search: some bind of an operation, in it or in an action it binds, has
+    /// a continuation that may yield no state. The reductions that drop or reorder steps
+    /// (the engine's `por`) count such a step as one that can fail.
+    pub fn commit_may_fail(&self, step: &Step) -> bool {
+        self.commit_may_fail_in(step, true)
+    }
+
+    /// [`Program::commit_may_fail`] of `body`, whose yields go to a continuation that yields
+    /// at least one state each time when `total` holds.
+    fn commit_may_fail_in(&self, body: &Step, total: bool) -> bool {
+        body.nodes().any(|node| match node {
+            Step::Bind { action, then, .. } => {
+                let rest = total && self.step_is_total(then);
+                (self.commits(*action) && !rest)
+                    || self.commit_may_fail_in(&self.actions[action.index()].body, rest)
+            }
+            _ => false,
+        })
     }
 
     /// Whether some action implements an interface operation (F0014).

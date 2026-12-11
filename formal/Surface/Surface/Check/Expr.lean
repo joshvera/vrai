@@ -190,6 +190,10 @@ partial def ty (t : TypeExpr) : M Ty := do
     let name := rest.head!
     let arity (n : Nat) : M Unit := do
       unless args.length == n do bad sp s!"{name.text} takes {n} type arguments"
+    if name.text == "Self" && args.isEmpty then
+      match (← get).selfTy? with
+      | some t => return t
+      | none => err name.span "`Self` is the type of a `trait` or `impl`, and this isn't in one"
     if let some b := bvType? name.text then
       arity 0; return b
     match name.text with
@@ -274,7 +278,10 @@ partial def constTy (key : String) (span : Span) : M Ty := do
 
 /-- `expr`: an expression against an expected type. -/
 partial def expr (e : Expr) (want : Option Ty) : M V := do
-  let v ← exprInner e want
+  expected e (← exprInner e want) want
+
+/-- `expected`: `e`, checked against `want` already, checked against `want` and coerced. -/
+partial def expected (e : Expr) (v : V) (want : Option Ty) : M V := do
   let some w := want | return v
   if let .set [_] := e.k then
     if !compatible v.ty w && !(match w with | .set _ => true | _ => false) then
@@ -303,7 +310,9 @@ partial def exprBody (e : Expr) (want : Option Ty) : M V := do
   let span := e.sp
   match e.k with
   | .bool _ => return { ty := .bool }
-  | .int n => return { ty := .int, lit := some n }
+  | .int n =>
+    if let some t ← bvWant n want span then return { ty := t }
+    return { ty := .int, lit := some n }
   | .bitVec raw => match bvLiteral? raw with
     | some t => return { ty := t }
     | none => err span "expected a fixed-width integer type (u8..u64 or i8..i64)"
@@ -394,6 +403,10 @@ partial def exprBody (e : Expr) (want : Option Ty) : M V := do
     | .seq t => let _ ← expr idx (some .int); return { ty := t }
     | t => err base.sp s!"a {← showQ t} can't be indexed"
   | .unary op x =>
+    -- `-128` where an `i8` is expected is the literal `-128i8`, which `128i8` isn't.
+    if op == .neg then
+      if let .int n := x.k then
+        if let some t ← bvWant (-n) want span then return { ty := t }
     let want := match op with | .not => Ty.bool | .neg => Ty.int
     let ov ← expr x none
     if isBv ov.ty then return { ty := ov.ty }
@@ -745,7 +758,14 @@ partial def binary (op : BinaryOp) (lhs rhs : Expr) (want : Option Ty) (span : S
     let _ ← expr rhs (some .bool)
     return { ty := .bool }
   | .in_ =>
-    if ← needsContext rhs then
+    if literalSet rhs then
+      -- `x in {1, 8}`: literals take `x`'s fixed-width type, else they are `Int`s.
+      let l ← exprInner lhs (some (probeTy .int))
+      let elem ← if isBv l.ty then pure l.ty else do
+        let _ ← expected lhs l (some (probeTy .int))
+        pure Ty.int
+      let _ ← expr rhs (some (.set elem))
+    else if ← needsContext rhs then
       let l ← expr lhs none
       let _ ← expr rhs (some (.set l.ty))
     else
@@ -807,6 +827,12 @@ partial def binaryValues (op : BinaryOp) (l r : V) (span : Span) : M V := do
 
 /-- `pair`: two operands of one type, the one that says its type first. -/
 partial def pair (lhs rhs : Expr) : M (V × V) := do
+  if untypedLiteral lhs && !untypedLiteral rhs && !(← needsContext rhs) then
+    -- `0 == x`: a literal on the left takes a fixed-width type from the right.
+    let r ← expr rhs none
+    if isBv r.ty then return (← expr lhs (some r.ty), r)
+    let l ← expr lhs none
+    return ← pairChecked l r rhs.sp
   if (← needsContext lhs) && !(← needsContext rhs) then
     let r ← expr rhs none
     let l ← expr lhs (some r.ty)
@@ -818,7 +844,12 @@ partial def pair (lhs rhs : Expr) : M (V × V) := do
 partial def pairRhs (l : V) (rhs : Expr) : M (V × V) := do
   let context := siblingTy l.ty
   let r ← exprInner rhs (some context)
-  expectTy r.ty context rhs.sp
+  pairChecked l r rhs.sp
+
+/-- `pair_checked`: a lowered pair's right operand against its left's type, both coerced. -/
+partial def pairChecked (l r : V) (rhsSp : Span) : M (V × V) := do
+  let context := siblingTy l.ty
+  expectTy r.ty context rhsSp
   if needsCoerce r.ty l.ty || needsCoerce l.ty r.ty then
     let common := erase l.ty
     return (coerce l common, coerce r common)
@@ -999,7 +1030,8 @@ partial def pattern (p : Pattern) (t : Ty) (bound : Option (List (String × Ty))
     | none => bind name t; return .bind
   match p with
   | .mk .wild _ => return .wild
-  | .mk (.int _) _ =>
+  | .mk (.int n) _ =>
+    if (← bvWant n (some t) span).isSome then return .bv
     unless isInt t do bad span s!"expected a {← showQ t} pattern, found a number"
     return .int
   | .mk (.bitVec raw) _ =>

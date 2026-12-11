@@ -44,9 +44,20 @@ jobs:
           if grep -nE "declaration uses .sorry.|sorryAx" build.log; then exit 1; fi
           lake build Pipeline.Proofs.Big
           lake env lean scripts/axioms.lean
-      - name: hand translations and elaborated models reach spock check's counts, also on representatives
+      - name: the generated modules of the proof certificate (F0017 M2a) are what their scripts write
         working-directory: formal/Pipeline
-        run: lake env lean --run scripts/counts.lean
+        run: |
+          python3 scripts/proofcert_ewd998.py 4 | cmp - Pipeline/Proofs/Ewd998/Shallow.lean
+          lake env lean --run scripts/proofcert_model.lean | cmp - Pipeline/Proofs/Ewd998/Model.lean
+      - name: the generated safety and liveness proofs of ewd998 at 3 to 6 nodes (F0017 M2b) are what the generator writes
+        working-directory: formal/Pipeline
+        run: |
+          for m in small:Small four:Four five:Five six:Six; do
+            lake env lean --run scripts/proofcert_shallow.lean ewd998 "${m%%:*}" "Pipeline/Proofs/Gen/Ewd998${m##*:}"
+          done
+          git diff --exit-code -- Pipeline/Proofs/Gen
+          test -z "$(git status --porcelain -- Pipeline/Proofs/Gen)"
+      # The hand translations' and elaborated models' counts against spock check: verdicts.yml.
       - name: export the corpus' syntax trees and IR with the in-tree spock
         shell: bash
         run: |
@@ -64,6 +75,9 @@ jobs:
         run: |
           (cd formal/Pipeline && lake build pipeline)
           python3 ci/elabdiff.py census formal/Pipeline/.lake/build/bin/pipeline ast work-elab
+          # Determinism: a second census gives the same models, verdicts and reasons.
+          python3 ci/elabdiff.py census formal/Pipeline/.lake/build/bin/pipeline ast work-elab-again > /dev/null
+          cmp work-elab/census.json work-elab-again/census.json
       # game_of_life four_by_four enumerates 65,536 initial grids: 256 s locally, over 300 s on a 4-vCPU runner.
       - name: pointwise diff of every accepted model against spock's IR
         run: python3 ci/elabdiff.py diff formal/Pipeline/.lake/build/bin/pipeline ast ir work-elab --max-states 300 --samples 200 --timeout 900
@@ -80,6 +94,20 @@ jobs:
           extra="$extra ../ci/effects/ring_mutants.spock ../ci/effects/ring_spec.spock ../ci/effects/ring_strict.spock"
           ./target/release/examples/ast_dump ../ast $extra >> ../ast.log
           ./target/release/examples/ir_dump ../ir $extra >> ../ir.log
+      # Determinism (the Diffo audit): what the Lean side reads must not depend on the run.
+      # ir_dump runs spock's own lowering, so this also covers lower.rs's output order.
+      - name: the exporters and spock's lowering give the same bytes on a second run
+        working-directory: spock
+        shell: bash
+        run: |
+          extra="../ci/fair/gate.spock ../ci/fair/gate_spec.spock ../ci/vacuous/phantom.spock ../ci/vacuous/tick_spec.spock ../ci/overflow/overflow.spock ../ci/live/token_ring_bump.spock"
+          extra="$extra ../ci/effects/ring_mutants.spock ../ci/effects/ring_spec.spock ../ci/effects/ring_strict.spock"
+          mkdir -p ../ast-again ../ir-again
+          ./target/release/examples/ast_dump ../ast-again $(cat ../specs.txt) $extra > /dev/null
+          ./target/release/examples/ir_dump ../ir-again $(cat ../specs.txt) $extra > /dev/null
+          diff -rq ../ast ../ast-again
+          diff -rq ../ir ../ir-again
+          echo "same bytes: $(ls ../ast | wc -l) syntax trees, $(ls ../ir | wc -l) IR models"
       - name: the syntax trees in the theorems are the exporter's
         run: python3 ci/elabdiff.py gen formal/Pipeline/.lake/build/bin/pipeline ast formal/Pipeline/Pipeline/Surface/Gen --check
       - name: every refinement of ci/refines_expected.txt through elabRefine, the machine-closure negatives, and their diff against spock's IR

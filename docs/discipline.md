@@ -17,12 +17,15 @@ that nothing relies on.
 | theorem | file | statement |
 |---|---|---|
 | `disciplineB_sound` | Check.lean | an accepted term is `WT` and `SCommitted` |
+| `disciplineRB_sound` | Check.lean | a term accepted with reads is `WT` and `SCommittedR RdE` (a read is no commit point; see Reads) |
 | `evalF_clean` | Clean.lean | an expression the translator treats as data has one value whatever the handlers hold |
 | `faithful` | Faithful.lean | without IR failures, the term's good runs under the model's handler end in exactly the action's successors, handle put back into the carrier |
 | `faithful_init` | Faithful.lean | the same for `init`, from each handle the constructor makes |
 | `faithful_err` | Faithful.lean | a failing term run implies a failing IR run (the converse fails on budget errors and on receivers the term does not evaluate) |
 | `accepted_discipline` | Faithful.lean | `Source.discipline` stated on the IR action: a total driver simulating the model's handler, on an accepted action, goes on from every prefix, and each good end is an IR successor with a related handle |
 | `accepted_discipline_init` | Faithful.lean | the same for `init` |
+| `accepted_disciplineR`, `accepted_disciplineR_init` | Faithful.lean | `Source.disciplineR` stated on the IR action: as `accepted_discipline`, or every operation of the prefix is a read and, if the driver's reads change no handle, the prefix left the driver's handle as it started |
+| `hd_pure` | Faithful.lean | the model's handler changes no handle on a read |
 | `accepted_discipline_checked` | Instance.lean | `accepted_discipline` with the driver "the model's handler, or give up" (`orGiveUp`) and with `OpsPair`, `WellCalled` and the absence of IR failures discharged by boolean checks |
 | `TokenRingBag.pass_discipline` | TokenRing.lean | the conclusion on a real model: `pass(s₀, 0)` of the token ring over a bag, from its initial state |
 | `reach_upTo` | Instance.lean | where the listed layers are closed (`closedB`: every state at step `K+1` is, as a term, a state within `K` steps), every state the model reaches is one of the listed ones |
@@ -66,23 +69,110 @@ substituted into `Expr.ty`); the operation terms are the same.
 A carrier field of type `Map<K, H>` (keyed_log) is one handle: the whole map. The calculus is
 unchanged; two operations are added to `OpE`:
 
-* `call n (some k) args` runs the handler action on the map's entry at `k` (`opAt`: read with
-  the IR's own indexing, `idxV`, then write back with `updatePath [.index k]`). The IR form is
+* `call n [.index k] args` runs the handler action on the map's entry at `k` (`opAt`: read
+  with the IR's own indexing, `idxV`, then write back with `updatePath [.index k]`). The IR form is
   `bind x = op(self.f[k], ..)` with `k` a data local. The translator gives `k` the shape `key`
   (the key the operation read) and `x` the shape `inst`/`pairAt` (the instance it returned).
 * A yield `{..self, .., f[k]: x}` with `x` such an instance and `k` its key puts the instance
   back: the term returns the handle the operation returned.
 * An operation on such an instance (`bind g = op(h, ..)` with `h` the instance an operation
-  at `k` returned, keyed_log's `bump`) is one more `call n (some k) args` on the map; the key is
+  at `k` returned, keyed_log's `bump`) is one more `call n [.index k] args` on the map; the key is
   read from the first operation's arguments (`ADesc.argsK`). Its result is related to the same
   map and key as the first, since two updates at one key are the last (`updK_updK`), so the
   yield puts it back as above. The first instance's handle is consumed: an operation on it or
   a yield of it is refused.
-* `fill m`, from `init`'s `f: {x -> h for x: D}` with `h` the constructor's handle, sets the
-  handle to `m` with every value the handle's state (`fillMap`).
+* `fill [] m`, from `init`'s `f: {x -> h for x: D}` with `h` the constructor's handle, sets
+  the handle to `m` with every value the handle's state (`fillMap`).
 
 Soundness carries one more invariant, `HndOK`: every handle-shaped local names a variable that
 holds a handle, whether or not the local is in range of the environments.
+
+## Several carrier fields
+
+A model may bind several interfaces, one carrier field each (`bench/effects/replicated_log.
+spock`: `net: Net` and `disks: Map<Node, Disk>`). `Layout.cf` lists the carrier fields in field
+order, with one constructor (`Layout.ctor`) and key type each. With one carrier field nothing
+below applies and the term is the one above.
+
+With `n > 1` fields the calculus keeps one handle: the tuple of the carrier fields. The state
+`s` is related to the placeholder state with `P` in every carrier field and the handle `t` by
+`s = plugF cf fs t`, which sets field `cf[c]` to component `c` of `t` (`part`). An operation on
+field `c` runs at the path `[.component c]`, plus `[.index k]` on a per-key field: `OpE.call n
+path args` and `fill path m` take the path, and `hd` runs the handler action on the handle's
+part there (`opAt`, `fillAt`). The IR forms and their terms:
+
+* `init` starts with a row of `n` constructor binds, one per carrier field in any order
+  (`ctorBlock`); each local gets the shape `inst h h c none`, the component `c` of the handle
+  to come. Fields of one interface share a constructor action, so a call makes the field that
+  the state literal after the row puts its local into (`Step.want`), or an instance an
+  operation on it returns (`let (h, r) = l.op(..)`); `Layout.ctorAt` takes that field if the
+  call's constructor is its and the row has not made it, and otherwise the first such field
+  not yet made. The row and the literal may therefore list the fields in any order, as in the
+  Rust front end, for which the calls are fresh instances of one constructor
+  (`examples/effects/init_order.spock`). The choice is only a preference: the literal is
+  checked as before, the proofs use only that the field's constructor is the call's
+  (`Layout.ctorAt_some`), and `translate` still refuses a row that does not make each field
+  once. The theorems take the handle from `CtorRun`: with one field, a run of its
+  constructor; with several, a tuple whose component `c` is a run of field `c`'s constructor.
+* An operation names its receiver by field: `self.f.op(..)`, `self.f[k].op(..)`, or an
+  instance an earlier operation on the same field returned (`multiRecv`). Its result is an
+  instance of field `c` of the new live handle.
+* A yield returns the live state (`let s2 = act(s); s2`), an update `{..s, f: x, g[k]: y, ..}`
+  that puts back every carrier field an operation took since `s` and only instances that are
+  still current, or a state literal in `init` with one instance per field (fills for per-key
+  fields). The term evaluates the update on the data fields only; the carrier fields come back
+  in the returned handle.
+
+The frame records the operations since its start, `(old, new, c)` (`Fr.steps`). A handle
+variable is current for field `c` when no operation since it touched `c` (`Fr.current`); the
+soundness invariant adds `CurOK`: a handle current for `c` agrees with the live handle on
+component `c`. That is what lets an instance taken before an operation on another field be
+put back, and refuses one taken before an operation on its own field.
+
+Several carrier fields may hold one interface (`left: any Pipeline, right: any Pipeline`,
+F0014 rev 2.15). Nothing above names a field by its interface: an operation's field is its
+receiver's, and an instance goes back only into the field it came from. `translate` refuses a
+handler type that implements two interfaces when two carrier fields hold it, since a field's
+interface would then be unknown, and a row of constructors that does not make each field once.
+`ci/discipline.sh` checks `two_counters` (three fields of one interface, one per key) and
+`init_order` (the same with its init out of field order), and `ci/discipline_mutants.py`
+refuses a swapped field, an operation on the other field of the interface, a stale receiver,
+a missing constructor, and in `init_order` one instance in two fields and an instance an
+operation in `init` consumed. With one field the theorems are unchanged; `faithful`, `faithful_init` and
+`accepted_discipline` are stated with `plugL`/`carrierL`, which are `plug`/`carrier` on a
+one-field layout (`plugL_one`, `carrierL_one`).
+
+## Reads
+
+A read is a function whose first parameter is a handler (`fn is_ready(&self) -> Bool`, F0014
+rev 2.14). The translator accepts a call of one as a whole condition (`if`, `require`) or as
+the value of a `let`, on a carrier field the step still holds, with clean further arguments
+(`Layout.readCall`, `readPre`). It becomes an operation of the calculus that rebinds the live
+handle to itself, `ITm.rd` with the command `OpE.read n path args`, so `WT` is unchanged. The
+model's handler runs the function with the IR evaluator on the handle's part at `path` (the
+field's component with several carrier fields) and leaves the handle as it was (`hd_pure`).
+`Tr.rdIte` and `Tr.rdLet` specify the two forms, and `tr_fwd`/`tr_bwd` cover them, so
+`faithful` and `faithful_init` hold as stated.
+
+A read is not a commit point. `SCommittedR Rd` (`formal/Composed`, `EffectSourceReads.lean`;
+`Prog.CommittedR` in `EffectCommitReads.lean`) is `SCommitted` where the code after operations
+of `Rd` only is unrestricted: a guard after a read and before the first operation is allowed,
+a guard after an operation is refused as before. Its theorems weaken the conclusion of
+`Source.discipline` (`Prog.driver_commit`) by one case: the run goes on to an end, or every
+operation of the prefix is a read (`Source.disciplineR`, `Prog.driver_commitR`); and if the
+driver's reads change no handle (`PureOn`), such a prefix leaves the driver's handle where it
+started (`sprefix_reads_state`, `prefixL_pure_state`). The checker decides it as
+`disciplineRB` (`disciplineRB_sound`), and `accepted_disciplineR` is the IR theorem. The strict
+check `disciplineB`, which counts a read as an operation, still gives `accepted_discipline` to
+terms without a guard after a read. The `discipline` executable accepts with `disciplineRB` and
+reports, for an action with reads, its reads and the strict verdict (`"reads"`, `"strict"`).
+The IR bridge checks labels the same way (`ir-bridge.md`).
+
+Refused, with the message: a read of an instance an operation returned, or at a key of a
+per-key carrier ("a read of an instance, or at a key"); a read nested in a larger expression,
+or as a further argument ("... reads a handler"). `ci/discipline_mutants.py` refuses a read of
+a field an operation consumed, a guard after an operation that a read decides, and a handler
+as a read's further argument.
 
 ## From actions to models
 
@@ -93,10 +183,13 @@ corpus model, whether the bridge's two hypotheses hold for `next` (pass, fail, o
 
 ## Scope
 
-* One carrier field per model, of the interface's type or `Map<K, H>`; two carriers are
-  refused.
+* Carrier fields of an interface's type or `Map<K, H>`, any number, several of one interface
+  allowed, each made by one constructor call in `init`'s first row. One key per path.
 * Per action: `init`, `next` and every action whose first parameter is the state. Everything
   `next` binds is translated inside it.
+* Reads of a handler (`fn is_ready(&self) -> Bool`) as a whole condition or `let` value, on a
+  carrier field the step holds (Reads). Leo's `dual_8/20/50` read in `left_publish` and
+  `right_publish`, and accept all 7 actions.
 * Not translated: invariants, temporal properties, fairness, refinement maps. They may read
   the handler's state; the CI report lists those that do (echo, huang, lamport_mutex).
 * Opacity on types: a state field other than the carrier, or an operation result, whose type
@@ -112,8 +205,14 @@ ring.
 
 ## Results (CI)
 
-All 23 effect models accept every action, keyed_log included; none is outside. IR mutants: 22
-cases (single-rule violations refused, scope mutants outside, controls accepted), 8 of them on
-keyed_log (a second operation at the key, the instance not put back, put back at another key,
-a key that reads the handler, the carrier filled from data, an operation on an instance a
-chained operation consumed, that instance put back, and the control).
+All 39 checked models accept every action (the 23 effect models, their six `*_sym` twins, the
+four replicated_log models, `two_counters`, `init_order`, Leo's `dual_8/20/50`, and the
+`bounded` fixture);
+none is outside. The IR bridge's hypotheses hold for `next` on 21, among them the four
+replicated_log models (86 to 1,738 states), `two_counters` and `init_order` (625 each) and `dual_8` (972), and are too
+big to decide on 18. IR mutants: 42 cases (single-rule violations refused, scope mutants
+outside, controls accepted), 8 on keyed_log, 8 on replicated_log (an operation on a field an
+earlier operation consumed, a yield that does not put back a field an operation took, an
+instance put back at another key, a condition that reads the other carrier, a stale receiver,
+a stale instance put back, a constructor row with one field twice, and the control), 5 on
+two_counters, 3 on init_order and 4 on dual_8 (Reads).

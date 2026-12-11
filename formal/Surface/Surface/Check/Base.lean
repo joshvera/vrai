@@ -168,6 +168,8 @@ structure St where
   /-- Derived fields: owner type, name, the method's key, and type. -/
   derived : List (Nat × String × Ty) := []
   body : Body := { ctx := .fn }
+  /-- `self_ty`: the type `Self` names, inside an `impl` (its signatures and bodies). -/
+  selfTy? : Option Ty := none
   /-- The callable whose body is being checked, for the recursive-action check. -/
   within : Option String := none
   /-- For each callable, the callables its body calls, asks `enabled` of, or steps. -/
@@ -244,6 +246,32 @@ def isInt : Ty → Bool
 
 def isBv : Ty → Bool
   | .bv .. => true
+  | _ => false
+
+/-- Whether the integer `n` is a value of the fixed-width type `t`. -/
+def bvFits : Ty → Int → Bool
+  | .bv false w, n => decide (0 ≤ n ∧ n < 2 ^ w)
+  | .bv true w, n => decide (-(2 ^ (w - 1) : Int) ≤ n ∧ n < 2 ^ (w - 1))
+  | _, _ => false
+
+/-- `fixed_width_literal`: the fixed-width type an unsuffixed literal `n` takes from `want`,
+if `want` is one. A value outside the type is an error, as `300u8` is. -/
+def bvWant (n : Int) (want : Option Ty) (span : Span) : M (Option Ty) := do
+  match want with
+  | some t@(.bv ..) =>
+    unless bvFits t n do bad span s!"integer {n} does not fit in {← showTy t}"
+    return some t
+  | _ => return none
+
+/-- `untyped_literal`: an integer literal without a suffix, or one negated. -/
+def untypedLiteral : Expr → Bool
+  | .mk (.int _) _ => true
+  | .mk (.unary .neg (.mk (.int _) _)) _ => true
+  | _ => false
+
+/-- `literal_set`: a set literal of untyped literals, `{1, 8}`. -/
+def literalSet : Expr → Bool
+  | .mk (.set items) _ => !items.isEmpty && items.all untypedLiteral
   | _ => false
 
 def structFields (t : Ty) : M (Option (Nat × List Field)) := do
@@ -406,6 +434,14 @@ def withBody {α} (b : Body) (f : M α) : M α := do
   modify fun s => { s with body := b }
   let r ← tryCatch f fun d => do modify (fun s => { s with body := outer }); throw d
   modify fun s => { s with body := outer }
+  return r
+
+/-- Runs `f` with `Self` naming `t`, restoring the outer one after. -/
+def withSelfTy {α} (t : Option Ty) (f : M α) : M α := do
+  let outer := (← get).selfTy?
+  modify fun s => { s with selfTy? := t }
+  let r ← tryCatch f fun d => do modify (fun s => { s with selfTy? := outer }); throw d
+  modify fun s => { s with selfTy? := outer }
   return r
 
 def freshBody (ctx : Ctx) : Body := { ctx }

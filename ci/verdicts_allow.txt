@@ -1,0 +1,3 @@
+# Models where `spock check` and Lean's `pipeline verdict` are known to disagree, with why
+# (`spec model | why`). `elabdiff.py verdicts` fails on a disagreement not listed here and on a
+# listed model that agrees again. Each line is a bug in spock or in elabModel until it goes.
