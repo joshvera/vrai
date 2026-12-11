@@ -219,6 +219,18 @@ pub fn prove_with_progress(
     observer: &dyn ProveObserver,
 ) -> ProveReport {
     crate::stack::on_big_stack(|| {
+        // Once the commit rule holds with no obligation left (`crate::commit`), operations are
+        // ordinary actions, and the reductions that leave them alone apply. Otherwise the
+        // encoder reports the step or checks the obligations before any proof.
+        let erased;
+        let program = if program.has_ops()
+            && crate::commit::commit_obligations(program).is_ok_and(|o| o.is_empty())
+        {
+            erased = program.without_ops();
+            &erased
+        } else {
+            program
+        };
         let flat = spock_ir::sroa::flatten_opaque_fields(program);
         let active = flat.as_ref().map_or(program, |f| &f.program);
         let mut report = prove_here(active, options, &ProveProgress::new(observer));
@@ -250,7 +262,9 @@ fn prove_here(program: &Program, options: &ProveOptions, progress: &ProveProgres
     let coi_for_epr =
         if !options.dump_smt { spock_ir::coi::project_dead_fields(program) } else { None };
     let epr_program = coi_for_epr.as_ref().map_or(program, |c| &c.program);
+    // A program that still has operations has commit obligations, which the encoder checks.
     if !options.dump_smt
+        && !program.has_ops()
         && let crate::epr::EprStatus::Proved { obligations, proved_total_maps } =
             crate::epr::try_prove(epr_program, options.check_vacuity)
     {
