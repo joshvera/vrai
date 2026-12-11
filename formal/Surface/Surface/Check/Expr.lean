@@ -146,7 +146,7 @@ def usedCtorPath (p : Path) : M Bool := do
 partial def needsContext (e : Expr) : M Bool := do
   match e.k with
   | .path p => return pathText p == "None" || (← usedCtorPath p)
-  | .struct p _ _ => usedCtorPath p
+  | .struct p _ _ _ => usedCtorPath p
   | .set xs | .seq xs => xs.allM needsContext
   | .call (.mk (.path p) _) args =>
     if pathText p == "Some" then
@@ -177,6 +177,8 @@ mutual
 partial def ty (t : TypeExpr) : M Ty := do
   match t with
   | .mk (.tuple items) _ => return .tuple (← items.mapM ty)
+  | .mk (.anyTrait p _) sp =>
+    err sp s!"`any {pathText p}` names a trait with type parameters or from another file; the Lean surface checker reads only effect traits"
   | .mk (.range lo hi inclusive) _ =>
     return .range (← boundConst lo false) (← boundConst hi (!inclusive))
   | .mk (.path p args) sp =>
@@ -306,6 +308,8 @@ partial def exprBody (e : Expr) (want : Option Ty) : M V := do
     | some t => return { ty := t }
     | none => err span "expected a fixed-width integer type (u8..u64 or i8..i64)"
   | .hole => err span "`_` isn't a value: it stands for one a trace doesn't know, in traces"
+  | .genericPath p _ _ =>
+    err span s!"`{pathText p}::<..>` is outside the Lean surface checker (generic traits)"
   | .selfValue =>
     let b := (← get).body
     unless b.hasSelf do bad span "`self` exists only in a method that takes it"
@@ -364,7 +368,9 @@ partial def exprBody (e : Expr) (want : Option Ty) : M V := do
     let v ← expr value elem
     return { ty := .seq v.ty }
   | .mapOf key value bs => mapOf key value bs want span
-  | .struct p fields base => structExpr p fields base want span
+  | .struct p targs fields base =>
+    unless targs.isEmpty do err span "type arguments on a struct literal are outside the Lean surface checker"
+    structExpr p fields base want span
   | .call callee args => callExpr callee args want span
   | .method recv m args => methodExpr recv m args span
   | .field base f =>
