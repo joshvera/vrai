@@ -142,6 +142,22 @@ noncomputable def sem (ρ : ValEnv) : Expr → Val
       match sem ρ e₁, sem ρ e₂ with
       | .set xs, .set ys => .set (canonSet (xs.filter fun x => decide (x ∉ ys)))
       | _, _ => .set []
+  | .setCard e =>
+      match sem ρ e with
+      | .set xs => .int ((canonSet xs).length : Int)
+      | _ => .int 0
+  | .bigUnion e =>
+      match sem ρ e with
+      | .set xs => .set (canonSet ((flattenSets xs).getD []))
+      | _ => .set []
+  | .powerset e =>
+      match sem ρ e with
+      | .set xs => .set (powersetVals (canonSet xs))
+      | _ => .set []
+  | .setMaps d r =>
+      match sem ρ d, sem ρ r with
+      | .set ks, .set vs => .set (mapsVals (canonSet ks) (canonSet vs))
+      | _, _ => .set []
   | .mapEmpty => .map []
   | .mapIdx em ek =>
       match sem ρ em with
@@ -274,6 +290,8 @@ def wd (ρ : ValEnv) : Expr → Prop
   | .setInsert e es => wd ρ e ∧ wd ρ es
   | .rangeSet lo hi => wd ρ lo ∧ wd ρ hi
   | .mem e₁ e₂ | .setUnion e₁ e₂ | .setInter e₁ e₂ | .setDiff e₁ e₂ => wd ρ e₁ ∧ wd ρ e₂
+  | .setCard e | .bigUnion e | .powerset e => wd ρ e
+  | .setMaps d r => wd ρ d ∧ wd ρ r
   | .mapIdx em ek =>
       wd ρ em ∧ wd ρ ek ∧
       match sem ρ em with
@@ -667,6 +685,28 @@ theorem wd_adequacy {Γ : TyEnv} {e : Expr} {τ : Ty} {ρ : ValEnv}
     rcases val_of_set (type_soundness h1 hEnv he1) with ⟨xs, hxs⟩
     rcases val_of_set (type_soundness h2 hEnv he2) with ⟨ys, hys⟩
     simp [eval, sem, he1, he2, hxs, hys]
+  | setCard h1 ih =>
+    have he := ih hEnv hwd
+    rcases val_of_set (type_soundness h1 hEnv he) with ⟨xs, hxs⟩
+    simp [eval, sem, he, hxs]
+  | bigUnion h1 ih =>
+    have he := ih hEnv hwd
+    have ht := type_soundness h1 hEnv he
+    rcases val_of_set ht with ⟨xs, hxs⟩
+    rw [hxs] at ht
+    obtain ⟨zs, hz⟩ := flattenSets_isSome (xs := xs) fun x hx => val_of_set (ht x hx)
+    simp [eval, sem, he, hxs, hz]
+  | powerset h1 ih =>
+    have he := ih hEnv hwd
+    rcases val_of_set (type_soundness h1 hEnv he) with ⟨xs, hxs⟩
+    simp [eval, sem, he, hxs]
+  | setMaps h1 h2 ih1 ih2 =>
+    rcases hwd with ⟨hwd1, hwd2⟩
+    have he1 := ih1 hEnv hwd1
+    have he2 := ih2 hEnv hwd2
+    rcases val_of_set (type_soundness h1 hEnv he1) with ⟨xs, hxs⟩
+    rcases val_of_set (type_soundness h2 hEnv he2) with ⟨ys, hys⟩
+    simp [eval, sem, he1, he2, hxs, hys]
   | mapIdx hm hk ihm ihk =>
     rcases hwd with ⟨hwdm, hwdk, hdom⟩
     have hem := ihm hEnv hwdm
@@ -895,8 +935,9 @@ theorem wd_inv_sound {S : Type}
   exact ⟨hti.1, hti.2, ob.stepWd s hti, hwi.1, hwi.2, ob.safe s hti⟩
 
 /-- **Theorem 4.3 (Soundness of Two-Stage Premise Strengthening):**
-Discharging a verification condition without the `wd(Ind)(s)` premise strictly implies
-the full `wd(Ind)(s)`-guarded obligation. -/
+Discharging a verification condition without the `wd(Ind)(s)` premise implies
+the full `wd(Ind)(s)`-guarded obligation. This is weakening of a premise and holds for any
+three predicates; nothing about `wd` is used. -/
 theorem two_stage_strengthening_sound {S : Type}
     (TypeOK Ind wdInd : S → Prop) (ψ : S → S → Prop)
     (hStrong : ∀ s s', TypeOK s ∧ Ind s → ψ s s') :
@@ -934,7 +975,13 @@ def inI64 (n : Int) : Prop := -(2 ^ 63 : Int) ≤ n ∧ n ≤ (2 ^ 63 : Int) - 1
 /-- **Theorem 4.6 (Refinement of Overflow-Free `M_I64` by `M_Z`):**
 Whenever an `I64` transition system coincides with `M_Z` on all overflow-free states
 (`NoOverflow`), every overflow-free `I64` execution is reachable in `M_Z`; hence any
-safety invariant proved over `M_Z` holds on every overflow-free `I64` execution. -/
+safety invariant proved over `M_Z` holds on every overflow-free `I64` execution.
+
+Generic lemma: `I_64`, `R_64` and `NoOverflow` are arbitrary, and no machine integer occurs
+in the statement. The content of the paper's claim, that `TypedTLA`'s i64 steps agree with
+the `Int` steps where nothing overflows, is the hypothesis `hStepAgree`, which no theorem
+discharges for `TypedTLA`'s semantics. With `NoOverflow := fun _ => False` every hypothesis
+holds of any machine system. -/
 theorem math_int_refines_i64 {S : Type}
     {I_Z I_64 Inv NoOverflow : S → Prop} {R_Z R_64 : S → S → Prop}
     (hInitAgree : ∀ s, I_64 s → NoOverflow s → I_Z s)

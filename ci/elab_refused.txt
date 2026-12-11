@@ -1,0 +1,24 @@
+# The corpus models `elabdiff.py diff` does not compare: elabModel refuses them
+# (census), the diff rejects them, or spock has no IR for them. CI fails on a refusal
+# not listed here and on a listed model that is compared now (ci/refusals.py).
+# `elabdiff.py verdicts --refused` holds its census refusals against the same list.
+# Regenerate with `elabdiff.py diff ... --refused ci/elab_refused.txt --update-refusals`.
+examples_natural_stock__lost_unit  # census: a type of another file, Nat or a bit vector
+examples_natural_stock__two_units  # census: a type of another file, Nat or a bit vector
+examples_retry_delivery__fair_coin  # census: random
+examples_retry_delivery__scheduler_can_refuse  # census: random
+examples_sensor_trace__hidden_samples  # census: the model setting hidden
+examples_sensor_trace__stale_at_start  # census: the model setting hidden
+examples_sequence_window__clamped_sequence  # census: a type of another file, Nat or a bit vector
+examples_sequence_window__wrap_safe  # census: a type of another file, Nat or a bit vector
+specs_braf__braf  # census: unsupported call (another file's, or a builtin)
+specs_ewd998_chan__trace  # census: the model setting log
+specs_fair_recovery__fair  # census: a match on a value that is not a variant
+specs_fair_recovery__ordinary  # census: a match on a value that is not a variant
+specs_fair_recovery__plant  # census: a match on a value that is not a variant
+specs_fair_recovery__unfair_parking  # census: a match on a value that is not a variant
+specs_packet_sequence__no_reuse  # census: a type of another file, Nat or a bit vector
+specs_packet_sequence__wrapped  # census: a type of another file, Nat or a bit vector
+specs_retrying_delivery__may_lose  # census: random
+specs_retrying_delivery__may_park  # census: random
+specs_retrying_delivery__retry  # census: random

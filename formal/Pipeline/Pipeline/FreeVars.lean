@@ -19,11 +19,12 @@ def free : Expr → List Var
   | .var x => [x]
   | .boolLit _ | .intLit _ | .bvLit .. | .atomLit _ | .setEmpty | .mapEmpty | .seqEmpty => []
   | .not e | .bvNot e | .fst e | .snd e | .inl e | .inr e | .mapDom e | .head e | .tail e
-  | .seqLen e | .seqSingle e | .call _ e => free e
+  | .seqLen e | .seqSingle e | .call _ e | .setCard e | .bigUnion e | .powerset e => free e
   | .and a b | .or a b | .imp a b | .eq a b | .add a b | .sub a b | .mul a b | .div a b
   | .mod a b | .lt a b | .le a b | .bvArith _ _ a b | .bvDivRem _ a b | .bvBitwise _ a b
   | .bvCmp _ a b | .pair a b | .setInsert a b | .rangeSet a b | .mem a b | .setUnion a b
-  | .setInter a b | .setDiff a b | .mapIdx a b | .seqAppend a b | .seqIdx a b => free a ++ free b
+  | .setInter a b | .setDiff a b | .mapIdx a b | .seqAppend a b | .seqIdx a b
+  | .setMaps a b => free a ++ free b
   | .ite a b c | .mapUpdate a b c | .seqSlice a b c => free a ++ (free b ++ free c)
   | .letIn x a b | .forallIn x a b | .existsIn x a b | .mapOf x a b | .choose x a b =>
     free a ++ (free b).filter (· ≠ x)
@@ -49,7 +50,8 @@ theorem eval_congr {c : Cfg} : ∀ (e : Expr) {δ : FnEnv} {ρ ρ' : ValEnv},
   | var x => intro δ ρ ρ' h; simp only [evalM, h x (by simp [free])]
   | boolLit | intLit | bvLit | atomLit | setEmpty | mapEmpty | seqEmpty => intros; rfl
   | not e ih | bvNot e ih | fst e ih | snd e ih | inl e ih | inr e ih | mapDom e ih | head e ih
-  | tail e ih | seqLen e ih | seqSingle e ih | call _ e ih =>
+  | tail e ih | seqLen e ih | seqSingle e ih | call _ e ih | setCard e ih | bigUnion e ih
+  | powerset e ih =>
     intro δ ρ ρ' h; simp only [evalM, ih (δ := δ) h]
   | letRec f x body e ihb ihe =>
     intro δ ρ ρ' h
@@ -64,7 +66,7 @@ theorem eval_congr {c : Cfg} : ∀ (e : Expr) {δ : FnEnv} {ρ ρ' : ValEnv},
   | le a b iha ihb | bvArith _ _ a b iha ihb | bvDivRem _ a b iha ihb | bvBitwise _ a b iha ihb
   | bvCmp _ a b iha ihb | pair a b iha ihb | setInsert a b iha ihb | rangeSet a b iha ihb
   | mem a b iha ihb | setUnion a b iha ihb | setInter a b iha ihb | setDiff a b iha ihb
-  | mapIdx a b iha ihb | seqAppend a b iha ihb | seqIdx a b iha ihb =>
+  | mapIdx a b iha ihb | seqAppend a b iha ihb | seqIdx a b iha ihb | setMaps a b iha ihb =>
     intro δ ρ ρ' h
     simp only [free, List.mem_append] at h
     simp only [evalM, iha (δ := δ) fun x hx => h x (Or.inl hx), ihb (δ := δ) fun x hx => h x (Or.inr hx)]

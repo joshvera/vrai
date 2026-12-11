@@ -89,10 +89,17 @@ theorem good_split {L : Layout} (hn : L.cf.Nodup) {o : Out Unit Err (Val × Val)
 /-! ## The model -/
 
 /-- The check of one label: the action translates, it is not `init`, the checker accepts its
-term, and the label gives the action its number of arguments. -/
+term with reads (`disciplineRB`), and the label gives the action its number of arguments. -/
 def labelB (L : Layout) (l : Label) : Bool :=
   match translate L l.1 with
-  | .ok t => !t.init && disciplineB [t.fr] t.ℓ t.term && wellCalledB L.prog l.1 (l.2.length + 1)
+  | .ok t => !t.init && disciplineRB [t.fr] t.ℓ t.term && wellCalledB L.prog l.1 (l.2.length + 1)
+  | .error _ => false
+
+/-- The strict check of a label's term (`disciplineB`): every operation is a commit point,
+reads included. -/
+def strictB (L : Layout) (l : Label) : Bool :=
+  match translate L l.1 with
+  | .ok t => disciplineB [t.fr] t.ℓ t.term
   | .error _ => false
 
 /-- The term of a label, where it translates. -/
@@ -118,7 +125,7 @@ def EModel.ofIR (L : Layout) (c : Ctx) (fuel : Nat) (labels : List Label) :
 
 /-- What the check of a label gives. -/
 theorem labelB_spec {L : Layout} {l : Label} (h : labelB L l = true) :
-    ∃ t, translate L l.1 = .ok t ∧ t.init = false ∧ disciplineB [t.fr] t.ℓ t.term = true ∧
+    ∃ t, translate L l.1 = .ok t ∧ t.init = false ∧ disciplineRB [t.fr] t.ℓ t.term = true ∧
       WellCalled L.prog l.1 (l.2.length + 1) ∧ t.ℓ ∉ [t.fr] := by
   unfold labelB at h
   cases ht : translate L l.1 with
@@ -211,12 +218,12 @@ theorem step_seval {c : Ctx} {fuel : Nat} {labels : List Label} (h₁ : Handler 
     obtain ⟨_, _, hi, hok, -, hnot⟩ := labelB_spec hl
     rename_i t₂ ht₂
     cases ht₂.symm.trans ht
-    exact ⟨t, ht, hl, tr, d', t', (Source.adequacy_ok ob (disciplineB_sound _ hok).1
+    exact ⟨t, ht, hl, tr, d', t', (Source.adequacy_ok ob (disciplineRB_sound _ hok).1
       (Source.rel_initEnv _ t₁ hnot) _ _ _ _ _).2 hr', rfl⟩
   · rintro ⟨t, ht, hl, tr, d', t', hs, rfl⟩
     obtain ⟨t₂, ht₂, hi, hok, -, hnot⟩ := labelB_spec hl
     cases ht₂.symm.trans ht
     exact ⟨(), tr, runL_irAct_ok.2 ⟨t, ht, hl, d', t', (Source.adequacy_ok ob
-      (disciplineB_sound _ hok).1 (Source.rel_initEnv _ t₁ hnot) _ _ _ _ _).1 hs, rfl⟩⟩
+      (disciplineRB_sound _ hok).1 (Source.rel_initEnv _ t₁ hnot) _ _ _ _ _).1 hs, rfl⟩⟩
 
 end Discipline

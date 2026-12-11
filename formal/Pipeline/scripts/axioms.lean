@@ -16,6 +16,10 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   -- M3: the lowering to spock_ir and its adequacy, and the verdicts through the IR
   ``Pipeline.IR.cmp_enc, ``Pipeline.IR.enc_inj, ``Pipeline.IR.EnvRel.put_fresh,
   ``Pipeline.IR.sim_e, ``Pipeline.IR.sim_a, ``Pipeline.IR.lowerModel_lowers,
+  -- F0019: set cardinality, union of all, powerset and maps as operations of the core
+  ``TypedTLA.mem_flattenSets, ``TypedTLA.mem_powersetVals, ``TypedTLA.mem_mapsVals,
+  ``Pipeline.IR.sim_setCard, ``Pipeline.IR.sim_bigUnion, ``Pipeline.IR.sim_powerset,
+  ``Pipeline.IR.sim_setMaps,
   ``Pipeline.IR.checkIR_sound, ``Pipeline.IR.verifyIR_sound,
   ``Pipeline.Proofs.tokenRing33IR, ``Pipeline.Proofs.paxosOneIR,
   ``Pipeline.Proofs.lostUpdateOneIR, ``Pipeline.Proofs.lostUpdateTwo_ir,
@@ -113,6 +117,8 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.Proofs.gaussShallow_unsafe, ``Pipeline.Proofs.gaussFour,
   ``Pipeline.Proofs.wideMath, ``Pipeline.Proofs.wideChecked_unsafe,
   ``Pipeline.Proofs.overflowDoubling, ``Pipeline.Proofs.overflowBounded,
+  ``Pipeline.Proofs.overflowBelowLeast, ``Pipeline.Proofs.overflowPartialSums,
+  ``Pipeline.Proofs.overflowSetSizes,
   -- M9: the exact machine-closure test
   ``Pipeline.holds_of_fairT, ``Pipeline.closedB_sound, ``Pipeline.fairT_of_holds,
   ``Pipeline.closedB_complete, ``Pipeline.closedB_iff,
@@ -154,6 +160,18 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   -- F0017 ML-L: `SimOut` and `LeadsToFC`, their certificates, and `four`'s refinement of
   -- AsyncTerminationDetection and its leads-to, under its constraint and its fairness
   ``Pipeline.ExitRep.single, ``Pipeline.SafeCertC.leadsToFC, ``Pipeline.RefCertC.simOut,
+  -- F0017 M2b: the safety certificate of a shallow model, and the generated proofs of
+  -- ewd998 at 3 to 6 nodes
+  ``Pipeline.ShallowCert.safeC, ``Pipeline.Shallow.allOk_oneOf_shape,
+  ``Pipeline.Proofs.Gen.Ewd998Small.safe, ``Pipeline.Proofs.Gen.Ewd998Four.safe,
+  ``Pipeline.Proofs.Gen.Ewd998Five.safe, ``Pipeline.Proofs.Gen.Ewd998Six.safe,
+  ``Pipeline.ShallowLeads.leadsToFC, ``Pipeline.Proofs.Gen.Ewd998Four.leadsTo,
+  ``Pipeline.Proofs.Gen.Ewd998Five.leadsTo, ``Pipeline.Proofs.Gen.Ewd998Six.leadsTo,
+  ``Pipeline.ShallowRef.constrainedRefines, ``Pipeline.ShallowRef.simOut,
+  ``Pipeline.Proofs.Gen.Ewd998Four.refines, ``Pipeline.Proofs.Gen.Ewd998Five.refines,
+  ``Pipeline.Proofs.Gen.Ewd998Six.refines,
+  ``Pipeline.Proofs.Gen.LockHsTwoProcs.safe, ``Pipeline.Proofs.Gen.LockHsTwoProcs.Ref0.refines,
+  ``Pipeline.Proofs.Gen.LockHsTwoProcs.Ref1.refines,
   ``Pipeline.Surface.OfElabLeads.of_parts,
   ``Pipeline.Proofs.Ewd998.refine_elab, ``Pipeline.Proofs.Ewd998.leads_elab,
   ``Pipeline.Proofs.Ewd998.fair_eq, ``Pipeline.Proofs.Ewd998.tdnext_eq,
@@ -200,7 +218,29 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.Proofs.ElabFx.tokenRingLiveSafe, ``Pipeline.Proofs.ElabFx.tokenRingBag_transfers,
   ``Pipeline.Proofs.ElabFx.mutantsBag, ``Pipeline.Proofs.ElabFx.dupUnsafe,
   ``Pipeline.Proofs.ElabFx.dupNotFxSafe, ``Pipeline.Proofs.ElabFx.dupNotConforming,
-  ``Pipeline.Proofs.ElabFx.strictBag, ``Pipeline.Proofs.ElabFx.strictLossyStrands]
+  ``Pipeline.Proofs.ElabFx.strictBag, ``Pipeline.Proofs.ElabFx.strictLossyStrands,
+  -- S4c: liveness across handlers. Fairness labels, stuttering, the served driver's match,
+  -- what a liveness verdict transfers, and the behaviour that is not served
+  ``Pipeline.fair_map, ``Pipeline.FxModel.step_fair_iff, ``Pipeline.FxModel.fair_iff,
+  ``Pipeline.FxModel.fairOn_iff, ``Pipeline.Temp.sat_stutter, ``Pipeline.Temp.sat_guarded,
+  ``Pipeline.Temp.sat_stutterRefines, ``Pipeline.fx_sat, ``Pipeline.fairSubOn_sound,
+  ``Pipeline.FxModel.served_subst, ``Pipeline.verifyFxFairK_sound,
+  ``Pipeline.FxRefines.transfers_fair, ``Pipeline.FxProps.model, ``Pipeline.FxProps.transfers,
+  ``Pipeline.verifyFxPropsK_sound, ``Pipeline.verifyFxPropsN_sound,
+  ``Pipeline.FxModel.idle_not_served, ``Pipeline.FxModel.idle_unmatched,
+  ``Pipeline.starvesB_sound, ``Pipeline.Surface.elabRefinesFxFairK,
+  ``Pipeline.Surface.ElabRefinesFxFair.transfers_fair,
+  ``Pipeline.Surface.checkElabPropsFx_sound, ``Pipeline.Surface.ElabPropsFx.transfers,
+  ``Pipeline.Proofs.ElabFx.tokenRingLiveFair,
+  ``Pipeline.Proofs.ElabFx.tokenRingLive_transfers_fair,
+  ``Pipeline.Proofs.ElabFx.tokenRingLive_needs_served,
+  ``Pipeline.Proofs.ElabFx.tokenRingLive_arrives,
+  ``Pipeline.Proofs.ElabFx.tokenRingLive_arrives_transfers,
+  -- F0020: spock's IR lifted and checked against elabModel, end to end
+  ``Pipeline.Lowering.liftP_sound, ``Pipeline.Lowering.liftS_sound,
+  ``Pipeline.Lowering.lifted_safe, ``Pipeline.Lowering.aeqE_sound,
+  ``Pipeline.Lowering.aeqA_sound, ``Pipeline.Lowering.safeC_iff,
+  ``Pipeline.Lowering.checkLowering_sound]
 
 def native : List Lean.Name := [``Pipeline.Proofs.tokenRing55, ``Pipeline.Proofs.tokenRing66,
   ``Pipeline.Proofs.paxosThree, ``Pipeline.Proofs.paxosThreeBallots,
@@ -234,6 +274,9 @@ def native : List Lean.Name := [``Pipeline.Proofs.tokenRing55, ``Pipeline.Proofs
   ``Pipeline.Proofs.ElabRefine.writeThroughCacheWeak_rejected,
   ``Pipeline.Proofs.ElabRefine.writeThroughCacheDropped_rejected,
   ``Pipeline.Proofs.ElabRefine.ewd840Phantom_rejected,
+  -- S3b: temporal properties under the model's fairness
+  ``Pipeline.Proofs.ElabProps.hourClockLive, ``Pipeline.Proofs.ElabProps.schedulingAllocatorThree,
+  ``Pipeline.Proofs.ElabProps.tokenRingSixProps,
   -- M8: through the IR, each with the Typed TLA route's answer in the same run
   ``Pipeline.Proofs.tokenRingStab55_ir, ``Pipeline.Proofs.Elab.tokenRingSixStabIR,
   ``Pipeline.Proofs.ElabRefine.ewd840SyncIR, ``Pipeline.Proofs.ElabRefine.parReachReachableIR,
@@ -299,3 +342,20 @@ def derived : List (Lean.Name × Lean.Name) := [
         | none => false)
       unless ok do throwError "{n} depends on {a}"
     IO.println s!"{n}: {axs.toList}"
+
+-- The non-vacuity checks (`Proofs/Nonvacuity*.lean`), read from the environment rather than
+-- listed: each theorem in `Pipeline.Proofs.Nonvacuity` may use Lean's three axioms and its own
+-- `native_decide` axiom, and there must be at least 50 of them.
+#eval show CoreM Unit from do
+  let env ← getEnv
+  let ns := `Pipeline.Proofs.Nonvacuity
+  let thms := env.constants.map₁.fold (init := #[]) fun acc n ci =>
+    match ci with
+    | .thmInfo _ => if ns.isPrefixOf n && !n.isInternal then acc.push n else acc
+    | _ => acc
+  if thms.size < 50 then throwError "only {thms.size} non-vacuity theorems"
+  for n in thms.qsort Lean.Name.lt do
+    for a in ← collectAxioms n do
+      unless std.contains a || a.toString.startsWith s!"{n}._native.native_decide.ax_" do
+        throwError "{n} depends on {a}"
+  IO.println s!"{thms.size} non-vacuity theorems: Lean's axioms and their own native_decide"

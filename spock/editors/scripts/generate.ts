@@ -28,7 +28,7 @@ export const settings = literals(
   readFileSync(resolve(project, 'crates/spock_types/src/lower.rs'), 'utf8'),
   /const SETTINGS:[^=]*=\s*&\[([\s\S]*?)\];/,
 );
-const declarations = ['action', 'const', 'fn', 'impl', 'model', 'spec', 'struct', 'type', 'use'];
+export const declarations = ['action', 'const', 'fn', 'impl', 'model', 'spec', 'struct', 'trait', 'type', 'use'];
 const control = ['all', 'any', 'as', 'choose', 'else', 'exists', 'for', 'if', 'in', 'let', 'match', 'require'];
 export const types = ['Bool', 'Int', 'Nat', 'Set', 'Map', 'Seq', 'Option', 'Temporal', 'Fairness', 'Self',
   'i8', 'i16', 'i32', 'i64', 'u8', 'u16', 'u32', 'u64'];
@@ -36,8 +36,8 @@ export const builtins = ['always', 'eventually', 'leads_to', 'weakly_fair', 'str
   'steps_to', 'maps', 'one_of', 'possibly', 'possibly_fair', 'inevitably', 'within',
   'once', 'historically', 'previously', 'weak_previously', 'prev_distinct', 'since', 'almost_surely'];
 const identifier = '[A-Za-z_][A-Za-z0-9_]*';
-// `use lib/queue`: a module's path from the source root (RFD0020).
-const modulePath = `${identifier}(?:/${identifier})*`;
+// `use lib::queue`: a module's path from the source root (RFD0020).
+const modulePath = `${identifier}(?:::${identifier})*`;
 const operators = punctuation.filter(p => !'{}()[],;:._'.includes(p)).sort((a, b) => b.length - a.length);
 const compareWords = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 const classified = [...declarations, ...control, 'self', 'true', 'false'].sort(compareWords);
@@ -61,7 +61,7 @@ export function textmate(): SourceGrammar {
     patterns: [
       { include: '#line-comment' }, { include: '#block-comment' },
       declaration(['fn', 'action'], 'entity.name.function'),
-      declaration(['struct', 'type', 'impl'], 'entity.name.type'),
+      declaration(['struct', 'type', 'trait', 'impl'], 'entity.name.type'),
       declaration(['model', 'spec'], 'entity.name.namespace'),
       declaration(['const'], 'entity.name.constant'),
       {
@@ -112,9 +112,9 @@ export function vimSyntax(): string {
     `syntax match spockTypeName "${identifier}" contained`,
     `syntax match spockModelName "${identifier}" contained`,
     `syntax match spockConstantName "${identifier}" contained`,
-    `syntax match spockModuleName "${identifier}\\%(/${identifier}\\)*" contained`,
+    `syntax match spockModuleName "${identifier}\\%(::${identifier}\\)*" contained`,
     'syntax keyword spockDeclaration fn action nextgroup=spockFunctionName skipwhite',
-    'syntax keyword spockDeclaration struct type impl nextgroup=spockTypeName skipwhite',
+    'syntax keyword spockDeclaration struct type trait impl nextgroup=spockTypeName skipwhite',
     'syntax keyword spockDeclaration model spec nextgroup=spockModelName skipwhite',
     'syntax keyword spockDeclaration const nextgroup=spockConstantName skipwhite',
     'syntax keyword spockDeclaration use nextgroup=spockModuleName skipwhite',

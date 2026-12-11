@@ -142,9 +142,15 @@ fn generic_and_imported_twins_decide_as_the_case() {
 
 /// The twins that decide otherwise than their case, and why: `c_any_range`, where the source
 /// walk refuses `any k: 0..3` after an operation, as a range that may be empty, and the commit
-/// check on the typed program sees that this one isn't.
-const TWIN_DIFFERENCES: [(&str, &str); 2] =
-    [("generic", "c_any_range"), ("imported", "c_any_range")];
+/// check on the typed program sees that this one isn't; and `ok_t_const_set_iface`, a constant
+/// `Set<any Net>` no model reads, which lowering refuses for a trait it binds wherever it is
+/// declared (`any Net` inside a `Set`), and the effect checks only where a model reaches it.
+const TWIN_DIFFERENCES: [(&str, &str); 4] = [
+    ("generic", "c_any_range"),
+    ("imported", "c_any_range"),
+    ("generic", "ok_t_const_set_iface"),
+    ("imported", "ok_t_const_set_iface"),
+];
 
 /// The case with an `impl Net2 for Bag` for each `type Net2 = Bag;` that has none: the lift
 /// reads a binding by the handler's actions, lowering by the trait it implements. The new
@@ -260,16 +266,29 @@ fn imported_verdict(source: &str) -> String {
             _ => None,
         })
         .collect();
+    // A type alias that names a struct the entry keeps (`type Box = | Full(State)`) stays too.
+    let kept: Vec<&str> = file
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Struct(s) if !impls.contains(&s.name.text.as_str()) => Some(s.name.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    let names_kept = |text: &str| {
+        text.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| kept.contains(&w))
+    };
     let (mut module, mut entry) = (String::new(), String::from("use fx::*;\n"));
     for item in &file.items {
+        let span = item.span();
+        let text = &source[span.lo as usize..span.hi as usize];
         let moved = match item {
-            Item::Type(_) | Item::Trait(_) => true,
+            Item::Type(_) => !names_kept(text),
+            Item::Trait(_) => true,
             Item::Struct(s) => impls.contains(&s.name.text.as_str()),
             Item::Impl(i) => i.trait_path.is_some(),
             _ => false,
         };
-        let span = item.span();
-        let text = &source[span.lo as usize..span.hi as usize];
         let to = if moved { &mut module } else { &mut entry };
         to.push_str(text);
         to.push('\n');

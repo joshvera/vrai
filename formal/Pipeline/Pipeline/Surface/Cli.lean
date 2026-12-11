@@ -4,6 +4,8 @@ import Pipeline.Surface.Diff
 import Pipeline.Surface.RefineDiff
 import Pipeline.RefineVerify
 import Pipeline.FxVerify
+import Pipeline.Surface.Verify
+import Pipeline.Constrained
 
 /-!
 # What the `pipeline` executable prints
@@ -92,11 +94,90 @@ def refineLine (file : File) (deps : List (String × File)) (model : String) (k 
       (if closed then "" else "; the fairness is not machine closed"),
      ok)
 
+/-- `pipeline props`: each temporal property of a model, checked under its fairness
+(`ElabProps`): `holds`, `not shown` (the checker answered no; no counterexample is claimed),
+`not a checked shape`, or why it is not modelled. `ok` is `checkElabProps`. -/
+def propsLine (file : File) (deps : List (String × File)) (model : String) : String × Bool :=
+  match elabFull file model defaultFuel deps with
+  | .error e => ((Json.mkObj [("rejected", e)]).compress, false)
+  | .ok r => match Pipeline.searchSorted r.model with
+    | .error e => ((Json.mkObj [("search", e)]).compress, false)
+    | .ok S =>
+      let t : Pipeline.VTree := Pipeline.Tree.ofList S
+      let each := r.props.map fun (n, φ) =>
+        let v := if Pipeline.checkProp r.model t (S.length + 1) φ then "holds" else
+          match φ.goals r.model (fun _ => none) with
+          | none => "not a checked shape"
+          | some _ => "not shown"
+        Json.mkObj [("property", n), ("verdict", v)]
+      let errs := r.propErrs.map fun (n, e) =>
+        Json.mkObj [("property", n), ("verdict", s!"not modelled: {e}")]
+      let ok := propsOn r S
+      ((Json.mkObj [("model", model), ("states", S.length), ("ok", ok),
+        ("properties", Json.arr (each ++ errs).toArray)]).compress, ok)
+
 def Tally.report (t : Tally) : Json :=
   Json.mkObj [("states", t.states), ("sampled", t.sampled), ("truncated", t.truncated),
     ("agree", t.agree), ("inconclusive", t.inconclusive), ("mismatched", t.mismatched),
     ("mismatches", toJson t.mismatches), ("predicates", toJson t.predicates),
     ("skipped", toJson t.skipped)]
+
+/-- The states of a constrained model in breadth-first order and the number of levels, the
+first being the initial states (`spock check`'s depth), or why the search stopped. Untrusted:
+the verdict below rests on `checkTreeC_sound` and `refuteCB_sound`, not on this. -/
+def levelsC (M : Pipeline.Model) (limit : Nat := 1000000) : Except String (List TypedTLA.Val × Nat) := Id.run do
+  if (M.evA (fun _ => none) M.init).2 then return .error "the initial states err"
+  let mut seen : Std.TreeSet TypedTLA.Val compare := {}
+  let mut order : Array TypedTLA.Val := #[]
+  let mut frontier : Array TypedTLA.Val := #[]
+  for s in Pipeline.initsC M do
+    if !seen.contains s then
+      seen := seen.insert s; order := order.push s; frontier := frontier.push s
+  let mut depth := if frontier.isEmpty then 0 else 1
+  while !frontier.isEmpty do
+    let mut next : Array TypedTLA.Val := #[]
+    for s in frontier do
+      if (M.evA (Pipeline.Model.env s) M.next).2 then return .error "a step errs"
+      for t in Pipeline.succsC M s do
+        if !seen.contains t then
+          if order.size ≥ limit then return .error s!"more than {limit} states"
+          seen := seen.insert t; order := order.push t; next := next.push t
+    if !next.isEmpty then depth := depth + 1
+    frontier := next
+  return .ok (order.toList, depth)
+
+/-- A model's safety verdict, to compare with `spock check --json` on the same file: what
+`pipeline verdict` prints. `safe` is `SafeC` by `checkTreeC_sound` on the searched states, with
+their count, the transitions generated from them and the depth; `unsafe` is `¬ SafeC` by
+`refuteCB_sound` (an invariant, an assumption, a step property, a deadlock or an erring
+step); `unknown` is neither within the search's limits; `no_states`, with whether the
+assumptions hold, for a model without initial states. `ignored` lists what `SafeC` does
+not speak about (liveness, refinement, symmetry, `expect`). -/
+def verdictLine (file : File) (deps : List (String × File)) (model : String) : Json :=
+  match elabFull file model defaultFuel deps with
+  | .error e => Json.mkObj [("model", Json.str model), ("rejected", Json.str e)]
+  | .ok r =>
+    let M := r.model
+    let base := [("model", Json.str model), ("ignored", toJson r.ignored)]
+    let refuted := fun (why : String) =>
+      if Pipeline.refuteCB M then Json.mkObj (base ++ [("verdict", Json.str "unsafe")])
+      else Json.mkObj (base ++ [("verdict", Json.str "unknown"), ("why", Json.str why)])
+    let i := M.evA (fun _ => none) M.init
+    -- A model without states (only assumptions): `SafeC` needs an initial state, so the
+    -- verdict is the assumptions' values, what spock checks of such a model.
+    if !i.2 && i.1.isEmpty then
+      Json.mkObj (base ++ [("verdict", Json.str "no_states"),
+        ("assumptions", toJson (M.assumes.all fun φ => Pipeline.isTrue (M.ev (fun _ => none) φ)))])
+    else
+    match levelsC M with
+    | .error e => refuted e
+    | .ok (S, depth) =>
+      let sorted : Std.TreeSet TypedTLA.Val compare := S.foldl (·.insert ·) {}
+      if Pipeline.checkTreeC M (Pipeline.Tree.ofList sorted.toList) then
+        let gen := S.foldl (fun n s => n + (M.evA (Pipeline.Model.env s) M.next).1.length) 0
+        Json.mkObj (base ++ [("verdict", Json.str "safe"), ("distinct", toJson S.length),
+          ("generated", toJson <| gen + (M.evA (fun _ => none) M.init).1.length), ("depth", toJson depth)])
+      else refuted "the check fails on the searched states"
 
 /-- The tree as a Lean module that defines `name`. -/
 def leanModule (source name : String) (file : File) : String :=

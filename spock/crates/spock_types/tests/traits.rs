@@ -329,10 +329,11 @@ fn linearity_enforces_move_must_use_borrow_and_init_only() {
         impl State {
             action init() -> State { let net = Net::init(); State { net } }
             action peek(&self) -> (any Net, Bool) { self.net.send() }
-            action next(self) -> State { self }
+            action next(self) -> State { let (net, b) = self.peek(); State { net } }
         }
         model m { init = State::init; next = State::next; }
     ";
+    // `peek` is reached from `next`: a type no model reaches is not refused (F0014 rev 2.12).
     assert!(
         err(move_from_borrow, Some("m")).contains("a trait's type is only a struct field's type")
     );

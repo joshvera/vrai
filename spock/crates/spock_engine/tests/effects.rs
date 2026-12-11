@@ -389,6 +389,21 @@ mod fields {
         assert_eq!(check_both(&program).outcome, Outcome::Ok);
     }
 
+    /// `two_counters` with its init out of field order: constructors in reverse, the literal's
+    /// fields in another order, and `right` filled from an operation on the last instance made.
+    const ORDER: &str = include_str!("../../../examples/effects/init_order.spock");
+
+    #[test]
+    fn an_init_in_any_field_order_checks_as_the_ordered_one() {
+        let two = check_both(&load(TWO, "m"));
+        let order = check_both(&load(ORDER, "m"));
+        assert_eq!(order.outcome, Outcome::Ok);
+        assert_eq!(
+            (order.distinct, order.generated, order.depth),
+            (two.distinct, two.generated, two.depth)
+        );
+    }
+
     const RUN: &str = r#"{"action": "State::init"}
 {"action": "State::bump_left", "args": [1], "ops": [{"op": "left.add", "args": [1], "res": 1}]}
 {"action": "State::bump_right", "args": [1], "ops": [{"op": "right.add", "args": [1], "res": 1}, {"op": "right.add", "args": [1], "res": 2}]}

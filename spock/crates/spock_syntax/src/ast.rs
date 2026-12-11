@@ -8,6 +8,24 @@ pub struct File {
     pub items: Vec<Item>,
 }
 
+impl File {
+    /// The tree as `Debug` prints it, with every span printed as `Span`: two parses of the
+    /// same tokens at different offsets have the same shape. Names and literals hold no `{`.
+    pub fn shape(&self) -> String {
+        let debug = format!("{self:?}");
+        let mut out = String::with_capacity(debug.len());
+        let mut rest = debug.as_str();
+        while let Some(i) = rest.find("Span { lo: ") {
+            out.push_str(&rest[..i]);
+            let end = rest[i..].find('}').expect("a span closes");
+            out.push_str("Span");
+            rest = &rest[i + end + 1..];
+        }
+        out.push_str(rest);
+        out
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Ident {
     pub text: String,
@@ -265,7 +283,18 @@ pub struct TraitItem {
     pub name: Ident,
     pub type_params: Vec<Ident>,
     pub items: Vec<TraitMethod>,
+    /// A pure trait's laws, `law name(a: Self, ..) { cond }`, in order: each is a `fn` that
+    /// returns `Bool`, an obligation on every implementation. An effect trait has none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub laws: Vec<FnItem>,
     pub span: Span,
+}
+
+/// `T: A + B` in an impl's type parameters: `T` must implement the pure traits `A` and `B`.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Bound {
+    pub param: Ident,
+    pub traits: Vec<Path>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
@@ -296,6 +325,9 @@ pub struct SelfParam {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct ImplItem {
     pub type_params: Vec<Ident>,
+    /// The bounds written on `type_params` (`impl<T: Crdt> ..`), in order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub bounds: Vec<Bound>,
     /// `impl<T> Trait<T> for Type<T> { .. }`, if implementing a trait.
     pub trait_path: Option<Path>,
     pub trait_args: Vec<TypeExpr>,

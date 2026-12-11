@@ -368,6 +368,41 @@ def lockHs : File :=
                                "lock_inv"
                                []) },
                  { kind := Pipeline.Surface.FnKind.fn,
+                   name := "lock_held",
+                   selfParam := true,
+                   params := [],
+                   ret := Pipeline.Surface.TypeExpr.path ["Bool"] [],
+                   body := Pipeline.Surface.Block.mk
+                             []
+                             (Pipeline.Surface.Expr.binary
+                               (Pipeline.Surface.BinaryOp.or)
+                               (Pipeline.Surface.Expr.binary
+                                 (Pipeline.Surface.BinaryOp.eq)
+                                 (Pipeline.Surface.Expr.field (Pipeline.Surface.Expr.selfValue) "lock")
+                                 (Pipeline.Surface.Expr.int 1))
+                               (Pipeline.Surface.Expr.quant
+                                 (Pipeline.Surface.Quant.exists_)
+                                 [Pipeline.Surface.Binder.mk
+                                    (Pipeline.Surface.Pattern.path ["p"])
+                                    (Pipeline.Surface.Domain.type
+                                      (Pipeline.Surface.TypeExpr.path ["Proc"] []))]
+                                 (Pipeline.Surface.Block.mk
+                                   []
+                                   (Pipeline.Surface.Expr.binary
+                                     (Pipeline.Surface.BinaryOp.or)
+                                     (Pipeline.Surface.Expr.binary
+                                       (Pipeline.Surface.BinaryOp.eq)
+                                       (Pipeline.Surface.Expr.index
+                                         (Pipeline.Surface.Expr.field (Pipeline.Surface.Expr.selfValue) "pc")
+                                         (Pipeline.Surface.Expr.path ["p"]))
+                                       (Pipeline.Surface.Expr.path ["Cs"]))
+                                     (Pipeline.Surface.Expr.binary
+                                       (Pipeline.Surface.BinaryOp.eq)
+                                       (Pipeline.Surface.Expr.index
+                                         (Pipeline.Surface.Expr.field (Pipeline.Surface.Expr.selfValue) "pc")
+                                         (Pipeline.Surface.Expr.path ["p"]))
+                                       (Pipeline.Surface.Expr.path ["L2"])))))) },
+                 { kind := Pipeline.Surface.FnKind.fn,
                    name := "as_lock",
                    selfParam := true,
                    params := [],
@@ -522,6 +557,12 @@ def lockHs : File :=
                    (Pipeline.Surface.Expr.seq
                      [Pipeline.Surface.Expr.path ["State", "inv_hs"],
                       Pipeline.Surface.Expr.path ["State", "lock_inv"]]),
+                 Pipeline.Surface.ModelEntry.set
+                   "inductive"
+                   (Pipeline.Surface.Expr.seq
+                     [Pipeline.Surface.Expr.path ["State", "inv_hs"],
+                      Pipeline.Surface.Expr.path ["State", "lock_inv"],
+                      Pipeline.Surface.Expr.path ["State", "lock_held"]]),
                  Pipeline.Surface.ModelEntry.refines
                    [{ spec := ["lock", "main"], map := ["State", "as_lock"] },
                     { spec := ["peterson", "main"], map := ["State", "as_peterson"] }]]] }

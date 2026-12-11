@@ -1,6 +1,6 @@
 # F0014 - Effects, certificates and effect traces in Spock
 
-- Status: Draft, rev 2.17 (generic and imported traits under the effect checks, §1); rev 2.16 (several fields of one interface, §1 and §3; rev 2.15 effects are traits, §1; rev 2.14 the Lean discipline check covers several interfaces, §1; rev 2.13 the walk diff covers what a certificate reads, §2; rev 2.12 an exact machine-closure test, §2; rev 2.11 added binary certificates and chunk-local loading, rev 2.10 §4, the raft-rs case study). All three parts are built; this text describes what is built, and
+- Status: Draft, rev 2.18 (generic and imported traits under the effect checks, §1); rev 2.17 (the Lean discipline check translates reads, §1; rev 2.16 several fields of one interface, §1 and §3; rev 2.15 effects are traits, §1; rev 2.14 the Lean discipline check covers several interfaces, §1; rev 2.13 the walk diff covers what a certificate reads, §2; rev 2.12 an exact machine-closure test, §2; rev 2.11 added binary certificates and chunk-local loading, rev 2.10 §4, the raft-rs case study). All three parts are built; this text describes what is built, and
   "Not yet" lists what isn't. Fork RFD; not proposed upstream.
 - Retired in part (F0018 M12): the certificate route of §2 is deleted. `spockcert`, `certify`
   and its theorems, the kernel-checked files, binary certificates, `certificates.yml` and
@@ -86,7 +86,7 @@ model each { ..bag; type Net = any Net; }   // checks `each[Net=Bag]`, `each[Net
 - `effects::traits::lift` reads the trait form as the interface form the checks below were
   written for (`any I` as `I`, `impl I for H` as `impl H`). It lifts the traits of the model's
   own file with no type parameters.
-- Rev 2.17 (Dec 10): a trait with type parameters, or one a file imports, lowers as a trait
+- Rev 2.18 (Dec 10): a trait with type parameters, or one a file imports, lowers as a trait
   (`lower/traits.rs`, `lower/generics.rs`), and is an effect all the same. After lowering,
   `Lowerer::trait_effects` marks each trait some struct field holds (`any I<..>`, or
   `Map<K, any I<..>>` for one instance per key) as the lift's resolve marks an interface:
@@ -97,9 +97,12 @@ model each { ..bag; type Net = any Net; }   // checks `each[Net=Bag]`, `each[Net
   walk alone decides (the walk runs on the entry file only) is not checked for these traits;
   `effects::cases::generic_and_imported_twins_decide_as_the_case` rewrites each of the 130
   check cases with a generic and with an imported trait and pins that both twins decide as
-  the case. The one difference: the walk refuses `any k: 0..3` after an operation as a range
-  that may be empty, and the commit rule on the IR sees it isn't.
-- Rev 2.17: Vrai's rules replace Leo's where they differ, for all traits: an implementation may
+  the case. Two differ: the walk refuses `any k: 0..3` after an operation as a range that may
+  be empty, and the commit rule on the IR sees it isn't; and lowering refuses `any Net` inside
+  a `Set` in any declaration, while the effect checks refuse only what a model reaches (rev
+  2.12), so an unread constant `Set<any Net>` is refused for a lowered trait only. The typed
+  `declarations` check skips what no model reaches, as the walk does.
+- Rev 2.18: Vrai's rules replace Leo's where they differ, for all traits: an implementation may
   have helper actions and functions besides the trait's methods; invariants and properties
   read an implementation's fields through `any I` (actions don't: typed opacity); a field
   `Map<K, any I>` holds an instance per key. Leo's opacity and
@@ -108,7 +111,7 @@ model each { ..bag; type Net = any Net; }   // checks `each[Net=Bag]`, `each[Net
 - A model binds one implementation of each trait it uses: pinned (`type I = H;`), named
   (`m[I=H]`, from `type I = any I;`), or, for a trait lowering binds, the only one in scope.
   Lowering with abstract types (`spock prove`, `check --symbolic`) no longer binds the first
-  of several (rev 2.17); only checking declarations with no model still does, to type them.
+  of several (rev 2.18); only checking declarations with no model still does, to type them.
 - An action may return `(S, T)`, `S` its own struct; `let (net, r) = self.net.send(..)` takes
   it apart. `next`, `init` and every action a model setting names still return the state.
 - Spock has no generic variants, so a result type is a variant the spec declares
@@ -131,7 +134,7 @@ handler. A **carrier** is a struct with an interface field.
   called by path (`State::init()`, `Self::act(..)`) is refused anywhere (rev 2.6): it would
   make a second state with its own handler; the model's `init` setting is the only way in.
 - **Types.** No field, parameter, constant, alias, variant payload, function result, local
-  annotation or binder domain names a carrier, except an action of the carrier that returns
+  annotation or binder domain that a model reaches names a carrier, except an action of the carrier that returns
   it (or it and a value). An interface type is only a struct field's type; several fields may
   hold one interface (rev 2.16, below). Nothing but the binding and the handler's own actions names a handler, so
   a handler literal (`Bag { .. }`) or `Bag::new()` in the model is refused.
@@ -161,7 +164,11 @@ handler. A **carrier** is a struct with an interface field.
 - **Reach (rev 2.11).** The checks run on the actions a model or spec of the file reaches: its
   entries, then the actions those call (by `(owner, name)`; a method call or bare name matches
   any owner, an interface's path each handler a model binds). An action nothing reaches is in
-  no behaviour and is not checked; the typed check sees only lowered, reached actions too.
+  no behaviour and is not checked. Since rev 2.12 the typed check skips the same actions on
+  the IR (`typed::reached_actions`: the model's and its refinements' actions, those it names,
+  those an `enabled(..)` asks about, and what they bind), and the type rules below look only
+  at declarations a model reaches by name (`effects/reach.rs`): a carrier or interface type
+  named only in an unused function, constant, variant or action is not refused (Josh, Dec 10).
 
 **Typed check (rev 2.7, `effects/typed.rs`).** The rules above are a walk over syntax, and a
 walk only refuses the forms it knows. Lowering then runs a second check on the IR, by type,
@@ -265,8 +272,10 @@ per field; the typed check now tags a held handler with its carrier field (`Inte
 (State.field)`), not the interface, so an instance goes back only into the field it came from
 (`typed_cases/f3_same_swap`, `f4_same_cross`, `ok_same_iface`). A trace line names the field as
 `left.advance` (§3). The Lean discipline check accepts such models (`docs/discipline.md`,
-"Several carrier fields"); it does not translate `&self` reads yet, so it refuses the dual
-benches' `left_publish` and `right_publish`, which `require self.left.is_ready()`. `dual_8/20/50` check with Leo's counts: 972, 5,292 and 31,212
+"Several carrier fields"). Since rev 2.17 it translates `&self` reads (`docs/discipline.md`,
+"Reads"): a read is an operation that leaves the handle as it was and is no commit point, so
+the dual benches' `left_publish` and `right_publish`, which `require self.left.is_ready()`
+before an operation, are accepted, and all 7 actions of `dual_8/20/50` pass. `dual_8/20/50` check with Leo's counts: 972, 5,292 and 31,212
 states. `examples/effects/two_counters.spock` has three fields of one interface, one per key.
 
 ### Not yet

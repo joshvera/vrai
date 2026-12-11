@@ -5,12 +5,18 @@
 # its paths, so a skipped suite never leaves the check pending and a failed one always blocks
 # the merge. A change to this file runs every suite.
 #
+# A suite is also skipped when the same repository files (outside docs, paper and research)
+# already passed it in a run of this repository, for example the push to main that merges a
+# pull request whose merge commit the gate already ran (ci/memo.py). `remember` records each
+# suite that passed.
+#
 # Runners: Jog by default (`jog`, `jog-4vcpu` for the 16 GB Lean builds). Set the repository
 # variables CI_RUNNER and CI_RUNNER_16GB (for example to ubuntu-latest) to move the gate's jobs
 # without a code change.
 #
-# Not gates, so not here: paper.yml (builds and commits draft PDFs), effects-eval.yml and
-# engine-perf.yml (measurements), which keep their own triggers.
+# Not gates, so not here: pipeline.yml (about 75 minutes: nightly on main and by hand),
+# paper.yml (builds and commits draft PDFs), effects-eval.yml and engine-perf.yml
+# (measurements), which keep their own triggers.
 name: Gate
 
 on:
@@ -32,20 +38,58 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      actions: read
     outputs:
+      diffo: ${{ steps.filter.outputs.diffo }}
       discipline: ${{ steps.filter.outputs.discipline }}
       parser-roundtrip: ${{ steps.filter.outputs.parser-roundtrip }}
-      pipeline: ${{ steps.filter.outputs.pipeline }}
       spock: ${{ steps.filter.outputs.spock }}
+      spock-perf: ${{ steps.filter.outputs.spock-perf }}
       spockir: ${{ steps.filter.outputs.spockir }}
       surface: ${{ steps.filter.outputs.surface }}
       tlc-certificates: ${{ steps.filter.outputs.tlc-certificates }}
+      verdicts: ${{ steps.filter.outputs.verdicts }}
+      tree-sitter: ${{ steps.filter.outputs.tree-sitter }}
+      diffo-hit: ${{ steps.memo.outputs.diffo-hit }}
+      diffo-key: ${{ steps.memo.outputs.diffo-key }}
+      discipline-hit: ${{ steps.memo.outputs.discipline-hit }}
+      discipline-key: ${{ steps.memo.outputs.discipline-key }}
+      parser-roundtrip-hit: ${{ steps.memo.outputs.parser-roundtrip-hit }}
+      parser-roundtrip-key: ${{ steps.memo.outputs.parser-roundtrip-key }}
+      spock-hit: ${{ steps.memo.outputs.spock-hit }}
+      spock-key: ${{ steps.memo.outputs.spock-key }}
+      spockir-hit: ${{ steps.memo.outputs.spockir-hit }}
+      spockir-key: ${{ steps.memo.outputs.spockir-key }}
+      surface-hit: ${{ steps.memo.outputs.surface-hit }}
+      surface-key: ${{ steps.memo.outputs.surface-key }}
+      tlc-certificates-hit: ${{ steps.memo.outputs.tlc-certificates-hit }}
+      tlc-certificates-key: ${{ steps.memo.outputs.tlc-certificates-key }}
+      tree-sitter-hit: ${{ steps.memo.outputs.tree-sitter-hit }}
+      tree-sitter-key: ${{ steps.memo.outputs.tree-sitter-key }}
+      verdicts-hit: ${{ steps.memo.outputs.verdicts-hit }}
+      verdicts-key: ${{ steps.memo.outputs.verdicts-key }}
     steps:
       - uses: actions/checkout@v5
+      - name: suites whose inputs already passed (ci/memo.py)
+        id: memo
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 ci/memo.py lookup --suite diffo --suite discipline --suite parser-roundtrip --suite spock --suite spockir --suite surface --suite tlc-certificates --suite tree-sitter --suite verdicts
+      - name: the path filters below list each suite's workflow, actions and Lake packages
+        run: python3 ci/filters_check.py
       - uses: dorny/paths-filter@v3
         id: filter
         with:
           filters: |
+            diffo:
+              - "spock/**"
+              - "formal/SpockIR/**"
+              - "formal/Composed/**"
+              - "formal/TypedTLA/**"
+              - "ci/diffo/**"
+              - ".github/workflows/diffo.yml"
+              - ".github/actions/lean/**"
+              - ".github/workflows/gate.yml"
             discipline:
               - "spock/**"
               - "formal/Discipline/**"
@@ -55,6 +99,7 @@ jobs:
               - "ci/discipline*"
               - ".github/workflows/discipline.yml"
               - ".github/actions/lean/**"
+              - "formal/TypedTLA/**"
               - ".github/workflows/gate.yml"
             parser-roundtrip:
               - "spock/crates/spock_syntax/**"
@@ -63,33 +108,22 @@ jobs:
               - "formal/**/*.spock"
               - ".github/workflows/parser-roundtrip.yml"
               - ".github/workflows/gate.yml"
-            pipeline:
-              - "formal/Pipeline/**"
-              - "formal/TypedTLA/**"
-              - "formal/Composed/**"
-              - "formal/SpockIR/**"
-              - "formal/Cert/**"
-              - ".github/workflows/pipeline.yml"
-              - "tools/spock/ast_dump.rs"
-              - "tools/spock/ir_dump.rs"
-              - "ci/elabdiff.py"
-              - "ci/elab_mutants_expected.txt"
-              - "ci/refines_expected.txt"
-              - "ci/fair/**"
-              - "ci/vacuous/**"
-              - "ci/overflow/**"
-              - "ci/live/**"
-              - "ci/effects/**"
-              - "ci/effects_expected.txt"
-              - "spock/specs/**"
-              - "spock/examples/**"
-              - "spock/crates/spock_syntax/**"
-              - "spock/crates/spock_types/**"
-              - ".github/workflows/gate.yml"
             spock:
               - "spock/**"
               - "ci/proof_certs.sh"
+              - "ci/wrong_answers.sh"
+              - "ci/range/**"
+              - "ci/vacuous/**"
+              - "ci/determinism.py"
               - ".github/workflows/spock.yml"
+              - ".github/workflows/gate.yml"
+            spock-perf:
+              - "spock/crates/**"
+              - "spock/Cargo.toml"
+              - "spock/Cargo.lock"
+              - "spock/specs/**"
+              - "spock/bench/perf/**"
+              - ".github/workflows/spock-perf.yml"
               - ".github/workflows/gate.yml"
             spockir:
               - "formal/SpockIR/**"
@@ -100,6 +134,7 @@ jobs:
               - "ci/**"
               - ".github/workflows/spockir.yml"
               - ".github/actions/lean/**"
+              - "formal/TypedTLA/**"
               - ".github/workflows/gate.yml"
             surface:
               - "spock/crates/spock_syntax/**"
@@ -119,11 +154,46 @@ jobs:
               - "spock/**"
               - "ci/live_weak.spock.tail"
               - ".github/workflows/tlc-certificates.yml"
+              - "formal/Composed/**"
+              - "formal/TypedTLA/**"
               - ".github/workflows/gate.yml"
+            tree-sitter:
+              - "spock/editors/**"
+              - "spock/crates/spock_syntax/**"
+              - "spock/crates/spock_types/src/lower.rs"
+              - "spock/redteam/frontend/deep_nesting.py"
+              - "**/*.spock"
+              - ".github/workflows/tree-sitter.yml"
+              - ".github/workflows/gate.yml"
+            verdicts:
+              - "spock/crates/**"
+              - "spock/specs/**"
+              - "spock/examples/**"
+              - "spock/Cargo.lock"
+              - "formal/Pipeline/**"
+              - "formal/TypedTLA/**"
+              - "formal/Composed/**"
+              - "formal/SpockIR/**"
+              - "formal/Cert/**"
+              - "tools/spock/ast_dump.rs"
+              - "ci/elabdiff.py"
+              - "ci/counts_spock.py"
+              - "ci/verdicts_allow.txt"
+              - "ci/refusals.py"
+              - "ci/elab_refused.txt"
+              - "ci/verdicts_quick.txt"
+              - ".github/workflows/verdicts.yml"
+              - ".github/actions/lean/**"
+              - ".github/workflows/gate.yml"
+
+  diffo:
+    needs: changes
+    if: needs.changes.outputs.diffo == 'true' && needs.changes.outputs.diffo-hit != 'true'
+    uses: ./.github/workflows/diffo.yml
 
   discipline:
     needs: changes
-    if: needs.changes.outputs.discipline == 'true'
+    if: needs.changes.outputs.discipline == 'true' && needs.changes.outputs.discipline-hit != 'true'
     uses: ./.github/workflows/discipline.yml
 
   lean:
@@ -131,42 +201,116 @@ jobs:
 
   parser-roundtrip:
     needs: changes
-    if: needs.changes.outputs.parser-roundtrip == 'true'
+    if: needs.changes.outputs.parser-roundtrip == 'true' && needs.changes.outputs.parser-roundtrip-hit != 'true'
     uses: ./.github/workflows/parser-roundtrip.yml
-
-  pipeline:
-    needs: changes
-    if: needs.changes.outputs.pipeline == 'true'
-    uses: ./.github/workflows/pipeline.yml
 
   spock:
     needs: changes
-    if: needs.changes.outputs.spock == 'true'
+    if: needs.changes.outputs.spock == 'true' && needs.changes.outputs.spock-hit != 'true'
     uses: ./.github/workflows/spock.yml
+
+  spock-perf:
+    needs: changes
+    if: needs.changes.outputs.spock-perf == 'true'
+    uses: ./.github/workflows/spock-perf.yml
 
   spockir:
     needs: changes
-    if: needs.changes.outputs.spockir == 'true'
+    if: needs.changes.outputs.spockir == 'true' && needs.changes.outputs.spockir-hit != 'true'
     uses: ./.github/workflows/spockir.yml
 
   surface:
     needs: changes
-    if: needs.changes.outputs.surface == 'true'
+    if: needs.changes.outputs.surface == 'true' && needs.changes.outputs.surface-hit != 'true'
     uses: ./.github/workflows/surface.yml
 
   tlc-certificates:
     needs: changes
-    if: needs.changes.outputs.tlc-certificates == 'true'
+    if: needs.changes.outputs.tlc-certificates == 'true' && needs.changes.outputs.tlc-certificates-hit != 'true'
     uses: ./.github/workflows/tlc-certificates.yml
+
+  tree-sitter:
+    needs: changes
+    if: needs.changes.outputs.tree-sitter == 'true' && needs.changes.outputs.tree-sitter-hit != 'true'
+    uses: ./.github/workflows/tree-sitter.yml
+
+  # The 62-model subset; the full set runs from verdicts.yml itself.
+  verdicts:
+    needs: changes
+    if: needs.changes.outputs.verdicts == 'true' && needs.changes.outputs.verdicts-hit != 'true'
+    uses: ./.github/workflows/verdicts.yml
 
   required:
     if: always()
-    needs: [changes, discipline, lean, parser-roundtrip, pipeline, spock, spockir, surface, tlc-certificates]
+    needs: [changes, diffo, discipline, lean, parser-roundtrip, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts]
     runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     steps:
-      - name: every suite passed or was skipped for its paths
+      - name: every suite passed or was skipped (for its paths, or because its inputs already passed)
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           echo "$NEEDS" | jq -e 'all(.[]; .result == "success" or .result == "skipped")' > /dev/null
+
+  # Records each suite that ran and passed, so a later run on the same inputs skips it
+  # (ci/memo.py). Not a need of `required`: a failed upload costs a rerun, never a merge.
+  remember:
+    if: always() && needs.changes.result == 'success'
+    needs: [changes, diffo, discipline, parser-roundtrip, spock, spockir, surface, tlc-certificates, tree-sitter, verdicts]
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
+    steps:
+      - run: echo "${{ github.repository }} run ${{ github.run_id }} ${{ github.sha }}" > memo.txt
+      - if: needs.diffo.result == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: memo-diffo-${{ needs.changes.outputs.diffo-key }}
+          path: memo.txt
+          retention-days: 90
+      - if: needs.discipline.result == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: memo-discipline-${{ needs.changes.outputs.discipline-key }}
+          path: memo.txt
+          retention-days: 90
+      - if: needs.parser-roundtrip.result == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: memo-parser-roundtrip-${{ needs.changes.outputs.parser-roundtrip-key }}
+          path: memo.txt
+          retention-days: 90
+      - if: needs.spock.result == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: memo-spock-${{ needs.changes.outputs.spock-key }}
+          path: memo.txt
+          retention-days: 90
+      - if: needs.spockir.result == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: memo-spockir-${{ needs.changes.outputs.spockir-key }}
+          path: memo.txt
+          retention-days: 90
+      - if: needs.surface.result == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: memo-surface-${{ needs.changes.outputs.surface-key }}
+          path: memo.txt
+          retention-days: 90
+      - if: needs.tlc-certificates.result == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: memo-tlc-certificates-${{ needs.changes.outputs.tlc-certificates-key }}
+          path: memo.txt
+          retention-days: 90
+      - if: needs.tree-sitter.result == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: memo-tree-sitter-${{ needs.changes.outputs.tree-sitter-key }}
+          path: memo.txt
+          retention-days: 90
+      - if: needs.verdicts.result == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: memo-verdicts-${{ needs.changes.outputs.verdicts-key }}
+          path: memo.txt
+          retention-days: 90

@@ -27,3 +27,5 @@ import Discipline.BridgeBounds
 import Discipline.BridgeBounded
 import Discipline.BridgeTokenRing
 import Discipline.BridgeTokenRingSlot
+import Discipline.SlotFair
+import Discipline.ESimWScope

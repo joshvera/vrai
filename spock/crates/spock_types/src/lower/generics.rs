@@ -250,6 +250,11 @@ impl<'a> Lowerer<'a> {
             else {
                 continue;
             };
+            // A bound the instance doesn't meet: the impl doesn't apply (pure traits).
+            if let Some(why) = self.unmet_bound(imp_unit, imp, &subst)? {
+                self.bound_misses.insert(struct_id, why);
+                continue;
+            }
             self.in_unit(imp_unit, |this| {
                 this.with_subst(subst.clone(), |this| {
                     let prev_self = this.self_ty.replace(struct_ty);
@@ -648,7 +653,7 @@ impl<'a> Lowerer<'a> {
     }
 
     /// Declares a single monomorphized method signature under `key`.
-    fn declare_mono_callable(
+    pub(super) fn declare_mono_callable(
         &mut self,
         key: String,
         owner_ty: Ty,

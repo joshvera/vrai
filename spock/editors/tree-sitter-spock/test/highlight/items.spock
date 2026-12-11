@@ -1,10 +1,17 @@
-use lib/queue as q;
+use lib::queue as q;
 // <- keyword.import
 //  ^ module
 //     ^ punctuation.delimiter
-//      ^ module
-//            ^ keyword.import
-//               ^ module
+//       ^ module
+//             ^ keyword.import
+//                ^ module
+use lib::ballot::{Ballot, next as bump};
+//                ^ type
+//                        ^ function
+//                             ^ keyword.import
+//                                ^ function
+use lib::msgs::*;
+//             ^ character.special
 const CAPACITY: Nat = 1_000;
 // <- keyword
 //    ^ constant

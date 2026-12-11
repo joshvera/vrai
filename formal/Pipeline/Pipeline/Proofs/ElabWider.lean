@@ -7,7 +7,7 @@ import Pipeline.Surface.Gen.Consensus
 /-!
 # Kernel-checked verdicts about models with the constructs M10 adds to `elab`
 
-`subsets` (a `letRec` over the set, `Surface/SetOps.lean`), `enabled` (the action read as a
+`subsets` (Typed TLA's `powerset`), `enabled` (the action read as a
 predicate, `enabledOf`) and a model without states. Axioms: Lean's three.
 -/
 

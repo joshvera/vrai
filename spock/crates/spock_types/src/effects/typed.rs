@@ -57,11 +57,15 @@ pub(crate) fn check(program: &Program, reads: &HashSet<String>) -> Result<(), Di
     Ok(())
 }
 
-/// The actions the model's behaviours take or ask about: its `init`, `next`, hidden, input,
-/// environment and log actions, the actions fairness names, every action a function asks
-/// `enabled` of, and the actions those take steps of or ask about.
+/// The actions the model's behaviours take or ask about: its own and its refinements' `init`
+/// and `next`, its hidden, input, environment and log actions, the actions fairness names,
+/// every action a function asks `enabled` of, and the actions those take steps of or ask
+/// about (F0014 rev 2.12). An action outside is in no behaviour, so the checks skip it.
 fn reached(p: &Program) -> HashSet<usize> {
     let m = &p.model;
+    let refinements = m.refinements.iter().flat_map(|r| {
+        [r.init, r.next].into_iter().chain(r.fairness.iter().map(|f| f.action))
+    });
     let mut todo: Vec<usize> = [m.init, m.next]
         .into_iter()
         .chain(m.hidden.iter().copied())
@@ -69,6 +73,7 @@ fn reached(p: &Program) -> HashSet<usize> {
         .chain(m.environment.iter().flatten().copied())
         .chain(m.log)
         .chain(m.fairness.iter().map(|f| f.action))
+        .chain(refinements)
         .map(|a| a.index())
         .collect();
     let enabled = |e: &Expr, out: &mut Vec<usize>| {
@@ -88,6 +93,128 @@ fn reached(p: &Program) -> HashSet<usize> {
         }
     }
     out
+}
+
+/// The declarations a behaviour of the model reaches, for [`declarations`]: the functions the
+/// model and the reached actions call, the constants they read, and the types of what they
+/// hold, with the types inside those (F0014 rev 2.12: an unreached declaration is not refused).
+/// A branching-time or past property, which this does not walk, reaches every function.
+struct DeclReach {
+    actions: HashSet<usize>,
+    fns: HashSet<FnId>,
+    consts: HashSet<spock_ir::ConstId>,
+    types: HashSet<TypeId>,
+}
+
+impl DeclReach {
+    fn of(p: &Program) -> Self {
+        let m = &p.model;
+        let mut fns: Vec<FnId> = [
+            &m.assumptions,
+            &m.invariants,
+            &m.inductive,
+            &m.step_properties,
+            &m.constraints,
+            &m.step_constraints,
+        ]
+        .into_iter()
+        .flatten()
+        .copied()
+        .chain(m.view)
+        .chain(m.terminal)
+        .chain(m.refinements.iter().flat_map(|r| [Some(r.map), r.images]).flatten())
+        .chain(
+            m.fairness
+                .iter()
+                .chain(m.refinements.iter().flat_map(|r| &r.fairness))
+                .filter_map(|f| f.changes),
+        )
+        .collect();
+        let mut exprs: Vec<&Expr> = m.fairness.iter().flat_map(|f| &f.args).collect();
+        let mut every_fn = false;
+        for prop in &m.properties {
+            temporal(&prop.formula, &mut fns, &mut exprs, &mut every_fn);
+        }
+        if every_fn {
+            fns.extend((0..p.fns.len()).map(|i| FnId(i as u32)));
+        }
+        let mut r = DeclReach {
+            actions: reached(p),
+            fns: HashSet::new(),
+            consts: HashSet::new(),
+            types: HashSet::new(),
+        };
+        let mut tys: Vec<Ty> = Vec::new();
+        let note = |e: &Expr, fns: &mut Vec<FnId>, consts: &mut HashSet<_>, tys: &mut Vec<Ty>| {
+            calls(e, fns);
+            e.consts(&mut |c| {
+                consts.insert(c);
+            });
+            tys.push(e.ty);
+        };
+        for e in exprs {
+            e.visit(&mut |e| note(e, &mut fns, &mut r.consts, &mut tys));
+        }
+        for &i in &r.actions {
+            let a = &p.actions[i];
+            tys.extend(a.locals.iter().map(|l| l.ty));
+            a.body.visit(&mut |e| note(e, &mut fns, &mut r.consts, &mut tys), &mut |_| {});
+        }
+        while let Some(f) = fns.pop() {
+            if f.index() < p.fns.len() && r.fns.insert(f) {
+                let def = &p.fns[f.index()];
+                tys.extend(def.locals.iter().map(|l| l.ty).chain([def.ret]));
+                def.body.visit(&mut |e| note(e, &mut fns, &mut r.consts, &mut tys));
+            }
+        }
+        r.types.insert(p.state);
+        if let TypeDefKind::Struct(fs) = &p.types[p.state.index()].kind {
+            tys.extend(fs.iter().map(|f| f.ty));
+        }
+        while let Some(t) = tys.pop() {
+            match p.ty(t) {
+                Type::Def(id) if r.types.insert(*id) => match &p.types[id.index()].kind {
+                    TypeDefKind::Struct(fs) => tys.extend(fs.iter().map(|f| f.ty)),
+                    TypeDefKind::Variant(cs) => {
+                        tys.extend(cs.iter().flat_map(|c| &c.fields).map(|f| f.ty))
+                    }
+                    _ => {}
+                },
+                Type::Set(t) | Type::Seq(t) => tys.push(*t),
+                Type::Map(k, v) => tys.extend([*k, *v]),
+                Type::Tuple(ts) => tys.extend(ts.iter().copied()),
+                _ => {}
+            }
+        }
+        r
+    }
+}
+
+/// The functions and expressions of a linear-time property; `every_fn` for one this does not
+/// walk.
+fn temporal<'p>(
+    t: &'p spock_ir::Temporal,
+    fns: &mut Vec<FnId>,
+    exprs: &mut Vec<&'p Expr>,
+    every_fn: &mut bool,
+) {
+    use spock_ir::Temporal as T;
+    match t {
+        T::State(f, args) | T::Step(f, args) => {
+            fns.push(*f);
+            exprs.extend(args);
+        }
+        T::Probability(_, f) => fns.push(*f),
+        T::Not(a) | T::Always(a) | T::Eventually(a) | T::All(_, _, a) | T::Any(_, _, a) => {
+            temporal(a, fns, exprs, every_fn)
+        }
+        T::And(ts) | T::Or(ts) => ts.iter().for_each(|t| temporal(t, fns, exprs, every_fn)),
+        T::Implies(a, b) | T::LeadsTo(a, b) => {
+            temporal(a, fns, exprs, every_fn);
+            temporal(b, fns, exprs, every_fn);
+        }
+        T::Branch(_) | T::Past(_) => *every_fn = true,
+    }
 }
 
 fn calls(e: &Expr, out: &mut Vec<FnId>) {
@@ -829,8 +956,12 @@ pub(crate) fn declarations(
     }
     handlers.extend(impls);
     let d = Decls { p: program, handlers, tags };
+    let reach = DeclReach::of(program);
     for (i, def) in program.types.iter().enumerate() {
         let id = TypeId(i as u32);
+        if !reach.types.contains(&id) {
+            continue;
+        }
         match &def.kind {
             TypeDefKind::Struct(fields) if !d.handlers.contains(&id) => {
                 for (j, f) in fields.iter().enumerate() {
@@ -847,18 +978,23 @@ pub(crate) fn declarations(
             _ => {}
         }
     }
-    for c in &program.consts {
-        d.refuse(c.ty, c.span, "a constant's type")?;
+    for (i, c) in program.consts.iter().enumerate() {
+        if reach.consts.contains(&spock_ir::ConstId(i as u32)) {
+            d.refuse(c.ty, c.span, "a constant's type")?;
+        }
     }
-    for f in &program.fns {
+    for (i, f) in program.fns.iter().enumerate() {
+        if !reach.fns.contains(&FnId(i as u32)) {
+            continue;
+        }
         let Some(own) = d.owner(&f.name, &f.locals, f.params) else { continue };
         for l in &f.locals[own.params..f.params as usize] {
             d.refuse(l.ty, l.span, "a parameter's type")?;
         }
         d.refuse(f.ret, f.span, "a result type")?;
     }
-    for a in &program.actions {
-        if a.op.is_some() {
+    for (i, a) in program.actions.iter().enumerate() {
+        if a.op.is_some() || !reach.actions.contains(&i) {
             continue;
         }
         let Some(own) = d.owner(&a.name, &a.locals, a.params) else { continue };

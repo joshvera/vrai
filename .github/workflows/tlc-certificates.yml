@@ -53,6 +53,8 @@ jobs:
           if grep -nE "declaration uses .sorry.|sorryAx" build.log; then exit 1; fi
           grep -o "depends on axioms: \[.*\]" build.log | sort | uniq -c
           if grep -o "depends on axioms: \[.*\]" build.log | grep -vE "^depends on axioms: \[(propext|Classical.choice|Quot.sound)(, (propext|Classical.choice|Quot.sound))*\]$"; then exit 1; fi
+          # a log with no axiom lines checked nothing
+          grep -q "depends on axioms" build.log
       - name: fetch TLC, tlaplus/Examples, tlapm's library, CommunityModules
         run: |
           mkdir -p deps && cd deps

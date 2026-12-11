@@ -1316,6 +1316,7 @@ impl<'a> Lowerer<'a> {
                                 op: name.clone(),
                                 res: None,
                                 ctor: sig.self_mode.is_none(),
+                                inlined: false,
                             };
                             out.ops.push((*id, site));
                         }

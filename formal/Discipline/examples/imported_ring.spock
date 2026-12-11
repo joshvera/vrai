@@ -1,4 +1,4 @@
-// A token ring over a network trait another module declares (F0014 rev 2.17): lowering, not
+// A token ring over a network trait another module declares (F0014 rev 2.18): lowering, not
 // the lift, binds `ring_net::Net`, an effect all the same. Not a corpus model: a fixture of
 // ci/discipline.sh, which checks it as it checks examples/effects/token_ring.spock.
 use ring_net;

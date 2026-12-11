@@ -1,0 +1,445 @@
+================================================================================
+Traits, spec functions and borrowed self
+================================================================================
+
+trait Net<M> {
+    action new() -> Self;
+    action send(self, m: M) -> Self;
+    fn pending(&self) -> Set<M>;
+    spec fn sent(&self, m: M) -> Bool;
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (trait_declaration
+    (type_identifier)
+    (type_parameters
+      (type_identifier))
+    (trait_body
+      (action_signature
+        (identifier)
+        (parameters)
+        (type_identifier))
+      (action_signature
+        (identifier)
+        (parameters
+          (self_parameter)
+          (parameter
+            (identifier)
+            (type_identifier)))
+        (type_identifier))
+      (function_signature
+        (identifier)
+        (parameters
+          (self_parameter))
+        (generic_type
+          (type_identifier)
+          (type_arguments
+            (type_identifier))))
+      (function_signature
+        (identifier)
+        (parameters
+          (self_parameter)
+          (parameter
+            (identifier)
+            (type_identifier)))
+        (type_identifier)))))
+
+================================================================================
+Trait handlers and generic impls
+================================================================================
+
+impl<M> Net<M> for Bag<M> {
+    action new() -> Self { Bag { msgs: {} } }
+    action send(self, m: M) -> Self { Self { msgs: self.msgs | {m} } }
+    fn pending(&self) -> Set<M> { self.msgs }
+    spec fn sent(&self, m: M) -> Bool { m in self.msgs }
+}
+
+impl net::Net for Lossy {
+    action new() -> Self { Lossy {} }
+}
+
+impl Pair<Int> {
+    fn first(self) -> Int { self.a }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (impl_declaration
+    (bounded_type_parameters
+      (type_parameter
+        (type_identifier)))
+    (type_identifier)
+    (type_arguments
+      (type_identifier))
+    (type_identifier)
+    (type_arguments
+      (type_identifier))
+    (declaration_list
+      (action_declaration
+        (identifier)
+        (parameters)
+        (type_identifier)
+        (block
+          (struct_expression
+            (type_identifier)
+            (field_initializer_list
+              (field_initializer
+                (field_identifier)
+                (set_expression))))))
+      (action_declaration
+        (identifier)
+        (parameters
+          (self_parameter)
+          (parameter
+            (identifier)
+            (type_identifier)))
+        (type_identifier)
+        (block
+          (struct_expression
+            (type_identifier)
+            (field_initializer_list
+              (field_initializer
+                (field_identifier)
+                (binary_expression
+                  (field_expression
+                    (self)
+                    (field_identifier))
+                  (set_expression
+                    (identifier))))))))
+      (function_declaration
+        (identifier)
+        (parameters
+          (self_parameter))
+        (generic_type
+          (type_identifier)
+          (type_arguments
+            (type_identifier)))
+        (block
+          (field_expression
+            (self)
+            (field_identifier))))
+      (function_declaration
+        (identifier)
+        (parameters
+          (self_parameter)
+          (parameter
+            (identifier)
+            (type_identifier)))
+        (type_identifier)
+        (block
+          (binary_expression
+            (identifier)
+            (field_expression
+              (self)
+              (field_identifier)))))))
+  (impl_declaration
+    (scoped_type_identifier
+      (identifier)
+      (identifier))
+    (type_identifier)
+    (declaration_list
+      (action_declaration
+        (identifier)
+        (parameters)
+        (type_identifier)
+        (block
+          (struct_expression
+            (type_identifier)
+            (field_initializer_list))))))
+  (impl_declaration
+    (type_identifier)
+    (type_arguments
+      (type_identifier))
+    (declaration_list
+      (function_declaration
+        (identifier)
+        (parameters
+          (self_parameter))
+        (type_identifier)
+        (block
+          (field_expression
+            (self)
+            (field_identifier)))))))
+
+================================================================================
+Effect fields, generic declarations and derived fields
+================================================================================
+
+type Option2<T> = None2 | Some2(T);
+
+struct Node<V> {
+    net: any Net<V>,
+    store: any kv::Store,
+    peers: Set<Proc>,
+    quorum: Int = self.peers.len() / 2 + 1,
+}
+
+spec fn safe(s: State) -> Bool { true }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (type_declaration
+    (type_identifier)
+    (type_parameters
+      (type_identifier))
+    (variant_list
+      (constructor_declaration
+        (identifier))
+      (constructor_declaration
+        (identifier)
+        (ordered_field_declaration_list
+          (type_identifier)))))
+  (struct_declaration
+    (type_identifier)
+    (type_parameters
+      (type_identifier))
+    (struct_field_declaration_list
+      (field_declaration
+        (field_identifier)
+        (any_type
+          (type_identifier)
+          (type_arguments
+            (type_identifier))))
+      (field_declaration
+        (field_identifier)
+        (any_type
+          (scoped_type_identifier
+            (identifier)
+            (identifier))))
+      (field_declaration
+        (field_identifier)
+        (generic_type
+          (type_identifier)
+          (type_arguments
+            (type_identifier))))
+      (derived_field_declaration
+        (field_identifier)
+        (type_identifier)
+        (binary_expression
+          (binary_expression
+            (method_call_expression
+              (field_expression
+                (self)
+                (field_identifier))
+              (field_identifier)
+              (arguments))
+            (integer_literal))
+          (integer_literal)))))
+  (function_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (type_identifier)))
+    (type_identifier)
+    (block
+      (boolean_literal))))
+
+================================================================================
+Model types and handlers
+================================================================================
+
+model small {
+    type Proc = {p1, p2};
+    type Value = 0..2;
+    type Net = Bag;
+    type kv::Store<Int> = MemStore;
+    init = State::init;
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (model_declaration
+    (identifier)
+    (model_body
+      (atoms_entry
+        (type_identifier)
+        (atom_list
+          (identifier)
+          (identifier)))
+      (type_entry
+        (type_identifier)
+        (range_type
+          (integer_literal)
+          (integer_literal)))
+      (type_entry
+        (type_identifier)
+        (type_identifier))
+      (type_entry
+        (scoped_type_identifier
+          (identifier)
+          (identifier))
+        (type_arguments
+          (type_identifier))
+        (type_identifier))
+      (setting
+        (identifier)
+        (scoped_identifier
+          (identifier)
+          (identifier))))))
+
+================================================================================
+Generic paths, sums and sequence comprehensions
+================================================================================
+
+fn f(s: Seq<Int>) -> Int {
+    let none = Option::<Int>::None;
+    let e = empty::<Int>;
+    let p = Pair::<Int, Bool> { a: 1, b: true };
+    let doubled = [x * 2 for x in s if x > 0];
+    let sum = 3;
+    sum x in s.elems() { x } + sum
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (generic_type
+          (type_identifier)
+          (type_arguments
+            (type_identifier)))))
+    (type_identifier)
+    (block
+      (let_statement
+        (identifier)
+        (generic_path
+          (identifier)
+          (type_arguments
+            (type_identifier))
+          (identifier)))
+      (let_statement
+        (identifier)
+        (generic_path
+          (identifier)
+          (type_arguments
+            (type_identifier))))
+      (let_statement
+        (identifier)
+        (struct_expression
+          (generic_path
+            (identifier)
+            (type_arguments
+              (type_identifier)
+              (type_identifier)))
+          (field_initializer_list
+            (field_initializer
+              (field_identifier)
+              (integer_literal))
+            (field_initializer
+              (field_identifier)
+              (boolean_literal)))))
+      (let_statement
+        (identifier)
+        (sequence_comprehension
+          (binary_expression
+            (identifier)
+            (integer_literal))
+          (binder
+            (identifier)
+            (identifier))
+          (binary_expression
+            (identifier)
+            (integer_literal))))
+      (let_statement
+        (identifier)
+        (integer_literal))
+      (binary_expression
+        (quantifier_expression
+          (binder
+            (identifier)
+            (method_call_expression
+              (identifier)
+              (field_identifier)
+              (arguments)))
+          (block
+            (identifier)))
+        (identifier)))))
+
+================================================================================
+Pure traits: laws and bounded impls
+================================================================================
+
+trait Crdt {
+    fn merge(self, o: Self) -> Self;
+    law commutative(a: Self, b: Self) { a.merge(b) == b.merge(a) }
+}
+
+impl<T: Crdt + Eq, K> Crdt for Lww<T> {
+    fn merge(self, o: Lww<T>) -> Lww<T> { self }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (trait_declaration
+    (type_identifier)
+    (trait_body
+      (function_signature
+        (identifier)
+        (parameters
+          (self_parameter)
+          (parameter
+            (identifier)
+            (type_identifier)))
+        (type_identifier))
+      (law_declaration
+        (identifier)
+        (parameters
+          (parameter
+            (identifier)
+            (type_identifier))
+          (parameter
+            (identifier)
+            (type_identifier)))
+        (block
+          (binary_expression
+            (method_call_expression
+              (identifier)
+              (field_identifier)
+              (arguments
+                (identifier)))
+            (method_call_expression
+              (identifier)
+              (field_identifier)
+              (arguments
+                (identifier))))))))
+  (impl_declaration
+    (bounded_type_parameters
+      (type_parameter
+        (type_identifier)
+        (type_identifier)
+        (type_identifier))
+      (type_parameter
+        (type_identifier)))
+    (type_identifier)
+    (type_identifier)
+    (type_arguments
+      (type_identifier))
+    (declaration_list
+      (function_declaration
+        (identifier)
+        (parameters
+          (self_parameter)
+          (parameter
+            (identifier)
+            (generic_type
+              (type_identifier)
+              (type_arguments
+                (type_identifier)))))
+        (generic_type
+          (type_identifier)
+          (type_arguments
+            (type_identifier)))
+        (block
+          (self))))))
