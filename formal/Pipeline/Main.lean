@@ -22,7 +22,7 @@ def usage : String :=
   "       pipeline erasediff GRAPHS_JSONL AST_DIR\n" ++
   "       pipeline frontdiff GRAPHS_JSONL\n" ++
   "       pipeline trdiff GRAPHS_JSONL\n" ++
-  "       pipeline trcensus GRAPHS_JSONL\n" ++
+  "       pipeline trcensus GRAPHS_JSONL [MAX_WIDER]\n" ++
   "       pipeline trirdiff GRAPHS_JSONL SPEC MODEL IR MAX_STATES SAMPLES SEED"
 
 def load (path : String) : IO File := do
@@ -59,6 +59,7 @@ def main (args : List String) : IO UInt32 := do
   | ["frontdiff", graphs] => Pipeline.Surface.Front.frontdiff graphs
   | ["trdiff", graphs] => Pipeline.Surface.Tr.trdiff graphs
   | ["trcensus", graphs] => Pipeline.Surface.Tr.trcensus graphs
+  | ["trcensus", graphs, maxWider] => Pipeline.Surface.Tr.trcensus graphs maxWider.toNat!
   | ["trirdiff", graphs, spec, model, ir, maxStates, samples, seed] =>
     report (Pipeline.Surface.Tr.trirdiff (← Pipeline.Surface.Tr.graphOf graphs spec) model
       (← loadIR ir) maxStates.toNat! samples.toNat! seed.toNat!)

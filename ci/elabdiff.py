@@ -12,7 +12,7 @@ usage: elabdiff.py gen     PIPELINE AST_DIR GEN_DIR [--check]
                            [--samples K]
        elabdiff.py props   PIPELINE AST_DIR SPOCK_DIR EXPECTED [--spock-bin BIN]
        elabdiff.py trir    PIPELINE GRAPHS_JSONL IR_DIR WORK [--all] [--expected FILE]
-                           [--max-states N] [--samples K] [--timeout S]
+                           [--max-states N] [--samples K] [--timeout S] [--max-wider N]
 
 AST_DIR and IR_DIR are what tools/spock/ast_dump.rs and ir_dump.rs wrote for the same spock
 tree. PIPELINE is formal/Pipeline's executable.
@@ -45,7 +45,8 @@ trir     F0019 S4d, the typed translator (`Pipeline/Surface/Tr`) beyond `elab`: 
          `pipeline trirdiff`, the pointwise diff against spock's IR, of every model the
          translator accepts and `elab` refuses (`pipeline trdiff` covers the others; --all
          diffs them too). GRAPHS_JSONL is `ast_dump`'s output for the corpus. Fails on a
-         model `elab` accepts that the translator refuses, on a diff that does not agree, and,
+         model `elab` accepts that the translator refuses, on more than --max-wider models
+         (default 0) that spock refuses and the translator accepts, on a diff that does not agree, and,
          with --expected, unless the models beyond `elab` are exactly the file's
          (`spec model` lines).
 mutants  one-token mutants of the functions and actions of MUTATED specs: the mutant's tree
@@ -504,11 +505,11 @@ def diff(a):
         sys.exit(1)
 
 def trir(a):
-    r = run([a.pipeline, "trcensus", a.graphs])
+    r = run([a.pipeline, "trcensus", a.graphs, str(a.max_wider)])
     lines = [json.loads(l) for l in r.stdout.splitlines() if l.startswith('{"') and '"spec"' in l]
     print("\n".join(l for l in r.stdout.splitlines() if not (l.startswith('{"') and '"spec"' in l)))
     if r.returncode != 0:
-        sys.exit("the translator refuses a model elab accepts" + r.stderr[-300:])
+        sys.exit("the translator refuses a model elab accepts, or accepts one spock refuses" + r.stderr[-300:])
     beyond = sorted(f"{l['spec']} {l['model']}" for l in lines if l["ok"] and not l["elab"])
     if a.expected:
         want = sorted(l.strip() for l in open(a.expected) if l.strip() and not l.startswith("#"))
@@ -730,7 +731,8 @@ def main():
     x = sub.add_parser("trir"); x.add_argument("pipeline"); x.add_argument("graphs"); x.add_argument("ir")
     x.add_argument("work"); x.add_argument("--max-states", type=int, default=300)
     x.add_argument("--samples", type=int, default=200); x.add_argument("--timeout", type=int, default=300)
-    x.add_argument("--all", action="store_true"); x.add_argument("--expected"); x.set_defaults(f=trir)
+    x.add_argument("--all", action="store_true"); x.add_argument("--expected")
+    x.add_argument("--max-wider", type=int, default=0); x.set_defaults(f=trir)
     a = p.parse_args()
     a.f(a)
 

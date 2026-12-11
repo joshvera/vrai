@@ -134,11 +134,15 @@ def tr : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → E (STm Φ 
       return ⟨τ, Tm.ite c a b⟩
     | .block (.mk stmts tail _) => trBlock fuel Φ Γ cx stmts tail
     | .field base f =>
-      let fs ← cx.structFields (← cx.checkTy base.sp)
-      let some i := fs.findIdx? (·.name == f.text)
-        | throw s!"translator: not yet a derived field {f.text}"
+      let c ← cx.checkTy base.sp
+      let fs ← cx.structFields c
       let ts ← fs.mapM fun fd => cx.lay fd.ty
-      Tm.field ts i (← trAt fuel Φ Γ cx (Front.tupTy ts) base)
+      match fs.findIdx? (·.name == f.text) with
+      | some i => Tm.field ts i (← trAt fuel Φ Γ cx (Front.tupTy ts) base)
+      | none =>
+        -- A derived field (F0012) is the struct's method of that name, without arguments.
+        let some key := cx.derivedKey c f.text | throw s!"translator: no field {f.text}"
+        inlineFn fuel Φ Γ cx key (some (← tr fuel Φ Γ cx base)) (some base) []
     | .component base i _ =>
       match ← cx.checkTy base.sp with
       | .tuple cs =>
@@ -291,9 +295,13 @@ def trPath : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SSpan → E (STm
     | .const key =>
       let some d := cx.st.consts.get? key | throw s!"translator: no constant {key}"
       let some v := d.value | throw s!"translator: the constant {key} has no value"
+      -- spock refuses a constant whose value reads it, through a function or not (S4d).
+      if cx.consts.contains key then throw s!"translator: the constant {key} needs itself"
       -- A constant's value, where it is used, with its own unit's names and no locals.
       let τ ← cx.tyAt sp
-      return ⟨τ, ← trAt fuel Φ Γ { cx with unit := d.valueUnit, locals := [], self := none } τ v⟩
+      let own : Cx := { cx with unit := d.valueUnit, locals := [], self := none
+                                consts := key :: cx.consts }
+      return ⟨τ, ← trAt fuel Φ Γ own τ v⟩
     | .atom _ i => return ⟨.atom, Tm.atomLit i⟩
     | .ctor vt i =>
       let ts ← cx.payloadTys vt
@@ -824,7 +832,8 @@ def inlineFn : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → String → Opt
       let ⟨a', arg⟩ ← packed Φ self
       if a' != a then throw s!"translator: the call of {fname} at another type"
       return ⟨r, ← Tm.call fname arg r⟩
-    let callee : Cx := { st := cx.st, unit := u, fn := fname, stack := fname :: stack, recs }
+    let callee : Cx := { st := cx.st, unit := u, fn := fname, stack := fname :: stack, recs,
+                         consts := cx.consts }
     -- Inlined, unless `fname` is being inlined around this call (`Elab.calleeCx`); then a
     -- `letRec` here, which the outer inlining holds once.
     let once : E (STm Φ Γ) := do
@@ -1125,7 +1134,7 @@ def inlineA : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv → 
     let ptys ← params.mapM cx.lay
     let ret ← cx.lay retC
     let callee : Cx := { st := cx.st, unit := u, fn := fname, stack := fname :: cx.stack,
-                         recs := cx.recs }
+                         recs := cx.recs, consts := cx.consts }
     let .mk stmts tail _ := f.body
     match f.selfParam, recv, ptys with
     | some _, some recv, _ :: pts =>

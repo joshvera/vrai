@@ -39,6 +39,9 @@ structure Cx where
   /-- The recursive functions being defined around the expression (`letRec`), with their
   argument and result types: a call of one is a `call`. -/
   recs : List (String × Ty × Ty) := []
+  /-- The constants whose values are being translated around the expression: a constant
+  that needs itself has no value (spock: "constant C needs itself"). -/
+  consts : List String := []
 
 namespace Cx
 
@@ -75,6 +78,15 @@ def structFields (cx : Cx) (c : CTy) : E (List _root_.Surface.Check.Field) :=
     | some { kind := .struct fs, .. } => pure fs
     | _ => throw "translator: not a struct"
   | _ => throw "translator: not a struct"
+
+/-- The key of the method that is the derived field `f` (F0012) of the struct `c`. -/
+def derivedKey (cx : Cx) (c : CTy) (f : String) : Option String :=
+  match c with
+  | .def_ id =>
+    if cx.st.derived.any fun (o, n, _) => o == id && n == f then
+      cx.st.types[id]?.map fun d => s!"{d.name}::{f}"
+    else none
+  | _ => none
 
 /-- The constructors of a variant `check` names (an `Option` is `None | Some(T)`). -/
 def ctors (cx : Cx) (c : CTy) : E (List (List CTy)) :=
