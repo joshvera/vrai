@@ -39,7 +39,7 @@
   see "Extensions"), `Effect{Attempt,Failed,AttemptDriver,Answer,Frontier,Adequacy}.lean` and
   `Examples/NetAttempt{,Hidden,Ops}.lean` (failed attempts),
   `formal/Composed/Composed/Examples/NetEffect.lean` (branch
-  `claude/project-thread-r5bcni` of joshvera/spock-composed-semantics, on `main` d5f4622; rev 11
+  `claude/project-thread-r5bcni` of joshvera/vrai, on `main` d5f4622; rev 11
   is commit 730c4fd, rev 12 is commit 489511b, rev 13 is commit c10efb8, rev 13.1 is `main` caf0ad7, and rev 14 is this change on top
   of caf0ad7;
   Lean 4.36; no `sorry`; only Lean's three standard axioms)

@@ -31,7 +31,7 @@ jobs:
     # M11: models with effects (Pipeline/Fx*.lean): the effect form elabFx gives, verdicts on
     # the handler-substituted model with the link to formal/Composed's handler substitution,
     # the commit rule per reachable state, and the diff of the effect form against spock's IR.
-    runs-on: jog-4vcpu  # 16 GB: Proofs.ElabWider OOMs the 8 GB runner
+    runs-on: ubuntu-latest  # 16 GB on public repositories: Proofs.ElabWider OOMs at 8 GB
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
@@ -71,7 +71,7 @@ jobs:
         run: |
           (cd formal/Pipeline && lake build pipeline)
           python3 ci/elabdiff.py census formal/Pipeline/.lake/build/bin/pipeline ast work-elab
-      # game_of_life four_by_four enumerates 65,536 initial grids: 256 s locally, over 300 s on jog-4vcpu.
+      # game_of_life four_by_four enumerates 65,536 initial grids: 256 s locally, over 300 s on a 4-vCPU runner.
       - name: pointwise diff of every accepted model against spock's IR
         run: python3 ci/elabdiff.py diff formal/Pipeline/.lake/build/bin/pipeline ast ir work-elab --max-states 300 --samples 200 --timeout 900
       - name: source mutants of six specs (three with sequences) the diff kills

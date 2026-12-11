@@ -6,7 +6,7 @@
 - Start Date: 2026-12-08
 - Builds on: [RFD0001](RFD0001-language-and-ir.md), [RFD0006](RFD0006-liveness.md),
   [RFD0009](RFD0009-contracts-symbolic-and-proofs.md), `formal/TypedTLA`
-- Code: `formal/Composed` (built in the private repo joshvera/spock-composed-semantics)
+- Code: `formal/Composed` (this repository)
 
 ## Summary
 

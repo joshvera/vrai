@@ -7,7 +7,7 @@ jobs:
   # Until F0018's M12 these two jobs were part of `certificates`, with the emission and check
   # of spock's per-model certificates (retired: formal/Pipeline proves the verdicts).
   rust-tests:
-    runs-on: jog
+    runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
@@ -27,7 +27,7 @@ jobs:
   # F0017 ML-S: their `rankings` certify the refinement's fairness and the leads-to, as do
   # those of `ci/rank`'s examples; the mutants of the rankings and the vacuous models must fail.
   proof-certs:
-    runs-on: jog
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
