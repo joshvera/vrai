@@ -722,7 +722,7 @@ function), each binder pattern's type (`St.patTy`), each function with its unit 
 and each range bound's expression (`St.boundExprs`). Each translation step returns a `Tm Φ Γ τ`,
 a Typed TLA term with its `HasTypeM` derivation, so (A) holds by construction for whatever the
 translator accepts. `pipeline trdiff` (CI) compares its state invariants with `elab`'s up to
-the names of bound variables: 234 of 371 corpus invariants are the same term, none differ, and
+the names of bound variables: 324 of 371 corpus invariants are the same term, none differ, and
 the rest are refused (`translator: not yet ..`). Atoms are numbered from 0 per type, as `elab`
 without symmetry blocks. The translator replaces `elab` when it covers what `elab` accepts.
 

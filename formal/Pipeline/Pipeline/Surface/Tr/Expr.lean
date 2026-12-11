@@ -91,6 +91,25 @@ def ctors (cx : Cx) (c : CTy) : E (List (List CTy)) :=
 def payloadTys (cx : Cx) (c : CTy) : E (List Ty) := do
   (← cx.ctors c).mapM fun fs => do return Front.payloadTy (← fs.mapM cx.lay)
 
+/-- The constructors of a variant or an option type: names and fields. -/
+def ctorInfo (cx : Cx) (c : CTy) : E (List (String × List _root_.Surface.Check.Field)) :=
+  match c with
+  | .def_ id => match cx.st.types[id]? with
+    | some { kind := .variant cs, .. } => pure (cs.map fun k => (k.name, k.fields))
+    | _ => throw "translator: not a variant"
+  | .option t => pure [("None", []), ("Some", [{ name := "0", ty := t }])]
+  | _ => throw "translator: not a variant"
+
+/-- `Elab.Ty.closedValues`: a type no expression's value leaves (booleans, atoms, and sets
+of these), so that its values may be enumerated in place of a set of it. -/
+def closedValues (cx : Cx) : CTy → Bool
+  | .bool => true
+  | .def_ id => match cx.st.types[id]? with
+    | some { kind := .atoms _, .. } => true
+    | _ => false
+  | .set t => cx.closedValues t
+  | _ => false
+
 end Cx
 
 def fuelErr {α : Type} : E α := throw "translator: out of fuel"
@@ -142,8 +161,8 @@ def quoteAllAt {Φ Γ} (τ : Ty) : List Val → Option (List (Tm Φ Γ τ))
 end
 
 /-- The elements of a closed set, as literals (`Elab.closedElems`). -/
-def closedElems {Φ Γ} {τ : Ty} (what : String) (d : Tm Φ Γ (.set τ)) : E (List (Tm Φ Γ τ)) :=
-  match TypedTLA.evalM elabCfg .empty (fun _ => none) d.e with
+def closedElems {Φ Γ} (what : String) (τ : Ty) (d : TypedTLA.Expr) : E (List (Tm Φ Γ τ)) :=
+  match TypedTLA.evalM elabCfg .empty (fun _ => none) d with
   | .ok (.set vs) => match quoteAllAt τ vs with
     | some es => pure es
     | none => throw s!"translator: {what}: elements that are not literals"
@@ -170,6 +189,47 @@ def payloadOf {Φ Γ} (ts : List Ty) (xs : List (STm Φ Γ)) : E (STm Φ Γ) := 
 /-- `Elab.tyVals`' product: one value per column, the first column outermost. -/
 def product {α : Type} (cols : List (List α)) : List (List α) :=
   cols.foldr (fun col acc => col.flatMap fun v => acc.map (v :: ·)) [[]]
+
+/-- The name of an expression's form, for refusals. -/
+def kindName : _root_.Surface.ExprKind → String
+  | .setOf .. => "a set comprehension" | .mapOf .. => "a map comprehension"
+  | .seqOf .. => "a sequence comprehension" | .struct .. => "a struct literal"
+  | .match_ .. => "a match" | .any .. => "any" | .if_ _ _ none => "an if without else"
+  | .genericPath .. => "a generic path" | .within .. => "within" | .random .. => "random"
+  | .closure .. => "a closure" | .bitVec _ => "a bit vector" | .hole => "a hole"
+  | .quant .. => "this quantifier" | _ => "this expression"
+
+/-- `Elab.patBinds`: whether a pattern is for the constructor `name` with fields `fields`,
+and the fields it binds, by index, to variables. -/
+def patBinds (name : String) (fields : List String) : Nat → _root_.Surface.Pattern →
+    Option (E (List (Nat × String)))
+  | 0, _ => some (throw "translator: a pattern nested too deep")
+  | fuel + 1, .mk k _ =>
+    let isC (p : _root_.Surface.Path) := p.segments.getLast?.map (·.text) == some name
+    match k with
+    | .wild => some (pure [])
+    | .path p => if isC p then some (pure []) else none
+    | .positional p pats =>
+      if !isC p then none else some do
+        if pats.length != fields.length then throw s!"translator: pattern {name}: wrong number of fields"
+        let bs ← pats.zipIdx.mapM fun
+          | (.mk .wild _, _) => pure none
+          | (.mk (.path ⟨[v], _⟩) _, i) => pure (some (i, v.text))
+          | _ => throw "translator: not yet a nested pattern"
+        pure (bs.filterMap id)
+    | .named p fs _ =>
+      if !isC p then none else some do
+        let bs ← fs.mapM fun (f, pat) => do
+          let some (_, i) := fields.zipIdx.find? (·.1 == f.text)
+            | throw s!"translator: pattern {name}: no field {f.text}"
+          match pat with
+          | none => pure (some (i, f.text))
+          | some (.mk .wild _) => pure none
+          | some (.mk (.path ⟨[v], _⟩) _) => pure (some (i, v.text))
+          | some _ => throw "translator: not yet a nested pattern"
+        pure (bs.filterMap id)
+    | .or alts => alts.findSome? (patBinds name fields fuel)
+    | _ => some (throw "translator: not yet a match on a literal or tuple pattern")
 
 /-- `Tm.var` at a type. -/
 def varAt {Φ Γ} (v : Var) (τ : Ty) : E (Tm Φ Γ τ) := do (← (Tm.var v : E (STm Φ Γ))).at τ "a variable"
@@ -244,7 +304,63 @@ def tr : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → E (STm Φ 
       return ⟨.bool, ← trQuant fuel Φ Γ cx true binders stmts tail⟩
     | .quant .exists_ binders (.mk stmts tail _) =>
       return ⟨.bool, ← trQuant fuel Φ Γ cx false binders stmts tail⟩
-    | _ => throw "translator: not yet this expression"
+    | .quant .choose [.mk (.mk (.path ⟨[x], _⟩) psp) dom _] (.mk stmts tail _) =>
+      let (d, _, _) ← binderDom fuel Φ Γ cx psp dom
+      let τ ← setElem "a choose's domain" d.ty
+      let v := cx.name x.text
+      let p ← trBlockAt fuel Φ (Γ.extend v τ) (cx.bind x.text) .bool stmts tail
+      return ⟨τ, Tm.choose v (← d.at (.set τ) "a choose's domain") p⟩
+    | .quant .sum [.mk (.mk (.path ⟨[x], _⟩) psp) dom _] (.mk stmts tail _) =>
+      -- `elab`'s sum: from 0, one summand at a time in the order of the set's values.
+      let (d, _, _) ← binderDom fuel Φ Γ cx psp dom
+      let τ ← setElem "a sum's domain" d.ty
+      let elems : List (Tm Φ Γ τ) ← closedElems "sum" τ d.tm.e
+      let v := cx.name x.text
+      let body ← trBlockAt fuel Φ (Γ.extend v τ) (cx.bind x.text) .int stmts tail
+      return ⟨.int, elems.foldl (fun acc c => Tm.add acc (Tm.letIn v c body)) (Tm.intLit 0)⟩
+    | .match_ scrut arms =>
+      let τ ← cx.tyAt sp
+      let c ← cx.checkTy scrut.sp
+      let ctors ← cx.ctorInfo c
+      let pts ← cx.payloadTys c
+      if ctors.length != pts.length then throw "translator: a variant's constructors"
+      let cs := ctors.zip pts
+      let s ← (← tr fuel Φ Γ cx scrut).at (Front.sumTy (cs.map (·.2))) "a match's scrutinee"
+      return ⟨τ, ← trArms fuel Φ Γ cx τ (cx.name "__m") (cx.name "__p") arms cs s⟩
+    | .struct p _ fields base =>
+      let c ← cx.checkTy sp
+      let τ ← cx.lay c
+      match c with
+      | .def_ id => match cx.st.types[id]? with
+        | some { kind := .struct fs, .. } =>
+          let ts ← fs.mapM (cx.lay ·.ty)
+          match base with
+          | none => return ⟨τ, ← (← tupOf ts (← trFields fuel Φ Γ cx fs ts fields none)).at? τ "a struct"⟩
+          | some b =>
+            let b ← trAt fuel Φ Γ cx (Front.tupTy ts) b
+            if let .var _ := b.e then
+              return ⟨τ, ← (← tupOf ts (← trFields fuel Φ Γ cx fs ts fields (some b))).at? τ "a struct"⟩
+            let tmp := cx.name "__base"
+            let Γ' := Γ.extend tmp (Front.tupTy ts)
+            let bv ← varAt (Φ := Φ) (Γ := Γ') tmp (Front.tupTy ts)
+            let r ← tupOf ts (← trFields fuel Φ Γ' cx fs ts fields (some bv))
+            return ⟨τ, ← (Tm.letIn tmp b r).at? τ "a struct"⟩
+        | some { kind := .variant cs, .. } =>
+          if base.isSome then throw "translator: a variant with a base"
+          let name := (p.segments.getLast?.map (·.text)).getD ""
+          let some (k, i) := cs.zipIdx.find? (·.1.name == name)
+            | throw s!"translator: no constructor {name}"
+          let ts ← k.fields.mapM (cx.lay ·.ty)
+          let pts ← cx.payloadTys c
+          let vs ← trFields fuel Φ Γ cx k.fields ts fields none
+          return ⟨τ, ← (← Tm.inject pts i (← payloadOf ts vs)).at? τ "a variant"⟩
+        | _ => throw "translator: a struct literal of this type"
+      | _ => throw "translator: a struct literal of this type"
+    | .setOf value binders filter =>
+      match ← cx.tyAt sp with
+      | .set te => return ⟨.set te, ← trUnion fuel Φ Γ cx te binders value filter⟩
+      | _ => throw "translator: a set comprehension not of a set type"
+    | k => throw s!"translator: not yet {kindName k}"
 
 /-- An expression at a type. -/
 def trAt : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (τ : Ty) → SExpr → E (Tm Φ Γ τ)
@@ -396,7 +512,7 @@ def tyDom : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → CTy → E (STm Φ
     | .set t =>
       let d ← tyDom fuel Φ Γ cx t
       let τ ← setElem "a type's values" d.ty
-      let elems ← closedElems "a binder over sets" (← d.at (.set τ) "a type's values")
+      let elems : List (Tm Φ Γ τ) ← closedElems "a binder over sets" τ d.tm.e
       if elems.length > maxPowerset then throw "translator: a binder over the subsets of a large type"
       return ⟨.set (.set τ), setLit (.set τ) ((Pipeline.Surface.subsets elems).map (setLit τ))⟩
     | _ => throw "translator: a binder over this type"
@@ -420,9 +536,9 @@ def tyVals : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → CTy → (τ : Ty
     | .def_ id => match cx.st.types[id]? with
       | some { kind := .struct fs, .. } => record (fs.map (·.ty))
       | some { kind := .variant _, .. } => variantVals fuel Φ Γ cx c τ
-      | _ => do closedElems "a binder over a type" (← (← tyDom fuel Φ Γ cx c).at (.set τ) "a type's values")
+      | _ => do closedElems "a binder over a type" τ (← tyDom fuel Φ Γ cx c).tm.e
     | .option _ => variantVals fuel Φ Γ cx c τ
-    | _ => do closedElems "a binder over a type" (← (← tyDom fuel Φ Γ cx c).at (.set τ) "a type's values")
+    | _ => do closedElems "a binder over a type" τ (← tyDom fuel Φ Γ cx c).tm.e
 
 /-- The values of a variant or an option type, constructor by constructor. -/
 def variantVals : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → CTy → (τ : Ty) → E (List (Tm Φ Γ τ))
@@ -455,6 +571,127 @@ def typeDom : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → CTy → E (STm 
       return ⟨.set τ, setLit τ (← tyVals fuel Φ Γ cx c τ)⟩
     tyDom fuel Φ Γ cx c
 
+/-- A struct's or a named constructor's fields, in declaration order: given, a local of the
+field's name, or the base's. -/
+def trFields : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → List _root_.Surface.Check.Field →
+    (ts : List Ty) → List (_root_.Surface.Ident × Option SExpr) → Option (Tm Φ Γ (Front.tupTy ts)) →
+    E (List (STm Φ Γ))
+  | 0, _, _, _, _, _, _, _ => fuelErr
+  | fuel + 1, Φ, Γ, cx, fs, ts, given, base =>
+    (fs.zip ts).zipIdx.mapM fun ((f, t), j) => do
+      match given.find? (·.1.text == f.name) with
+      | some (_, some v) => return ⟨t, ← trAt fuel Φ Γ cx t v⟩
+      | some (_, none) => match cx.locals.lookup f.name with
+        | some v => return ⟨t, ← varAt v t⟩
+        | none => throw s!"translator: no local {f.name} for the field"
+      | none => match base with
+        | some b => Tm.field ts j b
+        | none => throw s!"translator: no value for the field {f.name}"
+
+/-- A match on a variant (`Elab.elabCtorMatch`): for each constructor, in order, its first
+arm, as `matchChain`: the constructors after the first are matched on `tmp`. -/
+def trArms : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (τ : Ty) → (tmp pv : Var) →
+    List _root_.Surface.Arm → (ctors : List ((String × List _root_.Surface.Check.Field) × Ty)) →
+    Tm Φ Γ (Front.sumTy (ctors.map (·.2))) → E (Tm Φ Γ τ)
+  | 0, _, _, _, _, _, _, _, _, _ => fuelErr
+  | fuel + 1, Φ, Γ, cx, τ, tmp, pv, arms, ctors, s => do
+    -- The arm of constructor `k` with payload type `p`, under `Γ'` with its variable bound.
+    let branch (Γ' : TyEnv) (k : String × List _root_.Surface.Check.Field) (p : Ty) :
+        E ((x : Var) × Tm Φ (Γ'.extend x p) τ) := do
+      let names := k.2.map (·.name)
+      let some (binds, body) := arms.findSome? fun (.mk pat body _) =>
+          (patBinds k.1 names fuel pat).map (·, body)
+        | throw s!"translator: a match without an arm for {k.1}"
+      let binds ← binds
+      let ts ← k.2.mapM (cx.lay ·.ty)
+      let x := if binds.isEmpty then "_" else pv
+      return ⟨x, ← trBinds fuel Φ (Γ'.extend x p) cx τ ts x binds body⟩
+    match ctors, s with
+    | [], _ => throw "translator: a match on a type without constructors"
+    | [(k, p)], s =>
+      let ⟨x, b⟩ ← branch Γ k p
+      return Tm.letIn x s b
+    | (k, p) :: (k', p') :: rest, s =>
+      let ⟨x, b⟩ ← branch Γ k p
+      let rTy := Front.sumTy ((k', p') :: rest |>.map (·.2))
+      let tv ← varAt (Φ := Φ) (Γ := Γ.extend tmp rTy) tmp rTy
+      let r ← trArms fuel Φ (Γ.extend tmp rTy) cx τ tmp pv arms ((k', p') :: rest) tv
+      return Tm.matchSum s x b tmp r
+
+/-- An arm's body under its bound fields: `let v = fld i n pv` for each, in order. -/
+def trBinds : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (τ : Ty) → (ts : List Ty) → Var →
+    List (Nat × String) → SExpr → E (Tm Φ Γ τ)
+  | 0, _, _, _, _, _, _, _, _ => fuelErr
+  | fuel + 1, Φ, Γ, cx, τ, ts, pv, binds, body => do
+    match binds with
+    | [] => trAt fuel Φ Γ cx τ body
+    | (i, v) :: rest =>
+      let pvt ← varAt (Φ := Φ) (Γ := Γ) pv (Front.tupTy ts)
+      let f ← Tm.field ts i pvt
+      let x := cx.name v
+      let b ← trBinds fuel Φ (Γ.extend x f.ty) (cx.bind v) τ ts pv rest body
+      return Tm.letIn x f.tm b
+
+/-- A binder's domain (`Elab.bindOne`): the set, `check`'s type of the binder, and whether
+the binder ranges over a type. -/
+def binderDom : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SSpan → _root_.Surface.Domain →
+    E (STm Φ Γ × CTy × Bool)
+  | 0, _, _, _, _, _ => fuelErr
+  | fuel + 1, Φ, Γ, cx, psp, dom => do
+    let some c := cx.st.patTy.get? (cx.unit, psp.lo, psp.hi)
+      | throw "translator: no type for a binder"
+    match dom with
+    | .in_ e => return (← tr fuel Φ Γ cx e, c, false)
+    | .type _ => return (← typeDom fuel Φ Γ cx c, c, true)
+
+/-- A set comprehension (`Elab.elabUnion` and the `setOf` case of `elabE`): the binders
+before the last are unrolled over a type's values where these can be written out, and
+otherwise `bigUnion` of a comprehension; the last binder is the comprehension's. -/
+def trUnion : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (te : Ty) → List SBinder → SExpr →
+    Option SExpr → E (Tm Φ Γ (.set te))
+  | 0, _, _, _, _, _, _, _ => fuelErr
+  | fuel + 1, Φ, Γ, cx, te, binders, value, filter => do
+    match binders with
+    | [.mk (.mk (.path ⟨[x], _⟩) psp) dom _] =>
+      let (d, _, _) ← binderDom fuel Φ Γ cx psp dom
+      let τ ← setElem "a comprehension's domain" d.ty
+      let v := cx.name x.text
+      let cx' := cx.bind x.text
+      let p ← match filter with
+        | some f => trAt fuel Φ (Γ.extend v τ) cx' .bool f
+        | none => pure (Tm.boolLit true)
+      return Tm.comp v (← d.at (.set τ) "a comprehension's domain") p
+        (← trAt fuel Φ (Γ.extend v τ) cx' te value)
+    | .mk (.mk (.path ⟨[x], _⟩) psp) dom _ :: bs@(_ :: _) =>
+      let (d, c, typed) ← binderDom fuel Φ Γ cx psp dom
+      let τ ← setElem "a comprehension's domain" d.ty
+      let d ← d.at (.set τ) "a comprehension's domain"
+      let v := cx.name x.text
+      let cx' := cx.bind x.text
+      -- Over the union of the inner sets, one per element.
+      let general : E (Tm Φ Γ (.set te)) := do
+        let inner ← trUnion fuel Φ (Γ.extend v τ) cx' te bs value filter
+        return Tm.bigUnion (Tm.comp v d (Tm.boolLit true) inner)
+      if !(typed || cx.closedValues c) then return ← general
+      if typed then
+        let elems? : E (List (Tm Φ Γ τ)) := do
+          closedElems "a comprehension's outer binder" τ (← tyDom fuel Φ Γ cx c).tm.e
+        let .ok elems := elems? | general
+        let inner ← trUnion fuel Φ (Γ.extend v τ) cx' te bs value filter
+        return elems.foldr (fun e acc => Tm.setUnion (Tm.letIn v e inner) acc) (Tm.setEmpty te)
+      else
+        let dn := cx.name s!"__d"
+        let Γd := Γ.extend dn (.set τ)
+        let elems? : E (List (Tm Φ Γd τ)) := do
+          closedElems "a comprehension's outer binder" τ (← tyDom fuel Φ Γ cx c).tm.e
+        let .ok elems := elems? | general
+        let inner ← trUnion fuel Φ (Γd.extend v τ) cx' te bs value filter
+        let dv ← varAt (Φ := Φ) (Γ := Γd) dn (.set τ)
+        let u := elems.foldr (fun e acc =>
+          Tm.setUnion (Tm.ite (Tm.mem e dv) (Tm.letIn v e inner) (Tm.setEmpty te)) acc) (Tm.setEmpty te)
+        return Tm.letIn dn d u
+    | _ => throw "translator: not yet this binder"
+
 /-- `all` or `exists` over binders, outermost first (`elabQuant`). -/
 def trQuant : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → Bool → List SBinder → List SStmt → SExpr →
     E (Tm Φ Γ .bool)
@@ -463,12 +700,7 @@ def trQuant : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → Bool → List S
     match binders with
     | [] => trBlockAt fuel Φ Γ cx .bool stmts tail
     | .mk (.mk (.path ⟨[x], _⟩) psp) dom _ :: bs =>
-      let d ← match dom with
-        | .in_ e => tr fuel Φ Γ cx e
-        | .type _ => do
-          let some c := cx.st.patTy.get? (cx.unit, psp.lo, psp.hi)
-            | throw "translator: no type for a binder"
-          typeDom fuel Φ Γ cx c
+      let (d, _, _) ← binderDom fuel Φ Γ cx psp dom
       let t ← setElem "a binder's domain" d.ty
       let d ← d.at (.set t) "a binder's domain"
       let v := cx.name x.text
