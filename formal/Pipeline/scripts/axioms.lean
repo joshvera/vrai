@@ -138,6 +138,39 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.safeC_iff_safe, ``Pipeline.checkTreeC_sound, ``Pipeline.checkTreeC_reach,
   ``Pipeline.verifyCK_sound, ``Pipeline.verifyCN_sound, ``Pipeline.localCB_complete,
   ``Pipeline.replayC_refutes, ``Pipeline.refuteCB_sound, ``Pipeline.verifyAssumed_sound,
+  -- F0017: refinement under constraints (`ConstrainedRefines`), its certificates, and the
+  -- vacuous pass it rejects
+  ``Pipeline.Model.inModel_plain, ``Pipeline.constrainedRefines_iff_closedRefines,
+  ``Pipeline.ConstrainedRefines.nonvacuous, ``Pipeline.machineClosedC_of_subActionC,
+  ``Pipeline.subActionC_of_steps, ``Pipeline.machineClosedC_of_steps,
+  ``Pipeline.engineBehavior_fairC, ``Pipeline.RefinesC.engine,
+  ``Pipeline.SafeCertC.reach, ``Pipeline.SafeCertC.along, ``Pipeline.SafeCertC.safeC,
+  ``Pipeline.LiveCertC.refinesC, ``Pipeline.LiveCertC.machineClosedC,
+  ``Pipeline.LiveCertC.constrainedRefines,
+  -- F0017 M2a: `four` of ewd998.spock by an inductive invariant, and its negative test
+  ``Pipeline.Proofs.Ewd998.four_elab, ``Pipeline.Proofs.Ewd998.next_eq,
+  ``Pipeline.Proofs.Ewd998.step_inv, ``Pipeline.Proofs.Ewd998.init_eq,
+  ``Pipeline.Proofs.Ewd998.ewd998Four, ``Pipeline.Proofs.Ewd998.cti_not_local,
+  -- F0017 ML-L: `SimOut` and `LeadsToFC`, their certificates, and `four`'s refinement of
+  -- AsyncTerminationDetection and its leads-to, under its constraint and its fairness
+  ``Pipeline.ExitRep.single, ``Pipeline.SafeCertC.leadsToFC, ``Pipeline.RefCertC.simOut,
+  -- F0017 M2b: the safety certificate of a shallow model, and the generated proofs of
+  -- ewd998 at 3 to 6 nodes
+  ``Pipeline.ShallowCert.safeC, ``Pipeline.Shallow.allOk_oneOf_shape,
+  ``Pipeline.Proofs.Gen.Ewd998Small.safe, ``Pipeline.Proofs.Gen.Ewd998Four.safe,
+  ``Pipeline.Proofs.Gen.Ewd998Five.safe, ``Pipeline.Proofs.Gen.Ewd998Six.safe,
+  ``Pipeline.Surface.OfElabLeads.of_parts,
+  ``Pipeline.Proofs.Ewd998.refine_elab, ``Pipeline.Proofs.Ewd998.leads_elab,
+  ``Pipeline.Proofs.Ewd998.fair_eq, ``Pipeline.Proofs.Ewd998.tdnext_eq,
+  ``Pipeline.Proofs.Ewd998.tdinit_eq, ``Pipeline.Proofs.Ewd998.sim_flag,
+  ``Pipeline.Proofs.Ewd998.live_step, ``Pipeline.Proofs.Ewd998.sys_enabled,
+  ``Pipeline.Proofs.Ewd998.sys_sub, ``Pipeline.Proofs.Ewd998.fourRefines,
+  ``Pipeline.Proofs.Ewd998.fourSimOut, ``Pipeline.Proofs.Ewd998.fourLeadsTo,
+  ``Pipeline.Proofs.Ewd998.fourNonvacuous,
+  ``Pipeline.Proofs.Ewd998.ewd998FourRefines, ``Pipeline.Proofs.Ewd998.ewd998FourLeadsTo,
+  ``Pipeline.Proofs.pruned_engine_none, ``Pipeline.Proofs.pruned_engine_vacuous,
+  ``Pipeline.Proofs.pruned_fairC, ``Pipeline.Proofs.pruned_rejected,
+  ``Pipeline.Proofs.pruned_safeC, ``Pipeline.Proofs.pruned_machineClosedC,
   ``Pipeline.Surface.ElabSafe.safeC, ``Pipeline.Surface.plainly_sound, ``Pipeline.Surface.plainly2_sound,
   ``Pipeline.Surface.elabSafeCK, ``Pipeline.Surface.elabSafeCN,
   ``Pipeline.Surface.elabUnsafeCK, ``Pipeline.Surface.elabAssumed,

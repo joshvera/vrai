@@ -1,0 +1,60 @@
+// F0017 ML-S: a refinement of a spec with a strong fairness condition (sf_spec::main,
+// SF(fin)), certified by a ranking with a region the property does not wait in, a strongly
+// fair helper that is not enabled, and an inner rank that falls.
+// `tick` counts n down, `toggle` (at n = 0) flips b, `finish` needs b, and `halt` (b false)
+// stops for good. The levels for SF(fin):
+//   done or off         [(0, none)]
+//   live, b             [(1, finish)]
+//   live, not b, n > 0  [(1, finish), (n, tick)]      finish is strongly fair, not enabled
+//   live, not b, n = 0  [(1, finish), (0, toggle)]
+// `ci/proof_certs.sh` proves `live` and kills four seeded mutants of this file.
+use sf_spec { }
+
+struct State { b: Bool, done: Bool, n: Int, off: Bool }
+
+impl State {
+    action init() -> State { State { b: false, done: false, n: 0, off: false } }
+    action tick(self) -> State {
+        require !self.done && !self.off && self.n > 0;
+        Self { ..self, n: self.n - 1 }
+    }
+    action toggle(self) -> State {
+        require !self.done && !self.off && self.n == 0;
+        Self { ..self, b: !self.b, n: 2 }
+    }
+    action finish(self) -> State {
+        require self.b && !self.done && !self.off;
+        Self { ..self, done: true }
+    }
+    action halt(self) -> State {
+        require !self.b && !self.done && !self.off;
+        Self { ..self, off: true }
+    }
+    action next(self) -> State { any { self.tick(), self.toggle(), self.finish(), self.halt() } }
+
+    fn as_spec(self) -> sf_spec::State { sf_spec::State { b: self.b, done: self.done } }
+    fn inv(self) -> Bool { (self.off ==> !self.b) && self.n >= 0 && self.n <= 2 }
+
+    fn dead(self) -> Bool { self.done || self.off }
+    fn set(self) -> Bool { self.b }
+    fn ticking(self) -> Bool { self.n > 0 }
+    fn left(self) -> Int { self.n }
+}
+
+model live {
+    init = State::init;
+    next = State::next;
+    deadlock = false;
+    fairness = [weakly_fair(State::tick), weakly_fair(State::toggle), strongly_fair(State::finish)];
+    invariants = [State::inv];
+    refines = [sf_spec::main via State::as_spec];
+    rankings = [
+        ranking(
+            sf_spec::main,
+            when(State::dead, [(0, none)]),
+            when(State::set, [(1, State::finish)]),
+            when(State::ticking, [(1, State::finish), (State::left, State::tick)]),
+            [(1, State::finish), (State::left, State::toggle)]
+        ),
+    ];
+}

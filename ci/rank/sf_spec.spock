@@ -1,0 +1,11 @@
+// A spec with a strong fairness condition: `fin` needs `b`, and `toggle` flips `b`.
+struct State { b: Bool, done: Bool }
+
+impl State {
+    action init() -> State { State { b: false, done: false } }
+    action toggle(self) -> State { require !self.done; Self { ..self, b: !self.b } }
+    action fin(self) -> State { require self.b && !self.done; Self { ..self, done: true } }
+    action next(self) -> State { any { self.toggle(), self.fin() } }
+}
+
+spec main { init = State::init; next = State::next; fairness = [strongly_fair(State::fin)]; }

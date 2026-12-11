@@ -1,0 +1,44 @@
+// F0017 ML-S, machine closure (VC 5): `ci/vacuous/phantom.spock`'s models, with a ranking.
+// `stuck` never steps and declares weak fairness of `toggle`, an action outside its `next`: no
+// behavior of `stuck` is fair, so every obligation of its ranking but the sub-action one
+// holds, and `spock prove` must fail it there. `toggles` is the control, with `toggle` as its
+// `next`.
+use tick_spec { }
+
+struct State {
+    b: Bool,
+    c: Bool
+}
+
+impl State {
+    action init() -> State {
+        State { b: false, c: false }
+    }
+
+    action idle(self) -> State {
+        require false;
+        self
+    }
+
+    action toggle(self) -> State {
+        State { b: !self.b, c: self.c }
+    }
+
+    fn as_spec(self) -> tick_spec::State {
+        tick_spec::State { b: self.b }
+    }
+}
+
+model stuck {
+    init = State::init;
+    next = State::idle;
+    deadlock = false;
+    fairness = [weakly_fair(State::toggle)];
+    refines = [tick_spec::main via State::as_spec];
+    rankings = [ranking(tick_spec::main, [(0, State::toggle)])];
+}
+
+model toggles {
+    ..stuck;
+    next = State::toggle;
+}

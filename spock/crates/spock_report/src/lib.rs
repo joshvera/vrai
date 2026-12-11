@@ -17,7 +17,9 @@ use spock_ir::Program;
 use spock_syntax::{Diagnostic, Span};
 
 pub use bounds::Bounds;
-pub use smt::{prove, prove_with_triage, smt_unchecked, symbolic};
+pub use smt::{
+    liveness_note, prove, prove_unchecked, prove_with_triage, smt_assumed, smt_unchecked, symbolic,
+};
 pub use spock_syntax::{Disk, Files};
 pub use trace::{LogFile, TraceFile, logs, trace, unchecked_names};
 

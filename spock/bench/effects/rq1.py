@@ -18,8 +18,14 @@ turns run by run. The time is the report's `seconds` (the search, without compil
 wall clock of the whole command is recorded too. Distinct states, depth and verdict must be the
 same for the three variants, or the script fails.
 
+With `--skip-refused`, a benchmark whose effect or inline program the engine refuses to load
+(an older engine reading syntax added since, such as `trait`) is skipped instead of failing
+the run, and listed with the engine's first error line under "Skipped" in rq1.md and
+`skipped` in rq1.json, so the count of what was not compared is never silent. A run that
+compares nothing fails.
+
 Usage: rq1.py --spock target/release/spock [--repeats 5] [--workers 1] [--only NAME,..]
-              [--backends jit,vm] [--out DIR]
+              [--backends jit,vm] [--skip-refused] [--out DIR]
 """
 
 import argparse
@@ -97,13 +103,27 @@ def run(spock, path, model, backend, workers, root):
             "generated": r.get("generated"), "seconds": r.get("seconds"), "wall": wall}
 
 
-def ir(spock, path, model, root):
+def lower(spock, path, model):
+    """The model's IR as JSON, or the engine's refusal: (ir, None) or (None, error text)."""
     with tempfile.NamedTemporaryFile(suffix=".json") as f:
         cmd = [spock, "check", "--model", model, "--ir-json", f.name, str(path)]
         p = subprocess.run(cmd, capture_output=True, text=True)
         if p.returncode != 0:
-            raise SystemExit(f"{' '.join(cmd)}\n{p.stdout}\n{p.stderr}")
-        return json.load(open(f.name))
+            return None, f"{' '.join(cmd)}\n{p.stdout}\n{p.stderr}"
+        return json.load(open(f.name)), None
+
+
+def ir(spock, path, model, root):
+    got, err = lower(spock, path, model)
+    if err is not None:
+        raise SystemExit(err)
+    return got
+
+
+def first_error(text):
+    """The first line of an engine's refusal that says something, for the skipped list."""
+    lines = [l.strip() for l in text.splitlines()[1:] if l.strip()]
+    return lines[0][:200] if lines else "refused"
 
 
 def strip(x):
@@ -122,6 +142,8 @@ def main():
     ap.add_argument("--workers", type=int, default=1)
     ap.add_argument("--backends", default="jit,vm")
     ap.add_argument("--only", default="")
+    ap.add_argument("--skip-refused", action="store_true",
+                    help="skip, and list, benchmarks the engine refuses to load")
     ap.add_argument("--out", default="rq1-out")
     a = ap.parse_args()
     spock = str(Path(a.spock).resolve())
@@ -131,10 +153,20 @@ def main():
     benches = [b for b in BENCHES if not only or b[0] in only]
 
     results = []
+    skipped = []
     failed = False
     with tempfile.TemporaryDirectory() as tmp:
         for name, efile, emodel, ifile, imodel, binding in benches:
             efile, ifile = ROOT / efile, ROOT / ifile
+            if a.skip_refused:
+                refused = [(f, err) for f, m in ((efile, emodel), (ifile, imodel))
+                           for _, err in [lower(spock, f, m)] if err is not None]
+                if refused:
+                    f, err = refused[0]
+                    skipped.append({"bench": name, "file": str(f.relative_to(ROOT)),
+                                    "error": first_error(err)})
+                    print(f"{name:32} SKIPPED: {skipped[-1]['file']}: {skipped[-1]['error']}", flush=True)
+                    continue
             # The wrapped program sits next to the effect file, so its `use`s resolve the same.
             wfile = efile.with_name(efile.stem + "__wrapped_" + emodel + ".spock")
             wfile.write_text(unwrap(efile.read_text(), binding))
@@ -171,7 +203,7 @@ def main():
             finally:
                 wfile.unlink()
 
-    (out / "rq1.json").write_text(json.dumps(results, indent=1))
+    (out / "rq1.json").write_text(json.dumps({"results": results, "skipped": skipped}, indent=1))
     lines = ["| benchmark | backend | distinct states | same states | same IR (effect = wrapped) | effect s | wrapped s | inline s | effect/wrapped | effect/inline |",
              "|---|---|---|---|---|---|---|---|---|---|"]
     for r in results:
@@ -181,9 +213,14 @@ def main():
                      f"{'yes' if r['same_ir'] else 'NO'} | {m['effect']:.3f} | {m['wrapped']:.3f} | {m['inline']:.3f} | "
                      f"{r['effect_over_wrapped']:.3f} | {r['effect_over_inline']:.3f} |")
     md = "\n".join(lines) + f"\n\nMedians of {a.repeats} runs after one warm-up, {a.workers} worker(s); time is the report's search seconds.\n"
+    if skipped:
+        md += f"\n**Skipped: {len(skipped)} of {len(benches)} benchmarks**, refused by this engine:\n\n"
+        md += "\n".join(f"- {s['bench']}: `{s['file']}`: {s['error']}" for s in skipped) + "\n"
     (out / "rq1.md").write_text(md)
     print(md)
-    sys.exit(1 if failed else 0)
+    if not results:
+        print("compared nothing: every benchmark was refused", file=sys.stderr)
+    sys.exit(1 if failed or not results else 0)
 
 
 if __name__ == "__main__":

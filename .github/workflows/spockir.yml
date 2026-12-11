@@ -91,6 +91,19 @@ jobs:
           spock/target/release/examples/ir_dump ir ci/walk_specs/views.spock >> census.jsonl
           spock/target/release/examples/walk_dump walks 20 40 ci/walk_specs/views.spock >> walks.log
           echo "walk files: $(ls walks | wc -l)"
+      # The same walks on the VM (`SPOCK_VM=1`), twice, each in a fresh process: the backend
+      # diff below compares them with the machine code's walks above, and with each other.
+      - name: the same walks on spock's VM, twice
+        shell: bash
+        run: |
+          # As above: the corpus from spock/ and views.spock from the root, so that the file
+          # names match.
+          for d in walks-vm walks-vm-again; do
+            mkdir -p $d
+            (cd spock && SPOCK_VM=1 timeout 1200 ./target/release/examples/walk_dump ../$d 20 40 $(cat ../specs.txt)) > $d.log
+            SPOCK_VM=1 spock/target/release/examples/walk_dump $d 20 40 ci/walk_specs/views.spock >> $d.log
+          done
+          echo "VM walk files: $(ls walks-vm | wc -l)"
       # Exits 1 on a disagreement in any dimension (ci/walkdiff.py lists them), on a probe
       # Lean left unanswered, and below the floors: the numbers of agreeing models, overall
       # and per dimension, a little under today's (199 overall; the table in docs/F0014,
@@ -115,6 +128,19 @@ jobs:
       - name: seeded bugs in what a refinement reads
         if: always()
         run: python3 ci/walkdiff.py formal/Cert/.lake/build/bin/spockwalk ir walks work-seeded --timeout 20 --seeded
+      # The VM against the machine code (docs/F0014, "The walk diff on the VM"): every model's walk document
+      # must be the same, exactly, so that the walk diff against Lean above holds for the VM
+      # as written. A differing model is diffed against Lean on both backends' walks to say
+      # which one Lean agrees with. The VM's second dump must equal its first. Floors: 212
+      # models compared today, 53 refused (symmetry, constraints, no initial state); seeded
+      # changes to the VM's documents must all be caught, and Lean must blame the VM for a
+      # changed state value.
+      - name: spock's VM against its machine code, attributed by Lean
+        if: always()
+        run: >
+          python3 ci/backenddiff.py walks walks-vm work-backends --again walks-vm-again --ir ir
+          --lean formal/Cert/.lake/build/bin/spockwalk --lean-timeout 60 --known ci/backends_known.txt
+          --min-compared 205 --max-refused 56 --planted 8
 
   # The engine's symmetric evaluator against the Lean evaluator under a symmetry (`evalS`):
   # where the engine answers, Lean must answer the same (ci/symdiff.py). The engine refuses to
@@ -157,9 +183,21 @@ jobs:
           ./target/release/examples/ir_dump ../sym-ir $specs > ../sym-census.jsonl
           timeout 1200 ./target/release/examples/sym_walk_dump ../sym-walks 20 40 $specs > ../sym-walks.log
           echo "walk files: $(ls ../sym-walks | wc -l)"
+          # The same on the VM, twice, for the backend diff below.
+          for d in ../sym-walks-vm ../sym-walks-vm-again; do
+            mkdir -p $d
+            SPOCK_VM=1 timeout 1200 ./target/release/examples/sym_walk_dump $d 20 40 $specs > $d.log
+          done
       # 107 models agree today and none disagrees (docs/F0015, "The symmetric walk diff").
       - name: diff the engine's symmetric walks against Lean
         run: python3 ci/symdiff.py formal/SpockIR/.lake/build/bin/spockir sym-ir sym-walks work-sym --min-agree 100
+      # The symmetric evaluator on the VM against the machine code's, exactly (173 models
+      # compared today; 54 fuzz specs err before a walk and are counted apart).
+      - name: the symmetric walks on spock's VM against its machine code
+        if: always()
+        run: >
+          python3 ci/backenddiff.py sym-walks sym-walks-vm work-sym-backends --again sym-walks-vm-again
+          --known ci/backends_known.txt --min-compared 165 --max-refused 60 --planted 8
       # Operator swaps in the IR Lean reads (101 of 321 caught today).
       - name: seeded Lean-side bugs the symmetric walk diff catches
         if: always()
@@ -167,7 +205,8 @@ jobs:
   # Symmetry with effects (spock/bench/effects/symmetry/README.md): for every effect model with
   # a symmetry, the engine in spock/ against Lean's exhaustive oracle (`spockir symreach`): the
   # plain states, their orbits under the group, whether they are closed under it, and the
-  # reduction with evalS. ci/symreach_expect.txt lists the verdict each model must get. A few
+  # reduction with evalS. ci/symreach_expect.txt lists the verdict each model must get; --vm
+  # checks each model on spock's VM too, which must answer exactly as the machine code. A few
   # minutes, most of it the vouchers' 216 renamings in Lean.
   symeffects:
     runs-on: ${{ vars.CI_RUNNER || 'jog' }}
@@ -199,4 +238,4 @@ jobs:
       - name: the engine against Lean's oracle
         run: >
           python3 ci/symreach.py spock/target/release/spock formal/SpockIR/.lake/build/bin/spockir
-          sym-effects-ir spock --expect ci/symreach_expect.txt
+          sym-effects-ir spock --expect ci/symreach_expect.txt --vm
