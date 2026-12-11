@@ -730,7 +730,13 @@ that declares each type (`St.typeUnits`), since `elab` reads a struct of a used 
 `pipeline trdiff` (CI) compares every part of every model `elab` accepts with `elab`'s, up to
 the names of bound variables, and fails unless each model is translated, typed and equal:
 on the corpus 290 models (1,769 parts), and 244 on the exporter's graphs, all equal. Atoms are
-numbered from 0 per type, as `elab` without symmetry blocks. What remains: the translator
+numbered from 0 per type, as `elab` without symmetry blocks. `Tr/Alpha.lean` proves that
+equality up to bound names keeps typing (`alphaEq_typed`, `alphaEqA_typed`), so
+`elab_typed_of_tr` makes `elab`'s own model well typed wherever `trdiff` finds it equal to the
+translator's (`Model.alpha`, the check `trdiff` runs): today every model `elab` accepts. The
+decided next step (Dec 11) is to replace `elab` by the translator, with the verdicts that
+run `elab` in the kernel moved to compiled checking, since `check`'s string-keyed hash maps
+do not reduce in the kernel. What remains: the translator
 replaces `elab` (whose effect-form and refinement routes it does not yet cover), and (B),
 that the translation succeeds whenever `check` accepts, except at a stated fuel limit.
 

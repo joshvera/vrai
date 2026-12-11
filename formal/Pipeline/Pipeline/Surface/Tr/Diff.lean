@@ -1,7 +1,7 @@
 import Surface.Json
 import Pipeline.Surface.Cli
 import Pipeline.Surface.Erase
-import Pipeline.Surface.Tr.Model
+import Pipeline.Surface.Tr.Alpha
 import Pipeline.Typing
 
 /-!
@@ -21,64 +21,6 @@ open Lean TypedTLA
 open Pipeline.Surface.Front (CTy)
 
 abbrev SModelEntry := _root_.Surface.ModelEntry
-
-/-- Equality up to the names of bound variables: `env` pairs the variables bound so far,
-innermost first. `elab` names some binders by its fuel (`__b{fuel}`), which the translator
-does not mirror. -/
-def alphaEq : Nat → List (TypedTLA.Var × TypedTLA.Var) → TypedTLA.Expr → TypedTLA.Expr → Bool
-  | 0, _, _, _ => false
-  | n + 1, env, a, b => match a, b with
-  | .var x, .var y => match env.find? (fun p => p.1 == x || p.2 == y) with
-      | some (a, b) => a == x && b == y
-      | none => x == y
-    | .boolLit a, .boolLit b => a == b
-    | .intLit a, .intLit b => a == b
-    | .atomLit a, .atomLit b => a == b
-    | .not a, .not b | .fst a, .fst b | .snd a, .snd b | .inl a, .inl b | .inr a, .inr b
-    | .setCard a, .setCard b | .bigUnion a, .bigUnion b | .powerset a, .powerset b
-    | .mapDom a, .mapDom b | .seqSingle a, .seqSingle b | .head a, .head b | .tail a, .tail b
-    | .seqLen a, .seqLen b | .bvNot a, .bvNot b => alphaEq n env a b
-    | .and a1 a2, .and b1 b2 | .or a1 a2, .or b1 b2 | .imp a1 a2, .imp b1 b2
-    | .eq a1 a2, .eq b1 b2 | .add a1 a2, .add b1 b2 | .sub a1 a2, .sub b1 b2
-    | .mul a1 a2, .mul b1 b2 | .div a1 a2, .div b1 b2 | .mod a1 a2, .mod b1 b2
-    | .lt a1 a2, .lt b1 b2 | .le a1 a2, .le b1 b2 | .pair a1 a2, .pair b1 b2
-    | .setInsert a1 a2, .setInsert b1 b2 | .rangeSet a1 a2, .rangeSet b1 b2
-    | .mem a1 a2, .mem b1 b2 | .setUnion a1 a2, .setUnion b1 b2
-    | .setInter a1 a2, .setInter b1 b2 | .setDiff a1 a2, .setDiff b1 b2
-    | .setMaps a1 a2, .setMaps b1 b2 | .mapIdx a1 a2, .mapIdx b1 b2
-    | .seqAppend a1 a2, .seqAppend b1 b2 | .seqIdx a1 a2, .seqIdx b1 b2 =>
-      alphaEq n env a1 b1 && alphaEq n env a2 b2
-    | .ite a1 a2 a3, .ite b1 b2 b3 | .mapUpdate a1 a2 a3, .mapUpdate b1 b2 b3
-    | .seqSlice a1 a2 a3, .seqSlice b1 b2 b3 =>
-      alphaEq n env a1 b1 && alphaEq n env a2 b2 && alphaEq n env a3 b3
-    | .setEmpty, .setEmpty | .mapEmpty, .mapEmpty | .seqEmpty, .seqEmpty => true
-    | .letIn x a1 a2, .letIn y b1 b2 => alphaEq n env a1 b1 && alphaEq n ((x, y) :: env) a2 b2
-    | .forallIn x a1 a2, .forallIn y b1 b2 | .existsIn x a1 a2, .existsIn y b1 b2
-    | .mapOf x a1 a2, .mapOf y b1 b2 | .choose x a1 a2, .choose y b1 b2 =>
-      alphaEq n env a1 b1 && alphaEq n ((x, y) :: env) a2 b2
-    | .comp x a1 a2 a3, .comp y b1 b2 b3 =>
-      alphaEq n env a1 b1 && alphaEq n ((x, y) :: env) a2 b2 && alphaEq n ((x, y) :: env) a3 b3
-    | .matchSum s x a1 x' a2, .matchSum t y b1 y' b2 =>
-      alphaEq n env s t && alphaEq n ((x, y) :: env) a1 b1 && alphaEq n ((x', y') :: env) a2 b2
-    | .call f a, .call g b => alphaEq n env (TypedTLA.Expr.var f) (TypedTLA.Expr.var g) && alphaEq n env a b
-    | .letRec f x a1 a2, .letRec g y b1 b2 =>
-      alphaEq n ((x, y) :: (f, g) :: env) a1 b1 && alphaEq n ((f, g) :: env) a2 b2
-    | a, b => a == b
-
-/-- `alphaEq` on actions. -/
-def alphaEqA (n : Nat) (env : List (TypedTLA.Var × TypedTLA.Var)) :
-    TypedTLA.Action → TypedTLA.Action → Bool
-  | .ret a, .ret b => alphaEq n env a b
-  | .letAct x a p, .letAct y b q => alphaEq n env a b && alphaEqA n ((x, y) :: env) p q
-  | .req a p, .req b q => alphaEq n env a b && alphaEqA n env p q
-  | .oneOf x a p, .oneOf y b q => alphaEq n env a b && alphaEqA n ((x, y) :: env) p q
-  | .any ps, .any qs => ps.length == qs.length && alphasA n env ps qs
-  | _, _ => false
-where
-  alphasA (n : Nat) (env : List (TypedTLA.Var × TypedTLA.Var)) :
-      List TypedTLA.Action → List TypedTLA.Action → Bool
-    | p :: ps, q :: qs => alphaEqA n env p q && alphasA n env ps qs
-    | _, _ => true
 
 /-- One part of a model: its name, the translator's term or action, and `elab`'s. -/
 inductive Part where
@@ -170,8 +112,8 @@ def trdiff (graphs : String) : IO UInt32 := do
       for p in ps do
         compared := compared + 1
         let (name, res) := match p with
-          | .expr n t e => (n, t.map fun t => (alphaEq 100000 [] t e, s!"{repr t}", s!"{repr e}"))
-          | .act n t e => (n, t.map fun t => (alphaEqA 100000 [] t e, s!"{repr t}", s!"{repr e}"))
+          | .expr n t e => (n, t.map fun t => (alphaEq alphaFuel [] [] t e, s!"{repr t}", s!"{repr e}"))
+          | .act n t e => (n, t.map fun t => (alphaEqA alphaFuel [] [] t e, s!"{repr t}", s!"{repr e}"))
         match res with
         | .ok (true, _, _) => same := same + 1
         | .ok (false, t, e) =>
@@ -187,8 +129,8 @@ def trdiff (graphs : String) : IO UInt32 := do
       if whole then
         match trModel st with
         | .ok t =>
-          if t.M.deadlock == r.model.deadlock && t.M.invs.length == r.model.invs.length &&
-              t.M.fairness.length == r.model.fairness.length then typed := typed + 1
+          -- the hypothesis of `elab_typed_of_tr`: `elab`'s model is then well typed
+          if t.M.alpha r.model then typed := typed + 1
           else differ := s!"{entry.path} {m}: the model" :: differ
         | .error err =>
           differ := s!"{entry.path} {m}: the model ({err})" :: differ
