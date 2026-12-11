@@ -2500,6 +2500,7 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
                 BinOp::Sub => x.checked_sub(y),
                 BinOp::Mul => x.checked_mul(y),
                 BinOp::Div => x.checked_div(y),
+                BinOp::Rem if y == -1 => Some(0),
                 BinOp::Rem => x.checked_rem(y),
                 _ => unreachable!("arithmetic"),
             }?;
