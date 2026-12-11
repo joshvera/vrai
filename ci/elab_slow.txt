@@ -1,0 +1,11 @@
+# Models `elabdiff.py diff --slow` starts first, so that the long ones do not end the run alone
+# (seconds with 4 jobs on a 4-vCPU machine, Dec 11). `reachable_only`: the 200 random typed
+# states of the model exceed the 900 s timeout, so the diff compares the model's states alone,
+# as it did after the timeout before this file.
+specs_inner_serial__mc reachable_only  # samples > 900 s; states alone ~30 s
+specs_game_of_life__four_by_four       # 65,536 initial grids: ~490 s
+specs_car_talk_puzzle__model_2         # ~50 s
+specs_token_ring__six                  # ~45 s
+specs_reachability_test__all_graphs    # ~45 s
+specs_bcast_byz__no_bcast              # ~40 s
+specs_bakery__two_procs                # ~40 s

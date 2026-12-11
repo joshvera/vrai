@@ -61,7 +61,11 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
-      - run: curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none && echo "$HOME/.elan/bin" >> $GITHUB_PATH
+      # The Lake builds of the last run: Lake rebuilds only the modules whose inputs changed and
+      # replays the messages of the others, so build.log still has every sorry and axiom line.
+      - uses: ./.github/actions/lean
+        with:
+          key: pipeline
       - name: build
         working-directory: formal/Pipeline
         shell: bash
@@ -113,17 +117,18 @@ jobs:
       # ci/lowercheck_proved.txt lists.
       - name: lowering check, spock's IR lifted against elabModel (F0020)
         run: python3 ci/lowercheck.py formal/Pipeline/.lake/build/bin/pipeline ast ir spock work-lower/lowercheck.json --expected ci/lowercheck_expected.txt --proved ci/lowercheck_proved.txt
-      # game_of_life four_by_four enumerates 65,536 initial grids: 256 s locally, over 300 s on a 4-vCPU runner.
+      # One `pipeline` process per model, 4 at once, the long ones of ci/elab_slow.txt first:
+      # game_of_life four_by_four enumerates 65,536 initial grids (about 8 minutes on 4 vCPUs).
       # Every corpus model the diff does not compare (elabModel refuses it, the diff rejects
       # it, or spock has no IR) is listed in ci/elab_refused.txt: a new refusal fails, and so
       # does a listed model that is compared now, until its line is taken out.
       - name: pointwise diff of every accepted model against spock's IR, refusals against ci/elab_refused.txt
-        run: python3 ci/elabdiff.py diff formal/Pipeline/.lake/build/bin/pipeline ast ir work-elab --max-states 300 --samples 200 --timeout 900 --refused ci/elab_refused.txt
+        run: python3 ci/elabdiff.py diff formal/Pipeline/.lake/build/bin/pipeline ast ir work-elab --max-states 300 --samples 200 --timeout 900 --refused ci/elab_refused.txt --jobs 4 --slow ci/elab_slow.txt
       - name: source mutants of six specs (three with sequences) the diff kills
         run: >
           python3 ci/elabdiff.py mutants formal/Pipeline/.lake/build/bin/pipeline
           spock/target/release/examples/ast_dump spock/target/release/examples/ir_dump
-          spock/specs ir work-mutants --samples 2000 --expected ci/elab_mutants_expected.txt
+          spock/specs ir work-mutants --samples 2000 --expected ci/elab_mutants_expected.txt --jobs 4
       - name: export the examples that are not corpus (ci/fair, ci/vacuous, ci/overflow, ci/live, ci/effects, ci/errs, ci/range)
         working-directory: spock
         run: |
