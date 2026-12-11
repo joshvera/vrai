@@ -9,8 +9,9 @@
 # variables CI_RUNNER and CI_RUNNER_16GB (for example to ubuntu-latest) to move the gate's jobs
 # without a code change.
 #
-# Not gates, so not here: paper.yml (builds and commits draft PDFs), effects-eval.yml and
-# engine-perf.yml (measurements), which keep their own triggers.
+# Not gates, so not here: pipeline.yml (about 75 minutes: nightly on main and by hand),
+# paper.yml (builds and commits draft PDFs), effects-eval.yml and engine-perf.yml
+# (measurements), which keep their own triggers.
 name: Gate
 
 on:
@@ -36,7 +37,6 @@ jobs:
       diffo: ${{ steps.filter.outputs.diffo }}
       discipline: ${{ steps.filter.outputs.discipline }}
       parser-roundtrip: ${{ steps.filter.outputs.parser-roundtrip }}
-      pipeline: ${{ steps.filter.outputs.pipeline }}
       spock: ${{ steps.filter.outputs.spock }}
       spockir: ${{ steps.filter.outputs.spockir }}
       surface: ${{ steps.filter.outputs.surface }}
@@ -74,41 +74,6 @@ jobs:
               - "ci/**/*.spock"
               - "formal/**/*.spock"
               - ".github/workflows/parser-roundtrip.yml"
-              - ".github/workflows/gate.yml"
-            pipeline:
-              - "formal/Pipeline/**"
-              - "formal/TypedTLA/**"
-              - "formal/Composed/**"
-              - "formal/SpockIR/**"
-              - "formal/Cert/**"
-              - ".github/workflows/pipeline.yml"
-              - "tools/spock/ast_dump.rs"
-              - "tools/spock/ir_dump.rs"
-              - "ci/elabdiff.py"
-              - "ci/refusals.py"
-              - "ci/elab_refused.txt"
-              - "ci/lowercheck.py"
-              - "ci/lowercheck_expected.txt"
-              - "ci/lowercheck_proved.txt"
-              - "ci/elab_mutants_expected.txt"
-              - "ci/refines_expected.txt"
-              - "ci/fair/**"
-              - "ci/vacuous/**"
-              - "ci/overflow/**"
-              - "ci/live/**"
-              - "ci/effects/**"
-              - "ci/effects_expected.txt"
-              - "ci/errs/**"
-              - "ci/range/**"
-              - "ci/props_expected.txt"
-              - "ci/discipline_expected.txt"
-              - "spock/specs/**"
-              - "spock/examples/**"
-              - "spock/crates/spock_syntax/**"
-              - "spock/crates/spock_types/**"
-              - "spock/crates/spock_engine/**"
-              - "spock/crates/spock/**"
-              - "spock/crates/spock_ir/**"
               - ".github/workflows/gate.yml"
             spock:
               - "spock/**"
@@ -192,14 +157,6 @@ jobs:
     needs: changes
     if: needs.changes.outputs.parser-roundtrip == 'true'
     uses: ./.github/workflows/parser-roundtrip.yml
-
-  # Not a gate for now: about 75 minutes, so it runs only on pushes to main (or by hand,
-  # workflow_dispatch on pipeline.yml), and `required` does not wait for it. A failure still
-  # marks the push's Gate run failed. Back into `required` once the job is fast.
-  pipeline:
-    needs: changes
-    if: needs.changes.outputs.pipeline == 'true' && github.event_name == 'push'
-    uses: ./.github/workflows/pipeline.yml
 
   spock:
     needs: changes
