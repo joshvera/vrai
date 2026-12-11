@@ -638,6 +638,12 @@ inductive MRecv (L : Layout) (F : Fr) : Expr → Nat → Var → MHow → Prop
 
 /-! ## The relation -/
 
+/-- The receiver of a read, the handle it runs on and the path of its part (`readRecv`). -/
+inductive RdAt (L : Layout) (F : Fr) : Expr → Var → List PathV → Prop
+  | one {e : Expr} {hv : Var} : L.multi = false → Recv L.cf0 F.sh e hv → RdAt L F e hv []
+  | many {e : Expr} {c : Nat} {h : Var} : L.multi = true → MRecv L F e c h (.inl none) →
+      RdAt L F e F.live (L.pre c)
+
 /-- `Tr L S F k s t`: in the frame `F`, the step `s` translates to the term `t`, whose new
 variables are `k` or later, with every expression that must be clean `Clean` in `S`. -/
 inductive Tr (L : Layout) (S : List FnReq) : Fr → Nat → Step → ITm → Prop
@@ -757,6 +763,25 @@ inductive Tr (L : Layout) (S : List FnReq) : Fr → Nat → Step → ITm → Pro
       (cs.map (·.2)).Nodup →
       Tr L S { F with sh := ctorShapes h F.sh cs, ctor := none } k rest t →
       Tr L S F k (.bind l a args ks) (ctorTerm F.fr cs t)
+  /-- `if r(recv, rest..) { .. } else { .. }` with `r` a read: the read's arguments, the read,
+  then the branch on its value. -/
+  | rdIte {F : Fr} {k : Nat} {cnd : Expr} {nm : OpName} {recv : Expr} {rest : List Expr}
+      {hv : Var} {pre : List PathV} {av x b : Var} {st se : Step} {t e : ITm} :
+      L.readCall cnd = some (nm, recv, rest) → RdAt L F recv hv pre →
+      (∀ e ∈ rest, Clean L.cf S F.sh.view e) → k ≤ av → av < x → x < b →
+      Tr L S F (b + 1) st t → Tr L S F (b + 1) se e →
+      Tr L S F k (.ite cnd st se)
+        (.act av (.rargs rest) [F.fr]
+          (.rd x nm pre hv [av] (.act b .asBool [x] (.ite .isTrue b t e))))
+  /-- `let l = r(recv, rest..)` with `r` a read: `l` is data. -/
+  | rdLet {F : Fr} {k : Nat} {l : LocalId} {v : Expr} {nm : OpName} {recv : Expr}
+      {rest : List Expr} {hv : Var} {pre : List PathV} {av x : Var} {ks : Step} {t : ITm} :
+      L.readCall v = some (nm, recv, rest) → RdAt L F recv hv pre →
+      (∀ e ∈ rest, Clean L.cf S F.sh.view e) → k ≤ av → av < x →
+      Tr L S { F with sh := F.sh.set l .data } (x + 1) ks t →
+      Tr L S F k (.let_ l v ks)
+        (.act av (.rargs rest) [F.fr]
+          (.rd x nm pre hv [av] (.act F.fr (.put l .data) [F.fr, x] t)))
 
 /-- A translation with variables past `k` is one with variables past any earlier bound. -/
 theorem Tr.mono {S : List FnReq} {F : Fr} {k : Nat} {s : Step} {t : ITm} (h : Tr L S F k s t) :
@@ -793,6 +818,10 @@ theorem Tr.mono {S : List FnReq} {F : Fr} {k : Nat} {s : Step} {t : ITm} (h : Tr
   | mop hm hmk hn hi hr hc h1 h2 h3 h4 hk' _ =>
     intro k0 hk; exact .mop hm hmk hn hi hr hc (Nat.le_trans hk h1) h2 h3 h4 hk'
   | mctor hm hmk hn hct hb hl hnd _ ih => intro k0 hk; exact .mctor hm hmk hn hct hb hl hnd (ih hk)
+  | rdIte hc hr hcl hav hx hb h1 h2 _ _ =>
+    intro k0 hk; exact .rdIte hc hr hcl (Nat.le_trans hk hav) hx hb h1 h2
+  | rdLet hc hr hcl hav hx h1 _ =>
+    intro k0 hk; exact .rdLet hc hr hcl (Nat.le_trans hk hav) hx h1
 
 /-! ## Several carrier fields: the translator's helpers -/
 
@@ -1098,6 +1127,64 @@ theorem multiRecv_spec {e : Expr} {st : List FnReq} {k : Nat}
     · xs at h
   · xs at h
 
+theorem readRecv_spec {e : Expr} {st : List FnReq} {k : Nat}
+    {r : ((Var × List PathV) × List FnReq) × Nat} (h : Ok (readRecv L F e) st k r) :
+    ∃ hv pre, r = (((hv, pre), st), k) ∧ RdAt L F e hv pre := by
+  unfold readRecv at h
+  cases hm : L.multi with
+  | true =>
+    simp only [hm, ite_true] at h
+    rw [X.bind_ok] at h
+    obtain ⟨⟨c, hh, how⟩, st1, k1, h1, h⟩ := h
+    obtain ⟨c', hh', how', hr1, hrecv⟩ := multiRecv_spec h1
+    cases hr1
+    cases how with
+    | inl key =>
+      cases key with
+      | none =>
+        simp only [X.pure_ok] at h
+        exact ⟨_, _, h, .many hm hrecv⟩
+      | some _ => simp only [X.throw_ok] at h
+    | inr _ => simp only [X.throw_ok] at h
+  | false =>
+    simp only [hm, Bool.false_eq_true, ite_false] at h
+    rw [X.bind_ok] at h
+    obtain ⟨⟨hv, key⟩, st1, k1, h1, h⟩ := h
+    obtain ⟨hv', key', hr1, hn, _⟩ := receiver_spec h1
+    cases hr1
+    cases key with
+    | none =>
+      simp only [X.pure_ok] at h
+      exact ⟨_, _, h, .one hm (hn rfl)⟩
+    | some _ => simp only [X.throw_ok] at h
+
+theorem readPre_spec {recv : Expr} {rest : List Expr} {st : List FnReq} {k : Nat}
+    {r : ((Var × List PathV) × List FnReq) × Nat} (h : Ok (readPre L F recv rest) st k r) :
+    ∃ hv pre st', r = (((hv, pre), st'), k) ∧ st ⊆ st' ∧ RdAt L F recv hv pre ∧
+      ∀ S, st' ⊆ S → ∀ e ∈ rest, Clean L.cf S F.sh.view e := by
+  unfold readPre at h
+  rw [X.bind_ok] at h
+  obtain ⟨⟨hv, pre⟩, st1, k1, h1, h⟩ := h
+  obtain ⟨hv', pre', hr1, hrd⟩ := readRecv_spec h1
+  cases hr1
+  rw [X.bind_ok] at h
+  obtain ⟨_, st2, k2, h2, h⟩ := h
+  refine (X.forIn_spec
+    (R := fun S (e : Expr) (_ _ : PUnit) => Clean L.cf S F.sh.view e)
+    (fun S S' p _ _ hS hp => hp.mono hS) ?_ _ _ _ _ _ h2).elim ?_
+  rotate_left
+  · rintro _ ⟨st2', hr2, hs2, hq2⟩
+    cases hr2
+    rw [X.pure_ok] at h
+    exact ⟨_, _, _, h, hs2, hrd, fun S hS =>
+      Fold.unit (R := fun e => Clean L.cf S F.sh.view e) (hq2 S hS)⟩
+  · intro e _ st k r h
+    xs at h
+    obtain ⟨_, st1, _, h1, rfl⟩ := h
+    obtain ⟨st', hr, hs, hq⟩ := needClean_spec h1
+    cases hr
+    exact ⟨_, _, rfl, hs, fun S hS => hq S hS⟩
+
 theorem X.lift_ok {α : Type} {m : TM α} {st : List FnReq} {k : Nat} {r : (α × List FnReq) × Nat} :
     Ok (_root_.liftM m : X α) st k r ↔ ∃ a k', m k = .ok (a, k') ∧ r = ((a, st), k') := by
   show (do let (a, k') ← m k; pure ((a, st), k')) = Except.ok r ↔ _
@@ -1295,6 +1382,24 @@ theorem trStep_ok : ∀ n, TrOK L n
       exact ⟨List.Subset.refl _, Nat.le_succ _, fun S _ => .stop⟩
     | let_ l v ks =>
       rw [trStep] at h
+      cases hrc : L.readCall v with
+      | some r =>
+        obtain ⟨nm, recv, rest⟩ := r
+        simp only [hrc] at h
+        rw [X.bind_ok] at h
+        obtain ⟨⟨hv, pre⟩, st1, k1, h1, h⟩ := h
+        obtain ⟨_, _, _, hr1, hs1, hrd, hq1⟩ := readPre_spec h1
+        cases hr1
+        xs at h
+        obtain ⟨av, _, _, hf1, x, _, _, hf2, t1, st2, k2, h2, hr⟩ := h
+        cases hf1
+        cases hf2
+        cases hr
+        obtain ⟨hs2, hk2, hq2⟩ := ih _ _ _ _ _ _ _ h2
+        exact ⟨hs1.trans hs2, by omega, fun S hS =>
+          .rdLet hrc hrd (hq1 S (hs2.trans hS)) (Nat.le_refl _) (Nat.lt_succ_self _) (hq2 S hS)⟩
+      | none =>
+      simp only [hrc] at h
       xs at h
       obtain ⟨shp, st1, k1, h1, t1, st2, k2, h2, hr⟩ := h
       cases hr
@@ -1332,6 +1437,27 @@ theorem trStep_ok : ∀ n, TrOK L n
           .any (by simpa using hbs) (Nat.le_refl _) hlen (hq S hS)⟩
     | ite c st se =>
       rw [trStep] at h
+      cases hrc : L.readCall c with
+      | some r =>
+        obtain ⟨nm, recv, rest⟩ := r
+        simp only [hrc] at h
+        rw [X.bind_ok] at h
+        obtain ⟨⟨hv, pre⟩, st1, k1, h1, h⟩ := h
+        obtain ⟨_, _, _, hr1, hs1, hrd, hq1⟩ := readPre_spec h1
+        cases hr1
+        xs at h
+        obtain ⟨av, _, _, hf1, x, _, _, hf2, b, _, _, hf3, t1, st2, k2, h2, t2, st3, k3, h3, hr⟩ := h
+        cases hf1
+        cases hf2
+        cases hf3
+        cases hr
+        obtain ⟨hs2, hk2, hq2⟩ := ih _ _ _ _ _ _ _ h2
+        obtain ⟨hs3, hk3, hq3⟩ := ih _ _ _ _ _ _ _ h3
+        exact ⟨hs1.trans (hs2.trans hs3), by omega, fun S hS =>
+          .rdIte hrc hrd (hq1 S (hs2.trans (hs3.trans hS))) (Nat.le_refl _) (Nat.lt_succ_self _)
+            (Nat.lt_succ_self _) (hq2 S (hs3.trans hS)) ((hq3 S hS).mono hk2)⟩
+      | none =>
+      simp only [hrc] at h
       xs at h
       obtain ⟨_, st1, k1, h1, b, st1', k1', hf, t1, st2, k2, h2, t2, st3, k3, h3, hr⟩ := h
       obtain ⟨_, hr1, hs1, hq1⟩ := needClean_spec h1

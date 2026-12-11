@@ -193,7 +193,7 @@ fn f() -> Int { self.pc[p].0.1.len() + f(a, b: 2,)(3) + State::step(x) }
 Parentheses, tuples and sequences
 ================================================================================
 
-fn f() -> Int { ((a), (a,), (a, b), [], [a, b,]) }
+fn f() -> Int { ((a), (a, b,), (a, b), [], [a, b,]) }
 
 --------------------------------------------------------------------------------
 
@@ -207,6 +207,7 @@ fn f() -> Int { ((a), (a,), (a, b), [], [a, b,]) }
         (parenthesized_expression
           (identifier))
         (tuple_expression
+          (identifier)
           (identifier))
         (tuple_expression
           (identifier)

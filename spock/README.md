@@ -49,7 +49,8 @@ run the whole loop against SQLite, RxJS and lru-cache.
   processes or values. A failed inductive obligation produces a CTI; bounded reachability
   triage may exhibit a real bug, or leave its reachability unresolved.
 - **A separate TLC parity oracle** compares actual verdicts and states against the
-  translated TLA+ examples; historical corpus results are not a fresh release-wide proof.
+  translated TLA+ examples. CI holds every push to TLC's answers on all pairs, recorded in
+  [`specs/tlc_answers.json`](specs/tlc_answers.json) with the TLC build and Examples commit.
 - **A defined meaning.** Core semantics and temporal operators are mechanized in Lean 4,
   in [`formal/TypedTLA`](formal/TypedTLA/). That meta-theory is not a verification of the
   Rust checker or a theorem about every newer surface feature.
