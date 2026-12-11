@@ -5,7 +5,7 @@ endif
 
 syntax case match
 syntax iskeyword 48-57,65-90,_,97-122
-syntax keyword spockDeclaration action const fn impl model spec struct type use
+syntax keyword spockDeclaration action const fn impl model spec struct trait type use
 syntax keyword spockControl all any as choose else exists for if in let match require
 syntax keyword spockSelf self
 syntax keyword spockBoolean true false
@@ -13,7 +13,7 @@ syntax keyword spockType Bool Int Nat Set Map Seq Option Temporal Fairness Self 
 syntax keyword spockConstructor Some None
 syntax match spockFunction "\<[A-Za-z_][A-Za-z0-9_]*\>\ze\s*("
 syntax match spockBuiltin "\<\%(always\|eventually\|leads_to\|weakly_fair\|strongly_fair\|enabled\|steps_to\|maps\|one_of\|possibly\|possibly_fair\|inevitably\|within\|once\|historically\|previously\|weak_previously\|prev_distinct\|since\|almost_surely\)\>\ze\s*("
-syntax match spockSetting "\<\%(init\|next\|assumptions\|invariants\|inductive\|step_properties\|constraints\|step_constraints\|properties\|fairness\|symmetry\|view\|deadlock\|terminal\|hidden\|expect\)\>\ze\s*=\%([=>]\)\@!"
+syntax match spockSetting "\<\%(init\|next\|assumptions\|invariants\|inductive\|step_properties\|constraints\|step_constraints\|properties\|fairness\|rankings\|symmetry\|view\|deadlock\|terminal\|hidden\|inputs\|environment\|log\|expect\)\>\ze\s*=\%([=>]\)\@!"
 syntax match spockNumber "\<[0-9][0-9_]*\%([iu]\%(8\|16\|32\|64\)\)\?\>"
 syntax match spockDelimiter "[{}()\[\],;:.]"
 syntax match spockOperator "\v(\.\.\=|\=\=\>|\:\:|\.\.|\-\>|\=\>|\=\=|\!\=|\<\=|\>\=|\&\&|\|\||\+\+|\<|\>|\=|\!|\||\&|\^|\+|\-|\*|\/|\%)"
@@ -22,9 +22,9 @@ syntax match spockFunctionName "[A-Za-z_][A-Za-z0-9_]*" contained
 syntax match spockTypeName "[A-Za-z_][A-Za-z0-9_]*" contained
 syntax match spockModelName "[A-Za-z_][A-Za-z0-9_]*" contained
 syntax match spockConstantName "[A-Za-z_][A-Za-z0-9_]*" contained
-syntax match spockModuleName "[A-Za-z_][A-Za-z0-9_]*\%(/[A-Za-z_][A-Za-z0-9_]*\)*" contained
+syntax match spockModuleName "[A-Za-z_][A-Za-z0-9_]*\%(::[A-Za-z_][A-Za-z0-9_]*\)*" contained
 syntax keyword spockDeclaration fn action nextgroup=spockFunctionName skipwhite
-syntax keyword spockDeclaration struct type impl nextgroup=spockTypeName skipwhite
+syntax keyword spockDeclaration struct type trait impl nextgroup=spockTypeName skipwhite
 syntax keyword spockDeclaration model spec nextgroup=spockModelName skipwhite
 syntax keyword spockDeclaration const nextgroup=spockConstantName skipwhite
 syntax keyword spockDeclaration use nextgroup=spockModuleName skipwhite

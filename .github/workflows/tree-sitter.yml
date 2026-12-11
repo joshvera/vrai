@@ -1,0 +1,50 @@
+name: tree-sitter
+# The editor grammar (spock/editors/tree-sitter-spock) against the real parser. The editors'
+# bun tests compare its keywords and punctuation with the lexer and check that the generated
+# regex syntaxes and Neovim query copies are current; `tree-sitter test` runs its corpus and
+# highlight tests; its acceptance gate (scripts/acceptance.mjs) fails when src/ is stale, when
+# a corpus input is not Spock, or when any .spock file in the repository that the Rust parser
+# accepts parses with an ERROR or MISSING node. The Rust parser's verdict comes from
+# spock_syntax's fmt_stdin example, so the job builds that one crate, not the CLI.
+on:
+  # Pull requests and pushes to main run it through gate.yml, which holds its paths.
+  workflow_call:
+  workflow_dispatch:
+jobs:
+  grammar:
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: oven-sh/setup-bun@v2
+      - uses: rhysd/action-setup-vim@v1
+        with:
+          neovim: true
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: spock
+      - name: tools
+        shell: bash
+        run: |
+          rustup toolchain install 1.97 --profile minimal
+          (cd spock && cargo +1.97 build --release -p spock_syntax --example fmt_stdin)
+          # The Tree-sitter CLI version package.json pins.
+          version=$(node -p "require('./spock/editors/tree-sitter-spock/package.json').devDependencies['tree-sitter-cli']")
+          npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/ts" "tree-sitter-cli@$version"
+          echo "$RUNNER_TEMP/ts/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: editor syntax tests
+        working-directory: spock/editors
+        run: |
+          bun install --frozen-lockfile --ignore-scripts
+          bun run typecheck
+          bun test
+      - name: grammar corpus and highlight tests
+        working-directory: spock/editors/tree-sitter-spock
+        run: tree-sitter test
+      - name: every accepted .spock file parses without ERROR or MISSING
+        run: |
+          node spock/editors/tree-sitter-spock/scripts/acceptance.mjs \
+            --spock spock/target/release/examples/fmt_stdin --root .

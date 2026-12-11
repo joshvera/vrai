@@ -41,6 +41,7 @@ jobs:
       surface: ${{ steps.filter.outputs.surface }}
       tlc-certificates: ${{ steps.filter.outputs.tlc-certificates }}
       verdicts: ${{ steps.filter.outputs.verdicts }}
+      tree-sitter: ${{ steps.filter.outputs.tree-sitter }}
     steps:
       - uses: actions/checkout@v5
       - uses: dorny/paths-filter@v3
@@ -121,6 +122,14 @@ jobs:
               - "ci/live_weak.spock.tail"
               - ".github/workflows/tlc-certificates.yml"
               - ".github/workflows/gate.yml"
+            tree-sitter:
+              - "spock/editors/**"
+              - "spock/crates/spock_syntax/**"
+              - "spock/crates/spock_types/src/lower.rs"
+              - "spock/redteam/frontend/deep_nesting.py"
+              - "**/*.spock"
+              - ".github/workflows/tree-sitter.yml"
+              - ".github/workflows/gate.yml"
             verdicts:
               - "spock/crates/**"
               - "spock/specs/**"
@@ -178,6 +187,11 @@ jobs:
     if: needs.changes.outputs.tlc-certificates == 'true'
     uses: ./.github/workflows/tlc-certificates.yml
 
+  tree-sitter:
+    needs: changes
+    if: needs.changes.outputs.tree-sitter == 'true'
+    uses: ./.github/workflows/tree-sitter.yml
+
   # The 62-model subset; the full set runs from verdicts.yml itself.
   verdicts:
     needs: changes
@@ -186,7 +200,7 @@ jobs:
 
   required:
     if: always()
-    needs: [changes, discipline, lean, parser-roundtrip, pipeline, spock, spockir, surface, tlc-certificates, verdicts]
+    needs: [changes, discipline, lean, parser-roundtrip, pipeline, spock, spockir, surface, tlc-certificates, tree-sitter, verdicts]
     runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     steps:
       - name: every suite passed or was skipped for its paths
