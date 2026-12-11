@@ -101,15 +101,6 @@ def succs (x : St) : List St :=
 theorem range_0_3 : makeRangeSet 0 3 = [.int 0, .int 1, .int 2, .int 3] := by decide
 theorem sorted_0_3 : sortVals [.int 0, .int 1, .int 2, .int 3] = [.int 0, .int 1, .int 2, .int 3] := by decide
 theorem canon_0_3 : canonSet [.int 0, .int 1, .int 2, .int 3] = [.int 0, .int 1, .int 2, .int 3] := by decide
-theorem range_0_0 : makeRangeSet 0 0 = [.int 0] := by decide
-theorem sorted_0_0 : sortVals [.int 0] = [.int 0] := by decide
-theorem canon_0_0 : canonSet [.int 0] = [.int 0] := by decide
-theorem range_0_1 : makeRangeSet 0 1 = [.int 0, .int 1] := by decide
-theorem sorted_0_1 : sortVals [.int 0, .int 1] = [.int 0, .int 1] := by decide
-theorem canon_0_1 : canonSet [.int 0, .int 1] = [.int 0, .int 1] := by decide
-theorem range_0_2 : makeRangeSet 0 2 = [.int 0, .int 1, .int 2] := by decide
-theorem sorted_0_2 : sortVals [.int 0, .int 1, .int 2] = [.int 0, .int 1, .int 2] := by decide
-theorem canon_0_2 : canonSet [.int 0, .int 1, .int 2] = [.int 0, .int 1, .int 2] := by decide
 theorem range_1_3 : makeRangeSet 1 3 = [.int 1, .int 2, .int 3] := by decide
 theorem sorted_1_3 : sortVals [.int 1, .int 2, .int 3] = [.int 1, .int 2, .int 3] := by decide
 theorem canon_1_3 : canonSet [.int 1, .int 2, .int 3] = [.int 1, .int 2, .int 3] := by decide
@@ -122,6 +113,15 @@ theorem canon_3_3 : canonSet [.int 3] = [.int 3] := by decide
 theorem range_4_3 : makeRangeSet 4 3 = [] := by decide
 theorem sorted_4_3 : sortVals [] = [] := by decide
 theorem canon_4_3 : canonSet [] = [] := by decide
+theorem range_0_0 : makeRangeSet 0 0 = [.int 0] := by decide
+theorem sorted_0_0 : sortVals [.int 0] = [.int 0] := by decide
+theorem canon_0_0 : canonSet [.int 0] = [.int 0] := by decide
+theorem range_0_1 : makeRangeSet 0 1 = [.int 0, .int 1] := by decide
+theorem sorted_0_1 : sortVals [.int 0, .int 1] = [.int 0, .int 1] := by decide
+theorem canon_0_1 : canonSet [.int 0, .int 1] = [.int 0, .int 1] := by decide
+theorem range_0_2 : makeRangeSet 0 2 = [.int 0, .int 1, .int 2] := by decide
+theorem sorted_0_2 : sortVals [.int 0, .int 1, .int 2] = [.int 0, .int 1, .int 2] := by decide
+theorem canon_0_2 : canonSet [.int 0, .int 1, .int 2] = [.int 0, .int 1, .int 2] := by decide
 theorem update_0_0 (v0 v1 v2 v3 v : Val) :
     updateMapEntries [(TypedTLA.Val.int 0, v0), (TypedTLA.Val.int 1, v1), (TypedTLA.Val.int 2, v2), (TypedTLA.Val.int 3, v3)] (TypedTLA.Val.int 0) v =
       [(TypedTLA.Val.int 0, v), (TypedTLA.Val.int 1, v1), (TypedTLA.Val.int 2, v2), (TypedTLA.Val.int 3, v3)] := by

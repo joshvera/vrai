@@ -117,21 +117,6 @@ def succs (x : St) : List St :=
 theorem range_0_5 : makeRangeSet 0 5 = [.int 0, .int 1, .int 2, .int 3, .int 4, .int 5] := by decide
 theorem sorted_0_5 : sortVals [.int 0, .int 1, .int 2, .int 3, .int 4, .int 5] = [.int 0, .int 1, .int 2, .int 3, .int 4, .int 5] := by decide
 theorem canon_0_5 : canonSet [.int 0, .int 1, .int 2, .int 3, .int 4, .int 5] = [.int 0, .int 1, .int 2, .int 3, .int 4, .int 5] := by decide
-theorem range_0_0 : makeRangeSet 0 0 = [.int 0] := by decide
-theorem sorted_0_0 : sortVals [.int 0] = [.int 0] := by decide
-theorem canon_0_0 : canonSet [.int 0] = [.int 0] := by decide
-theorem range_0_1 : makeRangeSet 0 1 = [.int 0, .int 1] := by decide
-theorem sorted_0_1 : sortVals [.int 0, .int 1] = [.int 0, .int 1] := by decide
-theorem canon_0_1 : canonSet [.int 0, .int 1] = [.int 0, .int 1] := by decide
-theorem range_0_2 : makeRangeSet 0 2 = [.int 0, .int 1, .int 2] := by decide
-theorem sorted_0_2 : sortVals [.int 0, .int 1, .int 2] = [.int 0, .int 1, .int 2] := by decide
-theorem canon_0_2 : canonSet [.int 0, .int 1, .int 2] = [.int 0, .int 1, .int 2] := by decide
-theorem range_0_3 : makeRangeSet 0 3 = [.int 0, .int 1, .int 2, .int 3] := by decide
-theorem sorted_0_3 : sortVals [.int 0, .int 1, .int 2, .int 3] = [.int 0, .int 1, .int 2, .int 3] := by decide
-theorem canon_0_3 : canonSet [.int 0, .int 1, .int 2, .int 3] = [.int 0, .int 1, .int 2, .int 3] := by decide
-theorem range_0_4 : makeRangeSet 0 4 = [.int 0, .int 1, .int 2, .int 3, .int 4] := by decide
-theorem sorted_0_4 : sortVals [.int 0, .int 1, .int 2, .int 3, .int 4] = [.int 0, .int 1, .int 2, .int 3, .int 4] := by decide
-theorem canon_0_4 : canonSet [.int 0, .int 1, .int 2, .int 3, .int 4] = [.int 0, .int 1, .int 2, .int 3, .int 4] := by decide
 theorem range_1_5 : makeRangeSet 1 5 = [.int 1, .int 2, .int 3, .int 4, .int 5] := by decide
 theorem sorted_1_5 : sortVals [.int 1, .int 2, .int 3, .int 4, .int 5] = [.int 1, .int 2, .int 3, .int 4, .int 5] := by decide
 theorem canon_1_5 : canonSet [.int 1, .int 2, .int 3, .int 4, .int 5] = [.int 1, .int 2, .int 3, .int 4, .int 5] := by decide
@@ -150,6 +135,21 @@ theorem canon_5_5 : canonSet [.int 5] = [.int 5] := by decide
 theorem range_6_5 : makeRangeSet 6 5 = [] := by decide
 theorem sorted_6_5 : sortVals [] = [] := by decide
 theorem canon_6_5 : canonSet [] = [] := by decide
+theorem range_0_0 : makeRangeSet 0 0 = [.int 0] := by decide
+theorem sorted_0_0 : sortVals [.int 0] = [.int 0] := by decide
+theorem canon_0_0 : canonSet [.int 0] = [.int 0] := by decide
+theorem range_0_1 : makeRangeSet 0 1 = [.int 0, .int 1] := by decide
+theorem sorted_0_1 : sortVals [.int 0, .int 1] = [.int 0, .int 1] := by decide
+theorem canon_0_1 : canonSet [.int 0, .int 1] = [.int 0, .int 1] := by decide
+theorem range_0_2 : makeRangeSet 0 2 = [.int 0, .int 1, .int 2] := by decide
+theorem sorted_0_2 : sortVals [.int 0, .int 1, .int 2] = [.int 0, .int 1, .int 2] := by decide
+theorem canon_0_2 : canonSet [.int 0, .int 1, .int 2] = [.int 0, .int 1, .int 2] := by decide
+theorem range_0_3 : makeRangeSet 0 3 = [.int 0, .int 1, .int 2, .int 3] := by decide
+theorem sorted_0_3 : sortVals [.int 0, .int 1, .int 2, .int 3] = [.int 0, .int 1, .int 2, .int 3] := by decide
+theorem canon_0_3 : canonSet [.int 0, .int 1, .int 2, .int 3] = [.int 0, .int 1, .int 2, .int 3] := by decide
+theorem range_0_4 : makeRangeSet 0 4 = [.int 0, .int 1, .int 2, .int 3, .int 4] := by decide
+theorem sorted_0_4 : sortVals [.int 0, .int 1, .int 2, .int 3, .int 4] = [.int 0, .int 1, .int 2, .int 3, .int 4] := by decide
+theorem canon_0_4 : canonSet [.int 0, .int 1, .int 2, .int 3, .int 4] = [.int 0, .int 1, .int 2, .int 3, .int 4] := by decide
 theorem update_0_0 (v0 v1 v2 v3 v4 v5 v : Val) :
     updateMapEntries [(TypedTLA.Val.int 0, v0), (TypedTLA.Val.int 1, v1), (TypedTLA.Val.int 2, v2), (TypedTLA.Val.int 3, v3), (TypedTLA.Val.int 4, v4), (TypedTLA.Val.int 5, v5)] (TypedTLA.Val.int 0) v =
       [(TypedTLA.Val.int 0, v), (TypedTLA.Val.int 1, v1), (TypedTLA.Val.int 2, v2), (TypedTLA.Val.int 3, v3), (TypedTLA.Val.int 4, v4), (TypedTLA.Val.int 5, v5)] := by

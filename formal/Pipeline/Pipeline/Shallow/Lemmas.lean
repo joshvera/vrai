@@ -26,4 +26,22 @@ theorem tag_orNot : (if p then (if q then r else l) else r) = if ¬p ∨ q then 
 theorem tag_and : (if p then (if q then r else l) else l) = if p ∧ q then r else l := by
   by_cases hp : p <;> by_cases hq : q <;> simp [hp, hq]
 
+/-! A witness in a list of successors under guards, as a disjunction of the guarded ones. -/
+
+section
+variable {α : Type} (P : α → Prop) (a : α) (l m : List α)
+
+theorem exists_mem_ite_nil (p : Prop) [Decidable p] :
+    (∃ y ∈ (if p then l else []), P y) ↔ (p ∧ ∃ y ∈ l, P y) := by
+  split <;> simp [*]
+
+theorem exists_mem_append : (∃ y ∈ l ++ m, P y) ↔ (∃ y ∈ l, P y) ∨ ∃ y ∈ m, P y := by
+  simp only [List.mem_append, or_and_right, exists_or]
+
+theorem exists_mem_cons : (∃ y ∈ a :: l, P y) ↔ P a ∨ ∃ y ∈ l, P y := by simp
+
+theorem exists_mem_nil : (∃ y ∈ ([] : List α), P y) ↔ False := by simp
+
+end
+
 end Pipeline.Shallow

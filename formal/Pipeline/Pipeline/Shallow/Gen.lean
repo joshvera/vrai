@@ -256,6 +256,19 @@ partial def Lay.enc (x : String) : Lay → String
   | .map es =>
     "(.map [" ++ ", ".intercalate (es.map fun (k, l) => s!"({reprStr k}, {l.enc x})") ++ "])"
 
+/-- `dec` as Lean source: each field, read off the value at `path`, Lean source of an
+`Option Val`; a field the value does not have reads as `0` or `false`. -/
+partial def Lay.dec (path : String) : Lay → List (String × String)
+  | .int n => [(n, s!"((({path}).bind Val.int?).getD 0)")]
+  | .bool n => [(n, s!"((({path}).bind Val.bool?).getD false)")]
+  | .unit => []
+  | .pair a b => a.dec s!"({path}).bind Val.fst?" ++ b.dec s!"({path}).bind Val.snd?"
+  | .sum t l r => (t, s!"((({path}).bind Val.tag?).getD false)") ::
+      ((l.map (·.dec s!"({path}).bind Val.left?")).getD [] ++
+        (r.map (·.dec s!"({path}).bind Val.right?")).getD [])
+  | .map es => (es.zip (List.range es.length)).flatMap fun ((_, l), i) =>
+      l.dec s!"({path}).bind (Val.entry? {i})"
+
 /-! ### Symbolic values -/
 
 /-- What evaluation met that the proof needs facts about: the literal ranges, and the ranges

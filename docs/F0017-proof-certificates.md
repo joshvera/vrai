@@ -467,7 +467,7 @@ Design [prop]. Everything specific to `four` in M2a and ML-L is of three kinds: 
 
 Slices, each a commit with its measurement: S1 assembly for safety; S2 layout; S3 derivation command and `four` safety regenerated, then N = 3 and 5; S4 liveness assembly and `elab` reading `rankings`; S5 `four`'s refinement and leads-to regenerated, and `sfr`; S6 `lock_hs/two_procs`.
 
-Implemented so far (S1 to S3, 2026-12-11):
+Implemented so far (S1 to S4b, 2026-12-11):
 
 - **S1.** `Pipeline/ShallowCert.lean`: `ShallowCert M` and `safeC`, proved once. The initial states are not a field: `ShallowCert` asks that `init` does not err, gives a state, and gives only states `enc x` with `C x ∧ I x` (`init_err`, `init_ne`, `init_inv`). `ShallowCert.InitList` derives these from a list, as M2a's hand-written `Four.lean` does.
 - **Deviation from 3.** The shallow model comes from a partial evaluator in the generator (`Pipeline/Shallow/Gen.lean`), not from a `sym_eval` command: it writes `succs`, `C`, `I` and `H` as Lean source, and the proof still rewrites with `sym_eval`, so the kernel checks that the model evaluates to the generated terms. The generator is not trusted; it is a second evaluator only in the sense that a mistake in it makes a proof fail.
@@ -482,6 +482,7 @@ Implemented so far (S1 to S3, 2026-12-11):
   | `six` | 6 | 24,576 | 89 s |
 
   Each file is about 200 lines with no proof specific to the model. Time roughly doubles per node: the consecution goals grow with the successors and the token position's values. Before S3c (initial states listed) the times were 12, 33 and 118 s, and `six` did not fit in memory.
+- **Leads-to (S4b).** `Pipeline/ShallowLeads.lean`: `ShallowLeads P Pe Qe` and `leadsToFC`, proved once, give `LeadsToFC` from a `ShallowCert` and one level of a ranking (§7): the premise and conclusion as predicates of `St` (`p_eq`, `q_eq`), a rank, the helper's successors (`helper_eq`), `dec` with `dec_enc`, and five conditions: the region `p ∧ ¬q` steps only into `p` (`stay`), the rank is not negative, the helper has a successor in the constraint (`en`), no step raises the rank (`edge_le`) and a helper step lowers it (`edge_lt`). All but `en` are universal over a list of successors. `en` need not exclude a stutter, since `edge_lt` does. `Pipeline/Surface/Rankings.lean` reads the model's `rankings`. The generator writes `Leads.lean` where a `leads_to` property has a ranking of one case and one level with a helper. It concludes `ElabLeadsToFC Gen.ewd998 m "liveness"` for `m` in `four`, `five`, `six`, with standard axioms (`small` has no liveness property). The leads-to conditions evaluate nothing, so their tactic drops `Small` and does not split on the token's position, except in `en` and `rank_nn`, where `grind` otherwise reaches its case-split limit at six nodes. `Leads.lean` takes 10 s, 17 s and 34 s at four, five and six nodes. Hand-written ML-L proof for comparison: 634 lines for `four` alone.
 
 **Dropped.** Rev 5's M1b (guarded models). M2e and X1, as in rev 5.
 
