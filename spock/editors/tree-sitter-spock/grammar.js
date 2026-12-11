@@ -205,6 +205,14 @@ module.exports = grammar({
     // `<A, B>` after a type's, a struct's, a trait's or `impl`'s name.
     type_parameters: $ => seq('<', commaSep1($._type_name), '>'),
 
+    // `<K, V: Crdt + Eq>`: an impl's type parameters, each with the pure traits it must have.
+    bounded_type_parameters: $ => seq('<', commaSep1($.type_parameter), '>'),
+
+    type_parameter: $ => seq(
+      field('name', $._type_name),
+      optional(seq(':', field('bound', $._type_name), repeat(seq('+', field('bound', $._type_name))))),
+    ),
+
     struct_declaration: $ => seq(
       'struct',
       field('name', $._type_name),
@@ -236,16 +244,29 @@ module.exports = grammar({
       field('body', $.trait_body),
     ),
 
-    trait_body: $ => seq('{', repeat(choice($.function_signature, $.action_signature)), '}'),
+    trait_body: $ => seq(
+      '{',
+      repeat(choice($.function_signature, $.action_signature, $.law_declaration)),
+      '}',
+    ),
+
+    // `law commutative(a: Self, b: Self) { a.merge(b) == b.merge(a) }`: an obligation on every
+    // impl of a pure trait. `law` is a keyword only here.
+    law_declaration: $ => seq(
+      'law',
+      field('name', $.identifier),
+      field('parameters', $.parameters),
+      field('body', $.block),
+    ),
 
     function_signature: $ => seq(optional('spec'), 'fn', $._signature, ';'),
 
     action_signature: $ => seq('action', $._signature, ';'),
 
-    // `impl State { .. }`, `impl<M> Net<M> for Bag<M> { .. }`.
+    // `impl State { .. }`, `impl<M> Net<M> for Bag<M> { .. }`, `impl<T: Crdt> Crdt for Lww<T>`.
     impl_declaration: $ => seq(
       'impl',
-      optional(field('type_parameters', $.type_parameters)),
+      optional(field('type_parameters', $.bounded_type_parameters)),
       optional(seq(
         field('trait', choice($._type_name, alias($.scoped_identifier, $.scoped_type_identifier))),
         optional(field('trait_arguments', $.type_arguments)),

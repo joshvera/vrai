@@ -1,0 +1,65 @@
+// SKETCH, does not parse: the Garage bucket model with pure traits, as proposed in README.md.
+// Only the parts that change from garage_bucket_templates.spock are shown.
+//
+// `trait` (pure) has only `fn` members and laws; it is used as a bound (`T: Crdt`), never as a
+// value type (`any Crdt` stays the effect form). One impl per (trait, type) in the program.
+// Calls resolve at instantiation and are stamped out as today, so the IR does not change.
+
+trait Crdt {
+    fn merge(self, o: Self) -> Self;
+
+    // Laws: obligations on every impl. `spock check` checks each on the values the model
+    // reaches (and on all values of a finite type); `spock prove` proves them for all values.
+    law commutative(a: Self, b: Self) { a.merge(b) == b.merge(a) }
+    law associative(a: Self, b: Self, c: Self) { a.merge(b).merge(c) == a.merge(b.merge(c)) }
+    law idempotent(a: Self) { a.merge(a) == a }
+}
+
+// Leaves: impls on built-in types, no wrappers (Garage: AutoCrdt for bool and u64).
+impl Crdt for Bool { fn merge(self, o: Bool) -> Bool { self || o } }
+impl Crdt for Int { fn merge(self, o: Int) -> Int { if o > self { o } else { self } } }
+impl<T> Crdt for Option<T> {                     // Garage: impl<T: Eq> Crdt for Option<T>
+    fn merge(self, o: Option<T>) -> Option<T> { if self == o { self } else { None } }
+}
+
+struct Lww<T> { ts: Int, v: T }
+impl<T: Crdt> Crdt for Lww<T> {                  // body checked once, against Crdt
+    fn merge(self, o: Lww<T>) -> Lww<T> {
+        if o.ts > self.ts { o } else { if o.ts < self.ts { self } else { Lww { ts: self.ts, v: self.v.merge(o.v) } } }
+    }
+}
+
+impl<K, V: Crdt> Crdt for Map<K, V> {            // pointwise; K is a finite domain
+    fn merge(self, o: Map<K, V>) -> Map<K, V> { { k -> self[k].merge(o[k]) for k: K } }
+}
+
+type Deletable<T> = | Present(T) | Deleted
+impl<T: Crdt> Crdt for Deletable<T> {
+    fn merge(self, o: Deletable<T>) -> Deletable<T> {
+        match self {
+            Deleted => Deleted,
+            Present(p) => match o { Deleted => Deleted, Present(q) => Present(p.merge(q)) },
+        }
+    }
+}
+
+struct Params {
+    aliases: Map<Alias, Lww<Bool>>,
+    quota: Lww<Int>,
+    website: Lww<Option<Doc>>,
+}
+impl Crdt for Params {
+    fn merge(self, o: Params) -> Params {
+        Params { aliases: self.aliases.merge(o.aliases), quota: self.quota.merge(o.quota), website: self.website.merge(o.website) }
+    }
+}
+
+// A generic free fn: the anti-entropy step for any CRDT row, reusable across Garage's tables
+// (bucket, key, object, version) with one definition.
+fn gossip<R, T: Crdt>(rows: Map<R, T>, from: R, to: R) -> Map<R, T> {
+    rows.update(to, rows[to].merge(rows[from]))
+}
+
+// The model then needs no law functions: the three laws of Crdt are obligations for Bool, Int,
+// Option<Doc>, Lww<Bool>, Lww<Int>, Lww<Option<Doc>>, Map<Alias, Lww<Bool>>, Params and
+// Deletable<Params>, the nine instances the model uses.

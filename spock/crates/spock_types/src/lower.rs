@@ -46,6 +46,7 @@ mod history;
 mod make;
 mod nat;
 mod probability;
+mod pure_impls;
 mod ranking;
 mod refine;
 pub(crate) mod traits;
@@ -145,7 +146,12 @@ pub(crate) fn lower_declarations(
     file: &ast::File,
     origin: &Origin<'_>,
 ) -> Result<ir::Program, Vec<Diagnostic>> {
-    let effects = crate::effects::Resolved::none(file);
+    let pure = crate::pure::desugar(file).map_err(|d| vec![d])?;
+    let mut effects = crate::effects::Resolved::none(file);
+    if let Some(p) = pure {
+        effects.file = std::borrow::Cow::Owned(p.file);
+        effects.pure = p.impls;
+    }
     lower_prepared(&effects, origin, None, HashMap::new(), None, true).map(|loaded| loaded.program)
 }
 
@@ -250,6 +256,9 @@ fn lower_prepared(
         mono_origin: HashMap::new(),
         mono_impls_done: HashSet::new(),
         pending_mono_bodies: Vec::new(),
+        builtin_impls: Vec::new(),
+        pure_impls: &resolved.pure,
+        bound_misses: HashMap::new(),
     };
     lowerer.run()?;
     for (name, site) in &resolved.ops {
@@ -323,7 +332,20 @@ fn lower_prepared(
             return Err(ordered);
         }
     }
-    let warnings = symmetry_site.map(|site| site.warnings(&lowerer.program)).unwrap_or_default();
+    let mut warnings =
+        symmetry_site.map(|site| site.warnings(&lowerer.program)).unwrap_or_default();
+    let model_name = lowerer.model.as_ref().map(|m| m.name.text.clone());
+    for (laws, span, message) in &resolved.law_skips {
+        if model_name.as_deref() == Some(laws.as_str()) {
+            let fix = "make the type's values fewer (a smaller range or fewer atoms in the model)"
+                .to_owned();
+            let verify = "the laws model then checks it: `spock check --model ..`".to_owned();
+            let diagnostic = Diagnostic::new(*span, message.clone())
+                .warning()
+                .note(*span, format!("fix: {fix}"));
+            warnings.push(crate::Warning { code: "law-unchecked", diagnostic, fix, verify });
+        }
+    }
     Ok(crate::Loaded { program: lowerer.program, expect: lowerer.expect, warnings })
 }
 
@@ -983,6 +1005,13 @@ struct Lowerer<'a> {
     mono_impls_done: HashSet<TypeId>,
     /// Worklist of monomorphized method bodies waiting to be lowered.
     pending_mono_bodies: Vec<MonoBody<'a>>,
+    /// Inherent impls on built-in types and aliases (`impl Bool`, `impl<T> Option<T>`), from
+    /// pure traits, stamped out per receiver type.
+    builtin_impls: Vec<(usize, &'a ast::ImplItem)>,
+    /// The file's impls of pure traits, for bounds.
+    pure_impls: &'a [crate::pure::PureImpl],
+    /// Why a generic impl did not apply to a struct instance: a bound it doesn't meet.
+    bound_misses: HashMap<TypeId, String>,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -2373,6 +2402,7 @@ impl<'a> Lowerer<'a> {
                 Item::Fn(f) => out.push((None, None, f)),
                 Item::Impl(i) => {
                     if !i.type_params.is_empty()
+                        || self.builtin_head(i)
                         || !i.trait_args.is_empty()
                         || !i.ty_args.is_empty()
                         || i.trait_path
@@ -2414,6 +2444,13 @@ impl<'a> Lowerer<'a> {
             self.in_unit(unit, |this| {
                 let file = this.unit().file;
                 for item in &file.items {
+                    if let Item::Impl(i) = item
+                        && this.builtin_head(i)
+                    {
+                        let unit = this.cur;
+                        this.builtin_impls.push((unit, i));
+                        continue;
+                    }
                     if let Item::Impl(i) = item
                         && i.trait_path.is_none()
                         && (!i.type_params.is_empty()
@@ -3860,10 +3897,13 @@ impl<'a> Lowerer<'a> {
                     );
                 }
                 _ => {
-                    return err(
-                        method.span,
-                        format!("{} has no method {name}", self.show(recv.ty)),
-                    );
+                    let miss = self.bound_misses.get(&id).cloned();
+                    return match self.pure_method(b, recv, method, args, span)? {
+                        Ok(e) => Ok(e),
+                        Err((recv, more)) => {
+                            err(method.span, no_method(&self.show(recv.ty), name, more.or(miss)))
+                        }
+                    };
                 }
             }
         }
@@ -3931,7 +3971,10 @@ impl<'a> Lowerer<'a> {
                 let ty = self.intern(Type::Set(t));
                 builtin(self, b, B::Elements, &[], ty, recv)
             }
-            _ => err(method.span, format!("{} has no method {name}", self.show(recv_ty))),
+            _ => match self.pure_method(b, recv, method, args, span)? {
+                Ok(e) => Ok(e),
+                Err((_, more)) => err(method.span, no_method(&self.show(recv_ty), name, more)),
+            },
         }
     }
 
@@ -7300,4 +7343,12 @@ fn overlap(a: &[ir::PathStep], b: &[ir::PathStep]) -> bool {
         }
     }
     true
+}
+
+/// `X has no method m`, with why an impl that has `m` didn't apply, if one didn't.
+fn no_method(ty: &str, name: &str, why: Option<String>) -> String {
+    match why {
+        Some(why) => format!("{ty} has no method {name}: {why}"),
+        None => format!("{ty} has no method {name}"),
+    }
 }

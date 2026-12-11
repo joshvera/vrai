@@ -1,0 +1,177 @@
+// The same Garage bucket model as garage_bucket_today.spock, written with the generics Spock
+// already has (Leo's 0.15: generic struct, type and impl, stamped out per use, no bounds).
+// `Lww<T>`, `LMap<K, V>` and `Del<T>` are written once and call `merge` on whatever T is: the
+// call is resolved only when a use instantiates T, as in a C++ template. What this needs, and
+// pure traits would remove:
+//   - wrapper structs for Bool, Int and Option<Doc>, since an impl can't name a built-in type;
+//   - a phantom struct `Laws<T>` and turbofish calls, since a free fn can't be generic, and
+//     `Lww::<MaxInt> { .. }` where a literal has no expected type (no inference);
+//   - nothing declares that T must have `merge`: `Lww<Int>` fails inside Lww's body
+//     ("`Int` has no method merge"), and nothing obliges each instance to meet the laws.
+// The Lean surface checker refuses all of this (a user type with type arguments, `::<..>`).
+
+type Replica;
+type Alias;
+type Doc;
+
+fn max(a: Int, b: Int) -> Int {
+    if a > b { a } else { b }
+}
+
+// ---- leaves: wrappers so that they can carry `merge` ----
+
+struct OrBool { v: Bool }
+impl OrBool { fn merge(self, o: OrBool) -> OrBool { OrBool { v: self.v || o.v } } }
+
+struct MaxInt { v: Int }
+impl MaxInt { fn merge(self, o: MaxInt) -> MaxInt { MaxInt { v: max(self.v, o.v) } } }
+
+struct EqDoc { v: Option<Doc> }
+impl EqDoc { fn merge(self, o: EqDoc) -> EqDoc { if self == o { self } else { EqDoc { v: None } } } }
+
+// ---- combinators, written once ----
+
+struct Lww<T> { ts: Int, v: T }
+impl<T> Lww<T> {
+    fn merge(self, o: Lww<T>) -> Lww<T> {
+        if o.ts > self.ts { o } else { if o.ts < self.ts { self } else { Lww { ts: self.ts, v: self.v.merge(o.v) } } }
+    }
+}
+
+struct LMap<K, V> { m: Map<K, V> }
+impl<K, V> LMap<K, V> {
+    fn merge(self, o: LMap<K, V>) -> LMap<K, V> { LMap { m: { k -> self.m[k].merge(o.m[k]) for k: K } } }
+}
+
+type Del<T> = | Present(T) | Deleted
+impl<T> Del<T> {
+    fn merge(self, o: Del<T>) -> Del<T> {
+        match self {
+            Deleted => Deleted,
+            Present(p) => match o { Deleted => Deleted, Present(q) => Present(p.merge(q)) },
+        }
+    }
+}
+
+struct Params {
+    aliases: LMap<Alias, Lww<OrBool>>,
+    quota: Lww<MaxInt>,
+    website: Lww<EqDoc>,
+}
+impl Params {
+    fn merge(self, o: Params) -> Params {
+        Params { aliases: self.aliases.merge(o.aliases), quota: self.quota.merge(o.quota), website: self.website.merge(o.website) }
+    }
+}
+
+// ---- laws, written once, instantiated by hand ----
+
+struct Laws<T> { unused: Option<T> }
+impl<T> Laws<T> {
+    fn commutative(a: T, b: T) -> Bool { a.merge(b) == b.merge(a) }
+    fn associative(a: T, b: T, c: T) -> Bool { a.merge(b).merge(c) == a.merge(b.merge(c)) }
+    fn idempotent(a: T) -> Bool { a.merge(a) == a }
+}
+
+struct State {
+    now: Int,
+    row: Map<Replica, Del<Params>>,
+}
+
+impl State {
+    action init() -> State {
+        let p = Params {
+            aliases: LMap { m: { k -> Lww { ts: 0, v: OrBool { v: false } } for k: Alias } },
+            quota: Lww { ts: 0, v: MaxInt { v: 0 } },
+            website: Lww { ts: 0, v: EqDoc { v: None } },
+        };
+        State { now: 0, row: { r -> Present(p) for r: Replica } }
+    }
+
+    action tick(self) -> State {
+        Self { ..self, now: self.now + 1 }
+    }
+
+    action set_quota(self, r: Replica, q: Int) -> State {
+        require let Present(p) = self.row[r];
+        let quota = Lww::<MaxInt> { ts: max(p.quota.ts + 1, self.now), v: MaxInt { v: q } };
+        Self { ..self, row: self.row.update(r, Present(Params { ..p, quota: quota })) }
+    }
+
+    action set_website(self, r: Replica, d: Option<Doc>) -> State {
+        require let Present(p) = self.row[r];
+        let website = Lww::<EqDoc> { ts: max(p.website.ts + 1, self.now), v: EqDoc { v: d } };
+        Self { ..self, row: self.row.update(r, Present(Params { ..p, website: website })) }
+    }
+
+    action set_alias(self, r: Replica, k: Alias, on: Bool) -> State {
+        require let Present(p) = self.row[r];
+        let e = Lww::<OrBool> { ts: max(p.aliases.m[k].ts + 1, self.now), v: OrBool { v: on } };
+        Self { ..self, row: self.row.update(r, Present(Params { ..p, aliases: LMap { m: p.aliases.m.update(k, e) } })) }
+    }
+
+    action delete(self, r: Replica) -> State {
+        Self { ..self, row: self.row.update(r, Deleted) }
+    }
+
+    action gossip(self, r: Replica, o: Replica) -> State {
+        Self { ..self, row: self.row.update(o, self.row[o].merge(self.row[r])) }
+    }
+
+    action next(self) -> State {
+        any {
+            self.tick(),
+            any r: Replica, q in {0, 1} { self.set_quota(r, q) },
+            any r: Replica, d: Doc { self.set_website(r, Some(d)) },
+            any r: Replica { self.set_website(r, None) },
+            any r: Replica, k: Alias, on: Bool { self.set_alias(r, k, on) },
+            any r: Replica { self.delete(r) },
+            any r: Replica, o: Replica { self.gossip(r, o) },
+        }
+    }
+
+    fn commutative(self) -> Bool {
+        all a: Replica, b: Replica { Laws::<Del<Params>>::commutative(self.row[a], self.row[b]) }
+    }
+
+    fn associative(self) -> Bool {
+        all a: Replica, b: Replica, c: Replica { Laws::<Del<Params>>::associative(self.row[a], self.row[b], self.row[c]) }
+    }
+
+    fn idempotent(self) -> Bool {
+        all a: Replica { Laws::<Del<Params>>::idempotent(self.row[a]) }
+    }
+
+    fn in_sync(self) -> Bool {
+        all a: Replica, b: Replica { self.row[a] == self.row[b] }
+    }
+
+    fn bounded(self) -> Bool {
+        self.now <= 1 && all r: Replica {
+            match self.row[r] {
+                Deleted => true,
+                Present(p) => p.quota.ts <= 2 && p.website.ts <= 2 && all k: Alias { p.aliases.m[k].ts <= 2 },
+            }
+        }
+    }
+
+    fn gossips(self, next: State) -> Bool {
+        next == self || exists r: Replica, o: Replica { steps_to(self.gossip(r, o), next) }
+    }
+
+    fn convergence() -> Temporal {
+        eventually(always(State::gossips)) ==> always(eventually(State::in_sync))
+    }
+}
+
+model mc {
+    type Replica = {r1, r2};
+    type Alias = {a1};
+    type Doc = {d1, d2};
+    init = State::init;
+    next = State::next;
+    invariants = [State::commutative, State::associative, State::idempotent];
+    constraints = [State::bounded];
+    properties = [State::convergence];
+    fairness = [all r: Replica, o: Replica { weakly_fair(|s: State| s.gossip(r, o)) }];
+}

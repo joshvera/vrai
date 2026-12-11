@@ -1,0 +1,15 @@
+# Exact values and exact errors. Both sides name an error by its kind; the drivers map each
+# side's own message onto these names (driver.py ERRORS, DiffoOps.errorText).
+[comparison]
+values = "exact"
+errors = "exact"
+
+[declared_errors]
+add = ["Overflow"]
+sub = ["Overflow"]
+mul = ["Overflow"]
+div = ["Overflow", "DivisionByZero"]
+rem = ["Overflow", "DivisionByZero"]
+lt = []
+le = []
+neg = ["Overflow"]

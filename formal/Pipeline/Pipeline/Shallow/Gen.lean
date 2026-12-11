@@ -246,6 +246,16 @@ partial def Lay.fields : Lay → List (String × Bool)
   | .sum t l r => (t, false) :: ((l.map Lay.fields).getD [] ++ (r.map Lay.fields).getD [])
   | .map es => es.flatMap (·.2.fields)
 
+/-- A sum in the layout whose payload has fields: a constructor's arguments, or the tag of a
+variant of more than two constructors. -/
+partial def Lay.hasPayload : Lay → Bool
+  | .pair a b => a.hasPayload || b.hasPayload
+  | .sum _ l r => [l, r].any fun
+    | some p => !p.fields.isEmpty
+    | none => false
+  | .map es => es.any (·.2.hasPayload)
+  | _ => false
+
 /-- `enc` as Lean source, at the structure variable `x`. -/
 partial def Lay.enc (x : String) : Lay → String
   | .int n => s!"(.int {x}.{n})"
@@ -296,6 +306,18 @@ inductive SV where
   | set (es : List (T × Val))
   deriving Inhabited
 
+/-- The shape of a symbolic value, for errors. -/
+partial def SV.shape : SV → String
+  | .int _ => "int"
+  | .bool _ => "bool"
+  | .unit => "unit"
+  | .pair a b => s!"({a.shape}, {b.shape})"
+  | .inl a => s!"inl {a.shape}"
+  | .inr a => s!"inr {a.shape}"
+  | .tag _ l r => s!"tag[{l.shape} | {r.shape}]"
+  | .map es => s!"map{es.length}"
+  | .set es => s!"set{es.length}"
+
 /-- A concrete value as a symbolic one. -/
 partial def SV.ofVal : Val → SV
   | .int n => .int (.lit n)
@@ -328,6 +350,19 @@ partial def Lay.sv : Lay → SV
   | .sum t l r => .tag (.bfld t) (l.getD .unit).sv (r.getD .unit).sv
   | .map es => .map (es.map fun (k, l) => (k, l.sv))
 
+/-- `v` where `c` holds, else the default of each of its fields (`0`, `false`): the payload of
+a constructor that may not be the one, so that a state's fields of the other constructor are
+the defaults, as `Lay.assign` gives them for a known constructor. -/
+partial def guardSV (c : T) : SV → SV
+  | .int t => .int (T.mkIte c t (.lit 0))
+  | .bool t => .bool (T.mkIte c t (.blit false))
+  | .pair a b => .pair (guardSV c a) (guardSV c b)
+  | .inl a => .inl (guardSV c a)
+  | .inr a => .inr (guardSV c a)
+  | .tag b l r => .tag (T.mkIte c b (.blit false)) (guardSV c l) (guardSV c r)
+  | .map es => .map (es.map fun (k, v) => (k, guardSV c v))
+  | v => v
+
 /-- The field assignments that lay out a symbolic value as a state: `(name, source)`. -/
 partial def Lay.assign (x : String) : Lay → SV → Except String (List (String × String))
   | .int n, .int t => pure [(n, T.int x t)]
@@ -337,7 +372,8 @@ partial def Lay.assign (x : String) : Lay → SV → Except String (List (String
   | .pair a b, .pair u v => return (← a.assign x u) ++ (← b.assign x v)
   | .sum t l r, .inl u => return (t, "false") :: ((← side l u) ++ (← junk r))
   | .sum t l r, .inr u => return (t, "true") :: ((← junk l) ++ (← side r u))
-  | .sum t l r, .tag b u v => return (t, T.bool x b) :: ((← side l u) ++ (← side r v))
+  | .sum t l r, .tag b u v =>
+    return (t, T.bool x b) :: ((← side l (guardSV (T.mkNot b) u)) ++ (← side r (guardSV b v)))
   | .map es, .map vs => do
     unless es.length == vs.length do throw "a map whose keys change"
     return (← (es.zip vs).mapM fun ((_, l), (_, v)) => l.assign x v).flatten
@@ -374,7 +410,11 @@ partial def merge (c : T) : SV → SV → G SV
     return .map (← (es.zip es').mapM fun ((k, a), (_, b)) => return (k, ← merge c a b))
   | .set es, .set es' => pure (.set (setJoin (es.map fun (g, v) => (T.mkAnd c g, v))
       (es'.map fun (g, v) => (T.mkAnd (T.mkNot c) g, v))))
-  | _, _ => throw "an `if` over values of different shapes"
+  -- `false` is what `elab` gives a match's other arms where it reads one constructor's
+  -- payload (under a guard that the constructor is the one): the payload is the value
+  | a, .bool (.blit false) => pure a
+  | .bool (.blit false), b => pure b
+  | a, b => throw s!"an `if` over values of different shapes: {a.shape} and {b.shape}"
 where
   setJoin (a b : List (T × Val)) : List (T × Val) := b.foldl (fun acc (g, v) => ins acc g v) a
   ins (acc : List (T × Val)) (g : T) (v : Val) : List (T × Val) :=
@@ -504,9 +544,7 @@ partial def ev (c : Ctx) : Expr → G SV
   | .setEmpty => pure (.set [])
   | .setInsert e s => do
     let some v := (← ev c e).toVal? | throw "a set element that is not concrete"
-    merge T.tt (.set [(T.tt, v)]) (← ev c s) <&> fun
-      | .set es => .set es
-      | w => w
+    return .set (merge.setJoin [(T.tt, v)] (← asSet (← ev c s)))
   | .rangeSet lo hi => do rangeSV c (← asInt (← ev c lo)) (← asInt (← ev c hi))
   | .mem e s => do
     let v ← ev c e
@@ -514,7 +552,8 @@ partial def ev (c : Ctx) : Expr → G SV
     let t ← es.foldlM (fun (acc : T) (g, w) => do
       return T.mkOr acc (T.mkAnd g (← svEq v (SV.ofVal w)))) T.ff
     return .bool t
-  | .setUnion a b => do merge T.tt (← ev c a) (← ev c b) <&> id
+  | .setUnion a b => do
+    return .set (merge.setJoin (← asSet (← ev c a)) (← asSet (← ev c b)))
   | .setInter a b => do
     let es ← asSet (← ev c a); let es' ← asSet (← ev c b)
     return .set (es.filterMap fun (g, v) => (es'.find? fun (_, w) => decide (w = v)).map
