@@ -60,7 +60,7 @@ def mapLitE (acc : TypedTLA.Expr) : List TypedTLA.Expr → List TypedTLA.Expr �
 
 variable {C : Cx} {N : Nat} {sc : Scope}
 
-theorem eval_mapLit {kt vt : TyId} {m fuel : Nat} {δ : FnEnv} {ρ : ValEnv} {env : Env}
+theorem eval_mapLit {kt vt : TyId} {m fuel : Nat} {δ : GEnv C fuel} {ρ : ValEnv} {env : Env}
     (hR : Rel C N sc ρ env) :
     ∀ {es : List (SpockIR.Expr × SpockIR.Expr)} {tks tvs : List TypedTLA.Expr}
       {acc : TypedTLA.Expr} {out : List (IVal × IVal)} {w : IVal},

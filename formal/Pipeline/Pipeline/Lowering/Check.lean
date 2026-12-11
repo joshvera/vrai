@@ -62,12 +62,13 @@ theorem checkLowering_sound {c : SpockIR.Ctx} {E : Model} (h : checkLowering c E
   unfold checkLowering at h
   split at h
   · next C hC =>
-    have hc : C.c = c := by
-      unfold mkCx at hC; split at hC <;> cases hC; rfl
+    have hc : C.c = c ∧ C.recs = [] := by
+      unfold mkCx at hC; split at hC <;> cases hC; exact ⟨rfl, rfl⟩
+    obtain ⟨hc, hr⟩ := hc
     subst hc
     split at h
     · next L hL =>
-      exact (safeC_iff h).1 (lifted_safe hL hS)
+      exact (safeC_iff h).1 (lifted_safe hr hL hS)
     · cases h
   · cases h
 
