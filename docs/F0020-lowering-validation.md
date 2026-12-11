@@ -2,7 +2,7 @@
 
 Status: implemented and proved end to end for a growing subset. The spike (unproved lift and
 normaliser) still runs for every model; the proved check (`checkLowering`, section "Proved
-check") passes for 138 corpus models, listed in `ci/lowercheck_proved.txt`.
+check") passes for 140 corpus models, listed in `ci/lowercheck_proved.txt`.
 
 ## Purpose and scope
 
@@ -137,7 +137,7 @@ checker right about the IR is right about `E`. Nothing is claimed when the IR ve
 **CI.** `ci/lowercheck.py --proved ci/lowercheck_proved.txt` fails unless the proved check
 passes for exactly the listed models.
 
-**Coverage today.** 138 of 238 models pass. Of the rest, 5 lift and are compared: 3 differ in `next` (match steps with nested
+**Coverage today.** 140 of 240 models pass (main added `stock_ledger`, whose two models pass). Of the rest, 5 lift and are compared: 3 differ in `next` (match steps with nested
 patterns, which the lift unfolds differently), 2 in normalisation. 95 are refused by the lift
 (`next` 38, `init` 32, invariants 19, assumptions 6). The refused code uses, most often: `len`
 on sets of integers, ranges, structs and tuples (by recursion in `elabModel`), `subsets`,
