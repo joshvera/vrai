@@ -1,0 +1,33 @@
+// F0017 ML-S, enabledness under constraints (§3): in `cut`, `inc` steps from x = 0 only to a
+// state the constraint excludes. The engine counts it enabled there, so `spock check` passes
+// `eventually(x == 5)` of a model whose one behavior stutters at 0. In the constrained system
+// `inc` is not enabled: the node rule (VC 2) fails, and `agree` is false. `free` is the model
+// without the constraint, which the same ranking certifies.
+struct State { x: Int }
+
+impl State {
+    action init() -> State { State { x: 0 } }
+    action inc(self) -> State { require self.x < 5; Self { x: self.x + 1 } }
+    action next(self) -> State { self.inc() }
+
+    fn c(self) -> Bool { self.x <= 0 }
+    fn bounded(self) -> Bool { self.x >= 0 && self.x <= 5 }
+    fn done(self) -> Bool { self.x == 5 }
+    fn left(self) -> Int { 5 - self.x }
+    fn live() -> Temporal { eventually(State::done) }
+}
+
+spec main { init = State::init; next = State::next; fairness = [weakly_fair(State::inc)]; }
+
+model free {
+    spec = main;
+    invariants = [State::bounded];
+    properties = [State::live];
+    rankings = [ranking(State::live, [(State::left, State::inc)])];
+    deadlock = false;
+}
+
+model cut {
+    ..free;
+    constraints = [State::c];
+}

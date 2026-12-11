@@ -11,11 +11,13 @@ impl State {
     action init() -> State { State { n: 0 } }
     action next(self) -> State { Self { n: self.n + 1 } }
     fn safe(self) -> Bool { self.n >= 0 }
+    fn small(self) -> Bool { self.n <= 1000 }
 }
 model counter {
     init = State::init;
     next = State::next;
     invariants = [State::safe];
+    constraints = [State::small];
     deadlock = false;
 }
 "#;

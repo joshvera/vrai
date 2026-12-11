@@ -7,7 +7,8 @@ use crate::source::Source;
 use rustc_hash::{FxHashMap, FxHashSet};
 use spock_ir::{
     ActionId, BinOp, Builtin, ConstId, Domain, Expr, ExprKind, FnId, LocalId, PathStep, Pattern,
-    Program, Span, Step, Temporal, Ty, Type, TypeDefKind, TypeId, UnOp,
+    Program, Span, Step, SubActionRule, Temporal, Ty, Type, TypeDefKind, TypeId, UnOp, Vc,
+    sub_action,
 };
 
 /// An encoding error (unsupported construct or invalid model for SMT).
@@ -174,11 +175,37 @@ pub struct Encoded<'p> {
     pub constraints: Vec<NamedPred>,
     /// Step constraints (`step_constraints = [...]`), enforced during `--symbolic` exploration.
     pub step_constraints: Vec<NamedPred>,
+    /// The obligations of the model's `rankings` (F0017 §7), each over `s_cur`, or over `s_cur`
+    /// and `s_next` for a step's.
+    pub rankings: Vec<RankingPreds>,
+    /// Machine closure of each of the model's fairness conditions, for a model with rankings.
+    pub closure: Vec<ClosurePreds>,
     /// Canonical representative `Ty` for each `Ty` after erasing `Range { .. }` to `Int`, so
     /// structurally identical SMT sorts share one `Tup_*` / `Opt_*` datatype.
     pub canonical_tys: Vec<Ty>,
     /// Indices of `TypeDefKind::Abstract` types (`(declare-sort T_{id} 0)` in `preamble`).
     pub abstract_sorts: Vec<usize>,
+}
+
+/// One ranking's obligations, encoded.
+#[derive(Debug, Clone)]
+pub struct RankingPreds {
+    /// The property the ranking certifies.
+    pub property: String,
+    pub vcs: Vec<(Vc, NamedPred)>,
+}
+
+/// Machine closure of one fairness condition, encoded.
+#[derive(Debug, Clone)]
+pub struct ClosurePreds {
+    /// The fairness condition: `weakly_fair(State::system)`.
+    pub name: String,
+    /// The syntactic rule that makes its action a sub-action of `next`, if one does.
+    pub rule: Option<SubActionRule>,
+    /// VC 5 for the solver, where no rule applies.
+    pub sub_action: Option<NamedPred>,
+    /// VC 6, for a model with constraints.
+    pub agree: Option<NamedPred>,
 }
 
 impl Encoded<'_> {
@@ -222,6 +249,33 @@ impl Encoded<'_> {
             return smt_and(&eqs);
         }
         format!("(= {var} {next})")
+    }
+
+    /// That the integers of the state `var` held in no map, set, sequence, tuple or variant are
+    /// 64-bit: the quantifier-free part of what holds of every state the engine holds (F0017
+    /// M1c). A proof may assume it of a pre-state and owes it of no post-state: where the
+    /// bounds VCs hold of a step from a state of the engine, its successor is the engine's.
+    pub(crate) fn scalar_i64_facts(&self, var: &str) -> Vec<String> {
+        let mut facts = Vec::new();
+        self.collect_scalar_i64(self.state_ty, var, &mut facts);
+        facts
+    }
+
+    fn collect_scalar_i64(&self, ty: Ty, term: &str, facts: &mut Vec<String>) {
+        match &self.program.tys[ty.index()] {
+            Type::Int | Type::Nat => facts.push(in_i64(term)),
+            Type::Def(id) => {
+                // A struct holds itself only through a map, set, sequence or variant, where
+                // this stops.
+                if let TypeDefKind::Struct(fields) = &self.program.types[id.index()].kind {
+                    for (i, field) in fields.iter().enumerate() {
+                        let field_term = format!("(T_{}_f{i} {term})", id.0);
+                        self.collect_scalar_i64(field.ty, &field_term, facts);
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 
     /// True when the model leaves any type or constant abstract (unbound).
@@ -282,6 +336,9 @@ pub fn encode_for(program: &Program, solver: crate::Solver) -> Result<Encoded<'_
     let enc = Encoder::new(program, matches!(solver, crate::Solver::Cvc5));
     enc.run(commits)
 }
+
+/// The reason of a bounds VC, and of `MIN / -1` and `MIN % -1`.
+const INT_OVERFLOW: &str = "integer overflow";
 
 const BITVEC_UNSUPPORTED: &str = "SMT does not support fixed-width integers";
 
@@ -351,6 +408,9 @@ struct Encoder<'p> {
     fn_defined: FxHashSet<FnId>,
     const_checks: Vec<ConstCheck>,
     fresh_id: u32,
+    /// Whether `enabled(a)` owes the bounds of the arithmetic `a` evaluates (F0017 §7, VC 4):
+    /// set while the obligations of `rankings` are encoded.
+    enabled_owes_bounds: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -418,6 +478,7 @@ impl<'p> Encoder<'p> {
             fn_defined: FxHashSet::default(),
             const_checks: Vec::new(),
             fresh_id: 0,
+            enabled_owes_bounds: false,
         }
     }
 
@@ -561,6 +622,37 @@ impl<'p> Encoder<'p> {
             step_constraints.push(self.encode_step_pred(&f.name, fid, "s_cur", "s_next")?);
         }
 
+        // The obligations of `rankings`, and machine closure of the model's fairness.
+        self.enabled_owes_bounds = true;
+        let mut rankings = Vec::new();
+        for ranking in &self.p.model.rankings {
+            let mut vcs = Vec::new();
+            for vc in &ranking.obligations {
+                let name = &self.p.fns[vc.pred.index()].name;
+                let pred = match vc.vc.of_step() {
+                    true => self.encode_step_pred(name, vc.pred, "s_cur", "s_next")?,
+                    false => self.encode_state_pred(name, vc.pred, "s_cur")?,
+                };
+                vcs.push((vc.vc, pred));
+            }
+            rankings.push(RankingPreds { property: ranking.property.clone(), vcs });
+        }
+        let mut closure = Vec::new();
+        for (c, fairness) in self.p.model.closure.iter().zip(&self.p.model.fairness) {
+            let rule = sub_action(self.p, fairness);
+            let state_pred = |this: &mut Self, f: FnId| {
+                let name = this.p.fns[f.index()].name.clone();
+                this.encode_state_pred(&name, f, "s_cur")
+            };
+            let sub = match rule {
+                Some(_) => None,
+                None => Some(state_pred(&mut self, c.sub_action)?),
+            };
+            let agree = c.agree.map(|f| state_pred(&mut self, f)).transpose()?;
+            closure.push(ClosurePreds { name: c.name.clone(), rule, sub_action: sub, agree });
+        }
+        self.enabled_owes_bounds = false;
+
         // Inductive conjuncts: prefer `model.inductive` when specified, otherwise fall back to
         // `model.invariants` (splitting top-level `&&` of each predicate for fine-grained CTIs).
         let mut inductive = Vec::new();
@@ -624,6 +716,8 @@ impl<'p> Encoder<'p> {
             inductive,
             constraints,
             step_constraints,
+            rankings,
+            closure,
             canonical_tys: self.canonical_tys,
             abstract_sorts,
         })
@@ -933,11 +1027,6 @@ impl<'p> Encoder<'p> {
             let c = &self.p.consts[i];
             if let Some(value) = &c.value {
                 let mut ctx = ExprCtx::new(self, &c.locals, FxHashMap::default());
-                ctx.eval_mode = if expr_uses_unbound_const(ctx.enc.p, value) {
-                    EvalCheckMode::ConstAbstract
-                } else {
-                    EvalCheckMode::ConstConcrete
-                };
                 let val = ctx.expr(value)?;
                 let skolems = ctx.skolems;
                 let axioms = ctx.axioms;
@@ -984,8 +1073,15 @@ impl<'p> Encoder<'p> {
                         uncertain_order: false,
                     });
                 }
-            } else if self.ty_needs_typeok(c.ty) {
-                writeln!(self.preamble, "(assert (typeok_{} c_{i}))", c.ty.0);
+            } else {
+                if self.ty_needs_typeok(c.ty) {
+                    writeln!(self.preamble, "(assert (typeok_{} c_{i}))", c.ty.0);
+                }
+                // An unbound integer constant is some 64-bit value, as every integer the
+                // engine holds is (F0017 M1c).
+                if matches!(self.p.tys[c.ty.index()], Type::Int | Type::Nat) {
+                    writeln!(self.preamble, "(assert {})", in_i64(&format!("c_{i}")));
+                }
             }
         }
         Ok(())
@@ -2554,7 +2650,7 @@ fn det_step_to_expr(step: &Step) -> Option<Expr> {
 /// `choose`/`enabled`, which must not be elided when slicing total continuations under `enabled()`.
 fn step_may_eval_error_or_choose(p: &Program, step: &Step) -> bool {
     let expr_risky = |e: &Expr| -> bool {
-        let mut risky = expr_may_eval_error(p, e, EvalCheckMode::ConstConcrete);
+        let mut risky = expr_may_eval_error(p, e, EvalCheckMode::Checked);
         if !risky {
             e.visit(&mut |n| {
                 if matches!(n.kind, ExprKind::Choose { .. } | ExprKind::Enabled(..)) {
@@ -2640,14 +2736,11 @@ fn guard_eval_checks(prior_guards: &[String], checks: Vec<EvalCheck>, out: &mut 
 enum EvalCheckMode {
     /// Disabled (used for shadow short-circuit copies inside `any`/`all`).
     None,
-    /// Partial operations for invariants/actions (`div`/`rem` by zero, `MIN / -1`, `MIN % -1`,
-    /// duplicate map keys, slice/seq-index/seq-update bounds, empty `head`/`tail`/`min`/`max`).
-    PartialOps,
-    /// Constant definitions using abstract constants (`PartialOps` + map key presence).
-    ConstAbstract,
-    /// Concrete constant definitions (`ConstAbstract` + 64-bit signed `Add`/`Sub`/`Mul`/`Neg`
-    /// overflow).
-    ConstConcrete,
+    /// Every way an evaluation errs, in constants, actions and predicates alike: partial
+    /// operations (`div`/`rem` by zero, `MIN / -1`, `MIN % -1`, duplicate map keys,
+    /// slice/seq-index/seq-update bounds, empty `head`/`tail`/`min`/`max`), map key presence,
+    /// and checked 64-bit overflow of `Add`/`Sub`/`Mul`/`Neg` and of a `sum`'s partial sums.
+    Checked,
 }
 
 #[derive(Clone)]
@@ -2723,7 +2816,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             axioms: Vec::new(),
             has_unbounded_choose: false,
             choose_defined: Vec::new(),
-            eval_mode: EvalCheckMode::PartialOps,
+            eval_mode: EvalCheckMode::Checked,
             eval_checks: Vec::new(),
             cur_span: None,
             in_unordered_short_circuit: false,
@@ -2750,7 +2843,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             axioms: Vec::new(),
             has_unbounded_choose: false,
             choose_defined: Vec::new(),
-            eval_mode: EvalCheckMode::PartialOps,
+            eval_mode: EvalCheckMode::Checked,
             eval_checks: Vec::new(),
             cur_span: None,
             in_unordered_short_circuit: false,
@@ -2917,23 +3010,26 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         }
     }
 
-    /// Records a 64-bit signed integer overflow check on `Add`/`Sub`/`Mul`/`Neg` when evaluating
-    /// concrete constant definitions.
-    fn emit_int_overflow_check(&mut self, cond: String) {
-        if self.eval_mode == EvalCheckMode::ConstConcrete {
-            let has_sc = self.scope.iter().any(|f| matches!(f, ScopeFrame::ShortCircuitGuard(_)));
-            let simple_smt = (has_sc || self.in_unordered_short_circuit)
-                .then(|| self.close_in_scope_opts(cond.clone(), false));
-            let closed = self.close_in_scope_opts(cond, true);
-            self.eval_checks.push(EvalCheck {
-                reason: "integer overflow".to_owned(),
-                smt: closed,
-                simple_smt,
-                span: self.cur_span,
-                uncertain_order: self.in_unordered_short_circuit,
-                map_dom_fn: None,
-            });
-        }
+    /// Records the bounds VC of a checked 64-bit `Add`/`Sub`/`Mul`/`Neg` or partial sum (F0017
+    /// M1c): integers are checked 64-bit wherever the engine evaluates them, in constants,
+    /// actions, invariants, constraints and mappings alike, and an overflow is an error.
+    ///
+    /// The VC is `operands in i64 => result in i64`. Every integer the engine holds is an i64,
+    /// so at a state of the engine the hypothesis holds of the leaves of an expression and, by
+    /// the VCs below a node, of its operands: no node overflows, and each has its mathematical
+    /// value. A term over a pre-state that no engine can hold (a field below `i64::MIN`) owes
+    /// nothing, so `x + 1` needs no lower bound on `x`.
+    fn emit_int_overflow_check(&mut self, operands: &[&str], result: &str) {
+        let hypotheses: Vec<String> = operands
+            .iter()
+            .filter(|operand| !is_int_literal(operand))
+            .map(|operand| in_i64(operand))
+            .collect();
+        let cond = match smt_and(&hypotheses) {
+            hypothesis if hypothesis == "true" => in_i64(result),
+            hypothesis => format!("(=> {hypothesis} {})", in_i64(result)),
+        };
+        self.emit_eval_check(INT_OVERFLOW, cond);
     }
 
     /// Builds the short-circuit guard for `any`/`all`/`choose` binders: "no earlier binder tuple
@@ -3212,10 +3308,14 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         let mut acc = "0".to_owned();
         for row in combos {
             let term = self.with_bound(binders, &row, |cx| cx.expr(value))?;
-            acc = if acc == "0" { term } else { format!("(+ {acc} {term})") };
-            self.emit_int_overflow_check(format!(
-                "(and (<= (- 9223372036854775808) {acc}) (<= {acc} 9223372036854775807))"
-            ));
+            // The first term is the first partial sum: `0 + term` cannot overflow.
+            if acc == "0" {
+                acc = term;
+                continue;
+            }
+            let partial = format!("(+ {acc} {term})");
+            self.emit_int_overflow_check(&[&acc, &term], &partial);
+            acc = partial;
         }
         Ok(acc)
     }
@@ -3328,7 +3428,12 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             ExprKind::BitVec(_) => Err(bitvec_error(Some(e.span))),
             ExprKind::Int(n) => Ok(smt_int(*n)),
             ExprKind::Atom(tid, a) => Ok(format!("T_{}_a{a}", tid.0)),
-            ExprKind::Const(id) => Ok(format!("c_{}", id.0)),
+            // A constant whose integer is known is written as its literal: `c_i` equals it by
+            // its definition in the preamble, and a product with a literal is linear.
+            ExprKind::Const(id) => Ok(match self.enc.const_ints.get(id) {
+                Some(&n) => smt_int(n),
+                None => format!("c_{}", id.0),
+            }),
             ExprKind::Local(id) => Ok(self.env.get(id).cloned().expect("local bound before use")),
             ExprKind::Field(base, fi) => {
                 let Type::Def(tid) = self.enc.p.tys[base.ty.index()] else { unreachable!() };
@@ -3394,10 +3499,9 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 match op {
                     UnOp::Not => Ok(format!("(not {x})")),
                     UnOp::Neg => {
-                        self.emit_int_overflow_check(format!(
-                            "(not (= {x} (- 9223372036854775808)))"
-                        ));
-                        Ok(format!("(- {x})"))
+                        let res = format!("(- {x})");
+                        self.emit_int_overflow_check(&[&x], &res);
+                        Ok(res)
                     }
                 }
             }
@@ -3504,29 +3608,23 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                     BinOp::Ge => format!("(>= {sa} {sb})"),
                     BinOp::Add => {
                         let res = format!("(+ {sa} {sb})");
-                        self.emit_int_overflow_check(format!(
-                            "(and (<= (- 9223372036854775808) {res}) (<= {res} 9223372036854775807))"
-                        ));
+                        self.emit_int_overflow_check(&[&sa, &sb], &res);
                         res
                     }
                     BinOp::Sub => {
                         let res = format!("(- {sa} {sb})");
-                        self.emit_int_overflow_check(format!(
-                            "(and (<= (- 9223372036854775808) {res}) (<= {res} 9223372036854775807))"
-                        ));
+                        self.emit_int_overflow_check(&[&sa, &sb], &res);
                         res
                     }
                     BinOp::Mul => {
                         let res = format!("(* {sa} {sb})");
-                        self.emit_int_overflow_check(format!(
-                            "(and (<= (- 9223372036854775808) {res}) (<= {res} 9223372036854775807))"
-                        ));
+                        self.emit_int_overflow_check(&[&sa, &sb], &res);
                         res
                     }
                     BinOp::Div => {
                         self.emit_eval_check("division by zero", format!("(not (= {sb} 0))"));
                         self.emit_eval_check(
-                            "integer overflow",
+                            INT_OVERFLOW,
                             format!("(not (and (= {sa} (- 9223372036854775808)) (= {sb} (- 1))))"),
                         );
                         format!("(spock_div {sa} {sb})")
@@ -3534,7 +3632,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                     BinOp::Rem => {
                         self.emit_eval_check("division by zero", format!("(not (= {sb} 0))"));
                         self.emit_eval_check(
-                            "integer overflow",
+                            INT_OVERFLOW,
                             format!("(not (and (= {sa} (- 9223372036854775808)) (= {sb} (- 1))))"),
                         );
                         format!("(spock_rem {sa} {sb})")
@@ -4352,6 +4450,31 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 let branches = self.enc.expand_action_for_enabled(*aid, &evaled, "en")?;
                 if branches.is_empty() {
                     return Ok("false".to_owned());
+                }
+                if self.enc.enabled_owes_bounds {
+                    // Every branch is evaluated, whatever its guard: its arithmetic is in
+                    // range for every choice of its binders.
+                    for b in &branches {
+                        let decls: Vec<String> = b
+                            .skolems
+                            .iter()
+                            .map(|sk| format!("({} {})", sk.name, sk.ret))
+                            .collect();
+                        if b.skolems.iter().any(|sk| !sk.args.is_empty()) {
+                            continue;
+                        }
+                        for ev in b.eval_checks.iter().filter(|ev| ev.reason == INT_OVERFLOW) {
+                            let holds = match b.axioms.is_empty() {
+                                true => ev.smt.clone(),
+                                false => format!("(=> {} {})", smt_and(&b.axioms), ev.smt),
+                            };
+                            let cond = match decls.is_empty() {
+                                true => holds,
+                                false => format!("(forall ({}) {holds})", decls.join(" ")),
+                            };
+                            self.emit_eval_check(INT_OVERFLOW, cond);
+                        }
+                    }
                 }
                 let mut disj = Vec::with_capacity(branches.len());
                 for b in branches {
@@ -5762,6 +5885,17 @@ pub fn smt_int(n: i64) -> String {
     if n < 0 { format!("(- {})", (n as i128).unsigned_abs()) } else { n.to_string() }
 }
 
+/// `term` is a 64-bit signed integer.
+fn in_i64(term: &str) -> String {
+    format!("(and (<= (- 9223372036854775808) {term}) (<= {term} 9223372036854775807))")
+}
+
+/// Whether `term` is what [`smt_int`] writes: a literal, which is an i64.
+fn is_int_literal(term: &str) -> bool {
+    let digits = term.strip_prefix("(- ").and_then(|t| t.strip_suffix(')')).unwrap_or(term);
+    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+}
+
 pub fn smt_and(parts: &[String]) -> String {
     let real: Vec<&String> = parts.iter().filter(|p| p.as_str() != "true").collect();
     match real.len() {
@@ -6331,98 +6465,13 @@ fn expr_is_typeok_in(
     }
 }
 
-fn expr_uses_unbound_const(p: &Program, e: &Expr) -> bool {
-    fn go(p: &Program, e: &Expr, seen: &mut FxHashSet<ConstId>) -> bool {
-        match &e.kind {
-            ExprKind::Const(cid) => {
-                if !seen.insert(*cid) {
-                    return false;
-                }
-                match &p.consts[cid.index()].value {
-                    None => true,
-                    Some(v) => go(p, v, seen),
-                }
-            }
-            ExprKind::Bool(_)
-            | ExprKind::Int(_)
-            | ExprKind::BitVec(_)
-            | ExprKind::Atom(..)
-            | ExprKind::Local(_) => false,
-            ExprKind::Field(x, _) | ExprKind::Component(x, _) | ExprKind::Unary(_, x) => {
-                go(p, x, seen)
-            }
-            ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) => go(p, a, seen) || go(p, b, seen),
-            ExprKind::Builtin(_, xs)
-            | ExprKind::Call(_, xs)
-            | ExprKind::Struct(_, xs)
-            | ExprKind::Ctor(_, _, xs)
-            | ExprKind::Tuple(xs)
-            | ExprKind::Set(xs)
-            | ExprKind::Seq(xs)
-            | ExprKind::Enabled(_, xs) => xs.iter().any(|x| go(p, x, seen)),
-            ExprKind::Map(ps) => ps.iter().any(|(k, v)| go(p, k, seen) || go(p, v, seen)),
-            ExprKind::If { cond, then, otherwise } => {
-                go(p, cond, seen) || go(p, then, seen) || go(p, otherwise, seen)
-            }
-            ExprKind::Match { scrutinee, arms } => {
-                go(p, scrutinee, seen) || arms.iter().any(|(_, b)| go(p, b, seen))
-            }
-            ExprKind::Let { value, body, .. } => go(p, value, seen) || go(p, body, seen),
-            ExprKind::Update { base, updates } => {
-                go(p, base, seen)
-                    || updates.iter().any(|(path, v)| {
-                        go(p, v, seen)
-                            || path
-                                .iter()
-                                .any(|s| matches!(s, PathStep::Index(i) if go(p, i, seen)))
-                    })
-            }
-            ExprKind::Quant { binders, body, .. } => {
-                binders.iter().any(|(_, d)| matches!(d, Domain::Set(s) if go(p, s, seen)))
-                    || go(p, body, seen)
-            }
-            ExprKind::Choose { domain, body, .. } => {
-                matches!(domain.as_ref(), Domain::Set(s) if go(p, s, seen)) || go(p, body, seen)
-            }
-            ExprKind::SetOf { binders, filter, value } => {
-                binders.iter().any(|(_, d)| matches!(d, Domain::Set(s) if go(p, s, seen)))
-                    || filter.as_deref().is_some_and(|f| go(p, f, seen))
-                    || go(p, value, seen)
-            }
-            ExprKind::SeqOf { binders, filter, value } => {
-                binders.iter().any(|(_, d)| d.expr().is_some_and(|s| go(p, s, seen)))
-                    || filter.as_deref().is_some_and(|f| go(p, f, seen))
-                    || go(p, value, seen)
-            }
-            ExprKind::SumOf { binders, value } => {
-                binders.iter().any(|(_, d)| d.expr().is_some_and(|s| go(p, s, seen)))
-                    || go(p, value, seen)
-            }
-            ExprKind::MapOf { domain, value, .. } => {
-                matches!(domain.as_ref(), Domain::Set(s) if go(p, s, seen)) || go(p, value, seen)
-            }
-        }
-    }
-    go(p, e, &mut FxHashSet::default())
-}
-
 fn expr_may_eval_error(p: &Program, e: &Expr, mode: EvalCheckMode) -> bool {
-    let check_map_idx = mode != EvalCheckMode::None;
-    let check_int_ov = mode == EvalCheckMode::ConstConcrete;
-    fn go(
-        p: &Program,
-        e: &Expr,
-        check_map_idx: bool,
-        check_int_ov: bool,
-        seen: &mut FxHashSet<FnId>,
-    ) -> bool {
+    let checked = mode != EvalCheckMode::None;
+    fn go(p: &Program, e: &Expr, checked: bool, seen: &mut FxHashSet<FnId>) -> bool {
         match &e.kind {
             ExprKind::Index(base, idx) => {
                 let is_seq = matches!(p.tys[base.ty.index()], Type::Seq(_));
-                is_seq
-                    || check_map_idx
-                    || go(p, base, check_map_idx, check_int_ov, seen)
-                    || go(p, idx, check_map_idx, check_int_ov, seen)
+                is_seq || checked || go(p, base, checked, seen) || go(p, idx, checked, seen)
             }
             ExprKind::Choose { .. }
             | ExprKind::Binary(BinOp::Div | BinOp::Rem, ..)
@@ -6432,7 +6481,7 @@ fn expr_may_eval_error(p: &Program, e: &Expr, mode: EvalCheckMode) -> bool {
             ) => true,
             ExprKind::Binary(BinOp::Add | BinOp::Sub | BinOp::Mul, ..)
             | ExprKind::Unary(UnOp::Neg, _)
-                if check_int_ov =>
+                if checked =>
             {
                 true
             }
@@ -6444,16 +6493,12 @@ fn expr_may_eval_error(p: &Program, e: &Expr, mode: EvalCheckMode) -> bool {
             | ExprKind::Const(_)
             | ExprKind::Local(_) => false,
             ExprKind::Field(x, _) | ExprKind::Component(x, _) | ExprKind::Unary(_, x) => {
-                go(p, x, check_map_idx, check_int_ov, seen)
+                go(p, x, checked, seen)
             }
-            ExprKind::Binary(_, a, b) => {
-                go(p, a, check_map_idx, check_int_ov, seen)
-                    || go(p, b, check_map_idx, check_int_ov, seen)
-            }
+            ExprKind::Binary(_, a, b) => go(p, a, checked, seen) || go(p, b, checked, seen),
             ExprKind::Call(fid, xs) => {
-                xs.iter().any(|x| go(p, x, check_map_idx, check_int_ov, seen))
-                    || (seen.insert(*fid)
-                        && go(p, &p.fns[fid.index()].body, check_map_idx, check_int_ov, seen))
+                xs.iter().any(|x| go(p, x, checked, seen))
+                    || (seen.insert(*fid) && go(p, &p.fns[fid.index()].body, checked, seen))
             }
             ExprKind::Builtin(_, xs)
             | ExprKind::Struct(_, xs)
@@ -6461,63 +6506,52 @@ fn expr_may_eval_error(p: &Program, e: &Expr, mode: EvalCheckMode) -> bool {
             | ExprKind::Tuple(xs)
             | ExprKind::Set(xs)
             | ExprKind::Seq(xs)
-            | ExprKind::Enabled(_, xs) => {
-                xs.iter().any(|x| go(p, x, check_map_idx, check_int_ov, seen))
+            | ExprKind::Enabled(_, xs) => xs.iter().any(|x| go(p, x, checked, seen)),
+            ExprKind::Map(ps) => {
+                ps.iter().any(|(k, v)| go(p, k, checked, seen) || go(p, v, checked, seen))
             }
-            ExprKind::Map(ps) => ps.iter().any(|(k, v)| {
-                go(p, k, check_map_idx, check_int_ov, seen)
-                    || go(p, v, check_map_idx, check_int_ov, seen)
-            }),
             ExprKind::If { cond, then, otherwise } => {
-                go(p, cond, check_map_idx, check_int_ov, seen)
-                    || go(p, then, check_map_idx, check_int_ov, seen)
-                    || go(p, otherwise, check_map_idx, check_int_ov, seen)
+                go(p, cond, checked, seen)
+                    || go(p, then, checked, seen)
+                    || go(p, otherwise, checked, seen)
             }
             ExprKind::Match { scrutinee, arms } => {
-                go(p, scrutinee, check_map_idx, check_int_ov, seen)
-                    || arms.iter().any(|(_, b)| go(p, b, check_map_idx, check_int_ov, seen))
+                go(p, scrutinee, checked, seen) || arms.iter().any(|(_, b)| go(p, b, checked, seen))
             }
             ExprKind::Let { value, body, .. } => {
-                go(p, value, check_map_idx, check_int_ov, seen)
-                    || go(p, body, check_map_idx, check_int_ov, seen)
+                go(p, value, checked, seen) || go(p, body, checked, seen)
             }
             ExprKind::Update { base, updates } => {
-                go(p, base, check_map_idx, check_int_ov, seen)
+                go(p, base, checked, seen)
                     || updates.iter().any(|(path, v)| {
-                        go(p, v, check_map_idx, check_int_ov, seen)
+                        go(p, v, checked, seen)
                             || path.iter().any(|s| match s {
                                 PathStep::Index(i) => {
                                     matches!(p.tys[base.ty.index()], Type::Seq(_))
-                                        || go(p, i, check_map_idx, check_int_ov, seen)
+                                        || go(p, i, checked, seen)
                                 }
                                 _ => false,
                             })
                     })
             }
-            ExprKind::Quant { binders, body, .. } => binders.iter().any(
-                |(_, d)| matches!(d, Domain::Set(s) if go(p, s, check_map_idx, check_int_ov, seen)),
-            ) || go(
-                p,
-                body,
-                check_map_idx,
-                check_int_ov,
-                seen,
-            ),
-            ExprKind::SetOf { binders, filter, value } => binders.iter().any(
-                |(_, d)| matches!(d, Domain::Set(s) if go(p, s, check_map_idx, check_int_ov, seen)),
-            ) || filter
-                .as_deref()
-                .is_some_and(|f| go(p, f, check_map_idx, check_int_ov, seen))
-                || go(p, value, check_map_idx, check_int_ov, seen),
+            ExprKind::Quant { binders, body, .. } => {
+                binders.iter().any(|(_, d)| matches!(d, Domain::Set(s) if go(p, s, checked, seen)))
+                    || go(p, body, checked, seen)
+            }
+            ExprKind::SetOf { binders, filter, value } => {
+                binders.iter().any(|(_, d)| matches!(d, Domain::Set(s) if go(p, s, checked, seen)))
+                    || filter.as_deref().is_some_and(|f| go(p, f, checked, seen))
+                    || go(p, value, checked, seen)
+            }
             // Declined by `fold_eligibility`; a sum can overflow.
             ExprKind::SeqOf { .. } | ExprKind::SumOf { .. } => true,
             ExprKind::MapOf { domain, value, .. } => {
-                matches!(domain.as_ref(), Domain::Set(s) if go(p, s, check_map_idx, check_int_ov, seen))
-                    || go(p, value, check_map_idx, check_int_ov, seen)
+                matches!(domain.as_ref(), Domain::Set(s) if go(p, s, checked, seen))
+                    || go(p, value, checked, seen)
             }
         }
     }
-    go(p, e, check_map_idx, check_int_ov, &mut FxHashSet::default())
+    go(p, e, checked, &mut FxHashSet::default())
 }
 
 fn collect_conjuncts<'a>(e: &'a Expr, out: &mut Vec<&'a Expr>) {
