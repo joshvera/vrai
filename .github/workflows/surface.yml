@@ -7,7 +7,7 @@ jobs:
   # F0019: the Lean surface semantics reads the parser's trees as ast_dump writes them; its
   # checker must accept every model lower.rs accepts (D0) and give the same types (D0.5).
   roundtrip:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5

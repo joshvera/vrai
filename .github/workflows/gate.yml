@@ -5,6 +5,10 @@
 # its paths, so a skipped suite never leaves the check pending and a failed one always blocks
 # the merge. A change to this file runs every suite.
 #
+# Runners: Jog by default (`jog`, `jog-4vcpu` for the 16 GB Lean builds). Set the repository
+# variables CI_RUNNER and CI_RUNNER_16GB (for example to ubuntu-latest) to move the gate's jobs
+# without a code change.
+#
 # Not gates, so not here: paper.yml (builds and commits draft PDFs), effects-eval.yml and
 # engine-perf.yml (measurements), which keep their own triggers.
 name: Gate
@@ -24,7 +28,7 @@ permissions:
 
 jobs:
   changes:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     permissions:
       contents: read
       pull-requests: read
@@ -158,7 +162,7 @@ jobs:
   required:
     if: always()
     needs: [changes, discipline, lean, parser-roundtrip, pipeline, spock, spockir, surface, tlc-certificates]
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     steps:
       - name: every suite passed or was skipped for its paths
         env:
