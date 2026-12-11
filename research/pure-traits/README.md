@@ -1,6 +1,7 @@
 # Pure traits for vrai: proof of need, and what to crib
 
-Status: research note, Dec 11 2026, vrai main c6f4aca. Nothing here is implemented.
+Status: research note, Dec 11 2026, vrai main c6f4aca. The feature it argues for is now
+implemented; see [docs/pure-traits.md](../../docs/pure-traits.md).
 
 Question (Josh): is there a real model, other than raft-rs and redb, that needs a trait-like
 feature for pure (non-effect) interfaces, and that should not be modelled with effects? If so,

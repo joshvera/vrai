@@ -376,6 +376,29 @@ impl Parser {
         Ok(params)
     }
 
+    /// Optional type parameter list with bounds, `<K, V: Crdt + Eq>`.
+    fn bounded_type_params(&mut self) -> Result<(Vec<Ident>, Vec<Bound>)> {
+        if !self.eat(Punct::Lt) {
+            return Ok((Vec::new(), Vec::new()));
+        }
+        let mut bounds = Vec::new();
+        let params = self.list(Punct::Comma, Punct::Gt, |p| {
+            let param = p.ident("a type parameter")?;
+            if p.eat(Punct::Colon) {
+                let mut traits = vec![p.path("a trait")?];
+                while p.eat(Punct::Plus) {
+                    traits.push(p.path("a trait")?);
+                }
+                bounds.push(Bound { param: param.clone(), traits });
+            }
+            Ok(param)
+        })?;
+        if params.is_empty() {
+            return Err(Diagnostic::new(self.prev_span(), "expected at least one type parameter"));
+        }
+        Ok((params, bounds))
+    }
+
     /// Optional type argument list `<T, U>`.
     fn type_args(&mut self) -> Result<Vec<TypeExpr>> {
         if !self.eat(Punct::Lt) {
@@ -699,16 +722,51 @@ impl Parser {
         let type_params = self.type_params()?;
         self.expect(Punct::LBrace)?;
         let mut items = Vec::new();
+        let mut laws = Vec::new();
         while !self.eat(Punct::RBrace) {
+            if matches!(self.peek(), Tok::Ident(s) if s == "law") {
+                laws.push(self.law_item()?);
+                continue;
+            }
             if !self.at_kw(Keyword::Fn)
                 && !self.at_kw(Keyword::Action)
                 && !self.at_kw(Keyword::Spec)
             {
-                return Err(self.unexpected("`fn`, `action`, `spec fn` or `}`"));
+                return Err(self.unexpected("`fn`, `action`, `spec fn`, `law` or `}`"));
             }
             items.push(self.trait_method()?);
         }
-        Ok(TraitItem { name, type_params, items, span: start.to(self.prev_span()) })
+        Ok(TraitItem { name, type_params, items, laws, span: start.to(self.prev_span()) })
+    }
+
+    /// `law name(a: Self, ..) { cond }`: a `fn` returning `Bool`, with no `self`. `law` is a
+    /// keyword only here, at the start of a trait member.
+    fn law_item(&mut self) -> Result<FnItem> {
+        let start = self.bump().span;
+        let name = self.ident("the law's name")?;
+        self.expect(Punct::LParen)?;
+        let params = self.list(Punct::Comma, Punct::RParen, |p| p.param())?;
+        let ret = TypeExpr {
+            kind: TypeExprKind::Path(
+                Path {
+                    segments: vec![Ident { text: "Bool".into(), span: name.span }],
+                    span: name.span,
+                },
+                Vec::new(),
+            ),
+            span: name.span,
+        };
+        let body = self.block()?;
+        Ok(FnItem {
+            is_spec: false,
+            kind: FnKind::Fn,
+            name,
+            self_param: None,
+            params,
+            ret,
+            span: start.to(body.span),
+            body,
+        })
     }
 
     fn trait_method(&mut self) -> Result<TraitMethod> {
@@ -728,7 +786,7 @@ impl Parser {
 
     fn impl_item(&mut self) -> Result<ImplItem> {
         let start = self.expect_kw(Keyword::Impl)?;
-        let type_params = self.type_params()?;
+        let (type_params, bounds) = self.bounded_type_params()?;
         let first = self.path("the type or trait")?;
         let first_args = self.type_args()?;
         let (trait_path, trait_args, ty, ty_args) = if self.eat_kw(Keyword::For) {
@@ -758,6 +816,7 @@ impl Parser {
         }
         Ok(ImplItem {
             type_params,
+            bounds,
             trait_path,
             trait_args,
             ty,

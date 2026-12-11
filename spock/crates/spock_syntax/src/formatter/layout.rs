@@ -406,6 +406,12 @@ impl<'a> Annotator<'a> {
                     self.work.push(Visit::Type(&m.ret));
                     self.work.extend(m.params.iter().map(|p| Visit::Type(&p.ty)));
                 }
+                // Laws (`law name(..) { .. }`): a body and parameter types, no result type.
+                for l in &t.laws {
+                    self.boundary(l.span.lo, Break::Blank);
+                    self.work.push(Visit::Block(&l.body));
+                    self.work.extend(l.params.iter().map(|p| Visit::Type(&p.ty)));
+                }
             }
             Item::Impl(i) => {
                 let brace = self.punct(i.span, Punct::LBrace)?;
