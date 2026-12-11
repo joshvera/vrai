@@ -12,6 +12,7 @@ usage: elabdiff.py gen     PIPELINE AST_DIR GEN_DIR [--check]
                            [--samples K]
        elabdiff.py verdicts PIPELINE AST_DIR SPOCK_BIN WORK --min-agree N [--timeout S]
                            [--allow FILE] [--spock DIR] [--only SUBSTR] [--jobs J]
+                           [--models FILE]
 
 AST_DIR and IR_DIR are what tools/spock/ast_dump.rs and ir_dump.rs wrote for the same spock
 tree. PIPELINE is formal/Pipeline's executable.
@@ -43,6 +44,7 @@ verdicts the binary users run against Lean, on every model `elabModel` accepts: 
          never as agreement; a disagreement is re-run in fresh processes. Fails on any
          disagreement not listed in ALLOW (`spec model | why`), on a listed one that agrees,
          on an engine `internal` error, and on fewer than N agreeing models.
+         `--models FILE` keeps only the listed `spec model` lines (the PR subset).
 mutants  one-token mutants of the functions and actions of MUTATED specs: the mutant's tree
          against the original's IR. Reports those the diff kills, and of those, how many
          leave the state and transition counts unchanged (count matching misses them).
@@ -598,10 +600,18 @@ def verdicts(a):
     every = census_lines(a.pipeline, a.ast, a.spock)
     lines = [l for l in every if l["ok"]]
     spec_of = specs_by_ast(a.spock, a.ast)
+    subset = None
+    if a.models:
+        subset = {l.strip() for l in open(a.models) if l.strip() and not l.startswith("#")}
+        accepted = {f"{spec_of.get(l['spec'], l['spec'])} {l['model']}" for l in lines}
+        if subset - accepted:
+            sys.exit(f"in {a.models} but not accepted by elabModel: {sorted(subset - accepted)}")
     by_spec = collections.defaultdict(list)
     for l in lines:
         spec = spec_of.get(l["spec"], l["spec"])
         if a.only and a.only not in f"{spec} {l['model']}":
+            continue
+        if subset is not None and f"{spec} {l['model']}" not in subset:
             continue
         by_spec[spec].append(l["model"])
     allow = {}
@@ -738,7 +748,7 @@ def main():
     v.add_argument("spock_bin"); v.add_argument("work"); v.add_argument("--min-agree", type=int, required=True)
     v.add_argument("--timeout", type=int, default=300); v.add_argument("--allow")
     v.add_argument("--spock", default="spock"); v.add_argument("--only")
-    v.add_argument("--jobs", type=int, default=os.cpu_count())
+    v.add_argument("--jobs", type=int, default=os.cpu_count()); v.add_argument("--models")
     v.set_defaults(f=verdicts)
     a = p.parse_args()
     a.f(a)
