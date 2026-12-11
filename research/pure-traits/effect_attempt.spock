@@ -1,0 +1,24 @@
+// The effect route, tried and refused (vrai main c6f4aca). A `trait` today is an effect
+// interface, and each way to write a CRDT merge on it fails:
+//   fn merge(&self, o: Self) -> Self      error: a read of Crdt gives a value, not a Crdt
+//   fn merge(self, o: Self) -> Self       error: merge is an operation of Crdt: `action merge(self, ..)`,
+//                                           or a read `fn merge(&self, ..) -> T`
+//   action merge(self, o: Self) -> Self   error: MaxInt::merge is an action: it takes a step, in an
+//                                           action, `enabled(..)` or `steps_to(..)`
+// The last is the decisive one: an effect operation is a step, so it can't be called from a pure
+// fn (Params::merge), a law, or an invariant. And a model binds one impl per interface, while the
+// Garage row needs nine CRDT instances at once. This file is the first form.
+
+trait Crdt {
+    fn merge(&self, o: Self) -> Self;
+}
+struct MaxInt { v: Int }
+struct OrBool { v: Bool }
+impl Crdt for MaxInt { fn merge(&self, o: MaxInt) -> MaxInt { if o.v > self.v { o } else { MaxInt { v: self.v } } } }
+impl Crdt for OrBool { fn merge(&self, o: OrBool) -> OrBool { OrBool { v: self.v || o.v } } }
+struct State { a: MaxInt, b: OrBool }
+impl State {
+    action init() -> State { State { a: MaxInt { v: 0 }, b: OrBool { v: false } } }
+    action next(self) -> State { State { a: self.a.merge(MaxInt { v: 1 }), b: self.b.merge(OrBool { v: true }) } }
+}
+model mc { init = State::init; next = State::next; }

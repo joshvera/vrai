@@ -84,6 +84,10 @@ pub(crate) struct Resolved<'f> {
     pub reads: HashSet<String>,
     /// The interfaces (effect traits) the file declares.
     pub ifaces: HashSet<String>,
+    /// The impls of the file's pure traits, which [`crate::pure::desugar`] read away.
+    pub pure: Vec<crate::pure::PureImpl>,
+    /// `(laws model, span, message)` for each law a laws model leaves unchecked.
+    pub law_skips: Vec<(String, spock_syntax::Span, String)>,
 }
 
 impl<'f> Resolved<'f> {
@@ -96,6 +100,8 @@ impl<'f> Resolved<'f> {
             fields: Vec::new(),
             reads: HashSet::new(),
             ifaces: HashSet::new(),
+            pure: Vec::new(),
+            law_skips: Vec::new(),
         }
     }
 }
@@ -106,6 +112,24 @@ impl<'f> Resolved<'f> {
 /// `named` are the bindings a model's name gives (`ring[Net=Bag]`, from `type Net = any Net;`):
 /// they win over the model's entries.
 pub(crate) fn resolve<'f>(
+    file: &'f File,
+    model: Option<&str>,
+    named: &HashMap<String, String>,
+) -> R<Resolved<'f>> {
+    if let Some(pure) = crate::pure::desugar(file)? {
+        let r = resolve_unpure(&pure.file, model, named)?;
+        return Ok(Resolved {
+            file: Cow::Owned(r.file.into_owned()),
+            pure: pure.impls,
+            law_skips: pure.skipped,
+            ..r
+        });
+    }
+    resolve_unpure(file, model, named)
+}
+
+/// [`resolve`] on a file with no pure traits.
+fn resolve_unpure<'f>(
     file: &'f File,
     model: Option<&str>,
     named: &HashMap<String, String>,
@@ -140,6 +164,8 @@ fn resolve_lifted<'f>(
             fields: Vec::new(),
             reads: HashSet::new(),
             ifaces: HashSet::new(),
+            pure: Vec::new(),
+            law_skips: Vec::new(),
         });
     }
     let handlers = bindings(file, model, named, &ifaces);
@@ -206,7 +232,15 @@ fn resolve_lifted<'f>(
         })
         .collect();
     let ifaces = ifaces.keys().map(|i| i.to_string()).collect();
-    Ok(Resolved { file: Cow::Owned(out), ops, fields, reads, ifaces })
+    Ok(Resolved {
+        file: Cow::Owned(out),
+        ops,
+        fields,
+        reads,
+        ifaces,
+        pure: Vec::new(),
+        law_skips: Vec::new(),
+    })
 }
 
 /// The `type I = H;` entries of `model` (or the file's only model) and the models it starts
