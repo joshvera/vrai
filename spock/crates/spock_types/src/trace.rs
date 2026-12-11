@@ -976,8 +976,9 @@ impl<'p> Reader<'p> {
     }
 
     /// One operation of a line's `ops` (F0014 §3): `{"op": "Net.send", "args": [..], "res":
-    /// ..}`. The op is `Interface.op`, or `op` alone if one interface has it. Arguments and
-    /// result left out are unknown.
+    /// ..}`. The op is `Interface.op`, `field.op` for the carrier field it ran on (which
+    /// tells two fields of one interface apart, F0014 rev 2.15), or `op` alone if one
+    /// interface has it. Arguments and result left out are unknown.
     fn json_op(&self, j: &serde_json::Value, i: usize) -> Result<OpSeen, String> {
         let at = format!("ops[{i}]");
         let serde_json::Value::Object(object) = j else {
@@ -993,12 +994,32 @@ impl<'p> Reader<'p> {
         let Some(serde_json::Value::String(name)) = object.get("op") else {
             return Err(format!("{at}: `op` names the operation, as \"Net.send\""));
         };
-        let found: Vec<(ActionId, &spock_ir::OpSite)> = (self.program.actions.iter())
+        let program = self.program;
+        let state_fields = match &program.types[program.state.index()].kind {
+            TypeDefKind::Struct(fields) => &fields[..],
+            _ => &[],
+        };
+        // Each operation the name may be, with the carrier field it names, if it names one.
+        let named = |k: usize, op: &spock_ir::OpSite| -> Option<Option<u32>> {
+            let id = ActionId(k as u32);
+            match name.rsplit_once('.') {
+                None => (op.op == *name).then_some(None),
+                Some((_, o)) if o != op.op => None,
+                Some((p, _)) if p == op.interface => Some(None),
+                Some((p, _)) => {
+                    let f = state_fields.iter().position(|f| f.name == p)? as u32;
+                    program.op_fields(id).iter().any(|(c, _)| *c == f).then_some(Some(f))
+                }
+            }
+        };
+        let found: Vec<(ActionId, &spock_ir::OpSite, Option<u32>)> = (program.actions.iter())
             .enumerate()
-            .filter_map(|(k, a)| Some((ActionId(k as u32), a.op.as_ref()?)))
-            .filter(|(_, op)| format!("{}.{}", op.interface, op.op) == *name || op.op == *name)
+            .filter_map(|(k, a)| {
+                let op = a.op.as_ref()?;
+                Some((ActionId(k as u32), op, named(k, op)?))
+            })
             .collect();
-        let (id, site) = match found[..] {
+        let (id, site, field) = match found[..] {
             [one] => one,
             [] => return Err(format!("{at}: no interface of the model has an operation {name}")),
             _ => {
@@ -1034,17 +1055,27 @@ impl<'p> Reader<'p> {
             }
         };
         // `on`: the key of a per-key instance (`self.net[k]`).
-        let on = match (object.get("on"), self.program.op_key_ty(id)) {
+        let on = match (object.get("on"), self.program.op_key_ty(id, field)) {
             (None, _) => Seen::Unknown,
             (Some(k), Some(ty)) => self.seen_json(k, ty, &format!("{at}.on"), true)?,
-            (Some(_), None) => {
+            (Some(_), None)
+                if field.is_none() && program.op_fields(id).iter().any(|f| f.1.is_some()) =>
+            {
                 return Err(format!(
-                    "{at}: {}.{} runs on no per-key field, so it has no `on`",
-                    site.interface, site.op
+                    "{at}: {}.{} runs on fields with and without keys: name the field, \
+                     as `field.{}`, to give `on`",
+                    site.interface, site.op, site.op
                 ));
             }
+            (Some(_), None) => {
+                let on = match field {
+                    Some(f) => format!("{}.{}", state_fields[f as usize].name, site.op),
+                    None => format!("{}.{}", site.interface, site.op),
+                };
+                return Err(format!("{at}: {on} runs on no per-key field, so it has no `on`"));
+            }
         };
-        Ok(OpSeen { action: id, args, res, on })
+        Ok(OpSeen { action: id, args, res, on, field })
     }
 
     /// The path a key of a JSON state names: a field, `x`, or a path, `pc[a]`.

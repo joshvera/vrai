@@ -52,11 +52,11 @@ def Row.applies [DecidableEq σ] (r : Row σ) (n : OpName) (args : List Val) (s 
 
 /-- The outcome of an operation under a table: the first row that applies, or a failure. -/
 def tableOut [DecidableEq σ] (tb : List (Row σ)) : {β : Type} → OpE β → σ → Out σ Err β
-  | _, .call n none args, s => match tb.find? (·.applies n args s) with
+  | _, .call n [] args, s => match tb.find? (·.applies n args s) with
     | some r => .ok r.res r.post
     | none => .err (.unsupported "an operation the driver's table has no row for") s
-  | _, .call _ (some _) _, s => .err (.unsupported "the driver has no per-key carrier") s
-  | _, .fill _, s => .err (.unsupported "the driver has no per-key carrier") s
+  | _, .call _ (_ :: _) _, s => .err (.unsupported "the driver has no per-key carrier") s
+  | _, .fill _ _, s => .err (.unsupported "the driver has no per-key carrier") s
 
 /-- The table driver: one deterministic step per operation. -/
 def tableH [DecidableEq σ] (tb : List (Row σ)) : Handler OpE σ Err := fun _ c =>
@@ -92,7 +92,7 @@ theorem run_of_mem_succs {c : Ctx} {fuel : Nat} {a : ActionId} {args : List Val}
 /-- A checked row is a good run of the model's handler. -/
 theorem rowOk_run {L : Layout} {c : Ctx} {fuel : Nat} {enc : σ → Val} {r : Row σ}
     (h : rowOkB L c fuel enc r = true) :
-    (hd (L.den c fuel) Val (.call r.name none r.args)).Run (enc r.pre) (.ok r.res (enc r.post)) := by
+    (hd (L.den c fuel) Val (.call r.name [] r.args)).Run (enc r.pre) (.ok r.res (enc r.post)) := by
   unfold rowOkB at h
   cases hi : L.impl r.name with
   | none => rw [hi] at h; cases h
@@ -122,11 +122,11 @@ theorem hsim_table [DecidableEq σ] {L : Layout} {c : Ctx} {fuel : Nat} {enc : �
   subst hR
   have ho := Act.run_det.1 hr
   cases cmd with
-  | fill m => cases ho
+  | fill pre m => cases ho
   | call n key args =>
     cases key with
-    | some k => cases ho
-    | none =>
+    | cons k ks => cases ho
+    | nil =>
       simp only [tableOut] at ho
       cases hf : tb.find? (·.applies n args s₁) with
       | none => rw [hf] at ho; cases ho
@@ -148,11 +148,11 @@ def goodB {τ₁ : Type} (h₁ : Handler OpE τ₁ Err) (enc : τ₁ → Val) (L
     (fuel : Nat) (t : Translated) (a : ActionId) (self : Val) (args : List Val) (t₁ : τ₁) : Bool :=
   (succs c fuel a (self :: args)).all fun s' =>
     (Source.runs h₁ enc (t.term.toTm (L.den c fuel)) (env0 t (frame0 L a self args) t₁) ()).any
-      fun r => valEq s' (plug L.cf r.2.1 (enc r.2.2.1)) && !r.1.isEmpty
+      fun r => valEq s' (plugL L.cf r.2.1 (enc r.2.2.1)) && !r.1.isEmpty
 
 /-- **A good run of the driver for every successor.** Where `goodB` holds, each successor `s'`
 of the IR action is the end of a good run of the term under the driver: it returns a datum `d`
-and a driver state `t'` with `s' = plug L.cf d (enc t')`, its log is not empty, and the driver
+and a driver state `t'` with `s' = plugL L.cf d (enc t')`, its log is not empty, and the driver
 replays it from `t₁` to `t'`. -/
 theorem driver_good_run {a : ActionId} {t : Translated}
     (ht : translate L a = .ok t) (hi : t.init = false)
@@ -162,7 +162,7 @@ theorem driver_good_run {a : ActionId} {t : Translated}
     (hmem : s' ∈ succs c fuel a (self :: args)) :
     ∃ log d t', SEval h₁ enc (t.term.toTm (L.den c fuel)) (env0 t (frame0 L a self args) t₁) ()
         log (.ok (d, t') ()) ∧
-      s' = plug L.cf d (enc t') ∧ log ≠ [] ∧ Prog.Replay h₁ log t₁ t' := by
+      s' = plugL L.cf d (enc t') ∧ log ≠ [] ∧ Prog.Replay h₁ log t₁ t' := by
   obtain ⟨_, _, hfr, hl, _, _⟩ := translate_spec ht hi
   have hnot : t.ℓ ∉ [t.fr] := by rw [hfr, hl]; decide
   have hwt := disciplineB_sound (L.den c fuel) hok
