@@ -1,9 +1,7 @@
 name: pipeline
 on:
-  push:
-    paths: ["formal/Pipeline/**", "formal/TypedTLA/**", "formal/Composed/**", "formal/SpockIR/**", "formal/Cert/**", ".github/workflows/pipeline.yml",
-            "tools/spock/ast_dump.rs", "tools/spock/ir_dump.rs", "ci/elabdiff.py", "ci/elab_mutants_expected.txt", "ci/refines_expected.txt", "ci/fair/**", "ci/vacuous/**", "ci/overflow/**", "ci/live/**", "ci/effects/**", "ci/errs/**", "ci/effects_expected.txt", "ci/props_expected.txt", "ci/discipline_expected.txt",
-            "spock/specs/**", "spock/examples/**", "spock/crates/spock_syntax/**", "spock/crates/spock_types/**"]
+  # Pull requests and pushes to main run it through gate.yml, which holds its paths.
+  workflow_call:
   workflow_dispatch:
 jobs:
   build:
@@ -35,7 +33,7 @@ jobs:
     # verdicts for the shapes the checker decides, compared with `spock check` on the corpus.
     # F0019 S3c: the handle discipline (Pipeline/Surface/Handles) inside elabFx, against spock's
     # effect test cases.
-    runs-on: ubuntu-latest  # 16 GB on public repositories: Proofs.ElabWider OOMs at 8 GB
+    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}  # 16 GB: Proofs.ElabWider OOMs at 8 GB
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
