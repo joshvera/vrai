@@ -127,8 +127,10 @@ Recommendation, in two steps:
 
 Laws come with step 1, not later: they are what makes the Garage case more than code reuse.
 `spock check` evaluates each law on the values the model reaches (as the invariants above do);
-`spock prove` sends each law, per instance, as an SMT obligation, the same shape as RFD0009's
-`ensures` VCs.
+`spock prove` takes each law, per instance, as an obligation of the same shape as RFD0009's
+`ensures` VCs. Josh wants SMT out of vrai eventually; the Garage laws are equalities over
+records, maps on finite domains, `max` and `||`, which the planned in-house procedures (EPR,
+linear arithmetic) cover, so laws don't tie the design to z3.
 
 This tests the guess "Rust-style traits first, Flux-style method refinements later". The first
 half holds for the surface; the checking semantics should start cheaper than Rust. The second
