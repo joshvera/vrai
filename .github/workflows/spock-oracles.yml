@@ -6,6 +6,9 @@ name: spock-oracles
 #                 answers in spock/specs/tlc_answers.json by RFD0003's parity rule. The file
 #                 names the TLC build and the tlaplus/Examples commit it was recorded with
 #                 (`spock_oracle --examples DIR --record FILE`); this job needs neither.
+#                 Recorded with TLC rev 6926ea7, the jar vrai mirrors at release tlc-6926ea7
+#                 (sha256 774754af...), one worker, and Examples efba04f, the commit
+#                 tlc-certificates pins.
 #                 Every pair must be compared (--min-compared): a pair TLC gave no answer
 #                 on, or one the file lacks, fails the job rather than passing as agreement.
 #   oracles       spock/redteam/oracles.sh: the Python liveness checker, the chain and
