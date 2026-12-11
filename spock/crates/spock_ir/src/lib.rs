@@ -1029,19 +1029,37 @@ impl Program {
             || self.actions.iter().any(|a| a.op.is_some())
     }
 
-    /// The key type of the per-key field (`Map<K, H>`) whose instances `op`, an interface
-    /// operation of the handler `H`, runs on; none if no struct has one (F0014 rev 2.9).
-    pub fn op_key_ty(&self, op: ActionId) -> Option<Ty> {
-        let a = self.actions.get(op.index())?;
-        a.op.as_ref()?;
-        let h = a.locals.first()?.ty;
-        self.types.iter().find_map(|t| match &t.kind {
-            TypeDefKind::Struct(fields) => fields.iter().find_map(|f| match self.ty(f.ty) {
-                Type::Map(k, v) if *v == h => Some(*k),
-                _ => None,
-            }),
+    /// The carrier fields of the state that `op`, an interface operation of the handler `H`,
+    /// may run on: each field of type `H` or `Map<K, H>`, by index, with `K` for a per-key one
+    /// (F0014 rev 2.9, rev 2.15: several fields may share an interface).
+    pub fn op_fields(&self, op: ActionId) -> Vec<(u32, Option<Ty>)> {
+        let Some(a) = self.actions.get(op.index()).filter(|a| a.op.is_some()) else {
+            return Vec::new();
+        };
+        let Some(h) = a.locals.first().map(|l| l.ty) else { return Vec::new() };
+        let TypeDefKind::Struct(fields) = &self.types[self.state.index()].kind else {
+            return Vec::new();
+        };
+        let carrier = |(i, f): (usize, &Field)| match self.ty(f.ty) {
+            _ if f.ty == h => Some((i as u32, None)),
+            Type::Map(k, v) if *v == h => Some((i as u32, Some(*k))),
             _ => None,
-        })
+        };
+        fields.iter().enumerate().filter_map(carrier).collect()
+    }
+
+    /// The key type of the per-key field (`Map<K, H>`) whose instances `op`, an interface
+    /// operation of the handler `H`, runs on: on `field` if given, else on every carrier field
+    /// of `H`, which must agree; none for a field with one instance (F0014 rev 2.9).
+    pub fn op_key_ty(&self, op: ActionId, field: Option<u32>) -> Option<Ty> {
+        let fields = self.op_fields(op);
+        match field {
+            Some(f) => fields.iter().find(|(i, _)| *i == f)?.1,
+            None => {
+                let (_, first) = *fields.first()?;
+                fields.iter().all(|(_, k)| *k == first).then_some(first).flatten()
+            }
+        }
     }
 
     /// Whether `action`, or an action it binds, transitively, calls an interface operation

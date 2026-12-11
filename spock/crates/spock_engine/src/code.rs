@@ -535,6 +535,8 @@ pub(crate) struct OpCode {
     pub res: Reg,
     /// The key of a per-key instance (`self.net[k]`), none for a field's one instance.
     pub key: Option<Reg>,
+    /// The carrier field it runs on, by index in the state struct, when known.
+    pub field: Option<u32>,
 }
 
 #[derive(Default)]

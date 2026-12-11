@@ -287,7 +287,7 @@ impl<'f> Effects<'f> {
         }
         let mut fields: HashMap<&str, HashMap<&str, &str>> = HashMap::new();
         let mut keyed: HashSet<(&str, &str)> = HashSet::new();
-        let mut used: HashMap<&str, Span> = HashMap::new();
+        let mut used: HashSet<&str> = HashSet::new();
         for item in &file.items {
             if let Item::Struct(s) = item {
                 let mut own = HashMap::new();
@@ -297,23 +297,12 @@ impl<'f> Effects<'f> {
                         if k {
                             keyed.insert((s.name.text.as_str(), f.name.text.as_str()));
                         }
-                        // A trace line's op names its interface, and `on`, which would name
-                        // the field, is not read yet (F0014 §3).
-                        if used.insert(i, f.span).is_some() {
-                            return err(
-                                f.ty.span,
-                                format!(
-                                    "a second field of the interface {i}: one field per \
-                                     interface for now, so that a trace line's op names it"
-                                ),
-                            );
-                        }
+                        used.insert(i);
                     }
                 }
                 fields.insert(s.name.text.as_str(), own);
             }
         }
-        let used: HashSet<&str> = used.into_keys().collect();
         let carriers = fields.iter().filter(|(_, f)| !f.is_empty()).map(|(s, _)| *s).collect();
         let mut handlers = HashSet::new();
         let mut methods: HashMap<&str, HashMap<&str, FnKind>> = HashMap::new();

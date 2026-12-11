@@ -1,0 +1,196 @@
+// Two interfaces in one model (docs/discipline.md, "Several carrier fields"): a primary
+// replicates each value to backups over a network (`Net`, one instance) and every replica
+// keeps the value on its own disk (`Disk`, one instance per node). The two interfaces vary
+// independently, so the models bind each to a handler of its own: a reliable or lossy
+// network, a disk that is durable at once or one that buffers until `sync`.
+//
+// Invariant: a value the primary counts as committed (saved by every replica, which each
+// acked) survives any replica's crash and recovery. It holds with a durable disk; with a
+// buffering disk a backup acks before its buffer is synced, so a crash loses a committed
+// value.
+const MAXV: Int = 2;
+
+type Node = 0..2;
+
+type Msg = | Rep(Node, Int) | Ack(Node, Int);
+
+type Sent = | Delivered | Lost;
+
+trait Net {
+    action new() -> Self;
+    action send(self, m: Msg) -> (Self, Sent);
+    action recv(self) -> (Self, Msg);
+}
+
+struct Bag { flight: Set<Msg> }
+
+impl Net for Bag {
+    action new() -> Bag { Bag { flight: {} } }
+    action send(self, m: Msg) -> (Bag, Sent) { (Bag { flight: self.flight | {m} }, Sent::Delivered) }
+    action recv(self) -> (Bag, Msg) {
+        any m in self.flight { (Bag { flight: self.flight - {m} }, m) }
+    }
+}
+
+struct Lossy { flight: Set<Msg> }
+
+impl Net for Lossy {
+    action new() -> Lossy { Lossy { flight: {} } }
+    action send(self, m: Msg) -> (Lossy, Sent) {
+        any { (Lossy { flight: self.flight | {m} }, Sent::Delivered), (self, Sent::Lost) }
+    }
+    action recv(self) -> (Lossy, Msg) {
+        any m in self.flight { (Lossy { flight: self.flight - {m} }, m) }
+    }
+}
+
+trait Disk {
+    action new() -> Self;
+    action save(self, v: Int) -> Self;
+    action sync(self) -> Self;
+    action crash(self) -> Self;
+    action load(self) -> (Self, Int);
+}
+
+struct Durable { v: Int }
+
+impl Disk for Durable {
+    action new() -> Durable { Durable { v: 0 } }
+    action save(self, v: Int) -> Durable { Durable { v } }
+    action sync(self) -> Durable { self }
+    action crash(self) -> Durable { self }
+    action load(self) -> (Durable, Int) { (self, self.v) }
+}
+
+struct Buffered { durable: Int, buffer: Int }
+
+impl Disk for Buffered {
+    action new() -> Buffered { Buffered { durable: 0, buffer: 0 } }
+    action save(self, v: Int) -> Buffered { Buffered { ..self, buffer: v } }
+    action sync(self) -> Buffered {
+        require self.buffer != 0;
+        Buffered { durable: self.buffer, buffer: 0 }
+    }
+    action crash(self) -> Buffered { Buffered { ..self, buffer: 0 } }
+    action load(self) -> (Buffered, Int) {
+        if self.buffer != 0 { (self, self.buffer) } else { (self, self.durable) }
+    }
+}
+
+struct State {
+    // The value each replica holds in memory; 0 when down.
+    mem: Map<Node, Int>,
+    up: Set<Node>,
+    // The backups that acked each value.
+    acks: Map<Int, Set<Node>>,
+    committed: Set<Int>,
+    net: any Net,
+    disk: Map<Node, any Disk>,
+}
+
+impl State {
+    action init() -> State {
+        let n = Net::new();
+        let d = Disk::new();
+        State {
+            mem: { i -> 0 for i: Node },
+            up: { i for i: Node },
+            acks: { v -> {} for v in 1..=MAXV },
+            committed: {},
+            net: n,
+            disk: { i -> d for i: Node },
+        }
+    }
+
+    // The primary saves the next value and sends it to the first backup: one operation on
+    // each interface.
+    action write(self) -> State {
+        let p: Node = 0;
+        require p in self.up && self.mem[p] < MAXV;
+        let v = self.mem[p] + 1;
+        let d = self.disk[p].save(v);
+        let (n, _s) = self.net.send(Msg::Rep(1, v));
+        State { ..self, mem: self.mem.update(p, v), net: n, disk: self.disk.update(p, d) }
+    }
+
+    // The primary sends a value it holds to another backup.
+    action fanout(self, b: Node) -> State {
+        let p: Node = 0;
+        require b != p && p in self.up && self.mem[p] > 0;
+        let (n, _s) = self.net.send(Msg::Rep(b, self.mem[p]));
+        State { ..self, net: n }
+    }
+
+    // A message arrives. A backup that is up saves a replicated value and acks it: the
+    // network, then its disk, then the network again (an operation on the instance the first
+    // returned, after an operation on the other interface).
+    action deliver(self) -> State {
+        let (n, m) = self.net.recv();
+        match m {
+            Msg::Rep(b, v) => {
+                if b in self.up && self.mem[b] < v {
+                    let d = self.disk[b].save(v);
+                    let (n2, _s) = n.send(Msg::Ack(b, v));
+                    State { ..self, mem: self.mem.update(b, v), net: n2, disk: self.disk.update(b, d) }
+                } else {
+                    State { ..self, net: n }
+                }
+            },
+            Msg::Ack(b, v) => {
+                let a = self.acks[v] | {b};
+                let c = if a == { i for i: Node } - {0} { self.committed | {v} } else { self.committed };
+                State { ..self, acks: self.acks.update(v, a), committed: c, net: n }
+            },
+        }
+    }
+
+    action sync(self, i: Node) -> State {
+        require i in self.up;
+        let d = self.disk[i].sync();
+        State { ..self, disk: self.disk.update(i, d) }
+    }
+
+    action crash(self, i: Node) -> State {
+        require i in self.up && i != 0;
+        let d = self.disk[i].crash();
+        State { ..self, mem: self.mem.update(i, 0), up: self.up - {i}, disk: self.disk.update(i, d) }
+    }
+
+    action recover(self, i: Node) -> State {
+        require !(i in self.up);
+        let (d, v) = self.disk[i].load();
+        State { ..self, mem: self.mem.update(i, v), up: self.up | {i}, disk: self.disk.update(i, d) }
+    }
+
+    action next(self) -> State {
+        any {
+            self.write(),
+            any b: Node { self.fanout(b) },
+            self.deliver(),
+            any i: Node { self.sync(i), self.crash(i), self.recover(i) },
+        }
+    }
+
+    // Every replica that is up holds every committed value (or a later one).
+    fn committed_held(self) -> Bool {
+        all v in self.committed { all i in self.up { self.mem[i] >= v } }
+    }
+}
+
+model reliable_durable {
+    type Net = Bag;
+    type Disk = Durable;
+    init = State::init;
+    next = State::next;
+    invariants = [State::committed_held];
+}
+
+model lossy_durable { ..reliable_durable; type Net = Lossy; }
+
+model reliable_buffered {
+    ..reliable_durable;
+    type Disk = Buffered;
+    expect = invariant;
+}
+
+model lossy_buffered { ..reliable_buffered; type Net = Lossy; }

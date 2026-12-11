@@ -56,35 +56,35 @@ def IRErrs (c : Ctx) (fuel : Nat) (l : Label) (s : Val) : Prop :=
 
 /-- An IR state as a world: the state with the placeholder in the carrier field, and the
 carrier. -/
-def split (cf : Nat) (s : Val) : Val × Val := (plug cf s P, (carrier cf s).getD P)
+def split (cf : List Nat) (s : Val) : Val × Val := (plugL cf s P, (carrierL cf s).getD P)
 
-/-- A world as an IR state: the handle put back into the carrier field. -/
-def join (cf : Nat) (w : Val × Val) : Val := plug cf w.1 w.2
-
-theorem plug_plug (cf : Nat) (d x y : Val) : plug cf (plug cf d x) y = plug cf d y := by
-  cases d <;> simp [plug, List.set_set]
+/-- A world as an IR state: the handle put back into the carrier fields. -/
+def join (cf : List Nat) (w : Val × Val) : Val := plugL cf w.1 w.2
 
 /-- Putting a state's own carrier back changes nothing. -/
-theorem plug_carrier {cf : Nat} {s t : Val} (h : carrier cf s = some t) : plug cf s t = s := by
-  obtain ⟨T, fs, rfl, -, hset⟩ := carrier_struct h
-  simp [plug, hset]
+theorem plug_carrier {cf : List Nat} {s t : Val} (h : carrierL cf s = some t) : plugL cf s t = s :=
+  plugL_carrierL h
 
-theorem join_split {cf : Nat} {s t : Val} (h : carrier cf s = some t) :
+theorem join_split {cf : List Nat} {s t : Val} (h : carrierL cf s = some t) :
     join cf (split cf s) = s := by
-  simp only [join, split, h, Option.getD_some, plug_plug]
+  simp only [join, split, h, Option.getD_some, plugL_plugL]
   exact plug_carrier h
 
-theorem split_fst {cf : Nat} {s t : Val} (h : carrier cf s = some t) :
-    split cf s = (plug cf s P, t) := by
+theorem split_fst {cf : List Nat} {s t : Val} (h : carrierL cf s = some t) :
+    split cf s = (plugL cf s P, t) := by
   simp [split, h]
 
 /-- The world of the successor a good outcome stands for. -/
-theorem good_split {L : Layout} {o : Out Unit Err (Val × Val)} {s' : Val} (h : Good L o s') :
-    ∃ d t', o = .ok (d, t') () ∧ s' = plug L.cf d t' ∧ carrier L.cf s' = some t' ∧
-      split L.cf s' = (plug L.cf d P, t') := by
-  obtain ⟨T, fs, t', rfl, hlt, rfl⟩ := h
-  have hc : carrier L.cf (.struct T (fs.set L.cf t')) = some t' := by simp [carrier, hlt]
-  exact ⟨_, _, rfl, rfl, hc, by rw [split_fst hc]; simp [plug, List.set_set]⟩
+theorem good_split {L : Layout} (hn : L.cf.Nodup) {o : Out Unit Err (Val × Val)} {s' : Val}
+    (h : Good L o s') :
+    ∃ d t', o = .ok (d, t') () ∧ s' = plugL L.cf d t' ∧ carrierL L.cf s' = some t' ∧
+      split L.cf s' = (plugL L.cf d P, t') := by
+  obtain ⟨T, fs, t', rfl, hlt, rfl, htup⟩ := h
+  have hc : carrierL L.cf (.struct T (plugF L.cf fs t')) = some t' := carrierL_plugF hn hlt htup
+  refine ⟨_, _, rfl, rfl, hc, ?_⟩
+  rw [split_fst hc]
+  show (plugL L.cf (plugL L.cf (.struct T fs) t') P, t') = _
+  rw [plugL_plugL]
 
 /-! ## The model -/
 
@@ -105,14 +105,14 @@ def termOf (L : Layout) (K : Den) (l : Label) (d : Val) : Prog OpE Unit Err Val 
 IR action on the frame of that state and the label's arguments, and store the datum the term
 returns, the placeholder in its carrier field. A label the check refuses has no run. -/
 def irAct (L : Layout) (K : Den) (l : Label) : Prog OpE Val Err Unit :=
-  if labelB L l then wrap (termOf L K l) fun d' => plug L.cf d' P
+  if labelB L l then wrap (termOf L K l) fun d' => plugL L.cf d' P
   else .act (Act.pick (.list []))
 
 /-- **The model with effects of an IR model.** Its initial data states are those of the IR's
 initial states; its actions are the terms of the labels. -/
 def EModel.ofIR (L : Layout) (c : Ctx) (fuel : Nat) (labels : List Label) :
     EModel OpE Val Err Label where
-  init d := ∃ s, IRInit c fuel s ∧ d = plug L.cf s P
+  init d := ∃ s, IRInit c fuel s ∧ d = plugL L.cf s P
   labels := labels
   acts := irAct L (L.den c fuel)
 
@@ -150,7 +150,7 @@ theorem runL_irAct {h : Handler OpE τ Err} {l : Label} {d : Val} {t₁ : τ}
       ∃ t, translate L l.1 = .ok t ∧ labelB L l = true ∧
         ((∃ d' t', RunL (worldH Unit h)
             (inWorld τ (trans (t.term.toTm K) fun _ => frame0 L l.1 d l.2)) ((), t₁) tr
-            (.ok d' ((), t')) ∧ O = .ok () (plug L.cf d' P, t')) ∨
+            (.ok d' ((), t')) ∧ O = .ok () (plugL L.cf d' P, t')) ∨
           ∃ e t', RunL (worldH Unit h)
             (inWorld τ (trans (t.term.toTm K) fun _ => frame0 L l.1 d l.2)) ((), t₁) tr
             (.err e ((), t')) ∧ O = .err e (d, t')) := by
@@ -160,7 +160,7 @@ theorem runL_irAct {h : Handler OpE τ Err} {l : Label} {d : Val} {t₁ : τ}
     obtain ⟨t, ht, -⟩ := labelB_spec hl
     have hterm : termOf L K l d = trans (t.term.toTm K) fun _ => frame0 L l.1 d l.2 := by
       simp [termOf, ht]
-    have hact : irAct L K l = wrap (termOf L K l) fun d' => plug L.cf d' P := by
+    have hact : irAct L K l = wrap (termOf L K l) fun d' => plugL L.cf d' P := by
       simp [irAct, hl]
     rw [hact, runL_wrap, hterm]
     exact ⟨fun h => ⟨t, ht, rfl, h⟩, fun ⟨t₂, ht₂, _, h⟩ => by cases ht.symm.trans ht₂; exact h⟩
@@ -171,7 +171,7 @@ theorem runL_irAct_ok {h : Handler OpE τ Err} {l : Label} {d : Val} {t₁ : τ}
     RunL (worldH Val h) (inWorld τ (irAct L K l)) (d, t₁) tr (.ok () w') ↔
       ∃ t, translate L l.1 = .ok t ∧ labelB L l = true ∧ ∃ d' t',
         RunL (worldH Unit h) (inWorld τ (trans (t.term.toTm K) fun _ => frame0 L l.1 d l.2))
-          ((), t₁) tr (.ok d' ((), t')) ∧ w' = (plug L.cf d' P, t') := by
+          ((), t₁) tr (.ok d' ((), t')) ∧ w' = (plugL L.cf d' P, t') := by
   rw [runL_irAct]
   constructor
   · rintro ⟨t, ht, hl, ⟨d', t', hr, he⟩ | ⟨e, t', -, he⟩⟩ <;> cases he
@@ -203,7 +203,7 @@ theorem step_seval {c : Ctx} {fuel : Nat} {labels : List Label} (h₁ : Handler 
     (EModel.ofIR L c fuel labels).step h₁ l (d, t₁) w' ↔
       ∃ t, translate L l.1 = .ok t ∧ labelB L l = true ∧ ∃ tr d' t',
         SEval h₁ ob (t.term.toTm (L.den c fuel)) (env0 t (frame0 L l.1 d l.2) t₁) () tr
-          (.ok (d', t') ()) ∧ w' = (plug L.cf d' P, t') := by
+          (.ok (d', t') ()) ∧ w' = (plugL L.cf d' P, t') := by
   simp only [EModel.step, EModel.bound, Prog.toTransition_handle, EModel.ofIR]
   constructor
   · rintro ⟨⟨⟩, tr, hr⟩

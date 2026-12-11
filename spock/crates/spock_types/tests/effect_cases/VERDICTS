@@ -36,10 +36,16 @@ e_reset	walk	only the model's `init` makes a Net
 e_reset	typed	a handler is dropped on this path: put it back into the state: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
 f2_cross	both	net must get the Net the last operation on it returned
 f2_cross	walk	net must get the Net the last operation on it returned
-f2_cross	typed	a handler of Net2 goes where Net's is: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+f2_cross	typed	a handler of Net2 (State.net2) goes where Net (State.net)'s is: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+f3_same_swap	both	net must get the Net the last operation on it returned
+f3_same_swap	walk	net must get the Net the last operation on it returned
+f3_same_swap	typed	a handler of Net (State.net2) goes where Net (State.net)'s is: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+f4_same_cross	both	net must get the Net the last operation on it returned
+f4_same_cross	walk	net must get the Net the last operation on it returned
+f4_same_cross	typed	a handler of Net (State.net2) goes where Net (State.net)'s is: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
 f_swap	both	net must get the Net the last operation on it returned
 f_swap	walk	net must get the Net the last operation on it returned
-f_swap	typed	a handler of Net2 goes where Net's is: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+f_swap	typed	a handler of Net2 (State.net2) goes where Net (State.net)'s is: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
 g_derived	both	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
 g_derived	walk	this is a Net, an interface: it can only receive one of Net's operations or be put back into the state
 g_derived	typed	this reads a handler's field: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
@@ -205,6 +211,9 @@ ok_r_spec_invariant	typed	ok
 ok_s_alias	both	ok
 ok_s_alias	walk	ok
 ok_s_alias	typed	ok
+ok_same_iface	both	ok
+ok_same_iface	walk	ok
+ok_same_iface	typed	ok
 ok_t_action_pair	both	ok
 ok_t_action_pair	walk	ok
 ok_t_action_pair	typed	ok
@@ -232,9 +241,9 @@ ok_two_ret	typed	ok
 p2_wrap_forge	both	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
 p2_wrap_forge	walk	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
 p2_wrap_forge	typed	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
-p3_spy_keep	both	a second field of the interface Net: one field per interface for now, so that a trace line's op names it
-p3_spy_keep	walk	a second field of the interface Net: one field per interface for now, so that a trace line's op names it
-p3_spy_keep	typed	a second field of the interface Net: one field per interface for now, so that a trace line's op names it
+p3_spy_keep	both	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
+p3_spy_keep	walk	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
+p3_spy_keep	typed	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
 p_wrap	both	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
 p_wrap	walk	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
 p_wrap	typed	an interface type is only a struct field's type: interface values in sets, maps, sequences, parameters and results aren't supported (F0014 rev 1)
@@ -279,7 +288,7 @@ r_choose	walk	this is a Net, an interface: it can only receive one of Net's oper
 r_choose	typed	this value holds a handler here: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
 r_cross_recv	both	net must get the Net the last operation on it returned
 r_cross_recv	walk	net must get the Net the last operation on it returned
-r_cross_recv	typed	a handler of Net2 goes where Net's is: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+r_cross_recv	typed	a handler of Net2 (State.net2) goes where Net (State.net)'s is: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
 r_dup2	both	Net has no operation dup
 r_dup2	walk	Net has no operation dup
 r_dup2	typed	Bag::dup is a handler's action but no operation: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
@@ -336,19 +345,19 @@ r_spec_in_action	walk	flight is a `spec fn`: only invariants, properties and ref
 r_spec_in_action	typed	`Bag::flight` uses a `spec fn` and cannot be called in action `State::step`
 r_swap_bind	both	net must get the Net the last operation on it returned
 r_swap_bind	walk	net must get the Net the last operation on it returned
-r_swap_bind	typed	a handler of Net2 goes where Net's is: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+r_swap_bind	typed	a handler of Net2 (State.net2) goes where Net (State.net)'s is: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
 r_swap_lit	both	net must get the Net the last operation on it returned
 r_swap_lit	walk	net must get the Net the last operation on it returned
-r_swap_lit	typed	a handler of Net2 goes where Net's is: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+r_swap_lit	typed	a handler of Net2 (State.net2) goes where Net (State.net)'s is: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
 r_swap_lit_ops	both	net must get the Net the last operation on it returned
 r_swap_lit_ops	walk	net must get the Net the last operation on it returned
-r_swap_lit_ops	typed	a handler of Net2 goes where Net's is: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+r_swap_lit_ops	typed	a handler of Net2 (State.net2) goes where Net (State.net)'s is: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
 r_swap_ops	both	net must get the Net the last operation on it returned
 r_swap_ops	walk	net must get the Net the last operation on it returned
-r_swap_ops	typed	a handler of Net2 goes where Net's is: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+r_swap_ops	typed	a handler of Net2 (State.net2) goes where Net (State.net)'s is: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
 r_swap_recv	both	net2 must get the Net2 the last operation on it returned
 r_swap_recv	walk	net2 must get the Net2 the last operation on it returned
-r_swap_recv	typed	a handler of Net2 goes where Net's is: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
+r_swap_recv	typed	a handler of Net2 (State.net2) goes where Net (State.net)'s is: an interface's handler is only an operation's receiver, a state's field, or the state an action yields, once on each path (F0014)
 s_commit	both	`require` after an operation: an action that has done an operation must finish, so failures after the first operation are results, matched with `match`
 s_commit	walk	`require` after an operation: an action that has done an operation must finish, so failures after the first operation are results, matched with `match`
 s_commit	typed	cannot guard with `require` after consuming trait action `Bag::send`; handle its result explicitly with `match` or `if`

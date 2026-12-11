@@ -231,8 +231,10 @@ fn no_type_holds_the_state() {
     assert!(message.contains("an alias"), "{message}");
 }
 
+/// Two fields of one interface load (F0014 rev 2.16), and each instance goes back only into
+/// its own field.
 #[test]
-fn one_field_per_interface() {
+fn several_fields_of_one_interface() {
     let source = spec(
         "let a = Net::new(); let b = Net::new(); State { n: 0, net: a, two: b }",
         STEP,
@@ -240,8 +242,10 @@ fn one_field_per_interface() {
         "type Net = Bag;",
     )
     .replace("struct State { n: Int, net: any Net }", "struct State { n: Int, net: any Net, two: any Net }");
-    let message = load("effects.spock", &source, None).unwrap_err().message;
-    assert!(message.contains("one field per interface"), "{message}");
+    load("effects.spock", &source, None).unwrap_or_else(|d| panic!("{}", d.message));
+    let swapped = source.replace("net: a, two: b", "net: b, two: a");
+    assert_ne!(swapped, source);
+    load("effects.spock", &swapped, None).expect("two fresh instances, either order in a literal");
 }
 
 #[test]
