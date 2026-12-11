@@ -1,7 +1,7 @@
 import Surface.Json
 import Pipeline.Surface.Cli
 import Pipeline.Surface.Erase
-import Pipeline.Surface.Tr.Refine
+import Pipeline.Surface.Tr.Sym
 import Pipeline.Typing
 
 /-!
@@ -64,6 +64,32 @@ def refineParts (st : _root_.Surface.Check.St) (file : File) (deps : List (Strin
         return (t.spec.alpha e.spec && bad.isEmpty,
           s!"{bad.map (·.1)}: {repr t.spec.invs} {repr t.spec.fairness.length}",
           s!"{repr e.spec.invs} {repr e.spec.fairness.length}"))
+
+/-- Two lists of constants, by name and `alphaEq`. -/
+def constsSame (as bs : List (TypedTLA.Var × TypedTLA.Expr)) : Bool :=
+  as.length == bs.length && (as.zip bs).all fun (a, b) =>
+    a.1 == b.1 && alphaEq alphaFuel [] [] a.2 b.2
+
+/-- Under the model's `symmetry`, the model and each refinement `elab` models
+(`elabModelSym`, `elabRefineSym`), against the translator's. -/
+def symParts (st : _root_.Surface.Check.St) (file : File) (deps : List (String × File))
+    (m : String) : List Part :=
+  if (setting st "symmetry").isNone then [] else
+  let model : List Part := match elabModelSym file m with
+    | .error _ => []
+    | .ok e => [.cmp "symmetry: model" do
+        let t ← trModelSym st
+        return (t.model.alpha e.model && constsSame t.consts e.consts && t.sym == e.sym,
+          s!"{t.consts.length} {repr t.sym}", s!"{e.consts.length} {repr e.sym}")]
+  let refines : List Part := (List.range st.refined.size).filterMap fun k =>
+    match elabRefineSym file deps m k with
+    | .error _ => none
+    | .ok e => some (.cmp s!"symmetry: refinement {k}" do
+        let t ← trRefineSym st k
+        return (t.model.alpha e.model && t.spec.alpha e.spec &&
+            alphaEq alphaFuel [] [] t.map e.map && constsSame t.consts e.consts && t.sym == e.sym,
+          s!"{t.consts.length} {repr t.sym}", s!"{e.consts.length} {repr e.sym}"))
+  model ++ refines
 
 /-- The parts of a model to compare: each of `elab`'s, with the translator's in its place. -/
 def parts (st : _root_.Surface.Check.St) (c : CTy) (S : TypedTLA.Ty) (main : Nat)
@@ -162,7 +188,7 @@ def trdiff (graphs : String) : IO UInt32 := do
           | .ok r => pure r
           | .error e => skip e; notCompared := notCompared + 1; continue
         let .ok (_, main) := refFn st initRef | skip "init"; notCompared := notCompared + 1; continue
-        pure (parts st c S main r ++ refineParts st f deps m)
+        pure (parts st c S main r ++ refineParts st f deps m ++ symParts st f deps m)
       models := models + 1
       let mut whole := true
       for p in ps do

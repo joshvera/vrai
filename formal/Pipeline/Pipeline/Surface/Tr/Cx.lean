@@ -49,6 +49,12 @@ def bindVar (cx : Cx) (x : String) (v : Var) : Cx := { cx with locals := (x, v) 
 
 def bind (cx : Cx) (x : String) : Cx := cx.bindVar x (cx.name x)
 
+/-- The number of the first atom of the type of atoms `tid` (`Elab.baseOf`). -/
+def atomBase (cx : Cx) (tid : Nat) : Nat :=
+  match cx.st.types[tid]? with
+  | some { kind := .atoms as, .. } => (cx.st.atomBases.lookup as).getD 0
+  | _ => 0
+
 /-- `check`'s type in `elab`'s layout. -/
 def lay (cx : Cx) (c : CTy) : E Ty :=
   match Front.lay cx.st Front.layDepth c with

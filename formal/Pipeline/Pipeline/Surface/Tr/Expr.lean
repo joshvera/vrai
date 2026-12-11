@@ -290,7 +290,7 @@ def trPath : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SSpan → E (STm
       -- A constant's value, where it is used, with its own unit's names and no locals.
       let τ ← cx.tyAt sp
       return ⟨τ, ← trAt fuel Φ Γ { cx with unit := d.valueUnit, locals := [], self := none } τ v⟩
-    | .atom _ i => return ⟨.atom, Tm.atomLit i⟩
+    | .atom tid i => return ⟨.atom, Tm.atomLit (cx.atomBase tid + i)⟩
     | .ctor vt i =>
       let ts ← cx.payloadTys vt
       return ⟨Front.sumTy ts, ← nullary ts i⟩
@@ -405,7 +405,8 @@ def tyDom : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → CTy → E (STm Φ
       return ⟨.set .int, Tm.rangeSet l h⟩
     | .def_ id => match cx.st.types[id]? with
       | some { kind := .atoms as, .. } =>
-        return ⟨.set .atom, setLit .atom ((List.range as.length).map Tm.atomLit)⟩
+        let b := (cx.st.atomBases.lookup as).getD 0
+        return ⟨.set .atom, setLit .atom ((List.range as.length).map (Tm.atomLit <| b + ·))⟩
       | _ => throw "translator: a binder over this type"
     | .set t =>
       let d ← tyDom fuel Φ Γ cx t

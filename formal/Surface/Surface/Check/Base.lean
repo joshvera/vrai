@@ -178,6 +178,9 @@ structure St where
   types : Array TypeDef := #[]
   /-- The unit that declares each type of `types`, by id. -/
   typeUnits : Array Nat := #[]
+  /-- How a reader numbers each type of atoms, by its atoms: from the base given, else from 0
+  (the translator under a symmetry, as `Elab.symBlocks`). `check` leaves it empty. -/
+  atomBases : List (List String × Nat) := []
   /-- The model's refinements, in order (recorded only). -/
   refined : Array RefineRec := #[]
   names : Std.HashMap String TypeName := {}
