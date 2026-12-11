@@ -46,7 +46,7 @@ jobs:
       - name: spock check's verdicts and counts against Lean's on every model elabModel accepts
         run: >
           python3 ci/elabdiff.py verdicts formal/Pipeline/.lake/build/bin/pipeline ast
-          spock/target/release/spock work-verdicts --min-agree 195 --timeout 180
+          spock/target/release/spock work-verdicts --min-agree 195 --timeout 120 --jobs 4
           --allow ci/verdicts_allow.txt
       - uses: actions/upload-artifact@v4
         if: always()
