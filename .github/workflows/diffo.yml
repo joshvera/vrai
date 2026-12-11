@@ -1,0 +1,54 @@
+name: diffo
+# Differential testing to the standard of Diffo (https://github.com/pae-labs/Diffo, MIT), with
+# Diffo itself as the engine: ci/diffo/run.sh qualifies the harness of ci/diffo/ops (codec,
+# determinism, spock's own test examples, planted errors in the Lean evaluator), then runs
+# spock's integer operators against formal/SpockIR's evaluator on the boundary values and
+# random draws, on the machine code and the VM, and gates on the summaries (ci/diffo/gate.py).
+on:
+  push:
+    paths: ["spock/**", "formal/SpockIR/**", "formal/Composed/**", "formal/TypedTLA/**", "ci/diffo/**", ".github/workflows/diffo.yml", ".github/actions/lean/**"]
+  pull_request:
+    paths: ["spock/**", "formal/SpockIR/**", "formal/Composed/**", "formal/TypedTLA/**", "ci/diffo/**", ".github/workflows/diffo.yml", ".github/actions/lean/**"]
+  workflow_dispatch:
+    inputs:
+      count:
+        description: random draws per unit and backend, after the boundary seeds
+        default: "2000"
+  workflow_call:
+env:
+  # Diffo's commit; bump it on purpose.
+  DIFFO_REV: 3a06876e9373d8506e3dda5c1c077feba0cf0b1a
+jobs:
+  ops:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: spock
+      - uses: actions/cache@v4
+        id: diffo
+        with:
+          path: ~/diffo-bin
+          key: diffo-${{ env.DIFFO_REV }}
+      - name: build diffo
+        if: steps.diffo.outputs.cache-hit != 'true'
+        run: |
+          cargo install --locked --git https://github.com/pae-labs/Diffo --rev "$DIFFO_REV" diffo-cli --root ~/diffo-bin
+      - uses: ./.github/actions/lean
+        with:
+          key: diffo
+      - name: build spock
+        working-directory: spock
+        run: |
+          rustup toolchain install 1.97 --profile minimal
+          cargo +1.97 build -q --release -p spock-cli
+      - name: qualify the harness, run the campaign, gate
+        run: ci/diffo/run.sh ~/diffo-bin/bin/diffo spock/target/release/spock work-diffo "${{ inputs.count || '2000' }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: diffo-ops
+          path: work-diffo/
+          if-no-files-found: warn

@@ -1,0 +1,71 @@
+{
+ "required": 1.0,
+ "errors": [
+  {
+   "name": "rem truncates toward minus infinity",
+   "file": "SpockIR/Eval.lean",
+   "find": "(← x.asInt).tmod d",
+   "replace": "(← x.asInt).emod d"
+  },
+  {
+   "name": "div rounds toward minus infinity",
+   "file": "SpockIR/Eval.lean",
+   "find": "(← x.asInt).tdiv d",
+   "replace": "(← x.asInt).fdiv d"
+  },
+  {
+   "name": "overflow one past the maximum",
+   "file": "SpockIR/Eval.lean",
+   "find": "if n < i64min || n > i64max then",
+   "replace": "if n < i64min || n > i64max + 1 then"
+  },
+  {
+   "name": "lt is le",
+   "file": "SpockIR/Eval.lean",
+   "find": "| .lt => return .bool ((← x.asInt) < (← y.asInt))",
+   "replace": "| .lt => return .bool ((← x.asInt) ≤ (← y.asInt))"
+  },
+  {
+   "name": "le is lt",
+   "file": "SpockIR/Eval.lean",
+   "find": "| .le => return .bool ((← x.asInt) ≤ (← y.asInt))",
+   "replace": "| .le => return .bool ((← x.asInt) < (← y.asInt))"
+  },
+  {
+   "name": "sub swaps its operands",
+   "file": "SpockIR/Eval.lean",
+   "find": "| .sub => chk ((← x.asInt) - (← y.asInt))",
+   "replace": "| .sub => chk ((← y.asInt) - (← x.asInt))"
+  },
+  {
+   "name": "mul unchecked",
+   "file": "SpockIR/Eval.lean",
+   "find": "| .mul => chk ((← x.asInt) * (← y.asInt))",
+   "replace": "| .mul => pure (.int ((← x.asInt) * (← y.asInt)))"
+  },
+  {
+   "name": "add unchecked",
+   "file": "SpockIR/Eval.lean",
+   "find": "| .add => chk ((← x.asInt) + (← y.asInt))",
+   "replace": "| .add => pure (.int ((← x.asInt) + (← y.asInt)))"
+  },
+  {
+   "name": "i64 minimum one too high",
+   "file": "SpockIR/Eval.lean",
+   "find": "def i64min : Int := -9223372036854775808",
+   "replace": "def i64min : Int := -9223372036854775807"
+  },
+  {
+   "name": "neg unchecked",
+   "file": "SpockIR/Eval.lean",
+   "find": "| .unary .neg a => do chk (-(← (← evalF n c fuel env a).asInt))",
+   "replace": "| .unary .neg a => do return .int (-(← (← evalF n c fuel env a).asInt))"
+  },
+  {
+   "name": "rem by zero is zero",
+   "file": "SpockIR/Eval.lean",
+   "find": "if d == 0 then undef \"division by zero\" else chk ((← x.asInt).tmod d)",
+   "replace": "if d == 0 then pure (.int 0) else chk ((← x.asInt).tmod d)"
+  }
+ ]
+}
