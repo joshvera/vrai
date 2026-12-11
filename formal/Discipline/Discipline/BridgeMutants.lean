@@ -121,11 +121,11 @@ def handleSpurious {E : Type → Type} {σ ε α : Type} (e₀ : ε) (h : Handle
 /-- **`handleSpurious` meets the outcomes clause**: its good runs are `handle`'s. -/
 theorem handleSpurious_outcomes (hc : c.prog = L.prog) (hp : OpsPair (L.den c fuel)) (e₀ : Err)
     {l : Label} {t : Translated} {s t₀ : Val} (ht : translate L l.1 = .ok t)
-    (hl : labelB L l = true) (hs : carrier L.cf s = some t₀) (hsafe : ¬ IRErrs c fuel l s)
+    (hl : labelB L l = true) (hs : carrierL L.cf s = some t₀) (hsafe : ¬ IRErrs c fuel l s)
     (s' : Val) :
     IRStep c fuel l s s' ↔ ∃ d t',
       (handleSpurious e₀ (worldH Unit (hd (L.den c fuel))) (irTerm L c fuel l t s)).Run ((), t₀)
-        (.ok d ((), t')) ∧ s' = plug L.cf d t' := by
+        (.ok d ((), t')) ∧ s' = plugL L.cf d t' := by
   refine ((irConservative_handle hc hp l t s t₀ ht hl hs).1 hsafe s').trans ⟨?_, ?_⟩
   · rintro ⟨d, t', hr, rfl⟩
     exact ⟨d, t', Act.Run.step (Or.inl hr), rfl⟩
@@ -137,7 +137,7 @@ theorem handleSpurious_outcomes (hc : c.prog = L.prog) (hp : OpsPair (L.den c fu
 /-- **`handleSpurious` fails the failures clause** at any accepted label and state with a
 carrier from which the IR action has no failing run. -/
 theorem handleSpurious_refuted_at (e₀ : Err) {l : Label} {t : Translated} {s t₀ : Val}
-    (ht : translate L l.1 = .ok t) (hl : labelB L l = true) (hs : carrier L.cf s = some t₀)
+    (ht : translate L l.1 = .ok t) (hl : labelB L l = true) (hs : carrierL L.cf s = some t₀)
     (hsafe : ¬ IRErrs c fuel l s) :
     ¬ IRConservative L c fuel (handleSpurious e₀ (worldH Unit (hd (L.den c fuel)))) :=
   fun h => hsafe ((h l t s t₀ ht hl hs).2 e₀ ((), t₀) (Act.Run.step (Or.inr rfl)))

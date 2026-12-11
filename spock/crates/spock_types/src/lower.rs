@@ -274,7 +274,7 @@ fn lower_prepared(
                 && def.name == *st
                 && let Some(i) = fs.iter().position(|f| f.name == *field)
             {
-                tags.insert((TypeId(id as u32), i as u32), iface.clone());
+                tags.insert((TypeId(id as u32), i as u32), format!("{iface} ({st}.{field})"));
             }
         }
     }
