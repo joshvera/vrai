@@ -733,7 +733,10 @@ on the corpus 290 models (1,769 parts), and 244 on the exporter's graphs, all eq
 numbered from 0 per type, as `elab` without symmetry blocks. `Tr/Alpha.lean` proves that
 equality up to bound names keeps typing (`alphaEq_typed`, `alphaEqA_typed`), so
 `elab_typed_of_tr` makes `elab`'s own model well typed wherever `trdiff` finds it equal to the
-translator's (`Model.alpha`, the check `trdiff` runs): today every model `elab` accepts. The
+translator's (`Model.alpha`, the check `trdiff` runs): today every model `elab` accepts. `trFull` (`Tr/Full.lean`) gives the rest of `elab`'s result: temporal properties as `Temp`
+with a typing (`TempTyped`, `Tr/Props.lean`), the `Stab` and leads-to predicates, the names
+lists and the ignored settings; `trdiff` compares all of it (corpus: 115 properties, all
+equal). The
 decided next step (Dec 11) is to replace `elab` by the translator, with the verdicts that
 run `elab` in the kernel moved to compiled checking, since `check`'s string-keyed hash maps
 do not reduce in the kernel. What remains: the translator

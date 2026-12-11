@@ -1,0 +1,130 @@
+import Pipeline.Surface.Tr.Props
+
+/-!
+# Everything `elab` makes of a model, from the translator (F0019 S4e)
+
+`trFull` is `Elab.elabFull` on the translator: the typed model (`trModel`), the names of its
+invariants, constraints and step properties, its temporal properties, the properties `Stab`
+and `LeadsToFC` state (`eventually(always(p))` under weak fairness of `next`, and
+`leads_to(p, q)` under the model's fairness), and the settings no verdict speaks about. Each
+predicate carries its typing.
+-/
+
+namespace Pipeline.Surface.Tr
+
+open TypedTLA
+
+/-- What the translator makes of a model (`Elab.Elabd`). -/
+structure TFull where
+  model : TModel
+  state : String
+  invNames : List String
+  stabs : List (String × Tm .empty (Pipeline.Model.selfTy model.S) .bool)
+  props : List (String × TT model.S (fun _ => none))
+  /-- The names of the properties not modelled, with the translator's reason. -/
+  propErrs : List (String × String)
+  ignored : List String
+  leads : List (String × Tm .empty (Pipeline.Model.selfTy model.S) .bool ×
+    Tm .empty (Pipeline.Model.selfTy model.S) .bool)
+  constraintNames : List String
+  stepConstraintNames : List String
+  stepPropNames : List String
+  terminalName : Option String
+
+/-- The name of the function a setting names. -/
+def refName (st : _root_.Surface.Check.St) (ref : SExpr) : E String := do
+  return (← refFn st ref).1.name.text
+
+/-- The last segment of a path, or `?`. -/
+def pathLast : SExpr → String
+  | .mk (.path p) _ => (p.segments.getLast?.map (·.text)).getD "?"
+  | _ => "?"
+
+/-- The segments of a path. -/
+def pathSegs : SExpr → List String
+  | .mk (.path p) _ => p.segments.map (·.text)
+  | _ => []
+
+/-- A property's body, when it has no statements. -/
+def propBody (st : _root_.Surface.Check.St) (ref : SExpr) : Option SExpr :=
+  match refFn st ref with
+  | .ok (f, _) => match f.body with
+    | .mk [] tail _ => some tail
+    | _ => none
+  | .error _ => none
+
+/-- `op(a, ...)`: the arguments of a call of the one-segment path `op`. -/
+def callArgs (op : String) : SExpr → Option (List SExpr)
+  | .mk (.call (.mk (.path ⟨[f], _⟩) _) args) _ =>
+    if f.text == op then args.mapM fun | .mk none a => some a | _ => none else none
+  | _ => none
+
+/-- Settings no verdict speaks about (`Elab.ignoredKeys`). -/
+def ignoredKeys : List String :=
+  ["properties", "fairness", "symmetry", "expect", "inductive", "rankings"]
+
+def trFull (st : _root_.Surface.Check.St) : E TFull := do
+  let t ← trModel st
+  let S := t.S
+  let refs (k : String) : List SExpr := ((setting st k).map listOf).getD []
+  let names (k : String) : E (List String) := (refs k).mapM (refName st)
+  if stateless st then
+    return { model := t, state := "", invNames := [], stabs := [], props := [], propErrs := []
+             ignored := if (setting st "expect").isSome then ["expect"] else [], leads := []
+             constraintNames := [], stepConstraintNames := [], stepPropNames := []
+             terminalName := none }
+  let some initRef := setting st "init" | throw "translator: the model has no init"
+  let some nextRef := setting st "next" | throw "translator: the model has no next"
+  let state := ((pathSegs initRef).dropLast.getLast?).getD ""
+  let main := (← refFn st initRef).2
+  let (c, _) ← stateOf st
+  let typeOk ← typeOkOf st c S main
+  let invNames := (typeOk.map fun _ => typesName).toList ++ (← names "invariants")
+  let propRefs := refs "properties"
+  -- `eventually(always(p))` under exactly `[weakly_fair(next)]`
+  let wfNext := match setting st "fairness" with
+    | some (.mk (.seq [a]) _) => match callArgs "weakly_fair" a with
+      | some [b] => pathSegs b == pathSegs nextRef && !(pathSegs b).isEmpty
+      | _ => false
+    | _ => false
+  let stabs := if !wfNext then [] else propRefs.filterMap fun ref => do
+    let body ← propBody st ref
+    let [e] ← callArgs "eventually" body | none
+    let [p] ← callArgs "always" e | none
+    let φ ← (statePred st S p).toOption
+    return ((← (refName st ref).toOption), φ)
+  let (props, propErrs) := propRefs.foldl (fun (ok, errs) ref =>
+    match trProp st S ref with
+    | .ok p => (ok ++ [p], errs)
+    | .error e => (ok, errs ++ [(pathLast ref, e)]))
+    (([] : List (String × TT S (fun _ => none))), ([] : List (String × String)))
+  let plain := (refs "constraints").isEmpty && (refs "step_constraints").isEmpty &&
+    (refs "step_properties").isEmpty && (setting st "terminal").isNone
+  let stabs := if plain then stabs else []
+  let fairOk := match setting st "fairness" with
+    | none => true
+    | some e =>
+      let cx : Cx := { st, unit := main, fn := "fair", self := some "self" }
+      (trFair S 1000 (Pipeline.Model.selfTy S) cx e).toOption.isSome
+  let leads := if !fairOk then [] else propRefs.filterMap fun ref => do
+    let body ← propBody st ref
+    let [p, q] ← callArgs "leads_to" body | none
+    let φ ← (statePred st S p).toOption
+    let ψ ← (statePred st S q).toOption
+    return ((← (refName st ref).toOption), φ, ψ)
+  let ignored := ((entriesOf st).filterMap fun
+    | .set k _ _ =>
+      let key := k.text
+      if key == "fairness" then (if fairOk then none else some key)
+      else if key == "properties" then (if propErrs.isEmpty && fairOk then none else some key)
+      else if ignoredKeys.contains key then some key
+      else none
+    | .refines .. => some "refines"
+    | _ => none).eraseDups
+  return { model := t, state, invNames, stabs, props, propErrs, ignored, leads
+           constraintNames := ← names "constraints"
+           stepConstraintNames := ← names "step_constraints"
+           stepPropNames := ← names "step_properties"
+           terminalName := ← (setting st "terminal").mapM (refName st) }
+
+end Pipeline.Surface.Tr

@@ -1,7 +1,7 @@
 import Surface.Json
 import Pipeline.Surface.Cli
 import Pipeline.Surface.Erase
-import Pipeline.Surface.Tr.Alpha
+import Pipeline.Surface.Tr.Full
 import Pipeline.Typing
 
 /-!
@@ -26,6 +26,7 @@ abbrev SModelEntry := _root_.Surface.ModelEntry
 inductive Part where
   | expr (name : String) (tr : E TypedTLA.Expr) (ref : TypedTLA.Expr)
   | act (name : String) (tr : E TypedTLA.Action) (ref : TypedTLA.Action)
+  | temp (name : String) (tr : E (String × Temp)) (ref : String × Temp)
 
 /-- The assumptions of a model, translated and `elab`'s. -/
 def assumptionParts (st : _root_.Surface.Check.St) (M : Pipeline.Model) : List Part :=
@@ -33,9 +34,20 @@ def assumptionParts (st : _root_.Surface.Check.St) (M : Pipeline.Model) : List P
   (refs.zip M.assumes).map fun (r, e) =>
     .expr s!"assumptions {repr r.sp}" ((·.e) <$> assumption st r) e
 
+/-- The temporal properties `elab` models, each against the translator's. -/
+def propParts (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (elabd : Elabd) : List Part :=
+  let refs := ((setting st "properties").map listOf).getD []
+  refs.filterMap fun r =>
+    let name := match r with
+      | .mk (.path p) _ => (p.segments.getLast?.map (·.text)).getD "?"
+      | _ => "?"
+    (elabd.props.find? (·.1 == name)).map fun e =>
+      .temp s!"property {name}" ((fun (n, t) => (n, t.φ)) <$> trProp st S r) e
+
 /-- The parts of a model to compare: each of `elab`'s, with the translator's in its place. -/
 def parts (st : _root_.Surface.Check.St) (c : CTy) (S : TypedTLA.Ty) (main : Nat)
-    (M : Pipeline.Model) : List Part :=
+    (elabd : Elabd) : List Part :=
+  let M := elabd.model
   let refs (k : String) : List SExpr := ((setting st k).map listOf).getD []
   let exprs (k : String) (f : SExpr → E TypedTLA.Expr) (es : List TypedTLA.Expr) : List Part :=
     ((refs k).zip es).map fun (r, e) => .expr s!"{k} {repr r.sp}" (f r) e
@@ -70,7 +82,30 @@ def parts (st : _root_.Surface.Check.St) (c : CTy) (S : TypedTLA.Ty) (main : Nat
     exprs "constraints" (fun r => (·.e) <$> statePred st S r) M.constraints ++
     exprs "step_constraints" (fun r => (·.e) <$> stepPred st S r) M.stepConstraints ++
     exprs "step_properties" (fun r => (·.e) <$> stepPred st S r) M.stepProps ++
-    exprs "terminal" (fun r => (·.e) <$> statePred st S r) M.terminal.toList
+    exprs "terminal" (fun r => (·.e) <$> statePred st S r) M.terminal.toList ++
+    propParts st S elabd
+
+/-- The fields of `elab`'s result the translator's differs in, beside the parts. -/
+def fullDiffs (t : TFull) (r : Elabd) : List String :=
+  let preds (as : List (String × Tm .empty (Pipeline.Model.selfTy t.model.S) .bool))
+      (bs : List (String × TypedTLA.Expr)) : Bool :=
+    as.length == bs.length && (as.zip bs).all fun (a, b) =>
+      a.1 == b.1 && alphaEq alphaFuel [] [] a.2.e b.2
+  [("model", t.model.M.alpha r.model),
+   ("state", t.state == r.state),
+   ("invNames", t.invNames == r.invNames),
+   ("stabs", preds t.stabs r.stabs),
+   ("props", t.props.length == r.props.length && (t.props.zip r.props).all fun (a, b) =>
+      a.1 == b.1 && alphaTemp [] a.2.φ b.2),
+   ("propErrs", t.propErrs.map (·.1) == r.propErrs.map (·.1)),
+   ("ignored", t.ignored == r.ignored),
+   ("leads", t.leads.length == r.leads.length && (t.leads.zip r.leads).all fun (a, b) =>
+      a.1 == b.1 && alphaEq alphaFuel [] [] a.2.1.e b.2.1 && alphaEq alphaFuel [] [] a.2.2.e b.2.2),
+   ("constraintNames", t.constraintNames == r.constraintNames),
+   ("stepConstraintNames", t.stepConstraintNames == r.stepConstraintNames),
+   ("stepPropNames", t.stepPropNames == r.stepPropNames),
+   ("terminalName", t.terminalName == r.terminalName)].filterMap fun (k, ok) =>
+    if ok then none else some k
 
 def trdiff (graphs : String) : IO UInt32 := do
   let show_ := (← IO.getEnv "TRDIFF_SHOW").isSome
@@ -106,7 +141,7 @@ def trdiff (graphs : String) : IO UInt32 := do
           | .ok r => pure r
           | .error e => skip e; notCompared := notCompared + 1; continue
         let .ok (_, main) := refFn st initRef | skip "init"; notCompared := notCompared + 1; continue
-        pure (parts st c S main r.model)
+        pure (parts st c S main r)
       models := models + 1
       let mut whole := true
       for p in ps do
@@ -114,6 +149,8 @@ def trdiff (graphs : String) : IO UInt32 := do
         let (name, res) := match p with
           | .expr n t e => (n, t.map fun t => (alphaEq alphaFuel [] [] t e, s!"{repr t}", s!"{repr e}"))
           | .act n t e => (n, t.map fun t => (alphaEqA alphaFuel [] [] t e, s!"{repr t}", s!"{repr e}"))
+          | .temp n t e => (n, t.map fun (t : String × Temp) =>
+              (t.1 == e.1 && alphaTemp [] t.2 e.2, s!"{repr t}", s!"{repr e}"))
         match res with
         | .ok (true, _, _) => same := same + 1
         | .ok (false, t, e) =>
@@ -127,11 +164,12 @@ def trdiff (graphs : String) : IO UInt32 := do
           refused := refused.insert reason (refused.getD reason 0 + 1)
       -- The whole model, typed by construction, is `elab`'s where every part is.
       if whole then
-        match trModel st with
+        match trFull st with
         | .ok t =>
-          -- the hypothesis of `elab_typed_of_tr`: `elab`'s model is then well typed
-          if t.M.alpha r.model then typed := typed + 1
-          else differ := s!"{entry.path} {m}: the model" :: differ
+          match fullDiffs t r with
+          -- `model` is the hypothesis of `elab_typed_of_tr`: `elab`'s model is then well typed
+          | [] => typed := typed + 1
+          | ks => differ := s!"{entry.path} {m}: {ks}" :: differ
         | .error err =>
           differ := s!"{entry.path} {m}: the model ({err})" :: differ
   IO.println (Json.mkObj [("models", toJson models), ("typed", toJson typed), ("not_compared", toJson notCompared),
