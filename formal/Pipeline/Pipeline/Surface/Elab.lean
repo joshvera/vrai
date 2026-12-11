@@ -283,6 +283,16 @@ def decr : TExpr → TExpr
   | .intLit n => .intLit (n - 1)
   | e => .sub e (.intLit 1)
 
+/-- The set `lo..<hi`: `lo..=hi-1` where `hi` is a literal and `hi - 1` a 64-bit integer, and
+otherwise `lo..=hi` without `hi`. Under checked integers `hi - 1` errs at the least 64-bit
+integer, where spock's `RangeSetExcl` is the empty set. -/
+def rangeExcl (lo hi : TExpr) : TExpr :=
+  match hi with
+  | .intLit n =>
+    if TypedTLA.inI64b (n - 1) then .rangeSet lo (.intLit (n - 1))
+    else .setDiff (.rangeSet lo hi) (setOf [hi])
+  | _ => .setDiff (.rangeSet lo hi) (setOf [hi])
+
 mutual
 /-- A value as a literal. -/
 def quote : TypedTLA.Val → Option TExpr
@@ -306,6 +316,13 @@ def recDepth : Nat := 100000
 /-- The mode of an elaborated model: checked 64-bit integers, as spock's engine, and spock's
 recursion depth. -/
 def elabCfg : TypedTLA.Cfg := { ints := .checked64, fuel := recDepth }
+
+/-- The inclusive bounds of the range type `lo..<hi`, whose bounds are closed. Where `hi` is
+the least 64-bit integer the type has no value (`1..=0`): `hi - 1` would err. -/
+def exclBounds (lo hi : TExpr) : TExpr × TExpr :=
+  match TypedTLA.evalM elabCfg .empty (fun _ => none) hi with
+  | .ok (.int n) => if TypedTLA.inI64b (n - 1) then (lo, decr hi) else (.intLit 1, .intLit 0)
+  | _ => (lo, decr hi)
 
 /-- The elements of a closed set expression, as literals. -/
 def closedElems (what : String) (e : TExpr) : E (List TExpr) :=
@@ -494,7 +511,9 @@ def resolveTy : Nat → Cx → TypeExpr → E Ty
     | .range lo hi inclusive =>
       let (l, _) ← elabE fuel cx.top .int lo
       let (h, _) ← elabE fuel cx.top .int hi
-      return .range l (if inclusive then h else decr h)
+      if inclusive then return .range l h
+      let (l, h) := exclBounds l h
+      return .range l h
     | .path ["Bool"] [] => return .bool
     | .path ["Int"] [] => return .int
     | .path ["Set"] [a] => return .set (← resolveTy fuel cx a)
@@ -1255,7 +1274,7 @@ def elabE : Nat → Cx → Ty → Expr → E (TExpr × Ty)
     | .range lo hi inclusive =>
       let (l, _) ← elabE fuel cx .int lo
       let (h, _) ← elabE fuel cx .int hi
-      return (.rangeSet l (if inclusive then h else decr h), .set .int)
+      return (if inclusive then .rangeSet l h else rangeExcl l h, .set .int)
     | .if_ c (.mk stmts tail) (some otherwise) =>
       let (c, _) ← elabE fuel cx .bool c
       let (a, ta) ← elabBlockE fuel cx exp stmts tail

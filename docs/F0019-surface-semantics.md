@@ -628,6 +628,13 @@ the diff do not change: no corpus model reaches the cases.
   (`sim_setCard`, `sim_powerset`, `sim_bigUnion`, `sim_setMaps`). `recDepth` bounds only the
   model's own recursive functions, as before.
 
+- **`lo..<n`.** It was `lo..=n-1`, and for an `n` that is not a literal `n - 1` is a checked
+  subtraction, which errs at the least 64-bit integer, where spock's `RangeSetExcl` is the
+  empty set. As a set it is now `lo..=n` without `n` (`rangeExcl`: `setDiff` of the `rangeSet`
+  and `{n}`; a literal `n` whose predecessor is a 64-bit integer is still decremented in
+  place). As a type, whose bounds are closed, `lo..<n` has no value when `n` evaluates to the
+  least 64-bit integer (`exclBounds`); spock errs there, on the constant `n - 1` of the type.
+
 ## Status after S2
 
 Built against the `spock/` copy in this repository (it carries the effects front end), not spock
