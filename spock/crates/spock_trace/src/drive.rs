@@ -169,6 +169,10 @@ pub struct Drive<'a> {
 /// The environment variable that replaces [`Drive::seeds`] with one seed, to replay a failure.
 pub const SEED_ENV: &str = "SPOCK_DRIVE_SEED";
 
+/// The environment variable naming a folder where each run's trace is written, as
+/// `<seed>.jsonl`, once it ends: input for `spock trace`, and for comparing drivers.
+pub const DUMP_ENV: &str = "SPOCK_DRIVE_DUMP";
+
 impl<'a> Drive<'a> {
     /// Drives `model` of the spec at `spec` (or its only model): seeds `0..20`, 20 steps each,
     /// no disabled inputs.
@@ -402,10 +406,25 @@ impl Run<'_, '_> {
             }
         }
         let report = self.session.finish();
+        self.dump();
         if !matches!(report.outcome, Outcome::Matches { .. }) {
             return Err(self.diverged(self.drive.steps, report));
         }
         Ok(())
+    }
+
+    /// Writes the run's trace to [`DUMP_ENV`]'s folder, if it names one.
+    fn dump(&self) {
+        let Some(folder) = std::env::var_os(DUMP_ENV).filter(|f| !f.is_empty()) else {
+            return;
+        };
+        let folder = std::path::PathBuf::from(folder);
+        let text: String = self.lines.iter().map(|l| format!("{l}\n")).collect();
+        let written = std::fs::create_dir_all(&folder)
+            .and_then(|()| std::fs::write(folder.join(format!("{}.jsonl", self.seed)), text));
+        if let Err(e) = written {
+            eprintln!("spock_trace::drive: can't write {}: {e}", folder.display());
+        }
     }
 
     /// Reads `line` as the trace's line `number`, the initial state's when 1.

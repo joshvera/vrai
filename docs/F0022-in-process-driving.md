@@ -139,6 +139,17 @@ step costs one `enabled_many` and one `push` on the in-process session: about 50
 on kvs, including JSON-to-`Event` reading. The testbed spends that time on a pipe round trip
 to a subprocess.
 
+## Other languages (implemented)
+
+Python, TypeScript and Ruby drive through `spock trace SPEC --model M --session`, the stdio
+wrapper over the same `Session`. The session gains one request, `{"inputs": true}`. It
+returns `Action::all()` as `{action, args}` objects, from the same code the Rust generator
+uses, so a client needs no generated code. Each client is one file in
+`spock/integrations/drive/<language>/`. Each has the same loop and the same SplitMix64
+picks, so a seed gives the same run in every language. `crosscheck.py` drives the
+write-behind cache from all four languages and compares every seed's trace: 100 seeds on
+each of the two models are identical.
+
 ## Next (proposal)
 
 1. **Codegen emits the bridge.** `spock types --lang rust --drive` writes the `Adapter` impl

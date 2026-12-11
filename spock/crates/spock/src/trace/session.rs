@@ -34,11 +34,15 @@
 //! - `{"mark": true}` and `{"rewind": true}`: remember where the run is, and go back to the
 //!   last mark not rewound to, forgetting the lines pushed since: a branch of several lines
 //!   tried on a copy of the system, as a wait for its own steps.
+//! - `{"inputs": true}`: every input a driver may give, as the generated `Action::all()` lists
+//!   them, `{"action": .., "args": [..]}` each, and the step actions left out with why
+//!   (`omitted`): a driver in a language without generated code asks for them (F0022).
 //! - `{"roles": true}`: each step action's role (F0011), by name, `{"giver": "test" |
 //!   "system" | "environment", "seen": "logged" | "hidden"}`: which a driver gives, and which
 //!   it waits for.
 //!
-//! The answers `took`, `enabled`, `answers`, `owes`, `mark`, `rewind`, `roles` and `reset` are
+//! The answers `took`, `enabled`, `answers`, `owes`, `mark`, `rewind`, `roles`, `inputs` and
+//! `reset` are
 //! `{"outcome": {"kind": .., ..}}`; the rest
 //! are trace reports, whose `outcome.kind` says what they are. A request the session can't
 //! read is answered with an `error` and changes nothing. Lines are numbered from 1 by the
@@ -160,6 +164,8 @@ enum Op {
     Rewind,
     /// Each step action's role (F0011).
     Roles,
+    /// Every input a driver may give (F0022).
+    Inputs,
     /// `peek` of each line of a list, probes tried from the same state.
     Peeks,
     /// `enabled` of each line of a list.
@@ -167,7 +173,7 @@ enum Op {
 }
 
 impl Op {
-    const ALL: [(&str, Op); 11] = [
+    const ALL: [(&str, Op); 12] = [
         ("push", Op::Push),
         ("peek", Op::Peek),
         ("enabled", Op::Enabled),
@@ -177,6 +183,7 @@ impl Op {
         ("mark", Op::Mark),
         ("rewind", Op::Rewind),
         ("roles", Op::Roles),
+        ("inputs", Op::Inputs),
         ("peeks", Op::Peeks),
         ("enableds", Op::Enableds),
     ];
@@ -264,7 +271,7 @@ impl Run<'_> {
                 other => Err(format!("owes is true or \"idle\", not {other}")),
             };
         }
-        if matches!(op, Op::Finish | Op::Reset | Op::Mark | Op::Rewind | Op::Roles) {
+        if matches!(op, Op::Finish | Op::Reset | Op::Mark | Op::Rewind | Op::Roles | Op::Inputs) {
             return Ok((op, Lines::None));
         }
         let first = self.events.is_empty();
@@ -409,6 +416,15 @@ impl Run<'_> {
             },
             (Op::Roles, _) => {
                 outcome(json!({"kind": "roles", "roles": json::roles_json(self.program)}))
+            }
+            (Op::Inputs, _) => {
+                let (inputs, omitted) = crate::inputs::all(self.program);
+                let omitted: Vec<Json> = omitted
+                    .iter()
+                    .map(|(action, why)| json!({"action": action, "why": why}))
+                    .collect();
+                json!({"outcome": {"kind": "inputs"}, "inputs": inputs, "omitted": omitted})
+                    .to_string()
             }
             (Op::Push | Op::Peek | Op::Enabled, None) => unreachable!("read gives it a line"),
             (Op::Peeks | Op::Enableds, _) => unreachable!("ask_many answers them"),
