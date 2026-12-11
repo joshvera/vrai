@@ -1,6 +1,6 @@
 # F0014 - Effects, certificates and effect traces in Spock
 
-- Status: Draft, rev 2.16 (several fields of one interface, §1 and §3; rev 2.15 effects are traits, §1; rev 2.14 the Lean discipline check covers several interfaces, §1; rev 2.13 the walk diff covers what a certificate reads, §2; rev 2.12 an exact machine-closure test, §2; rev 2.11 added binary certificates and chunk-local loading, rev 2.10 §4, the raft-rs case study). All three parts are built; this text describes what is built, and
+- Status: Draft, rev 2.18 (type parameters renamed apart before the effect checks, §1; rev 2.16 several fields of one interface, §1 and §3; rev 2.15 effects are traits, §1; rev 2.14 the Lean discipline check covers several interfaces, §1; rev 2.13 the walk diff covers what a certificate reads, §2; rev 2.12 an exact machine-closure test, §2; rev 2.11 added binary certificates and chunk-local loading, rev 2.10 §4, the raft-rs case study). All three parts are built; this text describes what is built, and
   "Not yet" lists what isn't. Fork RFD; not proposed upstream.
 - Retired in part (F0018 M12): the certificate route of §2 is deleted. `spockcert`, `certify`
   and its theorems, the kernel-checked files, binary certificates, `certificates.yml` and
@@ -95,6 +95,14 @@ model each { ..bag; type Net = any Net; }   // checks `each[Net=Bag]`, `each[Net
 
 The checks run on the file before substitution, so they are about the interface, not a
 handler. A **carrier** is a struct with an interface field.
+
+The checks and the substitution match type names by their text, before names are resolved.
+So that this respects scope, every type parameter that spells the name of a trait, struct or
+type of the file (`struct Cell<Net> { v: Net }` beside `trait Net`) is first renamed apart, to
+the name with a prime (`Net'`), which no identifier can spell (`effects/hygiene.rs`; the Lean
+mirror is `Surface.Effects.renameBound`). A parameter shadows the item it spells, so the
+renaming changes no program; before it, such a parameter was read as the trait, its handler or
+a carrier, and a valid model was refused (rev 2.18).
 
 - **The state has one name at a time.** A carrier's value is `self` of its own methods, or a
   local bound to the state an action of it steps to (`let s2 = self.act(..)`, or
