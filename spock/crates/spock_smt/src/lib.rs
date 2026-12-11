@@ -12,6 +12,7 @@
 
 mod cache;
 mod cdcl;
+mod commit;
 mod decode;
 mod encode;
 mod epr;
