@@ -103,6 +103,9 @@ struct Options {
     workers: usize,
     filter: Option<String>,
     smt: Option<smt::SmtConfig>,
+    /// Fail unless at least this many pairs pass or partly pass: skipped pairs, whose
+    /// reference gave no answer, aren't agreement.
+    min_compared: usize,
     against: Against,
 }
 
@@ -201,6 +204,10 @@ struct Cli {
     /// (skips explicit `spock check`).
     #[arg(long)]
     smt_only: bool,
+    /// Fail unless at least N pairs pass or partly pass, so that pairs skipped because the
+    /// reference gave no answer can't stand in for agreement.
+    #[arg(long, value_name = "N", default_value_t = 0)]
+    min_compared: usize,
     /// SMT solver for `--smt` / `--smt-only` (`z3` or `cvc5`).
     #[arg(long, value_name = "SOLVER", default_value = "z3")]
     smt_solver: String,
@@ -394,8 +401,7 @@ fn check_against(
             Ok(tlc) => tlc,
             Err(why) => {
                 missing += 1;
-                tally[2] += 1;
-                println!("FAIL {label}: {why}");
+                println!("MISS {label}: {why}");
                 continue;
             }
         };
@@ -444,7 +450,14 @@ fn check_against(
             tally[3]
         );
         if missing > 0 {
-            summary.push_str(&format!(" ({missing} of the failures have no TLC answer)"));
+            summary.push_str(&format!(", {missing} without a recorded TLC answer"));
+        }
+        let compared = tally[0] + tally[1];
+        if compared < options.min_compared {
+            summary.push_str(&format!(
+                "; FAIL: {compared} compared, below --min-compared {}",
+                options.min_compared
+            ));
         }
         if with_everystate {
             summary.push_str(&format!(
@@ -464,7 +477,12 @@ fn check_against(
             sym_tally[0], sym_tally[1], sym_tally[2]
         );
     }
-    if tally[2] > 0 || prove_tally[1] > 0 || sym_tally[1] > 0 {
+    if tally[2] > 0
+        || missing > 0
+        || tally[0] + tally[1] < options.min_compared
+        || prove_tally[1] > 0
+        || sym_tally[1] > 0
+    {
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS
@@ -556,6 +574,7 @@ fn against_baseline(options: &Options, selected: &[&Pair], baseline: &Baseline) 
 fn options(cli: Cli) -> Result<Options, String> {
     let Cli { pairs, spock, filter, .. } = cli;
     let workers = cli.workers as usize;
+    let min_compared = cli.min_compared;
     let smt = (cli.smt || cli.smt_only).then_some(smt::SmtConfig {
         solver: cli.smt_solver,
         depth: cli.smt_depth,
@@ -565,11 +584,11 @@ fn options(cli: Cli) -> Result<Options, String> {
     });
     if let Some(file) = cli.answers {
         let against = Against::Recorded(Recorded::load(&file)?);
-        return Ok(Options { pairs, spock, workers, filter, smt, against });
+        return Ok(Options { pairs, spock, workers, filter, smt, min_compared, against });
     }
     if let Some(baseline) = cli.baseline {
         let against = Against::Baseline(Baseline { spock: baseline, root: cli.baseline_root });
-        return Ok(Options { pairs, spock, workers, filter, smt: None, against });
+        return Ok(Options { pairs, spock, workers, filter, smt: None, min_compared, against });
     }
     let examples = cli.examples.ok_or("--examples names a checkout of tlaplus/Examples")?;
     let jar = cli.tlc.or_else(|| home(TLC_JAR)).ok_or(format!(
@@ -586,7 +605,7 @@ fn options(cli: Cli) -> Result<Options, String> {
         .then(|| cli.cache_dir.clone().unwrap_or_else(|| PathBuf::from("target/spock-oracle")));
     if let Some(file) = cli.record {
         let against = Against::Record { examples, tlc, file, cache };
-        return Ok(Options { pairs, spock, workers, filter, smt, against });
+        return Ok(Options { pairs, spock, workers, filter, smt, min_compared, against });
     }
     let everystate = if cli.no_everystate {
         None
@@ -608,7 +627,7 @@ fn options(cli: Cli) -> Result<Options, String> {
             .into());
     };
     let against = Against::Tla { examples, tlc, everystate, cache, only: cli.tlc_only };
-    Ok(Options { pairs, spock, workers, filter, smt, against })
+    Ok(Options { pairs, spock, workers, filter, smt, min_compared, against })
 }
 
 /// TLC's default jar, relative to the home directory: the rolling build that tlaplus/Examples'
