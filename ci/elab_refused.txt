@@ -1,6 +1,7 @@
 # The corpus models `elabdiff.py diff` does not compare: elabModel refuses them
 # (census), the diff rejects them, or spock has no IR for them. CI fails on a refusal
 # not listed here and on a listed model that is compared now (ci/refusals.py).
+# `elabdiff.py verdicts --refused` holds its census refusals against the same list.
 # Regenerate with `elabdiff.py diff ... --refused ci/elab_refused.txt --update-refusals`.
 examples_natural_stock__lost_unit  # census: a type of another file, Nat or a bit vector
 examples_natural_stock__two_units  # census: a type of another file, Nat or a bit vector

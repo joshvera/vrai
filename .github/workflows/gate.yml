@@ -163,6 +163,8 @@ jobs:
               - "ci/elabdiff.py"
               - "ci/counts_spock.py"
               - "ci/verdicts_allow.txt"
+              - "ci/refusals.py"
+              - "ci/elab_refused.txt"
               - "ci/verdicts_quick.txt"
               - ".github/workflows/verdicts.yml"
               - ".github/actions/lean/**"
