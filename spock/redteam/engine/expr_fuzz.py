@@ -100,10 +100,15 @@ def main():
     a = ap.parse_args()
     isolate_cache()
     S, OUT = a.spock, out_dir("expr_fuzz", a.out)
+    found = 0
     with cf.ThreadPoolExecutor(a.jobs) as pool:
         for seed, bads in zip(range(a.lo, a.hi), pool.map(one, range(a.lo, a.hi))):
             for b in bads:
+                # A mismatch the reference tags KNOWN is an open bug with a repro (redteam/repros).
+                found += not b[0].startswith("ERR-CASE KNOWN")
                 print(seed, b[0], b[1], json.dumps(b[2])[:300], b[3][:300].replace("\n"," | "), flush=True)
+    print(f"EXPR_FUZZ {a.hi - a.lo} seeds, {found} new mismatch(es)", flush=True)
+    sys.exit(1 if found else 0)
 
 if __name__=="__main__":
     main()

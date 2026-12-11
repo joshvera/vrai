@@ -170,6 +170,17 @@ structure Pending where
   item : FnItem
   subst : List (String × Ty)
 
+/-- A refinement `refines Spec via map` as `check` resolved it: the spec's settings, its unit,
+its state type, the keys of its `init` and `next`, and the mapping's key. -/
+structure RefineRec where
+  settings : List (String × Expr)
+  unit : Nat
+  state : Ty
+  init : String
+  next : String
+  map : String
+  deriving Inhabited
+
 structure St where
   units : Array SrcUnit
   cur : Nat := 0
@@ -177,6 +188,20 @@ structure St where
   types : Array TypeDef := #[]
   /-- The unit that declares each type of `types`, by id. -/
   typeUnits : Array Nat := #[]
+  /-- How a reader numbers each type of atoms, by its atoms: from the base given, else from 0
+  (the translator under a symmetry, as `Elab.symBlocks`). `check` leaves it empty. -/
+  atomBases : List (List String × Nat) := []
+  /-- The model's bound interfaces, as `elab`'s effect form reads them: each interface, its
+  handler struct, and the interface's operations in order (recorded only). -/
+  effects : List (String × String × List String) := []
+  /-- Types a reader lays out as a Boolean: in the effect form, the handlers' structs outside
+  their own actions, whose values are handles (`FxModel.preE`). `check` leaves it empty. -/
+  opaqueTys : List Nat := []
+  /-- Actions a reader keeps as operations, by key, with the operation's name: in the effect
+  form, the bound handlers' actions called from outside them. `check` leaves it empty. -/
+  fxOps : List (String × String) := []
+  /-- The model's refinements, in order (recorded only). -/
+  refined : Array RefineRec := #[]
   names : Std.HashMap String TypeName := {}
   aliasStack : List String := []
   aliasTys : Std.HashMap String Ty := {}
@@ -190,7 +215,7 @@ structure St where
   callableOrder : List String := []
   specs : Std.HashMap String (SpecItem × Nat) := {}
   /-- Derived fields: owner type, name, the method's key, and type. -/
-  derived : List (Nat × String × Ty) := []
+  derived : List (Nat × String × String × Ty) := []
   body : Body := { ctx := .fn }
   /-- `self_ty`: the type `Self` names, inside an `impl` (its signatures and bodies). -/
   selfTy? : Option Ty := none
@@ -317,6 +342,32 @@ def isInt : Ty → Bool
 
 def isBv : Ty → Bool
   | .bv .. => true
+  | _ => false
+
+/-- Whether the integer `n` is a value of the fixed-width type `t`. -/
+def bvFits : Ty → Int → Bool
+  | .bv false w, n => decide (0 ≤ n ∧ n < 2 ^ w)
+  | .bv true w, n => decide (-(2 ^ (w - 1) : Int) ≤ n ∧ n < 2 ^ (w - 1))
+  | _, _ => false
+
+/-- `fixed_width_literal`: the fixed-width type an unsuffixed literal `n` takes from `want`,
+if `want` is one. A value outside the type is an error, as `300u8` is. -/
+def bvWant (n : Int) (want : Option Ty) (span : Span) : M (Option Ty) := do
+  match want with
+  | some t@(.bv ..) =>
+    unless bvFits t n do bad span s!"integer {n} does not fit in {← showTy t}"
+    return some t
+  | _ => return none
+
+/-- `untyped_literal`: an integer literal without a suffix, or one negated. -/
+def untypedLiteral : Expr → Bool
+  | .mk (.int _) _ => true
+  | .mk (.unary .neg (.mk (.int _) _)) _ => true
+  | _ => false
+
+/-- `literal_set`: a set literal of untyped literals, `{1, 8}`. -/
+def literalSet : Expr → Bool
+  | .mk (.set items) _ => !items.isEmpty && items.all untypedLiteral
   | _ => false
 
 def structFields (t : Ty) : M (Option (Nat × List Field)) := do

@@ -250,8 +250,9 @@ finite range or set rather than all of `Nat`; packed GPU lowering explicitly dec
 A state's field whose type has a range in it is checked on every state reached, as TLC
 checks `TypeOK`. A state where `x: 0..=2` holds 3 violates the invariant `State.x: 0..=2`.
 
-For wrapping rather than checked addition, write `n.wrapping_add(1u8)` on a `u8`;
-`n.saturating_add(1u8)` clamps at 255. Cast explicitly with `.to_u8()` or `.to_int()`.
+For wrapping rather than checked addition, write `n.wrapping_add(1)` on a `u8`;
+`n.saturating_add(1)` clamps at 255. A literal without a suffix takes the fixed-width type
+expected where it stands (`number: 254`, `n + 1`, `0 < n`); elsewhere it is an `Int`. Cast explicitly with `.to_u8()` or `.to_int()`.
 Fixed-width operations, bitwise operators and shifts preserve their type; enumerate
 an explicit set, not the full type. The CPU VM and machine-code paths are supported;
 SMT and packed GPU lowering are not. JSON uses `{"type":"u8","value":"255"}` rather

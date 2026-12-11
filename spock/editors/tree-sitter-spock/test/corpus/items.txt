@@ -3,8 +3,10 @@ Use declarations
 ================================================================================
 
 use consensus;
-use lib/paxos/acceptor as acc;
-use lib/queue as q {
+use lib::paxos::acceptor as acc;
+use lib::paxos::messages::*;
+use lib::paxos::ballot::{Ballot, next as next_ballot};
+use lib::queue as q {
     type Item = Int;
     const CAPACITY = 2;
 }
@@ -21,6 +23,23 @@ use lib/queue as q {
       (identifier)
       (identifier))
     alias: (identifier))
+  (use_declaration
+    path: (module_path
+      (identifier)
+      (identifier)
+      (identifier))
+    imports: (use_wildcard))
+  (use_declaration
+    path: (module_path
+      (identifier)
+      (identifier)
+      (identifier))
+    imports: (use_list
+      (use_item
+        name: (identifier))
+      (use_item
+        name: (identifier)
+        alias: (identifier))))
   (use_declaration
     path: (module_path
       (identifier)
@@ -173,7 +192,7 @@ impl State {
 (source_file
   (struct_declaration
     name: (type_identifier)
-    body: (field_declaration_list
+    body: (struct_field_declaration_list
       (field_declaration
         name: (field_identifier)
         type: (generic_type

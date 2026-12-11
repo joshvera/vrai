@@ -309,6 +309,12 @@ Implemented (`formal/Pipeline/Pipeline/Surface`, 1,842 lines; `tools/spock/ast_d
 - **Census**: 43 of 255 models accepted (24 with nothing ignored), in 33 of 150 files.
 - **CI**: `pipeline.yml` builds the two exporters in the in-tree `spock/`, checks the generated
   trees are current, and runs the census, the diff and the mutants.
+- **Refusals** (Dec 11, after the Diffo audit): a model the diff does not compare (census
+  refusal, `rejected` by `pipeline diff`, or no IR) is neither agreement nor disagreement, and
+  before this it passed silently, so the compared share could shrink without a failure.
+  `ci/elab_refused.txt` lists every such corpus model; `elabdiff.py diff --refused` fails on
+  an unlisted refusal and on a listed model that is compared now (`ci/refusals.py`). The
+  number of compared models is therefore exact, and each change to it is a line of that file.
 
 Deviations from the text above:
 

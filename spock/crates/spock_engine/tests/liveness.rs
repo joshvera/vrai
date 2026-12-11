@@ -6,7 +6,7 @@
 
 mod common;
 
-use spock_engine::{Ending, Outcome, Report, Value};
+use spock_engine::{Ending, ErrorKind, Outcome, Report, Value};
 use spock_ir::{ActionId, Program, Temporal};
 
 use common::{check_both, check_unvalidated, load};
@@ -401,4 +401,98 @@ model m { init = State::init; next = State::next; deadlock = false; properties =
     let report = check_both(&load(spec, "m"));
     assert!(matches!(report.outcome, Outcome::TemporalViolated { .. }));
     assert_eq!(report.distinct, 3);
+}
+
+/// A bit, `toggle` and `poke` as `next`'s steps per `steps`, with `fairness`, and a property
+/// that any fair behavior satisfies.
+fn closure(steps: &str, fairness: &str) -> Report {
+    let source = format!(
+        "struct State {{ b: Bool, c: Bool }}
+        impl State {{
+            action init() -> State {{ State {{ b: false, c: false }} }}
+            action toggle(self) -> State {{ State {{ ..self, b: !self.b }} }}
+            action poke(self) -> State {{ require !self.b; State {{ ..self, c: !self.c }} }}
+            action split(self) -> State {{
+                require !self.b && !self.c;
+                any {{ State {{ ..self, b: true }}, State {{ ..self, c: true }} }}
+            }}
+            action stop(self) -> State {{ require false; self }}
+            action next(self) -> State {{ {steps} }}
+            fn anything() -> Temporal {{ eventually(|s: State| true) }}
+        }}
+        model m {{
+            init = State::init; next = State::next; deadlock = false;
+            fairness = [{fairness}];
+            properties = [State::anything];
+        }}"
+    );
+    check_both(&load(&source, "m"))
+}
+
+/// The fairness error's trace, as `(b, c)` per state.
+fn unfair(report: &Report) -> Vec<(bool, bool)> {
+    let Outcome::Error { trace, kind, message, .. } = &report.outcome else {
+        panic!("not an error: {:?}", report.outcome);
+    };
+    assert_eq!(*kind, ErrorKind::Fairness, "{message}");
+    assert!(message.contains("not machine closed"), "{message}");
+    trace
+        .iter()
+        .map(|s| match s.fields[..] {
+            [Value::Bool(b), Value::Bool(c)] => (b, c),
+            ref f => panic!("not a state: {f:?}"),
+        })
+        .collect()
+}
+
+#[test]
+fn fairness_of_a_step_next_never_takes_is_not_machine_closed() {
+    // No behavior of `stop` is fair: `toggle` is always enabled and never taken. Every property
+    // would hold of the fair behaviors, there being none.
+    let report = closure("self.stop()", "weakly_fair(State::toggle)");
+    assert_eq!(unfair(&report), [(false, false)]);
+    assert_eq!(report.unchecked, ["State::anything"]);
+    // The same fairness on `next`'s own step is machine closed.
+    assert_eq!(closure("self.toggle()", "weakly_fair(State::toggle)").outcome, Outcome::Ok);
+}
+
+#[test]
+fn a_state_with_no_fair_continuation_fails_the_check_when_the_initial_ones_have_one() {
+    // `split` goes to (true, false), where everything stops: fair, `poke` is disabled; or to
+    // (false, true), where `poke` stays enabled and `next` can't take it. The initial state has
+    // a fair behavior, but the second state starts none.
+    let report = closure("self.split()", "weakly_fair(State::poke)");
+    assert_eq!(unfair(&report), [(false, false), (false, true)]);
+}
+
+#[test]
+fn strong_fairness_that_a_behavior_escapes_is_machine_closed() {
+    // `poke` is no step of `next` but is disabled once `b` is true, where a fair behavior may
+    // stay. The sub-action condition would reject this; the exact test passes it.
+    assert_eq!(closure("self.toggle()", "strongly_fair(State::poke)").outcome, Outcome::Ok);
+    // Weakly fair, it is machine closed too: `poke` is disabled at every other state.
+    assert_eq!(closure("self.toggle()", "weakly_fair(State::poke)").outcome, Outcome::Ok);
+}
+
+#[test]
+fn a_fair_violation_is_reported_whatever_the_fairness_rules_out() {
+    // A violation found is a fair behavior, so it stands even when the fairness is not machine
+    // closed elsewhere: here the initial state stutters, fairly, without `b` ever holding.
+    let source = "struct State { b: Bool, c: Bool }
+        impl State {
+            action init() -> State { State { b: false, c: false } }
+            action next(self) -> State {
+                require !self.b && !self.c;
+                any { State { ..self, b: true }, State { ..self, c: true } }
+            }
+            action poke(self) -> State { require self.c; State { ..self, b: !self.b } }
+            fn sees_b() -> Temporal { eventually(|s: State| s.b) }
+        }
+        model m {
+            init = State::init; next = State::next; deadlock = false;
+            fairness = [weakly_fair(State::poke)];
+            properties = [State::sees_b];
+        }";
+    let report = check_both(&load(source, "m"));
+    assert!(matches!(report.outcome, Outcome::TemporalViolated { .. }), "{:?}", report.outcome);
 }

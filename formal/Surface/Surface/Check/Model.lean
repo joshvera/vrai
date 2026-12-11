@@ -477,7 +477,7 @@ def declareDerived : M Unit := do
             err d.name.span s!"{s.name.text} has a stored and a derived field {d.name.text}"
           let key ← callableKey (some s.name) d
           let some (.fn _ ret) := (← get).callables.get? key | err d.name.span s!"{key} is not a function"
-          modify fun st => { st with derived := st.derived ++ [(owner, d.name.text, ret)] }
+          modify fun st => { st with derived := st.derived ++ [(owner, d.name.text, key, ret)] }
 
 /-- `define_callable`: a function's body against its result, an action's steps. -/
 def defineCallable (owner : Option Ident) (f : FnItem) : M Unit := do
@@ -687,7 +687,10 @@ def fairnessInAt (fuel : Nat) (e : Expr) (state : Ty) (depth : Nat) : M Unit := 
     unless stmts.isEmpty do bad bsp "a fairness's quantifier has no `let`s"
     let _ ← names bs "a fairness's"
     fairnessIn tail state depth
-  | .path p => match (← get).callables.get? (← qualify p) with
+  | .path p =>
+    let key ← qualify p
+    noteRes p.span (.fn key)
+    match (← get).callables.get? key with
     | some (.formula item true u) => inUnit u (fairnessIn (blockTail item.body) state (depth + 1))
     | _ => err e.sp s!"{pathText p} isn't a function to `Fairness`"
   | .call (.mk (.path p) _) args =>
@@ -704,7 +707,10 @@ def fairnessInAt (fuel : Nat) (e : Expr) (state : Ty) (depth : Nat) : M Unit := 
         | _ => err v.sp "a fairness takes an action and, optionally, `changes: |s: State| ..`"
       let some a := actionArg | err e.sp "a fairness takes an action"
       match a.k with
-      | .path ap => match (← get).callables.get? (← qualify ap) with
+      | .path ap =>
+        let key ← qualify ap
+        noteRes ap.span (.fn key)
+        match (← get).callables.get? key with
         | some (.action ps _) => if ps == [state] then pure () else
             err a.sp s!"{pathText ap} isn't an action of `self` alone"
         | _ => err a.sp s!"{pathText ap} isn't an action of `self` alone"
@@ -888,6 +894,7 @@ def callable (e : Expr) (what : String) : M (String × Callable) := do
         | none => err m.span s!"there's no function {name}::{m.text}"
   let .path p := e.k | err e.sp s!"{what} names a function: `State::{what}`"
   let key ← qualify p
+  noteRes p.span (.fn key)
   match (← get).callables.get? key with
   | some c => return (key, c)
   | none => err p.span s!"there's no function {pathText p}"
@@ -1007,7 +1014,11 @@ def expectSetting (value : Expr) (m : ModelInfo) : M String := do
 def refinement (r : Refinement) (state : Ty) : M (List String × String) := do
   let (sp, u) ← findSpec r.spec
   let settings ← specSettings sp u
-  let (_, _, high) ← inUnit u (behavior settings "spec" sp.name)
+  let (ik, nk, high) ← inUnit u (behavior settings "spec" sp.name)
+  if (← get).record then
+    let mk ← qualify r.map
+    let rec_ : RefineRec := { settings, unit := u, state := high, init := ik, next := nk, map := mk }
+    modify fun s => { s with refined := s.refined.push rec_ }
   let nf ← inUnit u do
     let fs := (settings.lookup "fairness").map listOf |>.getD []
     let mut n := 0
@@ -1219,7 +1230,13 @@ def checkModel (g : Graph) (model : String) (record : Bool := false) : Except Di
   let rm ← resolveModel resolved model
   let units ← mkUnits resolved g
   let (_, st) ← run.run { units, model := rm, record }
-  return st
+  if !record then return st
+  -- The bound interfaces, for the effect form: `resolve` has replaced them by their handlers.
+  let lifted := (Effects.lift entry.ast).getD entry.ast
+  let ifaces := lifted.items.filterMap fun | .interface i => some i | _ => none
+  let effects := (Effects.bindings lifted (some model)).filterMap fun (i, h) =>
+    (ifaces.find? (·.name.text == i.text)).map fun d => (i.text, h.text, d.ops.map (·.name.text))
+  return { st with effects }
 
 /-- Every recorded expression's file, span and type, shown as `lower.rs` shows types. -/
 def typedText (st : St) : Array (String × Nat × Nat × String) :=

@@ -39,6 +39,34 @@ structure Cx where
   /-- The recursive functions being defined around the expression (`letRec`), with their
   argument and result types: a call of one is a `call`. -/
   recs : List (String × Ty × Ty) := []
+  /-- The constants whose values are being translated around the expression: a constant
+  that needs itself has no value (spock: "constant C needs itself"). -/
+  consts : List String := []
+
+mutual
+/-- Whether a type mentions `Nat` other than through a named type. -/
+def mentionsNat : CTy → Bool
+  | .nat => true
+  | .option t | .set t | .seq t => mentionsNat t
+  | .map k v => mentionsNat k || mentionsNat v
+  | .tuple ts => mentionsNatAny ts
+  | _ => false
+def mentionsNatAny : List CTy → Bool
+  | [] => false
+  | t :: ts => mentionsNat t || mentionsNatAny ts
+end
+
+/-- `Nat` inside an option, a tuple or a collection: not translated (S4d). spock rebuilds
+such a value with a checked conversion of each part where it meets a declared type
+(RFD0018), and `check` does not record where. -/
+def natNested (c : CTy) : Bool := c != .nat && mentionsNat c
+
+def natNestedErr {α : Type} : E α := throw "translator: not yet Nat inside an option, a tuple or a collection"
+
+/-- Whether a declared type is `Nat`: a value that meets it goes through `toNat`. A type
+with `Nat` inside is refused. -/
+def natDest (c : CTy) : E Bool :=
+  if natNested c then natNestedErr else pure (c == .nat)
 
 namespace Cx
 
@@ -48,6 +76,12 @@ def name (cx : Cx) (x : String) : Var := cx.fn ++ "." ++ x
 def bindVar (cx : Cx) (x : String) (v : Var) : Cx := { cx with locals := (x, v) :: cx.locals }
 
 def bind (cx : Cx) (x : String) : Cx := cx.bindVar x (cx.name x)
+
+/-- The number of the first atom of the type of atoms `tid` (`Elab.baseOf`). -/
+def atomBase (cx : Cx) (tid : Nat) : Nat :=
+  match cx.st.types[tid]? with
+  | some { kind := .atoms as, .. } => (cx.st.atomBases.lookup as).getD 0
+  | _ => 0
 
 /-- `check`'s type in `elab`'s layout. -/
 def lay (cx : Cx) (c : CTy) : E Ty :=
@@ -75,6 +109,27 @@ def structFields (cx : Cx) (c : CTy) : E (List _root_.Surface.Check.Field) :=
     | some { kind := .struct fs, .. } => pure fs
     | _ => throw "translator: not a struct"
   | _ => throw "translator: not a struct"
+
+/-- The type of a `let`'s annotation, as `check` resolves it in the expression's unit. -/
+def annTy (cx : Cx) (te : _root_.Surface.TypeExpr) : E CTy :=
+  match (_root_.Surface.Check.ty te).run { cx.st with cur := cx.unit } with
+  | .ok (c, _) => pure c
+  | .error d => throw s!"translator: a let's type: {d.msg}"
+
+/-- A choice's or a step's `let`: an annotation that mentions `Nat` is not translated. -/
+def annNoNat (cx : Cx) (ann : Option _root_.Surface.TypeExpr) : E Unit := do
+  let some te := ann | return
+  if mentionsNat (← cx.annTy te) then
+    throw "translator: not yet a choice or a step bound at a type with Nat"
+
+/-- The key of the method that is the derived field `f` (F0012) of the struct `c`. -/
+def derivedKey (cx : Cx) (c : CTy) (f : String) : Option String :=
+  match c with
+  | .def_ id =>
+    if cx.st.derived.any fun (o, n, _) => o == id && n == f then
+      cx.st.types[id]?.map fun d => s!"{d.name}::{f}"
+    else none
+  | _ => none
 
 /-- The constructors of a variant `check` names (an `Option` is `None | Some(T)`). -/
 def ctors (cx : Cx) (c : CTy) : E (List (List CTy)) :=
@@ -234,6 +289,15 @@ def recErr (f : String) : String := s!"translator: {f} is recursive"
 
 /-- `Tm.var` at a type. -/
 def varAt {Φ Γ} (v : Var) (τ : Ty) : E (Tm Φ Γ τ) := do (← (Tm.var v : E (STm Φ Γ))).at τ "a variable"
+
+/-- spock's `ToNat` (RFD0018) where a value meets a declared `Nat`: the integer, or an error
+where it is negative, `let x = e in if 0 ≤ x then x else CHOOSE _ ∈ {} : TRUE`. A literal
+that is not negative is itself. -/
+def toNat {Φ Γ} (x : Var) (e : Tm Φ Γ .int) : E (Tm Φ Γ .int) := do
+  if let .intLit n := e.e then
+    if 0 ≤ n then return e
+  let xv ← varAt (Φ := Φ) (Γ := Γ.extend x .int) x .int
+  return Tm.letIn x e (Tm.ite (Tm.le (Tm.intLit 0) xv) xv (Tm.unreachable .int))
 
 /-- `Seq.elems a i s`: the set of the elements of `s`, `s[i - 1]` for `i` in `1..=len(s)`. -/
 def seqElems {Φ Γ} {t : Ty} (a i : Var) (s : Tm Φ Γ (.seq t)) : E (Tm Φ Γ (.set t)) := do
