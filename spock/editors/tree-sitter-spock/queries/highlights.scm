@@ -19,6 +19,9 @@
 (use_declaration
   "as" @keyword.import)
 
+(use_item
+  "as" @keyword.import)
+
 [
   "fn"
   "action"
@@ -27,6 +30,7 @@
 [
   "struct"
   "type"
+  "trait"
   "impl"
 ] @keyword.type
 
@@ -46,13 +50,22 @@
   "match"
 ] @keyword.conditional
 
-"for" @keyword.repeat
 
-; Quantifiers, choice and membership.
+(impl_declaration
+  "for" @keyword)
+
+[
+  (set_comprehension "for" @keyword.repeat)
+  (map_comprehension "for" @keyword.repeat)
+  (sequence_comprehension "for" @keyword.repeat)
+]
+
+; Quantifiers, choice and membership; `any Trait`, some handler of a trait.
 [
   "all"
   "exists"
   "choose"
+  "sum"
   "any"
   "in"
   "random"
@@ -110,6 +123,12 @@
 (action_declaration
   name: (identifier) @function)
 
+(function_signature
+  name: (identifier) @function)
+
+(action_signature
+  name: (identifier) @function)
+
 (constructor_declaration
   name: (identifier) @constructor)
 
@@ -122,6 +141,9 @@
   name: (identifier) @variable.parameter)
 
 (field_declaration
+  name: (field_identifier) @variable.member)
+
+(derived_field_declaration
   name: (field_identifier) @variable.member)
 
 (field_initializer
@@ -143,6 +165,24 @@
 
 (use_declaration
   alias: (identifier) @module)
+
+(use_wildcard) @character.special
+
+(use_item
+  name: (identifier) @type
+  (#match? @type "^[A-Z]"))
+
+(use_item
+  name: (identifier) @function
+  (#match? @function "^[a-z_]"))
+
+(use_item
+  alias: (identifier) @type
+  (#match? @type "^[A-Z]"))
+
+(use_item
+  alias: (identifier) @function
+  (#match? @function "^[a-z_]"))
 
 (spec_declaration
   name: (identifier) @module)
@@ -193,6 +233,25 @@
   name: (identifier) @function
   (#match? @function "^[a-z_]"))
 
+; `Option::<Int>::None`, `empty::<Int>`.
+
+(generic_path
+  path: (identifier) @type
+  (#match? @type "^[A-Z]"))
+
+(generic_path
+  path: (identifier) @function
+  (#match? @function "^[a-z_]"))
+
+(generic_path
+  name: (identifier) @constructor
+  (#match? @constructor "^[A-Z]")
+  (#not-any-of? @constructor "Some" "None"))
+
+(generic_path
+  name: (identifier) @function
+  (#match? @function "^[a-z_]"))
+
 ; Calls
 
 (call_expression
@@ -239,6 +298,7 @@
   (set_expression (identifier) @constant)
   (map_entry (identifier) @constant)
   (set_comprehension (identifier) @constant)
+  (sequence_comprehension (identifier) @constant)
   (map_comprehension (identifier) @constant)
   (block (identifier) @constant)
   (base_field_initializer (identifier) @constant)
@@ -257,6 +317,7 @@
   (const_declaration value: (identifier) @constant)
   (const_entry value: (identifier) @constant)
   (const_given value: (identifier) @constant)
+  (derived_field_declaration value: (identifier) @constant)
   (range_type (identifier) @constant)
   (tuple_pattern (identifier) @constant)
   (or_pattern (identifier) @constant)
@@ -281,6 +342,7 @@
   (set_expression (identifier) @constructor)
   (map_entry (identifier) @constructor)
   (set_comprehension (identifier) @constructor)
+  (sequence_comprehension (identifier) @constructor)
   (map_comprehension (identifier) @constructor)
   (block (identifier) @constructor)
   (base_field_initializer (identifier) @constructor)
@@ -299,6 +361,7 @@
   (const_declaration value: (identifier) @constructor)
   (const_entry value: (identifier) @constructor)
   (const_given value: (identifier) @constructor)
+  (derived_field_declaration value: (identifier) @constructor)
   (range_type (identifier) @constructor)
   (tuple_pattern (identifier) @constructor)
   (or_pattern (identifier) @constructor)
@@ -324,6 +387,7 @@
   (set_expression (identifier) @variable)
   (map_entry (identifier) @variable)
   (set_comprehension (identifier) @variable)
+  (sequence_comprehension (identifier) @variable)
   (map_comprehension (identifier) @variable)
   (block (identifier) @variable)
   (base_field_initializer (identifier) @variable)
@@ -342,6 +406,7 @@
   (const_declaration value: (identifier) @variable)
   (const_entry value: (identifier) @variable)
   (const_given value: (identifier) @variable)
+  (derived_field_declaration value: (identifier) @variable)
   (range_type (identifier) @variable)
   (tuple_pattern (identifier) @variable)
   (or_pattern (identifier) @variable)
@@ -397,14 +462,20 @@
     ">"
   ] @punctuation.bracket)
 
+(type_parameters
+  [
+    "<"
+    ">"
+  ] @punctuation.bracket)
+
+(self_parameter
+  "&" @operator)
+
 (closure_parameters
   "|" @punctuation.bracket)
 
 (variant_list
   "|" @punctuation.delimiter)
-
-(module_path
-  "/" @punctuation.delimiter)
 
 [
   ","

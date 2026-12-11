@@ -55,18 +55,19 @@ module.exports = grammar({
 
   word: $ => $.identifier,
 
-  // The lexer's keywords are never names (lexer.rs `keywords!`). `random`, `refines` and
-  // `via` are keywords only where the parser looks for them, and names everywhere else.
+  // The lexer's keywords are never names (lexer.rs `keywords!`). `random`, `sum`, `refines`
+  // and `via` are keywords only where the parser looks for them, and names everywhere else.
   reserved: {
     global: _ => [
       'action', 'all', 'any', 'as', 'choose', 'const', 'else', 'exists', 'false', 'fn', 'for',
-      'if', 'impl', 'in', 'let', 'match', 'model', 'require', 'self', 'spec', 'struct', 'true',
-      'type', 'use',
+      'if', 'impl', 'in', 'let', 'match', 'model', 'require', 'self', 'spec', 'struct', 'trait',
+      'true', 'type', 'use',
     ],
   },
 
-  // `/* .. */` comments nest, which a regular expression can't count (src/scanner.c).
-  externals: $ => [$.block_comment],
+  // `/* .. */` comments nest, which a regular expression can't count, and `sum` is a
+  // keyword only before a name and `in` or `:`, three tokens ahead (src/scanner.c).
+  externals: $ => [$.block_comment, $._sum],
 
   extras: $ => [/\s/, $.line_comment, $.block_comment],
 
@@ -86,6 +87,14 @@ module.exports = grammar({
     [$._range_bound, $._expression],
     // `type T = A(Int) | B` against a range bound `f(x)..N`.
     [$.constructor_declaration, $._range_bound],
+    // `use a::b::c;` against `use a::b::*;` and `use a::b::{c}`: the token after `::` decides.
+    [$.module_path],
+    // A type's range bound may be `any x: T { .. }`, whose binder may be a struct pattern,
+    // so `-> any Net {` reads both as an `any` type and as the start of that bound.
+    [$._type_name, $.struct_pattern],
+    [$.any_type, $.struct_pattern],
+    // A model's `type Proc = {a, b};` against a set as a range bound, `{a, b}..c`.
+    [$.atom_list, $._expression],
   ],
 
   rules: {
@@ -96,6 +105,7 @@ module.exports = grammar({
       $.const_declaration,
       $.type_declaration,
       $.struct_declaration,
+      $.trait_declaration,
       $.impl_declaration,
       $.function_declaration,
       $.action_declaration,
@@ -119,15 +129,30 @@ module.exports = grammar({
 
     // A file is a list of items: declarations, models and specs.
 
-    // `use lib/queue as q { type T = Int; const N = 3; }` (RFD0020).
+    // `use lib::queue as q { type T = Int; const N = 3; }`, `use lib::queue::*;` and
+    // `use lib::queue::{Queue, push as enqueue};` (RFD0020; parser.rs `use_item`).
     use_declaration: $ => seq(
       'use',
       field('path', $.module_path),
-      optional(seq('as', field('alias', $.identifier))),
-      choice(';', field('givens', $.use_givens)),
+      choice(
+        seq('::', field('imports', choice($.use_wildcard, $.use_list)), ';'),
+        seq(
+          optional(seq('as', field('alias', $.identifier))),
+          choice(';', field('givens', $.use_givens)),
+        ),
+      ),
     ),
 
-    module_path: $ => seq($.identifier, repeat(seq('/', $.identifier))),
+    module_path: $ => seq($.identifier, repeat(seq('::', $.identifier))),
+
+    use_wildcard: _ => '*',
+
+    use_list: $ => seq('{', commaSep1($.use_item), '}'),
+
+    use_item: $ => seq(
+      field('name', $.identifier),
+      optional(seq('as', field('alias', $.identifier))),
+    ),
 
     use_givens: $ => seq('{', repeat(choice($.type_given, $.const_given)), '}'),
 
@@ -147,6 +172,7 @@ module.exports = grammar({
     type_declaration: $ => seq(
       'type',
       field('name', $._type_name),
+      optional(field('type_parameters', $.type_parameters)),
       choice(
         ';',
         seq('=', field('type', $._type), ';'),
@@ -176,26 +202,72 @@ module.exports = grammar({
 
     field_declaration: $ => seq(field('name', $._field_name), ':', field('type', $._type)),
 
-    struct_declaration: $ => seq('struct', field('name', $._type_name), field('body', $.field_declaration_list)),
+    // `<A, B>` after a type's, a struct's, a trait's or `impl`'s name.
+    type_parameters: $ => seq('<', commaSep1($._type_name), '>'),
 
+    struct_declaration: $ => seq(
+      'struct',
+      field('name', $._type_name),
+      optional(field('type_parameters', $.type_parameters)),
+      field('body', $.struct_field_declaration_list),
+    ),
+
+    struct_field_declaration_list: $ => seq(
+      '{',
+      commaSep(choice($.field_declaration, $.derived_field_declaration)),
+      '}',
+    ),
+
+    // `quorum: Int = self.nodes.len() / 2 + 1`, the method `fn quorum(self) -> Int` (F0012).
+    derived_field_declaration: $ => seq(
+      field('name', $._field_name),
+      ':',
+      field('type', $._type),
+      '=',
+      field('value', $._expression),
+    ),
+
+    // `trait Net<M> { action send(self, m: M) -> Self; spec fn sent(&self, m: M) -> Bool; }`.
+    // A trait with operations is an effect, held by a field `net: any Net` (F0014).
+    trait_declaration: $ => seq(
+      'trait',
+      field('name', $._type_name),
+      optional(field('type_parameters', $.type_parameters)),
+      field('body', $.trait_body),
+    ),
+
+    trait_body: $ => seq('{', repeat(choice($.function_signature, $.action_signature)), '}'),
+
+    function_signature: $ => seq(optional('spec'), 'fn', $._signature, ';'),
+
+    action_signature: $ => seq('action', $._signature, ';'),
+
+    // `impl State { .. }`, `impl<M> Net<M> for Bag<M> { .. }`.
     impl_declaration: $ => seq(
       'impl',
+      optional(field('type_parameters', $.type_parameters)),
+      optional(seq(
+        field('trait', choice($._type_name, alias($.scoped_identifier, $.scoped_type_identifier))),
+        optional(field('trait_arguments', $.type_arguments)),
+        'for',
+      )),
       field('type', $._type_name),
+      optional(field('type_arguments', $.type_arguments)),
       field('body', $.declaration_list),
     ),
 
     declaration_list: $ => seq('{', repeat(choice($.function_declaration, $.action_declaration)), '}'),
 
-    function_declaration: $ => seq('fn', $._function_signature),
+    // `spec fn` marks a function for specifications only.
+    function_declaration: $ => seq(optional('spec'), 'fn', $._signature, field('body', $.block)),
 
-    action_declaration: $ => seq('action', $._function_signature),
+    action_declaration: $ => seq('action', $._signature, field('body', $.block)),
 
-    _function_signature: $ => seq(
+    _signature: $ => seq(
       field('name', $.identifier),
       field('parameters', $.parameters),
       '->',
       field('return_type', $._type),
-      field('body', $.block),
     ),
 
     parameters: $ => seq(
@@ -207,7 +279,8 @@ module.exports = grammar({
       ')',
     ),
 
-    self_parameter: _ => 'self',
+    // `self`, or `&self`, which reads the value and leaves it in place.
+    self_parameter: _ => choice('self', seq('&', 'self')),
 
     parameter: $ => seq(field('name', $.identifier), ':', field('type', $._type)),
 
@@ -228,7 +301,9 @@ module.exports = grammar({
     model_body: $ => seq(
       '{',
       optional($.model_base),
-      repeat(choice($.atoms_entry, $.const_entry, $.spec_entry, $.refines_entry, $.setting)),
+      repeat(choice(
+        $.atoms_entry, $.type_entry, $.const_entry, $.spec_entry, $.refines_entry, $.setting,
+      )),
       '}',
     ),
 
@@ -245,6 +320,16 @@ module.exports = grammar({
     ),
 
     atom_list: $ => seq('{', commaSep($.identifier), '}'),
+
+    // `type Value = 0..2;`, `type Net = Bag;`: a model gives a type, or a trait its handler.
+    type_entry: $ => seq(
+      'type',
+      field('type', choice($._type_name, alias($.scoped_identifier, $.scoped_type_identifier))),
+      optional(field('type_arguments', $.type_arguments)),
+      '=',
+      field('value', $._type),
+      ';',
+    ),
 
     const_entry: $ => seq('const', field('name', $._constant_name), '=', field('value', $._expression), ';'),
 
@@ -272,6 +357,14 @@ module.exports = grammar({
       $.generic_type,
       $.tuple_type,
       $.range_type,
+      $.any_type,
+    ),
+
+    // `any Net`, `any Store<K, V>`: some handler of the trait (F0014).
+    any_type: $ => seq(
+      'any',
+      field('trait', choice($._type_name, alias($.scoped_identifier, $.scoped_type_identifier))),
+      optional(field('type_arguments', $.type_arguments)),
     ),
 
     _type_path: $ => choice($._type_name, alias($.scoped_identifier, $.scoped_type_identifier)),
@@ -305,9 +398,11 @@ module.exports = grammar({
       $.hole,
       $.identifier,
       $.scoped_identifier,
+      $.generic_path,
       $.parenthesized_expression,
       $.tuple_expression,
       $.sequence_expression,
+      $.sequence_comprehension,
       $.set_expression,
       $.map_expression,
       $.set_comprehension,
@@ -412,9 +507,11 @@ module.exports = grammar({
       $.hole,
       $.identifier,
       $.scoped_identifier,
+      $.generic_path,
       $.parenthesized_expression,
       $.tuple_expression,
       $.sequence_expression,
+      $.sequence_comprehension,
       $.set_expression,
       $.map_expression,
       $.set_comprehension,
@@ -438,6 +535,14 @@ module.exports = grammar({
       '::',
       field('name', $.identifier),
     ),
+
+    // `Option::<Int>::None`, `empty::<Int>`, `Pair::<A, B> { .. }` (parser.rs `primary`).
+    generic_path: $ => prec.right(seq(
+      field('path', $._path),
+      '::',
+      field('type_arguments', $.type_arguments),
+      optional(seq('::', field('name', $.identifier))),
+    )),
 
     hole: _ => '_',
 
@@ -516,10 +621,20 @@ module.exports = grammar({
 
     parenthesized_expression: $ => seq('(', $._expression, ')'),
 
-    // `(a, b)` and `(a,)`.
-    tuple_expression: $ => seq('(', $._expression, ',', commaSep($._expression), ')'),
+    // `(a, b)`; Spock has no one-element tuple.
+    tuple_expression: $ => seq('(', $._expression, ',', commaSep1($._expression), ')'),
 
     sequence_expression: $ => seq('[', commaSep($._expression), ']'),
+
+    // `[e for x in s if p]` (F0012).
+    sequence_comprehension: $ => seq(
+      '[',
+      field('value', $._expression),
+      'for',
+      $._binders,
+      optional(seq('if', field('filter', $._expression))),
+      ']',
+    ),
 
     set_expression: $ => prec(PREC.yield_to_block, seq('{', commaSep($._expression), '}')),
 
@@ -550,7 +665,11 @@ module.exports = grammar({
 
     // `S { f: e, g }`, `Self { ..self, f: e }`.
     struct_expression: $ => seq(
-      field('name', choice(alias($.identifier, $.type_identifier), alias($.scoped_identifier, $.scoped_type_identifier))),
+      field('name', choice(
+        alias($.identifier, $.type_identifier),
+        alias($.scoped_identifier, $.scoped_type_identifier),
+        $.generic_path,
+      )),
       field('body', $.field_initializer_list),
     ),
 
@@ -616,10 +735,11 @@ module.exports = grammar({
     // After `=>` and in `any`, braces start a block.
     _branch: $ => choice($.block, $._expression),
 
-    // `all x in S { .. }`, `exists p: Proc { .. }`, `choose v in S { .. }` (RFD0019).
+    // `all x in S { .. }`, `exists p: Proc { .. }`, `choose v in S { .. }` (RFD0019),
+    // `sum x in S { .. }` (F0012).
     quantifier_expression: $ => seq(
       choice(
-        seq(field('quantifier', choice('all', 'exists')), $._binders),
+        seq(field('quantifier', choice('all', 'exists', alias($._sum, 'sum'))), $._binders),
         seq(field('quantifier', 'choose'), field('binder', $.binder)),
       ),
       field('body', $.block),
