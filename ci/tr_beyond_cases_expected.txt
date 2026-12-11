@@ -18,3 +18,5 @@ tools/surface/cases/case0079.spock jobs
 tools/surface/cases/case0080.spock m
 tools/surface/cases/case0083.spock hiding
 tools/surface/cases/case0087.spock m
+tools/surface/cases/case0253_p_inst_map.spock mc
+tools/surface/cases/case0255_p_inst_noturbo.spock mc
