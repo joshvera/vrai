@@ -7,8 +7,8 @@ usage: elabdiff.py graphs  GRAPHS_JSONL... SRC_DIR
        elabdiff.py census  PIPELINE SRC_DIR WORK [--spock DIR]
        elabdiff.py diff    PIPELINE SRC_DIR IR_DIR WORK [--max-states N] [--samples K]
                            [--timeout S] [--only SUBSTR] [--allow FILE] [--spock DIR]
-                           [--refused LEDGER [--update-refusals]]
-       elabdiff.py mutants PIPELINE GRAPH_DUMP IR_DUMP SPECS_DIR IR_DIR WORK [--samples K]
+                           [--refused LEDGER [--update-refusals]] [--jobs J] [--slow FILE]
+       elabdiff.py mutants PIPELINE GRAPH_DUMP IR_DUMP SPECS_DIR IR_DIR WORK [--samples K] [--jobs J]
        elabdiff.py refines PIPELINE SRC_DIR IR_DIR SPOCK_DIR EXPECTED [--max-states N]
        elabdiff.py effects PIPELINE SRC_DIR IR_DIR SPOCK_DIR EXPECTED [--max-states N]
                            [--samples K]
@@ -516,6 +516,15 @@ def diff_cmd(cmd, timeout):
     out["class"] = "mismatch" if out["mismatched"] else "agree"
     return out
 
+def load_slow(path):
+    """ci/elab_slow.txt: model -> its tags (`reachable_only`), in the file's order."""
+    out = {}
+    for line in open(path):
+        words = line.split("#", 1)[0].split()
+        if words:
+            out[words[0]] = set(words[1:])
+    return out
+
 def model_key(line):
     """A census line's model as the diff, its IR file and ci/elab_refused.txt name it."""
     return f"{os.path.basename(line['spec'])[: -len('.json')]}__{line['model']}"
@@ -540,18 +549,21 @@ def diff(a):
     refused = census_refusals(every)
     specs = specs_by_ast(a.spock, a.ast)
     allow = set(open(a.allow).read().split()) if a.allow else set()
-    results, c = [], collections.Counter()
-    for l in lines:
+    todo = [l for l in lines if not (a.only and a.only not in model_key(l))]
+
+    def one(l):
         name = model_key(l)
-        if a.only and a.only not in name:
-            continue
         ir = os.path.join(a.ir, name + ".json")
         if not os.path.exists(ir):
             res = {"class": "no_ir"}
         else:
             t0 = time.time()
-            res = diff_one(a.pipeline, l["spec"], l["model"], ir, a.max_states, a.samples, a.timeout)
-            if res["class"] == "timeout" and a.samples:
+            # A model whose samples are known to exceed the timeout skips straight to its states.
+            samples = 0 if "reachable_only" in a.slow.get(name, ()) else a.samples
+            res = diff_one(a.pipeline, l["spec"], l["model"], ir, a.max_states, samples, a.timeout)
+            if samples < a.samples:
+                res["reachable_only"] = True
+            elif res["class"] == "timeout" and a.samples:
                 # A step may cost too much at a random typed state (the subsets of a large
                 # set, say): the states of the model alone.
                 res = diff_one(a.pipeline, l["spec"], l["model"], ir, a.max_states, 0, a.timeout)
@@ -560,13 +572,21 @@ def diff(a):
         res["model"] = name
         if res["class"] == "mismatch" and name in allow:
             res["class"] = "known_mismatch"
-        c[res["class"]] += 1
-        results.append(res)
         extra = res.get("mismatches", [res.get("error", "")])[:1] if res["class"] != "agree" else ""
         if res.get("reachable_only"):
             extra = "the states of the model only: the samples timed out"
         print(f"{res['class']:9} {name} states={res.get('states', '-')} sampled={res.get('sampled', '-')} "
-              f"agree={res.get('agree', '-')} {extra}")
+              f"agree={res.get('agree', '-')} secs={res.get('secs', '-')} {extra}", flush=True)
+        return res
+
+    # Each model is its own `pipeline` process: `--jobs` of them at once, those of `--slow`
+    # first so that a long model does not end the run alone. The report keeps the census' order.
+    rank = {m: i for i, m in enumerate(a.slow)}
+    order = sorted(todo, key=lambda l: rank.get(model_key(l), len(rank)))
+    with concurrent.futures.ThreadPoolExecutor(a.jobs) as pool:
+        done = dict(zip(map(model_key, order), pool.map(one, order)))
+    results = [done[model_key(l)] for l in todo]
+    c = collections.Counter(r["class"] for r in results)
     totals = {"models": len(results), **c,
               "states": sum(r.get("states", 0) for r in results),
               "sampled": sum(r.get("sampled", 0) for r in results),
@@ -733,37 +753,54 @@ def mutants(a):
                 return None
             return r.stdout.strip() if r.returncode == 0 else None
         orig_counts = {m: counts(orig_ast, m) for m, _ in models}
-        for kind, fn, line, what, text in mutants_of(src):
+        # Export every mutant first (one file at a time stands at `mut_path`), each graph to
+        # its own file; then diff them, `--jobs` `pipeline` processes at once.
+        todo = []
+        for i, (kind, fn, line, what, text) in enumerate(mutants_of(src)):
             entry = {"spec": spec, "kind": kind, "fn": fn, "line": line, "mutation": what}
             # spock must accept the mutant: a mutant that does not type-check is no test.
             if '"error"' in export(a.ir_dump, text) or not any(f != "orig.json" for f in os.listdir(out)):
                 entry["class"] = "invalid"
-            else:
-                export(a.graph_dump, text)
-                ast = os.path.join(out, stem(spec) + ".json")
-                entry["class"] = "survived"
-                # A mutant of a model's settings is diffed on that model.
-                own = os.path.join(a.ir, f"{stem(spec)}__{fn}.json")
-                on = [(fn, models[0][1])] if kind == "model" and os.path.exists(own) else models
-                for model, max_states in on:
-                    ir = os.path.join(a.ir, f"{stem(spec)}__{model}.json")
-                    full = max_states or (5000 if fn == "init" else 0)
-                    res = diff_one(a.pipeline, ast, model, ir, full, a.samples, 600)
-                    if res["class"] == "mismatch":
-                        entry.update({"class": "killed", "by": model, "evidence": res["mismatches"][:1]})
-                        break
-                    if res["class"] != "agree":
-                        entry.update({"class": res["class"], "error": res.get("error")})
-                        break
-                if entry["class"] in ("killed", "survived"):
-                    entry["counts_unchanged"] = all(counts(ast, m) == orig_counts[m] for m, _ in models)
-            c[(spec, kind, entry["class"])] += 1
-            if entry.get("counts_unchanged") and entry["class"] == "killed":
-                c[(spec, kind, "killed_that_counts_miss")] += 1
-            report.append(entry)
-            print(f"{entry['class']:9} {spec}:{line} {kind} {fn}: {what}"
-                  + (f"  [counts unchanged]" if entry.get("counts_unchanged") else "")
-                  + (f"  {entry.get('error')}" if entry.get("error") else ""))
+                todo.append((entry, None))
+                continue
+            export(a.graph_dump, text)
+            ast = os.path.join(a.work, "trees", f"{stem(spec)}-{i}.json")
+            os.makedirs(os.path.dirname(ast), exist_ok=True)
+            os.replace(os.path.join(out, stem(spec) + ".json"), ast)
+            todo.append((entry, ast))
+
+        def judge(job, spec=spec, models=models, orig_counts=orig_counts, counts=counts):
+            entry, ast = job
+            if ast is None:
+                return entry
+            kind, fn = entry["kind"], entry["fn"]
+            entry["class"] = "survived"
+            # A mutant of a model's settings is diffed on that model.
+            own = os.path.join(a.ir, f"{stem(spec)}__{fn}.json")
+            on = [(fn, models[0][1])] if kind == "model" and os.path.exists(own) else models
+            for model, max_states in on:
+                ir = os.path.join(a.ir, f"{stem(spec)}__{model}.json")
+                full = max_states or (5000 if fn == "init" else 0)
+                res = diff_one(a.pipeline, ast, model, ir, full, a.samples, 600)
+                if res["class"] == "mismatch":
+                    entry.update({"class": "killed", "by": model, "evidence": res["mismatches"][:1]})
+                    break
+                if res["class"] != "agree":
+                    entry.update({"class": res["class"], "error": res.get("error")})
+                    break
+            if entry["class"] in ("killed", "survived"):
+                entry["counts_unchanged"] = all(counts(ast, m) == orig_counts[m] for m, _ in models)
+            return entry
+
+        with concurrent.futures.ThreadPoolExecutor(a.jobs) as pool:
+            for entry in pool.map(judge, todo):
+                c[(spec, entry["kind"], entry["class"])] += 1
+                if entry.get("counts_unchanged") and entry["class"] == "killed":
+                    c[(spec, entry["kind"], "killed_that_counts_miss")] += 1
+                report.append(entry)
+                print(f"{entry['class']:9} {spec}:{entry['line']} {entry['kind']} {entry['fn']}: {entry['mutation']}"
+                      + (f"  [counts unchanged]" if entry.get("counts_unchanged") else "")
+                      + (f"  {entry.get('error')}" if entry.get("error") else ""), flush=True)
     totals = collections.defaultdict(dict)
     for (spec, kind, cls), n in sorted(c.items()):
         totals[f"{spec} {kind}"][cls] = n
@@ -979,11 +1016,14 @@ def main():
     d.add_argument("--only"); d.add_argument("--allow"); d.add_argument("--spock", default="spock")
     d.add_argument("--refused", help="the ledger of models not compared (ci/elab_refused.txt)")
     d.add_argument("--update-refusals", action="store_true", help="rewrite --refused from this run")
+    d.add_argument("--jobs", type=int, default=os.cpu_count())
+    d.add_argument("--slow", type=load_slow, default={},
+                   help="models to start first; tagged `reachable_only`, diffed without samples")
     d.set_defaults(f=diff)
     m = sub.add_parser("mutants"); m.add_argument("pipeline"); m.add_argument("graph_dump")
     m.add_argument("ir_dump"); m.add_argument("specs"); m.add_argument("ir"); m.add_argument("work")
     m.add_argument("--samples", type=int, default=2000); m.add_argument("--expected")
-    m.add_argument("--only")
+    m.add_argument("--only"); m.add_argument("--jobs", type=int, default=os.cpu_count())
     m.set_defaults(f=mutants)
     r = sub.add_parser("refines"); r.add_argument("pipeline"); r.add_argument("ast"); r.add_argument("ir")
     r.add_argument("spock"); r.add_argument("expected")
