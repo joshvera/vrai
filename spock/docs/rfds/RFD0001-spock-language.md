@@ -204,9 +204,14 @@ parameters, results and `let`, a range is an `Int`.
 
 **Fixed-width integers** are different from ranges. In [the packet sequence
 model](../../specs/packet_sequence.spock), an 8-bit counter goes from 255 to 0 on
-`self.number.wrapping_add(1u8)`; ordinary `255u8 + 1u8` is an evaluation error.
-`255u8.saturating_add(1u8)` stays at 255. A literal's suffix gives its exact type,
-including `-128i8` and `18446744073709551615u64`. There is no implicit widening to
+`self.number.wrapping_add(1)`; ordinary `255u8 + 1u8` is an evaluation error.
+`255u8.saturating_add(1)` stays at 255. A literal's suffix gives its exact type,
+including `-128i8` and `18446744073709551615u64`. A literal without one takes the
+fixed-width type expected where it stands, as in Rust: a field's, a parameter's, the other
+operand's (`self.number + 1`, `0 < self.number`), a pattern's scrutinee's, so
+`number: 254` is `number: 254u8` and `-128` where an `i8` is expected is `-128i8`; a value
+outside the type is an error, as `256u8` is. With no such type, as in `let n = 5;`, it is an
+`Int`. This resolves the literal, not a value: there is still no implicit widening to
 `Int`, or from a smaller width: use a checked conversion such as `n.to_i16()`
 or `n.to_int()`. Conversion to `Int` fails above its signed 64-bit maximum.
 
