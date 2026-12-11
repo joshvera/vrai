@@ -1,0 +1,7 @@
+// An unsuffixed literal outside the expected fixed-width type is an error, as `256u8` is.
+struct State { x: u8 }
+impl State {
+    action init() -> State { State { x: 256 } }
+    action step(self) -> State { self }
+}
+model m { init = State::init; next = State::step; }
