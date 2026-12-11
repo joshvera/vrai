@@ -1,7 +1,7 @@
 # F0019: A semantics for the `.spock` surface language
 
 Design note, rev 5. Dec 10, 2026 (rev 4: Dec 9). Pins: spock trunk `test-generation` 4ebea0c (corpus, census,
-code references unless stated), spock-composed-semantics main efdf93b, F0018 M3 branch
+code references unless stated), vrai main efdf93b, F0018 M3 branch
 `claude/project-thread-yjr7wr-m3` cb3f743. Status: S1 and S2 built (see "Status after S2"); S3 on
 is a proposal. Revs 1–3 and their reviews (3/5, 4/5, 4/5) are in `research/surface-semantics/`.
 

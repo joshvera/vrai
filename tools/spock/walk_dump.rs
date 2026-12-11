@@ -1,4 +1,4 @@
-//! Dev-only (lives in joshvera/spock-composed-semantics tools/spock, copied in by CI): for each
+//! Dev-only (lives in joshvera/vrai tools/spock, copied in by CI): for each
 //! model, a few random walks with the public walk API, written as JSON for the Lean diff. Each
 //! walk lists its states (fields as spock_ir Values), the action of each step, what each step
 //! was offered (action, moves that change the state) and why it stopped.

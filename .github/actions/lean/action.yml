@@ -1,5 +1,5 @@
 # Installs elan and restores the Lake build directories of formal/ from the Actions cache
-# (served by Jog's cache on Jog runners). Lake keys every build product by the hashes of its
+# (GitHub's cache). Lake keys every build product by the hashes of its
 # inputs and replays a cached module's messages, so a restored .lake rebuilds only what changed
 # and build.log still carries every "depends on axioms" and sorry line the checks grep for.
 name: lean
