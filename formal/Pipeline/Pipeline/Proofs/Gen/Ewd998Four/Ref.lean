@@ -485,7 +485,7 @@ theorem afair0_eq (x : St) (hC : C x) (hI : I x) :
     ite_nil_append_same_assoc, List.cons_append, List.nil_append]
 
 /-- The ranking's rank. -/
-def rankA0 (x : St) : Int := (((if (((((x.sba_0 = false ∧ x.sba_1 = false) ∧ x.sba_2 = false) ∧ x.sba_3 = false) ∧ x.sbbbbbb = false) ∧ (x.sbbbbba = ((if ((x.sbbbba + 1) ≤ 0) then x.sbba_0 else 0) + ((if ((x.sbbbba + 1) ≤ 1) then x.sbba_1 else 0) + ((if ((x.sbbbba + 1) ≤ 2) then x.sbba_2 else 0) + (if ((x.sbbbba + 1) ≤ 3) then x.sbba_3 else 0)))))) then 0 else (if (((((x.sbbbba + 1) ≤ 1) → x.sba_1 = false) ∧ (((x.sbbbba + 1) ≤ 2) → x.sba_2 = false)) ∧ (((x.sbbbba + 1) ≤ 3) → x.sba_3 = false)) then 1 else 2)) * 4) + x.sbbbba)
+def rankA0 (x : St) : Int := (((if (((((x.sba_0 = false ∧ x.sba_1 = false) ∧ x.sba_2 = false) ∧ x.sba_3 = false) ∧ x.sbbbbbb = false) ∧ (x.sbbbbba = ((((if ((x.sbbbba + 1) ≤ 0) then x.sbba_0 else 0) + (if ((x.sbbbba + 1) ≤ 1) then x.sbba_1 else 0)) + (if ((x.sbbbba + 1) ≤ 2) then x.sbba_2 else 0)) + (if ((x.sbbbba + 1) ≤ 3) then x.sbba_3 else 0)))) then 0 else (if (((((x.sbbbba + 1) ≤ 1) → x.sba_1 = false) ∧ (((x.sbbbba + 1) ≤ 2) → x.sba_2 = false)) ∧ (((x.sbbbba + 1) ≤ 3) → x.sba_3 = false)) then 1 else 2)) * 4) + x.sbbbba)
 
 /-- The successors by the helper, the fairness action `mFair0`. -/
 def hsuccsA0 (x : St) : List St :=
