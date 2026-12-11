@@ -40,6 +40,7 @@ jobs:
       spockir: ${{ steps.filter.outputs.spockir }}
       surface: ${{ steps.filter.outputs.surface }}
       tlc-certificates: ${{ steps.filter.outputs.tlc-certificates }}
+      verdicts: ${{ steps.filter.outputs.verdicts }}
       tree-sitter: ${{ steps.filter.outputs.tree-sitter }}
     steps:
       - uses: actions/checkout@v5
@@ -130,6 +131,24 @@ jobs:
               - "**/*.spock"
               - ".github/workflows/tree-sitter.yml"
               - ".github/workflows/gate.yml"
+            verdicts:
+              - "spock/crates/**"
+              - "spock/specs/**"
+              - "spock/examples/**"
+              - "spock/Cargo.lock"
+              - "formal/Pipeline/**"
+              - "formal/TypedTLA/**"
+              - "formal/Composed/**"
+              - "formal/SpockIR/**"
+              - "formal/Cert/**"
+              - "tools/spock/ast_dump.rs"
+              - "ci/elabdiff.py"
+              - "ci/counts_spock.py"
+              - "ci/verdicts_allow.txt"
+              - "ci/verdicts_quick.txt"
+              - ".github/workflows/verdicts.yml"
+              - ".github/actions/lean/**"
+              - ".github/workflows/gate.yml"
 
   discipline:
     needs: changes
@@ -174,9 +193,15 @@ jobs:
     if: needs.changes.outputs.tree-sitter == 'true'
     uses: ./.github/workflows/tree-sitter.yml
 
+  # The 62-model subset; the full set runs from verdicts.yml itself.
+  verdicts:
+    needs: changes
+    if: needs.changes.outputs.verdicts == 'true'
+    uses: ./.github/workflows/verdicts.yml
+
   required:
     if: always()
-    needs: [changes, discipline, lean, parser-roundtrip, pipeline, spock, spockir, surface, tlc-certificates, tree-sitter]
+    needs: [changes, discipline, lean, parser-roundtrip, pipeline, spock, spockir, surface, tlc-certificates, tree-sitter, verdicts]
     runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     steps:
       - name: every suite passed or was skipped for its paths
