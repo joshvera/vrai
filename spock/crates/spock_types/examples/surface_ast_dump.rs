@@ -1,0 +1,96 @@
+//! Dumps each entry file's syntax tree, and those of the modules it uses, as JSON, for the Lean
+//! surface semantics (F0019). One JSON object per line:
+//! `{"entry", "root", "models", "files": [{"path", "module", "ast"}]}`, the entry first.
+//! `lowered` maps each model to `null` when `lower.rs` accepts it with every constant bound, or
+//! to its first error: what D0 compares the Lean checker's verdict with. With `--types` first,
+//! `types` maps each accepted model to the `[file, lo, hi, type]` of every IR expression, for
+//! D0.5.
+//! A file that doesn't parse, or whose uses can't be read, gives `{"entry", "error"}`.
+use serde_json::json;
+use spock_types::{Constants, Disk, Entry, SourceRoot};
+
+fn main() {
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let types = args.first().is_some_and(|a| a == "--types");
+    if types {
+        args.remove(0);
+    }
+    for entry in args {
+        println!("{}", dump(&entry, types));
+    }
+}
+
+/// Every expression of the program, with its file, span and type.
+fn ir_types(program: &spock_ir::Program) -> Vec<serde_json::Value> {
+    let mut out = Vec::new();
+    let mut record = |e: &spock_ir::Expr| {
+        let file = program.files.get(e.span.file as usize).cloned().unwrap_or_default();
+        out.push(json!([file, e.span.lo, e.span.hi, program.show(e.ty)]));
+    };
+    for f in &program.fns {
+        f.body.visit(&mut record);
+    }
+    for a in &program.actions {
+        a.body.visit(&mut record, &mut |_| {});
+    }
+    for c in &program.consts {
+        if let Some(v) = &c.value {
+            v.visit(&mut record);
+        }
+    }
+    out
+}
+
+fn dump(entry: &str, types: bool) -> serde_json::Value {
+    let source = match std::fs::read_to_string(entry) {
+        Ok(s) => s,
+        Err(e) => return json!({"entry": entry, "error": e.to_string()}),
+    };
+    let file = match spock_syntax::parse(&source) {
+        Ok(f) => f,
+        Err(d) => return json!({"entry": entry, "error": d.message}),
+    };
+    // The Lean mirror reads effects as interfaces: lift the file's effect traits.
+    let lifted = spock_types::lift_effect_traits(&file);
+    let file = lifted.as_ref().unwrap_or(&file);
+    let root = match SourceRoot::infer_on_disk(entry) {
+        Ok(r) => r,
+        Err(e) => return json!({"entry": entry, "error": e.to_string()}),
+    };
+    let used = match spock_types::used_files(file, entry, &root, &Disk) {
+        Ok(u) => u,
+        Err(d) => return json!({"entry": entry, "error": d.message}),
+    };
+    let module = |p: &str| root.module_of(p);
+    let mut files = vec![json!({"path": entry, "module": module(entry), "ast": file})];
+    for (path, ast) in &used {
+        files.push(json!({"path": path, "module": module(path), "ast": ast}));
+    }
+    let models = spock_types::models(file);
+    let mut lowered = serde_json::Map::new();
+    let mut typed = serde_json::Map::new();
+    for model in &models {
+        let at = Entry { path: entry, source: &source, root: &root, files: &Disk };
+        let verdict = match spock_types::load_entry(at, Some(model), Constants::Bound) {
+            Ok(loaded) => {
+                if types {
+                    typed.insert(model.clone(), json!(ir_types(&loaded.program)));
+                }
+                serde_json::Value::Null
+            }
+            Err(errors) => json!(errors[0].message),
+        };
+        lowered.insert(model.clone(), verdict);
+    }
+    let mut out = json!({
+        "entry": entry,
+        "root": root.dir_path(),
+        "models": models,
+        "lowered": lowered,
+        "files": files,
+    });
+    if types {
+        out["types"] = json!(typed);
+    }
+    out
+}

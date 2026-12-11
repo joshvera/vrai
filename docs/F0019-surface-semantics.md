@@ -322,7 +322,7 @@ A syntactic IR diff is not a gate: M3 already emits guards `lower.rs` never does
 (`m3:Lower.lean:106-111`), and equality would force M3 to copy `lower.rs`'s choices. A normalized
 structural diff may help localize a D1 disagreement.
 
-Unchecked, by design or for now: CTL, past-time and probabilistic properties; `random`; bit-vector
+Unchecked for now (to be closed, see "Closing the refusals"): CTL, past-time and probabilistic properties; `random`; bit-vector
 models (until `SpockIR.eval` and M3 cover them); temporal verdicts (fairness and refinement's init
 and fairness parts included) and symmetric models until D1b; models where `SpockIR.eval` is not
 validated by the walk diff (D1 then compares two Lean evaluators; S4 reports how many of the 184
@@ -813,6 +813,41 @@ discipline: the plain model reads a handler's fields there, as spock does. The 2
 the commit rule (6; decided per reachable state, F0019 S3c), a handler per key (9), handles
 swapped between two handler fields (8), an operation the trait lacks (2), a handler built
 outside `init` (2), a handler read in a derived field (1), and an interface as a map key (1).
+
+### Closing the refusals: every feature spock accepts gets a Lean verdict (plan, Dec 11)
+
+Decision (Josh, Dec 11): Lean may not refuse a language feature that `lower.rs` accepts. This
+reverses "Unchecked, by design or for now" above for CTL, past-time and probabilistic
+properties. Lean's search limits (states, time) are a separate, scale gap: a model past them gets
+`unknown`, not a refusal.
+
+**Inventory.** The typed translator over 590 `.spock` files (corpus, `tools/surface/cases`, spock's
+`tests/` and `examples/`, `ci/`, `research/`): 554 models, 341 that spock accepts. It reads 537;
+of the models spock accepts it refuses 17. `pipeline props` on the 537: 434 searched, 93 past
+30 s or 10^6 states, 10 with an erring step (an `unsafe` verdict); 52 properties have no Lean
+meaning, 14 are read but not a shape the checker decides.
+
+| Gap | Models / properties | Close by | Owner |
+|---|---|---|---|
+| User generics: generic structs, aliases, variants, impls, turbofish, impls on built-in types | 3 cases (0236–0238) | Monomorphise in the translator from `check`'s instances (PR 110 records them) | F0019 |
+| Pure traits, laws, trait bounds | 3 (`garage` fixtures) | As generics, plus each law an assumption over the instance's type domain | F0019 |
+| An action called inside an expression | 5 | First-success call as in `enabled` (S8): the action's result, or no successor | F0019 |
+| `Nat` inside an option, tuple or collection | 1 | A `type_ok` check where spock rebuilds the value at a declared type | F0019 |
+| An abstract type (`type Who;`) in the state | 1 (case0072) | Atoms, as spock's lowering does | F0019 |
+| `sum` over a set that is not closed | 1 (`derived/lease`) | `sumOf` over any finite set value | F0019 |
+| A read action returning `-> (S, T)` (`check`) | 3 (`effect_cases/ok_r_*`) | Port spock's read-action rule into `check` | typed translator |
+| Past time: `once`, `historically`, `since`, `prev_distinct` | 17 properties | History fields added to the state (the standard compilation); the past formula becomes a state predicate | F0019 |
+| Branching: `possibly`, `inevitably`, `potentially_always`, `always_branch`, `possibly_fair` | 14 | Fixpoints over the finite reachable graph, each with a certificate (witness paths, SCC ranks) | F0019 |
+| Qualitative probability: `almost_surely`, `positively_all`, `positively_exists` | 13 | Graph algorithms on the Markov chain of `random` choices (almost-sure reachability via bottom SCCs); qualitative only, as spock | F0019 |
+| `within(k)` and other shapes the checker does not decide | 21 | A general LTL check: tableau product with the model, fair-SCC certificate (the Lasso plan, `engine-proof`) | F0019 |
+| `expect` | 44 models | Compare the verdict with the expected outcome | F0019 |
+| `rankings`, `inductive` (`spock prove`) | 25 | The obligations as `Pipeline` VCs (F0017) | later |
+| `hidden`, `log`, `view`, `inputs` | trace settings | No effect on `check`; recorded as such, not refused | — |
+
+Refinement, symmetry and effect forms are the typed translator thread's port (S4e). A ledger,
+`ci/tr_refused.txt`, lists every model spock accepts that the translator refuses or whose
+property has no Lean meaning, with the reason; CI fails on a new line and on a line that no
+longer applies, as `ci/elab_refused.txt` does for elab.
 
 ## Status after S2
 
