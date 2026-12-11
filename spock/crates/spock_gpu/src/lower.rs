@@ -8243,6 +8243,7 @@ fn fold_const_bin(op: BinOp, l: &Sym, r: &Sym) -> Result<Option<Value>, Ineligib
         (BinOp::Div, Value::Int(a), Value::Int(b)) if *b != 0 => {
             Value::Int(a.checked_div(*b).ok_or_else(|| Ineligible::new("const div overflow"))?)
         }
+        (BinOp::Rem, Value::Int(_), Value::Int(-1)) => Value::Int(0),
         (BinOp::Rem, Value::Int(a), Value::Int(b)) if *b != 0 => {
             Value::Int(a.checked_rem(*b).ok_or_else(|| Ineligible::new("const rem overflow"))?)
         }

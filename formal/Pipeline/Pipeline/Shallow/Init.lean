@@ -146,6 +146,10 @@ def tag? : Val → Option Bool
   | .inr _ => some true
   | _ => none
 
+/-- The tag of a sum laid out by a Boolean field. -/
+theorem tag?_ite (b : Bool) (l r : Val) : tag? (if b = true then .inr r else .inl l) = some b := by
+  cases b <;> rfl
+
 def int? : Val → Option Int
   | .int n => some n
   | _ => none

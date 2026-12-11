@@ -136,6 +136,17 @@ fn arithmetic_that_fails_fails_only_when_evaluated() {
     }
 }
 
+/// `i64::MIN % -1` is 0, which is in range (RFD0001: only a result outside `Int` overflows),
+/// folded at compile time or computed in a state. Found by vrai's Diffo differential test.
+#[test]
+fn the_least_int_modulo_minus_one_is_zero() {
+    let least = "(-9223372036854775807 - 1)";
+    let v = same("Int", &format!("{least} % -1"), &format!("({least} + self.z) % (self.z - 1)"));
+    assert_eq!(v, Value::Int(0));
+    let v = same("Int", "0", &format!("({least} + self.z) % (-1 - self.z)"));
+    assert_eq!(v, Value::Int(0));
+}
+
 #[test]
 fn membership_in_a_literal_set() {
     let v = same("Bool", "Blue in {Red, Blue}", "self.z == 0");

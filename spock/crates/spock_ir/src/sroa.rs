@@ -15,8 +15,8 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::{
-    ActionId, Domain, Expr, ExprKind, Field, FnId, Local, LocalId, PathStep, Pattern, Program,
-    Span, Step, Ty, Type, TypeDefKind, TypeId, Value,
+    Action, ActionId, Domain, Expr, ExprKind, Field, FnId, Local, LocalId, OpSite, PathStep,
+    Pattern, Program, Span, Step, Ty, Type, TypeDefKind, TypeId, Value,
 };
 
 /// Maximum flattened `State` fields so `spock_engine`'s 64-bit `Fields` mask stays exact.
@@ -96,6 +96,8 @@ fn unflatten_one(fm: &FieldMap, flat: &[Value]) -> Value {
 pub struct FlattenedProgram {
     pub program: Program,
     pub unflatten: UnflattenPlan,
+    /// Whether it flattened an effect handler's field ([`flatten_with_handlers`]).
+    pub handlers: bool,
 }
 
 /// Flattens eligible linear opaque `any Trait` struct fields of `State` into top-level fields,
@@ -103,7 +105,40 @@ pub struct FlattenedProgram {
 ///
 /// Returns `None` if the program has no flattenable opaque trait fields or exceeds safety caps.
 pub fn flatten_opaque_fields(program: &Program) -> Option<FlattenedProgram> {
-    if program.opaque_fields.is_empty() || program.has_unreduced_hooks() {
+    flatten(program, Handlers::Keep)
+}
+
+/// [`flatten_opaque_fields`], and an effect handler's field too (F0014: `net: any Net` with
+/// the model's `type Net = Bag;`), as an opaque trait field is: Vrai's typed checks hold its
+/// handler opaque and linear. Each bind of an operation the inlining removes leaves a commit
+/// point ([`crate::OpSite::inlined`]) at the head of its continuation, so the commit check
+/// runs as before.
+///
+/// The engine lays a handler out as its fields already, and writes an operation's handler in
+/// place (`spock_engine`'s layout and place mode): flattening it pays through the reductions
+/// it opens, COI on a handler's dead counter and POR on its independent subfields, and may cost
+/// a plain check time, as an update of a keyed map the inlining binds to a local builds the
+/// whole map. The engine asks for it only with a reduction.
+pub fn flatten_with_handlers(program: &Program) -> Option<FlattenedProgram> {
+    flatten(program, Handlers::Flatten)
+}
+
+/// Whether [`flatten`] flattens effect handlers' fields.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Handlers {
+    Keep,
+    Flatten,
+}
+
+fn flatten(program: &Program, mode: Handlers) -> Option<FlattenedProgram> {
+    if program.has_unreduced_hooks() {
+        return None;
+    }
+    let (handlers, single) = match mode {
+        Handlers::Flatten => handler_fields(program),
+        Handlers::Keep => Default::default(),
+    };
+    if program.opaque_fields.is_empty() && handlers.is_empty() {
         return None;
     }
     if program.state.index() >= program.types.len() {
@@ -129,15 +164,20 @@ pub fn flatten_opaque_fields(program: &Program) -> Option<FlattenedProgram> {
     let mut field_maps: Vec<FieldMap> = Vec::with_capacity(orig_fields.len());
     let mut flattened_structs: HashSet<TypeId> = HashSet::new();
     let mut any_flattened = false;
+    let mut any_handler = false;
 
     for (orig_idx, field) in orig_fields.iter().enumerate() {
-        if let Some(&trait_idx) = opaque_map.get(&(orig_idx as u32)) {
+        let carrier = match opaque_map.get(&(orig_idx as u32)) {
+            Some(&trait_idx) => Some(Carrier::Trait(trait_idx)),
+            None => handlers.contains(&(orig_idx as u32)).then_some(Carrier::Handler(&single)),
+        };
+        if let Some(carrier) = carrier {
             let mut open = vec![program.state];
             if let Some(fm) = plan_struct_flatten(
                 program,
                 &field.name,
                 field.ty,
-                trait_idx,
+                carrier,
                 orig_idx,
                 &mut open,
                 &mut flat_fields,
@@ -146,6 +186,7 @@ pub fn flatten_opaque_fields(program: &Program) -> Option<FlattenedProgram> {
                 &mut flattened_structs,
             ) {
                 any_flattened = true;
+                any_handler |= matches!(carrier, Carrier::Handler(_));
                 field_maps.push(fm);
                 continue;
             }
@@ -190,7 +231,11 @@ pub fn flatten_opaque_fields(program: &Program) -> Option<FlattenedProgram> {
 
     // 3. Inline non-recursive trait calls (`ExprKind::Call`) and non-tail trait `Step::Bind`s
     //    operating on flattened structs, then beta-reduce struct/tuple/update/match projections.
+    //    A bind of an operation keeps its commit check: a commit point heads its continuation,
+    //    and goes again where the bind stays.
+    let points = add_commit_points(&mut out, &flattened_structs);
     inline_and_reduce(&mut out, &flattened_structs);
+    drop_kept_commit_points(&mut out, &points);
 
     // Recompute `total_actions` after inlining/simplification.
     out.total_actions = out.compute_total_actions();
@@ -200,7 +245,7 @@ pub fn flatten_opaque_fields(program: &Program) -> Option<FlattenedProgram> {
         return None;
     }
 
-    Some(FlattenedProgram { program: out, unflatten })
+    Some(FlattenedProgram { program: out, unflatten, handlers: any_handler })
 }
 
 fn type_display_name(program: &Program, ty: Ty) -> String {
@@ -291,12 +336,216 @@ fn state_used_as_domain_type(program: &Program) -> bool {
     found
 }
 
+/// What a flattened `State` field holds.
+#[derive(Clone, Copy, Debug)]
+enum Carrier<'s> {
+    /// A linear opaque `any Trait` field, with its index in [`Program::traits`]: each of its
+    /// struct subfields is flattened too, and its leaves stay opaque fields of the trait.
+    Trait(u32),
+    /// An effect handler (F0014), with the structs `State` holds in one place only: a struct
+    /// subfield of one of those is flattened too (a handler's inner handler or plain struct,
+    /// as `FlakyDb { inner: MemDb }`), and the leaves are plain fields.
+    Handler(&'s HashSet<TypeId>),
+}
+
+/// The `State` fields that hold an effect handler (F0014): a struct that an operation takes
+/// as `self` or a constructor yields, which `State` holds in that field and nowhere else, so
+/// that flattening its struct changes no other value. A handler in a map (`Map<K, H>`, per-key
+/// instances) or in two fields is left as it is. With them, the structs `State` holds in one
+/// place only.
+fn handler_fields(program: &Program) -> (HashSet<u32>, HashSet<TypeId>) {
+    let handlers = handler_types(program);
+    if handlers.is_empty() {
+        return Default::default();
+    }
+    let fields = program.state_fields();
+    let mut uses: HashMap<TypeId, usize> = HashMap::new();
+    for f in fields {
+        count_struct_uses(program, f.ty, &mut uses, &mut Vec::new());
+    }
+    let single: HashSet<TypeId> =
+        uses.iter().filter(|&(_, &n)| n == 1).map(|(&id, _)| id).collect();
+    let fields = fields
+        .iter()
+        .enumerate()
+        .filter_map(|(i, f)| match program.ty(f.ty) {
+            Type::Def(id) if handlers.contains(id) && single.contains(id) => Some(i as u32),
+            _ => None,
+        })
+        .collect();
+    (fields, single)
+}
+
+/// The handler structs of the program's interface operations (F0014).
+fn handler_types(program: &Program) -> HashSet<TypeId> {
+    let mut out = HashSet::new();
+    for a in &program.actions {
+        let Some(op) = &a.op else { continue };
+        let ty = match op.constructs() {
+            true => a.body.nodes().find_map(|n| match n {
+                Step::Yield(e) => Some(e.ty),
+                _ => None,
+            }),
+            false => a.locals.first().map(|l| l.ty),
+        };
+        if let Some(Type::Def(id)) = ty.map(|t| program.ty(t)) {
+            out.insert(*id);
+        }
+    }
+    out
+}
+
+/// Counts, in `uses`, each place a value of type `ty` holds a struct, through structs,
+/// variants and collections.
+fn count_struct_uses(
+    program: &Program,
+    ty: Ty,
+    uses: &mut HashMap<TypeId, usize>,
+    open: &mut Vec<TypeId>,
+) {
+    match program.ty(ty) {
+        Type::Def(id) => {
+            *uses.entry(*id).or_default() += 1;
+            if open.contains(id) {
+                return;
+            }
+            open.push(*id);
+            match &program.def(*id).kind {
+                TypeDefKind::Struct(fs) => {
+                    for f in fs {
+                        count_struct_uses(program, f.ty, uses, open);
+                    }
+                }
+                TypeDefKind::Variant(cs) => {
+                    for f in cs.iter().flat_map(|c| &c.fields) {
+                        count_struct_uses(program, f.ty, uses, open);
+                    }
+                }
+                TypeDefKind::Atoms(_) | TypeDefKind::Abstract => {}
+            }
+            open.pop();
+        }
+        Type::Set(a) | Type::Seq(a) => count_struct_uses(program, *a, uses, open),
+        Type::Map(k, v) => {
+            count_struct_uses(program, *k, uses, open);
+            count_struct_uses(program, *v, uses, open);
+        }
+        Type::Tuple(ts) => {
+            for t in ts {
+                count_struct_uses(program, *t, uses, open);
+            }
+        }
+        Type::Bool | Type::Int | Type::Nat | Type::Range { .. } | Type::BitVec(_) => {}
+    }
+}
+
+/// Puts a commit point at the head of the continuation of every bind of an operation that
+/// runs on a flattened handler, which the inlining may remove: `let h = op(..); then`
+/// becomes `let h = op(..); let _ = point(); then`. The point is named for the action the
+/// bind is in, as the commit check names it. Returns the points, by the operation they
+/// stand for.
+fn add_commit_points(
+    program: &mut Program,
+    flattened: &HashSet<TypeId>,
+) -> HashMap<ActionId, ActionId> {
+    let on_flat = |p: &Program, action: ActionId| {
+        let a = &p.actions[action.index()];
+        p.commits(action)
+            && a.locals.first().is_some_and(
+                |l| matches!(p.ty(l.ty), Type::Def(id) if flattened.contains(id)),
+            )
+    };
+    let ops: Vec<ActionId> = (0..program.actions.len() as u32)
+        .map(ActionId)
+        .filter(|&a| on_flat(program, a))
+        .collect();
+    let mut points: HashMap<(ActionId, ActionId), ActionId> = HashMap::new();
+    let mut kept: HashMap<ActionId, ActionId> = HashMap::new();
+    if ops.is_empty() {
+        return kept;
+    }
+    let bool_ty = program.intern(Type::Bool);
+    for caller in 0..program.actions.len() {
+        let mut body = std::mem::replace(&mut program.actions[caller].body, Step::Stop);
+        let mut todo = vec![&mut body];
+        while let Some(step) = todo.pop() {
+            if let Step::Bind { action, then, .. } = step
+                && ops.contains(action)
+            {
+                let op = *action;
+                let point = *points.entry((ActionId(caller as u32), op)).or_insert_with(|| {
+                    let id = ActionId(program.actions.len() as u32);
+                    let (by, site) = (&program.actions[caller], &program.actions[op.index()]);
+                    let site = site.op.clone().expect("an operation");
+                    let point = Action {
+                        name: by.name.clone(),
+                        params: 0,
+                        locals: Vec::new(),
+                        body: Step::Yield(Expr {
+                            kind: ExprKind::Bool(true),
+                            ty: bool_ty,
+                            span: by.span,
+                        }),
+                        span: by.span,
+                        op: Some(OpSite { inlined: true, ..site }),
+                    };
+                    program.actions.push(point);
+                    id
+                });
+                kept.insert(point, op);
+                let locals = &mut program.actions[caller].locals;
+                let local = LocalId(locals.len() as u32);
+                locals.push(Local { name: "_".into(), ty: bool_ty, span: Span::default() });
+                let rest = std::mem::replace(&mut **then, Step::Stop);
+                **then = Step::Bind { local, action: point, args: Vec::new(), then: Box::new(rest) };
+            }
+            push_children(step, &mut todo);
+        }
+        program.actions[caller].body = body;
+    }
+    kept
+}
+
+/// Drops each commit point that heads the continuation of a bind of its operation the
+/// inlining left: the bind runs the check itself.
+fn drop_kept_commit_points(program: &mut Program, points: &HashMap<ActionId, ActionId>) {
+    if points.is_empty() {
+        return;
+    }
+    for a in &mut program.actions {
+        let mut todo = vec![&mut a.body];
+        while let Some(step) = todo.pop() {
+            if let Step::Bind { action, then, .. } = step
+                && let Step::Bind { action: point, then: rest, .. } = &mut **then
+                && points.get(point) == Some(action)
+            {
+                let rest = std::mem::replace(&mut **rest, Step::Stop);
+                **then = rest;
+            }
+            push_children(step, &mut todo);
+        }
+    }
+}
+
+/// Pushes the steps right under `step` onto `todo`.
+fn push_children<'s>(step: &'s mut Step, todo: &mut Vec<&'s mut Step>) {
+    match step {
+        Step::Bind { then, .. } | Step::Let { then, .. } | Step::OneOf { then, .. } => {
+            todo.push(then);
+        }
+        Step::Any(arms) => todo.extend(arms.iter_mut()),
+        Step::Match { arms, .. } => todo.extend(arms.iter_mut().map(|(_, arm)| arm)),
+        Step::If { then, otherwise, .. } => todo.extend([&mut **then, &mut **otherwise]),
+        Step::Yield(_) | Step::Stop | Step::Random { .. } => {}
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn plan_struct_flatten(
     program: &Program,
     prefix: &str,
     ty: Ty,
-    trait_idx: u32,
+    carrier: Carrier,
     orig_idx: usize,
     open: &mut Vec<TypeId>,
     flat_fields: &mut Vec<Field>,
@@ -321,23 +570,31 @@ fn plan_struct_flatten(
     let mut sub_maps = Vec::with_capacity(subfields.len());
     for sf in subfields {
         let name = format!("{prefix}${}", sf.name);
-        if let Some(nested) = plan_struct_flatten(
+        let nests = match carrier {
+            Carrier::Trait(_) => true,
+            Carrier::Handler(single) => {
+                matches!(program.ty(sf.ty), Type::Def(id) if single.contains(id))
+            }
+        };
+        if let Some(nested) = nests.then(|| plan_struct_flatten(
             program,
             &name,
             sf.ty,
-            trait_idx,
+            carrier,
             orig_idx,
             open,
             flat_fields,
             flat_opaque,
             flat_to_orig_field,
             flattened_structs,
-        ) {
+        )).flatten() {
             sub_maps.push(nested);
         } else {
             let flat_idx = flat_fields.len() as u32;
             flat_fields.push(Field { name, ty: sf.ty, span: sf.span });
-            flat_opaque.push((flat_idx, trait_idx));
+            if let Carrier::Trait(trait_idx) = carrier {
+                flat_opaque.push((flat_idx, trait_idx));
+            }
             flat_to_orig_field.push(orig_idx);
             sub_maps.push(FieldMap::Leaf { flat_idx });
         }
