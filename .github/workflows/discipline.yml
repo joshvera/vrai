@@ -1,7 +1,7 @@
 name: discipline
 on:
-  push:
-    paths: ["spock/**", "formal/Discipline/**", "formal/SpockIR/**", "formal/Composed/**", "tools/spock/**", "ci/discipline*", ".github/workflows/discipline.yml", ".github/actions/lean/**"]
+  # Pull requests and pushes to main run it through gate.yml, which holds its paths.
+  workflow_call:
   workflow_dispatch:
 jobs:
   # The effects discipline (opacity, linearity, commit) checked in Lean on every effect model:
@@ -9,7 +9,7 @@ jobs:
   # term (Discipline.Check), and the term means the IR action (Discipline.Faithful). The Rust
   # typed check is a first pass; this check is the one the paper's theorems rest on.
   check:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
