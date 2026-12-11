@@ -1,4 +1,4 @@
-import Pipeline.Lowering.LiftP
+import Pipeline.Lowering.LiftBase
 import Pipeline.IR.SimA
 import SpockIR.Den
 

@@ -1,4 +1,4 @@
-import Pipeline.Lowering.LiftS
+import Pipeline.Lowering.LiftP
 import Pipeline.Lowering.Types
 import Pipeline.Constrained
 import SpockIR.Constraint
@@ -64,12 +64,6 @@ def hasFrame (C : Cx) (k : Nat) (g : FnId) : Bool :=
   match C.c.prog.fns[g]? with
   | some fn => decide (k ≤ fn.locals.length)
   | none => false
-
-/-- The type of the state: the type expression naming the state's definition. -/
-def stateTy (P : SpockIR.Program) : TyId :=
-  (P.tys.toList.findIdx? fun t => match t with
-    | .defn d => d == P.state
-    | _ => false).getD 0
 
 /-- The successor's variable, as `Model.env2` binds it. -/
 def nextVar : Var := "next"
@@ -186,7 +180,7 @@ theorem agree_action {a : SpockIR.ActionId} {act : SpockIR.Action} {args : List 
       exact ⟨rfl, hcond.1, hcond.2⟩
   obtain ⟨hp, h1, h2⟩ := hp
   rw [hp] at hne hmem
-  have := liftS_sound _ _ _ _ _ _ _ sty _ _ hl (fun _ => True) (fun _ => True) (fun w u => u = w)
+  have := liftS_sound (fty := sty) hl (fun _ => True) (fun _ => True) (fun w u => u = w)
     _ _ ρ _ (good_empty hC maxDepth_le) (fun _ _ _ _ _ => trivial) (hR h1 h2) trivial kspec_ret hne (fun _ _ => trivial)
   refine this.congr fun u => ?_
   constructor
