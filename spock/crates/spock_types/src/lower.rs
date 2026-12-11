@@ -2665,6 +2665,17 @@ impl<'a> Lowerer<'a> {
 
     fn expr(&mut self, b: &mut Body, e: &Expr, want: Option<Ty>) -> R<ir::Expr> {
         let lowered = self.expr_inner(b, e, want)?;
+        self.expected(b, e, lowered, want)
+    }
+
+    /// Checks `e`, lowered against `want`, against `want`, and coerces it there.
+    fn expected(
+        &mut self,
+        b: &mut Body,
+        e: &Expr,
+        lowered: ir::Expr,
+        want: Option<Ty>,
+    ) -> R<ir::Expr> {
         if let Some(want) = want {
             if let ExprKind::Set(items) = &e.kind
                 && items.len() == 1
@@ -2707,6 +2718,12 @@ impl<'a> Lowerer<'a> {
                 Ok(self.mk(K::Bool(*v), ty, span))
             }
             ExprKind::Int(n) => {
+                // An unsuffixed literal takes the fixed-width type expected where it stands, as
+                // in Rust: `x: 5` for a `u8` field is `5u8`, the same IR.
+                if let Some(value) = self.fixed_width_literal(i128::from(*n), want, span)? {
+                    let ty = self.intern(Type::BitVec(value.ty()));
+                    return Ok(self.mk(K::BitVec(value), ty, span));
+                }
                 let ty = self.int_ty();
                 Ok(self.mk(K::Int(*n), ty, span))
             }
@@ -2955,6 +2972,14 @@ impl<'a> Lowerer<'a> {
                         format!("a {} can't be indexed", self.show(base.ty)),
                     ),
                 }
+            }
+            ExprKind::Unary { op: ast::UnaryOp::Neg, operand }
+                if let ExprKind::Int(n) = operand.kind
+                    && let Some(value) = self.fixed_width_literal(-i128::from(n), want, span)? =>
+            {
+                // `-128` where an `i8` is expected is the literal `-128i8`, which `128i8` isn't.
+                let ty = self.intern(Type::BitVec(value.ty()));
+                Ok(self.mk(K::BitVec(value), ty, span))
             }
             ExprKind::Unary { op, operand } => {
                 let (op, ty) = match op {
@@ -4226,7 +4251,20 @@ impl<'a> Lowerer<'a> {
                 Ok(mk(self, O::Implies, l, r, bool_ty))
             }
             BinaryOp::In => {
-                let (l, r) = if self.needs_context(b, rhs) {
+                let (l, r) = if bitvec::literal_set(rhs) {
+                    // `x in {1, 8}`: literals take `x`'s fixed-width type, else they are `Int`s.
+                    let int = self.int_ty();
+                    let probe = self.probe_ty(int);
+                    let l = self.expr_inner(b, lhs, Some(probe))?;
+                    let (l, elem) = if matches!(self.program.ty(l.ty), Type::BitVec(_)) {
+                        let elem = l.ty;
+                        (l, elem)
+                    } else {
+                        (self.expected(b, lhs, l, Some(probe))?, int)
+                    };
+                    let set = self.intern(Type::Set(elem));
+                    (l, self.expr(b, rhs, Some(set))?)
+                } else if self.needs_context(b, rhs) {
                     let l = self.expr(b, lhs, None)?;
                     let set = self.intern(Type::Set(l.ty));
                     (l, self.expr(b, rhs, Some(set))?)
@@ -4431,6 +4469,19 @@ impl<'a> Lowerer<'a> {
 
     /// Two operands of one type: the one that says its type is lowered first.
     fn pair(&mut self, b: &mut Body, lhs: &Expr, rhs: &Expr) -> R<(ir::Expr, ir::Expr)> {
+        if bitvec::untyped_literal(lhs)
+            && !bitvec::untyped_literal(rhs)
+            && !self.needs_context(b, rhs)
+        {
+            // `0 == x`: a literal on the left takes a fixed-width type from the right.
+            let r = self.expr(b, rhs, None)?;
+            if matches!(self.program.ty(r.ty), Type::BitVec(_)) {
+                let l = self.expr(b, lhs, Some(r.ty))?;
+                return Ok((l, r));
+            }
+            let l = self.expr(b, lhs, None)?;
+            return self.pair_checked(b, l, r, rhs.span);
+        }
         if self.needs_context(b, lhs) && !self.needs_context(b, rhs) {
             let r = self.expr(b, rhs, None)?;
             let l = self.expr(b, lhs, Some(r.ty))?;
@@ -4444,7 +4495,19 @@ impl<'a> Lowerer<'a> {
     fn pair_rhs(&mut self, b: &mut Body, l: ir::Expr, rhs: &Expr) -> R<(ir::Expr, ir::Expr)> {
         let context = self.sibling_ty(l.ty);
         let r = self.expr_inner(b, rhs, Some(context))?;
-        self.expect_ty(r.ty, context, rhs.span)?;
+        self.pair_checked(b, l, r, rhs.span)
+    }
+
+    /// Checks a lowered pair's right operand against its left's type, and coerces both.
+    fn pair_checked(
+        &mut self,
+        b: &mut Body,
+        l: ir::Expr,
+        r: ir::Expr,
+        rhs_span: Span,
+    ) -> R<(ir::Expr, ir::Expr)> {
+        let context = self.sibling_ty(l.ty);
+        self.expect_ty(r.ty, context, rhs_span)?;
         if self.needs_coerce(r.ty, l.ty) || self.needs_coerce(l.ty, r.ty) {
             // Coerce both sides up to their erased common type (e.g. `Option<Int>`) so
             // comparing `Option<0..=3>` with `Option<Int>` never truncates an out-of-range
@@ -4813,6 +4876,9 @@ impl<'a> Lowerer<'a> {
         match &p.kind {
             PatternKind::Wild => Ok(ir::Pattern::Wild),
             PatternKind::Int(n) => {
+                if let Some(value) = self.fixed_width_literal(i128::from(*n), Some(ty), span)? {
+                    return Ok(ir::Pattern::BitVec(value));
+                }
                 if !self.is_int(ty) {
                     return err(
                         span,
