@@ -30,6 +30,9 @@ structure TFull where
   stepConstraintNames : List String
   stepPropNames : List String
   terminalName : Option String
+  /-- The conjuncts of the `inductive` invariant (F0017), the declared types first; `none`
+  where one does not translate. -/
+  inductiveInv : Option (List (Tm .empty (Pipeline.Model.selfTy model.S) .bool)) := none
 
 /-- The name of the function a setting names. -/
 def refName (st : _root_.Surface.Check.St) (ref : SExpr) : E String := do
@@ -132,7 +135,9 @@ def trFull (st : _root_.Surface.Check.St) : E TFull := do
     let φ ← (statePred st S p).toOption
     let ψ ← (statePred st S q).toOption
     return ((← (refName st ref).toOption), φ, ψ)
+  let inductiveInv := ((refs "inductive").mapM (statePred st S)).toOption.map (typeOk.toList ++ ·)
   return { model := t, state, invNames, stabs, props, propErrs, ignored := ignoredOf st fairOk propErrs, leads
+           inductiveInv
            constraintNames := ← names "constraints"
            stepConstraintNames := ← names "step_constraints"
            stepPropNames := ← names "step_properties"

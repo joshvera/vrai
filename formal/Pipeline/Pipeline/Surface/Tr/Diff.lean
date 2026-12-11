@@ -180,7 +180,11 @@ def fullDiffs (t : TFull) (r : Elabd) : List String :=
    ("constraintNames", t.constraintNames == r.constraintNames),
    ("stepConstraintNames", t.stepConstraintNames == r.stepConstraintNames),
    ("stepPropNames", t.stepPropNames == r.stepPropNames),
-   ("terminalName", t.terminalName == r.terminalName)].filterMap fun (k, ok) =>
+   ("terminalName", t.terminalName == r.terminalName),
+   ("inductiveInv", match t.inductiveInv, r.inductiveInv with
+      | some as, some bs => alphaList (as.map (·.e)) bs
+      | none, none => true
+      | _, _ => false)].filterMap fun (k, ok) =>
     if ok then none else some k
 
 def trdiff (graphs : String) : IO UInt32 := do
