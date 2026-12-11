@@ -1,7 +1,9 @@
 name: pipeline
 on:
-  # Pull requests and pushes to main run it through gate.yml, which holds its paths.
-  workflow_call:
+  # Not a gate: about 75 minutes. Once a day on main (06:00 UTC), and by hand on any branch.
+  # A failed nightly run shows on the Actions tab, and GitHub notifies whoever last changed the schedule.
+  schedule:
+    - cron: "0 6 * * *"
   workflow_dispatch:
 jobs:
   build:
