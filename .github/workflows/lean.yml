@@ -4,8 +4,8 @@ on:
   workflow_dispatch:
 jobs:
   build:
-    # 8 GB (jog) killed a process for lack of memory on Dec 9 at a 7.5 GB peak; jog-4vcpu has 16 GB.
-    runs-on: jog-4vcpu
+    # An 8 GB runner killed a process for lack of memory on Dec 9 at a 7.5 GB peak; this needs 16 GB.
+    runs-on: ubuntu-latest  # 16 GB on public repositories: Proofs.ElabWider OOMs at 8 GB
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
@@ -25,7 +25,7 @@ jobs:
   interop:
     # Lean 4.35 packages that import the originals (Velvet, Veil/Loom, Lentil) at their pinned
     # commits and prove the transcriptions in formal/Composed equal to them.
-    runs-on: jog
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
