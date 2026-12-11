@@ -70,6 +70,10 @@ pub struct OpSeen {
     /// The key of the instance it ran on, for a per-key field (`Map<K, I>`; F0014 rev 2.9).
     #[serde(default = "Seen::unknown", skip_serializing_if = "Seen::is_unknown")]
     pub on: Seen,
+    /// The carrier field it ran on, by index in the state struct, when the line names it
+    /// (`"op": "left.advance"`; F0014 rev 2.15).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field: Option<u32>,
 }
 
 /// A trace: the first event is the initial state, and each later one a step.

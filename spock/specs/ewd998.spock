@@ -136,6 +136,12 @@ impl State {
         all i: Node { self.counter[i] <= 3 && self.pending[i] <= 3 } && self.token.q <= 9
     }
 
+    // The constraint of the models `five` and `six`: the same bound on counters and pending
+    // messages, and on the token's sum the bound `qb` implies, 3(N - 1), which is 9 at N = 4.
+    fn ring_constraint(self) -> Bool {
+        all i: Node { self.counter[i] <= 3 && self.pending[i] <= 3 } && self.token.q <= 3 * (N - 1)
+    }
+
     fn termination_detected(self) -> Bool {
         self.token.pos == 0
             && self.token.color == White
@@ -161,6 +167,42 @@ impl State {
         let p3 = exists i in 0..=t.pos { self.color[i] == Black };
         let p4 = t.color == Black;
         sum(self.pending, 0, N - 1) == sum(self.counter, 0, N - 1) && (p1 || p2 || p3 || p4)
+    }
+
+    // The token's sum is bounded on both sides where no counter or pending count exceeds 3
+    // (F0017 M1c): each node the token has passed added at most 3 and, as every message it
+    // received was sent by one of the other N - 1 nodes, at least -3(N - 1). With the
+    // constraint, `type_ok` and `inv`, it makes the invariant inductive under checked 64-bit
+    // integers: no sum in a step or in `inv` overflows.
+    fn qb(self) -> Bool {
+        let t = self.token;
+        t.q <= (N - 1 - t.pos) * 3 && t.q >= 0 - (N - 1 - t.pos) * (N - 1) * 3
+    }
+
+    // The ranking of the liveness proofs (F0017 §7), which `rankings` names. A round is clean
+    // when no node and not the token is black and the token's sum is that of the counters
+    // above it: the round that ends it detects termination. `round` counts the rounds a probe
+    // may still take: none after a clean one, one if nothing above the token is black, two
+    // otherwise. Each `system` step lowers `rank`, and no `environment` step raises it once
+    // the nodes have terminated.
+    fn clean(self) -> Bool {
+        all i: Node { self.color[i] == White }
+            && self.token.color == White
+            && self.token.q == sum(self.counter, self.token.pos + 1, N - 1)
+    }
+
+    fn round(self) -> Int {
+        if self.clean() {
+            0
+        } else if all i in self.token.pos + 1..N { self.color[i] == White } {
+            1
+        } else {
+            2
+        }
+    }
+
+    fn rank(self) -> Int {
+        self.round() * N + self.token.pos
     }
 
     fn liveness() -> Temporal {
@@ -190,13 +232,34 @@ spec safety {
     next = State::next;
 }
 
+// `spock prove` proves each model below as the constrained system (F0017 M1c): `inductive`
+// with the constraint is an inductive invariant, under checked 64-bit integers, and the
+// refinement's step simulation holds. `ci/proof_certs.sh` gates them.
+// With `rankings` it also proves the liveness (F0017 ML-S): each ranking names what it
+// certifies, the refinement's fairness condition or `liveness`, and its levels, here one, of
+// the rank `rank` and the helper `system`, which the model's fairness lists.
+
 model small {
     const N = 3;
     spec = main;
     assumptions = [n_assumption];
     invariants = [State::termination_detection, State::inv, State::type_ok];
+    inductive = [State::type_ok, State::inv, State::qb];
     constraints = [State::state_constraint];
     deadlock = false;
+}
+
+// `small` with what `four` adds: the liveness property and the refinement, which `spock prove`
+// certifies by the rankings (F0017 ML-S). `small` itself stays the safety model of
+// EWD998Small.cfg, which the oracle and the GPU's parity test check.
+model small_live {
+    ..small;
+    properties = [State::liveness];
+    refines = [async_termination_detection::main via State::as_td];
+    rankings = [
+        ranking(async_termination_detection::main, [(State::rank, State::system)]),
+        ranking(State::liveness, [(State::rank, State::system)]),
+    ];
 }
 
 // EWD998.cfg, whose 219 million states the spec's notes count, as TLC found them in 2021.
@@ -205,71 +268,47 @@ model four {
     spec = main;
     assumptions = [n_assumption];
     invariants = [State::termination_detection, State::inv, State::type_ok];
+    inductive = [State::type_ok, State::inv, State::qb];
     constraints = [State::state_constraint];
     properties = [State::liveness];
     refines = [async_termination_detection::main via State::as_td];
+    rankings = [
+        ranking(async_termination_detection::main, [(State::rank, State::system)]),
+        ranking(State::liveness, [(State::rank, State::system)]),
+    ];
     deadlock = false;
 }
 
-// Proof models (F0017 M1): the invariant and the refinement, proved by `spock prove` without
-// the state constraint, which bounds only exploration.
+// Proof models: too many states to enumerate, proved by `spock prove` alone.
 
-model proof3 {
-    const N = 3;
-    spec = main;
-    assumptions = [n_assumption];
-    invariants = [State::termination_detection];
-    inductive = [State::type_ok, State::inv];
-    refines = [async_termination_detection::main via State::as_td];
-    deadlock = false;
-}
-
-model proof4 {
-    const N = 4;
-    spec = main;
-    assumptions = [n_assumption];
-    invariants = [State::termination_detection];
-    inductive = [State::type_ok, State::inv];
-    refines = [async_termination_detection::main via State::as_td];
-    deadlock = false;
-}
-
-model proof5 {
+model five {
     const N = 5;
     spec = main;
     assumptions = [n_assumption];
-    invariants = [State::termination_detection];
-    inductive = [State::type_ok, State::inv];
+    invariants = [State::termination_detection, State::inv, State::type_ok];
+    inductive = [State::type_ok, State::inv, State::qb];
+    constraints = [State::ring_constraint];
     refines = [async_termination_detection::main via State::as_td];
+    properties = [State::liveness];
+    rankings = [
+        ranking(async_termination_detection::main, [(State::rank, State::system)]),
+        ranking(State::liveness, [(State::rank, State::system)]),
+    ];
     deadlock = false;
 }
 
-model proof6 {
+model six {
     const N = 6;
     spec = main;
     assumptions = [n_assumption];
-    invariants = [State::termination_detection];
-    inductive = [State::type_ok, State::inv];
+    invariants = [State::termination_detection, State::inv, State::type_ok];
+    inductive = [State::type_ok, State::inv, State::qb];
+    constraints = [State::ring_constraint];
     refines = [async_termination_detection::main via State::as_td];
-    deadlock = false;
-}
-
-model proof7 {
-    const N = 7;
-    spec = main;
-    assumptions = [n_assumption];
-    invariants = [State::termination_detection];
-    inductive = [State::type_ok, State::inv];
-    refines = [async_termination_detection::main via State::as_td];
-    deadlock = false;
-}
-
-model proof8 {
-    const N = 8;
-    spec = main;
-    assumptions = [n_assumption];
-    invariants = [State::termination_detection];
-    inductive = [State::type_ok, State::inv];
-    refines = [async_termination_detection::main via State::as_td];
+    properties = [State::liveness];
+    rankings = [
+        ranking(async_termination_detection::main, [(State::rank, State::system)]),
+        ranking(State::liveness, [(State::rank, State::system)]),
+    ];
     deadlock = false;
 }

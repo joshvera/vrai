@@ -72,7 +72,7 @@ def bridgeInput (L : Layout) (c : Ctx) (cap : Nat) : Except String (Val × Optio
   | .error e => .error s!"init fails: {e.kind}: {e.msg}"
   | .ok [] => .error "no initial state"
   | .ok (s :: ss) =>
-    match carrier L.cf s with
+    match carrierL L.cf s with
     | none => .error "an initial state has no carrier"
     | some t₀ =>
       let (seen, new) := addNew [] ((s :: ss).filter (conGuard c).init)

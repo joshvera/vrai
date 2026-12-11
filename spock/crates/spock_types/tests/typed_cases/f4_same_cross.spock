@@ -1,0 +1,24 @@
+
+type Node = 0..3;
+type Sent = | Delivered | Lost;
+trait Net {
+    action new() -> Self;
+    action send(self, to: Node) -> (Self, Sent);
+    action recv(self) -> (Self, Node);
+}
+struct Bag { flight: Set<Node> }
+impl Net for Bag {
+    action new() -> Bag { Bag { flight: {} } }
+    action send(self, to: Node) -> (Bag, Sent) { (Bag { flight: self.flight | {to} }, Sent::Delivered) }
+    action recv(self) -> (Bag, Node) { any p in self.flight { (Bag { flight: self.flight - {p} }, p) } }
+    
+}
+struct State { n: Int, net: any Net , net2: any Net }
+impl State {
+    action init() -> State { let net = Net::new(); let net2 = Net::new(); State { n: 0, net, net2 } }
+    action other(self) -> State { let (h, r) = self.net.send(2); State { ..self, net: h } }
+    action step(self) -> State { let (a, r) = self.net.send(1); State { ..self, net: self.net2, net2: a } }
+    
+}
+
+model m { type Net = Bag; init = State::init; next = State::step; }

@@ -37,7 +37,7 @@ open TypedTLA (Behavior)
 variable {L : Layout} {c : Ctx} {fuel : Nat} {labels : List Label} {t₀ : Val} {G : Guard}
 
 /-- The behaviour `b` of worlds stays within the guard for its first `n` steps. -/
-def Within (cf : Nat) (G : Guard) (b : Behavior (Val × Val)) (n : Nat) : Prop :=
+def Within (cf : List Nat) (G : Guard) (b : Behavior (Val × Val)) (n : Nat) : Prop :=
   G.init (join cf (b 0)) = true ∧
     ∀ k, k < n → b (k + 1) = b k ∨ G.step (join cf (b k)) (join cf (b (k + 1))) = true
 
@@ -126,8 +126,8 @@ theorem ir_behaviour_subst_within (E : Emitted L c fuel labels t₀) (S : SafeG 
     (hb : ((EModel.ofIR L c fuel labels).toSpec h₁ I₁).IsBehavior b₁) :
     ∃ b₂, (irSpec L c fuel labels t₀).IsBehavior b₂ ∧ (∀ k, World R (b₁ k) (b₂ k)) ∧
       ∀ n, Within L.cf G b₂ n → ∃ e, IRBehaviorG c fuel labels G e ∧
-        ∀ k, k ≤ n → (b₁ k).1 = plug L.cf (e k) P ∧
-          ∃ t, carrier L.cf (e k) = some t ∧ R (b₁ k).2 t := by
+        ∀ k, k ≤ n → (b₁ k).1 = plugL L.cf (e k) P ∧
+          ∃ t, carrierL L.cf (e k) = some t ∧ R (b₁ k).2 t := by
   obtain ⟨b₂, hb₂, hW⟩ := EModel.behaviour_subst (I₂ := (· = t₀)) _ hh
     (fun t₁ h => ⟨t₀, rfl, hI t₁ h⟩) hb
   refine ⟨b₂, hb₂, hW, fun n hw => ?_⟩
@@ -135,9 +135,9 @@ theorem ir_behaviour_subst_within (E : Emitted L c fuel labels t₀) (S : SafeG 
   exact ⟨e, he, fun k hkn => E.world_reach (he.reach k) (hk k hkn ▸ hW k)⟩
 
 /-- A guard that does not read the carrier field `cf`. -/
-def Guard.OnData (G : Guard) (cf : Nat) : Prop :=
-  (∀ s t, G.init (plug cf s t) = G.init (plug cf s P)) ∧
-    ∀ s s' t t', G.step (plug cf s t) (plug cf s' t') = G.step (plug cf s P) (plug cf s' P)
+def Guard.OnData (G : Guard) (cf : List Nat) : Prop :=
+  (∀ s t, G.init (plugL cf s t) = G.init (plugL cf s P)) ∧
+    ∀ s s' t t', G.step (plugL cf s t) (plugL cf s' t') = G.step (plugL cf s P) (plugL cf s' P)
 
 /-- **Handler substitution within a guard on the data**, the bound read on the driver. For a
 guard that does not read the carrier: if the driver's first data state is one the guard keeps
@@ -147,10 +147,10 @@ theorem ir_behaviour_subst_data (E : Emitted L c fuel labels t₀) (S : SafeG c 
     (hh : HSim R h₁ (hd (L.den c fuel))) {I₁ : τ₁ → Prop} (hI : ∀ t₁, I₁ t₁ → R t₁ t₀)
     (hG : G.OnData L.cf) {b₁ : Behavior (Val × τ₁)}
     (hb : ((EModel.ofIR L c fuel labels).toSpec h₁ I₁).IsBehavior b₁) {n : Nat}
-    (h0 : G.init (plug L.cf (b₁ 0).1 P) = true)
-    (hn : ∀ k, k < n → G.step (plug L.cf (b₁ k).1 P) (plug L.cf (b₁ (k + 1)).1 P) = true) :
-    ∃ e, IRBehaviorG c fuel labels G e ∧ ∀ k, k ≤ n → (b₁ k).1 = plug L.cf (e k) P ∧
-      ∃ t, carrier L.cf (e k) = some t ∧ R (b₁ k).2 t := by
+    (h0 : G.init (plugL L.cf (b₁ 0).1 P) = true)
+    (hn : ∀ k, k < n → G.step (plugL L.cf (b₁ k).1 P) (plugL L.cf (b₁ (k + 1)).1 P) = true) :
+    ∃ e, IRBehaviorG c fuel labels G e ∧ ∀ k, k ≤ n → (b₁ k).1 = plugL L.cf (e k) P ∧
+      ∃ t, carrierL L.cf (e k) = some t ∧ R (b₁ k).2 t := by
   obtain ⟨b₂, -, hW, hpre⟩ := ir_behaviour_subst_within E S hh hI hb
   refine hpre n ⟨?_, fun k hk => Or.inr ?_⟩
   · rw [join, hG.1, ← (hW 0).1]; exact h0

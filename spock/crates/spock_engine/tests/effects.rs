@@ -367,3 +367,75 @@ mod keyed {
         assert!(matches!(misses[0].why, Why::Ops(_)), "{:?}", misses[0].why);
     }
 }
+
+mod fields {
+    //! Several fields of one interface (F0014 rev 2.15): `left`, `right` and `cells`, all
+    //! `any Counter`. A line names the field as `left.add`; `Counter.add` or `add` says nothing
+    //! of it.
+
+    use spock_engine::{
+        Outcome,
+        trace::{Options, Outcome as TraceOutcome, Why},
+        validate,
+    };
+
+    use super::{check_both, load};
+
+    const TWO: &str = include_str!("../../../examples/effects/two_counters.spock");
+
+    #[test]
+    fn checks_on_both_backends() {
+        let program = load(TWO, "m");
+        assert_eq!(check_both(&program).outcome, Outcome::Ok);
+    }
+
+    const RUN: &str = r#"{"action": "State::init"}
+{"action": "State::bump_left", "args": [1], "ops": [{"op": "left.add", "args": [1], "res": 1}]}
+{"action": "State::bump_right", "args": [1], "ops": [{"op": "right.add", "args": [1], "res": 1}, {"op": "right.add", "args": [1], "res": 2}]}
+{"action": "State::bump_cell", "args": [1], "ops": [{"op": "cells.add", "on": 1, "args": [1], "res": 1}]}
+"#;
+
+    fn check(text: &str) -> TraceOutcome {
+        let program = load(TWO, "m");
+        let trace =
+            spock_types::trace(&program, "run.jsonl", text).unwrap_or_else(|d| panic!("{d:?}"));
+        validate(&program, &trace, &Options::default()).outcome
+    }
+
+    #[test]
+    fn a_line_names_the_field_its_operation_ran_on() {
+        assert!(matches!(check(RUN), TraceOutcome::Matches { .. }), "{:?}", check(RUN));
+        for unsaid in ["Counter.add", "add"] {
+            let run = RUN.replace(r#""left.add""#, &format!("\"{unsaid}\""));
+            assert!(matches!(check(&run), TraceOutcome::Matches { .. }), "{unsaid}");
+        }
+    }
+
+    #[test]
+    fn another_field_diverges_and_is_named() {
+        let other = RUN.replace(r#""left.add""#, r#""right.add""#);
+        let TraceOutcome::Diverges { at: 1, misses, .. } = check(&other) else { panic!() };
+        let Why::Ops(did) = &misses[0].why else { panic!("{:?}", misses[0].why) };
+        assert_eq!(did[0][0].field.as_deref(), Some("left"));
+        // The second operation, on the handler the first returned, is still on `right`.
+        let other = RUN.replacen(
+            r#"{"op": "right.add", "args": [1], "res": 2}"#,
+            r#"{"op": "left.add", "args": [1], "res": 2}"#,
+            1,
+        );
+        assert!(matches!(check(&other), TraceOutcome::Diverges { at: 2, .. }));
+        let other = RUN.replace(r#""cells.add""#, r#""left.add""#).replace(r#""on": 1, "#, "");
+        assert!(matches!(check(&other), TraceOutcome::Diverges { at: 3, .. }));
+    }
+
+    #[test]
+    fn on_needs_a_field_with_keys() {
+        let program = load(TWO, "m");
+        let mixed = RUN.replace(r#""cells.add""#, r#""add""#);
+        let d = spock_types::trace(&program, "run.jsonl", &mixed).unwrap_err();
+        assert!(d[0].message.contains("name the field"), "{d:?}");
+        let plain = RUN.replace(r#""op": "left.add", "#, r#""op": "left.add", "on": 1, "#);
+        let d = spock_types::trace(&program, "run.jsonl", &plain).unwrap_err();
+        assert!(d[0].message.contains("left.add runs on no per-key field"), "{d:?}");
+    }
+}
