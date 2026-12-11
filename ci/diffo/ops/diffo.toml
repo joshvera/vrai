@@ -1,0 +1,52 @@
+# Diffo target (https://github.com/pae-labs/Diffo): spock's integer operators, the Rust engine
+# against the Lean reference evaluator formal/SpockIR (SpockIR.eval). Both sides are this
+# repository; ci/diffo/run.sh writes the commit under test into both pins before a run.
+[original]
+repo = "https://github.com/joshvera/vrai"
+commit = "3921fb5dcdc26526149c78476433e5bef999b2a0"
+build = "cd spock && cargo build --release -p spock-cli"
+run = ["python3", "-I", "driver.py"]
+checkout = "../../.."
+
+[lean]
+repo = "https://github.com/joshvera/vrai"
+commit = "3921fb5dcdc26526149c78476433e5bef999b2a0"
+toolchain = "leanprover/lean4:v4.36.0"
+cwd = "../../../formal/SpockIR"
+adapter_build = "lake build diffoops"
+run = ["../../../formal/SpockIR/.lake/build/bin/diffoops"]
+
+[generators]
+primary = ["python3", "-I", "generator.py"]
+
+[[unit]]
+name = "add"
+theorem = "add"
+
+[[unit]]
+name = "sub"
+theorem = "sub"
+
+[[unit]]
+name = "mul"
+theorem = "mul"
+
+[[unit]]
+name = "div"
+theorem = "div"
+
+[[unit]]
+name = "rem"
+theorem = "rem"
+
+[[unit]]
+name = "lt"
+theorem = "lt"
+
+[[unit]]
+name = "le"
+theorem = "le"
+
+[[unit]]
+name = "neg"
+theorem = "neg"

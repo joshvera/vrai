@@ -21,7 +21,7 @@ syntax "ev" " [" Lean.Parser.Tactic.simpLemma,* "]" : tactic
 macro_rules
   | `(tactic| ev [$ls,*]) => `(tactic|
       sym_eval [$ls,*, Model.ev, Model.evA, Model.env, m, enc, map_ite_nil,
-        range_0_4, sorted_0_4, canon_0_4, range_0_0, sorted_0_0, canon_0_0, range_0_1, sorted_0_1, canon_0_1, range_0_2, sorted_0_2, canon_0_2, range_0_3, sorted_0_3, canon_0_3, range_1_4, sorted_1_4, canon_1_4, range_2_4, sorted_2_4, canon_2_4, range_3_4, sorted_3_4, canon_3_4, range_4_4, sorted_4_4, canon_4_4, range_5_4, sorted_5_4, canon_5_4, update_0_0, update_0_1, update_0_2, update_0_3, update_0_4,
+        range_0_4, sorted_0_4, canon_0_4, range_1_4, sorted_1_4, canon_1_4, range_2_4, sorted_2_4, canon_2_4, range_3_4, sorted_3_4, canon_3_4, range_4_4, sorted_4_4, canon_4_4, range_5_4, sorted_5_4, canon_5_4, range_0_0, sorted_0_0, canon_0_0, range_0_1, sorted_0_1, canon_0_1, range_0_2, sorted_0_2, canon_0_2, range_0_3, sorted_0_3, canon_0_3, entries_0, update_0_0, update_0_1, update_0_2, update_0_3, update_0_4,
         Bool.and_assoc, Bool.or_assoc, and_assoc, or_assoc, Pipeline.Shallow.tag_or,
         Pipeline.Shallow.tag_andNot, Pipeline.Shallow.tag_orNot, Pipeline.Shallow.tag_and])
 
@@ -114,20 +114,16 @@ theorem step_good (x : St) (hC : C x) (hI : I x) : ∀ y ∈ succs x, Good y := 
   rcases hs_sbbbba with rfl | rfl | rfl | rfl | rfl
   all_goals (repeat' first | refine ⟨?_, ?_⟩ | intro _)
   all_goals (unfold Good I; refine ⟨?small, ?ind⟩
-             case small => simp only [Small]; omega
+             case small => simp only [Small]; first | omega | grind
              case ind => simp only [C, Small, Ind, I, H, Good, C0, Ind0, Ind1, Ind2, Ind3, H0, H1, H2, H3]; grind)
 
 theorem step_inv (x : St) (hC : C x) (hI : I x) : ∀ y ∈ succs x, I y ∧ Good y :=
   fun y hy => ⟨by have h := step_good x hC hI y hy; unfold Good at h; exact h,
     step_good x hC hI y hy⟩
 
-theorem good_of (x : St) (hC : C x) (hI : I x) : Good x := by
-  try simp only [C, Small, Ind, I, H, Good, C0, Ind0, Ind1, Ind2, Ind3, H0, H1, H2, H3] at *
-  rcases x with ⟨sa_0, sa_1, sa_2, sa_3, sa_4, sba_0, sba_1, sba_2, sba_3, sba_4, sbba_0, sbba_1, sbba_2, sbba_3, sbba_4, sbbba_0, sbbba_1, sbbba_2, sbbba_3, sbbba_4, sbbbba, sbbbbba, sbbbbbb⟩
-  simp only at *
-  have hs_sbbbba : sbbbba = 0 ∨ sbbbba = 1 ∨ sbbbba = 2 ∨ sbbbba = 3 ∨ sbbbba = 4 := by omega
-  rcases hs_sbbbba with rfl | rfl | rfl | rfl | rfl
-  all_goals grind
+theorem good_of (x : St) (_hC : C x) (hI : I x) : Good x := by
+  unfold Good
+  exact hI
 
 /-- The values of `init`'s choice `init.active`. -/
 def shape0 : Bool × Bool × Bool × Bool × Bool → Val := fun (c0_0, c0_1, c0_2, c0_3, c0_4) => (.map [(TypedTLA.Val.int 0, (.bool c0_0)), (TypedTLA.Val.int 1, (.bool c0_1)), (TypedTLA.Val.int 2, (.bool c0_2)), (TypedTLA.Val.int 3, (.bool c0_3)), (TypedTLA.Val.int 4, (.bool c0_4))])

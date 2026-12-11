@@ -62,6 +62,9 @@ decoder, and `elabModel` (for a model with effects, `elabFx`) as the definition 
 - `Layout.lean`: records as right-nested pairs (`tup`, `fld`), shared by the hand translations
   and `elabModel`.
 - `Surface/`: models from `.spock` files, not hand translations. See below.
+- `Lowering/`: F0020 spike, unproved. `Lift.lean` reads spock's own IR as a Typed TLA model in
+  `elabModel`'s layout; `Compare.lean` normalises both and compares them part by part
+  (`pipeline lowercheck`, `ci/lowercheck.py`). See `docs/F0020-lowering-validation.md`.
 - `SymModel.lean`, `IR/Sym.lean`, `IR/CheckSym.lean`: symmetry reduction, proved once. See below.
 - `IR/SymParts.lean`, `IR/LiveSym.lean`, `IR/RefineSym.lean`, `IR/RefineSymVerify.lean`,
   `IR/ViolationSym.lean`: liveness, refinement and violations on representatives. See below.

@@ -19,6 +19,9 @@ import Pipeline.Scc
 import Pipeline.RefineVerify
 import Pipeline.ProofCert
 import Pipeline.ShallowCert
+import Pipeline.ShallowExit
+import Pipeline.ShallowLeads
+import Pipeline.ShallowRef
 import Pipeline.Shallow.Init
 import Pipeline.Shallow.InitGen
 import Pipeline.Shallow.Write
@@ -31,6 +34,7 @@ import Pipeline.Proofs.Ewd998.Live
 import Pipeline.IR.Check
 import Pipeline.Surface.Verify
 import Pipeline.Surface.Cli
+import Pipeline.Lowering.Check
 import Pipeline.IR.Sym
 import Pipeline.IR.CheckSym
 import Pipeline.Proofs

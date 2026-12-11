@@ -12,7 +12,7 @@ const highlights = readFileSync(resolve(grammarDir, 'queries/highlights.scm'), '
 // Words the grammar reads only in one place, which the lexer leaves as names: `refines = [..]`
 // and `via` in a model, `random x in S { .. }` and `sum x in S { .. }` (parser.rs
 // `model_item`, `refinement`, `primary`).
-const contextual = ['random', 'refines', 'sum', 'via'];
+const contextual = ['law', 'random', 'refines', 'sum', 'via'];
 // Tokens the lexer makes of two: adjacent `<` `<` and `>` `>` shift (parser.rs `infix`).
 // `//` starts a line comment, which the lexer skips.
 const composed = ['<<', '>>', '//'];

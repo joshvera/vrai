@@ -8,12 +8,13 @@
 //! [`trace()`] reads a trace of a system's run, typed against a program's model, for the engine
 //! to check (RFD0008).
 
-mod effects;
 mod author;
+mod effects;
 mod files;
 mod logs;
 mod lower;
 mod order;
+mod pure;
 pub mod symmetry;
 mod trace;
 
@@ -103,19 +104,32 @@ pub struct Warning {
 /// as `interface Net`, `any Net` as `Net`, `impl Net for Bag` as `impl Bag`), or `None` when
 /// it declares none. For tools that read the syntax tree in that form (the Lean mirrors).
 pub fn lift_effect_traits(file: &ast::File) -> Option<ast::File> {
-    effects::traits::lift(file)
+    // Pure traits are read away first (`pure::desugar`); an error there leaves them for the
+    // checks to report.
+    match pure::desugar(file) {
+        Ok(Some(p)) => Some(effects::traits::lift(&p.file).unwrap_or(p.file)),
+        _ => effects::traits::lift(file),
+    }
 }
 
 /// The names of the file's models, in order. A model that says `type Net = any Net;` expands
 /// across all implementations of `Net` in the file (e.g. `ring[Net=GoodNet]`).
 pub fn models(file: &ast::File) -> Vec<String> {
-    lower::traits::expand_models(file)
+    match pure::desugar(file) {
+        Ok(Some(p)) => lower::traits::expand_models(&p.file),
+        _ => lower::traits::expand_models(file),
+    }
 }
 
 /// As [`models`], also resolving `use`d modules under `entry.root` so traits and
 /// implementations declared in imported modules expand automatically.
 pub fn models_in_entry(file: &ast::File, entry: Entry<'_>) -> Vec<String> {
-    lower::traits::expand_models_graph(file, entry.path, entry.root, entry.files)
+    match pure::desugar(file) {
+        Ok(Some(p)) => {
+            lower::traits::expand_models_graph(&p.file, entry.path, entry.root, entry.files)
+        }
+        _ => lower::traits::expand_models_graph(file, entry.path, entry.root, entry.files),
+    }
 }
 
 /// Parses `source` and lowers `model` (or its only model) to a program, or gives the first

@@ -258,6 +258,8 @@ fn eval_expr(
                     PBinOp::Rem => {
                         if r == 0 {
                             Err(EvalFault::EvalError)
+                        } else if r == -1 {
+                            Ok(0)
                         } else {
                             l.checked_rem(r).ok_or(EvalFault::EvalError)
                         }

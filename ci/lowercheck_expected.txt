@@ -1,0 +1,16 @@
+# F0020: models whose lifted IR does not equal elabModel (yet). See docs/F0020-lowering-validation.md.
+examples_effects_token_ring__bag | differ
+examples_effects_token_ring__fifo | differ
+examples_effects_token_ring__live | differ
+examples_effects_token_ring__lossy | differ
+specs_bosco__four | differ
+specs_ewd687a__mc | lift_refused
+specs_ewd998_pcal__three | lift_refused
+specs_increment_seq__seq_threads | lift_refused
+specs_inner_serial__mc | lift_refused
+specs_kvstore__three_keys | lift_refused
+specs_multi_paxos__mc | lift_refused
+specs_multi_paxos__small | lift_refused
+specs_sliding_puzzles__klotski | differ
+specs_write_through_cache__live | lift_refused
+specs_write_through_cache__two_procs | lift_refused

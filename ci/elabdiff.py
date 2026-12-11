@@ -6,6 +6,7 @@ usage: elabdiff.py gen     PIPELINE AST_DIR GEN_DIR [--check]
        elabdiff.py census  PIPELINE AST_DIR WORK [--spock DIR]
        elabdiff.py diff    PIPELINE AST_DIR IR_DIR WORK [--max-states N] [--samples K]
                            [--timeout S] [--only SUBSTR] [--allow FILE] [--spock DIR]
+                           [--refused LEDGER [--update-refusals]]
        elabdiff.py mutants PIPELINE AST_DUMP IR_DUMP SPECS_DIR IR_DIR WORK [--samples K]
        elabdiff.py refines PIPELINE AST_DIR IR_DIR SPOCK_DIR EXPECTED [--max-states N]
        elabdiff.py effects PIPELINE AST_DIR IR_DIR SPOCK_DIR EXPECTED [--max-states N]
@@ -25,6 +26,8 @@ gen      the syntax trees the Lean theorems mention (GEN below), as Lean modules
 census   which models `elabModel` accepts, with the trees of the files each file uses (found
          under the spock tree, `--spock`), and the reasons it rejects the rest.
 diff     the pointwise diff (`pipeline diff`) of every accepted model; fails on a mismatch.
+         With --refused LEDGER, also on a model it does not compare (census refusal, diff
+         rejection, no IR) that LEDGER does not list, and on a listed model it compares now.
 refines  every corpus refinement of EXPECTED (`spec model k | outcome`): `pipeline refine`
          must print the listed outcome (`refines`, or the reason `elabRefine` rejects the
          model), and where it refines, `pipeline refdiff` (the mapping, the spec's steps and
@@ -68,6 +71,8 @@ mutants  one-token mutants of the functions and actions of MUTATED specs: the mu
          leave the state and transition counts unchanged (count matching misses them).
 """
 import argparse, collections, concurrent.futures, glob, json, os, re, shutil, subprocess, sys, tempfile, time
+
+import refusals
 
 # (spec under the spock tree, Lean definition, module under Surface/Gen)
 GEN = [("specs/token_ring.spock", "tokenRing", "TokenRing"),
@@ -474,14 +479,22 @@ def diff_cmd(cmd, timeout):
     out["class"] = "mismatch" if out["mismatched"] else "agree"
     return out
 
+def model_key(line):
+    """A census line's model as the diff, its IR file and ci/elab_refused.txt name it."""
+    return f"{os.path.basename(line['spec'])[: -len('.json')]}__{line['model']}"
+
+# What the diff does not compare: a refusal, counted against ci/elab_refused.txt.
+NOT_COMPARED = ("rejected", "no_ir")
+
 def diff(a):
-    lines = [l for l in census(a, quiet=True) if l["ok"]]
+    every = census(a, quiet=True)
+    lines = [l for l in every if l["ok"]]
+    refused = {model_key(l): f"census: {reason(l['error'])}" for l in every if not l["ok"]}
     specs = specs_by_ast(a.spock, a.ast)
     allow = set(open(a.allow).read().split()) if a.allow else set()
     results, c = [], collections.Counter()
     for l in lines:
-        base = os.path.basename(l["spec"])[: -len(".json")]
-        name = f"{base}__{l['model']}"
+        name = model_key(l)
         if a.only and a.only not in name:
             continue
         ir = os.path.join(a.ir, name + ".json")
@@ -515,7 +528,18 @@ def diff(a):
               "reachable_only": [r["model"] for r in results if r.get("reachable_only")]}
     json.dump({"totals": totals, "models": results}, open(os.path.join(a.work, "diff.json"), "w"), indent=1)
     print(json.dumps(totals))
-    if c["mismatch"] or c["crash"] or c["timeout"]:
+    for r in results:
+        if r["class"] in NOT_COMPARED:
+            refused[r["model"]] = f"{r['class']}: {r.get('error', 'spock has no IR for it')}"
+    compared = {r["model"] for r in results if r["class"] not in NOT_COMPARED}
+    # A partial run (--only) sees a few models: the ledger is the whole corpus'.
+    ledger_ok = a.only or not a.refused or refusals.check(
+        a.refused, refused, compared, a.update_refusals,
+        ["The corpus models `elabdiff.py diff` does not compare: elabModel refuses them",
+         "(census), the diff rejects them, or spock has no IR for them. CI fails on a refusal",
+         "not listed here and on a listed model that is compared now (ci/refusals.py).",
+         "Regenerate with `elabdiff.py diff ... --refused ci/elab_refused.txt --update-refusals`."])
+    if c["mismatch"] or c["crash"] or c["timeout"] or not ledger_ok:
         sys.exit(1)
 
 def trir(a):
@@ -903,6 +927,8 @@ def main():
     d.add_argument("work"); d.add_argument("--max-states", type=int, default=300)
     d.add_argument("--samples", type=int, default=200); d.add_argument("--timeout", type=int, default=120)
     d.add_argument("--only"); d.add_argument("--allow"); d.add_argument("--spock", default="spock")
+    d.add_argument("--refused", help="the ledger of models not compared (ci/elab_refused.txt)")
+    d.add_argument("--update-refusals", action="store_true", help="rewrite --refused from this run")
     d.set_defaults(f=diff)
     m = sub.add_parser("mutants"); m.add_argument("pipeline"); m.add_argument("ast_dump")
     m.add_argument("ir_dump"); m.add_argument("specs"); m.add_argument("ir"); m.add_argument("work")
