@@ -74,7 +74,8 @@ integer overflow on `-9223372036854775808 % -1`; the Lean evaluator answers `0`.
 `checked64` mode, which the verdict theorems use, also answers `0` (`Int.tmod` then a range
 check), and RFD0001 makes only an out-of-range result an overflow. spock is wrong:
 `rt.rs` `arith` uses `checked_rem`, which is `None` for `MIN % -1` although the result is in
-range. Explanation (D8): no theorem covers the Rust engine; the proofs are about the Lean
+range. Fixed in PR 93 (spock gives 0 on every backend); `known.txt` is empty again.
+Explanation (D8): no theorem covers the Rust engine; the proofs are about the Lean
 evaluator, which is right. Effect: a model reaching this operation gets `error` from spock and
 `ok` from the Lean pipeline. Commits: vrai `3921fb5` (spock and Lean both from this tree).
 

@@ -1,8 +1,4 @@
 # Discrepancies the gate expects (ci/diffo/gate.py): backend unit finding-class a b.
 # Each must still reproduce with this reduced witness; drop the line with the fix.
 #
-# spock errs with an integer overflow on i64::MIN % -1 (spock_engine rt.rs `arith`, `checked_rem`);
-# the Lean evaluator, TypedTLA's checked64 mode and the proofs over it give 0, which
-# is in range. RFD0001 makes only out-of-range results an overflow.
-machine rem value_mismatch|error:Overflow|ok|unchecked|outcome -9223372036854775808 -1
-vm rem value_mismatch|error:Overflow|ok|unchecked|outcome -9223372036854775808 -1
+# None today. i64::MIN % -1 (spock errs, Lean gives 0) was the first, fixed in PR 93.
