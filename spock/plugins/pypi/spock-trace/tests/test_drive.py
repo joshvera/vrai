@@ -67,7 +67,7 @@ def test_a_failure_is_a_conformance_error_with_the_report():
     with pytest.raises(SpockConformanceError) as failed:
         hook(FLUSH_SKIPS_LAST)
     assert failed.value.report.kind == "diverges"
-    assert failed.value.trace.count("\n") == failed.value.report.states
+    assert len(failed.value.trace.splitlines()) == failed.value.report.states
 
 
 def test_coverage_gates_cover_every_action_and_field():

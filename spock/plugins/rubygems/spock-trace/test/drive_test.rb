@@ -96,7 +96,7 @@ class DriveTest < Minitest::Test
   def test_a_failure_is_a_conformance_error_with_the_report
     failed = assert_raises(Spock::Trace::ConformanceError) { hook(:flush_skips_last) }
     assert_equal "diverges", failed.report.kind
-    assert_equal failed.report.states, failed.trace.count("\n")
+    assert_equal failed.report.states, failed.trace.lines.size
   end
 
   def test_coverage_gates_cover_every_action_and_field

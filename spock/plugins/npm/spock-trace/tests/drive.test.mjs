@@ -76,7 +76,7 @@ test("a flush that skips a key diverges", async () => {
 test("a failure is a conformance error with the report", async () => {
   await assert.rejects(hook("flush_skips_last"), (e) =>
     e instanceof SpockConformanceError && e.report.outcome.kind === "diverges" &&
-      e.trace.split("\n").length - 1 === e.report.states);
+      e.trace.trim().split("\n").length === e.report.states);
 });
 
 test("coverage gates cover every action and field", async () => {

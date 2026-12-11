@@ -199,17 +199,32 @@ States seen during a call come from the packages' own hooks: whatever the system
 the active recorder during `apply` (`emit_observe`, `getActiveRecorder()`), plus an optional
 adapter `saw()`.
 
-They speak `spock trace SPEC --model M --session`, the stdio wrapper over the same `Session`.
-The session is plumbing for these libraries, not a user interface: `--session` is hidden
-from `--help`, and the protocol is documented in `crates/spock/src/trace/session.rs` with a
-version, `{"protocol": true}` → `{"kind": "protocol", "version": 1}`, which each package checks
-first. A change that breaks a library raises it; a new request does not. This change adds two
-requests: `protocol`, and `inputs`, which returns `Action::all()` as `{action, args}` objects
-from the same code the Rust generator uses, so a package needs no generated code.
+They are thin clients of `spock trace drive SPEC` (`crates/spock/src/trace/drive.rs`),
+which runs the loop with `spock_trace::drive` itself: it picks each input, checks each step,
+keeps the coverage and replays `SPOCK_DRIVE_SEED`. A package only starts a system, applies
+the inputs spock sends and answers with the state after and the states seen during the call.
+The protocol is JSON lines with a version: spock sends `{"protocol": 1, "inputs": [..]}`,
+`{"start": {"seed": N}}`, `{"apply": {"action", "args"}}` and finally `{"done": REPORT}`;
+the package answers `{"state"}` and `{"applied", "why", "state", "saw"}`. For a conformance
+failure the package checks the failing run with its own runner (`spock trace check`), so the
+error carries the same report as the recorder's.
 
-Every package draws from the same SplitMix64, so a seed gives the same run in every
-language. `spock/plugins/crosscheck.py` drives the write-behind cache from all four and
-compares every seed's trace: 100 seeds on each of the two models are identical.
+This follows Leo's framing of check and drive as two sides of one interface, each batch or
+streamed:
+
+| | batch | streamed |
+| --- | --- | --- |
+| `spock trace check SPEC` | a trace file or `-` | `--stream`: an answer per line, the report at the first line that fails or at EOF |
+| `spock trace drive SPEC` | `--plans`: a line of inputs per seed, for a deterministic system and `check` afterwards | the default: the protocol above |
+
+`spock trace --session` stays as hidden plumbing under `check --stream` and for probes
+(`peek`, `enabled`); it is no longer what the packages speak. Bare `spock trace SPEC TRACE`
+still means `check`.
+
+Since spock picks, a seed gives the same run from every package and from Rust's
+`spock_trace::drive`. `spock/plugins/crosscheck.py` drives the write-behind cache from all four
+and compares every seed's trace: 100 seeds on each of the two models are identical.
+`crates/spock/tests/trace_drive.rs` answers the protocol with a cache written in the test.
 
 ## Next (proposal)
 

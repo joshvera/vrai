@@ -95,8 +95,9 @@ enables in every state the run could be in fails, when the model has no hidden s
 the system reports on `getActiveRecorder()` during `apply`, and those an optional `saw()` returns,
 are checked too: some behavior must pass through each. A failure rejects with `DriveFailure` (a
 `SpockConformanceError`) with the seed, the inputs and the run as JSON lines;
-`SPOCK_DRIVE_SEED=<seed>` replays one seed, and `SPOCK_DRIVE_DUMP=<dir>` writes every run. The
-picks are the same as Rust's `spock_trace::drive` and the other packages' for a seed.
+`SPOCK_DRIVE_SEED=<seed>` replays one seed, and `SPOCK_DRIVE_DUMP=<dir>` writes every run. `spock trace drive`
+runs the loop and picks the inputs, so a seed gives the same run as Rust's `spock_trace::drive`
+and the other packages'.
 
 ### Options
 

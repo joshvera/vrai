@@ -3,11 +3,12 @@
 //! whether the model would take it, without replaying the run so far: the model is loaded and
 //! compiled once, and each answer costs one step of the check.
 //!
-//! This is plumbing for drive libraries, not a user interface (F0022). Users write an adapter
-//! and call `drive` in their language (`spock_trace::drive` in Rust, the `spock-trace`
-//! packages under `plugins/` elsewhere); those libraries speak this protocol. Its version is
-//! [`PROTOCOL`]: a library asks `{"protocol": true}` first and refuses a version it doesn't
-//! know. A change that breaks a library raises it; a new request does not.
+//! This is plumbing, not a user interface (F0022). The public streaming interfaces are
+//! `spock trace check --stream`, which pushes each line read here and stops at the first
+//! that fails, and `spock trace drive`, whose protocol the `spock-trace` packages under
+//! `plugins/` speak; `spock_trace::drive` uses the `Session` in process. Its version is
+//! [`PROTOCOL`]: a client asks `{"protocol": true}` first and refuses a version it doesn't
+//! know. A change that breaks a client raises it; a new request does not.
 //!
 //! It reads one request per line on stdin and writes one answer per line on stdout, in the
 //! order asked. A request is a JSON object with one key:
@@ -63,7 +64,7 @@ use spock_engine::trace::{Holds, Last, Mark, Options, Report, Session, Unchecked
 use spock_ir::{Event, Program, Trace};
 use spock_report::{json, json::TraceCoverage};
 
-use super::{TraceArgs, gate_errors};
+use super::{Exit, TraceArgs, gate_errors};
 use crate::{SPEC_ERROR, load};
 
 /// What the reports name as the trace's path.
@@ -131,12 +132,44 @@ pub(super) fn run(args: &TraceArgs) -> ExitCode {
         if request.trim().is_empty() {
             continue;
         }
-        let answer = run.answer(&request);
+        if !args.stream {
+            let answer = run.answer(&request);
+            if writeln!(out, "{answer}").and_then(|()| out.flush()).is_err() {
+                break;
+            }
+            continue;
+        }
+        // `spock trace check --stream`: each line is the run's next, checked as it comes.
+        let answer = run.answer(&format!("{{\"push\":{request}}}"));
+        let exit = exit_of(&answer);
         if writeln!(out, "{answer}").and_then(|()| out.flush()).is_err() {
             break;
         }
+        if let Some(exit) = exit {
+            return exit.into();
+        }
     }
-    ExitCode::SUCCESS
+    if !args.stream {
+        return ExitCode::SUCCESS;
+    }
+    let verdict = run.answer(r#"{"finish":true}"#);
+    let _ = writeln!(out, "{verdict}").and_then(|()| out.flush());
+    exit_of(&verdict).unwrap_or(Exit::Error).into()
+}
+
+/// What a streamed check exits with after `answer`: none while the run goes on (`took`).
+fn exit_of(answer: &str) -> Option<Exit> {
+    let answer: Json = serde_json::from_str(answer).ok()?;
+    Some(match answer["outcome"]["kind"].as_str()? {
+        "took" => return None,
+        "matches" => Exit::Matches,
+        "gate_failed" => Exit::GateFailed,
+        "invariant" => Exit::Invariant,
+        "step_property" => Exit::StepProperty,
+        "diverges" => Exit::Diverges,
+        "mapping_error" => Exit::MappingError,
+        _ => Exit::Error,
+    })
 }
 
 /// A session and the lines it took.
