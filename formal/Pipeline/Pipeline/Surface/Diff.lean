@@ -375,7 +375,11 @@ effect form's handler-substituted model. -/
 structure Reading where
   model : Model
   state : String
-  sig : Sig
+  /-- The state's functions `fn f(self) -> Bool`, by name, each read as a predicate over
+  `self` in `elabModel`'s layout, or why it is not. -/
+  statePreds : List (String × Except String TExpr)
+  /-- The state's functions `fn f(self, next: State) -> Bool`, over `self` and `next`. -/
+  stepPreds : List (String × Except String TExpr)
   /-- The model's invariants, by name. -/
   invNames : List String
   /-- The invariants made from the declared types; all hold where the IR's value is typed. -/
@@ -394,8 +398,31 @@ structure Reading where
   properties the diff does not compare. -/
   props : Option (List (String × Temp) × List (String × String)) := none
 
+/-- `elab`'s reading of the state's predicates: each `fn` of the state's `impl` of the shape. -/
+def elabPreds (sig : Sig) (state : String) :
+    List (String × Except String TExpr) × List (String × Except String TExpr) :=
+  let fns := (sig.items.findSome? fun
+      | .impl t fs => if t == state then some fs else none
+      | _ => none).getD []
+  let isState : TypeExpr → Bool
+    | .path [n] [] => n == state || n == "Self"
+    | _ => false
+  let preds := fns.filterMap fun f =>
+    if f.selfParam && f.params.isEmpty && f.kind == .fn then
+      some (f.name, elabPred sig defaultFuel (.path [state, f.name]))
+    else none
+  let steps := fns.filterMap fun f =>
+    let two := match f.params with
+      | [.mk _ ty] => isState ty
+      | _ => false
+    if f.selfParam && two && f.kind == .fn then
+      some (f.name, elabStepPred sig defaultFuel (.path [state, f.name]))
+    else none
+  (preds, steps)
+
 def Reading.plain (e : Elabd) : Reading :=
-  { model := e.model, state := e.state, sig := e.sig
+  { model := e.model, state := e.state
+    statePreds := (elabPreds e.sig e.state).1, stepPreds := (elabPreds e.sig e.state).2
     invNames := e.invNames.filter (· != typesName)
     types := ((e.invNames.zip e.model.invs).lookup typesName).toList
     constraintNames := e.constraintNames, stepConstraintNames := e.stepConstraintNames
@@ -404,7 +431,8 @@ def Reading.plain (e : Elabd) : Reading :=
 
 def Reading.fx (e : FxElabd) : Reading :=
   let isTypes (n : String) : Bool := n == typesName || n == handlerTypesName
-  { model := e.model.subst, state := e.state, sig := e.sig
+  { model := e.model.subst, state := e.state
+    statePreds := (elabPreds e.sig e.state).1, stepPreds := []
     invNames := e.invNames.filter (!isTypes ·)
     types := (e.invNames.zip e.model.subst.invs).filterMap fun (n, φ) =>
       if isTypes n then some φ else none
@@ -536,46 +564,33 @@ def Sides.make (file : File) (deps : List (String × File)) (name : String)
   let ctx ← match SpockIR.Ctx.load prog with
     | .ok c => pure c
     | .error e => throw s!"spock's constants: {e.msg}"
-  let fns := match elabd.sig.items.findSome? fun
-      | .impl t fs => if t == elabd.state then some fs else none
-      | _ => none with
-    | some fs => fs
-    | none => []
   -- every `fn f(self) -> Bool` of the state that both sides have
-  let cands := (List.range prog.fns.size).filterMap fun i => do
+  let shortOf (i : Nat) : Option (String × Nat) := do
     let f ← prog.fns[i]?
     let short ← (f.name.dropPrefix? (elabd.state ++ "::")).map (·.toString)
-    let src ← fns.find? (·.name == short)
-    if f.params == 1 && src.selfParam && src.params.isEmpty && src.kind == .fn then
-      match prog.tys[f.ret]? with
-      | some .bool => some (short, i)
-      | _ => none
-    else none
-  let (preds, skipped) := cands.foldl (fun (ps, sk) (short, i) =>
-    match elabPred elabd.sig defaultFuel (.path [elabd.state, short]) with
-    | .ok φ => (ps ++ [(short, i, elabd.pred φ)], sk)
-    | .error e => (ps, sk ++ [s!"{short}: {e}"])) (([] : List (String × SpockIR.FnId × TExpr)), ([] : List String))
-  -- every `fn f(self, next: State) -> Bool` of the state that both sides have
-  let isState : TypeExpr → Bool
-    | .path [n] [] => n == elabd.state || n == "Self"
-    | _ => false
-  -- (not in the effect form, whose state has another layout)
-  let stepCands := if fx then [] else (List.range prog.fns.size).filterMap fun i => do
-    let f ← prog.fns[i]?
-    let short ← (f.name.dropPrefix? (elabd.state ++ "::")).map (·.toString)
-    let src ← fns.find? (·.name == short)
-    let two := match src.params with
-      | [.mk _ ty] => isState ty
-      | _ => false
-    if f.params == 2 && src.selfParam && two && src.kind == .fn then
-      match prog.tys[f.ret]? with
-      | some .bool => some (short, i)
-      | _ => none
-    else none
-  let (stepPreds, skipped) := stepCands.foldl (fun (ps, sk) (short, i) =>
-    match elabStepPred elabd.sig defaultFuel (.path [elabd.state, short]) with
-    | .ok φ => (ps ++ [(short, i, φ)], sk)
-    | .error e => (ps, sk ++ [s!"{short}: {e}"])) (([] : List (String × SpockIR.FnId × TExpr)), skipped)
+    match prog.tys[f.ret]? with
+    | some .bool => some (short, f.params)
+    | _ => none
+  let (preds, skipped) := (List.range prog.fns.size).foldl (fun (ps, sk) i =>
+    match shortOf i with
+    | some (short, f) =>
+      if f != 1 then (ps, sk) else
+      match elabd.statePreds.lookup short with
+      | some (.ok φ) => (ps ++ [(short, i, elabd.pred φ)], sk)
+      | some (.error e) => (ps, sk ++ [s!"{short}: {e}"])
+      | none => (ps, sk)
+    | none => (ps, sk)) (([] : List (String × SpockIR.FnId × TExpr)), ([] : List String))
+  -- every `fn f(self, next: State) -> Bool` of the state that both sides have (none in the
+  -- effect form, whose state has another layout)
+  let (stepPreds, skipped) := (List.range prog.fns.size).foldl (fun (ps, sk) i =>
+    match shortOf i with
+    | some (short, f) =>
+      if f != 2 then (ps, sk) else
+      match elabd.stepPreds.lookup short with
+      | some (.ok φ) => (ps ++ [(short, i, φ)], sk)
+      | some (.error e) => (ps, sk ++ [s!"{short}: {e}"])
+      | none => (ps, sk)
+    | none => (ps, sk)) (([] : List (String × SpockIR.FnId × TExpr)), skipped)
   let d : Sides := { ctx, r := elabd, preds, stepPreds, stateTy := stateTyOf prog }
   let mut t : Tally := { predicates := preds.map (·.1) ++ stepPreds.map (·.1), skipped }
   -- settings
