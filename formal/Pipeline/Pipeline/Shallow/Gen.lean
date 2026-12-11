@@ -256,6 +256,19 @@ partial def Lay.enc (x : String) : Lay → String
   | .map es =>
     "(.map [" ++ ", ".intercalate (es.map fun (k, l) => s!"({reprStr k}, {l.enc x})") ++ "])"
 
+/-- `dec` as Lean source: each field, read off the value at `path`, Lean source of an
+`Option Val`; a field the value does not have reads as `0` or `false`. -/
+partial def Lay.dec (path : String) : Lay → List (String × String)
+  | .int n => [(n, s!"((({path}).bind Val.int?).getD 0)")]
+  | .bool n => [(n, s!"((({path}).bind Val.bool?).getD false)")]
+  | .unit => []
+  | .pair a b => a.dec s!"({path}).bind Val.fst?" ++ b.dec s!"({path}).bind Val.snd?"
+  | .sum t l r => (t, s!"((({path}).bind Val.tag?).getD false)") ::
+      ((l.map (·.dec s!"({path}).bind Val.left?")).getD [] ++
+        (r.map (·.dec s!"({path}).bind Val.right?")).getD [])
+  | .map es => (es.zip (List.range es.length)).flatMap fun ((_, l), i) =>
+      l.dec s!"({path}).bind (Val.entry? {i})"
+
 /-! ### Symbolic values -/
 
 /-- What evaluation met that the proof needs facts about: the literal ranges, and the ranges
@@ -558,7 +571,25 @@ partial def evA (c : Ctx) : Action → G (List (List T × SV))
     let rs ← evA c a
     return if g == T.tt then rs else rs.map fun (gs, v) => (g :: gs, v)
   | .any bs => return (← bs.mapM (evA c)).flatten
-  | .oneOf x d a => do
+  | .oneOf x (.setInsert e₁ (.setInsert e₂ .setEmpty)) a => do
+    -- a choice from two Booleans that may not be known (`SymEval.evalOneOfList_bool2`)
+    match ← ev c e₁, ← ev c e₂ with
+    | .bool b, .bool b' =>
+      if (SV.bool b).toVal?.isSome && (SV.bool b').toVal?.isSome then
+        oneOfSet c x (.setInsert e₁ (.setInsert e₂ .setEmpty)) a
+      else
+        let eq := T.mkBeq b b'
+        let guard (g : T) (rs : List (List T × SV)) :=
+          if g == T.ff then [] else if g == T.tt then rs else rs.map fun (gs, w) => (g :: gs, w)
+        let same ← evA (c.bind x (.bool b)) a
+        let f ← evA (c.bind x (.bool T.ff)) a
+        let t ← evA (c.bind x (.bool T.tt)) a
+        return guard eq same ++ guard (T.mkNot eq) (f ++ t)
+    | _, _ => oneOfSet c x (.setInsert e₁ (.setInsert e₂ .setEmpty)) a
+  | .oneOf x d a => oneOfSet c x d a
+
+/-- A choice from a set whose elements are known. -/
+partial def oneOfSet (c : Ctx) (x : String) (d : Expr) (a : Action) : G (List (List T × SV)) := do
     let es ← asSet (← ev c d)
     return (← es.mapM fun (g, v) => do
       if g == T.ff then return []
