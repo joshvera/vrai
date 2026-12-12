@@ -82,9 +82,27 @@ proofs to step 3 (F:193-206, F:370-380, F:503-505).
    move or skip during enabledness slicing (`compile.rs:1079-1093`).
    A reached violation survives later guards and constraints (F:217-224).
 
-   * For a runtime-checked model with selected functions, disable both
-     cone-of-influence projection (COI) and partial-order reduction (POR)
-     before `flattened` and carry those options into compilation
+   * For a runtime-checked model with selected functions, bypass state
+     flattening (SROA) in both check and cover, even with
+     `SPOCK_SROA=handlers`. Gate `flattens` independently of `reduces`
+     so `checked_inner` receives the original program. With COI and POR
+     off, search can still flatten opaque fields or explicitly requested
+     handlers (`search.rs:697-710,727-753`). Both paths reach
+     `inline_and_reduce` (`spock/crates/spock_ir/src/sroa.rs:107-124,232-238`).
+     A flattened result type alone can qualify a nonrecursive function
+     for inlining. For a small body, SROA can replace the call with
+     argument lets around that body before compilation
+     (`spock/crates/spock_ir/src/sroa.rs:1188-1217,1453-1483`).
+     M0 fixes the input to `u8` and passes the subject's result type to
+     the promise check (M0 `spock/crates/spock_types/src/lower/contracts.rs:47-57`).
+     In a model that otherwise flattens `Handler`, select a small
+     nonrecursive constructor `make(u8) -> Handler` with `room(x) = x < 255`
+     and a matching promise. With `SPOCK_SROA=handlers` and COI and POR
+     off, one reached `make(255u8)` must report caller failure at that
+     site with one failed P, zero body evaluations and zero Q evaluations.
+   * For the same models, disable cone-of-influence projection (COI)
+     and partial-order reduction (POR) before `flattened` and carry
+     those options into compilation
      (`search.rs:700-710,736-745,1229`, `compile.rs:485-486`). COI can
      erase unused lets using its own `expr_can_fail` before the wrapper
      exists (`spock/crates/spock_ir/src/coi.rs:997-1002,1411-1418`).
