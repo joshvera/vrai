@@ -197,6 +197,30 @@ property, wall time (relation build and fixed point separately), peak RSS in a f
 peak live intermediate BDD nodes before and after each quantification, nodes in factors,
 frontier and reached set, and the largest live variable support.
 
+**Where step 0 runs: Jog, not the Mac (Josh, 2026-12-12).** The Mac is busy with other work
+and cannot be kept quiet, and step 0 measures cache pressure, so a busy machine spoils it.
+Run it as one job on the Jog runner, the machine `spock-perf.yml` already times on
+(`runs-on: ${{ vars.CI_RUNNER || 'jog' }}`). This is a deliberate exception to the rule that
+keeps heavy load off Jog: one short timing job, not an eval or mutant campaign.
+
+- A workflow `factored-step0.yml`, used only by this spike and never merged to main. Trigger it
+  by `push` to the spike's branch with a `paths` filter on `research/factored-next/**` and the
+  workflow file (`workflow_dispatch` only works for workflows on the default branch). Add
+  `workflow_dispatch` too for reruns once it is on a branch.
+- One job, so the build and every timed run share a machine: release build of spock, then
+  `just factored-step0`. `timeout-minutes: 90`, like `spock-perf.yml`.
+- Before timing, print `nproc`, `lscpu` including the L2 and L3 cache sizes, `free -g` and
+  the load average; print the load average again after. Report per-state time against the
+  seen table's size next to those cache sizes.
+- Upload the `perf.py` JSON as an artifact and write the table to the step summary, as
+  `spock-perf.yml` does.
+- The lane writes the workflow and the recipe; Claude pushes the branch and reads the run.
+  Delete the workflow file before any PR from this spike.
+
+The Mac's numbers would differ (Apple silicon has other cache sizes). Step 0 answers the
+question for the Jog machine. That is enough to decide whether to build S or the BDD arms;
+a Mac rerun is needed only if the answer is close.
+
 Release builds, no cache. Arm A at one worker and at the default worker count. One warm-up,
 seven measured runs, arms alternating, medians plus every run. Pin source SHA, compiler and
 binary digest. Two fixed variable orders (current/next interleaved; grouped by component) and
@@ -205,7 +229,7 @@ one deterministic join schedule (least live support first). No per-model tuning.
 On small models compare the full reached sets and successor relations. On large ones run an
 untimed exact comparison where it fits. Equal counts alone are not agreement.
 
-Recipes, in a directory `justfile`: `just factored-sanity` (ring and controls),
+Recipes, in a directory `justfile`: `just factored-step0` (arm A at growing sizes, run on Jog), `just factored-sanity` (ring and controls),
 `just factored-diff` (exact differential), `just factored-panel` (timed arms),
 `just factored-lean` (the touched Lean module), `just factored-off` (explicit engine
 unchanged).
@@ -285,6 +309,7 @@ The smallest step that can kill it is step 0: one `perf.py` run of arm A at grow
 - Owner: not assigned. Reviewer: not assigned.
 - Branch: `claude/project-thread-l7bjmz` (from `claude/project-thread-ca0wd5`), base `c452e1626db5891050e0080568019f2948b84aa9`.
 - Scope: this note; later `research/factored-next/` and one Lean module. No engine change.
+- Step 0 runs on Jog through `factored-step0.yml` (see "Where step 0 runs").
 - Acceptance test: `just factored-sanity` reports six states for `bag` and every breaking
   control breaks; `just factored-panel` writes the medians of every arm that ran (A, S if
   step 0 calls for it, B, C, D) and the kill table filled in with measured numbers.
