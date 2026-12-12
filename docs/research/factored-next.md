@@ -2,6 +2,10 @@
 
 Spike design. No results yet. Nothing here changes the engine or a verdict.
 
+It now has a cheaper rival arm. If step 0 shows that the explicit engine slows down per state
+as its seen set outgrows the cache, the first thing to try is a sort-and-merge seen set (arm S
+below), not a BDD. Only if S does not fix it do the BDD arms run.
+
 The idea comes from a review of the "Arithmetic tensor geometry" preprint: store `next` as
 small per-component Boolean factors and compute each image by joining them one at a time,
 quantifying a variable away as soon as no later factor needs it. This is the partitioned
@@ -154,8 +158,19 @@ grid, so measure its single image separately from its fixed point.
 | B | BDD | monolithic `next` |
 | C | BDD | partitioned, quantify at the end |
 | D | BDD | partitioned, early quantification |
+| S | explicit, sorted | existing successors; duplicates removed per layer by sort and merge |
 
-D against A answers the product question. C against B isolates partitioning. D against C
+S is delayed duplicate detection, as in disk-based explicit checkers (Stern and Dill's
+disk Murphi; TLC's disk-backed state set). The engine's seen set
+(`spock_engine/src/seen.rs:1-12`) is an open-addressing hash table of whole states, so every
+new state costs one random probe. S instead collects a whole breadth-first layer, sorts it,
+removes duplicates and merges it against the sorted states already seen, reading memory in
+order. It keeps whole states, never fingerprints, so it stays collision-free like the engine
+(RFD0001). It is built in memory first; spilling to disk is in scope only if step 0 shows RSS
+near physical RAM. Like the BDD arms it lives under `research/factored-next/` and does not
+change `seen.rs`.
+
+S against A answers whether random access is the cost. D against A answers the product question. C against B isolates partitioning. D against C
 isolates early quantification.
 
 **Step 0, before any BDD code.** Run arm A on the panel with `bench/perf/perf.py`, which
@@ -164,6 +179,18 @@ the process memory floor. Scale N, H or the RM count until arm A's RSS is well a
 floor, and state the memory gate on those sizes and on the growth rate across sizes. If no
 panel model reaches a size where explicit memory matters, that answers whether state-space
 size is Spock's bottleneck, and the spike stops there.
+
+Step 0 also records time per state as the model grows: wall time divided by distinct states
+at each size, at one worker and at the default count, next to the seen table's size and the
+machine's last-level cache size. Read it as follows.
+
+- **Flat** per-state time while RSS grows well past the cache: hash lookups are not the cost.
+  S is dropped, and the BDD arms continue only if memory alone passes the bottleneck gate.
+- **Rising** per-state time once the table outgrows the cache: build S before any BDD code.
+  If S removes the rise, record it and stop the BDD arms unless memory, not time, is still
+  the limit.
+- **RSS near physical RAM** at sizes that run in minutes: S with a disk spill is the first
+  arm, and the BDD arms are measured against S as well as A.
 
 Per run, record: exact distinct count and frontier size per depth, first violation depth and
 property, wall time (relation build and fixed point separately), peak RSS in a fresh process,
@@ -229,13 +256,14 @@ Trust, stated plainly:
 | Bottleneck | Step 0 finds no panel model where explicit memory is well above the floor at a size that runs in minutes |
 | Exactness | Any unexplained difference in reached states, successors, errors or verdicts |
 | Ring | Anything but six states for `bag`, or a breaking control that does not break |
+| Sort and merge | S is slower than A at every size where A's per-state time has risen, or does not cut that rise by half |
 | Early quantification | D does not at least halve peak intermediate nodes against C on both qualifying models |
 | Memory | Under 4× less peak RSS than arm A on two structurally different qualifying models (not `bag_big`) |
 | Time | Over 1.5× arm A's wall time on either qualifying win |
 | Per-run cap | Abort a run at 4× arm A's RSS or 10× its time on the same model |
 | Engine | Any reproducible slowdown of the explicit engine with the experiment off |
 | Proof | Soundness needs per-model assumptions, SMT or a new trusted artifact |
-| Time box | No quantitative answer after three working days |
+| Time box | No quantitative answer after three and a half working days |
 
 A loss on tight models alone is not a kill. It marks where the method applies. An
 unexplained semantic mismatch is.
@@ -244,7 +272,8 @@ unexplained semantic mismatch is.
 
 | When | Work | Exit |
 | --- | --- | --- |
-| First half day | Step 0 on the panel. Hand-write the ring's factors (no IR compiler); check `bag`, the four controls, and N=3..10 | Kill if no bottleneck, or if intermediates blow up even on the ring |
+| First half day | Step 0 on the panel, with the per-state time curve. Hand-write the ring's factors (no IR compiler); check `bag`, the four controls, and N=3..10 | Kill if no bottleneck, or if intermediates blow up even on the ring |
+| Second half day (only if per-state time rises or RSS nears RAM) | Arm S: sort and merge per layer on the explicit successors, exact differential against A | Does removing random access fix it. If yes, record it and decide whether the BDD days still run |
 | Day 1 | Minimal BDD; arms B, C, D on the hand-written ring | Does early quantification matter at all |
 | Day 2 | Compile the supported IR subset; ring twins and `two_phase` against arm A | First real memory and time comparison |
 | Day 3 | Tight and negative models; Lean statement and quantifier lemma; write results here | Continue, narrow the fragment, or drop |
@@ -254,9 +283,10 @@ The smallest step that can kill it is step 0: one `perf.py` run of arm A at grow
 ## Handoff
 
 - Owner: not assigned. Reviewer: not assigned.
-- Branch: `claude/project-thread-ca0wd5`, base `c452e1626db5891050e0080568019f2948b84aa9`.
+- Branch: `claude/project-thread-l7bjmz` (from `claude/project-thread-ca0wd5`), base `c452e1626db5891050e0080568019f2948b84aa9`.
 - Scope: this note; later `research/factored-next/` and one Lean module. No engine change.
 - Acceptance test: `just factored-sanity` reports six states for `bag` and every breaking
-  control breaks; `just factored-panel` writes the four arms' medians and the kill table filled
-  in with measured numbers.
-- Next action: Josh approves the spike, then step 0.
+  control breaks; `just factored-panel` writes the medians of every arm that ran (A, S if
+  step 0 calls for it, B, C, D) and the kill table filled in with measured numbers.
+- Next action: step 0, including the per-state time curve. Its result decides between S, the
+  BDD arms and stopping.
