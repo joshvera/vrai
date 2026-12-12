@@ -220,22 +220,46 @@ sys.exit(code)
             self.assertIn("not attempted", row["engine"]["error"])
             self.assertEqual({q["rust"]["status"] for q in row["claims"]}, {"unchecked"})
 
+    def test_generated_refinement_fairness(self):
+        source = Path("scripts/ledger-ref.spock").read_text()
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            path = Path(tmp).resolve().relative_to(Path.cwd()) / "fair.spock"
+            for fair in ("weakly_fair(State::idle)",
+                         "weakly_fair(State::idle), strongly_fair(State::idle)"):
+                with self.subTest(fairness=fair):
+                    path.write_text(source.replace("next = State::idle;",
+                                                   f"next = State::idle; fairness = [{fair}];"))
+                    out = self.check(str(path), 0, "--engine", "spock")
+                    self.assertEqual(out["engine_outcome"], "partial_safety")
+                    self.assertEqual(out["models"]["ref"]["claims"][0]["rust"]["status"], "unchecked")
+
     def test_missing_refinement_checks(self):
         with tempfile.TemporaryDirectory(dir=".") as tmp:
             exporter = Path(tmp) / "export"
-            for kind in ("step_property", "temporal"):
-                with self.subTest(kind=kind):
+            for kind, change, problem in (
+                ("step_property", "i['step_property'] = []", "missing"),
+                ("temporal", "i['temporal'] = []", "missing"),
+                ("step_property", "i['step_property'].append(ref + ': initial states')", "unexpected"),
+                ("temporal", "i['temporal'].append(ref)", "unexpected"),
+            ):
+                with self.subTest(kind=kind, problem=problem):
                     exporter.write_text(f"""#!/usr/bin/env python3
 import json, subprocess, sys
 g = json.loads(subprocess.check_output(['surface_ast_dump', *sys.argv[1:]]))
-g['inventory'][0]['{kind}'] = []
+i = g['inventory'][0]
+ref = i['refinement'][0]
+{change}
 print(json.dumps(g))
 """)
                     exporter.chmod(0o700)
                     out = self.check("scripts/ledger-ref.spock", 150, "--engine", "spock",
                                      "--exporter", str(exporter))
+                    self.assertEqual(out["engine_outcome"], "error")
+                    self.assertEqual(out["outcome"], "complete")
                     row = out["models"]["ref"]
-                    self.assertIn("missing engine " + kind, row["engine"]["error"])
+                    self.assertIn(f"{problem} [('{kind}',", row["engine"]["error"])
+                    self.assertEqual(row["engine"]["mandatory"]["safety"]["status"], "unchecked")
+                    self.assertEqual(row["claims"][0]["lean"]["status"], "proved")
                     self.assertEqual(row["claims"][0]["rust"]["status"], "unchecked")
 
     def test_errors(self):

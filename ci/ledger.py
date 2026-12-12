@@ -187,22 +187,22 @@ def engine_claims(m, out):
             predicates = [("step_property", name), ("temporal", name + ": initial states")]
             # Rust may keep a quantified fairness binder that Lean expands.
             # Check the actual generated names, and leave closure open.
-            fair = [n for n in m.ir["temporal"] if n.startswith(name + ": fairness")]
-            count = len(fair)
+            count = sum(n.startswith(name + ": fairness") for n in m.ir["temporal"])
             if q.get("target", {}).get("specFairness"):
                 require(count, f"missing engine fairness for {name}")
-            expected = [name + ": fairness" + (f" {i + 1}" if count > 1 else "")
-                        for i in range(count)]
-            exact(name, expected, fair)
-            predicates.extend(("temporal", n) for n in fair)
-            require(all(n in [name + ": initial states", *fair] for n in m.ir["temporal"]
-                        if n.startswith(name + ": ")), f"foreign refinement predicate for {name}")
+            predicates.extend(("temporal", name + ": fairness" + (f" {i + 1}" if count > 1 else ""))
+                              for i in range(count))
         else:
             predicates = [(kind, name)]
         for category, predicate in predicates:
-            require(predicate in m.ir[category], f"missing engine {category} {predicate}")
             require((category, predicate) not in coverage, f"ambiguous engine predicate {predicate}")
             coverage[category, predicate] = q
+    # reconcile already checks invariants and refinement declarations exactly.
+    # It filters generated names from these two lists, so compare the full pairs here.
+    kinds = ("step_property", "temporal")
+    expected = {(kind, name) for kind, name in coverage if kind in kinds}
+    observed = {(kind, name) for kind in kinds for name in m.ir[kind]}
+    exact(f"{m.key} engine predicates", expected, observed)
     return coverage
 
 
