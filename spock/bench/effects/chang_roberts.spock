@@ -126,8 +126,8 @@ impl State {
     }
 
     fn liveness() -> Temporal {
-        (|s: State| exists n: Node { s.state[n] == Cand })
-            ==> eventually(|s: State| exists n: Node { s.state[n] == Won })
+        (fn(s: State) { exists n: Node { s.state[n] == Cand } })
+            ==> eventually(fn(s: State) { exists n: Node { s.state[n] == Won } })
     }
 }
 
@@ -139,7 +139,7 @@ model three {
     assumptions = [n_is_natural];
     invariants = [State::correctness];
     properties = [State::liveness];
-    fairness = [all n: Node { weakly_fair(|s: State| s.node(n)) }];
+    fairness = [all n: Node { weakly_fair(fn(s: State) { s.node(n) }) }];
     deadlock = false;
 }
 

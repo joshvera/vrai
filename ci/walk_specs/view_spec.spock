@@ -38,8 +38,8 @@ spec main {
     next = State::next;
     fairness = [
         // A step of `next` that moves the counter: a flip doesn't count.
-        weakly_fair(State::next, changes: |s: State| s.n),
-        strongly_fair(State::flip, changes: |s: State| (s.noise, s.seen)),
-        all k: Hour { weakly_fair(|s: State| s.jump(k), changes: |s: State| s.seen) },
+        weakly_fair(State::next, changes: fn(s: State) { s.n }),
+        strongly_fair(State::flip, changes: fn(s: State) { (s.noise, s.seen) }),
+        all k: Hour { weakly_fair(fn(s: State) { s.jump(k) }, changes: fn(s: State) { s.seen }) },
     ];
 }

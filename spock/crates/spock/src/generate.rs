@@ -542,7 +542,11 @@ pub fn run(args: Args) -> ExitCode {
             if generated.failed { ExitCode::from(crate::SPEC_ERROR) } else { ExitCode::SUCCESS }
         }
         Err(why) => {
-            eprintln!("error: {why}");
+            if args.json || args.test.is_some() {
+                eprintln!("{}", crate::json_stderr_error(&why));
+            } else {
+                eprintln!("error: {why}");
+            }
             ExitCode::from(crate::SPEC_ERROR)
         }
     }

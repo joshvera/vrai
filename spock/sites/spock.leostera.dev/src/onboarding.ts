@@ -30,7 +30,7 @@ verification modes:
    Vitest / Cloudflare Workers (\`vitest-spock\`) executions back to the spec with action/field/
    stutter coverage gates.
 
-## Install
+## Install globally
 
 For normal project onboarding, use the latest release. The workflow below uses released
 features, and \`spock skill\` describes the binary that prints it. Compare the installed version with the latest one:
@@ -41,9 +41,9 @@ curl -fsSL https://api.github.com/repos/leostera/spock/releases/latest | grep '"
 # or: npm view spock-cli version
 \`\`\`
 
-If both name the same version, skip to Learn the language. If spock is missing or older,
-install or upgrade it. The prebuilt binary (macOS arm64/x64, Linux musl x64/arm64) is checked
-against its release's SHA-256 and goes to \`~/.local/bin\`; running it again upgrades:
+If both name the same version, skip to Set up for your project. If spock is missing or older,
+install or upgrade it globally. The prebuilt binary (macOS arm64/x64, Linux musl x64/arm64) is
+checked against its release's SHA-256 and goes to \`~/.local/bin\`; running it again upgrades:
 
 \`\`\`sh
 curl -fsSL https://spock.leostera.dev/install.sh | sh
@@ -67,6 +67,40 @@ For \`spock prove\` and \`--symbolic\` beyond the built-in EPR fragment, install
 brew install z3    # macOS
 # or: apt-get install z3
 \`\`\`
+
+## Set up for your project
+
+Initialize a \`spock.toml\` and \`spec/\` directory in the repository root:
+
+\`\`\`sh
+spock init
+mkdir -p spec
+\`\`\`
+
+Then install the dev-only test-runner integration matching your project's stack (zero production
+dependencies):
+
+- **TypeScript / Vitest / Cloudflare Workers:**
+  \`\`\`sh
+  npm install -D vitest-spock spock-cli
+  \`\`\`
+- **TypeScript / Tear (model-based & property-based testing with shrinking):**
+  \`\`\`sh
+  npm install -D tear-spock spock-cli @anomaly/tear
+  \`\`\`
+- **Rust / \`cargo test\` (tracing, log, OTLP) & Tokio Turmoil simulation:**
+  \`\`\`sh
+  cargo add --dev spock_trace --features tracing
+  # add deterministic network simulation:
+  cargo add --dev spock_trace --features turmoil
+  \`\`\`
+- **Rust / Tear (\`SpockTrial\` & \`SpockProperty\`):**
+  \`\`\`sh
+  cargo add --dev tear_spock
+  \`\`\`
+- **Any other language** (Go, pytest, Jest, Ruby, Elixir, Erlang, Gleam, Kotlin, C#, Swift):
+  pipe observed NDJSON post-states into \`spock trace spec/<model>.spock - --model <name> --json\`.
+  Under \`--json\`, both stdout and stderr emit strictly single-line JSON (safe even when merged).
 
 ## Learn the language
 
@@ -197,7 +231,7 @@ console.info({ action: "cancel", args: [], state: { free: stock.free, held: stoc
 
 5. Check the captured trace against the model:
 
-- **Rust (\`cargo test\`):** add \`spock_trace = { version = "0.15", features = ["tracing"] }\`
+- **Rust (\`cargo test\`):** add \`spock_trace = { version = "0.16", features = ["tracing"] }\`
   under \`[dev-dependencies]\` (zero production dependency). Hook existing \`tracing\` / \`log\`
   events, OTLP/JSON spans, or JSON logs and enforce coverage with
   \`Coverage::new().require_all_actions().require_all_fields()\`.
@@ -269,8 +303,8 @@ the [migration guide](${MIGRATION_GUIDE}) covers moving existing 0.13.0 specs.
   \`--config FILE\` selects one file and \`--no-config\` opts out. Unknown keys are errors.
   Other commands do not load this config, and it does not relocate \`./spec\` or imports.
 - **Authoring tools.** \`spock lsp\` supplies compiler diagnostics, hover, inlay types,
-  formatting, symbols and definitions without model checking or proving. Neovim install:
-  \`return { { "leostera/spock", lazy = false } }\`. Tree-sitter and regex highlighting
+  formatting, symbols and definitions without model checking or proving. The Neovim plugin
+  lives in [\`editors/spock.nvim\`](https://github.com/leostera/spock/tree/main/editors/spock.nvim). Tree-sitter and regex highlighting
   work without the CLI. The repository's VS Code extension is not on the Marketplace.
 - **Ten test-runner demos.** The [integration examples](https://github.com/leostera/spock/tree/v${EXAMPLES_VERSION}/integrations)
   cover Go, pytest, Jest, Ruby, Elixir, Erlang, Gleam, Kotlin, C# and Swift. They are

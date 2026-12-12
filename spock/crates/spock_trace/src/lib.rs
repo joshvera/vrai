@@ -67,6 +67,10 @@ pub mod tracing;
 #[path = "log_collector.rs"]
 pub mod log;
 
+#[cfg(feature = "turmoil")]
+#[path = "turmoil_runner.rs"]
+pub mod turmoil;
+
 /// Types that hold a recorded [`Trace`] (such as [`Trace`] itself and collector guards).
 pub trait AsTrace {
     fn as_trace(&self) -> &Trace;

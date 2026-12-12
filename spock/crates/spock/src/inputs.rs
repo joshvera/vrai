@@ -140,6 +140,9 @@ fn values(
         Type::Int => return Err("an Int argument has no finite list of values".into()),
         Type::Nat => return Err("a Nat argument has no finite list of values".into()),
         Type::Seq(_) => return Err("a sequence argument has no finite list of values".into()),
+        Type::Float(_) | Type::Char | Type::String => {
+            return Err(format!("a {} argument's values aren't listed", program.show(ty)));
+        }
         Type::BitVec(_) => {
             return Err("a fixed-width argument's values aren't listed; use a range".into());
         }

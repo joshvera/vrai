@@ -1058,6 +1058,21 @@ impl Serialize for JsonValue<'_> {
             Value::Bool(b) => s.serialize_bool(*b),
             Value::Int(n) => s.serialize_i64(*n),
             Value::BitVec(bits) => bits.serialize(s),
+            Value::Float(f) => {
+                if f.is_nan() {
+                    s.serialize_str("NaN")
+                } else if f.is_infinite() {
+                    s.serialize_str(if f.to_f64().is_sign_negative() {
+                        "-Infinity"
+                    } else {
+                        "Infinity"
+                    })
+                } else {
+                    s.serialize_f64(f.to_f64())
+                }
+            }
+            Value::Char(c) => s.serialize_str(&c.to_string()),
+            Value::String(text) => s.serialize_str(text),
             Value::Atom(ty, index) => {
                 let def = program.def(*ty);
                 match &def.kind {

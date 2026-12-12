@@ -185,7 +185,14 @@ impl Check<'_> {
             Type::Set(t) | Type::Seq(t) => self.tainted_seen(*t, seen),
             Type::Map(k, v) => self.tainted_seen(*k, seen) || self.tainted_seen(*v, seen),
             Type::Tuple(ts) => ts.iter().any(|t| self.tainted_seen(*t, seen)),
-            Type::Bool | Type::Int | Type::Nat | Type::Range { .. } | Type::BitVec(_) => false,
+            Type::Bool
+            | Type::Int
+            | Type::Nat
+            | Type::Range { .. }
+            | Type::BitVec(_)
+            | Type::Float(_)
+            | Type::Char
+            | Type::String => false,
         }
     }
 

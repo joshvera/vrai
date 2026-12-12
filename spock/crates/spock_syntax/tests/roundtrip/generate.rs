@@ -54,6 +54,7 @@ impl Gen<'_> {
             is_spec: false,
             kind: FnKind::Fn,
             name: ident("f"),
+            type_params: vec![],
             self_param: Some(SelfParam { mode: SelfMode::Move, span: sp() }),
             params: vec![],
             ret: self.ty(1),
@@ -91,7 +92,7 @@ impl Gen<'_> {
     }
 
     fn ty(&mut self, d: u32) -> TypeExpr {
-        let kind = match self.rng.below(if d == 0 { 1 } else { 3 }) {
+        let kind = match self.rng.below(if d == 0 { 1 } else { 4 }) {
             0 => {
                 let args = if d > 0 && self.rng.chance(0.3) {
                     self.many(1, 2, |g| g.ty(d.saturating_sub(1)))
@@ -101,6 +102,10 @@ impl Gen<'_> {
                 TypeExprKind::Path(self.path(), args)
             }
             1 => TypeExprKind::Tuple(self.many(2, 3, |g| g.ty(d.saturating_sub(1)))),
+            2 => TypeExprKind::Fn {
+                params: self.many(0, 2, |g| g.ty(d.saturating_sub(1))),
+                ret: Box::new(self.ty(d.saturating_sub(1))),
+            },
             _ => TypeExprKind::Range {
                 lo: bx(self.expr(d.min(2).saturating_sub(1))),
                 hi: bx(self.expr(d.min(2).saturating_sub(1))),
@@ -111,7 +116,7 @@ impl Gen<'_> {
     }
 
     fn pattern(&mut self, d: u32) -> Pattern {
-        let kind = match self.rng.below(if d == 0 { 5 } else { 9 }) {
+        let kind = match self.rng.below(if d == 0 { 5 } else { 10 }) {
             0 => PatternKind::Wild,
             1 => PatternKind::Path(self.path()),
             2 => PatternKind::Int(*self.pick(&[0, 7, -3, i64::MIN, i64::MAX])),
@@ -134,6 +139,11 @@ impl Gen<'_> {
                 let n = *self.pick(&[0, 2, 3]);
                 PatternKind::Tuple((0..n).map(|_| self.pattern(d.saturating_sub(1))).collect())
             }
+            8 => match self.rng.below(3) {
+                0 => PatternKind::Float(self.pick(&["1.5", "0.25"]).to_string()),
+                1 => PatternKind::Char(*self.pick(&['a', '\'', '\n', 'é'])),
+                _ => PatternKind::Str(self.pick(&["", "a\"b", "é\\"]).to_string()),
+            },
             _ => PatternKind::Or(self.many(2, 3, |g| g.pattern(d.saturating_sub(1)))),
         };
         Pattern { kind, span: sp() }
@@ -181,7 +191,7 @@ impl Gen<'_> {
             });
         }
         let e = d.saturating_sub(1);
-        let kind = match self.rng.below(30) {
+        let kind = match self.rng.below(32) {
             0 => ExprKind::Tuple(self.many(2, 3, |g| g.expr(e))),
             1 => ExprKind::Set(self.many(0, 2, |g| g.expr(e))),
             2 => ExprKind::SetOf {
@@ -251,6 +261,7 @@ impl Gen<'_> {
                 scrutinee: bx(self.expr(e)),
                 arms: self.many(0, 2, |g| Arm {
                     pattern: g.pattern(2),
+                    guard: if g.rng.chance(0.3) { Some(g.expr(e)) } else { None },
                     body: g.branch(e),
                     span: sp(),
                 }),
@@ -302,10 +313,23 @@ impl Gen<'_> {
                 set: bx(self.expr(e)),
                 outcome: self.block(e),
             },
-            28 => ExprKind::Closure {
-                params: self.many(0, 2, |g| Param { name: g.name(), ty: g.ty(1), span: sp() }),
-                body: bx(self.expr(e)),
+            28 => {
+                let params = self.many(0, 2, |g| {
+                    let ty = if g.rng.chance(0.7) { Some(g.ty(1)) } else { None };
+                    ClosureParam { pattern: g.pattern(1), ty, span: sp() }
+                });
+                // Only `fn(..) { .. }`: `spock fmt` migrates `|..| e` on purpose, so a pipe
+                // closure never formats to the same tree (tests/format.rs covers the migration).
+                let ret = if self.rng.chance(0.4) { Some(self.ty(1)) } else { None };
+                let body = bx(ex(ExprKind::Block(self.block(e))));
+                ExprKind::Closure { style: ClosureStyle::Fn, params, ret, body }
+            }
+            29 => match self.rng.below(3) {
+                0 => ExprKind::Float(self.pick(&["1.5", "0.25"]).to_string()),
+                1 => ExprKind::Char(*self.pick(&['a', '\'', '\n', 'é'])),
+                _ => ExprKind::Str(self.pick(&["", "a\"b", "é\\"]).to_string()),
             },
+            30 => ExprKind::Try(bx(self.expr(e))),
             _ => return self.expr(0),
         };
         ex(kind)

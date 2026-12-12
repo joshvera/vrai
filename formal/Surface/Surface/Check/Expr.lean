@@ -15,7 +15,7 @@ def _root_.Surface.Expr.k : Expr → ExprKind | .mk k _ => k
 def _root_.Surface.Pattern.sp : Pattern → Span | .mk _ s => s
 def _root_.Surface.TypeExpr.sp : TypeExpr → Span | .mk _ s => s
 
-instance : Inhabited Arm := ⟨.mk default default default⟩
+instance : Inhabited Arm := ⟨.mk default none default default⟩
 instance : Inhabited Binder := ⟨.mk default (.in_ default) default⟩
 
 def opText : BinaryOp → String
@@ -284,6 +284,8 @@ def tyAt (depth : Nat) (t : TypeExpr) : M Ty :=
         err sp s!"`any {pathText p}` names a trait with type parameters or from another file; the Lean surface checker reads only effect traits"
       | .mk (.range lo hi inclusive) _ =>
         return .range (← boundConst lo false) (← boundConst hi (!inclusive))
+      | .mk (.fn ..) sp =>
+        err sp "a closure type `fn(..) -> R` isn't in Vrai's Lean checker yet"
       | .mk (.path p args) sp =>
         let (u, rest) ← scopedPath p
         if rest.length != 1 then err p.span s!"there's no type {pathText p}"
@@ -871,12 +873,14 @@ def exprBodyAt (depth : Nat) (e : Expr) (want : Option Ty) : M V :=
         let mut order := List.range arms.length
         if want.isNone then
           if let some i ← (List.range arms.length).findM? fun i => do
-              let .mk _ body _ := arms[i]!
+              let .mk _ _ body _ := arms[i]!
               return !(← needsContext body) then
             order := i :: order.filter (· != i)
         let mut out : List (Nat × IPat × V) := []
         for i in order do
-          let .mk pat body _ := arms[i]!
+          let .mk pat guard body _ := arms[i]!
+          if let some g := guard then
+            err g.sp "a match guard (`pattern if cond =>`) isn't in Vrai's Lean checker yet"
           let (pv, bvv) ← scope do
             let pv ← pattern pat sv.ty none
             let bvv ← expr body t
@@ -910,6 +914,10 @@ def exprBodyAt (depth : Nat) (e : Expr) (want : Option Ty) : M V :=
       | .random .. => err span "`random` is a terminal step of the model's next action, not a pure expression"
       | .within .. => err span "within(k) bounds a temporal property, not a value"
       | .closure .. => err span "a closure is a predicate of a temporal property or a fairness"
+      | .try_ _ => err span "`?` isn't in Vrai's Lean checker yet"
+      | .float _ => err span "floats aren't in Vrai's Lean checker yet"
+      | .char _ => err span "`Char` isn't in Vrai's Lean checker yet"
+      | .str _ => err span "`String` isn't in Vrai's Lean checker yet"
 
 /-- `same_type`: items of one type, `want` or the one they share. -/
 def sameTypeAt (depth : Nat) (items : List Expr) (want : Option Ty) : M (List V × Ty) :=
@@ -2481,6 +2489,8 @@ def patternAt (depth : Nat) (p : Pattern) (t : Ty) (bound : Option (List (String
         expectTy lt t span
         return .bv
       | .mk (.bool b) _ => expectTy .bool t span; return .bool b
+      | .mk (.float _) _ | .mk (.char _) _ | .mk (.str _) _ =>
+        err span "a float, char or string pattern isn't in Vrai's Lean checker yet"
       | .mk (.path path) _ =>
         let ctor ← if (← variantCtors t).isSome then
             tryCatch (resolveCtor path (some t)) fun _ => pure none
@@ -2845,7 +2855,9 @@ def stepAt (depth : Nat) (e : Expr) (state : Ty) : M Unit :=
       | .match_ s arms =>
         let sv ← expr s none
         let mut pats : List IPat := []
-        for .mk p body _ in arms do
+        for .mk p g body _ in arms do
+          if let some g := g then
+            err g.sp "a match guard (`pattern if cond =>`) isn't in Vrai's Lean checker yet"
           let pv ← scope do
             let pv ← pattern p sv.ty none
             stepBranch body state

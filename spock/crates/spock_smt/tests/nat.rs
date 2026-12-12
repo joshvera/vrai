@@ -72,8 +72,11 @@ fn natural_counter_owes_the_bounds_vc_of_its_increment_and_proves_under_a_constr
         "{report:#?}"
     );
     for backend in [Backend::Vm, Backend::MachineCode] {
-        let native =
-            check_on(&p, &Options { workers: 1, progress: false, max_distinct: None, ..Options::default() }, backend);
+        let native = check_on(
+            &p,
+            &Options { workers: 1, progress: false, max_distinct: None, ..Options::default() },
+            backend,
+        );
         assert!(
             matches!(native.outcome, Outcome::Error { ref message, .. }
             if message.contains("integer overflow")),

@@ -20,7 +20,7 @@ with TLC on the translated corpus; historical runs do not validate a newer build
 $ cargo install --locked spock-cli
 ```
 
-This skill targets Spock 0.15.0. Keep the CLI and specs at that release; do not mix the
+This skill targets Spock 0.16.0. Keep the CLI and specs at that release; do not mix the
 `Nat`, `exists` or rooted-import examples below with a 0.13.0 binary.
 
 Or from npm / Bun (prebuilt binaries for macOS, Linux and Windows): `bun add -D spock-cli`
@@ -115,7 +115,7 @@ impl State {
     }
 
     fn all_done() -> Temporal {
-        eventually(|s: State| s.done.len() == JOBS)
+        eventually(fn(s: State) { s.done.len() == JOBS })
     }
 }
 
@@ -136,7 +136,7 @@ model finishes {
     init = State::init;
     next = State::next;
     properties = [State::all_done];
-    fairness = [weakly_fair(|s: State| s.next())];
+    fairness = [weakly_fair(fn(s: State) { s.next() })];
     deadlock = false;
 }
 ```
@@ -356,14 +356,14 @@ fn safe(self) -> Bool { .. }                      // an invariant
 fn grows(self, next: State) -> Bool { .. }        // a step property, of every step
 fn progress() -> Temporal {                       // a temporal property
     all p: Proc {
-        leads_to(|s: State| s.pc[p] == Wait, |s: State| s.pc[p] == Critical)
+        leads_to(fn(s: State) { s.pc[p] == Wait }, fn(s: State) { s.pc[p] == Critical })
     }
 }
 ```
 
 Temporal formulas are built with `always(..)`, `eventually(..)`, `leads_to(a, b)`, `!`, `&&`,
-`||` and `==>`, over closures of a state, `|s: State| ..`. A closure of a step,
-`|s: State, next: State| ..`, needs `always` or `eventually` around it.
+`||` and `==>`, over closures of a state, `fn(s: State) { .. }`. A closure of a step,
+`fn(s: State, next: State) { .. }`, needs `always` or `eventually` around it.
 
 For questions about alternative futures, a branching-time property is checked at **every
 initial state** on the complete graph. `possibly(P)` means some path reaches `P`;
@@ -407,7 +407,7 @@ A model picks the values to check with and what must hold. A file may have sever
 | `invariants = [State::safe];` | functions of a state that must hold in every state reached |
 | `step_properties = [State::grows];` | functions of a step that must hold of every step |
 | `properties = [State::all_done];` | temporal properties |
-| `fairness = [weakly_fair(\|s: State\| s.next())];` | which actions must eventually take a step |
+| `fairness = [weakly_fair(fn(s: State) { s.next() })];` | which actions must eventually take a step |
 | `assumptions = [enough_jobs];` | `fn() -> Bool` of the constants, checked first |
 | `constraints = [State::bounded];` | states outside one are checked, but not explored |
 | `step_constraints = [State::fair_step];` | a step outside one is checked, but the state it reaches isn't explored |
@@ -424,7 +424,7 @@ A model picks the values to check with and what must hold. A file may have sever
 - **Fairness.** `weakly_fair(a)` is TLA+'s `WF`: an action that stays enabled eventually
   takes a step. `strongly_fair(a)` is `SF`: an action enabled again and again eventually
   takes one. For each process, write
-  `fairness = [all p: Proc { weakly_fair(|s: State| s.step(p)) }];`.
+  `fairness = [all p: Proc { weakly_fair(fn(s: State) { s.step(p) }) }];`.
 - **Deadlock and terminal states.** Deadlock is checked by default: a reachable state with
   no step is a violation. Set `terminal = State::is_done;` when valid terminal states may
   stop (without writing a manual `action done` stutter) while unexpected deadlocks must
@@ -470,11 +470,11 @@ commands do not read this configuration, and it does not relocate `./spec` or im
 
 `spock lsp` runs a stdio authoring server: compiler diagnostics, hover, inlay types,
 formatting, document symbols and definitions, including unsaved imported buffers. It never
-checks or proves models. Neovim one-line install:
-`return { { "leostera/spock", lazy = false } }`. Highlighting works without the binary;
+checks or proves models. The Neovim plugin lives in `editors/spock.nvim` (see its README
+for the lazy.nvim `config` hook adding it to `rtp`). Highlighting works without the binary;
 the repository's VS Code integration is not a published Marketplace package.
 
-The [ten integration demos](../../integrations/README.md) cover Go, pytest, Jest, Ruby,
+The [ecosystem plugins](../../plugins/README.md) cover Jest, Go, pytest, Ruby,
 Elixir, Erlang, Gleam, Kotlin, C# and Swift. They are unpublished examples, not integration
 packages. Replay model-selected inputs and record independently observed implementation
 post-state; never use model predictions as observations.
@@ -602,7 +602,7 @@ still pass the recorded lines to `spock trace`.
   (with a concrete witness) or not found within N steps. The latter leaves reachability
   beyond the bound unresolved; it does not prove the CTI unreachable.
 
-In a Rust test, with `spock_trace = "0.15"` and `serde_json = "1"`:
+In a Rust test, with `spock_trace = "0.16"` and `serde_json = "1"`:
 
 ```rust
 use serde_json::json;
@@ -639,8 +639,9 @@ and engine, depend on `spock_trace` with `default-features = false`.
   the check may miss states, as in TLC.
 - **Untyped empty values.** `{}`, `[]` and `None` need a place that gives their type. Write
   `let e: Set<Int> = {};`, or put them in a field, a parameter or a result.
-- **Braces around one value make a set.** `|s: State| { s.x > 0 }` is a set of one `Bool`.
-  Write `|s: State| s.x > 0`, and group with parentheses. In a `match` arm, braces start a
+- **Braces around one value make a set.** `let x = { s.x > 0 };` is a set of one `Bool`
+  (outside `fn(...) { ... }`, `if`, `match`, `all`/`exists`, and `any` blocks). Group expressions
+  with parentheses. In a `match` arm, braces start a
   block, so a set there is `({ .. })`.
 - **Sequences index from 0,** and there is no sequence comprehension. Subset is `<=`.
 - **Atoms belong to models.** A spec can't name a model's atoms, such as `w1`, but a model's

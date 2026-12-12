@@ -75,9 +75,9 @@ model fair {
     init = State::init;
     next = State::next;
     fairness = [
-        all p: Proc { strongly_fair(|s: State| s.take(p)) },
-        all p: Proc { weakly_fair(|s: State| s.finish(p)) },
-        all p: Proc { weakly_fair(|s: State| s.unlock(p)) },
+        all p: Proc { strongly_fair(fn(s: State) { s.take(p) }) },
+        all p: Proc { weakly_fair(fn(s: State) { s.finish(p) }) },
+        all p: Proc { weakly_fair(fn(s: State) { s.unlock(p) }) },
     ];
     refines = [gate_spec::main via State::as_spec];
 }
@@ -86,9 +86,9 @@ model fair {
 model starved {
     ..fair;
     fairness = [
-        all p: Proc { weakly_fair(|s: State| s.take(p)) },
-        all p: Proc { weakly_fair(|s: State| s.finish(p)) },
-        all p: Proc { weakly_fair(|s: State| s.unlock(p)) },
+        all p: Proc { weakly_fair(fn(s: State) { s.take(p) }) },
+        all p: Proc { weakly_fair(fn(s: State) { s.finish(p) }) },
+        all p: Proc { weakly_fair(fn(s: State) { s.unlock(p) }) },
     ];
 }
 
@@ -96,7 +96,7 @@ model starved {
 model held {
     ..fair;
     fairness = [
-        all p: Proc { strongly_fair(|s: State| s.take(p)) },
-        all p: Proc { weakly_fair(|s: State| s.finish(p)) },
+        all p: Proc { strongly_fair(fn(s: State) { s.take(p) }) },
+        all p: Proc { weakly_fair(fn(s: State) { s.finish(p) }) },
     ];
 }

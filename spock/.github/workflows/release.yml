@@ -165,16 +165,18 @@ jobs:
           pattern: release-*
           path: target/release-ci/archives
           merge-multiple: true
-      - name: Stage and test both npm packages from prepared source
+      - name: Stage and test npm packages from prepared source
         shell: bash
         run: |
           bun .github/scripts/release-ci.ts check-versions --version "${GITHUB_REF_NAME#v}"
           node npm/scripts/stage.mjs --main --out target/release-ci/npm
           SPOCK_BIN_ABS="$PWD/target/release-ci/npm/spock-cli/vendor/linux-x64/spock"
-          (cd npm/vitest-spock && npm install --package-lock=false --no-audit --no-fund --legacy-peer-deps && SPOCK_BIN="$SPOCK_BIN_ABS" npm test)
-          mkdir -p target/release-ci/npm/vitest-spock target/release-ci/npm-tarballs
-          cp -R npm/vitest-spock/dist npm/vitest-spock/README.md npm/vitest-spock/package.json LICENSE target/release-ci/npm/vitest-spock/
-          for pkg in spock-cli vitest-spock; do
+          (cd plugins/npm/vitest-spock && npm install --package-lock=false --no-audit --no-fund --legacy-peer-deps && SPOCK_BIN="$SPOCK_BIN_ABS" npm test)
+          (cd plugins/npm/tear-spock && npm install --package-lock=false --no-audit --no-fund && SPOCK_BIN="$SPOCK_BIN_ABS" npm test)
+          mkdir -p target/release-ci/npm/vitest-spock target/release-ci/npm/tear-spock target/release-ci/npm-tarballs
+          cp -R plugins/npm/vitest-spock/dist plugins/npm/vitest-spock/README.md plugins/npm/vitest-spock/package.json LICENSE target/release-ci/npm/vitest-spock/
+          cp -R plugins/npm/tear-spock/dist plugins/npm/tear-spock/README.md plugins/npm/tear-spock/package.json LICENSE target/release-ci/npm/tear-spock/
+          for pkg in spock-cli vitest-spock tear-spock; do
             tgz=$(npm pack "./target/release-ci/npm/$pkg" --ignore-scripts --silent --pack-destination target/release-ci/npm-tarballs)
             mv "target/release-ci/npm-tarballs/$tgz" "target/release-ci/npm-tarballs/$pkg.tgz"
           done

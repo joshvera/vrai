@@ -139,12 +139,8 @@ fn file_cases(file: &SpecFile, selection: &Selection, color: bool) -> Vec<Case> 
         Some(dir) => spock_types::SourceRoot::new(dir),
         None => spock_types::SourceRoot::infer(&spec),
     };
-    let entry = spock_types::Entry {
-        path: &spec,
-        source: &source,
-        root: &root,
-        files: &spock_types::Disk,
-    };
+    let entry =
+        spock_types::Entry { path: &spec, source: &source, root: &root, files: &spock_types::Disk };
     let models = spock_types::models_in_entry(&parsed, entry);
     if models.is_empty() {
         if !file.explicit() {
@@ -158,7 +154,8 @@ fn file_cases(file: &SpecFile, selection: &Selection, color: bool) -> Vec<Case> 
         .into_iter()
         .filter(|model| {
             selection.model.as_ref().is_none_or(|wanted| {
-                wanted == model || model.strip_prefix(wanted.as_str()).is_some_and(|r| r.starts_with('['))
+                wanted == model
+                    || model.strip_prefix(wanted.as_str()).is_some_and(|r| r.starts_with('['))
             })
         })
         .filter(|model| {

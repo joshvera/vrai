@@ -43,6 +43,8 @@ pub(crate) enum Op1 {
     CtorOf,
     /// The integer as a `Nat`: itself, an error if it is negative (RFD0018).
     ToNat,
+    /// How many subsets the set `a` has, without building them.
+    SubsetsLen,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -87,6 +89,10 @@ pub(crate) enum Op2 {
     RangeLen,
     /// How many the set `a..b` has.
     RangeLenExcl,
+    /// The `b`-th subset of set `a`, in Spock's canonical set order.
+    SubsetAt,
+    /// How many elements `maps(a, b)` has, without building it.
+    MapsLen,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -97,6 +103,10 @@ pub(crate) enum Op3 {
     SetIndex,
     /// The elements `b..c` of a sequence.
     Slice,
+    /// The `c`-th map of `maps(a, b)`, in Spock's canonical map order.
+    MapAt,
+    /// Whether map `a` is in `maps(b, c)`, without building `maps(b, c)`.
+    InMaps,
 }
 
 /// What a builder makes of the words pushed into it.
@@ -191,6 +201,14 @@ pub(crate) enum Inst {
         field: u32,
         src: Reg,
     },
+    /// Writes the `idx`-th map of `maps(keys, vals)` straight into the next state's map
+    /// field `field`, without interning the map when `keys` matches the field's slot domain.
+    StoreMapAt {
+        field: u32,
+        keys: Reg,
+        vals: Reg,
+        idx: Reg,
+    },
     /// Copies the map field `field` from the current state into the next one.
     CopyField {
         field: u32,
@@ -261,6 +279,17 @@ pub(crate) enum Inst {
         hi: Reg,
         inclusive: bool,
     },
+    /// Iterates over the indices `0..|vals|^|keys|` of `maps(keys, vals)`.
+    IterMaps {
+        it: u32,
+        keys: Reg,
+        vals: Reg,
+    },
+    /// Iterates over the indices `0..2^|src|` of `src.subsets()`.
+    IterSubsets {
+        it: u32,
+        src: Reg,
+    },
     IterNext {
         it: u32,
         dst: Reg,
@@ -315,6 +344,20 @@ pub(crate) enum Inst {
         dst: Reg,
         a: Reg,
         b: Option<Reg>,
+    },
+    Float {
+        op: spock_ir::float::FloatOp,
+        dst: Reg,
+        a: Reg,
+        b: Option<Reg>,
+    },
+    Text {
+        op: spock_ir::TextOp,
+        dst: Reg,
+        a: Reg,
+        b: Option<Reg>,
+        c: Option<Reg>,
+        option_ty: Option<u32>,
     },
     /// A struct's or a tuple's field.
     Field {
@@ -399,6 +442,8 @@ impl Inst {
             | Inst::Op2 { dst, .. }
             | Inst::Op3 { dst, .. }
             | Inst::BitVec { dst, .. }
+            | Inst::Float { dst, .. }
+            | Inst::Text { dst, .. }
             | Inst::Field { dst, .. }
             | Inst::SetField { dst, .. }
             | Inst::Payload { dst, .. }
@@ -409,6 +454,7 @@ impl Inst {
             | Inst::Fresh { .. }
             | Inst::PutSlot { .. }
             | Inst::StoreField { .. }
+            | Inst::StoreMapAt { .. }
             | Inst::CopyField { .. }
             | Inst::Jump { .. }
             | Inst::Test { .. }
@@ -424,6 +470,8 @@ impl Inst {
             | Inst::Fail { .. }
             | Inst::IterStart { .. }
             | Inst::IterRange { .. }
+            | Inst::IterMaps { .. }
+            | Inst::IterSubsets { .. }
             | Inst::BuildStart { .. }
             | Inst::BuildPush { .. }
             | Inst::RetFn { .. }

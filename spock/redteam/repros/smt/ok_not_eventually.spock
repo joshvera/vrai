@@ -6,11 +6,11 @@ impl State {
     action next(self) -> State { self.step() }
     fn ok(self) -> Bool { true }
 }
-fn combo() -> Temporal { always(|s: State| s.x <= 4) && !eventually(|s: State| s.x == 3) }
-fn per_node() -> Temporal { all n: Node { !eventually(|s: State| n in s.seen && s.x == 2) } }
-fn nested() -> Temporal { !(eventually(|s: State| s.x == 3)) }
-fn double_neg() -> Temporal { !(!eventually(|s: State| s.x == 3)) }
-fn not_always() -> Temporal { !always(|s: State| s.x < 3) }
+fn combo() -> Temporal { always(fn(s: State) { s.x <= 4 }) && !eventually(fn(s: State) { s.x == 3 }) }
+fn per_node() -> Temporal { all n: Node { !eventually(fn(s: State) { n in s.seen && s.x == 2 }) } }
+fn nested() -> Temporal { !(eventually(fn(s: State) { s.x == 3 })) }
+fn double_neg() -> Temporal { !(!eventually(fn(s: State) { s.x == 3 })) }
+fn not_always() -> Temporal { !always(fn(s: State) { s.x < 3 }) }
 model combo { type Node = {n1, n2}; init = State::init; next = State::next; deadlock = false; properties = [combo]; }
 model per_node { type Node = {n1, n2}; init = State::init; next = State::next; deadlock = false; properties = [per_node]; }
 model nested { type Node = {n1, n2}; init = State::init; next = State::next; deadlock = false; properties = [nested]; }

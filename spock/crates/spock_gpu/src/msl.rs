@@ -101,6 +101,14 @@ pub fn emit_msl_slab_partitioned(prog: &PackedProgram) -> Result<String, SourceT
     within_cap(s, CodegenTarget::Msl)
 }
 
+/// Emits exact-state dense atomic bitmap kernels for 1-word models with `total_bits <= 28`
+/// (at most 32 MiB bitmap, zero hashing/probing/rehashing, 4-byte frontiers).
+pub fn emit_msl_dense(prog: &PackedProgram) -> Result<String, SourceTooLarge> {
+    let mut s = emit_body(prog, CodegenTarget::Msl, true)?;
+    s.push_str(DENSE_BITMAP_KERNELS);
+    within_cap(s, CodegenTarget::Msl)
+}
+
 /// Emits the partitioned QUOT32 scatter+insert kernels lazily when `table_cap >= 64 MiB`.
 pub fn emit_msl_quot32_scatter(prog: &PackedProgram) -> Result<String, SourceTooLarge> {
     let mut s = emit_body(prog, CodegenTarget::Msl, false)?;
@@ -785,6 +793,189 @@ pub fn emit_msl_inline62(prog: &PackedProgram) -> Result<String, SourceTooLarge>
     tmp.layout.total_bits = 53;
     emit_msl(&tmp)
 }
+
+const DENSE_BITMAP_KERNELS: &str = r#"struct DenseBitmapSink {
+    device atomic_uint* visited;
+    device uint*        frontier_out;
+    device Status*      status;
+    uint                num_bits;
+    uint                front_out_base;
+    uint                cand_cap;
+    uint                p_key[4];
+    uint                pn;
+    uint                batch[4];
+    uint                bn;
+
+    inline void flush_pending(thread uint& flags, thread bool& aborted) {
+        if (pn == 0u) return;
+        uint es[4];
+        es[0] = atomic_load_explicit(&visited[p_key[0] >> 5u], memory_order_relaxed);
+        if (pn > 1u) es[1] = atomic_load_explicit(&visited[p_key[1] >> 5u], memory_order_relaxed);
+        if (pn > 2u) es[2] = atomic_load_explicit(&visited[p_key[2] >> 5u], memory_order_relaxed);
+        if (pn > 3u) es[3] = atomic_load_explicit(&visited[p_key[3] >> 5u], memory_order_relaxed);
+        for (uint j = 0u; j < pn; ++j) {
+            uint key = p_key[j];
+            uint bit = 1u << (key & 31u);
+            if ((es[j] & bit) != 0u) continue;
+            uint old = atomic_fetch_or_explicit(&visited[key >> 5u], bit, memory_order_relaxed);
+            if ((old & bit) != 0u) continue;
+            int inv = check_invariants_u2(uint2(key, 0u), flags);
+            if (flags != 0u) {
+                record_fault(status, fault_code_for(flags), 0u);
+                aborted = true;
+                break;
+            }
+            if (inv >= 0) {
+                record_fault(status, 1u, uint(inv));
+                aborted = true;
+                break;
+            }
+            batch[bn++] = key;
+            if (bn == 4u) {
+                uint base = atomic_fetch_add_explicit(&status->next_count, 4u, memory_order_relaxed);
+                uint out_i = front_out_base + base;
+                if (out_i + 4u <= cand_cap) {
+                    frontier_out[out_i]      = batch[0];
+                    frontier_out[out_i + 1u] = batch[1];
+                    frontier_out[out_i + 2u] = batch[2];
+                    frontier_out[out_i + 3u] = batch[3];
+                } else {
+                    record_fault(status, 6u, 0u);
+                }
+                bn = 0u;
+            }
+        }
+        pn = 0u;
+    }
+
+    inline void emit(thread const uint* next, thread uint& flags, thread bool& aborted) {
+        uint key = next[0];
+        if (key >= num_bits) {
+            record_fault(status, 7u, 0u);
+            aborted = true;
+            return;
+        }
+        p_key[pn++] = key;
+        if (pn == 4u) {
+            flush_pending(flags, aborted);
+        }
+    }
+
+    inline void finish(thread uint& flags, thread bool& aborted) {
+        if (!aborted && pn > 0u) {
+            flush_pending(flags, aborted);
+        }
+    }
+};
+
+// SINGLE-KERNEL EXACT-STATE DENSE BITMAP BFS (total_bits <= 28, <= 32 MiB bitmap):
+// Every packed 1-word state IS its exact bit index (bijection: zero hash collisions, zero
+// probing, zero rehashing). Uses 4-way MLP relaxed reads to filter duplicates before issuing
+// atomic_fetch_or, and 4-byte uint frontiers for half the frontier bandwidth.
+kernel void dense_expand_and_insert(
+    device const uint*       frontier_in  [[buffer(0)]],
+    device atomic_uint*      visited      [[buffer(1)]],
+    device uint*             frontier_out [[buffer(2)]],
+    device Status*           status       [[buffer(3)]],
+    constant Params&         params       [[buffer(4)]],
+    uint                     gid          [[thread_position_in_grid]])
+{
+    uint local_gen = 0u;
+    DenseBitmapSink sink;
+    sink.visited        = visited;
+    sink.frontier_out   = frontier_out;
+    sink.status         = status;
+    sink.num_bits       = params.table_mask;
+    sink.front_out_base = params.front_out_base;
+    sink.cand_cap       = params.cand_cap;
+    sink.pn             = 0u;
+    sink.bn             = 0u;
+
+    uint flen = (params.frontier_len == 0u) ? status->batch_flen : params.frontier_len;
+    if (gid < flen) {
+        uint cur[STATE_WORDS];
+        cur[0] = frontier_in[params.frontier_base + gid];
+        run_actions(cur, status, local_gen, sink);
+    }
+
+    uint bn = sink.bn;
+    uint lane_off = simd_prefix_exclusive_sum(bn);
+    uint sg_new = simd_sum(bn);
+    uint sg_base = 0u;
+    if (simd_is_first() && sg_new > 0u) {
+        sg_base = atomic_fetch_add_explicit(&status->next_count, sg_new, memory_order_relaxed);
+    }
+    sg_base = simd_broadcast_first(sg_base);
+    if (bn > 0u) {
+        uint base = params.front_out_base + sg_base + lane_off;
+        if (base + bn <= params.cand_cap) {
+            for (uint i = 0u; i < bn; ++i) frontier_out[base + i] = sink.batch[i];
+        } else {
+            record_fault(status, 6u, 0u);
+        }
+    }
+
+    uint sg_gen = simd_sum(local_gen);
+    if (simd_is_first() && sg_gen > 0u) {
+        uint prev = atomic_fetch_add_explicit(&status->gen_lo, sg_gen, memory_order_relaxed);
+        if (prev + sg_gen < prev) {
+            atomic_fetch_add_explicit(&status->gen_hi, 1u, memory_order_relaxed);
+        }
+    }
+}
+
+// GPU-side inter-level transition for multi-level indirect batching on narrow dense frontiers.
+kernel void dense_prep_next(
+    device Status*   status     [[buffer(0)]],
+    constant Params& params     [[buffer(1)]],
+    device uint*     indirect   [[buffer(2)]],
+    device uint*     batch_meta [[buffer(3)]],
+    uint             gid        [[thread_position_in_grid]])
+{
+    if (gid != 0u) return;
+    if (batch_meta[6] != 0u) {
+        indirect[0] = 0u; indirect[1] = 1u; indirect[2] = 1u;
+        return;
+    }
+    uint fk = atomic_load_explicit(&status->fault_kind, memory_order_relaxed);
+    uint nxt = atomic_load_explicit(&status->next_count, memory_order_relaxed);
+    uint gl = atomic_load_explicit(&status->gen_lo, memory_order_relaxed);
+    uint gh = atomic_load_explicit(&status->gen_hi, memory_order_relaxed);
+    uint old_gl = batch_meta[1];
+    uint new_gl = old_gl + gl;
+    batch_meta[1] = new_gl;
+    batch_meta[2] += gh + ((new_gl < old_gl) ? 1u : 0u);
+    batch_meta[3] += nxt;
+    if (fk != 0u) {
+        batch_meta[6] = 1u;
+        indirect[0] = 0u; indirect[1] = 1u; indirect[2] = 1u;
+        return;
+    }
+    if (nxt == 0u) {
+        batch_meta[4] = 0u;
+        batch_meta[6] = 2u;
+        indirect[0] = 0u; indirect[1] = 1u; indirect[2] = 1u;
+        return;
+    }
+    batch_meta[0] += 1u;
+    batch_meta[4] = nxt;
+    batch_meta[5] ^= 1u;
+    status->batch_flen = nxt;
+    atomic_store_explicit(&status->next_count, 0u, memory_order_relaxed);
+    atomic_store_explicit(&status->gen_lo, 0u, memory_order_relaxed);
+    atomic_store_explicit(&status->gen_hi, 0u, memory_order_relaxed);
+    uint max_step_new = nxt * 8u;
+    if (nxt > 1024u || max_step_new > params.cand_cap) {
+        batch_meta[6] = 3u;
+        indirect[0] = 0u; indirect[1] = 1u; indirect[2] = 1u;
+        return;
+    }
+    uint tg = batch_meta[7];
+    indirect[0] = (nxt + tg - 1u) / tg;
+    indirect[1] = 1u;
+    indirect[2] = 1u;
+}
+"#;
 
 const QUOT32_COMMON: &str = r#"inline uint64_t biject_b(uint2 s) {
     uint64_t x = (uint64_t(s.x) | (uint64_t(s.y) << 32u)) & STATE_MASK;

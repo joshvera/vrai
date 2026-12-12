@@ -208,8 +208,8 @@ where `./spec` or imports resolve. See [RFD0024](rfds/RFD0024-project-configurat
 `spock lsp` is a stdio authoring server, not a model checker or prover. It supplies
 compiler diagnostics, hover, inlay types, formatting, symbols and definitions. The
 [editor integrations](../editors/README.md) start it when the CLI is available;
-highlighting works without it. Neovim's one-line install remains
-`return { { "leostera/spock", lazy = false } }`. VS Code support lives in the repository,
+highlighting works without it. Neovim installation lives in
+[`editors/spock.nvim/README.md`](../editors/spock.nvim/README.md). VS Code support lives in the repository,
 not a published Marketplace package.
 
 ## Keep implementation observations independent

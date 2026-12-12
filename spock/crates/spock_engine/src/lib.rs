@@ -18,6 +18,7 @@ pub(crate) mod branch;
 pub(crate) mod clock;
 pub(crate) mod code;
 pub(crate) mod compile;
+mod float;
 pub(crate) mod hoist;
 pub(crate) mod layout;
 pub(crate) mod live;
@@ -30,6 +31,7 @@ pub(crate) mod rt;
 pub(crate) mod search;
 pub(crate) mod split;
 pub(crate) mod symmetry;
+mod text;
 pub(crate) mod threads;
 pub mod trace;
 pub(crate) mod types;
@@ -41,7 +43,7 @@ pub use report::{
     Witness, WitnessKind,
 };
 pub use rt::{ErrorKind, MAX_ELEMENTS};
-pub use search::Seed;
+pub use search::{RawScalar, RawSeed, RawSeedResult, Seed};
 
 /// What runs a model's compiled code (RFD0004, RFD0011). Both give the same answers; the
 /// machine code is faster.
@@ -154,6 +156,17 @@ pub fn replay(program: &spock_ir::Program, options: &Options, replay: &walk::Rep
 /// alternate backend (such as `spock_gpu`).
 pub fn seed(program: &spock_ir::Program, options: &Options) -> Seed {
     search::seed(program, options, Backend::default())
+}
+
+/// Like [`seed`], passing a read-only [`RawSeed`] view of the engine's initial frontier to `f`
+/// so callers (such as `spock_gpu`) can inspect and bit-pack states directly without
+/// materializing `Vec<Vec<spock_ir::Value>>`.
+pub fn seed_with<R: Send>(
+    program: &spock_ir::Program,
+    options: &Options,
+    f: impl FnOnce(RawSeedResult<'_>) -> R + Send,
+) -> R {
+    search::seed_with(program, options, Backend::default(), f)
 }
 
 /// Checks a trace of a system's run against `program`'s model (RFD0008): whether some

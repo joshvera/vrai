@@ -6,7 +6,7 @@ impl State {
     action next(self) -> State { Self { ..self, x: self.x + 1 } }
     fn small(self) -> Bool { self.x < 3 }
     fn grows(self, next: State) -> Bool { next.x >= self.x }
-    fn done() -> Temporal { eventually(|s: State| s.x == 5) }
+    fn done() -> Temporal { eventually(fn(s: State) { s.x == 5 }) }
 }
 model m {
     const OK = true;

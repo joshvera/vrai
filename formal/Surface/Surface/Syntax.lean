@@ -41,6 +41,10 @@ inductive Quant | all | exists_ | choose | sum
 inductive FnKind | fn | action
   deriving Repr, BEq, Inhabited
 
+/-- How a closure was written: `fn(x: T) { e }`, or the older `|x: T| e`. -/
+inductive ClosureStyle | fn | pipe
+  deriving Repr, BEq, Inhabited
+
 mutual
   inductive TypeExpr where
     | mk (kind : TypeExprKind) (span : Span)
@@ -49,12 +53,18 @@ mutual
     | anyTrait (p : Path) (args : List TypeExpr)
     | tuple (elems : List TypeExpr)
     | range (lo hi : Expr) (inclusive : Bool)
+    /-- `fn(A, B) -> R`, the type of a closure. -/
+    | fn (params : List TypeExpr) (ret : TypeExpr)
   inductive Expr where
     | mk (kind : ExprKind) (span : Span)
   inductive ExprKind where
     | bool (b : Bool)
     | int (n : Int)
     | bitVec (lit : String)
+    /-- `1.5`, `2.0f32`: the literal as written. -/
+    | float (lit : String)
+    | char (c : Char)
+    | str (s : String)
     | path (p : Path)
     | genericPath (path : Path) (typeArgs : List TypeExpr) (member : Option Ident)
     | selfValue
@@ -82,7 +92,10 @@ mutual
     | quant (q : Quant) (binders : List Binder) (body : Block)
     | any (binders : List Binder) (body : AnyBody)
     | random (name : Ident) (set : Expr) (outcome : Block)
-    | closure (params : List Param) (body : Expr)
+    /-- `fn(x: T) -> R { .. }` (its body a block) or `|x: T| e` (no `ret`). -/
+    | closure (style : ClosureStyle) (params : List ClosureParam) (ret : Option TypeExpr) (body : Expr)
+    /-- `e?` on a `Result` or `Option`. -/
+    | try_ (e : Expr)
   inductive Block where
     | mk (stmts : List Stmt) (tail : Expr) (span : Span)
   inductive Stmt where
@@ -100,9 +113,12 @@ mutual
     | in_ (e : Expr)
     | type (t : TypeExpr)
   inductive Arm where
-    | mk (pattern : Pattern) (body : Expr) (span : Span)
+    | mk (pattern : Pattern) (guard : Option Expr) (body : Expr) (span : Span)
   inductive Param where
     | mk (name : Ident) (ty : TypeExpr) (span : Span)
+  /-- A closure's parameter: a pattern, typed or not (`x`, `x: T`, `(a, b): (A, B)`). -/
+  inductive ClosureParam where
+    | mk (pattern : Pattern) (ty : Option TypeExpr) (span : Span)
   inductive Pattern where
     | mk (kind : PatternKind) (span : Span)
   inductive PatternKind where
@@ -110,6 +126,9 @@ mutual
     | path (p : Path)
     | int (n : Int)
     | bitVec (lit : String)
+    | float (lit : String)
+    | char (c : Char)
+    | str (s : String)
     | bool (b : Bool)
     | positional (p : Path) (args : List Pattern)
     | named (p : Path) (fields : List (Ident × Option Pattern)) (rest : Bool)
@@ -121,6 +140,28 @@ instance : Inhabited Expr := ⟨.mk .hole ⟨0, 0⟩⟩
 instance : Inhabited TypeExpr := ⟨.mk (.tuple []) ⟨0, 0⟩⟩
 instance : Inhabited Pattern := ⟨.mk .wild ⟨0, 0⟩⟩
 instance : Inhabited Block := ⟨.mk [] default ⟨0, 0⟩⟩
+
+/-- A closure's body as an expression: `fn(..) { e }`'s `e`, or `|..| e`'s `e`. -/
+def Closure.body : Expr → Expr
+  | .mk (.block (.mk [] tail _)) _ => tail
+  | b => b
+
+/-- The names a closure binds, when each parameter is a plain name (typed or not). -/
+def Closure.names (ps : List ClosureParam) : Option (List Ident) :=
+  ps.mapM fun
+    | .mk (.mk (.path ⟨[x], _⟩) _) _ _ => some x
+    | _ => none
+
+/-- A closure the checkers read as a predicate or a step relation: every parameter a name with
+a type, and no return type. The body is `|..| e`'s `e`, or `fn(..) { e }`'s `e` when its block
+has no statements, else the block. `none` for any other closure. -/
+def Closure.simple (ps : List ClosureParam) (ret : Option TypeExpr) (body : Expr) :
+    Option (List Param × Expr) := do
+  if ret.isSome then none
+  let params ← ps.mapM fun
+    | .mk (.mk (.path ⟨[x], _⟩) _) (some t) sp => some (Param.mk x t sp)
+    | _ => none
+  pure (params, Closure.body body)
 
 structure FieldDecl where
   name : Ident
@@ -154,6 +195,8 @@ structure FnItem where
   isSpec : Bool
   kind : FnKind
   name : Ident
+  /-- `fn f<T>(..)`'s type parameters; the dump leaves them out when there are none. -/
+  typeParams : List Ident := []
   selfParam : Option SelfParam
   params : List Param
   ret : TypeExpr

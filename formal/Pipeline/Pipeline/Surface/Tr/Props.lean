@@ -81,14 +81,18 @@ def trTemp (st : _root_.Surface.Check.St) (S : Ty) : Nat → (Γ : TyEnv) → Cx
         let inner ← trTemp st S fuel (Γ.extend v t) cx' (.mk (.quant q bs (.mk [] tail bsp)) sp)
         return if isAll then ⟨.all v dt.e inner.φ, .all dt.ok inner.ok⟩
           else ⟨.any v dt.e inner.φ, .any dt.ok inner.ok⟩
-    | .closure [.mk x _ _] body =>
+    | .closure _ ps none body =>
+      let body := _root_.Surface.Closure.body body
+      match _root_.Surface.Closure.names ps with
+      | some [x] =>
       let cx' := (({ cx with self := none } : Cx)).bindVar x.text "self"
       let t ← trAt 1000 .empty (Γ.extend "self" S) cx' .bool body
       return ⟨.state t.e, .state t.ok⟩
-    | .closure [.mk x _ _, .mk y _ _] body =>
+      | some [x, y] =>
       let cx' := ((({ cx with self := none } : Cx)).bindVar x.text "self").bindVar y.text "next"
       let t ← trAt 1000 .empty ((Γ.extend "self" S).extend "next" S) cx' .bool body
       return ⟨.step t.e, .step t.ok⟩
+      | _ => throw "translator: a temporal formula of another form"
     | _ => throw "translator: a temporal formula of another form"
 
 /-- Property `ref`, `Owner::f` with `fn f() -> Temporal`: its name and formula

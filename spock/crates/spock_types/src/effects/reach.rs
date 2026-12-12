@@ -149,6 +149,10 @@ fn type_names<'f>(t: &'f TypeExpr, out: &mut HashSet<&'f str>) {
             args.iter().for_each(|a| type_names(a, out));
         }
         TypeExprKind::Tuple(ts) => ts.iter().for_each(|a| type_names(a, out)),
+        TypeExprKind::Fn { params, ret } => {
+            params.iter().for_each(|a| type_names(a, out));
+            type_names(ret, out);
+        }
         TypeExprKind::Range { lo, hi, .. } => {
             expr_names(lo, out);
             expr_names(hi, out);

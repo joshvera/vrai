@@ -669,6 +669,22 @@ impl<'c, 's> Vm<'c, 's> {
         Ok(())
     }
 
+    /// `IterMaps`: loop `it` goes over the indices `0..|vals|^|keys|` of `maps(keys, vals)`.
+    fn iter_maps(&mut self, heap: &Heap<'s>, it: u32, keys: Word, vals: Word) -> Result<()> {
+        self.epochs[it as usize] += 1;
+        let n = heap.maps_count(keys, vals)?;
+        self.iters[it as usize] = Iter::range(0, n);
+        Ok(())
+    }
+
+    /// `IterSubsets`: loop `it` goes over the indices `0..2^|src|` of `src.subsets()`.
+    fn iter_subsets(&mut self, heap: &Heap<'s>, it: u32, src: Word) -> Result<()> {
+        self.epochs[it as usize] += 1;
+        let n = heap.subsets_count(src)?;
+        self.iters[it as usize] = Iter::range(0, n);
+        Ok(())
+    }
+
     /// `BuildPush`: `w` goes after the words builder `b` holds.
     #[inline]
     fn build_push(&mut self, heap: &Heap<'s>, b: u32, w: Word) -> Result<()> {
@@ -917,6 +933,25 @@ impl<'c, 's> Vm<'c, 's> {
         domain.map(heap, &self.state(cur, src)[slots])
     }
 
+    fn store_map_at(&mut self, heap: &mut Heap<'s>, field: u32, keys: Word, vals: Word, idx: Word) {
+        let (slots, domain) = self.map_field(field);
+        let ks = heap.store.words(keys);
+        if ks == domain.keys.as_slice() {
+            let vs = heap.store.words(vals);
+            let base = vs.len() as u64;
+            let mut rem = heap.as_int(idx) as u64;
+            for i in (0..ks.len()).rev() {
+                let d = (rem % base) as usize;
+                rem /= base;
+                self.next[slots.start + i] = vs[d];
+            }
+            self.next_overflow.set(field, None);
+        } else {
+            let map = heap.map_at(keys, vals, idx);
+            self.store_field(heap, field, map);
+        }
+    }
+
     fn store_field(&mut self, heap: &mut Heap, field: u32, map: Word) {
         let (slots, domain) = self.map_field(field);
         let fits = domain.spread(heap.store, map, &mut self.next[slots]);
@@ -1009,6 +1044,14 @@ impl<'c, 's> Vm<'c, 's> {
                     let map = self.regs[src as usize];
                     self.store_field(heap, field, map);
                 }
+                Inst::StoreMapAt { field, keys, vals, idx } => {
+                    let (keys, vals, idx) = (
+                        self.regs[keys as usize],
+                        self.regs[vals as usize],
+                        self.regs[idx as usize],
+                    );
+                    self.store_map_at(heap, field, keys, vals, idx);
+                }
                 Inst::CopyField { field } => {
                     // Slot by slot, as machine code does: `Fresh` let go of every field held
                     // whole, and a field is copied before anything writes it.
@@ -1077,6 +1120,14 @@ impl<'c, 's> Vm<'c, 's> {
                     let (lo, hi) = (self.regs[lo as usize], self.regs[hi as usize]);
                     tri!(self.iter_range(heap, it, lo, hi, inclusive));
                 }
+                Inst::IterMaps { it, keys, vals } => {
+                    let (keys, vals) = (self.regs[keys as usize], self.regs[vals as usize]);
+                    tri!(self.iter_maps(heap, it, keys, vals));
+                }
+                Inst::IterSubsets { it, src } => {
+                    let src = self.regs[src as usize];
+                    tri!(self.iter_subsets(heap, it, src));
+                }
                 Inst::IterNext { it, dst, done } => match self.iters[it as usize].next() {
                     Some(w) => self.regs[dst as usize] = w,
                     None => pc = done.0 as usize,
@@ -1118,6 +1169,17 @@ impl<'c, 's> Vm<'c, 's> {
                     let b = b.map(|r| self.regs[r as usize]);
                     self.regs[dst as usize] = tri!(crate::bitvec::eval(heap, op, a, b));
                 }
+                Inst::Float { op, dst, a, b } => {
+                    let a = self.regs[a as usize];
+                    let b = b.map(|r| self.regs[r as usize]);
+                    self.regs[dst as usize] = tri!(crate::float::eval(heap, op, a, b));
+                }
+                Inst::Text { op, dst, a, b, c, option_ty } => {
+                    let a = self.regs[a as usize];
+                    let b = b.map(|r| self.regs[r as usize]);
+                    let c = c.map(|r| self.regs[r as usize]);
+                    self.regs[dst as usize] = tri!(crate::text::eval(heap, op, a, b, c, option_ty));
+                }
                 Inst::Field { dst, src, index } => {
                     self.regs[dst as usize] = heap.field(self.regs[src as usize], index);
                 }
@@ -1145,6 +1207,8 @@ fn op3(heap: &mut Heap, op: Op3, a: Word, b: Word, c: Word) -> Result<Word> {
         Op3::Put => Ok(heap.put(a, b, c)),
         Op3::SetIndex => heap.set_index(a, b, c),
         Op3::Slice => heap.slice(a, b, c),
+        Op3::MapAt => Ok(heap.map_at(a, b, c)),
+        Op3::InMaps => Ok(Word::bool(heap.in_maps(a, b, c))),
     }
 }
 
@@ -1202,6 +1266,7 @@ fn op1(heap: &mut Heap, op: Op1, a: Word) -> Result<Word> {
         Op1::Max => heap.max(a)?,
         Op1::CtorOf => heap.ctor_of(a),
         Op1::ToNat => heap.to_nat(a)?,
+        Op1::SubsetsLen => heap.subsets_len(a)?,
     })
 }
 
@@ -1237,5 +1302,7 @@ fn op2(heap: &mut Heap, op: Op2, a: Word, b: Word) -> Result<Word> {
         Op2::Maps => heap.maps(a, b)?,
         Op2::With => heap.with_element(a, b),
         Op2::Without => heap.without_element(a, b),
+        Op2::SubsetAt => heap.subset_at(a, b),
+        Op2::MapsLen => heap.maps_len(a, b)?,
     })
 }

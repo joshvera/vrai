@@ -823,20 +823,40 @@ fn replay_projected_trace(
 
         for target in &projected[1..] {
             let mut next_words: Option<Vec<Word>> = None;
-            let mut next_state: Option<State> = None;
+            let mut next_fields: Option<Vec<Value>> = None;
+            let mut site: Option<u32> = None;
             let _ = vm.run(&mut heap, &compiled.next, &cur, &mut |heap, words, emit| {
                 if emit.overflow.is_some() {
                     return Ok(true);
                 }
                 if let Some(full) = matches(heap, words, target) {
                     next_words = Some(words.to_vec());
-                    next_state = Some(full);
+                    next_fields = Some(full.fields);
+                    site = Some(emit.site);
                     return Ok(false);
                 }
                 Ok(true)
             });
+            let fields = next_fields?;
+            let state = if let Some(site_idx) = site {
+                let s = &compiled.code.sites[site_idx as usize];
+                let action = &original.actions[s.action as usize];
+                let skip = usize::from(action.locals.first().is_some_and(|l| l.name == "self"));
+                let params = &action.locals[skip..action.params as usize];
+                let layout = &compiled.code.layout;
+                let parent =
+                    Value::Struct(original.state, decode_fields(original, layout, &store, &cur));
+                let args = s.args.iter().zip(params).map(|(arg, param)| match arg {
+                    Arg::Reg(reg) => decode(original, &store, vm.regs[*reg as usize], param.ty),
+                    Arg::Cur => parent.clone(),
+                    Arg::Next => Value::Struct(original.state, fields.clone()),
+                });
+                State { action: Some(ActionId(s.action)), args: args.collect(), fields }
+            } else {
+                State { action: None, args: Vec::new(), fields }
+            };
             cur = next_words?;
-            out.push(next_state?);
+            out.push(state);
         }
         Some(out)
     })
@@ -943,64 +963,362 @@ pub enum Seed {
     },
 }
 
+/// A scalar engine word inspected directly without allocating a [`spock_ir::Value`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RawScalar {
+    Bool(bool),
+    Int(i64),
+    Atom(u32),
+    Ctor(u32),
+    Absent,
+    Compound,
+}
+
+/// Read-only view over the engine's initial frontier states before decoding into
+/// `Vec<Vec<spock_ir::Value>>`, allowing alternate backends (such as `spock_gpu`) to inspect
+/// and bit-pack states directly without materializing per-state heap `BTreeMap`s.
+pub struct RawSeed<'a> {
+    program: &'a Program,
+    layout: &'a crate::layout::Layout,
+    store: &'a Store,
+    seen: &'a SeenSet,
+    vars: usize,
+    init_ids: &'a [StateId],
+    consts: &'a [Value],
+    init_generated: u64,
+    workers: usize,
+}
+
+pub enum RawSeedResult<'a> {
+    Done(Report),
+    Ready(RawSeed<'a>),
+}
+
+impl RawSeed<'_> {
+    pub fn consts(&self) -> &[Value] {
+        self.consts
+    }
+
+    pub fn len(&self) -> usize {
+        self.init_ids.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.init_ids.is_empty()
+    }
+
+    pub fn init_generated(&self) -> u64 {
+        self.init_generated
+    }
+
+    pub fn workers(&self) -> usize {
+        self.workers
+    }
+
+    /// The slots of initial state `state_idx`, copied out: a packed seen set unpacks a state
+    /// rather than lending its words.
+    #[inline]
+    fn state_slots(&self, state_idx: usize) -> Vec<Word> {
+        if self.vars == 0 {
+            return Vec::new();
+        }
+        // SAFETY: `self.init_ids[state_idx]` was inserted into `self.seen` during `initial()`.
+        let got = unsafe { self.seen.state(self.init_ids[state_idx]) };
+        as_words(&got)[..self.vars].to_vec()
+    }
+
+    #[inline]
+    fn classify(&self, w: Word) -> RawScalar {
+        if w == Word::ABSENT {
+            return RawScalar::Absent;
+        }
+        match w.tag() {
+            crate::word::Tag::Bool => RawScalar::Bool(w == Word::TRUE),
+            crate::word::Tag::Int => RawScalar::Int(w.as_small().unwrap()),
+            crate::word::Tag::Big => RawScalar::Int(self.store.words(w)[0].raw() as i64),
+            crate::word::Tag::Atom => RawScalar::Atom(w.index()),
+            crate::word::Tag::Ctor => RawScalar::Ctor(w.index()),
+            crate::word::Tag::Data
+            | crate::word::Tag::Tuple
+            | crate::word::Tag::Set
+            | crate::word::Tag::Seq
+            | crate::word::Tag::Map
+            | crate::word::Tag::BitVec
+            | crate::word::Tag::Float
+            | crate::word::Tag::Char
+            | crate::word::Tag::String => RawScalar::Compound,
+        }
+    }
+
+    /// Reads a non-slotted state field as a [`RawScalar`] (or `Compound` if it lives in the
+    /// store or is a slotted map).
+    #[inline]
+    pub fn scalar_field(&self, state_idx: usize, field: usize) -> RawScalar {
+        let at = self.layout.fields[field];
+        if at.keys.is_some() || at.parts.is_some() {
+            return RawScalar::Compound;
+        }
+        self.classify(self.state_slots(state_idx)[at.slot as usize])
+    }
+
+    /// Decodes the canonical key list of slotted map field `field`, or `None` if `field` is
+    /// not stored with one slot per key.
+    pub fn slotted_map_keys(&self, field: usize) -> Option<Vec<Value>> {
+        let keys_id = self.layout.fields[field].keys?;
+        let spock_ir::Type::Map(k_ty, _) = self.program.ty(self.program.state_fields()[field].ty)
+        else {
+            return None;
+        };
+        let ks = &self.layout.domains[keys_id as usize].keys;
+        Some(
+            ks.iter().map(|&w| crate::report::decode(self.program, self.store, w, *k_ty)).collect(),
+        )
+    }
+
+    /// Reads entry `key_idx` of slotted map field `field` in `state_idx` as a [`RawScalar`].
+    #[inline]
+    pub fn slotted_map_entry(&self, state_idx: usize, field: usize, key_idx: usize) -> RawScalar {
+        let at = self.layout.fields[field];
+        self.classify(self.state_slots(state_idx)[at.slot as usize + key_idx])
+    }
+
+    /// Whether every initial state has all slots of slotted map field `field` populated
+    /// (none equal to `Word::ABSENT`).
+    pub fn slotted_map_all_present(&self, field: usize) -> bool {
+        let Some(keys_id) = self.layout.fields[field].keys else {
+            return false;
+        };
+        let start = self.layout.fields[field].slot as usize;
+        let width = self.layout.domains[keys_id as usize].keys.len();
+        let check_slice = |ids: &[StateId]| -> bool {
+            for &id in ids {
+                let got = unsafe { self.seen.state(id) };
+                let words = as_words(&got);
+                if words[start..start + width].contains(&Word::ABSENT) {
+                    return false;
+                }
+            }
+            true
+        };
+        if self.workers > 1 && self.init_ids.len() >= 4_096 {
+            let chunk_len = self.init_ids.len().div_ceil(self.workers);
+            std::thread::scope(|s| {
+                let handles: Vec<_> = self
+                    .init_ids
+                    .chunks(chunk_len)
+                    .map(|c| s.spawn(move || check_slice(c)))
+                    .collect();
+                handles.into_iter().all(|h| h.join().expect("total-map scan worker"))
+            })
+        } else {
+            check_slice(self.init_ids)
+        }
+    }
+
+    /// Whether every integer anywhere in every initial state lies in `lo..=hi` (and no
+    /// bit-vector values appear), matching `spock_gpu`'s `val_fits_u3` predicate without
+    /// decoding values.
+    pub fn all_ints_in_range(&self, lo: i64, hi: i64) -> bool {
+        fn word_ok(store: &Store, w: Word, lo: i64, hi: i64) -> bool {
+            if w == Word::ABSENT {
+                return true;
+            }
+            match w.tag() {
+                crate::word::Tag::Bool | crate::word::Tag::Atom | crate::word::Tag::Ctor => true,
+                crate::word::Tag::Int => (lo..=hi).contains(&w.as_small().unwrap()),
+                crate::word::Tag::Big => (lo..=hi).contains(&(store.words(w)[0].raw() as i64)),
+                crate::word::Tag::BitVec
+                | crate::word::Tag::Float
+                | crate::word::Tag::Char
+                | crate::word::Tag::String => false,
+                crate::word::Tag::Data => {
+                    store.words(w)[1..].iter().all(|&x| word_ok(store, x, lo, hi))
+                }
+                crate::word::Tag::Tuple
+                | crate::word::Tag::Set
+                | crate::word::Tag::Seq
+                | crate::word::Tag::Map => {
+                    store.words(w).iter().all(|&x| word_ok(store, x, lo, hi))
+                }
+            }
+        }
+        let vars = self.vars;
+        if vars == 0 {
+            return true;
+        }
+        let check_slice = |ids: &[StateId]| -> bool {
+            for &id in ids {
+                let got = unsafe { self.seen.state(id) };
+                let words = as_words(&got);
+                if !words[..vars].iter().all(|&w| word_ok(self.store, w, lo, hi)) {
+                    return false;
+                }
+            }
+            true
+        };
+        if self.workers > 1 && self.init_ids.len() >= 4_096 {
+            let chunk_len = self.init_ids.len().div_ceil(self.workers);
+            std::thread::scope(|s| {
+                let handles: Vec<_> = self
+                    .init_ids
+                    .chunks(chunk_len)
+                    .map(|c| s.spawn(move || check_slice(c)))
+                    .collect();
+                handles.into_iter().all(|h| h.join().expect("u3 scan worker"))
+            })
+        } else {
+            check_slice(self.init_ids)
+        }
+    }
+
+    /// Decodes a single field `field` of initial state `state_idx` into a [`spock_ir::Value`].
+    pub fn decode_state_field(&self, state_idx: usize, field: usize) -> Value {
+        let slots = self.state_slots(state_idx);
+        let f = &self.program.state_fields()[field];
+        let at = self.layout.fields[field];
+        if at.parts.is_some() {
+            // A struct laid out as its fields: its parts' slots follow the state's fields.
+            return decode_fields(self.program, self.layout, self.store, &slots).swap_remove(field);
+        }
+        let (Some(keys), spock_ir::Type::Map(k, v)) = (at.keys, self.program.ty(f.ty)) else {
+            return crate::report::decode(self.program, self.store, slots[at.slot as usize], f.ty);
+        };
+        let keys = &self.layout.domains[keys as usize].keys;
+        let held =
+            keys.iter().zip(self.layout.slots(field, &slots)).filter(|(_, w)| **w != Word::ABSENT);
+        Value::Map(
+            held.map(|(key, w)| {
+                (
+                    crate::report::decode(self.program, self.store, *key, *k),
+                    crate::report::decode(self.program, self.store, *w, *v),
+                )
+            })
+            .collect(),
+        )
+    }
+
+    /// Decodes every initial state into `Vec<Vec<Value>>`.
+    pub fn decode_all(&self) -> Vec<Vec<Value>> {
+        let decode_slice = |ids: &[StateId]| -> Vec<Vec<Value>> {
+            let mut out = Vec::with_capacity(ids.len());
+            for &id in ids {
+                let got = unsafe { self.seen.state(id) };
+                let words = as_words(&got);
+                let slots = if self.vars == 0 { &[][..] } else { &words[..self.vars] };
+                out.push(decode_fields(self.program, self.layout, self.store, slots));
+            }
+            out
+        };
+        if self.workers > 1 && self.init_ids.len() >= 4_096 {
+            let chunk_len = self.init_ids.len().div_ceil(self.workers);
+            let parts: Vec<Vec<Vec<Value>>> = std::thread::scope(|ds| {
+                let handles: Vec<_> = self
+                    .init_ids
+                    .chunks(chunk_len)
+                    .map(|chunk| ds.spawn(|| decode_slice(chunk)))
+                    .collect();
+                handles.into_iter().map(|h| h.join().expect("init decode worker")).collect()
+            });
+            let mut all = Vec::with_capacity(self.init_ids.len());
+            for part in parts {
+                all.extend(part);
+            }
+            all
+        } else {
+            decode_slice(self.init_ids)
+        }
+    }
+}
+
 /// [`crate::seed`], on a big stack like [`check`]: compiling recurses once per level of the
 /// spec, and a spec of 10,000 nested steps overflowed the caller's stack, `spock check
 /// --gpu`'s main thread (P1-AB).
 pub(crate) fn seed(program: &Program, options: &Options, backend: Backend) -> Seed {
-    let started = Instant::now();
-    threads::on_big_stack(|| seed_here(program, options, backend)).unwrap_or_else(|panic| {
-        Seed::Done(Report {
-            distinct: 0,
-            generated: 0,
-            depth: 0,
-            elapsed: started.elapsed(),
-            outcome: failed(&*panic),
-            witnesses: Vec::new(),
-            unchecked: Vec::new(),
-            search: None,
-        })
+    seed_with(program, options, backend, |res| match res {
+        RawSeedResult::Done(report) => Seed::Done(report),
+        RawSeedResult::Ready(raw) => Seed::Ready {
+            consts: raw.consts().to_vec(),
+            init_states: raw.decode_all(),
+            init_generated: raw.init_generated(),
+        },
     })
 }
 
-fn seed_here(program: &Program, options: &Options, backend: Backend) -> Seed {
+pub(crate) fn seed_with<R: Send>(
+    program: &Program,
+    options: &Options,
+    backend: Backend,
+    f: impl FnOnce(RawSeedResult<'_>) -> R + Send,
+) -> R {
     let started = Instant::now();
-    let rejected = |err| {
-        Seed::Done(Report {
-            distinct: 0,
-            generated: 0,
-            depth: 0,
-            elapsed: started.elapsed(),
-            outcome: temporal_error(err),
-            witnesses: Vec::new(),
-            unchecked: program.model.properties.iter().map(|p| p.name.clone()).collect(),
-            search: None,
-        })
+    // Wrap `f` in Option so if `on_big_stack` itself fails to spawn/panics we still report
+    // cleanly through a fallback only when `f` wasn't consumed.
+    let mut f = Some(f);
+    match threads::on_big_stack(|| seed_here(program, options, backend, f.take().unwrap())) {
+        Ok(res) => res,
+        Err(panic) => {
+            let report = Report {
+                distinct: 0,
+                generated: 0,
+                depth: 0,
+                elapsed: started.elapsed(),
+                outcome: failed(&*panic),
+                witnesses: Vec::new(),
+                unchecked: Vec::new(),
+                search: None,
+            };
+            match f {
+                Some(f) => f(RawSeedResult::Done(report)),
+                None => std::panic::resume_unwind(panic),
+            }
+        }
+    }
+}
+
+fn seed_here<R: Send>(
+    program: &Program,
+    options: &Options,
+    backend: Backend,
+    f: impl FnOnce(RawSeedResult<'_>) -> R + Send,
+) -> R {
+    let started = Instant::now();
+    let rejected = |err| Report {
+        distinct: 0,
+        generated: 0,
+        depth: 0,
+        elapsed: started.elapsed(),
+        outcome: temporal_error(err),
+        witnesses: Vec::new(),
+        unchecked: program.model.properties.iter().map(|p| p.name.clone()).collect(),
+        search: None,
     };
     match program.probability_model() {
         Ok(false) => {}
         Ok(true) => {
-            return rejected(
+            return f(RawSeedResult::Done(rejected(
                 Error::new("random models require the CPU reachable-graph check")
                     .at(program.model.span),
-            );
+            )));
         }
-        Err(message) => return rejected(Error::new(message).at(program.model.span)),
+        Err(message) => {
+            return f(RawSeedResult::Done(rejected(Error::new(message).at(program.model.span))));
+        }
     }
     let lowered = match properties::lower(program) {
         Ok(lowered) => lowered,
-        Err(err) => return rejected(err),
+        Err(err) => return f(RawSeedResult::Done(rejected(err))),
     };
     if !lowered.branch.formulas.is_empty() {
-        return rejected(
+        return f(RawSeedResult::Done(rejected(
             Error::new("branching properties require the CPU reachable-graph check")
                 .at(program.model.span),
-        );
+        )));
     }
     if lowered.past.plan.is_some() {
-        return rejected(
+        return f(RawSeedResult::Done(rejected(
             Error::new("past properties require the CPU reachable-graph check")
                 .at(program.model.span),
-        );
+        )));
     }
     let (program, initial) = (&*lowered.program, &lowered.initial[..]);
     let unchecked = &lowered.unchecked_names();
@@ -1027,11 +1345,11 @@ fn seed_here(program: &Program, options: &Options, backend: Backend) -> Seed {
                     trace: Vec::new(),
                     kind: err.kind,
                 };
-                return Seed::Done(report(0, 0, 0, outcome));
+                return f(RawSeedResult::Done(report(0, 0, 0, outcome)));
             }
         };
     if let Some(outcome) = assumptions(&compiled, &mut heap) {
-        return Seed::Done(report(0, 0, 0, outcome));
+        return f(RawSeedResult::Done(report(0, 0, 0, outcome)));
     }
     let consts: Vec<spock_ir::Value> = compiled
         .consts
@@ -1062,7 +1380,7 @@ fn seed_here(program: &Program, options: &Options, backend: Backend) -> Seed {
     std::thread::scope(|s| {
         let crew = match crew(s, &shared) {
             Ok(crew) => crew,
-            Err(message) => return Seed::Done(report(0, 0, 0, internal(message))),
+            Err(message) => return f(RawSeedResult::Done(report(0, 0, 0, internal(message)))),
         };
         let mut search = Search {
             shared: &shared,
@@ -1081,27 +1399,39 @@ fn seed_here(program: &Program, options: &Options, backend: Backend) -> Seed {
         };
         let res = std::panic::catch_unwind(AssertUnwindSafe(|| {
             if let Some((outcome, depth)) = search.initial() {
-                return Seed::Done(report(search.distinct, search.generated, depth, outcome));
+                return Some(report(search.distinct, search.generated, depth, outcome));
             }
             let init_ids = search.frontiers.first().map(|f| f.as_ref()).unwrap_or(&[]);
             if init_ids.is_empty() {
-                return Seed::Done(report(0, search.generated, 0, Outcome::Ok));
+                return Some(report(0, search.generated, 0, Outcome::Ok));
             }
-            let mut init_states = Vec::with_capacity(init_ids.len());
-            for &id in init_ids {
-                // SAFETY: `id` was inserted into `seen` during `search.initial()`.
-                let got = unsafe { seen.state(id) };
-                let words = as_words(&got);
-                let slots = if vars == 0 { &[][..] } else { &words[..vars] };
-                init_states.push(decode_fields(program, &compiled.code.layout, &store, slots));
-            }
-            Seed::Ready { consts, init_states, init_generated: search.generated }
+            None
         }));
         shared.done.store(true, Ordering::Release);
         shared.start.wait();
         match res {
-            Ok(seed) => seed,
-            Err(panic) => Seed::Done(report(search.distinct, search.generated, 0, failed(&*panic))),
+            Ok(None) => {
+                let init_ids = search.frontiers.first().map(|f| f.as_ref()).unwrap_or(&[]);
+                let raw = RawSeed {
+                    program,
+                    layout: &compiled.code.layout,
+                    store: &store,
+                    seen: &seen,
+                    vars,
+                    init_ids,
+                    consts: &consts,
+                    init_generated: search.generated,
+                    workers,
+                };
+                f(RawSeedResult::Ready(raw))
+            }
+            Ok(Some(done)) => f(RawSeedResult::Done(done)),
+            Err(panic) => f(RawSeedResult::Done(report(
+                search.distinct,
+                search.generated,
+                0,
+                failed(&*panic),
+            ))),
         }
     })
 }
@@ -4079,4 +4409,3 @@ fn try_por_ample<'s>(
     }
     false
 }
-

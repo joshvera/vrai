@@ -2,12 +2,17 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
 export const REPO = "leostera/spock";
-export const NPM = ["spock-cli", "vitest-spock"] as const;
+export const NPM = ["spock-cli", "vitest-spock", "tear-spock"] as const;
+export const NPM_DIRS: Record<(typeof NPM)[number], string> = {
+  "spock-cli": "npm/spock-cli",
+  "vitest-spock": "plugins/npm/vitest-spock",
+  "tear-spock": "plugins/npm/tear-spock",
+};
 // Cargo remains responsible for dependency order, including target-specific edges.
 export const CRATES = [
   "spock_cache", "spock_ir", "spock_syntax", "spock_engine", "spock_smt",
   "spock_types", "spock_check", "spock_gpu", "spock_lsp", "spock_report",
-  "spock-cli", "spock_trace",
+  "spock-cli", "spock_trace", "tear_spock",
 ] as const;
 export const TARGETS = {
   "aarch64-apple-darwin": "darwin-arm64",
@@ -91,7 +96,7 @@ export function checkVersions(root: string, expected: string): void {
     requireThat(entries.length === 1 && entries[0]!.version === version, `wrong lock version: ${name}`);
   }
   for (const name of NPM) {
-    const pkg = object(JSON.parse(readFileSync(join(root, "npm", name, "package.json"), "utf8")), name);
+    const pkg = object(JSON.parse(readFileSync(join(root, NPM_DIRS[name], "package.json"), "utf8")), name);
     requireThat(pkg.name === name && pkg.version === version, `wrong npm source identity: ${name}`);
     const repo = object(pkg.repository, "npm repository");
     requireThat(repo.url === "git+https://github.com/leostera/spock.git", `wrong npm repository: ${name}`);

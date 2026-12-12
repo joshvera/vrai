@@ -75,6 +75,7 @@ def tyTextAt : Nat → TypeExpr → String
     | .anyTrait p [] => s!"any {pathText p}"
     | .anyTrait p args => s!"any {pathText p}<{list args}>"
     | .tuple ts => s!"({list ts})"
+    | .fn ps r => s!"fn({list ps}) -> {tyTextAt f r}"
     | .range lo hi inc => exprTextAt checkDepth lo ++ (if inc then "..=" else "..") ++ exprTextAt checkDepth hi
 
 def tyText (t : TypeExpr) : String := tyTextAt checkDepth t
@@ -106,6 +107,7 @@ def substTyAt (m : TySub) : Nat → TypeExpr → TypeExpr
     | .path p args => .mk (.path p (args.map (substTyAt m f))) sp
     | .anyTrait p args => .mk (.anyTrait p (args.map (substTyAt m f))) sp
     | .tuple ts => .mk (.tuple (ts.map (substTyAt m f))) sp
+    | .fn ps r => .mk (.fn (ps.map (substTyAt m f)) (substTyAt m f r)) sp
     | .range .. => t
 
 def substTy (m : TySub) (t : TypeExpr) : TypeExpr :=
@@ -126,6 +128,7 @@ mutual
       let acc := acc.push t
       match k with
       | .path _ args | .anyTrait _ args | .tuple args => args.foldl (walkTy fuel) acc
+      | .fn ps r => walkTy fuel (ps.foldl (walkTy fuel) acc) r
       | .range .. => acc
 
   def blockTys (fuel : Nat) (acc : Array TypeExpr) : Block → Array TypeExpr :=
@@ -155,7 +158,7 @@ mutual
       let es := fun (acc : Array TypeExpr) (xs : List Expr) => xs.foldl e acc
       let args := fun (acc : Array TypeExpr) (xs : List Arg) => xs.foldl (fun acc (.mk _ v) => e acc v) acc
       match k with
-      | .bool _ | .int _ | .bitVec _ | .path _ | .selfValue | .hole => acc
+      | .bool _ | .int _ | .bitVec _ | .float _ | .char _ | .str _ | .path _ | .selfValue | .hole => acc
       | .genericPath _ ts _ => ts.foldl (walkTy fuel) acc
       | .tuple xs | .set xs | .seq xs => es acc xs
       | .setOf v bs f | .seqOf v bs f =>
@@ -176,13 +179,16 @@ mutual
       | .if_ c t o =>
         let acc := blockTys fuel (e acc c) t
         match o with | some o => e acc o | none => acc
-      | .match_ s arms => arms.foldl (fun acc (.mk _ b _) => e acc b) (e acc s)
+      | .match_ s arms => arms.foldl (fun acc (.mk _ g b _) => e (match g with | some g => e acc g | none => acc) b) (e acc s)
       | .block b | .within _ b => blockTys fuel acc b
       | .quant _ bs b => blockTys fuel (bindersTys fuel acc bs) b
       | .any bs (.arms xs) => es (bindersTys fuel acc bs) xs
       | .any bs (.block b) => blockTys fuel (bindersTys fuel acc bs) b
       | .random _ s o => blockTys fuel (e acc s) o
-      | .closure ps b => e (ps.foldl (fun acc (.mk _ t _) => walkTy fuel acc t) acc) b
+      | .closure _ ps r b =>
+        let acc := ps.foldl (fun acc (.mk _ t _) => match t with | some t => walkTy fuel acc t | none => acc) acc
+        e (match r with | some r => walkTy fuel acc r | none => acc) b
+      | .try_ x => e acc x
 end
 
 def funcTys (acc : Array TypeExpr) (fi : FnItem) : Array TypeExpr :=
@@ -274,7 +280,7 @@ structure Case where
   law : FnItem
   inst : TypeExpr
 
-instance : Inhabited Case := ⟨{ ctor := "", law := ⟨false, .fn, default, none, [], default, default, default⟩, inst := default }⟩
+instance : Inhabited Case := ⟨{ ctor := "", law := ⟨false, .fn, default, [], none, [], default, default, default⟩, inst := default }⟩
 
 structure Desugar where
   file : File
@@ -325,7 +331,7 @@ def finiteAt (file : File) : Nat → TypeExpr → Bool
     let rec_ := finiteAt file f
     match k with
     | .range .. => true
-    | .anyTrait .. => false
+    | .anyTrait .. | .fn .. => false
     | .tuple ts => ts.all rec_
     | .path ⟨[h], _⟩ args =>
       match h.text with
@@ -441,7 +447,7 @@ def sizeAt (file : File) (sizes : Sizes) : Nat → TypeExpr → Option Nat
       let hi ← sizes.int hi
       let n := hi - lo + (if inc then 1 else 0)
       return n.toNat
-    | .anyTrait .. => none
+    | .anyTrait .. | .fn .. => none
     | .tuple ts => prod (ts.map rec_)
     | .path ⟨[h], _⟩ args =>
       match h.text, args with
@@ -540,7 +546,7 @@ def lawItems (d : Desugar) (cases : Array Case) (models : List ModelItem) : List
     let pat := Pattern.mk (.positional (path1 (ident c.ctor s)) (names.map patPath)) s
     let call := ex (.method (ex (.path (path1 names.head!)) s) (ident (lawPrefix ++ c.law.name.text) c.law.name.span)
       ((names.drop 1).map fun n => Arg.mk none (exPath n))) s
-    let arms := [Arm.mk pat call s] ++ (if cases.size > 1 then [Arm.mk (.mk .wild s) (ex (.bool true) s) s] else [])
+    let arms := [Arm.mk pat none call s] ++ (if cases.size > 1 then [Arm.mk (.mk .wild s) none (ex (.bool true) s) s] else [])
     let scrutinee := ex (.field (ex .selfValue s) caseField) s
     let f : FnItem :=
       { isSpec := false, kind := .fn, name := ident c.ctor c.law.name.span,
@@ -625,8 +631,8 @@ mutual
         | .field b f => pure (.field (← e b) f)
         | .seq xs => pure (.seq (← xs.mapM e))
         | .block b => pure (.block (← freshBlock fuel b))
-        | .match_ sc arms => pure (.match_ (← e sc) (← arms.mapM fun (.mk p b _) => do
-            return .mk (← freshPat fuel p) (← e b) (← freshSpan)))
+        | .match_ sc arms => pure (.match_ (← e sc) (← arms.mapM fun (.mk p g b _) => do
+            return .mk (← freshPat fuel p) (← g.mapM e) (← e b) (← freshSpan)))
         | .any bs body =>
           let bs ← bs.mapM fun (.mk p d _) => do return .mk (← freshPat fuel p) d (← freshSpan)
           match body with

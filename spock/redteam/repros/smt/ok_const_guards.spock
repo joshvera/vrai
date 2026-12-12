@@ -1,5 +1,5 @@
 // Regression (not a bug): derived constants whose every partial operation is guarded, so
-// check evaluates them without error (RFD0001: &&, || and ==> evaluate their right side only
+// check evaluates them without error (RFD0001: &&, fn() { and ==> evaluate their right side only }
 // when the left doesn't decide; if, match and comprehension filters likewise). d634d9f's
 // constant checks must accept them all: check, prove and --symbolic give 0.
 // differential.py flags a refusal as P2 PROVE-FALSE-EVAL-ERROR.

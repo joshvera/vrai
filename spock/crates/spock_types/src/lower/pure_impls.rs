@@ -90,7 +90,7 @@ impl<'a> Lowerer<'a> {
                         this.declare_mono_callable(key.clone(), owner, None, f)?;
                         this.pending_mono_bodies.push(MonoBody {
                             unit,
-                            owner_ty: owner,
+                            owner_ty: Some(owner),
                             key,
                             item: f,
                             subst: subst.clone(),
@@ -249,6 +249,9 @@ fn mentions(t: &TypeExpr, params: &HashSet<String>) -> bool {
         }
         TypeExprKind::AnyTrait(_, args) | TypeExprKind::Tuple(args) => {
             args.iter().any(|a| mentions(a, params))
+        }
+        TypeExprKind::Fn { params: ps, ret } => {
+            ps.iter().any(|a| mentions(a, params)) || mentions(ret, params)
         }
         TypeExprKind::Range { .. } => false,
     }

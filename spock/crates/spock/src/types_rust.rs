@@ -636,6 +636,16 @@ impl Gen<'_> {
                 self.uses_bitvec = true;
                 "BitVec".into()
             }
+            // Both are JSON strings on the wire, as Rust's `char` and `String` serialize.
+            Type::Char => "char".into(),
+            Type::String => "String".into(),
+            Type::Float(_) => {
+                return Err(format!(
+                    "--lang rust has no driver type for {} yet: a float's NaN and infinities \
+                     are strings on the wire",
+                    program.show(ty)
+                ));
+            }
             Type::Def(id) => self.reference(*id),
             Type::Set(item) => format!("std::collections::BTreeSet<{}>", self.ty(*item)?),
             Type::Seq(item) => format!("Vec<{}>", self.ty(*item)?),

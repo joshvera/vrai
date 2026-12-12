@@ -100,7 +100,14 @@ impl Lowerer<'_> {
             Type::Map(k, v) => self.observed_ty(v, observed)?.map(|o| self.intern(Type::Map(k, o))),
             Type::Seq(v) => self.observed_ty(v, observed)?.map(|o| self.intern(Type::Seq(o))),
             Type::Set(_) | Type::Tuple(_) => None,
-            Type::Bool | Type::Int | Type::Nat | Type::Range { .. } | Type::BitVec(_) => None,
+            Type::Bool
+            | Type::Int
+            | Type::Nat
+            | Type::Range { .. }
+            | Type::BitVec(_)
+            | Type::Float(_)
+            | Type::Char
+            | Type::String => None,
         };
         observed.memo.insert(ty, out);
         if let Some(o) = out {

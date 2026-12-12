@@ -343,12 +343,40 @@ pub enum FnKind {
     Action,
 }
 
+/// Whether a closure was written with canonical `fn(...) { ... }` syntax or legacy `|...|`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub enum ClosureStyle {
+    Fn,
+    Pipe,
+}
+
+/// A closure parameter: `x`, `x: T`, `(a, b)`, or `State { x, .. }: State`.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct ClosureParam {
+    pub pattern: Pattern,
+    pub ty: Option<TypeExpr>,
+    pub span: Span,
+}
+
+impl ClosureParam {
+    /// If this parameter is a simple identifier `x`, returns that identifier.
+    pub fn as_ident(&self) -> Option<&Ident> {
+        match &self.pattern.kind {
+            PatternKind::Path(p) if p.segments.len() == 1 => Some(&p.segments[0]),
+            _ => None,
+        }
+    }
+}
+
 /// `fn f(self, x: T) -> R { .. }` or `action a(self, x: T) -> State { .. }`.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct FnItem {
     pub is_spec: bool,
     pub kind: FnKind,
     pub name: Ident,
+    /// The dump leaves an empty list out, so that non-generic functions read as before.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub type_params: Vec<Ident>,
     /// Where `self` or `&self` is written, if it is.
     pub self_param: Option<SelfParam>,
     pub params: Vec<Param>,
@@ -429,6 +457,8 @@ pub enum TypeExprKind {
     Tuple(Vec<TypeExpr>),
     /// `lo..hi` or `lo..=hi`.
     Range { lo: Box<Expr>, hi: Box<Expr>, inclusive: bool },
+    /// `fn(A, B) -> C`: a first-class defunctionalized function type.
+    Fn { params: Vec<TypeExpr>, ret: Box<TypeExpr> },
 }
 
 /// `{ statements; tail }`.
@@ -461,6 +491,9 @@ pub enum ExprKind {
     Bool(bool),
     Int(i64),
     BitVec(String),
+    Float(String),
+    Char(char),
+    Str(String),
     /// A name: a local, a constant, a function, a constructor, `State::init`.
     Path(Path),
     /// A turbofish path: `Net::<Node, Msg>::init` or `Result::<Int, Err>::Ok`.
@@ -582,11 +615,15 @@ pub enum ExprKind {
         set: Box<Expr>,
         outcome: Block,
     },
-    /// `|s: State, t: State| body`.
+    /// `fn(x: Int) -> Int { body }` (or legacy `|s: State| body`, migrated by `spock fmt`).
     Closure {
-        params: Vec<Param>,
+        style: ClosureStyle,
+        params: Vec<ClosureParam>,
+        ret: Option<TypeExpr>,
         body: Box<Expr>,
     },
+    /// `expr?`: propagates `Err(e)` / `None` from `Result` or `Option`.
+    Try(Box<Expr>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
@@ -651,6 +688,9 @@ pub enum PathStep {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Arm {
     pub pattern: Pattern,
+    /// The dump leaves an absent guard out, so that trees without one read as before.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub guard: Option<Expr>,
     pub body: Expr,
     pub span: Span,
 }
@@ -668,6 +708,9 @@ pub enum PatternKind {
     Path(Path),
     Int(i64),
     BitVec(String),
+    Float(String),
+    Char(char),
+    Str(String),
     Bool(bool),
     /// `Some(p)`.
     Positional(Path, Vec<Pattern>),
@@ -811,6 +854,9 @@ fn drain_expr(work: &mut Vec<DropNode>, kind: ExprKind) {
         ExprKind::Bool(_)
         | ExprKind::Int(_)
         | ExprKind::BitVec(_)
+        | ExprKind::Float(_)
+        | ExprKind::Char(_)
+        | ExprKind::Str(_)
         | ExprKind::Path(_)
         | ExprKind::SelfValue
         | ExprKind::Hole => {}
@@ -862,7 +908,8 @@ fn drain_expr(work: &mut Vec<DropNode>, kind: ExprKind) {
         }
         ExprKind::Field { base, .. }
         | ExprKind::Component { base, .. }
-        | ExprKind::Unary { operand: base, .. } => push_expr(work, *base),
+        | ExprKind::Unary { operand: base, .. }
+        | ExprKind::Try(base) => push_expr(work, *base),
         ExprKind::Index { base: a, index: b }
         | ExprKind::Binary { lhs: a, rhs: b, .. }
         | ExprKind::Range { lo: a, hi: b, .. } => {
@@ -878,6 +925,7 @@ fn drain_expr(work: &mut Vec<DropNode>, kind: ExprKind) {
             push_expr(work, *scrutinee);
             for arm in arms {
                 push_pattern(work, arm.pattern);
+                push_opt_expr(work, arm.guard.map(Box::new));
                 push_expr(work, arm.body);
             }
         }
@@ -890,9 +938,15 @@ fn drain_expr(work: &mut Vec<DropNode>, kind: ExprKind) {
             push_binders(work, binders);
             push_block(work, body);
         }
-        ExprKind::Closure { params, body } => {
+        ExprKind::Closure { params, ret, body, .. } => {
             for p in params {
-                push_type(work, p.ty);
+                push_pattern(work, p.pattern);
+                if let Some(ty) = p.ty {
+                    push_type(work, ty);
+                }
+            }
+            if let Some(r) = ret {
+                push_type(work, r);
             }
             push_expr(work, *body);
         }
@@ -916,12 +970,21 @@ fn drop_iter(first: DropNode) {
                     push_expr(&mut work, *lo);
                     push_expr(&mut work, *hi);
                 }
+                TypeExprKind::Fn { params, ret } => {
+                    for t in params {
+                        push_type(&mut work, t);
+                    }
+                    push_type(&mut work, *ret);
+                }
             },
             DropNode::Pattern(kind) => match kind {
                 PatternKind::Wild
                 | PatternKind::Path(_)
                 | PatternKind::Int(_)
                 | PatternKind::BitVec(_)
+                | PatternKind::Float(_)
+                | PatternKind::Char(_)
+                | PatternKind::Str(_)
                 | PatternKind::Bool(_) => {}
                 PatternKind::Positional(_, pats)
                 | PatternKind::Tuple(pats)
@@ -949,6 +1012,9 @@ impl Drop for Expr {
             ExprKind::Bool(_)
                 | ExprKind::Int(_)
                 | ExprKind::BitVec(_)
+                | ExprKind::Float(_)
+                | ExprKind::Char(_)
+                | ExprKind::Str(_)
                 | ExprKind::Path(_)
                 | ExprKind::SelfValue
                 | ExprKind::Hole
@@ -982,6 +1048,9 @@ impl Drop for Pattern {
                 | PatternKind::Path(_)
                 | PatternKind::Int(_)
                 | PatternKind::BitVec(_)
+                | PatternKind::Float(_)
+                | PatternKind::Char(_)
+                | PatternKind::Str(_)
                 | PatternKind::Bool(_)
         ) {
             drop_iter(DropNode::Pattern(std::mem::replace(&mut self.kind, PatternKind::Wild)));

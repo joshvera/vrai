@@ -452,7 +452,8 @@ fn cross_module_traits_expand_and_pin_cleanly() {
 
     let files = MemFiles(HashMap::from([("mem/db.spock", db_mod)]));
     let root = spock_types::SourceRoot::infer("mem/app.spock");
-    let entry = spock_types::Entry { path: "mem/app.spock", source: app_src, root: &root, files: &files };
+    let entry =
+        spock_types::Entry { path: "mem/app.spock", source: app_src, root: &root, files: &files };
     let parsed = spock_syntax::parse(app_src).expect("parses");
 
     let expanded = spock_types::models_in_entry(&parsed, entry);

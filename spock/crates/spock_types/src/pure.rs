@@ -302,7 +302,8 @@ impl<'f> Desugar<'f> {
         }
         match &t.kind {
             TypeExprKind::Range { .. } => true,
-            TypeExprKind::AnyTrait(..) => false,
+            // A law does not enumerate functions.
+            TypeExprKind::AnyTrait(..) | TypeExprKind::Fn { .. } => false,
             TypeExprKind::Tuple(ts) => ts.iter().all(|t| self.finite(t, depth + 1)),
             TypeExprKind::Path(p, args) => {
                 if p.segments.len() != 1 {
@@ -465,6 +466,10 @@ fn subst_ty(t: &TypeExpr, subst: &HashMap<String, TypeExpr>) -> TypeExpr {
         TypeExprKind::Tuple(ts) => {
             TypeExprKind::Tuple(ts.iter().map(|a| subst_ty(a, subst)).collect())
         }
+        TypeExprKind::Fn { params, ret } => TypeExprKind::Fn {
+            params: params.iter().map(|a| subst_ty(a, subst)).collect(),
+            ret: Box::new(subst_ty(ret, subst)),
+        },
         TypeExprKind::Range { .. } => t.kind.clone(),
     };
     TypeExpr { kind, span: t.span }
@@ -485,6 +490,7 @@ pub(crate) fn ty_text(t: &TypeExpr) -> String {
         TypeExprKind::AnyTrait(p, args) if args.is_empty() => format!("any {}", p.text()),
         TypeExprKind::AnyTrait(p, args) => format!("any {}<{}>", p.text(), list(args)),
         TypeExprKind::Tuple(ts) => format!("({})", list(ts)),
+        TypeExprKind::Fn { params, ret } => format!("fn({}) -> {}", list(params), ty_text(ret)),
         TypeExprKind::Range { lo, hi, inclusive } => {
             format!("{}{}{}", expr_text(lo), if *inclusive { "..=" } else { ".." }, expr_text(hi))
         }
@@ -601,6 +607,7 @@ fn law_method(law: &FnItem, self_ty: &TypeExpr) -> R<FnItem> {
         is_spec: false,
         kind: FnKind::Fn,
         name: Ident { text: format!("{LAW_PREFIX}{}", law.name.text), span: law.name.span },
+        type_params: Vec::new(),
         self_param: Some(SelfParam { mode: SelfMode::Move, span }),
         params,
         ret: law.ret.clone(),
@@ -711,6 +718,7 @@ fn law_items(
         is_spec: false,
         kind: FnKind::Action,
         name: ident("next", span),
+        type_params: Vec::new(),
         self_param: Some(SelfParam { mode: SelfMode::Move, span }),
         params: Vec::new(),
         ret: st_ty.clone(),
@@ -745,10 +753,11 @@ fn law_items(
             },
             s,
         );
-        let mut arms = vec![Arm { pattern: pat, body: call, span: s }];
+        let mut arms = vec![Arm { pattern: pat, guard: None, body: call, span: s }];
         if cases.len() > 1 {
             arms.push(Arm {
                 pattern: Pattern { kind: PatternKind::Wild, span: s },
+                guard: None,
                 body: ex(ExprKind::Bool(true), s),
                 span: s,
             });
@@ -765,6 +774,7 @@ fn law_items(
             is_spec: false,
             kind: FnKind::Fn,
             name: ident(&c.ctor, c.law.name.span),
+            type_params: Vec::new(),
             self_param: Some(SelfParam { mode: SelfMode::Move, span: s }),
             params: Vec::new(),
             ret: bool_ty.clone(),
@@ -816,6 +826,7 @@ fn law_items(
             is_spec: false,
             kind: FnKind::Action,
             name: ident(&init_name, m.name.span),
+            type_params: Vec::new(),
             self_param: None,
             params: Vec::new(),
             ret: st_ty.clone(),
@@ -933,7 +944,7 @@ impl Desugar<'_> {
                 let n = hi - lo + i64::from(*inclusive);
                 Some(n.max(0) as u128)
             }
-            TypeExprKind::AnyTrait(..) => None,
+            TypeExprKind::AnyTrait(..) | TypeExprKind::Fn { .. } => None,
             TypeExprKind::Tuple(ts) => prod(&mut ts.iter().map(rec)),
             TypeExprKind::Path(p, args) => {
                 if p.segments.len() != 1 {
@@ -1079,6 +1090,10 @@ fn walk_ty(t: &TypeExpr, f: &mut impl FnMut(&TypeExpr)) {
         TypeExprKind::Path(_, args)
         | TypeExprKind::AnyTrait(_, args)
         | TypeExprKind::Tuple(args) => args.iter().for_each(|a| walk_ty(a, f)),
+        TypeExprKind::Fn { params, ret } => {
+            params.iter().for_each(|a| walk_ty(a, f));
+            walk_ty(ret, f);
+        }
         TypeExprKind::Range { .. } => {}
     }
 }
@@ -1119,6 +1134,9 @@ fn expr_types(e: &Expr, f: &mut impl FnMut(&TypeExpr)) {
         ExprKind::Bool(_)
         | ExprKind::Int(_)
         | ExprKind::BitVec(_)
+        | ExprKind::Float(_)
+        | ExprKind::Char(_)
+        | ExprKind::Str(_)
         | ExprKind::Path(_)
         | ExprKind::SelfValue
         | ExprKind::Hole => {}
@@ -1162,7 +1180,7 @@ fn expr_types(e: &Expr, f: &mut impl FnMut(&TypeExpr)) {
             expr_types(base, f);
             expr_types(index, f);
         }
-        ExprKind::Unary { operand, .. } => expr_types(operand, f),
+        ExprKind::Unary { operand, .. } | ExprKind::Try(operand) => expr_types(operand, f),
         ExprKind::Binary { lhs, rhs, .. } | ExprKind::Range { lo: lhs, hi: rhs, .. } => {
             expr_types(lhs, f);
             expr_types(rhs, f);
@@ -1176,7 +1194,12 @@ fn expr_types(e: &Expr, f: &mut impl FnMut(&TypeExpr)) {
         }
         ExprKind::Match { scrutinee, arms } => {
             expr_types(scrutinee, f);
-            arms.iter().for_each(|a| expr_types(&a.body, f));
+            for a in arms {
+                if let Some(g) = &a.guard {
+                    expr_types(g, f);
+                }
+                expr_types(&a.body, f);
+            }
         }
         ExprKind::Block(b) | ExprKind::Within { body: b, .. } => block_types(b, f),
         ExprKind::Quant { binders, body, .. } => {
@@ -1194,8 +1217,11 @@ fn expr_types(e: &Expr, f: &mut impl FnMut(&TypeExpr)) {
             expr_types(set, f);
             block_types(outcome, f);
         }
-        ExprKind::Closure { params, body } => {
-            params.iter().for_each(|p| walk_ty(&p.ty, f));
+        ExprKind::Closure { params, ret, body, .. } => {
+            params.iter().filter_map(|p| p.ty.as_ref()).for_each(|t| walk_ty(t, f));
+            if let Some(r) = ret {
+                walk_ty(r, f);
+            }
             expr_types(body, f);
         }
     }

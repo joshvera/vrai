@@ -180,7 +180,8 @@ impl Program {
 
     fn inhabited_in(&self, ty: Ty, open: &mut Vec<TypeId>) -> Inhabited {
         match self.ty(ty) {
-            Type::Bool | Type::Int | Type::Nat | Type::BitVec(_) => Inhabited::Always,
+            Type::Bool | Type::Int | Type::Nat | Type::BitVec(_) | Type::Float(_) => Inhabited::Always,
+            Type::Char | Type::String => Inhabited::Always,
             Type::Set(_) | Type::Map(..) | Type::Seq(_) => Inhabited::Always,
             Type::Range { lo, hi } => Inhabited::Range { lo: *lo, hi: *hi },
             Type::Tuple(items) => Inhabited::all(

@@ -42,11 +42,24 @@ pub enum Kind {
     Map = 5,
     /// A fixed-width scalar: `[type_code, raw_bits]` (neither is a tagged word).
     BitVec = 6,
+    /// A UTF-8 string: `[byte_len, packed_le_u64s...]`.
+    String = 7,
+    /// A sized floating-point scalar: `[type_code, canonical_bits]`.
+    Float = 8,
 }
 
 impl Kind {
-    const ALL: [Kind; 7] =
-        [Kind::Big, Kind::Data, Kind::Tuple, Kind::Set, Kind::Seq, Kind::Map, Kind::BitVec];
+    const ALL: [Kind; 9] = [
+        Kind::Big,
+        Kind::Data,
+        Kind::Tuple,
+        Kind::Set,
+        Kind::Seq,
+        Kind::Map,
+        Kind::BitVec,
+        Kind::String,
+        Kind::Float,
+    ];
 
     pub fn tag(self) -> Tag {
         match self {
@@ -57,6 +70,8 @@ impl Kind {
             Kind::Seq => Tag::Seq,
             Kind::Map => Tag::Map,
             Kind::BitVec => Tag::BitVec,
+            Kind::String => Tag::String,
+            Kind::Float => Tag::Float,
         }
     }
 }

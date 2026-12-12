@@ -156,7 +156,10 @@ def trFairIn (sp : Steps) : Nat → (Γ : TyEnv) → Cx → SExpr → E (List (T
         let key := pathKey cx.st cx.unit p
         let act ← inlineA 1000 .empty Γ cx _ sp.alg key (some (.mk .selfValue sp')) [] sp.out
         return [⟨strong, act⟩]
-      | .mk (.closure [.mk x _ _] body) _ =>
+      | .mk (.closure _ ps none body) _ =>
+        let some [x] := _root_.Surface.Closure.names ps
+          | throw "translator: fairness: a closure over one state"
+        let body := _root_.Surface.Closure.body body
         let act ← trA 1000 .empty Γ (cx.bindVar x.text "self") _ sp.alg sp.out body
         return [⟨strong, act⟩]
       | _ => throw "translator: fairness: not an action or a closure over the state"

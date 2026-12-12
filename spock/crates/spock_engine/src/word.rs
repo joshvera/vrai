@@ -34,6 +34,12 @@ pub enum Tag {
     Map = 9,
     /// A fixed-width scalar, in the store.
     BitVec = 10,
+    /// A Unicode scalar value, unboxed in the payload.
+    Char = 11,
+    /// A UTF-8 string, packed in the store.
+    String = 12,
+    /// A sized floating-point scalar (`f8`, `f16`, `f32`, `f64`), in the store.
+    Float = 13,
 }
 
 const TAG_SHIFT: u32 = 56;
@@ -78,6 +84,11 @@ impl Word {
         Word(((Tag::Ctor as u64) << TAG_SHIFT) | ((ty as u64) << 32) | index as u64)
     }
 
+    /// A Unicode scalar character, unboxed in the payload.
+    pub const fn char(c: char) -> Word {
+        Word(((Tag::Char as u64) << TAG_SHIFT) | (c as u32 as u64))
+    }
+
     /// A word of raw bits: a large integer's, inside its store entry. Never a value.
     pub(crate) const fn from_bits(bits: u64) -> Word {
         Word(bits)
@@ -101,6 +112,9 @@ impl Word {
             8 => Tag::Seq,
             9 => Tag::Map,
             10 => Tag::BitVec,
+            11 => Tag::Char,
+            12 => Tag::String,
+            13 => Tag::Float,
             tag => unreachable!("a word with tag {tag}"),
         }
     }
@@ -116,6 +130,12 @@ impl Word {
     /// The integer in the payload, if the word is a small integer.
     pub fn as_small(self) -> Option<i64> {
         (self.tag() == Tag::Int).then_some(((self.0 << 8) as i64) >> 8)
+    }
+
+    /// The Unicode scalar value in the payload of a `Tag::Char` word.
+    pub fn as_char(self) -> char {
+        debug_assert_eq!(self.tag(), Tag::Char);
+        char::from_u32(self.0 as u32).expect("Tag::Char word holds a valid Unicode scalar")
     }
 
     /// The index of an atom or of a constructor.

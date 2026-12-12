@@ -210,14 +210,17 @@ pub fn run(args: TraceArgs) -> ExitCode {
     let trace_arg = args.trace.as_deref().unwrap_or("-");
     let from_stdin = trace_arg == "-";
     let path = if from_stdin { "<stdin>" } else { trace_arg };
+    let color = !args.json && in_color(&std::io::stderr());
     let cannot = |message: &str, location: Option<json::Location>, text: &str| {
         if args.json {
             println!("{}", json::trace_error(spec, model, Some(path), false, message, location));
+            eprintln!("{}", crate::json_stderr_diagnostic(spec, model, message, text));
+        } else {
+            eprint!("{text}");
         }
-        eprint!("{text}");
         ExitCode::from(SPEC_ERROR)
     };
-    let (source, program) = match load_with_root(spec, model, args.root.as_deref()) {
+    let (source, program) = match load_with_root(spec, model, args.root.as_deref(), color) {
         Ok(loaded) => loaded,
         Err(not) => return cannot(&not.message, not.location, &not.text),
     };
@@ -241,8 +244,7 @@ pub fn run(args: TraceArgs) -> ExitCode {
     let (trace, probes) = match read {
         Ok(read) => read,
         Err(diagnostics) => {
-            let out =
-                spock_report::diagnostics(&diagnostics, path, &text, in_color(&std::io::stderr()));
+            let out = spock_report::diagnostics(&diagnostics, path, &text, color);
             let first = &diagnostics[0];
             return cannot(&first.message, Some(location(path, &text, first.span)), &out);
         }

@@ -692,11 +692,12 @@ def trArms : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (τ : Ty) → (t
     Tm Φ Γ (Front.sumTy (ctors.map (·.2))) → E (Tm Φ Γ τ)
   | 0, _, _, _, _, _, _, _, _, _ => fuelErr
   | fuel + 1, Φ, Γ, cx, τ, tmp, pv, arms, ctors, s => do
+    if arms.any (fun (.mk _ g _ _) => g.isSome) then throw "translator: a match guard isn't translated yet"
     -- The arm of constructor `k` with payload type `p`, under `Γ'` with its variable bound.
     let branch (Γ' : TyEnv) (k : String × List _root_.Surface.Check.Field) (p : Ty) :
         E ((x : Var) × Tm Φ (Γ'.extend x p) τ) := do
       let names := k.2.map (·.name)
-      let some (binds, body) := arms.findSome? fun (.mk pat body _) =>
+      let some (binds, body) := arms.findSome? fun (.mk pat _ body _) =>
           (patBinds k.1 names fuel pat).map (·, body)
         | throw s!"translator: a match without an arm for {k.1}"
       let binds ← binds
@@ -724,9 +725,10 @@ def trArmsSeq : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (τ : Ty) →
   | fuel + 1, Φ, Γ, cx, τ, c, sty, v, arms => do
     match arms with
     | [] => return Tm.mapIdx (Tm.mapEmpty .bool τ) (Tm.boolLit false)
-    | .mk (.mk (.or alts) _) body asp :: rest =>
-      trArmsSeq fuel Φ Γ cx τ c sty v (alts.map (_root_.Surface.Arm.mk · body asp) ++ rest)
-    | .mk pat body _ :: rest =>
+    | .mk _ (some _) _ _ :: _ => throw "translator: a match guard isn't translated yet"
+    | .mk (.mk (.or alts) _) none body asp :: rest =>
+      trArmsSeq fuel Φ Γ cx τ c sty v (alts.map (_root_.Surface.Arm.mk · none body asp) ++ rest)
+    | .mk pat none body _ :: rest =>
       let r ← matchPat fuel cx pat c sty v
       let b ← wrapLets r.lets Γ fun Γ' => trAt fuel Φ Γ' r.cx τ body
       if r.isTrue then return b
@@ -1321,12 +1323,13 @@ def trMatchA : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv →
     let Γs := Γ.extend sv s.ty
     -- A match whose arms are constructors with variables; otherwise arm by arm.
     let flat : E (F Γ) := do
+      if arms.any (fun (.mk _ g _ _) => g.isSome) then throw "translator: a match guard isn't translated yet"
       let ctors ← cx.ctorInfo c
       let pts ← cx.payloadTys c
       let sty := Front.sumTy pts
       let svO : Open Φ sty := fun Γ' => varAt sv sty
       let branches ← ctors.zipIdx.mapM fun ((name, fs), i) => do
-        let some (binds, body) := arms.findSome? fun (.mk pat body _) =>
+        let some (binds, body) := arms.findSome? fun (.mk pat _ body _) =>
             (patBinds name (fs.map (·.name)) fuel pat).map (·, body)
           | throw s!"translator: a match without an arm for {name}"
         let binds ← binds
@@ -1354,9 +1357,10 @@ def trArmsSeqA : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv �
   | fuel + 1, Φ, Γ, cx, F, alg, out, c, sty, v, arms => do
     match arms with
     | [] => return alg.req (Tm.unreachable .bool) (alg.any [])
-    | .mk (.mk (.or alts) _) body asp :: rest =>
-      trArmsSeqA fuel Φ Γ cx F alg out c sty v (alts.map (_root_.Surface.Arm.mk · body asp) ++ rest)
-    | .mk pat body _ :: rest =>
+    | .mk _ (some _) _ _ :: _ => throw "translator: a match guard isn't translated yet"
+    | .mk (.mk (.or alts) _) none body asp :: rest =>
+      trArmsSeqA fuel Φ Γ cx F alg out c sty v (alts.map (_root_.Surface.Arm.mk · none body asp) ++ rest)
+    | .mk pat none body _ :: rest =>
       let r ← matchPat fuel cx pat c sty v
       let b ← wrapLetsA alg r.lets Γ fun Γ' => trA fuel Φ Γ' r.cx F alg out body
       if r.isTrue then return b

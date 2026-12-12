@@ -30,9 +30,9 @@ TARGETS = {
 }
 ARCHIVES = {f"spock-{t}.{'zip' if 'windows' in t else 'tar.gz'}" for t in TARGETS}
 SUMS = "SHA256SUMS.txt"
-NPM = ("spock-cli", "vitest-spock")
+NPM = ("spock-cli", "vitest-spock", "tear-spock")
 CRATES = ("spock-cli", "spock_cache", "spock_check", "spock_engine", "spock_gpu",
-          "spock_ir", "spock_lsp", "spock_report", "spock_smt", "spock_syntax", "spock_trace", "spock_types")
+          "spock_ir", "spock_lsp", "spock_report", "spock_smt", "spock_syntax", "spock_trace", "spock_types", "tear_spock")
 MIB = 1024 * 1024
 
 

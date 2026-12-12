@@ -717,10 +717,15 @@ def fairnessInAt (fuel : Nat) (e : Expr) (state : Ty) (depth : Nat) : M Unit := 
         | some (.action ps _) => if ps == [state] then pure () else
             err a.sp s!"{pathText ap} isn't an action of `self` alone"
         | _ => err a.sp s!"{pathText ap} isn't an action of `self` alone"
-      | .closure ps body => liftAction ps body state
-      | _ => err a.sp "a fairness takes an action: `State::next` or `|s: State| s.step(p)`"
+      | .closure _ cps r b =>
+        let some (ps, body) := Closure.simple cps r b
+          | err a.sp "a fairness's closure names each parameter with its type: `fn(s: State) { s.step(p) }`"
+        liftAction ps body state
+      | _ => err a.sp "a fairness takes an action: `State::next` or `fn(s: State) { s.step(p) }`"
       if let some c := changesArg then
-        let .closure ps body := c.k | err c.sp "changes takes a closure: `|s: State| (s.x, s.y)`"
+        let .closure _ cps r b := c.k | err c.sp "changes takes a closure: `fn(s: State) { (s.x, s.y) }`"
+        let some (ps, body) := Closure.simple cps r b
+          | err c.sp "changes's closure names its parameter with its type: `fn(s: State) { (s.x, s.y) }`"
         if ps.length != 1 then err c.sp "changes takes one state"
         withBody (freshBody .formula) (liftFn ps body state none "view")
     | _ => match (← get).callables.get? (← qualify p) with
@@ -836,7 +841,9 @@ def temporalAt (fuel : Nat) (e : Expr) (state : Ty) (depth : Nat) (around : Bool
       return if qu == .all then .all inner else .any inner
   | .any (_ :: _) _ => err e.sp "`any` chooses steps, in an action; for a Boolean quantifier write `exists x: T { .. }`"
   | .block (.mk [] tail _) => temporal tail state depth around changes
-  | .closure ps body =>
+  | .closure _ cps r b =>
+    let some (ps, body) := Closure.simple cps r b
+      | err e.sp "a predicate's closure names each parameter with its type: `fn(s: State) { .. }`"
     if ps.length == 2 && !around then
       err e.sp "a step predicate in a temporal formula needs `always` or `eventually` around it, as TLA+'s `[][A]_v` and `<><<A>>_v`"
     let caps ← captures body

@@ -418,6 +418,12 @@ impl<'a> Spec<'a> {
         assert_conforms(self.path, self.model, trace)
     }
 
+    /// Start a deterministic [`crate::turmoil::Simulation`] checked against this spec.
+    #[cfg(feature = "turmoil")]
+    pub fn turmoil(&self) -> crate::turmoil::Simulation<'a> {
+        crate::turmoil::Simulation::new(*self)
+    }
+
     /// Asserts that `trace` is rejected by this spec (useful for negative conformance tests).
     #[track_caller]
     pub fn assert_diverges(&self, trace: &impl AsTrace) -> Rejected {

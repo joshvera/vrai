@@ -115,6 +115,8 @@ def matchPat {Φ} : Nat → Cx → _root_.Surface.Pattern → (c : CTy) → (τ 
     | .bool b =>
       return { cond := fun Γ => do return Tm.eq (← (← v Γ).at? .bool "a boolean") (Tm.boolLit b),
                isTrue := false, lets := [], cx }
+    | .float _ | .char _ | .str _ =>
+      throw "translator: a float, char or string pattern isn't translated yet"
     | .path p =>
       match ← ctorOf cx c p, p.segments with
       | some (i, fs, pts), _ => payload fuel cx tmp pts i fs [] τ v

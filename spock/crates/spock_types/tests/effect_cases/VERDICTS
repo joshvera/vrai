@@ -21,10 +21,10 @@ c_one_of_set	walk	`one_of` over a set that may be empty after an operation: an a
 c_one_of_set	typed	cannot choose from a set (`one_of`) after consuming trait action `Bag::send`: an empty set would discard the effect
 c_refutable_nested	both	a refutable `let` after an operation: an action that has done an operation must finish, so failures after the first operation are results, matched with `match`
 c_refutable_nested	walk	a refutable `let` after an operation: an action that has done an operation must finish, so failures after the first operation are results, matched with `match`
-c_refutable_nested	typed	a `let` binds a name or a tuple of names; use `match` for the rest
-c_refutable_result	both	a `let` binds a name or a tuple of names; use `match` for the rest
-c_refutable_result	walk	a `let` binds a name or a tuple of names; use `match` for the rest
-c_refutable_result	typed	a `let` binds a name or a tuple of names; use `match` for the rest
+c_refutable_nested	typed	a `let` binds a name, tuple, or struct; use `match` for the rest
+c_refutable_result	both	a `let` binds a name, tuple, or struct; use `match` for the rest
+c_refutable_result	walk	a `let` binds a name, tuple, or struct; use `match` for the rest
+c_refutable_result	typed	a `let` binds a name, tuple, or struct; use `match` for the rest
 c_require_let	both	`require let` after an operation: an action that has done an operation must finish, so failures after the first operation are results, matched with `match`
 c_require_let	walk	`require let` after an operation: an action that has done an operation must finish, so failures after the first operation are results, matched with `match`
 c_require_let	typed	cannot guard with `require` after consuming trait action `Bag::send`; handle its result explicitly with `match` or `if`

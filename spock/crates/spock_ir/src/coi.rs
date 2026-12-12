@@ -225,7 +225,10 @@ impl<'p> CoiAnalyzer<'p> {
             | ExprKind::Atom(_, _)
             | ExprKind::Const(_)
             | ExprKind::Local(_)
-            | ExprKind::BitVec(_) => {}
+            | ExprKind::BitVec(_)
+            | ExprKind::Float(_)
+            | ExprKind::Char(_)
+            | ExprKind::Str(_) => {}
             ExprKind::Unary(_, e) | ExprKind::Field(e, _) | ExprKind::Component(e, _) => {
                 self.mark_expr_reads(e, state_locals, seen_fns);
             }
@@ -559,13 +562,15 @@ impl<'p> CoiAnalyzer<'p> {
         };
         match self.p.ty(fty) {
             Type::Bool | Type::Int => true,
-            Type::Def(tid) => matches!(
-                self.p.types[tid.index()].kind,
-                TypeDefKind::Atoms(_) | TypeDefKind::Abstract
-            ) || matches!(
-                &self.p.types[tid.index()].kind,
-                TypeDefKind::Variant(ctors) if ctors.iter().all(|c| c.fields.is_empty())
-            ),
+            Type::Def(tid) => {
+                matches!(
+                    self.p.types[tid.index()].kind,
+                    TypeDefKind::Atoms(_) | TypeDefKind::Abstract
+                ) || matches!(
+                    &self.p.types[tid.index()].kind,
+                    TypeDefKind::Variant(ctors) if ctors.iter().all(|c| c.fields.is_empty())
+                )
+            }
             Type::Range { .. } => {
                 let Some((lo, hi)) = range_bounds(self.p, fty) else {
                     return false;
@@ -708,7 +713,8 @@ impl<'p> CoiAnalyzer<'p> {
                 writes_live
             }
             ExprKind::Update { base, updates } if base.ty == self.state_ty => {
-                let mut writes_live = if matches!(base.kind, ExprKind::Local(l) if state_locals.contains(&l)) {
+                let mut writes_live = if matches!(base.kind, ExprKind::Local(l) if state_locals.contains(&l))
+                {
                     false
                 } else {
                     self.propagate_yield_expr(base, state_locals, let_deps)
@@ -819,7 +825,13 @@ impl<'p> CoiAnalyzer<'p> {
                 }
                 if !callee_state.is_empty() && seen_fns.insert(*fid) {
                     let empty = HashMap::new();
-                    self.collect_expr_deps_inner(&callee.body, &callee_state, &empty, seen_fns, out);
+                    self.collect_expr_deps_inner(
+                        &callee.body,
+                        &callee_state,
+                        &empty,
+                        seen_fns,
+                        out,
+                    );
                 }
             }
             ExprKind::Enabled(..) => {
@@ -837,7 +849,10 @@ impl<'p> CoiAnalyzer<'p> {
             | ExprKind::Int(_)
             | ExprKind::Atom(_, _)
             | ExprKind::Const(_)
-            | ExprKind::BitVec(_) => {}
+            | ExprKind::BitVec(_)
+            | ExprKind::Float(_)
+            | ExprKind::Char(_)
+            | ExprKind::Str(_) => {}
             ExprKind::Unary(_, e) | ExprKind::Field(e, _) | ExprKind::Component(e, _) => {
                 self.collect_expr_deps_inner(e, state_locals, let_deps, seen_fns, out);
             }
@@ -1071,7 +1086,9 @@ fn expr_can_fail_inner(p: &Program, expr: &Expr, seen_fns: &mut HashSet<FnId>) -
 fn expr_is_small_int(p: &Program, e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Int(v) => v.abs() <= 1_000_000,
-        _ => matches!(range_bounds(p, e.ty), Some((lo, hi)) if lo.abs() <= 1_000_000 && hi.abs() <= 1_000_000),
+        _ => {
+            matches!(range_bounds(p, e.ty), Some((lo, hi)) if lo.abs() <= 1_000_000 && hi.abs() <= 1_000_000)
+        }
     }
 }
 
@@ -1106,10 +1123,28 @@ fn expr_in_range(
         }
         ExprKind::If { cond, then, otherwise } => {
             let then_ok = expr_in_range_under_cond(
-                p, cond, true, then, lo, hi, state_ty, state_locals, field_ranges, local_defs,
+                p,
+                cond,
+                true,
+                then,
+                lo,
+                hi,
+                state_ty,
+                state_locals,
+                field_ranges,
+                local_defs,
             );
             let else_ok = expr_in_range_under_cond(
-                p, cond, false, otherwise, lo, hi, state_ty, state_locals, field_ranges, local_defs,
+                p,
+                cond,
+                false,
+                otherwise,
+                lo,
+                hi,
+                state_ty,
+                state_locals,
+                field_ranges,
+                local_defs,
             );
             then_ok && else_ok
         }
@@ -1460,7 +1495,9 @@ fn rewrite_step(
 fn pat_mentions_ctor(pat: &Pattern) -> bool {
     match pat {
         Pattern::Ctor(_, _, _) => true,
-        Pattern::Tuple(ps) | Pattern::Or(ps) => ps.iter().any(pat_mentions_ctor),
+        Pattern::Struct(_, ps) | Pattern::Tuple(ps) | Pattern::Or(ps) => {
+            ps.iter().any(pat_mentions_ctor)
+        }
         _ => false,
     }
 }
@@ -1542,7 +1579,10 @@ fn rewrite_expr(
         | ExprKind::Atom(_, _)
         | ExprKind::Const(_)
         | ExprKind::Local(_)
-        | ExprKind::BitVec(_) => {}
+        | ExprKind::BitVec(_)
+        | ExprKind::Float(_)
+        | ExprKind::Char(_)
+        | ExprKind::Str(_) => {}
         ExprKind::Unary(_, e) | ExprKind::Field(e, _) | ExprKind::Component(e, _) => {
             rewrite_expr(p, e, state_ty, state_ty_id, live_fields, old_to_new, ok);
         }

@@ -418,7 +418,8 @@ fn code_of(
         Type::Seq(_) => coded(Small::None, &[Tag::Seq]),
         Type::Tuple(_) => coded(Small::None, &[Tag::Tuple]),
         Type::BitVec(_) => coded(Small::None, &[Tag::BitVec]),
-        Type::Int | Type::Nat => Code::Raw,
+        // A float or string is a stored word, and a char's word is its scalar: as an `Int`.
+        Type::Int | Type::Nat | Type::Float(_) | Type::Char | Type::String => Code::Raw,
     }
 }
 
