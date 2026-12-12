@@ -1,0 +1,25 @@
+name: release evidence
+# Run manually on a candidate before tagging. Tag and publication events audit
+# the actual release commit. A publisher must require this check before publishing.
+on:
+  workflow_dispatch:
+  push:
+    tags: ['**']
+  release:
+    types: [published]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  evidence:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: require full evidence for the checked-out commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 ci/release_evidence.py "$(git rev-parse HEAD)"

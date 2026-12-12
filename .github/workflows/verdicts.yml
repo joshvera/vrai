@@ -5,7 +5,7 @@ name: verdicts
 # model. Verdicts must agree, and where both are safe and nothing is reduced, so must distinct
 # states, generated transitions and depth. Lean's timeouts (120 s) are counted, not agreement;
 # the floor is on agreeing models (208 of 238 locally on Dec 11).
-# Pull requests and pushes to main run the 62-model subset of ci/verdicts_quick.txt through
+# Pull requests and pushes to main run ci/verdicts_quick.txt plus eight rotating models through
 # gate.yml, which holds its paths, on the gate's runner. The full set (about 40 minutes of Lean)
 # is not a gate: it runs here on pushes to main that touch these paths, and by hand, on a
 # GitHub-hosted runner.
@@ -45,7 +45,9 @@ jobs:
           cargo +1.97 build -q --release --locked --bin spock
           # spock_types' own `ast_dump` example writes the source graphs the typed translator reads.
           cargo +1.97 build -q --release --locked -p spock_types --example ast_dump
-          ./target/release/examples/ast_dump $(find specs examples -name '*.spock' | sort) > ../graphs.jsonl
+          find specs examples -name '*.spock' -print0 | sort -z > ../specs.list
+          mapfile -d '' -t specs < ../specs.list
+          ./target/release/examples/ast_dump "${specs[@]}" > ../graphs.jsonl
           cd .. && python3 ci/elabdiff.py graphs graphs.jsonl src
       - name: build the pipeline executable
         working-directory: formal/Pipeline
@@ -56,11 +58,18 @@ jobs:
           (cd formal/Pipeline && lake env lean --run scripts/counts.lean ../../spock-counts.jsonl)
       - name: spock check's verdicts and counts against Lean's on every model the typed translator accepts
         run: |
-          if [ "$FULL" = true ]; then subset="--min-agree 195"
-          else subset="--models ci/verdicts_quick.txt --min-agree $(grep -vc '^#' ci/verdicts_quick.txt)"; fi
+          if [ "$FULL" = true ]; then
+            subset=(--min-agree 195)
+          else
+            floor=$(python3 ci/verdicts_quick.py select "$GITHUB_SHA" formal/Pipeline/.lake/build/bin/pipeline src selected.txt)
+            subset=(--models selected.txt --min-agree "$floor")
+          fi
           python3 ci/elabdiff.py verdicts formal/Pipeline/.lake/build/bin/pipeline src \
             spock/target/release/spock work-verdicts --timeout 120 --jobs 4 \
-            --allow ci/verdicts_allow.txt --refused ci/elab_refused.txt $subset
+            --allow ci/verdicts_allow.txt --refused ci/elab_refused.txt "${subset[@]}"
+          if [ "$FULL" != true ]; then
+            python3 ci/verdicts_quick.py check work-verdicts/verdicts.json
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
