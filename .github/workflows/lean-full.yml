@@ -1,0 +1,70 @@
+# The full formal/Pipeline Lean build (lake build, Pipeline.Proofs.Big, axiom audit, generated
+# proof-certificate modules, the pipeline executable) on a pushed lane branch, so that lanes
+# need no build slot on a developer machine. Not a gate: gate.yml does not call it, the main
+# ruleset does not require it, and it runs on GitHub's runners, not the gate's (Jog), so it never
+# delays a merge. Review a lane's run before merging its pull request; pipeline.yml runs the same
+# build, and the differential checks after it, nightly on main.
+#
+# Runs on a push to a codex/** or claude/** branch that touches formal/ (or this build's own
+# files), and by hand on any branch. A newer push to the same branch cancels the older run, and a
+# tree whose files already passed skips the build (ci/memo.py, keyed on every file but those
+# the build cannot read: spock/, ci/, tlc/, tools/, and the Lake packages Pipeline does not require). Lake restores main's nightly build (pipeline.yml)
+# and rebuilds only what the branch changed.
+name: lean-full
+
+on:
+  push:
+    branches: ["codex/**", "claude/**"]
+    paths:
+      - "formal/**"
+      - ".github/actions/lean/**"
+      - ".github/actions/pipeline-build/**"
+      - ".github/workflows/lean-full.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: lean-full-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  memo:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      hit: ${{ steps.memo.outputs.hit }}
+      artifact: ${{ steps.memo.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: memo
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          python3 ci/memo.py lookup --suite lean-full
+          --exclude spock --exclude ci --exclude tlc --exclude tools
+          --exclude formal/Discipline --exclude formal/Interop
+
+  build:
+    needs: memo
+    if: needs.memo.outputs.hit != 'true'
+    # 16 GB on a public repository (Proofs.ElabWider OOMs at 8 GB); free, and not the gate's runners.
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+      # Restore only: a lane's Lake build saved per branch would evict the gate's caches (10 GB
+      # per repository), and the gate's speed is what merges wait on.
+      - uses: ./.github/actions/pipeline-build
+        with:
+          save-cache: "false"
+      - name: remember that these inputs passed (ci/memo.py)
+        run: echo "${{ github.repository }} run ${{ github.run_id }} ${{ github.sha }}" > memo.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ needs.memo.outputs.artifact }}
+          path: memo.txt
+          retention-days: 90
