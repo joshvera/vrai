@@ -1,0 +1,28 @@
+# Build the experimental adapter in fresh private scratch.
+build scratch repo="/Users/vera/github/conformance-testbed":
+    #!/bin/bash
+    set -euo pipefail
+    umask 077
+    root=$(cd "{{scratch}}" && pwd -P)
+    [[ "$root" == /private/tmp/* ]]
+    mkdir "$root/tree"
+    git --no-replace-objects -C "{{repo}}" archive 3c672a881c9f5ded920aeb90b56f5dba8e2634f0 | tar -xf - -C "$root/tree"
+    mkdir "$root/tree/adapter"
+    cp Cargo.toml driver.rs "$root/tree/adapter/"
+    cd "$root/tree"
+    sed -i.bak 's/^members = \[/members = ["adapter", /' Cargo.toml
+    printf '\n[[package]]\nname = "walk-replay-dw"\nversion = "0.1.0"\ndependencies = [\n "harness",\n "kvs-driver",\n "paxos-driver",\n "serde",\n "serde_json",\n "two-phase-driver",\n]\n' >> Cargo.lock
+    cargo +1.97 build --release --locked --offline -p walk-replay-dw --target-dir "$root/target"
+    shasum -a 256 "$root/target/release/walk-replay-dw" | tee "$root/adapter.sha256"
+
+# Replay all frozen walks and their probes. JSON Lines on success.
+replay scratch spock adapter_sha flag:
+    @PYTHONOPTIMIZE=2 python3 -B replay.py "{{flag}}" "{{scratch}}" "{{spock}}" "{{adapter_sha}}"
+
+# Recompute the experimental replay pins from the pinned generated driver inputs.
+probe-pins flag repo="/Users/vera/github/conformance-testbed":
+    @PYTHONOPTIMIZE=2 python3 -B probe_pins.py "{{flag}}" "{{repo}}"
+
+# Experimental publication controls run the replay recipe with a fault at a subprocess boundary.
+control scratch spock adapter_sha flag case="all" runner=".":
+    @PYTHONOPTIMIZE=2 python3 -B controls.py "{{flag}}" "{{scratch}}" "{{spock}}" "{{adapter_sha}}" "{{case}}" "{{runner}}"
