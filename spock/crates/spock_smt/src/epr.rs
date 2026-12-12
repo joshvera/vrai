@@ -44,6 +44,22 @@ pub(crate) enum EprStatus {
     Fallback,
 }
 
+/// An unconditional init branch suffices for every valuation if its result
+/// cannot be excluded by a state type or a constraint. Check before projection.
+pub(crate) fn init_trivially_nonempty(program: &Program) -> bool {
+    if !program.model.constraints.is_empty() {
+        return false;
+    }
+    let restricted = crate::encode::typeok_flags(program);
+    if program.state_fields().iter().any(|field| restricted[field.ty.index()]) {
+        return false;
+    }
+    // IR totality follows action calls, requires a total alternative in
+    // `any`, rejects possibly empty domains and checks both sides of every
+    // guard or match (a failed pattern or require lowers to Step::Stop).
+    program.compute_total_actions().contains(&program.model.init)
+}
+
 /// Attempts to prove `program`'s model completely in-process via EPR + CDCL + RUP.
 pub(crate) fn try_prove(program: &Program, check_vacuity: bool) -> EprStatus {
     // Temporal properties (liveness/refinement lowering) fall back to SMT for now.

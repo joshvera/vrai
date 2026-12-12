@@ -12,7 +12,8 @@ usage: elabdiff.py graphs  GRAPHS_JSONL... SRC_DIR
        elabdiff.py refines PIPELINE SRC_DIR IR_DIR SPOCK_DIR EXPECTED [--max-states N]
        elabdiff.py effects PIPELINE SRC_DIR IR_DIR SPOCK_DIR EXPECTED [--max-states N]
                            [--samples K]
-       elabdiff.py props   PIPELINE SRC_DIR SPOCK_DIR EXPECTED [--spock-bin BIN]
+       elabdiff.py props   PIPELINE SRC_DIR SPOCK_DIR EXPECTED --spock-bin BIN --exporter DUMP [--only SUBSTR]
+       elabdiff.py props-inventory (--write | --base REV)
        elabdiff.py verdicts PIPELINE SRC_DIR SPOCK_BIN WORK --min-agree N [--timeout S]
                            [--allow FILE] [--spock DIR] [--only SUBSTR] [--jobs J]
                            [--models FILE] [--refused LEDGER]
@@ -46,17 +47,18 @@ effects  M11, the effect form (`Tr.trFx`: operations kept, the handler apart) of
          `pipeline fxdiff` / `fxrefdiff` (the effect form with its handler substituted, against
          spock's IR) must find no mismatch. `no ir`: spock refuses the file. Fails on a model
          of these files, or a file of examples/effects, that EXPECTED does not list.
-props    S3b, temporal properties: for each model of EXPECTED (`spec model | name: verdict, ..`),
-         `pipeline props` must give each property the listed verdict (`holds`, `not shown`,
-         `not a checked shape`, or `not modelled: REASON`). With --spock-bin, `spock check
-         --ignore-expect` runs the same model, and a property Lean proves that spock reports
-         violated (or a model whose properties all hold, which spock fails) is a failure; a
-         property spock passes and the checker does not show is reported.
+props    S3b, full temporal accounting across specs and examples. Re-export with
+         surface_ast_dump --inventory, reconcile the split graphs and Lean census,
+         then compare both checkers with EXPECTED. --only is investigative.
+         --inventory-base REV also checks the generated headline inventory and losses.
+props-inventory  Regenerate from the reviewed ledger or check it against a git base.
+         Use --write after updating the ledger, then --base origin/main before submitting.
 verdicts the binary users run against Lean, on every model the translator accepts: `spock check
          --json` (the JIT, the VM, and the JIT with `--reduce`) and `pipeline verdict`, which is `SafeC` by
-         `checkTreeC_sound` or `¬ SafeC` by `refuteCB_sound`. The verdicts must agree, and
-         where both are safe and nothing is reduced, so must the distinct states, generated
-         transitions and depth (not under a symmetry, which spock counts by representatives).
+         `checkTreeC_sound` or `¬ SafeC` by `refuteCB_sound` or `initialChecksC_complete`.
+         Matching empty-init errors are counted apart from safety agreements. Verdicts must agree, and
+         for complete, unreduced safe searches so must the distinct states, generated transitions
+         and depth (not under a symmetry, which spock counts by representatives).
          Lean's `unknown` (search limits, timeout), spock's timeouts and `partial` (spock
          stopped at a failed `refines`, see `refinement_failed`) are counted apart,
          never as agreement; a disagreement is re-run in fresh processes. Fails on any
@@ -192,7 +194,8 @@ def split_graphs(lines, out):
         j = json.loads(line)
         if "error" in j:
             continue
-        open(os.path.join(out, stem(j["entry"]) + ".json"), "w").write(line.rstrip("\n") + "\n")
+        with open(os.path.join(out, stem(j["entry"]) + ".json"), "w") as graph:
+            graph.write(line.rstrip("\n") + "\n")
         entries.append(j["entry"])
     return entries
 
@@ -323,48 +326,14 @@ def refines(a):
     sys.exit(1 if bad else 0)
 
 def props(a):
-    bad = 0
-    for line in open(a.expected):
-        line = line.strip()
-        if not line or line.startswith("#"):
-            continue
-        sm, want = (x.strip() for x in line.split("|", 1))
-        spec, model = sm.split()
-        ast = os.path.join(a.ast, stem(spec) + ".json")
-        t0 = time.time()
-        r = run([a.pipeline, "props", ast, model])
-        try:
-            out = json.loads(r.stdout.strip().splitlines()[-1])
-        except (IndexError, ValueError):
-            out = {"rejected": r.stderr[-300:]}
-        got = ", ".join(f"{q['property']}: {q['verdict']}" for q in out.get("properties", [])) \
-            if "properties" in out else json.dumps(out)
-        note = ""
-        if got != want:
-            bad += 1
-            note = f"; EXPECTED {want}"
-        if a.spock_bin and "properties" in out:
-            sr = subprocess.run(
-                [os.path.abspath(a.spock_bin), "check", spec, "--model", model, "--json",
-                 "--ignore-expect", "--no-cache"], capture_output=True, text=True, cwd=a.spock)
-            outs = [json.loads(l) for l in sr.stdout.splitlines() if l.startswith("{")]
-            o = [x["outcome"] for x in outs if x.get("model") == model]
-            kind = o[0].get("kind") if o else "?"
-            name = o[0].get("name", "") if o else ""
-            violated = name.split("::")[-1] if kind == "property" else None
-            held = [q["property"] for q in out["properties"] if q["verdict"] == "holds"]
-            if name.startswith("refines "):
-                # a refinement's synthesized property: `pipeline refine` decides it, not `props`
-                note += f"; spock: {kind} {name} (a refinement, not compared)"
-            elif violated in held or (out.get("ok") and kind != "ok"):
-                bad += 1
-                note += f"; DISAGREES with spock: {kind} {violated or ''}"
-            elif kind == "ok" and any(q["verdict"] == "not shown" for q in out["properties"]):
-                note += "; spock: ok (the checker is not complete)"
-            else:
-                note += f"; spock: {kind} {violated or ''}".rstrip()
-        print(f"{spec} {model}: {got}{note} [{time.time() - t0:.1f} s]", flush=True)
-    sys.exit(1 if bad else 0)
+    from props import check_inventory, compare, expectations
+    try:
+        if a.cmd == "props-inventory":
+            check_inventory(a.expected, expectations(a.expected, None), a.inventory_base, a.write)
+        else:
+            compare(a, stem)
+    except (ValueError, KeyError, TypeError, OSError) as e:
+        sys.exit(f"property comparison failed: {e}")
 
 def discipline(a):
     """The handle discipline of the effect form (F0019 S3c): spock's effect test cases through
@@ -642,7 +611,8 @@ def trir(a):
         if res.get("reachable_only"):
             extra = "the states of the model only: the samples timed out"
         print(f"{res['class']:9} {name} states={res.get('states', '-')} sampled={res.get('sampled', '-')} "
-              f"agree={res.get('agree', '-')} skipped={res.get('skipped', '-')} {extra}", flush=True)
+              f"agree={res.get('agree', '-')} inconclusive={res.get('inconclusive', '-')} "
+              f"skipped={res.get('skipped', '-')} {extra}", flush=True)
     totals = {"models": len(results), **c,
               "comparisons_agreeing": sum(r.get("agree", 0) for r in results),
               "inconclusive": sum(r.get("inconclusive", 0) for r in results)}
@@ -816,8 +786,7 @@ def mutants(a):
         sys.exit(1)
 
 # spock check's outcome kinds against Lean's `SafeC`, which leaves liveness and refinement
-# out: a violated temporal property (checked after the safety search) or `refines` (see
-# `refinement_failed`) leaves the safety verdict safe.
+# out. A temporal violation counts as safe even if it stopped the search at init.
 SAFE_KINDS = {"ok", "property"}
 UNSAFE_KINDS = {"invariant", "assumption", "step_property", "deadlock"}
 
@@ -866,10 +835,19 @@ def spock_class(rep):
     if k == "error":
         # An erring step or a 64-bit overflow is a failing state of `SafeC`.
         cause = o.get("cause")
+        if cause == "internal" and o.get("message") in (
+                "no initial state was generated", "no initial state satisfies the constraints"):
+            return "empty_init"
         if cause == "undefined" or (cause == "limit" and "overflow" in o.get("message", "")):
             return "unsafe"
         return f"error {cause}: {o.get('message', '')[:120]}"
     return f"unknown kind {k}"
+
+def search_complete(rep):
+    """An initial property failure stops search.initial before it records the first
+    frontier. All other temporal failures come from checks on the complete graph."""
+    kind = rep["outcome"]["kind"]
+    return kind == "ok" or (kind == "property" and bool(rep.get("distinct_by_depth")))
 
 def verdicts(a):
     every = census_lines(a.pipeline, a.ast, a.spock)
@@ -915,6 +893,13 @@ def verdicts(a):
             r = run([a.pipeline, "verdict", os.path.join(a.ast, stem(spec) + ".json"), model],
                     timeout=a.timeout)
             lean = last_json(r)
+            if lean.get("model") != model:
+                lean = {"rejected": f"no verdict for {model} (exit {r.returncode}): {lean}"}
+            elif lean.get("verdict") in ("safe", "unsafe", "no_states", "empty_init"):
+                expected_exit = 150 if lean["verdict"] == "empty_init" else 0
+                if r.returncode != expected_exit:
+                    lean["protocol_error"] = (
+                        f"Lean {lean['verdict']} exited {r.returncode}, expected {expected_exit}")
         except subprocess.TimeoutExpired:
             lean = {"verdict": "unknown", "why": f"over {a.timeout} s"}
         if lean.get("verdict") == "no_states":
@@ -933,71 +918,82 @@ def verdicts(a):
         row = {"spec": spec, "model": model, "lean": lean, "seconds": seconds}
         problems = []
         engine = None
-        if "rejected" not in lean and lean.get("verdict") in ("safe", "unsafe"):
+        if "rejected" not in lean and lean.get("verdict") in ("safe", "unsafe", "empty_init"):
             engine = engine_reports(spec, model)
         if engine is None:
             row["class"] = "lean_unknown"
-        elif None in engine.values():
-            row["class"] = "spock_timeout"
         else:
-            for mode in MODES:
-                rep = engine[mode]
+            # Keep all three comparisons even when the verdict's exit status is wrong.
+            if "protocol_error" in lean:
+                problems.append(lean["protocol_error"])
+            row["timeouts"] = [mode for mode, rep in engine.items() if rep is None]
+            for mode, rep in engine.items():
+                if rep is None:
+                    continue
                 if not rep:
                     problems.append(f"{mode}: spock gave no report")
                     continue
                 got = spock_class(rep)
                 row[mode] = {k: rep[k] for k in ("outcome", "distinct", "generated", "depth")}
-                if got == "refines":
+                if got == "refines" and lean["verdict"] != "empty_init":
                     row["refines_stop"] = True
-                elif got not in ("safe", "unsafe"):
+                elif got not in ("safe", "unsafe", "empty_init"):
                     problems.append(f"{mode}: spock {got}")
                 elif got != lean["verdict"]:
                     problems.append(f"{mode}: spock {got} ({rep['outcome']['kind']}), Lean {lean['verdict']}")
-                elif (mode in COUNTED and got == "safe" and "symmetry" not in lean.get("ignored", [])
-                      and (rep["distinct"], rep["generated"], rep["depth"]) !=
-                          (lean["distinct"], lean["generated"], lean["depth"])):
-                    problems.append(f"{mode}: spock {rep['distinct']}/{rep['generated']}/{rep['depth']}, "
-                                    f"Lean {lean['distinct']}/{lean['generated']}/{lean['depth']} "
-                                    "(distinct/generated/depth)")
+                elif mode in COUNTED and search_complete(rep) and "symmetry" not in lean.get("ignored", []):
+                    row["counts_compared"] = True
+                    if (rep["distinct"], rep["generated"], rep["depth"]) != (
+                            lean["distinct"], lean["generated"], lean["depth"]):
+                        problems.append(f"{mode}: spock {rep['distinct']}/{rep['generated']}/{rep['depth']}, "
+                                        f"Lean {lean['distinct']}/{lean['generated']}/{lean['depth']} "
+                                        "(distinct/generated/depth)")
             if problems:
-                # A mismatch is reported only if both sides give the same answer again, each
-                # in a fresh process.
-                again = {mode: spock_report(a.spock_bin, a.spock, spec, model, MODES[mode][0], a.timeout,
-                                            MODES[mode][1]) for mode in MODES}
+                # Check reproducibility without discarding the original disagreement.
+                again = engine_reports(spec, model)
                 lean_again = lean_verdict((spec, model))[2]
                 row["rerun_same"] = (lean_again == lean and all(
+                    (again[m] is None) == (engine[m] is None) and
                     (again[m] or {}).get(k) == (engine[m] or {}).get(k)
                     for m in MODES for k in ("outcome", "distinct", "generated", "depth")))
                 if not row["rerun_same"]:
                     problems.append("not deterministic: a fresh run of spock or Lean answered differently")
-            row["class"] = "disagree" if problems else "partial" if row.get("refines_stop") else "agree"
+                row["class"] = "protocol_error" if "protocol_error" in lean else "disagree"
+            elif row["timeouts"]:
+                row["class"] = "spock_timeout"
+            elif row.get("refines_stop"):
+                row["class"] = "partial"
+            else:
+                row["class"] = "empty_init" if lean["verdict"] == "empty_init" else "agree"
             row["problems"] = problems
         key = f"{spec} {model}"
-        if key in allow:
+        if key in allow and row["class"] != "protocol_error":
             row["allowed"] = allow[key]
         rows.append(row)
-        tag = row["class"] + (" (allowed)" if key in allow else "")
+        tag = row["class"] + (" (allowed)" if "allowed" in row else "")
         print(f"{key}: {tag}" + "".join(f"; {p}" for p in problems)
               + ("" if row["class"] != "lean_unknown" else f"; {lean.get('rejected') or lean.get('why')}")
               + f" [{seconds} s]", flush=True)
     count = collections.Counter(r["class"] for r in rows)
+    compared = sum(1 for r in rows if r["class"] == "agree" and r.get("counts_compared"))
     fresh = [r for r in rows if r["class"] == "disagree" and "allowed" not in r]
     stale = [r for r in rows if r["class"] != "disagree" and "allowed" in r]
     summary = {"corpus_models": len(every), "elab_rejects": len(every) - len(lines),
                "models": len(rows), "agree": count["agree"], "disagree": count["disagree"],
-               "lean_unknown": count["lean_unknown"], "spock_timeout": count["spock_timeout"],
-               "counts_compared":
-               sum(1 for r in rows if r["class"] == "agree" and r["lean"]["verdict"] == "safe"
-                   and "symmetry" not in r["lean"].get("ignored", [])),
-               "partial": count["partial"],
+               "lean_unknown": count["lean_unknown"], "protocol_error": count["protocol_error"],
+               # A timed-out model can also have an observed disagreement.
+               "spock_timeout": sum(1 for r in rows if r.get("timeouts")),
+               "counts_compared": compared, "counts_not_compared": count["agree"] - compared,
+               "partial": count["partial"], "empty_init": count["empty_init"],
                "unsafe_agree": sum(1 for r in rows if r["class"] == "agree" and r["lean"]["verdict"] == "unsafe"),
                "seconds": round(time.time() - t_start)}
     os.makedirs(a.work, exist_ok=True)
-    json.dump({"summary": summary, "models": rows}, open(os.path.join(a.work, "verdicts.json"), "w"), indent=1)
+    with open(os.path.join(a.work, "verdicts.json"), "w") as out:
+        json.dump({"summary": summary, "models": rows}, out, indent=1)
     print(json.dumps(summary))
     for r in stale:
         print(f"listed in {a.allow} but agrees now: {r['spec']} {r['model']}")
-    if fresh or stale or count["agree"] < a.min_agree or not ledger_ok:
+    if count["protocol_error"] or fresh or stale or count["agree"] < a.min_agree or not ledger_ok:
         sys.exit(1)
 
 def main():
@@ -1033,8 +1029,16 @@ def main():
     e.add_argument("--max-states", type=int, default=300); e.add_argument("--samples", type=int, default=200)
     e.set_defaults(f=effects)
     t = sub.add_parser("props"); t.add_argument("pipeline"); t.add_argument("ast")
-    t.add_argument("spock"); t.add_argument("expected"); t.add_argument("--spock-bin")
+    t.add_argument("spock"); t.add_argument("expected"); t.add_argument("--spock-bin", required=True)
+    t.add_argument("--exporter", required=True)
+    t.add_argument("--only", help="investigative subset by source or model substring")
+    t.add_argument("--inventory-base", help="also check headline coverage against this git revision")
     t.set_defaults(f=props)
+    inv = sub.add_parser("props-inventory")
+    mode = inv.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--base", dest="inventory_base", help="git revision before the change")
+    mode.add_argument("--write", action="store_true", help="refresh the checked-in inventory")
+    inv.set_defaults(f=props, expected="ci/props_expected.txt")
     h = sub.add_parser("discipline"); h.add_argument("pipeline"); h.add_argument("graph_dump")
     h.add_argument("spock"); h.add_argument("expected"); h.set_defaults(f=discipline)
     v = sub.add_parser("verdicts"); v.add_argument("pipeline"); v.add_argument("ast")

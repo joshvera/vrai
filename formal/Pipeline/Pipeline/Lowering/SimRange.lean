@@ -146,4 +146,46 @@ theorem sim_rangeExclDiff {a b : SpockIR.Expr} {ta tb : TypedTLA.Expr} {ty el : 
       refine ⟨?_, setElem_mk he (vte_ints hel _ _) (iinc_ints _ _)⟩
       rw [hT]; simp [bk, bkL_eq_map, Pipeline.IR.makeRangeSet_eq, hlt, Pipeline.IR.ints]
 
+/-- Mirror the translator's strict membership test on a lifted integer interval. -/
+def liftSetMem (x s : TypedTLA.Expr) : TypedTLA.Expr :=
+  match s with
+  | .rangeSet lo hi =>
+    let v := TypedTLA.Expr.var "__range"
+    .letIn "__range" (.pair x (.pair lo hi))
+      (.and (.le (.fst (.snd v)) (.fst v)) (.le (.fst v) (.snd (.snd v))))
+  | _ => .mem x s
+
+theorem int_mem_interval (x lo hi : Int) :
+    Val.int x ∈ TypedTLA.makeRangeSet lo hi ↔ lo ≤ x ∧ x ≤ hi := by
+  rw [Pipeline.IR.makeRangeSet_eq]
+  split
+  · simp; omega
+  · simp only [Pipeline.IR.ints, List.mem_map, List.mem_range, Val.int.injEq]
+    constructor
+    · rintro ⟨i, hi, h⟩; omega
+    · intro h; exact ⟨(x - lo).toNat, by omega, by omega⟩
+
+theorem sim_intMem {a b : SpockIR.Expr} {ta tb : TypedTLA.Expr} {ty el : TyId}
+    (ha : Sim C N sc a ta) (hb : Sim C N sc b tb) (he : setElem C (tyOf b) = some el)
+    (hta : tyOf a = el) (ht : IsBool C ty) (hi : IsInt C.c.prog (tyOf a)) :
+    Sim C N sc (.mk (.binary .mem a b) ty) (liftSetMem ta tb) := by
+  unfold liftSetMem
+  split
+  · next l u =>
+    intro n fuel δ ρ env w hR h
+    obtain ⟨hm, hw⟩ := sim_memSet ha hb he hta ht n fuel δ ρ env w hR h
+    obtain ⟨m, x, y, hx, hy, -⟩ := Sim.binary (by decide) (by decide) (by decide) h
+    obtain ⟨ex, vx⟩ := ha m fuel δ ρ env x hR hx
+    obtain ⟨k, rfl⟩ := int_of_isInt hi vx
+    obtain ⟨ey, -⟩ := hb m fuel δ ρ env y hR hy
+    refine ⟨?_, hw⟩
+    rw [← hm]
+    simp only [evalM] at ey
+    split at ey
+    · next lo hi el eu =>
+      simp only [bk] at ex
+      by_cases hl : lo ≤ k <;> simp [evalM, ex, el, eu, ValEnv.extend, int_mem_interval, hl]
+    · cases ey
+  · exact sim_memSet ha hb he hta ht
+
 end Pipeline.Lowering

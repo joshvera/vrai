@@ -119,7 +119,9 @@ fn change_budgets_existential_failures_and_all_initial_states() {
     assert_eq!(compare(SOURCE, "more_bounds", None).outcome, Outcome::Ok);
     let empty = compare(SOURCE, "empty", None);
     assert!(empty.witnesses.is_empty());
-    assert_eq!((empty.distinct, empty.outcome), (0, Outcome::Ok));
+    assert_eq!(empty.distinct, 0);
+    assert!(matches!(empty.outcome, Outcome::Error { .. }), "{empty:?}");
+    assert_eq!(empty.unchecked, ["State::evaluation_error"]);
     assert_eq!(violated(compare(SOURCE, "one", None), "one"), (vec![0, 1], Ending::Branch));
     assert_eq!(violated(compare(SOURCE, "zero", None), "zero"), (vec![0], Ending::Branch));
     assert_eq!(violated(compare(SOURCE, "stuck", None), "recovery"), (vec![4], Ending::Branch));

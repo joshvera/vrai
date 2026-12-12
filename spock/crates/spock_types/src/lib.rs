@@ -24,7 +24,7 @@ use std::fmt;
 use spock_syntax::{Diagnostic, ast};
 
 pub use author::{Authored, View, author};
-pub use files::used_files;
+pub use files::{resolved_imports, used_files};
 pub use logs::{LogFile, Sends, Unmatched, logs, strict_logs};
 pub use lower::{
     lower, lower_abstract, lower_with_expect, lower_with_expect_abstract, lower_with_expect_files,
@@ -204,6 +204,73 @@ pub fn load_entry(
     let file = spock_syntax::parse(entry.source).map_err(|d| vec![d])?;
     let origin = lower::Origin { path: entry.path, root: entry.root, files: entry.files };
     lower::lower_graph(&file, &origin, model, constants == Constants::Abstract)
+}
+
+/// F0026 experimental request. IDs refer to the accompanying program, after
+/// model inheritance, handler substitution and name resolution.
+#[derive(Debug)]
+pub struct Contract {
+    pub subject: spock_ir::FnId,
+    pub admission: spock_ir::FnId,
+    pub promise: spock_ir::FnId,
+}
+
+/// Expansion follows the initializer's written return path to the state
+/// fields. Resolve a bare `Self` to the inherent impl's owner for this
+/// inventory only. Lowering still checks the original declaration.
+fn contract_models(file: &ast::File, entry: Entry<'_>) -> Vec<String> {
+    let mut inventory = file.clone();
+    for item in &mut inventory.items {
+        let ast::Item::Impl(owner) = item else { continue };
+        if owner.trait_path.is_some() {
+            continue;
+        }
+        for method in &mut owner.items {
+            if let ast::TypeExprKind::Path(path, args) = &mut method.ret.kind
+                && args.is_empty()
+                && let [name] = path.segments.as_mut_slice()
+                && name.text == "Self"
+            {
+                name.text.clone_from(&owner.ty.text);
+            }
+        }
+    }
+    models_in_entry(&inventory, entry)
+}
+
+/// Load one concrete model for the experimental feasibility pass. Ordinary
+/// loaders reject the setting so callers cannot accidentally drop the duties.
+pub fn load_contracts(
+    entry: Entry<'_>,
+    model: Option<&str>,
+) -> Result<(Loaded, Vec<Contract>), Vec<Diagnostic>> {
+    let file = spock_syntax::parse(entry.source).map_err(|d| vec![d])?;
+    // parse_model_spec decomposes an already selected name. Only the suite's
+    // concrete inventory can tell us whether that exact instance exists.
+    let models = contract_models(&file, entry);
+    let model = match (model, models.as_slice()) {
+        (Some(name), _) if models.iter().any(|m| m == name) => name,
+        (None, [only]) => only,
+        _ => {
+            let message = match model {
+                Some(name) => format!("no model named {name}"),
+                None => "select one concrete model with --model".to_owned(),
+            };
+            return Err(vec![Diagnostic::new(spock_syntax::Span { lo: 0, hi: 0 }, message)]);
+        }
+    };
+    // Surface's effect rewrite handles plain names in the entry file.
+    // Inventory labels qualify imports with :: and generic instances with <...>.
+    if model.contains([':', '<']) {
+        return Err(vec![Diagnostic::new(
+            spock_syntax::Span { lo: 0, hi: 0 },
+            "experimental contract bindings require local, non-generic effect traits",
+        )]);
+    }
+    let origin = lower::Origin { path: entry.path, root: entry.root, files: entry.files };
+    let mut requests = Vec::new();
+    let loaded = lower::lower_files(&file, &origin, Some(model), false, Some(&mut requests))?;
+    Ok((loaded, requests))
 }
 
 /// As [`load_all`], and also returns what the model's `expect` setting expects of it.

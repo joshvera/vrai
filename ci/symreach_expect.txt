@@ -1,6 +1,8 @@
 # ci/symreach.py --expect: the verdict each model with a symmetry must get (bad: the engine's
 # verdict differs from the plain search's; unsound: it answers on a model whose reachable
-# states are not closed under its group, with no warning; good: otherwise).
+# states are not closed under its group, with no warning; error: the engine gives no verdict;
+# capped: skipped, the plain search passes --cap states; lean_error: Lean gave no answer;
+# good: otherwise). Every model the run compares must be listed.
 # two_phase_sym.spock's shared_wire_sym and shared_wire_order_sym no longer load (a sequence in
 # atom order under a symmetry is an error), so they have no IR and no row; before that fix
 # they were unsound and bad (bench/effects/symmetry/README.md).
@@ -8,7 +10,11 @@ three_sym good
 broadcast_sym good
 bag_sym good
 inboxes_sym good
-lowest_sym good
+# lowest_sym: the engine refuses it since the choose-tie refusal (a `choose` whose pick depends
+# on atom names under the symmetry): an error, not a verdict. It used to answer "108 ok, warns".
+lowest_sym error
+# eight_sym: over 100,000 plain states, past --cap.
+eight_sym capped
 sync_sym good
 buffered_sym good
 issue_sym good

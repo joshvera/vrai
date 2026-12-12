@@ -71,7 +71,7 @@ def SimOut (M A : Model) (f : Expr) : Prop :=
 - It is the pipeline's `FairBehavior`, `WeakFair`, `StrongFair` and `Enabled` at three new arguments. A fairness action of the constrained system is the action's steps that the constraints let in, so **enabled means: has a state-changing step into the model**.
 - The spec `A` is unconstrained (`A.plain`, as `ElabRefines` requires today).
 - `constrainedRefines_plain`: on a `plain` model, `ConstrainedRefines M A f ↔ ClosedRefines M A f`.
-- `ConstrainedRefines.nonvacuous`: with an initial state in the constraints, a fair behaviour exists and its image is a fair behaviour of the spec.
+- `ConstrainedRefines.nonvacuous`: safety supplies an initial state inside the constraints, so a fair behaviour exists and its image is a fair behaviour of the spec.
 
 ### Against the engine's fairness [measured, same file]
 
@@ -94,7 +94,7 @@ def SimOut (M A : Model) (f : Expr) : Prop :=
 - **Nothing about a behaviour that reaches a state outside `C`.** For `four`: any run in which a node's `counter` or `pending` exceeds 3, or `q` exceeds 9. It is not a theorem about EWD998 with unbounded message counts. Under checked integers no such theorem exists for this spec (§2).
 - **It neither implies nor follows from refinement of the unconstrained model.** Pruning removes steps, so it can disable a fair action. A behaviour that fairness would force onward in the unconstrained model may stutter forever in the constrained one. Measured: at N = 5 with `q <= 9` the liveness VCs fail (§5), though the unconstrained ranking proved in rev 5.
 - **Excluded successors** are covered by `SafeC` (their invariants hold, the step to them does not err) and by `SimOut` if it is included. `RefinesC` alone says nothing of the step into them.
-- **A constraint that excludes every initial state** makes `RefinesC` and `MachineClosedC` vacuous. `nonvacuous` takes `∃ s, M.InitC s` as a hypothesis; the certificate should carry it [prop].
+- **A constraint that excludes every initial state** makes `RefinesC` and `MachineClosedC` vacuous. The `SafeC` conjunct rules this case out of `ConstrainedRefines`.
 
 ## 4. The certificates
 
@@ -332,7 +332,8 @@ Estimates are [guess] unless a measurement is cited.
 - [measured] Other verdict changes. Proved → failed, each a bounds VC that no invariant or constraint of the model discharges, so a correct failure of the checked-integer statement and not an overflow the bounded model reaches: `p2t_int_overflow_unchecked` (4 models, the repro's point), `ewd998_chan` `trace`, `increment_abstract` `two_threads`, `pcr_stages` `five`, `real_time_hour_clock` `mc`, `reset_cause` `one_reader` and `same_open_reader`. Failed → proved, constraints now honoured: `ok_symbolic_constraints` `beyond`, `p1r_triage_false_real_bug_constraint` `m`. Unknown → proved: `barriers` `six`. Unknown → failed on an overflow VC: `p2_prove_drops_unknowns` `fermat`, `span_tree_test` `four_nodes`. `stale_shrink` `tie_break_cascade` unknown → failed (index out of range, as the prior prover reports for `patient_too_short`).
 - [measured] Cost: `examples/write_options.spock` (no constraints, many `unknown` obligations) takes 320 s against 243 s, from the restarts and the added VCs. z3 crashed once (SIGSEGV) on `stale_shrink` `patient_too_short` in the corpus run and not in nine reruns.
 - [impl] Tests: `spock_smt/tests/constrained.rs` (new, in CI); `nat.rs`, `sum_expansion.rs`, `prove_and_symbolic.rs` and the CLI's `prove.rs`, `proof_progress.rs` updated for the bounds VCs. `spock_smt` `progress::triage_reports_each_failure_and_every_depth_it_searches` fails before and after this change.
-- **Left.** i64 typing of collection elements. A constraint that excludes every initial state leaves the proof vacuous and unreported. RFD 0018's wording on `Nat` predates checked integers.
+- **Left.** i64 typing of collection elements. RFD 0018's wording on `Nat` predates checked integers.
+- **Implemented since M1c.** By default, `spock prove` checks constrained initialization (NV0) before induction or ranking. Each admitted valuation needs a witness. A missing witness fails `init_nonempty`. A timeout leaves it unknown. The SMT check supplies no Lean certificate witness.
 
 **ML-S. Liveness, mode S, against `four` (2 to 3 weeks, after M1c).**
 
@@ -549,3 +550,64 @@ For Josh:
 3. **The proof models.** Put `inductive` and `qb` on `small` and `four`, add N = 5, 6 with `q <= 3(N−1)`, and retire `proof3`..`proof8`, which cannot pass the bounds VCs (recommended). Or keep `proofN` until M1c lands.
 4. **`LeadsToFC`**: accept it as the meaning of `leads_to` under per-action fairness and constraints, in `formal/Pipeline`. Without it ML-L's exit is `ElabRefinesC` alone. Open since rev 5.
 5. **Rule B** as part of the syntactic rule (recommended), or send those models to VC 5 in SMT form. Open since rev 4.
+
+## 12. Replaying the generated four-process certificate
+
+The baseline and tool sources are commit `32eb6f732690a699022187942e58013575cc1a0e`.
+In a detached checkout, `git grep -nE 'InitC|nonvacuous' -- formal/Pipeline/Pipeline/Proofs/Gen/Ewd998Four`
+finds no match. The handwritten `Ewd998/Live.lean` already has `fourNonvacuous`.
+The generated `Safe`, `Leads` and `Ref` prove their closed statements. The missing step
+for their own `m` is to take the head using `init_ne`, obtain its encoding and constraint
+from `initOk`, then apply `stateIn_eq`. In `Proofs/CertFour.lean`, `admissible` gives
+`∃ s, m.InitC s` and `nonvacuous` uses machine closure and refinement to give a fair
+behaviour and its fair image. The general proof now obtains its initial witness from `SafeC.hasInitC`.
+
+For `Tr.Frontend.ofJson GenG.ewd998`, model `four`, the replay checks
+
+- `safe` (`ElabSafeC`), including global checks and local safety at constrained reachable states.
+  Integers are checked signed 64-bit, counters and pending counts are bounded above by 3,
+  token q by 9, and deadlock checking is off.
+- `leadsTo` (`ElabLeadsToFC`, `"liveness"`). On every constrained behaviour with weak
+  fairness of `system` using constrained enabledness, termination at k implies detection
+  at some j ≥ k. Existence of a fair behaviour does not establish that termination occurs.
+- `refines` (`ElabRefinesC`, index 0). The target is plain. Safety, machine closure and
+  fair refinement via `as_td` to `async_termination_detection::main` with weak fairness of
+  `detect_termination` hold. `SimOut` covers even excluded successors of reachable states.
+
+The two new deductions on generated terms use only standard Lean axioms. Connecting
+the three statements to the graph uses compiled `native_decide` in `model_elab`,
+`leads_elab` and `refine_elab`, respectively. The source witness check uses `refine_elab`.
+Reproduction checks agreement with the Rust parser/exporter. It assumes that reading of
+the files and the Lean translator and evaluator as semantics. It supplies no independent
+parser validation or equivalence to the production engine.
+
+A separately assigned Astra reviewer runs the following on Linux with Bash, GNU tools,
+Python 3, rustup and elan. Set `candidate` to the full integrated SHA available locally.
+
+```bash
+set -e
+review=$(mktemp -d)/four
+git worktree add --detach "$review" "${candidate:?}"
+cd "$review"
+rustup toolchain install 1.97 --profile minimal
+elan toolchain install leanprover/lean4:v4.36.0
+bash formal/Pipeline/scripts/cert-four.sh
+git status --short
+```
+
+Record the SHA, versions and exit status. Require all manifest entries, graph and five
+generated files to match, all three rejection messages, a successful Lean check and a clean
+tree. The exporter, graph printer and writer revisions are pinned by file digest in
+`formal/Pipeline/scripts/cert-four.sha256`. Review changes to their dependencies against
+the baseline. Repeat cold after integration changes including initialization changes.
+`lean-full` covers the proof imports, proof regeneration and axiom audit. It does not run
+this replay, source graph comparison or negative controls. Neither CI nor the author's
+run discharges independent replay.
+
+## Shortcuts
+
+Deliberately deferred work. Each one has an open [`shortcut`](https://github.com/joshvera/vrai/issues?q=label%3Ashortcut) issue that says what was skipped, why, the risk and what closes it. This is not the semantic scope.
+
+- [#163](https://github.com/joshvera/vrai/issues/163): neither machine closure under constraints (§7) nor vacuous property antecedents is checked.
+- [#164](https://github.com/joshvera/vrai/issues/164): no `expect` form matches an `init_nonempty` failure.
+- [#165](https://github.com/joshvera/vrai/issues/165): a triage progress test times out on z3 5.4.2, a version outside CI.

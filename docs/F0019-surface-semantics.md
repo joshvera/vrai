@@ -3,7 +3,7 @@
 Design note, rev 5. Dec 10, 2026 (rev 4: Dec 9). Pins: spock trunk `test-generation` 4ebea0c (corpus, census,
 code references unless stated), vrai main efdf93b, F0018 M3 branch
 `claude/project-thread-yjr7wr-m3` cb3f743. Status: S1 and S2 built (see "Status after S2"); S3 on
-is a proposal. Revs 1–3 and their reviews (3/5, 4/5, 4/5) are in `research/surface-semantics/`.
+is a proposal. Revs 1–3 and their reviews are in `research/surface-semantics/`. See the [range length finding](review/findings.md#range-length).
 
 ## Problem
 
@@ -40,8 +40,69 @@ executable semantics. Then:
 
 Out of scope: a Lean parser; proving `lower.rs`; CTL, past-time, probabilistic properties and
 `random` (S2's `check` accepts them, as `lower.rs` does; `elab` rejects them); test-generation entries (`hidden`, `inputs`, `log`); engine
-options. RFD0001 stays the human-readable definition; where it and the Lean definition differ,
-one of them is wrong and is fixed (question 1).
+options. RFD0001 stays the human-readable definition. The decision below governs disagreements.
+
+### Compatibility and language changes
+
+Josh's decision of Dec 12 refines the Dec 10 rule on disagreements. Existing Spock behaviour
+is the compatibility baseline. Lean defines the meaning used by the proofs. When they differ,
+reduce the disagreement to a small model, record what the released binary does and compare
+both readings with RFD0001. Identify which behaviour users depend on. Fix a defect in the
+implementation, the formal definition or the documentation with a regression case.
+
+Try intentional changes behind an experimental flag. Show the benefit on a concrete model.
+For example, rejecting reuse of a stale handle prevents a workload from losing an update.
+Keep that rule separate from a translator's inability to represent a particular handle layout.
+If a change excludes previously legal executions, document the change in meaning. If it only
+reduces the search, prove that the reduction preserves the properties being checked.
+
+Before promotion, demonstrate failure on a model that breaks the guarantee, run the full
+corpus in CI and benchmark against existing Spock on the same workload. Preserve engine
+speed for the same semantics. Josh approves changes to language semantics and guarantees.
+Update RFD0001 and the Lean definition together when the language changes.
+
+### Translation proof commitments
+
+We will prove two general results. Both remain open. Define the input language and resource
+bounds independently of what the current translator happens to accept.
+
+1. [Translation completeness (#248)](https://github.com/joshvera/vrai/issues/248).
+   Prove that every valid model in scope translates to a well-typed model. Account for every
+   requested property and fairness condition. Today's `accept_iff` includes successful
+   translation in the definition of acceptance, so it cannot establish this result.
+2. [Semantic preservation (#249)](https://github.com/joshvera/vrai/issues/249).
+   Prove that the typed model and the IR preserve the source behaviour specified independently
+   of translation. Relate initial states, steps, constraints, errors, deadlocks and property
+   outcomes. State what transfers in each direction for safety and counterexamples.
+
+[F0020](F0020-lowering-validation.md) already transfers safety from the IR semantics to the
+typed model for validated pairs. Neither proposed result by itself verifies the Rust parser,
+source graph export or execution of the binary.
+
+### C4 review cases
+
+**Fairness.** Support weak and strong fairness with a `changes:` view
+([#255](https://github.com/joshvera/vrai/issues/255)). The view determines both which
+steps count and whether a counting step is enabled. Until the translator supports a
+requested condition, report it explicitly and withhold temporal and refinement verdicts
+that depend on it. This applies even when the property list is empty.
+
+**Vacuity.** With an initial state, machine closure ensures that every legal finite
+prefix extends to a fair run. Compare the [temporal cases](../formal/Pipeline/scripts/temporal.spock).
+In `unclosed`, only idle steps are allowed but fairness demands a toggle. No run is fair.
+The [checker reports](../formal/Pipeline/scripts/temporal.lean) "machine closure not shown".
+That message alone does not prove that fair runs are impossible.
+In `refuted`, the bit really does stay off, which also violates the invariant that it is on.
+In `mixed`, one property holds and another is unsupported. Neither individual success
+justifies aggregate success. Closure under constraints and checking whether an implication's
+trigger can ever occur remain open in [#163](https://github.com/joshvera/vrai/issues/163).
+
+**Guards and arm order.** A false `require` disables the branch. An evaluation error
+remains an error. A `match` selects the first matching pattern. If that arm executes
+`require false`, a later wildcard cannot supply a successor. The
+[IR proof](../formal/Pipeline/Pipeline/Lowering/SimMatch.lean) covers patterns where the
+constructor alone decides the arm. The [source preservation cases](https://github.com/joshvera/vrai/issues/249#issuecomment-7660617212)
+remain open. Agreement with the binary is empirical.
 
 ## Architecture
 
@@ -262,6 +323,21 @@ The note follows RFD0001, and the engine where RFD0001 is silent; each is a reco
    exhaustive with it (above).
 9. Constants are evaluated once, before anything else; an erroring constant fails the model.
 
+### Explicit initialization (#170)
+
+For `pipeline verdict`, a checked model without declared or inherited behavior checks its
+assumptions alone. The translator carries this decision into `Meaning`, as Rust lowering does
+into the IR. For a model with a spec, the translator resolves the spec through the checker's
+import aliases and uses the action keys recorded in the spec's unit. A missing resolution
+stops translation, even if the entry file defines actions with the same names.
+
+A stateful check reports `empty_init` if no candidate is generated or none passes
+the constraints. Assumption failures, initialization errors, undefined constraints and broken
+invariants on excluded candidates take precedence. The differential counts matching hard
+errors separately from safety agreements. A backend timeout prevents agreement. Any
+disagreement observed on another backend still fails the comparison unless explicitly
+allowed, and the report records which backends timed out.
+
 ## The differential
 
 Phase A (no M3 dependency):
@@ -431,8 +507,8 @@ separate calculus is therefore dropped: S3 and S4 extend that elaborator and its
 revises the architecture above (the TT+ natives, the ranked action table and fuel in `eval`
 are not built); the semantic decisions stand.
 
-Decisions (Josh, Dec 10): Lean may accept more than Rust's effect checks; Lean is normative when
-the two disagree; integers are checked 64-bit (as M9 does); the differential compares behaviour,
+Decisions (Josh, Dec 10): Lean may accept more than Rust's effect checks. For disagreements see
+[the Dec 12 decision](#compatibility-and-language-changes). Integers are checked 64-bit (as M9 does); the differential compares behaviour,
 not IR text (as Pipeline's diff does); effects are in the meaning now; a refinement step whose
 abstract action matches and then errs is rejected, in both evaluation modes (the engine rejects
 it only under symmetry today, so spock changes too); a type named only in declarations no model
@@ -686,7 +762,7 @@ literal of another type.
   layout (records → pairs, variants → sums, atoms → `atom`, ranges → `int`). Where `elab` today
   combines operands whose types it has not checked (it trusts `check`), the clause gets the
   check and a refusal; part (B) shows the refusal never fires on accepted input.
-- (B) `elab_total`: `check f m = ok → elabModel f m = ok _ ∨ elab's error ∈ Limits`, where
+- (B) `elab_total` (as first stated; replaced by one-pass acceptance, below): `check f m = ok → elabModel f m = ok _ ∨ elab's error ∈ Limits`, where
   `Limits` is fuel and the constructs `elab` does not model (the census's rejection reasons, a
   closed list). This relates the two algorithms and needs both on one AST (S4a) and `check`
   total (its definitions are `partial`, opaque to proofs).
@@ -762,8 +838,7 @@ state) does not express.
 
 Josh decided (Dec 11) to replace `elab` by the translator, with the verdicts that ran `elab` in
 the kernel moved to compiled checking, since `check`'s string-keyed hash maps do not reduce in
-the kernel. That cutover is done (below). What remains is (B): the translation succeeds
-whenever `check` accepts, except at a stated fuel limit.
+the kernel. That cutover is done (below), and so is (B), in the form below.
 
 **The cutover (implemented, Dec 11).** The typed translator is the only front end; `Elab.lean`
 is deleted. A `Frontend` (`Surface/Meaning.lean`) carries what a verdict reads of a file (the
@@ -781,17 +856,45 @@ which compared the translator with `elab`, are gone, and `typed_of_tr_alpha` /
 `fxTyped_of_tr_alpha` state their typing results for any model equal to the translator's up to
 bound names. The pointwise diff against spock's IR (`elabdiff.py diff`), the census, the
 refinement, effect, property and verdict checks, and the lowering check (F0020) run on the
-translator's models. Census: 288 of 288 corpus models (`elab` accepted 269).
+translator's models. Census at cutover: 288 of 288 corpus models (`elab` accepted 269).
 
-**S4d on the translator (implemented).** `pipeline trcensus` runs `trFull` on every model of
-the exporter's graphs: which models the translator accepts, its refusals by reason, the models
-`elab` refuses that it accepts, and the models spock refuses that it accepts (none allowed on
-the corpus). `pipeline trirdiff` is the pointwise diff of `Surface/Diff.lean` with the
-translator's model in `elab`'s place (`Tr/IRDiff.lean`; a `Reading` carries its predicates, so
-the diff does not depend on the front end). Until the cutover, CI (`elabdiff.py trir`) ran the
-census and the diff of every model beyond `elab`; now `elabdiff.py diff` compares every model
-of the corpus, and `trir` every model of spock's check cases. Corpus (263 models spock lowers): the translator accepts
-259, `elab` 244; the 15 beyond `elab` agree with spock's IR at every compared point. Beyond
+**Part (B), one-pass acceptance (decided and implemented Dec 11).** The original
+proposal would have required a proof that the preliminary checker alone guarantees
+translation up to stated limits. Instead, `Tr.accept` (`Tr/Accept.lean`) runs the
+checker, translates its state and checks handle discipline on the steps. Failure at
+any stage refuses the model. `accept_iff` characterizes this pass. `check_of_accept`
+recovers the checker state and translation from acceptance, `accept_typed` establishes
+part (A), and `tr_meaning_of_accept` identifies the ordinary model returned by
+`Frontend.meaning`.
+
+Whether this acceptance agrees with Rust is a separate empirical question. CI compares
+the corpus (`pipeline trcensus` and `elabdiff.py census`) and spock's check cases
+(`elabdiff.py trir`, with refusals in `ci/tr_refused_cases.txt`). The latter permits
+up to 29 cases rejected by Rust's effect checks that the one pass does not mirror.
+`surface d0` compares the preliminary checker with `lower.rs`.
+
+**Temporal coverage.** Acceptance gives a typed model for safety. The translator records
+unsupported properties in `TFull.propErrs`. When `trFair` cannot translate fairness (for
+example, a `changes:` view), `fairOf` uses an empty list and `ignoredOf` flags fairness.
+`ElabProps` requires no property errors and neither setting ignored, as well as `SafeC`,
+no state or step constraints, machine closure and satisfaction of every translated property.
+`checkElabProps_sound` proves this about the front end's reported meaning. It gives no
+guarantee about Rust's lowering or verdicts.
+
+`pipeline props` can show a supported property alongside an unsupported one, or prove
+termination despite an invariant violation, with aggregate `ok: false`. If fairness is
+ignored or machine closure is unproved, the report explains why
+and withholds individual successes. A failed proof attempt supplies no counterexample.
+`pipeline verdict` still checks safety independently. To reproduce from `formal/Pipeline`,
+export `scripts/temporal.spock` with CI's `surface_ast_dump` to `graph.json`, then run
+`lake env lean --run scripts/temporal.lean graph.json`.
+
+**S4d on the translator (implemented).** `pipeline trcensus` runs `Tr.accept` on the
+exporter's model entries. It reports refusals and ignored settings and checks how often
+Lean accepts a model Rust refuses. `elabdiff.py trir` runs `pipeline trirdiff` on
+accepted check cases with IR. It counts inconclusive comparisons separately.
+Before the cutover, on 263 models spock lowered, the translator accepted
+259 and `elab` accepted 244. The 15 beyond `elab` agreed with spock's IR at every compared point. Beyond
 `elab`:
 
 - settings that do not change the transition system are listed as ignored, not refused:
@@ -839,10 +942,11 @@ reverses "Unchecked, by design or for now" above for CTL, past-time and probabil
 properties. Lean's search limits (states, time) are a separate, scale gap: a model past them gets
 `unknown`, not a refusal.
 
-**Inventory.** The typed translator over 590 `.spock` files (corpus, `tools/surface/cases`, spock's
+**Dec 11 inventory.** The typed translator over 590 `.spock` files (corpus, `tools/surface/cases`, spock's
 `tests/` and `examples/`, `ci/`, `research/`): 554 models, 341 that spock accepts. It reads 537;
 of the models spock accepts it refuses 17. `pipeline props` on the 537: 434 searched, 93 past
-30 s or 10^6 states, 10 with an erring step (an `unsafe` verdict); 52 properties have no Lean
+30 s or 10^6 states, 10 with an erring step (`unsafe` belongs to `pipeline verdict`).
+52 properties have no Lean
 meaning, 14 are read but not a shape the checker decides.
 
 | Gap | Models / properties | Close by | Owner |
@@ -994,11 +1098,17 @@ error.
 
 ## Questions for Josh
 
-1. When Lean and Rust disagree, which is normative by default? Recommended: the Lean definition
-   plus RFD0001, amended together; `lower.rs` fixes go to spock as separate PRs you approve.
+1. Resolved Dec 12. See [Compatibility and language changes](#compatibility-and-language-changes).
 2. `Int` as checked i64 in the meaning (recommended, RFD0001), with `math` as a labelled mode?
 3. Compare behaviour (D1 now, D1b once M3 covers the natives) rather than IR text, as recommended?
 4. Effects: designed now, built after `interface` lands on spock trunk (recommended)?
 5. Should refinement report an abstract action that errs after a matching successor? Today the
    engine passes it without symmetry and reports it with symmetry; rev 3 copies the engine.
    Recommended: report it in both modes, as a spock change made together with TT+.
+
+## Shortcuts
+
+Deliberately deferred work. Each one has an open [`shortcut`](https://github.com/joshvera/vrai/issues?q=label%3Ashortcut) issue that says what was skipped, why, the risk and what closes it. This is not the semantic scope (see "What may be relied on").
+
+- [#158](https://github.com/joshvera/vrai/issues/158): the Lean checker and translator refuse the spock 0.16 features (closures, match guards, `?`, generic fns, `#ghost`, floats, `Char`, `String`). #131 is parked.
+- [#175](https://github.com/joshvera/vrai/issues/175): no temporal claim inventory across the corpus yet (requested claims, omissions, slow models), and no new temporal operators.

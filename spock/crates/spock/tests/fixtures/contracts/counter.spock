@@ -1,0 +1,22 @@
+fn bump(x: u8) -> u8 { x + 1 }
+fn room(x: u8) -> Bool { x < 255 }
+fn raised(x: u8, y: u8) -> Bool { y == x + 1 }
+
+struct State { n: u8 }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action next(self) -> State {
+        require self.n < 254;
+        Self { ..self, n: bump(bump(self.n)) }
+    }
+    fn even(self) -> Bool { self.n % 2 == 0 }
+    fn done(self) -> Bool { self.n == 254 }
+}
+
+model counter {
+    init = State::init;
+    next = State::next;
+    invariants = [State::even];
+    terminal = State::done;
+    contracts = [(bump, room, raised)];
+}

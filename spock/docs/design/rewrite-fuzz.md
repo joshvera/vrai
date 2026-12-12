@@ -1,7 +1,7 @@
 # Rewrite fuzzing: meaning-preserving rewrites of the corpus
 
-Status: implemented (Dec 6 2026). A Fable review graded the first draft 2.5/5 and the first
-build 3/5; this text describes the build after both rounds of fixes. Tool:
+Status: implemented (Dec 6 2026). Fable reviewed the first draft and the first build.
+This text describes the build after both rounds of fixes. Tool:
 `redteam/engine/rewrite_fuzz.py`, on a shared library `redteam/rewrite.py`.
 
 ## Purpose and scope

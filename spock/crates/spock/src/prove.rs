@@ -36,7 +36,7 @@ pub struct ProveArgs {
     /// Per-obligation solver timeout in seconds.
     #[arg(long, value_name = "SECS", default_value_t = 10)]
     timeout: u64,
-    /// Skip checking that `assumptions` are satisfiable.
+    /// Skip checking assumptions for satisfiability and init for nonemptiness.
     #[arg(long)]
     no_vacuity: bool,
     /// Print the SMT-LIB2 transcript for failed or unknown obligations.

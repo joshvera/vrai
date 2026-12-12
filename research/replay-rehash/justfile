@@ -1,0 +1,46 @@
+python := "/Users/vera/.local/share/mise/installs/python/latest/bin/python3"
+rustc := "/Users/vera/.rustup/toolchains/1.97-aarch64-apple-darwin/bin/rustc"
+deps := "/private/tmp/vrai-replay-corruption-2526236/debug/deps"
+lib := deps / "libblake3-accd2f7de224a058.rlib"
+target := "/private/tmp/vrai-rehash-0ffa094"
+
+default:
+    @just --list
+
+[private]
+tools:
+    @echo "c8a41706db062af069cf32b388a29eb2879b810d2d8dd4a5fd5bda3d163132ac  {{python}}" | shasum -a 256 -c -
+    @echo "210df6794001b73ec3d453878707fa1e0bdcb63c427024a6e6574bbe5615a4da  {{rustc}}" | shasum -a 256 -c -
+    @echo "646b1c04570fec50ae93075347693c8a9216f40c10e75e0ec80309c0bdc02d22  {{lib}}" | shasum -a 256 -c -
+    @mkdir -p -m 700 {{target}}
+    @{{rustc}} digest.rs -L dependency={{deps}} --extern blake3={{lib}} -o {{target}}/digest
+
+experimental: tools
+    @{{python}} -OO fixtures.py --experimental --batch
+
+experimental-export destination: tools
+    @{{python}} -OO fixtures.py --experimental --export {{quote(destination)}}
+
+experimental-verify destination: tools
+    @{{python}} -OO fixtures.py --experimental --verify {{quote(destination)}}
+
+experimental-regression: tools
+    @{{python}} -OO fixtures.py --experimental --regression
+
+# Stage only in a separate base checkout. Leave the regression driver identical.
+experimental-stage-red checkout:
+    #!/bin/sh
+    set -eu
+    base={{quote(checkout)}}
+    test "$(git -C "$base" rev-parse HEAD)" = 0ffa094d031ed87c2cc3c6c9d4ec619a3c4a773d
+    dest="$base/research/replay-rehash"
+    mkdir "$dest"
+    cp digest.rs ids.json justfile "$dest/"
+    # Reconstruct the pre-guard draft and omit the subsequent checker comparison.
+    awk '
+        /^def verify\(/ { print; print "    pass"; skip=1; next }
+        /^def batch\(/ { skip=0 }
+        /^    with CHECKER.open/ { skip=1 }
+        /^    reference =/ { skip=0 }
+        !skip { print }
+    ' fixtures.py > "$dest/fixtures.py"

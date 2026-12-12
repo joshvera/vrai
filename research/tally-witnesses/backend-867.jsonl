@@ -1,0 +1,17 @@
+{"state":{"ack":[0,0],"display":[0,0],"local":[0,0],"net":{"pending":[]},"sent":[0,0],"store":{"counts":[0,0],"total":0}}}
+{"action":"State::refresh","args":[1],"state":{"ack":[0,0],"display":[0,0],"local":[0,0],"net":{"pending":[]},"sent":[0,0],"store":{"counts":[0,0],"total":0}}}
+{"action":"State::refresh","args":[0],"state":{"ack":[0,0],"display":[0,0],"local":[0,0],"net":{"pending":[]},"sent":[0,0],"store":{"counts":[0,0],"total":0}}}
+{"action":"State::refresh","args":[1],"state":{"ack":[0,0],"display":[0,0],"local":[0,0],"net":{"pending":[]},"sent":[0,0],"store":{"counts":[0,0],"total":0}}}
+{"action":"State::refresh","args":[0],"state":{"ack":[0,0],"display":[0,0],"local":[0,0],"net":{"pending":[]},"sent":[0,0],"store":{"counts":[0,0],"total":0}}}
+{"action":"State::increment","args":[0],"state":{"ack":[0,0],"display":[0,0],"local":[1,0],"net":{"pending":[]},"sent":[0,0],"store":{"counts":[0,0],"total":0}}}
+{"action":"State::send","args":[0],"state":{"ack":[0,0],"display":[0,0],"local":[1,0],"net":{"pending":[[0,1]]},"sent":[1,0],"store":{"counts":[0,0],"total":0}}}
+{"action":"State::refresh","args":[1],"state":{"ack":[0,0],"display":[0,0],"local":[1,0],"net":{"pending":[[0,1]]},"sent":[1,0],"store":{"counts":[0,0],"total":0}}}
+{"action":"State::drop","args":[0,1],"state":{"ack":[0,0],"display":[0,0],"local":[1,0],"net":{"pending":[]},"sent":[1,0],"store":{"counts":[0,0],"total":0}}}
+{"action":"State::refresh","args":[0],"state":{"ack":[0,0],"display":[0,0],"local":[1,0],"net":{"pending":[]},"sent":[1,0],"store":{"counts":[0,0],"total":0}}}
+{"action":"State::retry","args":[0],"state":{"ack":[0,0],"display":[0,0],"local":[1,0],"net":{"pending":[[0,1]]},"sent":[1,0],"store":{"counts":[0,0],"total":0}}}
+{"action":"State::increment","args":[0],"state":{"ack":[0,0],"display":[0,0],"local":[2,0],"net":{"pending":[[0,1]]},"sent":[1,0],"store":{"counts":[0,0],"total":0}}}
+{"action":"State::send","args":[0],"state":{"ack":[0,0],"display":[0,0],"local":[2,0],"net":{"pending":[[0,1],[0,2]]},"sent":[2,0],"store":{"counts":[0,0],"total":0}}}
+{"action":"State::increment","args":[0],"state":{"ack":[0,0],"display":[0,0],"local":[3,0],"net":{"pending":[[0,1],[0,2]]},"sent":[2,0],"store":{"counts":[0,0],"total":0}}}
+{"action":"State::refresh","args":[1],"state":{"ack":[0,0],"display":[0,0],"local":[3,0],"net":{"pending":[[0,1],[0,2]]},"sent":[2,0],"store":{"counts":[0,0],"total":0}}}
+{"action":"State::deliver","args":[0,2],"state":{"ack":[2,0],"display":[2,0],"local":[3,0],"net":{"pending":[[0,1]]},"sent":[2,0],"store":{"counts":[2,0],"total":2}}}
+{"action":"State::deliver","args":[0,1],"state":{"ack":[1,0],"display":[1,0],"local":[3,0],"net":{"pending":[]},"sent":[2,0],"store":{"counts":[1,0],"total":1}}}

@@ -183,33 +183,76 @@ def trFairIn (sp : Steps) : Nat → (Γ : TyEnv) → Cx → SExpr → E (List (T
 def trFair (S : Ty) (fuel : Nat) (Γ : TyEnv) (cx : Cx) (e : SExpr) : E (List (TFair .empty Γ S)) :=
   trFairIn (Steps.act S) fuel Γ cx e
 
-/-- The model's entries, with a `spec` entry replaced by the spec's (`Elab.entriesOf`). -/
+/-- Expand the checked model's single spec in the entry file's scope. Its init, next
+and fairness are written in the spec's unit, even when the import uses an alias. -/
+def entriesIn (st : _root_.Surface.Check.St) : E (List _root_.Surface.ModelEntry × Nat) := do
+  let mut entries := []
+  let mut unit := 0
+  for e in st.model.entries do
+    match e with
+    | .spec p _ =>
+      let ((sp, u), _) ← ((_root_.Surface.Check.findSpec p).run { st with cur := 0 }).mapError (·.msg)
+      unit := u
+      entries := sp.entries.reverse ++ entries
+    | _ => entries := e :: entries
+  return (entries.reverse, unit)
+
+/-- Metadata readers can still inspect the source on a lookup error. Translation of
+behavior requires successful expansion in `behaviorOf`. -/
 def entriesOf (st : _root_.Surface.Check.St) : List _root_.Surface.ModelEntry :=
-  st.model.entries.flatMap fun
-    | .spec p _ => match st.specs.get? ("::".intercalate (p.segments.map (·.text))) with
-      | some (sp, _) => sp.entries
-      | none => []
-    | e => [e]
+  ((entriesIn st).toOption.map Prod.fst).getD st.model.entries
+
+def settingIn (entries : List _root_.Surface.ModelEntry) (key : String) : Option SExpr :=
+  entries.reverse.findSome? fun
+    | .set k v _ => if k.text == key then some v else none
+    | _ => none
 
 /-- The model's setting `key`, the child's winning. -/
 def setting (st : _root_.Surface.Check.St) (key : String) : Option SExpr :=
-  (entriesOf st).reverse.findSome? fun
-    | .set k v _ => if k.text == key then some v else none
-    | _ => none
+  settingIn (entriesOf st) key
 
 def listOf (e : SExpr) : List SExpr := match e with
   | .mk (.seq items) _ => items
   | e => [e]
 
-/-- The function a setting names, `Owner::f` or `f`, with its unit. -/
-def refFn (st : _root_.Surface.Check.St) (ref : SExpr) : E (_root_.Surface.FnItem × Nat × String) := do
-  let p ← match ref with
-    | .mk (.path p) _ | .mk (.genericPath p _ (some _)) _ => pure p
-    | _ => throw "translator: a reference that is not a name"
-  -- The model's settings are in the entry file, unit 0.
-  let key := pathKey st 0 p
+abbrev ResolvedFn := _root_.Surface.FnItem × Nat × String
+
+def refPath (ref : SExpr) : E _root_.Surface.Path :=
+  match ref with
+  | .mk (.path p) _ | .mk (.genericPath p _ (some _)) _ => pure p
+  | _ => throw "translator: a reference that is not a name"
+
+/-- The function a model setting names in the entry file, or a synthetic predicate. -/
+def refFn (st : _root_.Surface.Check.St) (ref : SExpr) : E ResolvedFn := do
+  let key := pathKey st 0 (← refPath ref)
   let some (f, u) := st.fnDefs.get? key | throw s!"translator: no function {key}"
   return (f, u, key)
+
+structure Behavior where
+  unit : Nat
+  state : String
+  init : ResolvedFn
+  next : ResolvedFn
+
+/-- Only the checker's recorded actions may supply behavior. A textual fallback could
+select a same-named action of the entry file with an entirely different body. -/
+def behaviorOf (st : _root_.Surface.Check.St) : E Behavior := do
+  let (entries, unit) ← entriesIn st
+  let action (ref : SExpr) : E ResolvedFn := do
+    let p ← refPath ref
+    let some (.fn key) := st.resAt.get? (unit, p.span.lo, p.span.hi)
+      | throw "translator: unresolved behavior action"
+    let some (f, u) := st.fnDefs.get? key | throw s!"translator: no action {key}"
+    return (f, u, key)
+  let some initRef := settingIn entries "init" | throw "translator: the model has no init"
+  let some nextRef := settingIn entries "next" | throw "translator: the model has no next"
+  let init ← action initRef
+  -- Keep the state name used by spock, including generic instances like Ring<Node>.
+  let state := match initRef with
+    | .mk (.genericPath _ _ (some m)) _ => (init.2.2.dropEnd (m.text.length + 2)).toString
+    | .mk (.path p) _ => (p.segments.dropLast.getLast?.map (·.text)).getD ""
+    | _ => ""
+  return ⟨unit, state, init, ← action nextRef⟩
 
 /-- A predicate of the state, `fn f(self) -> Bool` of a function `check` resolved, over `self`
 (`elabPred`). -/
@@ -241,16 +284,10 @@ def stepIn (sp : Steps) (st : _root_.Surface.Check.St) (fu : _root_.Surface.FnIt
   let .mk stmts tail _ := f.body
   trBlockA 1000 .empty Γ cx _ sp.alg sp.out stmts tail
 
-/-- `stepAct` of a function `check` resolved. -/
+/-- The action of a function `check` resolved. -/
 def stepActOf (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (fu : _root_.Surface.FnItem × Nat × String)
     (Γ : TyEnv) (withSelf : Bool) : E (Ta .empty Γ S) :=
   stepIn (Steps.act S) st fu Γ withSelf
-
-/-- The action `init` (over no variables) or `next` (over `self`) of a model
-(`Elab.elabParts`). -/
-def stepAct (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (ref : SExpr) (Γ : TyEnv)
-    (withSelf : Bool) : E (Ta .empty Γ S) := do
-  stepActOf st S (← refFn st ref) Γ withSelf
 
 /-- A predicate of a step, `fn f(self, next: State) -> Bool` of a function `check` resolved,
 over `self` and `next` (`elabStepPred`). -/
@@ -301,17 +338,20 @@ def typeOkOf (st : _root_.Surface.Check.St) (c : CTy) (S : TypedTLA.Ty) (main : 
 
 /-- The model's fairness, or `[]` where the translator does not model it (as `elab`, which
 then lists `fairness` as ignored). -/
-def fairOf (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (main : Nat) :
+def fairOf (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (unit : Nat) :
     List (TFair .empty (Pipeline.Model.selfTy S) S) :=
   match setting st "fairness" with
   | none => []
   | some e =>
-    let cx : Cx := { st, unit := main, fn := "fair", self := some "self" }
+    let cx : Cx := { st, unit, fn := "fair", self := some "self" }
     (trFair S 1000 _ cx e).toOption.getD []
 
-/-- A model without `init` and `next`: spock checks its assumptions only (`Elab.elabParts`). -/
+/-- After `check`, only an assumption-only model lacks both a spec and explicit behavior. -/
 def stateless (st : _root_.Surface.Check.St) : Bool :=
-  (setting st "init").isNone && (setting st "next").isNone
+  !st.model.entries.any fun
+    | .spec .. => true
+    | .set k _ _ => k.text == "init" || k.text == "next"
+    | _ => false
 
 def deadlockOf (st : _root_.Surface.Check.St) : E Bool :=
   match setting st "deadlock" with
@@ -350,15 +390,14 @@ def trModel (st : _root_.Surface.Check.St) : E TModel := do
       terminal := by intro φ h; cases h
       assumes := mem_map_e _ }⟩
   let (c, S) ← stateOf st
-  let some initRef := setting st "init" | throw "translator: the model has no init"
-  let some nextRef := setting st "next" | throw "translator: the model has no next"
-  let (_, main, _) ← refFn st initRef
+  let behavior ← behaviorOf st
+  let (_, main, _) := behavior.init
   let assumes ← (refs "assumptions").mapM (assumption st)
-  let init ← stepAct st S initRef (fun _ => none) false
-  let next ← stepAct st S nextRef (Pipeline.Model.selfTy S) true
+  let init ← stepActOf st S behavior.init (fun _ => none) false
+  let next ← stepActOf st S behavior.next (Pipeline.Model.selfTy S) true
   let typeOk ← typeOkOf st c S main
   let invs ← (refs "invariants").mapM (statePred st S)
-  let fair := fairOf st S main
+  let fair := fairOf st S behavior.unit
   let constraints ← (refs "constraints").mapM (statePred st S)
   let stepConstraints ← (refs "step_constraints").mapM (stepPred st S)
   let stepProps ← (refs "step_properties").mapM (stepPred st S)

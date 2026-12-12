@@ -109,6 +109,7 @@ impl Assessment {
             expected: self.expected.as_ref().map(Expect::to_string),
             expectation_matched: self.verdict == Verdict::Matched,
             passed: self.passed(grading),
+            nonvacuity_checked: None,
         }
     }
 }
@@ -445,6 +446,7 @@ fn describe_failures(report: &ProveReport, failures: &[Failure], expect: &Expect
     let target = base_target(&f.target);
     match f.kind {
         ObligationKind::Vacuity => "assumption".into(),
+        ObligationKind::InitNonEmpty => f.label.clone(),
         ObligationKind::WellDefined => format!("well-definedness CTI ({target})"),
         kind if is_initiation(kind) => format!("invariant({target})"),
         ObligationKind::InitProperty => format!("property({target})"),

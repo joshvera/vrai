@@ -6,6 +6,7 @@ import Pipeline.Proofs.Gen.Ewd998Four.Leads
 import Pipeline.Proofs.Gen.Ewd998Five.Leads
 import Pipeline.Proofs.Gen.Ewd998Six.Leads
 import Pipeline.Proofs.Gen.Ewd998Four.Ref
+import Pipeline.Proofs.CertFour
 import Pipeline.Proofs.Gen.Ewd998Five.Ref
 import Pipeline.Proofs.Gen.Ewd998Six.Ref
 import Pipeline.Proofs.Gen.LockHsTwoProcs.Ref0

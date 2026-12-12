@@ -1,0 +1,9 @@
+struct State { }
+impl State {
+    action init() -> State { require false; State { } }
+    action start() -> State { State { } }
+    action next(self) -> State { self }
+    action advance(self) -> State { self }
+}
+spec main { init = State::init; next = State::next; }
+spec running { init = State::start; next = State::advance; }

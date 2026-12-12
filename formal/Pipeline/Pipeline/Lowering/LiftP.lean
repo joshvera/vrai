@@ -62,7 +62,9 @@ def liftBin (C : Cx) (k : Nat) (sc : Scope) (ty : TyId) (op : BinOp) (a b : Spoc
   | .diff => if (setElem C ty).isSome && tyOf a == ty && tyOf b == ty then some (.setDiff ta tb)
       else none
   | .mem => match setElem C (tyOf b) with
-    | some el => if bool && tyOf a == el then some (.mem ta tb) else none
+    | some el => if bool && tyOf a == el then
+        some (if isIntB C.c.prog (tyOf a) then liftSetMem ta tb else .mem ta tb)
+      else none
     | none => match mapTys C (tyOf b) with
       | some (kt, _) => if bool && tyOf a == kt then some (.mem ta (.mapDom tb)) else none
       | none => none
@@ -179,7 +181,9 @@ theorem liftBin_sound {ty : TyId} {op : BinOp} {a b : SpockIR.Expr} {ta tb t : T
       split at h
       · next hb' =>
         cases h; simp only [Bool.and_eq_true, beq_iff_eq] at hb'
-        exact sim_memSet ha hb he hb'.2 (isBool_of hb'.1)
+        split
+        · next hi => exact sim_intMem ha hb he hb'.2 (isBool_of hb'.1) (isInt_of hi)
+        · exact sim_memSet ha hb he hb'.2 (isBool_of hb'.1)
       · cases h
     · split at h
       · next kt vt hm =>
