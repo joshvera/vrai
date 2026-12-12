@@ -1,0 +1,70 @@
+name: verdicts
+# The binary users run against Lean. `spock check --json` (the JIT, the VM with SPOCK_VM=1, and
+# the JIT with `--reduce`) on every corpus model `elabModel` accepts, against `pipeline
+# verdict`: `SafeC` by `checkTreeC_sound` or `¬ SafeC` by `refuteCB_sound` on the elaborated
+# model. Verdicts must agree, and where both are safe and nothing is reduced, so must distinct
+# states, generated transitions and depth. Lean's timeouts (120 s) are counted, not agreement;
+# the floor is on agreeing models (208 of 238 locally on Dec 11).
+# Pull requests and pushes to main run the 62-model subset of ci/verdicts_quick.txt through
+# gate.yml, which holds its paths, on the gate's runner. The full set (about 40 minutes of Lean)
+# is not a gate: it runs here on pushes to main that touch these paths, and by hand, on a
+# GitHub-hosted runner.
+on:
+  push:
+    branches: [main]
+    paths: ["spock/crates/**", "spock/specs/**", "spock/examples/**", "spock/Cargo.lock",
+            "formal/Pipeline/**", "formal/TypedTLA/**", "formal/Composed/**", "formal/SpockIR/**", "formal/Cert/**",
+            "ci/elabdiff.py", "ci/counts_spock.py", "ci/verdicts_allow.txt", "ci/refusals.py", "ci/elab_refused.txt",
+            ".github/workflows/verdicts.yml", ".github/actions/lean/**"]
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      full:
+        description: every accepted model, not the subset
+        type: boolean
+        default: false
+jobs:
+  verdicts:
+    env:
+      FULL: ${{ github.workflow != 'Gate' || inputs.full }}
+    # The gate's runner (16 GB for the Lean build, as pipeline.yml), or GitHub's for the full set.
+    runs-on: ${{ (github.workflow != 'Gate' || inputs.full) && 'ubuntu-latest' || (vars.CI_RUNNER_16GB || 'jog-4vcpu') }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: spock
+      - uses: ./.github/actions/lean
+        with:
+          key: verdicts
+      - name: build spock and export the source graphs
+        working-directory: spock
+        run: |
+          rustup toolchain install 1.97 --profile minimal
+          cargo +1.97 build -q --release --locked --bin spock
+          # spock_types' own `ast_dump` example writes the source graphs the typed translator reads.
+          cargo +1.97 build -q --release --locked -p spock_types --example ast_dump
+          ./target/release/examples/ast_dump $(find specs examples -name '*.spock' | sort) > ../graphs.jsonl
+          cd .. && python3 ci/elabdiff.py graphs graphs.jsonl src
+      - name: build the pipeline executable
+        working-directory: formal/Pipeline
+        run: lake build pipeline
+      - name: hand translations and translated models reach spock check's counts, also on representatives
+        run: |
+          python3 ci/counts_spock.py spock/target/release/spock spock spock-counts.jsonl
+          (cd formal/Pipeline && lake env lean --run scripts/counts.lean ../../spock-counts.jsonl)
+      - name: spock check's verdicts and counts against Lean's on every model the typed translator accepts
+        run: |
+          if [ "$FULL" = true ]; then subset="--min-agree 195"
+          else subset="--models ci/verdicts_quick.txt --min-agree $(grep -vc '^#' ci/verdicts_quick.txt)"; fi
+          python3 ci/elabdiff.py verdicts formal/Pipeline/.lake/build/bin/pipeline src \
+            spock/target/release/spock work-verdicts --timeout 120 --jobs 4 \
+            --allow ci/verdicts_allow.txt --refused ci/elab_refused.txt $subset
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: verdicts
+          path: |
+            work-verdicts/verdicts.json
+            spock-counts.jsonl

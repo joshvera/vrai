@@ -1,13 +1,13 @@
 name: surface
 on:
-  push:
-    paths: ["spock/crates/spock_syntax/**", "spock/crates/spock_types/**", "spock/specs/**", "spock/examples/**", "spock/bench/effects/**", "formal/Surface/**", "tools/surface/**", ".github/workflows/surface.yml", ".github/actions/lean/**"]
+  # Pull requests and pushes to main run it through gate.yml, which holds its paths.
+  workflow_call:
   workflow_dispatch:
 jobs:
   # F0019: the Lean surface semantics reads the parser's trees as ast_dump writes them; its
   # checker must accept every model lower.rs accepts (D0) and give the same types (D0.5).
   roundtrip:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
@@ -47,6 +47,16 @@ jobs:
           set -o pipefail
           spock/target/release/examples/ast_dump tools/surface/cases/*.spock > cases.jsonl
           formal/Surface/.lake/build/bin/surface d0 cases.jsonl 230 | tail -5
+      # The dump is the parser's tree; Lean runs its own rewrites (Surface/Pure.lean, then
+      # Effects.lift). Rust's rewritten tree must be Lean's, item for item and span for span.
+      - name: Lean's rewrites (pure-trait desugar, effect traits as interfaces) are Rust's
+        shell: bash
+        run: |
+          set -o pipefail
+          spock/target/release/examples/ast_dump --rewritten tools/surface/cases/*.spock \
+            $(sed 's|^|spock/|' surface-files.txt) > rewritten.jsonl
+          formal/Surface/.lake/build/bin/surface rewrite rewritten.jsonl 140 | tail -5
+          tools/surface/rewrite_mutants.sh 1 20
       - name: D0 and D0.5 on single-edit mutants of the corpus
         shell: bash
         run: tools/surface/d0_mutants.sh 1 30

@@ -26,7 +26,9 @@ by hand, and nothing here proves that these labels' steps are the steps of `next
 * `ring_behaviour`: there is one, and it takes two steps that change the state.
 * `next_fair_subst_self`: `ir_fair_subst` with the IR's own handler as the driver, where
   `Reflects` holds (`reflects_self`); `next_fair_behaviour`: a fair behaviour that steps at
-  every index exists. No instance has `Reflects` for a driver other than the IR's handler.
+  every index exists. `SlotFair.lean` gives `Reflects` for a driver other than the IR's
+  handler (the one-slot network, `slot_fair_subst`) and a fair behaviour of it that delivers
+  infinitely often (`slotCycle_fair`).
 * `handle2_refuted`, `handleSpurious_refuted`: the two clauses of `IRConservative` each refute
   a wrong binding on `deliver`. `ring_unrefuted`: the three they do not.
 -/
@@ -156,7 +158,7 @@ theorem next_fair_subst_self {V : Type} {v : Val × Val → V} {wf sf : Label �
     ∃ e, IRBehavior c fuel nextLabels e ∧
       (∀ l, wf l → WeakFair (Lentil.angle (fun s => v (split L.cf s)) (IRStep c fuel l)) e) ∧
       (∀ l, sf l → StrongFair (Lentil.angle (fun s => v (split L.cf s)) (IRStep c fuel l)) e) ∧
-      ∀ k, (b₁ k).1 = plug L.cf (e k) P ∧ ∃ t, carrier L.cf (e k) = some t ∧ (b₁ k).2 = t :=
+      ∀ k, (b₁ k).1 = plugL L.cf (e k) P ∧ ∃ t, carrierL L.cf (e k) = some t ∧ (b₁ k).2 = t :=
   ir_fair_subst next_emitted next_safe (R := Eq)
     (fun _ _ _ _ _ s₁' hR ho => ⟨s₁', hR ▸ ho, rfl⟩) (fun _ h => h) hl
     (fun _ _ hW => congrArg v (Prod.ext hW.1 hW.2)) (fun l _ => reflects_self v l) hb

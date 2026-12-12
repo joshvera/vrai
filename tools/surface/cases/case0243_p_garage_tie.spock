@@ -1,0 +1,260 @@
+// Garage's bucket table (Deuxfleurs' S3-compatible store, garage_util::crdt and
+// garage_model::bucket_table): each replica holds a row `Deletable<Params>` of CRDT fields, and
+// gossip merges one replica's row into another's. `Crdt` is a pure trait: one `merge` with laws,
+// impls on built-in types and on generic types with bounds. `spock check` checks `mc` and the
+// generated `mc_laws`, which enumerates each law's inputs for every instance the file names.
+type Replica;
+
+type Alias;
+
+type Doc;
+
+type Ts = 0..=2;
+
+type Quota = 0..=1;
+
+trait Crdt {
+    fn merge(self, o: Self) -> Self;
+
+    law commutative(a: Self, b: Self) {
+        a.merge(b) == b.merge(a)
+    }
+
+    law associative(a: Self, b: Self, c: Self) {
+        a.merge(b).merge(c) == a.merge(b.merge(c))
+    }
+
+    law idempotent(a: Self) {
+        a.merge(a) == a
+    }
+}
+
+impl Crdt for Bool {
+    fn merge(self, o: Bool) -> Bool {
+        self || o
+    }
+}
+
+impl Crdt for Quota {
+    fn merge(self, o: Quota) -> Quota {
+        if o > self { o } else { self }
+    }
+}
+
+impl<T> Crdt for Option<T> {
+    fn merge(self, o: Option<T>) -> Option<T> {
+        if self == o { self } else { None }
+    }
+}
+
+struct Lww<T> {
+    ts: Ts,
+    v: T,
+}
+
+impl<T: Crdt> Crdt for Lww<T> {
+    fn merge(self, o: Lww<T>) -> Lww<T> {
+        if o.ts > self.ts {
+            o
+        } else {
+            if o.ts < self.ts { self } else { self }
+        }
+    }
+}
+
+impl<K, V: Crdt> Crdt for Map<K, V> {
+    fn merge(self, o: Map<K, V>) -> Map<K, V> {
+        {
+            k -> if self.contains_key(k) && o.contains_key(k) {
+                self[k].merge(o[k])
+            } else {
+                if self.contains_key(k) { self[k] } else { o[k] }
+            } for k in self.keys() | o.keys()
+        }
+    }
+}
+
+type Deletable<T> =
+    | Present(T)
+    | Deleted
+
+impl<T: Crdt> Crdt for Deletable<T> {
+    fn merge(self, o: Deletable<T>) -> Deletable<T> {
+        match self {
+            Deleted => Deleted,
+            Present(p) => match o {
+                Deleted => Deleted,
+                Present(q) => Present(p.merge(q))
+            },
+        }
+    }
+}
+
+struct Params {
+    aliases: Map<Alias, Lww<Bool>>,
+    quota: Lww<Quota>,
+    website: Lww<Option<Doc>>,
+}
+
+impl Crdt for Params {
+    fn merge(self, o: Params) -> Params {
+        Params {
+            aliases: self.aliases.merge(o.aliases),
+            quota: self.quota.merge(o.quota),
+            website: self.website.merge(o.website),
+        }
+    }
+}
+
+fn max(a: Int, b: Int) -> Int {
+    if a > b { a } else { b }
+}
+
+struct State {
+    now: Ts,
+    row: Map<Replica, Deletable<Params>>,
+}
+
+impl State {
+    action init() -> State {
+        let p = Params {
+            aliases: {k -> Lww::<Bool> { ts: 0, v: false } for k: Alias},
+            quota: Lww::<Quota> { ts: 0, v: 0 },
+            website: Lww::<Option<Doc>> { ts: 0, v: None },
+        };
+        State { now: 0, row: {r -> Present(p) for r: Replica} }
+    }
+
+    action tick(self) -> State {
+        require self.now < 1;
+        Self {
+            ..self,
+            now: self.now + 1,
+        }
+    }
+
+    action set_quota(self, r: Replica, q: Quota) -> State {
+        require let Present(p) = self.row[r];
+        require p.quota.ts < 2;
+        let quota = Lww::<Quota> { ts: max(p.quota.ts + 1, self.now), v: q };
+        Self {
+            ..self,
+            row:
+                self.row.update(
+                    r,
+                    Present(Params {
+                        ..p,
+                        quota: quota,
+                    })
+                ),
+        }
+    }
+
+    action set_website(self, r: Replica, d: Option<Doc>) -> State {
+        require let Present(p) = self.row[r];
+        require p.website.ts < 2;
+        let website = Lww::<Option<Doc>> { ts: max(p.website.ts + 1, self.now), v: d };
+        Self {
+            ..self,
+            row:
+                self.row.update(
+                    r,
+                    Present(Params {
+                        ..p,
+                        website: website,
+                    })
+                ),
+        }
+    }
+
+    action set_alias(self, r: Replica, k: Alias, on: Bool) -> State {
+        require let Present(p) = self.row[r];
+        require p.aliases[k].ts < 2;
+        let e = Lww::<Bool> { ts: max(p.aliases[k].ts + 1, self.now), v: on };
+        Self {
+            ..self,
+            row:
+                self.row.update(
+                    r,
+                    Present(Params {
+                        ..p,
+                        aliases: p.aliases.update(k, e),
+                    })
+                ),
+        }
+    }
+
+    action delete(self, r: Replica) -> State {
+        Self {
+            ..self,
+            row: self.row.update(r, Deleted),
+        }
+    }
+
+    action gossip(self, r: Replica, o: Replica) -> State {
+        Self {
+            ..self,
+            row: self.row.update(o, self.row[o].merge(self.row[r])),
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            self.tick(),
+            any r: Replica,
+            q: Quota {
+                self.set_quota(r, q)
+            },
+            any r: Replica,
+            d: Option<Doc> {
+                self.set_website(r, d)
+            },
+            any r: Replica,
+            k: Alias,
+            on: Bool {
+                self.set_alias(r, k, on)
+            },
+            any r: Replica {
+                self.delete(r)
+            },
+            any r: Replica,
+            o: Replica {
+                self.gossip(r, o)
+            },
+        }
+    }
+
+    fn in_sync(self) -> Bool {
+        all a: Replica,
+        b: Replica {
+            self.row[a] == self.row[b]
+        }
+    }
+
+    fn gossips(self, next: State) -> Bool {
+        next == self
+        || exists r: Replica,
+        o: Replica {
+            steps_to(self.gossip(r, o), next)
+        }
+    }
+
+    fn convergence() -> Temporal {
+        eventually(always(State::gossips)) ==> always(eventually(State::in_sync))
+    }
+}
+
+model mc {
+    type Replica = {r1, r2};
+    type Alias = {a1};
+    type Doc = {d1, d2};
+    init = State::init;
+    next = State::next;
+    properties = [State::convergence];
+    fairness = [
+        all r: Replica,
+        o: Replica {
+            weakly_fair(|s: State| s.gossip(r, o))
+        },
+    ];
+}

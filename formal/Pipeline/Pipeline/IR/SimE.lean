@@ -507,6 +507,80 @@ theorem sim_mapDom (ha : SimE cfg T φ N σ a xa) : SimE cfg T φ N σ (.mapDom 
   exact ⟨.set (mapDomain l), by simp [evalM, hva, canonSet_inc hi],
     ⟨canonL_mapDomain hca.1, hi⟩, by rw [enc, keys_enc]⟩
 
+/-- A guarded set expression evaluates to a set. -/
+theorem SimE.set (ha : SimE cfg T φ N σ a xa) {n : Nat} {c : Ctx} {fuel : Nat} {δ : FnEnv} {ρ : ValEnv} {env : Env}
+    {w : SpockIR.Val} (hR : Rel cfg T φ N σ c fuel δ ρ env) (h : evalF n c fuel env (guardSet xa) = .ok w) :
+    ∃ l, evalM cfg δ ρ a = .ok (.set l) ∧ Canon (.set l) ∧ w = .set (encL l) := by
+  obtain ⟨m, x, y, hx, hy, hw⟩ := inv_binary (by simp) (by simp) (by simp) h
+  obtain ⟨va, hva, hca, rfl⟩ := ha _ _ _ _ _ _ _ hR hx
+  cases inv_set0 hy
+  obtain ⟨xs, ys, he, hy, rfl⟩ := binaryVals_diff hw
+  cases hy
+  obtain ⟨l, rfl, rfl⟩ := enc_set he
+  exact ⟨l, hva, hca, by simp [SpockIR.Val.memSorted]⟩
+
+/-- The number of elements: the IR's `len`, on a value checked to be a set. -/
+theorem sim_setCard (ha : SimE cfg T φ N σ a xa) :
+    SimE cfg T φ N σ (.setCard a) (mk (.builtin .len [guardSet xa])) := by
+  intro n c fuel δ ρ env w hR h
+  obtain ⟨m, x, hx, hw⟩ := inv_builtin1 (by simp) (by simp) h
+  obtain ⟨l, hl, hc, rfl⟩ := ha.set hR hx
+  simp only [SpockIR.builtinVals] at hw
+  cases pure_ok.1 hw
+  exact ⟨.int l.length, by simp [evalM, hl, canonSet_inc hc.2], trivial, by simp [enc, length_encL]⟩
+
+/-- The sets a canonical list of values holds, on encodings. -/
+theorem mapM_asSet_enc : ∀ {l : List Val} {parts : List (List SpockIR.Val)}, CanonL l →
+    (encL l).mapM SpockIR.Val.asSet = .ok parts →
+    ∃ zs, flattenSets l = some zs ∧ CanonL zs ∧ parts.flatten = encL zs
+  | [], parts, _, h => by
+    simp only [encL, List.mapM_nil, pure_ok] at h
+    subst h
+    exact ⟨[], rfl, trivial, rfl⟩
+  | x :: rest, parts, hc, h => by
+    simp only [encL, List.mapM_cons, bind_ok, pure_ok, asSet_ok] at h
+    obtain ⟨p, hp, ps, hps, rfl⟩ := h
+    obtain ⟨lx, rfl, rfl⟩ := enc_set hp
+    obtain ⟨zs, hz, hcz, hf⟩ := mapM_asSet_enc hc.2 hps
+    exact ⟨lx ++ zs, by simp [flattenSets, hz], canonL_append hc.1.1 hcz, by
+      simp [hf, encL_append]⟩
+
+theorem sim_bigUnion (ha : SimE cfg T φ N σ a xa) :
+    SimE cfg T φ N σ (.bigUnion a) (mk (.builtin .unionAll [xa])) := by
+  intro n c fuel δ ρ env w hR h
+  obtain ⟨m, x, hx, hw⟩ := inv_builtin1 (by simp) (by simp) h
+  obtain ⟨va, hva, hca, rfl⟩ := ha _ _ _ _ _ _ _ hR hx
+  obtain ⟨xss, parts, he, hp, rfl⟩ := builtinVals_unionAll hw
+  obtain ⟨l, rfl, rfl⟩ := enc_set he
+  obtain ⟨zs, hz, hcz, hf⟩ := mapM_asSet_enc hca.1 hp
+  exact ⟨.set (canonSet zs), by simp [evalM, hva, hz], canon_set hcz, by
+    rw [enc, ← normSet_enc hcz, ← hf]; rfl⟩
+
+theorem sim_powerset (ha : SimE cfg T φ N σ a xa) :
+    SimE cfg T φ N σ (.powerset a) (mk (.builtin .subsets [xa])) := by
+  intro n c fuel δ ρ env w hR h
+  obtain ⟨m, x, hx, hw⟩ := inv_builtin1 (by simp) (by simp) h
+  obtain ⟨va, hva, hca, rfl⟩ := ha _ _ _ _ _ _ _ hR hx
+  obtain ⟨xs, he, rfl⟩ := builtinVals_subsets hw
+  obtain ⟨l, rfl, rfl⟩ := enc_set he
+  refine ⟨.set ((sublistsBySize l).map Val.set), by
+    simp [evalM, hva, canonSet_inc hca.2, powersetVals_inc hca.2],
+    ⟨canonL_sublistsBySize hca.1 hca.2, inc_sublistsBySize hca.2⟩, ?_⟩
+  rw [enc, subsets_enc]
+
+theorem sim_setMaps (ha : SimE cfg T φ N σ a xa) (hb : SimE cfg T φ N σ b xb) :
+    SimE cfg T φ N σ (.setMaps a b) (mk (.builtin .maps [xa, xb])) := by
+  intro n c fuel δ ρ env w hR h
+  obtain ⟨m, x, y, hx, hy, hw⟩ := inv_builtin2 (by simp) (by simp) h
+  obtain ⟨va, hva, hca, rfl⟩ := ha _ _ _ _ _ _ _ hR hx
+  obtain ⟨vb, hvb, hcb, rfl⟩ := hb _ _ _ _ _ _ _ hR hy
+  obtain ⟨ks, vs, hk, hv, rfl⟩ := builtinVals_maps hw
+  obtain ⟨l₁, rfl, rfl⟩ := enc_set hk
+  obtain ⟨l₂, rfl, rfl⟩ := enc_set hv
+  exact ⟨.set (mapsVals l₁ l₂), by simp [evalM, hva, hvb, canonSet_inc hca.2, canonSet_inc hcb.2],
+    canon_set (canonL_mapRows hca.1 hca.2 hcb.1), by
+      rw [enc, ← maps_enc hca.1 hca.2 hcb.1]; rfl⟩
+
 theorem sim_seqEmpty : SimE cfg T φ N σ .seqEmpty (mk (.seq [])) := by
   intro n c fuel δ ρ env w _ h
   cases inv_seq0 h
@@ -883,7 +957,7 @@ theorem sim_e {cfg : Cfg} {T : RecTable} {N : Nat} : ∀ (e : Expr) {φ : FnScop
   | boolLit b => intro φ σ x h; cases h; exact sim_boolLit
   | intLit k => intro φ σ x h; cases h; exact sim_intLit
   | atomLit a => intro φ σ x h; cases h; exact sim_atomLit
-  | bvLit | bvArith | bvDivRem | bvBitwise | bvNot | bvCmp =>
+  | bvLit | bvArith | bvDivRem | bvBitwise | bvNot | bvCmp | bvCast | bvToInt =>
     intro φ σ x h; simp [lowerE] at h
   | not e ih =>
     intro φ σ x h
@@ -1029,6 +1103,25 @@ theorem sim_e {cfg : Cfg} {T : RecTable} {N : Nat} : ∀ (e : Expr) {φ : FnScop
     intro φ σ x h
     obtain ⟨xa, ha, rfl⟩ := un_some h
     exact sim_mapDom (ih ha)
+  | setCard e ih =>
+    intro φ σ x h
+    obtain ⟨xa, ha, rfl⟩ := un_some h
+    obtain ⟨xe, he, rfl⟩ := Option.map_eq_some_iff.1 ha
+    exact sim_setCard (ih he)
+  | bigUnion e ih =>
+    intro φ σ x h
+    obtain ⟨xa, ha, rfl⟩ := un_some h
+    exact sim_bigUnion (ih ha)
+  | powerset e ih =>
+    intro φ σ x h
+    obtain ⟨xa, ha, rfl⟩ := un_some h
+    exact sim_powerset (ih ha)
+  | setMaps d r ihd ihr =>
+    intro φ σ x h
+    simp only [lowerE, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at h
+    obtain ⟨xa, ha, xb, hb, rfl⟩ := h
+    exact sim_setMaps (ihd ha) (ihr hb)
   | seqEmpty => intro φ σ x h; cases h; exact sim_seqEmpty
   | seqSingle e ih =>
     intro φ σ x h

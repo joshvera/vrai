@@ -52,45 +52,22 @@ in `spock trace` logs. The full example is
 
 ## What is proved, and what is not
 
-The short version: Lean proves verdicts of its own checker, run on Lean's reading of a
-`.spock` file. The `spock` binary you run is tested against that checker, not proved.
-
-- **Proved in Lean** (no `sorry`, standard axioms; `scripts/axioms.lean` checks the cited
-  theorems): a checker written in Lean is sound for safety, liveness under fairness,
-  refinement and violations, once for all models. Its search, its own lowering to an IR, and
-  its symmetry reduction are Lean code proved correct; they are not spock's Rust. Per model,
-  CI proves the verdicts of a fixed list of models
-  ([`formal/Pipeline` Theorems](formal/Pipeline/README.md#theorems)); most of them use
-  `native_decide`, which also trusts Lean's compiler.
-- **Trusted, not checked:** Lean's kernel (and compiler, under `native_decide`), the Typed TLA
-  semantics, spock's parser and its syntax-tree export, and `elabModel`
-  (`formal/Pipeline/Pipeline/Surface/Elab.lean`) as the definition of what a `.spock` file
-  means. `elabModel` is checked only by the diffs below.
-- **Tested, not proved: the `spock` binary.** Its parser, lowering, JIT, search, seen set,
-  symmetry, liveness, cache and the SROA/COI/POR passes are not verified. CI compares spock's
-  IR with `elabModel` state by state (at most 300 reachable and 200 sampled states per model,
-  `ci/elabdiff.py`) and spock's walks with Lean's evaluator (`ci/walkdiff.py`). No CI job yet
-  compares the verdict or state counts of `spock check` with Lean's: the counts in
-  `formal/Pipeline/scripts/counts.lean` are typed in by hand.
-- **Not covered:** models `elabModel` rejects, and anything about a real system beyond the runs
-  you log for `spock trace`.
-
-### Known disagreements
-
-- `ci/vacuous/phantom.spock`, model `stuck`: weak fairness of an action outside `next`, so no
-  behavior is fair and the refinement holds of nothing. The pipeline refuses it
-  (`ci/refines_expected.txt`); `spock check` answers `ok`.
-- A `Set<0..2>` with `5` added, then `len()`: `spock check` counts the out-of-range element
-  and reports the invariant violated; `elabModel` reads the model as safe (`cardOf`,
-  `Surface/Elab.lean`). Not in CI yet.
-
-### Assumptions behind the effects theorems
-
-`FxSafe.transfers` and `FxRefines.transfers` carry safety and refinement from a model to the
-same model with a conforming handler. They do not carry liveness. A driver is accepted only
-if each failed operation leaves the state related or ends the log (`verdict_skips`). The
-effect checks spock runs (`spock_types/src/effects`) are a fast first pass; the checker the
-theorems rely on is Lean's `disciplineB` ([discipline](docs/discipline.md)).
+- **Proved in Lean,** with no `sorry`, for each model CI runs: safety, liveness under
+  fairness, refinement, and violations, computed in Lean from the model's elaborated
+  meaning ([`formal/Pipeline`](formal/Pipeline/README.md)). The search, the lowering to
+  spock's IR, and symmetry reduction are proved once for all models. A verdict about a
+  `.spock` file uses `native_decide`, which also trusts Lean's compiler: the front end's
+  checker keeps hash maps the kernel does not reduce.
+- **Trusted:** Lean's kernel, the Typed TLA semantics, spock's parser and syntax-tree
+  export, and the typed translator (`formal/Surface`'s `check` and `Pipeline/Surface/Tr`) as
+  the definition of what a `.spock` file means. Each model it gives is well typed by
+  construction.
+- **Tested, not proved:** the `spock` binary itself. Its Rust search, compiler and cache are
+  not verified. CI diffs Lean's elaboration against spock's IR state by state, and Lean's
+  verdicts against spock's, on the corpus, the effect examples and source mutants. A pass
+  from `spock check` is evidence that the two agree, not a theorem.
+- **Not covered:** language features the translator does not accept yet, and anything about the
+  real system beyond the runs you log for `spock trace`.
 
 ## Build
 

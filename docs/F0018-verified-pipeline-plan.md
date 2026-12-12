@@ -86,7 +86,7 @@ Instances:
 | Verdict | Theorem | Route |
 |---|---|---|
 | holds | `verify_sound : verify M = true → Safe M` (and the IR and symmetric variants) | all |
-| exact state count (also through the IR, via `enc_inj`) | `verifyCount M = some n → ∃ S, S.Nodup ∧ S.length = n ∧ ∀ s, s ∈ S ↔ Reachable M.Init M.Next s`: predecessor index per state, strict order checked on the tree's in-order list | Typed TLA; under symmetry the count is of orbits only with least-of-orbit representatives (`|G|` renamings per state), otherwise an upper bound |
+| exact state count (also through the IR, via `enc_inj`). Not implemented: no `verifyCount` exists, and the state counts in docstrings are unproved | `verifyCount M = some n → ∃ S, S.Nodup ∧ S.length = n ∧ ∀ s, s ∈ S ↔ Reachable M.Init M.Next s`: predecessor index per state, strict order checked on the tree's in-order list | Typed TLA; under symmetry the count is of orbits only with least-of-orbit representatives (`|G|` renamings per state), otherwise an upper bound |
 | invariant violated | `replay_violation`, with `IsTrace` (newest first) and `isTrace_reachable` | Typed TLA (`findViolation M`, or `findViolationSym M` under symmetry, in the term) |
 | evaluation error | `replay_error`, `init` error included | Typed TLA only: the IR errs where Typed TLA does not (i64, limits) |
 | deadlock | `replay_deadlock (h : replayDead M tr = true) : IsTrace M tr ∧ ∃ s, tr.head? = some s ∧ evalAction (Model.env s) M.next = ([], false)` | Typed TLA |
@@ -309,6 +309,12 @@ Implemented (`formal/Pipeline/Pipeline/Surface`, 1,842 lines; `tools/spock/ast_d
 - **Census**: 43 of 255 models accepted (24 with nothing ignored), in 33 of 150 files.
 - **CI**: `pipeline.yml` builds the two exporters in the in-tree `spock/`, checks the generated
   trees are current, and runs the census, the diff and the mutants.
+- **Refusals** (Dec 11, after the Diffo audit): a model the diff does not compare (census
+  refusal, `rejected` by `pipeline diff`, or no IR) is neither agreement nor disagreement, and
+  before this it passed silently, so the compared share could shrink without a failure.
+  `ci/elab_refused.txt` lists every such corpus model; `elabdiff.py diff --refused` fails on
+  an unlisted refusal and on a listed model that is compared now (`ci/refusals.py`). The
+  number of compared models is therefore exact, and each change to it is a line of that file.
 
 Deviations from the text above:
 
@@ -350,6 +356,12 @@ standard axioms plus one `native_decide` axiom per compiled verdict):
   satisfies `A`'s fairness. `MachineClosed M`: every finite prefix of a behaviour of `M`
   extends to a fair behaviour of `M`. `ClosedRefines M A f := Safe M ∧ MachineClosed M ∧
   Refines M A f`.
+  These are about a model without constraints. For one with constraints,
+  `ConstrainedRefines M A f := SafeC M ∧ MachineClosedC M ∧ RefinesC M A f`
+  (`Constrained.lean`, F0017) is the same statement of the constrained system, with a fairness
+  action enabled where it has a step into the model; it equals `ClosedRefines` on a plain
+  model (`constrainedRefines_iff_closedRefines`), and only a certificate (`ProofCert.lean`)
+  concludes it: no checker or `elabRefine` route does.
 - **Proved once.** `fair_exit` (`Fair.lean`) is the liveness argument on the `Rep` pattern;
   `stab_rep` and `leadsTo_rep` are its case of one weak condition. `refines_rep` gives
   refinement from a simulation and one `ExitRep` per fairness condition of `A`.

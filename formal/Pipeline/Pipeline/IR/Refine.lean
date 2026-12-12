@@ -59,4 +59,21 @@ theorem verifyRefineIR_sound {M A : Model} {f : Expr} {frame fuel cap : Nat}
       (checkIR_closed hL.lowers hT) hR
   · cases h
 
+/-- The IR's `init` and `next` answer only where the reference evaluator does not err, and
+then the Typed TLA ones do not err either (`Listed`). -/
+theorem view_nextOk {A : Model} {c : Ctx} (hL : Lowers A c) : NextOk (view c) enc Canon A :=
+  ⟨fun _ h => (hL.init (toOption_some h)).1, fun _ _ hu h => (hL.next hu (toOption_some h)).1⟩
+
+/-- **The IR route proves `ImagesOk` too.** -/
+theorem verifyRefineIR_imagesOk {M A : Model} {f : Expr} {frame fuel cap : Nat}
+    (h : verifyRefineIR M A f frame fuel cap = true) : ImagesOk M A f := by
+  unfold verifyRefineIR at h
+  split at h
+  · next PA hPA =>
+    obtain ⟨c, t, hL, hf, hT, hR⟩ := onIR_sound h
+    have hA := lowerModel_fair (lowerWithin_some hPA)
+    exact View.imagesOk cmpS_exact (view_nextOk hA.lowers)
+      (fun _ _ hs hu => fnVal_sound (hf 0 f rfl) hs hu) (checkIR_closed hL.lowers hT) hR
+  · cases h
+
 end Pipeline.IR

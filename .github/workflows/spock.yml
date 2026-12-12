@@ -1,13 +1,24 @@
 name: spock
 on:
-  push:
-    paths: ["spock/**", "ci/proof_certs.sh", ".github/workflows/spock.yml"]
+  # Pull requests and pushes to main run it through gate.yml, which holds its paths; the steps
+  # marked `inputs.full` run only from nightly.yml (or by hand with `full`).
+  workflow_call:
+    inputs:
+      full:
+        description: also the checks of the checks (seeded bugs, mutants), nightly
+        type: boolean
+        default: false
   workflow_dispatch:
+    inputs:
+      full:
+        description: also the checks of the checks (seeded bugs, mutants), nightly
+        type: boolean
+        default: false
 jobs:
   # Until F0018's M12 these two jobs were part of `certificates`, with the emission and check
   # of spock's per-model certificates (retired: formal/Pipeline proves the verdicts).
   rust-tests:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
@@ -19,12 +30,43 @@ jobs:
         run: |
           sudo apt-get install -y -q z3
           rustup toolchain install 1.97 --profile minimal
-          cargo +1.97 test -q --no-fail-fast -p spock_ir -p spock_types -p spock_engine -p spock-cli
-          cargo +1.97 test -q -p spock_smt --test sum_expansion
-  # F0017 M1: `spock prove` proves ewd998's invariant and refinement without the state
-  # constraint (N = 3..6 gate, 7..8 reported); two seeded mutants must fail.
+          cargo +1.97 test -q --no-fail-fast -p spock_ir -p spock_types -p spock_engine -p spock-cli -p spock_trace
+          cargo +1.97 test -q -p spock_smt --test sum_expansion --test constrained --test ranking
+      - name: the theater review's wrong answers, answered by spock (ci/wrong_answers.sh)
+        run: |
+          (cd spock && cargo +1.97 build -q --bin spock)
+          ci/wrong_answers.sh spock/target/debug/spock
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+      - name: the spock-trace packages, Python, TypeScript and Ruby (plugins, F0022 drive)
+        env:
+          SPOCK_BIN: ${{ github.workspace }}/spock/target/debug/spock
+        run: |
+          python3 -m pip install -q pytest
+          (cd spock/plugins/pypi/spock-trace && PYTHONPATH=src python3 -m pytest -q -p no:cacheprovider tests)
+          (cd spock/plugins/npm/spock-trace && npm install --no-audit --no-fund && npm test)
+          (cd spock/plugins/rubygems/spock-trace && ruby -Ilib -Itest -e 'Dir["test/*_test.rb"].each { |f| require_relative f }')
+      - name: quint-connect-ts and drive on the same cache, one test per difference (plugins/compare)
+        working-directory: spock/plugins/compare/quint-connect
+        env:
+          SPOCK_BIN: ${{ github.workspace }}/spock/target/debug/spock
+        run: |
+          npm install --no-audit --no-fund
+          PATH=$PWD/node_modules/.bin:$PATH npm test
+      - name: drive in Rust, Python, TypeScript and Ruby makes the same runs (plugins/crosscheck.py)
+        run: |
+          SPOCK_BIN=spock/target/debug/spock CARGO="cargo +1.97" python3 spock/plugins/crosscheck.py
+  # F0017 M1c: `spock prove` proves ewd998's `small`, `four`, `five` and `six` as constrained
+  # models under checked 64-bit integers, each in under 5 s; `four` without `qb`, `four`
+  # without its constraint and two more seeded mutants must fail.
+  # F0017 ML-S: their `rankings` certify the refinement's fairness and the leads-to, as do
+  # those of `ci/rank`'s examples; the mutants of the rankings and the vacuous models must fail.
   proof-certs:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
@@ -43,3 +85,30 @@ jobs:
           cargo +1.97 build -q --release --bin spock
       - name: prove ewd998 and kill the mutants
         run: ci/proof_certs.sh
+  # Determinism (the Diffo audit): every corpus file whose check takes under 2 s (134 of 151
+  # locally) gives the same JSON report (verdict, counterexample, counts, levels, model order)
+  # again, at 1, 2 and 3 workers, on the VM, from a cold and a warm cache; the same cover
+  # witnesses at 1 worker and on the VM; the same case files, byte for byte. About 9 minutes
+  # on 4 cores. See ci/determinism.py.
+  determinism:
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: spock
+      - name: build spock
+        working-directory: spock
+        run: |
+          rustup toolchain install 1.97 --profile minimal
+          cargo +1.97 build -q --release --bin spock
+      - name: the check reports planted differences, and only those
+        run: python3 ci/determinism.py planted spock/target/release/spock
+      # Pull requests: every 8th file of the corpus (20 files, 17 compared on Dec 11, about
+      # 2 minutes); nightly (`full`): all of them.
+      - name: the same answers on every run, worker count, backend and cache state
+        run: |
+          if [ "${{ inputs.full }}" = true ]; then subset="--min-compared 120"
+          else subset="--every 8 --min-compared 15"; fi
+          python3 ci/determinism.py check spock/target/release/spock --max-reference 2 $subset

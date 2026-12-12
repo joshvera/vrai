@@ -1,0 +1,19 @@
+trait Crdt { fn merge(self, o: Self) -> Self; law comm(a: Self, b: Self) { a.merge(b) == b.merge(a) } }
+impl Crdt for Bool { fn merge(self, o: Bool) -> Bool { self || o } }
+struct Lww<T> { ts: 0..=1, v: T }
+impl<T: Crdt> Crdt for Lww<T> {
+    fn merge(self, o: Lww<T>) -> Lww<T> {
+        if o.ts > self.ts { o } else { if o.ts < self.ts { self } else { Lww { ts: self.ts, v: self.v.merge(o.v) } } }
+    }
+}
+impl<T> Crdt for Option<T> { fn merge(self, o: Option<T>) -> Option<T> { match self { None => o, Some(_) => self } } }
+type Q = 0..=2;
+impl Crdt for Q { fn merge(self, o: Q) -> Q { if o > self { o } else { self } } }
+impl<K, V: Crdt> Crdt for Map<K, V> { fn merge(self, o: Map<K, V>) -> Map<K, V> { self } }
+
+struct State { x: Lww<Bool> }
+impl State {
+ action init() -> State { State { x: Lww::<Bool> { ts: 0, v: false } } }
+ action next(self) -> State { State { x: self.x.merge(Lww::<Bool> { ts: 1, v: true }) } }
+}
+model mc { init = State::init; next = State::next; }

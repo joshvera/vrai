@@ -76,22 +76,22 @@ abbrev irTerm (L : Layout) (c : Ctx) (fuel : Nat) (l : Label) (t : Translated) (
 def IRConservative (L : Layout) (c : Ctx) (fuel : Nat)
     (H : Prog OpE (Unit × Val) Err Val → Act (Unit × Val) Err Val) : Prop :=
   ∀ (l : Label) (t : Translated) (s t₀ : Val), translate L l.1 = .ok t → labelB L l = true →
-    carrier L.cf s = some t₀ →
+    carrierL L.cf s = some t₀ →
     (¬ IRErrs c fuel l s → ∀ s', IRStep c fuel l s s' ↔ ∃ d t',
-      (H (irTerm L c fuel l t s)).Run ((), t₀) (.ok d ((), t')) ∧ s' = plug L.cf d t') ∧
+      (H (irTerm L c fuel l t s)).Run ((), t₀) (.ok d ((), t')) ∧ s' = plugL L.cf d t') ∧
     ∀ e w', (H (irTerm L c fuel l t s)).Run ((), t₀) (.err e w') → IRErrs c fuel l s
 
 /-- **A failing run of the handled translation is a failing run of the IR action.** -/
 theorem ir_fail_of_handle (hc : c.prog = L.prog) (hp : OpsPair (L.den c fuel)) {l : Label}
     {t : Translated} (ht : translate L l.1 = .ok t) (hl : labelB L l = true) {s t₀ : Val}
-    (hs : carrier L.cf s = some t₀) {e : Err} {w' : Unit × Val}
+    (hs : carrierL L.cf s = some t₀) {e : Err} {w' : Unit × Val}
     (hr : (handle (worldH Unit (hd (L.den c fuel))) (irTerm L c fuel l t s)).Run
         ((), t₀) (.err e w')) : IRErrs c fuel l s := by
   obtain ⟨t₂, ht₂, -, hok, -, hnot⟩ := labelB_spec hl
   cases ht₂.symm.trans ht
   obtain ⟨tr, htr⟩ := (Prog.run_handle _ _ _ _).1 hr
   obtain ⟨⟨⟩, t'⟩ := w'
-  have hse := (Source.adequacy_err id (disciplineB_sound (L.den c fuel) hok).1
+  have hse := (Source.adequacy_err id (disciplineRB_sound (L.den c fuel) hok).1
     (Source.rel_initEnv (τ := Val) (fun _ => frame0 L l.1 s l.2) t₀ hnot) _ _ _ _).2 ⟨t', htr⟩
   rcases (ir_seval hc hp ht hl hs id).2 tr _ hse with he | ⟨_, _, ho, -⟩
   · exact he
@@ -105,7 +105,7 @@ theorem irConservative_handle (hc : c.prog = L.prog) (hp : OpsPair (L.den c fuel
   refine ⟨fun hsafe s' => ?_, fun e w' hr => ir_fail_of_handle hc hp ht hl hs hr⟩
   obtain ⟨t₂, ht₂, -, hok, -, hnot⟩ := labelB_spec hl
   cases ht₂.symm.trans ht
-  have hwt := (disciplineB_sound (L.den c fuel) hok).1
+  have hwt := (disciplineRB_sound (L.den c fuel) hok).1
   have hrel := Source.rel_initEnv (τ := Val) (fun _ => frame0 L l.1 s l.2) t₀ hnot
   constructor
   · intro hst

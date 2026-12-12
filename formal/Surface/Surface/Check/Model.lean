@@ -19,30 +19,56 @@ def _root_.Surface.UseItem.name (u : UseItem) : Ident := u.alias.getD u.module.f
 
 def uses (f : File) : List UseItem := f.items.filterMap fun | .use u => some u | _ => none
 
-/-- `units`: the entry, and a unit for each `use`, in its file and in the files it uses. -/
-partial def mkUnits (entry : File) (g : Graph) : Except Diag (Array SrcUnit) := do
+/-- `file_has_unbound_params`: a file leaves a type or a constant to a model. -/
+def hasUnboundParams (f : File) : Bool :=
+  f.items.any fun
+    | .type t => match t.def_ with | .atoms => true | _ => false
+    | .const c => c.value.isNone
+    | _ => false
+
+/-- `units`: the entry, and a unit for each `use`, in its file and in the files it uses. A
+`use` without givens of a file that leaves nothing to a model is shared across the graph, named
+by its module (`lock::`); any other is named by the path of `use`s to it. Only `use m;` and
+`use m as n;` are mirrored: item, list and glob imports are outside the Lean surface checker. -/
+def mkUnits (entry : File) (g : Graph) : Except Diag (Array SrcUnit) := do
   let mut units : Array SrcUnit := #[⟨entry, g.entry, "", none, []⟩]
+  let mut shared : List (String × Nat) := []
   let mut next := 0
-  while next < units.size do
+  -- One round per unit; a unit is pushed for a `use` of a file not yet shared, so the rounds
+  -- end within `checkDepth` for any model (a deeper chain of unshared uses is an error).
+  for _ in [0:checkDepth] do
+    if next ≥ units.size then break
     let parent := next
     next := next + 1
     for u in uses units[parent]!.file do
+      let some src := g.files.tail.find? (·.module == some u.module.text)
+        | throw { file := some units[parent]!.path, span := u.module.span,
+                  msg := s!"internal error: `use {u.module.text}` wasn't read with the file using it" }
+      unless u.imports matches .path do
+        throw { file := some units[parent]!.path, span := u.span,
+                msg := "item, list and glob imports are outside the Lean surface checker" }
+      let shareable := u.givens.isEmpty && !hasUnboundParams src.ast
+      let child ← match shareable, shared.lookup src.path with
+        | true, some c => pure c
+        | _, _ =>
+          let c := units.size
+          let pre := if shareable then "::".intercalate ((u.module.dirs ++ [u.module.file]).map (·.text)) ++ "::"
+                     else units[parent]!.pre ++ u.name.text ++ "::"
+          if shareable then shared := (src.path, c) :: shared
+          units := units.push ⟨src.ast, src.path, pre, some (u, parent), []⟩
+          pure c
       let name := u.name
       if (units[parent]!.uses.lookup name.text).isSome then
         throw { file := some units[parent]!.path, span := name.span,
                 msg := s!"this file uses a file as {name.text} twice; name one `as` another" }
-      let some src := g.files.tail.find? (·.module == some u.module.text)
-        | throw { file := some units[parent]!.path, span := u.module.span,
-                  msg := s!"internal error: `use {u.module.text}` wasn't read with the file using it" }
-      let child := units.size
-      let pre := units[parent]!.pre ++ name.text ++ "::"
       units := units.modify parent fun p => { p with uses := p.uses ++ [(name.text, child)] }
-      units := units.push ⟨src.ast, src.path, pre, some (u, parent), []⟩
+  if next < units.size then
+    throw { span := default, msg := "check: more than checkDepth units of files" }
   return units
 
 def modelKey : ModelEntry → String
   | .atoms ty _ _ => s!"atoms {ty.text}"
-  | .handler i _ _ => s!"atoms {i.text}"
+  | .type t _ _ _ => s!"type {pathText t}"
   | .const n _ _ => s!"const {n.text}"
   | .set k _ _ => s!"set {k.text}"
   | .spec .. => "spec"
@@ -50,7 +76,7 @@ def modelKey : ModelEntry → String
 
 def duplicateEntry : ModelEntry → Diag
   | .atoms ty _ _ => { span := ty.span, msg := s!"the model gives {ty.text} atoms twice" }
-  | .handler i _ _ => { span := i.span, msg := s!"the model gives {i.text} twice" }
+  | .type t _ _ _ => { span := t.span, msg := s!"the model binds {pathText t} twice" }
   | .const n _ _ => { span := n.span, msg := s!"the model gives {n.text} twice" }
   | .set k _ _ => { span := k.span, msg := s!"{k.text} is set twice" }
   | .spec _ sp => { span := sp, msg := "spec is set twice" }
@@ -68,9 +94,10 @@ def resolveModel (f : File) (model : String) : Except Diag ResolvedModel := do
     | throw { span := default, msg := s!"no model named {model}" }
   let mut chain := [target]
   let mut cur := target
-  repeat
+  let mut loopDone := false
+  for _ in [0:checkDepth] do
     match cur.base with
-    | none => break
+    | none => do loopDone := true; break
     | some b =>
       let some parent := models.find? (·.name.text == b.text)
         | throw { span := b.span, msg := s!"there's no model named {b.text}" }
@@ -79,6 +106,7 @@ def resolveModel (f : File) (model : String) : Except Diag ResolvedModel := do
         throw { span := b.span, msg := s!"models can't inherit in a cycle: {names}" }
       chain := chain ++ [parent]
       cur := parent
+  unless loopDone do throw { span := default, msg := "check: a loop ran past checkDepth rounds" }
   let mut entries : Array ModelEntry := #[]
   let mut slots : List (String × Nat) := []
   for item in chain.reverse do
@@ -113,7 +141,7 @@ def declareTypeName (name : Ident) (d : TypeName) : M Unit := do
 
 def pushType (d : TypeDef) : M Nat := do
   let id := (← get).types.size
-  modify fun s => { s with types := s.types.push d }
+  modify fun s => { s with types := s.types.push d, typeUnits := s.typeUnits.push s.cur }
   return id
 
 /-- `given_type`: the type the current unit's `use` gives for its abstract type. -/
@@ -133,6 +161,17 @@ def givenConst (name : Ident) : M (Expr × Nat) := do
   throw { file := some (← get).units[parent]!.path, span := u.span,
           msg := s!"use {u.name.text} needs `const {name.text} = ..;`: {u.module.text}.spock leaves the constant to a model" }
 
+/-- A generic struct or type's name and type parameters, each declared once. -/
+def declareGeneric (name : Ident) (params : List Ident) : M Unit := do
+  let key ← q name.text
+  let s ← get
+  if s.names.contains key || s.genericStructs.contains key || s.genericTypes.contains key then
+    err name.span s!"{key} is declared twice"
+  let mut seen : List String := []
+  for p in params do
+    if seen.contains p.text then err p.span s!"type parameter {p.text} is declared twice"
+    seen := p.text :: seen
+
 /-- `declare_types` and `declare_unit_types`. -/
 def declareTypes : M Unit := do
   let mut given : List (String × ModelEntry) := []
@@ -146,9 +185,20 @@ def declareTypes : M Unit := do
       for item in (← unit).file.items do
         match item with
         | .struct s =>
+          if !s.typeParams.isEmpty then
+            declareGeneric s.name s.typeParams
+            let cur := (← get).cur
+            modify fun st => { st with genericStructs := st.genericStructs.insert (st.units[cur]!.pre ++ s.name.text) (s, cur) }
+            continue
           let id ← pushType ⟨← q s.name.text, .struct []⟩
           declareTypeName s.name (.def_ id)
-        | .type t => match t.def_ with
+        | .type t =>
+          if !t.typeParams.isEmpty then
+            declareGeneric t.name t.typeParams
+            let cur := (← get).cur
+            modify fun st => { st with genericTypes := st.genericTypes.insert (st.units[cur]!.pre ++ t.name.text) (t, cur) }
+            continue
+          match t.def_ with
           | .alias target => declareTypeName t.name (.alias target (← get).cur)
           | .variant _ =>
             let id ← pushType ⟨← q t.name.text, .variant []⟩
@@ -226,7 +276,7 @@ def defineTypes : M Unit := do
         | .struct s =>
           let some (.def_ id) := (← get).names.get? (← q s.name.text) | continue
           setKind id (.struct (← fields s.fields))
-        | .type t => match t.def_ with
+        | .type t => if !t.typeParams.isEmpty then continue else match t.def_ with
           | .variant decls =>
             let some (.def_ id) := (← get).names.get? (← q t.name.text) | continue
             let mut ctors : List Ctor := []
@@ -295,9 +345,10 @@ def declareConsts : M Unit := do
   for i in List.range defs.size do
     -- An iterative depth-first search.
     let mut stack : List (Nat × Bool) := [(i, false)]
-    repeat
+    let mut loopDone := false
+    for _ in [0:checkDepth] do
       match stack with
-      | [] => break
+      | [] => do loopDone := true; break
       | (j, done) :: rest =>
         stack := rest
         if done then
@@ -312,6 +363,7 @@ def declareConsts : M Unit := do
         | none =>
           state := state.set! j (some false)
           stack := (j, true) :: (deps[j]!.map (·, false)) ++ stack
+    unless loopDone do throw { span := default, msg := "check: a loop ran past checkDepth rounds" }
   for i in order do
     let (k, d) := defs[i]!
     modify fun s => { s with consts := s.consts.insert k d, constOrder := s.constOrder ++ [k] }
@@ -339,13 +391,31 @@ def defineConsts : M (List Diag) := do
         errors := errors ++ [e]
   return errors
 
+/-- `builtin_head`: an inherent impl on a built-in type or an alias (pure traits). -/
+def builtinHead (i : ImplItem) : M Bool := do
+  if i.traitPath.isSome then return false
+  if implBuiltins.contains i.ty.text then return true
+  match (← get).names.get? (← q i.ty.text) with
+  | some (.alias ..) => return true
+  | _ => return false
+
+/-- An impl stamped out per instance, not declared as written: on a built-in type or an alias,
+generic, or of a generic struct. -/
+def monoImpl (i : ImplItem) : M Bool := do
+  return (← builtinHead i) || !i.typeParams.isEmpty || !i.tyArgs.isEmpty || !i.traitArgs.isEmpty
+    || (← get).genericStructs.contains (← q i.ty.text)
+
 /-- `fn_items`: the current unit's functions and actions, with their `impl`'s type. -/
 def fnItems : M (List (Option Ident × FnItem)) := do
-  return (← unit).file.items.flatMap fun
-    | .fn f => [(none, f)]
-    | .impl i => i.items.map (some i.ty, ·)
-    | .struct s => s.derived.map (some s.name, ·)
-    | _ => []
+  let mut out := []
+  for item in (← unit).file.items do
+    match item with
+    | .fn f => out := out ++ [(none, f)]
+    | .impl i =>
+      unless ← monoImpl i do out := out ++ i.items.map (some i.ty, ·)
+    | .struct s => if s.typeParams.isEmpty then out := out ++ s.derived.map (some s.name, ·)
+    | _ => pure ()
+  return out
 
 def callableKey (owner : Option Ident) (f : FnItem) : M String :=
   match owner with
@@ -355,9 +425,17 @@ def callableKey (owner : Option Ident) (f : FnItem) : M String :=
 def declareCallables : M Unit := do
   for u in List.range (← get).units.size do
     inUnit u do
+      for item in (← unit).file.items do
+        let .impl i := item | continue
+        if ← builtinHead i then
+          modify fun s => { s with builtinImpls := s.builtinImpls ++ [(u, i)] }
+        else if i.traitPath.isNone && (← monoImpl i) then
+          let key ← q i.ty.text
+          modify fun s => { s with genericImpls := s.genericImpls.insert key ((s.genericImpls.getD key []) ++ [(u, i)]) }
       for (owner, f) in ← fnItems do
         let key ← callableKey owner f
         if (← get).callables.contains key then err f.name.span s!"{key} is defined twice"
+        modify fun s => { s with fnDefs := s.fnDefs.insert key (f, u) }
         let formula : Option Bool := match f.ret with
           | .mk (.path p []) _ => match p.segments with
             | [n] => if n.text == "Temporal" then some false else if n.text == "Fairness" then some true else none
@@ -369,19 +447,23 @@ def declareCallables : M Unit := do
           let cur := (← get).cur
           modify fun s => { s with callables := s.callables.insert key (.formula f fair cur) }
           continue
+        let ownerTy ← owner.mapM namedType
         let mut params : List Ty := []
         if let some sp := f.selfParam then
-          let some o := owner | err sp "`self` is a parameter of a method, in an `impl`"
-          params := [← namedType o]
+          let some o := ownerTy | err sp.span "`self` is a parameter of a method, in an `impl`"
+          params := [o]
         for p in f.params do
           let .mk _ pt _ := p
-          params := params ++ [← ty pt]
-        let ret ← ty f.ret
+          params := params ++ [← withSelfTy ownerTy (ty pt)]
+        let ret ← withSelfTy ownerTy (ty f.ret)
         match f.kind with
         | .fn => modify fun s => { s with callables := s.callables.insert key (.fn params ret) }
         | .action =>
           let state := match ret with | .tuple [a, _] => a | t => t
-          if (← structFields state).isNone then
+          -- `action m(&self) -> T`: a nondeterministic read of the handler, which leaves it as
+          -- it is, so its result is any value (spock's `read` operations).
+          let read := f.selfParam.any (·.mode == .borrow)
+          if !read && (← structFields state).isNone then
             err f.ret.sp s!"action {f.name.text} must return a state, a struct, or a state and a result: `-> (S, T)`"
           modify fun s => { s with callables := s.callables.insert key (.action params ret) }
 
@@ -398,7 +480,7 @@ def declareDerived : M Unit := do
             err d.name.span s!"{s.name.text} has a stored and a derived field {d.name.text}"
           let key ← callableKey (some s.name) d
           let some (.fn _ ret) := (← get).callables.get? key | err d.name.span s!"{key} is not a function"
-          modify fun st => { st with derived := st.derived ++ [(owner, d.name.text, ret)] }
+          modify fun st => { st with derived := st.derived ++ [(owner, d.name.text, key, ret)] }
 
 /-- `define_callable`: a function's body against its result, an action's steps. -/
 def defineCallable (owner : Option Ident) (f : FnItem) : M Unit := do
@@ -416,11 +498,47 @@ def defineCallable (owner : Option Ident) (f : FnItem) : M Unit := do
   for (.mk n _ _, t) in f.params.zip types do
     if (b.scopes.head!.lookup n.text).isSome then err n.span s!"parameter {n.text} is declared twice"
     b := { b with scopes := [(n.text, t) :: b.scopes.head!] }
-  modify fun s => { s with within := some key }
-  withBody b do
+  modify fun s => { s with within := some key, synthetic := lawCopy owner f }
+  withSelfTy ownerTy <| withBody b do
     if isFn then let _ ← block f.body (some ret)
     else stepBlock f.body ret
-  modify fun s => { s with within := none }
+  modify fun s => { s with within := none, synthetic := false }
+
+/-- A monomorphised method's body (`drain_pending_mono_bodies`, one body). -/
+def defineMono (mb : Pending) : M Unit := do
+  let (params, ctx, isFn, ret) ← match (← get).callables.get? mb.key with
+    | some (.fn ps r) => pure (ps, Ctx.fn, true, r)
+    | some (.action ps r) => pure (ps, Ctx.action, false, r)
+    | _ => return
+  let f := mb.item
+  let mut b : Body := { ctx, owner := some mb.owner }
+  let mut types := params
+  if f.selfParam.isSome then
+    b := { b with hasSelf := true, selfTy := types.head!, scopes := [[("self", types.head!)]] }
+    types := types.tail
+  for (.mk n _ _, t) in f.params.zip types do
+    if (b.scopes.head!.lookup n.text).isSome then err n.span s!"parameter {n.text} is declared twice"
+    b := { b with scopes := [(n.text, t) :: b.scopes.head!] }
+  modify fun s => { s with within := some mb.key, inMono := true, synthetic := lawCopy none f }
+  withSelfTy (some mb.owner) <| withBody b do
+    if isFn then let _ ← block f.body (some ret)
+    else stepBlock f.body ret
+  modify fun s => { s with within := none, inMono := false, synthetic := false }
+
+/-- Checks every queued monomorphised body, and those they queue; their errors. -/
+def drainPending : M (List Diag) := do
+  let mut errors : List Diag := []
+  let mut loopDone := false
+  for _ in [0:checkDepth] do
+    match (← get).pending with
+    | [] => loopDone := true; break
+    | mb :: rest =>
+      modify fun s => { s with pending := rest }
+      if let some e ← collect (inUnit mb.unit (withSubst mb.subst (defineMono mb))) then
+        modify fun s => { s with within := none, inMono := false, synthetic := false }
+        errors := errors ++ [e]
+  unless loopDone do throw { span := default, msg := "check: a loop ran past checkDepth rounds" }
+  return errors
 
 def defineCallables : M (List Diag) := do
   let mut errors : List Diag := []
@@ -428,9 +546,9 @@ def defineCallables : M (List Diag) := do
     let items ← inUnit u fnItems
     for (owner, f) in items do
       if let some e ← collect (inUnit u (defineCallable owner f)) then
-        modify fun s => { s with within := none }
+        modify fun s => { s with within := none, inMono := false, synthetic := false }
         errors := errors ++ [e]
-  return errors
+  return errors ++ (← drainPending)
 
 /-- The first of `errors` in the order `lower.rs` sorts them: by file, then position. -/
 def firstError (errors : List Diag) : M (Option Diag) := do
@@ -476,38 +594,44 @@ def blockTail : Block → Expr | .mk _ t _ => t
 def T.isBranch : T → Bool | .branch => true | _ => false
 def T.isPast : T → Bool | .past => true | _ => false
 
-partial def T.subformulas : T → List T
+def T.subformulas : T → List T
   | t@(.always p) | t@(.eventually p) | t@(.not p) | t@(.all p) | t@(.any p) => t :: p.subformulas
   | t@(.leadsTo p q) | t@(.implies p q) => t :: p.subformulas ++ q.subformulas
   | t@(.and ps) | t@(.or ps) => t :: ps.flatMap T.subformulas
   | t => [t]
 
 /-- `branching::state_formula`. -/
-partial def stateFormula (t : T) (span : Span) : M Unit := do
+def stateFormulaAt (fuel : Nat) (t : T) (span : Span) : M Unit := do
+  let fuel + 1 := fuel | err span "check: formula nests deeper than checkDepth"
   match t with
   | .branch | .state true => pure ()
-  | .not p | .always p => stateFormula p span
-  | .implies p q => stateFormula p span; stateFormula q span
+  | .not p | .always p => stateFormulaAt fuel p span
+  | .implies p q => stateFormulaAt fuel p span; stateFormulaAt fuel q span
   | .and ps | .or ps =>
     if ps.isEmpty then err span "expected a nonempty branching-time formula"
-    for p in ps do stateFormula p span
+    for p in ps do stateFormulaAt fuel p span
   | .step => err span "a branching-time formula takes a predicate of one state, not a step"
   | _ => err span "a branching-time operator needs a state predicate or a branching-time formula"
 
+def stateFormula (t : T) (span : Span) : M Unit := stateFormulaAt checkDepth t span
+
 /-- `history::predicate`. -/
-partial def historyPredicate (t : T) (span : Span) : M Unit := do
+def historyPredicateAt (fuel : Nat) (t : T) (span : Span) : M Unit := do
+  let fuel + 1 := fuel | err span "check: formula nests deeper than checkDepth"
   match t with
   | .past | .state true => pure ()
-  | .not p => historyPredicate p span
-  | .implies p q => historyPredicate p span; historyPredicate q span
+  | .not p => historyPredicateAt fuel p span
+  | .implies p q => historyPredicateAt fuel p span; historyPredicateAt fuel q span
   | .and ps | .or ps =>
     if ps.isEmpty then err span "expected a history predicate"
-    for p in ps do historyPredicate p span
+    for p in ps do historyPredicateAt fuel p span
   | _ => err span "a history predicate takes only closed state predicates and past-time operators"
+
+def historyPredicate (t : T) (span : Span) : M Unit := historyPredicateAt checkDepth t span
 
 def branchingOp (name : String) (changes : Option Nat) (span : Span) : M Bool := do
   match name with
-  | "possibly" | "always_branch" | "inevitably" => return true
+  | "possibly" | "possibly_fair" | "always_branch" | "inevitably" => return true
   | "always" => return changes.isSome
   | "potentially_always" | "possibly_next" =>
     if changes.isSome then err span s!"within(k) does not bound {name}"
@@ -552,10 +676,13 @@ def liftAction (params : List Param) (body : Expr) (state : Ty) : M Unit := do
   for (cn, ct) in caps do inner := { inner with scopes := [(cn, ct) :: inner.scopes.head!] }
   withBody inner (stepBranch body state)
 
+set_option linter.unusedVariables false in
 mutual
 
 /-- `fairness_in`. -/
-partial def fairnessIn (e : Expr) (state : Ty) (depth : Nat) : M Unit := do
+def fairnessInAt (fuel : Nat) (e : Expr) (state : Ty) (depth : Nat) : M Unit := do
+  let fuel + 1 := fuel | err e.sp "check: formula nests deeper than checkDepth"
+  let fairnessIn := fairnessInAt fuel; let temporal := temporalAt fuel; let fair := fairAt fuel
   if depth > 32 then err e.sp "this fairness refers to itself"
   match e.k with
   | .seq items => for i in items do fairnessIn i state depth
@@ -563,7 +690,10 @@ partial def fairnessIn (e : Expr) (state : Ty) (depth : Nat) : M Unit := do
     unless stmts.isEmpty do bad bsp "a fairness's quantifier has no `let`s"
     let _ ← names bs "a fairness's"
     fairnessIn tail state depth
-  | .path p => match (← get).callables.get? (← qualify p) with
+  | .path p =>
+    let key ← qualify p
+    noteRes p.span (.fn key)
+    match (← get).callables.get? key with
     | some (.formula item true u) => inUnit u (fairnessIn (blockTail item.body) state (depth + 1))
     | _ => err e.sp s!"{pathText p} isn't a function to `Fairness`"
   | .call (.mk (.path p) _) args =>
@@ -580,7 +710,10 @@ partial def fairnessIn (e : Expr) (state : Ty) (depth : Nat) : M Unit := do
         | _ => err v.sp "a fairness takes an action and, optionally, `changes: |s: State| ..`"
       let some a := actionArg | err e.sp "a fairness takes an action"
       match a.k with
-      | .path ap => match (← get).callables.get? (← qualify ap) with
+      | .path ap =>
+        let key ← qualify ap
+        noteRes ap.span (.fn key)
+        match (← get).callables.get? key with
         | some (.action ps _) => if ps == [state] then pure () else
             err a.sp s!"{pathText ap} isn't an action of `self` alone"
         | _ => err a.sp s!"{pathText ap} isn't an action of `self` alone"
@@ -600,7 +733,9 @@ partial def fairnessIn (e : Expr) (state : Ty) (depth : Nat) : M Unit := do
 
 /-- `temporal_expr`: a temporal formula; `around` says whether an operator encloses it, and
 `changes` is the nearest enclosing `within(k)`. -/
-partial def temporal (e : Expr) (state : Ty) (depth : Nat) (around : Bool) (changes : Option Nat) : M T := do
+def temporalAt (fuel : Nat) (e : Expr) (state : Ty) (depth : Nat) (around : Bool) (changes : Option Nat) : M T := do
+  let fuel + 1 := fuel | err e.sp "check: formula nests deeper than checkDepth"
+  let fairnessIn := fairnessInAt fuel; let temporal := temporalAt fuel; let fair := fairAt fuel
   if depth > 32 then err e.sp "this formula refers to itself"
   match e.k with
   | .within k (.mk stmts tail bsp) =>
@@ -724,17 +859,25 @@ partial def temporal (e : Expr) (state : Ty) (depth : Nat) (around : Bool) (chan
   | _ => err e.sp "a temporal formula is always, eventually, leads_to, weakly_fair, strongly_fair, a predicate, or these combined"
 
 /-- `fair`: a fairness in a temporal formula. -/
-partial def fair (e : Expr) (state : Ty) (depth : Nat) : M T := do
+def fairAt (fuel : Nat) (e : Expr) (state : Ty) (depth : Nat) : M T := do
+  let fuel + 1 := fuel | err e.sp "check: formula nests deeper than checkDepth"
+  let fairnessIn := fairnessInAt fuel; let temporal := temporalAt fuel; let fair := fairAt fuel
   fairnessIn e state depth
   return .fair
 
 end
 
+def fairnessIn (e : Expr) (state : Ty) (depth : Nat) : M Unit := fairnessInAt checkDepth e state depth
+def temporal (e : Expr) (state : Ty) (depth : Nat) (around : Bool) (changes : Option Nat) : M T := temporalAt checkDepth e state depth around changes
+def fair (e : Expr) (state : Ty) (depth : Nat) : M T := fairAt checkDepth e state depth
+
 /-! ## The model -/
 
+/-- The settings of a model, in `lower.rs`'s order. `rankings` (F0017) is accepted and not
+checked here: only `spock prove` reads it. -/
 def settingKeys : List String :=
   ["init", "next", "assumptions", "invariants", "inductive", "step_properties", "constraints",
-   "step_constraints", "properties", "fairness", "symmetry", "view", "deadlock", "terminal",
+   "step_constraints", "properties", "fairness", "rankings", "symmetry", "view", "deadlock", "terminal",
    "hidden", "inputs", "environment", "log", "expect"]
 
 def listOf (e : Expr) : List Expr := match e.k with
@@ -742,8 +885,20 @@ def listOf (e : Expr) : List Expr := match e.k with
   | _ => [e]
 
 def callable (e : Expr) (what : String) : M (String × Callable) := do
+  if let .genericPath p targs (some m) := e.k then
+    let base ← qualify p
+    if (← get).genericStructs.contains base then
+      if let .def_ id ← instGeneric base targs e.sp then
+        ensureMono id
+        let name := (← defOf id).name
+        let key := s!"{name}::{m.text}"
+        noteRes p.span (.fn key)
+        match (← get).callables.get? key with
+        | some c => return (key, c)
+        | none => err m.span s!"there's no function {name}::{m.text}"
   let .path p := e.k | err e.sp s!"{what} names a function: `State::{what}`"
   let key ← qualify p
+  noteRes p.span (.fn key)
   match (← get).callables.get? key with
   | some c => return (key, c)
   | none => err p.span s!"there's no function {pathText p}"
@@ -776,20 +931,16 @@ def behavior (settings : List (String × Expr)) (owner : String) (name : Ident) 
   return (ik, nk, ret)
 
 /-- The actions `next` takes steps of, directly or through other actions. -/
-partial def reached (next : String) : M (List String) := do
+def reached (next : String) : M (List String) := do
   let stepped := (← get).stepped
-  let mut seen : List String := []
-  let mut todo := [next]
-  repeat
-    match todo with
-    | [] => break
-    | a :: rest =>
-      todo := rest
-      for c in stepped.getD a [] do
-        if !seen.contains c then
-          seen := c :: seen
-          todo := c :: todo
-  return seen
+  -- Each round pops one action; an action is pushed once, when first seen.
+  let rec go : Nat → List String → List String → List String
+    | 0, _, seen | _, [], seen => seen
+    | n + 1, a :: rest, seen =>
+      let (seen, todo) := (stepped.getD a []).foldl (fun (seen, todo) c =>
+        if !seen.contains c then (c :: seen, c :: todo) else (seen, todo)) (seen, rest)
+      go n todo seen
+  return go (stepped.fold (fun k _ cs => k + cs.length) 1) [next] []
 
 /-- `actions_of`: the actions `hidden`, `inputs` or `environment` lists. -/
 def actionsOf (value : Expr) (key init next : String) (state : Ty) : M (List String) := do
@@ -867,7 +1018,11 @@ def expectSetting (value : Expr) (m : ModelInfo) : M String := do
 def refinement (r : Refinement) (state : Ty) : M (List String × String) := do
   let (sp, u) ← findSpec r.spec
   let settings ← specSettings sp u
-  let (_, _, high) ← inUnit u (behavior settings "spec" sp.name)
+  let (ik, nk, high) ← inUnit u (behavior settings "spec" sp.name)
+  if (← get).record then
+    let mk ← qualify r.map
+    let rec_ : RefineRec := { settings, unit := u, state := high, init := ik, next := nk, map := mk }
+    modify fun s => { s with refined := s.refined.push rec_ }
   let nf ← inUnit u do
     let fs := (settings.lookup "fairness").map listOf |>.getD []
     let mut n := 0
@@ -933,6 +1088,7 @@ def lowerModel : M Unit := do
   let (init, next, ret) ← match behaviorOf with
     | some (ss, u, sp) => inUnit u (behavior ss "spec" sp.name)
     | none => if noSt then noStates settings refinements else behavior settings "model" model.name
+  modify fun s => { s with stateTy := some ret }
   let mut hidden : List String := []
   if let some v := settings.lookup "hidden" then hidden ← actionsOf v "hidden" init next ret
   let mut hasInputs := false
@@ -1041,9 +1197,10 @@ def markRecursion : M Unit := do
     let .action .. := c | continue
     let mut seen : List String := []
     let mut todo := s.refs.getD a []
-    repeat
+    let mut loopDone := false
+    for _ in [0:checkDepth] do
       match todo with
-      | [] => break
+      | [] => do loopDone := true; break
       | n :: rest =>
         todo := rest
         if n == a then
@@ -1051,6 +1208,7 @@ def markRecursion : M Unit := do
         if !seen.contains n then
           seen := n :: seen
           todo := s.refs.getD n [] ++ todo
+    unless loopDone do throw { span := default, msg := "check: a loop ran past checkDepth rounds" }
 
 /-- `Lowerer::run`, after `resolve_model` and the units. -/
 def run : M Unit := do
@@ -1064,18 +1222,30 @@ def run : M Unit := do
   let errors := (← defineConsts) ++ (← defineCallables)
   if let some d ← firstError errors then throw d
   inUnit 0 lowerModel
+  if let some d ← firstError (← drainPending) then throw d
   markRecursion
 
 /-- Whether `lower.rs` accepts `model` of the graph's entry, every constant bound: `ok`, or the
 first error `check` finds. -/
 def checkModel (g : Graph) (model : String) (record : Bool := false) : Except Diag St := do
   let some entry := g.files.head? | throw { span := default, msg := "no entry file" }
-  let resolved ← (Effects.resolve entry.ast (some model)).mapError fun d =>
-    ({ file := d.file, span := d.span, msg := d.msg } : Diag)
+  let diag := fun (d : Effects.Diag) => ({ file := d.file, span := d.span, msg := d.msg } : Diag)
+  -- The dump is the parser's tree: pure traits are read away here, and effect traits lifted
+  -- inside `resolve`, as `effects::resolve` does.
+  let ast ← (Pure.read entry.ast).mapError diag
+  let resolved ← (Effects.resolve ast (some model)).mapError diag
   let rm ← resolveModel resolved model
   let units ← mkUnits resolved g
   let (_, st) ← run.run { units, model := rm, record }
-  return st
+  if !record then return st
+  -- The bound interfaces, for the effect form: `resolve` has replaced them by their handlers.
+  -- Their operations: a read (`&self`) or `spec fn` leaves the handler as it is.
+  let lifted := (Effects.lift ast).getD ast
+  let ifaces := lifted.items.filterMap fun | .interface i => some i | _ => none
+  let effects := (Effects.bindings lifted (some model)).filterMap fun (i, h) =>
+    (ifaces.find? (·.name.text == i.text)).map fun d => (i.text, h.text,
+      (d.ops.filter fun o => !o.read && !o.spec).map (·.name.text))
+  return { st with effects }
 
 /-- Every recorded expression's file, span and type, shown as `lower.rs` shows types. -/
 def typedText (st : St) : Array (String × Nat × Nat × String) :=

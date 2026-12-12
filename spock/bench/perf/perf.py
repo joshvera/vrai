@@ -26,7 +26,10 @@ and memory) and exits 1 when any model:
 - takes longer than the reference by more than `--max-time` (default 15%) and by more than
   `--min-seconds` (default 0.25 s, so tiny models' noise doesn't count);
 - peaks higher than the reference by more than `--max-rss` (default 10%) and more than
-  `--min-mb` (default 16 MB).
+  `--min-mb` (default 16 MB);
+and when a gated engine's time over all models, the geometric mean of its ratios to the
+reference on the runs where the reference takes at least `--min-seconds`, is higher by more
+than `--max-geomean-time` (default 5%): slowdowns under the per-model bar still add up.
 
 `--table` prints a Markdown table of the medians, per-model deltas, the geometric mean and
 the worst case of each engine against the reference.
@@ -270,10 +273,19 @@ def ratio(new, old):
     return new / old if old else float("nan")
 
 
+def geomean(xs):
+    return math.exp(sum(math.log(x) for x in xs) / len(xs)) if xs else float("nan")
+
+
+def gated(name, ref, args):
+    return name != ref and (args.gate is None or name in args.gate)
+
+
 def compare(points, ref, args):
     """Every engine's wrong answers, and the gated engines' regressions, against the
     reference."""
     problems = []
+    times = {}
     for p in points:
         r = p["engines"][ref]
         for name, e in p["engines"].items():
@@ -287,8 +299,10 @@ def compare(points, ref, args):
             if (e["answer"] != r["answer"] if same_kind
                     else e.get("common") != r.get("common")):
                 problems.append(f"{where}: answer differs from {ref}")
-            if args.gate is not None and name not in args.gate:
+            if not gated(name, ref, args):
                 continue
+            if r["wall"] >= args.min_seconds:
+                times.setdefault(name, []).append(ratio(e["wall"], r["wall"]))
             dt = e["wall"] - r["wall"]
             if dt > args.min_seconds and ratio(e["wall"], r["wall"]) > 1 + args.max_time:
                 problems.append(f"{where}: {e['wall']:.2f}s vs {r['wall']:.2f}s "
@@ -297,6 +311,10 @@ def compare(points, ref, args):
             if dm > args.min_mb and ratio(e["rss_mb"], r["rss_mb"]) > 1 + args.max_rss:
                 problems.append(f"{where}: {e['rss_mb']:.0f} MB vs {r['rss_mb']:.0f} MB "
                                 f"(+{100 * (ratio(e['rss_mb'], r['rss_mb']) - 1):.0f}%)")
+    for name, rs in times.items():
+        if geomean(rs) > 1 + args.max_geomean_time:
+            problems.append(f"{name}: time geomean {pct(geomean(rs))} over {len(rs)} runs "
+                            f"of at least {args.min_seconds}s")
     return problems
 
 
@@ -334,7 +352,7 @@ def table(points, engines):
             rs = ratios[name][what]
             if not rs:
                 continue
-            geo = math.exp(sum(math.log(x) for x, _ in rs) / len(rs))
+            geo = geomean([x for x, _ in rs])
             worst, wp = max(rs, key=lambda x: x[0])
             best, bp = min(rs, key=lambda x: x[0])
             lines.append(
@@ -389,6 +407,7 @@ def main():
     ap.add_argument("--min-seconds", type=float, default=0.25)
     ap.add_argument("--max-rss", type=float, default=0.10)
     ap.add_argument("--min-mb", type=float, default=16)
+    ap.add_argument("--max-geomean-time", type=float, default=0.05)
     args = ap.parse_args()
 
     here = os.path.dirname(os.path.abspath(__file__))
@@ -430,7 +449,8 @@ def main():
         if problems:
             sys.exit(1)
         print(f"no regression past +{100 * args.max_time:.0f}% time or "
-              f"+{100 * args.max_rss:.0f}% RSS")
+              f"+{100 * args.max_rss:.0f}% RSS per model, or "
+              f"+{100 * args.max_geomean_time:.0f}% time geomean")
 
 
 if __name__ == "__main__":

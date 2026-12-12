@@ -16,11 +16,13 @@ What is asked of the IR model is `Emitted` and `Safe`, both decided by
 `formal/Composed` ask: it simulates the model's handler on good outcomes (`HSim`), and for the
 theorems over attempts its failed operations leave it related (`FSim`).
 
-* `ir_driver_commit` (`Prog.driver_commit`): a total driver without loops that simulates the
+* `ir_driver_commitR` (`Prog.driver_commitR`): a total driver without loops that simulates the
   IR's handler, running an action of an IR model from a state with a carrier where the IR
-  action cannot fail: from every prefix its run goes on to an end, and a good end is a
-  successor of the IR action with a related handle. The commit rule is not a hypothesis: the
-  discipline checker decided it (`committed_irAct`).
+  action cannot fail: from every prefix that is not reads only its run goes on to an end, and a
+  good end is a successor of the IR action with a related handle. The commit rule is not a
+  hypothesis: the discipline checker decided it (`committedR_irAct`). `ir_driver_commit`
+  (`Prog.driver_commit`) drops the reads-only case for an action that passes the strict check
+  (`strictB`, `committed_irAct`).
 * `ir_attempts_path` (`Prog.attempts_sim`, read on the IR): for every execution of a harness
   over such a driver that ends in a state, the lines it wrote are a path of the IR model, action
   by action and observation by observation, to a state related to the driver's.
@@ -69,23 +71,59 @@ abbrev irH (L : Layout) (c : Ctx) (fuel : Nat) : Handler OpE (Val × Val) Err :=
 
 /-! ## Commit -/
 
-/-- **Commit, for a driver of an IR model.** -/
-theorem ir_driver_commit (hc : c.prog = L.prog) (hp : OpsPair (L.den c fuel)) {l : Label}
-    {s t₀ : Val} (hs : carrier L.cf s = some t₀) (hsafe : ¬ IRErrs c fuel l s) {τ₁ : Type}
+/-- **Commit with reads, for a driver of an IR model.** As `ir_driver_commit`, for any action
+the check accepts: a read (`fn r(&self)`) is not a commit point, so the run goes on to an end
+unless every operation of the prefix is a read. -/
+theorem ir_driver_commitR (hc : c.prog = L.prog) (hp : OpsPair (L.den c fuel)) {l : Label}
+    {s t₀ : Val} (hs : carrierL L.cf s = some t₀) (hsafe : ¬ IRErrs c fuel l s) {τ₁ : Type}
     {R : τ₁ → Val → Prop} {h₁ : Handler OpE τ₁ Err} (hh : HSim R h₁ (hd (L.den c fuel)))
     (htot : Total h₁) (hnl : ∀ β (cmd : OpE β), (h₁ β cmd).NoLoop) {t₁ : τ₁} (hR : R t₁ t₀)
     {tr : List (Event OpE)} {w₁ : Val × τ₁} {y₁ : Prog OpE (Val × τ₁) Err Unit}
-    (hpre : PrefixL (worldH Val h₁) (irActs L c fuel τ₁ l) (plug L.cf s P, t₁) tr w₁ y₁) :
+    (hpre : PrefixL (worldH Val h₁) (irActs L c fuel τ₁ l) (plugL L.cf s P, t₁) tr w₁ y₁) :
+    (∃ tr' o₁, RunL (worldH Val h₁) y₁ w₁ tr' o₁ ∧
+      RunL (worldH Val h₁) (irActs L c fuel τ₁ l) (plugL L.cf s P, t₁) (tr ++ tr') o₁ ∧
+      ∀ w₁', o₁ = .ok () w₁' → ∃ s' t', IRStep c fuel l s s' ∧ carrierL L.cf s' = some t' ∧
+        w₁'.1 = plugL L.cf s' P ∧ R w₁'.2 t') ∨
+    ∀ ev ∈ tr, RdEv RdE ev := by
+  have hhalt : (handle (worldH Val h₁) (irActs L c fuel τ₁ l)).Halts (plugL L.cf s P, t₁) :=
+    Act.NoLoop.halts (noLoop_handle (fun β cmd => Act.noLoop_zoom _ _ (hnl β cmd)) _
+      (noLoop_lift _ _ (noLoop_irAct L _ l))) _
+  rcases driver_commitR (hsim_world hh) (total_at _ htot)
+    (psim_world R (irAct L (L.den c fuel) l)) (committedR_lift _ _ (committedR_irAct L _ l))
+    (show World R (plugL L.cf s P, t₁) (split L.cf s) from ⟨rfl, by simpa [split, hs] using hR⟩)
+    hhalt hpre with ⟨tr', o₁, hy, hx, hgood⟩ | hrd
+  rotate_left
+  · exact Or.inr hrd
+  refine Or.inl ⟨tr', o₁, hy, hx, fun w₁' ho => ?_⟩
+  subst ho
+  obtain ⟨o₂, ho₂, he, hW⟩ := hgood trivial
+  cases o₂ with
+  | err _ _ => cases he
+  | ok u w₂' =>
+    obtain ⟨s', hst, rfl, t', hc'⟩ := ir_of_ofIR_step (labels := []) hc hp hs hsafe
+      ((toTransition_handle _ _ _ _).2 ⟨u, _, ho₂⟩)
+    have hW' : World R w₁' (split L.cf s') := hW
+    exact ⟨s', t', hst, hc', hW'.1, by simpa [split, hc'] using hW'.2⟩
+
+/-- **Commit, for a driver of an IR model** whose action passes the strict check (no reads, or
+reads that count as commit points). -/
+theorem ir_driver_commit (hc : c.prog = L.prog) (hp : OpsPair (L.den c fuel)) {l : Label}
+    (hst : strictB L l = true)
+    {s t₀ : Val} (hs : carrierL L.cf s = some t₀) (hsafe : ¬ IRErrs c fuel l s) {τ₁ : Type}
+    {R : τ₁ → Val → Prop} {h₁ : Handler OpE τ₁ Err} (hh : HSim R h₁ (hd (L.den c fuel)))
+    (htot : Total h₁) (hnl : ∀ β (cmd : OpE β), (h₁ β cmd).NoLoop) {t₁ : τ₁} (hR : R t₁ t₀)
+    {tr : List (Event OpE)} {w₁ : Val × τ₁} {y₁ : Prog OpE (Val × τ₁) Err Unit}
+    (hpre : PrefixL (worldH Val h₁) (irActs L c fuel τ₁ l) (plugL L.cf s P, t₁) tr w₁ y₁) :
     ∃ tr' o₁, RunL (worldH Val h₁) y₁ w₁ tr' o₁ ∧
-      RunL (worldH Val h₁) (irActs L c fuel τ₁ l) (plug L.cf s P, t₁) (tr ++ tr') o₁ ∧
-      ∀ w₁', o₁ = .ok () w₁' → ∃ s' t', IRStep c fuel l s s' ∧ carrier L.cf s' = some t' ∧
-        w₁'.1 = plug L.cf s' P ∧ R w₁'.2 t' := by
-  have hhalt : (handle (worldH Val h₁) (irActs L c fuel τ₁ l)).Halts (plug L.cf s P, t₁) :=
+      RunL (worldH Val h₁) (irActs L c fuel τ₁ l) (plugL L.cf s P, t₁) (tr ++ tr') o₁ ∧
+      ∀ w₁', o₁ = .ok () w₁' → ∃ s' t', IRStep c fuel l s s' ∧ carrierL L.cf s' = some t' ∧
+        w₁'.1 = plugL L.cf s' P ∧ R w₁'.2 t' := by
+  have hhalt : (handle (worldH Val h₁) (irActs L c fuel τ₁ l)).Halts (plugL L.cf s P, t₁) :=
     Act.NoLoop.halts (noLoop_handle (fun β cmd => Act.noLoop_zoom _ _ (hnl β cmd)) _
       (noLoop_lift _ _ (noLoop_irAct L _ l))) _
   obtain ⟨tr', o₁, hy, hx, hgood⟩ := driver_commit (hsim_world hh) (total_at _ htot)
-    (psim_world R (irAct L (L.den c fuel) l)) (committed_lift _ _ (committed_irAct L _ l))
-    (show World R (plug L.cf s P, t₁) (split L.cf s) from ⟨rfl, by simpa [split, hs] using hR⟩)
+    (psim_world R (irAct L (L.den c fuel) l)) (committed_lift _ _ (committed_irAct L _ hst))
+    (show World R (plugL L.cf s P, t₁) (split L.cf s) from ⟨rfl, by simpa [split, hs] using hR⟩)
     hhalt hpre
   refine ⟨tr', o₁, hy, hx, fun w₁' ho => ?_⟩
   subst ho
@@ -104,7 +142,7 @@ theorem ir_driver_commit (hc : c.prog = L.prog) (hp : OpsPair (L.den c fuel)) {l
 observation agrees with. -/
 def IRLine (L : Layout) (c : Ctx) (fuel : Nat) (view : Val → Ob) (s : Val)
     (ln : Line Label W Ob) (s' : Val) : Prop :=
-  IRStep c fuel ln.lab s s' ∧ ln.accepts (fun s => view (plug L.cf s P)) s' = true
+  IRStep c fuel ln.lab s s' ∧ ln.accepts (fun s => view (plugL L.cf s P)) s' = true
 
 /-- A line within a guard: a line of the IR whose step the guard keeps. -/
 def IRLineG (L : Layout) (c : Ctx) (fuel : Nat) (G : Guard) (view : Val → Ob) (s : Val)
@@ -193,17 +231,17 @@ of its log are a path of the IR model within the guard from the state it started
 driver ends in the data state of the path's end with a related handle; or the lines leave the
 guard (`LeavesAt`), and nothing is said after the first excluded step. -/
 theorem ir_attempts_pathG (E : Emitted L c fuel labels t₀) (S : SafeG c fuel labels G)
-    {s₀ t : Val} (hr₀ : IRReachG c fuel labels G s₀) (hcar : carrier L.cf s₀ = some t) {t₁ : τ₁}
+    {s₀ t : Val} (hr₀ : IRReachG c fuel labels G s₀) (hcar : carrierL L.cf s₀ = some t) {t₁ : τ₁}
     (hR : R t₁ t) {w' : Val × τ₁}
     (hs : Steps (AttStep (Recover.world keep) (worldH Val h₁) M N (irActs L c fuel τ₁)
-      (fun w => view w.1)) (.live (plug L.cf s₀ P, t₁)) atts (.live w'))
+      (fun w => view w.1)) (.live (plugL L.cf s₀ P, t₁)) atts (.live w'))
     (hlab : ∀ ln ∈ linesOf atts, ln.lab ∈ labels) :
-    (∃ s' t', Steps (IRLineG L c fuel G view) s₀ (linesOf atts) s' ∧ carrier L.cf s' = some t' ∧
-      w'.1 = plug L.cf s' P ∧ R w'.2 t') ∨ LeavesAt L c fuel G view s₀ (linesOf atts) := by
+    (∃ s' t', Steps (IRLineG L c fuel G view) s₀ (linesOf atts) s' ∧ carrierL L.cf s' = some t' ∧
+      w'.1 = plugL L.cf s' P ∧ R w'.2 t') ∨ LeavesAt L c fuel G view s₀ (linesOf atts) := by
   obtain ⟨v', hst, hW⟩ := hsteps_sim (hsim_world hh) M
     (fun l => psim_world R (irAct L (L.den c fuel) l)) (fun _ _ hR => congrArg view hR.1)
     (Pre.eq.gapSim_reach (skip_world_eq hf _)) (attempts_live hs) (split L.cf s₀)
-    (show World R (plug L.cf s₀ P, t₁) (split L.cf s₀) from
+    (show World R (plugL L.cf s₀ P, t₁) (split L.cf s₀) from
       ⟨rfl, by simpa [split, hcar] using hR⟩)
   rcases ir_linesG E S M view (hsteps_eq.1 hst) s₀ hr₀ rfl hlab with ⟨s', hpath, rfl, hr'⟩ | h
   · obtain ⟨hd', t', ht', hR'⟩ := E.world_reach hr' hW
@@ -215,13 +253,13 @@ keeps everything. For every execution that ends in a state, the lines of its log
 the IR model from the state it started in, and the driver ends in the data state of the path's
 end, with a related handle. -/
 theorem ir_attempts_path (E : Emitted L c fuel labels t₀) (S : Safe c fuel labels) {s₀ t : Val}
-    (hr₀ : IRReach c fuel labels s₀) (hcar : carrier L.cf s₀ = some t) {t₁ : τ₁} (hR : R t₁ t)
+    (hr₀ : IRReach c fuel labels s₀) (hcar : carrierL L.cf s₀ = some t) {t₁ : τ₁} (hR : R t₁ t)
     {w' : Val × τ₁}
     (hs : Steps (AttStep (Recover.world keep) (worldH Val h₁) M N (irActs L c fuel τ₁)
-      (fun w => view w.1)) (.live (plug L.cf s₀ P, t₁)) atts (.live w'))
+      (fun w => view w.1)) (.live (plugL L.cf s₀ P, t₁)) atts (.live w'))
     (hlab : ∀ ln ∈ linesOf atts, ln.lab ∈ labels) :
-    ∃ s' t', Steps (IRLine L c fuel view) s₀ (linesOf atts) s' ∧ carrier L.cf s' = some t' ∧
-      w'.1 = plug L.cf s' P ∧ R w'.2 t' := by
+    ∃ s' t', Steps (IRLine L c fuel view) s₀ (linesOf atts) s' ∧ carrierL L.cf s' = some t' ∧
+      w'.1 = plugL L.cf s' P ∧ R w'.2 t' := by
   rcases ir_attempts_pathG hh hf M N view E S hr₀ hcar hR hs hlab with ⟨s', t', hp, h⟩ | h
   · exact ⟨s', t', steps_imp (fun _ _ _ h => h.1) hp, h⟩
   · exact (not_leavesAt_top h).elim

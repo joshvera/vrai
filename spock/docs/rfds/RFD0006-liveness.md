@@ -128,6 +128,18 @@ satisfies `Fairness /\ !P`.
   same state is a stutter (decided by Leo, 2026-11-29). The front end reports the error, and
   `Program::validate` makes the rule part of the IR's contract (RFD0001). `leads_to(p, q)`
   puts `p` under `always` and `q` under `eventually`.
+- **Machine closure.** The fairness must be machine closed on the graph: every reachable
+  state starts a fair behavior. Otherwise the fairness rules out finite behaviors of the
+  model, the properties hold vacuously of those, and a model with no fair behavior at all
+  passes every property. So when no behavior violates the properties, a state that no fair
+  behavior goes through is an error, cause `fairness`, with a shortest behavior to it. A
+  violation found first stands: it is a fair behavior. The check passes at once when the
+  program shows every fair action to be a step of `next` (called by `next` through `any`
+  arms and binders over whole types or constant sets, with the same arguments; the
+  sub-action condition), and no constraint drops a step; otherwise it looks for a fair
+  cycle reachable from each state, evaluating the fairness only in components with no
+  step to one already found. `possibly_fair` is not affected: it asks for a fair path,
+  which it can't find vacuously.
 
 ### The method
 

@@ -232,4 +232,45 @@ theorem fair_exit {S X : Type} {N : S → S → Prop} {fair : List (FairOn S)}
           · simp only [heq, ↓reduceIte] at hc; exact hst hc.1
         · exact often hs
 
+/-- **The criterion with one level and one helper**, on the states themselves: every state
+of `U` in the invariant `T` enables the fairness condition `i`, and a state-changing `Edge`
+step between `U` states keeps `T`, does not raise `rank`, and changes it if it is a step of
+that condition's action. With a weak condition this is the ranking of `leadsTo_rep`, for a
+helper that need not be the whole of `N`. -/
+def ExitRep.single {S : Type} {N : S → S → Prop} {fair : List (FairOn S)} {U Rec : S → Prop}
+    {Edge : S → S → Prop} {T : S → Prop} (i : Nat) (a : FairOn S) (ha : fair[i]? = some a)
+    (rank : S → Nat) (en : ∀ s, T s → U s → Enabled a.act s)
+    (edge : ∀ s s', T s → U s → U s' → N s s' → s' ≠ s → Edge s s' →
+      T s' ∧ rank s' ≤ rank s ∧ (a.act s s' → rank s' ≠ rank s)) :
+    ExitRep N fair U Rec Edge (fun s x => x = s) T where
+  depth := 1
+  rk x := [rank x]
+  tag _ := .fair i
+  level := by
+    rintro s x rfl hT hU
+    refine ⟨by simp, by simp, fun d hd => ?_⟩
+    have hd0 : d = 0 := by simpa using hd
+    subst hd0
+    exact ⟨a, ha, by simpa using en _ hT hU⟩
+  step := by
+    rintro s x s' rfl hT hU hU' hN hne hE
+    obtain ⟨h1, h2, h3⟩ := edge _ _ hT hU hU' hN hne hE
+    refine ⟨s', rfl, h1, ?_, ?_⟩
+    · intro d u v _ hu hv
+      cases d with
+      | zero =>
+        simp only [List.getElem?_cons_zero, Option.some.injEq] at hu hv
+        omega
+      | succ d => simp at hu
+    · intro d j b hd htag hb hact
+      have hj : j = i := by cases htag; rfl
+      subst hj
+      have hb' : b = a := Option.some.inj (hb.symm.trans ha)
+      subst hb'
+      have hd0 : d = 0 := by simpa using hd
+      subst hd0
+      simpa using h3 hact
+
 end Pipeline
+
+#print axioms Pipeline.fair_exit

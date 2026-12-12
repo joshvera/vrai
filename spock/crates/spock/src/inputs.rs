@@ -7,9 +7,65 @@
 use std::collections::HashMap;
 
 use spock_ir::{
-    ActionId, BinOp, Builtin, ConstId, Domain, Expr, ExprKind, LocalId, Program, Step, Ty, Type,
-    TypeDefKind, UnOp, Value,
+    Action, ActionId, BinOp, Builtin, ConstId, Domain, Expr, ExprKind, LocalId, Program, Step, Ty,
+    Type, TypeDefKind, UnOp, Value,
 };
+
+/// The step actions a driver gives, in the model's order: inputs (F0011) that step the state
+/// (`self: State`) and that `next` takes.
+pub fn driven(program: &Program) -> Vec<&Action> {
+    let step_names = spock_engine::trace::step_actions(program);
+    program
+        .actions
+        .iter()
+        .enumerate()
+        .filter(|(i, action)| {
+            program.model.role(ActionId(*i as u32)).input()
+                && step_names.contains(&action.name)
+                && action.locals.first().is_some_and(|local| {
+                    local.name == "self" && program.ty(local.ty) == &Type::Def(program.state)
+                })
+        })
+        .map(|(_, action)| action)
+        .collect()
+}
+
+/// Every input of the [`driven`] actions, in the order the generated `Action::all()` lists
+/// them (actions in the model's order, an action's first argument varying slowest), each
+/// `{"action": name, "args": [..]}`; and the actions left out, with why.
+pub fn all(program: &Program) -> (Vec<serde_json::Value>, Vec<(String, String)>) {
+    let consts = constants(program);
+    let bound = bound(program, consts.as_deref());
+    let mut listed = Vec::new();
+    let mut omitted = Vec::new();
+    for action in driven(program) {
+        let skip = usize::from(action.locals.first().is_some_and(|l| l.name == "self"));
+        let tys: Vec<Ty> =
+            action.locals[skip..action.params as usize].iter().map(|l| l.ty).collect();
+        match domains(program, consts.as_deref(), &tys, bound.get(&action.name)) {
+            Ok(domains) => {
+                let mut tuples: Vec<Vec<serde_json::Value>> = vec![Vec::new()];
+                for values in &domains {
+                    tuples = tuples
+                        .iter()
+                        .flat_map(|t| {
+                            values
+                                .iter()
+                                .map(move |v| [t.as_slice(), std::slice::from_ref(v)].concat())
+                        })
+                        .collect();
+                }
+                listed.extend(
+                    tuples
+                        .into_iter()
+                        .map(|args| serde_json::json!({ "action": action.name, "args": args })),
+                );
+            }
+            Err(why) => omitted.push((action.name.clone(), why)),
+        }
+    }
+    (listed, omitted)
+}
 
 /// The most values one argument's type, or one action's inputs, may list.
 pub const MAX_INPUTS: usize = 10_000;

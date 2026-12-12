@@ -262,11 +262,18 @@ fn wrapper_impl_composes_over_inner_concrete_impl() {
 
 #[test]
 fn sroa_flattens_opaque_traits_and_preserves_exact_counts_and_traces() {
-    // The handler is substituted: no opaque field is left for SROA to flatten, and the report
-    // shows the 3-field State with the handler as a nested ShittyNet struct.
     let prog = load(TOKEN_RING, "strict[Net=ShittyNet]");
-    assert!(prog.opaque_fields.is_empty());
-    assert!(spock_ir::sroa::flatten_opaque_fields(&prog).is_none());
+    // The handler is an effect's (F0014): SROA flattens it as an opaque trait field, its
+    // leaves plain fields, and leaves a commit point for each operation it inlines.
+    let flat = spock_ir::sroa::flatten_with_handlers(&prog).expect("ShittyNet flattens");
+    assert_eq!(flat.program.state_fields().len(), 4, "has, net$buf, net$dropped, retries");
+    assert!(flat.program.opaque_fields.is_empty());
+    assert!(
+        flat.program.actions.iter().any(|a| a.op.as_ref().is_some_and(|op| op.inlined)),
+        "commit points stand for the inlined operations"
+    );
+
+    // Unflattened report on violation preserves exact 3-field State with nested ShittyNet struct.
     let rep = check_both(&prog);
     match &rep.outcome {
         Outcome::InvariantViolated { name, trace } => {
@@ -284,16 +291,66 @@ fn sroa_flattens_opaque_traits_and_preserves_exact_counts_and_traces() {
 fn coi_projects_dead_trait_subfields_and_replays_concrete_counterexamples() {
     use spock_engine::{Backend, Options, check_on};
 
-    // COI leaves a program with handler operations as it is: `--coi` gives the exact answer.
+    // 1. `ring[Net=ShittyNet]`: BOTH `retries: 0..=2` and `net$dropped: 0..=1` are dead
+    //    (in `ring`, only `one_token` is checked, not `no_retries`). COI projects both away
+    //    and cuts distinct states dramatically while preserving `Outcome::Ok`.
+    let ring_shitty = load(TOKEN_RING, "ring[Net=ShittyNet]");
+    let flat_ring =
+        spock_ir::sroa::flatten_with_handlers(&ring_shitty).expect("sroa flattens ShittyNet");
+    let coi_ring =
+        spock_ir::coi::project_dead_fields(&flat_ring.program).expect("coi projects dead fields");
+    assert!(
+        coi_ring.dead_fields.iter().any(|n| n == "retries")
+            && coi_ring.dead_fields.iter().any(|n| n.ends_with("dropped")),
+        "expected dead fields `retries` and `*dropped`, got {:?}",
+        coi_ring.dead_fields
+    );
+    coi_ring.program.validate().expect("COI program validates");
+
     let base_opts = Options { workers: 1, ..Options::default() };
     let coi_opts = Options { workers: 1, coi: true, ..Options::default() };
-    for model in ["ring[Net=ShittyNet]", "strict[Net=ShittyNet]"] {
-        let prog = load(TOKEN_RING, model);
-        assert!(spock_ir::coi::project_dead_fields(&prog).is_none(), "{model}");
-        let base = check_on(&prog, &base_opts, Backend::MachineCode);
-        let coi = check_on(&prog, &coi_opts, Backend::MachineCode);
-        assert_eq!(base.distinct, coi.distinct, "{model}");
-        assert_eq!(format!("{:?}", base.outcome), format!("{:?}", coi.outcome), "{model}");
+    let base_ring = check_on(&ring_shitty, &base_opts, Backend::MachineCode);
+    let red_ring = check_on(&ring_shitty, &coi_opts, Backend::MachineCode);
+    assert!(matches!(base_ring.outcome, Outcome::Ok));
+    assert!(matches!(red_ring.outcome, Outcome::Ok));
+    assert!(
+        red_ring.distinct * 3 <= base_ring.distinct,
+        "COI should reduce distinct states by >=3x ({} vs {})",
+        red_ring.distinct,
+        base_ring.distinct
+    );
+
+    // 2. `strict[Net=ShittyNet]`: `net$dropped: 0..=1` is dead, `retries` is read by `no_retries`.
+    //    COI must eliminate `net$dropped`, catch `State::no_retries`, and replay a real nested trace.
+    let shitty = load(TOKEN_RING, "strict[Net=ShittyNet]");
+    let flat_shitty =
+        spock_ir::sroa::flatten_with_handlers(&shitty).expect("sroa flattens ShittyNet");
+    let coi_shitty = spock_ir::coi::project_dead_fields(&flat_shitty.program)
+        .expect("coi projects net$dropped");
+    assert!(
+        coi_shitty.dead_fields.iter().any(|n| n.ends_with("dropped")),
+        "expected dead subfield `dropped`, got {:?}",
+        coi_shitty.dead_fields
+    );
+    let base_shitty = check_on(&shitty, &base_opts, Backend::MachineCode);
+    let red_shitty = check_on(&shitty, &coi_opts, Backend::MachineCode);
+    let (base_name, base_trace) = match &base_shitty.outcome {
+        Outcome::InvariantViolated { name, trace } => (name, trace),
+        other => panic!("expected baseline violation, got {other:?}"),
+    };
+    let (red_name, red_trace) = match &red_shitty.outcome {
+        Outcome::InvariantViolated { name, trace } => (name, trace),
+        other => panic!("expected COI violation, got {other:?}"),
+    };
+    assert_eq!(base_name, red_name);
+    assert_eq!(base_trace.len(), red_trace.len(), "COI violation must have shortest trace length");
+    for st in red_trace {
+        assert_eq!(st.fields.len(), 3, "replayed COI trace must restore full 3-field State");
+        assert!(
+            matches!(st.fields[1], spock_ir::Value::Struct(_, ref fs) if fs.len() == 2),
+            "replayed COI trace must restore nested ShittyNet struct: {:?}",
+            st.fields[1]
+        );
     }
 }
 
@@ -355,12 +412,14 @@ model m { init = State::init; next = State::next; invariants = [State::ok]; dead
         base_dead.distinct
     );
 
-    // 3. Two fields of one effect trait (`left` and `right: any Pipeline`) are refused for
-    //    now: a trace line's op names the trait, not the field.
+    // 3. Two fields of one effect trait (`left` and `right: any Pipeline`, F0014 rev 2.15)
+    //    check, with Leo's state counts.
     let dual_src = include_str!("../../../bench/traits/dual_pipeline_traits.spock");
-    let refused = spock_types::load("dual.spock", dual_src, Some("dual_20"))
-        .expect_err("two fields of one effect trait are refused");
-    assert!(refused.message.contains("a second field of the interface Pipeline"));
+    for (model, states) in [("dual_8", 972), ("dual_20", 5_292), ("dual_50", 31_212)] {
+        let dual = load(dual_src, model);
+        let r = check_on(&dual, &Options { workers: 1, ..Options::default() }, Backend::MachineCode);
+        assert_eq!((r.outcome, r.distinct), (Outcome::Ok, states), "{model}");
+    }
 }
 
 #[test]
@@ -414,6 +473,191 @@ fn coi_and_por_match_exact_bfs_outcomes_across_corpus_and_trait_benchmarks() {
                 r.distinct,
                 base.distinct
             );
+        }
+    }
+}
+
+#[test]
+fn coi_and_por_adversarial_edge_cases() {
+    use spock_engine::{Backend, Options, check_on};
+
+    let exact_opts = Options { workers: 1, ..Options::default() };
+    let coi_opts = Options { workers: 1, coi: true, ..Options::default() };
+    let por_opts = Options { workers: 1, por: true, ..Options::default() };
+
+    // 1. Fallible `let` whose binding is only written to a dead `Int` field (or unused):
+    //    COI MUST NOT delete the fallible `let` and hide the division-by-zero runtime error!
+    let dead_let_div_zero = r#"
+struct State { live: 0..=1, dead: Int }
+impl State {
+    action init() -> State { State { live: 0, dead: 0 } }
+    action next(self) -> State {
+        let crash = 1 / self.live;
+        State { live: 1, dead: crash }
+    }
+    fn inv(self) -> Bool { self.live <= 1 }
+}
+model m { init = State::init; next = State::next; invariants = [State::inv]; deadlock = false; }
+"#;
+    let p1 = load(dead_let_div_zero, "m");
+    let b1 = check_on(&p1, &exact_opts, Backend::MachineCode);
+    let c1 = check_on(&p1, &coi_opts, Backend::MachineCode);
+    assert!(matches!(b1.outcome, Outcome::Error { .. }), "exact must fail: {:?}", b1.outcome);
+    assert!(matches!(c1.outcome, Outcome::Error { .. }), "COI must preserve div/0: {:?}", c1.outcome);
+
+    // 2. Dead field guarding a branch that raises a runtime error (`1 / 0`):
+    //    COI MUST mark `dead` live because it controls reachability of the error!
+    let guarded_div_zero = r#"
+struct State { live: 0..=1, dead: Bool }
+impl State {
+    action init() -> State { State { live: 0, dead: false } }
+    action next(self) -> State {
+        if self.dead {
+            let crash = 1 / 0;
+            State { live: self.live, dead: crash == 0 }
+        } else {
+            State { live: self.live, dead: true }
+        }
+    }
+    fn inv(self) -> Bool { self.live == 0 }
+}
+model m { init = State::init; next = State::next; invariants = [State::inv]; deadlock = false; }
+"#;
+    let p2 = load(guarded_div_zero, "m");
+    let b2 = check_on(&p2, &exact_opts, Backend::MachineCode);
+    let c2 = check_on(&p2, &coi_opts, Backend::MachineCode);
+    assert!(matches!(b2.outcome, Outcome::Error { .. }), "exact must fail: {:?}", b2.outcome);
+    assert!(
+        matches!(c2.outcome, Outcome::Error { .. }),
+        "COI must preserve guarded div/0: {:?}",
+        c2.outcome
+    );
+
+    // 3. Dead boolean guarding a Range TypeViolation on another dead field:
+    //    COI MUST keep both the guard and the overflowing field live!
+    let guarded_range_overflow = r#"
+struct State { live: 0..=1, arm: Bool, ctr: 0..=5 }
+impl State {
+    action init() -> State { State { live: 0, arm: false, ctr: 0 } }
+    action next(self) -> State {
+        if self.arm {
+            State { live: self.live, arm: false, ctr: self.ctr + 10 }
+        } else {
+            State { live: self.live, arm: true, ctr: self.ctr }
+        }
+    }
+    fn inv(self) -> Bool { self.live == 0 }
+}
+model m { init = State::init; next = State::next; invariants = [State::inv]; deadlock = false; }
+"#;
+    let p3 = load(guarded_range_overflow, "m");
+    let b3 = check_on(&p3, &exact_opts, Backend::MachineCode);
+    let c3 = check_on(&p3, &coi_opts, Backend::MachineCode);
+    assert!(
+        matches!(&b3.outcome, Outcome::InvariantViolated { name, .. } if name == "State.ctr: 0..=5"),
+        "exact must catch range violation: {:?}",
+        b3.outcome
+    );
+    assert!(
+        matches!(&c3.outcome, Outcome::InvariantViolated { name, .. } if name == "State.ctr: 0..=5"),
+        "COI must preserve guarded range violation: {:?}",
+        c3.outcome
+    );
+
+    // 4. POR + `max_distinct` budget must NOT miss a depth-1 violation by delaying `trip_b`!
+    let bounded_por = r#"
+struct State { a: 0..=5, b: Bool }
+impl State {
+    action init() -> State { State { a: 0, b: false } }
+    action inc_a(self) -> State { require self.a < 5; Self { ..self, a: self.a + 1 } }
+    action trip_b(self) -> State { require !self.b; Self { ..self, b: true } }
+    action next(self) -> State { any { self.inc_a(), self.trip_b() } }
+    fn inv(self) -> Bool { !self.b }
+}
+model m { init = State::init; next = State::next; invariants = [State::inv]; deadlock = false; }
+"#;
+    let p4 = load(bounded_por, "m");
+    let por_bounded =
+        Options { workers: 1, por: true, max_distinct: Some(3), ..Options::default() };
+    let r4 = check_on(&p4, &por_bounded, Backend::MachineCode);
+    assert!(
+        matches!(&r4.outcome, Outcome::InvariantViolated { name, .. } if name == "State::inv"),
+        "POR with max_distinct=3 must still catch depth-1 violation: {:?}",
+        r4.outcome
+    );
+    // Unbounded POR still catches it AND reduces states when safe.
+    let r4_unbounded = check_on(&p4, &por_opts, Backend::MachineCode);
+    assert!(matches!(&r4_unbounded.outcome, Outcome::InvariantViolated { name, .. } if name == "State::inv"));
+
+    // 5. `inductive` invariant referencing an auxiliary field NOT in `invariants`:
+    //    COI MUST keep `aux` live and only drop genuinely dead `noise`.
+    let ind_aux = r#"
+struct State { live: 0..=2, aux: 0..=2, noise: 0..=3 }
+impl State {
+    action init() -> State { State { live: 0, aux: 0, noise: 0 } }
+    action next(self) -> State {
+        State {
+            live: if self.live < 2 { self.live + 1 } else { 2 },
+            aux: if self.aux < 2 { self.aux + 1 } else { 2 },
+            noise: if self.noise < 3 { self.noise + 1 } else { 3 },
+        }
+    }
+    fn inv(self) -> Bool { self.live <= 2 }
+    fn ind(self) -> Bool { self.live == self.aux }
+}
+model m {
+    init = State::init;
+    next = State::next;
+    invariants = [State::inv];
+    inductive = [State::ind];
+    deadlock = false;
+}
+"#;
+    let p5 = load(ind_aux, "m");
+    let coi5 = spock_ir::coi::project_dead_fields(&p5).expect("expected `noise` to be dead");
+    assert_eq!(coi5.dead_fields, vec!["noise"]);
+    assert_eq!(coi5.live_fields, vec![0, 1], "`live` and `aux` must both stay live for `inductive`");
+}
+
+/// Effect models whose handler SROA flattens, with a dead handler counter for COI and an
+/// independent `tick` for POR: a commit-rule error stays the same error under every
+/// reduction, and SROA alone changes nothing at all.
+const COMMIT: &str = include_str!("effect_reduce/commit.spock");
+
+#[test]
+fn reductions_keep_the_commit_check_on_effect_models() {
+    use spock_engine::{Backend, Options, check_on};
+
+    let exact = Options { workers: 1, ..Options::default() };
+    let modes = [
+        ("coi", Options { coi: true, ..exact }),
+        ("por", Options { por: true, ..exact }),
+        ("reduce", Options { coi: true, por: true, ..exact }),
+    ];
+    for model in ["ok", "once", "gap"] {
+        let prog = spock_types::load("commit.spock", COMMIT, Some(model))
+            .unwrap_or_else(|d| panic!("{}", d.render("commit.spock", COMMIT)));
+        assert!(spock_ir::sroa::flatten_with_handlers(&prog).is_some(), "{model}");
+        let base = check_both(&prog);
+        match (model, &base.outcome) {
+            ("ok", Outcome::Ok) => {}
+            (_, Outcome::Error { message, .. })
+                if model != "ok"
+                    && message.contains(&format!("State::deliver_{model} did Net.recv and then took no step")) => {}
+            other => panic!("{model}: {other:?}"),
+        }
+        for (mode, opts) in &modes {
+            for backend in [Backend::MachineCode, Backend::Vm] {
+                let red = check_on(&prog, opts, backend);
+                let same = match (&base.outcome, &red.outcome) {
+                    (Outcome::Error { message: a, .. }, Outcome::Error { message: b, .. }) => a == b,
+                    (a, b) => a == b,
+                };
+                assert!(same, "{model} {mode}: {:?} vs {:?}", base.outcome, red.outcome);
+                if base.outcome == Outcome::Ok {
+                    assert!(red.distinct < base.distinct, "{model} {mode}: {} vs {}", red.distinct, base.distinct);
+                }
+            }
         }
     }
 }

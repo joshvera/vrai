@@ -50,7 +50,9 @@ use crate::{
 };
 
 mod continuations;
+mod sub_action;
 pub(crate) use continuations::Continuations;
+pub(crate) use sub_action::all_sub_actions;
 
 /// The states the search found and the steps between them, by the states' numbers.
 pub(crate) struct Graph {
@@ -58,6 +60,197 @@ pub(crate) struct Graph {
     start: Vec<u32>,
     /// Each state's successors, sorted, without the state itself: every state stutters.
     succ: Vec<u32>,
+}
+
+/// A fairness condition of the model for the machine-closure check: whether it is strong, and
+/// its predicates, whether the action is enabled at a state and whether a step takes it.
+pub(crate) struct Closure {
+    instances: Vec<(bool, Pred, Pred)>,
+}
+
+impl Closure {
+    /// The model's fairness clauses, one condition per combination of their binders.
+    pub fn new(clauses: &[Fair], env: &mut Env) -> Result<Closure, Error> {
+        let mut planner = Planner::default();
+        let fair = model_fairness(clauses, &mut planner, env)?;
+        let instances = fair
+            .iter()
+            .map(|f| {
+                let enabled = planner.states[f.enabled as usize].0.clone();
+                let taken = planner.steps[f.taken as usize].0.clone();
+                (f.strong, enabled, taken)
+            })
+            .collect();
+        Ok(Closure { instances })
+    }
+
+    /// The first state of `graph`, in its order, that no fair behavior goes through, if any:
+    /// the fairness is then not machine closed (Lean `MachineClosure.closedB`). `holds`
+    /// evaluates a predicate on a state, or on a step to a second state.
+    ///
+    /// A state starts a fair behavior exactly when it reaches a component of the graph that
+    /// has a fair cycle (Emerson and Lei, as [`Product::fair_component`]). Tarjan's algorithm
+    /// gives the components farthest from the roots first, so a component with a step to one
+    /// that reaches a fair cycle reaches one too, and nothing is evaluated in it. The others,
+    /// usually the bottom ones, are asked for a witness per condition: a state where a weakly
+    /// fair action is disabled or a step that takes it, stopping at the first. So the check
+    /// evaluates few predicates on a model whose fairness is machine closed.
+    pub fn unfair_state(&self, graph: &Graph, holds: &mut Holds<'_>) -> Result<Option<u32>, Error> {
+        let n = graph.states();
+        let mut fair = vec![false; n];
+        let mut ask = Ask { closure: self, graph, holds, cache: FxHashMap::default() };
+        for component in components(graph, None) {
+            let next =
+                component.iter().any(|&s| graph.successors(s).iter().any(|&t| fair[t as usize]));
+            if next || ask.fair(&component)? {
+                for &s in &component {
+                    fair[s as usize] = true;
+                }
+            }
+        }
+        Ok(fair.iter().position(|f| !f).map(|s| s as u32))
+    }
+}
+
+/// Evaluates a predicate on a state, or on a step from the first state to the second.
+pub(crate) type Holds<'h> = dyn FnMut(&Pred, u32, Option<u32>) -> Result<bool, Error> + 'h;
+
+/// The fairness's predicates, evaluated as the closure check asks for them, each once.
+struct Ask<'a> {
+    closure: &'a Closure,
+    graph: &'a Graph,
+    holds: &'a mut Holds<'a>,
+    /// By condition, state, and the step's target or `u32::MAX` for `enabled`.
+    cache: FxHashMap<(u32, u32, u32), bool>,
+}
+
+impl Ask<'_> {
+    fn enabled(&mut self, k: usize, s: u32) -> Result<bool, Error> {
+        self.value(k, s, None)
+    }
+
+    fn taken(&mut self, k: usize, s: u32, t: u32) -> Result<bool, Error> {
+        self.value(k, s, Some(t))
+    }
+
+    fn value(&mut self, k: usize, s: u32, t: Option<u32>) -> Result<bool, Error> {
+        let key = (k as u32, s, t.unwrap_or(u32::MAX));
+        if let Some(&v) = self.cache.get(&key) {
+            return Ok(v);
+        }
+        let (_, enabled, taken) = &self.closure.instances[k];
+        let v = (self.holds)(if t.is_some() { taken } else { enabled }, s, t)?;
+        self.cache.insert(key, v);
+        Ok(v)
+    }
+
+    /// Whether `component`, sorted, has a fair cycle: a cycle on which each weakly fair
+    /// action is disabled somewhere or taken, and each strongly fair one taken or never
+    /// enabled. Every state stutters, so one state is a cycle.
+    fn fair(&mut self, component: &[u32]) -> Result<bool, Error> {
+        let inside = |t: &u32| component.binary_search(t).is_ok();
+        let graph = self.graph;
+        'conditions: for k in 0..self.closure.instances.len() {
+            let strong = self.closure.instances[k].0;
+            for &s in component {
+                if !strong && !self.enabled(k, s)? {
+                    continue 'conditions;
+                }
+                for &t in graph.successors(s).iter().filter(|t| inside(t)) {
+                    if self.taken(k, s, t)? {
+                        continue 'conditions;
+                    }
+                }
+            }
+            if !strong {
+                return Ok(false);
+            }
+            // Never taken in the component: a fair cycle avoids the states where it is
+            // enabled.
+            let mut rest = Vec::new();
+            for &s in component {
+                if !self.enabled(k, s)? {
+                    rest.push(s);
+                }
+            }
+            if rest.len() == component.len() {
+                continue;
+            }
+            let mut within = vec![false; graph.states()];
+            for &s in &rest {
+                within[s as usize] = true;
+            }
+            for inner in components(graph, Some(&within)) {
+                if self.fair(&inner)? {
+                    return Ok(true);
+                }
+            }
+            return Ok(false);
+        }
+        Ok(true)
+    }
+}
+
+/// The strongly connected components of `graph`, or of its states in `within`, each sorted,
+/// those farthest from the others first: a component comes after every one it has a step to.
+fn components(graph: &Graph, within: Option<&[bool]>) -> Vec<Vec<u32>> {
+    let n = graph.states();
+    let keep = |s: u32| within.is_none_or(|w| w[s as usize]);
+    const NONE: u32 = u32::MAX;
+    let mut index = vec![NONE; n];
+    let mut low = vec![0u32; n];
+    let mut on_stack = vec![false; n];
+    let mut stack = Vec::new();
+    let mut calls: Vec<(u32, usize)> = Vec::new();
+    let mut next = 0u32;
+    let mut out = Vec::new();
+    for root in (0..n as u32).filter(|&s| keep(s)) {
+        if index[root as usize] != NONE {
+            continue;
+        }
+        calls.push((root, 0));
+        while let Some(&mut (s, ref mut at)) = calls.last_mut() {
+            let su = s as usize;
+            if *at == 0 && index[su] == NONE {
+                index[su] = next;
+                low[su] = next;
+                next += 1;
+                stack.push(s);
+                on_stack[su] = true;
+            }
+            let succ = graph.successors(s);
+            if let Some(&t) = succ.get(*at) {
+                *at += 1;
+                if !keep(t) {
+                    continue;
+                }
+                if index[t as usize] == NONE {
+                    calls.push((t, 0));
+                } else if on_stack[t as usize] {
+                    low[su] = low[su].min(index[t as usize]);
+                }
+                continue;
+            }
+            calls.pop();
+            if let Some(&(parent, _)) = calls.last() {
+                low[parent as usize] = low[parent as usize].min(low[su]);
+            }
+            if low[su] == index[su] {
+                let mut component = Vec::new();
+                loop {
+                    let t = stack.pop().expect("a state on the stack");
+                    on_stack[t as usize] = false;
+                    component.push(t);
+                    if t == s {
+                        break;
+                    }
+                }
+                component.sort_unstable();
+                out.push(component);
+            }
+        }
+    }
+    out
 }
 
 /// A step of the graph: the index of a step in [`Graph::succ`], or a stutter.

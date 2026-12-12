@@ -1,0 +1,5 @@
+trait Crdt { fn merge(self, o: Self) -> Self; law odd(x: Int, a: Self) { true } }
+impl Crdt for Bool { fn merge(self, o: Bool) -> Bool { self || o } }
+struct State { x: Bool }
+impl State { action init() -> State { State { x: false } } action next(self) -> State { self } }
+model mc { init = State::init; next = State::next; }

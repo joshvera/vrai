@@ -8,7 +8,7 @@ use std::{
     fmt::Write as _,
 };
 
-use spock_ir::{Action, ActionId, Program, Ty, Type, TypeDefKind, TypeId, positional};
+use spock_ir::{Action, Program, Ty, Type, TypeDefKind, TypeId, positional};
 
 /// Rust's strict and reserved keywords, which need `r#` as identifiers.
 const KEYWORDS: &[&str] = &[
@@ -65,20 +65,7 @@ const RESERVED_TYPES: &[&str] = &[
 /// With `lanes`, also a `Lanes` trait for giving inputs from many threads at once (F0004).
 pub fn generate(program: &Program, lanes: bool) -> Result<String, String> {
     crate::types_cmd::traceable(program)?;
-    let step_names = spock_engine::trace::step_actions(program);
-    let steps: Vec<&Action> = program
-        .actions
-        .iter()
-        .enumerate()
-        .filter(|(i, action)| {
-            program.model.role(ActionId(*i as u32)).input()
-                && step_names.contains(&action.name)
-                && action.locals.first().is_some_and(|local| {
-                    local.name == "self" && program.ty(local.ty) == &Type::Def(program.state)
-                })
-        })
-        .map(|(_, action)| action)
-        .collect();
+    let steps: Vec<&Action> = crate::inputs::driven(program);
     let names = type_names(program);
     distinct(
         "types",

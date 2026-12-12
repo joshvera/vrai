@@ -265,11 +265,12 @@ pub struct Reached {
     pub refused: Option<Refused>,
 }
 
-/// SplitMix64: small, seeded and the same on every platform.
-pub(crate) struct Rng(u64);
+/// SplitMix64: small, seeded and the same on every platform. A walk draws from it, and so
+/// does a driver that picks inputs as it goes (`spock_trace::drive`).
+pub struct Rng(u64);
 
 impl Rng {
-    pub(crate) fn new(seed: u64) -> Self {
+    pub fn new(seed: u64) -> Self {
         Rng(seed)
     }
 
@@ -282,7 +283,7 @@ impl Rng {
     }
 
     /// A number in `0..n`, `n > 0`, by rejection, so every number is equally likely.
-    pub(crate) fn below(&mut self, n: usize) -> usize {
+    pub fn below(&mut self, n: usize) -> usize {
         let n = n as u64;
         let zone = u64::MAX - u64::MAX % n;
         loop {

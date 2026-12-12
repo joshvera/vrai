@@ -1,0 +1,9 @@
+trait Max { fn max(self, o: Self) -> Self; law idem(a: Self) { a.max(a) == a } }
+impl Max for Int { fn max(self, o: Int) -> Int { if o > self { o } else { self } } }
+impl Max for Bool { fn max(self, o: Bool) -> Bool { self || o } }
+struct State { x: Int, y: Bool }
+impl State {
+    action init() -> State { State { x: 0, y: false } }
+    action next(self) -> State { require self.x < 2; State { x: self.x.max(self.x + 1), y: self.y.max(true) } }
+}
+model mc { init = State::init; next = State::next; deadlock = false; }

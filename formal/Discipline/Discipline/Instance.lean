@@ -55,31 +55,48 @@ theorem noLoop_opProg (K : Den) (o : ActionId) (args : List Val) : (opProg K o a
     · trivial
   · exact ⟨trivial, fun _ => trivial⟩
 
+/-- An operation on the handle's part at a path has no loop. -/
+theorem noLoop_opAt (K : Den) (o : ActionId) (p : List PathV) (args : List Val) :
+    (opAt K o p args).NoLoop := by
+  refine ⟨trivial, fun m => ?_⟩
+  dsimp only
+  split
+  · trivial
+  · refine ⟨trivial, fun _ => ⟨noLoop_opProg _ _ _, fun _ => ⟨trivial, fun t' => ?_⟩⟩⟩
+    dsimp only
+    split
+    · trivial
+    · exact ⟨trivial, fun _ => trivial⟩
+
 /-- **The model's handler has no loop.** -/
 theorem noLoop_hd (K : Den) : ∀ β (c : OpE β), (hd K β c).NoLoop := by
   intro β c
   cases c with
-  | call n key args =>
+  | call n path args =>
     simp only [hd]
     split
     · trivial
     · split
       · exact noLoop_opProg _ _ _
+      · exact noLoop_opAt _ _ _ _
+  | fill pre m =>
+    simp only [hd]
+    split
+    · split
+      · exact ⟨trivial, fun t => ⟨trivial, fun _ => trivial⟩⟩
       · refine ⟨trivial, fun m => ?_⟩
         dsimp only
         split
         · trivial
-        · refine ⟨trivial, fun _ => ⟨noLoop_opProg _ _ _, fun _ => ⟨trivial, fun t' => ?_⟩⟩⟩
-          dsimp only
-          split
+        · split
           · trivial
           · exact ⟨trivial, fun _ => trivial⟩
-  | fill m =>
-    refine ⟨trivial, fun t => ?_⟩
-    dsimp only
-    split
-    · exact ⟨trivial, fun _ => trivial⟩
     · trivial
+  | read n p args =>
+    simp only [hd]
+    refine ⟨trivial, fun m => ?_⟩
+    dsimp only
+    split <;> trivial
 
 /-- The steps of a translated term have no loop. -/
 theorem noLoop_adesc (K : Den) (d : ADesc) (ds : List Val) : (d.run K ds).NoLoop := by
@@ -92,7 +109,8 @@ theorem sNoLoop_toTm (K : Den) : ∀ t : ITm, Source.SNoLoop (t.toTm K)
   | .op _ _ _ _ _ _ k => sNoLoop_toTm K k
   | .ite _ _ e₁ e₂ => ⟨sNoLoop_toTm K e₁, sNoLoop_toTm K e₂⟩
   | .bnd _ _ e₁ e₂ => ⟨sNoLoop_toTm K e₁, sNoLoop_toTm K e₂⟩
-  | .fill _ _ _ _ k => sNoLoop_toTm K k
+  | .fill _ _ _ _ _ k => sNoLoop_toTm K k
+  | .rd _ _ _ _ _ k => sNoLoop_toTm K k
 
 /-! ## A driver -/
 
@@ -460,7 +478,7 @@ model handle `R` relates to the driver's. -/
 theorem accepted_discipline_driver (hc : c.prog = L.prog) {a : ActionId} {t : Translated}
     (ht : translate L a = .ok t) (hi : t.init = false)
     (hok : disciplineB [t.fr] t.ℓ t.term = true) (hpair : opsPairB L = true)
-    {self t₀ : Val} {args : List Val} (hs : carrier L.cf self = some t₀)
+    {self t₀ : Val} {args : List Val} (hs : carrierL L.cf self = some t₀)
     (ha : wellCalledB L.prog a (args.length + 1) = true)
     (hrun : (runAction c fuel a (self :: args)).isOk = true)
     {τ₁ : Type} {R : τ₁ → Val → Prop} {h₁ : Handler OpE τ₁ Err}
@@ -472,7 +490,7 @@ theorem accepted_discipline_driver (hc : c.prog = L.prog) {a : ActionId} {t : Tr
     ∃ log' o, SVia h₁ ob₁ (t.term.toTm (L.den c fuel)) (env0 t (frame0 L a self args) t₁) ()
         log w log' o ∧
       ∀ d t₁', o = .ok (d, t₁') () → Prog.Replay h₁ (log ++ log') t₁ t₁' ∧
-        ∃ t₂', (actionProg c fuel a (self :: args)).Run default (.ok () (plug L.cf d t₂')) ∧
+        ∃ t₂', (actionProg c fuel a (self :: args)).Run default (.ok () (plugL L.cf d t₂')) ∧
           R t₁' t₂' := by
   obtain ⟨_, _, hfr, hl, _, _⟩ := translate_spec ht hi
   have hnot : t.ℓ ∉ [t.fr] := by rw [hfr, hl]; decide
@@ -492,7 +510,7 @@ returned handle in the carrier field. -/
 theorem accepted_discipline_checked (hc : c.prog = L.prog) {a : ActionId} {t : Translated}
     (ht : translate L a = .ok t) (hi : t.init = false)
     (hok : disciplineB [t.fr] t.ℓ t.term = true) (hpair : opsPairB L = true)
-    {self t₀ : Val} {args : List Val} (hs : carrier L.cf self = some t₀)
+    {self t₀ : Val} {args : List Val} (hs : carrierL L.cf self = some t₀)
     (ha : wellCalledB L.prog a (args.length + 1) = true)
     (hrun : (runAction c fuel a (self :: args)).isOk = true)
     {log : List (Event OpE)} {w : Unit × Val}
@@ -501,7 +519,7 @@ theorem accepted_discipline_checked (hc : c.prog = L.prog) {a : ActionId} {t : T
     ∃ log' o, SVia (orGiveUp (hd (L.den c fuel))) (fun v => v) (t.term.toTm (L.den c fuel))
         (env0 t (frame0 L a self args) t₀) () log w log' o ∧
       ∀ d t', o = .ok (d, t') () → Prog.Replay (orGiveUp (hd (L.den c fuel))) (log ++ log') t₀ t' ∧
-        (actionProg c fuel a (self :: args)).Run default (.ok () (plug L.cf d t')) := by
+        (actionProg c fuel a (self :: args)).Run default (.ok () (plugL L.cf d t')) := by
   obtain ⟨log', o, hv, hgood⟩ := accepted_discipline_driver hc ht hi hok hpair hs ha hrun
     (hsim_orGiveUp _) (total_orGiveUp _) (noLoop_orGiveUp (noLoop_hd _)) (fun v => v) rfl hpre
   refine ⟨log', o, hv, fun d t' ho => ?_⟩
@@ -511,18 +529,18 @@ theorem accepted_discipline_checked (hc : c.prog = L.prog) {a : ActionId} {t : T
 /-- **A good run for every successor.** Under the checks of `accepted_discipline_checked`,
 each successor `s'` of the IR action that the evaluator lists is the end of a good run of the
 driver: the term runs under the driver to a datum `d` and a handle `t'` with
-`s' = plug L.cf d t'`, and `t'` is `t₀` after the run's log. So the good ends that
+`s' = plugL L.cf d t'`, and `t'` is `t₀` after the run's log. So the good ends that
 `accepted_discipline_checked` speaks of exist whenever the action has a successor. -/
 theorem accepted_good_run (hc : c.prog = L.prog) {a : ActionId} {t : Translated}
     (ht : translate L a = .ok t) (hi : t.init = false)
     (hok : disciplineB [t.fr] t.ℓ t.term = true) (hpair : opsPairB L = true)
-    {self t₀ : Val} {args : List Val} (hs : carrier L.cf self = some t₀)
+    {self t₀ : Val} {args : List Val} (hs : carrierL L.cf self = some t₀)
     (ha : wellCalledB L.prog a (args.length + 1) = true)
     (hrun : (runAction c fuel a (self :: args)).isOk = true) {s' : Val}
     (hmem : s' ∈ succs c fuel a (self :: args)) :
     ∃ log d t', SEval (orGiveUp (hd (L.den c fuel))) (fun v => v) (t.term.toTm (L.den c fuel))
         (env0 t (frame0 L a self args) t₀) () log (.ok (d, t') ()) ∧
-      s' = plug L.cf d t' ∧ Prog.Replay (orGiveUp (hd (L.den c fuel))) log t₀ t' := by
+      s' = plugL L.cf d t' ∧ Prog.Replay (orGiveUp (hd (L.den c fuel))) log t₀ t' := by
   obtain ⟨_, _, hfr, hl, _, _⟩ := translate_spec ht hi
   have hnot : t.ℓ ∉ [t.fr] := by rw [hfr, hl]; decide
   have hwt := disciplineB_sound (L.den c fuel) hok
@@ -537,31 +555,67 @@ theorem accepted_good_run (hc : c.prog = L.prog) {a : ActionId} {t : Translated}
   exact ⟨log, d, t', hse', rfl,
     Source.frame hwt.1 (Source.rel_initEnv (fun _ => frame0 L a self args) t₀ hnot) hse'⟩
 
+/-- The handle in the carrier fields of a state made by `plugL`. -/
+theorem carrierL_plugL {cf : List Nat} (hn : cf.Nodup) {d t x : Val} (ht : TupOK cf t)
+    (h : carrierL cf (plugL cf d t) = some x) : x = t := by
+  match cf, hn, ht, h with
+  | [i], _, _, h =>
+    rw [carrierL_one, plugL_one] at h
+    exact carrier_plug h
+  | [], _, ⟨xs, hx, hl⟩, h =>
+    cases d with
+    | struct T fs =>
+      cases h
+      rw [hx, List.eq_nil_of_length_eq_zero hl]; rfl
+    | _ => cases h
+  | i :: j :: cf, hn, ht, h =>
+    have hm : 1 < (i :: j :: cf).length := by simp
+    obtain ⟨xs, rfl, hl⟩ := ht.multi hm
+    cases d with
+    | struct T fs =>
+      have h' : ((i :: j :: cf).mapM ((plugF (i :: j :: cf) fs (.tuple xs))[·]?)).map Val.tuple =
+        some x := h
+      obtain ⟨ys, hy, rfl⟩ := Option.map_eq_some_iff.1 h'
+      obtain ⟨hyl, hg⟩ := mapM_getElem? _ hy
+      congr 1
+      refine List.ext_getElem? fun c => ?_
+      by_cases hc : c < (i :: j :: cf).length
+      · rw [← hg c hc, plugF_at hm hn _ _ hc, List.getElem?_eq_getElem (show c < xs.length by rw [hl]; exact hc)]
+        have := hg c hc
+        rw [plugF_at hm hn _ _ hc, List.getElem?_eq_getElem (show c < ys.length by rw [hyl]; exact hc)] at this
+        cases hf : fs[(i :: j :: cf)[c]]? with
+        | none => rw [hf] at this; cases this
+        | some _ => simp [part_multi_get hm (show c < xs.length by rw [hl]; exact hc)]
+      · rw [List.getElem?_eq_none (by rw [hyl]; omega), List.getElem?_eq_none (by rw [hl]; omega)]
+    | _ => cases h
+
 /-- **A good run that performs an operation.** As `accepted_good_run`, for a successor whose
 carrier is not the handle the run started with: its log is not empty, since a run with no
 operation returns the handle it was given (`Prog.Replay.nil_eq`). -/
 theorem accepted_good_run_moved (hc : c.prog = L.prog) {a : ActionId} {t : Translated}
     (ht : translate L a = .ok t) (hi : t.init = false)
     (hok : disciplineB [t.fr] t.ℓ t.term = true) (hpair : opsPairB L = true)
-    {self t₀ : Val} {args : List Val} (hs : carrier L.cf self = some t₀)
+    {self t₀ : Val} {args : List Val} (hs : carrierL L.cf self = some t₀)
     (ha : wellCalledB L.prog a (args.length + 1) = true)
     (hrun : (runAction c fuel a (self :: args)).isOk = true) {s' : Val}
     (hmem : s' ∈ succs c fuel a (self :: args))
-    (hmoved : (match carrier L.cf s' with
+    (hmoved : (match carrierL L.cf s' with
       | some x => Val.cmp x t₀ != .eq
       | none => false) = true) :
     ∃ log d t', SEval (orGiveUp (hd (L.den c fuel))) (fun v => v) (t.term.toTm (L.den c fuel))
         (env0 t (frame0 L a self args) t₀) () log (.ok (d, t') ()) ∧
-      s' = plug L.cf d t' ∧ Prog.Replay (orGiveUp (hd (L.den c fuel))) log t₀ t' ∧ log ≠ [] := by
+      s' = plugL L.cf d t' ∧ Prog.Replay (orGiveUp (hd (L.den c fuel))) log t₀ t' ∧ log ≠ [] := by
   obtain ⟨log, d, t', hse, heq, hrep⟩ := accepted_good_run hc ht hi hok hpair hs ha hrun hmem
   refine ⟨log, d, t', hse, heq, hrep, fun hnil => ?_⟩
   subst hnil
   have ht' : t' = t₀ := hrep.nil_eq
-  cases hcar : carrier L.cf s' with
+  obtain ⟨hne, hnd, -⟩ := translate_layout ht
+  obtain ⟨-, -, -, -, -, htup⟩ := carrierL_struct hne hnd hs
+  cases hcar : carrierL L.cf s' with
   | none => rw [hcar] at hmoved; cases hmoved
   | some x =>
     rw [hcar] at hmoved
-    have hx : x = t' := carrier_plug (heq ▸ hcar)
+    have hx : x = t' := carrierL_plugL hnd (ht' ▸ htup) (heq ▸ hcar)
     subst hx ht'
     simp [Val.cmp_self] at hmoved
 

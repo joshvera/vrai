@@ -32,6 +32,8 @@ use spock_syntax::{
 
 #[cfg(test)]
 mod cases;
+mod hygiene;
+mod reach;
 pub mod traits;
 pub(crate) mod typed;
 mod visit;
@@ -84,6 +86,10 @@ pub(crate) struct Resolved<'f> {
     pub reads: HashSet<String>,
     /// The interfaces (effect traits) the file declares.
     pub ifaces: HashSet<String>,
+    /// The impls of the file's pure traits, which [`crate::pure::desugar`] read away.
+    pub pure: Vec<crate::pure::PureImpl>,
+    /// `(laws model, span, message)` for each law a laws model leaves unchecked.
+    pub law_skips: Vec<(String, spock_syntax::Span, String)>,
 }
 
 impl<'f> Resolved<'f> {
@@ -96,6 +102,8 @@ impl<'f> Resolved<'f> {
             fields: Vec::new(),
             reads: HashSet::new(),
             ifaces: HashSet::new(),
+            pure: Vec::new(),
+            law_skips: Vec::new(),
         }
     }
 }
@@ -106,6 +114,24 @@ impl<'f> Resolved<'f> {
 /// `named` are the bindings a model's name gives (`ring[Net=Bag]`, from `type Net = any Net;`):
 /// they win over the model's entries.
 pub(crate) fn resolve<'f>(
+    file: &'f File,
+    model: Option<&str>,
+    named: &HashMap<String, String>,
+) -> R<Resolved<'f>> {
+    if let Some(pure) = crate::pure::desugar(file)? {
+        let r = resolve_unpure(&pure.file, model, named)?;
+        return Ok(Resolved {
+            file: Cow::Owned(r.file.into_owned()),
+            pure: pure.impls,
+            law_skips: pure.skipped,
+            ..r
+        });
+    }
+    resolve_unpure(file, model, named)
+}
+
+/// [`resolve`] on a file with no pure traits.
+fn resolve_unpure<'f>(
     file: &'f File,
     model: Option<&str>,
     named: &HashMap<String, String>,
@@ -140,6 +166,8 @@ fn resolve_lifted<'f>(
             fields: Vec::new(),
             reads: HashSet::new(),
             ifaces: HashSet::new(),
+            pure: Vec::new(),
+            law_skips: Vec::new(),
         });
     }
     let handlers = bindings(file, model, named, &ifaces);
@@ -182,6 +210,7 @@ fn resolve_lifted<'f>(
                     op: op.name.text.clone(),
                     res: None,
                     ctor: op.self_param.is_none(),
+                    inlined: false,
                 };
                 (format!("{}::{}", handler.text, op.name.text), site)
             })
@@ -205,7 +234,15 @@ fn resolve_lifted<'f>(
         })
         .collect();
     let ifaces = ifaces.keys().map(|i| i.to_string()).collect();
-    Ok(Resolved { file: Cow::Owned(out), ops, fields, reads, ifaces })
+    Ok(Resolved {
+        file: Cow::Owned(out),
+        ops,
+        fields,
+        reads,
+        ifaces,
+        pure: Vec::new(),
+        law_skips: Vec::new(),
+    })
 }
 
 /// The `type I = H;` entries of `model` (or the file's only model) and the models it starts
@@ -286,7 +323,7 @@ impl<'f> Effects<'f> {
         }
         let mut fields: HashMap<&str, HashMap<&str, &str>> = HashMap::new();
         let mut keyed: HashSet<(&str, &str)> = HashSet::new();
-        let mut used: HashMap<&str, Span> = HashMap::new();
+        let mut used: HashSet<&str> = HashSet::new();
         for item in &file.items {
             if let Item::Struct(s) = item {
                 let mut own = HashMap::new();
@@ -296,23 +333,12 @@ impl<'f> Effects<'f> {
                         if k {
                             keyed.insert((s.name.text.as_str(), f.name.text.as_str()));
                         }
-                        // A trace line's op names its interface, and `on`, which would name
-                        // the field, is not read yet (F0014 §3).
-                        if used.insert(i, f.span).is_some() {
-                            return err(
-                                f.ty.span,
-                                format!(
-                                    "a second field of the interface {i}: one field per \
-                                     interface for now, so that a trace line's op names it"
-                                ),
-                            );
-                        }
+                        used.insert(i);
                     }
                 }
                 fields.insert(s.name.text.as_str(), own);
             }
         }
-        let used: HashSet<&str> = used.into_keys().collect();
         let carriers = fields.iter().filter(|(_, f)| !f.is_empty()).map(|(s, _)| *s).collect();
         let mut handlers = HashSet::new();
         let mut methods: HashMap<&str, HashMap<&str, FnKind>> = HashMap::new();
@@ -368,10 +394,11 @@ impl<'f> Effects<'f> {
     /// An interface type is a struct field's type (`I`, or `Map<K, I>` for one instance per
     /// key), an op's receiver or result, and nothing else.
     fn check_types(&self) -> R<()> {
+        let reached = reach::reached(self.file);
         let mut found = Vec::new();
         for item in &self.file.items {
             match item {
-                Item::Struct(s) => {
+                Item::Struct(s) if reached.contains(s.name.text.as_str()) => {
                     for f in &s.fields {
                         if field_iface(&f.ty, self.ifaces).is_none() {
                             nested_ifaces(&f.ty, self.ifaces, &mut found);
@@ -379,12 +406,16 @@ impl<'f> Effects<'f> {
                     }
                 }
                 Item::Impl(i) => {
-                    for f in &i.items {
+                    for f in i.items.iter().filter(|f| reached.contains(f.name.text.as_str())) {
                         self.check_signature(f, &mut found);
                     }
                 }
-                Item::Fn(f) => self.check_signature(f, &mut found),
-                Item::Const(c) => nested_ifaces(&c.ty, self.ifaces, &mut found),
+                Item::Fn(f) if reached.contains(f.name.text.as_str()) => {
+                    self.check_signature(f, &mut found)
+                }
+                Item::Const(c) if reached.contains(c.name.text.as_str()) => {
+                    nested_ifaces(&c.ty, self.ifaces, &mut found)
+                }
                 _ => {}
             }
         }
@@ -404,6 +435,7 @@ impl<'f> Effects<'f> {
     /// handler can't be copied out, compared or read through a second name.
     fn check_carriers(&self) -> R<()> {
         let names: HashSet<&str> = self.carriers.iter().chain(&self.handlers).copied().collect();
+        let reached = reach::reached(self.file);
         let refuse = |t: &TypeExpr, what: &str| -> R<()> {
             match mention(t, &names) {
                 Some((span, name)) => err(span, self.carrier_message(name, what)),
@@ -412,7 +444,7 @@ impl<'f> Effects<'f> {
         };
         for item in &self.file.items {
             match item {
-                Item::Struct(s) => {
+                Item::Struct(s) if reached.contains(s.name.text.as_str()) => {
                     // A handler may be built from another (`Flaky { inner: Mem }`): what it
                     // holds is its own state, which only its actions see.
                     let handler = self.handlers.contains(s.name.text.as_str());
@@ -425,7 +457,7 @@ impl<'f> Effects<'f> {
                         refuse(&f.ret, "a derived field's type")?;
                     }
                 }
-                Item::Type(t) => match &t.def {
+                Item::Type(t) if reached.contains(t.name.text.as_str()) => match &t.def {
                     TypeDef::Atoms => {}
                     TypeDef::Alias(ty) => refuse(ty, "an alias")?,
                     TypeDef::Variant(ctors) => {
@@ -442,10 +474,12 @@ impl<'f> Effects<'f> {
                         }
                     }
                 },
-                Item::Const(c) => refuse(&c.ty, "a constant's type")?,
+                Item::Const(c) if reached.contains(c.name.text.as_str()) => {
+                    refuse(&c.ty, "a constant's type")?
+                }
                 Item::Impl(i) => {
                     let handler = self.handlers.contains(i.ty.text.as_str());
-                    for f in &i.items {
+                    for f in i.items.iter().filter(|f| reached.contains(f.name.text.as_str())) {
                         if handler {
                             continue; // A handler's actions take and return their own type.
                         }
@@ -457,7 +491,7 @@ impl<'f> Effects<'f> {
                         }
                     }
                 }
-                Item::Fn(f) => {
+                Item::Fn(f) if reached.contains(f.name.text.as_str()) => {
                     for p in &f.params {
                         refuse(&p.ty, "a parameter's type")?;
                     }

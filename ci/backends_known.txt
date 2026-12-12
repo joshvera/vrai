@@ -1,0 +1,3 @@
+# ci/backenddiff.py --known: models whose walk documents are expected to differ between
+# spock's machine code and its VM, one `model reason` per line. Empty: the backends agree on
+# every model. An entry that stops differing fails the diff, so remove it with the fix.

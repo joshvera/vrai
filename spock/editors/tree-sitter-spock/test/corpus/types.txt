@@ -9,7 +9,7 @@ struct S { a: Set<Set<u8>>, b: Map<Int, Option<Seq<Int>>>, c: q::Item, d: (Int, 
 (source_file
   (struct_declaration
     name: (type_identifier)
-    body: (field_declaration_list
+    body: (struct_field_declaration_list
       (field_declaration
         name: (field_identifier)
         type: (generic_type
@@ -58,7 +58,7 @@ struct S { a: 0..N, b: -1..=1, c: (N - 1)..=N, d: 0..N + 1, e: 1..=CAP * 2, f: S
 (source_file
   (struct_declaration
     name: (type_identifier)
-    body: (field_declaration_list
+    body: (struct_field_declaration_list
       (field_declaration
         name: (field_identifier)
         type: (range_type
