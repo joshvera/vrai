@@ -36,6 +36,14 @@ pub(crate) struct SuiteArgs {
     /// Print one machine-readable report per model, as JSON lines.
     #[arg(long, conflicts_with = "quiet")]
     pub(crate) json: bool,
+    #[cfg(feature = "experimental-diagnostics")]
+    /// Explain invariant failures and proof overflow bounds on stderr.
+    #[arg(long)]
+    pub(crate) diagnostics: bool,
+    #[cfg(feature = "experimental-diagnostics")]
+    /// Write the same diagnostics as JSON Lines to a new file in suite order.
+    #[arg(long, value_name = "FILE")]
+    pub(crate) diagnostics_json: Option<PathBuf>,
     /// Print completion dots/E, then unexpected details and the summary. Does not change grading.
     #[arg(long)]
     pub(crate) quiet: bool,
@@ -83,8 +91,15 @@ pub(crate) fn execute(args: SuiteArgs, engine: Engine, command: CommandKind) -> 
         (_, true) => Output::Quiet,
         _ => Output::Full,
     };
-    let reporter =
-        Reporter::new(Presentation { output, grading, proof: command == CommandKind::Prove });
+    #[cfg(feature = "experimental-diagnostics")]
+    let diagnostics = args.diagnostics || args.diagnostics_json.is_some();
+    let reporter = Reporter::new(Presentation {
+        output,
+        grading,
+        proof: command == CommandKind::Prove,
+        #[cfg(feature = "experimental-diagnostics")]
+        diagnostics,
+    });
     let budget = match WorkerBudget::from_flag(args.workers) {
         Ok(budget) => budget,
         Err(error) => {
@@ -110,6 +125,18 @@ pub(crate) fn execute(args: SuiteArgs, engine: Engine, command: CommandKind) -> 
     if let Err(error) = reporter.finish(&cases, runs, start.elapsed().as_secs_f64()) {
         let _ = writeln!(io::stderr().lock(), "error: couldn't write suite report: {error}");
         return ExitCode::from(crate::SPEC_ERROR);
+    }
+    #[cfg(feature = "experimental-diagnostics")]
+    if diagnostics
+        && let Err(error) = reporter.diagnostics(
+            &cases,
+            runs,
+            config.root.as_deref(),
+            args.diagnostics,
+            args.diagnostics_json.as_deref(),
+        )
+    {
+        let _ = writeln!(io::stderr().lock(), "warning: couldn't write diagnostics: {error}");
     }
     if result.infrastructure_errors.is_empty() {
         ExitCode::from(exit_code(runs, grading))

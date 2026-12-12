@@ -143,6 +143,12 @@ enum Cover {
 }
 
 #[derive(clap::Args)]
+#[cfg_attr(feature = "experimental-diagnostics", command(group(
+    clap::ArgGroup::new("diagnostic_output")
+        .args(["diagnostics", "diagnostics_json"])
+        .multiple(true)
+        .conflicts_with_all(["arms", "cover", "certificate", "ir", "ir_json", "symbolic"])
+)))]
 struct CheckArgs {
     #[command(flatten)]
     suite: suite::SuiteArgs,
@@ -348,9 +354,13 @@ fn warnings_json(spec: &str, source: &str, warnings: &[spock_types::Warning]) ->
             let d = &w.diagnostic;
             let at = match &d.file {
                 Some(path) if path != spec => {
-                    location(path, &std::fs::read_to_string(path).unwrap_or_default(), d.span)
+                    let imported = std::fs::read_to_string(path).unwrap_or_default();
+                    // The import may have changed since loading. A stale byte offset
+                    // inside a UTF-8 character cannot be used to compute a location.
+                    let offset = (d.span.lo as usize).min(imported.len());
+                    imported.is_char_boundary(offset).then(|| location(path, &imported, d.span))
                 }
-                _ => location(spec, source, d.span),
+                _ => Some(location(spec, source, d.span)),
             };
             serde_json::json!({
                 "code": w.code,
