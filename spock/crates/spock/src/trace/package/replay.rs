@@ -374,7 +374,7 @@ fn confirm(dir: &Path, id: Option<&str>, checker: Option<&Path>) -> Result<Value
     let (done, saved) = snapshot(dir, root, &manifest)?;
     let program = manifest.program(root)?;
     let (trace, actual) = done.validate(&manifest, &program)?;
-    saved.validate(&manifest)?;
+    saved.validate(&manifest, &program)?;
 
     let mut input = tempfile::tempfile()?;
     input.write_all(trace.as_bytes())?;
@@ -400,7 +400,7 @@ fn confirm(dir: &Path, id: Option<&str>, checker: Option<&Path>) -> Result<Value
         return Err(format!("batch did not diverge: {}", output.status).into());
     }
     let fresh: Report = record(&output.stdout)?;
-    fresh.validate(&manifest)?;
+    fresh.validate(&manifest, &program)?;
     saved.compare(&fresh)?;
     Ok(json!({"version":1, "phase":"offline", "package_id":id, "kind":"implementation_divergence",
         "line":manifest.line, "actual":actual, "misses":fresh.outcome.misses}))

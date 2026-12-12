@@ -1,5 +1,5 @@
-//! Experimental matrix. The negative cases run twice on the same bytes:
-//! ordinary batch from the reviewed M1 checkout, then the offline reader.
+//! Experimental M2. Only replay consumes an external ID and checker.
+//! Compare intrinsic package controls separately with M1 trace-only batch.
 use super::*;
 use evidence::{Input, Miss, Observation};
 use std::{env, process::Output};
@@ -47,14 +47,14 @@ fn confirmed(dir: &Path, id: &str) -> Confirmation {
     result
 }
 
-fn batch(dir: &Path, trace: &str) -> Output {
+fn batch(checker: &Path, dir: &Path, trace: &str) -> Output {
     // Batch takes only the invocation settings, even for malformed host metadata.
     let m: Manifest =
         serde_json::from_slice(&fs::read(dir.join("manifest.json")).unwrap()).unwrap();
     let mut input = tempfile::tempfile().unwrap();
     input.write_all(trace.as_bytes()).unwrap();
     input.rewind().unwrap();
-    Command::new(path("M1_CHECKER"))
+    Command::new(checker)
         .current_dir(dir)
         .args([
             "trace",
@@ -195,7 +195,7 @@ impl Fixture {
         };
         f.file("done.json", &serde_json::to_vec(&serde_json::to_value(&done).unwrap()).unwrap());
         f.seal();
-        let output = batch(f.dir.path(), &done.trace);
+        let output = batch(&path("M1_CHECKER"), f.dir.path(), &done.trace);
         assert_eq!(output.status.code(), Some(14), "{output:?}");
         f.file("report.json", &output.stdout);
         f
@@ -211,25 +211,54 @@ struct Matrix {
 impl Matrix {
     fn reject(&mut self, name: &str, dir: &Path, id: Option<&str>, checker: &Path, reason: &str) {
         self.cases += 1;
-        let baseline = env::var_os("M2_BASELINE").is_some();
-        let output = if baseline {
-            // M1 consumes only trace, even when another done key is duplicated.
-            #[derive(Deserialize)]
-            struct BatchInput {
-                trace: String,
-            }
-            let data: BatchInput =
-                serde_json::from_slice(&fs::read(dir.join("done.json")).unwrap()).unwrap();
-            batch(dir, &data.trace)
-        } else {
-            replay(dir, id, checker)
-        };
+        let output = replay(dir, id, checker);
         let status = output.status.code().unwrap();
         let err = String::from_utf8_lossy(&output.stderr);
         println!("{name} -> {status} {}", err.trim());
-        if status != 150 || (!baseline && (!err.contains(reason) || !output.stdout.is_empty())) {
+        if status != 150 || !err.contains(reason) || !output.stdout.is_empty() {
             self.failures.push(format!("{name} expected 150 {reason}, got {status} {err}"));
         }
+    }
+
+    fn compare_batch(&mut self, name: &str, dir: &Path, id: &str, reason: &str) {
+        // This is a classification of trace inputs at 5ab15990, never a
+        // regression claim for the ID, checker, receipt or report.
+        #[derive(Deserialize)]
+        struct BatchInput {
+            trace: String,
+        }
+        let data: BatchInput =
+            serde_json::from_slice(&fs::read(dir.join("done.json")).unwrap()).unwrap();
+        let out = batch(&path("M2_BATCH_BASE"), dir, &data.trace);
+        let status = out.status.code().unwrap();
+        println!("base batch {name} -> {status}");
+        let expected = match name {
+            "repin/prefix-00" | "hooks" | "null saw" | "object saw" | "refused"
+            | "duplicate row" | "cache type" | "sent" | "display" | "store" => 150,
+            "clean" | "missing ack" | "prefix" | "repin/truncated" => 0,
+            _ if name.starts_with("repin/prefix-") => 0,
+            _ => 14,
+        };
+        assert_eq!(status, expected, "{name} {out:?}");
+        if status == 150 {
+            assert!(String::from_utf8_lossy(&out.stderr).contains("error:"));
+        } else {
+            #[derive(Deserialize)]
+            struct BatchReport {
+                outcome: BatchOutcome,
+            }
+            #[derive(Deserialize)]
+            struct BatchOutcome {
+                kind: String,
+            }
+            let report: BatchReport = decode(&out.stdout).unwrap();
+            assert_eq!(report.outcome.kind, if status == 14 { "diverges" } else { "matches" });
+        }
+        self.reject(name, dir, Some(id), &path("M1_CHECKER"), reason);
+    }
+
+    fn compared_mutation(&mut self, name: &str, f: &Fixture, reason: &str) {
+        self.compare_batch(name, f.dir.path(), &f.seal(), reason);
     }
 
     fn mutation(&mut self, name: &str, f: &Fixture, reason: &str) {
@@ -297,7 +326,7 @@ fn external_controls() {
             "repeated" | "short" => "witness",
             _ => "done disagrees",
         };
-        matrix.reject(&format!("repin/{name}"), &dir, Some(id), &checker, reason);
+        matrix.compare_batch(&format!("repin/{name}"), &dir, id, reason);
     }
     assert_eq!(matrix.cases, 55);
     matrix.finish();
@@ -349,28 +378,27 @@ fn semantic_controls() {
         d.trace = format!("{row}\n{rest}");
     });
     let done: Done = read(f.dir.path(), "done.json");
-    let raw = batch(f.dir.path(), &done.trace);
+    let raw = batch(&path("M1_CHECKER"), f.dir.path(), &done.trace);
     assert_eq!(raw.status.code(), Some(14));
     let witness: Report = decode(&raw.stdout).unwrap();
     assert_eq!(witness.outcome.line, 13);
     assert_eq!(witness.outcome.misses, saved.outcome.misses);
-    matrix.mutation("isolated missing pending", &f, "row 1: missing state.pending");
+    matrix.compared_mutation("isolated missing pending", &f, "row 1: missing state.pending");
     let mut f = Fixture::cache();
     let report = fs::read_to_string(f.dir.path().join("report.json")).unwrap();
     let duplicate =
         report.replacen(r#""path":"durable""#, r#""path":"durable","p\u0061th":"durable""#, 1);
     assert_ne!(duplicate, report);
     f.file("report.json", duplicate.as_bytes());
-    matrix.mutation("duplicate nested report key", &f, "duplicate JSON key");
+    matrix.compared_mutation("duplicate nested report key", &f, "duplicate JSON key");
     let f = Fixture::cache();
     let manifest = fs::read_to_string(f.dir.path().join("manifest.json")).unwrap();
     let duplicate = manifest.replacen('{', r#"{"extensions":{"key":0,"key":0},"#, 1);
     fs::write(f.dir.path().join("manifest.json"), &duplicate).unwrap();
-    matrix.reject(
+    matrix.compare_batch(
         "duplicate nested manifest key",
         f.dir.path(),
-        Some(&digest(duplicate.as_bytes())),
-        &path("M1_CHECKER"),
+        &digest(duplicate.as_bytes()),
         "duplicate JSON key",
     );
     for (name, edit) in [
@@ -382,17 +410,17 @@ fn semantic_controls() {
     ] {
         let mut f = Fixture::cache();
         f.done(|d| d.trace = d.trace.replacen(r#""action":"#, edit, 1));
-        matrix.mutation(name, &f, "experimental-replay");
+        matrix.compared_mutation(name, &f, "experimental-replay");
     }
     let mut f = Fixture::cache();
     f.done(|d| d.trace = d.trace.replacen(r#""b":"x""#, r#""b":false"#, 1));
-    matrix.mutation("cache type", &f, "invalid cache value");
+    matrix.compared_mutation("cache type", &f, "invalid cache value");
     let mut f = Fixture::cache();
     f.done(|d| d.inputs[0].action = "State::flush".into());
-    matrix.mutation("action", &f, "input disagrees");
+    matrix.compared_mutation("action", &f, "input disagrees");
     let mut f = Fixture::cache();
     f.done(|d| d.failure = "refused_enabled".into());
-    matrix.mutation("refused failure", &f, "done disagrees");
+    matrix.compared_mutation("refused failure", &f, "done disagrees");
     for name in [
         "fields",
         "profile",
@@ -439,7 +467,7 @@ fn semantic_controls() {
             "seed range" => m.campaign.seeds = "4..10".into(),
             _ => unreachable!(),
         }
-        matrix.mutation(name, &f, "experimental-replay");
+        matrix.compared_mutation(name, &f, "experimental-replay");
     }
     for name in ["unchecked", "kind", "line", "from", "step", "seen", "spec", "path", "four misses"]
     {
@@ -456,7 +484,7 @@ fn semantic_controls() {
                 field => miss.why["differences"][0][field] = "changed".into(),
             }
         });
-        matrix.mutation(name, &f, "experimental-replay");
+        matrix.compared_mutation(name, &f, "experimental-replay");
     }
     matrix.finish();
 }
@@ -468,7 +496,7 @@ fn tally_controls() {
     for client in [false, true] {
         let mut f = Fixture::tally(client);
         let done: Done = read(f.dir.path(), "done.json");
-        if env::var_os("M2_BASELINE").is_none() {
+        {
             let result = confirmed(f.dir.path(), &f.seal());
             assert_eq!(result.line, 17);
             assert_eq!(result.actual.action, "State::deliver");
@@ -524,7 +552,7 @@ fn tally_controls() {
                     "prefix" => "done disagrees",
                     _ => "row 17",
                 };
-                matrix.mutation(name, &f, reason);
+                matrix.compared_mutation(name, &f, reason);
             }
         } else {
             let bytes = fs::read(f.dir.path().join("report.json")).unwrap();
@@ -539,7 +567,7 @@ fn tally_controls() {
                         }
                     }
                 });
-                matrix.mutation(name, &f, "experimental-replay");
+                matrix.compared_mutation(name, &f, "experimental-replay");
                 f.file("report.json", &bytes);
             }
         }
@@ -606,5 +634,41 @@ fn record_and_gate_controls() {
     let mut f = Fixture::cache();
     f.manifest.campaign.require_fields = vec!["ack".into()];
     matrix.mutation("unmapped campaign field", &f, "campaign fields");
+    matrix.finish();
+}
+
+// Corrupt only the producer's schema. The original trace and complete
+// divergence witness survive, and every case has a new digest and test ID.
+#[test]
+#[ignore = "just replay-m2-controls"]
+fn malformed_saved_reports() {
+    let mut matrix = Matrix::default();
+    for (name, pointer, malformed, reason) in [
+        ("null step", "/behavior", json!([null]), "invalid type"),
+        ("boolean coverage", "/coverage", json!(false), "invalid type"),
+        ("step line", "/behavior/0/line", json!("1"), "invalid type"),
+        ("step action", "/behavior/1/action", json!({}), "invalid type"),
+        ("step args", "/behavior/1/args", json!({}), "invalid type"),
+        ("step state", "/behavior/0/state", json!([]), "invalid type"),
+        ("step argument type", "/behavior/1/args/0", json!(false), "report behavior"),
+        ("partial step", "/behavior/0/state", json!({}), "report behavior"),
+        ("step option", "/behavior/0/state/pending/0/1", Value::Null, "report behavior"),
+        ("step sequence", "/behavior/1/line", json!(1), "matched prefix"),
+        ("coverage field", "/coverage/spec_fields/0", Value::Null, "invalid type"),
+        ("stutters", "/coverage/stutters", json!(-1), "invalid value"),
+    ] {
+        let mut f = Fixture::cache();
+        let mut raw: Value = read(f.dir.path(), "report.json");
+        *raw.pointer_mut(pointer).unwrap() = malformed;
+        f.file("report.json", &serde_json::to_vec(&raw).unwrap());
+        matrix.mutation(name, &f, reason);
+    }
+    for (name, pointer) in [("unknown step", "/behavior/0"), ("unknown coverage", "/coverage")] {
+        let mut f = Fixture::cache();
+        let mut raw: Value = read(f.dir.path(), "report.json");
+        raw.pointer_mut(pointer).unwrap()["unexpected"] = true.into();
+        f.file("report.json", &serde_json::to_vec(&raw).unwrap());
+        matrix.mutation(name, &f, "unknown field");
+    }
     matrix.finish();
 }

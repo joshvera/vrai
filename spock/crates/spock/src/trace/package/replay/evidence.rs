@@ -2,7 +2,9 @@
 //! particular, why.step is a model successor, never the observed failure.
 use super::{Manifest, Mapping, Program, Result, decode};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value, json};
+use spock_ir::Seen;
+use spock_report::json::{TraceCoverage, value_json};
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -143,8 +145,50 @@ pub(super) struct Report {
     pub most: usize,
     pub generated: u64,
     pub seconds: serde_json::Number,
-    pub behavior: Vec<Value>,
-    pub coverage: Value,
+    behavior: Vec<MatchedStep>,
+    coverage: TraceCoverage,
+}
+
+// The plain trace profile has neither log names nor multi-part log steps.
+// Hidden steps have a null line. Init and stutter can have a null action.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct MatchedStep {
+    line: Option<u32>,
+    action: Option<String>,
+    args: Vec<Value>,
+    state: Map<String, Value>,
+}
+
+impl MatchedStep {
+    fn validate(&self, program: &Program, number: u32) -> Result<()> {
+        // Reuse the model's type checker, then require whole values in the
+        // producer's encoding. Trace input alone also admits partial observations,
+        // abbreviated names, and object shorthand for maps.
+        let row = json!({"action": self.action, "args": self.args, "state": self.state});
+        let event = spock_types::trace_line(program, &row.to_string(), number, number == 1)
+            .map_err(|e| format!("report behavior: {}", e.message))?;
+        let whole = |seen: &Seen, raw: &Value| matches!(seen, Seen::Is(v) if value_json(program, v) == *raw);
+        if let Some((id, args)) = event.action {
+            let action = program.actions.get(id.index()).ok_or("unknown report action")?;
+            if self.action.as_ref() != Some(&action.name)
+                || !args.iter().zip(&self.args).all(|(arg, raw)| whole(arg, raw))
+            {
+                return Err("invalid report behavior action".into());
+            }
+        }
+        let Seen::Fields(fields) = event.state else {
+            return Err("expected report behavior state".into());
+        };
+        if self.state.len() != program.state_fields().len()
+            || !program.state_fields().iter().zip(&fields).all(|(field, seen)| {
+                self.state.get(&field.name).is_some_and(|raw| whole(seen, raw))
+            })
+        {
+            return Err("invalid report behavior state".into());
+        }
+        Ok(())
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -165,7 +209,7 @@ pub(super) struct Miss {
 }
 
 impl Report {
-    pub(super) fn validate(&self, m: &Manifest) -> Result<()> {
+    pub(super) fn validate(&self, m: &Manifest, program: &Program) -> Result<()> {
         if self.version != 3
             || self.mode != "trace"
             || self.search != "breadth_first"
@@ -178,6 +222,13 @@ impl Report {
             || !(1..=3).contains(&self.outcome.misses.len())
         {
             return Err("report disagrees with terminal divergence".into());
+        }
+        let lines = self.behavior.iter().filter_map(|step| step.line);
+        if !lines.eq(1..=u32::try_from(self.matched)?) {
+            return Err("report behavior disagrees with matched prefix".into());
+        }
+        for (index, step) in self.behavior.iter().enumerate() {
+            step.validate(program, u32::try_from(index + 1)?)?;
         }
         Ok(())
     }
