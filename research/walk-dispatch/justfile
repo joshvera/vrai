@@ -1,0 +1,38 @@
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+vrai := "2820aa0996ee7efcf5306a0b59ce1c318b0d0927"
+testbed := "3c672a881c9f5ded920aeb90b56f5dba8e2634f0"
+
+default:
+    @just --list
+
+# Use a fresh absolute scratch path. Build once, independently of capture.
+release scratch:
+    mkdir "{{scratch}}/source"
+    git -C ../.. archive {{vrai}} spock | tar -x -C "{{scratch}}/source"
+    cd "{{scratch}}/source/spock" && env -u SPOCK_VM -u SPOCK_WALK_ARGS cargo +1.97 build --offline --locked --release --bin spock --jobs 3 --target-dir "{{scratch}}/target"
+    digest=$(shasum -a 256 < "{{scratch}}/target/release/spock"); printf '{"vrai":"%s","binary_sha256":"%s"}\n' {{vrai}} "${digest%% *}" | tee "{{scratch}}/release.json"
+
+# Register the detached worktree in private scratch, never in the testbed.
+prepare scratch repo="/Users/vera/github/conformance-testbed":
+    git clone --bare --shared "{{repo}}" "{{scratch}}/mirror.git"
+    git -C "{{scratch}}/mirror.git" worktree add --detach "{{scratch}}/clean" {{testbed}}
+
+# Compare existing CLI surfaces without trusting their build provenance.
+inspect debug release:
+    for bin in "{{debug}}" "{{release}}"; do shasum -a 256 "$bin"; env -u SPOCK_VM -u SPOCK_WALK_ARGS "$bin" walk --help; done
+
+# Experimental, opt in with --experimental. No build or campaign.
+capture scratch flag:
+    python3 dispatch.py "{{flag}}" "{{scratch}}" {{vrai}} {{testbed}}
+
+test:
+    python3 -B -m unittest -v test_dispatch
+
+# Experimental capture controls. Optionally target a separate checkout's recipe.
+test-capture scratch runner="." case="test_capture":
+    WALK_SCRATCH="{{scratch}}" WALK_RUNNER="{{runner}}" python3 -B -m unittest -v "{{case}}"
+
+# Probe CLI compatibility on the clean model, without a default-mode retry.
+uniform scratch binary:
+    cd "{{scratch}}/clean" && env -u SPOCK_VM -u SPOCK_WALK_ARGS "{{binary}}" walk specs/paxos/paxos.spock --model three_ballots --seed 100000000 --steps 60 --uniform --json
