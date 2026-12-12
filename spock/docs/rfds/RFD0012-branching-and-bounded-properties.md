@@ -110,8 +110,13 @@ a fair path from Init and a path to P may be two incompatible choices.
 
 After checking **every** initial, a successful top-level `possibly` or `possibly_fair`
 shows one shortest path from Init to a qualifying target, including its actions and
-arguments. Ties follow the search's stable state order. If no initial state is generated or the
-constraints exclude them all, the explicit check errors before deciding the property.
+arguments. Ties follow the search's stable state order.
+
+If no earlier check fails, a stateful explicit check with no admitted initial
+state errors before graph-based property checking. Invariants and initial temporal
+predicates can fail even on states excluded by constraints. Assumption-only models
+need no initial state.
+
 JSON keeps named examples in `witnesses` (kind `reachability` or
 `fair_reachability`); the top-level `trace` is still for failures. A fair witness is a
 finite **extendible prefix**, not the infinite suffix or proof for the other initials.

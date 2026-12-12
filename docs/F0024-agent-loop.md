@@ -1,0 +1,121 @@
+# F0024: The agent repair loop
+
+[Tally](https://github.com/joshvera/vrai-demo/blob/main/README.md) is an iOS app for counting
+offline. Each device submits its absolute count. The HTTP server keeps the maximum for
+each device and sums those maxima. If A submits 2 and a delayed 1 arrives, the server
+must retain 2. What if the server gets this right and the client remembers 1?
+
+## 1. Josh owns the contract, the agent owns the repair
+
+**Decided (Josh, 2026-12-12)**
+
+Josh approves the model and contract. Before handing a failure to an agent, freeze
+the approved [model/sync.spock](https://github.com/joshvera/vrai-demo/blob/main/model/sync.spock),
+the selected configuration and bounds, the required observations and the checks for
+that run. The agent may repair the failing implementation within that boundary.
+If the contract appears wrong, report the conflicting trace and propose a separate
+change. Changing the model, dropping an observation or weakening a check requires
+fresh approval from Josh. A run under a changed contract answers a different question.
+
+## 2. Sunday's demonstration includes a client failure
+
+**Decided (Josh, 2026-12-12)**
+
+The existing demo thread owns delivery of the Swift driver, growing and shrinking
+the model, one backend repair and one client repair. The client failure is a headline
+demonstration because a correct server can hide a broken client.
+
+- **Backend case.** [DEMO.md](https://github.com/joshvera/vrai-demo/blob/main/DEMO.md#L109-L150)
+  reports that seed 867 delivers A's 2 before 1. At step 16 assignment replaces 2
+  with 1 and loses a count. Restoring the per-device maximum addresses that failure.
+- **Intended client case.** With a correct server, the reply to the stale submission
+  still says 2. A client that acknowledges the submitted 1 instead of the retained 2
+  diverges in `ack` even though every server observation agrees. The intended repair
+  reads the device's count from the response. This case awaits independent confirmation.
+
+## 3. Make the guarantees of each configuration visible
+
+**Decided (Josh, 2026-12-12)**
+
+Compose models through named configurations. For each change in scope, specify the
+observation projection (which fields remain visible and how they map), what must be
+preserved and which guarantees are gained or lost.
+
+[Tally's DEMO.md:81–90](https://github.com/joshvera/vrai-demo/blob/main/DEMO.md#L81-L90)
+reports these distinct states for three bounded model checks, before any HTTP calls.
+
+| Configuration | Distinct states | What the check covers |
+| --- | ---: | --- |
+| `server` | 16 | Submissions alone, including duplicates and stale values. No client state. |
+| `fifo` | 2,440 | Two clients and a reliable ordered network. Client acknowledgements and displays now matter. |
+| `system` | 5,439 | Loss, retries and reordering. Delivery order is no longer guaranteed. |
+
+For example, project a system run onto `store.counts` and `store.total`. Start at
+the server's initial observation. Each delivery must match a server submission for
+the same device and value. Local actions and drops must leave the store unchanged.
+This is an example preservation obligation. Shrinking to that view loses the ability
+to detect the stale acknowledgement. Growing back restores that check but requires
+observing the clients again. State counts alone establish no preservation result.
+
+[F0013](F0013-composed-semantics.md) relates step and temporal semantics.
+[F0019](F0019-surface-semantics.md) describes model entries and refinement.
+Automatically enforcing these obligations across configurations remains future work.
+
+## 4. Give any coding agent a portable failure and replay package
+
+**Decided (Josh, 2026-12-12)**
+
+This package is the next Vrai product build. [F0022](F0022-in-process-driving.md)
+already describes driving inputs, checking observed traces and replaying a seed.
+Tally documents a repository-specific [repair loop](https://github.com/joshvera/vrai-demo/blob/main/AGENT-LOOP.md).
+The intended division of work is as follows.
+
+1. **Model checking.** Check the chosen properties within the model's bounds.
+   A model counterexample goes back for contract review.
+2. **Real execution.** The [Swift driver](https://github.com/joshvera/vrai-demo/blob/main/DRIVER.md)
+   resets the system per seed, applies inputs and reports actual observations.
+   The trace checker asks whether some allowed model behavior explains them.
+3. **Agent repair.** Give the agent the failing seed, ordered inputs, observations
+   and mismatch report. After editing the implementation, check the frozen contract,
+   replay the original failure from reset, then rerun the campaign. For the documented
+   backend example that means seed 867 followed by all 200 seeds from 867 through 1066.
+4. **Independent verification.** A reviewer checks the diff and contract identity,
+   reproduces the failure on the original revision and repeats replay and campaign
+   on the repair. Inspect coverage separately. The demo's [offline walkthrough](https://github.com/joshvera/vrai-demo/blob/main/SHORTCUTS.md)
+   switches to known good code after a dry run. That cannot verify a fresh agent edit.
+
+**Proposed interface.** Bundle the evidence with model and target revisions, configuration,
+driver and tool versions, reset instructions and commands for replay and the full
+campaign. A recipient should be able to reproduce the mismatch without the original
+conversation. The portable format and tooling remain to be designed and built.
+
+## 5. Specify what would qualify a backend replacement
+
+**Decided (Josh, 2026-12-12)**
+
+A subsequent Swift-to-Rust backend rewrite requires written acceptance criteria and
+is outside Sunday's scope. The criteria must distinguish three kinds of evidence.
+
+- **Sampled conformance** covers the observed fields on the schedules actually run.
+  [Tally's backend comparison](https://github.com/joshvera/vrai-demo/blob/main/DEMO.md#L153-L170)
+  reports 200 seeds per backend and three identical observed traces.
+- **Bounded verification** exhausts the stated domain for a specified property.
+  Identify the object checked and the bounds. Checking the model leaves the HTTP
+  implementations outside that result.
+- **Proved substitution** requires a proof that replacing Swift with Rust preserves
+  the required observable behavior under explicit assumptions.
+
+The rewrite work still needs to specify which evidence each claim requires.
+The demo establishes neither application equivalence nor general implementation correctness.
+
+## Shortcuts
+
+Deliberate deferrals pending tracking links from the respective workstreams.
+
+- **Composition.** Enforce observation projections and preservation obligations when scope changes.
+- **Replay.** Package failure evidence and reproducible commands for use across coding agents.
+- **Rewrite.** Write acceptance criteria and map each replacement claim to its required evidence.
+
+[F0022's #159](https://github.com/joshvera/vrai/issues/159) separately tracks the missing
+completion marker for streamed checks. Packaging a trace cannot establish that its
+producer finished sending it.

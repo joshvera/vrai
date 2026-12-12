@@ -41,16 +41,18 @@ the translator (`Tr/Expr.lean`): trusted, too large for this pass.
 
 ## C1. Safety verdicts: ok, invariant violation, deadlock
 
-**Claim.** "Proved in Lean, with no `sorry`, for each model CI runs: safety, ..., and
-violations, computed in Lean from the model's elaborated meaning." (`README.md`)
+**Claim.** Lean proves safety or its failure for selected models (see `README.md`).
 
 **Gloss.** `ElabSafe fe m` says: the front end `fe` (C4) accepts model `m`, the result has no
 constraints, step properties or terminal predicate, and it is `Safe`. `Safe` says: the
 assumptions hold, `init` does not err and yields at least one state, and every reachable state
 (from `init`, by `next` or stutter) steps without error, has every invariant evaluate to
-`true`, and has a successor when deadlock is checked. `ElabUnsafe` is the negation, and
-`ElabSafeC` is the same with constraints, step properties and a terminal predicate. `rep_sound`
-is the one soundness theorem every search instantiates.
+`true`, and has a successor when deadlock is checked. `ElabUnsafe` requires an accepted
+plain model with `¬ Safe M`.
+`ElabSafeC` covers constraints, step properties and a terminal predicate. It requires a
+raw initial state. All initial states can be excluded if they pass the invariant checks.
+`rep_sound` establishes safety from a representation. See `checkTreeC_sound` for
+the constrained check.
 
 <!-- item: model -->
 [`formal/Pipeline/Pipeline/Model.lean:43-64`](https://github.com/joshvera/vrai/blob/6a01069/formal/Pipeline/Pipeline/Model.lean#L43-L64)
@@ -333,8 +335,10 @@ def Quiet (M : Model) (s : Val) : Prop :=
 
 **Check.**
 
-1. `Global` requires an initial state, so `Safe` of a model whose `init` yields nothing is
-   false. Is that the reading you want, and is it what spock does?
+1. Stateful explicit checks require an admitted initial state. Lean can report
+   `safe` when all are excluded. For empty raw init, `pipeline verdict` reports `no_states`
+   and the differential counts true assumptions as safe. How should it distinguish
+   assumption-only models from failed initialization ([#170](https://github.com/joshvera/vrai/issues/170))?
 2. `Holds` needs every invariant to evaluate to `.ok (.bool true)`: an evaluation error is a
    failure, not a pass. Same question for `next` erring (`Local`'s first conjunct).
 3. `NotDead` applies only when `deadlock = true`. A model with `deadlock = false` that stops is
@@ -349,19 +353,18 @@ def Quiet (M : Model) (s : Val) : Prop :=
 7. `rep_sound`: do the fields of `Rep` (init covered, local facts at checked elements, steps
    covered) suffice for `Safe` without further hypotheses? This is the one place a weak
    statement would make every per-model verdict meaningless.
-8. The claim is per model "CI runs". About 59 (file, model) pairs out of about 255 corpus models
-   had a theorem on Dec 10. Does "for each model CI runs" read as more than that?
+8. Which models have a theorem, and which have only a CI comparison?
 
 ---
 
 ## C2. Liveness under weak fairness of `next`
 
-**Claim.** "Proved in Lean ... liveness under fairness." (`README.md`)
+**Claim.** Lean proves liveness under fairness for selected properties (see `README.md`).
 
 **Gloss.** `ElabStab file m p` says: the model is plain and `Safe`, and its property `p`, which
 must be literally `eventually(always(q))`, holds on every behaviour that starts in `init`, takes
-`next` steps or stutters, and is weakly fair to `next`. `ElabNotStab` is the negation. `LeadsTo`
-is defined but no file-level verdict uses it.
+`next` steps or stutters, and is weakly fair to `next`. `ElabNotStab`
+requires a plain model and refutes `Stab`. It need not establish safety.
 
 <!-- item: tt.NextOrStutter -->
 [`formal/TypedTLA/TypedTLA/Temporal.lean:32-34`](https://github.com/joshvera/vrai/blob/6a01069/formal/TypedTLA/TypedTLA/Temporal.lean#L32-L34)
@@ -464,10 +467,9 @@ def ElabNotStab (fe : Frontend) (name prop : String) : Prop :=
 
 **Check.**
 
-1. The file-level liveness verdict covers one shape: fairness exactly `[weakly_fair(next)]` and
-   a property whose whole body is `eventually(always(q))` (see `trFull`, C4). Other
-   properties and other fairness are dropped and listed in `ignored`, and no theorem says so.
-   Is "liveness under fairness" in the README accurate for this scope?
+1. This stability result requires exactly `[weakly_fair(next)]`. Compare the separate
+   `ElabLeadsToFC` statement and C4's `ElabProps`. When can one property hold while
+   the aggregate check fails?
 2. `WeakFair` counts only state-changing steps (`NonStutterStep`), and `Enabled` means a
    state-changing step exists. That matches TLA's `WF_vars(Next)` with `vars` all of the state.
    Confirm.
@@ -1383,11 +1385,11 @@ theorem FxRefines.transfers {F : FxModel} {A : Model} {f : Expr} (hF : FxRefines
 
 ---
 
-## C7. The trace validator never rejects a conforming driver's log
+## C7. No false rejection when the Lean validator answers
 
-**Claim.** The driver theorem: a log written by a driver that conforms to the model is accepted
-by the validator, including when the harness goes on after failed attempts that leave the state
-unchanged.
+**Claim.** Under the simulation hypotheses below, a completed Lean verdict includes
+a state related to the driver's final state. This covers failed attempts that preserve
+the model state. It gives no guarantee about Rust's stream or drive protocol.
 
 **Gloss.** A `Line` is one logged action: its label, its operations on the wire, and an optional
 observation. `verdict` returns the model states that explain the lines, or `none` when it runs

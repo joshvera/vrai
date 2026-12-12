@@ -20,8 +20,8 @@ building a proof assistant:
      (Apalache's niche).
    - `spock prove` proves inductive invariants, function contracts, and safety refinement
      for **every size** — arbitrary unbound atom types and open integer constants (TLAPS's
-     common case) — with zero proof scripts. When an obligation fails, spock prints a
-     concrete two-state counterexample to induction (CTI) in spock syntax.
+     common case) — with zero proof scripts. A failed induction step can yield
+     a two-state counterexample to induction (CTI). Nonvacuity failures have no CTI.
 3. **Lean 4 export (`spock export --lean`):** anything that needs a hand-written proof
    (strong mathematical induction, cardinality/pigeonhole arguments, complex liveness) is
    exported as a Lean 4 file rather than rebuilding a tactic language inside spock.
@@ -294,9 +294,10 @@ transitions**, one per leaf of `any { a, b }` (matching `spock_engine`'s step-na
 
 For `spock prove`, the obligations are:
 
-1. **Assumptions satisfiable (sanity check, optional `--check-vacuity`):**
-   `assumptions` is `sat` (catches contradictory axioms that would make everything vacuously
-   true!).
+1. **Nonvacuity (default).** Assumptions must be satisfiable. For each admitted
+   valuation, some well-typed initial state must satisfy the state constraints.
+   The choice may depend on the valuation. Failure stops proof before induction
+   or ranking. `--no-vacuity` skips both checks and the report discloses the omission.
 2. **Initiation:** for each branch `I` of `init` and each conjunct `C` of `TypeOK /\ Ind`
    (and `initial` parts of `properties` / `refines`):
    `assumptions /\ I(s) => C(s)`.
@@ -369,10 +370,10 @@ and oracles; it is not permission to call unknown/unchecked or empty proof scope
 
 | Code | Meaning |
 |---|---|
-| 0 | All obligations proved (`unsat`) |
-| 10 | Model assumptions are false or contradictory (vacuous proof) |
-| 12 | An invariant, inductive step, or contract failed (`sat` with concrete CTI) |
-| 13 | A step property or refinement safety obligation failed (`sat` with concrete CTI) |
+| 0 | Applicable obligations proved within the checked scope |
+| 10 | Contradictory assumptions or an admitted valuation with no constrained initial state (`init_nonempty`). Takes precedence over other failures. |
+| 12 | Code 10 does not apply and at least one failure is outside `InitProperty` and `StepProperty` (e.g. an invariant, inductive step or contract) |
+| 13 | All failures are initial or step properties (`InitProperty` or `StepProperty`), including refinement checks classified as such |
 | 15 | One or more obligations returned `unknown` or timed out (none failed) |
 | 150 | Error (spec error, solver missing, unsupported construct) |
 
@@ -413,7 +414,7 @@ and oracles; it is not permission to call unknown/unchecked or empty proof scope
    - **Mutation test on every proof:** drop each conjunct of `inductive` or introduce a
      protocol bug, and verify `spock prove` catches it with a concrete CTI that passes
      syntax/type checks.
-   - **Vacuity check:** verify `assumptions` is satisfiable on every proved model.
+   - **Nonvacuity:** test contradictory assumptions, empty constrained init and the opt-out.
 4. **Lean 4 export (Slice 4):**
    - Export `TwoPhase`, `EWD840`, and `Voting` (Paxos) to Lean 4 and verify the generated
      files type-check cleanly with `lean`.
