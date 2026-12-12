@@ -1,6 +1,10 @@
 # L0 measurement of plain Spock
 
-L0 measures the pre-NV0 prover. No command here runs a learner or invokes `--infer`.
+The tables in this directory measure the pre-NV0 prover by default.
+The [post-NV0 comparison](post_nv0/diff.md) covers the second build,
+its cold runs and every changed proof kind. Use `--pins post_nv0` with
+`regenerate.py` to write to `post_nv0/` by default.
+No command here runs a learner or invokes `--infer`.
 The definitions come from [plan §3.3](../../docs/research/unbounded-liveness/plan.md#33-l0-and-what-is-cut-first-from-l1),
 [l1-build §8](../../docs/research/unbounded-liveness/l1-build.md#8-lists-tests-and-exit)
 and [liveness-and-lean §9](../../docs/research/unbounded-liveness/liveness-and-lean.md#9-milestones-after-l1).
