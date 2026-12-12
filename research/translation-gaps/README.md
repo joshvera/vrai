@@ -77,11 +77,15 @@ target directory and builds the pipeline once. Run pin, experimental-export,
 experimental-capture, experimental-report and controls with that same directory.
 The pin recipe records local SHA-256 hashes before execution. Compare with
 pins.sha256 for byte identity to this run. Build paths can change hashes.
-Capture checks SHA-256 hashes before and after lowering and records them
-alongside the census and result hashes in capture.sha256.json. The report
-checks those hashes and compares the generated JSON Lines with the checked-in
-file. Use a private directory with no concurrent writers. The manifest
-detects stale evidence and assumes a trusted capture directory.
+Export hashes every .spock file under examples and specs before and after
+running both Rust exporters. All imports in this corpus are in that set.
+The SHA-256 manifest in export.sha256.json binds the complete source paths
+and bytes to the graphs, exporter records, pins and individual IR files.
+Capture verifies this manifest before and after lowering. It records the
+manifest digest alongside the pipeline, driver, census and result hashes in
+capture.sha256.json. Reporting checks both stages and compares the generated
+JSON Lines with the checked-in file. Use a trusted private directory with no
+concurrent writers. Older captures need a fresh export.
 
 Each subsequent record identifies an entry path and model, settings (including
 binding digest where applicable), qualified requests, translation and lowering
@@ -95,4 +99,7 @@ committed ledgers. There is no assumption that an absent result matched.
 Controls run with PYTHONOPTIMIZE=2. They check the clean report, then
 exercise the same report executable on isolated copies with malformed
 census fields, ignored fairness, missing records and stale evidence.
-See [round 1 evidence](evidence.md) for the observed results.
+The source control removes the final one_change declaration from an isolated
+lease_deadline.spock, keeping two_changes and all exported evidence intact.
+Both capture and reporting must reject that file.
+See [round 2 evidence](evidence.md#round-2) for the observed results.

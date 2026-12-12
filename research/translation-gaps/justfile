@@ -24,16 +24,7 @@ pin dir:
     cd {{quote(dir)}} && shasum -a 256 target/debug/examples/ast_dump target/debug/examples/ir_dump base/formal/Pipeline/.lake/build/bin/pipeline > pins
 
 experimental-export dir:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    cd {{quote(dir)}}
-    shasum -a 256 -c pins
-    d=$PWD
-    mkdir ir
-    cd base/spock
-    find examples specs -name '*.spock' -type f | LC_ALL=C sort > "$d/paths"
-    "$d/target/debug/examples/ast_dump" --inventory $(cat "$d/paths") > "$d/graphs"
-    "$d/target/debug/examples/ir_dump" "$d/ir" $(cat "$d/paths") > "$d/exports"
+    python3 capture.py --experimental {{quote(dir)}} --export
 
 experimental-capture dir:
     python3 capture.py --experimental {{quote(dir)}}

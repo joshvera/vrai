@@ -192,3 +192,65 @@ ed6f5284033aa2aae6a58427c25ba3ab119947b40365627b24e5d51a4b70a1cd  /usr/bin/git
 a0e516de0ba03a26cb90c80f06666022ef9de3f0943f8b26e9b902d229b43ebe  ~/.elan/toolchains/leanprover--lean4---v4.36.0/bin/lake
 a4c5d3dfc1672faf014e59bd17724035259ff0d22a4ffbdf5a75e142f564817e  ~/.elan/toolchains/leanprover--lean4---v4.36.0/bin/lean
 ```
+
+## Round 2
+
+The separate red checkout was the exact reviewed head
+`3f1922f12907770c6271bf7896936ec66ab29eaa`. Local origin/main was
+`64ef4b929c4ec0eb9732b8fbe6e985bbd4c406ab`. The merge base and corpus
+snapshot remain `8fa28feb63178f2a4ad68dd500343afe10a7ba20`.
+The runs used GIT_NO_REPLACE_OBJECTS=1 and PYTHONOPTIMIZE=2, Python 3.14.7,
+just 1.50.0 and Git 2.54.0. D and the log directory were
+`/private/tmp/gaps2.6CvxsV3z`. The run reused the three verified binaries
+in pins.sha256 from round 1, with no rebuild. See versions.log for SHA-256
+digests. No SMT, remote CI or proof audit ran.
+
+In a private copy of the round 1 capture, removing the final one_change
+declaration from examples/lease_deadline.spock left two_changes intact.
+On the reviewed head, experimental-report exited 0 both before and after
+deletion. The stale output still contained the following row.
+
+```json
+{"accepted": true, "differences": [], "ignored": ["properties", "expect"], "ir": true, "lift": null, "model": "examples/lease_deadline.spock one_change", "proved": true, "refusal": null, "refusedPart": null, "requests": {"temporal State::respond_in_one": {"cli": "unsupported:translator: a temporal formula of another form", "error": "translator: a temporal formula of another form"}}, "settings": "fair=0/0/0", "spike": "match", "spikeDifferences": []}
+```
+
+On the fixed code, export and capture ran against a fresh source snapshot.
+The report matched inventory.jsonl byte for byte. A separate copy of that
+capture received the same deletion. Each recipe ran from this directory.
+
+| Invocation | Exit | Log under D |
+|---|---:|---|
+| Reviewed `just experimental-report "$D/stale"` before deletion | 0 | red-clean.log |
+| Reviewed `just experimental-report "$D/stale"` after deletion | 0 | red-report.log |
+| Reviewed `just experimental-capture "$D/stale"` after deletion | 0 | red-capture.log |
+| Reviewed `just experimental-export "$D/empty-red"` | 0 | empty-red.log |
+| Fixed `just experimental-export "$D/empty-green"` | 1 | empty-green.log |
+| Fixed `just experimental-export "$D"` | 0 | experimental-export.log |
+| Fixed `just experimental-capture "$D/changed-before-capture"` | 1 | before.log |
+| Fixed `just experimental-capture "$D"` | 0 | experimental-capture.log |
+| Fixed `just experimental-report "$D"` | 0 | experimental-report.log |
+| Fixed `just experimental-report "$D/deleted"` | 1 | deleted-experimental-report.log |
+| Fixed `just experimental-capture "$D/deleted"` | 1 | deleted-experimental-capture.log |
+
+Both successful captures produced the same counts. The fixed capture
+rejected the pre-capture deletion before creating a census or result
+manifest. Selected output in table order follows.
+
+```text
+{"match": 233, "differ": 7, "lift_refused": 24, "proved": 188}
+ValueError: empty source corpus
+ValueError: stale capture: examples/lease_deadline.spock
+{"match": 233, "differ": 7, "lift_refused": 24, "proved": 188}
+ValueError: stale capture: examples/lease_deadline.spock
+ValueError: stale capture: examples/lease_deadline.spock
+```
+
+The fixed `just controls "$D"` exited 0. Selected output from controls.log
+includes the clean coverage gate and both deleted-model rejections.
+
+```text
+clean exit=0 models=264 failed=[]
+capture rejected exit=1 stale capture: examples/lease_deadline.spock
+detected exit=1 stale capture: examples/lease_deadline.spock
+detected 21/21 faults, optimize=2
+```

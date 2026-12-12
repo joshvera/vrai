@@ -20,13 +20,15 @@ def report(d: Path):
 
 
 def fixture(source: Path, d: Path):
-    for name in ("graphs", "exports", "pins", "capture.sha256.json", "base/formal", "base/spock"):
+    for name in ("graphs", "exports", "pins", "export.sha256.json", "base/formal", "target"):
         path = d / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.symlink_to(source / name)
     shutil.copytree(source / "base/ci", d / "base/ci", ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copytree(source / "ir", d / "ir")
-    for name in ("lower.json", "census"):
+    for folder in ("examples", "specs"):
+        shutil.copytree(source / "base/spock" / folder, d / "base/spock" / folder)
+    for name in ("lower.json", "census", "capture.sha256.json"):
         shutil.copyfile(source / name, d / name)
 
 
@@ -99,6 +101,21 @@ def faults(d: Path):
     yield "stale capture: census"
     census.write_bytes(raw)
 
+    lease_file = d / "base/spock/examples/lease_deadline.spock"
+    original = lease_file.read_bytes()
+    prefix, marker, declaration = original.partition(b"model one_change {")
+    require(marker and b"model two_changes {" in prefix and declaration.strip().endswith(b"}"),
+            "expected one_change as the last model")
+    lease_file.write_bytes(prefix)
+    expected = "stale capture: examples/lease_deadline.spock"
+    attempt = subprocess.run([sys.executable, "capture.py", "--experimental", d],
+                             capture_output=True, text=True)
+    require(attempt.returncode == 1 and attempt.stderr.splitlines()[-1:] == ["ValueError: " + expected],
+            "capture accepted changed source or failed elsewhere")
+    print("capture rejected exit=1", expected)
+    yield expected
+    lease_file.write_bytes(original)
+
     ir = d / "ir" / (LEASE + ".json")
     ir.write_bytes(b"")
     yield "stale capture: ir/" + ir.name
@@ -117,6 +134,8 @@ def main():
     structural = {row["model"] for row in rows for diff in row["differences"]
                   if isinstance(diff, dict) and diff["diagnostic"] == "structural"}
     checks = {
+        "one_change": any(row["model"] == "examples/lease_deadline.spock one_change"
+                          and row["proved"] is True for row in rows),
         "models": len(rows) == counts["models"] == 264,
         "fairness": counts.get("ignored fairness") == 0,
         "normalisation": counts.get("spike normalizer succeeds") == 6,

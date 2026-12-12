@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import sys
 
-from capture import verify
+from capture import verify, verify_export
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ci"))
 from props import decode, exact, expectations, indexed, reconcile, require, unique
@@ -194,6 +194,7 @@ def summary(rows):
 
 if __name__ == "__main__":
     directory_path = directory()
+    verify_export(directory_path)
     inventory = joined(directory_path, *inputs(directory_path))
     totals = summary(inventory)
     if totals["counts"]["ignored fairness"]:
