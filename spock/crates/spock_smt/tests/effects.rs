@@ -120,7 +120,7 @@ fn a_step_after_an_operation_that_may_fail_is_refused() {
 }
 
 #[test]
-fn the_trait_benchmarks_prove_by_epr_after_sroa() {
+fn only_the_unrestricted_trait_benchmark_can_prove_by_epr_after_sroa() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../bench/traits/two_phase_traits.spock");
     let src = std::fs::read_to_string(path).unwrap();
     for model in ["prove_setnet", "prove_audited"] {
@@ -128,6 +128,12 @@ fn the_trait_benchmarks_prove_by_epr_after_sroa() {
         assert!(p.has_ops());
         let r = prove(&p, &ProveOptions::default());
         assert!(matches!(r.outcome, ProveOutcome::Proved), "{model}: {:?}", r.outcome);
-        assert_eq!((r.obligations, r.proved), (41, 41), "{model}");
+        // The audited handler's sent_count: 0..=7 requires NV0 before
+        // projection. Without that check both still take the EPR path.
+        let count = if model == "prove_audited" { 120 } else { 41 };
+        assert_eq!((r.obligations, r.proved), (count, count), "{model}");
+        let unchecked = prove(&p, &ProveOptions { check_vacuity: false, ..Default::default() });
+        assert_eq!(unchecked.outcome, ProveOutcome::Proved);
+        assert_eq!((unchecked.obligations, unchecked.proved), (41, 41), "{model}");
     }
 }

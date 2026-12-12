@@ -50,8 +50,7 @@ fn natural_counter_owes_the_bounds_vc_of_its_increment_and_proves_under_a_constr
     assert_eq!(failure.label, "State::next evaluation well-defined: integer overflow");
     let pre = failure.cti.pre.as_ref().expect("a pre-state");
     assert_eq!(pre.fields, [Value::Int(i64::MAX)], "{report:#?}");
-    // Under a constraint the counter proves for every start: the type states no upper bound,
-    // and the model does.
+    // The constraint excludes the initial state for START > 1000.
     let bounded = COUNTER
         .replace(
             "fn nonnegative",
@@ -59,6 +58,14 @@ fn natural_counter_owes_the_bounds_vc_of_its_increment_and_proves_under_a_constr
         )
         .replace("deadlock = false;", "deadlock = false; constraints = [State::small];");
     let report = prove(&load(&bounded, true), &ProveOptions::default());
+    let ProveOutcome::Failed { failures } = &report.outcome else { panic!("{report:#?}") };
+    let [failure] = failures.as_slice() else { panic!("{report:#?}") };
+    assert_eq!(failure.kind, ObligationKind::InitNonEmpty);
+    // Induction succeeds for every start the constraint admits.
+    let admitted = bounded
+        .replace("struct State", "fn admitted() -> Bool { START <= 1000 }\n    struct State")
+        .replace("model m {", "model m { assumptions = [admitted];");
+    let report = prove(&load(&admitted, true), &ProveOptions::default());
     assert_eq!(report.outcome, ProveOutcome::Proved, "{report:#?}");
     assert_eq!(report.proved, report.obligations);
     // Starting at the native maximum and taking one more step overflows, symbolically as in

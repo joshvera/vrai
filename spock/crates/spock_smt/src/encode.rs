@@ -133,6 +133,13 @@ pub struct ConstCheck {
     pub uncertain_order: bool,
 }
 
+/// A term to instantiate an init Skolem in NV0, optionally parameterized
+/// by a simpler universally quantified variable (e.g. one map value).
+pub(crate) struct InitInstance {
+    pub term: String,
+    pub parameter: Option<String>,
+}
+
 /// A compiled SMT-LIB2 representation of a `Program`, ready for `prove` or `check_symbolic`.
 pub struct Encoded<'p> {
     pub program: &'p Program,
@@ -158,6 +165,7 @@ pub struct Encoded<'p> {
     pub total_map_candidates: Vec<(usize, String, String)>,
     /// Initial-state branches (taking no `self` parameter).
     pub init_branches: Vec<Branch>,
+    pub init_instances: FxHashMap<String, InitInstance>,
     /// Next-state branches parameterized over state variable `s_cur`.
     pub next_branches: Vec<Branch>,
     /// Model invariants (and `always(state)` safety parts of `properties`).
@@ -404,9 +412,10 @@ struct Encoder<'p> {
     canonical_tys: Vec<Ty>,
     opt_tys: FxHashSet<Ty>,
     tuple_tys: FxHashSet<Ty>,
-    needs_typeok: FxHashMap<Ty, bool>,
+    needs_typeok: Vec<bool>,
     fn_defined: FxHashSet<FnId>,
     const_checks: Vec<ConstCheck>,
+    init_instances: Option<FxHashMap<String, InitInstance>>,
     fresh_id: u32,
     /// Whether `enabled(a)` owes the bounds of the arithmetic `a` evaluates (F0017 §7, VC 4):
     /// set while the obligations of `rankings` are encoded.
@@ -463,6 +472,43 @@ fn compute_canonical_tys(p: &Program) -> Vec<Ty> {
     out
 }
 
+pub(crate) fn typeok_flags(program: &Program) -> Vec<bool> {
+    // Fixpoint over all Ty so recursive types terminate cleanly.
+    let n = program.tys.len();
+    let mut flags = vec![false; n];
+    loop {
+        let mut changed = false;
+        for i in 0..n {
+            if flags[i] {
+                continue;
+            }
+            let need = match &program.tys[i] {
+                Type::Bool | Type::Int | Type::BitVec(_) => false,
+                // A `Nat` has no upper bound here: only `0 <= x` (RFD0018).
+                Type::Range { .. } | Type::Nat => true,
+                Type::Set(e) | Type::Seq(e) => flags[e.index()],
+                Type::Map(k, v) => flags[k.index()] || flags[v.index()],
+                Type::Tuple(es) => es.iter().any(|e| flags[e.index()]),
+                Type::Def(id) => match &program.types[id.index()].kind {
+                    TypeDefKind::Atoms(_) | TypeDefKind::Abstract => false,
+                    TypeDefKind::Struct(fields) => fields.iter().any(|f| flags[f.ty.index()]),
+                    TypeDefKind::Variant(ctors) => {
+                        ctors.iter().any(|c| c.fields.iter().any(|f| flags[f.ty.index()]))
+                    }
+                },
+            };
+            if need {
+                flags[i] = true;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    flags
+}
+
 impl<'p> Encoder<'p> {
     fn new(p: &'p Program, standard_smt: bool) -> Self {
         let canonical_tys = compute_canonical_tys(p);
@@ -474,9 +520,10 @@ impl<'p> Encoder<'p> {
             canonical_tys,
             opt_tys: FxHashSet::default(),
             tuple_tys: FxHashSet::default(),
-            needs_typeok: FxHashMap::default(),
+            needs_typeok: typeok_flags(p),
             fn_defined: FxHashSet::default(),
             const_checks: Vec::new(),
+            init_instances: None,
             fresh_id: 0,
             enabled_owes_bounds: false,
         }
@@ -524,7 +571,6 @@ impl<'p> Encoder<'p> {
         // Compute static constant integers and TypeOK flags before emitting constants so
         // constant comprehensions like `{ n for n: Node }` see `typeok_*`.
         self.eval_const_ints();
-        self.compute_needs_typeok();
 
         // Declare all constant symbols, emit TypeOK predicates referencing range bounds,
         // then assert each constant's defining value.
@@ -585,8 +631,22 @@ impl<'p> Encoder<'p> {
             assumptions.push((f.name.clone(), smt));
         }
 
-        // Expand `init` and `next` into symbolic branch transitions.
+        let abstract_sorts: Vec<usize> = self
+            .p
+            .types
+            .iter()
+            .enumerate()
+            .filter_map(|(i, def)| matches!(def.kind, TypeDefKind::Abstract).then_some(i))
+            .collect();
+
+        // Only Z3's quantified NV0 query needs candidate instances.
+        if !self.standard_smt
+            && (!abstract_sorts.is_empty() || self.p.consts.iter().any(|c| c.value.is_none()))
+        {
+            self.init_instances = Some(FxHashMap::default());
+        }
         let init_branches = self.expand_action(self.p.model.init, &[], "init")?;
+        let init_instances = self.init_instances.take().unwrap_or_default();
         let next_branches = self.expand_action(self.p.model.next, &["s_cur".to_owned()], "step")?;
 
         // Encode invariants, step properties, and safety parts of temporal properties.
@@ -688,14 +748,6 @@ impl<'p> Encoder<'p> {
             });
         }
 
-        let abstract_sorts: Vec<usize> = self
-            .p
-            .types
-            .iter()
-            .enumerate()
-            .filter_map(|(i, def)| matches!(def.kind, TypeDefKind::Abstract).then_some(i))
-            .collect();
-
         Ok(Encoded {
             program: self.p,
             preamble: self.preamble.into_string(),
@@ -708,6 +760,7 @@ impl<'p> Encoder<'p> {
             state_field_typeoks,
             total_map_candidates,
             init_branches,
+            init_instances,
             next_branches,
             invariants,
             inductive_invariants,
@@ -1088,47 +1141,8 @@ impl<'p> Encoder<'p> {
         Ok(())
     }
 
-    fn compute_needs_typeok(&mut self) {
-        // Fixpoint over all Ty so recursive types terminate cleanly.
-        let n = self.p.tys.len();
-        let mut flags = vec![false; n];
-        loop {
-            let mut changed = false;
-            for i in 0..n {
-                if flags[i] {
-                    continue;
-                }
-                let need = match &self.p.tys[i] {
-                    Type::Bool | Type::Int | Type::BitVec(_) => false,
-                    // A `Nat` has no upper bound here: only `0 <= x` (RFD0018).
-                    Type::Range { .. } | Type::Nat => true,
-                    Type::Set(e) | Type::Seq(e) => flags[e.index()],
-                    Type::Map(k, v) => flags[k.index()] || flags[v.index()],
-                    Type::Tuple(es) => es.iter().any(|e| flags[e.index()]),
-                    Type::Def(id) => match &self.p.types[id.index()].kind {
-                        TypeDefKind::Atoms(_) | TypeDefKind::Abstract => false,
-                        TypeDefKind::Struct(fields) => fields.iter().any(|f| flags[f.ty.index()]),
-                        TypeDefKind::Variant(ctors) => {
-                            ctors.iter().any(|c| c.fields.iter().any(|f| flags[f.ty.index()]))
-                        }
-                    },
-                };
-                if need {
-                    flags[i] = true;
-                    changed = true;
-                }
-            }
-            if !changed {
-                break;
-            }
-        }
-        for (i, need) in flags.into_iter().enumerate() {
-            self.needs_typeok.insert(Ty(i as u32), need);
-        }
-    }
-
     pub(crate) fn ty_needs_typeok(&self, ty: Ty) -> bool {
-        self.needs_typeok.get(&ty).copied().unwrap_or(false)
+        self.needs_typeok[ty.index()]
     }
 
     fn emit_typeok_fns(&mut self) -> Result<(), EncodeError> {
@@ -1940,6 +1954,9 @@ impl<'p> Encoder<'p> {
                 guard_eval_checks(&st.guards, ev_chk, &mut next_st.eval_checks);
                 next_st.skolems.push(Skolem::constant(vname.clone(), vsort));
                 next_st.guards.push(format!("(= {vname} {val})"));
+                if let Some(instances) = &mut self.init_instances {
+                    instances.insert(vname.clone(), InitInstance { term: val, parameter: None });
+                }
                 if val_typeok {
                     next_st.typeok_locals.insert(*local);
                 }
@@ -1966,7 +1983,13 @@ impl<'p> Encoder<'p> {
                 let dom_typeok = ctx.domain_binds_typeok(*local, domain);
                 let dom_bounds = ctx.domain_int_bounds(domain);
                 ctx.scope.push(ScopeFrame::Bound(vname.clone(), vsort.clone()));
-                let cond = ctx.in_domain(&vname, lty, domain)?;
+                let cond = if let Domain::Set(set) = domain
+                    && ctx.enc.init_instances.is_some()
+                {
+                    ctx.set_member(&vname, lty, set, true)?
+                } else {
+                    ctx.in_domain(&vname, lty, domain)?
+                };
                 ctx.scope.pop();
                 let mut next_st = st.clone();
                 next_st.skolems.extend(ctx.skolems);
@@ -4358,11 +4381,24 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 let Type::Map(kt, vt) = self.enc.p.tys[e.ty.index()] else { unreachable!() };
                 let cv = self.enc.canon(vt).0;
                 let dom_tok = self.domain_binds_typeok(*local, domain);
-                // Fast quantifier-free store chain when the key domain is a small finite type
-                // (e.g. `{ t -> ... for t: Tower }`), avoiding nested array lambdas.
-                if let Domain::Type(dty) = domain.as_ref()
-                    && let Some(keys) = self.enc.domain_type_elements(*dty, 32)
-                {
+                // Small finite types and literal ranges admit a store chain.
+                // In particular, Z3 can check TypeOK of these maps at init
+                // where equalities on nested array lambdas return unknown.
+                let keys = match domain.as_ref() {
+                    Domain::Type(ty) => self.enc.domain_type_elements(*ty, 32),
+                    Domain::Set(set)
+                        if matches!(
+                            set.kind,
+                            ExprKind::Builtin(Builtin::RangeSet | Builtin::RangeSetExcl, _)
+                        ) =>
+                    {
+                        self.domain_int_bounds(domain)
+                            .filter(|(lo, hi)| hi.abs_diff(*lo) < 16)
+                            .map(|(lo, hi)| (lo..=hi).map(smt_int).collect())
+                    }
+                    _ => None,
+                };
+                if let Some(keys) = keys {
                     let sort = self.enc.sort(e.ty);
                     let mut acc = format!("((as const {sort}) OptNone_{cv})");
                     for k_smt in keys {
@@ -5809,6 +5845,16 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         ty: Ty,
         set_expr: &Expr,
     ) -> Result<String, EncodeError> {
+        self.set_member(var, ty, set_expr, false)
+    }
+
+    fn set_member(
+        &mut self,
+        var: &str,
+        ty: Ty,
+        set_expr: &Expr,
+        init_choice: bool,
+    ) -> Result<String, EncodeError> {
         match &set_expr.kind {
             ExprKind::Set(elems) => {
                 let mut disj = Vec::with_capacity(elems.len());
@@ -5853,6 +5899,31 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 let cv = self.enc.canon(vt).0;
                 let ks = self.enc.sort(kt);
                 let k = self.enc.fresh("k");
+                if init_choice {
+                    // Try a constant-valued map. The guard below still
+                    // checks both its domain and its range.
+                    let sort = self.enc.sort(vt);
+                    let (value, parameter) = if matches!(self.enc.p.ty(vt), Type::Set(_)) {
+                        (format!("((as const {sort}) false)"), None)
+                    } else {
+                        (format!("nv_{var}"), Some(format!("(nv_{var} {sort})")))
+                    };
+                    // For a small key sort, try a total map with stores.
+                    // Quantified lambdas can make Z3 lose SAT answers.
+                    let term = if let Some(keys) = self.enc.exact_sort_elements(kt, 16) {
+                        let empty = format!("((as const {}) OptNone_{cv})", self.enc.sort(ty));
+                        keys.into_iter().fold(empty, |map, key| {
+                            format!("(store {map} {key} (OptSome_{cv} {value}))")
+                        })
+                    } else {
+                        format!(
+                            "(lambda (({k} {ks})) (ite (select {dom_s} {k}) (OptSome_{cv} {value}) OptNone_{cv}))"
+                        )
+                    };
+                    if let Some(instances) = &mut self.enc.init_instances {
+                        instances.insert(var.to_owned(), InitInstance { term, parameter });
+                    }
+                }
                 Ok(format!(
                     "(forall (({k} {ks})) \
                      (and (= ((_ is OptSome_{cv}) (select {var} {k})) (select {dom_s} {k})) \
@@ -5863,6 +5934,24 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             ExprKind::Builtin(Builtin::Subsets, args) => {
                 let sup_s = self.expr(&args[0])?;
                 let Type::Set(et) = self.enc.p.tys[ty.index()] else { unreachable!() };
+                if init_choice {
+                    // Integer prefixes can meet cardinality guards. For other
+                    // sorts the empty subset is a cheap candidate.
+                    let (term, parameter) = if matches!(
+                        self.enc.p.ty(et),
+                        Type::Int | Type::Nat | Type::Range { .. }
+                    ) {
+                        (
+                            format!("(lambda ((k Int)) (and (select {sup_s} k) (<= k nv_{var})))"),
+                            Some(format!("(nv_{var} Int)")),
+                        )
+                    } else {
+                        (format!("((as const {}) false)", self.enc.sort(ty)), None)
+                    };
+                    if let Some(instances) = &mut self.enc.init_instances {
+                        instances.insert(var.to_owned(), InitInstance { term, parameter });
+                    }
+                }
                 if let Some(elems) = self.enc.exact_sort_elements(et, 16) {
                     let conds: Vec<String> = elems
                         .into_iter()

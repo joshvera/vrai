@@ -8,6 +8,8 @@ use crate::decode::DecodedState;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ObligationKind {
     Vacuity,
+    /// Every admitted valuation has an initial state within the constraints.
+    InitNonEmpty,
     InitType,
     InitInductive,
     InitProperty,

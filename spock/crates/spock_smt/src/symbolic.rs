@@ -1438,6 +1438,7 @@ fn triage_failure(
         }
         ObligationKind::SafetyInvariant => (None, None, TriageTarget::StatePred(state_pred()?)),
         ObligationKind::Vacuity
+        | ObligationKind::InitNonEmpty
         | ObligationKind::InitType
         | ObligationKind::InitInductive
         | ObligationKind::InitProperty

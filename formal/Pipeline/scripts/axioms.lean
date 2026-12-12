@@ -21,7 +21,9 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``TypedTLA.checkAction_sound, ``Pipeline.Model.Typed.reachable,
   ``Pipeline.Model.Typed.reachableC, ``Pipeline.Model.Typed.inv_bool,
   ``Pipeline.Model.typeCheck_sound, ``Pipeline.Model.typeOf_sound,
-  ``Pipeline.Surface.Tr.trModel_typed, ``Pipeline.Surface.Tr.alphaEq_typed,
+  ``Pipeline.Surface.Tr.trModel_typed, ``Pipeline.Surface.Tr.accept_iff,
+  ``Pipeline.Surface.Tr.accept_typed, ``Pipeline.Surface.Tr.check_of_accept,
+  ``Pipeline.Surface.Tr.tr_meaning_of_accept, ``Pipeline.Surface.Tr.alphaEq_typed,
   ``Pipeline.Surface.Tr.alphaEqA_typed, ``Pipeline.Surface.Tr.typed_of_tr_alpha,
   ``Pipeline.Surface.Tr.refine_typed_of_tr, ``Pipeline.Surface.Tr.trFx_typed,
   ``Pipeline.Surface.Tr.alphaEqF_typed, ``Pipeline.Surface.Tr.fxTyped_of_tr_alpha, ``Pipeline.Surface.Tr.refineFx_typed_of_tr,
@@ -186,6 +188,7 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.FxModel.idle_not_served, ``Pipeline.FxModel.idle_unmatched,
   ``Pipeline.starvesB_sound, ``Pipeline.Surface.elabRefinesFxFairK,
   ``Pipeline.Surface.ElabRefinesFxFair.transfers_fair,
+  ``Pipeline.Surface.propsOn_sound, ``Pipeline.Surface.checkElabProps_sound,
   ``Pipeline.Surface.checkElabPropsFx_sound, ``Pipeline.Surface.ElabPropsFx.transfers,
   -- F0020: spock's IR lifted and checked against elabModel, end to end
   ``Pipeline.Lowering.liftP_sound, ``Pipeline.Lowering.liftS_sound,

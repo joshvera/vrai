@@ -84,6 +84,9 @@ impl Reporter {
                         write_case(&mut out, case, run, self.presentation.grading, true)?;
                     }
                 }
+                if runs.iter().any(vacuity_disabled) {
+                    writeln!(out, "note: nonvacuity not checked")?;
+                }
                 write_summary(&mut out, runs, self.presentation.grading, elapsed)?;
             }
             Output::Full => {
@@ -159,6 +162,13 @@ impl Observer for Reporter {
     }
 }
 
+fn vacuity_disabled(run: &CaseRun) -> bool {
+    matches!(
+        &run.actual,
+        Actual::Answered { answer: Answer::Proved { checked_vacuity: false, .. }, .. }
+    )
+}
+
 fn write_case(
     out: &mut impl Write,
     case: &Case,
@@ -174,6 +184,9 @@ fn write_case(
         write!(out, "{}", not.problem.detail)?;
     }
     write!(out, "{}", actual_text(case, run))?;
+    if !source_detail && vacuity_disabled(run) {
+        writeln!(out, "note: nonvacuity not checked")?;
+    }
     if grading == Grading::ActualOutcomes {
         return Ok(());
     }
@@ -234,7 +247,10 @@ fn actual_text(case: &Case, run: &CaseRun) -> String {
 }
 
 fn actual_json(case: &Case, run: &CaseRun, presentation: Presentation) -> String {
-    let assessment = run.actual.assess().json(presentation.grading);
+    let mut assessment = run.actual.assess().json(presentation.grading);
+    if vacuity_disabled(run) {
+        assessment.nonvacuity_checked = Some(false);
+    }
     let assessment = Some(&assessment);
     match &run.actual {
         Actual::NotRun(not) => {
