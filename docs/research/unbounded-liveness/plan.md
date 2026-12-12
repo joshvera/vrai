@@ -154,3 +154,10 @@ Review 14. Its rerun gave every count and exit code of rev 14's 19 proofs, and i
 | `bare`'s six round texts, one worker | real z3 | `--no-cache`; one fresh directory for the six | 60.0 s; 62.8 s; the same six result lines. Review 14's legs (56.2 s cold, 1.3 s after the four-worker run) were not rerun |
 
 **Still open:** no Rust; no Lean line compiled; nothing run on the owner's Mac, a hosted runner or `main`. `ci/infer.sh` does not exist: no list row was run under `--infer`, cold or warm, and the cold one-worker times are of round texts under plain `spock prove`. `ask`, the death count, `SolverExit` and `commit_cache`'s test are specified from the source and not built; the emulation tests the rule, the unit test pins the build. A stand-in that dies at a site other than a seed slice (constant checks, total maps, the vacuity check) was not run. The store's eviction rule is read, not run. Confirm before agreement is an emulation on three models, none a list row with a cut pass. A model with fewer than two instances folded whole and the rest cut by the state cap over-proposes or under-proposes, and is reported. The rows, the eager pass 2, the bound on visits and every cap are designs with computed counts and no measured time. `voucher_transaction` ×4 have no margin at 60 s. 16 dropped candidates in six rows not rerun. 13 of E's 34, 23 of 29 data-parametric corpus targets and 28 of 29 process-count targets are `unknown`. L1's slack is 1.7 days, 1.5 if the 35 lines of rev 14 and rev 15 are counted.
+
+## Shortcuts
+
+Deliberately deferred work. Each one has an open [`shortcut`](https://github.com/joshvera/vrai/issues?q=label%3Ashortcut) issue.
+
+- [#160](https://github.com/joshvera/vrai/issues/160): L0 skips the z3 5.3.3 run, re-pinning the `prove.rs`/`encode.rs` citations and regenerating `engine_hot.txt`. L1 is deferred.
+- [#161](https://github.com/joshvera/vrai/issues/161): L0's learner columns are the historical PR 63 runs, not remeasured.
