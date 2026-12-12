@@ -251,6 +251,11 @@ impl Adapter for Remote {
                 return Err(DriverError::Broken(message));
             }
         };
+        if !matches!(applied, Applied::Unsupported(_)) && !answer["state"].is_object() {
+            return Err(DriverError::Broken(format!(
+                "the answer to {input} must include the post-step state as an object"
+            )));
+        }
         if let Some(state) = answer.get("state") {
             self.state = state.clone();
         }

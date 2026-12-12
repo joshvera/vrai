@@ -1,0 +1,35 @@
+// rev 4 probe: a model inside the in-process EPR fragment whose `init` has no state.
+// `spock prove` answers `proved` without calling a solver; the invariant is `false`.
+type Node;
+
+struct State {
+    marked: Set<Node>,
+    on: Bool,
+}
+
+impl State {
+    action init() -> State {
+        require false;
+        State { marked: {}, on: false }
+    }
+
+    action mark(self, n: Node) -> State {
+        Self { ..self, marked: self.marked | {n} }
+    }
+
+    action next(self) -> State {
+        any n: Node { self.mark(n) }
+    }
+
+    fn never(self) -> Bool {
+        false
+    }
+}
+
+model live {
+    init = State::init;
+    next = State::next;
+    inductive = [State::never];
+    invariants = [State::never];
+    deadlock = false;
+}
