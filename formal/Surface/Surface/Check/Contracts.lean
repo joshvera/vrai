@@ -153,9 +153,14 @@ private def eval (st : St) (constants : Constants) (unit : Nat) (locals : List (
   | .unary .not a =>
     let .bool b ← sub a | throw .unsupported
     return .bool (!b)
-  | .if_ cond (.mk [] yes _) (some no) =>
+  | .if_ cond yes no =>
     let .bool b ← sub cond | throw .unsupported
-    sub (if b then yes else no)
+    if b then
+      let .mk [] value _ := yes | throw .unsupported
+      sub value
+    else
+      let some value := no | throw .unsupported
+      sub value
   | .block (.mk [] a _) => sub a
   | .binary op a b =>
     let left ← sub a
@@ -198,8 +203,23 @@ private def call (st : St) (constants : Constants) (name : String) (args : List 
   let names := f.params.map fun (.mk n _ _) => n.text
   eval st constants u (names.zip args) e 128
 
+private inductive Verdict where
+  | success | incomplete | failed | specError
+
+private def Verdict.combine : Verdict → Verdict → Verdict
+  | .specError, _ | _, .specError => .specError
+  | .failed, _ | _, .failed => .failed
+  | .incomplete, _ | _, .incomplete => .incomplete
+  | .success, .success => .success
+
+private def Verdict.exitCode : Verdict → UInt32
+  | .success => 0
+  | .incomplete => 20
+  | .failed => 1
+  | .specError => 150
+
 private def enumerate (st : St) (constants : Constants) (c : Contract) (provider : Bool)
-    (limit : Nat) : IO UInt32 := do
+    (limit : Nat) : IO Verdict := do
   let name := s!"{st.model.name.text} ({c.subject}, {c.admission}, {c.promise})"
   let report := fun (x : Nat) (clause : String) (failure : Failure) => do
     let detail := if provider then s!" clause={clause}" else ""
@@ -209,7 +229,7 @@ private def enumerate (st : St) (constants : Constants) (c : Contract) (provider
       IO.println s!"{name} evaluation error input={x}{detail}{cause}"
       IO.eprintln s!"undefined operation at {sp.lo}-{sp.hi}"
     | .unsupported => IO.println s!"{name} unsupported input={x}{detail}"
-    return (150 : UInt32)
+    return Verdict.specError
   let mut admitted := 0
   let mut returns := 0
   let mut witness := none
@@ -236,18 +256,18 @@ private def enumerate (st : St) (constants : Constants) (c : Contract) (provider
         if let some (f, _) := st.fnDefs.get? c.promise then
           let .mk _ e _ := f.body
           IO.eprintln s!"postcondition at {e.sp.lo}-{e.sp.hi}"
-        return 1
+        return .failed
       | .ok _ => return ← report x "postcondition" .unsupported
       | .error e => return ← report x "postcondition" e
-  let (status, code) : String × UInt32 :=
-    if limit < 256 then ("unknown", 20)
-    else if witness.isNone then ("empty", 1)
-    else if provider then ("enumerated", 0)
-    else ("feasible", 0)
+  let (status, verdict) : String × Verdict :=
+    if limit < 256 then ("unknown", .incomplete)
+    else if witness.isNone then ("empty", .failed)
+    else if provider then ("enumerated", .success)
+    else ("feasible", .success)
   let first := (witness.map toString).getD "none"
   let evidence := if provider then s!" returns={returns}" else ""
   IO.println s!"{name} {status} checked={limit} admitted={admitted} witness={first}{evidence}"
-  return code
+  return verdict
 
 /-- As in expand_models_units, the order of bindings follows first use
 in the state, including nested structs. Inspect the original field types
@@ -330,9 +350,9 @@ def check (g : Graph) (model : String) (enabled provider : Bool) (limit : Nat) :
       unless call st constants a [] matches .ok (.bool true) do
         IO.eprintln s!"cannot establish model assumption {a}"
         return 150
-    let mut code := 0
+    let mut verdict := Verdict.success
     for c in info.contracts do
-      code := max code (← enumerate st constants c provider limit)
-    return code
+      verdict := verdict.combine (← enumerate st constants c provider limit)
+    return verdict.exitCode
 
 end Surface.Check.Contracts

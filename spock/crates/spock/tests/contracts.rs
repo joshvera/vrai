@@ -617,3 +617,86 @@ fn breaking_provider_unsupported_promise_fails_closed() {
 fn breaking_provider_requires_feasibility_flag() {
     assert!(check(COUNTER, &[PROVIDER], 2, FLAG).is_empty());
 }
+
+#[test]
+fn provider_skips_unreachable_statement_blocks() {
+    for body in [
+        "if x == 255 { let z = x; z } else { x + 1 }",
+        "if x != 255 { x + 1 } else { let z = x; z }",
+    ] {
+        let source = COUNTER.replacen("x + 1", body, 1);
+        assert_eq!(
+            enumeration(&source, None, 0, "enumerated"),
+            Enumeration { checked: 256, admitted: 255, witness: Some(0), returns: 255 }
+        );
+    }
+}
+
+#[test]
+fn breaking_provider_rejects_selected_statement_blocks() {
+    for body in
+        ["if x == 1 { let z = x; z } else { x + 1 }", "if x != 1 { x + 1 } else { let z = x; z }"]
+    {
+        let source = COUNTER.replacen("x + 1", body, 1);
+        check(&source, PROVIDER_ARGS, 150, "unsupported input=1 clause=body");
+    }
+}
+
+#[test]
+fn breaking_provider_condition_error_precedes_branch_selection() {
+    let source = COUNTER.replacen("x + 1", "if x / x == 1 { let z = x; z } else { x + 1 }", 1);
+    check(&source, PROVIDER_ARGS, 150, "evaluation error input=0 clause=body: division by zero");
+}
+
+const IDENTITY: &str = "(identity, room, raised)";
+const ONE_INPUT: &[&str] = &[FLAG, PROVIDER, "--contract-limit", "1"];
+
+fn siblings(first: &str, second: &str) -> String {
+    let counter = COUNTER.replace(TRIPLE, &format!("{first}, {second}"));
+    format!("fn identity(x: u8) -> u8 {{ x }}\n{counter}")
+}
+
+fn check_failed_and_partial(first: &str, second: &str) {
+    let source = siblings(first, second);
+    let out = check(
+        &source,
+        ONE_INPUT,
+        1,
+        "counter (identity, room, raised) postcondition failed input=0 result=0u8",
+    );
+    assert!(
+        out.contains(
+            "counter (bump, room, raised) unknown checked=1 admitted=1 witness=0 returns=1"
+        ),
+        "{out}"
+    );
+}
+
+#[test]
+fn breaking_provider_failure_survives_later_partial_request() {
+    check_failed_and_partial(IDENTITY, TRIPLE);
+}
+
+#[test]
+fn breaking_provider_failure_overrides_earlier_partial_request() {
+    check_failed_and_partial(TRIPLE, IDENTITY);
+}
+
+#[test]
+fn breaking_provider_spec_error_outranks_failure_in_either_order() {
+    for (first, second) in [(IDENTITY, TRIPLE), (TRIPLE, IDENTITY)] {
+        let source = siblings(first, second).replace("{ x + 1 }", "{ x / 0 }");
+        let out = check(
+            &source,
+            ONE_INPUT,
+            150,
+            "counter (bump, room, raised) evaluation error input=0 clause=body: division by zero",
+        );
+        assert!(
+            out.contains(
+                "counter (identity, room, raised) postcondition failed input=0 result=0u8"
+            ),
+            "{out}"
+        );
+    }
+}

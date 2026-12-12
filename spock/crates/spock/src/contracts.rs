@@ -10,6 +10,26 @@ use std::process::ExitCode;
 const EVAL_DEPTH: u8 = 128;
 const BYTE: BitVecType = BitVecType { signedness: Signedness::Unsigned, width: IntWidth::W8 };
 
+// Declaration order sets the priority across requests, independently of CLI codes.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Verdict {
+    Success,
+    Incomplete,
+    Failed,
+    SpecError,
+}
+
+impl Verdict {
+    fn exit_code(self) -> ExitCode {
+        match self {
+            Self::Success => ExitCode::SUCCESS,
+            Self::Incomplete => ExitCode::from(20),
+            Self::Failed => ExitCode::FAILURE,
+            Self::SpecError => ExitCode::from(SPEC_ERROR),
+        }
+    }
+}
+
 pub(crate) fn check(args: SuiteArgs, limit: u16, provider: bool) -> ExitCode {
     let [path] = args.paths.as_slice() else {
         eprintln!("contract feasibility checks one model of one file");
@@ -72,7 +92,7 @@ pub(crate) fn check(args: SuiteArgs, limit: u16, provider: bool) -> ExitCode {
         let file = program.files.get(span.file as usize).map_or(spec, String::as_str);
         format!("{file}:{}-{}", span.lo, span.hi)
     };
-    let mut exit = 0;
+    let mut verdict = Verdict::Success;
     for request in requests {
         let [Some(subject), Some(admission), Some(promise)] =
             [request.subject, request.admission, request.promise]
@@ -109,7 +129,7 @@ pub(crate) fn check(args: SuiteArgs, limit: u16, provider: bool) -> ExitCode {
                         result.show(&program)
                     );
                     eprintln!("postcondition at {}", site(promise.body.span));
-                    exit = exit.max(1);
+                    verdict = verdict.max(Verdict::Failed);
                     break;
                 }
                 Err((clause, failure)) => {
@@ -123,7 +143,7 @@ pub(crate) fn check(args: SuiteArgs, limit: u16, provider: bool) -> ExitCode {
                         }
                         Failure::Unsupported => println!("{name} unsupported input={x}{detail}"),
                     }
-                    exit = SPEC_ERROR;
+                    verdict = Verdict::SpecError;
                     break;
                 }
             }
@@ -133,10 +153,10 @@ pub(crate) fn check(args: SuiteArgs, limit: u16, provider: bool) -> ExitCode {
             continue;
         }
         let status = if checked < 256 {
-            exit = exit.max(20);
+            verdict = verdict.max(Verdict::Incomplete);
             "unknown"
         } else if witness.is_none() {
-            exit = exit.max(1);
+            verdict = verdict.max(Verdict::Failed);
             "empty"
         } else if provider {
             "enumerated"
@@ -149,7 +169,7 @@ pub(crate) fn check(args: SuiteArgs, limit: u16, provider: bool) -> ExitCode {
             "{name} {status} checked={checked} admitted={admitted} witness={witness}{evidence}"
         );
     }
-    ExitCode::from(exit)
+    verdict.exit_code()
 }
 
 enum Outcome {
