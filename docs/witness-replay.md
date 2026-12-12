@@ -14,6 +14,8 @@ Replay produces one of three outcomes.
 
 A rejected genuine engine witness is a disagreement requiring investigation. Preserve that distinction throughout CI and reporting.
 
+**Who this is for.** A model's author gains little from replay directly. The engine already gives them a concrete trace to read, and a bogus one would cost debugging time but rarely go unnoticed. The failure that hurts an author is a false "holds", which replay does not address. Replay serves three other readers. Vrai's own claims gain a smaller trusted base for every "violated" answer. CI gains a standing, proof-backed differential between the Rust engine and the Lean semantics. Reviewers and tools that consume traces (test generation, an agent loop) gain a witness that is a genuine behavior of the source model. Hence replay status is provenance, not a user-facing verdict label (section 10), and the closure check for "holds" answers (section 8), which is the author-facing protection, follows directly after safety replay (section 9).
+
 ## 1. Witness format and stability
 
 Consume explicit-state `spock check --json`, **version 1**. The suite emits one JSON object per model in discovery order (`spock/crates/spock/src/suite/report.rs:1–4,73–76,236–268`). The separate `spock trace --json` protocol is version 3 (`spock/crates/spock_report/src/json.rs:1114–1119`).
@@ -224,13 +226,13 @@ One fair violating behavior suffices. Machine closure concerns every finite pref
 
 ## 8. External closure for positive answers
 
-Prototype an offline checker on small models. Load original exported IR and an untrusted finite state set. Recompute init and successors. Check inclusion, assumptions, nonempty initialization, types, predicates, constraints, excluded endpoints and deadlock. Prove `IRSafe`, then apply F0020 where available (`Lowering/Verdict.lean:104–132`).
+This is the part of the plan that protects model authors, so it comes right after M0.1 and before fair lassos. Prototype an offline checker on small models. Load original exported IR and an untrusted finite state set. Recompute init and successors. Check inclusion, assumptions, nonempty initialization, types, predicates, constraints, excluded endpoints and deadlock. Prove `IRSafe`, then apply F0020 where available (`Lowering/Verdict.lean:104–132`).
 
 Closure proves coverage of reachable states. Extra checked states are harmless. It establishes neither exact reachability nor liveness.
 
 Reuse `Rep.lean:21–46`. Existing `checkIR` requires `Lowers` and covers a narrower verdict (`IR/Check.lean:61–82,130–154`). Refinement certificates supply nodes on eligible models, excluding symmetry, constraints and views (`E/cert.rs:48–68`, `E/search.rs:1930–1947`).
 
-Cost is another full successor evaluation, state storage and membership lookups. Benchmark after replay. Retain deductive certificates and orbit-aware proofs for scale (`ProofCert.lean:4–25`, `IR/CheckSym.lean:6–25`).
+Start from models whose state set the existing refinement certificate writer already supplies, so the prototype needs no Rust change. Cost is another full successor evaluation, state storage and membership lookups. Benchmark on that corpus before widening it. Retain deductive certificates and orbit-aware proofs for scale (`ProofCert.lean:4–25`, `IR/CheckSym.lean:6–25`).
 
 ## 9. Milestones and evidence
 
@@ -249,12 +251,16 @@ Correct the brief's scope by resolving qualified keys independently of `invNames
 
 Add scheduled CI after graph export and CLI build (`.github/workflows/pipeline.yml:95–117,202–205`). Fail missing witnesses, unexpected refusals, schema drift and genuine rejections. Demonstrate deletion and mutation failures. Reuse `ci/wrong_answers.sh:12–21` and `ci/walkdiff.py:11–29` patterns.
 
+**M0.2.** Prototype the closure check of section 8 on certificate-eligible corpus models. Prove the checker implies `IRSafe`, run it in scheduled CI outside the required gate, and record cost against the engine's own run. Show a mutated state set (a missing successor, a missing initial state) failing.
+
 **M1.** Add named fair-lasso replay to scheduled CI. Start with `ci/live/token_ring_bump.spock:60–80`. Mutate closing index, edge, fairness and predicates. Include stuttering and distinguishing WF/SF cases. Retain the axiom audit (`.github/workflows/pipeline.yml:70–79`).
 
-## 10. Open questions for Josh
+## 10. Decisions
 
-1. **What qualifies as refuted?** Reserve verified refutation for Lean acceptance, or permit engine-reported refutations with mandatory provenance. Recommend the first. Send the ledger claim identity, manifest and witness digests, replay outcome, reason, failing position and trust mode.
-2. **What blocks verification?** For unsupported reduced witnesses, retain the Rust diagnostic with a visible refusal or refuse the entire request. Recommend retaining the diagnostic without verified status. For a rejected genuine witness, choose between a blocking disagreement and a warning. Recommend blocking the run, failing CI and filing the disagreement.
+Decided by Josh on 2026-12-12:
 
-No report change is required for these milestones.
+1. **Replay status is provenance, not a verdict label.** Users keep seeing "refuted" when the engine reports a violation. Replay outcome (`replayed`, `refused`, `rejected`), the reason, the first failing position, manifest and witness digests and the trust mode travel in JSON and CI, and to the property ledger as evidence on the refutation.
+2. **A rejected genuine engine witness fails CI.** It is filed as a Rust and Lean disagreement with the preserved reproducer (section 5). Refused witnesses are coverage gaps, visible but not failing, except where the M0.1 inventory requires them.
+3. **The closure check for positive answers moves ahead of fair lassos** (M0.2).
 
+No report or engine change is required for these milestones.
