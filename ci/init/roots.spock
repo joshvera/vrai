@@ -18,7 +18,7 @@ model base { init = State::init; next = State::next; deadlock = false; }
 model empty { ..base; init = State::empty; assumptions = [yes]; }
 model excluded { ..base; constraints = [State::never]; invariants = [State::valid]; }
 model temporal { ..empty; properties = [State::live]; }
-model partial_init { ..base; constraints = [State::positive]; }
+model partial_init { ..base; constraints = [State::positive]; invariants = [State::valid]; }
 model violated { ..excluded; invariants = [State::never]; }
 model invalid { ..base; constraints = [State::invalid]; }
 model broken { ..base; init = State::broken; }

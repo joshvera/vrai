@@ -1,0 +1,20 @@
+base := "dfe1078006c863c5dc94f80c212a4f7f457b7e9e"
+
+default:
+    @just --list
+
+# Build the pinned CLI only if the tracked spock tree matches the baseline.
+build:
+    git diff --exit-code --stat {{base}} -- ../../spock
+    cd ../../spock && CARGO_PROFILE_DEV_DEBUG=0 cargo +1.97.0 build --locked -p spock-cli --bin spock --target-dir target -j 4
+
+# Experimental observation of raw stream behavior, including known false greens.
+experimental-cuts: build
+    #!/usr/bin/env bash
+    set -eu
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    cp ../../spock/target/debug/spock "$tmp/spock"
+    timeout 120s python3 cuts.py --experimental "$tmp/spock" > "$tmp/results"
+    cat "$tmp/results"
+    diff -u baseline.txt "$tmp/results"

@@ -5,7 +5,7 @@
 [[claim]]
 id = "C1"
 title = "Safety verdicts: ok, invariant violation, deadlock"
-items = ["tt.reachable", "tt.evalAction", "model", "model.Init", "model.Next", "model.Holds", "model.NotDead", "model.Global", "model.Local", "model.Safe", "safe_default", "OfElab", "ElabSafe", "ElabUnsafe", "ElabSafeC", "SafeC", "LocalC", "Quiet", "Rep", "rep_sound", "refuteB_sound"]
+items = ["tt.reachable", "tt.evalAction", "model", "model.Init", "model.Next", "model.Holds", "model.NotDead", "model.Global", "model.Local", "model.Safe", "safe_default", "OfElab", "ElabSafe", "ElabUnsafe", "ElabSafeC", "InitC", "InitOk", "GlobalC", "SafeC", "LocalC", "Quiet", "Rep", "rep_sound", "refuteB_sound"]
 
 [[claim]]
 id = "C2"
@@ -159,6 +159,24 @@ id = "refuteB_sound"
 repo = "vrai"
 file = "formal/Pipeline/Pipeline/Replay.lean"
 decl = "refuteB_sound"
+
+[[item]]
+id = "InitC"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Constrained.lean"
+decl = "InitC"
+
+[[item]]
+id = "InitOk"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Constrained.lean"
+decl = "InitOk"
+
+[[item]]
+id = "GlobalC"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Constrained.lean"
+decl = "GlobalC"
 
 [[item]]
 id = "SafeC"

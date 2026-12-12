@@ -598,11 +598,7 @@ theorem fourNonvacuous :
     ∃ σ, four.FairBehaviorC σ ∧
       ∃ τ : Behavior Val, (∀ k, four.ev (Model.env (σ k)) fourMap = .ok (τ k)) ∧
         td.FairBehavior τ := by
-  refine fourRefines.nonvacuous ⟨enc (inits.head (by decide)), ?_, ?_⟩
-  · rw [Model.Init, init_eq]
-    exact List.mem_map_of_mem (List.head_mem _)
-  · rw [stateIn_enc]
-    simp [(init_inv _ (List.head_mem (by decide))).1]
+  exact fourRefines.nonvacuous
 
 /-- **`ewd998.spock`'s `four` refines `async_termination_detection::main` under its
 constraint and its fairness** (N = 4, 219 million states by TLC's count), by an inductive

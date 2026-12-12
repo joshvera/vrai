@@ -1,0 +1,63 @@
+m1 := "../../../../review/replay-m1"
+revision := "25262363550c9493ae3e7e62c82b80d14e227983"
+
+default:
+    @just --list
+
+[private]
+check:
+    test "$(git -C '{{m1}}' rev-parse HEAD)" = '{{revision}}'
+    git -C '{{m1}}' diff --quiet HEAD -- spock
+
+# Build once in a fresh absolute directory under /private/tmp.
+build target: check
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ -e '{{target}}/debug' || -e '{{target}}/checker.txt' ]]; then
+        echo 'use a fresh checker target' >&2
+        exit 1
+    fi
+    cd '{{m1}}/spock'
+    cargo +1.97 build --locked --bin spock --target-dir '{{target}}' --config profile.dev.debug=0
+    version=$(rustc +1.97 --version)
+    digest=$(shasum -a 256 < '{{target}}/debug/spock')
+    read -r _ rust _ <<< "$version"
+    printf '%s\n' '{{revision}}' "$rust" "${digest%% *}" > '{{target}}/checker.txt'
+
+# Exercise experimental capture and finalization with the same binary.
+experimental target: check
+    python3 matrix.py --experimental '{{m1}}' '{{revision}}' '{{target}}'
+
+# Exercise both startup guards, optionally against a separate checkout.
+test target runner=".": check
+    #!/usr/bin/env bash
+    set -euo pipefail
+    unset PYTHONOPTIMIZE
+    scratch=$(mktemp -d)
+    trap 'rm -rf "$scratch"' EXIT
+    mkdir "$scratch/debug"
+    cp '{{target}}/checker.txt' "$scratch/"
+    cat > "$scratch/debug/spock" <<'WRAPPER'
+    #!/bin/sh
+    touch "$0.launched"
+    exec '{{target}}/debug/spock' "$@"
+    WRAPPER
+    chmod +x "$scratch/debug/spock"
+    probe=(just -d '{{runner}}' -f '{{runner}}/justfile' m1="$(cd '{{m1}}' && pwd)" experimental)
+    failures=0
+    reject() {
+        local label=$1 expected=$2
+        shift 2
+        if "$@" > "$scratch/log" 2>&1 || ! grep -Fq "$expected" "$scratch/log" ||
+           grep -q 'omitted ordinary' "$scratch/log" || test -e "$scratch/debug/spock.launched"; then
+            echo "FAIL $label"
+            cat "$scratch/log"
+            failures=1
+        else
+            echo "PASS $label ($expected)"
+        fi
+    }
+    reject substitution 'checker digest mismatch' "${probe[@]}" "$scratch"
+    rm -f "$scratch/debug/spock.launched"
+    reject optimization 'Python assertions required' env PYTHONOPTIMIZE=1 "${probe[@]}" '{{target}}'
+    exit "$failures"

@@ -1,0 +1,23 @@
+struct State { x: 0..=1 }
+
+impl State {
+    action init() -> State { State { x: 0 } }
+
+    action A(self) -> State { require self.x == 1; self }
+    action B(self) -> State { require self.x == 1; self }
+    action C(self) -> State { require self.x == 1; self }
+
+    action abc(self) -> State { any { self.A(), self.B(), self.C() } }
+    action single(self) -> State { self.C() }
+}
+
+model three {
+    init = State::init;
+    next = State::abc;
+    deadlock = false;
+}
+
+model one {
+    ..three;
+    next = State::single;
+}

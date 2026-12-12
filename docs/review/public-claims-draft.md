@@ -34,7 +34,8 @@ requires separate evidence.**
   generated type checks, from init through next or stutter. `NotDead` requires a raw
   successor only with deadlock checking on. A self-loop suffices. `Rep.lean`'s `rep_sound`
   needs a covering representation whose checks pass throughout.
-- `ElabSafeC` uses `Constrained.lean`'s `SafeC`. Only admitted states expand. Constraint
+- `ElabSafeC` uses `Constrained.lean`'s `SafeC`. At least one initial
+  state must pass the state constraints. Only admitted states expand. Constraint
   evaluation must succeed, excluded initial states and excluded targets must
   satisfy invariants, and changing steps must satisfy step properties. With deadlock
   checking on, `Quiet` permits an empty raw successor list only at a true terminal predicate.
@@ -83,8 +84,8 @@ closure ensures such runs exist when the model admits an initial state.**
   extend fairly. `Fair.onC` restricts even enabledness to admitted steps.
   `SimOut` additionally maps all outgoing raw steps from reachable admitted states
   to spec steps or stutters, including exits. No whole-run guarantee follows outside
-  the constraints. `ConstrainedRefines.nonvacuous` separately needs `∃ s, M.InitC s`.
-  Raw initialization alone can leave every state excluded.
+  the constraints. `ConstrainedRefines.nonvacuous` gets its initial
+  witness from `SafeC.hasInitC`.
 - `ci/refines_expected.txt` and `ci/wrong_answers.sh` distinguish the phantom fairness
   failure from two controls. `Proofs/ConstrainedRefine.lean`'s `pruned_fairC` and
   `pruned_engine_none` show why unrestricted enabledness can change the answer.
@@ -124,8 +125,8 @@ implies safety of the typed model under its constraints.**
 `Lowering/Check.lean` lines 50–61 give `checkLowering_sound`. Both a successful
 `checkLowering` (context construction, lift and model comparison) and `IRSafe c`
 are required to conclude `SafeC E`, equivalent to plain safety on plain models.
-In `Lowering/Verdict.lean`, `IRSafe` covers assumptions, successful nonempty
-initialization and local checks over IR reachability. `IRLocal` includes only the
+In `Lowering/Verdict.lean`, `IRSafe` covers assumptions, initialization with at least one
+admitted state and local checks over IR reachability. `IRLocal` includes only the
 model's own step properties. Neither reverse transfer nor transfer of reported IR
 violations follows.
 
