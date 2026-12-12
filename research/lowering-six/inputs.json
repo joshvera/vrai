@@ -1,0 +1,31 @@
+{
+  "cache": "b18b3e7f502e4d56c9ba71ed63ed79d2db30d289a39b999ddff7883417a2e114",
+  "graphs": {
+    "examples/effects/init_order.spock": "8ed297057e51d2a90d5606375bbbc510171a22b676a59ebc7be12922c41dcb88",
+    "examples/effects/keyed_log.spock": "bd14652b047b9f2e1fd1f39033ddfe346aeae7ee89fd475811e8264b96e68b1c",
+    "examples/effects/two_counters.spock": "0951f0dc5be4b4b431358f3fc5f7c0fd3eb1c2cbc79d6ab41635a21c7b34d5d1",
+    "specs/bcast_byz.spock": "1040511c3aa6db02f9b43056c371744037f360d25f32de70ed6ecaba96852d28",
+    "specs/bcast_folklore.spock": "cc58b0c93250b8e66a42c7cc55f07dc00504db11a69582bf64dc476618c2ad2d",
+    "specs/bosco.spock": "cc34d3d34dd3a55f7858168c8e9fac30719262cb2444c54a6b0aaa8b3d0a86ac",
+    "specs/sliding_puzzles.spock": "e345527097863b1d10efd98105ebe49869d68a12e4b405700051d7c47a7aa320"
+  },
+  "inventory": "5038de39a0da475d965033de74da5ca01caec639a8e0cfd0467351030ee449be",
+  "ir": {
+    "examples_effects_init_order__m.json": "b261142be406068f438d6a5f2dd965a405af2bd94a9a637b458debc58a86a39f",
+    "examples_effects_keyed_log__mem.json": "a875936e7621efebe6784caab987f947c309dd3d2969c906d6fcda5493c49756",
+    "examples_effects_keyed_log__tail.json": "cd28edebf3c29c8c502c08f5f6b63613d065e017416125d16fc3b153dd9a6815",
+    "examples_effects_two_counters__m.json": "c9321b3fe0dea812abeb7ce9ecc7aea876681fd472c1eb063cf2429989fca96f",
+    "specs_bcast_byz__no_bcast.json": "f3afc26459c727ccb93bc5b4a36af532d3bcadb07244480925c780ba72d0e692",
+    "specs_bcast_folklore__four.json": "de1cd13357e24f4f38a88348b01da8c30df227dcd387b09bcb4efd6873794d25",
+    "specs_bosco__four.json": "8de03bf7bd59f9be99b54477ea338244d007ea0b0c5bbc69de5c35dce89518e3",
+    "specs_sliding_puzzles__klotski.json": "0f67f48299ded45930a03cfa67dc867c0a6375d51f191b9247e3d7acf7a0bb5e"
+  },
+  "lean": "a4c5d3dfc1672faf014e59bd17724035259ff0d22a4ffbdf5a75e142f564817e",
+  "leanRuntime": {
+    "libInit_shared.dylib": "4300bc6366c84125bc023412c01bdb5137068e1a1d12a2da372cfae95318facf",
+    "libleanshared.dylib": "9fa4e429820684b59ff37740ca77744a2cd6de70e6e963ef0904760c6921aed5",
+    "libleanshared_1.dylib": "c84c9c6541060c298fed21d11707013c6e7553016982aac9ce1ccc10bee95279",
+    "libleanshared_2.dylib": "d0e4babfb805f778d7ef8dae13fa1bb90d2024cd41aa9a377155741b932b6c1f"
+  },
+  "pipeline": "b8cf3557b363d020c1dc9e47f0288b8676c99f623a48950054a06a99f1e5e3a6"
+}

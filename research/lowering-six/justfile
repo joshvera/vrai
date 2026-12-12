@@ -1,0 +1,10 @@
+# Experimental F0020 fixtures. Work in a fresh private directory under /private/tmp.
+set export
+GIT_NO_REPLACE_OBJECTS := "1"
+PYTHONOPTIMIZE := "2"
+
+prepare dir:
+    python3 replay.py --experimental prepare {{quote(dir)}}
+
+experimental-replay dir cache:
+    python3 replay.py --experimental replay {{quote(dir)}} {{quote(cache)}}
