@@ -542,7 +542,10 @@ fn explicit_checks_are_exact_unless_reductions_are_requested() {
         let run = spock(dir.path(), &[&args[..], flags].concat());
         assert_eq!(run.code, 0, "{flags:?}: {} {}", run.stdout, run.stderr);
         let reports = rows(&run.stdout);
-        assert_eq!(reports.len(), 3);
+        let mut models: Vec<&str> =
+            reports.iter().map(|report| report["model"].as_str().unwrap()).collect();
+        models.sort_unstable();
+        assert_eq!(models, ["safety", "stuck", "temporal"], "{flags:?}: {}", run.stdout);
         for report in reports {
             let (kind, states, generated) = match report["model"].as_str().unwrap() {
                 "safety" => ("ok", distinct, generated),
