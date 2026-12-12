@@ -147,10 +147,13 @@ enum Cover {
 struct CheckArgs {
     #[command(flatten)]
     suite: suite::SuiteArgs,
-    /// Experimental: only enumerate contract admissions for one model (no state search).
+    /// Experimental: enumerate contract admissions for one model (no state search).
     #[arg(long, conflicts_with_all = ["symbolic", "gpu", "cover", "arms", "ir", "ir_json",
         "certificate", "json", "quiet", "filter", "max_distinct", "coi", "por", "reduce"])]
     experimental_contract_feasibility: bool,
+    /// Experimental: also check the body and postcondition on each admitted input.
+    #[arg(long, requires = "experimental_contract_feasibility")]
+    experimental_contract_provider: bool,
     /// Experimental: check the first N byte inputs (0..=256).
     #[arg(long, requires = "experimental_contract_feasibility", value_parser = clap::value_parser!(u16).range(0..=256))]
     contract_limit: Option<u16>,
@@ -447,7 +450,11 @@ fn check(args: CheckArgs) -> ExitCode {
         }
     };
     if args.experimental_contract_feasibility {
-        return contracts::check(args.suite, args.contract_limit.unwrap_or(256));
+        return contracts::check(
+            args.suite,
+            args.contract_limit.unwrap_or(256),
+            args.experimental_contract_provider,
+        );
     }
     if !args.cover.is_empty() || args.arms || args.certificate.is_some() || args.ir_json.is_some() {
         let max_distinct = args.max_distinct.or(defaults.max_distinct);

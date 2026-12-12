@@ -1,9 +1,11 @@
-//! F0026 step 1. The differential feeds the parser graph, including Rust-rejected
+//! F0026 experimental contract checks. The differential feeds the parser graph, including Rust-rejected
 //! models, to Surface. A parser error cannot satisfy a rejection control.
 use std::process::{Command, Output};
 
 const COUNTER: &str = include_str!("fixtures/contracts/counter.spock");
 const FLAG: &str = "--experimental-contract-feasibility";
+const PROVIDER: &str = "--experimental-contract-provider";
+const PROVIDER_ARGS: &[&str] = &[FLAG, PROVIDER];
 const TRIPLE: &str = "(bump, room, raised)";
 
 fn check(source: &str, args: &[&str], code: i32, expected: &str) -> String {
@@ -56,11 +58,15 @@ fn check_files(
     verify("Rust", &rust);
     if let Some(lean) = &lean {
         verify("Lean", lean);
-        if code != 150 || expected.starts_with("evaluation error") {
-            assert_eq!(rust.stdout, lean.stdout, "different feasibility evidence");
+        if code != 150 || expected.starts_with("evaluation error") || args.contains(&PROVIDER) {
+            assert_eq!(rust.stdout, lean.stdout, "different contract evidence");
         }
     }
-    String::from_utf8(rust.stdout).unwrap()
+    let stdout = String::from_utf8(rust.stdout).unwrap();
+    if args.contains(&PROVIDER) {
+        print!("{stdout}{}", String::from_utf8_lossy(&rust.stderr));
+    }
+    stdout
 }
 
 #[test]
@@ -489,4 +495,125 @@ fn breaking_out_of_range_inline_model_property() {
     let source = COUNTER
         .replace("contracts =", "properties = [always(|s: State| s.n < 256u8)]; contracts =");
     check(&source, &[FLAG], 150, "does not fit in u8");
+}
+
+#[derive(Debug, PartialEq)]
+struct Enumeration {
+    checked: u16,
+    admitted: u16,
+    witness: Option<u8>,
+    returns: u16,
+}
+
+fn enumeration(source: &str, limit: Option<u16>, code: i32, status: &str) -> Enumeration {
+    let mut args = PROVIDER_ARGS.to_vec();
+    let bound;
+    if let Some(n) = limit {
+        bound = n.to_string();
+        args.extend(["--contract-limit", &bound]);
+    }
+    let prefix = format!("counter {TRIPLE} {status} ");
+    let output = check(source, &args, code, &prefix);
+    let mut fields = output.strip_prefix(&prefix).unwrap().split_whitespace();
+    assert_eq!(fields.clone().count(), 4, "incomplete provider evidence: {output}");
+    let mut field = |key: &str| fields.next().unwrap().strip_prefix(key).unwrap();
+    Enumeration {
+        checked: field("checked=").parse().unwrap(),
+        admitted: field("admitted=").parse().unwrap(),
+        witness: match field("witness=") {
+            "none" => None,
+            n => Some(n.parse().unwrap()),
+        },
+        returns: field("returns=").parse().unwrap(),
+    }
+}
+
+#[test]
+fn provider_enumerates_only_admitted_returns() {
+    assert_eq!(
+        enumeration(COUNTER, None, 0, "enumerated"),
+        Enumeration { checked: 256, admitted: 255, witness: Some(0), returns: 255 }
+    );
+}
+
+#[test]
+fn breaking_provider_identity_fails_at_zero() {
+    let source = COUNTER.replace("{ x + 1 }", "{ x }");
+    check(&source, PROVIDER_ARGS, 1, "postcondition failed input=0 result=0u8");
+    check(&source, &[FLAG], 0, "feasible checked=256 admitted=255 witness=0");
+}
+
+#[test]
+fn breaking_provider_checks_the_last_admitted_return() {
+    let source = COUNTER.replace("y == x + 1", "y == x + 1 && y != 255");
+    check(&source, PROVIDER_ARGS, 1, "postcondition failed input=254 result=255u8");
+}
+
+#[test]
+fn breaking_provider_body_overflow_at_255() {
+    let source = COUNTER.replace("x < 255", "true");
+    check(
+        &source,
+        PROVIDER_ARGS,
+        150,
+        "evaluation error input=255 clause=body: fixed-width integer overflow",
+    );
+}
+
+#[test]
+fn breaking_provider_undefined_postcondition_is_an_error() {
+    let source = COUNTER.replace("y == x + 1", "y + 1 > x");
+    check(
+        &source,
+        PROVIDER_ARGS,
+        150,
+        "evaluation error input=254 clause=postcondition: fixed-width integer overflow",
+    );
+}
+
+#[test]
+fn breaking_provider_rejects_empty_domain_without_evaluating_body() {
+    let source = COUNTER.replace("x < 255", "x < 3 && x >= 3").replace("{ x + 1 }", "{ x / 0 }");
+    assert_eq!(
+        enumeration(&source, None, 1, "empty"),
+        Enumeration { checked: 256, admitted: 0, witness: None, returns: 0 }
+    );
+}
+
+#[test]
+fn breaking_provider_partial_success_is_unknown() {
+    assert_eq!(
+        enumeration(COUNTER, Some(255), 20, "unknown"),
+        Enumeration { checked: 255, admitted: 255, witness: Some(0), returns: 255 }
+    );
+}
+
+#[test]
+fn provider_binds_boolean_result_and_original_input_by_position() {
+    let source = COUNTER.replace(TRIPLE, "(small, room, correct)").replace("x < 255", "true");
+    let source = format!(
+        "{source}
+fn small(v: u8) -> Bool {{ v < 3 }}
+fn correct(before: u8, after: Bool) -> Bool {{ after == (before < 3) }}"
+    );
+    check(&source, PROVIDER_ARGS, 0, "enumerated checked=256 admitted=256 witness=0 returns=256");
+}
+
+#[test]
+fn breaking_provider_unsupported_body_fails_closed() {
+    let source = COUNTER.replace("{ x + 1 }", "{ helper(x) }");
+    let source = format!("fn helper(x: u8) -> u8 {{ x }}\n{source}");
+    check(&source, PROVIDER_ARGS, 150, "unsupported input=0 clause=body");
+}
+
+#[test]
+fn breaking_provider_unsupported_promise_fails_closed() {
+    let source = COUNTER.replace("y == x + 1", "y == helper(x)");
+    let source = format!("fn helper(x: u8) -> u8 {{ x }}\n{source}");
+    check(&source, PROVIDER_ARGS, 150, "unsupported input=0 clause=postcondition");
+}
+
+#[test]
+fn breaking_provider_requires_feasibility_flag() {
+    assert!(check(COUNTER, &[PROVIDER], 2, FLAG).is_empty());
 }
