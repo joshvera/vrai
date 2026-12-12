@@ -1,5 +1,7 @@
 # Observed evidence
 
+## Initial run
+
 The baseline was exported to `/private/tmp/vrai-temporal-gaps.7TotihX9/base`
 from `64ef4b929c4ec0eb9732b8fbe6e985bbd4c406ab`. The worktree started at
 `4fa98e78bc2a4c14d9b78d8ad7ccc82bb107d9fa`, which descends from that
@@ -118,6 +120,68 @@ run is in `observations-0nssr6z_`. The red command output and child run paths
 are in `observations-piecu30m`. The combined logs are `prepare.log`,
 `fixtures.log`, `controls.log` and `older-once.log`.
 
+## Round 1 review fixes
+
+The exact review baseline was `34ed68ae7c8cea79c7e9c2fa371143325d45b8b1`.
+With Git replacements disabled, it was exported to
+`/private/tmp/vrai-temporal-r1.42ZjiiOT/red` for baseline controls. The
+production corpus and binaries used the original pins above. The only
+additional formal source at the review baseline was
+`Surface/Check/ContractEnumeration.lean`, outside the Pipeline imports.
+Round 1 retained the verified Lean artifact and the original private Cargo
+target. The `prepare` recipe and its fresh-build path were unchanged.
+
+Logs under `/private/tmp/vrai-temporal-r1.42ZjiiOT` record the separate
+baseline and patched runs. `provenance.log` records tool versions and
+SHA-256 pins for the command-line utilities. `red-seed.sha256` records the
+baseline probe input hashes. On the exact review baseline, the same
+`experimental-fixtures` recipe exited 0 with each of three independent seeds.
+They removed an exported model, removed an observed translated alias, or
+changed a label in the parsed request table. Each observation passed the
+baseline runner without detection.
+
+| Baseline log | Seed | Observed recipe exit |
+|---|---|---:|
+| `red-drop-model.log` | Omit `specs/internal_memory.spock two_procs` from the exporter data consumed by Lean | 0, with `54 lowered and translated models` |
+| `red-drop-translation.log` | Omit `State::liveness_property` from the `live` model's successful census translations | 0, with `55 lowered and translated models` |
+| `red-misclassify.log` | Label `State::respond_in_one` as `fairness_value` | 0, with `41 rejected requests across 33 models` |
+
+The typed matrix probe checked the configuration plus the census and
+`props` JSON emitted by the unseeded baseline run (`red-clean.log`).
+It found all four crossed variants missing and exited 1
+(`red-crossed-matrix.log`). The patched run observed both pairs and the
+probe exited 0 (`green-crossed-matrix.log`).
+
+Rerunning `experimental-controls` on the patched research returned 0 for
+the suite. All nine mutated runs returned 1 for the expected reason. The
+new controls check structured failure subjects and, for missing coverage,
+exact missing identities. Excerpt from `controls.log`:
+
+```text
+drop-model: exit 1, corpus model identities: missing [('specs/internal_memory.spock', 'two_procs')], unexpected []
+drop-translation: exit 1, ('specs/internal_memory.spock', 'live', 'translation dispositions'): missing ['State::liveness_property'], unexpected []
+misclassify: exit 1, ('examples/lease_deadline.spock', 'one_change', 'State::respond_in_one', 'source family'): expected 'bounded_leads_to', got 'fairness_value'
+drop-crossed-pairs: exit 1, Temporal call fixture model identities: missing [('specs/replicated_log.spock', 'effectively_false_a'), ('specs/replicated_log.spock', 'effectively_false_b')], unexpected []
+controls exit=0
+```
+
+The unmutated `experimental-fixtures` run returned 0 with Python
+optimization level 2. Excerpt from `fixtures.log`:
+
+```text
+corpus: 14 source files, 55 lowered and translated models, 5 translated requests, 41 rejected requests across 33 models
+Temporal call fixture matrix: 5 requests with their source fairness
+temporal_call_writes_under_execution_fairness/neighbor: State::convergence_if_only_writes, fairness 3, not a checked shape, states 3, props exit 1, translation translated
+temporal_call_executions_under_write_fairness/neighbor: State::convergence_if_only_executions, fairness 6, not a checked shape, states 3, props exit 1, translation translated
+fixtures: 23 pairs and 4 unwrapped controls
+random-model boundary: 3 Rust refusals for the linear-time neighbors
+fixtures exit=0
+```
+
+`check-older-once` also returned 0 on the reused private Rust target
+(`once.log`). It reported `5 passed; 0 failed; 0 ignored; 0 measured;
+0 filtered out` with the same SHA-256 test-binary pin.
+
 ## Scope of the observations
 
 This is a replay of the affected files with the observed identities and
@@ -128,13 +192,27 @@ Lean monitor theorem addresses its stated Boolean past fragment along
 a behavior. It does not establish a Surface translation or Rust/Lean
 equivalence.
 
-## Shortcuts
+## Applicable gates
 
-- The local experiment reused the hash-verified Pipeline artifact while
-  `contracts-all-proof` had first access to Lean builds. A fresh Pipeline
-  proof build, axiom audit and full differential CI run remain unrun.
+Round 1 changes the opt-in research replay and its fixtures. Local acceptance
+uses the experimental recipes and seeded controls above, plus independent
+review. The [required Gate](../../.github/workflows/gate.yml#L210) still
+invokes its Lean suite for a PR. No PR CI ran for this handoff.
+
+The earlier evidence grouped three production verification jobs under
+Shortcuts. The fresh full Pipeline proof build and its axiom audit belong to
+[`lean-full`](../../.github/workflows/lean-full.yml#L1), which triggers on
+formal or build-configuration changes. The full differential runs in the
+nightly or manually dispatched [`pipeline`](../../.github/workflows/pipeline.yml#L1)
+workflow. Neither job is part of the required Gate. This research diff changes
+none of their inputs, so those jobs were outside local acceptance. There is
+no deferred applicable Pipeline check to link from F0019.
+
+## Shortcuts and pending checks
+
 - GitHub CLI could not reach the API to read live issues #137 and #248 or
   open PR reviews. The reconciliation is based on the pinned design, history,
   and executable evidence. A local fetch of main was denied access to the
   worktree's `FETCH_HEAD`. See `github.log`.
-- The independent Sol review against the pinned checklist is pending.
+- Sol review #23 requested changes. Independent re-review of the round 1
+  patch is pending.

@@ -204,7 +204,9 @@
     "rejected": "State::only_gossips_eventually() ==> always(eventually(State::in_sync))",
     "diagnostic": "translator: a temporal formula of another form",
     "neighbor": "eventually(always(State::gossips)) ==> always(eventually(State::in_sync))",
-    "checker_neighbor": "not a checked shape"
+    "checker_neighbor": "not a checked shape",
+    "corpus_model": "specs/crdt.spock mc",
+    "fairness_declaration": "all n: Node, o: Node { weakly_fair(|s: State| s.gossip(n, o)) }"
   },
   "fairness_value": {
     "template": "fairness-value",
@@ -229,7 +231,8 @@
     "rejected": "State::only_writes_eventually() ==> State::convergence()",
     "diagnostic": "translator: a temporal formula of another form",
     "neighbor": "(all n: Node, tx: Transaction { eventually(always(|s: State, t: State| t == s || steps_to(s.write_tx(n, tx), t))) }) ==> always(eventually(State::executed_all))",
-    "checker_neighbor": "not a checked shape"
+    "checker_neighbor": "not a checked shape",
+    "corpus_model": "specs/replicated_log.spock mc"
   },
   "temporal_call_executions": {
     "template": "log-call",
@@ -242,6 +245,35 @@
     "rejected": "State::only_executions_eventually() ==> State::convergence()",
     "diagnostic": "translator: a temporal formula of another form",
     "neighbor": "(all n: Node { eventually(always(|s: State, t: State| t == s || steps_to(s.execute_tx(n), t))) }) ==> always(eventually(State::executed_all))",
-    "checker_neighbor": "not a checked shape"
+    "checker_neighbor": "not a checked shape",
+    "corpus_model": "specs/replicated_log.spock exec_fair"
+  },
+  "temporal_call_writes_under_execution_fairness": {
+    "template": "log-call",
+    "property": "convergence_if_only_writes",
+    "fairness": [
+      3,
+      1
+    ],
+    "fairness_declaration": "all n: Node { weakly_fair(|s: State| s.execute_tx(n)) }",
+    "rejected": "State::only_writes_eventually() ==> State::convergence()",
+    "diagnostic": "translator: a temporal formula of another form",
+    "neighbor": "(all n: Node, tx: Transaction { eventually(always(|s: State, t: State| t == s || steps_to(s.write_tx(n, tx), t))) }) ==> always(eventually(State::executed_all))",
+    "checker_neighbor": "not a checked shape",
+    "corpus_model": "specs/replicated_log.spock effectively_false_a"
+  },
+  "temporal_call_executions_under_write_fairness": {
+    "template": "log-call",
+    "property": "convergence_if_only_executions",
+    "fairness": [
+      6,
+      1
+    ],
+    "fairness_declaration": "all n: Node, tx: Transaction { weakly_fair(|s: State| s.write_tx(n, tx)) }",
+    "rejected": "State::only_executions_eventually() ==> State::convergence()",
+    "diagnostic": "translator: a temporal formula of another form",
+    "neighbor": "(all n: Node { eventually(always(|s: State, t: State| t == s || steps_to(s.execute_tx(n), t))) }) ==> always(eventually(State::executed_all))",
+    "checker_neighbor": "not a checked shape",
+    "corpus_model": "specs/replicated_log.spock effectively_false_b"
   }
 }

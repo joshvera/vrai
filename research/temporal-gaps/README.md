@@ -1,7 +1,9 @@
 # Temporal translation fixtures for #248
 
-The experimental fixtures replay all 41 refusals from the provisional inventory.
-They occur in 33 accepted models across 14 source files. The
+The experimental replay checks every model and temporal disposition in the
+pinned inventory for the 14 affected source files. It covers 55 models and 46
+temporal requests, including 5 successful translations and 41 refusals across
+33 models. The
 [request table](requests.tsv) records the source, effective model, qualified
 property name, line where the request was made, and line where the property was
 defined. A request inherited from a parent model keeps the parent's request
@@ -9,7 +11,8 @@ line. The table uses the following pinned inputs:
 
 | Input | Git commit |
 |---|---|
-| Implementation and red-control base | `64ef4b929c4ec0eb9732b8fbe6e985bbd4c406ab` |
+| Production corpus and initial red-control base | `64ef4b929c4ec0eb9732b8fbe6e985bbd4c406ab` |
+| Round 1 red-control base | `34ed68ae7c8cea79c7e9c2fa371143325d45b8b1` |
 | Read-only translation inventory | `e6ce6c7faeff014f02c2628b48d97bfe4528c58a` |
 | Independent review checklist | `a36a90a2b727ab1060b2dbfcbe4c88eb5f35b264` |
 
@@ -27,7 +30,8 @@ line. The table uses the following pinned inputs:
 
 [Lean's `trTemp`](../../formal/Pipeline/Pipeline/Surface/Tr/Props.lean) names
 the first unsupported single-segment operator in 29 cases. The remaining 12
-share its generic "a temporal formula of another form" error:
+share its generic "a temporal formula of another form" error. The replay
+derives these families from the pinned parsed definitions and checks the totals.
 
 - `within` stops before the body is translated. Unbounded `leads_to` translates.
   In the other four requests, removing the bound exposes a second refusal for
@@ -36,9 +40,9 @@ share its generic "a temporal formula of another form" error:
   formula. The unbounded control exercises a different requirement.
 - A qualified call of a zero-argument Temporal helper reaches the generic
   fallback. Rust expands those calls. Explicitly inlining the helper bodies
-  translates all three reduced formulas with their implication, step predicates,
-  quantified domains and applicable fairness. All three inlined neighbors reach
-  `pipeline props` and report `not a checked shape`.
+  translates the five reduced requests with their implication, step predicates,
+  quantified domains and original model fairness. All five inlined neighbors
+  reach `pipeline props` and report `not a checked shape`.
 - `internal_memory` asks for a `Fairness` value as a property, separately from
   the model's fairness. The sequence-valued property body reaches the generic
   fallback. The neighbor replaces the requested value with a Temporal formula
@@ -89,9 +93,21 @@ Add experimental translation of named, nullary Temporal calls in
 `trTemp`. Use the checked callable identity and the callee's definition
 context when translating its body. Preserve the outer request name, existing
 binder handling, the caller's model fairness, and fuel/recursion bounds.
-Use the three explicit-inline neighbors as the translation acceptance controls
-for all five requests. This uses the existing `Temp` constructors. Success for
-this slice is one typed translation result per request. Checker shapes,
+Use all five explicit-inline neighbors as the translation acceptance controls.
+Both variants of each pair request the same qualified property under the source
+model's fairness declaration. The entries below report the two stages observed
+on the reduced graphs, first for the helper call and then for its inline form.
+
+| Source model | Qualified property | Scoped weak fairness (Lean instances / Rust binders) | Translation, call / inline | Checker, call / inline |
+|---|---|---|---|---|
+| `crdt.spock mc` | `State::convergence` | `gossip(n, o)` (9 / 1) | Refused / translated | `not modelled` / `not a checked shape` |
+| `replicated_log.spock mc` | `State::convergence_if_only_writes` | `write_tx(n, tx)` (6 / 1) | Refused / translated | `not modelled` / `not a checked shape` |
+| `replicated_log.spock exec_fair` | `State::convergence_if_only_executions` | `execute_tx(n)` (3 / 1) | Refused / translated | `not modelled` / `not a checked shape` |
+| `replicated_log.spock effectively_false_a` | `State::convergence_if_only_writes` | `execute_tx(n)` (3 / 1) | Refused / translated | `not modelled` / `not a checked shape` |
+| `replicated_log.spock effectively_false_b` | `State::convergence_if_only_executions` | `write_tx(n, tx)` (6 / 1) | Refused / translated | `not modelled` / `not a checked shape` |
+
+This slice uses the existing `Temp` constructors. Success is one typed
+translation result per request. Checker shapes,
 fairness-valued properties, bounded formulas and monitors each have their own
 acceptance conditions.
 
@@ -119,8 +135,9 @@ left random. The neighbor is a translation control, with no probability
 equivalence claim. The other neighbors are also boundary probes. Only the
 helper-call pairs use explicit expansion of the same formula.
 
-The experiment observes Rust lowering and named property outcomes from
-`pipeline trcensus` and `pipeline props`. Red controls modify inputs on that
-path under `PYTHONOPTIMIZE=2`. The existing Rust test uses the VM and
+The experiment runs 23 fixture pairs and 4 unwrapped probes. It observes Rust
+lowering and named property outcomes from `pipeline trcensus` and
+`pipeline props`. Red controls modify the inputs and observations checked by
+that path under `PYTHONOPTIMIZE=2`. The existing Rust test uses the VM and
 machine-code backends. The experiment adds no production semantics or public
 checks.

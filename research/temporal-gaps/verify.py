@@ -17,12 +17,26 @@ BASE = "64ef4b929c4ec0eb9732b8fbe6e985bbd4c406ab"
 INVENTORY_SHA256 = "5038de39a0da475d965033de74da5ca01caec639a8e0cfd0467351030ee449be"
 TABLE = "requests.tsv"
 MODEL = "witness"
+GENERIC = "translator: a temporal formula of another form"
+MODEL_TO_DROP = ("specs/internal_memory.spock", "two_procs")
+TRANSLATION_TO_DROP = ("specs/internal_memory.spock", "live")
+CROSSED_CASES = ("temporal_call_writes_under_execution_fairness",
+                 "temporal_call_executions_under_write_fairness")
+CORPUS_MUTANTS = ("drop-model", "drop-translation", "misclassify", "drop-crossed-pairs")
+FAMILY_TOTALS = {
+    "almost_surely": 4, "always_branch": 1, "bounded_branch_and": 1, "bounded_leads_to": 2,
+    "bounded_possibly": 2, "bounded_possibly_fair": 1, "fairness_value": 1, "historically": 2,
+    "inevitably": 2, "once": 5, "possibly": 4, "possibly_fair": 1, "positively_all": 3,
+    "positively_exists": 1, "potentially_always": 1, "prev_distinct": 3, "since": 2,
+    "temporal_call": 1, "temporal_call_executions": 2, "temporal_call_writes": 2,
+}
 
 
 class CheckError(ValueError):
-    def __init__(self, subject, error):
+    def __init__(self, subject, error, **details):
         super().__init__(error)
         self.subject = subject
+        self.details = details
 
 
 def expect(actual, expected, subject):
@@ -46,6 +60,14 @@ def unique(rows, key):
     return indexed
 
 
+def same_identities(observed, expected, subject):
+    missing = sorted(set(expected) - set(observed))
+    extra = sorted(set(observed) - set(expected))
+    if missing or extra:
+        raise CheckError(subject, f"{subject}: missing {missing!r}, unexpected {extra!r}",
+                         missing=missing, unexpected=extra)
+
+
 def run(argv, cwd, log, exit_codes=(0,)):
     result = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=120)
     Path(f"{log}.stdout").write_text(result.stdout)
@@ -60,35 +82,40 @@ def line_of(source, offset):
     return source.count(b"\n", 0, offset) + 1
 
 
-def documents(scratch, cases):
-    by_model = {}
+def documents(scratch, mutant):
     inventory = scratch / "inventory.jsonl"
     expect(sha256(inventory), INVENTORY_SHA256, "pinned inventory SHA-256")
     _, *entries = json_lines(inventory.read_text())
+    models = {}
+    rejected = set()
     checking = Counter()
     for row in entries:
         path, model = row["model"].split(maxsplit=1)
+        temporal = {}
         for request, info in row["requests"].items():
             kind, name = request.split(maxsplit=1)
             if kind != "temporal":
                 continue
+            temporal[name] = info["error"]
             if info["error"] is not None:
-                expect(row["accepted"], True, (path, model))
-                fair = [int(n) for n in row["settings"].split()[0].removeprefix("fair=").split("/")]
-                by_model[path, model, name] = (info["error"], fair)
+                rejected.add((path, model, name))
             elif info["cli"] in ("unsupported:shape", "unsupported:constraints not supported"):
                 checking[info["cli"]] += 1
+        expect(row["accepted"], True, (path, model))
+        fair = tuple(int(n) for n in row["settings"].split()[0].removeprefix("fair=").split("/"))
+        models[path, model] = (fair, temporal)
     expect(dict(checking), {"unsupported:shape": 5, "unsupported:constraints not supported": 19},
            "checker-only requests in the pinned ledger")
     with (HERE / TABLE).open() as f:
         rows = unique(list(csv.DictReader(f, delimiter="\t")),
                       lambda r: (r["source"].removeprefix("spock/"), r["model"], r["property"]))
+    if mutant == "misclassify":
+        rows["examples/lease_deadline.spock", "one_change", "State::respond_in_one"]["family"] = "fairness_value"
     expect(len(rows), 41, "documented requests")
-    expect(sorted(rows), sorted(by_model), "request identities against inventory")
+    same_identities(rows, rejected, "request identities against inventory")
     expect(len({(path, model) for path, model, _ in rows}), 33, "affected models")
-    for key, row in rows.items():
-        expect(cases[row["family"]]["diagnostic"], by_model[key][0], key)
-    return rows, by_model, checking
+    paths = {path for path, _, _ in rows}
+    return rows, {key: value for key, value in models.items() if key[0] in paths}, checking
 
 
 def source_files(work, cases, mutant):
@@ -123,12 +150,17 @@ def source_files(work, cases, mutant):
     return {} if mutant == "empty" else selected
 
 
-def census(ast, pipeline, paths, cwd, log, label):
+def census(ast, pipeline, paths, cwd, log, label, mutant=None):
     dump = run([ast, "--inventory", *paths], cwd, log / f"{label}-export")
     graphs = unique(json_lines(dump.stdout), lambda r: r["entry"])
     expect(sorted(graphs), sorted(paths), f"{label} exported entries")
-    observation = run([pipeline, "trcensus", log / f"{label}-export.stdout"], cwd,
-                      log / f"{label}-census")
+    graph_input = log / f"{label}-export.stdout"
+    if mutant == "drop-model":
+        entry, model = MODEL_TO_DROP
+        del graphs[entry]["lowered"][model]
+        graph_input = log / "seeded-export.jsonl"
+        graph_input.write_text("".join(json.dumps(row) + "\n" for row in graphs.values()))
+    observation = run([pipeline, "trcensus", graph_input], cwd, log / f"{label}-census")
     *rows, summary = json_lines(observation.stdout)
     if not rows or type(summary["models"]) is not int or summary["models"] <= 0:
         raise ValueError(f"{label}: no observed models")
@@ -136,6 +168,9 @@ def census(ast, pipeline, paths, cwd, log, label):
                      "spock_refuses": 0, "accepted_spock_refuses": 0}, f"{label} census totals")
     requests = unique([r for r in rows if "requests" in r], lambda r: r["entry"])
     counts = unique([r for r in rows if "spec" in r], lambda r: (r["spec"], r["model"]))
+    if mutant == "drop-translation":
+        counts[TRANSLATION_TO_DROP]["translated"].remove("liveness_property")
+        (log / "seeded-census.jsonl").write_text("".join(json.dumps(row) + "\n" for row in [*rows, summary]))
     expect(len(counts), summary["models"], f"{label} model coverage")
     expect(sorted(requests), sorted(graphs), f"{label} request entries")
     return graphs, requests, counts
@@ -153,7 +188,104 @@ def effective_claim(graph, request, model, name, fair):
     return props[name]
 
 
-def corpus(scratch, ast, pipeline, rows, expected, log):
+def segments(path):
+    return tuple(part["text"] for part in path["segments"])
+
+
+def call_name(expr, arity):
+    call = expr["kind"].get("Call")
+    if call and len(call["args"]) == arity:
+        path = call["callee"]["kind"].get("Path")
+        if path:
+            return segments(path)
+    return ()
+
+
+def return_type(function):
+    path, arguments = function["ret"]["kind"]["Path"]
+    expect(arguments, [], "property return type arguments")
+    return segments(path)
+
+
+def source_family(definitions, name):
+    function = definitions[name]
+    tail = function["body"]["tail"]
+    kind = tail["kind"]
+    if return_type(function) == ("Fairness",) and "Seq" in kind:
+        return "fairness_value"
+    if "Within" in kind:
+        bounded = kind["Within"]["body"]["tail"]
+        for operator, arity in (("leads_to", 2), ("possibly", 1), ("possibly_fair", 1)):
+            if call_name(bounded, arity) == (operator,):
+                return f"bounded_{operator}"
+        binary = bounded["kind"].get("Binary")
+        if binary and binary["op"] == "And" and all(
+            call_name(binary[side], 1) == ("possibly",) for side in ("lhs", "rhs")
+        ):
+            return "bounded_branch_and"
+    binary = kind.get("Binary")
+    if binary and binary["op"] == "Implies":
+        callee = call_name(binary["lhs"], 0)
+        families = {
+            ("State", "only_gossips_eventually"): "temporal_call",
+            ("State", "only_writes_eventually"): "temporal_call_writes",
+            ("State", "only_executions_eventually"): "temporal_call_executions",
+        }
+        if callee in families and return_type(definitions["::".join(callee)]) == ("Temporal",):
+            return families[callee]
+    return None
+
+
+def model_fairness(items, model, source):
+    [entries] = [item["Model"]["entries"] for item in items
+                 if item.get("Model", {}).get("name", {}).get("text") == model]
+    spec = [segments(entry["Spec"]["spec"]) for entry in entries if "Spec" in entry]
+    if spec:
+        [(spec_name,)] = spec
+        [entries] = [item["Spec"]["entries"] for item in items
+                     if item.get("Spec", {}).get("name", {}).get("text") == spec_name]
+    [span] = [entry["Set"]["value"]["span"] for entry in entries
+              if entry.get("Set", {}).get("key", {}).get("text") == "fairness"]
+    return source[span["lo"]:span["hi"]].decode()
+
+
+def check_corpus_models(graphs, requests, observed, expected):
+    same_identities(observed, expected, "corpus model identities")
+    for selection, group in (
+        ("Rust lowering", {p: g["lowered"] for p, g in graphs.items()}),
+        ("Rust inventory", {p: unique(g["inventory"], lambda row: row["model"])
+                            for p, g in graphs.items()}),
+        ("Lean requests", {p: unique(r["requests"], lambda row: row["model"])
+                           for p, r in requests.items()}),
+    ):
+        same_identities(((p, model) for p, models in group.items() for model in models),
+                        expected, f"corpus {selection} model identities")
+    for (path, model), ((declared, lean_count, rust_count), temporal) in expected.items():
+        graph, obs = graphs[path], observed[path, model]
+        rust = unique(graph["inventory"], lambda row: row["model"])[model]
+        request = unique(requests[path]["requests"], lambda row: row["model"])[model]
+        claims = [p for p in request["claims"] if p["kind"] == "temporal"]
+        aliases = unique(claims, lambda p: p["alias"])
+        subject = (path, model)
+        expect(graph["lowered"][model], None, (*subject, "Rust accepts"))
+        expect(obs["ok"], True, (*subject, "Lean accepts"))
+        expect(request["fairness"], bool(declared), (*subject, "fairness declared"))
+        expect(rust["fairness"], rust_count, (*subject, "Rust fairness binders"))
+        expect(obs["fairness"], lean_count, (*subject, "Lean expanded fairness"))
+        expect("fairness" in obs["ignored"], False, (*subject, "ignored fairness"))
+        expect(sorted(rust["temporal"]), sorted(temporal), (*subject, "Rust temporal requests"))
+        expect(sorted(p["name"] for p in claims), sorted(temporal), (*subject, "Lean temporal requests"))
+        outcomes = [(alias, None) for alias in obs["translated"]] + obs["unsupported"]
+        for alias, _ in outcomes:
+            if alias not in aliases:
+                raise CheckError((*subject, "translation dispositions"), f"unknown translation alias {alias!r}")
+        by_alias = unique(outcomes, lambda p: p[0])
+        dispositions = {aliases[alias]["name"]: error for alias, error in by_alias.values()}
+        same_identities(dispositions, temporal, (*subject, "translation dispositions"))
+        expect(dispositions, temporal, (*subject, "translation dispositions"))
+
+
+def corpus(scratch, ast, pipeline, rows, expected, cases, log, mutant):
     cwd = scratch / "base" / "spock"
     paths = sorted({path for path, _, _ in rows})
     pins = {}
@@ -161,29 +293,30 @@ def corpus(scratch, ast, pipeline, rows, expected, log):
         digest, path = line.split(maxsplit=1)
         pins[path] = digest
     expect({path: sha256(cwd / path) for path in paths}, pins, "corpus source SHA-256 before export")
-    graphs, requests, observed = census(ast, pipeline, paths, cwd, log, "corpus")
+    graphs, requests, observed = census(ast, pipeline, paths, cwd, log, "corpus", mutant)
     for path, graph in graphs.items():
         expect([file["path"] for file in graph["files"]], [path], (path, "graph source closure"))
     expect({path: sha256(cwd / path) for path in paths}, pins, "corpus source SHA-256 after census")
-    errors = []
-    for (path, model), obs in observed.items():
-        model_claims = unique(requests[path]["requests"], lambda r: r["model"])[model]["claims"]
-        aliases = unique([c for c in model_claims if c["kind"] == "temporal"], lambda c: c["alias"])
-        for alias, error in obs["unsupported"]:
-            errors.append(((path, model, aliases[alias]["name"]), error))
-    errors = dict(unique(errors, lambda r: r[0]).values())
-    expect(sorted(errors), sorted(expected), "observed corpus rejection identities")
-
+    check_corpus_models(graphs, requests, observed, expected)
+    families = Counter()
+    call_requests = {}
     for key, row in rows.items():
         path, model, name = key
-        error, (declared, lean_count, rust_count) = expected[key]
-        obs = observed[path, model]
+        (declared, lean_count, rust_count), temporal = expected[path, model]
         claim = effective_claim(graphs[path], requests[path], model, name, (bool(declared), rust_count))
-        expect(obs["fairness"], lean_count, (key, "Lean expanded fairness"))
-        expect("fairness" in obs["ignored"], False, (key, "ignored fairness"))
-        expect(errors[key], error, key)
+        family = row["family"]
+        error = temporal[name]
+        expect(cases[family]["diagnostic"], error, key)
         expect(claim["file"], path, (key, "claim source"))
         source = (cwd / path).read_bytes()
+        items = graphs[path]["files"][0]["ast"]["items"]
+        if error == GENERIC:
+            definitions = {f"{item['Impl']['ty']['text']}::{f['name']['text']}": f
+                           for item in items if "Impl" in item for f in item["Impl"]["items"]}
+            expect(family, source_family(definitions, name), (*key, "source family"))
+        families[family] += 1
+        if family in ("temporal_call", "temporal_call_writes", "temporal_call_executions"):
+            call_requests[path, model] = (name, [lean_count, rust_count], model_fairness(items, model, source))
         text = source.decode()
         expect(line_of(source, claim["offset"]), int(row["request_line"]), (key, "request line"))
         for field, header in (
@@ -192,8 +325,20 @@ def corpus(scratch, ast, pipeline, rows, expected, log):
         ):
             starts = [text.count("\n", 0, m.start()) + 1 for m in re.finditer(header, text, re.M)]
             expect(starts, [int(row[field])], (key, field))
+    expect(dict(families), FAMILY_TOTALS, "corpus family totals")
+    call_cases = unique([case for case in cases.values() if "corpus_model" in case],
+                        lambda case: tuple(case["corpus_model"].split(maxsplit=1)))
+    same_identities(call_cases, call_requests, "Temporal call fixture model identities")
+    for key, (name, fairness, declaration) in call_requests.items():
+        case = call_cases[key]
+        expect(f"State::{case['property']}", name, (key, "fixture property"))
+        expect(case["fairness"], fairness, (key, "fixture fairness counts"))
+        expect(f"[{case['fairness_declaration']}]", declaration, (key, "fixture fairness declaration"))
+    translated = sum(disposition is None for _, temporal in expected.values() for disposition in temporal.values())
     print(f"corpus: {len(paths)} source files, {len(observed)} lowered and translated models, "
-          f"{len(rows)} rejected requests across 33 models")
+          f"{translated} translated requests, {len(rows)} rejected requests across 33 models")
+    print(f"corpus family totals: {json.dumps(families, sort_keys=True)}")
+    print(f"Temporal call fixture matrix: {len(call_cases)} requests with their source fairness")
 
 
 def fixtures(ast, pipeline, cases, log, mutant):
@@ -219,6 +364,10 @@ def fixtures(ast, pipeline, cases, log, mutant):
         expect(obs["ok"], True, path)
         expect(obs["fairness"], lean_count, path)
         expect("fairness" in obs["ignored"], False, path)
+        if "corpus_model" in spec:
+            items = graphs[path]["files"][0]["ast"]["items"]
+            expect(model_fairness(items, MODEL, (work / path).read_bytes()),
+                   f"[{spec['fairness_declaration']}]", (path, "fixture fairness declaration"))
 
         error = {"neighbor": None, "rejected": spec["diagnostic"],
                  "unwrapped": spec.get("unwrapped_diagnostic")}[variant]
@@ -240,8 +389,10 @@ def fixtures(ast, pipeline, cases, log, mutant):
         elif prop["verdict"] not in ("holds", "not shown", "not a checked shape"):
             raise ValueError(f"{path}: unexpected checker result {prop['verdict']!r}")
         expect(checked.returncode, 0 if prop["verdict"] == "holds" else 1, path)
+        translation = "refused" if error else "translated"
         print(f"{case}/{variant}: State::{name}, fairness {lean_count}, "
-              f"{prop['verdict']}, states {report['states']}, props exit {checked.returncode}")
+              f"{prop['verdict']}, states {report['states']}, props exit {checked.returncode}, "
+              f"translation {translation}")
     expect({path: sha256(work / path) for path in selected}, source_pins, "fixture source SHA-256 after checks")
     print(f"fixtures: {len(cases)} pairs and {len(selected) - 2 * len(cases)} unwrapped controls")
     # The unmodified probability graph admits no linear-time neighbor in Rust.
@@ -269,7 +420,8 @@ def main():
     parser.add_argument("pipeline", type=Path)
     parser.add_argument("pipeline_sha")
     parser.add_argument("--controls", action="store_true")
-    parser.add_argument("--mutant", choices=("translate", "omit", "empty", "fairness", "checker"))
+    parser.add_argument("--mutant", choices=("translate", "omit", "empty", "fairness", "checker",
+                                             *CORPUS_MUTANTS))
     args = parser.parse_args()
     scratch = args.scratch.resolve(strict=True)
     if not scratch.is_relative_to("/private/tmp") or os.environ.get("GIT_NO_REPLACE_OBJECTS") != "1":
@@ -287,12 +439,18 @@ def main():
         print(f"SHA-256 {digest} {binary}")
     cases = json.loads((HERE / "cases.json").read_text())
     if args.controls:
-        for mutant, subject in (
-            ("translate", ["bounded_leads_to-rejected.spock", "translated"]),
-            ("omit", "missing request"),
-            ("empty", "empty fixtures"),
-            ("fairness", [MODEL, "Rust fairness binders"]),
-            ("checker", "temporal_call-neighbor.spock"),
+        for mutant, subject, missing in (
+            ("translate", ["bounded_leads_to-rejected.spock", "translated"], None),
+            ("omit", "missing request", None),
+            ("empty", "empty fixtures", None),
+            ("fairness", [MODEL, "Rust fairness binders"], None),
+            ("checker", "temporal_call-neighbor.spock", None),
+            ("drop-model", "corpus model identities", [MODEL_TO_DROP]),
+            ("drop-translation", [*TRANSLATION_TO_DROP, "translation dispositions"], ["State::liveness_property"]),
+            ("misclassify", ["examples/lease_deadline.spock", "one_change",
+                             "State::respond_in_one", "source family"], None),
+            ("drop-crossed-pairs", "Temporal call fixture model identities",
+             [("specs/replicated_log.spock", model) for model in ("effectively_false_a", "effectively_false_b")]),
         ):
             command = [sys.executable, __file__, "--experimental", scratch, pipeline,
                        args.pipeline_sha, "--mutant", mutant]
@@ -301,11 +459,17 @@ def main():
             # Child emits one structured failure. The full command, stdout and failure are retained.
             failure = json.loads(red.stderr)
             expect(failure["subject"], subject, f"{mutant} failure subject")
+            if missing is not None:
+                expect(failure["missing"], missing, f"{mutant} missing identities")
+                expect(failure["unexpected"], [], f"{mutant} unexpected identities")
             print(f"{mutant}: exit {red.returncode}, {failure['error']}")
     else:
-        if args.mutant is None:
-            rows, expected, checking = documents(scratch, cases)
-            corpus(scratch, ast, pipeline, rows, expected, log)
+        if args.mutant == "drop-crossed-pairs":
+            for case in CROSSED_CASES:
+                del cases[case]
+        if args.mutant is None or args.mutant in CORPUS_MUTANTS:
+            rows, expected, checking = documents(scratch, args.mutant)
+            corpus(scratch, ast, pipeline, rows, expected, cases, log, args.mutant)
             print(f"checker-only (pinned ledger): {dict(checking)}")
         fixtures(ast, pipeline, cases, log, args.mutant)
     expect({path: sha256(Path(path)) for path in pins}, pins, "binaries after execution")
@@ -315,5 +479,5 @@ if __name__ == "__main__":
     try:
         main()
     except CheckError as error:
-        print(json.dumps({"subject": error.subject, "error": str(error)}), file=sys.stderr)
+        print(json.dumps({"subject": error.subject, "error": str(error), **error.details}), file=sys.stderr)
         sys.exit(1)

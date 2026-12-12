@@ -22,6 +22,6 @@ model witness {
     type Node = {n1, n2, n3};
     init = State::init;
     next = State::next;
-    fairness = [all n: Node, o: Node { weakly_fair(|s: State| s.gossip(n, o)) }];
+    fairness = [@FAIRNESS@];
     properties = [State::@PROPERTY@];
 }
