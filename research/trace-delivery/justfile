@@ -1,0 +1,17 @@
+base := "28028a9a649358750e02e327077ca31976c4d532"
+binary := "../../spock/target/debug/spock"
+
+default:
+    @just --list
+
+build:
+    @git diff --exit-code --stat {{base}} -- ../../spock
+    @cd ../../spock && cargo +1.97.0 build --locked -p spock-cli --bin spock --target-dir target
+
+# Experimental. Run all pairs or select initial, intermediate, divergence or final.
+experimental-delivery phase="all": build
+    @timeout 60s python3 delivery.py --experimental {{binary}} {{quote(phase)}}
+
+# Experimental. Show failed stdout syscalls on Linux with strace 6.13.
+experimental-writes phase="all": build
+    @timeout 60s strace -f -qq -Z -s 256 -e signal=none -e trace=write,writev -e trace-fds=1 python3 delivery.py --experimental {{binary}} {{quote(phase)}}
