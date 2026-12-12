@@ -221,7 +221,7 @@ CI success means complete accounting and agreement with reviewed expectations ac
 **PR #127 (acceptance).** Land one-pass acceptance and typing (`S/Tr/Accept.lean:24–36,53–60` on #127), plus:
 
 - Strengthen `propsOn`, `propsOn_sound`, `ElabProps` and `checkElabProps_sound` with temporal coverage and translated fairness.
-- Share fairness, constraint, safety, coverage and closure prerequisites with `propsLine`. Own the legacy JSON changes above.
+- Share the fairness, constraint, initial-condition (`checkGlobalC`), coverage and closure prerequisites with `propsLine`. A failed invariant makes the aggregate `ok` false with `why` "safety not shown" but does not suppress an individual `holds`, since `checkPropIn_sound` needs only reachable-state coverage. Own the legacy JSON changes above.
 - Verify supported, mixed, ignored-fairness, closure-failure, unproved, safety-only, fairness-only and unsafe fixtures (`formal/Pipeline/scripts/temporal.lean:33–43` on #127). Refresh affected review statements.
 
 **Property inventory PR.** Start after #127 and the CI evidence work land. Own inventory, law provenance, census and exporter coverage, expected records, differential and existing workflow invocation. Test deletion of each required input, duplicates, mixed requests, empty models and slow models. Inventory all kinds and mark work outside the temporal comparison explicitly.
