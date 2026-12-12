@@ -110,7 +110,8 @@ The [counter proofs](formal/Pipeline/Pipeline/Proofs/Elab.lean#L24-L30) establis
 safety for one worker (`lostUpdateOneProc`) and an invariant violation for two
 (`lostUpdateTwoProcs`). The [named invariant replay checker](formal/Pipeline/Pipeline/Witness.lean)
 can check a supplied lost-update counterexample. Running `spock check` gives
-the Rust verdict. Checking a Lean proof is a separate step.
+the Rust verdict. Checking a Lean proof is a separate step: a passing
+`spock check` alone establishes no agreement with Lean.
 
 ## What is proved, and what is not
 
@@ -162,6 +163,8 @@ for the full proof build and CI checks.
 - Contribute with the [working guide](AGENTS.md) and [review guide](docs/review/review-guide.md).
 
 See [spock's README](spock/README.md) for the features Vrai inherits from upstream.
+`spock/` is the fork's copy of spock, merged with upstream 0.15. The Lean side
+lives in [`formal/`](formal/) and the design notes in [`docs/`](docs/).
 
 ## License
 
