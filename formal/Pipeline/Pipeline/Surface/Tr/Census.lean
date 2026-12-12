@@ -21,6 +21,86 @@ open Lean
 /-- A refusal without its position: what the summary counts. -/
 def reasonOf (err : String) : String := (err.splitOn " at ").head!
 
+/-- Collect finite law instances *before* the per-model size filter. Reuse Pure's
+instance selection, including generic bounds. Recover the trait from the declaration
+span, never by splitting an escaped constructor name. -/
+private def lawRequests (file : _root_.Surface.File) : E (List Json) := do
+  let traits := file.items.filterMap fun
+    | .trait t => if _root_.Surface.Pure.isPure t then some (t.name.text, t) else none
+    | _ => none
+  let impls := file.items.filterMap fun
+    | .impl i => do
+      let tr ← i.traitPath
+      let n := _root_.Surface.Pure.pathText tr
+      guard (traits.lookup n).isSome
+      some ({ traitName := n, item := i } : _root_.Surface.Pure.PureImpl)
+    | _ => none
+  let cs := _root_.Surface.Pure.cases { file, traits, impls := impls.toArray }
+  let sizes := file.items.filterMap fun
+    | .model m => some (m.name.text,
+        _root_.Surface.Pure.Sizes.of (_root_.Surface.Pure.bindings m file) file)
+    | _ => none
+  cs.toList.mapM fun c => do
+    let some (owner, _) := traits.find? (fun (_, t) =>
+      t.laws.any (·.span.lo == c.law.span.lo)) | throw "missing trait for law"
+    let inst := _root_.Surface.Pure.tyText c.inst
+    -- Same bounds as Pure.lawItems. Check both rewrites against this list,
+    -- so a missing generated invariant cannot masquerade as an over-limit case.
+    let included := sizes.filterMap fun (m, sz) => do
+      let n ← _root_.Surface.Pure.sizeAt file sz 33 c.inst
+      let k ← _root_.Surface.Pure.checkedPow n c.law.params.length
+      guard (k ≤ _root_.Surface.Pure.lawLimit)
+      return m
+    return Json.mkObj [("included", toJson included), ("name", toJson s!"{owner}<{inst}>::{c.law.name.text}"),
+      ("alias", toJson s!"Laws::{c.ctor}"), ("offset", toJson c.law.span.lo)]
+
+/-- Effective requests after inheritance, spec expansion and name resolution, before
+translation. The CLI only returns short names, so keep its alias separate. -/
+private def requests (g : _root_.Surface.Graph) (m : String) : E Json := do
+  let st ← (Front.run g m).mapError (fun e => s!"{m}: {e}")
+  let mut claims := #[]
+  for (key, kind) in [("invariants", "invariant"), ("step_properties", "step_property"),
+                       ("properties", "temporal")] do
+    let refs := ((setting st key).map listOf).getD []
+    for ref in refs, i in [:refs.length] do
+      -- Like Check.Model and Rust lowering, count *all* effective properties.
+      -- An inline expression has no definition for refFn to resolve.
+      if kind == "temporal" && !(ref matches .mk (.path _) _) then
+        let name := s!"property {i + 1}"
+        claims := claims.push <| Json.mkObj [("kind", toJson kind), ("name", toJson name),
+          ("file", toJson g.entry), ("alias", toJson name), ("inline", toJson true),
+          ("offset", toJson ref.sp.lo)]
+        continue
+      let (f, u, name) ← refFn st ref
+      let some src := st.units[u]? | throw s!"missing unit {u}"
+      claims := claims.push <| Json.mkObj [("kind", toJson kind), ("name", toJson name),
+        ("file", toJson src.path), ("alias", toJson f.name.text), ("offset", toJson ref.sp.lo)]
+  let rs := (entriesOf st).flatMap fun | .refines rs _ => rs | _ => []
+  for r in rs, k in [:rs.length] do
+    let some recd := st.refined[k]? | throw s!"missing refinement {k}"
+    let some src := st.units[recd.unit]? | throw "missing spec unit"
+    let target := _root_.Surface.Pure.pathText r.spec
+    let mapping := _root_.Surface.Pure.pathText r.map
+    claims := claims.push <| Json.mkObj [("kind", toJson "refinement"),
+      ("name", toJson s!"refines {target} via {mapping}"), ("file", toJson src.path),
+      ("offset", toJson r.span.lo), ("index", toJson k)]
+  let bindings := st.model.entries.filterMap fun
+    | .atoms _ _ sp | .const _ _ sp | .type _ _ _ sp => some (sp.lo, sp.hi)
+    | _ => none
+  return Json.mkObj [("model", toJson m), ("claims", Json.arr claims),
+    ("constrained", toJson (["constraints", "step_constraints"].any fun key =>
+      !(((setting st key).map listOf).getD []).isEmpty)),
+    ("bindings", toJson bindings), ("fairness", toJson (setting st "fairness").isSome)]
+
+/-- Only on ast_dump --inventory graphs. Enumerate Lean's rewrite independently
+of Rust's lowered map, including entries that declare no models. -/
+private def inventory (g : _root_.Surface.Graph) : E Json := do
+  let some src := g.files.head? | throw "missing entry"
+  let file ← (_root_.Surface.Pure.read src.ast).mapError (·.msg)
+  let models := file.items.filterMap fun | .model m => some m.name.text | _ => none
+  return Json.mkObj [("entry", toJson src.path), ("declared", toJson (graphModels g)),
+    ("requests", toJson (← models.mapM (requests g))), ("laws", toJson (← lawRequests src.ast))]
+
 def trcensus (graphs : String) (maxWider : Nat := 0) : IO UInt32 := do
   let mut refused : Std.HashMap String Nat := {}
   let mut models : Nat := 0
@@ -29,11 +109,21 @@ def trcensus (graphs : String) (maxWider : Nat := 0) : IO UInt32 := do
   let mut invalid : Nat := 0
   for line in (← IO.FS.readFile graphs).splitOn "\n" do
     if line.all Char.isWhitespace then continue
-    if (Json.parse line >>= (·.getObjVal? "error")).toOption.isSome then continue
-    let g ← match Json.parse line >>= _root_.Surface.decodeGraph with
+    let j ← IO.ofExcept (Json.parse line)
+    -- Malformed cases are legitimate in trir. Surface their identities instead
+    -- of silently dropping them. The property differential rejects these rows.
+    if let .ok e := j.getObjVal? "error" then
+      IO.println (Json.mkObj [("entry", ← IO.ofExcept (j.getObjVal? "entry")), ("error", e)]).compress
+      continue
+    let g ← match _root_.Surface.decodeGraph j with
       | .ok g => pure g
       | .error e => throw (IO.userError s!"{graphs}: {e}")
-    let some entry := g.files.head? | continue
+    let some entry := g.files.head? | throw (IO.userError s!"{g.entry}: empty graph")
+    let detailed := (j.getObjVal? "inventory").isOk
+    if detailed then
+      match inventory g with
+      | .ok row => IO.println row.compress
+      | .error e => throw (IO.userError s!"{g.entry}: {e}")
     for (m, rust) in g.lowered do
       if let some why := rust then
         -- A model spock refuses: `check` refuses it before the translator sees it.
@@ -48,6 +138,9 @@ def trcensus (graphs : String) (maxWider : Nat := 0) : IO UInt32 := do
       match res with
       | .ok t =>
         accepted := accepted + 1
+        let fields := if !detailed then fields else fields ++
+          [("translated", toJson (t.props.map Prod.fst)), ("unsupported", toJson t.propErrs),
+           ("fairness", toJson t.model.M.fairness.length)]
         IO.println (Json.mkObj (fields ++ [("ok", toJson true), ("ignored", toJson t.ignored)])).compress
       | .error err =>
         refused := refused.insert (reasonOf err) (refused.getD (reasonOf err) 0 + 1)
