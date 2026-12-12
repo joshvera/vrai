@@ -602,7 +602,8 @@ def trir(a):
         if res.get("reachable_only"):
             extra = "the states of the model only: the samples timed out"
         print(f"{res['class']:9} {name} states={res.get('states', '-')} sampled={res.get('sampled', '-')} "
-              f"agree={res.get('agree', '-')} skipped={res.get('skipped', '-')} {extra}", flush=True)
+              f"agree={res.get('agree', '-')} inconclusive={res.get('inconclusive', '-')} "
+              f"skipped={res.get('skipped', '-')} {extra}", flush=True)
     totals = {"models": len(results), **c,
               "comparisons_agreeing": sum(r.get("agree", 0) for r in results),
               "inconclusive": sum(r.get("inconclusive", 0) for r in results)}

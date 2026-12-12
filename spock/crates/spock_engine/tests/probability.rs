@@ -128,11 +128,26 @@ fn absence_of_outcomes_is_disabled_but_a_leaking_support_remains_one_arm() {
 }
 
 #[test]
-fn all_initial_states_must_win_and_empty_init_is_vacuous() {
+fn all_initial_states_must_win() {
     let queries = [("sure", AlmostSurely, 0)];
     failed_initial(compare(&fixture("second", &queries), None), "sure", 2);
-    let queries = [("broken", AlmostSurely, 2)];
-    assert_eq!(compare(&fixture("empty", &queries), None).outcome, Outcome::Ok);
+}
+
+#[test]
+fn empty_init_stops_before_evaluating_probability_targets() {
+    let program = fixture("empty", &[("broken", AlmostSurely, 2)]);
+    for workers in [1, 4] {
+        let options = Options { workers, ..Options::default() };
+        for backend in [Backend::Vm, Backend::MachineCode] {
+            let report = check_on(&program, &options, backend);
+            assert!(
+                matches!(&report.outcome, Outcome::Error { message, .. }
+                    if message.contains("no initial state")),
+                "{report:?}"
+            );
+            assert_eq!(report.unchecked, ["broken"]);
+        }
+    }
 }
 
 #[test]

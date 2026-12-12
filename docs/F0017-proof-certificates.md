@@ -549,3 +549,11 @@ For Josh:
 3. **The proof models.** Put `inductive` and `qb` on `small` and `four`, add N = 5, 6 with `q <= 3(N−1)`, and retire `proof3`..`proof8`, which cannot pass the bounds VCs (recommended). Or keep `proofN` until M1c lands.
 4. **`LeadsToFC`**: accept it as the meaning of `leads_to` under per-action fairness and constraints, in `formal/Pipeline`. Without it ML-L's exit is `ElabRefinesC` alone. Open since rev 5.
 5. **Rule B** as part of the syntactic rule (recommended), or send those models to VC 5 in SMT form. Open since rev 4.
+
+## Shortcuts
+
+Deliberately deferred work. Each one has an open [`shortcut`](https://github.com/joshvera/vrai/issues?q=label%3Ashortcut) issue that says what was skipped, why, the risk and what closes it. This is not the semantic scope.
+
+- [#163](https://github.com/joshvera/vrai/issues/163): neither machine closure under constraints (§7) nor vacuous property antecedents is checked.
+- [#164](https://github.com/joshvera/vrai/issues/164): no `expect` form matches an `init_nonempty` failure.
+- [#165](https://github.com/joshvera/vrai/issues/165): a triage progress test times out on z3 5.4.2, a version outside CI.
