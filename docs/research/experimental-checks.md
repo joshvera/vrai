@@ -2,7 +2,7 @@
 
 Audit of merges after #212 (`800b5005`) through the requested main snapshot
 `caff28afb029ed9370a2e0c3029b7d782eb1180b` on 2026-12-12.
-Cached `origin/main` is `e820678ab84490817c1c2cb0f92d60f94db8b0dd`.
+The receiver branch forked from `origin/main` at `e820678ab84490817c1c2cb0f92d60f94db8b0dd`.
 References use the requested snapshot unless a revision is given. Rust paths start at
 `spock/crates/`, Lean paths at `formal/Pipeline/`.
 
@@ -73,9 +73,13 @@ a default Spock check or supplies full-corpus CI.
 | #237 `trace-delivery` | `delivery.py:1,74-76` | Closing the reader changes divergence exit 14 to 0 (`README.md:29-42`). |
 | #228 `walk-panel`, #236 `walk-dispatch` | `panel.py:221-224`, `dispatch.py:130-133` | Patch and capture preflights only. No mutant detection established (`walk-panel/README.md:16-21`, `walk-dispatch/README.md:1-4,49-51`). |
 
-#220 replays an existing binding fix (`docs/research/effect-binding-regressions.md:8-23`,
-`docs/research/effect-binding/justfile:1-9`). #225 adds ledger tests and
-fixtures only (`ci/ledger_test.py:80-95`). Neither adds a verification mode.
+#220 covers an existing binding fix. Its `just replay` takes no experimental
+argument (`docs/research/effect-binding/justfile:1-9`). The report records
+seven passing focused tests under `just check`. Rust, Surface and discipline
+replay remained unverified because `ast_dump`, `surface`, `ir_dump` and
+`discipline` were unavailable (`docs/research/effect-binding-regressions.md:8-23,79-111`).
+#225 adds ledger tests and fixtures only (`ci/ledger_test.py:80-95`).
+Neither adds a verification mode.
 
 ## Pending branch snapshots
 
@@ -88,7 +92,22 @@ fixtures only (`ci/ledger_test.py:80-95`). Neither adds a verification mode.
   with 150. A singleton admits 254, a contradiction fails with 1 after
   exhaustion, and a truncated search returns 20. Lean comparison is optional
   (`spock/tests/contracts.rs:39-61,66-95,137-140`). Experimental docs
-  explicitly leave corpus CI outstanding (`docs/F0026-contracts.md:512-545`).
+  describe the pilot (`docs/F0026-contracts.md:512-545`). Focused recipes
+  in `research/contracts` are `just rust`, `just breaking` and `just differential`
+  (`research/contracts/justfile:1-11`).
+
+  Independent review found two selector discrepancies at `536e5700`.
+  For `counter[Net=Other]`, Lean could report 255 admissions when `Other`
+  lacked the required but unused `reset` operation. Rust rejects that handler
+  (`formal/Surface/Surface/Check/Contracts.lean:280-293`,
+  `formal/Surface/Surface/Effects.lean:17-19`, `spock_types/src/effects/mod.rs:685-723`).
+  With `init() -> Self` instead of `init() -> State`, Rust missed the state's
+  trait and rejected the expanded selector that Lean accepted
+  (`spock_types/src/lib.rs:224-237`, `spock_types/src/lower/traits.rs:257-276`,
+  `formal/Surface/Surface/Check/Contracts.lean:231-253`).
+  The Contracts M0 return record reports both fixes at `41f4779` and
+  44, 34 and 44 passing tests respectively. These results were not rerun
+  for this audit. Full-corpus CI remains unverified.
 
 - **#233 replay M1, `25262363`.** Hidden experimental `trace drive --capture DIR`
   and separate `trace experimental-finalize DIR` (`spock/src/trace/drive.rs:84-87,117`,
@@ -96,8 +115,11 @@ fixtures only (`ci/ledger_test.py:80-95`). Neither adds a verification mode.
   capture. Help omits both (`spock/tests/replay.rs:281-290,464-474`). Broken
   flush reproduces exit 14 in batch. Crossed Tally mappings refuse sealing
   with 150 (`spock/tests/replay.rs:197-220,245-273,394-407`). These test
-  adapter and package failures. Later #242 labels both
-  experimental (`e820678a`, `docs/research/agent-loop/tally-replay.md:77,94`).
+  adapter and package failures. #242 merged as documentation only at
+  `e820678a`, labeling both commands experimental
+  (`docs/research/agent-loop/tally-replay.md:77,94`). The #233 implementation
+  at `25262363` remains outside the ancestry of both the audit target
+  `caff28af` and the receiver's merge base `e820678a`.
   The branch also rejects unchecked liveness with 150 before publication
   (`spock/tests/replay.rs:454-461`). Its design describes proposed capture
   (`docs/research/agent-loop/failure-replay.md:3-14`). Check the experimental
@@ -124,7 +146,7 @@ model check. The first two landed after the cutoff. The rest are pending.
 
 | Revision and directory | Gate in help | Evidence in README.md |
 | --- | --- | --- |
-| #239 `eb13559f` capture-collisions | `matrix.py:89` | Eight original runs refused (`README.md:1,49-57`). |
+| #239 `eb13559f` capture-collisions | `matrix.py:13-14,89` | All eight original capture runs were rejected across three collision pairs and one distinguishing control pair (`../replay-collisions/collisions.py:90-94`, `README.md:49-58`). |
 | #240 `d76f5c0d` capture-wire | `matrix.py:144` | Only omitted saw seals (`README.md:1,39-45`). |
 | `7f73a7b2` replay-corruption | `fixtures.py:97`, `capture.py:79` | Four corruptions preserve batch failure, truncation passes (`README.md:3-7,31-47`). |
 | `819b8a41` capture-id-loss | `probe.py:106` | Closed reader leaves a sealed package despite exit 101 (`README.md:3,34-39`). |
