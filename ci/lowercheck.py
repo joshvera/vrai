@@ -12,7 +12,8 @@ classes must be those FILE lists (`model | class`, one per line; unlisted models
 and a listed model that now matches fails too, so the file stays current.
 
 With --proved, the models the proved check accepts (`proved.checked`, `checkLowering_sound`:
-the IR's verdict is the translator's) must be exactly those FILE lists, one per line.
+IR safety implies safety of the typed model) must be exactly those FILE lists, one per line.
+--only filters both ledgers. A gate requires a nonempty comparison and all selected IR dumps.
 """
 import argparse, collections, json, os, re, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -20,7 +21,8 @@ import elabdiff
 
 def read_list(path):
     """The non-comment lines of `path`, stripped."""
-    return [l.split("#")[0].strip() for l in open(path) if l.split("#")[0].strip()]
+    with open(path) as f:
+        return [l.split("#")[0].strip() for l in f if l.split("#")[0].strip()]
 
 def main():
     ap = argparse.ArgumentParser()
@@ -34,15 +36,19 @@ def main():
     if r.returncode != 0:
         sys.exit("trcensus failed: " + r.stderr[-300:])
     lines = [json.loads(l) for l in r.stdout.splitlines() if l.startswith('{"') and '"spec"' in l]
+    def selected(name):
+        return not a.only or a.only in name
+
     res, c, why = [], collections.Counter(), collections.Counter()
     for l in lines:
         if not l["ok"]:
             continue
         name = f"{elabdiff.stem(l['spec'])}__{l['model']}"
-        if a.only and a.only not in name:
+        if not selected(name):
             continue
         ir = os.path.join(a.ir, name + ".json")
         if not os.path.exists(ir):
+            print(f"Missing IR: {ir}")
             c["no_ir"] += 1
             continue
         t0 = time.time()
@@ -68,28 +74,38 @@ def main():
         c[cls] += 1
         res.append(out)
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
-    json.dump({"summary": dict(c), "reasons": dict(why.most_common()), "models": res},
-              open(a.out, "w"), indent=1)
+    with open(a.out, "w") as f:
+        json.dump({"summary": dict(c), "reasons": dict(why.most_common()), "models": res}, f, indent=1)
     checked = sorted(r["model"] for r in res if r.get("proved", {}).get("checked"))
     print(json.dumps(dict(c, proved=len(checked))))
     for k, v in why.most_common(30):
         print(f"  {v:4} {k}")
+    ran = {r["model"] for r in res}
     failed = False
+    if a.expected or a.proved:
+        if not ran:
+            print("No models compared")
+            failed = True
+        if c["no_ir"]:
+            failed = True
     if a.expected:
         want = dict((x.strip() for x in l.split("|")) for l in read_list(a.expected))
+        missing = {m for m in want if selected(m)} - ran
+        for m in sorted(missing):
+            print(f"UNEXPECTED {m}: listed exception not compared")
+        failed |= bool(missing)
         bad = [(r["model"], r["class"], want.get(r["model"], "match")) for r in res
                if r["class"] != want.get(r["model"], "match")]
         for m, got, exp in bad:
             print(f"UNEXPECTED {m}: {got}, expected {exp}")
         failed |= bool(bad)
     if a.proved:
-        want = set(read_list(a.proved))
-        ran = {r["model"] for r in res}
-        for m in sorted((want & ran) - set(checked)):
-            print(f"UNEXPECTED {m}: proved check fails")
+        want = {m for m in read_list(a.proved) if selected(m)}
+        for m in sorted(want - set(checked)):
+            print(f"UNEXPECTED {m}: proved check failed or missing")
         for m in sorted(set(checked) - want):
             print(f"UNEXPECTED {m}: proved check passes, add it to {a.proved}")
-        failed |= (want & ran) != set(checked)
+        failed |= want != set(checked)
     if failed:
         sys.exit(1)
 

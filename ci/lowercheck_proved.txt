@@ -1,4 +1,4 @@
-# F0020: models the proved check accepts (checkLowering_sound: the IR's verdict is the typed translator's).
+# F0020: models the proved check accepts (checkLowering_sound: IR safety implies safety of the typed model).
 # ci/lowercheck.py --proved fails when this list and the check disagree.
 examples_lease_deadline__one_change
 examples_lease_deadline__two_changes
