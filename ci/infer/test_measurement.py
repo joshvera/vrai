@@ -65,6 +65,8 @@ class ListTests(unittest.TestCase):
 class GeneratedTables(unittest.TestCase):
     """Check the actual checked-in projections against their independent inputs."""
 
+    directory = lists.HERE
+
     def test_corpus_and_lifts_cover_the_spec_declarations(self):
         declared = []
         bindings = []
@@ -75,18 +77,18 @@ class GeneratedTables(unittest.TestCase):
                 # Forwarding in a use block (const N = N) is not a model binding.
                 for _ in re.finditer(rf"\bconst\s+{const}\s*=\s*-?\d", source):
                     bindings.append((path.name, const))
-        models = lists.read_tsv(lists.HERE / "corpus.tsv")
-        variants = lists.read_tsv(lists.HERE / "U.tsv")
+        models = lists.read_tsv(self.directory / "corpus.tsv")
+        variants = lists.read_tsv(self.directory / "U.tsv")
         self.assertCountEqual(declared, [(r["file"], r["model"]) for r in models])
         self.assertCountEqual(bindings, [(r["file"], r["const"]) for r in variants])
         for group, name in lists.U_LISTS.items():
-            members = lists.read_tsv(lists.HERE / f"{name}.tsv")
+            members = lists.read_tsv(self.directory / f"{name}.tsv")
             self.assertCountEqual([r["file"] for r in members],
                                   [v["variant"] for v in variants if v["list"] == group])
 
     def test_solver_exit_is_not_an_encoding_refusal(self):
         for name in ("corpus", "U"):
-            for row in lists.read_tsv(lists.HERE / f"{name}.tsv"):
+            for row in lists.read_tsv(self.directory / f"{name}.tsv"):
                 if row["prove_detail"].startswith("z3 exited"):
                     self.assertEqual(row["encodable"], "unknown", row["file"])
                     if name == "U":
@@ -96,7 +98,7 @@ class GeneratedTables(unittest.TestCase):
         history = lists.spike_rows(lists.HERE / "sf_baseline")
         matched = set()
         for name in ("corpus", "U", "R", "E", "H", "DI", "PC", "V", *lists.U_LISTS.values()):
-            for row in lists.read_tsv(lists.HERE / f"{name}.tsv"):
+            for row in lists.read_tsv(self.directory / f"{name}.tsv"):
                 k = (row.get("variant", row["file"]), row["model"])
                 self.assertEqual(row["source"], "current", k)
                 record = history.get(k, {})
@@ -107,6 +109,10 @@ class GeneratedTables(unittest.TestCase):
                                         ("instances", "instances"), ("facts", "facts"), ("terms", "int_terms")]:
                     self.assertEqual(row[field], str(record.get(original, "-")), (name, k, field))
         self.assertEqual(matched, set(history))
+
+
+class PostNV0Tables(GeneratedTables):
+    directory = lists.HERE / "post_nv0"
 
 
 if __name__ == "__main__":

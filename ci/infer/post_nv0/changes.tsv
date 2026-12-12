@@ -1,0 +1,102 @@
+file	model	source	historical_list	current_list	historical_class	current_class	historical_cap	current_cap	historical_prove	current_prove	change
+acp_nb_wrong.spock	two_participants	historical/current	-	R	-	bound	-	-	-	failed 58/81	candidate yes, CTI none:22, explicit invariant
+alternating_bit.spock	two_data	historical/current	-	E	-	bound	-	-	-	failed 61/63	candidate yes, CTI none:1,unreachable:1, explicit ok
+bcast_byz.spock	no_bcast	historical/current	-	E	-	bound	-	-	-	failed 101/105	candidate yes, CTI none:2, explicit ok
+cf1s_folklore.spock	four_procs	historical/current	-	E	-	bound	-	-	-	failed 157/162	candidate yes, CTI none:4,unreachable:1, explicit ok
+chang_roberts.spock	three	historical/current	-	E	-	bound	-	-	-	failed 39/40	candidate yes, CTI none:1, explicit ok
+checkpoint_coordination.spock	three	historical/current	-	E	-	bound	-	-	-	failed 835/850	candidate yes, CTI none:12, explicit ok
+checkpoint_coordination.spock	failure	historical/current	-	R	-	bound	-	-	-	failed 835/850	candidate yes, CTI none:12, explicit invariant
+cigarette_smokers.spock	three_ingredients	historical/current	-	E	-	bound	-	-	-	failed 18/19	candidate yes, CTI none:1, explicit ok
+dijkstra_mutex.spock	three	historical/current	-	E	-	bound	-	-	-	failed 64/65	candidate yes, CTI none:1, explicit ok
+dijkstra_mutex.spock	four	historical/current	-	E	-	bound	-	-	-	failed 64/65	candidate yes, CTI none:1, explicit ok
+dining_philosophers_pcal.spock	five	historical/current	-	E	-	bound	-	-	-	failed 48/49	candidate yes, CTI none:1, explicit ok
+disruptor_mpmc.spock	mpmc	historical/current	-	E	-	bound	-	-	-	failed 107/123	candidate yes, CTI none:6,unreachable:6, explicit ok
+disruptor_mpmc.spock	mpmc_liveliness	historical/current	-	E	-	bound	-	-	-	failed 105/121	candidate yes, CTI none:9,unreachable:4, explicit ok
+disruptor_spmc.spock	spmc	historical/current	-	E	-	bound	-	-	-	failed 79/94	candidate yes, CTI none:7,unreachable:7, explicit ok
+elevator.spock	safety_small	historical/current	-	E	-	bound	-	-	-	failed 206/210	candidate yes, CTI none:3, explicit ok
+elevator.spock	liveness_medium	historical/current	-	E	-	bound	-	-	-	failed 205/210	candidate yes, CTI none:4, explicit ok
+elevator.spock	safety_medium	historical/current	-	E	-	bound	-	-	-	failed 215/220	candidate yes, CTI none:4, explicit ok
+elevator.spock	safety_large	historical/current	-	unresolved	-	bound	-	-	-	failed 209/214	candidate yes, CTI none:3, explicit timeout
+elevator.spock	liveness_large	historical/current	-	E	-	bound	-	-	-	failed 205/210	candidate yes, CTI none:3, explicit ok
+ewd998_chan.spock	trace	historical/current	-	unresolved	-	bound	-	-	-	failed 51/58	candidate yes, CTI none:4, explicit timeout
+flash_with_mutex.spock	mc	historical/current	-	E	-	bound	-	-	-	failed 760/797	candidate yes, CTI none:37, explicit ok
+flash_with_mutex.spock	live	historical/current	-	E	-	bound	-	-	-	failed 102/107	candidate yes, CTI none:5, explicit ok
+history_idioms.spock	skip_ghost	historical/current	R	-	-	bound	-	-	failed 10/11	failed 10/11	candidate no, CTI reachable:1, explicit invariant
+increment_abstract.spock	two_threads	historical/current	-	E	-	bound	-	-	-	failed 3/4	candidate yes, CTI none:1, explicit ok
+nbacg_guer01.spock	three	historical/current	-	E	-	bound	-	-	-	failed 153/159	candidate yes, CTI none:6, explicit ok
+pcr_stages.spock	five	historical/current	-	E	-	bound	-	-	-	failed 33/40	candidate yes, CTI none:7, explicit ok
+real_time_hour_clock.spock	mc	historical/current	-	E	-	bound	-	-	-	failed 9/10	candidate yes, CTI none:1, explicit property
+simple_math.spock	seven_values	historical/current	-	E	-	bound	-	-	-	failed 0/1	candidate yes, CTI none:1, explicit ok
+slush.spock	small	historical/current	-	E	-	bound	-	-	-	failed 60/62	candidate yes, CTI none:1, explicit ok
+slush.spock	medium	historical/current	-	E	-	bound	-	-	-	failed 60/62	candidate yes, CTI none:1, explicit ok
+span_tree_test.spock	four_nodes	historical/current	-	E	-	bound	-	-	-	failed 39/43	candidate yes, CTI none:2, explicit ok
+stale_shrink.spock	patient	historical/current	E	E	-	bound	-	-	failed 69/73	failed 70/73	proof result: 70/73, 1 unknown
+stale_shrink.spock	tie_break_cascade	historical/current	-	R	-	bound	-	-	-	failed 70/73	candidate yes, CTI none:1,unreachable:2, explicit invariant
+stale_shrink.spock	patient_too_short	historical/current	R	R	-	bound	-	-	failed 69/73	failed 70/73	proof result: 70/73
+stale_shrink.spock	patient_waits_twice	historical/current	-	E	-	bound	-	-	-	failed 69/73	candidate yes, CTI none:1,unreachable:2, explicit ok
+sums_even.spock	mc	historical/current	-	E	-	bound	-	-	-	failed 0/1	candidate yes, CTI none:1, explicit ok
+tcp.spock	two_peers	historical/current	-	E	-	bound	-	-	-	failed 485/491	candidate yes, CTI none:5, explicit ok
+aba_asyn_byz__four__N.spock	four	historical/current	U-B	U-B	process-count	process-count	2^62	2^62	unknown 105/107	unknown 0/1	proof result: 0/1, 1 unknown, init_nonempty: timeout
+aba_asyn_byz__four__T.spock	four	historical/current	U-A	U-A	data-parametric	data-parametric	2^62	2^62	failed 105/107	unknown 0/1	proof result: 0/1, 1 unknown, init_nonempty: timeout
+aba_asyn_byz__four__F.spock	four	historical/current	U-A	U-A	data-parametric	data-parametric	2^62	2^62	failed 105/107	unknown 0/1	proof result: 0/1, 1 unknown, init_nonempty: timeout
+alternating_bit__two_data__MSG_Q_LEN.spock	two_data	historical/current	U-A	U-A	data-parametric	data-parametric	2^62	2^62	unknown 57/63	failed 57/63	proof result: 57/63, 4 unknown
+alternating_bit__two_data__ACK_Q_LEN.spock	two_data	historical/current	U-A	U-A	data-parametric	data-parametric	2^62	2^62	unknown 58/63	failed 58/63	proof result: 58/63, 3 unknown
+async_termination_detection__four__N.spock	four	historical/current	U-control	U-B	process-count	process-count	2^62	2^62	proved 77/77	unknown 0/1	current U partition | proof result: 0/1, 1 unknown, init_nonempty: timeout
+bakery__two_procs__N.spock	two_procs	historical/current	U-control	U-B	process-count	process-count	2^62	2^62	proved 777/777	unknown 0/1	current U partition | proof result: 0/1, 1 unknown, init_nonempty: timeout
+bakery__two_procs__MAX_NAT.spock	two_procs	historical/current	U-control	U-A	data-parametric	data-parametric	2^62	2^62	proved 777/777	unknown 0/1	current U partition | proof result: 0/1, 1 unknown, init_nonempty: timeout
+bcast_byz__four__T.spock	four	historical/current	U-control	U-A	data-parametric	data-parametric	2^62	2^62	proved 92/92	unknown 0/1	current U partition | proof result: 0/1, 1 unknown, init_nonempty: timeout
+bcast_byz__four__F.spock	four	historical/current	U-control	U-A	data-parametric	data-parametric	2^62	2^62	proved 92/92	unknown 0/1	current U partition | proof result: 0/1, 1 unknown, init_nonempty: timeout
+bcast_byz__no_bcast__T.spock	no_bcast	historical/current	U-A	U-A	data-parametric	data-parametric	2^62	2^62	failed 100/105	unknown 0/1	proof result: 0/1, 1 unknown, init_nonempty: timeout
+bcast_byz__no_bcast__F.spock	no_bcast	historical/current	U-A	U-A	data-parametric	data-parametric	2^62	2^62	unknown 99/105	unknown 0/1	proof result: 0/1, 1 unknown, init_nonempty: timeout
+bcast_folklore__four__N.spock	four	historical/current	U-control	U-B	process-count	process-count	2^62	2^62	proved 45/45	unknown 0/1	current U partition | proof result: 0/1, 1 unknown, init_nonempty: timeout
+bcast_folklore__four__T.spock	four	historical/current	U-control	U-A	data-parametric	data-parametric	2^62	2^62	proved 45/45	unknown 0/1	current U partition | proof result: 0/1, 1 unknown, init_nonempty: timeout
+bcast_folklore__four__F.spock	four	historical/current	U-control	U-A	data-parametric	data-parametric	2^62	2^62	proved 45/45	unknown 0/1	current U partition | proof result: 0/1, 1 unknown, init_nonempty: timeout
+bosco__four__F.spock	four	historical/current	not encodable	not encodable	data-parametric	process-count	2^62	2^62	error	error	IR classification: quantifier over a set computed from it; choice over a set computed from it (not counted)
+cat__odd_boxes__BOXES.spock	odd_boxes	historical/current	U-control	U-A	data-parametric	data-parametric	2^62	2^62	proved 7/7	failed 0/1	current U partition | proof result: 0/1
+cat__even_boxes__BOXES.spock	even_boxes	historical/current	U-control	U-A	data-parametric	data-parametric	2^62	2^62	proved 7/7	failed 0/1	current U partition | proof result: 0/1
+cf1s_folklore__four_procs__N.spock	four_procs	historical/current	U-B	U-B	process-count	process-count	2^62	2^62	timeout60	unknown 0/1	proof result: 0/1, 1 unknown, init_nonempty: timeout
+cf1s_folklore__four_procs__T.spock	four_procs	historical/current	U-A	U-A	data-parametric	data-parametric	2^62	2^62	failed 157/162	unknown 0/1	proof result: 0/1, 1 unknown, init_nonempty: timeout
+cf1s_folklore__four_procs__F.spock	four_procs	historical/current	U-A	U-A	data-parametric	data-parametric	2^62	2^62	failed 157/162	unknown 0/1	proof result: 0/1, 1 unknown, init_nonempty: timeout
+chang_roberts__three__N.spock	three	historical/current	U-B	U-B	process-count	process-count	2^62	2^62	unknown 37/38	unknown 0/1	proof result: 0/1, 1 unknown, init_nonempty: timeout
+checkpoint_coordination__three__MAJORITY.spock	three	historical/current	U-A	U-A	data-parametric	data-parametric	2^62	2^62	failed 815/826	failed 835/850	proof result: 835/850, 5 unknown
+checkpoint_coordination__three__MAX_LOG.spock	three	historical/current	U-B	U-B	process-count	process-count	2^62	2^62	failed 814/826	failed 815/826	proof result: 815/826, 4 unknown
+checkpoint_coordination__failure__MAJORITY.spock	failure	historical/current	U-R	U-R	data-parametric	data-parametric	2^62	2^62	failed 815/826	failed 836/850	proof result: 836/850, 4 unknown
+dining_philosophers_pcal__five__NP.spock	five	historical/current	U-B	unavailable	process-count	process-count	2^62	2^62	failed 48/49	error	current U partition | proof result: z3 exited (signal: 11 (SIGSEGV))
+disruptor_mpmc__mpmc__SIZE.spock	mpmc	historical/current	U-B	U-B	process-count	process-count	2^62	2^62	timeout60	timeout	proof result: timeout
+disruptor_mpmc__mpmc__MAX_PUBLISHED.spock	mpmc	historical/current	U-B	U-A	process-count	data-parametric	2^62	2^62	timeout60	failed 107/123	IR classification: no dependent key or quantifier | current U partition | proof result: 107/123, 3 unknown
+disruptor_mpmc__mpmc_liveliness__SIZE.spock	mpmc_liveliness	historical/current	U-B	U-B	process-count	process-count	2^62	2^62	timeout60	timeout	proof result: timeout
+disruptor_mpmc__mpmc_liveliness__MAX_PUBLISHED.spock	mpmc_liveliness	historical/current	U-B	U-B	process-count	process-count	2^62	2^62	timeout60	failed 105/121	proof result: 105/121
+disruptor_spmc__spmc__SIZE.spock	spmc	historical/current	U-B	U-B	process-count	process-count	2^62	2^62	timeout60	timeout	proof result: timeout
+disruptor_spmc__spmc__MAX_PUBLISHED.spock	spmc	historical/current	U-B	U-B	process-count	process-count	2^62	2^62	timeout60	failed 79/94	proof result: 79/94, 3 unknown
+elevator__safety_small__FLOOR_COUNT.spock	safety_small	historical/current	U-B	U-B	process-count	process-count	2^62	2^62	failed 205/210	unknown 0/1	proof result: 0/1, 1 unknown, init_nonempty: timeout
+elevator__liveness_medium__FLOOR_COUNT.spock	liveness_medium	historical/current	U-B	U-B	process-count	process-count	2^62	2^62	failed 205/210	unknown 0/1	proof result: 0/1, 1 unknown, init_nonempty: timeout
+elevator__safety_medium__FLOOR_COUNT.spock	safety_medium	historical/current	U-B	U-B	process-count	process-count	2^62	2^62	failed 215/220	unknown 0/1	proof result: 0/1, 1 unknown, init_nonempty: timeout
+elevator__safety_large__FLOOR_COUNT.spock	safety_large	historical/current	U-B	U-B	process-count	process-count	2^62	2^62	failed 209/214	unknown 0/1	proof result: 0/1, 1 unknown, init_nonempty: timeout
+elevator__liveness_large__FLOOR_COUNT.spock	liveness_large	historical/current	U-B	U-B	process-count	process-count	2^62	2^62	failed 205/210	unknown 0/1	proof result: 0/1, 1 unknown, init_nonempty: timeout
+ewd840__ring_of_3__N.spock	ring_of_3	historical/current	U-B	U-B	process-count	process-count	2^62	2^62	unknown 81/82	unknown 0/1	proof result: 0/1, 1 unknown, init_nonempty: timeout
+ewd840__json__N.spock	json	historical/current	U-control	U-B	process-count	process-count	2^62	2^62	proved 38/38	unknown 0/1	current U partition | proof result: 0/1, 1 unknown, init_nonempty: timeout
+fifo__three_messages__Q_LEN.spock	three_messages	historical/current	U-control	U-A	data-parametric	data-parametric	2^62	2^62	proved 15/15	unknown 0/1	current U partition | proof result: 0/1, 1 unknown, init_nonempty: smt tactic failed to show goal to be sat/unsat (incomplete quantifiers); z3 5.4.2 gives up on some array and quantifier queries that z3 5.3.3 decides (Z3Prover/z3#11154)
+find_highest__mc__MAX_NAT.spock	mc	historical/current	not encodable	not encodable	data-parametric	process-count	2^62	2^62	error	error	IR classification: set of 0..=MAX_NAT; quantifier over 0..=MAX_NAT; choice over a set computed from it (not counted)
+history_idioms__clean__MAXREV.spock	clean	historical/current	U-R	U-A	data-parametric	data-parametric	2^62	2^62	failed 62/66	failed 63/66	current U partition | proof result: 63/66
+least_circular_substring__small__CHAR_SET_SIZE.spock	small	historical/current	not encodable	not encodable	data-parametric	process-count	2^62	2^62	error	error	IR classification: quantifier over 0..=CHAR_SET_SIZE - 1
+least_circular_substring__medium__CHAR_SET_SIZE.spock	medium	historical/current	not encodable	not encodable	data-parametric	process-count	2^62	2^62	error	error	IR classification: quantifier over 0..=CHAR_SET_SIZE - 1
+nbacc_ray97__two__N.spock	two	historical/current	U-control	U-B	process-count	process-count	2^62	2^62	proved 47/47	unknown 0/1	current U partition | proof result: 0/1, 1 unknown, init_nonempty: timeout
+nbacg_guer01__three__N.spock	three	historical/current	U-B	U-B	process-count	process-count	2^62	2^62	timeout60	unknown 0/1	proof result: 0/1, 1 unknown, init_nonempty: timeout
+paxos__three_acceptors__MAX_BALLOT.spock	three_acceptors	historical/current	U-B	U-B	process-count	process-count	2^62	2^62	unknown 125/133	unknown 124/133	proof result: 124/133, 9 unknown
+paxos__three_ballots__MAX_BALLOT.spock	three_ballots	historical/current	U-B	U-B	process-count	process-count	2^62	2^62	unknown 125/133	unknown 124/133	proof result: 124/133, 9 unknown
+pcr_product__five__DNA.spock	five	historical/current	U-A	U-A	data-parametric	data-parametric	2^61	2^62-1	failed 89/164	failed 89/164	cap selection
+pcr_stages__five__DNA.spock	five	historical/current	U-A	U-A	data-parametric	data-parametric	2^61	2^62-1	failed 33/40	failed 33/40	cap selection
+readers_writers__three__NUM_ACTORS.spock	three	historical/current	U-B	U-B	process-count	process-count	2^62	2^62	unknown 29/33	unknown 30/33	proof result: 30/33, 3 unknown
+span_tree_test__four_nodes__MAX_CARDINALITY.spock	four_nodes	historical/current	U-A	U-A	data-parametric	data-parametric	2^62	2^62	failed 39/43	unknown 0/1	proof result: 0/1, 1 unknown, init_nonempty: timeout
+stale_shrink__patient__L.spock	patient	historical/current	not encodable	U-R	data-parametric	data-parametric	2^62	isqrt(2^63)	error	failed 69/73	cap selection | L = 3: invariant State::safety | proof result: 69/73, 2 unknown
+stale_shrink__patient__D.spock	patient	historical/current	not encodable	U-R	data-parametric	data-parametric	2^62	isqrt(2^63)	error	failed 70/73	cap selection | D = 1: invariant State::safety | proof result: 70/73, 1 unknown
+stale_shrink__tie_break_cascade__L.spock	tie_break_cascade	historical/current	not encodable	U-R	data-parametric	data-parametric	2^62	2^61	error	failed 69/73	cap selection | L = 2: invariant State::safety | proof result: 69/73, 2 unknown
+stale_shrink__tie_break_cascade__D.spock	tie_break_cascade	historical/current	not encodable	U-R	data-parametric	data-parametric	2^62	2^61	error	failed 70/73	cap selection | D = 1: invariant State::safety | proof result: 70/73, 1 unknown
+stale_shrink__patient_too_short__L.spock	patient_too_short	historical/current	not encodable	U-R	data-parametric	data-parametric	2^62	isqrt(2^63)	error	failed 69/73	cap selection | L = 2: invariant State::safety | proof result: 69/73, 1 unknown
+stale_shrink__patient_too_short__D.spock	patient_too_short	historical/current	not encodable	U-R	data-parametric	data-parametric	2^62	isqrt(2^63)	error	failed 70/73	cap selection | D = 1: invariant State::safety | proof result: 70/73, 1 unknown
+stale_shrink__patient_waits_twice__L.spock	patient_waits_twice	historical/current	not encodable	U-A	data-parametric	data-parametric	2^62	isqrt(2^63)	error	failed 69/73	cap selection | current U partition | proof result: 69/73, 1 unknown
+stale_shrink__patient_waits_twice__D.spock	patient_waits_twice	historical/current	not encodable	U-R	data-parametric	data-parametric	2^62	isqrt(2^63)	error	failed 70/73	cap selection | D = 1: invariant State::safety | proof result: 70/73, 1 unknown
+sums_even__mc__MAX_NAT.spock	mc	historical/current	-	U-B	-	process-count	-	2^62-1	-	failed 0/1	binding absent from U5
+sync_termination_detection__seven__N.spock	seven	historical/current	U-control	U-B	process-count	process-count	2^62	2^62	proved 18/18	unknown 0/1	current U partition | proof result: 0/1, 1 unknown, init_nonempty: timeout
+token_ring__six__N.spock	six	historical/current	U-control	U-B	process-count	process-count	2^62	2^62	proved 16/16	unknown 0/1	current U partition | proof result: 0/1, 1 unknown, init_nonempty: timeout
+token_ring__six__M.spock	six	historical/current	U-control	U-A	process-count	data-parametric	2^62	2^62	proved 16/16	unknown 0/1	IR classification: choice over a set computed from it (not counted) | current U partition | proof result: 0/1, 1 unknown, init_nonempty: timeout
