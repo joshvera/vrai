@@ -7,47 +7,60 @@ const FLAG: &str = "--experimental-contract-feasibility";
 const TRIPLE: &str = "(bump, room, raised)";
 
 fn check(source: &str, args: &[&str], code: i32, expected: &str) -> String {
+    check_model(source, "counter", args, code, expected)
+}
+
+fn check_model(source: &str, model: &str, args: &[&str], code: i32, expected: &str) -> String {
+    check_files(source, &[], model, args, code, expected)
+}
+
+fn check_files(
+    source: &str,
+    modules: &[(&str, &str)],
+    model: &str,
+    args: &[&str],
+    code: i32,
+    expected: &str,
+) -> String {
     spock_syntax::parse(source).expect("control must parse");
     let dir = tempfile::tempdir().unwrap();
+    for (file, content) in modules {
+        spock_syntax::parse(content).expect("module must parse");
+        std::fs::write(dir.path().join(file), content).unwrap();
+    }
     let path = dir.path().join("counter.spock");
     std::fs::write(&path, source).unwrap();
-    let verify = |who: &str, out: Output| {
-        let stdout = String::from_utf8(out.stdout).unwrap();
-        let text = format!("{stdout}{}", String::from_utf8_lossy(&out.stderr));
-        assert_eq!(out.status.code(), Some(code), "{who}: {text}\n{source}");
-        assert!(text.contains(expected), "{who}: expected {expected:?} in {text}");
-        stdout
-    };
-    let rust = verify(
-        "Rust",
-        Command::new(env!("CARGO_BIN_EXE_spock"))
-            .args(["check", "--model", "counter"])
-            .args(args)
-            .arg(&path)
-            .output()
-            .unwrap(),
-    );
-    if let Some(surface) = std::env::var_os("CONTRACT_SURFACE") {
+    let rust = Command::new(env!("CARGO_BIN_EXE_spock"))
+        .args(["check", "--model", model])
+        .args(args)
+        .arg(&path)
+        .output()
+        .unwrap();
+    let lean = std::env::var_os("CONTRACT_SURFACE").map(|surface| {
         let dump =
             Command::new(std::env::var_os("CONTRACT_DUMP").unwrap()).arg(path).output().unwrap();
         assert!(dump.status.success());
         let graph = dir.path().join("graph.jsonl");
         std::fs::write(&graph, dump.stdout).unwrap();
-        let lean = verify(
-            "Lean",
-            Command::new(surface)
-                .arg("contracts")
-                .arg(graph)
-                .arg("counter")
-                .args(args)
-                .output()
-                .unwrap(),
-        );
+        Command::new(surface).arg("contracts").arg(graph).arg(model).args(args).output().unwrap()
+    });
+    let verify = |who: &str, out: &Output| {
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let text = format!("{stdout}{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(out.status.code(), Some(code), "{who}: Rust {rust:?}, Lean {lean:?}");
+        assert!(text.contains(expected), "{who}: expected {expected:?} in {text}");
+        if code == 150 {
+            assert!(!stdout.contains("admitted="), "{who}: invalid model gave evidence: {text}");
+        }
+    };
+    verify("Rust", &rust);
+    if let Some(lean) = &lean {
+        verify("Lean", lean);
         if code != 150 || expected.starts_with("evaluation error") {
-            assert_eq!(rust, lean, "different feasibility evidence");
+            assert_eq!(rust.stdout, lean.stdout, "different feasibility evidence");
         }
     }
-    rust
+    String::from_utf8(rust.stdout).unwrap()
 }
 
 #[test]
@@ -183,4 +196,194 @@ fn breaking_false_model_assumption_blocks_admission() {
         150,
         "cannot establish model assumption allowed",
     );
+}
+
+const BAD: &str = "const BAD: u8 = 1u8 / 0u8;";
+
+#[test]
+fn breaking_unused_undefined_constant_blocks_admission() {
+    check(&format!("{BAD}\n{COUNTER}"), &[FLAG], 150, "cannot initialize constant BAD");
+}
+
+#[test]
+fn breaking_short_circuited_read_still_requires_initialization() {
+    let source = COUNTER.replace("x < 255", "true || x == BAD");
+    check(&format!("{BAD}\n{source}"), &[FLAG], 150, "cannot initialize constant BAD");
+}
+
+#[test]
+fn breaking_invalid_initialization_precedes_assumptions_and_exhaustion() {
+    let source = COUNTER
+        .replace("x < 255", "x < 3 && x >= 3")
+        .replace("contracts =", "assumptions = [allowed]; contracts =");
+    let source = format!("{BAD}\nfn allowed() -> Bool {{ false }}\n{source}");
+    check(&source, &[FLAG], 150, "cannot initialize constant BAD");
+}
+
+#[test]
+fn breaking_unsupported_constant_blocks_emptiness() {
+    let source = COUNTER.replace("x < 255", "x < 3 && x >= 3");
+    check(
+        &format!("const BIG: Int = 1;\n{source}"),
+        &[FLAG],
+        150,
+        "cannot initialize constant BIG",
+    );
+}
+
+// The dependency chain exceeds the expression budget but each initializer is small.
+fn constant_chain() -> String {
+    let mut source = String::new();
+    for i in 0..130 {
+        source.push_str(&format!("const A{i}: u8 = A{};\n", i + 1));
+    }
+    source.push_str("const A130: u8 = 127;\n");
+    source
+}
+
+#[test]
+fn constants_are_resolved_once_in_dependency_order() {
+    let mut source = format!("const TARGET: u8 = A0 + A0;\n{}", constant_chain());
+    source.push_str(&COUNTER.replace("x < 255", "x == TARGET"));
+    check(&source, &[FLAG], 0, "admitted=1 witness=254");
+}
+
+#[test]
+fn breaking_out_of_range_tuple_in_promise() {
+    let source = COUNTER.replace("y == x + 1", "(x, y) == (x, 256u8)");
+    check(&source, &[FLAG], 150, "does not fit in u8");
+}
+
+#[test]
+fn breaking_out_of_range_pattern_in_promise() {
+    let source = COUNTER.replace("y == x + 1", "match x { 256u8 => false, _ => true }");
+    check(&source, &[FLAG], 150, "does not fit in u8");
+}
+
+#[test]
+fn breaking_out_of_range_collection_in_promise() {
+    let source = COUNTER.replace("y == x + 1", "[x] == [256u8]");
+    check(&source, &[FLAG], 150, "does not fit in u8");
+}
+
+#[test]
+fn breaking_repeated_decimal_separator() {
+    let source = COUNTER.replace("x < 255", "x < 25__5u8");
+    check(&source, &[FLAG], 150, "invalid fixed-width decimal integer");
+}
+
+#[test]
+fn valid_separators_and_suffixed_negative_zero() {
+    check(&COUNTER.replace("255", "2_5_5u8"), &[FLAG], 0, "admitted=255 witness=0");
+    check(&COUNTER.replace("x < 255", "x == -0u8"), &[FLAG], 0, "admitted=1 witness=0");
+}
+
+#[test]
+fn inferred_negative_zero_is_a_byte() {
+    check(&COUNTER.replace("x < 255", "x == -0"), &[FLAG], 0, "admitted=1 witness=0");
+}
+
+#[test]
+fn breaking_malformed_model_selector() {
+    check_model(COUNTER, "counter[bogus]", &[FLAG], 150, "no model named counter[bogus]");
+}
+
+fn expanded_counter() -> String {
+    let source = COUNTER
+        .replace("State { n: u8", "State { net: any Net, n: u8")
+        .replace("State { n: 0", "let net = Net::new(); State { net, n: 0")
+        .replace("model counter {", "model counter { type Net = any Net;");
+    format!(
+        "trait Net {{ action new() -> Self; }}
+struct Good {{ id: u8 }}
+struct Other {{ id: u8 }}
+impl Net for Good {{ action new() -> Self {{ Good {{ id: 0 }} }} }}
+impl Net for Other {{ action new() -> Self {{ Other {{ id: 1 }} }} }}
+{source}"
+    )
+}
+
+#[test]
+fn concrete_model_selects_the_requested_handler() {
+    let source = expanded_counter();
+    let name = "counter[Net=Other]";
+    let expected = format!("{name} {TRIPLE} feasible checked=256 admitted=255 witness=0");
+    check_model(&source, name, &[FLAG], 0, &expected);
+}
+
+#[test]
+fn breaking_partial_binding_selector() {
+    let name = "counter[Net=Good, bogus]";
+    check_model(&expanded_counter(), name, &[FLAG], 150, "no model named");
+}
+
+#[test]
+fn breaking_undefined_constant_blocks_emptiness() {
+    let source = COUNTER.replace("x < 255", "x < 3 && x >= 3");
+    check(&format!("{BAD}\n{source}"), &[FLAG], 150, "cannot initialize constant BAD");
+}
+
+#[test]
+fn breaking_unsupported_implicit_range_constants() {
+    let source = format!("struct Index {{ i: 0..=1 }}\n{COUNTER}");
+    check(&source, &[FLAG], 150, "cannot initialize constant");
+}
+
+#[test]
+fn breaking_out_of_range_action_literal() {
+    let source = COUNTER.replace("n: 0", "n: 256u8");
+    check(&source, &[FLAG], 150, "does not fit in u8");
+}
+
+#[test]
+fn breaking_selector_cannot_override_a_pinned_handler() {
+    let source = expanded_counter().replace("type Net = any Net;", "type Net = Good;");
+    check_model(&source, "counter[Net=Other]", &[FLAG], 150, "no model named");
+}
+
+#[test]
+fn dependencies_follow_import_aliases() {
+    let source = COUNTER.replace("x < 255", "x == TARGET");
+    let source =
+        format!("use limits as config;\nconst TARGET: u8 = config::A0 + config::A0;\n{source}");
+    check_files(
+        &source,
+        &[("limits.spock", &constant_chain())],
+        "counter",
+        &[FLAG],
+        0,
+        "admitted=1 witness=254",
+    );
+}
+
+#[test]
+fn breaking_generic_binding_outside_surface() {
+    let source = expanded_counter()
+        .replace("trait Net {", "trait Net<N> {")
+        .replace("impl Net for", "impl Net<u8> for")
+        .replace("net: any Net,", "net: any Net<u8>,")
+        .replace("let net = Net::new()", "let net: any Net<u8> = Net::new()");
+    check_model(&source, "counter[Net<u8>=Other]", &[FLAG], 150, "local, non-generic");
+}
+
+#[test]
+fn breaking_imported_binding_outside_surface() {
+    let source = expanded_counter();
+    let (network, counter) = source.split_once("fn bump").unwrap();
+    let source = format!("use network;\nfn bump{}", counter.replace("Net", "network::Net"));
+    check_files(
+        &source,
+        &[("network.spock", network)],
+        "counter[network::Net=network::Other]",
+        &[FLAG],
+        150,
+        "local, non-generic",
+    );
+}
+
+#[test]
+fn breaking_out_of_range_inline_model_property() {
+    let source = COUNTER
+        .replace("contracts =", "properties = [always(|s: State| s.n < 256u8)]; contracts =");
+    check(&source, &[FLAG], 150, "does not fit in u8");
 }

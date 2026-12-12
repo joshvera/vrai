@@ -221,9 +221,31 @@ pub fn load_contracts(
     model: Option<&str>,
 ) -> Result<(Loaded, Vec<Contract>), Vec<Diagnostic>> {
     let file = spock_syntax::parse(entry.source).map_err(|d| vec![d])?;
+    // parse_model_spec decomposes an already selected name. Only the suite's
+    // concrete inventory can tell us whether that exact instance exists.
+    let models = models_in_entry(&file, entry);
+    let model = match (model, models.as_slice()) {
+        (Some(name), _) if models.iter().any(|m| m == name) => name,
+        (None, [only]) => only,
+        _ => {
+            let message = match model {
+                Some(name) => format!("no model named {name}"),
+                None => "select one concrete model with --model".to_owned(),
+            };
+            return Err(vec![Diagnostic::new(spock_syntax::Span { lo: 0, hi: 0 }, message)]);
+        }
+    };
+    // Surface's effect rewrite handles plain names in the entry file.
+    // Inventory labels qualify imports with :: and generic instances with <...>.
+    if model.contains([':', '<']) {
+        return Err(vec![Diagnostic::new(
+            spock_syntax::Span { lo: 0, hi: 0 },
+            "experimental contract bindings require local, non-generic effect traits",
+        )]);
+    }
     let origin = lower::Origin { path: entry.path, root: entry.root, files: entry.files };
     let mut requests = Vec::new();
-    let loaded = lower::lower_files(&file, &origin, model, false, Some(&mut requests))?;
+    let loaded = lower::lower_files(&file, &origin, Some(model), false, Some(&mut requests))?;
     Ok((loaded, requests))
 }
 

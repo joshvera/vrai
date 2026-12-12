@@ -2,7 +2,7 @@
 //! instrumentation, postcondition checking or change to the program.
 use crate::{LoadMode, SPEC_ERROR, load_mode, suite::SuiteArgs};
 use spock_ir::{
-    BinOp, Builtin, Expr, ExprKind as K, Program, UnOp, Value,
+    BinOp, Builtin, Expr, ExprKind as K, UnOp, Value,
     bitvec::{BitVec, BitVecType, BvOp, IntWidth, Signedness},
 };
 use std::process::ExitCode;
@@ -35,9 +35,32 @@ pub(crate) fn check(args: SuiteArgs, limit: u16) -> ExitCode {
         eprintln!("model has no contracts");
         return ExitCode::from(SPEC_ERROR);
     }
+    // Lowering orders and renumbers constants so each initializer reads only
+    // earlier values. Even an unused constant must be defined (F0019 §9).
+    let mut constants = Vec::with_capacity(program.consts.len());
+    for c in &program.consts {
+        let value = c
+            .value
+            .as_ref()
+            .ok_or(Failure::Unsupported)
+            .and_then(|e| eval(&constants, e, None, EVAL_DEPTH));
+        match value {
+            Ok(v) => constants.push(v),
+            Err(error) => {
+                eprint!("cannot initialize constant {}: ", c.name);
+                match error {
+                    Failure::Undefined(span) => {
+                        eprintln!("undefined operation at {}-{}", span.lo, span.hi)
+                    }
+                    Failure::Unsupported => eprintln!("unsupported expression"),
+                }
+                return ExitCode::from(SPEC_ERROR);
+            }
+        }
+    }
     for id in &program.model.assumptions {
         let f = &program.fns[id.index()];
-        if eval(&program, &f.body, None, EVAL_DEPTH) != Ok(Value::Bool(true)) {
+        if eval(&constants, &f.body, None, EVAL_DEPTH) != Ok(Value::Bool(true)) {
             eprintln!("cannot establish model assumption {}", f.name);
             return ExitCode::from(SPEC_ERROR);
         }
@@ -58,7 +81,7 @@ pub(crate) fn check(args: SuiteArgs, limit: u16) -> ExitCode {
             let Ok(byte) = BitVec::from_int(BYTE, i128::from(x)) else {
                 return ExitCode::from(SPEC_ERROR);
             };
-            match eval(&program, &admission.body, Some(byte), EVAL_DEPTH) {
+            match eval(&constants, &admission.body, Some(byte), EVAL_DEPTH) {
                 Ok(Value::Bool(true)) => {
                     admitted += 1;
                     witness.get_or_insert(x);
@@ -109,18 +132,15 @@ enum Failure {
 
 // The pilot evaluates only the checked scalar fragment shared with Surface.
 // Short-circuit before descending. Anything outside it fails closed.
-fn eval(program: &Program, e: &Expr, input: Option<BitVec>, depth: u8) -> Result<Value, Failure> {
+fn eval(constants: &[Value], e: &Expr, input: Option<BitVec>, depth: u8) -> Result<Value, Failure> {
     use Failure::{Undefined, Unsupported};
     let depth = depth.checked_sub(1).ok_or(Unsupported)?;
-    let sub = |arg| eval(program, arg, input, depth);
+    let sub = |arg| eval(constants, arg, input, depth);
     match &e.kind {
         K::Bool(b) => Ok(Value::Bool(*b)),
         K::BitVec(v) if v.ty() == BYTE => Ok(Value::BitVec(*v)),
         K::Local(id) if id.index() == 0 => input.map(Value::BitVec).ok_or(Unsupported),
-        K::Const(id) => {
-            let value = program.consts[id.index()].value.as_ref().ok_or(Unsupported)?;
-            eval(program, value, None, depth)
-        }
+        K::Const(id) => constants.get(id.index()).cloned().ok_or(Unsupported),
         K::Unary(UnOp::Not, a) => match sub(a)? {
             Value::Bool(v) => Ok(Value::Bool(!v)),
             _ => Err(Unsupported),

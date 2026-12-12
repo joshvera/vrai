@@ -513,11 +513,19 @@ Step 1 is experimental. Steps 2 through 8 are proposals.
 
 `--experimental-contract-feasibility` selects only admission checking for
 one concrete model. Without the flag both checkers reject the setting.
-The effective model supplies the requests after inheritance. Resolve each
-subject with one `u8` input, then check both pure predicates against its
-signature. The admission domain is all 256 bytes, independent of reachability.
-Check model assumptions first. An unsupported or false assumption blocks
-the check.
+Use the exact concrete model name, including any expanded bindings such as
+`counter[Net=Other]`. The pilot supports local, non-generic effect traits
+in both implementations. The effective model supplies the requests after
+inheritance. Resolve each subject with one `u8` input, then check both pure
+predicates against its signature. Validate literals even in patterns,
+skipped branches and promises.
+
+Initialize every effective constant once in dependency order before checking
+model assumptions. Undefined or unsupported initialization blocks the check,
+even if no predicate reads the constant. This includes implicit integer
+range bounds outside the Boolean and byte fragment. An unsupported or false
+assumption also blocks the check. The admission domain is all 256 bytes,
+independent of reachability.
 
 Each request reports its model and resolved triple, the number checked,
 the number admitted and the first witness if any. An error-free full pass

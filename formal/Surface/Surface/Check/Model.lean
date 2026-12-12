@@ -299,7 +299,7 @@ def defineTypes : M Unit := do
 def constItems (f : File) : List ConstItem := f.items.filterMap fun | .const c => some c | _ => none
 
 /-- `declare_consts`: every unit's constants, where their values come from, and their order. -/
-def declareConsts : M Unit := do
+def declareConsts (experimental : Bool) : M Unit := do
   let s ← get
   let mainItems := constItems s.units[0]!.file
   let mut given : List (String × Expr) := []
@@ -336,10 +336,14 @@ def declareConsts : M Unit := do
     defs := defs ++ ds
   -- What each value names, by qualified name, and an order where each uses only earlier ones.
   let keys := defs.map (·.1)
-  let deps : Array (List Nat) := defs.map fun (_, d) =>
+  let deps ← defs.mapM fun (_, d) => do
     let pre := s.units[d.valueUnit]!.pre
-    let named := ((d.value.map namesIn).getD []).map (pre ++ ·)
-    (List.range keys.size).filter fun j => named.contains keys[j]!
+    let names := (d.value.map namesIn).getD []
+    -- An imported constant may be named through a local module alias.
+    let named ← if experimental then inUnit d.valueUnit do
+        names.mapM fun name => qualify ⟨(name.splitOn "::").map (⟨·, default⟩), default⟩
+      else pure (names.map (pre ++ ·))
+    return (List.range keys.size).filter fun j => named.contains keys[j]!
   let mut state : Array (Option Bool) := defs.map fun _ => none
   let mut order : Array Nat := #[]
   for i in List.range defs.size do
@@ -362,7 +366,12 @@ def declareConsts : M Unit := do
                   msg := s!"constant {d.item.name.text} is defined in terms of itself" }
         | none =>
           state := state.set! j (some false)
-          stack := (j, true) :: (deps[j]!.map (·, false)) ++ stack
+          -- F0026 consumes the order as an initialization schedule. Visit
+          -- dependencies before the finish marker. Preserve the ordinary
+          -- checker's declaration and diagnostic order outside the pilot.
+          let children := deps[j]!.map (·, false)
+          stack := if experimental then children ++ ((j, true) :: stack)
+                   else (j, true) :: (children ++ stack)
     unless loopDone do throw { span := default, msg := "check: a loop ran past checkDepth rounds" }
   for i in order do
     let (k, d) := defs[i]!
@@ -1253,7 +1262,7 @@ def markRecursion : M Unit := do
 /-- `Lowerer::run`, after `resolve_model` and the units. -/
 def run (experimental : Bool) : M ModelInfo := do
   declareTypes
-  declareConsts
+  declareConsts experimental
   checkGivens
   defineTypes
   declareCallables
