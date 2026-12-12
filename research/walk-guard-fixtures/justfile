@@ -1,0 +1,18 @@
+set positional-arguments
+
+default:
+    @just --list
+
+build:
+    cd ../../spock && CARGO_PROFILE_DEV_DEBUG=0 cargo +1.97 build --locked --bin spock -j 4
+    sha256sum ../../spock/target/debug/spock
+
+pin := "967a50c5f4ae560937d0952c6a6cf39e8f68fef8e15db01fc0603ee73e17bdcb"
+
+# Experimental. Print observations only with --experimental.
+capture flag sha256=pin:
+    @python3 -O observe.py "$1" ../../spock/target/debug/spock "$2"
+
+# Experimental. Compare the full table with the recorded run.
+verify flag sha256=pin:
+    @bash -o pipefail -c 'just capture "$@" | diff -u evidence.txt -' _ "$@"
