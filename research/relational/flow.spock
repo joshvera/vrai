@@ -1,0 +1,59 @@
+// Device 0 is A, device 1 is B. Counts are cumulative, so a snapshot is its own ID.
+type Device = 0..2;
+
+type Count = 0..=3;
+
+type Update = 1..=3;
+
+type Message = (Device, Update);
+struct Tally {
+    total: Int,
+    counts: Seq<Count>,
+}
+
+impl Tally {
+    fn new() -> Tally {
+        Tally { total: 0, counts: [0, 0] }
+    }
+
+    fn merge(self, d: Device, c: Count) -> Tally {
+        let old = self.counts[d];
+        let merged = {old, c}.max();
+        Tally { total: self.total + merged - old, counts: self.counts.update(d, merged) }
+    }
+
+    fn count(&self, d: Device) -> Count {
+        self.counts[d]
+    }
+
+    fn total(&self) -> Int {
+        self.total
+    }
+}
+struct Pair { l: Tally, r: Tally, seen_l: Int, seen_r: Int }
+impl Pair {
+    action init() -> Pair {
+        Pair { l: Tally::new(), r: Tally::new(), seen_l: 0, seen_r: 0 }
+    }
+    action next(self) -> Pair {
+        any c: Count {
+            any {
+                {
+                    let l = self.l.merge(0, c);
+                    let r = self.r.merge(0, c);
+                    Pair { l, r, seen_l: l.total(), seen_r: r.total() }
+                },
+                Self { ..self, l: self.l.merge(1, c) },
+                Self { ..self, r: self.r.merge(1, c) },
+            }
+        }
+    }
+    fn own(self) -> Bool { self.l.count(0) == self.r.count(0) }
+    fn totals(self) -> Bool { self.seen_l == self.seen_r }
+}
+model own {
+    init = Pair::init;
+    next = Pair::next;
+    invariants = [Pair::own];
+}
+model totals { ..own; invariants = [Pair::totals]; }
