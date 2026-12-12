@@ -1,0 +1,10 @@
+struct State { b: Bool }
+impl State {
+    action init() -> State { State { b: false } }
+    action idle(self) -> State { self }
+}
+model safety_only {
+    init = State::init;
+    next = State::idle;
+    fairness = [weakly_fair(State::idle, changes: |s: State| s.b)];
+}

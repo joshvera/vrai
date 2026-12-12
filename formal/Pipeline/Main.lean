@@ -1,3 +1,4 @@
+import Pipeline.LedgerReport
 import Pipeline.Surface.Cli
 import Pipeline.Surface.EraseDiff
 import Pipeline.Surface.Tr.Reading
@@ -52,6 +53,8 @@ def report (r : Except String Tally) : IO UInt32 := do
 /-- The commands of the effect form (`fx`-prefixed) run the same code with `fx := true`. -/
 def main (args : List String) : IO UInt32 := do
   match args with
+  | "ledger" :: rest => Pipeline.Ledger.run rest
+  | "ledger-evidence" :: graph :: names => Pipeline.Ledger.evidence graph names
   | ["erasediff", graphs, astDir] => SurfaceErase.erasediff graphs astDir
   | ["trcensus", graphs] => Pipeline.Surface.Tr.trcensus graphs
   | ["trcensus", graphs, maxWider] => Pipeline.Surface.Tr.trcensus graphs maxWider.toNat!
