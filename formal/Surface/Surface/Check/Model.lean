@@ -299,7 +299,7 @@ def defineTypes : M Unit := do
 def constItems (f : File) : List ConstItem := f.items.filterMap fun | .const c => some c | _ => none
 
 /-- `declare_consts`: every unit's constants, where their values come from, and their order. -/
-def declareConsts : M Unit := do
+def declareConsts (experimental : Bool) : M Unit := do
   let s ← get
   let mainItems := constItems s.units[0]!.file
   let mut given : List (String × Expr) := []
@@ -336,10 +336,14 @@ def declareConsts : M Unit := do
     defs := defs ++ ds
   -- What each value names, by qualified name, and an order where each uses only earlier ones.
   let keys := defs.map (·.1)
-  let deps : Array (List Nat) := defs.map fun (_, d) =>
+  let deps ← defs.mapM fun (_, d) => do
     let pre := s.units[d.valueUnit]!.pre
-    let named := ((d.value.map namesIn).getD []).map (pre ++ ·)
-    (List.range keys.size).filter fun j => named.contains keys[j]!
+    let names := (d.value.map namesIn).getD []
+    -- An imported constant may be named through a local module alias.
+    let named ← if experimental then inUnit d.valueUnit do
+        names.mapM fun name => qualify ⟨(name.splitOn "::").map (⟨·, default⟩), default⟩
+      else pure (names.map (pre ++ ·))
+    return (List.range keys.size).filter fun j => named.contains keys[j]!
   let mut state : Array (Option Bool) := defs.map fun _ => none
   let mut order : Array Nat := #[]
   for i in List.range defs.size do
@@ -362,7 +366,12 @@ def declareConsts : M Unit := do
                   msg := s!"constant {d.item.name.text} is defined in terms of itself" }
         | none =>
           state := state.set! j (some false)
-          stack := (j, true) :: (deps[j]!.map (·, false)) ++ stack
+          -- F0026 consumes the order as an initialization schedule. Visit
+          -- dependencies before the finish marker. Preserve the ordinary
+          -- checker's declaration and diagnostic order outside the pilot.
+          let children := deps[j]!.map (·, false)
+          stack := if experimental then children ++ ((j, true) :: stack)
+                   else (j, true) :: (children ++ stack)
     unless loopDone do throw { span := default, msg := "check: a loop ran past checkDepth rounds" }
   for i in order do
     let (k, d) := defs[i]!
@@ -959,8 +968,43 @@ def actionsOf (value : Expr) (key init next : String) (state : Ty) : M (List Str
     ids := ids ++ [name]
   return ids
 
-/-- What `expect` can name: the model's items by kind. -/
+/-- Resolved F0026 references for one concrete model, separate from search properties. -/
+structure Contract where
+  subject : String
+  admission : String
+  promise : String
+
+private def contractFn (e : Expr) : M (String × List Ty × Ty) := do
+  let (key, c) ← callable e "contracts"
+  let .fn args result := c | err e.sp s!"{key} must be a pure function"
+  return (key, args, result)
+
+private def contractPredicate (e : Expr) (role : String) (expected : List Ty) : M String := do
+  let (key, args, result) ← contractFn e
+  if args != expected || result != .bool then
+    let names ← expected.mapM showTy
+    err e.sp s!"contract {role} must be fn({", ".intercalate names}) -> Bool"
+  return key
+
+private def resolveContracts (e : Expr) : M (List Contract) := do
+  let msg := "contracts requires a nonempty list of triples"
+  let .seq items := e.k | err e.sp msg
+  if items.isEmpty then err e.sp msg
+  let mut requests : List Contract := []
+  for item in items do
+    let .tuple [f, p, q] := item.k
+      | err item.sp "expected a contract triple (subject, admission, promise)"
+    let (subject, args, result) ← contractFn f
+    if requests.any (·.subject == subject) then err f.sp "duplicate contract for this function"
+    if args != [.bv false 8] then err f.sp "experimental contracts require one u8 input"
+    let admission ← contractPredicate p "admission" args
+    let promise ← contractPredicate q "promise" (args ++ [result])
+    requests := { subject, admission, promise } :: requests
+  return requests.reverse
+
+/-- What `expect` can name, plus the separate contract requests. -/
 structure ModelInfo where
+  contracts : List Contract := []
   deadlock : Bool := true
   assumptions : List String := []
   invariants : List String := []
@@ -1055,7 +1099,8 @@ def noStates (settings : List (String × Expr)) (refinements : List Refinement) 
   return ("init (no states)", "next (no states)", .def_ state)
 
 /-- `lower_model`. -/
-def lowerModel : M Unit := do
+def lowerModel (experimental : Bool) : M ModelInfo := do
+  let mut info : ModelInfo := {}
   let model := (← get).model
   let mut settings : List (String × Expr) := []
   let mut spec : Option Path := none
@@ -1063,6 +1108,10 @@ def lowerModel : M Unit := do
   for e in model.entries do
     match e with
     | .set k v _ =>
+      if k.text == "contracts" then
+        unless experimental do err k.span "contracts requires --experimental-contract-feasibility"
+        info := { info with contracts := ← resolveContracts v }
+        continue
       if !settingKeys.contains k.text then
         err k.span s!"a model has no setting {k.text}; it has {", ".intercalate settingKeys}, spec and refines"
       if (settings.lookup k.text).isSome then err k.span s!"{k.text} is set twice"
@@ -1074,7 +1123,6 @@ def lowerModel : M Unit := do
       if !refinements.isEmpty then err sp "refines is set twice"
       refinements := rs
     | _ => pure ()
-  let mut info : ModelInfo := {}
   let behaviorOf : Option (List (String × Expr) × Nat × SpecItem) ← match spec with
     | some p => do
       for key in ["init", "next", "fairness"] do
@@ -1188,6 +1236,7 @@ def lowerModel : M Unit := do
   if let some v := settings.lookup "expect" then
     let x ← expectSetting v info
     modify fun s => { s with expect := x }
+  return info
 
 /-- `mark_recursion`: no action reaches itself through the actions it steps or asks `enabled`
 about, directly or through functions. -/
@@ -1211,9 +1260,9 @@ def markRecursion : M Unit := do
     unless loopDone do throw { span := default, msg := "check: a loop ran past checkDepth rounds" }
 
 /-- `Lowerer::run`, after `resolve_model` and the units. -/
-def run : M Unit := do
+def run (experimental : Bool) : M ModelInfo := do
   declareTypes
-  declareConsts
+  declareConsts experimental
   checkGivens
   defineTypes
   declareCallables
@@ -1221,13 +1270,54 @@ def run : M Unit := do
   declareSpecs
   let errors := (← defineConsts) ++ (← defineCallables)
   if let some d ← firstError errors then throw d
-  inUnit 0 lowerModel
+  let info ← inUnit 0 (lowerModel experimental)
   if let some d ← firstError (← drainPending) then throw d
   markRecursion
+  return info
+
+/-- F0026 needs the declaration checks from effects::check_decl and
+Effects::conforms even for operations the counter never calls. Inspect the
+lifted file, where the interface still exists and its Self names the trait. -/
+private def checkContractHandler (file : File) (decl : InterfaceItem) (handler : Ident) :
+    Except Diag Unit := do
+  let iface := decl.name.text
+  let h := handler.text
+  unless file.items.any (fun | .struct s => s.name.text == h | _ => false) do
+    throw { span := handler.span, msg := s!"the handler of {iface} must be a struct" }
+  let methods := file.items.flatMap fun
+    | .impl i => if i.ty.text == h then i.items else []
+    | _ => []
+  let want := fun t => Pure.tyText (Effects.ty { map := [(iface, h)] } t)
+  let actual := fun t => Pure.tyText (Effects.selfTo h t)
+  let isIface := fun t => Pure.tyText t == iface
+  let mut seen := []
+  for op in decl.ops do
+    let name := op.name.text
+    if seen.contains name then
+      throw { span := op.name.span, msg := s!"{iface} has two operations {name}" }
+    seen := name :: seen
+    if op.read then
+      if (Pure.walkTy checkDepth #[] op.ret).any isIface then
+        throw { span := op.span, msg := s!"a read of {iface} gives a value" }
+    else
+      let pair := match op.ret with
+        | .mk (.tuple [first, _]) _ => op.selfParam.isSome && isIface first
+        | _ => false
+      unless op.kind == .action && !op.spec && (isIface op.ret || pair) do
+        throw { span := op.span, msg := s!"an operation returns {iface}, or {iface} and a result" }
+    let some f := methods.find? (·.name.text == name)
+      | throw { span := handler.span,
+                msg := s!"{h} has no {if op.read then "function" else "action"} {name} of {iface}" }
+    let params := op.params.map (want ∘ Pure.paramTy)
+    unless f.kind == op.kind && f.isSpec == op.spec &&
+        f.selfParam.isSome == op.selfParam.isSome &&
+        (!op.read || f.selfParam.any (·.mode == .borrow)) &&
+        f.params.map (actual ∘ Pure.paramTy) == params && actual f.ret == want op.ret do
+      throw { span := f.name.span, msg := s!"{h}::{name} must be declared with the signature from {iface}" }
 
 /-- Whether `lower.rs` accepts `model` of the graph's entry, every constant bound: `ok`, or the
 first error `check` finds. -/
-def checkModel (g : Graph) (model : String) (record : Bool := false) : Except Diag St := do
+def checkModelInfo (g : Graph) (model : String) (record experimental : Bool) : Except Diag (ModelInfo × St) := do
   let some entry := g.files.head? | throw { span := default, msg := "no entry file" }
   let diag := fun (d : Effects.Diag) => ({ file := d.file, span := d.span, msg := d.msg } : Diag)
   -- The dump is the parser's tree: pure traits are read away here, and effect traits lifted
@@ -1236,16 +1326,23 @@ def checkModel (g : Graph) (model : String) (record : Bool := false) : Except Di
   let resolved ← (Effects.resolve ast (some model)).mapError diag
   let rm ← resolveModel resolved model
   let units ← mkUnits resolved g
-  let (_, st) ← run.run { units, model := rm, record }
-  if !record then return st
+  let (info, st) ← (run experimental).run { units, model := rm, record }
+  if !record && !experimental then return (info, st)
   -- The bound interfaces, for the effect form: `resolve` has replaced them by their handlers.
   -- Their operations: a read (`&self`) or `spec fn` leaves the handler as it is.
   let lifted := (Effects.lift ast).getD ast
   let ifaces := lifted.items.filterMap fun | .interface i => some i | _ => none
-  let effects := (Effects.bindings lifted (some model)).filterMap fun (i, h) =>
-    (ifaces.find? (·.name.text == i.text)).map fun d => (i.text, h.text,
-      (d.ops.filter fun o => !o.read && !o.spec).map (·.name.text))
-  return { st with effects }
+  let handlers := (Effects.bindings lifted (some model)).filterMap fun (i, h) =>
+    (ifaces.find? (·.name.text == i.text)).map (·, h)
+  if experimental then
+    for (decl, h) in handlers do checkContractHandler lifted decl h
+  let effects := handlers.map fun (d, h) => (d.name.text, h.text,
+    (d.ops.filter fun o => !o.read && !o.spec).map (·.name.text))
+  return (info, { st with effects })
+
+/-- Ordinary consumers cannot silently accept an experimental request. -/
+def checkModel (g : Graph) (model : String) (record : Bool := false) : Except Diag St :=
+  (checkModelInfo g model record false).map Prod.snd
 
 /-- Every recorded expression's file, span and type, shown as `lower.rs` shows types. -/
 def typedText (st : St) : Array (String × Nat × Nat × String) :=

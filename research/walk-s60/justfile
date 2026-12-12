@@ -1,0 +1,23 @@
+default:
+    @just --list
+
+# Experimental clean-model S60 preflight. Scratch contains the reviewed release receipt.
+capture scratch flag repo="/Users/vera/github/conformance-testbed":
+    @python3 -B s60.py "{{flag}}" "{{scratch}}" "{{repo}}"
+
+test:
+    python3 -B test_s60.py
+
+# Experimental end-to-end comparison with the frozen S60 capture.
+verify scratch flag repo="/Users/vera/github/conformance-testbed":
+    #!/bin/bash
+    set -euo pipefail
+    output=$(mktemp)
+    trap 'rm -f "$output"' EXIT
+    SPOCK_VM=invalid SPOCK_WALK_ARGS=--bogus just capture "{{scratch}}" "{{flag}}" "{{repo}}" > "$output"
+    cmp walks.jsonl "$output"
+    shasum -a 256 "$output"
+
+# Experimental recipe controls. An optional revision selects a detached runner.
+control scratch flag case revision="." repo="/Users/vera/github/conformance-testbed":
+    @python3 -B controls.py "{{flag}}" "{{scratch}}" "{{case}}" "{{revision}}" "{{repo}}"

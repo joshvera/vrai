@@ -129,6 +129,13 @@ theorem pruned_rejected : ¬ ConstrainedRefines model Flip.spec done := by
 /-- The safety half holds. -/
 theorem pruned_safeC : SafeC model := verifyCK_sound (fuel := 10) (by decide +kernel)
 
+-- Flip starts at false. Reversing the constraint excludes its only initial state.
+private def excluded : Model := { model with constraints := [done] }
+
+example : verifyCK excluded 10 = false := by decide +kernel
+#guard !verifyCN excluded
+#guard verifyCN model
+
 /-- So does machine closure, by the sub-action rule: the fairness action is `next`. -/
 theorem pruned_machineClosedC : MachineClosedC model :=
   machineClosedC_of_steps fun a ha s s' _ h => by

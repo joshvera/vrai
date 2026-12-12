@@ -1,0 +1,6 @@
+struct State { }
+impl State {
+    action init() -> State { State { } }
+    action next(self) -> State { self }
+}
+model zero { init = State::init; next = State::next; }

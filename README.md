@@ -9,7 +9,7 @@ Vrai is a fork of [spock](https://github.com/leostera/spock). It adds two things
    reaches the environment through the trait, uses each value once, and commits before it
    can fail, so swapping the network does not change what the rest of the model means.
 2. **A meaning in Lean.** The `.spock` language and the effects are given a semantics in
-   Lean 4, and Lean computes verdicts for `.spock` files from that semantics and proves them.
+   Lean 4. Lean can prove specific verdicts about the resulting models.
 
 The goal: you can rely on spock's answers up to the documented semantics of the language
 it reads and the language it checks. [What is proved](#what-is-proved-and-what-is-not)
@@ -52,10 +52,12 @@ in `spock trace` logs. The full example is
 
 ## What is proved, and what is not
 
-- **Proved in Lean,** with no `sorry`, for each model CI runs: safety, liveness under
-  fairness, refinement, and violations, computed in Lean from the model's elaborated
-  meaning ([`formal/Pipeline`](formal/Pipeline/README.md)). The search and symmetry reduction are proved
-  once for all models. For exported IR accepted by
+- **Proved in Lean** for selected models and claims in [Pipeline](formal/Pipeline/README.md).
+  These include safety, violations, liveness under fairness and refinement. A safety
+  verdict can leave temporal claims open. Aggregate temporal success requires safety,
+  machine closure, modelled fairness, no state or step constraints and every requested
+  property translated and proved for the reported model. Lean proves the soundness
+  of the checker and symmetry reduction once for all models. For exported IR accepted by
   [the lowering check](docs/F0020-lowering-validation.md), Lean proves that safety in the IR
   semantics implies safety of the typed model. The theorem applies to every accepted pair. A verdict about a
   `.spock` file uses `native_decide`, which also trusts Lean's compiler: the front end's
@@ -63,11 +65,10 @@ in `spock trace` logs. The full example is
 - **Trusted:** Lean's kernel, the Typed TLA semantics, spock's parser and syntax-tree
   export, and the typed translator (`formal/Surface`'s `check` and `Pipeline/Surface/Tr`) as
   the definition of what a `.spock` file means. Each model it gives is well typed by
-  construction.
-- **Tested, not proved:** the `spock` binary itself. Its Rust search, compiler and cache are
-  not verified. CI diffs Lean's elaboration against spock's IR state by state, and Lean's
-  verdicts against spock's, on the corpus, the effect examples and source mutants. A pass
-  from `spock check` is evidence that the two agree, not a theorem.
+  construction. Acceptance requires checking, typed translation and handle discipline.
+- **Tested:** CI compares selected Rust and Lean results, including sampled IR evaluations.
+  A passing `spock check` alone establishes no agreement with Lean. The Rust binary,
+  compiler and cache remain unverified.
 - **Not covered:** language features the translator does not accept yet, and anything about the
   real system beyond the runs you log for `spock trace`.
 

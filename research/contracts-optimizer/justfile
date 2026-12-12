@@ -1,0 +1,8 @@
+set positional-arguments
+
+# Experimental F0026 optimizer observations. One private build directory for both runs.
+experimental scratch="":
+    PYTHONOPTIMIZE=2 python3 run.py --experimental "$1"
+
+fmt:
+    rustfmt --edition 2024 --check probe.rs red.rs

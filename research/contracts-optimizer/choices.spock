@@ -1,0 +1,34 @@
+// The zero arm marks entry for the VM coverage probe.
+fn bump(x: u8) -> u8 { if x == 0u8 { 1u8 } else { x + 1u8 } }
+fn room(x: u8) -> Bool { x < 255u8 }
+fn raised(x: u8, y: u8) -> Bool { y == x + 1u8 }
+fn ready() -> Bool { bump(0u8) == 1u8 }
+
+struct State { i: Int, ok: Bool }
+impl State {
+    action init() -> State { State { i: -1, ok: false } }
+    action direct(self) -> State {
+        any i in 0..=1 {
+            let y = bump(0u8);
+            State { i: i, ok: y == 1u8 }
+        }
+    }
+    action guarded(self) -> State {
+        any i in 0..=1 {
+            require ready();
+            State { i: i, ok: true }
+        }
+    }
+    action disabled(self) -> State {
+        if self.ok {
+            Self { ..self, ok: bump(255u8) == 0u8 }
+        } else { self }
+    }
+}
+model direct {
+    init = State::init;
+    next = State::direct;
+    contracts = [(bump, room, raised)];
+}
+model guarded { ..direct; next = State::guarded; }
+model disabled { ..direct; next = State::disabled; }

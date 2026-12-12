@@ -105,17 +105,24 @@ def propsLine (fe : Frontend) (model : String) : String × Bool :=
     | .error e => ((Json.mkObj [("search", e)]).compress, false)
     | .ok S =>
       let t : Pipeline.VTree := Pipeline.Tree.ofList S
+      let ok := propsOn r S
+      -- Aggregate success already establishes each property. On failure, keep
+      -- individual results only when the shared prerequisites still hold.
+      let blocked := if ok then none else propsBlocker r t
       let each := r.props.map fun (n, φ) =>
-        let v := if Pipeline.checkProp r.model t (S.length + 1) φ then "holds" else
-          match φ.goals r.model (fun _ => none) with
-          | none => "not a checked shape"
-          | some _ => "not shown"
+        let v := if blocked.isSome then "not shown"
+          else if ok || Pipeline.checkPropIn r.model t (S.length + 1) φ then "holds"
+          else match φ.goals r.model (fun _ => none) with
+            | none => "not a checked shape"
+            | some _ => "not shown"
         Json.mkObj [("property", n), ("verdict", v)]
       let errs := r.propErrs.map fun (n, e) =>
         Json.mkObj [("property", n), ("verdict", s!"not modelled: {e}")]
-      let ok := propsOn r S
-      ((Json.mkObj [("model", model), ("states", S.length), ("ok", ok),
-        ("properties", Json.arr (each ++ errs).toArray)]).compress, ok)
+      let why := if ok || blocked.isSome || Pipeline.checkTreeC r.model t then blocked
+        else some "safety not shown"
+      let fields := [("model", toJson model), ("states", toJson S.length), ("ok", toJson ok),
+        ("properties", Json.arr (each ++ errs).toArray)]
+      ((Json.mkObj (fields ++ why.toList.map fun e => ("why", toJson e))).compress, ok)
 
 def Tally.report (t : Tally) : Json :=
   Json.mkObj [("states", t.states), ("sampled", t.sampled), ("truncated", t.truncated),
@@ -149,11 +156,11 @@ def levelsC (M : Pipeline.Model) (limit : Nat := 1000000) : Except String (List 
 
 /-- A model's safety verdict, to compare with `spock check --json` on the same file: what
 `pipeline verdict` prints. `safe` is `SafeC` by `checkTreeC_sound` on the searched states, with
-their count, the transitions generated from them and the depth; `unsafe` is `¬ SafeC` by
-`refuteCB_sound` (an invariant, an assumption, a step property, a deadlock or an erring
-step); `unknown` is neither within the search's limits; `no_states`, with whether the
-assumptions hold, for a model without initial states. `ignored` lists what `SafeC` does
-not speak about (liveness, refinement, symmetry, `expect`). -/
+their count, generated transitions and depth, and a root by `hasInitC_iff`. `unsafe` is
+`¬ SafeC` by `initialChecksC_complete` or `refuteCB_sound`. `unknown` is neither within the
+search limits. `no_states` reports the assumptions of a model without behavior. `empty_init`
+is a hard error outside the safety verdicts. `ignored` lists what `SafeC` does not speak
+about (liveness, refinement, symmetry, `expect`). -/
 def verdictLine (fe : Frontend) (model : String) : Json :=
   match fe.meaning model with
   | .error e => Json.mkObj [("model", Json.str model), ("rejected", Json.str e)]
@@ -163,12 +170,13 @@ def verdictLine (fe : Frontend) (model : String) : Json :=
     let refuted := fun (why : String) =>
       if Pipeline.refuteCB M then Json.mkObj (base ++ [("verdict", Json.str "unsafe")])
       else Json.mkObj (base ++ [("verdict", Json.str "unknown"), ("why", Json.str why)])
-    let i := M.evA (fun _ => none) M.init
-    -- A model without states (only assumptions): `SafeC` needs an initial state, so the
-    -- verdict is the assumptions' values, what spock checks of such a model.
-    if !i.2 && i.1.isEmpty then
+    if r.assumptionsOnly then
       Json.mkObj (base ++ [("verdict", Json.str "no_states"),
-        ("assumptions", toJson (M.assumes.all fun φ => Pipeline.isTrue (M.ev (fun _ => none) φ)))])
+        ("assumptions", toJson (Pipeline.verifyAssumed M))])
+    else if !Pipeline.initialChecksC M then
+      Json.mkObj (base ++ [("verdict", Json.str "unsafe")])
+    else if (Pipeline.initsC M).isEmpty then
+      Json.mkObj (base ++ [("verdict", Json.str "empty_init")])
     else
     match levelsC M with
     | .error e => refuted e

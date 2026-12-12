@@ -8,15 +8,15 @@
   (`docs/F0018-verified-pipeline-plan.md`, "M12 status"). §2 is kept as the record. Still
   current: effects (§1), effect traces (§3), the walk diff, and `spock check --certificate`
   (version 3, JSON), which F0016's Spock/TLC differential reads.
-- Reviews (Fable, `research/effects-certs/` in the project files): rev 1 3/5; rev 2 3.5/5;
-  rev 2.4 3.5/5 (§1 2.5, §2 4.5, §3 3.5). Rev 2.5 applies rev 2.4's changes 1 to 5: opacity
+- Reviews (Fable, `research/effects-certs/` in the project files, revs 1, 2 and 2.4).
+  Rev 2.5 applies rev 2.4's changes 1 to 5: opacity
   and linearity close over every name of the state, §3's rules are enforced, §2 is one text,
-  `certify_total`, CI negatives. Rev 2.5 re-review 4/5 (§1 3.5, §2 4.5, §3 4); rev 2.6
+  `certify_total`, CI negatives. After the rev 2.5 re-review, rev 2.6
   applies its changes 1 to 4 (below, marked rev 2.6) and re-vendors the leslie-sim checker
   with `segFair` required of strong pairs only. Rev 2.7 closes the three items rev 2.6 left
   open: a typed opacity and linearity check on the IR that fails closed, an effect model's
   certificate in CI, and scale (format version 3, chunked checking with
-  `certifyChunk_all`). Rev 2.7 review 4.5/5 (§1 4.5, §2 4, §3 4.5); rev 2.8 applies its fixes 1 to 6 (typed check closed over actions, `enabled` and interfaces; mutants ported to v3).
+  `certifyChunk_all`). Rev 2.8 applies the rev 2.7 review’s fixes 1 to 6 (typed check closed over actions, `enabled` and interfaces; mutants ported to v3).
 - Author: Josh Vera
 - Date: 2026-12-08
 - Builds on: [F0013](F0013-composed-semantics.md) (Lean step layer), `docs/user-effects.md`

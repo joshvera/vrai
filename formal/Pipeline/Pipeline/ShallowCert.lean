@@ -78,9 +78,12 @@ def Inv (s : Val) : Prop := ∃ x, s = P.enc x ∧ P.C x ∧ P.I x
 def safeCertC : SafeCertC M where
   Inv := P.Inv
   global := by
-    refine ⟨⟨P.assumes, P.init_err, _, List.head_mem P.init_ne⟩, fun s hs => ?_⟩
-    obtain ⟨x, rfl, hC, -⟩ := P.init_inv s hs
-    simp [Model.InitOk, P.stateIn_eq, hC]
+    have admitted (s : Val) (hs : M.Init s) : M.stateIn s = some true := by
+      obtain ⟨x, rfl, hC, -⟩ := P.init_inv s hs
+      simp [P.stateIn_eq, hC]
+    have hs := List.head_mem P.init_ne
+    exact ⟨⟨P.assumes, P.init_err, _, hs⟩, ⟨_, hs, admitted _ hs⟩,
+      fun s h => by simp [Model.InitOk, admitted s h]⟩
   init := fun s hs => P.init_inv s hs.1
   step := fun s s' hs hN => by
     obtain ⟨x, rfl, hC, hI⟩ := hs

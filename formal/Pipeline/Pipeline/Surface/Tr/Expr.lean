@@ -132,6 +132,35 @@ held to the type's range. -/
 def bvLitAt {Φ : FnTyEnv} {Γ : TyEnv} (s : Signedness) (w : IntWidth) (n : Int) : STm Φ Γ :=
   ⟨.bv s w, Tm.bvLit s w n⟩
 
+/-- Count a range without building it. Compare before the checked subtraction: even
+`MAX..MIN` is empty. Never form the predecessor of an exclusive upper bound. -/
+def rangeLen {Φ Γ} (lo hi : Tm Φ Γ .int) (inclusive : Bool) : E (Tm Φ Γ .int) := do
+  let x := "__bounds"
+  let t := Ty.pair .int .int
+  let v ← varAt (Φ := Φ) (Γ := Γ.extend x t) x t
+  let l := Tm.fst v
+  let h := Tm.snd v
+  let d := Tm.sub h l
+  return Tm.letIn x (Tm.pair lo hi)
+    (Tm.ite (Tm.lt h l) (Tm.intLit 0) (if inclusive then Tm.add d (Tm.intLit 1) else d))
+
+/-- Like spock's membership test, evaluate the element and both bounds once, before
+short-circuiting the comparisons. In particular an erroneous upper bound still errs. -/
+def rangeMem {Φ Γ} (a lo hi : Tm Φ Γ .int) (inclusive : Bool) : E (Tm Φ Γ .bool) := do
+  -- Keep the literal normal form of rangeExcl and the proved IR lift.
+  let (hi, inclusive) := match inclusive, hi.e with
+    | false, .intLit k =>
+      if inI64b k && inI64b (k - 1) then (Tm.intLit (k - 1), true) else (hi, false)
+    | _, _ => (hi, inclusive)
+  let x := "__range"
+  let t := Ty.pair .int (.pair .int .int)
+  let v ← varAt (Φ := Φ) (Γ := Γ.extend x t) x t
+  let n := Tm.fst v
+  let l := Tm.fst (Tm.snd v)
+  let h := Tm.snd (Tm.snd v)
+  return Tm.letIn x (Tm.pair a (Tm.pair lo hi))
+    (Tm.and (Tm.le l n) (if inclusive then Tm.le n h else Tm.lt n h))
+
 -- One command for the whole block: its match compilation outgrows the default budget.
 set_option maxHeartbeats 1000000 in
 mutual
@@ -506,6 +535,9 @@ def trBinary : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → _root_.Surface
       let b ← trAt fuel Φ Γ cx (.set t) r
       return ⟨.set t, if op == .union then Tm.setUnion a b else Tm.setInter a b⟩
     | .in_ =>
+      if let .mk (.range lo hi inclusive) _ := r then
+        return ⟨.bool, ← rangeMem (← trAt fuel Φ Γ cx .int l)
+          (← trAt fuel Φ Γ cx .int lo) (← trAt fuel Φ Γ cx .int hi) inclusive⟩
       let b ← tr fuel Φ Γ cx r
       match b.ty with
       | .set t => return ⟨.bool, Tm.mem (← trAt fuel Φ Γ cx t l) (← b.at (.set t) "a set")⟩
@@ -870,6 +902,9 @@ def trMethod : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → _roo
   | 0, _, _, _, _, _, _ => fuelErr
   | fuel + 1, Φ, Γ, cx, recv, m, args => do
     readsHandler cx (← cx.checkTy recv.sp)
+    if let .mk (.range lo hi inclusive) _ := recv then
+      if m.text == "len" then
+        return ⟨.int, ← rangeLen (← trAt fuel Φ Γ cx .int lo) (← trAt fuel Φ Γ cx .int hi) inclusive⟩
     let r ← tr fuel Φ Γ cx recv
     if let some (.fn key) := cx.resAtRec cx.unit m.span then
       return ← inlineFn fuel Φ Γ cx key (some r) (some recv) args

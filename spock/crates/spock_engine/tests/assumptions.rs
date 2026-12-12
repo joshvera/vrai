@@ -114,9 +114,9 @@ fn an_assumption_that_fails_is_an_error_where_it_fails() {
 }
 
 #[test]
-fn a_model_without_initial_states_checks_only_its_assumptions() {
+fn a_false_assumption_precedes_an_empty_init_error() {
     let holds = check_both(&assuming("none", &["positive"]));
-    assert_eq!(holds.outcome, Outcome::Ok);
+    assert!(matches!(holds.outcome, Outcome::Error { .. }), "{holds:?}");
     assert_eq!((holds.distinct, holds.generated, holds.depth), (0, 0, 0));
     let fails = check_both(&assuming("none", &["even"]));
     assert_eq!(fails.outcome, Outcome::AssumptionViolated { name: "even".into() });

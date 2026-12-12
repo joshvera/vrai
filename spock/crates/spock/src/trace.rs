@@ -14,6 +14,7 @@ use spock_report::{
 use crate::{SPEC_ERROR, in_color, load, load_with_root, location};
 
 mod drive;
+mod package;
 mod session;
 
 /// What `spock trace` exits with: one meaning a code, the table in RFD0008 (the report).
@@ -81,6 +82,10 @@ enum Verb {
     /// the run as it goes, with a test library on stdin and stdout; or print each seed's
     /// inputs (`--plans`) for `check` to judge the runs afterwards.
     Drive(drive::DriveArgs),
+    /// Experimental. Seal a captured failure after the host receives done and waits for
+    /// both processes. Read the trusted host receipt as JSON from stdin.
+    #[command(hide = true)]
+    ExperimentalFinalize { dir: PathBuf },
 }
 
 /// Runs `spock trace`'s verb.
@@ -88,6 +93,7 @@ pub fn command(command: TraceCommand) -> ExitCode {
     match (command.verb, command.check) {
         (Some(Verb::Check(args)), _) | (None, Some(args)) => run(args),
         (Some(Verb::Drive(args)), _) => drive::run(args),
+        (Some(Verb::ExperimentalFinalize { dir }), _) => package::finalize(&dir),
         (None, None) => {
             eprintln!("error: spock trace needs a spec: spock trace check SPEC TRACE");
             ExitCode::from(SPEC_ERROR)
@@ -132,10 +138,9 @@ pub struct TraceArgs {
     /// `finish`.
     #[arg(long, hide = true, conflicts_with_all = ["trace", "log", "strict", "depth_first"])]
     session: bool,
-    /// Check the run as it happens: read its lines on stdin as the system writes them, and
-    /// answer each with a line of JSON on stdout, `{"outcome": {"kind": "took", ..}}` or the
-    /// report that ends the check. At the end of stdin, the run's report (with the coverage
-    /// gates) and its exit code.
+    /// Check nonblank stdin lines as they arrive. Print a JSON answer for each,
+    /// stopping on failure. Clean EOF triggers the final report and coverage checks.
+    /// A read error ends the check with an error (150), even after a matching prefix.
     #[arg(long, conflicts_with_all = ["trace", "log", "strict", "depth_first", "session"])]
     stream: bool,
     /// With --session, how many values its runs may intern before a `reset` opens a new

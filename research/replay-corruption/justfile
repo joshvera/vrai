@@ -1,0 +1,49 @@
+m1 := "/Users/vera/github/vrai/.worktrees/review/replay-m1"
+revision := "25262363550c9493ae3e7e62c82b80d14e227983"
+target := "/private/tmp/vrai-replay-corruption-2526236"
+binary := target / "debug/spock"
+python := "/Users/vera/.local/share/mise/installs/python/latest/bin/python3"
+
+default:
+    @just --list
+
+reviewed:
+    test "$(git -C {{m1}} rev-parse HEAD)" = {{revision}}
+    test -z "$(git -C {{m1}} status --porcelain)"
+
+build: reviewed
+    cd {{m1}}/spock && cargo +1.97 build --offline --locked --bin spock --target-dir {{target}} --config profile.dev.debug=0
+    shasum -a 256 {{binary}}
+
+interpreter:
+    @echo "c8a41706db062af069cf32b388a29eb2879b810d2d8dd4a5fd5bda3d163132ac  {{python}}" | shasum -a 256 -c -
+
+experimental-capture destination: reviewed interpreter
+    {{python}} -B capture.py --experimental {{binary}} {{m1}} {{revision}} {{quote(destination)}}
+
+experimental: interpreter
+    {{python}} fixtures.py --experimental --binary {{binary}}
+
+experimental-export destination: interpreter
+    {{python}} fixtures.py --experimental --export {{quote(destination)}}
+
+# Sol's mislabeled seed must fail before either batch or export produces a case.
+experimental-regression: interpreter
+    #!/bin/sh
+    set -eu
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    cp -R sealed variants fixtures.py "$tmp/"
+    cd "$tmp"
+    cp variants/terminal/manifest.json variants/seed/manifest.json
+    reject() {
+        if PYTHONOPTIMIZE=2 {{python}} fixtures.py --experimental "$@" >out 2>err; then
+            echo "accepted terminal overlay as seed" >&2
+            exit 1
+        fi
+        grep -Fx 'ValueError: seed: unexpected mutation in manifest.json' err
+        test ! -s out
+        test ! -e export
+    }
+    reject --binary {{binary}}
+    reject --export export

@@ -1,0 +1,24 @@
+name: property inventory
+# Compare the whole proposed change even when the expensive pipeline is
+# memoized. Its key excludes docs/, including the headline claim manifest.
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: check headline coverage against the target before the change
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python3 ci/elabdiff.py props-inventory --base "$BASE"

@@ -1,0 +1,17 @@
+const FLAG: Bool;
+struct State { b: Bool }
+impl State {
+    action init() -> State { State { b: FLAG } }
+    action next(self) -> State { self }
+    fn off(self) -> Bool { !self.b }
+    fn stable(self, next: State) -> Bool { self.b == next.b }
+    fn stays() -> Temporal { always(State::off) }
+}
+model full {
+    const FLAG = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::off];
+    step_properties = [State::stable];
+    properties = [State::stays];
+}

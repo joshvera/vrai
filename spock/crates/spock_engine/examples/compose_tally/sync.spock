@@ -1,0 +1,280 @@
+// Device 0 is A, device 1 is B. Counts are cumulative, so a snapshot is its own ID.
+type Device = 0..2;
+
+type Count = 0..=3;
+
+type Update = 1..=3;
+
+type Message = (Device, Update);
+
+trait Store {
+    action new() -> Self;
+    action merge(self, d: Device, c: Count) -> Self;
+    fn count(&self, d: Device) -> Count;
+    fn total(&self) -> Int;
+}
+
+struct Tally {
+    total: Int,
+    counts: Seq<Count>,
+}
+
+impl Store for Tally {
+    action new() -> Tally {
+        Tally { total: 0, counts: [0, 0] }
+    }
+
+    action merge(self, d: Device, c: Count) -> Tally {
+        let old = self.counts[d];
+        let merged = {old, c}.max();
+        Tally { total: self.total + merged - old, counts: self.counts.update(d, merged) }
+    }
+
+    fn count(&self, d: Device) -> Count {
+        self.counts[d]
+    }
+
+    fn total(&self) -> Int {
+        self.total
+    }
+}
+
+trait Net {
+    action new() -> Self;
+    action enqueue(self, m: Message) -> Self;
+    action receive(self, m: Message) -> Self;
+    action lose(self, m: Message) -> Self;
+    fn contains(&self, m: Message) -> Bool;
+}
+
+struct Fifo {
+    pending: Seq<Message>,
+}
+
+impl Net for Fifo {
+    action new() -> Fifo {
+        Fifo { pending: [] }
+    }
+
+    action enqueue(self, m: Message) -> Fifo {
+        Fifo { pending: self.pending.push(m) }
+    }
+
+    action receive(self, m: Message) -> Fifo {
+        require self.pending.len() > 0;
+        require self.pending.head() == m;
+        Fifo { pending: self.pending.tail() }
+    }
+
+    action lose(self, m: Message) -> Fifo {
+        require false;
+        self
+    }
+
+    fn contains(&self, m: Message) -> Bool {
+        m in self.pending.elements()
+    }
+}
+
+struct Lossy {
+    pending: Set<Message>,
+}
+
+impl Net for Lossy {
+    action new() -> Lossy {
+        Lossy { pending: {} }
+    }
+
+    action enqueue(self, m: Message) -> Lossy {
+        Lossy { pending: self.pending | {m} }
+    }
+
+    action receive(self, m: Message) -> Lossy {
+        require m in self.pending;
+        Lossy { pending: self.pending - {m} }
+    }
+
+    action lose(self, m: Message) -> Lossy {
+        require m in self.pending;
+        Lossy { pending: self.pending - {m} }
+    }
+
+    fn contains(&self, m: Message) -> Bool {
+        m in self.pending
+    }
+}
+
+struct State {
+    store: any Store,
+    // Independent maximum for each device, including direct submissions.
+    delivered: Seq<Count>,
+    local: Seq<Count>,
+    sent: Seq<Count>,
+    ack: Seq<Count>,
+    display: Seq<Int>,
+    // History for the display invariant. Neither history field is a driver input.
+    peak: Seq<Int>,
+    net: any Net,
+}
+
+impl State {
+    action init() -> State {
+        let store = Store::new();
+        let net = Net::new();
+        State {
+            store,
+            delivered: [0, 0],
+            local: [0, 0],
+            sent: [0, 0],
+            ack: [0, 0],
+            display: [0, 0],
+            peak: [0, 0],
+            net,
+        }
+    }
+
+    fn record(self, d: Device, c: Count) -> Seq<Count> {
+        if c > self.delivered[d] { self.delivered.update(d, c) } else { self.delivered }
+    }
+
+    action submit(self, d: Device, c: Count) -> State {
+        let delivered = self.record(d, c);
+        let store = self.store.merge(d, c);
+        State {
+            ..self,
+            store,
+            delivered,
+        }
+    }
+
+    action submissions(self) -> State {
+        any d: Device {
+            any c: Count {
+                self.submit(d, c)
+            }
+        }
+    }
+
+    action increment(self, d: Device) -> State {
+        require self.local[d] < 3;
+        State {
+            ..self,
+            local: self.local.update(d, self.local[d] + 1),
+        }
+    }
+
+    action send(self, d: Device) -> State {
+        let c = self.local[d];
+        require c > self.sent[d];
+        let net = self.net.enqueue((d, c));
+        State {
+            ..self,
+            net,
+            sent: self.sent.update(d, c),
+        }
+    }
+
+    action retry(self, d: Device) -> State {
+        let c = self.sent[d];
+        require c > self.ack[d];
+        require !self.net.contains((d, c));
+        let net = self.net.enqueue((d, c));
+        State {
+            ..self,
+            net,
+        }
+    }
+
+    action deliver(self, d: Device, c: Update) -> State {
+        let delivered = self.record(d, c);
+        let net = self.net.receive((d, c));
+        let store = self.store.merge(d, c);
+        State {
+            ..self,
+            net,
+            store,
+            delivered,
+            ack: self.ack.update(d, store.count(d)),
+            peak: self.peak.update(d, {self.peak[d], store.total()}.max()),
+            display: self.display.update(d, store.total()),
+        }
+    }
+
+    action drop(self, d: Device, c: Update) -> State {
+        let net = self.net.lose((d, c));
+        State {
+            ..self,
+            net,
+        }
+    }
+
+    action refresh(self, d: Device) -> State {
+        State {
+            ..self,
+            peak: self.peak.update(d, {self.peak[d], self.store.total()}.max()),
+            display: self.display.update(d, self.store.total()),
+        }
+    }
+
+    action next(self) -> State {
+        any d: Device {
+            self.increment(d),
+            self.send(d),
+            self.retry(d),
+            any c: Update { self.deliver(d, c), self.drop(d, c) },
+            self.refresh(d),
+        }
+    }
+
+    fn exact_tally(self) -> Bool {
+        self.store.total() == self.delivered[0] + self.delivered[1]
+        && all d: Device {
+            self.store.count(d) == self.delivered[d]
+        }
+    }
+
+    fn consistent_clients(self) -> Bool {
+        all d: Device {
+            self.ack[d] == self.delivered[d]
+            && self.ack[d] <= self.sent[d]
+            && self.sent[d] <= self.local[d]
+            && self.display[d] <= self.store.total()
+        }
+    }
+
+    fn display_never_falls(self) -> Bool {
+        self.display == self.peak
+    }
+}
+
+model protocol {
+    type Store = Tally;
+    type Net = Lossy;
+    init = State::init;
+    next = State::submissions;
+    invariants = [State::exact_tally];
+}
+
+model server {
+    ..protocol;
+}
+
+model fifo {
+    ..protocol;
+    type Net = Fifo;
+    next = State::next;
+    invariants = [
+        State::exact_tally,
+        State::consistent_clients,
+        State::display_never_falls,
+    ];
+}
+
+model lossy {
+    ..fifo;
+    type Net = Lossy;
+}
+
+model system {
+    ..lossy;
+}

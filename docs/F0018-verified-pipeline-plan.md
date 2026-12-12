@@ -1,6 +1,6 @@
 # Verified verdicts for Spock models: plan, rev 5
 
-Dec 9, 2026. Repo `joshvera/vrai`, branch `claude/project-thread-yjr7wr` (package `formal/Pipeline`, CI `pipeline.yml`), off main 59dfb84 (rebased onto current main in M1; PR 25 has since merged), Lean 4.36. Earlier revisions and their reviews are beside this file: rev 1 3/5, rev 2 4/5, rev 3 4/5, rev 4 4/5.
+Dec 9, 2026. Repo `joshvera/vrai`, branch `claude/project-thread-yjr7wr` (package `formal/Pipeline`, CI `pipeline.yml`), off main 59dfb84 (rebased onto current main in M1; PR 25 has since merged), Lean 4.36. Reviews of revs 1 through 4 are beside this file. See the [verdict comparison finding](review/findings.md#verdict-comparison).
 
 Rev 5 makes the rev 4 review's three required edits and its polish:
 - **R1.** One evaluation mode parameter (short-circuit or exhaustive), shared by Typed TLA and the IR. The simulation is proved over the mode, so symmetric verdicts also go through the IR.
@@ -9,7 +9,11 @@ Rev 5 makes the rev 4 review's three required edits and its polish:
 
 ## Goal and scope
 
-Every `ok` verdict, every invariant or deadlock violation, and every evaluation-error verdict found under short-circuit evaluation becomes a Lean theorem about the model's Typed TLA semantics (`TypedTLA.eval`, `evalAction`, `Reachable`, `TypedTLA.Temporal`). Liveness `ok` verdicts become theorems too. Liveness violations (fair lassos) are M13's ("M13 status"). An error that only exhaustive (symmetric) evaluation raises is reported inconclusive, with a fallback to the run without symmetry.
+The goal is a Lean theorem for each successful check and each demonstrated violation.
+Today only selected file verdicts have proofs. A Rust success or a CI comparison alone
+gives no theorem. See F0019 for temporal coverage and the separate safety verdict.
+Liveness violations (fair lassos) are M13's ("M13 status"). An error that only exhaustive
+(symmetric) evaluation raises is reported inconclusive, with a fallback to the run without symmetry.
 
 Josh's three directions are met as follows:
 
@@ -82,6 +86,13 @@ Instances:
 | `verifyIRSym` | `IR.Val` | `∃ π, s = π • x' ∧ Canon x' ∧ enc x' = x`, with the IR in exhaustive mode | M3 + M4, +2–4 days (below) |
 
 ## Verdicts and their statements
+
+A stateful safety proof requires at least one initial state that satisfies the state
+constraints (`SafeC.hasInitC`, #170). If no candidate survives, `pipeline verdict` reports
+`empty_init` and exits 150, as long as no earlier check failed. There is no counterexample
+trace in this case. Run `just init-constrained-test` for the two Lean checkers and
+`just init-constrained-diff` for the initialization fixtures after `just init-constrained-build`
+and `just init-constrained-rust`.
 
 | Verdict | Theorem | Route |
 |---|---|---|

@@ -6,11 +6,11 @@
   `ci/cert_mutants.py`), which this text names for comparison. Nothing here changes:
   `tlccert`, `spockworld` and the differential stay, and `spock check --certificate` still
   writes the version 3 file that the differential reads.
-- Review (Fable, `research/tlc-certs/` in the project files): rev 1 3/5. It found no false
+- Review (Fable, `research/tlc-certs/` in the project files): rev 1. It found no false
   pass, verified the wrappers against upstream and TLC's labels against `ENABLED`, and found
   that a fairness condition matching no label was dropped silently. Rev 2 applies its fixes
-  1 to 4 and 6. Rev 2 3.5/5, then 4/5 with the differential, TLA+ mutants and `live_iff`;
-  rev 3 (World-level completeness, fair mutants, Spock's ranking transported) 4.5/5.
+  1 to 4 and 6. Further reviews covered the differential, TLA+ mutants and `live_iff` in rev 2,
+  then World-level completeness, fair mutants and Spock's ranking in rev 3.
   Rev 5 answers finding F3 of the adversarial review (`research/vrai-adversarial/`): the
   fairness conditions, their strengths and instance counts are derived from the specs' `Spec`
   formulas (`tlc/fairness.py`) instead of typed into the example files, `reference_cfg` is

@@ -24,7 +24,7 @@ env:
   SPOCK_SYM_REV: 6dbf6807e95bbb515c136c15ec57952db9a9864d
 jobs:
   roundtrip:
-    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
@@ -37,6 +37,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: spock
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: ./.github/actions/lean
         with:
           key: spockir
@@ -63,13 +64,11 @@ jobs:
   # (Cert.Spock's World: the mapping, the spec's steps, the fairness instances; F0014, "The
   # walk diff"). formal/Pipeline diffs elabRefine against the same World.
   walks:
-    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: spock
+      - uses: ./.github/actions/spock-bins
       - uses: ./.github/actions/lean
         with:
           key: spockwalk
@@ -82,13 +81,7 @@ jobs:
       - name: dump the corpus IR and random walks of every model, with the engine's probe
         shell: bash
         run: |
-          rustup toolchain install 1.97 --profile minimal
-          mkdir -p spock/crates/spock_types/examples
-          cp tools/spock/ir_dump.rs spock/crates/spock_types/examples/ir_dump.rs
           cd spock
-          cargo +1.97 build -q --release -p spock_types --example ir_dump
-          # walk_dump is an example of spock_engine (its Cargo.toml), from tools/spock.
-          cargo +1.97 build -q --release -p spock_engine --example walk_dump
           mkdir -p ../ir ../walks
           find specs examples -name '*.spock' | sort > ../specs.txt
           ./target/release/examples/ir_dump ../ir $(cat ../specs.txt) > ../census.jsonl
@@ -159,7 +152,7 @@ jobs:
   # this copy only. Walks of every corpus model with a symmetry, spock's symmetry corpus and
   # 300 specs of its symmetry fuzz.
   symwalks:
-    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
@@ -171,6 +164,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: spock-sym
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: ./.github/actions/lean
         with:
           key: spockir
@@ -220,28 +214,21 @@ jobs:
   # checks each model on spock's VM too, which must answer exactly as the machine code. A few
   # minutes, most of it the vouchers' 216 renamings in Lean.
   symeffects:
-    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: spock
+      - uses: ./.github/actions/spock-bins
       - uses: ./.github/actions/lean
         with:
           key: spockir
       - name: build the Lean oracle
         working-directory: formal/SpockIR
         run: lake build spockir
-      - name: build the engine and dump the IR of the effect models
+      - name: dump the IR of the effect models
         shell: bash
         run: |
-          rustup toolchain install 1.97 --profile minimal
-          mkdir -p spock/crates/spock_types/examples
-          cp tools/spock/ir_dump.rs spock/crates/spock_types/examples/ir_dump.rs
           cd spock
-          cargo +1.97 build -q --release -p spock-cli
-          cargo +1.97 build -q --release -p spock_types --example ir_dump
           mkdir -p ../sym-effects-ir
           specs="$(grep -rl 'symmetry *=' bench/effects --include='*.spock' | sort)"
           ./target/release/examples/ir_dump ../sym-effects-ir $specs > ../sym-effects-census.jsonl
