@@ -208,3 +208,12 @@ These observations and bounded checks establish no general crash guarantee for r
 The packet records that even a torn store passed. Testbed #44 (`327384b`) subsequently
 exposed the interrupted write in the down state and tightened the page-write rule.
 The corrected certificate rerun belongs to `redb8` and remains pending. No historical pass carries over.
+
+Trust boundary for these historical checks: they ran the compiled `spockcert` chunk checker
+against an embedded IR export. That trusts the checker's compilation, the source-to-IR
+translation and the binding of each certificate to its intended export. The runs produced
+no per-file Lean theorem, so a pass is not a kernel-checked statement about the `.spock`
+source ([F0014](../F0014-effects-and-certificates.md), lines 440 to 455).
+
+**Decision for Josh:** should C8 appear publicly now as explicitly historical evidence, or
+should publication wait for the corrected `redb8` rerun?
