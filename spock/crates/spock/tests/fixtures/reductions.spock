@@ -1,0 +1,53 @@
+struct State {
+    a: 0..=2,
+    done: Bool,
+    noise: Bool,
+}
+
+impl State {
+    action init() -> State {
+        any { State { a: 0, done: false, noise: false }, State { a: 0, done: false, noise: true } }
+    }
+
+    action inc(self) -> State {
+        require self.a < 2;
+        Self {
+            ..self,
+            a: self.a + 1,
+        }
+    }
+
+    action finish(self) -> State {
+        require !self.done;
+        Self {
+            ..self,
+            done: true,
+        }
+    }
+
+    action next(self) -> State {
+        any { self.inc(), self.finish() }
+    }
+
+    fn ok(self) -> Bool {
+        true
+    }
+}
+
+model safety {
+    init = State::init;
+    next = State::next;
+    invariants = [State::ok];
+    deadlock = false;
+}
+
+model stuck {
+    ..safety;
+    deadlock = true;
+    expect = deadlock;
+}
+
+model temporal {
+    ..safety;
+    properties = [eventually(State::ok)];
+}

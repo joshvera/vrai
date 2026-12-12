@@ -520,3 +520,41 @@ model m {{ init = State::init; next = State::b; deadlock = false; }}"
     assert_eq!(run.code, 150, "stdout:\n{}\nstderr:\n{}", run.stdout, run.stderr);
     assert!(run.stderr.contains("expression is nested deeper than"), "stderr:\n{}", run.stderr);
 }
+
+#[test]
+fn explicit_checks_are_exact_unless_reductions_are_requested() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("search.spock"), include_str!("fixtures/reductions.spock")).unwrap();
+    // COI merges the two initial noise values. POR prunes interleavings of inc and finish.
+    let args = ["check", ".", "--no-cache", "--workers", "1", "--json"];
+    for (flags, distinct, generated) in [
+        (&[][..], 12, 16),
+        (&["--exact"], 12, 16),
+        (&["--no-coi"], 12, 16),
+        (&["--no-por"], 12, 16),
+        (&["--coi"], 6, 9),
+        (&["--coi", "--no-por"], 6, 9),
+        (&["--por"], 8, 8),
+        (&["--por", "--no-coi"], 8, 8),
+        (&["--coi", "--por"], 4, 5),
+        (&["--reduce"], 4, 5),
+    ] {
+        let run = spock(dir.path(), &[&args[..], flags].concat());
+        assert_eq!(run.code, 0, "{flags:?}: {} {}", run.stdout, run.stderr);
+        let reports = rows(&run.stdout);
+        assert_eq!(reports.len(), 3);
+        for report in reports {
+            let (kind, states, generated) = match report["model"].as_str().unwrap() {
+                "safety" => ("ok", distinct, generated),
+                "stuck" => ("deadlock", distinct, generated),
+                // Temporal properties make both reductions inapplicable.
+                "temporal" => ("ok", 12, 16),
+                _ => panic!("unexpected report: {report}"),
+            };
+            assert_eq!(report["outcome"]["kind"], kind, "{flags:?}: {report}");
+            assert_eq!(report["distinct"], states, "{flags:?}: {report}");
+            assert_eq!(report["generated"], generated, "{flags:?}: {report}");
+            assert_eq!(report["depth"], 4, "{flags:?}: {report}");
+        }
+    }
+}
