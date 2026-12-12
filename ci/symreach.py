@@ -13,9 +13,10 @@ that answer differs from the plain search's verdict, or when the engine's count 
 the orbits of a model that is closed under its group. --expect FILE lists `model verdict`
 pairs (`bad`: a wrong verdict, `unsound`: an answer with no warning on a model that is not
 symmetric, `choose_tie`: the specific symmetry refusal, `capped`: plain search exceeded
-the cap, `good`) the run must reproduce, for every model it compares and no other; exits 1
-otherwise. Without --expect, any row that is not `good` exits 1. --min-models N exits 1 when
-fewer verdicts are compared. Refusals and skips do not count. --vm runs `spock check` a
+the cap, `good`) the run must reproduce, for every listed model and no other; exits 1
+otherwise. The expect file is the floor: a listed model that is not run fails, and the file
+must list at least one compared verdict. Without --expect, any row that is not `good` exits
+1. Either way a run that compares no verdict exits 1; refusals and skips do not count. --vm runs `spock check` a
 second time on the VM (`SPOCK_VM=1`) and exits 1 unless its count, verdict and warning are the
 machine code's, exactly."""
 import argparse, json, os, subprocess, sys
@@ -24,7 +25,6 @@ ap = argparse.ArgumentParser()
 ap.add_argument("spock"); ap.add_argument("spockir"); ap.add_argument("ir"); ap.add_argument("specs")
 ap.add_argument("--timeout", type=int, default=600)
 ap.add_argument("--expect")
-ap.add_argument("--min-models", type=int, default=1)
 ap.add_argument("--vm", action="store_true", help="also run the engine on the VM; it must answer the same")
 ap.add_argument("--cap", type=int, default=100000,
                 help="skip a model whose plain search passes this many states")
@@ -109,15 +109,21 @@ for f in sorted(os.listdir(a.ir)):
           f"engine={n} {v}{' (warns)' if warn else ''} -> {verdict}"
           + (f" [missed {d['reduced_plain_steps']['plain_states_missed']} reachable states]" if not closed else ""))
 problems = []
-compared = sum(1 for v in bad.values() if v in ("good", "bad", "unsound"))
-if compared < a.min_models:
-    problems.append(f"{compared} models compared, fewer than --min-models {a.min_models}")
+VERDICTS = ("good", "bad", "unsound")
+compared = sum(1 for v in bad.values() if v in VERDICTS)
+if compared == 0:
+    problems.append("no model compared: a run that compares nothing does not pass")
 if a.vm:
     print(f"VM: {agreed} models answered the same on both backends, {len(backends)} differ")
     if backends:
         problems.append(f"the backends differ: {backends}")
 if a.expect:
     want = dict(l.split() for l in open(a.expect) if l.strip() and not l.startswith("#"))
+    # The expect file is the floor: every model it lists must be run and give its outcome,
+    # so a model that stops loading or is skipped fails here, and the file must list at
+    # least one compared verdict.
+    if not any(v in VERDICTS for v in want.values()):
+        problems.append(f"{a.expect} lists no compared verdict")
     diff = {m: (want.get(m), bad.get(m)) for m in set(want) | set(bad) if bad.get(m) != want.get(m)}
     if diff:
         problems.append(f"expectation differs (expected, got): {diff}")

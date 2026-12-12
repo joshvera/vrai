@@ -42,24 +42,39 @@ print(json.dumps(dict(model=model, distinct=1, warnings=[], outcome=dict(kind="o
 """)
         spock.chmod(0o755)
 
-    def check_gate(self, mode, minimum=1):
-        (self.root / "expect").write_text("a good\nlowest_sym choose_tie\neight_sym capped\n")
-        for model in ["a", "lowest_sym", "eight_sym"]:
+    def check_gate(self, mode, expect="a good\nlowest_sym choose_tie\neight_sym capped\n",
+                   models=("a", "lowest_sym", "eight_sym")):
+        (self.root / "expect").write_text(expect)
+        for model in models:
             (self.root / f"spec__{model}.json").write_text(json.dumps(
                 dict(model=dict(symmetry=True), files=[mode])))
         return subprocess.run(
             [sys.executable, Path(__file__).with_name("symreach.py").resolve(),
              "./spock", "./lean", ".", ".", "--expect", "expect", "--vm",
-             "--timeout", "1", "--min-models", str(minimum)],
+             "--timeout", "1"],
             cwd=self.root, capture_output=True, text=True, timeout=10)
 
     def test_refusal_and_skip_are_expected_but_neither_is_a_verdict(self):
         ok = self.check_gate("tie")
         self.assertEqual(ok.returncode, 0, ok.stderr)
         self.assertIn("VM: 2 models answered", ok.stdout)
-        failed = self.check_gate("tie", minimum=2)
-        self.assertEqual(failed.returncode, 1)
-        self.assertIn("1 models compared", failed.stderr)
+
+    def test_every_listed_model_must_be_run(self):
+        result = self.check_gate("tie", models=("lowest_sym", "eight_sym"))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("'a': ('good', None)", result.stderr)
+
+    def test_a_run_with_only_refusals_and_skips_fails(self):
+        result = self.check_gate("tie", expect="lowest_sym choose_tie\neight_sym capped\n",
+                                 models=("lowest_sym", "eight_sym"))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("no model compared", result.stderr)
+        self.assertIn("lists no compared verdict", result.stderr)
+
+    def test_an_empty_run_fails(self):
+        result = self.check_gate("tie", expect="", models=())
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("no model compared", result.stderr)
 
     def test_unrelated_failure_cannot_satisfy_the_refusal(self):
         for mode in ["empty", "wrong"]:
