@@ -32,7 +32,45 @@ writes none. The `split_forward` trace is the "unset came back" case.
 
 Run `just check` (expectations) or `just traces` (counterexamples).
 
-Caveats. The model was written after reading the issue, so it shows the
+## Blind model
+
+A second attempt, [`../ocaml-ephemeron-blind/`](../ocaml-ephemeron-blind/),
+was written without hindsight: from the OCaml 5.4.0 runtime source only
+(`907eec0b`), with no issue, PR or changelog read, and with its scope,
+atomicity rule and invariants pre-registered in `569c0b8` before the spec
+existed. It treats each shared load and store as its own step and models
+three domains, the minor GC's key locking, and four invariants (one
+linearizability property, two memory-safety properties and their combination).
+
+Is it the same bug as #15304? Yes. All three sites the issue lists turn up:
+
+| #15304 site | blind model | states to violation |
+|---|---|---:|
+| `caml_ephe_clean` dead-key store in `Phase_sweep_ephe` (weak.c:177) | `handoff_dead_key` | 16 |
+| `Forward_tag` short-circuit store in `ephe_mark` (major_gc.c:557-567) and `caml_ephe_clean` | `handoff_forward` | 10 |
+| `do_check_key_clean` on the get/set path (Nov 17 comment) | `cas_gc_only` and a scratch variant | 17 |
+
+Its candidate fix is the issue's: a compare-and-swap from the value read.
+CAS on both the GC and the mutator side passes all invariants
+(`cas_clean`, 6.7M states, 18 s); CAS on one side only still fails. Memory
+safety holds (`memory_safety`, 11.0M states, 31 s), and the minor-GC locking
+protocol checks clean (`young_only`). Like this model, it does not reach
+#14349: orphaned ephemerons of a terminating domain are out of its scope.
+
+What decided it was the same choice as here: one step per shared access. The
+blind README says collapsing each clean to one step "is a natural
+simplification", and with it (equivalently, with CAS) nothing is found.
+Caveat: after the first run, P1 (linearizability) was loosened to accept the
+value of a `set` still in flight; the violations above have no set in flight.
+Scope switches and CAS variants were also added after the first run.
+
+The pre-registration commit, rules and departures are in that directory's
+`RULES.md` and `README.md`. `spock check --no-cache` on it at this branch:
+13 models, 13 graded as recorded, 30 s.
+
+## Caveats
+
+The model in this directory was written after reading the issue, so it shows the
 model route is cheap and fast, not that it was found blind. What finds the bug
 is the decision to make the GC's test and write separate steps;
 `atomic_clean` passes. The model leaves out GC phases, the data field, young
