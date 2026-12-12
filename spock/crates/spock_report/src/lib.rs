@@ -5,6 +5,7 @@
 //! `spock check --json` and the wasm module (RFD0011) give them.
 
 mod bounds;
+pub mod diagnostics;
 pub mod json;
 pub mod quote;
 pub mod show;

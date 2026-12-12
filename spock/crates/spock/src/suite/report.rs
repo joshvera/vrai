@@ -308,3 +308,65 @@ fn actual_json(case: &Case, run: &CaseRun, presentation: Presentation) -> String
         }
     }
 }
+
+// Only hash frozen bytes. A missing platform utility loses provenance, never the verdict.
+fn sha256(bytes: &[u8]) -> Option<String> {
+    use std::process::{Command, Stdio};
+    let mut child =
+        Command::new("sha256sum").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().ok()?;
+    let sent = child.stdin.take()?.write_all(bytes);
+    let output = child.wait_with_output().ok()?;
+    sent.ok()?;
+    let hash = std::str::from_utf8(&output.stdout).ok()?.split_whitespace().next()?;
+    (output.status.success() && hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| hash.to_owned())
+}
+
+impl Reporter {
+    pub(crate) fn diagnostics(
+        &self,
+        cases: &[Case],
+        runs: &[CaseRun],
+        root: Option<&std::path::Path>,
+        text: bool,
+        path: Option<&std::path::Path>,
+    ) -> io::Result<()> {
+        use spock_report::diagnostics::Finding;
+        let mut file = path.map(std::fs::File::create_new).transpose()?;
+        for (case, run) in cases.iter().zip(runs) {
+            let Actual::Answered { program, answer, .. } = &run.actual else { continue };
+            let (check, proof) = match answer {
+                Answer::Checked { report, .. } => (Finding::check(&report.outcome), None),
+                Answer::Proved { report, .. } => (None, Some(&report.outcome)),
+                Answer::Symbolic { .. } => continue,
+            };
+            let mut findings =
+                check.into_iter().chain(proof.into_iter().flat_map(Finding::proof)).peekable();
+            if findings.peek().is_none() {
+                continue;
+            }
+            let root = root
+                .map(spock_syntax::SourceRoot::new)
+                .or_else(|| spock_syntax::SourceRoot::infer_on_disk(&case.spec).ok());
+            let digest = if self.presentation.output == Output::JsonLines {
+                sha256(actual_json(case, run, self.presentation).as_bytes())
+            } else {
+                None
+            };
+            let entry = sha256(case.source.as_bytes());
+            let src = sources(case, program);
+            for finding in findings {
+                let d =
+                    finding.diagnostic(&src, root.as_ref(), entry.as_deref(), digest.as_deref());
+                if text {
+                    write!(io::stderr().lock(), "{d}")?;
+                }
+                if let Some(out) = &mut file {
+                    serde_json::to_writer(&mut *out, &d)?;
+                    writeln!(out)?;
+                }
+            }
+        }
+        Ok(())
+    }
+}

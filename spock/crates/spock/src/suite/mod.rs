@@ -36,6 +36,12 @@ pub(crate) struct SuiteArgs {
     /// Print one machine-readable report per model, as JSON lines.
     #[arg(long, conflicts_with = "quiet")]
     pub(crate) json: bool,
+    /// Explain invariant failures and proof overflow bounds on stderr.
+    #[arg(long)]
+    pub(crate) diagnostics: bool,
+    /// Write the same diagnostics as JSON Lines to a new file in suite order.
+    #[arg(long, value_name = "FILE")]
+    pub(crate) diagnostics_json: Option<PathBuf>,
     /// Print completion dots/E, then unexpected details and the summary. Does not change grading.
     #[arg(long)]
     pub(crate) quiet: bool,
@@ -110,6 +116,17 @@ pub(crate) fn execute(args: SuiteArgs, engine: Engine, command: CommandKind) -> 
     if let Err(error) = reporter.finish(&cases, runs, start.elapsed().as_secs_f64()) {
         let _ = writeln!(io::stderr().lock(), "error: couldn't write suite report: {error}");
         return ExitCode::from(crate::SPEC_ERROR);
+    }
+    if (args.diagnostics || args.diagnostics_json.is_some())
+        && let Err(error) = reporter.diagnostics(
+            &cases,
+            runs,
+            config.root.as_deref(),
+            args.diagnostics,
+            args.diagnostics_json.as_deref(),
+        )
+    {
+        let _ = writeln!(io::stderr().lock(), "warning: couldn't write diagnostics: {error}");
     }
     if result.infrastructure_errors.is_empty() {
         ExitCode::from(exit_code(runs, grading))
