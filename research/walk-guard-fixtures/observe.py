@@ -48,16 +48,22 @@ def observe(binary, digest, model, seeds):
         if ids["seed"] != seed or ids["walk"] != walk["walk"]:
             raise ValueError("walk mismatch")
         actual = guards(walk)
+        expected = sorted(g["id"] for g in actual.values() if g["status"] == "reached")
+        reached = ids["reached"]
+        if not isinstance(reached, list) or sorted(reached) != expected:
+            raise ValueError(
+                f"{model} seed {seed}: brief reached mismatch, expected {expected}, got {reached}"
+            )
         for k, ref in sorted(reference.items()):
             g = actual[k]
-            hit = ref["id"] in ids["reached"]
+            hit = ref["id"] in reached
             if g["id"] != ref["id"] or hit != (g["status"] == "reached"):
                 raise ValueError(g)
             yield (model, seed, k, ref["id"], ref["status"], ref["form"], witness(ref),
                    g["status"], g["form"], witness(g), int(hit))
 
 
-parser = argparse.ArgumentParser()
+parser = argparse.ArgumentParser(allow_abbrev=False)
 parser.add_argument("--experimental", action="store_true", required=True,
                     help="enable experimental guard observations")
 parser.add_argument("binary", type=Path)
