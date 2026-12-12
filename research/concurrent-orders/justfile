@@ -1,0 +1,13 @@
+target := justfile_directory() / ".target"
+spock := env("SPOCK", target / "debug/spock")
+testbed := env("TESTBED", home_directory() / "github/conformance-testbed")
+
+default:
+    @just --list
+
+build:
+    cd ../../spock && cargo +1.97 build --locked --bin spock --target-dir "{{target}}"
+
+# Experimental offline comparison. Retain generated logs and JSON reports.
+experimental:
+    uv run --no-cache --no-project --offline python orders.py --experimental "{{spock}}" "{{testbed}}" "{{target}}/logs"
