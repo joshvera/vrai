@@ -26,7 +26,7 @@ third policies below ship as walk modes in V. Status here is from source inspect
    `crates/harness/src/eval.rs:681-754,760-816`. Replay survives. Generation
    requests removed families and calls a now-batched helper as if per seed
    (T `eval/reach.py:95-112`). Rebuild guard R from uniform 60-step walks on
-   the walk model. For slice i use seeds 1000+20i through 1019+20i. Greedily
+   the walk model. For slice j use seeds 1000+20j through 1019+20j. Greedily
    choose the least frequent uncovered reached guard (tie by ID), then its
    lowest-seed walk. Save whole input sequences in order, remove all covered
    guards and repeat up to five walks. Replay once then fill with fresh D60.
@@ -116,12 +116,15 @@ hashes, host, commands, calibration outputs and raw logs.
 
 Run blocks A and B with run seeds 100–119 and 200–219 respectively.
 Walk k starts at k=0 with seed 1,000,000 × run seed + k, k < 999.
-Cycle saved slice i = run seed mod 5. Train L60 once per target per
-learner index j = i in A and i+5 in B (RNG 1000+j, walk seeds
-20000+2000j through 21999+2000j). Freeze on clean data before any mutant
-outcomes. Rebuild setup independently in B. Use one isolated core, release
-binaries and serial cells. Rotate starting arm by run seed plus mutant
-ordinal modulo five, reversing order in B.
+Set i = run seed mod 5 and j = i in A or i+5 in B. Use j for both the
+saved slice and the L60 learner. Saved R uses calibration seeds 1000–1099
+in A and 1100–1199 in B, with four run seeds per slice in each block.
+Train L60 once per target per j (RNG 1000+j, walk seeds 20000+2000j
+through 21999+2000j). Build setup independently for each block and freeze
+both on clean data before observing mutant outcomes. W60 retains its fixed
+scoring seeds in both blocks. Use one isolated core, release binaries and
+serial cells. Rotate starting arm by run seed plus mutant ordinal modulo
+five, reversing order in B.
 
 Run two separate comparisons per mutant, seed and policy.
 
@@ -150,18 +153,34 @@ For each block and budget report distinct IDs ever detected, mean detected
 IDs per seed out of 76 and paired wins/losses by target. Compare the mean
 count and wall RMST with uniform. Bootstrap 20,000 paired samples of
 mutant IDs within target, carrying all seeds together (Python Random(200)).
-Use one-sided 99.375% percentile lower bounds for gains (eight arm/endpoint tests).
-Require the same endpoint in both blocks with lower bound above zero and
-either at least one extra mean wall detection or at least 10% lower wall
-RMST with no mean wall count loss. Require no mean step count loss and a
-positive wall effect on at least two targets. Publish seed spread and
-leave-one-target-out effects. A wide interval is inconclusive. Claims
-apply to this panel and reuse horizon only.
+Compute wall count gain as challenger minus uniform mean detections and
+time saved as 100 × (1 − challenger wall RMST / uniform wall RMST).
+Recompute both gains in each sample. Report one-sided 99.375% percentile
+lower and upper bounds separately for each gain (eight arm/endpoint
+comparisons per direction).
+
+Promote only if the same path passes on the pooled panel in both blocks.
+
+- **Detection** requires a wall count gain of at least one mutant on
+  average and a wall count gain lower bound above zero.
+- **Time** requires at least 10% time saved, a time saved lower bound
+  above zero and no loss in mean wall detections.
+
+In each block, either path also requires no loss in mean step-budget
+detections and a positive point estimate on that path's wall endpoint
+in at least two targets. Publish seed spread and leave-one-target-out
+effects. Claims apply to this panel and reuse horizon only.
+
+A replicated null for practical gain requires both upper bounds to fall
+strictly below their respective thresholds in each block (wall count gain
+below one and time saved below 10%). Classify every other non-promotion
+as inconclusive, including split paths or intervals that still allow a
+practical gain in either block.
 
 Repeat this table for each block and target and the pooled panel.
 Counts show distinct / mean. Deltas and bounds use positive for better.
 
-| Policy | Step count | Wall count | RMST ms | Setup s | Wall count gain (bound) | Time saved % (bound) | Weak hits rejected | Decision |
+| Policy | Step count | Wall count | RMST ms | Setup s | Wall count gain (lower, upper) | Time saved % (lower, upper) | Weak hits rejected | Decision |
 |---|---|---|---|---|---|---|---|---|
 | D60 | | | | | ref | ref | | control |
 | Saved R | | | | | | | | |
@@ -180,11 +199,12 @@ clean pilot estimate before launch. No runtime was measured here.
       clean controls, all 76 patches and five distinct policy dispatches.
 - [ ] Publish both complete paired matrices, timing breakdowns, replay
       evidence, raw artifacts, intervals and decisions for every challenger.
-- [ ] Josh decides whether 100 uses reflects deployment. On a replicated
-      null, retire saved selection, S60 and learned promotion from routine
-      evaluation and revert W60 default to explicit uniform behavior if it
-      also fails. Preserve saved regressions and manual weights. Document
-      any inconclusive results and retain only demonstrated gains.
+- [ ] Josh decides whether 100 uses reflects deployment.
+      Recommend retirement only for an arm with a replicated null.
+      Drop that arm from routine evaluation (saved selection, S60 or L60)
+      or restore uniform as the default for a W60 null. Preserve saved
+      regressions and manual weights. Document inconclusive results and
+      leave those arms unchanged.
 
 ## Shortcuts
 
