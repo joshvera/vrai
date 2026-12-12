@@ -5,10 +5,9 @@
 # its paths, so a skipped suite never leaves the check pending and a failed one always blocks
 # the merge. A change to this file runs every suite.
 #
-# A suite is also skipped when the same repository files (outside docs, paper and research)
-# already passed it in a run of this repository, for example the push to main that merges a
-# pull request whose merge commit the gate already ran (ci/memo.py). `remember` records each
-# suite that passed.
+# A suite is also skipped when the same inputs already passed it in this repository,
+# for example on a push to main that merges a pull request whose merge commit the gate
+# already ran (ci/memo.py). `remember` records each suite that passed.
 #
 # Runners: Jog by default (`jog`, `jog-4vcpu` for the 16 GB Lean builds). Set the repository
 # variables CI_RUNNER and CI_RUNNER_16GB (for example to ubuntu-latest) to move the gate's jobs
@@ -77,6 +76,8 @@ jobs:
         run: python3 ci/memo.py lookup --suite diffo --suite discipline --suite parser-roundtrip --suite spock --suite spockir --suite surface --suite tlc-certificates --suite tree-sitter --suite verdicts
       - name: the path filters below list each suite's workflow, actions and Lake packages
         run: python3 ci/filters_check.py
+      - name: memo keys and lowering coverage
+        run: python3 -m unittest discover -s ci -p 'test_*.py'
       - uses: dorny/paths-filter@v3
         id: filter
         with:

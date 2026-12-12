@@ -11,9 +11,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Skips the build when a run on the same repository files (outside docs and the paths below,
-  # which no step reads) already passed: ci/memo.py. The nightly run after a day with no
-  # relevant change, or a dispatch of a tree that main already passed, costs seconds.
+  # Pipeline builds Surface and exports tools/surface/cases, so both stay in the key.
+  # Excluded: tlc/ (only the separate TLC jobs use it) and formal/Discipline and
+  # formal/Interop, which Pipeline's lakefile does not require and no step reads.
   memo:
     runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     permissions:

@@ -10,7 +10,8 @@ Sound up to its declared inputs: a check is skipped only when every file it can 
 repository is byte-identical to a run that passed. Workflow files are inputs too, so pinned
 external refs (elan toolchain, rustup version, checked-out repos) and the steps themselves are
 covered. Excluding a path the suite does read is the one way to skip wrongly, so exclusions name
-only what no check reads (docs, paper, research) or, per suite, what that suite cannot reach.
+only what that suite cannot reach. Tree-sitter scans .spock files even under docs, paper
+and research.
 
 Only markers recorded by runs whose head is this repository count. A fork's pull request runs
 its own copy of the workflows and could upload any artifact name; its markers are ignored.
@@ -34,15 +35,15 @@ import sys
 import urllib.parse
 import urllib.request
 
-# Paths that no check reads. A path left out of this list only costs a rerun.
-ALWAYS_EXCLUDED = ("docs", "paper", "research", "README.md", "REVIEW.md", "NOTICE.md", "LICENSE")
+# Root paths only. A path left out of this list only costs a rerun.
+DEFAULT_EXCLUDED = ("docs", "paper", "research", "README.md", "REVIEW.md", "NOTICE.md", "LICENSE")
 
 
 def excluded(path, prefixes):
     return any(path == p or path.startswith(p + "/") for p in prefixes)
 
 
-def tree_entries(prefixes):
+def tree_entries(suite, prefixes):
     out = subprocess.run(
         ["git", "ls-tree", "-r", "--full-tree", "-z", "HEAD"],
         check=True, capture_output=True,
@@ -50,13 +51,15 @@ def tree_entries(prefixes):
     for entry in out.split(b"\0"):
         if not entry:
             continue
-        meta, path = entry.split(b"\t", 1)
-        if not excluded(path.decode(), prefixes):
-            yield meta + b"\t" + path
+        _, path = entry.split(b"\t", 1)
+        # acceptance.mjs --root . checks every .spock file in the checkout.
+        grammar_input = suite == "tree-sitter" and path.endswith(b".spock")
+        if grammar_input or not excluded(path.decode(), prefixes):
+            yield entry
 
 
 def suite_key(suite, extra_excludes):
-    prefixes = tuple(p.rstrip("/") for p in ALWAYS_EXCLUDED + tuple(extra_excludes))
+    prefixes = tuple(p.rstrip("/") for p in DEFAULT_EXCLUDED + tuple(extra_excludes))
     h = hashlib.sha256()
     h.update(b"memo v1\0")
     h.update(suite.encode() + b"\0")
@@ -64,7 +67,7 @@ def suite_key(suite, extra_excludes):
     h.update(os.environ.get("RUNNER_ARCH", "local").encode() + b"\0")
     for p in sorted(prefixes):
         h.update(b"exclude " + p.encode() + b"\0")
-    for entry in tree_entries(prefixes):
+    for entry in tree_entries(suite, prefixes):
         h.update(entry + b"\0")
     return h.hexdigest()
 
