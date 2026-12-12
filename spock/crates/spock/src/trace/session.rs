@@ -3,6 +3,13 @@
 //! whether the model would take it, without replaying the run so far: the model is loaded and
 //! compiled once, and each answer costs one step of the check.
 //!
+//! This is plumbing, not a user interface (F0022). The public streaming interfaces are
+//! `spock trace check --stream`, which pushes each line read here and stops at the first
+//! that fails, and `spock trace drive`, whose protocol the `spock-trace` packages under
+//! `plugins/` speak; `spock_trace::drive` uses the `Session` in process. Its version is
+//! [`PROTOCOL`]: a client asks `{"protocol": true}` first and refuses a version it doesn't
+//! know. A change that breaks a client raises it; a new request does not.
+//!
 //! It reads one request per line on stdin and writes one answer per line on stdout, in the
 //! order asked. A request is a JSON object with one key:
 //!
@@ -34,13 +41,16 @@
 //! - `{"mark": true}` and `{"rewind": true}`: remember where the run is, and go back to the
 //!   last mark not rewound to, forgetting the lines pushed since: a branch of several lines
 //!   tried on a copy of the system, as a wait for its own steps.
+//! - `{"inputs": true}`: every input a driver may give, as the generated `Action::all()` lists
+//!   them, `{"action": .., "args": [..]}` each, and the step actions left out with why
+//!   (`omitted`): a driver in a language without generated code asks for them (F0022).
+//! - `{"protocol": true}`: `{"outcome": {"kind": "protocol", "version": N}}`.
 //! - `{"roles": true}`: each step action's role (F0011), by name, `{"giver": "test" |
 //!   "system" | "environment", "seen": "logged" | "hidden"}`: which a driver gives, and which
 //!   it waits for.
 //!
-//! The answers `took`, `enabled`, `answers`, `owes`, `mark`, `rewind`, `roles` and `reset` are
-//! `{"outcome": {"kind": .., ..}}`; the rest
-//! are trace reports, whose `outcome.kind` says what they are. A request the session can't
+//! The answers `took`, `enabled`, `answers`, `owes`, `mark`, `rewind`, `roles`, `inputs`,
+//! `protocol` and `reset` are `{"outcome": {"kind": .., ..}}`; the rest are trace reports, whose `outcome.kind` says what they are. A request the session can't
 //! read is answered with an `error` and changes nothing. Lines are numbered from 1 by the
 //! order pushed, the line a request asks about the next.
 
@@ -54,11 +64,14 @@ use spock_engine::trace::{Holds, Last, Mark, Options, Report, Session, Unchecked
 use spock_ir::{Event, Program, Trace};
 use spock_report::{json, json::TraceCoverage};
 
-use super::{TraceArgs, gate_errors};
+use super::{Exit, TraceArgs, gate_errors};
 use crate::{SPEC_ERROR, load};
 
 /// What the reports name as the trace's path.
 const PATH: &str = "<session>";
+
+/// The version of this protocol (see the module docs). Version 1 is the requests listed there.
+pub const PROTOCOL: u32 = 1;
 
 pub(super) fn run(args: &TraceArgs) -> ExitCode {
     let (spec, model) = (args.spec.as_str(), args.model.as_deref());
@@ -119,12 +132,44 @@ pub(super) fn run(args: &TraceArgs) -> ExitCode {
         if request.trim().is_empty() {
             continue;
         }
-        let answer = run.answer(&request);
+        if !args.stream {
+            let answer = run.answer(&request);
+            if writeln!(out, "{answer}").and_then(|()| out.flush()).is_err() {
+                break;
+            }
+            continue;
+        }
+        // `spock trace check --stream`: each line is the run's next, checked as it comes.
+        let answer = run.answer(&format!("{{\"push\":{request}}}"));
+        let exit = exit_of(&answer);
         if writeln!(out, "{answer}").and_then(|()| out.flush()).is_err() {
             break;
         }
+        if let Some(exit) = exit {
+            return exit.into();
+        }
     }
-    ExitCode::SUCCESS
+    if !args.stream {
+        return ExitCode::SUCCESS;
+    }
+    let verdict = run.answer(r#"{"finish":true}"#);
+    let _ = writeln!(out, "{verdict}").and_then(|()| out.flush());
+    exit_of(&verdict).unwrap_or(Exit::Error).into()
+}
+
+/// What a streamed check exits with after `answer`: none while the run goes on (`took`).
+fn exit_of(answer: &str) -> Option<Exit> {
+    let answer: Json = serde_json::from_str(answer).ok()?;
+    Some(match answer["outcome"]["kind"].as_str()? {
+        "took" => return None,
+        "matches" => Exit::Matches,
+        "gate_failed" => Exit::GateFailed,
+        "invariant" => Exit::Invariant,
+        "step_property" => Exit::StepProperty,
+        "diverges" => Exit::Diverges,
+        "mapping_error" => Exit::MappingError,
+        _ => Exit::Error,
+    })
 }
 
 /// A session and the lines it took.
@@ -160,6 +205,10 @@ enum Op {
     Rewind,
     /// Each step action's role (F0011).
     Roles,
+    /// Every input a driver may give (F0022).
+    Inputs,
+    /// The protocol's version, which a drive library checks first.
+    Protocol,
     /// `peek` of each line of a list, probes tried from the same state.
     Peeks,
     /// `enabled` of each line of a list.
@@ -167,7 +216,7 @@ enum Op {
 }
 
 impl Op {
-    const ALL: [(&str, Op); 11] = [
+    const ALL: [(&str, Op); 13] = [
         ("push", Op::Push),
         ("peek", Op::Peek),
         ("enabled", Op::Enabled),
@@ -177,6 +226,8 @@ impl Op {
         ("mark", Op::Mark),
         ("rewind", Op::Rewind),
         ("roles", Op::Roles),
+        ("inputs", Op::Inputs),
+        ("protocol", Op::Protocol),
         ("peeks", Op::Peeks),
         ("enableds", Op::Enableds),
     ];
@@ -264,7 +315,10 @@ impl Run<'_> {
                 other => Err(format!("owes is true or \"idle\", not {other}")),
             };
         }
-        if matches!(op, Op::Finish | Op::Reset | Op::Mark | Op::Rewind | Op::Roles) {
+        if matches!(
+            op,
+            Op::Finish | Op::Reset | Op::Mark | Op::Rewind | Op::Roles | Op::Inputs | Op::Protocol
+        ) {
             return Ok((op, Lines::None));
         }
         let first = self.events.is_empty();
@@ -410,6 +464,16 @@ impl Run<'_> {
             (Op::Roles, _) => {
                 outcome(json!({"kind": "roles", "roles": json::roles_json(self.program)}))
             }
+            (Op::Inputs, _) => {
+                let (inputs, omitted) = crate::inputs::all(self.program);
+                let omitted: Vec<Json> = omitted
+                    .iter()
+                    .map(|(action, why)| json!({"action": action, "why": why}))
+                    .collect();
+                json!({"outcome": {"kind": "inputs"}, "inputs": inputs, "omitted": omitted})
+                    .to_string()
+            }
+            (Op::Protocol, _) => outcome(json!({"kind": "protocol", "version": PROTOCOL})),
             (Op::Push | Op::Peek | Op::Enabled, None) => unreachable!("read gives it a line"),
             (Op::Peeks | Op::Enableds, _) => unreachable!("ask_many answers them"),
         }

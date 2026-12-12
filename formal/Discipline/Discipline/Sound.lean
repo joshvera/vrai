@@ -956,7 +956,8 @@ theorem matchPat_q (hQ : ∀ l v real ph, B l → Q real ph → Q (Env.put real 
       | (split <;> first | exact matchAll_q hQ ps _ (by simpa [patBinds] using hf) hag | trivial)
   | .or ps, v, _, _, hf, hag => by
     simpa only [matchPat] using matchAny_q hQ ps v (by simpa [patBinds] using hf) hag
-  | .bitvec _, v, _, _, _, _ => by simp only [matchPat]; trivial
+  | .bitvec _, v, _, _, _, hag => by
+    cases v <;> simp only [matchPat] <;> first | trivial | (split <;> first | exact hag | trivial)
 
 /-- `matchPat_q` for a list of patterns against a list of values. -/
 theorem matchAll_q (hQ : ∀ l v real ph, B l → Q real ph → Q (Env.put real l v) (Env.put ph l v)) :

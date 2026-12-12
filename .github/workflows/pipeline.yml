@@ -34,15 +34,16 @@ jobs:
     # compiled ones (native_decide: token ring 6x6, Paxos three_acceptors and three_ballots).
     # Also the lowering to the spock_ir mirror (Pipeline/IR, which needs formal/SpockIR and
     # formal/Cert), its adequacy, and the same verdicts through the IR.
-    # M5: verdicts about .spock files' syntax trees through elabModel (Pipeline/Surface), and
-    # the pointwise diff of elabModel against the IR the in-tree spock lowers the same files to.
+    # M5: verdicts about .spock files' source graphs through the typed translator
+    # (Pipeline/Surface/Tr), and its pointwise diff against the IR the in-tree spock lowers the
+    # same files to.
     # Also symmetry reduction (Pipeline/IR/CheckSym): verdicts on orbit representatives and
     # their negative tests.
     # M6a: refinement under per-action weak and strong fairness (Pipeline/Refine) with machine
     # closure of the model's fairness (Pipeline/Closure), every refinement of ci/refines_expected.txt
-    # through elabRefine, and the diff of elabRefine against the IR's refinement entries.
+    # through the translator, and its diff against the IR's refinement entries.
     # M7: Stab, leads-to, refinement and violations on orbit representatives, with the 4
-    # refinements of its models with a symmetry through elabRefineSym.
+    # refinements of its models with a symmetry through the translator (Tr/Sym).
     # M8: the liveness and refinement checks generic in the value type (Pipeline/View), and
     # Stab, leads-to and refinement through the IR (Pipeline/IR/Live, IR/Refine): token ring,
     # and the 19 corpus models of ci/refines_expected.txt with the Typed TLA route's answer beside (14
@@ -61,7 +62,11 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
-      - run: curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none && echo "$HOME/.elan/bin" >> $GITHUB_PATH
+      # The Lake builds of the last run: Lake rebuilds only the modules whose inputs changed and
+      # replays the messages of the others, so build.log still has every sorry and axiom line.
+      - uses: ./.github/actions/lean
+        with:
+          key: pipeline
       - name: build
         working-directory: formal/Pipeline
         shell: bash
@@ -100,30 +105,57 @@ jobs:
           ./target/release/examples/ast_dump ../ast $(cat ../specs.txt) > ../ast.log
           ./target/release/examples/ir_dump ../ir $(cat ../specs.txt) > ../ir.log
           echo "syntax trees: $(ls ../ast | wc -l); IR models: $(ls ../ir | wc -l)"
-      - name: census of the models elabModel accepts
+          # The source graphs the typed translator reads, one per file under ../src.
+          git show HEAD:spock/crates/spock_types/examples/ast_dump.rs > crates/spock_types/examples/surface_ast_dump.rs
+          cargo +1.97 build -q --release -p spock_types --example surface_ast_dump
+          ./target/release/examples/surface_ast_dump $(cat ../specs.txt) > ../graphs.jsonl
+          cd ..
+          python3 ci/elabdiff.py graphs graphs.jsonl src
+      - name: census of the models the typed translator accepts, none that spock refuses
         run: |
           (cd formal/Pipeline && lake build pipeline)
-          python3 ci/elabdiff.py census formal/Pipeline/.lake/build/bin/pipeline ast work-elab
+          formal/Pipeline/.lake/build/bin/pipeline trcensus graphs.jsonl > /dev/null
+          python3 ci/elabdiff.py census formal/Pipeline/.lake/build/bin/pipeline src work-elab
           # Determinism: a second census gives the same models, verdicts and reasons.
-          python3 ci/elabdiff.py census formal/Pipeline/.lake/build/bin/pipeline ast work-elab-again > /dev/null
+          python3 ci/elabdiff.py census formal/Pipeline/.lake/build/bin/pipeline src work-elab-again > /dev/null
           cmp work-elab/census.json work-elab-again/census.json
-      # F0020: spock's IR lifted to Typed TLA against elabModel's model. The spike (unproved)
+      - name: one syntax tree (F0019 S4a), erase of check's tree is the parser's tree, on every file
+        run: formal/Pipeline/.lake/build/bin/pipeline erasediff graphs.jsonl ast
+      # `check` does not mirror spock's effect checks; past the handle discipline on the steps, the translator accepts 29 cases only those refuse.
+      - name: the typed translator on spock's check cases (tools/surface/cases) against spock's IR, and no model spock refuses but for the effect checks
+        shell: bash
+        run: |
+          mkdir -p ir-cases
+          spock/target/release/examples/surface_ast_dump tools/surface/cases/*.spock ci/nat/boundaries.spock ci/nat/nested.spock ci/sum/open.spock > cases.jsonl
+          spock/target/release/examples/ir_dump ir-cases tools/surface/cases/*.spock ci/nat/boundaries.spock ci/nat/nested.spock ci/sum/open.spock > ir-cases.log
+          python3 ci/elabdiff.py trir formal/Pipeline/.lake/build/bin/pipeline cases.jsonl ir-cases work-tr-cases --max-wider 29 --refused ci/tr_refused_cases.txt
+      # F0020: spock's IR lifted to Typed TLA against the typed translator's model. The spike (unproved)
       # must match after normalisation for every model but those ci/lowercheck_expected.txt
       # lists; the proved check (checkLowering_sound) must pass for exactly the models
       # ci/lowercheck_proved.txt lists.
-      - name: lowering check, spock's IR lifted against elabModel (F0020)
-        run: python3 ci/lowercheck.py formal/Pipeline/.lake/build/bin/pipeline ast ir spock work-lower/lowercheck.json --expected ci/lowercheck_expected.txt --proved ci/lowercheck_proved.txt
-      # game_of_life four_by_four enumerates 65,536 initial grids: 256 s locally, over 300 s on a 4-vCPU runner.
-      # Every corpus model the diff does not compare (elabModel refuses it, the diff rejects
+      - name: lowering check, spock's IR lifted against the typed translator (F0020)
+        run: python3 ci/lowercheck.py formal/Pipeline/.lake/build/bin/pipeline graphs.jsonl ir work-lower/lowercheck.json --expected ci/lowercheck_expected.txt --proved ci/lowercheck_proved.txt
+      # Every u8/i8 operation at the type's bounds (ci/bitvec/ops.spock): 58,146 states, ~1 s.
+      - name: the typed translator's fixed-width operations against spock's IR, errors included
+        shell: bash
+        run: |
+          mkdir -p ir-bitvec
+          spock/target/release/examples/surface_ast_dump ci/bitvec/ops.spock > bitvec.jsonl
+          spock/target/release/examples/ir_dump ir-bitvec ci/bitvec/ops.spock > ir-bitvec.log
+          formal/Pipeline/.lake/build/bin/pipeline trirdiff bitvec.jsonl ci/bitvec/ops.spock ops ir-bitvec/*ops.json 100000 0 1 | tail -1 > bitvec.json
+          python3 -c 'import json,sys; r=json.load(open("bitvec.json")); print(r["agree"], "agree,", r["mismatched"], "mismatched,", r["states"], "states"); sys.exit(0 if r["mismatched"]==0 and r["inconclusive"]==0 and not r["truncated"] and r["agree"]>100000 else 1)'
+      # One `pipeline` process per model, 4 at once, the long ones of ci/elab_slow.txt first:
+      # game_of_life four_by_four enumerates 65,536 initial grids (about 8 minutes on 4 vCPUs).
+      # Every corpus model the diff does not compare (the translator refuses it, the diff rejects
       # it, or spock has no IR) is listed in ci/elab_refused.txt: a new refusal fails, and so
       # does a listed model that is compared now, until its line is taken out.
       - name: pointwise diff of every accepted model against spock's IR, refusals against ci/elab_refused.txt
-        run: python3 ci/elabdiff.py diff formal/Pipeline/.lake/build/bin/pipeline ast ir work-elab --max-states 300 --samples 200 --timeout 900 --refused ci/elab_refused.txt
+        run: python3 ci/elabdiff.py diff formal/Pipeline/.lake/build/bin/pipeline src ir work-elab --max-states 300 --samples 200 --timeout 900 --refused ci/elab_refused.txt --jobs 4 --slow ci/elab_slow.txt
       - name: source mutants of six specs (three with sequences) the diff kills
         run: >
           python3 ci/elabdiff.py mutants formal/Pipeline/.lake/build/bin/pipeline
-          spock/target/release/examples/ast_dump spock/target/release/examples/ir_dump
-          spock/specs ir work-mutants --samples 2000 --expected ci/elab_mutants_expected.txt
+          spock/target/release/examples/surface_ast_dump spock/target/release/examples/ir_dump
+          spock/specs ir work-mutants --samples 2000 --expected ci/elab_mutants_expected.txt --jobs 4
       - name: export the examples that are not corpus (ci/fair, ci/vacuous, ci/overflow, ci/live, ci/effects, ci/errs, ci/range)
         working-directory: spock
         run: |
@@ -133,6 +165,8 @@ jobs:
           extra="$extra ../ci/errs/abs_specs.spock ../ci/errs/counter.spock ../ci/range/range_len.spock"
           ./target/release/examples/ast_dump ../ast $extra >> ../ast.log
           ./target/release/examples/ir_dump ../ir $extra >> ../ir.log
+          ./target/release/examples/surface_ast_dump $extra > ../extra-graphs.jsonl
+          cd .. && python3 ci/elabdiff.py graphs extra-graphs.jsonl src
       # Determinism (the Diffo audit): what the Lean side reads must not depend on the run.
       # ir_dump runs spock's own lowering, so this also covers lower.rs's output order.
       - name: the exporters and spock's lowering give the same bytes on a second run
@@ -151,21 +185,24 @@ jobs:
       - name: range_len (ci/range), a range checked only on state fields, agrees with spock's IR and is unsafe as spock says
         run: |
           p=formal/Pipeline/.lake/build/bin/pipeline
-          $p diff ast/.._ci_range_range_len.json main ir/.._ci_range_range_len__main.json 300 200 1 | tee range_len.json
+          $p diff src/.._ci_range_range_len.json main ir/.._ci_range_range_len__main.json 300 200 1 | tee range_len.json
           python3 -c 'import json,sys; d=json.load(open("range_len.json")); sys.exit(0 if d["mismatched"] == 0 and d["agree"] > 0 else 1)'
-          $p verdict ast/.._ci_range_range_len.json main | grep -q '"verdict":"unsafe"'
-      - name: the syntax trees in the theorems are the exporter's
-        run: python3 ci/elabdiff.py gen formal/Pipeline/.lake/build/bin/pipeline ast formal/Pipeline/Pipeline/Surface/Gen --check
-      - name: every refinement of ci/refines_expected.txt through elabRefine, the machine-closure negatives, and their diff against spock's IR
-        run: python3 ci/elabdiff.py refines formal/Pipeline/.lake/build/bin/pipeline ast ir spock ci/refines_expected.txt --max-states 300
+          $p verdict src/.._ci_range_range_len.json main | grep -q '"verdict":"unsafe"'
+      - name: the source graphs in the theorems are the exporter's
+        run: |
+          specs=$(python3 -c 'import sys; sys.path.insert(0, "ci"); import elabdiff; print(" ".join(s for s, _, _ in elabdiff.GEN))')
+          (cd spock && ./target/release/examples/surface_ast_dump $specs) > gen-graphs.jsonl
+          python3 ci/elabdiff.py geng formal/Pipeline/.lake/build/bin/pipeline gen-graphs.jsonl formal/Pipeline/Pipeline/Surface/GenG --check
+      - name: every refinement of ci/refines_expected.txt through the typed translator, the machine-closure negatives, and their diff against spock's IR
+        run: python3 ci/elabdiff.py refines formal/Pipeline/.lake/build/bin/pipeline src ir spock ci/refines_expected.txt --max-states 300
       - name: models with effects in the effect form, their verdicts, the negatives, and their diff against spock's IR
-        run: python3 ci/elabdiff.py effects formal/Pipeline/.lake/build/bin/pipeline ast ir spock ci/effects_expected.txt --max-states 300 --samples 200
+        run: python3 ci/elabdiff.py effects formal/Pipeline/.lake/build/bin/pipeline src ir spock ci/effects_expected.txt --max-states 300 --samples 200
       - name: the handle discipline of the effect form against spock's effect test cases
-        run: python3 ci/elabdiff.py discipline formal/Pipeline/.lake/build/bin/pipeline spock/target/release/examples/ast_dump spock ci/discipline_expected.txt
+        run: python3 ci/elabdiff.py discipline formal/Pipeline/.lake/build/bin/pipeline spock/target/release/examples/surface_ast_dump spock ci/discipline_expected.txt
       - name: temporal properties of the corpus, and spock check's verdicts beside them
         run: |
           (cd spock && cargo +1.97 build -q --release -p spock-cli)
-          python3 ci/elabdiff.py props formal/Pipeline/.lake/build/bin/pipeline ast spock ci/props_expected.txt --spock-bin spock/target/release/spock
+          python3 ci/elabdiff.py props formal/Pipeline/.lake/build/bin/pipeline src spock ci/props_expected.txt --spock-bin spock/target/release/spock
       - name: remember that these inputs passed (ci/memo.py)
         run: echo "${{ github.repository }} run ${{ github.run_id }} ${{ github.sha }}" > memo.txt
       - uses: actions/upload-artifact@v4

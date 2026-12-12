@@ -175,7 +175,7 @@ jobs:
               - "formal/Composed/**"
               - "formal/SpockIR/**"
               - "formal/Cert/**"
-              - "tools/spock/ast_dump.rs"
+              - "formal/Surface/**"
               - "ci/elabdiff.py"
               - "ci/counts_spock.py"
               - "ci/verdicts_allow.txt"

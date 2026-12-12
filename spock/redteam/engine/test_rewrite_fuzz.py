@@ -103,6 +103,42 @@ class Rules(unittest.TestCase):
                 names = a.then(b).names
                 self.assertEqual(len(set(names.values())), len(names))
 
+    def test_alpha_renames_a_bound_parameter_within_its_item_only(self):
+        src = ("trait Net { action new() -> Self; }\nstruct Bag { b: Int }\n"
+               "struct Cell<T> { v: T, s: Set<T> }\nimpl<T> Cell<T> { fn get(self) -> T { self.v } }\n"
+               "struct Other { t: Int }\n")
+        closure = R.Closure({"a.spock": src}, "a.spock")
+        seen = set()
+        for seed in range(40):
+            r = R.r16_alpha(closure, random.Random(seed), {"reserved": R.reserved(ROOT), "keys": KEYS})
+            out = r.closure.files["a.spock"]
+            if "renamed" not in r.note:
+                continue
+            new = r.note.split()[-1]
+            seen.add(new)
+            # One binder and its uses, never a field, a free name or the other item.
+            self.assertEqual(out.count(f"<{new}>"), 1 if "struct Cell<T>" in out else 2, out)
+            self.assertIn("struct Other { t: Int }", out)
+            self.assertIn("struct Bag { b: Int }", out)
+        self.assertTrue({"Net", "Bag"} & seen, seen)
+
+    def test_alpha_leaves_a_parameter_whose_use_may_be_a_value(self):
+        code = R.Code("struct Cell<T> { T: Int }")
+        self.assertEqual(len(R.type_binders(code)), 1)
+        closure = R.Closure({"a.spock": "struct Bag { b: Int }\n" + code.src}, "a.spock")
+        for seed in range(20):
+            r = R.r16_alpha(closure, random.Random(seed), {"reserved": R.reserved(ROOT), "keys": KEYS})
+            self.assertNotIn("renamed", r.note)
+
+    def test_alpha_adds_generic_declarations_where_none_are_bound(self):
+        f = os.path.join(ROOT, "examples", "effects", "token_ring.spock")
+        closure = R.Closure.load(f)
+        r = R.r16_alpha(closure, random.Random(0), {"reserved": R.reserved(ROOT), "keys": KEYS})
+        self.assertIn("dead generic declarations", r.note)
+        new = r.note.split()[-1]
+        self.assertIn(f"struct Zq<{new}>", r.closure.files[closure.main])
+        self.assertTrue(r.closure.files[closure.main].startswith(closure.files[closure.main].rstrip("\n")))
+
     def test_model_keys_are_never_renamed(self):
         code = R.Code("model m { init = State::init; next = State::next; }")
         keys = {code.t(i) for i in R.model_key_positions(code)}
@@ -282,6 +318,24 @@ class Oracles(unittest.TestCase):
         base, new, rw = self.sides(before, after, R.KEEP_ALL)
         diffs = F.compare(spock(), base, new, rw, new.spec, False)
         self.assertTrue(diffs)
+
+    def test_a_type_parameter_spelled_as_a_trait_keeps_the_program(self):
+        # The capture R16 was written for: `Zq<Net>` beside `trait Net` was refused as a
+        # second carrier of the trait's value. Every observable R16 keeps must be equal.
+        f = os.path.join(ROOT, "examples", "effects", "token_ring.spock")
+        closure = R.Closure.load(f)
+        model = next(m for g, m in F.corpus([os.path.dirname(f)]) if g == f)
+        traits = [n for kw, n, *_ in R.Code(closure.files[closure.main]).items() if kw == "trait"]
+        self.assertTrue(traits)
+        after = closure.files[closure.main].rstrip("\n") + "\n" + R.GENERIC_DECLS.replace("P", traits[0])
+        sides = []
+        for name, text in (("base", closure.files[closure.main]), ("new", after)):
+            p = R.Closure({**closure.files, closure.main: text}, closure.main).write(os.path.join(self.dir, name))
+            side = F.Side(spock(), p, model, os.path.join(self.dir, name, "run"), False, R.KEEP_ALL | {"ir"})
+            self.assertIsNone(side.problem, f"{name}: {side.problem}")
+            sides.append(side)
+        rw = R.Rewrite("R16", R.Closure({closure.main: after}, closure.main), R.KEEP_ALL | {"ir"}, "alpha")
+        self.assertEqual(F.compare(spock(), sides[0], sides[1], rw, sides[1].spec, False), [])
 
 
 if __name__ == "__main__":

@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
-"""F0020 spike: spock's IR (ir_dump.rs) lifted to Typed TLA and compared with elabModel's model,
-for every model elabModel accepts.
+"""F0020 spike: spock's IR (ir_dump.rs) lifted to Typed TLA and compared with the typed
+translator's model, for every model the translator accepts.
 
-usage: lowercheck.py PIPELINE AST_DIR IR_DIR SPOCK_DIR OUT_JSON [--only SUBSTR] [--expected FILE]
+usage: lowercheck.py PIPELINE GRAPHS_JSONL IR_DIR OUT_JSON [--only SUBSTR] [--expected FILE]
                     [--proved FILE]
 
-Every model `pipeline census` accepts is lifted (`pipeline lowercheck`). Its class is `match`
+GRAPHS_JSONL is `surface_ast_dump`'s output for the corpus. Every model `pipeline trcensus`
+accepts is lifted (`pipeline lowercheck`). Its class is `match`
 (every part equal after normalisation), `differ`, or `lift_refused`. With --expected, the
 classes must be those FILE lists (`model | class`, one per line; unlisted models must match),
 and a listed model that now matches fails too, so the file stays current.
 
 With --proved, the models the proved check accepts (`proved.checked`, `checkLowering_sound`:
-the IR's verdict is elabModel's) must be exactly those FILE lists, one per line.
+the IR's verdict is the translator's) must be exactly those FILE lists, one per line.
 """
 import argparse, collections, json, os, re, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -23,29 +24,30 @@ def read_list(path):
 
 def main():
     ap = argparse.ArgumentParser()
-    for a in ["pipeline", "ast", "ir", "spock", "out"]:
+    for a in ["pipeline", "graphs", "ir", "out"]:
         ap.add_argument(a)
     ap.add_argument("--only")
     ap.add_argument("--expected")
     ap.add_argument("--proved")
     a = ap.parse_args()
-    specs = elabdiff.specs_by_ast(a.spock, a.ast)
-    lines = elabdiff.census_lines(a.pipeline, a.ast, a.spock)
+    r = subprocess.run([a.pipeline, "trcensus", a.graphs], capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.exit("trcensus failed: " + r.stderr[-300:])
+    lines = [json.loads(l) for l in r.stdout.splitlines() if l.startswith('{"') and '"spec"' in l]
     res, c, why = [], collections.Counter(), collections.Counter()
     for l in lines:
         if not l["ok"]:
             continue
-        name = os.path.basename(l["spec"])[: -len(".json")] + "__" + l["model"]
+        name = f"{elabdiff.stem(l['spec'])}__{l['model']}"
         if a.only and a.only not in name:
             continue
         ir = os.path.join(a.ir, name + ".json")
         if not os.path.exists(ir):
             c["no_ir"] += 1
             continue
-        deps = elabdiff.deps_args(a.spock, specs[l["spec"]], a.ast) if l["spec"] in specs else []
         t0 = time.time()
         try:
-            r = subprocess.run([a.pipeline, "lowercheck", l["spec"], l["model"], ir] + deps,
+            r = subprocess.run([a.pipeline, "lowercheck", a.graphs, l["spec"], l["model"], ir],
                                capture_output=True, text=True, timeout=300)
             out = json.loads(r.stdout.splitlines()[-1])
         except Exception as e:

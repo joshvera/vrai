@@ -22,7 +22,7 @@ Verdicts:
 - **does not hold**: they do not say what the claim says; the notes link the issue.
 
 A sign-off covers statements, not proofs, and not `TypedTLA.eval` or the parts of
-`elabModel` the packet leaves out. Items pinned to a commit outside vrai's `main` (C5 on PR 67,
+the typed translator the packet leaves out. Items pinned to a commit outside vrai's `main` (C5 on PR 67,
 C8 to C10 in conformance-testbed) are reviewed as pinned; re-pin and re-read when they move.
 
 ## Sign-offs
@@ -33,7 +33,7 @@ C8 to C10 in conformance-testbed) are reviewed as pinned; re-pin and re-read whe
 | C2 Liveness under WF(next) | | | | | |
 | C3 Refinement under fairness | | | | | |
 | C4 Meaning of a `.spock` file | | | | | |
-| C5 Lowering agrees with `elabModel` | | | | | |
+| C5 Lowering agrees with the typed translator | | | | | |
 | C6 Effect verdicts transfer | | | | | |
 | C7 Trace validator, no false alarms | | | | | |
 | C8 redb store spec | | | | | |

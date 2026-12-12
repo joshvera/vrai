@@ -22,7 +22,7 @@ models=(examples/effects/token_ring.spock examples/effects/keyed_log.spock
   bench/traits/dual_pipeline_traits.spock)
 (cd spock && ./target/release/examples/ir_dump "$work/ir" "${models[@]}" > "$work/census.jsonl")
 # The fixtures: bounded.spock (a constraint), and, for traits lowering binds rather than the
-# lift (F0014 rev 2.18), a generic per-key log and a ring over another module's trait.
+# lift (F0014 rev 2.19), a generic per-key log and a ring over another module's trait.
 (cd formal/Discipline/examples &&
   "$root/spock/target/release/examples/ir_dump" "$work/ir" bounded.spock generic_log.spock \
     imported_ring.spock >> "$work/census.jsonl")

@@ -1,4 +1,5 @@
 import Pipeline.Lowering.SimS
+import Pipeline.Lowering.SimPow
 import Pipeline.Lowering.AEq
 
 /-!
@@ -16,51 +17,6 @@ namespace Pipeline.Lowering
 open TypedTLA (Val Var ValEnv evalM evalActionM Action)
 open SpockIR (Env LocalId TyId Step stepD semAt Prog)
 open Pipeline.IR (NoErr noErr_lift noErr_oneOf Inc IncK Canon CanonL sortVals_inc)
-
-/-! ### The IR's maps -/
-
-theorem builtinVals_maps {x y w : IVal} (h : SpockIR.builtinVals .maps [x, y] = .ok w) :
-    ∃ ks vs, x = .set ks ∧ y = .set vs ∧ w = SpockIR.Val.mkSet
-      ((SpockIR.product (ks.map fun _ => vs)).map fun row => .map (ks.zip row)) := by
-  cases x <;> cases y <;> simp [SpockIR.builtinVals, Pipeline.IR.unsup_ok] at h
-  next ks vs =>
-    split at h
-    · exact (Pipeline.IR.throw_ok.1 h).elim
-    · exact ⟨ks, vs, rfl, rfl, (Pipeline.IR.pure_ok.1 h).symm⟩
-
-/-- The rows of `product` over one domain repeated: lists of its elements, of the length. -/
-theorem mem_product_rep {vs : List IVal} : ∀ {ks row : List IVal},
-    row ∈ SpockIR.product (ks.map fun _ => vs) ↔ row.length = ks.length ∧ ∀ c ∈ row, c ∈ vs
-  | [], row => by cases row <;> simp [SpockIR.product]
-  | k :: ks, row => by
-    cases row with
-    | nil => simp [SpockIR.product]
-    | cons c row =>
-      simp only [List.map_cons, SpockIR.product, List.mem_flatMap, List.mem_map,
-        List.cons.injEq, List.length_cons, Nat.add_right_cancel_iff, List.mem_cons,
-        forall_eq_or_imp]
-      constructor
-      · rintro ⟨c', hc', row', hrow', rfl, rfl⟩
-        exact ⟨(mem_product_rep.1 hrow').1, hc', (mem_product_rep.1 hrow').2⟩
-      · rintro ⟨hl, hc, hrow⟩
-        exact ⟨c, hc, row, mem_product_rep.2 ⟨hl, hrow⟩, rfl, rfl⟩
-
-theorem iincK_zip : ∀ {ks : List IVal} (row : List IVal), IInc ks → IIncK (ks.zip row)
-  | [], _, _ => List.Pairwise.nil
-  | _ :: _, [], _ => List.Pairwise.nil
-  | k :: ks, c :: row, h => by
-    have h := List.pairwise_cons.1 h
-    refine List.pairwise_cons.2 ⟨fun q hq => ?_, iincK_zip row h.2⟩
-    exact h.1 q.1 (List.of_mem_zip hq).1
-
-theorem vtm_zip {p : SpockIR.Program} {kt vt : TyId} : ∀ {ks row : List IVal}, VTE p kt ks →
-    (∀ c ∈ row, VT p vt c) → VTM p kt vt (ks.zip row)
-  | [], _, _, _ => trivial
-  | _ :: _, [], _, _ => trivial
-  | k :: ks, c :: row, hk, hc =>
-    ⟨⟨(VTE_iff.1 hk) k List.mem_cons_self, hc c List.mem_cons_self⟩,
-      vtm_zip (VTE_iff.2 fun x hx => (VTE_iff.1 hk) x (List.mem_cons_of_mem _ hx))
-        fun d hd => hc d (List.mem_cons_of_mem _ hd)⟩
 
 theorem canonL_bkE {p : SpockIR.Program} {e : TyId} : ∀ {xs : List IVal}, VTE p e xs → CanonL (bkL p xs)
   | [], _ => trivial

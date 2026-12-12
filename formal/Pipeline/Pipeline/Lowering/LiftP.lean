@@ -1,4 +1,5 @@
 import Pipeline.Lowering.SimEn
+import Pipeline.Lowering.SimPow
 
 /-!
 # The proved lift of expressions (F0020, L3)
@@ -335,6 +336,18 @@ def liftBuiltin (C : Cx) (ty : TyId) (b : Builtin) (args : List SpockIR.Expr)
   | .rangeSetExcl, [a, b], [ta, tb] => liftRangeExcl C ty a b ta tb
   | .min, [a], [ta] => liftMinMax C ty false a ta
   | .max, [a], [ta] => liftMinMax C ty true a ta
+  | .subsets, [a], [ta] => match setElem C (tyOf a), setElem C ty with
+    | some el, some st => if setElem C st == some el then some (.powerset ta) else none
+    | _, _ => none
+  | .unionAll, [a], [ta] => match setElem C (tyOf a) with
+    | some st => match setElem C st, setElem C ty with
+      | some el, some el' => if el == el' then some (.bigUnion ta) else none
+      | _, _ => none
+    | none => none
+  | .maps, [a, b], [ta, tb] => match setElem C (tyOf a), setElem C (tyOf b), setElem C ty with
+    | some kt, some vt, some mt =>
+      if mapTys C mt == some (kt, vt) then some (.setMaps ta tb) else none
+    | _, _, _ => none
   | _, _, _ => none
 
 theorem liftBuiltin_sound {ty : TyId} {b : Builtin} {args : List SpockIR.Expr}
@@ -405,6 +418,32 @@ theorem liftBuiltin_sound {ty : TyId} {b : Builtin} {args : List SpockIR.Expr}
   · next a b ta tb => exact liftRangeExcl_sound hs.1 hs.2.1 h
   · next a ta => exact liftMinMax_sound (mx := false) hs.1 h
   · next a ta => exact liftMinMax_sound (mx := true) hs.1 h
+  · next a ta =>
+    split at h
+    · next el st he hst =>
+      split at h
+      · next hc => cases h; exact sim_subsets hs.1 he hst (by simpa using hc)
+      · cases h
+    · cases h
+  · next a ta =>
+    split at h
+    · next st he =>
+      split at h
+      · next el el' hel hty =>
+        split at h
+        · next hc =>
+          cases h; simp only [beq_iff_eq] at hc; subst hc
+          exact sim_unionAll hs.1 he hel hty
+        · cases h
+      · cases h
+    · cases h
+  · next a b' ta tb =>
+    split at h
+    · next kt vt mt hk hv hmt =>
+      split at h
+      · next hc => cases h; exact sim_setMaps hs.1 hs.2.1 hk hv hmt (by simpa using hc)
+      · cases h
+    · cases h
 
 /-! ### Updates -/
 

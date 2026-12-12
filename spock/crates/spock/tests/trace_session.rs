@@ -284,6 +284,25 @@ fn a_session_says_what_the_system_owes_and_rewinds_to_its_marks() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// A drive library in another language asks the protocol's version and the inputs it may give
+/// (F0022): the list `Action::all()` gives in Rust, from the model's `inputs`.
+#[test]
+fn a_session_gives_its_protocol_version_and_the_inputs() {
+    let dir = std::env::temp_dir().join(format!("spock-inputs-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let spec = dir.join("jobs.spock");
+    std::fs::write(&spec, JOBS).unwrap();
+    let answers =
+        session_on(spec.to_str().unwrap(), &[json!({"protocol": true}), json!({"inputs": true})]);
+    assert_eq!(answers[0], json!({"outcome": {"kind": "protocol", "version": 1}}));
+    assert_eq!(
+        answers[1],
+        json!({"outcome": {"kind": "inputs"},
+               "inputs": [{"action": "Jobs::enqueue", "args": ["a"]}], "omitted": []})
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// `reset` keeps every value the runs interned, so a long session grew without bound (Dec 8
 /// review: 4.9 GiB after 20,000 runs). Past `--session-values` it opens a new session
 /// instead: with 0, every reset does, and the answers are the same as a session that keeps

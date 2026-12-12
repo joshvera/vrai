@@ -171,6 +171,11 @@ def evalChooseSorted (fPred : Val → EvalRes) : List Val → EvalRes
 def inBvBounds (sign : Signedness) (width : IntWidth) (z : Int) : Bool :=
   decide (bvMin sign width ≤ z ∧ z ≤ bvMax sign width)
 
+/-- Checked conversion of `z` to the fixed-width type `(sign, width)`: an error outside its
+range (`BvOp::Cast`). -/
+def evalBvCast (sign : Signedness) (width : IntWidth) (z : Int) : EvalRes :=
+  if inBvBounds sign width z then .ok (.bv sign width (BitVec.ofInt width.bits z)) else .err
+
 /-- Clamp mathematical integer `z` to `[bvMin sign width, bvMax sign width]`. -/
 def clampBv (sign : Signedness) (width : IntWidth) (z : Int) : Int :=
   if z < bvMin sign width then bvMin sign width
@@ -559,6 +564,15 @@ def eval (ρ : ValEnv) : Expr → EvalRes
       | .ok v₁, .ok v₂ =>
           evalBvBin (fun s _ a b => .ok (.bool (evalBvCmpVal strict s a b))) v₁ v₂
       | _, _ => .err
+  | .bvCast s w e =>
+      match eval ρ e with
+      | .ok (.int n) => evalBvCast s w n
+      | .ok (.bv s' _ a) => evalBvCast s w (bvToIntVal s' a)
+      | _ => .err
+  | .bvToInt e =>
+      match eval ρ e with
+      | .ok (.bv s _ a) => .ok (.int (bvToIntVal s a))
+      | _ => .err
   | .letIn x e₁ e₂ =>
       match eval ρ e₁ with
       | .ok v₁ => eval (ρ.extend x v₁) e₂
@@ -717,7 +731,7 @@ def eval (ρ : ValEnv) : Expr → EvalRes
   | .letRec _ _ _ e => eval ρ e
 
 -- Helper typing lemmas for list-level evaluators
-private theorem evalForallList_bool {f : Val → EvalRes} {xs : List Val} {v : Val}
+theorem evalForallList_bool {f : Val → EvalRes} {xs : List Val} {v : Val}
     (h : evalForallList f xs = .ok v) : ∃ b, v = .bool b := by
   induction xs with
   | nil => simp [evalForallList] at h; exact ⟨true, h.symm⟩
@@ -734,7 +748,7 @@ private theorem evalForallList_bool {f : Val → EvalRes} {xs : List Val} {v : V
         · exact ih h
       | _ => cases h
 
-private theorem evalExistsList_bool {f : Val → EvalRes} {xs : List Val} {v : Val}
+theorem evalExistsList_bool {f : Val → EvalRes} {xs : List Val} {v : Val}
     (h : evalExistsList f xs = .ok v) : ∃ b, v = .bool b := by
   induction xs with
   | nil => simp [evalExistsList] at h; exact ⟨false, h.symm⟩
@@ -751,7 +765,7 @@ private theorem evalExistsList_bool {f : Val → EvalRes} {xs : List Val} {v : V
         · cases h; exact ⟨true, rfl⟩
       | _ => cases h
 
-private theorem evalCompList_mem {fPred fBody : Val → EvalRes} {xs ys : List Val}
+theorem evalCompList_mem {fPred fBody : Val → EvalRes} {xs ys : List Val}
     (h : evalCompList fPred fBody xs = some ys) :
     ∀ y ∈ ys, ∃ x ∈ xs, fBody x = .ok y := by
   induction xs generalizing ys with
@@ -784,7 +798,7 @@ private theorem evalCompList_mem {fPred fBody : Val → EvalRes} {xs ys : List V
                 exact ⟨x', List.mem_cons_of_mem x hx', hfb⟩
       | _ => cases h
 
-private theorem evalMapOfList_mem {fBody : Val → EvalRes} {xs : List Val}
+theorem evalMapOfList_mem {fBody : Val → EvalRes} {xs : List Val}
     {es : List (Val × Val)} (h : evalMapOfList fBody xs = some es) :
     ∀ p ∈ es, p.1 ∈ xs ∧ fBody p.1 = .ok p.2 := by
   induction xs generalizing es with
@@ -805,7 +819,7 @@ private theorem evalMapOfList_mem {fBody : Val → EvalRes} {xs : List Val}
         · exact ⟨List.mem_cons_self, hb⟩
         · exact ⟨List.mem_cons_of_mem x (ih hr p hp').1, (ih hr p hp').2⟩
 
-private theorem evalChooseSorted_mem {fPred : Val → EvalRes} {xs : List Val} {w : Val}
+theorem evalChooseSorted_mem {fPred : Val → EvalRes} {xs : List Val} {w : Val}
     (h : evalChooseSorted fPred xs = .ok w) : w ∈ xs := by
   induction xs with
   | nil => simp [evalChooseSorted] at h
@@ -1045,6 +1059,33 @@ theorem type_soundness {Γ : TyEnv} {e : Expr} {τ : Ty} {ρ : ValEnv} {v : Val}
         rcases ht2 with ⟨hs, hw⟩; cases hs; cases hw
         simp only [evalBvBin, and_self, ↓reduceDIte] at hev
         cases hev; trivial
+  | bvCastInt _ ih =>
+    simp only [eval] at hev
+    cases h1 : eval ρ _ with
+    | err => rw [h1] at hev; cases hev
+    | ok v1 =>
+      rw [h1] at hev
+      have ht1 := ih hEnv h1
+      cases v1 <;> try (exact False.elim ht1)
+      all_goals (simp only [evalBvCast] at hev; split at hev <;> cases hev; exact ⟨rfl, rfl⟩)
+  | bvCastBv _ ih =>
+    simp only [eval] at hev
+    cases h1 : eval ρ _ with
+    | err => rw [h1] at hev; cases hev
+    | ok v1 =>
+      rw [h1] at hev
+      have ht1 := ih hEnv h1
+      cases v1 <;> try (exact False.elim ht1)
+      all_goals (simp only [evalBvCast] at hev; split at hev <;> cases hev; exact ⟨rfl, rfl⟩)
+  | bvToInt _ ih =>
+    simp only [eval] at hev
+    cases h1 : eval ρ _ with
+    | err => rw [h1] at hev; cases hev
+    | ok v1 =>
+      rw [h1] at hev
+      have ht1 := ih hEnv h1
+      cases v1 <;> try (exact False.elim ht1)
+      cases hev; trivial
   | letIn _ _ ih1 ih2 =>
     simp only [eval] at hev
     cases h1 : eval ρ _ with

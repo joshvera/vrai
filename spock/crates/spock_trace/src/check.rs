@@ -356,6 +356,7 @@ impl DirReport {
 /// Why a trace doesn't check: no behavior of the model matches it, or the spec or the trace
 /// has an error. It prints what `spock trace` would, so a test that unwraps the check fails
 /// with it.
+#[derive(Clone)]
 pub struct Rejected {
     /// The line, from 1, that no behavior explains, or that has an error.
     pub line: Option<u32>,
@@ -431,6 +432,11 @@ impl<'a> Spec<'a> {
     /// Checks every `.jsonl` trace file in `dir` against this spec.
     pub fn check_dir(&self, dir: impl AsRef<Path>) -> Result<DirReport, Rejected> {
         check_dir(self.path, self.model, dir)
+    }
+
+    /// Drives a system from this spec/model in process, a step at a time ([`crate::drive`]).
+    pub fn drive(&self) -> crate::drive::Drive<'a> {
+        crate::drive::Drive::new(self.path, self.model)
     }
 
     /// Runs spock's explicit-state model checker on this spec/model inside `cargo test`.

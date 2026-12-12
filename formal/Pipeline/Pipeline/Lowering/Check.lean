@@ -88,8 +88,8 @@ def eqPartL (c : TypedTLA.Cfg) (D : List TypedTLA.Var) (name : String) (ls es : 
     [{ name, ok := false, diff := s!"{ls.length} lifted, {es.length} elaborated" }]
   else (ls.zip es).zipIdx.map fun ((a, b), i) => eqPartE c D s!"{name}[{i}]" a b
 
-/-- The proved lift's parts against `elabModel`'s. -/
-def provedParts (P : SpockIR.Program) (r : Pipeline.Surface.Elabd) :
+/-- The proved lift's parts against a front end's model. -/
+def provedParts (P : SpockIR.Program) (r : Pipeline.Surface.Meaning) :
     Except String (List Part) := do
   let c ← match SpockIR.Ctx.load P with
     | .ok c => pure c

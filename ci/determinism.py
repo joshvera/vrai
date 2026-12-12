@@ -2,7 +2,8 @@
 """Determinism of spock's answers: the same file must give the same report, whatever the run.
 
 usage: determinism.py check SPOCK [--root DIR] [--max-reference S] [--min-compared N]
-                            [--only SUBSTR] [--configs A,B] [--cover-max S] [--jobs N]
+                            [--only SUBSTR] [--every N] [--configs A,B] [--cover-max S]
+                            [--jobs N]
 
 For every `.spock` file under ROOT/specs and ROOT/examples (ROOT defaults to `spock`), the
 reference run is `spock check --json --no-cache --ignore-expect --workers 4 FILE`. A file whose
@@ -286,6 +287,7 @@ def main():
     c.add_argument("--max-reference", type=float, default=2.0)
     c.add_argument("--min-compared", type=int, default=120)
     c.add_argument("--only")
+    c.add_argument("--every", type=int, default=1, help="check every Nth file of the corpus")
     c.add_argument("--configs", default=",".join(ALL))
     c.add_argument("--cover-max", type=float, default=1.0)
     c.add_argument("--jobs", type=int, default=1,
@@ -303,6 +305,8 @@ def main():
         sys.exit(f"unknown configurations {sorted(unknown)}; known: {ALL}")
     spock = os.path.abspath(opts.spock)
     files = [f for f in corpus(opts.root) if not opts.only or opts.only in f]
+    # --every N: every Nth file of the sorted corpus (the pull-request subset; nightly runs all).
+    files = files[::opts.every]
 
     skipped, crashed, compared, failed = [], [], [], {}
     started = time.monotonic()

@@ -1,0 +1,108 @@
+// Fixed-width integer operations at their edges (F0019 S4d): every operation of `u8` and
+// `i8`, checked, wrapping and saturating, on operands at and around the type's bounds, with the
+// casts between them and `Int`. Not corpus: the typed translator's model is diffed against
+// spock's IR (`pipeline trirdiff`), errors included. An initial state picks the operation `k`
+// and its operands; its one step does it.
+struct State { k: 0..=42, a: i8, b: i8, x: u8, y: u8, r: i8, s: u8, n: Int, done: Bool }
+
+impl State {
+    action init() -> State {
+        any k in 0..=42, a in {-128, -1, 0, 1, 127}, b in {-128, -1, 0, 1, 7, 8}, x in {0, 1, 128, 255},
+            y in {0, 1, 2, 7, 8, 255} {
+            State { k, a: a.to_i8(), b: b.to_i8(), x: x.to_u8(), y: y.to_u8(), r: 0, s: 0, n: 0, done: false }
+        }
+    }
+    action step(self) -> State {
+        require !self.done;
+        let k = self.k;
+        if k == 0 {
+            State { ..self, r: self.a + self.b, done: true }
+        } else if k == 1 {
+            State { ..self, r: self.a - self.b, done: true }
+        } else if k == 2 {
+            State { ..self, r: self.a * self.b, done: true }
+        } else if k == 3 {
+            State { ..self, r: self.a / self.b, done: true }
+        } else if k == 4 {
+            State { ..self, r: self.a % self.b, done: true }
+        } else if k == 5 {
+            State { ..self, r: self.a.wrapping_add(self.b), done: true }
+        } else if k == 6 {
+            State { ..self, r: self.a.wrapping_sub(self.b), done: true }
+        } else if k == 7 {
+            State { ..self, r: self.a.wrapping_mul(self.b), done: true }
+        } else if k == 8 {
+            State { ..self, r: self.a.saturating_add(self.b), done: true }
+        } else if k == 9 {
+            State { ..self, r: self.a.saturating_sub(self.b), done: true }
+        } else if k == 10 {
+            State { ..self, r: self.a.saturating_mul(self.b), done: true }
+        } else if k == 11 {
+            State { ..self, r: self.a & self.b, done: true }
+        } else if k == 12 {
+            State { ..self, r: self.a | self.b, done: true }
+        } else if k == 13 {
+            State { ..self, r: self.a ^ self.b, done: true }
+        } else if k == 14 {
+            State { ..self, r: self.a << self.b, done: true }
+        } else if k == 15 {
+            State { ..self, r: self.a >> self.b, done: true }
+        } else if k == 16 {
+            State { ..self, r: self.a.wrapping_shl(self.b), done: true }
+        } else if k == 17 {
+            State { ..self, r: self.a.wrapping_shr(self.b), done: true }
+        } else if k == 18 {
+            State { ..self, r: -self.a, done: true }
+        } else if k == 19 {
+            State { ..self, r: self.x.to_i8(), done: true }
+        } else if k == 20 {
+            State { ..self, s: self.x + self.y, done: true }
+        } else if k == 21 {
+            State { ..self, s: self.x - self.y, done: true }
+        } else if k == 22 {
+            State { ..self, s: self.x * self.y, done: true }
+        } else if k == 23 {
+            State { ..self, s: self.x / self.y, done: true }
+        } else if k == 24 {
+            State { ..self, s: self.x % self.y, done: true }
+        } else if k == 25 {
+            State { ..self, s: self.x.wrapping_add(self.y), done: true }
+        } else if k == 26 {
+            State { ..self, s: self.x.wrapping_sub(self.y), done: true }
+        } else if k == 27 {
+            State { ..self, s: self.x.wrapping_mul(self.y), done: true }
+        } else if k == 28 {
+            State { ..self, s: self.x.saturating_add(self.y), done: true }
+        } else if k == 29 {
+            State { ..self, s: self.x.saturating_sub(self.y), done: true }
+        } else if k == 30 {
+            State { ..self, s: self.x.saturating_mul(self.y), done: true }
+        } else if k == 31 {
+            State { ..self, s: self.x & self.y, done: true }
+        } else if k == 32 {
+            State { ..self, s: self.x | self.y, done: true }
+        } else if k == 33 {
+            State { ..self, s: self.x ^ self.y, done: true }
+        } else if k == 34 {
+            State { ..self, s: self.x << self.y, done: true }
+        } else if k == 35 {
+            State { ..self, s: self.x >> self.y, done: true }
+        } else if k == 36 {
+            State { ..self, s: self.x.wrapping_shl(self.y), done: true }
+        } else if k == 37 {
+            State { ..self, s: self.x.wrapping_shr(self.y), done: true }
+        } else if k == 38 {
+            State { ..self, s: self.a.to_u8(), done: true }
+        } else if k == 39 {
+            State { ..self, s: (self.a.to_int() + 128).to_u8(), done: true }
+        } else if k == 40 {
+            State { ..self, n: self.a.to_int() * 1000 + self.x.to_int(), done: true }
+        } else if k == 41 {
+            State { ..self, n: if self.a < self.b { 1 } else if self.a <= self.b { 2 } else if self.a > self.b { 3 } else { 4 }, done: true }
+        } else {
+            State { ..self, n: if self.x < self.y { 1 } else if self.x <= self.y { 2 } else if self.x >= self.y { 3 } else { 4 }, done: true }
+        }
+    }
+}
+
+model ops { init = State::init; next = State::step; deadlock = false; }

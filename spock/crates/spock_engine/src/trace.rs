@@ -514,6 +514,10 @@ fn matched(trace: &Trace, model: &mut Model, progress: &mut Progress, started: I
 /// events so far. An event it refuses leaves it as it was, so the system can refuse the step
 /// too. [`validate`] checks a whole trace on one.
 ///
+/// It is the engine under drive libraries (F0022): `spock_trace::drive` in Rust calls it in
+/// process, and the `spock-trace` packages in other languages through `spock trace
+/// --session`, a versioned protocol. Tests drive a system through those, not through this.
+///
 /// Its calls run on a big stack, as [`validate`] runs on a thread with one: matching an event
 /// recurses once per level of the spec (P1-AA, P1-AB). A session holds none between its
 /// calls: one is kept for the next call of any session, and a call while another runs maps

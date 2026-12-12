@@ -1,0 +1,241 @@
+//! `spock trace drive` and `spock trace check --stream` (F0022): drive makes a run and checks it
+//! as it goes, answered here by a cache written in the test; check judges one a line at a time.
+
+use std::collections::BTreeMap;
+use std::io::{BufRead as _, BufReader, Write as _};
+use std::process::{Command, Stdio};
+
+use serde_json::{Value, json};
+
+const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+const CACHE: &str = "crates/spock_trace/tests/drive/cache.spock";
+const KEYS: [&str; 3] = ["a", "b", "c"];
+
+/// A write-behind cache. `flush_skips` leaves that key held back on a flush, a bug.
+#[derive(Default)]
+struct Cache {
+    disk: BTreeMap<String, Value>,
+    held: BTreeMap<String, Value>,
+    flush_skips: Option<&'static str>,
+}
+
+impl Cache {
+    fn state(&self) -> Value {
+        let of = |m: &BTreeMap<String, Value>| -> Value {
+            KEYS.iter()
+                .map(|k| (k.to_string(), m.get(*k).cloned().unwrap_or(Value::Null)))
+                .collect()
+        };
+        json!({"durable": of(&self.disk), "pending": of(&self.held)})
+    }
+
+    fn apply(&mut self, action: &str, args: &[Value]) -> Value {
+        match action {
+            "State::put" => {
+                self.held.insert(args[0].as_str().unwrap().into(), args[1].clone());
+            }
+            "State::flush" => {
+                let kept = self.flush_skips.and_then(|k| self.held.remove_entry(k));
+                self.disk.append(&mut self.held);
+                self.held.extend(kept);
+            }
+            other => return json!({"applied": "unsupported", "why": other}),
+        }
+        json!({"applied": "took", "state": self.state()})
+    }
+}
+
+/// Run `spock trace drive` on the cache's `hook` model, answering it with fresh caches from
+/// `fresh`: the requests it sent, its `done` report, and its exit code.
+fn drive(fresh: impl Fn() -> Cache, extra: &[&str]) -> (Vec<Value>, Value, i32) {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_spock"))
+        .current_dir(ROOT)
+        .args(["trace", "drive", CACHE, "--model", "hook", "--seeds", "0..10", "--steps", "12"])
+        .args(extra)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spock runs");
+    let mut answers = child.stdin.take().unwrap();
+    let requests = BufReader::new(child.stdout.take().unwrap());
+    let (mut seen, mut cache, mut done) = (Vec::new(), fresh(), Value::Null);
+    for line in requests.lines() {
+        let request: Value = serde_json::from_str(&line.unwrap()).expect("a request");
+        seen.push(request.clone());
+        let answer = if request.get("start").is_some() {
+            cache = fresh();
+            json!({"state": cache.state()})
+        } else if let Some(apply) = request.get("apply") {
+            cache.apply(apply["action"].as_str().unwrap(), apply["args"].as_array().unwrap())
+        } else {
+            if let Some(report) = request.get("done") {
+                done = report.clone();
+            }
+            continue;
+        };
+        writeln!(answers, "{answer}").unwrap();
+    }
+    drop(answers);
+    let code = child.wait().expect("spock exits").code().expect("an exit code");
+    (seen, done, code)
+}
+
+#[test]
+fn drive_streams_a_protocol_line_then_a_start_per_seed_and_a_report_last() {
+    let (seen, done, code) = drive(Cache::default, &[]);
+    assert_eq!(code, 0, "{done}");
+    assert_eq!(seen[0]["protocol"], 1);
+    let inputs = seen[0]["inputs"].as_array().unwrap();
+    assert_eq!(inputs.len(), 7, "six puts and a flush: {inputs:?}");
+    let starts: Vec<u64> =
+        seen.iter().filter_map(|r| r.get("start")).map(|s| s["seed"].as_u64().unwrap()).collect();
+    assert_eq!(starts, (0..10).collect::<Vec<_>>());
+    assert!(seen.last().unwrap().get("done").is_some());
+    assert_eq!(done["seeds_run"], 10);
+    assert_eq!(done["steps"], 120);
+}
+
+#[test]
+fn drive_gives_the_same_inputs_for_the_same_seeds() {
+    let applied = |seen: Vec<Value>| -> Vec<Value> {
+        seen.into_iter().filter_map(|r| r.get("apply").cloned()).collect()
+    };
+    let (first, _, _) = drive(Cache::default, &[]);
+    let (again, _, _) = drive(Cache::default, &[]);
+    assert_eq!(applied(first), applied(again));
+}
+
+#[test]
+fn drive_fails_a_cache_whose_flush_skips_a_key_and_exits_14() {
+    let (_, done, code) = drive(|| Cache { flush_skips: Some("c"), ..Cache::default() }, &[]);
+    assert_eq!(code, 14, "{done}");
+    assert_eq!(done["failure"], "conformance");
+    let trace = done["trace"].as_str().unwrap();
+    let last: Value = serde_json::from_str(trace.lines().last().unwrap()).unwrap();
+    assert_eq!(last["action"], "State::flush", "{trace}");
+    assert!(last["state"]["pending"]["c"] != Value::Null, "{trace}");
+}
+
+#[test]
+fn drive_fails_a_coverage_gate_and_exits_16() {
+    let (_, done, code) =
+        drive(Cache::default, &["--max-stutters", "0", "--require-actions", "State::write_back"]);
+    assert_eq!(code, 16, "{done}");
+    assert_eq!(done["failure"], "coverage");
+}
+
+#[test]
+fn drive_reports_a_runtime_failure_when_the_library_hangs_up() {
+    let output = Command::new(env!("CARGO_BIN_EXE_spock"))
+        .current_dir(ROOT)
+        .args(["trace", "drive", CACHE, "--model", "hook", "--seeds", "1"])
+        .stdin(Stdio::null())
+        .output()
+        .expect("spock runs");
+    assert_eq!(output.status.code(), Some(150));
+    let last: Value = serde_json::from_slice(
+        output.stdout.split(|b| *b == b'\n').rfind(|l| !l.is_empty()).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(last["done"]["failure"], "runtime");
+}
+
+#[test]
+fn plans_are_a_line_of_driven_inputs_per_seed_and_check_accepts_them_run() {
+    let output = Command::new(env!("CARGO_BIN_EXE_spock"))
+        .current_dir(ROOT)
+        .args([
+            "trace", "drive", CACHE, "--model", "hook", "--seeds", "3..6", "--steps", "8",
+            "--plans",
+        ])
+        .output()
+        .expect("spock runs");
+    assert!(output.status.success());
+    let plans: Vec<Value> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(plans.iter().map(|p| p["seed"].as_u64().unwrap()).collect::<Vec<_>>(), [3, 4, 5]);
+    for plan in &plans {
+        let mut cache = Cache::default();
+        let mut run = vec![json!({"state": cache.state()}).to_string()];
+        for input in plan["inputs"].as_array().unwrap() {
+            let action = input["action"].as_str().unwrap();
+            assert!(["State::put", "State::flush"].contains(&action), "{action}");
+            let state = cache.apply(action, input["args"].as_array().unwrap())["state"].clone();
+            run.push(json!({"action": action, "args": input["args"], "state": state}).to_string());
+        }
+        let verdicts = check_stream(&run);
+        assert_eq!(verdicts.0, 0, "{plan}: {:?}", verdicts.1);
+    }
+}
+
+/// `spock trace check --stream` of `lines` on the `hook` model: its exit code and answers.
+fn check_stream(lines: &[String]) -> (i32, Vec<Value>) {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_spock"))
+        .current_dir(ROOT)
+        .args(["trace", "check", "--stream", "--model", "hook", CACHE])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spock runs");
+    let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+    child.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
+    let output = child.wait_with_output().expect("spock runs");
+    let answers = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    (output.status.code().unwrap(), answers)
+}
+
+#[test]
+fn check_stream_answers_each_line_and_reports_at_the_first_that_does_not_follow() {
+    let init = json!({"state": Cache::default().state()}).to_string();
+    let mut lost = Cache::default();
+    lost.disk.insert("a".into(), json!("x"));
+    let bad = json!({"action": "State::flush", "args": [], "state": lost.state()}).to_string();
+    let never = json!({"action": "State::flush", "args": [], "state": Cache::default().state()})
+        .to_string();
+    let (code, answers) = check_stream(&[init.clone(), bad, never]);
+    assert_eq!(code, 14, "{answers:?}");
+    assert_eq!(
+        answers.len(),
+        2,
+        "took, then the report in place of the line that fails: {answers:?}"
+    );
+    assert_eq!(answers[0]["outcome"]["kind"], "took", "{answers:?}");
+    assert_eq!(answers[1]["outcome"]["kind"], "diverges", "{answers:?}");
+    assert_eq!(answers[1]["outcome"]["line"], 2, "{answers:?}");
+
+    let (code, answers) = check_stream(&[init]);
+    assert_eq!(code, 0, "{answers:?}");
+}
+
+#[test]
+fn drive_runs_the_seed_the_environment_names_alone_and_starts_it_by_that_seed() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_spock"))
+        .current_dir(ROOT)
+        .env("SPOCK_DRIVE_SEED", "7")
+        .args(["trace", "drive", CACHE, "--model", "hook", "--seeds", "0..3", "--steps", "2"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spock runs");
+    let mut answers = child.stdin.take().unwrap();
+    let mut starts = Vec::new();
+    for line in BufReader::new(child.stdout.take().unwrap()).lines() {
+        let request: Value = serde_json::from_str(&line.unwrap()).unwrap();
+        if let Some(start) = request.get("start") {
+            starts.push(start["seed"].as_u64().unwrap());
+            writeln!(answers, "{}", json!({"state": Cache::default().state()})).unwrap();
+        } else if request.get("apply").is_some() {
+            writeln!(answers, "{}", json!({"applied": "unsupported"})).unwrap();
+        }
+    }
+    drop(answers);
+    assert!(child.wait().unwrap().success());
+    assert_eq!(starts, [7]);
+}

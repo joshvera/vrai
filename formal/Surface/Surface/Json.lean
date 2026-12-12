@@ -41,6 +41,11 @@ def opt {α} (f : Json → D α) : Json → D (Option α)
   | .null => pure none
   | j => some <$> f j
 def list {α} (f : Json → D α) (j : Json) : D (List α) := do (← arr j).mapM f
+/-- A list field that the dump leaves out when empty (`skip_serializing_if = "Vec::is_empty"`). -/
+def listD {α} (f : Json → D α) (j : Json) (k : String) : D (List α) :=
+  match j.getObjVal? k with
+  | .ok v => list f v
+  | .error _ => pure []
 def pair {α β} (f : Json → D α) (g : Json → D β) (j : Json) : D (α × β) := do
   match ← arr j with
   | [a, b] => return (← f a, ← g b)
@@ -273,8 +278,10 @@ def decodeItem (j : Json) : D Item := do
   | "Struct" => return .struct { name := ← decodeIdent (← fld v "name"), typeParams := ← list decodeIdent (← fld v "type_params"), fields := ← list decodeFieldDecl (← fld v "fields"), derived := ← list decodeFnItem (← fld v "derived"), span }
   | "Trait" =>
     let m := fun x => return ({ isSpec := ← bool (← fld x "is_spec"), kind := ← decodeFnKind (← fld x "kind"), name := ← decodeIdent (← fld x "name"), selfParam := ← opt decodeSelfParam (← fld x "self_param"), params := ← list decodeParam (← fld x "params"), ret := ← decodeTypeExpr (← fld x "ret"), span := ← decodeSpan (← fld x "span") } : TraitMethod)
-    return .trait { name := ← decodeIdent (← fld v "name"), typeParams := ← list decodeIdent (← fld v "type_params"), items := ← list m (← fld v "items"), span }
-  | "Impl" => return .impl { typeParams := ← list decodeIdent (← fld v "type_params"), traitPath := ← opt decodePath (← fld v "trait_path"), traitArgs := ← list decodeTypeExpr (← fld v "trait_args"), ty := ← decodeIdent (← fld v "ty"), tyArgs := ← list decodeTypeExpr (← fld v "ty_args"), items := ← list decodeFnItem (← fld v "items"), span }
+    return .trait { name := ← decodeIdent (← fld v "name"), typeParams := ← list decodeIdent (← fld v "type_params"), items := ← list m (← fld v "items"), laws := ← listD decodeFnItem v "laws", span }
+  | "Impl" =>
+    let b := fun x => return ({ param := ← decodeIdent (← fld x "param"), traits := ← list decodePath (← fld x "traits") } : Bound)
+    return .impl { typeParams := ← list decodeIdent (← fld v "type_params"), bounds := ← listD b v "bounds", traitPath := ← opt decodePath (← fld v "trait_path"), traitArgs := ← list decodeTypeExpr (← fld v "trait_args"), ty := ← decodeIdent (← fld v "ty"), tyArgs := ← list decodeTypeExpr (← fld v "ty_args"), items := ← list decodeFnItem (← fld v "items"), span }
   | "Fn" => Item.fn <$> decodeFnItem v
   | "Spec" => return .spec { name := ← decodeIdent (← fld v "name"), entries := ← list decodeModelEntry (← fld v "entries"), span }
   | "Model" => return .model { name := ← decodeIdent (← fld v "name"), base := ← opt decodeIdent (← fld v "base"), entries := ← list decodeModelEntry (← fld v "entries"), span }
@@ -303,6 +310,9 @@ def jint (n : Int) : Json := .num (JsonNumber.fromInt n)
 def jopt {α} (f : α → Json) : Option α → Json
   | none => .null
   | some a => f a
+/-- `[(k, v)]` unless `xs` is empty: a field the dump leaves out when empty. -/
+def nonEmpty {α} (k : String) (v : Json) (xs : List α) : List (String × Json) :=
+  if xs.isEmpty then [] else [(k, v)]
 def jlist {α} (f : α → Json) (xs : List α) : Json := .arr (xs.map f).toArray
 
 def encSpan (s : Span) : Json := obj [("lo", jnat s.lo), ("hi", jnat s.hi)]
@@ -459,11 +469,13 @@ def encItem : Item → Json
     tag "Type" (obj [("name", encIdent t.name), ("type_params", jlist encIdent t.typeParams), ("def", def_), ("span", encSpan t.span)])
   | .struct s => tag "Struct" (obj [("name", encIdent s.name), ("type_params", jlist encIdent s.typeParams), ("fields", jlist encFieldDecl s.fields),
       ("derived", jlist encFnItem s.derived), ("span", encSpan s.span)])
-  | .trait t => tag "Trait" (obj [("name", encIdent t.name), ("type_params", jlist encIdent t.typeParams),
+  | .trait t => tag "Trait" (obj <| [("name", encIdent t.name), ("type_params", jlist encIdent t.typeParams),
       ("items", jlist (fun m => obj [("is_spec", .bool m.isSpec), ("kind", encFnKind m.kind), ("name", encIdent m.name),
         ("self_param", jopt encSelfParam m.selfParam), ("params", jlist encParam m.params), ("ret", encTypeExpr m.ret),
-        ("span", encSpan m.span)]) t.items), ("span", encSpan t.span)])
-  | .impl i => tag "Impl" (obj [("type_params", jlist encIdent i.typeParams), ("trait_path", jopt encPath i.traitPath),
+        ("span", encSpan m.span)]) t.items)] ++ nonEmpty "laws" (jlist encFnItem t.laws) t.laws ++ [("span", encSpan t.span)])
+  | .impl i => tag "Impl" (obj <| [("type_params", jlist encIdent i.typeParams)] ++
+      nonEmpty "bounds" (jlist (fun b => obj [("param", encIdent b.param), ("traits", jlist encPath b.traits)]) i.bounds) i.bounds ++
+      [("trait_path", jopt encPath i.traitPath),
       ("trait_args", jlist encTypeExpr i.traitArgs), ("ty", encIdent i.ty), ("ty_args", jlist encTypeExpr i.tyArgs), ("items", jlist encFnItem i.items), ("span", encSpan i.span)])
   | .fn f => tag "Fn" (encFnItem f)
   | .spec s => tag "Spec" (obj [("name", encIdent s.name), ("entries", jlist encModelEntry s.entries),

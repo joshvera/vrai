@@ -4,19 +4,28 @@
 //! `lowered` maps each model to `null` when `lower.rs` accepts it with every constant bound, or
 //! to its first error: what D0 compares the Lean checker's verdict with. With `--types` first,
 //! `types` maps each accepted model to the `[file, lo, hi, type]` of every IR expression, for
-//! D0.5.
+//! D0.5. The trees are the parser's: Lean runs its own rewrites (the pure-trait desugar, effect
+//! traits as interfaces). With `--rewritten` first, `rewritten` is the entry's tree after
+//! Rust's rewrites (`lift_effect_traits`), or `null` when they change nothing, so that
+//! `surface rewrite` can compare Lean's rewrites with Rust's.
 //! A file that doesn't parse, or whose uses can't be read, gives `{"entry", "error"}`.
 use serde_json::json;
 use spock_types::{Constants, Disk, Entry, SourceRoot};
 
 fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
-    let types = args.first().is_some_and(|a| a == "--types");
-    if types {
+    let mut types = false;
+    let mut rewritten = false;
+    while let Some(flag) = args.first() {
+        match flag.as_str() {
+            "--types" => types = true,
+            "--rewritten" => rewritten = true,
+            _ => break,
+        }
         args.remove(0);
     }
     for entry in args {
-        println!("{}", dump(&entry, types));
+        println!("{}", dump(&entry, types, rewritten));
     }
 }
 
@@ -41,7 +50,7 @@ fn ir_types(program: &spock_ir::Program) -> Vec<serde_json::Value> {
     out
 }
 
-fn dump(entry: &str, types: bool) -> serde_json::Value {
+fn dump(entry: &str, types: bool, rewritten: bool) -> serde_json::Value {
     let source = match std::fs::read_to_string(entry) {
         Ok(s) => s,
         Err(e) => return json!({"entry": entry, "error": e.to_string()}),
@@ -50,9 +59,10 @@ fn dump(entry: &str, types: bool) -> serde_json::Value {
         Ok(f) => f,
         Err(d) => return json!({"entry": entry, "error": d.message}),
     };
-    // The Lean mirror reads effects as interfaces: lift the file's effect traits.
+    // The tree is the parser's: the Lean mirror runs its own rewrites. Only the model list
+    // reads the rewritten file, for the models the pure-trait desugar adds (`M_laws`).
     let lifted = spock_types::lift_effect_traits(&file);
-    let file = lifted.as_ref().unwrap_or(&file);
+    let file = &file;
     let root = match SourceRoot::infer_on_disk(entry) {
         Ok(r) => r,
         Err(e) => return json!({"entry": entry, "error": e.to_string()}),
@@ -66,7 +76,7 @@ fn dump(entry: &str, types: bool) -> serde_json::Value {
     for (path, ast) in &used {
         files.push(json!({"path": path, "module": module(path), "ast": ast}));
     }
-    let models = spock_types::models(file);
+    let models = spock_types::models(lifted.as_ref().unwrap_or(file));
     let mut lowered = serde_json::Map::new();
     let mut typed = serde_json::Map::new();
     for model in &models {
@@ -91,6 +101,9 @@ fn dump(entry: &str, types: bool) -> serde_json::Value {
     });
     if types {
         out["types"] = json!(typed);
+    }
+    if rewritten {
+        out["rewritten"] = json!(lifted);
     }
     out
 }

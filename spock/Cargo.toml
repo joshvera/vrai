@@ -21,6 +21,7 @@ spock_report = { path = "crates/spock_report", version = "0.15" }
 spock_smt = { path = "crates/spock_smt", version = "0.15" }
 spock_syntax = { path = "crates/spock_syntax", version = "0.15" }
 spock_types = { path = "crates/spock_types", version = "0.15" }
+spock_trace = { path = "crates/spock_trace", version = "0.15" }
 
 annotate-snippets = "0.12.18"
 blake3 = "1.8.2"

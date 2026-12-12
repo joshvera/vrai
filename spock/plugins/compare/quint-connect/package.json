@@ -1,0 +1,14 @@
+{
+  "name": "spock-trace-compare-quint-connect",
+  "private": true,
+  "type": "module",
+  "description": "The same cache under quint-connect-ts and spock-trace drive: one test per difference",
+  "scripts": {
+    "test": "node --test compare.test.mjs"
+  },
+  "devDependencies": {
+    "@firfi/quint-connect": "4.0.0",
+    "@informalsystems/quint": "0.35.0",
+    "zod": "^4.0.0"
+  }
+}
