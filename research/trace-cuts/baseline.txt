@@ -1,0 +1,13 @@
+case bytes producer checker outcomes
+valid 0..88 0 150 error
+valid 89..90 0 0 took@1,matches
+valid 91..212 0 150 took@1,error
+valid 213..214 0 0 took@1,took@2,matches
+divergent 213 0 14 took@1,diverges@2
+drop-final 90 0 0 took@1,matches
+invalid-utf8 92 0 150 took@1,error
+kill-init 90 -9 0 took@1,matches
+kill-mid 100 -9 150 took@1,error
+kill-all 214 -9 0 took@1,took@2,matches
+full-first 213 0 0 -
+close-final 214 0 0 took@1,took@2
