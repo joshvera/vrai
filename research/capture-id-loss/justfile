@@ -1,0 +1,28 @@
+target := "/private/tmp/capture-id-loss-2526236"
+
+default:
+    @just --list
+
+snapshot:
+    @python3 probe.py --experimental --snapshot-only
+
+# Only experimental-fresh consumes these outputs, in its own new directory.
+_build source target_dir:
+    cd {{quote(source)}} && cargo +1.97 build --locked --offline -p spock-cli --bin spock --target-dir {{quote(target_dir)}}
+    rustc +1.97 --edition 2024 digest.rs -L dependency={{quote(target_dir)}}/debug/deps --extern blake3=$(echo {{quote(target_dir)}}/debug/deps/libblake3-*.rlib) -o {{quote(target_dir)}}/digest
+
+# Experimental F0024 publication controls and lost-ID case, recorded pins only.
+experimental:
+    @timeout 60s python3 probe.py --experimental --target {{quote(target)}}
+
+# Experimental. One clean build and probe, with no reusable pin overrides.
+experimental-fresh:
+    @python3 probe.py --experimental --fresh
+
+# Experimental negative controls for mixed artifacts, caller pins and Git failures.
+experimental-provenance:
+    @python3 probe.py --experimental --test-provenance
+
+# Experimental repeat using the separately recorded replay-corruption M1 pair.
+experimental-recheck directory="/private/tmp/capture-id-loss-recheck-2526236":
+    @timeout 60s python3 probe.py --experimental --recheck {{quote(directory)}}
