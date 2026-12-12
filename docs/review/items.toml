@@ -20,7 +20,7 @@ items = ["tt.StrongFair", "FairOn", "FairOn.Holds", "FairBehavior", "SubAction",
 [[claim]]
 id = "C4"
 title = "What a .spock file means (the typed translator)"
-items = ["Frontend.tr", "trGraph", "trFull", "trModel", "trModel_typed", "ignoredKeys", "trRefine", "ignoredOf", "trFair", "entriesOf"]
+items = ["Frontend.tr", "accept", "accept_iff", "accept_typed", "trFull", "trModel", "trModel_typed", "ignoredKeys", "trRefine", "ignoredOf", "trFair", "entriesOf"]
 
 [[claim]]
 id = "C5"
@@ -335,10 +335,22 @@ file = "formal/Pipeline/Pipeline/Surface/Tr/Reading.lean"
 decl = "Frontend.tr"
 
 [[item]]
-id = "trGraph"
+id = "accept"
 repo = "vrai"
-file = "formal/Pipeline/Pipeline/Surface/Tr/Fx.lean"
-decl = "trGraph"
+file = "formal/Pipeline/Pipeline/Surface/Tr/Accept.lean"
+decl = "accept"
+
+[[item]]
+id = "accept_iff"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Surface/Tr/Accept.lean"
+decl = "accept_iff"
+
+[[item]]
+id = "accept_typed"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Surface/Tr/Accept.lean"
+decl = "accept_typed"
 
 [[item]]
 id = "trFull"

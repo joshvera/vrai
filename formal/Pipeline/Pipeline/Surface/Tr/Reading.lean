@@ -4,6 +4,7 @@ import Pipeline.Surface.Tr.FxAlpha
 import Pipeline.Surface.Tr.IRDiff
 import Pipeline.Surface.Tr.FxRefine
 import Pipeline.Surface.Tr.Sym
+import Pipeline.Surface.Tr.Accept
 
 /-!
 # The translator's reading of a model, for the IR diff (F0019 S4e)
@@ -64,7 +65,7 @@ def Frontend.tr (g : _root_.Surface.Graph) : Frontend where
         | _ => false
       | .error _ => false
     | none => false
-  meaning m := (·.meaning) <$> trGraph g m
+  meaning m := (·.meaning) <$> accept g m
   fxMeaning m := do
     let (st, file) ← front g m
     return (← trFx st (← file) m).meaning
@@ -87,6 +88,13 @@ def Frontend.tr (g : _root_.Surface.Graph) : Frontend where
     let (st, file) ← front g m
     disciplineOf st file m
     trRefineSym st k
+
+/-- **Every verdict reads the accepted model**: the model the front end hands the verdict
+commands and theorems (`Frontend.meaning`) is the one `accept` gives, so it is well typed
+(`accept_typed`). -/
+theorem tr_meaning_of_accept {g : _root_.Surface.Graph} {m : String} {t : TFull}
+    (h : accept g m = .ok t) : (Frontend.tr g).meaning m = .ok t.meaning := by
+  simp [Frontend.tr, h, Functor.map, Except.map]
 
 /-- **The translator as a front end over a source graph given as JSON text**, what
 `pipeline leangraph` writes into a Lean module: the verdict theorems state their input this

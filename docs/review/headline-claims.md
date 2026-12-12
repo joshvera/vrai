@@ -691,8 +691,10 @@ well typed by construction."
 
 **Gloss.** The front end is the typed translator (`Pipeline/Surface/Tr`). `Frontend.tr` reads a
 source graph (the parser's tree of the file and the files it uses, as spock's exporter writes
-it): `check` (`formal/Surface`) types it and resolves its names, and `trGraph` then translates
-the checked model (`trFull`) and refuses it where spock's handle discipline does. `trModel`
+it): `check` (`formal/Surface`) types it and resolves its names, and `accept` then translates
+the checked model (`trFull`) and refuses it where spock's handle discipline does. Acceptance is
+that one pass (`accept_iff`): a translator refusal refuses the model, so the translation never
+fails on a model Lean accepts, and every accepted model is well typed (`accept_typed`). `trModel`
 builds every part of the Typed TLA model as a term with its typing derivation, so
 `trModel_typed` gives `Model.Typed` by construction: the model is well typed, and no error it
 reaches is a type error. It reads the model's settings and ignores those no verdict speaks
@@ -745,20 +747,13 @@ def Frontend.tr (g : _root_.Surface.Graph) : Frontend where
 ```
 <!-- /item -->
 
-<!-- item: trGraph -->
-[`formal/Pipeline/Pipeline/Surface/Tr/Fx.lean:269-277`](https://github.com/joshvera/vrai/blob/7f04ab1/formal/Pipeline/Pipeline/Surface/Tr/Fx.lean#L269-L277)
+<!-- item: accept -->
+<!-- /item -->
 
-```lean
-/-- **The translator's model of `m`, read from a source graph** (`trFull` after `check`), refused
-where spock's handle discipline is. -/
-def trGraph (g : _root_.Surface.Graph) (m : String) : E TFull := do
-  let some entry := g.files.head? | throw "no entry file"
-  let st ← Front.run g m
-  let t ← trFull st
-  -- Erased only for a model with effects: the erased tree is what `Handles` reads.
-  disciplineOf st (SurfaceErase.file entry.ast) m
-  return t
-```
+<!-- item: accept_iff -->
+<!-- /item -->
+
+<!-- item: accept_typed -->
 <!-- /item -->
 
 <!-- item: trFull -->

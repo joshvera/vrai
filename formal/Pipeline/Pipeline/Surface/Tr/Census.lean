@@ -8,7 +8,7 @@ One line per model of the corpus that spock lowers: whether the translator gives
 verdict speaks about. The summary counts the refusals by reason, most frequent first. A model
 spock refuses (the exporter's `lowered`) must be refused: the command fails if the translator
 accepts more than `MAX_WIDER` of them (default 0). `check` does not mirror the effect checks (`Surface/Check/Base.lean`); the
-translator runs the effect form's handle discipline on the steps (`trGraph`, `disciplineOf`), so
+translator runs the effect form's handle discipline on the steps (`accept`, `disciplineOf`), so
 it accepts a model with effects that spock refuses only where that discipline does not reach: the
 commit rule, a handler per key, two handler fields, a state the effect form does not lay out.
 `pipeline trirdiff` compares an accepted model with spock's IR.
@@ -38,12 +38,12 @@ def trcensus (graphs : String) (maxWider : Nat := 0) : IO UInt32 := do
       if let some why := rust then
         -- A model spock refuses: `check` refuses it before the translator sees it.
         refusedBySpock := refusedBySpock + 1
-        if (trGraph g m).toOption.isSome then
+        if (accept g m).toOption.isSome then
           invalid := invalid + 1
           IO.println s!"accepted, and spock refuses it: {entry.path} {m}: {why}"
         continue
       models := models + 1
-      let res := trGraph g m
+      let res := accept g m
       let fields := [("spec", toJson entry.path), ("model", toJson m)]
       match res with
       | .ok t =>

@@ -266,16 +266,6 @@ def disciplineOf (st0 : _root_.Surface.Check.St) (file : E File) (model : String
       (fs[carrier]?.map (·.name) |>.getD "") b.iface bs
       (fun k => k == "init" || k == "next" || k == "fairness")
 
-/-- **The translator's model of `m`, read from a source graph** (`trFull` after `check`), refused
-where spock's handle discipline is. -/
-def trGraph (g : _root_.Surface.Graph) (m : String) : E TFull := do
-  let some entry := g.files.head? | throw "no entry file"
-  let st ← Front.run g m
-  let t ← trFull st
-  -- Erased only for a model with effects: the erased tree is what `Handles` reads.
-  disciplineOf st (SurfaceErase.file entry.ast) m
-  return t
-
 /-- **Every effect form the translator gives is well typed** (F0019 S4e, part (A) for models
 with effects). -/
 theorem trFx_typed {st : _root_.Surface.Check.St} {file : File} {m : String} {t : TFx}

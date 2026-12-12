@@ -686,7 +686,7 @@ literal of another type.
   layout (records → pairs, variants → sums, atoms → `atom`, ranges → `int`). Where `elab` today
   combines operands whose types it has not checked (it trusts `check`), the clause gets the
   check and a refusal; part (B) shows the refusal never fires on accepted input.
-- (B) `elab_total`: `check f m = ok → elabModel f m = ok _ ∨ elab's error ∈ Limits`, where
+- (B) `elab_total` (as first stated; replaced by one-pass acceptance, below): `check f m = ok → elabModel f m = ok _ ∨ elab's error ∈ Limits`, where
   `Limits` is fuel and the constructs `elab` does not model (the census's rejection reasons, a
   closed list). This relates the two algorithms and needs both on one AST (S4a) and `check`
   total (its definitions are `partial`, opaque to proofs).
@@ -762,8 +762,7 @@ state) does not express.
 
 Josh decided (Dec 11) to replace `elab` by the translator, with the verdicts that ran `elab` in
 the kernel moved to compiled checking, since `check`'s string-keyed hash maps do not reduce in
-the kernel. That cutover is done (below). What remains is (B): the translation succeeds
-whenever `check` accepts, except at a stated fuel limit.
+the kernel. That cutover is done (below), and so is (B), in the form below.
 
 **The cutover (implemented, Dec 11).** The typed translator is the only front end; `Elab.lean`
 is deleted. A `Frontend` (`Surface/Meaning.lean`) carries what a verdict reads of a file (the
@@ -782,6 +781,26 @@ which compared the translator with `elab`, are gone, and `typed_of_tr_alpha` /
 bound names. The pointwise diff against spock's IR (`elabdiff.py diff`), the census, the
 refinement, effect, property and verdict checks, and the lowering check (F0020) run on the
 translator's models. Census: 288 of 288 corpus models (`elab` accepted 269).
+
+**Part (B): acceptance is one pass (decision, Josh Dec 11; implemented).** (B) as first stated
+relates two algorithms, `check` and the translation, and its proof is a soundness proof of
+`check`'s type rules for TT+, weeks of work that keeps two typers alive to show they agree.
+Instead, the translation is part of acceptance, as in a dependent-type elaborator, where checking
+produces the core term: `Tr.accept` (`Tr/Accept.lean`) runs `check`, the typed translation and
+the handle discipline on the steps, and nothing else in Lean decides whether a model is accepted.
+A translator refusal is a refusal of the model, as a type error is. Proved, on the standard axioms:
+`accept_iff` (accepted exactly when `check` accepts, the translation succeeds on `check`'s state
+and the discipline holds, so the translation never fails after acceptance), `accept_typed` (part
+(A) on the accepted model), `check_of_accept`, and `tr_meaning_of_accept` (the model every verdict
+reads, `Frontend.meaning`, is the accepted one). The content (B) gave up moves to the question
+whether this acceptance is narrower than spock's, which no theorem answers, since neither form
+of (B) speaks about `lower.rs`: CI answers it on the corpus (`pipeline trcensus` and `elabdiff.py
+census`: 288 of 288 models spock lowers are accepted, and no model spock refuses) and on spock's
+check cases (`elabdiff.py trir`, ledger `ci/tr_refused_cases.txt`; 29 cases spock refuses by
+effect checks the one pass does not mirror are accepted), and `surface d0` still shows `check`
+alone accepts what `lower.rs` accepts. Not part of acceptance: a property the translator does not
+model (past-time and branching operators, 20 models of the corpus, ledger `ci/props_expected.txt`)
+is listed in `TFull.propErrs` with its reason, and no verdict speaks about it.
 
 **S4d on the translator (implemented).** `pipeline trcensus` runs `trFull` on every model of
 the exporter's graphs: which models the translator accepts, its refusals by reason, the models
