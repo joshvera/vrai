@@ -1,0 +1,12 @@
+{
+  "Bool": 2,
+  "Quota": 2,
+  "Option<Doc>": 3,
+  "Lww<Bool>": 6,
+  "Lww<Quota>": 6,
+  "Lww<Option<Doc>>": 9,
+  "Map<Alias, Lww<Bool>>": 7,
+  "Params": 378,
+  "Deletable<Params>": 379,
+  "Map<Replica, Deletable<Params>>": 144400
+}

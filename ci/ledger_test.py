@@ -4,12 +4,118 @@ lake env python3 ../../ci/ledger_test.py -v
 from pathlib import Path
 import subprocess
 import tempfile
+from types import SimpleNamespace
 import unittest
 
 import ledger
 from props_test import LAW
 
 CMD = ["lean", "--run", "Main.lean"]
+GARAGE = Path(__file__).resolve().parent / "fixtures/ledger-garage"
+
+
+def garage_cases():
+    # garage.spock binds one Alias, two Docs and two Replicas. A partial map
+    # has one extra choice (absent) per key: Params = 7*6*9, row = (379+1)^2.
+    domains = ledger.decode((GARAGE / "domains.json").read_text())
+    return {f"Crdt<{instance}>::{law}": size ** arity
+            for instance, size in domains.items()
+            for arity, law in enumerate(("idempotent", "commutative", "associative"), 1)}
+
+
+class Garage(unittest.TestCase):
+    def test_law_budget(self):
+        cases = garage_cases()
+        self.assertEqual(cases["Crdt<Params>::associative"], 54_010_152)
+        self.assertEqual(sum(n for n in cases.values() if n <= 1_000_000), 433_483)
+        self.assertEqual({k for k, n in cases.items() if n > 1_000_000}, {
+            "Crdt<Params>::associative",
+            "Crdt<Deletable<Params>>::associative",
+            "Crdt<Map<Replica, Deletable<Params>>>::commutative",
+            "Crdt<Map<Replica, Deletable<Params>>>::associative",
+        })
+
+    def test_missing_child_result(self):
+        # Isolate the join: no oversized cases or fairness to mask false success.
+        law = dict(kind="law", alias="Laws::Crdt_commutative_Lww_Bool", emitted=True,
+                   lean=ledger.result("proved", "other tier"),
+                   rust=ledger.result("unchecked", "earlier stop"))
+        parent = dict(claims=[law], engine=dict(mandatory={
+            "safety": ledger.result("proved", "complete engine search")}))
+        ledger.finish({"mc": parent}, "rust")
+        self.assertEqual(law["rust"]["status"], "unchecked")
+        self.assertEqual(parent["engine_outcome"], "partial_safety")
+        self.assertEqual(ledger.run_outcome([parent["engine_outcome"]], False), "partial_safety")
+
+    def garage_engine(self, source):
+        # Request the pre-limit census only. Do not search Garage in Lean or
+        # use the historical Rust counts as evidence for either tier.
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            path = Path(tmp) / "garage.spock"
+            path.write_text(source)
+            graph = path.with_suffix(".json")
+            graph.write_text(ledger.checked(["surface_ast_dump", "--inventory", str(path)]))
+            ir = ledger.indexed(ledger.decode(graph.read_text())["inventory"], "model", "Garage")
+            evidence = ledger.decode(ledger.checked([*CMD, "ledger-evidence", str(graph)]))
+            self.assertEqual(evidence["rows"], [])
+            src = evidence["inventory"]
+            laws = ledger.indexed(src["laws"], "alias", "Garage")
+            self.assertCountEqual(ir["mc_laws"]["invariant"],
+                                  [a for a, q in laws.items() if "mc" in q["included"]])
+            inputs, rows = {}, {}
+            for req in src["requests"]:
+                name = req["model"]
+                m = ledger.reconcile(str(path), graph, path.read_bytes(), req, {"ok": False},
+                                     ir[name], src["declared"], laws)
+                inputs[name] = m
+                claims = [dict(q, key=k, lean=ledger.result("unchecked", "inventory only"))
+                          for k, q in m.claims.items()]
+                rows[name] = dict(claims=claims, safety="unchecked", raw={"stateless": False, "typeNames": []},
+                                  settings={"fairness": True} if req["fairness"] else {})
+            doc = {"models": rows}
+            ledger.run_engine(SimpleNamespace(engine="spock", model=None), inputs, doc)
+            self.assertNotIn("error", doc)
+            return doc
+
+    def test_garage(self):
+        source = Path("../../spock/crates/spock/tests/fixtures/pure_traits/garage.spock").read_text()
+        doc = self.garage_engine(source)
+        parent, child = (doc["models"][n] for n in ("mc", "mc_laws"))
+        self.assertEqual(parent["engine"]["mandatory"]["safety"]["status"], "proved")
+        self.assertEqual(parent["engine_outcome"], "partial_safety")
+        self.assertEqual(parent["engine"]["raw"][1]["distinct"], 61_952)
+        self.assertEqual(child["engine"]["raw"][1]["distinct"], 433_483)
+        self.assertEqual(child["engine_outcome"], "engine_complete")
+        laws = [q for q in parent["claims"] if q["kind"] == "law"]
+        cases = garage_cases()
+        self.assertCountEqual([q["name"] for q in laws], cases.keys())
+        for q in laws:
+            emitted = cases[q["name"]] <= 1_000_000
+            self.assertEqual(q["emitted"], emitted, q["name"])
+            self.assertEqual(q["rust"]["status"], "proved" if emitted else "unchecked", q["name"])
+        # Even without the independent fairness gap, the laws prevent completion.
+        self.assertEqual(ledger.aggregate(parent["engine"]["mandatory"]["safety"],
+                                          [q["rust"] for q in laws]), "partial_safety")
+        self.assertEqual(doc["engine_outcome"], "partial_safety")
+
+    def test_broken_tie(self):
+        source = Path("../../spock/crates/spock/tests/fixtures/pure_traits/garage.spock").read_text()
+        tie = "Lww { ts: self.ts, v: self.v.merge(o.v) }"
+        self.assertEqual(source.count(tie), 1)
+        broken = self.garage_engine(source.replace(tie, "self"))
+        child = broken["models"]["mc_laws"]
+        violation = child["engine"]["raw"][1]["outcome"]
+        self.assertEqual(violation["kind"], "invariant")
+        self.assertTrue(violation["name"].startswith("Laws::Crdt_commutative_"))
+        laws = [q for q in broken["models"]["mc"]["claims"] if q["kind"] == "law"]
+        self.assertEqual([q["alias"] for q in laws if q["rust"]["status"] != "unchecked"],
+                         [violation["name"]])
+        match, = [q for q in laws if q["alias"] == violation["name"]]
+        self.assertTrue(match["emitted"])
+        self.assertEqual(match["rust"]["status"], "unknown")
+        self.assertEqual(child["engine"]["mandatory"]["safety"]["status"], "unknown")
+        self.assertEqual(child["engine_outcome"], "incomplete")
+        self.assertEqual(broken["engine_outcome"], "incomplete")
 
 
 class Ledger(unittest.TestCase):
@@ -72,6 +178,22 @@ class Ledger(unittest.TestCase):
         self.assertEqual(law["simple"]["claims"][0]["kind"], "law")
         ref = self.check("scripts/ledger-ref.spock", 0)["models"]["ref"]
         self.assertEqual(ref["claims"][0]["target"]["index"], 0)
+
+    def test_all_laws_oversized(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            path = Path(tmp).resolve().relative_to(Path.cwd()) / "partial.spock"
+            path.write_text(LAW.replace("0..=2", "0..=1000"))
+            out = self.check(str(path), 15, "--engine", "spock")
+            self.assertEqual(set(out["models"]), {"mc"})
+            parent = out["models"]["mc"]
+            law, = parent["claims"]
+            self.assertEqual(law["name"], "Max<Q>::comm")
+            self.assertFalse(law["emitted"])
+            self.assertEqual(law["lean"], ledger.result("unchecked", "enumeration limit"))
+            self.assertEqual(law["rust"]["status"], "unchecked")
+            for key in ("outcome", "engine_outcome"):
+                self.assertEqual(parent[key], "partial_safety")
+                self.assertEqual(out[key], "partial_safety")
 
     def test_over_limit_and_constraints(self):
         with tempfile.TemporaryDirectory(dir=".") as tmp:
@@ -211,6 +333,26 @@ sys.exit(code)
         row = out["models"]["ignored"]
         self.assertEqual(row["engine_outcome"], "partial_safety")
         self.assertEqual(row["claims"][-1]["rust"]["status"], "unchecked")
+
+    def test_missing_law_report(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            engine = Path(tmp) / "engine"
+            engine.write_text("""#!/bin/sh
+if [ "$4" = simple_laws ]; then exit 0; fi
+exec spock "$@"
+""")
+            engine.chmod(0o700)
+            out = self.check("scripts/ledger-law.spock", 150, "--engine", str(engine))
+            parent = out["models"]["simple"]
+            child = out["models"]["simple_laws"]
+            self.assertIn("expected one Rust result, got 0", child["engine"]["error"])
+            self.assertEqual(child["engine_outcome"], "incomplete")
+            law, = parent["claims"]
+            self.assertEqual(law["lean"]["status"], "proved")
+            self.assertEqual(law["rust"]["status"], "unchecked")
+            self.assertEqual(parent["engine_outcome"], "partial_safety")
+            self.assertEqual(out["outcome"], "complete")
+            self.assertEqual(out["engine_outcome"], "error")
 
     def test_missing_engine(self):
         with tempfile.TemporaryDirectory(dir=".") as tmp:
