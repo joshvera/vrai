@@ -110,9 +110,11 @@ default (`max_stutters(0)`) works with refusal probes.
 6. After the last step, call `finish` for the final closure under hidden steps. With
    `coverage`, check the run's trace whole and add it to the suite.
 
-A conformance failure carries the inputs, trace and rejection report. Replay its seed
-with `SPOCK_DRIVE_SEED`. A coverage failure concerns the whole range. An empty range
-has no run to replay.
+A conformance failure carries the seed, inputs, trace and diagnostic. After a session
+failure, drive attaches a rejection report only if independent replay rejects the
+trace. Replay uses default limits, so it can accept a trace that exceeded the
+session's state limit. Rerun the seed with `SPOCK_DRIVE_SEED`. A coverage failure
+concerns the whole range. An empty range has no run to replay.
 
 ### States seen during a call
 

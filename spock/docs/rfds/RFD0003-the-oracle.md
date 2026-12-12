@@ -164,7 +164,8 @@ including multi-model files and directories. The CLI adds `expected`,
 `expectation_matched` and `passed`; default exits grade expectations by RFD0021, so an
 expected violation can exit 0 without changing `outcome`. A raw-outcome consumer must use
 `--ignore-expect` for 0/actual success, 10/false assumption or failed `init_nonempty`
-in automatic proof mode, 11/deadlock, 12/invariant, 13/property and 150/error.
+in automatic proof mode, 11/deadlock, 12/invariant, 13/property, 15/unknown proof
+(including timeout) and 150/error.
 `spock_oracle` selects that flag when supported and preserves
 older baselines' raw interface. It compares actual reports, not regression grades.
 The following is the underlying version-1 engine payload; CLI assessment fields are

@@ -371,9 +371,9 @@ and oracles; it is not permission to call unknown/unchecked or empty proof scope
 | Code | Meaning |
 |---|---|
 | 0 | Applicable obligations proved within the checked scope |
-| 10 | Contradictory assumptions or an admitted valuation with no constrained initial state (`init_nonempty`) |
-| 12 | An invariant, inductive step, or contract failed (`sat` with concrete CTI) |
-| 13 | A step property or refinement safety obligation failed (`sat` with concrete CTI) |
+| 10 | Contradictory assumptions or an admitted valuation with no constrained initial state (`init_nonempty`). Takes precedence over other failures. |
+| 12 | Code 10 does not apply and at least one failure is outside `InitProperty` and `StepProperty` (e.g. an invariant, inductive step or contract) |
+| 13 | All failures are initial or step properties (`InitProperty` or `StepProperty`), including refinement checks classified as such |
 | 15 | One or more obligations returned `unknown` or timed out (none failed) |
 | 150 | Error (spec error, solver missing, unsupported construct) |
 
