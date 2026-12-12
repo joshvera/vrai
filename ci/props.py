@@ -145,6 +145,24 @@ def inventory(a, stem):
     return models
 
 
+def lean_rows(where, aliases, pairs):
+    # propsOf appends translation errors in request order. Both trcensus and
+    # props print "?" for each inline refusal, after the translated properties.
+    # Consume one inline identity per refusal, never join on the placeholder.
+    inline = iter(a for a, q in aliases.items() if q.get("inline"))
+    rows = []
+    for alias, value in pairs:
+        if alias == "?":
+            alias = next(inline, None)
+            require(alias and value, f"{where}: unexpected anonymous property")
+        else:
+            require(not aliases.get(alias, {}).get("inline"), f"{where}: unexpected alias {alias}")
+        rows.append((alias, value))
+    result = unique(rows, where)
+    exact(where, aliases, result)
+    return result
+
+
 def reconcile(path, graph, raw, request, census, ir, declared, laws):
     name = request["model"]
     key = f"{path} {name}"
@@ -160,8 +178,7 @@ def reconcile(path, graph, raw, request, census, ir, declared, laws):
     aliases = indexed((q for q in claims if q["kind"] == "temporal"), "alias", key)
     if census["ok"]:
         translated = [(n, None) for n in census["translated"]]
-        outcomes = unique(translated + census["unsupported"], key)
-        exact(f"{key} Lean properties", aliases, outcomes)
+        outcomes = lean_rows(f"{key} Lean properties", aliases, translated + census["unsupported"])
         for alias, q in aliases.items():
             q["error"] = outcomes[alias]
     census["constrained"] = request["constrained"]
@@ -189,7 +206,8 @@ def reconcile(path, graph, raw, request, census, ir, declared, laws):
         claims = []
     def identity(q):
         module = "" if q["file"] == path else q["file"] + "::"
-        return f"{q['kind']} {module}{q['name']}"
+        location = f"@{q['offset']}" if q.get("inline") else ""
+        return f"{q['kind']} {module}{q['name']}{location}"
     return Model(path, name, graph, settings, unique(((identity(q), q) for q in claims), key),
                  census, ir)
 
@@ -207,22 +225,31 @@ def report(cmd, cwd, key, tier):
         raise ValueError(f"{key}: invalid {tier} report: {e}") from e
 
 
+def incomplete_lean(m, fallback):
+    answers = {}
+    for key, q in m.temporal.items():
+        blocker = q.get("error") or m.blocker
+        answers[key] = "unsupported:" + blocker if blocker else fallback
+    return answers
+
+
 def lean_results(m, result):
     if result is None:
-        return "unknown:timeout", {k: "unknown:timeout" for k in m.temporal}
+        return "unknown:timeout", incomplete_lean(m, "unknown:timeout")
     code, out = result
     if "search" in out and code == 1:
         reason = "unknown:search " + out["search"]
-        return reason, {k: reason for k in m.temporal}
+        return reason, incomplete_lean(m, reason)
     require(out.get("model") == m.name and type(out.get("ok")) is bool
             and code == int(not out["ok"]), f"{m.key}: invalid Lean result {out}")
-    rows = indexed(out["properties"], "property", m.key)
-    exact(m.key + " Lean results", [q["alias"] for q in m.temporal.values()], rows)
+    aliases = indexed(m.temporal.values(), "alias", m.key)
+    rows = lean_rows(m.key + " Lean results", aliases,
+                     ((r["property"], r["verdict"]) for r in out["properties"]))
     why = out.get("why")
     require(not m.blocker or why == m.blocker, f"{m.key}: missing blocker {m.blocker}")
     answers = {}
     for key, q in m.temporal.items():
-        v = rows[q["alias"]]["verdict"]
+        v = rows[q["alias"]]
         if q["error"]:
             require(v == "not modelled: " + q["error"], f"{m.key} {key}: expected {q['error']}")
             status = "unsupported:" + q["error"]
@@ -255,6 +282,11 @@ def rust_results(m, result, aggregate, lean):
     if kind == "ok":
         require(out.get("passed") is True and not name and out.get("seen_set") in
                 ("plain", "keyed", "packed"), f"{m.key}: no affirmative Rust search evidence")
+        # Stateless checks allow zero states and cannot request temporal properties.
+        if m.temporal:
+            distinct = out.get("distinct")
+            require(type(distinct) is int and distinct > 0,
+                    f"{m.key}: expected positive Rust distinct state count, got {distinct!r}")
     unchecked = out["unchecked"]
     require(isinstance(unchecked, list) and len(set(unchecked)) == len(unchecked)
             and set(unchecked) <= set(m.ir["temporal"]) and not (kind == "ok" and unchecked)
@@ -294,8 +326,7 @@ def observe(a, m, policy):
                 or (policy == "blocked" and m.blocker), f"{m.key}: invalid policy {policy}")
         engine = "unchecked:" + policy
         aggregate = "unsupported:" + m.blocker if m.blocker else engine
-        lean = {k: "unsupported:" + q["error"] if q.get("error") else aggregate
-                for k, q in m.temporal.items()}
+        lean = incomplete_lean(m, engine)
         rust = dict.fromkeys(m.temporal, engine)
     yield "model", policy + " " + m.settings, aggregate, engine
     for key, q in m.claims.items():

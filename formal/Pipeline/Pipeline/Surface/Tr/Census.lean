@@ -61,7 +61,16 @@ private def requests (g : _root_.Surface.Graph) (m : String) : E Json := do
   let mut claims := #[]
   for (key, kind) in [("invariants", "invariant"), ("step_properties", "step_property"),
                        ("properties", "temporal")] do
-    for ref in ((setting st key).map listOf).getD [] do
+    let refs := ((setting st key).map listOf).getD []
+    for ref in refs, i in [:refs.length] do
+      -- Like Check.Model and Rust lowering, count *all* effective properties.
+      -- An inline expression has no definition for refFn to resolve.
+      if kind == "temporal" && !(ref matches .mk (.path _) _) then
+        let name := s!"property {i + 1}"
+        claims := claims.push <| Json.mkObj [("kind", toJson kind), ("name", toJson name),
+          ("file", toJson g.entry), ("alias", toJson name), ("inline", toJson true),
+          ("offset", toJson ref.sp.lo)]
+        continue
       let (f, u, name) ← refFn st ref
       let some src := st.units[u]? | throw s!"missing unit {u}"
       claims := claims.push <| Json.mkObj [("kind", toJson kind), ("name", toJson name),

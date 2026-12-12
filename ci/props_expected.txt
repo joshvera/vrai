@@ -1,5 +1,6 @@
 # F0019 temporal comparison v1. One model row (including empty models), one per request.
 # entry model | kind qualified-name (or model) | policy | Lean CLI | Rust engine
+# Inline temporal requests use property N@offset (one-based effective position, byte offset).
 # Model metadata: fair=declared/Lean expansion/IR binders, bindings=SHA256 of effective
 # binding source slices in resolution order separated by NUL. Refinements name the target file.
 # run checks both executables. slow defers large searches on both tiers. blocked records

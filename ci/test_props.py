@@ -111,41 +111,94 @@ class PropertyComparison(unittest.TestCase):
     def test_missing_rust_result(self):
         self.compare(rust="/usr/bin/true", error="specs/check.spock safety: expected one Rust result")
 
-    def test_engine_disagreement_even_with_unsupported_sibling(self):
+    def rust_report(self, mutation):
         shim = self.root / "rust"
         shim.write_text(f"""#!{sys.executable}
 import json, subprocess, sys
 r = subprocess.run([{str(SPOCK)!r}, *sys.argv[1:]], capture_output=True)
 out = json.loads(r.stdout)
-out["outcome"] = dict(kind="property", name="State::stays_off")
-out["passed"] = False
-print(json.dumps(out))
-sys.exit(13)
-""")
-        shim.chmod(0o700)
-        self.compare(only="mixed", rust=shim, error="State::stays_off: Rust violation disagrees")
-
-    def test_observed_deletion_and_duplicate(self):
-        # Corrupt only the real command's result at the subprocess boundary.
-        for op, error in [('p.pop()', "missing ['can_stay']"),
-                          ('p.append(p[0])', 'duplicate stays_off')]:
-            with self.subTest(mutation=op):
-                shim = self.root / "pipeline"
-                shim.write_text(f"""#!{sys.executable}
-import json, os, sys
-cmd = [{str(PIPELINE)!r}, *sys.argv[1:]]
-if cmd[1] != 'props' or cmd[-1] != 'mixed':
-    os.execv(cmd[0], cmd)
-import subprocess
-r = subprocess.run(cmd, capture_output=True)
-out = json.loads(r.stdout)
-p = out['properties']
-{op}
+{mutation}
 print(json.dumps(out))
 sys.exit(r.returncode)
 """)
-                shim.chmod(0o700)
-                self.compare(error=error, pipeline=shim)
+        shim.chmod(0o700)
+        return shim
+
+    def test_engine_disagreement_even_with_unsupported_sibling(self):
+        shim = self.rust_report("""
+out["outcome"] = dict(kind="property", name="State::stays_off")
+out["passed"] = False
+r.returncode = 13
+""")
+        self.compare(only="mixed", rust=shim, error="State::stays_off: Rust violation disagrees")
+
+    def test_stateful_success_requires_positive_distinct_states(self):
+        for value in (0, -1, True, None):
+            with self.subTest(distinct=value):
+                shim = self.rust_report(f"out['distinct'] = {value!r}")
+                self.compare(only="mixed", rust=shim,
+                             error="specs/check.spock mixed: expected positive Rust distinct")
+
+    def test_stateless_assumptions_allow_zero_states(self):
+        self.source.write_text("fn yes() -> Bool { true }\nmodel facts { assumptions = [yes]; }")
+        self.graphs()
+        self.compare(["facts | model | run fair=0/0/0 | initial conditions not shown | ok"])
+
+    def test_inline_requests_keep_positions_and_source_offsets(self):
+        self.source.write_text(self.source.read_text().replace(
+            "State::stays_off, State::can_stay",
+            "always(State::off), State::stays_off, eventually(State::on)"))
+        self.graphs()
+        source = self.source.read_bytes()
+        first = source.rindex(b"always(State::off)")
+        third = source.rindex(b"eventually(State::on)")
+        reason = "run | unsupported:translator: a reference that is not a name"
+        rows = [
+            "mixed | model | run fair=0/0/0 | open | property property 3",
+            f"mixed | invariant State::off | {OUTSIDE}",
+            f"mixed | temporal property 1@{first} | {reason} | unchecked:early stop",
+            "mixed | temporal State::stays_off | run | established | unchecked:early stop",
+            f"mixed | temporal property 3@{third} | {reason} | unknown:reported violation",
+        ]
+        self.compare(rows, only="mixed")
+        self.compare(rows, only="mixed", pipeline=self.lean_report("p.pop()"),
+                     error="missing ['property 3']")
+        self.compare(rows, only="mixed", pipeline=self.lean_report("p.append(p[-1])"),
+                     error="unexpected anonymous property")
+
+    def lean_report(self, mutation, model="mixed"):
+        # Corrupt only the real command's result at the subprocess boundary.
+        shim = self.root / "pipeline"
+        shim.write_text(f"""#!{sys.executable}
+import json, os, subprocess, sys
+cmd = [{str(PIPELINE)!r}, *sys.argv[1:]]
+if cmd[1] != 'props' or cmd[-1] != {model!r}:
+    os.execv(cmd[0], cmd)
+r = subprocess.run(cmd, capture_output=True)
+out = json.loads(r.stdout)
+p = out['properties']
+{mutation}
+print(json.dumps(out))
+sys.exit(r.returncode)
+""")
+        shim.chmod(0o700)
+        return shim
+
+    def test_search_error_preserves_translation_and_fairness_blockers(self):
+        for model in ("mixed", "ignored"):
+            with self.subTest(model=model):
+                reason = "unknown:search state limit"
+                rows = [r.replace(" | open |", f" | {reason} |")
+                        .replace(" | fairness not modelled |", f" | {reason} |")
+                        .replace(" | established |", f" | {reason} |") for r in ROWS]
+                shim = self.lean_report("out = dict(search='state limit')", model)
+                self.compare(rows, only=model, pipeline=shim)
+
+    def test_observed_deletion_and_duplicate(self):
+        for op, error in [('p.pop()', "missing ['can_stay']"),
+                          ('p.append(p[0])', 'duplicate stays_off')]:
+            with self.subTest(mutation=op):
+                self.compare(error=error, pipeline=self.lean_report(op))
 
     def test_generated_and_over_limit_laws(self):
         model = "mc | model | no-temporal fair=0/0/0 | unchecked:no-temporal | unchecked:no-temporal"
