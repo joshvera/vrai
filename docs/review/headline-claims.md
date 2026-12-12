@@ -27,7 +27,8 @@ or when a declaration under a signed-off claim has changed since the commit it w
 
 | Source | Commit | Note |
 |---|---|---|
-| joshvera/vrai `main` | `6a01069` | C1 to C7 |
+| joshvera/vrai `main` | `6a01069` | C1 to C3, C5 to C7 |
+| joshvera/vrai PR 127 | `56518aae` | C4 |
 | joshvera/conformance-testbed `main` | `4fe6f53` | C8, C10 |
 | joshvera/conformance-testbed `claude/project-thread-b12j1d` | `21f8d8c` | C9, not merged |
 
@@ -688,23 +689,22 @@ def SubAction {S : Type} (N : S → S → Prop) (fair : List (FairOn S)) (P : S 
 well typed by construction."
 (`README.md`) Every theorem above is relative to it.
 
-**Gloss.** The front end is the typed translator (`Pipeline/Surface/Tr`). `Frontend.tr` reads a
-source graph (the parser's tree of the file and the files it uses, as spock's exporter writes
-it): `check` (`formal/Surface`) types it and resolves its names, and `accept` then translates
-the checked model (`trFull`) and refuses it where spock's handle discipline does. Acceptance is
-that one pass (`accept_iff`): a translator refusal refuses the model, so the translation never
-fails on a model Lean accepts, and every accepted model is well typed (`accept_typed`). `trModel`
-builds every part of the Typed TLA model as a term with its typing derivation, so
-`trModel_typed` gives `Model.Typed` by construction: the model is well typed, and no error it
-reaches is a type error. It reads the model's settings and ignores those no verdict speaks
-about (`ignoredKeys`), drops `properties` and `fairness` where it does not model them
-(`ignoredOf`), inlines `init` and `next` into a Typed TLA action, adds the declared types as
-the first invariant, and evaluates in `checked64` integer mode. `trRefine` gives a
-refinement, and refuses one whose fairness it does not model. The optional excerpts show how
-fairness and a model's entries are read.
+**Gloss.** `Frontend.tr` reads the source graph exported by Rust. For the ordinary model,
+`accept` runs `Front.run` (checking and name resolution), translates the resulting state
+with `trFull`, and checks handle discipline. `accept_iff` requires all three. Checking alone
+does not establish acceptance. `accept_typed` gives the accepted model's typing derivation.
+`tr_meaning_of_accept` links that model to the front end used for safety and temporal checks.
+
+**Temporal coverage.** A safety verdict can stand even when the translator cannot read a
+property or fairness condition. `propsOf` records unsupported properties. When `fairOf` falls
+back to an empty list, `ignoredOf` marks the unmodelled fairness. `ElabProps` rules out both
+gaps and requires machine closure. One supported property can still hold when a sibling is
+unsupported. Ignored fairness or unproved closure precludes reporting even an individual
+success. A failed check gives no counterexample. These guarantees concern the reported
+Lean meaning. The comparison with the Rust executable is empirical.
 
 <!-- item: Frontend.tr -->
-[`formal/Pipeline/Pipeline/Surface/Tr/Reading.lean:55-90`](https://github.com/joshvera/vrai/blob/f52a469/formal/Pipeline/Pipeline/Surface/Tr/Reading.lean#L55-L90)
+[`formal/Pipeline/Pipeline/Surface/Tr/Reading.lean:55-90`](https://github.com/joshvera/vrai/blob/56518aae/formal/Pipeline/Pipeline/Surface/Tr/Reading.lean#L55-L90)
 
 ```lean
 /-- **The typed translator as a front end**, over the exporter's source graph of the entry
@@ -747,7 +747,7 @@ def Frontend.tr (g : _root_.Surface.Graph) : Frontend where
 <!-- /item -->
 
 <!-- item: accept -->
-[`formal/Pipeline/Pipeline/Surface/Tr/Accept.lean:24-32`](https://github.com/joshvera/vrai/blob/f52a469/formal/Pipeline/Pipeline/Surface/Tr/Accept.lean#L24-L32)
+[`formal/Pipeline/Pipeline/Surface/Tr/Accept.lean:22-30`](https://github.com/joshvera/vrai/blob/56518aae/formal/Pipeline/Pipeline/Surface/Tr/Accept.lean#L22-L30)
 
 ```lean
 /-- **The Lean front end's acceptance of model `m` of a source graph**: `check`, the typed
@@ -763,7 +763,7 @@ def accept (g : _root_.Surface.Graph) (m : String) : E TFull := do
 <!-- /item -->
 
 <!-- item: accept_iff -->
-[`formal/Pipeline/Pipeline/Surface/Tr/Accept.lean:34-39`](https://github.com/joshvera/vrai/blob/f52a469/formal/Pipeline/Pipeline/Surface/Tr/Accept.lean#L34-L39)
+[`formal/Pipeline/Pipeline/Surface/Tr/Accept.lean:32-37`](https://github.com/joshvera/vrai/blob/56518aae/formal/Pipeline/Pipeline/Surface/Tr/Accept.lean#L32-L37)
 
 ```lean
 /-- **Part (B), by definition**: a model is accepted exactly when its entry file exists, `check`
@@ -776,7 +776,7 @@ theorem accept_iff {g : _root_.Surface.Graph} {m : String} {t : TFull} :
 <!-- /item -->
 
 <!-- item: accept_typed -->
-[`formal/Pipeline/Pipeline/Surface/Tr/Accept.lean:54-56`](https://github.com/joshvera/vrai/blob/f52a469/formal/Pipeline/Pipeline/Surface/Tr/Accept.lean#L54-L56)
+[`formal/Pipeline/Pipeline/Surface/Tr/Accept.lean:52-54`](https://github.com/joshvera/vrai/blob/56518aae/formal/Pipeline/Pipeline/Surface/Tr/Accept.lean#L52-L54)
 
 ```lean
 /-- **Part (A) on the accepted model**: every model the front end accepts is well typed. -/
@@ -785,8 +785,19 @@ theorem accept_typed {g : _root_.Surface.Graph} {m : String} {t : TFull}
 ```
 <!-- /item -->
 
+<!-- item: tr_meaning_of_accept -->
+[`formal/Pipeline/Pipeline/Surface/Tr/Reading.lean:92-95`](https://github.com/joshvera/vrai/blob/56518aae/formal/Pipeline/Pipeline/Surface/Tr/Reading.lean#L92-L95)
+
+```lean
+/-- The ordinary model returned by `Frontend.meaning` is the accepted model with
+its property errors and ignored settings. Effect and refinement readings are separate. -/
+theorem tr_meaning_of_accept {g : _root_.Surface.Graph} {m : String} {t : TFull}
+    (h : accept g m = .ok t) : (Frontend.tr g).meaning m = .ok t.meaning :=
+```
+<!-- /item -->
+
 <!-- item: trFull -->
-[`formal/Pipeline/Pipeline/Surface/Tr/Full.lean:162-213`](https://github.com/joshvera/vrai/blob/f52a469/formal/Pipeline/Pipeline/Surface/Tr/Full.lean#L162-L213)
+[`formal/Pipeline/Pipeline/Surface/Tr/Full.lean:162-213`](https://github.com/joshvera/vrai/blob/56518aae/formal/Pipeline/Pipeline/Surface/Tr/Full.lean#L162-L213)
 
 ```lean
 def trFull (st : _root_.Surface.Check.St) : E TFull := do
@@ -845,7 +856,7 @@ def trFull (st : _root_.Surface.Check.St) : E TFull := do
 <!-- /item -->
 
 <!-- item: trModel -->
-[`formal/Pipeline/Pipeline/Surface/Tr/Model.lean:334-386`](https://github.com/joshvera/vrai/blob/f52a469/formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L334-L386)
+[`formal/Pipeline/Pipeline/Surface/Tr/Model.lean:334-386`](https://github.com/joshvera/vrai/blob/56518aae/formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L334-L386)
 
 ```lean
 /-- **The model `check` accepted, translated, with its typing.** -/
@@ -905,7 +916,7 @@ def trModel (st : _root_.Surface.Check.St) : E TModel := do
 <!-- /item -->
 
 <!-- item: trModel_typed -->
-[`formal/Pipeline/Pipeline/Surface/Tr/Model.lean:392-396`](https://github.com/joshvera/vrai/blob/f52a469/formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L392-L396)
+[`formal/Pipeline/Pipeline/Surface/Tr/Model.lean:392-396`](https://github.com/joshvera/vrai/blob/56518aae/formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L392-L396)
 
 ```lean
 /-- **Every model the translator gives is well typed** (F0019 S4e, part (A)): its `init`,
@@ -917,7 +928,7 @@ theorem trModel_typed {st : _root_.Surface.Check.St} {t : TModel} (_ : trModel s
 <!-- /item -->
 
 <!-- item: ignoredKeys -->
-[`formal/Pipeline/Pipeline/Surface/Tr/Full.lean:129-136`](https://github.com/joshvera/vrai/blob/f52a469/formal/Pipeline/Pipeline/Surface/Tr/Full.lean#L129-L136)
+[`formal/Pipeline/Pipeline/Surface/Tr/Full.lean:129-136`](https://github.com/joshvera/vrai/blob/56518aae/formal/Pipeline/Pipeline/Surface/Tr/Full.lean#L129-L136)
 
 ```lean
 /-- Settings no verdict speaks about: liveness, refinement, symmetry (which does not change what
@@ -932,7 +943,7 @@ def ignoredKeys : List String :=
 <!-- /item -->
 
 <!-- item: trRefine -->
-[`formal/Pipeline/Pipeline/Surface/Tr/Refine.lean:66-78`](https://github.com/joshvera/vrai/blob/f52a469/formal/Pipeline/Pipeline/Surface/Tr/Refine.lean#L66-L78)
+[`formal/Pipeline/Pipeline/Surface/Tr/Refine.lean:66-78`](https://github.com/joshvera/vrai/blob/56518aae/formal/Pipeline/Pipeline/Surface/Tr/Refine.lean#L66-L78)
 
 ```lean
 /-- **Refinement `k` of the model, with its typing.** -/
@@ -951,10 +962,109 @@ def trRefine (st : _root_.Surface.Check.St) (k : Nat) : E TRefined := do
 ```
 <!-- /item -->
 
-*Optional:* the settings, fairness and the model's entries.
+<!-- item: ElabProps -->
+[`formal/Pipeline/Pipeline/Surface/Verify.lean:515-521`](https://github.com/joshvera/vrai/blob/56518aae/formal/Pipeline/Pipeline/Surface/Verify.lean#L515-L521)
+
+```lean
+/-- **All requested temporal properties hold** on every fair behaviour. The front end
+reports no untranslated property or ignored fairness. The model is safe (`SafeC`), has
+no state or step constraints, and its fairness is machine closed. -/
+def ElabProps (fe : Frontend) (name : String) : Prop :=
+  ∃ r, fe.meaning name = .ok r ∧ r.propErrs = [] ∧ "properties" ∉ r.ignored ∧
+    "fairness" ∉ r.ignored ∧ r.model.constraints = [] ∧ r.model.stepConstraints = [] ∧
+    SafeC r.model ∧ MachineClosed r.model ∧ ∀ p ∈ r.props, p.2.Holds r.model
+```
+<!-- /item -->
+
+<!-- item: checkElabProps_sound -->
+[`formal/Pipeline/Pipeline/Surface/Verify.lean:568-569`](https://github.com/joshvera/vrai/blob/56518aae/formal/Pipeline/Pipeline/Surface/Verify.lean#L568-L569)
+
+```lean
+theorem checkElabProps_sound {fe : Frontend} {name : String}
+    (h : checkElabProps fe name = true) : ElabProps fe name :=
+```
+<!-- /item -->
+
+*Optional.* Follow property and fairness coverage through the translator and checker.
+
+<!-- item: propsOf -->
+[`formal/Pipeline/Pipeline/Surface/Tr/Full.lean:138-146`](https://github.com/joshvera/vrai/blob/56518aae/formal/Pipeline/Pipeline/Surface/Tr/Full.lean#L138-L146)
+
+```lean
+/-- The model's temporal properties the translator models, and the names of the others with
+its reasons. -/
+def propsOf (st : _root_.Surface.Check.St) (S : Ty) :
+    List (String × TT S (fun _ => none)) × List (String × String) :=
+  (((setting st "properties").map listOf).getD []).foldl (fun (ok, errs) ref =>
+    match trProp st S ref with
+    | .ok p => (ok ++ [p], errs)
+    | .error e => (ok, errs ++ [(pathLast ref, e)]))
+    ([], [])
+```
+<!-- /item -->
+
+<!-- item: fairOf -->
+[`formal/Pipeline/Pipeline/Surface/Tr/Model.lean:302-310`](https://github.com/joshvera/vrai/blob/56518aae/formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L302-L310)
+
+```lean
+/-- The model's fairness, or `[]` where the translator does not model it (as `elab`, which
+then lists `fairness` as ignored). -/
+def fairOf (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (main : Nat) :
+    List (TFair .empty (Pipeline.Model.selfTy S) S) :=
+  match setting st "fairness" with
+  | none => []
+  | some e =>
+    let cx : Cx := { st, unit := main, fn := "fair", self := some "self" }
+    (trFair S 1000 _ cx e).toOption.getD []
+```
+<!-- /item -->
+
+<!-- item: propsBlocker -->
+[`formal/Pipeline/Pipeline/Surface/Verify.lean:523-533`](https://github.com/joshvera/vrai/blob/56518aae/formal/Pipeline/Pipeline/Surface/Verify.lean#L523-L533)
+
+```lean
+/-- Shared prerequisites for reporting even one property. An unsupported sibling
+blocks the aggregate alone. A failed closure check does not refute machine closure. -/
+def propsBlocker (r : Meaning) (t : VTree) : Option String :=
+  let M := r.model
+  let L := t.toList
+  if r.ignored.contains "fairness" then some "fairness not modelled"
+  else if !M.constraints.isEmpty || !M.stepConstraints.isEmpty then some "constraints not supported"
+  else if !checkTreeC M t then some "safety not shown"
+  else if !coversB M t then some "reachable states not covered"
+  else if subOn M t || closedB M L (indexIn TypedTLA.Val.cmp (indexTree L) L.length) then none
+  else some "machine closure not shown"
+```
+<!-- /item -->
+
+<!-- item: propsOn -->
+[`formal/Pipeline/Pipeline/Surface/Verify.lean:535-539`](https://github.com/joshvera/vrai/blob/56518aae/formal/Pipeline/Pipeline/Surface/Verify.lean#L535-L539)
+
+```lean
+/-- Check all properties of the accepted model on the states from any search. -/
+def propsOn (r : Meaning) (S : List TypedTLA.Val) : Bool :=
+  let t : VTree := Tree.ofList S
+  r.propErrs.isEmpty && !r.ignored.contains "properties" && (propsBlocker r t).isNone &&
+    r.props.all fun p => checkPropIn r.model t (S.length + 1) p.2
+```
+<!-- /item -->
+
+<!-- item: checkElabProps -->
+[`formal/Pipeline/Pipeline/Surface/Verify.lean:560-566`](https://github.com/joshvera/vrai/blob/56518aae/formal/Pipeline/Pipeline/Surface/Verify.lean#L560-L566)
+
+```lean
+/-- `ElabProps`, for the compiler. -/
+def checkElabProps (fe : Frontend) (name : String) : Bool :=
+  match fe.meaning name with
+  | .ok r => match searchSorted r.model with
+    | .ok S => propsOn r S
+    | .error _ => false
+  | .error _ => false
+```
+<!-- /item -->
 
 <!-- item: ignoredOf -->
-[`formal/Pipeline/Pipeline/Surface/Tr/Full.lean:148-160`](https://github.com/joshvera/vrai/blob/f52a469/formal/Pipeline/Pipeline/Surface/Tr/Full.lean#L148-L160)
+[`formal/Pipeline/Pipeline/Surface/Tr/Full.lean:148-160`](https://github.com/joshvera/vrai/blob/56518aae/formal/Pipeline/Pipeline/Surface/Tr/Full.lean#L148-L160)
 
 ```lean
 /-- The settings no verdict speaks about: the fairness where it is
@@ -974,7 +1084,7 @@ def ignoredOf (st : _root_.Surface.Check.St) (fairOk : Bool) (propErrs : List (S
 <!-- /item -->
 
 <!-- item: trFair -->
-[`formal/Pipeline/Pipeline/Surface/Tr/Model.lean:183-184`](https://github.com/joshvera/vrai/blob/f52a469/formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L183-L184)
+[`formal/Pipeline/Pipeline/Surface/Tr/Model.lean:183-184`](https://github.com/joshvera/vrai/blob/56518aae/formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L183-L184)
 
 ```lean
 def trFair (S : Ty) (fuel : Nat) (Γ : TyEnv) (cx : Cx) (e : SExpr) : E (List (TFair .empty Γ S)) :=
@@ -983,7 +1093,7 @@ def trFair (S : Ty) (fuel : Nat) (Γ : TyEnv) (cx : Cx) (e : SExpr) : E (List (T
 <!-- /item -->
 
 <!-- item: entriesOf -->
-[`formal/Pipeline/Pipeline/Surface/Tr/Model.lean:186-192`](https://github.com/joshvera/vrai/blob/f52a469/formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L186-L192)
+[`formal/Pipeline/Pipeline/Surface/Tr/Model.lean:186-192`](https://github.com/joshvera/vrai/blob/56518aae/formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L186-L192)
 
 ```lean
 /-- The model's entries, with a `spec` entry replaced by the spec's (`Elab.entriesOf`). -/
@@ -998,11 +1108,11 @@ def entriesOf (st : _root_.Surface.Check.St) : List _root_.Surface.ModelEntry :=
 
 **Check.**
 
-1. In `ignoredOf`, a fairness setting the translator cannot read is listed in `ignored`, and
-   the model's liveness verdicts are then not stated. `trRefine` refuses such a model, so
-   refinement is safe. Is there any other verdict that could be read as covering fairness?
-2. The liveness shape is detected syntactically (`wfNext`, the `eventually(always(p))`
-   match). A property written another way is listed as not modelled, without error.
+1. Trace a `changes:` fairness view through `fairOf`, `ignoredOf` and `propsBlocker`. Can
+   the fallback list be mistaken for the absence of a fairness requirement? Compare
+   `trRefine`, which refuses ignored fairness.
+2. Compare `mixed` and `unclosed` in `formal/Pipeline/scripts/temporal.spock`. What can
+   `pipeline props` show for each property, and what more does `ElabProps` require?
 3. `require c` becomes `.req c`: false disables the step, an error is an error. Matches spock?
 4. A `match` step takes, per constructor, the first arm whose pattern fits it. Matches spock?
 5. `trModel_typed` makes the model well typed, but not right: the translator could still give

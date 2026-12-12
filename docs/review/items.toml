@@ -20,7 +20,7 @@ items = ["tt.StrongFair", "FairOn", "FairOn.Holds", "FairBehavior", "SubAction",
 [[claim]]
 id = "C4"
 title = "What a .spock file means (the typed translator)"
-items = ["Frontend.tr", "accept", "accept_iff", "accept_typed", "trFull", "trModel", "trModel_typed", "ignoredKeys", "trRefine", "ignoredOf", "trFair", "entriesOf"]
+items = ["Frontend.tr", "accept", "accept_iff", "accept_typed", "tr_meaning_of_accept", "trFull", "trModel", "trModel_typed", "ignoredKeys", "trRefine", "ElabProps", "checkElabProps_sound", "propsOf", "fairOf", "propsBlocker", "propsOn", "checkElabProps", "ignoredOf", "trFair", "entriesOf"]
 
 [[claim]]
 id = "C5"
@@ -399,6 +399,54 @@ id = "entriesOf"
 repo = "vrai"
 file = "formal/Pipeline/Pipeline/Surface/Tr/Model.lean"
 decl = "entriesOf"
+
+[[item]]
+id = "tr_meaning_of_accept"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Surface/Tr/Reading.lean"
+decl = "tr_meaning_of_accept"
+
+[[item]]
+id = "ElabProps"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Surface/Verify.lean"
+decl = "ElabProps"
+
+[[item]]
+id = "checkElabProps_sound"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Surface/Verify.lean"
+decl = "checkElabProps_sound"
+
+[[item]]
+id = "propsOf"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Surface/Tr/Full.lean"
+decl = "propsOf"
+
+[[item]]
+id = "fairOf"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Surface/Tr/Model.lean"
+decl = "fairOf"
+
+[[item]]
+id = "propsBlocker"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Surface/Verify.lean"
+decl = "propsBlocker"
+
+[[item]]
+id = "propsOn"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Surface/Verify.lean"
+decl = "propsOn"
+
+[[item]]
+id = "checkElabProps"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Surface/Verify.lean"
+decl = "checkElabProps"
 
 [[item]]
 id = "checkLowering"

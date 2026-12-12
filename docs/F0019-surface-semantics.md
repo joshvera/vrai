@@ -780,25 +780,22 @@ which compared the translator with `elab`, are gone, and `typed_of_tr_alpha` /
 `fxTyped_of_tr_alpha` state their typing results for any model equal to the translator's up to
 bound names. The pointwise diff against spock's IR (`elabdiff.py diff`), the census, the
 refinement, effect, property and verdict checks, and the lowering check (F0020) run on the
-translator's models. Census: 288 of 288 corpus models (`elab` accepted 269).
+translator's models. Census at cutover: 288 of 288 corpus models (`elab` accepted 269).
 
-**Part (B): acceptance is one pass (decision, Josh Dec 11; implemented).** (B) as first stated
-relates two algorithms, `check` and the translation, and its proof is a soundness proof of
-`check`'s type rules for TT+, weeks of work that keeps two typers alive to show they agree.
-Instead, the translation is part of acceptance, as in a dependent-type elaborator, where checking
-produces the core term: `Tr.accept` (`Tr/Accept.lean`) runs `check`, the typed translation and
-the handle discipline on the steps, and nothing else in Lean decides whether a model is accepted.
-A translator refusal is a refusal of the model, as a type error is. Proved, on the standard axioms:
-`accept_iff` (accepted exactly when `check` accepts, the translation succeeds on `check`'s state
-and the discipline holds, so the translation never fails after acceptance), `accept_typed` (part
-(A) on the accepted model), `check_of_accept`, and `tr_meaning_of_accept` (the ordinary model
-returned by `Frontend.meaning` is the accepted one). The content (B) gave up moves to the question
-whether this acceptance is narrower than spock's, which no theorem answers, since neither form
-of (B) speaks about `lower.rs`: CI answers it on the corpus (`pipeline trcensus` and `elabdiff.py
-census`: 288 of 288 models spock lowers are accepted, and no model spock refuses) and on spock's
-check cases (`elabdiff.py trir`, ledger `ci/tr_refused_cases.txt`; 29 cases spock refuses by
-effect checks the one pass does not mirror are accepted), and `surface d0` still shows `check`
-alone accepts what `lower.rs` accepts.
+**Part (B), one-pass acceptance (decided and implemented Dec 11).** The original
+proposal would have required a proof that the preliminary checker alone guarantees
+translation up to stated limits. Instead, `Tr.accept` (`Tr/Accept.lean`) runs the
+checker, translates its state and checks handle discipline on the steps. Failure at
+any stage refuses the model. `accept_iff` characterizes this pass. `check_of_accept`
+recovers the checker state and translation from acceptance, `accept_typed` establishes
+part (A), and `tr_meaning_of_accept` identifies the ordinary model returned by
+`Frontend.meaning`.
+
+Whether this acceptance agrees with Rust is a separate empirical question. CI compares
+the corpus (`pipeline trcensus` and `elabdiff.py census`) and spock's check cases
+(`elabdiff.py trir`, with refusals in `ci/tr_refused_cases.txt`). The latter permits
+up to 29 cases rejected by Rust's effect checks that the one pass does not mirror.
+`surface d0` compares the preliminary checker with `lower.rs`.
 
 **Temporal coverage.** Acceptance gives a typed model for safety. The translator records
 unsupported properties in `TFull.propErrs`. When `trFair` cannot translate fairness (for
