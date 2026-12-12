@@ -1,0 +1,27 @@
+// rev 5 (review 4, B7), list D: a declared `inductive` that FAILS but is true. B is unbound: every 1 <= B <= 2^62.
+// `x <= z` holds in every reachable state (x <= y <= z <= B) and is not inductive: from x = z, x < y the action `out`
+// leaves it. A certificate that keeps it needs only `y <= z` and `z <= B` beside it.
+const B: Nat;
+fn b_ok() -> Bool { B >= 1 && B <= 4611686018427387904 }
+
+struct State { x: Nat, y: Nat, z: Nat }
+
+impl State {
+    action init() -> State { State { x: 0, y: 0, z: 0 } }
+    action load(self) -> State { require self.z < B; Self { ..self, z: self.z + 1 } }
+    action mid(self) -> State { require self.y < self.z; Self { ..self, y: self.y + 1 } }
+    action out(self) -> State { require self.x < self.y; Self { ..self, x: self.x + 1 } }
+    action next(self) -> State { any { self.load(), self.mid(), self.out() } }
+    fn x_ok(self) -> Bool { self.x <= B }
+    fn hint(self) -> Bool { self.x <= self.z }
+}
+
+model live {
+    assumptions = [b_ok];
+    init = State::init;
+    next = State::next;
+    invariants = [State::x_ok];
+    inductive = [State::hint];
+    deadlock = false;
+}
+model small { ..live; const B = 3; }

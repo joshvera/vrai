@@ -1,0 +1,28 @@
+// rev 4, hand-written unbounded SAFETY family with a Map in the state (list U, must-pass member).
+// B is unbound: one proof for every 1 <= B <= 2^62. `each_ok` needs c[p] <= total for every p, and total <= B.
+type Proc;
+const B: Nat;
+fn b_ok() -> Bool { B >= 1 && B <= 4611686018427387904 }
+
+struct State { c: Map<Proc, Nat>, total: Nat }
+
+impl State {
+    fn inferred_inv(self) -> Bool { (all q0_Proc: Proc { !self.c.contains_key(q0_Proc) || self.c[q0_Proc] <= self.total }) }
+    action init() -> State { State { c: { p -> 0 for p: Proc }, total: 0 } }
+    action inc(self, p: Proc) -> State {
+        require self.total < B;
+        Self { c: self.c.update(p, self.c[p] + 1), total: self.total + 1 }
+    }
+    action next(self) -> State { any p: Proc { self.inc(p) } }
+    fn each_ok(self) -> Bool { all p: Proc { self.c[p] <= B } }
+}
+
+model live { inductive = [State::each_ok, State::inferred_inv];
+    type Proc = {a, b};
+    assumptions = [b_ok];
+    init = State::init;
+    next = State::next;
+    invariants = [State::each_ok];
+    deadlock = false;
+}
+model small { ..live; const B = 3; }

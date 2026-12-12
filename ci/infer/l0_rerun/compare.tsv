@@ -1,0 +1,45 @@
+file	model	l0.outcome	l0.tier	l0.conjuncts_raw	l0.conjuncts	l0.queries	l0.cert_s	l0.seconds	l0.recheck	base	base.outcome	base.tier	base.conjuncts_raw	base.conjuncts	base.queries	base.cert_s	base.seconds	base.recheck	same
+bare.spock	live	inferred	2	157	71	11946	29.3	71.3	proved 1729/1729	rev 12	inferred	2	157	71	11946	28.1	68.5	proved 1729/1729	yes
+drain_safe.spock	live	inferred	0	5	1	31	0.9	2.8	proved 17/17	rev 12	inferred	0	5	1	31	0.9	2.7	proved 17/17	yes
+twophase_safe.spock	live	inferred	0	4	1	43	0.9	2.9	proved 24/24	rev 12	inferred	0	4	1	43	0.9	2.8	proved 24/24	yes
+counters_safe.spock	live	inferred	0	9	2	110	3.5	4.7	proved 16/16	rev 12	inferred	0	9	2	110	3.5	4.6	proved 16/16	yes
+queue_safe.spock	live	inferred	0	4	1	38	0.9	2.7	proved 19/19	rev 12	inferred	0	4	1	38	0.8	2.6	proved 19/19	yes
+bare.spock	live	inferred	2	157	71	11946	26.9	68.7	proved 1729/1729	rev 12	inferred	2	157	71	11946	28.1	68.5	proved 1729/1729	yes
+drain_safe.spock	live	inferred	0	5	1	31	0.9	2.9	proved 17/17	rev 12	inferred	0	5	1	31	0.9	2.7	proved 17/17	yes
+twophase_safe.spock	live	inferred	0	4	1	43	1.0	3.1	proved 24/24	rev 12	inferred	0	4	1	43	0.9	2.8	proved 24/24	yes
+counters_safe.spock	live	inferred	0	9	2	110	3.4	4.6	proved 16/16	rev 12	inferred	0	9	2	110	3.5	4.6	proved 16/16	yes
+queue_safe.spock	live	inferred	0	4	1	38	0.9	2.7	proved 19/19	rev 12	inferred	0	4	1	38	0.8	2.6	proved 19/19	yes
+aba_asyn_byz.spock	four	unknown	-	-	-	2347	-	90.1	-	sf.py	unknown	-	-	-	2347	-	90.1	-	yes
+acp_nb.spock	two_participants	unknown	-	-	-	1488	-	90.2	-	sf.py	unknown	-	-	-	1488	-	90.3	-	yes
+acp_nb.spock	all_commit	inferred	0	21	4	583	2.9	16.8	proved 134/134	rev 12	inferred	0	21	4	583	3.0	15.9	proved 134/134	yes
+acp_nb.spock	all_abort	inferred	0	21	4	583	3.3	19.9	proved 134/134	rev 12	inferred	0	21	4	583	2.9	16.1	proved 134/134	yes
+acp_nb.spock	decision_reached_no_fault	inferred	0	21	4	583	3.3	19.8	proved 134/134	rev 12	inferred	0	21	4	583	3.0	16.8	proved 134/134	yes
+acp_sb.spock	three_participants	inferred	0	12	3	188	2.7	8.8	proved 71/71	rev 12	inferred	0	12	3	188	2.4	7.3	proved 71/71	yes
+acp_sb.spock	valid	unknown	-	-	-	15426	-	68.8	-	sf.py	unknown	-	-	-	15426	-	63.2	-	yes
+acp_sb.spock	decision_reached_no_fault	inferred	0	12	3	188	3.1	11.4	proved 71/71	rev 12	inferred	0	12	3	188	2.3	7.3	proved 71/71	yes
+acp_sb.spock	ac5	inferred	0	12	3	188	3.2	11.4	proved 71/71	rev 12	inferred	0	12	3	188	2.4	7.5	proved 71/71	yes
+coffee_can.spock	hundred_beans	inferred	0	4	1	84	2.5	6.3	proved 65/65	rev 12	inferred	0	4	1	84	1.9	4.3	proved 65/65	yes
+coffee_can.spock	thousand_beans	inferred	0	4	1	84	14.4	16.9	proved 65/65	rev 12	inferred	0	4	1	84	13.1	15.6	proved 65/65	yes
+coffee_can.spock	three_thousand_beans	unknown	-	-	-	0	-	61.2	-	rev 12	unknown	-	-	-	0	-	60.3	-	yes
+german_cmp_with_mutex.spock	two_nodes	unknown	-	-	-	15466	-	75.5	-	sf.py	unknown	-	-	-	15466	-	79.0	-	yes
+german_control.spock	two_nodes	unknown	-	-	-	6623	-	63.8	-	sf.py	unknown	-	-	-	6623	-	62.9	-	yes
+german_data.spock	two_nodes	unknown	-	-	-	4453	-	90.1	-	sf.py	unknown	-	-	-	4453	-	90.1	-	yes
+history_ghost_map.spock	clean	inferred	1	27	2	323	2.0	6.0	proved 61/61	rev 12	inferred	1	27	2	323	2.2	6.3	proved 61/61	yes
+history_idioms.spock	clean	inferred	1	26	10	382	2.8	13.4	proved 114/114	rev 12	inferred	1	26	10	382	2.9	13.4	proved 114/114	yes
+increment_locked.spock	two_threads	inferred	2	195	191	10162	36.3	90.8	proved 1873/1873	rev 12	inferred	2	195	191	10162	35.9	91.7	proved 1873/1873	yes
+lamport_mutex.spock	three_procs	unknown	-	-	-	3379	-	63.9	-	sf.py	unknown	-	-	-	3010	-	66.6	-	yes
+lost_update.spock	one_proc	inferred	1	21	6	385	2.6	5.9	proved 47/47	rev 12	inferred	1	21	6	385	2.7	5.9	proved 47/47	yes
+pcr_product.spock	five	unknown	2	14	-	1860	8.0	8.0	-	sf.py	unknown	2	14	-	1809	5.2	5.2	-	yes
+prisoner.spock	three	unknown	-	-	-	2757	-	90.1	-	sf.py	unknown	-	-	-	2757	-	90.2	-	yes
+prisoner.spock	three_light_unknown	unknown	-	-	-	2688	-	90.2	-	sf.py	unknown	-	-	-	2688	-	90.2	-	yes
+prisoner.spock	solo	inferred	0	7	2	31	1.0	3.3	proved 16/16	rev 12	inferred	0	7	2	31	0.9	3.5	proved 16/16	yes
+prisoner.spock	solo_light_unknown	inferred	1	23	2	175	2.4	4.7	proved 16/16	rev 12	inferred	1	23	2	175	2.7	5.4	proved 16/16	yes
+simplified_paxos.spock	four_replicas	unknown	-	-	-	638	-	53.3	-	sf.py	unknown	-	-	-	2880	-	90.1	-	yes
+span_tree.spock	five_nodes	unknown	2	9	-	200	11.2	11.2	-	sf.py	unknown	2	9	-	200	12.3	12.3	-	yes
+stale_shrink.spock	patient	unknown	-	-	-	2603	-	77.8	-	sf.py	unknown	-	-	-	1893	-	60.7	-	yes
+two_phase.spock	three_rms	inferred	2	347	10	8041	37.4	60.9	proved 117/117	rev 12	inferred	2	347	10	8041	39.6	61.4	proved 117/117	yes
+two_phase_btm.spock	three_rms	inferred	1	85	27	2057	8.4	40.4	proved 487/487	rev 12	inferred	1	85	27	2057	7.1	37.8	proved 487/487	yes
+voucher_transaction.spock	issue	inferred	1	240	35	5296	50.5	87.3	proved 838/838	rev 12	inferred	1	240	35	5296	52.2	89.3	proved 838/838	yes
+voucher_transaction.spock	transfer	inferred	1	240	51	5248	50.3	89.2	proved 1154/1154	rev 12	inferred	1	240	52	5248	52.7	91.3	proved 1166/1166	yes
+voucher_transaction.spock	redeem	inferred	1	240	34	5248	50.5	86.3	proved 793/793	rev 12	inferred	1	240	34	5248	53.0	89.9	proved 793/793	yes
+voucher_transaction.spock	cancel	inferred	1	240	36	5248	50.7	87.3	proved 799/799	rev 12	inferred	1	240	36	5248	53.3	90.5	proved 799/799	yes

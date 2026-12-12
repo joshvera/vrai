@@ -1,0 +1,159 @@
+aba_asyn_byz__four__F.spock	four	F	1	3	data		2^62	failed	105/107
+aba_asyn_byz__four__N.spock	four	N	4	3	process-count	key type Proc	2^62	unknown	105/107
+aba_asyn_byz__four__T.spock	four	T	1	3	data		2^62	failed	105/107
+alternating_bit__two_data__ACK_Q_LEN.spock	two_data	ACK_Q_LEN	2	2	data		2^62	unknown	58/63
+alternating_bit__two_data__MSG_Q_LEN.spock	two_data	MSG_Q_LEN	2	2	data		2^62	unknown	57/63
+async_termination_detection__four__N.spock	four	N	4	1	process-count	key type Node	2^62	proved	77/77
+bakery__two_procs__MAX_NAT.spock	two_procs	MAX_NAT	2	2	data	value type Ticket	2^62	proved	777/777
+bakery__two_procs__N.spock	two_procs	N	2	2	process-count	key type Proc; quantifier or comprehension over a range	2^62	proved	777/777
+barrier__six__N.spock	six	N	6	1	process-count	key type Proc	2^62	proved	13/13
+barriers__six__N.spock	six	N	6	1	process-count	key type Proc	2^62	error	Set::len on an unbounded or out-of-range set is not supported in SMT (hint: `len() == 0`, 
+bcast_byz__four__F.spock	four	F	1	3	data		2^62	proved	92/92
+bcast_byz__four__N.spock	four	N	4	3	process-count	key type Proc	2^62	error	Set::len on an unbounded or out-of-range set is not supported in SMT (hint: `len() == 0`, 
+bcast_byz__four__T.spock	four	T	1	3	data		2^62	proved	92/92
+bcast_byz__no_bcast__F.spock	no_bcast	F	2	3	data		2^62	unknown	99/105
+bcast_byz__no_bcast__N.spock	no_bcast	N	10	3	process-count	key type Proc	2^62	error	Set::len on an unbounded or out-of-range set is not supported in SMT (hint: `len() == 0`, 
+bcast_byz__no_bcast__T.spock	no_bcast	T	3	3	data		2^62	failed	100/105
+bcast_folklore__four__F.spock	four	F	1	3	data		2^62	proved	45/45
+bcast_folklore__four__N.spock	four	N	4	3	process-count	key type Proc	2^62	proved	45/45
+bcast_folklore__four__T.spock	four	T	1	3	data		2^62	proved	45/45
+binary_search__five_values__MAX_SEQ_LEN.spock	five_values	MAX_SEQ_LEN	8	1	data		2^62	error	recursive function `sorted_seqs` is not supported by automatic SMT yet; use `spock check`
+bosco__four__F.spock	four	F	1	3	data		2^62	error	Set::len on an unbounded or out-of-range set is not supported in SMT (hint: `len() == 0`, 
+bosco__four__N.spock	four	N	4	3	process-count	key type Proc	2^62	error	Set::len on an unbounded or out-of-range set is not supported in SMT (hint: `len() == 0`, 
+bosco__four__T.spock	four	T	1	3	data		2^62	error	Set::len on an unbounded or out-of-range set is not supported in SMT (hint: `len() == 0`, 
+boulanger__three_procs__MAX_NAT.spock	three_procs	MAX_NAT	3	2	data	value type Ticket	2^62	failed	1589/1590
+boulanger__three_procs__N.spock	three_procs	N	3	2	process-count	key type Proc; quantifier or comprehension over a range	2^62	unknown	1586/1588
+braf__braf__BUFF_SZ.spock	braf	BUFF_SZ	2	2	data		2^62	error	recursive function `raf::pad` is not supported by automatic SMT yet; use `spock check`
+braf__braf__MAX_OFFSET.spock	braf	MAX_OFFSET	3	2	process-count	quantifier over Offset; quantifier or comprehension over a range	2^62	error	recursive function `raf::pad` is not supported by automatic SMT yet; use `spock check`
+btree__mc__MAX_KEY.spock	mc	MAX_KEY	4	3	process-count	key type Key	2^62	error	recursive function `State::find_leaf_node` is not supported by automatic SMT yet; use `spo
+btree__mc__MAX_NODE.spock	mc	MAX_NODE	8	3	process-count	key type Node	2^62	error	recursive function `State::find_leaf_node` is not supported by automatic SMT yet; use `spo
+btree__mc__MAX_OCCUPANCY.spock	mc	MAX_OCCUPANCY	2	3	data		2^62	error	recursive function `State::find_leaf_node` is not supported by automatic SMT yet; use `spo
+car_talk_puzzle__model_1__N.spock	model_1	N	40	2	process-count	quantifier or comprehension over a range; map domain is a range	2^62	error	recursive function `pow` is not supported by automatic SMT yet; use `spock check`
+car_talk_puzzle__model_1__P.spock	model_1	P	4	2	process-count	quantifier or comprehension over a range	2^62	error	recursive function `pow` is not supported by automatic SMT yet; use `spock check`
+car_talk_puzzle__model_2__N.spock	model_2	N	15	2	process-count	quantifier or comprehension over a range; map domain is a range	2^62	error	recursive function `sum` is not supported by automatic SMT yet; use `spock check`
+car_talk_puzzle__model_2__P.spock	model_2	P	4	2	process-count	quantifier or comprehension over a range	2^62	error	recursive function `sum` is not supported by automatic SMT yet; use `spock check`
+cat__even_boxes__BOXES.spock	even_boxes	BOXES	6	1	data	value type Box	2^62	proved	7/7
+cat__odd_boxes__BOXES.spock	odd_boxes	BOXES	5	1	data	value type Box	2^62	proved	7/7
+cf1s_folklore__four_procs__F.spock	four_procs	F	1	3	data		2^62	failed	157/162
+cf1s_folklore__four_procs__N.spock	four_procs	N	4	3	process-count	key type Proc; map domain is a range	2^62	timeout60	
+cf1s_folklore__four_procs__T.spock	four_procs	T	1	3	data		2^62	failed	157/162
+chameneos__four__M.spock	four	M	4	2	process-count	key type Id; map domain is a range	2^62	error	recursive function `State::total_met` is not supported by automatic SMT yet; use `spock ch
+chameneos__four__N.spock	four	N	4	2	data		2^62	error	recursive function `State::total_met` is not supported by automatic SMT yet; use `spock ch
+chang_roberts__three__N.spock	three	N	3	1	process-count	key type Node; map domain is a range	2^62	unknown	37/38
+checkpoint_coordination__failure__MAJORITY.spock	failure	MAJORITY	2	2	data		2^62	failed	815/826
+checkpoint_coordination__failure__MAX_LOG.spock	failure	MAX_LOG	3	2	process-count	quantifier or comprehension over a range	2^62	failed	814/826
+checkpoint_coordination__three__MAJORITY.spock	three	MAJORITY	2	2	data		2^62	failed	815/826
+checkpoint_coordination__three__MAX_LOG.spock	three	MAX_LOG	3	2	process-count	quantifier or comprehension over a range	2^62	failed	814/826
+coffee_can__hundred_beans__MAX_BEAN_COUNT.spock	hundred_beans	MAX_BEAN_COUNT	100	1	data		2^62-1	failed	50/51
+coffee_can__thousand_beans__MAX_BEAN_COUNT.spock	thousand_beans	MAX_BEAN_COUNT	1000	1	data		2^62-1	failed	50/51
+coffee_can__three_thousand_beans__MAX_BEAN_COUNT.spock	three_thousand_beans	MAX_BEAN_COUNT	3000	1	data		2^62-1	failed	50/51
+die_harder__three_and_five__GOAL.spock	three_and_five	GOAL	4	1	data		2^62	failed	24/27
+die_hardest__five_three_three__GOAL.spock	five_three_three	GOAL	4	1	data		2^62	failed	16/30
+dining_philosophers__anim__N.spock	anim	N	5	1	process-count	key type P	2^62	proved	34/34
+dining_philosophers__five__N.spock	five	N	5	1	process-count	key type P	2^62	unknown	36/39
+dining_philosophers_pcal__five__NP.spock	five	NP	5	1	process-count	key type Phil	2^62	failed	48/49
+disruptor_mpmc__mpmc__MAX_PUBLISHED.spock	mpmc	MAX_PUBLISHED	10	2	process-count	quantifier or comprehension over a range	2^62	timeout60	
+disruptor_mpmc__mpmc__SIZE.spock	mpmc	SIZE	4	2	process-count	key type Index	2^62	timeout60	
+disruptor_mpmc__mpmc_liveliness__MAX_PUBLISHED.spock	mpmc_liveliness	MAX_PUBLISHED	10	2	process-count	quantifier or comprehension over a range	2^62	timeout60	
+disruptor_mpmc__mpmc_liveliness__SIZE.spock	mpmc_liveliness	SIZE	4	2	process-count	key type Index	2^62	timeout60	
+disruptor_spmc__spmc__MAX_PUBLISHED.spock	spmc	MAX_PUBLISHED	10	2	process-count	quantifier or comprehension over a range	2^62	timeout60	
+disruptor_spmc__spmc__SIZE.spock	spmc	SIZE	4	2	process-count	key type Index	2^62	timeout60	
+elevator__liveness_large__FLOOR_COUNT.spock	liveness_large	FLOOR_COUNT	3	1	process-count	key type Floor	2^62	failed	205/210
+elevator__liveness_medium__FLOOR_COUNT.spock	liveness_medium	FLOOR_COUNT	2	1	process-count	key type Floor	2^62	failed	205/210
+elevator__safety_large__FLOOR_COUNT.spock	safety_large	FLOOR_COUNT	5	1	process-count	key type Floor	2^62	failed	209/214
+elevator__safety_medium__FLOOR_COUNT.spock	safety_medium	FLOOR_COUNT	3	1	process-count	key type Floor	2^62	failed	215/220
+elevator__safety_small__FLOOR_COUNT.spock	safety_small	FLOOR_COUNT	2	1	process-count	key type Floor	2^62	failed	205/210
+ewd687a__mc__MAX_COUNTER.spock	mc	MAX_COUNTER	3	1	data		2^62	error	recursive function `State::reaches_leader` is not supported by automatic SMT yet; use `spo
+ewd840__json__N.spock	json	N	4	1	process-count	key type Node; map domain is a range	2^62	proved	38/38
+ewd840__ring_of_3__N.spock	ring_of_3	N	3	1	process-count	key type Node; map domain is a range	2^62	unknown	81/82
+ewd998__five__N.spock	five	N	5	1	process-count	key type Node; quantifier or comprehension over a range	2^62	error	SMT supports `sum` (F0012) only over finite types, and no sequence comprehensions; use `sp
+ewd998__four__N.spock	four	N	4	1	process-count	key type Node; quantifier or comprehension over a range	2^62	error	SMT supports `sum` (F0012) only over finite types, and no sequence comprehensions; use `sp
+ewd998__six__N.spock	six	N	6	1	process-count	key type Node; quantifier or comprehension over a range	2^62	error	SMT supports `sum` (F0012) only over finite types, and no sequence comprehensions; use `sp
+ewd998__small__N.spock	small	N	3	1	process-count	key type Node; quantifier or comprehension over a range	2^62	error	SMT supports `sum` (F0012) only over finite types, and no sequence comprehensions; use `sp
+ewd998_chan__three__N.spock	three	N	3	1	process-count	key type Node	2^62	error	Set::len on an unbounded or out-of-range set is not supported in SMT (hint: `len() == 0`, 
+ewd998_chan__trace__N.spock	trace	N	5	1	process-count	key type Node	2^62	unknown	51/58
+ewd998_pcal__three__N.spock	three	N	3	1	process-count	key type Node	2^62	error	choose over this type or domain is not supported in SMT yet
+fifo__three_messages__Q_LEN.spock	three_messages	Q_LEN	3	1	data		2^62	proved	15/15
+find_highest__mc__MAX_LENGTH.spock	mc	MAX_LENGTH	3	2	data		2^62	error	recursive function `seqs` is not supported by automatic SMT yet; use `spock check`
+find_highest__mc__MAX_NAT.spock	mc	MAX_NAT	4	2	data	value type Number	2^62	error	recursive function `seqs` is not supported by automatic SMT yet; use `spock check`
+game_of_life__four_by_four__N.spock	four_by_four	N	4	1	process-count	quantifier over Coord	2^62	error	Set::len on an unbounded or out-of-range set is not supported in SMT (hint: `len() == 0`, 
+hanoi__five_disks__D.spock	five_disks	D	5	2	process-count	key type Disk	2^62	error	Set::len on an unbounded or out-of-range set is not supported in SMT (hint: `len() == 0`, 
+hanoi__five_disks__N.spock	five_disks	N	3	2	process-count	key type Tower	2^62	init-fails	State::init#1 establishes State::not_solved
+hanoi__three_disks__D.spock	three_disks	D	3	2	process-count	key type Disk	2^62	error	Set::len on an unbounded or out-of-range set is not supported in SMT (hint: `len() == 0`, 
+hanoi__three_disks__N.spock	three_disks	N	3	2	process-count	key type Tower	2^62	init-fails	State::init#1 establishes State::not_solved
+history_ghost_map__clean__N.spock	clean	N	2	1	process-count	key type Item	2^62	unknown	29/30
+history_idioms__clean__MAXREV.spock	clean	MAXREV	2	1	data		2^62	failed	62/66
+inner_sequential__mc__MAX_Q_LEN.spock	mc	MAX_Q_LEN	2	1	data		2^62	error	Set::len on an unbounded or out-of-range set is not supported in SMT (hint: `len() == 0`, 
+inner_serial__mc__MAX_Q_LEN.spock	mc	MAX_Q_LEN	1	1	process-count	quantifier or comprehension over a range	2^62	error	recursive function `permutations` is not supported by automatic SMT yet; use `spock check`
+lamport_mutex__three_procs__MAX_CLOCK.spock	three_procs	MAX_CLOCK	6	2	data		2^62	failed	114/120
+lamport_mutex__three_procs__N.spock	three_procs	N	3	2	process-count	key type Proc	2^62	unknown	98/104
+least_circular_substring__medium__CHAR_SET_SIZE.spock	medium	CHAR_SET_SIZE	3	2	data	value type Char	2^62	error	recursive function `strings` is not supported by automatic SMT yet; use `spock check`
+least_circular_substring__medium__MAX_STRING_LENGTH.spock	medium	MAX_STRING_LENGTH	8	2	data		2^62	error	recursive function `strings` is not supported by automatic SMT yet; use `spock check`
+least_circular_substring__small__CHAR_SET_SIZE.spock	small	CHAR_SET_SIZE	2	2	data	value type Char	2^62	error	recursive function `strings` is not supported by automatic SMT yet; use `spock check`
+least_circular_substring__small__MAX_STRING_LENGTH.spock	small	MAX_STRING_LENGTH	6	2	data		2^62	error	recursive function `strings` is not supported by automatic SMT yet; use `spock check`
+majority__three_values__BOUND.spock	three_values	BOUND	5	1	data		2^62	error	recursive function `seqs` is not supported by automatic SMT yet; use `spock check`
+mc_reachability__graph_7__N.spock	graph_7	N	50	1	process-count	key type Vertex	2^62	error	choose over this type or domain is not supported in SMT yet
+multi_paxos__mc__MAX_BALLOT.spock	mc	MAX_BALLOT	2	1	process-count	quantifier over Ballot	2^62	error	recursive function `in_order` is not supported by automatic SMT yet; use `spock check`
+multi_paxos__small__MAX_BALLOT.spock	small	MAX_BALLOT	2	1	process-count	quantifier over Ballot	2^62	error	recursive function `in_order` is not supported by automatic SMT yet; use `spock check`
+nbacc_ray97__two__N.spock	two	N	2	1	process-count	key type Proc	2^62	proved	47/47
+nbacg_guer01__three__N.spock	three	N	3	1	process-count	key type Proc	2^62	timeout60	
+paxos__one_acceptor__MAX_BALLOT.spock	one_acceptor	MAX_BALLOT	1	1	process-count	key type Ballot	2^62	unknown	123/124
+paxos__three_acceptors__MAX_BALLOT.spock	three_acceptors	MAX_BALLOT	1	1	process-count	key type Ballot	2^62	unknown	125/133
+paxos__three_ballots__MAX_BALLOT.spock	three_ballots	MAX_BALLOT	2	1	process-count	key type Ballot	2^62	unknown	125/133
+paxos_commit__two_rms__MAX_BALLOT.spock	two_rms	MAX_BALLOT	1	1	process-count	quantifier over Ballot	2^62	error	choose over this type or domain is not supported in SMT yet
+pcon_proof__mc__MAX_BALLOT.spock	mc	MAX_BALLOT	2	1	process-count	key type Ballot	2^62	error	recursive function `State::safe_at` is not supported by automatic SMT yet; use `spock chec
+pcr_clean__five__DNA.spock	five	DNA	5	2	data		2^61	proved	107/107
+pcr_clean__five__PRIMER.spock	five	PRIMER	5	2	data		2^62	proved	107/107
+pcr_product__five__DNA.spock	five	DNA	5	2	data		2^61	failed	89/164
+pcr_product__five__PRIMER.spock	five	PRIMER	5	2	data		2^62	failed	89/164
+pcr_stages__five__DNA.spock	five	DNA	5	2	data		2^61	failed	33/40
+pcr_stages__five__PRIMER.spock	five	PRIMER	5	2	data		2^62	failed	33/40
+queens__four__N.spock	four	N	4	1	process-count	quantifier over Col	2^62	error	recursive function `placements` is not supported by automatic SMT yet; use `spock check`
+queens_pluscal__four__N.spock	four	N	4	1	process-count	quantifier over Col	2^62	error	recursive function `placements` is not supported by automatic SMT yet; use `spock check`
+quicksort__three_values__MAX_SEQ_LEN.spock	three_values	MAX_SEQ_LEN	4	1	data		2^62	error	recursive function `seqs` is not supported by automatic SMT yet; use `spock check`
+random_access_file__small__MAX_OFFSET.spock	small	MAX_OFFSET	3	1	process-count	quantifier over Offset	2^62	error	recursive function `pad` is not supported by automatic SMT yet; use `spock check`
+readers_writers__three__NUM_ACTORS.spock	three	NUM_ACTORS	3	1	process-count	key type Actor	2^62	unknown	29/33
+real_time_hour_clock__mc__MAX_REAL.spock	mc	MAX_REAL	5	3	data	value type Real	2^62	failed	9/10
+real_time_hour_clock__mc__RHO.spock	mc	RHO	1	3	data		2^62	failed	9/10
+real_time_hour_clock__mc__SECONDS_PER_HOUR.spock	mc	SECONDS_PER_HOUR	2	3	data		2^62	failed	9/10
+sailfish__three_nodes__GST.spock	three_nodes	GST	3	2	data		2^62	error	recursive function `linearize` is not supported by automatic SMT yet; use `spock check`
+sailfish__three_nodes__MAX_ROUND.spock	three_nodes	MAX_ROUND	5	2	process-count	quantifier over Round	2^62	error	recursive function `linearize` is not supported by automatic SMT yet; use `spock check`
+simple__five__N.spock	five	N	5	1	process-count	key type Proc	2^62	proved	50/50
+simple_regular__eight__N.spock	eight	N	8	1	process-count	key type Proc	2^62	proved	81/81
+slush__medium__FLIP_THRESHOLD.spock	medium	FLIP_THRESHOLD	1	3	data		2^62	failed	60/62
+slush__medium__ITERATIONS.spock	medium	ITERATIONS	4	3	data		2^62	failed	60/62
+slush__medium__SAMPLE_SIZE.spock	medium	SAMPLE_SIZE	1	3	data		2^62	failed	60/62
+slush__small__FLIP_THRESHOLD.spock	small	FLIP_THRESHOLD	2	3	data		2^62	failed	60/62
+slush__small__ITERATIONS.spock	small	ITERATIONS	1	3	data		2^62	failed	60/62
+slush__small__SAMPLE_SIZE.spock	small	SAMPLE_SIZE	2	3	data		2^62	failed	60/62
+span_tree__five_nodes__MAX_CARDINALITY.spock	five_nodes	MAX_CARDINALITY	6	1	data		2^62	failed	33/36
+span_tree_test__four_nodes__MAX_CARDINALITY.spock	four_nodes	MAX_CARDINALITY	5	1	data		2^62	failed	39/43
+spanning__mc__N.spock	mc	N	3	1	process-count	key type Proc	2^62	error	the constant NBRS is outside its type
+stale_shrink__patient__D.spock	patient	D	2	4	data		2^62	error	evaluating the constant HORIZON: integer overflow
+stale_shrink__patient__L.spock	patient	L	2	4	data		2^62	error	evaluating the constant SPAN: integer overflow
+stale_shrink__patient__NODE_COUNT.spock	patient	NODE_COUNT	4	4	process-count	key type Node	2^62	error	Set::len on an unbounded or out-of-range set is not supported in SMT (hint: `len() == 0`, 
+stale_shrink__patient__R.spock	patient	R	1	4	data		2^62	init-fails	State::init#1 establishes State::safety
+stale_shrink__patient_too_short__D.spock	patient_too_short	D	1	4	data		2^62	error	evaluating the constant HORIZON: integer overflow
+stale_shrink__patient_too_short__L.spock	patient_too_short	L	2	4	data		2^62	error	evaluating the constant SPAN: integer overflow
+stale_shrink__patient_too_short__NODE_COUNT.spock	patient_too_short	NODE_COUNT	4	4	process-count	key type Node	2^62	error	Set::len on an unbounded or out-of-range set is not supported in SMT (hint: `len() == 0`, 
+stale_shrink__patient_too_short__R.spock	patient_too_short	R	1	4	data		2^62	init-fails	State::init#1 establishes State::safety
+stale_shrink__patient_waits_twice__D.spock	patient_waits_twice	D	4	4	data		2^62	error	evaluating the constant HORIZON: integer overflow
+stale_shrink__patient_waits_twice__L.spock	patient_waits_twice	L	2	4	data		2^62	error	evaluating the constant SPAN: integer overflow
+stale_shrink__patient_waits_twice__NODE_COUNT.spock	patient_waits_twice	NODE_COUNT	4	4	process-count	key type Node	2^62	error	Set::len on an unbounded or out-of-range set is not supported in SMT (hint: `len() == 0`, 
+stale_shrink__patient_waits_twice__R.spock	patient_waits_twice	R	1	4	data		2^62	init-fails	State::init#1 establishes State::safety
+stale_shrink__tie_break_cascade__D.spock	tie_break_cascade	D	4	4	data		2^62	error	evaluating the constant HORIZON: integer overflow
+stale_shrink__tie_break_cascade__L.spock	tie_break_cascade	L	2	4	data		2^62	error	evaluating the constant SPAN: integer overflow
+stale_shrink__tie_break_cascade__NODE_COUNT.spock	tie_break_cascade	NODE_COUNT	4	4	process-count	key type Node	2^62	error	Set::len on an unbounded or out-of-range set is not supported in SMT (hint: `len() == 0`, 
+stale_shrink__tie_break_cascade__R.spock	tie_break_cascade	R	1	4	data		2^62	init-fails	State::init#1 establishes State::safety
+stones__forty_pounds__N.spock	forty_pounds	N	4	2	process-count	quantifier or comprehension over a range; map domain is a range	2^62	error	recursive function `partitions` is not supported by automatic SMT yet; use `spock check`
+stones__forty_pounds__W.spock	forty_pounds	W	40	2	process-count	quantifier or comprehension over a range	2^62	error	recursive function `partitions` is not supported by automatic SMT yet; use `spock check`
+sync_termination_detection__seven__N.spock	seven	N	7	1	process-count	key type Node	2^62	proved	18/18
+tlcmc__graph_7__K.spock	graph_7	K	1	2	data		2^62	error	recursive function `permutations` is not supported by automatic SMT yet; use `spock check`
+tlcmc__graph_7__N.spock	graph_7	N	50	2	process-count	key type Vertex	2^62	error	recursive function `permutations` is not supported by automatic SMT yet; use `spock check`
+token_ring__six__M.spock	six	M	6	2	process-count	map domain is a range	2^62	proved	16/16
+token_ring__six__N.spock	six	N	6	2	process-count	key type Node; quantifier or comprehension over a range; map domain is a range	2^62	proved	16/16
+vote_proof__three_acceptors__MAX_BALLOT.spock	three_acceptors	MAX_BALLOT	2	1	process-count	quantifier over Ballot	2^62	error	recursive function `State::safe_at` is not supported by automatic SMT yet; use `spock chec
+voting__three_acceptors__MAX_BALLOT.spock	three_acceptors	MAX_BALLOT	1	1	process-count	quantifier over Ballot	2^62	unknown	49/52
+voting__three_ballots__MAX_BALLOT.spock	three_ballots	MAX_BALLOT	2	1	process-count	quantifier over Ballot	2^62	unknown	49/52
+write_through_cache__live__Q_LEN.spock	live	Q_LEN	1	1	data		2^62	error	recursive function `written` is not supported by automatic SMT yet; use `spock check`
+write_through_cache__two_procs__Q_LEN.spock	two_procs	Q_LEN	1	1	data		2^62	error	recursive function `written` is not supported by automatic SMT yet; use `spock check`
