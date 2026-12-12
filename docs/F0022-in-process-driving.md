@@ -246,3 +246,9 @@ and compares every seed's trace: 100 seeds on each of the two models are identic
 ## Commits
 
 fuzztla, TLC and Apalache are not involved. Prototype base: vrai `main` ef02766.
+
+## Shortcuts
+
+Deliberately deferred work. Each one has an open [`shortcut`](https://github.com/joshvera/vrai/issues?q=label%3Ashortcut) issue that says what was skipped, why, the risk and what closes it.
+
+- [#159](https://github.com/joshvera/vrai/issues/159): streamed trace verification has no explicit end-of-stream marker. #153 repairs the incomplete-evidence paths and leaves the marker as a separate design question.

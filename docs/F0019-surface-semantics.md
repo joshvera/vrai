@@ -1032,3 +1032,10 @@ error.
 5. Should refinement report an abstract action that errs after a matching successor? Today the
    engine passes it without symmetry and reports it with symmetry; rev 3 copies the engine.
    Recommended: report it in both modes, as a spock change made together with TT+.
+
+## Shortcuts
+
+Deliberately deferred work. Each one has an open [`shortcut`](https://github.com/joshvera/vrai/issues?q=label%3Ashortcut) issue that says what was skipped, why, the risk and what closes it. This is not the semantic scope (see "What may be relied on").
+
+- [#158](https://github.com/joshvera/vrai/issues/158): the Lean checker and translator refuse the spock 0.16 features (closures, match guards, `?`, generic fns, `#ghost`, floats, `Char`, `String`). #131 is parked.
+- [#175](https://github.com/joshvera/vrai/issues/175): no temporal claim inventory across the corpus yet (requested claims, omissions, slow models), and no new temporal operators.
