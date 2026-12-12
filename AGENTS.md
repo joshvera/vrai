@@ -2,6 +2,8 @@
 
 Refresh main and read the linked issues, open PRs and latest review comments. GitHub is the shared record across sessions. Summarize relevant decisions here in the repo without copying private conversations or credentials.
 
+If `AGENTS.local.md` exists at the repository root, read it too. It holds local workflow notes and is never committed.
+
 ## Take a task
 
 - For a multi-session change, find or open one issue. Record the owner, branch, base SHA, scope and acceptance test. Check for overlap before editing. If GitHub is read-only, give Josh the handoff to post.
