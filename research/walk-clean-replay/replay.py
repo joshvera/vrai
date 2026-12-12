@@ -104,22 +104,23 @@ def validate(cases: list[Evidence]) -> None:
         )
 
 
+def verify(driver: Path, driver_sha: str, spock: Path, tree: Path, pins: dict) -> None:
+    dispatch = rows(BASE, "walk-dispatch", pins["dispatch_sha256"])
+    for path, sha in [(driver, driver_sha), (spock, pins["binary_sha256"])]:
+        check(digest(path.read_bytes()) == sha, f"wrong binary: {path}")
+    for header in dispatch:
+        for path, sha in header.get("files", {}).items():
+            check(digest((tree / path).read_bytes()) == sha, f"wrong spec: {path}")
+
+
 def collect(scratch: Path, spock: Path, driver_sha: str) -> list[Evidence]:
     pins, *streams = rows(SOURCE, "walk-s60", FROZEN)
-    dispatch = rows(BASE, "walk-dispatch", pins["dispatch_sha256"])
     driver = scratch / "target/release/clean-replay"
     tree = scratch / "tree"
     env = {k: v for k, v in os.environ.items() if not k.startswith("SPOCK_")}
     env["SPOCK_BIN"] = str(spock)
 
-    def verify() -> None:
-        for path, sha in [(driver, driver_sha), (spock, pins["binary_sha256"])]:
-            check(digest(path.read_bytes()) == sha, f"wrong binary: {path}")
-        for header in dispatch:
-            for path, sha in header.get("files", {}).items():
-                check(digest((tree / path).read_bytes()) == sha, f"wrong spec: {path}")
-
-    verify()
+    verify(driver, driver_sha, spock, tree, pins)
     cases = []
     for walk in streams:
         if "target" in walk:
@@ -164,7 +165,7 @@ def collect(scratch: Path, spock: Path, driver_sha: str) -> list[Evidence]:
                 walk, trace, report, control.returncode, json.loads(control.stdout)
             )
         )
-    verify()
+    verify(driver, driver_sha, spock, tree, pins)
     return cases
 
 

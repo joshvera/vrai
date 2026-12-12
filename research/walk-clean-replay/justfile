@@ -2,7 +2,7 @@ default:
     @just --list
 
 # Build the experimental adapter once in a new private scratch directory.
-build scratch repo="/Users/vera/github/conformance-testbed":
+build scratch repo="/Users/vera/github/conformance-testbed" probe_baseline="":
     #!/bin/bash
     set -euo pipefail
     umask 077
@@ -12,11 +12,19 @@ build scratch repo="/Users/vera/github/conformance-testbed":
     git --no-replace-objects -C "{{repo}}" archive 3c672a881c9f5ded920aeb90b56f5dba8e2634f0 | tar -xf - -C "$root/tree"
     mkdir "$root/tree/adapter"
     cp Cargo.toml driver.rs "$root/tree/adapter/"
+    if [[ -n "{{probe_baseline}}" ]]; then
+        mkdir -p "$root/tree/adapter/src/bin"
+        cp "{{probe_baseline}}" "$root/tree/adapter/src/bin/probe-baseline.rs"
+    fi
     cd "$root/tree"
     sed -i.bak 's/^members = \[/members = ["adapter", /' Cargo.toml
     printf '\n[[package]]\nname = "clean-replay"\nversion = "0.1.0"\ndependencies = ["harness", "kvs-driver", "paxos-driver", "serde_json", "two-phase-driver"]\n' >> Cargo.lock
     cargo +1.97 build --release --locked --offline -p clean-replay --target-dir "$root/target"
-    shasum -a 256 "$root/target/release/clean-replay" | tee "$root/receipt"
+    binaries=("$root/target/release/clean-replay")
+    if [[ -n "{{probe_baseline}}" ]]; then
+        binaries+=("$root/target/release/probe-baseline")
+    fi
+    shasum -a 256 "${binaries[@]}" | tee "$root/receipt"
 
 # Experimental strict replay. Supply the reviewed adapter digest.
 replay scratch spock sha flag:
@@ -25,3 +33,11 @@ replay scratch spock sha flag:
 # Experimental negative controls on real replay evidence.
 test scratch spock sha flag:
     @PYTHONOPTIMIZE=2 python3 -B test_replay.py "{{flag}}" "{{scratch}}" "{{spock}}" "{{sha}}"
+
+# Experimental control for the last altered checker result, optionally on another runner.
+publication scratch spock sha flag runner=".":
+    @PYTHONOPTIMIZE=2 python3 -B controls.py control "{{runner}}/replay.py" "{{flag}}" "{{scratch}}" "{{spock}}" "{{sha}}"
+
+# Experimental strict single-probe control, optionally with the instrumented base binary.
+probe scratch spock sha flag binary="clean-replay":
+    @PYTHONOPTIMIZE=2 python3 -B controls.py probe "{{binary}}" "{{flag}}" "{{scratch}}" "{{spock}}" "{{sha}}"
