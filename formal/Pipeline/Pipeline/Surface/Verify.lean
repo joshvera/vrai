@@ -512,36 +512,51 @@ theorem ElabPropsFx.transfers {fe : Frontend} {name : String} (h : ElabPropsFx f
 
 /-! ## Temporal properties under the model's fairness -/
 
-/-- **A spock model's temporal properties hold** (`Pipeline/Props.lean`): `elabFull` models
-each of them, and every fair behaviour satisfies each; the model is safe (`SafeC`, with its
-step properties and terminal predicate), has no state or step constraints (which would change
-its behaviours), and its fairness is machine closed, so the fair behaviours are not vacuous. -/
+/-- **All requested temporal properties hold** on every fair behaviour. The front end
+reports no untranslated property or ignored fairness. The model is safe (`SafeC`), has
+no state or step constraints, and its fairness is machine closed. -/
 def ElabProps (fe : Frontend) (name : String) : Prop :=
-  ∃ r, fe.meaning name = .ok r ∧ r.propErrs = [] ∧
-    r.model.constraints = [] ∧ r.model.stepConstraints = [] ∧
+  ∃ r, fe.meaning name = .ok r ∧ r.propErrs = [] ∧ "properties" ∉ r.ignored ∧
+    "fairness" ∉ r.ignored ∧ r.model.constraints = [] ∧ r.model.stepConstraints = [] ∧
     SafeC r.model ∧ MachineClosed r.model ∧ ∀ p ∈ r.props, p.2.Holds r.model
 
-/-- What `checkElabProps` checks of a model a front end made, on the reachable states `S` from any
-search. -/
-def propsOn (r : Meaning) (S : List TypedTLA.Val) : Bool :=
+/-- Shared prerequisites for reporting even one property. Only the aggregate also
+requires local safety and all sibling properties. A failed closure check does not
+refute machine closure. -/
+def propsBlocker (r : Meaning) (t : VTree) : Option String :=
   let M := r.model
-  let t : VTree := Tree.ofList S
   let L := t.toList
-  r.propErrs.isEmpty && M.constraints.isEmpty && M.stepConstraints.isEmpty &&
-    checkTreeC M t && coversB M t &&
-    (subOn M t || closedB M L (indexIn TypedTLA.Val.cmp (indexTree L) L.length)) &&
-    r.props.all fun p => checkPropIn M t (S.length + 1) p.2
+  if r.ignored.contains "fairness" then some "fairness not modelled"
+  else if !M.constraints.isEmpty || !M.stepConstraints.isEmpty then some "constraints not supported"
+  else if !checkGlobalC M t then some "initial conditions not shown"
+  else if !coversB M t then some "reachable states not covered"
+  else if subOn M t || closedB M L (indexIn TypedTLA.Val.cmp (indexTree L) L.length) then none
+  else some "machine closure not shown"
+
+/-- Check all properties of the accepted model on the states from any search. -/
+def propsOn (r : Meaning) (S : List TypedTLA.Val) : Bool :=
+  let t : VTree := Tree.ofList S
+  r.propErrs.isEmpty && !r.ignored.contains "properties" && (propsBlocker r t).isNone &&
+    t.all (checkAtC r.model t) && r.props.all fun p => checkPropIn r.model t (S.length + 1) p.2
 
 theorem propsOn_sound {r : Meaning} {S : List TypedTLA.Val} (h : propsOn r S = true) :
-    r.propErrs = [] ∧ r.model.constraints = [] ∧ r.model.stepConstraints = [] ∧
+    r.propErrs = [] ∧ "properties" ∉ r.ignored ∧ "fairness" ∉ r.ignored ∧
+      r.model.constraints = [] ∧ r.model.stepConstraints = [] ∧
       SafeC r.model ∧ MachineClosed r.model ∧ ∀ p ∈ r.props, p.2.Holds r.model := by
-  simp only [propsOn, Bool.and_eq_true, List.isEmpty_iff, List.all_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨⟨he, hc⟩, hsc⟩, ht⟩, hcov⟩, hcl⟩, hp⟩ := h
+  simp only [propsOn, Bool.and_eq_true, List.isEmpty_iff, List.all_eq_true,
+    Bool.not_eq_true', Option.isNone_iff_eq_none] at h
+  obtain ⟨⟨⟨⟨he, hprops⟩, hb⟩, hlocal⟩, hp⟩ := h
+  have guard_none {p : Prop} [Decidable p] {msg : String} {rest : Option String} :
+      (if p then some msg else rest) = none ↔ ¬p ∧ rest = none := by
+    by_cases h : p <;> simp [h]
+  simp [propsBlocker, guard_none] at hb hprops
+  obtain ⟨hf, ⟨hc, hsc⟩, hglobal, hcov, hcl⟩ := hb
   have hmc : MachineClosed r.model := by
-    rcases Bool.or_eq_true _ _ ▸ hcl with hs | hcl
-    · exact machineClosed_of_subAction (subOn_sound (coversB_sound hcov) hs)
-    · exact closedB_sound (coversB_sound hcov) hcl
-  exact ⟨he, hc, hsc, checkTreeC_sound _ _ ht, hmc,
+    cases hs : subOn r.model (Tree.ofList S) with
+    | true => exact machineClosed_of_subAction (subOn_sound (coversB_sound hcov) hs)
+    | false => exact closedB_sound (coversB_sound hcov) (hcl hs)
+  have ht : checkTreeC r.model (Tree.ofList S) = true := by simp [checkTreeC, hglobal, hlocal]
+  exact ⟨he, hprops, hf, hc, hsc, checkTreeC_sound _ _ ht, hmc,
     fun p hp' => checkPropIn_sound (coversB_sound hcov) (hp p hp')⟩
 
 /-- `ElabProps`, for the compiler. -/

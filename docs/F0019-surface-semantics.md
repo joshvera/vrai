@@ -686,7 +686,7 @@ literal of another type.
   layout (records → pairs, variants → sums, atoms → `atom`, ranges → `int`). Where `elab` today
   combines operands whose types it has not checked (it trusts `check`), the clause gets the
   check and a refusal; part (B) shows the refusal never fires on accepted input.
-- (B) `elab_total`: `check f m = ok → elabModel f m = ok _ ∨ elab's error ∈ Limits`, where
+- (B) `elab_total` (as first stated; replaced by one-pass acceptance, below): `check f m = ok → elabModel f m = ok _ ∨ elab's error ∈ Limits`, where
   `Limits` is fuel and the constructs `elab` does not model (the census's rejection reasons, a
   closed list). This relates the two algorithms and needs both on one AST (S4a) and `check`
   total (its definitions are `partial`, opaque to proofs).
@@ -762,8 +762,7 @@ state) does not express.
 
 Josh decided (Dec 11) to replace `elab` by the translator, with the verdicts that ran `elab` in
 the kernel moved to compiled checking, since `check`'s string-keyed hash maps do not reduce in
-the kernel. That cutover is done (below). What remains is (B): the translation succeeds
-whenever `check` accepts, except at a stated fuel limit.
+the kernel. That cutover is done (below), and so is (B), in the form below.
 
 **The cutover (implemented, Dec 11).** The typed translator is the only front end; `Elab.lean`
 is deleted. A `Frontend` (`Surface/Meaning.lean`) carries what a verdict reads of a file (the
@@ -781,7 +780,38 @@ which compared the translator with `elab`, are gone, and `typed_of_tr_alpha` /
 `fxTyped_of_tr_alpha` state their typing results for any model equal to the translator's up to
 bound names. The pointwise diff against spock's IR (`elabdiff.py diff`), the census, the
 refinement, effect, property and verdict checks, and the lowering check (F0020) run on the
-translator's models. Census: 288 of 288 corpus models (`elab` accepted 269).
+translator's models. Census at cutover: 288 of 288 corpus models (`elab` accepted 269).
+
+**Part (B), one-pass acceptance (decided and implemented Dec 11).** The original
+proposal would have required a proof that the preliminary checker alone guarantees
+translation up to stated limits. Instead, `Tr.accept` (`Tr/Accept.lean`) runs the
+checker, translates its state and checks handle discipline on the steps. Failure at
+any stage refuses the model. `accept_iff` characterizes this pass. `check_of_accept`
+recovers the checker state and translation from acceptance, `accept_typed` establishes
+part (A), and `tr_meaning_of_accept` identifies the ordinary model returned by
+`Frontend.meaning`.
+
+Whether this acceptance agrees with Rust is a separate empirical question. CI compares
+the corpus (`pipeline trcensus` and `elabdiff.py census`) and spock's check cases
+(`elabdiff.py trir`, with refusals in `ci/tr_refused_cases.txt`). The latter permits
+up to 29 cases rejected by Rust's effect checks that the one pass does not mirror.
+`surface d0` compares the preliminary checker with `lower.rs`.
+
+**Temporal coverage.** Acceptance gives a typed model for safety. The translator records
+unsupported properties in `TFull.propErrs`. When `trFair` cannot translate fairness (for
+example, a `changes:` view), `fairOf` uses an empty list and `ignoredOf` flags fairness.
+`ElabProps` requires no property errors and neither setting ignored, as well as `SafeC`,
+no state or step constraints, machine closure and satisfaction of every translated property.
+`checkElabProps_sound` proves this about the front end's reported meaning. It gives no
+guarantee about Rust's lowering or verdicts.
+
+`pipeline props` can show a supported property alongside an unsupported one, or prove
+termination despite an invariant violation, with aggregate `ok: false`. If fairness is
+ignored or machine closure is unproved, the report explains why
+and withholds individual successes. A failed proof attempt supplies no counterexample.
+`pipeline verdict` still checks safety independently. To reproduce from `formal/Pipeline`,
+export `scripts/temporal.spock` with CI's `surface_ast_dump` to `graph.json`, then run
+`lake env lean --run scripts/temporal.lean graph.json`.
 
 **S4d on the translator (implemented).** `pipeline trcensus` runs `trFull` on every model of
 the exporter's graphs: which models the translator accepts, its refusals by reason, the models

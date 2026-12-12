@@ -105,17 +105,24 @@ def propsLine (fe : Frontend) (model : String) : String × Bool :=
     | .error e => ((Json.mkObj [("search", e)]).compress, false)
     | .ok S =>
       let t : Pipeline.VTree := Pipeline.Tree.ofList S
+      let ok := propsOn r S
+      -- Aggregate success already establishes each property. On failure, keep
+      -- individual results only when the shared prerequisites still hold.
+      let blocked := if ok then none else propsBlocker r t
       let each := r.props.map fun (n, φ) =>
-        let v := if Pipeline.checkProp r.model t (S.length + 1) φ then "holds" else
-          match φ.goals r.model (fun _ => none) with
-          | none => "not a checked shape"
-          | some _ => "not shown"
+        let v := if blocked.isSome then "not shown"
+          else if ok || Pipeline.checkPropIn r.model t (S.length + 1) φ then "holds"
+          else match φ.goals r.model (fun _ => none) with
+            | none => "not a checked shape"
+            | some _ => "not shown"
         Json.mkObj [("property", n), ("verdict", v)]
       let errs := r.propErrs.map fun (n, e) =>
         Json.mkObj [("property", n), ("verdict", s!"not modelled: {e}")]
-      let ok := propsOn r S
-      ((Json.mkObj [("model", model), ("states", S.length), ("ok", ok),
-        ("properties", Json.arr (each ++ errs).toArray)]).compress, ok)
+      let why := if ok || blocked.isSome || Pipeline.checkTreeC r.model t then blocked
+        else some "safety not shown"
+      let fields := [("model", toJson model), ("states", toJson S.length), ("ok", toJson ok),
+        ("properties", Json.arr (each ++ errs).toArray)]
+      ((Json.mkObj (fields ++ why.toList.map fun e => ("why", toJson e))).compress, ok)
 
 def Tally.report (t : Tally) : Json :=
   Json.mkObj [("states", t.states), ("sampled", t.sampled), ("truncated", t.truncated),
