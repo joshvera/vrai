@@ -1,4 +1,7 @@
-"""Run from the repository root after building the pipeline property step's binaries."""
+"""Run from the repository root after building the pipeline property step's binaries.
+
+Named outside `test_*.py` so the gate's binary-free `unittest discover` skips it;
+pipeline.yml runs it after the build."""
 from pathlib import Path
 import subprocess
 import sys
