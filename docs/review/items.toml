@@ -393,42 +393,36 @@ id = "checkLowering"
 repo = "vrai"
 file = "formal/Pipeline/Pipeline/Lowering/Check.lean"
 decl = "checkLowering"
-rev = "9a8f65c"
 
 [[item]]
 id = "checkLowering_sound"
 repo = "vrai"
 file = "formal/Pipeline/Pipeline/Lowering/Check.lean"
 decl = "checkLowering_sound"
-rev = "9a8f65c"
 
 [[item]]
 id = "IRHolds"
 repo = "vrai"
 file = "formal/Pipeline/Pipeline/Lowering/Verdict.lean"
 decl = "IRHolds"
-rev = "9a8f65c"
 
 [[item]]
 id = "IRReach"
 repo = "vrai"
 file = "formal/Pipeline/Pipeline/Lowering/Verdict.lean"
 decl = "IRReach"
-rev = "9a8f65c"
 
 [[item]]
 id = "IRLocal"
 repo = "vrai"
 file = "formal/Pipeline/Pipeline/Lowering/Verdict.lean"
 decl = "IRLocal"
-rev = "9a8f65c"
 
 [[item]]
 id = "IRSafe"
 repo = "vrai"
 file = "formal/Pipeline/Pipeline/Lowering/Verdict.lean"
 decl = "IRSafe"
-rev = "9a8f65c"
 
 [[item]]
 id = "FxSafe"
