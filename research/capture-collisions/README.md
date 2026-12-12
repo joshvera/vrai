@@ -25,8 +25,19 @@ results below cover both review candidates.
   stdin, exit and decoded stdout, masking only elapsed seconds. It then
   feeds each M1 exchange back with experimental capture in a fresh directory.
   Since drive can stop early, the request prefix determines what it consumed.
+  Each rejection must match the reason below in `done.message`, independently
+  of the checker exit and any trailing-output diagnostic on stderr.
 - `seal` runs M1's cache integration test. It exercises host receipt,
   finalization, relocation and batch rechecking with a supported mapping.
+  It clears inherited CLI, lockfile and evidence overrides and requires
+  exactly one passing test named `relocated_flush_failure_agrees_with_batch`.
+- After `build`, give `controls` the same absolute target directory. An
+  optional second argument selects another checkout's
+  `research/capture-collisions` directory. All four controls failed on
+  17594fd and passed after the review fixes against M1 25262363. They
+  check a forwarding CLI with an invocation marker, a missing lockfile
+  override, a stale test filter and a proxy that substitutes only the
+  rewind/R rejection message with `adapter I/O failure`.
 
 ## M1 review observations
 

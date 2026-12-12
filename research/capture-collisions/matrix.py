@@ -73,6 +73,15 @@ def capture(fixtures: Path, case: str, record: dict, *, omit_empty: bool = False
             if (run.returncode != 150 or done["failure"] != "runtime"
                     or messages[:-1] != original[:3] or pending.exists() or digest):
                 raise AssertionError(f"{case}: unexpected capture result {run}")
+            # Queued replies can also cause a trailing-output error on stderr.
+            # Only done identifies the guard that rejected the first apply.
+            expected = {
+                "refusal/L": "capture requires sequential took replies",
+                "refusal/R": "missing field `state`",
+            }.get(case, "unknown field `saw`")
+            reason = re.sub(r" at line \d+ column \d+$", "", done["message"])
+            if reason.partition(", expected ")[0] != expected:
+                raise AssertionError(f"{case}: expected {expected!r}, got {done['message']!r}")
 
 
 def main() -> None:

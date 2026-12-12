@@ -31,4 +31,24 @@ matrix target:
 
 # Experimental cache positive control, including relocation and batch parity.
 seal target:
-    cd '{{m1}}/spock' && unset REPLAY_EVIDENCE && cargo +1.97 test --locked --target-dir '{{target}}' --config profile.dev.debug=0 -p spock-cli --test replay relocated_flush_failure_agrees_with_batch -- --exact
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd '{{m1}}/spock'
+    unset REPLAY_EVIDENCE REPLAY_TEST_CLI REPLAY_TEST_LOCK
+    name=relocated_flush_failure_agrees_with_batch
+    cargo +1.97 test --locked --target-dir '{{target}}' --config profile.dev.debug=0 \
+        -p spock-cli --test replay "$name" -- --exact --color never --format pretty |
+        awk -v name="$name" '
+            { print }
+            /^running / { runs++; single = ($0 == "running 1 test") }
+            $0 == "test " name " ... ok" { passed++ }
+            END {
+                if (runs != 1 || !single || passed != 1) {
+                    print "Expected exactly one passing test named " name > "/dev/stderr"
+                    exit 1
+                }
+            }'
+
+# Experimental negative controls. Optionally test a separate checkout's recipes.
+controls target recipes=".":
+    python3 controls.py '{{absolute_path(recipes)}}' '{{absolute_path(target)}}' '{{absolute_path(m1)}}' '{{absolute_path(fixtures)}}'
