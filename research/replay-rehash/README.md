@@ -3,7 +3,10 @@
 All 24 edits changed the package ID. With replacement IDs, 23 edits pass
 both the payload and model graph digest comparisons. Even the fully repaired
 import reproduces the original batch failure. Identifying the original model
-in that case needs independent evidence. Josh's external-ID decision remains open.
+in that case needs independent evidence. Josh approved M2 v1 on 2026-12-12
+(#253): the original package ID must be supplied externally, and a missing
+or mismatched ID exits 150. The batch results below are observed M1
+outcomes; M2 reader outcomes are expectations until the M2 reader lands.
 
 Original workstream base is 0ffa094d031ed87c2cc3c6c9d4ec619a3c4a773d.
 The cache control in ../replay-corruption/sealed matches #244 at
