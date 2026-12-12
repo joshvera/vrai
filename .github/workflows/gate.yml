@@ -6,8 +6,8 @@
 # the merge. A change to this file runs every suite.
 #
 # A suite is also skipped when the same inputs already passed it in this repository,
-# for example on a push to main that merges a pull request whose merge commit the gate
-# already ran (ci/memo.py). `remember` records each suite that passed.
+# for example on a push to main whose files under a suite's paths equal those of a run
+# that passed it (ci/memo.py, keyed on the files the suite's filter below matches). `remember` records each suite that passed.
 #
 # Runners: Jog by default (`jog`, `jog-4vcpu` for the 16 GB Lean builds). Set the repository
 # variables CI_RUNNER and CI_RUNNER_16GB (for example to ubuntu-latest) to move the gate's jobs
@@ -75,7 +75,7 @@ jobs:
         id: memo
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 ci/memo.py lookup --suite diffo --suite discipline --suite parser-roundtrip --suite spock --suite spockir --suite surface --suite tlc-certificates --suite tree-sitter --suite verdicts
+        run: python3 ci/memo.py lookup --suite diffo --suite discipline --suite parser-roundtrip --suite spock --suite spockir --suite surface --suite tlc-certificates --suite tree-sitter --suite verdicts --filters .github/workflows/gate.yml
       - name: the path filters below list each suite's workflow, actions and Lake packages
         run: python3 ci/filters_check.py
       - name: memo keys and lowering coverage
