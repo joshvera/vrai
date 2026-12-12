@@ -1,0 +1,16 @@
+spock := env("SPOCK", justfile_directory() / "../../spock/target/release/spock")
+
+default:
+    @just --list
+
+build:
+    cd ../../spock && cargo build --release --bin spock
+
+# Check all five models against their expectations.
+check:
+    "{{spock}}" check weak_slot.spock --no-cache
+
+# Print the lost-store and returning-unset counterexamples.
+traces:
+    -"{{spock}}" check weak_slot.spock --no-cache --ignore-expect --model split_clean
+    -"{{spock}}" check weak_slot.spock --no-cache --ignore-expect --model split_forward
