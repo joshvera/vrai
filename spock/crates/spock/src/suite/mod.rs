@@ -36,9 +36,11 @@ pub(crate) struct SuiteArgs {
     /// Print one machine-readable report per model, as JSON lines.
     #[arg(long, conflicts_with = "quiet")]
     pub(crate) json: bool,
+    #[cfg(feature = "experimental-diagnostics")]
     /// Explain invariant failures and proof overflow bounds on stderr.
     #[arg(long)]
     pub(crate) diagnostics: bool,
+    #[cfg(feature = "experimental-diagnostics")]
     /// Write the same diagnostics as JSON Lines to a new file in suite order.
     #[arg(long, value_name = "FILE")]
     pub(crate) diagnostics_json: Option<PathBuf>,
@@ -89,8 +91,15 @@ pub(crate) fn execute(args: SuiteArgs, engine: Engine, command: CommandKind) -> 
         (_, true) => Output::Quiet,
         _ => Output::Full,
     };
-    let reporter =
-        Reporter::new(Presentation { output, grading, proof: command == CommandKind::Prove });
+    #[cfg(feature = "experimental-diagnostics")]
+    let diagnostics = args.diagnostics || args.diagnostics_json.is_some();
+    let reporter = Reporter::new(Presentation {
+        output,
+        grading,
+        proof: command == CommandKind::Prove,
+        #[cfg(feature = "experimental-diagnostics")]
+        diagnostics,
+    });
     let budget = match WorkerBudget::from_flag(args.workers) {
         Ok(budget) => budget,
         Err(error) => {
@@ -117,7 +126,8 @@ pub(crate) fn execute(args: SuiteArgs, engine: Engine, command: CommandKind) -> 
         let _ = writeln!(io::stderr().lock(), "error: couldn't write suite report: {error}");
         return ExitCode::from(crate::SPEC_ERROR);
     }
-    if (args.diagnostics || args.diagnostics_json.is_some())
+    #[cfg(feature = "experimental-diagnostics")]
+    if diagnostics
         && let Err(error) = reporter.diagnostics(
             &cases,
             runs,

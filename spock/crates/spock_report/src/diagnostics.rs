@@ -7,7 +7,7 @@ use spock_engine::{Outcome, State};
 use spock_ir::{Program, TypeDefKind, Value};
 use spock_smt::{Failure, ObligationKind, ProveOutcome};
 use spock_syntax::{
-    SourceRoot,
+    FileIdentity, SourceRoot,
     lexer::{Keyword, Tok, lex},
     line_col,
 };
@@ -20,7 +20,16 @@ pub enum Finding<'a> {
 }
 
 impl<'a> Finding<'a> {
-    pub fn check(outcome: &'a Outcome) -> Option<Self> {
+    pub fn check(program: &Program, outcome: &'a Outcome) -> Option<Self> {
+        // pure::law_items synthesizes the state, init and next at the same law
+        // span. These checks enumerate law inputs, not source invariants. Names
+        // like Laws or mc_laws alone are also valid user declarations.
+        let state = program.types.get(program.state.index())?;
+        let init = program.actions.get(program.model.init.index())?;
+        let next = program.actions.get(program.model.next.index())?;
+        if state.span == init.span && state.span == next.span {
+            return None;
+        }
         match outcome {
             Outcome::InvariantViolated { name, trace } => Some(Self::Invariant(name, trace)),
             _ => None,
@@ -47,8 +56,16 @@ impl<'a> Finding<'a> {
         report_hash: Option<&str>,
     ) -> Diagnostic {
         let p = src.program;
+        // Use the loader's lexical normalization on both sides. Module names
+        // cannot round-trip literal filesystem components such as `a::b.spock`.
+        let cwd = std::env::current_dir().ok();
         let relative = |path: &str| {
-            root.and_then(|r| r.module_of(path)).map(|m| format!("{}.spock", m.replace("::", "/")))
+            let cwd = cwd.as_ref()?;
+            let root = SourceRoot::new(cwd.join(root?.dir()));
+            let file = FileIdentity::lexical(cwd.join(path).to_str()?);
+            let under = file.path().strip_prefix(root.dir()).ok()?;
+            let name = under.to_str()?;
+            (!name.is_empty()).then(|| name.replace(std::path::MAIN_SEPARATOR, "/"))
         };
         let entry = relative(src.spec);
         let mut files = serde_json::Map::new();
