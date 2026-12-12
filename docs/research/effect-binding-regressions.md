@@ -1,7 +1,7 @@
 # Effect binding after #101
 
-Codex · fx-capture · `codex/fx-capture` · origin/main
-`d5b41c046f5762341f79e4e1f9d84e6c4c6ffb32` (#196). Research handoff for
+Codex · fx-capture · `codex/fx-capture` · merge base with origin/main
+`36ba16723b67d5aaedb6a85b81794103721f607a`. Research handoff for
 `effects70` and `fx-source`. Paths below are relative to the repository,
 with Rust references under `spock/crates/spock_types/` and Lean under `formal/`.
 
@@ -78,27 +78,36 @@ A parser error or a missing module is never a successful negative test.
 
 ## Focused evidence and replay
 
-From the receiver root, `git rev-parse HEAD origin/main` after fetch matched
-the SHA above. `(cd spock/redteam && python3 -B -m unittest engine.test_rewrite_fuzz -k test_alpha)`
-passed 3 tests. The following produced 13 files (10 positive entries, two
-negatives and one module), six exact edits and one refused capturing edit.
+Use the local justfile in `docs/research/effect-binding/`. From that directory:
 
-    d=$(mktemp -d)
-    python3 -B docs/research/effect-binding/cases.py "$d/cases"
-
-This exercises the edit helper at `spock/redteam/rewrite.py:1227-1250`.
-For a focused binary replay with existing executables, run `ast_dump ENTRY`
-and feed its JSONL to `surface why FILE`. Inspect lowered.m separately.
-Run `ir_dump OUT ENTRY` into an existing empty directory and require one
-export per accepted entry before `discipline --strict OUT/*.json`.
-Keep wire.spock beside the imported entry. See `examples/ast_dump.rs:1-13`,
-`Surface/Main.lean:69-78` and `tools/spock/ir_dump.rs:33-59`.
+* `just check` runs the three alpha tests and four optimized fixture tests.
+  The latter exercise R16 (`spock/redteam/rewrite.py:1227-1250`), including
+  injecting an accepted capture. Before the fix the optimized test failed
+  with `SystemExit not raised`. Now the checker exits nonzero without reporting
+  success. All seven tests passed locally.
+* `just generate OUT` writes a new directory. Use an absolute path to keep
+  the files outside the checkout. Expect six exact edits, one refused capture
+  and 13 files (ten positives, two negatives and imported/wire.spock).
+* `just replay` generates temporary fixtures and needs existing `ast_dump`,
+  `surface`, `ir_dump` and `discipline` executables on PATH. It checks each
+  entry separately, keeping wire.spock beside its importer. Require one
+  graph with lowered.m and exactly one `surface why` verdict for model `m`
+  with the same entry path for **each of the 12 entries**. Empty, duplicate
+  or mismatched output fails even on exit zero. Compare printed rejection
+  diagnostics with the matrix before counting them as evidence. The recipe
+  checks verdict direction, not the cause of a source rejection.
+* Each of the ten Rust acceptances must export one IR file in a fresh
+  directory. Strict discipline must accept all actions for the six local
+  and keyed positives. Only the four imported and generic entries should
+  exit 1 with layout `no interface operations`. Any other refusal fails.
+  Inspect bridge output separately. See `examples/ast_dump.rs:1-13`,
+  `Surface/Main.lean:69-78`, `tools/spock/ir_dump.rs:33-59` and
+  `Discipline/Main.lean:59-103`.
 
 ## Shortcuts
 
-No Cargo, Lean or built checkers were available. Rust, Surface, discipline,
-bridge and transfer were not executed. The binary replay above would test
-the predictions and catch syntax or lowering differences. No full builds,
+The four replay binaries were unavailable locally. Rust, Surface, discipline,
+bridge and transfer remain unverified. No full builds,
 corpus reruns or issue changes. Josh retains decisions on unvalidated
 `refuted` wording, automatic claim reuse, C9's model and guarantee,
 relational syntax and any new proof family.

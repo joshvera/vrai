@@ -62,14 +62,17 @@ for kind, src, names in [
         expected = src.replace("Cell<T> { v: T", f"Cell<{name}> {{ v: {name}")
         if kind == "generic":
             expected = src.replace("Net<T>", "Net<Bag>").replace("x: T", "x: Bag")
-        assert expected != src
+        if expected == src:
+            sys.exit(f"{kind}/{name}: expected rename changed nothing")
         edit = R._alpha_rename(R.Closure(files, "base.spock"), random.Random(0), {name})
-        assert edit and edit.closure.files == {**files, "base.spock": expected}
+        if edit is None or edit.closure.files != {**files, "base.spock": expected}:
+            sys.exit(f"{kind}/{name}: R16 did not produce the expected edit")
         (folder / f"as_{name}.spock").write_text(expected)
 
 # Moving the binder to Net here would capture the previously free field type.
 bad = local.replace(cell, "struct Cell<T> { v: Net }")
-assert R._alpha_rename(R.Closure({"bad.spock": bad}, "bad.spock"), random.Random(0), {"Net"}) is None
+if R._alpha_rename(R.Closure({"bad.spock": bad}, "bad.spock"), random.Random(0), {"Net"}) is not None:
+    sys.exit("local/free.spock: R16 accepted capturing rename")
 (out / "local/free.spock").write_text(bad)
 (out / "local/captured.spock").write_text(local.replace(cell, "struct Cell<Net> { v: Bag }"))
 print("6 alpha edits matched, 1 capturing edit refused")
