@@ -8,8 +8,7 @@ usage: corpus.py table SPOCK SPECS OUT.tsv [--jobs N] [--only REGEX]
 `plan.md` §3.3 and those `liveness-and-lean.md` §9 needs for list V (see COLUMNS and the README).
 `lift` builds list U as rev 9 of the plan defines it: per model and per integer constant the
 model's own block binds, a variant with that one binding removed and `low <= c <= cap` assumed,
-written under WORK/lift; the cap is the largest rung of LADDER at which `spock prove` reports no
-ill-defined `init`. Each variant is then classed by the IR test, proved, given NV0, and bound
+written under WORK. Step-one symbolic checking also tests the cap for evaluation errors. Each variant is then classed by the IR test, proved, given NV0, and bound
 again at small values for an explicit check (a variant false at one of them is U-R).
 
 Only the standard library and the `z3` on PATH are used. NV0 is emulated outside the binary, as
@@ -26,11 +25,9 @@ import subprocess
 import sys
 import tempfile
 
+import pins
+
 LADDER = [("2^62", 2**62), ("2^62-1", 2**62 - 1), ("2^61", 2**61), ("isqrt(2^63)", 3037000499), ("2^20", 2**20)]
-PROVE_TIMEOUT_S = "5"          # per obligation, as the spikes' corpus runs
-PROVE_WALL_S = 180
-CHECK_WALL_S = 120
-NV0_Z3_S = 20
 MARK = "spock_tt"              # NV0's marker conjunct: `self == self`, the only `inductive` of the dump
 TRIAGE_VALUES = 4              # U-R: the lifted constant is bound again to low, low + 1, 2, 3
 
@@ -38,7 +35,7 @@ FAKE_Z3 = r'''#!/usr/bin/env python3
 # stand-in solver: `unknown` to every query about a state, `unsat` to the checks on bound constants
 import sys
 if "--version" in sys.argv:
-    print("Z3 version 5.5.0 - 64 bit"); sys.exit(0)
+    print("VERSION"); sys.exit(0)
 state = False
 for line in sys.stdin:
     if "(reset)" in line: state = False
@@ -59,7 +56,7 @@ class Spock:
         z = os.path.join(self.fake, "z3")
         tmp = f"{z}.{os.getpid()}"
         with open(tmp, "w") as f:
-            f.write(FAKE_Z3)
+            f.write(FAKE_Z3.replace("VERSION", pins.Z3_VERSION))
         os.chmod(tmp, 0o755)
         os.replace(tmp, z)
 
@@ -73,19 +70,19 @@ class Spock:
         return (json.loads(line) if line else None), p.returncode, p.stderr
 
     def prove(self, path, model, graded=True):
-        args = ["prove", path, "--model", model, "--json", "--no-cache", "--workers", "1", "--timeout", PROVE_TIMEOUT_S]
-        return self.run(args + ([] if graded else ["--ignore-expect"]), PROVE_WALL_S)
+        args = ["prove", path, "--model", model, *pins.PROVE]
+        return self.run(args + ([] if graded else ["--ignore-expect"]), pins.PROVE_WALL_S)
 
-    def check(self, path, model, timeout=CHECK_WALL_S):
-        return self.run(["check", path, "--model", model, "--json", "--ignore-expect", "--no-cache", "--workers", "1"], timeout)
+    def check(self, path, model, timeout=pins.CHECK_WALL_S):
+        return self.run(["check", path, "--model", model, *pins.CHECK], timeout)
 
     def ir(self, path, model):
         """the model's IR as JSON, or (None, the first error line) when the front end refuses it (an unbound constant)"""
         fd, out = tempfile.mkstemp(suffix=".json", dir=self.work)
         os.close(fd)
         try:
-            p = subprocess.run([self.binary, "check", path, "--model", model, "--root", self.specs, "--ir-json", out],
-                               capture_output=True, text=True, timeout=120)
+            p = subprocess.run([self.binary, "check", path, "--model", model, "--root", self.specs, "--ir-json", out, *pins.COMMON],
+                               capture_output=True, text=True, timeout=pins.CHECK_WALL_S)
             if p.returncode != 0:
                 err = next((l for l in p.stderr.splitlines() if l.startswith("error")), p.stderr.strip()[:200])
                 return None, err[:200]
@@ -97,10 +94,9 @@ class Spock:
     def dump(self, path, model):
         """`spock prove --dump-smt` under the stand-in solver: the encoder's script for every obligation"""
         env = dict(os.environ, PATH=self.fake + os.pathsep + os.environ["PATH"])
-        args = [self.binary, "prove", path, "--model", model, "--no-cache", "--no-vacuity", "--dump-smt",
-                "--workers", "1", "--ignore-expect", "--root", self.specs]
+        args = [self.binary, "prove", path, "--model", model, *pins.DUMP, "--root", self.specs]
         try:
-            p = subprocess.run(args, capture_output=True, text=True, timeout=300, env=env)
+            p = subprocess.run(args, capture_output=True, text=True, timeout=pins.DUMP_WALL_S, env=env)
         except subprocess.TimeoutExpired:
             return ""
         return p.stdout + p.stderr
@@ -175,11 +171,14 @@ def int_consts(text):
     return dict(re.findall(r"^const (\w+)\s*:\s*(Nat|Int)\s*;", strip_comments(text), re.M))
 
 
+BINDING = re.compile(r"\bconst\s+(\w+)\s*=\s*(-?\d[\d_]*)\s*;")
+
+
 def own_bindings(text, model):
     """(constant, value) for each integer constant the model's own block binds"""
     decl = int_consts(text)
     blk = model_blocks(text)[model]
-    return [(c, int(v)) for c, v in re.findall(r"^\s*const (\w+) = (-?\d+);", blk, re.M) if c in decl]
+    return [(c, int(v)) for c, v in BINDING.findall(blk) if c in decl]
 
 
 # ------------------------------------------------------------------------------------------------- IR
@@ -450,7 +449,7 @@ def with_marker(text, model):
     return out.replace(blk, new)
 
 
-def z3(script, timeout=NV0_Z3_S):
+def z3(script, timeout=pins.NV0_Z3_S):
     try:
         r = subprocess.run(["z3", "-in", "-smt2", f"-T:{timeout}"], input=script, capture_output=True, text=True,
                            timeout=timeout + 10)
@@ -465,7 +464,7 @@ def nv0(spock, path, model, text, unbound):
     marked = with_marker(text, model)
     if marked is None:
         return "-", "not run: no `impl State`"
-    fd, mpath = tempfile.mkstemp(suffix=".spock", dir=os.path.dirname(path))
+    fd, mpath = tempfile.mkstemp(suffix=".spock", dir=spock.work)
     os.close(fd)
     try:
         with open(mpath, "w") as f:
@@ -510,20 +509,20 @@ def nv0(spock, path, model, text, unbound):
 # ---------------------------------------------------------------------------------------------- prove
 def prove_columns(j, rc, err):
     if j is None:
-        return dict(prove="timeout" if err == "timeout" else "error", prove_detail=(err or "")[:120].replace("\n", " "),
-                    encodable="unknown" if err == "timeout" else "no", unchecked="-", failing_kinds="-", failing="-",
+        return dict(prove="timeout" if err == "timeout" else "error", prove_detail=(err or "no JSON report").replace("\n", " "),
+                    encodable="unknown", unchecked="-", failing_kinds="-", failing="-",
                     cti="-", prove_exit=rc if rc is not None else "-")
     k = j["outcome"]["kind"]
     fl = j.get("failures", [])
     reach = [f.get("reachability", {}).get("kind", "none") for f in fl]
     detail = f"{j.get('proved')}/{j.get('obligations')}" + (f", {j.get('unknown')} unknown" if j.get("unknown") else "")
     if k == "error":
-        detail = (j["outcome"].get("message") or "")[:120]
+        detail = (j["outcome"].get("message") or "no JSON report")
     return dict(
         prove=k, prove_detail=detail, encodable="no" if k == "error" else "yes",
         unchecked=",".join(j.get("unchecked", [])) or "-",
         failing_kinds=",".join(sorted({f["kind"] for f in fl})) or "-",
-        failing=" | ".join(f["label"] for f in fl)[:400] or "-",
+        failing=" | ".join(f["label"] for f in fl) or "-",
         cti=",".join(f"{r}:{reach.count(r)}" for r in sorted(set(reach))) or "-",
         prove_exit=rc,
     )
@@ -531,14 +530,14 @@ def prove_columns(j, rc, err):
 
 def check_columns(j, err):
     if j is None:
-        return dict(explicit="timeout" if err == "timeout" else "error", explicit_name="-", trace="-", distinct="-")
+        return dict(explicit="timeout" if err == "timeout" else "error", explicit_name=err or "no JSON report", trace="-", distinct="-")
     o = j["outcome"]
     return dict(explicit=o["kind"], explicit_name=o.get("name") or o.get("message", "")[:60] or "-",
                 trace=len(j["trace"]) if j.get("trace") else "-", distinct=j.get("distinct", "-"))
 
 
 # ---------------------------------------------------------------------------------------------- table
-COLUMNS = ["file", "model", "model_hash", "checked_hash", "expect", "unbound", "int_consts", "constraints", "fields",
+COLUMNS = ["source", "file", "model", "model_hash", "checked_hash", "expect", "unbound", "int_consts", "constraints", "fields",
            "state_local", "symmetry", "view", "invariants", "step_properties", "deadlock", "class",
            "prove", "prove_detail", "prove_exit", "encodable", "unchecked", "failing_kinds", "failing", "cti",
            "candidate", "explicit", "explicit_name", "trace", "distinct",
@@ -610,36 +609,41 @@ def write_tsv(path, columns, rows):
     with open(path, "w") as f:
         f.write("\t".join(columns) + "\n")
         for r in rows:
+            r.setdefault("source", "current")
             f.write("\t".join(str(r.get(c, "-")).replace("\t", " ").replace("\n", " ") for c in columns) + "\n")
 
 
 def table(a):
-    spock = Spock(a.spock, a.specs, tempfile.mkdtemp(prefix="corpus-"))
+    with tempfile.TemporaryDirectory(prefix="corpus-") as work:
+        measure_table(a, Spock(a.spock, a.specs, work))
+
+
+def measure_table(a, spock):
     todo = list(corpus_models(a.specs, a.only))
     rows = []
     with cf.ThreadPoolExecutor(a.jobs) as ex:
         for r in ex.map(lambda pm: guarded(table_row, dict(file=os.path.basename(pm[0]), model=pm[1]), spock, *pm), todo):
             rows.append(r)
-            print(r["file"], r["model"], r["prove"], r["nv0"], file=sys.stderr, flush=True)
+            print(r["file"], r["model"], r["prove"], r.get("nv0", r["prove_detail"]), file=sys.stderr, flush=True)
     write_tsv(a.out, COLUMNS, rows)
 
 
 # ----------------------------------------------------------------------------------------------- lift
-U_COLUMNS = ["variant", "file", "model", "const", "value", "consts_in_model", "class", "why", "cap", "model_hash",
+U_COLUMNS = ["source", "variant", "file", "model", "const", "value", "consts_in_model", "class", "why", "cap", "model_hash",
              "prove", "prove_detail", "encodable", "unchecked", "failing_kinds", "failing", "nv0_case", "nv0",
-             "triage", "witness", "list"]
+             "symbolic", "triage", "witness", "list"]
 
 
 def lifted_text(text, model, c, v, cap):
     blk = raw_block(text, model)
-    new = re.sub(r"^\s*const " + c + r" = -?\d+;[^\n]*\n", "", blk, flags=re.M)
+    new = BINDING.sub(lambda m: "" if m[1] == c else m[0], strip_comments(blk))
     if re.search(r"assumptions = \[", new):
         new = re.sub(r"assumptions = \[", "assumptions = [spock_lift_ok, ", new, count=1)
     else:
         base = re.match(r"model \w+ \{\s*\.\.\w+;", new)
         ins = "\n    assumptions = [spock_lift_ok];"
         new = new[:base.end()] + ins + new[base.end():] if base else new.replace("{", "{" + ins, 1)
-    new = re.sub(r"^\s*expect\b[^\n]*\n", "", new, flags=re.M)
+    new = re.sub(r"\bexpect\s*=[^;]*;", "", new, flags=re.M)
     low = 1 if v >= 1 else 0
     return text.replace(blk, new) + f"\nfn spock_lift_ok() -> Bool {{ {c} >= {low} && {c} <= {cap} }}\n"
 
@@ -665,19 +669,30 @@ def lift_one(spock, work, path, model, c, v, n):
     blk = raw_block(text, model)
     irs = []
     for k in (v, v + 1):
-        alt = text.replace(blk, re.sub(r"^(\s*const " + c + r" = )-?\d+;", lambda g: f"{g.group(1)}{k};", blk, flags=re.M))
+        alt = text.replace(blk, BINDING.sub(lambda m: f"const {c} = {k};" if m[1] == c else m[0], strip_comments(blk)))
         tmp = write(os.path.join(work, "ir", f"{name[:-6]}__{k}.spock"), alt)
         irs.append(spock.ir(tmp, model)[0])
     row["class"], row["why"] = ir_class(*irs) if all(irs) else ("unclassified", "no IR")
-    cap_name, j, rc, perr = "none", None, None, ""
+    cap_name = "none"
     for cn, cap in LADDER:
         write(out, lifted_text(text, model, c, v, cap))
         j, rc, perr = spock.prove(out, model, graded=False)
+        sym = {}
+        row["symbolic"] = "not run: proof unavailable"
+        if j and "integer overflow" in j["outcome"].get("message", ""):
+            continue
         if j is None or j["outcome"]["kind"] == "error":
             cap_name = cn
             break
-        nopre = [f for f in j.get("failures", []) if "pre" not in f and "init#" in f.get("label", "")]
+        nopre = [f for f in j.get("failures", []) if "pre" not in f and "init#" in f["label"]]
         if any(f["kind"] == "well_defined" for f in nopre):
+            row["symbolic"] = "not run: init ill-defined"
+            continue
+        check, _, err = spock.run(["check", out, "--model", model, *pins.SYMBOLIC], pins.CHECK_WALL_S)
+        sym = check["outcome"] if check else {"kind": "unavailable", "message": err or "no JSON report"}
+        row["symbolic"] = " ".join(sym[k] for k in ("kind", "name", "message", "reason") if sym.get(k))
+        # An encoding refusal or a solver timeout is not an evaluation counterexample.
+        if sym["kind"] == "error" and (check.get("trace") or "integer overflow" in sym["message"]):
             continue
         cap_name = cn
         break
@@ -689,20 +704,25 @@ def lift_one(spock, work, path, model, c, v, n):
         row["prove"] = "no-cap"
     elif nopre:
         row["prove"] = "init-fails"
-    row["nv0_case"], row["nv0"] = nv0(spock, out, model, open(out).read(), unbound=True) if row["encodable"] == "yes" else ("-", "not encodable")
+    row["nv0_case"], row["nv0"] = nv0(spock, out, model, open(out).read(), unbound=True) if row["encodable"] == "yes" else ("-", "not run: " + row["prove"])
     # U-R: false at a small admitted value
     row["triage"], row["witness"] = "-", "-"
     if row["prove"] in ("failed", "unknown", "timeout", "init-fails"):
         verdicts, cls, wit = [], "target", ""
         if row["prove"] == "init-fails":
-            cls, wit = "U-R", "init: " + nopre[0]["label"][:70]
+            cls, wit = "U-R", "init: " + nopre[0]["label"]
+        elif sym.get("kind") in ("invariant", "step_property"):
+            cls, wit = "U-R", "symbolic: " + row["symbolic"]
         low = 1 if v >= 1 else 0
         for k in list(dict.fromkeys([low, low + 1, 2, 3]))[:TRIAGE_VALUES]:
             tmp = write(os.path.join(work, "triage", f"{name[:-6]}__{k}.spock"), rebound_text(open(out).read(), model, c, k))
-            cj, _, cerr = spock.check(tmp, model, timeout=20)
-            kind = cj["outcome"]["kind"] if cj else ("cap" if cerr == "timeout" else "error")
-            verdicts.append(f"{k}:{kind}")
-            if kind in ("invariant", "step_property", "error") and cls == "target":
+            cj, _, cerr = spock.check(tmp, model, timeout=pins.TRIAGE_WALL_S)
+            kind = cj["outcome"]["kind"] if cj else ("timeout" if cerr == "timeout" else "error")
+            detail = ""
+            if kind in ("failed", "error"):
+                detail = ": " + ((cj["outcome"].get("message") if cj else cerr) or "no diagnostic")
+            verdicts.append(f"{k}:{kind}{detail}")
+            if kind in ("invariant", "step_property") and cls == "target":
                 nm = (cj or {}).get("outcome", {}).get("name") or ""
                 cls, wit = "U-R", f"{c} = {k}: {kind} {nm}"[:90]
         row["triage"], row["witness"] = " ".join(verdicts), wit or "-"
@@ -710,7 +730,7 @@ def lift_one(spock, work, path, model, c, v, n):
     elif row["prove"] == "proved":
         row["list"] = "U-control"
     else:
-        row["list"] = "not encodable" if row["encodable"] == "no" else "-"
+        row["list"] = "not encodable" if row["encodable"] == "no" else "unavailable"
     return row
 
 
@@ -726,7 +746,7 @@ def lift(a):
     with cf.ThreadPoolExecutor(a.jobs) as ex:
         for r in ex.map(lambda t: guarded(lift_one, dict(variant=f"{os.path.basename(t[0])[:-6]}__{t[1]}__{t[2]}.spock", file=os.path.basename(t[0]), model=t[1], const=t[2]), spock, a.work, *t), todo):
             rows.append(r)
-            print(r["variant"], r["class"], r["prove"], r.get("list"), file=sys.stderr, flush=True)
+            print(r["variant"], r.get("class", r["prove_detail"]), r["prove"], r.get("list"), file=sys.stderr, flush=True)
     write_tsv(a.out, U_COLUMNS, rows)
 
 
@@ -743,10 +763,11 @@ def main():
     u.add_argument("work")
     u.add_argument("out")
     for p in (t, u):
-        p.add_argument("--jobs", type=int, default=4)
+        p.add_argument("--jobs", type=int, default=pins.JOBS)
         p.add_argument("--only", default="")
     a = ap.parse_args()
     a.spock = os.path.abspath(a.spock)
+    pins.verify(a.spock)
     a.specs = os.path.abspath(a.specs)
     {"table": table, "lift": lift}[a.cmd](a)
 

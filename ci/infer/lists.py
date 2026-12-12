@@ -28,6 +28,9 @@ import csv
 import json
 import os
 import subprocess
+from pathlib import Path
+
+import pins
 
 # `l1-build.md` §8 exit 6: the rows the spike infers with four workers and with one
 E_REQUIRED = {("acp_nb.spock", "all_commit"), ("acp_nb.spock", "all_abort"), ("acp_nb.spock", "decision_reached_no_fault"),
@@ -105,8 +108,7 @@ def source_columns(row):
 
 
 def prove_hand(spock, path, model):
-    p = subprocess.run([spock, "prove", path, "--model", model, "--json", "--ignore-expect", "--no-cache", "--workers", "1",
-                        "--timeout", "5"], capture_output=True, text=True, timeout=300)
+    p = subprocess.run([spock, "prove", path, "--model", model, *pins.PROVE, "--ignore-expect"], capture_output=True, text=True, timeout=pins.PROVE_WALL_S)
     j = json.loads(next(l for l in p.stdout.splitlines() if l.startswith("{")))
     fl = j.get("failures", [])
     return dict(unchecked=",".join(j.get("unchecked", [])) or "-", closes=" | ".join(f["label"] for f in fl)[:400] or "-",
@@ -121,6 +123,7 @@ def main():
     ap.add_argument("--spike-tag", default="L0 rerun")
     ap.add_argument("--baseline", required=True)
     a = ap.parse_args()
+    pins.verify(a.spock)
     corpus = read_tsv(os.path.join(a.dir, "corpus.tsv"))
     u = read_tsv(os.path.join(a.dir, "U.tsv"))
     spikes = {}
@@ -202,7 +205,7 @@ def main():
     lists["UR"] = (LIST_COLUMNS, [urow(v, "violated|unknown", "never inferred", f"{v['const']} unbound; false at {v['witness']}") for v in u if v["list"] == "U-R"])
     lists["U_controls"] = (LIST_COLUMNS, [urow(v, "already_inductive", "yes", f"{v['const']} unbound, cap {v['cap']}; NV0 {v['nv0']}") for v in u if v["list"] == "U-control"])
 
-    models = os.path.join(a.dir, "models")
+    models = Path(__file__).resolve().parent / "models"
 
     def hand(rows, outcome_of, required):
         out = []
