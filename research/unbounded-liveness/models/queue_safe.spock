@@ -1,0 +1,27 @@
+// rev 4, hand-written unbounded SAFETY family with a collection in the state (list U, must-pass member).
+// B is unbound. The constraint bounds the number of pushes; `len_ok` needs q.len() <= pushed
+// (B + 1: an invariant is also checked at the successor the constraint excludes).
+const B: Nat;
+fn b_ok() -> Bool { B >= 1 && B <= 4611686018427387904 }
+
+struct State { q: Seq<Bool>, pushed: Nat, open: Bool }
+
+impl State {
+    action init() -> State { State { q: [], pushed: 0, open: true } }
+    action produce(self) -> State { require self.open; Self { ..self, q: self.q.push(true), pushed: self.pushed + 1 } }
+    action close(self) -> State { require self.open; Self { ..self, open: false } }
+    action consume(self) -> State { require !self.open && self.q.len() > 0; Self { ..self, q: self.q.tail() } }
+    action next(self) -> State { any { self.produce(), self.close(), self.consume() } }
+    fn bounded(self) -> Bool { self.pushed <= B }
+    fn len_ok(self) -> Bool { self.q.len() <= B + 1 }
+}
+
+model live {
+    assumptions = [b_ok];
+    init = State::init;
+    next = State::next;
+    constraints = [State::bounded];
+    invariants = [State::len_ok];
+    deadlock = false;
+}
+model small { ..live; const B = 3; }

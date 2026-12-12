@@ -1,0 +1,70 @@
+// Two processes each add one to a shared counter, by reading it into a register and then
+// writing the register plus one. Their steps interleave, so one update can be lost.
+
+type Proc;
+
+type Pc = | Read | Write | Done
+
+struct State {
+    x: Int,
+    pc: Map<Proc, Pc>,
+    reg: Map<Proc, Int>,
+}
+
+impl State {
+    fn inferred_inv(self) -> Bool { (all q0_Proc: Proc { !self.reg.contains_key(q0_Proc) || self.reg[q0_Proc] >= 0 })
+        && (all q0_Proc: Proc { !self.reg.contains_key(q0_Proc) || (self.x <= self.reg[q0_Proc] || self.x - 1 <= self.reg[q0_Proc]) })
+        && (all q0_Proc: Proc { !self.reg.contains_key(q0_Proc) || self.reg[q0_Proc] <= self.x })
+        && (all q0_Proc: Proc { !self.pc.contains_key(q0_Proc) || !self.reg.contains_key(q0_Proc) || self.reg[q0_Proc] <= 0 })
+        && (all q0_Proc: Proc { !self.pc.contains_key(q0_Proc) || self.pc[q0_Proc] != Read || self.x <= 0 })
+        && (all q0_Proc: Proc { !self.pc.contains_key(q0_Proc) || self.pc[q0_Proc] != Done || self.x >= 1 }) }
+    action init() -> State {
+        State {
+            x: 0,
+            pc: { p -> Read for p: Proc },
+            reg: { p -> 0 for p: Proc },
+        }
+    }
+
+    action read(self, p: Proc) -> State {
+        require self.pc[p] == Read;
+        Self { ..self, reg: self.reg.update(p, self.x), pc: self.pc.update(p, Write) }
+    }
+
+    action write(self, p: Proc) -> State {
+        require self.pc[p] == Write;
+        Self { ..self, x: self.reg[p] + 1, pc: self.pc.update(p, Done) }
+    }
+
+    action next(self) -> State {
+        any p: Proc {
+            any { self.read(p), self.write(p) }
+        }
+    }
+
+    fn no_lost_update(self) -> Bool {
+        all p: Proc { self.pc[p] == Done } ==> self.x == self.pc.len()
+    }
+
+    fn terminated(self) -> Bool {
+        all p: Proc { self.pc[p] == Done }
+    }
+}
+
+// The lost update: the invariant fails after both processes read 0.
+model two_procs {
+    type Proc = {a, b};
+    init = State::init;
+    next = State::next;
+    invariants = [State::no_lost_update];
+    deadlock = false;
+}
+
+// Only one process, so nothing is lost: 3 states.
+model one_proc { inductive = [State::inferred_inv];
+    type Proc = {a};
+    init = State::init;
+    next = State::next;
+    invariants = [State::no_lost_update];
+    deadlock = false;
+}

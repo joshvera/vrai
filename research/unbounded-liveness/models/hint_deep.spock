@@ -1,0 +1,27 @@
+// rev 6 (review 5, N-3), list DI: a declared `inductive` that is violated BEYOND the refutation depth. B is unbound.
+// `z <= 24` holds at init and to depth 24 and is false at depth 25 for every B >= 25; the invariant x_ok is true.
+// With --infer-depth 20 refutation finds nothing and the Horn system for [hint, Inv] has no solution.
+const B: Nat;
+fn b_ok() -> Bool { B >= 1 && B <= 4611686018427387904 }
+
+struct State { x: Nat, y: Nat, z: Nat }
+
+impl State {
+    action init() -> State { State { x: 0, y: 0, z: 0 } }
+    action load(self) -> State { require self.z < B; Self { ..self, z: self.z + 1 } }
+    action mid(self) -> State { require self.y < self.z; Self { ..self, y: self.y + 1 } }
+    action out(self) -> State { require self.x < self.y; Self { ..self, x: self.x + 1 } }
+    action next(self) -> State { any { self.load(), self.mid(), self.out() } }
+    fn x_ok(self) -> Bool { self.x <= B }
+    fn hint(self) -> Bool { self.z <= 24 }
+}
+
+model live {
+    assumptions = [b_ok];
+    init = State::init;
+    next = State::next;
+    invariants = [State::x_ok];
+    inductive = [State::hint];
+    deadlock = false;
+}
+model small { ..live; const B = 3; }

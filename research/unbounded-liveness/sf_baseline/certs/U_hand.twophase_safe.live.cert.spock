@@ -1,0 +1,28 @@
+// rev 4, hand-written unbounded SAFETY family (list U, must-pass member). B is unbound: one proof for every 1 <= B <= 2^62.
+// The constraint bounds `grown`, not `x`; `x_ok` needs the relation x <= grown, which no predicate of the model states
+// (B + 1: an invariant is also checked at the successor the constraint excludes).
+const B: Nat;
+fn b_ok() -> Bool { B >= 1 && B <= 4611686018427387904 }
+
+struct State { x: Nat, grown: Nat, on: Bool }
+
+impl State {
+    fn inferred_inv(self) -> Bool { (self.x <= self.grown) }
+    action init() -> State { State { x: 0, grown: 0, on: true } }
+    action grow(self) -> State { require self.on; Self { ..self, x: self.x + 1, grown: self.grown + 1 } }
+    action stop(self) -> State { require self.on; Self { ..self, on: false } }
+    action work(self) -> State { require !self.on && self.x > 0; Self { ..self, x: self.x - 1 } }
+    action next(self) -> State { any { self.grow(), self.stop(), self.work() } }
+    fn bounded(self) -> Bool { self.grown <= B }
+    fn x_ok(self) -> Bool { self.x <= B + 1 }
+}
+
+model live { inductive = [State::inferred_inv];
+    assumptions = [b_ok];
+    init = State::init;
+    next = State::next;
+    constraints = [State::bounded];
+    invariants = [State::x_ok];
+    deadlock = false;
+}
+model small { ..live; const B = 3; }

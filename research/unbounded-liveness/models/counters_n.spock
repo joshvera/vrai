@@ -1,0 +1,26 @@
+const N: Nat;
+const B: Nat;
+type Proc = 1..=N;
+fn b_ok() -> Bool { B >= 1 && B <= 4611686018427387904 && N >= 1 && N <= 4611686018427387904 }
+
+struct State { c: Map<Proc, Nat>, total: Nat }
+
+impl State {
+    action init() -> State { State { c: { p -> 0 for p: Proc }, total: 0 } }
+    action inc(self, p: Proc) -> State {
+        require self.total < B;
+        Self { c: self.c.update(p, self.c[p] + 1), total: self.total + 1 }
+    }
+    action next(self) -> State { any p: Proc { self.inc(p) } }
+    fn each_ok(self) -> Bool { all p: Proc { self.c[p] <= B } }
+}
+
+model live {
+    assumptions = [b_ok];
+    init = State::init;
+    next = State::next;
+    invariants = [State::each_ok];
+    deadlock = false;
+}
+model small { ..live; const B = 3; const N = 2; }
+model n3 { ..live; const N = 3; }

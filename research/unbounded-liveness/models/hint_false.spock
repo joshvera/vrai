@@ -1,0 +1,26 @@
+// rev 5 (B7), list D: a declared `inductive` that holds at `init` and is VIOLATED in a reachable state (z = 2, B >= 2).
+// Keeping it gives a Horn system with no solution; the certificate must drop it.
+const B: Nat;
+fn b_ok() -> Bool { B >= 1 && B <= 4611686018427387904 }
+
+struct State { x: Nat, y: Nat, z: Nat }
+
+impl State {
+    action init() -> State { State { x: 0, y: 0, z: 0 } }
+    action load(self) -> State { require self.z < B; Self { ..self, z: self.z + 1 } }
+    action mid(self) -> State { require self.y < self.z; Self { ..self, y: self.y + 1 } }
+    action out(self) -> State { require self.x < self.y; Self { ..self, x: self.x + 1 } }
+    action next(self) -> State { any { self.load(), self.mid(), self.out() } }
+    fn x_ok(self) -> Bool { self.x <= B }
+    fn hint(self) -> Bool { self.z <= 1 }
+}
+
+model live {
+    assumptions = [b_ok];
+    init = State::init;
+    next = State::next;
+    invariants = [State::x_ok];
+    inductive = [State::hint];
+    deadlock = false;
+}
+model small { ..live; const B = 3; }
