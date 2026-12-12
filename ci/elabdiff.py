@@ -12,7 +12,7 @@ usage: elabdiff.py graphs  GRAPHS_JSONL... SRC_DIR
        elabdiff.py refines PIPELINE SRC_DIR IR_DIR SPOCK_DIR EXPECTED [--max-states N]
        elabdiff.py effects PIPELINE SRC_DIR IR_DIR SPOCK_DIR EXPECTED [--max-states N]
                            [--samples K]
-       elabdiff.py props   PIPELINE SRC_DIR SPOCK_DIR EXPECTED [--spock-bin BIN]
+       elabdiff.py props   PIPELINE SRC_DIR SPOCK_DIR EXPECTED --spock-bin BIN --exporter DUMP [--only SUBSTR]
        elabdiff.py verdicts PIPELINE SRC_DIR SPOCK_BIN WORK --min-agree N [--timeout S]
                            [--allow FILE] [--spock DIR] [--only SUBSTR] [--jobs J]
                            [--models FILE] [--refused LEDGER]
@@ -46,12 +46,9 @@ effects  M11, the effect form (`Tr.trFx`: operations kept, the handler apart) of
          `pipeline fxdiff` / `fxrefdiff` (the effect form with its handler substituted, against
          spock's IR) must find no mismatch. `no ir`: spock refuses the file. Fails on a model
          of these files, or a file of examples/effects, that EXPECTED does not list.
-props    S3b, temporal properties: for each model of EXPECTED (`spec model | name: verdict, ..`),
-         `pipeline props` must give each property the listed verdict (`holds`, `not shown`,
-         `not a checked shape`, or `not modelled: REASON`). With --spock-bin, `spock check
-         --ignore-expect` runs the same model, and a property Lean proves that spock reports
-         violated (or a model whose properties all hold, which spock fails) is a failure; a
-         property spock passes and the checker does not show is reported.
+props    S3b, full temporal accounting across specs and examples. Re-export with
+         surface_ast_dump --inventory, reconcile the split graphs and Lean census,
+         then compare both checkers with EXPECTED. --only is investigative.
 verdicts the binary users run against Lean, on every model the translator accepts: `spock check
          --json` (the JIT, the VM, and the JIT with `--reduce`) and `pipeline verdict`, which is `SafeC` by
          `checkTreeC_sound` or `¬ SafeC` by `refuteCB_sound`. The verdicts must agree, and
@@ -323,48 +320,11 @@ def refines(a):
     sys.exit(1 if bad else 0)
 
 def props(a):
-    bad = 0
-    for line in open(a.expected):
-        line = line.strip()
-        if not line or line.startswith("#"):
-            continue
-        sm, want = (x.strip() for x in line.split("|", 1))
-        spec, model = sm.split()
-        ast = os.path.join(a.ast, stem(spec) + ".json")
-        t0 = time.time()
-        r = run([a.pipeline, "props", ast, model])
-        try:
-            out = json.loads(r.stdout.strip().splitlines()[-1])
-        except (IndexError, ValueError):
-            out = {"rejected": r.stderr[-300:]}
-        got = ", ".join(f"{q['property']}: {q['verdict']}" for q in out.get("properties", [])) \
-            if "properties" in out else json.dumps(out)
-        note = ""
-        if got != want:
-            bad += 1
-            note = f"; EXPECTED {want}"
-        if a.spock_bin and "properties" in out:
-            sr = subprocess.run(
-                [os.path.abspath(a.spock_bin), "check", spec, "--model", model, "--json",
-                 "--ignore-expect", "--no-cache"], capture_output=True, text=True, cwd=a.spock)
-            outs = [json.loads(l) for l in sr.stdout.splitlines() if l.startswith("{")]
-            o = [x["outcome"] for x in outs if x.get("model") == model]
-            kind = o[0].get("kind") if o else "?"
-            name = o[0].get("name", "") if o else ""
-            violated = name.split("::")[-1] if kind == "property" else None
-            held = [q["property"] for q in out["properties"] if q["verdict"] == "holds"]
-            if name.startswith("refines "):
-                # a refinement's synthesized property: `pipeline refine` decides it, not `props`
-                note += f"; spock: {kind} {name} (a refinement, not compared)"
-            elif violated in held or (out.get("ok") and kind != "ok"):
-                bad += 1
-                note += f"; DISAGREES with spock: {kind} {violated or ''}"
-            elif kind == "ok" and any(q["verdict"] == "not shown" for q in out["properties"]):
-                note += "; spock: ok (the checker is not complete)"
-            else:
-                note += f"; spock: {kind} {violated or ''}".rstrip()
-        print(f"{spec} {model}: {got}{note} [{time.time() - t0:.1f} s]", flush=True)
-    sys.exit(1 if bad else 0)
+    from props import compare
+    try:
+        compare(a, stem)
+    except (ValueError, KeyError, TypeError, OSError) as e:
+        sys.exit(f"property comparison failed: {e}")
 
 def discipline(a):
     """The handle discipline of the effect form (F0019 S3c): spock's effect test cases through
@@ -1033,7 +993,9 @@ def main():
     e.add_argument("--max-states", type=int, default=300); e.add_argument("--samples", type=int, default=200)
     e.set_defaults(f=effects)
     t = sub.add_parser("props"); t.add_argument("pipeline"); t.add_argument("ast")
-    t.add_argument("spock"); t.add_argument("expected"); t.add_argument("--spock-bin")
+    t.add_argument("spock"); t.add_argument("expected"); t.add_argument("--spock-bin", required=True)
+    t.add_argument("--exporter", required=True)
+    t.add_argument("--only", help="investigative subset by source or model substring")
     t.set_defaults(f=props)
     h = sub.add_parser("discipline"); h.add_argument("pipeline"); h.add_argument("graph_dump")
     h.add_argument("spock"); h.add_argument("expected"); h.set_defaults(f=discipline)

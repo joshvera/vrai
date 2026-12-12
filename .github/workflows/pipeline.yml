@@ -202,7 +202,8 @@ jobs:
       - name: temporal properties of the corpus, and spock check's verdicts beside them
         run: |
           (cd spock && cargo +1.97 build -q --release -p spock-cli)
-          python3 ci/elabdiff.py props formal/Pipeline/.lake/build/bin/pipeline src spock ci/props_expected.txt --spock-bin spock/target/release/spock
+          python3 ci/test_props.py
+          python3 ci/elabdiff.py props formal/Pipeline/.lake/build/bin/pipeline src spock ci/props_expected.txt --spock-bin spock/target/release/spock --exporter spock/target/release/examples/surface_ast_dump
       - name: remember that these inputs passed (ci/memo.py)
         run: echo "${{ github.repository }} run ${{ github.run_id }} ${{ github.sha }}" > memo.txt
       - uses: actions/upload-artifact@v4
