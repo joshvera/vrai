@@ -15,29 +15,34 @@ HERE = Path(__file__).resolve().parent
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("spock", type=Path, help="pinned checkout's spock/ directory")
-    parser.add_argument("output", type=Path, nargs="?", default=HERE)
+    parser.add_argument("output", type=Path, nargs="?")
+    pins.add_option(parser)
     args = parser.parse_args()
     root = args.spock.resolve()
     binary = root / "target/release/spock"
-    pins.verify(str(binary))
+    output = args.output or (HERE if args.pins == "pre_nv0" else HERE / args.pins)
+    if args.pins == "post_nv0" and output.resolve() == HERE:
+        parser.error("post_nv0 output would overwrite the pre-NV0 tables")
+    pins.verify(str(binary), args.pins)
+    selection = ["--pins", args.pins]
     subprocess.run(["git", "-C", root, "diff", "--no-ext-diff", "--exit-code",
-                    pins.SPOCK_COMMIT, "--", "."], check=True)
+                    pins.COMMITS[args.pins], "--", "."], check=True)
     if subprocess.check_output(["git", "-C", root, "ls-files", "--others", "specs"]):
         raise SystemExit("Untracked spec inputs")
-    args.output.mkdir(parents=True, exist_ok=True)
+    output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="l0-") as scratch:
         work = Path(scratch)
         command = [sys.executable, "-B", HERE / "corpus.py"]
         with concurrent.futures.ThreadPoolExecutor(2) as pool:
             table = pool.submit(subprocess.run, [*command, "table", binary, root / "specs",
-                                                 work / "corpus.tsv"], check=True)
+                                                 work / "corpus.tsv", *selection], check=True)
             subprocess.run([*command, "lift", binary, root / "specs", work / "lift",
-                            work / "U.tsv"], check=True)
+                            work / "U.tsv", *selection], check=True)
             table.result()
         subprocess.run([sys.executable, "-B", HERE / "lists.py", binary, work,
-                        "--baseline", HERE / "sf_baseline"], check=True)
+                        "--baseline", HERE / "sf_baseline", *selection], check=True)
         for path in sorted(work.glob("*.tsv")):
-            (args.output / path.name).write_bytes(path.read_bytes())
+            (output / path.name).write_bytes(path.read_bytes())
 
 
 if __name__ == "__main__":

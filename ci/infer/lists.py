@@ -253,6 +253,7 @@ if __name__ == "__main__":
     parser.add_argument("spock")
     parser.add_argument("dir", type=Path)
     parser.add_argument("--baseline", type=Path, default=HERE / "sf_baseline")
+    pins.add_option(parser)
     args = parser.parse_args()
-    pins.verify(args.spock)
+    pins.verify(args.spock, args.pins)
     generate(args.spock, args.dir, args.baseline)

@@ -521,6 +521,10 @@ def prove_columns(j, rc, err):
     fl = j.get("failures", [])
     reach = [f.get("reachability", {}).get("kind", "none") for f in fl]
     detail = f"{j.get('proved')}/{j.get('obligations')}" + (f", {j.get('unknown')} unknown" if j.get("unknown") else "")
+    # The post-NV0 prerequisite can stop the proof before induction starts.
+    for unknown in j.get("unknowns", []):
+        if unknown["kind"] == "init_nonempty":
+            detail += f", init_nonempty: {unknown['reason']}"
     encodable = "yes"
     if k == "error":
         detail = j["outcome"].get("message") or "no JSON report"
@@ -770,11 +774,12 @@ def main():
     u.add_argument("work")
     u.add_argument("out")
     for p in (t, u):
+        pins.add_option(p)
         p.add_argument("--jobs", type=int, default=pins.JOBS)
         p.add_argument("--only", default="")
     a = ap.parse_args()
     a.spock = os.path.abspath(a.spock)
-    pins.verify(a.spock)
+    pins.verify(a.spock, a.pins)
     a.specs = os.path.abspath(a.specs)
     {"table": table, "lift": lift}[a.cmd](a)
 
