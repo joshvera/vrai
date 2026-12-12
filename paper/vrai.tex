@@ -36,7 +36,7 @@
 \newtheorem{remark}{Remark}[section]
 
 \lstdefinelanguage{Spock}{
-  morekeywords={type,struct,impl,action,fn,model,let,require,any,all,choose,in,if,else,match,for,self,Self,true,false,invariants,properties,inductive,fairness,deadlock,const,symmetry,init,next,interface,sum},
+  morekeywords={type,struct,impl,action,fn,model,let,require,any,all,choose,in,if,else,match,for,self,Self,true,false,invariants,properties,inductive,fairness,deadlock,const,symmetry,init,next,effect,trait,sum},
   sensitive=true,
   morecomment=[l]{//},
   morestring=[b]"
@@ -129,13 +129,13 @@ Figure~\ref{fig:intro-spec} is a token ring whose network is a parameter. The ri
 
 \begin{figure}[tbp]
 \begin{lstlisting}[language=Spock]
-interface Net {
-    action new() -> Net;
-    action send(self, to: Node, m: Msg) -> (Net, Sent);
-    action recv(self) -> (Net, (Node, Msg));
+effect Net {
+    action new() -> Self;
+    action send(self, to: Node, m: Msg) -> (Self, Sent);
+    action recv(self) -> (Self, (Node, Msg));
 }
 struct Bag { flight: Set<(Node, Msg)> }
-impl Bag {
+impl Net for Bag {
     action send(self, to: Node, m: Msg) -> (Bag, Sent) {
         (Bag { flight: self.flight | {(to, m)} }, Sent::Delivered)
     }
@@ -143,7 +143,7 @@ impl Bag {
         any p in self.flight { (Bag { flight: self.flight - {p} }, p) }
     }
 }
-struct State { has: Map<Node, Bool>, net: Net }
+struct State { has: Map<Node, Bool>, net: any Net }
 impl State {
     action pass(self, n: Node) -> State {
         require self.has[n];
@@ -641,7 +641,7 @@ RQ3 seeded storage faults & caught by trace / seeded & 22/22 (16~KiB), 21/22 (de
 
 redb~\cite{redb} is an embedded key-value store in Rust that isolates its file behind a \texttt{StorageBackend} trait. We make that trait an effect and check real redb against a \vrai{} model of its storage protocol, operation by operation, under power loss.
 
-\paragraph{The effect and its handlers.} \texttt{interface Disk \{ new; io(self, w: W, fail: Bool) -> (Disk, Power) \}}: one \texttt{io} is one storage call (a page write, a header write, a sync, a grow or a trim); \texttt{fail} asks the handler to lose power at that call, and the result is \texttt{On} or \texttt{Off(img)}, the image that survives. Power loss is a result, not a failure, as the discipline requires (Section~\ref{sec:discipline}), so the driver's obligation is $\kw{HSim}$ on results and $\kw{FSim}$ is trivial. Two handlers bind it. \texttt{Reorder} keeps unsynced writes pending and lets power loss keep any subset of them, the POSIX contract redb assumes; \texttt{Strict} makes every write durable at once. The model holds two keys, the version history, the two-slot header with its primary bit, the two-phase and recovery flags and the pending pages; its actions are \texttt{commit} (durable or not), \texttt{abort}, \texttt{check} (\texttt{check\_integrity}) and \texttt{reopen} (recovery). The workload is redb itself, so $\kw{PSim}$ is not free (Section~\ref{sec:testing}); the trace tests it by comparing the observed state on every line.
+\paragraph{The effect and its handlers.} \texttt{effect Disk \{ new; io(self, w: W, fail: Bool) -> (Self, Power) \}}: one \texttt{io} is one storage call (a page write, a header write, a sync, a grow or a trim); \texttt{fail} asks the handler to lose power at that call, and the result is \texttt{On} or \texttt{Off(img)}, the image that survives. Power loss is a result, not a failure, as the discipline requires (Section~\ref{sec:discipline}), so the driver's obligation is $\kw{HSim}$ on results and $\kw{FSim}$ is trivial. Two handlers bind it. \texttt{Reorder} keeps unsynced writes pending and lets power loss keep any subset of them, the POSIX contract redb assumes; \texttt{Strict} makes every write durable at once. The model holds two keys, the version history, the two-slot header with its primary bit, the two-phase and recovery flags and the pending pages; its actions are \texttt{commit} (durable or not), \texttt{abort}, \texttt{check} (\texttt{check\_integrity}) and \texttt{reopen} (recovery). The workload is redb itself, so $\kw{PSim}$ is not free (Section~\ref{sec:testing}); the trace tests it by comparing the observed state on every line.
 
 \paragraph{Reads and cache eviction.} Every step ends with an operation \texttt{Disk.reads() -> Bool}; the handlers say that each read and each length query returns what the disk holds, and the driver compares the bytes redb read against a fault-free copy. A step that redb refused or panicked in is audited the same way. redb's page cache may write a version's pages back before the commit's header; the model has an operation for such an eviction run, and whether a partly lost version is still whole is decided by redb's own checksums, which the driver consults by opening a copy.
 

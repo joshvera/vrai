@@ -24,7 +24,7 @@ const ONE: Rational = Rational { num: 1, den: 1 };
 
 // The network (F0014) as an effect: send a weight to a process, receive any weight waiting at
 // a process.
-trait Net {
+effect Net {
     action new() -> Self;
     action send(self, to: Proc, w: Rational) -> Self;
     action recv(self, at: Proc) -> (Self, Rational);

@@ -6,7 +6,7 @@
 // division by zero): the model is within the evaluator's domain only inside its constraint,
 // as bench/effects/huang.spock is. There is no step constraint: a function of two states has
 // a `State` parameter, which the front end refuses for a state that holds an interface.
-trait Log {
+effect Log {
     action new() -> Self;
     action put(self, x: Int) -> (Self, Bool);
 }

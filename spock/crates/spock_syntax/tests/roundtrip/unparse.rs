@@ -187,7 +187,8 @@ fn item(i: &Item) -> R {
                 Ok(format!("law {}({}) {}", l.name.text, params(None, &l.params)?, block(&l.body)?))
             })?;
             format!(
-                "trait {}{} {{ {} {} }}",
+                "{} {}{} {{ {} {} }}",
+                t.keyword.text(),
                 t.name.text,
                 type_params(&t.type_params),
                 methods,

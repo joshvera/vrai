@@ -1,5 +1,5 @@
 type Node = 0..2;
-trait Log {
+effect Log {
     action new() -> Self;
     action append(self, x: Int) -> Self;
     action read(self) -> (Self, Int);
