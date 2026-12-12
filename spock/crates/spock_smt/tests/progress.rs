@@ -255,6 +255,7 @@ fn solver_proofs_then_cache_hits_are_reported_per_obligation() {
         [
             ProvePhase::Epr,
             ProvePhase::Encoding,
+            ProvePhase::Vacuity,
             ProvePhase::CacheLoad,
             ProvePhase::Planning,
             ProvePhase::Solving,
@@ -314,7 +315,10 @@ fn dump_smt_skips_the_fast_paths_and_still_reports_each_obligation() {
     assert_eq!(report.outcome, ProveOutcome::Proved, "{report:#?}");
     let stream = check_stream(&events);
     check_against_report(&stream, &report);
-    assert_eq!(stream.phases, [ProvePhase::Encoding, ProvePhase::Planning, ProvePhase::Solving]);
+    assert_eq!(
+        stream.phases,
+        [ProvePhase::Encoding, ProvePhase::Vacuity, ProvePhase::Planning, ProvePhase::Solving]
+    );
     assert!(
         stream.outcomes().all(|o| *o == ObligationOutcome::Proved(ProofSource::Solver)),
         "{stream:#?}"
