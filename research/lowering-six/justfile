@@ -6,5 +6,5 @@ PYTHONOPTIMIZE := "2"
 prepare dir:
     python3 replay.py --experimental prepare {{quote(dir)}}
 
-experimental-replay dir cache:
-    python3 replay.py --experimental replay {{quote(dir)}} {{quote(cache)}}
+experimental-replay dir cache seed="none":
+    python3 replay.py --experimental replay {{quote(dir)}} {{quote(cache)}} --seed {{quote(seed)}}

@@ -12,9 +12,13 @@ import tarfile
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
-BASE = "64ef4b929c4ec0eb9732b8fbe6e985bbd4c406ab"
+BASE = "4fa98e78bc2a4c14d9b78d8ad7ccc82bb107d9fa"
 INVENTORY = "e6ce6c7faeff014f02c2628b48d97bfe4528c58a"
 PACKAGES = ("TypedTLA", "Composed", "SpockIR", "Cert", "Surface", "Pipeline")
+INIT_ORDER = ("examples/effects/init_order.spock", "m")
+TWO_COUNTERS = ("examples/effects/two_counters.spock", "m")
+FOLKLORE_NEXT = "bcast_folklore/four:next"
+SEEDS = ("none", "parts-zero", "swap-model", "probe-alpha-only", "probe-drop-expression", "fixture")
 PINS = json.loads((HERE / "inputs.json").read_text())
 JsonObject = dict[str, object]
 
@@ -113,8 +117,9 @@ def ir_name(spec: str, model: str) -> str:
     return spec.removesuffix(".spock").replace("/", "_") + f"__{model}.json"
 
 
-def verify_exports(directory: Path, models: dict[tuple[str, str], dict[str, str]]) -> None:
-    graph_lines = (directory / "graphs.jsonl").read_bytes().splitlines(keepends=True)
+def verify_exports(directory: Path, models: dict[tuple[str, str], dict[str, str]]) -> str:
+    graph_bytes = (directory / "graphs.jsonl").read_bytes()
+    graph_lines = graph_bytes.splitlines(keepends=True)
     hashes = {json.loads(line)["entry"]: hashlib.sha256(line).hexdigest() for line in graph_lines}
     expect(len(hashes), len(graph_lines), "distinct graph entries")
     expect(set(hashes), {spec for spec, _ in models}, "graph entries")
@@ -124,6 +129,7 @@ def verify_exports(directory: Path, models: dict[tuple[str, str], dict[str, str]
     hashes = {name: digest(directory / "ir" / name) for name in names}
     expect(hashes, PINS["ir"], "IR SHA-256")
     print(f"pinned exports graphs={len(graph_lines)} ir={len(hashes)}", flush=True)
+    return hashlib.sha256(graph_bytes).hexdigest()
 
 
 def prepare(directory: Path) -> None:
@@ -186,6 +192,53 @@ def fixture_id(spec: str, model: str, part: str) -> str:
     return f"{Path(spec).stem}/{model}:{part}"
 
 
+def write_rows(path: Path, rows: list[JsonObject]) -> None:
+    path.write_text("".join(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n"
+                            for row in rows))
+
+
+def check_whole_model(pipeline: Path, graphs: Path, graph_digest: str, ir: Path, spec: str,
+                      model: str, differences: dict[str, str], seed: str) -> JsonObject:
+    label = f"{spec} {model}"
+    wanted = (pipeline, "lowercheck", graphs, spec, model, ir)
+    argv = list(wanted)
+    at_seed_model = (spec, model) == INIT_ORDER
+    if at_seed_model and seed == "swap-model":
+        entry, name = TWO_COUNTERS
+        argv = [pipeline, "lowercheck", graphs, entry, name, ir.with_name(ir_name(entry, name))]
+    whole = run(argv)
+    actual = list(map(os.fspath, whole.args))
+    expect(actual, list(map(os.fspath, wanted)), f"{label} pipeline invocation identity")
+    _, _, graph_arg, entry_arg, model_arg, ir_arg = actual
+    actual_graph_digest = digest(Path(graph_arg))
+    actual_ir_digest = digest(Path(ir_arg))
+    expect(actual_graph_digest, graph_digest, f"{label} pipeline graph file SHA-256")
+    expect(actual_ir_digest, PINS["ir"][ir.name], f"{label} pipeline IR SHA-256")
+
+    positive = all(d == "normalisation" for d in differences.values())
+    expect(whole.returncode, 0 if positive else 1, f"{label} pipeline exit")
+    verdict = json.loads(whole.stdout)
+    if at_seed_model and seed == "parts-zero":
+        verdict["parts"] = 0
+    expect(verdict.get("parts"), PINS["wholeModelParts"][ir.name], f"{label} pipeline coverage")
+    expect(verdict["ok"], positive, f"{label} spike match")
+    expect(verdict["proved"]["checked"], False, f"{label} proved check")
+    for route, diffs in (("spike", verdict["diffs"]), ("proved", verdict["proved"]["diffs"])):
+        part_names = set() if route == "spike" and positive else set(differences)
+        expect(len(diffs), len(part_names), f"{label} {route} difference count")
+        expect({d["part"] for d in diffs}, part_names, f"{label} {route} parts")
+        for diff in diffs:
+            message = diff["diff"]
+            if not isinstance(message, str) or not message or (message == "normalisation") != positive:
+                raise ValueError(f"{label} {route}: unexpected diagnostic {diff!r}")
+    print(f"pipeline {label} exit={whole.returncode} parts={verdict['parts']} "
+          f"spike={str(positive).lower()} proved=false differing={','.join(sorted(differences))}",
+          flush=True)
+    return dict(argv=actual, entry=entry_arg, model=model_arg, exit=whole.returncode,
+                graphFileSha256=actual_graph_digest, graphEntrySha256=PINS["graphs"][entry_arg],
+                irSha256=actual_ir_digest, verdict=verdict)
+
+
 def check_fixture_rows(rows: list[JsonObject], expected: set[str]) -> None:
     ids = [row["id"] for row in rows]
     expect(len(set(ids)), len(ids), "distinct fixture IDs")
@@ -193,10 +246,16 @@ def check_fixture_rows(rows: list[JsonObject], expected: set[str]) -> None:
     failures = []
     for row in rows:
         identity = row["id"]
-        fields = {"spike": True, "proved": False, "witness": True}
+        fields: JsonObject = dict(spike=True, proved=False, witness=True, rightAlphaEquivalent=True)
         if identity != "undefined_alias":
-            fields.update(rightRenamed=True, controlSpike=False, controlProved=False)
-        invalid = {key: row.get(key) for key, value in fields.items() if row.get(key) is not value}
+            guards = 1 if identity == FOLKLORE_NEXT else 0
+            fields.update(rightRenamed=True, rightAlphaOnly=False, rightActionAliasesOnly=True,
+                          subsetAliasGuards=guards, probedSubsetAliasGuards=guards,
+                          controlSpike=False, controlProved=False)
+        else:
+            fields.update(rightActionAliasesOnly=False)
+        invalid = {key: row.get(key) for key, value in fields.items()
+                   if type(row.get(key)) is not type(value) or row.get(key) != value}
         print("fixture " + json.dumps(row, sort_keys=True), flush=True)
         if invalid:
             failures.append((identity, invalid))
@@ -206,13 +265,17 @@ def check_fixture_rows(rows: list[JsonObject], expected: set[str]) -> None:
           f"undefined_alias_controls=1 optimize={sys.flags.optimize}", flush=True)
 
 
-def replay(directory: Path, formal: Path) -> None:
+def replay(directory: Path, formal: Path, seed: str) -> None:
     dump = directory / "pairs.jsonl"
     fixture_log = directory / "fixtures.jsonl"
+    whole_log = directory / "whole-models.jsonl"
     dump.unlink(missing_ok=True)
     fixture_log.unlink(missing_ok=True)
+    whole_log.unlink(missing_ok=True)
     models = cases()
-    verify_exports(directory, models)
+    graph_digest = verify_exports(directory, models)
+    expect(set(PINS["wholeModelParts"]), {ir_name(*key) for key in models},
+           "whole-model count pins")
     pipeline, env = checked_cache(formal)
     default_lean = Path.home() / ".elan/toolchains/leanprover--lean4---v4.36.0/bin/lean"
     lean = Path(os.environ.get("LOWERING_LEAN", default_lean)).resolve(strict=True)
@@ -226,36 +289,32 @@ def replay(directory: Path, formal: Path) -> None:
 
     driver = [lean, "--run", HERE / "Fixtures.lean"]
     graphs = directory / "graphs.jsonl"
+    whole_rows = []
     originals = []
     expected_ids = set()
     for (spec, model), differences in sorted(models.items()):
         ir = directory / "ir" / ir_name(spec, model)
         positive = all(d == "normalisation" for d in differences.values())
-        whole = run([pipeline, "lowercheck", graphs, spec, model, ir])
-        expect(whole.returncode, 0 if positive else 1, f"{spec} {model} pipeline exit")
-        verdict = json.loads(whole.stdout)
-        expect(verdict["ok"], positive, f"{spec} {model} spike match")
-        expect(verdict["proved"]["checked"], False, f"{spec} {model} proved check")
-        for label, diffs in (("spike", verdict["diffs"]), ("proved", verdict["proved"]["diffs"])):
-            wanted = set() if label == "spike" and positive else set(differences)
-            expect(len(diffs), len(wanted), f"{spec} {model} {label} difference count")
-            expect({d["part"] for d in diffs}, wanted, f"{spec} {model} {label} parts")
-            for diff in diffs:
-                message = diff["diff"]
-                if not isinstance(message, str) or not message or (message == "normalisation") != positive:
-                    raise ValueError(f"{spec} {model} {label}: unexpected diagnostic {diff!r}")
-        print(f"pipeline {spec} {model} exit={whole.returncode} spike={str(positive).lower()} "
-              f"proved=false parts={','.join(sorted(differences))}", flush=True)
+        whole_rows.append(check_whole_model(pipeline, graphs, graph_digest, ir, spec, model,
+                                            differences, seed))
         if positive:
-            raw = checked(run([*driver, "--experimental-extract", graphs, spec, model, ir,
+            probe_seed = ("probe-alpha-only" if seed == "probe-alpha-only" and
+                          (spec, model) == INIT_ORDER else "none")
+            if seed == "probe-drop-expression" and fixture_id(spec, model, "next") == FOLKLORE_NEXT:
+                probe_seed = seed
+            raw = checked(run([*driver, "--experimental-extract", probe_seed, graphs, spec, model, ir,
                                *sorted(differences)], env=env))
             rows = decode(raw)
             expect(len(rows), len(differences), f"{spec} {model} extraction count")
             expect({r["part"] for r in rows}, set(differences), f"{spec} {model} extracted parts")
             for row in rows:
                 identity = fixture_id(spec, model, row["part"])
+                guards = 1 if identity == FOLKLORE_NEXT else 0
                 fields = dict(spike=True, proved=False, spikeOnProvedPair=True,
-                              leftRenamed=False, rightRenamed=True, bothRenamed=True)
+                              leftRenamed=False, rightRenamed=True, bothRenamed=True,
+                              rightAlphaEquivalent=True, rightAlphaOnly=False,
+                              rightActionAliasesOnly=True, subsetAliasGuards=guards,
+                              probedSubsetAliasGuards=guards)
                 for key, value in fields.items():
                     expect(row[key], value, f"{identity} {key}")
                 for key in ("left", "right", "spikeLifted"):
@@ -263,18 +322,20 @@ def replay(directory: Path, formal: Path) -> None:
                         raise ValueError(f"{identity} {key}: empty extracted action")
                 expected_ids.add(identity)
                 originals.append(dict(id=identity, spec=spec, model=model, **row))
-                print(f"extract {identity} left_rename=false right_rename=true both_rename=true",
+                print(f"extract {identity} alpha_only=false right_action_aliases_only=true "
+                      f"subset_alias_guards={row['subsetAliasGuards']}->{row['probedSubsetAliasGuards']}",
                       flush=True)
     expect(len(expected_ids), 8, "nonempty extracted comparison gaps")
-    dump.write_text("".join(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n"
-                            for row in originals))
+    write_rows(dump, originals)
     pair_digest = digest(dump)
     expect(pair_digest, digest(HERE / "pairs.jsonl"), "extracted pairs SHA-256")
     print(f"extracted pairs={len(originals)} SHA-256={pair_digest} {dump}", flush=True)
 
-    raw = checked(run([*driver, "--experimental-fixtures"], env=env))
+    fixture_seed = ["fixture"] if seed == "fixture" else []
+    raw = checked(run([*driver, "--experimental-fixtures", *fixture_seed], env=env))
     fixture_log.write_bytes(raw)
     check_fixture_rows(decode(raw), expected_ids)
+    write_rows(whole_log, whole_rows)
 
 
 def main() -> None:
@@ -285,6 +346,7 @@ def main() -> None:
     replay_args = commands.add_parser("replay")
     replay_args.add_argument("directory", type=Path)
     replay_args.add_argument("formal_cache", type=Path)
+    replay_args.add_argument("--seed", choices=SEEDS, default="none")
     args = parser.parse_args()
     directory = args.directory.resolve()
     if not directory.is_relative_to("/private/tmp") or directory == Path("/private/tmp"):
@@ -296,7 +358,7 @@ def main() -> None:
     if args.command == "prepare":
         prepare(directory)
     else:
-        replay(directory, args.formal_cache.resolve(strict=True))
+        replay(directory, args.formal_cache.resolve(strict=True), args.seed)
 
 
 if __name__ == "__main__":

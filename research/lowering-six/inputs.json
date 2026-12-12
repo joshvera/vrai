@@ -27,5 +27,15 @@
     "libleanshared_1.dylib": "c84c9c6541060c298fed21d11707013c6e7553016982aac9ce1ccc10bee95279",
     "libleanshared_2.dylib": "d0e4babfb805f778d7ef8dae13fa1bb90d2024cd41aa9a377155741b932b6c1f"
   },
-  "pipeline": "b8cf3557b363d020c1dc9e47f0288b8676c99f623a48950054a06a99f1e5e3a6"
+  "pipeline": "b8cf3557b363d020c1dc9e47f0288b8676c99f623a48950054a06a99f1e5e3a6",
+  "wholeModelParts": {
+    "examples_effects_init_order__m.json": 4,
+    "examples_effects_keyed_log__mem.json": 4,
+    "examples_effects_keyed_log__tail.json": 4,
+    "examples_effects_two_counters__m.json": 4,
+    "specs_bcast_byz__no_bcast.json": 8,
+    "specs_bcast_folklore__four.json": 7,
+    "specs_bosco__four.json": 11,
+    "specs_sliding_puzzles__klotski.json": 5
+  }
 }
