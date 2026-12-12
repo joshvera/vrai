@@ -12,13 +12,16 @@ def main(mode: str) -> None:
     tally = mode.startswith("tally-")
     with open("requests.jsonl", "wb") as requests:
         for line in sys.stdin.buffer:
-            assert line.endswith(b"\n")
+            if not line.endswith(b"\n"):
+                raise RuntimeError("unterminated request")
             requests.write(line)
             request = json.loads(line)
             if "protocol" in request:
-                assert request["protocol"] == 1
+                if request["protocol"] != 1:
+                    raise RuntimeError("wrong protocol")
                 if not tally:
-                    assert len(request["inputs"]) == 7
+                    if len(request["inputs"]) != 7:
+                        raise RuntimeError("wrong input count")
                 # Capture must already be running from its snapshot.
                 if "snapshot" in sys.argv:
                     Path("cache.spock").unlink()
@@ -28,7 +31,8 @@ def main(mode: str) -> None:
                     os.kill(os.getpid(), signal.SIGKILL)
                 # Half-close replies first so the checker can verify EOF before it exits.
                 os.close(sys.stdout.fileno())
-                assert not sys.stdin.buffer.read(), "output after done"
+                if sys.stdin.buffer.read():
+                    raise RuntimeError("output after done")
                 Path("received.json").write_bytes(line)
                 sys.exit(14 if request["done"].get("failure") == "conformance" else 0)
             if tally:
@@ -52,7 +56,8 @@ def main(mode: str) -> None:
                     key, value = call["args"]
                     held[key] = value
                 else:
-                    assert call == {"action": "State::flush", "args": []}
+                    if call != {"action": "State::flush", "args": []}:
+                        raise RuntimeError("unexpected cache action")
                     if mode == "pipe" and held["c"] is not None:
                         # Drop the only reader before sending the reply that triggers done.
                         # Python's standard streams do not own their descriptors.
@@ -62,7 +67,13 @@ def main(mode: str) -> None:
                         if held[key] is not None:
                             disk[key], held[key] = held[key], None
                 answer = {"applied": "refused" if mode == "refused" else "took"}
-                if mode == "saw":
+                if mode == "empty-saw":
+                    answer["saw"] = []
+                elif mode == "null-saw":
+                    answer["saw"] = None
+                elif mode == "malformed-saw":
+                    answer["saw"] = {}
+                elif mode == "saw":
                     answer["saw"] = [{"durable": disk, "pending": held}]
             if mode != "omit" or "start" in request:
                 answer["state"] = {"durable": disk, "pending": held}
