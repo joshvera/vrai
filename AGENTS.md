@@ -13,6 +13,7 @@ If `AGENTS.local.md` exists at the repository root, read it too. It holds local 
 ## Verify and hand off
 
 - Keep Rust changes in spock/ and Lean changes in formal/. For semantic changes, identify the affected F-numbered design and add a regression case. Explain any disagreement between the two implementations.
+- Put scripts and repeatable tool invocations a person or CI runs in a `justfile` recipe (repository root, or the subproject's own), not in loose shell snippets in docs. Docs and PRs name the recipe.
 - Follow [build instructions](README.md#build). Run the affected tests. For the full `formal/Pipeline` build (`Pipeline.Proofs.Big`, axiom audit, generated modules), push the branch as `codex/*` or `claude/*` and read the `lean-full` run, or dispatch `pipeline` for the differential checks too. Neither is part of the required `Gate` check. Record exact commands, counts, skips, failures and anything unrun. Distinguish Lean theorems, trusted assumptions and observed binary behavior.
 - A PR that defers work on purpose (a skipped check, a parked feature, a cut scope) opens an issue labeled `shortcut` in the format below: what was skipped, why, the risk and what closes it. It links it from a "Shortcuts" section of the affected F-numbered design. Close the issue and drop the line when the work lands. "Limitations" stays reserved for Vrai's documented semantic scope.
 - For changes to reviewed statements follow [REVIEW.md](REVIEW.md). Only a human reviewer signs a claim.
