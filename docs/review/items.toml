@@ -39,7 +39,7 @@ items = ["Matcher", "Line", "WStep", "verdict", "verdict_exact", "GapSim", "Skip
 
 [[claim]]
 id = "C8"
-title = "redb crash safety (unresolved)"
+title = "redb model crash safety under reordering without early eviction or on a strict disk"
 items = ["redb.store", "redb.as_store", "redb.cert"]
 
 [[claim]]

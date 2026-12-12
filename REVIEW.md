@@ -16,7 +16,7 @@ claims, the declarations each rests on, glosses and questions are in the reading
 3. Enter the vrai commit (7 to 40 hex digits), your name, the date (`YYYY-MM-DD`) and a
    verdict. Answer the packet's questions in the notes or link your answers there. Notes
    are required for `holds, narrower` and `does not hold`. Leave an unsigned row blank.
-4. Run `python3 tools/review/review.py check --testbed ~/github/conformance-testbed`
+4. Run `just review-check ~/github/conformance-testbed`
    with a checkout containing the pinned commits, then commit the row. Gate runs this
    check too. If the claim, its sources or a reviewed declaration changes, read the
    changes and sign again at the new commit.
@@ -43,6 +43,6 @@ C8 to C10 in conformance-testbed) are reviewed as pinned; re-pin and re-read whe
 | C5 Lowering agrees with the typed translator | | | | | |
 | C6 Effect verdicts transfer | | | | | |
 | C7 No false rejection when the Lean validator answers | | | | | |
-| C8 redb store spec | | | | | |
+| C8 redb model crash safety under reordering without early eviction or on a strict disk | | | | | |
 | C9 raft-rs committed-log spec | | | | | |
 | C10 Paxos consensus spec | | | | | |
