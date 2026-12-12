@@ -1533,11 +1533,23 @@ theorem verdict_accepts_of_skips {lines : List (Line Lab W Ob)} (hR : R s‚ÇÅ s‚Ç
 
 ---
 
-## C8. redb: the store spec states crash safety
+## C8. redb crash safety (unresolved)
 
-**Claim.** "`specs/redb/store.spock` is an atomic store: commits are atomic, a crash keeps the
-last durable commit or a later one, open returns it." (testbed `eval/redb/README.md`)
-`redb.spock`'s `cert` model refines it.
+**Claim.** **Unresolved, pending Josh's decision.** The eviction-enabled
+`cert` model declares refinement of `store::main` via `State::as_store`.
+The certificate for this refinement is still outstanding. The historical store permitted
+a crash to install any durable pair, even one no write carried.
+
+The [corrected reproduction](redb-reproduction.md) checked a store that retains
+the interrupted write while down. The compiled Lean checker passed all 16
+IR-bound chunks for each of `cert_strict`, `cert_noevict` and `cert5`.
+None covers `cert` with Reorder and eviction enabled. Repeated aborts can
+grow the pending sequence without advancing the version. Exploration stopped
+at 678,505 states with a budget error and produced no certificate for `cert`.
+
+**Historical excerpts (testbed `4fe6f53`).** The following three blocks quote
+the old specification, mapping and model verbatim. Their comments describe
+the intended guarantee. They do not establish it.
 
 <!-- item: redb.store -->
 [`specs/redb/store.spock:1-72`](https://github.com/joshvera/conformance-testbed/blob/4fe6f53/specs/redb/store.spock#L1-L72) (testbed)
@@ -1631,6 +1643,8 @@ spec main {
 ```
 <!-- /item -->
 
+**Historical declaration only.** The eviction-enabled refinement below remains unresolved.
+
 <!-- item: redb.cert -->
 [`specs/redb/redb.spock:527-535`](https://github.com/joshvera/conformance-testbed/blob/4fe6f53/specs/redb/redb.spock#L527-L535) (testbed)
 
@@ -1649,11 +1663,9 @@ model cert {
 
 **Check.**
 
-1. `crash(self, a: V, b: V)` takes any `a` and `b`, and `next` draws them from all of `V`.
-   Nothing ties them to a commit in flight, so after a crash `dur` may be any pair. The Dec 10
-   review built `torn.spock`, a store that loses data on power loss, and spock passes its
-   refinement to `store::main`. Does the spec state the README's claim? If not, the fix is a
-   `pending` write in the abstract state, and `torn.spock` as an expected failure.
+1. In the historical store, why can `torn.spock` lose data and still pass?
+   How does retaining the interrupted pair in the corrected down state
+   constrain what `open` can serve?
 2. `cert` sets `deadlock = false` ("at the bound, nothing is enabled"). Does that hide a real
    deadlock below the bound?
 3. `as_store` maps `dur` through `hist[d]`. Is reading the durable state through the history the
