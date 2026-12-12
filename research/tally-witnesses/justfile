@@ -1,0 +1,6 @@
+default:
+    @just --list
+
+# Experimental F0024 batch fixtures with the reviewed demo inputs.
+experimental demo="../../../../../../vrai-demo":
+    python3 -O witnesses.py --experimental "{{demo}}"
