@@ -1,5 +1,6 @@
 import Pipeline.Surface.Diff
 import Pipeline.Lowering.Show
+import Pipeline.Lowering.SimRange
 
 /-!
 # Spike: spock's IR lifted to Typed TLA, compared with `elabModel`
@@ -270,7 +271,7 @@ partial def liftE (c : LCx) (σ : Frame) : IE → L TE
     | .sub => pure (if isSetTy c ty then .setDiff x y else .sub x y)
     | .union => pure (.setUnion x y) | .intersect => pure (.setInter x y)
     | .diff => pure (.setDiff x y)
-    | .mem => pure (if isMapTy c (tyOf b) then .mem x (.mapDom y) else .mem x y)
+    | .mem => pure (if isMapTy c (tyOf b) then .mem x (.mapDom y) else liftSetMem x y)
     | .concat => pure (.seqAppend x y)
   | .builtin b args => do
     let xs ← args.mapM (liftE c σ)
