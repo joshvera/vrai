@@ -7,13 +7,31 @@ import os
 import shutil
 import sys
 from pathlib import Path
-from subprocess import PIPE, Popen, check_output
+from subprocess import PIPE, Popen, check_output, run
 from tempfile import TemporaryDirectory
 
 
 def require(ok: bool, detail: object) -> None:
     if not ok:
         raise RuntimeError(detail)
+
+
+SOURCE = Path(__file__).resolve().parents[4] / "review/replay-m1/spock"
+REVISION = "25262363550c9493ae3e7e62c82b80d14e227983"
+CHECKER_SHA = "5490b050792d6058194ac3f888a16de8796a287e1b6fdc6d3063f10ea9c82edb"
+DIGEST_SHA = "223ceb8620b1b3f8e2f6cf5a50f73433aa50c7b23917912a2693b89aa6924a2b"
+
+
+# Independent M1 build recorded by replay-corruption at 7f73a7b.
+RECHECK_SHA = "52887403af395e4d58e6e1e09af141c55d0626567e39d1a129e6e5885a3a9e25"
+RECHECK_DIGEST_SHA = "56e42c5763057b1703fb850c68df33d64bd1a09834f19752d430a41c25aa4a2c"
+
+
+def snapshot() -> None:
+    head = check_output(["git", "rev-parse", "HEAD"], cwd=SOURCE, text=True).strip()
+    require(head == REVISION, f"unexpected M1 revision {head}")
+    dirty = check_output(["git", "status", "--porcelain", "--", "."], cwd=SOURCE)
+    require(not dirty, dirty)
 
 
 def pinned(path: Path, expected: str) -> Path:
@@ -92,7 +110,8 @@ def verify(package: Path, digest: Path, cli: Path, model: Path, receipt: dict) -
     hashes = check_output([digest, manifest, cli, *(package / n for n in names)]).decode().splitlines()
     identity, checker, *payload = hashes
     require(data["files"] == dict(zip(names, payload, strict=True)), data["files"])
-    require(data["checker"]["binary"] == checker, data["checker"])
+    require(data["checker"]["binary"] == checker and data["checker"]["revision"] == REVISION,
+            data["checker"])
     require((package / names[1]).read_bytes() == model.read_bytes(), "model mismatch")
     require(json.loads((package / names[0]).read_bytes()) == receipt["done"], "done mismatch")
     report = json.loads((package / names[2]).read_bytes())["outcome"]
@@ -101,23 +120,19 @@ def verify(package: Path, digest: Path, cli: Path, model: Path, receipt: dict) -
     return identity
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--experimental", action="store_true", required=True)
-    parser.add_argument("target", type=Path)
-    parser.add_argument("crates", type=Path)
-    parser.add_argument("revision")
-    parser.add_argument("checker_sha")
-    parser.add_argument("digest_sha")
-    args = parser.parse_args()
-    cli = pinned(args.target / "debug/spock", args.checker_sha)
-    digest = pinned(args.target / "digest", args.digest_sha)
+def probe(target: Path, checker_sha: str, digest_sha: str) -> None:
+    cli = pinned(target / "debug/spock", checker_sha)
+    digest = pinned(target / "digest", digest_sha)
+    version = check_output([cli, "--version"], text=True).strip()
+    short = check_output(["git", "rev-parse", "--short", REVISION], cwd=SOURCE, text=True).strip()
+    require(version == f"spock 0.15.0 ({short})", version)
+    print(f"{version} checker_sha={checker_sha} digest_sha={digest_sha}", flush=True)
     for name in ("SPOCK_DRIVE_SEED", "SPOCK_DRIVE_DUMP"):
         os.environ.pop(name, None)
 
     with TemporaryDirectory() as tmp:
         root = Path(tmp)
-        receipt = capture(root, cli, args.crates, args.revision)
+        receipt = capture(root, cli, SOURCE / "crates", REVISION)
         pending = root / ".sealed.pending"
         package = root / "sealed"
         require(not os.path.lexists(package), "early publication")
@@ -140,7 +155,7 @@ def main() -> None:
             print(f"{case} exit={code} received={len(out)} stderr={err.decode().strip()!r}")
             require(not os.path.lexists(directory / pending.name), "pending remains")
             sealed = directory / package.name
-            identity = verify(sealed, digest, cli, args.crates / "spock_trace/tests/drive/cache.spock",
+            identity = verify(sealed, digest, cli, SOURCE / "crates/spock_trace/tests/drive/cache.spock",
                               receipt)
             # Compare only after checking all raw file hashes, including report.
             manifest = json.loads((sealed / "manifest.json").read_bytes())
@@ -160,6 +175,54 @@ def main() -> None:
             print(f"{case} retry=150 stdout=0 unchanged=yes {err.decode().strip()}")
         require(len(compared) == 2 and compared[0] == compared[1],
                 "package differences beyond report timing and its digest")
+
+
+def test_provenance() -> None:
+    helper = Path(__file__).resolve().with_name("digest.rs")
+    wrong = hashlib.sha256(helper.read_bytes()).hexdigest()
+    with TemporaryDirectory() as tmp:
+        mixed = Path(tmp)
+        (mixed / "debug").mkdir()
+        (mixed / "debug/spock").symlink_to(helper)
+        (mixed / "digest").symlink_to(helper)
+        command = [sys.executable, __file__, "--experimental", "--target", mixed]
+        for args, env, expected in [
+            (command, os.environ, f"SHA-256 {wrong}, expected {CHECKER_SHA}"),
+            (["just", f"target={mixed}", f"checker_sha={wrong}", f"digest_sha={wrong}",
+              "experimental"], os.environ, "checker_sha"),
+            (command, dict(os.environ, GIT_INDEX_FILE=os.devnull), "status"),
+        ]:
+            result = run(args, env=env, capture_output=True, text=True, timeout=15)
+            require(result.returncode != 0 and not result.stdout and expected in result.stderr,
+                    (result.returncode, result.stdout, result.stderr))
+            print(f"rejected before drive: {expected}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--experimental", action="store_true", required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--target", type=Path)
+    mode.add_argument("--fresh", action="store_true")
+    mode.add_argument("--snapshot-only", action="store_true")
+    mode.add_argument("--test-provenance", action="store_true")
+    mode.add_argument("--recheck", type=Path)
+    args = parser.parse_args()
+    snapshot()
+    if args.test_provenance:
+        test_provenance()
+    elif args.recheck:
+        probe(args.recheck.absolute(), RECHECK_SHA, RECHECK_DIGEST_SHA)
+    elif args.fresh:
+        with TemporaryDirectory(dir="/private/tmp", prefix="capture-id-loss-") as tmp:
+            target = Path(tmp)
+            run(["just", "_build", SOURCE, target], cwd=Path(__file__).parent, check=True)
+            snapshot()
+            checker_sha = hashlib.sha256((target / "debug/spock").read_bytes()).hexdigest()
+            digest_sha = hashlib.sha256((target / "digest").read_bytes()).hexdigest()
+            probe(target, checker_sha, digest_sha)
+    elif not args.snapshot_only:
+        probe(args.target.absolute(), CHECKER_SHA, DIGEST_SHA)
 
 
 if __name__ == "__main__":

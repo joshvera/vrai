@@ -5,12 +5,30 @@ Experimental research only. Base and local origin/main were
 unavailable. The read-only sibling review/replay-m1 was at
 `25262363550c9493ae3e7e62c82b80d14e227983`.
 
-From this directory, use **build** once with a fresh target and **digest**
-to link the small BLAKE3 reader against the same locked crate. **experimental**
-checks the SHA-256 pins in the justfile before executing either binary.
-The pins identify this local build. For a fresh build, review the printed
-hashes and supply the matching just variable overrides if they differ.
-The adapter source is also pinned in probe.py.
+From this directory, **experimental** uses the original checker and
+digest helper SHA-256 pins in probe.py. **experimental-recheck** uses
+a second fixed pair, the M1 checker recorded by replay-corruption at
+`7f73a7b` and digest.rs linked against that build's BLAKE3 crate.
+Both recipes require the corresponding retained binaries. Changing
+the location cannot change either pin.
+
+For a new build use **experimental-fresh**. The probe verifies the
+checkout before and after building in a new private target under
+/private/tmp. It hashes both outputs in that invocation, verifies those
+pins, prints them with the checker version and discards the target on
+exit. No run accepts caller-supplied hashes or a revision. The checker
+must report the clean M1 short revision before drive. The adapter
+source is pinned separately. These checks assume a trusted local
+toolchain and checkout.
+
+**experimental-provenance** exercises three pre-drive rejections without
+a build. At `819b8a4` the override accepted a checker from `2bd1c24`
+which reached drive and rejected --capture. A separate M1 build with
+SHA-256 beginning `5b25dad7` passed all five cases via the same override.
+The integration binary from `f0ab671` was unavailable. The corrected
+recipe rejects the override, and both alternate checkers fail the
+original pin independently. With an invalid Git index, **snapshot**
+previously returned 0 and now fails on git status exit 128.
 
 The broken cache adapter and drive each exit 14. The host observes one
 conformance done ending on flush, checker EOF and both waits. It first

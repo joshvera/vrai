@@ -1,28 +1,28 @@
-m1 := "../../../../review/replay-m1"
-revision := "25262363550c9493ae3e7e62c82b80d14e227983"
 target := "/private/tmp/capture-id-loss-2526236"
 
 default:
     @just --list
 
 snapshot:
-    @test "$(git -C {{m1}} rev-parse HEAD)" = "{{revision}}"
-    @test -z "$(git -C {{m1}} status --porcelain -- spock)"
+    @python3 probe.py --experimental --snapshot-only
 
-build: snapshot
-    mkdir -m 700 {{target}}
-    cd {{m1}}/spock && cargo +1.97 build --locked --offline -p spock-cli --bin spock --target-dir {{target}}
-    shasum -a 256 {{target}}/debug/spock
+# Only experimental-fresh consumes these outputs, in its own new directory.
+_build source target_dir:
+    cd {{quote(source)}} && cargo +1.97 build --locked --offline -p spock-cli --bin spock --target-dir {{quote(target_dir)}}
+    rustc +1.97 --edition 2024 digest.rs -L dependency={{quote(target_dir)}}/debug/deps --extern blake3=$(echo {{quote(target_dir)}}/debug/deps/libblake3-*.rlib) -o {{quote(target_dir)}}/digest
 
-deps := target / "debug/deps"
+# Experimental F0024 publication controls and lost-ID case, recorded pins only.
+experimental:
+    @timeout 60s python3 probe.py --experimental --target {{quote(target)}}
 
-digest:
-    rustc +1.97 --edition 2024 digest.rs -L dependency={{deps}} --extern blake3=$(echo {{deps}}/libblake3-*.rlib) -o {{target}}/digest
-    shasum -a 256 {{target}}/digest
+# Experimental. One clean build and probe, with no reusable pin overrides.
+experimental-fresh:
+    @python3 probe.py --experimental --fresh
 
-checker_sha := "5490b050792d6058194ac3f888a16de8796a287e1b6fdc6d3063f10ea9c82edb"
-digest_sha := "223ceb8620b1b3f8e2f6cf5a50f73433aa50c7b23917912a2693b89aa6924a2b"
+# Experimental negative controls for mixed artifacts, caller pins and Git failures.
+experimental-provenance:
+    @python3 probe.py --experimental --test-provenance
 
-# Experimental F0024 publication controls and lost-ID case.
-experimental: snapshot
-    @timeout 60s python3 probe.py --experimental {{target}} {{m1}}/spock/crates {{revision}} {{checker_sha}} {{digest_sha}}
+# Experimental repeat using the separately recorded replay-corruption M1 pair.
+experimental-recheck directory="/private/tmp/capture-id-loss-recheck-2526236":
+    @timeout 60s python3 probe.py --experimental --recheck {{quote(directory)}}
