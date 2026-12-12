@@ -1,82 +1,192 @@
-# `ci/infer`: L0 of `spock prove --infer`
+# L0 measurement of plain Spock
 
-L0 is the measurement that L1 (safety inference with a solver-free learner) is built and judged
-against. It commits the corpus table, the lists that L1's exits read, the learner spike's baseline
-rerun on this commit's binary, and the inputs of two L1 gates. Nothing here is part of `--infer`,
-and nothing here changes the engine or the prover. The plan is outside the repository
-(`plan.md` §3.3 and `l1-build.md` §8 of the unbounded-liveness research folder).
+L0 measures the pre-NV0 prover. No command here runs a learner or invokes `--infer`.
+The definitions come from [plan §3.3](../../docs/research/unbounded-liveness/plan.md#33-l0-and-what-is-cut-first-from-l1),
+[l1-build §8](../../docs/research/unbounded-liveness/l1-build.md#8-lists-tests-and-exit)
+and [liveness-and-lean §9](../../docs/research/unbounded-liveness/liveness-and-lean.md#9-milestones-after-l1).
 
-Measured on `spock 0.15.0 (42ee7b6)` (this branch's base, `main`), z3 5.5.0, one Linux container
-with 4 cores. z3 5.3.3 was not available and was not run.
-
-## Files
-
-| file | what | made by |
-|---|---|---|
-| `corpus.tsv` | one row per model of `spock/specs` (columns below) | `corpus.py table` |
-| `U.tsv` | list U: one row per model and integer constant its block binds, that binding removed | `corpus.py lift` |
-| `R.tsv`, `E.tsv` | the prove-candidates (a failed proof with an unreachable CTI), split by an explicit check: violated, or safety holds | `lists.py` |
-| `UA.tsv`, `UB.tsv`, `UR.tsv`, `U_controls.tsv` | list U by class and outcome: data-parametric targets, process-count targets, false for an admitted value, proved as they are | `lists.py` |
-| `H.tsv`, `DI.tsv`, `PC.tsv` | the hand-written families, declared-`inductive` models and process-count probes, with the outcomes `l1-build.md` §8 requires | `lists.py` |
-| `V.tsv` | list V of `liveness-and-lean.md` §9 (L2's corpus exit) | `lists.py` |
-| `models/` | the hand-written models of H, DI and PC, and the NV0 probes `c2`, `nv_some`, `epr_empty`, `epr_guard` | copied from the spikes |
-| `sf_baseline/` | the spike's 34 certificates (`certs/`), its list runs on PR 63 (`res/`), and rev 12's runs of the 34 certificate rows with their round obligations (`rounds_rev12.jsonl`; exit 16 (b)) | copied from the spikes |
-| `l0_rerun/` | the learner spike (`sf13.py`) on this binary: H twice and all of E, its patch, and `compare.tsv` beside the baseline | `compare.py` |
-| `engine_hot.txt` | the functions of the engine's level loop and what they call, which the visitor's hunks must avoid (`l1-build.md` §7 leg 1) | `engine_hot.py` |
-| `repin.tsv` | every `file.rs:N` citation of the plan, from `dc4667b` (the commit the plan read) to this commit | `repin.py` |
-
-## Columns of `corpus.tsv`
-
-Identity: `file`, `model`; `model_hash` (the file outside model blocks plus the model's chain of
-blocks, comments and names normalised: equal hashes are one model) and `checked_hash` (the same
-without the settings `spock prove` does not read). `expect`.
-
-Shape, from the IR (`spock check --ir-json`): `unbound` (the front end's message when a constant
-or type is unbound), `int_consts` (the integer constants the block binds: the variants of U),
-`constraints`, `fields` (the state type's fields and types), `state_local` (the state type is
-declared in the file, not in a used module: `foreign_state_type` otherwise), `symmetry`, `view`,
-`invariants`, `step_properties`, `deadlock`, `class` (`bound` for every corpus model; the class of
-each constant is in `U.tsv`).
-
-Today's proof, `spock prove --json --no-cache --workers 1 --timeout 5`: `prove` (`outcome.kind`),
-`prove_detail`, `prove_exit` (graded), `encodable` (no when the encoder refuses the model),
-`unchecked`, `failing_kinds` and `failing` (the obligations that fail before inference: what a
-certificate would close), `cti` (the triage of each failure: `reachable`, `unreachable`, or `none`
-where the JSON carries no triage, as for well-definedness failures). `candidate` is a failed proof
-whose failures triage does not all find reachable. For every failed proof, `explicit`,
-`explicit_name`, `trace` and `distinct` are explicit `spock check` (every corpus model binds every
-constant, so the check is exact).
-
-NV0 (`l1-build.md` §4), emulated as the spikes did: `nv0_case` and `nv0` from the encoder's own
-`init` scripts (a stand-in solver prints them, z3 answers the case's query); `nv0_syntactic` is
-the rule `init_trivially_nonempty` evaluated on the IR (`holds` or why not). The rule must never
-say `holds` where the query says `fails`.
-
-List V: `temporal` (properties, refinements excluded), `goals` (each one's shape as the ranking
-lowering reads it, `/k` for `k` binders), `goal_state`, `fairness`, `fair_rule_a` (every fairness
-condition is `next` or an action `next` binds, with no binders: rule A; VC 5 itself runs only on a
-model with rankings), `refines`, `rankings` and `agree` (from the proof, where the model has
-rankings), `in_v`.
-
-## The class of a lifted constant: the IR test
-
-`corpus.py lift` takes the IR of the model at two values of the constant. A constant is
-process-count when a range type whose bound depends on it (directly or through a computed
-constant) is the key type of a map or a set, or the domain of a binder (`Domain::Type`); it is
-data-parametric otherwise. A binder over a set expression computed from the constant
-(`any x in 0..=c`, `all i in 1..=c`) is not a range type and does not count; `why` notes it. This
-is `l1-build.md` §8 exit 8's test; the spikes' class was a syntactic first pass.
+Measured on `spock 0.15.0 (a479346c)`, the merge of `5a7939af` into `97b72b88`,
+with `Z3 version 5.4.2 - 64 bit`, Darwin 27.2.0 arm64, Python 3.14.7,
+rustc 1.97.1 (8bab26f4f) and Cargo 1.97.1 (c980f4866).
+[The pins](pins.py) supply the full commit, version checks, flags, job counts and limits.
 
 ## Reproduce
 
+From the repository root, use a full checkout containing the pinned commit,
+Python 3, Git, Z3 on PATH and the Rust 1.97 toolchain with the locked dependencies
+available locally. Build in a clean local clone so that the binary identifies the
+measured commit even after the scripts and results have been committed.
+
 ```sh
-S=spock/target/release/spock
-python3 ci/infer/corpus.py table $S spock/specs ci/infer/corpus.tsv --jobs 4
-python3 ci/infer/corpus.py lift  $S spock/specs /tmp/lift ci/infer/U.tsv --jobs 4
-python3 ci/infer/lists.py $S ci/infer --baseline ci/infer/sf_baseline --spike ci/infer/l0_rerun/H.jsonl ci/infer/l0_rerun/E.jsonl
-python3 ci/infer/engine_hot.py spock/crates/spock_engine/src > ci/infer/engine_hot.txt
-python3 ci/infer/repin.py dc4667b HEAD PLAN/l1-build.md PLAN/plan.md PLAN/liveness-and-lean.md > ci/infer/repin.tsv
+set -eu
+tmp=$(mktemp -d)
+git clone --no-hardlinks --no-checkout . "$tmp/src"
+git -C "$tmp/src" checkout --detach "$(python3 ci/infer/pins.py)"
+(cd "$tmp/src/spock" && cargo +1.97 build --release --locked --offline -p spock-cli)
+python3 -B ci/infer/regenerate.py "$tmp/src/spock"
+python3 -B -m unittest discover -s ci/infer
 ```
 
-`corpus.py` needs `z3` on `PATH` and takes about 15 minutes per subcommand on 4 cores. The
-learner spike is not in the repository; `l0_rerun/README` says how it was run.
+The runner checks both versions and the Spock sources, starts `table` and `lift`
+together (four jobs each), then runs `lists.py` serially. Each pass has fresh scratch
+space. Only the 13 result files are copied into `ci/infer/`. To compare two clean
+passes with the same build, give each a new output directory.
+
+```sh
+python3 -B ci/infer/regenerate.py "$tmp/src/spock" "$tmp/first"
+python3 -B ci/infer/regenerate.py "$tmp/src/spock" "$tmp/second"
+diff -ru "$tmp/first" "$tmp/second"
+```
+
+The following are the component commands. Here `S` is the release executable,
+`specs` is the pinned `spock/specs` directory and `out` is an empty directory.
+`lists.py` joins the frozen learner fields to both tables and produces the other 11 files.
+
+```sh
+python3 -B ci/infer/corpus.py table "$S" "$specs" "$out/corpus.tsv"
+python3 -B ci/infer/corpus.py lift "$S" "$specs" "$tmp/lift" "$out/U.tsv"
+python3 -B ci/infer/lists.py "$S" "$out" --baseline ci/infer/sf_baseline
+```
+
+Every Spock measurement uses `FILE --model MODEL --root ROOT --no-cache --workers 1`.
+ROOT is the specs directory or `ci/infer/models` for hand-written probes. Wall
+limits are per subprocess, in seconds.
+
+| Command | Additional flags | Wall limit |
+|---|---|---:|
+| `prove` | `--json --timeout 5` per obligation, plus `--ignore-expect` for lifts and probes | 180 |
+| `check` for IR | `--ir-json OUT` | 120 |
+| explicit `check` | `--json --ignore-expect` | 120 for corpus, 20 per rebound value |
+| symbolic `check` | `--json --ignore-expect --symbolic --depth 1 --timeout 5` | 120 |
+| `prove` for NV0 scripts | `--no-vacuity --dump-smt --ignore-expect --timeout 10` with a stand-in solver | 300 |
+| NV0 query | `z3 -in -smt2 -T:20` with the real solver | 30 |
+
+During development, the same commands also ran on a two-file table subset
+(`--only '^ab_correctness|^sums_even'`) and a lift subset
+(`--only '^history_|^sums_even|^coffee_can'` before overflow fallback).
+One preliminary full sweep and the hand-written proof checks used these same
+limits before solver exits and undecided NV0 queries received separate labels.
+The two cold passes used the final scripts.
+
+## Reading the results
+
+`source=current` identifies the measured proof, shape and check fields. A separate
+`learner_source` covers `inferred.outcome`, `reason.kind`, `tier`, `instances`,
+`instance_values`, `instance_states`, `instance_check_s`, `distinct_spike`, `facts`,
+`terms`, `queries` and `learner_reason`. These come exclusively from the 133
+[historical PR 63 records](sf_baseline/res/) keyed by filename and model.
+`unavailable` means the key is absent. A dash means no applicable value or no
+recorded observation, with `learner_note` or the corresponding outcome giving
+the reason. Zero is a measured count. The spike recorded instance counts and
+sometimes an overall distinct-state count. It omitted per-instance assignments,
+state counts and times. The raw reason is preserved even when no §2.2 kind fits.
+The reason mapping groups budget and timeout messages, weak fixpoints and missing
+instances. The frozen records do not contain a complete run manifest.
+
+`required`, `expected`, `expected_reason` and fixture notes describe the plan.
+For example, DI's `hint_init` returned `violated` historically and has a planned
+answer of `init_failed`. PC has two planned answers and no learner records.
+`unchecked`, `closes` and `closes_kinds` come directly from the current plain proof.
+No proof report means these fields are unavailable. On a completed proof a dash
+in a collection denotes an empty collection.
+
+* `corpus.tsv` covers every named model. The normalized hashes include the
+  source and model chain. `checked_hash` drops non-proof settings. The IR supplies
+  state fields, constraints, symmetry, view, invariant and step-property counts
+  and temporal shape. `prove_exit` is graded. `failing`, `failing_kinds` and
+  `cti` describe obligations before inference. A candidate is a failed proof
+  unless all failures triage as reachable. Missing triage counts as `none`.
+  Every failed proof gets an explicit check.
+* `R.tsv` and `E.tsv` retain the historical §8 fixture keys, with current
+  results alongside. R includes explicit violation kind, name and trace length.
+  For current eligibility, invariant and step-property violations go to R,
+  `ok` and temporal-only violations to E. Inconclusive checks stay unresolved.
+* `U.tsv` removes one integer binding from its declaring model, preserving other
+  settings. The lower bound is 1 for a positive binding and 0 otherwise.
+  Try 2^62, 2^62 − 1, 2^61, floor(sqrt(2^63)), then 2^20. Step down on constant
+  overflow, ill-defined initialization or a first-step symbolic evaluation error.
+  The cap on a refused or timed-out row is the attempted bound. Compare the
+  original and next integer's IR. Dependent map keys, set elements and quantifier
+  domains (including computed sets) count as process-count. Choices alone do not.
+  The `why` column records the evidence.
+* `UR.tsv` has an initialization failure or a symbolic or explicit safety witness.
+  The explicit probes use the distinct values in [low, low + 1, 2, 3].
+  `U_controls.tsv` holds proved variants. `UA.tsv` and `UB.tsv` hold the
+  remaining data-parametric and process-count targets, including proof timeouts
+  without a witness. Rows without a usable target remain in U with diagnostics.
+* `H.tsv`, `DI.tsv` and `PC.tsv` cover the families, declared inductives and
+  process-count probes in [models](models/). PC's `n3` fixes N, leaving only B free.
+* `V.tsv` selects encodable temporal models with a state goal and rule A
+  fairness (next or a direct sub-action without binders). It records the goal,
+  fairness and ranking evidence. A dash in `agree` means no ranking result.
+* `changes.tsv` compares historical and current membership, class, cap and
+  comparable proof kinds and obligation counts, once per differing key.
+  For U the reference is the complete [U5 sweep](sf_baseline/lists/U5.tsv)
+  and its UA, UB and UR5 lists. For named bounded and hand-written rows the
+  reference proof is `res.before` where available. An absent old key or proof
+  is marked with a dash. A candidate outside the frozen lists has no historical
+  eligibility measurement. A new list entry alone cannot establish a prover regression.
+
+NV0 is an emulation using the encoder's initial-state scripts. `nv0_case` and
+`nv0` record the query or why it was unavailable. `nv0_syntactic` evaluates the
+proposed syntactic rule on the IR. No NV0 implementation is part of this build.
+
+The archived `l0_rerun/`, spike certificates, round data, `engine_hot.txt`
+and `repin.tsv` are outside regeneration. The learner itself is unavailable.
+
+## Results and limits
+
+The [cold comparison](cold.md) lists all non-timing differences. The committed
+pass has 220 models and 160 lifts. All ten list sizes and all proof kinds
+repeated. Detailed diagnostics and explicit checks near deadlines varied.
+
+### Against the previous tables at 97b72b88
+
+Compared on shared columns, 52 corpus rows and 110 existing U rows changed.
+The previous sweep used a Linux build at 42ee7b6 with Z3 5.5.0. The only
+intervening change under Spock was a benchmark script. The environment, solver,
+cap checks and reporting changed together, so individual solver differences
+cannot be attributed to a single cause.
+
+* The 72 proved models stayed proved. Five proofs now fail with obligations
+  available for inspection. `alternating_bit.two_data` and `tcp.two_peers`
+  were unknown. Both `disruptor_mpmc` models and `disruptor_spmc.spmc` timed out.
+  All five explicit checks returned ok. The full failure labels now survive
+  the old 400-character cutoff. `bakery.two_procs` timed out on the NV0 query.
+* U gained `sums_even.mc.MAX_NAT` because its literal uses digit separators.
+  It proves at 2^62 − 1 with zero obligations. The model only checks assumptions,
+  so the NV0 marker has no state implementation. Lifting now keeps same-line
+  bindings in both history models. Their small checks pass. Eight
+  `stale_shrink` lifts now descend past overflow and two PCR lifts descend
+  after the symbolic step. Of 17 existing lifts with a different proof kind,
+  eight are the overflow cases, four finished after previously timing out and
+  five moved between failed and unknown. The NV0 status now distinguishes a
+  missing proof from an encoding refusal, and triage labels timeouts explicitly.
+
+### Against the historical spike
+
+[The 69 differences](changes.tsv) comprise 34 bound models and 35 lifts.
+
+* The frozen R and E keys still give 20 safety violations and 34 safe or
+  temporal-only checks. `history_idioms.skip_ghost` now has only a reachable
+  CTI, and `stale_shrink.patient` differs by one proved obligation. The current
+  candidate rule also picks up 32 keys outside the lists, including failures
+  without triage. Three qualify for R and 27 for E. `elevator.safety_large`
+  and `ewd998_chan.trace` exceeded the explicit-check limit.
+* Six U classes differ under the IR test and ten caps differ (overlapping
+  categories). The historical syntax test marked some ranges without a dependent
+  key or quantifier and missed other dependent sets or quantifiers. The repaired
+  `history_idioms.clean.MAXREV` has no current safety witness at the tested
+  values. Seven recovered `stale_shrink` variants have witnesses and one joins
+  UA. Of U5's eight 60-second timeouts, five now return reports and three
+  still time out at 180 seconds. Other solver differences include undecided
+  obligations and one Z3 exit on `dining_philosophers_pcal.five.NP` (SIGSEGV).
+  The latter has a historical failed U5 proof and a solver error in the later
+  frozen UB run. Its current encodability is unknown.
+
+The corpus has 86 failed proofs, 72 proved, 52 errors, nine unknown and one
+timeout (`yo_yo.five_nodes`). U partitions into UA 32, UB 27, UR 17, controls 23,
+60 refusals and the one solver exit. All three lifted proof timeouts are
+`disruptor` SIZE variants in UB. Seven lifts have at least one explicit probe
+timeout. The first-step symbolic results include a timeout for `bakery` and an
+unfolding limit for `ewd998_chan`. See the rows for individual diagnostics.
