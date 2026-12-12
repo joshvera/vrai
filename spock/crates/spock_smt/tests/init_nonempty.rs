@@ -138,3 +138,54 @@ model hard { init = State::init; next = State::stay; invariants = [State::ok]; d
     assert_eq!(unknowns.len(), 1);
     assert_eq!(unknowns[0].label, "nonvacuity");
 }
+
+fn proves_lift(source: &str, model: &str) {
+    let program = spock_types::load_abstract("lift.spock", source, Some(model)).unwrap();
+    let options = ProveOptions {
+        timeout: std::time::Duration::from_secs(5),
+        no_cache: true,
+        ..Default::default()
+    };
+    let report = prove(&program, &options);
+    assert_eq!(report.outcome, ProveOutcome::Proved, "{model}: {report:#?}");
+    assert!(report.proved > 0);
+}
+
+// PR 151's L0 lifts at c9e0b0d, one unbound integer per model.
+#[test]
+fn lifted_token_ring_can_choose_a_map_on_a_symbolic_domain() {
+    proves_lift(include_str!("fixtures/token_ring__six__N.spock"), "six");
+}
+
+#[test]
+fn lifted_bakery_can_choose_dependent_maps_satisfying_its_guard() {
+    proves_lift(include_str!("fixtures/bakery__two_procs__N.spock"), "two_procs");
+}
+
+#[test]
+fn lifted_fifo_can_choose_channels_from_a_local_comprehension() {
+    proves_lift(include_str!("fixtures/fifo__three_messages__Q_LEN.spock"), "three_messages");
+}
+
+#[test]
+fn init_can_require_a_nonconstant_map_and_still_exclude_a_valuation() {
+    let source = r#"
+const FLAG: Bool;
+struct State { x: Bool }
+impl State {
+    action init() -> State {
+        any m in maps({false, true}, {false, true}) {
+            require m[false] != m[true];
+            State { x: true }
+        }
+    }
+    action stay(self) -> State { self }
+    fn ok(self) -> Bool { self.x }
+    fn enabled(self) -> Bool { FLAG }
+}
+model good { init = State::init; next = State::stay; invariants = [State::ok]; deadlock = false; }
+model bad { ..good; constraints = [State::enabled]; }
+"#;
+    assert_eq!(run(source, "good").outcome, ProveOutcome::Proved);
+    assert_eq!(empty(&run(source, "bad")), "no initial state when FLAG = false");
+}
