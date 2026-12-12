@@ -1,0 +1,210 @@
+# Proposed public guarantees · #86
+
+**Draft for Josh Vera. No sign-off.** Vrai `c3ce108c7e980d62400bcb0543adba4910813ad7`.
+
+C1 distinguishes safety from specific failures. C2 gives stabilization under weak fairness.
+C3 maps fair runs and identifies when they exist. C4 defines the accepted source model.
+C5 transfers safety from checked IR. C6 transfers invariants and, with progress assumptions,
+liveness. C7 rules out false alarms for simulated drivers. C8 records historical bounded
+redb checks against a store that permits arbitrary recovery values.
+
+**Reading order for Josh.** Start with C4 and C5 to fix the meaning of the inputs, then
+read C1–C3 and C6–C7. Revisit C8 after the corrected certificate evidence arrives.
+The bold sentences are proposed copy. The evidence below supplements the
+[reading packet](headline-claims.md). Only a human can sign [REVIEW.md](../../REVIEW.md).
+
+Lean paths start in [Pipeline](../../formal/Pipeline/Pipeline), except T/ for
+[TypedTLA](../../formal/TypedTLA/TypedTLA) and E/ for [Composed](../../formal/Composed/Composed).
+Other paths start at the repository root.
+File-level verdicts below are in `Surface/Verify.lean`. They depend on the chosen front end
+(C4), the Lean kernel and the stated evaluation semantics. Compiled source elaboration
+and search via `native_decide` also trust the Lean compiler and the axiom it adds per result,
+even for a kernel-oriented checker. CI comparisons below describe existing evidence,
+not fresh runs or proofs about the Rust compiler, cache or search.
+
+## C1 · Safety and failures
+
+**For each model with a Lean safety theorem, invariants hold throughout its reachable
+states under the stated constraints, while identifying a particular violation or deadlock
+requires separate evidence.**
+
+- `ElabSafe` requires acceptance and a plain model (no state or step constraints, step
+  properties or terminal predicate). In `Model.lean`, `Safe` requires true assumptions,
+  error-free nonempty initialization, error-free stepping and true invariants, including
+  generated type checks, from init through next or stutter. `NotDead` requires a raw
+  successor only with deadlock checking on. A self-loop suffices. `Rep.lean`'s `rep_sound`
+  needs a covering representation whose checks pass throughout.
+- `ElabSafeC` uses `Constrained.lean`'s `SafeC`. Only admitted states expand. Constraint
+  evaluation must succeed, excluded initial states and excluded targets must
+  satisfy invariants, and changing steps must satisfy step properties. With deadlock
+  checking on, `Quiet` permits an empty raw successor list only at a true terminal predicate.
+- `ElabUnsafe` requires acceptance, plainness and `¬ Safe`. Like `Replay.lean`'s
+  `refuteB_sound`, this alone gives no cause. A failed assumption or empty
+  initialization also defeats safety.
+  Successful replay can establish an indexed false invariant (`replay_violation`),
+  evaluation failure (`replay_error`) or enabled deadlock checking and an error-free
+  empty next list at a trace endpoint (`replay_deadlock`).
+- `Proofs/Elab.lean` contrasts one and two processes in lost update. The Rust/Lean
+  verdict differential includes the overwritten booking in `ci/verdicts_quick.txt`.
+  CI selection alone gives no theorem and a Rust diagnostic needs its own witness.
+
+## C2 · Stabilization
+
+**For a plain model with a Lean stabilization theorem, the named predicate eventually
+stays true on every run weakly fair to the whole next action.**
+
+`ElabStab` includes safety. `Surface/Tr/Full.lean`'s `trFull` selects
+`eventually(always(q))` under exactly `[weakly_fair(next)]`. In `Live.lean`, `Stab`
+starts at init, allows next or stutter and requires evaluation to return true at
+every position from some point on. By `T/Temporal.lean`'s `WeakFair`, if a
+state-changing next step is continuously enabled from some point, infinitely many
+state-changing steps must occur. This promises neither scheduling of each action
+nor unconditional termination.
+
+`Proofs/ElabNative.lean`'s `tokenRingSixStab` and the six-node `stab` comparison in
+`ci/props_expected.txt` illustrate the claim. `ElabNotStab` asserts failure of
+stabilization for an accepted plain instance. An inconclusive search does not.
+`ElabLeadsToFC` separately covers response at or after a trigger under constrained
+action fairness. See C4 for aggregate properties.
+
+## C3 · Refinement and existence
+
+**Lean refinement maps every fair model run to a fair specification run, and machine
+closure ensures such runs exist when the model admits an initial state.**
+
+- `ElabRefines` requires a plain model and spec. In `Refine.lean`, `ClosedRefines`
+  combines safety, machine closure and a mapping that evaluates at every position,
+  preserving spec initialization, steps or stutters and fairness. `ImagesOk` adds
+  error-free spec initialization and stepping on reachable images. Safety supplies
+  the initial state for `ClosedRefines.nonvacuous`. `MachineClosure.lean` defines
+  `MachineClosed` by fair extension of every finite prefix from init via next or stutter.
+- `ElabRefinesC` requires a plain spec. In `Constrained.lean`, `ConstrainedRefines`
+  combines `SafeC`, `MachineClosedC` and `RefinesC`. Every admitted finite prefix must
+  extend fairly. `Fair.onC` restricts even enabledness to admitted steps.
+  `SimOut` additionally maps all outgoing raw steps from reachable admitted states
+  to spec steps or stutters, including exits. No whole-run guarantee follows outside
+  the constraints. `ConstrainedRefines.nonvacuous` separately needs `∃ s, M.InitC s`.
+  Raw initialization alone can leave every state excluded.
+- `ci/refines_expected.txt` and `ci/wrong_answers.sh` distinguish the phantom fairness
+  failure from two controls. `Proofs/ConstrainedRefine.lean`'s `pruned_fairC` and
+  `pruned_engine_none` show why unrestricted enabledness can change the answer.
+
+## C4 · Source meaning after #127
+
+**For an ordinary model accepted from an exported source graph, Lean establishes
+that the translated model is well typed and supplies the meaning used for verdicts.**
+
+In `Surface/Tr/Accept.lean`, `accept_iff` requires an entry file, successful front-end
+checking and resolution, full typed translation and the applicable handle discipline.
+`accept_typed` gives the model's typing derivation. In `Surface/Tr/Reading.lean`,
+`tr_meaning_of_accept` identifies the result, stripped of typing evidence, with
+`Frontend.tr`'s ordinary meaning. Refinement and effect readings have separate paths.
+Parsing or checking alone cannot establish acceptance. Trust the Rust parser, graph
+export and provenance of generated `Surface/GenG` inputs, and the translator and
+Typed TLA evaluator as definitions of meaning. Typing cannot establish fidelity to Rust.
+
+`Surface/Tr/Model.lean`'s `fairOf` can fall back to an empty list. In
+`Surface/Tr/Full.lean`, `ignoredOf` flags unmodelled fairness and property gaps.
+The ordinary reading also lists settings such as symmetry, expect, view and log as
+ignored and handles refinement separately. `Surface/Tr/Refine.lean`'s `trRefine`
+rejects ignored fairness. An individual property may pass despite a failed invariant or
+unsupported sibling. `checkElabProps_sound` gives `ElabProps` with complete
+property and fairness coverage, no state or step constraints, safety, machine closure
+and all translated properties holding on fair runs. Safety alone allows gaps.
+
+The mixed and unclosed fixtures in `formal/Pipeline/scripts/temporal.spock` exercise
+these boundaries. `ci/elabdiff.py` compares elaboration against exported IR on bounded
+reachable states and samples. Refusals and inconclusive comparisons supply no agreement.
+
+## C5 · Lowering
+
+**When Lean accepts a lowering pair, safety of the exported IR in Lean's IR semantics
+implies safety of the typed model under its constraints.**
+
+`Lowering/Check.lean` lines 50–61 give `checkLowering_sound`. Both a successful
+`checkLowering` (context construction, lift and model comparison) and `IRSafe c`
+are required to conclude `SafeC E`, equivalent to plain safety on plain models.
+In `Lowering/Verdict.lean`, `IRSafe` covers assumptions, successful nonempty
+initialization and local checks over IR reachability. `IRLocal` includes only the
+model's own step properties. Neither reverse transfer nor transfer of reported IR
+violations follows.
+
+`ci/lowercheck_proved.txt` lists 188 expected acceptances at this base. Refusals
+and matches from the experimental normalizer have no such guarantee. Applying this to
+a file relies on pairing its actual exports. `ci/walkdiff.py` samples Rust walks
+against Lean. Neither those comparisons nor Rust printing `ok` establishes `IRSafe`.
+
+## C6 · Changing handlers
+
+**A conforming handler preserves proved workload invariants and finite refinement
+prefixes, while fair refinement and temporal properties require additional progress
+and observation hypotheses.**
+
+`FxVerify.lean`'s `FxSafe.transfers` requires well-formedness, safety after handler
+substitution and the reachable commit rule
+(`Committed` in `FxCommit.lean` excludes stranded operations). For each behavior under the replacement,
+every workload invariant evaluates to true throughout. `FxModel.lean`'s `Conforms`
+relates initial handler states and requires `E/Effects.lean`'s `HSim`. Every successful
+replacement operation from related states must have a model match with the same
+result and related successors. Failures and progress need no such match.
+`FxRefines.transfers` uses closed refinement of the substituted model with the same
+well-formedness and commit conditions. Each finite prefix maps into a fair spec run
+that may depend on the prefix.
+
+In `FxLive.lean`, `FxRefines.transfers_fair` gives one fair match up to stuttering.
+It adds `FxFair` (well-formed fairness actions and reachable sub-action inclusion),
+`Sees` (views agree for equal workloads related to the same model handler state)
+and `Served` (visible service for continuously enabled weak or repeatedly enabled
+strong actions, measured via related model worlds). `FxProps.transfers` requires
+conformance, those view and service conditions and `FxProps`, including guarded properties
+proved on the substituted model.
+
+The effect differential in `ci/elabdiff.py` uses `ci/effects_expected.txt`
+for bag, FIFO, lossy and mutant cases.
+`Proofs/ElabFx.lean`'s `tokenRingLive_needs_served` exhibits starvation.
+Separate successes establish neither cross-handler simulation nor real driver progress.
+
+## C7 · Trace replay
+
+**When Lean replay answers on a log produced under the driver simulation hypotheses,
+its possible endpoints include a model state related to the driver's final state.**
+
+`E/EffectAttemptDriver.lean`'s `verdict_skips` requires related starts, handler
+simulation, action simulation (`PSim` in `E/Effects.lean`) for every label, equal
+views on related states and a driver execution explaining the lines. Each continued
+failed attempt must preserve the relation to the unchanged model state
+(`GapSim` in `E/EffectHidden.lean` with `Skip` in `E/EffectAttempt.lean` and equality).
+With a shared injective event encoding, `E/EffectReplay.lean`'s `verdict_exact`
+characterizes returned endpoints exactly by model steps matching labels, wire
+operations and supplied observations. Fuel exhaustion gives no answer.
+`E/EffectAnswer.lean`'s `verdict_answers` covers listed, loop-free actions and handlers.
+
+[F0022](../F0022-in-process-driving.md) reports matching cache traces across four
+bindings for 100 seeds on each of two models. This cannot establish Rust conformance,
+absence of false acceptance of real executions, complete transport or full trace
+termination. Without an explicit end marker (#159), a truncated stream can look complete.
+
+## C8 · Historical redb evidence
+
+**Historical Lean certificate checks covered bounded redb models against a two-key
+store whose crash rule permits recovery of an arbitrary pair of values.**
+
+At testbed [4fe6f53](https://github.com/joshvera/conformance-testbed/tree/4fe6f535acebe1cfb04239606b2497d62ad8f519/specs/redb),
+`store.spock` updates both keys together. Durable commits and integrity checks update
+`dur`, halt preserves it and open restores it. But `next` supplies arbitrary values
+to `crash`, which can retain the old pair or install those values without identifying
+an interrupted write. In `redb.spock`, `as_store` reads history at the primary or
+recovered index. The eviction-enabled `cert` declares refinement with three versions
+and deadlock checking disabled throughout.
+
+The [historical report](https://github.com/joshvera/conformance-testbed/blob/4fe6f535acebe1cfb04239606b2497d62ad8f519/eval/redb/README.md)
+records pre-eviction checks at testbed `ea85613` and `3012440`. It calls the
+three-version Reorder case `cert_noevict` (then named `cert`) and also reports
+`cert_strict` (both with three values) and `cert5` (five versions, two values).
+Two wrong mappings failed.
+Separately, at `8ccdb07`, neither set of 4,800 clean Reorder walks was rejected.
+The default and small caches exposed 21 and 22 of 22 seeded faults respectively.
+These observations and bounded checks establish no general crash guarantee for redb.
+The packet records that even a torn store passed. Testbed #44 (`327384b`) subsequently
+exposed the interrupted write in the down state and tightened the page-write rule.
+The corrected certificate rerun belongs to `redb8` and remains pending. No historical pass carries over.
