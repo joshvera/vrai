@@ -334,6 +334,146 @@ model live {
         self.snapshot.write_text("")
         self.compare(base, "stale ci/props_inventory")
 
+    def generate(self):
+        subprocess.run([sys.executable, DIFF, "props-inventory", "--write"], cwd=self.root,
+                       check=True)
+
+    def record_run(self, path):
+        """Feed the generated inventory the ordinary differential's real model rows."""
+        import argparse
+        import elabdiff
+        import props
+
+        graphs = self.root / "src"
+        graphs.mkdir(exist_ok=True)
+        data = subprocess.check_output([EXPORT, path], cwd=self.root)
+        (graphs / (elabdiff.stem(path) + ".json")).write_bytes(data)
+        args = argparse.Namespace(pipeline=str(PIPELINE), spock=self.root, ast=graphs,
+                                  exporter=EXPORT, spock_bin=SPOCK)
+        models = props.inventory(args, elabdiff.stem)
+        rows = [" | ".join([m.key, *row]) for m in models.values()
+                for row in props.observe(args, m, "run")]
+        self.expected.write_text("\n".join(rows) + "\n")
+        self.generate()
+
+    def replace_binding(self, baseline):
+        from hashlib import sha256
+
+        path = "specs/cat.spock"
+        source = (ROOT / "spock" / path).read_text()
+        old = "const BOXES = 6;"
+        new = "const BOXES = 5;"
+        self.assertIn(old, source)
+        (self.root / path).write_text(source)
+        self.record_run(path)
+        held = f"{path} even_boxes | temporal State::victory | {HELD}"
+        self.assertIn(held, self.expected.read_text())
+        if baseline == "bootstrap":
+            # PR 178 has a model ledger but no headline snapshot.
+            self.snapshot.unlink()
+            self.notes.unlink()
+        elif baseline == "legacy":
+            # The reviewed snapshot retained names and statuses but no bindings.
+            self.snapshot.write_text(
+                "# claims | entry model | requested property | Lean | Rust | gaps\n" +
+                "".join(f"C2,C4 | {path} {model} | temporal State::victory | checked | checked | antecedent\n"
+                        for model in ("even_boxes", "odd_boxes")))
+        base = self.baseline()
+        self.notes.write_text("")
+        (self.root / path).write_text(source.replace(old, new))
+        self.record_run(path)
+        self.assertIn(held, self.expected.read_text())
+        key = f"{path} even_boxes bindings={sha256(old.encode()).hexdigest()} | temporal State::victory"
+        result = subprocess.run([sys.executable, DIFF, "props-inventory", "--base", base],
+                                cwd=self.root, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0, "six boxes disappeared with unchanged verdicts")
+        for cid in ("C2", "C4"):
+            self.assertIn(f"unexplained loss: {cid} | {key} | both | removed", result.stderr)
+        self.notes.write_text("".join(f"{c} | {key} | both | removed | reduced bound | #175\n"
+                                      for c in ("C2", "C4")))
+        self.refresh_and_check(base)
+
+    def test_same_name_binding_change_from_bootstrap(self):
+        self.replace_binding("bootstrap")
+
+    def test_same_name_binding_change_from_legacy_snapshot(self):
+        self.replace_binding("legacy")
+
+    def test_same_name_binding_change_from_inventory(self):
+        self.replace_binding("inventory")
+
+    def test_constrained_closure_survives_run_and_ignored_fairness(self):
+        self.fixture()
+        source = self.root / "specs/check.spock"
+        source.write_text(source.read_text().replace("model live {", """
+model plain {
+    init = State::init;
+    next = State::idle;
+    properties = [State::goal];
+}
+model live {
+    constraints = [State::off];""") + """
+model ignored {
+    ..live;
+    fairness = [weakly_fair(State::idle, changes: |s: State| s.b)];
+}
+""")
+        self.record_run("specs/check.spock")
+        rows = self.snapshot.read_text().splitlines()
+        self.assertIn(" | constraints not supported | ok", self.expected.read_text())
+        self.assertIn(" | fairness not modelled | ok", self.expected.read_text())
+        for model in ("plain", "live", "ignored"):
+            with self.subTest(model=model):
+                row, = [r for r in rows if f"specs/check.spock {model} | temporal" in r]
+                self.assertEqual("constrained closure" in row, model != "plain", row)
+
+    def cached_tree(self):
+        from test_memo import keys
+
+        self.fixture()
+        self.record_run("specs/check.spock")
+        self.baseline()
+        return keys(self.root, "pipeline")
+
+    def check_memo_hit(self, original, expected_error):
+        from test_memo import keys
+
+        self.baseline()
+        self.assertEqual(keys(self.root, "pipeline"), original)
+        # A hit skips build. Replay the inventory commands before the lookup,
+        # using the workflow's actual baseline and this fixture's Git history.
+        workflow = (ROOT / ".github/workflows/pipeline.yml").read_text()
+        before_lookup = workflow.split("  memo:\n", 1)[1].split("      - id: memo", 1)[0]
+        failures = []
+        for line in before_lookup.splitlines():
+            if line.strip().startswith("run: python3 ci/elabdiff.py props-inventory "):
+                args = line.split("props-inventory ", 1)[1].split()
+                result = subprocess.run([sys.executable, DIFF, "props-inventory", *args],
+                                        cwd=self.root, capture_output=True, text=True)
+                if result.returncode:
+                    failures.append(result.stderr)
+        self.assertIn(expected_error, "".join(failures), "memo hit accepted invalid coverage")
+        self.assertIn("fetch-depth: 2", before_lookup)
+
+    def test_pipeline_memo_revert(self):
+        original = self.cached_tree()
+        added = f"{self.model} | temporal State::added"
+        source = self.root / "specs/check.spock"
+        source.write_text(source.read_text().replace("fn can_stay() -> Temporal { potentially_always",
+                                                     "fn added() -> Temporal { always")
+                         .replace("[State::goal]", "[State::goal, State::added]"))
+        self.record_run("specs/check.spock")
+        self.assertIn(f"{added} | {HELD}", self.expected.read_text())
+        self.baseline()
+        self.fixture()
+        self.record_run("specs/check.spock")
+        self.check_memo_hit(original, f"unexplained loss: C2 | {added} | both | removed")
+
+    def test_pipeline_memo_manifest_only(self):
+        original = self.cached_tree()
+        self.items.write_text(self.items.read_text().replace('items=["Stab"]', 'items=[]'))
+        self.check_memo_hit(original, "C2: missing inventory scope")
+
     def explain_refusal(self):
         return "".join(f"{cid} | {self.key} | lean | refused | unsupported operator | #175\n"
                        for cid in ("C2", "C4"))

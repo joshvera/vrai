@@ -1,5 +1,6 @@
 # One line per lost claim, request and tier. Copy the key from the CI failure.
-# claim | entry model | kind qualified-name | tier | loss | reason | issue
+# claim | entry model [bindings=SHA256] | kind qualified-name | tier | loss | reason | issue
+# For a changed binding, name the removed instance with its old full fingerprint.
 # tier = lean or rust for refused/unknown/omitted, both for a removed request.
 # Use a concrete reason and a local issue number (#123). Only new entries
 # relative to the comparison base excuse a loss. Retire them after recovery.

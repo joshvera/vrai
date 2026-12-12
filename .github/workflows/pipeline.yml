@@ -24,6 +24,12 @@ jobs:
       artifact: ${{ steps.memo.outputs.artifact }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+      # The memo key excludes docs/review/items.toml and the parent tree.
+      # A revert can restore a passing tree while dropping a checked request.
+      - name: check headline coverage against the first parent
+        run: python3 ci/elabdiff.py props-inventory --base HEAD^1
       - id: memo
         env:
           GH_TOKEN: ${{ github.token }}
@@ -68,8 +74,6 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v5
-        with:
-          fetch-depth: 2  # Compare the reconciled property inventory with the first parent.
       - uses: ./.github/actions/pipeline-build
       # The hand translations' and elaborated models' counts against spock check: verdicts.yml.
       - name: export the corpus' syntax trees and IR with the in-tree spock
@@ -182,7 +186,7 @@ jobs:
         run: |
           (cd spock && cargo +1.97 build -q --release -p spock-cli)
           python3 ci/test_props.py
-          python3 ci/elabdiff.py props formal/Pipeline/.lake/build/bin/pipeline src spock ci/props_expected.txt --spock-bin spock/target/release/spock --exporter spock/target/release/examples/surface_ast_dump --inventory-base HEAD^1
+          python3 ci/elabdiff.py props formal/Pipeline/.lake/build/bin/pipeline src spock ci/props_expected.txt --spock-bin spock/target/release/spock --exporter spock/target/release/examples/surface_ast_dump
       - name: remember that these inputs passed (ci/memo.py)
         run: echo "${{ github.repository }} run ${{ github.run_id }} ${{ github.sha }}" > memo.txt
       - uses: actions/upload-artifact@v4

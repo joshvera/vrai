@@ -190,6 +190,8 @@ def reconcile(path, graph, raw, request, census, ir, declared, laws):
     if request["bindings"]:
         values = [raw[lo:hi] for lo, hi in request["bindings"]]
         settings += " bindings=" + sha256(b"\0".join(values)).hexdigest()
+    if request["constrained"]:
+        settings += " constrained"
     if name in declared:
         # Cases omitted by the limit belong to the parent, even if *no*
         # generated model exists. Never infer generation from a suffix alone.
@@ -423,6 +425,15 @@ def corpus_claims(model, kind):
         yield "C10"
 
 
+def model_instance(model, settings):
+    bindings = [field for field in settings.split() if field.startswith("bindings=")]
+    if not bindings:
+        return model
+    require(len(bindings) == 1 and re.fullmatch(r"bindings=[0-9a-f]{64}", bindings[0]),
+            f"{model}: invalid bindings fingerprint")
+    return f"{model} {bindings[0]}"
+
+
 def headline_inventory(ledger, manifest, bootstrap=False):
     claims, external = claim_scopes(manifest)
     rows = []
@@ -442,13 +453,14 @@ def headline_inventory(ledger, manifest, bootstrap=False):
             ids = [external[model]]
             gaps.append("legacy effects")
         else:
-            _, verdict, _ = ledger[model, "model"]
+            settings, _, _ = ledger[model, "model"]
             ids = sorted(corpus_claims(model, kind), key=lambda cid: int(cid[1:]))
             require(set(ids) <= claims.keys(), f"{model} {prop}: missing headline in {ITEMS}")
             if kind == "temporal":
                 gaps.append("antecedent")
-            if verdict == "unsupported:constraints not supported":
+            if "constrained" in settings.split():
                 gaps.append("constrained closure")
+            model = model_instance(model, settings)
         statuses = [STATUS[s.partition(":")[0]] for s in (lean, rust)]
         for cid in ids:
             for counter, status in zip(counts[cid], statuses):
@@ -472,7 +484,7 @@ def headline_inventory(ledger, manifest, bootstrap=False):
         totals = [" ".join(str(c[s]) for s in ("checked", "refused", "unknown", "omitted"))
                   for c in tiers]
         lines.append(" | ".join([f"# {cid}", str(n), *totals, SCOPES[cid]]))
-    lines.append("# claims | entry model | requested property | Lean | Rust | gaps")
+    lines.append("# claims | entry model [bindings=SHA256] | requested property | Lean | Rust | gaps")
     return "\n".join(lines + rows) + "\n"
 
 
@@ -482,10 +494,12 @@ def records(data):
             yield [s.strip() for s in line.split("|")]
 
 
-def dispositions(data):
+def dispositions(data, legacy_ledger=None):
     results = []
     for ids, model, prop, lean, rust, _ in records(data):
         require(lean in STATUS.values() and rust in STATUS.values(), f"bad status for {model} {prop}")
+        if legacy_ledger is not None and not model.startswith("testbed@"):
+            model = model_instance(model, legacy_ledger[model, "model"][0])
         for cid in ids.split(","):
             results.append(((cid, model, prop), (lean, rust)))
     require(results, "empty property inventory")
@@ -506,7 +520,7 @@ def explanations(data):
 
 def check_losses(previous, current, notes):
     losses = []
-    for key, before in dispositions(previous).items():
+    for key, before in previous.items():
         if key not in current:
             losses.append((*key, "both", "removed"))
             continue
@@ -525,15 +539,22 @@ def inventory_baseline(root, base):
 
     require(base and base.strip(), "empty comparison base")
     rev = git("rev-parse", "--verify", "--end-of-options", base + "^{commit}").strip()
+
+    def base_ledger():
+        path = f"{rev}:ci/props_expected.txt"
+        return parse_expectations(path, None, git("show", path).splitlines())
+
     if git("ls-tree", rev, "--", INVENTORY):
-        return git("show", f"{rev}:{INVENTORY}"), explanations(git("show", f"{rev}:{EXPLANATIONS}"))
+        snapshot = git("show", f"{rev}:{INVENTORY}")
+        # The first snapshot omitted bindings. Recover only its instance names
+        # from the same revision, retaining the historical scopes and outcomes.
+        legacy = base_ledger() if "# claims | entry model | requested property" in snapshot else None
+        return dispositions(snapshot, legacy), explanations(git("show", f"{rev}:{EXPLANATIONS}"))
 
     # First rollout only. Protect the merged PR 178 rows too.
     require(not git("log", "-1", "--format=%H", rev, "--", INVENTORY), "missing base inventory")
-    path = f"{rev}:ci/props_expected.txt"
-    ledger = parse_expectations(path, None, git("show", path).splitlines())
     manifest = tomllib.loads(git("show", f"{rev}:{ITEMS}"))
-    return headline_inventory(ledger, manifest, bootstrap=True), {}
+    return dispositions(headline_inventory(base_ledger(), manifest, bootstrap=True)), {}
 
 
 def check_inventory(path, ledger, base, write=False):

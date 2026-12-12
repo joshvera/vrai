@@ -15,35 +15,35 @@
 # C8 | 1 | 0 0 0 1 | 0 0 0 1 | pinned redb model
 # C9 | 8 | 0 0 0 8 | 0 0 0 8 | pinned raft-rs models
 # C10 | 4 | 1 0 0 3 | 1 0 0 3 | pinned consensus, byte-identical to specs/consensus.spock
-# claims | entry model | requested property | Lean | Rust | gaps
-C1,C4,C5,C6 | examples/effects/token_ring.spock bag | invariant State::at_most_one | omitted | omitted | -
-C1,C4,C5,C6 | examples/effects/token_ring.spock fifo | invariant State::at_most_one | omitted | omitted | -
-C1,C4,C5,C6 | examples/effects/token_ring.spock live | invariant State::at_most_one | omitted | omitted | -
-C3,C4,C6 | examples/effects/token_ring.spock live | refinement examples/effects/ring_spec.spock::refines ring_spec::main via State::as_spec | omitted | omitted | -
-C1,C4,C5,C6 | examples/effects/token_ring.spock lossy | invariant State::at_most_one | omitted | omitted | -
+# claims | entry model [bindings=SHA256] | requested property | Lean | Rust | gaps
+C1,C4,C5,C6 | examples/effects/token_ring.spock bag bindings=72cef1372188a9935f81d41e3ddfe8e30b9fe676f32795eb6c4a3866893674e9 | invariant State::at_most_one | omitted | omitted | -
+C1,C4,C5,C6 | examples/effects/token_ring.spock fifo bindings=72cef1372188a9935f81d41e3ddfe8e30b9fe676f32795eb6c4a3866893674e9 | invariant State::at_most_one | omitted | omitted | -
+C1,C4,C5,C6 | examples/effects/token_ring.spock live bindings=72cef1372188a9935f81d41e3ddfe8e30b9fe676f32795eb6c4a3866893674e9 | invariant State::at_most_one | omitted | omitted | -
+C3,C4,C6 | examples/effects/token_ring.spock live bindings=72cef1372188a9935f81d41e3ddfe8e30b9fe676f32795eb6c4a3866893674e9 | refinement examples/effects/ring_spec.spock::refines ring_spec::main via State::as_spec | omitted | omitted | -
+C1,C4,C5,C6 | examples/effects/token_ring.spock lossy bindings=72cef1372188a9935f81d41e3ddfe8e30b9fe676f32795eb6c4a3866893674e9 | invariant State::at_most_one | omitted | omitted | -
 C2,C4 | examples/lease_deadline.spock one_change | temporal State::respond_in_one | refused | unknown | antecedent
 C2,C4 | examples/lease_deadline.spock two_changes | temporal State::respond_in_time | refused | checked | antecedent
-C1,C4,C5 | examples/museum_capacity.spock open_door | invariant State::fits | omitted | omitted | -
-C1,C4,C5 | examples/museum_capacity.spock ticketed_entry | invariant State::fits | omitted | omitted | -
-C1,C4,C5 | examples/natural_stock.spock lost_unit | invariant State::conservation | omitted | omitted | -
-C1,C4,C5 | examples/natural_stock.spock lost_unit | invariant State::within_stock | omitted | omitted | -
-C1,C4,C5 | examples/natural_stock.spock two_units | invariant State::conservation | omitted | omitted | -
-C1,C4,C5 | examples/natural_stock.spock two_units | invariant State::within_stock | omitted | omitted | -
+C1,C4,C5 | examples/museum_capacity.spock open_door bindings=4dc97e8578647e581c272682dc315c1fba511e3eaea00fb289f33daaa76330f5 | invariant State::fits | omitted | omitted | -
+C1,C4,C5 | examples/museum_capacity.spock ticketed_entry bindings=7483c0e0c19417e618fd4a9c1dd273853a7b0f05e67701b953f72d0016da7884 | invariant State::fits | omitted | omitted | -
+C1,C4,C5 | examples/natural_stock.spock lost_unit bindings=8833bbe9812583d2d1afd2eaa7238cebd34bdd924d0944aeec8c377bb07a6f28 | invariant State::conservation | omitted | omitted | -
+C1,C4,C5 | examples/natural_stock.spock lost_unit bindings=8833bbe9812583d2d1afd2eaa7238cebd34bdd924d0944aeec8c377bb07a6f28 | invariant State::within_stock | omitted | omitted | -
+C1,C4,C5 | examples/natural_stock.spock two_units bindings=8833bbe9812583d2d1afd2eaa7238cebd34bdd924d0944aeec8c377bb07a6f28 | invariant State::conservation | omitted | omitted | -
+C1,C4,C5 | examples/natural_stock.spock two_units bindings=8833bbe9812583d2d1afd2eaa7238cebd34bdd924d0944aeec8c377bb07a6f28 | invariant State::within_stock | omitted | omitted | -
 C2,C4 | examples/recovery_routes.spock can_wait_forever | temporal State::can_wait | refused | checked | antecedent
 C2,C4 | examples/recovery_routes.spock every_site_recoverable | temporal State::routes_exist | refused | checked | antecedent
 C2,C4 | examples/recovery_routes.spock recovery_not_inevitable | temporal State::must_recover | refused | unknown | antecedent
 C2,C4 | examples/reset_cause.spock same_open_reader | temporal State::two_ways_to_close | refused | checked | antecedent
 C1,C4,C5 | examples/reset_cause.spock seek_completion | invariant State::no_completion | omitted | omitted | -
 C1,C4,C5 | examples/reset_cause.spock seek_withdrawal | invariant State::no_withdrawal | omitted | omitted | -
-C2,C4 | examples/retry_delivery.spock fair_coin | temporal State::delivery_guaranteed | refused | checked | antecedent
-C2,C4 | examples/retry_delivery.spock scheduler_can_refuse | temporal State::delivery_guaranteed | refused | unknown | antecedent
-C1,C4,C5 | examples/seat_reservations.spock booking_overwritten | step_property State::bookings_kept | omitted | omitted | -
-C1,C4,C5 | examples/seat_reservations.spock first_booking_wins | step_property State::bookings_kept | omitted | omitted | -
-C2,C4,C7 | examples/sensor_trace.spock stale_at_start | temporal State::starts_empty | refused | unknown | antecedent
-C1,C4,C5 | examples/sequence_window.spock clamped_sequence | step_property State::sequence_advances | omitted | omitted | -
-C1,C4,C5 | examples/sequence_window.spock wrap_safe | step_property State::sequence_advances | omitted | omitted | -
-C2,C4 | examples/signed_release.spock reviewed_release | temporal State::review_precedes_release | refused | checked | antecedent
-C2,C4 | examples/signed_release.spock unsigned_release | temporal State::review_precedes_release | refused | unknown | antecedent
+C2,C4 | examples/retry_delivery.spock fair_coin bindings=c4e26732032d2f672443a2bfa2a9bf7062e43724946f9fea9c885f0ced0f5123 | temporal State::delivery_guaranteed | refused | checked | antecedent
+C2,C4 | examples/retry_delivery.spock scheduler_can_refuse bindings=6b6179d3b051e8aaaf702fff0a412a4491dacdd2695edfc23fc964d21f489a38 | temporal State::delivery_guaranteed | refused | unknown | antecedent
+C1,C4,C5 | examples/seat_reservations.spock booking_overwritten bindings=72bdf57020cb9bc4bd36eeebe241f09f617a3726ec6fa6e539ab6e51acc3f2ad | step_property State::bookings_kept | omitted | omitted | -
+C1,C4,C5 | examples/seat_reservations.spock first_booking_wins bindings=06d0ad7c5d618812889629007a966c057ee41361243425af112ef0ee2e2a69b5 | step_property State::bookings_kept | omitted | omitted | -
+C2,C4,C7 | examples/sensor_trace.spock stale_at_start bindings=d7d1a700236f1aa38b9e18d58b3be55f813d3881db8425f8401f94cea1954ce9 | temporal State::starts_empty | refused | unknown | antecedent
+C1,C4,C5 | examples/sequence_window.spock clamped_sequence bindings=585c64894900c14d284e302504337e7d65fcc005592db060b24968e306136dce | step_property State::sequence_advances | omitted | omitted | -
+C1,C4,C5 | examples/sequence_window.spock wrap_safe bindings=47202de12e0f2bd8abd9e6e112b85a7b1d82cf8079b2ab550adaad43b2591dfb | step_property State::sequence_advances | omitted | omitted | -
+C2,C4 | examples/signed_release.spock reviewed_release bindings=1baa9313cb2310e4ee376f938c7eba7fb2b395491930eafdc9d0eb7c507d7b21 | temporal State::review_precedes_release | refused | checked | antecedent
+C2,C4 | examples/signed_release.spock unsigned_release bindings=44ae364bd688c4d5ff7ab9a6800e4cf99254fa2f187687ddc61ac3fa8ebe9321 | temporal State::review_precedes_release | refused | unknown | antecedent
 C1,C4,C5 | examples/snapshot_order.spock both_orders_reachable | step_property State::held_stays_put | omitted | omitted | -
 C2,C4 | examples/snapshot_order.spock both_orders_reachable | temporal State::both_orders | refused | checked | antecedent
 C1,C4,C5 | examples/snapshot_order.spock seek_capture_first | invariant State::no_capture_first | omitted | omitted | -
@@ -51,528 +51,528 @@ C1,C4,C5 | examples/snapshot_order.spock seek_capture_first | step_property Stat
 C1,C4,C5 | examples/snapshot_order.spock seek_publish_first | invariant State::no_publish_first | omitted | omitted | -
 C1,C4,C5 | examples/snapshot_order.spock seek_publish_first | step_property State::held_stays_put | omitted | omitted | -
 C1,C4,C5 | examples/snapshot_order.spock two_views | step_property State::held_stays_put | omitted | omitted | -
-C1,C4,C5 | examples/stock_ledger.spock conserved | invariant State::conservation | omitted | omitted | -
-C1,C4,C5 | examples/stock_ledger.spock conserved | invariant State::within_stock | omitted | omitted | -
-C1,C4,C5 | examples/stock_ledger.spock lost_unit | invariant State::conservation | omitted | omitted | -
-C1,C4,C5 | examples/stock_ledger.spock lost_unit | invariant State::within_stock | omitted | omitted | -
+C1,C4,C5 | examples/stock_ledger.spock conserved bindings=e1fd4d79663017eb94a5054c98c5061806f6ab498ebd88dea6e62ef63bb73b70 | invariant State::conservation | omitted | omitted | -
+C1,C4,C5 | examples/stock_ledger.spock conserved bindings=e1fd4d79663017eb94a5054c98c5061806f6ab498ebd88dea6e62ef63bb73b70 | invariant State::within_stock | omitted | omitted | -
+C1,C4,C5 | examples/stock_ledger.spock lost_unit bindings=6f05c5ec26deb2b866895ad57060e751c85a1f3d8b943fdc49c89b7885ea87ac | invariant State::conservation | omitted | omitted | -
+C1,C4,C5 | examples/stock_ledger.spock lost_unit bindings=6f05c5ec26deb2b866895ad57060e751c85a1f3d8b943fdc49c89b7885ea87ac | invariant State::within_stock | omitted | omitted | -
 C2,C4 | examples/tide_ferry.spock recurring_windows | temporal State::eventually_across | checked | checked | antecedent
 C2,C4 | examples/tide_ferry.spock windows_missed | temporal State::eventually_across | unknown | unknown | antecedent
-C1,C4,C5 | examples/write_options.spock seek_changed | step_property State::no_pair_after_changed | omitted | omitted | -
-C1,C4,C5 | examples/write_options.spock seek_equal | step_property State::no_pair_after_equal | omitted | omitted | -
-C1,C4,C5 | examples/write_options.spock seek_normal | invariant State::no_eviction | omitted | omitted | -
-C1,C4,C5 | examples/write_options.spock seek_quiet | invariant State::no_eviction | omitted | omitted | -
-C1,C4,C5 | specs/aba_asyn_byz.spock four | invariant State::type_ok | omitted | omitted | -
-C2,C4 | specs/aba_asyn_byz.spock four | temporal State::agreement_ltl | omitted | omitted | antecedent
-C2,C4 | specs/aba_asyn_byz.spock four | temporal State::corr_ltl | omitted | omitted | antecedent
-C2,C4 | specs/aba_asyn_byz.spock four | temporal State::unforg_ltl | omitted | omitted | antecedent
-C1,C4,C5 | specs/acp_nb.spock abort_implies_no_vote | invariant State::abort_implies_no_vote | omitted | omitted | -
-C2,C4 | specs/acp_nb.spock all_abort | temporal State::all_abort | unknown | unknown | antecedent
-C2,C4 | specs/acp_nb.spock all_commit | temporal State::all_commit | unknown | unknown | antecedent
-C2,C4 | specs/acp_nb.spock decision_reached_no_fault | temporal State::decision_reached_no_fault | unknown | unknown | antecedent
-C1,C4,C5 | specs/acp_nb.spock stronger_ac3_1 | invariant State::stronger_ac3_1 | omitted | omitted | -
-C1,C4,C5 | specs/acp_nb.spock two_participants | invariant State::ac1 | omitted | omitted | -
-C1,C4,C5 | specs/acp_nb.spock two_participants | invariant State::ac2 | omitted | omitted | -
-C1,C4,C5 | specs/acp_nb.spock two_participants | invariant State::ac3_1 | omitted | omitted | -
-C1,C4,C5 | specs/acp_nb.spock two_participants | step_property State::ac4_alt | omitted | omitted | -
-C2,C4 | specs/acp_nb.spock two_participants | temporal State::ac3_2 | checked | checked | antecedent
-C2,C4 | specs/acp_nb.spock two_participants | temporal State::ac5 | checked | checked | antecedent
-C1,C4,C5 | specs/acp_nb_wrong.spock two_participants | invariant State::ac1 | omitted | omitted | -
-C1,C4,C5 | specs/acp_sb.spock abort_implies_no_vote | invariant State::abort_implies_no_vote | omitted | omitted | -
-C2,C4 | specs/acp_sb.spock ac5 | temporal State::ac5 | unknown | unknown | antecedent
-C2,C4 | specs/acp_sb.spock decision_reached_no_fault | temporal State::decision_reached_no_fault | unknown | unknown | antecedent
-C1,C4,C5 | specs/acp_sb.spock valid | invariant State::ac1 | omitted | omitted | -
-C1,C4,C5 | specs/acp_sb.spock valid | invariant State::ac2 | omitted | omitted | -
-C1,C4,C5 | specs/acp_sb.spock valid | invariant State::ac3_1 | omitted | omitted | -
-C1,C4,C5 | specs/acp_sb.spock valid | invariant State::no_recovery | omitted | omitted | -
-C1,C4,C5 | specs/acp_sb.spock valid | invariant State::stronger_ac2 | omitted | omitted | -
-C1,C4,C5 | specs/acp_sb.spock valid | invariant State::stronger_ac3_1 | omitted | omitted | -
-C2,C4 | specs/acp_sb.spock valid | temporal State::ac3_2 | checked | checked | antecedent
-C1,C4,C5 | specs/allocator_implementation.spock three_clients | invariant State::invariant | omitted | omitted | -
-C1,C4,C5 | specs/allocator_implementation.spock three_clients | invariant State::resource_mutex | omitted | omitted | -
-C3,C4 | specs/allocator_implementation.spock three_clients | refinement specs/scheduling_allocator.spock::refines scheduling_allocator::main via State::as_scheduling | omitted | omitted | -
-C3,C4 | specs/alternating_bit.spock two_data | refinement specs/ab_correctness.spock::refines ab_correctness::main via State::as_correctness | omitted | omitted | constrained closure
-C2,C4 | specs/alternating_bit.spock two_data | temporal State::sent_leads_to_rcvd | refused | omitted | antecedent, constrained closure
-C1,C4,C5 | specs/async_termination_detection.spock four | invariant State::safe | omitted | omitted | constrained closure
-C1,C4,C5 | specs/async_termination_detection.spock four | invariant State::type_ok | omitted | omitted | constrained closure
-C2,C4 | specs/async_termination_detection.spock four | temporal State::live | refused | omitted | antecedent, constrained closure
-C2,C4 | specs/async_termination_detection.spock four | temporal State::quiescence | refused | omitted | antecedent, constrained closure
-C1,C4,C5 | specs/bakery.spock two_procs | invariant State::iinv | omitted | omitted | -
-C1,C4,C5 | specs/bakery.spock two_procs | invariant State::mutual_exclusion | omitted | omitted | -
-C1,C4,C5 | specs/barrier.spock six | step_property State::barrier_property | omitted | omitted | -
-C1,C4,C5 | specs/barriers.spock six | invariant State::flush_inv | omitted | omitted | -
-C1,C4,C5 | specs/barriers.spock six | invariant State::inv | omitted | omitted | -
-C1,C4,C5 | specs/barriers.spock six | invariant State::lock_inv | omitted | omitted | -
-C1,C4,C5 | specs/barriers.spock six | invariant State::type_ok | omitted | omitted | -
-C3,C4 | specs/barriers.spock six | refinement specs/barrier.spock::refines barrier::main via State::as_barrier | omitted | omitted | -
-C1,C4,C5 | specs/bcast_byz.spock four | invariant State::fc_constraints | omitted | omitted | -
-C1,C4,C5 | specs/bcast_byz.spock four | invariant State::type_ok | omitted | omitted | -
-C2,C4 | specs/bcast_byz.spock four | temporal State::corr_ltl | omitted | omitted | antecedent
-C2,C4 | specs/bcast_byz.spock four | temporal State::relay_ltl | omitted | omitted | antecedent
-C2,C4 | specs/bcast_byz.spock four | temporal State::unforg_ltl | omitted | omitted | antecedent
-C1,C4,C5 | specs/bcast_byz.spock no_bcast | invariant State::fc_constraints | omitted | omitted | -
-C1,C4,C5 | specs/bcast_byz.spock no_bcast | invariant State::type_ok | omitted | omitted | -
-C1,C4,C5 | specs/bcast_byz.spock no_bcast | invariant State::unforg | omitted | omitted | -
-C2,C4 | specs/bcast_byz.spock no_bcast | temporal State::corr_ltl | omitted | omitted | antecedent
-C2,C4 | specs/bcast_byz.spock no_bcast | temporal State::relay_ltl | omitted | omitted | antecedent
-C1,C4,C5 | specs/bcast_folklore.spock four | invariant State::type_ok | omitted | omitted | -
-C2,C4 | specs/bcast_folklore.spock four | temporal State::corr_ltl | omitted | omitted | antecedent
-C2,C4 | specs/bcast_folklore.spock four | temporal State::relay_ltl | omitted | omitted | antecedent
-C2,C4 | specs/bcast_folklore.spock four | temporal State::reliable_chan | omitted | omitted | antecedent
-C2,C4 | specs/bcast_folklore.spock four | temporal State::unforg_ltl | omitted | omitted | antecedent
-C1,C4,C5 | specs/binary_search.spock five_values | invariant State::inv | omitted | omitted | -
-C1,C4,C5 | specs/binary_search.spock five_values | invariant State::result_correct | omitted | omitted | -
-C1,C4,C5 | specs/binary_search.spock five_values | invariant State::type_ok | omitted | omitted | -
-C2,C4 | specs/binary_search.spock five_values | temporal State::termination | checked | checked | antecedent
-C1,C4,C5 | specs/bosco.spock four | invariant State::lemma3_0 | omitted | omitted | -
-C1,C4,C5 | specs/bosco.spock four | invariant State::lemma3_1 | omitted | omitted | -
-C1,C4,C5 | specs/bosco.spock four | invariant State::lemma4_0 | omitted | omitted | -
-C1,C4,C5 | specs/bosco.spock four | invariant State::lemma4_1 | omitted | omitted | -
-C1,C4,C5 | specs/boulanger.spock three_procs | invariant State::iinv | omitted | omitted | constrained closure
-C1,C4,C5 | specs/boulanger.spock three_procs | invariant State::mutual_exclusion | omitted | omitted | constrained closure
-C1,C4,C5 | specs/braf.spock braf | invariant State::flush_buffer_possible_when_dirty | omitted | omitted | -
-C1,C4,C5 | specs/braf.spock braf | invariant State::inv1 | omitted | omitted | -
-C1,C4,C5 | specs/braf.spock braf | invariant State::inv3 | omitted | omitted | -
-C1,C4,C5 | specs/braf.spock braf | invariant State::inv4 | omitted | omitted | -
-C1,C4,C5 | specs/braf.spock braf | invariant State::inv5 | omitted | omitted | -
-C1,C4,C5 | specs/braf.spock braf | invariant State::seek_curr_possible_when_not_dirty | omitted | omitted | -
-C1,C4,C5 | specs/braf.spock braf | invariant State::type_ok | omitted | omitted | -
-C3,C4 | specs/braf.spock braf | refinement specs/random_access_file.spock::refines raf::main via State::as_raf | omitted | omitted | -
-C1,C4,C5 | specs/braf.spock braf | step_property State::flush_buffer_correct | omitted | omitted | -
-C1,C4,C5 | specs/braf.spock braf | step_property State::flush_buffer_makes_progress | omitted | omitted | -
-C1,C4,C5 | specs/braf.spock braf | step_property State::read1_correct | omitted | omitted | -
-C1,C4,C5 | specs/braf.spock braf | step_property State::read_correct | omitted | omitted | -
-C1,C4,C5 | specs/braf.spock braf | step_property State::seek_correct | omitted | omitted | -
-C1,C4,C5 | specs/braf.spock braf | step_property State::seek_curr_restores_inv2 | omitted | omitted | -
-C1,C4,C5 | specs/braf.spock braf | step_property State::seek_establishes_inv2 | omitted | omitted | -
-C1,C4,C5 | specs/braf.spock braf | step_property State::write1_correct | omitted | omitted | -
-C1,C4,C5 | specs/braf.spock braf | step_property State::write_at_most_correct | omitted | omitted | -
-C1,C4,C5 | specs/btree.spock mc | invariant State::free_nodes_remain | omitted | omitted | -
-C1,C4,C5 | specs/btree.spock mc | invariant State::inners_must_have_last | omitted | omitted | -
-C1,C4,C5 | specs/btree.spock mc | invariant State::key_order_preserved | omitted | omitted | -
-C1,C4,C5 | specs/btree.spock mc | invariant State::keys_in_leaves_are_unique | omitted | omitted | -
-C1,C4,C5 | specs/btree.spock mc | invariant State::leaves_cant_have_last | omitted | omitted | -
-C2,C4 | specs/cat.spock even_boxes | temporal State::victory | checked | checked | antecedent
-C2,C4 | specs/cat.spock odd_boxes | temporal State::victory | checked | checked | antecedent
-C2,C4 | specs/cf1s_folklore.spock four_procs | temporal State::one_step0 | omitted | omitted | antecedent
-C2,C4 | specs/cf1s_folklore.spock four_procs | temporal State::one_step1 | omitted | omitted | antecedent
-C1,C4,C5 | specs/chameneos.spock four | invariant State::sum_met | omitted | omitted | -
-C1,C4,C5 | specs/chang_roberts.spock three | invariant State::correctness | omitted | omitted | -
-C2,C4 | specs/chang_roberts.spock three | temporal State::liveness | checked | checked | antecedent
-C1,C4,C5 | specs/checkpoint_coordination.spock failure | invariant State::safety_invariant | omitted | omitted | constrained closure
-C1,C4,C5 | specs/checkpoint_coordination.spock failure | invariant State::type_invariant | omitted | omitted | constrained closure
-C1,C4,C5 | specs/checkpoint_coordination.spock three | invariant State::safety_invariant | omitted | omitted | constrained closure
-C1,C4,C5 | specs/checkpoint_coordination.spock three | invariant State::type_invariant | omitted | omitted | constrained closure
-C1,C4,C5 | specs/cigarette_smokers.spock three_ingredients | invariant State::at_most_one | omitted | omitted | -
-C1,C4,C5 | specs/cigarette_smokers.spock three_ingredients | invariant State::type_ok | omitted | omitted | -
-C1,C4,C5 | specs/coffee_can.spock hundred_beans | step_property State::loop_invariant | omitted | omitted | -
-C1,C4,C5 | specs/coffee_can.spock hundred_beans | step_property State::monotonic_decrease | omitted | omitted | -
-C2,C4 | specs/coffee_can.spock hundred_beans | temporal State::eventually_terminates | checked | checked | antecedent
-C2,C4 | specs/coffee_can.spock hundred_beans | temporal State::termination_hypothesis | refused | checked | antecedent
-C1,C4,C5 | specs/coffee_can.spock thousand_beans | step_property State::loop_invariant | omitted | omitted | -
-C1,C4,C5 | specs/coffee_can.spock thousand_beans | step_property State::monotonic_decrease | omitted | omitted | -
-C2,C4 | specs/coffee_can.spock thousand_beans | temporal State::eventually_terminates | omitted | omitted | antecedent
-C2,C4 | specs/coffee_can.spock thousand_beans | temporal State::termination_hypothesis | omitted | omitted | antecedent
-C1,C4,C5 | specs/coffee_can.spock three_thousand_beans | step_property State::loop_invariant | omitted | omitted | -
-C1,C4,C5 | specs/coffee_can.spock three_thousand_beans | step_property State::monotonic_decrease | omitted | omitted | -
-C2,C4 | specs/coffee_can.spock three_thousand_beans | temporal State::eventually_terminates | omitted | omitted | antecedent
-C2,C4 | specs/coffee_can.spock three_thousand_beans | temporal State::termination_hypothesis | omitted | omitted | antecedent
-C1,C4,C5,C10 | specs/consensus.spock inductive | invariant State::inv | omitted | omitted | -
-C1,C4,C5,C10 | specs/consensus.spock live | invariant State::inv | omitted | omitted | -
-C2,C4,C10 | specs/consensus.spock live | temporal State::success | checked | checked | antecedent
-C1,C4,C5,C10 | specs/consensus.spock three_values | invariant State::inv | omitted | omitted | -
-C1,C4,C5 | specs/crdt.spock mc | invariant State::safety | omitted | omitted | constrained closure
-C1,C4,C5 | specs/crdt.spock mc | invariant State::type_ok | omitted | omitted | constrained closure
-C2,C4 | specs/crdt.spock mc | temporal State::convergence | refused | omitted | antecedent, constrained closure
+C1,C4,C5 | examples/write_options.spock seek_changed bindings=ba4bd458203ca6e834e5ea2b86e260c6f1566d1eb8c401b4a4562e9fe5f0b9cb | step_property State::no_pair_after_changed | omitted | omitted | -
+C1,C4,C5 | examples/write_options.spock seek_equal bindings=ba4bd458203ca6e834e5ea2b86e260c6f1566d1eb8c401b4a4562e9fe5f0b9cb | step_property State::no_pair_after_equal | omitted | omitted | -
+C1,C4,C5 | examples/write_options.spock seek_normal bindings=ba4bd458203ca6e834e5ea2b86e260c6f1566d1eb8c401b4a4562e9fe5f0b9cb | invariant State::no_eviction | omitted | omitted | -
+C1,C4,C5 | examples/write_options.spock seek_quiet bindings=a9d9472bfe045d3f748dffdb38b001ea42ed61b9d1ed16e35032aec1527575f4 | invariant State::no_eviction | omitted | omitted | -
+C1,C4,C5 | specs/aba_asyn_byz.spock four bindings=061f55621617c9231a6010a212f96c7a36a9014aa005a40ee73579b50072e7e1 | invariant State::type_ok | omitted | omitted | -
+C2,C4 | specs/aba_asyn_byz.spock four bindings=061f55621617c9231a6010a212f96c7a36a9014aa005a40ee73579b50072e7e1 | temporal State::agreement_ltl | omitted | omitted | antecedent
+C2,C4 | specs/aba_asyn_byz.spock four bindings=061f55621617c9231a6010a212f96c7a36a9014aa005a40ee73579b50072e7e1 | temporal State::corr_ltl | omitted | omitted | antecedent
+C2,C4 | specs/aba_asyn_byz.spock four bindings=061f55621617c9231a6010a212f96c7a36a9014aa005a40ee73579b50072e7e1 | temporal State::unforg_ltl | omitted | omitted | antecedent
+C1,C4,C5 | specs/acp_nb.spock abort_implies_no_vote bindings=36b176e0899416f1f826dc1ae24551127f219e88bca94f4ffb285ef0d9eb3d79 | invariant State::abort_implies_no_vote | omitted | omitted | -
+C2,C4 | specs/acp_nb.spock all_abort bindings=36b176e0899416f1f826dc1ae24551127f219e88bca94f4ffb285ef0d9eb3d79 | temporal State::all_abort | unknown | unknown | antecedent
+C2,C4 | specs/acp_nb.spock all_commit bindings=36b176e0899416f1f826dc1ae24551127f219e88bca94f4ffb285ef0d9eb3d79 | temporal State::all_commit | unknown | unknown | antecedent
+C2,C4 | specs/acp_nb.spock decision_reached_no_fault bindings=36b176e0899416f1f826dc1ae24551127f219e88bca94f4ffb285ef0d9eb3d79 | temporal State::decision_reached_no_fault | unknown | unknown | antecedent
+C1,C4,C5 | specs/acp_nb.spock stronger_ac3_1 bindings=36b176e0899416f1f826dc1ae24551127f219e88bca94f4ffb285ef0d9eb3d79 | invariant State::stronger_ac3_1 | omitted | omitted | -
+C1,C4,C5 | specs/acp_nb.spock two_participants bindings=36b176e0899416f1f826dc1ae24551127f219e88bca94f4ffb285ef0d9eb3d79 | invariant State::ac1 | omitted | omitted | -
+C1,C4,C5 | specs/acp_nb.spock two_participants bindings=36b176e0899416f1f826dc1ae24551127f219e88bca94f4ffb285ef0d9eb3d79 | invariant State::ac2 | omitted | omitted | -
+C1,C4,C5 | specs/acp_nb.spock two_participants bindings=36b176e0899416f1f826dc1ae24551127f219e88bca94f4ffb285ef0d9eb3d79 | invariant State::ac3_1 | omitted | omitted | -
+C1,C4,C5 | specs/acp_nb.spock two_participants bindings=36b176e0899416f1f826dc1ae24551127f219e88bca94f4ffb285ef0d9eb3d79 | step_property State::ac4_alt | omitted | omitted | -
+C2,C4 | specs/acp_nb.spock two_participants bindings=36b176e0899416f1f826dc1ae24551127f219e88bca94f4ffb285ef0d9eb3d79 | temporal State::ac3_2 | checked | checked | antecedent
+C2,C4 | specs/acp_nb.spock two_participants bindings=36b176e0899416f1f826dc1ae24551127f219e88bca94f4ffb285ef0d9eb3d79 | temporal State::ac5 | checked | checked | antecedent
+C1,C4,C5 | specs/acp_nb_wrong.spock two_participants bindings=36b176e0899416f1f826dc1ae24551127f219e88bca94f4ffb285ef0d9eb3d79 | invariant State::ac1 | omitted | omitted | -
+C1,C4,C5 | specs/acp_sb.spock abort_implies_no_vote bindings=8fb32ce738a5c91b1aa62f4acb8b64d092c9a3e07c6897473c5680b36503450e | invariant State::abort_implies_no_vote | omitted | omitted | -
+C2,C4 | specs/acp_sb.spock ac5 bindings=8fb32ce738a5c91b1aa62f4acb8b64d092c9a3e07c6897473c5680b36503450e | temporal State::ac5 | unknown | unknown | antecedent
+C2,C4 | specs/acp_sb.spock decision_reached_no_fault bindings=8fb32ce738a5c91b1aa62f4acb8b64d092c9a3e07c6897473c5680b36503450e | temporal State::decision_reached_no_fault | unknown | unknown | antecedent
+C1,C4,C5 | specs/acp_sb.spock valid bindings=8fb32ce738a5c91b1aa62f4acb8b64d092c9a3e07c6897473c5680b36503450e | invariant State::ac1 | omitted | omitted | -
+C1,C4,C5 | specs/acp_sb.spock valid bindings=8fb32ce738a5c91b1aa62f4acb8b64d092c9a3e07c6897473c5680b36503450e | invariant State::ac2 | omitted | omitted | -
+C1,C4,C5 | specs/acp_sb.spock valid bindings=8fb32ce738a5c91b1aa62f4acb8b64d092c9a3e07c6897473c5680b36503450e | invariant State::ac3_1 | omitted | omitted | -
+C1,C4,C5 | specs/acp_sb.spock valid bindings=8fb32ce738a5c91b1aa62f4acb8b64d092c9a3e07c6897473c5680b36503450e | invariant State::no_recovery | omitted | omitted | -
+C1,C4,C5 | specs/acp_sb.spock valid bindings=8fb32ce738a5c91b1aa62f4acb8b64d092c9a3e07c6897473c5680b36503450e | invariant State::stronger_ac2 | omitted | omitted | -
+C1,C4,C5 | specs/acp_sb.spock valid bindings=8fb32ce738a5c91b1aa62f4acb8b64d092c9a3e07c6897473c5680b36503450e | invariant State::stronger_ac3_1 | omitted | omitted | -
+C2,C4 | specs/acp_sb.spock valid bindings=8fb32ce738a5c91b1aa62f4acb8b64d092c9a3e07c6897473c5680b36503450e | temporal State::ac3_2 | checked | checked | antecedent
+C1,C4,C5 | specs/allocator_implementation.spock three_clients bindings=7cb77aec341190d0a8e6446df484965322ab1487438fa64dd0942dc04e81316e | invariant State::invariant | omitted | omitted | -
+C1,C4,C5 | specs/allocator_implementation.spock three_clients bindings=7cb77aec341190d0a8e6446df484965322ab1487438fa64dd0942dc04e81316e | invariant State::resource_mutex | omitted | omitted | -
+C3,C4 | specs/allocator_implementation.spock three_clients bindings=7cb77aec341190d0a8e6446df484965322ab1487438fa64dd0942dc04e81316e | refinement specs/scheduling_allocator.spock::refines scheduling_allocator::main via State::as_scheduling | omitted | omitted | -
+C3,C4 | specs/alternating_bit.spock two_data bindings=7c6ed871866f620e5ccc6c421cd8c4895858cceed88242225b088188ae3bac2c | refinement specs/ab_correctness.spock::refines ab_correctness::main via State::as_correctness | omitted | omitted | constrained closure
+C2,C4 | specs/alternating_bit.spock two_data bindings=7c6ed871866f620e5ccc6c421cd8c4895858cceed88242225b088188ae3bac2c | temporal State::sent_leads_to_rcvd | refused | omitted | antecedent, constrained closure
+C1,C4,C5 | specs/async_termination_detection.spock four bindings=858aa01ad1f939d4f04fe6f4d3c5e09426045544c9002bcc3d11bfc4be12ae87 | invariant State::safe | omitted | omitted | constrained closure
+C1,C4,C5 | specs/async_termination_detection.spock four bindings=858aa01ad1f939d4f04fe6f4d3c5e09426045544c9002bcc3d11bfc4be12ae87 | invariant State::type_ok | omitted | omitted | constrained closure
+C2,C4 | specs/async_termination_detection.spock four bindings=858aa01ad1f939d4f04fe6f4d3c5e09426045544c9002bcc3d11bfc4be12ae87 | temporal State::live | refused | omitted | antecedent, constrained closure
+C2,C4 | specs/async_termination_detection.spock four bindings=858aa01ad1f939d4f04fe6f4d3c5e09426045544c9002bcc3d11bfc4be12ae87 | temporal State::quiescence | refused | omitted | antecedent, constrained closure
+C1,C4,C5 | specs/bakery.spock two_procs bindings=66c54b881a0e5c4d54361fe9bd76dc34e9ed4609968effdbe4cf258f126448ce | invariant State::iinv | omitted | omitted | -
+C1,C4,C5 | specs/bakery.spock two_procs bindings=66c54b881a0e5c4d54361fe9bd76dc34e9ed4609968effdbe4cf258f126448ce | invariant State::mutual_exclusion | omitted | omitted | -
+C1,C4,C5 | specs/barrier.spock six bindings=bee93d52c4a9527d5717da5681c2c22b924018ac2ac8c393fcd4d11daffcb0f9 | step_property State::barrier_property | omitted | omitted | -
+C1,C4,C5 | specs/barriers.spock six bindings=bee93d52c4a9527d5717da5681c2c22b924018ac2ac8c393fcd4d11daffcb0f9 | invariant State::flush_inv | omitted | omitted | -
+C1,C4,C5 | specs/barriers.spock six bindings=bee93d52c4a9527d5717da5681c2c22b924018ac2ac8c393fcd4d11daffcb0f9 | invariant State::inv | omitted | omitted | -
+C1,C4,C5 | specs/barriers.spock six bindings=bee93d52c4a9527d5717da5681c2c22b924018ac2ac8c393fcd4d11daffcb0f9 | invariant State::lock_inv | omitted | omitted | -
+C1,C4,C5 | specs/barriers.spock six bindings=bee93d52c4a9527d5717da5681c2c22b924018ac2ac8c393fcd4d11daffcb0f9 | invariant State::type_ok | omitted | omitted | -
+C3,C4 | specs/barriers.spock six bindings=bee93d52c4a9527d5717da5681c2c22b924018ac2ac8c393fcd4d11daffcb0f9 | refinement specs/barrier.spock::refines barrier::main via State::as_barrier | omitted | omitted | -
+C1,C4,C5 | specs/bcast_byz.spock four bindings=061f55621617c9231a6010a212f96c7a36a9014aa005a40ee73579b50072e7e1 | invariant State::fc_constraints | omitted | omitted | -
+C1,C4,C5 | specs/bcast_byz.spock four bindings=061f55621617c9231a6010a212f96c7a36a9014aa005a40ee73579b50072e7e1 | invariant State::type_ok | omitted | omitted | -
+C2,C4 | specs/bcast_byz.spock four bindings=061f55621617c9231a6010a212f96c7a36a9014aa005a40ee73579b50072e7e1 | temporal State::corr_ltl | omitted | omitted | antecedent
+C2,C4 | specs/bcast_byz.spock four bindings=061f55621617c9231a6010a212f96c7a36a9014aa005a40ee73579b50072e7e1 | temporal State::relay_ltl | omitted | omitted | antecedent
+C2,C4 | specs/bcast_byz.spock four bindings=061f55621617c9231a6010a212f96c7a36a9014aa005a40ee73579b50072e7e1 | temporal State::unforg_ltl | omitted | omitted | antecedent
+C1,C4,C5 | specs/bcast_byz.spock no_bcast bindings=0313964bead20a1f72952464feaeff1460d65c4845e2d59cf37461bdd2c1458d | invariant State::fc_constraints | omitted | omitted | -
+C1,C4,C5 | specs/bcast_byz.spock no_bcast bindings=0313964bead20a1f72952464feaeff1460d65c4845e2d59cf37461bdd2c1458d | invariant State::type_ok | omitted | omitted | -
+C1,C4,C5 | specs/bcast_byz.spock no_bcast bindings=0313964bead20a1f72952464feaeff1460d65c4845e2d59cf37461bdd2c1458d | invariant State::unforg | omitted | omitted | -
+C2,C4 | specs/bcast_byz.spock no_bcast bindings=0313964bead20a1f72952464feaeff1460d65c4845e2d59cf37461bdd2c1458d | temporal State::corr_ltl | omitted | omitted | antecedent
+C2,C4 | specs/bcast_byz.spock no_bcast bindings=0313964bead20a1f72952464feaeff1460d65c4845e2d59cf37461bdd2c1458d | temporal State::relay_ltl | omitted | omitted | antecedent
+C1,C4,C5 | specs/bcast_folklore.spock four bindings=061f55621617c9231a6010a212f96c7a36a9014aa005a40ee73579b50072e7e1 | invariant State::type_ok | omitted | omitted | -
+C2,C4 | specs/bcast_folklore.spock four bindings=061f55621617c9231a6010a212f96c7a36a9014aa005a40ee73579b50072e7e1 | temporal State::corr_ltl | omitted | omitted | antecedent
+C2,C4 | specs/bcast_folklore.spock four bindings=061f55621617c9231a6010a212f96c7a36a9014aa005a40ee73579b50072e7e1 | temporal State::relay_ltl | omitted | omitted | antecedent
+C2,C4 | specs/bcast_folklore.spock four bindings=061f55621617c9231a6010a212f96c7a36a9014aa005a40ee73579b50072e7e1 | temporal State::reliable_chan | omitted | omitted | antecedent
+C2,C4 | specs/bcast_folklore.spock four bindings=061f55621617c9231a6010a212f96c7a36a9014aa005a40ee73579b50072e7e1 | temporal State::unforg_ltl | omitted | omitted | antecedent
+C1,C4,C5 | specs/binary_search.spock five_values bindings=44e5dd9f1b7975654056281045fce1693ed532aa3a6d32bae6ff9ccf66a355e0 | invariant State::inv | omitted | omitted | -
+C1,C4,C5 | specs/binary_search.spock five_values bindings=44e5dd9f1b7975654056281045fce1693ed532aa3a6d32bae6ff9ccf66a355e0 | invariant State::result_correct | omitted | omitted | -
+C1,C4,C5 | specs/binary_search.spock five_values bindings=44e5dd9f1b7975654056281045fce1693ed532aa3a6d32bae6ff9ccf66a355e0 | invariant State::type_ok | omitted | omitted | -
+C2,C4 | specs/binary_search.spock five_values bindings=44e5dd9f1b7975654056281045fce1693ed532aa3a6d32bae6ff9ccf66a355e0 | temporal State::termination | checked | checked | antecedent
+C1,C4,C5 | specs/bosco.spock four bindings=061f55621617c9231a6010a212f96c7a36a9014aa005a40ee73579b50072e7e1 | invariant State::lemma3_0 | omitted | omitted | -
+C1,C4,C5 | specs/bosco.spock four bindings=061f55621617c9231a6010a212f96c7a36a9014aa005a40ee73579b50072e7e1 | invariant State::lemma3_1 | omitted | omitted | -
+C1,C4,C5 | specs/bosco.spock four bindings=061f55621617c9231a6010a212f96c7a36a9014aa005a40ee73579b50072e7e1 | invariant State::lemma4_0 | omitted | omitted | -
+C1,C4,C5 | specs/bosco.spock four bindings=061f55621617c9231a6010a212f96c7a36a9014aa005a40ee73579b50072e7e1 | invariant State::lemma4_1 | omitted | omitted | -
+C1,C4,C5 | specs/boulanger.spock three_procs bindings=1c771ed7d6a87c8da42b0ea45b13d8827c102eb0e59455a6c9f933aeaac026e1 | invariant State::iinv | omitted | omitted | constrained closure
+C1,C4,C5 | specs/boulanger.spock three_procs bindings=1c771ed7d6a87c8da42b0ea45b13d8827c102eb0e59455a6c9f933aeaac026e1 | invariant State::mutual_exclusion | omitted | omitted | constrained closure
+C1,C4,C5 | specs/braf.spock braf bindings=7117cb9346f441a192cc016375b5e025ea9dc8f70bcdeae4488ba0e561a6a4e2 | invariant State::flush_buffer_possible_when_dirty | omitted | omitted | -
+C1,C4,C5 | specs/braf.spock braf bindings=7117cb9346f441a192cc016375b5e025ea9dc8f70bcdeae4488ba0e561a6a4e2 | invariant State::inv1 | omitted | omitted | -
+C1,C4,C5 | specs/braf.spock braf bindings=7117cb9346f441a192cc016375b5e025ea9dc8f70bcdeae4488ba0e561a6a4e2 | invariant State::inv3 | omitted | omitted | -
+C1,C4,C5 | specs/braf.spock braf bindings=7117cb9346f441a192cc016375b5e025ea9dc8f70bcdeae4488ba0e561a6a4e2 | invariant State::inv4 | omitted | omitted | -
+C1,C4,C5 | specs/braf.spock braf bindings=7117cb9346f441a192cc016375b5e025ea9dc8f70bcdeae4488ba0e561a6a4e2 | invariant State::inv5 | omitted | omitted | -
+C1,C4,C5 | specs/braf.spock braf bindings=7117cb9346f441a192cc016375b5e025ea9dc8f70bcdeae4488ba0e561a6a4e2 | invariant State::seek_curr_possible_when_not_dirty | omitted | omitted | -
+C1,C4,C5 | specs/braf.spock braf bindings=7117cb9346f441a192cc016375b5e025ea9dc8f70bcdeae4488ba0e561a6a4e2 | invariant State::type_ok | omitted | omitted | -
+C3,C4 | specs/braf.spock braf bindings=7117cb9346f441a192cc016375b5e025ea9dc8f70bcdeae4488ba0e561a6a4e2 | refinement specs/random_access_file.spock::refines raf::main via State::as_raf | omitted | omitted | -
+C1,C4,C5 | specs/braf.spock braf bindings=7117cb9346f441a192cc016375b5e025ea9dc8f70bcdeae4488ba0e561a6a4e2 | step_property State::flush_buffer_correct | omitted | omitted | -
+C1,C4,C5 | specs/braf.spock braf bindings=7117cb9346f441a192cc016375b5e025ea9dc8f70bcdeae4488ba0e561a6a4e2 | step_property State::flush_buffer_makes_progress | omitted | omitted | -
+C1,C4,C5 | specs/braf.spock braf bindings=7117cb9346f441a192cc016375b5e025ea9dc8f70bcdeae4488ba0e561a6a4e2 | step_property State::read1_correct | omitted | omitted | -
+C1,C4,C5 | specs/braf.spock braf bindings=7117cb9346f441a192cc016375b5e025ea9dc8f70bcdeae4488ba0e561a6a4e2 | step_property State::read_correct | omitted | omitted | -
+C1,C4,C5 | specs/braf.spock braf bindings=7117cb9346f441a192cc016375b5e025ea9dc8f70bcdeae4488ba0e561a6a4e2 | step_property State::seek_correct | omitted | omitted | -
+C1,C4,C5 | specs/braf.spock braf bindings=7117cb9346f441a192cc016375b5e025ea9dc8f70bcdeae4488ba0e561a6a4e2 | step_property State::seek_curr_restores_inv2 | omitted | omitted | -
+C1,C4,C5 | specs/braf.spock braf bindings=7117cb9346f441a192cc016375b5e025ea9dc8f70bcdeae4488ba0e561a6a4e2 | step_property State::seek_establishes_inv2 | omitted | omitted | -
+C1,C4,C5 | specs/braf.spock braf bindings=7117cb9346f441a192cc016375b5e025ea9dc8f70bcdeae4488ba0e561a6a4e2 | step_property State::write1_correct | omitted | omitted | -
+C1,C4,C5 | specs/braf.spock braf bindings=7117cb9346f441a192cc016375b5e025ea9dc8f70bcdeae4488ba0e561a6a4e2 | step_property State::write_at_most_correct | omitted | omitted | -
+C1,C4,C5 | specs/btree.spock mc bindings=f86c44fe7ed669eb23e184068e6f34a2f5a22ff509fadd93e410eaae1705e1dd | invariant State::free_nodes_remain | omitted | omitted | -
+C1,C4,C5 | specs/btree.spock mc bindings=f86c44fe7ed669eb23e184068e6f34a2f5a22ff509fadd93e410eaae1705e1dd | invariant State::inners_must_have_last | omitted | omitted | -
+C1,C4,C5 | specs/btree.spock mc bindings=f86c44fe7ed669eb23e184068e6f34a2f5a22ff509fadd93e410eaae1705e1dd | invariant State::key_order_preserved | omitted | omitted | -
+C1,C4,C5 | specs/btree.spock mc bindings=f86c44fe7ed669eb23e184068e6f34a2f5a22ff509fadd93e410eaae1705e1dd | invariant State::keys_in_leaves_are_unique | omitted | omitted | -
+C1,C4,C5 | specs/btree.spock mc bindings=f86c44fe7ed669eb23e184068e6f34a2f5a22ff509fadd93e410eaae1705e1dd | invariant State::leaves_cant_have_last | omitted | omitted | -
+C2,C4 | specs/cat.spock even_boxes bindings=5a1ca01a0c2b967fe3f89277c5c4c5e81f5099d9cdff9815ac84f4019fadbbb9 | temporal State::victory | checked | checked | antecedent
+C2,C4 | specs/cat.spock odd_boxes bindings=bac938bf4fe150c68c3f30984db00f6c651ae577020c7559976d06daba3badce | temporal State::victory | checked | checked | antecedent
+C2,C4 | specs/cf1s_folklore.spock four_procs bindings=061f55621617c9231a6010a212f96c7a36a9014aa005a40ee73579b50072e7e1 | temporal State::one_step0 | omitted | omitted | antecedent
+C2,C4 | specs/cf1s_folklore.spock four_procs bindings=061f55621617c9231a6010a212f96c7a36a9014aa005a40ee73579b50072e7e1 | temporal State::one_step1 | omitted | omitted | antecedent
+C1,C4,C5 | specs/chameneos.spock four bindings=171ffcb3f709219e0ae354f64fdb939a48c76b3db5fd0936a7783a2cd314f4e0 | invariant State::sum_met | omitted | omitted | -
+C1,C4,C5 | specs/chang_roberts.spock three bindings=72cef1372188a9935f81d41e3ddfe8e30b9fe676f32795eb6c4a3866893674e9 | invariant State::correctness | omitted | omitted | -
+C2,C4 | specs/chang_roberts.spock three bindings=72cef1372188a9935f81d41e3ddfe8e30b9fe676f32795eb6c4a3866893674e9 | temporal State::liveness | checked | checked | antecedent
+C1,C4,C5 | specs/checkpoint_coordination.spock failure bindings=c76cae5d0e2de29044d49b9bcab7de8ed4539cc72e00f85fc24a313f943c1fcc | invariant State::safety_invariant | omitted | omitted | constrained closure
+C1,C4,C5 | specs/checkpoint_coordination.spock failure bindings=c76cae5d0e2de29044d49b9bcab7de8ed4539cc72e00f85fc24a313f943c1fcc | invariant State::type_invariant | omitted | omitted | constrained closure
+C1,C4,C5 | specs/checkpoint_coordination.spock three bindings=30e438ecf8953c4abcb73dbcb58bb6cd669a24e09a693e887d7f45e6423606fd | invariant State::safety_invariant | omitted | omitted | constrained closure
+C1,C4,C5 | specs/checkpoint_coordination.spock three bindings=30e438ecf8953c4abcb73dbcb58bb6cd669a24e09a693e887d7f45e6423606fd | invariant State::type_invariant | omitted | omitted | constrained closure
+C1,C4,C5 | specs/cigarette_smokers.spock three_ingredients bindings=24bdff2e15106110e9581fe775306d32fa1d22b23a4548527550825713de10a4 | invariant State::at_most_one | omitted | omitted | -
+C1,C4,C5 | specs/cigarette_smokers.spock three_ingredients bindings=24bdff2e15106110e9581fe775306d32fa1d22b23a4548527550825713de10a4 | invariant State::type_ok | omitted | omitted | -
+C1,C4,C5 | specs/coffee_can.spock hundred_beans bindings=3f2f87b894d34e7100da12625da9978104ddf8c4ef795c12871a77969f3577fc | step_property State::loop_invariant | omitted | omitted | -
+C1,C4,C5 | specs/coffee_can.spock hundred_beans bindings=3f2f87b894d34e7100da12625da9978104ddf8c4ef795c12871a77969f3577fc | step_property State::monotonic_decrease | omitted | omitted | -
+C2,C4 | specs/coffee_can.spock hundred_beans bindings=3f2f87b894d34e7100da12625da9978104ddf8c4ef795c12871a77969f3577fc | temporal State::eventually_terminates | checked | checked | antecedent
+C2,C4 | specs/coffee_can.spock hundred_beans bindings=3f2f87b894d34e7100da12625da9978104ddf8c4ef795c12871a77969f3577fc | temporal State::termination_hypothesis | refused | checked | antecedent
+C1,C4,C5 | specs/coffee_can.spock thousand_beans bindings=a85176eea2baf72a65226ebe17f53be907fa4686a9a1fec3c80467d961e45f64 | step_property State::loop_invariant | omitted | omitted | -
+C1,C4,C5 | specs/coffee_can.spock thousand_beans bindings=a85176eea2baf72a65226ebe17f53be907fa4686a9a1fec3c80467d961e45f64 | step_property State::monotonic_decrease | omitted | omitted | -
+C2,C4 | specs/coffee_can.spock thousand_beans bindings=a85176eea2baf72a65226ebe17f53be907fa4686a9a1fec3c80467d961e45f64 | temporal State::eventually_terminates | omitted | omitted | antecedent
+C2,C4 | specs/coffee_can.spock thousand_beans bindings=a85176eea2baf72a65226ebe17f53be907fa4686a9a1fec3c80467d961e45f64 | temporal State::termination_hypothesis | omitted | omitted | antecedent
+C1,C4,C5 | specs/coffee_can.spock three_thousand_beans bindings=2a785a3e24d2d7d8c10871346a18f10304462e03c92279503d33115de96fac8d | step_property State::loop_invariant | omitted | omitted | -
+C1,C4,C5 | specs/coffee_can.spock three_thousand_beans bindings=2a785a3e24d2d7d8c10871346a18f10304462e03c92279503d33115de96fac8d | step_property State::monotonic_decrease | omitted | omitted | -
+C2,C4 | specs/coffee_can.spock three_thousand_beans bindings=2a785a3e24d2d7d8c10871346a18f10304462e03c92279503d33115de96fac8d | temporal State::eventually_terminates | omitted | omitted | antecedent
+C2,C4 | specs/coffee_can.spock three_thousand_beans bindings=2a785a3e24d2d7d8c10871346a18f10304462e03c92279503d33115de96fac8d | temporal State::termination_hypothesis | omitted | omitted | antecedent
+C1,C4,C5,C10 | specs/consensus.spock inductive bindings=4075f523799657c1cdb58fa49b00c00c3bed8c24217a392e359bc563b9c72d5a | invariant State::inv | omitted | omitted | -
+C1,C4,C5,C10 | specs/consensus.spock live bindings=736ca9558cc936c0363afdc234f5c3dc15ab88a074c12369084df6d66df97d54 | invariant State::inv | omitted | omitted | -
+C2,C4,C10 | specs/consensus.spock live bindings=736ca9558cc936c0363afdc234f5c3dc15ab88a074c12369084df6d66df97d54 | temporal State::success | checked | checked | antecedent
+C1,C4,C5,C10 | specs/consensus.spock three_values bindings=4075f523799657c1cdb58fa49b00c00c3bed8c24217a392e359bc563b9c72d5a | invariant State::inv | omitted | omitted | -
+C1,C4,C5 | specs/crdt.spock mc bindings=c951d96501716d8d49a9d99c36692a41779e0bdab7cf962807565bcc89dddb0b | invariant State::safety | omitted | omitted | constrained closure
+C1,C4,C5 | specs/crdt.spock mc bindings=c951d96501716d8d49a9d99c36692a41779e0bdab7cf962807565bcc89dddb0b | invariant State::type_ok | omitted | omitted | constrained closure
+C2,C4 | specs/crdt.spock mc bindings=c951d96501716d8d49a9d99c36692a41779e0bdab7cf962807565bcc89dddb0b | temporal State::convergence | refused | omitted | antecedent, constrained closure
 C1,C4,C5 | specs/die_hard.spock die_hard | invariant State::not_solved | omitted | omitted | -
-C1,C4,C5 | specs/die_harder.spock three_and_five | invariant State::not_solved | omitted | omitted | -
-C1,C4,C5 | specs/die_harder.spock three_and_five | invariant State::type_ok | omitted | omitted | -
-C1,C4,C5 | specs/die_hardest.spock five_three_three | invariant State::not_solved | omitted | omitted | -
-C1,C4,C5 | specs/dijkstra_mutex.spock four | invariant State::mutual_exclusion | omitted | omitted | -
-C1,C4,C5 | specs/dijkstra_mutex.spock three | invariant State::mutual_exclusion | omitted | omitted | -
-C2,C4 | specs/dijkstra_mutex.spock three | temporal State::deadlock_freedom | omitted | omitted | antecedent
-C1,C4,C5 | specs/dining_philosophers.spock five | invariant State::no_deadlock | omitted | omitted | -
-C2,C4 | specs/dining_philosophers.spock five | temporal State::no_livelock | checked | checked | antecedent
-C2,C4 | specs/dining_philosophers.spock five | temporal State::no_starvation | checked | checked | antecedent
-C1,C4,C5 | specs/dining_philosophers_pcal.spock five | invariant State::exclusive_access | omitted | omitted | -
-C2,C4 | specs/dining_philosophers_pcal.spock five | temporal State::nobody_starves | checked | checked | antecedent
-C1,C4,C5 | specs/disruptor_mpmc.spock mpmc | invariant State::no_data_races | omitted | omitted | constrained closure
-C1,C4,C5 | specs/disruptor_mpmc.spock mpmc | invariant State::type_ok | omitted | omitted | constrained closure
-C1,C4,C5 | specs/disruptor_mpmc.spock mpmc_liveliness | invariant State::no_data_races | omitted | omitted | constrained closure
-C1,C4,C5 | specs/disruptor_mpmc.spock mpmc_liveliness | invariant State::type_ok | omitted | omitted | constrained closure
-C2,C4 | specs/disruptor_mpmc.spock mpmc_liveliness | temporal State::liveliness | refused | omitted | antecedent, constrained closure
-C1,C4,C5 | specs/disruptor_spmc.spock spmc | invariant State::no_data_races | omitted | omitted | constrained closure
-C1,C4,C5 | specs/disruptor_spmc.spock spmc | invariant State::type_ok | omitted | omitted | constrained closure
-C2,C4 | specs/disruptor_spmc.spock spmc | temporal State::liveliness | refused | omitted | antecedent, constrained closure
-C1,C4,C5 | specs/echo.spock three_nodes | invariant State::ancestor_properties | omitted | omitted | -
-C1,C4,C5 | specs/echo.spock three_nodes | invariant State::first_message_is_m | omitted | omitted | -
-C1,C4,C5 | specs/echo.spock three_nodes | invariant State::parent_is_neighbor | omitted | omitted | -
-C1,C4,C5 | specs/echo.spock three_nodes | invariant State::type_ok | omitted | omitted | -
-C1,C4,C5 | specs/elevator.spock liveness_large | invariant State::safety_invariant | omitted | omitted | -
-C1,C4,C5 | specs/elevator.spock liveness_large | invariant State::type_ok | omitted | omitted | -
-C2,C4 | specs/elevator.spock liveness_large | temporal State::calls_are_served | omitted | omitted | antecedent
-C2,C4 | specs/elevator.spock liveness_large | temporal State::people_arrive | omitted | omitted | antecedent
-C1,C4,C5 | specs/elevator.spock liveness_medium | invariant State::safety_invariant | omitted | omitted | -
-C1,C4,C5 | specs/elevator.spock liveness_medium | invariant State::type_ok | omitted | omitted | -
-C2,C4 | specs/elevator.spock liveness_medium | temporal State::calls_are_served | checked | checked | antecedent
-C2,C4 | specs/elevator.spock liveness_medium | temporal State::people_arrive | checked | checked | antecedent
-C1,C4,C5 | specs/elevator.spock safety_large | invariant State::safety_invariant | omitted | omitted | -
-C1,C4,C5 | specs/elevator.spock safety_large | invariant State::type_ok | omitted | omitted | -
-C1,C4,C5 | specs/elevator.spock safety_medium | invariant State::safety_invariant | omitted | omitted | -
-C1,C4,C5 | specs/elevator.spock safety_medium | invariant State::type_ok | omitted | omitted | -
-C1,C4,C5 | specs/elevator.spock safety_small | invariant State::safety_invariant | omitted | omitted | -
-C1,C4,C5 | specs/elevator.spock safety_small | invariant State::type_ok | omitted | omitted | -
-C1,C4,C5 | specs/ewd687a.spock mc | invariant State::counters_consistent | omitted | omitted | constrained closure
-C1,C4,C5 | specs/ewd687a.spock mc | invariant State::dt1_inv | omitted | omitted | constrained closure
-C1,C4,C5 | specs/ewd687a.spock mc | invariant State::tree_with_root | omitted | omitted | constrained closure
-C1,C4,C5 | specs/ewd687a.spock mc | invariant State::type_ok | omitted | omitted | constrained closure
-C2,C4 | specs/ewd687a.spock mc | temporal State::dt2 | refused | omitted | antecedent, constrained closure
-C1,C4,C5 | specs/ewd840.spock json | invariant State::inv | omitted | omitted | -
-C1,C4,C5 | specs/ewd840.spock ring_of_3 | invariant State::inv | omitted | omitted | -
-C1,C4,C5 | specs/ewd840.spock ring_of_3 | invariant State::termination_detection | omitted | omitted | -
-C3,C4 | specs/ewd840.spock ring_of_3 | refinement specs/sync_termination_detection.spock::refines sync_termination_detection::main via State::as_td | omitted | omitted | -
-C2,C4 | specs/ewd840.spock ring_of_3 | temporal State::liveness | checked | checked | antecedent
-C1,C4,C5 | specs/ewd998.spock five | invariant State::inv | omitted | omitted | constrained closure
-C1,C4,C5 | specs/ewd998.spock five | invariant State::termination_detection | omitted | omitted | constrained closure
-C1,C4,C5 | specs/ewd998.spock five | invariant State::type_ok | omitted | omitted | constrained closure
-C3,C4 | specs/ewd998.spock five | refinement specs/async_termination_detection.spock::refines async_termination_detection::main via State::as_td | omitted | omitted | constrained closure
-C2,C4 | specs/ewd998.spock five | temporal State::liveness | refused | omitted | antecedent, constrained closure
-C1,C4,C5 | specs/ewd998.spock four | invariant State::inv | omitted | omitted | constrained closure
-C1,C4,C5 | specs/ewd998.spock four | invariant State::termination_detection | omitted | omitted | constrained closure
-C1,C4,C5 | specs/ewd998.spock four | invariant State::type_ok | omitted | omitted | constrained closure
-C3,C4 | specs/ewd998.spock four | refinement specs/async_termination_detection.spock::refines async_termination_detection::main via State::as_td | omitted | omitted | constrained closure
-C2,C4 | specs/ewd998.spock four | temporal State::liveness | refused | omitted | antecedent, constrained closure
-C1,C4,C5 | specs/ewd998.spock six | invariant State::inv | omitted | omitted | constrained closure
-C1,C4,C5 | specs/ewd998.spock six | invariant State::termination_detection | omitted | omitted | constrained closure
-C1,C4,C5 | specs/ewd998.spock six | invariant State::type_ok | omitted | omitted | constrained closure
-C3,C4 | specs/ewd998.spock six | refinement specs/async_termination_detection.spock::refines async_termination_detection::main via State::as_td | omitted | omitted | constrained closure
-C2,C4 | specs/ewd998.spock six | temporal State::liveness | refused | omitted | antecedent, constrained closure
-C1,C4,C5 | specs/ewd998.spock small | invariant State::inv | omitted | omitted | constrained closure
-C1,C4,C5 | specs/ewd998.spock small | invariant State::termination_detection | omitted | omitted | constrained closure
-C1,C4,C5 | specs/ewd998.spock small | invariant State::type_ok | omitted | omitted | constrained closure
-C1,C4,C5 | specs/ewd998.spock small_live | invariant State::inv | omitted | omitted | constrained closure
-C1,C4,C5 | specs/ewd998.spock small_live | invariant State::termination_detection | omitted | omitted | constrained closure
-C1,C4,C5 | specs/ewd998.spock small_live | invariant State::type_ok | omitted | omitted | constrained closure
-C3,C4 | specs/ewd998.spock small_live | refinement specs/async_termination_detection.spock::refines async_termination_detection::main via State::as_td | omitted | omitted | constrained closure
-C2,C4 | specs/ewd998.spock small_live | temporal State::liveness | refused | omitted | antecedent, constrained closure
-C1,C4,C5 | specs/ewd998_chan.spock three | invariant State::type_ok | omitted | omitted | constrained closure
-C3,C4 | specs/ewd998_chan.spock three | refinement specs/ewd998.spock::refines ewd998::main via State::as_ewd998 | omitted | omitted | constrained closure
-C3,C4 | specs/ewd998_pcal.spock three | refinement specs/ewd998.spock::refines ewd998::safety via State::as_ewd998 | omitted | omitted | constrained closure
+C1,C4,C5 | specs/die_harder.spock three_and_five bindings=c7340661be52151b405e884d31d2972d86ecb6c40a0e73bbe5aef21ecd2f9948 | invariant State::not_solved | omitted | omitted | -
+C1,C4,C5 | specs/die_harder.spock three_and_five bindings=c7340661be52151b405e884d31d2972d86ecb6c40a0e73bbe5aef21ecd2f9948 | invariant State::type_ok | omitted | omitted | -
+C1,C4,C5 | specs/die_hardest.spock five_three_three bindings=4756f4b8e9866bcc3c05afd08d5b5d43e44fe27584acc156506928380d96e293 | invariant State::not_solved | omitted | omitted | -
+C1,C4,C5 | specs/dijkstra_mutex.spock four bindings=379b98f943ce46fc692b3fb712b8671e60770e17851ad25c40c4ae9faa7ab378 | invariant State::mutual_exclusion | omitted | omitted | -
+C1,C4,C5 | specs/dijkstra_mutex.spock three bindings=5de6888177b050a7c3e10abdf499731b6ea135ad5217ce6bc639360742c4b7d4 | invariant State::mutual_exclusion | omitted | omitted | -
+C2,C4 | specs/dijkstra_mutex.spock three bindings=5de6888177b050a7c3e10abdf499731b6ea135ad5217ce6bc639360742c4b7d4 | temporal State::deadlock_freedom | omitted | omitted | antecedent
+C1,C4,C5 | specs/dining_philosophers.spock five bindings=5d02554e5ed964c10964517eca9a2043039bebef48ca242e08624ea14b1665c7 | invariant State::no_deadlock | omitted | omitted | -
+C2,C4 | specs/dining_philosophers.spock five bindings=5d02554e5ed964c10964517eca9a2043039bebef48ca242e08624ea14b1665c7 | temporal State::no_livelock | checked | checked | antecedent
+C2,C4 | specs/dining_philosophers.spock five bindings=5d02554e5ed964c10964517eca9a2043039bebef48ca242e08624ea14b1665c7 | temporal State::no_starvation | checked | checked | antecedent
+C1,C4,C5 | specs/dining_philosophers_pcal.spock five bindings=649260952f7d2fcabcff3ab4130623aa486c743dc20b256c9b13f7f3682eccac | invariant State::exclusive_access | omitted | omitted | -
+C2,C4 | specs/dining_philosophers_pcal.spock five bindings=649260952f7d2fcabcff3ab4130623aa486c743dc20b256c9b13f7f3682eccac | temporal State::nobody_starves | checked | checked | antecedent
+C1,C4,C5 | specs/disruptor_mpmc.spock mpmc bindings=95ce9649ddf9dcc31e1bba1cb58ca0a07aa144b277043e2be5eda9746b72918d | invariant State::no_data_races | omitted | omitted | constrained closure
+C1,C4,C5 | specs/disruptor_mpmc.spock mpmc bindings=95ce9649ddf9dcc31e1bba1cb58ca0a07aa144b277043e2be5eda9746b72918d | invariant State::type_ok | omitted | omitted | constrained closure
+C1,C4,C5 | specs/disruptor_mpmc.spock mpmc_liveliness bindings=8dd25c9688fbdc0c4a59e4aa52495941afbe27a4a6f9e9f92a47eb87793c88aa | invariant State::no_data_races | omitted | omitted | constrained closure
+C1,C4,C5 | specs/disruptor_mpmc.spock mpmc_liveliness bindings=8dd25c9688fbdc0c4a59e4aa52495941afbe27a4a6f9e9f92a47eb87793c88aa | invariant State::type_ok | omitted | omitted | constrained closure
+C2,C4 | specs/disruptor_mpmc.spock mpmc_liveliness bindings=8dd25c9688fbdc0c4a59e4aa52495941afbe27a4a6f9e9f92a47eb87793c88aa | temporal State::liveliness | refused | omitted | antecedent, constrained closure
+C1,C4,C5 | specs/disruptor_spmc.spock spmc bindings=cf36b0d79c8e171900430c050a899351bfab0e991dcce01642f7df22c50ddb12 | invariant State::no_data_races | omitted | omitted | constrained closure
+C1,C4,C5 | specs/disruptor_spmc.spock spmc bindings=cf36b0d79c8e171900430c050a899351bfab0e991dcce01642f7df22c50ddb12 | invariant State::type_ok | omitted | omitted | constrained closure
+C2,C4 | specs/disruptor_spmc.spock spmc bindings=cf36b0d79c8e171900430c050a899351bfab0e991dcce01642f7df22c50ddb12 | temporal State::liveliness | refused | omitted | antecedent, constrained closure
+C1,C4,C5 | specs/echo.spock three_nodes bindings=87e6efbfd889162d5dd153fe188df03b15ab749b85135e44877444096c6a9d3b | invariant State::ancestor_properties | omitted | omitted | -
+C1,C4,C5 | specs/echo.spock three_nodes bindings=87e6efbfd889162d5dd153fe188df03b15ab749b85135e44877444096c6a9d3b | invariant State::first_message_is_m | omitted | omitted | -
+C1,C4,C5 | specs/echo.spock three_nodes bindings=87e6efbfd889162d5dd153fe188df03b15ab749b85135e44877444096c6a9d3b | invariant State::parent_is_neighbor | omitted | omitted | -
+C1,C4,C5 | specs/echo.spock three_nodes bindings=87e6efbfd889162d5dd153fe188df03b15ab749b85135e44877444096c6a9d3b | invariant State::type_ok | omitted | omitted | -
+C1,C4,C5 | specs/elevator.spock liveness_large bindings=02f0af90a035d5efbc8113756cfc0ef76d0920cc30d410dfdbadce69fb2301f0 | invariant State::safety_invariant | omitted | omitted | -
+C1,C4,C5 | specs/elevator.spock liveness_large bindings=02f0af90a035d5efbc8113756cfc0ef76d0920cc30d410dfdbadce69fb2301f0 | invariant State::type_ok | omitted | omitted | -
+C2,C4 | specs/elevator.spock liveness_large bindings=02f0af90a035d5efbc8113756cfc0ef76d0920cc30d410dfdbadce69fb2301f0 | temporal State::calls_are_served | omitted | omitted | antecedent
+C2,C4 | specs/elevator.spock liveness_large bindings=02f0af90a035d5efbc8113756cfc0ef76d0920cc30d410dfdbadce69fb2301f0 | temporal State::people_arrive | omitted | omitted | antecedent
+C1,C4,C5 | specs/elevator.spock liveness_medium bindings=4d3de4c7fa194838a9bc0dd150d9027726dc466160ab74cc371edf395cc3b8f5 | invariant State::safety_invariant | omitted | omitted | -
+C1,C4,C5 | specs/elevator.spock liveness_medium bindings=4d3de4c7fa194838a9bc0dd150d9027726dc466160ab74cc371edf395cc3b8f5 | invariant State::type_ok | omitted | omitted | -
+C2,C4 | specs/elevator.spock liveness_medium bindings=4d3de4c7fa194838a9bc0dd150d9027726dc466160ab74cc371edf395cc3b8f5 | temporal State::calls_are_served | checked | checked | antecedent
+C2,C4 | specs/elevator.spock liveness_medium bindings=4d3de4c7fa194838a9bc0dd150d9027726dc466160ab74cc371edf395cc3b8f5 | temporal State::people_arrive | checked | checked | antecedent
+C1,C4,C5 | specs/elevator.spock safety_large bindings=0d31852b140c614451241d06646eada189b7a6753b27a9eb0274e69ba15fe319 | invariant State::safety_invariant | omitted | omitted | -
+C1,C4,C5 | specs/elevator.spock safety_large bindings=0d31852b140c614451241d06646eada189b7a6753b27a9eb0274e69ba15fe319 | invariant State::type_ok | omitted | omitted | -
+C1,C4,C5 | specs/elevator.spock safety_medium bindings=b197751e755afdd810d2b982147bb754c4cf0ac59684b8b3f787d1b1fa8edc1f | invariant State::safety_invariant | omitted | omitted | -
+C1,C4,C5 | specs/elevator.spock safety_medium bindings=b197751e755afdd810d2b982147bb754c4cf0ac59684b8b3f787d1b1fa8edc1f | invariant State::type_ok | omitted | omitted | -
+C1,C4,C5 | specs/elevator.spock safety_small bindings=4d3de4c7fa194838a9bc0dd150d9027726dc466160ab74cc371edf395cc3b8f5 | invariant State::safety_invariant | omitted | omitted | -
+C1,C4,C5 | specs/elevator.spock safety_small bindings=4d3de4c7fa194838a9bc0dd150d9027726dc466160ab74cc371edf395cc3b8f5 | invariant State::type_ok | omitted | omitted | -
+C1,C4,C5 | specs/ewd687a.spock mc bindings=79fffd2f95629b9ceb877bb5e9123fe7fed5eae693eafeef0347cce3fb229cbb | invariant State::counters_consistent | omitted | omitted | constrained closure
+C1,C4,C5 | specs/ewd687a.spock mc bindings=79fffd2f95629b9ceb877bb5e9123fe7fed5eae693eafeef0347cce3fb229cbb | invariant State::dt1_inv | omitted | omitted | constrained closure
+C1,C4,C5 | specs/ewd687a.spock mc bindings=79fffd2f95629b9ceb877bb5e9123fe7fed5eae693eafeef0347cce3fb229cbb | invariant State::tree_with_root | omitted | omitted | constrained closure
+C1,C4,C5 | specs/ewd687a.spock mc bindings=79fffd2f95629b9ceb877bb5e9123fe7fed5eae693eafeef0347cce3fb229cbb | invariant State::type_ok | omitted | omitted | constrained closure
+C2,C4 | specs/ewd687a.spock mc bindings=79fffd2f95629b9ceb877bb5e9123fe7fed5eae693eafeef0347cce3fb229cbb | temporal State::dt2 | refused | omitted | antecedent, constrained closure
+C1,C4,C5 | specs/ewd840.spock json bindings=858aa01ad1f939d4f04fe6f4d3c5e09426045544c9002bcc3d11bfc4be12ae87 | invariant State::inv | omitted | omitted | -
+C1,C4,C5 | specs/ewd840.spock ring_of_3 bindings=72cef1372188a9935f81d41e3ddfe8e30b9fe676f32795eb6c4a3866893674e9 | invariant State::inv | omitted | omitted | -
+C1,C4,C5 | specs/ewd840.spock ring_of_3 bindings=72cef1372188a9935f81d41e3ddfe8e30b9fe676f32795eb6c4a3866893674e9 | invariant State::termination_detection | omitted | omitted | -
+C3,C4 | specs/ewd840.spock ring_of_3 bindings=72cef1372188a9935f81d41e3ddfe8e30b9fe676f32795eb6c4a3866893674e9 | refinement specs/sync_termination_detection.spock::refines sync_termination_detection::main via State::as_td | omitted | omitted | -
+C2,C4 | specs/ewd840.spock ring_of_3 bindings=72cef1372188a9935f81d41e3ddfe8e30b9fe676f32795eb6c4a3866893674e9 | temporal State::liveness | checked | checked | antecedent
+C1,C4,C5 | specs/ewd998.spock five bindings=5d02554e5ed964c10964517eca9a2043039bebef48ca242e08624ea14b1665c7 | invariant State::inv | omitted | omitted | constrained closure
+C1,C4,C5 | specs/ewd998.spock five bindings=5d02554e5ed964c10964517eca9a2043039bebef48ca242e08624ea14b1665c7 | invariant State::termination_detection | omitted | omitted | constrained closure
+C1,C4,C5 | specs/ewd998.spock five bindings=5d02554e5ed964c10964517eca9a2043039bebef48ca242e08624ea14b1665c7 | invariant State::type_ok | omitted | omitted | constrained closure
+C3,C4 | specs/ewd998.spock five bindings=5d02554e5ed964c10964517eca9a2043039bebef48ca242e08624ea14b1665c7 | refinement specs/async_termination_detection.spock::refines async_termination_detection::main via State::as_td | omitted | omitted | constrained closure
+C2,C4 | specs/ewd998.spock five bindings=5d02554e5ed964c10964517eca9a2043039bebef48ca242e08624ea14b1665c7 | temporal State::liveness | refused | omitted | antecedent, constrained closure
+C1,C4,C5 | specs/ewd998.spock four bindings=858aa01ad1f939d4f04fe6f4d3c5e09426045544c9002bcc3d11bfc4be12ae87 | invariant State::inv | omitted | omitted | constrained closure
+C1,C4,C5 | specs/ewd998.spock four bindings=858aa01ad1f939d4f04fe6f4d3c5e09426045544c9002bcc3d11bfc4be12ae87 | invariant State::termination_detection | omitted | omitted | constrained closure
+C1,C4,C5 | specs/ewd998.spock four bindings=858aa01ad1f939d4f04fe6f4d3c5e09426045544c9002bcc3d11bfc4be12ae87 | invariant State::type_ok | omitted | omitted | constrained closure
+C3,C4 | specs/ewd998.spock four bindings=858aa01ad1f939d4f04fe6f4d3c5e09426045544c9002bcc3d11bfc4be12ae87 | refinement specs/async_termination_detection.spock::refines async_termination_detection::main via State::as_td | omitted | omitted | constrained closure
+C2,C4 | specs/ewd998.spock four bindings=858aa01ad1f939d4f04fe6f4d3c5e09426045544c9002bcc3d11bfc4be12ae87 | temporal State::liveness | refused | omitted | antecedent, constrained closure
+C1,C4,C5 | specs/ewd998.spock six bindings=bee93d52c4a9527d5717da5681c2c22b924018ac2ac8c393fcd4d11daffcb0f9 | invariant State::inv | omitted | omitted | constrained closure
+C1,C4,C5 | specs/ewd998.spock six bindings=bee93d52c4a9527d5717da5681c2c22b924018ac2ac8c393fcd4d11daffcb0f9 | invariant State::termination_detection | omitted | omitted | constrained closure
+C1,C4,C5 | specs/ewd998.spock six bindings=bee93d52c4a9527d5717da5681c2c22b924018ac2ac8c393fcd4d11daffcb0f9 | invariant State::type_ok | omitted | omitted | constrained closure
+C3,C4 | specs/ewd998.spock six bindings=bee93d52c4a9527d5717da5681c2c22b924018ac2ac8c393fcd4d11daffcb0f9 | refinement specs/async_termination_detection.spock::refines async_termination_detection::main via State::as_td | omitted | omitted | constrained closure
+C2,C4 | specs/ewd998.spock six bindings=bee93d52c4a9527d5717da5681c2c22b924018ac2ac8c393fcd4d11daffcb0f9 | temporal State::liveness | refused | omitted | antecedent, constrained closure
+C1,C4,C5 | specs/ewd998.spock small bindings=72cef1372188a9935f81d41e3ddfe8e30b9fe676f32795eb6c4a3866893674e9 | invariant State::inv | omitted | omitted | constrained closure
+C1,C4,C5 | specs/ewd998.spock small bindings=72cef1372188a9935f81d41e3ddfe8e30b9fe676f32795eb6c4a3866893674e9 | invariant State::termination_detection | omitted | omitted | constrained closure
+C1,C4,C5 | specs/ewd998.spock small bindings=72cef1372188a9935f81d41e3ddfe8e30b9fe676f32795eb6c4a3866893674e9 | invariant State::type_ok | omitted | omitted | constrained closure
+C1,C4,C5 | specs/ewd998.spock small_live bindings=72cef1372188a9935f81d41e3ddfe8e30b9fe676f32795eb6c4a3866893674e9 | invariant State::inv | omitted | omitted | constrained closure
+C1,C4,C5 | specs/ewd998.spock small_live bindings=72cef1372188a9935f81d41e3ddfe8e30b9fe676f32795eb6c4a3866893674e9 | invariant State::termination_detection | omitted | omitted | constrained closure
+C1,C4,C5 | specs/ewd998.spock small_live bindings=72cef1372188a9935f81d41e3ddfe8e30b9fe676f32795eb6c4a3866893674e9 | invariant State::type_ok | omitted | omitted | constrained closure
+C3,C4 | specs/ewd998.spock small_live bindings=72cef1372188a9935f81d41e3ddfe8e30b9fe676f32795eb6c4a3866893674e9 | refinement specs/async_termination_detection.spock::refines async_termination_detection::main via State::as_td | omitted | omitted | constrained closure
+C2,C4 | specs/ewd998.spock small_live bindings=72cef1372188a9935f81d41e3ddfe8e30b9fe676f32795eb6c4a3866893674e9 | temporal State::liveness | refused | omitted | antecedent, constrained closure
+C1,C4,C5 | specs/ewd998_chan.spock three bindings=72cef1372188a9935f81d41e3ddfe8e30b9fe676f32795eb6c4a3866893674e9 | invariant State::type_ok | omitted | omitted | constrained closure
+C3,C4 | specs/ewd998_chan.spock three bindings=72cef1372188a9935f81d41e3ddfe8e30b9fe676f32795eb6c4a3866893674e9 | refinement specs/ewd998.spock::refines ewd998::main via State::as_ewd998 | omitted | omitted | constrained closure
+C3,C4 | specs/ewd998_pcal.spock three bindings=72cef1372188a9935f81d41e3ddfe8e30b9fe676f32795eb6c4a3866893674e9 | refinement specs/ewd998.spock::refines ewd998::safety via State::as_ewd998 | omitted | omitted | constrained closure
 C2,C4 | specs/fair_recovery.spock fair | temporal State::fair_repair | refused | checked | antecedent
 C2,C4 | specs/fair_recovery.spock ordinary | temporal State::can_park | refused | checked | antecedent
 C2,C4 | specs/fair_recovery.spock unfair_parking | temporal State::fair_park | refused | unknown | antecedent
-C1,C4,C5 | specs/fast_paxos.spock four_replicas | invariant State::nontriviality | omitted | omitted | -
-C1,C4,C5 | specs/fast_paxos.spock four_replicas | invariant State::type_ok | omitted | omitted | -
-C1,C4,C5 | specs/fast_paxos.spock four_replicas | step_property State::consistency | omitted | omitted | -
-C1,C4,C5 | specs/find_highest.spock mc | invariant State::correctness | omitted | omitted | constrained closure
-C1,C4,C5 | specs/find_highest.spock mc | invariant State::done_index_value | omitted | omitted | constrained closure
-C1,C4,C5 | specs/find_highest.spock mc | invariant State::inductive_invariant | omitted | omitted | constrained closure
-C1,C4,C5 | specs/find_highest.spock mc | invariant State::type_ok | omitted | omitted | constrained closure
-C2,C4 | specs/flash_with_mutex.spock live | temporal State::dir_progress | checked | checked | antecedent
-C2,C4 | specs/flash_with_mutex.spock live | temporal State::inv_progress | checked | checked | antecedent
-C2,C4 | specs/flash_with_mutex.spock live | temporal State::nakc_progress | checked | checked | antecedent
-C2,C4 | specs/flash_with_mutex.spock live | temporal State::req_progress | checked | checked | antecedent
-C2,C4 | specs/flash_with_mutex.spock live | temporal State::rp_progress | checked | checked | antecedent
-C2,C4 | specs/flash_with_mutex.spock live | temporal State::sh_wb_progress | checked | checked | antecedent
-C2,C4 | specs/flash_with_mutex.spock live | temporal State::uni_progress | checked | checked | antecedent
-C2,C4 | specs/flash_with_mutex.spock live | temporal State::wb_progress | checked | checked | antecedent
-C1,C4,C5 | specs/flash_with_mutex.spock mc | invariant State::cache_data_prop | omitted | omitted | -
-C1,C4,C5 | specs/flash_with_mutex.spock mc | invariant State::cache_state_prop | omitted | omitted | -
-C1,C4,C5 | specs/flash_with_mutex.spock mc | invariant State::lemma_1 | omitted | omitted | -
-C1,C4,C5 | specs/flash_with_mutex.spock mc | invariant State::lemma_2 | omitted | omitted | -
-C1,C4,C5 | specs/flash_with_mutex.spock mc | invariant State::lemma_3 | omitted | omitted | -
-C1,C4,C5 | specs/flash_with_mutex.spock mc | invariant State::lemma_4 | omitted | omitted | -
-C1,C4,C5 | specs/flash_with_mutex.spock mc | invariant State::lemma_5 | omitted | omitted | -
-C1,C4,C5 | specs/flash_with_mutex.spock mc | invariant State::mem_data_prop | omitted | omitted | -
-C1,C4,C5 | specs/german_cmp_with_mutex.spock two_nodes | invariant State::coherence | omitted | omitted | -
-C1,C4,C5 | specs/german_cmp_with_mutex.spock two_nodes | invariant State::lemma_1 | omitted | omitted | -
-C1,C4,C5 | specs/german_control.spock two_nodes | invariant State::coherence | omitted | omitted | -
-C3,C4 | specs/german_control.spock two_nodes | refinement specs/german_cmp_with_mutex.spock::refines german_cmp_with_mutex::main via State::as_cmp | omitted | omitted | -
-C1,C4,C5 | specs/german_data.spock two_nodes | invariant State::coherence | omitted | omitted | -
-C1,C4,C5 | specs/german_data.spock two_nodes | invariant State::data_prop | omitted | omitted | -
-C1,C4,C5 | specs/german_data.spock two_nodes | invariant State::directory_accurate | omitted | omitted | -
-C1,C4,C5 | specs/german_data.spock two_nodes | invariant State::exclusive_isolation | omitted | omitted | -
-C1,C4,C5 | specs/german_data.spock two_nodes | invariant State::transaction_consistency | omitted | omitted | -
-C1,C4,C5 | specs/german_data.spock two_nodes | invariant State::type_ok | omitted | omitted | -
-C1,C4,C5 | specs/german_data.spock two_nodes | invariant State::writeback_carries_latest | omitted | omitted | -
-C3,C4 | specs/german_data.spock two_nodes | refinement specs/german_control.spock::refines german_control::main via State::as_control | omitted | omitted | -
-C1,C4,C5 | specs/hanoi.spock five_disks | invariant State::not_solved | omitted | omitted | -
-C1,C4,C5 | specs/hanoi.spock three_disks | invariant State::not_solved | omitted | omitted | -
-C1,C4,C5 | specs/history_ghost_map.spock clean | step_property State::ship_needs_fresh_sig | omitted | omitted | -
-C1,C4,C5 | specs/history_ghost_map.spock stale | step_property State::ship_needs_fresh_sig | omitted | omitted | -
-C1,C4,C5 | specs/history_idioms.spock clean | invariant State::i_hist | omitted | omitted | -
-C1,C4,C5 | specs/history_idioms.spock clean | invariant State::i_once | omitted | omitted | -
-C1,C4,C5 | specs/history_idioms.spock clean | invariant State::i_pd | omitted | omitted | -
-C1,C4,C5 | specs/history_idioms.spock clean | invariant State::i_since | omitted | omitted | -
-C1,C4,C5 | specs/history_idioms.spock clean | step_property State::s_hist | omitted | omitted | -
-C1,C4,C5 | specs/history_idioms.spock clean | step_property State::s_pd | omitted | omitted | -
-C1,C4,C5 | specs/history_idioms.spock clean | step_property State::s_ready_from_signed | omitted | omitted | -
-C1,C4,C5 | specs/history_idioms.spock clean | step_property State::s_ship_from_ready | omitted | omitted | -
-C2,C4 | specs/history_idioms.spock clean_native | temporal State::p_hist | refused | checked | antecedent
-C2,C4 | specs/history_idioms.spock clean_native | temporal State::p_once | refused | checked | antecedent
-C2,C4 | specs/history_idioms.spock clean_native | temporal State::p_pd | refused | checked | antecedent
-C2,C4 | specs/history_idioms.spock clean_native | temporal State::p_since | refused | checked | antecedent
-C1,C4,C5 | specs/history_idioms.spock naive_prev_distinct | invariant State::i_pd_naive | omitted | omitted | -
-C1,C4,C5 | specs/history_idioms.spock revise_ready_ghost | invariant State::i_hist | omitted | omitted | -
-C2,C4 | specs/history_idioms.spock revise_ready_native | temporal State::p_hist | refused | unknown | antecedent
-C1,C4,C5 | specs/history_idioms.spock revise_ready_step | step_property State::s_hist | omitted | omitted | -
-C1,C4,C5 | specs/history_idioms.spock ship_held_ghost | invariant State::i_pd | omitted | omitted | -
-C2,C4 | specs/history_idioms.spock ship_held_native | temporal State::p_pd | refused | unknown | antecedent
-C1,C4,C5 | specs/history_idioms.spock ship_held_step | step_property State::s_pd | omitted | omitted | -
-C1,C4,C5 | specs/history_idioms.spock skip_ghost | invariant State::i_since | omitted | omitted | -
-C2,C4 | specs/history_idioms.spock skip_native | temporal State::p_since | refused | unknown | antecedent
-C1,C4,C5 | specs/history_idioms.spock skip_step | step_property State::s_ready_from_signed | omitted | omitted | -
-C1,C4,C5 | specs/history_idioms.spock unhold_ship_ghost | invariant State::i_pd | omitted | omitted | -
-C2,C4 | specs/history_idioms.spock unhold_ship_native | temporal State::p_pd | refused | checked | antecedent
-C1,C4,C5 | specs/history_idioms.spock unhold_ship_step | step_property State::s_pd | omitted | omitted | -
+C1,C4,C5 | specs/fast_paxos.spock four_replicas bindings=a4291edc4adbc4cd5616fa4c692d49e6794e89e01b2fb871891266325d8d126b | invariant State::nontriviality | omitted | omitted | -
+C1,C4,C5 | specs/fast_paxos.spock four_replicas bindings=a4291edc4adbc4cd5616fa4c692d49e6794e89e01b2fb871891266325d8d126b | invariant State::type_ok | omitted | omitted | -
+C1,C4,C5 | specs/fast_paxos.spock four_replicas bindings=a4291edc4adbc4cd5616fa4c692d49e6794e89e01b2fb871891266325d8d126b | step_property State::consistency | omitted | omitted | -
+C1,C4,C5 | specs/find_highest.spock mc bindings=df14b816a154c9f1362743b942438e2ba4d2a87baad3d7d5f7d7de496607bd6d | invariant State::correctness | omitted | omitted | constrained closure
+C1,C4,C5 | specs/find_highest.spock mc bindings=df14b816a154c9f1362743b942438e2ba4d2a87baad3d7d5f7d7de496607bd6d | invariant State::done_index_value | omitted | omitted | constrained closure
+C1,C4,C5 | specs/find_highest.spock mc bindings=df14b816a154c9f1362743b942438e2ba4d2a87baad3d7d5f7d7de496607bd6d | invariant State::inductive_invariant | omitted | omitted | constrained closure
+C1,C4,C5 | specs/find_highest.spock mc bindings=df14b816a154c9f1362743b942438e2ba4d2a87baad3d7d5f7d7de496607bd6d | invariant State::type_ok | omitted | omitted | constrained closure
+C2,C4 | specs/flash_with_mutex.spock live bindings=0565de1570576617a62b2fc599ade4b33b1e0c0804b4500682596689574991f7 | temporal State::dir_progress | checked | checked | antecedent
+C2,C4 | specs/flash_with_mutex.spock live bindings=0565de1570576617a62b2fc599ade4b33b1e0c0804b4500682596689574991f7 | temporal State::inv_progress | checked | checked | antecedent
+C2,C4 | specs/flash_with_mutex.spock live bindings=0565de1570576617a62b2fc599ade4b33b1e0c0804b4500682596689574991f7 | temporal State::nakc_progress | checked | checked | antecedent
+C2,C4 | specs/flash_with_mutex.spock live bindings=0565de1570576617a62b2fc599ade4b33b1e0c0804b4500682596689574991f7 | temporal State::req_progress | checked | checked | antecedent
+C2,C4 | specs/flash_with_mutex.spock live bindings=0565de1570576617a62b2fc599ade4b33b1e0c0804b4500682596689574991f7 | temporal State::rp_progress | checked | checked | antecedent
+C2,C4 | specs/flash_with_mutex.spock live bindings=0565de1570576617a62b2fc599ade4b33b1e0c0804b4500682596689574991f7 | temporal State::sh_wb_progress | checked | checked | antecedent
+C2,C4 | specs/flash_with_mutex.spock live bindings=0565de1570576617a62b2fc599ade4b33b1e0c0804b4500682596689574991f7 | temporal State::uni_progress | checked | checked | antecedent
+C2,C4 | specs/flash_with_mutex.spock live bindings=0565de1570576617a62b2fc599ade4b33b1e0c0804b4500682596689574991f7 | temporal State::wb_progress | checked | checked | antecedent
+C1,C4,C5 | specs/flash_with_mutex.spock mc bindings=0565de1570576617a62b2fc599ade4b33b1e0c0804b4500682596689574991f7 | invariant State::cache_data_prop | omitted | omitted | -
+C1,C4,C5 | specs/flash_with_mutex.spock mc bindings=0565de1570576617a62b2fc599ade4b33b1e0c0804b4500682596689574991f7 | invariant State::cache_state_prop | omitted | omitted | -
+C1,C4,C5 | specs/flash_with_mutex.spock mc bindings=0565de1570576617a62b2fc599ade4b33b1e0c0804b4500682596689574991f7 | invariant State::lemma_1 | omitted | omitted | -
+C1,C4,C5 | specs/flash_with_mutex.spock mc bindings=0565de1570576617a62b2fc599ade4b33b1e0c0804b4500682596689574991f7 | invariant State::lemma_2 | omitted | omitted | -
+C1,C4,C5 | specs/flash_with_mutex.spock mc bindings=0565de1570576617a62b2fc599ade4b33b1e0c0804b4500682596689574991f7 | invariant State::lemma_3 | omitted | omitted | -
+C1,C4,C5 | specs/flash_with_mutex.spock mc bindings=0565de1570576617a62b2fc599ade4b33b1e0c0804b4500682596689574991f7 | invariant State::lemma_4 | omitted | omitted | -
+C1,C4,C5 | specs/flash_with_mutex.spock mc bindings=0565de1570576617a62b2fc599ade4b33b1e0c0804b4500682596689574991f7 | invariant State::lemma_5 | omitted | omitted | -
+C1,C4,C5 | specs/flash_with_mutex.spock mc bindings=0565de1570576617a62b2fc599ade4b33b1e0c0804b4500682596689574991f7 | invariant State::mem_data_prop | omitted | omitted | -
+C1,C4,C5 | specs/german_cmp_with_mutex.spock two_nodes bindings=737578438ebf8a0214b99df3108d02e46915da4583d6c79b8ecc9ef847edceb8 | invariant State::coherence | omitted | omitted | -
+C1,C4,C5 | specs/german_cmp_with_mutex.spock two_nodes bindings=737578438ebf8a0214b99df3108d02e46915da4583d6c79b8ecc9ef847edceb8 | invariant State::lemma_1 | omitted | omitted | -
+C1,C4,C5 | specs/german_control.spock two_nodes bindings=737578438ebf8a0214b99df3108d02e46915da4583d6c79b8ecc9ef847edceb8 | invariant State::coherence | omitted | omitted | -
+C3,C4 | specs/german_control.spock two_nodes bindings=737578438ebf8a0214b99df3108d02e46915da4583d6c79b8ecc9ef847edceb8 | refinement specs/german_cmp_with_mutex.spock::refines german_cmp_with_mutex::main via State::as_cmp | omitted | omitted | -
+C1,C4,C5 | specs/german_data.spock two_nodes bindings=0565de1570576617a62b2fc599ade4b33b1e0c0804b4500682596689574991f7 | invariant State::coherence | omitted | omitted | -
+C1,C4,C5 | specs/german_data.spock two_nodes bindings=0565de1570576617a62b2fc599ade4b33b1e0c0804b4500682596689574991f7 | invariant State::data_prop | omitted | omitted | -
+C1,C4,C5 | specs/german_data.spock two_nodes bindings=0565de1570576617a62b2fc599ade4b33b1e0c0804b4500682596689574991f7 | invariant State::directory_accurate | omitted | omitted | -
+C1,C4,C5 | specs/german_data.spock two_nodes bindings=0565de1570576617a62b2fc599ade4b33b1e0c0804b4500682596689574991f7 | invariant State::exclusive_isolation | omitted | omitted | -
+C1,C4,C5 | specs/german_data.spock two_nodes bindings=0565de1570576617a62b2fc599ade4b33b1e0c0804b4500682596689574991f7 | invariant State::transaction_consistency | omitted | omitted | -
+C1,C4,C5 | specs/german_data.spock two_nodes bindings=0565de1570576617a62b2fc599ade4b33b1e0c0804b4500682596689574991f7 | invariant State::type_ok | omitted | omitted | -
+C1,C4,C5 | specs/german_data.spock two_nodes bindings=0565de1570576617a62b2fc599ade4b33b1e0c0804b4500682596689574991f7 | invariant State::writeback_carries_latest | omitted | omitted | -
+C3,C4 | specs/german_data.spock two_nodes bindings=0565de1570576617a62b2fc599ade4b33b1e0c0804b4500682596689574991f7 | refinement specs/german_control.spock::refines german_control::main via State::as_control | omitted | omitted | -
+C1,C4,C5 | specs/hanoi.spock five_disks bindings=891d1eaacd30dfa7e8120149a2ec5c09c72a498243e8fb90bfb3f77b5e4f03b2 | invariant State::not_solved | omitted | omitted | -
+C1,C4,C5 | specs/hanoi.spock three_disks bindings=64dd1fcd350729218f4b82e498acb2ae4c784c4fee5f365c6cb0dcc73ab7932f | invariant State::not_solved | omitted | omitted | -
+C1,C4,C5 | specs/history_ghost_map.spock clean bindings=f1ea78ed3eab401c06357d075142f645e3f608b9b3c07dbba0dbd92bcf372374 | step_property State::ship_needs_fresh_sig | omitted | omitted | -
+C1,C4,C5 | specs/history_ghost_map.spock stale bindings=0154cfb1e7aafc7d38b32079f0323424147281eead5c38f5c8039982b35a06cc | step_property State::ship_needs_fresh_sig | omitted | omitted | -
+C1,C4,C5 | specs/history_idioms.spock clean bindings=f519af510785a9d694ad47afe5b3ed0112772e3d0f041e1c61af60d42e379ad6 | invariant State::i_hist | omitted | omitted | -
+C1,C4,C5 | specs/history_idioms.spock clean bindings=f519af510785a9d694ad47afe5b3ed0112772e3d0f041e1c61af60d42e379ad6 | invariant State::i_once | omitted | omitted | -
+C1,C4,C5 | specs/history_idioms.spock clean bindings=f519af510785a9d694ad47afe5b3ed0112772e3d0f041e1c61af60d42e379ad6 | invariant State::i_pd | omitted | omitted | -
+C1,C4,C5 | specs/history_idioms.spock clean bindings=f519af510785a9d694ad47afe5b3ed0112772e3d0f041e1c61af60d42e379ad6 | invariant State::i_since | omitted | omitted | -
+C1,C4,C5 | specs/history_idioms.spock clean bindings=f519af510785a9d694ad47afe5b3ed0112772e3d0f041e1c61af60d42e379ad6 | step_property State::s_hist | omitted | omitted | -
+C1,C4,C5 | specs/history_idioms.spock clean bindings=f519af510785a9d694ad47afe5b3ed0112772e3d0f041e1c61af60d42e379ad6 | step_property State::s_pd | omitted | omitted | -
+C1,C4,C5 | specs/history_idioms.spock clean bindings=f519af510785a9d694ad47afe5b3ed0112772e3d0f041e1c61af60d42e379ad6 | step_property State::s_ready_from_signed | omitted | omitted | -
+C1,C4,C5 | specs/history_idioms.spock clean bindings=f519af510785a9d694ad47afe5b3ed0112772e3d0f041e1c61af60d42e379ad6 | step_property State::s_ship_from_ready | omitted | omitted | -
+C2,C4 | specs/history_idioms.spock clean_native bindings=17b01acae32d9d6f2b41f3259bae3b866bbb6531203e65bcf2927b98c083a48d | temporal State::p_hist | refused | checked | antecedent
+C2,C4 | specs/history_idioms.spock clean_native bindings=17b01acae32d9d6f2b41f3259bae3b866bbb6531203e65bcf2927b98c083a48d | temporal State::p_once | refused | checked | antecedent
+C2,C4 | specs/history_idioms.spock clean_native bindings=17b01acae32d9d6f2b41f3259bae3b866bbb6531203e65bcf2927b98c083a48d | temporal State::p_pd | refused | checked | antecedent
+C2,C4 | specs/history_idioms.spock clean_native bindings=17b01acae32d9d6f2b41f3259bae3b866bbb6531203e65bcf2927b98c083a48d | temporal State::p_since | refused | checked | antecedent
+C1,C4,C5 | specs/history_idioms.spock naive_prev_distinct bindings=f519af510785a9d694ad47afe5b3ed0112772e3d0f041e1c61af60d42e379ad6 | invariant State::i_pd_naive | omitted | omitted | -
+C1,C4,C5 | specs/history_idioms.spock revise_ready_ghost bindings=f291c41973e2212b26daa0252aff5397a7442091cb9efa2f64ece5486f77727c | invariant State::i_hist | omitted | omitted | -
+C2,C4 | specs/history_idioms.spock revise_ready_native bindings=5d6d2ac2acc704b6107d63773abf98116147371d0afd08d947820dac9d06b068 | temporal State::p_hist | refused | unknown | antecedent
+C1,C4,C5 | specs/history_idioms.spock revise_ready_step bindings=f291c41973e2212b26daa0252aff5397a7442091cb9efa2f64ece5486f77727c | step_property State::s_hist | omitted | omitted | -
+C1,C4,C5 | specs/history_idioms.spock ship_held_ghost bindings=ccb3c9b48d14f1ce8fcb853693d3cf52664640a7e207298ee668de9a780345d1 | invariant State::i_pd | omitted | omitted | -
+C2,C4 | specs/history_idioms.spock ship_held_native bindings=e61ae95828772831b339d677438b1915fddd4064782732122562b9e8022523c1 | temporal State::p_pd | refused | unknown | antecedent
+C1,C4,C5 | specs/history_idioms.spock ship_held_step bindings=ccb3c9b48d14f1ce8fcb853693d3cf52664640a7e207298ee668de9a780345d1 | step_property State::s_pd | omitted | omitted | -
+C1,C4,C5 | specs/history_idioms.spock skip_ghost bindings=365fe490514b553ed7c18d86fa21ec059ad745f9b151c9cab30ec55d26a6a350 | invariant State::i_since | omitted | omitted | -
+C2,C4 | specs/history_idioms.spock skip_native bindings=ba3afe7aab5624e01cda0b25eabcf5763d50192170b491afd5621026f3acd920 | temporal State::p_since | refused | unknown | antecedent
+C1,C4,C5 | specs/history_idioms.spock skip_step bindings=365fe490514b553ed7c18d86fa21ec059ad745f9b151c9cab30ec55d26a6a350 | step_property State::s_ready_from_signed | omitted | omitted | -
+C1,C4,C5 | specs/history_idioms.spock unhold_ship_ghost bindings=2875a0942cc72a12718fa7a70e8563bcced88a7f286ccd46a2494591314e8ca2 | invariant State::i_pd | omitted | omitted | -
+C2,C4 | specs/history_idioms.spock unhold_ship_native bindings=e2ca03c1892bd1ec09278cb9e72590813f438a6e0117ca73809b155b50a3aab6 | temporal State::p_pd | refused | checked | antecedent
+C1,C4,C5 | specs/history_idioms.spock unhold_ship_step bindings=2875a0942cc72a12718fa7a70e8563bcced88a7f286ccd46a2494591314e8ca2 | step_property State::s_pd | omitted | omitted | -
 C1,C4,C5 | specs/hour_clock.spock hc2 | step_property State::hc_nxt2 | omitted | omitted | -
 C2,C4 | specs/hour_clock.spock live | temporal State::all_times | checked | checked | antecedent
 C2,C4 | specs/hour_clock.spock live | temporal State::always_tick | checked | checked | antecedent
-C1,C4,C5 | specs/huang.spock five | invariant State::type_ok | omitted | omitted | constrained closure
-C2,C4 | specs/huang.spock five | temporal State::live | refused | omitted | antecedent, constrained closure
-C2,C4 | specs/huang.spock five | temporal State::safe | refused | omitted | antecedent, constrained closure
+C1,C4,C5 | specs/huang.spock five bindings=ec24eea8e8ed34eefde99680de6608c55c61f7c946f71f30c61f51b762de681c | invariant State::type_ok | omitted | omitted | constrained closure
+C2,C4 | specs/huang.spock five bindings=ec24eea8e8ed34eefde99680de6608c55c61f7c946f71f30c61f51b762de681c | temporal State::live | refused | omitted | antecedent, constrained closure
+C2,C4 | specs/huang.spock five bindings=ec24eea8e8ed34eefde99680de6608c55c61f7c946f71f30c61f51b762de681c | temporal State::safe | refused | omitted | antecedent, constrained closure
 C3,C4 | specs/increment_locked.spock two_threads | refinement specs/increment_abstract.spock::refines increment_abstract::main via State::as_abstract | omitted | omitted | -
 C3,C4 | specs/increment_locked.spock two_threads | refinement specs/increment_racy.spock::refines increment_racy::main via State::as_racy | omitted | omitted | -
 C3,C4 | specs/increment_racy.spock two_threads | refinement specs/increment_abstract.spock::refines increment_abstract::main via State::as_abstract | omitted | omitted | -
 C3,C4 | specs/increment_seq.spock seq_threads | refinement specs/increment_abstract.spock::refines increment_abstract::main via State::as_abstract | omitted | omitted | -
 C3,C4 | specs/increment_seq.spock seq_threads | refinement specs/increment_racy.spock::refines increment_racy::main via State::as_racy | omitted | omitted | -
-C1,C4,C5 | specs/inner_sequential.spock mc | invariant State::data_invariant | omitted | omitted | constrained closure
-C2,C4 | specs/inner_sequential.spock mc | temporal State::always_responds | refused | omitted | antecedent, constrained closure
-C1,C4,C5 | specs/inner_serial.spock mc | invariant State::data_invariant | omitted | omitted | constrained closure
-C2,C4 | specs/inner_serial.spock mc | temporal State::always_responds | refused | omitted | antecedent, constrained closure
-C2,C4 | specs/internal_memory.spock live | temporal State::liveness | refused | checked | antecedent
-C2,C4 | specs/internal_memory.spock live | temporal State::liveness_property | checked | checked | antecedent
-C1,C4,C5 | specs/key_value_store.spock medium | invariant State::tx_lifecycle | omitted | omitted | -
-C1,C4,C5 | specs/key_value_store.spock small | invariant State::tx_lifecycle | omitted | omitted | -
-C1,C4,C5 | specs/lamport_mutex.spock three_procs | invariant State::bounded_network | omitted | omitted | constrained closure
-C1,C4,C5 | specs/lamport_mutex.spock three_procs | invariant State::mutex | omitted | omitted | constrained closure
-C1,C4,C5 | specs/least_circular_substring.spock medium | invariant State::correctness | omitted | omitted | -
-C1,C4,C5 | specs/least_circular_substring.spock medium | invariant State::type_invariant | omitted | omitted | -
-C1,C4,C5 | specs/least_circular_substring.spock small | invariant State::correctness | omitted | omitted | -
-C1,C4,C5 | specs/least_circular_substring.spock small | invariant State::type_invariant | omitted | omitted | -
+C1,C4,C5 | specs/inner_sequential.spock mc bindings=0a057f5a396b4be358383f5475b7928934be5f2f436fc9c45ee4ae2a708ce114 | invariant State::data_invariant | omitted | omitted | constrained closure
+C2,C4 | specs/inner_sequential.spock mc bindings=0a057f5a396b4be358383f5475b7928934be5f2f436fc9c45ee4ae2a708ce114 | temporal State::always_responds | refused | omitted | antecedent, constrained closure
+C1,C4,C5 | specs/inner_serial.spock mc bindings=be3f0b5281fa051de86230a2fa1f58b4b33cd1c71abaf244df27fe507a361bdb | invariant State::data_invariant | omitted | omitted | constrained closure
+C2,C4 | specs/inner_serial.spock mc bindings=be3f0b5281fa051de86230a2fa1f58b4b33cd1c71abaf244df27fe507a361bdb | temporal State::always_responds | refused | omitted | antecedent, constrained closure
+C2,C4 | specs/internal_memory.spock live bindings=edb22223fb7e9cae4e00db245c53634eadeb9aa84fa65d528f9e367029f55195 | temporal State::liveness | refused | checked | antecedent
+C2,C4 | specs/internal_memory.spock live bindings=edb22223fb7e9cae4e00db245c53634eadeb9aa84fa65d528f9e367029f55195 | temporal State::liveness_property | checked | checked | antecedent
+C1,C4,C5 | specs/key_value_store.spock medium bindings=63ad9ef9a57ae8a063c151843b46e3f634549c5a58fcfacac1b8199620cbbd33 | invariant State::tx_lifecycle | omitted | omitted | -
+C1,C4,C5 | specs/key_value_store.spock small bindings=1151058dd408275e9a9e3d38e2921ea04fae6ff8802e03bd2c67511b6a74a07a | invariant State::tx_lifecycle | omitted | omitted | -
+C1,C4,C5 | specs/lamport_mutex.spock three_procs bindings=f42fd02da3f75eba0880ff7286bfacd3029cacb5778696d1ad859d3b6cd48525 | invariant State::bounded_network | omitted | omitted | constrained closure
+C1,C4,C5 | specs/lamport_mutex.spock three_procs bindings=f42fd02da3f75eba0880ff7286bfacd3029cacb5778696d1ad859d3b6cd48525 | invariant State::mutex | omitted | omitted | constrained closure
+C1,C4,C5 | specs/least_circular_substring.spock medium bindings=5afc910cbfb4f5e33550fc850dfab8cc7dc2b8fee58ff5849c43493f7652e259 | invariant State::correctness | omitted | omitted | -
+C1,C4,C5 | specs/least_circular_substring.spock medium bindings=5afc910cbfb4f5e33550fc850dfab8cc7dc2b8fee58ff5849c43493f7652e259 | invariant State::type_invariant | omitted | omitted | -
+C1,C4,C5 | specs/least_circular_substring.spock small bindings=0600c06ba00580bf1a3b0019e5b98943e8052be18966e96ccee73fece8a85481 | invariant State::correctness | omitted | omitted | -
+C1,C4,C5 | specs/least_circular_substring.spock small bindings=0600c06ba00580bf1a3b0019e5b98943e8052be18966e96ccee73fece8a85481 | invariant State::type_invariant | omitted | omitted | -
 C1,C4,C5 | specs/lock.spock two_procs | invariant State::lock_inv | omitted | omitted | -
 C1,C4,C5 | specs/lock_hs.spock two_procs | invariant State::inv_hs | omitted | omitted | -
 C1,C4,C5 | specs/lock_hs.spock two_procs | invariant State::lock_inv | omitted | omitted | -
 C3,C4 | specs/lock_hs.spock two_procs | refinement specs/lock.spock::refines lock::main via State::as_lock | omitted | omitted | -
 C3,C4 | specs/lock_hs.spock two_procs | refinement specs/peterson.spock::refines peterson::main via State::as_peterson | omitted | omitted | -
-C1,C4,C5 | specs/lost_update.spock one_proc | invariant State::no_lost_update | omitted | omitted | -
-C1,C4,C5 | specs/lost_update.spock two_procs | invariant State::no_lost_update | omitted | omitted | -
-C1,C4,C5 | specs/majority.spock three_values | invariant State::correct | omitted | omitted | -
-C1,C4,C5 | specs/majority.spock three_values | invariant State::inv | omitted | omitted | -
-C1,C4,C5 | specs/majority.spock three_values | invariant State::type_ok | omitted | omitted | -
-C2,C4 | specs/mc_reachability.spock graph_7 | temporal State::live | omitted | omitted | antecedent
-C2,C4 | specs/mc_reachability.spock graph_7 | temporal State::termination | omitted | omitted | antecedent
-C1,C4,C5 | specs/missionaries_and_cannibals.spock three_each | invariant State::solution | omitted | omitted | -
-C1,C4,C5 | specs/multi_paxos.spock mc | invariant State::linearizable | omitted | omitted | -
-C1,C4,C5 | specs/multi_paxos.spock mc | invariant State::type_ok | omitted | omitted | -
-C1,C4,C5 | specs/multi_paxos.spock small | invariant State::linearizable | omitted | omitted | -
-C1,C4,C5 | specs/multi_paxos.spock small | invariant State::type_ok | omitted | omitted | -
-C1,C4,C5 | specs/nbacg_guer01.spock three | invariant State::agreement | omitted | omitted | -
-C1,C4,C5 | specs/nbacg_guer01.spock three | invariant State::type_ok | omitted | omitted | -
-C2,C4 | specs/nbacg_guer01.spock three | temporal State::abort_validity_ltl | checked | checked | antecedent
-C2,C4 | specs/nbacg_guer01.spock three | temporal State::commit_validity_ltl | checked | checked | antecedent
-C2,C4 | specs/nbacg_guer01.spock three | temporal State::termination_ltl | refused | checked | antecedent
+C1,C4,C5 | specs/lost_update.spock one_proc bindings=fc3dd647726cf5c24a2a017857d8eb65f51494cf661d6331280b4994d5908843 | invariant State::no_lost_update | omitted | omitted | -
+C1,C4,C5 | specs/lost_update.spock two_procs bindings=687bfffd4c3c6410d5fc36758e5038a01cfb1b0c49bc65a76eea00c83af8a87a | invariant State::no_lost_update | omitted | omitted | -
+C1,C4,C5 | specs/majority.spock three_values bindings=d62e4d05d9f1c260bd4bf8a03987c3784f2d612ff5f7fc781e00c014dd05ee09 | invariant State::correct | omitted | omitted | -
+C1,C4,C5 | specs/majority.spock three_values bindings=d62e4d05d9f1c260bd4bf8a03987c3784f2d612ff5f7fc781e00c014dd05ee09 | invariant State::inv | omitted | omitted | -
+C1,C4,C5 | specs/majority.spock three_values bindings=d62e4d05d9f1c260bd4bf8a03987c3784f2d612ff5f7fc781e00c014dd05ee09 | invariant State::type_ok | omitted | omitted | -
+C2,C4 | specs/mc_reachability.spock graph_7 bindings=4066dbe065ac9c53e3b7fc9e410d92bd9bbb9b97776b265763903793e4c8a546 | temporal State::live | omitted | omitted | antecedent
+C2,C4 | specs/mc_reachability.spock graph_7 bindings=4066dbe065ac9c53e3b7fc9e410d92bd9bbb9b97776b265763903793e4c8a546 | temporal State::termination | omitted | omitted | antecedent
+C1,C4,C5 | specs/missionaries_and_cannibals.spock three_each bindings=b455cf46fafeb06a3a6c41ad300786c7a4eeacf25c1d4bfb70d5b286b9c186fe | invariant State::solution | omitted | omitted | -
+C1,C4,C5 | specs/multi_paxos.spock mc bindings=f70a1812a23718c5711c11d1e29ae7a0c11d1b64e75b772072336bc3ebf76136 | invariant State::linearizable | omitted | omitted | -
+C1,C4,C5 | specs/multi_paxos.spock mc bindings=f70a1812a23718c5711c11d1e29ae7a0c11d1b64e75b772072336bc3ebf76136 | invariant State::type_ok | omitted | omitted | -
+C1,C4,C5 | specs/multi_paxos.spock small bindings=c2a9af0daef1815809552fdd39cfaecc1004a39c01210e6ef59982921ddadad5 | invariant State::linearizable | omitted | omitted | -
+C1,C4,C5 | specs/multi_paxos.spock small bindings=c2a9af0daef1815809552fdd39cfaecc1004a39c01210e6ef59982921ddadad5 | invariant State::type_ok | omitted | omitted | -
+C1,C4,C5 | specs/nbacg_guer01.spock three bindings=72cef1372188a9935f81d41e3ddfe8e30b9fe676f32795eb6c4a3866893674e9 | invariant State::agreement | omitted | omitted | -
+C1,C4,C5 | specs/nbacg_guer01.spock three bindings=72cef1372188a9935f81d41e3ddfe8e30b9fe676f32795eb6c4a3866893674e9 | invariant State::type_ok | omitted | omitted | -
+C2,C4 | specs/nbacg_guer01.spock three bindings=72cef1372188a9935f81d41e3ddfe8e30b9fe676f32795eb6c4a3866893674e9 | temporal State::abort_validity_ltl | checked | checked | antecedent
+C2,C4 | specs/nbacg_guer01.spock three bindings=72cef1372188a9935f81d41e3ddfe8e30b9fe676f32795eb6c4a3866893674e9 | temporal State::commit_validity_ltl | checked | checked | antecedent
+C2,C4 | specs/nbacg_guer01.spock three bindings=72cef1372188a9935f81d41e3ddfe8e30b9fe676f32795eb6c4a3866893674e9 | temporal State::termination_ltl | refused | checked | antecedent
 C1,C4,C5 | specs/packet_sequence.spock no_reuse | invariant State::header_ok | omitted | omitted | -
 C1,C4,C5 | specs/packet_sequence.spock no_reuse | invariant State::never_zero | omitted | omitted | -
 C1,C4,C5 | specs/packet_sequence.spock wrapped | invariant State::header_ok | omitted | omitted | -
-C1,C4,C5 | specs/par_reach.spock mc | invariant State::inv | omitted | omitted | -
-C3,C4 | specs/par_reach.spock mc | refinement specs/reachable.spock::refines reachable::main via State::as_reachable | omitted | omitted | -
-C1,C4,C5 | specs/paxos.spock one_acceptor | invariant State::inv2 | omitted | omitted | -
-C1,C4,C5 | specs/paxos.spock one_acceptor | invariant State::inv3 | omitted | omitted | -
-C1,C4,C5 | specs/paxos.spock one_acceptor | invariant State::inv4 | omitted | omitted | -
-C3,C4 | specs/paxos.spock one_acceptor | refinement specs/voting.spock::refines voting::main via State::as_voting | omitted | omitted | -
-C1,C4,C5 | specs/paxos.spock three_acceptors | invariant State::inv1 | omitted | omitted | -
-C1,C4,C5 | specs/paxos.spock three_acceptors | invariant State::inv2 | omitted | omitted | -
-C1,C4,C5 | specs/paxos.spock three_acceptors | invariant State::inv3 | omitted | omitted | -
-C1,C4,C5 | specs/paxos.spock three_acceptors | invariant State::inv5 | omitted | omitted | -
-C3,C4 | specs/paxos.spock three_acceptors | refinement specs/voting.spock::refines voting::main via State::as_voting | omitted | omitted | -
-C1,C4,C5 | specs/paxos.spock three_ballots | invariant State::inv1 | omitted | omitted | -
-C1,C4,C5 | specs/paxos.spock three_ballots | invariant State::inv2 | omitted | omitted | -
-C1,C4,C5 | specs/paxos.spock three_ballots | invariant State::inv3 | omitted | omitted | -
-C1,C4,C5 | specs/paxos.spock three_ballots | invariant State::inv5 | omitted | omitted | -
-C3,C4 | specs/paxos.spock three_ballots | refinement specs/voting.spock::refines voting::main via State::as_voting | omitted | omitted | -
-C1,C4,C5 | specs/paxos_commit.spock two_rms | invariant State::consistent | omitted | omitted | -
-C1,C4,C5 | specs/pcon_proof.spock mc | invariant State::p1b_inv | omitted | omitted | -
-C1,C4,C5 | specs/pcon_proof.spock mc | invariant State::p1c_inv | omitted | omitted | -
-C1,C4,C5 | specs/pcon_proof.spock mc | invariant State::p2a_inv | omitted | omitted | -
-C1,C4,C5 | specs/pcon_proof.spock mc | invariant State::p_acc_inv | omitted | omitted | -
-C1,C4,C5 | specs/pcr_clean.spock five | invariant State::preservation_invariant | omitted | omitted | -
-C1,C4,C5 | specs/pcr_clean.spock five | invariant State::primer_positive | omitted | omitted | -
-C1,C4,C5 | specs/pcr_clean.spock five | invariant State::type_ok | omitted | omitted | -
-C1,C4,C5 | specs/pcr_clean.spock five | step_property State::preservation_property | omitted | omitted | -
-C1,C4,C5 | specs/pcr_product.spock five | invariant State::third_cycle_product | omitted | omitted | -
-C1,C4,C5 | specs/pcr_product.spock five | invariant State::type_ok | omitted | omitted | -
-C3,C4 | specs/pcr_product.spock five | refinement specs/pcr_stages.spock::refines pcr_stages::main via State::as_stages | omitted | omitted | -
-C2,C4 | specs/pcr_product.spock five | temporal State::primer_depleted | checked | checked | antecedent
-C1,C4,C5 | specs/pcr_stages.spock five | invariant State::type_ok | omitted | omitted | -
-C3,C4 | specs/pcr_stages.spock five | refinement specs/pcr_clean.spock::refines pcr_clean::main via State::as_clean | omitted | omitted | -
-C2,C4 | specs/pcr_stages.spock five | temporal State::primer_depleted | checked | checked | antecedent
+C1,C4,C5 | specs/par_reach.spock mc bindings=6c79524d4ffb280d4a85f552736878740c468cce141561e9cdaa6241694b081d | invariant State::inv | omitted | omitted | -
+C3,C4 | specs/par_reach.spock mc bindings=6c79524d4ffb280d4a85f552736878740c468cce141561e9cdaa6241694b081d | refinement specs/reachable.spock::refines reachable::main via State::as_reachable | omitted | omitted | -
+C1,C4,C5 | specs/paxos.spock one_acceptor bindings=d13711216287df38538c3eeb772a6386cc3fb03f0254165d4163215d3089b31b | invariant State::inv2 | omitted | omitted | -
+C1,C4,C5 | specs/paxos.spock one_acceptor bindings=d13711216287df38538c3eeb772a6386cc3fb03f0254165d4163215d3089b31b | invariant State::inv3 | omitted | omitted | -
+C1,C4,C5 | specs/paxos.spock one_acceptor bindings=d13711216287df38538c3eeb772a6386cc3fb03f0254165d4163215d3089b31b | invariant State::inv4 | omitted | omitted | -
+C3,C4 | specs/paxos.spock one_acceptor bindings=d13711216287df38538c3eeb772a6386cc3fb03f0254165d4163215d3089b31b | refinement specs/voting.spock::refines voting::main via State::as_voting | omitted | omitted | -
+C1,C4,C5 | specs/paxos.spock three_acceptors bindings=36ba2240b71431467a61ef5ec3d03f50aee428a532a33232c5360c3cf875a00c | invariant State::inv1 | omitted | omitted | -
+C1,C4,C5 | specs/paxos.spock three_acceptors bindings=36ba2240b71431467a61ef5ec3d03f50aee428a532a33232c5360c3cf875a00c | invariant State::inv2 | omitted | omitted | -
+C1,C4,C5 | specs/paxos.spock three_acceptors bindings=36ba2240b71431467a61ef5ec3d03f50aee428a532a33232c5360c3cf875a00c | invariant State::inv3 | omitted | omitted | -
+C1,C4,C5 | specs/paxos.spock three_acceptors bindings=36ba2240b71431467a61ef5ec3d03f50aee428a532a33232c5360c3cf875a00c | invariant State::inv5 | omitted | omitted | -
+C3,C4 | specs/paxos.spock three_acceptors bindings=36ba2240b71431467a61ef5ec3d03f50aee428a532a33232c5360c3cf875a00c | refinement specs/voting.spock::refines voting::main via State::as_voting | omitted | omitted | -
+C1,C4,C5 | specs/paxos.spock three_ballots bindings=72b12dd89f344f02611a14f9f53f54b8e58e1e0e5337601844dab8346a36998b | invariant State::inv1 | omitted | omitted | -
+C1,C4,C5 | specs/paxos.spock three_ballots bindings=72b12dd89f344f02611a14f9f53f54b8e58e1e0e5337601844dab8346a36998b | invariant State::inv2 | omitted | omitted | -
+C1,C4,C5 | specs/paxos.spock three_ballots bindings=72b12dd89f344f02611a14f9f53f54b8e58e1e0e5337601844dab8346a36998b | invariant State::inv3 | omitted | omitted | -
+C1,C4,C5 | specs/paxos.spock three_ballots bindings=72b12dd89f344f02611a14f9f53f54b8e58e1e0e5337601844dab8346a36998b | invariant State::inv5 | omitted | omitted | -
+C3,C4 | specs/paxos.spock three_ballots bindings=72b12dd89f344f02611a14f9f53f54b8e58e1e0e5337601844dab8346a36998b | refinement specs/voting.spock::refines voting::main via State::as_voting | omitted | omitted | -
+C1,C4,C5 | specs/paxos_commit.spock two_rms bindings=4b5632daf0e5fc0ba7f186db1a9ec7e0502500f56f6e889c0d4013421e4f9b31 | invariant State::consistent | omitted | omitted | -
+C1,C4,C5 | specs/pcon_proof.spock mc bindings=e27df8e173ecc3c95d0d33ee2ac3de55fbfa40d671e7942f7e156510d7746c16 | invariant State::p1b_inv | omitted | omitted | -
+C1,C4,C5 | specs/pcon_proof.spock mc bindings=e27df8e173ecc3c95d0d33ee2ac3de55fbfa40d671e7942f7e156510d7746c16 | invariant State::p1c_inv | omitted | omitted | -
+C1,C4,C5 | specs/pcon_proof.spock mc bindings=e27df8e173ecc3c95d0d33ee2ac3de55fbfa40d671e7942f7e156510d7746c16 | invariant State::p2a_inv | omitted | omitted | -
+C1,C4,C5 | specs/pcon_proof.spock mc bindings=e27df8e173ecc3c95d0d33ee2ac3de55fbfa40d671e7942f7e156510d7746c16 | invariant State::p_acc_inv | omitted | omitted | -
+C1,C4,C5 | specs/pcr_clean.spock five bindings=98f681df1630f42ff9f820e49cc86cb880eb21bea990d5e936c2dc135ea60961 | invariant State::preservation_invariant | omitted | omitted | -
+C1,C4,C5 | specs/pcr_clean.spock five bindings=98f681df1630f42ff9f820e49cc86cb880eb21bea990d5e936c2dc135ea60961 | invariant State::primer_positive | omitted | omitted | -
+C1,C4,C5 | specs/pcr_clean.spock five bindings=98f681df1630f42ff9f820e49cc86cb880eb21bea990d5e936c2dc135ea60961 | invariant State::type_ok | omitted | omitted | -
+C1,C4,C5 | specs/pcr_clean.spock five bindings=98f681df1630f42ff9f820e49cc86cb880eb21bea990d5e936c2dc135ea60961 | step_property State::preservation_property | omitted | omitted | -
+C1,C4,C5 | specs/pcr_product.spock five bindings=98f681df1630f42ff9f820e49cc86cb880eb21bea990d5e936c2dc135ea60961 | invariant State::third_cycle_product | omitted | omitted | -
+C1,C4,C5 | specs/pcr_product.spock five bindings=98f681df1630f42ff9f820e49cc86cb880eb21bea990d5e936c2dc135ea60961 | invariant State::type_ok | omitted | omitted | -
+C3,C4 | specs/pcr_product.spock five bindings=98f681df1630f42ff9f820e49cc86cb880eb21bea990d5e936c2dc135ea60961 | refinement specs/pcr_stages.spock::refines pcr_stages::main via State::as_stages | omitted | omitted | -
+C2,C4 | specs/pcr_product.spock five bindings=98f681df1630f42ff9f820e49cc86cb880eb21bea990d5e936c2dc135ea60961 | temporal State::primer_depleted | checked | checked | antecedent
+C1,C4,C5 | specs/pcr_stages.spock five bindings=98f681df1630f42ff9f820e49cc86cb880eb21bea990d5e936c2dc135ea60961 | invariant State::type_ok | omitted | omitted | -
+C3,C4 | specs/pcr_stages.spock five bindings=98f681df1630f42ff9f820e49cc86cb880eb21bea990d5e936c2dc135ea60961 | refinement specs/pcr_clean.spock::refines pcr_clean::main via State::as_clean | omitted | omitted | -
+C2,C4 | specs/pcr_stages.spock five bindings=98f681df1630f42ff9f820e49cc86cb880eb21bea990d5e936c2dc135ea60961 | temporal State::primer_depleted | checked | checked | antecedent
 C1,C4,C5 | specs/peterson.spock two_procs | invariant State::inv | omitted | omitted | -
 C3,C4 | specs/peterson.spock two_procs | refinement specs/lock.spock::refines lock::main via State::as_lock | omitted | omitted | -
-C1,C4,C5 | specs/prisoner.spock solo | invariant State::victory_ok | omitted | omitted | -
-C2,C4 | specs/prisoner.spock solo | temporal State::terminating | checked | checked | antecedent
-C1,C4,C5 | specs/prisoner.spock solo_light_unknown | invariant State::victory_ok | omitted | omitted | -
-C2,C4 | specs/prisoner.spock solo_light_unknown | temporal State::terminating | checked | checked | antecedent
-C1,C4,C5 | specs/prisoner.spock three | invariant State::victory_ok | omitted | omitted | -
-C2,C4 | specs/prisoner.spock three | temporal State::terminating | checked | checked | antecedent
-C1,C4,C5 | specs/prisoner.spock three_light_unknown | invariant State::victory_ok | omitted | omitted | -
-C2,C4 | specs/prisoner.spock three_light_unknown | temporal State::terminating | checked | checked | antecedent
-C1,C4,C5 | specs/prisoners.spock four | invariant State::count_invariant | omitted | omitted | -
-C1,C4,C5 | specs/prisoners.spock four | invariant State::safety | omitted | omitted | -
-C2,C4 | specs/prisoners.spock four | temporal State::liveness | checked | checked | antecedent
-C1,C4,C5 | specs/queens.spock four | invariant State::invariant | omitted | omitted | -
-C1,C4,C5 | specs/queens.spock four | invariant State::no_solutions | omitted | omitted | -
-C1,C4,C5 | specs/queens.spock four | invariant State::type_invariant | omitted | omitted | -
-C1,C4,C5 | specs/queens_pluscal.spock four | invariant State::invariant | omitted | omitted | -
-C1,C4,C5 | specs/queens_pluscal.spock four | invariant State::no_solutions | omitted | omitted | -
-C1,C4,C5 | specs/queens_pluscal.spock four | invariant State::type_invariant | omitted | omitted | -
-C2,C4 | specs/queens_pluscal.spock four | temporal State::termination | checked | omitted | antecedent
-C1,C4,C5 | specs/quicksort.spock three_values | invariant State::inv | omitted | omitted | -
-C1,C4,C5 | specs/quicksort.spock three_values | invariant State::p_correct | omitted | omitted | -
-C1,C4,C5 | specs/quicksort.spock three_values | invariant State::type_ok | omitted | omitted | -
-C2,C4 | specs/quicksort.spock three_values | temporal State::termination | checked | checked | antecedent
-C1,C4,C5 | specs/reachable.spock mc | invariant State::inv1 | omitted | omitted | -
-C1,C4,C5 | specs/reachable.spock mc | invariant State::inv2 | omitted | omitted | -
-C1,C4,C5 | specs/reachable.spock mc | invariant State::inv3 | omitted | omitted | -
-C1,C4,C5 | specs/reachable.spock mc | invariant State::partial_correctness | omitted | omitted | -
-C1,C4,C5 | specs/reachable.spock mc | invariant State::type_ok | omitted | omitted | -
-C2,C4 | specs/reachable.spock mc | temporal State::termination | checked | checked | antecedent
-C1,C4,C5 | specs/readers_writers.spock three | invariant State::safety | omitted | omitted | -
-C2,C4 | specs/readers_writers.spock three | temporal State::liveness | omitted | omitted | antecedent
-C2,C4 | specs/real_time_hour_clock.spock mc | temporal State::error_temporal | refused | unknown | antecedent
-C2,C4 | specs/recovery_choices.spock may_retry_forever | temporal State::must_settle | refused | unknown | antecedent
-C2,C4 | specs/recovery_choices.spock no_rollback | temporal State::both_exits | refused | unknown | antecedent
-C2,C4 | specs/recovery_choices.spock no_rollback | temporal State::can_settle_in_one | refused | omitted | antecedent
-C2,C4 | specs/recovery_choices.spock recoverable | temporal State::both_exits | refused | checked | antecedent
-C2,C4 | specs/recovery_choices.spock recoverable | temporal State::can_settle_in_one | refused | checked | antecedent
-C1,C4,C5 | specs/replicated_log.spock effectively_false_a | invariant State::safety | omitted | omitted | constrained closure
-C1,C4,C5 | specs/replicated_log.spock effectively_false_a | invariant State::type_ok | omitted | omitted | constrained closure
-C2,C4 | specs/replicated_log.spock effectively_false_a | temporal State::convergence_if_only_writes | refused | omitted | antecedent, constrained closure
-C1,C4,C5 | specs/replicated_log.spock effectively_false_b | invariant State::safety | omitted | omitted | constrained closure
-C1,C4,C5 | specs/replicated_log.spock effectively_false_b | invariant State::type_ok | omitted | omitted | constrained closure
-C2,C4 | specs/replicated_log.spock effectively_false_b | temporal State::convergence_if_only_executions | refused | omitted | antecedent, constrained closure
-C1,C4,C5 | specs/replicated_log.spock exec_fair | invariant State::safety | omitted | omitted | constrained closure
-C1,C4,C5 | specs/replicated_log.spock exec_fair | invariant State::type_ok | omitted | omitted | constrained closure
-C2,C4 | specs/replicated_log.spock exec_fair | temporal State::convergence_if_only_executions | refused | omitted | antecedent, constrained closure
-C1,C4,C5 | specs/replicated_log.spock insufficiently_fair_a | invariant State::safety | omitted | omitted | constrained closure
-C1,C4,C5 | specs/replicated_log.spock insufficiently_fair_a | invariant State::type_ok | omitted | omitted | constrained closure
-C2,C4 | specs/replicated_log.spock insufficiently_fair_a | temporal State::convergence | refused | omitted | antecedent, constrained closure
-C1,C4,C5 | specs/replicated_log.spock insufficiently_fair_b | invariant State::safety | omitted | omitted | constrained closure
-C1,C4,C5 | specs/replicated_log.spock insufficiently_fair_b | invariant State::type_ok | omitted | omitted | constrained closure
-C2,C4 | specs/replicated_log.spock insufficiently_fair_b | temporal State::convergence | refused | omitted | antecedent, constrained closure
-C1,C4,C5 | specs/replicated_log.spock insufficiently_fair_c | invariant State::safety | omitted | omitted | constrained closure
-C1,C4,C5 | specs/replicated_log.spock insufficiently_fair_c | invariant State::type_ok | omitted | omitted | constrained closure
-C2,C4 | specs/replicated_log.spock insufficiently_fair_c | temporal State::convergence | refused | omitted | antecedent, constrained closure
-C1,C4,C5 | specs/replicated_log.spock mc | invariant State::safety | omitted | omitted | constrained closure
-C1,C4,C5 | specs/replicated_log.spock mc | invariant State::type_ok | omitted | omitted | constrained closure
-C2,C4 | specs/replicated_log.spock mc | temporal State::convergence_if_only_writes | refused | omitted | antecedent, constrained closure
-C1,C4,C5 | specs/replicated_log.spock stuttering | invariant State::safety | omitted | omitted | constrained closure
-C1,C4,C5 | specs/replicated_log.spock stuttering | invariant State::type_ok | omitted | omitted | constrained closure
-C2,C4 | specs/replicated_log.spock stuttering | temporal State::convergence | refused | omitted | antecedent, constrained closure
-C2,C4 | specs/retrying_delivery.spock may_lose | temporal State::arrives | refused | unknown | antecedent
-C2,C4 | specs/retrying_delivery.spock may_lose | temporal State::has_a_chance | refused | omitted | antecedent
-C2,C4 | specs/retrying_delivery.spock may_park | temporal State::can_arrive | refused | omitted | antecedent
-C2,C4 | specs/retrying_delivery.spock may_park | temporal State::has_a_chance | refused | unknown | antecedent
-C2,C4 | specs/retrying_delivery.spock retry | temporal State::arrives | refused | checked | antecedent
-C2,C4 | specs/retrying_delivery.spock retry | temporal State::has_a_chance | refused | checked | antecedent
-C1,C4,C5 | specs/sailfish.spock three_nodes | invariant State::agreement | omitted | omitted | constrained closure
-C1,C4,C5 | specs/sailfish.spock three_nodes | invariant State::liveness | omitted | omitted | constrained closure
-C1,C4,C5 | specs/sailfish.spock three_nodes | invariant State::type_ok | omitted | omitted | constrained closure
-C3,C4 | specs/scheduling_allocator.spock refinement | refinement specs/simple_allocator.spock::refines simple_allocator::main via State::as_simple | omitted | omitted | -
-C1,C4,C5 | specs/scheduling_allocator.spock three_clients | invariant State::allocator_invariant | omitted | omitted | -
-C1,C4,C5 | specs/scheduling_allocator.spock three_clients | invariant State::resource_mutex | omitted | omitted | -
-C2,C4 | specs/scheduling_allocator.spock three_clients | temporal State::clients_will_obtain | checked | checked | antecedent
-C2,C4 | specs/scheduling_allocator.spock three_clients | temporal State::clients_will_return | checked | checked | antecedent
-C2,C4 | specs/scheduling_allocator.spock three_clients | temporal State::inf_often_satisfied | checked | checked | antecedent
-C2,C4 | specs/shipping_history.spock missing_signoff | temporal State::signed_before_shipping | refused | unknown | antecedent
-C2,C4 | specs/shipping_history.spock signed_orders | temporal State::signed_before_shipping | refused | checked | antecedent
-C1,C4,C5 | specs/simple.spock five | invariant State::inv | omitted | omitted | -
-C1,C4,C5 | specs/simple.spock five | invariant State::p_correct | omitted | omitted | -
-C1,C4,C5 | specs/simple_allocator.spock three_clients | invariant State::resource_mutex | omitted | omitted | -
-C2,C4 | specs/simple_allocator.spock three_clients | temporal State::clients_will_obtain | checked | checked | antecedent
-C2,C4 | specs/simple_allocator.spock three_clients | temporal State::clients_will_return | checked | checked | antecedent
-C2,C4 | specs/simple_allocator.spock three_clients | temporal State::inf_often_satisfied | checked | checked | antecedent
-C1,C4,C5 | specs/simple_regular.spock eight | invariant State::inv | omitted | omitted | -
-C1,C4,C5 | specs/simple_regular.spock eight | invariant State::p_correct | omitted | omitted | -
-C1,C4,C5 | specs/simple_regular.spock eight | invariant State::type_ok | omitted | omitted | -
-C1,C4,C5 | specs/simplified_paxos.spock four_replicas | invariant State::nontriviality | omitted | omitted | -
-C1,C4,C5 | specs/simplified_paxos.spock four_replicas | invariant State::type_ok | omitted | omitted | -
-C1,C4,C5 | specs/simplified_paxos.spock four_replicas | step_property State::consistency | omitted | omitted | -
-C1,C4,C5 | specs/single_lane_bridge.spock two_each_way | invariant State::invariants | omitted | omitted | -
-C2,C4 | specs/single_lane_bridge.spock two_each_way | temporal State::cars_enter_bridge | checked | checked | antecedent
-C2,C4 | specs/single_lane_bridge.spock two_each_way | temporal State::cars_in_bridge_exit_bridge | checked | checked | antecedent
+C1,C4,C5 | specs/prisoner.spock solo bindings=64d26cac9718c78056f30806b73ebe0d8632f42af82b8f399c69edc313e7b067 | invariant State::victory_ok | omitted | omitted | -
+C2,C4 | specs/prisoner.spock solo bindings=64d26cac9718c78056f30806b73ebe0d8632f42af82b8f399c69edc313e7b067 | temporal State::terminating | checked | checked | antecedent
+C1,C4,C5 | specs/prisoner.spock solo_light_unknown bindings=50e4510cc3a75398b8d7dd70a2e0f2aa1b6ef801951f2a1a76d21ed73e8649be | invariant State::victory_ok | omitted | omitted | -
+C2,C4 | specs/prisoner.spock solo_light_unknown bindings=50e4510cc3a75398b8d7dd70a2e0f2aa1b6ef801951f2a1a76d21ed73e8649be | temporal State::terminating | checked | checked | antecedent
+C1,C4,C5 | specs/prisoner.spock three bindings=62324ced7ff78a4d2d5fae581cb285bc68b25d9bf44c1e49497d7ab87b7a3583 | invariant State::victory_ok | omitted | omitted | -
+C2,C4 | specs/prisoner.spock three bindings=62324ced7ff78a4d2d5fae581cb285bc68b25d9bf44c1e49497d7ab87b7a3583 | temporal State::terminating | checked | checked | antecedent
+C1,C4,C5 | specs/prisoner.spock three_light_unknown bindings=48255804e7b5918531c83f3b9da673c3e42e33912e8b93bfcb02bfbd1f29ae65 | invariant State::victory_ok | omitted | omitted | -
+C2,C4 | specs/prisoner.spock three_light_unknown bindings=48255804e7b5918531c83f3b9da673c3e42e33912e8b93bfcb02bfbd1f29ae65 | temporal State::terminating | checked | checked | antecedent
+C1,C4,C5 | specs/prisoners.spock four bindings=2628cc1781e7df00deaa473e9819a4b84e87ad0517b20f0ed66d21914ade9edd | invariant State::count_invariant | omitted | omitted | -
+C1,C4,C5 | specs/prisoners.spock four bindings=2628cc1781e7df00deaa473e9819a4b84e87ad0517b20f0ed66d21914ade9edd | invariant State::safety | omitted | omitted | -
+C2,C4 | specs/prisoners.spock four bindings=2628cc1781e7df00deaa473e9819a4b84e87ad0517b20f0ed66d21914ade9edd | temporal State::liveness | checked | checked | antecedent
+C1,C4,C5 | specs/queens.spock four bindings=858aa01ad1f939d4f04fe6f4d3c5e09426045544c9002bcc3d11bfc4be12ae87 | invariant State::invariant | omitted | omitted | -
+C1,C4,C5 | specs/queens.spock four bindings=858aa01ad1f939d4f04fe6f4d3c5e09426045544c9002bcc3d11bfc4be12ae87 | invariant State::no_solutions | omitted | omitted | -
+C1,C4,C5 | specs/queens.spock four bindings=858aa01ad1f939d4f04fe6f4d3c5e09426045544c9002bcc3d11bfc4be12ae87 | invariant State::type_invariant | omitted | omitted | -
+C1,C4,C5 | specs/queens_pluscal.spock four bindings=858aa01ad1f939d4f04fe6f4d3c5e09426045544c9002bcc3d11bfc4be12ae87 | invariant State::invariant | omitted | omitted | -
+C1,C4,C5 | specs/queens_pluscal.spock four bindings=858aa01ad1f939d4f04fe6f4d3c5e09426045544c9002bcc3d11bfc4be12ae87 | invariant State::no_solutions | omitted | omitted | -
+C1,C4,C5 | specs/queens_pluscal.spock four bindings=858aa01ad1f939d4f04fe6f4d3c5e09426045544c9002bcc3d11bfc4be12ae87 | invariant State::type_invariant | omitted | omitted | -
+C2,C4 | specs/queens_pluscal.spock four bindings=858aa01ad1f939d4f04fe6f4d3c5e09426045544c9002bcc3d11bfc4be12ae87 | temporal State::termination | checked | omitted | antecedent
+C1,C4,C5 | specs/quicksort.spock three_values bindings=9f8f2dad071765cc119105559a360a4af99bd524fbf89358157b1ce2f583ae91 | invariant State::inv | omitted | omitted | -
+C1,C4,C5 | specs/quicksort.spock three_values bindings=9f8f2dad071765cc119105559a360a4af99bd524fbf89358157b1ce2f583ae91 | invariant State::p_correct | omitted | omitted | -
+C1,C4,C5 | specs/quicksort.spock three_values bindings=9f8f2dad071765cc119105559a360a4af99bd524fbf89358157b1ce2f583ae91 | invariant State::type_ok | omitted | omitted | -
+C2,C4 | specs/quicksort.spock three_values bindings=9f8f2dad071765cc119105559a360a4af99bd524fbf89358157b1ce2f583ae91 | temporal State::termination | checked | checked | antecedent
+C1,C4,C5 | specs/reachable.spock mc bindings=acfddfa8fe4c177f2d72961f230c9dd12e6f0b17cfa4a7b136385c3bc6e10697 | invariant State::inv1 | omitted | omitted | -
+C1,C4,C5 | specs/reachable.spock mc bindings=acfddfa8fe4c177f2d72961f230c9dd12e6f0b17cfa4a7b136385c3bc6e10697 | invariant State::inv2 | omitted | omitted | -
+C1,C4,C5 | specs/reachable.spock mc bindings=acfddfa8fe4c177f2d72961f230c9dd12e6f0b17cfa4a7b136385c3bc6e10697 | invariant State::inv3 | omitted | omitted | -
+C1,C4,C5 | specs/reachable.spock mc bindings=acfddfa8fe4c177f2d72961f230c9dd12e6f0b17cfa4a7b136385c3bc6e10697 | invariant State::partial_correctness | omitted | omitted | -
+C1,C4,C5 | specs/reachable.spock mc bindings=acfddfa8fe4c177f2d72961f230c9dd12e6f0b17cfa4a7b136385c3bc6e10697 | invariant State::type_ok | omitted | omitted | -
+C2,C4 | specs/reachable.spock mc bindings=acfddfa8fe4c177f2d72961f230c9dd12e6f0b17cfa4a7b136385c3bc6e10697 | temporal State::termination | checked | checked | antecedent
+C1,C4,C5 | specs/readers_writers.spock three bindings=9f1afa2303a3e84ecaa1635857a4f02aedc72a6d733e967445ad5f90af2fe959 | invariant State::safety | omitted | omitted | -
+C2,C4 | specs/readers_writers.spock three bindings=9f1afa2303a3e84ecaa1635857a4f02aedc72a6d733e967445ad5f90af2fe959 | temporal State::liveness | omitted | omitted | antecedent
+C2,C4 | specs/real_time_hour_clock.spock mc bindings=78745120d4c6ca68675089798218221b42463cc9a7388c10d6f0687db5c35367 | temporal State::error_temporal | refused | unknown | antecedent
+C2,C4 | specs/recovery_choices.spock may_retry_forever bindings=cd1d769219bde8505669eb5cbffc8d6b2baf40747e753b75d4a50020b68864ae | temporal State::must_settle | refused | unknown | antecedent
+C2,C4 | specs/recovery_choices.spock no_rollback bindings=432830cbfbd9b5bf56913d1b6de65f1c30323d5aa0f807ee4157ebef59493ee5 | temporal State::both_exits | refused | unknown | antecedent
+C2,C4 | specs/recovery_choices.spock no_rollback bindings=432830cbfbd9b5bf56913d1b6de65f1c30323d5aa0f807ee4157ebef59493ee5 | temporal State::can_settle_in_one | refused | omitted | antecedent
+C2,C4 | specs/recovery_choices.spock recoverable bindings=cd1d769219bde8505669eb5cbffc8d6b2baf40747e753b75d4a50020b68864ae | temporal State::both_exits | refused | checked | antecedent
+C2,C4 | specs/recovery_choices.spock recoverable bindings=cd1d769219bde8505669eb5cbffc8d6b2baf40747e753b75d4a50020b68864ae | temporal State::can_settle_in_one | refused | checked | antecedent
+C1,C4,C5 | specs/replicated_log.spock effectively_false_a bindings=b07b7b3b95c4c2f036d3671694c15c207853cb79b4a0423ee40688b633bf3087 | invariant State::safety | omitted | omitted | constrained closure
+C1,C4,C5 | specs/replicated_log.spock effectively_false_a bindings=b07b7b3b95c4c2f036d3671694c15c207853cb79b4a0423ee40688b633bf3087 | invariant State::type_ok | omitted | omitted | constrained closure
+C2,C4 | specs/replicated_log.spock effectively_false_a bindings=b07b7b3b95c4c2f036d3671694c15c207853cb79b4a0423ee40688b633bf3087 | temporal State::convergence_if_only_writes | refused | omitted | antecedent, constrained closure
+C1,C4,C5 | specs/replicated_log.spock effectively_false_b bindings=b07b7b3b95c4c2f036d3671694c15c207853cb79b4a0423ee40688b633bf3087 | invariant State::safety | omitted | omitted | constrained closure
+C1,C4,C5 | specs/replicated_log.spock effectively_false_b bindings=b07b7b3b95c4c2f036d3671694c15c207853cb79b4a0423ee40688b633bf3087 | invariant State::type_ok | omitted | omitted | constrained closure
+C2,C4 | specs/replicated_log.spock effectively_false_b bindings=b07b7b3b95c4c2f036d3671694c15c207853cb79b4a0423ee40688b633bf3087 | temporal State::convergence_if_only_executions | refused | omitted | antecedent, constrained closure
+C1,C4,C5 | specs/replicated_log.spock exec_fair bindings=b07b7b3b95c4c2f036d3671694c15c207853cb79b4a0423ee40688b633bf3087 | invariant State::safety | omitted | omitted | constrained closure
+C1,C4,C5 | specs/replicated_log.spock exec_fair bindings=b07b7b3b95c4c2f036d3671694c15c207853cb79b4a0423ee40688b633bf3087 | invariant State::type_ok | omitted | omitted | constrained closure
+C2,C4 | specs/replicated_log.spock exec_fair bindings=b07b7b3b95c4c2f036d3671694c15c207853cb79b4a0423ee40688b633bf3087 | temporal State::convergence_if_only_executions | refused | omitted | antecedent, constrained closure
+C1,C4,C5 | specs/replicated_log.spock insufficiently_fair_a bindings=b07b7b3b95c4c2f036d3671694c15c207853cb79b4a0423ee40688b633bf3087 | invariant State::safety | omitted | omitted | constrained closure
+C1,C4,C5 | specs/replicated_log.spock insufficiently_fair_a bindings=b07b7b3b95c4c2f036d3671694c15c207853cb79b4a0423ee40688b633bf3087 | invariant State::type_ok | omitted | omitted | constrained closure
+C2,C4 | specs/replicated_log.spock insufficiently_fair_a bindings=b07b7b3b95c4c2f036d3671694c15c207853cb79b4a0423ee40688b633bf3087 | temporal State::convergence | refused | omitted | antecedent, constrained closure
+C1,C4,C5 | specs/replicated_log.spock insufficiently_fair_b bindings=b07b7b3b95c4c2f036d3671694c15c207853cb79b4a0423ee40688b633bf3087 | invariant State::safety | omitted | omitted | constrained closure
+C1,C4,C5 | specs/replicated_log.spock insufficiently_fair_b bindings=b07b7b3b95c4c2f036d3671694c15c207853cb79b4a0423ee40688b633bf3087 | invariant State::type_ok | omitted | omitted | constrained closure
+C2,C4 | specs/replicated_log.spock insufficiently_fair_b bindings=b07b7b3b95c4c2f036d3671694c15c207853cb79b4a0423ee40688b633bf3087 | temporal State::convergence | refused | omitted | antecedent, constrained closure
+C1,C4,C5 | specs/replicated_log.spock insufficiently_fair_c bindings=b07b7b3b95c4c2f036d3671694c15c207853cb79b4a0423ee40688b633bf3087 | invariant State::safety | omitted | omitted | constrained closure
+C1,C4,C5 | specs/replicated_log.spock insufficiently_fair_c bindings=b07b7b3b95c4c2f036d3671694c15c207853cb79b4a0423ee40688b633bf3087 | invariant State::type_ok | omitted | omitted | constrained closure
+C2,C4 | specs/replicated_log.spock insufficiently_fair_c bindings=b07b7b3b95c4c2f036d3671694c15c207853cb79b4a0423ee40688b633bf3087 | temporal State::convergence | refused | omitted | antecedent, constrained closure
+C1,C4,C5 | specs/replicated_log.spock mc bindings=b07b7b3b95c4c2f036d3671694c15c207853cb79b4a0423ee40688b633bf3087 | invariant State::safety | omitted | omitted | constrained closure
+C1,C4,C5 | specs/replicated_log.spock mc bindings=b07b7b3b95c4c2f036d3671694c15c207853cb79b4a0423ee40688b633bf3087 | invariant State::type_ok | omitted | omitted | constrained closure
+C2,C4 | specs/replicated_log.spock mc bindings=b07b7b3b95c4c2f036d3671694c15c207853cb79b4a0423ee40688b633bf3087 | temporal State::convergence_if_only_writes | refused | omitted | antecedent, constrained closure
+C1,C4,C5 | specs/replicated_log.spock stuttering bindings=b07b7b3b95c4c2f036d3671694c15c207853cb79b4a0423ee40688b633bf3087 | invariant State::safety | omitted | omitted | constrained closure
+C1,C4,C5 | specs/replicated_log.spock stuttering bindings=b07b7b3b95c4c2f036d3671694c15c207853cb79b4a0423ee40688b633bf3087 | invariant State::type_ok | omitted | omitted | constrained closure
+C2,C4 | specs/replicated_log.spock stuttering bindings=b07b7b3b95c4c2f036d3671694c15c207853cb79b4a0423ee40688b633bf3087 | temporal State::convergence | refused | omitted | antecedent, constrained closure
+C2,C4 | specs/retrying_delivery.spock may_lose bindings=d212e6c14e05321772387f8c60a8538352c4527648fe070911432470f5ecf15d | temporal State::arrives | refused | unknown | antecedent
+C2,C4 | specs/retrying_delivery.spock may_lose bindings=d212e6c14e05321772387f8c60a8538352c4527648fe070911432470f5ecf15d | temporal State::has_a_chance | refused | omitted | antecedent
+C2,C4 | specs/retrying_delivery.spock may_park bindings=43a2bff8ad56220c83369a96f35e901ec14e0e5f4bdc752d35e37de66585d2b8 | temporal State::can_arrive | refused | omitted | antecedent
+C2,C4 | specs/retrying_delivery.spock may_park bindings=43a2bff8ad56220c83369a96f35e901ec14e0e5f4bdc752d35e37de66585d2b8 | temporal State::has_a_chance | refused | unknown | antecedent
+C2,C4 | specs/retrying_delivery.spock retry bindings=c4f5bc0a215d77f210985d7ed1a8e87f794e7b8c68538d637ba18a827b2c34b3 | temporal State::arrives | refused | checked | antecedent
+C2,C4 | specs/retrying_delivery.spock retry bindings=c4f5bc0a215d77f210985d7ed1a8e87f794e7b8c68538d637ba18a827b2c34b3 | temporal State::has_a_chance | refused | checked | antecedent
+C1,C4,C5 | specs/sailfish.spock three_nodes bindings=9c5d2cbb54ae700e83d04723590d1d361879bfc3710c7c99c1475e9d78592941 | invariant State::agreement | omitted | omitted | constrained closure
+C1,C4,C5 | specs/sailfish.spock three_nodes bindings=9c5d2cbb54ae700e83d04723590d1d361879bfc3710c7c99c1475e9d78592941 | invariant State::liveness | omitted | omitted | constrained closure
+C1,C4,C5 | specs/sailfish.spock three_nodes bindings=9c5d2cbb54ae700e83d04723590d1d361879bfc3710c7c99c1475e9d78592941 | invariant State::type_ok | omitted | omitted | constrained closure
+C3,C4 | specs/scheduling_allocator.spock refinement bindings=7cb77aec341190d0a8e6446df484965322ab1487438fa64dd0942dc04e81316e | refinement specs/simple_allocator.spock::refines simple_allocator::main via State::as_simple | omitted | omitted | -
+C1,C4,C5 | specs/scheduling_allocator.spock three_clients bindings=7cb77aec341190d0a8e6446df484965322ab1487438fa64dd0942dc04e81316e | invariant State::allocator_invariant | omitted | omitted | -
+C1,C4,C5 | specs/scheduling_allocator.spock three_clients bindings=7cb77aec341190d0a8e6446df484965322ab1487438fa64dd0942dc04e81316e | invariant State::resource_mutex | omitted | omitted | -
+C2,C4 | specs/scheduling_allocator.spock three_clients bindings=7cb77aec341190d0a8e6446df484965322ab1487438fa64dd0942dc04e81316e | temporal State::clients_will_obtain | checked | checked | antecedent
+C2,C4 | specs/scheduling_allocator.spock three_clients bindings=7cb77aec341190d0a8e6446df484965322ab1487438fa64dd0942dc04e81316e | temporal State::clients_will_return | checked | checked | antecedent
+C2,C4 | specs/scheduling_allocator.spock three_clients bindings=7cb77aec341190d0a8e6446df484965322ab1487438fa64dd0942dc04e81316e | temporal State::inf_often_satisfied | checked | checked | antecedent
+C2,C4 | specs/shipping_history.spock missing_signoff bindings=a9b37af793dfec809b4ca57afbf117876ab2a3e950ad3be12a41fd36c5501528 | temporal State::signed_before_shipping | refused | unknown | antecedent
+C2,C4 | specs/shipping_history.spock signed_orders bindings=3886c92029e9537bbf5149f9d55cdf14c61ab4c0b2b3e38739919ef38aaaa571 | temporal State::signed_before_shipping | refused | checked | antecedent
+C1,C4,C5 | specs/simple.spock five bindings=5d02554e5ed964c10964517eca9a2043039bebef48ca242e08624ea14b1665c7 | invariant State::inv | omitted | omitted | -
+C1,C4,C5 | specs/simple.spock five bindings=5d02554e5ed964c10964517eca9a2043039bebef48ca242e08624ea14b1665c7 | invariant State::p_correct | omitted | omitted | -
+C1,C4,C5 | specs/simple_allocator.spock three_clients bindings=7cb77aec341190d0a8e6446df484965322ab1487438fa64dd0942dc04e81316e | invariant State::resource_mutex | omitted | omitted | -
+C2,C4 | specs/simple_allocator.spock three_clients bindings=7cb77aec341190d0a8e6446df484965322ab1487438fa64dd0942dc04e81316e | temporal State::clients_will_obtain | checked | checked | antecedent
+C2,C4 | specs/simple_allocator.spock three_clients bindings=7cb77aec341190d0a8e6446df484965322ab1487438fa64dd0942dc04e81316e | temporal State::clients_will_return | checked | checked | antecedent
+C2,C4 | specs/simple_allocator.spock three_clients bindings=7cb77aec341190d0a8e6446df484965322ab1487438fa64dd0942dc04e81316e | temporal State::inf_often_satisfied | checked | checked | antecedent
+C1,C4,C5 | specs/simple_regular.spock eight bindings=68a6369e3b12a043f43b689dfffacf13e0279bfdc5a7bef97350033a9b55efc1 | invariant State::inv | omitted | omitted | -
+C1,C4,C5 | specs/simple_regular.spock eight bindings=68a6369e3b12a043f43b689dfffacf13e0279bfdc5a7bef97350033a9b55efc1 | invariant State::p_correct | omitted | omitted | -
+C1,C4,C5 | specs/simple_regular.spock eight bindings=68a6369e3b12a043f43b689dfffacf13e0279bfdc5a7bef97350033a9b55efc1 | invariant State::type_ok | omitted | omitted | -
+C1,C4,C5 | specs/simplified_paxos.spock four_replicas bindings=440a34f1e2b24b3d54010f00e526d6fa582308c02bcf2a6d628bf86ac8ffe4c4 | invariant State::nontriviality | omitted | omitted | -
+C1,C4,C5 | specs/simplified_paxos.spock four_replicas bindings=440a34f1e2b24b3d54010f00e526d6fa582308c02bcf2a6d628bf86ac8ffe4c4 | invariant State::type_ok | omitted | omitted | -
+C1,C4,C5 | specs/simplified_paxos.spock four_replicas bindings=440a34f1e2b24b3d54010f00e526d6fa582308c02bcf2a6d628bf86ac8ffe4c4 | step_property State::consistency | omitted | omitted | -
+C1,C4,C5 | specs/single_lane_bridge.spock two_each_way bindings=7870c544e6a155cfaf029ca27e300b3c76df10e15f64f2db593a205b75c043cc | invariant State::invariants | omitted | omitted | -
+C2,C4 | specs/single_lane_bridge.spock two_each_way bindings=7870c544e6a155cfaf029ca27e300b3c76df10e15f64f2db593a205b75c043cc | temporal State::cars_enter_bridge | checked | checked | antecedent
+C2,C4 | specs/single_lane_bridge.spock two_each_way bindings=7870c544e6a155cfaf029ca27e300b3c76df10e15f64f2db593a205b75c043cc | temporal State::cars_in_bridge_exit_bridge | checked | checked | antecedent
 C1,C4,C5 | specs/sliding_puzzles.spock klotski | invariant State::klotski_goal | omitted | omitted | -
 C1,C4,C5 | specs/sliding_puzzles.spock klotski | invariant State::type_ok | omitted | omitted | -
-C1,C4,C5 | specs/slush.spock medium | invariant State::type_invariant | omitted | omitted | -
-C1,C4,C5 | specs/slush.spock small | invariant State::type_invariant | omitted | omitted | -
-C1,C4,C5 | specs/span_tree.spock five_nodes | invariant State::safety | omitted | omitted | -
-C1,C4,C5 | specs/span_tree.spock five_nodes | invariant State::type_ok | omitted | omitted | -
-C2,C4 | specs/span_tree.spock five_nodes | temporal State::liveness | checked | checked | antecedent
-C1,C4,C5 | specs/span_tree_test.spock four_nodes | invariant State::safety | omitted | omitted | -
-C1,C4,C5 | specs/span_tree_test.spock four_nodes | invariant State::type_ok | omitted | omitted | -
-C2,C4 | specs/span_tree_test.spock four_nodes | temporal State::liveness | checked | checked | antecedent
-C1,C4,C5 | specs/spanning.spock mc | invariant State::snt_msg | omitted | omitted | -
-C1,C4,C5 | specs/spanning.spock mc | invariant State::type_ok | omitted | omitted | -
-C1,C4,C5 | specs/stale_shrink.spock patient | invariant State::progress | omitted | omitted | -
-C1,C4,C5 | specs/stale_shrink.spock patient | invariant State::safety | omitted | omitted | -
-C1,C4,C5 | specs/stale_shrink.spock patient | invariant State::type_ok | omitted | omitted | -
-C1,C4,C5 | specs/stale_shrink.spock patient_too_short | invariant State::progress | omitted | omitted | -
-C1,C4,C5 | specs/stale_shrink.spock patient_too_short | invariant State::safety | omitted | omitted | -
-C1,C4,C5 | specs/stale_shrink.spock patient_too_short | invariant State::type_ok | omitted | omitted | -
-C1,C4,C5 | specs/stale_shrink.spock patient_waits_twice | invariant State::progress | omitted | omitted | -
-C1,C4,C5 | specs/stale_shrink.spock patient_waits_twice | invariant State::safety | omitted | omitted | -
-C1,C4,C5 | specs/stale_shrink.spock patient_waits_twice | invariant State::type_ok | omitted | omitted | -
-C1,C4,C5 | specs/stale_shrink.spock tie_break_cascade | invariant State::progress | omitted | omitted | -
-C1,C4,C5 | specs/stale_shrink.spock tie_break_cascade | invariant State::safety | omitted | omitted | -
-C1,C4,C5 | specs/stale_shrink.spock tie_break_cascade | invariant State::type_ok | omitted | omitted | -
-C1,C4,C5 | specs/sync_termination_detection.spock seven | invariant State::td_correct | omitted | omitted | -
-C2,C4 | specs/sync_termination_detection.spock seven | temporal State::liveness | checked | checked | antecedent
-C2,C4 | specs/sync_termination_detection.spock seven | temporal State::quiescence | refused | checked | antecedent
-C1,C4,C5 | specs/tcommit.spock three_rms | invariant State::consistent | omitted | omitted | -
-C1,C4,C5 | specs/tcp.spock two_peers | invariant State::inv | omitted | omitted | constrained closure
-C2,C4 | specs/tcp.spock two_peers | temporal State::prop | refused | omitted | antecedent, constrained closure
-C1,C4,C5 | specs/tlcmc.spock graph_7 | invariant State::initials_explored | omitted | omitted | -
-C3,C4 | specs/tlcmc.spock graph_7 | refinement specs/mc_reachability.spock::refines mc_reachability::main via State::as_mcr | omitted | omitted | -
-C2,C4 | specs/tlcmc.spock graph_7 | temporal State::live | checked | checked | antecedent
-C2,C4 | specs/tlcmc.spock graph_7 | temporal State::termination | checked | checked | antecedent
-C2,C4 | specs/token_ring.spock six | temporal State::stab | checked | checked | antecedent
-C1,C4,C5 | specs/two_phase.spock three_rms | invariant State::consistent | omitted | omitted | -
-C1,C4,C5 | specs/two_phase_btm.spock three_rms | invariant State::consistency | omitted | omitted | -
+C1,C4,C5 | specs/slush.spock medium bindings=781803f580e59822681d8330aef6be0e2473f104f586f85b5cb7aa794563e64f | invariant State::type_invariant | omitted | omitted | -
+C1,C4,C5 | specs/slush.spock small bindings=3d81515cc0517632443b57cc415f5bdaebedaff4495759b9de552940d122c73c | invariant State::type_invariant | omitted | omitted | -
+C1,C4,C5 | specs/span_tree.spock five_nodes bindings=8b48841581d969ff85905289b3fb54459584941c9626f14f95f0c0c5bf2f019e | invariant State::safety | omitted | omitted | -
+C1,C4,C5 | specs/span_tree.spock five_nodes bindings=8b48841581d969ff85905289b3fb54459584941c9626f14f95f0c0c5bf2f019e | invariant State::type_ok | omitted | omitted | -
+C2,C4 | specs/span_tree.spock five_nodes bindings=8b48841581d969ff85905289b3fb54459584941c9626f14f95f0c0c5bf2f019e | temporal State::liveness | checked | checked | antecedent
+C1,C4,C5 | specs/span_tree_test.spock four_nodes bindings=5a96013d978a57e4daaac9346bac8bb031a861c9d96c70e3baaaff0ba9b487e5 | invariant State::safety | omitted | omitted | -
+C1,C4,C5 | specs/span_tree_test.spock four_nodes bindings=5a96013d978a57e4daaac9346bac8bb031a861c9d96c70e3baaaff0ba9b487e5 | invariant State::type_ok | omitted | omitted | -
+C2,C4 | specs/span_tree_test.spock four_nodes bindings=5a96013d978a57e4daaac9346bac8bb031a861c9d96c70e3baaaff0ba9b487e5 | temporal State::liveness | checked | checked | antecedent
+C1,C4,C5 | specs/spanning.spock mc bindings=08bbbe30190947fb108e7bf42febc169fcea280566a28d2fce0e977c8790cdad | invariant State::snt_msg | omitted | omitted | -
+C1,C4,C5 | specs/spanning.spock mc bindings=08bbbe30190947fb108e7bf42febc169fcea280566a28d2fce0e977c8790cdad | invariant State::type_ok | omitted | omitted | -
+C1,C4,C5 | specs/stale_shrink.spock patient bindings=1dc5831a93e07bc4e7d2aaa15f7491bc2d387d7c6eab9f5b39b4da6b4aec89cf | invariant State::progress | omitted | omitted | -
+C1,C4,C5 | specs/stale_shrink.spock patient bindings=1dc5831a93e07bc4e7d2aaa15f7491bc2d387d7c6eab9f5b39b4da6b4aec89cf | invariant State::safety | omitted | omitted | -
+C1,C4,C5 | specs/stale_shrink.spock patient bindings=1dc5831a93e07bc4e7d2aaa15f7491bc2d387d7c6eab9f5b39b4da6b4aec89cf | invariant State::type_ok | omitted | omitted | -
+C1,C4,C5 | specs/stale_shrink.spock patient_too_short bindings=bbc4d498fc290e424e8188a32f1b3181a3d775c2a52cac2bd7982dc004cf6f46 | invariant State::progress | omitted | omitted | -
+C1,C4,C5 | specs/stale_shrink.spock patient_too_short bindings=bbc4d498fc290e424e8188a32f1b3181a3d775c2a52cac2bd7982dc004cf6f46 | invariant State::safety | omitted | omitted | -
+C1,C4,C5 | specs/stale_shrink.spock patient_too_short bindings=bbc4d498fc290e424e8188a32f1b3181a3d775c2a52cac2bd7982dc004cf6f46 | invariant State::type_ok | omitted | omitted | -
+C1,C4,C5 | specs/stale_shrink.spock patient_waits_twice bindings=cc495c7a4f271612b1b6fd3eba4143ab3d4e8f3f2d6aa148dcbd0d00c1574129 | invariant State::progress | omitted | omitted | -
+C1,C4,C5 | specs/stale_shrink.spock patient_waits_twice bindings=cc495c7a4f271612b1b6fd3eba4143ab3d4e8f3f2d6aa148dcbd0d00c1574129 | invariant State::safety | omitted | omitted | -
+C1,C4,C5 | specs/stale_shrink.spock patient_waits_twice bindings=cc495c7a4f271612b1b6fd3eba4143ab3d4e8f3f2d6aa148dcbd0d00c1574129 | invariant State::type_ok | omitted | omitted | -
+C1,C4,C5 | specs/stale_shrink.spock tie_break_cascade bindings=351e63a4d66aafe29238229a6b0ba7e3a53d2824cf3975056214727d30d9bc9b | invariant State::progress | omitted | omitted | -
+C1,C4,C5 | specs/stale_shrink.spock tie_break_cascade bindings=351e63a4d66aafe29238229a6b0ba7e3a53d2824cf3975056214727d30d9bc9b | invariant State::safety | omitted | omitted | -
+C1,C4,C5 | specs/stale_shrink.spock tie_break_cascade bindings=351e63a4d66aafe29238229a6b0ba7e3a53d2824cf3975056214727d30d9bc9b | invariant State::type_ok | omitted | omitted | -
+C1,C4,C5 | specs/sync_termination_detection.spock seven bindings=c048e2056f969ba77473e3eb64695ca8ac2f826b19f0f676794af108b794dc86 | invariant State::td_correct | omitted | omitted | -
+C2,C4 | specs/sync_termination_detection.spock seven bindings=c048e2056f969ba77473e3eb64695ca8ac2f826b19f0f676794af108b794dc86 | temporal State::liveness | checked | checked | antecedent
+C2,C4 | specs/sync_termination_detection.spock seven bindings=c048e2056f969ba77473e3eb64695ca8ac2f826b19f0f676794af108b794dc86 | temporal State::quiescence | refused | checked | antecedent
+C1,C4,C5 | specs/tcommit.spock three_rms bindings=9faabd3d3b35461d0d1f8f9f44d18fe2e5af2a5a870385dc926e4ba64795d7f1 | invariant State::consistent | omitted | omitted | -
+C1,C4,C5 | specs/tcp.spock two_peers bindings=b7a58f9d99eede07f75045c3a28a6502edf2a37c8c5ac9daf9bbb51b01940f9b | invariant State::inv | omitted | omitted | constrained closure
+C2,C4 | specs/tcp.spock two_peers bindings=b7a58f9d99eede07f75045c3a28a6502edf2a37c8c5ac9daf9bbb51b01940f9b | temporal State::prop | refused | omitted | antecedent, constrained closure
+C1,C4,C5 | specs/tlcmc.spock graph_7 bindings=b76c26cccfa88996ad27acf9ab705f6fa8dfed3bdc97dc2cce6b2c1ebb548456 | invariant State::initials_explored | omitted | omitted | -
+C3,C4 | specs/tlcmc.spock graph_7 bindings=b76c26cccfa88996ad27acf9ab705f6fa8dfed3bdc97dc2cce6b2c1ebb548456 | refinement specs/mc_reachability.spock::refines mc_reachability::main via State::as_mcr | omitted | omitted | -
+C2,C4 | specs/tlcmc.spock graph_7 bindings=b76c26cccfa88996ad27acf9ab705f6fa8dfed3bdc97dc2cce6b2c1ebb548456 | temporal State::live | checked | checked | antecedent
+C2,C4 | specs/tlcmc.spock graph_7 bindings=b76c26cccfa88996ad27acf9ab705f6fa8dfed3bdc97dc2cce6b2c1ebb548456 | temporal State::termination | checked | checked | antecedent
+C2,C4 | specs/token_ring.spock six bindings=c13e35e4d6a3f42ca3f513f7cc9800753b648fbf666092354e55950b07ed7b95 | temporal State::stab | checked | checked | antecedent
+C1,C4,C5 | specs/two_phase.spock three_rms bindings=9faabd3d3b35461d0d1f8f9f44d18fe2e5af2a5a870385dc926e4ba64795d7f1 | invariant State::consistent | omitted | omitted | -
+C1,C4,C5 | specs/two_phase_btm.spock three_rms bindings=606113a084e0a55802f1524baa9b32afc328a7a23b2fb726312020c67eae6709 | invariant State::consistency | omitted | omitted | -
 C1,C4,C5 | specs/two_phase_handshake.spock mc | invariant State::inv | omitted | omitted | -
-C1,C4,C5 | specs/vote_proof.spock three_acceptors | invariant State::vinv1 | omitted | omitted | -
-C1,C4,C5 | specs/vote_proof.spock three_acceptors | invariant State::vinv2 | omitted | omitted | -
-C1,C4,C5 | specs/vote_proof.spock three_acceptors | invariant State::vinv3 | omitted | omitted | -
-C1,C4,C5 | specs/vote_proof.spock three_acceptors | invariant State::vinv4 | omitted | omitted | -
-C3,C4 | specs/vote_proof.spock three_acceptors | refinement specs/consensus.spock::refines consensus::main via State::as_consensus | omitted | omitted | -
-C1,C4,C5 | specs/voting.spock three_acceptors | invariant State::inv | omitted | omitted | -
-C3,C4 | specs/voting.spock three_acceptors | refinement specs/consensus.spock::refines consensus::main via State::as_consensus | omitted | omitted | -
-C1,C4,C5 | specs/voting.spock three_ballots | invariant State::inv | omitted | omitted | -
-C3,C4 | specs/voting.spock three_ballots | refinement specs/consensus.spock::refines consensus::main via State::as_consensus | omitted | omitted | -
-C1,C4,C5 | specs/voucher_life_cycle.spock three_vouchers | invariant State::consistent | omitted | omitted | -
-C1,C4,C5 | specs/voucher_transaction.spock cancel | invariant State::consistent | omitted | omitted | -
-C1,C4,C5 | specs/voucher_transaction.spock cancel | invariant State::type_ok | omitted | omitted | -
-C1,C4,C5 | specs/voucher_transaction.spock issue | invariant State::consistent | omitted | omitted | -
-C1,C4,C5 | specs/voucher_transaction.spock issue | invariant State::type_ok | omitted | omitted | -
-C3,C4 | specs/voucher_transaction.spock issue | refinement specs/voucher_life_cycle.spock::refines voucher_life_cycle::main via State::as_life_cycle | omitted | omitted | -
-C1,C4,C5 | specs/voucher_transaction.spock redeem | invariant State::consistent | omitted | omitted | -
-C1,C4,C5 | specs/voucher_transaction.spock redeem | invariant State::type_ok | omitted | omitted | -
-C1,C4,C5 | specs/voucher_transaction.spock transfer | invariant State::consistent | omitted | omitted | -
-C1,C4,C5 | specs/voucher_transaction.spock transfer | invariant State::type_ok | omitted | omitted | -
-C3,C4 | specs/write_through_cache.spock live | refinement specs/internal_memory.spock::refines internal_memory::live via State::as_internal | omitted | omitted | -
-C3,C4 | specs/write_through_cache.spock live | refinement specs/internal_memory.spock::refines internal_memory::live_each via State::as_internal | omitted | omitted | -
-C1,C4,C5 | specs/write_through_cache.spock two_procs | invariant State::coherence | omitted | omitted | -
-C3,C4 | specs/write_through_cache.spock two_procs | refinement specs/internal_memory.spock::refines internal_memory::main via State::as_internal | omitted | omitted | -
-C1,C4,C5 | specs/yo_yo.spock five_nodes | invariant State::neighbor_inv | omitted | omitted | -
-C1,C4,C5 | specs/yo_yo.spock five_nodes | invariant State::type_ok | omitted | omitted | -
-C1,C4,C5 | specs/yo_yo.spock five_nodes | step_property State::no_new_source | omitted | omitted | -
-C2,C4 | specs/yo_yo.spock five_nodes | temporal State::liveness | checked | checked | antecedent
-C1,C4,C5 | specs/yo_yo_pruning.spock all_graphs | invariant State::finish_iff_terminated | omitted | omitted | -
-C1,C4,C5 | specs/yo_yo_pruning.spock all_graphs | invariant State::neighbor_inv | omitted | omitted | -
-C1,C4,C5 | specs/yo_yo_pruning.spock all_graphs | invariant State::type_ok | omitted | omitted | -
-C2,C4 | specs/yo_yo_pruning.spock all_graphs | temporal State::liveness | omitted | omitted | antecedent
-C1,C4,C5 | specs/yo_yo_pruning.spock five_nodes | invariant State::finish_iff_terminated | omitted | omitted | -
-C1,C4,C5 | specs/yo_yo_pruning.spock five_nodes | invariant State::neighbor_inv | omitted | omitted | -
-C1,C4,C5 | specs/yo_yo_pruning.spock five_nodes | invariant State::type_ok | omitted | omitted | -
-C2,C4 | specs/yo_yo_pruning.spock five_nodes | temporal State::liveness | checked | checked | antecedent
+C1,C4,C5 | specs/vote_proof.spock three_acceptors bindings=e27df8e173ecc3c95d0d33ee2ac3de55fbfa40d671e7942f7e156510d7746c16 | invariant State::vinv1 | omitted | omitted | -
+C1,C4,C5 | specs/vote_proof.spock three_acceptors bindings=e27df8e173ecc3c95d0d33ee2ac3de55fbfa40d671e7942f7e156510d7746c16 | invariant State::vinv2 | omitted | omitted | -
+C1,C4,C5 | specs/vote_proof.spock three_acceptors bindings=e27df8e173ecc3c95d0d33ee2ac3de55fbfa40d671e7942f7e156510d7746c16 | invariant State::vinv3 | omitted | omitted | -
+C1,C4,C5 | specs/vote_proof.spock three_acceptors bindings=e27df8e173ecc3c95d0d33ee2ac3de55fbfa40d671e7942f7e156510d7746c16 | invariant State::vinv4 | omitted | omitted | -
+C3,C4 | specs/vote_proof.spock three_acceptors bindings=e27df8e173ecc3c95d0d33ee2ac3de55fbfa40d671e7942f7e156510d7746c16 | refinement specs/consensus.spock::refines consensus::main via State::as_consensus | omitted | omitted | -
+C1,C4,C5 | specs/voting.spock three_acceptors bindings=36ba2240b71431467a61ef5ec3d03f50aee428a532a33232c5360c3cf875a00c | invariant State::inv | omitted | omitted | -
+C3,C4 | specs/voting.spock three_acceptors bindings=36ba2240b71431467a61ef5ec3d03f50aee428a532a33232c5360c3cf875a00c | refinement specs/consensus.spock::refines consensus::main via State::as_consensus | omitted | omitted | -
+C1,C4,C5 | specs/voting.spock three_ballots bindings=72b12dd89f344f02611a14f9f53f54b8e58e1e0e5337601844dab8346a36998b | invariant State::inv | omitted | omitted | -
+C3,C4 | specs/voting.spock three_ballots bindings=72b12dd89f344f02611a14f9f53f54b8e58e1e0e5337601844dab8346a36998b | refinement specs/consensus.spock::refines consensus::main via State::as_consensus | omitted | omitted | -
+C1,C4,C5 | specs/voucher_life_cycle.spock three_vouchers bindings=ebb2fc2f24e0ea550c3d6dc3da852b259880a76a648ee7d11c1f184359d84639 | invariant State::consistent | omitted | omitted | -
+C1,C4,C5 | specs/voucher_transaction.spock cancel bindings=a6862081676f50f6f41aefd15ebf454300a7dd3cb4df3cfe616d1ef280cc190e | invariant State::consistent | omitted | omitted | -
+C1,C4,C5 | specs/voucher_transaction.spock cancel bindings=a6862081676f50f6f41aefd15ebf454300a7dd3cb4df3cfe616d1ef280cc190e | invariant State::type_ok | omitted | omitted | -
+C1,C4,C5 | specs/voucher_transaction.spock issue bindings=4627d67697a4c599150a3b36f7627f9eefdb5a2b818868b323d38fd2ceced41a | invariant State::consistent | omitted | omitted | -
+C1,C4,C5 | specs/voucher_transaction.spock issue bindings=4627d67697a4c599150a3b36f7627f9eefdb5a2b818868b323d38fd2ceced41a | invariant State::type_ok | omitted | omitted | -
+C3,C4 | specs/voucher_transaction.spock issue bindings=4627d67697a4c599150a3b36f7627f9eefdb5a2b818868b323d38fd2ceced41a | refinement specs/voucher_life_cycle.spock::refines voucher_life_cycle::main via State::as_life_cycle | omitted | omitted | -
+C1,C4,C5 | specs/voucher_transaction.spock redeem bindings=9e945c004e6e9afa86d4ff862601879252d924e1ef63ab40689aab401b02ebe1 | invariant State::consistent | omitted | omitted | -
+C1,C4,C5 | specs/voucher_transaction.spock redeem bindings=9e945c004e6e9afa86d4ff862601879252d924e1ef63ab40689aab401b02ebe1 | invariant State::type_ok | omitted | omitted | -
+C1,C4,C5 | specs/voucher_transaction.spock transfer bindings=89d6e607ce84319f4424cbe805118e0debf9921b81b2b539bdabd107fc4fec05 | invariant State::consistent | omitted | omitted | -
+C1,C4,C5 | specs/voucher_transaction.spock transfer bindings=89d6e607ce84319f4424cbe805118e0debf9921b81b2b539bdabd107fc4fec05 | invariant State::type_ok | omitted | omitted | -
+C3,C4 | specs/write_through_cache.spock live bindings=0cf4f53b4911c1c5fa2ae8852ba0896805a2660efcb58c49173c2c18d3adb4a1 | refinement specs/internal_memory.spock::refines internal_memory::live via State::as_internal | omitted | omitted | -
+C3,C4 | specs/write_through_cache.spock live bindings=0cf4f53b4911c1c5fa2ae8852ba0896805a2660efcb58c49173c2c18d3adb4a1 | refinement specs/internal_memory.spock::refines internal_memory::live_each via State::as_internal | omitted | omitted | -
+C1,C4,C5 | specs/write_through_cache.spock two_procs bindings=0cf4f53b4911c1c5fa2ae8852ba0896805a2660efcb58c49173c2c18d3adb4a1 | invariant State::coherence | omitted | omitted | -
+C3,C4 | specs/write_through_cache.spock two_procs bindings=0cf4f53b4911c1c5fa2ae8852ba0896805a2660efcb58c49173c2c18d3adb4a1 | refinement specs/internal_memory.spock::refines internal_memory::main via State::as_internal | omitted | omitted | -
+C1,C4,C5 | specs/yo_yo.spock five_nodes bindings=17327546128933b26d59b28f84f719ed0f2c9d5cc3db59e0c75d13e378d691f3 | invariant State::neighbor_inv | omitted | omitted | -
+C1,C4,C5 | specs/yo_yo.spock five_nodes bindings=17327546128933b26d59b28f84f719ed0f2c9d5cc3db59e0c75d13e378d691f3 | invariant State::type_ok | omitted | omitted | -
+C1,C4,C5 | specs/yo_yo.spock five_nodes bindings=17327546128933b26d59b28f84f719ed0f2c9d5cc3db59e0c75d13e378d691f3 | step_property State::no_new_source | omitted | omitted | -
+C2,C4 | specs/yo_yo.spock five_nodes bindings=17327546128933b26d59b28f84f719ed0f2c9d5cc3db59e0c75d13e378d691f3 | temporal State::liveness | checked | checked | antecedent
+C1,C4,C5 | specs/yo_yo_pruning.spock all_graphs bindings=86d4028c5a8df947008262d8db53252483049fdae3f67f2b19064725b2776709 | invariant State::finish_iff_terminated | omitted | omitted | -
+C1,C4,C5 | specs/yo_yo_pruning.spock all_graphs bindings=86d4028c5a8df947008262d8db53252483049fdae3f67f2b19064725b2776709 | invariant State::neighbor_inv | omitted | omitted | -
+C1,C4,C5 | specs/yo_yo_pruning.spock all_graphs bindings=86d4028c5a8df947008262d8db53252483049fdae3f67f2b19064725b2776709 | invariant State::type_ok | omitted | omitted | -
+C2,C4 | specs/yo_yo_pruning.spock all_graphs bindings=86d4028c5a8df947008262d8db53252483049fdae3f67f2b19064725b2776709 | temporal State::liveness | omitted | omitted | antecedent
+C1,C4,C5 | specs/yo_yo_pruning.spock five_nodes bindings=17327546128933b26d59b28f84f719ed0f2c9d5cc3db59e0c75d13e378d691f3 | invariant State::finish_iff_terminated | omitted | omitted | -
+C1,C4,C5 | specs/yo_yo_pruning.spock five_nodes bindings=17327546128933b26d59b28f84f719ed0f2c9d5cc3db59e0c75d13e378d691f3 | invariant State::neighbor_inv | omitted | omitted | -
+C1,C4,C5 | specs/yo_yo_pruning.spock five_nodes bindings=17327546128933b26d59b28f84f719ed0f2c9d5cc3db59e0c75d13e378d691f3 | invariant State::type_ok | omitted | omitted | -
+C2,C4 | specs/yo_yo_pruning.spock five_nodes bindings=17327546128933b26d59b28f84f719ed0f2c9d5cc3db59e0c75d13e378d691f3 | temporal State::liveness | checked | checked | antecedent
 C9 | testbed@21f8d8c/specs/raftrs/raftrs.spock cert3 | invariant State::commit_in_log | omitted | omitted | legacy effects
 C9 | testbed@21f8d8c/specs/raftrs/raftrs.spock cert3 | invariant State::committed_agree | omitted | omitted | legacy effects
 C9 | testbed@21f8d8c/specs/raftrs/raftrs.spock cert3 | invariant State::election_safety | omitted | omitted | legacy effects
