@@ -5,7 +5,7 @@
 [[claim]]
 id = "C1"
 title = "Safety verdicts: ok, invariant violation, deadlock"
-items = ["tt.reachable", "tt.evalAction", "model", "model.Init", "model.Next", "model.Holds", "model.NotDead", "model.Global", "model.Local", "model.Safe", "safe_default", "OfElab", "ElabSafe", "ElabUnsafe", "ElabSafeC", "SafeC", "LocalC", "Quiet", "Rep", "rep_sound", "refuteB_sound"]
+items = ["tt.reachable", "tt.evalAction", "model", "model.Init", "model.Next", "model.Holds", "model.NotDead", "model.Global", "model.Local", "model.Safe", "safe_default", "OfElab", "ElabSafe", "ElabUnsafe", "ElabSafeC", "InitC", "InitOk", "GlobalC", "SafeC", "LocalC", "Quiet", "Rep", "rep_sound", "refuteB_sound"]
 
 [[claim]]
 id = "C2"
@@ -20,7 +20,7 @@ items = ["tt.StrongFair", "FairOn", "FairOn.Holds", "FairBehavior", "SubAction",
 [[claim]]
 id = "C4"
 title = "What a .spock file means (the typed translator)"
-items = ["Frontend.tr", "trGraph", "trFull", "trModel", "trModel_typed", "ignoredKeys", "trRefine", "ignoredOf", "trFair", "entriesOf"]
+items = ["Frontend.tr", "accept", "accept_iff", "accept_typed", "tr_meaning_of_accept", "trFull", "trModel", "trModel_typed", "ignoredKeys", "trRefine", "ElabProps", "checkElabProps_sound", "propsOf", "fairOf", "propsBlocker", "propsOn", "checkElabProps", "ignoredOf", "trFair", "entriesOf"]
 
 [[claim]]
 id = "C5"
@@ -34,12 +34,12 @@ items = ["FxSafe", "FxRefines", "FxModel.Committed", "FxModel.Behavior", "HSim",
 
 [[claim]]
 id = "C7"
-title = "The trace validator never rejects a conforming driver's log"
+title = "No false rejection when the Lean validator answers"
 items = ["Matcher", "Line", "WStep", "verdict", "verdict_exact", "GapSim", "SkipAt", "Skip", "verdict_skips", "verdict_accepts_of_skips"]
 
 [[claim]]
 id = "C8"
-title = "redb: the store spec states crash safety"
+title = "redb model crash safety under reordering without early eviction or on a strict disk"
 items = ["redb.store", "redb.as_store", "redb.cert"]
 
 [[claim]]
@@ -159,6 +159,24 @@ id = "refuteB_sound"
 repo = "vrai"
 file = "formal/Pipeline/Pipeline/Replay.lean"
 decl = "refuteB_sound"
+
+[[item]]
+id = "InitC"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Constrained.lean"
+decl = "InitC"
+
+[[item]]
+id = "InitOk"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Constrained.lean"
+decl = "InitOk"
+
+[[item]]
+id = "GlobalC"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Constrained.lean"
+decl = "GlobalC"
 
 [[item]]
 id = "SafeC"
@@ -335,10 +353,22 @@ file = "formal/Pipeline/Pipeline/Surface/Tr/Reading.lean"
 decl = "Frontend.tr"
 
 [[item]]
-id = "trGraph"
+id = "accept"
 repo = "vrai"
-file = "formal/Pipeline/Pipeline/Surface/Tr/Fx.lean"
-decl = "trGraph"
+file = "formal/Pipeline/Pipeline/Surface/Tr/Accept.lean"
+decl = "accept"
+
+[[item]]
+id = "accept_iff"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Surface/Tr/Accept.lean"
+decl = "accept_iff"
+
+[[item]]
+id = "accept_typed"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Surface/Tr/Accept.lean"
+decl = "accept_typed"
 
 [[item]]
 id = "trFull"
@@ -389,46 +419,88 @@ file = "formal/Pipeline/Pipeline/Surface/Tr/Model.lean"
 decl = "entriesOf"
 
 [[item]]
+id = "tr_meaning_of_accept"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Surface/Tr/Reading.lean"
+decl = "tr_meaning_of_accept"
+
+[[item]]
+id = "ElabProps"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Surface/Verify.lean"
+decl = "ElabProps"
+
+[[item]]
+id = "checkElabProps_sound"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Surface/Verify.lean"
+decl = "checkElabProps_sound"
+
+[[item]]
+id = "propsOf"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Surface/Tr/Full.lean"
+decl = "propsOf"
+
+[[item]]
+id = "fairOf"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Surface/Tr/Model.lean"
+decl = "fairOf"
+
+[[item]]
+id = "propsBlocker"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Surface/Verify.lean"
+decl = "propsBlocker"
+
+[[item]]
+id = "propsOn"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Surface/Verify.lean"
+decl = "propsOn"
+
+[[item]]
+id = "checkElabProps"
+repo = "vrai"
+file = "formal/Pipeline/Pipeline/Surface/Verify.lean"
+decl = "checkElabProps"
+
+[[item]]
 id = "checkLowering"
 repo = "vrai"
 file = "formal/Pipeline/Pipeline/Lowering/Check.lean"
 decl = "checkLowering"
-rev = "9a8f65c"
 
 [[item]]
 id = "checkLowering_sound"
 repo = "vrai"
 file = "formal/Pipeline/Pipeline/Lowering/Check.lean"
 decl = "checkLowering_sound"
-rev = "9a8f65c"
 
 [[item]]
 id = "IRHolds"
 repo = "vrai"
 file = "formal/Pipeline/Pipeline/Lowering/Verdict.lean"
 decl = "IRHolds"
-rev = "9a8f65c"
 
 [[item]]
 id = "IRReach"
 repo = "vrai"
 file = "formal/Pipeline/Pipeline/Lowering/Verdict.lean"
 decl = "IRReach"
-rev = "9a8f65c"
 
 [[item]]
 id = "IRLocal"
 repo = "vrai"
 file = "formal/Pipeline/Pipeline/Lowering/Verdict.lean"
 decl = "IRLocal"
-rev = "9a8f65c"
 
 [[item]]
 id = "IRSafe"
 repo = "vrai"
 file = "formal/Pipeline/Pipeline/Lowering/Verdict.lean"
 decl = "IRSafe"
-rev = "9a8f65c"
 
 [[item]]
 id = "FxSafe"

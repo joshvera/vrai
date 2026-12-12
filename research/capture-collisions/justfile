@@ -1,0 +1,54 @@
+m1 := "../../../../review/replay-m1"
+fixtures := "../../../replay-collisions/research/replay-collisions"
+revision := "25262363550c9493ae3e7e62c82b80d14e227983"
+
+default:
+    @just --list
+
+# Compare #208 and experimental M1 drive, then exercise M1's supported seal.
+experimental:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    target=$(mktemp -d "${TMPDIR:-/tmp}/capture-collisions.XXXXXXXX")
+    trap 'rm -rf "$target"' EXIT
+    just m1="{{m1}}" fixtures="{{fixtures}}" revision="{{revision}}" build "$target"
+    just fixtures="{{fixtures}}" matrix "$target"
+    just m1="{{m1}}" seal "$target"
+
+# Use separate Cargo targets outside both source checkouts.
+build target:
+    test "$(git -C '{{fixtures}}' rev-parse HEAD)" = ebcdf737e15aa69b57b980f322f7a41714b8bc56
+    git -C '{{fixtures}}' diff --quiet HEAD -- .
+    git -C '{{fixtures}}' diff --quiet dfe1078006c863c5dc94f80c212a4f7f457b7e9e -- ../../spock
+    test "$(git -C '{{m1}}' rev-parse HEAD)" = '{{revision}}'
+    git -C '{{m1}}' diff --quiet HEAD -- spock
+    cd '{{m1}}/spock' && cargo +1.97 build --locked --bin spock --target-dir '{{target}}' --config profile.dev.debug=0
+    cd '{{fixtures}}/../../spock' && cargo +1.97 build --locked --bin spock --target-dir '{{target}}/base' --config profile.dev.debug=0
+
+# Experimental, using an absolute build directory from build.
+matrix target:
+    python3 matrix.py --experimental '{{fixtures}}' '{{target}}/base/debug/spock' '{{target}}/debug/spock'
+
+# Experimental cache positive control, including relocation and batch parity.
+seal target:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd '{{m1}}/spock'
+    unset REPLAY_EVIDENCE REPLAY_TEST_CLI REPLAY_TEST_LOCK
+    name=relocated_flush_failure_agrees_with_batch
+    cargo +1.97 test --locked --target-dir '{{target}}' --config profile.dev.debug=0 \
+        -p spock-cli --test replay "$name" -- --exact --color never --format pretty |
+        awk -v name="$name" '
+            { print }
+            /^running / { runs++; single = ($0 == "running 1 test") }
+            $0 == "test " name " ... ok" { passed++ }
+            END {
+                if (runs != 1 || !single || passed != 1) {
+                    print "Expected exactly one passing test named " name > "/dev/stderr"
+                    exit 1
+                }
+            }'
+
+# Experimental negative controls. Optionally test a separate checkout's recipes.
+controls target recipes=".":
+    python3 controls.py '{{absolute_path(recipes)}}' '{{absolute_path(target)}}' '{{absolute_path(m1)}}' '{{absolute_path(fixtures)}}'

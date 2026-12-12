@@ -13,13 +13,14 @@ on:
         required: false
 jobs:
   roundtrip:
-    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: spock
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: round trips
         shell: bash
         env:

@@ -1,0 +1,10 @@
+use behavior;
+struct State { }
+impl State {
+    action init() -> State { State { } }
+    action start() -> State { require false; State { } }
+    action next(self) -> State { self }
+    action advance(self) -> State { require false; self }
+}
+model imported_empty { spec = behavior::main; }
+model imported_running { spec = behavior::running; }

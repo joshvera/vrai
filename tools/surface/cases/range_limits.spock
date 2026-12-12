@@ -1,0 +1,22 @@
+// F0019 D2. SpockIR can count 2^24 elements. One more is a resource limit,
+// so that predicate comparison must be inconclusive even though Typed TLA
+// can compute the length. Only the initial state needs a large range.
+struct State { n: Int }
+impl State {
+    action at_limit() -> State { State { n: 16777216 } }
+    action over_limit() -> State { State { n: 16777217 } }
+    action next(self) -> State { self }
+    fn count(self) -> Bool {
+        self.n < 0 || (0..self.n).len() == self.n
+    }
+}
+model at_limit {
+    init = State::at_limit;
+    next = State::next;
+    invariants = [State::count];
+}
+model over_limit {
+    init = State::over_limit;
+    next = State::next;
+    invariants = [State::count];
+}

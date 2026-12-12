@@ -1,0 +1,17 @@
+[package]
+name = "walk-replay-dw"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "walk-replay-dw"
+path = "driver.rs"
+
+[dependencies]
+harness.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+paxos-driver = { path = "../crates/drivers/paxos" }
+two-phase-driver = { path = "../crates/drivers/two_phase" }
+kvs-driver = { path = "../crates/drivers/kvs" }

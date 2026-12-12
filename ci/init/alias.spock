@@ -1,0 +1,3 @@
+use behavior as b;
+model aliased_empty { spec = b::main; }
+model aliased_running { spec = b::running; }

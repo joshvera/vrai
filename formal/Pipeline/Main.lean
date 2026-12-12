@@ -1,3 +1,4 @@
+import Pipeline.LedgerReport
 import Pipeline.Surface.Cli
 import Pipeline.Surface.EraseDiff
 import Pipeline.Surface.Tr.Reading
@@ -52,6 +53,8 @@ def report (r : Except String Tally) : IO UInt32 := do
 /-- The commands of the effect form (`fx`-prefixed) run the same code with `fx := true`. -/
 def main (args : List String) : IO UInt32 := do
   match args with
+  | "ledger" :: rest => Pipeline.Ledger.run rest
+  | "ledger-evidence" :: graph :: names => Pipeline.Ledger.evidence graph names
   | ["erasediff", graphs, astDir] => SurfaceErase.erasediff graphs astDir
   | ["trcensus", graphs] => Pipeline.Surface.Tr.trcensus graphs
   | ["trcensus", graphs, maxWider] => Pipeline.Surface.Tr.trcensus graphs maxWider.toNat!
@@ -110,8 +113,9 @@ def main (args : List String) : IO UInt32 := do
     | .ok (d, g) => IO.println s!"{d} distinct, {g} generated"; return 0
     | .error e => IO.eprintln e; return 1
   | ["verdict", graph, model] =>
-    IO.println (verdictLine (← loadFrontend graph) model).compress
-    return 0
+    let line := verdictLine (← loadFrontend graph) model
+    IO.println line.compress
+    return if (line.getObjValAs? String "verdict").toOption == some "empty_init" then 150 else 0
   | ["refine", graph, model, k] =>
     let (line, ok) := refineLine (← loadFrontend graph) model k.toNat!
     IO.println line

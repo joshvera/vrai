@@ -1,0 +1,58 @@
+// One reachable state with idle as next. A fair toggle outside next
+// makes every behaviour unfair, even though the safety checks pass.
+struct State { b: Bool }
+
+impl State {
+    action init() -> State { State { b: false } }
+    action idle(self) -> State { self }
+    action toggle(self) -> State { State { b: !self.b } }
+
+    fn off(self) -> Bool { !self.b }
+    fn on(self) -> Bool { self.b }
+    fn stays_off() -> Temporal { always(State::off) }
+    fn can_stay() -> Temporal { potentially_always(State::off) }
+    fn turns_on() -> Temporal { eventually(State::on) }
+}
+
+model safety {
+    init = State::init;
+    next = State::idle;
+    invariants = [State::off];
+}
+
+model supported {
+    ..safety;
+    properties = [State::stays_off];
+}
+
+model mixed {
+    ..supported;
+    properties = [State::stays_off, State::can_stay];
+}
+
+model ignored {
+    ..supported;
+    fairness = [weakly_fair(State::idle, changes: |s: State| s.b)];
+}
+
+model unclosed {
+    ..supported;
+    fairness = [weakly_fair(State::toggle)];
+    properties = [State::stays_off, State::turns_on];
+}
+
+model unproved {
+    ..safety;
+    properties = [State::turns_on];
+}
+
+// The only ignored key is fairness. There is no property error to mask it.
+model fairness_only {
+    ..safety;
+    fairness = [weakly_fair(State::idle, changes: |s: State| s.b)];
+}
+
+model refuted {
+    ..supported;
+    invariants = [State::on];
+}

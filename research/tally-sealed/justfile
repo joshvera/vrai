@@ -1,0 +1,45 @@
+set positional-arguments
+
+default:
+    @just --list
+
+# Build a pinned checkout and copy the binary out before reusing the private target dir.
+build checkout revision target output:
+    #!/bin/sh
+    set -eu
+    export GIT_NO_REPLACE_OBJECTS=1
+    test "$(git -C "$1" rev-parse HEAD)" = "$2"
+    test -z "$(git -C "$1" status --porcelain -- spock)"
+    case "$3" in /private/tmp/*) ;; *) echo 'target must be under /private/tmp' >&2; exit 2;; esac
+    case "$4" in /*) ;; *) echo 'output must be absolute' >&2; exit 2;; esac
+    test ! -e "$4"
+    cd "$1/spock"
+    # Local crates can share fingerprints across revisions. Keep registry dependencies only.
+    if test -d "$3/debug"; then
+        cargo +1.97 clean --offline --locked --workspace --target-dir "$3"
+    fi
+    cargo +1.97 build --offline --locked --bin spock --target-dir "$3" --config profile.dev.debug=0
+    shasum -a 256 "$3/debug/spock"
+    version=$("$3/debug/spock" --version)
+    printf '%s\n' "$version"
+    case "$version" in *" ($(git rev-parse --short HEAD))") ;; *) exit 1;; esac
+    cp "$3/debug/spock" "$4"
+    chmod 500 "$4"
+    shasum -a 256 "$4"
+
+# Experimental M1 replay fixture and relocated package export.
+experimental checker sha256 demo output:
+    GIT_NO_REPLACE_OBJECTS=1 PYTHONOPTIMIZE=2 python3 -OOB fixtures.py --experimental capture "$@"
+
+# The same capture path must fail with seeded faults in a detached base checkout.
+experimental-red base checker sha256 demo output:
+    #!/bin/sh
+    set -eu
+    script="$PWD/fixtures.py"
+    cd "$1"
+    shift
+    GIT_NO_REPLACE_OBJECTS=1 PYTHONOPTIMIZE=2 python3 -OOB "$script" --experimental red "$@"
+
+# Confirm exported packages with the reader under review and the original batch checker.
+experimental-m2 reader reader_sha256 checker checker_sha256 output:
+    GIT_NO_REPLACE_OBJECTS=1 PYTHONOPTIMIZE=2 python3 -OOB fixtures.py --experimental replay "$@"

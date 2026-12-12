@@ -205,7 +205,8 @@ impl<'a> Drive<'a> {
         }
     }
 
-    /// One run per seed; a run's picks depend on its seed alone.
+    /// One run per seed; a run's picks depend on its seed alone. An empty range fails
+    /// coverage unless [`SEED_ENV`] selects a seed to replay.
     pub fn seeds(mut self, seeds: Range<u64>) -> Self {
         self.seeds = seeds;
         self
@@ -255,6 +256,13 @@ impl<'a> Drive<'a> {
     ) -> Result<DriveReport, Box<Failed>> {
         let seeds = replayed(self.seeds.clone());
         let seed = seeds.start;
+        if seeds.is_empty() {
+            return Err(self.failed(
+                seed,
+                Failure::Coverage,
+                format!("empty seed range {seeds:?}: drive requires at least one seed"),
+            ));
+        }
         let program = self.load().map_err(|message| self.failed(seed, Failure::Spec, message))?;
         let options = Options { max_states: self.max_states };
         let mut session = Session::open(&program, &options).map_err(|outcome| {
@@ -344,7 +352,7 @@ pub enum Failure {
     Conformance,
     /// The system refused an input the model enables in every state the run could be in.
     RefusedEnabled,
-    /// The runs together missed the coverage [`Drive::coverage`] asked for.
+    /// No seeds were selected, or the runs missed the coverage [`Drive::coverage`] asked for.
     Coverage,
 }
 

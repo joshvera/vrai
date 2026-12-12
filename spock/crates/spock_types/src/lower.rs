@@ -40,6 +40,7 @@ fn step_predicate(span: Span, around: Around) -> R<()> {
 
 mod bitvec;
 mod branching;
+mod contracts;
 mod derived;
 mod generics;
 mod history;
@@ -125,7 +126,7 @@ pub(crate) fn lower_graph(
     model: Option<&str>,
     allow_abstract: bool,
 ) -> Result<crate::Loaded, Vec<Diagnostic>> {
-    lower_files(file, origin, model, allow_abstract).map_err(|errors| {
+    lower_files(file, origin, model, allow_abstract, None).map_err(|errors| {
         // A diagnostic without a file points into the file checked.
         errors
             .into_iter()
@@ -152,14 +153,16 @@ pub(crate) fn lower_declarations(
         effects.file = std::borrow::Cow::Owned(p.file);
         effects.pure = p.impls;
     }
-    lower_prepared(&effects, origin, None, HashMap::new(), None, true).map(|loaded| loaded.program)
+    lower_prepared(&effects, origin, None, HashMap::new(), None, true, None)
+        .map(|loaded| loaded.program)
 }
 
-fn lower_files(
+pub(crate) fn lower_files(
     file: &ast::File,
     origin: &Origin<'_>,
     model: Option<&str>,
     allow_abstract: bool,
+    contracts: Option<&mut Vec<crate::Contract>>,
 ) -> Result<crate::Loaded, Vec<Diagnostic>> {
     let one = |d: Diagnostic| vec![d];
     let (base_model, bindings, display_name) = match model {
@@ -177,7 +180,15 @@ fn lower_files(
     let bindings = bindings.into_iter().filter(|(t, _)| !resolved.ifaces.contains(t)).collect();
     let file: &ast::File = &resolved.file;
     let model = resolve_model(file, base_model).map_err(one)?;
-    lower_prepared(&resolved, origin, Some(model), bindings, display_name, allow_abstract)
+    lower_prepared(
+        &resolved,
+        origin,
+        Some(model),
+        bindings,
+        display_name,
+        allow_abstract,
+        contracts,
+    )
 }
 
 /// Lowers `resolved`'s file, whose effect handlers are already bound (F0014), for `model`, or
@@ -189,6 +200,7 @@ fn lower_prepared(
     trait_bindings: HashMap<String, String>,
     display_model_name: Option<String>,
     allow_abstract: bool,
+    contracts: Option<&mut Vec<crate::Contract>>,
 ) -> Result<crate::Loaded, Vec<Diagnostic>> {
     let one = |d: Diagnostic| vec![d];
     let file: &ast::File = &resolved.file;
@@ -261,7 +273,7 @@ fn lower_prepared(
         pure_impls: &resolved.pure,
         bound_misses: HashMap::new(),
     };
-    lowerer.run()?;
+    lowerer.run(contracts)?;
     // The traits lowering bound itself (generic instances, and traits of other modules) are
     // effects as the lifted ones are: mark their operations, reads and fields alike.
     let bound = lowerer.trait_effects().map_err(one)?;
@@ -1282,7 +1294,7 @@ impl<'a> Lowerer<'a> {
 
     /// The passes, in order. Each constant's value, and each function's and action's body, is
     /// lowered on its own, so an error in one doesn't hide those in others.
-    fn run(&mut self) -> Result<(), Vec<Diagnostic>> {
+    fn run(&mut self, contracts: Option<&mut Vec<crate::Contract>>) -> Result<(), Vec<Diagnostic>> {
         let one = |d: Diagnostic| vec![d];
         self.declare_types().map_err(one)?;
         self.declare_traits().map_err(one)?;
@@ -1308,7 +1320,7 @@ impl<'a> Lowerer<'a> {
         self.check_spec_fn_isolation().map_err(one)?;
         self.check_commit_rules().map_err(one)?;
         if self.model.is_some() {
-            self.in_unit(0, |this| this.lower_model()).map_err(one)?;
+            self.in_unit(0, |this| this.lower_model(contracts)).map_err(one)?;
             self.observe_derived().map_err(one)?;
             if !self.pending_mono_bodies.is_empty() {
                 let more = self.drain_pending_mono_bodies();
@@ -5971,7 +5983,7 @@ impl<'a> Lowerer<'a> {
         Ok(fairness)
     }
 
-    fn lower_model(&mut self) -> R<()> {
+    fn lower_model(&mut self, mut contracts: Option<&mut Vec<crate::Contract>>) -> R<()> {
         let (model_name, model_span, entries) = {
             let model = self.require_model()?;
             (model.name, model.span, model.entries.clone())
@@ -5982,6 +5994,16 @@ impl<'a> Lowerer<'a> {
         for &entry in &entries {
             match entry {
                 ast::ModelEntry::Set { key, value, .. } => {
+                    if key.text == "contracts" {
+                        let Some(requests) = contracts.as_deref_mut() else {
+                            return err(
+                                key.span,
+                                "contracts requires --experimental-contract-feasibility",
+                            );
+                        };
+                        *requests = self.contracts(value)?;
+                        continue;
+                    }
                     if !SETTINGS.contains(&key.text.as_str()) {
                         return err(
                             key.span,
@@ -6048,6 +6070,7 @@ impl<'a> Lowerer<'a> {
             None if no_states => self.no_states(&settings, refinements)?,
             None => self.behavior(&settings, "model", model_name)?,
         };
+        m.assumptions_only = no_states;
         m.init = init;
         m.next = next;
         self.check_trait_ctors_init_only(next)?;

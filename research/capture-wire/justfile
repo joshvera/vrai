@@ -1,0 +1,51 @@
+m1 := "../.."
+revision := `git rev-parse HEAD`
+
+default:
+    @just --list
+
+[private]
+check:
+    test "$(git -C '{{m1}}' rev-parse HEAD)" = '{{revision}}'
+    git -C '{{m1}}' diff --quiet HEAD -- spock
+
+# Build once in a fresh absolute directory under /private/tmp.
+build target: check
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ -e '{{target}}/debug' || -e '{{target}}/checker.txt' ]]; then
+        echo 'use a fresh checker target' >&2
+        exit 1
+    fi
+    cd '{{m1}}/spock'
+    cargo +1.97 build --locked --bin spock --target-dir '{{target}}' --config profile.dev.debug=0
+    version=$(rustc +1.97 --version)
+    digest=$(shasum -a 256 < '{{target}}/debug/spock')
+    read -r _ rust _ <<< "$version"
+    printf '%s\n' '{{revision}}' "$rust" "${digest%% *}" > '{{target}}/checker.txt'
+
+# Exercise experimental capture and finalization with the same binary.
+experimental target: check
+    python3 matrix.py --experimental '{{m1}}' '{{revision}}' '{{target}}'
+
+# Reject a substituted checker before launch even under optimized Python.
+test target: check
+    #!/usr/bin/env bash
+    set -euo pipefail
+    scratch=$(mktemp -d)
+    trap 'rm -rf "$scratch"' EXIT
+    mkdir "$scratch/debug"
+    cp '{{target}}/checker.txt' "$scratch/"
+    cat > "$scratch/debug/spock" <<'WRAPPER'
+    #!/bin/sh
+    touch "$LAUNCH_MARKER"
+    exec '{{target}}/debug/spock' "$@"
+    WRAPPER
+    chmod +x "$scratch/debug/spock"
+    export LAUNCH_MARKER="$scratch/launched"
+    if PYTHONOPTIMIZE=1 just experimental "$scratch" > "$scratch/log" 2>&1 ||
+       ! grep -Fq 'checker digest mismatch' "$scratch/log" || test -e "$LAUNCH_MARKER"; then
+        cat "$scratch/log"
+        exit 1
+    fi
+    echo "PASS substituted checker rejected before launch"

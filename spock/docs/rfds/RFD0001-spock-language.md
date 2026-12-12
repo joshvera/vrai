@@ -447,8 +447,9 @@ obligation counts on stderr; quiet and JSON suppress it.
 
 Default check/prove exits are 0/all expectations match completely, 1/unexpected semantic
 answer, 15/incomplete or unknown, and 150/source/checker/infrastructure error. For raw
-actual-outcome exits (0, 10/assumption, 11/deadlock, 12/invariant, 13/property), pass
-`--ignore-expect`. `--json` emits actual-report JSONL with additive assessment fields.
+actual-outcome exits (0/success, 10/false assumption or failed `init_nonempty`,
+11/deadlock, 12/invariant, 13/property, 15/unknown, 150/error), pass `--ignore-expect`.
+`--json` emits actual-report JSONL with additive assessment fields.
 RFD0021 is the authoritative suite contract;
 [the migration guide](../migration.md) separates main from published 0.13.0 behavior.
 

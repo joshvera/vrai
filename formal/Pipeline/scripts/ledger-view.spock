@@ -1,0 +1,7 @@
+struct State { b: Bool }
+impl State {
+    action init() -> State { State { b: false } }
+    action next(self) -> State { self }
+    fn off(self) -> Bool { !self.b }
+}
+model projected { init = State::init; next = State::next; view = State::off; }

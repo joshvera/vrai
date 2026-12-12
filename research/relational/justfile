@@ -1,0 +1,33 @@
+# Experimental replay of the small products in PR 215.
+replay flag:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ {{quote(flag)}} != --experimental ]]; then
+        echo 'Experimental replay requires --experimental' >&2
+        exit 2
+    fi
+    base=802c4aa8a66986896d17add3590d3bb488da6c83
+    garage=4e60a795a51060e454cd5b3e53d84778f9bd2594
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    git clone -q --local --no-checkout ../.. "$tmp/src"
+    git -C "$tmp/src" checkout -q --detach "$base"
+    git -C "$tmp/src" rev-parse HEAD
+    rustc +1.97.0 -V
+    cargo +1.97.0 -V
+    (cd "$tmp/src/spock" && cargo +1.97.0 build --quiet --locked --bin spock \
+        --config profile.dev.debug=0 --target-dir "$tmp/target")
+    spock="$tmp/target/debug/spock"
+    "$spock" --version
+
+    if ! git -C "$tmp/src" cat-file -e "$garage^{commit}" 2>/dev/null; then
+        git -C "$tmp/src" fetch -q --depth=1 https://github.com/joshvera/vrai.git "$garage"
+    fi
+    git -C "$tmp/src" show "$garage:research/relational/bucket_ni.spock" > "$tmp/bucket.spock"
+    sed -n '1,328p' "$tmp/bucket.spock" |
+        sed 's/{n1, n2}/{n1}/g;s/K = 3/K = 1/g;s/n2_k3/n1_k1/g' > "$tmp/tiny.spock"
+    sed '/^impl Lock/,$ { /require self.n < K;/a\
+                    require self.l.local_v != {} && self.r.local_v != {};
+    }' "$tmp/tiny.spock" > "$tmp/guard.spock"
+    cp flow.spock "$tmp/"
+    python3 replay.py "$spock" "$tmp"

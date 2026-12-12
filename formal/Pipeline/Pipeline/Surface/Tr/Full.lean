@@ -18,6 +18,7 @@ open TypedTLA
 /-- What the translator makes of a model (`Elab.Elabd`). -/
 structure TFull where
   model : TModel
+  assumptionsOnly : Bool := false
   state : String
   invNames : List String
   stabs : List (String × Tm .empty (Pipeline.Model.selfTy model.S) .bool)
@@ -45,19 +46,6 @@ def refName (st : _root_.Surface.Check.St) (ref : SExpr) : E String := do
 def pathLast : SExpr → String
   | .mk (.path p) _ => (p.segments.getLast?.map (·.text)).getD "?"
   | _ => "?"
-
-/-- The segments of a path. -/
-def pathSegs : SExpr → List String
-  | .mk (.path p) _ => p.segments.map (·.text)
-  | _ => []
-
-/-- The segments of a setting's path, a generic instance's (`Ring::<Node>::init`) as its
-owner instance and member (`Ring<Node>`, `init`), the names spock gives them. -/
-def refSegs (st : _root_.Surface.Check.St) : SExpr → List String
-  | .mk (.genericPath p _ (some m)) _ => match st.resAt.get? (0, p.span.lo, p.span.hi) with
-    | some (.fn k) => [(k.dropEnd (m.text.length + 2)).toString, m.text]
-    | _ => []
-  | e => pathSegs e
 
 /-- A property's body, when it has no statements. -/
 def propBody (st : _root_.Surface.Check.St) (ref : SExpr) : Option SExpr :=
@@ -165,14 +153,12 @@ def trFull (st : _root_.Surface.Check.St) : E TFull := do
   let refs (k : String) : List SExpr := ((setting st k).map listOf).getD []
   let names (k : String) : E (List String) := (refs k).mapM (refName st)
   if stateless st then
-    return { model := t, state := "", invNames := [], stabs := [], props := [], propErrs := []
+    return { model := t, assumptionsOnly := true, state := "", invNames := [], stabs := [], props := [], propErrs := []
              ignored := if (setting st "expect").isSome then ["expect"] else [], leads := []
              constraintNames := [], stepConstraintNames := [], stepPropNames := []
              terminalName := none }
-  let some initRef := setting st "init" | throw "translator: the model has no init"
-  let some nextRef := setting st "next" | throw "translator: the model has no next"
-  let state := ((refSegs st initRef).dropLast.getLast?).getD ""
-  let main := (← refFn st initRef).2.1
+  let behavior ← behaviorOf st
+  let (_, main, _) := behavior.init
   let (c, _) ← stateOf st
   let typeOk ← typeOkOf st c S main
   let invNames := (typeOk.map fun _ => typesName).toList ++ (← names "invariants")
@@ -180,7 +166,10 @@ def trFull (st : _root_.Surface.Check.St) : E TFull := do
   -- `eventually(always(p))` under exactly `[weakly_fair(next)]`
   let wfNext := match setting st "fairness" with
     | some (.mk (.seq [a]) _) => match callArgs "weakly_fair" a with
-      | some [b] => refSegs st b == refSegs st nextRef && !(refSegs st b).isEmpty
+      | some [.mk (.path p) _] =>
+        match st.resAt.get? (behavior.unit, p.span.lo, p.span.hi) with
+        | some (.fn key) => key == behavior.next.2.2
+        | _ => false
       | _ => false
     | _ => false
   let stabs := if !wfNext then [] else propRefs.filterMap fun ref => do
@@ -196,7 +185,7 @@ def trFull (st : _root_.Surface.Check.St) : E TFull := do
   let fairOk := match setting st "fairness" with
     | none => true
     | some e =>
-      let cx : Cx := { st, unit := main, fn := "fair", self := some "self" }
+      let cx : Cx := { st, unit := behavior.unit, fn := "fair", self := some "self" }
       (trFair S 1000 (Pipeline.Model.selfTy S) cx e).toOption.isSome
   let leads := if !fairOk then [] else propRefs.filterMap fun ref => do
     let body ← propBody st ref
@@ -205,7 +194,7 @@ def trFull (st : _root_.Surface.Check.St) : E TFull := do
     let ψ ← (statePred st S q).toOption
     return ((← (refName st ref).toOption), φ, ψ)
   let inductiveInv := ((refs "inductive").mapM (statePred st S)).toOption.map (typeOk.toList ++ ·)
-  return { model := t, state, invNames, stabs, props, propErrs, ignored := ignoredOf st fairOk propErrs, leads
+  return { model := t, state := behavior.state, invNames, stabs, props, propErrs, ignored := ignoredOf st fairOk propErrs, leads
            inductiveInv, rankings := trRankings st S
            constraintNames := ← names "constraints"
            stepConstraintNames := ← names "step_constraints"
@@ -214,7 +203,7 @@ def trFull (st : _root_.Surface.Check.St) : E TFull := do
 
 /-- The model as the commands read it (`Meaning`), its typing dropped. -/
 def TFull.meaning (t : TFull) : Meaning :=
-  { model := t.model.M, state := t.state, invNames := t.invNames
+  { model := t.model.M, assumptionsOnly := t.assumptionsOnly, state := t.state, invNames := t.invNames
     stabs := t.stabs.map fun (n, p) => (n, p.e)
     props := t.props.map fun (n, p) => (n, p.φ), propErrs := t.propErrs, ignored := t.ignored
     leads := t.leads.map fun (n, p, q) => (n, p.e, q.e)

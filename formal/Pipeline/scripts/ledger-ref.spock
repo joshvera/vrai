@@ -1,0 +1,8 @@
+struct State { b: Bool }
+impl State {
+    action init() -> State { State { b: false } }
+    action idle(self) -> State { self }
+    fn same(self) -> State { self }
+}
+spec abstracted { init = State::init; next = State::idle; }
+model ref { spec = abstracted; refines = [abstracted via State::same]; }

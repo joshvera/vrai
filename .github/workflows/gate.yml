@@ -1,18 +1,17 @@
 # Every pull request into main, and every push to main, runs this workflow; its last job,
 # `required`, is the one status check the main ruleset requires. It calls each suite as a
 # reusable workflow when the change touches the suite's paths (listed here, the suites' only
-# copy), and `lean` always. `required` passes only when every suite passed or was skipped for
+# copy). `required` passes only when every suite passed or was skipped for
 # its paths, so a skipped suite never leaves the check pending and a failed one always blocks
 # the merge. A change to this file runs every suite.
 #
-# A suite is also skipped when the same repository files (outside docs, paper and research)
-# already passed it in a run of this repository, for example the push to main that merges a
-# pull request whose merge commit the gate already ran (ci/memo.py). `remember` records each
-# suite that passed.
+# A suite is also skipped when the same inputs already passed it in this repository,
+# for example on a push to main whose files under a suite's paths equal those of a run
+# that passed it (ci/memo.py, keyed on the files the suite's filter below matches). `remember` records each suite that passed.
 #
-# Runners: Jog by default (`jog`, `jog-4vcpu` for the 16 GB Lean builds). Set the repository
-# variables CI_RUNNER and CI_RUNNER_16GB (for example to ubuntu-latest) to move the gate's jobs
-# without a code change.
+# Runners: GitHub's ubuntu-latest by default (free for this public repository: 4 vCPU, 16 GB).
+# Set the repository variables CI_RUNNER and CI_RUNNER_16GB (for example to jog and jog-4vcpu)
+# to move the gate's jobs without a code change.
 #
 # Not gates, so not here: pipeline.yml (about 75 minutes: nightly on main and by hand),
 # paper.yml (builds and commits draft PDFs), effects-eval.yml and engine-perf.yml
@@ -34,7 +33,7 @@ permissions:
 
 jobs:
   changes:
-    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     permissions:
       contents: read
       pull-requests: read
@@ -42,7 +41,9 @@ jobs:
     outputs:
       diffo: ${{ steps.filter.outputs.diffo }}
       discipline: ${{ steps.filter.outputs.discipline }}
+      lean: ${{ steps.filter.outputs.lean }}
       parser-roundtrip: ${{ steps.filter.outputs.parser-roundtrip }}
+      review: ${{ steps.filter.outputs.review }}
       spock: ${{ steps.filter.outputs.spock }}
       spock-perf: ${{ steps.filter.outputs.spock-perf }}
       spockir: ${{ steps.filter.outputs.spockir }}
@@ -74,9 +75,11 @@ jobs:
         id: memo
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 ci/memo.py lookup --suite diffo --suite discipline --suite parser-roundtrip --suite spock --suite spockir --suite surface --suite tlc-certificates --suite tree-sitter --suite verdicts
+        run: python3 ci/memo.py lookup --suite diffo --suite discipline --suite parser-roundtrip --suite spock --suite spockir --suite surface --suite tlc-certificates --suite tree-sitter --suite verdicts --filters .github/workflows/gate.yml
       - name: the path filters below list each suite's workflow, actions and Lake packages
         run: python3 ci/filters_check.py
+      - name: memo keys and lowering coverage
+        run: python3 -m unittest discover -s ci -p 'test_*.py'
       - uses: dorny/paths-filter@v3
         id: filter
         with:
@@ -88,6 +91,7 @@ jobs:
               - "formal/TypedTLA/**"
               - "ci/diffo/**"
               - ".github/workflows/diffo.yml"
+              - ".github/actions/spock-bins/**"
               - ".github/actions/lean/**"
               - ".github/workflows/gate.yml"
             discipline:
@@ -101,12 +105,26 @@ jobs:
               - ".github/actions/lean/**"
               - "formal/TypedTLA/**"
               - ".github/workflows/gate.yml"
+            lean:
+              - "formal/Composed/**"
+              - "formal/TypedTLA/**"
+              - "formal/Interop/**"
+              - ".github/workflows/lean.yml"
+              - ".github/actions/lean/**"
+              - ".github/workflows/gate.yml"
             parser-roundtrip:
               - "spock/crates/spock_syntax/**"
               - "spock/**/*.spock"
               - "ci/**/*.spock"
               - "formal/**/*.spock"
               - ".github/workflows/parser-roundtrip.yml"
+              - ".github/workflows/gate.yml"
+            review:
+              - "formal/**"
+              - "docs/review/**"
+              - "REVIEW.md"
+              - "tools/review/**"
+              - ".github/workflows/review.yml"
               - ".github/workflows/gate.yml"
             spock:
               - "spock/**"
@@ -116,6 +134,7 @@ jobs:
               - "ci/vacuous/**"
               - "ci/determinism.py"
               - ".github/workflows/spock.yml"
+              - ".github/actions/spock-bins/**"
               - ".github/workflows/gate.yml"
             spock-perf:
               - "spock/crates/**"
@@ -133,6 +152,7 @@ jobs:
               - "tools/spock/**"
               - "ci/**"
               - ".github/workflows/spockir.yml"
+              - ".github/actions/spock-bins/**"
               - ".github/actions/lean/**"
               - "formal/TypedTLA/**"
               - ".github/workflows/gate.yml"
@@ -145,6 +165,7 @@ jobs:
               - "formal/Surface/**"
               - "tools/surface/**"
               - ".github/workflows/surface.yml"
+              - ".github/actions/spock-bins/**"
               - ".github/actions/lean/**"
               - ".github/workflows/gate.yml"
             tlc-certificates:
@@ -154,6 +175,7 @@ jobs:
               - "spock/**"
               - "ci/live_weak.spock.tail"
               - ".github/workflows/tlc-certificates.yml"
+              - ".github/actions/spock-bins/**"
               - "formal/Composed/**"
               - "formal/TypedTLA/**"
               - ".github/workflows/gate.yml"
@@ -177,17 +199,37 @@ jobs:
               - "formal/Cert/**"
               - "formal/Surface/**"
               - "ci/elabdiff.py"
+              - "ci/init_test.py"
+              - "ci/init/**"
               - "ci/counts_spock.py"
               - "ci/verdicts_allow.txt"
               - "ci/refusals.py"
               - "ci/elab_refused.txt"
               - "ci/verdicts_quick.txt"
               - ".github/workflows/verdicts.yml"
+              - ".github/actions/spock-bins/**"
               - ".github/actions/lean/**"
               - ".github/workflows/gate.yml"
 
-  diffo:
+  # spock and its corpus dumpers, built once for every suite below that runs them
+  # (.github/actions/spock-bins); a spock/ tree that already built on main restores in seconds.
+  spock-bins:
     needs: changes
+    if: >-
+      (needs.changes.outputs.diffo == 'true' && needs.changes.outputs.diffo-hit != 'true') ||
+      (needs.changes.outputs.spock == 'true' && needs.changes.outputs.spock-hit != 'true') ||
+      (needs.changes.outputs.spockir == 'true' && needs.changes.outputs.spockir-hit != 'true') ||
+      (needs.changes.outputs.surface == 'true' && needs.changes.outputs.surface-hit != 'true') ||
+      (needs.changes.outputs.tlc-certificates == 'true' && needs.changes.outputs.tlc-certificates-hit != 'true') ||
+      (needs.changes.outputs.verdicts == 'true' && needs.changes.outputs.verdicts-hit != 'true')
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/spock-bins
+
+  diffo:
+    needs: [changes, spock-bins]
     if: needs.changes.outputs.diffo == 'true' && needs.changes.outputs.diffo-hit != 'true'
     uses: ./.github/workflows/diffo.yml
 
@@ -197,6 +239,8 @@ jobs:
     uses: ./.github/workflows/discipline.yml
 
   lean:
+    needs: changes
+    if: needs.changes.outputs.lean == 'true'
     uses: ./.github/workflows/lean.yml
 
   parser-roundtrip:
@@ -204,8 +248,13 @@ jobs:
     if: needs.changes.outputs.parser-roundtrip == 'true' && needs.changes.outputs.parser-roundtrip-hit != 'true'
     uses: ./.github/workflows/parser-roundtrip.yml
 
-  spock:
+  review:
     needs: changes
+    if: needs.changes.outputs.review == 'true'
+    uses: ./.github/workflows/review.yml
+
+  spock:
+    needs: [changes, spock-bins]
     if: needs.changes.outputs.spock == 'true' && needs.changes.outputs.spock-hit != 'true'
     uses: ./.github/workflows/spock.yml
 
@@ -215,17 +264,17 @@ jobs:
     uses: ./.github/workflows/spock-perf.yml
 
   spockir:
-    needs: changes
+    needs: [changes, spock-bins]
     if: needs.changes.outputs.spockir == 'true' && needs.changes.outputs.spockir-hit != 'true'
     uses: ./.github/workflows/spockir.yml
 
   surface:
-    needs: changes
+    needs: [changes, spock-bins]
     if: needs.changes.outputs.surface == 'true' && needs.changes.outputs.surface-hit != 'true'
     uses: ./.github/workflows/surface.yml
 
   tlc-certificates:
-    needs: changes
+    needs: [changes, spock-bins]
     if: needs.changes.outputs.tlc-certificates == 'true' && needs.changes.outputs.tlc-certificates-hit != 'true'
     uses: ./.github/workflows/tlc-certificates.yml
 
@@ -236,14 +285,14 @@ jobs:
 
   # The 62-model subset; the full set runs from verdicts.yml itself.
   verdicts:
-    needs: changes
+    needs: [changes, spock-bins]
     if: needs.changes.outputs.verdicts == 'true' && needs.changes.outputs.verdicts-hit != 'true'
     uses: ./.github/workflows/verdicts.yml
 
   required:
     if: always()
-    needs: [changes, diffo, discipline, lean, parser-roundtrip, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts]
-    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
+    needs: [changes, spock-bins, diffo, discipline, lean, parser-roundtrip, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts, review]
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - name: every suite passed or was skipped (for its paths, or because its inputs already passed)
         env:
@@ -257,7 +306,7 @@ jobs:
   remember:
     if: always() && needs.changes.result == 'success'
     needs: [changes, diffo, discipline, parser-roundtrip, spock, spockir, surface, tlc-certificates, tree-sitter, verdicts]
-    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - run: echo "${{ github.repository }} run ${{ github.run_id }} ${{ github.sha }}" > memo.txt
       - if: needs.diffo.result == 'success'
