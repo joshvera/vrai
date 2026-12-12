@@ -1,8 +1,11 @@
 """Regression tests for L0, using the source models and the frozen learner records."""
+import json
+import re
 import unittest
 from pathlib import Path
 
 import corpus
+import lists
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -20,6 +23,69 @@ class LiftTests(unittest.TestCase):
         block = corpus.model_blocks(lifted)["clean"]
         self.assertIn("const GHOST = true;", block)
         self.assertNotIn("const MAXREV =", block)
+
+
+class ListTests(unittest.TestCase):
+    def test_baseline_instance_count_survives_without_samples(self):
+        path = Path(__file__).parent / "sf_baseline/res/U_hand.jsonl"
+        record = json.loads(path.read_text().splitlines()[0])
+        key = (record["file"], record["model"])
+        result = lists.learner(record, {key: record})
+        self.assertEqual(result["instances"], record["instances"])
+        self.assertEqual(result["learner_source"], "historical")
+
+    def test_no_learner_measurement_for_process_count_probes(self):
+        result = lists.learner({"file": "counters_n.spock", "model": "live"}, {})
+        self.assertEqual(result.get("learner_source"), "unavailable")
+        self.assertEqual(result["inferred.outcome"], "-")
+        self.assertIn("sf_baseline/res", result["learner_note"])
+
+
+class GeneratedTables(unittest.TestCase):
+    """Check the actual checked-in projections against their independent inputs."""
+
+    def test_corpus_and_lifts_cover_the_spec_declarations(self):
+        declared = []
+        bindings = []
+        for path in (ROOT / "spock/specs").glob("*.spock"):
+            source = re.sub(r"//[^\n]*", "", path.read_text())
+            declared.extend((path.name, m) for m in re.findall(r"^model\s+(\w+)", source, re.M))
+            for const in re.findall(r"^const\s+(\w+)\s*:\s*(?:Int|Nat)\s*;", source, re.M):
+                # Forwarding in a use block (const N = N) is not a model binding.
+                for _ in re.finditer(rf"\bconst\s+{const}\s*=\s*-?\d", source):
+                    bindings.append((path.name, const))
+        models = lists.read_tsv(lists.HERE / "corpus.tsv")
+        variants = lists.read_tsv(lists.HERE / "U.tsv")
+        self.assertCountEqual(declared, [(r["file"], r["model"]) for r in models])
+        self.assertCountEqual(bindings, [(r["file"], r["const"]) for r in variants])
+        for group, name in lists.U_LISTS.items():
+            members = lists.read_tsv(lists.HERE / f"{name}.tsv")
+            self.assertCountEqual([r["file"] for r in members],
+                                  [v["variant"] for v in variants if v["list"] == group])
+
+    def test_solver_exit_is_not_an_encoding_refusal(self):
+        for name in ("corpus", "U"):
+            for row in lists.read_tsv(lists.HERE / f"{name}.tsv"):
+                if row["prove_detail"].startswith("z3 exited"):
+                    self.assertEqual(row["encodable"], "unknown", row["file"])
+                    if name == "U":
+                        self.assertEqual(row["list"], "unavailable", row["variant"])
+
+    def test_only_frozen_learner_values_appear_in_all_tables(self):
+        history = lists.spike_rows(lists.HERE / "sf_baseline")
+        matched = set()
+        for name in ("corpus", "U", "R", "E", "H", "DI", "PC", "V", *lists.U_LISTS.values()):
+            for row in lists.read_tsv(lists.HERE / f"{name}.tsv"):
+                k = (row.get("variant", row["file"]), row["model"])
+                self.assertEqual(row["source"], "current", k)
+                record = history.get(k, {})
+                if record:
+                    matched.add(k)
+                self.assertEqual(row["learner_source"], "historical" if record else "unavailable", k)
+                for field, original in [("inferred.outcome", "outcome"), ("tier", "tier"),
+                                        ("instances", "instances"), ("facts", "facts"), ("terms", "int_terms")]:
+                    self.assertEqual(row[field], str(record.get(original, "-")), (name, k, field))
+        self.assertEqual(matched, set(history))
 
 
 if __name__ == "__main__":
