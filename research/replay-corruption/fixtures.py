@@ -22,18 +22,51 @@ def pin(path: Path, expected: str = CHECKER) -> None:
     require(actual == expected, f"{path}: expected {expected}, got {actual}")
 
 
-def materialize(root: Path) -> list[Path]:
-    cases = sorted(Path("variants").iterdir())
-    require({case.name for case in cases} == {"seed", "order", "truncated", "import", "terminal"},
+def encoded(value: object) -> bytes:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+def validated_overlays() -> dict[str, tuple[str, bytes]]:
+    manifest = json.loads(Path("sealed/manifest.json").read_bytes())
+    done = json.loads(Path("sealed/done.json").read_bytes())
+    shared = Path("sealed/model/shared.spock").read_bytes()
+    inputs = done["inputs"]
+    prefix, final = done["trace"].rsplit("\n", 1)
+    require(manifest["seed"] == done["seed"] == 3 and manifest["receipt"]["checker_exit"] == 14,
+            "expected seed 3 and checker exit 14 in control")
+    require(inputs[0] != inputs[1] and json.loads(final)["action"] == "State::flush",
+            "expected distinct initial inputs and a final flush")
+    require(shared == b"const B: Int = 1;\n", "unexpected imported control source")
+
+    receipt = {**manifest["receipt"], "checker_exit": 0}
+    swapped = [inputs[1], inputs[0], *inputs[2:]]
+    expected = {
+        "seed": ("manifest.json", encoded({**manifest, "seed": 4})),
+        "terminal": ("manifest.json", encoded({**manifest, "receipt": receipt})),
+        "order": ("done.json", encoded({**done, "inputs": swapped})),
+        "truncated": ("done.json", encoded({**done, "trace": prefix})),
+        "import": ("model/shared.spock", shared.replace(b"1", b"2")),
+    }
+    variants = Path("variants")
+    require({case.name for case in variants.iterdir()} == set(expected),
             "expected all five negative fixtures")
+    for name, (relative, content) in expected.items():
+        case = variants / name
+        files = [p for p in case.rglob("*") if p.is_file()]
+        require(files == [case / relative], f"{name}: expected only {relative}")
+        require(files[0].read_bytes() == content, f"{name}: unexpected mutation in {relative}")
+    return expected
+
+
+def materialize(root: Path) -> list[Path]:
+    overlays = validated_overlays()
+    root.mkdir()
     packages = [shutil.copytree("sealed", root / "control")]
-    for case in cases:
-        replacement, = [p for p in case.rglob("*") if p.is_file()]
-        package = shutil.copytree("sealed", root / case.name)
-        target = package / replacement.relative_to(case)
-        require(target.read_bytes() != replacement.read_bytes(), f"unchanged {case}")
+    for name, (relative, content) in sorted(overlays.items()):
+        package = shutil.copytree("sealed", root / name)
+        target = package / relative
         target.unlink()
-        shutil.copyfile(replacement, target)
+        target.write_bytes(content)
         packages.append(package)
     return packages
 
@@ -67,9 +100,8 @@ if __name__ == "__main__":
     mode.add_argument("--export", type=Path)
     args = parser.parse_args()
     if args.export:
-        args.export.mkdir()
         for directory in materialize(args.export):
             print(directory)
     else:
         with tempfile.TemporaryDirectory() as temp:
-            experiment(args.binary, Path(temp))
+            experiment(args.binary, Path(temp) / "packages")

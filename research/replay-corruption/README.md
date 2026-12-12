@@ -43,3 +43,10 @@ A different build can produce different bytes and will fail the pin.
   with max states 4567. It requires the control and all five variants.
 - `just experimental-export DEST` writes six standalone directories for M2
   without running spock or requiring the M1 checkout.
+- `just experimental-regression` substitutes the terminal manifest for the
+  seed manifest in a disposable copy. Both batch and export must reject it
+  before producing any packages, even with Python optimization enabled.
+
+Both commands first compare every overlay path and its complete bytes with
+the named edit derived from the sealed control. This checks fixture labels
+independently of the batch verdict.

@@ -26,3 +26,24 @@ experimental: interpreter
 
 experimental-export destination: interpreter
     {{python}} fixtures.py --experimental --export {{quote(destination)}}
+
+# Sol's mislabeled seed must fail before either batch or export produces a case.
+experimental-regression: interpreter
+    #!/bin/sh
+    set -eu
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    cp -R sealed variants fixtures.py "$tmp/"
+    cd "$tmp"
+    cp variants/terminal/manifest.json variants/seed/manifest.json
+    reject() {
+        if PYTHONOPTIMIZE=2 {{python}} fixtures.py --experimental "$@" >out 2>err; then
+            echo "accepted terminal overlay as seed" >&2
+            exit 1
+        fi
+        grep -Fx 'ValueError: seed: unexpected mutation in manifest.json' err
+        test ! -s out
+        test ! -e export
+    }
+    reject --binary {{binary}}
+    reject --export export
