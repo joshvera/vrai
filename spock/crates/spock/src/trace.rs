@@ -14,6 +14,7 @@ use spock_report::{
 use crate::{SPEC_ERROR, in_color, load, load_with_root, location};
 
 mod drive;
+mod package;
 mod session;
 
 /// What `spock trace` exits with: one meaning a code, the table in RFD0008 (the report).
@@ -81,6 +82,10 @@ enum Verb {
     /// the run as it goes, with a test library on stdin and stdout; or print each seed's
     /// inputs (`--plans`) for `check` to judge the runs afterwards.
     Drive(drive::DriveArgs),
+    /// Experimental. Seal a captured failure after the host receives done and waits for
+    /// both processes. Read the trusted host receipt as JSON from stdin.
+    #[command(hide = true)]
+    ExperimentalFinalize { dir: PathBuf },
 }
 
 /// Runs `spock trace`'s verb.
@@ -88,6 +93,7 @@ pub fn command(command: TraceCommand) -> ExitCode {
     match (command.verb, command.check) {
         (Some(Verb::Check(args)), _) | (None, Some(args)) => run(args),
         (Some(Verb::Drive(args)), _) => drive::run(args),
+        (Some(Verb::ExperimentalFinalize { dir }), _) => package::finalize(&dir),
         (None, None) => {
             eprintln!("error: spock trace needs a spec: spock trace check SPEC TRACE");
             ExitCode::from(SPEC_ERROR)

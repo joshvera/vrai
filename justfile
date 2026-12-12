@@ -75,3 +75,40 @@ diagnostics-m0 base:
             compare 150 check "$tmp/missing.spock" "${args[@]}"
         done
     done
+
+# F0024 M1. Runs the cache adapter and checker as separate processes.
+replay-m1:
+    cd spock && cargo +1.97 test --locked -p spock-cli --test replay
+
+# Check the two crates involved in failure capture.
+replay-m1-check:
+    cd spock && rustfmt --edition 2024 --check --config skip_children=true crates/spock/build.rs crates/spock/src/trace.rs crates/spock/src/trace/drive.rs crates/spock/src/trace/package.rs crates/spock/tests/replay.rs crates/spock_types/src/files.rs crates/spock_types/src/lib.rs
+    cd spock && cargo +1.97 clippy --locked -p spock-cli -p spock_types --all-targets
+    cd spock && cargo +1.97 test --locked -p spock-cli -p spock_types
+
+# Verify the published layout outside this workspace, with local versions of sibling crates.
+replay-m1-package:
+    #!/usr/bin/env bash
+    set -eu
+    cd spock
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    target=${CARGO_TARGET_DIR:-"$PWD/target"}
+    config="$tmp/local.toml"
+    echo '[patch.crates-io]' > "$config"
+    for crate in crates/spock_*; do
+        name=${crate##*/}
+        if grep -q "^$name " crates/spock/Cargo.toml; then
+            printf '%s = { path = "%s" }\n' "$name" "$PWD/$crate" >> "$config"
+        fi
+    done
+    cargo +1.97 package -p spock-cli --config "$config" --allow-dirty --no-verify --offline --target-dir "$tmp/dist"
+    # Cargo archives normalize mtimes. Always rebuild extracted sources when reusing a target.
+    tar -xmzf "$tmp"/dist/package/spock-cli-*.crate -C "$tmp"
+    pkg=$(echo "$tmp"/spock-cli-*)
+    cargo +1.97 build --offline --locked --config "$config" --manifest-path "$pkg/Cargo.toml" --target-dir "$target/standalone"
+    REPLAY_TEST_CLI="$target/standalone/debug/spock" REPLAY_TEST_LOCK="$pkg/Cargo.lock" \
+        cargo +1.97 test --offline --locked -p spock-cli --test replay relocated_flush_failure_agrees_with_batch
+
+replay-m1-tally model=(home_directory() / "github/vrai-demo/model/sync.spock"):
+    cd spock && REPLAY_TALLY_MODEL={{quote(model)}} cargo +1.97 test --locked -p spock-cli --test replay tally_
