@@ -5,7 +5,7 @@ name: verdicts
 # model. Verdicts must agree, and where both are safe and nothing is reduced, so must distinct
 # states, generated transitions and depth. Lean's timeouts (120 s) are counted, not agreement;
 # the floor is on agreeing models (208 of 238 locally on Dec 11).
-# Pull requests and pushes to main run the 62-model subset of ci/verdicts_quick.txt through
+# Pull requests and pushes to main run ci/verdicts_quick.txt plus eight rotating models through
 # gate.yml, which holds its paths, on the gate's runner. The full set (about 40 minutes of Lean)
 # is not a gate: it runs here on pushes to main that touch these paths, and by hand, on a
 # GitHub-hosted runner.
@@ -26,6 +26,8 @@ on:
         default: false
 jobs:
   verdicts:
+    # Distinguish full evidence from historical runs without inventory checks.
+    name: ${{ (github.workflow != 'Gate' || inputs.full) && 'full verdicts with corpus coverage' || 'verdicts' }}
     env:
       FULL: ${{ github.workflow != 'Gate' || inputs.full }}
     # The gate's runner (16 GB for the Lean build, as pipeline.yml), or GitHub's for the full set.
@@ -46,7 +48,9 @@ jobs:
           cargo +1.97 build -q --release --locked --bin spock
           # spock_types' own `ast_dump` example writes the source graphs the typed translator reads.
           cargo +1.97 build -q --release --locked -p spock_types --example ast_dump
-          ./target/release/examples/ast_dump $(find specs examples -name '*.spock' | sort) > ../graphs.jsonl
+          find specs examples -name '*.spock' -print0 | sort -z > ../specs.list
+          mapfile -d '' -t specs < ../specs.list
+          ./target/release/examples/ast_dump "${specs[@]}" > ../graphs.jsonl
           cd .. && python3 ci/elabdiff.py graphs graphs.jsonl src
       - name: build the pipeline executable
         working-directory: formal/Pipeline
@@ -59,11 +63,92 @@ jobs:
           (cd formal/Pipeline && lake env lean --run scripts/counts.lean ../../spock-counts.jsonl)
       - name: spock check's verdicts and counts against Lean's on every model the typed translator accepts
         run: |
-          if [ "$FULL" = true ]; then subset="--min-agree 195"
-          else subset="--models ci/verdicts_quick.txt --min-agree $(grep -vc '^#' ci/verdicts_quick.txt)"; fi
+          # Gate filters this workflow and the quick list. Keep the selector and
+          # its independently reviewed floor here so either change reruns verdicts.
+          floor=62
+          PYTHONPATH=ci python3 - "$floor" <<'PY'
+          import hashlib, json, os, subprocess, sys
+          from pathlib import Path
+          import elabdiff
+
+          def exact(label, expected, actual):
+              seen = set()
+              for key in actual:
+                  if key in seen:
+                      sys.exit(f"coverage: duplicate {label} {key}")
+                  seen.add(key)
+              if seen != expected:
+                  sys.exit(f"coverage: {label} missing {sorted(expected-seen)}, unexpected {sorted(seen-expected)}")
+
+          quick = {line for line in map(str.strip, Path("ci/verdicts_quick.txt").read_text().splitlines())
+                   if line and not line.startswith("#")}
+          if not quick:
+              sys.exit("verdicts_quick.txt is empty (no models)")
+          if len(quick) != int(sys.argv[1]):
+              sys.exit(f"{len(quick)} distinct quick models, pinned floor {sys.argv[1]}")
+
+          # Count every exporter result, including files with no models. The graph
+          # splitter alone drops errors and can overwrite colliding filenames.
+          paths = {str(p.relative_to("spock")) for folder in ("specs", "examples")
+                   for p in Path("spock", folder).rglob("*.spock")}
+          graphs = [json.loads(line) for line in Path("graphs.jsonl").read_text().splitlines()]
+          exact("export", paths, (g["entry"] for g in graphs))
+          specs = {}
+          expected = set()
+          for graph in graphs:
+              entry = graph["entry"]
+              if "error" in graph:
+                  sys.exit(f"coverage: {entry} export failed: {graph['error']}")
+              filename = f"src/{elabdiff.stem(entry)}.json"
+              if filename in specs or json.loads(Path(filename).read_text()) != graph:
+                  sys.exit(f"coverage: split graph mismatch for {entry}")
+              specs[filename] = entry
+              for model in graph["models"]:
+                  key = (filename, model)
+                  if key in expected:
+                      sys.exit(f"coverage: duplicate model {key}")
+                  expected.add(key)
+
+          rows = elabdiff.census_lines("formal/Pipeline/.lake/build/bin/pipeline", "src", "spock")
+          exact("census", expected, ((r["spec"], r["model"]) for r in rows))
+          accepted = {f"{specs[r['spec']]} {r['model']}" for r in rows if r["ok"]}
+          if quick - accepted:
+              sys.exit(f"coverage: missing quick models {sorted(quick-accepted)}")
+          selected = accepted
+          if os.environ["FULL"] != "true":
+              # These Git tree IDs are determined by the commit and covered by
+              # Gate's verdict memo. Equal memo inputs must select equal models.
+              seed = subprocess.check_output(["git", "ls-tree", "HEAD", "--", ".github", "ci", "formal", "spock"])
+              def rank(model):
+                  return hashlib.sha256(seed + model.encode()).digest()
+              extras = sorted(accepted - quick, key=rank)[:8]
+              print(f"Rotation for {os.environ['GITHUB_SHA']}: {extras}")
+              selected = quick.union(extras)
+          Path("selected.txt").write_text("".join(f"{name}\n" for name in sorted(selected)))
+          Path("quick.txt").write_text("".join(f"{name}\n" for name in sorted(quick)))
+          PY
+          if [ "$FULL" = true ]; then
+            subset=(--min-agree 195)
+          else
+            subset=(--models selected.txt --min-agree "$floor")
+          fi
           python3 ci/elabdiff.py verdicts formal/Pipeline/.lake/build/bin/pipeline src \
             spock/target/release/spock work-verdicts --timeout 120 --jobs 4 \
-            --allow ci/verdicts_allow.txt --refused ci/elab_refused.txt $subset
+            --allow ci/verdicts_allow.txt --refused ci/elab_refused.txt "${subset[@]}"
+          python3 - <<'PY'
+          import json, os, sys
+          from pathlib import Path
+
+          rows = json.loads(Path("work-verdicts/verdicts.json").read_text())["models"]
+          actual = [f"{r['spec']} {r['model']}" for r in rows]
+          if sorted(actual) != Path("selected.txt").read_text().splitlines():
+              sys.exit("coverage: verdict identities differ from selected census")
+          if os.environ["FULL"] != "true":
+              agreed = {name for name, row in zip(actual, rows) if row["class"] == "agree"}
+              missing = set(Path("quick.txt").read_text().splitlines()) - agreed
+              if missing:
+                  sys.exit(f"quick models without agreement: {sorted(missing)}")
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:

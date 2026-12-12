@@ -335,7 +335,7 @@ run had seen the same observed state, so kills depended on sharing the seen set 
 ### 5.3 Second evaluation: oracle, hidden steps, mechanical mutants
 
 Pre-registered in the testbed's `eval/quiescence/PREREG.md` (c702c0c) before any code for it,
-after the review graded §5.2 4/5 and listed six items. Results there, summarized here.
+after the review listed six items for §5.2. Results there, summarized here.
 
 **Provenance.** `spock --version` prints the commit it was built from
 (`crates/spock/build.rs`), and every result line records it.
@@ -378,7 +378,7 @@ mutant. No run killed a mutant whose site it did not reach; 5 equivalent job-que
 requests, which the model cannot tell from loss. The v2 bugs of §5.2 now report reach too:
 StopsEarly's deviation runs in 98 of 120 runs and is never killed, a delay the model allows.
 
-**Amendment 1** (pre-registered in the same file after a 4.5/5 re-review). `owes` after an idle
+**Amendment 1** (pre-registered in the same file after a re-review). `owes` after an idle
 line; the relay retransmits at most twice; seeds made distinct; three more mutant operators
 (never-match an `if let`, boundary flip, delete a bare `return;`/`break;`); `owes_diff`
 variants for idle lines, binder fairness, partly logged lines and the budget. Results:

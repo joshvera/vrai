@@ -7,12 +7,19 @@ claims, the declarations each rests on, glosses and questions are in the reading
 
 ## How to sign off
 
-1. Read the claim's section of the packet at the commit you sign.
-2. Fill its row below: the commit (7 to 40 hex digits), your name, the date, a verdict, and
-   notes. Answer the packet's questions in the notes or in an issue linked from them.
-3. Commit the row. `python3 tools/review/review.py check` (CI job `review`) then fails as soon
-   as any declaration under a signed claim changes, so a sign-off cannot silently outlive the
-   text it covers. Re-read the changed declaration and sign again at the new commit.
+1. Check out the vrai commit you reviewed. Read the claim's section of the packet and
+   explain its assumptions and one behavior it excludes in the notes or a linked issue.
+2. Run `python3 tools/review/review.py hash C1`, replacing `C1` with the claim ID. Paste
+   the output into the last column (`Hash`). The SHA-256 covers the manifest title and
+   ordered item list, the packet heading and wording before the first excerpt (including
+   the gloss), and each item's repository, revision, file and declaration.
+3. Enter the vrai commit (7 to 40 hex digits), your name, the date (`YYYY-MM-DD`) and a
+   verdict. Answer the packet's questions in the notes or link your answers there. Notes
+   are required for `holds, narrower` and `does not hold`. Leave an unsigned row blank.
+4. Run `python3 tools/review/review.py check --testbed ~/github/conformance-testbed`
+   with a checkout containing the pinned commits, then commit the row. Gate runs this
+   check too. If the claim, its sources or a reviewed declaration changes, read the
+   changes and sign again at the new commit.
 
 Verdicts:
 
@@ -27,8 +34,8 @@ C8 to C10 in conformance-testbed) are reviewed as pinned; re-pin and re-read whe
 
 ## Sign-offs
 
-| Claim | Commit | Reviewer | Date | Verdict | Notes |
-|---|---|---|---|---|---|
+| Claim | Commit | Reviewer | Date | Verdict | Notes | Hash |
+|---|---|---|---|---|---|---|
 | C1 Safety verdicts | | | | | |
 | C2 Liveness under WF(next) | | | | | |
 | C3 Refinement under fairness | | | | | |

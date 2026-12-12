@@ -12,7 +12,7 @@
   `formal/Pipeline` (`verifyIRSym`, `ElabRefinesSym`;
   `docs/F0018-verified-pipeline-plan.md`, "M4 status", "M7 status", "M12 status"). This
   text is kept as the record; the symmetric walk diff (§3, `spockir.yml`) is still current.
-- Reviews (Fable): rev 1 3/5, rev 2 4/5; rev 2's findings applied in rev 3.
+- Reviews (Fable): revs 1 and 2; rev 2's findings applied in rev 3.
 - Depends on: F0014 (certificate format v3, `LiveOracle`/`LCert`, `spockcert`).
 - Thread: "Certify symmetry and view reductions".
 
@@ -344,7 +344,7 @@ Spock IR.
    `levels`, `wit` per representative, `loadQ` for them and a `spockcert` mode that runs
    `certifyQS`.
 2. A negative where totality fails only off the representatives.
-3. Review rev 3 (Fable 4/5, no forged certificate found): `total` without storing the
+3. Review rev 3 (Fable, no forged certificate found): `total` without storing the
    unfolded states; structural `Val.rename`; refuse fairness before evaluating instances,
    and only with spec fairness; drop `inits` (the loader can try each renaming); Rust unit
    tests for `quotient`/`rename`; tests for the symmetry-with-fairness and view refusals;
