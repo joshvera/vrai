@@ -1,16 +1,16 @@
 // Test-only sibling of the private engine modules in a disposable checkout.
 use crate::{
     Backend, Value,
-    code::Inst,
+    code::{Inst, Op2},
     compile::{CompileOptions, compile},
     report::decode_state,
     rt::Heap,
     store::{FIRST_LOG2, Store},
     vm::Vm,
+    word::Word,
 };
 use spock_ir::{ExprKind, FnId, Program};
 use spock_types::{Disk, Entry, SourceRoot};
-use std::sync::atomic::Ordering;
 
 fn load(source: &str, name: &str) -> (Program, FnId) {
     let path = "fixture.spock";
@@ -72,12 +72,13 @@ fn sites(p: &Program, subject: FnId, init: bool, input: u64) -> Vec<String> {
 }
 
 #[derive(Debug, PartialEq)]
-struct Observation {
-    fields: Vec<Value>,
-    entered: bool,
+struct Enumeration {
+    states: Vec<Vec<Value>>,
+    entries: Vec<i64>,
+    trailing: i64,
 }
 
-fn run(p: &Program, subject: FnId, bypass: bool) -> Vec<Observation> {
+fn run(p: &Program, subject: FnId, bypass: bool) -> Enumeration {
     p.validate().unwrap();
     let store = Store::new(FIRST_LOG2, 2);
     let mut heap = Heap::new(store.writer(0));
@@ -98,21 +99,28 @@ fn run(p: &Program, subject: FnId, bypass: bool) -> Vec<Observation> {
         }
         assert_eq!(count, 1);
     }
-    // Only choices.spock has an if in the selected function. Read both
-    // arms and reset the flags at each yield, before the VM continues.
-    let marker = match &p.fns[subject.index()].body.kind {
-        ExprKind::If { cond, .. } => Some(cond.span),
-        _ => None,
-    };
-    if let Some(span) = marker {
-        assert_eq!(
-            c.code
-                .arms
-                .iter()
-                .filter(|arm| arm.decision == span)
-                .count(),
-            2
-        );
+    // Count each execution of either selected arm. Use fresh registers
+    // and replace Hit in place so branch destinations remain valid.
+    let count = c.code.regs;
+    let one = count + 1;
+    c.code.regs += 2;
+    if let ExprKind::If { cond, .. } = &p.fns[subject.index()].body.kind {
+        let mut marked = [false; 2];
+        for inst in &mut c.code.insts {
+            if let Inst::Hit { arm } = *inst {
+                let decision = &c.code.arms[arm as usize];
+                if decision.decision == cond.span {
+                    marked[decision.index as usize] = true;
+                    *inst = Inst::Op2 {
+                        op: Op2::Add,
+                        dst: count,
+                        a: count,
+                        b: one,
+                    };
+                }
+            }
+        }
+        assert_eq!(marked, [true, true], "both bump arms need markers");
     }
     let mut vm = Vm::new(&c.code, c.vars);
     let mut initial = Vec::new();
@@ -125,21 +133,28 @@ fn run(p: &Program, subject: FnId, bypass: bool) -> Vec<Observation> {
     let [cur] = initial.as_slice() else {
         panic!("expected one initial state")
     };
-    let mut out = Vec::new();
-    vm.run(&mut heap, &c.next, cur, &mut |heap, words, emit| {
-        assert!(emit.overflow.is_none());
-        let fields = decode_state(p, &c.code.layout, heap.store, words).fields;
-        let mut entered = false;
-        for (arm, hit) in c.code.arms.iter().zip(&c.code.hits) {
-            if hit.swap(false, Ordering::Relaxed) && Some(arm.decision) == marker {
-                entered = true;
-            }
-        }
-        out.push(Observation { fields, entered });
-        Ok(true)
-    })
-    .unwrap();
-    out
+    vm.regs[count as usize] = Word::int(0);
+    vm.regs[one as usize] = Word::int(1);
+    let mut states = Vec::new();
+    let mut entries = Vec::new();
+    let mut previous = 0;
+    let complete = vm
+        .run(&mut heap, &c.next, cur, &mut |heap, words, emit| {
+            assert!(emit.overflow.is_none());
+            states.push(decode_state(p, &c.code.layout, heap.store, words).fields);
+            let total = emit.regs[count as usize].as_small().unwrap();
+            entries.push(total - previous);
+            previous = total;
+            Ok(true)
+        })
+        .unwrap();
+    assert!(complete, "next stopped early");
+    let trailing = vm.regs[count as usize].as_small().unwrap() - previous;
+    Enumeration {
+        states,
+        entries,
+        trailing,
+    }
 }
 
 #[test]
@@ -155,16 +170,16 @@ fn constructor() {
     let original = run(&p, id, false);
     let projected = run(&flat.program, id, false);
     assert_eq!(
-        flat.unflatten.unflatten_fields(&projected[0].fields),
-        original[0].fields
+        flat.unflatten.unflatten_fields(&projected.states[0]),
+        original.states[0]
     );
-    assert!(matches!(projected[0].fields.first(), Some(Value::BitVec(x)) if x.bits() == 255));
+    assert!(matches!(projected.states[0].first(), Some(Value::BitVec(x)) if x.bits() == 255));
     for rows in [original, projected] {
         println!("{rows:?}");
-        let [row] = rows.as_slice() else {
+        let [row] = rows.states.as_slice() else {
             panic!("expected one read")
         };
-        assert_eq!(row.fields.last(), Some(&Value::Bool(false)));
+        assert_eq!(row.last(), Some(&Value::Bool(false)));
     }
 }
 
@@ -184,8 +199,8 @@ fn unused() {
     assert!(after.is_empty(), "COI retained bump");
     let original = run(&p, id, false);
     let projected = run(&coi.program, id, false);
-    assert_eq!(projected.len(), 1);
-    assert_eq!(projected[0].fields, original[0].fields[..1]);
+    assert_eq!(projected.states.len(), 1);
+    assert_eq!(projected.states[0], original.states[0][..1]);
 }
 
 #[test]
@@ -193,9 +208,9 @@ fn admission() {
     let (p, id) = unused_model();
     let rows = run(&p, id, false);
     println!("admission {rows:?}");
-    assert_eq!(rows.len(), 1);
+    assert_eq!(rows.states.len(), 1);
     assert_eq!(
-        rows[0].fields,
+        rows.states[0],
         [Value::Bool(false), Value::Bool(true)],
         "expected failed admission"
     );
@@ -203,29 +218,35 @@ fn admission() {
 
 const CHOICES: &str = include_str!("choices.spock");
 
-fn choices(name: &str) {
-    let (p, id) = load(CHOICES, name);
+fn choices(source: &str, name: &str) {
+    let (p, id) = load(source, name);
     let calls = sites(&p, id, false, 0);
     assert_eq!(calls.len(), 1);
     for bypass in [true, false] {
         let rows = run(&p, id, bypass);
         println!("{name} {calls:?} bypass={bypass} {rows:?}");
-        assert_eq!(rows.len(), 2);
-        for (i, row) in rows.iter().enumerate() {
-            assert_eq!(row.fields, [Value::Int(i as i64), Value::Bool(true)]);
-            assert_eq!(row.entered, i == 0 || bypass, "entry at yield {i}");
+        assert_eq!(rows.states.len(), 2);
+        for (i, fields) in rows.states.iter().enumerate() {
+            assert_eq!(fields, &[Value::Int(i as i64), Value::Bool(true)]);
         }
+        assert_eq!(rows.entries[0], 1, "entries before first yield");
+        assert_eq!(
+            rows.entries[1],
+            i64::from(bypass),
+            "entries before second yield"
+        );
+        assert_eq!(rows.trailing, 0, "entries after last yield");
     }
 }
 
 #[test]
 fn direct() {
-    choices("direct");
+    choices(CHOICES, "direct");
 }
 
 #[test]
 fn guarded() {
-    choices("guarded");
+    choices(CHOICES, "guarded");
 }
 
 #[test]
@@ -236,12 +257,7 @@ fn disabled() {
     assert!(matches!(p.fns[id.index()].body.kind, ExprKind::If { .. }));
     let rows = run(&p, id, false);
     println!("disabled {calls:?} {rows:?}");
-    assert_eq!(
-        rows,
-        [Observation {
-            fields: vec![Value::Int(-1), Value::Bool(false)],
-            entered: false
-        }],
-        "disabled branch entered"
-    );
+    assert_eq!(rows.states, [vec![Value::Int(-1), Value::Bool(false)]]);
+    assert_eq!(rows.entries, [0], "disabled branch entered");
+    assert_eq!(rows.trailing, 0, "entries after last yield");
 }

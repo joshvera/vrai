@@ -3,19 +3,25 @@ import argparse
 import hashlib
 import json
 import os
+import re
+import sys
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 
-BASE = "026b3b7d83910f67043a9cea2dc61aa9182c3b4e"
+BASE = "a80f373bcb24e8981b6776a2644d60c52d64260e"
 HERE = Path(__file__).resolve().parent
 CASES = {
     "constructor": "SROA retained make",
     "unused": "COI retained bump",
-    "direct": "entry at yield 1",
-    "guarded": "entry at yield 1",
+    "direct": "entries before second yield",
+    "guarded": "entries before second yield",
     "disabled": "disabled branch entered",
     "admission": "expected failed admission",
+}
+RED_ONLY = {
+    "duplicate": "entries before first yield",
+    "trailing": "entries after last yield",
 }
 
 
@@ -30,6 +36,10 @@ def build(root: Path, target: Path, red: bool) -> Path:
     subprocess.run(["git", "clone", "-q", "--shared", "--no-checkout",
                     HERE.parents[1], root], check=True)
     subprocess.run(["git", "checkout", "-q", "--detach", BASE], cwd=root, check=True)
+    actual = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+    if actual != BASE:
+        raise ValueError(f"unexpected checkout {actual}")
+    print(f"{root.name} checkout {actual}", flush=True)
     src = root / "spock/crates/spock_engine/src"
     with (src / "lib.rs").open("a") as lib:
         lib.write("\n#[cfg(test)]\nmod optimizer_probe;\n")
@@ -38,6 +48,8 @@ def build(root: Path, target: Path, red: bool) -> Path:
     for name in ("constructor.spock", "unused.spock", "choices.spock"):
         (src / name).write_bytes((HERE / name).read_bytes())
     if red:
+        with probe.open("a") as tests:
+            tests.write((HERE / "red.rs").read_text())
         # Feed the original sites to both post-pass checks and force cache misses.
         for result in ("flat", "coi"):
             mutate(probe, f"let after = sites(&{result}.program,", "let after = sites(&p,")
@@ -61,28 +73,45 @@ def digest(binary: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def check_result(result: subprocess.CompletedProcess[str], case: str, reason: str | None) -> None:
+    # Parse libtest's single summary and require the exact test and failure.
+    lines = result.stdout.splitlines()
+    summaries = re.findall(
+        r"^test result: (ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored; .*$",
+        result.stdout, re.MULTILINE,
+    )
+    expected = ("FAILED", "0", "1", "0") if reason else ("ok", "1", "0", "0")
+    if (result.returncode != (101 if reason else 0) or summaries != [expected]
+            or lines.count(f"test optimizer_probe::{case} ... {expected[0]}") != 1):
+        raise RuntimeError(f"unexpected test outcome for {case}")
+    if reason and not any(line in (reason, f"assertion `left == right` failed: {reason}")
+                          for line in lines):
+        raise RuntimeError(f"wrong failure for {case}, expected {reason}")
+
+
 def verify(work: Path) -> None:
-    print(f"base {BASE}", flush=True)
+    if not CASES or not RED_ONLY or CASES.keys() & RED_ONLY.keys():
+        raise ValueError("empty or overlapping case inventory")
+    print(f"base {BASE} scratch {work.parent} Python {sys.version.split()[0]} "
+          f"optimize={sys.flags.optimize}", flush=True)
+    for tool in (["git"], ["just"], ["cargo", "+1.97"], ["rustc", "+1.97"]):
+        subprocess.run([*tool, "--version"], check=True)
     for phase in ("red", "green"):
-        binary = build(work / phase, work.parent / "target", phase == "red")
+        red = phase == "red"
+        binary = build(work / phase, work.parent / "target", red)
         pin = digest(binary)
-        print(f"{phase} sha256 {pin}", flush=True)
-        if not CASES:
-            raise ValueError("empty case inventory")
-        for case, reason in CASES.items():
+        print(f"{phase} SHA-256 {pin}", flush=True)
+        cases = CASES | RED_ONLY if red else CASES
+        for case, reason in cases.items():
             if digest(binary) != pin:
                 raise ValueError(f"binary changed before {case}")
             result = subprocess.run([binary, "--exact", f"optimizer_probe::{case}",
-                                     "--nocapture"], stdout=subprocess.PIPE,
+                                     "--nocapture", "--color", "never"], stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT, text=True)
             print(result.stdout, flush=True)
-            if phase == "red":
-                ok = (result.returncode == 101 and reason in result.stdout
-                      and "0 passed; 1 failed" in result.stdout)
-            else:
-                ok = result.returncode == 0 and "1 passed; 0 failed" in result.stdout
-            if not ok:
-                raise RuntimeError(f"unexpected {phase} result for {case}")
+            print(f"{phase} {case} exit={result.returncode}", flush=True)
+            check_result(result, case, reason if red else None)
+        print(f"{phase} verified {len(cases)} cases", flush=True)
 
 
 if __name__ == "__main__":
