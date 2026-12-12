@@ -184,7 +184,7 @@ bindings for 100 seeds on each of two models. This cannot establish Rust conform
 absence of false acceptance of real executions, complete transport or full trace
 termination. Without an explicit end marker (#159), a truncated stream can look complete.
 
-## C8 · Historical redb evidence
+## C8 · Historical redb evidence (pending: redb certificates being rebuilt in redb8)
 
 **Historical Lean certificate checks covered bounded redb models against a two-key
 store whose crash rule permits recovery of an arbitrary pair of values.**
@@ -215,5 +215,4 @@ translation and the binding of each certificate to its intended export. The runs
 no per-file Lean theorem, so a pass is not a kernel-checked statement about the `.spock`
 source ([F0014](../F0014-effects-and-certificates.md), lines 440 to 455).
 
-**Decision for Josh:** should C8 appear publicly now as explicitly historical evidence, or
-should publication wait for the corrected `redb8` rerun?
+**Status: pending.** The redb certificates are being rebuilt (`redb8`). C8 is not for publication as historical evidence; it will be revised and published after the corrected rerun lands and Josh signs it.
