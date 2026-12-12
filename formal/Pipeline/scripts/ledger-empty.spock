@@ -1,0 +1,9 @@
+struct State { b: Bool }
+impl State {
+    action init() -> State { State { b: false } }
+    action empty() -> State { require false; State { b: false } }
+    action next(self) -> State { self }
+    fn on(self) -> Bool { self.b }
+}
+model excluded { init = State::init; next = State::next; constraints = [State::on]; }
+model empty { init = State::empty; next = State::next; }

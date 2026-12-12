@@ -6020,6 +6020,7 @@ impl<'a> Lowerer<'a> {
             None if no_states => self.no_states(&settings, refinements)?,
             None => self.behavior(&settings, "model", model_name)?,
         };
+        m.assumptions_only = no_states;
         m.init = init;
         m.next = next;
         self.check_trait_ctors_init_only(next)?;

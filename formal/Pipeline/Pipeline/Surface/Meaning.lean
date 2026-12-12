@@ -65,6 +65,8 @@ structure RankingD where
 /-- What a front end made of a model. -/
 structure Meaning where
   model : Model
+  /-- The checked source has assumptions alone, without declared or inherited behavior. -/
+  assumptionsOnly : Bool := false
   /-- The state struct's name. -/
   state : String
   /-- The model's invariants by name, `typesName` first if the state's type has ranges. -/

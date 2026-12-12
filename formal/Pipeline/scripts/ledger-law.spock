@@ -1,0 +1,7 @@
+trait Join {
+    fn join(self, x: Self) -> Self;
+    law idem(a: Self) { a.join(a) == a }
+}
+impl Join for Bool { fn join(self, x: Bool) -> Bool { self || x } }
+fn holds() -> Bool { true }
+model simple { assumptions = [holds]; }

@@ -186,6 +186,8 @@ jobs:
               - "formal/Cert/**"
               - "formal/Surface/**"
               - "ci/elabdiff.py"
+              - "ci/init_test.py"
+              - "ci/init/**"
               - "ci/counts_spock.py"
               - "ci/verdicts_allow.txt"
               - "ci/refusals.py"

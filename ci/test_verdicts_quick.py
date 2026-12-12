@@ -53,8 +53,8 @@ class VerdictWorkflow(unittest.TestCase):
         (ci / "elab_refused.txt").write_text("specs_demo__m18\n")
         executable(self.root / "formal/Pipeline/.lake/build/bin/pipeline", """
 if [[ $1 == census ]]; then if [[ $2 == src/specs_demo.json ]]; then cat census; fi
-elif [[ $3 == "$UNKNOWN" ]]; then echo '{"verdict":"unknown"}'
-else echo '{"verdict":"safe","distinct":1,"generated":0,"depth":0}'
+elif [[ $3 == "$UNKNOWN" ]]; then printf '{"model":"%s","verdict":"unknown"}\\n' "$3"
+else printf '{"model":"%s","verdict":"safe","distinct":1,"generated":0,"depth":0}\\n' "$3"
 fi
 """)
         executable(self.root / "spock/target/release/spock", """

@@ -13,6 +13,7 @@ fn model() -> Model {
         environment: None,
         log: None,
         assumptions: vec![],
+        assumptions_only: false,
         invariants: vec![],
         inductive: vec![],
         step_properties: vec![],
