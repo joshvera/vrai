@@ -241,3 +241,9 @@ Accepted by Josh on 2026-12-12.
 3. **Partial safety.** The ledger command exits 15 for partial safety, never 0.
 4. **CI expectations.** A corpus model may pass with a reviewed partial result. CI fails on missing accounting, regressions and disagreements, and shows semantic completion separately.
 5. **Refutation threshold.** An engine-reported violation becomes `refuted` only after it replays against the same model and settings. Until then it is `unknown`, with the original violation shown prominently.
+
+## Shortcuts
+
+Deliberately deferred work. Each one has an open [`shortcut`](https://github.com/joshvera/vrai/issues?q=label%3Ashortcut) issue that says what was skipped, why, the risk and what closes it.
+
+- [#191](https://github.com/joshvera/vrai/issues/191): the nine C8 and C9 requests from the pinned redb and raft-rs testbed models are inventoried by hand as omitted, because their legacy effect syntax does not parse at the pins.
