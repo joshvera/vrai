@@ -672,3 +672,88 @@ fn malformed_saved_reports() {
     }
     matrix.finish();
 }
+
+// Keep the numbered prefix, terminal misses and trace unchanged in every case.
+#[test]
+#[ignore = "just replay-m2-controls"]
+fn impossible_report_steps() {
+    let mut matrix = Matrix::default();
+    for (name, reason) in [
+        ("actionless hidden step", "hidden report step requires an action"),
+        ("visible put as hidden", "not hidden in this model"),
+        ("step before init", "expected initial report step"),
+        ("named init", "expected initial report step"),
+        ("stutter on flush", "named took event cannot stutter"),
+        ("stutter count", "coverage cannot include stutters"),
+        ("non-step action", "not a model step"),
+    ] {
+        let mut f = Fixture::cache();
+        f.report(|report| {
+            let steps = &mut report.behavior;
+            match name {
+                "actionless hidden step" | "visible put as hidden" | "step before init" => {
+                    let (source, position) = match name {
+                        "visible put as hidden" => (1, 1),
+                        "step before init" => (0, 0),
+                        _ => (0, 1),
+                    };
+                    let mut extra = steps[source].clone();
+                    extra.line = None;
+                    steps.insert(position, extra);
+                }
+                "named init" => steps[0].action = Some("State::init".into()),
+                "stutter on flush" => {
+                    assert_eq!(steps[3].action.as_deref(), Some("State::flush"));
+                    assert!(steps[3].args.is_empty());
+                    steps[3].action = None;
+                }
+                "stutter count" => report.coverage.stutters = 1,
+                "non-step action" => {
+                    steps[1].action = Some("State::write_back".into());
+                    steps[1].args.truncate(1);
+                }
+                _ => unreachable!(),
+            }
+        });
+        matrix.mutation(name, &f, reason);
+    }
+    matrix.finish();
+}
+
+// Exercise the report schema with a real hidden step. Only the background
+// model can write back b between the two puts. This is a batch report,
+// not a claim that the background model supports the hook capture profile.
+#[test]
+#[ignore = "just replay-m2-controls"]
+fn producer_hidden_step_is_valid_in_its_own_model() {
+    let mut f = Fixture::cache();
+    f.manifest.model = "background".into();
+    f.manifest.step = 3;
+    f.manifest.events = 4;
+    f.manifest.line = 4;
+    f.seal();
+    let done: Done = read(f.dir.path(), "done.json");
+    let mut rows = done.trace.lines();
+    let init = rows.next().unwrap();
+    let put_x = rows.next().unwrap();
+    let mut put_y: Observation = decode(rows.next().unwrap().as_bytes()).unwrap();
+    put_y.state["durable"]["b"] = "x".into();
+    let put_y = serde_json::to_string(&put_y).unwrap();
+    let trace = format!("{init}\n{put_x}\n{put_y}\n{put_x}");
+    let out = batch(&path("M1_CHECKER"), f.dir.path(), &trace);
+    assert_eq!(out.status.code(), Some(14), "{out:?}");
+    let report: Report = record(&out.stdout).unwrap();
+    let hidden = &report.behavior[2];
+    assert_eq!(hidden.line, None);
+    assert_eq!(hidden.action.as_deref(), Some("State::write_back"));
+    assert_eq!(hidden.args, [Value::from("b")]);
+    let spec = f.dir.path().join(&f.manifest.entry);
+    let (_, program) = crate::load_with_root(
+        spec.to_str().unwrap(),
+        Some(&f.manifest.model),
+        Some(&f.dir.path().join("model")),
+    )
+    .map_err(|e| e.message)
+    .unwrap();
+    report.validate(&f.manifest, &program).unwrap();
+}

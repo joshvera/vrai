@@ -189,7 +189,11 @@ replay-m2-controls target before="": (replay-m2-positive target)
         [[ ! "$before" -ef . && ! "$review" -ef . ]]
         [[ $(git -C "$review" rev-parse HEAD) == d7c9b2fc8d6204a2274de223ff2a90780c879465 ]]
         [[ -z $(git -C "$review" status --porcelain) ]]
+        round2="$target/round2-base"
+        [[ ! "$round2" -ef . && $(git -C "$round2" rev-parse HEAD) == 23be33beb22918cac59170c18544586c60975f68 ]]
+        [[ -z $(git -C "$round2" status --porcelain) ]]
         shasum -a 256 -c - <<EOF
+    220fe6c19f2596a391527e5ca224834de483da06a68a52fd03632f125245be65  $target/23be33b-spock
     07d562a2b20fed5d9e2506c8eae689f6de054e3e877c43cc39e249a98cf33322  $before/spock-first
     f44c9d901ba284c19ac9757ed98e2b1f5a49eba97721efd0477ff0b64933a00a  $target/d7-spock
     EOF
@@ -205,6 +209,7 @@ replay-m2-controls target before="": (replay-m2-positive target)
         }
         regressions "$before" "$before/spock-first" record_and_gate_controls 4
         regressions "$review" "$target/d7-spock" malformed_saved_reports 14
+        regressions "$round2" "$target/23be33b-spock" impossible_report_steps 7
     fi
     cd spock/crates/spock
     "$tests" --skip trace::package::replay::tests | tee "$target/unit.log"
@@ -251,7 +256,7 @@ replay-m2-controls target before="": (replay-m2-positive target)
     replay 150 "ID mismatch" --checker "$M2_BATCH_BASE" --package-id "$(printf '%064d' 0)"
     replay 150 "binary mismatch" --checker "$M2_CLI" --package-id "$id"
     "$tests" --ignored --nocapture --test-threads=1 trace::package::replay::tests | tee "$target/green.log"
-    grep -q 'test result: ok. 7 passed' "$target/green.log"
+    grep -q 'test result: ok. 9 passed' "$target/green.log"
     for pair in 150:10 0:15 14:48; do
         status=${pair%:*}
         count=$(grep -c "base batch .* -> $status$" "$target/green.log")

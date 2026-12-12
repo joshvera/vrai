@@ -106,9 +106,11 @@ is the expected successor. Unsupported evidence, a missing or mismatched ID,
 or disagreement exits 150. Omitted `saw` and `[]` both mean zero hooks.
 
 Validate both reports as plain traces, including every matched step, its
-complete model values and the producer's coverage record. Hidden steps can
-have a null line. Timing and file paths can differ. The comparison still
-uses the reported misses, preserving multiplicity and ignoring their order.
+complete model values and the producer's coverage record. The first step
+matches line 1 with no action or arguments. A null line requires an action
+the model declares hidden. Every later numbered event names an action, so
+a stutter is impossible in this profile. Timing and file paths can differ.
+Compare reported misses with their multiplicities in any order.
 
 Use `just replay-m2-base`, `just replay-m2` and `just replay-m2-controls`
 with one private target directory under `/private/tmp`. The base recipe also
@@ -117,9 +119,9 @@ after building and checks the pinned executable's own version. The controls
 distinguish three questions.
 
 - What did ordinary batch already reject? The base executable classifies
-  73 traces. The expected split is 10 exits of 150, 15 matches and 48
-  divergences. All 73 packages must exit 150 under M2. A batch result
-  says nothing about package identity.
+  73 traces. The clean `5ab15990` run returned 150 for 10, matched 15
+  and diverged on 48. All 73 packages must exit 150 under M2. A batch
+  result says nothing about package identity.
 - Does the reader enforce identity? M1 lacks the replay command. On a fresh
   M1 seal the reader must confirm 14, then return 150 when only the supplied
   ID or checker changes or the ID is missing. The historical #244 checker
@@ -127,8 +129,10 @@ distinguish three questions.
   Tally batch fixtures.
 - Which readers accepted malformed evidence? On the original host, passing
   the first build's checkout as the optional second controls argument also
-  checks four first-build regressions and 14 repinned report mutations against
-  `d7c9b2f`. Each confirmed 14 before its fix and must now exit 150.
+  checks four first-build regressions, 14 repinned report mutations against
+  `d7c9b2f` and seven impossible behavior cases against `23be33b`. Each must
+  confirm 14 before its fix and exit 150 afterward. A separate batch report
+  from the cache's `background` model exercises a real hidden write-back.
   `just replay-m2-eof` checks a real terminal record with and without
   trailing output under optimized Python.
 

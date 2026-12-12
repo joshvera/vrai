@@ -145,23 +145,33 @@ pub(super) struct Report {
     pub most: usize,
     pub generated: u64,
     pub seconds: serde_json::Number,
-    behavior: Vec<MatchedStep>,
-    coverage: TraceCoverage,
+    pub(super) behavior: Vec<MatchedStep>,
+    pub(super) coverage: TraceCoverage,
 }
 
 // The plain trace profile has neither log names nor multi-part log steps.
-// Hidden steps have a null line. Init and stutter can have a null action.
-#[derive(Deserialize, Serialize)]
+// Only init is actionless here. Every post-init observation names a took action.
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct MatchedStep {
-    line: Option<u32>,
-    action: Option<String>,
-    args: Vec<Value>,
+pub(super) struct MatchedStep {
+    pub(super) line: Option<u32>,
+    pub(super) action: Option<String>,
+    pub(super) args: Vec<Value>,
     state: Map<String, Value>,
 }
 
 impl MatchedStep {
-    fn validate(&self, program: &Program, number: u32) -> Result<()> {
+    fn validate(&self, program: &Program, number: u32, steps: &[String]) -> Result<()> {
+        // Match the producer's Init, Hidden and Event variants. Stutter requires
+        // an unnamed event, which Done::validate excludes in this profile.
+        match (number, self.line, &self.action) {
+            (1, Some(1), None) if self.args.is_empty() => {}
+            (1, _, _) => return Err("expected initial report step at line 1".into()),
+            (_, None, None) => return Err("hidden report step requires an action".into()),
+            (_, Some(_), None) => return Err("named took event cannot stutter".into()),
+            (_, _, Some(_)) => {}
+        }
+
         // Reuse the model's type checker, then require whole values in the
         // producer's encoding. Trace input alone also admits partial observations,
         // abbreviated names, and object shorthand for maps.
@@ -171,6 +181,12 @@ impl MatchedStep {
         let whole = |seen: &Seen, raw: &Value| matches!(seen, Seen::Is(v) if value_json(program, v) == *raw);
         if let Some((id, args)) = event.action {
             let action = program.actions.get(id.index()).ok_or("unknown report action")?;
+            if self.line.is_none() && !program.model.role(id).hidden() {
+                return Err("report action is not hidden in this model".into());
+            }
+            if !steps.contains(&action.name) {
+                return Err("report action is not a model step".into());
+            }
             if self.action.as_ref() != Some(&action.name)
                 || !args.iter().zip(&self.args).all(|(arg, raw)| whole(arg, raw))
             {
@@ -227,8 +243,12 @@ impl Report {
         if !lines.eq(1..=u32::try_from(self.matched)?) {
             return Err("report behavior disagrees with matched prefix".into());
         }
+        if self.coverage.stutters != 0 {
+            return Err("took-only coverage cannot include stutters".into());
+        }
+        let steps = spock_engine::trace::step_actions(program);
         for (index, step) in self.behavior.iter().enumerate() {
-            step.validate(program, u32::try_from(index + 1)?)?;
+            step.validate(program, u32::try_from(index + 1)?, &steps)?;
         }
         Ok(())
     }
