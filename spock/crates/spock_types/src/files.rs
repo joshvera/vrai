@@ -280,3 +280,21 @@ pub fn used_files(
     let graph = read_graph(file, path, root, files)?;
     Ok(graph.sources.into_iter().map(|s| (s.path, s.file)).collect())
 }
+
+/// Resolve each `use` with the same reader and item fallback as lowering. A recording
+/// [Files] can keep the bytes read here alongside these (importer, byte offset, target)
+/// edges, including repeated uses of a module that was read only once.
+pub fn resolved_imports(
+    file: &ast::File,
+    path: &str,
+    root: &SourceRoot,
+    files: &dyn Files,
+) -> Result<Vec<(String, u32, String)>, Diagnostic> {
+    let graph = read_graph(file, path, root, files)?;
+    let mut edges = Vec::new();
+    for ((parent, span), target) in graph.by_use {
+        edges.push((parent, span.lo, graph.sources[target.source()].path.clone()));
+    }
+    edges.sort();
+    Ok(edges)
+}

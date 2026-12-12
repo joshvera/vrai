@@ -23,7 +23,7 @@
 
 use std::{
     cell::RefCell,
-    io::{BufRead as _, Write as _},
+    io::{BufRead as _, Read as _, Write as _},
     ops::Range,
     process::ExitCode,
     rc::Rc,
@@ -36,7 +36,10 @@ use spock_trace::{
     drive::{Adapter, Applied, Drive, DriveReport, DriverError, Failed, Failure, Input, replayed},
 };
 
-use super::Exit;
+use crate::trace::{
+    Exit,
+    package::{self, Capture},
+};
 use crate::{SPEC_ERROR, load};
 
 /// The version of the streamed protocol, in its first line.
@@ -78,6 +81,10 @@ pub struct DriveArgs {
     /// Fail if the model's stutters exceed N (a refusal's doesn't count).
     #[arg(long, value_name = "N")]
     max_stutters: Option<usize>,
+    /// Experimental. Capture a sequential took-only failure for DIR. After clean EOF and
+    /// both exits, pass the receipt to `spock trace experimental-finalize DIR`.
+    #[arg(long, hide = true, value_name = "DIR", conflicts_with = "plans")]
+    capture: Option<std::path::PathBuf>,
     /// Batch: print each seed's inputs, from a walk of the model, instead of driving a system.
     #[arg(long, conflicts_with_all = ["disabled_every", "require_all_actions", "require_actions",
         "require_all_fields", "require_fields", "max_stutters"])]
@@ -97,7 +104,23 @@ pub fn run(args: DriveArgs) -> ExitCode {
     if args.plans {
         return plans(&args);
     }
-    let io = Rc::new(RefCell::new(Stdio));
+    match stream(args) {
+        Ok(status) => status,
+        Err(error) => {
+            eprintln!("spock trace drive: {error}");
+            Exit::Error.into()
+        }
+    }
+}
+
+fn stream(mut args: DriveArgs) -> package::Result<ExitCode> {
+    let snapshot = if let Some(dir) = &args.capture {
+        let snapshot = package::Snapshot::prepare(&args.spec, dir)?;
+        args.spec = snapshot.spec()?;
+        Some(snapshot)
+    } else {
+        None
+    };
     let coverage = args.gates();
     // `Drive` runs `SEED_ENV`'s seed alone when it is set; the starts must name that seed.
     let seeds = replayed(args.seeds.clone());
@@ -111,15 +134,31 @@ pub fn run(args: DriveArgs) -> ExitCode {
     if let Some(coverage) = coverage {
         drive = drive.coverage(coverage);
     }
-    let inputs = match load(&args.spec, args.model.as_deref()) {
-        Ok((_, program)) => crate::inputs::all(&program).0,
+    let program = match load(&args.spec, args.model.as_deref()) {
+        Ok((_, program)) => program,
         Err(not) => {
             eprint!("{}", not.text);
-            io.borrow_mut().send(&json!({"done": {"failure": "spec", "message": not.message}}));
-            return ExitCode::from(SPEC_ERROR);
+            let result = send(&json!({"done": {"failure": "spec", "message": not.message}}));
+            if snapshot.is_some() {
+                result?;
+            }
+            return Ok(Exit::Error.into());
         }
     };
-    io.borrow_mut().send(&json!({"protocol": PROTOCOL, "inputs": inputs}));
+    let (inputs, omitted) = crate::inputs::all(&program);
+    let capture = if snapshot.is_some() {
+        if !omitted.is_empty() || !spock_engine::trace::unchecked(&program).is_empty() {
+            return Err(
+                "capture requires a complete alphabet and trace-checkable properties".into()
+            );
+        }
+        Some(Box::new(Capture::new(program)))
+    } else {
+        drop(program);
+        None
+    };
+    let io = Rc::new(RefCell::new(Stdio { capture }));
+    io.borrow().send(&json!({"protocol": PROTOCOL, "inputs": inputs}))?;
     let listed: Vec<Input> = inputs
         .iter()
         .map(|i| Input {
@@ -138,8 +177,29 @@ pub fn run(args: DriveArgs) -> ExitCode {
         Ok(report) => (report_json(&report), Exit::Matches),
         Err(failed) => failed_json(&failed),
     };
-    io.borrow_mut().send(&json!({ "done": done }));
-    exit.into()
+    let terminal = json!({ "done": done });
+    io.borrow().send(&terminal)?;
+    // Capture adapters close their reply stream on done, before waiting for
+    // checker EOF. Check the same buffered reader used by ask, including any
+    // bytes already read ahead with the final answer.
+    if snapshot.is_some() && !std::io::stdin().lock().fill_buf()?.is_empty() {
+        return Err("trailing adapter output after the last reply".into());
+    }
+    if let (Some(snapshot), Some(capture)) = (snapshot, &io.borrow().capture)
+        && exit == Exit::Diverges
+    {
+        let max_states =
+            args.max_states.unwrap_or_else(|| spock_engine::trace::Options::default().max_states);
+        let campaign = json!({
+            "seeds": format!("{seeds:?}"), "steps": args.steps,
+            "disabled_every": args.disabled_every.unwrap_or(0), "max_states": max_states,
+            "all_actions": args.require_all_actions, "require_actions": args.require_actions,
+            "all_fields": args.require_all_fields, "require_fields": args.require_fields,
+            "max_stutters": args.max_stutters, "unsupported": 0,
+        });
+        capture.save(snapshot, &inputs, &terminal["done"], campaign)?;
+    }
+    Ok(exit.into())
 }
 
 impl DriveArgs {
@@ -200,19 +260,36 @@ fn failed_json(failed: &Failed) -> (Value, Exit) {
 }
 
 /// The test library at the other end of stdin and stdout.
-struct Stdio;
+struct Stdio {
+    capture: Option<Box<Capture>>,
+}
+
+fn send(message: &Value) -> std::io::Result<()> {
+    let mut out = std::io::stdout().lock();
+    writeln!(out, "{message}")?;
+    out.flush()
+}
 
 impl Stdio {
-    fn send(&mut self, message: &Value) {
-        let mut out = std::io::stdout().lock();
-        let _ = writeln!(out, "{message}").and_then(|()| out.flush());
+    fn send(&self, message: &Value) -> std::io::Result<()> {
+        let result = send(message);
+        // Preserve protocol 1's legacy behavior outside capture.
+        if self.capture.is_some() { result } else { Ok(()) }
     }
 
     /// `request`'s answer: an `{"error": ..}` answer, or none, is the system's failure.
     fn ask(&mut self, request: &Value) -> Result<Value, DriverError> {
-        self.send(request);
+        self.send(request).map_err(|e| DriverError::Broken(e.to_string()))?;
         let mut line = String::new();
-        match std::io::stdin().lock().read_line(&mut line) {
+        let mut input = std::io::stdin().lock();
+        if let Some(capture) = &mut self.capture {
+            input
+                .take(package::LIMIT)
+                .read_line(&mut line)
+                .map_err(|e| DriverError::Broken(e.to_string()))?;
+            return capture.answer(request, &line).map_err(|e| DriverError::Broken(e.to_string()));
+        }
+        match input.read_line(&mut line) {
             Ok(0) | Err(_) => return Err(DriverError::Broken("the test library hung up".into())),
             Ok(_) => {}
         }
