@@ -262,5 +262,7 @@ Decided by Josh on 2026-12-12:
 1. **Replay status is provenance, not a verdict label.** Users keep seeing "refuted" when the engine reports a violation. Replay outcome (`replayed`, `refused`, `rejected`), the reason, the first failing position, manifest and witness digests and the trust mode travel in JSON and CI, and to the property ledger as evidence on the refutation.
 2. **A rejected genuine engine witness fails CI.** It is filed as a Rust and Lean disagreement with the preserved reproducer (section 5). Refused witnesses are coverage gaps, visible but not failing, except where the M0.1 inventory requires them.
 3. **The closure check for positive answers moves ahead of fair lassos** (M0.2).
+4. **No user-facing label for a closure-checked "holds" yet.** Like replay, it is JSON and CI provenance until M0.2 shows its cost and corpus coverage. Wording is decided then.
+5. **The reachable-state export is deferred.** Covering models the certificate writer refuses (symmetry, constraints, views) would need an opt-in spock flag that writes the reachable set after search. Decide after M0.2 results.
 
 No report or engine change is required for these milestones.
