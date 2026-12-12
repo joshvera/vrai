@@ -1,20 +1,33 @@
 # F0026 step 2 · Experimental pure function checks
 
 Source review of `origin/main` at `e820678ab84490817c1c2cb0f92d60f94db8b0dd`.
-All line numbers refer to that tree. F0026 landed in #216 at
+Unless marked M0, line numbers refer to that tree. F0026 landed in #216 at
 `b3c4b0a51376d7985c0e40a1a737b8adb0930c23`. Below, F means
 `docs/F0026-contracts.md` and engine paths are relative to
 `spock/crates/spock_engine/src/`. No execution or theorem is claimed.
 P is admission (room), Q is the return promise (raised), and the subject
 is bump in the counter (F:168-190).
 
-**Handoff assumption.** The remote did not advertise `codex/contracts-m0`
-at review time. Its SHA and interface are unverified. Reserve typed setting
-resolution, rejection of invalid requests and feasibility for M0
-(F:193-206, F:240-249, F:503). Consume its effective model, concrete
-function and predicate identities, source spans, domain and evidence.
-Reconcile these inputs with M0 before implementation. Keep summary proofs
-in step 3 (F:370-380, F:505).
+## M0 handoff
+
+M0 citations use `41f4779`. At both the requested `536e5700` and this
+revision, Rust `load_contracts` returns the selected `Loaded` and a vector
+of (subject, admission, promise) `FnId` triples scoped to that program
+(M0 `spock/crates/spock_types/src/lib.rs:208-215,240-245`, loader at
+lines 217-222 on the earlier revision). Lean keeps resolved name triples
+in the selected model's checker context (M0
+`formal/Surface/Surface/Check/Model.lean:972-1007`). Resolve those keys
+against that same instance when mapping to IR IDs or Pipeline functions.
+
+Neither request carries clause-reference spans, a domain or per-input
+decisions. Extend resolution to retain the three setting references'
+spans alongside each request before discarding the syntax (M0
+`spock/crates/spock_types/src/lower/contracts.rs:40-57` and Lean
+`Model.lean:989-1003` above). Keep these distinct from the dynamic call
+site and failing body expression. Those same checks restrict the subject
+to one `u8`, fixing the domain at 0 through 255. Keep M0 selection and
+validation, share its admission walk as described below and leave summary
+proofs to step 3 (F:193-206, F:370-380, F:503-505).
 
 ## Where a call survives today
 
@@ -57,13 +70,36 @@ in step 3 (F:370-380, F:505).
    forward the same result. False Q blames the provider. Never wrap
    `RetFn` again. Apply the wrapper to selected direct roots too.
    `predicate` and `parametric` emit bodies directly (`compile.rs:965-1006`).
-   Include predicate reads in dependency tracking.
+   Include predicate reads in dependency tracking. Install selection
+   before `constants` compiles each initializer through `expr` and runs
+   temporary code (`compile.rs:819-843`). Preserve phase and site through
+   the constant error context. A reached `bump(255u8)` there must report
+   caller failure before search, even if no action reads the constant.
 2. **Compiler optimization** — keep checks inside the selected arm and
    short-circuit jumps (`compile.rs:2222-2236`, `compile.rs:284-288`,
    `compile.rs:2668-2676`). Mark selected calls transitively fallible in
    `hoist.rs:319-353`. Otherwise even an identity body can look safe to
    move or skip during enabledness slicing (`compile.rs:1079-1093`).
    A reached violation survives later guards and constraints (F:217-224).
+
+   * For a runtime-checked model with selected functions, disable both
+     cone-of-influence projection (COI) and partial-order reduction (POR)
+     before `flattened` and carry those options into compilation
+     (`search.rs:700-710,736-745,1229`, `compile.rs:485-486`). COI can
+     erase unused lets using its own `expr_can_fail` before the wrapper
+     exists (`spock/crates/spock_ir/src/coi.rs:997-1002,1411-1418`).
+     POR uses reads, writes and possible errors to classify invisible
+     arms (`por.rs:84-119`). Keep all arms eligible for exploration.
+     With a projectable field, identity body, unchanged room and a
+     reached `let ignored = bump(255u8)`, require one failed P and no
+     body or Q with either reduction requested, both or neither.
+   * Independently reject loop caching for expressions that can reach
+     a selected call, including through helpers. Check both let and
+     guard paths (`compile.rs:1098,1125,1240-1256`). Exclude the same
+     expressions from closed comprehension folding (`compile.rs:2255-2261`).
+     With the original counter functions, a binder-independent
+     `let y = bump(0u8)` reached in both iterations of a two-way choice
+     must run P, body, Q twice in order (six events, two of each).
 3. **Engine diagnostics** — extend `code.rs`, `rt.rs`, `vm.rs` and
    `vm/native.rs` together. Static failure messages and a single span
    (`compile.rs:787-791`, `rt.rs:18-47`) cannot reconstruct nested inputs.
@@ -86,12 +122,38 @@ in step 3 (F:370-380, F:505).
    (`formal/TypedTLA/TypedTLA/Mode.lean:105-133`,
    `formal/SpockIR/SpockIR/Eval.lean:542-555`). Compare against unchanged
    evaluators on successful paths. Report unsupported coverage explicitly.
-5. **Engine enumeration** — add `contracts.rs` beside `compile.rs` to
-   stream the declared domain independently of search. Use an explicit
-   byte list for this fixture (F:320-324).
-   Reuse each evaluated P decision in the same traversal, skipping rejected
-   tuples and entering the admitted body and Q directly. Never call the
-   admission wrapper a second time. A witness alone cannot cover the domain.
+
+   Route SpockIR `Ctx.predicate` through the same checked entry with
+   the supplied state in slot zero before converting the result to Bool
+   (`formal/SpockIR/SpockIR/Eval.lean:742-744`). Pipeline translates
+   bodies directly in `formal/Pipeline/Pipeline/Surface/Tr/Model.lean`.
+   Wrap `statePredFn` inside the self binding (lines 259-275) and
+   `stepPredFn` inside self and next (294-312). Wrap `assumption` in
+   the empty environment (315-323). Use the model reference as root
+   site. Reject incompatible selected signatures at resolution, including
+   two-input and nullary roots in M0. Test the boundary directly with
+   a selected `u8 → Bool` predicate on byte zero, true P, true body and
+   always-false Q. Both Lean paths must report provider failure after
+   one P, body and Q before returning a Boolean. Use a boundary fixture
+   where surface receiver rules preclude that selection.
+5. **Combined enumeration** — M0 already uses restricted evaluators
+   and reports counts and a first witness (M0
+   `spock/crates/spock/src/contracts.rs:69-124` and
+   `formal/Surface/Surface/Check/Contracts.lean:195-225`). These summaries
+   cannot reconstruct individual decisions. In combined mode replace
+   each runner's walk with one shared traversal per request in the same
+   model, constants and settings. Keep feasibility-only mode unchanged.
+   Use the checked engine evaluator in a new `contracts.rs` beside
+   `compile.rs` and the corresponding Lean evaluator for comparison.
+   For each byte in ascending order up to the limit, evaluate P once,
+   update checked and admitted counts and retain the first witness.
+   Skip false inputs. On true pass that binding directly to the body
+   and then Q on successful return, bypassing the outer P wrapper.
+   Nested selected calls still check normally. Do not run M0 first
+   (that would double 256 P evaluations to 512 on the counter).
+   Only exhaustion can establish emptiness or complete realization
+   over a nonempty domain. Report truncated coverage as unknown and
+   preserve evaluation errors and violations with their phase and input.
    Record bounds, completion and first failure separately from reached sites.
    Replay against the same settings and prefix before marking a finding
    refuted (F:287-311). No added parent states or solver calls.
