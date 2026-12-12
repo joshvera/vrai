@@ -74,7 +74,9 @@ A refusal, resource limit or evaluation error cannot produce a safe answer.
    Recheck the lowered program before dispatch. Require the empty auxiliary
    plans of `spock_engine/src/properties.rs:327-346`, including no initial
    predicates or unchecked properties. Refuse any check missing an exact
-   translation, including generated type checks.
+   translation, including generated type checks and F0014 commit checks.
+   Admit the finite effect binds in `token_ring/bag` and the commit controls
+   below. Refusing any of them fails the experiment.
 
 In `spock_engine::factored` consume the admitted lowered program where
 `checked_inner` calls `run` (`spock_engine/src/search.rs:907-908`), before
@@ -100,6 +102,29 @@ field invariant violation with its full witness. Silently dropping it would
 remove an edge. Next, test `model.invariants` in order, then append and test
 each `model.inductive` ID absent from the list so far (`compile.rs:503-510`).
 This checks reachable states only. It makes no claim of inductiveness.
+
+**F0014 commit rule.** Preserve each committing bind and any commit point
+left by handler inlining. Constructors are exempt
+(`spock/crates/spock_ir/src/lib.rs:332-355`). Where the check can fire,
+the compiler compares emission counts before and after each result's
+continuation (`compile.rs:1441-1452,1478-1498,1600-1662`,
+[F0014](../F0014-effects-and-certificates.md) lines 177-188).
+
+For every source and execution prefix reaching a committing operation, keep
+the call site, bindings, returned handler and result fixed. For **each**
+successful return, ask whether **some** choice in its remaining continuation,
+including enclosing binds, emits a state. Check raw emissions before union,
+projection or visited subtraction. A stutter or duplicate counts. One blocked
+choice is fine if another choice in that continuation emits. A different
+return or sibling action cannot supply the emission.
+
+If the continuation finishes normally with zero emissions, record
+`ErrorKind::Undefined` with the caller and operation names. Preserve an earlier
+evaluation error instead if the continuation aborted. Check nested commits
+independently. An operation returning no results creates no such obligation.
+In `bag`, an empty flight disables `Net.recv`. Each successful receive and
+each `Net.send` result leads to a state, and `Net.new` is a constructor
+(`spock/examples/effects/token_ring.spock:25-39,88-118,140-146`).
 
 ## Exact image
 
@@ -131,9 +156,9 @@ domain before requiring a member. A later guard, empty domain or lack of a
 yield cannot erase an earlier error. Test each error factor over the current
 frontier and choices bound so far, independently of the final enabling
 condition. Apply the same rule to init without a source state, and to
-constants, assumptions and predicates. Any reachable error blocks success
-even when another alternative yields. Preserve the first failure in explicit
-order, including violations among earlier emissions (`search.rs:1609-1667,3912-3918`).
+constants, assumptions and predicates. Include the generated zero-emission
+test at each continuation return, even when every expression succeeded.
+Any reachable error blocks success even when another alternative yields.
 
 Use checked signed 64-bit `Int` arithmetic. Overflow and zero divisors fail.
 Division truncates toward zero. `i64::MIN / -1` overflows while
@@ -152,20 +177,68 @@ fresh frontier.
 
 Compile the ordered state checks to diagrams too. Preserve their failure
 conditions before eliminating cells or subtracting visited states.
-Detect deadlocks per source via `F ∖ {x | ∃y. R(x,y)}` when enabled. A
+For sources whose expansion completed without error, detect deadlocks via
+`F ∖ {x | ∃y. R(x,y)}` when enabled (`search.rs:3912-3935`). A
 self-loop counts even if it adds no fresh state. Count raw generations from
 init and enabled source/choice pairs before union, preserving duplicate
-emissions. Require one output per fully resolved enabled choice. For a
-violation or evaluation error, rerun explicit search to recover the ordered
-witness and counts. Charge that cost and require agreement on the first
-failure, its name or diagnostic, and depth. Treat disagreement or incomplete
-replay as inconclusive and fail the experiment.
+emissions. Require one output per fully resolved enabled choice.
+
+## Who selects the first failure
+
+**Factored search detects the first failing phase or level.** Check setup,
+then init, then successive source frontiers, starting with level zero for
+the initial parents. Attribute a bad successor to the expansion that produced
+it. Before replay, freeze the failure candidates for that phase or level,
+including the source where applicable, failing check or operation site,
+kind, diagnostic and offending output if any. Retain candidates across all
+parents, even if one parent's evaluation failed. Never pick a winner by
+diagram traversal order.
+
+**Explicit replay owns ordering.** On failure rerun uncached, single-worker
+explicit search from the start on identical inputs. Init emissions determine
+initial discovery order. Each subsequent frontier is sorted by earliest
+discovery position, first parent index, then emission index. Replay selects
+the first problem in that order, including an earlier emitted violation
+before a later generation error (`search.rs:1-10,1571-1597,1609-1667,1754-1768,3912-3918`).
+Use replay's witness, truncated counts and reported depth. Depth measures
+the deepest state counted by the stopping position and can increase during
+the failing expansion (`search.rs:1747-1750,3237-3267,3283-3324`).
+
+Require the replay stop to match the independently detected phase or source
+level and a specific frozen candidate on all applicable fields. Capture the
+source level and failure site at the replay stop if the public report lacks
+them. Charge the entire rerun to the experiment. A missing match, a replay
+that passes or an incomplete rerun is inconclusive and fails the experiment.
+If factored search passes and the baseline fails, fail the comparison
+immediately without replay.
 
 ## Differential controls
 
-Run these against the explicit JIT before timing. For admitted inputs require
-the factored path itself to detect the failure before replay. Compare the
-ordered prefix through the first problem on failing runs.
+Run these against the explicit JIT before timing. Check the independent
+failure candidates before replay, then compare the final ordered report
+against the baseline through its first problem.
+
+**Commit controls.** Use `spock/crates/spock_engine/tests/effect_reduce/commit.spock`
+(5-6, 25-28, 43-92) and the assertions in `spock_engine/tests/traits.rs:637-648`.
+Require `ok` to pass. In `gap`, after a post, `Net.recv` returns a message
+but the continuation chooses from the empty type `Gap`. Require an error containing
+`State::deliver_gap did Net.recv and then took no step` despite other enabled
+actions and disabled deadlock checking. Also require `once` to fail on a
+repeat delivery, naming `State::deliver_once`. In a separate one-step check
+of `once`, start from the state after posting 1, delivering it, then posting
+0 and 1. Both are buffered. The emission for 0 must not hide the commit
+error for 1.
+
+**Parent order control.** Let `x: 0..=3`. Emit initial states 0 then 1 in
+two ordered `any` arms. Each parent yields `x + 2`. Name the invariants
+`avoid_two` and `avoid_three`, each excluding just its named value. Reverse
+only the init arms. Both factored runs must find the same two candidates
+at source level zero. The first report must name `avoid_two` with trace
+`0 → 2`, the reversed one `avoid_three` with trace `1 → 3`. Both count three
+distinct states, three generated and depth two
+(`compile.rs:1200-1205`, `search.rs:1581-1597,1692-1697,1747-1750,3261-3283`).
+As a negative control, remove the replayed candidate from the frozen set
+and require mismatch.
 
 | Input | Required result |
 | --- | --- |
@@ -272,7 +345,7 @@ and both explorers must report the invariant violation after two steps.
    experimental until a model demonstrably breaks the check and full-corpus
    CI is clean. Refusals provide no passing evidence.
 
-## One Lean obligation for the supported fragment
+## Generic Lean soundness obligations
 
 Follow [F0018](../F0018-verified-pipeline-plan.md) lines 31-44, 223 and
 682-687. M12 retired the per-model Spock certificate checker. Keep that
@@ -311,6 +384,13 @@ final visited set. Prove the following once for the admitted fragment.
    true invariants and successor existence when required give `Rep.local_`
    (`Model.lean:104-118`). Image closure gives `step`. Show every member
    passes its checks and apply `rep_sound` (`Rep.lean:21-28,42-46`) for `Safe M`.
+
+For effects, `Safe F.subst` alone leaves the commit rule open. To claim
+`FxSafe F`, also establish `F.wfB = true` and show the per-result checks
+imply `F.strandsAt s = false` for every reachable substituted state.
+Apply `committed_of_check` for `F.Committed`
+(`FxCommit.lean:29-42,271-296`, `FxVerify.lean:25-30`). This is a separate
+obligation from successor membership. A stranded return contributes no edge.
 
 The current Lean lowering emits `inductive_ := []` (`IR/Model.lean:125-132`).
 Keep the extra Rust predicates in the differential gate. The existing
