@@ -39,7 +39,7 @@ C8 to C10 in conformance-testbed) are reviewed as pinned; re-pin and re-read whe
 | C1 Safety verdicts | | | | | |
 | C2 Liveness under WF(next) | | | | | |
 | C3 Refinement under fairness | | | | | |
-| C4 Meaning of a `.spock` file | | | | | |
+| C4 Meaning of a `.spock` file | be7b246c19932c980e1f0872c10bbbf849a3fffb | Josh Vera | 2026-12-12 | holds | I accept the typed translator as the current formal definition of Spock semantics. Acceptance requires successful checking, translation and applicable handle discipline. An accepted model cannot contain an integer-valued invariant. Unsupported temporal properties and fairness must remain visible. Translation completeness and semantic preservation remain open under #248 and #249. Agreement with the Rust binary is empirical. | 8aac334e6a1077abf74465f967f6e94fb89e4277463e2446889ec6bf8aa3d863 |
 | C5 Lowering agrees with the typed translator | | | | | |
 | C6 Effect verdicts transfer | | | | | |
 | C7 No false rejection when the Lean validator answers | | | | | |

@@ -247,3 +247,4 @@ Accepted by Josh on 2026-12-12.
 Deliberately deferred work. Each one has an open [`shortcut`](https://github.com/joshvera/vrai/issues?q=label%3Ashortcut) issue that says what was skipped, why, the risk and what closes it.
 
 - [#191](https://github.com/joshvera/vrai/issues/191): the nine C8 and C9 requests from the pinned redb and raft-rs testbed models are inventoried by hand as omitted, because their legacy effect syntax does not parse at the pins.
+- [#259](https://github.com/joshvera/vrai/issues/259) tracks the deferred C8 review. The packet still pins the historical redb store and eviction-enabled `cert`. When the pins move to the corrected store, reconcile the inventory against `cert_noevict`, `cert5` and `cert_strict`, including inherited settings.

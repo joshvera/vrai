@@ -291,6 +291,16 @@ fn no_capture_without_opt_in_or_on_success() {
 }
 
 #[test]
+fn empty_saw_seals_the_same_failure_as_omission() {
+    let (_baseline, omitted) = run("broken", true);
+    let (dir, empty) = run("empty-saw", true);
+    assert_eq!(empty["checker_exit"], 14, "{}", empty["done"]["message"]);
+    assert_eq!(empty["done"], omitted["done"]);
+    finalize(dir.path(), &empty, 0);
+    assert!(dir.path().join("sealed/manifest.json").is_file());
+}
+
+#[test]
 fn incomplete_delivery_or_invalid_observation_never_publishes() {
     for (mode, exit) in [
         ("kill", 14),

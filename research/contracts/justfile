@@ -1,0 +1,25 @@
+# F0026 experimental checks. Set CARGO_TARGET_DIR to a private absolute path.
+rust *filters:
+    cd ../../spock && cargo +1.97 test --locked -p spock-cli --test contracts {{filters}}
+
+breaking:
+    just rust breaking_
+
+fmt mode="--check":
+    cd ../../spock && rustfmt --edition 2024 --config skip_children=true {{mode}} crates/spock/src/main.rs crates/spock/src/contracts.rs crates/spock/tests/contracts.rs
+
+lint:
+    cd ../../spock && cargo +1.97 clippy --locked -p spock-cli --bin spock --test contracts
+
+# Only the Surface executable and its dependencies. Keep Lean builds serial.
+surface:
+    cd ../../formal/Surface && LEAN_NUM_THREADS=1 lake build surface
+
+dump:
+    cd ../../spock && cargo +1.97 build --locked -p spock_types --example ast_dump
+
+differential *filters: surface dump
+    cd ../../spock && CONTRACT_SURFACE="$PWD/../formal/Surface/.lake/build/bin/surface" CONTRACT_DUMP="${CARGO_TARGET_DIR:-$PWD/target}/debug/examples/ast_dump" cargo +1.97 test --locked -p spock-cli --test contracts {{filters}}
+
+provider:
+    cd ../../spock && cargo +1.97 run --locked -p spock-cli --bin spock -- check --model counter --experimental-contract-feasibility --experimental-contract-provider crates/spock/tests/fixtures/contracts/counter.spock

@@ -19,7 +19,7 @@ theorem nonvacuous :
     ∃ σ, m.FairBehaviorC σ ∧
       ∃ τ : Behavior Val, (∀ k, m.ev (Model.env (σ k)) mMap = .ok (τ k)) ∧
         spec.FairBehavior τ :=
-  ref.constrainedRefines.nonvacuous admissible
+  ref.constrainedRefines.nonvacuous
 
 -- Check the closed statements, including the source identity of the witness's model.
 example : ElabSafeC (Tr.Frontend.ofJson GenG.ewd998) "four" := safe

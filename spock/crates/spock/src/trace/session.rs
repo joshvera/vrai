@@ -149,11 +149,11 @@ pub(super) fn run(args: &TraceArgs) -> ExitCode {
         }
         // `spock trace check --stream`: each line is the run's next, checked as it comes.
         let answer = run.answer(&format!("{{\"push\":{request}}}"));
-        let exit = exit_of(&answer);
         if writeln!(out, "{answer}").and_then(|()| out.flush()).is_err() {
-            break;
+            // Finishing here could report a matching prefix after a lost divergence.
+            return Exit::Error.into();
         }
-        if let Some(exit) = exit {
+        if let Some(exit) = exit_of(&answer) {
             return exit.into();
         }
     }
@@ -161,7 +161,9 @@ pub(super) fn run(args: &TraceArgs) -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let verdict = run.answer(r#"{"finish":true}"#);
-    let _ = writeln!(out, "{verdict}").and_then(|()| out.flush());
+    if writeln!(out, "{verdict}").and_then(|()| out.flush()).is_err() {
+        return Exit::Error.into();
+    }
     exit_of(&verdict).unwrap_or(Exit::Error).into()
 }
 

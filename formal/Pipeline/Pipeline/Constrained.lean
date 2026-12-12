@@ -18,8 +18,8 @@ every step (`step_properties`), and say which states may have no successor (`ter
 * **A step constraint drops the step.** It is evaluated only where the successor holds the
   state constraints (`Ctx.inModel`), and a step that fails it leads nowhere. The successor is
   checked for the invariants all the same.
-* **`init` is filtered by the state constraints only**; an excluded initial state is checked
-  for the invariants.
+* **Only state constraints filter `init`.** At least one initial state must pass them.
+  Excluded initial states still have to satisfy the invariants.
 * **A step property** must hold of every step of a state of the model that changes the
   state, also of a step the constraints exclude.
 * **Deadlock**: a state of the model with no successor at all (before the constraints) is a
@@ -112,7 +112,8 @@ def Quiet (M : Model) (s : Val) : Prop :=
   M.deadlock = true → (M.evA (env s) M.next).1 = [] →
     ∃ t, M.terminal = some t ∧ M.ev (env s) t = .ok (.bool true)
 
-def GlobalC (M : Model) : Prop := M.Global ∧ ∀ s, M.Init s → M.InitOk s
+def GlobalC (M : Model) : Prop :=
+  M.Global ∧ (∃ s, M.InitC s) ∧ ∀ s, M.Init s → M.InitOk s
 
 /-- What holds at a state of the model. -/
 def LocalC (M : Model) (s : Val) : Prop :=
@@ -121,15 +122,17 @@ def LocalC (M : Model) (s : Val) : Prop :=
 end Model
 
 /-- **The verdict "holds" of a model with constraints, step properties and a terminal
-predicate.** The assumptions hold; `init` does not err and gives a state; every state it gives
-is in the model or holds the invariants. At every state reachable from the initial states of
-the model by steps of the model (`InitC`, `NextC`): the step does not err, the invariants
+predicate.** The assumptions hold and `init` gives at least one state inside the constraints
+without error. Excluded initial states hold the invariants. At every state reachable
+by `InitC` and `NextC`, the step does not err, the invariants
 hold, a state without successors is terminal (when deadlock is checked), and of every
 successor `next` gives, in the model or not: the constraints do not err, the invariants hold
 of it if it is excluded (and, being reachable, if it is not), and the step properties hold of
 the step if it changes the state. -/
 def SafeC (M : Model) : Prop :=
   M.GlobalC ∧ ∀ s, Reachable M.InitC M.NextC s → M.LocalC s
+
+theorem SafeC.hasInitC {M : Model} (h : SafeC M) : ∃ s, M.InitC s := h.1.2.1
 
 section plain
 
@@ -159,7 +162,8 @@ theorem safeC_iff_safe (h : M.plain = true) : SafeC M ↔ Safe M := by
   have hN : M.NextC = M.Next := by
     funext s s'; simp [Model.NextC, hstep]
   have hG : M.GlobalC ↔ M.Global := by
-    simp [Model.GlobalC, Model.InitOk, hin]
+    simp only [Model.GlobalC, hI, Model.InitOk, hin]
+    exact ⟨fun h => h.1, fun h => ⟨h, h.2.2, fun _ _ => by simp⟩⟩
   have hL : ∀ s, M.LocalC s ↔ M.Local s := by
     intro s
     simp only [Model.LocalC, Model.Local, Model.StepOk, hstep, Model.StepHolds, hp, Model.Quiet,
@@ -197,7 +201,8 @@ def checkAtC (M : Model) (t : VTree) (s : Val) : Bool :=
 
 def checkGlobalC (M : Model) (t : VTree) : Bool :=
   let i := M.evA (fun _ => none) M.init
-  M.assumes.all (fun φ => isTrue (M.ev (fun _ => none) φ)) && !i.2 && !i.1.isEmpty &&
+  M.assumes.all (fun φ => isTrue (M.ev (fun _ => none) φ)) && !i.2 &&
+    i.1.any (fun s => M.stateIn s == some true) &&
     i.1.all fun s => match M.stateIn s with
       | some true => t.mem s
       | some false => M.invs.all (fun φ => isTrue (M.ev (Model.env s) φ))
@@ -247,10 +252,9 @@ theorem checkAtC_sound {M : Model} {t : VTree} {s : Val} (h : checkAtC M t s = t
 theorem checkGlobalC_sound {M : Model} {t : VTree} (h : checkGlobalC M t = true) :
     M.GlobalC ∧ ∀ s, M.InitC s → s ∈ t.toList := by
   simp only [checkGlobalC, Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, isTrue_iff,
-    List.isEmpty_eq_false_iff] at h
-  obtain ⟨⟨⟨hA, hi⟩, hne⟩, hiS⟩ := h
-  obtain ⟨s0, hs0⟩ := List.exists_mem_of_ne_nil _ hne
-  refine ⟨⟨⟨hA, hi, s0, hs0⟩, fun s hs => ?_⟩, fun s hs => ?_⟩
+    List.any_eq_true, beq_iff_eq] at h
+  obtain ⟨⟨⟨hA, hi⟩, s0, hs0, hin⟩, hiS⟩ := h
+  refine ⟨⟨⟨hA, hi, s0, hs0⟩, ⟨s0, hs0, hin⟩, fun s hs => ?_⟩, fun s hs => ?_⟩
   · have := hiS s hs
     unfold Model.InitOk
     cases hm : M.stateIn s with
@@ -433,7 +437,7 @@ def initialChecksC (M : Model) : Bool :=
 theorem initialChecksC_complete {M : Model} (h : SafeC M) : initialChecksC M = true := by
   simp only [initialChecksC, Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, isTrue_iff]
   refine ⟨⟨h.1.1.1, h.1.1.2.1⟩, fun s hs => ?_⟩
-  have hok := h.1.2 s hs
+  have hok := h.1.2.2 s hs
   cases hc : M.stateIn s with
   | none => exact absurd hc hok.1
   | some b =>
@@ -575,14 +579,12 @@ theorem constrainedRefines_iff_closedRefines {M A : Model} {f : Expr} (h : M.pla
     Model.FairBehaviorC Model.FairBehavior
   rw [safeC_iff_safe h, hI, hN, hF]
 
-/-- **A proved refinement under constraints is not vacuous**, given an initial state that
-holds the constraints: the constrained system has a fair behaviour, and its image is a fair
-behaviour of the spec. (`SafeC` gives an initial state, not one in the constraints.) -/
-theorem ConstrainedRefines.nonvacuous {M A : Model} {f : Expr} (h : ConstrainedRefines M A f)
-    (h0 : ∃ s, M.InitC s) :
+/-- **A proved refinement under constraints is not vacuous.** Safety supplies the initial
+state, machine closure a fair behaviour, and refinement its fair image in the spec. -/
+theorem ConstrainedRefines.nonvacuous {M A : Model} {f : Expr} (h : ConstrainedRefines M A f) :
     ∃ σ, M.FairBehaviorC σ ∧
       ∃ τ : Behavior Val, (∀ k, M.ev (Model.env (σ k)) f = .ok (τ k)) ∧ A.FairBehavior τ := by
-  obtain ⟨s, hs⟩ := h0
+  obtain ⟨s, hs⟩ := h.1.hasInitC
   obtain ⟨σ, -, hσ⟩ := h.2.1 (fun _ => s) hs (fun _ => Or.inr rfl) 0
   exact ⟨σ, hσ, h.2.2 σ hσ⟩
 

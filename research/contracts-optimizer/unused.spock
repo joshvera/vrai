@@ -1,0 +1,18 @@
+fn bump(x: u8) -> u8 { x }
+fn room(x: u8) -> Bool { x < 255u8 }
+fn same(x: u8, y: u8) -> Bool { x == y }
+
+struct State { admitted: Bool, scratch: Bool }
+impl State {
+    action init() -> State { State { admitted: true, scratch: false } }
+    action next(self) -> State {
+        require self.admitted;
+        let ignored = bump(255u8);
+        Self { ..self, admitted: room(255u8), scratch: true }
+    }
+}
+model unused {
+    init = State::init;
+    next = State::next;
+    contracts = [(bump, room, same)];
+}

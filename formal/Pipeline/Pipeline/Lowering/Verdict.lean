@@ -13,7 +13,7 @@ import Pipeline.Rep
 and the invariants read the state as `self`.
 
 `IRSafe c` is the safety verdict of the IR program in the IR's own semantics (`SpockIR.Eval`):
-the assumptions hold, `init` lists a nonempty set of states without error, and every state
+the assumptions hold, `init` gives a state inside the constraints without error, and every state
 reachable through `successors` steps without error, satisfies each invariant and, where
 deadlock is checked, has a successor. It is what spock's `ok` on a model without constraints,
 step properties or a terminal predicate claims about the IR it lowered.
@@ -121,13 +121,13 @@ structure IRLocal (x : IVal) (l : List IVal) : Prop where
     (y ≠ x → ∀ g ∈ c.prog.ownStepProps, c.stepPredicate g x y = .ok true)
 
 /-- **The IR program's safety verdict**, in the IR's semantics, as spock's engine decides it
-(RFD0001): the assumptions hold; `init` gives states without error, each within the
-constraints or else checked; at every state of the model the step does not err, the state is
-within its declared types and holds the invariants, a state without successors is terminal
-(when deadlock is checked), and every successor is checked as `IRLocal` says. -/
+(RFD0001). The assumptions hold and `init` gives at least one state inside the constraints
+without error. Excluded candidates are checked. At every state of the model the step does
+not err and the state is within its declared types and holds the invariants. When deadlock
+is checked, a state without successors is terminal. Every successor is checked as `IRLocal` says. -/
 structure IRSafe : Prop where
   assumes : ∀ f ∈ c.prog.model.assumptions, closedPred c f = .ok true
-  init : ∃ l, c.initStates = .ok l ∧ l ≠ [] ∧
+  init : ∃ l, c.initStates = .ok l ∧ (∃ x ∈ l, c.stateIn x = .ok true) ∧
     ∀ x ∈ l, (∃ b, c.stateIn x = .ok b) ∧ (c.stateIn x = .ok false → IRHolds c x)
   local_ : ∀ x, IRReach c x → ∃ l, c.successors x = .ok l ∧ IRLocal c x l
 
@@ -386,7 +386,7 @@ theorem lifted_safe (hC : C.recs = []) {f : Nat} {M : Model} (hM : liftModel C f
       rw [hev]
       exact step_lift hC e hx hy (hf2 g (Or.inr hg)) (h g hg)
     -- The states of the lifted model are images of the IR program's.
-    obtain ⟨l0, hl0, hne0, hinit0⟩ := hS.init
+    obtain ⟨l0, hl0, ⟨x0, hx0, hin0⟩, hinit0⟩ := hS.init
     have hA0 := hI hl0
     have hR : ∀ s, TypedTLA.Reachable M.InitC M.NextC s →
         ∃ x, VT C.c.prog sty x ∧ bk C.c.prog x = s ∧ IRReach C.c x := by
@@ -412,13 +412,14 @@ theorem lifted_safe (hC : C.recs = []) {f : Nat} {M : Model} (hM : liftModel C f
           rw [hin] at e; cases e
           exact ⟨y, hvy, rfl, IRReach.step hrx hl hy hb⟩
         · exact ⟨x, hvx, e.symm, hrx⟩
-    refine ⟨⟨⟨fun φ hφ => ?_, hA0.1, ?_⟩, fun s hs => ?_⟩, fun s hs => ?_⟩
+    refine ⟨⟨⟨fun φ hφ => ?_, hA0.1, _, (hA0.2.2 x0 hx0).2⟩,
+      ?_, fun s hs => ?_⟩, fun s hs => ?_⟩
     · rw [show M.assumes = assumes by rw [← hMe]] at hφ
       obtain ⟨g, hg, e⟩ := mapM_get hassumes φ hφ
       rw [hev]
       exact closed_lift hC e (hS.assumes g hg)
-    · obtain ⟨x, hx⟩ := List.exists_mem_of_ne_nil _ hne0
-      exact ⟨_, (hA0.2.2 x hx).2⟩
+    · obtain ⟨hvt, hmem⟩ := hA0.2.2 x0 hx0
+      exact ⟨_, hmem, hStateIn hvt hin0⟩
     · obtain ⟨x, hx, rfl⟩ := hA0.2.1 _ hs
       have hvx := (hA0.2.2 x hx).1
       obtain ⟨⟨b, hb⟩, hex⟩ := hinit0 x hx

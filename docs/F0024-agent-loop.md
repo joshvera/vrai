@@ -89,6 +89,11 @@ driver and tool versions, reset instructions and commands for replay and the ful
 campaign. A recipient should be able to reproduce the mismatch without the original
 conversation. The portable format and tooling remain to be designed and built.
 
+**Experimental capture ([#234](https://github.com/joshvera/vrai/issues/234)).**
+The [replay profile](research/agent-loop/failure-replay.md) accepts took
+replies with `saw` omitted or set to `[]`. Both represent zero hook
+observations. Any other value prevents publication.
+
 ### Experimental M2 offline confirmation
 
 **Decided (Josh, 2026-12-12).** Accept only sequential took-only evidence.

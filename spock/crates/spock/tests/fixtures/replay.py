@@ -67,7 +67,13 @@ def main(mode: str) -> None:
                         if held[key] is not None:
                             disk[key], held[key] = held[key], None
                 answer = {"applied": "refused" if mode == "refused" else "took"}
-                if mode == "saw":
+                if mode == "empty-saw":
+                    answer["saw"] = []
+                elif mode == "null-saw":
+                    answer["saw"] = None
+                elif mode == "malformed-saw":
+                    answer["saw"] = {}
+                elif mode == "saw":
                     answer["saw"] = [{"durable": disk, "pending": held}]
             if mode != "omit" or "start" in request:
                 answer["state"] = {"durable": disk, "pending": held}

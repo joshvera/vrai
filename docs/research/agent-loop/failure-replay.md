@@ -189,9 +189,11 @@ supplies the receipt. Require result, status and phase agreement.
 
 Preserve native status and message. Drive maps both conformance and
 `refused_enabled` to 14 and spec/runtime to 150. Batch can disagree with
-Session under different limits. Keep both results. v1 certifies only
-sequential took runs with one state per apply, no `saw`, no unknowns and
-one start per seed. Capture at the wire before conversion, checking unique
+Session under different limits. Keep both results. Experimental v1 capture
+certifies only sequential took runs with one state per apply, no unknowns
+and one start per seed. On took replies, omitted `saw` and `"saw": []`
+both mean no hook observations. Reject nonempty arrays, `null` and all
+other non-array values. Capture at the wire before conversion, checking unique
 keys recursively and comparing start seed against done.seed and each
 indexed apply and reply against inputs and trace before sealing. Step k maps to line k+1 only in this profile.
 A terminal failure seals exactly its failing prefix, never the campaign.

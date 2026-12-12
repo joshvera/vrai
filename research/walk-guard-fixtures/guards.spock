@@ -1,0 +1,19 @@
+struct State { x: 0..=3 }
+
+impl State {
+    action init() -> State { State { x: 0 } }
+    action one(self) -> State { State { x: 1 } }
+    action two(self) -> State { State { x: 2 } }
+
+    action probe(self) -> State {
+        require self.x == 0 || self.x == 3;
+        require self.x != 2;
+        State { x: 3 }
+    }
+
+    action next(self) -> State { any { self.one(), self.two(), self.probe() } }
+    action limited(self) -> State { any { self.two(), self.probe() } }
+}
+
+model both { init = State::init; next = State::next; }
+model fallback { init = State::init; next = State::limited; }

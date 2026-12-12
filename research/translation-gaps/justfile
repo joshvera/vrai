@@ -1,0 +1,37 @@
+# Experimental research only. Supply a fresh private directory under /private/tmp.
+set export
+GIT_NO_REPLACE_OBJECTS := "1"
+PYTHONOPTIMIZE := "2"
+base := "8fa28feb63178f2a4ad68dd500343afe10a7ba20"
+
+prepare dir cache:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    d={{quote(dir)}}
+    cache={{quote(cache)}}
+    [[ "$d" == /private/tmp/* && ! -e "$d/base" ]]
+    mkdir -p "$d/base"
+    git -C ../.. archive {{base}} | tar -xf - -C "$d/base"
+    cd "$d/base"
+    cp tools/spock/ir_dump.rs spock/crates/spock_types/examples/
+    (cd spock && cargo +1.97 build --locked --offline -p spock_types --example ast_dump --example ir_dump --target-dir "$d/target")
+    for p in "$cache"/formal/*/.lake; do
+        cp -R "$p" "formal/$(basename "$(dirname "$p")")/"
+    done
+    cd formal/Pipeline && lake build pipeline
+
+pin dir:
+    cd {{quote(dir)}} && shasum -a 256 target/debug/examples/ast_dump target/debug/examples/ir_dump base/formal/Pipeline/.lake/build/bin/pipeline > pins
+
+experimental-export dir:
+    python3 capture.py --experimental {{quote(dir)}} --export
+
+experimental-capture dir:
+    python3 capture.py --experimental {{quote(dir)}}
+
+experimental-report dir:
+    python3 gaps.py --experimental {{quote(dir)}} > {{quote(dir)}}/inventory.jsonl
+    diff -u inventory.jsonl {{quote(dir)}}/inventory.jsonl
+
+controls dir:
+    python3 controls.py --experimental {{quote(dir)}}
