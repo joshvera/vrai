@@ -55,8 +55,8 @@ props    S3b, temporal properties: for each model of EXPECTED (`spec model | nam
 verdicts the binary users run against Lean, on every model the translator accepts: `spock check
          --json` (the JIT, the VM, and the JIT with `--reduce`) and `pipeline verdict`, which is `SafeC` by
          `checkTreeC_sound` or `¬ SafeC` by `refuteCB_sound`. The verdicts must agree, and
-         where both are safe and nothing is reduced, so must the distinct states, generated
-         transitions and depth (not under a symmetry, which spock counts by representatives).
+         for complete, unreduced safe searches so must the distinct states, generated transitions
+         and depth (not under a symmetry, which spock counts by representatives).
          Lean's `unknown` (search limits, timeout), spock's timeouts and `partial` (spock
          stopped at a failed `refines`, see `refinement_failed`) are counted apart,
          never as agreement; a disagreement is re-run in fresh processes. Fails on any
@@ -817,8 +817,7 @@ def mutants(a):
         sys.exit(1)
 
 # spock check's outcome kinds against Lean's `SafeC`, which leaves liveness and refinement
-# out: a violated temporal property (checked after the safety search) or `refines` (see
-# `refinement_failed`) leaves the safety verdict safe.
+# out. A temporal violation counts as safe even if it stopped the search at init.
 SAFE_KINDS = {"ok", "property"}
 UNSAFE_KINDS = {"invariant", "assumption", "step_property", "deadlock"}
 
@@ -871,6 +870,12 @@ def spock_class(rep):
             return "unsafe"
         return f"error {cause}: {o.get('message', '')[:120]}"
     return f"unknown kind {k}"
+
+def search_complete(rep):
+    """An initial property failure stops search.initial before it records the first
+    frontier. All other temporal failures come from checks on the complete graph."""
+    kind = rep["outcome"]["kind"]
+    return kind == "ok" or (kind == "property" and bool(rep.get("distinct_by_depth")))
 
 def verdicts(a):
     every = census_lines(a.pipeline, a.ast, a.spock)
@@ -954,12 +959,13 @@ def verdicts(a):
                     problems.append(f"{mode}: spock {got}")
                 elif got != lean["verdict"]:
                     problems.append(f"{mode}: spock {got} ({rep['outcome']['kind']}), Lean {lean['verdict']}")
-                elif (mode in COUNTED and got == "safe" and "symmetry" not in lean.get("ignored", [])
-                      and (rep["distinct"], rep["generated"], rep["depth"]) !=
-                          (lean["distinct"], lean["generated"], lean["depth"])):
-                    problems.append(f"{mode}: spock {rep['distinct']}/{rep['generated']}/{rep['depth']}, "
-                                    f"Lean {lean['distinct']}/{lean['generated']}/{lean['depth']} "
-                                    "(distinct/generated/depth)")
+                elif mode in COUNTED and search_complete(rep) and "symmetry" not in lean.get("ignored", []):
+                    row["counts_compared"] = True
+                    if (rep["distinct"], rep["generated"], rep["depth"]) != (
+                            lean["distinct"], lean["generated"], lean["depth"]):
+                        problems.append(f"{mode}: spock {rep['distinct']}/{rep['generated']}/{rep['depth']}, "
+                                        f"Lean {lean['distinct']}/{lean['generated']}/{lean['depth']} "
+                                        "(distinct/generated/depth)")
             if problems:
                 # A mismatch is reported only if both sides give the same answer again, each
                 # in a fresh process.
@@ -982,14 +988,13 @@ def verdicts(a):
               + ("" if row["class"] != "lean_unknown" else f"; {lean.get('rejected') or lean.get('why')}")
               + f" [{seconds} s]", flush=True)
     count = collections.Counter(r["class"] for r in rows)
+    compared = sum(1 for r in rows if r["class"] == "agree" and r.get("counts_compared"))
     fresh = [r for r in rows if r["class"] == "disagree" and "allowed" not in r]
     stale = [r for r in rows if r["class"] != "disagree" and "allowed" in r]
     summary = {"corpus_models": len(every), "elab_rejects": len(every) - len(lines),
                "models": len(rows), "agree": count["agree"], "disagree": count["disagree"],
                "lean_unknown": count["lean_unknown"], "spock_timeout": count["spock_timeout"],
-               "counts_compared":
-               sum(1 for r in rows if r["class"] == "agree" and r["lean"]["verdict"] == "safe"
-                   and "symmetry" not in r["lean"].get("ignored", [])),
+               "counts_compared": compared, "counts_not_compared": count["agree"] - compared,
                "partial": count["partial"],
                "unsafe_agree": sum(1 for r in rows if r["class"] == "agree" and r["lean"]["verdict"] == "unsafe"),
                "seconds": round(time.time() - t_start)}
