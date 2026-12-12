@@ -128,7 +128,15 @@ pub(super) fn run(args: &TraceArgs) -> ExitCode {
     let (stdin, stdout) = (std::io::stdin(), std::io::stdout());
     let mut out = stdout.lock();
     for request in stdin.lock().lines() {
-        let Ok(request) = request else { break };
+        let request = match request {
+            Ok(request) => request,
+            Err(error) => {
+                let message = format!("can't read trace input from stdin: {error}");
+                let answer = outcome(json!({"kind": "error", "message": message}));
+                let _ = writeln!(out, "{answer}");
+                return Exit::Error.into();
+            }
+        };
         if request.trim().is_empty() {
             continue;
         }
