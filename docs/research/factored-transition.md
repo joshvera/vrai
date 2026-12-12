@@ -1,7 +1,7 @@
 # Can a factored image make larger safety checks fit?
 
 Design for Sol's review. Implementation waits for Josh's review. No measurements
-or new theorems yet. All source positions refer to Vrai `origin/main` at
+or new theorems yet. All source positions refer to the original `origin/main` base
 [`c452e1626db5891050e0080568019f2948b84aa9`](https://github.com/joshvera/vrai/tree/c452e1626db5891050e0080568019f2948b84aa9).
 
 **Hypothesis.** When a step touches few components, an exact symbolic frontier
@@ -43,24 +43,65 @@ streams successors. There is no global transition table to save.
    constraints, insertion and violations (`search.rs:3688-3748`). The shared
    seen set compares full or exactly packed states (`seen.rs:1-6,21-34`).
 
-**Proposed entry.** Add an experimental, default-off `--experimental-factored`
-route at suite dispatch, bypassing GPU and the report cache. In Rust
-`spock_engine::factored` consume the lowered program at the boundary where
-`checked_inner` calls `run` (`search.rs:907-908`), before allocating the explicit
-seen set (`search.rs:1296-1306`). Replace the whole level loop on this route.
+## Admission before dispatch
+
+Add a default-off `--experimental-factored` flag to `spock check`. Apply two
+allowlists. Refuse anything outside them with a nonzero exit and a reason.
+Never substitute another engine, a cached report or a partial success.
+A refusal, resource limit or evaluation error cannot produce a safe answer.
+
+1. **CLI.** Accept ordinary CPU checking with one worker, selection and
+   standard report options (`spock/src/suite/mod.rs:28-62`), config
+   selection, `--no-cache` and `--no-gpu`. Bypass
+   the cache unconditionally. Validate before `check_one` or `suite::inspect`
+   can return early. Conflict with `--cover` (including cases and walks),
+   `--arms`, `--certificate`, `--ir-json`, `--ir`, `--symbolic`, `--gpu`,
+   `--coi`, `--por`, `--reduce` and `--max-distinct`. Check effective GPU and
+   budget settings from config too (`spock/src/main.rs:425-456`,
+   `spock/src/config.rs:39-50`). Reject abstract inputs before the suite's
+   automatic proof route (`spock/src/suite/run.rs:237-251`).
+2. **Model.** Inspect the selected original `spock_ir::Model` before
+   transformations (`spock_ir/src/lib.rs:666-741`). Admit only finite,
+   concrete, stateful models with supported init and next, assumptions,
+   invariants, `inductive` predicates and the deadlock switch. Require all
+   other model settings false, empty or absent apart from name and source span.
+   Reject unsupported operators, random steps, assumptions-only models,
+   state and step constraints, terminal predicates, step and temporal
+   properties, fairness, symmetry, views and **all refinements**. In
+   particular, `Refinement.images` can expose an error in a spec branch
+   even if another branch matches (`spock_ir/src/lib.rs:827-837`,
+   `spock_engine/src/compile.rs:522-532`, `spock_engine/src/search.rs:468-488,528`).
+   Recheck the lowered program before dispatch. Require the empty auxiliary
+   plans of `spock_engine/src/properties.rs:327-346`, including no initial
+   predicates or unchecked properties. Refuse any check missing an exact
+   translation, including generated type checks.
+
+In `spock_engine::factored` consume the admitted lowered program where
+`checked_inner` calls `run` (`spock_engine/src/search.rs:907-908`), before
+allocating the explicit seen set (1296-1306). Replace the whole level loop.
 Feeding tuples back through `Look` would still store the product. Keep the
 default compiler, JIT, worker loop and state layout untouched, with no factor
 construction, instrumentation or per-state branch when off.
 
-## Exact image
+## Checks the factored route must preserve
 
-Start with finite, concrete, single-worker safety checks with assumptions,
-state invariants and ordinary deadlock checking. Refuse unsupported IR or
-settings, including constraints, terminal predicates, step or temporal
-properties, symmetry, views, reductions and bounded searches. A refusal,
-resource limit or evaluation error cannot produce a safe answer. For example,
-filtering constrained successors before testing invariants would already
-disagree with `search.rs:3717-3724`.
+Paths here are under `spock/crates/spock_engine/src/`. Evaluate constants in
+order and check their declared ranges before evaluating assumptions in order.
+Distinguish a false assumption from an evaluation error (`compile.rs:462-469,818-846`,
+`search.rs:1245-1247,1486-1507`). Require successful, nonempty init
+(`search.rs:1578-1597`).
+
+For each emitted initial or successor state, check generated field ranges
+before user predicates. Include nested values, map keys and values, and keys
+outside the allocated slots (`types.rs:116-161,186-205`,
+`search.rs:514-534,548-565,1659-1664,3302-3310`). Test the raw output before
+restricting it to representable cells. Preserve an invalid output as a named
+field invariant violation with its full witness. Silently dropping it would
+remove an edge. Next, test `model.invariants` in order, then append and test
+each `model.inductive` ID absent from the list so far (`compile.rs:503-510`).
+This checks reachable states only. It makes no claim of inductiveness.
+
+## Exact image
 
 Use a small Rust arena of reduced ordered multi-valued decision diagrams.
 Each node tests one finite cell, with a child for each legal value and Boolean
@@ -82,26 +123,75 @@ R(x,y)     = OR_a (exists z. AND_i f[a,i](x,y,z))
 Image(F,y) = OR_a (exists x,z. F(x) AND AND_i f[a,i](x,y,z))
 ```
 
-Start each alternative with the exact frontier `F`. Conjoin guards first,
-then update and frame factors in cell order. After each join eliminate any
-old cell or temporary absent from all remaining factors. This uses
+**Preserve errors before scheduling joins.** At each evaluation point `p`,
+form `E_p = reaches_p ∧ fails_p`. The prefix `reaches_p` records successful
+earlier evaluations, prior guards, branch choices, bindings and short circuits
+up to that point (`compile.rs:275-288,1096-1135,1200-1205`). Evaluate a choice
+domain before requiring a member. A later guard, empty domain or lack of a
+yield cannot erase an earlier error. Test each error factor over the current
+frontier and choices bound so far, independently of the final enabling
+condition. Apply the same rule to init without a source state, and to
+constants, assumptions and predicates. Any reachable error blocks success
+even when another alternative yields. Preserve the first failure in explicit
+order, including violations among earlier emissions (`search.rs:1609-1667,3912-3918`).
+
+Use checked signed 64-bit `Int` arithmetic. Overflow and zero divisors fail.
+Division truncates toward zero. `i64::MIN / -1` overflows while
+`i64::MIN % -1` is zero (`rt.rs:282-309`,
+`formal/SpockIR/SpockIR/Eval.lean:58-62,336-344` from the repository root).
+
+For the successful image, start each alternative with the exact frontier
+`F`. Join guards, update and frame factors in cell order only after preserving
+the prefix checks. After each join eliminate any old cell or temporary
+absent from all remaining factors, including pending checks. This uses
 `(∃v. P ∧ Q) ↔ ((∃v. P) ∧ Q)` when `v` does not occur free in `Q`.
 Never eliminate a result cell. Union alternatives, rename
 new cells to old, subtract the exact visited set and add the fresh frontier
 to visited. Start both sets at the nonempty exact init set. Stop at an empty
 fresh frontier.
 
-Check assumptions first. Compile invariants to diagrams too and test each
-frontier for intersection with any negated invariant. Track evaluation errors
-under their actual path conditions, respecting short circuiting. An error on
-an enabled path must never turn into a disabled choice.
+Compile the ordered state checks to diagrams too. Preserve their failure
+conditions before eliminating cells or subtracting visited states.
 Detect deadlocks per source via `F ∖ {x | ∃y. R(x,y)}` when enabled. A
 self-loop counts even if it adds no fresh state. Count raw generations from
 init and enabled source/choice pairs before union, preserving duplicate
 emissions. Require one output per fully resolved enabled choice. For a
-violation, rerun explicit search to recover the existing ordered witness and
-counts, charge that cost and require agreement on failure and depth. Treat
-disagreement or incomplete replay as inconclusive and fail the experiment.
+violation or evaluation error, rerun explicit search to recover the ordered
+witness and counts. Charge that cost and require agreement on the first
+failure, its name or diagnostic, and depth. Treat disagreement or incomplete
+replay as inconclusive and fail the experiment.
+
+## Differential controls
+
+Run these against the explicit JIT before timing. For admitted inputs require
+the factored path itself to detect the failure before replay. Compare the
+ordered prefix through the first problem on failing runs.
+
+| Input | Required result |
+| --- | --- |
+| A constant divides by zero before a false assumption | Constant evaluation error before any assumption or init result. |
+| False assumption with empty init, then the same model with a true assumption | Assumption violation first, then empty-init error in the second run. An assumption that divides by zero gives an evaluation error. |
+| Boolean initially false, stuttering next, only `inductive = [State::must_be_true]` testing that bit | Named invariant violation at init. Starting true passes. Add an earlier failing ordinary invariant and require its name instead. |
+| `x: 0..=1` initially zero, next chooses either `self` or a state with `x = 2` | `State.x: 0..=1` invariant violation with trace `0 → 2`. Keeping just the representable self-loop would falsely pass. |
+| `x: 0..3` initialized to 5, then a separate run starting at 0 and incrementing | Both violate `State.x: 0..=2`, with trace lengths 1 and 4. Include a false invariant on the bad state to check precedence. |
+| Map with key range `0..2` gaining key 2, or a nested value exceeding its range | Field violation with the offending entry intact. A constant outside its declared range instead gives an error at its declaration. |
+| Only disabled alternatives, then add a self-loop | With deadlock checking on, deadlock then success. With it off, both pass. Two identical self-loops generate two steps but no new state. |
+| `d: 0..=1` initially zero, one valid self-loop plus an alternative computing `let q = 1 / self.d` before `require self.d != 0`, then writing `q` to `d` | Division by zero even with the self-loop. Move the require before the let and require success with only the self-loop. Repeat in init with a local zero divisor and a valid sibling initial state. |
+| Stuttering at `d = 0` with invariant `self.d == 0 \|\| 1 / self.d > 0` | Short-circuit success. Reverse the operands and require a predicate evaluation error. |
+| Evaluate `i64::MIN / -1` and `i64::MIN % -1` in separate predicates | Overflow error for division and a successful equality to zero for remainder. |
+
+Existing explicit controls include `spock_engine/tests/loops.rs:79-101`
+(failing let or domain before a guard), `spock_engine/tests/types.rs:35-75,87-114,128-144`
+and `spock_engine/tests/assumptions.rs:93-123` under `spock/crates/`.
+
+**Refusal tests.** Exercise each excluded CLI mode and model setting
+separately, including config-only GPU and state limits, an abstract model,
+and a refinement whose spec errors on one image branch alongside a matching
+step. Isolate `images = Some(...)` in a typed IR fixture so a separate
+property rejection cannot mask the omission. Require an explicit unsupported
+reason, nonzero exit, no verdict, no cache hit and no output from the
+conflicting mode (including certificate, IR or case files). A flagged
+unsupported input must never count as a passing differential.
 
 ## Cases and falsification
 
@@ -137,7 +227,8 @@ and both explorers must report the invariant violation after two steps.
 
 1. **Establish equality before timing.** In separate untimed runs compare
    decoded init sets, every reachable source's successor multiset, exact
-   frontiers by depth and final visited sets against explicit JIT search.
+   frontiers by depth and final visited sets against explicit JIT search
+   on completed searches. Use the differential controls above for failures.
    Stream sorted canonical values for comparison. Require equal raw verdict,
    checked properties, distinct and generated counts, depth and failure
    trace. Include a disabled action, duplicate alternatives, empty init,
@@ -185,23 +276,46 @@ and both explorers must report the invariant violation after two steps.
 
 Follow [F0018](../F0018-verified-pipeline-plan.md) lines 31-44, 223 and
 682-687. M12 retired the per-model Spock certificate checker. Keep that
-boundary. All Lean paths below are under `formal/Pipeline/Pipeline/`.
+boundary. Relative Lean paths below start at `formal/Pipeline/Pipeline/`.
 
-Prove once for every accepted factorization and valid encoding that when
-`c.successors x = .ok ys`, for every output `y`,
-`R(x,y) ↔ y ∈ ys` in decoded IR values. Prove the factor compiler preserves
-guards, choices, frames and updates, including encoding validity and error
-behavior. Prove the scheduled joins denote `Image` by induction using the
-last-use condition. Both directions matter. Dropping a step can hide a bug,
-and adding one can hide a deadlock.
+Let `I` and `T` denote decoded membership in the factored initial set and
+final visited set. Prove the following once for the admitted fragment.
 
-Under `Lowers M c` (`IR/Model.lean:198-206`), reuse the pattern of
-`checkIR.rep` (`IR/Check.lean:61-76,117-132`). Take `X = SpockIR.Val`,
-representation `Canon s ∧ enc s = x` and `T x` membership in the decoded
-fixed point. Establish global assumptions and nonempty init, init coverage,
-local invariants and required successor existence. Image closure gives
-`step`. Show every member passes its checks and apply `rep_sound`
-(`Rep.lean:21-28,42-46`) for `Safe M`. This theorem would cover the Lean
+1. **Evaluation succeeds.** From factored success on program `P` derive
+   `SpockIR.Ctx.load P = .ok c` for the context used throughout, including
+   successful evaluation of every constant. This is trivial for the current
+   constant-free lowering (`IR/Model.lean:106-112,189-190`). In that context
+   prove all four facts below by preserving evaluation prefixes. Include
+   errors on alternatives without outputs and errors after a valid output
+   (`formal/SpockIR/SpockIR/Eval.lean:422-428,460-482,722-744`). Establish
+   encoding validity and generated range checks separately.
+
+   - Every assumption `f` satisfies `closedPred c f = .ok true`.
+   - `∃ xs, c.initStates = .ok xs ∧ xs ≠ []`.
+   - `∀ x, T x → ∃ ys, c.successors x = .ok ys`.
+   - For every `x` in `T` and each effective invariant `f`,
+     `c.predicate f x = .ok true`.
+
+2. **Membership agrees.** For each successful init evaluation prove
+   `∀ x, I x ↔ x ∈ xs`. For each valid input `x` with
+   `c.successors x = .ok ys` prove `∀ y, R(x,y) ↔ y ∈ ys`. Show that
+   guards, choices, frames and updates preserve both directions and that
+   scheduled joins denote `Image` by induction on last-use elimination.
+   Dropping a step can hide a bug. Adding one can hide a deadlock.
+3. **Safety follows.** Under `Lowers M c` (`IR/Model.lean:198-206`), use
+   the success witnesses with `Lowers.init` and, for canonical represented
+   states, `Lowers.next`. Neither lemma supplies evaluator success. Follow
+   `checkIR.rep` (`IR/Check.lean:61-76,81-114,117-132`) with `X = SpockIR.Val`
+   and `Canon s ∧ enc s = x`. True assumptions and error-free, nonempty
+   init give `Rep.global`. Use `I ⊆ T` for init coverage. Error-free next,
+   true invariants and successor existence when required give `Rep.local_`
+   (`Model.lean:104-118`). Image closure gives `step`. Show every member
+   passes its checks and apply `rep_sound` (`Rep.lean:21-28,42-46`) for `Safe M`.
+
+The current Lean lowering emits `inductive_ := []` (`IR/Model.lean:125-132`).
+Keep the extra Rust predicates in the differential gate. The existing
+`Lowers.invs` covers the model's invariants and cannot justify omitting
+those additional checks. This theorem would cover the Lean
 definitions. Equivalence of the Rust implementation remains an empirical
 check unless separately proved.
 
